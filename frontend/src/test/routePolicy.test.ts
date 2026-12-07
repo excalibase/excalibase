@@ -13,8 +13,10 @@ const POLICY_DIR = join(__dirname, '../../../server-go/internal/routepolicy');
 // A Go string expression: "literal", name, or a + chain of both.
 const EXPR = String.raw`(?:\w+|"[^"]*")(?:\s*\+\s*(?:\w+|"[^"]*"))*`;
 // A table row. Rows a helper function builds (`return Row{ Methods: []string{method}, … }`) are not table rows.
-const ROW = new RegExp(String.raw`\{Methods:\s*(\w+),\s*Pattern:\s*(${EXPR})\s*,`, 'g');
-const TABLE_ROW_COUNT = /\{Methods:/g;
+const ROW = new RegExp(String.raw`(?<!Row)\{\s*Methods:\s*(\w+),\s*Pattern:\s*(${EXPR})\s*,`, 'g');
+// Every row literal, table or helper; the helpers are counted apart and subtracted.
+const ROW_LITERAL = /\{\s*Methods:/g;
+const HELPER_ROW = /Row\{\s*Methods:/g;
 const PATH_CONST = new RegExp(String.raw`^\s*(?:const\s+)?(\w+)\s*=\s*(${EXPR})\s*$`, 'gm');
 const VERB_VAR = /^\s*(\w+)\s*=\s*\[\]string\{([^}]*)\}/gm;
 
@@ -60,7 +62,8 @@ function policyRows(): { readonly rows: readonly (readonly [readonly string[], s
     if (methods === undefined) throw new Error(`route row names unknown method set ${verb}`);
     return [methods, resolve(expr)] as const;
   });
-  const tableRows = routeFiles.reduce((sum, { text }) => sum + [...text.matchAll(TABLE_ROW_COUNT)].length, 0);
+  const count = (pattern: RegExp): number => routeFiles.reduce((sum, { text }) => sum + [...text.matchAll(pattern)].length, 0);
+  const tableRows = count(ROW_LITERAL) - count(HELPER_ROW);
   return { rows, tableRows };
 }
 
@@ -95,6 +98,8 @@ describe('the route policy reader', () => {
   test('resolves rows built from a shared path and a suffix', () => {
     const routes = policyRoutes();
     expect(serves(routes, 'GET', '/api/projects/p1/end-users/7')).toBe(true);
+    // A row whose { opens on its own line.
+    expect(serves(routes, 'GET', '/api/schema/p1/query')).toBe(true);
     expect(serves(routes, 'PUT', '/api/projects/p1/apps/a1/git')).toBe(true);
     expect(serves(routes, 'PUT', '/api/projects/p1/apps/a1/')).toBe(false);
     // anyVerb rows (MethodAll) serve every method.
