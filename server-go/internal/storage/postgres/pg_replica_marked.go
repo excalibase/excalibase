@@ -15,7 +15,7 @@ const (
 	deletion_protection, pooler_enabled, pooler_host, ssl_mode,
 	webhook_url, postgres_version, documentdb, tags,
 	status, current_stage, current_step, failure_reason, failure_stage, failure_step, rollback_log,
-	deletion_step, deletion_error, deletion_delete_backups,
+	deletion_step, deletion_error, deletion_held_by, deletion_delete_backups,
 	network_policy_enabled,
 	maintenance_window, maintenance_window_duration_min, auto_minor_version_upgrade,
 	backup_enabled, backup_schedule, backup_retention_days,
