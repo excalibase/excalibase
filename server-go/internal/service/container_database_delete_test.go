@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -161,6 +162,63 @@ func TestTheDueSweepLeavesTheFirstDatabaseScheduledWhenASiblingWasCancelled(t *t
 	row, _ := store.FindByProjectID(legacy)
 	if row == nil || row.Status != string(domain.StatusPendingDeletion) || len(namespaceCalls(mock, "DeleteNamespace:")) != 0 {
 		t.Fatalf("row %+v, deletes %v: want it still scheduled and untouched", row, namespaceCalls(mock, "DeleteNamespace:"))
+	}
+	if row.DeletionHeldBy != second {
+		t.Fatalf("deletionHeldBy %q, want the cancelled sibling %q on the row", row.DeletionHeldBy, second)
+	}
+}
+
+// The age of a row is the server's clock: the project's own database goes last whatever it says.
+func TestOneDueSweepDeletesTheSiblingFirstWhateverTheAges(t *testing.T) {
+	svc, store, _, legacy, second := legacyWithSecond(t)
+	row, _ := store.FindByProjectID(legacy)
+	later := domain.FlexTime{Time: svc.deletionClock().Add(time.Hour)}
+	row.CreatedAt = &later
+	if err := store.Update(row); err != nil {
+		t.Fatal(err)
+	}
+	schedule(t, svc, store, second)
+	schedule(t, svc, store, legacy)
+
+	report := svc.RunDueDeletions(context.Background())
+
+	if !slices.Equal(report.Deleted, []string{second, legacy}) || len(report.Failed) != 0 {
+		t.Fatalf("report %+v, want the sibling then the project's own database, in one pass", report)
+	}
+}
+
+func TestACancelledDeletionClearsTheHoldAndThePauseItStartedWith(t *testing.T) {
+	svc, store, _ := setupProvisioningTest(t)
+	made, err := svc.Provision(context.Background(), domain.ProvisioningRequest{
+		ProjectName: "only", OrgID: "org1", OwnerID: testUser1, DBType: domain.PostgreSQL, PostgresVersion: "17"})
+	if err != nil {
+		t.Fatalf("provision: %v", err)
+	}
+	legacy := made.ProjectID
+	schedule(t, svc, store, legacy)
+	row, _ := store.FindByProjectID(legacy)
+	row.Status, row.PauseReason, row.DeletionHeldBy = string(domain.StatusPendingDeletion), PauseReasonDeletion, "proj-held"
+	if err := store.Update(row); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := svc.CancelDeletion(context.Background(), legacy); err != nil {
+		t.Fatalf("cancel: %v", err)
+	}
+
+	row, _ = store.FindByProjectID(legacy)
+	if row.Status == string(domain.StatusPendingDeletion) || row.PauseReason != "" || row.DeletionHeldBy != "" {
+		t.Fatalf("row %s pauseReason %q deletionHeldBy %q, want the deletion's marks gone", row.Status, row.PauseReason, row.DeletionHeldBy)
+	}
+}
+
+func TestTheRefusalOfThePauseForDeletionReachesTheCallerAsItIs(t *testing.T) {
+	held := &storage.AppsNamespaceHeldError{ProjectID: "proj-first", HeldBy: "proj-second"}
+
+	err := deletionStopError(fmt.Errorf("persist PAUSING state for proj-first: %w", held))
+
+	if !errors.Is(err, ErrDatabaseHoldsProjectApps) || err.Error() != held.Error() {
+		t.Fatalf("got %q, want %q", err, held)
 	}
 }
 

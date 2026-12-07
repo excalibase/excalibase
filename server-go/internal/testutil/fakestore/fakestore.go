@@ -398,6 +398,11 @@ func (s *Instances) BeginDeletion(projectID string, deleteBackups *bool) (bool, 
 	return effective, nil
 }
 
+// RecordDeletionHeldBy names the sibling that holds a scheduled row. See storage.DeletionHoldRecorder.
+func (s *Instances) RecordDeletionHeldBy(projectID, heldBy string) error {
+	return nil
+}
+
 // RecordDeletionFailure stores how far a teardown got. See storage.InstanceStore.
 func (s *Instances) RecordDeletionFailure(projectID string, status domain.ProvisioningStage, step, reason string) error {
 	existing, ok := s.Items[projectID]

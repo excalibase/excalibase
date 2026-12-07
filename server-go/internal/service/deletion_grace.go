@@ -536,7 +536,7 @@ func (s *ProvisioningService) RunDueDeletions(ctx context.Context) DeletionSweep
 	}
 	now := s.deletionClock()
 	// Dependants first: a source waits for its replicas, a project's own database for those added to it.
-	for _, inst := range domain.DependantsFirst(all) {
+	for _, inst := range domain.DependantsFirst(all, nil) {
 		if !deletionDue(inst, now) {
 			continue
 		}

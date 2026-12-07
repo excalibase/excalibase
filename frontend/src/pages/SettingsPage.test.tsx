@@ -88,6 +88,17 @@ describe('SettingsPage — deletion protection', () => {
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/provision/p-1/deletion/cancel'));
   });
 
+  test('a due deletion held by another database of the project names it', async () => {
+    renderSettings(false, { status: 'PENDING_DELETION', deletionDueAt: '2026-10-05T10:00:00Z', deletionHeldBy: 'p-2' });
+    expect(await screen.findByTestId('deletion-held-by')).toHaveTextContent(/p-2/);
+  });
+
+  test('a scheduled deletion nothing holds says nothing of a hold', async () => {
+    renderSettings(false, { status: 'PENDING_DELETION', deletionDueAt: '2026-10-05T10:00:00Z' });
+    expect(await screen.findByTestId('deletion-scheduled')).toBeInTheDocument();
+    expect(screen.queryByTestId('deletion-held-by')).toBeNull();
+  });
+
   test('a restore refused because the plan is full shows why', async () => {
     renderSettings(false, { status: 'PENDING_DELETION', deletionDueAt: '2026-10-05T10:00:00Z' });
     const refusal =

@@ -101,7 +101,7 @@ type ReplicaLag struct {
 // read replicas before their sources, then the newest database first. The database a project was made
 // with holds the project's own namespace and is refused while a database added to it later remains
 // (EXC-946), and it is always the oldest of its project. A row with no creation time goes last.
-func DependantsFirst(instances []*DatabaseInstance) []*DatabaseInstance {
+func DependantsFirst(instances []*DatabaseInstance, _ func(*DatabaseInstance) bool) []*DatabaseInstance {
 	ordered := slices.Clone(instances)
 	slices.SortStableFunc(ordered, func(a, b *DatabaseInstance) int {
 		switch {

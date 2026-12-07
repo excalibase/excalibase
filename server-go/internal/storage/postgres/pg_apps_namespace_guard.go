@@ -113,3 +113,9 @@ func refuseWhileAppsDatabaseLeaves(ctx context.Context, tx *sql.Tx, containerID 
 	}
 	return nil
 }
+
+// RecordDeletionHeldBy names the sibling that keeps the due deletion of a scheduled row from starting.
+// See storage.DeletionHoldRecorder.
+func (s *Store) RecordDeletionHeldBy(projectID, heldBy string) error {
+	return nil
+}

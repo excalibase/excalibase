@@ -45,6 +45,24 @@ var (
 	ErrDatabaseHoldsProjectApps = errors.New("this database shares its namespace with the project's apps: delete the project's other databases first")
 )
 
+// AppsNamespaceHeldError is ErrDatabaseHoldsProjectApps naming the database refused and a sibling that holds it.
+type AppsNamespaceHeldError struct {
+	ProjectID string
+	HeldBy    string
+}
+
+func (e *AppsNamespaceHeldError) Error() string {
+	return fmt.Sprintf("%s (%s is held by %s)", ErrDatabaseHoldsProjectApps, e.ProjectID, e.HeldBy)
+}
+
+func (e *AppsNamespaceHeldError) Unwrap() error { return ErrDatabaseHoldsProjectApps }
+
+// DeletionHoldRecorder stores on a scheduled row the sibling that keeps its due deletion from starting
+// (EXC-946). Only a row still PENDING_DELETION is written; any other answers ErrProjectStatusChanged.
+type DeletionHoldRecorder interface {
+	RecordDeletionHeldBy(projectID, heldBy string) error
+}
+
 // ReplicaAdmitter registers a read replica only while its source holds fewer than maxReplicas of them. The
 // count and the insert are one atomic step, so two creates can never both take the last place, and the
 // source is checked in the same step: it exists, is the org's own running primary (EXC-956). A store that

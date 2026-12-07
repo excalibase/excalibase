@@ -452,30 +452,6 @@ func (h *ProvisioningHandler) Delete(w http.ResponseWriter, r *http.Request) {
 // deletion starts with does not complete; the cause stays in the server log.
 const errDeletionStopFailed = "the project could not be stopped for deletion and was not deleted; retry the request"
 
-// CancelDeletion ends a project's deletion grace period (Owner).
-func (h *ProvisioningHandler) CancelDeletion(w http.ResponseWriter, r *http.Request) {
-	projectID := chi.URLParam(r, "projectId")
-	err := h.svc.CancelDeletion(r.Context(), projectID)
-	if err != nil && writeIfPoolBusy(w, err) {
-		return
-	}
-	var limitErr *service.RestoreProjectLimitError
-	switch {
-	case err == nil:
-		writeJSON(w, map[string]interface{}{"projectId": projectID, "status": domain.StatusPaused})
-	case errors.Is(err, service.ErrProjectNotFound):
-		httpError(w, "project not found", http.StatusNotFound)
-	case errors.As(err, &limitErr):
-		httpError(w, limitErr.Error(), http.StatusConflict)
-	case errors.Is(err, service.ErrNotScheduledForDeletion), errors.Is(err, service.ErrProjectOperationRunning),
-		errors.Is(err, storage.ErrProjectStatusChanged):
-		httpError(w, safeError(err), http.StatusConflict)
-	default:
-		log.Printf("action=cancel_deletion project=%s status=failed err=%v", projectID, err)
-		httpError(w, "cancelling the deletion did not complete; retry the request", http.StatusInternalServerError)
-	}
-}
-
 // deleteResponse reports the deletion and, when the project's backups were
 // kept, the object-store prefix they remain under. The platform has no
 // endpoint that lists or purges the backups of a project whose record is

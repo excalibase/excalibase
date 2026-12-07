@@ -1,0 +1,283 @@
+//go:build integration
+
+package postgres
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/storage"
+)
+
+// EXC-946: the project's own database starts its teardown only once every sibling's teardown has started,
+// so no sibling can be cancelled after it; a sibling that holds it is named on the row.
+
+func heldBy(t *testing.T, err error) string {
+	t.Helper()
+	var held *storage.AppsNamespaceHeldError
+	if !errors.As(err, &held) {
+		t.Fatalf("got %v, want the refusal to name the sibling that holds the database", err)
+	}
+	return held.HeldBy
+}
+
+func TestTheFirstDatabaseIsNotClaimedWhileARescheduledSiblingCanStillBeCancelled(t *testing.T) {
+	store, first, second, _ := legacyWithSibling(t)
+	for _, inst := range []*domain.DatabaseInstance{second, first} {
+		if err := setStatus(t, store, inst, domain.StatusPendingDeletion); err != nil {
+			t.Fatalf("schedule %s: %v", inst.ProjectID, err)
+		}
+	}
+	if err := setStatus(t, store, second, domain.StatusPaused); err != nil {
+		t.Fatalf("cancel: %v", err)
+	}
+	if err := setStatus(t, store, second, domain.StatusPendingDeletion); err != nil {
+		t.Fatalf("reschedule: %v", err)
+	}
+
+	_, err := store.BeginDeletion(first.ProjectID, nil)
+
+	if got := heldBy(t, err); got != second.ProjectID {
+		t.Fatalf("held by %q, want %q", got, second.ProjectID)
+	}
+	if err := setStatus(t, store, second, domain.StatusPaused); err != nil {
+		t.Fatalf("the sibling can still be cancelled, and is: %v", err)
+	}
+}
+
+func TestTheFirstDatabaseIsNotDeletedAtOnceWhileASiblingIsOnlyScheduled(t *testing.T) {
+	store, first, second, _ := legacyWithSibling(t)
+	if err := setStatus(t, store, second, domain.StatusPendingDeletion); err != nil {
+		t.Fatalf("schedule the sibling: %v", err)
+	}
+
+	if _, err := store.BeginDeletion(first.ProjectID, nil); heldBy(t, err) != second.ProjectID {
+		t.Fatalf("got %v, want the immediate delete held by the scheduled sibling", err)
+	}
+	if row, _ := store.FindByProjectID(first.ProjectID); row.Status != "ACTIVE" {
+		t.Fatalf("first row is %s after a refused delete", row.Status)
+	}
+}
+
+// firstBeingDeleted is the project's own database already DELETING beside a scheduled sibling.
+func firstBeingDeleted(t *testing.T) (*Store, *domain.DatabaseInstance) {
+	t.Helper()
+	store, first, second, _ := legacyWithSibling(t)
+	if err := setStatus(t, store, second, domain.StatusPendingDeletion); err != nil {
+		t.Fatalf("schedule the sibling: %v", err)
+	}
+	if _, err := store.db.Exec(`UPDATE database_instances SET status = 'DELETING' WHERE project_id = $1`, first.ProjectID); err != nil {
+		t.Fatal(err)
+	}
+	return store, second
+}
+
+func TestASiblingIsNotCancelledWhileTheFirstDatabaseIsBeingDeleted(t *testing.T) {
+	t.Run("update", func(t *testing.T) {
+		store, second := firstBeingDeleted(t)
+		if err := setStatus(t, store, second, domain.StatusPaused); !errors.Is(err, storage.ErrProjectDeleting) {
+			t.Fatalf("got %v, want the cancel refused", err)
+		}
+	})
+	t.Run("within the org limit", func(t *testing.T) {
+		store, second := firstBeingDeleted(t)
+		second.Status = string(domain.StatusPaused)
+		if err := store.UpdateIfStatusWithinOrgLimit(second, string(domain.StatusPendingDeletion), 5); !errors.Is(err, storage.ErrProjectDeleting) {
+			t.Fatalf("got %v, want the cancel refused", err)
+		}
+	})
+}
+
+func TestASiblingIsCancelledWhileTheFirstDatabaseIsOnlyScheduled(t *testing.T) {
+	store, first, second, _ := legacyWithSibling(t)
+	for _, inst := range []*domain.DatabaseInstance{second, first} {
+		if err := setStatus(t, store, inst, domain.StatusPendingDeletion); err != nil {
+			t.Fatalf("schedule %s: %v", inst.ProjectID, err)
+		}
+	}
+	second.Status = string(domain.StatusPaused)
+	if err := store.UpdateIfStatusWithinOrgLimit(second, string(domain.StatusPendingDeletion), 5); err != nil {
+		t.Fatalf("cancel the sibling: %v", err)
+	}
+}
+
+func TestThePauseThatStartsADeletionIsRefusedBesideALiveSibling(t *testing.T) {
+	store, first, _, _ := legacyWithSibling(t)
+	first.PauseReason = pauseReasonDeletion
+
+	if err := setStatus(t, store, first, domain.StatusPausing); heldBy(t, err) == "" {
+		t.Fatal("the pause for deletion was accepted")
+	}
+	if row, _ := store.FindByProjectID(first.ProjectID); row.Status != "ACTIVE" {
+		t.Fatalf("first row is %s after a refused pause", row.Status)
+	}
+}
+
+func TestAPauseThatStartsNoDeletionIsNotHeldBySiblings(t *testing.T) {
+	store, first, _, _ := legacyWithSibling(t)
+	first.PauseReason = "idle"
+	if err := setStatus(t, store, first, domain.StatusPausing); err != nil {
+		t.Fatalf("idle pause: %v", err)
+	}
+}
+
+func TestThePauseThatStartsADeletionGoesAheadOnceEverySiblingIsGoing(t *testing.T) {
+	store, first, second, _ := legacyWithSibling(t)
+	if err := setStatus(t, store, second, domain.StatusPendingDeletion); err != nil {
+		t.Fatalf("schedule the sibling: %v", err)
+	}
+	first.PauseReason = pauseReasonDeletion
+	if err := setStatus(t, store, first, domain.StatusPausing); err != nil {
+		t.Fatalf("pause for deletion: %v", err)
+	}
+	if err := setStatus(t, store, second, domain.StatusPaused); err != nil {
+		t.Fatalf("cancel the sibling: %v", err)
+	}
+	if err := setStatus(t, store, first, domain.StatusPausing); err != nil {
+		t.Fatalf("a pause already under way records its progress: %v", err)
+	}
+}
+
+func TestTheSiblingThatHoldsAScheduledDatabaseIsRecordedUntilItsDeletionStarts(t *testing.T) {
+	store, first, second, _ := legacyWithSibling(t)
+	if err := store.RecordDeletionHeldBy(first.ProjectID, second.ProjectID); !errors.Is(err, storage.ErrProjectStatusChanged) {
+		t.Fatalf("an ACTIVE row: got %v, want ErrProjectStatusChanged", err)
+	}
+	for _, inst := range []*domain.DatabaseInstance{second, first} {
+		if err := setStatus(t, store, inst, domain.StatusPendingDeletion); err != nil {
+			t.Fatalf("schedule %s: %v", inst.ProjectID, err)
+		}
+	}
+	if err := store.RecordDeletionHeldBy(first.ProjectID, second.ProjectID); err != nil {
+		t.Fatalf("record: %v", err)
+	}
+	if row, _ := store.FindByProjectID(first.ProjectID); row.DeletionHeldBy != second.ProjectID {
+		t.Fatalf("deletionHeldBy %q, want %q", row.DeletionHeldBy, second.ProjectID)
+	}
+	if _, err := store.BeginDeletion(second.ProjectID, nil); err != nil {
+		t.Fatalf("start the sibling's teardown: %v", err)
+	}
+	if _, err := store.BeginDeletion(first.ProjectID, nil); err != nil {
+		t.Fatalf("start the first database's teardown: %v", err)
+	}
+	if row, _ := store.FindByProjectID(first.ProjectID); row.DeletionHeldBy != "" {
+		t.Fatalf("deletionHeldBy %q survived the start of the teardown", row.DeletionHeldBy)
+	}
+}
+
+func TestAnUpdateWritesWhatHoldsTheDeletion(t *testing.T) {
+	store, first, second, _ := legacyWithSibling(t)
+	if err := setStatus(t, store, second, domain.StatusPendingDeletion); err != nil {
+		t.Fatalf("schedule the sibling: %v", err)
+	}
+	if err := setStatus(t, store, first, domain.StatusPendingDeletion); err != nil {
+		t.Fatalf("schedule the first: %v", err)
+	}
+	if err := store.RecordDeletionHeldBy(first.ProjectID, second.ProjectID); err != nil {
+		t.Fatal(err)
+	}
+	first.DeletionHeldBy = ""
+	if err := setStatus(t, store, first, domain.StatusPaused); err != nil {
+		t.Fatalf("cancel: %v", err)
+	}
+	if row, _ := store.FindByProjectID(first.ProjectID); row.DeletionHeldBy != "" {
+		t.Fatalf("deletionHeldBy %q survived the cancel", row.DeletionHeldBy)
+	}
+}
+
+// whileAnAddIsOpen runs op while an add to the container holds the org lock with its row inserted and not
+// committed, lets the add commit once op waits on that lock (or ends), and returns op's result.
+func whileAnAddIsOpen(t *testing.T, store *Store, org, containerID string, op func() error) error {
+	t.Helper()
+	ctx := context.Background()
+	inserted, release, added := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	go func() {
+		added <- store.WithV2Writer(ctx, func(w storage.ProjectWriter) error {
+			_, err := w.InsertContainerDatabase(ctx, inNamespace("proj-late", org, org+"-proj-late"), containerID, true)
+			close(inserted)
+			if err != nil {
+				return err
+			}
+			<-release
+			return nil
+		})
+	}()
+	<-inserted
+	result := make(chan error, 1)
+	go func() { result <- op() }()
+	ended, opErr := waitOnTheOrgLock(t, store, result)
+	close(release)
+	if err := <-added; err != nil {
+		t.Fatalf("add: %v", err)
+	}
+	if !ended {
+		opErr = <-result
+	}
+	return opErr
+}
+
+// waitOnTheOrgLock waits until a session of this database waits on an advisory lock, or until op ends.
+func waitOnTheOrgLock(t *testing.T, store *Store, result <-chan error) (bool, error) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		select {
+		case err := <-result:
+			return true, err
+		default:
+		}
+		var waiting bool
+		if err := store.db.QueryRow(`SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
+			AND wait_event_type = 'Lock' AND wait_event = 'advisory')`).Scan(&waiting); err != nil {
+			t.Fatalf("read the lock waits: %v", err)
+		}
+		if waiting {
+			return false, nil
+		}
+	}
+	return false, nil
+}
+
+func TestAScheduleRacingAnAddWaitsForItAndIsRefused(t *testing.T) {
+	store, org := budgetOrg(t, 4000)
+	first := instanceRow("proj-first", org)
+	if err := store.Create(first); err != nil {
+		t.Fatal(err)
+	}
+	container, err := store.ProjectForDatabase(context.Background(), first.ProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = whileAnAddIsOpen(t, store, org, container.ID, func() error {
+		first.Status = string(domain.StatusPendingDeletion)
+		return store.Update(first)
+	})
+
+	if heldBy(t, err) != "proj-late" {
+		t.Fatalf("got %v, want the schedule held by the database added meanwhile", err)
+	}
+}
+
+func TestADeletionClaimRacingAnAddWaitsForItAndIsRefused(t *testing.T) {
+	store, org := budgetOrg(t, 4000)
+	first := instanceRow("proj-first", org)
+	if err := store.Create(first); err != nil {
+		t.Fatal(err)
+	}
+	container, err := store.ProjectForDatabase(context.Background(), first.ProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = whileAnAddIsOpen(t, store, org, container.ID, func() error {
+		_, err := store.BeginDeletion(first.ProjectID, nil)
+		return err
+	})
+
+	if heldBy(t, err) != "proj-late" {
+		t.Fatalf("got %v, want the claim held by the database added meanwhile", err)
+	}
+}

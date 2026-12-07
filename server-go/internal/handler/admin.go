@@ -425,7 +425,7 @@ func (h *AdminHandler) deprovisionOrgProjects(ctx context.Context, orgID string)
 	// count and starve the pool the rest of the control plane queries
 	// through. Sequential costs the cascade wall-clock time and nothing else.
 	// Dependants first: a source waits for its replicas, a project's own database for those added to it.
-	for _, inst := range domain.DependantsFirst(instances) {
+	for _, inst := range domain.DependantsFirst(instances, nil) {
 		if inst.OrgID != orgID {
 			continue
 		}
