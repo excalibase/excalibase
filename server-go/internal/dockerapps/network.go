@@ -74,12 +74,17 @@ func (r *Runtime) ensureProjectNetwork(ctx context.Context, project, database st
 	return nil
 }
 
+// projectEdgeSettings are how the edge joins a project's network: under the platform's hostnames.
+func (r *Runtime) projectEdgeSettings() *network.EndpointSettings {
+	return &network.EndpointSettings{Aliases: slices.Clone(r.opts.EdgeAliases)}
+}
+
 // joinEdge puts the edge on the network under the platform's hostnames, so apps reach them through it.
 func (r *Runtime) joinEdge(ctx context.Context, inspect network.Inspect) error {
 	if isMember(inspect, r.opts.EdgeContainer) {
 		return nil
 	}
-	return r.connect(ctx, inspect.Name, r.opts.EdgeContainer, &network.EndpointSettings{Aliases: slices.Clone(r.opts.EdgeAliases)})
+	return r.connect(ctx, inspect.Name, r.opts.EdgeContainer, r.projectEdgeSettings())
 }
 
 func (r *Runtime) join(ctx context.Context, inspect network.Inspect, container string) error {

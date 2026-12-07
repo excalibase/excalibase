@@ -10,8 +10,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/docker/docker/api/types/network"
+
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/k8s"
 )
 
 // EXC-660 phase 7: a pull request's preview runs on a network of its own, apart from the project's database and apps.
@@ -266,5 +269,128 @@ func TestAProjectNetworkGoesWithItsLastAppEvenWhileAPreviewRuns(t *testing.T) {
 	}
 	if _, kept := h.engine.networks[previewNet]; !kept || len(h.engine.appContainers(preview.ID)) != 1 {
 		t.Fatal("deleting the app took its preview's network")
+	}
+}
+
+// A rebuild of an older preview network that fails part-way restores the edge as it joined: with no platform hostnames.
+func TestAFailedRebuildOfAPreviewNetworkRestoresTheEdgeWithoutHostnames(t *testing.T) {
+	h := newHarness(t, func(o *Options) { o.Egress = true; o.EdgeAliases = []string{"api.example.com"} })
+	ctx := context.Background()
+	verified(t, h)
+	h.rollout(previewOf(t, "p1"), "dep-1")
+	delete(h.engine.networks[previewNet].options.Options, bridgeNameOption)
+	h.engine.removeErr = errors.New("busy")
+	if err := h.rt.Reconcile(ctx); err == nil {
+		t.Fatal("the failed rebuild was not reported")
+	}
+	h.engine.removeErr = nil
+	if aliases := h.engine.containers["edge01"].aliases[previewNet]; len(aliases) != 0 {
+		t.Fatalf("the edge answers for %v on the preview's network", aliases)
+	}
+	if !slices.Contains(h.engine.networks[previewNet].members, "edge01") {
+		t.Fatal("the failed rebuild left the edge off the preview's network")
+	}
+}
+
+// The project's own network still gets the edge back with the platform's hostnames.
+func TestAFailedRebuildOfAProjectNetworkRestoresTheEdgeWithItsHostnames(t *testing.T) {
+	h := newHarness(t, func(o *Options) { o.Egress = true; o.EdgeAliases = []string{"api.example.com"} })
+	verified(t, h)
+	h.rollout(freeApp(), "dep-1")
+	delete(h.engine.networks[testNet].options.Options, bridgeNameOption)
+	h.engine.removeErr = errors.New("busy")
+	_ = h.rt.Reconcile(context.Background())
+	if aliases := h.engine.containers["edge01"].aliases[testNet]; !slices.Equal(aliases, []string{"api.example.com"}) {
+		t.Fatalf("the edge on the project's network answers for %v", aliases)
+	}
+}
+
+// The sweep takes a preview network no container or record holds, so the preview's record is written before its
+// network is made: nothing sweeps the network between the two steps and fails the first deploy.
+type recordCheckingEngine struct {
+	*fakeEngine
+	recordPath string
+	sawRecord  *bool
+}
+
+func (e recordCheckingEngine) NetworkCreate(ctx context.Context, name string, options network.CreateOptions) (network.CreateResponse, error) {
+	if name == previewNet {
+		_, err := os.Stat(e.recordPath)
+		*e.sawRecord = err == nil
+	}
+	return e.fakeEngine.NetworkCreate(ctx, name, options)
+}
+
+func TestAPreviewHasARecordBeforeItsNetworkIsMade(t *testing.T) {
+	fake := newFakeEngine()
+	fake.addContainer(testDB, "excalibase-proj-abc-postgres", map[string]string{labelManaged: "true"})
+	fake.addContainer("edge01", "excalibase-edge", nil)
+	opts := testOptions(t.TempDir())
+	preview := previewOf(t, "p1")
+	saw := false
+	rt, err := New(recordCheckingEngine{fakeEngine: fake, recordPath: filepath.Join(opts.RoutesDir, testProject+"."+preview.ID+".json"), sawRecord: &saw}, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &harness{t: t, rt: rt, engine: fake, dir: opts.RoutesDir}
+	h.rollout(preview, "dep-1")
+	if !saw {
+		t.Fatal("the preview's network was made before its record, so a sweep could take it first")
+	}
+}
+
+func TestAPreviewNetworkWithoutThePreviewLabelIsRefused(t *testing.T) {
+	h := newHarness(t, nil)
+	h.engine.networks[previewNet] = &fakeNetwork{options: network.CreateOptions{Labels: map[string]string{labelManaged: "true", labelProject: testProject}}}
+	if err := h.rt.ensurePreviewNetwork(context.Background(), testProject, true); err == nil {
+		t.Fatal("a network without the preview label was used as the previews' network")
+	}
+}
+
+func TestRemovingAPreviewNetworkRefusesOneThatIsNotLabelledForTheProject(t *testing.T) {
+	for name, labels := range map[string]map[string]string{
+		"no preview label": {labelManaged: "true", labelProject: testProject},
+		"another project":  {labelManaged: "true", labelProject: "proj-other", labelPreview: "true"},
+	} {
+		h := newHarness(t, nil)
+		h.engine.networks[previewNet] = &fakeNetwork{options: network.CreateOptions{Labels: labels}}
+		if err := h.rt.removePreviewNetwork(context.Background(), testProject, false); err == nil {
+			t.Errorf("%s: removed", name)
+		}
+		if h.engine.networks[previewNet] == nil {
+			t.Errorf("%s: the network is gone", name)
+		}
+	}
+}
+
+// The sweep takes a preview network by its own name only: a project's network that carries the label stays.
+func TestTheSweepLeavesAnotherNetworkThatCarriesThePreviewLabel(t *testing.T) {
+	h := newHarness(t, nil)
+	h.rollout(freeApp(), "dep-1")
+	h.engine.networks[testNet].options.Labels[labelPreview] = "true"
+	if err := h.rt.sweepPreviewNetworks(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if h.engine.networks[testNet] == nil {
+		t.Fatal("the sweep removed the project's network")
+	}
+}
+
+// A preview has no pre-deploy command; if one were asked for it would run beside the database, so it is refused.
+func TestAPreviewNeverRunsAPreDeployOnTheProjectNetwork(t *testing.T) {
+	h := newHarness(t, nil)
+	preview := previewOf(t, "p1")
+	preview.PreDeployCommand = []string{"migrate"}
+	opts := renderOptions()
+	opts.DeployID = "dep-1"
+	workload, err := k8s.RenderAppWorkload(testDB, preview, stubResolver{}, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.rt.RunPreDeploy(context.Background(), testDB, workload, time.Second); err == nil {
+		t.Fatal("a preview ran a pre-deploy")
+	}
+	if _, made := h.engine.networks[testNet]; made || h.engine.countCalls("create") > 0 {
+		t.Fatalf("the refused pre-deploy still touched the engine: %v", h.engine.calls)
 	}
 }

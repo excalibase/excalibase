@@ -105,12 +105,12 @@ func (r *Runtime) remakePreviewNetwork(ctx context.Context, project string, olde
 	for _, member := range members {
 		if err := r.engine.NetworkDisconnect(ctx, older.Name, member, true); err != nil && !notMember(err) {
 			return network.Inspect{}, errors.Join(fmt.Errorf("take %s off the older previews' network: %w", member, err),
-				r.restoreMembers(ctx, older, members, endpoints))
+				r.restoreMembers(ctx, older, members, endpoints, nil))
 		}
 	}
 	if err := r.engine.NetworkRemove(ctx, older.Name); err != nil && !errdefs.IsNotFound(err) {
 		return network.Inspect{}, errors.Join(fmt.Errorf("remove the older previews' network: %w", err),
-			r.restoreMembers(ctx, older, members, endpoints))
+			r.restoreMembers(ctx, older, members, endpoints, nil))
 	}
 	if _, err := r.engine.NetworkCreate(ctx, older.Name, r.previewNetworkOptions(project)); err != nil && !errdefs.IsConflict(err) {
 		return network.Inspect{}, fmt.Errorf("make the previews' network again: %w", err)
@@ -136,6 +136,9 @@ func (r *Runtime) removePreviewNetwork(ctx context.Context, project string, only
 	}
 	if err != nil {
 		return fmt.Errorf("read the previews' network: %w", err)
+	}
+	if inspect.Labels[labelProject] != project || inspect.Labels[labelPreview] != "true" {
+		return fmt.Errorf("network %s is not the previews' network of project %s", name, project)
 	}
 	var errs []error
 	for _, member := range r.memberRefs(inspect) {

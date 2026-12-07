@@ -7,6 +7,7 @@ package dockerapps
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"slices"
@@ -37,6 +38,9 @@ func (r *Runtime) RunPreDeploy(ctx context.Context, namespace string, workload *
 	spec, err := specFromWorkload(workload)
 	if err != nil {
 		return k8s.PreDeployResult{}, err
+	}
+	if spec.Preview {
+		return k8s.PreDeployResult{}, errors.New("a preview runs no pre-deploy command: it is never put beside the project's database")
 	}
 	if err := r.requireProject(namespace, spec.Project); err != nil {
 		return k8s.PreDeployResult{}, err

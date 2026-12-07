@@ -28,14 +28,22 @@ func (r *Runtime) ApplyAppWorkload(ctx context.Context, namespace string, worklo
 	if err := r.requireLimiter(spec); err != nil {
 		return err
 	}
+	// A preview's record comes first: the sweep takes a preview network no record or container holds.
+	if spec.Preview {
+		if err := r.recordPending(spec); err != nil {
+			return err
+		}
+	}
 	if err := r.ensureAppNetwork(ctx, spec.Project, namespace, spec.Port != 0, spec.Preview); err != nil {
 		return err
 	}
 	if spec.Userns, err = r.appUserns(ctx, spec.Project, spec.AppID); err != nil {
 		return err
 	}
-	if err := r.recordPending(spec); err != nil {
-		return err
+	if !spec.Preview {
+		if err := r.recordPending(spec); err != nil {
+			return err
+		}
 	}
 	if spec.Replicas > 0 {
 		if spec, err = r.imageToRun(ctx, spec); err != nil {

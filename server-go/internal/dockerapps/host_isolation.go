@@ -209,12 +209,12 @@ func (r *Runtime) remakeProjectNetwork(ctx context.Context, project, database st
 	for _, member := range members {
 		if err := r.engine.NetworkDisconnect(ctx, older.Name, member, true); err != nil && !notMember(err) {
 			return network.Inspect{}, errors.Join(fmt.Errorf("take %s off the older project network: %w", member, err),
-				r.restoreMembers(ctx, older, members, endpoints))
+				r.restoreMembers(ctx, older, members, endpoints, r.projectEdgeSettings()))
 		}
 	}
 	if err := r.engine.NetworkRemove(ctx, older.Name); err != nil && !errdefs.IsNotFound(err) {
 		return network.Inspect{}, errors.Join(fmt.Errorf("remove the older project network: %w", err),
-			r.restoreMembers(ctx, older, members, endpoints))
+			r.restoreMembers(ctx, older, members, endpoints, r.projectEdgeSettings()))
 	}
 	// From here a failed pass leaves no network: the next one makes it and puts everyone back.
 	if _, err := r.engine.NetworkCreate(ctx, older.Name, r.networkOptions(project)); err != nil && !errdefs.IsConflict(err) {
@@ -226,12 +226,12 @@ func (r *Runtime) remakeProjectNetwork(ctx context.Context, project, database st
 
 // restoreMembers puts members back on the older network when it could not be removed,
 // so a failed remake leaves the project as it was rather than offline.
-func (r *Runtime) restoreMembers(ctx context.Context, older network.Inspect, members []string, endpoints map[string]*network.EndpointSettings) error {
+func (r *Runtime) restoreMembers(ctx context.Context, older network.Inspect, members []string, endpoints map[string]*network.EndpointSettings, edge *network.EndpointSettings) error {
 	var errs []error
 	for _, member := range members {
 		settings := endpoints[member]
 		if member == r.opts.EdgeContainer {
-			settings = &network.EndpointSettings{Aliases: slices.Clone(r.opts.EdgeAliases)}
+			settings = edge
 		}
 		if err := r.connect(ctx, older.Name, member, settings); err != nil && !errdefs.IsNotFound(err) && !beingRemoved(err) {
 			errs = append(errs, fmt.Errorf("put %s back on the older project network: %w", member, err))
