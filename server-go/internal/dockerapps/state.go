@@ -29,6 +29,10 @@ type appRecord struct {
 	// Serving are the containers the edge routes to.
 	Serving []string       `json:"serving,omitempty"`
 	Pending *pendingDeploy `json:"pending,omitempty"`
+	// LiveSlot is the slot whose copies Serving names; empty is blue, which every app began in (EXC-918).
+	LiveSlot string `json:"liveSlot,omitempty"`
+	// Standby is when the copies of a slot that does not serve may stop, by slot.
+	Standby map[string]slotStop `json:"standby,omitempty"`
 	// Deploy is the last deploy applied, the one a resume brings back.
 	Deploy string `json:"deploy,omitempty"`
 	// Withdrawn: a project deletion took the routes away until a resume restores them.
@@ -45,6 +49,8 @@ type pendingDeploy struct {
 	// EarlyRoute moves the route to the copies the moment each has answered once, instead of after
 	// they have stayed ready for MinReady: the old copy of a disk app is already stopped (EXC-917).
 	EarlyRoute bool `json:"earlyRoute,omitempty"`
+	// Slot is set for a blue-green deploy: it runs beside the serving copies and never moves the route itself.
+	Slot string `json:"slot,omitempty"`
 }
 
 var (

@@ -104,6 +104,9 @@ func (r *Runtime) appLabels(spec containerSpec, replica int) map[string]string {
 	if spec.EgressBitsPerSecond > 0 {
 		labels[labelEgressBPS] = strconv.FormatInt(spec.EgressBitsPerSecond, 10)
 	}
+	if spec.Slot != "" {
+		labels[labelSlot] = spec.Slot
+	}
 	return withUsernsLabel(labels, spec.Userns)
 }
 

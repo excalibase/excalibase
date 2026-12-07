@@ -35,6 +35,8 @@ const (
 	labelGeneration = "excalibase.disk-generation"
 	// labelUserns is the app's user range "base:size"; absent on what runs in the shared one.
 	labelUserns = "excalibase.userns"
+	// labelSlot is the slot a blue-green deploy runs in (EXC-918); a container without it runs in blue.
+	labelSlot = "excalibase.slot"
 
 	componentApp      = "app"
 	componentDiskTool = "app-disk-tool"
