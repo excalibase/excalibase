@@ -218,6 +218,7 @@ const (
 	AuthManageEndUsers  Action = "auth:ManageEndUsers"
 	AuthManageHooks     Action = "auth:ManageHooks"
 	AuthManageProviders Action = "auth:ManageProviders"
+	AuthSetSignUpPolicy Action = "auth:SetSignUpPolicy"
 	AuthUpdateSettings  Action = "auth:UpdateSettings"
 )
 

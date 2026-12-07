@@ -42,6 +42,7 @@ func TestRoleHoldsEachHandlerActionFromItsRoleUp(t *testing.T) {
 		authz.DatabaseCreateLoginRole:    roleAdmin,
 		authz.ProjectRevokeMemberAiToken: roleAdmin,
 		authz.AppReadEnvValues:           roleDeveloper,
+		authz.AuthSetSignUpPolicy:        roleAdmin,
 	}
 	if len(checkedInHandlers) != len(want) {
 		t.Errorf("%d handler actions declared, want %d", len(checkedInHandlers), len(want))
