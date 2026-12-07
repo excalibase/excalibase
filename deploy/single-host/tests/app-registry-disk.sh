@@ -57,24 +57,26 @@ if [ "\$1" = passwd ]; then
 fi
 exec $real_getent "\$@"
 SHIM
-chmod +x "$WORK/shim/id" "$WORK/shim/getent"
+chmod +x "$WORK/shim/id" "$WORK/shim/getent"; [ -z "${DEBUG_SHIM:-}" ] || { cat "$WORK/shim/getent"; cat "$WORK/subid/subuid"; }
 mapped_from() { # <first host id of the range> : a fakeuser whose uid 65533 lands on <first> + 65532
   printf 'fakeuser:%s:70000\n' "$1" >"$WORK/subid/subuid"; cp "$WORK/subid/subuid" "$WORK/subid/subgid"
 }
-shimmed() { SUBID_DIR=$WORK/subid PATH="$WORK/shim:$PATH" "$@"; }
+# shimmed <VAR=value>... -- <command>: in a subshell, with the stand-ins first on PATH.
+# shellcheck disable=SC2163
+shimmed() { ( export SUBID_DIR=$WORK/subid PATH="$WORK/shim:$PATH"; while [ "$1" != -- ]; do export "$1"; shift; done; shift; "$@" ); }
 mapped_from 0
-shimmed refused 'below 65536' --root /srv/registry --podman-user fakeuser
+shimmed -- refused 'below 65536' --root /srv/registry --podman-user fakeuser
 mapped_from 4468
-FAKE_ID=70000 shimmed refused "the platform user's own" --root /srv/registry --podman-user fakeuser
+shimmed FAKE_ID=70000 -- refused "the platform user's own" --root /srv/registry --podman-user fakeuser
 mapped_from 4469
-FAKE_GETENT_UIDS=70001 shimmed refused 'an account' --root /srv/registry --podman-user fakeuser
+shimmed FAKE_GETENT_UIDS=70001 -- refused 'an account' --root /srv/registry --podman-user fakeuser
 # Ids this big are printed whole, not as 4e+09.
 mapped_from 3999934468
-FAKE_GETENT_UIDS=4000000000 shimmed refused 'an account' --root /srv/registry --podman-user fakeuser
-FAKE_ID=abc shimmed refused 'not a number' --root /srv/registry --podman-user fakeuser
+shimmed FAKE_GETENT_UIDS=4000000000 -- refused 'an account' --root /srv/registry --podman-user fakeuser
+shimmed FAKE_ID=abc -- refused 'not a number' --root /srv/registry --podman-user fakeuser
 if [ "$(id -u)" != 0 ]; then
   mapped_from 100000
-  shimmed refused 'run as root' --root /srv/registry --size 1G --podman-user fakeuser
+  shimmed -- refused 'run as root' --root /srv/registry --size 1G --podman-user fakeuser
   never=/srv/excalibase-registry-test-$$
   refused 'run as root' --root "$never" --size 1G
   [ ! -e "$never" ] && [ ! -e "$never.img" ] || fail "a refused run left files behind"

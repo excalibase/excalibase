@@ -552,6 +552,11 @@ after `compose.app-disks.yaml` if that is there), and `docker compose up -d`.
   keeps in the volume `excalibase-platform-app-registry-key`, which
   provisioning alone mounts. zot holds the public half only. Removing that
   volume makes a new key and retires every project's pull credential.
+- **Who it runs as.** uid 65533, a uid of its own: no other service or image
+  of the install uses it (provisioning is uid 1000), so a zot escape finds no
+  other process of that host id to read the environment or files of.
+  `app-registry-disk.sh` gives the disk to that uid. A disk made before this
+  (uid 1000): as root, `chown -R 65533:65533 <root>` and run `init.sh` again.
 - **Where images live.** On the mount `app-registry-disk.sh` makes: a file
   (`<root>.img`, sparse) holding an ext4 filesystem of the size given, mounted
   `nosuid,nodev,noexec`. The registry cannot grow past it. The directory

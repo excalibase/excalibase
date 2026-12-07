@@ -211,7 +211,10 @@ jobs:
         run: |
           sudo sh deploy/single-host/app-registry-disk.sh --podman-user "$(id -un)" --root /srv/excalibase-registry-podman --size 1G
           sh deploy/single-host/tests/app-registry-podman.sh /srv/excalibase-registry-podman
-          sudo sh deploy/single-host/app-registry-disk.sh --remove --root /srv/excalibase-registry-podman
+      # A failed test above must not leave the mount behind for the next step.
+      - name: Registry disk on rootless Podman, removed
+        if: always()
+        run: sudo sh deploy/single-host/app-registry-disk.sh --remove --root /srv/excalibase-registry-podman
       - name: Host firewall gates provisioning and the edge (real Compose)
         run: sh deploy/single-host/tests/host-firewall-gate.sh docker
       - name: Sites deploy upload on the edge (real Caddy)

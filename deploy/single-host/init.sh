@@ -343,19 +343,28 @@ if [ -n "$app_registry" ]; then
          exit 1 ;;
     esac
   done
-  # Rootless Podman: the registry is uid 1000 in its container, one of this user's subordinate ids on the
-  # host. A disk owned by anyone else is one it cannot write.
+  # The registry is uid 65533 in its container, a uid no other service or image runs as, and the disk must be its
+  # own or it cannot write it. On rootless Podman that uid is one of this user's subordinate ids on the host.
+  registry_uid=65533
   if [ "$engine" = podman ]; then
-    registry_uid=$(${PODMAN_UID_MAP:-podman unshare cat /proc/self/uid_map} 2>/dev/null | awk '$1 <= 1000 && 1000 < $1 + $3 {print $2 + 1000 - $1; exit}')
+    registry_uid=$(${PODMAN_UID_MAP:-podman unshare cat /proc/self/uid_map} 2>/dev/null | awk '$1 <= 65533 && 65533 < $1 + $3 {printf "%.0f", $2 + 65533 - $1; exit}')
     if [ -z "$registry_uid" ]; then
-      echo "init.sh: could not read which host id this user's containers run uid 1000 as (podman unshare cat /proc/self/uid_map); --app-registry needs it" >&2
+      echo "init.sh: could not read which host id this user's containers run uid 65533 as (podman unshare cat /proc/self/uid_map); --app-registry needs it" >&2
       exit 1
     fi
-    registry_owner=$(stat -c %u "$app_registry_root" 2>/dev/null || true)
-    if [ "$registry_owner" != "$registry_uid" ]; then
-      echo "init.sh: $app_registry_root belongs to uid ${registry_owner:-nobody known}; on rootless Podman the registry writes it as uid $registry_uid. As root: ./app-registry-disk.sh --podman-user $(id -un) --root $app_registry_root (a disk made for Docker: chown -R it to $registry_uid first), then run this again." >&2
-      exit 1
+  fi
+  registry_owner=$(stat -c %u "$app_registry_root" 2>/dev/null || true)
+  if [ -n "$registry_owner" ] && [ "$registry_owner" != "$registry_uid" ]; then
+    if [ "$engine" = podman ]; then
+      echo "init.sh: $app_registry_root belongs to uid $registry_owner; on rootless Podman the registry writes it as uid $registry_uid. As root: ./app-registry-disk.sh --podman-user $(id -un) --root $app_registry_root (a disk made for another uid: chown -R it to $registry_uid first), then run this again." >&2
+    else
+      echo "init.sh: $app_registry_root belongs to uid $registry_owner; the registry writes it as uid $registry_uid. As root: ./app-registry-disk.sh --uid $registry_uid --root $app_registry_root (a disk made for another uid: chown -R it to $registry_uid first), then run this again." >&2
     fi
+    exit 1
+  fi
+  if [ "$engine" = podman ] && [ -z "$registry_owner" ]; then
+    echo "init.sh: $app_registry_root belongs to uid nobody known; on rootless Podman the registry writes it as uid $registry_uid. As root: ./app-registry-disk.sh --podman-user $(id -un) --root $app_registry_root, then run this again." >&2
+    exit 1
   fi
   registry="# The registry of built images keeps them on this capped disk (EXC-677).
 APP_REGISTRY_ROOT=$app_registry_root"

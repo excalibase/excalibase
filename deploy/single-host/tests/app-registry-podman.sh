@@ -25,7 +25,7 @@ ALPINE=$(mirror_ref docker.io/library/alpine:3.20@sha256:d9e853e87e55526f6b2917d
 NAME=excalibase-registry-podman-test-$$
 WORK=$(mktemp -d)
 ZOT_UID=${RUN_AS%%:*}
-mapped=$(podman unshare awk -v id="$ZOT_UID" '$1 <= id && id < $1 + $3 {printf "%d", $2 + id - $1; exit}' /proc/self/uid_map)
+mapped=$(podman unshare awk -v id="$ZOT_UID" '$1 <= id && id < $1 + $3 {printf "%.0f", $2 + id - $1; exit}' /proc/self/uid_map)
 [ -n "$mapped" ] || fail "this user's containers have no uid $ZOT_UID (no subordinate ids?)"
 
 ROOT=${1:-}

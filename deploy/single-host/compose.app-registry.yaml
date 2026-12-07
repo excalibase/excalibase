@@ -48,8 +48,10 @@ services:
     image: ghcr.io/project-zot/zot-minimal-linux-amd64:v2.1.22@sha256:27729292c45f1dc0a323b69292d15cc13a5ca4b8bf05f81106e7f89a2b1abd08
     container_name: excalibase-app-registry
     command: ["serve", "/etc/zot/config.json"]
-    # The uid app-registry-disk.sh gives the disk to; on rootless Podman, the host id this maps to (--podman-user).
-    user: "1000:1000"
+    # A uid of its own: no other service or image of this bundle runs as it (app_registry_check.py), so a zot
+    # escape on either engine finds no other process of the same host id. The uid app-registry-disk.sh gives the
+    # disk to; on rootless Podman, the host id this maps to (--podman-user).
+    user: "65533:65533"
     volumes:
       - ./app-registry/config.json:/etc/zot/config.json:ro,z
       # The public half only: zot verifies tokens and can sign none.

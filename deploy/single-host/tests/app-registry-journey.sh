@@ -59,7 +59,7 @@ app_registry_journey() {
   # Rootless Podman: on the host the registry is neither root nor the platform's user, but the id its uid 65533 maps to.
   if [ "$ENGINE" = podman ]; then
     owner=$(stat -c %u "$REGISTRY_ROOT/store" 2>/dev/null)
-    mapped=$(podman unshare awk '$1 <= 65533 && 65533 < $1 + $3 {printf "%d", $2 + 65533 - $1}' /proc/self/uid_map)
+    mapped=$(podman unshare awk '$1 <= 65533 && 65533 < $1 + $3 {printf "%.0f", $2 + 65533 - $1}' /proc/self/uid_map)
     [ -n "$owner" ] && [ "$owner" = "$mapped" ] && [ "$owner" != 0 ] && [ "$owner" != "$(id -u)" ] \
       && ok "on the host the registry's files belong to uid $owner, not to root or the platform's user" \
       || ko "the registry's files belong to uid '$owner' on the host, want $mapped"

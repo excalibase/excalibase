@@ -5,16 +5,17 @@
 # file itself, so run this as root, once, before init.sh --app-registry; it is safe to run again and
 # never formats a file that is already there.
 #
-#   sudo ./app-registry-disk.sh [--root /var/lib/excalibase-app-registry] [--size 20G] [--uid 1000]
+#   sudo ./app-registry-disk.sh [--root /var/lib/excalibase-app-registry] [--size 20G] [--uid 65533]
 #   sudo ./app-registry-disk.sh --podman-user USER [--root /var/lib/excalibase-app-registry] [--size 20G]
 #   sudo ./app-registry-disk.sh --remove [--root /var/lib/excalibase-app-registry]
 #
 # --size is whole gigabytes, 1G or more, and is read only when the file is made. To grow it later: stop
 # the registry, --remove, `truncate -s <new size> <root>.img`, `e2fsck -f <root>.img`, `resize2fs <root>.img`,
 # then run this again.
-# --uid owns the filesystem's root: the user the registry runs as (1000 in compose.app-registry.yaml).
+# --uid owns the filesystem's root: the user the registry runs as (65533 in compose.app-registry.yaml, a uid
+# no other service or image of the bundle uses).
 # --podman-user: the platform's user on a rootless Podman host. The disk then belongs to the host id that
-# user's containers run uid 1000 as (from /etc/subuid and /etc/subgid), so the registry is neither root nor
+# user's containers run uid 65533 as (from /etc/subuid and /etc/subgid), so the registry is neither root nor
 # the platform's user on the host, and the mount is ordered before that user's services instead of Docker.
 # --remove unmounts the disk and takes back what this script put into the host's boot (the mount unit and
 # Docker's ordering after it, or the fstab line). <root>.img and the images in it stay; delete the file to
@@ -24,7 +25,8 @@ set -eu
 
 root=/var/lib/excalibase-app-registry
 size=20G
-uid=1000
+registry_uid=65533
+uid=$registry_uid
 uid_given=
 podman_user=
 remove=
@@ -61,23 +63,45 @@ case $uid in
 esac
 gid=$uid
 waits=docker.service
-# mapped_id <file>: the host id uid 1000 has in the user's containers: container ids from 1 on take the user's ranges in order.
+# mapped_id <file>: the host id uid $registry_uid has in the user's containers: container ids from 1 on take the user's ranges in
+# order. printf %.0f, or awk prints a big id as 4e+09 (and mawk clamps %d at 2^31).
 mapped_id() {
-  awk -F: -v user="$podman_user" -v id="$user_id" 'BEGIN { next_id = 1 }
-    $1 == user || $1 == id { if (1000 < next_id + $3) { print $2 + 1000 - next_id; exit } next_id += $3 }' "$1" 2>/dev/null || true
+  awk -F: -v user="$podman_user" -v id="$user_id" -v want="$registry_uid" 'BEGIN { next_id = 1 }
+    $1 == user || $1 == id { if (want < next_id + $3) { printf "%.0f", $2 + want - next_id; exit } next_id += $3 }' "$1" 2>/dev/null || true
+}
+# usable_id <id> <what>: a host id that is a number, outside every account's range, not root's and not the platform user's.
+usable_id() {
+  case $1 in
+    '' | *[!0-9]*) echo "app-registry-disk.sh: the host id for $2 is '$1', not a number" >&2; exit 2 ;;
+  esac
+  if [ "$1" -lt 65536 ]; then
+    echo "app-registry-disk.sh: the host id for $2 is $1, below 65536, where accounts live; $podman_user's range in /etc/subuid and /etc/subgid is not one for containers" >&2; exit 2
+  fi
+  if [ "$1" = "$user_id" ]; then
+    echo "app-registry-disk.sh: the host id for $2 is $1, the platform user's own; the registry must not be that user" >&2; exit 2
+  fi
+  if getent passwd "$1" >/dev/null 2>&1; then
+    echo "app-registry-disk.sh: the host id for $2 is $1, an account on this host (getent passwd); the registry must be no one's" >&2; exit 2
+  fi
 }
 if [ -n "$podman_user" ]; then
   [ -z "$uid_given" ] || { echo "app-registry-disk.sh: --podman-user works out the disk's owner; give it or --uid, not both" >&2; exit 2; }
   case $podman_user in
+    -*) echo "app-registry-disk.sh: --podman-user must not start with -" >&2; exit 2 ;;
     *[!A-Za-z0-9._-]*) echo "app-registry-disk.sh: --podman-user must be a clean user name" >&2; exit 2 ;;
   esac
-  user_id=$(id -u "$podman_user" 2>/dev/null) || { echo "app-registry-disk.sh: no user $podman_user on this host" >&2; exit 2; }
+  user_id=$(id -u -- "$podman_user" 2>/dev/null) || { echo "app-registry-disk.sh: no user $podman_user on this host" >&2; exit 2; }
+  case $user_id in
+    '' | *[!0-9]*) echo "app-registry-disk.sh: the id of $podman_user is '$user_id', not a number" >&2; exit 2 ;;
+  esac
   [ "$user_id" != 0 ] || { echo "app-registry-disk.sh: the platform user is not root: rootful Podman is not supported" >&2; exit 2; }
   uid=$(mapped_id "${SUBID_DIR:-/etc}/subuid")
   gid=$(mapped_id "${SUBID_DIR:-/etc}/subgid")
   if [ -z "$uid" ] || [ -z "$gid" ]; then
-    echo "app-registry-disk.sh: $podman_user has no id for uid 1000 of its containers in ${SUBID_DIR:-/etc}/subuid and subgid; rootless Podman needs those ranges (see init.sh --grow-subids)" >&2; exit 2
+    echo "app-registry-disk.sh: $podman_user has no id for uid $registry_uid of its containers in ${SUBID_DIR:-/etc}/subuid and subgid; rootless Podman needs those ranges (see init.sh --grow-subids)" >&2; exit 2
   fi
+  usable_id "$uid" "uid $registry_uid"
+  usable_id "$gid" "gid $registry_uid"
   waits=user@$user_id.service
 fi
 [ "$(id -u)" = 0 ] || { echo "app-registry-disk.sh: run as root" >&2; exit 1; }
