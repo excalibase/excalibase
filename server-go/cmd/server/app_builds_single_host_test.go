@@ -94,29 +94,41 @@ func TestEnableAppBuilds_RefusesASingleHostWhoseEngineDoesNotAnswer(t *testing.T
 	}
 }
 
-// A single host with the flag on and no registry of built images says how to get one and builds sites as before;
-// a cluster in that state stops the boot (TestAppBuildsBlocked).
-func TestAppBuilds_SingleHostWithoutARegistrySaysSoAndStaysOff(t *testing.T) {
-	cfg := singleHostGitBuildConfig(t)
+// A single host with the flag on that still builds no apps says why, and builds sites as before; a cluster
+// whose registry cannot issue stops the boot (TestAppBuildsBlocked).
+func TestAppBuilds_SingleHostThatStaysOffNamesTheRealReason(t *testing.T) {
 	guard, err := appregistry.NewInternal(appregistrytest.Host, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, internal := range map[string]*appregistry.Internal{"no registry": nil, "a registry that only guards": guard} {
-		if err := appBuildsBlocked(cfg, internal); err != nil {
+	siteBuildsOff := singleHostGitBuildConfig(t)
+	siteBuildsOff.DarkFeatures = []features.Feature{features.AppGitBuilds}
+	for name, tc := range map[string]struct {
+		cfg      config.AppConfig
+		internal *appregistry.Internal
+		want     string
+	}{
+		"no registry":                 {singleHostGitBuildConfig(t), nil, "--app-registry"},
+		"a registry that only guards": {singleHostGitBuildConfig(t), guard, "APP_REGISTRY_TOKEN_KEY_FILE"},
+		"site builds off":             {siteBuildsOff, guard, "FEATURE_SINGLEHOSTBUILDS"},
+	} {
+		if err := appBuildsBlocked(tc.cfg, tc.internal); err != nil {
 			t.Errorf("%s: the boot would stop: %v", name, err)
 		}
 		var logged bytes.Buffer
 		previous := log.Writer()
 		log.SetOutput(&logged)
-		args := appBuildTestArgs(t, cfg, internal, nil)
-		wired := wireAppBuilds(cfg, singleHostBuildHost{runner: unreachableBuildRunner(t, cfg)}, nil, nil, nil, args.apps)
+		args := appBuildTestArgs(t, tc.cfg, tc.internal, nil)
+		wired := wireAppBuilds(tc.cfg, singleHostBuildHost{runner: unreachableBuildRunner(t, tc.cfg)}, nil, nil, nil, args.apps)
 		log.SetOutput(previous)
 		if wired {
 			t.Errorf("%s: app builds wired", name)
 		}
-		if !strings.Contains(logged.String(), "--app-registry") {
-			t.Errorf("%s: the log does not name --app-registry: %q", name, logged.String())
+		if !strings.Contains(logged.String(), tc.want) {
+			t.Errorf("%s: the log does not name %s: %q", name, tc.want, logged.String())
+		}
+		if name != "no registry" && strings.Contains(logged.String(), "no registry") {
+			t.Errorf("%s: the log blames the registry's absence: %q", name, logged.String())
 		}
 	}
 	// With the flag off nothing is said.
