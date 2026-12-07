@@ -10,7 +10,9 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/handler"
+	"github.com/excalibase/provisioning-poc/internal/k8s"
 	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
+	"github.com/excalibase/provisioning-poc/internal/provisioner"
 	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
@@ -68,4 +70,14 @@ func buildContainerProjects(sqlStore storage.PlatformStore, provSvc *service.Pro
 		return limit, err
 	}
 	return handler.NewContainerProjectHandler(projects, sqlStore, limit)
+}
+
+// newProvisioningService builds provisioning over the platform store and gives it the store's project
+// containers, which it adds databases to (EXC-946). The file store holds none.
+func newProvisioningService(store storage.InstanceStore, factory *provisioner.Factory, k8sClient k8s.KubeClient) *service.ProvisioningService {
+	provSvc := service.NewProvisioningService(store, factory, k8sClient)
+	if containers, ok := store.(storage.ProjectWriteStore); ok {
+		provSvc.SetContainerStore(containers)
+	}
+	return provSvc
 }

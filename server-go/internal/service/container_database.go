@@ -1,0 +1,275 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"time"
+
+	"github.com/excalibase/provisioning-poc/internal/config"
+	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/features"
+	"github.com/excalibase/provisioning-poc/internal/metrics"
+	"github.com/excalibase/provisioning-poc/internal/provisioner"
+	"github.com/excalibase/provisioning-poc/internal/storage"
+)
+
+// EXC-946: a project container holds databases. One added to a container is a database row of its own,
+// built in a namespace of its own that is fenced to the container's apps, and it fails, is retried and is
+// deleted as every database with its own namespace is. Only its admission differs: it takes no project
+// slot, and a second one in the container needs FEATURE_MULTI_DATABASE.
+
+// SetContainerStore gives the service the project containers. Without it nothing is added to a container.
+func (s *ProvisioningService) SetContainerStore(containers storage.ProjectWriteStore) {
+	s.containers = containers
+}
+
+// AddContainerDatabase adds a database to the container and answers once it is built, or FAILED with the
+// reason on its row. A container that still holds the database-less stub it was created as gets its
+// database in the stub, as POST .../database on the stub does.
+func (s *ProvisioningService) AddContainerDatabase(ctx context.Context, containerID string, req domain.ProvisioningRequest) (*domain.ProvisioningResponse, error) {
+	// The caller waits for the answer but does not own the build or its lease.
+	ctx = context.WithoutCancel(ctx)
+	add, release, err := s.admitContainerDatabase(ctx, containerID, req)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	return add.build(ctx)
+}
+
+// AddContainerDatabaseInBackground admits the add as AddContainerDatabase does and answers as soon as the
+// database is recorded PROVISIONING; the build runs on, holding its lease, and its outcome is on the row.
+func (s *ProvisioningService) AddContainerDatabaseInBackground(ctx context.Context, containerID string, req domain.ProvisioningRequest) (*domain.ProvisioningResponse, error) {
+	ctx = context.WithoutCancel(ctx)
+	add, release, err := s.admitContainerDatabase(ctx, containerID, req)
+	if err != nil {
+		return nil, err
+	}
+	accepted := projectResponse(add.inst)
+	s.startInBackground(func() {
+		defer release()
+		if _, err := add.build(ctx); err != nil {
+			log.Printf("database add of %s to %s did not finish: %v", accepted.ProjectID, containerID, err)
+		}
+	})
+	return accepted, nil
+}
+
+func (s *ProvisioningService) admitContainerDatabase(ctx context.Context, containerID string, req domain.ProvisioningRequest) (*admittedProject, func(), error) {
+	if s.containers == nil {
+		return nil, nil, errStoreCannotAddDatabase
+	}
+	if err := s.checkAddRequest(req); err != nil {
+		return nil, nil, err
+	}
+	container, err := s.openContainer(ctx, containerID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := s.orgGuard.CheckOrg(ctx, container.OrgID); err != nil {
+		return nil, nil, err
+	}
+	stub, held, err := s.databasesOf(ctx, container.ID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if stub != "" {
+		return s.admitDatabaseAdd(ctx, stub, req)
+	}
+	// Refused here before anything is prepared for the database; the store decides again under the org lock.
+	if held > 0 && !features.Enabled(ctx, s.flags, features.MultiDatabase) {
+		return nil, nil, fmt.Errorf("container %s: %w", container.ID, storage.ErrProjectHasDatabase)
+	}
+	start := time.Now()
+	add, release, err := s.admitNewContainerDatabase(ctx, container, req, start)
+	if err != nil {
+		metrics.ObserveProvision(start, err)
+	}
+	return add, release, err
+}
+
+// checkAddRequest refuses an add that names more than database settings, or settings no database can have.
+func (s *ProvisioningService) checkAddRequest(req domain.ProvisioningRequest) error {
+	if req.NoDatabase || req.ProjectName != "" || req.OrgID != "" {
+		return ErrAddDatabaseRequest
+	}
+	if err := validateDatabaseRequest(req); err != nil {
+		return fmt.Errorf(wrappedPair, ErrDatabaseRequestInvalid, err)
+	}
+	return s.requireDocumentDBInstalled(req)
+}
+
+// openContainer reads a container that may take a database. An id that is not a container's, an unknown
+// one and a container that is closing all answer the same not-found.
+func (s *ProvisioningService) openContainer(ctx context.Context, containerID string) (*domain.Project, error) {
+	if !domain.IsContainerID(containerID) {
+		return nil, fmt.Errorf(namedFormat, ErrProjectNotFound, containerID)
+	}
+	container, err := s.containers.FindProject(ctx, containerID)
+	if errors.Is(err, storage.ErrContainerNotFound) || (err == nil && (container == nil || container.Status != domain.ProjectActive)) {
+		return nil, fmt.Errorf(namedFormat, ErrProjectNotFound, containerID)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%w: read container %s: %v", ErrProjectStoreUnavailable, containerID, err)
+	}
+	return container, nil
+}
+
+// databasesOf is what the container holds: the id of the database-less stub an add fills (or ""), and how
+// many databases besides it. A read replica and a database being removed are not counted, as in the store.
+func (s *ProvisioningService) databasesOf(ctx context.Context, containerID string) (string, int, error) {
+	services, err := s.containers.ServicesOfProject(ctx, containerID)
+	if err != nil {
+		return "", 0, fmt.Errorf("%w: list the services of %s: %v", ErrProjectStoreUnavailable, containerID, err)
+	}
+	stub, held := "", 0
+	for _, service := range services {
+		if service.Kind != domain.ServiceDatabase {
+			continue
+		}
+		row, err := s.store.FindByProjectID(service.ID)
+		if err != nil {
+			return "", 0, fmt.Errorf("%w: read database %s: %v", ErrProjectStoreUnavailable, service.ID, err)
+		}
+		switch {
+		case row == nil || row.IsReadReplica() || domain.IsDeletionStatus(row.Status):
+		case stub == "" && row.NoDatabase && row.Status == string(domain.StatusActive):
+			stub = row.ProjectID
+		default:
+			held++
+		}
+	}
+	return stub, held, nil
+}
+
+// admitNewContainerDatabase writes the database's row under the org lock, which is what admits it to the
+// container and the plan budget, before any cluster resource exists. The lease is taken before the row
+// commits, so nothing else can act on a database that is still being built.
+func (s *ProvisioningService) admitNewContainerDatabase(ctx context.Context, container *domain.Project, req domain.ProvisioningRequest, start time.Time) (*admittedProject, func(), error) {
+	req.OrgID, req.OwnerID = container.OrgID, container.OwnerID
+	inst, prov, tier, err := s.prepareContainerDatabase(ctx, container, &req)
+	if err != nil {
+		return nil, nil, err
+	}
+	release, claimed, err := s.claimer().Claim(ctx, inst.ProjectID, OperationAddDatabase)
+	if err != nil {
+		return nil, nil, fmt.Errorf("claim database for %s: %w", OperationAddDatabase, err)
+	}
+	if !claimed {
+		return nil, nil, fmt.Errorf(banBusyFormat, ErrProjectOperationRunning, inst.ProjectID)
+	}
+	if err := s.insertContainerDatabase(ctx, inst, container.ID); err != nil {
+		release()
+		return nil, nil, err
+	}
+	req.ProjectName = inst.ProjectID
+	if inst.DeploymentMode == domain.ModeK8s {
+		req.ContainerID = container.ID
+	}
+	return &admittedProject{svc: s, start: start, inst: inst, req: req, prov: prov, tier: tier,
+		fail: s.handleProvisionFailure}, release, nil
+}
+
+func (s *ProvisioningService) prepareContainerDatabase(ctx context.Context, container *domain.Project, req *domain.ProvisioningRequest) (*domain.DatabaseInstance, provisioner.DatabaseProvisioner, config.TierConfig, error) {
+	tierType, err := s.orgTier(ctx, container.OrgID)
+	if err != nil {
+		return nil, nil, config.TierConfig{}, err
+	}
+	tier, err := s.databaseTier(ctx, req, tierType)
+	if err != nil {
+		if errors.Is(err, config.ErrTenantParameter) || errors.Is(err, ErrBackupStoreChosenByPlatform) {
+			err = fmt.Errorf(wrappedPair, ErrDatabaseRequestInvalid, err)
+		}
+		return nil, nil, config.TierConfig{}, err
+	}
+	databaseID, err := s.generateUniqueProjectRef()
+	if err != nil {
+		return nil, nil, config.TierConfig{}, err
+	}
+	prov, major, err := s.admitDatabase(ctx, req, tierType, tier, databaseID)
+	if err != nil {
+		return nil, nil, config.TierConfig{}, err
+	}
+	inst := newDatabaseRow(databaseID, container.Name, container.OrgID, container.OwnerID, tierType, s.deploymentMode())
+	applyDatabaseChoices(inst, *req, tier, major)
+	return inst, prov, tier, nil
+}
+
+// newDatabaseRow is the row of a database about to be built, in the namespace named after it.
+func newDatabaseRow(id, name, orgID, ownerID string, tier domain.TierType, mode domain.DeploymentMode) *domain.DatabaseInstance {
+	return &domain.DatabaseInstance{
+		ProjectID:      id,
+		Infra:          domain.NewInfraNames(id),
+		ProjectName:    name,
+		OrgID:          orgID,
+		OwnerID:        ownerID,
+		Tier:           tier,
+		DeploymentMode: mode,
+		Namespace:      fmt.Sprintf(namespaceFormat, orgID, id),
+		Status:         string(domain.StatusProvisioning),
+		CurrentStage:   domain.StageValidating,
+		CreatedAt:      &domain.FlexTime{Time: time.Now()},
+	}
+}
+
+// errStubAppeared is an add that found a stub in the container only inside the transaction: a stub is
+// filled through its own lease, so nothing is written and the caller tries again.
+var errStubAppeared = fmt.Errorf("%w: the project's first database is being set up", ErrProjectOperationRunning)
+
+func (s *ProvisioningService) insertContainerDatabase(ctx context.Context, inst *domain.DatabaseInstance, containerID string) error {
+	more := features.Enabled(ctx, s.flags, features.MultiDatabase)
+	err := s.containers.WithV2Writer(ctx, func(w storage.ProjectWriter) error {
+		id, err := w.InsertContainerDatabase(ctx, inst, containerID, more)
+		if err == nil && id != inst.ProjectID {
+			return errStubAppeared
+		}
+		return err
+	})
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, storage.ErrContainerNotFound):
+		return fmt.Errorf(namedFormat, ErrProjectNotFound, containerID)
+	case errors.Is(err, storage.ErrProjectHasDatabase), errors.Is(err, storage.ErrProjectExists),
+		errors.Is(err, ErrProjectOperationRunning), isPlanBudgetRefusal(err):
+		return err
+	default:
+		return fmt.Errorf("%w: add database to %s: %v", ErrProjectStoreUnavailable, containerID, err)
+	}
+}
+
+// errContainersNotWired is a store that holds containers which the service was never given: whether a
+// namespace is a database's own cannot be read, and it is not guessed.
+var errContainersNotWired = errors.New("the project containers were not given to provisioning")
+
+// createNamespace makes the namespace a database's row names, again: a database namespace fenced to
+// containerID, or a project namespace when containerID is empty (see databaseNamespaceContainer).
+func (s *ProvisioningService) createNamespace(ctx context.Context, inst *domain.DatabaseInstance, containerID string) error {
+	if containerID != "" {
+		return s.k8sClient.CreateDatabaseNamespace(ctx, inst.Namespace, inst.OrgID, containerID)
+	}
+	return s.k8sClient.CreateProjectNamespace(ctx, inst.Namespace, inst.OrgID)
+}
+
+// databaseNamespaceContainer is the container a database namespace is fenced to, or "" for a row that
+// lives in its project's namespace (its container's own namespace, where the project's apps run). It is
+// read and never guessed: a container that cannot be read is an error. Only a store that holds no
+// containers at all (the file store) has none to read.
+func (s *ProvisioningService) databaseNamespaceContainer(ctx context.Context, inst *domain.DatabaseInstance) (string, error) {
+	if s.containers == nil {
+		if _, holds := s.store.(storage.ProjectReader); holds {
+			return "", errContainersNotWired
+		}
+		return "", nil
+	}
+	container, err := s.containers.ProjectForDatabase(ctx, inst.ProjectID)
+	if err != nil {
+		return "", fmt.Errorf("read the container of %s: %w", inst.ProjectID, err)
+	}
+	if container.Namespace == inst.Namespace {
+		return "", nil
+	}
+	return container.ID, nil
+}
