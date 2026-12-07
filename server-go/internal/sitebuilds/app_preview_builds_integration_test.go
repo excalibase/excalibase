@@ -203,14 +203,19 @@ func claimsBuild(t *testing.T, store *sitebuilds.PostgresStore, id string) bool 
 	return false
 }
 
+type finishedBuildRow struct {
+	id, appID, preview, status, commit, deploy string
+	finished                                   time.Duration
+}
+
 // insertFinishedAppPreviewBuild writes a finished build of the preview, finished the given time ago, with or without a deploy.
-func insertFinishedAppPreviewBuild(t *testing.T, h *sitebuildstest.Harness, appID, preview, id, status, commit, deploy string, finished time.Duration) {
+func insertFinishedAppPreviewBuild(t *testing.T, h *sitebuildstest.Harness, row finishedBuildRow) {
 	t.Helper()
 	if _, err := h.SQL().Exec(`INSERT INTO site_builds (id, kind, app_id, project_id, status, trigger, commit_sha, settings, cpu_millis, memory,
 		disk, timeout_seconds, project_concurrency, requested_by, app_preview_id, container_id, deploy_id, finished_at)
 		VALUES ($1, 'app', $2, $3, $4, 'preview', $5, '{}', 1, '1Gi', '1Gi', 1, 1, 'u', $6,
 		(SELECT container_id FROM apps WHERE project_id = $3 AND id = $2), NULLIF($7, ''), NOW() - make_interval(secs => $8))`,
-		id, appID, h.Project, status, commit, preview, deploy, finished.Seconds()); err != nil {
+		row.id, row.appID, h.Project, row.status, row.commit, row.preview, row.deploy, row.finished.Seconds()); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -242,7 +247,7 @@ func TestPreviewDeploysWaiting_OnlyABuildWhosePreviewStillBuildsItsCommit(t *tes
 		t.Fatal(err)
 	}
 	insert := func(id, status, commit, deploy string) {
-		insertFinishedAppPreviewBuild(t, h, appID, appPreview, id, status, commit, deploy, time.Minute)
+		insertFinishedAppPreviewBuild(t, h, finishedBuildRow{id: id, appID: appID, preview: appPreview, status: status, commit: commit, deploy: deploy, finished: time.Minute})
 	}
 	insert("w-wanted", "SUCCEEDED", held.CommitSHA, "dep-1")
 	insert("w-other-commit", "SUCCEEDED", "another", "dep-2")
