@@ -4,7 +4,7 @@
 # created and used, it is paused, resumed, backed up and restored into a new
 # project that serves Mongo again and in place, and deleting the copy stops both
 # containers. Its two host ports and its CA stay the same throughout (EXC-594).
-# Needs from boot-smoke.sh: c ok ko DOCKER PORT T ORG W.
+# Needs from boot-smoke.sh: c ok ko DOCKER PORT T ORG W TESTS.
 
 MONGO_IMAGE=$(mirror_ref docker.io/library/mongo@sha256:d0d926f94df099bff534b7ee5b5986458131a22489dfff8664509af0c1e2ca9c)
 DAPI=https://studio.localhost:$PORT/api
@@ -20,16 +20,13 @@ wait_status() {
   done
   echo "$st"
 }
-# mongo <project> <user> <password> <script>: mongosh on the host's network,
+# mongo <project> <user> <password> <script>: mongosh on the host (mongo-client.sh),
 # verifying the gateway against the CA Studio hands out for the project.
+. "$TESTS/mongo-client.sh"
 mongo() {
-  local endpoint ca port
+  local endpoint
   endpoint=$(dapi "$DAPI/projects/$1/db-endpoint")
-  ca=$(echo "$endpoint" | djson 'd["caCertificate"]')
-  port=$(echo "$endpoint" | djson 'd["mongoPort"]')
-  $DOCKER run --rm --network host -e CA="$ca" -e MUSER="$2" -e MPASS="$3" --entrypoint bash "$MONGO_IMAGE" -c \
-    'printf "%s" "$CA" > /tmp/ca.crt && mongosh --quiet --host 127.0.0.1 --port '"$port"' --tls --tlsCAFile /tmp/ca.crt \
-       --authenticationMechanism SCRAM-SHA-256 -u "$MUSER" -p "$MPASS" --eval "$0"' "$4" 2>&1
+  mongo_shell "$(echo "$endpoint" | djson 'd["mongoPort"]')" "$(echo "$endpoint" | djson 'd["caCertificate"]')" "$2" "$3" "$4"
 }
 
 # endpoint_of <project>: its Postgres port, Mongo port and a digest of its CA.

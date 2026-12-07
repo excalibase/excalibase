@@ -508,6 +508,16 @@ var ErrOrgHasProjects = errors.New("organization still has projects")
 // is not a member of the organization.
 var ErrOrgMemberNotFound = errors.New("not a member of this organization")
 
+// ErrOwnerOnly refuses a change to an owner's membership made by someone who is not an owner.
+var ErrOwnerOnly = errors.New("only an owner can change or remove an owner")
+
+// MemberChange names one membership and who is changing it.
+type MemberChange struct {
+	OrgID   string
+	ActorID string
+	UserID  string
+}
+
 // ErrLastOwner refuses a change that would leave an organization without an owner.
 var ErrLastOwner = errors.New("an organization must keep at least one owner")
 
@@ -599,8 +609,8 @@ type OrgStore interface {
 	DeleteOrg(ctx context.Context, id string) error
 
 	AddOrgMember(ctx context.Context, m *domain.OrgMember) error
-	RemoveOrgMember(ctx context.Context, orgID, userID string) error
-	UpdateOrgMemberRole(ctx context.Context, orgID, userID, role string) error
+	RemoveOrgMember(ctx context.Context, change MemberChange) error
+	UpdateOrgMemberRole(ctx context.Context, change MemberChange, role string) error
 	ListOrgMembers(ctx context.Context, orgID string) ([]*domain.OrgMember, error)
 	GetOrgMember(ctx context.Context, orgID, userID string) (*domain.OrgMember, error)
 

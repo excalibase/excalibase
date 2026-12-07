@@ -53,6 +53,7 @@ func Run(t *testing.T, newStore func(t *testing.T) storage.ProjectWriteStore) {
 		"a replica-only container takes a replica without more":   replicaOnlyContainerTakesAReplica,
 		"a filled stub keeps its own namespace":                   filledStubKeepsItsNamespace,
 		"a replica add never fills a stub":                        replicaAddNeverFillsAStub,
+		"a failed add is recorded on the container and cleared":   addFailureRecordedAndCleared,
 	}
 	for name, run := range cases {
 		t.Run(name, func(t *testing.T) { run(t, newStore(t)) })
@@ -600,5 +601,30 @@ func replicaAddNeverFillsAStub(t *testing.T, store storage.ProjectWriteStore) {
 	}
 	if id, err := addContainerDatabase(t, store, newDatabase(newDB, orgOne), project.ID, false); err != nil || id != stubDB {
 		t.Fatalf("the stub must still be there to fill: %q %v", id, err)
+	}
+}
+
+// EXC-943: a container made by the API is native, and keeps why its last add failed until the next add clears it.
+func addFailureRecordedAndCleared(t *testing.T, store storage.ProjectWriteStore) {
+	ctx := context.Background()
+	project := newProject(orgOne)
+	write(t, store, func(w storage.ProjectWriter) error { return w.CreateProject(ctx, project) })
+	if found, err := store.FindProject(ctx, project.ID); err != nil || !found.Native || found.AddFailureReason != "" || found.AddFailureAt != nil {
+		t.Fatalf("a new container: %+v %v, want native with no failure", found, err)
+	}
+	write(t, store, func(w storage.ProjectWriter) error { return w.RecordAddFailure(ctx, project.ID, "no room on any node") })
+	if found, _ := store.FindProject(ctx, project.ID); found.AddFailureReason != "no room on any node" || found.AddFailureAt == nil {
+		t.Fatalf("after a failed add: %+v", found)
+	}
+	write(t, store, func(w storage.ProjectWriter) error { return w.RecordAddFailure(ctx, project.ID, "") })
+	if found, _ := store.FindProject(ctx, project.ID); found.AddFailureReason != "" || found.AddFailureAt != nil {
+		t.Fatalf("after the next add: %+v, want the failure cleared", found)
+	}
+	err := store.WithV2Writer(ctx, func(w storage.ProjectWriter) error { return w.RecordAddFailure(ctx, someID, "x") })
+	if !errors.Is(err, storage.ErrContainerNotFound) {
+		t.Fatalf("a container that is not there: %v", err)
+	}
+	if err := store.BareProjectWriter().RecordAddFailure(ctx, project.ID, "x"); !errors.Is(err, storage.ErrV2WriteOutsideTransaction) {
+		t.Fatalf("outside a transaction: %v", err)
 	}
 }

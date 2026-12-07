@@ -197,7 +197,7 @@ jobs:
           sudo sysctl -w net.bridge.bridge-nf-call-iptables=1 net.bridge.bridge-nf-call-ip6tables=1
       - name: Hardening, init, preflight and bootstrap
         run: |
-          for t in single-host edge-listener init-env app-registry-disk subids preflight bootstrap host-firewall tenants-cli; do
+          for t in single-host edge-listener init-env app-registry-disk subids preflight bootstrap host-firewall tenants-cli smoke-cleanup-test mongo-client-test; do
             sh deploy/single-host/tests/$t.sh
           done
       # As root, for real: a capped loop disk made, checked and removed under /srv (EXC-677).
