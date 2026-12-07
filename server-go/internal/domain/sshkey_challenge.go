@@ -21,6 +21,13 @@ const (
 	SSHKeyChallengeNonceBytes = 32
 
 	sshChallengePrefix = SSHKeyAddNamespace + ":v1"
+
+	// SSHKeyConfirmTTL is how long the mailed link of an account with no
+	// password can activate the key it proved.
+	SSHKeyConfirmTTL = 30 * time.Minute
+	// A key's owner is reminded this many days before it expires, twice.
+	SSHKeyExpiryFirstReminderDays = 14
+	SSHKeyExpiryLastReminderDays  = 3
 )
 
 // ErrInvalidSSHChallenge is a challenge that cannot be built from its parts.

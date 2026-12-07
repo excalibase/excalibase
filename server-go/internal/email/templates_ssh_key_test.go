@@ -101,3 +101,57 @@ func TestBuildSSHKeyNoticeEmail_DefaultsTheProductName(t *testing.T) {
 		t.Fatalf("subject = %q, %v", msg.Subject, err)
 	}
 }
+
+func TestBuildSSHKeyConfirmEmail_CarriesTheLinkAndTheKey(t *testing.T) {
+	data := sshKeyNotice(true)
+	data.ConfirmURL, data.ExpiresMin = "https://studio.example.test/account/ssh-keys/confirm?token=abc", 30
+	msg, err := BuildSSHKeyConfirmEmail(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if msg.Subject != "Confirm the SSH key for your Excalibase account" || msg.Tags["template"] != "ssh_key_confirm" {
+		t.Fatalf("subject %q, tags %v", msg.Subject, msg.Tags)
+	}
+	for _, body := range []string{msg.HTMLBody, msg.TextBody} {
+		for _, want := range []string{"confirm?token=abc", "SHA256:nThbg6kXUpJWGl7E1IGOCspRomTxdCARLviKw6E5SY8", "30 minutes", "laptop", "did not"} {
+			if !strings.Contains(body, want) {
+				t.Errorf("body lacks %q:\n%s", want, body)
+			}
+		}
+	}
+	data.ConfirmURL = "javascript:alert(1)"
+	if _, err := BuildSSHKeyConfirmEmail(data); err == nil {
+		t.Fatal("built with a link that is not https")
+	}
+	data.ConfirmURL = ""
+	if _, err := BuildSSHKeyConfirmEmail(data); err == nil {
+		t.Fatal("built with no link")
+	}
+}
+
+func TestBuildSSHKeyExpiryEmail_SaysWhenTheKeyStopsWorking(t *testing.T) {
+	data := sshKeyNotice(true)
+	data.DaysLeft = 14
+	msg, err := BuildSSHKeyExpiryEmail(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if msg.Subject != "An SSH key on your Excalibase account expires in 14 days" || msg.Tags["template"] != "ssh_key_expiring" {
+		t.Fatalf("subject %q, tags %v", msg.Subject, msg.Tags)
+	}
+	for _, body := range []string{msg.HTMLBody, msg.TextBody} {
+		for _, want := range []string{"7 December 2027", "SHA256:nThbg6kXUpJWGl7E1IGOCspRomTxdCARLviKw6E5SY8", "laptop", "tunnels", "https://studio.example.test/account/ssh-keys"} {
+			if !strings.Contains(body, want) {
+				t.Errorf("body lacks %q:\n%s", want, body)
+			}
+		}
+	}
+	data.ExpiresAt = nil
+	if _, err := BuildSSHKeyExpiryEmail(data); err == nil {
+		t.Fatal("a reminder for a key that does not expire")
+	}
+	data = sshKeyNotice(true)
+	if _, err := BuildSSHKeyExpiryEmail(data); err == nil {
+		t.Fatal("a reminder with no days left given")
+	}
+}

@@ -72,6 +72,8 @@ type StudioMFAHandler struct {
 	auth  *AuthHandler
 	now   func() time.Time
 	after afterSecondStep
+	// passwordless reads the no-password mark for Reauthenticate; nil reads every account as having a password.
+	passwordless passwordlessReader
 }
 
 // SetAfterSignIn wires the work a provider sign-in defers until the second step is done.

@@ -242,6 +242,7 @@ const (
 	SelfAcceptTerms     Action = "self:AcceptTerms"
 	SelfAddSSHKey       Action = "self:AddSSHKey"
 	SelfChallengeSSHKey Action = "self:ChallengeSSHKey"
+	SelfConfirmSSHKey   Action = "self:ConfirmSSHKey"
 	SelfCreateKey       Action = "self:CreateKey"
 	SelfCreateOrg       Action = "self:CreateOrg"
 	SelfGet             Action = "self:Get"

@@ -74,35 +74,68 @@ func (h *AuthHandler) countRecheck(ctx context.Context, attempt *signInAttempt) 
 	return delay, nil
 }
 
+// passwordlessReader says whether an account is marked as holding no password.
+type passwordlessReader interface {
+	StudioPasswordless(ctx context.Context, userID string) (bool, error)
+}
+
+// SetPasswordless wires the no-password mark. Without it every account is asked for its password.
+func (h *StudioMFAHandler) SetPasswordless(marks passwordlessReader) { h.passwordless = marks }
+
+// ConfirmsByEmail reports whether the account is marked as holding no password,
+// so what it adds is confirmed through its mailbox instead.
+func (h *StudioMFAHandler) ConfirmsByEmail(ctx context.Context, userID string) (bool, error) {
+	if h.passwordless == nil {
+		return false, nil
+	}
+	return h.passwordless.StudioPasswordless(ctx, userID)
+}
+
 // Reauthenticate proves the signed-in person again: the password always, and
 // the second step when the account has it on. The sealed secret is read before
 // anything is counted, and the code is looked at only after the password is right.
-func (h *StudioMFAHandler) Reauthenticate(r *http.Request, user *domain.User, proof FreshAuthProof) error {
-	if proof.Password == "" {
-		return errMFAPassword
-	}
+// An account marked as holding no password is not asked for one; it answers
+// true, and the caller must then confirm through the account's mailbox.
+func (h *StudioMFAHandler) Reauthenticate(r *http.Request, user *domain.User, proof FreshAuthProof) (bool, error) {
 	ctx := r.Context()
+	byEmail, err := h.ConfirmsByEmail(ctx, user.ID)
+	if err != nil {
+		return false, err
+	}
+	if !byEmail && proof.Password == "" {
+		return false, errMFAPassword
+	}
 	factor, err := h.store.StudioMFA(ctx, user.ID)
 	if err != nil {
-		return err
+		return false, err
 	}
 	body := codeBody{Code: proof.Code, RecoveryCode: proof.RecoveryCode}
 	secret := ""
 	if factor.Enrolled() {
 		if secret, err = h.secretFor(user.ID, body); err != nil {
-			return err
+			return false, err
 		}
 	}
-	if err := h.auth.recheckPassword(r, user, proof.Password); err != nil {
-		return err
+	if !byEmail {
+		if err := h.auth.recheckPassword(r, user, proof.Password); err != nil {
+			return false, err
+		}
 	}
+	if err := h.recheckSecondStep(r, factor, body, secret); err != nil {
+		return false, err
+	}
+	return byEmail, nil
+}
+
+// recheckSecondStep asks for a code when the account has the second step on.
+func (h *StudioMFAHandler) recheckSecondStep(r *http.Request, factor *domain.StudioMFA, body codeBody, secret string) error {
 	if !factor.Enrolled() {
 		return nil
 	}
 	if body.Code == "" && body.RecoveryCode == "" {
 		return errMFACode
 	}
-	return h.checkSecondFactor(ctx, r, user.ID, body, secret, h.now())
+	return h.checkSecondFactor(r.Context(), r, factor.UserID, body, secret, h.now())
 }
 
 // RefuseReauth answers a failed Reauthenticate on a route reached signed in.

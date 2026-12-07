@@ -99,6 +99,15 @@ func checkedNameAndExpiry(req AddRequest, now time.Time) (string, *time.Time, er
 // so each one buys a single attempt.
 func (s *Service) Add(ctx context.Context, req AddRequest) (*Key, error) {
 	now := s.now().UTC()
+	key, err := s.provenKeyFor(ctx, req, now)
+	if err != nil {
+		return nil, err
+	}
+	return s.create(ctx, key, now)
+}
+
+// provenKeyFor spends the challenge and returns the key it proved, not yet stored.
+func (s *Service) provenKeyFor(ctx context.Context, req AddRequest, now time.Time) (*Key, error) {
 	name, expires, err := checkedNameAndExpiry(req, now)
 	if err != nil {
 		return nil, err
@@ -118,8 +127,11 @@ func (s *Service) Add(ctx context.Context, req AddRequest) (*Key, error) {
 	if err != nil {
 		return nil, err
 	}
-	key := &Key{ID: id, UserID: req.UserID, Name: name, Algorithm: parsed.Algorithm, PublicKey: parsed.PublicKey,
-		Fingerprint: parsed.Fingerprint, CreatedAt: now, ExpiresAt: expires}
+	return &Key{ID: id, UserID: req.UserID, Name: name, Algorithm: parsed.Algorithm, PublicKey: parsed.PublicKey,
+		Fingerprint: parsed.Fingerprint, CreatedAt: now, ExpiresAt: expires}, nil
+}
+
+func (s *Service) create(ctx context.Context, key *Key, now time.Time) (*Key, error) {
 	if err := s.store.Create(ctx, key, now); err != nil {
 		if errors.Is(err, ErrKeyInUse) {
 			return nil, ErrCannotAdd

@@ -25,6 +25,55 @@ type fakeStore struct {
 	createErr    error
 	purgeErr     error
 	purgedBefore []time.Time
+
+	pending       map[string]*PendingRecord
+	pendingErr    error
+	pendingPurged []time.Time
+	reminders     []ExpiryReminder
+	remindErr     error
+	remindCalls   int
+}
+
+func (f *fakeStore) StorePending(_ context.Context, record PendingRecord) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.pendingErr != nil {
+		return f.pendingErr
+	}
+	if f.pending == nil {
+		f.pending = map[string]*PendingRecord{}
+	}
+	f.pending[record.Hash] = &record
+	return nil
+}
+
+// BurnPending is single-use and scoped to the user, as the SQL is.
+func (f *fakeStore) BurnPending(_ context.Context, userID, hash string, _ time.Time) (*PendingRecord, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.pendingErr != nil {
+		return nil, f.pendingErr
+	}
+	record := f.pending[hash]
+	if record == nil || record.Key.UserID != userID {
+		return nil, ErrNoPending
+	}
+	delete(f.pending, hash)
+	return record, nil
+}
+
+func (f *fakeStore) PurgePending(_ context.Context, before time.Time) (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.pendingPurged = append(f.pendingPurged, before)
+	return 0, nil
+}
+
+func (f *fakeStore) ClaimExpiryReminders(context.Context, time.Time) ([]ExpiryReminder, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.remindCalls++
+	return f.reminders, f.remindErr
 }
 
 func (f *fakeStore) Create(_ context.Context, key *Key, _ time.Time) error {

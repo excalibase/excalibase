@@ -401,7 +401,7 @@ func runServer(cfg config.AppConfig) {
 	}
 	stopDeletionSweep := startDeletionSweeper(cfg, sqlStore, provSvc, deps.backupHandler.Service())
 	defer stopDeletionSweep()
-	defer startSSHKeySweeper(cfg, sqlStore)()
+	defer startSSHKeySweeper(cfg, sqlStore, deps.emailSender)()
 	// A retry that keeps failing is handed to the platform admins (EXC-873).
 	retryEscalator := newRetryEscalator(cfg, cfg.Features(), deps.alerts, adminAlertNotifier(cfg, sqlStore, deps.emailSender, deps.alerts))
 	provSvc.SetRetryEscalator(retryEscalator)
@@ -1054,7 +1054,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		emailTokensHandler:    emailTokensHandler,
 		storageHandler:        storageHandler,
 		s3KeysHandler:         wireS3Keys(cfg, newS3Keys(sqlStore, store, vc, storageSvc), sqlStore, provSvc),
-		sshKeysHandler:        newSSHKeysHandler(cfg, sqlStore, studioMFAHandler, emailSender),
+		sshKeysHandler:        newSSHKeysHandler(cfg, sqlStore, studioMFAHandler, emailSender, rateCounter),
 		documentsHandler:      buildDocumentBrowser(k8sClient, a.dockerClient, vc, store),
 		adminHandler:          adminHandler,
 		adminConsoleHandler:   adminConsole,

@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,15 +25,21 @@ const (
 var sshKeyTestChallengeExpiry = time.Date(2026, 12, 7, 10, 10, 0, 0, time.UTC)
 
 type fakeFreshAuth struct {
-	err    error
-	proofs []FreshAuthProof
-	users  []string
+	err      error
+	proofs   []FreshAuthProof
+	users    []string
+	byEmail  bool
+	emailErr error
 }
 
-func (f *fakeFreshAuth) Reauthenticate(_ *http.Request, user *domain.User, proof FreshAuthProof) error {
+func (f *fakeFreshAuth) Reauthenticate(_ *http.Request, user *domain.User, proof FreshAuthProof) (bool, error) {
 	f.users = append(f.users, user.ID)
 	f.proofs = append(f.proofs, proof)
-	return f.err
+	return f.byEmail && f.err == nil, f.err
+}
+
+func (f *fakeFreshAuth) ConfirmsByEmail(context.Context, string) (bool, error) {
+	return f.byEmail, f.emailErr
 }
 
 func (f *fakeFreshAuth) RefuseReauth(w http.ResponseWriter, _ error) {
@@ -45,7 +52,24 @@ type sshKeyNotice struct {
 	added bool
 }
 
-type recordingSSHKeyNotices struct{ sent []sshKeyNotice }
+type recordingSSHKeyNotices struct {
+	sent      []sshKeyNotice
+	noMail    bool
+	sendErr   error
+	confirms  []sshKeyNotice
+	confirmed []string
+}
+
+func (n *recordingSSHKeyNotices) CanConfirmByEmail() bool { return !n.noMail }
+
+func (n *recordingSSHKeyNotices) SendConfirmation(_ context.Context, user *domain.User, key *sshkeys.Key, token string) error {
+	if n.sendErr != nil {
+		return n.sendErr
+	}
+	n.confirms = append(n.confirms, sshKeyNotice{user: user, key: key})
+	n.confirmed = append(n.confirmed, token)
+	return nil
+}
 
 func (n *recordingSSHKeyNotices) KeyChanged(user *domain.User, key *sshkeys.Key, added bool) {
 	n.sent = append(n.sent, sshKeyNotice{user: user, key: key, added: added})

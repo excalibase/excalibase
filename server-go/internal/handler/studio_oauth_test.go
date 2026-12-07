@@ -47,6 +47,40 @@ type memIdentities struct {
 	findErr  error
 	emailErr error
 	linkErr  error
+	markErr  error
+	// passwordless holds the accounts marked as having no password.
+	passwordless map[string]bool
+}
+
+// DiscardUserPassword stores the unusable hash and the mark together, as the Postgres store does.
+func (m *memIdentities) DiscardUserPassword(_ context.Context, userID, hash string) error {
+	if m.markErr != nil {
+		return m.markErr
+	}
+	if m.users.failPassword {
+		return errors.New("db error")
+	}
+	user := m.users.users[userID]
+	if user == nil {
+		return errors.New("user not found")
+	}
+	user.PasswordHash = hash
+	if m.passwordless == nil {
+		m.passwordless = map[string]bool{}
+	}
+	m.passwordless[userID] = true
+	return nil
+}
+
+func (m *memIdentities) MarkStudioPasswordless(_ context.Context, userID string) error {
+	if m.markErr != nil {
+		return m.markErr
+	}
+	if m.passwordless == nil {
+		m.passwordless = map[string]bool{}
+	}
+	m.passwordless[userID] = true
+	return nil
 }
 
 func (m *memIdentities) FindUserByIdentity(_ context.Context, provider, subject string) (*domain.User, error) {
@@ -99,6 +133,7 @@ func newOAuthHarness(t *testing.T, inviteOnly bool) *oauthHarness {
 		links: newFakeVerificationStore(),
 	}
 	h.identities = &memIdentities{users: h.users, links: map[string]string{}}
+	h.users.onPasswordSet = func(userID string) { delete(h.identities.passwordless, userID) }
 	authHandler := NewAuthHandler(h.users, h.tokens)
 	authHandler.SetOrgStore(h.orgs)
 	authHandler.SetInviteOnly(inviteOnly)

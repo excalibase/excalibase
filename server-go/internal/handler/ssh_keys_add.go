@@ -31,21 +31,32 @@ type sshKeyAdder interface {
 	CheckAdd(req sshkeys.AddRequest) error
 	NewChallenge(ctx context.Context, userID, publicKey string) (*sshkeys.Challenge, error)
 	Add(ctx context.Context, req sshkeys.AddRequest) (*sshkeys.Key, error)
+	AddPending(ctx context.Context, req sshkeys.AddRequest) (*sshkeys.Key, string, error)
+	Confirm(ctx context.Context, userID, token string) (*sshkeys.Key, error)
 }
 
-// freshAuth proves the signed-in person again before a key is added.
+// freshAuth proves the signed-in person again before a key is added. An
+// account with no password answers true: its add is confirmed by email.
 type freshAuth interface {
-	Reauthenticate(r *http.Request, user *domain.User, proof FreshAuthProof) error
+	Reauthenticate(r *http.Request, user *domain.User, proof FreshAuthProof) (confirmByEmail bool, err error)
+	ConfirmsByEmail(ctx context.Context, userID string) (bool, error)
 	RefuseReauth(w http.ResponseWriter, err error)
 }
 
 // sshKeyNotifier tells the account holder a key was added or revoked.
 type sshKeyNotifier interface {
 	KeyChanged(user *domain.User, key *sshkeys.Key, added bool)
+	CanConfirmByEmail() bool
+	SendConfirmation(ctx context.Context, user *domain.User, key *sshkeys.Key, token string) error
 }
 
 // SetFreshAuth wires the password (and second step) check an add needs; without one every add is refused.
 func (h *SSHKeysHandler) SetFreshAuth(fresh freshAuth) { h.fresh = fresh }
+
+// SetConfirmLimit puts a limiter in front of the confirm route only.
+func (h *SSHKeysHandler) SetConfirmLimit(limit func(http.Handler) http.Handler) {
+	h.confirmLimit = limit
+}
 
 // SetNotifier wires the mail sent on add and revoke; nil sends nothing.
 func (h *SSHKeysHandler) SetNotifier(notifier sshKeyNotifier) { h.notifier = notifier }
@@ -119,8 +130,13 @@ func (h *SSHKeysHandler) add(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	proof := FreshAuthProof{Password: body.Password, Code: body.Code, RecoveryCode: body.RecoveryCode}
-	if err := h.fresh.Reauthenticate(r, user, proof); err != nil {
+	byEmail, err := h.fresh.Reauthenticate(r, user, proof)
+	if err != nil {
 		h.fresh.RefuseReauth(w, err)
+		return
+	}
+	if byEmail {
+		h.addByEmail(w, r, user, req)
 		return
 	}
 	key, err := h.keys.Add(r.Context(), req)
@@ -129,11 +145,14 @@ func (h *SSHKeysHandler) add(w http.ResponseWriter, r *http.Request) {
 		writeSSHKeyAddError(w, "add", err)
 		return
 	}
+	h.writeAdded(w, r, user, key)
+}
+
+// writeAdded audits, mails and answers a key that is now active.
+func (h *SSHKeysHandler) writeAdded(w http.ResponseWriter, r *http.Request, user *domain.User, key *sshkeys.Key) {
 	h.auditKey(r, auditActionSSHKeyAdd, user.ID, key)
 	h.notify(user, key, true)
-	w.Header().Set(hdrContentType, mimeJSON)
-	w.WriteHeader(http.StatusCreated)
-	_ = json.NewEncoder(w).Encode(viewOfSSHKey(key))
+	writeJSONStatus(w, http.StatusCreated, viewOfSSHKey(key))
 }
 
 // writeSSHKeyAddError keeps every refusal about the key itself to the one
@@ -154,7 +173,7 @@ func writeSSHKeyAddError(w http.ResponseWriter, op string, err error) {
 // auditRefusedAdd records that a proof of possession was refused: who and from
 // where, and nothing of the key, the proof or the challenge.
 func (h *SSHKeysHandler) auditRefusedAdd(r *http.Request, userID string, err error) {
-	if h.audit == nil || !errors.Is(err, sshkeys.ErrCannotAdd) {
+	if h.audit == nil || !errors.Is(err, sshkeys.ErrCannotAdd) || errors.Is(err, sshkeys.ErrUnknownLink) {
 		return
 	}
 	now := time.Now()

@@ -37,6 +37,8 @@ type mockUserStore struct {
 	failExists   bool
 	failDelete   bool
 	failPassword bool
+	// onPasswordSet runs after a password is stored, as the Postgres store clears the no-password mark.
+	onPasswordSet func(userID string)
 }
 
 func newMockUserStore() *mockUserStore {
@@ -127,6 +129,9 @@ func (s *mockUserStore) UpdateUserPassword(_ context.Context, username, hash str
 	for _, u := range s.users {
 		if strings.EqualFold(u.Username, username) {
 			u.PasswordHash = hash
+			if s.onPasswordSet != nil {
+				s.onPasswordSet(u.ID)
+			}
 			return nil
 		}
 	}

@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 
@@ -34,19 +35,28 @@ func (s *Store) CreateUser(ctx context.Context, u *domain.User) error {
 	return err
 }
 
+// UpdateUserPassword sets the password and, in the same transaction, removes
+// the account's no-password mark: an account that has a password is asked for it.
 func (s *Store) UpdateUserPassword(ctx context.Context, username, passwordHash string) error {
-	now := time.Now().UTC()
-	result, err := s.db.ExecContext(ctx,
-		`UPDATE users SET password_hash = $1, updated_at = $2 WHERE lower(username) = lower($3)`,
-		passwordHash, now, username)
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
-	rows, _ := result.RowsAffected()
-	if rows == 0 {
+	defer func() { _ = tx.Rollback() }()
+	var userID string
+	err = tx.QueryRowContext(ctx,
+		`UPDATE users SET password_hash = $1, updated_at = $2 WHERE lower(username) = lower($3) RETURNING id`,
+		passwordHash, time.Now().UTC(), username).Scan(&userID)
+	if errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("user %q not found", username)
 	}
-	return nil
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM studio_passwordless_users WHERE user_id = $1`, userID); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *Store) FindUserByID(ctx context.Context, id string) (*domain.User, error) {

@@ -231,6 +231,7 @@ func TestSSHKeyRowsNameTheirActions(t *testing.T) {
 		del[0] + " /api/auth/ssh-keys/{keyId}":    authz.SelfRevokeSSHKey,
 		post[0] + " /api/auth/ssh-keys/challenge": authz.SelfChallengeSSHKey,
 		post[0] + " /api/auth/ssh-keys/":          authz.SelfAddSSHKey,
+		post[0] + " /api/auth/ssh-keys/confirm":   authz.SelfConfirmSSHKey,
 	}
 	for _, row := range sshKeyRows {
 		key := row.Methods[0] + " " + row.Pattern

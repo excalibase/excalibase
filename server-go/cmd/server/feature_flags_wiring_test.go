@@ -127,6 +127,7 @@ var darkRoutes = map[features.Feature][]darkProbe{
 		{http.MethodGet, "/api/auth/ssh-keys/"},
 		{http.MethodPost, "/api/auth/ssh-keys/"},
 		{http.MethodPost, "/api/auth/ssh-keys/challenge"},
+		{http.MethodPost, "/api/auth/ssh-keys/confirm"},
 		{http.MethodDelete, "/api/auth/ssh-keys/sshk_0123456789abcdef0123456789abcdef"},
 	},
 	features.DBGuard: {
