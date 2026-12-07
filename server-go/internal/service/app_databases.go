@@ -49,19 +49,26 @@ func (a *AppDatabases) Find(ctx context.Context, projectID, name string) (*domai
 	if err != nil || own == nil {
 		return nil, err
 	}
-	if own.DatabaseName != "" && own.DatabaseName == name {
-		return own, nil
+	ownMatch := own
+	if own.DatabaseName == "" || own.DatabaseName != name {
+		ownMatch = nil
 	}
 	if !a.multi(ctx) {
-		return nil, nil
+		return ownMatch, nil
 	}
-	return a.sibling(ctx, own, name)
+	return a.inContainer(ctx, own, ownMatch, name)
 }
 
-func (a *AppDatabases) sibling(ctx context.Context, own *domain.DatabaseInstance, name string) (*domain.DatabaseInstance, error) {
+// inContainer is the one database of own's container named name, own included, so a name the first
+// database shares with another is refused rather than answered with the first. A project with no
+// container has only its own database.
+func (a *AppDatabases) inContainer(ctx context.Context, own, ownMatch *domain.DatabaseInstance, name string) (*domain.DatabaseInstance, error) {
 	containerID, err := a.containerOf(ctx, own.ProjectID)
-	if err != nil || containerID == "" {
+	if err != nil {
 		return nil, err
+	}
+	if containerID == "" {
+		return ownMatch, nil
 	}
 	services, err := a.containers.ServicesOfProject(ctx, containerID)
 	if err != nil {

@@ -159,3 +159,23 @@ func TestAppDatabasesFailWhenTheContainerCannotBeRead(t *testing.T) {
 		t.Error("an unreadable container must fail the deploy, not render a guessed fence")
 	}
 }
+
+func TestAppDatabasesRefuseANameTheFirstDatabaseSharesWithASecond(t *testing.T) {
+	f := newAppDatabasesFixture(t)
+	f.addDatabase(t, f.containerA, "proj-third1", resolverDatabase, appDBOrg+"-proj-third1")
+	inst, err := f.finder(true).Find(context.Background(), appDBFirst, resolverDatabase)
+	if !errors.Is(err, ErrDatabaseNameAmbiguous) || inst != nil {
+		t.Errorf("the first database's name shared with a second must be refused, not given the first: %v, %+v", err, inst)
+	}
+	if got := f.foundID(t, false, appDBFirst, resolverDatabase); got != appDBFirst {
+		t.Errorf("flag off: the project's own database = %q, want %q", got, appDBFirst)
+	}
+}
+
+func TestAppDatabasesGiveAProjectWithNoContainerItsOwnDatabase(t *testing.T) {
+	f := newAppDatabasesFixture(t)
+	f.instances.Items["proj-alone1"] = &domain.DatabaseInstance{ProjectID: "proj-alone1", OrgID: appDBOrg, DatabaseName: "alone"}
+	if got := f.foundID(t, true, "proj-alone1", "alone"); got != "proj-alone1" {
+		t.Errorf("flag on, no container: own database = %q", got)
+	}
+}
