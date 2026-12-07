@@ -1,0 +1,33 @@
+package main
+
+import (
+	"reflect"
+	"testing"
+)
+
+// A role const or a bare string compiles where an authz.Action is asked for, and then is never
+// granted: the add-database route refused everyone that way after a merge.
+func TestEveryActionArgumentIsADeclaredAction(t *testing.T) {
+	problems, err := untypedActionArguments("../..", "./...")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, problem := range problems {
+		t.Error(problem)
+	}
+}
+
+func TestTheActionScanFindsRolesAndLiteralsPassedAsActions(t *testing.T) {
+	problems, err := untypedActionArguments("testdata/actionargs", "./...")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"handler/handler.go:12: const domain.OrgRoleAdmin (untyped string) is passed as an authz.Action",
+		"handler/handler.go:14: string literal \"database:Create\" is passed as an authz.Action",
+		"handler/handler.go:16: const domain.OrgRoleAdmin (untyped string) is passed as an authz.Action",
+	}
+	if !reflect.DeepEqual(problems, want) {
+		t.Fatalf("problems =\n%q\nwant\n%q", problems, want)
+	}
+}

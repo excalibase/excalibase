@@ -2,13 +2,13 @@ package handler
 
 import (
 	"context"
-	"github.com/excalibase/provisioning-poc/internal/authz"
 	"net/http"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
+	"github.com/excalibase/provisioning-poc/internal/authz"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 )
 
