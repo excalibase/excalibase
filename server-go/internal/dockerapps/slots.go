@@ -20,6 +20,9 @@ import (
 // unrouted, until their stop time; the stop times live in the app's record on disk, so a restart of
 // provisioning loses none, and the same sweep that retires Kubernetes standbys retires these.
 
+// errAppFailure names the app a failure belongs to.
+const errAppFailure = "app %s: %w"
+
 const (
 	slotBlue  = string(k8s.SlotBlue)
 	slotGreen = string(k8s.SlotGreen)
@@ -212,25 +215,32 @@ func (r *Runtime) FlipAppSlot(ctx context.Context, namespace string, workload *k
 			record.Pending = nil
 		}
 		record.Standby = markOutgoing(record.Standby, target, len(otherHeld) > 0, standbyUntil)
+		record.AliasMoveAfter = time.Now().Add(r.opts.AliasDrain)
 		return nil
 	})
 	if err != nil {
 		return err
 	}
-	r.takeAliasAfterDrain(ctx, spec, names)
+	r.takeAliasAfterDrain(spec)
 	return nil
 }
 
-// takeAliasAfterDrain takes the app's name off the copies the edge no longer routes to, after a short wait so
-// a request still on them finishes. A failure is logged: the sweep puts the name on the routed copies only.
-func (r *Runtime) takeAliasAfterDrain(ctx context.Context, spec containerSpec, routed []string) {
-	select {
-	case <-ctx.Done():
-	case <-time.After(r.opts.AliasDrain):
-	}
-	if err := r.setSlotAliases(context.WithoutCancel(ctx), spec, routed, false); err != nil {
-		r.warn("app %s: the copies that stopped serving still answer to the app's name, the sweep will fix it: %v", spec.AppID, err)
-	}
+// takeAliasAfterDrain, once the drain has passed, takes the app's name off the copies the record does not route to.
+// It runs beside the flip, which must not wait out the drain, and reads the record when it fires: a switch back
+// meanwhile changed what is routed. A restart loses it; the sweep does the same from the record.
+func (r *Runtime) takeAliasAfterDrain(spec containerSpec) {
+	r.aliasWork.Add(1)
+	go func() {
+		defer r.aliasWork.Done()
+		time.Sleep(r.opts.AliasDrain)
+		record, err := r.loadRecord(spec.Project, spec.AppID)
+		if err == nil && record != nil && record.Pending == nil {
+			err = r.reconcileAliases(context.Background(), record, time.Now())
+		}
+		if err != nil {
+			r.warn("app %s: the copies that stopped serving still answer to the app's name, the sweep will fix it: %v", spec.AppID, err)
+		}
+	}()
 }
 
 // setSlotAliases gives the app's name on the project network to the copies named routed (add), or takes it off
@@ -279,14 +289,35 @@ func (r *Runtime) setAlias(ctx context.Context, project, id, alias string, want 
 	if err := r.engine.NetworkConnect(ctx, net, id, settings); err != nil {
 		return fmt.Errorf("put %s back on the network: %w", id, err)
 	}
+	return r.capAgain(ctx, id)
+}
+
+// capAgain sets the plan's egress cap again on a container that was taken off its network and put back: its
+// interface is new, and the cap lived on the old one. A container that cannot be capped is stopped.
+func (r *Runtime) capAgain(ctx context.Context, id string) error {
+	inspect, err := r.engine.ContainerInspect(ctx, id)
+	if err != nil || inspect.ContainerJSONBase == nil || inspect.State == nil || !inspect.State.Running {
+		return err
+	}
+	bits, capped := egressCap(inspect.Config)
+	if !capped {
+		return nil
+	}
+	if err := r.shape(ctx, id, bits); err != nil {
+		return errors.Join(err, r.stop(context.WithoutCancel(ctx), id))
+	}
 	return nil
 }
 
-// reconcileAliases puts the app's name on the copies the record routes to and takes it off the warm ones.
-func (r *Runtime) reconcileAliases(ctx context.Context, record *appRecord) error {
+// reconcileAliases puts the app's name on the copies the record routes to and, once the drain has passed,
+// takes it off the warm ones.
+func (r *Runtime) reconcileAliases(ctx context.Context, record *appRecord, now time.Time) error {
 	spec := containerSpec{Project: record.Project, AppID: record.AppID, AppName: record.AppName}
 	if err := r.setSlotAliases(ctx, spec, record.Serving, true); err != nil {
 		return err
+	}
+	if now.Before(record.AliasMoveAfter) {
+		return nil
 	}
 	return r.setSlotAliases(ctx, spec, record.Serving, false)
 }
@@ -473,8 +504,8 @@ func (r *Runtime) RetireExpiredStandbys(ctx context.Context, namespace string, n
 	var failures []error
 	for _, record := range records {
 		if len(record.Standby) > 0 && record.Pending == nil {
-			if err := r.reconcileAliases(ctx, record); err != nil {
-				failures = append(failures, fmt.Errorf("app %s: %w", record.AppID, err))
+			if err := r.reconcileAliases(ctx, record, now); err != nil {
+				failures = append(failures, fmt.Errorf(errAppFailure, record.AppID, err))
 			}
 		}
 		ended, err := r.endExpired(ctx, record, now)
@@ -494,7 +525,7 @@ func (r *Runtime) endExpired(ctx context.Context, record *appRecord, now time.Ti
 		}
 		ended, err := r.endStandby(ctx, record.Project, record.AppID, slot, now)
 		if err != nil {
-			failures = append(failures, fmt.Errorf("app %s: %w", record.AppID, err))
+			failures = append(failures, fmt.Errorf(errAppFailure, record.AppID, err))
 		}
 		if ended {
 			retired++
@@ -539,4 +570,36 @@ func (r *Runtime) endStandby(ctx context.Context, project, appID, slot string, n
 		return nil
 	})
 	return err == nil, err
+}
+
+// liveSlots is the slot that serves each of the project's apps, by app id; an app with no record serves from blue.
+func (r *Runtime) liveSlots(project string) (map[string]string, error) {
+	records, err := r.projectRecords(project)
+	if err != nil {
+		return nil, err
+	}
+	lives := make(map[string]string, len(records))
+	for _, record := range records {
+		lives[record.AppID] = record.liveSlot()
+	}
+	return lives, nil
+}
+
+// RewriteRoutes writes every app's route file again from its record. A record and its route are two files
+// written one after the other, so a crash between them leaves the edge on copies the record no longer names,
+// and the end of a standby would then remove what the edge routes to. It is the same write each time, so it is
+// safe to run at every start.
+func (r *Runtime) RewriteRoutes() error {
+	records, err := r.projectRecords("")
+	if err != nil {
+		return err
+	}
+	var failures []error
+	for _, record := range records {
+		err := r.updateRecord(record.Project, record.AppID, func(*appRecord) error { return nil })
+		if err != nil {
+			failures = append(failures, fmt.Errorf(errAppFailure, record.AppID, err))
+		}
+	}
+	return errors.Join(failures...)
 }

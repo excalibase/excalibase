@@ -204,7 +204,11 @@ func (r *Runtime) remakeProjectNetwork(ctx context.Context, project, database st
 	if err != nil {
 		return network.Inspect{}, err
 	}
-	endpoints := appEndpoints(apps)
+	lives, err := r.liveSlots(project)
+	if err != nil {
+		return network.Inspect{}, err
+	}
+	endpoints := appEndpoints(apps, lives)
 	members := r.memberRefs(older, append([]string{database}, slices.Collect(maps.Keys(endpoints))...)...)
 	for _, member := range members {
 		if err := r.engine.NetworkDisconnect(ctx, older.Name, member, true); err != nil && !notMember(err) {
@@ -275,11 +279,13 @@ func (r *Runtime) projectApps(ctx context.Context, project string) ([]container.
 
 // appEndpoints are the settings each app joins its project's network under, by id: its one
 // service name, which the project's other apps reach it by.
-func appEndpoints(apps []container.Summary) map[string]*network.EndpointSettings {
+// A copy in the slot that does not serve (lives, by app id) joins without it: it is not routed to.
+func appEndpoints(apps []container.Summary, lives map[string]string) map[string]*network.EndpointSettings {
 	endpoints := make(map[string]*network.EndpointSettings, len(apps))
 	for _, app := range apps {
 		endpoints[app.ID] = nil
-		if name := app.Labels[labelAppName]; name != "" {
+		warm := lives[app.Labels[labelApp]] != "" && slotOf(app.Labels) != lives[app.Labels[labelApp]]
+		if name := app.Labels[labelAppName]; name != "" && !warm {
 			endpoints[app.ID] = &network.EndpointSettings{Aliases: []string{name + "." + engineproxy.AppServiceDomain}}
 		}
 	}
@@ -293,7 +299,11 @@ func (r *Runtime) rejoinApps(ctx context.Context, project string, inspect networ
 	if err != nil {
 		return err
 	}
-	for id, settings := range appEndpoints(apps) {
+	lives, err := r.liveSlots(project)
+	if err != nil {
+		return err
+	}
+	for id, settings := range appEndpoints(apps, lives) {
 		if err := r.joinAs(ctx, inspect, id, settings); err != nil && !errdefs.IsNotFound(err) && !beingRemoved(err) {
 			return fmt.Errorf("put app container %s back on the project's network: %w", id, err)
 		}

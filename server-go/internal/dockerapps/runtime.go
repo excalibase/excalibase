@@ -101,7 +101,8 @@ type Options struct {
 	PollInterval, MinReady time.Duration
 	// AliasDrain is how long a blue-green flip waits, once the edge has moved, before the copies that stopped
 	// serving lose the app's name on the project network, so a request still in flight to them finishes;
-	// zero takes DefaultAliasDrain.
+	// zero takes DefaultAliasDrain, the 30 s an app is given to stop (appStopSeconds): Kubernetes' pods get its
+	// default grace period of the same length, and the app's stop timeout here is not configurable either.
 	AliasDrain    time.Duration
 	CrashRestarts int
 }
@@ -137,6 +138,8 @@ type Runtime struct {
 	// limiterPullMu guards pulling the limiter image once.
 	limiterPullMu sync.Mutex
 	limiterPulled bool
+	// aliasWork counts the alias moves still waiting out their drain.
+	aliasWork sync.WaitGroup
 	// warn reports what an operator should know but a deploy survives; log.Printf unless a test says otherwise.
 	warn func(format string, args ...any)
 }
@@ -176,7 +179,7 @@ func New(engine Engine, opts Options) (*Runtime, error) {
 }
 
 // DefaultAliasDrain is what AliasDrain is when unset.
-const DefaultAliasDrain = 2 * time.Second
+const DefaultAliasDrain = appStopSeconds * time.Second
 
 // DefaultMinReady is what the wiring passes for MinReady.
 const DefaultMinReady = defaultMinReady

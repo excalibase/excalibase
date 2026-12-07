@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"k8s.io/apimachinery/pkg/util/validation"
 )
@@ -33,6 +34,9 @@ type appRecord struct {
 	LiveSlot string `json:"liveSlot,omitempty"`
 	// Standby is when the copies of a slot that does not serve may stop, by slot.
 	Standby map[string]slotStop `json:"standby,omitempty"`
+	// AliasMoveAfter is when the copies that stopped serving lose the app's name on the project network: a drain
+	// after the route moved, so connections still open on them are not cut at once.
+	AliasMoveAfter time.Time `json:"aliasMoveAfter,omitempty"`
 	// Deploy is the last deploy applied, the one a resume brings back.
 	Deploy string `json:"deploy,omitempty"`
 	// Withdrawn: a project deletion took the routes away until a resume restores them.

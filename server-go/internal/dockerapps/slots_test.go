@@ -3,11 +3,16 @@ package dockerapps
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/docker/docker/api/types/container"
+
+	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 )
 
@@ -269,7 +274,7 @@ func TestRetireExpiredStandbys_FinishesARetireThatWasCutShort(t *testing.T) {
 	if err := h.rt.FlipAppSlot(context.Background(), testDB, flip, k8s.SlotBlue, slotNow); !errors.Is(err, k8s.ErrAppRollout) {
 		t.Fatalf("a slot being retired cannot take traffic: %v", err)
 	}
-	if stopped, err := h.rt.RetireExpiredStandbys(context.Background(), testDB, slotNow); err != nil || stopped != 1 {
+	if stopped, err := h.rt.RetireExpiredStandbys(context.Background(), testDB, time.Now()); err != nil || stopped != 1 {
 		t.Fatalf("the sweep finishes it whatever the time: %d %v", stopped, err)
 	}
 	if h.containerOf("dep-1") != nil {
@@ -496,15 +501,17 @@ func TestAlias_OnlyTheRoutedSlotAnswersToTheAppsName(t *testing.T) {
 	if err := h.rt.FlipAppSlot(context.Background(), testDB, workload, k8s.SlotGreen, until); err != nil {
 		t.Fatal(err)
 	}
+	h.rt.aliasWork.Wait()
 	h.wantAliasOn("after the deploy", "dep-2")
 	if err := h.rt.FlipAppSlot(context.Background(), testDB, slotWorkload(t, "dep-1", k8s.SlotBlue), k8s.SlotBlue, until); err != nil {
 		t.Fatal(err)
 	}
+	h.rt.aliasWork.Wait()
 	h.wantAliasOn("after the switch back", "dep-1")
 }
 
 func TestAlias_ASweepAfterARestartPutsItOnTheRoutedSlotOnly(t *testing.T) {
-	until := slotNow.Add(15 * time.Minute)
+	until := time.Now().Add(48 * time.Hour)
 	h, _ := servedBlueGreen(t, until)
 	alias, _ := h.rt.serviceAlias("web")
 	// A restart between the route write and the alias moves: the old copy still answers to the name, the new does not.
@@ -517,11 +524,164 @@ func TestAlias_ASweepAfterARestartPutsItOnTheRoutedSlotOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := restarted.RetireExpiredStandbys(context.Background(), testDB, until.Add(-time.Minute)); err != nil {
+	if _, err := restarted.RetireExpiredStandbys(context.Background(), testDB, time.Now().Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	h.wantAliasOn("after the sweep", "dep-2")
 	if h.containerOf("dep-1") == nil {
 		t.Fatal("the sweep inside the window keeps the warm copy")
+	}
+}
+
+func limitedSlotWorkload(t *testing.T, deployID string, slot k8s.AppSlot) *k8s.AppWorkload {
+	t.Helper()
+	opts := limitedOptions(config.PlanLimits{EgressBitsPerSecond: 1_000_000})
+	opts.DeployID = deployID
+	inSlot, err := render(t, freeApp(), opts).IntoSlot(slot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return inSlot
+}
+
+func limitersMade(h *harness) int {
+	n := 0
+	for _, c := range h.engine.created {
+		if c.config.Labels[labelComponent] == componentEgressLimiter {
+			n++
+		}
+	}
+	return n
+}
+
+// Moving the alias takes a container off its network and back, which drops the interface the cap is set on.
+func TestAlias_TheEgressCapIsSetAgainAfterTheAliasMoves(t *testing.T) {
+	h := newHarness(t, withLimiter)
+	ctx := context.Background()
+	opts := limitedOptions(config.PlanLimits{EgressBitsPerSecond: 1_000_000})
+	opts.DeployID = "dep-1"
+	first, err := render(t, freeApp(), opts).IntoSlot(k8s.SlotBlue)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.rt.ApplyAppWorkload(ctx, testDB, first); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.rt.WaitForAppRollout(ctx, testDB, first.Deployment.Name, "dep-1", time.Second); err != nil {
+		t.Fatal(err)
+	}
+	green := limitedSlotWorkload(t, "dep-2", k8s.SlotGreen)
+	if err := h.rt.ApplyAppSlot(ctx, testDB, green); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.rt.WaitForAppRollout(ctx, testDB, green.Deployment.Name, "dep-2", time.Second); err != nil {
+		t.Fatal(err)
+	}
+	before := limitersMade(h)
+	if err := h.rt.FlipAppSlot(ctx, testDB, green, k8s.SlotGreen, slotNow.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	h.rt.aliasWork.Wait()
+	if got := limitersMade(h) - before; got != 2 {
+		t.Fatalf("both containers were taken off the network and put back, so both are capped again: %d limiters ran", got)
+	}
+}
+
+func TestAlias_ACopyThatCannotBeCappedAgainIsStopped(t *testing.T) {
+	h := newHarness(t, withLimiter)
+	ctx := context.Background()
+	opts := limitedOptions(config.PlanLimits{EgressBitsPerSecond: 1_000_000})
+	opts.DeployID = "dep-1"
+	if err := h.rt.ApplyAppWorkload(ctx, testDB, render(t, freeApp(), opts)); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.rt.WaitForAppRollout(ctx, testDB, k8s.AppObjectName("web"), "dep-1", time.Second); err != nil {
+		t.Fatal(err)
+	}
+	alias, _ := h.rt.serviceAlias("web")
+	h.engine.toolOutput = func([]string) (string, int) { return "RTNETLINK answers: Operation not permitted", 2 }
+	if err := h.rt.setAlias(ctx, testProject, h.containerOf("dep-1").id, alias, false); err == nil {
+		t.Fatal("a cap that did not take hold is an error")
+	}
+	if h.containerOf("dep-1").state == "running" {
+		t.Fatal("a copy that lost its cap must not keep serving")
+	}
+}
+
+func TestAlias_TheNameStaysWhereTheEdgeRoutesWhileOldConnectionsDrain(t *testing.T) {
+	until := time.Now().Add(48 * time.Hour)
+	h := newHarness(t, func(o *Options) { o.AliasDrain = time.Hour })
+	h.rollout(freeApp(), "dep-1")
+	workload := h.startSlot("dep-2", k8s.SlotGreen)
+	if err := h.rt.FlipAppSlot(context.Background(), testDB, workload, k8s.SlotGreen, until); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.aliasHolders(); !slices.Equal(got, []string{"dep-1", "dep-2"}) {
+		t.Fatalf("until the drain ends the old copy still answers, so its open connections are not cut: %v", got)
+	}
+	if _, err := h.rt.RetireExpiredStandbys(context.Background(), testDB, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.aliasHolders(); !slices.Equal(got, []string{"dep-1", "dep-2"}) {
+		t.Fatalf("a sweep inside the drain does not cut them either: %v", got)
+	}
+	if _, err := h.rt.RetireExpiredStandbys(context.Background(), testDB, time.Now().Add(2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	h.wantAliasOn("after the drain", "dep-2")
+}
+
+func TestAlias_ARemadeNetworkGivesTheNameToTheRoutedCopiesOnly(t *testing.T) {
+	h, _ := servedBlueGreen(t, slotNow.Add(15*time.Minute))
+	h.rt.aliasWork.Wait()
+	apps, err := h.rt.projectApps(context.Background(), testProject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lives, err := h.rt.liveSlots(testProject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, app := range apps {
+		settings := appEndpoints([]container.Summary{app}, lives)[app.ID]
+		routed := app.Labels[labelDeploy] == "dep-2"
+		if routed != (settings != nil && len(settings.Aliases) == 1) {
+			t.Errorf("deploy %s: rejoins with %+v, routed %v", app.Labels[labelDeploy], settings, routed)
+		}
+	}
+}
+
+// The record and the route are two files: a crash between them leaves the edge on the old copies.
+func TestRewriteRoutesRepairsARouteThatDoesNotMatchItsRecord(t *testing.T) {
+	h, _ := servedBlueGreen(t, slotNow.Add(15*time.Minute))
+	routePath := filepath.Join(h.dir, testProject+"."+slotTestApp+".caddy")
+	stale := strings.ReplaceAll(h.route(), h.containerOf("dep-2").name, h.containerOf("dep-1").name)
+	if err := os.WriteFile(routePath, []byte(stale), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if h.routedTo("dep-2") {
+		t.Fatal("setup: the route should be stale")
+	}
+	restarted, err := New(h.engine, testOptions(h.dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := restarted.RewriteRoutes(); err != nil {
+		t.Fatal(err)
+	}
+	if !h.routedTo("dep-2") || h.routedTo("dep-1") {
+		t.Fatalf("the route follows the record again:\n%s", h.route())
+	}
+}
+
+func TestAliasDrainDefaultsToTheAppsStopTime(t *testing.T) {
+	opts := testOptions(t.TempDir())
+	opts.AliasDrain = 0
+	rt, err := New(newFakeEngine(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rt.opts.AliasDrain != 30*time.Second {
+		t.Fatalf("drain %s, want the 30 s an app is given to stop", rt.opts.AliasDrain)
 	}
 }
