@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/docker/docker/api/types/container"
+	"github.com/docker/docker/api/types/network"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
@@ -130,7 +131,7 @@ func (r *Runtime) ApplyAppSlot(ctx context.Context, namespace string, workload *
 	if spec.DiskClaim != "" || spec.Replicas == 0 {
 		return errors.New("apply app slot: an app with a disk, or with no copies, cannot run in two slots")
 	}
-	spec.Slot = workloadSlot(workload, spec)
+	spec.Slot, spec.NoAlias = workloadSlot(workload, spec), true
 	live, err := r.liveSlotOf(spec.Project, spec.AppID)
 	if err != nil {
 		return err
@@ -193,7 +194,10 @@ func (r *Runtime) FlipAppSlot(ctx context.Context, namespace string, workload *k
 	if err != nil {
 		return err
 	}
-	return r.updateRecord(spec.Project, spec.AppID, func(record *appRecord) error {
+	if err := r.setSlotAliases(ctx, spec, names, true); err != nil {
+		return err
+	}
+	err = r.updateRecord(spec.Project, spec.AppID, func(record *appRecord) error {
 		if record.Standby[target].Retiring {
 			return fmt.Errorf("%w: the %s slot is being retired", k8s.ErrAppRollout, target)
 		}
@@ -210,6 +214,81 @@ func (r *Runtime) FlipAppSlot(ctx context.Context, namespace string, workload *k
 		record.Standby = markOutgoing(record.Standby, target, len(otherHeld) > 0, standbyUntil)
 		return nil
 	})
+	if err != nil {
+		return err
+	}
+	r.takeAliasAfterDrain(ctx, spec, names)
+	return nil
+}
+
+// takeAliasAfterDrain takes the app's name off the copies the edge no longer routes to, after a short wait so
+// a request still on them finishes. A failure is logged: the sweep puts the name on the routed copies only.
+func (r *Runtime) takeAliasAfterDrain(ctx context.Context, spec containerSpec, routed []string) {
+	select {
+	case <-ctx.Done():
+	case <-time.After(r.opts.AliasDrain):
+	}
+	if err := r.setSlotAliases(context.WithoutCancel(ctx), spec, routed, false); err != nil {
+		r.warn("app %s: the copies that stopped serving still answer to the app's name, the sweep will fix it: %v", spec.AppID, err)
+	}
+}
+
+// setSlotAliases gives the app's name on the project network to the copies named routed (add), or takes it off
+// every other copy of the app (not add). Connecting an endpoint again is how an engine changes its aliases.
+func (r *Runtime) setSlotAliases(ctx context.Context, spec containerSpec, routed []string, add bool) error {
+	alias, err := r.serviceAlias(spec.AppName)
+	if err != nil {
+		return err
+	}
+	list, err := r.listApps(ctx, labelProject, spec.Project, labelApp, spec.AppID)
+	if err != nil {
+		return err
+	}
+	var failures []error
+	for _, summary := range list {
+		if slices.Contains(routed, nameOf(summary)) == add {
+			failures = append(failures, r.setAlias(ctx, spec.Project, summary.ID, alias, add))
+		}
+	}
+	return errors.Join(failures...)
+}
+
+// setAlias makes one container answer, or not, to the app's name on its project's network.
+func (r *Runtime) setAlias(ctx context.Context, project, id, alias string, want bool) error {
+	net := r.networkName(project)
+	inspect, err := r.engine.ContainerInspect(ctx, id)
+	if err != nil {
+		return err
+	}
+	var endpoint *network.EndpointSettings
+	if inspect.NetworkSettings != nil {
+		endpoint = inspect.NetworkSettings.Networks[net]
+	}
+	if endpoint != nil && slices.Contains(endpoint.Aliases, alias) == want {
+		return nil
+	}
+	if endpoint != nil {
+		if err := r.engine.NetworkDisconnect(ctx, net, id, true); err != nil && !notMember(err) {
+			return fmt.Errorf("move %s off the network: %w", id, err)
+		}
+	}
+	settings := &network.EndpointSettings{}
+	if want {
+		settings.Aliases = []string{alias}
+	}
+	if err := r.engine.NetworkConnect(ctx, net, id, settings); err != nil {
+		return fmt.Errorf("put %s back on the network: %w", id, err)
+	}
+	return nil
+}
+
+// reconcileAliases puts the app's name on the copies the record routes to and takes it off the warm ones.
+func (r *Runtime) reconcileAliases(ctx context.Context, record *appRecord) error {
+	spec := containerSpec{Project: record.Project, AppID: record.AppID, AppName: record.AppName}
+	if err := r.setSlotAliases(ctx, spec, record.Serving, true); err != nil {
+		return err
+	}
+	return r.setSlotAliases(ctx, spec, record.Serving, false)
 }
 
 // markOutgoing drops the stop time of the slot that serves from now on and gives the one that stopped serving
@@ -393,6 +472,11 @@ func (r *Runtime) RetireExpiredStandbys(ctx context.Context, namespace string, n
 	retired := 0
 	var failures []error
 	for _, record := range records {
+		if len(record.Standby) > 0 && record.Pending == nil {
+			if err := r.reconcileAliases(ctx, record); err != nil {
+				failures = append(failures, fmt.Errorf("app %s: %w", record.AppID, err))
+			}
+		}
 		ended, err := r.endExpired(ctx, record, now)
 		retired += ended
 		failures = append(failures, err)

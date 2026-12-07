@@ -185,8 +185,12 @@ func (r *Runtime) createAppContainer(ctx context.Context, spec containerSpec, re
 	if err != nil {
 		return "", err
 	}
+	aliases := []string{alias}
+	if spec.NoAlias {
+		aliases = nil
+	}
 	endpoints := &network.NetworkingConfig{EndpointsConfig: map[string]*network.EndpointSettings{
-		r.networkName(spec.Project): {Aliases: []string{alias}},
+		r.networkName(spec.Project): {Aliases: aliases},
 	}}
 	probeVolume, err := r.probeVolume(ctx, edgeCA)
 	if err != nil {

@@ -412,6 +412,24 @@ bg_loop() {
     sleep 0.1
   done
 }
+# bg_ip <deploy id>: the address of that version's container on the project network.
+bg_ip() {
+  local id
+  id=$($DOCKER ps -q --filter "label=excalibase.deploy=$1" --filter "label=excalibase.app=$BGID" | head -1)
+  [ -n "$id" ] && $DOCKER inspect "$id" --format "{{(index .NetworkSettings.Networks \"excalibase-net-$PID\").IPAddress}}"
+}
+# wait_name_is <deploy id>: from another app on the project network the app's name resolves to that version's container alone.
+wait_name_is() {
+  local want got i
+  want=$(bg_ip "$1")
+  for i in $(seq 15); do
+    got=$($DOCKER exec "$AC" nslookup bluegreen 2>/dev/null | grep -v '#' | grep -oE '([0-9]+\.){3}[0-9]+' | sort -u | tr '\n' ' ')
+    [ -n "$want" ] && [ "$got" = "$want " ] && return 0
+    sleep 2
+  done
+  echo "name resolved to '$got', want '$want'"
+  return 1
+}
 BG=$(api -X POST "$API/projects/$PID/apps/" -d "$(bg_spec v1)")
 BGID=$(echo "$BG" | json 'd["id"]')
 [ -n "$BGID" ] && ok "blue-green app created" || ko "blue-green app create: ${BG:0:300}"
@@ -432,12 +450,14 @@ V2=$(deploys "$PID" "$BGID" | json 'd[0]["id"]')
 [ "$st" = succeeded ] && wait_body "$BGHOST" v2 && ok "v2 serves after the blue-green deploy" || ko "v2: deploy=$st body='$body'"
 strategy=$(deploys "$PID" "$BGID" | json '(lambda s: "%s %s %s" % (s.get("kind"), s.get("phase"), s.get("standbyDeployId", "")))(d[0]["spec"]["report"]["strategy"])')
 [ "$strategy" = "blue-green standby $V1" ] && ok "the deploy reports the old version as its standby" || ko "strategy report: '$strategy' (want blue-green standby $V1)"
+msg=$(wait_name_is "$V2") && ok "the app's name on the project network resolves to v2 alone" || ko "while v1 is warm: $msg"
 running=$($DOCKER ps -q --filter "label=excalibase.app=$BGID" --filter label=excalibase.component=app | wc -l | tr -d ' ')
 [ "$running" = 2 ] && ok "the old container still runs beside the new one" || ko "$running app containers run, want 2"
 VER=$(api "$API/projects/$PID/apps/$BGID/" | json 'd["version"]')
 sb=$(api -X POST -H "If-Match: $VER" "$API/projects/$PID/apps/$BGID/switch-back" -d "{\"deployId\":\"$V1\"}" -w ' %{http_code}')
 case "$sb" in *" 200") ok "switch back accepted" ;; *) ko "switch back: ${sb:0:300}" ;; esac
 wait_body "$BGHOST" v1 && ok "v1 answers again after the switch back" || ko "after the switch back: '$body'"
+msg=$(wait_name_is "$V1") && ok "after the switch back the app's name resolves to v1 alone" || ko "after the switch back: $msg"
 sleep 3
 rm -f "$W/bg.run"; wait "$BGLOOP"
 total=$(wc -l < "$W/bg.log" | tr -d ' ')

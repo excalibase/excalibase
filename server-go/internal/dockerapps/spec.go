@@ -55,6 +55,8 @@ type containerSpec struct {
 	Recreate bool
 	// Slot is the slot a blue-green deploy runs in ("blue" or "green"); empty for a deploy that replaces what runs.
 	Slot string
+	// NoAlias keeps the app's name on the project network off the copies: they are not routed yet.
+	NoAlias bool
 	// Prepared creates the new containers before the old ones stop (EXC-917); they start only once the old are gone.
 	Prepared                       bool
 	NanoCPUs, MemoryBytes          int64

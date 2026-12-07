@@ -99,7 +99,11 @@ type Options struct {
 	// MinReady is how long a container must stay ready to count (DefaultMinReady in production).
 	// PollInterval and CrashRestarts tune the rollout watch; zero takes the defaults.
 	PollInterval, MinReady time.Duration
-	CrashRestarts          int
+	// AliasDrain is how long a blue-green flip waits, once the edge has moved, before the copies that stopped
+	// serving lose the app's name on the project network, so a request still in flight to them finishes;
+	// zero takes DefaultAliasDrain.
+	AliasDrain    time.Duration
+	CrashRestarts int
 }
 
 // Runtime is the app runtime of a single Docker or Podman host.
@@ -153,6 +157,9 @@ func New(engine Engine, opts Options) (*Runtime, error) {
 	if opts.PollInterval <= 0 {
 		opts.PollInterval = defaultPollInterval
 	}
+	if opts.AliasDrain <= 0 {
+		opts.AliasDrain = DefaultAliasDrain
+	}
 	if opts.CrashRestarts <= 0 {
 		opts.CrashRestarts = defaultCrashRestarts
 	}
@@ -167,6 +174,9 @@ func New(engine Engine, opts Options) (*Runtime, error) {
 	}
 	return &Runtime{engine: engine, opts: opts, warn: log.Printf}, nil
 }
+
+// DefaultAliasDrain is what AliasDrain is when unset.
+const DefaultAliasDrain = 2 * time.Second
 
 // DefaultMinReady is what the wiring passes for MinReady.
 const DefaultMinReady = defaultMinReady

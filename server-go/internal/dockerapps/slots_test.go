@@ -3,6 +3,7 @@ package dockerapps
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -460,5 +461,67 @@ func TestSlotRecordKeepsNoStopTimeOrPendingDeployOfTheSlotThatServes(t *testing.
 	h.startSlot("dep-3", k8s.SlotGreen)
 	if record, _ = h.rt.loadRecord(testProject, slotTestApp); !record.Standby["green"].Until.IsZero() || record.Pending != nil && record.Pending.Deploy != "dep-3" {
 		t.Fatalf("a slot written again forgets its old stop time: %+v", record)
+	}
+}
+
+// aliasHolders are the deploys whose running copies the app's name on the project network resolves to.
+func (h *harness) aliasHolders() []string {
+	h.t.Helper()
+	alias, err := h.rt.serviceAlias("web")
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	var holders []string
+	for _, c := range h.engine.appContainers(slotTestApp) {
+		if c.state == "running" && slices.Contains(c.aliases[testNet], alias) {
+			holders = append(holders, c.config.Labels[labelDeploy])
+		}
+	}
+	return holders
+}
+
+func (h *harness) wantAliasOn(when, deployID string) {
+	h.t.Helper()
+	if got := h.aliasHolders(); !slices.Equal(got, []string{deployID}) {
+		h.t.Fatalf("%s: the app's name resolves to %v, want only %s", when, got, deployID)
+	}
+}
+
+func TestAlias_OnlyTheRoutedSlotAnswersToTheAppsName(t *testing.T) {
+	until := slotNow.Add(15 * time.Minute)
+	h := newHarness(t, nil)
+	h.rollout(freeApp(), "dep-1")
+	workload := h.startSlot("dep-2", k8s.SlotGreen)
+	h.wantAliasOn("while dep-2 starts beside dep-1", "dep-1")
+	if err := h.rt.FlipAppSlot(context.Background(), testDB, workload, k8s.SlotGreen, until); err != nil {
+		t.Fatal(err)
+	}
+	h.wantAliasOn("after the deploy", "dep-2")
+	if err := h.rt.FlipAppSlot(context.Background(), testDB, slotWorkload(t, "dep-1", k8s.SlotBlue), k8s.SlotBlue, until); err != nil {
+		t.Fatal(err)
+	}
+	h.wantAliasOn("after the switch back", "dep-1")
+}
+
+func TestAlias_ASweepAfterARestartPutsItOnTheRoutedSlotOnly(t *testing.T) {
+	until := slotNow.Add(15 * time.Minute)
+	h, _ := servedBlueGreen(t, until)
+	alias, _ := h.rt.serviceAlias("web")
+	// A restart between the route write and the alias moves: the old copy still answers to the name, the new does not.
+	for deployID, want := range map[string]bool{"dep-1": true, "dep-2": false} {
+		if err := h.rt.setAlias(context.Background(), testProject, h.containerOf(deployID).id, alias, want); err != nil {
+			t.Fatal(err)
+		}
+	}
+	restarted, err := New(h.engine, testOptions(h.dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := restarted.RetireExpiredStandbys(context.Background(), testDB, until.Add(-time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	h.wantAliasOn("after the sweep", "dep-2")
+	if h.containerOf("dep-1") == nil {
+		t.Fatal("the sweep inside the window keeps the warm copy")
 	}
 }
