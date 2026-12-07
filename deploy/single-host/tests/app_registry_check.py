@@ -13,7 +13,7 @@ import sys
 
 import yaml
 
-from registry_uid_scan import scan
+from registry_uid_scan import image_uids
 
 root = pathlib.Path(sys.argv[1])
 cfg = yaml.safe_load(sys.stdin)
@@ -88,13 +88,11 @@ for dockerfile in sorted(root.rglob("Dockerfile*")):
     if "node_modules" in dockerfile.parts or "testdata" in dockerfile.parts:
         continue
     name = str(dockerfile.relative_to(root))
-    found, unresolved = scan(dockerfile.read_text())
-    # A user the base image made: its uid is named here, so a new one nobody has looked at fails.
-    found |= {BASE_IMAGE_USERS[name, user] for user in unresolved if (name, user) in BASE_IMAGE_USERS}
-    unresolved = [user for user in unresolved if (name, user) not in BASE_IMAGE_USERS]
+    # A user the base image made: its uid is named in BASE_IMAGE_USERS, so a new one nobody has looked at fails.
+    found, failure = image_uids(name, dockerfile.read_text(), BASE_IMAGE_USERS)
     image_users[name] = found
-    if unresolved:
-        failures.append(f"{name} runs as {unresolved}, with no uid found for it: the scan cannot tell whether it is zot's uid {ZOT_UID}")
+    if failure:
+        failures.append(f"{failure}: the scan cannot tell whether it is zot's uid {ZOT_UID}")
 clashes = [name for name, uid in others.items() if uid == zot_uid] + [f for f, uids in image_users.items() if zot_uid in uids]
 if clashes:
     failures.append(f"another service or image runs as zot's uid {zot_uid}: {clashes}")

@@ -1,7 +1,7 @@
 """The uid scan of app_registry_check.py: every uid a Dockerfile can run as, and the users it cannot resolve."""
 import unittest
 
-from registry_uid_scan import scan
+from registry_uid_scan import image_uids, scan
 
 
 class ScanTest(unittest.TestCase):
@@ -43,3 +43,19 @@ class ScanTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ImageUidsTest(unittest.TestCase):
+    def test_a_named_user_nobody_looked_at_fails(self):
+        uids, failure = image_uids("a/Dockerfile", "FROM base\nUSER someone\n", {})
+        self.assertEqual(set(), uids)
+        self.assertIn("a/Dockerfile runs as ['someone']", failure)
+
+    def test_a_base_image_user_resolves_from_the_named_list(self):
+        uids, failure = image_uids("a/Dockerfile", "FROM base\nUSER deno\n", {("a/Dockerfile", "deno"): "1000"})
+        self.assertEqual({"1000"}, uids)
+        self.assertIsNone(failure)
+
+    def test_the_named_list_is_per_dockerfile(self):
+        _, failure = image_uids("b/Dockerfile", "USER deno\n", {("a/Dockerfile", "deno"): "1000"})
+        self.assertIsNotNone(failure)

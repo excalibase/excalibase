@@ -24,3 +24,14 @@ def scan(text):
 def made_with_a_uid(text, user):
     name = re.compile(r"(?<![\w$-])" + re.escape(user) + r"(?![\w-])")
     return any(ACCOUNT_LINE.search(line) and UID_FLAG.search(line) and name.search(line) for line in text.splitlines())
+
+
+def image_uids(name, text, base_users):
+    """Returns (the uids the Dockerfile runs as, a failure naming the users no uid was found for, or None).
+    base_users maps (Dockerfile, user) to the uid its base image gives that user."""
+    uids, unresolved = scan(text)
+    uids |= {base_users[name, user] for user in unresolved if (name, user) in base_users}
+    unresolved = [user for user in unresolved if (name, user) not in base_users]
+    if not unresolved:
+        return uids, None
+    return uids, f"{name} runs as {unresolved}, with no uid found for it"
