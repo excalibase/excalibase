@@ -77,6 +77,7 @@ func TestPutSSHTunnelSwitch_AcceptsOnlyASignedInSession(t *testing.T) {
 		"a service key":                         {service, &domain.AccessToken{Scopes: "service"}, http.StatusForbidden},
 		"a service principal with a session":    {service, &domain.AccessToken{Scopes: auth.ScopeSession}, http.StatusForbidden},
 		"no credential on the request":          {admin, nil, http.StatusForbidden},
+		"a session whose account has no id":     {&domain.User{Role: "user", Active: true}, &domain.AccessToken{Scopes: auth.ScopeSession}, http.StatusUnauthorized},
 	}
 	for name, tc := range cases {
 		store := &fakeTunnelSwitches{}
@@ -163,7 +164,7 @@ func TestPutSSHTunnelSwitch_SavesAsTheCallerAndAuditsBothStates(t *testing.T) {
 	if len(store.sets) != 1 || !store.sets[0].Enabled || store.sets[0].IgnoresAllowList || store.by[0] != "u1" {
 		t.Fatalf("stored %+v by %v", store.sets, store.by)
 	}
-	tunnelSwitchCall(h, http.MethodPut, `{"enabled":true,"tunnelIgnoresAllowList":true}`, domain.OrgRoleOwner, true)
+	tunnelSwitchCall(h, http.MethodPut, `{"enabled":false,"tunnelIgnoresAllowList":false}`, domain.OrgRoleOwner, true)
 	if len(audit.entries) != 2 {
 		t.Fatalf("audit entries: %d", len(audit.entries))
 	}
@@ -173,7 +174,7 @@ func TestPutSSHTunnelSwitch_SavesAsTheCallerAndAuditsBothStates(t *testing.T) {
 		t.Fatalf("details %q: %v", entry.Details, err)
 	}
 	if entry.Action != "ssh_tunnel.switch.update" || entry.UserID != "u1" || entry.ProjectID != "proj-abc" || entry.ResourceID != "proj-abc" ||
-		details["outcome"] != "saved" || details["enabled"] != true || details["tunnelIgnoresAllowList"] != true ||
+		details["outcome"] != "saved" || details["enabled"] != false || details["tunnelIgnoresAllowList"] != false ||
 		details["previousEnabled"] != true || details["previousTunnelIgnoresAllowList"] != false {
 		t.Fatalf("entry %+v details %v", entry, details)
 	}
@@ -263,17 +264,44 @@ func TestSSHTunnelSwitch_RefusesAMalformedProjectID(t *testing.T) {
 	}
 }
 
-// The change is recorded under an account id; a session with none is refused.
-func TestPutSSHTunnelSwitch_RefusesASessionWithNoAccountID(t *testing.T) {
-	store := &fakeTunnelSwitches{}
-	r := chi.NewRouter()
-	r.Route("/api/projects/{projectId}/ssh-tunnel", NewSSHTunnelSwitchHandler(store, nil).Routes)
-	req := httptest.NewRequest(http.MethodPut, "/api/projects/proj-abc/ssh-tunnel/", strings.NewReader(`{"enabled":true,"tunnelIgnoresAllowList":false}`))
-	ctx := custommw.WithProjectAccess(req.Context(), &custommw.ProjectAccess{Member: &domain.OrgMember{Role: domain.OrgRoleAdmin}})
-	ctx = auth.SetToken(auth.SetUser(ctx, &domain.User{Active: true}), &domain.AccessToken{Scopes: auth.ScopeSession})
-	w := httptest.NewRecorder()
-	r.ServeHTTP(w, req.WithContext(ctx))
-	if w.Code != http.StatusUnauthorized || len(store.sets) != 0 {
-		t.Fatalf("got %d, stored %v", w.Code, store.sets)
+// A platform admin who is not an admin member of the project may turn tunnels
+// off (incident response) and nothing else: turning them on, or setting the
+// allow-list exception, stays with the project's own admins.
+func TestPutSSHTunnelSwitch_APlatformAdminOutsideTheProjectMayOnlyTurnItOff(t *testing.T) {
+	on := domain.SSHTunnelSwitchState{SSHTunnelSwitch: domain.SSHTunnelSwitch{Enabled: true, IgnoresAllowList: true}}
+	outsider := &custommw.ProjectAccess{PlatformAdmin: true}
+	cases := map[string]struct {
+		access *custommw.ProjectAccess
+		body   string
+		want   int
+	}{
+		"outsider turns it off":                    {outsider, `{"enabled":false,"tunnelIgnoresAllowList":false}`, http.StatusOK},
+		"outsider turns it on":                     {outsider, `{"enabled":true,"tunnelIgnoresAllowList":false}`, http.StatusForbidden},
+		"outsider sets the exception":              {outsider, `{"enabled":true,"tunnelIgnoresAllowList":true}`, http.StatusForbidden},
+		"outsider sends the exception while off":   {outsider, `{"enabled":false,"tunnelIgnoresAllowList":true}`, http.StatusBadRequest},
+		"platform admin who is a developer member": {&custommw.ProjectAccess{PlatformAdmin: true, Member: &domain.OrgMember{Role: domain.OrgRoleDeveloper}}, `{"enabled":true,"tunnelIgnoresAllowList":false}`, http.StatusForbidden},
+		"platform admin who is an admin member":    {&custommw.ProjectAccess{PlatformAdmin: true, Member: &domain.OrgMember{Role: domain.OrgRoleAdmin}}, `{"enabled":true,"tunnelIgnoresAllowList":true}`, http.StatusOK},
+		"a member admin turns it on":               {&custommw.ProjectAccess{Member: &domain.OrgMember{Role: domain.OrgRoleAdmin}}, `{"enabled":true,"tunnelIgnoresAllowList":true}`, http.StatusOK},
+	}
+	for name, tc := range cases {
+		store := &fakeTunnelSwitches{state: on}
+		audit := &recordingAudit{}
+		r := chi.NewRouter()
+		r.Route("/api/projects/{projectId}/ssh-tunnel", NewSSHTunnelSwitchHandler(store, audit).Routes)
+		req := httptest.NewRequest(http.MethodPut, "/api/projects/proj-abc/ssh-tunnel/", strings.NewReader(tc.body))
+		ctx := custommw.WithProjectAccess(req.Context(), tc.access)
+		ctx = auth.SetToken(auth.SetUser(ctx, &domain.User{ID: "staff-1", Role: "platform_admin", Active: true}), &domain.AccessToken{Scopes: auth.ScopeSession})
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req.WithContext(ctx))
+		if w.Code != tc.want || (len(store.sets) == 1) != (tc.want == http.StatusOK) {
+			t.Errorf("%s: %d %s, stored %v", name, w.Code, w.Body.String(), store.sets)
+		}
+		if tc.want != http.StatusForbidden {
+			continue
+		}
+		if len(audit.entries) != 1 || audit.entries[0].UserID != "staff-1" || audit.entries[0].Action != "ssh_tunnel.switch.update" ||
+			!strings.Contains(audit.entries[0].Details, `"outcome":"refused"`) || !strings.Contains(audit.entries[0].Details, `"enabled":true`) {
+			t.Errorf("%s: the refusal is not audited with what was asked: %+v", name, audit.entries)
+		}
 	}
 }

@@ -101,3 +101,66 @@ func TestDeletingAProjectRemovesItsSSHTunnelSwitch(t *testing.T) {
 		t.Fatal("another project's switch was removed")
 	}
 }
+
+// The previous state a change reports is what was really there, also when
+// another change was still in flight: the second writer waits for the first
+// and names the first's result, whether or not the row existed before.
+func TestSSHTunnelSwitchPreviousStateIsTrueUnderConcurrentChanges(t *testing.T) {
+	store := testStore(t)
+	ctx := context.Background()
+	if _, _, err := store.SetSSHTunnelSwitch(ctx, "tun-race-existing", domain.SSHTunnelSwitch{}, "user-0"); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	for _, project := range []string{"tun-race-existing", "tun-race-new"} {
+		first, err := store.DB().BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatalf("%s: begin: %v", project, err)
+		}
+		if _, err := first.ExecContext(ctx, `INSERT INTO project_ssh_tunnel (project_id, enabled, tunnel_ignores_allow_list, updated_by) VALUES ($1, TRUE, TRUE, 'user-1')
+ON CONFLICT (project_id) DO UPDATE SET enabled = TRUE, tunnel_ignores_allow_list = TRUE, updated_by = 'user-1'`, project); err != nil {
+			t.Fatalf("%s: first writer: %v", project, err)
+		}
+		type result struct {
+			previous domain.SSHTunnelSwitch
+			err      error
+		}
+		second := make(chan result, 1)
+		go func() {
+			previous, _, err := store.SetSSHTunnelSwitch(ctx, project, domain.SSHTunnelSwitch{}, "user-2")
+			second <- result{previous, err}
+		}()
+		select {
+		case got := <-second:
+			_ = first.Rollback()
+			t.Fatalf("%s: the second writer did not wait for the first: %+v", project, got)
+		case <-time.After(300 * time.Millisecond):
+		}
+		if err := first.Commit(); err != nil {
+			t.Fatalf("%s: commit: %v", project, err)
+		}
+		select {
+		case got := <-second:
+			if got.err != nil || !got.previous.Enabled || !got.previous.IgnoresAllowList {
+				t.Fatalf("%s: the second writer reported previous %+v, %v; the first had turned both on", project, got.previous, got.err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatalf("%s: the second writer never finished", project)
+		}
+		if saved, err := store.GetSSHTunnelSwitch(ctx, project); err != nil || saved.Enabled || saved.UpdatedBy != "user-2" {
+			t.Fatalf("%s: final state %+v, %v", project, saved, err)
+		}
+	}
+}
+
+// A change that is refused leaves no row behind, not even a bare one.
+func TestSSHTunnelSwitchARefusedChangeLeavesNoRow(t *testing.T) {
+	store := testStore(t)
+	ctx := context.Background()
+	if _, _, err := store.SetSSHTunnelSwitch(ctx, "tun-refused", domain.SSHTunnelSwitch{IgnoresAllowList: true}, "user-1"); err == nil {
+		t.Fatal("stored")
+	}
+	var rows int
+	if err := store.DB().QueryRowContext(ctx, `SELECT count(*) FROM project_ssh_tunnel WHERE project_id = 'tun-refused'`).Scan(&rows); err != nil || rows != 0 {
+		t.Fatalf("rows = %d, %v", rows, err)
+	}
+}
