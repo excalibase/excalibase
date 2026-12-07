@@ -32,6 +32,7 @@ services:
       - -ec
       - |
         [ -f /registry-disk/.excalibase-registry-disk ] || { echo "app-registry-disk: the registry disk is not mounted; as root: ./app-registry-disk.sh" >&2; exit 1; }
+        [ "$$(stat -c %u /registry-disk)" = 65533 ] || { echo "app-registry-disk: the registry disk belongs to uid $$(stat -c %u /registry-disk), not 65533, the uid the registry writes it as; as root: chown -R 65533:65533 ${APP_REGISTRY_ROOT} (on rootless Podman: ./app-registry-disk.sh --podman-user USER --root ${APP_REGISTRY_ROOT}), then start the stack again" >&2; exit 1; }
         echo "app-registry-disk: the registry disk is mounted"
     volumes:
       - ${APP_REGISTRY_ROOT:?run ./app-registry-disk.sh and init.sh --app-registry}:/registry-disk:ro,z

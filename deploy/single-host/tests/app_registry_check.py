@@ -13,6 +13,8 @@ import sys
 
 import yaml
 
+from registry_uid_scan import scan
+
 root = pathlib.Path(sys.argv[1])
 cfg = yaml.safe_load(sys.stdin)
 services, networks, volumes = cfg["services"], cfg["networks"], cfg["volumes"]
@@ -79,12 +81,20 @@ zot_uid = str(zot.get("user", "")).split(":")[0]
 if zot_uid != ZOT_UID:
     failures.append(f"zot runs as uid {zot_uid!r}, want its own {ZOT_UID}")
 others = {name: str(svc["user"]).split(":")[0] for name, svc in services.items() if name != "app-registry" and svc.get("user")}
+# (Dockerfile, user) -> the uid the base image gives it (documentdb: `id documentdb` in the gateway image; deno: denoland/deno's own).
+BASE_IMAGE_USERS = {("charts/documentdb-gateway/Dockerfile", "documentdb"): "1000", ("deno-server/Dockerfile", "deno"): "1993"}
 image_users = {}
 for dockerfile in sorted(root.rglob("Dockerfile*")):
     if "node_modules" in dockerfile.parts or "testdata" in dockerfile.parts:
         continue
-    for found in re.findall(r"(?:^|\s)(?:-u|--uid)[ =](\d+)|^USER\s+(\d+)", dockerfile.read_text(), re.M):
-        image_users[str(dockerfile.relative_to(root))] = [uid for uid in found if uid]
+    name = str(dockerfile.relative_to(root))
+    found, unresolved = scan(dockerfile.read_text())
+    # A user the base image made: its uid is named here, so a new one nobody has looked at fails.
+    found |= {BASE_IMAGE_USERS[name, user] for user in unresolved if (name, user) in BASE_IMAGE_USERS}
+    unresolved = [user for user in unresolved if (name, user) not in BASE_IMAGE_USERS]
+    image_users[name] = found
+    if unresolved:
+        failures.append(f"{name} runs as {unresolved}, with no uid found for it: the scan cannot tell whether it is zot's uid {ZOT_UID}")
 clashes = [name for name, uid in others.items() if uid == zot_uid] + [f for f, uids in image_users.items() if zot_uid in uids]
 if clashes:
     failures.append(f"another service or image runs as zot's uid {zot_uid}: {clashes}")

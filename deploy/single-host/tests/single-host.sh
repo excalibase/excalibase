@@ -74,10 +74,28 @@ render_registry() {
     FILES_PUBLIC_URL=https://files.example.test "$@" \
     docker compose --project-directory "$DIR/.." -f "$DIR/../compose.yaml" -f "$DIR/../compose.app-registry.yaml" config
 }
+python3 -I -m unittest discover -s "$DIR" -p "registry_uid_scan_test.py" >/dev/null 2>&1 || { echo "the registry uid scan fixtures fail" >&2; exit 1; }
 render_registry APP_REGISTRY_ROOT=/var/lib/excalibase-app-registry | python3 "$DIR/app_registry_check.py" "$DIR/../../.."
 if render_registry >/dev/null 2>&1; then
   echo "the app registry renders without the disk app-registry-disk.sh makes" >&2; exit 1
 fi
+# The disk check also refuses a disk the registry cannot write: inside the container it shows as uid 65533 on both
+# engines, and a disk made for uid 1000 (before zot had a uid of its own) must say how to fix it, not let zot fail.
+disk_script=$(render_registry APP_REGISTRY_ROOT=/var/lib/excalibase-app-registry | python3 -c '
+import sys, yaml
+print(yaml.safe_load(sys.stdin)["services"]["app-registry-disk"]["entrypoint"][2])')
+disk_dir=$(mktemp -d)
+mkdir "$disk_dir/disk" "$disk_dir/bin"; : >"$disk_dir/disk/.excalibase-registry-disk"
+printf '#!/bin/sh\necho "$FAKE_UID"\n' >"$disk_dir/bin/stat"; chmod +x "$disk_dir/bin/stat"
+printf '%s\n' "$disk_script" | sed 's|[$][$]|$|g' | sed "s|/registry-disk|$disk_dir/disk|g" >"$disk_dir/check.sh"
+FAKE_UID=65533 PATH="$disk_dir/bin:$PATH" sh -ec "$(cat "$disk_dir/check.sh")" >/dev/null 2>&1 \
+  || { echo "the registry disk check refuses a disk owned by uid 65533" >&2; rm -rf "$disk_dir"; exit 1; }
+if FAKE_UID=1000 PATH="$disk_dir/bin:$PATH" sh -ec "$(cat "$disk_dir/check.sh")" >"$disk_dir/out" 2>&1; then
+  echo "the registry disk check accepts a disk owned by uid 1000" >&2; rm -rf "$disk_dir"; exit 1
+fi
+grep -q 'chown -R 65533:65533 /var/lib/excalibase-app-registry' "$disk_dir/out" \
+  || { echo "the registry disk check does not give the chown remedy: $(cat "$disk_dir/out")" >&2; rm -rf "$disk_dir"; exit 1; }
+rm -rf "$disk_dir"
 # DocumentDB (EXC-576) reaches provisioning, and the proxy admits exactly the
 # catalogue's gateway, so the two cannot drift apart.
 gateway=$(sed -n 's/^documentDBGatewayImage: //p' "$DIR/../../../server-go/internal/config/postgres_catalog.yaml")
