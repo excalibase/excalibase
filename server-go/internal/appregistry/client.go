@@ -28,9 +28,11 @@ const (
 // Client is provisioning's own access to the registry: the catalog, tag lists
 // and deletes, each with a token it mints for that one request.
 type Client struct {
-	base     string
-	issuer   *Issuer
-	http     *http.Client
+	base   string
+	issuer *Issuer
+	http   *http.Client
+	// blobs reads image layers for a load, bound by the caller's context instead of a whole-request timeout.
+	blobs    *http.Client
 	pageSize int
 }
 
@@ -44,13 +46,13 @@ func NewClient(baseURL string, issuer *Issuer) (*Client, error) {
 	if issuer == nil {
 		return nil, errors.New("the registry client needs the token issuer")
 	}
+	// A redirect would carry the token elsewhere; the registry never sends one.
+	noRedirect := func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return &Client{
-		base:   parsed.Scheme + "://" + parsed.Host,
-		issuer: issuer,
-		// A redirect would carry the token elsewhere; the registry never sends one.
-		http: &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		}},
+		base:     parsed.Scheme + "://" + parsed.Host,
+		issuer:   issuer,
+		http:     &http.Client{Timeout: 30 * time.Second, CheckRedirect: noRedirect},
+		blobs:    &http.Client{CheckRedirect: noRedirect},
 		pageSize: 1000,
 	}, nil
 }
@@ -66,7 +68,7 @@ func (c *Client) Tags(ctx context.Context, repository string) ([]string, error) 
 	if _, _, ok := SplitRepository(repository); !ok {
 		return nil, ErrInvalidName
 	}
-	return c.list(ctx, "/v2/"+repository+"/tags/list", Grant{Type: "repository", Name: repository, Actions: []string{"pull"}}, "tags")
+	return c.list(ctx, "/v2/"+repository+"/tags/list", pullGrant(repository), "tags")
 }
 
 // Untag removes one of the platform's push tags. Another tag on the same
@@ -144,6 +146,19 @@ func (c *Client) do(ctx context.Context, method, target string, grant Grant) (*h
 
 // send makes one request with a token for grant alone; target is a path on the registry.
 func (c *Client) send(ctx context.Context, method, target string, grant Grant, body io.Reader, size int64, contentType string) (*http.Response, error) {
+	req, err := c.newRequest(ctx, method, target, grant, body)
+	if err != nil {
+		return nil, err
+	}
+	if body != nil {
+		req.ContentLength = size
+		req.Header.Set("Content-Type", contentType)
+	}
+	return c.http.Do(req)
+}
+
+// newRequest is a request to the registry carrying a token, minted for it, for grant alone.
+func (c *Client) newRequest(ctx context.Context, method, target string, grant Grant, body io.Reader) (*http.Request, error) {
 	token, err := c.issuer.Mint("provisioning", []Grant{grant}, adminTokenTTL)
 	if err != nil {
 		return nil, err
@@ -153,11 +168,7 @@ func (c *Client) send(ctx context.Context, method, target string, grant Grant, b
 		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
-	if body != nil {
-		req.ContentLength = size
-		req.Header.Set("Content-Type", contentType)
-	}
-	return c.http.Do(req)
+	return req, nil
 }
 
 // Blobs answers what an image holds: every blob and manifest under it, by
@@ -166,7 +177,7 @@ func (c *Client) Blobs(ctx context.Context, repository, reference string) (map[s
 	if _, _, ok := SplitRepository(repository); !ok {
 		return nil, ErrInvalidName
 	}
-	return c.blobsAt(ctx, Grant{Type: "repository", Name: repository, Actions: []string{"pull"}}, reference, true)
+	return c.blobsAt(ctx, pullGrant(repository), reference, true)
 }
 
 // blobsAt reads one manifest; an index's manifests are read once more, never deeper.
@@ -214,15 +225,10 @@ const manifestAccept = ocispec.MediaTypeImageManifest + ", " + ocispec.MediaType
 	", application/vnd.docker.distribution.manifest.v2+json, application/vnd.docker.distribution.manifest.list.v2+json"
 
 func (c *Client) manifest(ctx context.Context, repository, reference string, grant Grant) ([]byte, string, error) {
-	token, err := c.issuer.Mint("provisioning", []Grant{grant}, adminTokenTTL)
+	req, err := c.newRequest(ctx, http.MethodGet, "/v2/"+repository+"/manifests/"+reference, grant, nil)
 	if err != nil {
 		return nil, "", err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"/v2/"+repository+"/manifests/"+reference, nil)
-	if err != nil {
-		return nil, "", err
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Accept", manifestAccept)
 	resp, err := c.http.Do(req)
 	if err != nil {

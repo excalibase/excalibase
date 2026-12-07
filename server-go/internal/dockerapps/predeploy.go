@@ -47,7 +47,7 @@ func (r *Runtime) RunPreDeploy(ctx context.Context, namespace string, workload *
 	if spec.Userns, err = r.appUserns(ctx, spec.Project, spec.AppID); err != nil {
 		return k8s.PreDeployResult{}, err
 	}
-	if err := r.pullImage(ctx, spec.Image, spec.Pull); err != nil {
+	if spec, err = r.imageToRun(ctx, spec); err != nil {
 		return k8s.PreDeployResult{Failure: err.Error()}, nil
 	}
 	id, err := r.createPreDeploy(ctx, spec, timeout)
@@ -67,6 +67,9 @@ func (r *Runtime) createPreDeploy(ctx context.Context, spec containerSpec, limit
 		labelManaged: "true", labelComponent: componentPreDeploy, labelProject: spec.Project, labelApp: spec.AppID,
 		labelAppName: spec.AppName, labelDeploy: spec.DeployID,
 		labelPreDeployLimit: strconv.Itoa(int(limit / time.Second)),
+	}
+	if err := r.refuseBuiltByName(spec.Image); err != nil {
+		return "", err
 	}
 	config := &container.Config{Image: spec.Image, Env: withEdgeCA(spec.Env, edgeCA), Labels: withUsernsLabel(labels, spec.Userns)}
 	if len(spec.Args) > 0 {

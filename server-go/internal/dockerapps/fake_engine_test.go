@@ -133,8 +133,7 @@ type fakeEngine struct {
 	// copiedMeta is the mode and owner of the last file copied into each named volume.
 	copiedMeta map[string]copiedFile
 	// versionCalls counts ServerVersion calls; failVersionOn (1-based, 0 never) makes that one call fail.
-	versionCalls  int
-	failVersionOn int
+	versionCalls, failVersionOn int
 	// inspectErr fails every container inspect, as an engine that cannot answer does.
 	inspectErr error
 	// networkInspectErr fails every network inspect, as an engine that cannot answer does.
@@ -159,6 +158,7 @@ type fakeEngine struct {
 	mostWriters int
 	// failCreateFor fails the create of any container whose name contains it.
 	failCreateFor string
+	builtLoads
 }
 
 func (f *fakeEngine) countCalls(prefix string) int {
@@ -217,7 +217,7 @@ func (f *fakeEngine) Info(context.Context) (system.Info, error) {
 	for _, name := range f.runtimes {
 		runtimes[name] = system.RuntimeWithStatus{}
 	}
-	info := system.Info{NCPU: 8, MemTotal: 16 << 30, Name: "host", Runtimes: runtimes}
+	info := system.Info{NCPU: 8, MemTotal: 16 << 30, Name: "host", Runtimes: runtimes, DriverStatus: f.driverStatus}
 	if f.podman && !f.rootful {
 		info.SecurityOptions = []string{"name=seccomp", "name=rootless"}
 	}

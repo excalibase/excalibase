@@ -38,7 +38,7 @@ func (r *Runtime) ApplyAppWorkload(ctx context.Context, namespace string, worklo
 		return err
 	}
 	if spec.Replicas > 0 {
-		if err := r.pullImage(ctx, spec.Image, spec.Pull); err != nil {
+		if spec, err = r.imageToRun(ctx, spec); err != nil {
 			return err
 		}
 	}
