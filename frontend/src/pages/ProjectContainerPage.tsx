@@ -8,6 +8,7 @@ import { ProjectPasswordPanel } from '../components/ProjectPasswordPanel';
 import { ToneBadge } from '../components/containers/ContainerBits';
 import { apiErrorMessage } from '../api/apps';
 import { usePostgresCatalog } from '../api/postgresCatalog';
+import { useContainerDatabases, type ProjectDatabase } from '../api/projectDatabases';
 import { useAddContainerDatabase, useProjectContainer, type ContainerService, type ProjectContainer } from '../api/projectContainers';
 import { useMemberOrgs } from '../hooks/useMemberOrgs';
 import { plainProvisionFailure } from '../utils/provisionFailure';
@@ -24,15 +25,45 @@ const statusLabel = (status: string): string => status.charAt(0) + status.slice(
 const databasesFirst = (services: readonly ContainerService[]): ContainerService[] =>
   [...services].sort((a, b) => Number(b.kind === DATABASE) - Number(a.kind === DATABASE));
 
-function ServiceRow({ service }: { readonly service: ContainerService }) {
+interface ServiceRowProps {
+  readonly service: ContainerService;
+  // The database's own name and the apps that read it, with more than one database per project on.
+  readonly database?: ProjectDatabase;
+  readonly readers?: readonly string[];
+}
+
+const readersText = (readers?: readonly string[]): string => {
+  if (!readers) return 'Reading apps...';
+  return readers.length === 0 ? 'No app reads it yet' : `Read by ${readers.join(', ')}`;
+};
+
+function DatabaseReaders({ database, readers }: { readonly database: ProjectDatabase; readonly readers?: readonly string[] }) {
+  return (
+    <p data-testid={`database-apps-${database.id}`} className="mt-1 text-xs text-text-tertiary">
+      <span className="font-mono">{database.databaseName || 'starting'}</span>
+      {' · '}
+      {readersText(readers)}
+    </p>
+  );
+}
+
+function databaseOf(usage: ReturnType<typeof useContainerDatabases>, service: ContainerService): Pick<ServiceRowProps, 'database' | 'readers'> {
+  const database = usage.databases.find((candidate) => candidate.id === service.id);
+  return { database, readers: database ? usage.appsReading(database.databaseName) : undefined };
+}
+
+function ServiceRow({ service, database, readers }: ServiceRowProps) {
   const name = service.kind === DATABASE
     ? <Link to={`/project/${service.id}`} className="font-medium text-accent-primary hover:underline">{service.name}</Link>
     : <span className="font-medium text-text-primary">{service.name}</span>;
   return (
     <li data-testid="service-row" className="flex items-center justify-between gap-3 rounded-lg border border-border-primary bg-surface-card px-4 py-3">
-      <span className="flex items-center gap-3 min-w-0">
-        <span className="text-xs uppercase tracking-wide text-text-tertiary w-20">{kindLabel(service.kind)}</span>
-        {name}
+      <span className="min-w-0">
+        <span className="flex items-center gap-3">
+          <span className="text-xs uppercase tracking-wide text-text-tertiary w-20">{kindLabel(service.kind)}</span>
+          {name}
+        </span>
+        {database && <DatabaseReaders database={database} readers={readers} />}
       </span>
       <ToneBadge label={statusLabel(service.status)} tone={STATUS_TONES[service.status] ?? 'neutral'} />
     </li>
@@ -88,6 +119,7 @@ function AddDatabaseForm({ containerId, onIssued, onCancel }: AddFormProps) {
 function ContainerBody({ containerId }: { readonly containerId: string }) {
   const { container, isLoading, error } = useProjectContainer(containerId);
   const orgs = useMemberOrgs();
+  const usage = useContainerDatabases(container);
   const [adding, setAdding] = useState(false);
   // The password lives in this state only until the customer confirms they saved it.
   const [issued, setIssued] = useState<{ databaseId: string; password: string } | null>(null);
@@ -128,7 +160,7 @@ function ContainerBody({ containerId }: { readonly containerId: string }) {
       )}
       {container.services.length === 0
         ? <p className="text-sm text-text-secondary">This project has no services yet.</p>
-        : <ul className="space-y-2">{databasesFirst(container.services).map((service) => <ServiceRow key={`${service.kind}-${service.id}`} service={service} />)}</ul>}
+        : <ul className="space-y-2">{databasesFirst(container.services).map((service) => <ServiceRow key={`${service.kind}-${service.id}`} service={service} {...databaseOf(usage, service)} />)}</ul>}
     </div>
   );
 }

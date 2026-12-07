@@ -37,12 +37,14 @@ const containersKey = ['project-containers'] as const;
 export const isBuilding = (container: ProjectContainer | undefined): boolean =>
   container?.services.some((service) => service.status === PROVISIONING) ?? false;
 
+const fetchContainers = async (): Promise<ProjectContainer[]> => (await api.get<ProjectContainer[]>('/projects')).data;
+
 // One project container, read from the caller's list. Polled while a service is still PROVISIONING, then left alone.
 export function useProjectContainer(containerId: string) {
   const feature = useFeatureEnabled('projectcontainers');
   const query = useQuery({
     queryKey: containersKey,
-    queryFn: async () => (await api.get<ProjectContainer[]>('/projects')).data,
+    queryFn: fetchContainers,
     enabled: feature.enabled,
     refetchInterval: (current) => (isBuilding(current.state.data?.find((c) => c.id === containerId)) ? POLL_MS : false),
   });
@@ -60,4 +62,11 @@ export function useAddContainerDatabase(containerId: string) {
       (await api.post<WithPassword<DatabaseInstance>>(`/projects/${containerId}/databases`, settings, { headers: { Prefer: 'respond-async' } })).data,
     onSettled: () => queryClient.invalidateQueries({ queryKey: containersKey }),
   });
+}
+
+// The container that holds a database, read from the same list; none while the feature is off or the list is loading.
+export function useContainerOfDatabase(databaseId: string, wanted = true) {
+  const feature = useFeatureEnabled('projectcontainers');
+  const query = useQuery({ queryKey: containersKey, queryFn: fetchContainers, enabled: wanted && feature.enabled && !!databaseId });
+  return query.data?.find((candidate) => candidate.services.some((service) => service.kind === 'database' && service.id === databaseId));
 }

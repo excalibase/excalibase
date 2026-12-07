@@ -76,7 +76,7 @@ function ValueField({ index, row, databaseName, mysql, update }: RowProps) {
     return (
       <div className="flex items-center gap-2 flex-1 min-w-0">
         <span className="text-xs text-text-tertiary whitespace-nowrap">
-          database {databaseName ?? '(none)'} ·
+          database {row.source ?? databaseName ?? '(none)'} ·
         </span>
         <select
           aria-label={`Database value for variable ${index + 1}`}
@@ -143,7 +143,7 @@ export function EnvVarEditor({ rows, errors, databaseName, mysql, onChange }: En
               <option value="literal" disabled={looksSecret(row.name)}>
                 Plain value (visible to Developers)
               </option>
-              <option value="reference" disabled={!databaseName}>
+              <option value="reference" disabled={!databaseName && !row.source}>
                 Database connection
               </option>
               <option value="secret">Secret</option>

@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom';
 import { Loader2 } from 'lucide-react';
 import type { App, AppSubmission } from '../../api/apps';
 import type { TierType } from '../../types';
+import { AppDatabasesPicker } from './AppDatabasesPicker';
 import { EnvVarEditor, inputClass } from './EnvVarEditor';
 import { TIER_ORDER, describeTier, suggestAppName } from './appCopy';
 import {
@@ -19,6 +20,8 @@ import { cn } from '../../utils/cn';
 interface AppFormProps {
   readonly tier?: TierType;
   readonly databaseName?: string;
+  // The names of the project's databases, given only when it has several (EXC-946).
+  readonly databases?: readonly string[];
   readonly mysql?: boolean;
   readonly initial?: App;
   readonly submitLabel: string;
@@ -211,6 +214,7 @@ function ExposureChoice({
 export function AppForm({
   tier,
   databaseName,
+  databases,
   mysql,
   initial,
   submitLabel,
@@ -394,6 +398,14 @@ export function AppForm({
             variables.
           </p>
         </div>
+        {databases && databases.length > 1 && (
+          <AppDatabasesPicker
+            databases={databases}
+            firstDatabase={databaseName}
+            rows={values.env}
+            onChange={(env) => set({ env })}
+          />
+        )}
         <EnvVarEditor
           rows={values.env}
           errors={errors.env}

@@ -7,6 +7,8 @@ export interface EnvRow {
   kind: VarKind;
   value: string;
   variable: string;
+  // The database a reference reads, by name; none is the project's first database (EXC-946).
+  source?: string;
   // Typed here, sent once to the write-only endpoint, never read back.
   secretValue: string;
   // Where the server already keeps this variable's value, if it does.
@@ -83,6 +85,7 @@ const rowFromVar = (v: EnvVar): EnvRow => ({
   kind: v.kind,
   value: v.value ?? '',
   variable: v.reference?.variable ?? 'DATABASE_URL',
+  source: v.reference?.sourceName || undefined,
   storedSecret: v.secret,
   storedName: v.secret ? v.name : undefined,
 });
@@ -195,7 +198,7 @@ function envRowError(row: EnvRow, seen: Set<string>, databaseName?: string): str
   }
   if (seen.has(row.name)) return `${row.name} is used twice.`;
   seen.add(row.name);
-  if (row.kind === 'reference' && !databaseName)
+  if (row.kind === 'reference' && !databaseName && !row.source)
     return 'This project has no database to connect to yet.';
   if (row.kind === 'secret') return secretError(row);
   if (row.kind === 'literal' && looksSecret(row.name))
@@ -300,7 +303,7 @@ function toEnvVar(row: EnvRow, databaseName?: string): EnvVar | undefined {
     return {
       name: row.name,
       kind: 'reference',
-      reference: { sourceKind: 'database', sourceName: databaseName ?? '', variable: row.variable },
+      reference: { sourceKind: 'database', sourceName: row.source ?? databaseName ?? '', variable: row.variable },
     };
   }
   if (row.kind === 'secret') {
