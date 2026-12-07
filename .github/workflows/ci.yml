@@ -467,6 +467,14 @@ jobs:
           path: third-party-single-host-mysql.tar.gz
           retention-days: 1
           compression-level: 0
+      - name: Pull the documentdb images once
+        run: sh deploy/ci/third-party-images.sh save single-host-documentdb third-party-single-host-documentdb.tar.gz
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: third-party-single-host-documentdb
+          path: third-party-single-host-documentdb.tar.gz
+          retention-days: 1
+          compression-level: 0
 
   # One fresh install per shard; the firewall and bridge checks are the first shard.
   single-host-boot-shard:
@@ -504,6 +512,15 @@ jobs:
             mysql: "1"
             apps: "1"
             app_sandbox: none
+          - name: documentdb
+            script: smoke
+            documentdb: "1"
+            documentdb_engine: "1"
+            documentdb_realtime: "1"
+            # The newest trunk engine published with the engine that serves document projects (engine #275).
+            # Engine #281 (DocumentDB realtime per project) has no published tag yet: CD skipped its commit
+            # cd131c3, so the engine leg of the realtime journey prints its SKIP until a tag has it; bump then.
+            graphql_image: docker.io/excalibase/excalibase-graphql:main-46ab6d4
           - name: gvisor
             script: smoke
             gvisor: "1"
@@ -571,6 +588,14 @@ jobs:
         if: matrix.mysql == '1'
         run: sh deploy/ci/third-party-images.sh load single-host-mysql "$RUNNER_TEMP/third-party-mysql/third-party-single-host-mysql.tar.gz"
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: matrix.documentdb == '1'
+        with:
+          name: third-party-single-host-documentdb
+          path: ${{ runner.temp }}/third-party-documentdb
+      - name: Load the documentdb images
+        if: matrix.documentdb == '1'
+        run: sh deploy/ci/third-party-images.sh load single-host-documentdb "$RUNNER_TEMP/third-party-documentdb/third-party-single-host-documentdb.tar.gz"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: single-host-images
       - name: Load provisioning and Studio built from this checkout
@@ -621,6 +646,9 @@ jobs:
           SITE_BUILDS: ${{ matrix.site_builds }}
           APP_REGISTRY: ${{ matrix.app_registry }}
           APP_SANDBOX: ${{ matrix.app_sandbox }}
+          DOCUMENTDB: ${{ matrix.documentdb }}
+          DOCUMENTDB_ENGINE: ${{ matrix.documentdb_engine }}
+          DOCUMENTDB_REALTIME: ${{ matrix.documentdb_realtime }}
         run: bash deploy/single-host/tests/boot-smoke.sh docker
 
   # The name the earlier single job carried: one check that holds every shard. It passes when the
