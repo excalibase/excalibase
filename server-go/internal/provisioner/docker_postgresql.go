@@ -541,3 +541,7 @@ func (p *DockerPostgreSQLProvisioner) PrepareImages(ctx context.Context, req dom
 	}
 	return nil
 }
+
+// documentDBSuperuserPassword is the DocumentDB superuser's password; it is a
+// Mongo login, so it is hex and never starts with a "-" that reads as an option.
+func documentDBSuperuserPassword() string { return NewOwnerPassword() }

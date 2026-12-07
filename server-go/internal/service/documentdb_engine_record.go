@@ -131,7 +131,7 @@ func (s *ProvisioningService) fileDocumentEngineRecord(ctx context.Context, inst
 // files the record. A login that cannot be filed is taken back, so no login
 // exists that nothing records.
 func (s *ProvisioningService) createDocumentRecord(ctx context.Context, inst *domain.DatabaseInstance, primary string, target documentTarget, collections string) error {
-	password := generatePassword(mongoUserPasswordLength)
+	password := generateMongoPassword(mongoUserPasswordLength)
 	verifier, err := newScramVerifier(password)
 	if err != nil {
 		return err

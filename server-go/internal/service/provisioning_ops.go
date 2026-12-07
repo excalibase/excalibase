@@ -692,3 +692,26 @@ func DatabaseClusterName(mysql bool, projectID string) string {
 	}
 	return domain.NewInfraNames(projectID).PostgresCluster()
 }
+
+const mongoFirstCharAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+
+// generateMongoPassword is generatePassword with a first character that is
+// alphanumeric: a leading "-" or "_" reads as an option to mongosh and
+// drivers. The first character is drawn fresh and uniformly (rejection
+// sampling, no modulo skew); the rest are untouched.
+func generateMongoPassword(length int) string {
+	password := []byte(generatePassword(length))
+	password[0] = uniformAlphanumeric()
+	return string(password)
+}
+
+func uniformAlphanumeric() byte {
+	limit := byte(256 - 256%len(mongoFirstCharAlphabet))
+	var b [1]byte
+	for {
+		_, _ = rand.Read(b[:])
+		if b[0] < limit {
+			return mongoFirstCharAlphabet[int(b[0])%len(mongoFirstCharAlphabet)]
+		}
+	}
+}
