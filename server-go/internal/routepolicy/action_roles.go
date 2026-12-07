@@ -12,6 +12,7 @@ var checkedInHandlers = map[authz.Action]string{
 	authz.DatabaseCreateLoginRole:    roleAdmin,
 	authz.ProjectRevokeMemberAiToken: roleAdmin,
 	authz.AppReadEnvValues:           roleDeveloper,
+	authz.AuthSetSignUpPolicy:        roleAdmin,
 }
 
 var actionRoles = buildActionRoles()

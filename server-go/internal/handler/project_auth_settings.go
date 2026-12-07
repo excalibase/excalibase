@@ -148,7 +148,7 @@ func (h *ProvisioningHandler) mayWriteAllowNewUsers(w http.ResponseWriter, r *ht
 	if requested == nil {
 		return true
 	}
-	if custommw.ProjectAccessFromContext(r.Context()).May(authz.AuthUpdateSettings) {
+	if custommw.ProjectAccessFromContext(r.Context()).May(authz.AuthSetSignUpPolicy) {
 		return true
 	}
 	stored, err := h.signInForInfo(r.Context(), projectID)

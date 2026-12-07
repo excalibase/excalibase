@@ -170,6 +170,7 @@ var catalogue = []Action{
 	AuthManageEndUsers,
 	AuthManageHooks,
 	AuthManageProviders,
+	AuthSetSignUpPolicy,
 	AuthUpdateSettings,
 	MonitoringEnableSlowQueries,
 	MonitoringGetAlerts,
