@@ -41,6 +41,10 @@
 # LOG_DRAINS=1 (with HOST_LOGS=1) installs with --log-drains and walks log drains (EXC-658,
 # log-drains-journey.sh) against a test HTTPS intake. Without it no forwarder runs and the
 # drain routes answer 404.
+# APP_REGISTRY=1 (Docker) installs with --app-registry and walks the registry of built images (EXC-677,
+# app-registry-journey.sh): provisioning pushes an image and reads it back, nothing is taken without a
+# token, and a tenant database cannot reach it. It makes the registry's capped disk with sudo
+# (app-registry-disk.sh) unless APP_REGISTRY_ROOT_DIR names a mount that is already there. Without it no registry runs.
 # PLATFORM_TAG names locally built provisioning/studio images (default: TAG);
 # GRAPHQL_IMAGE and AUTH_IMAGE locally built engine images.
 # MAJOR_UPGRADE=1 walks a major upgrade left open by a firewall outage (EXC-683, major-upgrade-journey.sh):
@@ -56,7 +60,7 @@ BOOT_SMOKE_DEADLINE=${BOOT_SMOKE_DEADLINE:-4500}
 trap 'echo "FAIL boot-smoke passed its ${BOOT_SMOKE_DEADLINE}s deadline"; exit 1' USR1
 ( sleep "$BOOT_SMOKE_DEADLINE"; kill -USR1 $$ 2>/dev/null ) >/dev/null 2>&1 &
 WATCHDOG=$!
-trap 'kill $WATCHDOG 2>/dev/null; rm -f "$BUNDLE/.compose.mirror.yaml" "$BUNDLE/.compose.app-disks.mirror.yaml"' EXIT
+trap 'kill $WATCHDOG 2>/dev/null; rm -f "$BUNDLE/.compose.mirror.yaml" "$BUNDLE/.compose.app-disks.mirror.yaml" "$BUNDLE/.compose.app-registry.mirror.yaml"' EXIT
 ENGINE=${1:-docker}
 BUNDLE=$(cd "$(dirname "$0")/.." && pwd)
 TESTS=$BUNDLE/tests
@@ -124,6 +128,23 @@ if [ -n "${APPS:-}${SITE_BUILDS:-}" ]; then
     DISKS_ARGS="-f $DISKS_YAML -f $W/app-disks.override.yml"
   fi
 fi
+# EXC-677: the registry's images live on a capped disk only root can mount; init.sh --app-registry requires it.
+REGISTRY_ARGS=
+if [ -n "${APP_REGISTRY:-}" ]; then
+  REGISTRY_ROOT=${APP_REGISTRY_ROOT_DIR:-/var/lib/excalibase-app-registry-smoke}
+  findmnt -n --mountpoint "$REGISTRY_ROOT" >/dev/null 2>&1 \
+    || sudo sh "$BUNDLE/app-registry-disk.sh" --root "$REGISTRY_ROOT" --size 1G || { echo "could not make the registry disk"; exit 1; }
+  REGISTRY_ARGS="--app-registry --app-registry-root $REGISTRY_ROOT"
+  # Named with -f like the app disks file, with the one-shot's image from this checkout.
+  REGISTRY_YAML=$BUNDLE/compose.app-registry.yaml
+  printf 'services:\n  app-registry-key:\n    image: docker.io/excalibase/provisioning:${PLATFORM_TAG:-${TAG:-latest}}\n  app-registry-disk:\n    image: docker.io/excalibase/provisioning:${PLATFORM_TAG:-${TAG:-latest}}\n' > "$W/app-registry.override.yml"
+  if [ -n "${IMAGE_MIRROR:-}" ]; then
+    REGISTRY_YAML=$BUNDLE/.compose.app-registry.mirror.yaml
+    rewrite_stream < "$BUNDLE/compose.app-registry.yaml" > "$REGISTRY_YAML"
+    rewrite_stream < "$W/app-registry.override.yml" > "$W/app-registry.override.mirror.yml" && mv "$W/app-registry.override.mirror.yml" "$W/app-registry.override.yml"
+  fi
+  DISKS_ARGS="${DISKS_ARGS:-} -f $REGISTRY_YAML -f $W/app-registry.override.yml"
+fi
 # The DNS server the apps journey verifies a custom domain against.
 SMOKE_DNS=smoke-dns-excalibase
 # GitHub and Cloudflare stand-ins for the site build journey.
@@ -151,12 +172,14 @@ if [ -n "$pcode" ] && [ "$pcode" != 0 ] && logs_have excalibase-preflight POSTGR
 $COMPOSE $P down -v >/dev/null 2>&1; rm -f "$W/.env"
 
 echo "== install"
-./init.sh --env-file "$W/.env" --domain localhost --admin-email owner@example.com --engine "$ENGINE" ${MANUAL_UNSEAL:+--manual-unseal} $APP_ARGS ${DOCUMENTDB:+--documentdb} ${HOST_METRICS:+--host-metrics} ${HOST_LOGS:+--host-logs} ${LOG_DRAINS:+--log-drains} || exit 1
+./init.sh --env-file "$W/.env" --domain localhost --admin-email owner@example.com --engine "$ENGINE" ${MANUAL_UNSEAL:+--manual-unseal} $APP_ARGS $REGISTRY_ARGS ${DOCUMENTDB:+--documentdb} ${HOST_METRICS:+--host-metrics} ${HOST_LOGS:+--host-logs} ${LOG_DRAINS:+--log-drains} || exit 1
 # The disks file needs the variables init.sh --apps just wrote, so it joins the compose arguments only now.
 P="$P ${DISKS_ARGS:-}"
 sed -i '/^EDGE_HTTP_PORT=\|^EDGE_HTTPS_PORT=/d; s|^FILES_PUBLIC_URL=.*|FILES_PUBLIC_URL=https://files.localhost:'"$PORT"'|' "$W/.env"
 [ -n "${APPS:-}" ] && echo "APP_DOMAIN_RESOLVER=$SMOKE_DNS:53" >> "$W/.env"
 [ -n "${MYSQL:-}" ] && echo "FEATURE_MYSQL=true" >> "$W/.env"
+# With the flag on the registry issues tokens and pull credentials, as it will once builds run (EXC-677).
+[ -n "${APP_REGISTRY:-}" ] && echo "FEATURE_APPGITBUILDS=true" >> "$W/.env"
 [ -n "${DOCUMENTDB_ENGINE:-}" ] && echo "FEATURE_DOCUMENTDBENGINE=true" >> "$W/.env"
 [ -n "${MAJOR_UPGRADE:-}" ] && echo "FEATURE_MAJORUPGRADE=true" >> "$W/.env"
 echo "FEATURE_DBREADADDRESS=true" >> "$W/.env"
@@ -377,6 +400,11 @@ fi
 
 [ -n "${APPS:-}" ] && . "$TESTS/apps-journey.sh"
 [ -n "${SITE_BUILDS:-}" ] && . "$TESTS/sitebuilds-journey.sh"
+if [ -n "${APP_REGISTRY:-}" ]; then
+  . "$TESTS/app-registry-journey.sh"
+else
+  $DOCKER inspect excalibase-app-registry >/dev/null 2>&1 && ko "a registry runs without --app-registry" || ok "no registry without --app-registry"
+fi
 [ -n "${FUNCTIONS:-}" ] && . "$TESTS/functions-journey.sh"
 [ -n "${DOCUMENTDB:-}" ] && . "$TESTS/documentdb-journey.sh"
 [ -n "${DOCUMENTDB:-}" ] && [ -n "${DOCUMENTDB_ENGINE:-}" ] && . "$TESTS/documentdb-engine-journey.sh"

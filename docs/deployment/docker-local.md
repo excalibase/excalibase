@@ -516,6 +516,63 @@ the firewall rule under Host isolation; on Podman, the same for `podman+`.
 | `SITES_BUILD_EGRESS_ALLOW` | empty | `host:port` entries builds may reach although private (a git server or registry on your LAN) |
 | `SITES_BUILD_NODE_IMAGE` | Docker Hub's, pinned | a mirror of the Node images builds run in |
 
+## Registry of built images
+
+The platform's own registry holds the images it builds from git, as on
+Kubernetes: [zot](https://zotregistry.dev), pinned by digest, in
+`compose.app-registry.yaml`. It is off unless the install asks for it, and
+nothing builds or pulls from it yet: app git builds on a single host are not
+offered until a later release. Docker on x86_64 only so far: `init.sh
+--app-registry` refuses on rootless Podman (planned next) and on another
+architecture (the pinned image is amd64).
+
+```bash
+# As root, once: a 20 GB disk of its own, so built images cannot fill this host's disk.
+sudo ./app-registry-disk.sh --size 20G
+./init.sh --domain example.com --admin-email you@example.com --app-registry
+docker compose up -d
+# Pushes a small image with the install's own key, reads it back and removes it.
+docker exec excalibase-provisioning /bin/excalibase-provisioning app-registry check
+```
+
+On an install that already has an `.env`, run `app-registry-disk.sh`, then add
+`APP_REGISTRY_ROOT=/var/lib/excalibase-app-registry` and
+`compose.app-registry.yaml` to `COMPOSE_FILE` (`COMPOSE_FILE=compose.yaml:compose.app-registry.yaml`,
+after `compose.app-disks.yaml` if that is there), and `docker compose up -d`.
+
+- **Who reaches it.** Only provisioning, on an internal network the two share
+  (`excalibase-registry`). No port is published, the engine proxy admits no
+  tenant container to that network, and the host firewall guards its bridge
+  and gives the tenants' bridge no pass to its subnet
+  (`HOST_FIREWALL_CLOSED_NETWORKS`), so the fence does not rest on Docker's
+  own isolation between bridges.
+- **Who may push or pull.** Nobody without a token: zot takes only tokens
+  signed with a key the `app-registry-key` one-shot makes on first start and
+  keeps in the volume `excalibase-platform-app-registry-key`, which
+  provisioning alone mounts. zot holds the public half only. Removing that
+  volume makes a new key and retires every project's pull credential.
+- **Where images live.** On the mount `app-registry-disk.sh` makes: a file
+  (`<root>.img`, sparse) holding an ext4 filesystem of the size given, mounted
+  `nosuid,nodev,noexec`. The registry cannot grow past it. The directory
+  above it must be root's and writable by nobody else. Docker waits for the
+  mount at boot but starts without it: if the disk does not mount (a damaged
+  file, say), the `app-registry-disk` one-shot keeps zot down and everything
+  else runs; the bare mount point is root's, so zot could not write there
+  anyway. On an SELinux host the disk is mounted into the containers with `:z`.
+- **Taking it out.** `sudo ./app-registry-disk.sh --remove` unmounts the disk
+  and removes the mount unit and Docker's ordering after it (or the fstab
+  line). `<root>.img` and its images stay; delete the file to free the space.
+  Run the script again to mount the same file back. To grow it: stop the
+  registry, `--remove`, `truncate -s <size> <root>.img`, `e2fsck -f <root>.img`,
+  `resize2fs <root>.img`, then run the script again.
+- **Back up** the key volume with the rest of the platform's volumes. The
+  images can be rebuilt from git; the disk need not be copied.
+
+| `.env` | Default | Meaning |
+|---|---|---|
+| `APP_REGISTRY_ROOT` | unset (`/var/lib/excalibase-app-registry` with `--app-registry`) | The mount the registry stores on |
+| `APP_REGISTRY_MEMORY` | `512m` | zot's memory limit |
+
 ## DocumentDB projects
 
 A project can carry DocumentDB, the MongoDB-compatible API over its Postgres
@@ -845,6 +902,7 @@ the code.
 | SDK keys (publishable, secret) | yes |
 | Containers (app hosting) | yes, with `--apps` (see Apps) |
 | DocumentDB projects | yes, with `--documentdb` (see DocumentDB projects) |
+| Registry of built images | yes on Docker, with `--app-registry` (see Registry of built images); app git builds themselves are not offered yet |
 | Host and container monitoring, alerts | yes, with `--host-metrics` (see Host monitoring) |
 | Stored log search with retention | yes, with `--host-logs` (see Stored log search) |
 | Request charts, slow queries | yes, with `FEATURE_REQUESTMETRICS` / `FEATURE_SLOWQUERIES` (see Request charts and slow queries); not for DocumentDB slow queries |
@@ -863,6 +921,10 @@ busybox image by digest deployed, opened at its host, its logs read, a second
 revision and a rollback, data kept on its disk, another project unable to reach
 the app or its database, pause, resume and delete (under gVisor where the
 engine has `runsc`, else with `--app-sandbox none`, which the run prints).
+`APP_REGISTRY=1` installs with `--app-registry` (it makes the registry's disk
+with sudo) and walks the registry: provisioning pushes an image and reads it
+back, a push without a token is refused, a tenant database cannot reach it,
+and a restart keeps the signing key.
 `DOCUMENTDB=1` installs with `--documentdb` and walks DocumentDB: a project
 created through Studio's API, mongosh on the host inserting and finding over
 verified TLS, Studio's document browser, a read-only Mongo user, pause, resume,
