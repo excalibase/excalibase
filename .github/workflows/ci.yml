@@ -47,6 +47,7 @@ jobs:
       hosting: ${{ steps.filter.outputs.hosting }}
       mysqlbackup: ${{ steps.filter.outputs.mysqlbackup }}
       failedprovisioning: ${{ steps.filter.outputs.failedprovisioning }}
+      bluegreen: ${{ steps.filter.outputs.bluegreen }}
       singlehost: ${{ steps.filter.outputs.singlehost }}
       singlehostboot: ${{ steps.filter.outputs.singlehostboot }}
       gatewayguard: ${{ steps.filter.outputs.gatewayguard }}
@@ -169,6 +170,14 @@ jobs:
               - 'server-go/internal/k8s/mysql_tls*'
               - 'server-go/internal/k8s/client.go'
               - 'server-go/internal/k8s/app_egress_k3s_test.go'
+            bluegreen:
+              - 'server-go/internal/service/app_blue_green*'
+              - 'server-go/internal/service/app_switch_back*'
+              - 'server-go/internal/service/app_deploy*'
+              - 'server-go/internal/k8s/app_slot*'
+              - 'server-go/internal/apphost/deploy_*'
+              - 'server-go/internal/handler/app_switch_back*'
+              - 'server-go/internal/features/**'
             failedprovisioning:
               - 'server-go/internal/service/provisioning_rollback_retry.go'
               - 'server-go/internal/service/provisioning_database.go'
@@ -1189,6 +1198,31 @@ jobs:
           cache-dependency-path: server-go/go.sum
       - name: Run MySQL backup egress probes
         run: go test -tags=live ./internal/k8s/ -run 'TestK3s.*MySQLBackup' -v -timeout 40m
+
+  live-blue-green:
+    name: Live blue-green switch
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: read
+    needs: [changes, go-lint]
+    # EXC-918: a blue-green deploy and a switch back drop no request through the real edge; about 15 minutes.
+    if: needs.changes.outputs.bluegreen == 'true' || needs.changes.outputs.ci == 'true'
+    env:
+      MIRROR_REGISTRY_USER: ${{ github.actor }}
+      MIRROR_REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    defaults:
+      run:
+        working-directory: server-go
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: ./.github/actions/mirror-login
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26.10'
+          cache-dependency-path: server-go/go.sum
+      - name: Run the blue-green request loop
+        run: go test -tags=live ./internal/service/ -run 'TestLiveBlueGreenSwitchLosesNoRequest' -v -count=1 -timeout 40m
 
   live-failed-provisioning:
     name: Live failed provisioning
