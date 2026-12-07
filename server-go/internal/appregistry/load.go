@@ -119,9 +119,10 @@ func pickPlatform(body []byte, platform string) (ocispec.Descriptor, error) {
 	return found[0], nil
 }
 
-// WriteArchive writes the image as an OCI layout tar that names nothing. A layer whose bytes do not hash to its
-// digest fails the write part-way, which fails the engine's load with it.
-func (b *BuiltImage) WriteArchive(ctx context.Context, w io.Writer) error {
+// WriteArchive writes the image as an OCI layout tar that names nothing, with a no-name manifest.json after the
+// blobs when dockerManifest asks for it. A layer whose bytes do not hash to its digest fails the write part-way,
+// which fails the engine's load with it.
+func (b *BuiltImage) WriteArchive(ctx context.Context, w io.Writer, dockerManifest bool) error {
 	tw := tar.NewWriter(w)
 	index := ocispec.Index{MediaType: ocispec.MediaTypeImageIndex,
 		Manifests: []ocispec.Descriptor{{MediaType: b.Manifest.MediaType, Digest: b.Manifest.Digest, Size: b.Manifest.Size}}}
@@ -149,7 +150,33 @@ func (b *BuiltImage) WriteArchive(ctx context.Context, w io.Writer) error {
 			return err
 		}
 	}
+	if dockerManifest {
+		if err := b.writeDockerManifest(tw); err != nil {
+			return err
+		}
+	}
 	return tw.Close()
+}
+
+// dockerManifestEntry is the docker-save manifest.json Docker's own image store loads from, with no RepoTags.
+type dockerManifestEntry struct {
+	Config   string
+	RepoTags []string
+	Layers   []string
+}
+
+// writeDockerManifest restates the verified manifest's config and layers for Docker's own image store, which
+// reads nothing else; it comes last, after the blobs it points at, and names nothing.
+func (b *BuiltImage) writeDockerManifest(tw *tar.Writer) error {
+	entry := dockerManifestEntry{Config: blobEntry(b.Config), Layers: make([]string, 0, len(b.Layers))}
+	for _, layer := range b.Layers {
+		entry.Layers = append(entry.Layers, blobEntry(layer))
+	}
+	body, err := json.Marshal([]dockerManifestEntry{entry})
+	if err != nil {
+		return err
+	}
+	return writeFile(tw, "manifest.json", body)
 }
 
 func blobEntry(desc ocispec.Descriptor) string {

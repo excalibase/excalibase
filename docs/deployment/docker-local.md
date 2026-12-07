@@ -536,12 +536,20 @@ before.
 never pulls from the registry, which only provisioning reaches: provisioning
 reads the image from it by digest, checks every blob against its digest, and
 loads it into the engine through the engine proxy as an archive that names
-nothing. The proxy refuses a load whose archive carries a name (an
-`index.json` annotation, a `manifest.json` or `repositories` file), is larger
-than `PROXY_IMAGE_LOAD_MAX_BYTES` (5 GiB and headers, the largest plan's
-image), or loads another image than the archive's digests name (the config's
-digest on Docker's own image store, the manifest's on its containerd store).
-The app's containers then run that image by its id (`sha256:...`); the proxy
+nothing. Docker's own image store (overlay2, vfs and the other graph
+drivers) reads only a `manifest.json`, so there the archive also carries one,
+after the blobs, with no `RepoTags`; on the containerd store it carries none.
+The proxy refuses a load whose archive carries a name (an `index.json`
+annotation, `RepoTags` in `manifest.json`, a `repositories` file), whose
+`manifest.json` lists other blobs than the verified manifest, that lacks a
+layer its manifest lists, that is larger than `PROXY_IMAGE_LOAD_MAX_BYTES`
+(5 GiB and headers, the largest plan's image), or that loads another image
+than the archive's digests name (the config's digest on Docker's own image
+store, the manifest's on its containerd store). At most two loads run at
+once, and one that takes longer than `PROXY_IMAGE_LOAD_TIMEOUT` (default
+`30m`) is cut off. An image the engine already holds by that id is not
+loaded again. The app's containers then run that image by its id
+(`sha256:...`); the proxy
 refuses a pull or a create that names the registry, by tag or by digest. The
 containers keep every restriction other apps have: the sandbox runtime, no
 privileges, the project's network and the plan's limits. A loaded image has

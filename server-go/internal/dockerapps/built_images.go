@@ -29,10 +29,10 @@ var imageID = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 const containerdSnapshotter = "io.containerd.snapshotter.v1"
 
 // BuiltImage is one built image as read from the registry: its verified manifest and config digests, and the
-// writer of the OCI layout to load.
+// writer of the OCI layout to load; dockerManifest adds the no-name manifest.json Docker's own store loads from.
 type BuiltImage struct {
 	Manifest, Config string
-	Write            func(ctx context.Context, w io.Writer) error
+	Write            func(ctx context.Context, w io.Writer, dockerManifest bool) error
 }
 
 // BuiltImages are the platform's registry of built images as a single host loads from it.
@@ -75,16 +75,20 @@ func (r *Runtime) imageToRun(ctx context.Context, spec containerSpec) (container
 }
 
 // loadBuilt streams the archive into the engine and answers the id it loaded, which must be the one the
-// verified digests give: the manifest's on the containerd store, the config's otherwise.
+// verified digests give: the manifest's on the containerd store, the config's otherwise. An image the engine
+// already holds by that id is not streamed again.
 func (r *Runtime) loadBuilt(ctx context.Context, built BuiltImage) (string, error) {
-	want, err := r.builtImageID(ctx, built)
+	want, containerdStore, err := r.builtImageID(ctx, built)
 	if err != nil {
 		return "", err
+	}
+	if held, err := r.engine.ImageInspect(ctx, want); err == nil && held.ID == want {
+		return want, nil
 	}
 	reader, writer := io.Pipe()
 	written := make(chan error, 1)
 	go func() {
-		err := built.Write(ctx, writer)
+		err := built.Write(ctx, writer, !containerdStore)
 		_ = writer.CloseWithError(err)
 		written <- err
 	}()
@@ -106,21 +110,22 @@ func (r *Runtime) loadBuilt(ctx context.Context, built BuiltImage) (string, erro
 	return id, nil
 }
 
-func (r *Runtime) builtImageID(ctx context.Context, built BuiltImage) (string, error) {
+// builtImageID answers the id the engine gives the built image, and whether its store is containerd's.
+func (r *Runtime) builtImageID(ctx context.Context, built BuiltImage) (string, bool, error) {
 	info, err := r.engine.Info(ctx)
 	if err != nil {
-		return "", fmt.Errorf("read the engine's image store: %w", err)
+		return "", false, fmt.Errorf("read the engine's image store: %w", err)
 	}
-	want := built.Config
+	want, containerdStore := built.Config, false
 	for _, pair := range info.DriverStatus {
 		if pair[0] == "driver-type" && pair[1] == containerdSnapshotter {
-			want = built.Manifest
+			want, containerdStore = built.Manifest, true
 		}
 	}
 	if !imageID.MatchString(want) {
-		return "", fmt.Errorf("a built image runs by its id, not %q", want)
+		return "", false, fmt.Errorf("a built image runs by its id, not %q", want)
 	}
-	return want, nil
+	return want, containerdStore, nil
 }
 
 func (r *Runtime) readLoad(ctx context.Context, archive io.Reader) ([]byte, error) {

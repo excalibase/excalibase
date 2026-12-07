@@ -58,6 +58,8 @@ var (
 type fakeBuilt struct {
 	writeErr error
 	opened   []string
+	// dockerManifest is what the last Write was asked: whether the archive carries manifest.json.
+	dockerManifest bool
 }
 
 func (f *fakeBuilt) Names(image string) bool { return strings.HasPrefix(image, builtHost+"/") }
@@ -67,7 +69,8 @@ func (f *fakeBuilt) Open(_ context.Context, projectID, image string) (BuiltImage
 		return BuiltImage{}, errors.New("not this project's built image")
 	}
 	f.opened = append(f.opened, image)
-	return BuiltImage{Manifest: builtManifest, Config: builtConfig, Write: func(_ context.Context, w io.Writer) error {
+	return BuiltImage{Manifest: builtManifest, Config: builtConfig, Write: func(_ context.Context, w io.Writer, dockerManifest bool) error {
+		f.dockerManifest = dockerManifest
 		if _, err := io.WriteString(w, "the archive"); err != nil {
 			return err
 		}
@@ -115,6 +118,10 @@ func runsBuiltByID(t *testing.T, store builtStore) {
 	}
 	if len(h.engine.loads) != 1 || string(h.engine.loads[0]) != "the archive" || len(built.opened) != 1 {
 		t.Fatalf("loads %q opened %v", h.engine.loads, built.opened)
+	}
+	// Docker's own store loads only from manifest.json; the containerd store must not be handed one.
+	if built.dockerManifest != (store.status == nil) {
+		t.Fatalf("the archive for %s carried manifest.json: %v", store.name, built.dockerManifest)
 	}
 	if slices.ContainsFunc(h.engine.pulled, func(ref string) bool { return strings.HasPrefix(ref, builtHost) }) {
 		t.Fatalf("the engine was asked to pull from the registry of built images: %v", h.engine.pulled)
@@ -184,5 +191,20 @@ func TestABuiltImageOnPodmanIsRefusedByName(t *testing.T) {
 	}
 	if len(h.engine.loads) != 0 {
 		t.Fatal("Podman was asked to load")
+	}
+}
+
+func TestABuiltImageTheEngineAlreadyHoldsByIDIsNotLoadedAgain(t *testing.T) {
+	h := newHarness(t, nil)
+	built := &fakeBuilt{}
+	h.rt.UseBuiltImages(built)
+	h.engine.pulled = append(h.engine.pulled, builtConfig)
+	h.engine.loadReply = loadReply(builtConfig)
+	if err := deployBuilt(t, h); err != nil {
+		t.Fatal(err)
+	}
+	apps := h.engine.appContainers("app-01")
+	if len(h.engine.loads) != 0 || len(apps) != 1 || apps[0].config.Image != builtConfig {
+		t.Fatalf("loads %d, containers %+v; want none, one running %s", len(h.engine.loads), apps, builtConfig)
 	}
 }
