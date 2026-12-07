@@ -425,10 +425,7 @@ func (h *AdminHandler) deprovisionOrgProjects(ctx context.Context, orgID string)
 	// count and starve the pool the rest of the control plane queries
 	// through. Sequential costs the cascade wall-clock time and nothing else.
 	// Dependants first: a source waits for its replicas, a project's own database for those added to it.
-	for _, inst := range h.provSvc.DeletionOrder(ctx, instances) {
-		if inst.OrgID != orgID {
-			continue
-		}
+	for _, inst := range h.provSvc.DeletionOrder(ctx, orgProjects(instances, orgID)) {
 		if err := h.dropOrgProject(ctx, inst); err != nil {
 			log.Printf("action=revoke_org org=%s project=%s status=failed err=%v", orgID, inst.ProjectID, err)
 			failed = append(failed, inst.ProjectID)
@@ -441,6 +438,17 @@ func (h *AdminHandler) deprovisionOrgProjects(ctx context.Context, orgID string)
 		return 0, nil, err
 	}
 	return dropped, append(failed, left...), nil
+}
+
+// orgProjects keeps the org's own databases, so nothing of another org is read on its behalf.
+func orgProjects(instances []*domain.DatabaseInstance, orgID string) []*domain.DatabaseInstance {
+	var own []*domain.DatabaseInstance
+	for _, inst := range instances {
+		if inst.OrgID == orgID {
+			own = append(own, inst)
+		}
+	}
+	return own
 }
 
 // namelessProjects are the org's databases the store skips for want of stored infra
