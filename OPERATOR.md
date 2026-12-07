@@ -2277,10 +2277,15 @@ against the plan budget, which sums every database of the organisation whatever 
 that does not fit is refused with the numbers (needed, left, plan allows) and nothing is written. There is no cap on
 the count: the smallest database is the floor.
 
-**Boot refuses `FEATURE_MULTI_DATABASE=true` for now.** A second database has no namespace of its own until the
-namespace lifecycle lands (PR 3), so admitting one would build it outside the fence. The single-host compose file
-passes the variable through (default `false`). The chart value `features.multiDatabase` is a follow-up chart PR in
-excalibase-service.
+**Where a second database lives.** On Kubernetes it gets a namespace of its own, fenced to the project's apps by
+network policy. On a single host it is a container on the shared tenant bridge like any database (the host firewall
+drops what one tenant sends another, and its traffic to metadata and private ranges), and it joins its project's own
+network, beside the first database and the project's apps; nothing else joins that network. An app names it by its
+database name and is given its own login. A recreated database (an upgrade, an in-place restore) comes back on the
+project's network within the 30-second reconcile; a deleted one is gone from it with its container. Unlike Kubernetes,
+the databases of one project share that network, so the second database can open a connection to the first and to
+the project's apps (each still needs its own login). The single-host compose file passes the variable through
+(default `false`). The chart value `features.multiDatabase` is a follow-up chart PR in excalibase-service.
 
 ## Read replicas (EXC-956, `FEATURE_READREPLICAS`, off by default)
 

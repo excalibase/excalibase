@@ -518,6 +518,8 @@ jobs:
             mysql: "1"
             apps: "1"
             app_sandbox: none
+            # A second database in a project, beside the apps that reach it (EXC-946).
+            multi_database: "1"
           - name: gvisor
             script: smoke
             gvisor: "1"
@@ -631,6 +633,7 @@ jobs:
           AUTH_IMAGE: ${{ matrix.auth_image }}
           MYSQL: ${{ matrix.mysql }}
           APPS: ${{ matrix.apps }}
+          MULTI_DATABASE: ${{ matrix.multi_database }}
           FUNCTIONS: ${{ matrix.functions }}
           SITE_BUILDS: ${{ matrix.site_builds }}
           APP_REGISTRY: ${{ matrix.app_registry }}
