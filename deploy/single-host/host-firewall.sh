@@ -23,6 +23,9 @@
 #  - hooks the tenant and project chains on FORWARD as well as DOCKER-USER: Docker keeps
 #    DOCKER-USER first across its own restart, and FORWARD needs nothing of Docker's when a
 #    flushed ruleset (restarting nftables.service) takes its chains away;
+#  - holds function runtimes' bridges (exnetz<hash>, under the project wildcard, EXC-965) to the TCP ports
+#    of their allowlists, as the engine proxy writes them in a functions file beside the bridges file; a
+#    function bridge with no line there reaches no port off the host, so a rule not yet in fails closed;
 #  - lets through only replies of an established connection, so one opened while the rules
 #    were gone stops when they return;
 #  - re-checks every INTERVAL seconds and puts back whatever was removed, staying up and
@@ -48,12 +51,15 @@ HOST_CHAIN=EXCALIBASE-HOST
 TENANT_CHAIN=EXCALIBASE-TENANT
 APP_CHAIN=EXCALIBASE-APP
 LOGS_CHAIN=EXCALIBASE-LOGS
+FN_CHAIN=EXCALIBASE-FN
 # EXC-905: the network of the logs' way out to an S3 bucket, present only with the hostlogs-s3 profile. Its
 # containers may forward to the bucket's public address and port alone, and to DNS; absent, nothing is guarded.
 LOGS_NETWORK=${HOST_FIREWALL_LOGS_NETWORK:-}
 LOGS_ENDPOINT=${HOST_FIREWALL_LOGS_ENDPOINT:-}
 # The wildcard on project bridges, and the network whose published web ports apps may reach.
 PROJECT_BRIDGES=${HOST_FIREWALL_PROJECT_BRIDGES:-}
+# The wildcard on function runtimes' bridges, under the project one, and what the engine proxy writes of their ports.
+FUNCTION_BRIDGES=${HOST_FIREWALL_FUNCTION_BRIDGES:-}
 # The host ports the edge publishes.
 EDGE_PORTS=${HOST_FIREWALL_EDGE_PORTS:-80 443}
 EDGE_NETWORK=${HOST_FIREWALL_EDGE_NETWORK:-}
@@ -65,6 +71,7 @@ TENANTS=${HOST_FIREWALL_TENANT_NETWORKS:?the tenant networks}
 BRIDGES_FILE=${HOST_FIREWALL_BRIDGES_FILE:-/var/lib/excalibase-bridges/networks}
 # The platform's containers on the tenant networks, as the engine proxy writes them beside the bridges file.
 MEMBERS_FILE=${HOST_FIREWALL_MEMBERS_FILE:-$(dirname -- "$BRIDGES_FILE")/members}
+FUNCTIONS_FILE=${HOST_FIREWALL_FUNCTIONS_FILE:-$(dirname -- "$BRIDGES_FILE")/functions}
 SYSFS=${HOST_FIREWALL_SYSFS:-/sys/class/net}
 # The host's resolv.conf Docker reads: tenants' lookups are forwarded to its resolvers.
 RESOLV_CONF=${HOST_FIREWALL_RESOLV_CONF:-/etc/host-resolv.conf}
@@ -80,7 +87,7 @@ DENY4="169.254.0.0/16 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 127.
 DENY6="fe80::/10 fc00::/7 64:ff9b::/96 64:ff9b:1::/48 2002::/16 ff00::/8"
 
 IFACES= TENANT_IFACES= LOGS_IFACES= OWN4= OWN6= EDGE4= EDGE6= DNS4= DNS6= EXTRA4= PLANNED= KNOWN4= KNOWN6=
-SHARED4='' SHARED6='' MEMBERS4='' MEMBERS6=''
+SHARED4='' SHARED6='' MEMBERS4='' MEMBERS6='' FN_PORTS=''
 
 say() { echo "host-firewall: $*"; }
 err() { echo "host-firewall: ERROR: $*" >&2; return 1; }
@@ -120,12 +127,12 @@ extra_denied() {
 # plan: read what to guard, or keep the last plan that could be read: a reload while the
 # bridges file is away still puts back what was there.
 plan() {
-  kept="$IFACES|$TENANT_IFACES|$LOGS_IFACES|$OWN4|$OWN6|$EDGE4|$EDGE6|$DNS4|$DNS6|$EXTRA4|$SHARED4|$SHARED6|$MEMBERS4|$MEMBERS6"
+  kept="$IFACES|$TENANT_IFACES|$LOGS_IFACES|$OWN4|$OWN6|$EDGE4|$EDGE6|$DNS4|$DNS6|$EXTRA4|$SHARED4|$SHARED6|$MEMBERS4|$MEMBERS6|$FN_PORTS"
   if read_plan; then
     PLANNED=1
     return 0
   fi
-  IFS='|' read -r IFACES TENANT_IFACES LOGS_IFACES OWN4 OWN6 EDGE4 EDGE6 DNS4 DNS6 EXTRA4 SHARED4 SHARED6 MEMBERS4 MEMBERS6 <<KEPT
+  IFS='|' read -r IFACES TENANT_IFACES LOGS_IFACES OWN4 OWN6 EDGE4 EDGE6 DNS4 DNS6 EXTRA4 SHARED4 SHARED6 MEMBERS4 MEMBERS6 FN_PORTS <<KEPT
 $kept
 KEPT
   return 1
@@ -166,6 +173,35 @@ read_plan() {
   done
   [ -n "$TENANT_IFACES" ] || { err "no tenant network among $NETWORKS"; return 1; }
   read_members || return 1
+  read_functions || return 1
+}
+
+# functions_fenced: function bridges are held to ports; the jump to their chain is in the project bridges' chain.
+functions_fenced() { [ -n "$PROJECT_BRIDGES" ] && [ -n "$FUNCTION_BRIDGES" ]; }
+
+# read_functions: FN_PORTS, "<bridge>:<port>" for each port the engine proxy wrote for a function bridge. No file
+# grants none, so every function bridge stays closed; a line that is not a function bridge and its ports is never
+# guessed at.
+read_functions() {
+  FN_PORTS=''
+  functions_fenced && [ -r "$FUNCTIONS_FILE" ] || return 0
+  while read -r bridge ports extra; do
+    [ -n "$bridge" ] || continue
+    [ -z "$extra" ] || { err "functions file: more than a bridge and its ports on a line"; return 1; }
+    case "$bridge" in
+      *[!0-9a-z]*) err "functions file: $bridge is not an interface name"; return 1 ;;
+      "${FUNCTION_BRIDGES%+}"?*) [ ${#bridge} -le 15 ] || { err "functions file: $bridge is longer than an interface name"; return 1; } ;;
+      *) err "functions file: $bridge is not under $FUNCTION_BRIDGES"; return 1 ;;
+    esac
+    case "$ports" in
+      "" | *[!0-9,]* | ,* | *, | *,,*) err "functions file: $bridge: '$ports' are not ports"; return 1 ;;
+    esac
+    for port in $(words "$ports"); do
+      case $port in 0* | ??????*) err "functions file: $bridge: $port is not a port"; return 1 ;; esac
+      [ "$port" -le 65535 ] || { err "functions file: $bridge: $port is not a port"; return 1; }
+      FN_PORTS="$FN_PORTS $bridge:$port"
+    done
+  done <"$FUNCTIONS_FILE"
 }
 
 # read_members: MEMBERS4 and MEMBERS6, the platform containers' addresses on the tenant networks. A file
@@ -339,6 +375,14 @@ app_rules() {
     echo "$APP_CHAIN -d $subnet -p tcp --dport 443 -m conntrack --ctstate DNAT -j RETURN"
   done
   for range in $deny; do echo "$APP_CHAIN -d $range -j DROP"; done
+  # Last: what is left is the public internet, where a function bridge goes only to its ports.
+  ! functions_fenced || echo "$APP_CHAIN -i $FUNCTION_BRIDGES -j $FN_CHAIN"
+}
+
+# fn_rules: each function bridge's TCP ports, and nothing else for any function bridge.
+fn_rules() {
+  for grant in $FN_PORTS; do echo "$FN_CHAIN -i ${grant%%:*} -p tcp --dport ${grant##*:} -j RETURN"; done
+  echo "$FN_CHAIN -j DROP"
 }
 
 # has_user_chain <ipt>: Docker's chain is there.
@@ -446,11 +490,13 @@ apply() {
   closed "$ipt" "$HOST_CHAIN" || return 1
   closed "$ipt" "$TENANT_CHAIN" || return 1
   [ -z "$PROJECT_BRIDGES" ] || closed "$ipt" "$APP_CHAIN" || return 1
+  ! functions_fenced || closed "$ipt" "$FN_CHAIN" || return 1
   [ -z "$LOGS_NETWORK" ] || closed "$ipt" "$LOGS_CHAIN" || return 1
   place "$ipt" "$(jumps "$ipt")" || return 1
   fill "$ipt" "$HOST_CHAIN" "$(host_rules "$2")" || return 1
   swap "$ipt" "$TENANT_CHAIN" "$(tenant_rules "$2")" || return 1
   [ -z "$PROJECT_BRIDGES" ] || fill "$ipt" "$APP_CHAIN" "$(app_rules "$2")" || return 1
+  ! functions_fenced || swap "$ipt" "$FN_CHAIN" "$(fn_rules)" || return 1
   [ -z "$LOGS_NETWORK" ] || fill "$ipt" "$LOGS_CHAIN" "$(logs_rules "$2")" || return 1
 }
 
@@ -477,6 +523,9 @@ verify() {
   done
   if [ -n "$PROJECT_BRIDGES" ]; then
     chain_holds "$1" "$APP_CHAIN" "$(app_rules "$2")" || { err "$1: $APP_CHAIN is not as written"; return 1; }
+  fi
+  if functions_fenced; then
+    chain_holds "$1" "$FN_CHAIN" "$(fn_rules)" || { err "$1: $FN_CHAIN is not as written"; return 1; }
   fi
   if [ -n "$LOGS_NETWORK" ]; then
     chain_holds "$1" "$LOGS_CHAIN" "$(logs_rules "$2")" || { err "$1: $LOGS_CHAIN is not as written"; return 1; }
@@ -537,15 +586,16 @@ elif ! has_user_chain "$IPT6"; then say "no IPv6 DOCKER-USER chain here; IPv6 gu
 [ "${HOST_FIREWALL_ONCE:-}" = 1 ] && exit 0
 
 trap 'exit 0' TERM INT
-# A project's watcher starts at any time, and until the members file names it nothing passes to its database: look
-# at that file every TICK seconds, and at everything else every INTERVAL.
+# A project's watcher starts at any time, and until the members file names it nothing passes to its database; a
+# function runtime too, and until the functions file names it it reaches no port: look at those files every TICK
+# seconds, and at everything else every INTERVAL.
 waited=0
-seen=$(cat "$MEMBERS_FILE" 2>/dev/null || true)
+seen=$(cat "$MEMBERS_FILE" "$FUNCTIONS_FILE" 2>/dev/null || true)
 while :; do
   sleep "$TICK" &
   wait $! || true
   waited=$((waited + TICK))
-  now=$(cat "$MEMBERS_FILE" 2>/dev/null || true)
+  now=$(cat "$MEMBERS_FILE" "$FUNCTIONS_FILE" 2>/dev/null || true)
   [ "$now" != "$seen" ] || [ "$waited" -ge "$INTERVAL" ] || continue
   waited=0
   seen=$now

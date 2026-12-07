@@ -228,6 +228,10 @@ func (f *FunctionRuntime) Ensure(ctx context.Context, scope string, spec k8s.Den
 	if err := imageref.RequirePinned(spec.Image); err != nil {
 		return fmt.Errorf("function runtime image: %w", err)
 	}
+	want := f.wantNetwork(spec)
+	if err := f.requirePortFence(want); err != nil {
+		return err
+	}
 	// Before the lock: a pull takes minutes, and a suspension must not wait on it.
 	if err := f.ensureImage(ctx, spec.Image); err != nil {
 		return err
@@ -236,7 +240,7 @@ func (f *FunctionRuntime) Ensure(ctx context.Context, scope string, spec k8s.Den
 	defer unlock()
 	// Every time: provisioning's attachment is lost when its container is recreated, and an
 	// unchanged runtime must not leave it unreachable.
-	if err := f.ensureNetwork(ctx, scope, f.wantInternal(spec)); err != nil {
+	if err := f.ensureNetwork(ctx, scope, want); err != nil {
 		return err
 	}
 	name, config := functionContainerName(scope), functionConfigHash(spec)
@@ -402,24 +406,19 @@ func (f *FunctionRuntime) lockScope(scope string) func() {
 }
 
 // ensureNetwork makes the runtime's own network and puts provisioning on it. An engine cannot change
-// a network's options, so one whose route differs from the wanted (a project that gained or lost its
-// allowlist) is remade, with the runtime that was on it.
-func (f *FunctionRuntime) ensureNetwork(ctx context.Context, scope string, internal bool) error {
+// a network's options, so one that differs from the wanted (a project that gained or lost its allowlist,
+// or a port; a bridge an older release named) is remade, with the runtime that was on it.
+func (f *FunctionRuntime) ensureNetwork(ctx context.Context, scope string, want functionNetwork) error {
 	name := f.networkName(scope)
+	options := f.functionNetworkOptions(name, want)
 	found, err := f.engine.NetworkInspect(ctx, name, network.InspectOptions{})
 	switch {
-	case err == nil && found.Internal != internal:
+	case err == nil && !sameFunctionNetwork(found, options):
 		if err := f.removeRuntime(ctx, scope); err != nil {
 			return fmt.Errorf("remake the function runtime's network: %w", err)
 		}
 	case err != nil && !errdefs.IsNotFound(err):
 		return fmt.Errorf("read the function runtime's network: %w", err)
-	}
-	options := f.apps.networkOptionsFor(name, map[string]string{labelManaged: "true", labelComponent: componentFunctionRuntime})
-	options.Internal = internal
-	if internal && f.apps.opts.Egress && f.apps.hostIsolation().gateway {
-		// Egress is on for the host, not for this runtime: where the engine can, it gets no address on the host either.
-		options.Options = IsolatedGatewayOptions()
 	}
 	if _, err := f.engine.NetworkCreate(ctx, name, options); err != nil && !errdefs.IsConflict(err) {
 		return fmt.Errorf("create the function runtime's network: %w", err)
