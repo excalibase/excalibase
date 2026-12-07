@@ -422,8 +422,9 @@ bg_ip() {
 wait_name_is() {
   local want got i
   want=$(bg_ip "$1")
-  for i in $(seq 15); do
-    got=$($DOCKER exec "$AC" nslookup bluegreen 2>/dev/null | grep -v '#' | grep -oE '([0-9]+\.){3}[0-9]+' | sort -u | tr '\n' ' ')
+  # The old copies keep the name for 30 s after a switch (the drain), so poll past it; only the answer section counts, not the DNS server's own address.
+  for i in $(seq 30); do
+    got=$($DOCKER exec "$AC" nslookup bluegreen 2>/dev/null | awk '/^Name:/ {answers = 1} answers' | grep -oE '([0-9]+\.){3}[0-9]+' | sort -u | tr '\n' ' ')
     [ -n "$want" ] && [ "$got" = "$want " ] && return 0
     sleep 2
   done
@@ -450,6 +451,8 @@ V2=$(deploys "$PID" "$BGID" | json 'd[0]["id"]')
 [ "$st" = succeeded ] && wait_body "$BGHOST" v2 && ok "v2 serves after the blue-green deploy" || ko "v2: deploy=$st body='$body'"
 strategy=$(deploys "$PID" "$BGID" | json '(lambda s: "%s %s %s" % (s.get("kind"), s.get("phase"), s.get("standbyDeployId", "")))(d[0]["spec"]["report"]["strategy"])')
 [ "$strategy" = "blue-green standby $V1" ] && ok "the deploy reports the old version as its standby" || ko "strategy report: '$strategy' (want blue-green standby $V1)"
+both=$($DOCKER exec "$AC" nslookup bluegreen 2>/dev/null | awk '/^Name:/ {answers = 1} answers' | grep -oE '([0-9]+\.){3}[0-9]+' | sort -u | wc -l | tr -d ' ')
+[ "$both" = 2 ] && ok "right after the switch both versions still answer the name (the old set drains for 30 s)" || echo "info: $both addresses answered the name right after the switch"
 msg=$(wait_name_is "$V2") && ok "the app's name on the project network resolves to v2 alone" || ko "while v1 is warm: $msg"
 running=$($DOCKER ps -q --filter "label=excalibase.app=$BGID" --filter label=excalibase.component=app | wc -l | tr -d ' ')
 [ "$running" = 2 ] && ok "the old container still runs beside the new one" || ko "$running app containers run, want 2"
