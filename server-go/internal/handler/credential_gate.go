@@ -28,9 +28,26 @@ func callerMay(r *http.Request, action authz.Action) bool {
 // RequireCredentialPermission refuses a write unless the caller holds the
 // action. Reads pass: listing keys shows prefixes and dates, never a secret.
 func RequireCredentialPermission(action authz.Action) func(http.Handler) http.Handler {
+	return requireCredential(func(string) authz.Action { return action })
+}
+
+// RequireAccessKeyCreator gates the storage access-key routes: a POST creates
+// a key, a DELETE revokes one.
+func RequireAccessKeyCreator() func(http.Handler) http.Handler {
+	return requireCredential(accessKeyAction)
+}
+
+func accessKeyAction(method string) authz.Action {
+	if method == http.MethodDelete {
+		return authz.StorageRevokeAccessKey
+	}
+	return authz.StorageCreateAccessKey
+}
+
+func requireCredential(actionFor func(method string) authz.Action) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Method != http.MethodGet && r.Method != http.MethodHead && !callerMay(r, action) {
+			if r.Method != http.MethodGet && r.Method != http.MethodHead && !callerMay(r, actionFor(r.Method)) {
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(http.StatusForbidden)
 				_, _ = w.Write([]byte(`{"error":"insufficient project role"}`))
@@ -39,11 +56,6 @@ func RequireCredentialPermission(action authz.Action) func(http.Handler) http.Ha
 			next.ServeHTTP(w, r)
 		})
 	}
-}
-
-// RequireAccessKeyCreator gates the storage access-key routes.
-func RequireAccessKeyCreator() func(http.Handler) http.Handler {
-	return RequireCredentialPermission(authz.StorageCreateAccessKey)
 }
 
 // callerMayReadAppValues reports whether the caller may read what an app's
