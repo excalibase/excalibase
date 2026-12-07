@@ -91,12 +91,20 @@ func TestASiblingIsNotCancelledWhileTheFirstDatabaseIsBeingDeleted(t *testing.T)
 	})
 }
 
+// Only the project's own database being deleted refuses the cancel, not another sibling's teardown.
 func TestASiblingIsCancelledWhileTheFirstDatabaseIsOnlyScheduled(t *testing.T) {
-	store, first, second, _ := legacyWithSibling(t)
-	for _, inst := range []*domain.DatabaseInstance{second, first} {
+	store, first, second, containerID := legacyWithSibling(t)
+	third := inNamespace("proj-third", first.OrgID, first.OrgID+"-proj-third")
+	if err := addMore(store, containerID, third); err != nil {
+		t.Fatalf("add a third database: %v", err)
+	}
+	for _, inst := range []*domain.DatabaseInstance{second, third, first} {
 		if err := setStatus(t, store, inst, domain.StatusPendingDeletion); err != nil {
 			t.Fatalf("schedule %s: %v", inst.ProjectID, err)
 		}
+	}
+	if _, err := store.BeginDeletion(third.ProjectID, nil); err != nil {
+		t.Fatalf("start the third's teardown: %v", err)
 	}
 	second.Status = string(domain.StatusPaused)
 	if err := store.UpdateIfStatusWithinOrgLimit(second, string(domain.StatusPendingDeletion), 5); err != nil {
@@ -314,5 +322,26 @@ func TestASiblingCancelRacingTheFirstDatabasesClaimWaitsForItAndIsRefused(t *tes
 
 	if !errors.Is(cancelErr, storage.ErrProjectDeleting) {
 		t.Fatalf("got %v, want the cancel refused once the claim committed", cancelErr)
+	}
+}
+
+func TestAPauseForDeletionRacingAnAddWaitsForItAndIsRefused(t *testing.T) {
+	store, org := budgetOrg(t, 4000)
+	first := instanceRow("proj-first", org)
+	if err := store.Create(first); err != nil {
+		t.Fatal(err)
+	}
+	container, err := store.ProjectForDatabase(context.Background(), first.ProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = whileAnAddIsOpen(t, store, org, container.ID, func() error {
+		first.Status, first.PauseReason = string(domain.StatusPausing), pauseReasonDeletion
+		return store.Update(first)
+	})
+
+	if heldBy(t, err) != "proj-late" {
+		t.Fatalf("got %v, want the pause held by the database added meanwhile", err)
 	}
 }
