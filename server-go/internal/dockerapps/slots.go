@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/docker/docker/api/types/container"
@@ -19,6 +21,9 @@ import (
 // file, so the edge moves between two sets of containers that are both running. The old copies stay up,
 // unrouted, until their stop time; the stop times live in the app's record on disk, so a restart of
 // provisioning loses none, and the same sweep that retires Kubernetes standbys retires these.
+
+// recordExt ends the file an app's record is kept in.
+const recordExt = ".json"
 
 // errAppFailure names the app a failure belongs to.
 const errAppFailure = "app %s: %w"
@@ -233,7 +238,7 @@ func (r *Runtime) takeAliasAfterDrain(spec containerSpec) {
 	go func() {
 		defer r.aliasWork.Done()
 		time.Sleep(r.opts.AliasDrain)
-		record, err := r.loadRecord(spec.Project, spec.AppID)
+		record, err := r.recordNow(spec.Project, spec.AppID)
 		if err == nil && record != nil && record.Pending == nil {
 			err = r.reconcileAliases(context.Background(), record, time.Now())
 		}
@@ -318,6 +323,10 @@ func (r *Runtime) reconcileAliases(ctx context.Context, record *appRecord, now t
 	}
 	if now.Before(record.AliasMoveAfter) {
 		return nil
+	}
+	// A flip since the record was read changed what is routed: the name is taken off nothing then.
+	if fresh, err := r.recordNow(record.Project, record.AppID); err != nil || fresh == nil || !slices.Equal(fresh.Serving, record.Serving) {
+		return err
 	}
 	return r.setSlotAliases(ctx, spec, record.Serving, false)
 }
@@ -588,18 +597,28 @@ func (r *Runtime) liveSlots(project string) (map[string]string, error) {
 // RewriteRoutes writes every app's route file again from its record. A record and its route are two files
 // written one after the other, so a crash between them leaves the edge on copies the record no longer names,
 // and the end of a standby would then remove what the edge routes to. It is the same write each time, so it is
-// safe to run at every start.
+// safe to run at every start. A record that cannot be read or served is logged and skipped: one app's file
+// must not stop the platform from starting.
 func (r *Runtime) RewriteRoutes() error {
-	records, err := r.projectRecords("")
+	paths, err := filepath.Glob(filepath.Join(r.opts.RoutesDir, "*"+recordExt))
 	if err != nil {
 		return err
 	}
-	var failures []error
-	for _, record := range records {
-		err := r.updateRecord(record.Project, record.AppID, func(*appRecord) error { return nil })
-		if err != nil {
-			failures = append(failures, fmt.Errorf(errAppFailure, record.AppID, err))
+	for _, path := range paths {
+		project, appID, ok := strings.Cut(strings.TrimSuffix(filepath.Base(path), recordExt), ".")
+		if !ok {
+			continue
+		}
+		if err := r.updateRecord(project, appID, func(*appRecord) error { return nil }); err != nil {
+			r.warn("app %s of project %s: its route was not written again from its record, it is left as it is: %v", appID, project, err)
 		}
 	}
-	return errors.Join(failures...)
+	return nil
+}
+
+// recordNow reads an app's record under the lock every write of it takes, so a flip is seen whole or not at all.
+func (r *Runtime) recordNow(project, appID string) (*appRecord, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.loadRecord(project, appID)
 }

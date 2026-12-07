@@ -3,6 +3,7 @@ package dockerapps
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -683,5 +684,67 @@ func TestAliasDrainDefaultsToTheAppsStopTime(t *testing.T) {
 	}
 	if rt.opts.AliasDrain != 30*time.Second {
 		t.Fatalf("drain %s, want the 30 s an app is given to stop", rt.opts.AliasDrain)
+	}
+}
+
+func deployLimitedAndVerify(t *testing.T, h *harness) {
+	t.Helper()
+	if err := h.deployLimited(config.PlanLimits{EgressBitsPerSecond: 1_000_000}, "dep-1"); err != nil {
+		t.Fatal(err)
+	}
+	verified(t, h)
+}
+
+// A remade project network takes every app off and puts it back: the interface the cap was set on is new.
+func TestARemadeNetworkCapsTheAppsAgain(t *testing.T) {
+	h := newHarness(t, withLimiter)
+	deployLimitedAndVerify(t, h)
+	before := limitersMade(h)
+	if err := h.rt.Reconcile(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if option, _ := projectNetworkOption(h); option != gatewayIsolated {
+		t.Fatalf("setup: the network was not remade: %+v", h.engine.networks[testNet].options)
+	}
+	if got := limitersMade(h) - before; got != 1 {
+		t.Fatalf("the app that rejoined is capped again: %d limiters ran", got)
+	}
+}
+
+func TestARemadeNetworkStopsAnAppThatCannotBeCappedAgain(t *testing.T) {
+	h := newHarness(t, withLimiter)
+	deployLimitedAndVerify(t, h)
+	h.engine.toolOutput = func([]string) (string, int) { return "RTNETLINK answers: Operation not permitted", 2 }
+	if err := h.rt.Reconcile(context.Background()); err == nil {
+		t.Fatal("an app that lost its cap is an error")
+	}
+	if h.containerOf("dep-1").state == "running" {
+		t.Fatal("an app that lost its cap must not keep serving")
+	}
+}
+
+func TestRewriteRoutesSkipsABadRecordAndWritesTheGoodOnes(t *testing.T) {
+	h, _ := servedBlueGreen(t, slotNow.Add(15*time.Minute))
+	routePath := filepath.Join(h.dir, testProject+"."+slotTestApp+".caddy")
+	if err := os.WriteFile(routePath, []byte("stale"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(h.dir, testProject+".bad-app.json"), []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	restarted, err := New(h.engine, testOptions(h.dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var warned []string
+	restarted.warn = func(format string, args ...any) { warned = append(warned, fmt.Sprintf(format, args...)) }
+	if err := restarted.RewriteRoutes(); err != nil {
+		t.Fatalf("one bad record must not stop the platform: %v", err)
+	}
+	if !h.routedTo("dep-2") {
+		t.Fatalf("the good record was not written:\n%s", h.route())
+	}
+	if len(warned) == 0 || !strings.Contains(strings.Join(warned, "\n"), "bad-app") || strings.Contains(strings.Join(warned, "\n"), slotTestApp) {
+		t.Fatalf("the bad record is logged by name: %v", warned)
 	}
 }

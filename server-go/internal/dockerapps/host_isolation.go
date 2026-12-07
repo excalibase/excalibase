@@ -304,7 +304,13 @@ func (r *Runtime) rejoinApps(ctx context.Context, project string, inspect networ
 		return err
 	}
 	for id, settings := range appEndpoints(apps, lives) {
-		if err := r.joinAs(ctx, inspect, id, settings); err != nil && !errdefs.IsNotFound(err) && !beingRemoved(err) {
+		joined := isMember(inspect, id)
+		err := r.joinAs(ctx, inspect, id, settings)
+		if err == nil && !joined {
+			// The interface the plan's egress cap was set on is a new one.
+			err = r.capAgain(ctx, id)
+		}
+		if err != nil && !errdefs.IsNotFound(err) && !beingRemoved(err) {
 			return fmt.Errorf("put app container %s back on the project's network: %w", id, err)
 		}
 	}

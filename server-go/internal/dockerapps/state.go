@@ -187,7 +187,9 @@ func (r *Runtime) projectRecords(project string) ([]*appRecord, error) {
 		}
 		record, err := r.loadRecord(project, appID)
 		if err != nil {
-			return nil, err
+			// One app's unreadable record must not stop every other app's route or host check.
+			r.warn("app %s of project %s: its runtime record is skipped: %v", appID, project, err)
+			continue
 		}
 		if record != nil {
 			records = append(records, record)
