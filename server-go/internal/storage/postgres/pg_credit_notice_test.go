@@ -14,6 +14,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/creditnotice"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/email"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
 // member adds a person to an org with a role; verified false leaves the address unconfirmed.
@@ -241,7 +242,7 @@ func TestCanReceiveIsTrueOnlyWhileThePersonIsAVerifiedActiveOwnerOrAdminOfThatOr
 	check(dev, org, false)
 	check(unverified, org, false)
 	check(admin, other, false)
-	if err := store.UpdateOrgMemberRole(ctx, org, "nj-admin", domain.OrgRoleDeveloper); err != nil {
+	if err := store.UpdateOrgMemberRole(ctx, storage.MemberChange{OrgID: org, ActorID: "nj-admin", UserID: "nj-admin"}, domain.OrgRoleDeveloper); err != nil {
 		t.Fatal(err)
 	}
 	check(admin, org, false)

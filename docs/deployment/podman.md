@@ -223,7 +223,7 @@ podman compose up -d
 podman run --rm -it --network host -v "$PWD/ca.crt:/ca.crt:ro,z" \
   docker.io/library/mongo@sha256:d0d926f94df099bff534b7ee5b5986458131a22489dfff8664509af0c1e2ca9c \
   mongosh --host 127.0.0.1 --port <mongo port> --tls --tlsCAFile /ca.crt \
-  --authenticationMechanism SCRAM-SHA-256 -u postgres -p '<password>'
+  --authenticationMechanism SCRAM-SHA-256 -u postgres --password='<password>'
 ```
 
 - Podman refuses to remove a database container while its gateway exists

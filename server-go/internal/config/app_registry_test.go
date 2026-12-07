@@ -39,7 +39,7 @@ func TestValidateAppRegistry(t *testing.T) {
 		"no key file, builds on": {DarkFeatures: on, AppRegistry: AppRegistryConfig{Host: "registry.excalibase.internal", URL: "http://zot:5000"}},
 		"no URL, builds on":      {DarkFeatures: on, AppRegistry: AppRegistryConfig{Host: "registry.excalibase.internal", TokenKeyPEM: []byte("k")}},
 		"unreadable key":         {AppRegistry: missing},
-		"single host":            {ProvisionerMode: "docker", AppRegistry: AppRegistryConfig{Host: "r.internal", TokenKeyPEM: []byte("k")}},
+		"single host, no key":    {ProvisionerMode: "docker", DarkFeatures: on, AppRegistry: AppRegistryConfig{Host: "r.internal", URL: "http://app-registry:5000"}},
 		"docker hub":             {AppRegistry: AppRegistryConfig{Host: "docker.io", TokenKeyPEM: []byte("k")}},
 		"an operator's one":      {AppLocalRegistries: []string{"r.internal"}, AppRegistry: AppRegistryConfig{Host: "r.internal", TokenKeyPEM: []byte("k")}},
 		"docker hub alias":       {AppRegistry: AppRegistryConfig{Host: "r.internal", Aliases: []string{"docker.io"}, TokenKeyPEM: []byte("k")}},
@@ -84,5 +84,17 @@ func TestValidateAppRegistry_SingleHostGitBuildsBootWithoutAHost(t *testing.T) {
 	err := (AppConfig{AppTmpPercent: 25, ProvisionerMode: "k8s", DarkFeatures: on}).validateAppRegistry()
 	if err == nil || !strings.Contains(err.Error(), "APP_REGISTRY_HOST") {
 		t.Errorf("cluster with builds on and no host: err = %v", err)
+	}
+}
+
+// EXC-677: a single host runs the same registry beside provisioning, so its host, key and URL are taken there too.
+func TestValidateAppRegistry_SingleHostTakesARegistry(t *testing.T) {
+	registry := AppRegistryConfig{Host: "registry.excalibase.internal", Aliases: []string{"app-registry"}, URL: "http://app-registry:5000", TokenKeyPEM: []byte("k")}
+	if err := (AppConfig{AppTmpPercent: 25, ProvisionerMode: "docker", AppRegistry: registry}).validateAppRegistry(); err != nil {
+		t.Errorf("single host, builds off: %v", err)
+	}
+	on := []features.Feature{features.AppGitBuilds}
+	if err := (AppConfig{AppTmpPercent: 25, ProvisionerMode: "docker", DarkFeatures: on, AppRegistry: registry}).validateAppRegistry(); err != nil {
+		t.Errorf("single host, builds on: %v", err)
 	}
 }
