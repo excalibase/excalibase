@@ -74,7 +74,7 @@ function SecretField({ index, row, update }: Omit<RowProps, 'databaseName' | 'my
 function ValueField({ index, row, databaseName, mysql, update }: RowProps) {
   if (row.kind === 'reference') {
     return (
-      <div className="flex items-center gap-2 flex-1 min-w-0">
+      <div className="flex items-center gap-2 flex-1 min-w-[16rem]">
         <span className="text-xs text-text-tertiary whitespace-nowrap">
           database {row.source ?? databaseName ?? '(none)'} ·
         </span>
@@ -121,7 +121,7 @@ export function EnvVarEditor({ rows, errors, databaseName, mysql, onChange }: En
       )}
       {rows.map((row, index) => (
         <div key={row.id} data-testid={`env-row-${index}`}>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <input
               aria-label={`Name of variable ${index + 1}`}
               placeholder="API_BASE_URL"
@@ -130,14 +130,14 @@ export function EnvVarEditor({ rows, errors, databaseName, mysql, onChange }: En
                 updateRow(index, looksSecret(e.target.value) && row.kind === 'literal'
                   ? { name: e.target.value, kind: 'secret' }
                   : { name: e.target.value })}
-              className={cn(inputClass, 'font-mono max-w-[12rem]')}
+              className={cn(inputClass, 'font-mono w-72 max-w-full')}
               data-testid={`env-name-${index}`}
             />
             <select
               aria-label={`Kind of variable ${index + 1}`}
               value={row.kind}
               onChange={(e) => updateRow(index, { kind: e.target.value as VarKind })}
-              className={cn(inputClass, 'max-w-[11rem]')}
+              className={cn(inputClass, 'w-60 max-w-full')}
               data-testid={`env-kind-${index}`}
             >
               <option value="literal" disabled={looksSecret(row.name)}>
