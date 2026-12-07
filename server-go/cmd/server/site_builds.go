@@ -119,19 +119,19 @@ func newSiteBuilds(args siteBuildArgs) siteBuilds {
 	appHandler := handler.NewAppGitHandler(service)
 	appHandler.SetAuditLog(args.sqlStore)
 	return siteBuilds{handler: gitHandler, dispatcher: dispatcher, service: service, wired: true,
-		apps: appHandler, appsWired: wireClusterAppBuilds(args, provider, service, dispatcher)}
+		apps: appHandler, appsWired: wireAppBuildsBesideSites(args, runner, provider, service, dispatcher)}
 }
 
-// wireClusterAppBuilds wires app builds beside a cluster's site builds; a single host's site builds run without them (EXC-677).
-func wireClusterAppBuilds(args siteBuildArgs, files gitprovider.FileChecker, service *sitebuilds.Service, dispatcher *sitebuilds.Dispatcher) bool {
-	kube, ok := args.kube.(*k8s.Client)
-	if args.cfg.ProvisionerMode == "docker" || !ok || kube == nil {
+// wireAppBuildsBesideSites wires app builds where the site builds run: the cluster, or a single host's own runner (EXC-677).
+func wireAppBuildsBesideSites(args siteBuildArgs, siteRunner sitebuilds.Runner, files gitprovider.FileChecker, service *sitebuilds.Service, dispatcher *sitebuilds.Dispatcher) bool {
+	host := appBuildHostOf(args, siteRunner)
+	if host == nil {
 		if appBuildsFlagOn(args.cfg) {
-			log.Printf("WARN: appgitbuilds is on but app git builds run only beside site git builds in a cluster (SITES_GIT_BUILDS_ENABLED)")
+			log.Printf("WARN: appgitbuilds is on but app git builds run only beside site git builds (SITES_GIT_BUILDS_ENABLED)")
 		}
 		return false
 	}
-	return wireAppBuilds(args.cfg, kube, files, service, dispatcher, args.apps)
+	return wireAppBuilds(args.cfg, host, files, service, dispatcher, args.apps)
 }
 
 // siteBuildDispatcherOptions: a single host pulls the Node image inside Start, so its start window covers a first pull.
@@ -227,15 +227,18 @@ func previewSites(service *sites.Service) sitebuilds.PreviewSites {
 }
 
 // wireAppBuilds turns on git builds of apps where they are wanted, and stops the boot where they are wanted but cannot run.
-func wireAppBuilds(cfg config.AppConfig, client *k8s.Client, files gitprovider.FileChecker,
+func wireAppBuilds(cfg config.AppConfig, host appBuildHost, files gitprovider.FileChecker,
 	service *sitebuilds.Service, dispatcher *sitebuilds.Dispatcher, args appBuildArgs) bool {
 	if err := appBuildsBlocked(cfg, args.internal); err != nil {
 		log.Fatalf("app builds: %v", err)
 	}
 	if !appBuildsWanted(cfg, args.internal) {
+		if appBuildsFlagOn(cfg) && cfg.ProvisionerMode == singleHostMode {
+			log.Printf("WARN: appgitbuilds is on but app git builds are off on this single host: %s", appBuildsOffReason(cfg, args.internal))
+		}
 		return false
 	}
-	if err := enableAppBuilds(cfg, client, files, service, dispatcher, args); err != nil {
+	if err := enableAppBuilds(cfg, host, files, service, dispatcher, args); err != nil {
 		log.Fatalf("app builds: %v", err)
 	}
 	return true

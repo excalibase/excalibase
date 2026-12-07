@@ -36,7 +36,10 @@ type fakeEngine struct {
 	failVolumeCreate, failVolumeDelete bool
 	// securityOptions are what /info lists.
 	securityOptions []string
-	running         map[string]bool // containers the engine reports running
+	// runtimes are the OCI runtimes /info lists, by name, with the binary each runs; failInfo makes /info fail.
+	runtimes map[string]string
+	failInfo bool
+	running  map[string]bool // containers the engine reports running
 }
 
 // inspectBody is what the engine answers to a container inspect.
@@ -112,6 +115,18 @@ func (f *fakeEngine) serveExec(w http.ResponseWriter, id string) {
 	_ = json.NewEncoder(w).Encode(map[string]any{"ID": id, "ContainerID": owner})
 }
 
+func (f *fakeEngine) serveInfo(w http.ResponseWriter) {
+	if f.failInfo {
+		http.Error(w, `{"message":"no info"}`, http.StatusInternalServerError)
+		return
+	}
+	runtimes := map[string]any{}
+	for name, binary := range f.runtimes {
+		runtimes[name] = map[string]any{"path": binary}
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{"SecurityOptions": f.securityOptions, "Runtimes": runtimes})
+}
+
 func (f *fakeEngine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	f.forwarded = append(f.forwarded, r.Method+" "+r.URL.Path)
@@ -123,7 +138,7 @@ func (f *fakeEngine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	path := stripVersion(r.URL.Path)
 	switch {
 	case r.Method == http.MethodGet && path == "/info":
-		_ = json.NewEncoder(w).Encode(map[string]any{"SecurityOptions": f.securityOptions})
+		f.serveInfo(w)
 	case r.Method == http.MethodGet && path == "/containers/json":
 		_, _ = w.Write([]byte("[]"))
 	case r.Method == http.MethodGet && strings.HasPrefix(path, "/containers/") && strings.HasSuffix(path, "/json"):
