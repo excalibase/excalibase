@@ -7,7 +7,11 @@ echo "== a preview of an app's pull request on a single host"
 pv_mode=$(api -X PUT "$AB/$BUILT/previews/mode" -d '{"mode":"pull-requests"}' -w ' %{http_code}')
 case "$pv_mode" in *" 200") ok "previews switched to pull requests" ;; *) ko "app preview mode: ${pv_mode:0:300}" ;; esac
 
-PV_SHA=$($DOCKER exec "$SITE_FAKES" wget -qO- http://127.0.0.1:8080/_sha | json 'd["preview"]')
+# The site previews journey deleted the feature branch on the host to end its preview; the pull request's head is that
+# commit, so the branch is made again at it (the commit is still in the repository) before the fake answers for the pull request.
+PV_SHA=${PSHA:-$($DOCKER exec "$SITE_FAKES" wget -qO- http://127.0.0.1:8080/_sha | json 'd["preview"]')}
+[ -n "$PV_SHA" ] && [ "$PV_SHA" != None ] && $DOCKER exec "$SITE_FAKES" git -C /repos/acme/site.git branch -f feat/preview "$PV_SHA" >/dev/null 2>&1
+[ "$($DOCKER exec "$SITE_FAKES" wget -qO- http://127.0.0.1:8080/_sha | json 'd["preview"]')" = "$PV_SHA" ] && ok "the pull request's head commit is on the host" || ko "the feature branch is not at $PV_SHA on the host"
 send_pull_request() { # action
   local body sig
   body=$(printf '{"action":"%s","number":7,"installation":{"id":4242},"repository":{"id":777,"full_name":"acme/site"},"pull_request":{"number":7,"state":"open","title":"preview change","head":{"sha":"%s","ref":"feat/preview","repo":{"id":777}},"base":{"repo":{"id":777}}}}' "$1" "$PV_SHA")
