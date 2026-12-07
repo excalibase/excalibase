@@ -1,0 +1,51 @@
+package main
+
+import (
+	"context"
+
+	"github.com/excalibase/provisioning-poc/internal/auth"
+	"github.com/excalibase/provisioning-poc/internal/config"
+	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/features"
+	"github.com/excalibase/provisioning-poc/internal/handler"
+	"github.com/excalibase/provisioning-poc/internal/sshkeys"
+	"github.com/excalibase/provisioning-poc/internal/storage"
+	"github.com/go-chi/chi/v5"
+)
+
+// newSSHKeysHandler serves the caller's own SSH keys (EXC-966).
+func newSSHKeysHandler(sqlStore storage.PlatformStore) *handler.SSHKeysHandler {
+	keys := sshkeys.NewService(sshkeys.NewPostgresStore(sqlStore.DB(), domain.DefaultSSHKeyLimits()))
+	h := handler.NewSSHKeysHandler(keys)
+	h.SetAuditLog(sqlStore)
+	return h
+}
+
+// mountSSHKeyRoutes mounts the caller's key routes under /api/auth. A key is a
+// credential the account holder manages by hand, so only a signed-in session may.
+func mountSSHKeyRoutes(r chi.Router, d *handlerDeps) {
+	r.With(features.Require(d.features, features.SSHBastion), auth.RequireAuth, auth.RequireSessionCredential, d.rlAuthed).
+		Route("/ssh-keys", d.sshKeysHandler.Routes)
+}
+
+// sshKeySweeperFor returns the sweep that revokes deleted accounts' keys, or
+// nil while the feature is off or unavailable.
+func sshKeySweeperFor(cfg config.AppConfig, store sshkeys.Store) *sshkeys.Sweeper {
+	if !cfg.Features().Enabled(context.Background(), features.SSHBastion) {
+		return nil
+	}
+	return sshkeys.NewSweeper(store, sshkeys.DefaultSweepInterval)
+}
+
+// startSSHKeySweeper runs that sweep until the returned stop is called.
+func startSSHKeySweeper(cfg config.AppConfig, sqlStore storage.PlatformStore) func() {
+	sweeper := sshKeySweeperFor(cfg, sshkeys.NewPostgresStore(sqlStore.DB(), domain.DefaultSSHKeyLimits()))
+	if sweeper == nil {
+		return func() {
+			// Nothing was started, so there is nothing to stop.
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	go sweeper.Run(ctx)
+	return cancel
+}
