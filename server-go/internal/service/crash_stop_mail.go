@@ -39,12 +39,7 @@ func (m *CrashStopMail) AppStopped(ctx context.Context, inst *domain.DatabaseIns
 		log.Printf("crash stop mail: list owners of org %s: %v", inst.OrgID, err)
 		return
 	}
-	var owners []string
-	for _, member := range members {
-		if member.Role == "owner" && member.Email != "" {
-			owners = append(owners, member.Email)
-		}
-	}
+	owners := ownerAddresses(members)
 	if len(owners) == 0 {
 		log.Printf("crash stop mail: org %s has no owner with an address", inst.OrgID)
 		return

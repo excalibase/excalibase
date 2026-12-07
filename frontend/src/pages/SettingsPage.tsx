@@ -321,6 +321,12 @@ export function DangerZone({ project, protectedFromDeletion, onDelete, deleting,
               ? 'Its containers are stopped and its files kept until then. An org owner can cancel; resume each container afterwards.'
               : 'Its database and containers are stopped and its data kept until then. An org owner can cancel; the project is then left paused, and each container is resumed on its own.'}
           </p>
+          {project.deletionHeldBy ? (
+            <output className="block text-xs text-amber-400 mb-3 break-words" data-testid="deletion-held-by">
+              The deletion is due but waits for {project.deletionHeldBy}: this database runs alongside the
+              project&apos;s apps, so it is deleted last. Delete {project.deletionHeldBy} first, or cancel this deletion.
+            </output>
+          ) : null}
           {cancelDeletion.error != null && (
             <p className="text-xs text-red-400 mb-3 break-words" data-testid="cancel-deletion-error" role="alert">
               {projectOperationMessage(cancelDeletion.error, 'The deletion could not be cancelled; retry the request.')}

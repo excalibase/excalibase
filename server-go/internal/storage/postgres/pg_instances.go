@@ -247,6 +247,9 @@ func (s *Store) update(inst *domain.DatabaseInstance, expectedStatus string) err
 		return fmt.Errorf("begin project update: %w", err)
 	}
 	defer tx.Rollback() //nolint:errcheck // rollback after a commit is a no-op
+	if err := guardDeletionWrite(ctx, tx, inst); err != nil {
+		return err
+	}
 	// With the plan budget on, the growth the change causes is admitted under the org lock first:
 	// a paused database that resumes takes its CPU and memory back.
 	if s.budget.Active(ctx) {
@@ -326,7 +329,7 @@ func updateInstance(q execQuerier, inst *domain.DatabaseInstance, expectedStatus
 			deletion_delete_backups = $51,
 			deletion_scheduled_at = $52,
 			deletion_due_at = $53,
-			mysql_version = $54
+			mysql_version = $54, deletion_held_by = $55
 		WHERE project_id = $1 AND status <> ALL($45)
 		  AND ($48 = '' OR status = $48)`,
 		inst.ProjectID, inst.ProjectName, inst.OwnerID, inst.DBType, inst.Tier, inst.Namespace,
@@ -348,7 +351,7 @@ func updateInstance(q execQuerier, inst *domain.DatabaseInstance, expectedStatus
 		expectedStatus,
 		inst.PauseBackupID, flexTimePtr(inst.PauseBackupAt),
 		inst.DeletionDeleteBackups, inst.DeletionScheduledAt, inst.DeletionDueAt,
-		inst.MySQLVersion,
+		inst.MySQLVersion, inst.DeletionHeldBy,
 	)
 	if err != nil {
 		return err
@@ -401,7 +404,9 @@ func (s *Store) BeginDeletion(projectID string, deleteBackups *bool) (bool, erro
 		return false, fmt.Errorf("begin deletion claim: %w", err)
 	}
 	defer tx.Rollback()
-
+	if err := lockOrgOfDatabase(context.Background(), tx, projectID); err != nil {
+		return false, fmt.Errorf("lock the org before a deletion claim: %w", err)
+	}
 	var status string
 	var recorded, replica bool
 	var lastMoved time.Time
@@ -418,7 +423,7 @@ func (s *Store) BeginDeletion(projectID string, deleteBackups *bool) (bool, erro
 	if err := storage.CheckNotBuilding(projectID, status, replica, lastMoved, time.Now()); err != nil {
 		return false, err
 	}
-	if err := refuseWhileReplicasStream(tx, projectID); err != nil {
+	if err := refuseDeletionWhileOthersDepend(tx, projectID); err != nil {
 		return false, err
 	}
 
@@ -428,7 +433,7 @@ func (s *Store) BeginDeletion(projectID string, deleteBackups *bool) (bool, erro
 	}
 	if _, err := tx.Exec(`
 		UPDATE database_instances
-		SET status = $2, current_stage = $2, deletion_step = '', deletion_error = '',
+		SET status = $2, current_stage = $2, deletion_step = '', deletion_error = '', deletion_held_by = '',
 		    deletion_delete_backups = $3, updated_at = NOW()
 		WHERE project_id = $1`,
 		projectID, string(domain.StatusDeleting), effective); err != nil {
@@ -438,20 +443,6 @@ func (s *Store) BeginDeletion(projectID string, deleteBackups *bool) (bool, erro
 		return false, err
 	}
 	return effective, tx.Commit()
-}
-
-// refuseWhileReplicasStream is the check that makes the delete guard hold against a replica create racing
-// the claim: it runs under the source's row lock, where a replica that committed first is visible.
-func refuseWhileReplicasStream(q execQuerier, projectID string) error {
-	var streaming bool
-	if err := q.QueryRow(`SELECT EXISTS (SELECT 1 FROM database_instances WHERE kind = 'READ_REPLICA' AND source_project_id = $1)`,
-		projectID).Scan(&streaming); err != nil {
-		return fmt.Errorf("check for replicas: %w", err)
-	}
-	if streaming {
-		return fmt.Errorf("%w (%s)", storage.ErrSourceHasReplicas, projectID)
-	}
-	return nil
 }
 
 // effectiveBackupIntent resolves the backup decision now in force from what
@@ -561,7 +552,7 @@ const pgInstanceColumns = `
 	deletion_protection, pooler_enabled, pooler_host, ssl_mode,
 	webhook_url, postgres_version, documentdb, tags,
 	status, current_stage, current_step, failure_reason, failure_stage, failure_step, rollback_log,
-	deletion_step, deletion_error, deletion_delete_backups,
+	deletion_step, deletion_error, deletion_held_by, deletion_delete_backups,
 	network_policy_enabled,
 	maintenance_window, maintenance_window_duration_min, auto_minor_version_upgrade,
 	backup_enabled, backup_schedule, backup_retention_days,
@@ -582,7 +573,7 @@ const (
 	deletion_protection, pooler_enabled, pooler_host, ssl_mode,
 	webhook_url, postgres_version, documentdb, tags,
 	status, current_stage, current_step, failure_reason, failure_stage, failure_step, rollback_log,
-	deletion_step, deletion_error, deletion_delete_backups,
+	deletion_step, deletion_error, deletion_held_by, deletion_delete_backups,
 	network_policy_enabled,
 	maintenance_window, maintenance_window_duration_min, auto_minor_version_upgrade,
 	backup_enabled, backup_schedule, backup_retention_days,
@@ -602,7 +593,7 @@ const (
 	deletion_protection, pooler_enabled, pooler_host, ssl_mode,
 	webhook_url, postgres_version, documentdb, tags,
 	status, current_stage, current_step, failure_reason, failure_stage, failure_step, rollback_log,
-	deletion_step, deletion_error, deletion_delete_backups,
+	deletion_step, deletion_error, deletion_held_by, deletion_delete_backups,
 	network_policy_enabled,
 	maintenance_window, maintenance_window_duration_min, auto_minor_version_upgrade,
 	backup_enabled, backup_schedule, backup_retention_days,
@@ -622,7 +613,7 @@ const (
 	deletion_protection, pooler_enabled, pooler_host, ssl_mode,
 	webhook_url, postgres_version, documentdb, tags,
 	status, current_stage, current_step, failure_reason, failure_stage, failure_step, rollback_log,
-	deletion_step, deletion_error, deletion_delete_backups,
+	deletion_step, deletion_error, deletion_held_by, deletion_delete_backups,
 	network_policy_enabled,
 	maintenance_window, maintenance_window_duration_min, auto_minor_version_upgrade,
 	backup_enabled, backup_schedule, backup_retention_days,
@@ -643,7 +634,7 @@ const (
 	deletion_protection, pooler_enabled, pooler_host, ssl_mode,
 	webhook_url, postgres_version, documentdb, tags,
 	status, current_stage, current_step, failure_reason, failure_stage, failure_step, rollback_log,
-	deletion_step, deletion_error, deletion_delete_backups,
+	deletion_step, deletion_error, deletion_held_by, deletion_delete_backups,
 	network_policy_enabled,
 	maintenance_window, maintenance_window_duration_min, auto_minor_version_upgrade,
 	backup_enabled, backup_schedule, backup_retention_days,
@@ -868,7 +859,7 @@ func scanInstanceFrom(s scanner) (*domain.DatabaseInstance, error) {
 		&delProt, &poolerEn, &inst.PoolerHost, &inst.SSLMode,
 		&inst.WebhookURL, &inst.PostgresVersion, &inst.DocumentDB, &inst.Tags,
 		&inst.Status, &inst.CurrentStage, &inst.CurrentStep, &inst.FailureReason, &inst.FailureStage, &inst.FailureStep, &inst.RollbackLog,
-		&inst.DeletionStep, &inst.DeletionError, &inst.DeletionDeleteBackups,
+		&inst.DeletionStep, &inst.DeletionError, &inst.DeletionHeldBy, &inst.DeletionDeleteBackups,
 		&netPol,
 		&inst.MaintenanceWindow, &maintDur, &autoUpgrade,
 		&backupEn, &inst.BackupSchedule, &backupRet,

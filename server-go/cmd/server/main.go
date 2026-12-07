@@ -109,32 +109,13 @@ func handleCLIArgs() bool {
 		return true
 	case "tenants":
 		os.Exit(tenantsCLI(os.Args[2:]))
+	case "app-registry":
+		os.Exit(appRegistryCLI(os.Args[2:]))
 	case "help", "--help", "-h":
 		printHelp()
 		return true
 	}
 	return false
-}
-
-// printHelp prints CLI usage information.
-func printHelp() {
-	fmt.Print(helpText())
-}
-
-func helpText() string {
-	return `Usage: excalibase-server [command]
-
-Commands:
-  (none)              Start the HTTP server
-  reset-password      Reset admin password (vault-gated)
-  tenants             status | recreate <container|--all>: tenant containers holding NET_RAW (single host)
-  recover-instances   Re-discover K8s clusters into SQLite (vault-gated)
-  vault status        Show whether the running server's vault is sealed
-  vault unseal        Unseal the running server's vault (prompts for the key)
-  migrate             Run the platform migrations and exit (the pre-upgrade Job; exit 1 on failure)
-  trust-backfill      Make accounts created before TRUST_GRANDFATHER_BEFORE full (vault-gated; run before FEATURE_LIMITEDTRIAL)
-  help                Show this help
-`
 }
 
 // checkListenerConfig stops the boot on a cookie, listener, admin host or runtime-image setting that cannot work.
@@ -971,7 +952,7 @@ func buildProvisioningService(a provisioningServiceArgs) (*service.ProvisioningS
 	cfg, store, sqlStore, factory := a.cfg, a.store, a.sqlStore, a.factory
 	k8sClient, vc, dockerClientRef, migrationHistory := a.k8sClient, a.vc, a.dockerClientRef, a.migrationHistory
 	var lifecycleClaimer service.ProjectOperationClaimer
-	provSvc := service.NewProvisioningService(store, factory, k8sClient)
+	provSvc := newProvisioningService(store, factory, k8sClient)
 	provSvc.SetOrgGuard(newOrgGuard(store, sqlStore))
 	wireMaintenanceChoices(provSvc, sqlStore)
 	provSvc.SetVault(vc)
@@ -1025,14 +1006,7 @@ func buildProvisioningService(a provisioningServiceArgs) (*service.ProvisioningS
 	// A project's backup records go with its backups (EXC-586).
 	purger.SetRecords(sqlStore.BackupRecords())
 	provSvc.SetBackupPurger(purger)
-	// A database add that a dead process left half built is rolled back so
-	// the project is usable and the add can be retried (EXC-426). Each one
-	// takes the project's lease, so a live add on another replica is left.
-	go func() {
-		if ids := provSvc.RecoverInterruptedDatabaseAdds(context.Background()); len(ids) > 0 {
-			log.Printf("recovered interrupted database adds: %v", ids)
-		}
-	}()
+	startRecovery(provSvc)
 	if name := os.Getenv("REALTIME_PUBLICATION_NAME"); name != "" {
 		provSvc.SetPublicationName(name)
 	}
@@ -2494,7 +2468,7 @@ func mountProjectScopedRoutes(r *chi.Mux, cfg config.AppConfig, sqlStore storage
 				// An S3 key is a credential: minting or revoking one is Admin
 				// work, as it is for every other project credential.
 				r.With(features.Require(d.features, features.S3),
-					handler.RequireCredentialPermission(handler.PermCreateAccessKey)).Group(d.s3KeysHandler.Routes)
+					handler.RequireAccessKeyCreator()).Group(d.s3KeysHandler.Routes)
 			}
 		})
 		mountAppStorage(r, sqlStore, store, d)

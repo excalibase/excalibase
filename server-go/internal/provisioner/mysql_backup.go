@@ -65,7 +65,7 @@ func (p *MySQLProvisioner) AttachBackups(ctx context.Context, opts k8s.MySQLBack
 	if err != nil {
 		return err
 	}
-	if err := p.client.ApplyCRD(ctx, k8s.MOCOBackupPolicyGVR, opts.Namespace, policy); err != nil {
+	if err := k8s.UpsertCRD(ctx, p.client, k8s.MOCOBackupPolicyGVR, opts.Namespace, policy); err != nil {
 		return fmt.Errorf("apply the backup policy: %w", err)
 	}
 	return p.linkBackupPolicy(ctx, opts.Namespace, opts.ProjectID)

@@ -42,6 +42,7 @@ var neverGrowWriters = map[string]string{
 	"storage/postgres/pg_instances.go:BeginDeletion":                        "moves a project towards deletion, which releases",
 	"storage/postgres/pg_instances.go:RecordDeletionFailure":                "keeps a project in a deletion status",
 	"storage/postgres/pg_instances.go:RecordRestoreInterrupted":             "writes a step and a reason",
+	"storage/postgres/pg_apps_namespace_guard.go:RecordDeletionHeldBy":      "names the sibling a scheduled row waits for",
 	"storage/postgres/pg_instances.go:RecordPauseAttempt":                   "counts a pause attempt",
 	"storage/postgres/pg_container_database.go:markStubFilled":              "moves a stub the fill just admitted from ACTIVE to PROVISIONING, which reserves the same size",
 	"storage/postgres/pg_instances_no_database.go:MarkDatabaseAdded":        "flips a flag; RecordDatabaseChoices already admitted and recorded the size",
