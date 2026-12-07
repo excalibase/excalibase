@@ -30,21 +30,8 @@ func untypedActionArguments(dir string, patterns ...string) ([]string, error) {
 		if len(pkg.Errors) > 0 {
 			return nil, pkg.Errors[0]
 		}
-		root := dir
-		if pkg.Module != nil {
-			root = pkg.Module.Dir
-		}
-		for _, file := range pkg.Syntax {
-			for _, expr := range actionExprs(pkg.TypesInfo, file) {
-				if what := untypedAction(pkg.TypesInfo, expr); what != "" {
-					pos := fset.Position(expr.Pos())
-					rel, relErr := filepath.Rel(root, pos.Filename)
-					if relErr != nil {
-						rel = pos.Filename
-					}
-					seen[fmt.Sprintf("%s:%d: %s is passed as an authz.Action", filepath.ToSlash(rel), pos.Line, what)] = true
-				}
-			}
+		for _, problem := range packageActionProblems(fset, dir, pkg) {
+			seen[problem] = true
 		}
 	}
 	problems := make([]string, 0, len(seen))
@@ -53,6 +40,31 @@ func untypedActionArguments(dir string, patterns ...string) ([]string, error) {
 	}
 	sort.Strings(problems)
 	return problems, nil
+}
+
+func packageActionProblems(fset *token.FileSet, dir string, pkg *packages.Package) []string {
+	root := dir
+	if pkg.Module != nil {
+		root = pkg.Module.Dir
+	}
+	var problems []string
+	for _, file := range pkg.Syntax {
+		for _, expr := range actionExprs(pkg.TypesInfo, file) {
+			if what := untypedAction(pkg.TypesInfo, expr); what != "" {
+				problems = append(problems, fmt.Sprintf("%s: %s is passed as an authz.Action", relPosition(fset, root, expr.Pos()), what))
+			}
+		}
+	}
+	return problems
+}
+
+func relPosition(fset *token.FileSet, root string, at token.Pos) string {
+	pos := fset.Position(at)
+	rel, err := filepath.Rel(root, pos.Filename)
+	if err != nil {
+		rel = pos.Filename
+	}
+	return fmt.Sprintf("%s:%d", filepath.ToSlash(rel), pos.Line)
 }
 
 // actionExprs is every call argument and composite-literal value whose type is authz.Action.

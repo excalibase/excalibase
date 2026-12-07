@@ -7,7 +7,9 @@ import (
 
 type check struct{ Action authz.Action }
 
-func allowed() bool { return authz.May(authz.DatabaseCreate) && check{Action: authz.DatabaseCreate}.Action != "" }
+func allowed() bool {
+	return authz.May(authz.DatabaseCreate) && check{Action: authz.DatabaseCreate}.Action != ""
+}
 
 func roleAsArgument() bool { return authz.May(domain.OrgRoleAdmin) }
 

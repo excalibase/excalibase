@@ -23,9 +23,9 @@ func TestTheActionScanFindsRolesAndLiteralsPassedAsActions(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{
-		"handler/handler.go:12: const domain.OrgRoleAdmin (untyped string) is passed as an authz.Action",
-		"handler/handler.go:14: string literal \"database:Create\" is passed as an authz.Action",
-		"handler/handler.go:16: const domain.OrgRoleAdmin (untyped string) is passed as an authz.Action",
+		"handler/handler.go:14: const domain.OrgRoleAdmin (untyped string) is passed as an authz.Action",
+		"handler/handler.go:16: string literal \"database:Create\" is passed as an authz.Action",
+		"handler/handler.go:18: const domain.OrgRoleAdmin (untyped string) is passed as an authz.Action",
 	}
 	if !reflect.DeepEqual(problems, want) {
 		t.Fatalf("problems =\n%q\nwant\n%q", problems, want)
