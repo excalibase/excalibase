@@ -15,3 +15,12 @@ func admitsUnconfinedSeccomp(labels map[string]string, hostConfig map[string]any
 	runtime, _ := hostConfig["Runtime"].(string)
 	return runtime == gvisorRuntime && labels[componentLabel] == appBuildComponent && labels[BuildLabel] != ""
 }
+
+// checkSecurityOptOwner is the check of HostConfig.SecurityOpt: checkSecurityOpt's, and unconfinedSeccomp too
+// where admitsUnconfinedSeccomp says so.
+func checkSecurityOptOwner(labels map[string]string, hostConfig map[string]any) error {
+	if isUnset(hostConfig["SecurityOpt"]) {
+		return nil
+	}
+	return checkSecurityOptions(hostConfig["SecurityOpt"], admitsUnconfinedSeccomp(labels, hostConfig))
+}

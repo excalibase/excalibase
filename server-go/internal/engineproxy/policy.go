@@ -241,14 +241,11 @@ func (p Policy) checkHostConfig(name string, labels map[string]string, hostConfi
 	if err := checkExtraHostsOwner(labels, hostConfig); err != nil {
 		return err
 	}
+	if err := checkSecurityOptOwner(labels, hostConfig); err != nil {
+		return err
+	}
 	for field, value := range hostConfig {
-		if field == "SecurityOpt" && !isUnset(value) {
-			if err := checkSecurityOptions(value, admitsUnconfinedSeccomp(labels, hostConfig)); err != nil {
-				return err
-			}
-			continue
-		}
-		if field == "CapAdd" && netAdmin {
+		if field == "SecurityOpt" || (field == "CapAdd" && netAdmin) {
 			continue
 		}
 		if field == "VolumesFrom" && !isUnset(value) {
