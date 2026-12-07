@@ -28,6 +28,10 @@ var offeredTools = []string{
 // access token), so it holds no more than the page would (tools_probe_test.go).
 var allowedRoutes = []*regexp.Regexp{
 	regexp.MustCompile(`^GET /api/provision/$`),
+	// Project containers (EXC-943), behind projectcontainers: list them, list their services, add a database. Never create or delete one.
+	regexp.MustCompile(`^GET /api/projects$`),
+	regexp.MustCompile(`^GET /api/projects/prj-[a-z2-7]{12}/services$`),
+	regexp.MustCompile(`^POST /api/projects/prj-[a-z2-7]{12}/databases$`),
 	// How many copies a database runs, behind dbha; removing copies needs the caller's consent in the tool (EXC-952).
 	regexp.MustCompile(`^PUT /api/provision/[^/]+/copies$`),
 	// The project's row, read for its database engine (EXC-619).
@@ -151,6 +155,8 @@ var allowedRoutes = []*regexp.Regexp{
 var neverReached = []*regexp.Regexp{
 	regexp.MustCompile(`^(POST|DELETE) /api/provision/([^/]+/?)?$`),
 	regexp.MustCompile(`/database$`),
+	// A project container is made and removed in Studio; only a database is added to one here (EXC-943).
+	regexp.MustCompile(`^(POST|DELETE) /api/projects/?([^/]+/?)?(\?.*)?$`),
 	regexp.MustCompile(`/credentials`),
 	regexp.MustCompile(`/members`),
 	regexp.MustCompile(`/invites`),
@@ -232,6 +238,8 @@ func TestNeverReachedCatchesTheSurfaceItNames(t *testing.T) {
 		"PUT /api/provision/p/parameters",
 		"POST /api/provision/p/upgrade",
 		"GET /api/projects/p/credentials",
+		"POST /api/projects",
+		"DELETE /api/projects/prj-abcdefghijkl",
 	} {
 		if !matchesAny(neverReached, call) {
 			t.Errorf("%s is not on the never-list", call)
@@ -254,6 +262,9 @@ func TestNeverReachedCatchesTheSurfaceItNames(t *testing.T) {
 		"DELETE /api/projects/p/functions/secrets/K",
 		"GET /api/projects/p/storage/s3-keys",
 		"DELETE /api/projects/p/storage/s3-keys/k",
+		"GET /api/projects",
+		"GET /api/projects/prj-abcdefghijkl/services",
+		"POST /api/projects/prj-abcdefghijkl/databases",
 	} {
 		if matchesAny(neverReached, call) {
 			t.Errorf("%s is a legitimate call but is on the never-list", call)
