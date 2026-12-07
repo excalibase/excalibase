@@ -30,10 +30,8 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/appregistry"
 	"github.com/excalibase/provisioning-poc/internal/config"
-	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
-	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 )
@@ -197,50 +195,6 @@ func (h *AppHandler) present(app *apphost.App) appResponse {
 //
 // Nothing here connects to the database or reads an address from it. What a
 // reference resolves to is rendered by EXC-379/386.
-type projectSources struct {
-	instances storage.InstanceStore
-	plans     ProjectPlans
-}
-
-// ProjectPlans answers which plan a project's organisation is on now.
-type ProjectPlans interface {
-	ProjectPlanTier(ctx context.Context, projectID string) (domain.TierType, error)
-}
-
-// NewProjectSourceLookup answers both questions an app write asks about the
-// project it is being written to: which plan sizes it, and whether it exposes
-// the source a reference names.
-func NewProjectSourceLookup(instances storage.InstanceStore, plans ProjectPlans) apphost.ProjectFacts {
-	return projectSources{instances: instances, plans: plans}
-}
-
-// Tier is the organisation's current plan: it sizes an app exactly as it
-// sizes the project, and a caller never names one.
-func (p projectSources) Tier(ctx context.Context, projectID string) (domain.TierType, error) {
-	if p.plans == nil {
-		return "", errors.New("no plan source")
-	}
-	return p.plans.ProjectPlanTier(ctx, projectID)
-}
-
-func (p projectSources) HasSource(projectID string, kind apphost.SourceKind, name string) (bool, error) {
-	if kind != apphost.SourceDatabase {
-		return false, nil
-	}
-	inst, err := p.instances.FindByProjectID(projectID)
-	if err != nil {
-		return false, err
-	}
-	// A database still being built is not a source yet: its address exists
-	// only once provisioning has finished, so a reference to it now would be
-	// a reference to nothing.
-	if inst == nil || inst.DatabaseName == "" ||
-		domain.IsNotServable(inst.Status) || domain.IsBuildingStatus(inst.Status) {
-		return false, nil
-	}
-	return inst.DatabaseName == name, nil
-}
-
 // Routes registers the apps sub-tree under the project router.
 func (h *AppHandler) Routes(r chi.Router) {
 	r.Get("/", h.List)

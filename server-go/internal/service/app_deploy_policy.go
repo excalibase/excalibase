@@ -488,7 +488,10 @@ func (s *AppDeployService) renderRestore(ctx context.Context, app *apphost.App, 
 	}
 	target := cfg.ToApp(app.ID, app.ProjectID, appName)
 	target.Disk = app.Disk
-	render := s.render
+	render, err := s.baseRender(ctx, app.ProjectID)
+	if err != nil {
+		return nil, err
+	}
 	render.EnvRevision = strconv.Itoa(previous.Revision)
 	render.DeployID = previous.ID
 	render.DiskReadWriteOncePod = s.diskReadWriteOncePod(ctx)

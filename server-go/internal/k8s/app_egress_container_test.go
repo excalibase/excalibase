@@ -2,6 +2,7 @@ package k8s
 
 import (
 	"maps"
+	"slices"
 	"testing"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -112,5 +113,84 @@ func TestAppWithoutDatabaseReferenceGetsNoContainerDatabaseRule(t *testing.T) {
 	}
 	if postgres, mysql := containerDatabaseRules(egressRulesOf(t, policy), testContainerID); postgres || mysql {
 		t.Error("an app that references no database reaches none")
+	}
+}
+
+// containerRulesOf are the rules that name a database of containerID, keyed by the pods they select.
+func containerRulesOf(rules []ciliumEgressRule, containerID string) []ciliumEgressRule {
+	var found []ciliumEgressRule
+	for _, rule := range rules {
+		for _, endpoint := range rule.ToEndpoints {
+			if _, ok := endpoint.MatchLabels[containerSelectorKey]; ok && endpoint.MatchLabels[containerSelectorKey] == containerID {
+				found = append(found, rule)
+				break
+			}
+		}
+	}
+	return found
+}
+
+// assertExactContainerRules: one rule per database kind, each opening exactly its ports and nothing by address.
+func assertExactContainerRules(t *testing.T, rules []ciliumEgressRule, containerID string) {
+	t.Helper()
+	found := containerRulesOf(rules, containerID)
+	if len(found) != 2 {
+		t.Fatalf("want a Postgres and a MySQL rule for %s, got %+v", containerID, found)
+	}
+	postgres := map[string]string{containerSelectorKey: containerID}
+	maps.Copy(postgres, databasePodLabels())
+	mysql := map[string]string{containerSelectorKey: containerID}
+	maps.Copy(mysql, mysqlPodLabels())
+	for _, rule := range found {
+		assertNoAddressPeers(t, rule)
+		if len(rule.ToEndpoints) != 1 || len(rule.ToEndpoints[0].MatchExpressions) != 0 {
+			t.Errorf("a container rule names one pod selector and nothing else, got %+v", rule.ToEndpoints)
+			continue
+		}
+		switch labels := rule.ToEndpoints[0].MatchLabels; {
+		case maps.Equal(labels, postgres):
+			assertPorts(t, "container postgres", rule.ToPorts, ciliumPort{Port: "5432", Protocol: "TCP"}, ciliumPort{Port: "10260", Protocol: "TCP"})
+		case maps.Equal(labels, mysql):
+			assertPorts(t, "container mysql", rule.ToPorts, ciliumPort{Port: "3306", Protocol: "TCP"})
+		default:
+			t.Errorf("a container rule selects pods that are not a database: %v", labels)
+		}
+	}
+}
+
+// A database in another namespace of the container may be DocumentDB, whose clients speak to the gateway on 10260.
+func TestContainerDatabaseRulesOpenExactlyTheDatabasePorts(t *testing.T) {
+	policy, err := buildAppEgressPolicy("org1-prj-aaaa", fullApp(), nil, EdgePeer{}, testContainerID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertExactContainerRules(t, egressRulesOf(t, policy), testContainerID)
+}
+
+// A tunnel connector fronts the project's databases (EXC-926), so it reaches every one of its container.
+func TestTunnelReachesEveryDatabaseOfItsContainer(t *testing.T) {
+	options := testRenderOptions
+	options.ContainerID = testContainerID
+	spec := egressSpec(t, renderTunnel(t, options))
+	assertExactContainerRules(t, spec.Egress, testContainerID)
+	if other := containerRulesOf(spec.Egress, otherContainerID); len(other) != 0 {
+		t.Errorf("a tunnel must never reach another project's databases: %+v", other)
+	}
+	for _, rule := range spec.Egress {
+		if slices.Contains(rule.ToEntities, worldEntity) {
+			t.Errorf("the connector must not reach the internet at large: %+v", rule)
+		}
+	}
+}
+
+func TestPreviewTunnelGetsNoContainerDatabaseRule(t *testing.T) {
+	app := tunnelApp()
+	app.PreviewOf = "app-parent"
+	policy, err := buildAppEgressPolicy(testNamespace, app, nil, EdgePeer{}, testContainerID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if found := containerRulesOf(egressRulesOf(t, policy), testContainerID); len(found) != 0 {
+		t.Errorf("a preview runs unreviewed code and must reach no database of the container: %+v", found)
 	}
 }

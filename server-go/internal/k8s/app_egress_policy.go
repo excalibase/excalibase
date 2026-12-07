@@ -11,6 +11,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
+	"github.com/excalibase/provisioning-poc/internal/config"
 )
 
 // CiliumNetworkPolicyGVR: Cilium's format excludes nodes and the cluster by identity, not by an IP list.
@@ -87,11 +88,16 @@ type ciliumPort struct {
 // containerID, when set, also lets the app reach every database of its own
 // project container, whichever namespace the database lives in.
 func buildAppEgressPolicy(namespace string, app *apphost.App, extraDenyCIDRs []string, edge EdgePeer, containerID string) (*unstructured.Unstructured, error) {
+	preview := app.PreviewOf != ""
 	if app.Egress == apphost.EgressCloudflareTunnel {
-		return newCiliumPolicy(namespace, AppEgressPolicyName(app.Name), app, tunnelPolicySpec(app, extraDenyCIDRs))
+		spec := tunnelPolicySpec(app, extraDenyCIDRs)
+		// A preview never gets the container's other databases, whatever its record says.
+		if !preview {
+			spec.Egress = append(spec.Egress, appContainerDatabaseRules(containerID)...)
+		}
+		return newCiliumPolicy(namespace, AppEgressPolicyName(app.Name), app, spec)
 	}
 	allow := []ciliumEgressRule{appDNSRule()}
-	preview := app.PreviewOf != ""
 	// A preview never gets the project's database from this policy, whatever its record says.
 	if referencesDatabase(app) && !preview {
 		allow = append(allow, appOwnDatabaseRule(), appOwnMySQLRule())
@@ -174,17 +180,26 @@ func appContainerDatabaseRules(containerID string) []ciliumEgressRule {
 		return nil
 	}
 	return []ciliumEgressRule{
-		appContainerDatabaseRule(containerID, databasePodLabels(), postgresPortNumber),
+		appContainerDatabaseRule(containerID, databasePodLabels(), cnpgDatabasePorts()...),
 		appContainerDatabaseRule(containerID, mysqlPodLabels(), mysqlPortNumber),
 	}
 }
 
-func appContainerDatabaseRule(containerID string, podLabels map[string]string, port int) ciliumEgressRule {
+// cnpgDatabasePorts are what a CNPG instance serves its clients on: Postgres, and the DocumentDB gateway.
+func cnpgDatabasePorts() []int {
+	return []int{postgresPortNumber, config.DocumentDBGatewayPort}
+}
+
+func appContainerDatabaseRule(containerID string, podLabels map[string]string, ports ...int) ciliumEgressRule {
 	selector := map[string]string{containerNamespaceKey: containerID}
 	maps.Copy(selector, podLabels)
+	opened := make([]ciliumPort, 0, len(ports))
+	for _, port := range ports {
+		opened = append(opened, ciliumPort{Port: strconv.Itoa(port), Protocol: protocolTCP})
+	}
 	return ciliumEgressRule{
 		ToEndpoints: []metav1.LabelSelector{{MatchLabels: selector}},
-		ToPorts:     []ciliumPortRule{{Ports: []ciliumPort{{Port: strconv.Itoa(port), Protocol: protocolTCP}}}},
+		ToPorts:     []ciliumPortRule{{Ports: opened}},
 	}
 }
 

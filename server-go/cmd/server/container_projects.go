@@ -7,6 +7,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
+	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/handler"
@@ -15,6 +16,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
 	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/storage"
+	"github.com/excalibase/provisioning-poc/internal/vaultclient"
 )
 
 // flaggedContainers is a container store that knows no container while the
@@ -86,4 +88,20 @@ func newProvisioningService(store storage.InstanceStore, factory *provisioner.Fa
 		provSvc.SetContainerStore(containers)
 	}
 	return provSvc
+}
+
+// appDatabasesFor answers which databases an app may be given: its project's own, and with
+// FEATURE_MULTI_DATABASE on every other database of its container. The file store holds no containers.
+func appDatabasesFor(cfg config.AppConfig, store storage.InstanceStore) *service.AppDatabases {
+	containers, _ := store.(service.ContainerDatabaseReader)
+	return service.NewAppDatabases(store, containers, cfg.Features())
+}
+
+// newAppEnvResolver resolves app variables, and a reference may name any database appDatabasesFor gives.
+func newAppEnvResolver(cfg config.AppConfig, vc vaultclient.VaultClient, store storage.InstanceStore) (*service.AppEnvResolver, *service.AppDatabases) {
+	resolver := service.NewAppEnvResolver(vc, store)
+	resolver.SetFeatures(cfg.Features())
+	databases := appDatabasesFor(cfg, store)
+	resolver.SetAppDatabases(databases)
+	return resolver, databases
 }

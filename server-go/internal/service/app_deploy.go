@@ -69,8 +69,10 @@ type AppDeployService struct {
 	instances storage.InstanceStore
 	resolver  k8s.Resolver
 	// render carries the sandbox runtime class and extra egress deny ranges.
-	render  k8s.AppRenderOptions
-	timeout time.Duration
+	render k8s.AppRenderOptions
+	// databases names the container whose every database an app's fence opens; nil is the project's own namespace.
+	databases *AppDatabases
+	timeout   time.Duration
 	// stopTimeout bounds a pause's and a deletion's wait for the pods to be gone.
 	stopTimeout time.Duration
 	// deployLeaseWait is how long a deploy queues behind another operation on the app.
@@ -511,7 +513,11 @@ func (s *AppDeployService) apply(ctx context.Context, app *apphost.App, planned 
 		s.fail(ctx, deploy, err, namespace, name)
 		return deploy, nil, nil
 	}
-	render := s.render
+	render, err := s.baseRender(ctx, app.ProjectID)
+	if err != nil {
+		s.fail(ctx, deploy, err, namespace, name)
+		return deploy, nil, nil
+	}
 	render.Limits = s.limits.ForProjectTier(ctx, app.ProjectID, tierType)
 	render.EnvRevision = strconv.Itoa(deploy.Revision)
 	render.DeployID = deploy.ID
@@ -878,17 +884,6 @@ func (s *AppDeployService) ListDeploys(projectID, appID string, limit int) ([]*a
 		deploys = []*apphost.Deploy{}
 	}
 	return deploys, nil
-}
-
-func (s *AppDeployService) namespaceFor(projectID string) (string, error) {
-	inst, err := s.instances.FindByProjectID(projectID)
-	if err != nil {
-		return "", fmt.Errorf("look up project namespace: %w", err)
-	}
-	if inst == nil || inst.Namespace == "" {
-		return "", errNoAppNamespace
-	}
-	return inst.Namespace, nil
 }
 
 // fail leaves the app ACTIVE while anything, such as the previous version, is

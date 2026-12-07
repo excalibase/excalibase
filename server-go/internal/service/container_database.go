@@ -293,7 +293,7 @@ func (s *ProvisioningService) databaseNamespaceContainer(ctx context.Context, in
 	}
 	container, err := s.containers.ProjectForDatabase(ctx, inst.ProjectID)
 	if err != nil {
-		return "", fmt.Errorf("read the container of %s: %w", inst.ProjectID, err)
+		return "", fmt.Errorf(readContainerFormat, inst.ProjectID, err)
 	}
 	if container.Namespace == inst.Namespace {
 		return "", nil

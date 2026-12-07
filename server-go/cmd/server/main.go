@@ -757,7 +757,7 @@ func newAppHandler(cfg config.AppConfig, store storage.InstanceStore, sqlStore s
 	internal *appregistry.Internal, vault vaultclient.VaultClient) *handler.AppHandler {
 	plans := service.NewOrgPlanTiers(store, sqlStore)
 	h := handler.NewAppHandler(apphost.NewPostgresAppStore(sqlStore.DB()),
-		handler.NewProjectSourceLookup(store, plans), appPublicRoute(cfg))
+		handler.NewContainerSourceLookup(store, plans, appDatabasesFor(cfg, store)), appPublicRoute(cfg))
 	h.SetDiskLimits(disks)
 	h.SetAppLimits(service.NewAppLimits(plans, tiers))
 	h.SetStorageBudget(budget)
@@ -783,11 +783,11 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	metricsSvc := service.NewMetricsService(store, k8sClient, cfg.StoragePath)
 	metricsSvc.SetTierLimits(provSvc.TierConfig)
 	appRuntime := appRuntimeFor(k8sClient, a.singleHostApps)
-	appEnv := service.NewAppEnvResolver(vc, store)
-	appEnv.SetFeatures(cfg.Features())
+	appEnv, appDatabases := newAppEnvResolver(cfg, vc, store)
 	appDeploySvc := service.NewAppDeployService(
 		apphost.NewPostgresAppStore(sqlStore.DB()), apphost.NewPostgresDeployStore(sqlStore.DB()).WithClaimDB(heartbeatDB(sqlStore)),
 		appRuntime, store, appEnv, appRenderOptions(cfg))
+	appDeploySvc.SetAppDatabases(appDatabases)
 	wireAppLifecycle(appDeploySvc, a.claimer, vc)
 	appDeploySvc.SetProxyGuard(newProxyGuard(cfg, sqlStore))
 	appDeploySvc.SetOrgGuard(newOrgGuard(store, sqlStore))

@@ -253,7 +253,10 @@ func (s *AppDeployService) deployByID(app *apphost.App, id string) (*apphost.Dep
 func (s *AppDeployService) renderStandby(ctx context.Context, namespace string, app *apphost.App, pair standbyPair) (*k8s.AppWorkload, k8s.AppRenderOptions, error) {
 	cfg := pair.warm.Config
 	target := cfg.ToApp(app.ID, app.ProjectID, app.Name)
-	render := s.render
+	render, err := s.baseRender(ctx, app.ProjectID)
+	if err != nil {
+		return nil, render, err
+	}
 	render.Limits = s.limits.ForProjectTier(ctx, app.ProjectID, cfg.Tier)
 	render.EnvRevision = strconv.Itoa(pair.warm.Revision)
 	render.DeployID = pair.warm.ID
