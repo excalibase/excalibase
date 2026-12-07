@@ -32,7 +32,7 @@ func (s *AppLogService) Logs(ctx context.Context, projectID, appID string, opts 
 	}
 	inst, err := s.instances.FindByProjectID(projectID)
 	if err != nil {
-		return k8s.AppLogPage{}, fmt.Errorf("look up project namespace: %w", err)
+		return k8s.AppLogPage{}, fmt.Errorf(lookUpNamespaceFormat, err)
 	}
 	if inst == nil || inst.Namespace == "" {
 		return k8s.AppLogPage{Lines: []k8s.AppLogLine{}}, nil

@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"slices"
 	"testing"
 
+	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/yaml"
@@ -103,28 +105,37 @@ func TestDatabaseIngressAdmitsOnlySameContainerAppPods(t *testing.T) {
 	cases := []struct {
 		policy string
 		pods   map[string]string
-		port   int32
+		ports  []int32
 	}{
-		{databasePostgresAppsPolicy, databasePodLabels(), 5432},
-		{databaseMySQLAppsPolicy, mysqlPodLabels(), 3306},
+		// DocumentDB is a CNPG instance too: its clients speak to the gateway on 10260.
+		{databasePostgresAppsPolicy, databasePodLabels(), []int32{5432, 10260}},
+		{databaseMySQLAppsPolicy, mysqlPodLabels(), []int32{3306}},
 	}
 	for _, tc := range cases {
-		assertOwnAppsPolicy(t, getPolicy(t, c, testDatabaseNamespace, tc.policy), tc.pods, tc.port)
+		assertOwnAppsPolicy(t, getPolicy(t, c, testDatabaseNamespace, tc.policy), tc.pods, tc.ports)
 	}
 }
 
-func assertOwnAppsPolicy(t *testing.T, policy *networkingv1.NetworkPolicy, pods map[string]string, port int32) {
+func assertOwnAppsPolicy(t *testing.T, policy *networkingv1.NetworkPolicy, pods map[string]string, ports []int32) {
 	t.Helper()
 	name := policy.Name
 	if !maps.Equal(policy.Spec.PodSelector.MatchLabels, pods) || len(policy.Spec.PodSelector.MatchExpressions) != 0 {
 		t.Errorf("%s must protect exactly the database pods %v, got %+v", name, pods, policy.Spec.PodSelector)
 	}
-	if len(policy.Spec.Ingress) != 1 || len(policy.Spec.Ingress[0].From) != 1 || len(policy.Spec.Ingress[0].Ports) != 1 {
-		t.Fatalf("%s: want one rule, one peer, one port, got %+v", name, policy.Spec.Ingress)
+	if len(policy.Spec.Ingress) != 1 || len(policy.Spec.Ingress[0].From) != 1 {
+		t.Fatalf("%s: want one rule, one peer, got %+v", name, policy.Spec.Ingress)
 	}
 	rule := policy.Spec.Ingress[0]
-	if got := rule.Ports[0].Port.IntVal; got != port {
-		t.Errorf("%s opens port %d, want %d", name, got, port)
+	var opened []int32
+	for _, port := range rule.Ports {
+		if port.Protocol == nil || *port.Protocol != corev1.ProtocolTCP || port.EndPort != nil || port.Port == nil {
+			t.Errorf("%s: every port is one TCP port, got %+v", name, port)
+			continue
+		}
+		opened = append(opened, port.Port.IntVal)
+	}
+	if !slices.Equal(opened, ports) {
+		t.Errorf("%s opens ports %v, want exactly %v", name, opened, ports)
 	}
 	peer := rule.From[0]
 	if got := peer.NamespaceSelector.MatchLabels; len(got) != 1 || got[ContainerLabelKey] != testContainerID || len(peer.NamespaceSelector.MatchExpressions) != 0 {

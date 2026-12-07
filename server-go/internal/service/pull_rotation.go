@@ -73,7 +73,7 @@ func (s *PullRotationService) RotatePull(ctx context.Context, projectID string) 
 func (s *PullRotationService) appNamespace(projectID string) (string, error) {
 	inst, err := s.instances.FindByProjectID(projectID)
 	if err != nil {
-		return "", fmt.Errorf("look up project namespace: %w", err)
+		return "", fmt.Errorf(lookUpNamespaceFormat, err)
 	}
 	if inst == nil {
 		return "", nil

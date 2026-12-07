@@ -19,6 +19,8 @@ spec:
     ports:
     - port: 5432
       protocol: TCP
+    - port: 10260
+      protocol: TCP
   podSelector:
     matchLabels:
       cnpg.io/podRole: instance
