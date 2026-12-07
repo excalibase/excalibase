@@ -98,10 +98,11 @@ func TestCancelDeletionRefusedAtTheWriteStopsTheRuntimeAgain(t *testing.T) {
 // A cancel whose sites cannot be served again fails for a retry: the runtime it restarted stops again.
 func TestCancelDeletionWhoseSitesCannotBeRoutedStopsTheRuntimeAgain(t *testing.T) {
 	h, runtime, router := newLimitedCancel(t)
-	router.routeErr = errors.New("kv down")
+	routeErr := errors.New("kv down")
+	router.routeErr = routeErr
 
-	if err := h.svc.CancelDeletion(context.Background(), graceProject); err == nil {
-		t.Fatal("want the routing failure reported")
+	if err := h.svc.CancelDeletion(context.Background(), graceProject); !errors.Is(err, routeErr) {
+		t.Fatalf("err = %v, want the routing failure reported", err)
 	}
 	if runtime.running {
 		t.Fatalf("restarts %v stops %v: the function runtime of a still-scheduled project must not run", runtime.restarts, runtime.stops)
