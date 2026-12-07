@@ -108,6 +108,8 @@ type Handler struct {
 	bodyReadTimeout time.Duration
 	// inspectTimeout is how long one inspect of the engine may take before it is tried again.
 	inspectTimeout time.Duration
+	// gvisor is what the engine said its "runsc" runtime runs (gvisor_runtime.go).
+	gvisor gvisorCheck
 }
 
 // NewHandler proxies allowed calls to target through transport.
@@ -220,6 +222,9 @@ func (h *Handler) authorizeCreate(r *http.Request) error {
 	}
 	return h.checkBody(r, func(body []byte) error {
 		if err := h.policy.CheckCreate(names[0], body); err != nil {
+			return err
+		}
+		if err := h.requireGVisorForUnconfinedSeccomp(r.Context(), body); err != nil {
 			return err
 		}
 		var volumes createVolumes
