@@ -235,12 +235,19 @@ func (p Policy) CheckCreate(name string, body []byte) error {
 }
 
 // checkHostConfig checks each HostConfig field of a create: CapAdd only for the egress limiter, VolumesFrom only
-// for the container a recreate set aside, ExtraHosts only for an app build's step.
+// for the container a recreate set aside, ExtraHosts only for an app build's step, and no seccomp profile only for
+// an app build's step under gVisor (seccomp_unconfined.go).
 func (p Policy) checkHostConfig(name string, labels map[string]string, hostConfig map[string]any, netAdmin bool) error {
 	if err := checkExtraHostsOwner(labels, hostConfig); err != nil {
 		return err
 	}
 	for field, value := range hostConfig {
+		if field == "SecurityOpt" && !isUnset(value) {
+			if err := checkSecurityOptions(value, admitsUnconfinedSeccomp(labels, hostConfig)); err != nil {
+				return err
+			}
+			continue
+		}
 		if field == "CapAdd" && netAdmin {
 			continue
 		}
@@ -551,12 +558,22 @@ func checkMountFields(mount map[string]any) error {
 
 // checkSecurityOpt admits options that only tighten the container.
 func checkSecurityOpt(_ Policy, value any) error {
+	return checkSecurityOptions(value, false)
+}
+
+// checkSecurityOptions is checkSecurityOpt, and unconfinedSeccomp too where the create may carry it.
+func checkSecurityOptions(value any, unconfinedAdmitted bool) error {
 	options, err := stringList("SecurityOpt", value)
 	if err != nil {
 		return err
 	}
 	for _, option := range options {
-		if option != "no-new-privileges" && option != "no-new-privileges:true" && option != "no-new-privileges=true" {
+		switch {
+		case option == "no-new-privileges" || option == "no-new-privileges:true" || option == "no-new-privileges=true":
+		case option == unconfinedSeccomp && unconfinedAdmitted:
+		case option == unconfinedSeccomp:
+			return refuse("HostConfig.SecurityOpt %q may be set only on an app build's step that runs under %s", option, gvisorRuntime)
+		default:
 			return refuse("HostConfig.SecurityOpt %q is not allowed", option)
 		}
 	}

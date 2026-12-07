@@ -5,8 +5,6 @@ import (
 	"testing"
 )
 
-const unconfinedSeccomp = "seccomp=unconfined"
-
 func createWithSeccomp(t *testing.T, options any, mutate func(host, labels map[string]any)) []byte {
 	t.Helper()
 	return createBody(t, func(b map[string]any) {
