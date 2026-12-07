@@ -17,49 +17,21 @@ import (
 
 // EXC-946: a database added to a project container is a database row of its own, in a namespace of its own.
 
-// linkedContainers is a container store whose admitted databases also become rows of the instance store,
-// as they do in the one Postgres store.
-type linkedContainers struct {
-	*fakestore.Projects
-	instances storage.InstanceStore
-}
-
-func (l linkedContainers) WithV2Writer(ctx context.Context, fn func(storage.ProjectWriter) error) error {
-	var admitted []*domain.DatabaseInstance
-	err := l.Projects.WithV2Writer(ctx, func(w storage.ProjectWriter) error {
-		return fn(linkedWriter{ProjectWriter: w, admitted: &admitted})
-	})
-	if err != nil {
-		return err
-	}
-	for _, inst := range admitted {
-		if err := l.instances.Create(inst); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-type linkedWriter struct {
-	storage.ProjectWriter
-	admitted *[]*domain.DatabaseInstance
-}
-
-func (w linkedWriter) InsertContainerDatabase(ctx context.Context, inst *domain.DatabaseInstance, containerID string, more bool) (string, error) {
-	id, err := w.ProjectWriter.InsertContainerDatabase(ctx, inst, containerID, more)
-	if err == nil && id == inst.ProjectID {
-		*w.admitted = append(*w.admitted, inst)
-	}
-	return id, err
-}
+// linkedContainers and linkedInstances are one store seen both ways, as the one Postgres store is.
+type (
+	linkedContainers = fakestore.LinkedContainers
+	linkedInstances  = fakestore.LinkedInstances
+)
 
 // containerService is a provisioning service over a container store, with one empty container of org1.
 func containerService(t *testing.T, on ...features.Feature) (*ProvisioningService, *storage.FileSystemStore, *k8s.MockClient, string) {
 	t.Helper()
 	svc, store, mock := setupProvisioningTest(t)
 	svc.flags = features.NewStatic(on...)
-	containers := linkedContainers{Projects: fakestore.NewProjects(), instances: store}
+	containers := linkedContainers{Projects: fakestore.NewProjects(), Instances: store}
+	svc.store = linkedInstances{FileSystemStore: store, Containers: containers.Projects}
 	svc.SetContainerStore(containers)
+	svc.SetBackupPurger(newTestPurger(newFakeObjectDeleter()))
 	return svc, store, mock, newContainer(t, containers, "org1")
 }
 
@@ -81,7 +53,7 @@ func newContainer(t *testing.T, containers linkedContainers, orgID string) strin
 
 func addToContainer(t *testing.T, svc *ProvisioningService, containerID string) *domain.ProvisioningResponse {
 	t.Helper()
-	resp, err := svc.AddContainerDatabase(context.Background(), containerID, addPostgres())
+	resp, err := svc.AddContainerDatabase(context.Background(), containerID, testUser1, addPostgres())
 	if err != nil {
 		t.Fatalf("add a database to %s: %v", containerID, err)
 	}
@@ -162,7 +134,7 @@ func TestSecondDatabaseRefusedWhileFlagOff(t *testing.T) {
 	before, _ := store.FindAll()
 	madeBefore := len(namespaceCalls(mock, "Create"))
 
-	_, err := svc.AddContainerDatabase(context.Background(), container, addPostgres())
+	_, err := svc.AddContainerDatabase(context.Background(), container, testUser1, addPostgres())
 
 	if !errors.Is(err, storage.ErrProjectHasDatabase) {
 		t.Fatalf("got %v, want ErrProjectHasDatabase", err)
@@ -178,7 +150,7 @@ func TestFailedSecondDatabaseRemovesOnlyItsNamespace(t *testing.T) {
 	first := addToContainer(t, svc, container)
 	mock.CRDError = errors.New("cluster rejected")
 
-	second, err := svc.AddContainerDatabase(context.Background(), container, addPostgres())
+	second, err := svc.AddContainerDatabase(context.Background(), container, testUser1, addPostgres())
 
 	if err != nil {
 		t.Fatalf("add: %v", err)
@@ -186,17 +158,22 @@ func TestFailedSecondDatabaseRemovesOnlyItsNamespace(t *testing.T) {
 	if second.Status != "FAILED" || second.FailureReason == "" {
 		t.Fatalf("second %+v, want FAILED with its reason", second)
 	}
-	if deleted := namespaceCalls(mock, "DeleteNamespace:"); !slices.Equal(deleted, []string{"DeleteNamespace:org1-" + second.ProjectID}) {
-		t.Fatalf("deleted %v, want only the failed database's namespace", deleted)
+	for _, deleted := range namespaceCalls(mock, "DeleteNamespace:") {
+		if deleted != "DeleteNamespace:org1-"+second.ProjectID {
+			t.Fatalf("deleted %v, want only the failed database's namespace", namespaceCalls(mock, "DeleteNamespace:"))
+		}
 	}
-	if !mock.Namespaces[first.Namespace] {
-		t.Fatal("the first database's namespace went with the failed second")
+	if !mock.Namespaces[first.Namespace] || mock.Namespaces["org1-"+second.ProjectID] {
+		t.Fatal("the first database's namespace went with the failed second, or the failed one's stayed")
 	}
 	if row, _ := store.FindByProjectID(first.ProjectID); row == nil || row.Status != "ACTIVE" {
 		t.Fatalf("first row %+v, want it untouched", row)
 	}
-	if row, _ := store.FindByProjectID(second.ProjectID); row == nil || row.Status != "FAILED" {
-		t.Fatalf("failed row %+v, want it kept FAILED so it can be retried or deleted", row)
+	if row, _ := store.FindByProjectID(second.ProjectID); row != nil {
+		t.Fatalf("failed row %+v, want it gone: the container keeps the reason and the add is made again (EXC-943)", row)
+	}
+	if kept, _ := svc.containers.FindProject(context.Background(), container); kept == nil || !strings.Contains(kept.AddFailureReason, "cluster rejected") {
+		t.Fatalf("container %+v, want the reason of the failed add", kept)
 	}
 }
 
@@ -213,7 +190,7 @@ func TestAddContainerDatabaseToAnUnknownOrClosedContainerIsNotFound(t *testing.T
 	claims := &countingClaimer{}
 	svc.SetOperationClaimer(claims)
 	for name, id := range map[string]string{"unknown": "prj-zzzzzzzzzzzz", "closing": closing, "a database id": "proj-abc", "empty": ""} {
-		if _, err := svc.AddContainerDatabase(context.Background(), id, addPostgres()); !errors.Is(err, ErrProjectNotFound) {
+		if _, err := svc.AddContainerDatabase(context.Background(), id, testUser1, addPostgres()); !errors.Is(err, ErrProjectNotFound) {
 			t.Errorf("%s: got %v, want ErrProjectNotFound", name, err)
 		}
 	}
@@ -232,18 +209,18 @@ func TestAddContainerDatabaseTakesOnlyDatabaseSettings(t *testing.T) {
 		"org":          {OrgID: "org2", DBType: domain.PostgreSQL, PostgresVersion: "17"},
 		"no database":  {NoDatabase: true},
 	} {
-		if _, err := svc.AddContainerDatabase(context.Background(), container, req); !errors.Is(err, ErrAddDatabaseRequest) {
+		if _, err := svc.AddContainerDatabase(context.Background(), container, testUser1, req); !errors.Is(err, ErrAddDatabaseRequest) {
 			t.Errorf("%s: got %v, want ErrAddDatabaseRequest", name, err)
 		}
 	}
-	if _, err := svc.AddContainerDatabase(context.Background(), container, domain.ProvisioningRequest{DBType: domain.PostgreSQL}); !errors.Is(err, ErrDatabaseRequestInvalid) {
+	if _, err := svc.AddContainerDatabase(context.Background(), container, testUser1, domain.ProvisioningRequest{DBType: domain.PostgreSQL}); !errors.Is(err, ErrDatabaseRequestInvalid) {
 		t.Fatalf("no version: got %v, want ErrDatabaseRequestInvalid", err)
 	}
 }
 
 func TestAddContainerDatabaseNeedsAContainerStore(t *testing.T) {
 	svc, _, _ := setupProvisioningTest(t)
-	if _, err := svc.AddContainerDatabase(context.Background(), "prj-aaaaaaaaaaaa", addPostgres()); !errors.Is(err, errStoreCannotAddDatabase) {
+	if _, err := svc.AddContainerDatabase(context.Background(), "prj-aaaaaaaaaaaa", testUser1, addPostgres()); !errors.Is(err, errStoreCannotAddDatabase) {
 		t.Fatalf("got %v, want the store refusal", err)
 	}
 }
@@ -278,7 +255,7 @@ func TestAddContainerDatabaseInBackgroundAnswersWhileItBuilds(t *testing.T) {
 	var build func()
 	svc.SetBackgroundRunner(func(f func()) { build = f })
 
-	accepted, err := svc.AddContainerDatabaseInBackground(context.Background(), container, addPostgres())
+	accepted, err := svc.AddContainerDatabaseInBackground(context.Background(), container, testUser1, addPostgres())
 	if err != nil {
 		t.Fatalf("add: %v", err)
 	}
@@ -370,7 +347,7 @@ func TestAddContainerDatabaseHoldsItsLeaseUntilTheBuildEnds(t *testing.T) {
 	svc, _, _, container := containerService(t, features.MultiDatabase)
 	var build func()
 	svc.SetBackgroundRunner(func(f func()) { build = f })
-	accepted, err := svc.AddContainerDatabaseInBackground(context.Background(), container, addPostgres())
+	accepted, err := svc.AddContainerDatabaseInBackground(context.Background(), container, testUser1, addPostgres())
 	if err != nil {
 		t.Fatalf("add: %v", err)
 	}
@@ -392,7 +369,7 @@ func TestAddContainerDatabaseIsRefusedForASuspendedOrg(t *testing.T) {
 		return map[string]bool{"org1": true}, nil
 	}))
 
-	if _, err := svc.AddContainerDatabase(context.Background(), container, addPostgres()); !errors.Is(err, orgguard.ErrOrgSuspended) {
+	if _, err := svc.AddContainerDatabase(context.Background(), container, testUser1, addPostgres()); !errors.Is(err, orgguard.ErrOrgSuspended) {
 		t.Fatalf("got %v, want ErrOrgSuspended", err)
 	}
 	if rows, _ := store.FindAll(); len(rows) != 0 || len(mock.Namespaces) != 0 {
@@ -415,7 +392,7 @@ func TestAddContainerDatabaseNeverTakesADatabaseIdForAContainer(t *testing.T) {
 	svc.SetContainerStore(everyIDIsAContainer{ProjectWriteStore: svc.containers, container: container})
 
 	for _, id := range []string{"proj-abc", "db-abc", container + "x", ""} {
-		if _, err := svc.AddContainerDatabase(context.Background(), id, addPostgres()); !errors.Is(err, ErrProjectNotFound) {
+		if _, err := svc.AddContainerDatabase(context.Background(), id, testUser1, addPostgres()); !errors.Is(err, ErrProjectNotFound) {
 			t.Errorf("%q: got %v, want ErrProjectNotFound", id, err)
 		}
 	}
@@ -437,7 +414,7 @@ func TestAStubSeenOnlyInsideTheTransactionIsNeverFilledByTheNewRowPath(t *testin
 	claims := &countingClaimer{}
 	svc.SetOperationClaimer(claims)
 
-	_, err = svc.AddContainerDatabase(context.Background(), container, addPostgres())
+	_, err = svc.AddContainerDatabase(context.Background(), container, testUser1, addPostgres())
 
 	if !errors.Is(err, ErrProjectOperationRunning) {
 		t.Fatalf("got %v, want the add told to try again", err)
@@ -453,8 +430,27 @@ func TestAStubSeenOnlyInsideTheTransactionIsNeverFilledByTheNewRowPath(t *testin
 	}
 }
 
+// unrecordedFailures is a container store that cannot write an add's failure on the container.
+type unrecordedFailures struct{ linkedContainers }
+
+func (u unrecordedFailures) WithV2Writer(ctx context.Context, fn func(storage.ProjectWriter) error) error {
+	return u.linkedContainers.WithV2Writer(ctx, func(w storage.ProjectWriter) error { return fn(silentWriter{w}) })
+}
+
+type silentWriter struct{ storage.ProjectWriter }
+
+func (w silentWriter) RecordAddFailure(ctx context.Context, containerID, reason string) error {
+	if reason == "" {
+		return w.ProjectWriter.RecordAddFailure(ctx, containerID, reason)
+	}
+	return errors.New("platform database is down")
+}
+
+// A failed add whose reason could not be written on the container keeps its FAILED row, so nothing is
+// lost; that row is retried in a namespace fenced to the container again.
 func TestRetryOfAFailedContainerDatabaseRebuildsItInAFencedNamespace(t *testing.T) {
 	svc, store, mock, container := containerService(t, features.MultiDatabase)
+	svc.SetContainerStore(unrecordedFailures{svc.containers.(linkedContainers)})
 	ledger := fakestore.NewRetryLedger()
 	deleter := newFakeObjectDeleter()
 	svc.SetFailedRetry(ledger, ledger)
@@ -462,7 +458,7 @@ func TestRetryOfAFailedContainerDatabaseRebuildsItInAFencedNamespace(t *testing.
 	svc.SetBackupCredentials(newTestIssuer(t, &recordingMinter{}, deleter))
 	addToContainer(t, svc, container)
 	mock.CRDError = errors.New("cluster rejected")
-	failed, err := svc.AddContainerDatabase(context.Background(), container, addPostgres())
+	failed, err := svc.AddContainerDatabase(context.Background(), container, testUser1, addPostgres())
 	mock.CRDError = nil
 	if err != nil || failed.Status != rowFailed {
 		t.Fatalf("setup: %+v %v", failed, err)
@@ -507,13 +503,15 @@ func TestANamespaceIsNeverRecreatedWhileTheContainersAreNotWired(t *testing.T) {
 
 func TestARetryThatCannotReadTheContainerMakesAndRemovesNothing(t *testing.T) {
 	svc, store, mock, container := containerService(t, features.MultiDatabase)
+	svc.SetContainerStore(unrecordedFailures{svc.containers.(linkedContainers)})
 	ledger := fakestore.NewRetryLedger()
 	deleter := newFakeObjectDeleter()
 	svc.SetFailedRetry(ledger, ledger)
 	svc.SetBackupPurger(newTestPurger(deleter))
 	svc.SetBackupCredentials(newTestIssuer(t, &recordingMinter{}, deleter))
+	addToContainer(t, svc, container)
 	mock.CRDError = errors.New("cluster rejected")
-	failed, err := svc.AddContainerDatabase(context.Background(), container, addPostgres())
+	failed, err := svc.AddContainerDatabase(context.Background(), container, testUser1, addPostgres())
 	mock.CRDError = nil
 	if err != nil || failed.Status != rowFailed {
 		t.Fatalf("setup: %+v %v", failed, err)
@@ -543,7 +541,7 @@ func TestARefusedSecondDatabaseMintsNoBackupCredential(t *testing.T) {
 	claims := &countingClaimer{}
 	svc.SetOperationClaimer(claims)
 
-	if _, err := svc.AddContainerDatabase(context.Background(), container, addPostgres()); !errors.Is(err, storage.ErrProjectHasDatabase) {
+	if _, err := svc.AddContainerDatabase(context.Background(), container, testUser1, addPostgres()); !errors.Is(err, storage.ErrProjectHasDatabase) {
 		t.Fatalf("got %v, want ErrProjectHasDatabase", err)
 	}
 	if taken, _ := claims.counts(); len(minter.minted()) != minted || taken != 0 {

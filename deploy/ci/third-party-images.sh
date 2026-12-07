@@ -78,6 +78,8 @@ list_single_host_smoke() {
   # Literal references in the compose file (the ${TAG} ones are the platform's own images,
   # built or pulled by the shard itself).
   sed -n 's/^ *image: \([^$ ]*\)$/\1/p' "$COMPOSE"
+  # The registry of built images (EXC-677), which one smoke shard installs.
+  sed -n 's/^ *image: \([^$ ]*\)$/\1/p' "$ROOT/deploy/single-host/compose.app-registry.yaml"
   sed -n 's/^x-watcher-image: &watcher_image \(.*\)$/\1/p' "$COMPOSE"
   sed -n 's/^x-document-watcher-image: &document_watcher_image \(.*\)$/\1/p' "$COMPOSE"
   echo docker.io/library/python:3.12-alpine

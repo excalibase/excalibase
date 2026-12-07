@@ -1,0 +1,104 @@
+# The registry of the images the platform builds from git (EXC-677), as Kubernetes runs it (EXC-540):
+# zot, reached by provisioning alone on a network of their own, never published, taking only tokens
+# provisioning signs. Docker only. ./app-registry-disk.sh makes the capped disk its images live on and
+# init.sh --app-registry turns this file on through COMPOSE_FILE. Nothing builds or pulls from it until
+# FEATURE_APPGITBUILDS is on; `docker exec excalibase-provisioning /bin/excalibase-provisioning app-registry check`
+# pushes an image and reads it back.
+services:
+  # One-shot: makes the key that signs the registry's tokens, once, and writes its public half for zot.
+  # The release's own binary, as the image's user, with no network.
+  app-registry-key:
+    image: docker.io/excalibase/provisioning:${TAG:-1.8.3}
+    container_name: excalibase-app-registry-key
+    entrypoint: ["/bin/excalibase-provisioning", "app-registry", "keys", "/var/lib/excalibase-app-registry/key/token.key", "/var/lib/excalibase-app-registry/public/token.pub"]
+    volumes:
+      - app_registry_key:/var/lib/excalibase-app-registry/key
+      - app_registry_public:/var/lib/excalibase-app-registry/public
+    network_mode: none
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    restart: "no"
+
+  # One-shot, for zot alone: refuses a registry disk that is not mounted, where zot would write to the
+  # host's own disk. Provisioning does not wait for it: a missing disk takes down the registry, nothing else.
+  app-registry-disk:
+    image: docker.io/excalibase/provisioning:${TAG:-1.8.3}
+    container_name: excalibase-app-registry-disk
+    entrypoint:
+      - sh
+      - -ec
+      - |
+        [ -f /registry-disk/.excalibase-registry-disk ] || { echo "app-registry-disk: the registry disk is not mounted; as root: ./app-registry-disk.sh" >&2; exit 1; }
+        echo "app-registry-disk: the registry disk is mounted"
+    volumes:
+      - ${APP_REGISTRY_ROOT:?run ./app-registry-disk.sh and init.sh --app-registry}:/registry-disk:ro,z
+    network_mode: none
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    restart: "no"
+
+  app-registry:
+    # zot 2.1.22, the image the chart runs (amd64).
+    image: ghcr.io/project-zot/zot-minimal-linux-amd64:v2.1.22@sha256:27729292c45f1dc0a323b69292d15cc13a5ca4b8bf05f81106e7f89a2b1abd08
+    container_name: excalibase-app-registry
+    command: ["serve", "/etc/zot/config.json"]
+    # The uid app-registry-disk.sh gives the disk to.
+    user: "1000:1000"
+    volumes:
+      - ./app-registry/config.json:/etc/zot/config.json:ro,z
+      # The public half only: zot verifies tokens and can sign none.
+      - app_registry_public:/etc/zot/token:ro
+      # z: an SELinux host lets the container write the disk only with its label.
+      - ${APP_REGISTRY_ROOT:?run ./app-registry-disk.sh and init.sh --app-registry}:/var/lib/registry:z
+    read_only: true
+    tmpfs:
+      - /tmp
+    mem_limit: ${APP_REGISTRY_MEMORY:-512m}
+    pids_limit: 256
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    depends_on:
+      app-registry-key:
+        condition: service_completed_successfully
+      app-registry-disk:
+        condition: service_completed_successfully
+    networks:
+      - registry
+    restart: unless-stopped
+
+  provisioning:
+    environment:
+      # The name built images carry; a user's image naming it, or the names below, is refused.
+      APP_REGISTRY_HOST: registry.excalibase.internal
+      APP_REGISTRY_ALIASES: app-registry,excalibase-app-registry
+      APP_REGISTRY_URL: http://app-registry:5000
+      APP_REGISTRY_TOKEN_KEY_FILE: /var/lib/excalibase-app-registry/key/token.key
+    volumes:
+      - app_registry_key:/var/lib/excalibase-app-registry/key:ro
+    depends_on:
+      app-registry-key:
+        condition: service_completed_successfully
+    networks:
+      - registry
+
+volumes:
+  # The key that signs the registry's tokens: provisioning alone reads it. Removing it retires every
+  # project's pull credential.
+  app_registry_key:
+    name: excalibase-platform-app-registry-key
+  app_registry_public:
+    name: excalibase-platform-app-registry-public
+
+networks:
+  # provisioning and zot alone. Internal: no route in or out; tenant containers never join it.
+  registry:
+    name: excalibase-registry
+    internal: true

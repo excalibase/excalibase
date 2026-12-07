@@ -557,4 +557,40 @@ logs_run https://acct.r2.cloudflarestorage.com || fail "no logs network: $(cat "
 ! grep -q -- '-j EXCALIBASE-LOGS' "$WORK/v4.rules" || fail "a logs jump with no logs network"
 logs_run https://acct.r2.cloudflarestorage.com check || fail "check with no logs network: $(cat "$WORK/out")"
 
+# EXC-677: a closed network (the registry's) is guarded on INPUT like the rest, but the tenants' bridge may
+# not forward to its subnet: were Docker's own isolation flushed, the private-range DROP still stands.
+closed_run() {
+  closed=$1; shift
+  PATH="$WORK/bin:$PATH" HOST_FIREWALL_ONCE=1 HOST_FIREWALL_WAIT=0 HOST_FIREWALL_SYSFS="$WORK/sys" HOST_FIREWALL_BRIDGE_NF="$WORK/brnf" \
+    HOST_FIREWALL_BRIDGES_FILE="$WORK/bridges" HOST_FIREWALL_MEMBERS_FILE="$WORK/members" HOST_FIREWALL_RESOLV_CONF="$WORK/resolv.conf" \
+    HOST_FIREWALL_NETWORKS=excalibase-tenants,excalibase-platform,excalibase-edge,excalibase-drains,excalibase-registry \
+    HOST_FIREWALL_CLOSED_NETWORKS="$closed" \
+    HOST_FIREWALL_TENANT_NETWORKS=excalibase-tenants sh "$DIR/../host-firewall.sh" "$@" >"$WORK/out" 2>&1
+}
+closed_reset() {
+  reset
+  mkdir "$WORK/sys/br-0e9157a11b2c"
+  echo 'excalibase-registry br-0e9157a11b2c 172.28.0.0/16,fd00:28::/64' >>"$WORK/bridges"
+}
+closed_reset
+closed_run excalibase-registry || fail "a closed network: $(cat "$WORK/out")"
+for family in v4 v6; do has $family "INPUT -i br-0e9157a11b2c -j EXCALIBASE-HOST"; done
+lacks v4 "EXCALIBASE-TENANT -d 172.28.0.0/16 -j RETURN"
+lacks v6 "EXCALIBASE-TENANT -d fd00:28::/64 -j RETURN"
+has v4 "EXCALIBASE-TENANT -d 172.20.0.0/16 -j RETURN"
+has v4 "EXCALIBASE-TENANT -d 172.16.0.0/12 -j DROP"
+closed_run excalibase-registry check || fail "check with a closed network: $(cat "$WORK/out")"
+# The control: the same network, not closed, is one tenants may forward to.
+closed_reset
+closed_run "" || fail "the registry network, not closed: $(cat "$WORK/out")"
+has v4 "EXCALIBASE-TENANT -d 172.28.0.0/16 -j RETURN"
+# A closed network the guard does not hold a bridge of is a typo, not a network to leave open.
+closed_reset
+if closed_run excalibase-regsitry; then fail "a closed network that is not guarded was accepted"; fi
+grep -q 'excalibase-regsitry' "$WORK/out" || fail "the refusal does not name the network: $(cat "$WORK/out")"
+# Absent (the registry is not installed): nothing to close, nothing fails.
+reset
+echo 'excalibase-registry absent' >>"$WORK/bridges"
+closed_run excalibase-registry || fail "an absent closed network: $(cat "$WORK/out")"
+
 echo "host-firewall: ok"

@@ -10,21 +10,73 @@ vi.mock('../api/client', () => ({ api: { get: vi.fn(), post: vi.fn(), put: vi.fn
 // The server's route policy table is the list of routes it serves. A page that calls a path missing from it
 // calls a route that does not exist, and no mocked browser test notices.
 const POLICY_DIR = join(__dirname, '../../../server-go/internal/routepolicy');
-const METHODS: Record<string, string> = { get: 'GET', post: 'POST', put: 'PUT', patch: 'PATCH', del: 'DELETE' };
-const ROW = /Methods:\s*(\w+),\s*Pattern:\s*"([^"]+)"/g;
+// A Go string expression: "literal", name, or a + chain of both.
+const EXPR = String.raw`(?:\w+|"[^"]*")(?:\s*\+\s*(?:\w+|"[^"]*"))*`;
+// A table row. Rows a helper function builds (`return Row{ Methods: []string{method}, … }`) are not table rows.
+const ROW = new RegExp(String.raw`(?<!Row)\{\s*Methods:\s*(\w+),\s*Pattern:\s*(${EXPR})\s*,`, 'g');
+// Every row literal, table or helper; the helpers are counted apart and subtracted.
+const ROW_LITERAL = /\{\s*Methods:/g;
+const HELPER_ROW = /Row\{\s*Methods:/g;
+const PATH_CONST = new RegExp(String.raw`^\s*(?:const\s+)?(\w+)\s*=\s*(${EXPR})\s*$`, 'gm');
+const VERB_VAR = /^\s*(\w+)\s*=\s*\[\]string\{([^}]*)\}/gm;
 
 interface Route { readonly method: string; readonly pattern: RegExp }
 
-function policyRoutes(): Route[] {
+interface PolicySource { readonly name: string; readonly text: string }
+
+function policySources(): PolicySource[] {
   return readdirSync(POLICY_DIR)
-    .filter((name) => name.startsWith('routes_') && name.endsWith('.go') && !name.endsWith('_test.go'))
-    .flatMap((name) => [...readFileSync(join(POLICY_DIR, name), 'utf8').matchAll(ROW)])
-    .filter(([, verb]) => verb in METHODS)
-    .map(([, verb, pattern]) => ({
-      method: METHODS[verb],
-      // {param} is one path segment; a trailing "/" or "/*" also matches what follows.
-      pattern: new RegExp(`^${pattern.replace(/[.]/g, '\\.').replace(/\{[^}]+\}/g, '[^/]+').replace(/\/\*$/, '/.*')}$`),
-    }));
+    .filter((name) => name.endsWith('.go') && !name.endsWith('_test.go'))
+    .map((name) => ({ name, text: readFileSync(join(POLICY_DIR, name), 'utf8') }));
+}
+
+// get = []string{http.MethodGet}, getHead = []string{http.MethodGet, http.MethodHead}, anyVerb = []string{MethodAll}
+function verbSets(sources: readonly PolicySource[]): Map<string, readonly string[]> {
+  return new Map(sources.flatMap(({ text }) => [...text.matchAll(VERB_VAR)].map(([, name, body]) => [
+    name,
+    body.split(',').map((item) => item.trim()).filter(Boolean)
+      .map((item) => (item === 'MethodAll' ? '*' : item.replace(/^http\.Method/, '').toUpperCase())),
+  ] as const)));
+}
+
+function pathResolver(sources: readonly PolicySource[]): (expr: string) => string {
+  const exprs = new Map(sources.flatMap(({ text }) => [...text.matchAll(PATH_CONST)].map(([, name, expr]) => [name, expr] as const)));
+  const evaluate = (expr: string, seen: readonly string[]): string => expr.split('+').map((part) => part.trim())
+    .map((part) => {
+      if (part.startsWith('"')) return part.slice(1, -1);
+      const named = exprs.get(part);
+      if (named === undefined || seen.includes(part)) throw new Error(`route row names unknown path constant ${part}`);
+      return evaluate(named, [...seen, part]);
+    })
+    .join('');
+  return (expr) => evaluate(expr, []);
+}
+
+function policyRows(): { readonly rows: readonly (readonly [readonly string[], string])[]; readonly tableRows: number } {
+  const sources = policySources();
+  const verbs = verbSets(sources);
+  const resolve = pathResolver(sources);
+  const routeFiles = sources.filter(({ name }) => name.startsWith('routes_'));
+  const rows = routeFiles.flatMap(({ text }) => [...text.matchAll(ROW)]).map(([, verb, expr]) => {
+    const methods = verbs.get(verb);
+    if (methods === undefined) throw new Error(`route row names unknown method set ${verb}`);
+    return [methods, resolve(expr)] as const;
+  });
+  const count = (pattern: RegExp): number => routeFiles.reduce((sum, { text }) => sum + [...text.matchAll(pattern)].length, 0);
+  const tableRows = count(ROW_LITERAL) - count(HELPER_ROW);
+  return { rows, tableRows };
+}
+
+function policyRoutes(): Route[] {
+  return policyRows().rows.flatMap(([methods, pattern]) => methods.map((method) => ({
+    method,
+    // {param} is one path segment; a trailing "/" or "/*" also matches what follows.
+    pattern: new RegExp(`^${pattern.replace(/[.]/g, '\\.').replace(/\{[^}]+\}/g, '[^/]+').replace(/\/\*$/, '/.*')}$`),
+  })));
+}
+
+function serves(routes: readonly Route[], method: string, url: string): boolean {
+  return routes.some((route) => (route.method === method || route.method === '*') && route.pattern.test(url));
 }
 
 type Call = readonly [method: string, url: string];
@@ -38,16 +90,32 @@ function recorded(): Call[] {
 }
 
 describe('the route policy reader', () => {
+  test('reads every table row, so a row it cannot parse cannot hide', () => {
+    const { rows, tableRows } = policyRows();
+    expect(rows).toHaveLength(tableRows);
+  });
+
+  test('resolves rows built from a shared path and a suffix', () => {
+    const routes = policyRoutes();
+    expect(serves(routes, 'GET', '/api/projects/p1/end-users/7')).toBe(true);
+    // A row whose { opens on its own line.
+    expect(serves(routes, 'GET', '/api/schema/p1/query')).toBe(true);
+    expect(serves(routes, 'PUT', '/api/projects/p1/apps/a1/git')).toBe(true);
+    expect(serves(routes, 'PUT', '/api/projects/p1/apps/a1/')).toBe(false);
+    // anyVerb rows (MethodAll) serve every method.
+    expect(routes.some((route) => route.method === '*')).toBe(true);
+  });
+
   test('finds the project routes, so an empty table cannot make the checks below pass', () => {
     const routes = policyRoutes();
     expect(routes.length).toBeGreaterThan(50);
-    expect(routes.some((route) => route.method === 'DELETE' && route.pattern.test('/api/projects/p1/end-users/7'))).toBe(true);
+    expect(serves(routes, 'DELETE', '/api/projects/p1/end-users/7')).toBe(true);
   });
 
   test('does not know the project auth routes the old Users and Sessions pages called', () => {
     const routes = policyRoutes();
     for (const [method, url] of [['GET', '/api/projects/p1/auth/users'], ['PATCH', '/api/projects/p1/auth/users/3'], ['GET', '/api/projects/p1/auth/sessions']]) {
-      expect(routes.some((route) => route.method === method && route.pattern.test(url))).toBe(false);
+      expect(serves(routes, method, url)).toBe(false);
     }
   });
 });
@@ -68,7 +136,7 @@ describe('end-user calls', () => {
     const calls = recorded();
     expect(calls).toHaveLength(6);
     const routes = policyRoutes();
-    const unknown = calls.filter(([method, url]) => !routes.some((route) => route.method === method && route.pattern.test(url)));
+    const unknown = calls.filter(([method, url]) => !serves(routes, method, url));
     expect(unknown).toEqual([]);
   });
 });
