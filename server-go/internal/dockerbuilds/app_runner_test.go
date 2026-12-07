@@ -478,3 +478,11 @@ func TestDeclaredBuildArgumentsNamingAProxyAreDroppedWhateverTheirCase(t *testin
 		t.Fatalf("kept %v", kept)
 	}
 }
+
+// The engine proxy admits seccomp=unconfined only for a container of this exact name (engineproxy's buildKitContainer):
+// the BuildKit step, and no other step of the build.
+func TestTheBuildKitStepIsNamedWhatTheEngineProxyAdmits(t *testing.T) {
+	if got := containerName("b1", stepBuildKit); got != "excalibase-build-b1-buildkit" {
+		t.Fatalf("the BuildKit step is named %q; the engine proxy admits excalibase-build-<id>-buildkit alone", got)
+	}
+}

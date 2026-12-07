@@ -241,7 +241,7 @@ func (p Policy) checkHostConfig(name string, labels map[string]string, hostConfi
 	if err := checkExtraHostsOwner(labels, hostConfig); err != nil {
 		return err
 	}
-	if err := checkSecurityOptOwner(labels, hostConfig); err != nil {
+	if err := p.checkSecurityOptOwner(name, labels, hostConfig); err != nil {
 		return err
 	}
 	for field, value := range hostConfig {

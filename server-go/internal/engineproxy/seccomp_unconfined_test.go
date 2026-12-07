@@ -48,6 +48,23 @@ func TestCheckCreateRefusesUnconfinedSeccompOffAnAppBuildStepUnderGVisor(t *test
 	}
 }
 
+// EXC-677: only the BuildKit step needs the exemption; every other step of the same build keeps the engine's profile.
+func TestCheckCreateRefusesUnconfinedSeccompOnAnAppBuildStepThatIsNotBuildKit(t *testing.T) {
+	for name, container := range map[string]string{
+		"the prepare step":         "excalibase-build-b1-prepare",
+		"the clone step":           "excalibase-build-b1-clone",
+		"a lifecycle step":         "excalibase-build-b1-build",
+		"another build's buildkit": "excalibase-build-b2-buildkit",
+		"a buildkit suffix only":   "excalibase-build-b1-notbuildkit",
+		"no build segment":         "excalibase-b1-buildkit",
+	} {
+		err := testPolicy().CheckCreate(container, createWithSeccomp(t, []any{unconfinedSeccomp}, nil))
+		if err == nil || !strings.Contains(err.Error(), "SecurityOpt") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
 // Only that one spelling, only that one option: the rest of what a create may loosen stays refused on a build step too.
 func TestCheckCreateRefusesOtherSecurityOptionsOnAnAppBuildStepUnderGVisor(t *testing.T) {
 	cases := map[string]any{
