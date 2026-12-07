@@ -186,6 +186,7 @@ func seedProjectOwnedRows(t *testing.T, store *Store, projectID string) {
 		`INSERT INTO log_drains (id, project_id, name, kind, cursor_ns, next_attempt_at) VALUES ($1||'-ld', $1, 'n', 'https', 0, now())`,
 		`INSERT INTO retry_attempts (project_id, attempted_at) VALUES ($1, now())`,
 		`INSERT INTO backfill_jobs (id, project_id, dialect, table_name, key_column, statement, batch_size, status) VALUES ($1||'-bf', $1, 'postgres', 't', 'id', 'UPDATE t SET a = 1', 100, 'stopped')`,
+		`INSERT INTO project_ssh_tunnel (project_id) VALUES ($1)`,
 	}
 	for _, stmt := range statements {
 		if _, err := store.seed().Exec(stmt, projectID); err != nil {
