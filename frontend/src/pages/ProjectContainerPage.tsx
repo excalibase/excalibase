@@ -10,7 +10,6 @@ import { apiErrorMessage } from '../api/apps';
 import { usePostgresCatalog } from '../api/postgresCatalog';
 import { useAddContainerDatabase, useProjectContainer, type ContainerService, type ProjectContainer } from '../api/projectContainers';
 import { useMemberOrgs } from '../hooks/useMemberOrgs';
-import { useAuthStore } from '../stores/auth-store';
 import { plainProvisionFailure } from '../utils/provisionFailure';
 import type { Tone } from '../components/containers/appCopy';
 
@@ -89,7 +88,6 @@ function AddDatabaseForm({ containerId, onIssued, onCancel }: AddFormProps) {
 function ContainerBody({ containerId }: { readonly containerId: string }) {
   const { container, isLoading, error } = useProjectContainer(containerId);
   const orgs = useMemberOrgs();
-  const platformAdmin = useAuthStore((s) => s.user?.role === 'platform_admin');
   const [adding, setAdding] = useState(false);
   // The password lives in this state only until the customer confirms they saved it.
   const [issued, setIssued] = useState<{ databaseId: string; password: string } | null>(null);
@@ -99,7 +97,7 @@ function ContainerBody({ containerId }: { readonly containerId: string }) {
   if (!container) return <p className="text-sm text-text-secondary">This project was not found.</p>;
 
   const role = orgs.orgs.find((org) => org.id === container.orgId)?.role ?? '';
-  const mayAdd = platformAdmin || ADMIN_ROLES.has(role);
+  const mayAdd = ADMIN_ROLES.has(role);
 
   if (issued) {
     return (

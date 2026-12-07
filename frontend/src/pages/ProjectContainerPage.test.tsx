@@ -92,6 +92,14 @@ describe('ProjectContainerPage', () => {
     expect(screen.getByText(/only an owner or admin can add a database/i)).toBeInTheDocument();
   });
 
+  test('a platform admin who is only a developer in the org cannot add either', async () => {
+    useAuthStore.setState({ user: { id: 'u1', role: 'platform_admin' } } as never);
+    world.role = 'developer';
+    renderPage();
+    await screen.findAllByTestId('service-row');
+    expect(await screen.findByRole('button', { name: /add database/i })).toBeDisabled();
+  });
+
   test('shows the one-time password once, never stores it, and clears it on done', async () => {
     const setItem = vi.spyOn(Storage.prototype, 'setItem');
     const log = vi.spyOn(console, 'log');
