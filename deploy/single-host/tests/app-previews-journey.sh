@@ -34,8 +34,15 @@ done
 PVAPP="pv-$PVID"
 case "$PVHOST" in pv-*"$(echo "$PID" | sed 's/^proj-//')."*) ok "the preview has a host of its own" ;; *) ko "preview host '$PVHOST'" ;; esac
 
+# READY is the build's: the deploy it queued runs on after it, so the container is waited for.
+pvc=
+for _ in $(seq 60); do pvc=$(app_container "$PVAPP"); [ -n "$pvc" ] && break; sleep 3; done
+if [ -z "$pvc" ]; then
+  ko "no container for the preview app $PVAPP; containers: $($DOCKER ps -a --format '{{.Names}} {{.Status}}' --filter "label=excalibase.project=$PID" | tr '\n' ';')"
+  $COMPOSE $P logs --tail 200 provisioning 2>&1 | grep -i "preview\|apply app\|deploy" | tail -20
+fi
+
 # Its own container, on a network of its own: the project's database and apps are not on it.
-pvc=$(app_container "$PVAPP")
 pvnets=$($DOCKER inspect "$pvc" --format '{{range $n, $_ := .NetworkSettings.Networks}}{{$n}} {{end}}' 2>/dev/null | xargs)
 bnets=$($DOCKER inspect "$(app_container "$BUILT")" --format '{{range $n, $_ := .NetworkSettings.Networks}}{{$n}} {{end}}' 2>/dev/null | xargs)
 case "$pvnets" in *"net-pv-$PID") [ "$pvnets" = "${pvnets##* }" ] && ok "the preview runs on its own network alone ($pvnets)" || ko "preview networks: $pvnets" ;; *) ko "preview networks: '$pvnets'" ;; esac
@@ -54,6 +61,7 @@ appbots=$(curl -skI --max-time 10 --resolve "$BHOST:$PORT:127.0.0.1" "https://$B
 [ "$appbots" = 0 ] && ok "the app's own host carries no noindex" || ko "the app's host carries x-robots-tag"
 
 # The pull request closes: container, network and link go.
+$DOCKER exec "$SITE_FAKES" wget -qO- http://127.0.0.1:8080/_close_pr/7 >/dev/null
 [ "$(send_pull_request closed)" = 202 ] && ok "signed pull request close accepted" || ko "close not accepted"
 left=1
 for _ in $(seq 60); do

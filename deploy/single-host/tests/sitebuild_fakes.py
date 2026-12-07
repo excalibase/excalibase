@@ -23,7 +23,7 @@ INSTALLATION, REPO_ID, FULL_NAME = 4242, 777, "acme/site"
 REPO = {"id": REPO_ID, "full_name": FULL_NAME, "default_branch": "main", "private": True}
 PREVIEW_BRANCH = "feat/preview"
 BRANCH_MARKER = "served only by the feature branch"
-STATE = {"manifest": {}, "scripts": {}, "bodies": {}, "calls": [], "kv": [], "lock": threading.Lock()}
+STATE = {"manifest": {}, "scripts": {}, "bodies": {}, "calls": [], "kv": [], "closed_pulls": set(), "lock": threading.Lock()}
 
 
 def head_sha(root, branch="main"):
@@ -95,6 +95,12 @@ class Fakes(BaseHTTPRequestHandler):
                 return self.answer(200, {"writes": list(STATE["kv"])})
         if path == "/_sha":
             return self.answer(200, {"sha": head_sha(self.root), "preview": head_sha(self.root, PREVIEW_BRANCH)})
+        closing = re.fullmatch(r"/_close_pr/(\d+)", path)
+        if closing:
+            # The pull request is closed on the host: the pull request API answers it so from now on.
+            with STATE["lock"]:
+                STATE["closed_pulls"].add(int(closing.group(1)))
+            return self.answer(200, {"closed": int(closing.group(1))})
         if path == "/_cf_calls":
             with STATE["lock"]:
                 return self.answer(200, {"calls": list(STATE["calls"])})
@@ -117,7 +123,9 @@ class Fakes(BaseHTTPRequestHandler):
         ]
         pull = re.fullmatch(r"/repos/%s/pulls/(\d+)" % FULL_NAME, path)
         if method == "GET" and pull:
-            return self.answer(200, {"number": int(pull.group(1)), "state": "open", "title": "preview change",
+            with STATE["lock"]:
+                closed = int(pull.group(1)) in STATE["closed_pulls"]
+            return self.answer(200, {"number": int(pull.group(1)), "state": "closed" if closed else "open", "title": "preview change",
                                      "head": {"sha": head_sha(self.root, PREVIEW_BRANCH), "ref": PREVIEW_BRANCH, "repo": {"id": REPO_ID}},
                                      "base": {"repo": {"id": REPO_ID}}})
         contents = re.fullmatch(r"/repos/%s/contents/(.+)" % FULL_NAME, path)
