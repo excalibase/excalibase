@@ -112,43 +112,51 @@ func TestSSHTunnelSwitchPreviousStateIsTrueUnderConcurrentChanges(t *testing.T) 
 		t.Fatalf("seed: %v", err)
 	}
 	for _, project := range []string{"tun-race-existing", "tun-race-new"} {
-		first, err := store.DB().BeginTx(ctx, nil)
-		if err != nil {
-			t.Fatalf("%s: begin: %v", project, err)
-		}
-		if _, err := first.ExecContext(ctx, `INSERT INTO project_ssh_tunnel (project_id, enabled, tunnel_ignores_allow_list, updated_by) VALUES ($1, TRUE, TRUE, 'user-1')
+		secondWriterSeesTheFirst(t, store, project)
+	}
+}
+
+// secondWriterSeesTheFirst holds one change open, starts another, and checks
+// that the other waited and names the first's result as what it replaced.
+func secondWriterSeesTheFirst(t *testing.T, store *Store, project string) {
+	t.Helper()
+	ctx := context.Background()
+	first, err := store.DB().BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatalf("%s: begin: %v", project, err)
+	}
+	if _, err := first.ExecContext(ctx, `INSERT INTO project_ssh_tunnel (project_id, enabled, tunnel_ignores_allow_list, updated_by) VALUES ($1, TRUE, TRUE, 'user-1')
 ON CONFLICT (project_id) DO UPDATE SET enabled = TRUE, tunnel_ignores_allow_list = TRUE, updated_by = 'user-1'`, project); err != nil {
-			t.Fatalf("%s: first writer: %v", project, err)
+		t.Fatalf("%s: first writer: %v", project, err)
+	}
+	type result struct {
+		previous domain.SSHTunnelSwitch
+		err      error
+	}
+	second := make(chan result, 1)
+	go func() {
+		previous, _, err := store.SetSSHTunnelSwitch(ctx, project, domain.SSHTunnelSwitch{}, "user-2")
+		second <- result{previous, err}
+	}()
+	select {
+	case got := <-second:
+		_ = first.Rollback()
+		t.Fatalf("%s: the second writer did not wait for the first: %+v", project, got)
+	case <-time.After(300 * time.Millisecond):
+	}
+	if err := first.Commit(); err != nil {
+		t.Fatalf("%s: commit: %v", project, err)
+	}
+	select {
+	case got := <-second:
+		if got.err != nil || !got.previous.Enabled || !got.previous.IgnoresAllowList {
+			t.Fatalf("%s: the second writer reported previous %+v, %v; the first had turned both on", project, got.previous, got.err)
 		}
-		type result struct {
-			previous domain.SSHTunnelSwitch
-			err      error
-		}
-		second := make(chan result, 1)
-		go func() {
-			previous, _, err := store.SetSSHTunnelSwitch(ctx, project, domain.SSHTunnelSwitch{}, "user-2")
-			second <- result{previous, err}
-		}()
-		select {
-		case got := <-second:
-			_ = first.Rollback()
-			t.Fatalf("%s: the second writer did not wait for the first: %+v", project, got)
-		case <-time.After(300 * time.Millisecond):
-		}
-		if err := first.Commit(); err != nil {
-			t.Fatalf("%s: commit: %v", project, err)
-		}
-		select {
-		case got := <-second:
-			if got.err != nil || !got.previous.Enabled || !got.previous.IgnoresAllowList {
-				t.Fatalf("%s: the second writer reported previous %+v, %v; the first had turned both on", project, got.previous, got.err)
-			}
-		case <-time.After(10 * time.Second):
-			t.Fatalf("%s: the second writer never finished", project)
-		}
-		if saved, err := store.GetSSHTunnelSwitch(ctx, project); err != nil || saved.Enabled || saved.UpdatedBy != "user-2" {
-			t.Fatalf("%s: final state %+v, %v", project, saved, err)
-		}
+	case <-time.After(10 * time.Second):
+		t.Fatalf("%s: the second writer never finished", project)
+	}
+	if saved, err := store.GetSSHTunnelSwitch(ctx, project); err != nil || saved.Enabled || saved.UpdatedBy != "user-2" {
+		t.Fatalf("%s: final state %+v, %v", project, saved, err)
 	}
 }
 
