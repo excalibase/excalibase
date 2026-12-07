@@ -353,6 +353,7 @@ POST	/api/provision/{projectId}/read-login	database:CreateReadLogin	admin
 GET	/api/provision/{projectId}/replicas/	database:Get	viewer
 POST	/api/provision/{projectId}/replicas/	database:ManageReplicas	admin
 POST	/api/provision/{projectId}/replicas/{replicaId}/promote	database:ManageReplicas	admin
+GET	/api/provision/{projectId}/replicas/{replicaId}/promotion	database:Get	viewer
 GET	/api/provision/{projectId}/requests	monitoring:GetMetrics	viewer
 POST	/api/provision/{projectId}/resume	database:Pause	admin
 POST	/api/provision/{projectId}/retry	database:Retry	admin
