@@ -26,6 +26,8 @@ type builtLoads struct {
 	loadReply    string
 	loadedID     string
 	loads        [][]byte
+	// inspectAs, when set, is the id every image inspect answers.
+	inspectAs string
 }
 
 func (f *fakeEngine) ImageLoad(_ context.Context, input io.Reader, _ ...client.ImageLoadOption) (image.LoadResponse, error) {
@@ -41,6 +43,14 @@ func (f *fakeEngine) ImageLoad(_ context.Context, input io.Reader, _ ...client.I
 		f.pulled = append(f.pulled, f.loadedID)
 	}
 	return image.LoadResponse{Body: io.NopCloser(strings.NewReader(f.loadReply)), JSON: true}, nil
+}
+
+// inspectedID is the id an image inspect answers: inspectAs when set, otherwise the ref asked for.
+func (b *builtLoads) inspectedID(ref string) string {
+	if b.inspectAs != "" {
+		return b.inspectAs
+	}
+	return ref
 }
 
 func digestOf(text string) string {
@@ -206,5 +216,20 @@ func TestABuiltImageTheEngineAlreadyHoldsByIDIsNotLoadedAgain(t *testing.T) {
 	apps := h.engine.appContainers("app-01")
 	if len(h.engine.loads) != 0 || len(apps) != 1 || apps[0].config.Image != builtConfig {
 		t.Fatalf("loads %d, containers %+v; want none, one running %s", len(h.engine.loads), apps, builtConfig)
+	}
+}
+
+func TestABuiltImageIsLoadedWhenTheEngineAnswersItsIDWithAnotherImage(t *testing.T) {
+	h := newHarness(t, nil)
+	h.rt.UseBuiltImages(&fakeBuilt{})
+	// The engine resolves the id to an image of another id, so it does not hold the verified one.
+	h.engine.inspectAs = digestOf("another image")
+	h.engine.pulled = append(h.engine.pulled, builtConfig)
+	h.engine.loadReply, h.engine.loadedID = loadReply(builtConfig), builtConfig
+	if err := deployBuilt(t, h); err != nil {
+		t.Fatal(err)
+	}
+	if len(h.engine.loads) != 1 {
+		t.Fatalf("loads %d, want the verified image loaded once", len(h.engine.loads))
 	}
 }

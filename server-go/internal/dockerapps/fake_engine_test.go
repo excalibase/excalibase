@@ -622,7 +622,7 @@ func (f *fakeEngine) ImageInspect(_ context.Context, ref string, _ ...client.Ima
 	for _, target := range f.imageVolumes {
 		volumes[target] = struct{}{}
 	}
-	return image.InspectResponse{ID: ref, Config: &dockerspec.DockerOCIImageConfig{ImageConfig: ocispec.ImageConfig{Volumes: volumes}}}, nil
+	return image.InspectResponse{ID: f.inspectedID(ref), Config: &dockerspec.DockerOCIImageConfig{ImageConfig: ocispec.ImageConfig{Volumes: volumes}}}, nil
 }
 
 func (f *fakeEngine) NetworkCreate(_ context.Context, name string, options network.CreateOptions) (network.CreateResponse, error) {

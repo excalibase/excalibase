@@ -56,6 +56,12 @@ func TestImageLoad_RefusesAManifestJSONThatNamesOrPointsElsewhere(t *testing.T) 
 			a.files = append(a.files, tarFile{"manifest.json", []byte(`[{"Config":"` + blobName(a.config) + `","Layers":["` + blobName(a.layer) + `"],"Parent":"sha256:` + strings.Repeat("a", 64) + `"}]`)})
 			return a, nil
 		},
+		"a second entry naming a platform image": func(t *testing.T) (builtArchive, [][2]string) {
+			a := newBuiltArchive(t, nil)
+			second := `{"Config":"` + blobName(a.config) + `","RepoTags":["excalibase/provisioning:1.8.3"],"Layers":["` + blobName(a.layer) + `"]}`
+			a.files = append(a.files, tarFile{"manifest.json", []byte(`[{"Config":"` + blobName(a.config) + `","Layers":["` + blobName(a.layer) + `"]},` + second + `]`)})
+			return a, nil
+		},
 		"before the image's manifest": func(t *testing.T) (builtArchive, [][2]string) {
 			// Before the manifest no config is known, so even an empty restatement must not pass.
 			a := newBuiltArchive(t, nil)
