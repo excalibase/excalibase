@@ -20,15 +20,25 @@ app_spec() {
  "disk":{"mountPath":"/data","size":"1Gi"}}
 JSON
 }
-# deploy_and_wait <project> <app>: the newest deploy, once it succeeded or failed.
+# wait_deploy <project> <app> [previous id]: the newest deploy's state once it succeeded or failed.
+# With a previous id it waits for a newer deploy than that one, so a finished earlier deploy is not read as the new one.
 wait_deploy() {
-  local state=
+  local state='' newest='' i
   for i in $(seq 90); do
-    state=$(api "$API/projects/$1/apps/$2/deploys" | json 'd[0]["status"] if isinstance(d,list) else (d.get("deploys") or d.get("items"))[0]["status"]')
-    case "$state" in succeeded|failed|superseded) break ;; esac
+    newest=$(api "$API/projects/$1/apps/$2/deploys" | json '(lambda x: "%s %s" % (x[0]["id"], x[0]["status"]))(d if isinstance(d,list) else (d.get("deploys") or d.get("items")))')
+    state=${newest#* }
+    if [ -z "${3:-}" ] || [ "${newest%% *}" != "$3" ]; then
+      case "$state" in succeeded|failed|superseded) break ;; esac
+    fi
     sleep 3
   done
   echo "$state"
+}
+# wait_body <host> <expected>: polls the app until it serves the expected body (the edge route can lag the deploy); the last body is left in $body.
+wait_body() {
+  local i
+  for i in $(seq 30); do body=$(open_app "$1"); [ "$body" = "$2" ] && return 0; sleep 2; done
+  return 1
 }
 deploys() { api "$API/projects/$1/apps/$2/deploys" | json 'json.dumps(d if isinstance(d,list) else (d.get("deploys") or d.get("items")))'; }
 # deploy_failure <project> <app>: the newest deploy's state and reason, and the app's last container logs.
@@ -156,10 +166,11 @@ VER=$(api "$API/projects/$PID/apps/$AID/" | json 'd["version"]')
 up=$(api -X PATCH -H "If-Match: $VER" "$API/projects/$PID/apps/$AID/" -d '{"env":[{"name":"BODY","kind":"literal","value":"two"}]}' -w ' %{http_code}')
 case "$up" in *" 200") ;; *) ko "update: ${up:0:300}" ;; esac
 api -X POST "$API/projects/$PID/apps/$AID/deploy" >/dev/null
-[ "$(wait_deploy "$PID" "$AID")" = succeeded ] && [ "$(open_app "$HOST")" = two ] && ok "second revision serves 'two'" || ko "second revision: $(open_app "$HOST")"
+[ "$(wait_deploy "$PID" "$AID" "$FIRST")" = succeeded ] && wait_body "$HOST" two && ok "second revision serves 'two'" || ko "second revision: '$body'"
+SECOND=$(deploys "$PID" "$AID" | json 'd[0]["id"]')
 rb=$(api -X POST "$API/projects/$PID/apps/$AID/deploys/$FIRST/redeploy" -w ' %{http_code}')
 case "$rb" in *" 202") ;; *) ko "rollback: ${rb:0:300}" ;; esac
-[ "$(wait_deploy "$PID" "$AID")" = succeeded ] && [ "$(open_app "$HOST")" = one ] && ok "rolled back: 'one' again" || ko "rollback serves: $(open_app "$HOST")"
+[ "$(wait_deploy "$PID" "$AID" "$SECOND")" = succeeded ] && wait_body "$HOST" one && ok "rolled back: 'one' again" || ko "rollback serves: '$body'"
 echo "== apps: a custom domain, once its CNAME verifies"
 # A DNS server the smoke owns answers shop.example.test CNAME <app host>; provisioning asks it (APP_DOMAIN_RESOLVER).
 printf 'example.test:53 {\n  template IN CNAME shop.example.test {\n    answer "{{ .Name }} 60 IN CNAME %s."\n  }\n}\n' "$HOST" > "$W/Corefile"
