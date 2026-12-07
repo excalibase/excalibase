@@ -62,7 +62,7 @@ interface AddFormProps {
 type Engine = 'POSTGRESQL' | 'MYSQL';
 const ENGINES: readonly { engine: Engine; label: string }[] = [{ engine: 'POSTGRESQL', label: 'PostgreSQL' }, { engine: 'MYSQL', label: 'MySQL' }];
 const tileClass = (selected: boolean): string =>
-  selected ? 'border-accent-primary bg-accent-primary/10' : 'border-border-primary bg-bg-tertiary hover:border-border-secondary';
+  selected ? 'border-purple-500 bg-purple-500/15' : 'border-border-primary bg-bg-tertiary hover:border-border-secondary';
 
 function AddDatabaseForm({ containerId, onIssued, onCancel }: AddFormProps) {
   const catalog = usePostgresCatalog();

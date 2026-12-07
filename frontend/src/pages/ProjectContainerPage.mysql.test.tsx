@@ -69,4 +69,20 @@ describe('add database form engines', () => {
     expect(screen.queryByTestId('add-engine-MYSQL')).not.toBeInTheDocument();
     expect(vi.mocked(api.get).mock.calls.some(([url]) => url === '/mysql/catalog')).toBe(false);
   });
+
+  test('only the chosen engine is pressed and styled as selected', async () => {
+    stub(true);
+    await open();
+    const postgres = await screen.findByTestId('add-engine-POSTGRESQL');
+    const mysql = screen.getByTestId('add-engine-MYSQL');
+    expect(postgres).toHaveAttribute('aria-pressed', 'true');
+    expect(mysql).toHaveAttribute('aria-pressed', 'false');
+    expect(postgres.className).toContain('border-purple-500');
+    expect(mysql.className).not.toContain('border-purple-500');
+    fireEvent.click(mysql);
+    expect(mysql).toHaveAttribute('aria-pressed', 'true');
+    expect(postgres).toHaveAttribute('aria-pressed', 'false');
+    expect(mysql.className).toContain('border-purple-500');
+    expect(postgres.className).not.toContain('border-purple-500');
+  });
 });

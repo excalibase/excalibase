@@ -92,6 +92,10 @@ test.describe('project container page', () => {
     await page.getByRole('button', { name: /add database/i }).click();
     await page.getByTestId('add-engine-MYSQL').click();
     await expect(page.getByTestId('mysql-version-8.4.10')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByTestId('add-engine-MYSQL')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByTestId('add-engine-POSTGRESQL')).toHaveAttribute('aria-pressed', 'false');
+    await page.mouse.move(0, 0);
+    await page.waitForTimeout(400);
     await page.screenshot({ path: `${SHOTS_DIR}/containers-8-form-mysql.png` });
   });
 
