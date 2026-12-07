@@ -199,7 +199,7 @@ func (r *Runtime) olderNetwork(inspect network.Inspect) bool {
 // remakeProjectNetwork replaces an older project network: an engine cannot change a
 // network's options, so its members are taken off, it is made again, and the caller
 // puts them back. Running apps are not restarted; their connections reset once.
-func (r *Runtime) remakeProjectNetwork(ctx context.Context, project, database string, older network.Inspect) (network.Inspect, error) {
+func (r *Runtime) remakeProjectNetwork(ctx context.Context, project string, databases []string, older network.Inspect) (network.Inspect, error) {
 	apps, err := r.projectApps(ctx, project)
 	if err != nil {
 		return network.Inspect{}, err
@@ -209,7 +209,7 @@ func (r *Runtime) remakeProjectNetwork(ctx context.Context, project, database st
 		return network.Inspect{}, err
 	}
 	endpoints := appEndpoints(apps, lives)
-	members := r.memberRefs(older, append([]string{database}, slices.Collect(maps.Keys(endpoints))...)...)
+	members := r.memberRefs(older, append(databases, slices.Collect(maps.Keys(endpoints))...)...)
 	for _, member := range members {
 		if err := r.engine.NetworkDisconnect(ctx, older.Name, member, true); err != nil && !notMember(err) {
 			return network.Inspect{}, errors.Join(fmt.Errorf("take %s off the older project network: %w", member, err),

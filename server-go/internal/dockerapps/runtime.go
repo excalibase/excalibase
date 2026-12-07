@@ -38,6 +38,11 @@ type ProjectScopes interface {
 	NamespaceOf(projectID string) (string, error)
 }
 
+// ContainerDatabases names, by their scope, the databases of a project's container besides its first one.
+type ContainerDatabases interface {
+	OtherDatabasesOf(projectID string) ([]string, error)
+}
+
 // Options are the operator's single-host settings; New refuses any missing one.
 type Options struct {
 	// NetworkPrefix and VolumePrefix are the engine proxy's PROXY_NETWORK_PREFIX and PROXY_VOLUME_PREFIX.
@@ -96,6 +101,9 @@ type Options struct {
 	Route              apphost.Route
 	ReservedHosts      []string
 	Projects           ProjectScopes
+	// ContainerDatabases are the other databases of a project's container, which its network takes too
+	// (EXC-946); nil keeps each project network to its first database.
+	ContainerDatabases ContainerDatabases
 	// MinReady is how long a container must stay ready to count (DefaultMinReady in production).
 	// PollInterval and CrashRestarts tune the rollout watch; zero takes the defaults.
 	PollInterval, MinReady time.Duration

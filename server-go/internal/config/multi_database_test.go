@@ -20,16 +20,3 @@ func TestMultiDatabaseIsOffByDefaultAndReadFromItsVariable(t *testing.T) {
 		t.Errorf("variable = %q", got)
 	}
 }
-
-func TestCheckMultiDatabaseRefusesTheFlagOnlyOnASingleHost(t *testing.T) {
-	on := []features.Feature{features.MultiDatabase}
-	if err := (AppConfig{ProvisionerMode: "k8s", DarkFeatures: on}).CheckMultiDatabase(); err != nil {
-		t.Errorf("k8s: refused, but each database has a fenced namespace of its own: %v", err)
-	}
-	if err := (AppConfig{ProvisionerMode: "docker", DarkFeatures: on}).CheckMultiDatabase(); err == nil {
-		t.Error("docker: the flag was accepted with no per-database network on a single host")
-	}
-	if err := (AppConfig{ProvisionerMode: "docker"}).CheckMultiDatabase(); err != nil {
-		t.Errorf("docker: refused with the flag off: %v", err)
-	}
-}

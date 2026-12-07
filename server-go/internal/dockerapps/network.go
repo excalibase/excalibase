@@ -53,14 +53,21 @@ func (r *Runtime) ensureProjectNetwork(ctx context.Context, project, database st
 	if inspect.Labels[labelProject] != project {
 		return fmt.Errorf("network %s does not belong to project %s", name, project)
 	}
+	others, err := r.otherDatabases(project)
+	if err != nil {
+		return err
+	}
 	if r.olderNetwork(inspect) {
 		public = public || isMember(inspect, r.opts.EdgeContainer)
-		if inspect, err = r.remakeProjectNetwork(ctx, project, database, inspect); err != nil {
+		if inspect, err = r.remakeProjectNetwork(ctx, project, append([]string{database}, others...), inspect); err != nil {
 			return err
 		}
 	}
 	if err := r.join(ctx, inspect, database); err != nil {
 		return fmt.Errorf("attach the project's database to its network: %w", err)
+	}
+	if err := r.joinOthers(ctx, inspect, others); err != nil {
+		return err
 	}
 	if err := r.rejoinApps(ctx, project, inspect); err != nil {
 		return err
@@ -70,6 +77,29 @@ func (r *Runtime) ensureProjectNetwork(ctx context.Context, project, database st
 	}
 	if err := r.joinEdge(ctx, inspect); err != nil {
 		return fmt.Errorf("attach the edge to the project's network: %w", err)
+	}
+	return nil
+}
+
+// otherDatabases are the scopes of the project container's other databases, which its apps reach too.
+func (r *Runtime) otherDatabases(project string) ([]string, error) {
+	if r.opts.ContainerDatabases == nil {
+		return nil, nil
+	}
+	others, err := r.opts.ContainerDatabases.OtherDatabasesOf(project)
+	if err != nil {
+		return nil, fmt.Errorf("read the other databases of project %s: %w", project, err)
+	}
+	return others, nil
+}
+
+// joinOthers puts the container's other databases on the network. One not built yet, or being removed, is
+// skipped: the reconcile puts it on once it is there.
+func (r *Runtime) joinOthers(ctx context.Context, inspect network.Inspect, others []string) error {
+	for _, other := range others {
+		if err := r.join(ctx, inspect, other); err != nil && !errdefs.IsNotFound(err) && !beingRemoved(err) {
+			return fmt.Errorf("attach the project's database %s to its network: %w", other, err)
+		}
 	}
 	return nil
 }
@@ -131,8 +161,12 @@ func (r *Runtime) removeProjectNetwork(ctx context.Context, project, database st
 	if err != nil {
 		return fmt.Errorf("read the project's network: %w", err)
 	}
+	others, err := r.otherDatabases(project)
+	if err != nil {
+		return err
+	}
 	var errs []error
-	for _, member := range r.memberRefs(inspect, database, r.opts.EdgeContainer) {
+	for _, member := range r.memberRefs(inspect, append([]string{database, r.opts.EdgeContainer}, others...)...) {
 		if err := r.engine.NetworkDisconnect(ctx, name, member, true); err != nil && !notMember(err) {
 			errs = append(errs, fmt.Errorf("take %s off the project's network: %w", member, err))
 		}
