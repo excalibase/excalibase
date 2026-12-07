@@ -14,6 +14,7 @@ import re
 import subprocess
 import sys
 import threading
+import urllib.parse
 from email import policy
 from email.parser import BytesParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -112,6 +113,9 @@ class Fakes(BaseHTTPRequestHandler):
             ("GET", r"/user/installations/%d/repositories" % INSTALLATION, 200, {"repositories": [REPO]}),
             ("DELETE", r"/applications/[^/]+/token", 204, None),
         ]
+        contents = re.fullmatch(r"/repos/%s/contents/(.+)" % FULL_NAME, path)
+        if method == "GET" and contents:
+            return self.contents(contents.group(1))
         ref = re.fullmatch(r"/repos/%s/git/ref/heads/(.+)" % FULL_NAME, path)
         if method == "GET" and ref:
             branch_sha = head_sha(self.root, ref.group(1))
@@ -122,6 +126,17 @@ class Fakes(BaseHTTPRequestHandler):
             if method == want and re.fullmatch(pattern, path):
                 return self.answer(status, payload)
         self.answer(404, {"message": "Not Found"})
+
+    def contents(self, name):
+        """Whether the commit named by ?ref= has the file, as GitHub's contents API answers an app build's Dockerfile check."""
+        query = self.path.partition("?")[2]
+        commit = urllib.parse.parse_qs(query).get("ref", ["HEAD"])[0]
+        name = urllib.parse.unquote(name)
+        found = subprocess.run(["git", "-C", os.path.join(self.root, FULL_NAME + ".git"), "cat-file", "-e", "%s:%s" % (commit, name)],
+                               capture_output=True, check=False)
+        if found.returncode != 0:
+            return self.answer(404, {"message": "Not Found"})
+        self.answer(200, {"type": "file", "path": name})
 
     def cf(self, method, path):
         raw = self.body()
@@ -201,6 +216,14 @@ own=$(hostname -i | awk '{print $1}')
 } > dist/probes.txt
 cat dist/probes.txt
 """,
+    # The fixture app (EXC-677), built from the directory app/: a Dockerfile on busybox, pinned by digest (the
+    # journey passes the mirror's as BASE in CI), that serves built.txt; and a Node app with no dependencies for
+    # Buildpacks. Both answer the same text at /.
+    "app/Dockerfile": "ARG BASE=docker.io/library/busybox@sha256:bdf57e528e45e4433820e045b29b4597825a1c9e38353532d90a01445013f82e\n"
+                      "FROM ${BASE}\nCOPY built.txt /www/index.html\nCMD [\"httpd\", \"-f\", \"-p\", \"8080\", \"-h\", \"/www\"]\n",
+    "app/built.txt": "built from git on a single host\n",
+    "app/package.json": '{"name":"smoke-app","version":"1.0.0","private":true,"scripts":{"start":"node server.js"}}\n',
+    "app/server.js": 'require("http").createServer((_, res) => res.end("built from git on a single host\\n")).listen(process.env.PORT || 8080);\n',
 }
 
 
@@ -211,6 +234,7 @@ def make_repo(root):
     work = os.path.join(root, "work")
     os.makedirs(work, exist_ok=True)
     for name, body in FIXTURE.items():
+        os.makedirs(os.path.dirname(os.path.join(work, name)), exist_ok=True)
         with open(os.path.join(work, name), "w", encoding="utf-8") as out:
             out.write(body)
     env = dict(os.environ, GIT_AUTHOR_NAME="smoke", GIT_AUTHOR_EMAIL="smoke@example.com",

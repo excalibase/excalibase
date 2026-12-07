@@ -31,7 +31,7 @@ const docBrowserCredential = "docbrowser"
 // (EXC-427); a restored cluster's copy was dropped with the source's users.
 func (s *ProvisioningService) createDocBrowserLogin(ctx context.Context, inst *domain.DatabaseInstance, primary string, pc *provisioner.ProvisionContext) error {
 	pc.SetStep(docBrowserStep)
-	password := generatePassword(mongoUserPasswordLength)
+	password := newMongoPassword()
 	verifier, err := newScramVerifier(password)
 	if err != nil {
 		return pc.Fail(err)

@@ -3,6 +3,8 @@ package appregistry
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -20,6 +22,31 @@ type pushRegistry struct {
 	location  string
 	failPut   bool
 	digest    string
+	// tamper rewrites what a GET answers, as a registry that serves other bytes would.
+	tamper func(body []byte) []byte
+}
+
+// get answers a pulled manifest (by tag or by the digest of its bytes) or blob.
+func (p *pushRegistry) get(w http.ResponseWriter, path string) {
+	var body []byte
+	if ref, ok := strings.CutPrefix(path, "manifests/"); ok {
+		body = p.manifests[ref]
+		for _, stored := range p.manifests {
+			if sum := sha256.Sum256(stored); "sha256:"+hex.EncodeToString(sum[:]) == ref {
+				body = stored
+			}
+		}
+	} else {
+		body = p.blobs[strings.TrimPrefix(path, "blobs/")]
+	}
+	if body == nil {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	if p.tamper != nil {
+		body = p.tamper(body)
+	}
+	_, _ = w.Write(body)
 }
 
 func (p *pushRegistry) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -27,6 +54,8 @@ func (p *pushRegistry) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer p.mu.Unlock()
 	path := strings.TrimPrefix(r.URL.Path, "/v2/proj-a/api/")
 	switch {
+	case r.Method == http.MethodGet:
+		p.get(w, path)
 	case r.Method == http.MethodHead && strings.HasPrefix(path, "blobs/"):
 		if _, ok := p.blobs[strings.TrimPrefix(path, "blobs/")]; ok {
 			w.WriteHeader(http.StatusOK)

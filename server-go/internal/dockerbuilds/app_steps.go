@@ -110,8 +110,10 @@ func (a *AppRunner) runImageStep(proxy string, planned stepContainer) {
 	planned.config.Env = append([]string{"HOME=/work/cnb-home"}, proxyEnv(proxy)...)
 }
 
-// buildKitStep runs rootless BuildKit daemonless. Alone among the steps it keeps privilege escalation and adds
-// SETUID and SETGID, for rootlesskit's newuidmap; Supports allows it only under a gVisor runtime.
+// buildKitStep runs rootless BuildKit daemonless. Alone among the steps it keeps privilege escalation, adds
+// SETUID and SETGID for rootlesskit's newuidmap, and drops Docker's seccomp profile, which refuses the user
+// namespace rootlesskit makes (gVisor applies its own filter, as under Kubernetes, which sets none);
+// Supports allows it only under gVisor, and the engine proxy admits it only there.
 func (a *AppRunner) buildKitStep(sandbox box, spec appbuilds.RunSpec, proxy string, planned stepContainer) {
 	secrets := k8s.AppBuildSecretsDir
 	entry := secretFiles(secrets, spec.Secrets) + k8s.AppBuildKitEntry
@@ -121,7 +123,7 @@ func (a *AppRunner) buildKitStep(sandbox box, spec appbuilds.RunSpec, proxy stri
 	planned.config.Entrypoint = sandbox.deadlined("sh", "-c", entry, "buildkit", spec.ContextDir(), spec.DockerfileFile())
 	planned.config.Cmd = args
 	planned.config.Env = slices.Concat(pairEnv(k8s.AppBuildKitEnv()), proxyEnv(proxy), secretEnv(spec.Secrets))
-	planned.host.SecurityOpt = nil
+	planned.host.SecurityOpt = []string{"seccomp=unconfined"}
 	planned.host.CapAdd = []string{"SETUID", "SETGID"}
 	planned.host.Tmpfs[secrets] = credFilesTmpfs
 }

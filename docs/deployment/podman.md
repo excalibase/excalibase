@@ -212,6 +212,13 @@ Rootless Podman cannot give gVisor its limits, so builds there need
 an address on the host: add the host firewall rule from the Docker notes for
 `podman+` bridges.
 
+## Git builds of apps
+
+Built and pushed as on Docker (see [Git builds of apps](docker-local.md#git-builds-of-apps)),
+Buildpacks only (`APP_SANDBOX_RUNTIME=none`, trusted code only). The deploy a
+build asks for is refused by name: `running an image the platform built from
+git needs Docker on this host`. The image stays in the registry.
+
 ## Registry of built images
 
 As on Docker (see [Registry of built images](docker-local.md#registry-of-built-images)),

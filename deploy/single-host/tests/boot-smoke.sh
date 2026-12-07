@@ -48,6 +48,9 @@
 # app-registry-journey.sh): provisioning pushes an image and reads it back, nothing is taken without a
 # token, and a tenant database cannot reach it. It makes the registry's capped disk with sudo
 # (app-registry-disk.sh) unless APP_REGISTRY_ROOT_DIR names a mount that is already there. Without it no registry runs.
+# With APPS=1 and SITE_BUILDS=1 as well it walks git builds of an app (app-builds-journey.sh): the host builds a
+# connected repository under the sandbox, provisioning pushes the image to that registry, loads it into the
+# engine unnamed, and the app runs it by id and answers at its host.
 # PLATFORM_TAG names locally built provisioning/studio images (default: TAG);
 # GRAPHQL_IMAGE and AUTH_IMAGE locally built engine images.
 # MAJOR_UPGRADE=1 walks a major upgrade left open by a firewall outage (EXC-683, major-upgrade-journey.sh):
@@ -423,6 +426,7 @@ fi
 [ -n "${SITE_BUILDS:-}" ] && . "$TESTS/sitebuilds-journey.sh"
 if [ -n "${APP_REGISTRY:-}" ]; then
   . "$TESTS/app-registry-journey.sh"
+  [ -n "${APPS:-}" ] && [ -n "${SITE_BUILDS:-}" ] && . "$TESTS/app-builds-journey.sh"
 else
   $DOCKER inspect excalibase-app-registry >/dev/null 2>&1 && ko "a registry runs without --app-registry" || ok "no registry without --app-registry"
 fi

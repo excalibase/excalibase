@@ -143,12 +143,29 @@ for needed in one_shots:
     if (zot.get("depends_on") or {}).get(needed, {}).get("condition") != "service_completed_successfully":
         failures.append(f"zot starts before {needed} has finished")
 
+# A publish takes a built image in on a volume of its own, which no other service mounts.
+spool = prov["environment"].get("APP_BUILD_SPOOL_PATH", "")
+spool_mount = prov_mounts.get(spool) or {}
+if not spool or spool_mount.get("type") != "volume" or spool_mount.get("read_only"):
+    failures.append(f"provisioning has no writable volume at its app build spool {spool!r}")
+elif (volumes.get(spool_mount.get("source")) or {}).get("name") != "excalibase-platform-app-build-spool":
+    failures.append(f"the app build spool's volume is {volumes.get(spool_mount.get('source'))}, want excalibase-platform-app-build-spool")
+sharing = sorted(n for n, svc in services.items() if n != "provisioning" and any(v.get("source") == spool_mount.get("source") for v in svc.get("volumes") or []))
+if spool_mount and sharing:
+    failures.append(f"{sharing} mount the app build spool")
+if spool and spool == prov["environment"].get("STORAGE_PATH"):
+    failures.append("the app build spool is the platform's own storage path")
+
 # zot: tokens only, signed by provisioning, for the name provisioning's images carry.
 http = zot_conf.get("http") or {}
 auth = http.get("auth") or {}
 bearer = auth.get("bearer") or {}
 if set(auth) != {"bearer"} or "accessControl" in http:
     failures.append(f"zot auth is {sorted(auth)} (accessControl: {'accessControl' in http}), want bearer tokens only")
+# Buildpacks build onto a run image whose manifest is Docker's, and the built image keeps that type: zot
+# answers such a manifest 415 unless told to take it.
+if "docker2s2" not in (http.get("compat") or []):
+    failures.append("zot refuses Docker-schema manifests (http.compat lacks docker2s2), which a Buildpacks build pushes")
 penv = prov["environment"]
 if bearer.get("service") != penv.get("APP_REGISTRY_HOST") or not penv.get("APP_REGISTRY_HOST"):
     failures.append(f"zot serves {bearer.get('service')!r}, provisioning signs for {penv.get('APP_REGISTRY_HOST')!r}")
@@ -176,6 +193,15 @@ if writable != ["/var/lib/registry"]:
     failures.append(f"zot can write {writable}, want its store only")
 if not (zot_conf.get("storage") or {}).get("gc"):
     failures.append("zot never frees untagged images")
+
+# Built images reach the engine as a checked load, never a pull (EXC-677): the proxy caps a load at the largest
+# image a plan allows, and refuses a pull or a create naming any of the registry's names.
+load_max = proxy_env.get("PROXY_IMAGE_LOAD_MAX_BYTES", "")
+if not str(load_max).isdigit() or int(load_max) < 5 << 30:
+    failures.append(f"PROXY_IMAGE_LOAD_MAX_BYTES={load_max!r}, want at least the largest plan's image (5 GiB)")
+names = {penv.get("APP_REGISTRY_HOST"), *penv.get("APP_REGISTRY_ALIASES", "").split(",")} - {None, ""}
+if set(proxy_env.get("PROXY_BUILT_IMAGE_REGISTRIES", "").split(",")) != names:
+    failures.append(f"PROXY_BUILT_IMAGE_REGISTRIES={proxy_env.get('PROXY_BUILT_IMAGE_REGISTRIES')!r}, want every name of the registry {sorted(names)}")
 
 if failures:
     sys.exit("\n".join(failures))

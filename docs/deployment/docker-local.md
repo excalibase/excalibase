@@ -516,15 +516,80 @@ the firewall rule under Host isolation; on Podman, the same for `podman+`.
 | `SITES_BUILD_EGRESS_ALLOW` | empty | `host:port` entries builds may reach although private (a git server or registry on your LAN) |
 | `SITES_BUILD_NODE_IMAGE` | Docker Hub's, pinned | a mirror of the Node images builds run in |
 
+## Git builds of apps
+
+An app can be built from a GitHub repository on this host, as a site is, and
+its image pushed to the [registry of built images](#registry-of-built-images)
+(EXC-677). Off by default. It needs Apps (`--apps`), the registry
+(`--app-registry`), [git builds of sites](#git-builds-of-sites) switched on
+on this host, and in `.env`:
+
+```bash
+FEATURE_APPGITBUILDS=true
+```
+
+With the flag on and no registry, provisioning logs `WARN: appgitbuilds is on
+but this single host has no registry of built images` and builds sites as
+before.
+
+**Running the built image.** The deploy a build asks for runs it. The engine
+never pulls from the registry, which only provisioning reaches: provisioning
+reads the image from it by digest, checks every blob against its digest, and
+loads it into the engine through the engine proxy as an archive that names
+nothing. Docker's own image store (overlay2, vfs and the other graph
+drivers) reads only a `manifest.json`, so there the archive also carries one,
+after the blobs, with no `RepoTags`; on the containerd store it carries none.
+The proxy refuses a load whose archive carries a name (an `index.json`
+annotation, `RepoTags` in `manifest.json`, a `repositories` file), whose
+`manifest.json` lists other blobs than the verified manifest, that lacks a
+layer its manifest lists, that is larger than `PROXY_IMAGE_LOAD_MAX_BYTES`
+(5 GiB and headers, the largest plan's image), or that loads another image
+than the archive's digests name (the config's digest on Docker's own image
+store, the manifest's on its containerd store). At most two loads run at
+once, and one that takes longer than `PROXY_IMAGE_LOAD_TIMEOUT` (default
+`30m`) is cut off. An image the engine already holds by that id is not
+loaded again. The app's containers then run that image by its id
+(`sha256:...`); the proxy
+refuses a pull or a create that names the registry, by tag or by digest. The
+containers keep every restriction other apps have: the sandbox runtime, no
+privileges, the project's network and the plan's limits. A loaded image has
+no name, so `docker image ls` shows it as `<none>`; images of earlier deploys
+stay in the engine until you remove them (`docker image prune` removes the
+unused ones).
+
+On Podman the build runs and its image is kept, but the deploy is refused by
+name: `running an image the platform built from git needs Docker on this
+host`. Podman's answer to a load and its image ids are not the ones the
+proxy checks, so it is not loaded unchecked.
+
+A build runs in the site builds' sandbox: its own internal network, the build
+egress proxy, `APP_SANDBOX_RUNTIME`, a read-only root, the plan's CPU, memory,
+disk and time, one container per step (`excalibase-build-<id>-*`), sharing
+`SITES_BUILD_SLOTS`. The finished image leaves the sandbox as an archive that
+provisioning reads as hostile, checks against the plan's image size, and
+pushes itself; the build never holds a registry credential.
+
+| Builder | Runs on a single host |
+|---|---|
+| Dockerfile (BuildKit, rootless) | only on Docker with `APP_SANDBOX_RUNTIME=runsc` (that name, gVisor's): BuildKit needs privilege escalation, two capabilities and no Docker seccomp profile (it refuses BuildKit's user namespace), which only gVisor makes safe; the engine proxy admits that only on an app build's BuildKit step that names `runsc`, and only when the engine's `runsc` runtime is the `runsc` binary (it reads `/info`; a `daemon.json` mapping that name to runc is refused; the proxy reads it once, so restart the engine proxy after changing the runtime). Refused by name elsewhere (rootless Podman, `none`) |
+| Buildpacks (Paketo) | everywhere builds run; tested only in unit tests so far: no CI boot runs a Buildpacks app build yet, and rootless Podman (`APP_SANDBOX_RUNTIME=none`, trusted code only) is untested |
+
+| `.env` | Default | Meaning |
+|---|---|---|
+| `APP_BUILD_BUILDKIT_IMAGE`, `APP_BUILD_BUILDER_IMAGE`, `APP_BUILD_RUN_IMAGE`, `APP_BUILD_CRANE_IMAGE` | pinned by digest | mirrors of the images a build runs |
+
+A clone is over `https`; `http` only when `SITES_GITHUB_WEB_URL` itself is
+`http` (a git host on your own network).
+
 ## Registry of built images
 
 The platform's own registry holds the images it builds from git, as on
 Kubernetes: [zot](https://zotregistry.dev), pinned by digest, in
-`compose.app-registry.yaml`. It is off unless the install asks for it, and
-nothing builds or pulls from it yet: app git builds on a single host are not
-offered until a later release. x86_64 only so far: `init.sh --app-registry`
-refuses on another architecture (the pinned image is amd64). On rootless
-Podman the disk is made for the platform's user: see
+`compose.app-registry.yaml`. It is off unless the install asks for it.
+[Git builds of apps](#git-builds-of-apps) push to it; provisioning alone reads
+from it, and loads what it read into the engine (the engine never pulls from it). x86_64 only so far: `init.sh --app-registry` refuses on
+another architecture (the pinned image is amd64). On rootless Podman the disk
+is made for the platform's user: see
 [Registry of built images](podman.md#registry-of-built-images).
 
 ```bash
@@ -908,7 +973,8 @@ the code.
 | SDK keys (publishable, secret) | yes |
 | Containers (app hosting) | yes, with `--apps` (see Apps) |
 | DocumentDB projects | yes, with `--documentdb` (see DocumentDB projects) |
-| Registry of built images | yes, with `--app-registry` (see Registry of built images); app git builds themselves are not offered yet |
+| Registry of built images | yes, with `--app-registry` (see Registry of built images) |
+| Git builds of apps | built, pushed to that registry and run, behind `FEATURE_APPGITBUILDS` (see Git builds of apps); on Podman built but not run |
 | Host and container monitoring, alerts | yes, with `--host-metrics` (see Host monitoring) |
 | Stored log search with retention | yes, with `--host-logs` (see Stored log search) |
 | Request charts, slow queries | yes, with `FEATURE_REQUESTMETRICS` / `FEATURE_SLOWQUERIES` (see Request charts and slow queries); not for DocumentDB slow queries |
@@ -930,7 +996,9 @@ engine has `runsc`, else with `--app-sandbox none`, which the run prints).
 `APP_REGISTRY=1` installs with `--app-registry` (it makes the registry's disk
 with sudo) and walks the registry: provisioning pushes an image and reads it
 back, a push without a token is refused, a tenant database cannot reach it,
-and a restart keeps the signing key.
+and a restart keeps the signing key. With `APPS=1` and `SITE_BUILDS=1` as well
+it builds an app from the stand-in repository and finds its image in the
+registry, in the app's own repository.
 `DOCUMENTDB=1` installs with `--documentdb` and walks DocumentDB: a project
 created through Studio's API, mongosh on the host inserting and finding over
 verified TLS, Studio's document browser, a read-only Mongo user, pause, resume,
