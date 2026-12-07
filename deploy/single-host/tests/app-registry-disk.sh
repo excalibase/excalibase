@@ -31,7 +31,52 @@ for uid in 0 abc -5 ''; do
   refused '--uid' --root /srv/registry --uid "$uid"
 done
 refused 'unknown option' --bogus
+# Rootless Podman: the user must exist, not be root, and have ids for its containers; --uid is then worked out, not given.
+mkdir "$WORK/subid" && printf 'someone:100000:65536\nnobody:300000:500\n' >"$WORK/subid/subuid"
+refused 'no user' --root /srv/registry --podman-user excalibase-no-such-user
+refused 'rootful Podman' --root /srv/registry --podman-user root
+refused 'clean' --root /srv/registry --podman-user 'a b'
+SUBID_DIR=$WORK/subid refused 'no id for uid 65533' --root /srv/registry --podman-user nobody
+SUBID_DIR=$WORK/subid refused 'not both' --root /srv/registry --podman-user nobody --uid 65533
+# A name that is an option is never passed on to id(1).
+refused 'must not start with' --root /srv/registry --podman-user -n
+# The id worked out is checked before anything is made: with stand-ins for id and getent, whose answers a test can set.
+real_id=$(command -v id); real_getent=$(command -v getent)
+mkdir "$WORK/shim"
+cat >"$WORK/shim/id" <<SHIM
+#!/bin/sh
+if [ "\$1" = -u ] && [ "\$2" = -- ] && [ "\$3" = fakeuser ]; then echo "\${FAKE_ID:-70000}"; exit 0; fi
+exec $real_id "\$@"
+SHIM
+cat >"$WORK/shim/getent" <<SHIM
+#!/bin/sh
+if [ "\$1" = passwd ]; then
+  for taken in \${FAKE_GETENT_UIDS:-}; do [ "\$2" != "\$taken" ] || { echo "taken:x:\$taken:\$taken::/:/bin/false"; exit 0; }; done
+  [ "\$2" = fakeuser ] && { echo "fakeuser:x:\${FAKE_ID:-70000}:\${FAKE_ID:-70000}::/:/bin/false"; exit 0; }
+  exit 2
+fi
+exec $real_getent "\$@"
+SHIM
+chmod +x "$WORK/shim/id" "$WORK/shim/getent"; [ -z "${DEBUG_SHIM:-}" ] || { cat "$WORK/shim/getent"; cat "$WORK/subid/subuid"; }
+mapped_from() { # <first host id of the range> : a fakeuser whose uid 65533 lands on <first> + 65532
+  printf 'fakeuser:%s:70000\n' "$1" >"$WORK/subid/subuid"; cp "$WORK/subid/subuid" "$WORK/subid/subgid"
+}
+# shimmed <VAR=value>... -- <command>: in a subshell, with the stand-ins first on PATH.
+# shellcheck disable=SC2163
+shimmed() { ( export SUBID_DIR=$WORK/subid PATH="$WORK/shim:$PATH"; while [ "$1" != -- ]; do export "$1"; shift; done; shift; "$@" ); }
+mapped_from 0
+shimmed -- refused 'below 65536' --root /srv/registry --podman-user fakeuser
+mapped_from 4468
+shimmed FAKE_ID=70000 -- refused "the platform user's own" --root /srv/registry --podman-user fakeuser
+mapped_from 4469
+shimmed FAKE_GETENT_UIDS=70001 -- refused 'an account' --root /srv/registry --podman-user fakeuser
+# Ids this big are printed whole, not as 4e+09.
+mapped_from 3999934468
+shimmed FAKE_GETENT_UIDS=4000000000 -- refused 'an account' --root /srv/registry --podman-user fakeuser
+shimmed FAKE_ID=abc -- refused 'not a number' --root /srv/registry --podman-user fakeuser
 if [ "$(id -u)" != 0 ]; then
+  mapped_from 100000
+  shimmed -- refused 'run as root' --root /srv/registry --size 1G --podman-user fakeuser
   never=/srv/excalibase-registry-test-$$
   refused 'run as root' --root "$never" --size 1G
   [ ! -e "$never" ] && [ ! -e "$never.img" ] || fail "a refused run left files behind"

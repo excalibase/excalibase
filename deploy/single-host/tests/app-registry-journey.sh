@@ -2,7 +2,7 @@
 # images runs beside provisioning, which pushes an image to it and reads it back with the install's own key;
 # it takes nothing without a token, is not published, keeps its images on the capped disk, cannot be reached
 # by a tenant database, and a restart keeps the key. Needs from boot-smoke.sh: ok ko DOCKER COMPOSE P TC
-# REGISTRY_ROOT.
+# REGISTRY_ROOT ENGINE.
 
 registry_check() { $DOCKER exec excalibase-provisioning /bin/excalibase-provisioning app-registry check 2>&1; }
 # registry_code <method> <path>: the status zot answers provisioning's container without a token.
@@ -12,7 +12,7 @@ registry_code() {
 registry_key_sum() { $DOCKER exec excalibase-provisioning sha256sum /var/lib/excalibase-app-registry/key/token.key 2>/dev/null | awk '{print $1}'; }
 
 app_registry_journey() {
-  local out code ip reach ports sum disk held
+  local out code ip reach ports sum disk held owner mapped
   echo "== app registry"
   [ "$($DOCKER inspect excalibase-app-registry-key --format '{{.State.ExitCode}}' 2>/dev/null)" = 0 ] \
     && ok "the registry's key was made by the one-shot" || ko "app-registry-key: $($DOCKER logs excalibase-app-registry-key 2>&1 | tail -3)"
@@ -53,8 +53,21 @@ app_registry_journey() {
   held=$($DOCKER run --rm --network none -v "$REGISTRY_ROOT:/d:ro" "$(mirror_ref docker.io/library/alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc)" \
     sh -c 'ls -A /d/store/excalibase-selfcheck 2>/dev/null; df -k /d | awk "END {print \"kb=\" \$2}"' 2>&1)
   case "$held" in *probe*) ok "the pushed image is on that disk (${held##*kb=} KiB in all)" ;; *) ko "nothing of the push is on $REGISTRY_ROOT: $held" ;; esac
-  [ "$($DOCKER inspect excalibase-app-registry --format '{{.HostConfig.ReadonlyRootfs}} {{.Config.User}}')" = "true 1000:1000" ] \
+  [ "$($DOCKER inspect excalibase-app-registry --format '{{.HostConfig.ReadonlyRootfs}} {{.Config.User}}')" = "true 65533:65533" ] \
     && ok "the registry runs unprivileged on a read-only root" || ko "the registry's root or user: $($DOCKER inspect excalibase-app-registry --format '{{.HostConfig.ReadonlyRootfs}} {{.Config.User}}')"
+
+  # Rootless Podman: on the host the registry is neither root nor the platform's user, but the id its uid 65533 maps to.
+  if [ "$ENGINE" = podman ]; then
+    owner=$(stat -c %u "$REGISTRY_ROOT/store" 2>/dev/null)
+    mapped=$(podman unshare awk '$1 <= 65533 && 65533 < $1 + $3 {printf "%.0f", $2 + 65533 - $1}' /proc/self/uid_map)
+    [ -n "$owner" ] && [ "$owner" = "$mapped" ] && [ "$owner" != 0 ] && [ "$owner" != "$(id -u)" ] \
+      && ok "on the host the registry's files belong to uid $owner, not to root or the platform's user" \
+      || ko "the registry's files belong to uid '$owner' on the host, want $mapped"
+  else
+    owner=$(stat -c %u "$REGISTRY_ROOT/store" 2>/dev/null)
+    [ "$owner" = 65533 ] && ok "on the host the registry's files belong to uid 65533, which nothing else runs as" \
+      || ko "the registry's files belong to uid '$owner' on the host, want 65533"
+  fi
 
   # A restart of everything keeps the key: a new one would retire every project's pull credential.
   sum=$(registry_key_sum)

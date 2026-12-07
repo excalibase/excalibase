@@ -522,9 +522,10 @@ The platform's own registry holds the images it builds from git, as on
 Kubernetes: [zot](https://zotregistry.dev), pinned by digest, in
 `compose.app-registry.yaml`. It is off unless the install asks for it, and
 nothing builds or pulls from it yet: app git builds on a single host are not
-offered until a later release. Docker on x86_64 only so far: `init.sh
---app-registry` refuses on rootless Podman (planned next) and on another
-architecture (the pinned image is amd64).
+offered until a later release. x86_64 only so far: `init.sh --app-registry`
+refuses on another architecture (the pinned image is amd64). On rootless
+Podman the disk is made for the platform's user: see
+[Registry of built images](podman.md#registry-of-built-images).
 
 ```bash
 # As root, once: a 20 GB disk of its own, so built images cannot fill this host's disk.
@@ -551,6 +552,11 @@ after `compose.app-disks.yaml` if that is there), and `docker compose up -d`.
   keeps in the volume `excalibase-platform-app-registry-key`, which
   provisioning alone mounts. zot holds the public half only. Removing that
   volume makes a new key and retires every project's pull credential.
+- **Who it runs as.** uid 65533, a uid of its own: no other service or image
+  of the install uses it (provisioning is uid 1000), so a zot escape finds no
+  other process of that host id to read the environment or files of.
+  `app-registry-disk.sh` gives the disk to that uid. A disk made before this
+  (uid 1000): as root, `chown -R 65533:65533 <root>` and run `init.sh` again.
 - **Where images live.** On the mount `app-registry-disk.sh` makes: a file
   (`<root>.img`, sparse) holding an ext4 filesystem of the size given, mounted
   `nosuid,nodev,noexec`. The registry cannot grow past it. The directory
@@ -902,7 +908,7 @@ the code.
 | SDK keys (publishable, secret) | yes |
 | Containers (app hosting) | yes, with `--apps` (see Apps) |
 | DocumentDB projects | yes, with `--documentdb` (see DocumentDB projects) |
-| Registry of built images | yes on Docker, with `--app-registry` (see Registry of built images); app git builds themselves are not offered yet |
+| Registry of built images | yes, with `--app-registry` (see Registry of built images); app git builds themselves are not offered yet |
 | Host and container monitoring, alerts | yes, with `--host-metrics` (see Host monitoring) |
 | Stored log search with retention | yes, with `--host-logs` (see Stored log search) |
 | Request charts, slow queries | yes, with `FEATURE_REQUESTMETRICS` / `FEATURE_SLOWQUERIES` (see Request charts and slow queries); not for DocumentDB slow queries |

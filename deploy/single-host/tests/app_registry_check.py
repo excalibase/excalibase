@@ -13,6 +13,8 @@ import sys
 
 import yaml
 
+from registry_uid_scan import image_uids
+
 root = pathlib.Path(sys.argv[1])
 cfg = yaml.safe_load(sys.stdin)
 services, networks, volumes = cfg["services"], cfg["networks"], cfg["volumes"]
@@ -71,8 +73,34 @@ if net.get("name") not in services["host-firewall"]["environment"].get("HOST_FIR
 if net.get("name") not in services["host-firewall"]["environment"].get("HOST_FIREWALL_CLOSED_NETWORKS", "").split(","):
     failures.append("the host firewall lets the tenants' bridge forward to the registry network")
 
+# zot's uid is its own. On both engines a container uid is a host id (rootless Podman maps it into the platform
+# user's subordinate ids), so a uid another service or image runs as would let a zot escape read that service's
+# /proc/<pid>/environ and files, and provisioning's secrets and the registry token key with them.
+ZOT_UID = "65533"
+zot_uid = str(zot.get("user", "")).split(":")[0]
+if zot_uid != ZOT_UID:
+    failures.append(f"zot runs as uid {zot_uid!r}, want its own {ZOT_UID}")
+others = {name: str(svc["user"]).split(":")[0] for name, svc in services.items() if name != "app-registry" and svc.get("user")}
+# (Dockerfile, user) -> the uid the base image gives it (documentdb: `id documentdb` in the gateway image; deno: adduser --uid 1000 in denoland/deno_docker alpine.dockerfile).
+BASE_IMAGE_USERS = {("charts/documentdb-gateway/Dockerfile", "documentdb"): "1000", ("deno-server/Dockerfile", "deno"): "1000"}
+image_users = {}
+for dockerfile in sorted(root.rglob("Dockerfile*")):
+    if "node_modules" in dockerfile.parts or "testdata" in dockerfile.parts:
+        continue
+    name = str(dockerfile.relative_to(root))
+    # A user the base image made: its uid is named in BASE_IMAGE_USERS, so a new one nobody has looked at fails.
+    found, failure = image_uids(name, dockerfile.read_text(), BASE_IMAGE_USERS)
+    image_users[name] = found
+    if failure:
+        failures.append(f"{failure}: the scan cannot tell whether it is zot's uid {ZOT_UID}")
+clashes = [name for name, uid in others.items() if uid == zot_uid] + [f for f, uids in image_users.items() if zot_uid in uids]
+if clashes:
+    failures.append(f"another service or image runs as zot's uid {zot_uid}: {clashes}")
+if not any("1000" in uids for uids in image_users.values()):
+    failures.append("the uid scan found no Dockerfile user (provisioning's appuser is 1000): the scan is broken")
+
 # Hardened: no root, no capabilities, a read-only root, bounded memory and processes.
-if zot.get("user") != "1000:1000" or not zot.get("read_only") or "ALL" not in (zot.get("cap_drop") or []) \
+if zot.get("user") != f"{ZOT_UID}:{ZOT_UID}" or not zot.get("read_only") or "ALL" not in (zot.get("cap_drop") or []) \
         or "no-new-privileges:true" not in (zot.get("security_opt") or []):
     failures.append("app-registry is not an unprivileged read-only container")
 if not zot.get("mem_limit") or not zot.get("pids_limit"):
