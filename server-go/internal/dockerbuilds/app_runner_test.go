@@ -80,8 +80,8 @@ func TestADockerfileBuildRunsBuildKitInGVisorWithTheTwoCapabilitiesItNeeds(t *te
 	switch {
 	case kit.host.Runtime != "runsc" || !kit.host.ReadonlyRootfs:
 		t.Fatalf("runtime %q readonly %v", kit.host.Runtime, kit.host.ReadonlyRootfs)
-	case slices.Contains(kit.host.SecurityOpt, "no-new-privileges"):
-		t.Fatalf("the buildkit step keeps no-new-privileges: %v", kit.host.SecurityOpt)
+	case !slices.Equal(kit.host.SecurityOpt, []string{"seccomp=unconfined"}):
+		t.Fatalf("the buildkit step drops no-new-privileges and Docker's seccomp profile, which refuses its user namespace: %v", kit.host.SecurityOpt)
 	case !slices.Equal(kit.host.CapDrop, []string{"ALL"}) || !slices.Equal(kit.host.CapAdd, []string{"SETUID", "SETGID"}):
 		t.Fatalf("caps drop %v add %v", kit.host.CapDrop, kit.host.CapAdd)
 	case !strings.Contains(args, "--opt build-arg:HTTP_PROXY="+testProxy) || strings.Contains(args, "evil"):
@@ -350,7 +350,7 @@ func TestADockerfileBuildNeedsARuntimeThatIsRunscNotJustNamedSo(t *testing.T) {
 		"runsc by name only": {"runsc", map[string]string{"runsc": "/usr/bin/runc"}, false},
 		"runsc lookalike":    {"runsc", map[string]string{"runsc": "/opt/notrunsc"}, false},
 		"real runsc":         {"runsc", map[string]string{"runsc": "/usr/local/bin/runsc"}, true},
-		"renamed runsc":      {"gvisor", map[string]string{"gvisor": "/opt/gvisor/bin/runsc"}, true},
+		"renamed runsc":      {"gvisor", map[string]string{"gvisor": "/opt/gvisor/bin/runsc"}, false},
 	} {
 		engine := newFakeEngine()
 		engine.runtimes = append(engine.runtimes, tc.runtime)
@@ -419,7 +419,7 @@ func assertNoHostAccess(t *testing.T, where string, host container.HostConfig, v
 		t.Errorf("%s joins network %q", where, host.NetworkMode)
 	}
 	for _, option := range host.SecurityOpt {
-		if strings.Contains(option, "unconfined") {
+		if strings.Contains(option, "unconfined") && !(where == "dockerfile/buildkit" && option == "seccomp=unconfined" && host.Runtime == "runsc") {
 			t.Errorf("%s has %s", where, option)
 		}
 	}
