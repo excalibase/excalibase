@@ -38,7 +38,7 @@ the token, the project and the outcome; arguments (SQL, secrets) are not kept, a
 read-only SQL is masked in the access log. A call whose arguments fail the tool's
 input schema is refused before it runs and is not audited.
 
-MCP never offers project creation or deletion, members and roles, tiers, changes to sign-in
+MCP never creates or deletes a project container (it can list them and add a database to one), and never offers members and roles, tiers, changes to sign-in
 providers (it can read sign-in settings and providers, never their secrets), backups and restores, credential reads or rotation, or token minting.
 `create_publishable_key` makes only publishable SDK keys, which ship inside client
 apps and grant what the anon role grants.
@@ -115,6 +115,9 @@ DDL that a function or procedure runs is invisible to the checker, so calling on
 | `create_app` | `POST /api/projects/{id}/apps/` (Studio's plan limits apply), then `GET`/`PUT /api/projects/{id}/cors/` to allow the app's own origin; deleting the app removes that origin again |
 | `promote_read_replica` | (dark behind FEATURE_READREPLICAS) `GET /api/provision/{id}/replicas/` to describe the replica and its lag, then `POST .../replicas/{replica}/promote`, which answers `202` with the state and a poll hint; admin role; one way; asks twice (see above) |
 | `get_read_replica_promotion` | (dark behind FEATURE_READREPLICAS) `GET .../replicas/{replica}/promotion`: pending, running, done, or failed with a message; read-only |
+| `list_project_containers` | (dark behind FEATURE_PROJECTCONTAINERS) `GET /api/projects`: every project container of the caller's orgs; refused on a connection limited to one project, because the route lists the whole org; read-only |
+| `list_project_services` | (dark behind FEATURE_PROJECTCONTAINERS) `GET /api/projects/{prj}/services`: the container's databases, apps and sites with kind, id, name and status; read-only |
+| `add_project_database` | (dark behind FEATURE_PROJECTCONTAINERS) `POST /api/projects/{prj}/databases` with `Prefer: respond-async`: owner or admin of the org only (the route decides; the tool is not offered to a read-only connection and refuses a connection limited to one project before calling); answers at once with the database provisioning and a hint to poll `list_project_services`; the owner password is dropped from the answer, never sent to a model |
 | `update_app` / `delete_app` | `GET` then `PATCH /api/projects/{id}/apps/{app}/` at the version read (`If-Match`; env is merged by name, secrets kept as stored); `PUT /api/projects/{id}/app-network/` for the private-network switch (admin); `DELETE .../apps/{app}/` removes only that app and its CORS origin; an app with a disk is refused; asks twice (see above) |
 | `test_auth_flow` | `GET /api/projects/{id}/info/`, then one register or password sign-in against the project's own auth API with a test account the caller gives; reports status, outcome and the userId and role claims, never the password or a token; with `origin` the CORS preflight is checked first |
 | `get_logs` | Offered only to a write-capable connection: logs can hold what an app printed or a statement's values, so the API refuses a read-only token and a read-only connection does not list the tool. database: `GET /api/provision/{id}/logs` (optional `query`, and `since` 1h/6h/24h/7d); app: `.../apps/{a}/logs`; function: `.../functions/{f}/logs`. A log backend that does not answer gives "not available", never its address |

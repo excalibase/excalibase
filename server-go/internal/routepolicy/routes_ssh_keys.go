@@ -11,3 +11,13 @@ var sshKeyRows = []Row{
 	{Methods: post, Pattern: "/api/auth/ssh-keys/confirm", Action: authz.SelfConfirmSSHKey, Trust: trustNone, Auth: AuthSession, SessionOnly: true, Owner: OwnerNone, Unrestricted: true, Discloses: NoSecret, Note: "activates the key an account with no password proved, with the token from the link mailed to that account; the token works once, for 30 minutes, for the signed-in account only; every refusal is the uniform 400; audited and mailed; a signed-in session only"},
 	{Methods: del, Pattern: "/api/auth/ssh-keys/{keyId}", Action: authz.SelfRevokeSSHKey, Trust: trustNone, Auth: AuthSession, SessionOnly: true, Owner: OwnerNone, Unrestricted: true, Note: "revokes the caller's own key, scoped to the caller inside the statement so another user's id is a 404; audited; a signed-in session only"},
 }
+
+const sshTunnelSwitchPattern = "/api/projects/{projectId}/ssh-tunnel/"
+
+// sshTunnelRows are a project's SSH tunnel switch (EXC-966). A tunnel is an
+// internet entry to the database, so turning it on sits on the admin rung, as
+// opening the public port does.
+var sshTunnelRows = []Row{
+	{Methods: get, Pattern: sshTunnelSwitchPattern, Action: authz.DatabaseGetSSHTunnel, Auth: AuthSession, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleDeveloper, Discloses: NoSecret, Note: "whether SSH tunnels to this database are on and whether they ignore its allow-list; no key, address or person; 404 while sshbastion is off (EXC-966)", Database: true, MySQL: true},
+	{Methods: put, Pattern: sshTunnelSwitchPattern, Action: authz.DatabaseSetSSHTunnel, Trust: trustExempt, TrustWhy: whyDatabasePort, Auth: AuthSession, SessionOnly: true, Unrestricted: true, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleAdmin, Note: "turning SSH tunnels on, or letting them ignore the allow-list, is an admin decision; it opens a network path to the database, so a signed-in session only: no access token or key; both settings are named on every change; off by default; audited", Database: true, MySQL: true},
+}
