@@ -548,7 +548,7 @@ pushes itself; the build never holds a registry credential.
 | Builder | Runs on a single host |
 |---|---|
 | Dockerfile (BuildKit, rootless) | only on Docker with `APP_SANDBOX_RUNTIME=runsc` (that name, gVisor's): BuildKit needs privilege escalation, two capabilities and no Docker seccomp profile (it refuses BuildKit's user namespace), which only gVisor makes safe; the engine proxy admits that only on an app build's BuildKit step that names `runsc`, and only when the engine's `runsc` runtime is the `runsc` binary (it reads `/info`; a `daemon.json` mapping that name to runc is refused; the proxy reads it once, so restart the engine proxy after changing the runtime). Refused by name elsewhere (rootless Podman, `none`) |
-| Buildpacks (Paketo) | everywhere builds run |
+| Buildpacks (Paketo) | everywhere builds run; tested only in unit tests so far: no CI boot runs a Buildpacks app build yet, and rootless Podman (`APP_SANDBOX_RUNTIME=none`, trusted code only) is untested |
 
 | `.env` | Default | Meaning |
 |---|---|---|
