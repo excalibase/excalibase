@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/excalibase/provisioning-poc/internal/authz"
 	"github.com/excalibase/provisioning-poc/internal/schema"
 	"github.com/go-chi/chi/v5"
 	"github.com/lib/pq"
@@ -48,7 +49,7 @@ func (h *SchemaHandler) CreateRole(w http.ResponseWriter, r *http.Request) {
 		httpError(w, "name is required", http.StatusBadRequest)
 		return
 	}
-	if (req.Login || req.Password != nil) && !callerMay(r, PermCreateLoginRole) {
+	if (req.Login || req.Password != nil) && !callerMay(r, authz.DatabaseCreateLoginRole) {
 		httpError(w, errCredentialAdminOnly, http.StatusForbidden)
 		return
 	}

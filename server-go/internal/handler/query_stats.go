@@ -8,7 +8,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/authz"
 	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
 	"github.com/excalibase/provisioning-poc/internal/service"
 )
@@ -46,7 +46,7 @@ func (h *QueryStatsHandler) List(w http.ResponseWriter, r *http.Request) {
 		*service.SlowQueryReport
 		CanReset  bool `json:"canReset"`
 		CanEnable bool `json:"canEnable"`
-	}{report, access != nil && access.RoleAtLeast(domain.OrgRoleDeveloper), access != nil && access.RoleAtLeast(domain.OrgRoleAdmin)})
+	}{report, access.May(authz.MonitoringResetSlowQueries), access.May(authz.MonitoringEnableSlowQueries)})
 }
 
 func (h *QueryStatsHandler) Reset(w http.ResponseWriter, r *http.Request) {

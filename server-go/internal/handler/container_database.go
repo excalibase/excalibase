@@ -8,6 +8,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
+	"github.com/excalibase/provisioning-poc/internal/authz"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 )
 
@@ -32,7 +33,7 @@ func (h *ContainerProjectHandler) AddDatabase(w http.ResponseWriter, r *http.Req
 		httpError(w, errNotFound, http.StatusNotFound)
 		return
 	}
-	container, ok := h.containerForCaller(w, r, domain.OrgRoleAdmin)
+	container, ok := h.containerForCaller(w, r, authz.DatabaseCreate)
 	if !ok {
 		return
 	}
