@@ -17,6 +17,9 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/testutil/appregistrytest"
 )
 
+// uploadLocation is where the fake sends every upload: fixed, never taken from the request.
+var uploadLocation = "/v2/" + appregistry.SelfCheckRepository + "/blobs/uploads/u1?state=x"
+
 // probeRegistry is a registry that keeps one repository's pushes; refuse makes it answer 401 to everything.
 type probeRegistry struct {
 	mu        sync.Mutex
@@ -32,7 +35,7 @@ func (p *probeRegistry) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case p.refuse || !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer "):
 		w.WriteHeader(http.StatusUnauthorized)
 	case r.Method == http.MethodPost:
-		w.Header().Set("Location", r.URL.Path+"u1?state=x")
+		w.Header().Set("Location", uploadLocation)
 		w.WriteHeader(http.StatusAccepted)
 	case r.Method == http.MethodPut && strings.HasPrefix(path, "manifests/"):
 		p.manifests[strings.TrimPrefix(path, "manifests/")], _ = io.ReadAll(r.Body)
@@ -139,5 +142,19 @@ func TestAppRegistryCLI_UsageOnAnythingElse(t *testing.T) {
 func TestHelpNamesTheAppRegistryCommand(t *testing.T) {
 	if !strings.Contains(helpText(), "app-registry") {
 		t.Error("help does not name app-registry")
+	}
+}
+
+func TestAppRegistryCLI_CheckSaysWhyItCannotStart(t *testing.T) {
+	badKey := probeRegistryConfig(t, false)
+	badKey.TokenKeyPEM = []byte("not a key")
+	code, _, errOut := runRegistryCLI(badKey, "check")
+	if code != 1 || errOut == "" || strings.Contains(errOut, "sha256:") {
+		t.Errorf("a key that does not parse: exit %d: %s", code, errOut)
+	}
+	t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "missing"))
+	code, _, errOut = runRegistryCLI(probeRegistryConfig(t, false), "check")
+	if code != 1 || !strings.Contains(errOut, "missing") {
+		t.Errorf("no scratch directory: exit %d: %s", code, errOut)
 	}
 }

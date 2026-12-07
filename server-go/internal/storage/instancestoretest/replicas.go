@@ -17,6 +17,7 @@ type Store interface {
 	storage.ReplicaAdmitter
 	storage.ReplicaReader
 	storage.ReplicaPromoter
+	storage.PromotionMarkLister
 }
 
 const (
@@ -39,6 +40,7 @@ func Run(t *testing.T, newStore func(t *testing.T) Store) {
 		"only a running replica can be promoted":                  refusesUnpromotableRows,
 		"a promotion needs a free project slot":                   promotionNeedsAFreeSlot,
 		"a promotion files the backups it set up":                 promotionRecordsItsBackups,
+		"only the rows marked as promoting are listed":            listsOnlyMarkedPromotions,
 	}
 	for name, run := range cases {
 		t.Run(name, func(t *testing.T) { run(t, newStore(t)) })
@@ -250,5 +252,19 @@ func promotionRecordsItsBackups(t *testing.T, store Store) {
 	}
 	if without, _ := store.FindByProjectID("r2"); without.BackupEnabled != nil && *without.BackupEnabled {
 		t.Errorf("a promotion with no backups enabled them: %v", without.BackupEnabled)
+	}
+}
+
+func listsOnlyMarkedPromotions(t *testing.T, store Store) {
+	marked, other := replica("r-marked", orgOne, "src"), replica("r-other", orgOne, "src")
+	marked.CurrentStage = domain.StagePromoting
+	other.CurrentStage = domain.StageCompleted
+	seed(t, store, primary("src", orgOne), marked, other)
+	listed, err := store.FindMarkedPromotions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(listed) != 1 || listed[0].ProjectID != "r-marked" || listed[0].SourceProjectID != "src" {
+		t.Fatalf("listed %v", listed)
 	}
 }

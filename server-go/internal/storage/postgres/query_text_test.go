@@ -34,6 +34,8 @@ func TestQueryTextMatchesSharedColumns(t *testing.T) {
 	FROM database_instances WHERE project_id = $1`},
 		{"findAllInstancesSQL", findAllInstancesSQL, `SELECT` + pgInstanceColumns + `
 	FROM database_instances`},
+		{"findMarkedPromotionsSQL", findMarkedPromotionsSQL, `SELECT` + pgInstanceColumns + `
+	FROM database_instances WHERE current_stage = 'PROMOTING'`},
 		{"findInstancesByOwnerSQL", findInstancesByOwnerSQL, `SELECT` + pgInstanceColumns + `
 	FROM database_instances WHERE owner_id = $1`},
 	}
