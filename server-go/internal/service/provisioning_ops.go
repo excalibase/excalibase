@@ -715,3 +715,7 @@ func uniformAlphanumeric() byte {
 		}
 	}
 }
+
+// newMongoPassword is the one source of every Mongo login's password; tests
+// replace it to pin that each creation site draws from it.
+var newMongoPassword = func() string { return generateMongoPassword(mongoUserPasswordLength) }

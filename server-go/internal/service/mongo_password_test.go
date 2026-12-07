@@ -1,6 +1,8 @@
 package service
 
 import (
+	"context"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -30,5 +32,71 @@ func TestGenerateMongoPasswordFirstCharIsAlphanumericAndVaries(t *testing.T) {
 	}
 	if len(seen) < 55 {
 		t.Fatalf("first char took only %d values; want it spread over the alphabet", len(seen))
+	}
+}
+
+// stubMongoPasswords makes every Mongo password "sentinel-N" in call order.
+func stubMongoPasswords(t *testing.T) {
+	t.Helper()
+	original := newMongoPassword
+	calls := 0
+	newMongoPassword = func() string {
+		calls++
+		return fmt.Sprintf("sentinel-%d", calls)
+	}
+	t.Cleanup(func() { newMongoPassword = original })
+}
+
+func TestCreateMongoUserTakesItsPasswordFromTheMongoGenerator(t *testing.T) {
+	stubMongoPasswords(t)
+	h := newMongoUsersHarness(t)
+	cred, err := h.svc.CreateMongoUser(context.Background(), mongoProject, "reporting", MongoRoleRead)
+	if err != nil {
+		t.Fatalf("CreateMongoUser: %v", err)
+	}
+	if cred.Password != "sentinel-1" || h.vault.data["projects/"+mongoProject+"/mongo-users/reporting"]["password"] != "sentinel-1" {
+		t.Errorf("password = %q", cred.Password)
+	}
+}
+
+func TestRotateMongoUserTakesItsPasswordFromTheMongoGenerator(t *testing.T) {
+	stubMongoPasswords(t)
+	h := newMongoUsersHarness(t)
+	ctx := context.Background()
+	if _, err := h.svc.CreateMongoUser(ctx, mongoProject, "reporting", MongoRoleRead); err != nil {
+		t.Fatal(err)
+	}
+	rotated, err := h.svc.RotateMongoUser(ctx, mongoProject, "reporting")
+	if err != nil {
+		t.Fatalf("RotateMongoUser: %v", err)
+	}
+	if rotated.Password != "sentinel-2" || h.vault.data["projects/"+mongoProject+"/mongo-users/reporting"]["password"] != "sentinel-2" {
+		t.Errorf("password = %q", rotated.Password)
+	}
+}
+
+func TestDocBrowserLoginTakesItsPasswordFromTheMongoGenerator(t *testing.T) {
+	stubMongoPasswords(t)
+	h := newDocBrowserHarness(t)
+	if err := h.enable(t); err != nil {
+		t.Fatalf("enableDocumentDB: %v", err)
+	}
+	if got := mustPassword(t, h, docBrowserVaultPath(documentDBProject().ProjectID)); got != "sentinel-1" {
+		t.Errorf("password = %q", got)
+	}
+}
+
+func TestEngineRecordTakesItsPasswordFromTheMongoGenerator(t *testing.T) {
+	stubMongoPasswords(t)
+	h := newDocBrowserHarness(t).withEngine()
+	if err := h.enable(t); err != nil {
+		t.Fatalf("enableDocumentDB: %v", err)
+	}
+	record, err := h.engineRecord()
+	if err != nil {
+		t.Fatalf("no record: %v", err)
+	}
+	if !strings.HasPrefix(record["password"], "sentinel-") {
+		t.Errorf("password = %q", record["password"])
 	}
 }

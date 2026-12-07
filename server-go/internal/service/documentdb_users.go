@@ -156,7 +156,7 @@ func (s *ProvisioningService) CreateMongoUser(ctx context.Context, projectID, us
 	if err != nil {
 		return nil, err
 	}
-	password := generateMongoPassword(mongoUserPasswordLength)
+	password := newMongoPassword()
 	verifier, err := newScramVerifier(password)
 	if err != nil {
 		return nil, err
@@ -205,7 +205,7 @@ func (s *ProvisioningService) RotateMongoUser(ctx context.Context, projectID, us
 	if err != nil {
 		return nil, err
 	}
-	password := generateMongoPassword(mongoUserPasswordLength)
+	password := newMongoPassword()
 	verifier, err := newScramVerifier(password)
 	if err != nil {
 		return nil, err

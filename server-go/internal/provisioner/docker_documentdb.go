@@ -170,7 +170,7 @@ func (p *DockerPostgreSQLProvisioner) provisionDocumentDB(ctx context.Context, r
 	}
 	databaseLimits, gatewayLimits := DocumentDBLimits(limits)
 	dbName := databaseNameOrDefault(req.DatabaseName)
-	superuserPassword := documentDBSuperuserPassword()
+	superuserPassword := generatePassword()
 	ports, err := p.DocumentDBPorts(ctx, req.ProjectName)
 	if err != nil {
 		return nil, err
