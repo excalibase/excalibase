@@ -13,6 +13,7 @@ var checkedInHandlers = map[authz.Action]string{
 	authz.ProjectRevokeMemberAiToken: roleAdmin,
 	authz.AppReadEnvValues:           roleDeveloper,
 	authz.AuthSetSignUpPolicy:        roleAdmin,
+	authz.DatabaseOpenSSHTunnel:      roleDeveloper,
 }
 
 var actionRoles = buildActionRoles()
