@@ -430,6 +430,7 @@ func runServer(cfg config.AppConfig) {
 	}
 	stopDeletionSweep := startDeletionSweeper(cfg, sqlStore, provSvc, deps.backupHandler.Service())
 	defer stopDeletionSweep()
+	defer startSSHKeySweeper(cfg, sqlStore)()
 	// A retry that keeps failing is handed to the platform admins (EXC-873).
 	retryEscalator := newRetryEscalator(cfg, cfg.Features(), deps.alerts, adminAlertNotifier(cfg, sqlStore, deps.emailSender, deps.alerts))
 	provSvc.SetRetryEscalator(retryEscalator)
@@ -740,7 +741,8 @@ type handlerDeps struct {
 	internalEmail      *handler.InternalEmailHandler
 	storageHandler     *handler.StorageHandler
 	// s3KeysHandler issues S3 access keys (EXC-630); nil without storage and a vault.
-	s3KeysHandler *handler.S3KeysHandler
+	s3KeysHandler  *handler.S3KeysHandler
+	sshKeysHandler *handler.SSHKeysHandler
 	// documentsHandler is Studio's DocumentDB document browser; nil without
 	// Kubernetes, which is where DocumentDB projects run.
 	documentsHandler *handler.DocumentBrowserHandler
@@ -1447,6 +1449,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		emailTokensHandler:    emailTokensHandler,
 		storageHandler:        storageHandler,
 		s3KeysHandler:         wireS3Keys(cfg, newS3Keys(sqlStore, store, vc, storageSvc), sqlStore, provSvc),
+		sshKeysHandler:        newSSHKeysHandler(sqlStore),
 		documentsHandler:      buildDocumentBrowser(k8sClient, a.dockerClient, vc, store),
 		adminHandler:          adminHandler,
 		adminConsoleHandler:   adminConsole,
@@ -1971,18 +1974,6 @@ func sharedLimit(counter ratelimit.Counter, scope string, key custommw.KeyFunc, 
 	return custommw.SharedRateLimit(key, ratelimit.NewLimiter(counter, scope, limit, window))
 }
 
-// orgCreateBudget is how many organization creates one user may attempt per
-// hour. An account owns one free org, so a few attempts cover typos and
-// taken slugs.
-const orgCreateBudget = 10
-
-// trustVerifyBudget is the trust card's requests per user per minute: it reads status on each Home visit and starts one check.
-const trustVerifyBudget = 30
-
-func newOrgCreateLimiter(counter ratelimit.Counter) func(http.Handler) http.Handler {
-	return sharedLimit(counter, "org-create", custommw.PerUser, orgCreateBudget, time.Hour)
-}
-
 // mountAuthRoutes mounts /api/auth (mixed public + authed).
 func mountAuthRoutes(r *chi.Mux, d *handlerDeps) {
 	r.Route("/api/auth", func(r chi.Router) {
@@ -1994,6 +1985,7 @@ func mountAuthRoutes(r *chi.Mux, d *handlerDeps) {
 		r.Route("/oauth", func(r chi.Router) { d.oauthHandler.Routes(r, d.rlUnauth) })
 		r.With(d.rlAuthed).Post("/logout", d.authHandler.Logout)
 		r.With(auth.RequireAuth, d.rlAuthed).Get("/me", d.authHandler.Me)
+		mountSSHKeyRoutes(r, d)
 		r.With(auth.RequireAuth, auth.RequireSessionCredential, d.rlAuthed).Route("/mfa", func(r chi.Router) {
 			r.Get("/", d.studioMFAHandler.Status)
 			r.Post("/enroll", d.studioMFAHandler.Enroll)
