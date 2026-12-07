@@ -176,3 +176,30 @@ func TestStartPauseForDeletionStopsTheAppsBeforeItAnswers(t *testing.T) {
 	}
 	requireRow(t, store, string(domain.StatusPaused), PauseReasonDeletion)
 }
+
+// The put-back is a write from the recorded status: a row another writer moved on meanwhile is left as it is.
+func TestPauseForDeletionPutBackDoesNotOverwriteAConcurrentChange(t *testing.T) {
+	for _, before := range []string{"ACTIVE", string(domain.StatusPaused)} {
+		t.Run(before, func(t *testing.T) {
+			svc, store, _, _ := deletionPauseTest(t, before, domain.PauseReasonIdle7Days)
+			stopErr := errors.New("pods still running")
+			moveOn := func(context.Context) error {
+				row, _ := store.FindByProjectID(deletionPauseProject)
+				moved := *row
+				moved.Status = string(domain.StatusResuming)
+				moved.PauseReason = domain.PauseReasonManual
+				if err := store.Update(&moved); err != nil {
+					t.Fatal(err)
+				}
+				return stopErr
+			}
+
+			err := svc.PauseForDeletion(context.Background(), deletionPauseProject, moveOn)
+
+			if !errors.Is(err, stopErr) || !errors.Is(err, storage.ErrProjectStatusChanged) {
+				t.Fatalf("got %v, want the stop failure and the refused put-back", err)
+			}
+			requireRow(t, store, string(domain.StatusResuming), domain.PauseReasonManual)
+		})
+	}
+}

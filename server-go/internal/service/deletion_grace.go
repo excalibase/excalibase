@@ -497,6 +497,11 @@ func (s *ProvisioningService) CancelDeletion(ctx context.Context, projectID stri
 			return err
 		}
 	}
+	// The plan too: a project at its limit must not get its runtime back by calling cancel.
+	limit, err := s.restoreSlotLimit(ctx, inst.OrgID)
+	if err != nil {
+		return err
+	}
 	// Before the write, so a cancel whose runtime did not restart can be retried.
 	if s.workloads != nil {
 		if err := s.workloads.RestartFunctionRuntime(ctx, projectID); err != nil {
@@ -504,11 +509,23 @@ func (s *ProvisioningService) CancelDeletion(ctx context.Context, projectID stri
 		}
 	}
 	s.clearScheduledDeletion(inst)
-	limit, err := s.orgProjectLimitFor(ctx, inst.OrgID)
-	if err != nil {
-		return err
-	}
 	return s.writeCancelledDeletion(ctx, inst, limit)
+}
+
+// restoreSlotLimit is the org's project limit, refused early when no slot is free; the write still takes the slot.
+func (s *ProvisioningService) restoreSlotLimit(ctx context.Context, orgID string) (int, error) {
+	limit, err := s.orgProjectLimitFor(ctx, orgID)
+	if err != nil || limit <= 0 {
+		return limit, err
+	}
+	full, err := s.orgSlotsFull(orgID, limit)
+	if err != nil {
+		return 0, err
+	}
+	if full {
+		return 0, &RestoreProjectLimitError{Limit: limit}
+	}
+	return limit, nil
 }
 
 // clearScheduledDeletion puts the project back to what it was before the schedule.
@@ -536,7 +553,7 @@ func (s *ProvisioningService) writeCancelledDeletion(ctx context.Context, inst *
 		return err
 	}
 	if err := s.store.UpdateIfStatusWithinOrgLimit(inst, string(domain.StatusPendingDeletion), limit); err != nil {
-		s.unrouteSitesAfterFailedCancel(ctx, inst.ProjectID)
+		s.takeBackFailedCancel(ctx, inst.ProjectID)
 		if errors.Is(err, storage.ErrOrgProjectLimitReached) {
 			return &RestoreProjectLimitError{Limit: limit}
 		}
@@ -556,13 +573,18 @@ func (s *ProvisioningService) routeSites(ctx context.Context, projectID string) 
 	return nil
 }
 
-// unrouteSitesAfterFailedCancel takes the sites offline again: the project is still scheduled.
-func (s *ProvisioningService) unrouteSitesAfterFailedCancel(ctx context.Context, projectID string) {
-	if s.siteRouter == nil {
-		return
+// takeBackFailedCancel takes the sites offline and stops the runtime again: the project is still scheduled.
+func (s *ProvisioningService) takeBackFailedCancel(ctx context.Context, projectID string) {
+	ctx = context.WithoutCancel(ctx)
+	if s.siteRouter != nil {
+		if err := s.siteRouter.UnrouteProjectSites(ctx, projectID); err != nil {
+			log.Printf("action=cancel_deletion project=%s status=sites_left_routed err=%v", projectID, err)
+		}
 	}
-	if err := s.siteRouter.UnrouteProjectSites(context.WithoutCancel(ctx), projectID); err != nil {
-		log.Printf("action=cancel_deletion project=%s status=sites_left_routed err=%v", projectID, err)
+	if s.workloads != nil {
+		if err := s.workloads.StopProjectWorkloads(ctx, projectID); err != nil {
+			log.Printf("action=cancel_deletion project=%s status=runtime_left_running err=%v", projectID, err)
+		}
 	}
 }
 

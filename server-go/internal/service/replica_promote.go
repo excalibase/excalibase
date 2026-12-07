@@ -178,11 +178,11 @@ func (s *ProvisioningService) checkPromotable(ctx context.Context, replica, sour
 	if err != nil {
 		return err
 	}
-	held, err := s.store.CountOrgProjects(source.OrgID)
+	full, err := s.orgSlotsFull(source.OrgID, limit)
 	if err != nil {
-		return fmt.Errorf("%w: count org projects: %v", ErrProjectStoreUnavailable, err)
+		return err
 	}
-	if storage.CheckOrgProjectSlot(held, limit) != nil {
+	if full {
 		return &OrgProjectLimitError{Limit: limit, Tier: source.Tier}
 	}
 	return nil
