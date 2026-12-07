@@ -194,6 +194,15 @@ if writable != ["/var/lib/registry"]:
 if not (zot_conf.get("storage") or {}).get("gc"):
     failures.append("zot never frees untagged images")
 
+# Built images reach the engine as a checked load, never a pull (EXC-677): the proxy caps a load at the largest
+# image a plan allows, and refuses a pull or a create naming any of the registry's names.
+load_max = proxy_env.get("PROXY_IMAGE_LOAD_MAX_BYTES", "")
+if not str(load_max).isdigit() or int(load_max) < 5 << 30:
+    failures.append(f"PROXY_IMAGE_LOAD_MAX_BYTES={load_max!r}, want at least the largest plan's image (5 GiB)")
+names = {penv.get("APP_REGISTRY_HOST"), *penv.get("APP_REGISTRY_ALIASES", "").split(",")} - {None, ""}
+if set(proxy_env.get("PROXY_BUILT_IMAGE_REGISTRIES", "").split(",")) != names:
+    failures.append(f"PROXY_BUILT_IMAGE_REGISTRIES={proxy_env.get('PROXY_BUILT_IMAGE_REGISTRIES')!r}, want every name of the registry {sorted(names)}")
+
 if failures:
     sys.exit("\n".join(failures))
 print("single-host app registry ok")
