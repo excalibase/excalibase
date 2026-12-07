@@ -34,6 +34,8 @@ type ContainerProjectView struct {
 	Namespace string                  `json:"namespace"`
 	CreatedAt time.Time               `json:"createdAt"`
 	Services  []domain.ProjectService `json:"services"`
+	// AddFailure is set while the last add of a database failed and none has been added since.
+	AddFailure *ContainerAddFailure `json:"addFailure,omitempty"`
 }
 
 // ContainerProjectHandler is the API of project containers (EXC-764 P4): create
@@ -43,6 +45,8 @@ type ContainerProjectHandler struct {
 	orgs     ContainerOrgs
 	limit    ProjectLimit
 	guard    *orgguard.Guard
+	// databases adds a database to a project; nil where none can be built.
+	databases ContainerDatabaseAdder
 }
 
 func NewContainerProjectHandler(projects storage.ProjectWriteStore, orgs ContainerOrgs, limit ProjectLimit) *ContainerProjectHandler {
@@ -92,7 +96,7 @@ func (h *ContainerProjectHandler) Create(w http.ResponseWriter, r *http.Request)
 	case err != nil:
 		httpError(w, errContainerFailed, http.StatusInternalServerError)
 	default:
-		writeJSONStatus(w, http.StatusCreated, containerView(project, []domain.ProjectService{}))
+		writeJSONStatus(w, http.StatusCreated, containerView(r.Context(), project, []domain.ProjectService{}))
 	}
 }
 
@@ -135,7 +139,7 @@ func (h *ContainerProjectHandler) List(w http.ResponseWriter, r *http.Request) {
 				httpError(w, errContainerFailed, http.StatusInternalServerError)
 				return
 			}
-			views = append(views, containerView(&projects[i], services))
+			views = append(views, containerView(r.Context(), &projects[i], services))
 		}
 	}
 	writeJSON(w, views)
@@ -246,9 +250,9 @@ func (h *ContainerProjectHandler) containerForCaller(w http.ResponseWriter, r *h
 	return container, true
 }
 
-func containerView(project *domain.Project, services []domain.ProjectService) ContainerProjectView {
+func containerView(ctx context.Context, project *domain.Project, services []domain.ProjectService) ContainerProjectView {
 	return ContainerProjectView{ID: project.ID, OrgID: project.OrgID, Name: project.Name, Status: project.Status,
-		Namespace: project.Namespace, CreatedAt: project.CreatedAt, Services: services}
+		Namespace: project.Namespace, CreatedAt: project.CreatedAt, Services: services, AddFailure: addFailureView(ctx, project)}
 }
 
 type deletedResponse struct {

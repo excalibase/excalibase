@@ -10,7 +10,9 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/handler"
+	"github.com/excalibase/provisioning-poc/internal/k8s"
 	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
+	"github.com/excalibase/provisioning-poc/internal/provisioner"
 	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
@@ -46,6 +48,9 @@ func mountContainerProjects(r *chi.Mux, sqlStore storage.OrgStore, store storage
 	}
 	h := d.containerProjects
 	h.SetOrgGuard(d.orgGuard)
+	if d.provHandler != nil {
+		h.SetDatabaseAdder(d.provHandler)
+	}
 	on := features.Require(d.features, features.ProjectContainers)
 	r.With(on, auth.RequireAuth).Get("/api/projects", h.List)
 	// A project-bound token may not mint projects, as with /api/provision.
@@ -54,6 +59,9 @@ func mountContainerProjects(r *chi.Mux, sqlStore storage.OrgStore, store storage
 	gate := append([]func(http.Handler) http.Handler{on, custommw.TenantContext, auth.RequireAuth}, projectAccess(store, sqlStore, d)...)
 	r.With(append(gate, custommw.RequireProjectRole(domain.OrgRoleViewer, store, sqlStore))...).Get("/api/projects/{projectId}/services", h.Services)
 	r.With(append(gate, custommw.RequireProjectRole(domain.OrgRoleAdmin, store, sqlStore))...).Delete("/api/projects/{projectId}", h.Delete)
+	// A database spends the org's budget: never a project-bound token, as with creating a project.
+	add := append(gate, auth.RequireUnboundCredential, custommw.LimitBody(custommw.DefaultBodyLimit), custommw.RequireProjectRole(domain.OrgRoleAdmin, store, sqlStore))
+	r.With(add...).Post("/api/projects/{projectId}/databases", h.AddDatabase)
 }
 
 // buildContainerProjects is the API's handler over a store that holds containers,
@@ -68,4 +76,14 @@ func buildContainerProjects(sqlStore storage.PlatformStore, provSvc *service.Pro
 		return limit, err
 	}
 	return handler.NewContainerProjectHandler(projects, sqlStore, limit)
+}
+
+// newProvisioningService builds provisioning over the platform store and gives it the store's project
+// containers, which it adds databases to (EXC-946). The file store holds none.
+func newProvisioningService(store storage.InstanceStore, factory *provisioner.Factory, k8sClient k8s.KubeClient) *service.ProvisioningService {
+	provSvc := service.NewProvisioningService(store, factory, k8sClient)
+	if containers, ok := store.(storage.ProjectWriteStore); ok {
+		provSvc.SetContainerStore(containers)
+	}
+	return provSvc
 }

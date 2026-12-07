@@ -167,6 +167,7 @@ GET	/api/projects/{projectId}/cors/	database:GetCors	developer
 PUT	/api/projects/{projectId}/cors/	database:UpdateCors	developer
 DELETE	/api/projects/{projectId}/cors/origins	database:UpdateCors	developer
 POST	/api/projects/{projectId}/cors/origins	database:UpdateCors	developer
+POST	/api/projects/{projectId}/databases	database:Create	admin
 GET	/api/projects/{projectId}/db-endpoint/	database:GetEndpoint	developer
 PUT	/api/projects/{projectId}/db-endpoint/	database:UpdateEndpoint	admin
 GET	/api/projects/{projectId}/db-endpoint/allowed-sources/	database:GetEndpoint	developer
