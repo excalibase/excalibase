@@ -7,6 +7,7 @@ import (
 	"go/types"
 	"path/filepath"
 	"sort"
+	"strings"
 
 	"golang.org/x/tools/go/packages"
 )
@@ -49,13 +50,24 @@ func packageActionProblems(fset *token.FileSet, dir string, pkg *packages.Packag
 	}
 	var problems []string
 	for _, file := range pkg.Syntax {
+		inTest := strings.HasSuffix(fset.Position(file.Pos()).Filename, "_test.go")
 		for _, expr := range actionExprs(pkg.TypesInfo, file) {
+			if literalAllowed(expr, inTest) {
+				continue
+			}
 			if what := untypedAction(pkg.TypesInfo, expr); what != "" {
 				problems = append(problems, fmt.Sprintf("%s: %s is passed as an authz.Action", relPosition(fset, root, expr.Pos()), what))
 			}
 		}
 	}
 	return problems
+}
+
+// literalAllowed: "" is "no action" anywhere, and a test may spell an action that does not exist
+// to prove it is refused. A role const is never allowed.
+func literalAllowed(expr ast.Expr, inTest bool) bool {
+	lit, ok := expr.(*ast.BasicLit)
+	return ok && (lit.Value == `""` || inTest)
 }
 
 func relPosition(fset *token.FileSet, root string, at token.Pos) string {
@@ -67,45 +79,41 @@ func relPosition(fset *token.FileSet, root string, at token.Pos) string {
 	return fmt.Sprintf("%s:%d", filepath.ToSlash(rel), pos.Line)
 }
 
-// actionExprs is every call argument and composite-literal value whose type is authz.Action.
+// actionExprs is every constant expression the type checker gave the type authz.Action, outside
+// the declarations of authz.Action constants themselves.
 func actionExprs(info *types.Info, file *ast.File) []ast.Expr {
+	declared := actionConstValues(info, file)
 	var exprs []ast.Expr
 	ast.Inspect(file, func(node ast.Node) bool {
-		switch x := node.(type) {
-		case *ast.CallExpr:
-			exprs = append(exprs, actionArgs(info, x)...)
-		case *ast.KeyValueExpr:
-			if isAuthzAction(info.TypeOf(x.Value)) {
-				exprs = append(exprs, x.Value)
-			}
+		expr, ok := node.(ast.Expr)
+		if !ok || declared[expr] {
+			return true
+		}
+		if tv, recorded := info.Types[expr]; recorded && tv.Value != nil && isAuthzAction(tv.Type) {
+			exprs = append(exprs, ast.Unparen(expr))
+			return false
 		}
 		return true
 	})
 	return exprs
 }
 
-func actionArgs(info *types.Info, call *ast.CallExpr) []ast.Expr {
-	sig, ok := info.TypeOf(call.Fun).(*types.Signature)
-	if !ok {
-		return nil
-	}
-	var exprs []ast.Expr
-	params := sig.Params()
-	for i, arg := range call.Args {
-		var param types.Type
-		switch {
-		case sig.Variadic() && i >= params.Len()-1:
-			if slice, isSlice := params.At(params.Len() - 1).Type().(*types.Slice); isSlice {
-				param = slice.Elem()
+// actionConstValues is the value of each `const X authz.Action = …`: the place a name is given.
+func actionConstValues(info *types.Info, file *ast.File) map[ast.Expr]bool {
+	declared := map[ast.Expr]bool{}
+	ast.Inspect(file, func(node ast.Node) bool {
+		spec, ok := node.(*ast.ValueSpec)
+		if !ok {
+			return true
+		}
+		for i, name := range spec.Names {
+			if c, isConst := info.Defs[name].(*types.Const); isConst && isAuthzAction(c.Type()) && i < len(spec.Values) {
+				declared[spec.Values[i]] = true
 			}
-		case i < params.Len():
-			param = params.At(i).Type()
 		}
-		if isAuthzAction(param) {
-			exprs = append(exprs, arg)
-		}
-	}
-	return exprs
+		return true
+	})
+	return declared
 }
 
 func untypedAction(info *types.Info, expr ast.Expr) string {
