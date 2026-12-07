@@ -27,18 +27,7 @@ var roleChecksKept = map[string]int{
 func TestHandlerChecksUseNamedActions(t *testing.T) {
 	found := map[string]int{}
 	for _, root := range []string{"../../internal", "../../cmd"} {
-		err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
-			if err != nil || entry.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-				return err
-			}
-			if count := roleCheckLines(t, path); count > 0 {
-				found[filepath.ToSlash(strings.TrimPrefix(path, "../../"))] = count
-			}
-			return nil
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
+		countRoleChecks(t, root, found)
 	}
 	for path, count := range found {
 		if kept := roleChecksKept[path]; count != kept {
@@ -49,6 +38,23 @@ func TestHandlerChecksUseNamedActions(t *testing.T) {
 		if found[path] == 0 {
 			t.Errorf("%s no longer reads a role; drop its allowance of %d", path, kept)
 		}
+	}
+}
+
+// countRoleChecks adds, per source file under root, the lines that read a role.
+func countRoleChecks(t *testing.T, root string, found map[string]int) {
+	t.Helper()
+	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return err
+		}
+		if count := roleCheckLines(t, path); count > 0 {
+			found[filepath.ToSlash(strings.TrimPrefix(path, "../../"))] = count
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 

@@ -13,7 +13,6 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/authz"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/orgguard"
-	"github.com/excalibase/provisioning-poc/internal/routepolicy"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
@@ -79,7 +78,7 @@ func (h *ContainerProjectHandler) Create(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	member, err := h.orgs.GetOrgMember(r.Context(), req.OrgID, user.ID)
-	if err != nil || member == nil || !routepolicy.RoleHolds(member.Role, authz.ProjectCreate) {
+	if err != nil || member == nil || !roleHolds(member.Role, authz.ProjectCreate) {
 		httpError(w, "insufficient org role to create a project (owner/admin required)", http.StatusForbidden)
 		return
 	}
@@ -237,7 +236,7 @@ func (h *ContainerProjectHandler) containerForCaller(w http.ResponseWriter, r *h
 		return nil, false
 	}
 	member, err := h.orgs.GetOrgMember(r.Context(), container.OrgID, user.ID)
-	if err != nil || member == nil || !routepolicy.RoleHolds(member.Role, action) {
+	if err != nil || member == nil || !roleHolds(member.Role, action) {
 		code := http.StatusNotFound
 		if err == nil && member != nil {
 			code = http.StatusForbidden

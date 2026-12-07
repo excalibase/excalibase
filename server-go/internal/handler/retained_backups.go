@@ -10,7 +10,6 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/authz"
-	"github.com/excalibase/provisioning-poc/internal/routepolicy"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
@@ -76,7 +75,7 @@ func (h *RetainedBackupsHandler) authorize(w http.ResponseWriter, r *http.Reques
 		httpError(w, errOrgNotFound, http.StatusNotFound)
 		return false
 	}
-	if !routepolicy.RoleHolds(member.Role, authz.BackupListRetained) {
+	if !roleHolds(member.Role, authz.BackupListRetained) {
 		httpError(w, errHeldBackupsAdminOnly, http.StatusForbidden)
 		return false
 	}
