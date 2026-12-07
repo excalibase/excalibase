@@ -25,6 +25,13 @@ type ReplicaPromoter interface {
 	PromoteReplica(projectID string, promotion Promotion, maxProjects int) error
 }
 
+// PromotionMarkLister lists the rows marked as being promoted (current_stage PROMOTING), so a resume reads those and
+// not every project of the platform. No index backs it and none is needed: the table is small, and only the marked
+// rows leave the database.
+type PromotionMarkLister interface {
+	FindMarkedPromotions() ([]*domain.DatabaseInstance, error)
+}
+
 // Promotion is what the row records as the replica becomes a primary: the owner login it now has, and the backups
 // it was set up with (nil leaves backups as they were, which is none).
 type Promotion struct {
@@ -61,4 +68,20 @@ func AdmitPromotion(instances map[string]*domain.DatabaseInstance, projectID str
 		promoted.BackupEnabled, promoted.BackupSchedule, promoted.BackupRetentionDays = &enabled, backup.Schedule, &days
 	}
 	return promoted, nil
+}
+
+// markedPromotions are copies of the rows in instances that are marked as being promoted.
+func markedPromotions(instances map[string]*domain.DatabaseInstance) []*domain.DatabaseInstance {
+	marked := make([]*domain.DatabaseInstance, 0)
+	for _, inst := range instances {
+		if inst.CurrentStage == domain.StagePromoting {
+			marked = append(marked, inst.Clone())
+		}
+	}
+	return marked
+}
+
+// MarkedPromotions is markedPromotions for the in-memory stores outside this package.
+func MarkedPromotions(instances map[string]*domain.DatabaseInstance) []*domain.DatabaseInstance {
+	return markedPromotions(instances)
 }
