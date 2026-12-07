@@ -92,7 +92,7 @@ function recorded(): Call[] {
 describe('the route policy reader', () => {
   test('reads every table row, so a row it cannot parse cannot hide', () => {
     const { rows, tableRows } = policyRows();
-    expect(rows.length).toBe(tableRows);
+    expect(rows).toHaveLength(tableRows);
   });
 
   test('resolves rows built from a shared path and a suffix', () => {
