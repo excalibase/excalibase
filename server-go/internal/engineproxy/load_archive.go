@@ -35,6 +35,8 @@ const (
 const (
 	ociLayoutFile = "oci-layout"
 	ociIndexFile  = "index.json"
+	// sha256Prefix starts every digest a load's blobs are named by.
+	sha256Prefix = "sha256:"
 	// dockerManifestFile is what Docker's own image store loads from, the docker-save format.
 	dockerManifestFile = "manifest.json"
 )
@@ -139,7 +141,7 @@ func (a *loadedArchive) copyEntry(tw *tar.Writer, tr io.Reader, header *tar.Head
 	case name == ociIndexFile:
 		return a.copyIndex(tw, tr, header.Size)
 	case loadBlobPath.MatchString(name):
-		return a.copyBlob(tw, tr, "sha256:"+loadBlobPath.FindStringSubmatch(name)[1], header.Size)
+		return a.copyBlob(tw, tr, sha256Prefix+loadBlobPath.FindStringSubmatch(name)[1], header.Size)
 	case name == dockerManifestFile:
 		return a.copyDockerManifest(tw, tr, header.Size)
 	case name == "repositories":
@@ -252,7 +254,7 @@ func (a *loadedArchive) copyBlob(tw *tar.Writer, tr io.Reader, digest string, si
 }
 
 func (a *loadedArchive) verified(digest string, sum hash.Hash) error {
-	if "sha256:"+hex.EncodeToString(sum.Sum(nil)) != digest {
+	if sha256Prefix+hex.EncodeToString(sum.Sum(nil)) != digest {
 		return refuse("the image archive's blob %s does not hash to its name", digest)
 	}
 	a.blobs[digest] = true
@@ -332,7 +334,7 @@ func (a *loadedArchive) copyDockerManifest(tw *tar.Writer, tr io.Reader, size in
 }
 
 func blobName(digest string) string {
-	return "blobs/sha256/" + strings.TrimPrefix(digest, "sha256:")
+	return "blobs/sha256/" + strings.TrimPrefix(digest, sha256Prefix)
 }
 
 // complete holds the archive to a whole image: the layout file, the index, the manifest, its config, every
