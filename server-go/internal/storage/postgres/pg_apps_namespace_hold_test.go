@@ -125,6 +125,50 @@ func TestThePauseThatStartsADeletionIsRefusedBesideALiveSibling(t *testing.T) {
 	}
 }
 
+// A deletion of a database already paused, or of one whose upgrade is left open, is recorded by its pause
+// reason before anything stops; the store refuses that record as it refuses a pause for deletion.
+func TestRecordingADeletionOnAPausedOrUpgradingDatabaseIsHeldBySiblings(t *testing.T) {
+	for _, status := range []domain.ProvisioningStage{domain.StatusPaused, domain.StatusUpgrading} {
+		t.Run(string(status), func(t *testing.T) {
+			store, first, _, _ := legacyWithSibling(t)
+			if err := setStatus(t, store, first, status); err != nil {
+				t.Fatalf("set %s: %v", status, err)
+			}
+			first.PauseReason = pauseReasonDeletion
+
+			if err := setStatus(t, store, first, status); heldBy(t, err) == "" {
+				t.Fatal("the deletion was recorded beside a sibling")
+			}
+			row, _ := store.FindByProjectID(first.ProjectID)
+			if row.Status != string(status) || row.PauseReason != "" {
+				t.Fatalf("first row %s (reason %q) after a refused record", row.Status, row.PauseReason)
+			}
+		})
+	}
+}
+
+// The cancel's guard is answered before the cancel starts anything again, and the check writes nothing.
+func TestTheCancelCheckRefusesWhileTheProjectsOwnDatabaseIsDeleted(t *testing.T) {
+	store, first, second, _ := legacyWithSibling(t)
+	if err := setStatus(t, store, second, domain.StatusPendingDeletion); err != nil {
+		t.Fatalf("schedule the sibling: %v", err)
+	}
+	if err := store.CheckDeletionCancel(context.Background(), second.ProjectID); err != nil {
+		t.Fatalf("cancel check while the first database stays: %v", err)
+	}
+	if _, err := store.db.Exec(`UPDATE database_instances SET status = 'DELETING' WHERE project_id = $1`, first.ProjectID); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := store.CheckDeletionCancel(context.Background(), second.ProjectID); !errors.Is(err, storage.ErrProjectDeleting) {
+		t.Fatalf("cancel check: got %v, want ErrProjectDeleting", err)
+	}
+	row, _ := store.FindByProjectID(second.ProjectID)
+	if row.Status != string(domain.StatusPendingDeletion) {
+		t.Fatalf("the check left the sibling %s", row.Status)
+	}
+}
+
 func TestAPauseThatStartsNoDeletionIsNotHeldBySiblings(t *testing.T) {
 	store, first, _, _ := legacyWithSibling(t)
 	first.PauseReason = "idle"

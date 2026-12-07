@@ -140,9 +140,10 @@ func TestNoDatabaseIsAddedWhileTheAppsNamespaceDatabaseLeaves(t *testing.T) {
 		status domain.ProvisioningStage
 		reason string
 	}{
-		"pausing for deletion": {domain.StatusPausing, pauseReasonDeletion},
-		"paused for deletion":  {domain.StatusPaused, pauseReasonDeletion},
-		"scheduled":            {domain.StatusPendingDeletion, ""},
+		"pausing for deletion":      {domain.StatusPausing, pauseReasonDeletion},
+		"paused for deletion":       {domain.StatusPaused, pauseReasonDeletion},
+		"upgrade left for deletion": {domain.StatusUpgrading, pauseReasonDeletion},
+		"scheduled":                 {domain.StatusPendingDeletion, ""},
 	}
 	for name, state := range leaving {
 		t.Run(name, func(t *testing.T) {
@@ -156,6 +157,12 @@ func TestNoDatabaseIsAddedWhileTheAppsNamespaceDatabaseLeaves(t *testing.T) {
 func TestADatabasePausedForAnotherReasonDoesNotStopAnAdd(t *testing.T) {
 	if err := addBesideALeavingDatabase(t, domain.StatusPaused, "idle"); err != nil {
 		t.Fatalf("add beside an idle-paused database: %v", err)
+	}
+}
+
+func TestAnUpgradeNotRecordedForDeletionDoesNotStopAnAdd(t *testing.T) {
+	if err := addBesideALeavingDatabase(t, domain.StatusUpgrading, ""); err != nil {
+		t.Fatalf("add beside an upgrading database: %v", err)
 	}
 }
 
