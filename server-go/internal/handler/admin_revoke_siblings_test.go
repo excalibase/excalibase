@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -61,5 +62,64 @@ func TestAdmin_RevokeOrg_TearsAddedDatabasesDownBeforeTheProjectsOwn(t *testing.
 	}
 	if len(inner.insts) != 0 || !orgStore.deleted {
 		t.Fatalf("left behind: %v (org deleted: %v)", inner.insts, orgStore.deleted)
+	}
+}
+
+// containerReads records which databases' containers are read.
+type containerReads struct {
+	storage.ProjectWriteStore
+	read []string
+}
+
+func (c *containerReads) ProjectForDatabase(ctx context.Context, databaseID string) (*domain.Project, error) {
+	c.read = append(c.read, databaseID)
+	return c.ProjectWriteStore.ProjectForDatabase(ctx, databaseID)
+}
+
+// Revoking one org orders only that org's databases: no other org's container is read.
+func TestAdmin_RevokeOrg_ReadsOnlyTheRevokedOrgsContainers(t *testing.T) {
+	own := &domain.DatabaseInstance{ProjectID: "proj-own", OrgID: "org-9", DBType: domain.PostgreSQL, DeploymentMode: domain.ModeDocker, Namespace: "ctr-own"}
+	other := &domain.DatabaseInstance{ProjectID: "proj-other", OrgID: "org-7", DBType: domain.PostgreSQL, DeploymentMode: domain.ModeDocker, Namespace: "ctr-other"}
+	inner := &inMemoryInstanceStore{insts: map[string]*domain.DatabaseInstance{own.ProjectID: own, other.ProjectID: other}}
+	projects := fakestore.NewProjects()
+	for _, inst := range []*domain.DatabaseInstance{own, other} {
+		seedContainer(t, projects, inst)
+	}
+	containers := &containerReads{ProjectWriteStore: projects}
+	provSvc := newDockerProvSvc(t, inner)
+	provSvc.SetContainerStore(containers)
+	orgStore := &adminOrgStore{org: &domain.Org{ID: "org-9", Slug: "acme"}}
+	h := NewAdminHandler(provSvc, inner, orgStore, &captureAudit{}, nil, "", nil)
+
+	r := chi.NewRouter()
+	r.Delete("/api/admin/orgs/{orgId}", h.RevokeOrg)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest("DELETE", "/api/admin/orgs/org-9?cascade=true", strings.NewReader(revokeReasonBody)))
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("revoke: %d %s", w.Code, w.Body)
+	}
+	if slices.Contains(containers.read, other.ProjectID) {
+		t.Fatalf("containers read %v, want none of another org's", containers.read)
+	}
+	if !slices.Contains(containers.read, own.ProjectID) {
+		t.Fatalf("containers read %v, want the revoked org's database ordered", containers.read)
+	}
+	if _, kept := inner.insts[other.ProjectID]; !kept || len(inner.insts) != 1 {
+		t.Fatalf("left %v, want only the other org's database", inner.insts)
+	}
+}
+
+func seedContainer(t *testing.T, projects *fakestore.Projects, inst *domain.DatabaseInstance) {
+	t.Helper()
+	project := &domain.Project{OrgID: inst.OrgID, Name: inst.ProjectID, Namespace: inst.Namespace, Status: domain.ProjectActive}
+	err := projects.WithV2Writer(context.Background(), func(w storage.ProjectWriter) error {
+		if err := w.CreateProject(context.Background(), project); err != nil {
+			return err
+		}
+		return w.InsertDatabase(context.Background(), inst, project.ID)
+	})
+	if err != nil {
+		t.Fatalf("seed the container of %s: %v", inst.ProjectID, err)
 	}
 }
