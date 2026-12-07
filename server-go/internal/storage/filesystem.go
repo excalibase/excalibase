@@ -396,6 +396,15 @@ func (s *FileSystemStore) FindAll() ([]*domain.DatabaseInstance, error) {
 	return result, nil
 }
 
+var _ PromotionMarkLister = (*FileSystemStore)(nil)
+
+// FindMarkedPromotions lists the rows marked as being promoted. See storage.PromotionMarkLister.
+func (s *FileSystemStore) FindMarkedPromotions() ([]*domain.DatabaseInstance, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return markedPromotions(s.cache), nil
+}
+
 func (s *FileSystemStore) Delete(projectID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

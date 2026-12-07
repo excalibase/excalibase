@@ -626,3 +626,13 @@ func (s *Instances) PromoteReplica(projectID string, promotion storage.Promotion
 }
 
 var _ storage.ReplicaPromoter = (*Instances)(nil)
+
+var _ storage.PromotionMarkLister = (*Instances)(nil)
+
+// FindMarkedPromotions lists the rows marked as being promoted. See storage.PromotionMarkLister.
+func (s *Instances) FindMarkedPromotions() ([]*domain.DatabaseInstance, error) {
+	if s.Err != nil {
+		return nil, s.Err
+	}
+	return storage.MarkedPromotions(s.Items), nil
+}

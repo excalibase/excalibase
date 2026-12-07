@@ -39,9 +39,9 @@ type ProvisioningService struct {
 	projectCap ProjectCap
 	// reserver admits and records a database resize before the cluster changes (EXC-901); nil skips it.
 	reserver storage.ProjectBudgetStore
-	// orgGuard refuses new projects and databases for an organisation whose
-	// owner is abuse-suspended (EXC-843); nil allows all.
-	orgGuard *orgguard.Guard
+	// orgGuard refuses new projects and databases for an organisation whose owner is abuse-suspended (EXC-843); nil allows all.
+	orgGuard   *orgguard.Guard
+	promotions promotionHooks
 	// singleHostLogs reads a single host's database container logs (EXC-670); nil refuses the search.
 	singleHostLogs SingleHostLogs
 	// hostLogStore is a single host's Loki (EXC-672); empty reads the engine log only.
