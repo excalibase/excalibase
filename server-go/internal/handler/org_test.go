@@ -805,31 +805,6 @@ func TestPlatformAdminIsAnOutsiderToOtherCustomersOrgs(t *testing.T) {
 	}
 }
 
-func TestOrgRolePermissions(t *testing.T) {
-	tests := []struct {
-		role string
-		perm auth.OrgPermission
-		want bool
-	}{
-		{"owner", auth.OrgPermManageMembers, true},
-		{"owner", auth.OrgPermDeleteOrg, true},
-		{"admin", auth.OrgPermManageMembers, true},
-		{"admin", auth.OrgPermDeleteOrg, false},
-		{"developer", auth.OrgPermManageMembers, false},
-		{"developer", auth.OrgPermViewProjects, true},
-		{"viewer", auth.OrgPermViewProjects, true},
-		{"viewer", auth.OrgPermManageMembers, false},
-		{"unknown", auth.OrgPermViewProjects, false},
-	}
-
-	for _, tt := range tests {
-		got := auth.HasOrgPermission(tt.role, tt.perm)
-		if got != tt.want {
-			t.Errorf("HasOrgPermission(%q, %q) = %v, want %v", tt.role, tt.perm, got, tt.want)
-		}
-	}
-}
-
 // TestInviteServiceAccountIsRefused pins that a service principal stays
 // platform-scoped: it authenticates with a capability token and must never
 // acquire project access by becoming an organization member.

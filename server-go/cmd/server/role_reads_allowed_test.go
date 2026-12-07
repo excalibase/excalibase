@@ -46,8 +46,7 @@ var roleReadsAllowed = map[string]string{
 	"internal/routepolicy:expectTenant":          whyTable,
 	"internal/routepolicy:platformAdminOutsider": whyTable,
 
-	"internal/service:CrashStopMail.AppStopped": "picks the owners to mail",
-	"internal/service:ownerAddresses":           "picks the owners to mail",
+	"internal/service:ownerAddresses": "picks the owners to mail",
 
 	"internal/storage/postgres:(package)":             whyStore,
 	"internal/storage/postgres:Store.AddOrgMember":    whyStore,
