@@ -11,7 +11,7 @@ import (
 // replica mode, so the first statements that follow can meet "the database system is shutting down". That is a
 // moment, not a failure: the promotion waits it out instead of ending as unfinished.
 func TestPromoteReplica_WaitsOutTheRestartThatFollowsTheSwitch(t *testing.T) {
-	for _, restarting := range []string{"the database system is shutting down", "the database system is starting up", "the database system is not yet accepting connections"} {
+	for _, restarting := range []string{"the database system is shutting down", "the database system is starting up", "the database system is not yet accepting connections", `unable to upgrade connection: container not found ("postgres")`} {
 		t.Run(restarting, func(t *testing.T) {
 			p := newPromotable(t)
 			var refused atomic.Int32

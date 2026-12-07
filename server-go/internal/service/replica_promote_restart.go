@@ -8,9 +8,9 @@ import (
 	"time"
 )
 
-// restartingDatabase are the words of a database that is going down or coming up: a statement that meets one is
+// restartingDatabase are the words of a database that is going down or coming up (or whose container is being replaced): a statement that meets one is
 // asked again, one that meets anything else is not.
-var restartingDatabase = []string{"the database system is", ".s.PGSQL.5432: No such file or directory"}
+var restartingDatabase = []string{"the database system is", ".s.PGSQL.5432: No such file or directory", "container not found"}
 
 func isRestarting(err error) bool {
 	if err == nil {
