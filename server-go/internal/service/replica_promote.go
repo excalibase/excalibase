@@ -44,6 +44,26 @@ const inRecoverySQL = "SELECT pg_is_in_recovery()"
 // Every step after the switch can be repeated, so a promotion that stopped half way is finished by asking again;
 // until the row flips, the replica is still listed as one. It never runs by itself, and nothing here can be undone.
 func (s *ProvisioningService) PromoteReadReplica(ctx context.Context, sourceID, replicaID string) (*domain.DatabaseInstance, error) {
+	prepared, err := s.preparePromotion(ctx, sourceID, replicaID)
+	if err != nil {
+		return nil, err
+	}
+	defer prepared.release()
+	return s.completePromotion(context.WithoutCancel(ctx), prepared)
+}
+
+// preparedPromotion is a promotion that passed every check and holds the replica's lease: nothing has changed yet.
+// Whoever holds it must call release.
+type preparedPromotion struct {
+	promoter storage.ReplicaPromoter
+	source   *domain.DatabaseInstance
+	replica  *domain.DatabaseInstance
+	backup   *promotionBackup
+	release  func()
+}
+
+// preparePromotion refuses what cannot be promoted, before anything is changed, and takes the lease.
+func (s *ProvisioningService) preparePromotion(ctx context.Context, sourceID, replicaID string) (*preparedPromotion, error) {
 	promoter, ok := s.store.(storage.ReplicaPromoter)
 	if !ok || s.k8sClient == nil || s.vault == nil || s.credVerifier == nil || !s.ReplicaBuilderWired() {
 		return nil, ErrReplicaPromoteUnavailable
@@ -52,35 +72,56 @@ func (s *ProvisioningService) PromoteReadReplica(ctx context.Context, sourceID, 
 	if err != nil {
 		return nil, err
 	}
+	if _, err = s.promotionReplica(source, replicaID); err != nil {
+		return nil, err
+	}
+	runners, ok := s.claimer().(promotionRunnerClaimer)
+	if !ok {
+		return nil, ErrReplicaPromoteUnavailable
+	}
+	held, releaseLifecycle, err := s.holdProject(ctx, replicaID, OperationPromote, requireActive)
+	if err != nil {
+		return nil, err
+	}
+	releaseRunner, claimed, err := runners.ClaimPromotionRunner(ctx, replicaID)
+	if err != nil || !claimed {
+		releaseLifecycle()
+		return nil, errors.Join(ErrProjectOperationRunning, err)
+	}
+	release := func() { releaseRunner(); releaseLifecycle() }
+	prepared := &preparedPromotion{promoter: promoter, source: source, release: release}
+	if prepared.replica, prepared.backup, err = s.checkUnderLease(ctx, source, held.ProjectID); err != nil {
+		release()
+		return nil, err
+	}
+	return prepared, nil
+}
+
+// checkUnderLease reads the replica as it is under the lease, not as it was read before it, and checks it.
+func (s *ProvisioningService) checkUnderLease(ctx context.Context, source *domain.DatabaseInstance, replicaID string) (*domain.DatabaseInstance, *promotionBackup, error) {
 	replica, err := s.promotionReplica(source, replicaID)
 	if err != nil {
-		return nil, err
-	}
-	held, release, err := s.holdProject(ctx, replicaID, OperationPromote, requireActive)
-	if err != nil {
-		return nil, err
-	}
-	defer release()
-	// The row as it is under the lease, not as it was read before it.
-	if replica, err = s.promotionReplica(source, held.ProjectID); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := s.checkPromotable(ctx, replica, source); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	backup, err := s.promotionBackupPlan(ctx, replica)
-	if err != nil {
-		return nil, err
-	}
-	ctx = context.WithoutCancel(ctx)
-	if err := s.promoteInCluster(ctx, replica, source, backup); err != nil {
+	return replica, backup, err
+}
+
+// completePromotion runs a prepared promotion to its end. It does not release the lease.
+func (s *ProvisioningService) completePromotion(ctx context.Context, prepared *preparedPromotion) (*domain.DatabaseInstance, error) {
+	replica, source := prepared.replica, prepared.source
+	if err := s.promoteInCluster(ctx, replica, source, prepared.backup); err != nil {
 		return nil, fmt.Errorf(wrappedPair, ErrPromotionUnfinished, err)
 	}
 	limit, err := s.promotionLimit(ctx, source)
 	if err != nil {
 		return nil, fmt.Errorf(wrappedPair, ErrPromotionUnfinished, err)
 	}
-	if err := promoter.PromoteReplica(replica.ProjectID, storage.Promotion{OwnerUsername: source.Username, Backup: backup.rowSettings()}, limit); err != nil {
+	promotion := storage.Promotion{OwnerUsername: source.Username, Backup: prepared.backup.rowSettings()}
+	if err := prepared.promoter.PromoteReplica(replica.ProjectID, promotion, limit); err != nil {
 		return nil, fmt.Errorf(wrappedPair, ErrPromotionUnfinished, s.promotionRefusal(err, limit, source))
 	}
 	s.dropStreamingSecrets(ctx, replica)
