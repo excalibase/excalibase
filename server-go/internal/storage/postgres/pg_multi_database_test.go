@@ -385,7 +385,8 @@ func TestSuspensionAndCreditPauseCoverEveryDatabaseOfAContainer(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, id := range []string{"proj-cover-1", "proj-cover-2"} {
-		if service := heldByID(held, id); service.ContainerID != container || service.ProjectID != id {
+		service := heldByID(held, id)
+		if service.ContainerID != container || service.ProjectID != id {
 			t.Fatalf("credit pause holds %+v for %s, want it as a database of %s", service, id, container)
 		}
 	}

@@ -215,7 +215,8 @@ func TestCancelDeletionErrorStatuses(t *testing.T) {
 
 func TestTheSiblingHoldingADeletionIsShownToTheCustomer(t *testing.T) {
 	inst := &domain.DatabaseInstance{ProjectID: "p1", Namespace: "org1-p1", DeletionHeldBy: "p2"}
-	if got := visibleTo(userContext("user"), inst).DeletionHeldBy; got != "p2" {
+	got := visibleTo(userContext("user"), inst).DeletionHeldBy
+	if got != "p2" {
 		t.Fatalf("deletionHeldBy %q, want the sibling's id", got)
 	}
 }

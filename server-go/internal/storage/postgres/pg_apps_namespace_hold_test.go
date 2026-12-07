@@ -40,7 +40,8 @@ func TestTheFirstDatabaseIsNotClaimedWhileARescheduledSiblingCanStillBeCancelled
 
 	_, err := store.BeginDeletion(first.ProjectID, nil)
 
-	if got := heldBy(t, err); got != second.ProjectID {
+	got := heldBy(t, err)
+	if got != second.ProjectID {
 		t.Fatalf("held by %q, want %q", got, second.ProjectID)
 	}
 	if err := setStatus(t, store, second, domain.StatusPaused); err != nil {
