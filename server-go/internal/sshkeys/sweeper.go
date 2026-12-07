@@ -42,7 +42,14 @@ func (s *Sweeper) Run(ctx context.Context) {
 	}
 }
 
+// challengeRetention keeps a challenge for the hour its user's budget counts,
+// and past its own life, before it is deleted.
+const challengeRetention = 2 * time.Hour
+
 func (s *Sweeper) sweep(ctx context.Context) {
+	if _, err := s.store.PurgeChallenges(ctx, time.Now().UTC().Add(-challengeRetention)); err != nil {
+		log.Printf("ERROR: purge old ssh key challenges: %v", err)
+	}
 	revoked, err := s.store.RevokeForDeletedUsers(ctx, time.Now().UTC())
 	if err != nil {
 		log.Printf("ERROR: revoke ssh keys of deleted users: %v", err)

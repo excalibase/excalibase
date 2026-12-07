@@ -227,8 +227,10 @@ func TestNoActionMixesSecretAndPlainReads(t *testing.T) {
 
 func TestSSHKeyRowsNameTheirActions(t *testing.T) {
 	want := map[string]authz.Action{
-		get[0] + " /api/auth/ssh-keys/":        authz.SelfListSSHKeys,
-		del[0] + " /api/auth/ssh-keys/{keyId}": authz.SelfRevokeSSHKey,
+		get[0] + " /api/auth/ssh-keys/":           authz.SelfListSSHKeys,
+		del[0] + " /api/auth/ssh-keys/{keyId}":    authz.SelfRevokeSSHKey,
+		post[0] + " /api/auth/ssh-keys/challenge": authz.SelfChallengeSSHKey,
+		post[0] + " /api/auth/ssh-keys/":          authz.SelfAddSSHKey,
 	}
 	for _, row := range sshKeyRows {
 		key := row.Methods[0] + " " + row.Pattern

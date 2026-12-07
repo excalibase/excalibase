@@ -238,19 +238,21 @@ const (
 
 // What a caller does to their own account. Not granted by policy.
 const (
-	SelfAcceptInvite Action = "self:AcceptInvite"
-	SelfAcceptTerms  Action = "self:AcceptTerms"
-	SelfCreateKey    Action = "self:CreateKey"
-	SelfCreateOrg    Action = "self:CreateOrg"
-	SelfGet          Action = "self:Get"
-	SelfListKeys     Action = "self:ListKeys"
-	SelfListOrgs     Action = "self:ListOrgs"
-	SelfListSSHKeys  Action = "self:ListSSHKeys"
-	SelfManageMFA    Action = "self:ManageMFA"
-	SelfRevokeKey    Action = "self:RevokeKey"
-	SelfRevokeSSHKey Action = "self:RevokeSSHKey"
-	SelfRotateKey    Action = "self:RotateKey"
-	SelfVerifyEmail  Action = "self:VerifyEmail"
+	SelfAcceptInvite    Action = "self:AcceptInvite"
+	SelfAcceptTerms     Action = "self:AcceptTerms"
+	SelfAddSSHKey       Action = "self:AddSSHKey"
+	SelfChallengeSSHKey Action = "self:ChallengeSSHKey"
+	SelfCreateKey       Action = "self:CreateKey"
+	SelfCreateOrg       Action = "self:CreateOrg"
+	SelfGet             Action = "self:Get"
+	SelfListKeys        Action = "self:ListKeys"
+	SelfListOrgs        Action = "self:ListOrgs"
+	SelfListSSHKeys     Action = "self:ListSSHKeys"
+	SelfManageMFA       Action = "self:ManageMFA"
+	SelfRevokeKey       Action = "self:RevokeKey"
+	SelfRevokeSSHKey    Action = "self:RevokeSSHKey"
+	SelfRotateKey       Action = "self:RotateKey"
+	SelfVerifyEmail     Action = "self:VerifyEmail"
 )
 
 // Data that belongs to no tenant.

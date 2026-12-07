@@ -26,24 +26,29 @@ const (
 )
 
 type sshKeyService interface {
+	sshKeyAdder
 	List(ctx context.Context, userID string) ([]*sshkeys.Key, error)
 	Revoke(ctx context.Context, userID, id string) (*sshkeys.Key, error)
 }
 
 // SSHKeysHandler serves /api/auth/ssh-keys.
 type SSHKeysHandler struct {
-	keys  sshKeyService
-	audit auditWriter
+	keys     sshKeyService
+	audit    auditWriter
+	fresh    freshAuth
+	notifier sshKeyNotifier
 }
 
 func NewSSHKeysHandler(keys sshKeyService) *SSHKeysHandler { return &SSHKeysHandler{keys: keys} }
 
-// SetAuditLog records keys revoked; nil records nothing.
+// SetAuditLog records keys added and revoked; nil records nothing.
 func (h *SSHKeysHandler) SetAuditLog(audit auditWriter) { h.audit = audit }
 
 // Routes mounts under /api/auth/ssh-keys, which carries the session-only gate.
 func (h *SSHKeysHandler) Routes(r chi.Router) {
 	r.Get("/", h.list)
+	r.Post("/", h.add)
+	r.Post("/challenge", h.challenge)
 	r.Delete(sshKeyIDRoute, h.revoke)
 }
 
@@ -56,6 +61,11 @@ type sshKeyView struct {
 	ExpiresAt   *time.Time `json:"expiresAt,omitempty"`
 	LastUsedAt  *time.Time `json:"lastUsedAt,omitempty"`
 	LastUsedIP  string     `json:"lastUsedIp,omitempty"`
+}
+
+func viewOfSSHKey(key *sshkeys.Key) sshKeyView {
+	return sshKeyView{ID: key.ID, Name: key.Name, Algorithm: key.Algorithm, Fingerprint: key.Fingerprint,
+		CreatedAt: key.CreatedAt, ExpiresAt: key.ExpiresAt, LastUsedAt: key.LastUsedAt, LastUsedIP: key.LastUsedIP}
 }
 
 func (h *SSHKeysHandler) list(w http.ResponseWriter, r *http.Request) {
@@ -71,8 +81,7 @@ func (h *SSHKeysHandler) list(w http.ResponseWriter, r *http.Request) {
 	}
 	views := make([]sshKeyView, 0, len(keys))
 	for _, key := range keys {
-		views = append(views, sshKeyView{ID: key.ID, Name: key.Name, Algorithm: key.Algorithm, Fingerprint: key.Fingerprint,
-			CreatedAt: key.CreatedAt, ExpiresAt: key.ExpiresAt, LastUsedAt: key.LastUsedAt, LastUsedIP: key.LastUsedIP})
+		views = append(views, viewOfSSHKey(key))
 	}
 	writeJSON(w, map[string][]sshKeyView{"keys": views})
 }
@@ -93,7 +102,8 @@ func (h *SSHKeysHandler) revoke(w http.ResponseWriter, r *http.Request) {
 		writeSSHKeyError(w, "revoke", err)
 		return
 	}
-	h.auditRevoke(r, user.ID, key)
+	h.auditKey(r, auditActionSSHKeyRevoke, user.ID, key)
+	h.notify(user, key, false)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -106,18 +116,18 @@ func writeSSHKeyError(w http.ResponseWriter, op string, err error) {
 	httpError(w, "the SSH keys could not be read or changed", http.StatusInternalServerError)
 }
 
-// auditRevoke records a key revoked by its fingerprint, never its key material or its name.
-func (h *SSHKeysHandler) auditRevoke(r *http.Request, userID string, key *sshkeys.Key) {
+// auditKey records a key added or revoked by its fingerprint, never its key material or its name.
+func (h *SSHKeysHandler) auditKey(r *http.Request, action, userID string, key *sshkeys.Key) {
 	if h.audit == nil {
 		return
 	}
 	details, _ := json.Marshal(map[string]string{"fingerprint": key.Fingerprint, "algorithm": key.Algorithm})
 	now := time.Now()
 	entry := &domain.AuditEntry{
-		Action: "ssh_key.revoke", Resource: sshKeyAuditResource, ResourceID: key.ID,
+		Action: action, Resource: sshKeyAuditResource, ResourceID: key.ID,
 		Details: string(details), IPAddress: clientIP(r), Timestamp: &now, UserID: userID,
 	}
 	if err := h.audit.LogAudit(r.Context(), entry); err != nil {
-		log.Printf("ERROR: audit ssh_key.revoke on %s: %v", key.ID, err)
+		log.Printf(auditFailureFormat, action, key.ID, err)
 	}
 }

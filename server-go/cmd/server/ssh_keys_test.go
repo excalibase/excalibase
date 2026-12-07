@@ -23,6 +23,16 @@ func (emptySSHKeys) Revoke(_ context.Context, userID, id string) (*sshkeys.Key, 
 	return &sshkeys.Key{ID: id, UserID: userID}, nil
 }
 
+func (emptySSHKeys) NewChallenge(context.Context, string, string) (*sshkeys.Challenge, error) {
+	return &sshkeys.Challenge{}, nil
+}
+
+func (emptySSHKeys) CheckAdd(sshkeys.AddRequest) error { return nil }
+
+func (emptySSHKeys) Add(_ context.Context, req sshkeys.AddRequest) (*sshkeys.Key, error) {
+	return &sshkeys.Key{UserID: req.UserID}, nil
+}
+
 const sshKeysRoute = "/api/auth/ssh-keys/"
 
 // A signed-in session may list its own keys; an API token of any kind never may,
@@ -104,6 +114,38 @@ func TestSSHKeyRevoke_RefusesEveryTokenButASession(t *testing.T) {
 	} {
 		if code := revoke(token); code != http.StatusForbidden {
 			t.Errorf("token %s revoked a key: %d", name, code)
+		}
+	}
+}
+
+// Asking for a challenge and adding a key take a signed-in session only, like
+// the rest of the key routes; the add also fails closed with no fresh sign-in wired.
+func TestSSHKeyAddRoutes_RefuseEveryTokenButASession(t *testing.T) {
+	cfg := config.AppConfig{DeploymentMode: "selfhosted"}
+	router, who, admins := buildMatrixWith(t, cfg, func(deps *handlerDeps) {
+		deps.features = features.NewStatic(features.SSHBastion)
+	})
+	post := func(path, token string) int {
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"publicKey":"x"}`))
+		req.Header.Set("Authorization", "Bearer "+token)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	for path, sessionCode := range map[string]int{sshKeysRoute + "challenge": http.StatusOK, sshKeysRoute: http.StatusServiceUnavailable} {
+		if code := post(path, who[callerDeveloper]); code != sessionCode {
+			t.Errorf("a session on %s = %d, want %d", path, code, sessionCode)
+		}
+		if code := post(path, ""); code != http.StatusUnauthorized {
+			t.Errorf("anonymous on %s = %d", path, code)
+		}
+		for name, token := range map[string]string{
+			callerBoundElsewhere: who[callerBoundElsewhere], callerReadOnly: who[callerReadOnly],
+			callerAdminReadOnly: admins[callerAdminReadOnly], callerAdminWrite: admins[callerAdminWrite],
+		} {
+			if code := post(path, token); code != http.StatusForbidden {
+				t.Errorf("token %s on %s = %d, want 403", name, path, code)
+			}
 		}
 	}
 }
