@@ -58,8 +58,13 @@ LOGS_NETWORK=${HOST_FIREWALL_LOGS_NETWORK:-}
 LOGS_ENDPOINT=${HOST_FIREWALL_LOGS_ENDPOINT:-}
 # The wildcard on project bridges, and the network whose published web ports apps may reach.
 PROJECT_BRIDGES=${HOST_FIREWALL_PROJECT_BRIDGES:-}
-# The wildcard on function runtimes' bridges, under the project one, and what the engine proxy writes of their ports.
-FUNCTION_BRIDGES=${HOST_FIREWALL_FUNCTION_BRIDGES:-}
+# The wildcard on function runtimes' bridges, under the project one: on with it unless set to off, so an env that
+# predates the setting still holds them to their ports.
+case "${HOST_FIREWALL_FUNCTION_BRIDGES:-}" in
+  off) FUNCTION_BRIDGES= ;;
+  "") FUNCTION_BRIDGES=${PROJECT_BRIDGES:+${PROJECT_BRIDGES%+}z+} ;;
+  *) FUNCTION_BRIDGES=$HOST_FIREWALL_FUNCTION_BRIDGES ;;
+esac
 # The host ports the edge publishes.
 EDGE_PORTS=${HOST_FIREWALL_EDGE_PORTS:-80 443}
 EDGE_NETWORK=${HOST_FIREWALL_EDGE_NETWORK:-}

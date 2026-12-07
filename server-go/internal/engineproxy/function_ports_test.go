@@ -16,12 +16,19 @@ import (
 const functionNet = "excalibase-proj-fn-0123456789ab"
 
 func TestAFunctionBridgeIsUnderTheProjectWildcardAndNoProjectBridgeIsUnderItsOwn(t *testing.T) {
-	name := FunctionBridgeName(functionNet)
+	name := FunctionBridgeName(functionNet, "443")
 	if !strings.HasPrefix(name, ProjectBridgePrefix) || !strings.HasPrefix(name, FunctionBridgePrefix) || len(name) > 15 || !interfaceName.MatchString(name) {
 		t.Fatalf("function bridge %q", name)
 	}
-	if name == FunctionBridgeName("excalibase-proj-fn-ba9876543210") {
+	if name == FunctionBridgeName("excalibase-proj-fn-ba9876543210", "443") {
 		t.Fatal("two function networks share a bridge")
+	}
+	// A changed allowlist is a new bridge, which starts with no line in the firewall: closed, never the old ports.
+	if name == FunctionBridgeName(functionNet, "443,8443") || name == FunctionBridgeName(functionNet, "") {
+		t.Fatal("a network keeps its bridge across a change of ports")
+	}
+	if name != FunctionBridgeName(functionNet, "443") {
+		t.Fatal("the same network and ports name two bridges")
 	}
 	for _, network := range []string{"excalibase-proj-p1", "excalibase-proj-p2", functionNet} {
 		if strings.HasPrefix(ProjectBridgeName(network), FunctionBridgePrefix) {
@@ -55,12 +62,13 @@ func TestAFunctionNetworkWithARouteMustNameItsFunctionBridge(t *testing.T) {
 		labels   map[string]string
 		admitted bool
 	}{
-		{"its function bridge", functionNet, map[string]string{bridgeNameOption: FunctionBridgeName(functionNet)}, ports, true},
+		{"its function bridge", functionNet, map[string]string{bridgeNameOption: FunctionBridgeName(functionNet, "443")}, ports, true},
+		{"the bridge of other ports", functionNet, map[string]string{bridgeNameOption: FunctionBridgeName(functionNet, "8443")}, ports, false},
 		{"a project bridge", functionNet, map[string]string{bridgeNameOption: ProjectBridgeName(functionNet)}, ports, false},
 		{"no bridge name", functionNet, nil, ports, false},
-		{"a project network naming a function bridge", "excalibase-proj-p1", map[string]string{bridgeNameOption: FunctionBridgeName("excalibase-proj-p1")}, nil, false},
+		{"a project network naming a function bridge", "excalibase-proj-p1", map[string]string{bridgeNameOption: FunctionBridgeName("excalibase-proj-p1", "")}, nil, false},
 		{"ports on a project network", "excalibase-proj-p1", map[string]string{bridgeNameOption: ProjectBridgeName("excalibase-proj-p1")}, ports, false},
-		{"ports that are not ports", functionNet, map[string]string{bridgeNameOption: FunctionBridgeName(functionNet)}, map[string]string{FunctionEgressPortsLabel: "443 -j ACCEPT"}, false},
+		{"ports that are not ports", functionNet, map[string]string{bridgeNameOption: FunctionBridgeName(functionNet, "443 -j ACCEPT")}, map[string]string{FunctionEgressPortsLabel: "443 -j ACCEPT"}, false},
 	}
 	for _, c := range cases {
 		t.Run(c.label, func(t *testing.T) {
@@ -127,22 +135,24 @@ func fnNetworkJSON(name, bridge, ports string, function bool) map[string]any {
 func TestResolveFunctionPortsNamesEachFunctionBridgeAndItsPorts(t *testing.T) {
 	other := "excalibase-proj-fn-ba9876543210"
 	handler := networksEngine(t, []any{
-		fnNetworkJSON(functionNet, FunctionBridgeName(functionNet), "443,8443", true),
-		fnNetworkJSON(other, FunctionBridgeName(other), "80", true),
+		fnNetworkJSON(functionNet, FunctionBridgeName(functionNet, "443,8443"), "443,8443", true),
+		fnNetworkJSON(other, FunctionBridgeName(other, "80"), "80", true),
+		// The bridge of other ports: the label changed under it, so no line, and it stays closed.
+		fnNetworkJSON("excalibase-proj-fn-444444444444", FunctionBridgeName("excalibase-proj-fn-444444444444", "443"), "80", true),
 		// No ports: an internal runtime, nothing to let through.
-		fnNetworkJSON("excalibase-proj-fn-111111111111", FunctionBridgeName("excalibase-proj-fn-111111111111"), "", true),
+		fnNetworkJSON("excalibase-proj-fn-111111111111", FunctionBridgeName("excalibase-proj-fn-111111111111", ""), "", true),
 		// A bridge off the function wildcard is not one the firewall can hold to ports: no line, so it stays closed.
 		fnNetworkJSON("excalibase-proj-fn-222222222222", ProjectBridgeName("excalibase-proj-fn-222222222222"), "443", true),
 		// Not a function network, whatever its labels say.
 		fnNetworkJSON("excalibase-proj-p1", ProjectBridgeName("excalibase-proj-p1"), "443", false),
-		fnNetworkJSON("someone-elses-fn-333333333333", FunctionBridgeName("someone-elses-fn-333333333333"), "443", true),
+		fnNetworkJSON("someone-elses-fn-333333333333", FunctionBridgeName("someone-elses-fn-333333333333", "443"), "443", true),
 	})
 	lines, err := handler.ResolveFunctionPorts(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{FunctionBridgeName(functionNet) + " 443,8443", FunctionBridgeName(other) + " 80"}
-	if FunctionBridgeName(other) < FunctionBridgeName(functionNet) {
+	want := []string{FunctionBridgeName(functionNet, "443,8443") + " 443,8443", FunctionBridgeName(other, "80") + " 80"}
+	if FunctionBridgeName(other, "80") < FunctionBridgeName(functionNet, "443,8443") {
 		want[0], want[1] = want[1], want[0]
 	}
 	if strings.Join(lines, "\n") != strings.Join(want, "\n") {
@@ -153,7 +163,7 @@ func TestResolveFunctionPortsNamesEachFunctionBridgeAndItsPorts(t *testing.T) {
 // What cannot be read is never guessed at: a bad label is an error and gives no line, and an engine
 // that does not answer gives none at all.
 func TestResolveFunctionPortsGuessesNothing(t *testing.T) {
-	handler := networksEngine(t, []any{fnNetworkJSON(functionNet, FunctionBridgeName(functionNet), "443 -j ACCEPT", true)})
+	handler := networksEngine(t, []any{fnNetworkJSON(functionNet, FunctionBridgeName(functionNet, "443 -j ACCEPT"), "443 -j ACCEPT", true)})
 	if lines, err := handler.ResolveFunctionPorts(context.Background()); err == nil || len(lines) != 0 {
 		t.Fatalf("a bad label resolved %v (err %v)", lines, err)
 	}
@@ -169,11 +179,16 @@ func TestAFunctionRuntimeStartsOnlyOnItsFunctionBridge(t *testing.T) {
 		mode: functionNet, policy: "no", status: "created"}
 	engine, handler, _ := restartProxy(t, map[string]*restartContainer{"fn": runtime, testFirewall: firewall("running", "healthy")})
 	engine.networks = map[string]map[string]any{functionNet: {"Driver": "bridge", "Internal": false,
+		"Labels":  map[string]string{FunctionEgressPortsLabel: "443"},
 		"Options": map[string]string{bridgeNameOption: ProjectBridgeName(functionNet)}}}
 	if resp := serve(t, handler, http.MethodPost, "/containers/fn/start", ""); resp.StatusCode != http.StatusServiceUnavailable {
 		t.Fatalf("start answered %d on a project bridge", resp.StatusCode)
 	}
-	engine.networks[functionNet]["Options"] = map[string]string{bridgeNameOption: FunctionBridgeName(functionNet)}
+	engine.networks[functionNet]["Options"] = map[string]string{bridgeNameOption: FunctionBridgeName(functionNet, "80")}
+	if resp := serve(t, handler, http.MethodPost, "/containers/fn/start", ""); resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("start answered %d on the bridge of other ports", resp.StatusCode)
+	}
+	engine.networks[functionNet]["Options"] = map[string]string{bridgeNameOption: FunctionBridgeName(functionNet, "443")}
 	if resp := serve(t, handler, http.MethodPost, "/containers/fn/start", ""); resp.StatusCode/100 != 2 {
 		t.Fatalf("start answered %d on its function bridge", resp.StatusCode)
 	}

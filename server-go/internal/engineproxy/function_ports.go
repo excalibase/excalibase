@@ -30,16 +30,18 @@ const maxEgressPorts = 64
 // FunctionPortsFileName is written in the bridges file's directory, which the firewall mounts.
 const FunctionPortsFileName = "functions"
 
-// FunctionBridgeName is the interface of a function runtime's network: 15 characters, the kernel's limit.
-func FunctionBridgeName(network string) string {
-	sum := sha256.Sum256([]byte(network))
+// FunctionBridgeName is the interface of a function runtime's network: 15 characters, the kernel's limit. The
+// ports are in it, so a network remade for another allowlist is a new bridge, which the firewall holds closed until
+// its line is written, never one that keeps the old ports a moment longer.
+func FunctionBridgeName(network, ports string) string {
+	sum := sha256.Sum256([]byte(network + "|" + ports))
 	return FunctionBridgePrefix + hex.EncodeToString(sum[:])[:9]
 }
 
-// bridgeNameFor is the one bridge a network under the prefix may name.
-func (p Policy) bridgeNameFor(network string) string {
+// bridgeNameFor is the one bridge a network under the prefix, with these labels, may name.
+func (p Policy) bridgeNameFor(network string, labels map[string]string) string {
 	if p.isFunctionNetwork(network) {
-		return FunctionBridgeName(network)
+		return FunctionBridgeName(network, labels[FunctionEgressPortsLabel])
 	}
 	return ProjectBridgeName(network)
 }
@@ -112,7 +114,7 @@ func (h *Handler) ResolveFunctionPorts(ctx context.Context) ([]string, error) {
 			continue
 		}
 		bridge := network.Options[bridgeNameOption]
-		if bridge != FunctionBridgeName(network.Name) {
+		if bridge != FunctionBridgeName(network.Name, raw) {
 			continue
 		}
 		ports, err := ParseEgressPorts(raw)
@@ -129,4 +131,16 @@ func (h *Handler) ResolveFunctionPorts(ctx context.Context) ([]string, error) {
 func (h *Handler) isFunctionRuntimeNetwork(network listedNetwork) bool {
 	return h.policy.isFunctionNetwork(network.Name) && network.Labels[h.policy.ManagedLabel] == "true" &&
 		network.Labels[componentLabel] == ComponentFunctionRuntime
+}
+
+// stringLabels reads a create body's labels; one that is not a string is none.
+func stringLabels(raw any) map[string]string {
+	labels, _ := raw.(map[string]any)
+	read := make(map[string]string, len(labels))
+	for key, value := range labels {
+		if text, ok := value.(string); ok {
+			read[key] = text
+		}
+	}
+	return read
 }

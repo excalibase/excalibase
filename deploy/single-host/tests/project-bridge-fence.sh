@@ -155,9 +155,9 @@ FROM_B=$(probe app-b)
 
 # EXC-965: a function runtime's network, on its own bridge under the function wildcard, reaches off the host only on
 # the TCP ports the engine proxy wrote for it; before a line names it, its first instruction reaches no port at all.
-fn_bridge_name() { printf 'exnetz%s' "$(printf '%s' "$1" | sha256sum | cut -c1-9)"; }
+fn_bridge_name() { printf 'exnetz%s' "$(printf '%s|%s' "$1" "$2" | sha256sum | cut -c1-9)"; }
 FN_NET=excalibase-net-fn-0123456789ab
-FN_BRIDGE=$(fn_bridge_name "$FN_NET")
+FN_BRIDGE=$(fn_bridge_name "$FN_NET" 80)
 d exec -d up-inet python -c "$SERVE" 8080
 d network create --driver bridge -o "com.docker.network.bridge.name=$FN_BRIDGE" $LABELS --label excalibase.component=function-runtime \
   --label excalibase.egress-ports=80 "$FN_NET" >/dev/null

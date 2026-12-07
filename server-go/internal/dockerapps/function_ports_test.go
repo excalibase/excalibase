@@ -1,8 +1,12 @@
 package dockerapps
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log"
+	"os"
+	"strings"
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/engineproxy"
@@ -23,8 +27,8 @@ func TestARuntimeWithARouteIsOnItsFunctionBridgeAndCarriesItsAllowlistsPorts(t *
 	}
 	name := host.networkName(functionScope)
 	options := engine.networks[name].options
-	if got := options.Options[bridgeNameOption]; got != engineproxy.FunctionBridgeName(name) {
-		t.Fatalf("bridge %q, want the function bridge %q", got, engineproxy.FunctionBridgeName(name))
+	if got := options.Options[bridgeNameOption]; got != engineproxy.FunctionBridgeName(name, "443,8443") {
+		t.Fatalf("bridge %q, want the function bridge %q", got, engineproxy.FunctionBridgeName(name, "443,8443"))
 	}
 	if got := options.Labels[engineproxy.FunctionEgressPortsLabel]; got != "443,8443" {
 		t.Fatalf("ports label %q, want 443,8443", got)
@@ -61,11 +65,14 @@ func TestTheNetworkIsRemadeWhenItsPortsOrItsBridgeDiffer(t *testing.T) {
 	if got := engine.networks[name].options.Labels[engineproxy.FunctionEgressPortsLabel]; got != "443,8443" {
 		t.Fatalf("ports %q after the allowlist gained 8443", got)
 	}
+	if got := engine.networks[name].options.Options[bridgeNameOption]; got != engineproxy.FunctionBridgeName(name, "443,8443") {
+		t.Fatalf("bridge %q after the allowlist gained 8443: a new allowlist must start on a new, closed bridge", got)
+	}
 	engine.networks[name].options.Options = FencedBridgeOptions(name)
 	if err := host.Ensure(ctx, functionScope, wider); err != nil {
 		t.Fatal(err)
 	}
-	if got := engine.networks[name].options.Options[bridgeNameOption]; got != engineproxy.FunctionBridgeName(name) {
+	if got := engine.networks[name].options.Options[bridgeNameOption]; got != engineproxy.FunctionBridgeName(name, "443,8443") {
 		t.Fatalf("an older network's bridge %q was kept", got)
 	}
 	if runtimes := engine.functionsOn(name); len(runtimes) != 1 {
@@ -95,7 +102,13 @@ func TestARuntimeWithARouteIsNotMadeWhereNoFirewallHoldsItsPorts(t *testing.T) {
 		t.Fatalf("Ensure on Podman = %v, want ErrFunctionPortsUnguarded", err)
 	}
 	accepted, _ := functionRuntime(t, func(o *Options) { o.Egress, o.AcceptUnguardedEgress = true, true })
+	var logged bytes.Buffer
+	log.SetOutput(&logged)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
 	if err := accepted.Ensure(context.Background(), functionScope, functionSpec()); err != nil {
 		t.Fatalf("the operator accepted unguarded egress: %v", err)
+	}
+	if !strings.Contains(logged.String(), "WARN") || !strings.Contains(logged.String(), "APP_EGRESS_UNGUARDED") {
+		t.Fatalf("a runtime ran without its port limit and nothing said so: %q", logged.String())
 	}
 }

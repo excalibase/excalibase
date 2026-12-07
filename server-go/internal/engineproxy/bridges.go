@@ -49,6 +49,7 @@ type bridgeNetwork struct {
 	Driver   string
 	Internal bool
 	Options  map[string]string
+	Labels   map[string]string
 	IPAM     struct {
 		Config []struct{ Subnet, Gateway string }
 	}

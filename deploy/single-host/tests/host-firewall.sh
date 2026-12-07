@@ -287,6 +287,9 @@ for range in 169.254.0.0/16 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/1
   expected4="$expected4
 EXCALIBASE-APP -d $range -j DROP"
 done
+# EXC-965: on by default under the project wildcard, so an env without the setting still holds function bridges to ports.
+expected4="$expected4
+EXCALIBASE-APP -i exnetz+ -j EXCALIBASE-FN"
 [ "$app4" = "$expected4" ] || fail "IPv4 app chain:
 $app4"
 app6=$(grep '^EXCALIBASE-APP' "$WORK/v6.rules")
@@ -302,7 +305,8 @@ EXCALIBASE-APP -d fc00::/7 -j DROP
 EXCALIBASE-APP -d 64:ff9b::/96 -j DROP
 EXCALIBASE-APP -d 64:ff9b:1::/48 -j DROP
 EXCALIBASE-APP -d 2002::/16 -j DROP
-EXCALIBASE-APP -d ff00::/8 -j DROP"
+EXCALIBASE-APP -d ff00::/8 -j DROP
+EXCALIBASE-APP -i exnetz+ -j EXCALIBASE-FN"
 [ "$app6" = "$expected6" ] || fail "IPv6 app chain:
 $app6"
 # The rules alone answer for it: the health check holds, and fails once one is gone.
@@ -613,11 +617,17 @@ EXCALIBASE-FN -i exnetz0f9e8d7c6 -p tcp --dport 80 -j RETURN
 EXCALIBASE-FN -j DROP" ] || fail "$family function chain: $(fn_chain $family)"
 done
 fn_run check || fail "check with function bridges: $(cat "$WORK/out")"
-# Without the setting nothing of it is written, and a functions file is not even read: the app chain is as before.
+# Without the setting the default holds function bridges closed: no functions file, no port.
+reset
+rm -f "$WORK/functions"
+fenced "" || fail "fenced: $(cat "$WORK/out")"
+[ "$(fn_chain v4)" = "EXCALIBASE-FN -j DROP" ] || fail "the default let function bridges out: $(fn_chain v4)"
+# Only an explicit off writes nothing of it, and does not even read a functions file.
 reset
 echo 'not a line of ports' >"$WORK/functions"
-fenced "" || fail "fenced: $(cat "$WORK/out")"
-! grep -q 'EXCALIBASE-FN' "$WORK/v4.rules" || fail "a function chain with no function bridges"
+HOST_FIREWALL_FUNCTION_BRIDGES=off HOST_FIREWALL_PROJECT_BRIDGES=exnet+ HOST_FIREWALL_EDGE_NETWORK=excalibase-edge run ||
+  fail "function bridges off: $(cat "$WORK/out")"
+! grep -q 'EXCALIBASE-FN' "$WORK/v4.rules" || fail "a function chain with function bridges off"
 # A runtime removed with its network: the proxy drops its line, the check sees the chain stale, the next pass removes its ports.
 reset
 printf 'exnetza1b2c3d4e 443,8443\nexnetz0f9e8d7c6 80\n' >"$WORK/functions"

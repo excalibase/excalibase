@@ -2,6 +2,7 @@ package dockerapps
 
 import (
 	"errors"
+	"log"
 
 	"github.com/docker/docker/api/types/network"
 
@@ -32,10 +33,14 @@ func (f *FunctionRuntime) wantNetwork(spec k8s.DenoRuntimeSpec) functionNetwork 
 // requirePortFence fails closed: a route needs the bundle's firewall on a bridge it names, or the operator's yes.
 func (f *FunctionRuntime) requirePortFence(want functionNetwork) error {
 	opts := f.apps.opts
-	if want.internal || opts.AcceptUnguardedEgress || (opts.HostFirewall && !opts.Isolate) {
+	if want.internal || (opts.HostFirewall && !opts.Isolate) {
 		return nil
 	}
-	return ErrFunctionPortsUnguarded
+	if !opts.AcceptUnguardedEgress {
+		return ErrFunctionPortsUnguarded
+	}
+	log.Printf("WARN: function runtime with a route and no host firewall: it may reach any port, not only %s (APP_EGRESS_UNGUARDED=accept)", want.ports)
+	return nil
 }
 
 // functionNetworkOptions builds the network as a project's is fenced, on the function bridge where a
@@ -52,7 +57,7 @@ func (f *FunctionRuntime) functionNetworkOptions(name string, want functionNetwo
 		// Egress is on for the host, not for this runtime: where the engine can, it gets no address on the host either.
 		options.Options = IsolatedGatewayOptions()
 	} else if named {
-		options.Options = map[string]string{bridgeNameOption: engineproxy.FunctionBridgeName(name)}
+		options.Options = map[string]string{bridgeNameOption: engineproxy.FunctionBridgeName(name, want.ports)}
 	}
 	return options
 }

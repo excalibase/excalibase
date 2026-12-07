@@ -42,14 +42,16 @@ echo "== functions: outbound held to the allowlist's ports (EXC-965)"
 # The firewall, not the function's own permissions, holds a runtime to its allowlist's TCP ports. Egress is on for
 # this step alone: provisioning is recreated with APP_EGRESS=internet, and put back after.
 FN_TARGET=1.1.1.1
+# The install's own line, put back as it was (or left out, as it was) once the step is done.
+FN_EGRESS_LINE=$(grep '^APP_EGRESS=' "$W/.env" || true)
 fn_egress() {
   sed -i '/^APP_EGRESS=/d' "$W/.env"
-  echo "APP_EGRESS=$1" >> "$W/.env"
-  timeout 600 $COMPOSE $P up -d provisioning >/dev/null 2>&1 || ko "provisioning did not come back with APP_EGRESS=$1"
+  [ -z "$1" ] || echo "$1" >> "$W/.env"
+  timeout 600 $COMPOSE $P up -d provisioning >/dev/null 2>&1 || ko "provisioning did not come back with '$1'"
   for i in $(seq 60); do [ "$(status)" = open ] && break; sleep 2; done
-  [ "$(status)" = open ] && ok "provisioning is back with APP_EGRESS=$1" || ko "with APP_EGRESS=$1 the vault is $(status)"
+  [ "$(status)" = open ] && ok "provisioning is back with '$1'" || ko "with '$1' the vault is $(status)"
 }
-fn_egress internet
+fn_egress APP_EGRESS=internet
 FN_SET=$(fn_api -X PUT "$FN_API/projects/$PID/functions/egress" -d "{\"allowedHosts\":[\"$FN_TARGET:443\"]}" -w ' %{http_code}')
 case "$FN_SET" in *" 200") ok "the allowlist names $FN_TARGET:443" ;; *) ko "set the allowlist: ${FN_SET:0:300}" ;; esac
 FN_FETCH='{"id":"reach","name":"reach","files":[{"path":"index.ts","content":"export default async () => { try { const r = await fetch(\"https://'$FN_TARGET'/\"); return new Response(\"reached \" + r.status); } catch (e) { return new Response(\"refused \" + e); } };"}]}'
@@ -80,9 +82,18 @@ for spec in sys.argv[1:]:
     except OSError as e: r="refused" if e.errno==111 else "unreachable"
     finally: s.close()
     print(name,r,flush=True)'
-FN_PORTS=$($DOCKER run --rm --network "$FN_NET" "$(mirror_ref docker.io/library/python:3.12-alpine)" python -c "$FN_PROBE" \
+FN_PROBE_IMAGE=$(mirror_ref docker.io/library/python:3.12-alpine)
+# The control: from Docker's default bridge, outside the fence, the other port answers, so its drop below means something.
+FN_CONTROL=$($DOCKER run --rm "$FN_PROBE_IMAGE" python -c "$FN_PROBE" other-port=$FN_TARGET=80 2>&1)
+case "$FN_CONTROL" in *"other-port OPEN"*) ok "control: $FN_TARGET:80 answers from outside the function bridge" ;; *) ko "control: $FN_TARGET:80 from outside: $FN_CONTROL (the drop below proves nothing)" ;; esac
+FN_PORTS=$($DOCKER run --rm --network "$FN_NET" "$FN_PROBE_IMAGE" python -c "$FN_PROBE" \
   allowed=$FN_TARGET=443 other-port=$FN_TARGET=80 2>&1)
 case "$FN_PORTS" in *"allowed OPEN"*) ok "from its network $FN_TARGET:443 opens" ;; *) ko "from its network, the allowed port: $FN_PORTS" ;; esac
 case "$FN_PORTS" in *"other-port dropped"*) ok "from its network $FN_TARGET:80, the same host on another port, is dropped" ;; *) ko "from its network, another port: $FN_PORTS" ;; esac
 fn_api -X PUT "$FN_API/projects/$PID/functions/egress" -d '{"allowedHosts":[]}' >/dev/null
-fn_egress none
+fn_egress "$FN_EGRESS_LINE"
+# With the allowlist gone and egress back as installed, the runtime's network has no route again.
+fn_api -X POST "$FN_API/projects/$PID/functions/hello/invoke" -d '{}' >/dev/null
+FN_NET=$($DOCKER ps --filter label=excalibase.component=function-runtime --format '{{.Networks}}' | head -1)
+[ "$($DOCKER network inspect "$FN_NET" --format '{{.Internal}}' 2>/dev/null)" = true ] && ok "afterwards its network has no route off the host" \
+  || ko "afterwards network $FN_NET internal=$($DOCKER network inspect "$FN_NET" --format '{{.Internal}}' 2>&1)"

@@ -169,7 +169,7 @@ func (p Policy) isFunctionNetwork(name string) bool {
 func (p Policy) checkProjectBridge(name string, create map[string]any) error {
 	options, _ := create["Options"].(map[string]any)
 	bridge, named := options[bridgeNameOption]
-	own := p.bridgeNameFor(name)
+	own := p.bridgeNameFor(name, stringLabels(create["Labels"]))
 	if named {
 		if bridge != own {
 			return refuse("network Options on %q may name the bridge %q alone, not %v", name, own, bridge)

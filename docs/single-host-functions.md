@@ -40,7 +40,12 @@ is started: tenant code never runs on the host's kernel, and there is no opt-out
   bridge with no line in the file reaches no port at all, so a runtime made before its rule is in is closed,
   not open, and the proxy starts a runtime only on its own function bridge (one an older release left on a
   project bridge is remade on its next Ensure). Like the cluster's `networkpolicy` fence this holds ports, not
-  names: which host on an allowed port is still the runtime's own permissions' to keep. Without our firewall
+  names: which host on an allowed port is still the runtime's own permissions' to keep. Two things pass ahead
+  of the port rule, as for every project bridge: DNS to the host's resolvers (UDP and TCP 53), and the edge's
+  published 80 and 443, where the platform's own hosts land. The rule is on by default under the project
+  wildcard (`HOST_FIREWALL_FUNCTION_BRIDGES`, `exnetz+`); only `HOST_FIREWALL_FUNCTION_BRIDGES=off` turns it off.
+  The bridge's name covers its ports, so a changed allowlist makes a new bridge, closed until its line is written,
+  and the old ports never outlive the old network. Without our firewall
   (`HOST_FIREWALL=off`, or rootless Podman) a runtime with a route is not made unless `APP_EGRESS_UNGUARDED=accept`
   says to run it unguarded. The runtime reaches provisioning only, never the project's database directly.
 - **The plan's outbound cap needs the egress limiter.** With `APP_EGRESS_LIMITER_IMAGE` set, a runtime is capped as apps are (a qdisc set from a helper in its network namespace, set again after every engine restart); a plan change replaces the runtime, which loses what was deployed to it. Without the image, a runtime whose plan has a cap is not made.
