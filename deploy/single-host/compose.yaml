@@ -24,7 +24,8 @@ x-document-watcher-image: &document_watcher_image docker.io/excalibase/excalibas
 # connections to the host; the tenants' also drop metadata and private ranges.
 # Project networks with a route out or a host address are on bridges exnet<hash>, under
 # one wildcard rule in place before any of them exists (EXC-687).
-x-bridge-networks: &bridge_networks excalibase-platform,excalibase-engine,excalibase-tenants,excalibase-edge,excalibase-dataplane,excalibase-metrics,excalibase-cdc,excalibase-logs,excalibase-logs-out,excalibase-drains,excalibase-drains-out,excalibase-egress
+# excalibase-registry exists only with compose.app-registry.yaml (EXC-677).
+x-bridge-networks: &bridge_networks excalibase-platform,excalibase-engine,excalibase-tenants,excalibase-edge,excalibase-dataplane,excalibase-metrics,excalibase-cdc,excalibase-logs,excalibase-logs-out,excalibase-drains,excalibase-drains-out,excalibase-egress,excalibase-registry
 # The platform's long-running containers host monitoring reads (EXC-670): the
 # proxy admits their stats and state, by these exact names, and nothing else of theirs.
 x-platform-containers: &platform_containers excalibase-postgres,excalibase-nats,excalibase-objectstore,excalibase-engine-proxy,excalibase-provisioning,excalibase-studio,excalibase-auth,excalibase-graphql,excalibase-edge,excalibase-host-firewall
@@ -551,8 +552,10 @@ services:
       FEATURE_TEMPLATECATALOG: ${FEATURE_TEMPLATECATALOG:-false}
       # The Cloudflare Tunnel connector template (EXC-926); needs APP_EGRESS to dial out.
       FEATURE_TUNNELTEMPLATE: ${FEATURE_TUNNELTEMPLATE:-false}
-      # Apps build on git push (EXC-547): plan limits only so far; builds
-      # themselves are not offered on single-host until EXC-671's runner.
+      # Apps build on git push (EXC-547). On this host that needs the registry of
+      # compose.app-registry.yaml (init.sh --app-registry) and site git builds on the host itself
+      # (SITES_GIT_BUILDS_ENABLED, FEATURE_SINGLEHOSTBUILDS): the image is built and pushed there.
+      # Running a built image is not offered on a single host yet (EXC-660).
       FEATURE_APPGITBUILDS: ${FEATURE_APPGITBUILDS:-false}
       EXCALIBASE_DB_ENDPOINT_PORT_RANGE: ${TENANT_PORT_RANGE:-30000-30999}
       # EXC-451: the first registration is only promoted to platform_admin
@@ -1011,6 +1014,8 @@ services:
     environment:
       HOST_FIREWALL_NETWORKS: *bridge_networks
       HOST_FIREWALL_TENANT_NETWORKS: excalibase-tenants
+      # Guarded like the rest, but tenants may not forward to it (EXC-677): only provisioning reaches the registry.
+      HOST_FIREWALL_CLOSED_NETWORKS: excalibase-registry
       # Present only with the hostlogs-s3 profile (EXC-905): forwarded traffic from it may go to the
       # bucket's public address and port, and DNS; metadata, private and LAN ranges drop.
       HOST_FIREWALL_LOGS_NETWORK: excalibase-logs-out

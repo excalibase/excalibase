@@ -47,6 +47,8 @@ const (
 	StageRoleCreation         ProvisioningStage = "ROLE_CREATION"
 	StageCompleted            ProvisioningStage = "COMPLETED"
 	StageFailed               ProvisioningStage = "FAILED"
+	// StagePromoting marks a read replica whose promotion to a primary was asked for and has not ended (EXC-956).
+	StagePromoting ProvisioningStage = "PROMOTING"
 	// Pause/resume lifecycle (see service/pause.go). Status string,
 	// not pipeline stage in the strict sense — but they live on the
 	// same Status column so unifying the enum keeps the storage layer

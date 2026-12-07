@@ -13,6 +13,8 @@ useDefault = true
 [allowlist]
 description = "Verified test fixtures (fake keys/tokens)"
 paths = [
+  # Generated test key for fuzz seeds, no real use.
+  '''server-go/internal/domain/sshkey_fixed_keys_test\.go''',
   '''server-go/internal/vaultclient/integration_test\.go''',
   '''server-go/internal/edgefn/integration_test\.go''',
   '''server-go/internal/storage/postgres/pg_test\.go''',
@@ -22,4 +24,5 @@ paths = [
   '''server-go/cmd/server/abuse_triage_wiring_test\.go''',
 ]
 # A made-up password in test fixtures that EXC-759 replaced; it stays in history.
-regexes = ['''k8Xq2Lm9Zp4Rt7Vw''']
+# The made-up SSH key id a handler test uses (EXC-966).
+regexes = ['''k8Xq2Lm9Zp4Rt7Vw''', '''sshk_0123456789abcdef0123456789abcdef''']

@@ -818,13 +818,13 @@ func TestOrgMemberCRUD(t *testing.T) {
 		t.Errorf("email: got %q", m.Email)
 	}
 
-	store.UpdateOrgMemberRole(ctx, "org-m", bobID, domain.OrgRoleAdmin)
+	store.UpdateOrgMemberRole(ctx, storage.MemberChange{OrgID: "org-m", ActorID: userID, UserID: bobID}, domain.OrgRoleAdmin)
 	m2, _ := store.GetOrgMember(ctx, "org-m", bobID)
 	if m2.Role != domain.OrgRoleAdmin {
 		t.Errorf("updated role: got %q", m2.Role)
 	}
 
-	store.RemoveOrgMember(ctx, "org-m", bobID)
+	store.RemoveOrgMember(ctx, storage.MemberChange{OrgID: "org-m", ActorID: userID, UserID: bobID})
 	members2, _ := store.ListOrgMembers(ctx, "org-m")
 	if len(members2) != 1 {
 		t.Errorf("expected 1 member after remove, got %d", len(members2))

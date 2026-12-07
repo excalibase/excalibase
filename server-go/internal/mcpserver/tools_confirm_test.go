@@ -93,8 +93,8 @@ func destructiveCases() []destructiveCase {
 			deletes: "POST " + provisionA + "/replicas/proj-rep00001/promote", named: "reports",
 			setup: func(f *fakeRoutes) {
 				f.on(http.MethodGet, provisionA+"/replicas/", 200, realReplicaList())
-				f.on(http.MethodPost, provisionA+"/replicas/proj-rep00001/promote", 200, `{"projectId":"proj-rep00001","promoted":true}`)
-				f.on(http.MethodPost, provisionA+"/replicas/proj-rep00002/promote", 200, `{"projectId":"proj-rep00002","promoted":true}`)
+				f.on(http.MethodPost, provisionA+"/replicas/proj-rep00001/promote", 202, realPromotionAnswer("proj-rep00001", false))
+				f.on(http.MethodPost, provisionA+"/replicas/proj-rep00002/promote", 202, realPromotionAnswer("proj-rep00002", false))
 			},
 		},
 		{

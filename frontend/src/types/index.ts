@@ -97,6 +97,8 @@ export interface DatabaseInstance {
   // A teardown that stopped: the step it stopped at and why.
   deletionStep?: string;
   deletionError?: string;
+  // The project's other database that a due deletion waits for: the database the project's apps share is deleted last.
+  deletionHeldBy?: string;
   failureStage?: ProvisioningStage;
   failureStep?: string;
   rollbackLog?: string;

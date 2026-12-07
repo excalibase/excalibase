@@ -99,32 +99,13 @@ func handleCLIArgs() bool {
 		return true
 	case "tenants":
 		os.Exit(tenantsCLI(os.Args[2:]))
+	case "app-registry":
+		os.Exit(appRegistryCLI(os.Args[2:]))
 	case "help", "--help", "-h":
 		printHelp()
 		return true
 	}
 	return false
-}
-
-// printHelp prints CLI usage information.
-func printHelp() {
-	fmt.Print(helpText())
-}
-
-func helpText() string {
-	return `Usage: excalibase-server [command]
-
-Commands:
-  (none)              Start the HTTP server
-  reset-password      Reset admin password (vault-gated)
-  tenants             status | recreate <container|--all>: tenant containers holding NET_RAW (single host)
-  recover-instances   Re-discover K8s clusters into SQLite (vault-gated)
-  vault status        Show whether the running server's vault is sealed
-  vault unseal        Unseal the running server's vault (prompts for the key)
-  migrate             Run the platform migrations and exit (the pre-upgrade Job; exit 1 on failure)
-  trust-backfill      Make accounts created before TRUST_GRANDFATHER_BEFORE full (vault-gated; run before FEATURE_LIMITEDTRIAL)
-  help                Show this help
-`
 }
 
 // checkListenerConfig stops the boot on a cookie, listener, admin host or runtime-image setting that cannot work.
@@ -420,6 +401,7 @@ func runServer(cfg config.AppConfig) {
 	}
 	stopDeletionSweep := startDeletionSweeper(cfg, sqlStore, provSvc, deps.backupHandler.Service())
 	defer stopDeletionSweep()
+	defer startSSHKeySweeper(cfg, sqlStore)()
 	// A retry that keeps failing is handed to the platform admins (EXC-873).
 	retryEscalator := newRetryEscalator(cfg, cfg.Features(), deps.alerts, adminAlertNotifier(cfg, sqlStore, deps.emailSender, deps.alerts))
 	provSvc.SetRetryEscalator(retryEscalator)
@@ -568,7 +550,8 @@ type handlerDeps struct {
 	internalEmail      *handler.InternalEmailHandler
 	storageHandler     *handler.StorageHandler
 	// s3KeysHandler issues S3 access keys (EXC-630); nil without storage and a vault.
-	s3KeysHandler *handler.S3KeysHandler
+	s3KeysHandler  *handler.S3KeysHandler
+	sshKeysHandler *handler.SSHKeysHandler
 	// documentsHandler is Studio's DocumentDB document browser; nil without
 	// Kubernetes, which is where DocumentDB projects run.
 	documentsHandler *handler.DocumentBrowserHandler
@@ -1071,6 +1054,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		emailTokensHandler:    emailTokensHandler,
 		storageHandler:        storageHandler,
 		s3KeysHandler:         wireS3Keys(cfg, newS3Keys(sqlStore, store, vc, storageSvc), sqlStore, provSvc),
+		sshKeysHandler:        newSSHKeysHandler(sqlStore),
 		documentsHandler:      buildDocumentBrowser(k8sClient, a.dockerClient, vc, store),
 		adminHandler:          adminHandler,
 		adminConsoleHandler:   adminConsole,

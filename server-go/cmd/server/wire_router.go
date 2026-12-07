@@ -387,15 +387,3 @@ func newTokenCreateLimiter(counter ratelimit.Counter) func(http.Handler) http.Ha
 func sharedLimit(counter ratelimit.Counter, scope string, key custommw.KeyFunc, limit int, window time.Duration) func(http.Handler) http.Handler {
 	return custommw.SharedRateLimit(key, ratelimit.NewLimiter(counter, scope, limit, window))
 }
-
-// orgCreateBudget is how many organization creates one user may attempt per
-// hour. An account owns one free org, so a few attempts cover typos and
-// taken slugs.
-const orgCreateBudget = 10
-
-// trustVerifyBudget is the trust card's requests per user per minute: it reads status on each Home visit and starts one check.
-const trustVerifyBudget = 30
-
-func newOrgCreateLimiter(counter ratelimit.Counter) func(http.Handler) http.Handler {
-	return sharedLimit(counter, "org-create", custommw.PerUser, orgCreateBudget, time.Hour)
-}

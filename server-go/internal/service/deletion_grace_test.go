@@ -32,12 +32,17 @@ func (p *stoppingPauser) StopOpenUpgrade(_ context.Context, inst *domain.Databas
 	return nil
 }
 
-func (p *stoppingPauser) Pause(_ context.Context, projectID, reason string) error {
-	p.calls = append(p.calls, projectID)
-	p.reason = reason
+// PauseForDeletion stops the apps once the pause would be recorded; a call counts once they stopped.
+func (p *stoppingPauser) PauseForDeletion(ctx context.Context, projectID string, stopApps func(context.Context) error) error {
 	if p.err != nil {
+		p.calls = append(p.calls, projectID)
 		return p.err
 	}
+	if err := stopApps(ctx); err != nil {
+		return err
+	}
+	p.calls = append(p.calls, projectID)
+	p.reason = PauseReasonDeletion
 	inst, err := p.store.FindByProjectID(projectID)
 	if err != nil || inst == nil {
 		return errors.New("not found")
@@ -334,7 +339,9 @@ func TestScheduleDeletionOfAResumingProjectIsRefusedNotDeleted(t *testing.T) {
 // noopPauser mirrors PauseService on a project it may not pause: nothing happens.
 type noopPauser struct{}
 
-func (noopPauser) Pause(context.Context, string, string) error                     { return nil }
+func (noopPauser) PauseForDeletion(context.Context, string, func(context.Context) error) error {
+	return nil
+}
 func (noopPauser) StopOpenUpgrade(context.Context, *domain.DatabaseInstance) error { return nil }
 
 // The sweep's list is read before each teardown takes the lease. A project
@@ -380,7 +387,9 @@ func TestSweepRetriesAScheduledDeletionStuckAtTheBackupPurge(t *testing.T) {
 
 type unsupportedPauser struct{}
 
-func (unsupportedPauser) Pause(context.Context, string, string) error { return ErrPauseUnsupported }
+func (unsupportedPauser) PauseForDeletion(context.Context, string, func(context.Context) error) error {
+	return ErrPauseUnsupported
+}
 func (unsupportedPauser) StopOpenUpgrade(context.Context, *domain.DatabaseInstance) error {
 	return ErrPauseUnsupported
 }

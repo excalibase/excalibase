@@ -162,24 +162,24 @@ func TestEnableAppBuilds_RefusesWhatAPublishNeeds(t *testing.T) {
 	cluster := buildCluster(testSiteBuildNamespace, testAppBuildNamespace)
 	noRegistry := args.apps
 	noRegistry.registry = appRegistryParts{}
-	if err := enableAppBuilds(cfg, cluster, nil, nil, nil, noRegistry); err == nil {
+	if err := enableAppBuilds(cfg, clusterBuildHost{cluster}, nil, nil, nil, noRegistry); err == nil {
 		t.Error("no registry client or sweeper")
 	}
 	noSpool := cfg
 	noSpool.AppBuild.SpoolPath = ""
-	if err := enableAppBuilds(noSpool, cluster, nil, nil, nil, args.apps); err == nil {
+	if err := enableAppBuilds(noSpool, clusterBuildHost{cluster}, nil, nil, nil, args.apps); err == nil {
 		t.Error("no APP_BUILD_SPOOL_PATH")
 	}
 	// The publish lock lives in the platform database; without it two publishes could pass the quota on one measure.
 	noLock := args.apps
 	noLock.platformDB = nil
-	if err := enableAppBuilds(cfg, cluster, nil, nil, nil, noLock); err == nil || !strings.Contains(err.Error(), "platform database") {
+	if err := enableAppBuilds(cfg, clusterBuildHost{cluster}, nil, nil, nil, noLock); err == nil || !strings.Contains(err.Error(), "platform database") {
 		t.Errorf("no platform database for the publish lock: %v", err)
 	}
 	// One namespace for both kinds would let each quota block the other: refused at boot, not at the first build.
 	shared := cfg
 	shared.SiteGit.BuildNamespace = shared.AppBuild.Namespace
-	if err := enableAppBuilds(shared, cluster, nil, nil, nil, args.apps); err == nil || !strings.Contains(err.Error(), "own namespace") {
+	if err := enableAppBuilds(shared, clusterBuildHost{cluster}, nil, nil, nil, args.apps); err == nil || !strings.Contains(err.Error(), "own namespace") {
 		t.Errorf("app builds in the site builds' namespace: %v", err)
 	}
 }

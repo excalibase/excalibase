@@ -123,6 +123,10 @@ var darkRoutes = map[features.Feature][]darkProbe{
 		{http.MethodGet, "/api/projects/" + matrixProjectA + "/db-endpoint/allowed-sources"},
 		{http.MethodPut, "/api/projects/" + matrixProjectA + "/db-endpoint/allowed-sources"},
 	},
+	features.SSHBastion: {
+		{http.MethodGet, "/api/auth/ssh-keys/"},
+		{http.MethodDelete, "/api/auth/ssh-keys/sshk_0123456789abcdef0123456789abcdef"},
+	},
 	features.DBGuard: {
 		{http.MethodGet, "/api/projects/" + matrixProjectA + "/db-endpoint/bans"},
 		{http.MethodPost, "/api/projects/" + matrixProjectA + "/db-endpoint/bans"},

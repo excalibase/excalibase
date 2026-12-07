@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
+	"github.com/excalibase/provisioning-poc/internal/authz"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
 	"github.com/excalibase/provisioning-poc/internal/orgguard"
@@ -330,8 +331,7 @@ func (h *ProvisioningHandler) Provision(w http.ResponseWriter, r *http.Request) 
 			httpError(w, "org is required to create a project", http.StatusBadRequest)
 			return
 		}
-		member, merr := h.orgStore.GetOrgMember(r.Context(), req.OrgID, user.ID)
-		if merr != nil || member == nil || !auth.HasOrgPermission(member.Role, auth.OrgPermCreateProject) {
+		if _, may := mayInOrg(r.Context(), h.orgStore, req.OrgID, user.ID, authz.DatabaseCreate); !may {
 			httpError(w, "insufficient org role to create a project (owner/admin required)", http.StatusForbidden)
 			return
 		}
@@ -380,9 +380,8 @@ func (h *ProvisioningHandler) GetStatus(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	view := h.projectResponse(r.Context(), inst)
-	access := custommw.ProjectAccessFromContext(r.Context())
 	view.CanAddDatabase = inst.NoDatabase && domain.IsActive(inst.Status) &&
-		access != nil && access.RoleAtLeast(domain.OrgRoleAdmin)
+		custommw.ProjectAccessFromContext(r.Context()).May(authz.DatabaseAddToProject)
 	writeJSON(w, view)
 }
 
@@ -452,30 +451,6 @@ func (h *ProvisioningHandler) Delete(w http.ResponseWriter, r *http.Request) {
 // deletion starts with does not complete; the cause stays in the server log.
 const errDeletionStopFailed = "the project could not be stopped for deletion and was not deleted; retry the request"
 
-// CancelDeletion ends a project's deletion grace period (Owner).
-func (h *ProvisioningHandler) CancelDeletion(w http.ResponseWriter, r *http.Request) {
-	projectID := chi.URLParam(r, "projectId")
-	err := h.svc.CancelDeletion(r.Context(), projectID)
-	if err != nil && writeIfPoolBusy(w, err) {
-		return
-	}
-	var limitErr *service.RestoreProjectLimitError
-	switch {
-	case err == nil:
-		writeJSON(w, map[string]interface{}{"projectId": projectID, "status": domain.StatusPaused})
-	case errors.Is(err, service.ErrProjectNotFound):
-		httpError(w, "project not found", http.StatusNotFound)
-	case errors.As(err, &limitErr):
-		httpError(w, limitErr.Error(), http.StatusConflict)
-	case errors.Is(err, service.ErrNotScheduledForDeletion), errors.Is(err, service.ErrProjectOperationRunning),
-		errors.Is(err, storage.ErrProjectStatusChanged):
-		httpError(w, safeError(err), http.StatusConflict)
-	default:
-		log.Printf("action=cancel_deletion project=%s status=failed err=%v", projectID, err)
-		httpError(w, "cancelling the deletion did not complete; retry the request", http.StatusInternalServerError)
-	}
-}
-
 // deleteResponse reports the deletion and, when the project's backups were
 // kept, the object-store prefix they remain under. The platform has no
 // endpoint that lists or purges the backups of a project whose record is
@@ -513,7 +488,7 @@ func writeDeprovisionError(w http.ResponseWriter, err error) {
 		httpError(w, safeError(err), http.StatusBadRequest)
 	case errors.Is(err, service.ErrProjectOperationRunning), errors.Is(err, storage.ErrProjectStatusChanged):
 		httpError(w, safeError(err), http.StatusConflict)
-	case errors.Is(err, service.ErrSourceHasReplicas):
+	case errors.Is(err, service.ErrSourceHasReplicas), errors.Is(err, service.ErrDatabaseHoldsProjectApps):
 		httpError(w, err.Error(), http.StatusConflict)
 	case errors.Is(err, service.ErrReplicaStoreUnsupported):
 		httpError(w, err.Error(), http.StatusServiceUnavailable)

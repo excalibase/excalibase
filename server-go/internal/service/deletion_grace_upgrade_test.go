@@ -100,6 +100,26 @@ func TestAnOpenUpgradeThatCannotStopIsNotScheduled(t *testing.T) {
 	}
 }
 
+// The deletion recorded before the stop is taken back with the reason the row had.
+func TestAnOpenUpgradeThatCannotStopKeepsItsPauseReason(t *testing.T) {
+	h := newGraceHarness(t)
+	leftOpen(t, h)
+	row := h.row(t)
+	row.PauseReason = domain.PauseReasonCredits
+	if err := h.store.Update(row); err != nil {
+		t.Fatal(err)
+	}
+	h.pauser.err = errors.New("engine unreachable")
+
+	if _, err := h.svc.ScheduleDeletion(context.Background(), graceProject, DeprovisionOptions{}); !errors.Is(err, ErrDeletionStopFailed) {
+		t.Fatalf("err = %v", err)
+	}
+	row = h.row(t)
+	if row.Status != string(domain.StatusUpgrading) || row.PauseReason != domain.PauseReasonCredits {
+		t.Fatalf("status %s reason %q, want UPGRADING with %q back", row.Status, row.PauseReason, domain.PauseReasonCredits)
+	}
+}
+
 func TestAProtectedOpenUpgradeIsRefused(t *testing.T) {
 	h := newGraceHarness(t)
 	leftOpen(t, h)

@@ -2,46 +2,6 @@ package auth
 
 import "github.com/excalibase/provisioning-poc/internal/domain"
 
-// OrgPermission represents an org-level action.
-type OrgPermission string
-
-const (
-	OrgPermManageMembers OrgPermission = "manage_members"
-	OrgPermCreateProject OrgPermission = "create_project"
-	OrgPermDeleteProject OrgPermission = "delete_project"
-	OrgPermUpdateOrg     OrgPermission = "update_org"
-	OrgPermDeleteOrg     OrgPermission = "delete_org"
-	OrgPermViewProjects  OrgPermission = "view_projects"
-)
-
-var orgRolePermissions = map[string]map[OrgPermission]bool{
-	domain.OrgRoleOwner: {
-		OrgPermManageMembers: true, OrgPermCreateProject: true,
-		OrgPermDeleteProject: true, OrgPermUpdateOrg: true,
-		OrgPermDeleteOrg: true, OrgPermViewProjects: true,
-	},
-	domain.OrgRoleAdmin: {
-		OrgPermManageMembers: true, OrgPermCreateProject: true,
-		OrgPermDeleteProject: true, OrgPermUpdateOrg: true,
-		OrgPermViewProjects: true,
-	},
-	domain.OrgRoleDeveloper: {
-		OrgPermViewProjects: true,
-	},
-	domain.OrgRoleViewer: {
-		OrgPermViewProjects: true,
-	},
-}
-
-// HasOrgPermission checks if an org role has the given permission.
-func HasOrgPermission(role string, perm OrgPermission) bool {
-	perms, ok := orgRolePermissions[role]
-	if !ok {
-		return false
-	}
-	return perms[perm]
-}
-
 // orgRoleRank ranks org roles for hierarchical comparison — Owner ⊇ Admin ⊇
 // Developer ⊇ Viewer, each role holding every capability of the ones below.
 // Unknown roles rank 0 (deny). Used to gate the tenant/project plane by role.

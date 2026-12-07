@@ -17,9 +17,13 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/sitebuilds"
 )
 
+// gvisorRuntime is the one runtime name a Dockerfile build runs under: the engine proxy admits the BuildKit step's
+// looser settings only for a create that names it.
+const gvisorRuntime = "runsc"
+
 // ErrDockerfileBuildsNeedGVisor refuses a Dockerfile build where BuildKit cannot run as it does on Kubernetes:
-// it needs privilege escalation and two capabilities, which only gVisor makes safe, on Docker.
-var ErrDockerfileBuildsNeedGVisor = errors.New("Dockerfile builds need Docker with a gVisor runtime (set APP_SANDBOX_RUNTIME to it); " +
+// it needs privilege escalation, two capabilities and no Docker seccomp profile, which only gVisor makes safe, on Docker.
+var ErrDockerfileBuildsNeedGVisor = errors.New("Dockerfile builds need Docker with the gVisor runtime named runsc (set APP_SANDBOX_RUNTIME to it); " +
 	"this host can build apps without a Dockerfile with Buildpacks instead")
 
 const (
@@ -94,7 +98,7 @@ func (a *AppRunner) Verify(ctx context.Context) error {
 		return fmt.Errorf("read the engine's runtimes: %w", err)
 	}
 	runtime, ok := info.Runtimes[name]
-	a.gvisor.Store(ok && path.Base(runtime.Path) == "runsc")
+	a.gvisor.Store(ok && name == gvisorRuntime && path.Base(runtime.Path) == "runsc")
 	return nil
 }
 

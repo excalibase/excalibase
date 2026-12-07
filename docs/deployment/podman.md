@@ -212,6 +212,48 @@ Rootless Podman cannot give gVisor its limits, so builds there need
 an address on the host: add the host firewall rule from the Docker notes for
 `podman+` bridges.
 
+## Registry of built images
+
+As on Docker (see [Registry of built images](docker-local.md#registry-of-built-images)),
+with the disk made for the platform's user:
+
+```bash
+# As root, once. USER is the user the platform runs as.
+sudo ./app-registry-disk.sh --podman-user USER --size 20G
+# As that user.
+./init.sh --domain example.com --admin-email you@example.com --engine podman --app-registry
+```
+
+- **Who the registry is on the host.** zot runs as uid 65533 in its container,
+  a uid no other service or image of the install runs as, so a zot escape finds
+  no other process of that host id (provisioning, whose environment holds the
+  secrets and the registry's token key, is uid 1000). Rootless Podman maps it to
+  one of the user's subordinate ids (with the usual `USER:100000:65536` range,
+  uid 165532). `--podman-user` reads that id from `/etc/subuid` and `/etc/subgid`
+  and gives it the disk; it refuses an id below 65536, the platform user's own,
+  or an account's. On the host the registry is neither root nor the platform's
+  user. `init.sh` refuses a disk that id does not own. A disk made for another
+  uid (a registry disk made before the registry had a uid of its own belongs to
+  uid 1000): as root, `chown -R` it to the id `init.sh` names, then run
+  `app-registry-disk.sh --podman-user USER` again.
+  The platform's user can still write the disk, through `podman unshare`
+  (which enters the user namespace where the registry's id is its own to
+  use): the disk is shielded from the platform user's ordinary processes and
+  from containers, not from that user's own deliberate action.
+- **Boot order.** The mount is ordered before the user's own services
+  (`user@<uid>.service`), where the Podman socket and the restart of its
+  containers run, not before Docker. As on Docker they wait for the mount but
+  start without it, and then only the registry stays down. Lingering must be
+  on (`loginctl enable-linger USER`), as for the rest of the install.
+- **SELinux.** Podman labels the disk for the container when zot starts (`:z`),
+  which it can do only to files of the user's own ids, so `--podman-user`
+  leaves nothing of root's on the disk. Do not copy files onto it as root.
+  Relabelling a loop mount this way is untested here (no SELinux host with the
+  disk). If it fails, mount the disk with a fixed label instead: add
+  `context=system_u:object_r:container_file_t:s0` to the options of its mount
+  (the unit's `Options=` or the fstab line) (`restorecon` is not needed:
+  a mount with `context=` has its label from the mount and is not relabelled).
+
 ## DocumentDB projects
 
 The same as on Docker (see [DocumentDB projects in docker-local.md](docker-local.md#documentdb-projects)):
@@ -223,7 +265,7 @@ podman compose up -d
 podman run --rm -it --network host -v "$PWD/ca.crt:/ca.crt:ro,z" \
   docker.io/library/mongo@sha256:d0d926f94df099bff534b7ee5b5986458131a22489dfff8664509af0c1e2ca9c \
   mongosh --host 127.0.0.1 --port <mongo port> --tls --tlsCAFile /ca.crt \
-  --authenticationMechanism SCRAM-SHA-256 -u postgres -p '<password>'
+  --authenticationMechanism SCRAM-SHA-256 -u postgres --password='<password>'
 ```
 
 - Podman refuses to remove a database container while its gateway exists

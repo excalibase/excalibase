@@ -393,7 +393,7 @@ func mountProjectScopedRoutes(r *chi.Mux, cfg config.AppConfig, sqlStore storage
 				// An S3 key is a credential: minting or revoking one is Admin
 				// work, as it is for every other project credential.
 				r.With(features.Require(d.features, features.S3),
-					handler.RequireCredentialPermission(handler.PermCreateAccessKey)).Group(d.s3KeysHandler.Routes)
+					handler.RequireAccessKeyCreator()).Group(d.s3KeysHandler.Routes)
 			}
 		})
 		mountAppStorage(r, sqlStore, store, d)
