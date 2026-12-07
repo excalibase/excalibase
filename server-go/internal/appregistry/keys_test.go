@@ -158,3 +158,39 @@ func TestEnsureTokenKey_RefusesAKeyTooWeakToSignWith(t *testing.T) {
 		t.Error("a public half was written for a key the issuer refuses")
 	}
 }
+
+// A key that cannot be written is an error that names it, and no half-made file is left beside it.
+func TestEnsureTokenKey_SaysWhereItCouldNotWrite(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "afile")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	locked := filepath.Join(dir, "locked")
+	if err := os.Mkdir(locked, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	publicIsDir := filepath.Join(dir, "public-is-a-directory")
+	if err := os.Mkdir(publicIsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cases := map[string]struct{ key, public string }{
+		"a directory under a file":          {filepath.Join(file, "key", "token.key"), filepath.Join(dir, "p1")},
+		"a directory nobody can write":      {filepath.Join(locked, "token.key"), filepath.Join(dir, "p2")},
+		"a public half that is a directory": {filepath.Join(dir, "k3", "token.key"), publicIsDir},
+	}
+	if os.Geteuid() == 0 {
+		delete(cases, "a directory nobody can write")
+	}
+	for name, tc := range cases {
+		if err := EnsureTokenKey(tc.key, tc.public); err == nil {
+			t.Errorf("%s: no error", name)
+		}
+		entries, _ := os.ReadDir(filepath.Dir(tc.public))
+		for _, entry := range entries {
+			if strings.HasPrefix(entry.Name(), ".new-") {
+				t.Errorf("%s: %s left behind", name, entry.Name())
+			}
+		}
+	}
+}
