@@ -151,6 +151,24 @@ func (s *FileSystemStore) RecordDeletionFailure(projectID string, status domain.
 	return s.write(failed)
 }
 
+var _ DeletionHoldRecorder = (*FileSystemStore)(nil)
+
+// RecordDeletionHeldBy names the sibling that holds a scheduled row. See DeletionHoldRecorder.
+func (s *FileSystemStore) RecordDeletionHeldBy(projectID, heldBy string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	existing, ok := s.cache[projectID]
+	if !ok {
+		return ErrProjectNotFound
+	}
+	held := existing.Clone()
+	if err := ApplyDeletionHeldBy(held, heldBy); err != nil {
+		return err
+	}
+	return s.write(held)
+}
+
 // RecordRestoreInterrupted stores why a restore stopped. See InstanceStore.
 func (s *FileSystemStore) RecordRestoreInterrupted(projectID, step, reason string) error {
 	s.mu.Lock()

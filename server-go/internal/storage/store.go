@@ -284,8 +284,19 @@ func ApplyBeginDeletion(inst *domain.DatabaseInstance, deleteBackups *bool) (boo
 	inst.CurrentStage = domain.StatusDeleting
 	inst.DeletionStep = ""
 	inst.DeletionError = ""
+	inst.DeletionHeldBy = ""
 	inst.UpdatedAt = &domain.FlexTime{Time: time.Now()}
 	return effective, nil
+}
+
+// ApplyDeletionHeldBy applies the DeletionHoldRecorder rule to an in-memory row: only a row still
+// PENDING_DELETION is written. Callers persist the row afterwards.
+func ApplyDeletionHeldBy(inst *domain.DatabaseInstance, heldBy string) error {
+	if inst.Status != string(domain.StatusPendingDeletion) {
+		return fmt.Errorf("%w: %s is not scheduled for deletion", ErrProjectStatusChanged, inst.ProjectID)
+	}
+	inst.DeletionHeldBy = heldBy
+	return nil
 }
 
 // ApplyDeletionFailure records a stopped teardown on an in-memory row,

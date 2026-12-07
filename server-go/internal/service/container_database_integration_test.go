@@ -215,3 +215,160 @@ func TestFailedSecondDatabaseOfALegacyProjectRemovesOnlyItsNamespace(t *testing.
 	}
 	legacyUnchanged("after deleting the failed database")
 }
+
+func TestTheFirstDatabaseOfALegacyProjectGoesLast(t *testing.T) {
+	pg := pgstore.New(t)
+	svc, mock := containerServiceOn(t, pg, features.MultiDatabase)
+	legacy, err := svc.Provision(context.Background(), domain.ProvisioningRequest{
+		ProjectName: "legacy", OrgID: "org1", OwnerID: testUser1, DBType: domain.PostgreSQL, PostgresVersion: "17"})
+	if err != nil || legacy.Status != rowActive {
+		t.Fatalf("setup: %+v %v", legacy, err)
+	}
+	container, _ := pg.ProjectForDatabase(context.Background(), legacy.ProjectID)
+	second := addToContainer(t, svc, container.ID)
+	unprotect(t, pg, legacy.ProjectID)
+	unprotect(t, pg, second.ProjectID)
+
+	if err := svc.Deprovision(context.Background(), legacy.ProjectID); !errors.Is(err, ErrDatabaseHoldsProjectApps) {
+		t.Fatalf("delete the first database: got %v, want ErrDatabaseHoldsProjectApps", err)
+	}
+	if !mock.Namespaces[legacy.Namespace] || len(namespaceCalls(mock, "DeleteNamespace:")) != 0 {
+		t.Fatal("a refused delete removed a namespace")
+	}
+
+	if err := svc.Deprovision(context.Background(), second.ProjectID); err != nil {
+		t.Fatalf("delete the second database: %v", err)
+	}
+	if err := svc.Deprovision(context.Background(), legacy.ProjectID); err != nil {
+		t.Fatalf("delete the first database once it is alone: %v", err)
+	}
+	if len(mock.Namespaces) != 0 {
+		t.Fatalf("namespaces left: %v", mock.Namespaces)
+	}
+	if _, err := pg.FindProject(context.Background(), container.ID); !errors.Is(err, storage.ErrContainerNotFound) {
+		t.Fatalf("the legacy container outlived its last database: %v", err)
+	}
+}
+
+func TestDeleteContainerRemovesEveryNamespace(t *testing.T) {
+	pg := pgstore.New(t)
+	svc, mock := containerServiceOn(t, pg, features.MultiDatabase)
+	container := pgContainer(t, pg, "org1")
+	deleteEmpty := func() error {
+		return pg.WithV2Writer(context.Background(), func(w storage.ProjectWriter) error {
+			return w.DeleteEmptyProject(context.Background(), container.ID, storage.KeepBackups)
+		})
+	}
+	ids := []string{addToContainer(t, svc, container.ID).ProjectID, addToContainer(t, svc, container.ID).ProjectID}
+
+	if err := deleteEmpty(); !errors.Is(err, storage.ErrContainerNotEmpty) {
+		t.Fatalf("a project holding databases was deleted: %v", err)
+	}
+	for _, id := range ids {
+		unprotect(t, pg, id)
+		if err := svc.Deprovision(context.Background(), id); err != nil {
+			t.Fatalf("delete %s: %v", id, err)
+		}
+	}
+	if len(mock.Namespaces) != 0 {
+		t.Fatalf("namespaces left after every database was deleted: %v", mock.Namespaces)
+	}
+	if err := deleteEmpty(); err != nil {
+		t.Fatalf("delete the emptied project: %v", err)
+	}
+}
+
+// addingPauser is the stop a scheduled deletion waits for. A database is added to the project while it
+// runs: before the pause is recorded, or after.
+type addingPauser struct {
+	pg          *postgres.Store
+	add         func() error
+	beforePause bool
+	addErr      error
+}
+
+func (p *addingPauser) PauseForDeletion(ctx context.Context, projectID string, stopApps func(context.Context) error) error {
+	if p.beforePause {
+		p.addErr = p.add()
+	}
+	row, err := p.pg.FindByProjectID(projectID)
+	if err != nil {
+		return err
+	}
+	row.Status, row.PauseReason = string(domain.StatusPausing), PauseReasonDeletion
+	if err := p.pg.Update(row); err != nil {
+		return err
+	}
+	if err := stopApps(ctx); err != nil {
+		return err
+	}
+	if !p.beforePause {
+		p.addErr = p.add()
+	}
+	row.Status = string(domain.StatusPaused)
+	return p.pg.Update(row)
+}
+
+func (*addingPauser) StopOpenUpgrade(context.Context, *domain.DatabaseInstance) error { return nil }
+
+func legacyBeingScheduled(t *testing.T, beforePause bool) (*ProvisioningService, *postgres.Store, *addingPauser, *domain.ProvisioningResponse, *domain.Project) {
+	t.Helper()
+	pg := pgstore.New(t)
+	svc, _ := containerServiceOn(t, pg, features.MultiDatabase)
+	legacy, err := svc.Provision(context.Background(), domain.ProvisioningRequest{
+		ProjectName: "legacy", OrgID: "org1", OwnerID: testUser1, DBType: domain.PostgreSQL, PostgresVersion: "17"})
+	if err != nil || legacy.Status != rowActive {
+		t.Fatalf("setup: %+v %v", legacy, err)
+	}
+	unprotect(t, pg, legacy.ProjectID)
+	container, err := pg.ProjectForDatabase(context.Background(), legacy.ProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pauser := &addingPauser{pg: pg, beforePause: beforePause}
+	pauser.add = func() error {
+		_, err := svc.AddContainerDatabase(context.Background(), container.ID, testUser1, addPostgres())
+		return err
+	}
+	svc.SetDeletionPauser(pauser)
+	return svc, pg, pauser, legacy, container
+}
+
+func TestADatabaseAddedWhileTheFirstStopsForDeletionIsRefused(t *testing.T) {
+	svc, pg, pauser, legacy, container := legacyBeingScheduled(t, false)
+
+	scheduled, err := svc.ScheduleDeletion(context.Background(), legacy.ProjectID, DeprovisionOptions{})
+
+	if !errors.Is(pauser.addErr, storage.ErrProjectDeleting) {
+		t.Fatalf("the add during the stop: got %v, want it refused", pauser.addErr)
+	}
+	if err != nil || scheduled.Status != string(domain.StatusPendingDeletion) {
+		t.Fatalf("schedule: %+v %v, want the project scheduled", scheduled, err)
+	}
+	if held, _ := pg.DatabasesInProject(context.Background(), container.ID); held != 1 {
+		t.Fatalf("the project holds %d databases, want only the one being deleted", held)
+	}
+}
+
+func TestADatabaseAddedJustBeforeTheStopKeepsTheFirstFromBeingScheduled(t *testing.T) {
+	svc, pg, pauser, legacy, container := legacyBeingScheduled(t, true)
+
+	_, err := svc.ScheduleDeletion(context.Background(), legacy.ProjectID, DeprovisionOptions{})
+
+	if pauser.addErr != nil {
+		t.Fatalf("the add before the stop: %v", pauser.addErr)
+	}
+	if !errors.Is(err, ErrDatabaseHoldsProjectApps) {
+		t.Fatalf("schedule: got %v, want ErrDatabaseHoldsProjectApps", err)
+	}
+	row, _ := pg.FindByProjectID(legacy.ProjectID)
+	if row.Status == string(domain.StatusPendingDeletion) || domain.IsDeletionStatus(row.Status) {
+		t.Fatalf("the first database is %s although a sibling was added", row.Status)
+	}
+	if held, _ := pg.DatabasesInProject(context.Background(), container.ID); held != 2 {
+		t.Fatalf("the project holds %d databases, want both", held)
+	}
+	if err := svc.Deprovision(context.Background(), legacy.ProjectID); !errors.Is(err, ErrDatabaseHoldsProjectApps) {
+		t.Fatalf("the immediate delete: got %v, want ErrDatabaseHoldsProjectApps", err)
+	}
+}
