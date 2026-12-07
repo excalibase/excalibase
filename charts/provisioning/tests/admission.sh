@@ -49,6 +49,24 @@ namespace admission-probe restricted | as_prov create --dry-run=server -f - >/de
 namespace admission-probe privileged | as_prov create --dry-run=server -f - >/dev/null 2>&1 && bad "a privileged namespace was admitted"
 namespace admission-probe | as_prov create --dry-run=server -f - >/dev/null 2>&1 && bad "a namespace with no pod security label was admitted"
 
+# The container label (EXC-946): added once to a project namespace, nothing else about it changes.
+CONTAINER=excalibase.io/container
+relabel() { as_prov label ns "$@" --dry-run=server >/dev/null 2>&1; }
+for _ in $(seq 1 30); do
+  relabel "$PROJECT" "$CONTAINER=not-a-container" || break
+  sleep 2
+done
+relabel "$PROJECT" "$CONTAINER=prj-aaaaaaaaaaaa" || bad "adding the container label to a project namespace was refused"
+relabel "$PROJECT" "$CONTAINER=not-a-container" && bad "a container label that is not a container id was admitted"
+relabel "$PROJECT" "$CONTAINER=prj-aaaaaaaaaaaa" other=label && bad "another label added with the container label was admitted"
+relabel "$PROJECT" excalibase.io/type=platform --overwrite && bad "changing a project namespace's type was admitted"
+relabel default "$CONTAINER=prj-aaaaaaaaaaaa" && bad "a namespace that is not a project was labelled"
+as_prov annotate ns "$PROJECT" probe=1 --dry-run=server >/dev/null 2>&1 && bad "an annotation change was admitted"
+kubectl label ns "$PROJECT" "$CONTAINER=prj-aaaaaaaaaaaa" >/dev/null
+relabel "$PROJECT" "$CONTAINER=prj-bbbbbbbbbbbb" --overwrite && bad "the container label was moved to another container"
+relabel "$PROJECT" "$CONTAINER-" && bad "the container label was removed"
+kubectl label ns "$PROJECT" "$CONTAINER-" >/dev/null
+
 as_prov auth can-i get deployments/cnpg-controller-manager -n cnpg-system >/dev/null 2>&1 || bad "the operator check cannot read the CloudNativePG deployment"
 as_prov auth can-i get secrets -n default >/dev/null 2>&1 && bad "provisioning reads secrets outside a project namespace"
 

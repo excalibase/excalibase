@@ -8,10 +8,11 @@ kind: ClusterRole
 metadata:
   name: excalibase-provisioning-project
 rules:
-  # Deleting the project's own namespace (a RoleBinding in a namespace covers the namespace object).
+  # Deleting the project's own namespace (a RoleBinding in a namespace covers the namespace object), and
+  # adding its project container's label once (EXC-946); the admission policy below allows no other change.
   - apiGroups: [""]
     resources: ["namespaces"]
-    verbs: ["get", "delete"]
+    verbs: ["get", "patch", "delete"]
   - apiGroups: [""]
     resources: ["secrets", "services", "configmaps", "serviceaccounts", "persistentvolumeclaims"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
@@ -129,4 +130,52 @@ metadata:
   name: excalibase-provisioning-namespace-pod-security
 spec:
   policyName: excalibase-provisioning-namespace-pod-security
+  validationActions: ["Deny"]
+---
+# The only change provisioning may make to a namespace (EXC-946): add excalibase.io/container to a project
+# namespace made before containers existed, so the database namespaces of its container admit its apps.
+# Every other label and every annotation stays as it was, and once set the label never moves to another
+# container or goes away; the rolebinding policy above trusts excalibase.io/type because of this.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: excalibase-provisioning-namespace-container-label
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["UPDATE"]
+        resources: ["namespaces"]
+  matchConditions:
+    - name: provisioning
+      expression: request.userInfo.username == "system:serviceaccount:{{ .Values.namespace }}:{{ .Values.serviceAccount.name }}"
+  variables:
+    - name: old
+      expression: oldObject.metadata.?labels.orValue({})
+    - name: new
+      expression: object.metadata.?labels.orValue({})
+    - name: key
+      expression: "'excalibase.io/container'"
+  validations:
+    - expression: variables.old[?'excalibase.io/type'].orValue('') == 'project'
+      message: provisioning may change only a project namespace
+    - expression: >-
+        variables.new[?'excalibase.io/container'].orValue('').matches('^prj-[a-z2-7]{12}$') &&
+        (!(variables.key in variables.old) || variables.old[variables.key] == variables.new[variables.key])
+      message: the container label is set once to a project container id and never changed or removed
+    - expression: >-
+        variables.old.all(k, k == variables.key || (k in variables.new && variables.new[k] == variables.old[k])) &&
+        variables.new.all(k, k == variables.key || k in variables.old)
+      message: provisioning may add the container label and change no other label
+    - expression: object.metadata.?annotations.orValue({}) == oldObject.metadata.?annotations.orValue({})
+      message: provisioning may not change a namespace's annotations
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: excalibase-provisioning-namespace-container-label
+spec:
+  policyName: excalibase-provisioning-namespace-container-label
   validationActions: ["Deny"]

@@ -38,6 +38,22 @@ for needle, what in [
 podsec = policy("excalibase-provisioning-namespace-pod-security")
 if podsec is None: failures.append("no admission policy on namespace creation")
 elif "in ['baseline', 'restricted']" not in expression(podsec): failures.append("namespace policy does not require baseline or restricted")
+if verbs(wide, "", "namespaces") & {"update", "patch"}: failures.append("cluster-wide role changes namespaces")
+relabel = policy("excalibase-provisioning-namespace-container-label")
+if tenant is not None and verbs(tenant, "", "namespaces") & {"update", "patch"}:
+    if relabel is None: failures.append("the tenant role changes its namespace with no admission policy on the change")
+    else:
+        text = expression(relabel)
+        for needle, what in [
+            ("variables.old[?'excalibase.io/type'].orValue('') == 'project'", "the project-namespace check"),
+            ("matches('^prj-[a-z2-7]{12}$')", "the container id check"),
+            ("variables.old[variables.key] == variables.new[variables.key]", "the set-once check"),
+            ("variables.new.all(k, k == variables.key || k in variables.old)", "the no-other-label check"),
+            ("annotations.orValue({}) == oldObject.metadata.?annotations.orValue({})", "the annotations check"),
+        ]:
+            if needle not in text: failures.append("container label policy lacks " + what)
+        if relabel["spec"]["matchConstraints"]["resourceRules"][0]["operations"] != ["UPDATE"]:
+            failures.append("container label policy does not hold every namespace update")
 check = next((d for d in docs if d["kind"] == "Role" and d["metadata"]["name"] == "excalibase-provisioning-operator-check"), None)
 if check is None or check["metadata"]["namespace"] != "cnpg-system" or check["rules"][0].get("resourceNames") != ["cnpg-controller-manager"]:
     failures.append("no operator-check role on cnpg-controller-manager in cnpg-system")
