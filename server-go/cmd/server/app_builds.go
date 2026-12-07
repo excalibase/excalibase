@@ -96,6 +96,19 @@ func appBuildsBlocked(cfg config.AppConfig, internal *appregistry.Internal) erro
 	return errors.New("appgitbuilds is on beside site git builds, but the internal registry does not issue: set APP_REGISTRY_HOST, its token key and the vault, or turn the flag off")
 }
 
+// appBuildsOffReason says which of appBuildsWanted's conditions a single host with the flag on does not meet.
+func appBuildsOffReason(cfg config.AppConfig, internal *appregistry.Internal) string {
+	switch {
+	case internal.Host() == "":
+		return "it has no registry of built images (APP_REGISTRY_HOST); install it with init.sh --app-registry"
+	case siteBuildMode(cfg) != sitebuilds.ModeOn:
+		return "the site git builds they share are not on here (SITES_GIT_BUILDS_ENABLED and FEATURE_SINGLEHOSTBUILDS)"
+	case !internal.CanIssue():
+		return "its registry cannot issue pull tokens (APP_REGISTRY_TOKEN_KEY_FILE names no usable key, or the vault is missing)"
+	}
+	return "a condition of app builds is not met"
+}
+
 func appBuildsFlagOn(cfg config.AppConfig) bool {
 	return features.Enabled(context.Background(), cfg.Features(), features.AppGitBuilds)
 }

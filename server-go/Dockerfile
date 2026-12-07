@@ -51,7 +51,9 @@ RUN mkdir -p /var/lib/excalibase-bridges && chown appuser:appuser /var/lib/excal
 RUN mkdir -p /var/lib/excalibase-app-registry/key /var/lib/excalibase-app-registry/public \
     && chown -R appuser:appuser /var/lib/excalibase-app-registry && chmod 0700 /var/lib/excalibase-app-registry/key
 # Where a publish takes in a built image on a single host: a volume of its own takes this owner.
-RUN mkdir -p /var/lib/excalibase-app-build-spool && chown appuser:appuser /var/lib/excalibase-app-build-spool && chmod 0700 /var/lib/excalibase-app-build-spool
+RUN mkdir -p /var/lib/excalibase-app-build-spool \
+    && chown appuser:appuser /var/lib/excalibase-app-build-spool \
+    && chmod 0700 /var/lib/excalibase-app-build-spool
 USER appuser
 ENV WATCHER_CHART_PATH=/charts/excalibase-watcher-go
 ENV STORAGE_PATH=/var/lib/excalibase

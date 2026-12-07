@@ -234,7 +234,7 @@ func wireAppBuilds(cfg config.AppConfig, host appBuildHost, files gitprovider.Fi
 	}
 	if !appBuildsWanted(cfg, args.internal) {
 		if appBuildsFlagOn(cfg) && cfg.ProvisionerMode == singleHostMode {
-			log.Printf("WARN: appgitbuilds is on but this single host has no registry of built images, so app git builds are off: install it with init.sh --app-registry")
+			log.Printf("WARN: appgitbuilds is on but app git builds are off on this single host: %s", appBuildsOffReason(cfg, args.internal))
 		}
 		return false
 	}
