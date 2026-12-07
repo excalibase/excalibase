@@ -89,6 +89,9 @@ func (s *Store) UpdateIfStatusWithinOrgLimit(inst *domain.DatabaseInstance, expe
 		orgProjectLimitLockSpace, orgID); err != nil {
 		return fmt.Errorf("lock org project slots: %w", err)
 	}
+	if err := guardDeletionWrite(context.Background(), tx, inst); err != nil {
+		return err
+	}
 	if err := admitSlotTakingUpdate(tx, inst.ProjectID, orgID, maxProjects); err != nil {
 		return err
 	}

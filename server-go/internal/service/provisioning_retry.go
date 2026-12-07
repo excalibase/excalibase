@@ -374,11 +374,16 @@ func (s *ProvisioningService) makeRetryNamespace(ctx context.Context, inst *doma
 	if exists {
 		return false, ErrRetryCleanupPending
 	}
+	// Read before anything is written: a failed read made nothing, so there is nothing of ours to undo.
+	containerID, err := s.databaseNamespaceContainer(ctx, inst)
+	if err != nil {
+		return false, err
+	}
 	// Written before the create: a restart after it must leave a cleanup the sweep finishes.
 	if err := s.recordNamespaceCleanup(inst, false, "retry in progress"); err != nil {
 		return false, err
 	}
-	if err := s.k8sClient.CreateProjectNamespace(ctx, inst.Namespace, inst.OrgID); err != nil {
+	if err := s.createNamespace(ctx, inst, containerID); err != nil {
 		if apierrors.IsAlreadyExists(err) {
 			s.markNamespaceCleanup(inst, true, "")
 			return false, ErrRetryCleanupPending

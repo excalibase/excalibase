@@ -186,6 +186,7 @@ func (w *fakeWriter) CreateProject(_ context.Context, project *domain.Project) e
 	}
 	now := time.Now()
 	project.CreatedAt, project.UpdatedAt = now, now
+	project.Native = true
 	w.projects[project.ID] = *project
 	return nil
 }

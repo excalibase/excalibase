@@ -112,7 +112,7 @@ func TestCancelDeletionIsRefusedWhenTheSitesCannotBeServedAgain(t *testing.T) {
 	}
 }
 
-// A cancel refused by the plan leaves the project scheduled, so its sites go offline again.
+// A cancel refused by the plan leaves the project scheduled, so its sites stay offline.
 func TestCancelDeletionRefusedByThePlanLeavesTheSitesOffline(t *testing.T) {
 	h, router := newSiteRoutingGrace(t)
 	if _, err := h.svc.ScheduleDeletion(context.Background(), graceProject, DeprovisionOptions{}); err != nil {
@@ -128,7 +128,7 @@ func TestCancelDeletionRefusedByThePlanLeavesTheSitesOffline(t *testing.T) {
 	if err := h.svc.CancelDeletion(context.Background(), graceProject); err == nil {
 		t.Fatal("want the plan refusal")
 	}
-	if len(router.routed) != 1 || len(router.unrouted) != before+1 {
-		t.Fatalf("routed %v unrouted %v, want the sites routed then taken offline again", router.routed, router.unrouted)
+	if len(router.routed) != 0 || len(router.unrouted) != before {
+		t.Fatalf("routed %v unrouted %v, want the sites left offline", router.routed, router.unrouted)
 	}
 }

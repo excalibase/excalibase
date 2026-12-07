@@ -17,6 +17,7 @@ func TestWriteOrgMemberChangeError(t *testing.T) {
 	cases := map[error]int{
 		fmt.Errorf("wrap: %w", storage.ErrOrgMemberNotFound): http.StatusNotFound,
 		storage.ErrLastOwner:                 http.StatusConflict,
+		storage.ErrOwnerOnly:                 http.StatusForbidden,
 		errors.New("pq: connection refused"): http.StatusInternalServerError,
 	}
 	for err, want := range cases {

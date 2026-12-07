@@ -137,6 +137,9 @@ type DatabaseInstance struct {
 	// the same DELETE resumes from an observable point instead of guessing.
 	DeletionStep  string `json:"deletionStep,omitempty"`
 	DeletionError string `json:"deletionError,omitempty"`
+	// DeletionHeldBy is the sibling that keeps a due deletion from starting: the database in its project's
+	// own namespace is deleted last (EXC-946). Empty unless the row is PENDING_DELETION and held.
+	DeletionHeldBy string `json:"deletionHeldBy,omitempty"`
 	// DeletionDeleteBackups records the backup decision the deletion was
 	// started with. It is part of the deletion state, not of the request, so
 	// a retry cannot drop a purge the first attempt was told to perform.

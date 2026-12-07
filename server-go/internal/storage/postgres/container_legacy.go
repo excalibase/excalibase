@@ -89,15 +89,21 @@ func recordContainerNote(q execQuerier, key, message string) error {
 	return nil
 }
 
-// mirrorContainer copies what the container shows of a legacy database (owner, name, namespace, status,
-// deletion times) while the container holds exactly that one database. A native container, one a
-// delete marked DELETED, and a container of several databases are never touched.
+// mirrorContainer copies what the container shows of a legacy database (owner, name, status, deletion
+// times) while the container holds exactly that one database. On Kubernetes the database must live in the
+// container's own namespace, and the namespace is never written: the container's namespace is where the
+// project's apps run, and a database added later in a namespace of its own (EXC-946) must not rename it or
+// drive the project. On a single host the row's namespace is its container name, rewritten after the
+// insert, so the container follows it as before. A native container, one a delete marked DELETED, and a
+// container of several databases are never touched.
 func mirrorContainer(q execQuerier, projectID string) error {
 	_, err := q.Exec(`
-		UPDATE projects p SET org_id = d.org_id, owner_id = d.owner_id, name = COALESCE(d.project_name, ''), namespace = d.namespace,
+		UPDATE projects p SET org_id = d.org_id, owner_id = d.owner_id, name = COALESCE(d.project_name, ''),
+			namespace = CASE WHEN d.deployment_mode = 'k8s' THEN p.namespace ELSE d.namespace END,
 			status = container_status_of(d.status), deletion_scheduled_at = d.deletion_scheduled_at, deletion_due_at = d.deletion_due_at, updated_at = now()
 		FROM database_instances d
 		WHERE d.project_id = $1 AND p.id = d.container_id AND NOT p.native AND p.status <> 'DELETED'
+		  AND (d.deployment_mode <> 'k8s' OR p.namespace = d.namespace)
 		  AND NOT EXISTS (SELECT 1 FROM database_instances o WHERE o.container_id = d.container_id AND o.project_id <> d.project_id)
 		  AND (p.org_id IS DISTINCT FROM d.org_id OR p.owner_id IS DISTINCT FROM d.owner_id
 		    OR p.name IS DISTINCT FROM COALESCE(d.project_name, '') OR p.namespace IS DISTINCT FROM d.namespace

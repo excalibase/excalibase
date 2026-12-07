@@ -216,11 +216,11 @@ func TestExpiryReminders_ParallelSweepsClaimAKeyOnce(t *testing.T) {
 }
 
 func TestP2cMigration_DownRemovesWhatUpAdded(t *testing.T) {
-	down, err := os.ReadFile("../storage/postgres/migrations/000170_ssh_key_email_confirm.down.sql")
+	down, err := os.ReadFile("../storage/postgres/migrations/000171_ssh_key_email_confirm.down.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
-	up, err := os.ReadFile("../storage/postgres/migrations/000170_ssh_key_email_confirm.up.sql")
+	up, err := os.ReadFile("../storage/postgres/migrations/000171_ssh_key_email_confirm.up.sql")
 	if err != nil {
 		t.Fatal(err)
 	}

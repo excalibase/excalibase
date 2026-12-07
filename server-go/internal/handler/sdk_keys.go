@@ -13,6 +13,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
+	"github.com/excalibase/provisioning-poc/internal/authz"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/sdkkeys"
 )
@@ -83,7 +84,7 @@ func (h *SDKKeysHandler) Create(w http.ResponseWriter, r *http.Request) {
 		httpError(w, "name must be "+strconv.Itoa(maxSDKKeyNameLength)+" characters or fewer", http.StatusBadRequest)
 		return
 	}
-	if req.KeyType == "secret" && !callerMay(r, PermCreateServiceKey) {
+	if req.KeyType == "secret" && !callerMay(r, authz.DatabaseCreateServiceKey) {
 		httpError(w, errCredentialAdminOnly, http.StatusForbidden)
 		return
 	}
@@ -130,7 +131,7 @@ func (h *SDKKeysHandler) Revoke(w http.ResponseWriter, r *http.Request) {
 // same rung that makes one. A key whose type cannot be read is not revoked on
 // the caller's word.
 func (h *SDKKeysHandler) mayRevoke(w http.ResponseWriter, r *http.Request, orgSlug, projectID string, keyID int64) bool {
-	if callerMay(r, PermCreateServiceKey) {
+	if callerMay(r, authz.DatabaseCreateServiceKey) {
 		return true
 	}
 	keys, err := h.keys.List(r.Context(), orgSlug, projectID)

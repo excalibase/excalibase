@@ -30,8 +30,13 @@ type Project struct {
 	DeletionScheduledAt *time.Time
 	DeletionDueAt       *time.Time
 	// LegacyID is the id the project had as a database, empty for a new project.
-	LegacyID  string
-	CreatedAt time.Time
-	UpdatedAt time.Time
-	DeletedAt *time.Time
+	LegacyID string
+	// Native is a container the API made; it is not driven by, and outlives, its databases.
+	Native bool
+	// AddFailureReason says why the last add of a database failed; the next add clears it.
+	AddFailureReason string
+	AddFailureAt     *time.Time
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
+	DeletedAt        *time.Time
 }

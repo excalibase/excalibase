@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/excalibase/provisioning-poc/internal/auth"
+	"github.com/excalibase/provisioning-poc/internal/authz"
 	"net/http"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -238,8 +239,7 @@ func writeDBEndpointError(w http.ResponseWriter, err error) {
 
 // callerMayChangeDBEndpoint mirrors the route's write policy for display only.
 func callerMayChangeDBEndpoint(r *http.Request) bool {
-	access := custommw.ProjectAccessFromContext(r.Context())
-	return access != nil && access.RoleAtLeast(domain.OrgRoleAdmin)
+	return custommw.ProjectAccessFromContext(r.Context()).May(authz.DatabaseUpdateEndpoint)
 }
 
 func dbEndpointResponseFor(view service.DBEndpointView, canChange, clusterAddress bool) dbEndpointResponse {
