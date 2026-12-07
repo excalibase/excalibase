@@ -80,14 +80,23 @@ func (s *ProvisioningService) EnsureOrgProjectCapacity(ctx context.Context, orgI
 	if limit <= 0 {
 		return nil
 	}
-	held, err := s.store.CountOrgProjects(orgID)
+	full, err := s.orgSlotsFull(orgID, limit)
 	if err != nil {
-		return fmt.Errorf("%w: count org projects: %v", ErrProjectStoreUnavailable, err)
+		return err
 	}
-	if storage.CheckOrgProjectSlot(held, limit) != nil {
+	if full {
 		return &OrgProjectLimitError{Limit: limit, Tier: tierType}
 	}
 	return nil
+}
+
+// orgSlotsFull reports whether the organisation holds every slot its limit allows. An unanswered count is an error.
+func (s *ProvisioningService) orgSlotsFull(orgID string, limit int) (bool, error) {
+	held, err := s.store.CountOrgProjects(orgID)
+	if err != nil {
+		return false, fmt.Errorf("%w: count org projects: %v", ErrProjectStoreUnavailable, err)
+	}
+	return storage.CheckOrgProjectSlot(held, limit) != nil, nil
 }
 
 // orgProjectLimit resolves how many projects the tier allows an organisation.

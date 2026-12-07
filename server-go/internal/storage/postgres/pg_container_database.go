@@ -26,6 +26,9 @@ func (w *projectWriter) InsertContainerDatabase(ctx context.Context, inst *domai
 	if err := requireOpenContainer(ctx, w.tx, containerID, inst.OrgID); err != nil {
 		return "", err
 	}
+	if err := refuseWhileAppsDatabaseLeaves(ctx, w.tx, containerID); err != nil {
+		return "", err
+	}
 	held, err := databasesHeldBy(ctx, w.tx, containerID)
 	if err != nil {
 		return "", err

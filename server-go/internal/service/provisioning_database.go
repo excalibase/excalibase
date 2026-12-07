@@ -160,6 +160,18 @@ func projectResponse(inst *domain.DatabaseInstance) *domain.ProvisioningResponse
 	}
 }
 
+// acceptedResponse is the project as it stands when its build is accepted.
+func acceptedResponse(inst *domain.DatabaseInstance) *domain.ProvisioningResponse {
+	return &domain.ProvisioningResponse{
+		ProjectID:    inst.ProjectID,
+		ProjectName:  inst.ProjectName,
+		Status:       inst.Status,
+		CurrentStage: inst.CurrentStage,
+		Namespace:    inst.Namespace,
+		CreatedAt:    inst.CreatedAt,
+	}
+}
+
 // AddDatabase gives a project created without a database its database. The
 // request carries only database settings; the project's plan sizes it, and
 // it is admitted, built and registered exactly as a project's database is at
@@ -210,13 +222,7 @@ func (s *ProvisioningService) AddDatabaseInBackground(ctx context.Context, proje
 // admitDatabaseAdd checks the add under the project's lease and records the
 // project PROVISIONING. The caller builds the database and then releases.
 func (s *ProvisioningService) admitDatabaseAdd(ctx context.Context, projectID string, req domain.ProvisioningRequest) (*admittedProject, func(), error) {
-	if req.NoDatabase || req.ProjectName != "" || req.OrgID != "" {
-		return nil, nil, ErrAddDatabaseRequest
-	}
-	if err := validateDatabaseRequest(req); err != nil {
-		return nil, nil, fmt.Errorf("%w: %w", ErrDatabaseRequestInvalid, err)
-	}
-	if err := s.requireDocumentDBInstalled(req); err != nil {
+	if err := s.checkAddRequest(req); err != nil {
 		return nil, nil, err
 	}
 	if _, ok := s.store.(storage.ProjectDatabaseStore); !ok {

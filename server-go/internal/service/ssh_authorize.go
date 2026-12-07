@@ -7,8 +7,9 @@ import (
 	"net/netip"
 	"time"
 
-	"github.com/excalibase/provisioning-poc/internal/auth"
+	"github.com/excalibase/provisioning-poc/internal/authz"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/routepolicy"
 )
 
 // The decision made on every SSH tunnel open (EXC-966), from live state and
@@ -157,7 +158,7 @@ func (a *SSHAuthorizer) memberTarget(ctx context.Context, userID string, req SSH
 	if err != nil {
 		return nil, unreadable("role", err)
 	}
-	if !auth.OrgRoleAtLeast(role, domain.OrgRoleDeveloper) {
+	if !mayOpenSSHTunnel(role) {
 		return nil, domain.SSHDenyForbidden
 	}
 	suspended, err := a.facts.OrgSuspended(ctx, inst.OrgID)
@@ -168,6 +169,12 @@ func (a *SSHAuthorizer) memberTarget(ctx context.Context, userID string, req SSH
 		return nil, domain.SSHDenyForbidden
 	}
 	return inst, sshPassed
+}
+
+// mayOpenSSHTunnel answers the tunnel action for the role the user holds in
+// the project's org.
+func mayOpenSSHTunnel(role string) bool {
+	return routepolicy.RoleHolds(role, authz.DatabaseOpenSSHTunnel)
 }
 
 // projectAdmits applies the project's own settings: its switch, its state,

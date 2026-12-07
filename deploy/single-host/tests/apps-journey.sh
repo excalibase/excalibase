@@ -223,6 +223,18 @@ for ip in $($DOCKER inspect excalibase-nats --format '{{range .NetworkSettings.N
 done
 $DOCKER exec "$AC" nc -z -w 3 nats 4222 2>/dev/null && bus="$bus nats"
 [ -z "$bus" ] && ok "the app cannot reach NATS" || ko "the app reaches NATS at$bus"
+# The registry of built images takes provisioning's pushes alone (EXC-677): an app reaches it by no address or name.
+if [ -n "${APP_REGISTRY:-}" ]; then
+  reg=
+  for ip in $($DOCKER inspect excalibase-app-registry --format '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}'); do
+    $DOCKER exec "$AC" nc -z -w 3 "$ip" 5000 2>/dev/null && reg="$reg $ip"
+  done
+  for name in app-registry excalibase-app-registry; do
+    $DOCKER exec "$AC" nc -z -w 3 "$name" 5000 2>/dev/null && reg="$reg $name"
+  done
+  [ -n "$($DOCKER inspect excalibase-app-registry --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' 2>/dev/null)" ] && [ -z "$reg" ] \
+    && ok "the app cannot reach the registry" || ko "the app reaches the registry at '$reg' (or the registry has no address)"
+fi
 
 echo "== apps: DATABASE_URL is the restricted project login (EXC-604)"
 DBREF='{"name":"DATABASE_URL","kind":"reference","reference":{"sourceKind":"database","sourceName":"app","variable":"DATABASE_URL"}}'

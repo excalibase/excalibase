@@ -9,7 +9,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
-	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/authz"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
@@ -70,12 +70,12 @@ func (h *RetainedBackupsHandler) authorize(w http.ResponseWriter, r *http.Reques
 	if auth.IsPlatformServicePrincipal(user, auth.GetToken(r.Context())) {
 		return true
 	}
-	member, err := h.members.GetOrgMember(r.Context(), orgID, user.ID)
-	if err != nil || member == nil {
+	member, may := mayInOrg(r.Context(), h.members, orgID, user.ID, authz.BackupListRetained)
+	if !member {
 		httpError(w, errOrgNotFound, http.StatusNotFound)
 		return false
 	}
-	if !auth.OrgRoleAtLeast(member.Role, domain.OrgRoleAdmin) {
+	if !may {
 		httpError(w, errHeldBackupsAdminOnly, http.StatusForbidden)
 		return false
 	}

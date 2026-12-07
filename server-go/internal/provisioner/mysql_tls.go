@@ -30,7 +30,7 @@ func (p *MySQLProvisioner) applyTLS(ctx context.Context, opts k8s.MySQLClusterOp
 	}
 	opts.PublicNames = public
 	for _, object := range k8s.BuildMySQLTLS(opts) {
-		if err := p.client.ApplyCRD(ctx, object.GVR, opts.Namespace, object.Object); err != nil {
+		if err := k8s.UpsertCRD(ctx, p.client, object.GVR, opts.Namespace, object.Object); err != nil {
 			return fmt.Errorf("apply %s %s (is cert-manager installed?): %w", object.Object.GetKind(), object.Object.GetName(), err)
 		}
 	}

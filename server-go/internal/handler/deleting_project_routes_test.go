@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -17,6 +18,9 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/testutil/fakestore"
 	"github.com/go-chi/chi/v5"
 )
+
+// The words a customer never reads (frontend/src/noKubernetesWords.test.ts).
+var kubernetesWord = regexp.MustCompile(`(?i)\b(kubernetes|k8s|pods?|cnpg|cloudnativepg|namespaces?|operators?|nodes?|clusters?|crds?|kubectl|helm|pvcs?)\b`)
 
 // Routes that carry a project id but sit outside the project-access gate
 // check for themselves. These are the ones that would otherwise act on a
@@ -154,12 +158,16 @@ func TestWriteDeprovisionErrorStatuses(t *testing.T) {
 		{"deletion protection", fmt.Errorf("%w for p", service.ErrDeletionProtected), http.StatusBadRequest},
 		{"already running", fmt.Errorf("%w: p", service.ErrProjectOperationRunning), http.StatusConflict},
 		{"purge already confirmed", fmt.Errorf("%w: p", storage.ErrBackupPurgeAlreadyConfirmed), http.StatusConflict},
+		{"holds the project's apps", fmt.Errorf("%w (%s)", service.ErrDatabaseHoldsProjectApps, "p"), http.StatusConflict},
 		{"teardown stopped", errors.New("delete namespace: forbidden"), http.StatusInternalServerError},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			w := httptest.NewRecorder()
 			writeDeprovisionError(w, tc.err)
+			if errors.Is(tc.err, service.ErrDatabaseHoldsProjectApps) {
+				checkAppsHoldRefusal(t, w.Body.String())
+			}
 			if w.Code != tc.want {
 				t.Errorf("status = %d, want %d", w.Code, tc.want)
 			}
@@ -167,6 +175,17 @@ func TestWriteDeprovisionErrorStatuses(t *testing.T) {
 				t.Errorf("client-facing error leaks internals: %s", w.Body.String())
 			}
 		})
+	}
+}
+
+// checkAppsHoldRefusal pins the apps-hold refusal a customer reads: it says what to do, in no Kubernetes word.
+func checkAppsHoldRefusal(t *testing.T, body string) {
+	t.Helper()
+	if !strings.Contains(body, "delete the project's other databases first") {
+		t.Errorf("the refusal does not say what to do: %s", body)
+	}
+	if kubernetesWord.MatchString(body) {
+		t.Errorf("the refusal a customer reads names a Kubernetes word: %s", body)
 	}
 }
 

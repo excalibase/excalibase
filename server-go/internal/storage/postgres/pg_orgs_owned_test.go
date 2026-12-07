@@ -81,7 +81,7 @@ func TestCreateOrgWithOwnerCountsOrgsTheUserCreatedAndLeft(t *testing.T) {
 	if err := store.AddOrgMember(ctx, &domain.OrgMember{OrgID: "org-a", UserID: "next-owner", Role: domain.OrgRoleOwner}); err != nil {
 		t.Fatalf("second owner: %v", err)
 	}
-	if err := store.RemoveOrgMember(ctx, "org-a", userID); err != nil {
+	if err := store.RemoveOrgMember(ctx, storage.MemberChange{OrgID: "org-a", ActorID: userID, UserID: userID}); err != nil {
 		t.Fatalf("leave: %v", err)
 	}
 	err := store.CreateOrgWithOwner(ctx, ownedOrg("org-b", "org-b", userID, domain.Free), 1)

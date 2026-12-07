@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/excalibase/provisioning-poc/internal/abuse"
+	"github.com/excalibase/provisioning-poc/internal/authz"
 	"io"
 	"log"
 	"net/http"
@@ -13,7 +14,6 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/excalibase/provisioning-poc/internal/apptemplate"
-	"github.com/excalibase/provisioning-poc/internal/domain"
 	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
 	"github.com/excalibase/provisioning-poc/internal/service"
 )
@@ -112,8 +112,7 @@ func (h *AppTemplateHandler) Deploy(w http.ResponseWriter, r *http.Request) {
 
 // mayChangeNetwork is the rule of PUT .../app-network: an org admin or owner.
 func mayChangeNetwork(r *http.Request) bool {
-	access := custommw.ProjectAccessFromContext(r.Context())
-	return access != nil && access.RoleAtLeast(domain.OrgRoleAdmin)
+	return custommw.ProjectAccessFromContext(r.Context()).May(authz.AppSetNetwork)
 }
 
 func templatePath(w http.ResponseWriter, r *http.Request) (string, string, bool) {

@@ -17,7 +17,7 @@ import (
 // previous binary to stand aside.
 
 const projectColumns = `id, org_id, owner_id, name, namespace, status, deletion_scheduled_at, deletion_due_at,
-	coalesce(legacy_id, ''), created_at, updated_at, deleted_at`
+	coalesce(legacy_id, ''), created_at, updated_at, deleted_at, native, add_failure_reason, add_failure_at`
 
 // errContainerIDTaken is a primary key clash: a minted id is minted again, a given one is refused.
 var errContainerIDTaken = fmt.Errorf("%w: id taken", storage.ErrContainerExists)
@@ -37,7 +37,8 @@ func scanProject(row rowScanner) (*domain.Project, error) {
 	var project domain.Project
 	var status string
 	err := row.Scan(&project.ID, &project.OrgID, &project.OwnerID, &project.Name, &project.Namespace, &status,
-		&project.DeletionScheduledAt, &project.DeletionDueAt, &project.LegacyID, &project.CreatedAt, &project.UpdatedAt, &project.DeletedAt)
+		&project.DeletionScheduledAt, &project.DeletionDueAt, &project.LegacyID, &project.CreatedAt, &project.UpdatedAt, &project.DeletedAt,
+		&project.Native, &project.AddFailureReason, &project.AddFailureAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, storage.ErrContainerNotFound
 	}
@@ -56,7 +57,8 @@ func (s *Store) FindProject(ctx context.Context, id string) (*domain.Project, er
 // ProjectForDatabase reads the container that holds a database.
 func (s *Store) ProjectForDatabase(ctx context.Context, databaseID string) (*domain.Project, error) {
 	return scanProject(s.db.QueryRowContext(ctx, `SELECT p.id, p.org_id, p.owner_id, p.name, p.namespace, p.status,
-		p.deletion_scheduled_at, p.deletion_due_at, coalesce(p.legacy_id, ''), p.created_at, p.updated_at, p.deleted_at
+		p.deletion_scheduled_at, p.deletion_due_at, coalesce(p.legacy_id, ''), p.created_at, p.updated_at, p.deleted_at,
+		p.native, p.add_failure_reason, p.add_failure_at
 		FROM projects p JOIN database_instances d ON d.container_id = p.id WHERE d.project_id = $1`, databaseID))
 }
 

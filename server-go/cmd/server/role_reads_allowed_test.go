@@ -1,0 +1,82 @@
+package main
+
+// roleReadsAllowed is every function that still reads an org role directly,
+// keyed by package and function, with why. Anything else asks for a named
+// action so a policy can answer it. A function is pinned whole, so adding a
+// read to an allowed function needs no new entry: review its diff.
+const (
+	whyGate         = "mounts a route gate at the rung its route-table row states"
+	whyLadder       = "the role ladder itself"
+	whyRoleName     = "defines or validates a role name, answers no check"
+	whyStore        = "stores or reads the role column, answers no check"
+	whyProjectRoles = "project roles, another ladder than the org roles"
+	whyDBRole       = "compares a database login role, not an org role"
+	whyTable        = "the route table's own role, until policies answer"
+)
+
+var roleReadsAllowed = map[string]string{
+	"cmd/server:mountAuthHooks":            whyGate,
+	"cmd/server:mountAuthProviders":        whyGate,
+	"cmd/server:mountBackfills":            whyGate,
+	"cmd/server:mountContainerProjects":    whyGate,
+	"cmd/server:mountDBReadAddress":        whyGate,
+	"cmd/server:mountInternalRegistry":     whyGate,
+	"cmd/server:mountLogDrains":            whyGate,
+	"cmd/server:mountMetricsEndpoint":      whyGate,
+	"cmd/server:mountProjectScopedRoutes":  whyGate,
+	"cmd/server:mountProvisioningRoutes":   whyGate,
+	"cmd/server:mountSchemaRoutes":         whyGate,
+	"cmd/server:mountVaultAndSchemaRoutes": whyGate,
+
+	"internal/auth:OrgRoleAtLeast":             whyLadder,
+	"internal/auth:orgRoleRank":                whyLadder,
+	"internal/domain:const OrgRoleOwner":       "declares the role names",
+	"internal/domain:const OrgRoleAdmin":       "declares the role names",
+	"internal/domain:const OrgRoleDeveloper":   "declares the role names",
+	"internal/domain:const OrgRoleViewer":      "declares the role names",
+	"internal/auth:var projectRolePermissions": whyProjectRoles,
+
+	"internal/handler:AIActivityHandler.mayRevokeMembersToken": "compares two members: only an owner revokes an owner's or admin's token",
+	"internal/handler:FunctionHandler.injectedDBTarget":        "compares a database role name, not an org role",
+	"internal/handler:OrgHandler.UpdateOrgMemberRole":          whyRoleName,
+	"internal/handler:ProjectRightsHandler.Get":                "reports canDelete and canAdminister to Studio from the role until phase 7",
+	"internal/handler:isValidOrgRole":                          whyRoleName,
+	"internal/handler:projectAdminMember":                      "answers the action through the member's own role, which platform staff do not hold",
+	"internal/handler:mayInOrg":                                "the one place a handler's membership meets the action check",
+
+	"internal/middleware:ProjectAccess.May":         "answers an action through the role until policies do",
+	"internal/middleware:ProjectAccess.RoleAtLeast": whyLadder,
+	"internal/middleware:gateProjectRole":           "the route gate holds the row's role",
+
+	"internal/routepolicy:const roleOwner":                            whyTable,
+	"internal/routepolicy:const roleAdmin":                            whyTable,
+	"internal/routepolicy:const roleDeveloper":                        whyTable,
+	"internal/routepolicy:const roleViewer":                           whyTable,
+	"internal/routepolicy:type Principal":                             whyTable,
+	"internal/handler:isValidProjectRole":                             whyProjectRoles,
+	"internal/service:ProvisioningService.authenticatesByCertificate": whyDBRole,
+	"internal/service:ProvisioningService.fileMySQLLogins":            whyDBRole,
+	"internal/service:ProvisioningService.rotateTargets":              whyDBRole,
+	"internal/service:ProvisioningService.syncOwnerSecret":            whyDBRole,
+	"internal/service:rotatedPassword":                                whyDBRole,
+	"internal/routepolicy:RoleHolds":                                  "the one place a role answers for an action",
+	"internal/routepolicy:expectTenant":                               whyTable,
+	"internal/routepolicy:platformAdminOutsider":                      whyTable,
+
+	"internal/service:mayOpenSSHTunnel": "the one place the SSH authorizer meets the action check",
+	"internal/service:ownerAddresses":   "picks the owners to mail",
+
+	"internal/storage/postgres:var audienceRoles":          "the roles a credit notice is mailed to",
+	"internal/storage/postgres:Store.AddOrgMember":         whyStore,
+	"internal/storage/postgres:Store.FindOrgsByUser":       whyStore,
+	"internal/storage/postgres:Store.GetOrgMember":         whyStore,
+	"internal/storage/postgres:Store.ListOrgMembers":       whyStore,
+	"internal/storage/postgres:Store.changeOrgMember":      "keeps an org's last owner",
+	"internal/storage/postgres:insertOwnedOrg":             whyStore,
+	"internal/storage:MemberChangeRefusal":                 "keeps an org's last owner, and lets only an owner change an owner, under the store's lock",
+	"internal/storage:ownerCount":                          "keeps an org's last owner",
+	"internal/testutil/fakestore:Orgs.FindOrgsByUser":      whyStore,
+	"internal/testutil/fakestore:Orgs.UpdateOrgMemberRole": whyStore,
+	"internal/testutil/fakestore:Orgs.roles":               whyStore,
+	"internal/testutil/fakestore:Orgs.recordOwned":         whyStore,
+}
