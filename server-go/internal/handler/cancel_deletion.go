@@ -23,6 +23,9 @@ func (h *ProvisioningHandler) CancelDeletion(w http.ResponseWriter, r *http.Requ
 	writeCancelDeletionError(w, projectID, err)
 }
 
+// errAppsDatabaseDeleting answers a cancel refused because the project's own database is being deleted (EXC-946).
+const errAppsDatabaseDeleting = "the project's own database is being deleted; this database stays scheduled and is deleted when due"
+
 func writeCancelDeletionError(w http.ResponseWriter, projectID string, err error) {
 	if writeIfPoolBusy(w, err) {
 		return
@@ -36,6 +39,8 @@ func writeCancelDeletionError(w http.ResponseWriter, projectID string, err error
 	case errors.Is(err, service.ErrNotScheduledForDeletion), errors.Is(err, service.ErrProjectOperationRunning),
 		errors.Is(err, storage.ErrProjectStatusChanged):
 		httpError(w, safeError(err), http.StatusConflict)
+	case errors.Is(err, storage.ErrProjectDeleting):
+		httpError(w, errAppsDatabaseDeleting, http.StatusConflict)
 	default:
 		log.Printf("action=cancel_deletion project=%s status=failed err=%v", projectID, err)
 		httpError(w, "cancelling the deletion did not complete; retry the request", http.StatusInternalServerError)

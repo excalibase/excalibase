@@ -400,6 +400,15 @@ func (s *Instances) BeginDeletion(projectID string, deleteBackups *bool) (bool, 
 
 // RecordDeletionHeldBy names the sibling that holds a scheduled row. See storage.DeletionHoldRecorder.
 func (s *Instances) RecordDeletionHeldBy(projectID, heldBy string) error {
+	existing, ok := s.Items[projectID]
+	if !ok {
+		return storage.ErrProjectNotFound
+	}
+	held := existing.Clone()
+	if err := storage.ApplyDeletionHeldBy(held, heldBy); err != nil {
+		return err
+	}
+	s.Items[projectID] = held
 	return nil
 }
 

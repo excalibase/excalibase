@@ -98,22 +98,31 @@ type ReplicaLag struct {
 }
 
 // DependantsFirst orders a teardown of many databases so nothing is refused for what still depends on it:
-// read replicas before their sources, then the newest database first. The database a project was made
-// with holds the project's own namespace and is refused while a database added to it later remains
-// (EXC-946), and it is always the oldest of its project. A row with no creation time goes last.
-func DependantsFirst(instances []*DatabaseInstance, _ func(*DatabaseInstance) bool) []*DatabaseInstance {
+// read replicas before their sources, then every database before the one in its project's own namespace
+// (holdsApps), which is refused while a database added to it later remains (EXC-946), then the newest
+// first. A row with no creation time goes last of its group. holdsApps may be nil: none holds it.
+func DependantsFirst(instances []*DatabaseInstance, holdsApps func(*DatabaseInstance) bool) []*DatabaseInstance {
+	holds := func(inst *DatabaseInstance) bool { return holdsApps != nil && holdsApps(inst) }
 	ordered := slices.Clone(instances)
 	slices.SortStableFunc(ordered, func(a, b *DatabaseInstance) int {
 		switch {
-		case a.IsReadReplica() == b.IsReadReplica():
-			return createdOf(b).Compare(createdOf(a))
-		case a.IsReadReplica():
-			return -1
+		case a.IsReadReplica() != b.IsReadReplica():
+			return boolOrder(a.IsReadReplica())
+		case holds(a) != holds(b):
+			return -boolOrder(holds(a))
 		default:
-			return 1
+			return createdOf(b).Compare(createdOf(a))
 		}
 	})
 	return ordered
+}
+
+// boolOrder sorts true first.
+func boolOrder(first bool) int {
+	if first {
+		return -1
+	}
+	return 1
 }
 
 func createdOf(inst *DatabaseInstance) time.Time {

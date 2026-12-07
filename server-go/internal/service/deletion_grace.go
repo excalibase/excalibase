@@ -286,6 +286,11 @@ func (s *ProvisioningService) scheduleOpenUpgrade(ctx context.Context, projectID
 }
 
 func deletionStopError(err error) error {
+	// A sibling added meanwhile refused the stop before anything stopped: the caller is told which, as is.
+	var held *storage.AppsNamespaceHeldError
+	if errors.As(err, &held) {
+		return held
+	}
 	if errors.Is(err, ErrPauseUnsupported) {
 		return fmt.Errorf("%w: %w", ErrDeletionGraceUnavailable, err)
 	}
@@ -477,6 +482,9 @@ func (s *ProvisioningService) clearScheduledDeletion(inst *domain.DatabaseInstan
 	inst.DeletionScheduledAt = nil
 	inst.DeletionDueAt = nil
 	inst.DeletionDeleteBackups = false
+	inst.DeletionHeldBy = ""
+	// The pause the schedule started with is the deletion's: a cancelled one must not refuse adds.
+	inst.PauseReason = ""
 	inst.DeletionProtection = boolPtr(true)
 	inst.UpdatedAt = &domain.FlexTime{Time: s.deletionClock()}
 }
@@ -535,11 +543,14 @@ func (s *ProvisioningService) RunDueDeletions(ctx context.Context) DeletionSweep
 		return report
 	}
 	now := s.deletionClock()
-	// Dependants first: a source waits for its replicas, a project's own database for those added to it.
-	for _, inst := range domain.DependantsFirst(all, nil) {
-		if !deletionDue(inst, now) {
-			continue
+	var due []*domain.DatabaseInstance
+	for _, inst := range all {
+		if deletionDue(inst, now) {
+			due = append(due, inst)
 		}
+	}
+	// Dependants first: a source waits for its replicas, a project's own database for those added to it.
+	for _, inst := range s.DeletionOrder(ctx, due) {
 		err := s.DeprovisionWithOptions(ctx, inst.ProjectID, DeprovisionOptions{dueAt: &now})
 		switch {
 		case err == nil:
@@ -549,15 +560,29 @@ func (s *ProvisioningService) RunDueDeletions(ctx context.Context) DeletionSweep
 			// Another replica or a caller holds it, it is already gone, or it
 			// was cancelled or rescheduled since the list was read.
 		case errors.Is(err, ErrSourceHasReplicas), errors.Is(err, ErrDatabaseHoldsProjectApps):
-			// A replica that is not due yet, or a sibling whose deletion was cancelled, holds it: it
+			// A replica that is not due yet, or a sibling whose teardown has not started, holds it: it
 			// stays scheduled, and a later pass finds it free.
 			log.Printf("deletion sweep: %s waits for what depends on it: %v", inst.ProjectID, err)
+			s.recordDeletionHold(inst.ProjectID, err)
 		default:
 			log.Printf("deletion sweep: %s: %v", inst.ProjectID, err)
 			report.Failed = append(report.Failed, inst.ProjectID)
 		}
 	}
 	return report
+}
+
+// recordDeletionHold leaves on the row the sibling that keeps its due deletion from starting, so the API
+// and the Studio show why it waits. Starting the teardown, or cancelling it, clears it.
+func (s *ProvisioningService) recordDeletionHold(projectID string, err error) {
+	var held *storage.AppsNamespaceHeldError
+	recorder, ok := s.store.(storage.DeletionHoldRecorder)
+	if !ok || !errors.As(err, &held) {
+		return
+	}
+	if err := recorder.RecordDeletionHeldBy(projectID, held.HeldBy); err != nil {
+		log.Printf("deletion sweep: record that %s waits for %s: %v", projectID, held.HeldBy, err)
+	}
 }
 
 // deletionDue reports whether the sweep owes this project its hard delete: its

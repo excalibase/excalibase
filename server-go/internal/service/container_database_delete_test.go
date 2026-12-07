@@ -257,3 +257,31 @@ func TestAProjectWithOneDatabaseIsDeletedAsBefore(t *testing.T) {
 		t.Fatal("the project's namespace survived its delete")
 	}
 }
+
+// containersReadableExcept reads every container but the one of a single database.
+type containersReadableExcept struct {
+	storage.ProjectWriteStore
+	unreadable string
+}
+
+func (c containersReadableExcept) ProjectForDatabase(_ context.Context, databaseID string) (*domain.Project, error) {
+	if databaseID == c.unreadable {
+		return nil, errors.New("platform database is down")
+	}
+	return &domain.Project{ID: "prj-shop", Namespace: "org1-prj-shop"}, nil
+}
+
+// A database whose container cannot be read may be the one the project's apps share: it goes last, and the
+// delete guard decides.
+func TestADatabaseWhoseContainerCannotBeReadIsOrderedLast(t *testing.T) {
+	svc, _, _ := setupProvisioningTest(t)
+	svc.SetContainerStore(containersReadableExcept{unreadable: "unread"})
+	older := &domain.DatabaseInstance{ProjectID: "older", Namespace: "org1-older", CreatedAt: &domain.FlexTime{Time: time.Unix(1, 0)}}
+	unread := &domain.DatabaseInstance{ProjectID: "unread", Namespace: "org1-unread", CreatedAt: &domain.FlexTime{Time: time.Unix(2, 0)}}
+
+	got := svc.DeletionOrder(context.Background(), []*domain.DatabaseInstance{older, unread})
+
+	if len(got) != 2 || got[0] != older || got[1] != unread {
+		t.Fatalf("order %s, %s: want the unread one last", got[0].ProjectID, got[1].ProjectID)
+	}
+}

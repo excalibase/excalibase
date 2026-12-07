@@ -2,7 +2,9 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/storage"
@@ -47,9 +49,35 @@ func (s *ProvisioningService) refuseAppsNamespaceWithSiblings(ctx context.Contex
 		return err
 	}
 	if staying != "" {
-		return fmt.Errorf(parenFormat, ErrDatabaseHoldsProjectApps, inst.ProjectID)
+		return &storage.AppsNamespaceHeldError{ProjectID: inst.ProjectID, HeldBy: staying}
 	}
 	return nil
+}
+
+// DeletionOrder is the order a teardown of many databases takes (domain.DependantsFirst), knowing which
+// database lives in its project's own namespace. A container that cannot be read is logged and its
+// database ordered last: the delete guard still decides.
+func (s *ProvisioningService) DeletionOrder(ctx context.Context, instances []*domain.DatabaseInstance) []*domain.DatabaseInstance {
+	holders := make(map[string]bool, len(instances))
+	for _, inst := range instances {
+		holders[inst.ProjectID] = s.holdsProjectApps(ctx, inst)
+	}
+	return domain.DependantsFirst(instances, func(inst *domain.DatabaseInstance) bool { return holders[inst.ProjectID] })
+}
+
+func (s *ProvisioningService) holdsProjectApps(ctx context.Context, inst *domain.DatabaseInstance) bool {
+	if s.containers == nil || inst.IsReadReplica() {
+		return false
+	}
+	container, err := s.containers.ProjectForDatabase(ctx, inst.ProjectID)
+	if errors.Is(err, storage.ErrContainerNotFound) {
+		return false
+	}
+	if err != nil {
+		log.Printf("deletion order: read the container of %s: %v", inst.ProjectID, err)
+		return true
+	}
+	return container.Namespace == inst.Namespace
 }
 
 // siblingStaying is a database of the container, other than projectID, that is not scheduled for deletion

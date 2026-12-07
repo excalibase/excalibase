@@ -242,6 +242,12 @@ as usual. A project that holds no data (FAILED, an unconfirmed RESTORING) is
 deleted at once. The platform admin force drop (`DELETE
 /api/admin/projects/<id>`) skips the grace period.
 
+In a project with several databases, the one that shares the project's apps
+namespace is deleted last: its due teardown waits until every other database's
+teardown has started. While it waits, its record names the database it waits
+for in `deletionHeldBy`, and a cancel of that other database is refused with
+`409` once the shared one is being deleted.
+
 ### Deleting a project is observed, not fire-and-forget
 
 `DELETE /api/provision/<projectId>/` runs the teardown and only removes the

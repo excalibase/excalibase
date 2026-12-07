@@ -281,3 +281,38 @@ func TestADeletionClaimRacingAnAddWaitsForItAndIsRefused(t *testing.T) {
 		t.Fatalf("got %v, want the claim held by the database added meanwhile", err)
 	}
 }
+
+// The first database's claim holds the org lock and has written DELETING, not committed; a sibling's cancel
+// meanwhile must wait for it and then be refused.
+func TestASiblingCancelRacingTheFirstDatabasesClaimWaitsForItAndIsRefused(t *testing.T) {
+	store, first, second, _ := legacyWithSibling(t)
+	if err := setStatus(t, store, second, domain.StatusPendingDeletion); err != nil {
+		t.Fatalf("schedule the sibling: %v", err)
+	}
+	ctx := context.Background()
+	claim, err := store.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer claim.Rollback() //nolint:errcheck // rollback after a commit is a no-op
+	if err := lockOrgOfDatabase(ctx, claim, first.ProjectID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := claim.Exec(`UPDATE database_instances SET status = 'DELETING' WHERE project_id = $1`, first.ProjectID); err != nil {
+		t.Fatal(err)
+	}
+	result := make(chan error, 1)
+	go func() { result <- setStatus(t, store, second, domain.StatusPaused) }()
+
+	ended, cancelErr := waitOnTheOrgLock(t, store, result)
+	if err := claim.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if !ended {
+		cancelErr = <-result
+	}
+
+	if !errors.Is(cancelErr, storage.ErrProjectDeleting) {
+		t.Fatalf("got %v, want the cancel refused once the claim committed", cancelErr)
+	}
+}
