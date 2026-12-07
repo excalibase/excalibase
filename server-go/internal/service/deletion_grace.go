@@ -550,6 +550,7 @@ func (s *ProvisioningService) clearScheduledDeletion(inst *domain.DatabaseInstan
 func (s *ProvisioningService) writeCancelledDeletion(ctx context.Context, inst *domain.DatabaseInstance, limit int) error {
 	// Before the write, like the runtime, so a failed cancel can be retried.
 	if err := s.routeSites(ctx, inst.ProjectID); err != nil {
+		s.takeBackFailedCancel(ctx, inst.ProjectID)
 		return err
 	}
 	if err := s.store.UpdateIfStatusWithinOrgLimit(inst, string(domain.StatusPendingDeletion), limit); err != nil {
@@ -582,7 +583,10 @@ func (s *ProvisioningService) takeBackFailedCancel(ctx context.Context, projectI
 		}
 	}
 	if s.workloads != nil {
-		if err := s.workloads.StopProjectWorkloads(ctx, projectID); err != nil {
+		// Bounded like the grace's last stop: the cancel holds the project's lifecycle lock while it waits.
+		stopCtx, cancel := context.WithTimeout(ctx, graceStopTimeout)
+		defer cancel()
+		if err := s.workloads.StopProjectWorkloads(stopCtx, projectID); err != nil {
 			log.Printf("action=cancel_deletion project=%s status=runtime_left_running err=%v", projectID, err)
 		}
 	}

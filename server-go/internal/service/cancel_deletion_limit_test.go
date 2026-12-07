@@ -14,10 +14,14 @@ type runtimeState struct {
 	*recordingStopper
 	running   bool
 	onRestart func()
+	// boundedStops records, per stop, whether it was given a deadline.
+	boundedStops []bool
 }
 
 func (r *runtimeState) StopProjectWorkloads(ctx context.Context, projectID string) error {
 	r.running = false
+	_, bounded := ctx.Deadline()
+	r.boundedStops = append(r.boundedStops, bounded)
 	return r.recordingStopper.StopProjectWorkloads(ctx, projectID)
 }
 
@@ -89,4 +93,36 @@ func TestCancelDeletionRefusedAtTheWriteStopsTheRuntimeAgain(t *testing.T) {
 	err := h.svc.CancelDeletion(context.Background(), graceProject)
 
 	assertStillScheduledAndDark(t, h, runtime, router, err)
+}
+
+// A cancel whose sites cannot be served again fails for a retry: the runtime it restarted stops again.
+func TestCancelDeletionWhoseSitesCannotBeRoutedStopsTheRuntimeAgain(t *testing.T) {
+	h, runtime, router := newLimitedCancel(t)
+	router.routeErr = errors.New("kv down")
+
+	if err := h.svc.CancelDeletion(context.Background(), graceProject); err == nil {
+		t.Fatal("want the routing failure reported")
+	}
+	if runtime.running {
+		t.Fatalf("restarts %v stops %v: the function runtime of a still-scheduled project must not run", runtime.restarts, runtime.stops)
+	}
+	if len(router.unrouted) != 3 {
+		t.Fatalf("unrouted %v, want the sites taken offline again after the failed route", router.unrouted)
+	}
+	if h.row(t).Status != string(domain.StatusPendingDeletion) {
+		t.Fatalf("status = %s, want still PENDING_DELETION", h.row(t).Status)
+	}
+}
+
+// The take-back runs under the project's lifecycle lock, so its stop is bounded.
+func TestCancelDeletionTakeBackStopIsBounded(t *testing.T) {
+	h, runtime, router := newLimitedCancel(t)
+	router.routeErr = errors.New("kv down")
+	before := len(runtime.boundedStops)
+
+	_ = h.svc.CancelDeletion(context.Background(), graceProject)
+
+	if len(runtime.boundedStops) != before+1 || !runtime.boundedStops[before] {
+		t.Fatalf("stops bounded %v, want the take-back's stop given a deadline", runtime.boundedStops[before:])
+	}
 }
