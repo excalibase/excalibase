@@ -51,6 +51,8 @@ type containerSpec struct {
 	Port     int
 	Probe    probeSpec
 	Replicas int
+	// Preview: a pull request's preview, which runs on a network of its own, apart from the project's (EXC-660).
+	Preview bool
 	// Recreate stops the old containers before the new ones start: a disk admits one writer.
 	Recreate bool
 	// Prepared creates the new containers before the old ones stop (EXC-917); they start only once the old are gone.
@@ -82,6 +84,7 @@ func specFromWorkload(workload *k8s.AppWorkload) (containerSpec, error) {
 		Project: dep.Labels[k8s.AppLabelProject], AppID: dep.Labels[k8s.AppLabelApp],
 		AppName: dep.Labels[k8s.AppLabelName], Tier: dep.Labels[k8s.AppLabelTier],
 		DeployID:            dep.Annotations[k8s.AppDeployAnnotation],
+		Preview:             dep.Labels[k8s.AppLabelPreview] == "true",
 		Args:                append([]string(nil), container.Args...),
 		Recreate:            dep.Spec.Strategy.Type == appsv1.RecreateDeploymentStrategyType,
 		Prepared:            workload.PreparedSwitch,

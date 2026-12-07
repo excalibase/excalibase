@@ -112,7 +112,14 @@ class Fakes(BaseHTTPRequestHandler):
             ("GET", r"/user/installations", 200, {"installations": [{"id": INSTALLATION, "account": {"login": "acme"}}]}),
             ("GET", r"/user/installations/%d/repositories" % INSTALLATION, 200, {"repositories": [REPO]}),
             ("DELETE", r"/applications/[^/]+/token", 204, None),
+            # An app's preview posts its outcome on the pull request's commit and reads the pull request before it acts.
+            ("POST", r"/repos/%s/statuses/[0-9a-f]+" % FULL_NAME, 201, {"state": "success"}),
         ]
+        pull = re.fullmatch(r"/repos/%s/pulls/(\d+)" % FULL_NAME, path)
+        if method == "GET" and pull:
+            return self.answer(200, {"number": int(pull.group(1)), "state": "open", "title": "preview change",
+                                     "head": {"sha": head_sha(self.root, PREVIEW_BRANCH), "ref": PREVIEW_BRANCH, "repo": {"id": REPO_ID}},
+                                     "base": {"repo": {"id": REPO_ID}}})
         contents = re.fullmatch(r"/repos/%s/contents/(.+)" % FULL_NAME, path)
         if method == "GET" and contents:
             return self.contents(contents.group(1))

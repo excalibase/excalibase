@@ -13,7 +13,9 @@ const (
 	AppLabelProject     = "excalibase.io/project"
 	AppLabelName        = "app.kubernetes.io/name"
 	AppLabelTier        = "excalibase.io/tier"
-	AppHTTPPortName     = appServicePortName
+	// AppLabelPreview marks the workload of a pull request's preview (EXC-660).
+	AppLabelPreview = previewLabelKey
+	AppHTTPPortName = appServicePortName
 	// MaxAppLogBytes and MaxAppLogSources bound one log read, shared across its sources.
 	MaxAppLogBytes   = maxAppLogBytes
 	MaxAppLogSources = maxAppLogPods

@@ -270,7 +270,8 @@ func (r *Runtime) projectApps(ctx context.Context, project string) ([]container.
 	if err != nil {
 		return nil, fmt.Errorf("list the project's apps: %w", err)
 	}
-	return list, nil
+	// A preview is never a member of the project's network, so a remake or a rejoin never takes it there.
+	return where(list, notAPreview), nil
 }
 
 // appEndpoints are the settings each app joins its project's network under, by id: its one

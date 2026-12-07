@@ -170,18 +170,28 @@ func (r *Runtime) reconcileNetworks(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	public := map[string]bool{}
+	public, previewPublic := map[string]bool{}, map[string]bool{}
 	var errs []error
 	for _, record := range records {
+		routed := public
+		if record.Preview {
+			routed = previewPublic
+		}
 		rendered, err := r.renderRoute(record)
 		if err != nil {
 			// The others' bridges still get remade; this one's route is read as public, which only keeps the edge on.
 			errs = append(errs, fmt.Errorf("project %s: %w", record.Project, err))
-			public[record.Project] = true
+			routed[record.Project] = true
 			continue
 		}
-		public[record.Project] = public[record.Project] || rendered != ""
+		routed[record.Project] = routed[record.Project] || rendered != ""
 	}
+	for project, routed := range previewPublic {
+		if err := r.ensurePreviewNetwork(ctx, project, routed); err != nil {
+			errs = append(errs, fmt.Errorf("project %s: %w", project, err))
+		}
+	}
+	errs = append(errs, r.sweepPreviewNetworks(ctx))
 	for project, routed := range public {
 		database, err := r.opts.Projects.NamespaceOf(project)
 		if err != nil {

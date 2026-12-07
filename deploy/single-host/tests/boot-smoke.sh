@@ -203,6 +203,7 @@ sed -i '/^EDGE_HTTP_PORT=\|^EDGE_HTTPS_PORT=/d; s|^FILES_PUBLIC_URL=.*|FILES_PUB
 [ -n "${MYSQL:-}" ] && echo "FEATURE_MYSQL=true" >> "$W/.env"
 # With the flag on the registry issues tokens and pull credentials, as it will once builds run (EXC-677).
 [ -n "${APP_REGISTRY:-}" ] && echo "FEATURE_APPGITBUILDS=true" >> "$W/.env"
+[ -n "${APP_REGISTRY:-}" ] && [ -n "${SITE_BUILDS:-}" ] && { APP_PREVIEWS=1; echo "FEATURE_APPPREVIEWS=true" >> "$W/.env"; }
 [ -n "${DOCUMENTDB_ENGINE:-}" ] && echo "FEATURE_DOCUMENTDBENGINE=true" >> "$W/.env"
 [ -n "${DOCUMENTDB_REALTIME:-}" ] && echo "FEATURE_DOCUMENTDB_REALTIME=true" >> "$W/.env"
 [ -n "${MAJOR_UPGRADE:-}" ] && echo "FEATURE_MAJORUPGRADE=true" >> "$W/.env"

@@ -121,5 +121,5 @@ func (r *Runtime) TeardownProject(ctx context.Context, project, namespace string
 			return err
 		}
 	}
-	return r.removeProjectNetwork(ctx, project, namespace)
+	return errors.Join(r.removePreviewNetwork(ctx, project, false), r.removeProjectNetwork(ctx, project, namespace))
 }
