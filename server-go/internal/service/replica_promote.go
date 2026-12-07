@@ -227,13 +227,13 @@ func (s *ProvisioningService) promoteInCluster(ctx context.Context, replica, sou
 		return fmt.Errorf("take the replica off its source: %w", err)
 	}
 	promoted := promotedView(replica)
-	if err := s.closeCarriedLogins(ctx, promoted); err != nil {
+	if err := s.afterRestart(ctx, "close the logins the replica carried", func() error { return s.closeCarriedLogins(ctx, promoted) }); err != nil {
 		return err
 	}
 	if err := s.ensureOwnerSecret(ctx, promoted, source); err != nil {
 		return err
 	}
-	if err := s.issuePromotedCredentials(ctx, promoted, source); err != nil {
+	if err := s.afterRestart(ctx, "give the promoted database its own logins", func() error { return s.issuePromotedCredentials(ctx, promoted, source) }); err != nil {
 		return err
 	}
 	if backup != nil {
