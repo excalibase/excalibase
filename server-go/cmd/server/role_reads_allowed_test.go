@@ -1,0 +1,62 @@
+package main
+
+// roleReadsAllowed is every function that still reads an org role directly,
+// keyed by package and function, with why. Anything else asks for a named
+// action so a policy can answer it. A function is pinned whole, so adding a
+// read to an allowed function needs no new entry: review its diff.
+const (
+	whyGate     = "mounts a route gate at the rung its route-table row states"
+	whyLadder   = "the role ladder itself"
+	whyRoleName = "defines or validates a role name, answers no check"
+	whyStore    = "stores or reads the role column, answers no check"
+	whyTable    = "the route table's own role, until policies answer"
+)
+
+var roleReadsAllowed = map[string]string{
+	"cmd/server:mountAuthHooks":            whyGate,
+	"cmd/server:mountAuthProviders":        whyGate,
+	"cmd/server:mountBackfills":            whyGate,
+	"cmd/server:mountContainerProjects":    whyGate,
+	"cmd/server:mountDBReadAddress":        whyGate,
+	"cmd/server:mountInternalRegistry":     whyGate,
+	"cmd/server:mountLogDrains":            whyGate,
+	"cmd/server:mountMetricsEndpoint":      whyGate,
+	"cmd/server:mountProjectScopedRoutes":  whyGate,
+	"cmd/server:mountProvisioningRoutes":   whyGate,
+	"cmd/server:mountSchemaRoutes":         whyGate,
+	"cmd/server:mountVaultAndSchemaRoutes": whyGate,
+
+	"internal/auth:OrgRoleAtLeast": whyLadder,
+	"internal/auth:orgRoleRank":    whyLadder,
+	"internal/domain:(package)":    "declares the role names",
+
+	"internal/handler:AIActivityHandler.mayRevokeMembersToken": "compares two members: only an owner revokes an owner's or admin's token",
+	"internal/handler:FunctionHandler.injectedDBTarget":        "compares a database role name, not an org role",
+	"internal/handler:OrgHandler.UpdateOrgMemberRole":          whyRoleName,
+	"internal/handler:ProjectRightsHandler.Get":                "reports canDelete and canAdminister to Studio from the role until phase 7",
+	"internal/handler:isValidOrgRole":                          whyRoleName,
+	"internal/handler:mayInOrg":                                "the one place a handler's membership meets the action check",
+
+	"internal/middleware:ProjectAccess.May":         "answers an action through the role until policies do",
+	"internal/middleware:ProjectAccess.RoleAtLeast": whyLadder,
+	"internal/middleware:gateProjectRole":           "the route gate holds the row's role",
+
+	"internal/routepolicy:(package)":             whyTable,
+	"internal/routepolicy:RoleHolds":             "the one place a role answers for an action",
+	"internal/routepolicy:expectTenant":          whyTable,
+	"internal/routepolicy:platformAdminOutsider": whyTable,
+
+	"internal/service:CrashStopMail.AppStopped": "picks the owners to mail",
+	"internal/service:ownerAddresses":           "picks the owners to mail",
+
+	"internal/storage/postgres:(package)":             whyStore,
+	"internal/storage/postgres:Store.AddOrgMember":    whyStore,
+	"internal/storage/postgres:Store.FindOrgsByUser":  whyStore,
+	"internal/storage/postgres:Store.GetOrgMember":    whyStore,
+	"internal/storage/postgres:Store.ListOrgMembers":  whyStore,
+	"internal/storage/postgres:Store.changeOrgMember": "keeps an org's last owner",
+	"internal/storage/postgres:insertOwnedOrg":        whyStore,
+	"internal/storage/postgres:scanOwnersAndTarget":   "keeps an org's last owner",
+	"internal/testutil/fakestore:Orgs.FindOrgsByUser": whyStore,
+	"internal/testutil/fakestore:Orgs.recordOwned":    whyStore,
+}
