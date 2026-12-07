@@ -125,8 +125,9 @@ func secondWriterSeesTheFirst(t *testing.T, store *Store, project string) {
 	if err != nil {
 		t.Fatalf("%s: begin: %v", project, err)
 	}
-	if _, err := first.ExecContext(ctx, `INSERT INTO project_ssh_tunnel (project_id, enabled, tunnel_ignores_allow_list, updated_by) VALUES ($1, TRUE, TRUE, 'user-1')
-ON CONFLICT (project_id) DO UPDATE SET enabled = TRUE, tunnel_ignores_allow_list = TRUE, updated_by = 'user-1'`, project); err != nil {
+	// The first writer takes the row lock the way a change does and has not written yet: only the
+	// lock, not an uncommitted write, can make the second writer wait before it reads.
+	if _, err := lockSSHTunnelSwitch(ctx, first, project); err != nil {
 		t.Fatalf("%s: first writer: %v", project, err)
 	}
 	type result struct {
@@ -143,6 +144,9 @@ ON CONFLICT (project_id) DO UPDATE SET enabled = TRUE, tunnel_ignores_allow_list
 		_ = first.Rollback()
 		t.Fatalf("%s: the second writer did not wait for the first: %+v", project, got)
 	case <-time.After(300 * time.Millisecond):
+	}
+	if _, err := first.ExecContext(ctx, `UPDATE project_ssh_tunnel SET enabled = TRUE, tunnel_ignores_allow_list = TRUE, updated_by = 'user-1' WHERE project_id = $1`, project); err != nil {
+		t.Fatalf("%s: first writer's change: %v", project, err)
 	}
 	if err := first.Commit(); err != nil {
 		t.Fatalf("%s: commit: %v", project, err)
