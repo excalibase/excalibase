@@ -62,7 +62,8 @@ var roleReadsAllowed = map[string]string{
 	"internal/routepolicy:expectTenant":                               whyTable,
 	"internal/routepolicy:platformAdminOutsider":                      whyTable,
 
-	"internal/service:ownerAddresses": "picks the owners to mail",
+	"internal/service:mayOpenSSHTunnel": "the one place the SSH authorizer meets the action check",
+	"internal/service:ownerAddresses":   "picks the owners to mail",
 
 	"internal/storage/postgres:var audienceRoles":          "the roles a credit notice is mailed to",
 	"internal/storage/postgres:Store.AddOrgMember":         whyStore,

@@ -47,6 +47,7 @@ const (
 	DatabaseDelete                Action = "database:Delete"
 	DatabaseEnableAudit           Action = "database:EnableAudit"
 	DatabaseGet                   Action = "database:Get"
+	DatabaseOpenSSHTunnel         Action = "database:OpenSSHTunnel"
 	DatabaseGetAuditConfig        Action = "database:GetAuditConfig"
 	DatabaseGetAuditLogs          Action = "database:GetAuditLogs"
 	DatabaseGetCors               Action = "database:GetCors"

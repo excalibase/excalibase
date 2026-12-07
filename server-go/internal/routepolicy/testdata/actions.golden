@@ -433,4 +433,5 @@ CHECK	in a handler	app:ReadEnvValues	developer
 CHECK	in a handler	auth:SetSignUpPolicy	admin
 CHECK	in a handler	database:CreateLoginRole	admin
 CHECK	in a handler	database:CreateServiceKey	admin
+CHECK	in a handler	database:OpenSSHTunnel	developer
 CHECK	in a handler	project:RevokeMemberAiToken	admin

@@ -43,6 +43,7 @@ func TestRoleHoldsEachHandlerActionFromItsRoleUp(t *testing.T) {
 		authz.ProjectRevokeMemberAiToken: roleAdmin,
 		authz.AppReadEnvValues:           roleDeveloper,
 		authz.AuthSetSignUpPolicy:        roleAdmin,
+		authz.DatabaseOpenSSHTunnel:      roleDeveloper,
 	}
 	if len(checkedInHandlers) != len(want) {
 		t.Errorf("%d handler actions declared, want %d", len(checkedInHandlers), len(want))

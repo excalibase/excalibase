@@ -43,6 +43,7 @@ var catalogue = []Action{
 	DatabaseListSDKKeys,
 	DatabaseMajorUpgrade,
 	DatabaseManageReplicas,
+	DatabaseOpenSSHTunnel,
 	DatabasePause,
 	DatabaseResize,
 	DatabaseRetry,
