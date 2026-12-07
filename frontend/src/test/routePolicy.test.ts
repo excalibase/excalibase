@@ -11,16 +11,35 @@ vi.mock('../api/client', () => ({ api: { get: vi.fn(), post: vi.fn(), put: vi.fn
 // calls a route that does not exist, and no mocked browser test notices.
 const POLICY_DIR = join(__dirname, '../../../server-go/internal/routepolicy');
 const METHODS: Record<string, string> = { get: 'GET', post: 'POST', put: 'PUT', patch: 'PATCH', del: 'DELETE' };
-const ROW = /Methods:\s*(\w+),\s*Pattern:\s*"([^"]+)"/g;
+const ROW = /Methods:\s*(\w+),\s*Pattern:\s*(?:"([^"]+)"|(\w+))/g;
+// name = "/api/…" or name = otherName + "/…", inside or outside a const block.
+const PATH_CONST = /^\s*(?:const\s+)?(\w+)\s*=\s*((?:\w+|"[^"]*")(?:\s*\+\s*(?:\w+|"[^"]*"))*)\s*$/gm;
 
 interface Route { readonly method: string; readonly pattern: RegExp }
 
 function policyRoutes(): Route[] {
-  return readdirSync(POLICY_DIR)
-    .filter((name) => name.startsWith('routes_') && name.endsWith('.go') && !name.endsWith('_test.go'))
-    .flatMap((name) => [...readFileSync(join(POLICY_DIR, name), 'utf8').matchAll(ROW)])
+  const sources = readdirSync(POLICY_DIR)
+    .filter((name) => name.endsWith('.go') && !name.endsWith('_test.go'))
+    .map((name) => ({ name, text: readFileSync(join(POLICY_DIR, name), 'utf8') }));
+  // Rows may name a shared path constant instead of repeating the literal.
+  const exprs = new Map(sources.flatMap(({ text }) => [...text.matchAll(PATH_CONST)].map(([, name, expr]) => [name, expr] as const)));
+  const resolve = (name: string, seen: readonly string[] = []): string | undefined => {
+    const expr = exprs.get(name);
+    if (expr === undefined || seen.includes(name)) return undefined;
+    const parts = expr.split('+').map((part) => part.trim())
+      .map((part) => (part.startsWith('"') ? part.slice(1, -1) : resolve(part, [...seen, name])));
+    return parts.every((part) => part !== undefined) ? parts.join('') : undefined;
+  };
+  return sources
+    .filter(({ name }) => name.startsWith('routes_'))
+    .flatMap(({ text }) => [...text.matchAll(ROW)])
     .filter(([, verb]) => verb in METHODS)
-    .map(([, verb, pattern]) => ({
+    .map(([, verb, literal, constant]) => {
+      const pattern = literal ?? resolve(constant);
+      if (pattern === undefined) throw new Error(`route row names unknown path constant ${constant}`);
+      return [verb, pattern] as const;
+    })
+    .map(([verb, pattern]) => ({
       method: METHODS[verb],
       // {param} is one path segment; a trailing "/" or "/*" also matches what follows.
       pattern: new RegExp(`^${pattern.replace(/[.]/g, '\\.').replace(/\{[^}]+\}/g, '[^/]+').replace(/\/\*$/, '/.*')}$`),
