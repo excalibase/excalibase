@@ -16,11 +16,13 @@ majors=$(grep -rhoE 'postgresVersion\\*":\\*"[0-9]+' "$ROOT/deploy/single-host/t
 node=$(grep -oE '"node:[0-9]+-bookworm@sha256:[0-9a-f]{64}"' "$CFG/sitebuilds/settings.go" | tr -d '"')
 busybox=$(grep -oE 'DefaultSiteBuildPrepareImage = "[^"]+"' "$CFG/config/sites_git.go" | cut -d'"' -f2)
 paketo=$(grep -oE 'DefaultAppRunImage = "[^"]+"' "$CFG/config/app_builds.go" | cut -d'"' -f2)
+# Rootless BuildKit, which builds an app's Dockerfile under gVisor (EXC-677).
+buildkit=$(grep -oE 'DefaultAppBuildKitImage = "[^"]+"' "$CFG/config/app_builds.go" | cut -d'"' -f2)
 
-refs=$(for major in $majors; do echo "postgres:$major"; done; echo "$node"; echo "$busybox"; echo "$paketo")
+refs=$(for major in $majors; do echo "postgres:$major"; done; echo "$node"; echo "$busybox"; echo "$paketo"; echo "$buildkit")
 refs=$(echo "$refs" | sed '/^$/d')
 # A moved source must not turn into a silent no-op.
-[ "$(echo "$refs" | grep -c .)" -ge 7 ] || { echo "prepull: found too few image references:" >&2; echo "$refs" >&2; exit 1; }
+[ "$(echo "$refs" | grep -c .)" -ge 8 ] || { echo "prepull: found too few image references:" >&2; echo "$refs" >&2; exit 1; }
 
 if [ -n "${PREPULL_LIST:-}" ]; then
   echo "$refs"

@@ -552,9 +552,10 @@ services:
       FEATURE_TEMPLATECATALOG: ${FEATURE_TEMPLATECATALOG:-false}
       # The Cloudflare Tunnel connector template (EXC-926); needs APP_EGRESS to dial out.
       FEATURE_TUNNELTEMPLATE: ${FEATURE_TUNNELTEMPLATE:-false}
-      # Apps build on git push (EXC-547): plan limits only so far. With the registry of
-      # compose.app-registry.yaml (init.sh --app-registry) it also signs that registry's tokens;
-      # builds themselves are not offered on a single host yet (EXC-677).
+      # Apps build on git push (EXC-547). On this host that needs the registry of
+      # compose.app-registry.yaml (init.sh --app-registry) and site git builds on the host itself
+      # (SITES_GIT_BUILDS_ENABLED, FEATURE_SINGLEHOSTBUILDS): the image is built and pushed there.
+      # Running a built image is not offered on a single host yet (EXC-660).
       FEATURE_APPGITBUILDS: ${FEATURE_APPGITBUILDS:-false}
       EXCALIBASE_DB_ENDPOINT_PORT_RANGE: ${TENANT_PORT_RANGE:-30000-30999}
       # EXC-451: the first registration is only promoted to platform_admin
