@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"github.com/excalibase/provisioning-poc/internal/authz"
 	"net/http"
 	"time"
 
@@ -32,7 +33,7 @@ func (h *ContainerProjectHandler) AddDatabase(w http.ResponseWriter, r *http.Req
 		httpError(w, errNotFound, http.StatusNotFound)
 		return
 	}
-	container, ok := h.containerForCaller(w, r, domain.OrgRoleAdmin)
+	container, ok := h.containerForCaller(w, r, authz.DatabaseCreate)
 	if !ok {
 		return
 	}
