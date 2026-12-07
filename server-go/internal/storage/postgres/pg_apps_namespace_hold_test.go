@@ -345,3 +345,68 @@ func TestAPauseForDeletionRacingAnAddWaitsForItAndIsRefused(t *testing.T) {
 		t.Fatalf("got %v, want the pause held by the database added meanwhile", err)
 	}
 }
+
+// lockWaiters counts the sessions of this database waiting on a lock.
+func lockWaiters(t *testing.T, store *Store) int {
+	t.Helper()
+	var waiting int
+	if err := store.db.QueryRow(`SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()
+		AND wait_event_type = 'Lock'`).Scan(&waiting); err != nil {
+		t.Fatalf("read the lock waits: %v", err)
+	}
+	return waiting
+}
+
+func waitForLockWaiters(t *testing.T, store *Store, want int) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if lockWaiters(t, store) >= want {
+			return
+		}
+	}
+	t.Fatalf("fewer than %d sessions waited on a lock", want)
+}
+
+// The claim waits on the first database's row with the org lock held; an add arriving meanwhile must wait for
+// the claim and then be refused, never pass its check before the claim writes DELETING.
+func TestAnAddRacingADeletionClaimWaitsForItAndIsRefused(t *testing.T) {
+	store, org := budgetOrg(t, 4000)
+	first := instanceRow("proj-first", org)
+	if err := store.Create(first); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	container, err := store.ProjectForDatabase(ctx, first.ProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	holder, err := store.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer holder.Rollback() //nolint:errcheck // rollback after a commit is a no-op
+	if _, err := holder.Exec(`SELECT 1 FROM database_instances WHERE project_id = $1 FOR UPDATE`, first.ProjectID); err != nil {
+		t.Fatal(err)
+	}
+	claimed, added := make(chan error, 1), make(chan error, 1)
+	go func() {
+		_, err := store.BeginDeletion(first.ProjectID, nil)
+		claimed <- err
+	}()
+	waitForLockWaiters(t, store, 1)
+	go func() { added <- addMore(store, container.ID, inNamespace("proj-late", org, org+"-proj-late")) }()
+	waitForLockWaiters(t, store, 2)
+
+	if err := holder.Commit(); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := <-claimed; err != nil {
+		t.Fatalf("claim: %v", err)
+	}
+	addErr := <-added
+	refused := errors.Is(addErr, storage.ErrProjectDeleting) || errors.Is(addErr, storage.ErrContainerNotFound)
+	if late, _ := store.FindByProjectID("proj-late"); !refused || late != nil {
+		t.Fatalf("add: got %v (row %v), want it refused once the claim committed", addErr, late)
+	}
+}
