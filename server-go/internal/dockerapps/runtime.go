@@ -40,7 +40,7 @@ type ProjectScopes interface {
 
 // ContainerDatabases names, by their scope, the databases of a project's container besides its first one.
 type ContainerDatabases interface {
-	OtherDatabasesOf(projectID string) ([]string, error)
+	OtherDatabasesOf(ctx context.Context, projectID string) ([]string, error)
 }
 
 // Options are the operator's single-host settings; New refuses any missing one.

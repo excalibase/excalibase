@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/containerd/errdefs"
+	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/network"
 )
 
@@ -53,7 +54,7 @@ func (r *Runtime) ensureProjectNetwork(ctx context.Context, project, database st
 	if inspect.Labels[labelProject] != project {
 		return fmt.Errorf("network %s does not belong to project %s", name, project)
 	}
-	others, err := r.otherDatabases(project)
+	others, err := r.otherDatabases(ctx, project)
 	if err != nil {
 		return err
 	}
@@ -82,11 +83,11 @@ func (r *Runtime) ensureProjectNetwork(ctx context.Context, project, database st
 }
 
 // otherDatabases are the scopes of the project container's other databases, which its apps reach too.
-func (r *Runtime) otherDatabases(project string) ([]string, error) {
+func (r *Runtime) otherDatabases(ctx context.Context, project string) ([]string, error) {
 	if r.opts.ContainerDatabases == nil {
 		return nil, nil
 	}
-	others, err := r.opts.ContainerDatabases.OtherDatabasesOf(project)
+	others, err := r.opts.ContainerDatabases.OtherDatabasesOf(ctx, project)
 	if err != nil {
 		return nil, fmt.Errorf("read the other databases of project %s: %w", project, err)
 	}
@@ -161,12 +162,12 @@ func (r *Runtime) removeProjectNetwork(ctx context.Context, project, database st
 	if err != nil {
 		return fmt.Errorf("read the project's network: %w", err)
 	}
-	others, err := r.otherDatabases(project)
+	configured, err := r.configuredMembers(ctx, name)
 	if err != nil {
 		return err
 	}
 	var errs []error
-	for _, member := range r.memberRefs(inspect, append([]string{database, r.opts.EdgeContainer}, others...)...) {
+	for _, member := range r.memberRefs(inspect, append([]string{database, r.opts.EdgeContainer}, configured...)...) {
 		if err := r.engine.NetworkDisconnect(ctx, name, member, true); err != nil && !notMember(err) {
 			errs = append(errs, fmt.Errorf("take %s off the project's network: %w", member, err))
 		}
@@ -178,6 +179,22 @@ func (r *Runtime) removeProjectNetwork(ctx context.Context, project, database st
 		return fmt.Errorf("remove the project's network: %w", err)
 	}
 	return nil
+}
+
+// configuredMembers are the managed containers configured on a network, stopped ones too, which the
+// network's inspect does not list: one left on a removed network would never start again.
+func (r *Runtime) configuredMembers(ctx context.Context, networkName string) ([]string, error) {
+	filter := labelFilter()
+	filter.Add("network", networkName)
+	list, err := r.engine.ContainerList(ctx, container.ListOptions{All: true, Filters: filter})
+	if err != nil {
+		return nil, fmt.Errorf("list the containers on %s: %w", networkName, err)
+	}
+	ids := make([]string, 0, len(list))
+	for _, found := range list {
+		ids = append(ids, found.ID)
+	}
+	return ids, nil
 }
 
 func notMember(err error) bool {

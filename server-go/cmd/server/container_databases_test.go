@@ -91,12 +91,12 @@ func TestSingleHostProjectNetworksTakeTheContainerDatabasesOfThePlatformStore(t 
 	if databases == nil {
 		t.Fatal("a single host's project networks are not given the container's other databases")
 	}
-	others, err := databases.OtherDatabasesOf("proj-first1")
+	others, err := databases.OtherDatabasesOf(context.Background(), "proj-first1")
 	if err != nil || len(others) != 1 || others[0] != "ctr-proj-second1" {
 		t.Errorf("the project network takes %v (%v), want the second database's container", others, err)
 	}
 	off := singleHostAppOptions(config.AppConfig{}, []byte("probe"), false, stores).ContainerDatabases
-	if others, err := off.OtherDatabasesOf("proj-first1"); err != nil || len(others) != 0 {
+	if others, err := off.OtherDatabasesOf(context.Background(), "proj-first1"); err != nil || len(others) != 0 {
 		t.Errorf("flag off: the project network takes %v (%v)", others, err)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/k8s"
@@ -15,13 +16,18 @@ const (
 	strangerProj = "proj-xyz"
 )
 
+// onNetworks is the engine's network filter: the container is configured on one of the networks named.
+func onNetworks(configured, wanted []string) bool {
+	return len(wanted) == 0 || slices.ContainsFunc(wanted, func(name string) bool { return slices.Contains(configured, name) })
+}
+
 // fakeSiblings is project -> the namespaces of the other databases of its container.
 type fakeSiblings struct {
 	of  map[string][]string
 	err error
 }
 
-func (s *fakeSiblings) OtherDatabasesOf(projectID string) ([]string, error) {
+func (s *fakeSiblings) OtherDatabasesOf(_ context.Context, projectID string) ([]string, error) {
 	return slices.Clone(s.of[projectID]), s.err
 }
 
@@ -150,5 +156,52 @@ func TestRemakingAnOlderProjectNetworkTakesAStoppedSecondDatabaseAlong(t *testin
 	}
 	if members := h.members(testNet); !slices.Contains(members, siblingDB) {
 		t.Errorf("the stopped second database is not on the remade network: %v", members)
+	}
+}
+
+func TestRemovingTheProjectNetworkTakesOffAStoppedMemberWhateverTheFlag(t *testing.T) {
+	h, _ := siblingHarness(t)
+	h.rt.opts.ContainerDatabases = nil
+	h.deploy(freeApp(), "dep-1")
+	ctx := context.Background()
+	if err := h.engine.NetworkConnect(ctx, testNet, siblingDB, nil); err != nil {
+		t.Fatal(err)
+	}
+	h.engine.mu.Lock()
+	h.engine.containers[siblingDB].state = "exited"
+	h.engine.mu.Unlock()
+
+	if err := h.rt.removeProjectNetwork(ctx, testProject, testDB); err != nil {
+		t.Fatalf("remove: %v", err)
+	}
+	h.engine.mu.Lock()
+	defer h.engine.mu.Unlock()
+	if nets := h.engine.containers[siblingDB].networks; slices.Contains(nets, testNet) {
+		t.Errorf("with the flag off a stopped database stays configured on the removed network and cannot start: %v", nets)
+	}
+	for _, call := range h.engine.calls {
+		if strings.Contains(call, "excalibase-proj-xyz-postgres") {
+			t.Errorf("a container on no network of the project was acted on: %s", call)
+		}
+	}
+}
+
+func TestRemakingAnOlderProjectNetworkTakesOffAStoppedMemberWhateverTheFlag(t *testing.T) {
+	h, _ := siblingHarness(t)
+	h.rt.opts.ContainerDatabases = nil
+	h.rollout(freeApp(), "dep-1")
+	if err := h.engine.NetworkConnect(context.Background(), testNet, siblingDB, nil); err != nil {
+		t.Fatal(err)
+	}
+	h.engine.mu.Lock()
+	h.engine.containers[siblingDB].state = "exited"
+	h.engine.mu.Unlock()
+	verified(t, h)
+
+	if err := h.rt.Reconcile(context.Background()); err != nil {
+		t.Fatalf("a stopped member blocked the remake: %v", err)
+	}
+	if option, _ := projectNetworkOption(h); option != gatewayIsolated {
+		t.Fatalf("the older network was kept: %+v", h.engine.networks[testNet].options)
 	}
 }

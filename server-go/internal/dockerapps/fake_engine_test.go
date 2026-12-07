@@ -249,7 +249,7 @@ func (f *fakeEngine) ContainerList(_ context.Context, options container.ListOpti
 		if !matchesLabels(c.config.Labels, options.Filters.Get("label")) {
 			continue
 		}
-		if !mountsVolumes(&c.host, options.Filters.Get("volume")) {
+		if !mountsVolumes(&c.host, options.Filters.Get("volume")) || !onNetworks(c.networks, options.Filters.Get("network")) {
 			continue
 		}
 		out = append(out, container.Summary{ID: c.id, Names: []string{"/" + c.name}, Labels: c.config.Labels,

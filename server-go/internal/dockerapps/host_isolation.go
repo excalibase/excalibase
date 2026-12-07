@@ -209,7 +209,11 @@ func (r *Runtime) remakeProjectNetwork(ctx context.Context, project string, data
 		return network.Inspect{}, err
 	}
 	endpoints := appEndpoints(apps, lives)
-	members := r.memberRefs(older, append(databases, slices.Collect(maps.Keys(endpoints))...)...)
+	configured, err := r.configuredMembers(ctx, older.Name)
+	if err != nil {
+		return network.Inspect{}, err
+	}
+	members := r.memberRefs(older, slices.Concat(databases, configured, slices.Collect(maps.Keys(endpoints)))...)
 	for _, member := range members {
 		if err := r.engine.NetworkDisconnect(ctx, older.Name, member, true); err != nil && !notMember(err) {
 			return network.Inspect{}, errors.Join(fmt.Errorf("take %s off the older project network: %w", member, err),

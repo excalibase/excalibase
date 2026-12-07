@@ -1,7 +1,7 @@
 # Sourced by boot-smoke.sh after apps-journey.sh when APPS=1 and MULTI_DATABASE=1 (EXC-946): a second
 # database in project A's container. A's app reaches it by name with its own login; project B's app does
 # not; the database reaches neither B nor the metadata service; a name two databases share is refused;
-# it is backed up and restored in place on its own; deleting it takes it off A's network.
+# it is backed up and restored in place on its own; a stopped one comes off a removed network and back on.
 # Needs from boot-smoke.sh: c ok ko DOCKER T W mirror_ref; from apps-journey.sh: API api json app_spec
 # wait_deploy deploys app_container remove_app PID PID2 BC DBHOST.
 
@@ -30,8 +30,27 @@ mdb_as_app() {
   $DOCKER run -q --rm --network "excalibase-net-$PID" --env-file "$W/mdb-app.env" "$MDB_PSQL_IMAGE" \
     sh -c 'psql "$DATABASE_URL" -q -v ON_ERROR_STOP=1 -tAc "$0"' "$1" 2>&1
 }
+# A probe says open, closed (refused, timed out or no such name) or tool-failed, so a probe that never ran
+# is not read as a refusal. MDB_PROBE is the shell line; the probe prints nc's exit code itself.
+MDB_PROBE='nc -z -w 3 "$0" "$1" >/dev/null 2>&1; echo "rc=$?"'
+mdb_verdict() {
+  case "$1" in *rc=0*) echo open ;; *rc=[1-9]*) echo closed ;; *) echo "tool-failed: ${1:0:120}" ;; esac
+}
 # mdb_from <container> <host> <port>: a TCP connect from inside the container's network namespace.
-mdb_from() { $DOCKER run --rm --network "container:$1" "$APP_IMAGE" nc -z -w 3 "$2" "$3" >/dev/null 2>&1; }
+mdb_from() { mdb_verdict "$($DOCKER run --rm --network "container:$1" "$APP_IMAGE" sh -c "$MDB_PROBE" "$2" "$3" 2>&1)"; }
+# mdb_in <container> <host> <port>: the same from inside a running container that has nc (an app).
+mdb_in() { mdb_verdict "$($DOCKER exec "$1" sh -c "$MDB_PROBE" "$2" "$3" 2>&1)"; }
+# mdb_refused <label> <verdict>...: ok when every probe ran and none was open.
+mdb_refused() {
+  local label=$1 verdicts
+  shift
+  verdicts=" $* "
+  case "$verdicts" in
+    *tool-failed*) ko "$label: a probe did not run:$verdicts" ;;
+    *" open "*) ko "$label: reached:$verdicts" ;;
+    *) ok "$label" ;;
+  esac
+}
 mdb_add() {
   api -X POST "$API/projects/$PRJ/databases" -d "{\"databaseType\":\"POSTGRESQL\",\"postgresVersion\":\"17\",\"databaseName\":\"$1\"}" | json 'd.get("projectId","")'
 }
@@ -78,26 +97,30 @@ out=$(mdb_as_app "SELECT current_database() || ' ' || (SELECT rolsuper FROM pg_r
 [ "$out" = "orders f" ] && ok "the app's login opens the second database, and is no superuser" || ko "as the app: ${out:0:300}"
 sed "s#@$DB2C:#@$DBHOST:#" "$W/mdb-app.env" > "$W/mdb-first.env"
 out=$($DOCKER run -q --rm --network "excalibase-net-$PID" --env-file "$W/mdb-first.env" "$MDB_PSQL_IMAGE" sh -c 'psql "$DATABASE_URL" -tAc "SELECT 1"' 2>&1)
-[ "$out" = 1 ] && ko "the second database's login opens the first database" || ok "the second database's login does not open the first"
+# The same client and login opened the second database above; here the first must refuse the login itself.
+case "$out" in
+  *"password authentication failed"*|*"no pg_hba.conf entry"*|*"does not exist"*) ok "the first database refuses the second database's login" ;;
+  1) ko "the second database's login opens the first database" ;;
+  *) ko "the second database's login against the first: no refusal read: ${out:0:300}" ;;
+esac
 rm -f "$W/mdb-first.env"
 
 echo "== multi-database: nothing of project B reaches it, and it reaches nothing out"
 DB2IP=$(mdb_ip "$DB2C" "excalibase-net-$PID")
 DB2TIP=$(mdb_ip "$DB2C" excalibase-tenants)
-reached=
-$DOCKER exec "$BC" nc -z -w 3 "$DB2C" 5432 2>/dev/null && reached="$reached by-name"
-[ -n "$DB2IP" ] && $DOCKER exec "$BC" nc -z -w 3 "$DB2IP" 5432 2>/dev/null && reached="$reached by-project-address"
-[ -n "$DB2TIP" ] && $DOCKER exec "$BC" nc -z -w 3 "$DB2TIP" 5432 2>/dev/null && reached="$reached by-tenant-address"
-[ -n "$DB2IP" ] && [ -n "$DB2TIP" ] && [ -z "$reached" ] && ok "B's app reaches A's second database by no name or address" || ko "B's app reached it:$reached ($DB2IP, $DB2TIP)"
 B_DB=excalibase-$PID2-postgres
 BDBIP=$(mdb_ip "$B_DB" excalibase-tenants)
 BAPPIP=$($DOCKER inspect "$BC" --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}')
-mdb_from "$B_DB" "$DB2TIP" 5432 && ko "B's database reaches A's second database" || ok "B's database cannot reach A's second database"
-out=
-mdb_from "$DB2C" "$BDBIP" 5432 && out="$out B-database"
-mdb_from "$DB2C" "$BAPPIP" 8080 && out="$out B-app"
-mdb_from "$DB2C" 169.254.169.254 80 && out="$out metadata"
-[ -n "$BDBIP" ] && [ -n "$BAPPIP" ] && [ -z "$out" ] && ok "the second database reaches neither B nor the metadata service" || ko "the second database reached:$out ($BDBIP, $BAPPIP)"
+# Controls first: each probe opens what it should, so a closed one below is the fence and not the tool.
+[ "$(mdb_in "$BC" "$B_DB" 5432)" = open ] && ok "control: B's app reaches B's own database" || ko "control: B's app to B's database: $(mdb_in "$BC" "$B_DB" 5432)"
+[ "$(mdb_from "$DB2C" 127.0.0.1 5432)" = open ] && ok "control: a probe in the second database's namespace reaches its own port" || ko "control: $(mdb_from "$DB2C" 127.0.0.1 5432)"
+[ "$(mdb_from "$B_DB" 127.0.0.1 5432)" = open ] && ok "control: a probe in B's database's namespace reaches its own port" || ko "control: $(mdb_from "$B_DB" 127.0.0.1 5432)"
+[ -n "$DB2IP" ] && [ -n "$DB2TIP" ] && [ -n "$BDBIP" ] && [ -n "$BAPPIP" ] || ko "addresses: A2 $DB2IP/$DB2TIP, B db $BDBIP, B app $BAPPIP"
+mdb_refused "B's app reaches A's second database by no name or address ($DB2IP, $DB2TIP)" \
+  "$(mdb_in "$BC" "$DB2C" 5432)" "$(mdb_in "$BC" "$DB2IP" 5432)" "$(mdb_in "$BC" "$DB2TIP" 5432)"
+mdb_refused "B's database cannot reach A's second database" "$(mdb_from "$B_DB" "$DB2TIP" 5432)"
+mdb_refused "the second database reaches neither B's database, B's app nor the metadata service" \
+  "$(mdb_from "$DB2C" "$BDBIP" 5432)" "$(mdb_from "$DB2C" "$BAPPIP" 8080)" "$(mdb_from "$DB2C" 169.254.169.254 80)"
 
 echo "== multi-database: a name two databases share is refused"
 DB3=$(mdb_add orders)
@@ -114,11 +137,6 @@ case "$(cat "$W/mdb-deploy.code") $dstate $(cat "$W/mdb-deploy.out") $(deploys "
 esac
 mdb_on_network "excalibase-$DB3-postgres" "excalibase-net-$PID" 90 || ko "the third database never joined A's network"
 mdb_delete "$DB3" && ok "the third database deleted: no container left" || ko "the third database's container is left"
-sleep 40
-case " $(mdb_networks "excalibase-$DB3-postgres") $($DOCKER network inspect "excalibase-net-$PID" --format '{{range .Containers}}{{.Name}} {{end}}') " in
-  *"excalibase-$DB3-postgres"*) ko "the deleted database is back on A's network" ;;
-  *) ok "a reconcile after the delete leaves the deleted database off A's network" ;;
-esac
 api -X POST "$API/projects/$PID/apps/$MID/deploy" >/dev/null
 [ "$(wait_deploy "$PID" "$MID" "$LAST")" = succeeded ] && ok "the name is the second database's alone again: the deploy succeeds" || ko "redeploy: $(deploys "$PID" "$MID" | head -c 300)"
 MC=$(app_container "$MID")
@@ -148,11 +166,22 @@ case "$js $st $out" in COMPLETED*ACTIVE*" before") ok "restored in place from it
 mdb_on_network "$DB2C" "excalibase-net-$PID" 90 && ok "the restored database is back on A's network" || ko "after the restore: $(mdb_networks "$DB2C")"
 $DOCKER exec "$MC" nc -z -w 3 "$DB2C" 5432 && ok "A's app reaches the restored database" || ko "A's app cannot reach the restored database"
 
-echo "== multi-database: deleting it takes it off A's network"
+echo "== multi-database: removing A's network takes a stopped second database off it, and the next app puts it back"
+$DOCKER stop -t 10 "$DB2C" >/dev/null
 remove_app "$MID"
-mdb_delete "$DB2" && ok "the second database deleted: no container left" || ko "the second database's container is left"
-case " $($DOCKER network inspect "excalibase-net-$PID" --format '{{range .Containers}}{{.Name}} {{end}}' 2>/dev/null) " in
-  *" $DB2C "*) ko "the deleted database is still on A's network" ;;
-  *) ok "the deleted database is on no network of A's" ;;
+for i in $(seq 30); do $DOCKER network inspect "excalibase-net-$PID" >/dev/null 2>&1 || break; sleep 2; done
+$DOCKER network inspect "excalibase-net-$PID" >/dev/null 2>&1 && ko "A's network outlived its last app" || ok "A's network went with its last app"
+case " $(mdb_networks "$DB2C") " in
+  *" excalibase-net-$PID "*) ko "the stopped second database is still configured on the removed network" ;;
+  *) ok "the stopped second database was taken off the removed network" ;;
 esac
+$DOCKER start "$DB2C" >/dev/null 2>&1 && ok "the second database starts again" || ko "the second database cannot start: $($DOCKER start "$DB2C" 2>&1 | head -c 200)"
+M2=$(api -X POST "$API/projects/$PID/apps/" -d "$(app_spec orders-again mdb)" | json 'd["id"]')
+api -X POST "$API/projects/$PID/apps/$M2/deploy" >/dev/null
+[ "$(wait_deploy "$PID" "$M2")" = succeeded ] || ko "deploy of a new app: $(deploys "$PID" "$M2" | head -c 300)"
+[ "$(project_networks "$DB2C")" = "excalibase-net-$PID " ] && ok "the second database is back on A's new network" || ko "after the new app: $(mdb_networks "$DB2C")"
+remove_app "$M2"
+
+echo "== multi-database: deleting it"
+mdb_delete "$DB2" && ok "the second database deleted: no container left" || ko "the second database's container is left"
 rm -f "$W/mdb-app.env" "$W/mdb-deploy.out" "$W/mdb-deploy.code"
