@@ -14,10 +14,10 @@ import (
 
 // CancelDeletion ends a project's deletion grace period (Owner).
 func (h *ProvisioningHandler) CancelDeletion(w http.ResponseWriter, r *http.Request) {
-	projectID := chi.URLParam(r, "projectId")
+	projectID := chi.URLParam(r, projectParam)
 	err := h.svc.CancelDeletion(r.Context(), projectID)
 	if err == nil {
-		writeJSON(w, map[string]interface{}{"projectId": projectID, "status": domain.StatusPaused})
+		writeJSON(w, map[string]interface{}{projectParam: projectID, statusKey: domain.StatusPaused})
 		return
 	}
 	writeCancelDeletionError(w, projectID, err)
@@ -33,7 +33,7 @@ func writeCancelDeletionError(w http.ResponseWriter, projectID string, err error
 	var limitErr *service.RestoreProjectLimitError
 	switch {
 	case errors.Is(err, service.ErrProjectNotFound):
-		httpError(w, "project not found", http.StatusNotFound)
+		httpError(w, errMemberProjectGone, http.StatusNotFound)
 	case errors.As(err, &limitErr):
 		httpError(w, limitErr.Error(), http.StatusConflict)
 	case errors.Is(err, service.ErrNotScheduledForDeletion), errors.Is(err, service.ErrProjectOperationRunning),
