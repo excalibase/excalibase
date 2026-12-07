@@ -58,6 +58,9 @@ PROJECT_BRIDGES=${HOST_FIREWALL_PROJECT_BRIDGES:-}
 EDGE_PORTS=${HOST_FIREWALL_EDGE_PORTS:-80 443}
 EDGE_NETWORK=${HOST_FIREWALL_EDGE_NETWORK:-}
 NETWORKS=${HOST_FIREWALL_NETWORKS:?the platform networks to guard}
+# Networks among them the tenants' bridge may not forward to (EXC-677, the registry's): guarded on INPUT,
+# but their subnets get no pass ahead of the private-range drops.
+CLOSED=${HOST_FIREWALL_CLOSED_NETWORKS:-}
 TENANTS=${HOST_FIREWALL_TENANT_NETWORKS:?the tenant networks}
 BRIDGES_FILE=${HOST_FIREWALL_BRIDGES_FILE:-/var/lib/excalibase-bridges/networks}
 # The platform's containers on the tenant networks, as the engine proxy writes them beside the bridges file.
@@ -135,6 +138,9 @@ read_plan() {
   resolvers || return 1
   extra_denied || return 1
   [ -r "$BRIDGES_FILE" ] || { err "no bridges file $BRIDGES_FILE: the engine proxy has not named the bridges"; return 1; }
+  for network in $(words "$CLOSED"); do
+    listed "$network" "$(words "$NETWORKS")" || { err "closed network $network is not among the guarded networks $NETWORKS"; return 1; }
+  done
   for network in $(words "$NETWORKS"); do
     line=$(grep "^$network " "$BRIDGES_FILE" || true)
     [ -n "$line" ] || { err "network $network is not resolved in $BRIDGES_FILE (see the engine proxy's log)"; return 1; }
@@ -147,6 +153,7 @@ read_plan() {
     IFACES="$IFACES $2"
     listed "$network" "$(words "$TENANTS")" && TENANT_IFACES="$TENANT_IFACES $2"
     [ -n "$LOGS_NETWORK" ] && [ "$network" = "$LOGS_NETWORK" ] && LOGS_IFACES="$LOGS_IFACES $2"
+    listed "$network" "$(words "$CLOSED")" && continue
     for subnet in $(words "$3"); do
       case $subnet in *:*) OWN6="$OWN6 $subnet" ;; *) OWN4="$OWN4 $subnet" ;; esac
       if listed "$network" "$(words "$TENANTS")"; then

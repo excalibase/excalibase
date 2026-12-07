@@ -102,32 +102,13 @@ func handleCLIArgs() bool {
 		return true
 	case "tenants":
 		os.Exit(tenantsCLI(os.Args[2:]))
+	case "app-registry":
+		os.Exit(appRegistryCLI(os.Args[2:]))
 	case "help", "--help", "-h":
 		printHelp()
 		return true
 	}
 	return false
-}
-
-// printHelp prints CLI usage information.
-func printHelp() {
-	fmt.Print(helpText())
-}
-
-func helpText() string {
-	return `Usage: excalibase-server [command]
-
-Commands:
-  (none)              Start the HTTP server
-  reset-password      Reset admin password (vault-gated)
-  tenants             status | recreate <container|--all>: tenant containers holding NET_RAW (single host)
-  recover-instances   Re-discover K8s clusters into SQLite (vault-gated)
-  vault status        Show whether the running server's vault is sealed
-  vault unseal        Unseal the running server's vault (prompts for the key)
-  migrate             Run the platform migrations and exit (the pre-upgrade Job; exit 1 on failure)
-  trust-backfill      Make accounts created before TRUST_GRANDFATHER_BEFORE full (vault-gated; run before FEATURE_LIMITEDTRIAL)
-  help                Show this help
-`
 }
 
 // checkListenerConfig stops the boot on a cookie, listener, admin host or runtime-image setting that cannot work.
@@ -423,6 +404,7 @@ func runServer(cfg config.AppConfig) {
 	}
 	stopDeletionSweep := startDeletionSweeper(cfg, sqlStore, provSvc, deps.backupHandler.Service())
 	defer stopDeletionSweep()
+	defer startSSHKeySweeper(cfg, sqlStore)()
 	// A retry that keeps failing is handed to the platform admins (EXC-873).
 	retryEscalator := newRetryEscalator(cfg, cfg.Features(), deps.alerts, adminAlertNotifier(cfg, sqlStore, deps.emailSender, deps.alerts))
 	provSvc.SetRetryEscalator(retryEscalator)
@@ -583,7 +565,8 @@ type handlerDeps struct {
 	internalEmail      *handler.InternalEmailHandler
 	storageHandler     *handler.StorageHandler
 	// s3KeysHandler issues S3 access keys (EXC-630); nil without storage and a vault.
-	s3KeysHandler *handler.S3KeysHandler
+	s3KeysHandler  *handler.S3KeysHandler
+	sshKeysHandler *handler.SSHKeysHandler
 	// documentsHandler is Studio's DocumentDB document browser; nil without
 	// Kubernetes, which is where DocumentDB projects run.
 	documentsHandler *handler.DocumentBrowserHandler
@@ -1086,6 +1069,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		emailTokensHandler:    emailTokensHandler,
 		storageHandler:        storageHandler,
 		s3KeysHandler:         wireS3Keys(cfg, newS3Keys(sqlStore, store, vc, storageSvc), sqlStore, provSvc),
+		sshKeysHandler:        newSSHKeysHandler(sqlStore),
 		documentsHandler:      buildDocumentBrowser(k8sClient, a.dockerClient, vc, store),
 		adminHandler:          adminHandler,
 		adminConsoleHandler:   adminConsole,
@@ -1571,18 +1555,6 @@ func sharedLimit(counter ratelimit.Counter, scope string, key custommw.KeyFunc, 
 	return custommw.SharedRateLimit(key, ratelimit.NewLimiter(counter, scope, limit, window))
 }
 
-// orgCreateBudget is how many organization creates one user may attempt per
-// hour. An account owns one free org, so a few attempts cover typos and
-// taken slugs.
-const orgCreateBudget = 10
-
-// trustVerifyBudget is the trust card's requests per user per minute: it reads status on each Home visit and starts one check.
-const trustVerifyBudget = 30
-
-func newOrgCreateLimiter(counter ratelimit.Counter) func(http.Handler) http.Handler {
-	return sharedLimit(counter, "org-create", custommw.PerUser, orgCreateBudget, time.Hour)
-}
-
 // mountAuthRoutes mounts /api/auth (mixed public + authed).
 func mountAuthRoutes(r *chi.Mux, d *handlerDeps) {
 	r.Route("/api/auth", func(r chi.Router) {
@@ -1594,6 +1566,7 @@ func mountAuthRoutes(r *chi.Mux, d *handlerDeps) {
 		r.Route("/oauth", func(r chi.Router) { d.oauthHandler.Routes(r, d.rlUnauth) })
 		r.With(d.rlAuthed).Post("/logout", d.authHandler.Logout)
 		r.With(auth.RequireAuth, d.rlAuthed).Get("/me", d.authHandler.Me)
+		mountSSHKeyRoutes(r, d)
 		r.With(auth.RequireAuth, auth.RequireSessionCredential, d.rlAuthed).Route("/mfa", func(r chi.Router) {
 			r.Get("/", d.studioMFAHandler.Status)
 			r.Post("/enroll", d.studioMFAHandler.Enroll)
@@ -2074,7 +2047,7 @@ func mountProjectScopedRoutes(r *chi.Mux, cfg config.AppConfig, sqlStore storage
 				// An S3 key is a credential: minting or revoking one is Admin
 				// work, as it is for every other project credential.
 				r.With(features.Require(d.features, features.S3),
-					handler.RequireCredentialPermission(handler.PermCreateAccessKey)).Group(d.s3KeysHandler.Routes)
+					handler.RequireAccessKeyCreator()).Group(d.s3KeysHandler.Routes)
 			}
 		})
 		mountAppStorage(r, sqlStore, store, d)

@@ -126,28 +126,31 @@ func (s *Store) AddOrgMember(ctx context.Context, m *domain.OrgMember) error {
 	return err
 }
 
-// RemoveOrgMember removes the membership, refusing to remove the last owner.
-func (s *Store) RemoveOrgMember(ctx context.Context, orgID, userID string) error {
-	return s.changeOrgMember(ctx, orgID, userID, "", func(tx *sql.Tx) error {
+// RemoveOrgMember removes the membership. It refuses to remove the last
+// owner, and an owner removed by anyone but an owner.
+func (s *Store) RemoveOrgMember(ctx context.Context, member storage.MemberChange) error {
+	return s.changeOrgMember(ctx, member, "", func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx,
-			`DELETE FROM org_members WHERE org_id = $1 AND user_id = $2`, orgID, userID)
+			`DELETE FROM org_members WHERE org_id = $1 AND user_id = $2`, member.OrgID, member.UserID)
 		return err
 	})
 }
 
-// UpdateOrgMemberRole sets the member's role, refusing to demote the last owner.
-func (s *Store) UpdateOrgMemberRole(ctx context.Context, orgID, userID, role string) error {
-	return s.changeOrgMember(ctx, orgID, userID, role, func(tx *sql.Tx) error {
+// UpdateOrgMemberRole sets the member's role. It refuses to demote the last
+// owner, and an owner changed by anyone but an owner.
+func (s *Store) UpdateOrgMemberRole(ctx context.Context, member storage.MemberChange, role string) error {
+	return s.changeOrgMember(ctx, member, role, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx,
-			`UPDATE org_members SET role = $1 WHERE org_id = $2 AND user_id = $3`, role, orgID, userID)
+			`UPDATE org_members SET role = $1 WHERE org_id = $2 AND user_id = $3`, role, member.OrgID, member.UserID)
 		return err
 	})
 }
 
 // changeOrgMember applies change to one membership with the org's owners and
 // the member locked in a fixed order, so two concurrent demotions cannot each
-// see the other owner and leave the org with none. newRole "" is a removal.
-func (s *Store) changeOrgMember(ctx context.Context, orgID, userID, newRole string, change func(*sql.Tx) error) error {
+// see the other owner and leave the org with none, and an owner demoted
+// meanwhile no longer acts as one. newRole "" is a removal.
+func (s *Store) changeOrgMember(ctx context.Context, member storage.MemberChange, newRole string, change func(*sql.Tx) error) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -157,19 +160,18 @@ func (s *Store) changeOrgMember(ctx context.Context, orgID, userID, newRole stri
 	rows, err := tx.QueryContext(ctx,
 		`SELECT user_id, role FROM org_members
 		 WHERE org_id = $1 AND (role = $2 OR user_id = $3)
-		 ORDER BY user_id FOR UPDATE`, orgID, domain.OrgRoleOwner, userID)
+		 ORDER BY user_id FOR UPDATE`, member.OrgID, domain.OrgRoleOwner, member.UserID)
 	if err != nil {
 		return err
 	}
-	owners, targetRole, found, err := scanOwnersAndTarget(rows, userID)
+	roles, err := scanLockedRoles(rows)
 	if err != nil {
 		return err
 	}
-	if !found {
-		return storage.ErrOrgMemberNotFound
-	}
-	if targetRole == domain.OrgRoleOwner && newRole != domain.OrgRoleOwner && owners <= 1 {
-		return storage.ErrLastOwner
+	// The caller's row is not selected by id: only an owner may act on an
+	// owner, and every owner is already locked and read here.
+	if err := storage.MemberChangeRefusal(roles, member, newRole); err != nil {
+		return err
 	}
 	if err := change(tx); err != nil {
 		return err
@@ -177,21 +179,19 @@ func (s *Store) changeOrgMember(ctx context.Context, orgID, userID, newRole stri
 	return tx.Commit()
 }
 
-func scanOwnersAndTarget(rows *sql.Rows, userID string) (owners int, targetRole string, found bool, err error) {
+// scanLockedRoles reads the roles of the memberships a change holds locked:
+// every owner and the member, which is all storage.MemberChangeRefusal needs.
+func scanLockedRoles(rows *sql.Rows) (map[string]string, error) {
 	defer rows.Close()
+	roles := map[string]string{}
 	for rows.Next() {
 		var id, role string
-		if err = rows.Scan(&id, &role); err != nil {
-			return 0, "", false, err
+		if err := rows.Scan(&id, &role); err != nil {
+			return nil, err
 		}
-		if role == domain.OrgRoleOwner {
-			owners++
-		}
-		if id == userID {
-			targetRole, found = role, true
-		}
+		roles[id] = role
 	}
-	return owners, targetRole, found, rows.Err()
+	return roles, rows.Err()
 }
 
 func (s *Store) ListOrgMembers(ctx context.Context, orgID string) ([]*domain.OrgMember, error) {

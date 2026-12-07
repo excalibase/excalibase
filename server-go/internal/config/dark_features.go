@@ -86,6 +86,7 @@ var featureEnv = map[features.Feature]string{
 	features.ReadReplicas:          "FEATURE_READREPLICAS",
 	features.DBIPv6:                "FEATURE_DBIPV6",
 	features.MultiDatabase:         "FEATURE_MULTI_DATABASE",
+	features.SSHBastion:            "FEATURE_SSHBASTION",
 }
 
 // defaultOn are the features that are on until their variable says "false":
@@ -152,6 +153,9 @@ func (c AppConfig) availableHere(feature features.Feature) bool {
 		// A single host runs the official image under a floating tag, with no
 		// operator to roll replicas or switch over a primary, so there is no
 		// rolling update to hand the change to (EXC-751).
+		return !singleHost
+	case features.SSHBastion:
+		// v1 ships no bastion on a single host: the host's own sshd and loopback ports already give ssh -L (EXC-966).
 		return !singleHost
 	case features.LogDrains:
 		return !singleHost || slices.Contains(c.DarkFeatures, features.HostLogs)

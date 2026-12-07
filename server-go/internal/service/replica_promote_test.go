@@ -30,6 +30,8 @@ func newPromotable(t *testing.T) *promotable {
 	t.Helper()
 	replicaPromotePoll, replicaPromoteWait = time.Millisecond, 50*time.Millisecond
 	svc, kube, vault := builtReplicaSetup(t)
+	// A background run still writes the store after the status reads done: the test's files outlive it.
+	t.Cleanup(svc.promotions.runs.Wait)
 	svc.SetCredentialVerifier(&fakeRoleVerifier{})
 	kube.StrictClusterUpdates = true
 	kube.WildcardSecret = nil

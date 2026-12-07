@@ -338,7 +338,7 @@ func (s *PauseService) pause(ctx context.Context, projectID, reason string, retr
 	ctx = context.WithoutCancel(ctx)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	run, err := s.beginPause(ctx, projectID, reason, retry)
+	run, err := s.beginPause(ctx, projectID, reason, retry, nil)
 	if err != nil || run == nil {
 		return err
 	}
@@ -352,7 +352,7 @@ func (s *PauseService) pause(ctx context.Context, projectID, reason string, retr
 // which is also on the project.
 func (s *PauseService) StartPause(ctx context.Context, projectID, reason string, done func(error)) (bool, error) {
 	ctx = context.WithoutCancel(ctx)
-	run, err := s.beginPause(ctx, projectID, reason, nil)
+	run, err := s.beginPause(ctx, projectID, reason, nil, nil)
 	if err != nil || run == nil {
 		return false, err
 	}
@@ -362,7 +362,7 @@ func (s *PauseService) StartPause(ctx context.Context, projectID, reason string,
 
 // beginPause takes the lease, admits the pause and records PAUSING. The
 // returned run finishes it and releases the lease; nil means nothing to do.
-func (s *PauseService) beginPause(ctx context.Context, projectID, reason string, retry *stuckRetry) (func() error, error) {
+func (s *PauseService) beginPause(ctx context.Context, projectID, reason string, retry *stuckRetry, stopApps appsStopper) (func() error, error) {
 	release, err := s.hold(ctx, projectID, OperationPause)
 	if err != nil {
 		return nil, err
@@ -371,7 +371,7 @@ func (s *PauseService) beginPause(ctx context.Context, projectID, reason string,
 		release()
 		return nil, err
 	}
-	run, err := s.admitPause(ctx, projectID, reason)
+	run, err := s.admitPause(ctx, projectID, reason, stopApps)
 	if err != nil || run == nil {
 		release()
 		return nil, err
@@ -382,7 +382,7 @@ func (s *PauseService) beginPause(ctx context.Context, projectID, reason string,
 	}, nil
 }
 
-func (s *PauseService) admitPause(ctx context.Context, projectID, reason string) (func() error, error) {
+func (s *PauseService) admitPause(ctx context.Context, projectID, reason string, stopApps appsStopper) (func() error, error) {
 	inst, err := s.instances.FindByProjectID(projectID)
 	if err != nil || inst == nil {
 		return nil, fmt.Errorf("project not found: %s", projectID)
@@ -402,10 +402,10 @@ func (s *PauseService) admitPause(ctx context.Context, projectID, reason string)
 	}
 	if !pausable(inst.Status) {
 		// PAUSED is already there; anything else is a state a pause has no
-		// business rewriting.
-		return nil, nil
+		// business rewriting. A deletion is recorded on a PAUSED one before its apps stop.
+		return nil, s.recordDeletionOnPaused(ctx, inst, stopApps)
 	}
-	if err := s.enterPausing(inst, reason); err != nil {
+	if err := s.enterPausing(ctx, inst, reason, stopApps); err != nil {
 		return nil, err
 	}
 	return func() error {
@@ -590,16 +590,6 @@ func (s *PauseService) rememberEpisodeBackup(inst *domain.DatabaseInstance, back
 	inst.PauseBackupID = backupID
 	inst.PauseBackupAt = &domain.FlexTime{Time: time.Now()}
 	return s.persistFrom(inst, string(domain.StatusPausing))
-}
-
-// enterPausing records the in-flight state. The one-way DELETING door is a
-// stop signal: a teardown that claimed the project owns its resources now.
-func (s *PauseService) enterPausing(inst *domain.DatabaseInstance, reason string) error {
-	inst.Status = string(domain.StatusPausing)
-	inst.PauseReason = reason
-	inst.CurrentStep = pauseStepStopReplication
-	inst.FailureReason = ""
-	return s.persist(inst)
 }
 
 // failPause leaves a truthful row: still PAUSING, naming the step it stopped

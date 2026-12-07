@@ -69,6 +69,7 @@ type ProjectOperationClaimer interface {
 type inProcessOperationClaimer struct {
 	mu      sync.Mutex
 	running map[string]ProjectOperation
+	runners map[string]bool
 }
 
 // NewInProcessOperationClaimer serialises lifecycle operations inside one
@@ -79,7 +80,7 @@ func NewInProcessOperationClaimer() ProjectOperationClaimer {
 }
 
 func newInProcessOperationClaimer() *inProcessOperationClaimer {
-	return &inProcessOperationClaimer{running: map[string]ProjectOperation{}}
+	return &inProcessOperationClaimer{running: map[string]ProjectOperation{}, runners: map[string]bool{}}
 }
 
 func (c *inProcessOperationClaimer) Claim(_ context.Context, projectID string, op ProjectOperation) (func(), bool, error) {
@@ -134,4 +135,41 @@ func projectLifecycleLockKey(projectID string) int64 {
 	h := fnv.New64a()
 	_, _ = h.Write([]byte(lifecycleLockPrefix + projectID))
 	return int64(h.Sum64() &^ (1 << 63))
+}
+
+// ClaimPromotionRunner is the claim of the process that runs a replica's promotion (EXC-956). It is a key of its
+// own, taken for the whole run and by nothing else, so reading whether a run is alive never takes the lifecycle
+// lease and never makes another operation busy.
+func (c *inProcessOperationClaimer) ClaimPromotionRunner(_ context.Context, projectID string) (func(), bool, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.runners[projectID] {
+		return nil, false, nil
+	}
+	c.runners[projectID] = true
+	return func() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		delete(c.runners, projectID)
+	}, true, nil
+}
+
+func (c *advisoryOperationClaimer) ClaimPromotionRunner(ctx context.Context, projectID string) (func(), bool, error) {
+	lease, got, err := c.newLock(promotionRunnerLockKey(projectID)).Acquire(ctx)
+	if err != nil || !got {
+		return nil, false, err
+	}
+	return func() { _ = lease.Release(context.WithoutCancel(ctx)) }, true, nil
+}
+
+// promotionRunnerLockKey is the advisory key of a replica's promotion run, apart from its lifecycle key.
+func promotionRunnerLockKey(projectID string) int64 {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte("replica-promotion-runner:" + projectID))
+	return int64(h.Sum64() &^ (1 << 63))
+}
+
+// promotionRunnerClaimer is what a claimer offers to hold a promotion run.
+type promotionRunnerClaimer interface {
+	ClaimPromotionRunner(ctx context.Context, projectID string) (release func(), claimed bool, err error)
 }

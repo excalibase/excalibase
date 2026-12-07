@@ -16,7 +16,7 @@ type AppRegistryConfig struct {
 	Host string
 	// Aliases are the other names that reach the same registry (its Service's DNS names, its ClusterIP).
 	Aliases []string
-	// URL is the registry's in-cluster address, for provisioning's own calls (the sweep, the push).
+	// URL is the registry's address beside provisioning (in the cluster, or on a single host's registry network), for its own calls (the sweep, the push).
 	URL         string
 	TokenKeyPEM []byte
 	keyErr      error
@@ -43,14 +43,11 @@ func loadAppRegistry() AppRegistryConfig {
 func (c AppConfig) validateAppRegistry() error {
 	registry := c.AppRegistry
 	if registry.Host == "" {
-		// Single-host shows plan limits only; its builds (EXC-677) never touch this registry.
+		// A single host without its registry (init.sh --app-registry) shows plan limits only.
 		if c.ProvisionerMode != "docker" && slices.Contains(c.DarkFeatures, features.AppGitBuilds) {
 			return errors.New("FEATURE_APPGITBUILDS=true needs APP_REGISTRY_HOST: git-built images are pushed to and pulled from the platform's own registry")
 		}
 		return nil
-	}
-	if c.ProvisionerMode == "docker" {
-		return errors.New("APP_REGISTRY_HOST is for Kubernetes installs; single-host app builds come later (EXC-677)")
 	}
 	for _, name := range append([]string{registry.Host}, registry.Aliases...) {
 		if dockerHubHosts[name] || registryHost.FindStringSubmatch(name) == nil {
