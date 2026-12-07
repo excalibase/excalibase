@@ -41,9 +41,10 @@ var (
 )
 
 // DeletionPauser stops a project's workload, with a backup first unless its
-// major upgrade is left open. PauseService implements it.
+// major upgrade is left open. PauseService implements it. stopApps runs once
+// the pause is recorded, so a pause the store refuses stops nothing.
 type DeletionPauser interface {
-	Pause(ctx context.Context, projectID, reason string) error
+	PauseForDeletion(ctx context.Context, projectID string, stopApps func(context.Context) error) error
 	StopOpenUpgrade(ctx context.Context, inst *domain.DatabaseInstance) error
 }
 
@@ -147,15 +148,21 @@ func (s *ProvisioningService) ScheduleDeletion(ctx context.Context, projectID st
 	// The pause waits for a backup; a caller hanging up must not leave the
 	// project half paused. The pause bounds itself (EXCALIBASE_PAUSE_TIMEOUT).
 	ctx = context.WithoutCancel(ctx)
-	if err := s.deletionPauser.Pause(ctx, projectID, PauseReasonDeletion); err != nil {
+	if err := s.deletionPauser.PauseForDeletion(ctx, projectID, s.appsStopperFor(projectID)); err != nil {
 		return nil, deletionStopError(err)
 	}
 	return s.markPendingDeletion(ctx, projectID, opts)
 }
 
-// BackgroundPauser starts a pause and answers once it is recorded (PauseService).
+// appsStopperFor is the stop a deletion's pause runs once it is recorded: the apps stop answering now, not once
+// the database's backup is done.
+func (s *ProvisioningService) appsStopperFor(projectID string) func(context.Context) error {
+	return func(ctx context.Context) error { return s.stopWorkloads(ctx, projectID) }
+}
+
+// BackgroundPauser starts a deletion's pause and answers once it is recorded and the apps stopped (PauseService).
 type BackgroundPauser interface {
-	StartPause(ctx context.Context, projectID, reason string, done func(error)) (bool, error)
+	StartPauseForDeletion(ctx context.Context, projectID string, stopApps func(context.Context) error, done func(error)) (bool, error)
 }
 
 // ScheduleDeletionInBackground answers DELETE without waiting for the stop
@@ -173,7 +180,7 @@ func (s *ProvisioningService) ScheduleDeletionInBackground(ctx context.Context, 
 		return scheduled, err
 	}
 	ctx = context.WithoutCancel(ctx)
-	started, err := pauser.StartPause(ctx, projectID, PauseReasonDeletion, func(err error) {
+	started, err := pauser.StartPauseForDeletion(ctx, projectID, s.appsStopperFor(projectID), func(err error) {
 		s.finishDeletionStop(ctx, projectID, opts, err)
 	})
 	if err != nil {
@@ -241,13 +248,12 @@ func (s *ProvisioningService) admitDeletion(ctx context.Context, projectID strin
 	if !inst.NoDatabase && s.deletionPauser == nil {
 		return true, nil, ErrDeletionGraceUnavailable
 	}
-	// The apps stop answering now, not once the database's backup is done.
-	if err := s.stopWorkloads(context.WithoutCancel(ctx), projectID); err != nil {
-		return true, nil, err
-	}
 	if inst.NoDatabase {
 		// No database to stop: the grace period keeps the project's files,
-		// stopped apps and settings.
+		// stopped apps and settings. An add fills a project without a database, so none stands beside it.
+		if err := s.stopWorkloads(context.WithoutCancel(ctx), projectID); err != nil {
+			return true, nil, err
+		}
 		scheduled, err := s.markPendingDeletion(ctx, projectID, opts)
 		return true, scheduled, err
 	}
@@ -279,13 +285,40 @@ func (s *ProvisioningService) scheduleOpenUpgrade(ctx context.Context, projectID
 	if isProtected(inst) {
 		return nil, fmt.Errorf("%w for %s", ErrDeletionProtected, projectID)
 	}
-	if err := s.deletionPauser.StopOpenUpgrade(ctx, inst); err != nil {
-		return nil, deletionStopError(err)
+	if err := s.stopOpenUpgradeForDeletion(ctx, inst); err != nil {
+		return nil, err
 	}
 	return s.writePendingDeletion(ctx, inst, opts, string(domain.StatusUpgrading), domain.MajorUpgradeStepWaiting)
 }
 
+// stopOpenUpgradeForDeletion records the deletion on the upgrading row first, in the write the store refuses
+// while a database beside the project's own stays, then stops the apps and the database. A stop that fails
+// takes the record back.
+func (s *ProvisioningService) stopOpenUpgradeForDeletion(ctx context.Context, inst *domain.DatabaseInstance) error {
+	before := inst.PauseReason
+	inst.PauseReason = PauseReasonDeletion
+	if err := s.store.UpdateIfStatus(inst, string(domain.StatusUpgrading)); err != nil {
+		inst.PauseReason = before
+		return deletionStopError(err)
+	}
+	stopErr := s.stopWorkloads(ctx, inst.ProjectID)
+	if stopErr == nil {
+		stopErr = s.deletionPauser.StopOpenUpgrade(ctx, inst)
+	}
+	if stopErr == nil {
+		return nil
+	}
+	inst.PauseReason = before
+	if err := s.store.UpdateIfStatus(inst, string(domain.StatusUpgrading)); err != nil {
+		log.Printf("ERROR: take the deletion of %s back after its upgrade did not stop: %v", inst.ProjectID, err)
+	}
+	return deletionStopError(stopErr)
+}
+
 func deletionStopError(err error) error {
+	if errors.Is(err, ErrDeletionStopFailed) {
+		return err
+	}
 	// A sibling added meanwhile refused the stop before anything stopped: the caller is told which, as is.
 	var held *storage.AppsNamespaceHeldError
 	if errors.As(err, &held) {
@@ -457,6 +490,12 @@ func (s *ProvisioningService) CancelDeletion(ctx context.Context, projectID stri
 	}
 	if inst.Status != string(domain.StatusPendingDeletion) {
 		return fmt.Errorf("%w: %s is %s", ErrNotScheduledForDeletion, projectID, inst.Status)
+	}
+	// The write's guard first: a cancel it refuses starts nothing.
+	if checker, ok := s.store.(storage.DeletionCancelChecker); ok {
+		if err := checker.CheckDeletionCancel(ctx, projectID); err != nil {
+			return err
+		}
 	}
 	// Before the write, so a cancel whose runtime did not restart can be retried.
 	if s.workloads != nil {

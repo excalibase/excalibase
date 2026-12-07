@@ -287,7 +287,7 @@ type addingPauser struct {
 	addErr      error
 }
 
-func (p *addingPauser) Pause(_ context.Context, projectID, reason string) error {
+func (p *addingPauser) PauseForDeletion(ctx context.Context, projectID string, stopApps func(context.Context) error) error {
 	if p.beforePause {
 		p.addErr = p.add()
 	}
@@ -295,8 +295,11 @@ func (p *addingPauser) Pause(_ context.Context, projectID, reason string) error 
 	if err != nil {
 		return err
 	}
-	row.Status, row.PauseReason = string(domain.StatusPausing), reason
+	row.Status, row.PauseReason = string(domain.StatusPausing), PauseReasonDeletion
 	if err := p.pg.Update(row); err != nil {
+		return err
+	}
+	if err := stopApps(ctx); err != nil {
 		return err
 	}
 	if !p.beforePause {

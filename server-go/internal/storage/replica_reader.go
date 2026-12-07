@@ -63,6 +63,12 @@ type DeletionHoldRecorder interface {
 	RecordDeletionHeldBy(projectID, heldBy string) error
 }
 
+// DeletionCancelChecker answers, before anything of a scheduled row starts again, whether the write of its
+// cancel would be refused because the database in its project's own namespace is being deleted (EXC-946).
+type DeletionCancelChecker interface {
+	CheckDeletionCancel(ctx context.Context, projectID string) error
+}
+
 // ReplicaAdmitter registers a read replica only while its source holds fewer than maxReplicas of them. The
 // count and the insert are one atomic step, so two creates can never both take the last place, and the
 // source is checked in the same step: it exists, is the org's own running primary (EXC-956). A store that

@@ -26,9 +26,12 @@ type pausingStub struct {
 	err   error
 }
 
-func (p *pausingStub) Pause(_ context.Context, projectID, _ string) error {
+func (p *pausingStub) PauseForDeletion(ctx context.Context, projectID string, stopApps func(context.Context) error) error {
 	if p.err != nil {
 		return p.err
+	}
+	if err := stopApps(ctx); err != nil {
+		return err
 	}
 	inst, _ := p.store.FindByProjectID(projectID)
 	inst.Status = string(domain.StatusPaused)
