@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/engineproxy"
 	"k8s.io/apimachinery/pkg/util/validation"
 )
 
@@ -32,4 +34,17 @@ func imageLoadSetting(getenv func(string) string) (int64, []string, error) {
 		}
 	}
 	return limit, registries, nil
+}
+
+// imageLoadTimeoutSetting reads how long one image load may take; unset is the proxy's default.
+func imageLoadTimeoutSetting(getenv func(string) string) (time.Duration, error) {
+	raw := strings.TrimSpace(getenv("PROXY_IMAGE_LOAD_TIMEOUT"))
+	if raw == "" {
+		return engineproxy.DefaultImageLoadTimeout, nil
+	}
+	timeout, err := time.ParseDuration(raw)
+	if err != nil || timeout <= 0 {
+		return 0, fmt.Errorf("PROXY_IMAGE_LOAD_TIMEOUT %q is not a positive duration such as 30m", raw)
+	}
+	return timeout, nil
 }

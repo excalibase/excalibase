@@ -3,6 +3,9 @@ package main
 import (
 	"slices"
 	"testing"
+	"time"
+
+	"github.com/excalibase/provisioning-poc/internal/engineproxy"
 )
 
 func TestLoadConfigReadsTheImageLoadSettingTogetherOrNotAtAll(t *testing.T) {
@@ -33,6 +36,22 @@ func TestLoadConfigReadsTheImageLoadSettingTogetherOrNotAtAll(t *testing.T) {
 	} {
 		if _, err := loadConfig(env(with(extra))); err == nil {
 			t.Errorf("%s was accepted", name)
+		}
+	}
+}
+
+func TestLoadConfigReadsHowLongOneImageLoadMayTake(t *testing.T) {
+	cfg, err := loadConfig(env(map[string]string{"PROXY_NETWORKS": "excalibase-tenants"}))
+	if err != nil || cfg.imageLoadTimeout != engineproxy.DefaultImageLoadTimeout {
+		t.Fatalf("unset = %s %v, want the default", cfg.imageLoadTimeout, err)
+	}
+	cfg, err = loadConfig(env(map[string]string{"PROXY_NETWORKS": "excalibase-tenants", "PROXY_IMAGE_LOAD_TIMEOUT": "45m"}))
+	if err != nil || cfg.imageLoadTimeout != 45*time.Minute {
+		t.Fatalf("45m = %s %v", cfg.imageLoadTimeout, err)
+	}
+	for _, bad := range []string{"0s", "-1m", "forever", "30"} {
+		if _, err := loadConfig(env(map[string]string{"PROXY_NETWORKS": "excalibase-tenants", "PROXY_IMAGE_LOAD_TIMEOUT": bad})); err == nil {
+			t.Errorf("PROXY_IMAGE_LOAD_TIMEOUT %q was accepted", bad)
 		}
 	}
 }

@@ -49,8 +49,8 @@ func blobFile(body []byte) tarFile {
 
 // builtArchive is the archive provisioning writes: oci-layout, index.json, then the manifest, config and layer.
 type builtArchive struct {
-	files            []tarFile
-	manifest, config string
+	files                   []tarFile
+	manifest, config, layer string
 }
 
 func newBuiltArchive(t *testing.T, indexExtra map[string]any) builtArchive {
@@ -66,7 +66,7 @@ func newBuiltArchive(t *testing.T, indexExtra map[string]any) builtArchive {
 		index[key] = value
 	}
 	return builtArchive{files: []tarFile{{"oci-layout", []byte(`{"imageLayoutVersion":"1.0.0"}`)}, {"index.json", mustJSON(t, index)},
-		blobFile(manifest), blobFile(config), blobFile(layer)}, manifest: sha(manifest), config: sha(config)}
+		blobFile(manifest), blobFile(config), blobFile(layer)}, manifest: sha(manifest), config: sha(config), layer: sha(layer)}
 }
 
 func (a builtArchive) tar(t *testing.T) []byte {
@@ -115,6 +115,9 @@ func TestImageLoad_ForwardsTheCheckedArchiveAndAnswersItsVerifiedID(t *testing.T
 		t.Run(store.name, func(t *testing.T) {
 			engine, proxy := newProxyWith(t, loadPolicy())
 			archive := newBuiltArchive(t, nil)
+			if store.driverStatus[0][0] != "driver-type" {
+				archive = archive.withDockerManifest(t, nil)
+			}
 			engine.driverStatus, engine.loadReply = store.driverStatus, loadedReply(store.id(archive))
 			resp, body := postLoad(t, proxy.URL, "?quiet=1", archive.tar(t))
 			if resp.StatusCode != http.StatusOK || !strings.Contains(body, "Loaded image ID: "+store.id(archive)) {
@@ -218,7 +221,11 @@ func TestImageLoad_RefusesAnIDOtherThanTheArchivesVerifiedDigest(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			engine, proxy := newProxyWith(t, loadPolicy())
 			engine.driverStatus, engine.loadReply = tc.driverStatus, tc.reply
-			resp, body := postLoad(t, proxy.URL, "", archive.tar(t))
+			sent := archive
+			if tc.driverStatus == nil {
+				sent = archive.withDockerManifest(t, nil)
+			}
+			resp, body := postLoad(t, proxy.URL, "", sent.tar(t))
 			if resp.StatusCode == http.StatusOK {
 				t.Fatalf("load answered 200 for %s: %s", name, body)
 			}
@@ -253,7 +260,7 @@ func TestImageLoad_RefusesWhatIsNotOneVerifiedImage(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			engine, proxy := newProxyWith(t, loadPolicy())
 			archive := mutate(newBuiltArchive(t, nil))
-			engine.loadReply = loadedReply(archive.config)
+			engine.driverStatus, engine.loadReply = containerdStatus, loadedReply(archive.manifest)
 			resp, body := postLoad(t, proxy.URL, "", archive.tar(t))
 			refusedLoad(t, engine, resp, body, "image archive")
 		})

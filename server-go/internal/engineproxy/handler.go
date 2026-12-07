@@ -110,6 +110,9 @@ type Handler struct {
 	inspectTimeout time.Duration
 	// gvisor is what the engine said its "runsc" runtime runs (gvisor_runtime.go).
 	gvisor gvisorCheck
+	// loadSlots holds one slot per image load running (image_load.go); loadTimeout is a load's whole time.
+	loadSlots   chan struct{}
+	loadTimeout time.Duration
 }
 
 // NewHandler proxies allowed calls to target through transport.
@@ -127,7 +130,7 @@ func NewHandler(policy Policy, target *url.URL, transport http.RoundTripper) *Ha
 	}
 	return &Handler{policy: policy, target: target, transport: transport, forward: forward,
 		bodyChecks: make(chan struct{}, maxConcurrentBodyChecks), bodyCheckWait: defaultBodyCheckWait, bodyReadTimeout: defaultBodyReadTimeout,
-		inspectTimeout: defaultInspectTimeout}
+		inspectTimeout: defaultInspectTimeout, loadSlots: make(chan struct{}, maxConcurrentLoads), loadTimeout: DefaultImageLoadTimeout}
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {

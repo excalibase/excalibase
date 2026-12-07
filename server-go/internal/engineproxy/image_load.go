@@ -8,9 +8,11 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"path"
 	"slices"
 	"strings"
+	"time"
 )
 
 // imageLoadPath is the one engine call that takes an image in without a pull: a git-built image (EXC-677).
@@ -21,6 +23,21 @@ const (
 	contentTypeHeader = "Content-Type"
 	jsonMediaType     = "application/json"
 )
+
+// maxConcurrentLoads bounds the image loads streaming at once; DefaultImageLoadTimeout is one load's whole time,
+// generous for the largest image over a local socket, and what cuts off a sender that stalls.
+const (
+	maxConcurrentLoads      = 2
+	DefaultImageLoadTimeout = 30 * time.Minute
+)
+
+// WithImageLoadTimeout sets how long one image load may take, its body included.
+func (h *Handler) WithImageLoadTimeout(timeout time.Duration) *Handler {
+	if timeout > 0 {
+		h.loadTimeout = timeout
+	}
+	return h
+}
 
 // maxLoadAnswer bounds what the proxy reads of the engine's answer to a quiet load.
 const maxLoadAnswer = 64 << 10
@@ -58,11 +75,16 @@ func (h *Handler) loadImage(r *http.Request) (string, error) {
 	if err := checkLoadQuery(r.URL.Query()); err != nil {
 		return "", err
 	}
+	release, err := h.takeLoadSlot(r.Context())
+	if err != nil {
+		return "", err
+	}
+	defer release()
 	containerdStore, err := h.engineUsesContainerdStore(r.Context())
 	if err != nil {
 		return "", err
 	}
-	archive, answer, err := h.forwardLoad(r, limit)
+	archive, answer, err := h.forwardLoadInTime(r, limit, !containerdStore)
 	if err != nil {
 		return "", err
 	}
@@ -90,9 +112,39 @@ func checkLoadQuery(query url.Values) error {
 	return nil
 }
 
+// takeLoadSlot waits as long as a checked body would for one of the few load slots, or answers busy.
+func (h *Handler) takeLoadSlot(ctx context.Context) (func(), error) {
+	timer := time.NewTimer(h.bodyCheckWait)
+	defer timer.Stop()
+	select {
+	case h.loadSlots <- struct{}{}:
+		return func() { <-h.loadSlots }, nil
+	case <-timer.C:
+		return nil, fmt.Errorf("%w: image loads", errBusy)
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// forwardLoadInTime gives the whole load, body and engine both, loadTimeout: the connection's read deadline
+// unblocks a sender that stalls, and the context ends the engine's side.
+func (h *Handler) forwardLoadInTime(r *http.Request, limit int64, dockerManifest bool) (loadedArchive, []byte, error) {
+	ctx, cancel := context.WithTimeout(r.Context(), h.loadTimeout)
+	defer cancel()
+	control, _ := r.Context().Value(responseControlKey{}).(*http.ResponseController)
+	if control != nil && control.SetReadDeadline(time.Now().Add(h.loadTimeout)) == nil {
+		defer func() { _ = control.SetReadDeadline(time.Time{}) }()
+	}
+	archive, answer, err := h.forwardLoad(r.WithContext(ctx), limit, dockerManifest)
+	if err != nil && (errors.Is(err, os.ErrDeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded)) {
+		return archive, nil, fmt.Errorf("%w: the image load took longer than %s", errSlowBody, h.loadTimeout)
+	}
+	return archive, answer, err
+}
+
 // forwardLoad streams the checked archive to the engine and reads its whole answer; a check that fails cuts the
 // stream, so the engine's load fails with it.
-func (h *Handler) forwardLoad(r *http.Request, limit int64) (loadedArchive, []byte, error) {
+func (h *Handler) forwardLoad(r *http.Request, limit int64, dockerManifest bool) (loadedArchive, []byte, error) {
 	reader, writer := io.Pipe()
 	type checked struct {
 		archive loadedArchive
@@ -100,7 +152,7 @@ func (h *Handler) forwardLoad(r *http.Request, limit int64) (loadedArchive, []by
 	}
 	done := make(chan checked, 1)
 	go func() {
-		archive, err := copyLoadArchive(writer, r.Body, limit)
+		archive, err := copyLoadArchive(writer, r.Body, limit, dockerManifest)
 		_ = writer.CloseWithError(err)
 		done <- checked{archive, err}
 	}()

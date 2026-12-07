@@ -10,6 +10,7 @@ import (
 	"hash"
 	"io"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -17,7 +18,9 @@ import (
 // registry (EXC-677). The proxy re-writes it entry by entry, so nothing reaches the engine that was not checked:
 // no name anywhere (index.json annotations, a docker-save manifest.json or repositories), only the layout's own
 // files, every blob hashing to its name, and no more than the cap. A violation found mid-blob cuts the stream,
-// which fails the engine's load.
+// which fails the engine's load. Docker's own (graphdriver) image store reads only manifest.json, so there the
+// layout also carries one, after the blobs: no RepoTags, and exactly the config and layers the verified manifest
+// lists. A repositories file is never taken.
 
 const (
 	// maxLoadLayoutFile caps index.json and oci-layout, read into memory.
@@ -32,6 +35,8 @@ const (
 const (
 	ociLayoutFile = "oci-layout"
 	ociIndexFile  = "index.json"
+	// dockerManifestFile is what Docker's own image store loads from, the docker-save format.
+	dockerManifestFile = "manifest.json"
 )
 
 var (
@@ -40,12 +45,16 @@ var (
 	loadManifestMT = map[string]bool{"application/vnd.oci.image.manifest.v1+json": true, "application/vnd.docker.distribution.manifest.v2+json": true}
 )
 
-// loadedArchive is what a checked archive holds: its one manifest and that manifest's config, both verified digests.
+// loadedArchive is what a checked archive holds: its one manifest and that manifest's config and layers, all
+// verified digests. dockerManifest says the engine's store needs a manifest.json; sawDockerManifest that it came.
 type loadedArchive struct {
-	manifest, config string
-	sawLayout        bool
-	blobs            map[string]bool
-	entries          int
+	manifest, config  string
+	layers            []string
+	sawLayout         bool
+	dockerManifest    bool
+	sawDockerManifest bool
+	blobs             map[string]bool
+	entries           int
 }
 
 // capReader fails once more than limit bytes have been read, and stays failed: io.ReadFull drops an error
@@ -74,9 +83,10 @@ func (c *capReader) over() error {
 	return nil
 }
 
-// copyLoadArchive checks src and writes what it checked to dst, at most limit bytes read.
-func copyLoadArchive(dst io.Writer, src io.Reader, limit int64) (loadedArchive, error) {
-	archive := loadedArchive{blobs: map[string]bool{}}
+// copyLoadArchive checks src and writes what it checked to dst, at most limit bytes read. dockerManifest is
+// whether the engine's image store reads manifest.json (Docker's own store) rather than the OCI layout.
+func copyLoadArchive(dst io.Writer, src io.Reader, limit int64, dockerManifest bool) (loadedArchive, error) {
+	archive := loadedArchive{blobs: map[string]bool{}, dockerManifest: dockerManifest}
 	capped := &capReader{r: src, left: limit, limit: limit}
 	tr := tar.NewReader(capped)
 	tw := tar.NewWriter(dst)
@@ -130,8 +140,10 @@ func (a *loadedArchive) copyEntry(tw *tar.Writer, tr io.Reader, header *tar.Head
 		return a.copyIndex(tw, tr, header.Size)
 	case loadBlobPath.MatchString(name):
 		return a.copyBlob(tw, tr, "sha256:"+loadBlobPath.FindStringSubmatch(name)[1], header.Size)
-	case name == "manifest.json" || name == "repositories":
-		return refuse("the image archive carries %s, which names images; a load carries no names", name)
+	case name == dockerManifestFile:
+		return a.copyDockerManifest(tw, tr, header.Size)
+	case name == "repositories":
+		return refuse("the image archive carries repositories, which names images; a load carries no names")
 	}
 	return refuse("the image archive's %q is not part of an OCI layout", header.Name)
 }
@@ -259,24 +271,72 @@ func (a *loadedArchive) copyManifest(tw *tar.Writer, tr io.Reader, size int64) e
 	if err := a.verified(a.manifest, sum); err != nil {
 		return err
 	}
+	type descriptor struct {
+		Digest string `json:"digest"`
+	}
 	var manifest struct {
-		SchemaVersion int `json:"schemaVersion"`
-		Config        struct {
-			Digest string `json:"digest"`
-		} `json:"config"`
+		SchemaVersion int          `json:"schemaVersion"`
+		Config        descriptor   `json:"config"`
+		Layers        []descriptor `json:"layers"`
 	}
 	if err := json.Unmarshal(body, &manifest); err != nil || manifest.SchemaVersion != 2 || !loadDigest.MatchString(manifest.Config.Digest) {
 		return refuse("the image archive's manifest names no config by digest")
 	}
+	for _, layer := range manifest.Layers {
+		if !loadDigest.MatchString(layer.Digest) {
+			return refuse("the image archive's manifest names a layer that is not a sha256 digest")
+		}
+		a.layers = append(a.layers, layer.Digest)
+	}
 	a.config = manifest.Config.Digest
 	return writeLoadEntry(tw, blobName(a.manifest), body)
+}
+
+// dockerManifestEntry is the only manifest.json a load may carry: one image's config and layers, no RepoTags.
+type dockerManifestEntry struct {
+	Config   string   `json:"Config"`
+	RepoTags []string `json:"RepoTags"`
+	Layers   []string `json:"Layers"`
+}
+
+// copyDockerManifest admits manifest.json only where the engine's store reads it, only after the manifest it
+// restates, and only naming nothing: no RepoTags, no other field, and exactly that manifest's config and layers.
+func (a *loadedArchive) copyDockerManifest(tw *tar.Writer, tr io.Reader, size int64) error {
+	if !a.dockerManifest {
+		return refuse("the image archive carries manifest.json, which this engine's image store does not load")
+	}
+	if a.sawDockerManifest || !a.blobs[a.manifest] {
+		return refuse("the image archive's manifest.json comes once, after the image's manifest")
+	}
+	body, err := readLoadSmall(tr, size, maxLoadLayoutFile, dockerManifestFile)
+	if err != nil {
+		return err
+	}
+	var entries []dockerManifestEntry
+	if err := strictJSON(body, &entries); err != nil || len(entries) != 1 {
+		return refuse("the image archive's manifest.json may hold one image's Config and Layers only")
+	}
+	only := entries[0]
+	if len(only.RepoTags) > 0 {
+		return refuse("the image archive's manifest.json carries RepoTags, which name images; a load carries no names")
+	}
+	want := make([]string, 0, len(a.layers))
+	for _, layer := range a.layers {
+		want = append(want, blobName(layer))
+	}
+	if only.Config != blobName(a.config) || !slices.Equal(only.Layers, want) {
+		return refuse("the image archive's manifest.json does not restate the verified manifest's config and layers")
+	}
+	a.sawDockerManifest = true
+	return writeLoadEntry(tw, dockerManifestFile, body)
 }
 
 func blobName(digest string) string {
 	return "blobs/sha256/" + strings.TrimPrefix(digest, "sha256:")
 }
 
-// complete holds the archive to a whole image: the layout file, the index, the manifest and its config.
+// complete holds the archive to a whole image: the layout file, the index, the manifest, its config, every
+// layer it lists, and manifest.json where the engine's store loads from it.
 func (a *loadedArchive) complete() error {
 	switch {
 	case !a.sawLayout || a.manifest == "":
@@ -285,6 +345,13 @@ func (a *loadedArchive) complete() error {
 		return refuse("the image archive lacks the manifest its index.json names")
 	case !a.blobs[a.config]:
 		return refuse("the image archive lacks its image's config")
+	case a.dockerManifest && !a.sawDockerManifest:
+		return refuse("the image archive lacks the manifest.json this engine's image store loads from")
+	}
+	for _, layer := range a.layers {
+		if !a.blobs[layer] {
+			return refuse("the image archive lacks layer %s its manifest lists", layer)
+		}
 	}
 	return nil
 }
