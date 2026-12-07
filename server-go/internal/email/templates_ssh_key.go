@@ -27,6 +27,9 @@ type SSHKeyNoticeData struct {
 	Expires    string
 }
 
+// accountSuffix ends a subject line that names the product.
+const accountSuffix = " account"
+
 var errSSHKeyNotice = errors.New("ssh key notice needs a plain address and a fingerprint")
 
 const sshKeyNoticeHTML = `<!DOCTYPE html>
@@ -124,9 +127,9 @@ func BuildSSHKeyNoticeEmail(d SSHKeyNoticeData) (Message, error) {
 	if err != nil {
 		return Message{}, err
 	}
-	subject, template := "An SSH key was revoked on your "+d.ProductName+" account", "ssh_key_revoked"
+	subject, template := "An SSH key was revoked on your "+d.ProductName+accountSuffix, "ssh_key_revoked"
 	if d.Added {
-		subject, template = "An SSH key was added to your "+d.ProductName+" account", "ssh_key_added"
+		subject, template = "An SSH key was added to your "+d.ProductName+accountSuffix, "ssh_key_added"
 	}
 	return renderSignIn(sshKeyNoticeHTML, sshKeyNoticeText, subject, template, d.ProductName, d)
 }
@@ -141,7 +144,7 @@ func BuildSSHKeyConfirmEmail(d SSHKeyNoticeData) (Message, error) {
 	if siteHost(d.ConfirmURL) == "" || d.ExpiresMin <= 0 {
 		return Message{}, errSSHKeyConfirmLink
 	}
-	return renderSignIn(sshKeyConfirmHTML, sshKeyConfirmText, "Confirm the SSH key for your "+d.ProductName+" account", "ssh_key_confirm", d.ProductName, d)
+	return renderSignIn(sshKeyConfirmHTML, sshKeyConfirmText, "Confirm the SSH key for your "+d.ProductName+accountSuffix, "ssh_key_confirm", d.ProductName, d)
 }
 
 // BuildSSHKeyExpiryEmail renders the reminder sent before a key expires.
