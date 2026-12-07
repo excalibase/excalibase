@@ -25,6 +25,9 @@
 //	PROXY_FIREWALL_CONTAINER and PROXY_STOPPED_FILE  the firewall tenants wait for, and the record of those
 //	                      stopped on purpose (optional, together; EXC-683); off when ENGINE_SOCKET_UID is 0,
 //	                      rootless Podman, whose bridges live in the user's own namespace
+//	PROXY_IMAGE_LOAD_MAX_BYTES and PROXY_BUILT_IMAGE_REGISTRIES  the largest image archive a load may carry,
+//	                      and the names of the registry of built images no pull or create may name
+//	                      (optional, together; EXC-677); unset refuses every load
 package main
 
 import (
@@ -386,6 +389,10 @@ func loadConfig(getenv func(string) string) (config, error) {
 	if err != nil {
 		return config{}, err
 	}
+	imageLoadMax, builtRegistries, err := imageLoadSetting(getenv)
+	if err != nil {
+		return config{}, err
+	}
 	bindIPs := splitList(getenv("PROXY_PORT_BIND_IPS"))
 	// Where tenants wait for the firewall, project networks must also be ones it covers (EXC-687).
 	fenceProjectBridges := restarts != nil
@@ -417,7 +424,9 @@ func loadConfig(getenv func(string) string) (config, error) {
 			RequireAppDiskRoot: requiresAppDiskRoot(appDiskRoot, volumePrefix, getenv("ENGINE_SOCKET_UID")),
 			TenantMembers:      members,
 
-			FenceProjectBridges: fenceProjectBridges,
+			FenceProjectBridges:  fenceProjectBridges,
+			ImageLoadMax:         imageLoadMax,
+			BuiltImageRegistries: builtRegistries,
 		},
 		bridgeNetworks: bridgeNetworks,
 		bridgesFile:    bridgesFile,

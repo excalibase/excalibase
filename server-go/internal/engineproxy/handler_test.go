@@ -40,6 +40,12 @@ type fakeEngine struct {
 	runtimes map[string]string
 	failInfo bool
 	running  map[string]bool // containers the engine reports running
+	// driverStatus is what /info lists as the storage driver's status; loadReply answers an image load,
+	// and loads holds each archive the engine read whole, loadCut each one whose stream broke.
+	driverStatus [][2]string
+	loadReply    string
+	loads        [][]byte
+	loadCut      int
 }
 
 // inspectBody is what the engine answers to a container inspect.
@@ -124,7 +130,7 @@ func (f *fakeEngine) serveInfo(w http.ResponseWriter) {
 	for name, binary := range f.runtimes {
 		runtimes[name] = map[string]any{"path": binary}
 	}
-	_ = json.NewEncoder(w).Encode(map[string]any{"SecurityOptions": f.securityOptions, "Runtimes": runtimes})
+	_ = json.NewEncoder(w).Encode(map[string]any{"SecurityOptions": f.securityOptions, "Runtimes": runtimes, "DriverStatus": f.driverStatus})
 }
 
 func (f *fakeEngine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -141,6 +147,8 @@ func (f *fakeEngine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.serveInfo(w)
 	case r.Method == http.MethodGet && path == "/containers/json":
 		_, _ = w.Write([]byte("[]"))
+	case r.Method == http.MethodPost && path == "/images/load":
+		f.serveLoad(w, r)
 	case r.Method == http.MethodGet && strings.HasPrefix(path, "/containers/") && strings.HasSuffix(path, "/json"):
 		f.serveContainer(w, strings.TrimSuffix(strings.TrimPrefix(path, "/containers/"), "/json"))
 	case r.Method == http.MethodPost && path == "/volumes/create" && f.failVolumeCreate:

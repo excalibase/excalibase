@@ -74,6 +74,11 @@ type Policy struct {
 	TenantMembers []string
 	// FenceProjectBridges admits a project network only where the host firewall covers it (EXC-687).
 	FenceProjectBridges bool
+	// ImageLoadMax is the largest image archive a load may carry (image_load.go); zero refuses every load.
+	ImageLoadMax int64
+	// BuiltImageRegistries are the names of the platform's registry of built images: a pull or a create naming
+	// one is refused, as a built image is loaded and runs by its id alone (EXC-677).
+	BuiltImageRegistries []string
 }
 
 // ComponentFunctionRuntime marks a project's function runtime and the network made for it.
@@ -213,6 +218,9 @@ func (p Policy) CheckCreate(name string, body []byte) error {
 	}
 	if create.HostConfig == nil {
 		return refuse("container create must send a HostConfig")
+	}
+	if err := p.CheckNotBuiltImageName(create.Image); err != nil {
+		return err
 	}
 	if err := p.checkOnTheWildcard(create.HostConfig, create.NetworkingConfig.EndpointsConfig); err != nil {
 		return err

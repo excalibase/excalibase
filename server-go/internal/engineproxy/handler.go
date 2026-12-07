@@ -132,7 +132,7 @@ func NewHandler(policy Policy, target *url.URL, transport http.RoundTripper) *Ha
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	r = r.WithContext(context.WithValue(r.Context(), responseControlKey{}, http.NewResponseController(w)))
-	if h.servePlatformInspect(w, r) {
+	if h.servePlatformInspect(w, r) || h.serveImageLoad(w, r) {
 		return
 	}
 	if err := h.authorize(r); err != nil {
@@ -156,6 +156,9 @@ func (h *Handler) authorize(r *http.Request) error {
 	}
 	api := stripVersion(raw)
 	if api == "/images/create" && r.Method == http.MethodPost {
+		if err := h.policy.CheckNotBuiltImageName(r.URL.Query().Get(fromImageKey)); err != nil {
+			return err
+		}
 		return authorizeImagePull(r)
 	}
 	if isPlainRead(r.Method, api) {
@@ -191,7 +194,10 @@ func isPlainRead(method, api string) bool {
 // pullQueryKeys are the only query keys a pull forwards. The engine reads form-encoded body
 // values over the query, and fromSrc imports an image from a URL, so a pull carries no body
 // and nothing but these keys.
-var pullQueryKeys = []string{"fromImage", "tag", "platform"}
+var pullQueryKeys = []string{fromImageKey, "tag", "platform"}
+
+// fromImageKey names the image a pull fetches.
+const fromImageKey = "fromImage"
 
 // authorizeImagePull admits a pull of one named image and narrows the request to exactly that.
 func authorizeImagePull(r *http.Request) error {
@@ -199,7 +205,7 @@ func authorizeImagePull(r *http.Request) error {
 		return refuse("an image pull carries no body")
 	}
 	query := r.URL.Query()
-	if len(query["fromImage"]) != 1 || query.Get("fromImage") == "" {
+	if len(query[fromImageKey]) != 1 || query.Get(fromImageKey) == "" {
 		return refuse("an image pull names exactly one fromImage")
 	}
 	kept := url.Values{}
