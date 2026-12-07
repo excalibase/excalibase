@@ -186,31 +186,9 @@ func (p *MySQLProvisioner) createDatabase(ctx context.Context, namespace, projec
 	}, nil
 }
 
-// ensureNamespace creates the project's namespace, or for a database added
-// to an existing project checks it is there and never deletes it.
+// ensureNamespace gives the build its namespace; see ensureBuildNamespace.
 func (p *MySQLProvisioner) ensureNamespace(ctx context.Context, req domain.ProvisioningRequest, namespace string, pc *ProvisionContext) error {
-	if req.IntoExistingNamespace {
-		pc.SetStep("find namespace")
-		exists, err := p.client.NamespaceExists(ctx, namespace)
-		if err != nil {
-			return pc.Fail(fmt.Errorf("find namespace: %w", err))
-		}
-		if !exists {
-			return pc.Fail(fmt.Errorf("the project's namespace %s does not exist", namespace))
-		}
-		pc.RegisterCleanup("remove database from namespace "+namespace, func(ctx context.Context) error {
-			return p.RemoveDatabase(ctx, namespace, req.ProjectName)
-		})
-		return nil
-	}
-	pc.SetStep("create namespace")
-	if err := p.client.CreateProjectNamespace(ctx, namespace, req.OrgID); err != nil {
-		return pc.Fail(fmt.Errorf("create namespace: %w", err))
-	}
-	pc.RegisterCleanup("delete namespace "+namespace, func(ctx context.Context) error {
-		return p.client.DeleteNamespace(ctx, namespace)
-	})
-	return nil
+	return ensureBuildNamespace(ctx, p.client, p, req, namespace, pc)
 }
 
 func (p *MySQLProvisioner) applyCluster(ctx context.Context, opts k8s.MySQLClusterOpts, pc *ProvisionContext) error {

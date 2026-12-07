@@ -1,0 +1,28 @@
+{
+  "accepted": {
+    "replicaId": "proj-rep00001",
+    "state": "running",
+    "statusUrl": "/api/provision/proj-src00001/replicas/proj-rep00001/promotion"
+  },
+  "pending": {
+    "replicaId": "proj-rep00001",
+    "state": "pending",
+    "statusUrl": "/api/provision/proj-src00001/replicas/proj-rep00001/promotion"
+  },
+  "running": {
+    "replicaId": "proj-rep00001",
+    "state": "running",
+    "statusUrl": "/api/provision/proj-src00001/replicas/proj-rep00001/promotion"
+  },
+  "done": {
+    "replicaId": "proj-rep00001",
+    "state": "done",
+    "statusUrl": "/api/provision/proj-src00001/replicas/proj-rep00001/promotion"
+  },
+  "failed": {
+    "replicaId": "proj-rep00001",
+    "state": "failed",
+    "message": "the replica's promotion did not finish: promote it again to complete it",
+    "statusUrl": "/api/provision/proj-src00001/replicas/proj-rep00001/promotion"
+  }
+}

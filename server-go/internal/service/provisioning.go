@@ -39,9 +39,9 @@ type ProvisioningService struct {
 	projectCap ProjectCap
 	// reserver admits and records a database resize before the cluster changes (EXC-901); nil skips it.
 	reserver storage.ProjectBudgetStore
-	// orgGuard refuses new projects and databases for an organisation whose
-	// owner is abuse-suspended (EXC-843); nil allows all.
-	orgGuard *orgguard.Guard
+	// orgGuard refuses new projects and databases for an organisation whose owner is abuse-suspended (EXC-843); nil allows all.
+	orgGuard   *orgguard.Guard
+	promotions promotionHooks
 	// singleHostLogs reads a single host's database container logs (EXC-670); nil refuses the search.
 	singleHostLogs SingleHostLogs
 	// hostLogStore is a single host's Loki (EXC-672); empty reads the engine log only.
@@ -162,6 +162,8 @@ type ProvisioningService struct {
 	credVerifier RoleCredentialVerifier
 	// flags are the dark-feature switches; nil reads as all off.
 	flags features.Flags
+	// containers are the project containers a database is added to (EXC-946); nil without a container store.
+	containers storage.ProjectWriteStore
 	// documentPermissions are the saved permissions a DocumentDB declaration is judged against.
 	documentPermissions DocumentPermissionSource
 	// documentSync remembers what the engine-record sync last said of each project.
@@ -580,18 +582,6 @@ func (s *ProvisioningService) admitProject(ctx context.Context, req domain.Provi
 		fail: s.handleProvisionFailure}, nil
 }
 
-// acceptedResponse is the project as it stands when its build is accepted.
-func acceptedResponse(inst *domain.DatabaseInstance) *domain.ProvisioningResponse {
-	return &domain.ProvisioningResponse{
-		ProjectID:    inst.ProjectID,
-		ProjectName:  inst.ProjectName,
-		Status:       inst.Status,
-		CurrentStage: inst.CurrentStage,
-		Namespace:    inst.Namespace,
-		CreatedAt:    inst.CreatedAt,
-	}
-}
-
 // provisionFailureHandler records a failed database build on the row and
 // answers the caller. Creating a project and adding a database to one differ
 // only in what the row becomes afterwards.
@@ -771,21 +761,7 @@ func (s *ProvisioningService) prepareProvisioning(ctx context.Context, req *doma
 		return nil, nil, config.TierConfig{}, err
 	}
 
-	now := &domain.FlexTime{Time: time.Now()}
-	namespace := fmt.Sprintf("%s-%s", req.OrgID, projectRef)
-	inst := &domain.DatabaseInstance{
-		ProjectID:      projectRef,
-		Infra:          domain.NewInfraNames(projectRef),
-		ProjectName:    req.ProjectName,
-		OrgID:          req.OrgID,
-		OwnerID:        req.OwnerID,
-		Tier:           tierType,
-		DeploymentMode: s.deploymentMode(),
-		Namespace:      namespace,
-		Status:         "PROVISIONING",
-		CurrentStage:   domain.StageValidating,
-		CreatedAt:      now,
-	}
+	inst := newDatabaseRow(projectRef, req.ProjectName, req.OrgID, req.OwnerID, tierType, s.deploymentMode())
 	applyDatabaseChoices(inst, *req, tier, major)
 	return inst, prov, tier, nil
 }
