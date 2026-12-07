@@ -32,6 +32,7 @@ wait_deploy() {
     fi
     sleep 3
   done
+  if [ -n "${3:-}" ] && [ "${newest%% *}" = "$3" ]; then state="timeout (no deploy newer than $3)"; fi
   echo "$state"
 }
 # wait_body <host> <expected>: polls the app until it serves the expected body (the edge route can lag the deploy); the last body is left in $body.
@@ -166,11 +167,13 @@ VER=$(api "$API/projects/$PID/apps/$AID/" | json 'd["version"]')
 up=$(api -X PATCH -H "If-Match: $VER" "$API/projects/$PID/apps/$AID/" -d '{"env":[{"name":"BODY","kind":"literal","value":"two"}]}' -w ' %{http_code}')
 case "$up" in *" 200") ;; *) ko "update: ${up:0:300}" ;; esac
 api -X POST "$API/projects/$PID/apps/$AID/deploy" >/dev/null
-[ "$(wait_deploy "$PID" "$AID" "$FIRST")" = succeeded ] && wait_body "$HOST" two && ok "second revision serves 'two'" || ko "second revision: '$body'"
+st=$(wait_deploy "$PID" "$AID" "$FIRST"); body=
+[ "$st" = succeeded ] && wait_body "$HOST" two && ok "second revision serves 'two'" || ko "second revision: deploy=$st body='$body'"
 SECOND=$(deploys "$PID" "$AID" | json 'd[0]["id"]')
 rb=$(api -X POST "$API/projects/$PID/apps/$AID/deploys/$FIRST/redeploy" -w ' %{http_code}')
 case "$rb" in *" 202") ;; *) ko "rollback: ${rb:0:300}" ;; esac
-[ "$(wait_deploy "$PID" "$AID" "$SECOND")" = succeeded ] && wait_body "$HOST" one && ok "rolled back: 'one' again" || ko "rollback serves: '$body'"
+st=$(wait_deploy "$PID" "$AID" "$SECOND"); body=
+[ "$st" = succeeded ] && wait_body "$HOST" one && ok "rolled back: 'one' again" || ko "rollback: deploy=$st body='$body'"
 echo "== apps: a custom domain, once its CNAME verifies"
 # A DNS server the smoke owns answers shop.example.test CNAME <app host>; provisioning asks it (APP_DOMAIN_RESOLVER).
 printf 'example.test:53 {\n  template IN CNAME shop.example.test {\n    answer "{{ .Name }} 60 IN CNAME %s."\n  }\n}\n' "$HOST" > "$W/Corefile"
