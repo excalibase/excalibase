@@ -218,6 +218,7 @@ func appSupportFor(db *sql.DB, origins apppreviews.Origins, appStore *apphost.Po
 	}
 	previews := newAppPreviews(db, origins, appStore, options.MaxAppPreviews)
 	support.Previews = previews
+	support.Deploys = healthyDeploys{}
 	return support, previews
 }
 
@@ -564,4 +565,11 @@ func suspendedOwnerGuard(project string, flag *atomic.Bool) *orgguard.Guard {
 	return orgguard.New(instances, func(context.Context) (map[string]bool, error) {
 		return map[string]bool{"org-suspended-owner": flag.Load()}, nil
 	})
+}
+
+// healthyDeploys answers every deploy as healthy: the harness runs no containers.
+type healthyDeploys struct{}
+
+func (healthyDeploys) GetDeploy(projectID, appID, deployID string) (*apphost.Deploy, error) {
+	return &apphost.Deploy{ID: deployID, AppID: appID, ProjectID: projectID, Status: apphost.DeployStatusSucceeded}, nil
 }

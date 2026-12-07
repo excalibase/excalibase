@@ -133,7 +133,7 @@ func prBed(t *testing.T, mode string) (*testBed, *fakeAppPreviews) {
 	t.Helper()
 	bed := newTestBed(true)
 	previews := &fakeAppPreviews{}
-	bed.service.EnableApps(AppSupport{Apps: fakeApps{}, Limits: fakeLimits{}, Files: bed.provider, Previews: previews,
+	bed.service.EnableApps(AppSupport{Apps: fakeApps{}, Limits: fakeLimits{}, Files: bed.provider, Previews: previews, Deploys: &fakeDeploys{},
 		Flags: features.NewStatic(features.AppGitBuilds, features.AppPreviews)})
 	bed.connectApp(AppSettings{})
 	if err := bed.store.SaveAppPreviewMode(context.Background(), testProject, testApp, mode); err != nil {
@@ -198,7 +198,7 @@ func TestPullRequest_OffMeansNoPreview(t *testing.T) {
 
 func TestPullRequest_FlagOffMeansNoPreview(t *testing.T) {
 	bed, previews := prBed(t, PreviewModePullRequests)
-	bed.service.EnableApps(AppSupport{Apps: fakeApps{}, Limits: fakeLimits{}, Files: bed.provider, Previews: previews,
+	bed.service.EnableApps(AppSupport{Apps: fakeApps{}, Limits: fakeLimits{}, Files: bed.provider, Previews: previews, Deploys: &fakeDeploys{},
 		Flags: features.NewStatic(features.AppGitBuilds)})
 	bed.pullRequestEvent(gitprovider.PullRequestOpened, 15, "d-pr-flag")
 	if queued := bed.deliver(t); queued != 0 || len(previews.opened) != 0 {

@@ -172,7 +172,9 @@ type AppPreviews interface {
 }
 
 // appPreviewsWired is whether this service can make and remove previews of apps at all.
-func (s *Service) appPreviewsWired() bool { return s.apps != nil && s.apps.Previews != nil }
+func (s *Service) appPreviewsWired() bool {
+	return s.apps != nil && s.apps.Previews != nil
+}
 
 // appPullRequestConnections are the repository's app connections a pull request event concerns: those with
 // previews on, and for a close every one, so a preview outlives neither its pull request nor a switch to off.

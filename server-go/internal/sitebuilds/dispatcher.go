@@ -47,6 +47,9 @@ type DispatcherOptions struct {
 	PublishWait time.Duration
 	// RequeueDelay is how long a build that gave up its image stays out of the queue, multiplied by its retry number.
 	RequeueDelay time.Duration
+	// PreviewDeployWait is the longest a built preview waits for its deploy to end before it is failed; a deploy has its
+	// own time limit, so this is only the backstop for one that no replica watches any more.
+	PreviewDeployWait time.Duration
 	// ShutdownGrace is how long a stopping dispatcher lets running builds finish before handing them back to the queue.
 	ShutdownGrace time.Duration
 }
@@ -55,7 +58,7 @@ func (o DispatcherOptions) withDefaults() DispatcherOptions {
 	defaults := DispatcherOptions{Slots: 1, Poll: 5 * time.Second, StatusPoll: 3 * time.Second, LogEvery: 15 * time.Second,
 		Lease: 90 * time.Second, DeployRetry: 15 * time.Second, DeployTries: 8, StartTimeout: time.Minute,
 		PendingGrace: 10 * time.Minute, DeployBudget: 20 * time.Minute, ShutdownGrace: 10 * time.Second,
-		PublishWait: 10 * time.Minute, RequeueDelay: 5 * time.Minute}
+		PublishWait: 10 * time.Minute, RequeueDelay: 5 * time.Minute, PreviewDeployWait: 45 * time.Minute}
 	if o.Slots <= 0 {
 		o.Slots = defaults.Slots
 	}
@@ -67,7 +70,7 @@ func (o DispatcherOptions) withDefaults() DispatcherOptions {
 		{&o.Poll, &defaults.Poll}, {&o.StatusPoll, &defaults.StatusPoll}, {&o.LogEvery, &defaults.LogEvery},
 		{&o.Lease, &defaults.Lease}, {&o.DeployRetry, &defaults.DeployRetry}, {&o.StartTimeout, &defaults.StartTimeout},
 		{&o.PendingGrace, &defaults.PendingGrace}, {&o.DeployBudget, &defaults.DeployBudget}, {&o.ShutdownGrace, &defaults.ShutdownGrace},
-		{&o.PublishWait, &defaults.PublishWait}, {&o.RequeueDelay, &defaults.RequeueDelay},
+		{&o.PublishWait, &defaults.PublishWait}, {&o.RequeueDelay, &defaults.RequeueDelay}, {&o.PreviewDeployWait, &defaults.PreviewDeployWait},
 	} {
 		if *pair.value <= 0 {
 			*pair.value = *pair.fallback

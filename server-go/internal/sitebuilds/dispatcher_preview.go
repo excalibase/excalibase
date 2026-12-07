@@ -1,6 +1,7 @@
 package sitebuilds
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/apppreviews"
 	"github.com/excalibase/provisioning-poc/internal/gitprovider"
 	"github.com/excalibase/provisioning-poc/internal/sites"
@@ -133,6 +135,9 @@ func (e *execution) reportAppPreview(ctx context.Context, result outcome) {
 	}
 	previews := service.apps.Previews
 	if result.status == StatusSucceeded {
+		if !e.previewDeployHealthy(ctx, result.deployID) {
+			return
+		}
 		preview, err := previews.Ready(ctx, build.ProjectID, build.AppID, build.PreviewID, build.CommitSHA)
 		if err != nil {
 			log.Printf("app build %s: record the preview ready: %v", build.ID, err)
@@ -203,4 +208,69 @@ func (s *Service) dropPreviewOfDisconnectedApp(ctx context.Context, build *Build
 		return false
 	}
 	return true
+}
+
+// previewDeployHealthy waits for the preview's deploy to end, and answers whether it is healthy: only then is the preview
+// ready, with its link on the commit. A deploy that fails, or that no replica finishes in time, fails the preview with the
+// reason; one a newer push replaced is left to that push's build.
+func (e *execution) previewDeployHealthy(ctx context.Context, deployID string) bool {
+	dispatcher, build := e.dispatcher, e.build
+	if dispatcher.service.apps.Deploys == nil {
+		e.failPreviewDeploy(ctx, "this install cannot tell when a preview's deploy is healthy, so the preview was not made ready")
+		return false
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, dispatcher.options.PreviewDeployWait)
+	defer cancel()
+	go func() {
+		select {
+		case <-dispatcher.interrupted:
+			cancel()
+		case <-waitCtx.Done():
+		}
+	}()
+	target := apphost.PreviewAppID(build.PreviewID)
+	for {
+		deploy, err := dispatcher.service.apps.Deploys.GetDeploy(build.ProjectID, target, deployID)
+		switch {
+		case errors.Is(err, apphost.ErrAppNotFound) || errors.Is(err, apphost.ErrDeployNotFound):
+			return false
+		case err != nil:
+			log.Printf("app build %s: read the preview's deploy: %v", build.ID, err)
+		case deploy.Status == apphost.DeployStatusSucceeded:
+			return true
+		case deploy.Status == apphost.DeployStatusSuperseded:
+			return false
+		case deploy.Status == apphost.DeployStatusFailed:
+			e.failPreviewDeploy(ctx, cmp.Or(deploy.FailureReason, "the preview's deploy failed"))
+			return false
+		}
+		select {
+		case <-waitCtx.Done():
+			e.failPreviewDeploy(ctx, previewDeployUnfinished(dispatcher))
+			return false
+		case <-time.After(dispatcher.options.StatusPoll):
+		}
+	}
+}
+
+// previewDeployUnfinished says why the wait ended: this replica was stopping, or the deploy never ended.
+func previewDeployUnfinished(dispatcher *Dispatcher) string {
+	select {
+	case <-dispatcher.interrupted:
+		return "the platform restarted before the preview's deploy ended; push again to try it again"
+	default:
+		return "the preview's deploy did not end in time"
+	}
+}
+
+func (e *execution) failPreviewDeploy(ctx context.Context, reason string) {
+	service, build := e.dispatcher.service, e.build
+	if service.dropPreviewOfDisconnectedApp(ctx, build) {
+		service.postAppStatus(ctx, build, gitprovider.StatusFailure, "", publicFailure(FailDeploy))
+		return
+	}
+	if err := service.apps.Previews.Fail(ctx, build.ProjectID, build.PreviewID, reason); err != nil {
+		log.Printf("app build %s: record the preview's failed deploy: %v", build.ID, err)
+	}
+	service.postAppStatus(ctx, build, gitprovider.StatusFailure, "", publicFailure(FailDeploy))
 }
