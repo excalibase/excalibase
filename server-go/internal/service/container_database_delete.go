@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -11,7 +10,7 @@ import (
 
 // ErrDatabaseHoldsProjectApps refuses deleting the database whose namespace is the project's own, where
 // the project's apps run, while the project holds another database: its delete removes that namespace.
-var ErrDatabaseHoldsProjectApps = errors.New("this database shares its namespace with the project's apps: delete the project's other databases first")
+var ErrDatabaseHoldsProjectApps = storage.ErrDatabaseHoldsProjectApps
 
 // refuseWhileOthersDependOn is the delete guard, whatever path the delete takes: a database replicas
 // stream from, and the database that holds the project's apps namespace while siblings exist, stay.
@@ -22,11 +21,12 @@ func (s *ProvisioningService) refuseWhileOthersDependOn(ctx context.Context, ins
 	return s.refuseAppsNamespaceWithSiblings(ctx, inst)
 }
 
-// refuseAppsNamespaceWithSiblings reads the container and never guesses: one that cannot be read refuses
-// the delete. A teardown already under way is never refused, so it cannot be stranded half done. Any
-// other database row of the container counts, whatever its state.
+// refuseAppsNamespaceWithSiblings is the early answer; with a store that holds containers the store decides
+// again, in the transaction that starts the deletion. The container is read and never guessed: one that
+// cannot be read refuses the delete. A teardown already under way is never refused, so it cannot be
+// stranded half done. A sibling that is itself scheduled or being deleted does not hold the delete.
 func (s *ProvisioningService) refuseAppsNamespaceWithSiblings(ctx context.Context, inst *domain.DatabaseInstance) error {
-	if domain.IsDeletionStatus(inst.Status) || inst.Status == string(domain.StatusPendingDeletion) {
+	if domain.IsDeletionStatus(inst.Status) {
 		return nil
 	}
 	if s.containers == nil {
@@ -42,12 +42,34 @@ func (s *ProvisioningService) refuseAppsNamespaceWithSiblings(ctx context.Contex
 	if container.Namespace != inst.Namespace {
 		return nil
 	}
-	held, err := s.containers.DatabasesInProject(ctx, container.ID)
+	staying, err := s.siblingStaying(ctx, container.ID, inst.ProjectID)
 	if err != nil {
-		return fmt.Errorf("count the databases of %s: %w", container.ID, err)
+		return err
 	}
-	if held > 1 {
+	if staying != "" {
 		return fmt.Errorf(parenFormat, ErrDatabaseHoldsProjectApps, inst.ProjectID)
 	}
 	return nil
+}
+
+// siblingStaying is a database of the container, other than projectID, that is not scheduled for deletion
+// or being deleted; "" when there is none.
+func (s *ProvisioningService) siblingStaying(ctx context.Context, containerID, projectID string) (string, error) {
+	services, err := s.containers.ServicesOfProject(ctx, containerID)
+	if err != nil {
+		return "", fmt.Errorf("list the databases of %s: %w", containerID, err)
+	}
+	for _, service := range services {
+		if service.Kind != domain.ServiceDatabase || service.ID == projectID {
+			continue
+		}
+		row, err := s.store.FindByProjectID(service.ID)
+		if err != nil {
+			return "", fmt.Errorf("read database %s: %w", service.ID, err)
+		}
+		if row != nil && !domain.IsDeletionStatus(row.Status) && row.Status != string(domain.StatusPendingDeletion) {
+			return row.ProjectID, nil
+		}
+	}
+	return "", nil
 }

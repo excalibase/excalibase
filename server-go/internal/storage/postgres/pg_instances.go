@@ -247,6 +247,9 @@ func (s *Store) update(inst *domain.DatabaseInstance, expectedStatus string) err
 		return fmt.Errorf("begin project update: %w", err)
 	}
 	defer tx.Rollback() //nolint:errcheck // rollback after a commit is a no-op
+	if err := guardDeletionSchedule(ctx, tx, inst); err != nil {
+		return err
+	}
 	// With the plan budget on, the growth the change causes is admitted under the org lock first:
 	// a paused database that resumes takes its CPU and memory back.
 	if s.budget.Active(ctx) {
@@ -401,7 +404,9 @@ func (s *Store) BeginDeletion(projectID string, deleteBackups *bool) (bool, erro
 		return false, fmt.Errorf("begin deletion claim: %w", err)
 	}
 	defer tx.Rollback()
-
+	if err := lockOrgOfDatabase(context.Background(), tx, projectID); err != nil {
+		return false, fmt.Errorf("lock the org before a deletion claim: %w", err)
+	}
 	var status string
 	var recorded, replica bool
 	var lastMoved time.Time
@@ -418,7 +423,7 @@ func (s *Store) BeginDeletion(projectID string, deleteBackups *bool) (bool, erro
 	if err := storage.CheckNotBuilding(projectID, status, replica, lastMoved, time.Now()); err != nil {
 		return false, err
 	}
-	if err := refuseWhileReplicasStream(tx, projectID); err != nil {
+	if err := refuseDeletionWhileOthersDepend(tx, projectID); err != nil {
 		return false, err
 	}
 
@@ -438,20 +443,6 @@ func (s *Store) BeginDeletion(projectID string, deleteBackups *bool) (bool, erro
 		return false, err
 	}
 	return effective, tx.Commit()
-}
-
-// refuseWhileReplicasStream is the check that makes the delete guard hold against a replica create racing
-// the claim: it runs under the source's row lock, where a replica that committed first is visible.
-func refuseWhileReplicasStream(q execQuerier, projectID string) error {
-	var streaming bool
-	if err := q.QueryRow(`SELECT EXISTS (SELECT 1 FROM database_instances WHERE kind = 'READ_REPLICA' AND source_project_id = $1)`,
-		projectID).Scan(&streaming); err != nil {
-		return fmt.Errorf("check for replicas: %w", err)
-	}
-	if streaming {
-		return fmt.Errorf("%w (%s)", storage.ErrSourceHasReplicas, projectID)
-	}
-	return nil
 }
 
 // effectiveBackupIntent resolves the backup decision now in force from what

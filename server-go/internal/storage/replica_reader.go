@@ -40,6 +40,9 @@ var (
 	ErrReplicaLimitReached = errors.New("this database has reached its plan's limit of read replicas")
 	// ErrSourceHasReplicas refuses deleting a database that read replicas still stream from.
 	ErrSourceHasReplicas = errors.New("this database has read replicas: delete them first")
+	// ErrDatabaseHoldsProjectApps refuses deleting the database whose namespace is the project's own, where the
+	// project's apps run, while the project holds another database that is not itself going (EXC-946).
+	ErrDatabaseHoldsProjectApps = errors.New("this database shares its namespace with the project's apps: delete the project's other databases first")
 )
 
 // ReplicaAdmitter registers a read replica only while its source holds fewer than maxReplicas of them. The

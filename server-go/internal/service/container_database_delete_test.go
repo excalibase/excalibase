@@ -3,12 +3,15 @@ package service
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/storage"
+	"github.com/excalibase/provisioning-poc/internal/testutil/fakestore"
 )
 
 // EXC-946: the database whose namespace is the project's own shares it with the project's apps. While the
@@ -63,11 +66,101 @@ func TestDeletingADatabaseInItsOwnNamespaceIsNotHeldByItsSiblings(t *testing.T) 
 func TestATeardownAlreadyUnderWayIsNotStrandedByASibling(t *testing.T) {
 	svc, store, _, legacy, _ := legacyWithSecond(t)
 	row, _ := store.FindByProjectID(legacy)
-	for _, status := range []domain.ProvisioningStage{domain.StatusDeleting, domain.StatusBackupsPendingDelete, domain.StatusPendingDeletion} {
+	for _, status := range []domain.ProvisioningStage{domain.StatusDeleting, domain.StatusBackupsPendingDelete} {
 		row.Status = string(status)
 		if err := svc.refuseAppsNamespaceWithSiblings(context.Background(), row); err != nil {
 			t.Fatalf("a row already %s was refused: %v", status, err)
 		}
+	}
+}
+
+func TestADeleteIsRefusedWhileAStoreThatHoldsContainersIsNotWired(t *testing.T) {
+	svc, store, mock := setupProvisioningTest(t)
+	legacy, err := svc.Provision(context.Background(), domain.ProvisioningRequest{
+		ProjectName: "legacy", OrgID: "org1", OwnerID: testUser1, DBType: domain.PostgreSQL, PostgresVersion: "17"})
+	if err != nil {
+		t.Fatalf("provision: %v", err)
+	}
+	unprotect(t, store, legacy.ProjectID)
+	svc.store = containerHoldingStore{InstanceStore: store, ProjectReader: fakestore.NewProjects()}
+	mock.Calls = nil
+
+	row, _ := store.FindByProjectID(legacy.ProjectID)
+	if err := svc.refuseAppsNamespaceWithSiblings(context.Background(), row); !errors.Is(err, errContainersNotWired) {
+		t.Fatalf("got %v, want the delete refused while the containers cannot be read", err)
+	}
+	if err := svc.Deprovision(context.Background(), legacy.ProjectID); err == nil {
+		t.Fatal("the delete went ahead")
+	}
+	if row, _ := store.FindByProjectID(legacy.ProjectID); row == nil || row.Status != rowActive || len(namespaceCalls(mock, "DeleteNamespace:")) != 0 {
+		t.Fatalf("row %+v, calls %v: a refused delete touched the project", row, mock.Calls)
+	}
+}
+
+// schedule marks the row scheduled for deletion and already due, as the grace period's end finds it.
+func schedule(t *testing.T, svc *ProvisioningService, store storage.InstanceStore, id string) {
+	t.Helper()
+	row, _ := store.FindByProjectID(id)
+	due := svc.deletionClock().Add(-time.Minute)
+	row.Status, row.DeletionDueAt, row.DeletionScheduledAt = string(domain.StatusPendingDeletion), &due, &due
+	if err := store.Update(row); err != nil {
+		t.Fatalf("schedule %s: %v", id, err)
+	}
+}
+
+func TestTheFirstDatabaseIsScheduledOnceEverySiblingIsGoing(t *testing.T) {
+	svc, store, _, legacy, second := legacyWithSecond(t)
+	row, _ := store.FindByProjectID(legacy)
+	if err := svc.refuseAppsNamespaceWithSiblings(context.Background(), row); !errors.Is(err, ErrDatabaseHoldsProjectApps) {
+		t.Fatalf("a live sibling: got %v, want ErrDatabaseHoldsProjectApps", err)
+	}
+
+	schedule(t, svc, store, second)
+
+	if err := svc.refuseAppsNamespaceWithSiblings(context.Background(), row); err != nil {
+		t.Fatalf("every sibling is scheduled: %v", err)
+	}
+	if _, err := store.BeginDeletion(second, nil); err != nil {
+		t.Fatalf("start the sibling's teardown: %v", err)
+	}
+	if err := svc.refuseAppsNamespaceWithSiblings(context.Background(), row); err != nil {
+		t.Fatalf("every sibling is being deleted: %v", err)
+	}
+}
+
+func TestOneDueSweepDeletesAProjectsDatabasesSiblingsFirst(t *testing.T) {
+	svc, store, mock, legacy, second := legacyWithSecond(t)
+	schedule(t, svc, store, second)
+	schedule(t, svc, store, legacy)
+
+	report := svc.RunDueDeletions(context.Background())
+
+	if !slices.Equal(report.Deleted, []string{second, legacy}) || len(report.Failed) != 0 {
+		t.Fatalf("report %+v, want the sibling then the project's own database, in one pass", report)
+	}
+	if len(mock.Namespaces) != 0 {
+		t.Fatalf("namespaces left: %v", mock.Namespaces)
+	}
+}
+
+func TestTheDueSweepLeavesTheFirstDatabaseScheduledWhenASiblingWasCancelled(t *testing.T) {
+	svc, store, mock, legacy, second := legacyWithSecond(t)
+	schedule(t, svc, store, second)
+	schedule(t, svc, store, legacy)
+	cancelled, _ := store.FindByProjectID(second)
+	cancelled.Status, cancelled.DeletionDueAt, cancelled.DeletionScheduledAt = string(domain.StatusPaused), nil, nil
+	if err := store.Update(cancelled); err != nil {
+		t.Fatalf("cancel the sibling: %v", err)
+	}
+
+	report := svc.RunDueDeletions(context.Background())
+
+	if len(report.Deleted) != 0 || len(report.Failed) != 0 {
+		t.Fatalf("report %+v, want the first database left waiting, not failed", report)
+	}
+	row, _ := store.FindByProjectID(legacy)
+	if row == nil || row.Status != string(domain.StatusPendingDeletion) || len(namespaceCalls(mock, "DeleteNamespace:")) != 0 {
+		t.Fatalf("row %+v, deletes %v: want it still scheduled and untouched", row, namespaceCalls(mock, "DeleteNamespace:"))
 	}
 }
 

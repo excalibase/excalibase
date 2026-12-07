@@ -233,7 +233,7 @@ func (s *ProvisioningService) insertContainerDatabase(ctx context.Context, inst 
 	case errors.Is(err, storage.ErrContainerNotFound):
 		return fmt.Errorf(namedFormat, ErrProjectNotFound, containerID)
 	case errors.Is(err, storage.ErrProjectHasDatabase), errors.Is(err, storage.ErrProjectExists),
-		errors.Is(err, ErrProjectOperationRunning), isPlanBudgetRefusal(err):
+		errors.Is(err, storage.ErrProjectDeleting), errors.Is(err, ErrProjectOperationRunning), isPlanBudgetRefusal(err):
 		return err
 	default:
 		return fmt.Errorf("%w: add database to %s: %v", ErrProjectStoreUnavailable, containerID, err)

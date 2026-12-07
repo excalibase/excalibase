@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 )
 
 // DatabaseKind says whether a database is a normal project or a read replica of another (EXC-956).
@@ -94,4 +95,30 @@ type ReplicaLag struct {
 	Streaming bool    `json:"streaming"`
 	Bytes     int64   `json:"bytes"`
 	Seconds   float64 `json:"seconds"`
+}
+
+// DependantsFirst orders a teardown of many databases so nothing is refused for what still depends on it:
+// read replicas before their sources, then the newest database first. The database a project was made
+// with holds the project's own namespace and is refused while a database added to it later remains
+// (EXC-946), and it is always the oldest of its project. A row with no creation time goes last.
+func DependantsFirst(instances []*DatabaseInstance) []*DatabaseInstance {
+	ordered := slices.Clone(instances)
+	slices.SortStableFunc(ordered, func(a, b *DatabaseInstance) int {
+		switch {
+		case a.IsReadReplica() == b.IsReadReplica():
+			return createdOf(b).Compare(createdOf(a))
+		case a.IsReadReplica():
+			return -1
+		default:
+			return 1
+		}
+	})
+	return ordered
+}
+
+func createdOf(inst *DatabaseInstance) time.Time {
+	if inst.CreatedAt == nil {
+		return time.Time{}
+	}
+	return inst.CreatedAt.Time
 }
