@@ -56,7 +56,7 @@ FAKE
 chmod +x "$WORK/bin/"*
 
 DOCKER=$WORK/bin/engine
-FW_IMAGE=provisioning:test
+FW_IMAGE=stub/provisioning:never-published
 # shellcheck disable=SC1091
 . "$DIR/smoke-cleanup.sh"
 

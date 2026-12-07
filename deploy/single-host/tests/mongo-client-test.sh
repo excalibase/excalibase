@@ -50,7 +50,7 @@ FAKE
 chmod +x "$WORK/bin/"*
 
 DOCKER=$WORK/bin/engine
-MONGO_IMAGE=mongo:test
+MONGO_IMAGE=stub/mongo:never-published
 # shellcheck disable=SC1091
 . "$DIR/mongo-client.sh"
 
