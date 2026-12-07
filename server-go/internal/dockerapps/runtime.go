@@ -108,6 +108,8 @@ type Runtime struct {
 	opts   Options
 	// functions is the per-project function runtime, set when one is wired (EXC-965); nil otherwise.
 	functions *FunctionRuntime
+	// built is the registry of git-built images this host loads from (built_images.go); nil where builds are off.
+	built BuiltImages
 	// mu serialises the per-app records and route files.
 	mu sync.Mutex
 	// execDisks is what the last reconcile found with a disk that is not noexec (exec_disks.go).

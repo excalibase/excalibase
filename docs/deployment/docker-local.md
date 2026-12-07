@@ -532,11 +532,35 @@ With the flag on and no registry, provisioning logs `WARN: appgitbuilds is on
 but this single host has no registry of built images` and builds sites as
 before.
 
-**Not yet: running the built image.** The engine cannot pull from the
-registry, which only provisioning reaches, so the deploy a build asks for
-fails on its pull and the app keeps running what it ran. Loading built images
-into the engine is the next step (EXC-660); until then this is for trying the
-build itself.
+**Running the built image.** The deploy a build asks for runs it. The engine
+never pulls from the registry, which only provisioning reaches: provisioning
+reads the image from it by digest, checks every blob against its digest, and
+loads it into the engine through the engine proxy as an archive that names
+nothing. Docker's own image store (overlay2, vfs and the other graph
+drivers) reads only a `manifest.json`, so there the archive also carries one,
+after the blobs, with no `RepoTags`; on the containerd store it carries none.
+The proxy refuses a load whose archive carries a name (an `index.json`
+annotation, `RepoTags` in `manifest.json`, a `repositories` file), whose
+`manifest.json` lists other blobs than the verified manifest, that lacks a
+layer its manifest lists, that is larger than `PROXY_IMAGE_LOAD_MAX_BYTES`
+(5 GiB and headers, the largest plan's image), or that loads another image
+than the archive's digests name (the config's digest on Docker's own image
+store, the manifest's on its containerd store). At most two loads run at
+once, and one that takes longer than `PROXY_IMAGE_LOAD_TIMEOUT` (default
+`30m`) is cut off. An image the engine already holds by that id is not
+loaded again. The app's containers then run that image by its id
+(`sha256:...`); the proxy
+refuses a pull or a create that names the registry, by tag or by digest. The
+containers keep every restriction other apps have: the sandbox runtime, no
+privileges, the project's network and the plan's limits. A loaded image has
+no name, so `docker image ls` shows it as `<none>`; images of earlier deploys
+stay in the engine until you remove them (`docker image prune` removes the
+unused ones).
+
+On Podman the build runs and its image is kept, but the deploy is refused by
+name: `running an image the platform built from git needs Docker on this
+host`. Podman's answer to a load and its image ids are not the ones the
+proxy checks, so it is not loaded unchecked.
 
 A build runs in the site builds' sandbox: its own internal network, the build
 egress proxy, `APP_SANDBOX_RUNTIME`, a read-only root, the plan's CPU, memory,
@@ -562,8 +586,8 @@ A clone is over `https`; `http` only when `SITES_GITHUB_WEB_URL` itself is
 The platform's own registry holds the images it builds from git, as on
 Kubernetes: [zot](https://zotregistry.dev), pinned by digest, in
 `compose.app-registry.yaml`. It is off unless the install asks for it.
-[Git builds of apps](#git-builds-of-apps) push to it; nothing on this host
-pulls from it yet. x86_64 only so far: `init.sh --app-registry` refuses on
+[Git builds of apps](#git-builds-of-apps) push to it; provisioning alone reads
+from it, and loads what it read into the engine (the engine never pulls from it). x86_64 only so far: `init.sh --app-registry` refuses on
 another architecture (the pinned image is amd64). On rootless Podman the disk
 is made for the platform's user: see
 [Registry of built images](podman.md#registry-of-built-images).
@@ -950,7 +974,7 @@ the code.
 | Containers (app hosting) | yes, with `--apps` (see Apps) |
 | DocumentDB projects | yes, with `--documentdb` (see DocumentDB projects) |
 | Registry of built images | yes, with `--app-registry` (see Registry of built images) |
-| Git builds of apps | built and pushed to that registry, behind `FEATURE_APPGITBUILDS` (see Git builds of apps); running the built image is not offered yet |
+| Git builds of apps | built, pushed to that registry and run, behind `FEATURE_APPGITBUILDS` (see Git builds of apps); on Podman built but not run |
 | Host and container monitoring, alerts | yes, with `--host-metrics` (see Host monitoring) |
 | Stored log search with retention | yes, with `--host-logs` (see Stored log search) |
 | Request charts, slow queries | yes, with `FEATURE_REQUESTMETRICS` / `FEATURE_SLOWQUERIES` (see Request charts and slow queries); not for DocumentDB slow queries |

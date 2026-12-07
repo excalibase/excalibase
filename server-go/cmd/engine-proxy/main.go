@@ -25,6 +25,11 @@
 //	PROXY_FIREWALL_CONTAINER and PROXY_STOPPED_FILE  the firewall tenants wait for, and the record of those
 //	                      stopped on purpose (optional, together; EXC-683); off when ENGINE_SOCKET_UID is 0,
 //	                      rootless Podman, whose bridges live in the user's own namespace
+//	PROXY_IMAGE_LOAD_MAX_BYTES and PROXY_BUILT_IMAGE_REGISTRIES  the largest image archive a load may carry,
+//	                      and the names of the registry of built images no pull or create may name
+//	                      (optional, together; EXC-677); unset refuses every load
+//	PROXY_IMAGE_LOAD_TIMEOUT  how long one image load may take, its archive included (a Go duration,
+//	                      default 30m); a sender that stalls is cut off then
 package main
 
 import (
@@ -65,6 +70,8 @@ type config struct {
 	appDiskDir string
 	// mustBeRootless: the settings claim rootless Podman, so the engine has to say so too.
 	mustBeRootless bool
+	// imageLoadTimeout is one image load's whole time (EXC-677).
+	imageLoadTimeout time.Duration
 }
 
 // memoryShare is the percent of the container's memory the Go runtime aims to stay under,
@@ -120,7 +127,7 @@ func serve(getenv func(string) string) error {
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) { return dial(ctx) },
 	}
 	target := &url.URL{Scheme: "http", Host: "engine"}
-	handler := engineproxy.NewHandler(cfg.policy, target, transport).WithUpgradeDial(dial)
+	handler := engineproxy.NewHandler(cfg.policy, target, transport).WithUpgradeDial(dial).WithImageLoadTimeout(cfg.imageLoadTimeout)
 	if err := checkStartup(cfg, handler); err != nil {
 		return err
 	}
@@ -386,6 +393,14 @@ func loadConfig(getenv func(string) string) (config, error) {
 	if err != nil {
 		return config{}, err
 	}
+	imageLoadMax, builtRegistries, err := imageLoadSetting(getenv)
+	if err != nil {
+		return config{}, err
+	}
+	imageLoadTimeout, err := imageLoadTimeoutSetting(getenv)
+	if err != nil {
+		return config{}, err
+	}
 	bindIPs := splitList(getenv("PROXY_PORT_BIND_IPS"))
 	// Where tenants wait for the firewall, project networks must also be ones it covers (EXC-687).
 	fenceProjectBridges := restarts != nil
@@ -417,13 +432,17 @@ func loadConfig(getenv func(string) string) (config, error) {
 			RequireAppDiskRoot: requiresAppDiskRoot(appDiskRoot, volumePrefix, getenv("ENGINE_SOCKET_UID")),
 			TenantMembers:      members,
 
-			FenceProjectBridges: fenceProjectBridges,
+			FenceProjectBridges:  fenceProjectBridges,
+			ImageLoadMax:         imageLoadMax,
+			BuiltImageRegistries: builtRegistries,
 		},
 		bridgeNetworks: bridgeNetworks,
 		bridgesFile:    bridgesFile,
 		restarts:       restarts,
 		appDiskDir:     appDiskDir,
 		mustBeRootless: getenv("ENGINE_SOCKET_UID") == "0",
+
+		imageLoadTimeout: imageLoadTimeout,
 	}, nil
 }
 

@@ -994,10 +994,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	startPreviewSweep(context.Background(), sitesSvc, service.NewLeadership(leaderLock(sqlStore, previewSweepLockID)))
 	provSvc.SetSitePurger(sitesSvc)
 	provSvc.SetSiteRouter(sitesSvc)
-	appRegistry, err := newAppRegistryParts(cfg, sqlStore, store, internalRegistry)
-	if err != nil {
-		log.Fatalf("internal registry (APP_REGISTRY_URL): %v", err)
-	}
+	appRegistry := appRegistryPartsAt(cfg, sqlStore, store, internalRegistry, a.singleHostApps)
 	builds := newSiteBuilds(siteBuildArgs{cfg: cfg, sqlStore: sqlStore, kube: k8sClient, vault: vc, sites: sitesSvc,
 		limits:  service.NewSiteBuildLimits(service.NewOrgPlanTiers(store, sqlStore), provSvc),
 		members: custommw.DeployTokenStanding{Users: sqlStore, Instances: store, Orgs: sqlStore}, docker: a.dockerClient,

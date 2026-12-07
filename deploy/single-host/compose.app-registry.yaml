@@ -77,6 +77,15 @@ services:
       - registry
     restart: unless-stopped
 
+  # A built image reaches the engine as a load, never a pull (EXC-677): provisioning writes the archive from blobs
+  # it read by digest here, and the proxy refuses one that names anything, is over the cap (the largest plan's
+  # image, 5 GiB, plus room for the archive's headers) or loads another image than its digests say; a pull or a
+  # create naming this registry is refused, so the app runs the image by the id the load reported.
+  engine-proxy:
+    environment:
+      PROXY_IMAGE_LOAD_MAX_BYTES: "5385486336"
+      PROXY_BUILT_IMAGE_REGISTRIES: registry.excalibase.internal,app-registry,excalibase-app-registry
+
   provisioning:
     environment:
       # The name built images carry; a user's image naming it, or the names below, is refused.

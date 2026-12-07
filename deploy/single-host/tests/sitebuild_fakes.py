@@ -216,9 +216,11 @@ own=$(hostname -i | awk '{print $1}')
 } > dist/probes.txt
 cat dist/probes.txt
 """,
-    # The fixture app (EXC-677), built from the directory app/: a Dockerfile that pulls nothing, and
-    # a Node app with no dependencies for Buildpacks.
-    "app/Dockerfile": "FROM scratch\nCOPY built.txt /built.txt\n",
+    # The fixture app (EXC-677), built from the directory app/: a Dockerfile on busybox, pinned by digest (the
+    # journey passes the mirror's as BASE in CI), that serves built.txt; and a Node app with no dependencies for
+    # Buildpacks. Both answer the same text at /.
+    "app/Dockerfile": "ARG BASE=docker.io/library/busybox@sha256:bdf57e528e45e4433820e045b29b4597825a1c9e38353532d90a01445013f82e\n"
+                      "FROM ${BASE}\nCOPY built.txt /www/index.html\nCMD [\"httpd\", \"-f\", \"-p\", \"8080\", \"-h\", \"/www\"]\n",
     "app/built.txt": "built from git on a single host\n",
     "app/package.json": '{"name":"smoke-app","version":"1.0.0","private":true,"scripts":{"start":"node server.js"}}\n',
     "app/server.js": 'require("http").createServer((_, res) => res.end("built from git on a single host\\n")).listen(process.env.PORT || 8080);\n',

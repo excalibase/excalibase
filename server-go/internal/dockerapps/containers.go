@@ -171,6 +171,9 @@ func (r *Runtime) createAppContainer(ctx context.Context, spec containerSpec, re
 	if err != nil {
 		return "", err
 	}
+	if err := r.refuseBuiltByName(spec.Image); err != nil {
+		return "", err
+	}
 	config := &container.Config{Image: spec.Image, Env: withEdgeCA(spec.Env, edgeCA), Labels: r.appLabels(spec, replica)}
 	if len(spec.Args) > 0 {
 		config.Cmd = spec.Args
