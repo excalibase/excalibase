@@ -296,6 +296,8 @@ func TestRefileSkipsAReplicaWhoseClusterIsAlreadySwitchedOff(t *testing.T) {
 }
 
 func TestPromoteReplica_TheWaitIsBoundedByTheClockTheTestSets(t *testing.T) {
+	// Run alone (a CI shard picks tests by name), it must still see the clock the setup sets.
+	newPromotable(t)
 	if replicaPromoteWait > time.Second {
 		t.Fatalf("a test would wait %s", replicaPromoteWait)
 	}

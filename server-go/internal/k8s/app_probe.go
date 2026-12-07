@@ -92,6 +92,9 @@ func probeRejection(pod corev1.Pod, events []corev1.Event, now time.Time) (reaso
 		return "", "", false
 	}
 	container := run.container
+	if container.StartupProbe != nil {
+		return startupRejection(pod, run, since, events, now)
+	}
 	probe := container.ReadinessProbe
 	period := time.Duration(max(probe.PeriodSeconds, 1)) * time.Second
 	needed := int32(math.Ceil(probeRejectionWindow.Seconds() / period.Seconds()))
@@ -119,7 +122,12 @@ func probeRejection(pod corev1.Pod, events []corev1.Event, now time.Time) (reaso
 
 // clientErrorStatus reads a readiness failure that is an HTTP 4xx answer.
 func clientErrorStatus(message string) (string, bool) {
-	rest, ok := strings.CutPrefix(message, readinessFailed+httpStatusFailure)
+	return clientErrorStatusAfter(message, readinessFailed)
+}
+
+// clientErrorStatusAfter reads a probe failure, whose message starts with prefix, that is an HTTP 4xx answer.
+func clientErrorStatusAfter(message, prefix string) (string, bool) {
+	rest, ok := strings.CutPrefix(message, prefix+httpStatusFailure)
 	if !ok {
 		return "", false
 	}
