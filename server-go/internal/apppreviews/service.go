@@ -124,11 +124,11 @@ type Store interface {
 	// FindByNumber answers nil, no error, when the app holds no preview of that pull request.
 	FindByNumber(ctx context.Context, projectID, appID string, number int) (*Preview, error)
 	// MarkReady records the commit now served and that the preview runs, unless it is being removed.
-	MarkReady(ctx context.Context, projectID, id, deployedSHA string) error
+	MarkReady(ctx context.Context, projectID, id, deployedSHA, buildID string) error
 	// Fail records why the preview could not run, unless it is already being removed.
 	Fail(ctx context.Context, projectID, id, reason string) error
-	// FailBuilding is Fail for a preview still building sha: ErrNotBuilding when it no longer is.
-	FailBuilding(ctx context.Context, projectID, id, sha, reason string) error
+	// FailBuilding is Fail for a preview still building sha, for the newest build of it: ErrNotBuilding when it no longer is.
+	FailBuilding(ctx context.Context, projectID, id, sha, buildID, reason string) error
 	List(ctx context.Context, projectID, appID string) ([]*Preview, error)
 	// Count answers the project's previews, REMOVING ones included: they still hold a container.
 	Count(ctx context.Context, projectID string) (int, error)

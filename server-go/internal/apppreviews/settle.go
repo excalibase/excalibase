@@ -9,13 +9,13 @@ import (
 var ErrNotBuilding = errors.New("the preview is no longer building this commit")
 
 // FailBuilding records a failed deploy of the commit the preview is still building; ErrNotBuilding when it no longer is.
-func (s *Service) FailBuilding(ctx context.Context, projectID, id, sha, reason string) error {
-	return s.store.FailBuilding(ctx, projectID, id, sha, reason)
+func (s *Service) FailBuilding(ctx context.Context, projectID, id, sha, buildID, reason string) error {
+	return s.store.FailBuilding(ctx, projectID, id, sha, buildID, reason)
 }
 
 // Ready records that the preview now serves deployedSHA and answers it, for its link.
-func (s *Service) Ready(ctx context.Context, projectID, appID, id, deployedSHA string) (*Preview, error) {
-	if err := s.store.MarkReady(ctx, projectID, id, deployedSHA); err != nil {
+func (s *Service) Ready(ctx context.Context, projectID, appID, id, deployedSHA, buildID string) (*Preview, error) {
+	if err := s.store.MarkReady(ctx, projectID, id, deployedSHA, buildID); err != nil {
 		return nil, err
 	}
 	preview, err := s.store.Get(ctx, projectID, appID, id)

@@ -110,7 +110,7 @@ func (f *fakeAppPreviews) RemoveByNumber(_ context.Context, _, _ string, number 
 	return nil
 }
 
-func (f *fakeAppPreviews) Ready(_ context.Context, projectID, appID, id, sha string) (*apppreviews.Preview, error) {
+func (f *fakeAppPreviews) Ready(_ context.Context, projectID, appID, id, sha, _ string) (*apppreviews.Preview, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.readyErr != nil {
@@ -124,7 +124,7 @@ func (f *fakeAppPreviews) Ready(_ context.Context, projectID, appID, id, sha str
 }
 
 // FailBuilding is the conditional failure: refused with failBuildingErr when another replica settled the preview first.
-func (f *fakeAppPreviews) FailBuilding(ctx context.Context, projectID, id, _, reason string) error {
+func (f *fakeAppPreviews) FailBuilding(ctx context.Context, projectID, id, _, _, reason string) error {
 	f.mu.Lock()
 	err := f.failBuildingErr
 	f.mu.Unlock()

@@ -33,11 +33,16 @@ func (e *execution) awaitPreviewDeploy(ctx context.Context, deployID string) boo
 		e.failPreviewDeploy(ctx, "this install cannot tell when a preview's deploy is healthy, so the preview was not made ready")
 		return false
 	}
+	if deployID == "" {
+		e.failPreviewDeploy(ctx, "the build finished without a deploy to wait for")
+		return false
+	}
 	since := time.Now()
 	if build.FinishedAt != nil {
 		since = *build.FinishedAt
 	}
-	waitCtx, cancel := context.WithDeadline(ctx, since.Add(dispatcher.options.PreviewDeployWait))
+	deadline := since.Add(dispatcher.options.PreviewDeployWait)
+	waitCtx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
 	go func() {
 		select {
@@ -51,12 +56,14 @@ func (e *execution) awaitPreviewDeploy(ctx context.Context, deployID string) boo
 		deploy, err := dispatcher.service.apps.Deploys.GetDeploy(build.ProjectID, target, deployID)
 		switch {
 		case errors.Is(err, apphost.ErrAppNotFound) || errors.Is(err, apphost.ErrDeployNotFound):
+			e.failPreviewPastDeadline(ctx, deadline, "the preview's deploy can no longer be found")
 			return false
 		case err != nil:
 			log.Printf("app build %s: read the preview's deploy: %v", build.ID, err)
 		case deploy.Status == apphost.DeployStatusSucceeded:
 			return true
 		case deploy.Status == apphost.DeployStatusSuperseded:
+			e.failPreviewPastDeadline(ctx, deadline, "the preview's deploy was replaced and no newer deploy made it ready")
 			return false
 		case deploy.Status == apphost.DeployStatusFailed:
 			e.failPreviewDeploy(ctx, cmp.Or(deploy.FailureReason, "the preview's deploy failed"))
@@ -83,6 +90,14 @@ func (d *Dispatcher) stopping() bool {
 	}
 }
 
+// failPreviewPastDeadline fails the preview of a deploy that ended without making it ready, once the wait's time is up: until
+// then a newer build may still settle it, after it nobody will.
+func (e *execution) failPreviewPastDeadline(ctx context.Context, deadline time.Time, reason string) {
+	if time.Now().After(deadline) && !e.dispatcher.stopping() {
+		e.failPreviewDeploy(ctx, reason)
+	}
+}
+
 // failPreviewDeploy fails the preview the deploy was for, if it still builds this build's commit, and says so on the commit.
 func (e *execution) failPreviewDeploy(ctx context.Context, reason string) {
 	service, build := e.dispatcher.service, e.build
@@ -90,8 +105,8 @@ func (e *execution) failPreviewDeploy(ctx context.Context, reason string) {
 		service.postAppStatus(ctx, build, gitprovider.StatusFailure, "", publicFailure(FailDeploy))
 		return
 	}
-	err := service.apps.Previews.FailBuilding(ctx, build.ProjectID, build.PreviewID, build.CommitSHA, reason)
-	if errors.Is(err, apppreviews.ErrNotBuilding) {
+	err := service.apps.Previews.FailBuilding(ctx, build.ProjectID, build.PreviewID, build.CommitSHA, build.ID, reason)
+	if errors.Is(err, apppreviews.ErrNotBuilding) || errors.Is(err, apppreviews.ErrNotFound) {
 		return
 	}
 	if err != nil {

@@ -155,7 +155,7 @@ func (f *fakeStore) FindByNumber(_ context.Context, _, _ string, number int) (*P
 	}
 	return nil, nil
 }
-func (f *fakeStore) MarkReady(_ context.Context, _, id, deployedSHA string) error {
+func (f *fakeStore) MarkReady(_ context.Context, _, id, deployedSHA, _ string) error {
 	if f.ready == nil {
 		f.ready = map[string]string{}
 	}
@@ -646,7 +646,7 @@ func TestRemoveByNumber_FindsThePullRequestsPreviewAndRemovesIt(t *testing.T) {
 
 func TestReady_RecordsTheCommitServed(t *testing.T) {
 	store := &fakeStore{held: &Preview{ID: "pv1", AppID: testApp, ProjectID: testProject, Hostname: "pv--x-a.apps.test"}}
-	preview, err := newService(store, "web", 3).Ready(context.Background(), testProject, testApp, "pv1", "abc123")
+	preview, err := newService(store, "web", 3).Ready(context.Background(), testProject, testApp, "pv1", "abc123", "b1")
 	if err != nil {
 		t.Fatal(err)
 	}

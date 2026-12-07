@@ -18,6 +18,7 @@ type fakeDeploys struct {
 	reason   string
 	reads    int
 	asked    []string
+	err      error
 }
 
 func (f *fakeDeploys) GetDeploy(_, appID, deployID string) (*apphost.Deploy, error) {
@@ -29,6 +30,9 @@ func (f *fakeDeploys) GetDeploy(_, appID, deployID string) (*apphost.Deploy, err
 	}
 	f.reads++
 	f.asked = append(f.asked, appID+"/"+deployID)
+	if f.err != nil {
+		return nil, f.err
+	}
 	return &apphost.Deploy{ID: deployID, AppID: appID, Status: status, FailureReason: f.reason}, nil
 }
 

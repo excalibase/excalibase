@@ -12,7 +12,7 @@ func (m *memoryStore) PreviewDeploysWaiting(_ context.Context, finishedBefore ti
 	var found []*Build
 	for _, build := range m.builds {
 		finished := build.FinishedAt == nil || build.FinishedAt.Before(finishedBefore)
-		if build.Kind == KindApp && build.PreviewID != "" && build.Status == StatusSucceeded && build.DeployID != "" && finished {
+		if build.Kind == KindApp && build.PreviewID != "" && build.Status == StatusSucceeded && finished {
 			copied := *build
 			found = append(found, &copied)
 		}

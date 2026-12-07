@@ -136,7 +136,7 @@ func (e *execution) reportAppPreview(ctx context.Context, result outcome) {
 		if !e.previewDeployHealthy(ctx, result.deployID) {
 			return
 		}
-		preview, err := previews.Ready(ctx, build.ProjectID, build.AppID, build.PreviewID, build.CommitSHA)
+		preview, err := previews.Ready(ctx, build.ProjectID, build.AppID, build.PreviewID, build.CommitSHA, build.ID)
 		if errors.Is(err, apppreviews.ErrNotBuilding) {
 			return
 		}

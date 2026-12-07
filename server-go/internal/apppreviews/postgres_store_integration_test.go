@@ -298,7 +298,7 @@ func TestStore_FindByNumberAndMarkReady(t *testing.T) {
 	if none, err := store.FindByNumber(ctx, h.Project, app, 15); err != nil || none != nil {
 		t.Fatalf("an unknown pull request found %+v, %v", none, err)
 	}
-	if err := store.MarkReady(ctx, h.Project, opened.ID, "sha"); err != nil {
+	if err := store.MarkReady(ctx, h.Project, opened.ID, "sha", ""); err != nil {
 		t.Fatal(err)
 	}
 	ready, _ := store.Get(ctx, h.Project, app, opened.ID)
@@ -308,7 +308,7 @@ func TestStore_FindByNumberAndMarkReady(t *testing.T) {
 	if err := store.MarkRemoving(ctx, h.Project, opened.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.MarkReady(ctx, h.Project, opened.ID, "sha"); !errors.Is(err, apppreviews.ErrNotFound) {
+	if err := store.MarkReady(ctx, h.Project, opened.ID, "sha", ""); !errors.Is(err, apppreviews.ErrNotFound) {
 		t.Fatalf("a removed preview became ready: %v", err)
 	}
 }
@@ -436,7 +436,7 @@ func TestStore_OfTwoReplicasSettlingOnePreviewOneWins(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			err := store.MarkReady(ctx, h.Project, opened.ID, "sha")
+			err := store.MarkReady(ctx, h.Project, opened.ID, "sha", "")
 			mu.Lock()
 			defer mu.Unlock()
 			if err == nil {
@@ -463,16 +463,16 @@ func TestStore_ASettledOrMovedOnPreviewIsNotSettledAgain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.MarkReady(ctx, h.Project, opened.ID, "older"); !errors.Is(err, apppreviews.ErrNotBuilding) {
+	if err := store.MarkReady(ctx, h.Project, opened.ID, "older", ""); !errors.Is(err, apppreviews.ErrNotBuilding) {
 		t.Fatalf("a build of an older commit made the preview ready: %v", err)
 	}
-	if err := store.FailBuilding(ctx, h.Project, opened.ID, "older", "boom"); !errors.Is(err, apppreviews.ErrNotBuilding) {
+	if err := store.FailBuilding(ctx, h.Project, opened.ID, "older", "", "boom"); !errors.Is(err, apppreviews.ErrNotBuilding) {
 		t.Fatalf("a build of an older commit failed the preview: %v", err)
 	}
-	if err := store.FailBuilding(ctx, h.Project, opened.ID, "sha", "the deploy failed"); err != nil {
+	if err := store.FailBuilding(ctx, h.Project, opened.ID, "sha", "", "the deploy failed"); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.MarkReady(ctx, h.Project, opened.ID, "sha"); !errors.Is(err, apppreviews.ErrNotBuilding) {
+	if err := store.MarkReady(ctx, h.Project, opened.ID, "sha", ""); !errors.Is(err, apppreviews.ErrNotBuilding) {
 		t.Fatalf("a failed preview became ready: %v", err)
 	}
 	failed, _ := store.Get(ctx, h.Project, app, opened.ID)
@@ -482,7 +482,7 @@ func TestStore_ASettledOrMovedOnPreviewIsNotSettledAgain(t *testing.T) {
 	if err := store.MarkRemoving(ctx, h.Project, opened.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.FailBuilding(ctx, h.Project, opened.ID, "sha", "x"); !errors.Is(err, apppreviews.ErrNotFound) {
+	if err := store.FailBuilding(ctx, h.Project, opened.ID, "sha", "", "x"); !errors.Is(err, apppreviews.ErrNotFound) {
 		t.Fatalf("a removed preview was failed: %v", err)
 	}
 }

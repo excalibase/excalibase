@@ -142,11 +142,13 @@ func (s *PostgresStore) FindByNumber(ctx context.Context, projectID, appID strin
 	return preview, err
 }
 
-// MarkReady is the conditional update that settles a wait: only a preview still BUILDING the commit that deployed becomes
-// ready, so of two replicas finishing the same wait one wins and the other gets ErrNotBuilding.
-func (s *PostgresStore) MarkReady(ctx context.Context, projectID, id, deployedSHA string) error {
+// MarkReady is the conditional update that settles a wait: only a preview still BUILDING the commit that deployed, and only
+// for the newest build of it, becomes ready, so of two replicas finishing the same wait one wins and the other gets ErrNotBuilding.
+func (s *PostgresStore) MarkReady(ctx context.Context, projectID, id, deployedSHA, buildID string) error {
 	result, err := s.db.ExecContext(ctx, `UPDATE app_previews SET status = $3, deployed_sha = $4, failure_reason = NULL, updated_at = NOW()
-		WHERE project_id = $1 AND id = $2 AND status = $5 AND commit_sha = $4`, projectID, id, StatusReady, deployedSHA, StatusBuilding)
+		WHERE project_id = $1 AND id = $2 AND status = $5 AND commit_sha = $4
+		AND NOT EXISTS (SELECT 1 FROM site_builds n, site_builds me WHERE me.id = $6 AND n.app_preview_id = $2 AND n.created_at > me.created_at)`,
+		projectID, id, StatusReady, deployedSHA, StatusBuilding, buildID)
 	if err != nil {
 		return fmt.Errorf("record the preview as ready: %w", err)
 	}
@@ -354,10 +356,12 @@ func touchedOne(result sql.Result, none error) error {
 	return nil
 }
 
-// FailBuilding fails a preview that is still BUILDING sha, and no other.
-func (s *PostgresStore) FailBuilding(ctx context.Context, projectID, id, sha, reason string) error {
+// FailBuilding fails a preview that is still BUILDING sha, for the newest build of it, and no other.
+func (s *PostgresStore) FailBuilding(ctx context.Context, projectID, id, sha, buildID, reason string) error {
 	result, err := s.db.ExecContext(ctx, `UPDATE app_previews SET status = $3, failure_reason = $4, updated_at = NOW()
-		WHERE project_id = $1 AND id = $2 AND status = $5 AND commit_sha = $6`, projectID, id, StatusFailed, reason, StatusBuilding, sha)
+		WHERE project_id = $1 AND id = $2 AND status = $5 AND commit_sha = $6
+		AND NOT EXISTS (SELECT 1 FROM site_builds n, site_builds me WHERE me.id = $7 AND n.app_preview_id = $2 AND n.created_at > me.created_at)`,
+		projectID, id, StatusFailed, reason, StatusBuilding, sha, buildID)
 	if err != nil {
 		return fmt.Errorf("record why the preview failed: %w", err)
 	}

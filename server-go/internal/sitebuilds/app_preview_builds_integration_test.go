@@ -205,17 +205,17 @@ func claimsBuild(t *testing.T, store *sitebuilds.PostgresStore, id string) bool 
 
 type finishedBuildRow struct {
 	id, appID, preview, status, commit, deploy string
-	finished                                   time.Duration
+	finished, created                          time.Duration
 }
 
 // insertFinishedAppPreviewBuild writes a finished build of the preview, finished the given time ago, with or without a deploy.
 func insertFinishedAppPreviewBuild(t *testing.T, h *sitebuildstest.Harness, row finishedBuildRow) {
 	t.Helper()
 	if _, err := h.SQL().Exec(`INSERT INTO site_builds (id, kind, app_id, project_id, status, trigger, commit_sha, settings, cpu_millis, memory,
-		disk, timeout_seconds, project_concurrency, requested_by, app_preview_id, container_id, deploy_id, finished_at)
+		disk, timeout_seconds, project_concurrency, requested_by, app_preview_id, container_id, deploy_id, finished_at, created_at)
 		VALUES ($1, 'app', $2, $3, $4, 'preview', $5, '{}', 1, '1Gi', '1Gi', 1, 1, 'u', $6,
-		(SELECT container_id FROM apps WHERE project_id = $3 AND id = $2), NULLIF($7, ''), NOW() - make_interval(secs => $8))`,
-		row.id, row.appID, h.Project, row.status, row.commit, row.preview, row.deploy, row.finished.Seconds()); err != nil {
+		(SELECT container_id FROM apps WHERE project_id = $3 AND id = $2), NULLIF($7, ''), NOW() - make_interval(secs => $8), NOW() - make_interval(secs => $9))`,
+		row.id, row.appID, h.Project, row.status, row.commit, row.preview, row.deploy, row.finished.Seconds(), row.created.Seconds()); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -246,24 +246,77 @@ func TestPreviewDeploysWaiting_OnlyABuildWhosePreviewStillBuildsItsCommit(t *tes
 	if _, err := h.SQL().Exec(`UPDATE app_previews SET status = 'BUILDING', deployed_sha = NULL WHERE id = $1`, appPreview); err != nil {
 		t.Fatal(err)
 	}
+	// Created ahead of the harness's own build, so that w-wanted is the newest build of the preview.
 	insert := func(id, status, commit, deploy string) {
-		insertFinishedAppPreviewBuild(t, h, finishedBuildRow{id: id, appID: appID, preview: appPreview, status: status, commit: commit, deploy: deploy, finished: time.Minute})
+		created := -time.Minute
+		if id != "w-wanted" {
+			created = time.Minute
+		}
+		insertFinishedAppPreviewBuild(t, h, finishedBuildRow{id: id, appID: appID, preview: appPreview, status: status, commit: commit, deploy: deploy, finished: time.Minute, created: created})
 	}
 	insert("w-wanted", "SUCCEEDED", held.CommitSHA, "dep-1")
 	insert("w-other-commit", "SUCCEEDED", "another", "dep-2")
-	insert("w-no-deploy", "SUCCEEDED", held.CommitSHA, "")
 	insert("w-failed", "FAILED", held.CommitSHA, "dep-3")
 	got := waitingPreviewBuildIDs(t, store, time.Now())
-	if !got["w-wanted"] || got["w-other-commit"] || got["w-no-deploy"] || got["w-failed"] {
+	if !got["w-wanted"] || got["w-other-commit"] || got["w-failed"] {
 		t.Fatalf("waiting = %v", got)
 	}
 	if waitingPreviewBuildIDs(t, store, time.Now().Add(-time.Hour))["w-wanted"] {
 		t.Fatal("a build finished a minute ago was listed for one finished before an hour ago")
 	}
-	if err := apppreviews.NewPostgresStore(h.SQL()).MarkReady(ctx, h.Project, appPreview, held.CommitSHA); err != nil {
+	if err := apppreviews.NewPostgresStore(h.SQL()).MarkReady(ctx, h.Project, appPreview, held.CommitSHA, ""); err != nil {
 		t.Fatal(err)
 	}
 	if waitingPreviewBuildIDs(t, store, time.Now())["w-wanted"] {
 		t.Fatal("a preview already ready is still waited on")
+	}
+}
+
+// Push A, then B, then A again (created ahead of the harness's own build, so these are the newest): the first A build's deploy still reads healthy, but B and the second A are newer. Only the
+// newest build of a preview is waited on or may settle it, so the old A cannot make the preview ready or fail it.
+func TestPreviewDeploys_OnlyTheNewestBuildOfAPreviewIsWaitedOnAndMaySettleIt(t *testing.T) {
+	h, appID, _, appPreview := previewsOfBothKinds(t)
+	store := sitebuilds.NewPostgresStore(h.SQL())
+	previews := apppreviews.NewPostgresStore(h.SQL())
+	ctx := context.Background()
+	held, err := previews.Get(ctx, h.Project, appID, appPreview)
+	if err != nil || held == nil {
+		t.Fatalf("preview %v %v", held, err)
+	}
+	if _, err := h.SQL().Exec(`UPDATE app_previews SET status = 'BUILDING', deployed_sha = NULL WHERE id = $1`, appPreview); err != nil {
+		t.Fatal(err)
+	}
+	row := func(id, status, commit, deploy string, created time.Duration) {
+		insertFinishedAppPreviewBuild(t, h, finishedBuildRow{id: id, appID: appID, preview: appPreview, status: status, commit: commit,
+			deploy: deploy, finished: time.Hour, created: created})
+	}
+	row("a-old", "SUCCEEDED", held.CommitSHA, "dep-a-old", -time.Minute)
+	row("b", "SUCCEEDED", "another", "dep-b", -2*time.Minute)
+	row("a-new", "RUNNING", held.CommitSHA, "", -3*time.Minute)
+	if waitingPreviewBuildIDs(t, store, time.Now())["a-old"] {
+		t.Fatal("an old build is waited on while newer builds of the preview exist")
+	}
+	if err := previews.MarkReady(ctx, h.Project, appPreview, held.CommitSHA, "a-old"); !errors.Is(err, apppreviews.ErrNotBuilding) {
+		t.Fatalf("an old build made the preview ready: %v", err)
+	}
+	if err := previews.FailBuilding(ctx, h.Project, appPreview, held.CommitSHA, "a-old", "old"); !errors.Is(err, apppreviews.ErrNotBuilding) {
+		t.Fatalf("an old build failed the preview: %v", err)
+	}
+	if err := previews.MarkReady(ctx, h.Project, appPreview, held.CommitSHA, "a-new"); err != nil {
+		t.Fatalf("the newest build could not make its preview ready: %v", err)
+	}
+	if _, err := h.SQL().Exec(`UPDATE app_previews SET status = 'BUILDING', deployed_sha = NULL WHERE id = $1`, appPreview); err != nil {
+		t.Fatal(err)
+	}
+	if err := previews.FailBuilding(ctx, h.Project, appPreview, held.CommitSHA, "a-new", "the new build failed"); err != nil {
+		t.Fatalf("the newest build could not fail its preview: %v", err)
+	}
+	// A newest build that finished with no deploy is listed, to be failed, not skipped.
+	row("no-deploy", "SUCCEEDED", held.CommitSHA, "", -4*time.Minute)
+	if _, err := h.SQL().Exec(`UPDATE app_previews SET status = 'BUILDING' WHERE id = $1`, appPreview); err != nil {
+		t.Fatal(err)
+	}
+	if !waitingPreviewBuildIDs(t, store, time.Now())["no-deploy"] {
+		t.Fatal("a build with no deploy is skipped, so its preview stays building")
 	}
 }
