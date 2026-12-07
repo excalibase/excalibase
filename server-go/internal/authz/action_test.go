@@ -4,7 +4,9 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -95,4 +97,57 @@ func TestAllReturnsACopy(t *testing.T) {
 	if All()[0] == first[0] {
 		t.Fatal("a caller changed the catalogue")
 	}
+}
+
+// declaredActions reads only actions.go, so a constant declared elsewhere in
+// the package would escape the All check; this keeps them in the one file.
+func TestActionConstantsLiveOnlyInActionsGo(t *testing.T) {
+	if misplaced := misplacedActionConsts(t, "."); len(misplaced) != 0 {
+		t.Errorf("Action constants outside actions.go: %v", misplaced)
+	}
+}
+
+func TestMisplacedActionConstIsFound(t *testing.T) {
+	misplaced := misplacedActionConsts(t, "testdata/misplaced")
+	if len(misplaced) != 1 || misplaced[0] != "elsewhere.go:StrayAction" {
+		t.Errorf("got %v, want the one stray constant", misplaced)
+	}
+}
+
+func misplacedActionConsts(t *testing.T, dir string) []string {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join(dir, "*.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found []string
+	for _, path := range files {
+		name := filepath.Base(path)
+		if name == "actions.go" || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		file, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found = append(found, actionConstsIn(name, file)...)
+	}
+	return found
+}
+
+func actionConstsIn(name string, file *ast.File) []string {
+	var found []string
+	for _, decl := range file.Decls {
+		gen, ok := decl.(*ast.GenDecl)
+		if !ok || gen.Tok != token.CONST {
+			continue
+		}
+		for _, spec := range gen.Specs {
+			value := spec.(*ast.ValueSpec)
+			if ident, ok := value.Type.(*ast.Ident); ok && ident.Name == "Action" {
+				found = append(found, name+":"+value.Names[0].Name)
+			}
+		}
+	}
+	return found
 }
