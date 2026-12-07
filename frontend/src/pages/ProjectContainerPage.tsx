@@ -1,0 +1,146 @@
+import { useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
+import { Database, Loader2 } from 'lucide-react';
+import { FeatureGate } from '../components/FeatureGate';
+import { Button } from '../components/Button';
+import { PostgresVersionPicker } from '../components/PostgresVersionPicker';
+import { ProjectPasswordPanel } from '../components/ProjectPasswordPanel';
+import { ToneBadge } from '../components/containers/ContainerBits';
+import { apiErrorMessage } from '../api/apps';
+import { usePostgresCatalog } from '../api/postgresCatalog';
+import { useAddContainerDatabase, useProjectContainer, type ContainerService, type ProjectContainer } from '../api/projectContainers';
+import { useMemberOrgs } from '../hooks/useMemberOrgs';
+import { useAuthStore } from '../stores/auth-store';
+import { plainProvisionFailure } from '../utils/provisionFailure';
+import type { Tone } from '../components/containers/appCopy';
+
+const DATABASE = 'database';
+const KIND_LABELS: Record<string, string> = { [DATABASE]: 'Database', app: 'App', site: 'Site', storage: 'Storage', functions: 'Functions' };
+const STATUS_TONES: Record<string, Tone> = { ACTIVE: 'success', RUNNING: 'success', PROVISIONING: 'progress', FAILED: 'error' };
+const ADMIN_ROLES = new Set(['owner', 'admin']);
+export const ADD_DENIED = 'Only an owner or admin can add a database.';
+
+const kindLabel = (kind: string): string => KIND_LABELS[kind] ?? kind;
+const statusLabel = (status: string): string => status.charAt(0) + status.slice(1).toLowerCase();
+const databasesFirst = (services: readonly ContainerService[]): ContainerService[] =>
+  [...services].sort((a, b) => Number(b.kind === DATABASE) - Number(a.kind === DATABASE));
+
+function ServiceRow({ service }: { readonly service: ContainerService }) {
+  const name = service.kind === DATABASE
+    ? <Link to={`/project/${service.id}`} className="font-medium text-accent-primary hover:underline">{service.name}</Link>
+    : <span className="font-medium text-text-primary">{service.name}</span>;
+  return (
+    <li data-testid="service-row" className="flex items-center justify-between gap-3 rounded-lg border border-border-primary bg-surface-card px-4 py-3">
+      <span className="flex items-center gap-3 min-w-0">
+        <span className="text-xs uppercase tracking-wide text-text-tertiary w-20">{kindLabel(service.kind)}</span>
+        {name}
+      </span>
+      <ToneBadge label={statusLabel(service.status)} tone={STATUS_TONES[service.status] ?? 'neutral'} />
+    </li>
+  );
+}
+
+function AddFailure({ container }: { readonly container: ProjectContainer }) {
+  const failure = container.addFailure;
+  if (!failure) return null;
+  return (
+    <p data-testid="add-failure" role="alert" className="text-sm text-red-400">
+      The last database could not be added. {failure.message || plainProvisionFailure(undefined, failure.kind)}
+    </p>
+  );
+}
+
+interface AddFormProps {
+  readonly containerId: string;
+  readonly onIssued: (databaseId: string, password: string) => void;
+  readonly onCancel: () => void;
+}
+
+function AddDatabaseForm({ containerId, onIssued, onCancel }: AddFormProps) {
+  const catalog = usePostgresCatalog();
+  const add = useAddContainerDatabase(containerId);
+  const [version, setVersion] = useState('');
+  const [documentDb, setDocumentDb] = useState(false);
+
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const result = await add.mutateAsync({ databaseType: 'POSTGRESQL', postgresVersion: version, documentDb });
+    if (result.password) onIssued(result.projectId, result.password);
+    else onCancel();
+  };
+
+  return (
+    <form onSubmit={(event) => void submit(event).catch(() => undefined)} className="space-y-4" data-testid="add-database-form">
+      <PostgresVersionPicker
+        catalog={catalog.data} isLoading={catalog.isLoading} error={catalog.error}
+        version={version} onVersionChange={setVersion} documentDb={documentDb} onDocumentDbChange={setDocumentDb}
+      />
+      {add.error != null && <p role="alert" className="text-sm text-red-400 break-words">{apiErrorMessage(add.error, 'Could not add the database')}</p>}
+      <div className="flex gap-3">
+        <Button type="button" variant="secondary" onClick={onCancel}>Cancel</Button>
+        <Button type="submit" data-testid="add-database-submit" disabled={add.isPending || !version}>
+          {add.isPending ? <><Loader2 className="w-4 h-4 mr-2 animate-spin inline" /> Adding...</> : 'Create database'}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+function ContainerBody({ containerId }: { readonly containerId: string }) {
+  const { container, isLoading, error } = useProjectContainer(containerId);
+  const orgs = useMemberOrgs();
+  const platformAdmin = useAuthStore((s) => s.user?.role === 'platform_admin');
+  const [adding, setAdding] = useState(false);
+  // The password lives in this state only until the customer confirms they saved it.
+  const [issued, setIssued] = useState<{ databaseId: string; password: string } | null>(null);
+
+  if (isLoading || orgs.isLoading) return <Loader2 className="mx-auto my-12 w-5 h-5 animate-spin text-text-tertiary" />;
+  if (error) return <p role="alert" className="text-sm text-red-400">{apiErrorMessage(error, 'Could not load the project')}</p>;
+  if (!container) return <p className="text-sm text-text-secondary">This project was not found.</p>;
+
+  const role = orgs.orgs.find((org) => org.id === container.orgId)?.role ?? '';
+  const mayAdd = platformAdmin || ADMIN_ROLES.has(role);
+
+  if (issued) {
+    return (
+      <ProjectPasswordPanel projectId={issued.databaseId} password={issued.password} onDone={() => setIssued(null)} />
+    );
+  }
+  return (
+    <div className="space-y-4" data-testid="project-container-page">
+      <div className="flex items-center justify-between gap-3">
+        <div>
+          <h2 className="text-xl font-bold text-text-primary">{container.name}</h2>
+          <p className="text-sm text-text-tertiary">The services in this project, databases first.</p>
+        </div>
+        {!adding && (
+          <Button type="button" disabled={!mayAdd} onClick={() => setAdding(true)}>
+            <Database className="w-4 h-4 mr-2 inline" /> Add database
+          </Button>
+        )}
+      </div>
+      {!mayAdd && <p className="text-xs text-text-tertiary">{ADD_DENIED}</p>}
+      <AddFailure container={container} />
+      {adding && mayAdd && (
+        <AddDatabaseForm
+          containerId={containerId}
+          onCancel={() => setAdding(false)}
+          onIssued={(databaseId, password) => { setAdding(false); setIssued({ databaseId, password }); }}
+        />
+      )}
+      {container.services.length === 0
+        ? <p className="text-sm text-text-secondary">This project has no services yet.</p>
+        : <ul className="space-y-2">{databasesFirst(container.services).map((service) => <ServiceRow key={`${service.kind}-${service.id}`} service={service} />)}</ul>}
+    </div>
+  );
+}
+
+// A project container's page (EXC-943): its services, and adding a database. Behind projectcontainers.
+export function ProjectContainerPage() {
+  const { projectId = '' } = useParams<{ projectId: string }>();
+  return (
+    <FeatureGate feature="projectcontainers">
+      <div className="mx-auto max-w-3xl"><ContainerBody containerId={projectId} /></div>
+    </FeatureGate>
+  );
+}
