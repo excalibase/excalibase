@@ -2,9 +2,12 @@ package authz
 
 import (
 	"go/ast"
+	"go/importer"
 	"go/parser"
 	"go/token"
+	"go/types"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
@@ -108,46 +111,56 @@ func TestActionConstantsLiveOnlyInActionsGo(t *testing.T) {
 }
 
 func TestMisplacedActionConstIsFound(t *testing.T) {
-	misplaced := misplacedActionConsts(t, "testdata/misplaced")
-	if len(misplaced) != 1 || misplaced[0] != "elsewhere.go:StrayAction" {
-		t.Errorf("got %v, want the one stray constant", misplaced)
+	want := []string{
+		"elsewhere.go:Block", "elsewhere.go:BlockImplicit", "elsewhere.go:Converted",
+		"elsewhere.go:PairA", "elsewhere.go:PairB", "elsewhere.go:StrayAction",
+	}
+	got := misplacedActionConsts(t, "testdata/misplaced")
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Errorf("got %v, want %v", got, want)
 	}
 }
 
+// misplacedActionConsts type-checks the package in dir and lists, as
+// "file:Name", every constant of type Action declared outside actions.go.
 func misplacedActionConsts(t *testing.T, dir string) []string {
 	t.Helper()
-	files, err := filepath.Glob(filepath.Join(dir, "*.go"))
+	fset := token.NewFileSet()
+	paths, err := filepath.Glob(filepath.Join(dir, "*.go"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	var found []string
-	for _, path := range files {
-		name := filepath.Base(path)
-		if name == "actions.go" || strings.HasSuffix(name, "_test.go") {
+	var files []*ast.File
+	for _, path := range paths {
+		if strings.HasSuffix(path, "_test.go") {
 			continue
 		}
-		file, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+		file, err := parser.ParseFile(fset, path, nil, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
-		found = append(found, actionConstsIn(name, file)...)
+		files = append(files, file)
 	}
+	info := &types.Info{Defs: map[*ast.Ident]types.Object{}}
+	config := types.Config{Importer: importer.ForCompiler(fset, "source", nil)}
+	if _, err := config.Check("authz", fset, files, info); err != nil {
+		t.Fatal(err)
+	}
+	var found []string
+	for ident, object := range info.Defs {
+		constant, ok := object.(*types.Const)
+		if !ok || constant.Parent() != constant.Pkg().Scope() || !isAction(constant.Type()) {
+			continue
+		}
+		if name := filepath.Base(fset.Position(ident.Pos()).Filename); name != "actions.go" {
+			found = append(found, name+":"+ident.Name)
+		}
+	}
+	sort.Strings(found)
 	return found
 }
 
-func actionConstsIn(name string, file *ast.File) []string {
-	var found []string
-	for _, decl := range file.Decls {
-		gen, ok := decl.(*ast.GenDecl)
-		if !ok || gen.Tok != token.CONST {
-			continue
-		}
-		for _, spec := range gen.Specs {
-			value := spec.(*ast.ValueSpec)
-			if ident, ok := value.Type.(*ast.Ident); ok && ident.Name == "Action" {
-				found = append(found, name+":"+value.Names[0].Name)
-			}
-		}
-	}
-	return found
+func isAction(t types.Type) bool {
+	named, ok := types.Unalias(t).(*types.Named)
+	return ok && named.Obj().Name() == "Action"
 }
