@@ -15,6 +15,8 @@ export interface ReadReplica {
   projectName: string;
   status: string;
   lag?: ReplicaLag;
+  // A promotion was asked for and has not ended; its status is read from the promotion route.
+  promoting?: boolean;
 }
 
 // The route answers the replicas under one key.
@@ -34,14 +36,51 @@ export const useReadReplicas = (projectId: string, enabled: boolean) =>
     refetchInterval: 30_000,
   });
 
+// A promotion runs in the background: the POST answers 202 with where it stands, and the status is read until it
+// is done or failed. message is a safe sentence, present only when it failed (EXC-956).
+export type PromotionState = 'pending' | 'running' | 'done' | 'failed';
+
+export interface ReplicaPromotion {
+  replicaId: string;
+  state: PromotionState;
+  message?: string;
+  statusUrl: string;
+}
+
+const PROMOTION_POLL_MS = 2000;
+// Polls every two seconds until the promotion is done or failed, or a read of it fails: a 404 or an error would only
+// be asked again, forever.
+export const promotionRefetchInterval = (query: { state: { data?: { state: PromotionState }; error?: unknown } }) =>
+  query.state.error || isPromotionSettled(query.state.data?.state) ? false : PROMOTION_POLL_MS;
+
+export const isPromotionSettled = (state: PromotionState | undefined) => state === 'done' || state === 'failed';
+
 // Promotion is one way: the replica leaves its source and stands alone.
+// Asking again after a failure starts from a clean status, not the failed one still held.
 export const usePromoteReplica = (projectId: string) => {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (replicaId: string) => (await api.post(`${path(projectId)}${replicaId}/promote`)).data,
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: key(projectId) });
-      void queryClient.invalidateQueries({ queryKey: ['projects'] });
+    mutationFn: async (replicaId: string) => (await api.post<ReplicaPromotion>(`${path(projectId)}${replicaId}/promote`)).data,
+    onMutate: (replicaId: string) => queryClient.removeQueries({ queryKey: ['replica-promotion', projectId, replicaId] }),
+  });
+};
+
+// Reads a promotion until it settles; a promotion that finished refreshes the replica list and the projects.
+export const useReplicaPromotion = (projectId: string, replicaId: string, enabled: boolean) => {
+  const queryClient = useQueryClient();
+  return useQuery({
+    queryKey: ['replica-promotion', projectId, replicaId],
+    queryFn: async () => {
+      const promotion = (await api.get<ReplicaPromotion>(`${path(projectId)}${replicaId}/promotion`)).data;
+      if (promotion.state === 'done') {
+        void queryClient.invalidateQueries({ queryKey: key(projectId) });
+        void queryClient.invalidateQueries({ queryKey: ['projects'] });
+      }
+      return promotion;
     },
+    enabled,
+    retry: false,
+    gcTime: 0,
+    refetchInterval: promotionRefetchInterval,
   });
 };

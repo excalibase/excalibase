@@ -845,7 +845,7 @@ func (p *PostgreSQLProvisioner) ConfigureBackup(ctx context.Context, namespace, 
 			return err
 		}
 	}
-	return p.client.ApplyCRD(ctx, k8s.CNPGScheduledBackupGVR, namespace, backup)
+	return k8s.UpsertCRD(ctx, p.client, k8s.CNPGScheduledBackupGVR, namespace, backup)
 }
 
 // WatcherSpec carries everything the per-project CDC watcher needs: its

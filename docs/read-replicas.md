@@ -18,7 +18,17 @@ The control plane runs the read on the replica itself, through the same exec pat
 
 `POST /api/provision/{projectId}/replicas/{replicaId}/promote` turns the replica into a standalone primary. An Admin of the source's org does it, with a user credential (never a project-bound token). The MCP tool `promote_read_replica` does the same, needs the admin role, and asks twice: the first call describes the replica and what was measured of its lag and returns a token, the second call with that token promotes.
 
-It is one way. The replica stops following its source, can never be a replica again, gets its own credentials, and counts as a project of its own against the org's project limit. Writes the source took after the replica last caught up are not in it.
+The promotion runs in the background, because it can take minutes. The POST checks everything that can refuse it (step 1 below), claims the promotion and answers `202` with where it stands:
+
+```json
+{"replicaId": "proj-rep00001", "state": "running", "statusUrl": "/api/provision/proj-src00001/replicas/proj-rep00001/promotion"}
+```
+
+`GET /api/provision/{projectId}/replicas/{replicaId}/promotion` (any member of the source project) answers the same shape with `state` one of `pending`, `running`, `done` or `failed`. `failed` carries a `message`, a safe sentence: the cause is in the server log, never in the answer. `404` means the replica is not one of this source's, or no promotion was asked for. Poll every few seconds until `done` or `failed`. Asking again while one runs answers the run that is going; asking again after `failed` starts it again and finishes what is left. The MCP tool `promote_read_replica` returns the same answer with a poll hint, and `get_read_replica_promotion` reads the status. Studio polls it for you.
+
+The run holds the replica's project lease to its end, and a promotion-run key of its own that nothing else takes, and does not stop when the caller hangs up. Reading the status looks only at the run key, so a poll never makes another operation busy: `running` means a process holds the run, `pending` means the row is marked and none does. Its state is kept on the replica's row (`current_stage` is `PROMOTING` and the step column reads `promoting from <source>` while it runs; a failure is kept in the failure columns; a finished one leaves `promoted from <source>`). The list marks such a replica `promoting: true`, so Studio shows a run after a reload.
+
+Every pod resumes marked promotions at start and then every minute until it is told to stop, under the replica's lease, reading only the marked rows (`current_stage = 'PROMOTING'`; no index and no migration are needed for a table this size), so a rolling deploy that stopped the pod holding a run is picked up by whichever pod is left; a replica the resume refuses (not ready, project busy) keeps its mark and is tried again. A primary that a crash left marked, after the row flipped and before the end was recorded, is settled the same way and reads `done`. A resumed run, and a settled primary, writes the outcome audit with the actor `system`; an outcome that comes before the audit writer is registered is kept and delivered, not dropped.
 
 What it does, in order, holding the replica's project lease:
 
@@ -32,11 +42,12 @@ What it does, in order, holding the replica's project lease:
 8. Schedules the backups of its plan and takes the first one at once.
 9. Flips the row from replica to primary and records its backup settings in one transaction under the org lock that counts project slots, audits `read_replica.promote`, and removes the streaming password and source CA the replica kept in its namespace.
 
-A step that fails after the cluster was switched answers 502, is audited as `read_replica.promote_unfinished`, and leaves the row a replica; asking again resumes where it stopped and mints and schedules nothing twice. No migration is used: the cluster spec holds "promoted" until the row flips.
+A step that fails after the cluster was switched ends the run as `failed`, is audited as `read_replica.promote_unfinished`, and leaves the row a replica; asking again resumes where it stopped and mints and schedules nothing twice. No migration is used: the cluster spec holds "promoted" until the row flips. Audit: `read_replica.promote_requested` when the 202 is given (not again when a second ask joins a run that is going), then `read_replica.promote` or `read_replica.promote_unfinished` when the run ends, written on a context the caller cannot cancel.
 
 ## Not covered
 
 - CDC, the realtime watcher and certificate-login roles are not created on the promoted database.
 - Single-host installs have no replicas, so no promotion.
-- The promotion is one request that answers when it ends (up to the 10 minute wait for the database to accept writes). A 202 with a status to poll was not built.
+- A promotion that failed on the database's side, not the platform's, still waits at most 10 minutes for the database to accept writes before it is reported `failed`.
+- The status of a promoted database reads `done` while its step column still names the promotion; another feature that rewrites the step column ends that answer with a 404, and Studio stops polling on it.
 - The lag in the list is measured on the replica at most every 15 seconds.
