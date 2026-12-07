@@ -32,15 +32,15 @@ install -d -m 0755 -o 0 -g 0 "$BASE"
 options() { findmnt -n --mountpoint "$ROOT" -o OPTIONS; }
 
 # 1. A fresh disk: this file's filesystem, with every option, owned by the registry's user.
-sh "$SCRIPT" --root "$ROOT" --size 1G --uid 1000 >"$BASE/out" 2>&1 || fail "a first run: $(cat "$BASE/out")"
+sh "$SCRIPT" --root "$ROOT" --size 1G >"$BASE/out" 2>&1 || fail "a first run: $(cat "$BASE/out")"
 for needed in nosuid nodev noexec; do
   case ",$(options)," in *",$needed,"*) ;; *) fail "the disk is not mounted $needed: $(options)" ;; esac
 done
 [ "$(findmnt -n --mountpoint "$ROOT" -o FSTYPE)" = ext4 ] || fail "the disk is not ext4"
 losetup -j "$ROOT.img" | cut -d: -f1 | grep -qxF "$(findmnt -n --mountpoint "$ROOT" -o SOURCE)" || fail "the mount is not $ROOT.img"
-[ "$(stat -c %u:%g "$ROOT")" = 1000:1000 ] || fail "the disk belongs to $(stat -c %u:%g "$ROOT")"
+[ "$(stat -c %u:%g "$ROOT")" = 65533:65533 ] || fail "the disk belongs to $(stat -c %u:%g "$ROOT")"
 [ -f "$ROOT/.excalibase-registry-disk" ] || fail "no marker on the disk"
-grep -q 'owned by uid 1000' "$BASE/out" || fail "the run does not say who owns the disk: $(cat "$BASE/out")"
+grep -q 'owned by uid 65533' "$BASE/out" || fail "the run does not say who owns the disk: $(cat "$BASE/out")"
 # What is copied there does not run.
 cp /bin/sh "$ROOT/sh-copy" && chmod 0755 "$ROOT/sh-copy"
 if "$ROOT/sh-copy" -c true 2>/dev/null; then fail "a binary on the disk ran"; fi
@@ -96,16 +96,16 @@ if [ -d /run/systemd/system ]; then
   sh "$SCRIPT" --remove --root "$ROOT" >/dev/null 2>&1 || fail "removing the first disk failed"
 fi
 
-# 8. Rootless Podman (--podman-user): the disk belongs to the host uid that user's containers run uid 1000 as,
+# 8. Rootless Podman (--podman-user): the disk belongs to the host uid that user's containers run uid 65533 as,
 # read from the user's ranges in order, and the mount is ordered before that user's services, not Docker.
 install -d -m 0755 "$BASE/subid"
 printf 'other:100000:65536\nnobody:300000:500\nnobody:400000:65536\n' >"$BASE/subid/subuid"
 cp "$BASE/subid/subuid" "$BASE/subid/subgid"
 SUBID_DIR=$BASE/subid sh "$SCRIPT" --root "$PODMAN_ROOT" --size 1G --podman-user nobody >"$BASE/out" 2>&1 || fail "a disk for rootless Podman: $(cat "$BASE/out")"
-[ "$(stat -c %u:%g "$PODMAN_ROOT")" = 400499:400499 ] || fail "the Podman disk belongs to $(stat -c %u:%g "$PODMAN_ROOT"), want 400499, uid 1000 in nobody's containers"
-grep -q 'owned by uid 400499' "$BASE/out" || fail "the run does not say who owns the Podman disk: $(cat "$BASE/out")"
+[ "$(stat -c %u:%g "$PODMAN_ROOT")" = 465032:465032 ] || fail "the Podman disk belongs to $(stat -c %u:%g "$PODMAN_ROOT"), want 465032, uid 65533 in nobody's containers"
+grep -q 'owned by uid 465032' "$BASE/out" || fail "the run does not say who owns the Podman disk: $(cat "$BASE/out")"
 # Every file on it is the registry's own: rootless Podman cannot label what belongs to the host's root (SELinux).
-strangers=$(find "$PODMAN_ROOT" ! -user 400499 | head -3)
+strangers=$(find "$PODMAN_ROOT" ! -user 465032 | head -3)
 [ -z "$strangers" ] || fail "files on the Podman disk the registry's user does not own: $strangers"
 if [ -d /run/systemd/system ]; then
   podman_unit=$(systemd-escape -p --suffix=mount "$PODMAN_ROOT")

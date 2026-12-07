@@ -36,9 +36,45 @@ mkdir "$WORK/subid" && printf 'someone:100000:65536\nnobody:300000:500\n' >"$WOR
 refused 'no user' --root /srv/registry --podman-user excalibase-no-such-user
 refused 'rootful Podman' --root /srv/registry --podman-user root
 refused 'clean' --root /srv/registry --podman-user 'a b'
-SUBID_DIR=$WORK/subid refused 'no id for uid 1000' --root /srv/registry --podman-user nobody
-SUBID_DIR=$WORK/subid refused 'not both' --root /srv/registry --podman-user nobody --uid 1000
+SUBID_DIR=$WORK/subid refused 'no id for uid 65533' --root /srv/registry --podman-user nobody
+SUBID_DIR=$WORK/subid refused 'not both' --root /srv/registry --podman-user nobody --uid 65533
+# A name that is an option is never passed on to id(1).
+refused 'must not start with' --root /srv/registry --podman-user -n
+# The id worked out is checked before anything is made: with stand-ins for id and getent, whose answers a test can set.
+real_id=$(command -v id); real_getent=$(command -v getent)
+mkdir "$WORK/shim"
+cat >"$WORK/shim/id" <<SHIM
+#!/bin/sh
+if [ "\$1" = -u ] && [ "\$2" = -- ] && [ "\$3" = fakeuser ]; then echo "\${FAKE_ID:-70000}"; exit 0; fi
+exec $real_id "\$@"
+SHIM
+cat >"$WORK/shim/getent" <<SHIM
+#!/bin/sh
+if [ "\$1" = passwd ]; then
+  for taken in \${FAKE_GETENT_UIDS:-}; do [ "\$2" != "\$taken" ] || { echo "taken:x:\$taken:\$taken::/:/bin/false"; exit 0; }; done
+  [ "\$2" = fakeuser ] && { echo "fakeuser:x:\${FAKE_ID:-70000}:\${FAKE_ID:-70000}::/:/bin/false"; exit 0; }
+  exit 2
+fi
+exec $real_getent "\$@"
+SHIM
+chmod +x "$WORK/shim/id" "$WORK/shim/getent"
+mapped_from() { # <first host id of the range> : a fakeuser whose uid 65533 lands on <first> + 65532
+  printf 'fakeuser:%s:70000\n' "$1" >"$WORK/subid/subuid"; cp "$WORK/subid/subuid" "$WORK/subid/subgid"
+}
+shimmed() { SUBID_DIR=$WORK/subid PATH="$WORK/shim:$PATH" "$@"; }
+mapped_from 0
+shimmed refused 'below 65536' --root /srv/registry --podman-user fakeuser
+mapped_from 4468
+FAKE_ID=70000 shimmed refused "the platform user's own" --root /srv/registry --podman-user fakeuser
+mapped_from 4469
+FAKE_GETENT_UIDS=70001 shimmed refused 'an account' --root /srv/registry --podman-user fakeuser
+# Ids this big are printed whole, not as 4e+09.
+mapped_from 3999934468
+FAKE_GETENT_UIDS=4000000000 shimmed refused 'an account' --root /srv/registry --podman-user fakeuser
+FAKE_ID=abc shimmed refused 'not a number' --root /srv/registry --podman-user fakeuser
 if [ "$(id -u)" != 0 ]; then
+  mapped_from 100000
+  shimmed refused 'run as root' --root /srv/registry --size 1G --podman-user fakeuser
   never=/srv/excalibase-registry-test-$$
   refused 'run as root' --root "$never" --size 1G
   [ ! -e "$never" ] && [ ! -e "$never.img" ] || fail "a refused run left files behind"

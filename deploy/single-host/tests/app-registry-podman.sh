@@ -20,12 +20,13 @@ fi
 COMPOSE_FILE=$DIR/../compose.app-registry.yaml
 ZOT=$(sed -n 's/^    image: \(ghcr.io\/project-zot\/.*\)$/\1/p' "$COMPOSE_FILE")
 RUN_AS=$(sed -n '/^  app-registry:$/,/^  provisioning:$/s/^    user: "\(.*\)"$/\1/p' "$COMPOSE_FILE")
-[ -n "$ZOT" ] && [ "$RUN_AS" = 1000:1000 ] || fail "compose.app-registry.yaml: zot's image '$ZOT' or user '$RUN_AS' is not what this test knows"
+[ -n "$ZOT" ] && [ "$RUN_AS" = 65533:65533 ] || fail "compose.app-registry.yaml: zot's image '$ZOT' or user '$RUN_AS' is not what this test knows"
 ALPINE=$(mirror_ref docker.io/library/alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc)
 NAME=excalibase-registry-podman-test-$$
 WORK=$(mktemp -d)
-mapped=$(podman unshare awk '$1 <= 1000 && 1000 < $1 + $3 {print $2 + 1000 - $1; exit}' /proc/self/uid_map)
-[ -n "$mapped" ] || fail "this user's containers have no uid 1000 (no subordinate ids?)"
+ZOT_UID=${RUN_AS%%:*}
+mapped=$(podman unshare awk -v id="$ZOT_UID" '$1 <= id && id < $1 + $3 {printf "%d", $2 + id - $1; exit}' /proc/self/uid_map)
+[ -n "$mapped" ] || fail "this user's containers have no uid $ZOT_UID (no subordinate ids?)"
 
 ROOT=${1:-}
 made=
@@ -43,8 +44,8 @@ cleanup() {
 trap cleanup EXIT
 hardened="--read-only --cap-drop ALL --security-opt no-new-privileges"
 
-[ "$(stat -c %u "$ROOT")" = "$mapped" ] || fail "$ROOT belongs to uid $(stat -c %u "$ROOT"), want $mapped, uid 1000 of this user's containers"
-[ "$mapped" != 0 ] && [ "$mapped" != "$(id -u)" ] || fail "uid 1000 of the containers is uid $mapped on the host: root or the platform's user"
+[ "$(stat -c %u "$ROOT")" = "$mapped" ] || fail "$ROOT belongs to uid $(stat -c %u "$ROOT"), want $mapped, uid $ZOT_UID of this user's containers"
+[ "$mapped" != 0 ] && [ "$mapped" != "$(id -u)" ] || fail "uid $ZOT_UID of the containers is uid $mapped on the host: root or the platform's user"
 if ( : >"$ROOT/probe" ) 2>/dev/null; then fail "the platform's user can write the registry's disk"; fi
 
 # The disk check one-shot's view: the marker, read-only.

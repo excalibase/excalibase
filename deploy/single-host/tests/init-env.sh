@@ -251,7 +251,7 @@ if sh "$DIR/../init.sh" --env-file "$WORK/apps3.env" --domain example.com --admi
 fi
 
 # EXC-677: the registry of built images is off unless asked; on Docker it needs the capped disk
-# app-registry-disk.sh mounts; rootless Podman needs the same disk, owned by the uid its containers run uid 1000 as.
+# app-registry-disk.sh mounts; rootless Podman needs the same disk, owned by the uid its containers run uid 65533 as.
 ! grep -q 'APP_REGISTRY\|compose.app-registry.yaml' "$WORK/.env" || fail "an app registry named without --app-registry"
 ! grep -q 'compose.app-registry.yaml' "$WORK/apps.env" || fail "--apps turned the app registry on"
 registry_init() {
@@ -278,7 +278,7 @@ HOST_ARCH=x86_64 registry_init both.env --apps --app-sandbox none --app-registry
 grep -qx 'COMPOSE_FILE=compose.yaml:compose.app-disks.yaml:compose.app-registry.yaml' "$WORK/both.env" || fail "apps and the registry are not both turned on"
 [ "$(grep -c '^COMPOSE_FILE=' "$WORK/both.env")" = 1 ] || fail "COMPOSE_FILE is written twice"
 grep -qx 'APP_REGISTRY_ROOT=/srv/registry' "$WORK/both.env" || fail "--app-registry-root is not written"
-# Rootless Podman: the disk must belong to the host uid its containers run uid 1000 as, or zot could not write it.
+# Rootless Podman: the disk must belong to the host uid its containers run uid 65533 as, or zot could not write it.
 podman_registry_init() {
   env_name=$1; shift
   HOST_ARCH=x86_64 UNPRIVILEGED_PORT_START=80 CGROUP_CONTROLLERS="cpu memory pids" sh "$DIR/../init.sh" --env-file "$WORK/$env_name" --domain example.com \
@@ -290,16 +290,24 @@ if PODMAN_UID_MAP="cat $WORK/uidmap" podman_registry_init pmreg.env >/dev/null 2
   fail "--app-registry was accepted on rootless Podman with a disk the registry's user does not own"
 fi
 grep -q -- "--podman-user" "$WORK/pmreg.err" || fail "the Podman refusal does not name --podman-user: $(cat "$WORK/pmreg.err")"
-grep -q 'uid 100999' "$WORK/pmreg.err" || fail "the Podman refusal does not name the uid the disk needs: $(cat "$WORK/pmreg.err")"
+grep -q 'uid 165532' "$WORK/pmreg.err" || fail "the Podman refusal does not name the uid the disk needs: $(cat "$WORK/pmreg.err")"
 [ ! -e "$WORK/pmreg.env" ] || fail "an .env was written for a refused Podman registry"
 if PODMAN_UID_MAP=false podman_registry_init pmnomap.env >/dev/null 2>"$WORK/pmnomap.err"; then
   fail "--app-registry was accepted on rootless Podman without knowing its user ids"
 fi
 [ ! -e "$WORK/pmnomap.env" ] || fail "an .env was written for a Podman registry with no known user ids"
-printf '0 5000 1\n1 7000 500\n501 %s 65536\n' "$(($(id -u) - 499))" >"$WORK/uidmap"
+printf '0 5000 1\n1 7000 500\n65533 %s 1\n' "$(id -u)" >"$WORK/uidmap"
 PODMAN_UID_MAP="cat $WORK/uidmap" podman_registry_init pmregok.env >/dev/null || fail "--app-registry refused on rootless Podman with its disk"
 grep -qx "APP_REGISTRY_ROOT=$WORK/regdisk" "$WORK/pmregok.env" || fail "the Podman registry disk is not written"
 grep -q '^COMPOSE_FILE=.*compose.app-registry.yaml' "$WORK/pmregok.env" || fail "the app registry file is not turned on for Podman"
+# On Docker the disk must belong to zot's own uid too, or it cannot write it.
+mkdir "$WORK/dockerdisk"
+if registry_init dockerdisk.env --app-registry --app-registry-root "$WORK/dockerdisk" >/dev/null 2>"$WORK/dockerdisk.err"; then
+  fail "--app-registry was accepted on Docker with a disk the registry's uid does not own"
+fi
+grep -q 'uid 65533' "$WORK/dockerdisk.err" || fail "the Docker refusal does not name the uid the disk needs: $(cat "$WORK/dockerdisk.err")"
+grep -q 'app-registry-disk.sh' "$WORK/dockerdisk.err" || fail "the Docker refusal does not name app-registry-disk.sh"
+[ ! -e "$WORK/dockerdisk.env" ] || fail "an .env was written for a Docker registry disk of the wrong owner"
 # zot's pinned image is amd64 alone: another architecture is told at install, not by a container that cannot start.
 if HOST_ARCH=aarch64 registry_init armreg.env --app-registry >/dev/null 2>"$WORK/armreg.err"; then
   fail "--app-registry was accepted on aarch64, which the registry's image does not run on"
