@@ -644,12 +644,12 @@ From the host:
 ```bash
 # the CA from Studio's Connect card saved as ca.crt; user and password from the same card
 mongosh --host 127.0.0.1 --port <mongo port> --tls --tlsCAFile ca.crt \
-  --authenticationMechanism SCRAM-SHA-256 -u postgres -p '<password>'
+  --authenticationMechanism SCRAM-SHA-256 -u postgres --password='<password>'
 # or without installing mongosh:
 docker run --rm -it --network host -v "$PWD/ca.crt:/ca.crt:ro" \
   docker.io/library/mongo@sha256:d0d926f94df099bff534b7ee5b5986458131a22489dfff8664509af0c1e2ca9c \
   mongosh --host 127.0.0.1 --port <mongo port> --tls --tlsCAFile /ca.crt \
-  --authenticationMechanism SCRAM-SHA-256 -u postgres -p '<password>'
+  --authenticationMechanism SCRAM-SHA-256 -u postgres --password='<password>'
 ```
 
 From another machine, forward the port over SSH and use the same command there

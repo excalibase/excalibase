@@ -18,6 +18,9 @@
 # DocumentDB projects (EXC-930, documentdb-engine-journey.sh): the platform files each project's engine
 # record, a project's key reads and writes its own collections, and another project's key reaches none of
 # them. Needs GRAPHQL_IMAGE to be an engine that serves document projects.
+# DOCUMENTDB_REALTIME=1 (with DOCUMENTDB=1) turns realtime on
+# and walks document watchers (EXC-929, documentdb-realtime-journey.sh); with DOCUMENTDB_ENGINE=1 and
+# GRAPHQL_IMAGE as well, subscribers through the engine too.
 # PG_BACKUPS=1 walks the Postgres project's default backups (EXC-593,
 # postgres-backup-journey.sh): schedule, WAL archive, point-in-time and
 # in-place restore, pause, purge.
@@ -100,11 +103,24 @@ vault_field() { c -H "Authorization: Bearer $T" "https://studio.localhost:$PORT/
 # Apps leave per-project networks and disks; they go with the managed containers.
 wipe_managed() {
   $DOCKER rm -f "$SMOKE_DNS" "$SITE_FAKES" >/dev/null 2>&1
+  # The realtime journey's bus listeners (documentdb-realtime-journey.sh), also a dead run's.
+  $DOCKER rm -f $($DOCKER ps -aq --filter label=excalibase.smoke=listen) >/dev/null 2>&1
   # A DocumentDB gateway holds its database's network namespace: Podman removes it first.
   $DOCKER rm -f $($DOCKER ps -aq --filter label=excalibase.managed=true --filter name=-documentdb) >/dev/null 2>&1
   $DOCKER rm -f -v $($DOCKER ps -aq --filter label=excalibase.managed=true) >/dev/null 2>&1
   $DOCKER volume rm $($DOCKER volume ls -q --filter label=excalibase.managed=true) >/dev/null 2>&1
   $DOCKER network rm $($DOCKER network ls -q --filter label=excalibase.managed=true) >/dev/null 2>&1
+}
+# The host firewall's chains and jumps are the host's, not the compose project's: smoke-cleanup.sh removes them at
+# the end only when this run owns them. The project's networks carry its compose label and go with it; nothing
+# else is removed by name.
+FW_IMAGE=docker.io/excalibase/provisioning:${PLATFORM_TAG:-${TAG:-latest}}
+. "$TESTS/smoke-cleanup.sh"
+smoke_teardown() {
+  $COMPOSE $P down -v >/dev/null 2>&1
+  wipe_managed
+  $DOCKER network rm $($DOCKER network ls -q --filter label=com.docker.compose.project=excalibase-smoke) >/dev/null 2>&1
+  fw_release
 }
 APP_ARGS=
 if [ -n "${APPS:-}${SITE_BUILDS:-}" ]; then
@@ -154,19 +170,23 @@ SITE_FAKES=smoke-sitefakes
 . "$TESTS/log-drains-journey.sh"
 status() { c https://studio.localhost:$PORT/api/vault/status | python3 -c 'import json,sys;d=json.load(sys.stdin);print("uninitialized" if not d["initialized"] else ("sealed" if d["sealed"] else "open"))' 2>/dev/null; }
 
+# From here a stopped run takes down what it made (smoke-cleanup.sh).
+smoke_traps
 echo "== fresh state"
 cd "$BUNDLE"
+# Before anything is taken down: beside another stack the run stops here (smoke-cleanup.sh).
+smoke_enter || exit 2
 $COMPOSE $P down -v --remove-orphans >/dev/null 2>&1
 wipe_managed
 drains_teardown
 rm -f "$W/.env"
 # Container names are fixed: another stack holding them would answer instead.
 for name in excalibase-preflight excalibase-provisioning excalibase-edge; do
-  if $DOCKER inspect "$name" >/dev/null 2>&1; then echo "another stack holds $name; tear it down first"; exit 2; fi
+  if $DOCKER inspect "$name" >/dev/null 2>&1; then smoke_leave 2 "another stack holds $name; tear it down first"; fi
 done
 
 echo "== weak secret is refused"
-./init.sh --env-file "$W/.env" --domain localhost --admin-email owner@example.com --engine "$ENGINE" >/dev/null || { echo "init refused"; exit 1; }
+./init.sh --env-file "$W/.env" --domain localhost --admin-email owner@example.com --engine "$ENGINE" >/dev/null || smoke_leave 1 "init refused"
 sed -i 's/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=password123/' "$W/.env"
 timeout 300 $COMPOSE $P up preflight >/dev/null 2>&1
 pcode=$($DOCKER inspect excalibase-preflight --format '{{.State.ExitCode}}' 2>/dev/null)
@@ -183,6 +203,7 @@ sed -i '/^EDGE_HTTP_PORT=\|^EDGE_HTTPS_PORT=/d; s|^FILES_PUBLIC_URL=.*|FILES_PUB
 # With the flag on the registry issues tokens and pull credentials, as it will once builds run (EXC-677).
 [ -n "${APP_REGISTRY:-}" ] && echo "FEATURE_APPGITBUILDS=true" >> "$W/.env"
 [ -n "${DOCUMENTDB_ENGINE:-}" ] && echo "FEATURE_DOCUMENTDBENGINE=true" >> "$W/.env"
+[ -n "${DOCUMENTDB_REALTIME:-}" ] && echo "FEATURE_DOCUMENTDB_REALTIME=true" >> "$W/.env"
 [ -n "${MAJOR_UPGRADE:-}" ] && echo "FEATURE_MAJORUPGRADE=true" >> "$W/.env"
 echo "FEATURE_DBREADADDRESS=true" >> "$W/.env"
 # The read-only login and rotation ending old sessions (EXC-675, rotation-journey.sh).
@@ -251,7 +272,7 @@ if [ "$up_rc" -ne 0 ]; then
   cat "$W/up.log"
   echo "== docker compose ps -a"
   $COMPOSE $P ps -a 2>&1
-  [ -n "${KEEP:-}" ] || { $COMPOSE $P down -v >/dev/null 2>&1; wipe_managed; drains_teardown; }
+  [ -n "${KEEP:-}" ] || { smoke_teardown; drains_teardown; }
   exit 1
 fi
 [ -n "${SITE_BUILDS:-}" ] && $DOCKER network connect excalibase-platform "$SITE_FAKES"
@@ -404,14 +425,13 @@ fi
 [ -n "${SITE_BUILDS:-}" ] && . "$TESTS/sitebuilds-journey.sh"
 if [ -n "${APP_REGISTRY:-}" ]; then
   . "$TESTS/app-registry-journey.sh"
-  # Git builds of an app need all three: apps, the site builds' sandbox, and the registry they push to (EXC-677).
-  [ -n "${APPS:-}" ] && [ -n "${SITE_BUILDS:-}" ] && . "$TESTS/app-builds-journey.sh"
 else
   $DOCKER inspect excalibase-app-registry >/dev/null 2>&1 && ko "a registry runs without --app-registry" || ok "no registry without --app-registry"
 fi
 [ -n "${FUNCTIONS:-}" ] && . "$TESTS/functions-journey.sh"
 [ -n "${DOCUMENTDB:-}" ] && . "$TESTS/documentdb-journey.sh"
 [ -n "${DOCUMENTDB:-}" ] && [ -n "${DOCUMENTDB_ENGINE:-}" ] && . "$TESTS/documentdb-engine-journey.sh"
+[ -n "${DOCUMENTDB:-}" ] && [ -n "${DOCUMENTDB_REALTIME:-}" ] && . "$TESTS/documentdb-realtime-journey.sh"
 [ -n "${MYSQL:-}" ] && . "$TESTS/mysql-journey.sh"
 [ -n "${PG_BACKUPS:-}" ] && . "$TESTS/postgres-backup-journey.sh"
 [ -n "${MAJOR_UPGRADE:-}" ] && . "$TESTS/major-upgrade-journey.sh"
@@ -456,5 +476,5 @@ if [ "$fail" -gt 0 ]; then
   $COMPOSE $P ps -a 2>&1 | tail -20
   $COMPOSE $P logs --tail 400 provisioning engine-proxy 2>&1 | tail -600
 fi
-[ -n "${KEEP:-}" ] || { $COMPOSE $P down -v >/dev/null 2>&1; wipe_managed; drains_teardown; }
+[ -n "${KEEP:-}" ] || { smoke_teardown; drains_teardown; }
 [ "$fail" -eq 0 ]

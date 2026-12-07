@@ -533,8 +533,8 @@ func (h *OrgHandler) UpdateOrgMemberRole(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	userID := chi.URLParam(r, "userId")
-	if err := h.orgStore.UpdateOrgMemberRole(r.Context(), orgID, userID, req.Role); err != nil {
+	member := memberChange(r, orgID, user.ID)
+	if err := h.orgStore.UpdateOrgMemberRole(r.Context(), member, req.Role); err != nil {
 		writeOrgMemberChangeError(w, err, "failed to update role")
 		return
 	}
@@ -553,26 +553,12 @@ func (h *OrgHandler) RemoveOrgMember(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	userID := chi.URLParam(r, "userId")
-	if err := h.orgStore.RemoveOrgMember(r.Context(), orgID, userID); err != nil {
+	member := memberChange(r, orgID, user.ID)
+	if err := h.orgStore.RemoveOrgMember(r.Context(), member); err != nil {
 		writeOrgMemberChangeError(w, err, "failed to remove member")
 		return
 	}
 	writeJSON(w, map[string]string{"status": "removed"})
-}
-
-// writeOrgMemberChangeError answers a refused membership change with its
-// reason and anything else with a plain failure.
-func writeOrgMemberChangeError(w http.ResponseWriter, err error, failure string) {
-	switch {
-	case errors.Is(err, storage.ErrOrgMemberNotFound):
-		httpError(w, storage.ErrOrgMemberNotFound.Error(), http.StatusNotFound)
-	case errors.Is(err, storage.ErrLastOwner):
-		httpError(w, storage.ErrLastOwner.Error(), http.StatusConflict)
-	default:
-		log.Printf("org member change: %v", err)
-		httpError(w, failure, http.StatusInternalServerError)
-	}
 }
 
 // --- Project Members ---

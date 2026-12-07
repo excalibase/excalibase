@@ -1,6 +1,10 @@
 package routepolicy
 
-import "net/http"
+import (
+	"net/http"
+
+	"github.com/excalibase/provisioning-poc/internal/authz"
+)
 
 // tusReads and tusWrites split the resumable-upload mounts, which register
 // every method on one pattern. HEAD reports an upload's offset; the rest
@@ -15,10 +19,10 @@ var (
 
 // schemaRead is a browse endpoint under /api/schema/{projectId}: any member
 // may look at the tenant's catalogue.
-func schemaRead(pattern string) Row {
+func schemaRead(action authz.Action, pattern string) Row {
 	return Row{
 		Methods: get, Pattern: "/api/schema/{projectId}" + pattern,
-		Auth: AuthSession, Param: ParamProject,
+		Auth: AuthSession, Action: action, Param: ParamProject,
 		Owner: OwnerProjectAccess, MinRole: roleViewer, Database: true,
 		Discloses: NoSecret,
 	}
@@ -27,10 +31,10 @@ func schemaRead(pattern string) Row {
 // schemaWrite is DDL, /query or a row write under /api/schema/{projectId}:
 // it changes what the tenant's database serves, so it sits on the authoring
 // rung. RequireProjectRoleForWrites enforces the split by method.
-func schemaWrite(method, pattern string) Row {
+func schemaWrite(action authz.Action, method, pattern string) Row {
 	return Row{
 		Methods: []string{method}, Pattern: "/api/schema/{projectId}" + pattern,
-		Auth: AuthSession, Param: ParamProject,
+		Auth: AuthSession, Action: action, Param: ParamProject,
 		Owner: OwnerProjectAccess, MinRole: roleDeveloper, Database: true, Trust: trustNone,
 	}
 }
@@ -43,7 +47,7 @@ var schemaRows = append(schemaReadRows(), schemaWriteRows()...)
 func backfillRead(pattern string) Row {
 	return Row{
 		Methods: get, Pattern: "/api/schema/{projectId}/backfills" + pattern,
-		Auth: AuthSession, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleDeveloper, Database: true, Discloses: NoSecret,
+		Auth: AuthSession, Action: authz.SchemaListBackfills, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleDeveloper, Database: true, Discloses: NoSecret,
 		Note: "a backfill job carries the SQL it runs, so reading it takes Developer; dark behind FEATURE_BACKFILL", MySQL: true,
 	}
 }
@@ -52,66 +56,66 @@ func schemaReadRows() []Row {
 	return []Row{
 		backfillRead(""),
 		backfillRead("/{jobId}"),
-		refusedOnMySQL(schemaRead("/advisors/performance"), mysqlNoAdvisors),
-		refusedOnMySQL(schemaRead("/advisors/security"), mysqlNoAdvisors),
-		mysqlCapable(schemaRead("/connection-test")),
-		refusedOnMySQL(schemaRead("/extensions"), mysqlNoExtensions),
-		refusedOnMySQL(schemaRead("/functions"), MySQLNoTrackedFunctions),
-		refusedOnMySQL(schemaRead("/policies"), mysqlNoPolicies),
+		refusedOnMySQL(schemaRead(authz.SchemaGetAdvisors, "/advisors/performance"), mysqlNoAdvisors),
+		refusedOnMySQL(schemaRead(authz.SchemaGetAdvisors, "/advisors/security"), mysqlNoAdvisors),
+		mysqlCapable(schemaRead(authz.SchemaTestConnection, "/connection-test")),
+		refusedOnMySQL(schemaRead(authz.SchemaRead, "/extensions"), mysqlNoExtensions),
+		refusedOnMySQL(schemaRead(authz.SchemaRead, "/functions"), MySQLNoTrackedFunctions),
+		refusedOnMySQL(schemaRead(authz.SchemaRead, "/policies"), mysqlNoPolicies),
 		{
 			Methods: get, Pattern: "/api/schema/{projectId}/query",
-			Auth: AuthSession, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleDeveloper, Database: true, Discloses: NoSecret,
+			Auth: AuthSession, Action: authz.SchemaRunReadOnlySQL, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleDeveloper, Database: true, Discloses: NoSecret,
 			Note: "read-only SQL in a read-only transaction (EXC-544): a read, yet on the rung that may run SQL at all", MySQL: true,
 		},
-		mysqlCapable(schemaRead("/relationships")),
-		refusedOnMySQL(schemaRead("/roles"), mysqlNoRoles),
-		mysqlCapable(schemaRead("/tables")),
-		mysqlCapable(schemaRead("/tables/{tableName}/columns")),
-		mysqlCapable(schemaRead("/tables/{tableName}/indexes")),
-		mysqlCapable(schemaRead("/tables/{tableName}/checks")),
-		mysqlCapable(schemaRead(tableRowsPattern)),
-		refusedOnMySQL(schemaRead("/triggers"), mysqlNoTriggers),
-		refusedOnMySQL(schemaRead("/types"), mysqlNoTypes),
+		mysqlCapable(schemaRead(authz.SchemaRead, "/relationships")),
+		refusedOnMySQL(schemaRead(authz.SchemaRead, "/roles"), mysqlNoRoles),
+		mysqlCapable(schemaRead(authz.SchemaRead, "/tables")),
+		mysqlCapable(schemaRead(authz.SchemaRead, "/tables/{tableName}/columns")),
+		mysqlCapable(schemaRead(authz.SchemaRead, "/tables/{tableName}/indexes")),
+		mysqlCapable(schemaRead(authz.SchemaRead, "/tables/{tableName}/checks")),
+		mysqlCapable(schemaRead(authz.SchemaReadRows, tableRowsPattern)),
+		refusedOnMySQL(schemaRead(authz.SchemaRead, "/triggers"), mysqlNoTriggers),
+		refusedOnMySQL(schemaRead(authz.SchemaRead, "/types"), mysqlNoTypes),
 	}
 }
 
 func schemaWriteRows() []Row {
 	return []Row{
-		mysqlCapable(schemaWrite(http.MethodPost, "/ddl")),
-		mysqlCapable(withNote(schemaWrite(http.MethodPost, "/backfills"), "runs the user's UPDATE in key-range batches as the project's owner role; dark behind FEATURE_BACKFILL")),
-		mysqlCapable(schemaWrite(http.MethodPost, "/backfills/{jobId}/stop")),
-		mysqlCapable(schemaWrite(http.MethodPost, "/backfills/{jobId}/continue")),
+		mysqlCapable(schemaWrite(authz.SchemaRunDDL, http.MethodPost, "/ddl")),
+		mysqlCapable(withNote(schemaWrite(authz.SchemaRunBackfill, http.MethodPost, "/backfills"), "runs the user's UPDATE in key-range batches as the project's owner role; dark behind FEATURE_BACKFILL")),
+		mysqlCapable(schemaWrite(authz.SchemaRunBackfill, http.MethodPost, "/backfills/{jobId}/stop")),
+		mysqlCapable(schemaWrite(authz.SchemaRunBackfill, http.MethodPost, "/backfills/{jobId}/continue")),
 		// Table import (EXC-368): the preview writes nothing but parses an
 		// upload or fetches a sheet, so it sits with the writes.
-		schemaWrite(http.MethodPost, "/import"),
-		schemaWrite(http.MethodPost, "/import/preview"),
-		mysqlCapable(schemaWrite(http.MethodPost, "/query")),
-		mysqlCapable(withNote(schemaWrite(http.MethodPost, "/check"),
+		schemaWrite(authz.SchemaImport, http.MethodPost, "/import"),
+		schemaWrite(authz.SchemaImport, http.MethodPost, "/import/preview"),
+		mysqlCapable(schemaWrite(authz.SchemaRunSQL, http.MethodPost, "/query")),
+		mysqlCapable(withNote(schemaWrite(authz.SchemaCheckChange, http.MethodPost, "/check"),
 			"reads SQL for what it would lock or break and runs nothing (EXC-933); on the rung that may run it")),
-		mysqlCapable(withNote(schemaWrite(http.MethodPost, "/api-impact"),
+		mysqlCapable(withNote(schemaWrite(authz.SchemaCheckChange, http.MethodPost, "/api-impact"),
 			"reads the catalogue for the GraphQL fields and REST endpoints a list of changes would break and runs nothing (EXC-936); on the rung that may run the change")),
-		refusedOnMySQL(schemaWrite(http.MethodPost, "/extensions"), mysqlNoExtensions),
-		refusedOnMySQL(schemaWrite(http.MethodPost, "/functions"), MySQLNoTrackedFunctions),
-		mysqlCapable(schemaWrite(http.MethodPost, "/indexes")),
-		refusedOnMySQL(schemaWrite(http.MethodPost, "/policies"), mysqlNoPolicies),
-		refusedOnMySQL(withNote(schemaWrite(http.MethodPost, "/roles"),
+		refusedOnMySQL(schemaWrite(authz.SchemaRunDDL, http.MethodPost, "/extensions"), mysqlNoExtensions),
+		refusedOnMySQL(schemaWrite(authz.SchemaRunDDL, http.MethodPost, "/functions"), MySQLNoTrackedFunctions),
+		mysqlCapable(schemaWrite(authz.SchemaRunDDL, http.MethodPost, "/indexes")),
+		refusedOnMySQL(schemaWrite(authz.SchemaRunDDL, http.MethodPost, "/policies"), mysqlNoPolicies),
+		refusedOnMySQL(withNote(schemaWrite(authz.SchemaManageRoles, http.MethodPost, "/roles"),
 			"a NOLOGIN role is Developer; a LOGIN role or one with a password is a credential and the handler refuses it below Admin (EXC-761)"), mysqlNoRoles),
-		mysqlCapable(schemaWrite(http.MethodPost, "/tables")),
-		refusedOnMySQL(schemaWrite(http.MethodPost, "/triggers"), mysqlNoTriggers),
-		mysqlCapable(schemaWrite(http.MethodPost, "/tables/{tableName}/columns")),
-		mysqlCapable(schemaWrite(http.MethodPost, tableRowsPattern)),
-		schemaWrite(http.MethodPatch, "/tables/{tableName}"),
-		schemaWrite(http.MethodPatch, "/tables/{tableName}/columns/{columnName}"),
-		mysqlCapable(schemaWrite(http.MethodPatch, tableRowsPattern)),
-		refusedOnMySQL(schemaWrite(http.MethodDelete, "/extensions/{extName}"), mysqlNoExtensions),
-		refusedOnMySQL(schemaWrite(http.MethodDelete, "/functions/{funcName}"), MySQLNoTrackedFunctions),
-		mysqlCapable(schemaWrite(http.MethodDelete, "/indexes/{indexName}")),
-		refusedOnMySQL(schemaWrite(http.MethodDelete, "/policies/{policyName}"), mysqlNoPolicies),
-		refusedOnMySQL(schemaWrite(http.MethodDelete, "/roles/{roleName}"), mysqlNoRoles),
-		refusedOnMySQL(schemaWrite(http.MethodDelete, "/triggers/{triggerName}"), mysqlNoTriggers),
-		mysqlCapable(schemaWrite(http.MethodDelete, "/tables/{tableName}")),
-		mysqlCapable(schemaWrite(http.MethodDelete, "/tables/{tableName}/columns/{columnName}")),
-		mysqlCapable(schemaWrite(http.MethodDelete, tableRowsPattern)),
+		mysqlCapable(schemaWrite(authz.SchemaRunDDL, http.MethodPost, "/tables")),
+		refusedOnMySQL(schemaWrite(authz.SchemaRunDDL, http.MethodPost, "/triggers"), mysqlNoTriggers),
+		mysqlCapable(schemaWrite(authz.SchemaRunDDL, http.MethodPost, "/tables/{tableName}/columns")),
+		mysqlCapable(schemaWrite(authz.SchemaWriteRows, http.MethodPost, tableRowsPattern)),
+		schemaWrite(authz.SchemaRunDDL, http.MethodPatch, "/tables/{tableName}"),
+		schemaWrite(authz.SchemaRunDDL, http.MethodPatch, "/tables/{tableName}/columns/{columnName}"),
+		mysqlCapable(schemaWrite(authz.SchemaWriteRows, http.MethodPatch, tableRowsPattern)),
+		refusedOnMySQL(schemaWrite(authz.SchemaRunDDL, http.MethodDelete, "/extensions/{extName}"), mysqlNoExtensions),
+		refusedOnMySQL(schemaWrite(authz.SchemaRunDDL, http.MethodDelete, "/functions/{funcName}"), MySQLNoTrackedFunctions),
+		mysqlCapable(schemaWrite(authz.SchemaRunDDL, http.MethodDelete, "/indexes/{indexName}")),
+		refusedOnMySQL(schemaWrite(authz.SchemaRunDDL, http.MethodDelete, "/policies/{policyName}"), mysqlNoPolicies),
+		refusedOnMySQL(schemaWrite(authz.SchemaManageRoles, http.MethodDelete, "/roles/{roleName}"), mysqlNoRoles),
+		refusedOnMySQL(schemaWrite(authz.SchemaRunDDL, http.MethodDelete, "/triggers/{triggerName}"), mysqlNoTriggers),
+		mysqlCapable(schemaWrite(authz.SchemaRunDDL, http.MethodDelete, "/tables/{tableName}")),
+		mysqlCapable(schemaWrite(authz.SchemaRunDDL, http.MethodDelete, "/tables/{tableName}/columns/{columnName}")),
+		mysqlCapable(schemaWrite(authz.SchemaWriteRows, http.MethodDelete, tableRowsPattern)),
 	}
 }
 
