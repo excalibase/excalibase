@@ -240,8 +240,10 @@ const (
 	SelfGet          Action = "self:Get"
 	SelfListKeys     Action = "self:ListKeys"
 	SelfListOrgs     Action = "self:ListOrgs"
+	SelfListSSHKeys  Action = "self:ListSSHKeys"
 	SelfManageMFA    Action = "self:ManageMFA"
 	SelfRevokeKey    Action = "self:RevokeKey"
+	SelfRevokeSSHKey Action = "self:RevokeSSHKey"
 	SelfRotateKey    Action = "self:RotateKey"
 	SelfVerifyEmail  Action = "self:VerifyEmail"
 )

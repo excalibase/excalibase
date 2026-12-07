@@ -215,3 +215,16 @@ func TestNoActionMixesSecretAndPlainReads(t *testing.T) {
 		}
 	}
 }
+
+func TestSSHKeyRowsNameTheirActions(t *testing.T) {
+	want := map[string]authz.Action{
+		get[0] + " /api/auth/ssh-keys/":        authz.SelfListSSHKeys,
+		del[0] + " /api/auth/ssh-keys/{keyId}": authz.SelfRevokeSSHKey,
+	}
+	for _, row := range sshKeyRows {
+		key := row.Methods[0] + " " + row.Pattern
+		if row.Action != want[key] {
+			t.Errorf("%s: action %q, want %q", key, row.Action, want[key])
+		}
+	}
+}
