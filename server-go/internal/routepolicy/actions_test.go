@@ -124,7 +124,8 @@ func TestActionCatalogueIsPinned(t *testing.T) {
 }
 
 // declaredRouteActions is one "METHOD pattern action rung" line per route that
-// declares an action, ordered by pattern and then method.
+// declares an action, ordered by pattern and then method, then one line per
+// action a handler checks.
 func declaredRouteActions() []string {
 	type route struct{ pattern, method, line string }
 	routes := make([]route, 0, 512)
@@ -143,17 +144,25 @@ func declaredRouteActions() []string {
 		}
 		return routes[i].method < routes[j].method
 	})
-	lines := make([]string, len(routes))
+	lines := make([]string, len(routes), len(routes)+len(checkedInHandlers))
 	for i, each := range routes {
 		lines[i] = each.line
 	}
-	return lines
+	checks := make([]string, 0, len(checkedInHandlers))
+	for action, role := range checkedInHandlers {
+		checks = append(checks, strings.Join([]string{"CHECK", "in a handler", string(action), role}, "\t"))
+	}
+	sort.Strings(checks)
+	return append(lines, checks...)
 }
 
 // The catalogue is what a policy may name, so it must be the table's actions
-// exactly: none a route uses is missing, none is listed that no route uses.
+// exactly: none a route or handler uses is missing, none is listed unused.
 func TestTableActionsAreTheCatalogue(t *testing.T) {
 	used := map[authz.Action]bool{}
+	for action := range checkedInHandlers {
+		used[action] = true
+	}
 	for _, row := range Table() {
 		if row.Action != "" {
 			used[row.Action] = true
@@ -163,7 +172,7 @@ func TestTableActionsAreTheCatalogue(t *testing.T) {
 	for _, action := range authz.All() {
 		listed[action] = true
 		if !used[action] {
-			t.Errorf("%s is in the catalogue but no route declares it", action)
+			t.Errorf("%s is in the catalogue but no route or handler check declares it", action)
 		}
 	}
 	for action := range used {

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/excalibase/provisioning-poc/internal/authz"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
 	"github.com/go-chi/chi/v5"
@@ -147,7 +148,7 @@ func (h *ProvisioningHandler) mayWriteAllowNewUsers(w http.ResponseWriter, r *ht
 	if requested == nil {
 		return true
 	}
-	if access := custommw.ProjectAccessFromContext(r.Context()); access != nil && access.RoleAtLeast(domain.OrgRoleAdmin) {
+	if custommw.ProjectAccessFromContext(r.Context()).May(authz.AuthSetSignUpPolicy) {
 		return true
 	}
 	stored, err := h.signInForInfo(r.Context(), projectID)

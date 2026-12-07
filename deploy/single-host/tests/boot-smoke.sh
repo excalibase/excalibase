@@ -44,7 +44,7 @@
 # LOG_DRAINS=1 (with HOST_LOGS=1) installs with --log-drains and walks log drains (EXC-658,
 # log-drains-journey.sh) against a test HTTPS intake. Without it no forwarder runs and the
 # drain routes answer 404.
-# APP_REGISTRY=1 (Docker) installs with --app-registry and walks the registry of built images (EXC-677,
+# APP_REGISTRY=1 installs with --app-registry and walks the registry of built images (EXC-677,
 # app-registry-journey.sh): provisioning pushes an image and reads it back, nothing is taken without a
 # token, and a tenant database cannot reach it. It makes the registry's capped disk with sudo
 # (app-registry-disk.sh) unless APP_REGISTRY_ROOT_DIR names a mount that is already there. Without it no registry runs.
@@ -151,7 +151,7 @@ REGISTRY_ARGS=
 if [ -n "${APP_REGISTRY:-}" ]; then
   REGISTRY_ROOT=${APP_REGISTRY_ROOT_DIR:-/var/lib/excalibase-app-registry-smoke}
   findmnt -n --mountpoint "$REGISTRY_ROOT" >/dev/null 2>&1 \
-    || sudo sh "$BUNDLE/app-registry-disk.sh" --root "$REGISTRY_ROOT" --size 1G || { echo "could not make the registry disk"; exit 1; }
+    || sudo sh "$BUNDLE/app-registry-disk.sh" --root "$REGISTRY_ROOT" --size 1G $([ "$ENGINE" = podman ] && echo "--podman-user $(id -un)") || { echo "could not make the registry disk"; exit 1; }
   REGISTRY_ARGS="--app-registry --app-registry-root $REGISTRY_ROOT"
   # Named with -f like the app disks file, with the one-shot's image from this checkout.
   REGISTRY_YAML=$BUNDLE/compose.app-registry.yaml

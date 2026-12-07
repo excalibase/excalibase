@@ -10,6 +10,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
+	"github.com/excalibase/provisioning-poc/internal/authz"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/orgguard"
 	"github.com/excalibase/provisioning-poc/internal/storage"
@@ -80,8 +81,7 @@ func (h *ContainerProjectHandler) Create(w http.ResponseWriter, r *http.Request)
 		httpError(w, "a project needs an org and a name", http.StatusBadRequest)
 		return
 	}
-	member, err := h.orgs.GetOrgMember(r.Context(), req.OrgID, user.ID)
-	if err != nil || member == nil || !auth.HasOrgPermission(member.Role, auth.OrgPermCreateProject) {
+	if _, may := mayInOrg(r.Context(), h.orgs, req.OrgID, user.ID, authz.ProjectCreate); !may {
 		httpError(w, "insufficient org role to create a project (owner/admin required)", http.StatusForbidden)
 		return
 	}
@@ -146,7 +146,7 @@ func (h *ContainerProjectHandler) List(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *ContainerProjectHandler) Services(w http.ResponseWriter, r *http.Request) {
-	container, ok := h.containerForCaller(w, r, domain.OrgRoleViewer)
+	container, ok := h.containerForCaller(w, r, authz.ProjectGet)
 	if !ok {
 		return
 	}
@@ -188,7 +188,7 @@ func backupChoiceOf(r *http.Request) (storage.BackupChoice, bool) {
 // removes them, unless the caller passes keep_backups=false, in which case the purge removes them, with their
 // stored objects, on its next pass. Nothing lists or restores held backups yet.
 func (h *ContainerProjectHandler) Delete(w http.ResponseWriter, r *http.Request) {
-	container, ok := h.containerForCaller(w, r, domain.OrgRoleAdmin)
+	container, ok := h.containerForCaller(w, r, authz.ProjectDelete)
 	if !ok {
 		return
 	}
@@ -218,9 +218,9 @@ func backupsOutcome(choice storage.BackupChoice) string {
 }
 
 // containerForCaller resolves the path id (a container id, or the id of one of
-// its databases) to a container the caller holds at least minRole in. Anything
+// its databases) to a container the caller holds the action in. Anything
 // else is the same 404.
-func (h *ContainerProjectHandler) containerForCaller(w http.ResponseWriter, r *http.Request, minRole string) (*domain.Project, bool) {
+func (h *ContainerProjectHandler) containerForCaller(w http.ResponseWriter, r *http.Request, action authz.Action) (*domain.Project, bool) {
 	user := auth.GetUser(r.Context())
 	id := chi.URLParam(r, snapshotProjectParam)
 	var container *domain.Project
@@ -238,10 +238,10 @@ func (h *ContainerProjectHandler) containerForCaller(w http.ResponseWriter, r *h
 		httpError(w, errContainerFailed, http.StatusInternalServerError)
 		return nil, false
 	}
-	member, err := h.orgs.GetOrgMember(r.Context(), container.OrgID, user.ID)
-	if err != nil || member == nil || !auth.OrgRoleAtLeast(member.Role, minRole) {
+	member, may := mayInOrg(r.Context(), h.orgs, container.OrgID, user.ID, action)
+	if !may {
 		code := http.StatusNotFound
-		if err == nil && member != nil {
+		if member {
 			code = http.StatusForbidden
 		}
 		httpError(w, errNotFound, code)

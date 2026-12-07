@@ -1,6 +1,6 @@
 # The registry of the images the platform builds from git (EXC-677), as Kubernetes runs it (EXC-540):
 # zot, reached by provisioning alone on a network of their own, never published, taking only tokens
-# provisioning signs. Docker only. ./app-registry-disk.sh makes the capped disk its images live on and
+# provisioning signs. ./app-registry-disk.sh makes the capped disk its images live on and
 # init.sh --app-registry turns this file on through COMPOSE_FILE. Nothing is built into it until
 # FEATURE_APPGITBUILDS is on beside the host's site git builds; `docker exec excalibase-provisioning /bin/excalibase-provisioning app-registry check`
 # pushes an image and reads it back.
@@ -32,6 +32,7 @@ services:
       - -ec
       - |
         [ -f /registry-disk/.excalibase-registry-disk ] || { echo "app-registry-disk: the registry disk is not mounted; as root: ./app-registry-disk.sh" >&2; exit 1; }
+        [ "$$(stat -c %u /registry-disk)" = 65533 ] || { echo "app-registry-disk: the registry disk belongs to uid $$(stat -c %u /registry-disk), not 65533, the uid the registry writes it as; as root: chown -R 65533:65533 ${APP_REGISTRY_ROOT} (on rootless Podman, as the platform user: podman unshare chown -R 65533:65533 ${APP_REGISTRY_ROOT}), then start the stack again" >&2; exit 1; }
         echo "app-registry-disk: the registry disk is mounted"
     volumes:
       - ${APP_REGISTRY_ROOT:?run ./app-registry-disk.sh and init.sh --app-registry}:/registry-disk:ro,z
@@ -48,8 +49,10 @@ services:
     image: ghcr.io/project-zot/zot-minimal-linux-amd64:v2.1.22@sha256:27729292c45f1dc0a323b69292d15cc13a5ca4b8bf05f81106e7f89a2b1abd08
     container_name: excalibase-app-registry
     command: ["serve", "/etc/zot/config.json"]
-    # The uid app-registry-disk.sh gives the disk to.
-    user: "1000:1000"
+    # A uid of its own: no other service or image of this bundle runs as it (app_registry_check.py), so a zot
+    # escape on either engine finds no other process of the same host id. The uid app-registry-disk.sh gives the
+    # disk to; on rootless Podman, the host id this maps to (--podman-user).
+    user: "65533:65533"
     volumes:
       - ./app-registry/config.json:/etc/zot/config.json:ro,z
       # The public half only: zot verifies tokens and can sign none.
