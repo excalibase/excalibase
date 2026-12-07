@@ -30,33 +30,55 @@ func (s *Store) GetSSHTunnelSwitch(ctx context.Context, projectID string) (domai
 	return state, nil
 }
 
-// SetSSHTunnelSwitch records the switch and reports the state it replaced,
-// read in the same statement so the audit trail names what was really there.
+// SetSSHTunnelSwitch records the switch and reports the state it replaced.
+// The row is made if absent and locked before it is changed, so a second
+// writer waits for the first and the audit trail names what was really there.
 func (s *Store) SetSSHTunnelSwitch(ctx context.Context, projectID string, want domain.SSHTunnelSwitch, updatedBy string) (domain.SSHTunnelSwitch, domain.SSHTunnelSwitchState, error) {
+	none := domain.SSHTunnelSwitchState{}
 	if projectID == "" || updatedBy == "" {
-		return domain.SSHTunnelSwitch{}, domain.SSHTunnelSwitchState{}, fmt.Errorf("%w: a project and the account changing it are both required", domain.ErrInvalidSSHTunnelSwitch)
+		return domain.SSHTunnelSwitch{}, none, fmt.Errorf("%w: a project and the account changing it are both required", domain.ErrInvalidSSHTunnelSwitch)
 	}
 	if err := want.Validate(); err != nil {
-		return domain.SSHTunnelSwitch{}, domain.SSHTunnelSwitchState{}, err
+		return domain.SSHTunnelSwitch{}, none, err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return domain.SSHTunnelSwitch{}, none, fmt.Errorf("begin SSH tunnel switch change: %w", err)
+	}
+	defer tx.Rollback()
+	previous, err := lockSSHTunnelSwitch(ctx, tx, projectID)
+	if err != nil {
+		return domain.SSHTunnelSwitch{}, none, err
 	}
 	saved := domain.SSHTunnelSwitchState{ProjectID: projectID}
-	var previous domain.SSHTunnelSwitch
 	var updatedAt time.Time
-	err := s.db.QueryRowContext(ctx, `
-WITH previous AS (
-    SELECT enabled, tunnel_ignores_allow_list FROM project_ssh_tunnel WHERE project_id = $1
-)
-INSERT INTO project_ssh_tunnel (project_id, enabled, tunnel_ignores_allow_list, updated_by, updated_at)
-VALUES ($1, $2, $3, $4, NOW())
-ON CONFLICT (project_id) DO UPDATE SET enabled = EXCLUDED.enabled,
-    tunnel_ignores_allow_list = EXCLUDED.tunnel_ignores_allow_list, updated_by = EXCLUDED.updated_by, updated_at = NOW()
-RETURNING enabled, tunnel_ignores_allow_list, updated_by, updated_at,
-    COALESCE((SELECT enabled FROM previous), FALSE), COALESCE((SELECT tunnel_ignores_allow_list FROM previous), FALSE)`,
-		projectID, want.Enabled, want.IgnoresAllowList, updatedBy).
-		Scan(&saved.Enabled, &saved.IgnoresAllowList, &saved.UpdatedBy, &updatedAt, &previous.Enabled, &previous.IgnoresAllowList)
+	err = tx.QueryRowContext(ctx, `
+UPDATE project_ssh_tunnel SET enabled = $2, tunnel_ignores_allow_list = $3, updated_by = $4, updated_at = NOW()
+WHERE project_id = $1
+RETURNING enabled, tunnel_ignores_allow_list, updated_by, updated_at`, projectID, want.Enabled, want.IgnoresAllowList, updatedBy).
+		Scan(&saved.Enabled, &saved.IgnoresAllowList, &saved.UpdatedBy, &updatedAt)
 	if err != nil {
-		return domain.SSHTunnelSwitch{}, domain.SSHTunnelSwitchState{}, fmt.Errorf("record SSH tunnel switch: %w", err)
+		return domain.SSHTunnelSwitch{}, none, fmt.Errorf("record SSH tunnel switch: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return domain.SSHTunnelSwitch{}, none, fmt.Errorf("commit SSH tunnel switch: %w", err)
 	}
 	saved.UpdatedAt = &updatedAt
 	return previous, saved, nil
+}
+
+// lockSSHTunnelSwitch makes the project's row if it has none (off, as a
+// missing row reads), then locks it and returns what it holds.
+func lockSSHTunnelSwitch(ctx context.Context, tx *sql.Tx, projectID string) (domain.SSHTunnelSwitch, error) {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO project_ssh_tunnel (project_id) VALUES ($1) ON CONFLICT (project_id) DO NOTHING`, projectID); err != nil {
+		return domain.SSHTunnelSwitch{}, fmt.Errorf("make SSH tunnel switch row: %w", err)
+	}
+	var previous domain.SSHTunnelSwitch
+	err := tx.QueryRowContext(ctx,
+		`SELECT enabled, tunnel_ignores_allow_list FROM project_ssh_tunnel WHERE project_id = $1 FOR UPDATE`, projectID).
+		Scan(&previous.Enabled, &previous.IgnoresAllowList)
+	if err != nil {
+		return domain.SSHTunnelSwitch{}, fmt.Errorf("lock SSH tunnel switch: %w", err)
+	}
+	return previous, nil
 }

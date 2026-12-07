@@ -13,6 +13,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
 )
 
 // A project's SSH tunnel switch (EXC-966). A tunnel is an internet entry to
@@ -103,6 +104,11 @@ func (h *SSHTunnelSwitchHandler) put(w http.ResponseWriter, r *http.Request) {
 		httpError(w, errInvalidRequestBody, http.StatusBadRequest)
 		return
 	}
+	if !projectAdminMember(r) && want != (domain.SSHTunnelSwitch{}) {
+		h.record(r, projectID, want, domain.SSHTunnelSwitch{}, errSSHTunnelSwitchStaffOffOnly)
+		httpError(w, errSSHTunnelSwitchStaffOffOnly.Error(), http.StatusForbidden)
+		return
+	}
 	previous, saved, err := h.switches.SetSSHTunnelSwitch(r.Context(), projectID, want, user.ID)
 	h.record(r, projectID, want, previous, err)
 	if err != nil {
@@ -110,6 +116,17 @@ func (h *SSHTunnelSwitchHandler) put(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, sshTunnelSwitchResponseFor(r, saved))
+}
+
+// errSSHTunnelSwitchStaffOffOnly answers platform staff who are not an admin
+// of the project: they can close the door in an incident, never open it.
+var errSSHTunnelSwitchStaffOffOnly = errors.New("only an admin of the project can turn SSH tunnels on; platform staff can only turn them off")
+
+// projectAdminMember reports whether the caller is an admin of the project by
+// membership, which platform staff are not unless they also hold that role.
+func projectAdminMember(r *http.Request) bool {
+	access := custommw.ProjectAccessFromContext(r.Context())
+	return access != nil && access.Member != nil && auth.OrgRoleAtLeast(access.Member.Role, domain.OrgRoleAdmin)
 }
 
 // signedInSession reports whether a person's Studio session made the request,
