@@ -47,8 +47,6 @@ var (
 	ErrInstallFull  = errors.New("this install has no room for another preview right now; try again later or ask its operator")
 	ErrRemoving     = errors.New("this preview is being removed; push again once it is gone")
 	ErrNotFound     = errors.New("preview not found")
-	// ErrNotBuilding: the preview was settled, or moved on to another commit, by someone else first.
-	ErrNotBuilding = errors.New("the preview is no longer building this commit")
 	// ErrProjectNotServing: the project is suspended or going away, so it runs no new preview.
 	ErrProjectNotServing = errors.New("the project is suspended or being deleted, so it runs no previews")
 	// ErrNoContainer: the app has no container, so a preview of it could not be placed in one.
@@ -129,8 +127,7 @@ type Store interface {
 	MarkReady(ctx context.Context, projectID, id, deployedSHA string) error
 	// Fail records why the preview could not run, unless it is already being removed.
 	Fail(ctx context.Context, projectID, id, reason string) error
-	// FailBuilding is Fail for a preview that must still be building sha: ErrNotBuilding when another replica settled it
-	// or a newer commit took it over, ErrNotFound when it is gone or being removed.
+	// FailBuilding is Fail for a preview still building sha: ErrNotBuilding when it no longer is.
 	FailBuilding(ctx context.Context, projectID, id, sha, reason string) error
 	List(ctx context.Context, projectID, appID string) ([]*Preview, error)
 	// Count answers the project's previews, REMOVING ones included: they still hold a container.
@@ -824,29 +821,4 @@ func (s *Service) RemoveByNumber(ctx context.Context, projectID, appID string, n
 		return err
 	}
 	return s.Remove(ctx, projectID, appID, preview.ID)
-}
-
-// Ready records that the preview now serves deployedSHA and answers it, for its link.
-func (s *Service) Ready(ctx context.Context, projectID, appID, id, deployedSHA string) (*Preview, error) {
-	if err := s.store.MarkReady(ctx, projectID, id, deployedSHA); err != nil {
-		return nil, err
-	}
-	preview, err := s.store.Get(ctx, projectID, appID, id)
-	if err != nil {
-		return nil, err
-	}
-	if preview == nil {
-		return nil, ErrNotFound
-	}
-	return preview, nil
-}
-
-// Fail records why a preview could not be built or run.
-func (s *Service) Fail(ctx context.Context, projectID, id, reason string) error {
-	return s.store.Fail(ctx, projectID, id, reason)
-}
-
-// FailBuilding records a failed deploy of the commit the preview is still building; ErrNotBuilding when it no longer is.
-func (s *Service) FailBuilding(ctx context.Context, projectID, id, sha, reason string) error {
-	return s.store.FailBuilding(ctx, projectID, id, sha, reason)
 }

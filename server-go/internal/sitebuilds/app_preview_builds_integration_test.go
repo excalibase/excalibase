@@ -203,6 +203,31 @@ func claimsBuild(t *testing.T, store *sitebuilds.PostgresStore, id string) bool 
 	return false
 }
 
+// insertFinishedAppPreviewBuild writes a finished build of the preview, finished the given time ago, with or without a deploy.
+func insertFinishedAppPreviewBuild(t *testing.T, h *sitebuildstest.Harness, appID, preview, id, status, commit, deploy string, finished time.Duration) {
+	t.Helper()
+	if _, err := h.SQL().Exec(`INSERT INTO site_builds (id, kind, app_id, project_id, status, trigger, commit_sha, settings, cpu_millis, memory,
+		disk, timeout_seconds, project_concurrency, requested_by, app_preview_id, container_id, deploy_id, finished_at)
+		VALUES ($1, 'app', $2, $3, $4, 'preview', $5, '{}', 1, '1Gi', '1Gi', 1, 1, 'u', $6,
+		(SELECT container_id FROM apps WHERE project_id = $3 AND id = $2), NULLIF($7, ''), NOW() - make_interval(secs => $8))`,
+		id, appID, h.Project, status, commit, preview, deploy, finished.Seconds()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func waitingPreviewBuildIDs(t *testing.T, store *sitebuilds.PostgresStore, before time.Time) map[string]bool {
+	t.Helper()
+	builds, err := store.PreviewDeploysWaiting(context.Background(), before)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := map[string]bool{}
+	for _, build := range builds {
+		ids[build.ID] = true
+	}
+	return ids
+}
+
 // EXC-660: the deploys a restart cut the wait on are the finished builds whose preview still builds their commit.
 func TestPreviewDeploysWaiting_OnlyABuildWhosePreviewStillBuildsItsCommit(t *testing.T) {
 	h, appID, _, appPreview := previewsOfBothKinds(t)
@@ -216,47 +241,24 @@ func TestPreviewDeploysWaiting_OnlyABuildWhosePreviewStillBuildsItsCommit(t *tes
 	if _, err := h.SQL().Exec(`UPDATE app_previews SET status = 'BUILDING', deployed_sha = NULL WHERE id = $1`, appPreview); err != nil {
 		t.Fatal(err)
 	}
-	insert := func(id, status, commit, deploy string, finished time.Duration) {
-		t.Helper()
-		if _, err := h.SQL().Exec(`INSERT INTO site_builds (id, kind, app_id, project_id, status, trigger, commit_sha, settings, cpu_millis, memory,
-			disk, timeout_seconds, project_concurrency, requested_by, app_preview_id, container_id, deploy_id, finished_at)
-			VALUES ($1, 'app', $2, $3, $4, 'preview', $5, '{}', 1, '1Gi', '1Gi', 1, 1, 'u', $6,
-			(SELECT container_id FROM apps WHERE project_id = $3 AND id = $2), NULLIF($7, ''), NOW() - make_interval(secs => $8))`,
-			id, appID, h.Project, status, commit, appPreview, deploy, finished.Seconds()); err != nil {
-			t.Fatal(err)
-		}
+	insert := func(id, status, commit, deploy string) {
+		insertFinishedAppPreviewBuild(t, h, appID, appPreview, id, status, commit, deploy, time.Minute)
 	}
-	waiting := func() map[string]bool {
-		builds, err := store.PreviewDeploysWaiting(ctx, time.Now())
-		if err != nil {
-			t.Fatal(err)
-		}
-		ids := map[string]bool{}
-		for _, build := range builds {
-			ids[build.ID] = true
-		}
-		return ids
-	}
-	// Whatever the harness's own runs left is not under test: only these rows are.
-	insert("w-wanted", "SUCCEEDED", held.CommitSHA, "dep-1", time.Minute)
-	insert("w-other-commit", "SUCCEEDED", "another", "dep-2", time.Minute)
-	insert("w-no-deploy", "SUCCEEDED", held.CommitSHA, "", time.Minute)
-	insert("w-failed", "FAILED", held.CommitSHA, "dep-3", time.Minute)
-	got := waiting()
+	insert("w-wanted", "SUCCEEDED", held.CommitSHA, "dep-1")
+	insert("w-other-commit", "SUCCEEDED", "another", "dep-2")
+	insert("w-no-deploy", "SUCCEEDED", held.CommitSHA, "")
+	insert("w-failed", "FAILED", held.CommitSHA, "dep-3")
+	got := waitingPreviewBuildIDs(t, store, time.Now())
 	if !got["w-wanted"] || got["w-other-commit"] || got["w-no-deploy"] || got["w-failed"] {
 		t.Fatalf("waiting = %v", got)
 	}
-	if builds, _ := store.PreviewDeploysWaiting(ctx, time.Now().Add(-time.Hour)); len(builds) != 0 {
-		for _, build := range builds {
-			if build.ID == "w-wanted" {
-				t.Fatalf("a build finished a minute ago was listed for one finished before an hour ago")
-			}
-		}
+	if waitingPreviewBuildIDs(t, store, time.Now().Add(-time.Hour))["w-wanted"] {
+		t.Fatal("a build finished a minute ago was listed for one finished before an hour ago")
 	}
 	if err := apppreviews.NewPostgresStore(h.SQL()).MarkReady(ctx, h.Project, appPreview, held.CommitSHA); err != nil {
 		t.Fatal(err)
 	}
-	if waiting()["w-wanted"] {
+	if waitingPreviewBuildIDs(t, store, time.Now())["w-wanted"] {
 		t.Fatal("a preview already ready is still waited on")
 	}
 }
