@@ -276,7 +276,7 @@ func TestNonAdminCannotInvite(t *testing.T) {
 }
 
 func TestDeleteOrg_OwnerOnly(t *testing.T) {
-	r, _ := setupOrgRouter(t)
+	r, store := setupOrgRouter(t)
 
 	w := orgRequest(r, "POST", testOrgsPath, `{"name":"DelOrg","slug":"del-org"}`, testAliceID)
 	var org domain.Org
@@ -286,6 +286,14 @@ func TestDeleteOrg_OwnerOnly(t *testing.T) {
 	w2 := orgRequest(r, "DELETE", testOrgsSlash+org.ID, "", testBobID)
 	if w2.Code != http.StatusNotFound {
 		t.Errorf("non-member delete: got %d, want %d", w2.Code, http.StatusNotFound)
+	}
+
+	// An admin holds org:Update, not org:Delete
+	if err := store.AddOrgMember(t.Context(), &domain.OrgMember{OrgID: org.ID, UserID: testBobID, Role: domain.OrgRoleAdmin}); err != nil {
+		t.Fatalf("AddOrgMember: %v", err)
+	}
+	if w := orgRequest(r, "DELETE", testOrgsSlash+org.ID, "", testBobID); w.Code != http.StatusForbidden {
+		t.Errorf("admin delete: got %d, want %d", w.Code, http.StatusForbidden)
 	}
 
 	// Alice can delete
