@@ -22,10 +22,14 @@ func TestSSHTunnelSwitch_OnlyASessionMayFlipIt(t *testing.T) {
 			t.Errorf("%s: the refusal does not say a session is needed: %s", name, body)
 		}
 	}
-	if status, body := h.send(http.MethodGet, path, h.who(t, "orgAdminLegacyPAT").token, nil); status != http.StatusOK {
-		t.Errorf("an admin's access token can no longer read the switch: %d %s", status, body)
+	// The harness store keeps no switches, so a request that reaches the handler answers 503.
+	if status, body := h.send(http.MethodGet, path, h.who(t, "orgAdminLegacyPAT").token, nil); status != http.StatusServiceUnavailable {
+		t.Errorf("an admin's access token does not reach the read: %d %s", status, body)
 	}
-	if status, body := h.send(http.MethodPut, path, h.who(t, "orgAdmin").token, nil); status == http.StatusForbidden || status == http.StatusUnauthorized || status == http.StatusNotFound {
-		t.Errorf("an admin's session is refused: %d %s", status, body)
+	if status, body := h.send(http.MethodPut, path, h.who(t, "patBoundToOtherProject").token, nil); status != http.StatusNotFound {
+		t.Errorf("a token bound to another project is told more than not found: %d %s", status, body)
+	}
+	if status, body := h.send(http.MethodPut, path, h.who(t, "orgAdmin").token, nil); status != http.StatusServiceUnavailable {
+		t.Errorf("an admin's session does not reach the change: %d %s", status, body)
 	}
 }

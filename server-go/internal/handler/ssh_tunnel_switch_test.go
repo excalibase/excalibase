@@ -213,7 +213,7 @@ func TestPutSSHTunnelSwitch_RefusesBelowAdminAndWithoutAnAccount(t *testing.T) {
 		"developer":         {domain.OrgRoleDeveloper, true, http.StatusForbidden},
 		"viewer":            {domain.OrgRoleViewer, true, http.StatusForbidden},
 		"no membership":     {"", true, http.StatusForbidden},
-		"admin, no account": {domain.OrgRoleAdmin, false, http.StatusUnauthorized},
+		"admin, no account": {domain.OrgRoleAdmin, false, http.StatusForbidden},
 		"admin, signed in":  {domain.OrgRoleAdmin, true, http.StatusOK},
 		"owner, signed in":  {domain.OrgRoleOwner, true, http.StatusOK},
 		"an unknown role":   {"platform_admin", true, http.StatusForbidden},
@@ -260,5 +260,20 @@ func TestSSHTunnelSwitch_RefusesAMalformedProjectID(t *testing.T) {
 	r.ServeHTTP(w, req)
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("got %d", w.Code)
+	}
+}
+
+// The change is recorded under an account id; a session with none is refused.
+func TestPutSSHTunnelSwitch_RefusesASessionWithNoAccountID(t *testing.T) {
+	store := &fakeTunnelSwitches{}
+	r := chi.NewRouter()
+	r.Route("/api/projects/{projectId}/ssh-tunnel", NewSSHTunnelSwitchHandler(store, nil).Routes)
+	req := httptest.NewRequest(http.MethodPut, "/api/projects/proj-abc/ssh-tunnel/", strings.NewReader(`{"enabled":true,"tunnelIgnoresAllowList":false}`))
+	ctx := custommw.WithProjectAccess(req.Context(), &custommw.ProjectAccess{Member: &domain.OrgMember{Role: domain.OrgRoleAdmin}})
+	ctx = auth.SetToken(auth.SetUser(ctx, &domain.User{Active: true}), &domain.AccessToken{Scopes: auth.ScopeSession})
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req.WithContext(ctx))
+	if w.Code != http.StatusUnauthorized || len(store.sets) != 0 {
+		t.Fatalf("got %d, stored %v", w.Code, store.sets)
 	}
 }

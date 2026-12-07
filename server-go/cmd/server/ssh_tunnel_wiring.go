@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"net/http"
 
 	"github.com/go-chi/chi/v5"
 
@@ -21,13 +22,15 @@ func mountDatabaseDoors(r *chi.Mux, sqlStore storage.OrgStore, store storage.Ins
 }
 
 // mountSSHTunnelSwitch serves a project's SSH tunnel switch (EXC-966): reads
-// Developer+, changing it Admin+; unmounted while sshbastion is off.
+// Developer+, changing it Admin+ from a signed-in session only; unmounted
+// while sshbastion is off.
 func mountSSHTunnelSwitch(r *chi.Mux, sqlStore storage.OrgStore, store storage.InstanceStore, d *handlerDeps) {
 	tunnelSwitch := newSSHTunnelSwitchHandler(sqlStore)
 	r.Route("/api/projects/{projectId}/ssh-tunnel", func(r chi.Router) {
 		r.Use(features.Require(d.features, features.SSHBastion))
 		r.Use(custommw.TenantContext)
 		r.Use(auth.RequireAuth)
+		r.Use(sessionOnlyWrites)
 		r.Use(projectAccess(store, sqlStore, d)...)
 		r.Use(custommw.RequireProjectRole(domain.OrgRoleDeveloper, store, sqlStore))
 		r.Use(custommw.RequireProjectRoleForWrites(domain.OrgRoleAdmin, store, sqlStore))
@@ -48,4 +51,20 @@ func newSSHTunnelSwitchHandler(sqlStore any) *handler.SSHTunnelSwitchHandler {
 		return handler.NewSSHTunnelSwitchHandler(nil, audit)
 	}
 	return handler.NewSSHTunnelSwitchHandler(switches, audit)
+}
+
+// sessionOnlyWrites lets reads through and refuses a change made with anything
+// but a signed-in session, before the project is looked up. A token bound to
+// another project goes on to project access instead, which answers it 404 as
+// on every project route; the handler asks for a session again in any case.
+func sessionOnlyWrites(next http.Handler) http.Handler {
+	sessionOnly := auth.RequireSessionCredential(next)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		read := r.Method == http.MethodGet || r.Method == http.MethodHead
+		if read || !auth.TokenBoundToProject(auth.GetToken(r.Context()), chi.URLParam(r, "projectId")) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		sessionOnly.ServeHTTP(w, r)
+	})
 }

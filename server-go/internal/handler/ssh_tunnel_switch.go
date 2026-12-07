@@ -24,8 +24,11 @@ const (
 	maxSSHTunnelSwitchBody     = 1024
 	// errSSHTunnelSwitchAdminOnly answers a change from below the admin rung.
 	errSSHTunnelSwitchAdminOnly = "only an admin of the project can change the SSH tunnel switch"
-	sshTunnelEnabledField       = "enabled"
-	sshTunnelExceptionField     = "tunnelIgnoresAllowList"
+	// errSSHTunnelSwitchSessionOnly answers an access token or key: the switch
+	// opens a network path to a database, so a leaked one must not flip it.
+	errSSHTunnelSwitchSessionOnly = "this route requires a signed-in session"
+	sshTunnelEnabledField         = "enabled"
+	sshTunnelExceptionField       = "tunnelIgnoresAllowList"
 )
 
 // SSHTunnelSwitches is the slice of the store this handler uses.
@@ -82,12 +85,16 @@ func (h *SSHTunnelSwitchHandler) put(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if !signedInSession(r) {
+		httpError(w, errSSHTunnelSwitchSessionOnly, http.StatusForbidden)
+		return
+	}
 	if !callerMayChangeDBEndpoint(r) {
 		httpError(w, errSSHTunnelSwitchAdminOnly, http.StatusForbidden)
 		return
 	}
 	user := auth.GetUser(r.Context())
-	if user == nil || user.ID == "" {
+	if user.ID == "" {
 		httpError(w, errUnauthorized, http.StatusUnauthorized)
 		return
 	}
@@ -103,6 +110,13 @@ func (h *SSHTunnelSwitchHandler) put(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, sshTunnelSwitchResponseFor(r, saved))
+}
+
+// signedInSession reports whether a person's Studio session made the request,
+// not an access token, a key or a service principal.
+func signedInSession(r *http.Request) bool {
+	user := auth.GetUser(r.Context())
+	return user != nil && !user.IsService() && auth.IsSessionToken(auth.GetToken(r.Context()))
 }
 
 // project is the path's project id, once the handler has a store to ask.
