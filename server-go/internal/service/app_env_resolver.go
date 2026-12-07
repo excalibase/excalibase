@@ -93,7 +93,9 @@ func (r *AppEnvResolver) databaseLogin(projectID, databaseName string) (database
 	if inst == nil || inst.NoDatabase || inst.DatabaseName == "" {
 		return databaseLogin{}, errors.New("the project has no database")
 	}
-	if inst.DatabaseName != databaseName {
+	// With the container's databases wired, every name goes through them, so a name the first database
+	// shares with another is refused at deploy too.
+	if r.databases != nil || inst.DatabaseName != databaseName {
 		if inst, err = r.containerDatabase(projectID, databaseName); err != nil {
 			return databaseLogin{}, err
 		}

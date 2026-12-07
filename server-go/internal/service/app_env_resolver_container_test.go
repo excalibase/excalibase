@@ -76,3 +76,11 @@ func TestAppEnvResolverChecksTheSecondDatabasesOwnState(t *testing.T) {
 		t.Errorf("a second database still being built must be refused, got %q (%v)", got, err)
 	}
 }
+
+func TestAppEnvResolverRefusesTheFirstDatabasesNameOnceASecondSharesIt(t *testing.T) {
+	resolver, f := containerResolverWith(t, true)
+	f.addDatabase(t, f.containerA, "proj-third1", resolverDatabase, appDBOrg+"-proj-third1")
+	if got, err := resolver.ResolveReference(appDBFirst, refTo(resolverDatabase)); err == nil {
+		t.Errorf("a name the first database shares with another was resolved to %s", got)
+	}
+}
