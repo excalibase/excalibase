@@ -134,6 +134,10 @@ auth = http.get("auth") or {}
 bearer = auth.get("bearer") or {}
 if set(auth) != {"bearer"} or "accessControl" in http:
     failures.append(f"zot auth is {sorted(auth)} (accessControl: {'accessControl' in http}), want bearer tokens only")
+# Buildpacks build onto a run image whose manifest is Docker's, and the built image keeps that type: zot
+# answers such a manifest 415 unless told to take it.
+if "docker2s2" not in (http.get("compat") or []):
+    failures.append("zot refuses Docker-schema manifests (http.compat lacks docker2s2), which a Buildpacks build pushes")
 penv = prov["environment"]
 if bearer.get("service") != penv.get("APP_REGISTRY_HOST") or not penv.get("APP_REGISTRY_HOST"):
     failures.append(f"zot serves {bearer.get('service')!r}, provisioning signs for {penv.get('APP_REGISTRY_HOST')!r}")

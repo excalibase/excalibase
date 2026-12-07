@@ -18,21 +18,21 @@ BSTATE=$(python3 -c 'import sys,urllib.parse as u;print(u.parse_qs(u.urlparse(sy
 bcb=$(c -b "$BJAR" -o /dev/null -w '%{http_code}' "https://studio.localhost:$PORT/api/sites/github/callback?code=smoke-code&state=$BSTATE")
 [ "$bcb" = 302 ] && ok "GitHub sign-in for the app came back to Studio" || ko "app sign-in callback: $bcb"
 
-app_builder=dockerfile
-[ "${APP_SANDBOX:-runsc}" = none ] && app_builder=buildpacks
+# The step that runs the repository's code: BuildKit, or the Buildpacks build phase.
+app_builder=dockerfile; app_step=buildkit
+[ "${APP_SANDBOX:-runsc}" = none ] && { app_builder=buildpacks; app_step=buildpacks; }
 bcon=$(api -X PUT "$AB/$BUILT/git" -w ' %{http_code}' \
   -d "{\"repositoryId\":777,\"repository\":\"acme/site\",\"settings\":{\"branch\":\"main\",\"rootDir\":\"app\",\"builder\":\"$app_builder\"}}")
 case "$bcon" in *" 200") ok "the repository was connected to the app ($app_builder)" ;; *) ko "app connect: ${bcon:0:400}" ;; esac
 
-# Seen while it runs: every step under the sandbox runtime, on the build's own network.
+# Seen while it runs: the step that runs the repository's code, under the sandbox runtime, on the build's own network.
 bst=; ABUILD=; app_runtime=
 for i in $(seq 300); do
   BL=$(api "$AB/$BUILT/builds")
   ABUILD=$(echo "$BL" | json '(d if isinstance(d,list) else d.get("builds",[]))[0]["id"]')
   bst=$(echo "$BL" | json '(d if isinstance(d,list) else d.get("builds",[]))[0]["status"]')
   if [ -z "$app_runtime" ] && [ -n "$ABUILD" ]; then
-    step=$($DOCKER ps -a --filter "label=excalibase.build=$ABUILD" --filter label=excalibase.component=app-build --format '{{.Names}}' | head -1)
-    [ -n "$step" ] && app_runtime=$($DOCKER inspect "$step" --format '{{.HostConfig.Runtime}} {{.HostConfig.NetworkMode}} {{.HostConfig.ReadonlyRootfs}}' 2>/dev/null)
+    app_runtime=$($DOCKER inspect "excalibase-build-$ABUILD-$app_step" --format '{{.HostConfig.Runtime}} {{.HostConfig.NetworkMode}} {{.HostConfig.ReadonlyRootfs}}' 2>/dev/null)
   fi
   case "$bst" in SUCCEEDED|FAILED|CANCELLED) break ;; esac
   sleep 3
@@ -40,7 +40,7 @@ done
 BDETAIL=$(api "$AB/$BUILT/builds/$ABUILD")
 want_rt=${APP_SANDBOX:-runsc}
 if [ "${app_runtime#* }" = "excalibase-net-build-$ABUILD true" ] && { [ "$want_rt" = none ] || [ "${app_runtime%% *}" = "$want_rt" ]; }; then
-  ok "the app build's steps ran under ${app_runtime%% *} (sandbox $want_rt), on the build's own network, read-only root"
+  ok "the app build's $app_step step ran under ${app_runtime%% *} (sandbox $want_rt), on the build's own network, read-only root"
 else
   ko "app build step: '${app_runtime:-never seen}'"
 fi
@@ -69,6 +69,5 @@ echo "$BDETAIL" | grep -q 'ghs_smoke_clone' && ko "the clone token reached the a
 spooled=$($DOCKER exec excalibase-provisioning sh -c 'ls -A "$APP_BUILD_SPOOL_PATH" | wc -l' 2>&1)
 [ "$spooled" = 0 ] && ok "the publish left nothing on its spool" || ko "the app build spool holds: $spooled"
 
-# The app's own image still runs: a failed pull of the built one took nothing down.
-adel=$(api -X DELETE "$AB/$BUILT" -o /dev/null -w '%{http_code}')
+adel=$(api -X DELETE "$AB/$BUILT/" -d '{"confirmDeleteDisk":true}' -o /dev/null -w '%{http_code}')
 case "$adel" in 2*) ok "the built app was deleted" ;; *) ko "delete of the built app answered $adel" ;; esac
