@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
 	"github.com/go-chi/chi/v5"
@@ -49,10 +50,68 @@ func tunnelSwitchCall(h *SSHTunnelSwitchHandler, method, body, role string, sign
 	}
 	if signedIn {
 		req = asUser(req, "user")
+		req = req.WithContext(auth.SetToken(req.Context(), &domain.AccessToken{Scopes: auth.ScopeSession}))
 	}
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 	return w
+}
+
+// The switch opens a network path to a database, so only the session Studio
+// signs in with may flip it: a leaked token or key must not. The handler asks
+// for itself, whatever the route's middleware did.
+func TestPutSSHTunnelSwitch_AcceptsOnlyASignedInSession(t *testing.T) {
+	const on = `{"enabled":true,"tunnelIgnoresAllowList":false}`
+	service := &domain.User{ID: "svc-1", Role: "user", Active: true, Kind: domain.UserKindService}
+	admin := &domain.User{ID: "u1", Role: "user", Active: true}
+	cases := map[string]struct {
+		user  *domain.User
+		token *domain.AccessToken
+		want  int
+	}{
+		"a session":                             {admin, &domain.AccessToken{Scopes: auth.ScopeSession}, http.StatusOK},
+		"an access token with every scope":      {admin, &domain.AccessToken{Scopes: "projects:read,projects:write,admin"}, http.StatusForbidden},
+		"a legacy access token with no scopes":  {admin, &domain.AccessToken{}, http.StatusForbidden},
+		"an access token bound to this project": {admin, &domain.AccessToken{Scopes: "projects:write", ProjectID: "proj-abc"}, http.StatusForbidden},
+		"a scope that only looks like session":  {admin, &domain.AccessToken{Scopes: "sessions,session:read"}, http.StatusForbidden},
+		"a service key":                         {service, &domain.AccessToken{Scopes: "service"}, http.StatusForbidden},
+		"a service principal with a session":    {service, &domain.AccessToken{Scopes: auth.ScopeSession}, http.StatusForbidden},
+		"no credential on the request":          {admin, nil, http.StatusForbidden},
+	}
+	for name, tc := range cases {
+		store := &fakeTunnelSwitches{}
+		audit := &recordingAudit{}
+		r := chi.NewRouter()
+		r.Route("/api/projects/{projectId}/ssh-tunnel", NewSSHTunnelSwitchHandler(store, audit).Routes)
+		req := httptest.NewRequest(http.MethodPut, "/api/projects/proj-abc/ssh-tunnel/", strings.NewReader(on))
+		ctx := custommw.WithProjectAccess(req.Context(), &custommw.ProjectAccess{Member: &domain.OrgMember{Role: domain.OrgRoleOwner}})
+		ctx = auth.SetUser(ctx, tc.user)
+		if tc.token != nil {
+			ctx = auth.SetToken(ctx, tc.token)
+		}
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req.WithContext(ctx))
+		if w.Code != tc.want || (len(store.sets) == 1) != (tc.want == http.StatusOK) {
+			t.Errorf("%s: %d %s, stored %v", name, w.Code, w.Body.String(), store.sets)
+		}
+		if tc.want == http.StatusForbidden && !strings.Contains(w.Body.String(), "signed-in session") {
+			t.Errorf("%s: the refusal does not say a session is needed: %s", name, w.Body.String())
+		}
+	}
+}
+
+// Reading the switch stays open to a developer's access token.
+func TestGetSSHTunnelSwitch_DoesNotNeedASession(t *testing.T) {
+	r := chi.NewRouter()
+	r.Route("/api/projects/{projectId}/ssh-tunnel", NewSSHTunnelSwitchHandler(&fakeTunnelSwitches{}, nil).Routes)
+	req := httptest.NewRequest(http.MethodGet, "/api/projects/proj-abc/ssh-tunnel/", nil)
+	ctx := custommw.WithProjectAccess(req.Context(), &custommw.ProjectAccess{Member: &domain.OrgMember{Role: domain.OrgRoleDeveloper}})
+	ctx = auth.SetToken(auth.SetUser(ctx, &domain.User{ID: "u1", Active: true}), &domain.AccessToken{Scopes: "projects:read"})
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req.WithContext(ctx))
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET with an access token: %d %s", w.Code, w.Body.String())
+	}
 }
 
 func tunnelSwitchBody(t *testing.T, w *httptest.ResponseRecorder) map[string]any {

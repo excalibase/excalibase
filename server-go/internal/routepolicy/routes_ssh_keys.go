@@ -17,5 +17,5 @@ const sshTunnelSwitchPattern = "/api/projects/{projectId}/ssh-tunnel/"
 // opening the public port does.
 var sshTunnelRows = []Row{
 	{Methods: get, Pattern: sshTunnelSwitchPattern, Auth: AuthSession, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleDeveloper, Discloses: NoSecret, Note: "whether SSH tunnels to this database are on and whether they ignore its allow-list; no key, address or person; 404 while sshbastion is off (EXC-966)", Database: true, MySQL: true},
-	{Methods: put, Pattern: sshTunnelSwitchPattern, Trust: trustExempt, TrustWhy: whyDatabasePort, Auth: AuthSession, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleAdmin, Note: "turning SSH tunnels on, or letting them ignore the allow-list, is an admin decision; both settings are named on every change; off by default; audited", Database: true, MySQL: true},
+	{Methods: put, Pattern: sshTunnelSwitchPattern, Trust: trustExempt, TrustWhy: whyDatabasePort, Auth: AuthSession, SessionOnly: true, Unrestricted: true, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleAdmin, Note: "turning SSH tunnels on, or letting them ignore the allow-list, is an admin decision; it opens a network path to the database, so a signed-in session only: no access token or key; both settings are named on every change; off by default; audited", Database: true, MySQL: true},
 }
