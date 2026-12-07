@@ -28,6 +28,7 @@ func retryServiceOn(t *testing.T, pg *postgres.Store, mock *k8s.MockClient, now 
 	svc.SetBackupPurger(newTestPurger(deleter))
 	svc.SetBackupCredentials(newTestIssuer(t, &recordingMinter{}, deleter))
 	svc.SetFailedRetry(pg, pg)
+	svc.SetContainerStore(pg)
 	svc.SetRetryClock(func() time.Time { return *now })
 	return svc
 }
