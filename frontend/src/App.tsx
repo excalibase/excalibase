@@ -21,6 +21,7 @@ const DashboardPage = lazy(() => import('./pages/DashboardPage').then(m => ({ de
 const OrgsPage = lazy(() => import('./pages/OrgsPage').then(m => ({ default: m.OrgsPage })));
 const OrgDetailPage = lazy(() => import('./pages/OrgDetailPage').then(m => ({ default: m.OrgDetailPage })));
 const InstancesPage = lazy(() => import('./pages/InstancesPage').then(m => ({ default: m.InstancesPage })));
+const ProjectContainerPage = lazy(() => import('./pages/ProjectContainerPage').then(m => ({ default: m.ProjectContainerPage })));
 const AddDatabaseRoute = lazy(() => import('./pages/V2CreateRoutes').then(m => ({ default: m.AddDatabaseRoute })));
 const InstanceDetailPage = lazy(() => import('./pages/InstanceDetailPage').then(m => ({ default: m.InstanceDetailPage })));
 const NewProjectRoute = lazy(() => import('./pages/V2CreateRoutes').then(m => ({ default: m.NewProjectRoute })));
@@ -111,6 +112,7 @@ export default function App() {
             <Route path="/orgs" element={<OrgsPage />} />
             <Route path="/orgs/:orgId" element={<OrgDetailPage />} />
             <Route path="/instances" element={<InstancesPage />} />
+            <Route path="/projects/:projectId" element={<ProjectContainerPage />} />
             <Route path="/provision" element={<NewProjectRoute />} />
             <Route path="/admin" element={<AdminRouteGuard><PlatformAdminPage /></AdminRouteGuard>} />
             <Route path="/admin/users/:userId" element={<AdminRouteGuard><FeatureGate feature="studio_v2"><AdminUserDetailPage /></FeatureGate></AdminRouteGuard>} />
