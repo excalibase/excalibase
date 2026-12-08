@@ -19,8 +19,9 @@ import (
 	"sigs.k8s.io/yaml"
 )
 
+var natsBoxImage = imagepull.Mirrored("natsio/nats-box:0.14.5@sha256:0784ab710aefaf6ef037ed797ee7dcde613c6ad208c4dbff1945fc7c1b5b5375")
+
 const (
-	natsBoxImage     = "natsio/nats-box:0.14.5@sha256:0784ab710aefaf6ef037ed797ee7dcde613c6ad208c4dbff1945fc7c1b5b5375"
 	singleHostFile   = "../../../deploy/single-host/compose.yaml"
 	streamInitName   = "nats-stream-init"
 	rollupHeader     = "Nats-Rollup"
