@@ -329,28 +329,6 @@ func (s *AppDeployService) RedeployApp(ctx context.Context, projectID, appID, de
 	return s.RedeployAppAs(ctx, projectID, appID, deployID, apphost.DeployOrigin{Actor: actor})
 }
 
-// RedeployAppAs rolls a deploy's frozen config out again as a new deploy. It
-// never touches the app record — the source deploy's config is what runs,
-// even if the app has since been edited. A pinned source runs its digest
-// again, so this is also the rollback; the commit stays the source's.
-func (s *AppDeployService) RedeployAppAs(ctx context.Context, projectID, appID, deployID string, origin apphost.DeployOrigin) (*apphost.Deploy, error) {
-	return s.underLease(ctx, projectID, appID, func(app *apphost.App) (*apphost.Deploy, func(), error) {
-		source, err := s.deploys.Get(projectID, appID, deployID)
-		if err != nil {
-			return nil, nil, fmt.Errorf("look up deploy: %w", err)
-		}
-		if source == nil {
-			return nil, nil, apphost.ErrDeployNotFound
-		}
-		if err := s.refuseSweptImage(app, source); err != nil {
-			return nil, nil, err
-		}
-		origin.CommitSHA = source.CommitSHA
-		meta := deployMeta{origin: origin, imageRef: source.ImageRef, digest: source.Digest, redeployOf: source.ID}
-		return s.rollout(context.WithoutCancel(ctx), app, source.Config, meta)
-	})
-}
-
 // GetDeploy reads one deploy of the app, for a caller polling it until it finishes.
 func (s *AppDeployService) GetDeploy(projectID, appID, deployID string) (*apphost.Deploy, error) {
 	if _, err := s.lookupApp(projectID, appID); err != nil {

@@ -47,7 +47,7 @@ func switchBackResult(svc *AppDeployService, app *apphost.App, target string) (S
 	if err != nil || current == nil {
 		return SwitchBackResult{}, fmt.Errorf("read the app: %v", err)
 	}
-	return svc.SwitchBackApp(context.Background(), app.ProjectID, app.ID, target, current.Version, apphost.DeployOrigin{Actor: "dev-3", Source: apphost.DeploySourceStudio})
+	return svc.SwitchBackApp(context.Background(), app.ProjectID, app.ID, target, current.Version, apphost.DeployOrigin{Actor: "dev-3", Source: apphost.DeploySourceStudio}, false)
 }
 
 const oldImage = "registry.test/storefront@sha256:1111111111111111111111111111111111111111111111111111111111111111"
@@ -156,7 +156,7 @@ func TestSwitchBack_EveryReaderOfTheServingDeployFollowsTheSwitch(t *testing.T) 
 
 func TestSwitchBack_AStaleVersionIsRefusedBeforeTrafficMoves(t *testing.T) {
 	svc, _, kube, app, first, _ := switchedApp(t, true)
-	_, err := svc.SwitchBackApp(context.Background(), app.ProjectID, app.ID, first, 1, apphost.DeployOrigin{})
+	_, err := svc.SwitchBackApp(context.Background(), app.ProjectID, app.ID, first, 1, apphost.DeployOrigin{}, false)
 	if !errors.Is(err, apphost.ErrAppVersionConflict) {
 		t.Fatalf("err %v", err)
 	}
