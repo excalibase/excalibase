@@ -374,10 +374,13 @@ func (c *Client) requireOutgoingSlotOwned(ctx context.Context, namespace, name, 
 	return nil
 }
 
-// clearStandbyOfReadySlot refuses a slot whose copies are not all ready and removes its standby time,
-// returning what it was.
-func (c *Client) clearStandbyOfReadySlot(ctx context.Context, namespace, name string, want *appsv1.Deployment) (string, error) {
-	before := ""
+// slotTimes are the annotations that limit how long a slot runs: a standby's stop time and a canary's hold.
+var slotTimes = []string{standbyUntilAnnotation, canaryUntilAnnotation}
+
+// clearStandbyOfReadySlot refuses a slot whose copies are not all ready and removes its standby time and its canary
+// hold, returning what they were.
+func (c *Client) clearStandbyOfReadySlot(ctx context.Context, namespace, name string, want *appsv1.Deployment) (map[string]string, error) {
+	var before map[string]string
 	err := c.updateAppDeployment(ctx, namespace, name, func(dep *appsv1.Deployment) error {
 		if !ownsApp(dep.Labels, want.Labels[AppLabelApp]) {
 			return fmt.Errorf(errSlotForeignOwner, ErrAppRollout, name)
@@ -388,22 +391,27 @@ func (c *Client) clearStandbyOfReadySlot(ctx context.Context, namespace, name st
 		if dep.Spec.Replicas == nil || *dep.Spec.Replicas == 0 || !converged(dep) {
 			return fmt.Errorf("%w: %s has no ready copies to send traffic to", ErrAppRollout, name)
 		}
-		before = dep.Annotations[standbyUntilAnnotation]
-		delete(dep.Annotations, standbyUntilAnnotation)
+		before = map[string]string{}
+		for _, key := range slotTimes {
+			if value, has := dep.Annotations[key]; has {
+				before[key] = value
+				delete(dep.Annotations, key)
+			}
+		}
 		return nil
 	})
 	return before, err
 }
 
-func (c *Client) restoreStandby(ctx context.Context, namespace, name, standbyUntil string) {
-	if standbyUntil == "" {
+func (c *Client) restoreStandby(ctx context.Context, namespace, name string, times map[string]string) {
+	if len(times) == 0 {
 		return
 	}
 	err := c.updateAppDeployment(ctx, namespace, name, func(dep *appsv1.Deployment) error {
 		if dep.Annotations == nil {
 			dep.Annotations = map[string]string{}
 		}
-		dep.Annotations[standbyUntilAnnotation] = standbyUntil
+		maps.Copy(dep.Annotations, times)
 		return nil
 	})
 	if err != nil {
