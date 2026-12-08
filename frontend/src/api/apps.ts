@@ -90,6 +90,9 @@ export interface App {
   // How a deploy reaches traffic, and how long a blue-green switch keeps the old copies warm (EXC-918).
   deployStrategy?: DeployStrategy;
   standbyMinutes?: number;
+  // A canary's share of traffic (1 to 50, 0 = one copy) and how long it runs before it is aborted (EXC-919).
+  canaryPercent?: number;
+  canaryHoldMinutes?: number;
   replicas: number;
   disk?: AppDisk;
   tier: TierType;
@@ -142,7 +145,8 @@ export interface ImageWatch {
   error?: string;
 }
 
-export type DeployStatus = 'pending' | 'rolling' | 'succeeded' | 'failed' | 'superseded';
+// canary: a few new copies take a share of the traffic until a promote or an abort (EXC-919).
+export type DeployStatus = 'pending' | 'rolling' | 'succeeded' | 'failed' | 'superseded' | 'canary' | 'aborted';
 
 // Where a deploy was asked for: Studio, the API (CI or a script), the image watcher, or a git build.
 export type DeploySource = 'studio' | 'api' | 'image-watcher' | 'git-build';
@@ -164,18 +168,23 @@ export interface PreDeployRun {
   output?: string;
 }
 
-export type DeployStrategy = '' | 'rolling' | 'blue-green';
+export type DeployStrategy = '' | 'rolling' | 'blue-green' | 'canary';
 
 // How a deploy reached traffic (EXC-918): the kind it ran as, where it is, and why a strategy was not used.
 export interface StrategyReport {
-  kind: 'rolling' | 'blue-green';
-  phase?: 'preparing' | 'standby' | 'switched' | 'retired' | 'aborted';
+  kind: 'rolling' | 'blue-green' | 'canary';
+  phase?: 'preparing' | 'standby' | 'switched' | 'retired' | 'aborted' | 'canary';
   standbyUntil?: string;
   // The deploy whose copies stay warm in the other slot: the one a switch back goes to.
   standbyDeployId?: string;
   // When traffic was last sent back to this deploy inside its window.
   switchedBackAt?: string;
   unavailable?: string;
+  // A canary (EXC-919): its share, its copies, when it is aborted unless promoted, and why it ended unpromoted.
+  canaryPercent?: number;
+  canaryCopies?: number;
+  canaryUntil?: string;
+  abortReason?: string;
 }
 
 // How a deploy went beyond its status (EXC-907): where it stopped, what the
@@ -317,6 +326,8 @@ export interface DeployPolicy {
   // Sent only when the install offers blue-green.
   deployStrategy?: DeployStrategy;
   standbyMinutes?: number;
+  canaryPercent?: number;
+  canaryHoldMinutes?: number;
 }
 
 export const setDeployPolicy = async (
@@ -372,6 +383,22 @@ export const redeployApp = async (
   deployId: string,
 ): Promise<Deploy> =>
   (await api.post<Deploy>(`${appsBase(projectId)}/${appId}/deploys/${deployId}/redeploy`)).data;
+
+// Ends a canary (EXC-919): a promote at the app's version makes it serve everything, an abort sends all back.
+export const promoteCanary = async (
+  projectId: string,
+  appId: string,
+  deployId: string,
+  version: number,
+): Promise<Deploy> =>
+  (
+    await api.post<Deploy>(`${appsBase(projectId)}/${appId}/deploys/${deployId}/promote`, undefined, {
+      headers: { 'If-Match': String(version) },
+    })
+  ).data;
+
+export const abortCanary = async (projectId: string, appId: string, deployId: string): Promise<Deploy> =>
+  (await api.post<Deploy>(`${appsBase(projectId)}/${appId}/deploys/${deployId}/abort`)).data;
 
 // Sends traffic back to the deploy kept warm in the other slot (EXC-918); it answers the deploy that serves again.
 // With allowRestart a version whose copies are gone is redeployed instead, and the answer is that new deploy.
@@ -570,6 +597,21 @@ export const useSwitchBackApp = (projectId: string, appId: string) => {
     // The app record follows the version that serves, so the app is read again with the history.
     onSettled: () => qc.invalidateQueries({ queryKey: appKey(projectId, appId) }),
     onSuccess: () => qc.invalidateQueries({ queryKey: deploysKey(projectId, appId) }),
+  });
+};
+
+// A promote or an abort of a canary; both move what serves, so the app and its history are read again.
+export const useEndCanary = (projectId: string, appId: string) => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ deployId, action }: { deployId: string; action: 'promote' | 'abort' }) =>
+      action === 'promote'
+        ? promoteCanary(projectId, appId, deployId, (await getApp(projectId, appId)).version)
+        : abortCanary(projectId, appId, deployId),
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: appKey(projectId, appId) });
+      qc.invalidateQueries({ queryKey: deploysKey(projectId, appId) });
+    },
   });
 };
 

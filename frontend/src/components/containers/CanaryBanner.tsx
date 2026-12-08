@@ -1,0 +1,95 @@
+import { useEffect, useRef, useState } from 'react';
+import { apiErrorMessage, useEndCanary, type Deploy } from '../../api/apps';
+import { useFeatureEnabled } from '../../hooks/useDeploymentMode';
+import { useProjectRole } from '../../hooks/useProjectRole';
+import { primaryButton, secondaryButton } from './ContainerBits';
+
+// A running canary (EXC-919): its share of traffic, when it ends by itself, and Promote and Abort. Abort is
+// always offered, so a canary left running after the install switched canary deploys off can still be stopped.
+export function CanaryBanner({ deploy }: { readonly deploy: Deploy }) {
+  const { enabled: promoteOffered } = useFeatureEnabled('app_canary');
+  const { canDevelop } = useProjectRole(deploy.projectId);
+  const end = useEndCanary(deploy.projectId, deploy.appId);
+  const [asking, setAsking] = useState(false);
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (asking) cancelRef.current?.focus();
+  }, [asking]);
+  if (deploy.status !== 'canary') return null;
+  const strategy = deploy.spec?.report?.strategy;
+  const until = strategy?.canaryUntil ? new Date(strategy.canaryUntil).toLocaleTimeString() : '';
+  const copies = strategy?.canaryCopies ?? 1;
+  return (
+    <div
+      className="space-y-2 rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2"
+      data-testid="canary-banner"
+    >
+      <p className="text-sm text-text-primary">
+        Canary: the new version takes about {strategy?.canaryPercent ?? '?'}% of the traffic, from {copies}{' '}
+        {copies === 1 ? 'copy' : 'copies'} beside the ones that serve.
+        {until && ` Unless promoted, it is aborted by itself at ${until}.`} A visitor&apos;s open connection
+        stays on the copy it reached.
+      </p>
+      {canDevelop && !asking && (
+        <div className="flex items-center gap-2">
+          {promoteOffered && (
+            <button
+              type="button"
+              className={primaryButton}
+              disabled={end.isPending}
+              onClick={() => setAsking(true)}
+              data-testid="canary-promote-ask"
+            >
+              Promote
+            </button>
+          )}
+          <button
+            type="button"
+            className={secondaryButton}
+            disabled={end.isPending}
+            onClick={() => end.mutate({ deployId: deploy.id, action: 'abort' })}
+            data-testid="canary-abort"
+          >
+            Abort
+          </button>
+        </div>
+      )}
+      {canDevelop && asking && (
+        <div className="flex items-center justify-between gap-3">
+          <p className="text-sm text-text-primary">
+            Send all traffic to the new version? Its copies grow to the app&apos;s count first; the old version
+            stays warm afterwards so you can switch back.
+          </p>
+          <div className="flex items-center gap-2 flex-shrink-0">
+            <button
+              ref={cancelRef}
+              type="button"
+              className={secondaryButton}
+              onClick={() => setAsking(false)}
+              data-testid="canary-promote-cancel"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className={primaryButton}
+              disabled={end.isPending}
+              onClick={() => {
+                setAsking(false);
+                end.mutate({ deployId: deploy.id, action: 'promote' });
+              }}
+              data-testid="canary-promote-confirm"
+            >
+              Promote
+            </button>
+          </div>
+        </div>
+      )}
+      {end.error != null && (
+        <p role="alert" className="text-sm text-red-400" data-testid="canary-error">
+          {apiErrorMessage(end.error, 'The canary could not be ended')}
+        </p>
+      )}
+    </div>
+  );
+}

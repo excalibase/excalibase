@@ -37,6 +37,19 @@ interface Props {
 
 // How a deploy of this app is run: a command that must pass before anything
 // switches, and how long the new copies get to become healthy.
+// The canary share and hold as sent, or why they are refused; empty boxes send the defaults.
+function canarySettings(percentText: string, holdText: string) {
+  const canaryPercent = toSeconds(percentText);
+  const canaryHoldMinutes = toSeconds(holdText);
+  if (canaryPercent !== 0 && !(Number.isInteger(canaryPercent) && canaryPercent >= 1 && canaryPercent <= 50)) {
+    return { refusal: 'The canary share must be between 1 and 50 percent, or empty for one copy.' };
+  }
+  if (canaryHoldMinutes !== 0 && !(Number.isInteger(canaryHoldMinutes) && canaryHoldMinutes >= 5 && canaryHoldMinutes <= 120)) {
+    return { refusal: 'The canary hold must be between 5 and 120 minutes, or empty for 30.' };
+  }
+  return { settings: { canaryPercent, canaryHoldMinutes } };
+}
+
 export function DeployPolicyCard({ app, canEdit }: Props) {
   const save = useSetDeployPolicy(app.projectId, app.id);
   const [command, setCommand] = useState((app.preDeployCommand ?? []).join('\n'));
@@ -50,8 +63,13 @@ export function DeployPolicyCard({ app, canEdit }: Props) {
   const standbyMax = useStandbyMaxMinutes();
   const [strategy, setStrategy] = useState<DeployStrategy>(app.deployStrategy ?? '');
   const [standby, setStandby] = useState(app.standbyMinutes ? String(app.standbyMinutes) : '');
+  const { enabled: canaryOffered } = useFeatureEnabled('app_canary');
+  const [canaryPercent, setCanaryPercent] = useState(app.canaryPercent ? String(app.canaryPercent) : '');
+  const [canaryHold, setCanaryHold] = useState(app.canaryHoldMinutes ? String(app.canaryHoldMinutes) : '');
+  const showCanary = canaryOffered || (app.deployStrategy ?? '') === 'canary';
   // A saved blue-green stays visible after an install switches the feature off, so it is never a hidden setting.
-  const showStrategy = strategyOffered || (app.deployStrategy ?? '') === 'blue-green';
+  const showStrategy =
+    strategyOffered || (app.deployStrategy ?? '') === 'blue-green' || (app.deployStrategy ?? '') === 'canary';
   const [problem, setProblem] = useState<string>();
   const [saved, setSaved] = useState(false);
 
@@ -73,13 +91,17 @@ export function DeployPolicyCard({ app, canEdit }: Props) {
       )
         ? `The standby must be between 1 and ${standbyMax} minutes, or empty for the default.`
         : undefined;
+    const canary = strategy === 'canary' ? canarySettings(canaryPercent, canaryHold) : undefined;
     const refusal =
       rangeError('The pre-deploy time limit', policy.preDeployTimeoutSeconds, PREDEPLOY_TIMEOUT) ??
       rangeError('The deploy time limit', policy.deployTimeoutSeconds, DEPLOY_TIMEOUT) ??
-      standbyRefusal;
+      standbyRefusal ??
+      canary?.refusal;
     setProblem(refusal);
     if (refusal) return;
-    const sent = showStrategy ? { ...policy, deployStrategy: strategy, standbyMinutes } : policy;
+    const sent = showStrategy
+      ? { ...policy, deployStrategy: strategy, standbyMinutes, ...(canary?.settings ?? {}) }
+      : policy;
     save.mutate({ version: app.version, policy: sent }, { onSuccess: () => setSaved(true) });
   };
 
@@ -154,6 +176,7 @@ export function DeployPolicyCard({ app, canEdit }: Props) {
             >
               <option value="">Rolling update (default)</option>
               <option value="blue-green">Blue-green</option>
+              {showCanary && <option value="canary">Canary</option>}
             </select>
             <span className="block text-xs text-text-tertiary" data-testid="strategy-help">
               Blue-green starts the new version beside the old one and moves all traffic at once
@@ -174,6 +197,45 @@ export function DeployPolicyCard({ app, canEdit }: Props) {
               onChange={(event) => setStandby(event.target.value)}
               data-testid="standby-minutes"
             />
+          </label>
+        </div>
+      )}
+      {showStrategy && strategy === 'canary' && (
+        <div className="grid gap-4 sm:grid-cols-2">
+          <label className="block space-y-1">
+            <span className="text-sm font-medium text-text-primary">Canary share (%)</span>
+            <input
+              type="number"
+              className={inputClass}
+              value={canaryPercent}
+              placeholder="one copy"
+              min={1}
+              max={50}
+              disabled={!canEdit}
+              onChange={(event) => setCanaryPercent(event.target.value)}
+              data-testid="canary-percent"
+            />
+            <span className="block text-xs text-text-tertiary" data-testid="canary-help">
+              The share is reached by running new copies beside the app&apos;s, so it is rounded to what
+              whole copies give: with one copy serving, a canary always takes half. Empty runs one new copy.
+            </span>
+          </label>
+          <label className="block space-y-1">
+            <span className="text-sm font-medium text-text-primary">Canary hold (minutes)</span>
+            <input
+              type="number"
+              className={inputClass}
+              value={canaryHold}
+              placeholder="30"
+              min={5}
+              max={120}
+              disabled={!canEdit}
+              onChange={(event) => setCanaryHold(event.target.value)}
+              data-testid="canary-hold"
+            />
+            <span className="block text-xs text-text-tertiary">
+              A canary that is not promoted by then is aborted, and all traffic goes back.
+            </span>
           </label>
         </div>
       )}
