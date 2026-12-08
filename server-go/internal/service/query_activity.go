@@ -37,9 +37,15 @@ type ActivitySession struct {
 	BlockedBy      []int  `json:"blockedBy,omitempty"`
 	Statement      string `json:"statement,omitempty"`
 	StatementShown bool   `json:"statementAvailable"`
+	// Truncated is text cut at the display cap: it cannot be planned.
+	Truncated bool `json:"statementTruncated,omitempty"`
+	// LastStatement marks the text of a session that is not running one now: it is the statement it ran last.
+	LastStatement bool `json:"lastStatement,omitempty"`
 	// Note says why there is no statement text.
 	Note string `json:"note,omitempty"`
 }
+
+const stateActive = "active"
 
 // activityMaxSessions caps the sessions returned, longest first; Total is how many there are.
 const activityMaxSessions = 200
@@ -60,10 +66,11 @@ const noStatementText = "statement text not available"
 type ActivityService struct {
 	stats *QueryStatsService
 	flags features.Flags
+	limit int
 }
 
 func NewActivityService(stats *QueryStatsService, flags features.Flags) *ActivityService {
-	return &ActivityService{stats: stats, flags: flags}
+	return &ActivityService{stats: stats, flags: flags, limit: activityMaxSessions}
 }
 
 func (s *ActivityService) postgres(ctx context.Context, projectID string) (*domain.DatabaseInstance, error) {
@@ -83,7 +90,7 @@ func (s *ActivityService) List(ctx context.Context, projectID string) (*Activity
 	if err != nil {
 		return nil, err
 	}
-	answer, err := s.stats.runPostgres(ctx, inst, activityScript(statsTargetOf(inst)))
+	answer, err := s.stats.runPostgres(ctx, inst, activityScript(statsTargetOf(inst), s.limit))
 	if err != nil {
 		return nil, err
 	}
@@ -129,7 +136,8 @@ func readActivity(answer string) (int, []ActivitySession, error) {
 			session.DurationMs = int64(*row.DurationMs)
 		}
 		if row.Statement != nil {
-			session.Statement, session.StatementShown = activityText(*row.Statement)
+			session.Statement, session.StatementShown, session.Truncated = activityText(*row.Statement)
+			session.LastStatement = session.StatementShown && row.State != stateActive
 		}
 		if !session.StatementShown {
 			session.Note = noStatementText
@@ -171,12 +179,13 @@ SELECT count(*) FROM (
     AND a.backend_start = ` + sqlQuote(backendStart) + `::timestamptz
     AND a.datid = ` + target.databaseOID + `
     AND a.backend_type = 'client backend'
+    AND a.state = 'active'
     AND ` + projectStatementRoleFilter + `
 ) matched WHERE matched.cancelled;
 `
 }
 
-func activityScript(target statsTarget) string {
+func activityScript(target statsTarget, limit int) string {
 	return `SET statement_timeout = '10s';
 CREATE FUNCTION pg_temp.excalibase_activity() RETURNS text
 LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $excalibase_activity$
@@ -196,26 +205,32 @@ BEGIN
       statements := format('%I.pg_stat_statements', stats_schema);
     END IF;
   END IF;
-  EXECUTE format($q$WITH base AS (
+  EXECUTE format($q$WITH RECURSIVE base AS (
       SELECT a.pid, a.backend_start, a.usename::text AS role, a.state, a.wait_event_type, a.wait_event,
         %s AS query_id, a.datid, r.oid AS role_oid,
+        CASE WHEN a.state = 'active' THEN 0 WHEN a.state LIKE 'idle in transaction%%' THEN 1 ELSE 2 END AS rank,
         extract(epoch FROM (clock_timestamp() - coalesce(CASE WHEN a.state = 'active' THEN a.query_start ELSE a.state_change END, a.query_start))) * 1000 AS duration_ms
       FROM pg_stat_activity a JOIN pg_roles r ON r.rolname = a.usename
       WHERE a.datid = ` + target.databaseOID + ` AND a.backend_type = 'client backend'
         AND a.pid <> pg_backend_pid() AND ` + projectStatementRoleFilter + `
     ), top AS (
-      SELECT * FROM base ORDER BY duration_ms DESC NULLS LAST, pid LIMIT ` + strconv.Itoa(activityMaxSessions) + `
+      SELECT * FROM base ORDER BY rank, duration_ms DESC NULLS LAST, pid LIMIT ` + strconv.Itoa(limit) + `
+    ), waits AS MATERIALIZED (
+      SELECT pid, pg_blocking_pids(pid) AS blocked_by FROM base WHERE wait_event_type = 'Lock'
+    ), listed(pid) AS (
+      SELECT pid FROM top
+      UNION
+      SELECT u.pid FROM listed l JOIN waits w ON w.pid = l.pid CROSS JOIN LATERAL unnest(w.blocked_by) AS u(pid) JOIN base b ON b.pid = u.pid
     )
     SELECT jsonb_build_object('total', (SELECT count(*) FROM base), 'sessions', coalesce(jsonb_agg(jsonb_build_object(
       'pid', x.pid, 'backendStart', to_char(x.backend_start AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
       'role', x.role, 'state', x.state, 'waitEventType', x.wait_event_type, 'waitEvent', x.wait_event,
-      'durationMs', x.duration_ms, 'blockedBy', x.blocked_by, 'statement', x.statement) ORDER BY x.duration_ms DESC NULLS LAST, x.pid), '[]'::jsonb))::text
+      'durationMs', x.duration_ms, 'blockedBy', x.blocked_by, 'statement', x.statement) ORDER BY x.rank, x.duration_ms DESC NULLS LAST, x.pid), '[]'::jsonb))::text
     FROM (
-      SELECT top.*,
-        CASE WHEN top.wait_event_type = 'Lock' THEN pg_blocking_pids(top.pid) ELSE '{}'::int[] END AS blocked_by,
-        st.query AS statement
-      FROM top LEFT JOIN LATERAL (SELECT s.query FROM %s s
-        WHERE s.queryid = top.query_id AND s.dbid = top.datid AND s.userid = top.role_oid LIMIT 1) st ON true
+      SELECT base.*, coalesce(waits.blocked_by, '{}'::int[]) AS blocked_by, st.query AS statement
+      FROM base JOIN listed ON listed.pid = base.pid LEFT JOIN waits ON waits.pid = base.pid
+      LEFT JOIN LATERAL (SELECT s.query FROM %s s
+        WHERE s.queryid = base.query_id AND s.dbid = base.datid AND s.userid = base.role_oid LIMIT 1) st ON true
     ) x$q$, query_id, statements) INTO result;
   RETURN result;
 END

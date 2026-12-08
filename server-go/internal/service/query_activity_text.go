@@ -21,20 +21,20 @@ var dollarQuote = regexp.MustCompile(`\$(?:[A-Za-z_\x{80}-\x{10FFFF}][A-Za-z_0-9
 // from pg_stat_statements, where constants are already replaced by $1; this is the second lock on that door. Comments
 // are dropped (pg_stat_statements keeps them, and a comment can say anything), and text that still holds a quote or a
 // dollar quote is not shown at all: nothing here tries to mask a literal.
-func activityText(normalized string) (string, bool) {
+func activityText(normalized string) (text string, shown, truncated bool) {
 	stripped, ok := withoutComments(normalized)
 	stripped = strings.TrimSpace(stripped)
 	if !ok || stripped == "" || !normalizedStatements.MatchString(stripped) || dollarQuote.MatchString(stripped) {
-		return "", false
+		return "", false, false
 	}
 	if len(stripped) > activityTextMax {
 		cut := activityTextMax
 		for cut > 0 && !utf8.RuneStart(stripped[cut]) {
 			cut--
 		}
-		stripped = stripped[:cut]
+		return stripped[:cut], true, true
 	}
-	return stripped, true
+	return stripped, true, false
 }
 
 // withoutComments drops -- and nested /* */ comments, keeps double-quoted identifiers whole, and reports false
@@ -116,11 +116,12 @@ type LockNode struct {
 }
 
 // lockTree arranges the sessions by who blocks whom, each pid exactly once. pg_blocking_pids lists every session
-// ahead in a lock queue too, so N waiters on one row are each blocked by all the ones before them: the same pid
-// would sit under many parents and the tree would hold 2^(N-1) nodes. Here a session hangs under the first blocker
-// that reaches it (depth-first, lowest pid first, which follows the queue), and its full blocker list stays on the
-// session. Roots are the blockers nobody is blocking; a cycle with no way in (a deadlock about to be broken) is
-// rooted at its lowest pid, beside any other roots.
+// ahead in a lock queue too, so N waiters on one row are each blocked by all the ones before them. Walking every
+// path would make 2^(N-1) nodes, and walking depth-first would make a chain N deep. The walk is breadth-first
+// from all roots at once, so a waiter hangs under the nearest blocker that reaches it: with one holder and N
+// waiters, every waiter sits directly under the holder, which is the session to act on. A session's full blocker
+// list stays on the session. Roots are the blockers nobody is blocking; a cycle with no way in (a deadlock about to
+// be broken) is rooted at its lowest pid, beside any other roots.
 func lockTree(sessions []ActivitySession) []LockNode {
 	byPID := map[int]ActivitySession{}
 	waiters := map[int][]int{}
@@ -138,17 +139,74 @@ func lockTree(sessions []ActivitySession) []LockNode {
 		blockers = append(blockers, pid)
 	}
 	slices.Sort(blockers)
-	seen := map[int]bool{}
-	tree := []LockNode{}
+	nodes := map[int]*LockNode{}
+	var roots []int
 	for _, pid := range blockers {
 		if !blocked[pid] {
-			tree = append(tree, lockNode(pid, byPID, waiters, seen))
+			roots = append(roots, pid)
 		}
 	}
+	order := spreadFrom(roots, byPID, waiters, nodes)
 	for _, pid := range blockers {
-		if !seen[pid] {
-			tree = append(tree, lockNode(pid, byPID, waiters, seen))
+		if nodes[pid] == nil {
+			roots = append(roots, pid)
+			order = append(order, spreadFrom([]int{pid}, byPID, waiters, nodes)...)
 		}
+	}
+	return assembleLockTree(roots, order, nodes)
+}
+
+// spreadFrom visits the sessions reachable from the starts, level by level, giving each pid one node. It returns
+// the pids with their parent in visiting order.
+func spreadFrom(starts []int, byPID map[int]ActivitySession, waiters map[int][]int, nodes map[int]*LockNode) []lockEdge {
+	var edges []lockEdge
+	queue := []int{}
+	for _, pid := range starts {
+		nodes[pid] = newLockNode(pid, byPID)
+		queue = append(queue, pid)
+	}
+	for len(queue) > 0 {
+		pid := queue[0]
+		queue = queue[1:]
+		for _, next := range waiters[pid] {
+			if nodes[next] == nil {
+				nodes[next] = newLockNode(next, byPID)
+				edges = append(edges, lockEdge{parent: pid, child: next})
+				queue = append(queue, next)
+			}
+		}
+	}
+	return edges
+}
+
+type lockEdge struct{ parent, child int }
+
+func newLockNode(pid int, byPID map[int]ActivitySession) *LockNode {
+	session, known := byPID[pid]
+	node := &LockNode{PID: pid, Hidden: !known}
+	if known {
+		node.Role, node.State, node.WaitEvent, node.DurationMs = session.Role, session.State, session.WaitEvent, session.DurationMs
+	}
+	return node
+}
+
+// assembleLockTree links the nodes children-first, so each parent holds finished copies of its children.
+func assembleLockTree(roots []int, edges []lockEdge, nodes map[int]*LockNode) []LockNode {
+	children := map[int][]int{}
+	for _, edge := range edges {
+		children[edge.parent] = append(children[edge.parent], edge.child)
+	}
+	var build func(pid int) LockNode
+	build = func(pid int) LockNode {
+		node := *nodes[pid]
+		for _, child := range children[pid] {
+			node.Blocking = append(node.Blocking, build(child))
+		}
+		return node
+	}
+	tree := make([]LockNode, 0, len(roots))
+	for _, pid := range roots {
+		tree = append(tree, build(pid))
 	}
 	return tree
 }
@@ -157,19 +215,4 @@ func uniquePIDs(pids []int) []int {
 	out := slices.Clone(pids)
 	slices.Sort(out)
 	return slices.Compact(out)
-}
-
-func lockNode(pid int, byPID map[int]ActivitySession, waiters map[int][]int, seen map[int]bool) LockNode {
-	session, known := byPID[pid]
-	node := LockNode{PID: pid, Hidden: !known}
-	if known {
-		node.Role, node.State, node.WaitEvent, node.DurationMs = session.Role, session.State, session.WaitEvent, session.DurationMs
-	}
-	seen[pid] = true
-	for _, next := range waiters[pid] {
-		if !seen[next] {
-			node.Blocking = append(node.Blocking, lockNode(next, byPID, waiters, seen))
-		}
-	}
-	return node
 }

@@ -31,7 +31,7 @@ func TestActivityText_ShowsOnlyNormalizedStatements(t *testing.T) {
 		{"too long is cut, not refused", "SELECT " + strings.Repeat("a", activityTextMax+50), true, ""},
 	}
 	for _, tc := range cases {
-		got, shown := activityText(tc.in)
+		got, shown, _ := activityText(tc.in)
 		if shown != tc.shown {
 			t.Errorf("%s: shown = %v, want %v (%q)", tc.name, shown, tc.shown, got)
 			continue
@@ -109,5 +109,37 @@ func TestLockTree_ACycleShowsBesideOtherRoots(t *testing.T) {
 	})
 	if countNodes(tree) != 4 || len(tree) != 2 || tree[0].PID != 1 || tree[1].PID != 7 {
 		t.Fatalf("tree %+v", tree)
+	}
+}
+
+// Breadth-first from the holder: every waiter hangs directly under the session to act on, not in a chain.
+func TestLockTree_EveryWaiterHangsUnderTheHolder(t *testing.T) {
+	const waiting = 200
+	sessions := []ActivitySession{{PID: 1}}
+	for pid := 2; pid <= waiting; pid++ {
+		blockers := []int{}
+		for earlier := pid - 1; earlier >= 1; earlier-- {
+			blockers = append(blockers, earlier)
+		}
+		sessions = append(sessions, ActivitySession{PID: pid, BlockedBy: blockers})
+	}
+	tree := lockTree(sessions)
+	if len(tree) != 1 || len(tree[0].Blocking) != waiting-1 {
+		t.Fatalf("the holder has %d waiters under it, want %d", len(tree[0].Blocking), waiting-1)
+	}
+	for _, waiter := range tree[0].Blocking {
+		if len(waiter.Blocking) != 0 {
+			t.Fatalf("waiter %d has children: a chain, not a fan", waiter.PID)
+		}
+	}
+}
+
+func TestActivityText_SaysWhenTheTextWasCut(t *testing.T) {
+	_, shown, cut := activityText("SELECT " + strings.Repeat("a", activityTextMax+50))
+	if !shown || !cut {
+		t.Errorf("shown %v cut %v", shown, cut)
+	}
+	if _, _, cut := activityText("SELECT 1"); cut {
+		t.Error("a short statement is not cut")
 	}
 }

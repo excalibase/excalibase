@@ -273,3 +273,61 @@ ALTER DATABASE app SET search_path = evil, pg_catalog;`)
 		t.Fatalf("the owner's operator or function ran as the superuser: %d %v", hits, err)
 	}
 }
+
+// Running statements come first, an hours-old idle pool after them, and a blocker that falls outside the cap stays.
+func TestIntegration_ActivityOrdersRunningFirstAndKeepsBlockersPastTheCap(t *testing.T) {
+	pg := startStatsPostgres(t)
+	statsWorkload(t, pg)
+	svc := activityIntegrationService(pg)
+
+	idlePool := pg.connectTo(t, "shop_owner", "owner-pw", "app")
+	idlePool.SetMaxOpenConns(3)
+	for range 3 {
+		conn, err := idlePool.Conn(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		if _, err := conn.ExecContext(context.Background(), "SELECT 1"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	time.Sleep(1500 * time.Millisecond)
+	holder := pg.connectTo(t, "shop_owner", "owner-pw", "app")
+	release := holdLock(t, holder, "UPDATE orders SET secret_note = 'x' WHERE id = 1")
+	defer release()
+	waiter := pg.connectTo(t, "excalibase_app", "app-pw", "app")
+	done := make(chan error, 1)
+	go func() { _, err := waiter.Exec("UPDATE orders SET secret_note = 'y' WHERE id = 1"); done <- err }()
+
+	report, _ := waitForSession(t, svc, func(s ActivitySession) bool { return s.State == "active" && len(s.BlockedBy) > 0 })
+	if report.Sessions[0].State != "active" {
+		t.Errorf("an idle session is listed before a running one: %+v", report.Sessions[0])
+	}
+	svc.limit = 1
+	capped, err := svc.List(context.Background(), "p1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if capped.Total < 5 || len(capped.Sessions) != 2 {
+		t.Fatalf("total %d, listed %d: want the one waiter and its holder", capped.Total, len(capped.Sessions))
+	}
+	if len(capped.Locks) != 1 || capped.Locks[0].Hidden || capped.Locks[0].State != "idle in transaction" {
+		t.Errorf("the holder past the cap is not shown as a session: %+v", capped.Locks)
+	}
+	release()
+	<-done
+}
+
+func TestIntegration_CancelRefusesASessionThatIsNotRunningAStatement(t *testing.T) {
+	pg := startStatsPostgres(t)
+	statsWorkload(t, pg)
+	svc := activityIntegrationService(pg)
+	holder := pg.connectTo(t, "shop_owner", "owner-pw", "app")
+	release := holdLock(t, holder, "UPDATE orders SET secret_note = 'x' WHERE id = 1")
+	defer release()
+	_, idle := waitForSession(t, svc, func(s ActivitySession) bool { return s.State == "idle in transaction" })
+	if err := svc.Cancel(context.Background(), "p1", idle.PID, idle.BackendStart); !errors.Is(err, ErrBackendGone) {
+		t.Fatalf("cancelling an idle-in-transaction session answered %v, want it refused", err)
+	}
+}

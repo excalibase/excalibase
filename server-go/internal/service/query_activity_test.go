@@ -47,6 +47,11 @@ func assertActivityScript(t *testing.T, sql string) {
 			t.Errorf("the script lacks %q", want)
 		}
 	}
+	for _, want := range []string{"ORDER BY rank, duration_ms", "WITH RECURSIVE base", "listed(pid)", "idle in transaction%"} {
+		if !strings.Contains(sql, want) {
+			t.Errorf("the script lacks %q (order active first, keep blockers past the cap)", want)
+		}
+	}
 	if strings.Contains(sql, "a.query,") || strings.Contains(sql, "a.query ") {
 		t.Error("the live statement text of pg_stat_activity must never be selected")
 	}
@@ -68,7 +73,7 @@ func TestCancel_OneStatementThatChecksEveryIdentityThing(t *testing.T) {
 	}
 	sql := dbs.lastSQL(t)
 	for _, want := range []string{"pg_cancel_backend(a.pid)", "a.pid = 4242", "a.backend_start = '2026-12-08T10:00:00.123456Z'::timestamptz",
-		"a.datid = (SELECT d.oid", "a.backend_type = 'client backend'", "NOT r.rolsuper", "NOT r.rolreplication"} {
+		"a.datid = (SELECT d.oid", "a.backend_type = 'client backend'", "a.state = 'active'", "NOT r.rolsuper", "NOT r.rolreplication"} {
 		if !strings.Contains(sql, want) {
 			t.Errorf("the cancel lacks %q:\n%s", want, sql)
 		}
@@ -105,5 +110,18 @@ func TestCancel_RefusesAnythingThatIsNotAListedSession(t *testing.T) {
 	}
 	if len(dbs.commands) != 0 {
 		t.Errorf("a refused request ran %d commands", len(dbs.commands))
+	}
+}
+
+func TestActivity_AnIdleSessionsTextIsLabelledAsItsLastStatement(t *testing.T) {
+	answer := `{"total":2,"sessions":[` +
+		`{"pid":1,"backendStart":"2026-12-08T10:00:00.123456Z","role":"a","state":"active","durationMs":5,"blockedBy":[],"statement":"SELECT $1"},` +
+		`{"pid":2,"backendStart":"2026-12-08T10:00:00.123456Z","role":"a","state":"idle","durationMs":5,"blockedBy":[],"statement":"SELECT $1 FROM t"}]}`
+	report, err := activityService(&fakeStatsDatabases{output: answer}).List(context.Background(), "p1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Sessions[0].LastStatement || !report.Sessions[1].LastStatement {
+		t.Errorf("last-statement flags: %+v", report.Sessions)
 	}
 }
