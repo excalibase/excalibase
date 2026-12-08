@@ -54,6 +54,10 @@ func (s *AppDeployService) whyNotCanary(ctx context.Context, cfg apphost.DeployC
 	if !features.Enabled(ctx, s.flags, features.AppCanary) {
 		return apphost.UnavailableFlagOff
 	}
+	if features.Enabled(ctx, s.flags, features.CreditBurn) {
+		// Asked on every deploy, not only when the flags are read: an install that burns credit runs no canary.
+		return apphost.UnavailableCanaryUnbilled
+	}
 	if _, ok := s.runtime.(CanaryRuntime); !ok {
 		return apphost.UnavailableRuntime
 	}
