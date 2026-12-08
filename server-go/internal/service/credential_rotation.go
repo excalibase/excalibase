@@ -257,6 +257,11 @@ func (s *ProvisioningService) rotateRoleCredential(ctx context.Context, inst *do
 	if target.password != "" && filed[pendingPath] {
 		return ErrResetUnfinished
 	}
+	if !filed[pendingPath] {
+		if err := s.databaseReachable(ctx, inst, target); err != nil {
+			return err
+		}
+	}
 	password := target.password
 	if password == "" {
 		resumed, err := s.resumePendingPassword(pendingPath, filed[pendingPath])
@@ -283,6 +288,22 @@ func (s *ProvisioningService) rotateRoleCredential(ctx context.Context, inst *do
 		return err
 	}
 	return s.promoteCredential(ctx, inst, target, password, pendingPath)
+}
+
+// databaseReachable asks, before a fresh rotation changes anything, whether the platform can reach the database at
+// all, with the credential on file. The password is altered through the engine's exec path, which needs no network,
+// so a database the platform cannot dial would be altered and then fail its proof twice over, leaving the customer on
+// a password the record does not hold. Only "not there to answer" stops the rotation; a refused or missing record
+// does not, since a rotation is how a stale record is mended.
+func (s *ProvisioningService) databaseReachable(ctx context.Context, inst *domain.DatabaseInstance, target credentialRotationTarget) error {
+	record, err := s.vault.Get(vaultCredentialPath(inst.ProjectID, target.role))
+	if err != nil || record["password"] == "" {
+		return nil
+	}
+	if err := s.credVerifier.VerifyRole(ctx, inst, target.username, record["password"], target.serverCA); errors.Is(err, ErrDatabaseUnavailable) {
+		return fmt.Errorf("the database cannot be reached, so no password was changed; try again shortly: %w", err)
+	}
+	return nil
 }
 
 // syncOwnerSecret keeps the cluster's owner Secret on the admin password; a target with no such Secret skips it.

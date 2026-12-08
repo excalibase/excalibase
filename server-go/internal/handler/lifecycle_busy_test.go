@@ -73,3 +73,12 @@ func TestUnsettledOrAnswersConflictForAnInactiveProject(t *testing.T) {
 		t.Errorf("got %d, want the fallback", got)
 	}
 }
+
+// A database the platform cannot reach is a service that is not there yet, not a failure of the request: 503, so
+// a client retries.
+func TestUnsettledOrAnswersUnavailableWhenTheDatabaseCannotBeReached(t *testing.T) {
+	err := fmt.Errorf("rotate: %w", service.ErrDatabaseUnavailable)
+	if got := unsettledOr(err, http.StatusInternalServerError); got != http.StatusServiceUnavailable {
+		t.Errorf("status %d, want 503", got)
+	}
+}

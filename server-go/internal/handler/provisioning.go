@@ -693,6 +693,7 @@ func (h *ProvisioningHandler) RotateCredentials(w http.ResponseWriter, r *http.R
 		if writeIfPoolBusy(w, err) {
 			return
 		}
+		log.Printf("rotate credentials of %s: %v", projectID, err)
 		httpError(w, safeError(err), unsettledOr(err, http.StatusInternalServerError))
 		return
 	}
@@ -726,6 +727,9 @@ func unsettledOr(err error, fallback int) int {
 	if errors.Is(err, storage.ErrProjectBusy) || errors.Is(err, storage.ErrProjectStatusChanged) ||
 		errors.Is(err, service.ErrProjectNotActive) || isReplicaRefusal(err) {
 		return http.StatusConflict
+	}
+	if errors.Is(err, service.ErrDatabaseUnavailable) {
+		return http.StatusServiceUnavailable
 	}
 	return fallback
 }
