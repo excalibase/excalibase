@@ -21,38 +21,38 @@ export function SourceMessages({ statuses }: { readonly statuses: readonly Sourc
 }
 
 // Log text is whatever the code printed, so it is only ever rendered as text: no markup, no links.
-function Line({ line }: { readonly line: LogLine }) {
+function Line({ line, withPod }: { readonly line: LogLine; readonly withPod: boolean }) {
   const when = line.timeMs === null ? null : new Date(line.timeMs);
   return (
     <li className={`flex flex-wrap gap-x-2 py-0.5 ${LEVEL_COLOR[line.level ?? ''] ?? 'text-text-secondary'}`}>
       {when && <time dateTime={when.toISOString()} className="shrink-0 text-text-tertiary">{when.toLocaleString(undefined, TIME_FORMAT)}</time>}
-      <span className="shrink-0 self-start rounded bg-bg-secondary px-1.5 text-text-primary" data-testid="log-line-source">{line.sourceName}</span>
+      <span className="shrink-0 self-start rounded bg-bg-secondary px-1.5 text-text-primary" data-testid="log-line-source">{withPod && line.pod ? `${line.sourceName} · ${line.pod}` : line.sourceName}</span>
       <span className="min-w-0 flex-1 whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{line.text}</span>
     </li>
   );
 }
 
-export function LogList({ lines, follow }: { readonly lines: readonly LogLine[]; readonly follow: boolean }) {
+export function LogList({ lines, follow, podSources }: { readonly lines: readonly LogLine[]; readonly follow: boolean; readonly podSources: ReadonlySet<string> }) {
   const end = useRef<HTMLDivElement>(null);
   // Newest lines are at the bottom; a person following the log keeps them in view.
   const count = lines.length;
   useEffect(() => { if (follow && count > 0) end.current?.scrollIntoView?.({ block: 'end' }); }, [count, follow]);
   return (
     <div role="log" aria-label="Log lines" tabIndex={0} className="max-h-[600px] overflow-y-auto rounded-lg border border-border-primary bg-bg-primary p-3 font-mono text-xs focus:outline-none focus:ring-2 focus:ring-purple-500" data-testid="log-lines">
-      <ol>{lines.map((line) => <Line key={line.key} line={line} />)}</ol>
+      <ol>{lines.map((line) => <Line key={line.key} line={line} withPod={podSources.has(line.sourceId)} />)}</ol>
       <div ref={end} />
     </div>
   );
 }
 
-export function UntimedLines({ lines }: { readonly lines: readonly LogLine[] }) {
+export function UntimedLines({ lines, podSources }: { readonly lines: readonly LogLine[]; readonly podSources: ReadonlySet<string> }) {
   if (lines.length === 0) return null;
   return (
     <section className="space-y-2" data-testid="log-untimed">
       <h2 className="text-sm font-semibold text-text-primary">Lines with no time ({lines.length})</h2>
       <p className="text-xs text-text-tertiary">The database sends some lines without a time. They cannot be placed in the order above and are listed as they came.</p>
       <ol className="max-h-64 overflow-y-auto rounded-lg border border-border-primary bg-bg-primary p-3 font-mono text-xs" tabIndex={0} aria-label="Log lines with no time">
-        {lines.map((line) => <Line key={line.key} line={line} />)}
+        {lines.map((line) => <Line key={line.key} line={line} withPod={podSources.has(line.sourceId)} />)}
       </ol>
     </section>
   );

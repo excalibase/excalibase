@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  fetchApps, fetchAppLines, fetchDatabaseLines, fetchFunctionIds, fetchFunctionLines,
+  APP_TAIL, fetchApps, fetchAppLines, fetchDatabaseLines, fetchFunctionIds, fetchFunctionLines,
   type AppRef, type SourceAnswer,
 } from '../api/allLogs';
 import { addLines, matchesText, orderLines, type LogLine, type RawLine } from '../utils/logMerge';
@@ -41,7 +41,7 @@ interface Options {
 interface Target {
   readonly id: string;
   readonly label: string;
-  readonly read: (signal: AbortSignal, sinceMs: number) => Promise<SourceAnswer>;
+  readonly read: (signal: AbortSignal, sinceMs: number, cursor?: string) => Promise<SourceAnswer>;
 }
 
 const isRefusal = (error: unknown) => (error as { response?: { status?: number } })?.response?.status === 403;
@@ -72,11 +72,15 @@ export function useAllLogs({ projectId, hasDatabase, allowed }: Options) {
   const [options, setOptions] = useState<readonly SourceOption[]>([]);
   const [omitted, setOmitted] = useState(0);
   const [loading, setLoading] = useState(false);
+  const [leftOut, setLeftOut] = useState(0);
 
   const range = TIME_RANGES.find((r) => r.label === rangeLabel) ?? TIME_RANGES[0];
   const heldRef = useRef<ReadonlyMap<string, LogLine>>(new Map());
   const runRef = useRef(0);
   const controllerRef = useRef<AbortController | null>(null);
+  const targetsRef = useRef<readonly Target[]>([]);
+  const cursorsRef = useRef(new Map<string, string>());
+  const droppedRef = useRef(new Set<string>());
   const termRef = useRef('');
   const ranTermRef = useRef('');
   termRef.current = term;
@@ -92,25 +96,36 @@ export function useAllLogs({ projectId, hasDatabase, allowed }: Options) {
     return () => document.removeEventListener('visibilitychange', onVisibility);
   }, []);
 
-  const putStatus = useCallback((run: number, next: SourceStatus) => {
+  // keepNotes leaves a source's earlier notes in place: a follow read cannot say again what the first one found.
+  const putStatus = useCallback((run: number, next: SourceStatus, keepNotes = false) => {
     if (run !== runRef.current) return;
-    setStatuses((all) => (all.some((s) => s.id === next.id) ? all.map((s) => (s.id === next.id ? next : s)) : [...all, next]));
+    setStatuses((all) => {
+      const before = all.find((s) => s.id === next.id);
+      const merged = keepNotes && before ? { ...next, notes: before.notes } : next;
+      return before ? all.map((s) => (s.id === next.id ? merged : s)) : [...all, merged];
+    });
   }, []);
 
   const putLines = useCallback((run: number, id: string, label: string, lines: readonly RawLine[]) => {
     if (run !== runRef.current) return;
-    heldRef.current = addLines(heldRef.current, id, label, lines);
-    setHeld(heldRef.current);
+    const added = addLines(heldRef.current, id, label, lines);
+    heldRef.current = added.held;
+    added.dropped.forEach((key) => droppedRef.current.add(key));
+    droppedRef.current.forEach((key) => { if (added.held.has(key)) droppedRef.current.delete(key); });
+    setHeld(added.held);
+    setLeftOut(droppedRef.current.size);
   }, []);
 
   const readTarget = useCallback(async (run: number, signal: AbortSignal, target: Target, sinceMs: number) => {
     try {
-      const answer = await target.read(signal, sinceMs);
+      const answer = await target.read(signal, sinceMs, cursorsRef.current.get(target.id));
+      if (signal.aborted || run !== runRef.current) return;
+      if (answer.cursor) cursorsRef.current.set(target.id, answer.cursor);
       putLines(run, target.id, target.label, answer.lines);
-      const notes = answer.cutOff
-        ? [target.id.startsWith('function:') ? 'Cut off: a function keeps only its last 100 lines.' : 'Cut off: the container has more lines than were read; narrow the range or turn on Follow.']
-        : [];
-      putStatus(run, { id: target.id, label: target.label, state: 'ok', notes });
+      const cutOffNote = target.id.startsWith('function:')
+        ? 'Cut off: a function keeps only its last 100 lines.'
+        : `Cut off: only the app's last ${APP_TAIL} lines were read, so older lines in this range are missing.`;
+      putStatus(run, { id: target.id, label: target.label, state: 'ok', notes: answer.cutOff ? [cutOffNote] : [] }, answer.cutOff === undefined);
     } catch (error) {
       if (signal.aborted) return;
       const refused = isRefusal(error);
@@ -156,7 +171,7 @@ export function useAllLogs({ projectId, hasDatabase, allowed }: Options) {
         id: `function:${id}`, label: id, read: (s: AbortSignal, since: number) => fetchFunctionLines(projectId, id, since, s),
       })) },
       { id: 'apps', label: 'apps', load: async () => (await fetchApps(projectId, signal)).map((app: AppRef) => ({
-        id: `app:${app.id}`, label: app.name, read: (s: AbortSignal, since: number) => fetchAppLines(projectId, app.id, since, s),
+        id: `app:${app.id}`, label: app.name, read: (s: AbortSignal, since: number, cursor?: string) => fetchAppLines(projectId, app.id, since, cursor, s),
       })) },
     ];
     await Promise.all(lists.map(async (list) => {
@@ -175,16 +190,18 @@ export function useAllLogs({ projectId, hasDatabase, allowed }: Options) {
     return targets;
   }, [projectId, putStatus]);
 
-  const load = useCallback(async (run: number, signal: AbortSignal) => {
+  // A tick reads again what the first read listed; it never lists the functions and apps a second time.
+  const load = useCallback(async (run: number, signal: AbortSignal, tick = false) => {
     const sinceMs = Date.now() - range.hours * 3_600_000;
     const wantsAll = sourceId === ALL_SOURCES;
     const jobs: Promise<void>[] = [];
     if (hasDatabase && (wantsAll || sourceId === DATABASE)) jobs.push(readDatabase(run, signal));
     if (wantsAll || sourceId !== DATABASE) {
       jobs.push((async () => {
-        const found = await listTargets(run, signal);
+        const found = tick ? [...targetsRef.current] : await listTargets(run, signal);
         if (signal.aborted || run !== runRef.current) return;
-        if (wantsAll) setOptions((was) => [...was.filter((o) => !/^(function|app):/.test(o.id)), ...found.map((t) => ({ id: t.id, label: t.label }))]);
+        targetsRef.current = found;
+        if (wantsAll && !tick) setOptions((was) => [...was.filter((o) => !/^(function|app):/.test(o.id)), ...found.map((t) => ({ id: t.id, label: t.label }))]);
         const wanted = wantsAll ? found : found.filter((t) => t.id === sourceId);
         const read = wanted.slice(0, MAX_SOURCES_READ);
         setOmitted(wanted.length - read.length);
@@ -200,6 +217,10 @@ export function useAllLogs({ projectId, hasDatabase, allowed }: Options) {
     const run = runRef.current;
     heldRef.current = new Map();
     setHeld(heldRef.current);
+    targetsRef.current = [];
+    cursorsRef.current = new Map();
+    droppedRef.current = new Set();
+    setLeftOut(0);
     setStatuses([]);
     setOmitted(0);
     if (!allowed || !projectId) {
@@ -229,19 +250,28 @@ export function useAllLogs({ projectId, hasDatabase, allowed }: Options) {
     void readDatabase(run, signal);
   }, [term, allowed, hasDatabase, sourceId, readDatabase]);
 
-  // Follow reads again on a timer, only while the tab is shown; new lines are merged in, none repeated.
+  // Follow reads again a moment after the last read ended, so a slow source is never asked twice at once.
   useEffect(() => {
     if (!follow || !visible || !allowed || !projectId) return undefined;
-    const timer = setInterval(() => {
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const tick = async () => {
       const signal = controllerRef.current?.signal;
-      if (signal && !signal.aborted) void load(runRef.current, signal);
-    }, FOLLOW_INTERVAL_MS);
-    return () => clearInterval(timer);
+      if (signal && !signal.aborted) await load(runRef.current, signal, true);
+      if (!stopped) timer = setTimeout(tick, FOLLOW_INTERVAL_MS);
+    };
+    timer = setTimeout(tick, FOLLOW_INTERVAL_MS);
+    return () => { stopped = true; clearTimeout(timer); };
   }, [follow, visible, allowed, projectId, load]);
 
   const ordered = useMemo(() => orderLines(held), [held]);
   const timed = useMemo(() => ordered.timed.filter((line) => matchesText(line, text.trim())), [ordered, text]);
   const untimed = useMemo(() => ordered.untimed.filter((line) => matchesText(line, text.trim())), [ordered, text]);
+  const multiPodSources = useMemo(() => {
+    const pods = new Map<string, Set<string>>();
+    for (const line of held.values()) if (line.pod) pods.set(line.sourceId, (pods.get(line.sourceId) ?? new Set()).add(line.pod));
+    return new Set([...pods].filter(([, set]) => set.size > 1).map(([id]) => id));
+  }, [held]);
   const loaded = ordered.timed.length + ordered.untimed.length;
   const sourceOptions = useMemo<SourceOption[]>(() => [
     { id: ALL_SOURCES, label: 'All sources' },
@@ -261,5 +291,7 @@ export function useAllLogs({ projectId, hasDatabase, allowed }: Options) {
     filteredOut: text.trim() !== '' && loaded > 0 && timed.length + untimed.length === 0,
     omitted,
     loading,
+    leftOut,
+    multiPodSources,
   };
 }

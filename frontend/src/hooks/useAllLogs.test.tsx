@@ -14,7 +14,7 @@ interface Routes {
   functions?: unknown;
   apps?: unknown;
   fnLogs?: Record<string, unknown>;
-  appLogs?: Record<string, unknown[]>;
+  appLogs?: Record<string, unknown>;
 }
 
 // Answers by URL; an Error value is thrown, a function value is called with the request config.
@@ -31,12 +31,7 @@ function serve(routes: Routes) {
     const fn = /^\/projects\/p1\/functions\/([^/]+)\/logs$/.exec(url);
     if (fn) return answer(routes.fnLogs?.[fn[1]] ?? { logs: [] }, config);
     const app = /^\/projects\/p1\/apps\/([^/]+)\/logs$/.exec(url);
-    if (app) {
-      const pages = routes.appLogs?.[app[1]] ?? [{ lines: [] }];
-      const since = (config as { params?: { since?: string } } | undefined)?.params?.since;
-      const asked = vi.mocked(api.get).mock.calls.filter(([u, c]) => u === url && (c as { params?: { since?: string } })?.params?.since === since).length;
-      return answer(pages[Math.min(asked - 1, pages.length - 1)], config);
-    }
+    if (app) return answer(routes.appLogs?.[app[1]] ?? { lines: [] }, config);
     throw new Error(`unexpected ${url}`);
   }) as never);
 }
@@ -60,7 +55,7 @@ describe('useAllLogs', () => {
       functions: [{ id: 'hello' }],
       fnLogs: { hello: { logs: [{ level: 'info', msg: 'fn line', ts: NOW - 20_000 }] } },
       apps: [{ id: 'web', name: 'Web' }],
-      appLogs: { web: [{ lines: [{ pod: 'p', time: iso(10), text: 'app line' }] }] },
+      appLogs: { web: { lines: [{ pod: 'p', time: iso(10), text: 'app line' }] } },
     });
     const { result } = mount();
     await settle();
@@ -128,12 +123,12 @@ describe('useAllLogs', () => {
       functions: [{ id: 'hello' }],
       fnLogs: { hello: { logs: Array.from({ length: 100 }, (_, i) => ({ level: 'info', msg: `l${i}`, ts: NOW - 1000 + i })) } },
       apps: [{ id: 'web', name: 'Web' }],
-      appLogs: { web: Array.from({ length: 5 }, (_, i) => ({ lines: [{ pod: 'p', time: iso(100 - i), text: `a${i}` }], cursor: iso(100 - i), truncated: true })) },
+      appLogs: { web: { lines: Array.from({ length: 1000 }, (_, i) => ({ pod: 'p', time: iso(2000 - i), text: `a${i}` })) } },
     });
     const { result } = mount();
     await settle();
     expect(result.current.statuses.find((s) => s.id === 'function:hello')?.notes.join(' ')).toMatch(/last 100 lines/);
-    expect(result.current.statuses.find((s) => s.id === 'app:web')?.notes.join(' ')).toMatch(/cut off/i);
+    expect(result.current.statuses.find((s) => s.id === 'app:web')?.notes.join(' ')).toMatch(/last 1000 lines/);
   });
 
   test('reads only so many sources, in small groups, and says how many were left out', async () => {
@@ -239,5 +234,157 @@ describe('useAllLogs', () => {
     await settle();
     for (const spy of spies) expect(JSON.stringify(spy.mock.calls)).not.toContain('SECRET-TOKEN-123');
     spies.forEach((spy) => spy.mockRestore());
+  });
+});
+
+// A fake app that keeps `all` lines. A tail read answers the newest ones, a since read the lines after the cursor oldest first.
+function fakeApp(all: { pod: string; time: string; text: string }[]) {
+  return (config: unknown) => {
+    const params = (config as { params?: { since?: string; tail?: number } }).params ?? {};
+    if (params.since === undefined) return { lines: all.slice(-(params.tail ?? 200)), cursor: all.at(-1)?.time };
+    const after = all.filter((line) => Date.parse(line.time) > Date.parse(params.since as string));
+    const page = after.slice(0, 1000);
+    return { lines: page, cursor: page.at(-1)?.time ?? params.since, truncated: after.length > page.length };
+  };
+}
+describe('app logs read from the newest end', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+    vi.mocked(api.get).mockReset();
+  });
+  afterEach(() => vi.useRealTimers());
+
+  const lineAt = (n: number) => ({ pod: 'web-1', time: new Date(NOW - 3_000_000 + n * 1000).toISOString(), text: `line ${n}` });
+
+  test('the first read takes the last 1000 lines with no since, so the newest show, and says older ones are missing', async () => {
+    const all = Array.from({ length: 1500 }, (_, i) => lineAt(i));
+    serve({ apps: [{ id: 'web', name: 'Web' }], appLogs: { web: fakeApp(all) } });
+    const { result } = mount();
+    await settle();
+    await act(async () => { result.current.controls.setRange('24h'); });
+    await settle();
+    const first = vi.mocked(api.get).mock.calls.find(([url]) => url === '/projects/p1/apps/web/logs');
+    const config = first?.[1] as { params: Record<string, unknown> } | undefined;
+    expect(config?.params).toEqual({ tail: 1000 });
+    expect(texts(result.current.timed)).toContain('line 1499');
+    expect(texts(result.current.timed)).not.toContain('line 100');
+    expect(result.current.statuses.find((s) => s.id === 'app:web')?.notes.join(' ')).toMatch(/last 1000 lines/);
+  });
+
+  test('lines older than the range are dropped and a tail that does not reach the range start is not called cut off', async () => {
+    const all = [{ pod: 'p', time: iso(7200), text: 'two hours ago' }, { pod: 'p', time: iso(60), text: 'a minute ago' }];
+    serve({ apps: [{ id: 'web', name: 'Web' }], appLogs: { web: fakeApp(all) } });
+    const { result } = mount();
+    await settle();
+    expect(texts(result.current.timed)).toEqual(['a minute ago']);
+    expect(result.current.statuses.find((s) => s.id === 'app:web')?.notes).toEqual([]);
+  });
+
+  test('a short tail that starts inside the range is complete, not cut off', async () => {
+    serve({ apps: [{ id: 'web', name: 'Web' }], appLogs: { web: fakeApp([{ pod: 'p', time: iso(120), text: 'one' }, { pod: 'p', time: iso(60), text: 'two' }]) } });
+    const { result } = mount();
+    await settle();
+    expect(texts(result.current.timed)).toEqual(['one', 'two']);
+    expect(result.current.statuses.find((s) => s.id === 'app:web')?.notes).toEqual([]);
+  });
+
+  test('follow asks from the cursor, adds only later lines, and keeps reading a truncated answer on the next tick', async () => {
+    const all = [lineAt(0), lineAt(1)];
+    serve({ apps: [{ id: 'web', name: 'Web' }], appLogs: { web: fakeApp(all) } });
+    const { result } = mount();
+    await settle();
+    await act(async () => { result.current.controls.setFollow(true); });
+    for (let i = 2; i < 1103; i += 1) all.push(lineAt(i));
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    const asked = vi.mocked(api.get).mock.calls.filter(([url]) => url === '/projects/p1/apps/web/logs').map(([, c]) => (c as { params: { since?: string } }).params.since);
+    expect(asked.at(-1)).toBe(all[1].time);
+    expect(texts(result.current.timed)).toContain('line 1001');
+    expect(texts(result.current.timed)).not.toContain('line 1102');
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(texts(result.current.timed)).toContain('line 1102');
+    expect(texts(result.current.timed).filter((t) => t === 'line 0')).toHaveLength(1);
+  });
+
+  test('the same time and text from two pods are two lines, and the page can tell which sources have more than one pod', async () => {
+    const time = iso(30);
+    serve({ apps: [{ id: 'web', name: 'Web' }], appLogs: { web: { lines: [{ pod: 'web-1', time, text: 'ping' }, { pod: 'web-2', time, text: 'ping' }] } } });
+    const { result } = mount();
+    await settle();
+    expect(result.current.timed).toHaveLength(2);
+    expect(result.current.timed.map((line) => line.pod)).toEqual(['web-1', 'web-2']);
+    expect([...result.current.multiPodSources]).toEqual(['app:web']);
+  });
+});
+
+describe('follow ticks', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+    vi.mocked(api.get).mockReset();
+  });
+  afterEach(() => vi.useRealTimers());
+
+  test('the next tick starts only after the last one ended, and only reads what is already listed', async () => {
+    let release: () => void = () => {};
+    let active = 0;
+    let busiest = 0;
+    let listed = 0;
+    vi.mocked(api.get).mockImplementation((async (url: string) => {
+      if (url === '/projects/p1/functions') { listed += 1; return { data: [{ id: 'hello' }] }; }
+      if (url.endsWith('/hello/logs')) {
+        active += 1;
+        busiest = Math.max(busiest, active);
+        if (listed > 0 && vi.mocked(api.get).mock.calls.filter(([u]) => String(u).endsWith('/hello/logs')).length > 1) await new Promise<void>((resolve) => { release = resolve; });
+        active -= 1;
+        return { data: { logs: [] } };
+      }
+      return { data: [] };
+    }) as never);
+    const { result } = mount();
+    await settle();
+    await act(async () => { result.current.controls.setFollow(true); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    const reads = vi.mocked(api.get).mock.calls.filter(([u]) => String(u).endsWith('/hello/logs')).length;
+    expect(reads).toBe(2);
+    expect(busiest).toBe(1);
+    await act(async () => { release(); await vi.advanceTimersByTimeAsync(5_000); });
+    expect(vi.mocked(api.get).mock.calls.filter(([u]) => String(u).endsWith('/hello/logs')).length).toBe(3);
+    expect(listed).toBe(1);
+  });
+
+  test('a failed tick does not stop the next one, and switching project stops them', async () => {
+    let calls = 0;
+    serve({ functions: [{ id: 'hello' }], fnLogs: { hello: () => { calls += 1; if (calls === 2) return refusal(500, 'blip'); return { logs: [] }; } } });
+    const { result, rerender } = mount();
+    await settle();
+    await act(async () => { result.current.controls.setFollow(true); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+    expect(calls).toBe(3);
+    rerender({ projectId: 'p2' });
+    await settle();
+    vi.mocked(api.get).mockClear();
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+    expect(vi.mocked(api.get).mock.calls.some(([url]) => String(url).includes('/p1/'))).toBe(false);
+  });
+});
+
+describe('the kept-lines cap', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+    vi.mocked(api.get).mockReset();
+  });
+  afterEach(() => vi.useRealTimers());
+
+  test('keeps the newest of each list, never drops untimed lines for timed ones, and says how many were left out', async () => {
+    const untimed = Array.from({ length: 3002 }, (_, i) => `no time ${i}`).join('\n');
+    serve({ db: { logs: `${untimed}\n${iso(5)} UTC timed line\n` } });
+    const { result } = mount();
+    await settle();
+    expect(texts(result.current.timed)).toEqual([`${iso(5)} UTC timed line`]);
+    expect(result.current.untimed).toHaveLength(3000);
+    expect(result.current.untimed.at(-1)?.text).toBe('no time 3001');
+    expect(result.current.leftOut).toBe(2);
   });
 });

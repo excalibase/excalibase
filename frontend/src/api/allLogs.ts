@@ -3,7 +3,6 @@ import { appLineTime, databaseLineTime, validTime, type RawLine } from '../utils
 
 // A function's runtime keeps this many console lines per function.
 export const FUNCTION_LINES_KEPT = 100;
-export const MAX_APP_PAGES = 3;
 
 export interface DatabaseAnswer {
   readonly lines: RawLine[];
@@ -13,7 +12,8 @@ export interface DatabaseAnswer {
 
 export interface SourceAnswer {
   readonly lines: RawLine[];
-  readonly cutOff: boolean;
+  readonly cutOff?: boolean;
+  readonly cursor?: string;
 }
 
 interface DatabasePage {
@@ -68,22 +68,42 @@ export async function fetchApps(projectId: string, signal: AbortSignal): Promise
 }
 
 interface AppPage {
-  lines?: { time: string; text: string }[];
+  lines?: { pod?: string; time: string; text: string }[];
   cursor?: string;
-  truncated?: boolean;
 }
 
-// The server answers oldest first and says when newer lines were cut off; ask again from its cursor a few times.
-export async function fetchAppLines(projectId: string, appId: string, sinceMs: number, signal: AbortSignal): Promise<SourceAnswer> {
-  const lines: RawLine[] = [];
-  let since = new Date(sinceMs).toISOString();
-  let cutOff = false;
-  for (let page = 0; page < MAX_APP_PAGES; page += 1) {
-    const { data } = await api.get<AppPage>(`/projects/${projectId}/apps/${appId}/logs`, { params: { since }, signal });
-    for (const line of data.lines ?? []) lines.push({ text: line.text, timeMs: appLineTime(line.time) });
-    cutOff = data.truncated === true;
-    if (!cutOff || !data.cursor || data.cursor === since) break;
-    since = data.cursor;
+export interface AppAnswer {
+  readonly lines: RawLine[];
+  // Only a first read can say it was cut off; a follow read continues from its cursor.
+  readonly cutOff?: boolean;
+  readonly cursor?: string;
+}
+
+// The server's most a tail read returns.
+export const APP_TAIL = 1000;
+
+const toLine = (line: { pod?: string; time: string; text: string }): RawLine => ({ text: line.text, pod: line.pod, timeMs: appLineTime(line.time) });
+
+// A read with a cursor is a follow read: the lines after it, oldest first. The first read has none and takes the
+// last APP_TAIL lines, which are the newest; a tail read never says "truncated", so a full tail still inside the range is the cut-off.
+export async function fetchAppLines(
+  projectId: string,
+  appId: string,
+  sinceMs: number,
+  cursor: string | undefined,
+  signal: AbortSignal,
+): Promise<AppAnswer> {
+  const url = `/projects/${projectId}/apps/${appId}/logs`;
+  if (cursor) {
+    const { data } = await api.get<AppPage>(url, { params: { since: cursor }, signal });
+    return { lines: (data.lines ?? []).map(toLine), cursor: data.cursor ?? cursor };
   }
-  return { lines, cutOff };
+  const { data } = await api.get<AppPage>(url, { params: { tail: APP_TAIL }, signal });
+  const raw = (data.lines ?? []).map(toLine);
+  const oldest = raw[0]?.timeMs ?? null;
+  return {
+    lines: raw.filter((line) => line.timeMs === null || line.timeMs >= sinceMs),
+    cutOff: raw.length >= APP_TAIL && (oldest === null || oldest >= sinceMs),
+    cursor: data.cursor,
+  };
 }

@@ -77,9 +77,10 @@ function Body({ logs }: { readonly logs: Logs }) {
       </p>
       <SourceMessages statuses={logs.statuses} />
       {logs.omitted > 0 && <Notice testId="log-omitted">{logs.omitted} more functions or apps were not read. Pick a source to read it.</Notice>}
+      {logs.leftOut > 0 && <Notice testId="log-left-out">{logs.leftOut} older lines were not kept: the page holds the newest 3000 timed lines and the newest 3000 lines with no time.</Notice>}
       {logs.loading && <div className="flex justify-center py-8"><Loader2 className="h-6 w-6 animate-spin text-purple-400" aria-label="Loading logs" /></div>}
-      {logs.timed.length > 0 && <LogList lines={logs.timed} follow={logs.controls.follow} />}
-      <UntimedLines lines={logs.untimed} />
+      {logs.timed.length > 0 && <LogList lines={logs.timed} follow={logs.controls.follow} podSources={logs.multiPodSources} />}
+      <UntimedLines lines={logs.untimed} podSources={logs.multiPodSources} />
       <Empty logs={logs} />
     </>
   );

@@ -1,7 +1,8 @@
 import { describe, test, expect, beforeEach, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import userEvent from '@testing-library/user-event';
 import { AllLogsV2 } from './AllLogsV2';
 import { api } from '../../../api/client';
 
@@ -20,12 +21,18 @@ function serve(routes: Record<string, unknown>) {
   }) as never);
 }
 
+function LocationProbe() {
+  const { pathname, search, hash } = useLocation();
+  return <output data-testid="location">{pathname + search + hash}</output>;
+}
+
 function renderPage() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={['/project/p1/monitoring/logs']}>
         <Routes><Route path="/project/:projectId/monitoring/logs" element={<AllLogsV2 />} /></Routes>
+        <LocationProbe />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -40,7 +47,8 @@ describe('AllLogsV2', () => {
     expect(await screen.findByText(HOSTILE)).toBeInTheDocument();
     expect(container.querySelector('img')).toBeNull();
     expect(screen.queryByRole('link')).toBeNull();
-    expect(window.location.href).not.toContain('evil');
+    await userEvent.type(screen.getByRole('searchbox', { name: 'Search logs' }), 'evil');
+    expect(screen.getByTestId('location')).toHaveTextContent(/^\/project\/p1\/monitoring\/logs$/);
     expect(JSON.stringify({ ...localStorage })).not.toContain('evil');
   });
 
@@ -61,6 +69,14 @@ describe('AllLogsV2', () => {
     expect(await screen.findByTestId('log-source-apps')).toHaveTextContent(/not allowed to read/);
     expect(screen.getByText(/ok line/)).toBeInTheDocument();
     expect(screen.queryByTestId('log-empty')).toBeNull();
+  });
+
+  test('names the pod beside an app only when its lines come from more than one', async () => {
+    const lines = (pods: string[]) => ({ lines: pods.map((pod) => ({ pod, time: new Date().toISOString(), text: 'ping' })) });
+    serve({ '/projects/p1/apps/web/logs': lines(['web-1', 'web-2']), '/projects/p1/apps/solo/logs': lines(['solo-1']), '/projects/p1/apps/': [{ id: 'web', name: 'Web' }, { id: 'solo', name: 'Solo' }] });
+    renderPage();
+    await screen.findByText('Web · web-1');
+    expect(screen.getAllByTestId('log-line-source').map((el) => el.textContent).sort()).toEqual(['Solo', 'Web · web-1', 'Web · web-2']);
   });
 
   test('no lines is not presented as proof that nothing happened', async () => {
