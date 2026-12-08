@@ -24,6 +24,11 @@ func (h *AppHandler) refuseStrategyUpdate(r *http.Request, app *apphost.App, req
 	if req.StandbyMinutes != nil && app.StandbyMinutes != was.standbyMinutes {
 		standby = app.StandbyMinutes
 	}
+	if req.DeployStrategy != nil || req.CanaryPercent != nil {
+		if err := apphost.CanaryReachable(app); err != nil {
+			return err.Error()
+		}
+	}
 	return h.refuseStrategy(r, strategy, standby)
 }
 

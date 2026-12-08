@@ -88,7 +88,6 @@ func TestValidateStrategy_Canary(t *testing.T) {
 		{DeployStrategy: StrategyCanary, CanaryPercent: -1, Replicas: 2},
 		{DeployStrategy: StrategyCanary, CanaryPercent: 20, CanaryHoldMinutes: 4, Replicas: 2},
 		{DeployStrategy: StrategyCanary, CanaryPercent: 20, CanaryHoldMinutes: 121, Replicas: 2},
-		{DeployStrategy: StrategyCanary, CanaryPercent: 10, Replicas: 1},
 		{DeployStrategy: StrategyCanary, CanaryPercent: 50, Replicas: 1, Disk: &AppDisk{}},
 		{DeployStrategy: StrategyRolling, CanaryPercent: 20},
 	}
@@ -97,8 +96,10 @@ func TestValidateStrategy_Canary(t *testing.T) {
 			t.Errorf("case %d (%+v) accepted", i, *app)
 		}
 	}
-	stopped := &App{DeployStrategy: StrategyCanary, CanaryPercent: 10, Replicas: 0}
-	if err := validateStrategy(stopped); err != nil {
+	if err := CanaryReachable(&App{DeployStrategy: StrategyCanary, CanaryPercent: 10, Replicas: 1}); !errors.Is(err, ErrCanaryPercentUnreachable) {
+		t.Errorf("one copy at 10%%: %v, want a refusal when saved", err)
+	}
+	if err := CanaryReachable(&App{DeployStrategy: StrategyCanary, CanaryPercent: 10, Replicas: 0}); err != nil {
 		t.Errorf("a stopped app keeps its canary setting for when it runs again: %v", err)
 	}
 }
