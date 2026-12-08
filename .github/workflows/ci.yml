@@ -47,6 +47,7 @@ jobs:
       hosting: ${{ steps.filter.outputs.hosting }}
       mysqlbackup: ${{ steps.filter.outputs.mysqlbackup }}
       failedprovisioning: ${{ steps.filter.outputs.failedprovisioning }}
+      readreplicas: ${{ steps.filter.outputs.readreplicas }}
       bluegreen: ${{ steps.filter.outputs.bluegreen }}
       singlehost: ${{ steps.filter.outputs.singlehost }}
       singlehostboot: ${{ steps.filter.outputs.singlehostboot }}
@@ -183,6 +184,17 @@ jobs:
               - 'server-go/internal/apphost/deploy_*'
               - 'server-go/internal/handler/app_switch_back*'
               - 'server-go/internal/features/**'
+            readreplicas:
+              - 'server-go/internal/service/replica_*'
+              - 'server-go/internal/service/read_replica*'
+              - 'server-go/internal/service/provisioning_failure_live_test.go'
+              - 'server-go/internal/service/backup_plugin_live_test.go'
+              - 'server-go/internal/service/documentdb_cnpg_live_test.go'
+              - 'server-go/internal/service/credential_rotation.go'
+              - 'server-go/internal/service/backup_adapter_k8s.go'
+              - 'server-go/internal/k8s/replica_*'
+              - 'server-go/internal/k8s/crd_builder.go'
+              - 'server-go/internal/storage/postgres/pg_replica*'
             failedprovisioning:
               - 'server-go/internal/service/provisioning_rollback_retry.go'
               - 'server-go/internal/service/provisioning_database.go'
@@ -1280,6 +1292,32 @@ jobs:
           cache-dependency-path: server-go/go.sum
       - name: Run failed provisioning scenarios
         run: go test -tags=live ./internal/service/ -run 'TestLiveFailedProvisioning' -v -count=1 -timeout 45m
+
+  live-read-replicas:
+    name: Live read replica flow
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: read
+    needs: [changes, go-lint]
+    # EXC-956: create a replica, stream a write, promote it, then its logins, backups and rotation; about 20 minutes.
+    if: needs.changes.outputs.readreplicas == 'true' || needs.changes.outputs.ci == 'true'
+    env:
+      # The k3s clusters in these tests pull through the mirror with this login (k3smirror).
+      MIRROR_REGISTRY_USER: ${{ github.actor }}
+      MIRROR_REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    defaults:
+      run:
+        working-directory: server-go
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: ./.github/actions/mirror-login
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26.10'
+          cache-dependency-path: server-go/go.sum
+      - name: Run the read replica flow
+        run: go test -tags=live ./internal/service/ -run 'TestLiveReadReplicaFlow' -v -count=1 -timeout 45m
 
   live-site-builds:
     name: Live site builds (gVisor)
