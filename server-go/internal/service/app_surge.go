@@ -2,10 +2,12 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/freelimits"
 	"github.com/excalibase/provisioning-poc/internal/metrics"
@@ -45,18 +47,37 @@ func (s *AppDeployService) openSurge(ctx context.Context, deploy *apphost.Deploy
 		metrics.CountCreditMeterEvent(metrics.CreditMeterSurgeNotRecorded)
 		return
 	}
-	size, err := planbudget.ReservedCopies(warm.Config.Tier, warm.Config.Replicas)
+	s.writeSurge(ctx, warm.Config.Tier, warm.Config.Replicas, apphost.SurgeWindow{ProjectID: deploy.ProjectID, AppID: deploy.AppID,
+		DeployID: deploy.ID, From: from.UTC(), Until: until.UTC()})
+}
+
+// writeSurge records window for that many copies of the tier.
+func (s *AppDeployService) writeSurge(ctx context.Context, tier domain.TierType, copies int, window apphost.SurgeWindow) {
+	size, err := planbudget.ReservedCopies(tier, copies)
+	if err == nil {
+		window.CPUMilli, window.MemoryBytes = size.CPUMilli, size.MemoryBytes
+		err = s.surge.OpenSurge(ctx, window)
+	}
 	if err != nil {
-		log.Printf("deploy %s: the size of its warm copies cannot be read, so their window is not recorded: %v", deploy.ID, err)
+		log.Printf("deploy %s: record the window of its extra copies: %v", window.DeployID, err)
 		metrics.CountCreditMeterEvent(metrics.CreditMeterSurgeNotRecorded)
+	}
+}
+
+// billCanary bills the copies the canary runs beside the serving ones, from now until `until`, in place of what was
+// billed for it before. The window has a key of its own: the deploy's is the warm set's after a promote. The caller
+// holds the app's lease.
+func (s *AppDeployService) billCanary(ctx context.Context, deploy *apphost.Deploy, copies int, until time.Time) {
+	if !s.surgeOn(ctx) {
 		return
 	}
-	window := apphost.SurgeWindow{ProjectID: deploy.ProjectID, AppID: deploy.AppID, DeployID: deploy.ID,
-		From: from.UTC(), Until: until.UTC(), CPUMilli: size.CPUMilli, MemoryBytes: size.MemoryBytes}
-	if err := s.surge.OpenSurge(ctx, window); err != nil {
-		log.Printf("deploy %s: record the window of its warm copies: %v", deploy.ID, err)
-		metrics.CountCreditMeterEvent(metrics.CreditMeterSurgeNotRecorded)
+	now := time.Now().UTC()
+	if !until.After(now) {
+		s.closeSurge(ctx, deploy.ProjectID, deploy.AppID)
+		return
 	}
+	s.writeSurge(ctx, deploy.Config.Tier, copies, apphost.SurgeWindow{ProjectID: deploy.ProjectID, AppID: deploy.AppID,
+		DeployID: fmt.Sprintf("%s/canary/%d", deploy.ID, now.UnixNano()), From: now, Until: until.UTC()})
 }
 
 // closeSurge ends the app's warm window now: its warm copies were overwritten by the next deploy, or stopped with the app.

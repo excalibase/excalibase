@@ -70,7 +70,11 @@ func (s *AppDeployService) finishPromote(ctx context.Context, accepted *apphost.
 	var grown slotDeploy
 	if !s.promoteStep(ctx, accepted, func(deploy *apphost.Deploy, run slotDeploy) error {
 		grown = run
-		return s.scaleCanary(ctx, deploy, run, int32(deploy.Config.Replicas))
+		if err := s.scaleCanary(ctx, deploy, run, int32(deploy.Config.Replicas)); err != nil {
+			return err
+		}
+		s.billCanary(ctx, deploy, deploy.Config.Replicas, time.Now().Add(deploy.Config.DeployTimeout(s.timeout)+preparedSlotGrace))
+		return nil
 	}) {
 		return
 	}
@@ -103,9 +107,7 @@ func (s *AppDeployService) promoteStep(ctx context.Context, accepted *apphost.De
 	}
 	run, err := s.liveCanaryRun(ctx, app, deploy)
 	if errors.Is(err, errCanaryServes) {
-		if err := s.recordLanded(app, deploy); err != nil {
-			log.Printf(logPromote, deploy.ID, err)
-		}
+		s.settlePromote(ctx, app, deploy)
 		return false
 	}
 	if unread := err != nil && !errors.Is(err, ErrCanaryNotRunning); unread && time.Now().Before(s.promoteLimit(deploy)) {
@@ -129,6 +131,27 @@ func (s *AppDeployService) promoteLimit(deploy *apphost.Deploy) time.Time {
 	return strategyOf(deploy).PromoteAt.Add(deploy.Config.DeployTimeout(s.timeout) + preparedSlotGrace)
 }
 
+// settlePromote finishes a promote whose traffic moved before it could be recorded: the old copies get their stop time
+// and are billed as after any switch.
+func (s *AppDeployService) settlePromote(ctx context.Context, app *apphost.App, deploy *apphost.Deploy) {
+	if err := s.recordLanded(app, deploy); err != nil {
+		log.Printf(logPromote, deploy.ID, err)
+		return
+	}
+	slots, ok := s.runtime.(SlotRuntime)
+	namespace, err := s.namespaceFor(app.ProjectID)
+	if !ok || err != nil {
+		return
+	}
+	state, err := slots.AppSlotState(ctx, namespace, app)
+	if err != nil {
+		log.Printf("promote %s: read its old copies, the standby sweep stops them: %v", deploy.ID, err)
+		return
+	}
+	s.closeSurge(ctx, deploy.ProjectID, deploy.AppID)
+	s.stampOldSlotAfterRestart(ctx, deploy, slots, app, namespace, state)
+}
+
 // mayPromote asks again what was asked when the promote was accepted: the copies took a while to come up.
 func (s *AppDeployService) mayPromote(ctx context.Context, app *apphost.App, deploy *apphost.Deploy) error {
 	if !features.Enabled(ctx, s.flags, features.AppCanary) {
@@ -149,6 +172,7 @@ func (s *AppDeployService) endPromote(ctx context.Context, deploy *apphost.Deplo
 		if err := s.scaleCanary(ctx, deploy, run, run.plan.canary.copies); err != nil {
 			log.Printf("promote %s: scale the canary back: %v", deploy.ID, err)
 		}
+		s.billCanary(ctx, deploy, int(run.plan.canary.copies), s.canaryRecordUntil(deploy))
 	}
 	strategy := withoutPromote(strategyOf(deploy), apphost.PhaseCanary, promoteFailure(cause))
 	if err := s.deploys.UpdateReport(deploy.ID, reportWithStrategy(deploy, strategy)); err != nil {
