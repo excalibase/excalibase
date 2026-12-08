@@ -1,13 +1,4 @@
-import { LogExplorerBody } from '../../../pages/LogExplorerPage';
-import { HeadingShiftProvider } from '../../ui/Heading';
-import { PageHeader } from '../../ui/v2/PageParts';
+import { AllLogsV2 } from './AllLogsV2';
 
-// The project's database logs, searchable over a time range, and where they are sent on.
-export function LogsV2() {
-  return (
-    <div className="space-y-4" data-testid="log-explorer-page">
-      <PageHeader title="Logs" description="Recent output of this project's database." />
-      <HeadingShiftProvider by={1}><LogExplorerBody /></HeadingShiftProvider>
-    </div>
-  );
-}
+// Studio v2 Logs: database, function and app lines in one list. Studio v1 keeps its own page.
+export const LogsV2 = AllLogsV2;
