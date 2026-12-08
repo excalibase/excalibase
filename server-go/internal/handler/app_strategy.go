@@ -64,4 +64,3 @@ func (h *AppHandler) refuseStrategy(r *http.Request, strategy string, standbyMin
 	}
 	return ""
 }
-
