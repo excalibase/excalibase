@@ -236,7 +236,8 @@ func TestACAWithoutItsKeyIsRefused(t *testing.T) {
 func TestAProjectWithoutADatabaseHasNoCertificatesToRenew(t *testing.T) {
 	h := newRenewalHarness(t, "ACTIVE")
 	inst, _ := h.store.FindByProjectID(renewProject)
-	inst.NoDatabase = true
+	// NoDatabase is fixed at creation and a deleted key is never issued again, so the project is replaced under a new key.
+	inst.NoDatabase, inst.ProjectID = true, "proj-renew-nodb"
 	if err := h.store.Delete(renewProject); err != nil {
 		t.Fatal(err)
 	}
