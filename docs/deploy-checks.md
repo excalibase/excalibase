@@ -117,7 +117,7 @@ The deploy's status is `canary` while it runs, and `spec.report.strategy` carrie
 
 A canary takes the idle slot, so it ends the standby of the version before it. A switch back is refused while a canary runs. The canary's copies are billed while they run, beside the app's own and outside the plan's CPU and memory budget, as a blue-green standby is: the canary's few from the moment they take traffic until it ends, a full set while a promote brings them up, then the old copies for the standby. They are in the hour's `surgeMicros` on your credit statement. An install that burns credit without `FEATURE_APP_SURGE_BILLING` runs no canary: the deploy rolls, and its report says why. Not built: aborting on the canary's error rate (no per-app error count to read yet).
 
-Known limit on a single host, for blue-green and canary alike: every switch, canary start and canary end rewrites the app's route, and the edge (Caddy, reading the routes with `--watch`) reloads. Measured on the real edge, a reload drops nothing at about 400 requests a second, but at about 10,000 requests a second it drops one to four requests per reload, which the client sees as a closed connection. Kubernetes is not affected: its switches change a Service selector, not the edge's configuration.
+Known limit on a single host, for blue-green and canary alike: every switch, canary start and canary end rewrites the app's route, and the edge (Caddy, reading the routes with `--watch`) reloads. Measured on the real edge, a reload can drop one to four requests (rarely at about 400 requests a second, usually at about 10,000), which the client sees as a closed connection. Kubernetes is not affected: its switches change a Service selector, not the edge's configuration.
 
 ## Limits to know
 
