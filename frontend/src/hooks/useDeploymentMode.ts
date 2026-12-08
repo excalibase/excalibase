@@ -10,6 +10,8 @@ export type Feature =
   | 'appstorage'
   | 'mysql'
   | 'slowqueries'
+  // Running queries, plans and cancel (EXC-739).
+  | 'queryactivity'
   // Batched backfills of a table in the SQL editor (EXC-935).
   | 'backfill'
   | 'requestmetrics'

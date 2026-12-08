@@ -9,7 +9,9 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/excalibase/provisioning-poc/internal/authz"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
 	"github.com/excalibase/provisioning-poc/internal/service"
 )
 
@@ -36,7 +38,11 @@ func (h *QueryStatsHandler) Activity(w http.ResponseWriter, r *http.Request) {
 		writeActivityError(w, projectID, "read", err)
 		return
 	}
-	writeJSON(w, report)
+	access := custommw.ProjectAccessFromContext(r.Context())
+	writeJSON(w, struct {
+		*service.ActivityReport
+		CanCancel bool `json:"canCancel"`
+	}{report, access.May(authz.MonitoringCancelQuery)})
 }
 
 // Cancel asks one listed session to stop its statement. It answers 204, or 409 when that session is no
