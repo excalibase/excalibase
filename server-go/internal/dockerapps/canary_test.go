@@ -1,0 +1,220 @@
+package dockerapps
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/excalibase/provisioning-poc/internal/k8s"
+)
+
+// startedCanary is dep-1 serving from blue and dep-2 started as a canary in green, its copies ready and unrouted.
+func startedCanary(t *testing.T) (*harness, *k8s.AppWorkload) {
+	t.Helper()
+	h := newHarness(t, nil)
+	h.rollout(freeApp(), "dep-1")
+	if err := h.rt.BeginCanary(context.Background(), testDB, "web", slotTestApp, k8s.SlotGreen); err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	return h, h.startSlot("dep-2", k8s.SlotGreen)
+}
+
+func openedCanary(t *testing.T) (*harness, *k8s.AppWorkload) {
+	t.Helper()
+	h, workload := startedCanary(t)
+	if err := h.rt.OpenCanary(context.Background(), testDB, "web", slotTestApp, "dep-2", k8s.SlotGreen, slotNow.Add(30*time.Minute)); err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	return h, workload
+}
+
+func TestCanary_AStartingCanaryTakesNoTraffic(t *testing.T) {
+	h, _ := startedCanary(t)
+	if !h.routedTo("dep-1") || h.routedTo("dep-2") {
+		t.Fatalf("route %q: a starting canary is not routed", h.route())
+	}
+	state := h.state()
+	if state.Canary != k8s.SlotGreen || state.CanaryPhase != k8s.CanaryStarting || state.Live != k8s.SlotBlue {
+		t.Errorf("state %+v", state)
+	}
+}
+
+func TestCanary_AnOpenCanaryIsRoutedBesideTheServingCopies(t *testing.T) {
+	h, _ := openedCanary(t)
+	route := h.route()
+	if !h.routedTo("dep-1") || !strings.Contains(route, h.containerOf("dep-2").name+":8080") {
+		t.Fatalf("route %q: both versions must be upstreams", route)
+	}
+	if strings.Count(route, "reverse_proxy ") != 1 {
+		t.Errorf("route %q: one proxy shares the traffic", route)
+	}
+	state := h.state()
+	if state.CanaryPhase != k8s.CanaryLive || state.Live != k8s.SlotBlue || state.Deploys[k8s.SlotGreen] != "dep-2" {
+		t.Errorf("state %+v", state)
+	}
+}
+
+func TestCanary_OpenRefusesAnotherDeployOrSlotOrACanaryNotStarted(t *testing.T) {
+	h, _ := startedCanary(t)
+	ctx := context.Background()
+	if err := h.rt.OpenCanary(ctx, testDB, "web", slotTestApp, "dep-9", k8s.SlotGreen, slotNow); err == nil {
+		t.Error("opened a canary for a deploy its copies do not run")
+	}
+	if err := h.rt.OpenCanary(ctx, testDB, "web", slotTestApp, "dep-2", k8s.SlotBlue, slotNow); err == nil {
+		t.Error("opened the serving slot as a canary")
+	}
+	if err := h.rt.OpenCanary(ctx, testDB, "web", slotTestApp, "dep-2", k8s.SlotGreen, slotNow.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.rt.OpenCanary(ctx, testDB, "web", slotTestApp, "dep-2", k8s.SlotGreen, slotNow.Add(2*time.Hour)); err == nil {
+		t.Error("opened a canary that is already open, which would move its hold")
+	}
+	if err := h.rt.CloseCanary(ctx, testDB, "web", slotTestApp); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.rt.OpenCanary(ctx, testDB, "web", slotTestApp, "dep-2", k8s.SlotGreen, slotNow); err == nil {
+		t.Error("opened a canary nobody began")
+	}
+}
+
+func TestCanary_CloseTakesTheCanaryOffTheRouteAndIsIdempotent(t *testing.T) {
+	h, _ := openedCanary(t)
+	ctx := context.Background()
+	for range 2 {
+		if err := h.rt.CloseCanary(ctx, testDB, "web", slotTestApp); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if h.routedTo("dep-2") || !h.routedTo("dep-1") || h.state().Canary != "" {
+		t.Errorf("route %q state %+v", h.route(), h.state())
+	}
+}
+
+func TestCanary_DiscardRefusesALiveCanaryUntilItIsClosed(t *testing.T) {
+	h, _ := openedCanary(t)
+	ctx := context.Background()
+	if err := h.rt.DiscardAppSlot(ctx, testDB, "web", slotTestApp, k8s.SlotGreen); err == nil {
+		t.Fatal("removed copies the route still sends traffic to")
+	}
+	if err := h.rt.CloseCanary(ctx, testDB, "web", slotTestApp); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.rt.DiscardAppSlot(ctx, testDB, "web", slotTestApp, k8s.SlotGreen); err != nil {
+		t.Fatal(err)
+	}
+	if h.containerOf("dep-2") != nil {
+		t.Error("the canary's copies are still there")
+	}
+}
+
+func TestCanary_TheStandbySweepsLeaveACanaryAlone(t *testing.T) {
+	h, _ := openedCanary(t)
+	ctx := context.Background()
+	if err := h.rt.MarkStandby(ctx, testDB, "web", slotTestApp, k8s.SlotGreen, slotNow); err == nil {
+		t.Error("gave the canary a standby stop time")
+	}
+	if stamped, err := h.rt.StampUnmarkedStandbys(ctx, testDB, slotNow, time.Minute); err != nil || stamped != 0 {
+		t.Errorf("stamped %d (%v): a canary is not a standby", stamped, err)
+	}
+	// A stop time written for the slot by an older platform, or a crash mid-write, still ends nothing.
+	if err := h.rt.updateRecord(testProject, slotTestApp, func(record *appRecord) error {
+		record.Standby = withStop(record.Standby, slotGreen, slotStop{Until: slotNow})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if retired, err := h.rt.RetireExpiredStandbys(ctx, testDB, slotNow.Add(time.Hour)); err != nil || retired != 0 || h.containerOf("dep-2") == nil {
+		t.Errorf("retired %d (%v): the canary's copies must stay", retired, err)
+	}
+}
+
+func TestCanary_CanariesListsItsStateAndANotRunningCopyAsAProblem(t *testing.T) {
+	h, _ := openedCanary(t)
+	list, err := h.rt.Canaries(context.Background(), testDB, slotNow)
+	if err != nil || len(list) != 1 {
+		t.Fatalf("list %+v %v", list, err)
+	}
+	info := list[0]
+	if info.AppID != slotTestApp || info.Slot != k8s.SlotGreen || info.Phase != k8s.CanaryLive || info.DeployID != "dep-2" ||
+		!info.Until.Equal(slotNow.Add(30*time.Minute)) || info.Problem != "" {
+		t.Fatalf("info %+v", info)
+	}
+	h.containerOf("dep-2").state = "exited"
+	list, _ = h.rt.Canaries(context.Background(), testDB, slotNow)
+	if len(list) != 1 || list[0].Problem == "" {
+		t.Errorf("list %+v: a canary copy that stopped is a problem", list)
+	}
+}
+
+func TestCanary_PromoteGrowsTheSlotUnroutedThenFlipsAndForgetsTheCanary(t *testing.T) {
+	h, workload := openedCanary(t)
+	ctx := context.Background()
+	grown := slotWorkloadOf(t, "dep-2", k8s.SlotGreen, 2)
+	if err := h.rt.ScaleCanary(ctx, testDB, "web", slotTestApp, k8s.CanaryScale{DeployID: "dep-2", Slot: k8s.SlotGreen, Replicas: 2, Workload: grown}); err != nil {
+		t.Fatalf("scale: %v", err)
+	}
+	if err := h.rt.WaitForAppRollout(ctx, testDB, grown.Deployment.Name, "dep-2", time.Second); err != nil {
+		t.Fatalf("wait: %v", err)
+	}
+	copies := 0
+	for _, c := range h.engine.appContainers(slotTestApp) {
+		if c.config.Labels[labelDeploy] == "dep-2" {
+			copies++
+			if strings.Contains(h.route(), c.name+":8080") != (c.config.Labels[labelReplica] == "0") {
+				t.Errorf("route %q: only the canary's own copy is routed until the flip", h.route())
+			}
+		}
+	}
+	if copies != 2 {
+		t.Fatalf("%d copies of dep-2, want 2", copies)
+	}
+	if err := h.rt.FlipAppSlot(ctx, testDB, grown, k8s.SlotGreen, slotNow.Add(15*time.Minute)); err != nil {
+		t.Fatalf("flip: %v", err)
+	}
+	if h.routedTo("dep-1") || h.state().Canary != "" || h.state().Live != k8s.SlotGreen {
+		t.Errorf("route %q state %+v", h.route(), h.state())
+	}
+	_ = workload
+}
+
+func TestCanary_ScaleBackRemovesTheExtraCopiesOnly(t *testing.T) {
+	h, _ := openedCanary(t)
+	ctx := context.Background()
+	grown := slotWorkloadOf(t, "dep-2", k8s.SlotGreen, 2)
+	if err := h.rt.ScaleCanary(ctx, testDB, "web", slotTestApp, k8s.CanaryScale{DeployID: "dep-2", Slot: k8s.SlotGreen, Replicas: 2, Workload: grown}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.rt.ScaleCanary(ctx, testDB, "web", slotTestApp, k8s.CanaryScale{DeployID: "dep-2", Slot: k8s.SlotGreen, Replicas: 1, Workload: grown}); err != nil {
+		t.Fatal(err)
+	}
+	var left []string
+	for _, c := range h.engine.appContainers(slotTestApp) {
+		if c.config.Labels[labelDeploy] == "dep-2" {
+			left = append(left, c.config.Labels[labelReplica])
+		}
+	}
+	if len(left) != 1 || left[0] != "0" || !strings.Contains(h.route(), h.containerOf("dep-2").name) {
+		t.Errorf("left %v route %q", left, h.route())
+	}
+}
+
+func TestCanary_ScaleRefusesAnotherDeploy(t *testing.T) {
+	h, _ := openedCanary(t)
+	if err := h.rt.ScaleCanary(context.Background(), testDB, "web", slotTestApp, k8s.CanaryScale{DeployID: "dep-9", Slot: k8s.SlotGreen, Replicas: 2, Workload: slotWorkloadOf(t, "dep-9", k8s.SlotGreen, 2)}); err == nil {
+		t.Error("scaled a canary for another deploy")
+	}
+}
+
+func slotWorkloadOf(t *testing.T, deployID string, slot k8s.AppSlot, replicas int) *k8s.AppWorkload {
+	t.Helper()
+	app := testApp()
+	app.Replicas = replicas
+	opts := renderOptions()
+	opts.DeployID = deployID
+	inSlot, err := render(t, app, opts).IntoSlot(slot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return inSlot
+}

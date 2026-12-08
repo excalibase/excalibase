@@ -612,7 +612,10 @@ func (s *AppDeployService) sweepStandbys(ctx context.Context) {
 }
 
 var (
-	_ SlotRuntime = (*k8s.Client)(nil)
-	_ SlotRuntime = (*k8s.MockClient)(nil)
-	_ SlotRuntime = (*dockerapps.Runtime)(nil)
+	_ SlotRuntime   = (*k8s.Client)(nil)
+	_ SlotRuntime   = (*k8s.MockClient)(nil)
+	_ SlotRuntime   = (*dockerapps.Runtime)(nil)
+	_ CanaryRuntime = (*k8s.Client)(nil)
+	_ CanaryRuntime = (*k8s.MockClient)(nil)
+	_ CanaryRuntime = (*dockerapps.Runtime)(nil)
 )
