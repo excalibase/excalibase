@@ -149,6 +149,15 @@ else:
         failures.append("objectstore keeps its capabilities")
     if store["environment"].get("RUSTFS_CONSOLE_ENABLE") != "false":
         failures.append("objectstore serves its web console")
+    # EXC-578: 1.0.1 and older let a prefix-scoped key bypass its prefix and let
+    # the WebDAV/FTP/SFTP listeners bypass policies; fixed in 1.0.2. Nothing may
+    # pin an older tag, and no file-protocol listener may be switched on.
+    store_tag = store["image"].split("@")[0].rsplit(":", 1)[-1]
+    if not re.fullmatch(r"\d+\.\d+\.\d+", store_tag) or tuple(map(int, store_tag.split("."))) < (1, 0, 7):
+        failures.append(f"objectstore image tag {store_tag!r} is older than the patched 1.0.7")
+    for name in store["environment"]:
+        if re.search(r"FTP|WEBDAV", name):
+            failures.append(f"objectstore turns on a file-protocol listener: {name}")
 setup = services.get("objectstore-setup")
 if not setup:
     failures.append("no objectstore-setup one-shot")
