@@ -146,3 +146,10 @@ func TestDeployStatusTellsAnAgentACanaryWaitsForAPromoteOrAnAbort(t *testing.T) 
 		t.Errorf("next = %v: an agent must be told what ends a canary", out["next"])
 	}
 }
+
+func TestDeployStatus_SaysACanaryIsBeingPromoted(t *testing.T) {
+	out := statusSession(t, `{"id":"web","status":"ACTIVE"}`, `[{"id":"d7","status":"canary","spec":{"report":{"strategy":{"kind":"canary","phase":"promoting"}}}}]`, nil)
+	if out["state"] != "promoting" {
+		t.Errorf("state %v", out["state"])
+	}
+}

@@ -34,6 +34,13 @@ const (
 	PhasePromoting = "promoting"
 )
 
+// Promoting is true for a canary whose promote was accepted and has not ended.
+func (d *Deploy) Promoting() bool {
+	report := d.Spec.Report
+	return d.Status == DeployStatusCanary && report != nil && report.Strategy != nil &&
+		report.Strategy.Phase == PhasePromoting && report.Strategy.PromoteAt != nil
+}
+
 // UnavailableCanaryPercent: the app's copies cannot give a share near the one asked for, so it rolled.
 const UnavailableCanaryPercent = "strategy-unavailable: canary-percent-unreachable"
 
