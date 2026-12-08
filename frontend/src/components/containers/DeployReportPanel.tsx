@@ -43,8 +43,10 @@ function canaryLine(strategy: StrategyReport): string {
   }
   if (strategy.phase === 'standby') {
     const until = strategy.standbyUntil ? ` until ${new Date(strategy.standbyUntil).toLocaleTimeString()}` : '';
-    return `Canary promoted: all traffic moved to this version. The old version stays warm${until}.`;
+    const route = strategy.promoteError ? ` ${strategy.promoteError}` : '';
+    return `Canary promoted: all traffic moved to this version. The old version stays warm${until}.${route}`;
   }
+  if (strategy.phase === 'switched') return 'Canary promoted: all traffic moved to this version.';
   return '';
 }
 
