@@ -440,7 +440,6 @@ services:
       FEATURE_READREPLICAS: ${FEATURE_READREPLICAS:-false}
       # IPv6 per database (EXC-925) needs a dual-stack cluster and MetalLB; a single host has no equivalent, so it stays off here.
       FEATURE_DBIPV6: ${FEATURE_DBIPV6:-false}
-      FEATURE_MULTI_DATABASE: ${FEATURE_MULTI_DATABASE:-false}
       EXCALIBASE_SELFHEAL_ALERT_AFTER: ${EXCALIBASE_SELFHEAL_ALERT_AFTER:-5}
       # Limited trial until verified (EXC-899); off until chosen. Only the trust state exists so far; the verify flow and the limits come later.
       FEATURE_LIMITEDTRIAL: ${FEATURE_LIMITEDTRIAL:-false}
