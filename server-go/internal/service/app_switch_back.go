@@ -68,7 +68,7 @@ func (s *AppDeployService) SwitchBackApp(ctx context.Context, projectID, appID, 
 	if err == nil || !allowRestart || !restartable(err) {
 		return result, err
 	}
-	return s.restartVersion(ctx, projectID, appID, targetID, expectedVersion, origin, err)
+	return s.restartVersion(ctx, projectID, appID, targetID, expectedVersion, origin)
 }
 
 func (s *AppDeployService) switchBackOnce(ctx context.Context, projectID, appID, targetID string, expectedVersion int, origin apphost.DeployOrigin) (SwitchBackResult, error) {

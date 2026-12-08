@@ -163,7 +163,9 @@ func switchBackApp(ctx context.Context, c *call, in switchBackAppArgs) (any, err
 	}
 	var raw struct {
 		deployResultView
-		Spec struct {
+		// Restarted marks a deploy the switch started because the warm copies were gone: it is a deploy to follow.
+		Restarted bool `json:"restarted"`
+		Spec      struct {
 			URL    string `json:"url"`
 			Report struct {
 				Strategy *struct {
@@ -188,7 +190,7 @@ func switchBackApp(ctx context.Context, c *call, in switchBackAppArgs) (any, err
 		return nil, err
 	}
 	raw.URL = raw.Spec.URL
-	if raw.Status == "pending" || raw.Status == "rolling" {
+	if raw.Restarted {
 		return map[string]any{"deploy": raw.deployResultView, "next": "the warm copies were gone, so that version is being redeployed as a normal deploy (slower than a switch): call get_deploy_status with this deploy's id until it is succeeded or failed"}, nil
 	}
 	out := map[string]any{"deploy": raw.deployResultView, "next": "traffic now goes to this deploy; get_deploy_status shows how long the other version stays warm"}

@@ -79,10 +79,16 @@ func (h *AppSwitchBackHandler) SwitchBack(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if result.Restarted {
-		writeJSONStatus(w, http.StatusAccepted, newDeployView(result.Deploy))
+		writeJSONStatus(w, http.StatusAccepted, restartView{deployView: newDeployView(result.Deploy), Restarted: true})
 		return
 	}
 	writeJSON(w, newDeployView(result.Deploy))
+}
+
+// restartView is the new deploy a restart started, marked so a caller does not take it for the entry of a switch.
+type restartView struct {
+	deployView
+	Restarted bool `json:"restarted"`
 }
 
 func decodeSwitchBack(w http.ResponseWriter, r *http.Request) (switchBackRequest, error) {
@@ -108,7 +114,7 @@ func writeSwitchBackError(w http.ResponseWriter, err error) {
 	case errors.Is(err, apphost.ErrAppVersionConflict):
 		httpError(w, err.Error(), http.StatusPreconditionFailed)
 	case errors.Is(err, service.ErrSwitchBackNoStandby), errors.Is(err, service.ErrSwitchBackExpired), errors.Is(err, service.ErrSwitchBackTooOften), errors.Is(err, service.ErrSwitchBackInvalid),
-		errors.Is(err, service.ErrSwitchBackDeployRunning), errors.Is(err, service.ErrSwitchBackShapeDiffers),
+		errors.Is(err, service.ErrSwitchBackDeployRunning), errors.Is(err, service.ErrSwitchBackShapeDiffers), errors.Is(err, service.ErrSwitchBackRestartRefused),
 		errors.Is(err, service.ErrProjectOperationRunning), errors.Is(err, storage.ErrProjectBusy), errors.Is(err, apphost.ErrAppBusy):
 		httpError(w, err.Error(), http.StatusConflict)
 	case errors.Is(err, service.ErrRollbackImageRemoved):
@@ -119,6 +125,7 @@ func writeSwitchBackError(w http.ResponseWriter, err error) {
 		httpError(w, err.Error(), http.StatusBadGateway)
 	case isStartRefusal(err):
 		writeStartRefusal(w, err)
+	case writeAppDeployRefusal(w, err):
 	default:
 		log.Printf("ERROR: switch back: %v", err)
 		httpError(w, "the switch back failed; try again", http.StatusInternalServerError)

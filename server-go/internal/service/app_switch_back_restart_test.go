@@ -149,7 +149,7 @@ func TestSwitchBackRestart_AStaleVersionIsRefusedAndNothingStarts(t *testing.T) 
 
 func TestSwitchBackRestart_TheVersionThatServesIsNotRedeployedOverItself(t *testing.T) {
 	svc, _, kube, app, _, second := afterTheWindow(t)
-	if _, err := restartResult(svc, app, second, true); !errors.Is(err, ErrSwitchBackNoStandby) {
+	if _, err := restartResult(svc, app, second, true); !errors.Is(err, ErrSwitchBackRestartRefused) {
 		t.Fatalf("err %v", err)
 	}
 	if called(kube, "Slot:apply") {
@@ -167,5 +167,62 @@ func TestSwitchBackRestart_AnUnfinishedDeployOrTheFlagOffStillRefuse(t *testing.
 	deploys.edit(deploys.deploys[len(deploys.deploys)-1].ID, func(d *apphost.Deploy) { d.Status = apphost.DeployStatusRolling })
 	if _, err := restartResult(svc, app, first, true); !errors.Is(err, ErrSwitchBackDeployRunning) {
 		t.Fatalf("a deploy still running: %v", err)
+	}
+}
+
+// After a restart of X, a second restart of X would redeploy it over itself: a redeploy never bumps the app version,
+// so If-Match cannot stop it.
+func TestSwitchBackRestart_TheVersionJustRestartedIsNotRedeployedOverItself(t *testing.T) {
+	svc, _, kube, app, first, _ := afterTheWindow(t)
+	result, err := restartResult(svc, app, first, true)
+	if err != nil || !result.Restarted {
+		t.Fatalf("first restart: %+v, %v", result, err)
+	}
+	kube.Calls = nil
+	_, err = restartResult(svc, app, first, true)
+	if !errors.Is(err, ErrSwitchBackRestartRefused) {
+		t.Fatalf("a second restart of the same version: %v", err)
+	}
+	if called(kube, "Slot:apply") {
+		t.Error("the version that serves was redeployed over itself")
+	}
+}
+
+// Only the version the standby held can be restarted from here: any other deploy has the redeploy route.
+func TestSwitchBackRestart_OnlyTheStandbyDeployOfTheServingEntryCanBeRestarted(t *testing.T) {
+	svc, deploys, kube, app, first, second := afterTheWindow(t)
+	other := *deploys.getByID(first)
+	other.ID = "an-older-deploy"
+	deploys.deploys = append([]*apphost.Deploy{&other}, deploys.deploys...)
+	_, err := restartResult(svc, app, other.ID, true)
+	if !errors.Is(err, ErrSwitchBackRestartRefused) {
+		t.Fatalf("another deploy: %v", err)
+	}
+	if called(kube, "Slot:apply") {
+		t.Error("a deploy that was not the standby was started")
+	}
+	_ = second
+}
+
+// A report that names the serving entry itself, or the deploy it redeployed, as its standby is not one to run again.
+func TestSwitchBackRestart_AReportCannotMakeTheServingVersionItsOwnStandby(t *testing.T) {
+	for name, pick := range map[string]func(serving *apphost.Deploy, first string) string{
+		"itself":      func(serving *apphost.Deploy, _ string) string { return serving.ID },
+		"what it ran": func(_ *apphost.Deploy, first string) string { return first },
+	} {
+		t.Run(name, func(t *testing.T) {
+			svc, deploys, kube, app, first, second := afterTheWindow(t)
+			deploys.edit(second, func(d *apphost.Deploy) {
+				d.RedeployOf = first
+				d.Spec.Report.Strategy.StandbyDeployID = pick(d, first)
+			})
+			target := pick(deploys.getByID(second), first)
+			if _, err := restartResult(svc, app, target, true); !errors.Is(err, ErrSwitchBackRestartRefused) {
+				t.Fatalf("err %v", err)
+			}
+			if called(kube, "Slot:apply") {
+				t.Error("a deploy was started over the version that serves")
+			}
+		})
 	}
 }

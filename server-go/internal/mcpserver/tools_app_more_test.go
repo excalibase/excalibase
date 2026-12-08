@@ -142,7 +142,7 @@ func routeSwitchBackAppRestart() routeCase {
 		args: map[string]any{"project_id": testProjectA, "app_id": "web", "deploy_id": "d1", "allow_restart": true},
 		setup: func(f *fakeRoutes) {
 			f.on(http.MethodGet, projectsA+"/apps/web/", 200, `{"id":"web","name":"web","image":"ghcr.io/a/web:2","port":8080,"replicas":2,"version":7}`)
-			f.on(http.MethodPost, projectsA+"/apps/web/switch-back", 202, realJSON(started, plantedFields))
+			f.on(http.MethodPost, projectsA+"/apps/web/switch-back", 202, strings.Replace(realJSON(started, plantedFields), "{", `{"restarted":true,`, 1))
 		},
 		expect: []string{"GET " + projectsA + "/apps/web/", "POST " + projectsA + "/apps/web/switch-back"},
 		check: func(t *testing.T, calls []recordedCall, out map[string]any) {

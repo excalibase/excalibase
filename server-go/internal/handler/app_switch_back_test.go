@@ -15,11 +15,13 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/imagedigest"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/orgguard"
 	"github.com/excalibase/provisioning-poc/internal/planbudget"
 	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/storage"
+	"github.com/excalibase/provisioning-poc/internal/storagebudget"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -129,6 +131,15 @@ func TestSwitchBackHandler_RefusalsAreStatusesTheCallerCanActOn(t *testing.T) {
 		"too often":       {service.ErrSwitchBackTooOften, http.StatusConflict},
 		"image removed":   {service.ErrRollbackImageRemoved, http.StatusUnprocessableEntity},
 		"proxy app":       {abuse.ErrProxyApp, http.StatusForbidden},
+		"restart refused": {service.ErrSwitchBackRestartRefused, http.StatusConflict},
+		"over plan":       {service.ErrAppOverPlan, http.StatusConflict},
+		"capacity":        {service.ErrAppCapacity, http.StatusServiceUnavailable},
+		"no pod slots":    {service.ErrNoPodSlots, http.StatusServiceUnavailable},
+		"bad image":       {fmt.Errorf("%w: x", apphost.ErrInvalidImage), http.StatusBadRequest},
+		"registry rate":   {imagedigest.ErrRateLimited, http.StatusServiceUnavailable},
+		"registry gone":   {imagedigest.ErrNotFound, http.StatusUnprocessableEntity},
+		"registry down":   {imagedigest.ErrUnavailable, http.StatusBadGateway},
+		"storage budget":  {storagebudget.ErrExceeded, http.StatusConflict},
 		"stale version":   {fmt.Errorf("%w: it is at version 9", apphost.ErrAppVersionConflict), http.StatusPreconditionFailed},
 		"app missing":     {apphost.ErrAppNotFound, http.StatusNotFound},
 		"deploy missing":  {apphost.ErrDeployNotFound, http.StatusNotFound},
@@ -245,6 +256,9 @@ func TestSwitchBackHandler_AllowRestartIsPassedOnAndARestartIsAcceptedAndAudited
 	}
 	if !f.allowRestart {
 		t.Error("allowRestart did not reach the service")
+	}
+	if !strings.Contains(rec.Body.String(), `"restarted":true`) {
+		t.Errorf("body %s lacks the restart marker", rec.Body)
 	}
 	if len(audit.entries) != 1 || !strings.Contains(audit.entries[0].Details, `"outcome":"restarted"`) || !strings.Contains(audit.entries[0].Details, `"entry":"dep-1"`) {
 		t.Fatalf("audit %+v: a restart must be recorded as one", audit.entries)
