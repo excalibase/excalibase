@@ -56,3 +56,30 @@ export function useDatabaseNamesOf(databaseId: string): string[] | undefined {
   const names = databasesOf(container.services, instances.data ?? []).map((database) => database.databaseName).filter(Boolean);
   return names.length > 1 ? names : undefined;
 }
+
+// A database seen among its project's: which one it is, which others stay beside it, and which apps read it.
+// Undefined while the flag is off, the list is loading, or the database is in no project.
+export interface DatabaseSiblings {
+  readonly container: ProjectContainer;
+  readonly self: ProjectDatabase;
+  readonly others: readonly ProjectDatabase[];
+  readonly readers: readonly string[];
+  // services of the project that are not databases: apps and sites
+  readonly otherServices: number;
+}
+
+export function useDatabaseSiblings(databaseId: string): DatabaseSiblings | undefined {
+  const { enabled } = useFeatureEnabled('multidatabase');
+  const container = useContainerOfDatabase(databaseId, enabled);
+  const usage = useContainerDatabases(container);
+  if (!enabled || !container) return undefined;
+  const self = usage.databases.find((database) => database.id === databaseId);
+  if (!self) return undefined;
+  return {
+    container,
+    self,
+    others: usage.databases.filter((database) => database.id !== databaseId),
+    readers: usage.appsReading(self.databaseName) ?? [],
+    otherServices: container.services.filter((service) => service.kind !== DATABASE).length,
+  };
+}

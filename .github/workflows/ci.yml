@@ -1334,6 +1334,8 @@ jobs:
           cache-dependency-path: server-go/go.sum
       - name: Run the read replica flow
         run: go test -tags=live ./internal/service/ -run 'TestLiveReadReplicaFlow' -v -count=1 -timeout 45m
+      - name: Run the multi-database flow (EXC-946)
+        run: go test -tags=live ./internal/service/ -run 'TestLiveMultiDatabaseFlow' -v -count=1 -timeout 45m
 
   live-site-builds:
     name: Live site builds (gVisor)

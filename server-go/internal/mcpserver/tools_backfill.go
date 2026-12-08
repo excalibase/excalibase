@@ -31,7 +31,7 @@ func backfillTools() []entry {
 		dark(features.Backfill, tool("start_backfill", "Run an UPDATE over a big table in primary-key batches instead of one long lock: "+
 			"each batch commits on its own, waits for a busy lock instead of failing, and the run can be stopped and continued. "+
 			"The table needs a single integer or uuid primary key. The UPDATE should be safe to run again (SET col = value WHERE col IS NULL), because "+
-			"after a crash the last batch may run twice. One backfill per table at a time. Poll list_backfills for progress.", writeTool, startBackfill)),
+			"after a crash the last batch may run twice. One backfill per table at a time. Poll list_backfills for progress."+confirmDatabaseText, writeTool, startBackfill)),
 		dark(features.Backfill, tool("list_backfills", "The project's batched backfills with status, rows done and progress, or one backfill's when job_id is given.", readTool, listBackfills)),
 		dark(features.Backfill, tool("stop_backfill", "Ask a backfill to stop after its current batch; what it already committed stays and continue_backfill picks it up.", writeTool, stopBackfill)),
 		dark(features.Backfill, tool("continue_backfill", "Run a stopped or failed backfill again from its last committed batch.", writeTool, continueBackfill)),

@@ -2328,3 +2328,11 @@ A replica is owned by whoever asked for it, so that account must not be suspende
 Still open, in order: a replication slot or archive source (a replica that lags past the source's WAL is lost; rebuild it),
 the pg_basebackup password form and the preferred anti-affinity are unproven on k3d, backups of a replica's project, promote,
 lag, the public address with the source's fences, MCP and Studio. Promote will be Admin plus a typed confirmation and not in MCP.
+## More than one database per project (FEATURE_MULTI_DATABASE, off)
+
+Set `FEATURE_MULTI_DATABASE=true` (chart: `features.multiDatabase`; single host: the variable in `compose.yaml`) to let a project hold several databases.
+
+- On Kubernetes each database has a namespace of its own, fenced from the others.
+- **On a single host the databases of one project share one network.** A second database can open a connection to the first and to the project's apps; each still needs its own login. Nothing of another project reaches them. Studio and `add_project_database` say this where the database is added. Use Kubernetes when databases of one project must not reach each other at the network level.
+- There is no cap on the number of databases; each must fit the plan's CPU and RAM budget.
+- Deleting one database of several removes only that database. Deleting the last removes the project's apps, files and members too.

@@ -46,10 +46,10 @@ func databaseTools() []entry {
 			"each statement commits as it runs, so a failed migration is not rolled back and what ran before the failure stays. "+
 			"The answer lists any advice (advice, safeQuery): statements that lock a table or break the application, with a safer version; "+
 			"check_only reads the SQL for that advice without running it. "+
-			"While backfills are on, an UPDATE that is not narrowed to a few rows carries a backfill offer in its advice: the request start_backfill takes, prefilled and not run.", writeTool, executeSQL),
+			"While backfills are on, an UPDATE that is not narrowed to a few rows carries a backfill offer in its advice: the request start_backfill takes, prefilled and not run."+confirmDatabaseText, writeTool, executeSQL),
 		tool("execute_sql", "Run one read-only SQL statement on the project's database, in a read-only transaction. Rows come back as data.", readOnlyVariant, executeReadOnlySQL),
 		tool("list_migrations", "List the migrations applied to the project's database. Postgres only: a MySQL project is refused.", readTool, listMigrations),
-		tool("apply_migration", "Apply a SQL migration to the project's database and record it in the migration history. The answer lists any advice (advice, safeQuery): statements that lock a table or break the application, with a safer version; the migration still runs as written. Postgres only: a MySQL project is refused (use execute_sql).", writeTool, applyMigration),
+		tool("apply_migration", "Apply a SQL migration to the project's database and record it in the migration history. The answer lists any advice (advice, safeQuery): statements that lock a table or break the application, with a safer version; the migration still runs as written. Postgres only: a MySQL project is refused (use execute_sql)."+confirmDatabaseText, writeTool, applyMigration),
 		tool("list_permissions", "The project's API permissions: which role may select, insert, update or delete which rows and columns of each table, and which functions are tracked.", readTool, listPermissions),
 		tool("set_permission", "Set or remove one API permission for a (table, role, operation). A table a role has no permission for is hidden from that role. "+
 			"A page's anon role needs select with every column the page reads. "+
@@ -75,6 +75,9 @@ func executeSQL(ctx context.Context, c *call, in sqlArgs) (any, error) {
 		return nil, err
 	}
 	out, err := queryOutput(result)
+	if err == nil && !in.CheckOnly {
+		out, err = annotateWrite(ctx, c, projectID, out)
+	}
 	if err == nil && in.CheckOnly {
 		advice := result.Advice
 		if advice == nil {
@@ -165,7 +168,7 @@ func applyMigration(ctx context.Context, c *call, in migrationArgs) (any, error)
 		out["advice"] = record.Advice
 		out["safeQuery"] = record.SafeSQL
 	}
-	return out, nil
+	return annotateWrite(ctx, c, projectID, out)
 }
 
 func listPermissions(ctx context.Context, c *call, in projectArg) (any, error) {

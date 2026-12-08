@@ -6,7 +6,8 @@ import { Loader2, Server, Database, Shield, Clock, Trash2, Check, AlertTriangle,
 import { useState } from 'react';
 import { api } from '../api/client';
 import { useCancelDeletion, useDeprovisionDatabase, usePauseProject, useResumeProject, useSetDeletionProtection } from '../hooks/useProvisioning';
-import { ConfirmModal } from '../components/ui/ConfirmModal';
+import { useDatabaseSiblings } from '../api/projectDatabases';
+import { DeleteDatabaseModal } from '../components/containers/DeleteDatabaseModal';
 import { ConnectionStrings } from '../components/ConnectionStrings';
 import { ConnectSnippets } from '../components/ConnectSnippets';
 import { MinorUpgradeCard } from '../components/MinorUpgradeCard';
@@ -209,8 +210,9 @@ export function SettingsPage() {
         deleteError={deprovision.error}
       />
 
-      <ConfirmModal
+      <DeleteDatabaseModal
         open={showDelete}
+        project={project}
         onClose={() => setShowDelete(false)}
         onConfirm={() => {
           if (projectId) deprovision.mutate(projectId, {
@@ -218,11 +220,7 @@ export function SettingsPage() {
             onError: () => setShowDelete(false),
           });
         }}
-        title="Delete Project"
-        message={`This stops "${projectId}" now and permanently deletes it and all associated data after 7 days. An org owner can cancel until then.`}
-        confirmText={projectId}
-        confirmLabel="Delete Project"
-        destructive
+        legacyMessage={`This stops "${projectId}" now and permanently deletes it and all associated data after 7 days. An org owner can cancel until then.`}
         loading={deprovision.isPending}
       />
     </div>
@@ -299,6 +297,9 @@ interface DangerZoneProps {
 export function DangerZone({ project, protectedFromDeletion, onDelete, deleting, deleteError }: DangerZoneProps) {
   const setProtection = useSetDeletionProtection();
   const cancelDeletion = useCancelDeletion();
+  const siblings = useDatabaseSiblings(project.projectId);
+  // Of several databases in a project, this deletes one: the page names it and says the rest stays (EXC-946).
+  const ofSeveral = siblings !== undefined && siblings.others.length > 0 ? siblings : undefined;
   return (
     <div className="rounded-lg border border-red-500/30 bg-red-500/5 p-4">
       <h4 className="text-sm font-medium text-red-400 mb-2">Danger Zone</h4>
@@ -344,7 +345,7 @@ export function DangerZone({ project, protectedFromDeletion, onDelete, deleting,
       ) : (
         <>
           <p className="text-xs text-text-secondary mb-3" data-testid="deletion-grace-note">
-            {project.noDatabase === true
+            {ofSeveral ? `Deleting stops the database ${ofSeveral.self.name} and takes it offline now, and permanently removes its data 7 days later. The project ${ofSeveral.container.name} and its other databases stay. Until then an org owner can cancel. Kept backups are purged 14 days after that.` : project.noDatabase === true
               ? 'Deleting takes its containers offline now and permanently removes the project, with its files, 7 days later. Until then an org owner can cancel.'
               : 'Deleting stops this project and takes its containers offline now, and permanently removes its data 7 days later. Until then an org owner can cancel. Kept backups are purged 14 days after that.'}
           </p>
@@ -374,7 +375,7 @@ export function DangerZone({ project, protectedFromDeletion, onDelete, deleting,
               className="flex items-center gap-2 px-4 py-2 bg-red-500 hover:bg-red-600 text-white text-sm font-medium rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
               data-testid="delete-project-btn"
             >
-              <Trash2 className="w-4 h-4" /> Delete Project
+              <Trash2 className="w-4 h-4" /> {ofSeveral ? `Delete database ${ofSeveral.self.name}` : 'Delete Project'}
             </button>
           </div>
         </>

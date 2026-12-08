@@ -33,6 +33,10 @@ type addDatabaseBody struct {
 	DatabaseName    string `json:"databaseName,omitempty"`
 }
 
+// singleHostGap is said where a database is added: on a single host the databases of one project are not fenced from each other.
+const singleHostGap = "On a single host, the databases of one project share one network, so a second database can open a connection to the first and to " +
+	"the project's apps (each still needs its own login); Kubernetes fences them from each other."
+
 const addDatabasePollHint = "The database is being built in the background and can take minutes. Call list_project_services with this project_id every few seconds " +
 	"until its status is no longer PROVISIONING. Its password is never sent to an AI tool; reset it in Studio to get one."
 
@@ -43,7 +47,7 @@ func projectContainerTools() []entry {
 		dark(features.ProjectContainers, tool("list_project_services", "List what one project container holds: its databases, apps and sites, each with kind, id, name and status. "+
 			"project_id is the container's id (prj-...), from list_project_containers. Read-only.", readTool, listProjectServices)),
 		dark(features.ProjectContainers, tool("add_project_database", "Add a database to a project container. It spends the org's plan budget, so it needs the org's owner or admin role, "+
-			"and a connection limited to one project is refused. A project holds more than one database only while the platform allows it. "+
+			"and a connection limited to one project is refused. A project holds more than one database only while the platform allows it. "+singleHostGap+" "+
 			"The answer comes back at once with the database provisioning; "+addDatabasePollHint, writeTool, addProjectDatabase)),
 	}
 }
@@ -100,5 +104,8 @@ func addProjectDatabase(ctx context.Context, c *call, in addProjectDatabaseArgs)
 	// The one-time owner password never reaches a model; the owner resets it in Studio.
 	delete(added, ownerPasswordField)
 	added["poll"] = addDatabasePollHint
+	if c.settings.Edge != nil {
+		added["singleHostNote"] = singleHostGap
+	}
 	return added, nil
 }

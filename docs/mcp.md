@@ -118,8 +118,8 @@ DDL that a function or procedure runs is invisible to the checker, so calling on
 
 | Tool | Route |
 |---|---|
-| `list_projects` | `GET /api/provision/` |
-| `get_project_info` | `GET /api/projects/{id}/info/`, `GET /api/projects/{id}/sdk-keys/`; also returns `restApi`, the REST surface below, and `endUserAuth`, the sign-in guide: it adds provider sign-in, emailed link or code, guest sign-in and account self-service while `FEATURE_AUTHOAUTH`, `FEATURE_AUTHOTP`, `FEATURE_AUTHGUEST` and `FEATURE_AUTHUSER` are on, and states that the token's `sub` is the account id (`email` carries the address) |
+| `list_projects` | `GET /api/provision/`; with `FEATURE_MULTI_DATABASE` on it also reads `GET /api/projects`, and a project that holds two or more databases lists each with its `database` name and `container`, plus a `note` telling the agent to confirm the name before any write |
+| `get_project_info` | `GET /api/projects/{id}/info/`, `GET /api/projects/{id}/sdk-keys/`; also returns `restApi`, the REST surface below, and `endUserAuth`, the sign-in guide: it adds provider sign-in, emailed link or code, guest sign-in and account self-service while `FEATURE_AUTHOAUTH`, `FEATURE_AUTHOTP`, `FEATURE_AUTHGUEST` and `FEATURE_AUTHUSER` are on, and states that the token's `sub` is the account id (`email` carries the address); at two or more databases in the project it also names the `database` and `container` and carries the same `note` |
 | `create_publishable_key` | `POST /api/projects/{id}/sdk-keys/` (publishable only) |
 | `list_tables` | `GET /api/schema/{id}/tables` |
 | `describe_table` | `GET /api/schema/{id}/tables/{t}/columns`, `.../indexes`, `GET /api/schema/{id}/relationships` |
@@ -245,3 +245,7 @@ Studio's AI Tools page (project, AI Tools) creates the token, shows the setup fo
 each client, and lists the project's MCP calls: tool, token name, time and result
 (`GET /api/projects/{id}/ai-activity/`, Developer+). A call made with one of your
 own tokens can be revoked from the list; another member's token id is never shown.
+
+## More than one database per project (EXC-946)
+
+With `FEATURE_MULTI_DATABASE` on, a project may hold several databases and every data tool takes the id of one of them, with no default. At two or more databases `list_projects` and `get_project_info` put the database's name beside its id, and the descriptions of `execute_sql`, `apply_migration`, `start_backfill` and `list_projects` tell the agent to confirm the name before a write. `execute_sql` and `apply_migration` answers echo `database` and `container` too, but that comes after the write; the check belongs before it. With one database, or the flag off, nothing changes and no extra read is made. `add_project_database` says, on a single host, that the databases of one project share one network (each still needs its own login); Kubernetes fences them.

@@ -7,6 +7,7 @@ import { projectPath } from '../ProjectSwitcher';
 import { usePopup } from './TopBar';
 import { ContainerBackLink, containerPath } from '../../containers/ContainerNav';
 import { useProjectContainers } from '../../../api/projectContainers';
+import { useDatabaseSiblings } from '../../../api/projectDatabases';
 
 // Org / Project ▾: the project list holds only projects of the person's own orgs.
 export function ProjectCrumb() {
@@ -14,11 +15,14 @@ export function ProjectCrumb() {
   const { org } = useCurrentOrg();
   const { data: projects } = useMyProjects();
   const { containers } = useProjectContainers();
+  const siblings = useDatabaseSiblings(projectId);
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const { open, setOpen, ref } = usePopup();
   const current = projects.find((p) => p.projectId === projectId);
-  const name = current?.projectName?.trim() || projectId;
+  const projectName = current?.projectName?.trim() || projectId;
+  // A project that holds several databases names the one open beside its id, so none is mistaken for a sibling.
+  const name = siblings && siblings.others.length > 0 ? `${projectName} (database ${siblings.self.name})` : projectName;
   return (
     <nav aria-label="Breadcrumb" className="flex items-center gap-2 text-sm text-text-tertiary">
       <Link to="/instances" className="hover:text-text-primary">{org?.name ?? 'Organization'}</Link>

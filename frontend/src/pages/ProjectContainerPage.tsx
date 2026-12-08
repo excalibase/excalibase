@@ -11,7 +11,7 @@ import { apiErrorMessage } from '../api/apps';
 import { usePostgresCatalog } from '../api/postgresCatalog';
 import { useContainerDatabases, type ProjectDatabase } from '../api/projectDatabases';
 import { useMySQLCatalog } from '../api/mysqlCatalog';
-import { useFeatureEnabled } from '../hooks/useDeploymentMode';
+import { useFeatureEnabled, useSingleHost } from '../hooks/useDeploymentMode';
 import { useAddContainerDatabase, useProjectContainer, type ContainerService, type ProjectContainer } from '../api/projectContainers';
 import { useMemberOrgs } from '../hooks/useMemberOrgs';
 import { plainProvisionFailure } from '../utils/provisionFailure';
@@ -86,6 +86,8 @@ function AddFailure({ container }: { readonly container: ProjectContainer }) {
 
 interface AddFormProps {
   readonly containerId: string;
+  // The project already holds a database, so this one would be its second (or later).
+  readonly holdsDatabase: boolean;
   readonly onIssued: (databaseId: string, password: string) => void;
   readonly onCancel: () => void;
 }
@@ -95,7 +97,7 @@ const ENGINES: readonly { engine: Engine; label: string }[] = [{ engine: 'POSTGR
 const tileClass = (selected: boolean): string =>
   selected ? 'border-purple-500 bg-purple-500/15' : 'border-border-primary bg-bg-tertiary hover:border-border-secondary';
 
-function AddDatabaseForm({ containerId, onIssued, onCancel }: AddFormProps) {
+function AddDatabaseForm({ containerId, holdsDatabase, onIssued, onCancel }: AddFormProps) {
   const catalog = usePostgresCatalog();
   const add = useAddContainerDatabase(containerId);
   // The server creates MySQL only behind its mysql feature, so the form offers it on the same flag.
@@ -107,6 +109,8 @@ function AddDatabaseForm({ containerId, onIssued, onCancel }: AddFormProps) {
   const mysqlVersion = chosenMysqlVersion || (mysqlCatalog.data?.defaultVersion ?? '');
   const [documentDb, setDocumentDb] = useState(false);
   const isMySQL = engine === 'MYSQL';
+  const singleHost = useSingleHost();
+  const { enabled: multiDatabaseOn } = useFeatureEnabled('multidatabase');
 
   const settings = (): DatabaseSettings =>
     isMySQL ? { databaseType: 'MYSQL', mysqlVersion } : { databaseType: 'POSTGRESQL', postgresVersion: version, documentDb };
@@ -137,6 +141,12 @@ function AddDatabaseForm({ containerId, onIssued, onCancel }: AddFormProps) {
           catalog={catalog.data} isLoading={catalog.isLoading} error={catalog.error}
           version={version} onVersionChange={setVersion} documentDb={documentDb} onDocumentDbChange={setDocumentDb}
         />
+      )}
+      {singleHost && multiDatabaseOn && holdsDatabase && (
+        <p role="note" data-testid="single-host-gap" className="rounded-lg border border-amber-500/40 bg-amber-500/5 px-3 py-2 text-xs text-amber-300">
+          On a single host the databases of one project share one network, so this database can open a connection to the project&apos;s other
+          databases and to its apps (each still needs its own login). Kubernetes keeps them apart.
+        </p>
       )}
       {add.error != null && <p role="alert" className="text-sm text-red-400 break-words">{apiErrorMessage(add.error, 'Could not add the database')}</p>}
       <div className="flex gap-3">
@@ -187,6 +197,7 @@ function ContainerBody({ containerId }: { readonly containerId: string }) {
       {adding && mayAdd && (
         <AddDatabaseForm
           containerId={containerId}
+          holdsDatabase={container.services.some((service) => service.kind === 'database')}
           onCancel={() => setAdding(false)}
           onIssued={(databaseId, password) => { setAdding(false); setIssued({ databaseId, password }); }}
         />
