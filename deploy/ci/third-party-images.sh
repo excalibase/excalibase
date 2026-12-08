@@ -44,6 +44,7 @@ grafana/loki:3.7.8@sha256:1107dd5274e0ada47e42472b7a7e71f3b2a2fe878878108f3e2f9e
 localstack/localstack:3.7
 mysql:8.4
 nats:2.10-alpine
+natsio/nats-box:0.14.5@sha256:0784ab710aefaf6ef037ed797ee7dcde613c6ad208c4dbff1945fc7c1b5b5375
 nginx:1.27
 node:22-bookworm
 pgvector/pgvector:pg16
