@@ -13,8 +13,8 @@ x-edge-aliases: &edge_aliases studio.${EXCALIBASE_DOMAIN:?run ./init.sh first},a
 # The CDC watcher every Postgres project runs (EXC-612), as Kubernetes pins it:
 # provisioning starts it and the engine proxy admits this image, and only it,
 # to the bus network NATS listens on.
-# watcher 1.5.1
-x-watcher-image: &watcher_image docker.io/excalibase/excalibase-watcher-go@sha256:7b2f9feb21b2a92b34c3f7b136399c619d460bf5d296215b8662a7a334126d9e
+# watcher 1.9.1
+x-watcher-image: &watcher_image docker.io/excalibase/excalibase-watcher-go@sha256:546818a9d1fda597282530c7056a8b429cd270366a5fe788b46f9d5703f771fc
 # The document watcher a DocumentDB project runs for realtime (EXC-929): a
 # watcher that knows document mode, admitted to the bus network beside the row
 # watcher. Provisioning refuses to start one without it.
@@ -292,7 +292,7 @@ services:
       # Project watchers alone reach NATS on the bus network (EXC-612): the
       # row watcher and the document watcher (EXC-929), exactly provisioning's two.
       PROXY_CDC_NETWORK: excalibase-cdc
-      PROXY_CDC_IMAGES: docker.io/excalibase/excalibase-watcher-go@sha256:7b2f9feb21b2a92b34c3f7b136399c619d460bf5d296215b8662a7a334126d9e,docker.io/excalibase/excalibase-watcher-go@sha256:546818a9d1fda597282530c7056a8b429cd270366a5fe788b46f9d5703f771fc
+      PROXY_CDC_IMAGES: docker.io/excalibase/excalibase-watcher-go@sha256:546818a9d1fda597282530c7056a8b429cd270366a5fe788b46f9d5703f771fc,docker.io/excalibase/excalibase-watcher-go@sha256:546818a9d1fda597282530c7056a8b429cd270366a5fe788b46f9d5703f771fc
       # The one image that may hold NET_ADMIN, only in an app's network namespace, to cap its bandwidth (EXC-899).
       PROXY_LIMITER_IMAGES: ${APP_EGRESS_LIMITER_IMAGE:-}
       PROXY_NETNS_JOIN_IMAGES: ${DOCUMENTDB_ENABLED:+excalibase/documentdb-gateway:0.117.0@sha256:893e6085f202fa0c4b65f3205c84f9b343aa9defe978cf1650577040ef755e6c}
