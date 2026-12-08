@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"log"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/service"
@@ -18,9 +19,15 @@ const deletionSweepLockID int64 = 0x6168_0acb_de1e_7e47
 func startDeletionSweeper(cfg config.AppConfig, sqlStore storage.PlatformStore, work service.DeletionSweepWork,
 	retention service.BackupRetentionWork) func() {
 	lock := leaderLock(sqlStore, deletionSweepLockID)
-	sweeper := service.NewDeletionSweeper(service.DeletionSweeperConfig{Work: work, Retention: retention, Lock: lock})
+	every := deletionSweepEvery()
+	sweeper := service.NewDeletionSweeper(service.DeletionSweeperConfig{Work: work, Retention: retention, Lock: lock, Interval: every})
 	sweeper.Start(context.Background())
 	log.Printf("Deletion sweep started (every %s; projects hard-deleted %s after DELETE, kept backups purged %s after that)",
-		service.DefaultDeletionSweepInterval, service.DeletionGracePeriod, service.RetainedBackupPeriod)
+		every, service.DeletionGracePeriod, service.RetainedBackupPeriod)
 	return sweeper.Stop
+}
+
+// deletionSweepEvery is the sweep's interval: the default, or the operator's shorter one.
+func deletionSweepEvery() time.Duration {
+	return config.DeletionSweepInterval(service.DefaultDeletionSweepInterval)
 }

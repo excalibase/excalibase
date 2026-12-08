@@ -45,7 +45,10 @@ func TestProvisioningIsGivenTheContainerStore(t *testing.T) {
 // The Postgres store main gives apps is a container reader, so a second database can reach an app.
 var _ service.ContainerDatabaseReader = (*pgstore.Store)(nil)
 
-func TestAppsAreGivenTheContainerDatabasesOfThePlatformStore(t *testing.T) {
+// containerWithTwoDatabases is one project container holding proj-first1 ("shop") and proj-second1 ("orders"),
+// each in a scope of its own.
+func containerWithTwoDatabases(t *testing.T) bothStores {
+	t.Helper()
 	stores := bothStores{fakestore.NewInstances(), fakestore.NewProjects()}
 	project := &domain.Project{OrgID: "org1", Name: "shop"}
 	ctx := context.Background()
@@ -54,7 +57,7 @@ func TestAppsAreGivenTheContainerDatabasesOfThePlatformStore(t *testing.T) {
 			return err
 		}
 		for id, name := range map[string]string{"proj-first1": "shop", "proj-second1": "orders"} {
-			inst := &domain.DatabaseInstance{ProjectID: id, OrgID: "org1", DatabaseName: name}
+			inst := &domain.DatabaseInstance{ProjectID: id, OrgID: "org1", DatabaseName: name, Namespace: "ctr-" + id}
 			stores.Instances.Items[id] = inst
 			if err := w.InsertDatabase(ctx, inst, project.ID); err != nil {
 				return err
@@ -65,6 +68,12 @@ func TestAppsAreGivenTheContainerDatabasesOfThePlatformStore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return stores
+}
+
+func TestAppsAreGivenTheContainerDatabasesOfThePlatformStore(t *testing.T) {
+	stores := containerWithTwoDatabases(t)
+	ctx := context.Background()
 	cfg := config.AppConfig{DarkFeatures: []features.Feature{features.MultiDatabase}}
 	found, err := appDatabasesFor(cfg, stores).Find(ctx, "proj-first1", "orders")
 	if err != nil || found == nil || found.ProjectID != "proj-second1" {
@@ -72,5 +81,22 @@ func TestAppsAreGivenTheContainerDatabasesOfThePlatformStore(t *testing.T) {
 	}
 	if found, _ := appDatabasesFor(config.AppConfig{}, stores).Find(ctx, "proj-first1", "orders"); found != nil {
 		t.Errorf("flag off: an app was given a second database: %+v", found)
+	}
+}
+
+func TestSingleHostProjectNetworksTakeTheContainerDatabasesOfThePlatformStore(t *testing.T) {
+	stores := containerWithTwoDatabases(t)
+	cfg := config.AppConfig{DarkFeatures: []features.Feature{features.MultiDatabase}}
+	databases := singleHostAppOptions(cfg, []byte("probe"), false, stores).ContainerDatabases
+	if databases == nil {
+		t.Fatal("a single host's project networks are not given the container's other databases")
+	}
+	others, err := databases.OtherDatabasesOf(context.Background(), "proj-first1")
+	if err != nil || len(others) != 1 || others[0] != "ctr-proj-second1" {
+		t.Errorf("the project network takes %v (%v), want the second database's container", others, err)
+	}
+	off := singleHostAppOptions(config.AppConfig{}, []byte("probe"), false, stores).ContainerDatabases
+	if others, err := off.OtherDatabasesOf(context.Background(), "proj-first1"); err != nil || len(others) != 0 {
+		t.Errorf("flag off: the project network takes %v (%v)", others, err)
 	}
 }
