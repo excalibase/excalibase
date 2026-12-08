@@ -54,9 +54,10 @@ fn_egress() {
 fn_egress APP_EGRESS=internet
 FN_SET=$(fn_api -X PUT "$FN_API/projects/$PID/functions/egress" -d "{\"allowedHosts\":[\"$FN_TARGET:443\"]}" -w ' %{http_code}')
 case "$FN_SET" in *" 200") ok "the allowlist names $FN_TARGET:443" ;; *) ko "set the allowlist: ${FN_SET:0:300}" ;; esac
-FN_FETCH='{"id":"reach","name":"reach","files":[{"path":"index.ts","content":"export default async () => { try { const r = await fetch(\"https://'$FN_TARGET'/\"); return new Response(\"reached \" + r.status); } catch (e) { return new Response(\"refused \" + e); } };"}]}'
+FN_FETCH='{"id":"reach","name":"reach","files":[{"path":"index.ts","content":"export default async () => { try { const r = await fetch(\"https://'$FN_TARGET'/\", { redirect: \"manual\" }); return new Response(\"reached \" + r.status); } catch (e) { return new Response(\"refused \" + e); } };"}]}'
 FN_OUT=$(fn_api -X POST "$FN_API/projects/$PID/functions/" -d "$FN_FETCH" -w ' %{http_code}')
 case "$FN_OUT" in *" 200"|*" 201") ok "a fetching function deployed" ;; *) ko "deploy the fetching function: ${FN_OUT:0:400}" ;; esac
+# The function calls the allowlisted host alone: it does not follow the redirect to one.one.one.one, a host it was not given.
 # The proxy writes the runtime's ports within seconds and the firewall reads them at its next tick; until then nothing passes.
 FN_REACHED=
 for i in $(seq 30); do
