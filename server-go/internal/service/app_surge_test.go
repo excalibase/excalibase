@@ -177,7 +177,7 @@ func TestSurge_ASwitchBackOpensTheWindowOfTheSetItNowKeepsWarmAndTheOldOneEnds(t
 	svc, deploys, _, app, recorder := surgeService(t, true)
 	svc.SetFeatureFlags(features.NewStatic(features.AppBlueGreen, features.AppSurgeBilling))
 	first := deploys.deploys[0].ID
-	second := secondDeploy(t, svc, app)
+	secondDeploy(t, svc, app)
 	if _, err := switchBack(svc, app, first); err != nil {
 		t.Fatal(err)
 	}
@@ -189,10 +189,9 @@ func TestSurge_ASwitchBackOpensTheWindowOfTheSetItNowKeepsWarmAndTheOldOneEnds(t
 	if !opened[1].Until.Equal(*entry.Spec.Report.Strategy.StandbyUntil) {
 		t.Fatalf("the window ends at %v, the switch keeps %v", opened[1].Until, entry.Spec.Report.Strategy.StandbyUntil)
 	}
-	if last := events[len(events)-1]; last != "open:"+entry.ID {
+	if events[len(events)-1] != "open:"+entry.ID {
 		t.Fatalf("events = %v", events)
 	}
-	_ = second
 }
 
 func TestSurge_PausingOrDeletingTheAppEndsItsWindow(t *testing.T) {
