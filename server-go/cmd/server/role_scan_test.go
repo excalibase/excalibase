@@ -21,8 +21,11 @@ var roleHelpers = map[string]bool{
 	"HasOrgPermission": true, "orgRoleRank": true,
 }
 
-// roleHolders are the domain types whose Role field is an org role.
-var roleHolders = []string{"OrgMember", "Org"}
+// roleHolders are the types whose Role field is an org role, by package name.
+var roleHolders = map[string][]string{
+	"domain":     {"OrgMember", "Org"},
+	"membership": {"Grants"},
+}
 
 // roleUse is one way a function reads or compares an org role. Its key is the
 // package and the function, so a check cannot be weakened in place unseen.
@@ -68,10 +71,10 @@ func scanRoleUses(dir string, patterns ...string) ([]roleUse, error) {
 }
 
 func (scan *roleScan) recordRoleFields(pkg *packages.Package) {
-	if pkg.Name != "domain" || pkg.Types == nil {
+	if pkg.Types == nil {
 		return
 	}
-	for _, holder := range roleHolders {
+	for _, holder := range roleHolders[pkg.Name] {
 		object := pkg.Types.Scope().Lookup(holder)
 		if object == nil {
 			continue

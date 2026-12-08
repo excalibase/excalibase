@@ -21,6 +21,7 @@ type reader struct {
 	Why      string // why it is not behind Of / OrgsOf / Members yet
 }
 
+// key names the function by receiver, so Foo.Get and Bar.Get are pinned apart.
 func (r reader) key() string { return r.Dir + " " + r.Function + " " + r.Token }
 
 // readerTokens are the names that read a membership row or a member's role.
@@ -29,33 +30,41 @@ var readerTokens = map[string]bool{
 	"RoleAtLeast": true, "OrgRoleAtLeast": true, "HasOrgPermission": true, "RoleHolds": true,
 }
 
+const whyStore = "the store behind the interface: reads and writes the table rows"
+
 const (
 	tokenMemberRole = ".Role on a member"
 	tokenTable      = "org_members"
 )
 
-// the store behind the interface, the fakes and this package are where the
-// reads belong; everything else must go through the package.
+// this package and the fakes are where the reads belong; the store's own
+// functions are pinned below, not skipped, so a new reader beside them fails.
 var homeDirs = []string{"internal/iam/membership", "internal/testutil"}
-
-var homeFiles = map[string]bool{
-	"internal/storage/store.go":                  true,
-	"internal/storage/postgres/pg_orgs.go":       true,
-	"internal/storage/postgres/pg_orgs_owned.go": true,
-}
 
 // stillOutside is every reader left, pinned: a new one fails the test, and so
 // does an entry that no longer matches code.
 var stillOutside = []reader{
-	{"internal/handler", "Get", "RoleAtLeast", "asks the ProjectAccess the gate resolved, which asks membership; no store read"},
-	{"internal/handler", "Routes", "ListOrgMembers", "names the route's own handler method, not a store read"},
+	{"internal/handler", "ProjectRightsHandler.Get", "RoleAtLeast", "asks the ProjectAccess the gate resolved, which asks membership; no store read"},
+	{"internal/handler", "OrgHandler.Routes", "ListOrgMembers", "names the route's own handler method, not a store read"},
 	{"internal/iam", "managedDocument", "RoleHolds", "builds the managed policy from the role table; reads no row"},
-	{"internal/middleware", "May", "RoleAtLeast", "calls the ProjectAccess own RoleAtLeast, which asks membership"},
+	{"internal/middleware", "ProjectAccess.May", "RoleAtLeast", "calls the ProjectAccess own RoleAtLeast, which asks membership"},
 	{"internal/middleware", "gateProjectRole", "RoleAtLeast", "the route gate asks the resolved ProjectAccess"},
 	{"internal/routepolicy", "RoleHolds", "OrgRoleAtLeast", "the role ladder itself, over a role it is handed"},
 	{"internal/routepolicy", "expectTenant", "OrgRoleAtLeast", "route-table expectation over a stated role, not a stored one"},
-	{"internal/storage/postgres", "Audience", "org_members", "SQL join picking owner and admin mail recipients in bulk; moves with the tables"},
-	{"internal/storage/postgres", "CanReceive", "org_members", "SQL join deciding one credit-notice recipient; moves with the tables"},
+	{"internal/storage/postgres", "Store.AcceptPendingInvite", "org_members", whyStore},
+	{"internal/storage/postgres", "Store.AddOrgMember", "org_members", whyStore},
+	{"internal/storage/postgres", "Store.FindOrgsByUser", "org_members", whyStore},
+	{"internal/storage/postgres", "Store.GetOrgMember", "org_members", whyStore},
+	{"internal/storage/postgres", "Store.ListOrgMembers", "org_members", whyStore},
+	{"internal/storage/postgres", "Store.RemoveOrgMember", "org_members", whyStore},
+	{"internal/storage/postgres", "Store.UpdateOrgMemberRole", "org_members", whyStore},
+	{"internal/storage/postgres", "Store.changeOrgMember", "org_members", whyStore},
+	{"internal/storage/postgres", "insertOwnedOrg", "org_members", whyStore},
+	{"internal/storage", "OrgStore", "FindOrgsByUser", "the store interface declares the read; it answers nothing"},
+	{"internal/storage", "OrgStore", "GetOrgMember", "the store interface declares the read; it answers nothing"},
+	{"internal/storage", "OrgStore", "ListOrgMembers", "the store interface declares the read; it answers nothing"},
+	{"internal/storage/postgres", "CreditNoticeStore.Audience", "org_members", "SQL join picking owner and admin mail recipients in bulk; moves with the tables"},
+	{"internal/storage/postgres", "CreditNoticeStore.CanReceive", "org_members", "SQL join deciding one credit-notice recipient; moves with the tables"},
 	{"internal/storage/postgres", "userOrgsSQL", "org_members", "SQL join for the admin console's user detail; moves with the tables"},
 	{"internal/storage/postgres", "userProjectsSQL", "org_members", "SQL join for the admin console's user detail; moves with the tables"},
 }
@@ -106,7 +115,7 @@ func scanServer(t *testing.T) map[string]bool {
 			}
 			return nil
 		}
-		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") || homeFiles[rel] {
+		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
 			return nil
 		}
 		scanFile(t, path, filepath.ToSlash(filepath.Dir(rel)), found)
@@ -147,6 +156,9 @@ func scanFile(t *testing.T, path, dir string, found map[string]bool) {
 func declName(decl ast.Decl) string {
 	switch d := decl.(type) {
 	case *ast.FuncDecl:
+		if d.Recv != nil && len(d.Recv.List) > 0 {
+			return exprName(d.Recv.List[0].Type) + "." + d.Name.Name
+		}
 		return d.Name.Name
 	case *ast.GenDecl:
 		for _, spec := range d.Specs {
@@ -176,14 +188,32 @@ func readerToken(node ast.Node, decl ast.Decl) string {
 		if n.Sel.Name == "Role" && strings.Contains(strings.ToLower(exprName(n.X)), "member") {
 			return tokenMemberRole
 		}
-	case *ast.BasicLit:
-		if n.Kind == token.STRING {
-			if text, err := strconv.Unquote(n.Value); err == nil && strings.Contains(text, tokenTable) {
-				return tokenTable
-			}
+	case *ast.BasicLit, *ast.BinaryExpr:
+		// Limit: SQL joined from named constants or variables is not seen.
+		if text, ok := literalText(n.(ast.Expr)); ok && strings.Contains(text, tokenTable) {
+			return tokenTable
 		}
 	}
 	return ""
+}
+
+// literalText is the string a literal, or literals joined with +, spells.
+func literalText(expr ast.Expr) (string, bool) {
+	switch e := expr.(type) {
+	case *ast.BasicLit:
+		if e.Kind != token.STRING {
+			return "", false
+		}
+		text, err := strconv.Unquote(e.Value)
+		return text, err == nil
+	case *ast.BinaryExpr:
+		left, okLeft := literalText(e.X)
+		right, okRight := literalText(e.Y)
+		return left + right, e.Op == token.ADD && okLeft && okRight
+	case *ast.ParenExpr:
+		return literalText(e.X)
+	}
+	return "", false
 }
 
 func exprName(expr ast.Expr) string {

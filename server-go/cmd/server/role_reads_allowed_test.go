@@ -51,6 +51,7 @@ var roleReadsAllowed = map[string]string{
 	"internal/iam:managedDocument":           "derives each managed policy from the route table's rungs",
 
 	"internal/middleware:ProjectAccess.May":         "answers an action through the role until policies do",
+	"internal/middleware:ProjectAccess.MemberRole":  "gives the rights endpoint the stored role it still reports",
 	"internal/middleware:ProjectAccess.RoleAtLeast": whyLadder,
 	"internal/middleware:gateProjectRole":           "the route gate holds the row's role",
 

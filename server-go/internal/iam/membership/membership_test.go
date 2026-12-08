@@ -46,11 +46,12 @@ func TestOfKeepsThreeAnswersApart(t *testing.T) {
 func TestEveryRoleGrantsWhatItsManagedPolicyAllows(t *testing.T) {
 	for _, role := range roles {
 		grants := GrantsOf(&domain.OrgMember{Role: role})
-		if grants.Policy == nil {
+		managed, ok := iam.ManagedForRole(role)
+		if !ok {
 			t.Fatalf("%s has no managed policy", role)
 		}
 		for _, action := range authz.All() {
-			policy := iam.Decide([]iam.Grant{{Policy: grants.Policy, Scope: iam.ScopeAll}}, action, "project/prj-a").Allowed
+			policy := iam.Decide([]iam.Grant{{Policy: managed, Scope: iam.ScopeAll}}, action, "project/prj-a").Allowed
 			if policy != grants.Holds(action) {
 				t.Errorf("%s on %s: policy %v, role %v", role, action, policy, grants.Holds(action))
 			}
@@ -60,7 +61,7 @@ func TestEveryRoleGrantsWhatItsManagedPolicyAllows(t *testing.T) {
 
 func TestGrantsOfNothingAndOfAnUnknownRoleHoldNothing(t *testing.T) {
 	for _, grants := range []Grants{GrantsOf(nil), GrantsOf(&domain.OrgMember{Role: "root"})} {
-		if grants.Policy != nil || grants.AtLeast(domain.OrgRoleViewer) || grants.IsOwner() || grants.Holds(authz.OrgDelete) {
+		if grants.AtLeast(domain.OrgRoleViewer) || grants.IsOwner() || grants.Holds(authz.OrgDelete) {
 			t.Errorf("%+v holds something", grants)
 		}
 	}

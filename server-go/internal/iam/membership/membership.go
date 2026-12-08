@@ -3,8 +3,7 @@
 // org_members or a member's role itself, so the day access moves from a stored
 // role to attached policies only this package changes.
 //
-// Today the answer comes from the stored role alone. The grant is the managed
-// policy that reproduces that role, and the role itself while roles exist.
+// Today the answer comes from the stored role alone.
 // Nothing is cached: a removal applies to the next request.
 package membership
 
@@ -16,7 +15,6 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/authz"
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/iam"
 	"github.com/excalibase/provisioning-poc/internal/routepolicy"
 )
 
@@ -40,8 +38,6 @@ type MemberLister interface {
 type Grants struct {
 	// Role is the stored org role, which still decides until policies do.
 	Role string
-	// Policy is the managed policy that reproduces Role; nil for an unknown role.
-	Policy *iam.Policy
 }
 
 // GrantsOf is the grants of a membership row. A nil row holds nothing.
@@ -49,8 +45,7 @@ func GrantsOf(row *domain.OrgMember) Grants {
 	if row == nil {
 		return Grants{}
 	}
-	policy, _ := iam.ManagedForRole(row.Role)
-	return Grants{Role: row.Role, Policy: policy}
+	return Grants{Role: row.Role}
 }
 
 // Holds reports whether the grants allow the action on the org's resources.
