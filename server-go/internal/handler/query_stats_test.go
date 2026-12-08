@@ -46,7 +46,8 @@ func newQueryStatsFixture(t *testing.T, role string) *queryStatsFixture {
 		t.Fatal(err)
 	}
 	prov := service.NewProvisioningService(store, provisioner.NewFactory(), mock)
-	h := NewQueryStatsHandler(service.NewQueryStatsService(store, prov, nil, features.NewStatic()))
+	stats := service.NewQueryStatsService(store, prov, nil, features.NewStatic())
+	h := NewQueryStatsHandler(stats).WithActivity(service.NewActivityService(stats, features.NewStatic()), nil)
 	r := chi.NewRouter()
 	r.Route("/api/provision/{projectId}/slow-queries", func(r chi.Router) {
 		r.Use(func(next http.Handler) http.Handler {
@@ -56,6 +57,7 @@ func newQueryStatsFixture(t *testing.T, role string) *queryStatsFixture {
 			})
 		})
 		r.Get("/", h.List)
+		r.Get("/activity", h.Activity)
 		r.Post("/reset", h.Reset)
 		r.Post("/enable", h.Enable)
 	})

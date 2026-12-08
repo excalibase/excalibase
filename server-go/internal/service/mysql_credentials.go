@@ -162,7 +162,7 @@ func (v *TenantRoleVerifier) verifyMySQLUser(ctx context.Context, inst *domain.D
 	defer cancel()
 	var one int
 	if err := db.QueryRowContext(ctx, probeSQL).Scan(&one); err != nil {
-		return fmt.Errorf("rotated %s credential did not open the project database", username)
+		return classifyProbeError(username, err)
 	}
 	return nil
 }

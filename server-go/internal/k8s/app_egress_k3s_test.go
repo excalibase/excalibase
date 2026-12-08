@@ -153,7 +153,7 @@ func (lab *egressLab) startCluster(t *testing.T) {
 	lab.startClusterWith(t)
 }
 
-func (lab *egressLab) startClusterWith(t *testing.T, extra ...testcontainers.ContainerCustomizer) {
+func (lab *egressLab) startClusterWith(t *testing.T, extra ...testcontainers.ContainerCustomizer) *k3s.K3sContainer {
 	t.Helper()
 	if err := imagepull.EnsureLocal(lab.ctx, testimages.K3S1316); err != nil {
 		t.Fatal(err)
@@ -174,6 +174,7 @@ func (lab *egressLab) startClusterWith(t *testing.T, extra ...testcontainers.Con
 		t.Fatalf("parse kubeconfig: %v", err)
 	}
 	lab.useCluster(t, restCfg)
+	return container
 }
 
 func (lab *egressLab) useCluster(t *testing.T, restCfg *rest.Config) {

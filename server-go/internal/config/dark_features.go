@@ -89,6 +89,7 @@ var featureEnv = map[features.Feature]string{
 	features.DBIPv6:                "FEATURE_DBIPV6",
 	features.MultiDatabase:         "FEATURE_MULTI_DATABASE",
 	features.SSHBastion:            "FEATURE_SSHBASTION",
+	features.QueryActivity:         "FEATURE_QUERYACTIVITY",
 }
 
 // defaultOn are the features that are on until their variable says "false":

@@ -168,6 +168,7 @@ jobs:
               - 'server-go/internal/k8s/testdata/namespace_policies/**'
               - 'server-go/internal/k8s/*_k3s_test.go'
               - 'server-go/internal/k8s/deno_*'
+              - 'server-go/internal/k8s/edge_peer*'
               - 'server-go/internal/testutil/fenceprobe/**'
               - 'server-go/internal/k8s/testdata/app_workload/**'
               - 'server-go/internal/apphost/**'
@@ -275,6 +276,18 @@ jobs:
           bash tests/migration-compat-selftest.sh
           BASE_REF=origin/${{ github.base_ref }} bash tests/migration-compat-test.sh
 
+  unpinned-images:
+    name: Images are pinned
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      # No :latest, no tag-less image, no floating third-party tag may come back (EXC-332). The known ones are in
+      # scripts/unpinned-images-baseline.txt, which only shrinks.
+      - name: Every image is a digest or an exact version
+        run: |
+          python3 tests/unpinned_images_test.py
+          python3 scripts/unpinned_images.py --baseline scripts/unpinned-images-baseline.txt
+
   go-file-size:
     name: Go file size
     runs-on: ubuntu-24.04
@@ -326,6 +339,7 @@ jobs:
 
       - name: Release gate
         run: |
+          bash tests/sign-release-images-test.sh
           bash tests/cve-watch/gate-test.sh
           bash tests/cve-watch/workflow-test.sh
 
@@ -1199,7 +1213,7 @@ jobs:
           go-version: '1.26.10'
           cache-dependency-path: server-go/go.sum
       - name: Run live cluster tests
-        run: go test -tags=live ./internal/k8s/ -run 'TestK3s' -skip 'StartFence|MySQLBackup|TestK3sSiteBuild|TestK3sAppBuild' -v -timeout 50m
+        run: go test -tags=live ./internal/k8s/ -run 'TestK3s' -skip 'StartFence|CrossNodeEdge|MySQLBackup|TestK3sSiteBuild|TestK3sAppBuild' -v -timeout 50m
 
   live-start-fence:
     name: Live cluster tests (start fence)
@@ -1226,6 +1240,32 @@ jobs:
           cache-dependency-path: server-go/go.sum
       - name: Run start-fence probes
         run: go test -tags=live ./internal/k8s/ -run 'TestK3s.*StartFence' -v -timeout 30m
+
+  live-cross-node:
+    name: Live cluster tests (two nodes)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: read
+    needs: [changes, go-lint]
+    # EXC-686: an app reaches the edge of another node, and nothing else there.
+    if: needs.changes.outputs.hosting == 'true'
+    env:
+      # The k3s clusters in these tests pull through the mirror with this login (k3smirror).
+      MIRROR_REGISTRY_USER: ${{ github.actor }}
+      MIRROR_REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    defaults:
+      run:
+        working-directory: server-go
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: ./.github/actions/mirror-login
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26.10'
+          cache-dependency-path: server-go/go.sum
+      - name: Run the two-node edge probes
+        run: go test -tags=live ./internal/k8s/ -run 'TestK3s.*CrossNodeEdge' -v -count=1 -timeout 40m
 
   live-mysql-backup:
     name: Live cluster tests (MySQL backup)

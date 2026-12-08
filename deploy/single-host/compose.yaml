@@ -391,6 +391,8 @@ services:
       # older ones turn it on from the page with one restart (EXC-673).
       FEATURE_SLOWQUERIES: ${FEATURE_SLOWQUERIES:-false}
       FEATURE_BACKFILL: ${FEATURE_BACKFILL:-false}
+      # Why a query is slow (EXC-739): running sessions, lock waits, a plan, cancel. Postgres only.
+      FEATURE_QUERYACTIVITY: ${FEATURE_QUERYACTIVITY:-false}
       # Request charts (EXC-656): graphql and auth count per project, read once a minute
       # over the metrics network only (EXC-673). Turns their counters on too, below.
       FEATURE_REQUESTMETRICS: ${FEATURE_REQUESTMETRICS:-true}

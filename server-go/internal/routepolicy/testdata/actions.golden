@@ -311,6 +311,8 @@ POST	/api/provision/	database:Create	admin
 POST	/api/provision/estimate	project:Estimate	any
 DELETE	/api/provision/{projectId}/	database:Delete	admin
 GET	/api/provision/{projectId}/	database:Get	viewer
+GET	/api/provision/{projectId}/activity/	monitoring:GetActivity	viewer
+POST	/api/provision/{projectId}/activity/cancel	monitoring:CancelQuery	developer
 GET	/api/provision/{projectId}/advisors	database:RunAdvisors	developer
 GET	/api/provision/{projectId}/audit/config	database:GetAuditConfig	developer
 POST	/api/provision/{projectId}/audit/enable	database:EnableAudit	admin
@@ -386,6 +388,7 @@ POST	/api/schema/{projectId}/backfills/{jobId}/stop	schema:RunBackfill	developer
 POST	/api/schema/{projectId}/check	schema:CheckChange	developer
 GET	/api/schema/{projectId}/connection-test	schema:TestConnection	viewer
 POST	/api/schema/{projectId}/ddl	schema:RunDDL	developer
+POST	/api/schema/{projectId}/explain	schema:ExplainSQL	developer
 GET	/api/schema/{projectId}/extensions	schema:Read	viewer
 POST	/api/schema/{projectId}/extensions	schema:RunDDL	developer
 DELETE	/api/schema/{projectId}/extensions/{extName}	schema:RunDDL	developer
