@@ -685,9 +685,9 @@ func (h *FunctionHandler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// One deploy of a function at a time, in the order they asked (EXC-31).
-	release, lockErr := h.deploys.acquire(r.Context(), projectID+"/"+fn.ID)
+	release, lockErr := h.turn(r.Context(), projectID, fn.ID)
 	if lockErr != nil {
-		httpError(w, "the deploy was cancelled while waiting for an earlier one", http.StatusServiceUnavailable)
+		writeTurnError(w, lockErr)
 		return
 	}
 	defer release()
@@ -699,9 +699,12 @@ func (h *FunctionHandler) Create(w http.ResponseWriter, r *http.Request) {
 		httpError(w, "could not read the function", http.StatusInternalServerError)
 		return
 	}
-	rollback := func() { h.rollbackFunctionSave(projectID, fn.ID, previous) }
-
-	if err := h.store.Save(&fn); err != nil {
+	// The runtime loads the new version first and the record is stored only after it said yes (EXC-31), so nothing
+	// has to be undone when it refuses, and a restart between the two leaves the store on the version the caller
+	// was last told yes to, which a replay puts back in the runtime.
+	// The store checks what it is given when it saves; that is now after the runtime's check, so the same check
+	// runs first and a malformed function is refused as it always was.
+	if err := fn.ValidateWith(h.sharedFilesFor(fn.ProjectID)); err != nil {
 		httpError(w, safeError(err), http.StatusBadRequest)
 		return
 	}
@@ -709,12 +712,10 @@ func (h *FunctionHandler) Create(w http.ResponseWriter, r *http.Request) {
 	// Bundle + deploy to runtime with merged secrets.
 	code, err := fn.BundleWith(h.sharedFilesFor(fn.ProjectID))
 	if err != nil {
-		rollback()
 		httpError(w, safeError(err), http.StatusInternalServerError)
 		return
 	}
 	if unreachable := h.unreachableImports(projectID, code); len(unreachable) > 0 {
-		rollback()
 		httpError(w, unreachableImportsMessage(unreachable), http.StatusBadRequest)
 		return
 	}
@@ -722,7 +723,7 @@ func (h *FunctionHandler) Create(w http.ResponseWriter, r *http.Request) {
 	// Extract user-declared schema (if any) and apply it before deploying
 	// the function bundle. If migration fails we roll back the store record
 	// so the deploy is atomic.
-	if !h.applyExtractedSchema(w, r, projectID, code, &fn, rollback) {
+	if !h.applyExtractedSchema(w, r, projectID, code, &fn) {
 		return
 	}
 
@@ -733,7 +734,6 @@ func (h *FunctionHandler) Create(w http.ResponseWriter, r *http.Request) {
 	// visible to the CronRunner on its next tick.
 	cronTx, cronCommit, cronErr := h.beginCronSync(r.Context(), projectID, fn.ID, fn.CronJobs)
 	if cronErr != nil {
-		rollback()
 		log.Printf("function %s/%s: cron sync: %v", projectID, fn.ID, cronErr)
 		msg, code := cronSyncFailure(cronErr)
 		httpError(w, msg, code)
@@ -743,7 +743,6 @@ func (h *FunctionHandler) Create(w http.ResponseWriter, r *http.Request) {
 	env, envErr := h.deployEnv(r.Context(), projectID)
 	if envErr != nil {
 		_ = rollbackCronSync(cronTx)
-		rollback()
 		writeSecretsUnavailable(w, envErr)
 		return
 	}
@@ -751,17 +750,13 @@ func (h *FunctionHandler) Create(w http.ResponseWriter, r *http.Request) {
 	client, err := h.runtimeClientFor(r.Context(), projectID)
 	if err != nil {
 		_ = rollbackCronSync(cronTx)
-		rollback()
 		writeRuntimeUnavailable(w, "deploy "+fn.RuntimeID(), err)
 		return
 	}
 	deployErr := client.Deploy(r.Context(), deployRequestFor(&fn, code, env, h.workerEgressHosts(projectID)))
 	if deployErr != nil {
-		// Rollback the cron sync alongside the store record — the deploy
-		// didn't land, so we shouldn't keep stale crons (or a stale
-		// function) around.
+		// The deploy didn't land, so the cron sync is undone too. The store was not touched.
 		_ = rollbackCronSync(cronTx)
-		rollback()
 		var refused *edgefn.CodeRejectedError
 		if errors.As(deployErr, &refused) {
 			httpError(w, refused.Reason, http.StatusBadRequest)
@@ -770,6 +765,15 @@ func (h *FunctionHandler) Create(w http.ResponseWriter, r *http.Request) {
 		if !writeRuntimeFailure(w, "deploy "+fn.RuntimeID(), deployErr) {
 			httpError(w, "failed to deploy: "+safeError(deployErr), http.StatusBadGateway)
 		}
+		return
+	}
+	// The runtime said yes: now the record. If it cannot be stored the caller is told no and the runtime goes back
+	// to the version the store holds.
+	if err := h.store.Save(&fn); err != nil {
+		log.Printf("function %s/%s: store after deploy: %v", projectID, fn.ID, err)
+		_ = rollbackCronSync(cronTx)
+		h.restoreRuntime(r.Context(), client, projectID, fn.ID, previous)
+		httpError(w, "the function loaded but could not be saved, so it was not put live; try again", http.StatusInternalServerError)
 		return
 	}
 	// Phase 8.5: deploy succeeded — commit the cron sync so the cron
@@ -781,21 +785,6 @@ func (h *FunctionHandler) Create(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
 	json.NewEncoder(w).Encode(fn)
-}
-
-// rollbackFunctionSave undoes a deploy's store write: a first deploy leaves
-// no record, a redeploy puts back the version the runtime still serves.
-func (h *FunctionHandler) rollbackFunctionSave(projectID, fnID string, previous *edgefn.Function) {
-	var err error
-	if previous == nil {
-		err = h.store.Delete(projectID, fnID)
-	} else {
-		restored := *previous
-		err = h.store.Save(&restored)
-	}
-	if err != nil {
-		log.Printf("WARN: rollback function %s/%s: %v", projectID, fnID, err)
-	}
 }
 
 // deployEnv merges the project's user secrets over the platform builtins.
@@ -833,11 +822,11 @@ func deployRequestFor(fn *edgefn.Function, code string, env map[string]string, a
 
 // applyExtractedSchema extracts the user-declared schema from the bundled code,
 // persists it on the function record, and (when auto-migrate is on) applies it
-// to the project DB. On migration failure it rolls back the store record and
-// writes an HTTP error. Returns false when the caller should stop (an error
+// to the project DB. On migration failure it writes an HTTP error (the record is
+// not stored yet). Returns false when the caller should stop (an error
 // response has already been written); true when the deploy may continue.
 // Schema extraction is a no-op for bundles that don't call defineSchema.
-func (h *FunctionHandler) applyExtractedSchema(w http.ResponseWriter, r *http.Request, projectID, code string, fn *edgefn.Function, rollback func()) bool {
+func (h *FunctionHandler) applyExtractedSchema(w http.ResponseWriter, r *http.Request, projectID, code string, fn *edgefn.Function) bool {
 	schema, found, sErr := edgefn.ExtractSchema(code)
 	if sErr != nil {
 		log.Printf("WARN: schema extraction failed for %s/%s: %v", projectID, fn.ID, sErr)
@@ -847,18 +836,13 @@ func (h *FunctionHandler) applyExtractedSchema(w http.ResponseWriter, r *http.Re
 		return true
 	}
 	if raw, mErr := json.Marshal(schema); mErr == nil {
-		fn.SchemaJSON = raw
-		// Re-save to persist SchemaJSON before migration runs.
-		if err := h.store.Save(fn); err != nil {
-			log.Printf("WARN: save schema for %s/%s: %v", projectID, fn.ID, err)
-		}
+		fn.SchemaJSON = raw // stored with the record once the runtime accepts the deploy
 	}
 	if !h.autoMigrate || h.projectDBFn == nil {
 		return true
 	}
 	db, dbErr := h.projectDBFn(r.Context(), projectID)
 	if dbErr != nil {
-		rollback()
 		if errors.Is(dbErr, domain.ErrNoDatabase) {
 			// The function declares tables, and there is no database to hold them.
 			httpError(w, domain.ErrNoDatabase.Error(), http.StatusConflict)
@@ -872,7 +856,6 @@ func (h *FunctionHandler) applyExtractedSchema(w http.ResponseWriter, r *http.Re
 		return false
 	}
 	if err := edgefn.ApplySchema(r.Context(), db, projectID, schema); err != nil {
-		rollback()
 		httpError(w, "schema migration failed: "+safeError(err), http.StatusBadGateway)
 		return false
 	}
@@ -942,6 +925,13 @@ func (h *FunctionHandler) Get(w http.ResponseWriter, r *http.Request) {
 func (h *FunctionHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	projectID := chi.URLParam(r, "projectId")
 	fnID := chi.URLParam(r, "fnId")
+	// Behind any deploy of the function in flight (EXC-31): a refused one would otherwise put its record back.
+	release, lockErr := h.turn(r.Context(), projectID, fnID)
+	if lockErr != nil {
+		writeTurnError(w, lockErr)
+		return
+	}
+	defer release()
 	fn, err := h.store.Get(projectID, fnID)
 	if err != nil {
 		httpError(w, safeError(err), http.StatusBadRequest)
@@ -1464,55 +1454,6 @@ func withWarning(body map[string]string, warning string) map[string]string {
 	return body
 }
 
-func (h *FunctionHandler) pushAllFunctions(r *http.Request, projectID string) error {
-	list, err := h.store.List(projectID)
-	if err != nil {
-		return fmt.Errorf("list functions: %w", err)
-	}
-	if len(list) == 0 {
-		return nil
-	}
-	env, err := h.deployEnv(r.Context(), projectID)
-	if err != nil {
-		return fmt.Errorf("build env: %w", err)
-	}
-	client, err := h.runtimeClientFor(r.Context(), projectID)
-	if err != nil {
-		return fmt.Errorf("runtime client: %w", err)
-	}
-	shared := h.sharedFilesFor(projectID)
-	allowedHosts := h.workerEgressHosts(projectID)
-	var failures []error
-	for _, listed := range list {
-		if err := h.pushStored(r.Context(), client, listed, shared, env, allowedHosts); err != nil {
-			failures = append(failures, err)
-		}
-	}
-	return errors.Join(failures...)
-}
-
-// pushStored deploys what the store holds for fn once its turn comes: a deploy in flight finishes first, and the
-// record is read again after it, so an older copy never replaces a newer accepted version (EXC-31).
-func (h *FunctionHandler) pushStored(ctx context.Context, client *edgefn.RuntimeClient, listed *edgefn.Function, shared []edgefn.File, env map[string]string, allowedHosts []string) error {
-	release, err := h.deploys.acquire(ctx, listed.ProjectID+"/"+listed.ID)
-	if err != nil {
-		return fmt.Errorf("deploy %s: %w", listed.RuntimeID(), err)
-	}
-	defer release()
-	fn, err := h.store.Get(listed.ProjectID, listed.ID)
-	if err != nil || fn == nil {
-		return nil // deleted while waiting: nothing to push
-	}
-	code, err := fn.BundleWith(shared)
-	if err != nil {
-		return fmt.Errorf("bundle %s: %w", fn.ID, err)
-	}
-	if err := client.Deploy(ctx, deployRequestFor(fn, code, env, allowedHosts)); err != nil {
-		return fmt.Errorf("deploy %s: %w", fn.RuntimeID(), err)
-	}
-	return nil
-}
-
 // RuntimeStatus reports whether the project's runtime is reachable, and
 // "restarting" while its pod is being replaced (EXC-569).
 func (h *FunctionHandler) RuntimeStatus(w http.ResponseWriter, r *http.Request) {
@@ -1657,6 +1598,14 @@ func (h *FunctionHandler) ReceiveExportMetadata(w http.ResponseWriter, r *http.R
 		return
 	}
 
+	// The record is read and written back whole, so this takes the turn like any other writer (EXC-31). The runtime
+	// does not wait for this call, so a deploy holding the turn is not waiting on it.
+	release, lockErr := h.turn(r.Context(), body.ProjectID, fnID)
+	if lockErr != nil {
+		writeTurnError(w, lockErr)
+		return
+	}
+	defer release()
 	fn, err := h.store.Get(body.ProjectID, fnID)
 	if err != nil {
 		httpError(w, safeError(err), http.StatusBadRequest)

@@ -57,13 +57,14 @@ Deno.test({
 });
 
 Deno.test({
-  name: "a module whose top-level code never finishes is the function's own failure, refused with that reason",
+  name: "a module that does not finish loading at deploy is refused, and the reason states what was seen, not a cause",
   async fn() {
     const rt = await startRuntime({ v2Enabled: true });
     try {
       const reason = await refusedAndKept(rt, `await new Promise(() => {}); export default () => new Response("v2");`);
       assertStringIncludes(reason, "did not finish loading");
       assertStringIncludes(reason, "seconds");
+      assertEquals(reason.includes("still running"), false);
     } finally {
       await rt.stop();
     }
@@ -99,6 +100,29 @@ export default () => { console.log("HANDLER RAN"); return new Response("ok"); };
       assertEquals(afterDeploy.includes("HANDLER RAN"), false, afterDeploy);
       assertEquals((await rt.invoke("probe", {})).status, 200);
       assertStringIncludes(await logText(rt, "probe"), "HANDLER RAN");
+    } finally {
+      await rt.stop();
+    }
+  },
+  ...opts,
+});
+
+Deno.test({
+  name: "a worker that does not finish loading for a request is not the function's refusal: the invoke answers as it always did",
+  async fn() {
+    const rt = await startRuntime({ v2Enabled: true });
+    try {
+      // Loads at once at deploy; a request that comes after `hangAfter` finds the same module stuck at its top level
+      // (a slow host, a registry that stopped answering), which is not something the caller's code was refused for.
+      const hangAfter = Date.now() + 1500;
+      const code = `if (Date.now() > ${hangAfter}) await new Promise(() => {});
+export default () => new Response("ok");`;
+      assertEquals((await rt.deploy("slow-start", code)).status, 201);
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+      const res = await rt.invoke("slow-start", {});
+      assertEquals(res.status, 500, res.body);
+      assertEquals(res.body.includes("worker init timeout"), true, res.body);
+      assertEquals(res.body.includes("did not finish loading"), false, res.body);
     } finally {
       await rt.stop();
     }

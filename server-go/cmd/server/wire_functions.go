@@ -143,6 +143,8 @@ func buildFunctionHandler(
 	fnClient := edgefn.NewRuntimeClient(cfg.DenoRuntimeURL, cfg.DenoRuntimeSecret)
 	fnHandler := handler.NewFunctionHandler(fnStore, fnSecrets, fnClient, store, sqlStore, cfg.PublicBaseURL)
 	fnHandler.SetOrgGuard(newOrgGuard(store, sqlStore))
+	// A function's deploy turn holds across replicas, so a rolling upgrade or two replicas cannot interleave (EXC-31).
+	fnHandler.ShareDeployLock(innerLockOf(sqlStore))
 	fnHandler.SetContainerGate(newTrustGate(cfg, store, sqlStore))
 	wireFunctionFreeLimits(cfg, fnHandler, store, sqlStore, egressCapsOf(cfg, sqlStore))
 	if pg, ok := sqlStore.(*pgstore.Store); ok {

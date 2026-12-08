@@ -47,7 +47,7 @@ import { createRequestWorkers } from "./runtime/request_workers.ts";
 import { memoryBudget, positiveNumber } from "./runtime/worker_budget.ts";
 import { isStuckWarmWorker, keepWhenWarm, leaseWorker, type WorkerLease } from "./runtime/worker_lease.ts";
 import { busyResponse } from "./runtime/worker_slots.ts";
-import { bootWorker, handleWorkerCrash, terminateQuietly, UserCodeError, type WorkerSpec, wireWorker } from "./runtime/worker_boot.ts";
+import { bootWorker, deployTimeoutReason, handleWorkerCrash, terminateQuietly, UserCodeError, type WorkerSpec, WorkerInitTimeout, wireWorker } from "./runtime/worker_boot.ts";
 import { runXFailure, runXTargetError, withoutCrashDetail } from "./runtime/invoke_errors.ts";
 import type { InvokeResponse } from "./runtime/invoke_errors.ts";
 import { outboundDeniedMessage } from "./runtime/outbound_denied.ts";
@@ -1464,7 +1464,10 @@ class FunctionRuntime {
     // The egress allowlist (EXC-348) and the worker's scoped read access to the
     // vendored @excalibase/server directory (Phase 9b.G).
     const spec: WorkerSpec = { workerCode: buildWorkerCode(code, secrets), net: egressAllowlist(allowedHosts), read: [VENDORED_LIB_DIR, PROCESS_SHIM_PATH], initTimeoutMs: WORKER_INIT_TIMEOUT_MS };
-    const booted = await bootWorker(spec).catch((err: unknown) => this.refused(id, err));
+    const booted = await bootWorker(spec).catch((err: unknown) => {
+      // Only this check, which never calls the handler, may call a load that did not finish the caller's to fix.
+      this.refused(id, err instanceof WorkerInitTimeout ? new UserCodeError(deployTimeoutReason(err.initTimeoutMs)) : err);
+    });
     const initMetadataExports = booted.metadataExports;
     // A function that is not warm only needed this boot to validate its module:
     // every invocation starts its own worker, so this one is not kept.

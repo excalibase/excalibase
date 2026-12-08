@@ -15,8 +15,10 @@ effects, and do not wait on the network there.
 
 A version is refused, with the reason, when it does not parse, throws while loading (the message is yours:
 `throw new Error("STRIPE_KEY is not set")` comes back as that), has no default handler, or does not finish loading
-in 5 seconds. Only the last case can be a working function on a bad moment: a package that was not downloaded yet
-can use the time. The message says so; deploy again.
+in 5 seconds. The last case can be a working function on a bad moment (a slow host, a package that was not
+downloaded yet). The message says what was seen, that it did not finish loading in time, not why; deploy again.
+Only the deploy check words it as the caller's to fix: a request whose worker does not load in time is answered
+exactly as before.
 
 ## What you see
 
@@ -29,22 +31,30 @@ can use the time. The message says so; deploy again.
 
 ## Rules for the cases around it
 
-* **Two deploys of one function at once.** They run one at a time, in the order they asked. The one that asked later
-  is the one that stays, in the store and in the runtime; a slow older check that is then refused undoes only its own
-  write and cannot roll a newer accepted version back. A secret or egress change that redeploys functions takes the
-  same turn and pushes the version the store holds at that moment. The order is kept inside one provisioning process,
-  which is the only writer of a function's record.
-* **Platform restart mid-check.** The request is lost. The record already holds the new, unchecked version while the
-  runtime still serves the old one. The old one keeps serving until the runtime itself restarts; the replay then
-  loads the stored version, and if the runtime refuses it, the function is down until the next deploy. Not closed
-  here: that needs a last-good copy kept in the record. Deploy again after a restart that cut a deploy short.
+* **Two deploys of one function at once, on one replica or two.** They run one at a time. Everything that writes a
+  function's record or its copy in the runtime takes the function's turn first: a deploy, a delete, a secret or egress
+  change that redeploys functions, a cold-start redeploy, the platform's replay, and the runtime's metadata callback.
+  Callers on one replica queue in the order they asked; the head of the queue then takes a Postgres advisory lock
+  that the other replica sees (two replicas run side by side in a rolling upgrade). A waiter holds no database
+  connection: it polls, and only the head of a queue polls. The database frees the lock if its holder's connection
+  dies, so a crashed replica cannot keep a function locked. The one that asked later stays; a slow older check that is
+  refused undoes nothing of a newer one, and a delete is not undone by a deploy that was already running. What is
+  pushed (record, secrets, egress, shared files) is read after the turn comes, so a rotated secret is never put back
+  by an older push. A caller that waits more than two minutes for another replica's deploy gets 503 "try again".
+  A single host without a platform database keeps the in-process queue, which is then the only writer.
+* **Platform restart mid-check.** The runtime loads the new version first and the record is stored only after the
+  runtime said yes. A restart between the two leaves the store on the version the caller was last told yes to; the
+  runtime may serve the newer one until its own restart, and the replay then returns it to the stored one. No
+  last-good copy is needed. If the record cannot be stored after the yes, the caller gets 500 and the runtime is put
+  back on the stored version.
 * **Secrets or environment changed between versions.** A secret change redeploys the stored version with the new
   values. If that version no longer loads with them (its top-level code reads a secret that is now missing), the
   redeploy is refused, the running copies keep the previous values, and the change is answered as saved but not
   applied (502).
 * **Schedules and webhooks.** Schedules (`cron`) are written in a transaction held open across the check, so a
   refused deploy leaves the schedule as it was. HTTP routes and the function's metadata come from the stored record,
-  which a refused deploy puts back.
+  which a refused deploy never touches; the runtime's metadata callback waits for the deploy's turn, so it lands on the
+  record the deploy stored.
 * **Declared tables.** A function that declares a schema has it applied before the check, as additive changes. A
   refused deploy does not remove them.
 * **Versions.** Only the last accepted version is kept; there is no history to go back to beyond it.

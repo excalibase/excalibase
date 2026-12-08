@@ -176,14 +176,13 @@ func (h *FunctionHandler) invokeDeployed(ctx context.Context, client *edgefn.Run
 	return client.Invoke(ctx, fn.RuntimeID(), req)
 }
 
-// redeployFunction sends fn to the runtime as replay does: stored source,
-// the project's secrets and its egress.
+// redeployFunction sends the stored function to the runtime as replay does: stored source, the project's secrets and
+// its egress, behind any change of the function in flight and read after it (EXC-31).
 func (h *FunctionHandler) redeployFunction(ctx context.Context, client *edgefn.RuntimeClient, listed *edgefn.Function) error {
 	if err := h.containerGate.CheckProject(ctx, listed.ProjectID); err != nil {
 		return err
 	}
-	// Behind any deploy of the function in flight, and from the record as it is then (EXC-31).
-	release, err := h.deploys.acquire(ctx, listed.ProjectID+"/"+listed.ID)
+	release, err := h.turn(ctx, listed.ProjectID, listed.ID)
 	if err != nil {
 		return err
 	}
@@ -195,13 +194,5 @@ func (h *FunctionHandler) redeployFunction(ctx context.Context, client *edgefn.R
 	if fn == nil {
 		return edgefn.ErrFunctionNotDeployed
 	}
-	env, err := h.deployEnv(ctx, fn.ProjectID)
-	if err != nil {
-		return err
-	}
-	code, err := fn.BundleWith(h.sharedFilesFor(fn.ProjectID))
-	if err != nil {
-		return fmt.Errorf("bundle: %w", err)
-	}
-	return client.Deploy(ctx, deployRequestFor(fn, code, env, h.workerEgressHosts(fn.ProjectID)))
+	return h.deployStored(ctx, client, fn)
 }

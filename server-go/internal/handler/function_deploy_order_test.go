@@ -2,8 +2,10 @@ package handler
 
 import (
 	"encoding/json"
+	"errors"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/edgefn"
+	"github.com/go-chi/chi/v5"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -19,22 +21,33 @@ import (
 // order the runtime took them.
 type orderedRuntime struct {
 	*httptest.Server
-	release chan struct{}
-	arrived chan string
-	mu      sync.Mutex
-	taken   []string
+	release  chan struct{}
+	arrived  chan string
+	mu       sync.Mutex
+	taken    []string
+	secrets  []map[string]string
+	onDeploy func() // runs while the runtime holds a deploy, before it answers
 }
 
 func newOrderedRuntime(t *testing.T) *orderedRuntime {
 	t.Helper()
 	o := &orderedRuntime{release: make(chan struct{}), arrived: make(chan string, 8)}
 	o.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set(sharedContentType, sharedMIMEJSON)
+		if r.URL.Path != "/deploy" {
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("{}"))
+			return
+		}
 		body, _ := io.ReadAll(r.Body)
 		var req struct {
-			Code string `json:"code"`
+			Code    string            `json:"code"`
+			Secrets map[string]string `json:"secrets"`
 		}
 		_ = json.Unmarshal(body, &req)
-		w.Header().Set(sharedContentType, sharedMIMEJSON)
+		if o.onDeploy != nil {
+			o.onDeploy()
+		}
 		if strings.Contains(req.Code, "slow-") {
 			o.arrived <- req.Code
 			<-o.release
@@ -46,6 +59,7 @@ func newOrderedRuntime(t *testing.T) *orderedRuntime {
 		}
 		o.mu.Lock()
 		o.taken = append(o.taken, req.Code)
+		o.secrets = append(o.secrets, req.Secrets)
 		o.mu.Unlock()
 		w.WriteHeader(http.StatusCreated)
 		_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
@@ -193,5 +207,240 @@ func TestCreateFunction_ARuntimeThatIsDownIsNotBlamedOnTheCodeAndKeepsTheOldVers
 	fn, _ := h.store.Get("proj_p1", "hello")
 	if fn == nil || !strings.Contains(fn.Files[0].Content, "v1") {
 		t.Errorf("the stored version is not the accepted one: %+v", fn)
+	}
+}
+
+func (o *orderedRuntime) lastSecrets() map[string]string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if len(o.secrets) == 0 {
+		return nil
+	}
+	return o.secrets[len(o.secrets)-1]
+}
+
+func functionAdminRouter(h *FunctionHandler) chi.Router {
+	router := functionCreateRouter(h)
+	router.Delete("/api/projects/{projectId}/functions/{fnId}", h.Delete)
+	return router
+}
+
+// A delete asked while a deploy of the function is in its check waits for it. Otherwise the deploy that is then
+// refused puts the record it saw back, and the deleted function comes back.
+func TestDeleteFunction_WaitsForADeployInFlightAndStaysDeleted(t *testing.T) {
+	runtime := newOrderedRuntime(t)
+	h, _ := newFunctionHandlerFor(t, runtime.URL)
+	router := functionAdminRouter(h)
+	if w := deployFunction(router, "export default () => new Response('v0')"); w.Code != http.StatusCreated {
+		t.Fatalf("first deploy: %d", w.Code)
+	}
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		deployFunction(router, "export default () => new Response('slow-fail')")
+	}()
+	<-runtime.arrived
+	deleted := make(chan int, 1)
+	go func() {
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest(http.MethodDelete, "/api/projects/proj_p1/functions/hello", nil))
+		deleted <- w.Code
+	}()
+	time.Sleep(200 * time.Millisecond)
+	close(runtime.release)
+	wg.Wait()
+	if code := <-deleted; code != http.StatusOK {
+		t.Fatalf("delete answered %d", code)
+	}
+	if fn, _ := h.store.Get("proj_p1", "hello"); fn != nil {
+		t.Errorf("the deleted function came back with the refused deploy: %+v", fn.Files)
+	}
+}
+
+// The runtime's metadata callback is another writer of the record: it takes the same turn, so it lands on the
+// version a deploy kept and never on one it is about to undo.
+func TestReceiveExportMetadata_WaitsForTheTurnOfTheFunction(t *testing.T) {
+	runtime := newOrderedRuntime(t)
+	h, _ := newFunctionHandlerFor(t, runtime.URL)
+	h.runtimeSecret = "s3cret"
+	router := functionCreateRouter(h)
+	if w := deployFunction(router, "export default () => new Response('v1')"); w.Code != http.StatusCreated {
+		t.Fatalf("deploy: %d", w.Code)
+	}
+	release, err := h.deploys.acquire(t.Context(), "proj_p1/hello")
+	if err != nil {
+		t.Fatal(err)
+	}
+	callback := chi.NewRouter()
+	callback.Post("/internal/runtime/functions/{fnId}/metadata", h.ReceiveExportMetadata)
+	done := make(chan int, 1)
+	go func() {
+		req := httptest.NewRequest(http.MethodPost, "/internal/runtime/functions/hello/metadata",
+			strings.NewReader(`{"projectId":"proj_p1","exports":[{"name":"default","kind":"query"}]}`))
+		req.Header.Set(runtimeTokenHeader, edgefn.DeriveRuntimeSecret("s3cret", "proj_p1"))
+		w := httptest.NewRecorder()
+		callback.ServeHTTP(w, req)
+		done <- w.Code
+	}()
+	select {
+	case code := <-done:
+		t.Fatalf("the callback ran (%d) while a deploy held the function's turn", code)
+	case <-time.After(200 * time.Millisecond):
+	}
+	release()
+	if code := <-done; code != http.StatusOK {
+		t.Errorf("callback answered %d after the turn", code)
+	}
+}
+
+// What the platform restart's replay deploys is the record as it is when its turn comes.
+func TestReplayDeploy_TakesTheTurnAndPushesTheRecordAsItIsThen(t *testing.T) {
+	runtime := newOrderedRuntime(t)
+	h, _ := newFunctionHandlerFor(t, runtime.URL)
+	router := functionCreateRouter(h)
+	if w := deployFunction(router, "export default () => new Response('v1')"); w.Code != http.StatusCreated {
+		t.Fatalf("deploy: %d", w.Code)
+	}
+	target, err := h.ReplayRuntimeFor(t.Context(), "proj_p1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale := edgefn.DeployRequest{ID: "proj_p1__hello", Code: "stale-snapshot"}
+	release, _ := h.deploys.acquire(t.Context(), "proj_p1/hello")
+	done := make(chan error, 1)
+	go func() { done <- target.Deploy(t.Context(), stale) }()
+	select {
+	case <-done:
+		t.Fatal("the replay did not wait for the function's turn")
+	case <-time.After(200 * time.Millisecond):
+	}
+	stored, _ := h.store.Get("proj_p1", "hello")
+	stored.Files[0].Content = "export default () => new Response('v2')"
+	if err := h.store.Save(stored); err != nil {
+		t.Fatal(err)
+	}
+	release()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if got := runtime.last(); strings.Contains(got, "stale-snapshot") || !strings.Contains(got, "v2") {
+		t.Errorf("the replay pushed %q", got)
+	}
+}
+
+type getFailingStore struct {
+	edgefn.Store
+	fail atomic.Bool
+}
+
+func (s *getFailingStore) Get(projectID, id string) (*edgefn.Function, error) {
+	if s.fail.Load() {
+		return nil, errors.New("platform store unavailable")
+	}
+	return s.Store.Get(projectID, id)
+}
+
+// A read that failed is not "nothing to push": the change is not applied, and the caller is told.
+func TestPushAllFunctions_ReportsAStoreReadThatFailed(t *testing.T) {
+	runtime := newOrderedRuntime(t)
+	h, _ := newFunctionHandlerFor(t, runtime.URL)
+	if w := deployFunction(functionCreateRouter(h), "export default () => new Response('v1')"); w.Code != http.StatusCreated {
+		t.Fatalf("deploy: %d", w.Code)
+	}
+	failing := &getFailingStore{Store: h.store}
+	h.store = failing
+	failing.fail.Store(true)
+	if err := h.pushAllFunctions(httptest.NewRequest(http.MethodPost, "/", nil), "proj_p1"); err == nil {
+		t.Fatal("a failed read was reported as applied")
+	}
+}
+
+// The secrets a redeploy ships are read when its turn comes: a secret changed while it waited is the one that
+// lands, so a rotated secret is never put back by an older push.
+func TestPushAllFunctions_ShipsTheSecretsAsTheyAreWhenTheTurnComes(t *testing.T) {
+	runtime := newOrderedRuntime(t)
+	h, _ := newFunctionHandlerFor(t, runtime.URL)
+	if err := h.secrets.Set("proj_p1", "API_KEY", "old-key"); err != nil {
+		t.Fatal(err)
+	}
+	if w := deployFunction(functionCreateRouter(h), "export default () => new Response('v1')"); w.Code != http.StatusCreated {
+		t.Fatalf("deploy: %d", w.Code)
+	}
+	release, _ := h.deploys.acquire(t.Context(), "proj_p1/hello")
+	pushed := make(chan error, 1)
+	go func() { pushed <- h.pushAllFunctions(httptest.NewRequest(http.MethodPost, "/", nil), "proj_p1") }()
+	time.Sleep(200 * time.Millisecond)
+	if err := h.secrets.Set("proj_p1", "API_KEY", "rotated-key"); err != nil {
+		t.Fatal(err)
+	}
+	release()
+	if err := <-pushed; err != nil {
+		t.Fatal(err)
+	}
+	if got := runtime.lastSecrets()["API_KEY"]; got != "rotated-key" {
+		t.Errorf("the runtime holds API_KEY=%q after the rotation", got)
+	}
+}
+
+// The runtime loads the new version first; the record is stored only once it has said yes. A restart between the two
+// leaves the store on the version the caller was last told yes to, and a replay returns the runtime to it.
+func TestCreateFunction_TheRecordIsStoredOnlyAfterTheRuntimeAccepted(t *testing.T) {
+	runtime := newOrderedRuntime(t)
+	h, _ := newFunctionHandlerFor(t, runtime.URL)
+	router := functionCreateRouter(h)
+	var seen []string
+	runtime.onDeploy = func() {
+		fn, _ := h.store.Get("proj_p1", "hello")
+		if fn == nil {
+			seen = append(seen, "")
+			return
+		}
+		seen = append(seen, fn.Files[0].Content)
+	}
+	if w := deployFunction(router, "export default () => new Response('v1')"); w.Code != http.StatusCreated {
+		t.Fatalf("first deploy: %d %s", w.Code, w.Body.String())
+	}
+	if w := deployFunction(router, "export default () => new Response('v2')"); w.Code != http.StatusCreated {
+		t.Fatalf("second deploy: %d %s", w.Code, w.Body.String())
+	}
+	if len(seen) != 2 || seen[0] != "" || !strings.Contains(seen[1], "v1") {
+		t.Errorf("while the runtime was loading, the store held %q: want nothing, then v1", seen)
+	}
+	fn, _ := h.store.Get("proj_p1", "hello")
+	if fn == nil || !strings.Contains(fn.Files[0].Content, "v2") {
+		t.Errorf("after the yes the store does not hold v2: %+v", fn)
+	}
+}
+
+type saveFailingStore struct {
+	edgefn.Store
+	fail atomic.Bool
+}
+
+func (s *saveFailingStore) Save(fn *edgefn.Function) error {
+	if s.fail.Load() {
+		return errors.New("platform store unavailable")
+	}
+	return s.Store.Save(fn)
+}
+
+// If the record cannot be stored after the runtime said yes, the caller is told no, and the runtime is put back on
+// the version the store holds, so the two never disagree about what is live.
+func TestCreateFunction_AStoreFailureAfterTheYesPutsTheRuntimeBack(t *testing.T) {
+	runtime := newOrderedRuntime(t)
+	h, _ := newFunctionHandlerFor(t, runtime.URL)
+	router := functionCreateRouter(h)
+	if w := deployFunction(router, "export default () => new Response('v1')"); w.Code != http.StatusCreated {
+		t.Fatalf("first deploy: %d", w.Code)
+	}
+	failing := &saveFailingStore{Store: h.store}
+	h.store = failing
+	failing.fail.Store(true)
+	if w := deployFunction(router, "export default () => new Response('v2')"); w.Code < 500 {
+		t.Fatalf("a record that could not be stored was answered %d", w.Code)
+	}
+	if got := runtime.last(); !strings.Contains(got, "v1") {
+		t.Errorf("the runtime was left on %q after the store refused v2", got)
 	}
 }

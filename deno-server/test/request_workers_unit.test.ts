@@ -65,7 +65,7 @@ Deno.test({
     await assertRejects(
       () => bootWorker({ ...specFor(`/* silent */`), initTimeoutMs: 100 }),
       Error,
-      "did not finish loading within 100 ms",
+      "worker init timeout",
     );
   },
   ...NO_SANITIZE,
