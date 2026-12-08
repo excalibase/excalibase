@@ -14,7 +14,13 @@ ROOT=$BASE/registry
 SECOND=$BASE/second
 PODMAN_ROOT=$BASE/podman
 DROPINS=/etc/systemd/system/docker.service.d
-fail() { echo "FAIL: $*" >&2; exit 1; }
+fail() { echo "FAIL: $*" >&2; diagnose >&2; exit 1; }
+# What the host shows of this test's mounts and loop devices, so a failure on a CI host says what was mounted.
+diagnose() {
+  echo "--- mounts under $BASE"; findmnt -rn -o TARGET,SOURCE,FSTYPE,OPTIONS | grep -F "$BASE" || true
+  echo "--- loop devices of $BASE"; losetup -a | grep -F "$BASE" || true
+  echo "--- last output"; cat "$BASE/out" 2>/dev/null || true
+}
 # A host that already orders Docker after a registry disk is a real install: this test stays off it.
 for found in "$DROPINS"/excalibase-app-registry*.conf /etc/systemd/system/user@*.service.d/excalibase-app-registry*.conf; do
   [ ! -e "$found" ] || { echo "$found exists: this host has a registry disk of its own; run this test on another host" >&2; exit 2; }
