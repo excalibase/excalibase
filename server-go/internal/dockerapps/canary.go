@@ -31,8 +31,9 @@ type canaryRecord struct {
 
 // canaryClosed is a routed canary taken off the route at At, whose copies wait out the drain.
 type canaryClosed struct {
-	Slot string    `json:"slot"`
-	At   time.Time `json:"at"`
+	Slot   string    `json:"slot"`
+	At     time.Time `json:"at"`
+	Deploy string    `json:"deploy,omitempty"`
 }
 
 // canaryProxyBlock makes the edge stop sending requests to a copy that refuses a connection, for a while, and
@@ -105,7 +106,7 @@ func (r *Runtime) CloseCanary(_ context.Context, namespace, _, appID string) err
 	}
 	return r.updateRecord(project, appID, func(record *appRecord) error {
 		if record.canaryRouted() {
-			record.CanaryClosed = &canaryClosed{Slot: record.Canary.Slot, At: time.Now()}
+			record.CanaryClosed = &canaryClosed{Slot: record.Canary.Slot, At: time.Now(), Deploy: record.Canary.Deploy}
 		}
 		record.Canary = nil
 		return nil
@@ -115,6 +116,24 @@ func (r *Runtime) CloseCanary(_ context.Context, namespace, _, appID string) err
 // draining reports whether slot holds a closed canary the edge may still send requests to.
 func (r *Runtime) draining(record *appRecord, slot string, now time.Time) bool {
 	return record != nil && record.CanaryClosed != nil && record.CanaryClosed.Slot == slot && now.Before(record.CanaryClosed.At.Add(r.opts.AliasDrain))
+}
+
+// waitOutDrain waits until the edge no longer sends requests to a canary closed in slot.
+func (r *Runtime) waitOutDrain(ctx context.Context, project, appID, slot string) error {
+	record, err := r.recordNow(project, appID)
+	if err != nil {
+		return err
+	}
+	now := time.Now()
+	if !r.draining(record, slot, now) {
+		return nil
+	}
+	select {
+	case <-ctx.Done():
+		return fmt.Errorf("wait for the closed canary's last requests: %w", ctx.Err())
+	case <-time.After(record.CanaryClosed.At.Add(r.opts.AliasDrain).Sub(now)):
+		return nil
+	}
 }
 
 // removeAfterDrain removes a closed canary's copies once the drain has passed. It reads the record when it fires:
@@ -137,8 +156,13 @@ func (r *Runtime) removeDrained(ctx context.Context, project, appID, slot string
 		return err
 	}
 	taken := record.liveSlot() == slot || record.canarySlot() == slot || (record.Pending != nil && record.Pending.Slot == slot)
-	if !taken {
-		if err := r.clearSlot(ctx, project, appID, slot); err != nil {
+	if closed := record.CanaryClosed; !taken && closed != nil && closed.Slot == slot {
+		held, err := r.slotContainers(ctx, project, appID, slot)
+		if err != nil {
+			return err
+		}
+		// Only the closed canary's copies: a new deploy may be taking the slot this moment.
+		if err := r.retire(ctx, where(held, func(c container.Summary) bool { return c.Labels[labelDeploy] == closed.Deploy })); err != nil {
 			return err
 		}
 	}

@@ -2,6 +2,7 @@ package dockerapps
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -296,4 +297,51 @@ func slotWorkloadOf(t *testing.T, deployID string, slot k8s.AppSlot, replicas in
 		t.Fatal(err)
 	}
 	return inSlot
+}
+
+func TestCanary_ADeployRightAfterACloseLetsItsCopiesDrain(t *testing.T) {
+	h, _ := openedCanaryWith(t, func(o *Options) { o.AliasDrain = time.Hour })
+	ctx := context.Background()
+	if err := h.rt.CloseCanary(ctx, testDB, "web", slotTestApp); err != nil {
+		t.Fatal(err)
+	}
+	short, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+	defer cancel()
+	if err := h.rt.ApplyAppSlot(short, testDB, slotWorkloadOf(t, "dep-3", k8s.SlotGreen, 1)); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("apply during the drain: %v, want it to wait", err)
+	}
+	if h.containerOf("dep-2") == nil {
+		t.Fatal("a new deploy cut copies the edge may still send requests to")
+	}
+	h.rt.opts.AliasDrain = 0
+	if err := h.rt.ApplyAppSlot(ctx, testDB, slotWorkloadOf(t, "dep-3", k8s.SlotGreen, 1)); err != nil {
+		t.Fatal(err)
+	}
+	if h.containerOf("dep-2") != nil || h.containerOf("dep-3") == nil {
+		t.Error("once drained, the slot is the new deploy's")
+	}
+}
+
+func TestCanary_TheDrainRemovesOnlyTheClosedCanarysCopies(t *testing.T) {
+	h, _ := openedCanaryWith(t, func(o *Options) { o.AliasDrain = 0 })
+	ctx := context.Background()
+	if err := h.rt.CloseCanary(ctx, testDB, "web", slotTestApp); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.rt.ApplyAppSlot(ctx, testDB, slotWorkloadOf(t, "dep-3", k8s.SlotGreen, 1)); err != nil {
+		t.Fatal(err)
+	}
+	// The drain read the record before the new deploy marked the slot as its own.
+	if err := h.rt.updateRecord(testProject, slotTestApp, func(record *appRecord) error {
+		record.Pending = nil
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.rt.removeDrained(ctx, testProject, slotTestApp, slotGreen); err != nil {
+		t.Fatal(err)
+	}
+	if h.containerOf("dep-3") == nil {
+		t.Error("the drain removed a newer deploy's copies")
+	}
 }
