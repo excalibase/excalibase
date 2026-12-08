@@ -330,6 +330,7 @@ jobs:
 
       - name: Release gate
         run: |
+          bash tests/sign-release-images-test.sh
           bash tests/cve-watch/gate-test.sh
           bash tests/cve-watch/workflow-test.sh
 

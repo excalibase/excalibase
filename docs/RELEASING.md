@@ -98,3 +98,24 @@ together or none do. A source tag that has none of them, from before they existe
 unless this major.minor released them before: then a missing one fails the release. The native ones are built
 nightly by the engine's *Slim Native Images* workflow, so before a release run it for the commit to release
 (Run workflow, `sha=<full sha>`) and wait for green.
+
+## Signatures and SBOMs (EXC-332)
+
+The release signs each image it promotes by digest, keylessly: the signing identity is the release job's own GitHub
+OIDC token, so there is no key or secret to keep. It then attaches the image's SBOM (SPDX, made by Trivy from the
+registry image) as a signed attestation. The check runs before any tag moves, so a failed signature stops the release.
+Only the images in `scripts/signable-images.txt` are signed: signing writes the repository, workflow and commit to
+Sigstore's public log, so an image built from a private repository must never be listed.
+
+Check an image you pulled by its digest:
+
+```bash
+cosign verify docker.io/excalibase/provisioning@sha256:<digest> \
+  --certificate-identity-regexp '^https://github.com/excalibase/excalibase/.github/workflows/release.yml@' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+cosign verify-attestation --type spdxjson docker.io/excalibase/provisioning@sha256:<digest> \
+  --certificate-identity-regexp '^https://github.com/excalibase/excalibase/.github/workflows/release.yml@' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+The signatures are stored in the same Docker Hub repository as extra tags named `sha256-<digest>.sig` and `.att`.
