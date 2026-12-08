@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { loginAs, SHOTS_DIR } from './helpers';
+import { FORCED_V2, loginAs, SHOTS_DIR } from './helpers';
 
 // EXC-946 PR 5: one project holding one database looks as it always did; with two, each database is named beside its id,
 // the add form says the single-host gap, and deleting one asks for that database's name and says what stays.
@@ -54,7 +54,12 @@ test.describe('more than one database per project', () => {
     await expect(page.getByTestId('add-database-name')).toBeVisible();
     await page.screenshot({ path: `${SHOTS_DIR}/multidb-del-5-two-add-form.png` });
     await page.goto('/project/db-2/settings');
-    await expect(page.getByTestId('project-switcher')).toContainText('ledger (db-2)');
+    // The two layouts name the switcher and the open database differently.
+    if (FORCED_V2) {
+      await expect(page.getByRole('button', { name: /^Project: / })).toContainText('db-2 (database ledger)');
+    } else {
+      await expect(page.getByTestId('project-switcher')).toContainText('ledger (db-2)');
+    }
     await expect(page.getByTestId('deletion-grace-note')).toContainText('The project shop and its other databases stay');
     await expect(page.getByTestId('delete-project-btn')).toHaveText('Delete database ledger');
     await page.getByTestId('delete-project-btn').click();
