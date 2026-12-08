@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/migrationcheck"
 	"github.com/excalibase/provisioning-poc/internal/projectdb"
 	"github.com/excalibase/provisioning-poc/internal/schema"
 	"github.com/excalibase/provisioning-poc/internal/storage"
@@ -104,6 +105,7 @@ func (s *MigrationService) ApplyMigration(ctx context.Context, projectID string,
 	defer db.Close()
 
 	now := s.now()
+	advice, safeSQL := migrationAdvice(inst.DBType, req.SQL)
 
 	start := time.Now()
 	// Runs as excalibase_app (non-superuser). lib/pq sends the whole SQL as a
@@ -123,6 +125,8 @@ func (s *MigrationService) ApplyMigration(ctx context.Context, projectID string,
 		SQL:             req.SQL,
 		ExecutionTimeMs: elapsed,
 		Checksum:        checksum,
+		Advice:          advice,
+		SafeSQL:         safeSQL,
 	}
 
 	ft := &domain.UTCTime{Time: now}
@@ -145,6 +149,21 @@ func (s *MigrationService) ApplyMigration(ctx context.Context, projectID string,
 	}
 
 	return record, nil
+}
+
+// migrationEngine is the dialect a project's SQL is read in.
+func migrationEngine(dbType domain.DatabaseType) migrationcheck.Engine {
+	if dbType == domain.MySQL {
+		return migrationcheck.MySQL
+	}
+	return migrationcheck.Postgres
+}
+
+// migrationAdvice reads sql for what it would lock or break, and the script
+// with each flagged statement made safe. It only reads text: nothing runs.
+func migrationAdvice(dbType domain.DatabaseType, sql string) ([]migrationcheck.Finding, string) {
+	advice := migrationcheck.Analyze(migrationEngine(dbType), sql)
+	return advice, migrationcheck.SafeScript(sql, advice)
 }
 
 func (s *MigrationService) ListMigrations(ctx context.Context, projectID string) ([]domain.MigrationRecord, error) {
