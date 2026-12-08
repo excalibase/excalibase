@@ -289,11 +289,7 @@ func (h *ProvisioningHandler) ListInstances(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	myOrgs, _ := h.orgStore.FindOrgsByUser(r.Context(), user.ID)
-	orgIDs := make(map[string]bool, len(myOrgs))
-	for _, org := range myOrgs {
-		orgIDs[org.ID] = true
-	}
+	orgIDs := orgIDsOf(r.Context(), h.orgStore, user.ID)
 
 	var filtered []*domain.DatabaseInstance
 	for _, inst := range allInstances {

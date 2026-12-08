@@ -21,8 +21,11 @@ var roleHelpers = map[string]bool{
 	"HasOrgPermission": true, "orgRoleRank": true,
 }
 
-// roleHolders are the domain types whose Role field is an org role.
-var roleHolders = []string{"OrgMember", "Org"}
+// roleHolders are the types whose Role field is an org role, by package name.
+var roleHolders = map[string][]string{
+	"domain":     {"OrgMember", "Org"},
+	"membership": {"Grants"},
+}
 
 // roleUse is one way a function reads or compares an org role. Its key is the
 // package and the function, so a check cannot be weakened in place unseen.
@@ -68,10 +71,10 @@ func scanRoleUses(dir string, patterns ...string) ([]roleUse, error) {
 }
 
 func (scan *roleScan) recordRoleFields(pkg *packages.Package) {
-	if pkg.Name != "domain" || pkg.Types == nil {
+	if pkg.Types == nil {
 		return
 	}
-	for _, holder := range roleHolders {
+	for _, holder := range roleHolders[pkg.Name] {
 		object := pkg.Types.Scope().Lookup(holder)
 		if object == nil {
 			continue
@@ -174,7 +177,7 @@ func (scan *roleScan) roleUsesAt(info *types.Info, node ast.Node) []string {
 			return roleNamesAgainst(info, n.Args...)
 		}
 	case *ast.CompositeLit:
-		return mapKeyRoleNames(info, n)
+		return append(mapKeyRoleNames(info, n), grantsLiteral(info, n)...)
 	}
 	return nil
 }
@@ -264,6 +267,16 @@ func mapKeyRoleNames(info *types.Info, lit *ast.CompositeLit) []string {
 		return found
 	}
 	return nil
+}
+
+// grantsLiteral flags grants written out by hand: they answer for a role no
+// membership row holds.
+func grantsLiteral(info *types.Info, lit *ast.CompositeLit) []string {
+	named, ok := types.Unalias(info.Types[lit].Type).(*types.Named)
+	if !ok || len(lit.Elts) == 0 || named.Obj().Name() != "Grants" || named.Obj().Pkg().Name() != "membership" {
+		return nil
+	}
+	return []string{"Grants built from a role"}
 }
 
 // roleReadProblems compares what the scan found with what is allowed: a read

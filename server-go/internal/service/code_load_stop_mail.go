@@ -8,8 +8,8 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/behaviour"
-	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/email"
+	"github.com/excalibase/provisioning-poc/internal/iam/membership"
 )
 
 // ProjectOrgs finds the organisation and name of a project.
@@ -67,22 +67,12 @@ func (m *CodeLoadStopMail) AppStoppedForCode(ctx context.Context, app *apphost.A
 }
 
 func (m *CodeLoadStopMail) owners(ctx context.Context, orgID string) []string {
-	members, err := m.members.ListOrgMembers(ctx, orgID)
+	members, err := membership.Members(ctx, m.members, orgID)
 	if err != nil {
 		log.Printf("code-load stop mail: list owners of org %s: %v", orgID, err)
 		return nil
 	}
-	return ownerAddresses(members)
-}
-
-func ownerAddresses(members []*domain.OrgMember) []string {
-	var owners []string
-	for _, member := range members {
-		if member.Role == "owner" && member.Email != "" {
-			owners = append(owners, member.Email)
-		}
-	}
-	return owners
+	return membership.OwnerAddresses(members)
 }
 
 func (m *CodeLoadStopMail) body(app *apphost.App, project string, variables []string) string {

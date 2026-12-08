@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +11,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/authz"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/iam/membership"
 	"github.com/excalibase/provisioning-poc/internal/orgguard"
 	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/storage"
@@ -218,8 +218,7 @@ func (h *OrgHandler) ListMyOrgs(w http.ResponseWriter, r *http.Request) {
 
 	// A platform admin lists the orgs they belong to like anyone else; every
 	// customer org is reached through the admin console (EXC-757).
-	orgs, err := h.orgStore.FindOrgsByUser(r.Context(), user.ID)
-
+	orgs, err := membership.OrgsOf(r.Context(), h.orgStore, user.ID)
 	if err != nil {
 		httpError(w, "failed to list orgs", http.StatusInternalServerError)
 		return
@@ -389,7 +388,7 @@ func (h *OrgHandler) ListOrgMembers(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	members, err := h.orgStore.ListOrgMembers(r.Context(), orgID)
+	members, err := membership.Members(r.Context(), h.orgStore, orgID)
 	if err != nil {
 		httpError(w, "failed to list members", http.StatusInternalServerError)
 		return
@@ -575,8 +574,8 @@ func (h *OrgHandler) requireOrgMember(w http.ResponseWriter, r *http.Request, or
 		httpError(w, "userId is required", http.StatusBadRequest)
 		return false
 	}
-	member, err := h.orgStore.GetOrgMember(r.Context(), orgID, userID)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	member, err := membership.Of(r.Context(), h.orgStore, orgID, userID)
+	if err != nil && !membership.IsAbsent(err) {
 		log.Printf("add project member to %s: look up membership: %v", orgID, err)
 		httpError(w, errAddMemberFailed, http.StatusInternalServerError)
 		return false
@@ -759,7 +758,7 @@ func (h *OrgHandler) isMemberOrPlatformAdmin(r *http.Request, orgID, userID stri
 	}
 	// A store that reports "no such member" as (nil, nil) rather than an error
 	// must not read as membership, and must not be dereferenced below.
-	member, err := h.orgStore.GetOrgMember(r.Context(), orgID, userID)
+	member, err := membership.Of(r.Context(), h.orgStore, orgID, userID)
 	return err == nil && member != nil
 }
 
@@ -775,7 +774,7 @@ func (h *OrgHandler) hasOrgPermission(r *http.Request, orgID, userID string, act
 // it does not exist, whatever they tried, so the id confirms nothing; a member
 // who lacks the role is told so.
 func (h *OrgHandler) denyOrgAction(w http.ResponseWriter, r *http.Request, orgID, userID, message string) {
-	member, err := h.orgStore.GetOrgMember(r.Context(), orgID, userID)
+	member, err := membership.Of(r.Context(), h.orgStore, orgID, userID)
 	if err != nil || member == nil {
 		httpError(w, errOrgNotFound, http.StatusNotFound)
 		return
@@ -799,9 +798,9 @@ func (h *OrgHandler) refuseSuspendedMemberWrites(next http.Handler) http.Handler
 			return
 		}
 		orgID := chi.URLParam(r, "orgId")
-		member, err := h.orgStore.GetOrgMember(r.Context(), orgID, user.ID)
+		member, err := membership.Of(r.Context(), h.orgStore, orgID, user.ID)
 		switch {
-		case errors.Is(err, sql.ErrNoRows), err == nil && member == nil:
+		case membership.IsAbsent(err), err == nil && member == nil:
 			next.ServeHTTP(w, r)
 			return
 		case err != nil:
