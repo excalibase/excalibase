@@ -829,3 +829,33 @@ func TestRotateCredentialsStillRunsWhenTheRecordedPasswordIsWrong(t *testing.T) 
 		t.Fatalf("a wrong recorded password stopped the rotation: %v", err)
 	}
 }
+
+// Only the role whose check fails is held back: the roles rotated before it stay rotated and the message says so.
+func TestRotateCredentialsNamesTheRoleItDidNotChange(t *testing.T) {
+	h := newRotationHarness(t)
+	h.verifier.accept = func(username, password string) error {
+		if username == roleApp && password == testutil.FixturePassword(roleApp) {
+			return fmt.Errorf(namedFormat, ErrDatabaseUnavailable, "gone")
+		}
+		return nil
+	}
+
+	_, err := h.svc.RotateCredentials(context.Background(), rotProject)
+	if !errors.Is(err, ErrDatabaseUnavailable) || !strings.Contains(err.Error(), roleApp+" password was not changed") {
+		t.Fatalf("got %v", err)
+	}
+	if h.vault.data[rotAuthCurrent]["password"] == testutil.FixturePassword(roleAuthAdmin) {
+		t.Error("the role before it should have been rotated")
+	}
+	if h.vault.data[rotAppCurrent]["password"] != testutil.FixturePassword(roleApp) {
+		t.Error("the role that could not be reached was changed")
+	}
+	for _, path := range h.pendingPaths(t) {
+		if strings.HasSuffix(path, "/"+roleApp) {
+			t.Errorf("a pending record was left for %s", path)
+		}
+	}
+	if len(h.kube.ExecStdin) != 1 {
+		t.Errorf("%d statements ran, want only the first role's", len(h.kube.ExecStdin))
+	}
+}

@@ -694,7 +694,7 @@ func (h *ProvisioningHandler) RotateCredentials(w http.ResponseWriter, r *http.R
 			return
 		}
 		log.Printf("rotate credentials of %s: %v", projectID, err)
-		httpError(w, safeError(err), unsettledOr(err, http.StatusInternalServerError))
+		httpError(w, safeError(err), unavailableOr(err, unsettledOr(err, http.StatusInternalServerError)))
 		return
 	}
 	h.auditPasswordReset(r, projectID, body.Password != "")
@@ -728,6 +728,11 @@ func unsettledOr(err error, fallback int) int {
 		errors.Is(err, service.ErrProjectNotActive) || isReplicaRefusal(err) {
 		return http.StatusConflict
 	}
+	return fallback
+}
+
+// unavailableOr answers 503 for a database the platform could not reach (retry later), else fallback.
+func unavailableOr(err error, fallback int) int {
 	if errors.Is(err, service.ErrDatabaseUnavailable) {
 		return http.StatusServiceUnavailable
 	}

@@ -22,6 +22,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/go-sql-driver/mysql"
 	"github.com/lib/pq"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -301,7 +302,7 @@ func (s *ProvisioningService) databaseReachable(ctx context.Context, inst *domai
 		return nil
 	}
 	if err := s.credVerifier.VerifyRole(ctx, inst, target.username, record["password"], target.serverCA); errors.Is(err, ErrDatabaseUnavailable) {
-		return fmt.Errorf("the database cannot be reached, so no password was changed; try again shortly: %w", err)
+		return fmt.Errorf("the database cannot be reached, so the %s password was not changed; try again shortly: %w", target.role, err)
 	}
 	return nil
 }
@@ -588,10 +589,20 @@ func classifyProbeError(role string, err error) error {
 	return errors.New(message)
 }
 
+// mysqlShutdownCode is 1053, a server shutting down; 1045 (access denied) and every other server answer is final.
+const mysqlShutdownCode = 1053
+
 func probeUnavailable(err error) bool {
 	var pgErr *pq.Error
 	if errors.As(err, &pgErr) {
 		return pgRestartCodes[pgErr.Code]
+	}
+	var myErr *mysql.MySQLError
+	if errors.As(err, &myErr) {
+		return myErr.Number == mysqlShutdownCode
+	}
+	if errors.Is(err, mysql.ErrInvalidConn) {
+		return true
 	}
 	var netErr net.Error
 	return errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
