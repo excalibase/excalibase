@@ -9,7 +9,7 @@ var (
 	mysqlAlter     = regexp.MustCompile("(?is)^\\s*alter\\s+table\\s+(?:`[^`]+`|[\\w$.]+)\\s+")
 	mysqlCreateIdx = regexp.MustCompile(`(?is)^\s*create\s+((?:unique|fulltext|spatial)\s+)?index\b`)
 	algorithm      = regexp.MustCompile(`(?is)\balgorithm\s*=`)
-	mysqlBreaking  = regexp.MustCompile(`(?is)\bdrop\s+column\b|\brename\s+column\b|\bchange\s+(?:column\s+)?[\w$` + "`" + `]+|\brename\s+(?:to|as)\b`)
+	mysqlBreaking  = regexp.MustCompile(`(?is)\bdrop\s+column\b|\brename\s+column\b|\brename\s+(?:to|as)\b`)
 	autoIncrement  = regexp.MustCompile(`(?is)\badd\s+(?:column\s+)?.*\bauto_increment\b`)
 	addFulltext    = regexp.MustCompile(`(?is)\badd\s+fulltext\b`)
 	addColumnOnly  = regexp.MustCompile(`(?is)^add\s+(?:column\s+)?[^\s]`)
@@ -23,14 +23,21 @@ func checkMySQL(s statement) []Finding {
 	if idx := mysqlCreateIdx.FindStringSubmatch(s.masked); idx != nil {
 		return mysqlIndex(s, idx[1])
 	}
+	if optimize.MatchString(s.masked) {
+		return []Finding{mysqlOptimizeFinding()}
+	}
 	prefix := mysqlAlter.FindString(s.masked)
 	if prefix == "" {
 		return nil
 	}
 	actions := strings.TrimSpace(s.masked[len(prefix):])
-	switch {
-	case mysqlBreaking.MatchString(s.masked):
+	if mysqlBreaking.MatchString(s.masked) || mysqlRenamesColumn(s.masked) {
 		return []Finding{mysqlBreakingFinding()}
+	}
+	if found := mysqlOnlineRules(s); found != nil {
+		return found
+	}
+	switch {
 	case autoIncrement.MatchString(s.masked) || addFulltext.MatchString(s.masked):
 		return []Finding{mysqlBlocksWrites()}
 	case algorithm.MatchString(s.masked):
