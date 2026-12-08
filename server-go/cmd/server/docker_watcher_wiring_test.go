@@ -38,7 +38,7 @@ func TestAWatcherImageWithoutItsBusIsRefused(t *testing.T) {
 	}
 }
 
-const pinnedDocumentWatcher = "docker.io/excalibase/excalibase-watcher-go@sha256:54d1e0f3402bd71e73da7e5000d3b416486e4ba591bf60b799d2382c0bb36216"
+const pinnedDocumentWatcher = "docker.io/excalibase/excalibase-watcher-go@sha256:546818a9d1fda597282530c7056a8b429cd270366a5fe788b46f9d5703f771fc"
 
 func TestASingleHostRunsTheDocumentWatcherItIsGiven(t *testing.T) {
 	got, err := dockerWatcherConfig(config.AppConfig{WatcherImage: pinnedWatcher, DocumentDBWatcherImage: pinnedDocumentWatcher,

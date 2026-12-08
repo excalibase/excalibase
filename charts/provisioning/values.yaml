@@ -168,8 +168,8 @@ env:
   # Realtime on DocumentDB projects (EXC-929): new ones decode logically, log whole old documents and run a
   # document watcher on DOCUMENTDB_WATCHER_IMAGE; existing ones move by POST .../documentdb/realtime. Off until "true".
   FEATURE_DOCUMENTDB_REALTIME: "false"
-  # The document watcher's image, a watcher release with document mode, pinned by digest (watcher main-4c866e8).
-  DOCUMENTDB_WATCHER_IMAGE: "docker.io/excalibase/excalibase-watcher-go:main-4c866e8@sha256:54d1e0f3402bd71e73da7e5000d3b416486e4ba591bf60b799d2382c0bb36216"
+  # The document watcher's image, a watcher release with document mode, pinned by digest (watcher 1.9.1).
+  DOCUMENTDB_WATCHER_IMAGE: "docker.io/excalibase/excalibase-watcher-go:1.9.1@sha256:546818a9d1fda597282530c7056a8b429cd270366a5fe788b46f9d5703f771fc"
   # An app with a disk gets its next version ready while the old copy serves, so the gap is only the stop and the start (EXC-917). Off until "true".
   FEATURE_APP_DISK_PREPARED_SWITCH: "false"
   # Blue-green deploys of apps (EXC-918): the new version starts beside the old and one switch moves traffic. Off until "true".

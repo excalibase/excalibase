@@ -17,7 +17,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/tenantcert"
 )
 
-const documentWatcherImage = "docker.io/excalibase/excalibase-watcher-go@sha256:54d1e0f3402bd71e73da7e5000d3b416486e4ba591bf60b799d2382c0bb36216"
+const documentWatcherImage = "docker.io/excalibase/excalibase-watcher-go@sha256:546818a9d1fda597282530c7056a8b429cd270366a5fe788b46f9d5703f771fc"
 
 const documentWatcherRelease = "excalibase-watcher-documentdb"
 
@@ -202,7 +202,7 @@ func clusterDocuments(t *testing.T, answers documentDBAnswers) (*registrationHar
 	h := newRegistrationHarness(t)
 	pg := provisioner.NewPostgreSQLProvisioner(h.kube, "/charts/excalibase-watcher")
 	pg.SetWatcherImage("excalibase/excalibase-watcher-go:1.0.0")
-	pg.SetDocumentWatcherImage("excalibase/excalibase-watcher-go:main-4c866e8@sha256:54d1e0f3402bd71e73da7e5000d3b416486e4ba591bf60b799d2382c0bb36216")
+	pg.SetDocumentWatcherImage("excalibase/excalibase-watcher-go:1.9.1@sha256:546818a9d1fda597282530c7056a8b429cd270366a5fe788b46f9d5703f771fc")
 	h.svc.factory = provisioner.NewFactory(pg)
 	nats := newFakeNatsCredStore()
 	h.svc.SetNatsCredentialMinter(NewNatsCredentialMinter(nats))
