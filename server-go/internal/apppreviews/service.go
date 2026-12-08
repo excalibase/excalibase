@@ -124,9 +124,11 @@ type Store interface {
 	// FindByNumber answers nil, no error, when the app holds no preview of that pull request.
 	FindByNumber(ctx context.Context, projectID, appID string, number int) (*Preview, error)
 	// MarkReady records the commit now served and that the preview runs, unless it is being removed.
-	MarkReady(ctx context.Context, projectID, id, deployedSHA string) error
+	MarkReady(ctx context.Context, projectID, id, deployedSHA, buildID string) error
 	// Fail records why the preview could not run, unless it is already being removed.
 	Fail(ctx context.Context, projectID, id, reason string) error
+	// FailBuilding is Fail for a preview still building sha, for the newest build of it: ErrNotBuilding when it no longer is.
+	FailBuilding(ctx context.Context, projectID, id, sha, buildID, reason string) error
 	List(ctx context.Context, projectID, appID string) ([]*Preview, error)
 	// Count answers the project's previews, REMOVING ones included: they still hold a container.
 	Count(ctx context.Context, projectID string) (int, error)
@@ -819,24 +821,4 @@ func (s *Service) RemoveByNumber(ctx context.Context, projectID, appID string, n
 		return err
 	}
 	return s.Remove(ctx, projectID, appID, preview.ID)
-}
-
-// Ready records that the preview now serves deployedSHA and answers it, for its link.
-func (s *Service) Ready(ctx context.Context, projectID, appID, id, deployedSHA string) (*Preview, error) {
-	if err := s.store.MarkReady(ctx, projectID, id, deployedSHA); err != nil {
-		return nil, err
-	}
-	preview, err := s.store.Get(ctx, projectID, appID, id)
-	if err != nil {
-		return nil, err
-	}
-	if preview == nil {
-		return nil, ErrNotFound
-	}
-	return preview, nil
-}
-
-// Fail records why a preview could not be built or run.
-func (s *Service) Fail(ctx context.Context, projectID, id, reason string) error {
-	return s.store.Fail(ctx, projectID, id, reason)
 }

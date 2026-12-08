@@ -145,6 +145,7 @@ func enableAppBuilds(cfg config.AppConfig, host appBuildHost, files gitprovider.
 			return err
 		}
 		support.Previews = previews
+		support.Deploys = args.deploys
 		support.PreviewSecrets = sitebuilds.NewVaultPreviewSecrets(args.vault)
 		previewEnv = apppreviews.NewEnvSyncer(sitebuilds.NewPreviewVariables(sitebuilds.NewPostgresStore(args.platformDB)), args.vault, args.apps)
 		runAppPreviewSweep(context.Background(), previews, args.previews.leadership, appPreviewSweepInterval)

@@ -157,8 +157,10 @@ type AppPreviews interface {
 	Open(ctx context.Context, request apppreviews.Request) (*apppreviews.Preview, error)
 	RemoveByNumber(ctx context.Context, projectID, appID string, number int) error
 	// Ready and Fail record a preview build's outcome on its row.
-	Ready(ctx context.Context, projectID, appID, id, deployedSHA string) (*apppreviews.Preview, error)
+	Ready(ctx context.Context, projectID, appID, id, deployedSHA, buildID string) (*apppreviews.Preview, error)
 	Fail(ctx context.Context, projectID, id, reason string) error
+	// FailBuilding fails the preview only while it still builds sha; apppreviews.ErrNotBuilding when another replica settled it.
+	FailBuilding(ctx context.Context, projectID, id, sha, buildID, reason string) error
 	// List, Usage and Remove are what the app's previews card shows and does: the previews, the project's use of
 	// its plan, and one removal.
 	List(ctx context.Context, projectID, appID string) ([]*apppreviews.Preview, error)
@@ -172,7 +174,9 @@ type AppPreviews interface {
 }
 
 // appPreviewsWired is whether this service can make and remove previews of apps at all.
-func (s *Service) appPreviewsWired() bool { return s.apps != nil && s.apps.Previews != nil }
+func (s *Service) appPreviewsWired() bool {
+	return s.apps != nil && s.apps.Previews != nil
+}
 
 // appPullRequestConnections are the repository's app connections a pull request event concerns: those with
 // previews on, and for a close every one, so a preview outlives neither its pull request nor a switch to off.
