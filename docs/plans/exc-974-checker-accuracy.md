@@ -83,9 +83,10 @@ An oracle error was also found and fixed in the harness: `ALTER TYPE ... RENAME 
 ## Where the checker has no rule
 
 Counted from the Postgres migrations: 557 `ADD COLUMN` actions are silent, which is right for nearly all of them (a nullable column or a constant default is instant on
-Postgres 11+). One exception is worth a rule later: `ADD COLUMN ... NOT NULL` with no default (8 cases here, all on tables not created
-in the same file) fails outright on a table with rows. The other silent actions (`DROP CONSTRAINT` 56, `SET DEFAULT` 27, `DROP NOT NULL` 27, `VALIDATE CONSTRAINT` 4,
-row-level security 6) are short locks.
+Postgres 11+). The one exception was `ADD COLUMN ... NOT NULL` with no default (8 cases here, all on tables not created in the same file): it
+fails outright on a table with rows. That now has a rule, `add_not_null_column_no_default`, which offers the column without NOT NULL and the
+CHECK ... NOT VALID, VALIDATE, SET NOT NULL steps. MySQL has no equivalent: it fills the rows with the type's implicit default, so the statement
+does not fail. The other silent actions (`DROP CONSTRAINT` 56, `SET DEFAULT` 27, `DROP NOT NULL` 27, `VALIDATE CONSTRAINT` 4, row-level security 6) are short locks.
 
 Not measured, for lack of real examples: MySQL `CONVERT TO CHARACTER SET` and `OPTIMIZE TABLE` (0 positives), and Postgres
 enum, truncate, lock, vacuum and reindex rules in real migrations (they appear only in the stress corpus).
