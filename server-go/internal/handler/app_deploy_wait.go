@@ -96,7 +96,8 @@ func (h *AppDeployHandler) awaitDeploy(ctx context.Context, projectID, appID str
 
 func deployFinished(status string) bool {
 	switch status {
-	case apphost.DeployStatusSucceeded, apphost.DeployStatusFailed, apphost.DeployStatusSuperseded:
+	case apphost.DeployStatusSucceeded, apphost.DeployStatusFailed, apphost.DeployStatusSuperseded,
+		apphost.DeployStatusCanary, apphost.DeployStatusAborted:
 		return true
 	}
 	return false
@@ -121,6 +122,12 @@ func (h *AppDeployHandler) answerWaited(w http.ResponseWriter, r *http.Request, 
 		h.writeError(w, err)
 	case deploy.Status == apphost.DeployStatusSucceeded:
 		writeJSON(w, view)
+	case deploy.Status == apphost.DeployStatusCanary:
+		writeJSONStatus(w, http.StatusAccepted, waitedDeployView{view, fmt.Sprintf(
+			"deploy %s runs as a canary beside the version that serves; promote or abort it: %s/deploys/%s/promote", deploy.ID, appPathOf(r), deploy.ID)})
+	case deploy.Status == apphost.DeployStatusAborted:
+		writeJSONStatus(w, http.StatusConflict, waitedDeployView{view,
+			fmt.Sprintf("deploy %s was aborted as a canary; the previous version kept serving", deploy.ID)})
 	case deploy.Status == apphost.DeployStatusSuperseded:
 		writeJSONStatus(w, http.StatusConflict, waitedDeployView{view,
 			fmt.Sprintf("deploy %s was superseded: a newer deploy of the app replaced it", deploy.ID)})

@@ -28,6 +28,7 @@ var containerWrites = map[string]bool{
 	"POST /api/projects/{projectId}/apps/{appId}/deploy":                      true,
 	"POST /api/projects/{projectId}/apps/{appId}/deploys/{deployId}/redeploy": true,
 	"POST /api/projects/{projectId}/apps/{appId}/resume":                      true,
+	"POST /api/projects/{projectId}/apps/{appId}/deploys/{deployId}/promote":  true,
 	"POST /api/projects/{projectId}/apps/{appId}/switch-back":                 true,
 	"PUT /api/projects/{projectId}/apps/{appId}/git":                          true,
 	"PUT /api/projects/{projectId}/apps/{appId}/previews/mode":                true,
@@ -46,6 +47,7 @@ const reasonRemoving = "removing starts nothing"
 var decidedNotContainer = map[string]string{
 	"DELETE /api/projects/{projectId}/apps/{appId}/":                            reasonRemoving,
 	"POST /api/projects/{projectId}/apps/{appId}/pause":                         "stopping is what a limit wants",
+	"POST /api/projects/{projectId}/apps/{appId}/deploys/{deployId}/abort":      "stopping a canary starts nothing",
 	"POST /api/projects/{projectId}/apps/{appId}/disk":                          "a disk is storage, not compute",
 	"PUT /api/projects/{projectId}/apps/{appId}/secrets/{name}":                 "a variable starts nothing",
 	"POST /api/projects/{projectId}/apps/{appId}/domains/":                      "a hostname starts nothing",

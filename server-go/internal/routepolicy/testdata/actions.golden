@@ -131,6 +131,8 @@ GET	/api/projects/{projectId}/apps/{appId}/certificate	app:Get	viewer
 POST	/api/projects/{projectId}/apps/{appId}/deploy	app:Deploy	developer
 GET	/api/projects/{projectId}/apps/{appId}/deploys	app:ListDeploys	viewer
 GET	/api/projects/{projectId}/apps/{appId}/deploys/{deployId}	app:ListDeploys	viewer
+POST	/api/projects/{projectId}/apps/{appId}/deploys/{deployId}/abort	app:Deploy	developer
+POST	/api/projects/{projectId}/apps/{appId}/deploys/{deployId}/promote	app:Deploy	developer
 POST	/api/projects/{projectId}/apps/{appId}/deploys/{deployId}/redeploy	app:Deploy	developer
 GET	/api/projects/{projectId}/apps/{appId}/disk	app:GetDisk	developer
 POST	/api/projects/{projectId}/apps/{appId}/disk	app:ResizeDisk	developer
