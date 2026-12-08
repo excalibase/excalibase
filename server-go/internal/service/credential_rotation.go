@@ -562,7 +562,7 @@ var pgRestartCodes = map[pq.ErrorCode]bool{"57P01": true, "57P02": true, "57P03"
 func classifyProbeError(role string, err error) error {
 	message := fmt.Sprintf("rotated %s credential did not open the project database", role)
 	if probeUnavailable(err) {
-		return fmt.Errorf("%w: %s", ErrDatabaseUnavailable, message)
+		return fmt.Errorf(namedFormat, ErrDatabaseUnavailable, message)
 	}
 	return errors.New(message)
 }
