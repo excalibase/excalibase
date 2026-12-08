@@ -468,6 +468,8 @@ services:
       # Retrying a failed project's database build (EXC-762); off until chosen.
       FEATURE_FAILEDRETRY: ${FEATURE_FAILEDRETRY:-false}
       FEATURE_PROJECTCONTAINERS: ${FEATURE_PROJECTCONTAINERS:-false}
+      # How often due deletions are looked for; empty keeps the 15-minute default (a test host shortens it).
+      EXCALIBASE_DELETION_SWEEP_INTERVAL_SECONDS: ${EXCALIBASE_DELETION_SWEEP_INTERVAL_SECONDS:-}
       # More than one database per project (EXC-946): each joins its project's network; off until chosen.
       FEATURE_MULTI_DATABASE: ${FEATURE_MULTI_DATABASE:-false}
       # New app disks are ReadWriteOncePod on Kubernetes (EXC-917); a single host has no such mode and ignores it.

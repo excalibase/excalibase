@@ -228,6 +228,8 @@ fi
 [ -n "${APPS:-}" ] && echo "FEATURE_TUNNELTEMPLATE=true" >> "$W/.env"
 # and a blue-green deploy with a switch back, behind a request loop through the edge (EXC-918).
 [ -n "${APPS:-}" ] && echo "FEATURE_APP_BLUE_GREEN=true" >> "$W/.env"
+# The deletion sweep looks every 15 minutes by default; each deletion a journey waits for would cost that.
+echo "EXCALIBASE_DELETION_SWEEP_INTERVAL_SECONDS=15" >> "$W/.env"
 # A second database in a project (EXC-946, multi-database-journey.sh), added through the project's container.
 [ -n "${MULTI_DATABASE:-}" ] && printf 'FEATURE_MULTI_DATABASE=true\nFEATURE_PROJECTCONTAINERS=true\n' >> "$W/.env"
 # The allow-list reports a single host's loopback-only database (EXC-665).

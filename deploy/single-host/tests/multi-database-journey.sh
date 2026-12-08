@@ -61,7 +61,10 @@ mdb_delete() {
   $DOCKER exec excalibase-postgres psql -qU excalibase -d excalibase_platform \
     -c "UPDATE database_instances SET deletion_due_at = now() - interval '1 minute' WHERE project_id = '$1'" >/dev/null
   local i
-  for i in $(seq 110); do [ -z "$($DOCKER ps -aq --filter name="excalibase-$1-postgres")" ] && return 0; sleep 10; done
+  for i in $(seq 110); do
+    [ -z "$(timeout 60 $DOCKER ps -aq --filter name="excalibase-$1-postgres" || echo "info: 'docker ps' did not answer in 60s (attempt $i)" >&2)" ] && return 0
+    sleep 10
+  done
   return 1
 }
 
@@ -94,7 +97,7 @@ $DOCKER exec "$MC" nc -z -w 3 "$DB2C" 5432 && ok "A's app reaches the second dat
 grep -q "@$DB2C:" "$W/mdb-app.env" && ok "DATABASE_URL names the second database's host" || ko "DATABASE_URL does not name $DB2C"
 grep -q '^DATABASE_URL=postgresql://postgres:' "$W/mdb-app.env" && ko "DATABASE_URL carries the postgres superuser" || ok "DATABASE_URL is not the superuser"
 out=$(mdb_as_app "SELECT current_database() || ' ' || (SELECT rolsuper FROM pg_roles WHERE rolname = current_user)")
-[ "$out" = "orders f" ] && ok "the app's login opens the second database, and is no superuser" || ko "as the app: ${out:0:300}"
+[ "$out" = "orders false" ] && ok "the app's login opens the second database, and is no superuser" || ko "as the app: ${out:0:300}"
 sed "s#@$DB2C:#@$DBHOST:#" "$W/mdb-app.env" > "$W/mdb-first.env"
 out=$($DOCKER run -q --rm --network "excalibase-net-$PID" --env-file "$W/mdb-first.env" "$MDB_PSQL_IMAGE" sh -c 'psql "$DATABASE_URL" -tAc "SELECT 1"' 2>&1)
 # The same client and login opened the second database above; here the first must refuse the login itself.
