@@ -65,6 +65,7 @@ func (s *AppDeployService) acceptPromote(ctx context.Context, projectID, appID, 
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	strategy := strategyOf(deploy)
 	strategy.Phase, strategy.PromoteAt, strategy.PromoteVersion, strategy.PromoteError = apphost.PhasePromoting, &now, expectedVersion, ""
+	strategy.PromoteName = run.app.Name
 	report := reportWithStrategy(deploy, strategy)
 	if err := s.deploys.UpdateReport(deploy.ID, report); err != nil {
 		return nil, fmt.Errorf("record the promote: %w", err)
@@ -84,7 +85,7 @@ func (s *AppDeployService) liveCanaryRun(ctx context.Context, app *apphost.App, 
 	if err != nil {
 		return slotDeploy{}, err
 	}
-	if app, err = s.asRun(ctx, namespace, app); err != nil {
+	if app, err = s.asPromoted(ctx, namespace, app, deploy); err != nil {
 		return slotDeploy{}, err
 	}
 	state, err := slots.AppSlotState(ctx, namespace, app)
@@ -106,6 +107,9 @@ func (s *AppDeployService) liveCanaryRun(ctx context.Context, app *apphost.App, 
 	render.Limits = s.limits.ForProjectTier(ctx, app.ProjectID, cfg.Tier)
 	render.EnvRevision = strconv.Itoa(deploy.Revision)
 	render.DeployID = deploy.ID
+	if render.PullAuth, err = s.pullAuth(app, cfg.Image); err != nil {
+		return slotDeploy{}, err
+	}
 	workload, err := k8s.RenderAppWorkload(namespace, target, s.resolver, render)
 	if err != nil {
 		return slotDeploy{}, fmt.Errorf("render the canary's version: %w", err)

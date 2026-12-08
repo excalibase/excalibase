@@ -200,3 +200,96 @@ func TestPromoteFailure_ShowsNoInternals(t *testing.T) {
 		t.Error(got)
 	}
 }
+
+// The cluster could not be read once the copies were up: the promote is neither ended nor forgotten.
+func TestPromoting_AClusterThatCannotBeReadForAMomentLeavesItToTheNextSweep(t *testing.T) {
+	svc, deploys, kube, app, deploy, finish := acceptedPromote(t)
+	duringWait(kube, func() { kube.SetSlotError("state", errors.New("api server away")) })
+	finish()
+	if got := deploys.getByID(deploy.ID); !promoting(got) {
+		t.Fatalf("status %q report %+v, want it still promoting", got.Status, got.Spec.Report.Strategy)
+	}
+	kube.AppRolloutFunc = nil
+	kube.SetSlotError("state", nil)
+	svc.SweepCanaries(context.Background(), time.Now())
+	if got := deploys.getByID(deploy.ID).Status; got != apphost.DeployStatusSucceeded || kube.LiveSlotOf(testDeployNamespace, app.Name) != k8s.SlotGreen {
+		t.Errorf("status %q live %q", got, kube.LiveSlotOf(testDeployNamespace, app.Name))
+	}
+}
+
+func TestPromoting_AClusterThatStaysUnreadableEndsItOnceItsTimeIsUp(t *testing.T) {
+	svc, deploys, kube, _, deploy, _ := acceptedPromote(t)
+	got := deploys.getByID(deploy.ID)
+	strategy := strategyOf(got)
+	long := time.Now().Add(-24 * time.Hour)
+	strategy.PromoteAt = &long
+	if err := deploys.UpdateReport(deploy.ID, reportWithStrategy(got, strategy)); err != nil {
+		t.Fatal(err)
+	}
+	svc.promotes.Clear()
+	kube.SetSlotError("state", errors.New("api server away"))
+	svc.SweepCanaries(context.Background(), time.Now())
+	if got := deploys.getByID(deploy.ID); promoting(got) || got.Spec.Report.Strategy.PromoteError == "" {
+		t.Errorf("report %+v, want the promote ended", got.Spec.Report.Strategy)
+	}
+}
+
+// A renamed app runs under its old name until its next deploy, and after the switch no canary is left to find it by.
+func TestPromoting_ARenamedAppWhosePromoteWasNotRecordedIsRecordedByTheSweep(t *testing.T) {
+	svc, deploys, kube, app := canaryService(t, nil)
+	deploy := runningCanary(t, svc, deploys, kube, app)
+	renameApp(t, svc, app, "renamed")
+	deploys.mu.Lock()
+	deploys.finishCanaryErr = errors.New("db down")
+	deploys.mu.Unlock()
+	if _, err := svc.PromoteCanary(context.Background(), app.ProjectID, app.ID, deploy.ID, appVersionOf(t, svc, app)); err != nil {
+		t.Fatal(err)
+	}
+	deploys.mu.Lock()
+	deploys.finishCanaryErr = nil
+	deploys.mu.Unlock()
+	svc.SweepCanaries(context.Background(), time.Now())
+	if got := deploys.getByID(deploy.ID).Status; got != apphost.DeployStatusSucceeded || kube.LiveSlotOf(testDeployNamespace, app.Name) != k8s.SlotGreen {
+		t.Errorf("status %q live %q", got, kube.LiveSlotOf(testDeployNamespace, app.Name))
+	}
+}
+
+// A single host makes the promote's copies itself, from the workload it is given.
+func TestPromoting_TheCanarysVersionKeepsItsPullCredential(t *testing.T) {
+	svc, deploys, kube, app := canaryService(t, nil)
+	registries, _, _ := newRegistryService(t)
+	if _, err := registries.Set(app.ProjectID, "ghcr.io", testRegistryCredential); err != nil {
+		t.Fatal(err)
+	}
+	svc.SetRegistryCredentials(registries)
+	deploy := runningCanary(t, svc, deploys, kube, app)
+	run, err := svc.liveCanaryRun(context.Background(), app, deploy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run.workload.PullSecret == nil {
+		t.Error("a private image is rendered without its credential")
+	}
+}
+
+type scaleSpy struct {
+	*k8s.MockClient
+	scales []k8s.CanaryScale
+}
+
+func (s *scaleSpy) ScaleCanary(ctx context.Context, namespace, appName, appID string, scale k8s.CanaryScale) error {
+	s.scales = append(s.scales, scale)
+	return s.MockClient.ScaleCanary(ctx, namespace, appName, appID, scale)
+}
+
+// With nothing rendered a single host can only remove copies, so it never waits for new ones again.
+func TestPromoting_OneThatEndsOnlyTakesCopiesAway(t *testing.T) {
+	svc, _, kube, _, _, finish := acceptedPromote(t)
+	spy := &scaleSpy{MockClient: kube}
+	svc.runtime = spy
+	kube.SetSlotError("flip", errors.New("refused"))
+	finish()
+	if len(spy.scales) != 2 || spy.scales[0].Workload == nil || spy.scales[1].Workload != nil {
+		t.Errorf("scales %+v, want up with the version and back without", spy.scales)
+	}
+}

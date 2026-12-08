@@ -34,6 +34,18 @@ func (s *AppDeployService) asRun(ctx context.Context, namespace string, app *app
 	return &run, nil
 }
 
+// asPromoted is the app under the name its canary runs by, also once a promote switched to it: the cluster then has no
+// canary left to find the name from.
+func (s *AppDeployService) asPromoted(ctx context.Context, namespace string, app *apphost.App, deploy *apphost.Deploy) (*apphost.App, error) {
+	name := strategyOf(deploy).PromoteName
+	if !promoting(deploy) || name == "" {
+		return s.asRun(ctx, namespace, app)
+	}
+	run := *app
+	run.Name = name
+	return &run, nil
+}
+
 // refuseServing refuses to remove the copies of a deploy recorded as the one that serves, whatever the cluster
 // calls them: that could leave the app with none.
 func (s *AppDeployService) refuseServing(app *apphost.App, deployID string) error {
@@ -163,8 +175,7 @@ func (s *AppDeployService) recordLanded(app *apphost.App, deploy *apphost.Deploy
 		apphost.StatusAfterDeploy(true, deploy.Config.Replicas, true)); err != nil {
 		return fmt.Errorf("record the promote that already moved traffic: %w", err)
 	}
-	strategy := strategyOf(deploy)
-	strategy.Phase, strategy.PromoteAt, strategy.PromoteVersion, strategy.PromoteError = apphost.PhaseSwitched, nil, 0, ""
+	strategy := withoutPromote(strategyOf(deploy), apphost.PhaseSwitched, "")
 	if err := s.deploys.UpdateReport(deploy.ID, reportWithStrategy(deploy, strategy)); err != nil {
 		log.Printf("deploy %s of app %s: report its promote: %v", deploy.ID, app.ID, err)
 	}
