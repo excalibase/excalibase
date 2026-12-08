@@ -31,7 +31,7 @@ func checkMySQL(s statement) []Finding {
 		return nil
 	}
 	actions := strings.TrimSpace(s.masked[len(prefix):])
-	if mysqlBreaking.MatchString(s.masked) || mysqlRenamesColumn(s.masked) {
+	if mysqlBreaking.MatchString(s.masked) || mysqlRenamesColumn(s.masked) || dropsColumn(s.masked, mysqlDropAction, mysqlNotAColumn) {
 		return []Finding{mysqlBreakingFinding()}
 	}
 	if found := mysqlOnlineRules(s); found != nil {

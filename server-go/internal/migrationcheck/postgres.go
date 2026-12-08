@@ -77,7 +77,21 @@ func constraintRule(s statement) *Finding {
 	return finding
 }
 
+const columnRewriteMessage = "A volatile default, an identity or serial column, or a stored generated column makes Postgres rewrite " +
+	"the whole table and its indexes while holding a strong lock. Add the column without it, fill the values in " +
+	"batches, then add the constraint."
+
+// columnRule flags an added column that rewrites the table. In an ALTER with several actions each added column is
+// read on its own, so an identity added to an existing column by another action is not taken for one.
 func columnRule(s statement) *Finding {
+	if hasTopLevelComma(s.masked) {
+		for _, column := range addedColumns(s.masked) {
+			if volatile.MatchString(column) || identity.MatchString(column) {
+				return &Finding{Code: CodeColumnRewritesTable, Severity: SeverityLock, Message: columnRewriteMessage}
+			}
+		}
+		return nil
+	}
 	if !volatile.MatchString(s.masked) && !identity.MatchString(s.masked) {
 		return nil
 	}
@@ -85,12 +99,7 @@ func columnRule(s statement) *Finding {
 	if table == nil {
 		return nil
 	}
-	finding := &Finding{
-		Code: CodeColumnRewritesTable, Severity: SeverityLock,
-		Message: "A volatile default, an identity or serial column, or a stored generated column makes Postgres rewrite " +
-			"the whole table and its indexes while holding a strong lock. Add the column without it, fill the values in " +
-			"batches, then add the constraint.",
-	}
+	finding := &Finding{Code: CodeColumnRewritesTable, Severity: SeverityLock, Message: columnRewriteMessage}
 	rest := s.masked[table[1]:]
 	column := columnDef.FindStringSubmatchIndex(rest)
 	if column == nil || hasTopLevelComma(s.masked) || serialType(rest[column[4]:column[5]]) {
@@ -155,7 +164,7 @@ func breakingAlter(masked string) bool {
 	if alterTable.FindString(masked) == "" {
 		return false
 	}
-	if dropCol.MatchString(masked) {
+	if dropCol.MatchString(masked) || dropsColumn(masked, pgActionAfterPrefix, pgNotAColumn) {
 		return true
 	}
 	return !renameCon.MatchString(masked) && (renameCol.MatchString(masked) || renameTbl.MatchString(masked))
