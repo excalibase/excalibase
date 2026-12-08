@@ -1,0 +1,9 @@
+# Images the release may sign and attest (EXC-332). Keyless signing writes the repository, workflow and commit to
+# Sigstore's public log, so only images built from PUBLIC repositories are listed. An image built from a private
+# repository must never be added here.
+excalibase/provisioning
+excalibase/studio
+excalibase/deno-runtime
+excalibase/excalibase-graphql
+excalibase/excalibase-auth
+excalibase/excalibase-watcher-go

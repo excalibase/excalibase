@@ -267,6 +267,18 @@ jobs:
           bash tests/migration-compat-selftest.sh
           BASE_REF=origin/${{ github.base_ref }} bash tests/migration-compat-test.sh
 
+  unpinned-images:
+    name: Images are pinned
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      # No :latest, no tag-less image, no floating third-party tag may come back (EXC-332). The known ones are in
+      # scripts/unpinned-images-baseline.txt, which only shrinks.
+      - name: Every image is a digest or an exact version
+        run: |
+          python3 tests/unpinned_images_test.py
+          python3 scripts/unpinned_images.py --baseline scripts/unpinned-images-baseline.txt
+
   go-file-size:
     name: Go file size
     runs-on: ubuntu-24.04
@@ -318,6 +330,7 @@ jobs:
 
       - name: Release gate
         run: |
+          bash tests/sign-release-images-test.sh
           bash tests/cve-watch/gate-test.sh
           bash tests/cve-watch/workflow-test.sh
 
