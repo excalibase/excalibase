@@ -33,10 +33,16 @@ const limitedStatus = {
   policy: { minAgeDays: 90, minPublicEvents: 5, activityWindowDays: 90, minRepos: 3, repoMinAgeDays: 30 },
 };
 
-function renderAt(path: string) {
+function renderAt(path: string, world: { features?: Record<string, boolean> } = {}) {
   vi.mocked(api.get).mockImplementation((url: string) => {
     if (url === '/config')
-      return Promise.resolve({ data: { deploymentMode: 'cloud', appHosting: true, features: { limitedtrial: true } } } as never);
+      return Promise.resolve({ data: { deploymentMode: 'cloud', appHosting: true, features: { limitedtrial: true, ...world.features } } } as never);
+    if (url === '/projects') {
+      return Promise.resolve({ data: [{ id: 'prj-1', services: [{ kind: 'database', id: 'proj-1', name: 'shop', status: 'ACTIVE' }, { kind: 'database', id: 'proj-2', name: 'ledger', status: 'ACTIVE' }] }] } as never);
+    }
+    if (url === '/provision') {
+      return Promise.resolve({ data: [{ projectId: 'proj-1', databaseName: 'appdb' }, { projectId: 'proj-2', databaseName: 'ledger_db' }] } as never);
+    }
     if (url === '/trust/') return Promise.resolve({ data: limitedStatus } as never);
     if (url === '/provision/proj-1') {
       return Promise.resolve({
@@ -238,5 +244,19 @@ describe('ContainerFormPage', () => {
     await user.click(screen.getByTestId('app-submit'));
     expect(await screen.findByText('Edit web')).toBeInTheDocument();
     expect(api.post).toHaveBeenCalledTimes(1);
+  });
+
+  test('offers the project\'s databases by name with more than one database per project on', async () => {
+    renderAt('/project/proj-1/containers/app-1/edit', { features: { projectcontainers: true, multidatabase: true } });
+    const picker = await screen.findByTestId('app-databases');
+    expect(picker).toHaveTextContent('appdb');
+    expect(picker).toHaveTextContent('ledger_db');
+  });
+
+  test('offers no picker while the flag is off', async () => {
+    renderAt('/project/proj-1/containers/app-1/edit', { features: { projectcontainers: true } });
+    await screen.findByTestId('app-form');
+    expect(screen.queryByTestId('app-databases')).toBeNull();
+    expect(api.get).not.toHaveBeenCalledWith('/projects');
   });
 });
