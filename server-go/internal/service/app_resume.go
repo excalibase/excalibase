@@ -50,14 +50,14 @@ func (s *AppDeployService) admitResume(ctx context.Context, namespace string, ap
 // recordResize writes the size down before it is applied, so the history and
 // the app record never show less than the cluster may already run.
 func (s *AppDeployService) recordResize(app *apphost.App, size resumeSize, actor string) error {
-	latest, err := s.deploys.GetLatest(app.ProjectID, app.ID)
+	serving, err := s.servingDeploy(app)
 	if err != nil {
-		return fmt.Errorf("read the app's deploy history: %w", err)
+		return err
 	}
-	if app.Tier == size.tier && (latest == nil || latest.Config.Tier == size.tier) {
+	if app.Tier == size.tier && (serving == nil || serving.Config.Tier == size.tier) {
 		return nil
 	}
-	if err := s.deploys.RecordResize(resizeEntry(app, latest, size, actor)); err != nil {
+	if err := s.deploys.RecordResize(resizeEntry(app, serving, size, actor)); err != nil {
 		return fmt.Errorf("record the resize: %w", err)
 	}
 	return nil

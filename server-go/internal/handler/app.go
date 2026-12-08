@@ -16,7 +16,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"github.com/excalibase/provisioning-poc/internal/storagebudget"
 	"github.com/excalibase/provisioning-poc/internal/vaultclient"
 	vaultpkg "github.com/excalibase/provisioning-poc/pkg/vault"
@@ -29,7 +28,6 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/abuse"
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/appregistry"
-	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/go-chi/chi/v5"
@@ -69,51 +67,6 @@ type AppHandler struct {
 
 // SetStandbyMax sets the longest standby an app may ask for.
 func (h *AppHandler) SetStandbyMax(minutes int) { h.standbyMax = minutes }
-
-const errStrategyUnavailable = "strategy-unavailable: blue-green deploys are not available on this install"
-
-// refuseStrategyUpdate checks a strategy setting only when the request changes one, so an app that saved
-// blue-green while it was on can still be edited after an install switches it off.
-func (h *AppHandler) refuseStrategyUpdate(r *http.Request, app *apphost.App, req appUpdateRequest, was strategySetting) string {
-	strategy, standby := "", 0
-	if req.DeployStrategy != nil && app.DeployStrategy != was.strategy {
-		strategy = app.DeployStrategy
-	}
-	if req.StandbyMinutes != nil && app.StandbyMinutes != was.standbyMinutes {
-		standby = app.StandbyMinutes
-	}
-	return h.refuseStrategy(r, strategy, standby)
-}
-
-// firstProblem is the message of a failed validation, else what the install refuses, else "".
-func firstProblem(invalid error, refusal func() string) string {
-	if invalid != nil {
-		return invalid.Error()
-	}
-	return refusal()
-}
-
-// strategySetting is what an app saved before an update, to tell a change from a setting sent back unchanged.
-type strategySetting struct {
-	strategy       string
-	standbyMinutes int
-}
-
-// refuseStrategy is the reason a strategy setting cannot be saved, or "": blue-green only where the install
-// can run it, and a standby only up to the platform's maximum.
-func (h *AppHandler) refuseStrategy(r *http.Request, strategy string, standbyMinutes int) string {
-	if strategy == apphost.StrategyBlueGreen && !features.Enabled(r.Context(), h.features, features.AppBlueGreen) {
-		return errStrategyUnavailable
-	}
-	limit := h.standbyMax
-	if limit <= 0 {
-		limit = config.DefaultStandbyMaxMinutes
-	}
-	if standbyMinutes > limit {
-		return fmt.Sprintf("standbyMinutes may be at most %d on this install", limit)
-	}
-	return ""
-}
 
 // SetInternalRegistry refuses an image a caller names on the platform's own registry.
 func (h *AppHandler) SetInternalRegistry(internal *appregistry.Internal) { h.internal = internal }
@@ -231,6 +184,9 @@ type appCreateRequest struct {
 	// DeployStrategy and StandbyMinutes say how a deploy reaches traffic (EXC-918); empty and zero are the defaults.
 	DeployStrategy string `json:"deployStrategy"`
 	StandbyMinutes int    `json:"standbyMinutes"`
+	// CanaryPercent and CanaryHoldMinutes shape a canary deploy (EXC-919); zero is the default.
+	CanaryPercent     int `json:"canaryPercent"`
+	CanaryHoldMinutes int `json:"canaryHoldMinutes"`
 }
 
 // appUpdateRequest is the partial-update body. Every field is a pointer so an
@@ -256,6 +212,9 @@ type appUpdateRequest struct {
 	// DeployStrategy and StandbyMinutes: how a deploy reaches traffic, and how long the old copies stay warm (EXC-918).
 	DeployStrategy *string `json:"deployStrategy"`
 	StandbyMinutes *int    `json:"standbyMinutes"`
+	// CanaryPercent and CanaryHoldMinutes: the share a canary takes and how long it may run (EXC-919).
+	CanaryPercent     *int `json:"canaryPercent"`
+	CanaryHoldMinutes *int `json:"canaryHoldMinutes"`
 	// AutoDeploy lets the image watcher deploy the tag when it moves (EXC-542).
 	AutoDeploy *bool `json:"autoDeploy"`
 }
@@ -346,12 +305,14 @@ func (h *AppHandler) Create(w http.ResponseWriter, r *http.Request) {
 		DeployTimeoutSeconds:    req.DeployTimeoutSeconds,
 		DeployStrategy:          req.DeployStrategy,
 		StandbyMinutes:          req.StandbyMinutes,
+		CanaryPercent:           req.CanaryPercent,
+		CanaryHoldMinutes:       req.CanaryHoldMinutes,
 		Replicas:                *req.Replicas,
 		Disk:                    callerDisk(req.Disk, 0),
 		Tier:                    tier,
 		Status:                  apphost.StatusFor(*req.Replicas),
 	}
-	if problem := firstProblem(app.Validate(), func() string { return h.refuseStrategy(r, app.DeployStrategy, app.StandbyMinutes) }); problem != "" {
+	if problem := firstProblem(errors.Join(app.Validate(), apphost.CanaryReachable(app)), func() string { return h.refuseStrategy(r, app.DeployStrategy, app.StandbyMinutes) }); problem != "" {
 		httpError(w, problem, http.StatusBadRequest)
 		return
 	}
@@ -591,6 +552,12 @@ func applyDeployPolicyUpdate(app *apphost.App, req appUpdateRequest) {
 	}
 	if req.StandbyMinutes != nil {
 		app.StandbyMinutes = *req.StandbyMinutes
+	}
+	if req.CanaryPercent != nil {
+		app.CanaryPercent = *req.CanaryPercent
+	}
+	if req.CanaryHoldMinutes != nil {
+		app.CanaryHoldMinutes = *req.CanaryHoldMinutes
 	}
 }
 

@@ -88,6 +88,9 @@ func TestDeployWait_AFinishedDeployThatIsNotLiveIsAnError(t *testing.T) {
 	}{
 		apphost.DeployStatusFailed:     {http.StatusUnprocessableEntity, "exec format error"},
 		apphost.DeployStatusSuperseded: {http.StatusConflict, "newer deploy"},
+		// EXC-919: a canary is not live and not failed; a pipeline stops waiting and is told what ends it.
+		apphost.DeployStatusCanary:  {http.StatusAccepted, "promote or abort"},
+		apphost.DeployStatusAborted: {http.StatusConflict, "aborted"},
 	}
 	for status, c := range cases {
 		deployer := ciDeployer()

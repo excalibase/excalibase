@@ -64,6 +64,8 @@ type strategyPlan struct {
 	unavailable string
 	// stopLive is a deploy of no copies for an app that serves from its second slot: that slot is scaled in place.
 	stopLive bool
+	// canary is set when the deploy runs as a canary (EXC-919): a few copies in the idle slot take a share.
+	canary *canaryPlan
 }
 
 func (p strategyPlan) idle() k8s.AppSlot { return k8s.OtherSlot(p.state.Live) }
@@ -79,7 +81,7 @@ var errGreenWithDisk = errors.New("this app serves from its second slot, which c
 // An app that already serves from its green slot never rolls into blue (the Service still selects green):
 // it deploys into the idle slot and flips with no warm copies, or, to stop it, scales green in place.
 func (s *AppDeployService) planStrategy(ctx context.Context, deploy *apphost.Deploy, cfg apphost.DeployConfig, target *apphost.App, namespace string) (strategyPlan, error) {
-	asked := cfg.DeployStrategy == apphost.StrategyBlueGreen
+	asked := cfg.DeployStrategy == apphost.StrategyBlueGreen || cfg.DeployStrategy == apphost.StrategyCanary
 	slots, ok := s.runtime.(SlotRuntime)
 	if !ok {
 		plan := strategyPlan{kind: apphost.StrategyRolling}
@@ -88,9 +90,9 @@ func (s *AppDeployService) planStrategy(ctx context.Context, deploy *apphost.Dep
 		}
 		return plan, nil
 	}
-	state, err := slots.AppSlotState(ctx, namespace, target)
+	state, err := s.slotStateWithoutCanary(ctx, slots, namespace, target)
 	if err != nil {
-		return strategyPlan{}, fmt.Errorf("read which copy of the app serves: %w", err)
+		return strategyPlan{}, err
 	}
 	greenLive := state.Live == k8s.SlotGreen
 	if greenLive && target.Disk != nil {
@@ -104,6 +106,10 @@ func (s *AppDeployService) planStrategy(ctx context.Context, deploy *apphost.Dep
 	switch {
 	case asked && reason == "":
 		plan.kind, plan.standby = apphost.StrategyBlueGreen, s.standbyWindow(cfg.StandbyMinutes)
+		plan.canary = s.planCanary(cfg)
+		if plan.canary != nil {
+			plan.kind = apphost.StrategyCanary
+		}
 	case greenLive && cfg.Replicas == 0:
 		plan.stopLive = true
 	case greenLive:
@@ -116,6 +122,9 @@ func (s *AppDeployService) planStrategy(ctx context.Context, deploy *apphost.Dep
 
 // whyNotBlueGreen is the first reason this deploy cannot run in two slots, or "" when it can.
 func (s *AppDeployService) whyNotBlueGreen(ctx context.Context, deploy *apphost.Deploy, cfg apphost.DeployConfig, target *apphost.App, state k8s.AppSlotState) string {
+	if why := s.whyNotCanary(ctx, cfg); why != "" {
+		return why
+	}
 	switch {
 	case !features.Enabled(ctx, s.flags, features.AppBlueGreen):
 		return apphost.UnavailableFlagOff
@@ -179,12 +188,15 @@ func (s *AppDeployService) startSlotDeploy(ctx context.Context, deploy *apphost.
 		return deploy, nil, nil
 	}
 	run.workload = inSlot
+	if run.plan.canary != nil {
+		run.workload.Deployment.Spec.Replicas = &run.plan.canary.copies
+	}
 	s.setStatus(deploy, apphost.DeployStatusRolling, "", nil)
 	s.saveReport(deploy, &apphost.DeployReport{Stage: apphost.StageRollout, Strategy: &apphost.StrategyReport{
 		Kind: run.plan.kind, Phase: apphost.PhasePreparing, Unavailable: run.plan.unavailable}})
 	steps := rolloutSteps{
 		waitName: run.idleName(), appName: run.target.Name,
-		finish: func(ctx context.Context, d *apphost.Deploy) { s.flipSlot(ctx, d, run) },
+		finish: func(ctx context.Context, d *apphost.Deploy) { s.slotReady(ctx, d, run) },
 		fail:   func(ctx context.Context, d *apphost.Deploy, cause error) { s.abortSlot(ctx, d, run, cause) },
 	}
 	if len(deploy.Config.PreDeployCommand) > 0 {
@@ -270,6 +282,7 @@ func (s *AppDeployService) applyUnderLease(ctx context.Context, deploy *apphost.
 // It removes the slot again when any step fails: the caller holds the app's lease.
 func (s *AppDeployService) applyIdleSlot(ctx context.Context, deploy *apphost.Deploy, run slotDeploy) error {
 	if err := s.startIdleSlot(ctx, deploy, run); err != nil {
+		s.closeCanaryOf(ctx, run)
 		if discardErr := run.plan.slots.DiscardAppSlot(ctx, run.namespace, run.target.Name, run.app.ID, run.plan.idle()); discardErr != nil {
 			log.Printf("deploy %s: remove its new copies: %v", deploy.ID, discardErr)
 		}
@@ -281,12 +294,14 @@ func (s *AppDeployService) applyIdleSlot(ctx context.Context, deploy *apphost.De
 }
 
 func (s *AppDeployService) startIdleSlot(ctx context.Context, deploy *apphost.Deploy, run slotDeploy) error {
+	if err := s.beginCanaryOf(ctx, run); err != nil {
+		return err
+	}
 	if err := run.plan.slots.ApplyAppSlot(ctx, run.namespace, run.workload); err != nil {
 		return fmt.Errorf("start the new version beside the serving one: %w", err)
 	}
-	limit := time.Now().UTC().Add(deploy.Config.DeployTimeout(s.timeout) + preparedSlotGrace)
-	if err := run.plan.slots.MarkStandby(ctx, run.namespace, run.target.Name, run.app.ID, run.plan.idle(), limit); err != nil {
-		return fmt.Errorf("give the new copies a time to stop if the deploy is lost: %w", err)
+	if err := s.limitPreparedSlot(ctx, deploy, run); err != nil {
+		return err
 	}
 	if err := s.confirmPullAuth(ctx, run.app.ProjectID, run.namespace, run.render.PullAuth); err != nil {
 		return err
@@ -469,6 +484,7 @@ func (s *AppDeployService) abortSlot(ctx context.Context, deploy *apphost.Deploy
 		Strategy: &apphost.StrategyReport{Kind: run.plan.kind, Phase: apphost.PhaseAborted, Unavailable: run.plan.unavailable},
 		Rollback: &apphost.RollbackReport{Outcome: apphost.RollbackPreviousKept, Detail: "The new version never served; the previous version kept serving."}}
 	report.LogTail = s.failureLog(ctx, deploy, run.namespace, run.idleName())
+	s.closeCanaryOf(ctx, run)
 	if err := run.plan.slots.DiscardAppSlot(ctx, run.namespace, run.target.Name, run.app.ID, run.plan.idle()); err != nil {
 		log.Printf("deploy %s: remove its new copies: %v", deploy.ID, err)
 		report.Rollback.Detail = "The previous version kept serving. The new copies could not be removed; they stop at their time limit."
@@ -521,6 +537,11 @@ func (s *AppDeployService) settleSlotDeploy(ctx context.Context, deploy *apphost
 	}
 	idle := k8s.OtherSlot(state.Live)
 	if state.Deploys[idle] == deploy.ID {
+		if canaries, ok := slots.(CanaryRuntime); ok && state.Canary == idle {
+			if err := canaries.CloseCanary(ctx, namespace, app.Name, app.ID); err != nil {
+				log.Printf("resume deploy %s: stop sending its canary traffic: %v", deploy.ID, err)
+			}
+		}
 		if err := slots.DiscardAppSlot(ctx, namespace, app.Name, app.ID, idle); err != nil {
 			log.Printf("resume deploy %s: remove its new copies: %v", deploy.ID, err)
 		}
@@ -534,6 +555,11 @@ func (s *AppDeployService) settleSlotDeploy(ctx context.Context, deploy *apphost
 // stampOldSlotAfterRestart gives the slot that stopped serving the time to stop that the restart may have
 // lost between the traffic move and its write.
 func (s *AppDeployService) stampOldSlotAfterRestart(ctx context.Context, deploy *apphost.Deploy, slots SlotRuntime, app *apphost.App, namespace string, state k8s.AppSlotState) {
+	s.stampOldSlotAs(ctx, deploy.ID, deploy, slots, app, namespace, state)
+}
+
+// stampOldSlotAs is stampOldSlotAfterRestart with the copies' window recorded under key.
+func (s *AppDeployService) stampOldSlotAs(ctx context.Context, key string, deploy *apphost.Deploy, slots SlotRuntime, app *apphost.App, namespace string, state k8s.AppSlotState) {
 	old := k8s.OtherSlot(state.Live)
 	if _, exists := state.Deploys[old]; !exists {
 		return
@@ -543,7 +569,7 @@ func (s *AppDeployService) stampOldSlotAfterRestart(ctx context.Context, deploy 
 	if err := slots.MarkStandby(ctx, namespace, app.Name, app.ID, old, until); err != nil {
 		log.Printf("resume deploy %s: the old copies have no stop time yet, the standby sweep will give them one: %v", deploy.ID, err)
 	}
-	s.openSurge(ctx, deploy, state.Deploys[old], now, until)
+	s.openSurgeAs(ctx, key, deploy, state.Deploys[old], now, until)
 }
 
 // RetireExpiredStandbys stops the old copies of every project whose standby time has passed, and returns how
@@ -579,8 +605,10 @@ func (s *AppDeployService) RetireExpiredStandbys(ctx context.Context, now time.T
 	return retired
 }
 
-// sweepStandbys is the sweeper's standby step. With the flag off it runs on every tenth tick only.
+// sweepStandbys is the sweeper's standby step. With the flag off it runs on every tenth tick only. Canaries are
+// swept first and on every tick, flag or not: a canary must end at its hold even after the flag went off.
 func (s *AppDeployService) sweepStandbys(ctx context.Context) {
+	s.SweepCanaries(ctx, time.Now())
 	tick := s.sweepTicks.Add(1)
 	if !features.Enabled(ctx, s.flags, features.AppBlueGreen) && tick%sweepTicksWithTheFlagOff != 0 {
 		return
@@ -589,7 +617,10 @@ func (s *AppDeployService) sweepStandbys(ctx context.Context) {
 }
 
 var (
-	_ SlotRuntime = (*k8s.Client)(nil)
-	_ SlotRuntime = (*k8s.MockClient)(nil)
-	_ SlotRuntime = (*dockerapps.Runtime)(nil)
+	_ SlotRuntime   = (*k8s.Client)(nil)
+	_ SlotRuntime   = (*k8s.MockClient)(nil)
+	_ SlotRuntime   = (*dockerapps.Runtime)(nil)
+	_ CanaryRuntime = (*k8s.Client)(nil)
+	_ CanaryRuntime = (*k8s.MockClient)(nil)
+	_ CanaryRuntime = (*dockerapps.Runtime)(nil)
 )

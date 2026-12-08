@@ -78,10 +78,13 @@ type DeployConfig struct {
 	PreDeployTimeoutSeconds int      `json:"preDeployTimeoutSeconds,omitempty"`
 	DeployTimeoutSeconds    int      `json:"deployTimeoutSeconds,omitempty"`
 	// DeployStrategy and StandbyMinutes are frozen too, so a redeploy repeats how it was rolled out (EXC-918).
-	DeployStrategy string          `json:"deployStrategy,omitempty"`
-	StandbyMinutes int             `json:"standbyMinutes,omitempty"`
-	Replicas       int             `json:"replicas"`
-	Tier           domain.TierType `json:"tier"`
+	DeployStrategy string `json:"deployStrategy,omitempty"`
+	StandbyMinutes int    `json:"standbyMinutes,omitempty"`
+	// CanaryPercent and CanaryHoldMinutes are frozen with the strategy (EXC-919).
+	CanaryPercent     int             `json:"canaryPercent,omitempty"`
+	CanaryHoldMinutes int             `json:"canaryHoldMinutes,omitempty"`
+	Replicas          int             `json:"replicas"`
+	Tier              domain.TierType `json:"tier"`
 	// ImagePull is how the pinned image is pulled, decided when the digest was
 	// resolved (EXC-839): ImagePullPublic when an anonymous manifest request
 	// succeeded, ImagePullCredentialed when the pull needs the project's
@@ -119,6 +122,8 @@ func ConfigFromApp(app *App) DeployConfig {
 		DeployTimeoutSeconds:    app.DeployTimeoutSeconds,
 		DeployStrategy:          app.DeployStrategy,
 		StandbyMinutes:          app.StandbyMinutes,
+		CanaryPercent:           app.CanaryPercent,
+		CanaryHoldMinutes:       app.CanaryHoldMinutes,
 	}
 }
 
@@ -145,6 +150,8 @@ func (c DeployConfig) ToApp(id, projectID, name string) *App {
 		DeployTimeoutSeconds:    c.DeployTimeoutSeconds,
 		DeployStrategy:          c.DeployStrategy,
 		StandbyMinutes:          c.StandbyMinutes,
+		CanaryPercent:           c.CanaryPercent,
+		CanaryHoldMinutes:       c.CanaryHoldMinutes,
 	}
 }
 
@@ -250,6 +257,7 @@ func (a *App) WithConfig(config DeployConfig) *App {
 	merged.Args, merged.Replicas, merged.Tier = followed.Args, followed.Replicas, followed.Tier
 	merged.PreDeployCommand, merged.PreDeployTimeoutSeconds = followed.PreDeployCommand, followed.PreDeployTimeoutSeconds
 	merged.DeployTimeoutSeconds, merged.DeployStrategy, merged.StandbyMinutes = followed.DeployTimeoutSeconds, followed.DeployStrategy, followed.StandbyMinutes
+	merged.CanaryPercent, merged.CanaryHoldMinutes = followed.CanaryPercent, followed.CanaryHoldMinutes
 	return &merged
 }
 

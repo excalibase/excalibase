@@ -110,6 +110,11 @@ func (r *Runtime) AppSlotState(ctx context.Context, namespace string, app *appho
 		return k8s.AppSlotState{}, err
 	}
 	state := k8s.AppSlotState{Live: k8s.AppSlot(live), Deploys: map[k8s.AppSlot]string{}}
+	if record, err := r.recordNow(project, app.ID); err != nil {
+		return k8s.AppSlotState{}, err
+	} else if record != nil && record.Canary != nil {
+		state.Canary, state.CanaryPhase = k8s.AppSlot(record.Canary.Slot), record.Canary.Phase
+	}
 	newest := map[string]int64{}
 	for _, summary := range list {
 		slot := slotOf(summary.Labels)
@@ -148,6 +153,9 @@ func (r *Runtime) ApplyAppSlot(ctx context.Context, namespace string, workload *
 		return fmt.Errorf("the %s slot serves the app and cannot be written", live)
 	}
 	if spec, err = r.imageToRun(ctx, spec); err != nil {
+		return err
+	}
+	if err := r.waitOutDrain(ctx, spec.Project, spec.AppID, spec.Slot); err != nil {
 		return err
 	}
 	if err := r.clearSlot(ctx, spec.Project, spec.AppID, spec.Slot); err != nil {
@@ -217,6 +225,8 @@ func (r *Runtime) FlipAppSlot(ctx context.Context, namespace string, workload *k
 		record.AppName, record.Port, record.Host, record.Withdrawn = spec.AppName, spec.Port, host, false
 		record.DenyWebSocket = spec.DenyWebSocket
 		record.Serving, record.Deploy = names, spec.DeployID
+		// A flip ends any canary: to its slot it is a promote, away from it there is nothing left to share.
+		record.Canary = nil
 		record.LiveSlot = ""
 		if target == slotGreen {
 			record.LiveSlot = slotGreen
@@ -468,6 +478,9 @@ func (r *Runtime) MarkStandby(_ context.Context, namespace, _, appID string, slo
 		if record.liveSlot() == name {
 			return fmt.Errorf("the %s slot serves the app and cannot be given a time to stop", name)
 		}
+		if record.canarySlot() == name {
+			return fmt.Errorf("the %s slot runs a canary and cannot be given a time to stop", name)
+		}
 		record.Standby = withStop(record.Standby, name, slotStop{Until: until.UTC(), Retiring: record.Standby[name].Retiring, Retire: record.Standby[name].Retire})
 		return nil
 	})
@@ -499,12 +512,24 @@ func (r *Runtime) removeIdleSlot(ctx context.Context, namespace, appID string, s
 	if live == name {
 		return fmt.Errorf("the %s slot serves the app and cannot be removed", name)
 	}
+	if err := r.refuseRoutedCanary(project, appID, name); err != nil {
+		return err
+	}
+	record, err := r.recordNow(project, appID)
+	if err != nil {
+		return err
+	}
+	if now := time.Now(); r.draining(record, name, now) {
+		r.removeAfterDrain(project, appID, name, record.CanaryClosed.At.Add(r.opts.AliasDrain).Sub(now))
+		return nil
+	}
 	if err := r.clearSlot(ctx, project, appID, name); err != nil {
 		return err
 	}
 	return r.updateRecord(project, appID, func(record *appRecord) error {
-		if record.Pending != nil && record.Pending.Slot == name {
-			record.Pending = nil
+		record.forgetPending(name)
+		if record.canarySlot() == name {
+			record.Canary = nil
 		}
 		return nil
 	})
@@ -543,7 +568,7 @@ func (r *Runtime) stampIfUnmarked(ctx context.Context, record *appRecord, until 
 	}
 	stamped := false
 	err = r.updateRecord(record.Project, record.AppID, func(fresh *appRecord) error {
-		if _, marked := fresh.Standby[idle]; marked || otherSlotName(fresh.liveSlot()) != idle {
+		if _, marked := fresh.Standby[idle]; marked || otherSlotName(fresh.liveSlot()) != idle || fresh.canarySlot() == idle {
 			return nil
 		}
 		fresh.Standby = withStop(fresh.Standby, idle, slotStop{Until: until.UTC()})
@@ -611,7 +636,7 @@ func (r *Runtime) endStandby(ctx context.Context, project, appID, slot string, n
 	begun := false
 	err = r.updateRecord(project, appID, func(record *appRecord) error {
 		stop, marked := record.Standby[slot]
-		if !marked || record.liveSlot() == slot || (!stop.Retiring && now.Before(stop.Until)) {
+		if !marked || record.liveSlot() == slot || record.canarySlot() == slot || (!stop.Retiring && now.Before(stop.Until)) {
 			return nil
 		}
 		if !stop.Retiring {

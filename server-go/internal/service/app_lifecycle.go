@@ -138,6 +138,7 @@ func (s *AppDeployService) pause(ctx context.Context, projectID, appID string, f
 	if err != nil {
 		return nil, s.noWorkload(err)
 	}
+	s.abortCanaryForStop(ctx, app)
 	if _, err := s.apps.Transition(projectID, appID,
 		from, apphost.StatusPausing); err != nil {
 		return nil, err

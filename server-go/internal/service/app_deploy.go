@@ -121,7 +121,8 @@ type AppDeployService struct {
 	// limits holds an app to its plan's egress cap and WebSocket rule (EXC-899); nil limits nothing.
 	limits *freelimits.Resolver
 	// surge keeps the windows the warm copies of a blue-green switch are billed by (EXC-918); nil bills none.
-	surge SurgeRecorder
+	surge    SurgeRecorder
+	promotes sync.Map // the canary promotes this process is finishing, by deploy
 	// limitSweep is held while EnforceFreeLimits runs; a request made meanwhile makes it run again.
 	limitSweep  sync.Mutex
 	limitsDirty atomic.Bool
@@ -135,7 +136,6 @@ type AppDeployService struct {
 	appHostingOff  atomic.Bool
 	lastLimitSweep time.Time
 	limitPause     time.Duration
-
 	// owner names this replica in the claims it holds on the deploys it watches; claimLease is
 	// how long a claim lives unrenewed, claimRenew how often a watch renews it.
 	owner                  string

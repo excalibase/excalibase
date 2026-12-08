@@ -103,14 +103,9 @@ func (s *AppDeployService) RestartFunctionRuntime(ctx context.Context, projectID
 // which a project deletion took away. The route is the one the latest deploy
 // ran, as a deploy routes it: a redeploy of an older config may differ from the record.
 func (s *AppDeployService) restoreRoutes(ctx context.Context, namespace string, app *apphost.App) error {
-	latest, err := s.deploys.GetLatest(app.ProjectID, app.ID)
+	app, err := s.servedApp(app)
 	if err != nil {
-		return fmt.Errorf("read the app's deploy history: %w", err)
-	}
-	if latest != nil {
-		served := latest.Config.ToAppOf(app, app.Name)
-		served.Disk = app.Disk
-		app = served
+		return err
 	}
 	if err := s.runtime.RestoreAppRoute(ctx, namespace, app, s.routeOptions(ctx, app.ProjectID)); err != nil {
 		return fmt.Errorf("restore the app's route: %w", err)
@@ -122,4 +117,39 @@ func (s *AppDeployService) restoreRoutes(ctx context.Context, namespace string, 
 		return fmt.Errorf(errRouteDomains, err)
 	}
 	return nil
+}
+
+// servedApp is the app as its running version was deployed.
+func (s *AppDeployService) servedApp(app *apphost.App) (*apphost.App, error) {
+	serving, err := s.servingDeploy(app)
+	if err != nil {
+		return nil, err
+	}
+	if serving == nil {
+		return app, nil
+	}
+	served := serving.Config.ToAppOf(app, app.Name)
+	served.Disk = app.Disk
+	return served, nil
+}
+
+// servingDeploy is the deploy the app's copies run: the latest, unless that is a canary or a slot deploy that never
+// took all the traffic, which leaves the last one that succeeded. Nil for an app never deployed.
+func (s *AppDeployService) servingDeploy(app *apphost.App) (*apphost.Deploy, error) {
+	latest, err := s.deploys.GetLatest(app.ProjectID, app.ID)
+	if err == nil && latest != nil && neverServed(latest) {
+		latest, err = s.deploys.GetLastSucceeded(app.ProjectID, app.ID)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read the app's deploy history: %w", err)
+	}
+	return latest, nil
+}
+
+func neverServed(deploy *apphost.Deploy) bool {
+	if deploy.Status == apphost.DeployStatusCanary || deploy.Status == apphost.DeployStatusAborted {
+		return true
+	}
+	report := deploy.Spec.Report
+	return report != nil && report.Strategy != nil && report.Strategy.Phase == apphost.PhaseAborted
 }

@@ -47,6 +47,7 @@ func TestRequestDeadline_LongRoutesAreExemptByMethodAndPattern(t *testing.T) {
 		{"POST", "/api/provision/p1/major-upgrade/"},
 		{"POST", "/api/provision/"},
 		{"POST", "/api/projects/p1/apps/a1/deploy"},
+		{"POST", "/api/projects/p1/apps/a1/deploys/d1/promote"},
 		{"POST", "/api/projects/p1/sites/s1/deploy"},
 		{"GET", "/api/projects/p1/apps/a1/logs"},
 		{"POST", "/api/schema/p1/import"},

@@ -25,6 +25,10 @@ export type Feature =
   | 'sitepreviews'
   | 'apppreviews'
   | 'app_blue_green'
+  | 'app_canary'
+  // Metered installs, and billing an app's extra copies beside the serving ones (EXC-918).
+  | 'creditburn'
+  | 'app_surge_billing'
   // On only on a single-host Docker/Podman install (EXC-670).
   | 'hostmetrics'
   | 'sitesserver'

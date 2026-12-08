@@ -83,8 +83,8 @@ func TestTheDeployStrategyIsAnEnumOnBothTools(t *testing.T) {
 		if err := json.Unmarshal(raw, &schema); err != nil {
 			t.Fatal(err)
 		}
-		if got := schema.Properties["deploy_strategy"].Enum; len(got) != 3 {
-			t.Errorf("%s: deploy_strategy enum %v, want rolling, blue-green and empty", tool.Name, got)
+		if got := schema.Properties["deploy_strategy"].Enum; len(got) != 4 {
+			t.Errorf("%s: deploy_strategy enum %v, want rolling, blue-green, canary and empty", tool.Name, got)
 		}
 		seen++
 	}
@@ -106,5 +106,50 @@ func TestTheOldCopiesAreNotSaidToBeBilledYetOnEitherTool(t *testing.T) {
 				t.Errorf("%s claims a charge that is not built yet: %s", name, raw)
 			}
 		}
+	}
+}
+
+func TestUpdateAppSendsTheCanaryShareAndHold(t *testing.T) {
+	routes := newFakeRoutes()
+	routes.on(http.MethodGet, projectsA+"/apps/web/", 200, storedWeb)
+	routes.on(http.MethodPatch, projectsA+"/apps/web/", 200, `{"id":"web","version":8}`)
+	updateSession(t, routes)(map[string]any{"deploy_strategy": "canary", "canary_percent": 25, "canary_hold_minutes": 45})
+	if got := routes.calls[1].Body; got != `{"canaryHoldMinutes":45,"canaryPercent":25,"deployStrategy":"canary"}` {
+		t.Fatalf("patch body = %s", got)
+	}
+}
+
+func TestCreateAppSendsTheCanaryShareAndHold(t *testing.T) {
+	routes := newFakeRoutes()
+	routes.on(http.MethodPost, projectsA+"/apps/", 201, `{"id":"app-1","name":"web","status":"PROVISIONING"}`)
+	cs := session(t, routes, &recordingAudit{}, writeCaller())
+	callTool(t, cs, "create_app", map[string]any{"project_id": testProjectA, "name": "web", "image": "ghcr.io/a/web:1",
+		"deploy_strategy": "canary", "canary_percent": 25, "canary_hold_minutes": 45})
+	body := routes.calls[0].Body
+	for _, want := range []string{`"deployStrategy":"canary"`, `"canaryPercent":25`, `"canaryHoldMinutes":45`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("create body %s lacks %s", body, want)
+		}
+	}
+}
+
+func TestDeployStatusTellsAnAgentACanaryWaitsForAPromoteOrAnAbort(t *testing.T) {
+	out := statusSession(t, `{"id":"web","status":"ACTIVE"}`, `[{"id":"d7","status":"canary","spec":{"report":{"strategy":{"kind":"canary","phase":"canary","canaryPercent":25,"canaryCopies":1,"canaryUntil":"2026-12-06T10:30:00Z"}}}}]`, nil)
+	if out["state"] != "canary" {
+		t.Fatalf("state = %v", out["state"])
+	}
+	strategy, _ := out["strategy"].(map[string]any)
+	if strategy["canaryPercent"] != float64(25) || strategy["canaryUntil"] == nil {
+		t.Errorf("strategy = %v", strategy)
+	}
+	if next, _ := out["next"].(string); !strings.Contains(next, "promote_deploy") || !strings.Contains(next, "abort_deploy") {
+		t.Errorf("next = %v: an agent must be told what ends a canary", out["next"])
+	}
+}
+
+func TestDeployStatus_SaysACanaryIsBeingPromoted(t *testing.T) {
+	out := statusSession(t, `{"id":"web","status":"ACTIVE"}`, `[{"id":"d7","status":"canary","spec":{"report":{"strategy":{"kind":"canary","phase":"promoting"}}}}]`, nil)
+	if out["state"] != "promoting" {
+		t.Errorf("state %v", out["state"])
 	}
 }
