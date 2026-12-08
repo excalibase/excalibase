@@ -64,7 +64,27 @@ func guardDeletionSchedule(ctx context.Context, tx *sql.Tx, projectID string) er
 	if err := lockOrgOfDatabase(ctx, tx, projectID); err != nil {
 		return fmt.Errorf("lock the org before scheduling a deletion: %w", err)
 	}
-	return refuseAppsNamespaceWithSiblings(tx, projectID, leavingStatuses, leavingStatuses)
+	stopped, err := stoppedForDeletion(ctx, tx, projectID)
+	if err != nil || stopped {
+		return err
+	}
+	return refuseWhileSiblingsStay(tx, projectID, leavingStatuses)
+}
+
+// stoppedForDeletion reports whether the row is already stopped for its deletion: its recorded pause says so. The
+// recording was admitted by the guard; refusing the schedule now would leave it paused with nothing scheduled. The
+// claim at the end of the grace period decides again, and refuses while a sibling stays.
+func stoppedForDeletion(ctx context.Context, tx *sql.Tx, projectID string) (bool, error) {
+	var stopped bool
+	err := tx.QueryRowContext(ctx, `SELECT status = ANY($3) AND pause_reason = $2 FROM database_instances WHERE project_id = $1`,
+		projectID, pauseReasonDeletion, pq.Array(recordingDeletion)).Scan(&stopped)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read the pause of %s: %w", projectID, err)
+	}
+	return stopped, nil
 }
 
 // guardPauseForDeletion refuses recording a deletion as its schedule would be refused, before anything stops.
@@ -73,19 +93,11 @@ func guardPauseForDeletion(ctx context.Context, tx *sql.Tx, projectID string) er
 	if err := lockOrgOfDatabase(ctx, tx, projectID); err != nil {
 		return fmt.Errorf("lock the org before a pause for deletion: %w", err)
 	}
-	var underWay bool
-	err := tx.QueryRowContext(ctx, `SELECT status = ANY($3) AND pause_reason = $2 FROM database_instances WHERE project_id = $1`,
-		projectID, pauseReasonDeletion, pq.Array(recordingDeletion)).Scan(&underWay)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
+	underWay, err := stoppedForDeletion(ctx, tx, projectID)
+	if err != nil || underWay {
+		return err
 	}
-	if err != nil {
-		return fmt.Errorf("read the pause of %s: %w", projectID, err)
-	}
-	if underWay {
-		return nil
-	}
-	return refuseAppsNamespaceWithSiblings(tx, projectID, leavingStatuses, leavingStatuses)
+	return refuseWhileSiblingsStay(tx, projectID, leavingStatuses)
 }
 
 // guardDeletionCancel refuses taking a scheduled database back while the database in its project's own
@@ -127,7 +139,38 @@ func refuseDeletionWhileOthersDepend(tx *sql.Tx, projectID string) error {
 	if err := refuseWhileReplicasStream(tx, projectID); err != nil {
 		return err
 	}
-	return refuseAppsNamespaceWithSiblings(tx, projectID, deletionStatuses, deletionStatuses)
+	return refuseWhileSiblingsStay(tx, projectID, deletionStatuses)
+}
+
+// refuseWhileSiblingsStay is the one check a delete, its schedule and its recording make beside the project's
+// databases: the project's own namespace database waits for them, and any database that has apps or sites
+// filed under it, which its delete purges, is refused while a sibling stays.
+func refuseWhileSiblingsStay(q execQuerier, projectID string, statuses []string) error {
+	if err := refuseAppsNamespaceWithSiblings(q, projectID, statuses, statuses); err != nil {
+		return err
+	}
+	return refuseAppsOrSitesWithSiblings(q, projectID, statuses)
+}
+
+// refuseAppsOrSitesWithSiblings refuses a database that has an app or a site filed under its id while a
+// sibling whose status is not in gone stays: the delete purges both.
+func refuseAppsOrSitesWithSiblings(q execQuerier, projectID string, gone []string) error {
+	var sibling string
+	err := q.QueryRow(`
+		SELECT o.project_id FROM database_instances d
+		JOIN database_instances o ON o.container_id = d.container_id AND o.project_id <> d.project_id
+		WHERE d.project_id = $1 AND d.status <> ALL($2) AND o.status <> ALL($2)
+		  AND (EXISTS (SELECT 1 FROM apps a WHERE a.project_id = d.project_id)
+		    OR EXISTS (SELECT 1 FROM sites s WHERE s.project_id = d.project_id))
+		ORDER BY o.project_id LIMIT 1`,
+		projectID, pq.Array(gone)).Scan(&sibling)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("check the apps and sites of %s: %w", projectID, err)
+	}
+	return &storage.DatabaseHoldsAppsError{ProjectID: projectID, HeldBy: sibling}
 }
 
 // refuseWhileReplicasStream is the check that makes the delete guard hold against a replica create racing
@@ -216,4 +259,30 @@ func (s *Store) RecordDeletionHeldBy(projectID, heldBy string) error {
 		return fmt.Errorf("%w: %s is not scheduled for deletion", storage.ErrProjectStatusChanged, projectID)
 	}
 	return nil
+}
+
+var _ storage.SiblingChecker = (*Store)(nil)
+
+// SiblingStays reports whether a database of the project, other than projectID, is neither scheduled for
+// deletion nor being deleted, read under the org lock an add and a delete take. See storage.SiblingChecker.
+func (s *Store) SiblingStays(ctx context.Context, projectID string) (bool, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, fmt.Errorf("check the databases beside %s: %w", projectID, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := lockOrgOfDatabase(ctx, tx, projectID); err != nil {
+		return false, fmt.Errorf("lock the org before reading the databases beside %s: %w", projectID, err)
+	}
+	var stays bool
+	err = tx.QueryRowContext(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM database_instances d
+			JOIN database_instances o ON o.container_id = d.container_id AND o.project_id <> d.project_id
+			WHERE d.project_id = $1 AND o.kind <> 'READ_REPLICA' AND o.status <> ALL($2))`,
+		projectID, pq.Array(leavingStatuses)).Scan(&stays)
+	if err != nil {
+		return false, fmt.Errorf("check the databases beside %s: %w", projectID, err)
+	}
+	return stays, nil
 }

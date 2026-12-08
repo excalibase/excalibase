@@ -6,6 +6,7 @@ import { useRouteProjectId } from '../../hooks/useRouteProjectId';
 import { cn } from '../../utils/cn';
 import { useProjectContainers } from '../../api/projectContainers';
 import { containerPath } from '../containers/ContainerNav';
+import { useKnownSiblings } from '../../api/projectDatabases';
 
 // The same page of another project: picking one navigates there, it never
 // re-targets the page that is open.
@@ -15,12 +16,18 @@ export function projectPath(pathname: string, from: string, to: string): string 
   return `/project/${to}${rest}`;
 }
 
+function switcherLabel(projectId: string, siblings: ReturnType<typeof useKnownSiblings>): string {
+  if (!projectId) return 'Select project';
+  return siblings && siblings.others.length > 0 ? `${siblings.self.name} (${projectId})` : projectId;
+}
+
 export function ProjectSwitcher() {
   const projectId = useRouteProjectId();
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const { data: instances = [] } = useInstances();
   const { containers } = useProjectContainers();
+  const siblings = useKnownSiblings(projectId);
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
@@ -43,7 +50,7 @@ export function ProjectSwitcher() {
       >
         <Database className="w-4 h-4 text-purple-400" />
         <span className="text-text-primary font-medium max-w-[160px] truncate">
-          {projectId || 'Select project'}
+          {switcherLabel(projectId, siblings)}
         </span>
         <ChevronDown className={cn('w-3.5 h-3.5 text-text-tertiary transition-transform', open && 'rotate-180')} />
       </button>

@@ -105,6 +105,12 @@ export const useProvisionDatabase = () => {
   });
 };
 
+// A database to delete, and whether the page told the user it is its project's last one (undefined: nothing was said).
+export interface DeleteTarget {
+  readonly projectId: string;
+  readonly lastDatabase?: boolean;
+}
+
 // A project holding data is stopped (backup first) before its grace period;
 // the answer comes once the stop is recorded and the project is followed
 // until it is PENDING_DELETION, or fails with the reason the server records.
@@ -112,8 +118,11 @@ export const useDeprovisionDatabase = (followMs = PROJECT_FOLLOW_MS) => {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async (projectId: string) => {
-      const response = await api.delete<{ status?: string }>(`/provision/${projectId}`, RESPOND_ASYNC);
+    mutationFn: async (target: string | DeleteTarget) => {
+      const { projectId, lastDatabase } = typeof target === 'string' ? { projectId: target, lastDatabase: undefined } : target;
+      // What the page told the user about the project's other databases; the server refuses a delete that finds otherwise.
+      const config = lastDatabase === undefined ? RESPOND_ASYNC : { ...RESPOND_ASYNC, data: { lastDatabase } };
+      const response = await api.delete<{ status?: string }>(`/provision/${projectId}`, config);
       return settleProject(projectId, 'deletion', response, followMs);
     },
     onSuccess: () => {

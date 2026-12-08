@@ -52,8 +52,9 @@ func (g *gvisorCluster) assertPodCount(t *testing.T, namespace, appID string, wa
 	if err != nil {
 		t.Fatalf("list pods: %v", err)
 	}
-	if len(pods.Items) != want {
-		t.Fatalf("%d pods, want %d", len(pods.Items), want)
+	// An ended pod stays listed for a moment; a stop does not wait for it.
+	if got := len(stillCounted(pods.Items)); got != want {
+		t.Fatalf("%d pods, want %d", got, want)
 	}
 }
 

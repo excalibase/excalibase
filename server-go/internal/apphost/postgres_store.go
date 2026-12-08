@@ -11,6 +11,8 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/planbudget"
 	"github.com/lib/pq"
+
+	"github.com/excalibase/provisioning-poc/internal/domain"
 )
 
 // appLimitLockSpace namespaces the per-project advisory lock the app limit
@@ -110,6 +112,9 @@ func (s *PostgresAppStore) insert(app *App, maxApps int) error {
 	if err := admitApp(context.Background(), s.budget, tx, app.ProjectID, func(context.Context) (planbudget.Size, error) {
 		return planbudget.ReservedApp(blob)
 	}); err != nil {
+		return err
+	}
+	if err := refuseLeavingProject(tx, app.ProjectID); err != nil {
 		return err
 	}
 	const q = `
@@ -558,6 +563,24 @@ func lockLiveParent(tx *sql.Tx, app *App) error {
 	}
 	if err != nil {
 		return fmt.Errorf("lock the preview's parent: %w", err)
+	}
+	return nil
+}
+
+// refuseLeavingProject reads the project's database row FOR SHARE, the last lock a create takes, so it waits for a
+// delete claim (which holds the row FOR UPDATE) and sees the status the claim set. A project with no database row
+// (a container id) has nothing to leave. One read of the primary key.
+func refuseLeavingProject(tx *sql.Tx, projectID string) error {
+	var status string
+	err := tx.QueryRow(`SELECT status FROM database_instances WHERE project_id = $1 FOR SHARE`, projectID).Scan(&status)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read the project before filing an app: %w", err)
+	}
+	if status == string(domain.StatusPendingDeletion) || domain.IsDeletionStatus(status) {
+		return ErrProjectLeaving
 	}
 	return nil
 }

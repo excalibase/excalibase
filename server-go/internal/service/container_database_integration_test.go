@@ -191,7 +191,7 @@ func TestFailedSecondDatabaseOfALegacyProjectRemovesOnlyItsNamespace(t *testing.
 	}
 	mock.CRDError = errors.New("cluster rejected")
 
-	failed, err := svc.AddContainerDatabase(context.Background(), container.ID, testUser1, addPostgres())
+	failed, err := svc.AddContainerDatabase(context.Background(), container.ID, testUser1, addRequestFor(svc, container.ID))
 
 	mock.CRDError = nil
 	if err != nil || failed.Status != rowFailed {
@@ -327,7 +327,7 @@ func legacyBeingScheduled(t *testing.T, beforePause bool) (*ProvisioningService,
 	}
 	pauser := &addingPauser{pg: pg, beforePause: beforePause}
 	pauser.add = func() error {
-		_, err := svc.AddContainerDatabase(context.Background(), container.ID, testUser1, addPostgres())
+		_, err := svc.AddContainerDatabase(context.Background(), container.ID, testUser1, addRequestFor(svc, container.ID))
 		return err
 	}
 	svc.SetDeletionPauser(pauser)

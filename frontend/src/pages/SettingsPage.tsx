@@ -6,7 +6,8 @@ import { Loader2, Server, Database, Shield, Clock, Trash2, Check, AlertTriangle,
 import { useState } from 'react';
 import { api } from '../api/client';
 import { useCancelDeletion, useDeprovisionDatabase, usePauseProject, useResumeProject, useSetDeletionProtection } from '../hooks/useProvisioning';
-import { ConfirmModal } from '../components/ui/ConfirmModal';
+import { useKnownSiblings } from '../api/projectDatabases';
+import { DeleteDatabaseModal } from '../components/containers/DeleteDatabaseModal';
 import { ConnectionStrings } from '../components/ConnectionStrings';
 import { ConnectSnippets } from '../components/ConnectSnippets';
 import { MinorUpgradeCard } from '../components/MinorUpgradeCard';
@@ -209,20 +210,17 @@ export function SettingsPage() {
         deleteError={deprovision.error}
       />
 
-      <ConfirmModal
+      <DeleteDatabaseModal
         open={showDelete}
+        project={project}
         onClose={() => setShowDelete(false)}
-        onConfirm={() => {
-          if (projectId) deprovision.mutate(projectId, {
+        onConfirm={(told) => {
+          if (projectId) deprovision.mutate({ projectId, ...told }, {
             onSuccess: () => navigate('/instances'),
             onError: () => setShowDelete(false),
           });
         }}
-        title="Delete Project"
-        message={`This stops "${projectId}" now and permanently deletes it and all associated data after 7 days. An org owner can cancel until then.`}
-        confirmText={projectId}
-        confirmLabel="Delete Project"
-        destructive
+        legacyMessage={`This stops "${projectId}" now and permanently deletes it and all associated data after 7 days. An org owner can cancel until then.`}
         loading={deprovision.isPending}
       />
     </div>
@@ -287,6 +285,51 @@ function LifecycleSection({ project }: { readonly project: DatabaseInstance }) {
   );
 }
 
+type CancelDeletion = ReturnType<typeof useCancelDeletion>;
+
+function DeletionScheduled({ project, cancelDeletion }: Readonly<{ project: DatabaseInstance; cancelDeletion: CancelDeletion }>) {
+  return (
+    <div data-testid="deletion-scheduled">
+      <p className="text-xs text-text-secondary mb-3">
+        This project is scheduled for deletion on{' '}
+        {project.deletionDueAt ? formatInstant(project.deletionDueAt) : 'its due date'}.{' '}
+        {project.noDatabase === true
+          ? 'Its containers are stopped and its files kept until then. An org owner can cancel; resume each container afterwards.'
+          : 'Its database and containers are stopped and its data kept until then. An org owner can cancel; the project is then left paused, and each container is resumed on its own.'}
+      </p>
+      {project.deletionHeldBy ? (
+        <output className="block text-xs text-amber-400 mb-3 break-words" data-testid="deletion-held-by">
+          The deletion is due but waits for {project.deletionHeldBy}: this database runs alongside the
+          project&apos;s apps, so it is deleted last. Delete {project.deletionHeldBy} first, or cancel this deletion.
+        </output>
+      ) : null}
+      {cancelDeletion.error != null && (
+        <p className="text-xs text-red-400 mb-3 break-words" data-testid="cancel-deletion-error" role="alert">
+          {projectOperationMessage(cancelDeletion.error, 'The deletion could not be cancelled; retry the request.')}
+        </p>
+      )}
+      <button
+        onClick={() => cancelDeletion.mutate(project.projectId)}
+        disabled={cancelDeletion.isPending}
+        className="flex items-center gap-2 px-4 py-2 border border-red-500/40 text-red-400 hover:bg-red-500/10 text-sm font-medium rounded-lg transition-colors disabled:opacity-50"
+        data-testid="cancel-deletion-btn"
+      >
+        <Shield className="w-4 h-4" /> Cancel deletion
+      </button>
+    </div>
+  );
+}
+
+function graceNote(ofSeveral: ReturnType<typeof useKnownSiblings>, project: DatabaseInstance): string {
+  if (ofSeveral) {
+    return `Deleting stops the database ${ofSeveral.self.name} and takes it offline now, and permanently removes its data 7 days later. The project ${ofSeveral.container.name} and its other databases stay. Until then an org owner can cancel. Kept backups are purged 14 days after that.`;
+  }
+  if (project.noDatabase === true) {
+    return 'Deleting takes its containers offline now and permanently removes the project, with its files, 7 days later. Until then an org owner can cancel.';
+  }
+  return 'Deleting stops this project and takes its containers offline now, and permanently removes its data 7 days later. Until then an org owner can cancel. Kept backups are purged 14 days after that.';
+}
+
 interface DangerZoneProps {
   readonly project: DatabaseInstance;
   readonly protectedFromDeletion: boolean;
@@ -299,6 +342,9 @@ interface DangerZoneProps {
 export function DangerZone({ project, protectedFromDeletion, onDelete, deleting, deleteError }: DangerZoneProps) {
   const setProtection = useSetDeletionProtection();
   const cancelDeletion = useCancelDeletion();
+  const siblings = useKnownSiblings(project.projectId);
+  // Of several databases in a project, this deletes one: the page names it and says the rest stays (EXC-946).
+  const ofSeveral = siblings !== undefined && siblings.others.length > 0 ? siblings : undefined;
   return (
     <div className="rounded-lg border border-red-500/30 bg-red-500/5 p-4">
       <h4 className="text-sm font-medium text-red-400 mb-2">Danger Zone</h4>
@@ -313,40 +359,11 @@ export function DangerZone({ project, protectedFromDeletion, onDelete, deleting,
         </p>
       )}
       {project.status === 'PENDING_DELETION' ? (
-        <div data-testid="deletion-scheduled">
-          <p className="text-xs text-text-secondary mb-3">
-            This project is scheduled for deletion on{' '}
-            {project.deletionDueAt ? formatInstant(project.deletionDueAt) : 'its due date'}.{' '}
-            {project.noDatabase === true
-              ? 'Its containers are stopped and its files kept until then. An org owner can cancel; resume each container afterwards.'
-              : 'Its database and containers are stopped and its data kept until then. An org owner can cancel; the project is then left paused, and each container is resumed on its own.'}
-          </p>
-          {project.deletionHeldBy ? (
-            <output className="block text-xs text-amber-400 mb-3 break-words" data-testid="deletion-held-by">
-              The deletion is due but waits for {project.deletionHeldBy}: this database runs alongside the
-              project&apos;s apps, so it is deleted last. Delete {project.deletionHeldBy} first, or cancel this deletion.
-            </output>
-          ) : null}
-          {cancelDeletion.error != null && (
-            <p className="text-xs text-red-400 mb-3 break-words" data-testid="cancel-deletion-error" role="alert">
-              {projectOperationMessage(cancelDeletion.error, 'The deletion could not be cancelled; retry the request.')}
-            </p>
-          )}
-          <button
-            onClick={() => cancelDeletion.mutate(project.projectId)}
-            disabled={cancelDeletion.isPending}
-            className="flex items-center gap-2 px-4 py-2 border border-red-500/40 text-red-400 hover:bg-red-500/10 text-sm font-medium rounded-lg transition-colors disabled:opacity-50"
-            data-testid="cancel-deletion-btn"
-          >
-            <Shield className="w-4 h-4" /> Cancel deletion
-          </button>
-        </div>
+        <DeletionScheduled project={project} cancelDeletion={cancelDeletion} />
       ) : (
         <>
           <p className="text-xs text-text-secondary mb-3" data-testid="deletion-grace-note">
-            {project.noDatabase === true
-              ? 'Deleting takes its containers offline now and permanently removes the project, with its files, 7 days later. Until then an org owner can cancel.'
-              : 'Deleting stops this project and takes its containers offline now, and permanently removes its data 7 days later. Until then an org owner can cancel. Kept backups are purged 14 days after that.'}
+            {graceNote(ofSeveral, project)}
           </p>
           <p className="text-xs text-text-secondary mb-3" data-testid="deletion-protection-state">
             {protectedFromDeletion
@@ -374,7 +391,7 @@ export function DangerZone({ project, protectedFromDeletion, onDelete, deleting,
               className="flex items-center gap-2 px-4 py-2 bg-red-500 hover:bg-red-600 text-white text-sm font-medium rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
               data-testid="delete-project-btn"
             >
-              <Trash2 className="w-4 h-4" /> Delete Project
+              <Trash2 className="w-4 h-4" /> {ofSeveral ? `Delete database ${ofSeveral.self.name}` : 'Delete Project'}
             </button>
           </div>
         </>

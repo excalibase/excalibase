@@ -14,6 +14,7 @@ const app = { kind: 'app', id: 'app-1', name: 'web', status: 'ACTIVE' };
 const db = (status: string) => ({ kind: 'database', id: 'db-1', name: 'main', status });
 
 interface World {
+  singleHost?: boolean;
   features: Record<string, boolean>;
   role: string;
   container: Record<string, unknown>;
@@ -25,7 +26,7 @@ let world: World;
 
 function install() {
   vi.mocked(api.get).mockImplementation((url: string) => {
-    if (url === '/config') return Promise.resolve({ data: { deploymentMode: 'cloud', features: world.features } } as never);
+    if (url === '/config') return Promise.resolve({ data: { deploymentMode: 'cloud', singleHost: world.singleHost === true, features: world.features } } as never);
     if (url === '/projects') return Promise.resolve({ data: [world.container] } as never);
     if (url === '/provision') return Promise.resolve({ data: world.instances ?? [] } as never);
     if (url === '/projects/db-1/apps/') return Promise.resolve({ data: world.apps ?? [] } as never);
@@ -85,6 +86,64 @@ describe('ProjectContainerPage', () => {
   test('an owner sees an enabled Add database button', async () => {
     renderPage();
     expect(await screen.findByRole('button', { name: /add database/i })).toBeEnabled();
+  });
+
+  // EXC-946: the known single-host gap is said where the owner decides to add the second database.
+  describe('adding a second database', () => {
+    const openForm = async () => {
+      renderPage();
+      fireEvent.click(await screen.findByRole('button', { name: /add database/i }));
+      await screen.findByTestId('add-database-form');
+    };
+
+    test('on a single host with more than one database allowed, the form says the databases share one network', async () => {
+      world.singleHost = true;
+      world.features = { projectcontainers: true, multidatabase: true };
+      await openForm();
+      expect(await screen.findByTestId('single-host-gap')).toHaveTextContent(/share one network/);
+    });
+
+    test('on Kubernetes the form does not say it', async () => {
+      world.features = { projectcontainers: true, multidatabase: true };
+      await openForm();
+      expect(screen.queryByTestId('single-host-gap')).toBeNull();
+    });
+
+    test('with the flag off, a single host form is as it was', async () => {
+      world.singleHost = true;
+      await openForm();
+      expect(screen.queryByTestId('single-host-gap')).toBeNull();
+    });
+
+    test('the second database is named: the form asks for it, and the add sends it', async () => {
+      world.features = { projectcontainers: true, multidatabase: true };
+      vi.mocked(api.post).mockResolvedValue({ data: { projectId: 'db-2', status: 'PROVISIONING', password: SECRET } } as never);
+      await openForm();
+      fireEvent.click(await screen.findByTestId('pg-version-17'));
+      const submit = await screen.findByTestId('add-database-submit');
+      expect(submit).toBeDisabled();
+      fireEvent.change(await screen.findByTestId('add-database-name'), { target: { value: 'ledger' } });
+      expect(submit).toBeEnabled();
+      fireEvent.click(submit);
+      await screen.findByTestId('one-time-password-panel');
+      expect(api.post).toHaveBeenCalledWith('/projects/prj-1/databases', expect.objectContaining({ projectName: 'ledger' }), expect.anything());
+    });
+
+    test('the first database of a project is not asked for a name', async () => {
+      world.features = { projectcontainers: true, multidatabase: true };
+      world.container = { ...base, services: [app] };
+      await openForm();
+      await screen.findByTestId('pg-version-17');
+      expect(screen.queryByTestId('add-database-name')).toBeNull();
+    });
+
+    test('the first database of a project is not told of a gap', async () => {
+      world.singleHost = true;
+      world.features = { projectcontainers: true, multidatabase: true };
+      world.container = { ...base, services: [app] };
+      await openForm();
+      expect(screen.queryByTestId('single-host-gap')).toBeNull();
+    });
   });
 
   test('a developer cannot add: disabled with the reason', async () => {

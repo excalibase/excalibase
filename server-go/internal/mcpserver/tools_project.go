@@ -24,6 +24,16 @@ type projectSummary struct {
 	Status      string `json:"status,omitempty"`
 	OrgID       string `json:"orgId,omitempty"`
 	NoDatabase  bool   `json:"noDatabase,omitempty"`
+	// Database and Container are set only for a database whose project holds more than one (EXC-946): its name beside
+	// its id, and the project with every database in it.
+	Database  *databaseLabel  `json:"database,omitempty"`
+	Container *containerLabel `json:"container,omitempty"`
+}
+
+// summaryRow is a project as the list route answers it.
+type summaryRow struct {
+	projectSummary
+	DatabaseName string `json:"databaseName"`
 }
 
 type sdkKey struct {
@@ -40,7 +50,7 @@ type createKeyArgs struct {
 
 func projectTools() []entry {
 	return []entry{
-		tool("list_projects", "List the projects this connection can reach, with their ids and status.", readTool, listProjects),
+		tool("list_projects", "List the projects this connection can reach, with their ids and status. A project that holds more than one database lists each with a database block (its name beside its id) and a container block (the project and all its databases): "+confirmDatabaseText[1:], readTool, listProjects),
 		tool("get_project_info", "Endpoints for the project's GraphQL, REST, auth and realtime APIs, its publishable SDK keys, its CORS origins, "+
 			"the GraphQL root field names of its public tables, how end users register and sign in, the realtime protocol, "+
 			"how permissions name the signed-in user, and a setup snippet for @excalibase/sdk. Read it before writing a page.", readTool, getProjectInfo),
@@ -49,20 +59,36 @@ func projectTools() []entry {
 }
 
 func listProjects(ctx context.Context, c *call, _ noArgs) (any, error) {
-	var projects []projectSummary
-	if err := c.get(ctx, provisionAPI, nil, &projects); err != nil {
+	var rows []summaryRow
+	if err := c.get(ctx, provisionAPI, nil, &rows); err != nil {
 		return nil, err
 	}
-	visible := make([]projectSummary, 0, len(projects))
-	for _, project := range projects {
-		if c.caller.Project == "" || project.ProjectID == c.caller.Project {
-			visible = append(visible, project)
+	groups, err := siblingGroups(ctx, c)
+	if err != nil {
+		return nil, err
+	}
+	visible := make([]projectSummary, 0, len(rows))
+	several := false
+	for _, row := range rows {
+		project := row.projectSummary
+		if c.caller.Project != "" && project.ProjectID != c.caller.Project {
+			continue
 		}
+		if group := groups[project.ProjectID]; group != nil {
+			label := labelOf(group, project.ProjectID)
+			label.DatabaseName = row.DatabaseName
+			project.Database, project.Container, several = &label, group, true
+		}
+		visible = append(visible, project)
 	}
 	if c.caller.Project != "" {
 		c.project = c.caller.Project
 	}
-	return map[string]any{"projects": visible}, nil
+	out := map[string]any{"projects": visible}
+	if several {
+		out["note"] = multiDatabaseNote
+	}
+	return out, nil
 }
 
 func getProjectInfo(ctx context.Context, c *call, in projectArg) (any, error) {
@@ -103,6 +129,9 @@ func getProjectInfo(ctx context.Context, c *call, in projectArg) (any, error) {
 		},
 	}
 	addGraphQLFields(ctx, c, projectID, out)
+	if err := addDatabaseLabel(ctx, c, projectID, out); err != nil {
+		return nil, err
+	}
 	keys, err := publishableKeys(ctx, c, projectID)
 	if err != nil {
 		var routeErr *RouteError

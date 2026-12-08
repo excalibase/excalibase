@@ -43,6 +43,9 @@ func (w *projectWriter) InsertContainerDatabase(ctx context.Context, inst *domai
 		}
 		return held.stub, markStubFilled(ctx, w.tx, inst)
 	}
+	if err := refuseTakenDatabaseName(ctx, w.tx, containerID, inst); err != nil {
+		return "", err
+	}
 	if err := w.store.admitInsert(ctx, w.tx, inst, containerID); err != nil {
 		return "", err
 	}
@@ -119,3 +122,25 @@ func markStubFilled(ctx context.Context, tx *sql.Tx, inst *domain.DatabaseInstan
 	}
 	return nil
 }
+
+// refuseTakenDatabaseName refuses a second database whose name another database of the container has, one
+// being deleted included: its row is there until the teardown ends. Read under the org lock an add takes.
+func refuseTakenDatabaseName(ctx context.Context, tx *sql.Tx, containerID string, inst *domain.DatabaseInstance) error {
+	if inst.IsReadReplica() {
+		return nil
+	}
+	var taken bool
+	err := tx.QueryRowContext(ctx, `
+		SELECT EXISTS (SELECT 1 FROM database_instances
+			WHERE container_id = $1 AND kind <> 'READ_REPLICA' AND lower(project_name) = lower($2))`,
+		containerID, inst.ProjectName).Scan(&taken)
+	if err != nil {
+		return fmt.Errorf("check the database names of %s: %w", containerID, err)
+	}
+	if taken {
+		return fmt.Errorf(refusedNameFormat, storage.ErrDatabaseNameTaken, inst.ProjectName)
+	}
+	return nil
+}
+
+const refusedNameFormat = "%w: %s"

@@ -28,6 +28,9 @@ var (
 	// requested lifecycle step may start from.
 	ErrAppStatusConflict = errors.New("the app is not in a state that allows this")
 	// ErrAppBusy is returned when a pause, resume or deletion owns the app.
+	// ErrProjectLeaving refuses an app created under a database that is scheduled for deletion or being deleted.
+	ErrProjectLeaving = errors.New("the project is being deleted, so it takes no new apps")
+
 	ErrAppBusy = errors.New("the app is being paused, resumed or deleted")
 )
 

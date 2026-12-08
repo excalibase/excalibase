@@ -195,10 +195,10 @@ func TestProjectLevelToolsRefuseAConnectionLimitedToOneProject(t *testing.T) {
 	}
 }
 
-func TestAddProjectDatabaseNeedsANameAndAType(t *testing.T) {
+func TestAddProjectDatabaseNeedsAType(t *testing.T) {
 	routes, refused := containerSession(t, newFakeRoutes(), writeCaller(), features.ProjectContainers)
-	if !refused("add_project_database", map[string]any{"project_id": testContainer}) {
-		t.Error("an add without a name was sent")
+	if !refused("add_project_database", map[string]any{"project_id": testContainer, "name": "main"}) {
+		t.Error("an add without a type was sent")
 	}
 	if len(routes.calls) != 0 {
 		t.Errorf("calls = %v", routes.calls)

@@ -46,10 +46,10 @@ func databaseTools() []entry {
 			"each statement commits as it runs, so a failed migration is not rolled back and what ran before the failure stays. "+
 			"The answer lists any advice (advice, safeQuery): statements that lock a table or break the application, with a safer version; "+
 			"check_only reads the SQL for that advice without running it. "+
-			"While backfills are on, an UPDATE that is not narrowed to a few rows carries a backfill offer in its advice only when nothing ran (check_only) or the database server refused a single statement (a lock timeout, say): the request start_backfill takes, prefilled and not run. After it ran, or if the connection was lost, the advice is the plain warning: never run an UPDATE that may have applied again as a backfill.", writeTool, executeSQL),
+			"While backfills are on, an UPDATE that is not narrowed to a few rows carries a backfill offer in its advice only when nothing ran (check_only) or the database server refused a single statement (a lock timeout, say): the request start_backfill takes, prefilled and not run. After it ran, or if the connection was lost, the advice is the plain warning: never run an UPDATE that may have applied again as a backfill."+confirmDatabaseText, writeTool, executeSQL),
 		tool("execute_sql", "Run one read-only SQL statement on the project's database, in a read-only transaction. Rows come back as data.", readOnlyVariant, executeReadOnlySQL),
 		tool("list_migrations", "List the migrations applied to the project's database. Postgres only: a MySQL project is refused.", readTool, listMigrations),
-		tool("apply_migration", "Apply a SQL migration to the project's database and record it in the migration history. The answer lists any advice (advice, safeQuery): statements that lock a table or break the application, with a safer version; the migration still runs as written, and once it has applied the advice is a warning about what it did, not something to run again (no backfill offer, no safeQuery for a script with a bulk UPDATE or DELETE). Postgres only: a MySQL project is refused (use execute_sql).", writeTool, applyMigration),
+		tool("apply_migration", "Apply a SQL migration to the project's database and record it in the migration history. The answer lists any advice (advice, safeQuery): statements that lock a table or break the application, with a safer version; the migration still runs as written, and once it has applied the advice is a warning about what it did, not something to run again (no backfill offer, no safeQuery for a script with a bulk UPDATE or DELETE). Postgres only: a MySQL project is refused (use execute_sql)."+confirmDatabaseText, writeTool, applyMigration),
 		tool("list_permissions", "The project's API permissions: which role may select, insert, update or delete which rows and columns of each table, and which functions are tracked.", readTool, listPermissions),
 		tool("set_permission", "Set or remove one API permission for a (table, role, operation). A table a role has no permission for is hidden from that role. "+
 			"A page's anon role needs select with every column the page reads. "+
@@ -70,11 +70,20 @@ func executeSQL(ctx context.Context, c *call, in sqlArgs) (any, error) {
 	if in.CheckOnly {
 		route = "/check"
 	}
+	var label writeLabel
+	if !in.CheckOnly {
+		if label, err = labelBeforeWrite(ctx, c, projectID); err != nil {
+			return nil, err
+		}
+	}
 	var result schema.QueryResult
 	if err := c.send(ctx, http.MethodPost, schemaAPI+projectID+route, nil, map[string]string{"query": in.Query}, &result); err != nil {
 		return nil, err
 	}
 	out, err := queryOutput(result)
+	if err == nil && !in.CheckOnly {
+		out = label.annotate(out)
+	}
 	if err == nil && in.CheckOnly {
 		advice := result.Advice
 		if advice == nil {
@@ -155,6 +164,10 @@ func applyMigration(ctx context.Context, c *call, in migrationArgs) (any, error)
 	if strings.TrimSpace(in.Name) == "" || strings.TrimSpace(in.SQL) == "" {
 		return nil, fmt.Errorf("name and sql are required")
 	}
+	label, err := labelBeforeWrite(ctx, c, projectID)
+	if err != nil {
+		return nil, err
+	}
 	request := domain.MigrationRequest{Version: in.Version, Name: in.Name, Description: in.Description, SQL: in.SQL}
 	var record domain.MigrationRecord
 	if err := c.send(ctx, http.MethodPost, provisionAPI+projectID+"/migrations/", nil, request, &record); err != nil {
@@ -165,7 +178,7 @@ func applyMigration(ctx context.Context, c *call, in migrationArgs) (any, error)
 		out["advice"] = record.Advice
 		out["safeQuery"] = record.SafeSQL
 	}
-	return out, nil
+	return label.annotate(out), nil
 }
 
 func listPermissions(ctx context.Context, c *call, in projectArg) (any, error) {

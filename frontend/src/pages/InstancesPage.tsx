@@ -1,6 +1,6 @@
 import { lazy, Suspense } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { projectOperationMessage } from '../hooks/projectFollow';
+import { useDatabaseDeletion } from '../components/containers/useDatabaseDeletion';
 import { useInstances, useDeprovisionDatabase } from '../hooks/useProvisioning';
 import { StatusBadge } from '../components/shared/StatusBadge';
 import { ProjectNameCell } from '../components/shared/ProjectNameCell';
@@ -29,24 +29,19 @@ export function InstancesPage() {
 
 function LegacyInstancesPage() {
   const { data: instances = [], isLoading } = useInstances();
-  const deprovision = useDeprovisionDatabase();
+  const { requestDelete, modal: deleteModal, deprovision } = useDatabaseDeletion();
   const navigate = useNavigate();
   const user = useAuthStore((s) => s.user);
   const canDelete = user != null && ADMIN_ROLES.has(user.role);
 
   const handleDelete = async (e: React.MouseEvent, projectId: string) => {
     e.stopPropagation();
-    if (confirm(`Delete ${projectId}? It is stopped now and permanently deleted after 7 days; an org owner can cancel until then.`)) {
-      try {
-        await deprovision.mutateAsync(projectId);
-      } catch (err) {
-        alert(projectOperationMessage(err, `${projectId} was not scheduled for deletion`));
-      }
-    }
+    await requestDelete(projectId);
   };
 
   return (
     <div className="max-w-7xl mx-auto space-y-4">
+      {deleteModal}
       <div className="flex items-center justify-between">
         <p className="text-text-secondary text-sm">{getInstanceCountLabel(instances.length)}</p>
         <Button size="sm" onClick={() => navigate('/provision')}>
