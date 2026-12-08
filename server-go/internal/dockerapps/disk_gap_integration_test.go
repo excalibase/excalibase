@@ -47,7 +47,11 @@ func gapImages(t *testing.T, cold bool) []string {
 	if !cold {
 		return []string{itBusybox, itBusybox}
 	}
-	images := []string{"busybox:1.35.0", "busybox:1.36.0"}
+	// Two tags nothing else on the engine uses, named by whoever measures, since the test removes them afterwards.
+	images := strings.Fields(os.Getenv("LIVE_DISK_GAP_COLD_IMAGES"))
+	if len(images) != 2 {
+		t.Skip("set LIVE_DISK_GAP_COLD_IMAGES to two image tags the engine does not have, to measure a deploy that pulls")
+	}
 	for _, image := range images {
 		if exec.Command("docker", "image", "inspect", image).Run() == nil {
 			t.Skipf("%s is already on the engine, so it is not this test's to remove", image)
