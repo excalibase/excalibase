@@ -4,11 +4,15 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"os"
 	"strings"
 	"testing"
 
+	"github.com/prometheus/client_golang/prometheus/testutil"
+
+	"github.com/excalibase/provisioning-poc/internal/metrics"
 	pgstore "github.com/excalibase/provisioning-poc/internal/storage/postgres"
 )
 
@@ -36,6 +40,23 @@ func TestIAMMirrorReconcileFailureIsLoggedAndDoesNotPanic(t *testing.T) {
 	runIAMMirrorReconcile(context.Background(), &fakeMirrorReconciler{err: errors.New("db down")})
 	if !strings.Contains(out.String(), "server keeps running") || !strings.Contains(out.String(), "db down") {
 		t.Fatalf("failure not logged plainly: %q", out.String())
+	}
+}
+
+func TestIAMMirrorReconcileLeftOverRowsWarnAndAreNeverOk(t *testing.T) {
+	out := captureLog(t)
+	left := fmt.Errorf("%w: 1 missing and 0 stale", pgstore.ErrIAMMirrorIncomplete)
+	ok := testutil.ToFloat64(metrics.IAMMirrorReconcileOutcome(metrics.IAMMirrorOK))
+	incomplete := testutil.ToFloat64(metrics.IAMMirrorReconcileOutcome(metrics.IAMMirrorIncomplete))
+	runIAMMirrorReconcile(context.Background(), &fakeMirrorReconciler{drift: pgstore.IAMDrift{Missing: 2}, err: left})
+	if !strings.Contains(out.String(), "WARN") || !strings.Contains(out.String(), "1 missing and 0 stale") {
+		t.Fatalf("leftover rows not warned about: %q", out.String())
+	}
+	if got := testutil.ToFloat64(metrics.IAMMirrorReconcileOutcome(metrics.IAMMirrorOK)); got != ok {
+		t.Fatalf("ok outcome moved from %v to %v", ok, got)
+	}
+	if got := testutil.ToFloat64(metrics.IAMMirrorReconcileOutcome(metrics.IAMMirrorIncomplete)); got != incomplete+1 {
+		t.Fatalf("incomplete outcome = %v, want %v", got, incomplete+1)
 	}
 }
 

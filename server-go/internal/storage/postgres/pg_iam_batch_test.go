@@ -4,14 +4,16 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 )
 
 // A backfill larger than one batch finishes, counts every row once, and a member whose row is
-// held by an open write is left for the next run instead of looping.
+// held by an open write is left for a later run once the time is up instead of looping.
 func TestBackfillRunsInBatchesAndEndsBesideALockedRow(t *testing.T) {
 	store, owner := setupOrgTest(t)
 	seedOrgWithOwner(t, store, "org-batch", owner)
@@ -30,8 +32,11 @@ func TestBackfillRunsInBatchesAndEndsBesideALockedRow(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if drift := reconcile(t, store); drift != (IAMDrift{Missing: members - 1}) {
-		t.Fatalf("drift beside a locked row = %+v, want %d missing", drift, members-1)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	drift, err := store.ReconcileIAMMirror(ctx)
+	if !errors.Is(err, ErrIAMMirrorIncomplete) || drift != (IAMDrift{Missing: members - 1}) {
+		t.Fatalf("drift beside a locked row = %+v, %v, want %d missing and an incomplete run", drift, err, members-1)
 	}
 	if err := holder.Commit(); err != nil {
 		t.Fatal(err)

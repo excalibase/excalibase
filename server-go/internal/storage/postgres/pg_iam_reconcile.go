@@ -64,10 +64,9 @@ added AS (
 SELECT l.org_id, l.user_id, (SELECT count(*) FROM added)
 FROM (SELECT org_id, user_id FROM wanted ORDER BY org_id DESC, user_id DESC LIMIT 1) l`
 
-// ReconcileIAMMirror makes the mirror attachments agree with org_members.role,
-// which wins. It touches mirror rows only and returns the drift it repaired.
-// Replicas take turns under one advisory lock.
-func (s *Store) ReconcileIAMMirror(ctx context.Context) (IAMDrift, error) {
+// reconcilePass is one sweep under the advisory lock. The lock is released when it returns, so
+// the pause between passes never makes another replica fail its wait.
+func (s *Store) reconcilePass(ctx context.Context) (IAMDrift, error) {
 	release, err := storage.HoldWait(ctx, s.LeaderLock(iamMirrorLockKey), iamMirrorLockWait, iamMirrorLockRetry)
 	if err != nil {
 		return IAMDrift{}, fmt.Errorf("lock the IAM mirror reconcile: %w", err)

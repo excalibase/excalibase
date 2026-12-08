@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log"
 	"time"
 
@@ -10,7 +11,7 @@ import (
 	pgstore "github.com/excalibase/provisioning-poc/internal/storage/postgres"
 )
 
-// iamMirrorReconcileTimeout bounds one run; the next start tries again.
+// iamMirrorReconcileTimeout bounds one run; the run retries until then, and the next start tries again.
 const iamMirrorReconcileTimeout = 5 * time.Minute
 
 type iamMirrorReconciler interface {
@@ -42,13 +43,18 @@ func startIAMMirrorReconcile(sqlStore storage.PlatformStore) func() {
 
 func runIAMMirrorReconcile(ctx context.Context, reconciler iamMirrorReconciler) {
 	drift, err := reconciler.ReconcileIAMMirror(ctx)
-	if err != nil {
-		metrics.IAMMirrorReconciled("failed")
-		log.Printf("ERROR: IAM mirror reconcile failed, the server keeps running: %v", err)
-		return
-	}
-	metrics.IAMMirrorReconciled("ok")
 	metrics.IAMMirrorDrift(metrics.IAMMirrorMissing, drift.Missing)
 	metrics.IAMMirrorDrift(metrics.IAMMirrorStale, drift.Stale)
+	if err != nil {
+		outcome := metrics.IAMMirrorFailed
+		if errors.Is(err, pgstore.ErrIAMMirrorIncomplete) {
+			outcome = metrics.IAMMirrorIncomplete
+		}
+		metrics.IAMMirrorReconciled(outcome)
+		log.Printf("WARN: IAM mirror reconcile %s after repairing %d missing and %d stale, the server keeps running: %v",
+			outcome, drift.Missing, drift.Stale, err)
+		return
+	}
+	metrics.IAMMirrorReconciled(metrics.IAMMirrorOK)
 	log.Printf("IAM mirror reconcile: repaired %d missing and %d stale mirror attachments", drift.Missing, drift.Stale)
 }

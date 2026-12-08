@@ -13,10 +13,11 @@ import (
 )
 
 const (
-	deadlockCode   = "40P01"
-	pauseTimeout   = 10 * time.Second
-	pausePollEvery = 10 * time.Millisecond
-	reconcileQuery = "WITH wanted"
+	deadlockCode    = "40P01"
+	pauseTimeout    = 10 * time.Second
+	pausePollEvery  = 10 * time.Millisecond
+	reconcileQuery  = "WITH wanted"
+	settleAfterSkip = 500 * time.Millisecond
 )
 
 // pauseMirrorInserts makes the reconcile hold its row locks mid-statement: the insert of a mirror
@@ -134,9 +135,11 @@ func TestReconcileBesideADeleteThatHoldsTheParentFirst(t *testing.T) {
 				t.Fatal(err)
 			}
 			reconciled := startReconcile(store)
-			waitUntil(t, "the reconcile to finish or queue", func() bool {
-				return len(reconciled) > 0 || backendWaitingOnLock(store, reconcileQuery)
-			})
+			// The pass skips the held parent and the run waits for the next, so nothing finishes or queues here.
+			time.Sleep(settleAfterSkip)
+			if backendWaitingOnLock(store, reconcileQuery) {
+				t.Fatal("the reconcile queued behind the delete's lock")
+			}
 			if _, err := tx.Exec(c.deleteSQL); err != nil {
 				requireClean(t, "delete", err)
 			}

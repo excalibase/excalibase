@@ -4,6 +4,7 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"sync"
@@ -18,7 +19,9 @@ import (
 const (
 	stressWorkers    = 6
 	stressRounds     = 40
-	reconcileTimeout = 5 * time.Second
+	reconcileTimeout = 2 * time.Second
+	restoreWindow    = 300 * time.Millisecond
+	restorePoll      = 5 * time.Millisecond
 )
 
 // A removal that has not committed holds the member row. The reconcile must neither
@@ -38,8 +41,8 @@ func TestReconcileLeavesNoGrantForAMemberBeingRemoved(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), reconcileTimeout)
 	defer cancel()
-	if _, err := store.ReconcileIAMMirror(ctx); err != nil {
-		t.Fatalf("reconcile blocked behind an uncommitted removal: %v", err)
+	if _, err := store.ReconcileIAMMirror(ctx); !errors.Is(err, ErrIAMMirrorIncomplete) {
+		t.Fatalf("reconcile beside an uncommitted removal = %v, want it to skip the row and run out the time", err)
 	}
 	if err := removal.Commit(); err != nil {
 		t.Fatal(err)
@@ -64,8 +67,8 @@ func TestReconcileLeavesTheNewRoleOfAMemberBeingDemoted(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), reconcileTimeout)
 	defer cancel()
-	if _, err := store.ReconcileIAMMirror(ctx); err != nil {
-		t.Fatalf("reconcile blocked behind an uncommitted demotion: %v", err)
+	if _, err := store.ReconcileIAMMirror(ctx); !errors.Is(err, ErrIAMMirrorIncomplete) {
+		t.Fatalf("reconcile beside an uncommitted demotion = %v, want it to skip the row and run out the time", err)
 	}
 	if err := demotion.Commit(); err != nil {
 		t.Fatal(err)
@@ -77,6 +80,7 @@ func TestReconcileLeavesTheNewRoleOfAMemberBeingDemoted(t *testing.T) {
 // owner locks the member changes take. Any error, including a deadlock, fails the test, and
 // every membership a worker touched must end with exactly its own mirror row.
 func TestReconcileIsSafeBesideMembershipWrites(t *testing.T) {
+	fastRetry(t)
 	store, owner := setupOrgTest(t)
 	seedOrgWithOwner(t, store, "org-stress", owner)
 	seedOrgWithOwner(t, store, "org-stress-2", owner)
@@ -88,7 +92,7 @@ func TestReconcileIsSafeBesideMembershipWrites(t *testing.T) {
 	}
 
 	stop := make(chan struct{})
-	var inserted atomic.Int64
+	var restored atomic.Int64
 	var reconciles, writers sync.WaitGroup
 	reconciles.Add(1)
 	go func() {
@@ -98,12 +102,10 @@ func TestReconcileIsSafeBesideMembershipWrites(t *testing.T) {
 			case <-stop:
 				return
 			default:
-				drift, err := store.ReconcileIAMMirror(context.Background())
-				if err != nil {
+				if _, err := store.ReconcileIAMMirror(context.Background()); err != nil {
 					t.Errorf("reconcile: %v", err)
 					return
 				}
-				inserted.Add(int64(drift.Missing))
 			}
 		}
 	}()
@@ -117,14 +119,14 @@ func TestReconcileIsSafeBesideMembershipWrites(t *testing.T) {
 	writers.Add(1)
 	go func() {
 		defer writers.Done()
-		churnUsers(t, store)
+		churnUsers(t, store, &restored)
 	}()
 	writers.Wait()
 	close(stop)
 	reconciles.Wait()
 
-	if inserted.Load() == 0 {
-		t.Fatal("the reconcile never inserted a mirror row, so no insert overlapped a delete")
+	if restored.Load() == 0 {
+		t.Fatal("the reconcile never put a mirror row back for a user about to be deleted, so no insert overlapped a delete")
 	}
 	if bad := mirrorMismatches(t, store, owner); bad != 0 {
 		t.Fatalf("%d memberships touched by a writer disagree with their mirror before the final reconcile", bad)
@@ -159,7 +161,7 @@ func churnMembership(t *testing.T, store *Store, owner, user string) {
 	}
 }
 
-func churnUsers(t *testing.T, store *Store) {
+func churnUsers(t *testing.T, store *Store, restored *atomic.Int64) {
 	ctx := context.Background()
 	for round := range stressRounds {
 		id := fmt.Sprintf("u-cascade-%d", round)
@@ -172,10 +174,28 @@ func churnUsers(t *testing.T, store *Store) {
 		}
 		// Drift every round, so the reconcile's insert has something to race the delete for.
 		execWithoutTriggers(t, store, `DELETE FROM iam_attachments WHERE user_id = $1`, id)
+		restored.Add(int64(waitForMirrorRow(t, store, id)))
 		if err := store.DeleteUser(ctx, id); err != nil {
 			t.Errorf("delete %s: %v", id, err)
 			return
 		}
+	}
+}
+
+// waitForMirrorRow gives the reconcile a moment to put back what the churn deleted untriggered, and
+// counts the person's mirror rows then: only a reconcile can have put one back.
+func waitForMirrorRow(t *testing.T, store *Store, userID string) int {
+	t.Helper()
+	deadline := time.Now().Add(restoreWindow)
+	for {
+		var n int
+		if err := store.db.QueryRow(`SELECT count(*) FROM iam_attachments WHERE user_id = $1 AND source = 'mirror'`, userID).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n > 0 || time.Now().After(deadline) {
+			return n
+		}
+		time.Sleep(restorePoll)
 	}
 }
 
