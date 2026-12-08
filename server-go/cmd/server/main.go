@@ -406,7 +406,6 @@ func runServer(cfg config.AppConfig) {
 	defer stopRollbackRetry()
 	stopIdlePause := startIdlePauseScheduler(cfg, sqlStore, store, provSvc, pauseSvc, deps.emailSender, retryEscalator)
 	defer stopIdlePause()
-
 	_, stopStorageReap := startStorageReaper(cfg, sqlStore, deps.storageSvc)
 	defer stopStorageReap()
 
@@ -438,6 +437,7 @@ func runServer(cfg config.AppConfig) {
 	stopCrashGuard := startCrashGuard(cfg, sqlStore, store, k8sClient, deps)
 	defer stopCrashGuard()
 	defer startCodeLoadReconcile(cfg, sqlStore, deps)()
+	defer startIAMMirrorReconcile(sqlStore)()
 	stopRegistrySweep := startRegistrySweeper(leaderLock(sqlStore, appRegistrySweepLockID), deps.appRegistry)
 	defer stopRegistrySweep()
 	stopCredentialRenewal := startBackupCredentialRenewer(cfg, sqlStore, store, k8sClient, provSvc, deps.alerts, deps.emailSender)
