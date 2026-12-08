@@ -270,6 +270,8 @@ func (r *Runtime) setSlotAliases(ctx context.Context, spec containerSpec, routed
 
 // setAlias makes one container answer, or not, to the app's name on its project's network.
 func (r *Runtime) setAlias(ctx context.Context, project, id, alias string, want bool) error {
+	r.aliasMu.Lock()
+	defer r.aliasMu.Unlock()
 	net := r.networkName(project)
 	inspect, err := r.engine.ContainerInspect(ctx, id)
 	if err != nil {
