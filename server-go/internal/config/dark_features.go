@@ -84,6 +84,7 @@ var featureEnv = map[features.Feature]string{
 	features.DBIsolate:             "FEATURE_DBISOLATE",
 	features.AppBlueGreen:          "FEATURE_APP_BLUE_GREEN",
 	features.AppSurgeBilling:       "FEATURE_APP_SURGE_BILLING",
+	features.AppCanary:             "FEATURE_APP_CANARY",
 	features.ReadReplicas:          "FEATURE_READREPLICAS",
 	features.DBIPv6:                "FEATURE_DBIPV6",
 	features.MultiDatabase:         "FEATURE_MULTI_DATABASE",

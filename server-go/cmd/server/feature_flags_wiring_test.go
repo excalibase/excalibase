@@ -231,6 +231,7 @@ var darkWork = map[features.Feature]string{
 	features.AppDiskPreparedSwitch: "TestPreparedSwitch_FlagOffPreparesNothing",
 	features.AppBlueGreen:          "TestBlueGreen_FlagOffDeploysRolling",
 	features.AppSurgeBilling:       "TestSurge_FlagOffRecordsNothing",
+	features.AppCanary:             "TestAppStrategy_CanaryIsRefusedWhileItsFlagIsOff",
 	features.MySQLPITR:             "TestMySQLBinlogShippingStartsOnlyWithItsFeature",
 	features.LogRetention:          "TestLogPlanSweepStartsOnlyWithItsFeature",
 	features.AuthOTP:               "TestAuthOTP_OffHidesTheSwitchEvenWithOAuthOn",
