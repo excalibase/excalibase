@@ -41,14 +41,19 @@ func (s *AppDeployService) SweepCanaries(ctx context.Context, now time.Time) int
 			}
 		}
 	}
-	return ended
+	return ended + s.sweepCanaryRecords(ctx, now)
 }
 
 // canaryVerdict is why the sweep ends the canary, "" while it may run on.
 func (s *AppDeployService) canaryVerdict(projectID string, info k8s.CanaryInfo, now time.Time) string {
 	var deploy *apphost.Deploy
 	if info.DeployID != "" {
-		deploy, _ = s.deploys.Get(projectID, info.AppID, info.DeployID)
+		var err error
+		if deploy, err = s.deploys.Get(projectID, info.AppID, info.DeployID); err != nil {
+			// An unread deploy is not a missing one: the canary runs on until the next tick reads it.
+			log.Printf("canary sweep: read deploy %s of app %s: %v", info.DeployID, info.AppID, err)
+			return ""
+		}
 	}
 	if info.Phase == k8s.CanaryStarting {
 		return s.startingVerdict(deploy, info, now)
@@ -91,7 +96,7 @@ func (s *AppDeployService) endCanaryFromSweep(ctx context.Context, projectID, na
 	defer release()
 	app, err := s.lookupApp(projectID, appID)
 	if err != nil {
-		log.Printf("canary sweep: app %s: %v", appID, err)
+		log.Printf(msgSweepApp, appID, err)
 		return false
 	}
 	info, found, err := s.canaryNow(ctx, namespace, appID, now)

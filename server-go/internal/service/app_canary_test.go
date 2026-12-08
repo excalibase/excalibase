@@ -280,7 +280,7 @@ func TestCanary_NoSwitchBackWhileACanaryRuns(t *testing.T) {
 	svc, deploys, kube, app := canaryService(t, nil)
 	runningCanary(t, svc, deploys, kube, app)
 	first := deployAtRevision(deploys, app.ID, 1)
-	_, err := svc.SwitchBackApp(context.Background(), app.ProjectID, app.ID, first.ID, appVersionOf(t, svc, app), apphost.DeployOrigin{})
+	_, err := svc.SwitchBackApp(context.Background(), app.ProjectID, app.ID, first.ID, appVersionOf(t, svc, app), apphost.DeployOrigin{}, false)
 	if !errors.Is(err, ErrSwitchBackDeployRunning) {
 		t.Fatalf("a switch back beside a canary: %v, want ErrSwitchBackDeployRunning", err)
 	}
@@ -417,5 +417,102 @@ func TestCanary_TheSweeperEndsCanariesOnEveryTickEvenWithTheFlagsOff(t *testing.
 	svc.sweepStandbys(context.Background())
 	if got := deploys.getByID(deploy.ID).Status; got != apphost.DeployStatusAborted {
 		t.Errorf("status %q: the first sweep tick with blue-green off must still end the canary", got)
+	}
+}
+
+func TestCanary_TheCanaryStatusIsWrittenWhileTheLeaseIsHeld(t *testing.T) {
+	svc, deploys, kube, app := canaryService(t, nil)
+	leaseFree := false
+	deploys.onStatus = func(_, status string) {
+		if status != apphost.DeployStatusCanary {
+			return
+		}
+		if release, err := svc.holdApp(context.Background(), app.ProjectID, app.ID, OperationDeploy); err == nil {
+			leaseFree = true
+			release()
+		}
+	}
+	runningCanary(t, svc, deploys, kube, app)
+	if leaseFree {
+		t.Error("the canary status was written after the lease was let go: a sweep in the gap would end a healthy canary")
+	}
+}
+
+func TestCanary_ACanaryWhoseStatusCannotBeWrittenTakesNoTraffic(t *testing.T) {
+	svc, deploys, kube, app := canaryService(t, nil)
+	deploys.statusErr = map[string]error{apphost.DeployStatusCanary: errors.New("db down")}
+	returned := secondDeploy(t, svc, app)
+	if kube.CanaryOf(testDeployNamespace, app.Name) != nil {
+		t.Error("a canary the store never recorded still takes traffic")
+	}
+	if _, ok := kube.SlotDeploy(testDeployNamespace, app.Name, k8s.SlotGreen); ok {
+		t.Error("its copies are still there")
+	}
+	if got := deploys.getByID(returned.ID).Status; got != apphost.DeployStatusFailed {
+		t.Errorf("status %q, want failed", got)
+	}
+}
+
+func TestCanary_TheSweepLeavesACanaryAloneWhenItsDeployCannotBeRead(t *testing.T) {
+	svc, deploys, kube, app := canaryService(t, nil)
+	deploy := runningCanary(t, svc, deploys, kube, app)
+	deploys.mu.Lock()
+	deploys.getErr = errors.New("db down")
+	deploys.mu.Unlock()
+	if ended := svc.SweepCanaries(context.Background(), time.Now()); ended != 0 {
+		t.Fatalf("ended %d canaries on a read error", ended)
+	}
+	if kube.CanaryOf(testDeployNamespace, app.Name) == nil {
+		t.Error("a healthy canary was ended because its deploy could not be read")
+	}
+	deploys.mu.Lock()
+	deploys.getErr = nil
+	deploys.mu.Unlock()
+	if got := deploys.getByID(deploy.ID).Status; got != apphost.DeployStatusCanary {
+		t.Errorf("status %q", got)
+	}
+}
+
+func TestCanary_TheSweepEndsACanaryRecordTheClusterLostPastItsHold(t *testing.T) {
+	svc, deploys, kube, app := canaryService(t, nil)
+	deploy := runningCanary(t, svc, deploys, kube, app)
+	// The cluster lost the canary (a recreated Service): only the record says one runs.
+	if err := kube.CloseCanary(context.Background(), testDeployNamespace, app.Name, app.ID); err != nil {
+		t.Fatal(err)
+	}
+	if ended := svc.SweepCanaries(context.Background(), time.Now()); ended != 0 {
+		t.Fatalf("ended %d inside the hold", ended)
+	}
+	if ended := svc.SweepCanaries(context.Background(), time.Now().Add(31*time.Minute)); ended != 1 {
+		t.Fatalf("ended %d past the hold, want the lost canary", ended)
+	}
+	if got := deploys.getByID(deploy.ID); got.Status != apphost.DeployStatusAborted {
+		t.Errorf("status %q, want aborted so switch back works again", got.Status)
+	}
+}
+
+func TestCanary_APromoteWhoseRecordFailedIsNeverAbortedAndTheSweepRecordsIt(t *testing.T) {
+	svc, deploys, kube, app := canaryService(t, nil)
+	deploy := runningCanary(t, svc, deploys, kube, app)
+	deploys.mu.Lock()
+	deploys.finishCanaryErr = errors.New("db down")
+	deploys.mu.Unlock()
+	if _, err := svc.PromoteCanary(context.Background(), app.ProjectID, app.ID, deploy.ID, appVersionOf(t, svc, app)); err == nil {
+		t.Fatal("a promote whose record failed reported success")
+	}
+	deploys.mu.Lock()
+	deploys.finishCanaryErr = nil
+	deploys.mu.Unlock()
+	if _, err := svc.AbortCanary(context.Background(), app.ProjectID, app.ID, deploy.ID); !errors.Is(err, ErrCanaryNotRunning) {
+		t.Fatalf("abort of the version that serves: %v, want ErrCanaryNotRunning", err)
+	}
+	if got := kube.LiveSlotOf(testDeployNamespace, app.Name); got != k8s.SlotGreen {
+		t.Fatalf("live slot %q", got)
+	}
+	if ended := svc.SweepCanaries(context.Background(), time.Now().Add(31*time.Minute)); ended != 1 {
+		t.Fatalf("ended %d", ended)
+	}
+	if got := deploys.getByID(deploy.ID).Status; got != apphost.DeployStatusSucceeded {
+		t.Errorf("status %q: the version that serves is recorded as promoted", got)
 	}
 }
