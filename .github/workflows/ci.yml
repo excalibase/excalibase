@@ -49,6 +49,7 @@ jobs:
       failedprovisioning: ${{ steps.filter.outputs.failedprovisioning }}
       readreplicas: ${{ steps.filter.outputs.readreplicas }}
       bluegreen: ${{ steps.filter.outputs.bluegreen }}
+      canary: ${{ steps.filter.outputs.canary }}
       singlehost: ${{ steps.filter.outputs.singlehost }}
       singlehostboot: ${{ steps.filter.outputs.singlehostboot }}
       gatewayguard: ${{ steps.filter.outputs.gatewayguard }}
@@ -184,6 +185,13 @@ jobs:
               - 'server-go/internal/apphost/deploy_*'
               - 'server-go/internal/handler/app_switch_back*'
               - 'server-go/internal/features/**'
+            canary:
+              - 'server-go/internal/service/app_canary*'
+              - 'server-go/internal/service/app_blue_green*'
+              - 'server-go/internal/k8s/app_canary*'
+              - 'server-go/internal/k8s/app_slot*'
+              - 'server-go/internal/k8s/app_deploy.go'
+              - 'server-go/internal/apphost/canary*'
             readreplicas:
               - 'server-go/internal/service/replica_*'
               - 'server-go/internal/service/read_replica*'
@@ -1266,6 +1274,31 @@ jobs:
           cache-dependency-path: server-go/go.sum
       - name: Run the blue-green request loop
         run: go test -tags=live ./internal/service/ -run 'TestLiveBlueGreenSwitchLosesNoRequest' -v -count=1 -timeout 40m
+
+  live-canary:
+    name: Live canary deploy
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: read
+    needs: [changes, go-lint]
+    # EXC-919: a canary's share, its promote and its abort through the real edge, with no failed request; about 15 minutes.
+    if: needs.changes.outputs.canary == 'true' || needs.changes.outputs.ci == 'true'
+    env:
+      MIRROR_REGISTRY_USER: ${{ github.actor }}
+      MIRROR_REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    defaults:
+      run:
+        working-directory: server-go
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: ./.github/actions/mirror-login
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26.10'
+          cache-dependency-path: server-go/go.sum
+      - name: Run the canary request loop
+        run: go test -tags=live ./internal/service/ -run 'TestLiveCanaryShareThenPromoteAndAbort' -v -count=1 -timeout 45m
 
   live-failed-provisioning:
     name: Live failed provisioning
