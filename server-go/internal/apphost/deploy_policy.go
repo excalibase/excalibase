@@ -182,8 +182,12 @@ func validateStrategy(a *App) error {
 		if a.Disk != nil {
 			return fmt.Errorf("deployStrategy blue-green needs two copies running at once, and an app with a disk has one writer")
 		}
+	case StrategyCanary:
 	default:
-		return fmt.Errorf("deployStrategy must be empty, %q or %q", StrategyRolling, StrategyBlueGreen)
+		return fmt.Errorf("deployStrategy must be empty, %q, %q or %q", StrategyRolling, StrategyBlueGreen, StrategyCanary)
+	}
+	if err := validateCanary(a); err != nil {
+		return err
 	}
 	if a.StandbyMinutes < 0 || a.StandbyMinutes > MaxStandbyMinutes {
 		return fmt.Errorf("standbyMinutes must be 0 (the default) or from 1 to %d", MaxStandbyMinutes)

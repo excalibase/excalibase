@@ -271,6 +271,10 @@ func keepLiveSlot(updated, desired *corev1.Service) error {
 		return err
 	}
 	updated.Spec.Selector = desired.Spec.Selector
+	if desired.Annotations[liveSlotAnnotation] != "" {
+		// Only a flip names the slot: it sends everything to one slot, which ends any canary.
+		clearCanary(updated)
+	}
 	return setLiveSlot(updated, slot)
 }
 
