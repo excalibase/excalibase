@@ -125,3 +125,26 @@ func TestStoreRefusesASecondDatabaseWithATakenNameEvenOneBeingDeleted(t *testing
 		t.Fatalf("a name of a database being deleted: got %v, want ErrDatabaseNameTaken", err)
 	}
 }
+
+// A database already stopped for its deletion (paused with the deletion reason) is scheduled whatever happened
+// beside it meanwhile: refusing now would leave it paused with nothing scheduled. The claim at the end of the
+// grace period still refuses while a sibling stays, so nothing is lost.
+func TestAStoppedDatabaseIsScheduledAndItsDueClaimStillRefuses(t *testing.T) {
+	store, first, _, _ := legacyWithSibling(t)
+	if _, err := store.db.Exec(`UPDATE database_instances SET status = 'PAUSED', pause_reason = 'deletion' WHERE project_id = $1`, first.ProjectID); err != nil {
+		t.Fatal(err)
+	}
+	row, err := store.FindByProjectID(first.ProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := setStatus(t, store, row, domain.StatusPendingDeletion); err != nil {
+		t.Fatalf("schedule a database stopped for deletion: %v", err)
+	}
+	if _, err := store.BeginDeletion(first.ProjectID, nil); !errors.Is(err, storage.ErrDatabaseHoldsProjectApps) {
+		t.Fatalf("the due claim beside a live sibling: got %v, want ErrDatabaseHoldsProjectApps", err)
+	}
+	if row, _ := store.FindByProjectID(first.ProjectID); row.Status != string(domain.StatusPendingDeletion) {
+		t.Fatalf("row is %s, want it still scheduled", row.Status)
+	}
+}

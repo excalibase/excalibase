@@ -64,7 +64,27 @@ func guardDeletionSchedule(ctx context.Context, tx *sql.Tx, projectID string) er
 	if err := lockOrgOfDatabase(ctx, tx, projectID); err != nil {
 		return fmt.Errorf("lock the org before scheduling a deletion: %w", err)
 	}
+	stopped, err := stoppedForDeletion(ctx, tx, projectID)
+	if err != nil || stopped {
+		return err
+	}
 	return refuseWhileSiblingsStay(tx, projectID, leavingStatuses)
+}
+
+// stoppedForDeletion reports whether the row is already stopped for its deletion: its recorded pause says so. The
+// recording was admitted by the guard; refusing the schedule now would leave it paused with nothing scheduled. The
+// claim at the end of the grace period decides again, and refuses while a sibling stays.
+func stoppedForDeletion(ctx context.Context, tx *sql.Tx, projectID string) (bool, error) {
+	var stopped bool
+	err := tx.QueryRowContext(ctx, `SELECT status = ANY($3) AND pause_reason = $2 FROM database_instances WHERE project_id = $1`,
+		projectID, pauseReasonDeletion, pq.Array(recordingDeletion)).Scan(&stopped)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read the pause of %s: %w", projectID, err)
+	}
+	return stopped, nil
 }
 
 // guardPauseForDeletion refuses recording a deletion as its schedule would be refused, before anything stops.
@@ -73,17 +93,9 @@ func guardPauseForDeletion(ctx context.Context, tx *sql.Tx, projectID string) er
 	if err := lockOrgOfDatabase(ctx, tx, projectID); err != nil {
 		return fmt.Errorf("lock the org before a pause for deletion: %w", err)
 	}
-	var underWay bool
-	err := tx.QueryRowContext(ctx, `SELECT status = ANY($3) AND pause_reason = $2 FROM database_instances WHERE project_id = $1`,
-		projectID, pauseReasonDeletion, pq.Array(recordingDeletion)).Scan(&underWay)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("read the pause of %s: %w", projectID, err)
-	}
-	if underWay {
-		return nil
+	underWay, err := stoppedForDeletion(ctx, tx, projectID)
+	if err != nil || underWay {
+		return err
 	}
 	return refuseWhileSiblingsStay(tx, projectID, leavingStatuses)
 }

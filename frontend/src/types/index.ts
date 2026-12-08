@@ -66,6 +66,8 @@ export type ProvisioningRequest =
 export interface DatabaseInstance {
   id: number;
   projectId: string;
+  // READ_REPLICA for a replica of another database; absent for a primary.
+  kind?: string;
   projectName?: string;
   orgId: string;
   databaseType: DatabaseType;

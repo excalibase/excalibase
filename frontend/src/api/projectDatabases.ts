@@ -25,8 +25,11 @@ export function databasesOf(
   services: readonly ContainerService[],
   instances: readonly DatabaseInstance[],
 ): ProjectDatabase[] {
+  // A read replica is not a database of the project: the server leaves it out when it counts what stays.
+  const isReplica = (id: string) =>
+    instances.some((instance) => instance.projectId === id && instance.kind === 'READ_REPLICA');
   return services
-    .filter((service) => service.kind === DATABASE)
+    .filter((service) => service.kind === DATABASE && !isReplica(service.id))
     .map((service) => ({
       id: service.id,
       name: service.name,
@@ -138,10 +141,11 @@ export function useDatabaseSiblings(databaseId: string, open: boolean): Siblings
   const container = list.data ? containerOfDatabase(list.data, databaseId) : undefined;
   // Apps are read only where the server hosts them; where it does not, no app reads the database.
   const hosting = useAppHostingEnabled();
-  const apps = useApps(
-    container?.services.find((service) => service.kind === DATABASE)?.id ?? '',
-    flag.enabled && open && hosting.enabled,
-  );
+  // The server lists no apps of a project that is being deleted, so they are read from a database that is not.
+  const appsProject =
+    container?.services.find((service) => service.kind === DATABASE && !isLeaving(service.status))
+      ?.id ?? '';
+  const apps = useApps(appsProject, flag.enabled && open && hosting.enabled);
   if (flag.isLoading || containers.isLoading || hosting.isLoading) return { state: 'loading' };
   if (!flag.enabled || !containers.enabled) return { state: 'off' };
   const retry = () => {
@@ -153,7 +157,8 @@ export function useDatabaseSiblings(databaseId: string, open: boolean): Siblings
   if (!list.data || list.isFetching) return { state: 'loading' };
   if (!container) return { state: 'off' };
   // The delete says which apps read the database and what its name is: both lists must be in.
-  if (!instances.data || (hosting.enabled && !apps.data)) return { state: 'loading' };
+  if (!instances.data || (hosting.enabled && appsProject !== '' && !apps.data))
+    return { state: 'loading' };
   const databases = databasesOf(container.services, instances.data);
   const self = databases.find((database) => database.id === databaseId);
   const readers = self && apps.data ? appsReading(apps.data, self.databaseName) : [];

@@ -16,11 +16,12 @@ const database = (id: string, name: string, databaseName: string) => ({
   status: 'ACTIVE',
   databaseName,
 });
-const instance = (id: string, databaseName: string) => ({
+const instance = (id: string, databaseName: string, kind?: string) => ({
   projectId: id,
   projectName: id,
   databaseName,
   status: 'ACTIVE',
+  kind,
 });
 
 interface World {
@@ -32,6 +33,8 @@ interface World {
   instancesHang?: boolean;
   appsFail?: boolean;
   appsHang?: boolean;
+  replicaKind?: string;
+  leavingAppsRefused?: boolean;
   services: { kind: string; id: string; name: string; status: string }[];
   apps: Record<string, unknown>[];
 }
@@ -75,8 +78,15 @@ function install() {
     if (url === '/provision' && world.instancesFail) return Promise.reject(new Error('down'));
     if (url === '/provision')
       return Promise.resolve({
-        data: [instance('db-1', 'shop_db'), instance('db-2', 'ledger_db')],
+        data: [
+          instance('db-1', 'shop_db'),
+          instance('db-2', 'ledger_db'),
+          instance('rep-1', 'shop_db', world.replicaKind),
+        ],
       } as never);
+    // the server refuses to list the apps of a project that is being deleted
+    if (url === '/projects/db-1/apps/' && world.leavingAppsRefused)
+      return Promise.reject(new Error('refused'));
     if (url.endsWith('/apps/') && world.appsHang) return new Promise(() => undefined);
     if (url.endsWith('/apps/') && world.appsFail) return Promise.reject(new Error('down'));
     if (url.endsWith('/apps/')) return Promise.resolve({ data: world.apps } as never);
@@ -300,6 +310,28 @@ describe('DeleteDatabaseModal', () => {
     expect(await screen.findByRole('alert')).toBeTruthy();
     expect(screen.queryByPlaceholderText('ledger')).toBeNull();
     expect(screen.getByRole('button', { name: /Try again/ })).toBeTruthy();
+  });
+
+  test('a read replica is not a database that stays: deleting the last real database says so', async () => {
+    world.replicaKind = 'READ_REPLICA';
+    world.services = [
+      two[1],
+      { kind: 'database', id: 'rep-1', name: 'replica', status: 'ACTIVE' },
+      two[2],
+    ];
+    const onConfirm = open('db-2');
+    expect(await screen.findByText(/last database/)).toBeTruthy();
+    fireEvent.change(screen.getByPlaceholderText('db-2'), { target: { value: 'db-2' } });
+    fireEvent.click(screen.getByRole('button', { name: /Delete Project/ }));
+    expect(onConfirm).toHaveBeenCalledWith({ lastDatabase: true });
+  });
+
+  test('the apps are read from a database that is not leaving, so deleting the others is not blocked', async () => {
+    world.leavingAppsRefused = true;
+    world.services = [{ ...(two[0] as object), status: 'DELETING' } as never, two[1], two[2]];
+    open('db-2');
+    expect(await screen.findByText(/last database/)).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   test('the last database of a project says the apps, files and members go too', async () => {
