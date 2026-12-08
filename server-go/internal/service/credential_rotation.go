@@ -11,12 +11,18 @@ package service
 
 import (
 	"context"
+	"database/sql/driver"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"os"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
+
+	"github.com/lib/pq"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/pgroles"
@@ -537,9 +543,38 @@ func (v *TenantRoleVerifier) VerifyRole(ctx context.Context, inst *domain.Databa
 	defer cancel()
 	var one int
 	if err := db.QueryRowContext(ctx, probeSQL).Scan(&one); err != nil {
-		return fmt.Errorf("rotated %s credential did not open the project database", username)
+		return classifyProbeError(username, err)
 	}
 	return nil
+}
+
+// ErrDatabaseUnavailable is a probe that met a database not there to answer: restarting, refusing or dropping the
+// connection. It says nothing about the password, so a caller that can wait may try again; every other failure
+// of a probe, a wrong password above all, is final.
+var ErrDatabaseUnavailable = errors.New("the database is not available")
+
+// pgRestartCodes are the SQLSTATEs of a server going down or not yet taking connections: 57P01 admin shutdown,
+// 57P02 crash shutdown, 57P03 cannot connect now.
+var pgRestartCodes = map[pq.ErrorCode]bool{"57P01": true, "57P02": true, "57P03": true}
+
+// classifyProbeError words a failed probe for the caller: the role and nothing else (the driver's text can carry
+// the password), wrapping ErrDatabaseUnavailable when the cause is the database being unavailable.
+func classifyProbeError(role string, err error) error {
+	message := fmt.Sprintf("rotated %s credential did not open the project database", role)
+	if probeUnavailable(err) {
+		return fmt.Errorf("%w: %s", ErrDatabaseUnavailable, message)
+	}
+	return errors.New(message)
+}
+
+func probeUnavailable(err error) bool {
+	var pgErr *pq.Error
+	if errors.As(err, &pgErr) {
+		return pgRestartCodes[pgErr.Code]
+	}
+	var netErr net.Error
+	return errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, driver.ErrBadConn) || errors.As(err, &netErr)
 }
 
 // rotatedPassword is a new password for a role. The owner's is shown to the
