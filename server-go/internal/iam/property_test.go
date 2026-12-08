@@ -82,11 +82,11 @@ func TestAddingADenyNeverAllowsMore(t *testing.T) {
 	covered := 0
 	for round := 0; round < 4000; round++ {
 		specs := randomSpecs(random)
-		before := build(t, specs)
 		extra := spec{id: "pol-z", statements: []Statement{randomStatement(random, Deny)}, scope: propScopes[random.Intn(len(propScopes))]}
-		after := build(t, append(append([]spec(nil), specs...), extra))
 		inside := specs[0]
 		inside.statements = append(append([]Statement(nil), inside.statements...), randomStatement(random, Deny))
+		before := build(t, specs)
+		after := build(t, append(append([]spec(nil), specs...), extra))
 		grown := build(t, append([]spec{inside}, specs[1:]...))
 		for _, action := range propRequests {
 			for _, resource := range propResources {
@@ -95,15 +95,20 @@ func TestAddingADenyNeverAllowsMore(t *testing.T) {
 				}
 				if oracleDenies(extra, action, resource) {
 					covered++
-					if got := Decide(after, action, resource); got.Allowed || got.Outcome != OutcomeExplicitDeny {
-						t.Fatalf("round %d: a deny that covers %s on %s did not decide it: %+v", round, action, resource, got)
-					}
+					requireExplicitDeny(t, round, after, action, resource)
 				}
 			}
 		}
 	}
 	if covered < 2000 {
 		t.Errorf("only %d random cases hit an added deny that covers the request; the inputs are too thin", covered)
+	}
+}
+
+func requireExplicitDeny(t *testing.T, round int, grants []Grant, action authz.Action, resource string) {
+	t.Helper()
+	if got := Decide(grants, action, resource); got.Allowed || got.Outcome != OutcomeExplicitDeny {
+		t.Fatalf("round %d: a deny that covers %s on %s did not decide it: %+v", round, action, resource, got)
 	}
 }
 
