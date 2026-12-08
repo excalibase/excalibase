@@ -37,12 +37,25 @@ const containersKey = ['project-containers'] as const;
 export const isBuilding = (container: ProjectContainer | undefined): boolean =>
   container?.services.some((service) => service.status === PROVISIONING) ?? false;
 
+const listContainers = async () => (await api.get<ProjectContainer[]>('/projects')).data;
+
+// The caller's project containers, asked for only while projectcontainers is on.
+export function useProjectContainers() {
+  const feature = useFeatureEnabled('projectcontainers');
+  const query = useQuery({ queryKey: containersKey, queryFn: listContainers, enabled: feature.enabled });
+  return { containers: query.data ?? [], featureOn: feature.enabled };
+}
+
+// The container whose services hold this database, if any.
+export const containerOfDatabase = (containers: readonly ProjectContainer[], databaseId: string): ProjectContainer | undefined =>
+  containers.find((container) => container.services.some((service) => service.kind === 'database' && service.id === databaseId));
+
 // One project container, read from the caller's list. Polled while a service is still PROVISIONING, then left alone.
 export function useProjectContainer(containerId: string) {
   const feature = useFeatureEnabled('projectcontainers');
   const query = useQuery({
     queryKey: containersKey,
-    queryFn: async () => (await api.get<ProjectContainer[]>('/projects')).data,
+    queryFn: listContainers,
     enabled: feature.enabled,
     refetchInterval: (current) => (isBuilding(current.state.data?.find((c) => c.id === containerId)) ? POLL_MS : false),
   });

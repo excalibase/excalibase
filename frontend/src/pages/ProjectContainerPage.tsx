@@ -4,14 +4,18 @@ import { Database, Loader2 } from 'lucide-react';
 import { FeatureGate } from '../components/FeatureGate';
 import { Button } from '../components/Button';
 import { PostgresVersionPicker } from '../components/PostgresVersionPicker';
+import { MySQLVersionPicker } from '../components/MySQLVersionPicker';
 import { ProjectPasswordPanel } from '../components/ProjectPasswordPanel';
 import { ToneBadge } from '../components/containers/ContainerBits';
 import { apiErrorMessage } from '../api/apps';
 import { usePostgresCatalog } from '../api/postgresCatalog';
+import { useMySQLCatalog } from '../api/mysqlCatalog';
+import { useFeatureEnabled } from '../hooks/useDeploymentMode';
 import { useAddContainerDatabase, useProjectContainer, type ContainerService, type ProjectContainer } from '../api/projectContainers';
 import { useMemberOrgs } from '../hooks/useMemberOrgs';
 import { plainProvisionFailure } from '../utils/provisionFailure';
 import type { Tone } from '../components/containers/appCopy';
+import type { DatabaseSettings } from '../types';
 
 const DATABASE = 'database';
 const KIND_LABELS: Record<string, string> = { [DATABASE]: 'Database', app: 'App', site: 'Site', storage: 'Storage', functions: 'Functions' };
@@ -55,29 +59,58 @@ interface AddFormProps {
   readonly onCancel: () => void;
 }
 
+type Engine = 'POSTGRESQL' | 'MYSQL';
+const ENGINES: readonly { engine: Engine; label: string }[] = [{ engine: 'POSTGRESQL', label: 'PostgreSQL' }, { engine: 'MYSQL', label: 'MySQL' }];
+const tileClass = (selected: boolean): string =>
+  selected ? 'border-purple-500 bg-purple-500/15' : 'border-border-primary bg-bg-tertiary hover:border-border-secondary';
+
 function AddDatabaseForm({ containerId, onIssued, onCancel }: AddFormProps) {
   const catalog = usePostgresCatalog();
   const add = useAddContainerDatabase(containerId);
+  // The server creates MySQL only behind its mysql feature, so the form offers it on the same flag.
+  const { enabled: mysqlOn } = useFeatureEnabled('mysql');
+  const mysqlCatalog = useMySQLCatalog(mysqlOn);
+  const [engine, setEngine] = useState<Engine>('POSTGRESQL');
   const [version, setVersion] = useState('');
+  const [chosenMysqlVersion, setChosenMysqlVersion] = useState('');
+  const mysqlVersion = chosenMysqlVersion || (mysqlCatalog.data?.defaultVersion ?? '');
   const [documentDb, setDocumentDb] = useState(false);
+  const isMySQL = engine === 'MYSQL';
+
+  const settings = (): DatabaseSettings =>
+    isMySQL ? { databaseType: 'MYSQL', mysqlVersion } : { databaseType: 'POSTGRESQL', postgresVersion: version, documentDb };
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
-    const result = await add.mutateAsync({ databaseType: 'POSTGRESQL', postgresVersion: version, documentDb });
+    const result = await add.mutateAsync(settings());
     if (result.password) onIssued(result.projectId, result.password);
     else onCancel();
   };
 
   return (
     <form onSubmit={(event) => void submit(event).catch(() => undefined)} className="space-y-4" data-testid="add-database-form">
-      <PostgresVersionPicker
-        catalog={catalog.data} isLoading={catalog.isLoading} error={catalog.error}
-        version={version} onVersionChange={setVersion} documentDb={documentDb} onDocumentDbChange={setDocumentDb}
-      />
+      {mysqlOn && (
+        <div className="grid grid-cols-2 gap-3">
+          {ENGINES.map(({ engine: option, label }) => (
+            <button key={option} type="button" onClick={() => setEngine(option)} aria-pressed={engine === option} data-testid={`add-engine-${option}`}
+              className={`p-3 rounded-xl border-2 text-left text-sm font-semibold text-text-primary transition-all ${tileClass(engine === option)}`}>
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
+      {isMySQL ? (
+        <MySQLVersionPicker catalog={mysqlCatalog.data} isLoading={mysqlCatalog.isLoading} error={mysqlCatalog.error} version={mysqlVersion} onVersionChange={setChosenMysqlVersion} />
+      ) : (
+        <PostgresVersionPicker
+          catalog={catalog.data} isLoading={catalog.isLoading} error={catalog.error}
+          version={version} onVersionChange={setVersion} documentDb={documentDb} onDocumentDbChange={setDocumentDb}
+        />
+      )}
       {add.error != null && <p role="alert" className="text-sm text-red-400 break-words">{apiErrorMessage(add.error, 'Could not add the database')}</p>}
       <div className="flex gap-3">
         <Button type="button" variant="secondary" onClick={onCancel}>Cancel</Button>
-        <Button type="submit" data-testid="add-database-submit" disabled={add.isPending || !version}>
+        <Button type="submit" data-testid="add-database-submit" disabled={add.isPending || !(isMySQL ? mysqlVersion : version)}>
           {add.isPending ? <><Loader2 className="w-4 h-4 mr-2 animate-spin inline" /> Adding...</> : 'Create database'}
         </Button>
       </div>

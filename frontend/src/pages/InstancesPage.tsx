@@ -12,6 +12,7 @@ import { engineIcon, engineLabel } from '../utils/engine';
 import { LayoutLoading } from '../components/layout/v2/LayoutLoading';
 import { useStudioV2 } from '../hooks/useDeploymentMode';
 import { formatInstant } from '../utils/instant';
+import { ContainerLinks } from '../components/containers/ContainerNav';
 const ProjectsPage = lazy(() => import('./home/ProjectsPage').then((m) => ({ default: m.ProjectsPage })));
 
 const ADMIN_ROLES = new Set(['platform_admin', 'platform_operator']);
@@ -54,6 +55,7 @@ function LegacyInstancesPage() {
         </Button>
       </div>
 
+      <ContainerLinks />
       <div className="bg-surface-card border border-border-primary rounded-xl overflow-hidden">
         {renderInstancesContent({ isLoading, instances, navigate, canDelete, deprovision, handleDelete })}
       </div>
