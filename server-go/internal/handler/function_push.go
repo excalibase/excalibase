@@ -1,13 +1,15 @@
 package handler
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
 	"net/http"
-	"reflect"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/edgefn"
 )
@@ -137,7 +139,7 @@ func (h *FunctionHandler) afterFailedSave(ctx context.Context, fn, previous *edg
 		log.Printf("WARN: read back %s/%s after a failed save: %v", fn.ProjectID, fn.ID, err)
 		return previous, false
 	}
-	if current != nil && reflect.DeepEqual(current.Files, fn.Files) {
+	if current != nil && sameDeployedFunction(current, fn) {
 		return current, true
 	}
 	return current, false
@@ -155,4 +157,25 @@ func (h *FunctionHandler) mergeSecrets(projectID string, builtins map[string]str
 		return builtins, nil
 	}
 	return h.secrets.BuildEnvForDeploy(projectID, builtins)
+}
+
+// sameDeployedFunction says whether a and b are the same function as far as a caller can set it: the files, the
+// description, the schedule, routes, schema, warm setting and the rest. What a save or the runtime fills in (version,
+// timestamps, the metadata the runtime reports back) is left out.
+func sameDeployedFunction(a, b *edgefn.Function) bool {
+	return bytes.Equal(comparableForm(a), comparableForm(b))
+}
+
+func comparableForm(fn *edgefn.Function) []byte {
+	copied := *fn
+	copied.Version = 0
+	copied.CreatedAt = time.Time{}
+	copied.UpdatedAt = time.Time{}
+	copied.ExportMetadata = nil
+	copied.IsInternal = false
+	encoded, err := json.Marshal(copied)
+	if err != nil {
+		return nil
+	}
+	return encoded
 }

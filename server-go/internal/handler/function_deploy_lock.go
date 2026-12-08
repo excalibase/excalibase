@@ -102,6 +102,7 @@ func (d *deployLocks) acquireWith(ctx context.Context, key string, shared bool) 
 			err = d.takeLease(ctx, projectID, fnID, owner)
 		}
 		if err != nil {
+			d.releaseQuietly(ctx, projectID, fnID, owner)
 			leave()
 			return nil, nil, err
 		}
@@ -118,6 +119,17 @@ func (d *deployLocks) acquireWith(ctx context.Context, key string, shared bool) 
 		}
 		leave()
 	}, nil
+}
+
+// releaseQuietly deletes the owner's row after a take that failed: its answer may have been lost after the write, and
+// the function would be busy until the lease expires. Nothing is logged when there was no row to delete.
+func (d *deployLocks) releaseQuietly(ctx context.Context, projectID, fnID, owner string) {
+	if owner == "" {
+		return
+	}
+	releaseCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), turnReleaseWait)
+	defer stop()
+	_ = d.turns.Release(releaseCtx, projectID, fnID, owner)
 }
 
 // takeLease polls the lease row until it is taken, ctx ends, or deployLockWait passes (ErrFunctionBusy). Only the head

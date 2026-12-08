@@ -16,6 +16,8 @@ type fakeTurns struct {
 	rows     map[string]fakeTurn
 	takes    atomic.Int64
 	failWith error
+	// writeThenFail: the row is written and the answer is lost
+	writeThenFail bool
 }
 
 type fakeTurn struct {
@@ -29,10 +31,14 @@ func (f *fakeTurns) Take(_ context.Context, projectID, functionID, owner string,
 	f.takes.Add(1)
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	key := projectID + "/" + functionID
+	if f.writeThenFail {
+		f.rows[key] = fakeTurn{owner: owner, expires: time.Now().Add(ttl)}
+		return false, errors.New("answer lost")
+	}
 	if f.failWith != nil {
 		return false, f.failWith
 	}
-	key := projectID + "/" + functionID
 	if row, ok := f.rows[key]; ok && row.expires.After(time.Now()) {
 		return false, nil
 	}
@@ -234,5 +240,19 @@ func TestDeployLock_AnUnreachableLeaseTableIsReportedAsUnavailable(t *testing.T)
 	d := newTurnLocks(turns)
 	if _, _, err := d.acquire(t.Context(), "proj_p1/hello"); !errors.Is(err, ErrTurnUnavailable) {
 		t.Fatalf("got %v, want ErrTurnUnavailable", err)
+	}
+}
+
+// A take whose answer was lost may have written the row: the owner's row is released at once, so the function is not
+// busy for the rest of the lease.
+func TestDeployLock_ATakeWhoseAnswerWasLostReleasesItsRow(t *testing.T) {
+	turns := newFakeTurns()
+	turns.writeThenFail = true
+	d := newTurnLocks(turns)
+	if _, _, err := d.acquire(t.Context(), "proj_p1/hello"); !errors.Is(err, ErrTurnUnavailable) {
+		t.Fatalf("got %v, want ErrTurnUnavailable", err)
+	}
+	if n := turns.held(); n != 0 {
+		t.Errorf("%d lease rows left behind: the function is busy until they expire", n)
 	}
 }

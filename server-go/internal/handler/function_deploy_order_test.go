@@ -542,6 +542,28 @@ func TestCreateFunction_ASaveWithAnUnknownOutcomeIsReadBack(t *testing.T) {
 	t.Run("the write did not land", func(t *testing.T) { expectSaveReadBack(t, false, "v1", http.StatusInternalServerError) })
 }
 
+// A deploy that changes only what is not in the files (here the schedule) is not read as landed when the save really
+// failed: the caller is told no and nothing of it is kept.
+func TestCreateFunction_AScheduleOnlyChangeWhoseSaveFailedIsNotReadAsLanded(t *testing.T) {
+	runtime := newOrderedRuntime(t)
+	h, _ := newFunctionHandlerFor(t, runtime.URL)
+	router := functionCreateRouter(h)
+	code := "export default () => new Response('v1')"
+	if w := deployFunction(router, code); w.Code != http.StatusCreated {
+		t.Fatalf("first deploy: %d", w.Code)
+	}
+	h.store = &lostAnswerStore{Store: h.store, saved: false}
+	body := `{"id":"hello","name":"Hello","description":"now scheduled","files":[{"path":"index.ts","content":"` + code + `"}]}`
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, httptest.NewRequest("POST", "/api/projects/proj_p1/functions", strings.NewReader(body)))
+	if w.Code < 500 {
+		t.Errorf("a save that failed was answered %d", w.Code)
+	}
+	if stored, _ := h.store.Get("proj_p1", "hello"); stored == nil || stored.Description == "now scheduled" {
+		t.Errorf("the change was kept: %+v", stored)
+	}
+}
+
 func expectSaveReadBack(t *testing.T, landed bool, want string, wantCode int) {
 	t.Helper()
 	runtime := newOrderedRuntime(t)
