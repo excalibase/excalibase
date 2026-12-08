@@ -112,7 +112,7 @@ export function DeployPolicyCard({ app, canEdit }: Props) {
     setProblem(refusal);
     if (refusal) return;
     const sent = showStrategy
-      ? { ...policy, deployStrategy: strategy, standbyMinutes, ...(canary?.settings ?? {}) }
+      ? { ...policy, deployStrategy: strategy, standbyMinutes, ...canary?.settings }
       : policy;
     save.mutate({ version: app.version, policy: sent }, { onSuccess: () => setSaved(true) });
   };

@@ -112,7 +112,7 @@ func (s *AppDeployService) promoteStep(ctx context.Context, accepted *apphost.De
 		s.settlePromote(ctx, app, deploy)
 		return false
 	}
-	if unread := err != nil && !errors.Is(err, ErrCanaryNotRunning); unread && time.Now().Before(s.promoteLimit(deploy)) {
+	if err != nil && !errors.Is(err, ErrCanaryNotRunning) && time.Now().Before(s.promoteLimit(deploy)) {
 		log.Printf("promote %s: read its canary, left for the next sweep: %v", deploy.ID, err)
 		return false
 	}
