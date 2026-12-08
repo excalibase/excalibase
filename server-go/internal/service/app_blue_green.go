@@ -9,12 +9,13 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/config"
+	"github.com/excalibase/provisioning-poc/internal/dockerapps"
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 )
 
 // SlotRuntime is what a runtime needs for an app to run its new version beside the serving one and switch
-// traffic in one step (EXC-918). Kubernetes has it; a single host does not yet, and a runtime without it
+// traffic in one step (EXC-918). Kubernetes and a single host's Docker or Podman have it; a runtime without it
 // deploys every app as a rolling update.
 type SlotRuntime interface {
 	AppSlotState(ctx context.Context, namespace string, app *apphost.App) (k8s.AppSlotState, error)
@@ -577,4 +578,5 @@ func (s *AppDeployService) sweepStandbys(ctx context.Context) {
 var (
 	_ SlotRuntime = (*k8s.Client)(nil)
 	_ SlotRuntime = (*k8s.MockClient)(nil)
+	_ SlotRuntime = (*dockerapps.Runtime)(nil)
 )

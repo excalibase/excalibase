@@ -475,6 +475,9 @@ services:
       FEATURE_DOCUMENTDB_REALTIME: ${FEATURE_DOCUMENTDB_REALTIME:-false}
       # An app with a disk gets its next version ready while the old copy serves, so the gap is only the stop and the start (EXC-917).
       FEATURE_APP_DISK_PREPARED_SWITCH: ${FEATURE_APP_DISK_PREPARED_SWITCH:-false}
+      # An app set to blue-green runs its new version beside the old, switches the edge in one write and keeps the old
+      # containers running, unrouted, for the standby window so the switch can be undone at once (EXC-918).
+      FEATURE_APP_BLUE_GREEN: ${FEATURE_APP_BLUE_GREEN:-false}
       # DocumentDB projects served to the engine as document databases (EXC-930).
       FEATURE_DOCUMENTDBENGINE: ${FEATURE_DOCUMENTDBENGINE:-false}
       FEATURE_FUNCTIONRUNTIMEDOCKER: ${FEATURE_FUNCTIONRUNTIMEDOCKER:-false}

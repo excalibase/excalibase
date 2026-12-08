@@ -394,6 +394,82 @@ no_platform_log_has "$W/tunnel.token" && ok "the tunnel token is in no platform 
 rm -f "$W/tunnel.token" "$W/tunnel.body" "$W/tunnel.json"
 remove_app "$TID"
 
+echo "== apps: a blue-green deploy keeps the old version warm, and switching back loses no request (EXC-918)"
+# bg_spec <body>: a diskless app (blue-green runs two copies, and a disk has one writer) that serves BODY.
+bg_spec() {
+  cat <<JSON
+{"name":"bluegreen","image":"$APP_IMAGE","port":8080,"healthCheckPath":"/","replicas":1,"deployStrategy":"blue-green","standbyMinutes":5,
+ "env":[{"name":"BODY","kind":"literal","value":"$1"}],
+ "args":["sh","-c","mkdir -p /tmp/www && echo \"\$BODY\" > /tmp/www/index.html && exec httpd -f -p 8080 -h /tmp/www"]}
+JSON
+}
+# bg_loop: one request through the edge every 100 ms while $W/bg.run exists; each answer is "<status> <body>".
+bg_loop() {
+  local code
+  while [ -e "$W/bg.run" ]; do
+    code=$(curl -sk --max-time 5 -o "$W/bg.body" -w '%{http_code}' --resolve "$BGHOST:$PORT:127.0.0.1" "https://$BGHOST:$PORT/")
+    echo "$code $(tr -d '\n' < "$W/bg.body")" >> "$W/bg.log"
+    sleep 0.1
+  done
+}
+# bg_ip <deploy id>: the address of that version's container on the project network.
+bg_ip() {
+  local id
+  id=$($DOCKER ps -q --filter "label=excalibase.deploy=$1" --filter "label=excalibase.app=$BGID" | head -1)
+  [ -n "$id" ] && $DOCKER inspect "$id" --format "{{(index .NetworkSettings.Networks \"excalibase-net-$PID\").IPAddress}}"
+}
+# wait_name_is <deploy id>: from another app on the project network the app's name resolves to that version's container alone.
+wait_name_is() {
+  local want got i
+  want=$(bg_ip "$1")
+  # The old copies keep the name for 30 s after a switch (the drain), so poll past it; only the answer section counts, not the DNS server's own address.
+  for i in $(seq 30); do
+    got=$($DOCKER exec "$AC" nslookup bluegreen 2>/dev/null | awk '/^Name:/ {answers = 1} answers' | grep -oE '([0-9]+\.){3}[0-9]+' | sort -u | tr '\n' ' ')
+    [ -n "$want" ] && [ "$got" = "$want " ] && return 0
+    sleep 2
+  done
+  echo "name resolved to '$got', want '$want'"
+  return 1
+}
+BG=$(api -X POST "$API/projects/$PID/apps/" -d "$(bg_spec v1)")
+BGID=$(echo "$BG" | json 'd["id"]')
+[ -n "$BGID" ] && ok "blue-green app created" || ko "blue-green app create: ${BG:0:300}"
+api -X POST "$API/projects/$PID/apps/$BGID/deploy" >/dev/null
+[ "$(wait_deploy "$PID" "$BGID")" = succeeded ] && ok "v1 deployed" || ko "v1 deploy: $(deploys "$PID" "$BGID" | head -c 600)"
+BGHOST=$(deploys "$PID" "$BGID" | json 'd[0]["spec"]["url"].split("//")[1]' | tr -d '\r')
+V1=$(deploys "$PID" "$BGID" | json 'd[0]["id"]')
+wait_body "$BGHOST" v1 && ok "v1 answers through the edge" || ko "v1 answered '$body'"
+VER=$(api "$API/projects/$PID/apps/$BGID/" | json 'd["version"]')
+up=$(api -X PATCH -H "If-Match: $VER" "$API/projects/$PID/apps/$BGID/" -d '{"env":[{"name":"BODY","kind":"literal","value":"v2"}]}' -w ' %{http_code}')
+case "$up" in *" 200") ;; *) ko "set v2: ${up:0:300}" ;; esac
+: > "$W/bg.log"; touch "$W/bg.run"
+bg_loop &
+BGLOOP=$!
+api -X POST "$API/projects/$PID/apps/$BGID/deploy" >/dev/null
+st=$(wait_deploy "$PID" "$BGID" "$V1")
+V2=$(deploys "$PID" "$BGID" | json 'd[0]["id"]')
+[ "$st" = succeeded ] && wait_body "$BGHOST" v2 && ok "v2 serves after the blue-green deploy" || ko "v2: deploy=$st body='$body'"
+strategy=$(deploys "$PID" "$BGID" | json '(lambda s: "%s %s %s" % (s.get("kind"), s.get("phase"), s.get("standbyDeployId", "")))(d[0]["spec"]["report"]["strategy"])')
+[ "$strategy" = "blue-green standby $V1" ] && ok "the deploy reports the old version as its standby" || ko "strategy report: '$strategy' (want blue-green standby $V1)"
+both=$($DOCKER exec "$AC" nslookup bluegreen 2>/dev/null | awk '/^Name:/ {answers = 1} answers' | grep -oE '([0-9]+\.){3}[0-9]+' | sort -u | wc -l | tr -d ' ')
+[ "$both" = 2 ] && ok "right after the switch both versions still answer the name (the old set drains for 30 s)" || echo "info: $both addresses answered the name right after the switch"
+msg=$(wait_name_is "$V2") && ok "the app's name on the project network resolves to v2 alone" || ko "while v1 is warm: $msg"
+running=$($DOCKER ps -q --filter "label=excalibase.app=$BGID" --filter label=excalibase.component=app | wc -l | tr -d ' ')
+[ "$running" = 2 ] && ok "the old container still runs beside the new one" || ko "$running app containers run, want 2"
+VER=$(api "$API/projects/$PID/apps/$BGID/" | json 'd["version"]')
+sb=$(api -X POST -H "If-Match: $VER" "$API/projects/$PID/apps/$BGID/switch-back" -d "{\"deployId\":\"$V1\"}" -w ' %{http_code}')
+case "$sb" in *" 200") ok "switch back accepted" ;; *) ko "switch back: ${sb:0:300}" ;; esac
+wait_body "$BGHOST" v1 && ok "v1 answers again after the switch back" || ko "after the switch back: '$body'"
+msg=$(wait_name_is "$V1") && ok "after the switch back the app's name resolves to v1 alone" || ko "after the switch back: $msg"
+sleep 3
+rm -f "$W/bg.run"; wait "$BGLOOP"
+total=$(wc -l < "$W/bg.log" | tr -d ' ')
+failed=$(grep -vc '^200 ' "$W/bg.log")
+[ "${total:-0}" -ge 30 ] && [ "$failed" = 0 ] && ok "no request failed through the deploy and the switch back ($total requests)" || ko "$failed of $total requests failed: $(grep -v '^200 ' "$W/bg.log" | sort | uniq -c | head -5)"
+grep -q '^200 v1$' "$W/bg.log" && grep -q '^200 v2$' "$W/bg.log" && ok "the loop saw both versions answer" || ko "the loop saw: $(cut -d' ' -f2- "$W/bg.log" | sort | uniq -c | head -5)"
+rm -f "$W/bg.log" "$W/bg.body"
+remove_app "$BGID"
+
 echo "== apps: another project cannot reach this one"
 # The single host's one organisation is on the Free plan, one project; the operator raises it.
 FREE=$(api "$API/admin/tiers/" | json 'json.dumps(dict([t for t in (d if isinstance(d,list) else d.get("tiers")) if t["tier"]=="FREE"][0], maxProjects=2))')
