@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { apiErrorMessage, useEndCanary, type Deploy } from '../../api/apps';
+import { apiErrorMessage, useApp, useEndCanary, type Deploy } from '../../api/apps';
 import { useFeatureEnabled } from '../../hooks/useDeploymentMode';
 import { useProjectRole } from '../../hooks/useProjectRole';
 import { primaryButton, secondaryButton } from './ContainerBits';
@@ -10,10 +10,12 @@ export function CanaryBanner({ deploy }: { readonly deploy: Deploy }) {
   const { enabled: promoteOffered } = useFeatureEnabled('app_canary');
   const { canDevelop } = useProjectRole(deploy.projectId);
   const end = useEndCanary(deploy.projectId, deploy.appId);
-  const [asking, setAsking] = useState(false);
+  const app = useApp(deploy.projectId, deploy.appId);
+  // The app version on screen when Promote was asked: the one the promote is made at.
+  const [asking, setAsking] = useState<number | null>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    if (asking) cancelRef.current?.focus();
+    if (asking !== null) cancelRef.current?.focus();
   }, [asking]);
   if (deploy.status !== 'canary') return null;
   const strategy = deploy.spec?.report?.strategy;
@@ -25,19 +27,19 @@ export function CanaryBanner({ deploy }: { readonly deploy: Deploy }) {
       data-testid="canary-banner"
     >
       <p className="text-sm text-text-primary">
-        Canary: the new version takes about {strategy?.canaryPercent ?? '?'}% of the traffic, from {copies}{' '}
-        {copies === 1 ? 'copy' : 'copies'} beside the ones that serve.
-        {until && ` Unless promoted, it is aborted by itself at ${until}.`} A visitor&apos;s open connection
-        stays on the copy it reached.
+        Canary: the new version takes about {strategy?.canaryPercent ?? '?'}% of the traffic, from{' '}
+        {copies} {copies === 1 ? 'copy' : 'copies'} beside the ones that serve.
+        {until && ` Unless promoted, it is aborted by itself at ${until}.`} A visitor&apos;s open
+        connection stays on the copy it reached.
       </p>
-      {canDevelop && !asking && (
+      {canDevelop && asking === null && (
         <div className="flex items-center gap-2">
           {promoteOffered && (
             <button
               type="button"
               className={primaryButton}
-              disabled={end.isPending}
-              onClick={() => setAsking(true)}
+              disabled={end.isPending || app.data === undefined}
+              onClick={() => setAsking(app.data?.version ?? null)}
               data-testid="canary-promote-ask"
             >
               Promote
@@ -54,18 +56,18 @@ export function CanaryBanner({ deploy }: { readonly deploy: Deploy }) {
           </button>
         </div>
       )}
-      {canDevelop && asking && (
+      {canDevelop && asking !== null && (
         <div className="flex items-center justify-between gap-3">
           <p className="text-sm text-text-primary">
-            Send all traffic to the new version? Its copies grow to the app&apos;s count first; the old version
-            stays warm afterwards so you can switch back.
+            Send all traffic to the new version? Its copies grow to the app&apos;s count first; the
+            old version stays warm afterwards so you can switch back.
           </p>
           <div className="flex items-center gap-2 flex-shrink-0">
             <button
               ref={cancelRef}
               type="button"
               className={secondaryButton}
-              onClick={() => setAsking(false)}
+              onClick={() => setAsking(null)}
               data-testid="canary-promote-cancel"
             >
               Cancel
@@ -75,8 +77,8 @@ export function CanaryBanner({ deploy }: { readonly deploy: Deploy }) {
               className={primaryButton}
               disabled={end.isPending}
               onClick={() => {
-                setAsking(false);
-                end.mutate({ deployId: deploy.id, action: 'promote' });
+                setAsking(null);
+                end.mutate({ deployId: deploy.id, action: 'promote', version: asking });
               }}
               data-testid="canary-promote-confirm"
             >
