@@ -5,9 +5,9 @@ it is merged. It is off by default: the server answers 404 on every route below 
 flag needs `FEATURE_APPGITBUILDS` too, because a preview is built from the app's connected repository. An install with
 no apps domain (`APP_DOMAIN`) has nowhere to serve a preview, so previews stay off there.
 
-Previews are for Kubernetes installs. On a single host the server drops the flag, so every preview route answers a plain
-404. The network rules below need Cilium. The operator view of the same feature is in
-[`OPERATOR.md`](../OPERATOR.md) section 6.5f.
+Previews work on Kubernetes and on a single Docker or Podman host, with the same limits, links and removal. On Kubernetes
+the network rules below need Cilium; on a single host a preview runs on a network of its own, apart from the project's
+database and apps. The operator view of the same feature is in [`OPERATOR.md`](../OPERATOR.md) section 6.5f.
 
 ## What a preview is
 
@@ -49,6 +49,8 @@ settings say. There is no opt-in for it. The API refuses `{"forks": true}`.
 - No database reference, and no database from the platform.
 - No traffic into your project: on Kubernetes a preview is denied every pod of the project's namespace that is not itself
   a preview (the database, your apps, the platform's pods there) and is left out of the project's private network.
+  On a single host a preview is on a network of its own with the project's other previews and the edge, and the database
+  and your apps are not on it.
 - A preview can still reach the internet and the project's public database port. A database password or URL that an Admin
   shares into a preview therefore gives that pull request's code production data. Share none.
 

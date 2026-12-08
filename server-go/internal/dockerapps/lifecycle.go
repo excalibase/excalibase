@@ -132,7 +132,7 @@ func (r *Runtime) ResumeAppWorkload(ctx context.Context, namespace, appID, appNa
 	if err := r.requireProject(namespace, project); err != nil {
 		return err
 	}
-	if err := r.ensureProjectNetwork(ctx, project, namespace, newest[0].Labels[labelPort] != "0"); err != nil {
+	if err := r.ensureAppNetwork(ctx, project, namespace, newest[0].Labels[labelPort] != "0", newest[0].Labels[labelPreview] == "true"); err != nil {
 		return err
 	}
 	stale := where(all, func(c container.Summary) bool { return c.Labels[labelDeploy] != newest[0].Labels[labelDeploy] })
@@ -284,6 +284,7 @@ func specFromContainer(inspect container.InspectResponse) (containerSpec, int, e
 		Port: int(numbers[labelPort]), Probe: probe,
 		NanoCPUs: inspect.HostConfig.NanoCPUs, MemoryBytes: inspect.HostConfig.Memory,
 		CPURequestMilli: numbers[labelCPURequest], MemoryRequest: numbers[labelMemoryRequest],
+		Preview:   labels[labelPreview] == "true",
 		DiskClaim: labels[labelDisk], DiskMountPath: labels[labelDiskMount], Userns: usernsOf(labels),
 		EgressBitsPerSecond: egressBitsOf(labels),
 	}, int(numbers[labelReplica]), nil
@@ -346,7 +347,7 @@ func (r *Runtime) RestoreAppRoute(ctx context.Context, namespace string, app *ap
 			return err
 		}
 		port = app.Port
-		if err := r.ensureProjectNetwork(ctx, app.ProjectID, namespace, true); err != nil {
+		if err := r.ensureAppNetwork(ctx, app.ProjectID, namespace, true, app.PreviewOf != ""); err != nil {
 			return err
 		}
 	}

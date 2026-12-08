@@ -137,7 +137,7 @@ func (s *AppDeployService) switchBackUnderLease(ctx context.Context, app *apphos
 	run := slotDeploy{
 		plan:      strategyPlan{slots: pair.slots, state: pair.state, kind: apphost.StrategyBlueGreen, standby: time.Until(pair.until)},
 		app:       app,
-		target:    pair.warm.Config.ToApp(app.ID, app.ProjectID, app.Name),
+		target:    pair.warm.Config.ToAppOf(app, app.Name),
 		workload:  workload,
 		render:    render,
 		namespace: namespace,
@@ -263,7 +263,7 @@ func (s *AppDeployService) deployByID(app *apphost.App, id string) (*apphost.Dep
 // policies and route of that version. Nothing is applied: only the shared objects are read from it.
 func (s *AppDeployService) renderStandby(ctx context.Context, namespace string, app *apphost.App, pair standbyPair) (*k8s.AppWorkload, k8s.AppRenderOptions, error) {
 	cfg := pair.warm.Config
-	target := cfg.ToApp(app.ID, app.ProjectID, app.Name)
+	target := cfg.ToAppOf(app, app.Name)
 	render, err := s.baseRender(ctx, app.ProjectID)
 	if err != nil {
 		return nil, render, err

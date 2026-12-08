@@ -242,7 +242,7 @@ func (s *AppDeployService) applyFreeLimits(ctx context.Context, app *apphost.App
 	if !ok {
 		return false
 	}
-	target := running.Config.ToApp(app.ID, app.ProjectID, app.Name)
+	target := running.Config.ToAppOf(app, app.Name)
 	target.Disk = app.Disk
 	route := s.routeOptions(ctx, app.ProjectID)
 	limits := s.limits.ForProject(ctx, app.ProjectID)

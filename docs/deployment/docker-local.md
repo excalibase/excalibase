@@ -489,7 +489,7 @@ event for builds. Branch and pull request previews (EXC-660) also need
 commit), **Commit statuses: write** (to post the preview's result on the
 commit) and the **Pull request** event. An App set up before previews must
 add these, and each installation must accept the new permissions on GitHub
-before previews work there. Previews are for static sites only for now.
+before previews work there. Previews of apps (`FEATURE_APPPREVIEWS`, [docs/app-previews.md](../app-previews.md)) need the same grants.
 
 Each build is a short chain of containers (`excalibase-build-<id>-*`): clone,
 then install and build, then pack the output, which provisioning deploys the

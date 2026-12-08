@@ -52,6 +52,8 @@ type DeploySpec struct {
 	// AppName is the name the workload was rendered under, so a resumed watch
 	// follows it even after the app has been renamed.
 	AppName string `json:"appName,omitempty"`
+	// PreviewOf is the app a pull request's preview app belongs to, so the workload is rendered as a preview's again.
+	PreviewOf string `json:"previewOf,omitempty"`
 	// Disk is the app's disk this deploy mounted, if it had one.
 	Disk *AppDisk `json:"disk,omitempty"`
 	// Report is how the deploy went: its pre-deploy command, why it did not become
@@ -144,6 +146,14 @@ func (c DeployConfig) ToApp(id, projectID, name string) *App {
 		DeployStrategy:          c.DeployStrategy,
 		StandbyMinutes:          c.StandbyMinutes,
 	}
+}
+
+// ToAppOf is ToApp for an app that already exists, under name: it stays what the app is, so a pull request's preview
+// is still a preview when its deploy is rendered (EXC-660).
+func (c DeployConfig) ToAppOf(app *App, name string) *App {
+	target := c.ToApp(app.ID, app.ProjectID, name)
+	target.PreviewOf = app.PreviewOf
+	return target
 }
 
 // Where a deploy was asked for: Studio, the API (CI or a script holding a

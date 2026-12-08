@@ -129,3 +129,7 @@ ALTER TABLE orders DROP COLUMN old_status;
 - Try the statement on a copy of your data first; table size decides how long a scan takes.
 - A change that will not get its lock after the retries is not broken. Try again when
   traffic is lower.
+
+## Advice on migrations
+
+`apply_migration` and `POST /api/provision/{id}/migrations/` read the SQL with the same checker as the SQL editor before they run it. The saved record in the answer carries `advice` (each finding: `code`, `severity`, `message`, `statement`, `safeSql`, `followUp`) and `safeSql`, the script with the safer version of each flagged statement. Nothing is refused: the migration runs as written, and the checker only reads the text.

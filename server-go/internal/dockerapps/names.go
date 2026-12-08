@@ -35,6 +35,8 @@ const (
 	labelGeneration = "excalibase.disk-generation"
 	// labelUserns is the app's user range "base:size"; absent on what runs in the shared one.
 	labelUserns = "excalibase.userns"
+	// labelPreview marks the containers and networks of a pull request's preview (EXC-660).
+	labelPreview = "excalibase.preview"
 	// labelSlot is the slot a blue-green deploy runs in (EXC-918); a container without it runs in blue.
 	labelSlot = "excalibase.slot"
 
@@ -54,6 +56,22 @@ func appContainerName(projectID, appID, deployID string, replica int) string {
 }
 
 func (r *Runtime) networkName(projectID string) string { return r.opts.NetworkPrefix + projectID }
+
+// previewNetworkName is the one network the project's previews share: it holds neither the project's database nor its apps.
+func (r *Runtime) previewNetworkName(projectID string) string {
+	return r.opts.NetworkPrefix + previewNetworkSegment + projectID
+}
+
+// previewNetworkSegment follows the network prefix in the name of every preview network.
+const previewNetworkSegment = "pv-"
+
+// appNetwork is the network the spec's containers run on.
+func (r *Runtime) appNetwork(spec containerSpec) string {
+	if spec.Preview {
+		return r.previewNetworkName(spec.Project)
+	}
+	return r.networkName(spec.Project)
+}
 
 // volumeName is the claim the Kubernetes renderer names, under the volume prefix.
 func (r *Runtime) volumeName(claim string) string { return r.opts.VolumePrefix + claim }

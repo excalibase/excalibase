@@ -87,6 +87,9 @@ echo "$BDETAIL" | grep -q 'ghs_smoke_clone' && ko "the clone token reached the a
 spooled=$($DOCKER exec excalibase-provisioning sh -c 'ls -A "$APP_BUILD_SPOOL_PATH" | wc -l' 2>&1)
 [ "$spooled" = 0 ] && ok "the publish left nothing on its spool" || ko "the app build spool holds: $spooled"
 
+# A pull request of the same repository gets a preview of the app (EXC-660), when previews are on.
+[ -n "${APP_PREVIEWS:-}" ] && . "$TESTS/app-previews-journey.sh"
+
 adel=$(api -X DELETE "$AB/$BUILT/" -d '{"confirmDeleteDisk":true}' -o /dev/null -w '%{http_code}')
 case "$adel" in 2*) ok "the built app was deleted" ;; *) ko "delete of the built app answered $adel" ;; esac
 # The loaded image has no name, so nothing else uses it: the journey removes it by id.
