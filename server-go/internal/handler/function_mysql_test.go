@@ -24,12 +24,11 @@ func TestApplyExtractedSchema_MySQLProjectIsRefused(t *testing.T) {
 		},
 	}
 	code := `function defineSchema(s) { globalThis.__excalibase_schema = { tables: {} }; } defineSchema({});`
-	rolledBack := false
 	w := httptest.NewRecorder()
 	fn := &edgefn.Function{ProjectID: "proj_my", ID: "fn"}
-	ok := h.applyExtractedSchema(w, httptest.NewRequest(http.MethodPost, "/", nil), "proj_my", code, fn, func() { rolledBack = true })
-	if ok || !rolledBack || w.Code != http.StatusConflict ||
+	ok := h.applyExtractedSchema(w, httptest.NewRequest(http.MethodPost, "/", nil), "proj_my", code, fn)
+	if ok || w.Code != http.StatusConflict ||
 		!strings.Contains(w.Body.String(), "declared schemas are not available for MySQL projects yet") {
-		t.Errorf("ok=%v rolledBack=%v %d %s", ok, rolledBack, w.Code, w.Body.String())
+		t.Errorf("ok=%v %d %s", ok, w.Code, w.Body.String())
 	}
 }

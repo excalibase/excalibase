@@ -133,7 +133,7 @@ func TestRedeployFunction_NotRunForALimitedOwner(t *testing.T) {
 	h.SetOrgGuard(nil)
 	h.SetContainerGate(trustGateOf(trust.Limited))
 	fn, _ := h.store.Get("proj_p1", "hello")
-	if err := h.redeployFunction(context.Background(), client, fn); !errors.Is(err, trust.ErrVerificationRequired) {
+	if err := h.redeployFunction(context.Background(), client, fn, 0); !errors.Is(err, trust.ErrVerificationRequired) {
 		t.Fatalf("redeployFunction err = %v, want ErrVerificationRequired", err)
 	}
 }

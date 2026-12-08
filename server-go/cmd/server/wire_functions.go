@@ -147,6 +147,8 @@ func buildFunctionHandler(
 	wireFunctionFreeLimits(cfg, fnHandler, store, sqlStore, egressCapsOf(cfg, sqlStore))
 	if pg, ok := sqlStore.(*pgstore.Store); ok {
 		fnHandler.SetRuntimeBudget(pg)
+		// A function's deploy turn is a lease row, so two replicas cannot change one function at once (EXC-31).
+		fnHandler.UseTurnStore(edgefn.NewPostgresTurnStore(pg.DB()))
 		recordFunctionRuntimes(cfg, pg, fnStore)
 	}
 	if cfg.ProvisionerMode != singleHostMode {
