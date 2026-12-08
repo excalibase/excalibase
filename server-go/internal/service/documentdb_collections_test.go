@@ -59,11 +59,8 @@ func TestOnlyADocumentDBProjectDeclaresCollections(t *testing.T) {
 	h := newMongoUsersHarness(t)
 	inst, _ := h.store.FindByProjectID(mongoProject)
 	inst.DocumentDB = false
-	// DocumentDB is fixed at creation, so the row is replaced rather than updated.
-	if err := h.store.Delete(mongoProject); err != nil {
-		t.Fatal(err)
-	}
-	if err := h.store.Create(inst); err != nil {
+	// A deleted key is never issued again, so the row is rewritten in place.
+	if err := h.store.Update(inst); err != nil {
 		t.Fatal(err)
 	}
 	if err := h.declare(ordersCollection); !errors.Is(err, ErrNotDocumentDBProject) {

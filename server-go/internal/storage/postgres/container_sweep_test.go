@@ -128,6 +128,7 @@ func TestSweepRemovesT3MarkedRowLeftInDeletingStatus(t *testing.T) {
 // whoever wins, the database never points at a container that is not there.
 func TestSweepAndReinsertRaceLeaveNoDanglingContainerId(t *testing.T) {
 	store := strictStore(t)
+	permitKeyReuse(t, store)
 	for round := 0; round < 25; round++ {
 		project := "proj-race"
 		id := markedWithApp(t, store, project)
@@ -281,6 +282,7 @@ func TestClearDerivedRowsLeavesBackupsAndOnlyActsOnAMarkedContainer(t *testing.T
 
 func TestStuckServicesListsNothingForAContainerThatIsActiveAgain(t *testing.T) {
 	store := strictStore(t)
+	permitKeyReuse(t, store)
 	id := markedWithApp(t, store, "proj-reused")
 	oldInsert(t, store, "proj-reused", "org-1")
 	if containerByID(t, store, id).Status != "ACTIVE" {

@@ -163,3 +163,10 @@ func TestTombstoneHoldsOnlyKeyAndTimeAndHasNoForeignKey(t *testing.T) {
 		t.Fatalf("columns %d of %d, foreign keys %d: want exactly key and time, no foreign key", cols, all, fks)
 	}
 }
+
+// permitKeyReuse lets a test re-insert a deleted key, to exercise the container rules for a re-insert
+// that a database without the tombstone allowed. No flow on main re-inserts a key.
+func permitKeyReuse(t *testing.T, store *Store) {
+	t.Helper()
+	mustExec(t, store, `DROP TRIGGER dbi_refuse_issued_key ON database_instances`)
+}
