@@ -536,38 +536,6 @@ func (m *MockClient) CreateProjectNamespace(ctx context.Context, name, orgID str
 	return nil
 }
 
-func (m *MockClient) CreateDatabaseNamespace(ctx context.Context, name, orgID, containerID string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.Calls = append(m.Calls, "CreateDatabaseNamespace:"+name+"/"+containerID)
-	if m.NamespaceError != nil {
-		return m.NamespaceError
-	}
-	labels, err := containerNamespaceLabels(orgID, containerID)
-	if err != nil {
-		return err
-	}
-	m.Namespaces[name] = true
-	m.NamespaceLabels[name] = labels
-	return nil
-}
-
-func (m *MockClient) CreateContainerNamespace(ctx context.Context, name, orgID, containerID string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.Calls = append(m.Calls, "CreateContainerNamespace:"+name+"/"+containerID)
-	if m.NamespaceError != nil {
-		return m.NamespaceError
-	}
-	labels, err := containerNamespaceLabels(orgID, containerID)
-	if err != nil {
-		return err
-	}
-	m.Namespaces[name] = true
-	m.NamespaceLabels[name] = labels
-	return nil
-}
-
 func (m *MockClient) DeleteNamespace(ctx context.Context, name string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
