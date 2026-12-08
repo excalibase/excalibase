@@ -40,6 +40,19 @@ const (
 	subjectJSAckAll      = "$JS.ACK.>"
 )
 
+// NamesBucket is the JetStream bucket a document watcher keeps its collection id to name map in. Provisioning
+// creates it; a watcher may only open it and read and write the keys of its own project.
+const NamesBucket = "WATCHER_PG_NAMES"
+
+const (
+	// subjectNamesStreamInfo is how a client opens the bucket: the info of the stream behind it.
+	subjectNamesStreamInfo = "$JS.API.STREAM.INFO.KV_" + NamesBucket
+	// namesKeyScope is the subject a key is written under, one project's keys only (documentdb.<subject prefix>.<slot>).
+	namesKeyScope = "$KV." + NamesBucket + ".documentdb.cdc.%s.>"
+	// namesDirectGetScope is the direct get of the same keys; the key is part of the subject, so it can be scoped.
+	namesDirectGetScope = "$JS.API.DIRECT.GET.KV_" + NamesBucket + ".$KV." + NamesBucket + ".documentdb.cdc.%s.>"
+)
+
 // inboxPrefixRoot keeps every principal's request/reply inbox in its own
 // subject space. Without it each client would need `_INBOX.>`, which is a
 // cross-tenant read channel: replies to other connections' requests land
@@ -104,12 +117,16 @@ func PermissionsFor(principal, cdcStream string) (Permissions, error) {
 		return Permissions{}, fmt.Errorf("unknown NATS principal")
 	}
 	// Tenant watcher: publish-only, and only beneath its own project
-	// prefix. Subscribing is limited to its own JetStream ack inbox.
+	// prefix, plus its own keys of the names bucket. Subscribing is limited to
+	// its own JetStream ack inbox.
 	return withInbox(tenantInboxToken(projectID), Permissions{
 		Publish: []string{
 			fmt.Sprintf("cdc.%s.>", projectID),
 			subjectJSInfo,
 			streamInfoSubject(cdcStream),
+			subjectNamesStreamInfo,
+			fmt.Sprintf(namesKeyScope, projectID),
+			fmt.Sprintf(namesDirectGetScope, projectID),
 		},
 	}), nil
 }

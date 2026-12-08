@@ -1,0 +1,174 @@
+//go:build integration
+
+package natsauth
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/excalibase/provisioning-poc/internal/imagepull"
+	"github.com/excalibase/provisioning-poc/internal/testutil/containerstart"
+	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
+	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nats.go/jetstream"
+	"github.com/testcontainers/testcontainers-go"
+	"github.com/testcontainers/testcontainers-go/wait"
+)
+
+const (
+	adminUser    = "bus-admin"
+	adminSecret  = "admin-secret"
+	watcherPass  = "watcher-secret"
+	opTimeout    = 4 * time.Second
+	alphaKey     = "documentdb.cdc.alpha.cdc_documentdb"
+	betaKey      = "documentdb.cdc.beta.cdc_documentdb"
+	namesPayload = `{"names":{"1":"orders"}}`
+	betaPayload  = `{"names":{"9":"secret"}}`
+)
+
+func quoted(subjects []string) string {
+	items := make([]string, len(subjects))
+	for i, subject := range subjects {
+		items[i] = fmt.Sprintf("%q", subject)
+	}
+	return "[" + strings.Join(items, ", ") + "]"
+}
+
+// serverConfig makes the bus enforce exactly what PermissionsFor hands out; the admin plays provisioning.
+func serverConfig(t *testing.T, projects ...string) string {
+	t.Helper()
+	var users strings.Builder
+	fmt.Fprintf(&users, "    {user: %q, password: %q}\n", adminUser, adminSecret)
+	for _, project := range projects {
+		principal := TenantWatcherPrincipal(project)
+		perms := permsOrFatal(t, principal)
+		fmt.Fprintf(&users, "    {user: %q, password: %q, permissions: {publish: {allow: %s}, subscribe: {allow: %s}}}\n",
+			principal, watcherPass, quoted(perms.Publish), quoted(perms.Subscribe))
+	}
+	return "port: 4222\njetstream: {store_dir: \"/tmp/js\"}\nauthorization {\n  users = [\n" + users.String() + "  ]\n}\n"
+}
+
+func startScopedBus(t *testing.T, projects ...string) string {
+	t.Helper()
+	ctx := context.Background()
+	if err := imagepull.EnsureLocal(ctx, testimages.NATS210Alpine); err != nil {
+		t.Fatal(err)
+	}
+	container, err := containerstart.Start(ctx, func() (testcontainers.Container, error) {
+		return testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
+			ContainerRequest: testcontainers.ContainerRequest{
+				Image:        testimages.NATS210Alpine,
+				ExposedPorts: []string{"4222/tcp"},
+				Cmd:          []string{"-c", "/etc/nats.conf"},
+				Files: []testcontainers.ContainerFile{{
+					Reader: strings.NewReader(serverConfig(t, projects...)), ContainerFilePath: "/etc/nats.conf", FileMode: 0o644,
+				}},
+				WaitingFor: wait.ForLog("Server is ready").WithStartupTimeout(60 * time.Second),
+			},
+			Started: true,
+		})
+	}, containerstart.Terminate)
+	if err != nil {
+		t.Fatalf("start nats: %v", err)
+	}
+	t.Cleanup(func() { _ = container.Terminate(ctx) })
+	endpoint, err := container.PortEndpoint(ctx, "4222/tcp", "nats")
+	if err != nil {
+		t.Fatalf("nats endpoint: %v", err)
+	}
+	return endpoint
+}
+
+func jetStreamOf(t *testing.T, url, user, secret, inbox string) jetstream.JetStream {
+	t.Helper()
+	options := []nats.Option{nats.UserInfo(user, secret)}
+	if inbox != "" {
+		options = append(options, nats.CustomInboxPrefix(inbox))
+	}
+	conn, err := nats.Connect(url, options...)
+	if err != nil {
+		t.Fatalf("connect as %s: %v", user, err)
+	}
+	t.Cleanup(conn.Close)
+	js, err := jetstream.New(conn)
+	if err != nil {
+		t.Fatalf("jetstream as %s: %v", user, err)
+	}
+	return js
+}
+
+func watcherBucket(t *testing.T, url, project string) jetstream.KeyValue {
+	t.Helper()
+	perms := permsOrFatal(t, TenantWatcherPrincipal(project))
+	js := jetStreamOf(t, url, TenantWatcherPrincipal(project), watcherPass, perms.InboxPrefix)
+	ctx, cancel := context.WithTimeout(context.Background(), opTimeout)
+	defer cancel()
+	kv, err := js.KeyValue(ctx, NamesBucket)
+	if err != nil {
+		t.Fatalf("%s cannot open the names bucket: %v", project, err)
+	}
+	return kv
+}
+
+func TestScopedWatchersShareTheNamesBucketButNotEachOthersKeys(t *testing.T) {
+	url := startScopedBus(t, "alpha", "beta")
+	admin := jetStreamOf(t, url, adminUser, adminSecret, "")
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	adminKV, err := admin.CreateKeyValue(ctx, jetstream.KeyValueConfig{Bucket: NamesBucket})
+	if err != nil {
+		t.Fatalf("provisioning creates the bucket: %v", err)
+	}
+	if _, err := adminKV.Put(ctx, betaKey, []byte(betaPayload)); err != nil {
+		t.Fatalf("seed beta's key: %v", err)
+	}
+	alpha := watcherBucket(t, url, "alpha")
+	opCtx := func() (context.Context, context.CancelFunc) {
+		return context.WithTimeout(context.Background(), opTimeout)
+	}
+
+	t.Run("a watcher saves and loads its own key", func(t *testing.T) {
+		c, done := opCtx()
+		defer done()
+		if _, err := alpha.Put(c, alphaKey, []byte(namesPayload)); err != nil {
+			t.Fatalf("put own key: %v", err)
+		}
+		entry, err := alpha.Get(c, alphaKey)
+		if err != nil || string(entry.Value()) != namesPayload {
+			t.Fatalf("get own key = %v, %v", entry, err)
+		}
+	})
+	t.Run("it cannot write another project's key", func(t *testing.T) {
+		c, done := opCtx()
+		defer done()
+		if _, err := alpha.Put(c, betaKey, []byte("{}")); err == nil {
+			t.Fatal("alpha wrote beta's key")
+		}
+		entry, err := adminKV.Get(ctx, betaKey)
+		if err != nil || string(entry.Value()) != betaPayload {
+			t.Fatalf("beta's key changed: %v, %v", entry, err)
+		}
+	})
+	t.Run("it cannot read another project's key", func(t *testing.T) {
+		c, done := opCtx()
+		defer done()
+		if entry, err := alpha.Get(c, betaKey); err == nil {
+			t.Fatalf("alpha read beta's map: %s", entry.Value())
+		}
+	})
+	t.Run("it cannot create or delete a bucket", func(t *testing.T) {
+		perms := permsOrFatal(t, TenantWatcherPrincipal("alpha"))
+		js := jetStreamOf(t, url, TenantWatcherPrincipal("alpha"), watcherPass, perms.InboxPrefix)
+		c, done := opCtx()
+		defer done()
+		if _, err := js.CreateKeyValue(c, jetstream.KeyValueConfig{Bucket: "STOLEN"}); err == nil {
+			t.Fatal("a watcher created a bucket")
+		}
+		if err := js.DeleteKeyValue(c, NamesBucket); err == nil {
+			t.Fatal("a watcher deleted the names bucket")
+		}
+	})
+}
