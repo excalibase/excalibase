@@ -18,6 +18,9 @@ const logPromote = "promote %s: %v"
 // next sweep records it.
 var errPromoteMoved = errors.New("traffic moved to the canary but the promote was not recorded")
 
+// errCanaryNotGrown: the canary could not be scaled up, so it still runs its own count of copies.
+var errCanaryNotGrown = errors.New("scale the canary up")
+
 // strategyOf is a copy of the deploy's strategy report, a canary's when it has none.
 func strategyOf(deploy *apphost.Deploy) apphost.StrategyReport {
 	if report := deploy.Spec.Report; report != nil && report.Strategy != nil {
@@ -71,7 +74,7 @@ func (s *AppDeployService) finishPromote(ctx context.Context, accepted *apphost.
 	if !s.promoteStep(ctx, accepted, func(deploy *apphost.Deploy, run slotDeploy) error {
 		grown = run
 		if err := s.scaleCanary(ctx, deploy, run, int32(deploy.Config.Replicas)); err != nil {
-			return err
+			return errors.Join(errCanaryNotGrown, err)
 		}
 		s.billCanary(ctx, deploy, deploy.Config.Replicas, time.Now().Add(deploy.Config.DeployTimeout(s.timeout)+preparedSlotGrace))
 		return nil
@@ -143,13 +146,17 @@ func (s *AppDeployService) settlePromote(ctx context.Context, app *apphost.App, 
 	if !ok || err != nil {
 		return
 	}
-	state, err := slots.AppSlotState(ctx, namespace, app)
+	var state k8s.AppSlotState
+	if app, err = s.asPromoted(ctx, namespace, app, deploy); err == nil {
+		state, err = slots.AppSlotState(ctx, namespace, app)
+	}
 	if err != nil {
 		log.Printf("promote %s: read its old copies, the standby sweep stops them: %v", deploy.ID, err)
 		return
 	}
 	s.closeSurge(ctx, deploy.ProjectID, deploy.AppID)
-	s.stampOldSlotAfterRestart(ctx, deploy, slots, app, namespace, state)
+	// A key of its own: the switch may have recorded the warm copies under the deploy's before its record failed.
+	s.stampOldSlotAs(ctx, deploy.ID+"/late", deploy, slots, app, namespace, state)
 }
 
 // mayPromote asks again what was asked when the promote was accepted: the copies took a while to come up.
@@ -167,17 +174,30 @@ func (s *AppDeployService) mayPromote(ctx context.Context, app *apphost.App, dep
 // holds the app's lease.
 func (s *AppDeployService) endPromote(ctx context.Context, deploy *apphost.Deploy, run slotDeploy, cause error) {
 	log.Printf(logPromote, deploy.ID, cause)
+	grown := !errors.Is(cause, errCanaryNotGrown)
 	if run.plan.canary != nil {
 		run.workload = nil // nothing to make copies from: they are only taken away
 		if err := s.scaleCanary(ctx, deploy, run, run.plan.canary.copies); err != nil {
 			log.Printf("promote %s: scale the canary back: %v", deploy.ID, err)
+		} else {
+			grown = false
 		}
-		s.billCanary(ctx, deploy, int(run.plan.canary.copies), s.canaryRecordUntil(deploy))
+	}
+	if !errors.Is(cause, ErrCanaryNotRunning) {
+		s.billCanary(ctx, deploy, endedCopies(deploy, grown), s.canaryRecordUntil(deploy))
 	}
 	strategy := withoutPromote(strategyOf(deploy), apphost.PhaseCanary, promoteFailure(cause))
 	if err := s.deploys.UpdateReport(deploy.ID, reportWithStrategy(deploy, strategy)); err != nil {
 		log.Printf("promote %s: report why it ended: %v", deploy.ID, err)
 	}
+}
+
+// endedCopies is how many copies a canary is left with by a promote that did not finish.
+func endedCopies(deploy *apphost.Deploy, grown bool) int {
+	if grown {
+		return deploy.Config.Replicas
+	}
+	return int(canaryCopiesOf(deploy))
 }
 
 // promoteFailure is the cause in words safe to show a customer.

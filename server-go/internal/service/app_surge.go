@@ -38,6 +38,11 @@ func (s *AppDeployService) surgeOn(ctx context.Context) bool {
 // deploy whose copies those are, so their size is read from its frozen config. A window that cannot be written is
 // logged and counted, never fatal: the switch moved traffic, and undoing it would be worse than the unbilled minutes.
 func (s *AppDeployService) openSurge(ctx context.Context, deploy *apphost.Deploy, warmID string, from, until time.Time) {
+	s.openSurgeAs(ctx, deploy.ID, deploy, warmID, from, until)
+}
+
+// openSurgeAs is openSurge with the window recorded under key: a key already recorded, even closed, is not opened again.
+func (s *AppDeployService) openSurgeAs(ctx context.Context, key string, deploy *apphost.Deploy, warmID string, from, until time.Time) {
 	if !s.surgeOn(ctx) || warmID == "" {
 		return
 	}
@@ -48,7 +53,7 @@ func (s *AppDeployService) openSurge(ctx context.Context, deploy *apphost.Deploy
 		return
 	}
 	s.writeSurge(ctx, warm.Config.Tier, warm.Config.Replicas, apphost.SurgeWindow{ProjectID: deploy.ProjectID, AppID: deploy.AppID,
-		DeployID: deploy.ID, From: from.UTC(), Until: until.UTC()})
+		DeployID: key, From: from.UTC(), Until: until.UTC()})
 }
 
 // writeSurge records window for that many copies of the tier.

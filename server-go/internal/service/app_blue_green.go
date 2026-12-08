@@ -555,6 +555,11 @@ func (s *AppDeployService) settleSlotDeploy(ctx context.Context, deploy *apphost
 // stampOldSlotAfterRestart gives the slot that stopped serving the time to stop that the restart may have
 // lost between the traffic move and its write.
 func (s *AppDeployService) stampOldSlotAfterRestart(ctx context.Context, deploy *apphost.Deploy, slots SlotRuntime, app *apphost.App, namespace string, state k8s.AppSlotState) {
+	s.stampOldSlotAs(ctx, deploy.ID, deploy, slots, app, namespace, state)
+}
+
+// stampOldSlotAs is stampOldSlotAfterRestart with the copies' window recorded under key.
+func (s *AppDeployService) stampOldSlotAs(ctx context.Context, key string, deploy *apphost.Deploy, slots SlotRuntime, app *apphost.App, namespace string, state k8s.AppSlotState) {
 	old := k8s.OtherSlot(state.Live)
 	if _, exists := state.Deploys[old]; !exists {
 		return
@@ -564,7 +569,7 @@ func (s *AppDeployService) stampOldSlotAfterRestart(ctx context.Context, deploy 
 	if err := slots.MarkStandby(ctx, namespace, app.Name, app.ID, old, until); err != nil {
 		log.Printf("resume deploy %s: the old copies have no stop time yet, the standby sweep will give them one: %v", deploy.ID, err)
 	}
-	s.openSurge(ctx, deploy, state.Deploys[old], now, until)
+	s.openSurgeAs(ctx, key, deploy, state.Deploys[old], now, until)
 }
 
 // RetireExpiredStandbys stops the old copies of every project whose standby time has passed, and returns how
