@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
-	"time"
 )
 
 const (
@@ -34,13 +33,7 @@ type promoteDeployArgs struct {
 type canaryDeployResult struct {
 	deployResultView
 	Spec struct {
-		URL    string `json:"url"`
-		Report struct {
-			Strategy *struct {
-				StandbyUntil    *time.Time `json:"standbyUntil"`
-				StandbyDeployID string     `json:"standbyDeployId"`
-			} `json:"strategy"`
-		} `json:"report"`
+		URL string `json:"url"`
 	} `json:"spec"`
 }
 
@@ -74,10 +67,7 @@ func promoteDeploy(ctx context.Context, c *call, in promoteDeployArgs) (any, err
 		return nil, err
 	}
 	raw.URL = raw.Spec.URL
-	out := map[string]any{resultDeploy: raw.deployResultView, "next": "all traffic now goes to this deploy; switch_back_app returns to the previous version while it stays warm"}
-	if strategy := raw.Spec.Report.Strategy; strategy != nil {
-		out["standbyUntil"], out["standbyDeployId"] = strategy.StandbyUntil, strategy.StandbyDeployID
-	}
+	out := map[string]any{resultDeploy: raw.deployResultView, "next": "the promote was accepted and goes on by itself while traffic stays split; poll get_deploy_status: succeeded means all traffic goes to this deploy (switch_back_app returns to the previous version while it stays warm), canary with strategy.promoteError means it did not finish, and abort_deploy still ends it"}
 	return out, nil
 }
 

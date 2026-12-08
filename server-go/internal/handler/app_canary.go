@@ -21,6 +21,7 @@ import (
 type AppCanaries interface {
 	PromoteCanary(ctx context.Context, projectID, appID, deployID string, expectedVersion int) (*apphost.Deploy, error)
 	AbortCanary(ctx context.Context, projectID, appID, deployID string) (*apphost.Deploy, error)
+	GetDeploy(projectID, appID, deployID string) (*apphost.Deploy, error)
 }
 
 // AppCanaryHandler is POST .../deploys/{deployId}/promote and .../abort. The promote is mounted only while
@@ -28,6 +29,8 @@ type AppCanaries interface {
 type AppCanaryHandler struct {
 	canaries AppCanaries
 	audit    auditWriter
+	// waitLongest bounds ?wait=true; waitPoll is how often the wait reads the deploy.
+	waitLongest, waitPoll time.Duration
 }
 
 func NewAppCanaryHandler(canaries AppCanaries) *AppCanaryHandler {
@@ -37,7 +40,13 @@ func NewAppCanaryHandler(canaries AppCanaries) *AppCanaryHandler {
 // SetAuditLog records each promote and abort that happened; nil records nothing.
 func (h *AppCanaryHandler) SetAuditLog(audit auditWriter) { h.audit = audit }
 
-// Promote needs the app's version in If-Match: a promote of a canary whose app was edited since it was looked
+// SetDeployWait bounds how long a promote's ?wait=true holds a request.
+func (h *AppCanaryHandler) SetDeployWait(longest time.Duration) { h.waitLongest = longest }
+
+// Promote answers 202 once the promote is accepted: it goes on by itself, and the deploy reads succeeded when all
+// traffic goes to it. With ?wait=true it answers then instead, as a waited deploy does.
+//
+// It needs the app's version in If-Match: a promote of a canary whose app was edited since it was looked
 // at is refused instead of sending everything to a version nobody reviewed.
 func (h *AppCanaryHandler) Promote(w http.ResponseWriter, r *http.Request) {
 	projectID, appID, deployID, ok := canaryPath(w, r)
@@ -48,13 +57,50 @@ func (h *AppCanaryHandler) Promote(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	wait, err := deployWaitFrom(r, h.waitLongest)
+	if err != nil {
+		httpError(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	deploy, err := h.canaries.PromoteCanary(r.Context(), projectID, appID, deployID, version)
 	if err != nil {
 		writeCanaryError(w, "promote", err)
 		return
 	}
 	h.auditCanary(r, "app.canary_promote", appID, deployID)
-	writeJSON(w, newDeployView(deploy))
+	if wait == 0 {
+		writeJSONStatus(w, http.StatusAccepted, newDeployView(deploy))
+		return
+	}
+	deploy, err = awaitDeploy(r.Context(), func() (*apphost.Deploy, error) { return h.canaries.GetDeploy(projectID, appID, deployID) },
+		deploy, deployWait{longest: wait, poll: h.waitPoll, done: func(d *apphost.Deploy) bool { return !d.Promoting() }})
+	answerPromoted(w, deploy, err)
+}
+
+// answerPromoted writes the deploy a waited promote ended on.
+func answerPromoted(w http.ResponseWriter, deploy *apphost.Deploy, err error) {
+	view := newDeployView(deploy)
+	switch {
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return
+	case errors.Is(err, errDeployWaitEnded):
+		writeJSONStatus(w, http.StatusGatewayTimeout, waitedDeployView{view, "the canary is still being promoted; it carries on: poll the deploy"})
+	case err != nil:
+		writeCanaryError(w, "promote", err)
+	case deploy.Status == apphost.DeployStatusSucceeded:
+		writeJSON(w, view)
+	case deploy.Status == apphost.DeployStatusAborted:
+		writeJSONStatus(w, http.StatusConflict, waitedDeployView{view, "the canary was aborted before the promote finished; the previous version kept serving"})
+	default:
+		writeJSONStatus(w, http.StatusUnprocessableEntity, waitedDeployView{view, "the promote did not finish: " + promoteErrorOf(deploy)})
+	}
+}
+
+func promoteErrorOf(deploy *apphost.Deploy) string {
+	if report := deploy.Spec.Report; report != nil && report.Strategy != nil {
+		return report.Strategy.PromoteError
+	}
+	return ""
 }
 
 // Abort takes no version: stopping a canary is always safe to ask for again.

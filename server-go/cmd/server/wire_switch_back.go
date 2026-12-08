@@ -29,6 +29,7 @@ func mountDeployRollbackRoutes(r chi.Router, sqlStore any, d *handlerDeps, dev f
 // while canary deploys are off; the abort always is, so a canary left running when they went off can be stopped.
 func mountCanaryRoutes(r chi.Router, sqlStore any, d *handlerDeps, dev func(http.Handler) http.Handler) {
 	canary := handler.NewAppCanaryHandler(d.appDeploySvc)
+	canary.SetDeployWait(d.appDeployHandler.DeployWait())
 	if audit, ok := sqlStore.(interface {
 		LogAudit(ctx context.Context, entry *domain.AuditEntry) error
 	}); ok {

@@ -34,8 +34,7 @@ func withoutPromote(strategy apphost.StrategyReport, phase, failure string) apph
 
 // promoting is true for a canary whose promote was accepted and has not ended.
 func promoting(deploy *apphost.Deploy) bool {
-	strategy := strategyOf(deploy)
-	return deploy.Status == apphost.DeployStatusCanary && strategy.Phase == apphost.PhasePromoting && strategy.PromoteAt != nil
+	return deploy.Promoting()
 }
 
 // resumePromotes finishes promotes nothing in this process is finishing: the one that accepted them restarted, or could
