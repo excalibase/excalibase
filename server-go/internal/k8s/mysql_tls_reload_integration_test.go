@@ -7,6 +7,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"database/sql"
+	"fmt"
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
 	"github.com/excalibase/provisioning-poc/internal/testutil/containerexec"
 	"github.com/excalibase/provisioning-poc/internal/testutil/containerstart"
@@ -15,6 +16,7 @@ import (
 	"math/big"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -85,17 +87,36 @@ func TestIntegration_MySQLReloadsARenewedCertificate(t *testing.T) {
 		t.Fatalf("ALTER INSTANCE RELOAD TLS reported an error: %s", reloaded)
 	}
 
-	fresh, freshSerial := verifiedPool(t, ca, addr)
-	if err := fresh.PingContext(ctx); err != nil {
-		t.Fatalf("verified connection after the reload: %v", err)
-	}
-	if freshSerial().Cmp(renewed.Cert.SerialNumber) != 0 {
-		t.Errorf("served serial %v after the reload, want the renewed certificate's", freshSerial())
+	if serial, err := servedAfterReload(ctx, t, ca, addr, renewed.Cert.SerialNumber); err != nil {
+		t.Errorf("served serial %v after the reload, want the renewed certificate's: %v", serial, err)
 	}
 	if err := session.PingContext(ctx); err != nil {
 		t.Errorf("a session opened before the reload dropped: %v", err)
 	}
 }
+
+// servedAfterReload dials fresh verified connections until one is served the wanted certificate or
+// a few seconds pass. A new connection after ALTER INSTANCE RELOAD TLS sees the renewed certificate,
+// but a handshake that was already under way when the reload ran can still carry the old one, so one
+// dial is not proof either way (EXC-705). It returns the last serial seen.
+func servedAfterReload(ctx context.Context, t *testing.T, ca testca.CA, addr string, want *big.Int) (*big.Int, error) {
+	t.Helper()
+	var last *big.Int
+	for deadline := time.Now().Add(reloadSettle); ; time.Sleep(250 * time.Millisecond) {
+		fresh, served := verifiedPool(t, ca, addr)
+		if err := fresh.PingContext(ctx); err != nil {
+			return last, fmt.Errorf("verified connection after the reload: %w", err)
+		}
+		if last = served(); last.Cmp(want) == 0 {
+			return last, nil
+		}
+		if time.Now().After(deadline) {
+			return last, fmt.Errorf("still the old certificate after %s", reloadSettle)
+		}
+	}
+}
+
+const reloadSettle = 10 * time.Second
 
 // certManagerFiles lays out a certificate secret as its mount presents it.
 func certManagerFiles(caPEM string, server testca.Server) []testcontainers.ContainerFile {
@@ -112,12 +133,12 @@ func verifiedPool(t *testing.T, ca testca.CA, addr string) (*sql.DB, func() *big
 	t.Helper()
 	roots := x509.NewCertPool()
 	roots.AddCert(ca.Cert)
-	var served *big.Int
+	var served atomic.Pointer[big.Int]
 	name := strings.ReplaceAll(t.Name(), "/", "_") + "-" + big.NewInt(time.Now().UnixNano()).String()
 	if err := mysql.RegisterTLSConfig(name, &tls.Config{
 		RootCAs: roots, ServerName: "localhost", MinVersion: tls.VersionTLS12,
 		VerifyConnection: func(state tls.ConnectionState) error {
-			served = state.PeerCertificates[0].SerialNumber
+			served.Store(state.PeerCertificates[0].SerialNumber)
 			return nil
 		},
 	}); err != nil {
@@ -134,5 +155,5 @@ func verifiedPool(t *testing.T, ca testca.CA, addr string) (*sql.DB, func() *big
 	if err := db.PingContext(context.Background()); err != nil {
 		t.Fatalf("verified connection: %v", err)
 	}
-	return db, func() *big.Int { return served }
+	return db, served.Load
 }
