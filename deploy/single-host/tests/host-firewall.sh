@@ -287,6 +287,9 @@ for range in 169.254.0.0/16 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/1
   expected4="$expected4
 EXCALIBASE-APP -d $range -j DROP"
 done
+# EXC-965: on by default under the project wildcard, so an env without the setting still holds function bridges to ports.
+expected4="$expected4
+EXCALIBASE-APP -i exnetz+ -j EXCALIBASE-FN"
 [ "$app4" = "$expected4" ] || fail "IPv4 app chain:
 $app4"
 app6=$(grep '^EXCALIBASE-APP' "$WORK/v6.rules")
@@ -302,7 +305,8 @@ EXCALIBASE-APP -d fc00::/7 -j DROP
 EXCALIBASE-APP -d 64:ff9b::/96 -j DROP
 EXCALIBASE-APP -d 64:ff9b:1::/48 -j DROP
 EXCALIBASE-APP -d 2002::/16 -j DROP
-EXCALIBASE-APP -d ff00::/8 -j DROP"
+EXCALIBASE-APP -d ff00::/8 -j DROP
+EXCALIBASE-APP -i exnetz+ -j EXCALIBASE-FN"
 [ "$app6" = "$expected6" ] || fail "IPv6 app chain:
 $app6"
 # The rules alone answer for it: the health check holds, and fails once one is gone.
@@ -592,5 +596,69 @@ grep -q 'excalibase-regsitry' "$WORK/out" || fail "the refusal does not name the
 reset
 echo 'excalibase-registry absent' >>"$WORK/bridges"
 closed_run excalibase-registry || fail "an absent closed network: $(cat "$WORK/out")"
+
+# EXC-965: function runtimes' bridges are under the project wildcard, and beyond what every project bridge may reach
+# they reach off the host only on the TCP ports the engine proxy wrote for each; one with no line reaches no port.
+fn_run() {
+  HOST_FIREWALL_PROJECT_BRIDGES=exnet+ HOST_FIREWALL_FUNCTION_BRIDGES=exnetz+ HOST_FIREWALL_FUNCTIONS_FILE="$WORK/functions" \
+    HOST_FIREWALL_EDGE_NETWORK=excalibase-edge run "$@"
+}
+fn_chain() { grep '^EXCALIBASE-FN' "$WORK/$1.rules" || true; }
+reset
+printf 'exnetza1b2c3d4e 443,8443\nexnetz0f9e8d7c6 80\n' >"$WORK/functions"
+fn_run || fail "function bridges: $(cat "$WORK/out")"
+for family in v4 v6; do
+  # Last in the app chain: DNS, the edge and the deny list come first, so this holds only the public internet to ports.
+  [ "$(grep '^EXCALIBASE-APP' "$WORK/$family.rules" | tail -1)" = "EXCALIBASE-APP -i exnetz+ -j EXCALIBASE-FN" ] ||
+    fail "$family: the function jump is not last in the app chain: $(grep '^EXCALIBASE-APP' "$WORK/$family.rules")"
+  [ "$(fn_chain $family)" = "EXCALIBASE-FN -i exnetza1b2c3d4e -p tcp --dport 443 -j RETURN
+EXCALIBASE-FN -i exnetza1b2c3d4e -p tcp --dport 8443 -j RETURN
+EXCALIBASE-FN -i exnetz0f9e8d7c6 -p tcp --dport 80 -j RETURN
+EXCALIBASE-FN -j DROP" ] || fail "$family function chain: $(fn_chain $family)"
+done
+fn_run check || fail "check with function bridges: $(cat "$WORK/out")"
+# Without the setting the default holds function bridges closed: no functions file, no port.
+reset
+rm -f "$WORK/functions"
+fenced "" || fail "fenced: $(cat "$WORK/out")"
+[ "$(fn_chain v4)" = "EXCALIBASE-FN -j DROP" ] || fail "the default let function bridges out: $(fn_chain v4)"
+# Only an explicit off writes nothing of it, and does not even read a functions file.
+reset
+echo 'not a line of ports' >"$WORK/functions"
+HOST_FIREWALL_FUNCTION_BRIDGES=off HOST_FIREWALL_PROJECT_BRIDGES=exnet+ HOST_FIREWALL_EDGE_NETWORK=excalibase-edge run ||
+  fail "function bridges off: $(cat "$WORK/out")"
+! grep -q 'EXCALIBASE-FN' "$WORK/v4.rules" || fail "a function chain with function bridges off"
+# A runtime removed with its network: the proxy drops its line, the check sees the chain stale, the next pass removes its ports.
+reset
+printf 'exnetza1b2c3d4e 443,8443\nexnetz0f9e8d7c6 80\n' >"$WORK/functions"
+fn_run || fail "function bridges: $(cat "$WORK/out")"
+printf 'exnetz0f9e8d7c6 80\n' >"$WORK/functions"
+if fn_run check; then fail "check passed with a removed runtime's ports still let through"; fi
+: >"$WORK/v4.calls"
+fn_run || fail "a runtime removed: $(cat "$WORK/out")"
+! grep -qxF -- '-w -I EXCALIBASE-FN 1 -j DROP' "$WORK/v4.calls" || fail "the function chain was closed to be refilled: running runtimes lost their ports"
+[ "$(fn_chain v4)" = "EXCALIBASE-FN -i exnetz0f9e8d7c6 -p tcp --dport 80 -j RETURN
+EXCALIBASE-FN -j DROP" ] || fail "after a removal: $(fn_chain v4)"
+# A firewall reload that flushed the chain, or took the jump away: the check fails and a pass puts both back.
+sed -i '/^EXCALIBASE-FN /d' "$WORK/v4.rules"
+if fn_run check; then fail "check passed with the function chain flushed"; fi
+fn_run || fail "put back: $(cat "$WORK/out")"
+grep -vxF "EXCALIBASE-APP -i exnetz+ -j EXCALIBASE-FN" "$WORK/v6.rules" >"$WORK/v6.n"; mv "$WORK/v6.n" "$WORK/v6.rules"
+if fn_run check; then fail "check passed with the function jump gone"; fi
+fn_run && fn_run check || fail "the jump was not put back: $(cat "$WORK/out")"
+# No file (the proxy has not written one, or the install has no function runtimes): no function bridge reaches any
+# port, and the firewall is still ready.
+rm "$WORK/functions"
+fn_run || fail "no functions file: $(cat "$WORK/out")"
+[ "$(fn_chain v4)" = "EXCALIBASE-FN -j DROP" ] || fail "no file let ports through: $(fn_chain v4)"
+fn_run check || fail "check with no functions file: $(cat "$WORK/out")"
+# Anything but a function bridge and its ports is never guessed at: not ready, and nothing written from it.
+for bad in 'exnetza1b2c3d4e 443 -j' 'exnetza1b2c3d4e 443,-j' 'exnetza1b2c3d4e 443,,80' 'exnet0a1b2c3d4e 443' 'exnetza1b2c3d4e 0' \
+  'exnetza1b2c3d4e 65536' 'exnetza1b2c3d4e 0443' 'exnetza1b2c3d4e 99999999999999999999' 'exnetza1b2c3d4e' 'exnetz;reboot 443' 'exnetza1b2c3d4e99 443'; do
+  reset
+  printf '%s\n' "$bad" >"$WORK/functions"
+  if fn_run; then fail "a bad functions file was accepted: $bad"; fi
+  ! grep -q -- '--dport' "$WORK/v4.calls" 2>/dev/null || ! grep -q 'EXCALIBASE-FN -i' "$WORK/v4.rules" || fail "a bad line reached iptables: $bad"
+done
 
 echo "host-firewall: ok"

@@ -156,7 +156,7 @@ func (h *Handler) readFence(ctx context.Context, name string) fenceReading {
 	if network.Internal && network.Options[gatewayModeIPv4] == gatewayIsolated && network.Options[gatewayModeIPv6] == gatewayIsolated && !network.hasGateway() {
 		return fenceReading{nothingToGuard: true}
 	}
-	return fenceReading{fenced: network.Options[bridgeNameOption] == ProjectBridgeName(name)}
+	return fenceReading{fenced: network.Options[bridgeNameOption] == h.policy.bridgeNameFor(name, network.Labels)}
 }
 
 // hasGateway: an address on the host, whatever was asked for (Docker 26 ignores the option).
