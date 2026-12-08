@@ -63,7 +63,7 @@ func (l *caddyCanaryLab) docker(args ...string) string {
 }
 
 // app starts one copy of a version, named as provisioning names app containers.
-func (l *caddyCanaryLab) app(version string, image string, replica int) string {
+func (l *caddyCanaryLab) app(version, image string, replica int) string {
 	name := l.prefix + shortHash(version, 8) + "-" + string(rune('0'+replica))
 	l.docker("run", "-d", "--name", name, "--network", l.network, imagepull.Mirrored(image))
 	l.made = append(l.made, name)
