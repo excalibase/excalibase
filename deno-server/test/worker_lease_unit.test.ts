@@ -1,5 +1,5 @@
-import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { isStuckWarmWorker, keepWhenWarm, leaseWorker } from "../runtime/worker_lease.ts";
+import { assertEquals, assertRejects } from "https://deno.land/std@0.224.0/assert/mod.ts";
+import { isStuckWarmWorker, keepWhenWarm, leaseWorker, reviveWarmWorker } from "../runtime/worker_lease.ts";
 import type { WorkerSpec } from "../runtime/worker_boot.ts";
 
 const spec = {} as WorkerSpec;
@@ -44,4 +44,31 @@ Deno.test("only the warm worker of a function with nothing else pending is stuck
   assertEquals(isStuckWarmWorker({ worker: warm, pending: new Map([[1, {}]]) }, warm), false);
   assertEquals(isStuckWarmWorker({ worker: warm, pending: new Map() }, other), false);
   assertEquals(isStuckWarmWorker({ worker: null, pending: new Map() }, other), false);
+});
+
+const warmFn = (over: Record<string, unknown> = {}) => ({ id: "f", worker: null as Worker | null, warming: null as Promise<Worker> | null, spec, attach: () => {}, ...over });
+
+Deno.test("an evicted warm function boots one new worker for concurrent requests and keeps it", async () => {
+  const fresh = fake("fresh");
+  let boots = 0;
+  const fn = warmFn();
+  const boot = () => { boots++; return Promise.resolve(fresh); };
+  const [a, b] = await Promise.all([reviveWarmWorker(fn, boot, () => true), reviveWarmWorker(fn, boot, () => true)]);
+  assertEquals([a, b, fn.worker, boots], [fresh, fresh, fresh, 1]);
+  assertEquals(fn.warming, null);
+});
+
+Deno.test("a worker revived for a function that was deleted meanwhile is stopped, not kept", async () => {
+  const fresh = fake("fresh");
+  const fn = warmFn();
+  await assertRejects(() => reviveWarmWorker(fn, () => Promise.resolve(fresh), () => false), Error, "function replaced or deleted");
+  assertEquals([fresh.stopped, fn.worker, fn.warming], [true, null, null]);
+});
+
+Deno.test("a failed revive reports the error and the next request tries again", async () => {
+  const fn = warmFn();
+  await assertRejects(() => reviveWarmWorker(fn, () => Promise.reject(new Error("boom")), () => true), Error, "boom");
+  assertEquals(fn.warming, null);
+  const fresh = fake("fresh");
+  assertEquals(await reviveWarmWorker(fn, () => Promise.resolve(fresh), () => true), fresh);
 });

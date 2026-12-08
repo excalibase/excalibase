@@ -39,6 +39,14 @@ and at most `EXCALIBASE_MAX_QUEUED_REQUESTS` (default 4 per slot) may wait; past
 either the runtime answers `503` with `Retry-After: 1`. A bigger bundle costs
 more memory per worker.
 
+A warm function's worker does not stay forever. After `EXCALIBASE_WARM_IDLE_TTL_MS`
+(default 600000, ten minutes) with no request running and nothing heard from the
+worker, the runtime stops it and the next request boots a new one, which starts
+with empty module state like a fresh deploy. A worker that is busy is never
+stopped; a value that is not a positive number stops the runtime from starting.
+Work a warm function does in the background without logging or calling anything
+looks idle, so keep such work in a cron or scheduled function.
+
 The Cache API (`caches`) and nested workers (`Worker`) are not available in
 functions. Deleting a global is not a sandbox boundary, though: a worker made
 some other way starts with fresh globals. What actually turns the cache off is

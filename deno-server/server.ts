@@ -45,7 +45,8 @@ import { logEntryFrom, projectIdOf, settleReply } from "./runtime/worker_message
 import { rpcFailure, serveRpc } from "./runtime/worker_rpc.ts";
 import { createRequestWorkers } from "./runtime/request_workers.ts";
 import { memoryBudget, positiveNumber } from "./runtime/worker_budget.ts";
-import { isStuckWarmWorker, keepWhenWarm, leaseWorker, type WorkerLease } from "./runtime/worker_lease.ts";
+import { isStuckWarmWorker, keepWhenWarm, leaseWorker, reviveWarmWorker, type WorkerLease } from "./runtime/worker_lease.ts";
+import { createIdleTimer, type IdleTimer, warmIdleTtlMs } from "./runtime/idle_timer.ts";
 import { busyResponse } from "./runtime/worker_slots.ts";
 import { bootWorker, handleWorkerCrash, terminateQuietly, UserCodeError, type WorkerSpec, wireWorker } from "./runtime/worker_boot.ts";
 import { runXFailure, runXTargetError, withoutCrashDetail } from "./runtime/invoke_errors.ts";
@@ -104,6 +105,13 @@ interface ScriptMetadata {
   // The long-lived worker of a warm function; null when each invocation
   // starts its own (EXC-336, see Isolation).
   worker: Worker | null;
+  // EXC-339: the boot of a new worker after the idle one was evicted, shared by the requests waiting for it.
+  warming: Promise<Worker> | null;
+  // Requests between taking the worker and giving it back; an idle worker has none.
+  leased: number;
+  // Evicts the warm worker when it sits idle; null for a function that is not warm.
+  idle: IdleTimer | null;
+  revive?: () => Promise<Worker>;
   spec: WorkerSpec;
   // Wires a worker of this function to the permanent handlers.
   attach: (worker: Worker) => void;
@@ -149,6 +157,7 @@ const MAX_INVOKE_BODY = 1024 * 1024; // 1 MB
 const MAX_SCRIPTS = 100;
 const INVOKE_TIMEOUT_MS = positiveNumber(Deno.env.get("EXCALIBASE_INVOKE_TIMEOUT_MS"), 30_000, "EXCALIBASE_INVOKE_TIMEOUT_MS");
 const WORKER_INIT_TIMEOUT_MS = 5_000;
+const WARM_IDLE_TTL_MS = warmIdleTtlMs(Deno.env);
 // Allow dot so the Go side's runtime id (`projectId__moduleName.exportName`)
 // can register the parity-sweep `db.insert` / `db.find` bundle ids.
 // Provisioning's `f.RuntimeID()` is `${projectID}__${f.ID}` and `f.ID` is
@@ -1492,7 +1501,7 @@ class FunctionRuntime {
     const attach = (target: Worker): void => wireWorker(target, route, onCrash);
     const meta: ScriptMetadata = {
       id,
-      worker: warmWorker, spec, attach,
+      worker: warmWorker, warming: null, leased: 0, idle: null, spec, attach,
       createdAt: new Date(),
       invocations: 0,
       pending: new Map(),
@@ -1509,6 +1518,8 @@ class FunctionRuntime {
       const msg = e.data;
       const worker = e.target as Worker;
       if (!msg) return;
+      // Anything a worker says, such as a log line or a call it makes, shows it is not idle.
+      meta.idle?.touch();
 
       if (msg.type === "log") {
         appendLog(meta.logs, logEntryFrom(msg, Date.now()), LOG_RING_SIZE);
@@ -1563,9 +1574,15 @@ class FunctionRuntime {
 
     // Permanent error handler: a crash fails the worker's in-flight requests.
     const onCrash = (crashed: Worker, err: ErrorEvent): void => {
-      if (handleWorkerCrash(meta, crashed, err)) this.scripts.delete(id);
+      if (handleWorkerCrash(meta, crashed, err)) {
+        meta.idle?.cancel();
+        this.scripts.delete(id);
+      }
     };
-    if (warmWorker) attach(warmWorker);
+    if (warmWorker) {
+      attach(warmWorker);
+      this.watchIdle(meta);
+    }
 
     metrics.deploysTotal++;
     console.log(`[runtime] deployed ${id} (${Object.keys(secrets).length} secrets)`);
@@ -1584,10 +1601,33 @@ class FunctionRuntime {
     throw err;
   }
 
+  // EXC-339: gives up a warm worker nobody used for the TTL. A request starting after
+  // that revives it. The check runs in the timer callback itself, so a request
+  // cannot arrive between "idle" and "stopped".
+  private watchIdle(meta: ScriptMetadata): void {
+    const isBusy = () => meta.leased > 0 || meta.pending.size > 0 || meta.warming !== null;
+    const evict = () => {
+      if (this.scripts.get(meta.id) !== meta || !meta.worker) return;
+      console.log(`[runtime] evicting idle warm worker ${meta.id}`);
+      terminateQuietly(meta.worker, "idle worker");
+      meta.worker = null;
+    };
+    const idle = createIdleTimer(WARM_IDLE_TTL_MS, isBusy, evict);
+    meta.idle = idle;
+    meta.revive = () =>
+      reviveWarmWorker(meta, (spec) => bootWorker(spec).then((booted) => booted.worker), () => this.scripts.get(meta.id) === meta)
+        .then((worker) => {
+          idle.start();
+          return worker;
+        });
+    idle.start();
+  }
+
   // retire stops the version a successful deploy replaced.
   private retire(id: string, replaced: ScriptMetadata | undefined): void {
     this.refusals.clear(id);
     if (!replaced) return;
+    replaced.idle?.cancel();
     if (replaced.worker) terminateQuietly(replaced.worker, "replaced worker");
   }
 
@@ -1631,6 +1671,8 @@ class FunctionRuntime {
 
     let res: InvokeResponse;
     let lease: WorkerLease | null = null;
+    script.leased++;
+    script.idle?.touch();
     try {
       lease = await leaseWorker(script, requestWorkers);
       const worker = lease.worker;
@@ -1649,6 +1691,7 @@ class FunctionRuntime {
           if (isStuckWarmWorker(script, worker)) {
             console.error(`[runtime] terminating stuck worker ${id} (no pending requests after timeout)`);
             terminateQuietly(worker, "stuck worker");
+            script.idle?.cancel();
             this.scripts.delete(id);
           }
         }, INVOKE_TIMEOUT_MS);
@@ -1660,6 +1703,8 @@ class FunctionRuntime {
       throw err;
     } finally {
       lease?.release();
+      script.leased--;
+      script.idle?.touch();
     }
 
     // A v2 handler that threw is reported as a 200 envelope from the worker
@@ -1691,6 +1736,7 @@ class FunctionRuntime {
     const refused = this.refusals.clear(id);
     const script = this.scripts.get(id);
     if (!script) return refused;
+    script.idle?.cancel();
     if (script.worker) terminateQuietly(script.worker, "deleted worker");
     requestWorkers.stopAll(id);
     // Their workers are gone, so no reply will come: fail the requests now, not at the timeout.

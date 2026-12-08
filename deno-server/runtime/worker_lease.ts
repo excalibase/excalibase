@@ -8,6 +8,8 @@ interface LeasableFunction {
   worker: Worker | null;
   spec: WorkerSpec;
   attach: (worker: Worker) => void;
+  // Set for a warm function: boots its worker again after it was evicted for being idle.
+  revive?: () => Promise<Worker>;
 }
 
 export interface WorkerLease {
@@ -24,6 +26,7 @@ export async function leaseWorker(
   pool: Pick<RequestWorkers, "start" | "end">,
 ): Promise<WorkerLease> {
   if (fn.worker) return { worker: fn.worker, release: () => {} };
+  if (fn.revive) return { worker: await fn.revive(), release: () => {} };
   const worker = await pool.start(fn.id, fn.spec, fn.attach);
   return { worker, release: () => pool.end(fn.id, worker) };
 }
@@ -41,4 +44,30 @@ export function isStuckWarmWorker(
   worker: Worker,
 ): boolean {
   return fn.worker === worker && fn.pending.size === 0;
+}
+
+/**
+ * EXC-339: a warm function whose idle worker was evicted gets a new one. Requests
+ * that arrive while it boots share it. A function deleted or redeployed meanwhile
+ * does not get it: nobody would stop it.
+ */
+export function reviveWarmWorker(
+  fn: { worker: Worker | null; warming: Promise<Worker> | null; spec: WorkerSpec; attach: (worker: Worker) => void },
+  boot: (spec: WorkerSpec) => Promise<Worker>,
+  isCurrent: () => boolean,
+): Promise<Worker> {
+  fn.warming ??= boot(fn.spec)
+    .then((worker) => {
+      if (!isCurrent()) {
+        terminateQuietly(worker, "worker of a replaced function");
+        throw new Error("function replaced or deleted while its worker was starting");
+      }
+      fn.worker = worker;
+      fn.attach(worker);
+      return worker;
+    })
+    .finally(() => {
+      fn.warming = null;
+    });
+  return fn.warming;
 }

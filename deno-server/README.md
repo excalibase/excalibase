@@ -218,6 +218,7 @@ curl -X POST http://localhost:24006/invoke/hello \
 | Max invoke body | 1 MB | Refused with 413 via `Content-Length` before reading |
 | Invoke timeout | 30 s | Worker killed on timeout |
 | Worker init timeout | 5 s | Orphan worker is `terminate()`'d |
+| Warm worker idle TTL | 10 min (`EXCALIBASE_WARM_IDLE_TTL_MS`, a positive number of ms; anything else stops the runtime from starting) | A warm function's worker is stopped after that long with no request and no message from it; the next request boots a new one, so module state starts empty. Never while a request is running |
 | Concurrent invokes | as many fresh workers as the container memory holds (override `EXCALIBASE_MAX_REQUEST_WORKERS`); a warm function is unlimited per worker | Further requests wait up to 10 s and the queue is bounded; past either: 503 with `Retry-After` |
 
 ### Worker permissions (per-script V8 isolate)
