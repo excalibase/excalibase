@@ -8,9 +8,9 @@ import (
 )
 
 // EXC-919: a canary is a blue-green deploy that stops half way, so it needs blue-green on. Its extra copies are
-// not billed yet, so an install that burns credit gets no canary rather than free compute. A single host routes
+// billed as a surge, so an install that burns credit without surge billing gets no canary rather than free compute. A single host routes
 // a share too.
-func TestDarkFeatures_CanaryNeedsBlueGreenAndNoCreditBurn(t *testing.T) {
+func TestDarkFeatures_CanaryNeedsBlueGreenAndItsCopiesBilled(t *testing.T) {
 	cases := []struct {
 		mode string
 		on   []features.Feature
@@ -19,6 +19,7 @@ func TestDarkFeatures_CanaryNeedsBlueGreenAndNoCreditBurn(t *testing.T) {
 		{"kubernetes", []features.Feature{features.AppCanary, features.AppBlueGreen}, true},
 		{"kubernetes", []features.Feature{features.AppCanary}, false},
 		{"kubernetes", []features.Feature{features.AppCanary, features.AppBlueGreen, features.CreditBurn}, false},
+		{"kubernetes", []features.Feature{features.AppCanary, features.AppBlueGreen, features.CreditBurn, features.AppSurgeBilling}, true},
 		{"docker", []features.Feature{features.AppCanary, features.AppBlueGreen}, true},
 	}
 	for _, tc := range cases {

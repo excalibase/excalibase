@@ -44,7 +44,7 @@ func (d *Deploy) Promoting() bool {
 // UnavailableCanaryPercent: the app's copies cannot give a share near the one asked for, so it rolled.
 const UnavailableCanaryPercent = "strategy-unavailable: canary-percent-unreachable"
 
-// UnavailableCanaryUnbilled: the install burns credit and the canary's extra copies are not billed, so the deploy
+// UnavailableCanaryUnbilled: the install burns credit without surge billing, so the canary's extra copies cannot be billed and the deploy
 // runs as a rolling one rather than give compute away.
 const UnavailableCanaryUnbilled = "strategy-unavailable: canary-unbilled"
 

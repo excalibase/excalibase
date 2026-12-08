@@ -26,7 +26,7 @@ const UNAVAILABLE: Record<string, string> = {
   'strategy-unavailable: canary-percent-unreachable':
     "the canary share cannot be reached with the app's copies",
   'strategy-unavailable: canary-unbilled':
-    "this install bills credit and cannot bill a canary's extra copies yet",
+    "this install bills credit, and billing for a canary's extra copies is off",
 };
 
 // Why a canary ended without a promote (EXC-919).

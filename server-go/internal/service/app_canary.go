@@ -54,8 +54,8 @@ func (s *AppDeployService) whyNotCanary(ctx context.Context, cfg apphost.DeployC
 	if !features.Enabled(ctx, s.flags, features.AppCanary) {
 		return apphost.UnavailableFlagOff
 	}
-	if features.Enabled(ctx, s.flags, features.CreditBurn) {
-		// Asked on every deploy, not only when the flags are read: an install that burns credit runs no canary.
+	if features.Enabled(ctx, s.flags, features.CreditBurn) && !s.surgeOn(ctx) {
+		// Asked on every deploy, not only when the flags are read: no canary whose copies cannot be billed.
 		return apphost.UnavailableCanaryUnbilled
 	}
 	if _, ok := s.runtime.(CanaryRuntime); !ok {
@@ -129,6 +129,7 @@ func (s *AppDeployService) removeCanary(ctx context.Context, namespace string, a
 	if err := canaries.CloseCanary(ctx, namespace, app.Name, app.ID); err != nil {
 		return fmt.Errorf("stop sending the canary traffic: %w", err)
 	}
+	s.closeSurge(ctx, app.ProjectID, app.ID)
 	if err := slots.DiscardAppSlot(ctx, namespace, app.Name, app.ID, slot); err != nil {
 		// The copies get no traffic now; the standby sweep stamps and stops copies that run unrouted.
 		log.Printf("app %s: remove the canary's copies, the standby sweep will: %v", app.ID, err)
@@ -236,6 +237,7 @@ func (s *AppDeployService) openUnderLease(ctx context.Context, deploy *apphost.D
 	deploy.Status, deploy.FailureReason, deploy.FinishedAt = apphost.DeployStatusCanary, "", nil
 	s.saveReport(deploy, &apphost.DeployReport{Strategy: &apphost.StrategyReport{Kind: apphost.StrategyCanary, Phase: apphost.PhaseCanary,
 		CanaryPercent: run.plan.canary.percent, CanaryCopies: int(run.plan.canary.copies), CanaryUntil: &until}})
+	s.billCanary(ctx, deploy, int(run.plan.canary.copies), until)
 	return nil
 }
 
@@ -302,6 +304,7 @@ func (s *AppDeployService) abortCanaryHeld(ctx context.Context, app *apphost.App
 	if _, err := s.deploys.FinishCanary(deploy.ID, apphost.DeployStatusAborted, "", time.Now().UTC(), ""); err != nil {
 		return fmt.Errorf("record the aborted canary: %w", err)
 	}
+	s.closeSurge(ctx, app.ProjectID, app.ID)
 	s.reportCanaryEnd(app, deploy.ID, reason)
 	s.restoreServingImage(app, deploy)
 	return nil

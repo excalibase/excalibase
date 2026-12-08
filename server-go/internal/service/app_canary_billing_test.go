@@ -1,0 +1,159 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/excalibase/provisioning-poc/internal/apphost"
+	"github.com/excalibase/provisioning-poc/internal/features"
+	"github.com/excalibase/provisioning-poc/internal/k8s"
+	"github.com/excalibase/provisioning-poc/internal/planbudget"
+)
+
+// billedCanary is a canary app on an install that burns credit and bills surge windows.
+func billedCanary(t *testing.T) (*AppDeployService, *fakeDeployStore, *k8s.MockClient, *apphost.App, *fakeSurge) {
+	t.Helper()
+	svc, deploys, kube, app := canaryService(t, func(a *apphost.App) { a.Status = apphost.StatusRunning })
+	recorder := &fakeSurge{}
+	svc.SetSurgeRecorder(recorder)
+	svc.SetFeatureFlags(features.NewStatic(features.AppBlueGreen, features.AppCanary, features.CreditBurn, features.AppSurgeBilling))
+	return svc, deploys, kube, app, recorder
+}
+
+func lastWindow(t *testing.T, recorder *fakeSurge) apphost.SurgeWindow {
+	t.Helper()
+	opened, _, _ := recorder.snapshot()
+	if len(opened) == 0 {
+		t.Fatal("no window was opened")
+	}
+	return opened[len(opened)-1]
+}
+
+func wantCopies(t *testing.T, window apphost.SurgeWindow, deploy *apphost.Deploy, copies int) {
+	t.Helper()
+	size, err := planbudget.ReservedCopies(deploy.Config.Tier, copies)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if window.CPUMilli != size.CPUMilli || window.MemoryBytes != size.MemoryBytes {
+		t.Errorf("window bills %dm/%dB, want %d copies (%dm/%dB)", window.CPUMilli, window.MemoryBytes, copies, size.CPUMilli, size.MemoryBytes)
+	}
+}
+
+// ended reports whether the last thing written for the app was the end of its window.
+func ended(recorder *fakeSurge, app *apphost.App) bool {
+	_, _, events := recorder.snapshot()
+	return len(events) > 0 && events[len(events)-1] == "close:"+app.ID
+}
+
+func TestCanaryBilling_ItsCopiesAreBilledUntilItsHoldEnds(t *testing.T) {
+	svc, deploys, kube, app, recorder := billedCanary(t)
+	deploy := runningCanary(t, svc, deploys, kube, app)
+	window := lastWindow(t, recorder)
+	wantCopies(t, window, deploy, 1)
+	if until := deploy.Spec.Report.Strategy.CanaryUntil; !window.Until.Equal(*until) {
+		t.Errorf("billed until %v, the hold ends %v", window.Until, until)
+	}
+}
+
+func TestCanaryBilling_EveryEndOfTheCanaryEndsIt(t *testing.T) {
+	for name, stop := range map[string]func(*AppDeployService, *apphost.App, string) error{
+		"abort": func(svc *AppDeployService, app *apphost.App, id string) error {
+			_, err := svc.AbortCanary(context.Background(), app.ProjectID, app.ID, id)
+			return err
+		},
+		"abort of one the cluster lost": func(svc *AppDeployService, app *apphost.App, id string) error {
+			if err := svc.runtime.(CanaryRuntime).CloseCanary(context.Background(), testDeployNamespace, app.Name, app.ID); err != nil {
+				return err
+			}
+			_, err := svc.AbortCanary(context.Background(), app.ProjectID, app.ID, id)
+			return err
+		},
+		"hold": func(svc *AppDeployService, _ *apphost.App, _ string) error {
+			svc.SweepCanaries(context.Background(), time.Now().Add(time.Hour))
+			return nil
+		},
+		"pause": func(svc *AppDeployService, app *apphost.App, _ string) error {
+			_, err := svc.PauseApp(context.Background(), app.ProjectID, app.ID)
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			svc, deploys, kube, app, recorder := billedCanary(t)
+			deploy := runningCanary(t, svc, deploys, kube, app)
+			if err := stop(svc, app, deploy.ID); err != nil {
+				t.Fatal(err)
+			}
+			if !ended(recorder, app) {
+				t.Errorf("the canary is billed on: %v", recorder.events)
+			}
+		})
+	}
+}
+
+func TestCanaryBilling_APlainDeployOverACanaryEndsItsWindow(t *testing.T) {
+	svc, deploys, kube, app, recorder := billedCanary(t)
+	runningCanary(t, svc, deploys, kube, app)
+	svc.SetFeatureFlags(features.NewStatic(features.CreditBurn, features.AppSurgeBilling)) // the next deploy rolls
+	secondDeploy(t, svc, app)
+	if !ended(recorder, app) {
+		t.Errorf("the replaced canary is billed on: %v", recorder.events)
+	}
+}
+
+func TestCanaryBilling_APromoteBillsTheFullSetThenTheWarmOne(t *testing.T) {
+	svc, deploys, kube, app, recorder := billedCanary(t)
+	deploy := runningCanary(t, svc, deploys, kube, app)
+	if _, err := svc.PromoteCanary(context.Background(), app.ProjectID, app.ID, deploy.ID, appVersionOf(t, svc, app)); err != nil {
+		t.Fatal(err)
+	}
+	opened, _, _ := recorder.snapshot()
+	if len(opened) != 3 {
+		t.Fatalf("windows %+v, want the canary, its growth and the warm set", opened)
+	}
+	wantCopies(t, opened[1], deploy, 3)
+	warm := opened[2]
+	if warm.DeployID != deploy.ID || !warm.Until.Equal(*deploys.getByID(deploy.ID).Spec.Report.Strategy.StandbyUntil) {
+		t.Errorf("warm window %+v", warm)
+	}
+	keys := map[string]bool{}
+	for _, window := range opened {
+		keys[window.DeployID] = true
+	}
+	if len(keys) != 3 {
+		t.Errorf("windows share a key, so the store would drop one: %v", keys)
+	}
+}
+
+func TestCanaryBilling_APromoteThatEndsBillsTheCanaryAgain(t *testing.T) {
+	svc, deploys, kube, app, recorder := billedCanary(t)
+	deploy := runningCanary(t, svc, deploys, kube, app)
+	kube.SetSlotError("flip", errors.New("refused"))
+	if _, err := svc.PromoteCanary(context.Background(), app.ProjectID, app.ID, deploy.ID, appVersionOf(t, svc, app)); err != nil {
+		t.Fatal(err)
+	}
+	wantCopies(t, lastWindow(t, recorder), deploy, 1)
+	if ended(recorder, app) {
+		t.Error("a canary that still runs is not billed")
+	}
+}
+
+func TestCanaryBilling_NoCanaryUnderCreditBurnWithoutSurgeBilling(t *testing.T) {
+	for name, set := range map[string]func(*AppDeployService){
+		"flag off": func(svc *AppDeployService) {
+			svc.SetFeatureFlags(features.NewStatic(features.AppBlueGreen, features.AppCanary, features.CreditBurn))
+		},
+		"nowhere to record": func(svc *AppDeployService) { svc.SetSurgeRecorder(nil) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			svc, deploys, kube, app, _ := billedCanary(t)
+			set(svc)
+			deploy := deploys.getByID(secondDeploy(t, svc, app).ID)
+			if kube.CanaryOf(testDeployNamespace, app.Name) != nil || deploy.Spec.Report.Strategy.Unavailable != apphost.UnavailableCanaryUnbilled {
+				t.Errorf("report %+v", deploy.Spec.Report.Strategy)
+			}
+		})
+	}
+}

@@ -44,14 +44,14 @@ function canaryDeploy(status: Deploy['status'] = 'canary'): Deploy {
 }
 
 // The page shows the app at version 9 (seeded in mount); a read now answers 10: a change made after the user saw it.
-function config(on: boolean) {
+function config(on: boolean, more: Record<string, boolean> = {}) {
   vi.mocked(api.get).mockImplementation((url: string) =>
     url === '/config'
       ? Promise.resolve({
           data: {
             deploymentMode: 'cloud',
             appHosting: true,
-            features: { app_blue_green: true, app_canary: on },
+            features: { app_blue_green: true, app_canary: on, ...more },
           },
         } as never)
       : url === '/projects/p1/apps/a1'
@@ -135,6 +135,18 @@ describe('CanaryBanner (EXC-919)', () => {
     };
     mount(deploy);
     expect(screen.getByTestId('strategy-line')).toHaveTextContent(/deploy again to write it/);
+  });
+
+  test.each([
+    ['a metered install that bills them', { creditburn: true, app_surge_billing: true }, true],
+    ['an install that is not metered', { app_surge_billing: true }, false],
+  ])('says its copies are billed on %s: %s', async (_, more, billed) => {
+    config(true, more);
+    mount(canaryDeploy());
+    await screen.findByTestId('canary-promote-ask'); // the config has loaded
+    const banner = screen.getByTestId('canary-banner');
+    if (billed) expect(banner).toHaveTextContent(/billed to your credit/i);
+    else expect(banner).not.toHaveTextContent(/billed/i);
   });
 
   test('abort works even after the install switched canary off', async () => {

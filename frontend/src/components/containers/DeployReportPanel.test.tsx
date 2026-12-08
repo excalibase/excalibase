@@ -185,7 +185,7 @@ describe('DeployReportPanel strategy (EXC-918)', () => {
         })}
       />,
     );
-    expect(screen.getByTestId('strategy-line')).toHaveTextContent(/cannot bill a canary/i);
+    expect(screen.getByTestId('strategy-line')).toHaveTextContent(/billing for a canary's extra copies is off/i);
   });
 
   test('an aborted blue-green deploy says the old version never stopped serving', () => {

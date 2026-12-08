@@ -161,6 +161,8 @@ func (s *AppDeployService) switchToCanary(ctx context.Context, deploy *apphost.D
 		}
 		s.markOldSlot(ctx, run, until)
 	}
+	s.closeSurge(ctx, deploy.ProjectID, deploy.AppID)
+	s.recordWarmCopies(ctx, deploy, run, until)
 	s.stopOldSlotWhenNothingIsKept(ctx, deploy, run)
 	now := time.Now().UTC()
 	if _, recordErr := s.deploys.FinishCanary(deploy.ID, apphost.DeployStatusSucceeded, "", now, apphost.StatusAfterDeploy(true, deploy.Config.Replicas, true)); recordErr != nil {
