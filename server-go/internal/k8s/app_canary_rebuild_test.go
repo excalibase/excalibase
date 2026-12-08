@@ -2,6 +2,8 @@ package k8s
 
 import (
 	"context"
+	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -17,9 +19,49 @@ func deleteAppService(t *testing.T, c *Client, name string) {
 	}
 }
 
+// runningCanaries answers as the deploy history would with these deploys running as canaries.
+func runningCanaries(ids ...string) CanaryStatus {
+	return func(_ context.Context, deployID string) (bool, error) { return slices.Contains(ids, deployID), nil }
+}
+
+// A promote that died between moving the traffic and clearing the hold left a Deployment that claims to be a canary:
+// naming the other slot live would serve from copies a standby's end removes.
+func TestRecreatedService_RebuildsNothingForADeployThatIsNoCanary(t *testing.T) {
+	for name, status := range map[string]CanaryStatus{"promoted or aborted": runningCanaries(), "nobody to ask": nil} {
+		t.Run(name, func(t *testing.T) {
+			c, clientset := newLifecycleFakeClient()
+			convergeSlots(clientset)
+			c.SetCanaryStatus(status)
+			app := fullApp()
+			openedCanary(t, c, app, time.Now().Add(time.Hour))
+			deleteAppService(t, c, app.Name)
+			if err := c.RestoreAppRoute(context.Background(), testNamespace, app, testRoute); err != nil {
+				t.Fatal(err)
+			}
+			annotations := readAppService(t, c, app).Annotations
+			if annotations[canarySlotAnnotation] != "" || annotations[liveSlotAnnotation] != "" {
+				t.Fatalf("a canary was rebuilt: %v", annotations)
+			}
+		})
+	}
+}
+
+func TestRecreatedService_IsNotMadeWhileItsCanaryCannotBeAskedAfter(t *testing.T) {
+	c, clientset := newLifecycleFakeClient()
+	convergeSlots(clientset)
+	c.SetCanaryStatus(func(context.Context, string) (bool, error) { return false, errors.New("database down") })
+	app := fullApp()
+	openedCanary(t, c, app, time.Now().Add(time.Hour))
+	deleteAppService(t, c, app.Name)
+	if err := c.RestoreAppRoute(context.Background(), testNamespace, app, testRoute); err == nil {
+		t.Fatal("guessed whether a canary runs")
+	}
+}
+
 func TestRecreatedService_RebuildsTheLiveCanaryFromItsDeployment(t *testing.T) {
 	c, clientset := newLifecycleFakeClient()
 	convergeSlots(clientset)
+	c.SetCanaryStatus(runningCanaries(canaryDeployID))
 	app := fullApp()
 	openedCanary(t, c, app, time.Now().Add(time.Hour))
 	deleteAppService(t, c, app.Name)
@@ -45,10 +87,12 @@ func TestRecreatedService_RebuildsTheLiveCanaryFromItsDeployment(t *testing.T) {
 func TestRecreatedService_RefusesTwoDeploymentsThatBothClaimTheCanary(t *testing.T) {
 	c, clientset := newLifecycleFakeClient()
 	convergeSlots(clientset)
+	c.SetCanaryStatus(runningCanaries(canaryDeployID))
 	app := fullApp()
 	openedCanary(t, c, app, time.Now().Add(time.Hour))
 	if err := c.updateAppDeployment(context.Background(), testNamespace, AppSlotDeploymentName(app.Name, SlotBlue), func(dep *appsv1.Deployment) error {
 		dep.Annotations[canaryUntilAnnotation] = time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
+		dep.Annotations[appDeployAnnotation] = canaryDeployID
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -62,6 +106,7 @@ func TestRecreatedService_RefusesTwoDeploymentsThatBothClaimTheCanary(t *testing
 func TestCloseCanary_TakesTheHoldOffTheDeployment(t *testing.T) {
 	c, clientset := newLifecycleFakeClient()
 	convergeSlots(clientset)
+	c.SetCanaryStatus(runningCanaries(canaryDeployID))
 	app := fullApp()
 	openedCanary(t, c, app, time.Now().Add(time.Hour))
 	if err := c.CloseCanary(context.Background(), testNamespace, app.Name, app.ID); err != nil {

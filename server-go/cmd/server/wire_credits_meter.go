@@ -14,6 +14,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/email"
 	"github.com/excalibase/provisioning-poc/internal/features"
+	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/planbudget"
 	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/storage"
@@ -201,12 +202,19 @@ func surgeRecorder(cfg config.AppConfig, store any) (service.SurgeRecorder, erro
 	return recorder, nil
 }
 
+// canaryAsker is a cluster client that asks whether a deploy still runs as a canary.
+type canaryAsker interface{ SetCanaryStatus(k8s.CanaryStatus) }
+
 // wireAppStandby sets how long a blue-green switch keeps the old copies warm, and where the warm time is written to be billed.
-func wireAppStandby(cfg config.AppConfig, svc *service.AppDeployService, store any) {
+// It also lets the cluster client ask the deploy history which canaries run.
+func wireAppStandby(cfg config.AppConfig, svc *service.AppDeployService, store, kube any) {
 	svc.SetStandbyLimits(cfg.Standby.DefaultMinutes, cfg.Standby.MaxMinutes)
 	recorder, err := surgeRecorder(cfg, store)
 	if err != nil {
 		log.Fatal(err)
 	}
 	svc.SetSurgeRecorder(recorder)
+	if client, ok := kube.(canaryAsker); ok {
+		client.SetCanaryStatus(svc.IsCanary)
+	}
 }

@@ -165,3 +165,17 @@ func TestCanary_NoAbortIsRecordedWhileTheAppHasNoService(t *testing.T) {
 		t.Errorf("status %q", got)
 	}
 }
+
+func TestIsCanary_OnlyWhileTheHistorySaysSo(t *testing.T) {
+	svc, deploys, kube, app := canaryService(t, func(a *apphost.App) { a.Status = apphost.StatusRunning })
+	deploy := runningCanary(t, svc, deploys, kube, app)
+	if is, err := svc.IsCanary(context.Background(), deploy.ID); err != nil || !is {
+		t.Fatalf("running: %v %v", is, err)
+	}
+	if _, err := svc.AbortCanary(context.Background(), app.ProjectID, app.ID, deploy.ID); err != nil {
+		t.Fatal(err)
+	}
+	if is, err := svc.IsCanary(context.Background(), deploy.ID); err != nil || is {
+		t.Fatalf("aborted: %v %v", is, err)
+	}
+}

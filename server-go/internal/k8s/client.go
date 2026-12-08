@@ -35,14 +35,14 @@ type Client struct {
 	restConfig    *rest.Config
 	projectAccess ProjectAccess
 	gate          *accessGate
-	// backfill* are the boot backfill's own client: a larger API allowance for
-	// a short burst of calls, without raising it for everything else.
+	// backfill* are the boot backfill's own client, whose API allowance is larger.
 	backfillConfig    *rest.Config
 	backfillClientset kubernetes.Interface
 	accessPoll        time.Duration
 	accessTimeout     time.Duration
 	// storage holds every volume this client creates or grows to the platform's budget.
-	storage StorageReserver
+	storage      StorageReserver
+	canaryStatus CanaryStatus
 	// mysql says the MOCO operator is installed and its clusters count (EXC-631).
 	mysql bool
 	// diskExec runs df in a running app; nil is ExecInPod (tests replace it).
