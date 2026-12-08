@@ -44,6 +44,9 @@ const (
 // creates it; a watcher may only open it and read and write the keys of its own project.
 const NamesBucket = "WATCHER_PG_NAMES"
 
+// NamesSlot is the replication slot of the document watcher, which names its key in the names bucket; one per project.
+const NamesSlot = "cdc_documentdb"
+
 // OffsetsBucket is the bucket a MySQL watcher keeps its binlog resume offset in, under the keys <subject prefix>.<schema>.
 const OffsetsBucket = "WATCHER_MYSQL_OFFSETS"
 
@@ -56,10 +59,10 @@ const (
 const (
 	// subjectNamesStreamInfo is how a client opens the bucket: the info of the stream behind it.
 	subjectNamesStreamInfo = "$JS.API.STREAM.INFO.KV_" + NamesBucket
-	// namesKeyScope is the subject a key is written under, one project's keys only (documentdb.<subject prefix>.<slot>).
-	namesKeyScope = "$KV." + NamesBucket + ".documentdb.cdc.%s.>"
+	// namesKeyScope is the subject the project's one key is written under: documentdb.<subject prefix>.<slot>.
+	namesKeyScope = "$KV." + NamesBucket + ".documentdb.cdc.%s." + NamesSlot
 	// namesDirectGetScope is the direct get of the same keys; the key is part of the subject, so it can be scoped.
-	namesDirectGetScope = "$JS.API.DIRECT.GET.KV_" + NamesBucket + ".$KV." + NamesBucket + ".documentdb.cdc.%s.>"
+	namesDirectGetScope = "$JS.API.DIRECT.GET.KV_" + NamesBucket + ".$KV." + NamesBucket + ".documentdb.cdc.%s." + NamesSlot
 )
 
 // inboxPrefixRoot keeps every principal's request/reply inbox in its own
@@ -125,6 +128,8 @@ func PermissionsFor(principal, cdcStream string) (Permissions, error) {
 	if !ok {
 		return Permissions{}, fmt.Errorf("unknown NATS principal")
 	}
+	// Accepted: stream info of the CDC stream and of the two buckets answers any client with the subjects they hold
+	// (subjects_filter), so a watcher can list other projects' ids and key names, never values. Opening a bucket needs it.
 	// Tenant watcher: publish-only, and only beneath its own project
 	// prefix, plus its own keys of the names and offsets buckets. Subscribing is limited to
 	// its own JetStream ack inbox.

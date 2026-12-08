@@ -52,6 +52,9 @@ func TestTenantWatcherCannotTouchAnotherProjectsNamesMap(t *testing.T) {
 	for _, subject := range []string{
 		namesKeyPrefix + "beta.cdc_documentdb",
 		namesDirectGet + "beta.cdc_documentdb",
+		namesKeyPrefix + "alpha.cdc_documentdb.spam",
+		namesDirectGet + "alpha.cdc_documentdb.spam",
+		namesKeyPrefix + "alpha.another_slot",
 		namesKeyPrefix + "alpha-two.cdc_documentdb",
 		namesDirectGet + "alpha-two.cdc_documentdb",
 		"$KV.WATCHER_PG_NAMES.alpha.cdc_documentdb",

@@ -22,7 +22,7 @@ const DocumentDBWatcherPublication = "documentdb_watcher_pub"
 // DocumentDBWatcherSlot is the document watcher's replication slot. It
 // matches the watcher's default cleanup pattern (^cdc_) like the row
 // watcher's own, and lives in another database, so neither drops the other's.
-const DocumentDBWatcherSlot = "cdc_documentdb"
+const DocumentDBWatcherSlot = natsauth.NamesSlot
 
 // DocumentDBSlotOwnersTable is the watcher's slot owner registry in the
 // DocumentDB database, schema-qualified so no search_path decides it.

@@ -121,6 +121,7 @@ type namesFixture struct {
 	alpha        jetstream.KeyValue
 	offsets      jetstream.KeyValue
 	offsetsAdmin jetstream.KeyValue
+	watcherJS    jetstream.JetStream
 }
 
 func opContext() (context.Context, context.CancelFunc) {
@@ -130,25 +131,27 @@ func opContext() (context.Context, context.CancelFunc) {
 func newNamesFixture(t *testing.T) namesFixture {
 	t.Helper()
 	url := startScopedBus(t, "alpha", "beta")
+	runStreamInit(t, url)
 	admin := jetStreamOf(t, url, adminUser, adminSecret, "")
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	adminKV, err := admin.CreateKeyValue(ctx, jetstream.KeyValueConfig{Bucket: NamesBucket})
+	adminKV, err := admin.KeyValue(ctx, NamesBucket)
 	if err != nil {
-		t.Fatalf("provisioning creates the bucket: %v", err)
+		t.Fatalf("the stream init makes the names bucket: %v", err)
+	}
+	offsetsAdmin, err := admin.KeyValue(ctx, OffsetsBucket)
+	if err != nil {
+		t.Fatalf("the stream init makes the offsets bucket: %v", err)
 	}
 	if _, err := adminKV.Put(ctx, betaKey, []byte(betaPayload)); err != nil {
 		t.Fatalf("seed beta's key: %v", err)
-	}
-	offsetsAdmin, err := admin.CreateKeyValue(ctx, jetstream.KeyValueConfig{Bucket: OffsetsBucket})
-	if err != nil {
-		t.Fatalf("provisioning creates the offsets bucket: %v", err)
 	}
 	if _, err := offsetsAdmin.Put(ctx, offsetBetaKey, []byte(betaPayload)); err != nil {
 		t.Fatalf("seed beta's offset: %v", err)
 	}
 	return namesFixture{url: url, adminKV: adminKV, alpha: watcherBucket(t, url, "alpha", NamesBucket),
-		offsets: watcherBucket(t, url, "alpha", OffsetsBucket), offsetsAdmin: offsetsAdmin}
+		offsets: watcherBucket(t, url, "alpha", OffsetsBucket), offsetsAdmin: offsetsAdmin,
+		watcherJS: jetStreamOf(t, url, TenantWatcherPrincipal("alpha"), watcherPass, permsOrFatal(t, TenantWatcherPrincipal("alpha")).InboxPrefix)}
 }
 
 func (f namesFixture) ownKeyRoundTrips(t *testing.T) {
@@ -227,4 +230,6 @@ func TestScopedWatchersShareTheNamesBucketButNotEachOthersKeys(t *testing.T) {
 	t.Run("it cannot read another project's key", fixture.otherKeyCannotBeRead)
 	t.Run("it cannot create or delete a bucket", fixture.bucketsCannotBeCreatedOrDeleted)
 	t.Run("a mysql watcher's offset stays within its project", fixture.mysqlOffsetStaysWithinItsProject)
+	t.Run("a rollup publish cannot wipe another project's keys", fixture.rollupCannotWipeAnotherProject)
+	t.Run("writes stay within the exact key and a small size", fixture.writesStayWithinTheKeyAndTheSize)
 }
