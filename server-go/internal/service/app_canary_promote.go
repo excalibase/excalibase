@@ -160,7 +160,7 @@ func (s *AppDeployService) switchToCanary(ctx context.Context, deploy *apphost.D
 	s.stopOldSlotWhenNothingIsKept(ctx, deploy, run)
 	now := time.Now().UTC()
 	if _, recordErr := s.deploys.FinishCanary(deploy.ID, apphost.DeployStatusSucceeded, "", now, apphost.StatusAfterDeploy(true, deploy.Config.Replicas, true)); recordErr != nil {
-		return fmt.Errorf("%w: %v", errPromoteMoved, recordErr)
+		return fmt.Errorf(wrapWithCause, errPromoteMoved, recordErr)
 	}
 	previous := strategyOf(deploy)
 	strategy := apphost.StrategyReport{Kind: apphost.StrategyCanary, Phase: apphost.PhaseStandby, StandbyUntil: &until,
