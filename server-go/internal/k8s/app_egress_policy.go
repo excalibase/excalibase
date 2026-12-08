@@ -103,9 +103,7 @@ func buildAppEgressPolicy(namespace string, app *apphost.App, extraDenyCIDRs []s
 		allow = append(allow, appOwnDatabaseRule(), appOwnMySQLRule())
 		allow = append(allow, appContainerDatabaseRules(containerID)...)
 	}
-	if edge.configured() {
-		allow = append(allow, edge.ciliumEgressRule())
-	}
+	allow = append(allow, edge.ciliumEgressRules()...)
 	allow = append(allow, ciliumEgressRule{ToEntities: []string{worldEntity}})
 	deny := []ciliumEgressRule{appDeniedRangesRule(extraDenyCIDRs), appSMTPDenyRule()}
 	if preview {

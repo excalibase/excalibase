@@ -87,7 +87,10 @@ Besides the allowlist, a worker may reach:
 
 * the platform's public API host (`PUBLIC_BASE_URL`), when the operator has
   named the edge pods (`EDGE_NAMESPACE` / `EDGE_POD_LABELS` /
-  `EDGE_POD_PORTS`), so a function can call its own project's API;
+  `EDGE_POD_PORTS`), so a function can call its own project's API. On a
+  cluster of several nodes the host may resolve to another node, so the
+  operator also sets `EDGE_ON_NODES` (see
+  [the deployment settings](deployment/README.md));
 * the project's own database at the address `EXCALIBASE_DB_URL` names, on
   its port. The address is in-cluster, so it is granted to the worker
   directly, never through the allowlist (which refuses such names), and the
