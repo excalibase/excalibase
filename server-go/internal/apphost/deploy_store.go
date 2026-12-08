@@ -36,6 +36,9 @@ type DeployStore interface {
 	ReleaseWatch(id, owner string) error
 	// ListUnfinished returns every pending/rolling deploy, across projects.
 	ListUnfinished() ([]*Deploy, error)
+	// ListCanaries returns every deploy recorded as a running canary (EXC-919), across projects, so a record the
+	// cluster lost is still ended.
+	ListCanaries() ([]*Deploy, error)
 	ListByApp(projectID, appID string, limit int) ([]*Deploy, error)
 	GetLatest(projectID, appID string) (*Deploy, error)
 	// GetLastSucceeded is the newest succeeded entry however much history

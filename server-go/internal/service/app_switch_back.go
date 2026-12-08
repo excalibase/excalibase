@@ -125,7 +125,7 @@ func (s *AppDeployService) switchBackUnderLease(ctx context.Context, app *apphos
 		return SwitchBackResult{}, err
 	}
 	if pair.stage == stageToMove && app.Version != expectedVersion {
-		return SwitchBackResult{}, fmt.Errorf("%w: it is at version %d, not %d", apphost.ErrAppVersionConflict, app.Version, expectedVersion)
+		return SwitchBackResult{}, fmt.Errorf(msgAppVersionAt, apphost.ErrAppVersionConflict, app.Version, expectedVersion)
 	}
 	if err := s.admitFollow(app, pair); err != nil {
 		return SwitchBackResult{}, err

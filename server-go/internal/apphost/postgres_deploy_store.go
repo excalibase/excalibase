@@ -463,6 +463,24 @@ func (s *PostgresDeployStore) ListUnfinished() ([]*Deploy, error) {
 	return out, s.markClaimed(out)
 }
 
+// ListCanaries returns every deploy recorded as a running canary, oldest first.
+func (s *PostgresDeployStore) ListCanaries() ([]*Deploy, error) {
+	rows, err := s.db.Query(listCanaryDeploys, DeployStatusCanary)
+	if err != nil {
+		return nil, fmt.Errorf("list canary deploys: %w", err)
+	}
+	defer rows.Close()
+	out := make([]*Deploy, 0)
+	for rows.Next() {
+		deploy, err := scanDeploy(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, deploy)
+	}
+	return out, rows.Err()
+}
+
 // markClaimed flags the deploys some replica has claimed.
 func (s *PostgresDeployStore) markClaimed(deploys []*Deploy) error {
 	rows, err := s.db.Query(`SELECT id FROM app_deploys WHERE status IN ($1, $2) AND watch_owner IS NOT NULL`, DeployStatusPending, DeployStatusRolling)
@@ -567,6 +585,9 @@ const (
 	listUnfinishedDeploys = `SELECT id, app_id, project_id, revision, image, spec, config, redeploy_of, status, failure_reason,
        created_by, created_at, finished_at, kind, source, commit_sha, image_ref, digest
 FROM app_deploys WHERE status IN ($1, $2) ORDER BY created_at`
+	listCanaryDeploys = `SELECT id, app_id, project_id, revision, image, spec, config, redeploy_of, status, failure_reason,
+       created_by, created_at, finished_at, kind, source, commit_sha, image_ref, digest
+FROM app_deploys WHERE status = $1 ORDER BY created_at`
 	listAppDeploys = `SELECT id, app_id, project_id, revision, image, spec, config, redeploy_of, status, failure_reason,
        created_by, created_at, finished_at, kind, source, commit_sha, image_ref, digest
 FROM app_deploys WHERE project_id = $1 AND app_id = $2 ORDER BY revision DESC LIMIT $3`

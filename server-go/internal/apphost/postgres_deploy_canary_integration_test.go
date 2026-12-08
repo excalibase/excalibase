@@ -3,6 +3,7 @@
 package apphost_test
 
 import (
+	"os"
 	"testing"
 	"time"
 
@@ -91,5 +92,75 @@ func TestPGDeployStore_ANewDeployAbortsTheRunningCanary(t *testing.T) {
 		if d.ID == canary.ID {
 			t.Error("an aborted canary is listed as unfinished")
 		}
+	}
+}
+
+func TestPGDeployStore_ListCanariesReturnsOnlyRunningCanaries(t *testing.T) {
+	ensureProjects(t, "proj_canary_list")
+	app := sampleApp("proj_canary_list", "app_canary_list", "storefront")
+	if err := newPGAppStore(t).Create(app, 1); err != nil {
+		t.Fatalf("create app: %v", err)
+	}
+	store := apphost.NewPostgresDeployStore(sharedDB)
+	running := canaryDeploy(t, store, app.ProjectID, app.ID, "dev-1")
+	list, err := store.ListCanaries()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !hasDeploy(list, running.ID) {
+		t.Fatalf("the running canary %s is not listed", running.ID)
+	}
+	if _, err := store.FinishCanary(running.ID, apphost.DeployStatusAborted, "", time.Now().UTC(), ""); err != nil {
+		t.Fatal(err)
+	}
+	list, err = store.ListCanaries()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hasDeploy(list, running.ID) {
+		t.Error("an aborted canary is still listed")
+	}
+}
+
+func hasDeploy(list []*apphost.Deploy, id string) bool {
+	for _, d := range list {
+		if d.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+func TestPGDeployStore_RollbackIsRefusedWhileACanaryRuns(t *testing.T) {
+	ensureProjects(t, "proj_canary_down")
+	app := sampleApp("proj_canary_down", "app_canary_down", "storefront")
+	if err := newPGAppStore(t).Create(app, 1); err != nil {
+		t.Fatalf("create app: %v", err)
+	}
+	down, err := os.ReadFile("../storage/postgres/migrations/000174_app_deploy_canary.down.sql")
+	if err != nil {
+		t.Fatalf("read down migration: %v", err)
+	}
+	canaryDeploy(t, apphost.NewPostgresDeployStore(sharedDB), app.ProjectID, app.ID, "dev-1")
+	tx, err := sharedDB.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.Exec(string(down)); err == nil {
+		t.Fatal("rolled back while a canary still takes traffic")
+	}
+	_ = tx.Rollback()
+
+	tx, err = sharedDB.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.Exec(`UPDATE app_deploys SET status = 'aborted', finished_at = now() WHERE status = 'canary'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(string(down)); err != nil {
+		t.Fatalf("rollback with every canary ended: %v", err)
 	}
 }

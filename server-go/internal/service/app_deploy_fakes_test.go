@@ -194,6 +194,11 @@ type fakeDeployStore struct {
 	lastClaimOK time.Time
 	// releaseFailures is how many releases fail before one is accepted; released counts the accepted ones.
 	releaseFailures int
+	// onStatus, when set, runs as each status is written, before it lands; statusErr fails the writes of one status.
+	onStatus  func(id, status string)
+	statusErr map[string]error
+	// finishCanaryErr fails FinishCanary with nothing written.
+	finishCanaryErr error
 }
 
 type fakeClaim struct {
@@ -388,10 +393,16 @@ func (f *fakeDeployStore) Create(deploy *apphost.Deploy) error {
 }
 
 func (f *fakeDeployStore) UpdateStatus(id, status, failureReason string, finishedAt *time.Time) error {
+	if f.onStatus != nil {
+		f.onStatus(id, status)
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.updateErr != nil {
 		return f.updateErr
+	}
+	if err := f.statusErr[status]; err != nil {
+		return err
 	}
 	for _, d := range f.deploys {
 		if d.ID != id {
@@ -432,6 +443,9 @@ func (f *fakeDeployStore) FinishCanary(id, status, failureReason string, finishe
 	if f.updateErr != nil {
 		return false, f.updateErr
 	}
+	if f.finishCanaryErr != nil {
+		return false, f.finishCanaryErr
+	}
 	for _, d := range f.deploys {
 		if d.ID != id || d.Status != apphost.DeployStatusCanary {
 			continue
@@ -455,6 +469,22 @@ func (f *fakeDeployStore) UpdateReport(id string, report *apphost.DeployReport) 
 		}
 	}
 	return nil
+}
+
+func (f *fakeDeployStore) ListCanaries() ([]*apphost.Deploy, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
+	out := make([]*apphost.Deploy, 0)
+	for _, d := range f.deploys {
+		if d.Status == apphost.DeployStatusCanary {
+			copied := *d
+			out = append(out, &copied)
+		}
+	}
+	return out, nil
 }
 
 func (f *fakeDeployStore) ListUnfinished() ([]*apphost.Deploy, error) {

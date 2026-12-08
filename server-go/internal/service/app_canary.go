@@ -32,8 +32,12 @@ var (
 
 var errNoCanaryRuntime = errors.New("this runtime runs no canary")
 
-// msgReadSlotState wraps a failure to read the app's slots.
-const msgReadSlotState = "read which copy of the app serves: %w"
+// Messages used in more than one place.
+const (
+	msgReadSlotState = "read which copy of the app serves: %w"
+	msgAppVersionAt  = "%w: it is at version %d, not %d"
+	msgSweepApp      = "canary sweep: app %s: %v"
+)
 
 // canaryPlan is how a canary deploy runs: its copies, the share they take, and how long it may run.
 type canaryPlan struct {
@@ -187,19 +191,20 @@ func (s *AppDeployService) slotReady(ctx context.Context, deploy *apphost.Deploy
 	if !proceed {
 		return
 	}
-	s.setStatus(deploy, apphost.DeployStatusCanary, "", nil)
 	s.saveReport(deploy, &apphost.DeployReport{Strategy: &apphost.StrategyReport{Kind: apphost.StrategyCanary, Phase: apphost.PhaseCanary,
 		CanaryPercent: run.plan.canary.percent, CanaryCopies: int(run.plan.canary.copies), CanaryUntil: &until}})
 }
 
-// openUnderLease sends the canary its share while holding the app's lease, and lets it go before returning.
+// openUnderLease sends the canary its share and records the deploy as a canary, both under the app's lease, so a
+// sweep never sees a live canary whose deploy still reads rolling. A status that cannot be written takes the
+// traffic away again: the cluster never runs a canary the store does not know of.
 func (s *AppDeployService) openUnderLease(ctx context.Context, deploy *apphost.Deploy, run slotDeploy) (time.Time, bool, error) {
 	release, err := s.holdAppForDeploy(ctx, deploy.ProjectID, deploy.AppID)
 	if err != nil {
 		return time.Time{}, false, fmt.Errorf("the app was busy when the canary was ready to take traffic: %w", err)
 	}
 	defer release()
-	if !s.stillCurrent(deploy) {
+	if !s.stillCurrent(deploy) || s.fencedOut(deploy) {
 		return time.Time{}, false, nil
 	}
 	if err := s.checkStart(ctx, deploy.ProjectID); err != nil {
@@ -213,6 +218,10 @@ func (s *AppDeployService) openUnderLease(ctx context.Context, deploy *apphost.D
 	if err := canaries.OpenCanary(ctx, run.namespace, run.target.Name, run.app.ID, deploy.ID, run.plan.idle(), until); err != nil {
 		return time.Time{}, false, fmt.Errorf("send the canary its share of the traffic: %w", err)
 	}
+	if err := s.deploys.UpdateStatus(deploy.ID, apphost.DeployStatusCanary, "", nil); err != nil {
+		return time.Time{}, false, fmt.Errorf("record the canary, so its traffic was taken away again: %w", err)
+	}
+	deploy.Status, deploy.FailureReason, deploy.FinishedAt = apphost.DeployStatusCanary, "", nil
 	return until, true, nil
 }
 
@@ -260,6 +269,10 @@ func (s *AppDeployService) abortCanaryHeld(ctx context.Context, app *apphost.App
 	if err != nil {
 		return fmt.Errorf(msgReadSlotState, err)
 	}
+	if state.Live != "" && state.Deploys[state.Live] == deploy.ID {
+		// A promote moved traffic but its record failed: this version serves, so aborting it would undo the promote.
+		return errCanaryServes
+	}
 	if state.Canary != "" && state.Deploys[state.Canary] == deploy.ID {
 		if err := s.removeCanary(ctx, namespace, app, state.Canary); err != nil {
 			return err
@@ -300,7 +313,7 @@ func (s *AppDeployService) abortCanaryForStop(ctx context.Context, app *apphost.
 	if err != nil || latest == nil || latest.Status != apphost.DeployStatusCanary {
 		return
 	}
-	if err := s.abortCanaryHeld(ctx, app, latest, apphost.CanaryAbortStopped); err != nil {
+	if err := s.endCanaryRecord(ctx, app, latest, apphost.CanaryAbortStopped); err != nil {
 		log.Printf("app %s: end its canary before stopping it: %v", app.ID, err)
 	}
 }

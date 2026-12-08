@@ -63,7 +63,7 @@ func (s *AppDeployService) redeployWith(ctx context.Context, projectID, appID, d
 	expectedVersion *int, check func(*apphost.App, *apphost.Deploy) error) (*apphost.Deploy, error) {
 	return s.underLease(ctx, projectID, appID, func(app *apphost.App) (*apphost.Deploy, func(), error) {
 		if expectedVersion != nil && app.Version != *expectedVersion {
-			return nil, nil, fmt.Errorf("%w: it is at version %d, not %d", apphost.ErrAppVersionConflict, app.Version, *expectedVersion)
+			return nil, nil, fmt.Errorf(msgAppVersionAt, apphost.ErrAppVersionConflict, app.Version, *expectedVersion)
 		}
 		source, err := s.deploys.Get(projectID, appID, deployID)
 		if err != nil {

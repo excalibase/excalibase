@@ -39,7 +39,7 @@ func (s *AppDeployService) PromoteCanary(ctx context.Context, projectID, appID, 
 		return nil, err
 	}
 	if app.Version != expectedVersion {
-		return nil, fmt.Errorf("%w: it is at version %d, not %d", apphost.ErrAppVersionConflict, app.Version, expectedVersion)
+		return nil, fmt.Errorf(msgAppVersionAt, apphost.ErrAppVersionConflict, app.Version, expectedVersion)
 	}
 	ctx = context.WithoutCancel(ctx)
 	run, err := s.liveCanaryRun(ctx, app, deploy)
