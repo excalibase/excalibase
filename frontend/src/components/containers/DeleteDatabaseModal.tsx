@@ -1,3 +1,4 @@
+import { useEffect, useRef, type SyntheticEvent } from 'react';
 import { ConfirmModal } from '../ui/ConfirmModal';
 import { Button } from '../Button';
 import { useDatabaseSiblings, type DatabaseSiblings } from '../../api/projectDatabases';
@@ -99,36 +100,55 @@ interface UnknownProps {
 }
 
 // Shown while the project's databases are not known: nothing can be confirmed, because what goes depends on them.
-function Unknown({ open, onClose, failed, retry }: UnknownProps) {
-  if (!open) return null;
+function Unknown({ open, ...rest }: Readonly<UnknownProps>) {
+  return open ? <UnknownDialog {...rest} /> : null;
+}
+
+function UnknownDialog({ onClose, failed, retry }: Readonly<Omit<UnknownProps, 'open'>>) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  // showModal puts the dialog in the browser's top layer over a dimmed backdrop and keeps focus inside it.
+  useEffect(() => {
+    const element = dialog.current;
+    if (!element) return undefined;
+    if (!element.open) element.showModal();
+    return () => element.close();
+  }, []);
+  // Escape did nothing here before, and still does nothing: only Cancel leaves. A browser lets a page block Escape's
+  // cancel once per interaction, so a close that follows while the modal is still open is undone. A close event
+  // that arrives while the dialog is open again is a late one from StrictMode's close and reopen, and means nothing.
+  const keepOpen = (event: SyntheticEvent) => event.preventDefault();
+  const closed = () => {
+    const element = dialog.current;
+    if (element && !element.open && element.isConnected) element.showModal();
+  };
   return (
-    <div
-      role="dialog"
+    <dialog
+      ref={dialog}
+      onCancel={keepOpen}
+      onClose={closed}
       aria-label="Delete database"
       data-testid="delete-database-unknown"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60"
+      className="w-full max-w-md space-y-4 rounded-xl border border-border-primary bg-surface-card p-6 text-text-primary backdrop:bg-black/60"
     >
-      <div className="w-full max-w-md rounded-xl border border-border-primary bg-surface-card p-6 space-y-4">
-        <h3 className="text-lg font-semibold text-text-primary">Delete database</h3>
-        {failed ? (
-          <p role="alert" className="text-sm text-red-400">
-            The project&apos;s databases could not be read, so what a delete would remove is not
-            known. Try again.
-          </p>
-        ) : (
-          <p className="text-sm text-text-secondary">Reading the project&apos;s databases...</p>
-        )}
-        <div className="flex gap-3 justify-end">
-          <Button type="button" variant="secondary" onClick={onClose}>
-            Cancel
+      <h3 className="text-lg font-semibold text-text-primary">Delete database</h3>
+      {failed ? (
+        <p role="alert" className="text-sm text-red-400">
+          The project&apos;s databases could not be read, so what a delete would remove is not
+          known. Try again.
+        </p>
+      ) : (
+        <p className="text-sm text-text-secondary">Reading the project&apos;s databases...</p>
+      )}
+      <div className="flex gap-3 justify-end">
+        <Button type="button" variant="secondary" onClick={onClose}>
+          Cancel
+        </Button>
+        {failed && retry && (
+          <Button type="button" onClick={retry}>
+            Try again
           </Button>
-          {failed && retry && (
-            <Button type="button" onClick={retry}>
-              Try again
-            </Button>
-          )}
-        </div>
+        )}
       </div>
-    </div>
+    </dialog>
   );
 }

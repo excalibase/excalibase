@@ -94,7 +94,7 @@ function install() {
   });
 }
 
-function open(projectId: string, onConfirm = vi.fn()) {
+function open(projectId: string, onConfirm = vi.fn(), onClose = vi.fn()) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
@@ -103,7 +103,7 @@ function open(projectId: string, onConfirm = vi.fn()) {
           open
           project={{ projectId, projectName: projectId } as DatabaseInstance}
           legacyMessage={LEGACY_MESSAGE}
-          onClose={() => undefined}
+          onClose={onClose}
           onConfirm={onConfirm}
           loading={false}
         />
@@ -232,6 +232,33 @@ describe('DeleteDatabaseModal', () => {
     expect(await screen.findByTestId('delete-database-unknown')).toBeTruthy();
     expect(screen.queryByRole('button', { name: /^Delete/ })).toBeNull();
     expect(screen.queryByPlaceholderText('db-2')).toBeNull();
+  });
+
+  test('the unknown state is a modal dialog named Delete database; Cancel closes it, Escape does not, a late close is ignored', async () => {
+    world.listFails = true;
+    const onClose = vi.fn();
+    open('db-2', vi.fn(), onClose);
+    const dialog = await screen.findByRole('dialog', { name: 'Delete database' });
+    expect(dialog.tagName).toBe('DIALOG');
+    expect(dialog.getAttribute('data-testid')).toBe('delete-database-unknown');
+    const escape = new Event('cancel', { cancelable: true });
+    dialog.dispatchEvent(escape);
+    expect(escape.defaultPrevented).toBe(true);
+    dialog.dispatchEvent(new Event('close'));
+    expect((dialog as HTMLDialogElement).open).toBe(true);
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  test('the confirmation closes on Escape and confirms with the typed name', async () => {
+    const onClose = vi.fn();
+    const onConfirm = open('db-2', vi.fn(), onClose);
+    fireEvent.change(await screen.findByPlaceholderText('ledger'), { target: { value: 'ledger' } });
+    fireEvent.click(screen.getByRole('button', { name: /Delete database/ }));
+    expect(onConfirm).toHaveBeenCalledWith({ lastDatabase: false });
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   test('when the project cannot be read: an error and a retry, no confirmation', async () => {

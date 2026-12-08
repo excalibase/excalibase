@@ -16,6 +16,11 @@ export function projectPath(pathname: string, from: string, to: string): string 
   return `/project/${to}${rest}`;
 }
 
+function switcherLabel(projectId: string, siblings: ReturnType<typeof useKnownSiblings>): string {
+  if (!projectId) return 'Select project';
+  return siblings && siblings.others.length > 0 ? `${siblings.self.name} (${projectId})` : projectId;
+}
+
 export function ProjectSwitcher() {
   const projectId = useRouteProjectId();
   const navigate = useNavigate();
@@ -45,7 +50,7 @@ export function ProjectSwitcher() {
       >
         <Database className="w-4 h-4 text-purple-400" />
         <span className="text-text-primary font-medium max-w-[160px] truncate">
-          {projectId ? (siblings && siblings.others.length > 0 ? `${siblings.self.name} (${projectId})` : projectId) : 'Select project'}
+          {switcherLabel(projectId, siblings)}
         </span>
         <ChevronDown className={cn('w-3.5 h-3.5 text-text-tertiary transition-transform', open && 'rotate-180')} />
       </button>

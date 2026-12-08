@@ -219,7 +219,7 @@ function AddDatabaseForm({ containerId, holdsDatabase, onIssued, onCancel }: Add
       )}
       {needsName && (
         <label className="block space-y-1 text-sm text-text-secondary">
-          Database name
+          Database name{' '}
           <input
             data-testid="add-database-name"
             value={databaseName}
