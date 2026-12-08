@@ -23,6 +23,14 @@ Rules that keep this safe:
 - The floating `release-1.7` (and `main`) moves only while the built commit is
   still the branch tip, so a late run cannot move it backwards.
 
+## Pinned base images
+
+Base images in the Dockerfiles are pinned by digest, so a patched upstream image is not picked up by itself. Before a
+release, run `python3 scripts/image_digests.py --write`: it moves each pinned digest in the Dockerfiles and in the mirror list
+(`deploy/ci/mirror-images.txt`) to what its tag points to now, and nothing else. Then run the **Mirror images** workflow so the mirror holds the new
+digests before the PR merges. A nightly job runs `--check` and fails when a pin is more than 14 days behind or the registry
+cannot be read; it never writes or opens a PR.
+
 ## Patch release (for example 1.7.1)
 
 1. **Cut the branch** once per minor, from the last release tag, in each repo
