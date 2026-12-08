@@ -79,6 +79,7 @@ func shuffled(random *rand.Rand, specs []spec) []spec {
 
 func TestAddingADenyNeverAllowsMore(t *testing.T) {
 	random := rand.New(rand.NewSource(20261209))
+	covered := 0
 	for round := 0; round < 4000; round++ {
 		specs := randomSpecs(random)
 		before := build(t, specs)
@@ -89,12 +90,20 @@ func TestAddingADenyNeverAllowsMore(t *testing.T) {
 		grown := build(t, append([]spec{inside}, specs[1:]...))
 		for _, action := range propRequests {
 			for _, resource := range propResources {
-				was := allowed(before, action, resource)
-				if !was && (allowed(after, action, resource) || allowed(grown, action, resource)) {
+				if !allowed(before, action, resource) && (allowed(after, action, resource) || allowed(grown, action, resource)) {
 					t.Fatalf("round %d: a deny turned %s on %s from denied to allowed: %+v", round, action, resource, specs)
+				}
+				if oracleDenies(extra, action, resource) {
+					covered++
+					if got := Decide(after, action, resource); got.Allowed || got.Outcome != OutcomeExplicitDeny {
+						t.Fatalf("round %d: a deny that covers %s on %s did not decide it: %+v", round, action, resource, got)
+					}
 				}
 			}
 		}
+	}
+	if covered < 2000 {
+		t.Errorf("only %d random cases hit an added deny that covers the request; the inputs are too thin", covered)
 	}
 }
 

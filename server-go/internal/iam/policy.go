@@ -87,7 +87,8 @@ func (p *Policy) ID() string { return p.id }
 // Version is the version this form was compiled from.
 func (p *Policy) Version() int { return p.version }
 
-// DenyBearing is whether the policy was created with a deny statement. It is
+// DenyBearing is whether the policy has a deny statement, not whether that
+// deny still restricts anything: one that matches nothing still counts. It is
 // decided at creation and Revise refuses an edit that would change it.
 func (p *Policy) DenyBearing() bool { return p.denyBearing }
 
