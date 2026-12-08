@@ -105,7 +105,8 @@ func TestDroppingATableBreaks(t *testing.T) {
 			t.Errorf("%s %q: got %v", tc.engine, tc.sql, codes(findings))
 		}
 	}
-	if findings := Analyze(Postgres, "DROP INDEX i"); len(findings) != 0 {
+	// Dropping an index is a lock, not a break (EXC-970).
+	if findings := Analyze(Postgres, "DROP INDEX i"); len(findings) != 1 || findings[0].Code != CodeDropIndexBlocks {
 		t.Errorf("drop index flagged %v", codes(findings))
 	}
 }
