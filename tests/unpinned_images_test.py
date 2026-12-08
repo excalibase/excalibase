@@ -32,6 +32,8 @@ class UnpinnedImages(unittest.TestCase):
             "dockerfile with a flag": ("Dockerfile", "FROM --platform=linux/amd64 alpine:3.20"),
             "dockerfile behind a mirror variable": ("Dockerfile", "FROM ${HUB_MIRROR}alpine:3.20"),
             "docker run": ("x.sh", "docker run --rm alpine:3.20 true"),
+            "default names an unpinned image": ("c.yaml", "    image: ${ENGINE_IMAGE:-excalibase/excalibase-graphql:main}"),
+            "default beside a mirror prefix": ("Dockerfile", "FROM ${HUB_MIRROR:-}alpine:3.20"),
             "short digest": ("c.yaml", "    image: nginx@sha256:aa"),
         }
         for name, (file, text) in cases.items():
@@ -48,7 +50,8 @@ class UnpinnedImages(unittest.TestCase):
             "first party release build": ("c.yaml", "    image: excalibase/studio:release-1.9-0123abc"),
             "template": ("c.yaml", "    image: {{ .Values.image }}"),
             "variable": ("c.yaml", "    image: ${IMAGE}"),
-            "variable with default": ("c.yaml", "    image: ${IMAGE:-nginx:latest}"),
+            "variable whose default is pinned": ("c.yaml", "    image: ${IMAGE:-nginx:1.29" + DIGEST + "}"),
+            "release tag default": ("c.yaml", "    image: docker.io/excalibase/studio:${TAG:-1.9.0}"),
             "scratch": ("Dockerfile", "FROM scratch"),
             "earlier stage": ("Dockerfile", "FROM alpine" + DIGEST + " AS base\nFROM base"),
             "yaml anchor": ("c.yaml", "x-image: &a docker.io/x/y:1" + DIGEST + "\nsvc:\n  image: *a"),

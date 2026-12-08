@@ -3,17 +3,22 @@
 # Dockerfile bases: build inputs on an exact language version; pinning them by digest needs a bump routine (owner).
 # deno-server/k8s: a sample whose README builds excalibase/deno-runtime:latest locally and loads it into minikube.
 # tests/platform/setup.sh: an old local harness.
+# deploy/single-host/tests: the boot smoke falls back to :latest when PLATFORM_TAG and TAG are unset; CI sets PLATFORM_TAG.
 .github/workflows/ci.yml	documentdb-gateway-guard
 .github/workflows/e2e-k3d.yml	rancher/k3s:v1.31.6-k3s1
-deno-server/Dockerfile	${HUB_MIRROR}node:20-alpine
 deno-server/Dockerfile	${HUB_MIRROR}denoland/deno:alpine-2.9.8
+deno-server/Dockerfile	${HUB_MIRROR}node:20-alpine
 deno-server/k8s/deployment-shared.yaml	excalibase/deno-runtime:latest
-excalibase-vault/Dockerfile	${HUB_MIRROR}golang:1.27.4-alpine
+deploy/single-host/tests/boot-smoke.override.yml	docker.io/excalibase/provisioning:${PLATFORM_TAG:-${TAG:-latest}}
+deploy/single-host/tests/boot-smoke.override.yml	docker.io/excalibase/studio:${PLATFORM_TAG:-${TAG:-latest}}
+deploy/single-host/tests/boot-smoke.sh	docker.io/excalibase/provisioning:${PLATFORM_TAG:-${TAG:-latest}}
+deploy/single-host/tests/log-drains-journey.sh	docker.io/excalibase/provisioning:\${PLATFORM_TAG:-\${TAG:-latest}}
 excalibase-vault/Dockerfile	${HUB_MIRROR}alpine:3.24
-frontend/Dockerfile	${HUB_MIRROR}node:24-alpine
+excalibase-vault/Dockerfile	${HUB_MIRROR}golang:1.27.4-alpine
 frontend/Dockerfile	${HUB_MIRROR}nginx:1.29-alpine
-server-go/Dockerfile	${HUB_MIRROR}golang:1.27.4-alpine
+frontend/Dockerfile	${HUB_MIRROR}node:24-alpine
 server-go/Dockerfile	${HUB_MIRROR}alpine:3.24
-tests/platform/setup.sh	nats:2.10-alpine
-tests/platform/setup.sh	excalibase/provisioning:latest
+server-go/Dockerfile	${HUB_MIRROR}golang:1.27.4-alpine
 tests/platform/setup.sh	excalibase/auth:sh2
+tests/platform/setup.sh	excalibase/provisioning:latest
+tests/platform/setup.sh	nats:2.10-alpine
