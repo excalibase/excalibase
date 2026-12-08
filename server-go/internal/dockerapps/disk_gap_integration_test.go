@@ -122,11 +122,14 @@ func (r *realRig) startLoop() func() (time.Duration, int, int) {
 	}
 }
 
-// loopGap reads "<uptime> <1|0>" lines. The gap is measured over the failures; a loop with none has no gap.
-func loopGap(log string) (time.Duration, int, int) {
-	var total, failed int
-	var first, last, step float64
-	previous := -1.0
+type loopSample struct {
+	at       float64
+	answered bool
+}
+
+// parseLoop reads "<uptime> <1|0>" lines and skips the ones it cannot read.
+func parseLoop(log string) []loopSample {
+	var samples []loopSample
 	for _, line := range strings.Split(strings.TrimSpace(log), "\n") {
 		fields := strings.Fields(line)
 		if len(fields) != 2 {
@@ -136,23 +139,33 @@ func loopGap(log string) (time.Duration, int, int) {
 		if err != nil {
 			continue
 		}
-		total++
-		if previous >= 0 && (step == 0 || at-previous < step) && at-previous > 0 {
-			step = at - previous
+		samples = append(samples, loopSample{at: at, answered: fields[1] == "1"})
+	}
+	return samples
+}
+
+// loopGap is the time between the first failed request and the last, plus one step; a loop with none has no gap.
+func loopGap(log string) (time.Duration, int, int) {
+	samples := parseLoop(log)
+	var failed int
+	var first, last, step float64
+	for i, sample := range samples {
+		if i > 0 && sample.at > samples[i-1].at && (step == 0 || sample.at-samples[i-1].at < step) {
+			step = sample.at - samples[i-1].at
 		}
-		previous = at
-		if fields[1] == "0" {
-			if failed == 0 {
-				first = at
-			}
-			failed++
-			last = at
+		if sample.answered {
+			continue
 		}
+		if failed == 0 {
+			first = sample.at
+		}
+		failed++
+		last = sample.at
 	}
 	if failed == 0 {
-		return 0, 0, total
+		return 0, 0, len(samples)
 	}
-	return time.Duration((last - first + step) * float64(time.Second)), failed, total
+	return time.Duration((last - first + step) * float64(time.Second)), failed, len(samples)
 }
 
 func TestLoopGap_IsFromTheFirstFailureToTheLastPlusOneStep(t *testing.T) {
