@@ -44,6 +44,9 @@ type SwitchBackResult struct {
 	// Deploy is the history entry for the version that serves; nil when traffic moved but it was not recorded.
 	Deploy *apphost.Deploy
 	Moved  bool
+	// Restarted: the standby could not be flipped to, and allowRestart started a new deploy of that version (Deploy);
+	// nothing moved yet.
+	Restarted bool
 	// From and To are the deploys whose copies stopped and started serving, set whenever Moved.
 	From, To string
 }
@@ -60,7 +63,15 @@ const maxSwitchesPerWindow = 4
 // carrying the frozen config of the version that serves, and the app record follows that version.
 // expectedVersion is the app version the caller read; a switch from an older read is refused.
 // A call whose traffic already moved to targetID finishes what a failed call left, so it can be repeated.
-func (s *AppDeployService) SwitchBackApp(ctx context.Context, projectID, appID, targetID string, expectedVersion int, origin apphost.DeployOrigin) (SwitchBackResult, error) {
+func (s *AppDeployService) SwitchBackApp(ctx context.Context, projectID, appID, targetID string, expectedVersion int, origin apphost.DeployOrigin, allowRestart bool) (SwitchBackResult, error) {
+	result, err := s.switchBackOnce(ctx, projectID, appID, targetID, expectedVersion, origin)
+	if err == nil || !allowRestart || !restartable(err) {
+		return result, err
+	}
+	return s.restartVersion(ctx, projectID, appID, targetID, expectedVersion, origin)
+}
+
+func (s *AppDeployService) switchBackOnce(ctx context.Context, projectID, appID, targetID string, expectedVersion int, origin apphost.DeployOrigin) (SwitchBackResult, error) {
 	if !features.Enabled(ctx, s.flags, features.AppBlueGreen) {
 		return SwitchBackResult{}, ErrSwitchBackOff
 	}
@@ -126,7 +137,7 @@ func (s *AppDeployService) switchBackUnderLease(ctx context.Context, app *apphos
 	run := slotDeploy{
 		plan:      strategyPlan{slots: pair.slots, state: pair.state, kind: apphost.StrategyBlueGreen, standby: time.Until(pair.until)},
 		app:       app,
-		target:    pair.warm.Config.ToApp(app.ID, app.ProjectID, app.Name),
+		target:    pair.warm.Config.ToAppOf(app, app.Name),
 		workload:  workload,
 		render:    render,
 		namespace: namespace,
@@ -252,7 +263,7 @@ func (s *AppDeployService) deployByID(app *apphost.App, id string) (*apphost.Dep
 // policies and route of that version. Nothing is applied: only the shared objects are read from it.
 func (s *AppDeployService) renderStandby(ctx context.Context, namespace string, app *apphost.App, pair standbyPair) (*k8s.AppWorkload, k8s.AppRenderOptions, error) {
 	cfg := pair.warm.Config
-	target := cfg.ToApp(app.ID, app.ProjectID, app.Name)
+	target := cfg.ToAppOf(app, app.Name)
 	render, err := s.baseRender(ctx, app.ProjectID)
 	if err != nil {
 		return nil, render, err

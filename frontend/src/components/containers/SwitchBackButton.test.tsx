@@ -2,7 +2,7 @@ import { describe, test, expect, vi, beforeEach } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { DeployReportPanel } from './DeployReportPanel';
-import { warmDeployId } from './SwitchBackButton';
+import { restartableDeployId, warmDeployId } from './SwitchBackButton';
 import { api } from '../../api/client';
 import type { Deploy, StrategyReport } from '../../api/apps';
 
@@ -193,5 +193,65 @@ describe('Switch back (EXC-918)', () => {
   test('a deploy that was switched back to says so', async () => {
     mount(servingDeploy({ switchedBackAt: '2026-12-06T10:20:00Z' }));
     expect(await screen.findByTestId('strategy-line')).toHaveTextContent(/switched back to this version/i);
+  });
+
+  // EXC-918: after the window the copies are gone; the way back is a redeploy, said plainly and asked first.
+  describe('after the window', () => {
+    const ENDED = { standbyUntil: '2020-01-01T00:00:00Z' };
+
+    test('the version to run again is named only once the window has passed', () => {
+      expect(restartableDeployId(servingDeploy(ENDED))).toBe('d1');
+      expect(restartableDeployId(servingDeploy())).toBeNull();
+      expect(restartableDeployId(servingDeploy({ ...ENDED, phase: 'retired' }))).toBeNull();
+      expect(restartableDeployId({ ...servingDeploy(ENDED), status: 'failed' })).toBeNull();
+      expect(restartableDeployId(servingDeploy({ ...ENDED, standbyDeployId: undefined }))).toBeNull();
+    });
+
+    test('the offer says it redeploys and is slower, asks first, then sends allowRestart', async () => {
+      vi.mocked(api.post).mockResolvedValue({ data: { ...servingDeploy(), id: 'd3', status: 'pending' } } as never);
+      mount(servingDeploy(ENDED));
+      fireEvent.click(await screen.findByTestId('restart-previous-ask'));
+      expect(api.post).not.toHaveBeenCalled();
+      expect(screen.getByText(/the previous version is no longer running/i)).toBeInTheDocument();
+      expect(screen.getByText(/redeploys it/i)).toBeInTheDocument();
+      expect(screen.getByText(/slower than a switch back/i)).toBeInTheDocument();
+      fireEvent.click(screen.getByTestId('restart-previous-confirm'));
+      await waitFor(() =>
+        expect(api.post).toHaveBeenCalledWith(
+          '/projects/p1/apps/a1/switch-back',
+          { deployId: 'd1', allowRestart: true },
+          { headers: { 'If-Match': '7' } },
+        ),
+      );
+    });
+
+    test('cancelling sends nothing, and the plain switch back is not offered', async () => {
+      mount(servingDeploy(ENDED));
+      fireEvent.click(await screen.findByTestId('restart-previous-ask'));
+      fireEvent.click(screen.getByTestId('restart-previous-cancel'));
+      expect(api.post).not.toHaveBeenCalled();
+      expect(screen.queryByTestId('switch-back')).toBeNull();
+    });
+
+    test('an install with the feature off, or a viewer, is offered nothing', async () => {
+      config(false);
+      mount(servingDeploy(ENDED));
+      await configLoaded();
+      expect(screen.queryByTestId('restart-previous')).toBeNull();
+      cleanup();
+      config(true);
+      role.canDevelop = false;
+      mount(servingDeploy(ENDED));
+      await configLoaded();
+      expect(screen.queryByTestId('restart-previous')).toBeNull();
+    });
+
+    test('a refusal is shown in the server words', async () => {
+      vi.mocked(api.post).mockRejectedValue({ response: { status: 422, data: { error: 'that deploy\'s image was removed to keep this project within its registry space' } } });
+      mount(servingDeploy(ENDED));
+      fireEvent.click(await screen.findByTestId('restart-previous-ask'));
+      fireEvent.click(screen.getByTestId('restart-previous-confirm'));
+      expect(await screen.findByTestId('restart-previous-error')).toHaveTextContent(/image was removed/);
+    });
   });
 });

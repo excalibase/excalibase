@@ -467,3 +467,16 @@ func TestHandlerNamesNoFunctionCallerByDefault(t *testing.T) {
 		t.Fatalf("with no function caller named = %d, want refused", resp.StatusCode)
 	}
 }
+
+// EXC-660: a project's previews share a network named after the prefix and the pv- segment, labelled with the project and
+// as a preview; it is made like any project network and the proxy has no separate rule for it.
+func TestCheckNetworkCreateAllowsAPreviewNetwork(t *testing.T) {
+	policy := appsPolicy()
+	body := networkCreateBody(t, func(b map[string]any) {
+		b["Name"] = policy.NetworkPrefix + "pv-proj-abc"
+		b["Labels"] = map[string]any{"excalibase.managed": "true", "excalibase.project": "proj-abc", "excalibase.preview": "true"}
+	})
+	if err := policy.CheckNetworkCreate(body); err != nil {
+		t.Fatalf("a preview network was refused: %v", err)
+	}
+}

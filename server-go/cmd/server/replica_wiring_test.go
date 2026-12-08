@@ -72,6 +72,7 @@ func TestTheReplicaSafeguardsAreWired(t *testing.T) {
 		"connection budget at boot":               "checkConnectionBudget(context.Background(), pgStore.DB(), cfg.PlatformDBMaxConns, cfg.ProvisioningReplicas)",
 		"preview sweep leader":                    "startPreviewSweep(context.Background(), sitesSvc, service.NewLeadership(leaderLock(sqlStore, previewSweepLockID)))",
 		"app preview sweep runs":                  "runAppPreviewSweep(context.Background(), previews, args.previews.leadership, appPreviewSweepInterval)",
+		"app preview waits for its deploy":        "support.Deploys = args.deploys",
 		"app preview sweep leader":                "leadership: service.NewLeadership(leaderLock(sqlStore, appPreviewSweepLockID))",
 		"app preview standing":                    "standing: apppreviews.NewProjectStanding(newOrgGuard(store, sqlStore), store, containerFinderOf(sqlStore))",
 		"custom-domain sweep leader":              "startHostnameSweep(context.Background(), sitesSvc, service.NewLeadership(leaderLock(sqlStore, hostnameSweepLockID)))",

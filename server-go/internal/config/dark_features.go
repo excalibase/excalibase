@@ -143,10 +143,6 @@ func (c AppConfig) availableHere(feature features.Feature) bool {
 	case features.CrashLoopGuard:
 		// It reads container restarts from the Kubernetes API; Docker and Podman have no such source.
 		return !singleHost
-	case features.AppPreviews:
-		// A preview runs a pull request's code beside the project. Kubernetes fences it with network policy;
-		// Docker has none and puts the project's containers on one network, so a single host has no previews.
-		return !singleHost
 	case features.MaintenanceUpdates:
 		// A single host runs the official image under a floating tag, with no
 		// operator to roll replicas or switch over a primary, so there is no

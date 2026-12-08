@@ -22,8 +22,10 @@ func (r *Runtime) ApplyAppWorkload(ctx context.Context, namespace string, worklo
 	if err != nil {
 		return err
 	}
-	if err := r.recordPending(spec); err != nil {
-		return err
+	if !spec.Preview {
+		if err := r.recordPending(spec); err != nil {
+			return err
+		}
 	}
 	if spec.Replicas > 0 {
 		if spec, err = r.imageToRun(ctx, spec); err != nil {
@@ -63,7 +65,13 @@ func (r *Runtime) prepareSpec(ctx context.Context, namespace string, workload *k
 	if err := r.requireLimiter(spec); err != nil {
 		return spec, err
 	}
-	if err := r.ensureProjectNetwork(ctx, spec.Project, namespace, spec.Port != 0); err != nil {
+	// A preview's record comes first: the sweep takes a preview network no record or container holds.
+	if spec.Preview {
+		if err := r.recordPending(spec); err != nil {
+			return spec, err
+		}
+	}
+	if err := r.ensureAppNetwork(ctx, spec.Project, namespace, spec.Port != 0, spec.Preview); err != nil {
 		return spec, err
 	}
 	spec.Userns, err = r.appUserns(ctx, spec.Project, spec.AppID)
@@ -157,6 +165,7 @@ func (r *Runtime) recordPending(spec containerSpec) error {
 	}
 	return r.updateRecord(spec.Project, spec.AppID, func(record *appRecord) error {
 		record.AppName, record.Port, record.Host, record.Withdrawn = spec.AppName, spec.Port, host, false
+		record.Preview = spec.Preview
 		record.Pending = &pendingDeploy{Deploy: spec.DeployID, Replicas: spec.Replicas, EarlyRoute: spec.Prepared && spec.Recreate}
 		record.Deploy = spec.DeployID
 		record.DenyWebSocket = spec.DenyWebSocket
@@ -385,7 +394,7 @@ func (r *Runtime) DeleteAppWorkload(ctx context.Context, namespace, appID string
 	if err := r.removeVolumes(ctx, labelApp, appID); err != nil {
 		return err
 	}
-	return r.removeNetworkIfUnused(ctx, project, namespace)
+	return errors.Join(r.removeNetworkIfUnused(ctx, project, namespace), r.removePreviewNetwork(ctx, project, true))
 }
 
 // removeVolumes removes the app disks that carry pairs. A volume without an app label is no app's disk: a database's
@@ -413,8 +422,12 @@ func (r *Runtime) removeNetworkIfUnused(ctx context.Context, project, namespace 
 		return err
 	}
 	records, err := r.projectRecords(project)
-	if err != nil || len(remaining) > 0 || len(records) > 0 {
+	if err != nil {
 		return err
+	}
+	// The project's previews run on a network of their own and do not keep this one.
+	if len(where(remaining, notAPreview)) > 0 || slices.ContainsFunc(records, func(record *appRecord) bool { return !record.Preview }) {
+		return nil
 	}
 	return r.removeProjectNetwork(ctx, project, namespace)
 }

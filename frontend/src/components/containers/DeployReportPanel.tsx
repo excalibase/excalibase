@@ -1,5 +1,5 @@
 import type { Deploy, PreDeployRun, RollbackOutcome, StrategyReport } from '../../api/apps';
-import { SwitchBackButton, warmDeployId } from './SwitchBackButton';
+import { restartableDeployId, SwitchBackButton, warmDeployId } from './SwitchBackButton';
 
 const ROLLBACK_HEADLINE: Record<RollbackOutcome, string> = {
   'previous-kept': 'Your previous deploy is still serving. The new copies were removed.',
@@ -125,7 +125,7 @@ export function DeployReportPanel({ deploy }: { readonly deploy: Deploy }) {
           {strategy}
         </p>
       )}
-      {warmDeployId(deploy) && <SwitchBackButton deploy={deploy} />}
+      {(warmDeployId(deploy) || restartableDeployId(deploy)) && <SwitchBackButton deploy={deploy} />}
       {run && run.status !== 'running' && (
         <>
           <p

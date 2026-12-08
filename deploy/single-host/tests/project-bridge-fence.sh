@@ -80,7 +80,7 @@ done
 on_machine 'printf "nameserver 8.8.8.8\n" >/tmp/resolv'
 firewall() {
   on_machine "HOST_FIREWALL_NETWORKS=excalibase-tenants,excalibase-edge HOST_FIREWALL_TENANT_NETWORKS=excalibase-tenants \
-    HOST_FIREWALL_PROJECT_BRIDGES=exnet+ HOST_FIREWALL_EDGE_NETWORK=excalibase-edge HOST_FIREWALL_RESOLV_CONF=/tmp/resolv \
+    HOST_FIREWALL_PROJECT_BRIDGES=exnet+ HOST_FIREWALL_FUNCTION_BRIDGES=exnetz+ HOST_FIREWALL_EDGE_NETWORK=excalibase-edge HOST_FIREWALL_RESOLV_CONF=/tmp/resolv \
     APP_EGRESS_EXTRA_DENY_CIDRS=$DENIED/32 HOST_FIREWALL_ONCE=1 sh /host-firewall.sh $1"
 }
 firewall "" >/dev/null
@@ -153,6 +153,38 @@ check_from documentdb-a
 FROM_B=$(probe app-b)
 [ "$(result "$FROM_B" edge-published)" = OPEN ] && ok "app-b, with the edge not on its network: edge-published open" || ko "app-b: edge-published $(result "$FROM_B" edge-published)"
 
+# EXC-965: a function runtime's network, on its own bridge under the function wildcard, reaches off the host only on
+# the TCP ports the engine proxy wrote for it; before a line names it, its first instruction reaches no port at all.
+fn_bridge_name() { printf 'exnetz%s' "$(printf '%s|%s' "$1" "$2" | sha256sum | cut -c1-9)"; }
+FN_NET=excalibase-net-fn-0123456789ab
+FN_BRIDGE=$(fn_bridge_name "$FN_NET" 80)
+d exec -d up-inet python -c "$SERVE" 8080
+d network create --driver bridge -o "com.docker.network.bridge.name=$FN_BRIDGE" $LABELS --label excalibase.component=function-runtime \
+  --label excalibase.egress-ports=80 "$FN_NET" >/dev/null
+fn_probe() { d run --rm --network "$FN_NET" "$IMG" python -c "$PROBE" allowed="$PUBLIC"=80 other-port="$PUBLIC"=8080 metadata=169.254.169.254=80 private=10.77.0.5=80; }
+write_functions() { printf '%s' "$1" | docker exec -i "$M" sh -c 'cat >/var/lib/excalibase-bridges/functions.n && mv /var/lib/excalibase-bridges/functions.n /var/lib/excalibase-bridges/functions'; }
+expect_fn() {
+  got=$(fn_probe)
+  for pair in $1; do
+    [ "$(result "$got" "${pair%%:*}")" = "${pair#*:}" ] && ok "function bridge ($2): ${pair%%:*} ${pair#*:}" || ko "function bridge ($2): ${pair%%:*} $(result "$got" "${pair%%:*}"), want ${pair#*:}"
+  done
+}
+[ "$(result "$(d exec app-a python -c "$PROBE" other-port="$PUBLIC"=8080)" other-port)" = OPEN ] && ok "control: the other port answers from a project bridge" \
+  || ko "control: $PUBLIC:8080 does not answer from a project bridge: the checks below prove nothing"
+expect_fn "allowed:dropped other-port:dropped metadata:dropped" "no line yet"
+write_functions "$FN_BRIDGE 80
+"
+firewall "" >/dev/null
+firewall check || ko "the check fails with a functions file"
+expect_fn "allowed:OPEN other-port:dropped metadata:dropped private:dropped" "its port written"
+# Removed with its network: the proxy drops the line, and the next pass closes the bridge again.
+write_functions ""
+firewall "" >/dev/null
+expect_fn "allowed:dropped other-port:dropped" "its line gone"
+write_functions "$FN_BRIDGE 80
+"
+firewall "" >/dev/null
+
 # EXC-683 (reopened): the tenants' databases share one bridge, and a tenant of one project must not reach another's.
 # The engine proxy names the platform's own containers on that bridge in the members file; nothing else passes.
 TENANT_PORT=5432
@@ -190,7 +222,7 @@ expect_reach tf-watcher tf-tenant-a dropped
 # The running guard looks at the members file every few seconds, not only at its long interval: a watcher
 # that starts is let through to its database at once, while a tenant stays dropped.
 on_machine "HOST_FIREWALL_NETWORKS=excalibase-tenants,excalibase-edge HOST_FIREWALL_TENANT_NETWORKS=excalibase-tenants \
-  HOST_FIREWALL_PROJECT_BRIDGES=exnet+ HOST_FIREWALL_EDGE_NETWORK=excalibase-edge HOST_FIREWALL_RESOLV_CONF=/tmp/resolv \
+  HOST_FIREWALL_PROJECT_BRIDGES=exnet+ HOST_FIREWALL_FUNCTION_BRIDGES=exnetz+ HOST_FIREWALL_EDGE_NETWORK=excalibase-edge HOST_FIREWALL_RESOLV_CONF=/tmp/resolv \
   APP_EGRESS_EXTRA_DENY_CIDRS=$DENIED/32 HOST_FIREWALL_INTERVAL=600 HOST_FIREWALL_TICK=1 nohup sh /host-firewall.sh >/tmp/fw-tick.log 2>&1 & echo \$! >/tmp/fw-tick.pid"
 python3 -c 'import time;time.sleep(4)' 2>/dev/null || sleep 4
 write_members tf-platform tf-watcher
@@ -285,7 +317,7 @@ case "$(d exec app-a tail -2 /tmp/held 2>&1)" in
 esac
 
 on_machine "HOST_FIREWALL_NETWORKS=excalibase-tenants,excalibase-edge HOST_FIREWALL_TENANT_NETWORKS=excalibase-tenants \
-  HOST_FIREWALL_PROJECT_BRIDGES=exnet+ HOST_FIREWALL_EDGE_NETWORK=excalibase-edge HOST_FIREWALL_RESOLV_CONF=/tmp/resolv \
+  HOST_FIREWALL_PROJECT_BRIDGES=exnet+ HOST_FIREWALL_FUNCTION_BRIDGES=exnetz+ HOST_FIREWALL_EDGE_NETWORK=excalibase-edge HOST_FIREWALL_RESOLV_CONF=/tmp/resolv \
   APP_EGRESS_EXTRA_DENY_CIDRS=$DENIED/32 HOST_FIREWALL_INTERVAL=2 nohup sh /host-firewall.sh >/tmp/fw.log 2>&1 & echo \$! >/tmp/fw.pid"
 guard_alive() { on_machine 'kill -0 $(cat /tmp/fw.pid) 2>/dev/null'; }
 wait_seconds 3
@@ -300,6 +332,11 @@ for target in metadata private lan extra-deny host-address host-gateway other-pr
   [ "$(result "$AFTER" "$target")" = dropped ] && ok "after a flush: $target dropped" || ko "after a flush: $target $(result "$AFTER" "$target")"
 done
 on_machine "iptables -S INPUT | grep -q 'exnet+ -j EXCALIBASE-HOST'" && ok "after a flush: the host's chain is hooked again" || ko "the INPUT wildcard stayed off"
+# Docker's own forwarding is gone with the flush, so nothing reaches out; what matters is that the bridge's grant is
+# back and nothing else of it passes.
+expect_fn "other-port:dropped metadata:dropped" "after a flush"
+on_machine "iptables -S EXCALIBASE-FN | grep -q -- '-i $FN_BRIDGE -p tcp -m tcp --dport 80 -j RETURN'" && ok "after a flush: the function bridge's port is back" \
+  || ko "after a flush: $(on_machine 'iptables -S EXCALIBASE-FN')"
 on_machine 'kill $(cat /tmp/fw.pid) 2>/dev/null; :'
 
 [ "$failed" = 0 ] || { echo "project-bridge-fence: FAILED" >&2; exit 1; }

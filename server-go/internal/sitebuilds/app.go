@@ -173,8 +173,15 @@ type AppSupport struct {
 	Flags features.Flags
 	// Previews makes and removes the previews of pull requests (EXC-660); nil leaves them off.
 	Previews AppPreviews
+	// Deploys tell whether a preview's deploy is healthy; a preview is ready only once it is (EXC-660). Nil leaves previews off.
+	Deploys AppDeployStatus
 	// PreviewSecrets keeps the values of previews' own secret variables; nil refuses such a variable.
 	PreviewSecrets PreviewSecretVault
+}
+
+// AppDeployStatus reads one deploy of an app, as the deploy service answers it for a caller polling until it ends.
+type AppDeployStatus interface {
+	GetDeploy(projectID, appID, deployID string) (*apphost.Deploy, error)
 }
 
 // PreviewSecretVault holds the values of an app's own preview secrets, which are never stored in the settings.

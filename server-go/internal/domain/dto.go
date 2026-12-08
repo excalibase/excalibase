@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/excalibase/provisioning-poc/internal/migrationcheck"
 )
 
 // DTOs for API request/response
@@ -540,6 +542,11 @@ type MigrationRecord struct {
 	Output          string   `json:"output,omitempty"`
 	// Guide explains the failure when a lock timeout stopped the migration.
 	Guide string `json:"guide,omitempty"`
+	// Advice is what the checker read in the SQL before it ran: statements that
+	// lock a table or break the application. SafeSQL is the script with the
+	// safer version of each. Nothing is refused; the migration ran as written.
+	Advice  []migrationcheck.Finding `json:"advice,omitempty"`
+	SafeSQL string                   `json:"safeSql,omitempty"`
 }
 
 type MigrationRequest struct {
