@@ -120,6 +120,8 @@ type AppDeployService struct {
 	containerGate *trust.Gate
 	// limits holds an app to its plan's egress cap and WebSocket rule (EXC-899); nil limits nothing.
 	limits *freelimits.Resolver
+	// surge keeps the windows the warm copies of a blue-green switch are billed by (EXC-918); nil bills none.
+	surge SurgeRecorder
 	// limitSweep is held while EnforceFreeLimits runs; a request made meanwhile makes it run again.
 	limitSweep  sync.Mutex
 	limitsDirty atomic.Bool
@@ -943,9 +945,6 @@ func (s *AppDeployService) SetOrgGuard(guard *orgguard.Guard) { s.orgGuard = gua
 
 // SetContainerGate makes every path that starts a container refuse a limited owner (EXC-899).
 func (s *AppDeployService) SetContainerGate(gate *trust.Gate) { s.containerGate = gate }
-
-// SetFreeLimits holds every app this service renders to its plan's limits (EXC-899).
-func (s *AppDeployService) SetFreeLimits(limits *freelimits.Resolver) { s.limits = limits }
 
 // routeOptions is the route an app of the project is served with: the platform's,
 // plus its plan's WebSocket rule. A plan that cannot be read gets the Free rule.

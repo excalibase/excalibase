@@ -192,21 +192,36 @@ else
 fi
 
 # What is mounted there now, whoever mounted it: this file's filesystem, with every option, or nothing is promised.
-found=$(findmnt -n --mountpoint "$root" -o FSTYPE,OPTIONS || true)
-case $found in
-  ext4\ *) ;;
-  *) echo "app-registry-disk.sh: $root is not the ext4 mount of $disk_file (found: ${found:-nothing})" >&2; exit 1 ;;
-esac
-source=$(findmnt -n --mountpoint "$root" -o SOURCE)
-if ! losetup -j "$disk_file" | cut -d: -f1 | grep -qxF -- "$source"; then
-  echo "app-registry-disk.sh: $root is mounted from $source, which is not $disk_file; unmount it and run this again" >&2; exit 1
-fi
-for needed in nosuid nodev noexec; do
-  case ",${found#ext4 }," in
-    *",$needed,"*) ;;
-    *) echo "app-registry-disk.sh: $root is not mounted $needed (options: ${found#ext4 }); unmount it and run this again" >&2; exit 1 ;;
+# verify_mount begin
+verify_mount() {
+  # Every mount on the root, as the kernel lists them: a second one stacked over the first is never vouched for.
+  mounts=$(findmnt -rn -o TARGET,FSTYPE,SOURCE,OPTIONS | awk -v root="$root" '$1 == root' || true)
+  if [ "$(printf '%s' "$mounts" | grep -c .)" -gt 1 ]; then
+    echo "app-registry-disk.sh: $root is not $disk_file: more than one filesystem is mounted on it; unmount them and run this again" >&2; return 1
+  fi
+  set -- $mounts
+  if [ "${2-}" != ext4 ]; then
+    echo "app-registry-disk.sh: $root is not the ext4 mount of $disk_file (found: ${mounts:-nothing})" >&2; return 1
+  fi
+  source=$3 options_found=${4-}
+  case $source in
+    /dev/loop*) ;;
+    *) echo "app-registry-disk.sh: $root is mounted from $source, not a loop device, so not $disk_file; unmount it and run this again" >&2; return 1 ;;
   esac
-done
+  # What the kernel says the loop device reads from, not a search of the loop devices by the file.
+  backing=$(losetup -nO BACK-FILE "$source" 2>/dev/null || true)
+  if [ -z "$backing" ] || { [ "$backing" != "$disk_file" ] && [ "$(readlink -f -- "$backing")" != "$(readlink -f -- "$disk_file")" ]; }; then
+    echo "app-registry-disk.sh: $root is mounted from $source, which is not $disk_file (it reads ${backing:-nothing}); unmount it and run this again" >&2; return 1
+  fi
+  for needed in nosuid nodev noexec; do
+    case ",$options_found," in
+      *",$needed,"*) ;;
+      *) echo "app-registry-disk.sh: $root is not mounted $needed (options: $options_found); unmount it and run this again" >&2; return 1 ;;
+    esac
+  done
+}
+# verify_mount end
+verify_mount || exit 1
 # The registry's disk check looks for this before zot starts: without the mount it is not there.
 [ -e "$root/$marker" ] || { : >"$root/$marker"; chmod 0444 "$root/$marker"; }
 # Rootless Podman labels the disk for the container (SELinux), which it can do only to files of its own ids.

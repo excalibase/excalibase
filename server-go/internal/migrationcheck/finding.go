@@ -22,7 +22,12 @@ const (
 	CodeBreaking             = "breaks_the_application"
 	CodeMySQLNoAlgorithm     = "mysql_algorithm_unnamed"
 	CodeMySQLBlocksWrites    = "mysql_blocks_writes"
+	CodeScriptTooLarge       = "script_too_large"
 )
+
+// MaxScriptBytes is the longest script that is read. Each rule scans a statement end to end, so the cost
+// grows with the script and anyone who can send SQL could make it large; past this the script is not read.
+const MaxScriptBytes = 64 << 10
 
 const (
 	SeverityLock     = "lock"
@@ -53,6 +58,17 @@ type Finding struct {
 
 // Analyze flags what each statement of script would lock or break.
 func Analyze(engine Engine, script string) []Finding {
+	if len(script) > MaxScriptBytes {
+		return []Finding{{
+			Code: CodeScriptTooLarge, Severity: SeverityLock, Statement: 1,
+			Message: "This script is larger than 64 KiB, so it was not checked. Run it in smaller parts to see what each locks or breaks.",
+		}}
+	}
+	return analyze(engine, script)
+}
+
+// analyze is the pass itself, without the size cap, so a test can measure how it scales.
+func analyze(engine Engine, script string) []Finding {
 	masked := mask(engine, script)
 	code := maskComments(engine, script)
 	spans := splitStatements(masked)
@@ -62,6 +78,8 @@ func Analyze(engine Engine, script string) []Finding {
 			original: script[span.start:span.end],
 			masked:   masked[span.start:span.end],
 			code:     code[span.start:span.end],
+			index:    index,
+			count:    len(spans),
 		}
 		var found []Finding
 		if engine == MySQL {
@@ -122,6 +140,8 @@ type statement struct {
 	original, masked string
 	// code is the statement with only its comments blanked.
 	code string
+	// index is the statement's place in the script, from 0, and count how many the script holds.
+	index, count int
 }
 
 // with is the statement with insert placed at offset, without the space around it.

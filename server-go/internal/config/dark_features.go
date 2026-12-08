@@ -83,6 +83,7 @@ var featureEnv = map[features.Feature]string{
 	features.AppDiskPreparedSwitch: "FEATURE_APP_DISK_PREPARED_SWITCH",
 	features.DBIsolate:             "FEATURE_DBISOLATE",
 	features.AppBlueGreen:          "FEATURE_APP_BLUE_GREEN",
+	features.AppSurgeBilling:       "FEATURE_APP_SURGE_BILLING",
 	features.ReadReplicas:          "FEATURE_READREPLICAS",
 	features.DBIPv6:                "FEATURE_DBIPV6",
 	features.MultiDatabase:         "FEATURE_MULTI_DATABASE",

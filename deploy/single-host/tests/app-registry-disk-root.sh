@@ -14,7 +14,13 @@ ROOT=$BASE/registry
 SECOND=$BASE/second
 PODMAN_ROOT=$BASE/podman
 DROPINS=/etc/systemd/system/docker.service.d
-fail() { echo "FAIL: $*" >&2; exit 1; }
+fail() { echo "FAIL: $*" >&2; diagnose >&2; exit 1; }
+# What the host shows of this test's mounts and loop devices, so a failure on a CI host says what was mounted.
+diagnose() {
+  echo "--- mounts under $BASE"; findmnt -rn -o TARGET,SOURCE,FSTYPE,OPTIONS | grep -F "$BASE" || true
+  echo "--- loop devices of $BASE"; losetup -a | grep -F "$BASE" || true
+  echo "--- last output"; cat "$BASE/out" 2>/dev/null || true
+}
 # A host that already orders Docker after a registry disk is a real install: this test stays off it.
 for found in "$DROPINS"/excalibase-app-registry*.conf /etc/systemd/system/user@*.service.d/excalibase-app-registry*.conf; do
   [ ! -e "$found" ] || { echo "$found exists: this host has a registry disk of its own; run this test on another host" >&2; exit 2; }
@@ -65,16 +71,36 @@ if [ -d /run/systemd/system ]; then
 fi
 [ "$(stat -c %u:%a "$ROOT")" = 0:755 ] || fail "the bare mount point is $(stat -c %u:%a "$ROOT"), want root's 755"
 
+# unmounted_for_good waits until nothing of the disk's is left to be torn down later: the unit's own state and
+# the loop device it held, as systemd and udev notice a hand-made unmount late. A foreign disk mounted straight
+# after must be there for the script to judge, not unmounted by a unit still working through the last one.
+unmounted_for_good() {
+  unit=$(systemd-escape -p --suffix=mount "$ROOT")
+  for _ in $(seq 1 100); do
+    if [ -d /run/systemd/system ] && systemctl is-active --quiet "$unit" 2>/dev/null; then sleep 0.2; continue; fi
+    [ -z "$(losetup -j "$ROOT.img" 2>/dev/null)" ] || { sleep 0.2; continue; }
+    break
+  done
+  if command -v udevadm >/dev/null 2>&1; then udevadm settle --timeout=10 2>/dev/null || true; fi
+  if [ -d /run/systemd/system ] && systemctl is-active --quiet "$unit" 2>/dev/null; then fail "the mount unit is still active after the unmount"; fi
+}
+
 # 4. Mounted by hand without noexec: refused, never vouched for.
 mount -o loop,nosuid,nodev "$ROOT.img" "$ROOT"
 if sh "$SCRIPT" --root "$ROOT" >"$BASE/out" 2>&1; then fail "a disk mounted without noexec was accepted"; fi
 grep -q 'noexec' "$BASE/out" || fail "the refusal does not name noexec: $(cat "$BASE/out")"
 umount "$ROOT"
+unmounted_for_good
 
 # 5. Another filesystem on the mount point, with every option: refused, it is not this file.
 truncate -s 64M "$BASE/other.img" && mkfs.ext4 -q -F "$BASE/other.img"
 mount -o loop,nosuid,nodev,noexec "$BASE/other.img" "$ROOT"
-if sh "$SCRIPT" --root "$ROOT" >"$BASE/out" 2>&1; then fail "another filesystem on the mount point was accepted"; fi
+foreign=$(findmnt -n --mountpoint "$ROOT" -o SOURCE)
+if sh "$SCRIPT" --root "$ROOT" >"$BASE/out" 2>&1; then
+  # Accepted: say whether the foreign disk was still there when the script judged it, or something took it away.
+  [ "$(losetup -nO BACK-FILE "$foreign" 2>/dev/null)" = "$BASE/other.img" ] || fail "the foreign disk $foreign was unmounted before the script looked, by something else"
+  fail "another filesystem on the mount point was accepted"
+fi
 grep -q "is not $ROOT.img" "$BASE/out" || fail "the refusal does not say whose mount it is: $(cat "$BASE/out")"
 umount "$ROOT"
 

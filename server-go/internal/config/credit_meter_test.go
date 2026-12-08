@@ -6,6 +6,7 @@ var meterEnvs = []string{
 	"CREDIT_PRICES",
 	"CREDIT_GRACE_DAYS",
 	"CREDIT_TRANSITION_MAX_AGE_MINUTES",
+	"CREDIT_SURGE_PRICE_PERCENT",
 }
 
 func clearMeterEnv(t *testing.T) {
@@ -21,7 +22,7 @@ func TestMeterDefaultsAreThePlansPrices(t *testing.T) {
 	got := Load().CreditMeter
 	got.err = nil
 	want := CreditMeterConfig{
-		PriceVersion: "v1", VCPUMonthMicros: 12_000_000, RAMGiBMonthMicros: 6_000_000, DiskGiBMonthMicros: 120_000, GraceDays: 7, TransitionMaxAgeMinutes: 30,
+		PriceVersion: "v1", VCPUMonthMicros: 12_000_000, RAMGiBMonthMicros: 6_000_000, DiskGiBMonthMicros: 120_000, GraceDays: 7, TransitionMaxAgeMinutes: 30, SurgePricePercent: 100,
 	}
 	if got != want {
 		t.Errorf("defaults:\n got %+v\nwant %+v", got, want)
@@ -101,5 +102,31 @@ func TestAChangingStateStopsHoldingAnOrgAfterHalfAnHourUnlessConfigured(t *testi
 		if Load().Validate() == nil {
 			t.Errorf("%q was accepted", bad)
 		}
+	}
+}
+
+// EXC-918: the warm second set of a blue-green switch is priced as a percent of what the app's CPU and RAM cost.
+func TestSurgePricePercentIsConfigurableAndABadOneStopsTheBoot(t *testing.T) {
+	clearMeterEnv(t)
+	t.Setenv("CREDIT_SURGE_PRICE_PERCENT", "50")
+	if got := Load().CreditMeter.SurgePricePercent; got != 50 {
+		t.Fatalf("percent = %d, want 50", got)
+	}
+	t.Setenv("CREDIT_SURGE_PRICE_PERCENT", "0")
+	if got := Load().CreditMeter.SurgePricePercent; got != 0 {
+		t.Fatalf("a free surge must be possible, got %d", got)
+	}
+	for _, bad := range []string{"-1", "1001", "half", "1.5"} {
+		t.Setenv("CREDIT_SURGE_PRICE_PERCENT", bad)
+		if err := Load().Validate(); err == nil {
+			t.Errorf("CREDIT_SURGE_PRICE_PERCENT=%q was accepted", bad)
+		}
+	}
+}
+
+func TestSurgePricePercentDefaultsToTheFullAppPrice(t *testing.T) {
+	clearMeterEnv(t)
+	if got := Load().CreditMeter.SurgePricePercent; got != 100 {
+		t.Fatalf("unset percent = %d, want 100", got)
 	}
 }

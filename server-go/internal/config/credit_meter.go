@@ -21,6 +21,9 @@ type CreditMeterConfig struct {
 	// TransitionMaxAgeMinutes is how long a service may sit in a changing state (starting, pausing,
 	// resuming, restoring) and still hold its org out of credit pauses; after that it is ignored.
 	TransitionMaxAgeMinutes int
+	// SurgePricePercent is what the warm second set of a blue-green switch costs, as a percent of the app CPU and RAM
+	// prices above (EXC-918): 100 bills it like any other copies, 0 makes it free. Used only with FEATURE_APP_SURGE_BILLING.
+	SurgePricePercent int
 
 	err error
 }
@@ -51,6 +54,7 @@ func loadCreditMeter() CreditMeterConfig {
 	}
 	cfg.GraceDays = graceDays(&errs)
 	cfg.TransitionMaxAgeMinutes = transitionMaxAgeMinutes(&errs)
+	cfg.SurgePricePercent = surgePricePercent(&errs)
 	if len(errs) > 0 {
 		cfg.err = fmt.Errorf("credit meter settings: %s", strings.Join(errs, "; "))
 	}
@@ -95,3 +99,22 @@ func transitionMaxAgeMinutes(errs *[]string) int {
 }
 
 func (c AppConfig) validateCreditMeter() error { return c.CreditMeter.err }
+
+const (
+	defaultSurgePricePercent = 100
+	maxSurgePricePercent     = 1000
+)
+
+// surgePricePercent reads CREDIT_SURGE_PRICE_PERCENT: a whole percent from 0 (free) to 1000.
+func surgePricePercent(errs *[]string) int {
+	raw := strings.TrimSpace(envOr("CREDIT_SURGE_PRICE_PERCENT", ""))
+	if raw == "" {
+		return defaultSurgePricePercent
+	}
+	percent, err := strconv.Atoi(raw)
+	if err != nil || percent < 0 || percent > maxSurgePricePercent {
+		*errs = append(*errs, fmt.Sprintf("CREDIT_SURGE_PRICE_PERCENT=%q is not a whole percent from 0 to %d", raw, maxSurgePricePercent))
+		return defaultSurgePricePercent
+	}
+	return percent
+}
