@@ -815,6 +815,8 @@ jobs:
       # is the true total. Measuring coverage here would see only ~52% because
       # those suites are integration-tagged.
       - run: go test ./internal/... -race -cover -timeout 10m
+      # The route, role and feature-flag guards live here; no shard runs cmd.
+      - run: go test ./cmd/... -timeout 10m
 
   frontend-lint:
     name: Frontend Lint and Type Check
