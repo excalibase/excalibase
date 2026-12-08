@@ -178,6 +178,7 @@ jobs:
             bluegreen:
               - 'server-go/internal/service/app_blue_green*'
               - 'server-go/internal/service/app_switch_back*'
+              - 'server-go/internal/service/app_standby*'
               - 'server-go/internal/service/app_deploy*'
               - 'server-go/internal/k8s/app_slot*'
               - 'server-go/internal/apphost/deploy_*'

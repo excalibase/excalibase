@@ -86,6 +86,28 @@ func TestLiveBlueGreenSwitchLosesNoRequest(t *testing.T) {
 			t.Fatalf("the refused switch moved traffic: %+v", got)
 		}
 	})
+
+	t.Run("a restarted platform retires the warm copies at the window end and no request fails", func(t *testing.T) {
+		if before := len(strings.Fields(lab.readyPods(t, app))); before != 2 {
+			t.Fatalf("%d ready pods before the retire, want the serving copy and the warm one", before)
+		}
+		afterRestart := lab.newService(apps, deploys)
+		afterRestart.SetFeatureFlags(features.NewStatic(features.AppBlueGreen))
+		load := probe.startLoad()
+		if retired := afterRestart.RetireExpiredStandbys(lab.ctx, time.Now()); retired != 1 {
+			t.Fatalf("the restarted platform retired %d standbys, want 1", retired)
+		}
+		eventuallyLive(t, "only the serving copy is left", 3*time.Minute, func() bool { return len(strings.Fields(lab.readyPods(t, app))) == 1 })
+		time.Sleep(blueGreenSettle)
+		total, failures, answers := load.stop()
+		t.Logf("%d requests across the retire, %d failed; answers: %v", total, len(failures), answers)
+		if len(failures) > 0 {
+			t.Errorf("the retire dropped %d of %d requests; first: %s", len(failures), total, failures[0])
+		}
+		if want := []string{blueGreenV1}; !equalStrings(answers, want) {
+			t.Errorf("the retire moved traffic: %v, want only %v", answers, want)
+		}
+	})
 }
 
 func equalStrings(a, b []string) bool {
