@@ -197,7 +197,7 @@ verify_mount() {
   # Every mount on the root, as the kernel lists them: a second one stacked over the first is never vouched for.
   mounts=$(findmnt -rn -o TARGET,FSTYPE,SOURCE,OPTIONS | awk -v root="$root" '$1 == root' || true)
   if [ "$(printf '%s' "$mounts" | grep -c .)" -gt 1 ]; then
-    echo "app-registry-disk.sh: more than one filesystem is mounted on $root; unmount them and run this again" >&2; return 1
+    echo "app-registry-disk.sh: $root is not $disk_file: more than one filesystem is mounted on it; unmount them and run this again" >&2; return 1
   fi
   set -- $mounts
   if [ "${2-}" != ext4 ]; then
