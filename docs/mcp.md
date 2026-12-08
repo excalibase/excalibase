@@ -106,7 +106,7 @@ locks until it has gone through the whole table. While `FEATURE_BACKFILL` is on,
 `backfill`, the request `start_backfill` takes (`{"sql": ..., "batchSize": 1000, "pauseMs": 0}`) prefilled from the statement. Nothing
 runs it: Studio's SQL editor shows "Run as batched backfill", which opens the backfill panel with the statement for you to confirm, and an
 agent passes the same values to `start_backfill`. With the feature off the finding is the plain warning, with no `backfill`. A `DELETE`
-gets the warning only: the helper runs UPDATEs. `apply_migration` and `POST /api/provision/{id}/migrations/` carry the same offer in the migration's `advice`.
+gets the warning only: the helper runs UPDATEs. `apply_migration` and `POST /api/provision/{id}/migrations/` carry the same offer in the migration's `advice` only when the migration did not apply (it failed and was rolled back, for instance on a lock timeout). The same holds for `execute_sql` and `POST /api/schema/{id}/query`: after a statement ran, `advice` is the plain warning, with no `backfill` and no `safeQuery` for a script holding a bulk `UPDATE` or `DELETE`, because running it again would apply the change twice. A MySQL script of several statements that failed may be partly applied (DDL commits by itself), so it gets no offer either.
 
 It also names the GraphQL fields and REST endpoints a change breaks (codes starting `api_`, with `graphql` and `rest`
 lists): a dropped or renamed table or column, a changed GraphQL type, a newly required input and a relationship field

@@ -106,3 +106,43 @@ func TestTheOfferRewritesNothing(t *testing.T) {
 		t.Errorf("safe = %q", findings[0].SafeSQL)
 	}
 }
+
+// A statement that already ran is not offered again: after a success the finding is the plain warning, whatever
+// the batched backfill offered before it ran.
+func TestForOutcome_AnAppliedStatementKeepsTheWarningAndLosesTheOffer(t *testing.T) {
+	findings := AnalyzeWith(Postgres, "UPDATE accounts SET status = 'closed'", Options{OfferBackfill: true})
+	if len(findings) != 1 || findings[0].Backfill == nil {
+		t.Fatalf("setup: %+v", findings)
+	}
+	after := ForOutcome(Postgres, findings, true)
+	if len(after) != 1 || after[0].Backfill != nil || strings.Contains(after[0].Message, "batched backfill") || after[0].Message == "" {
+		t.Errorf("after a success: %+v", after)
+	}
+	if findings[0].Backfill == nil {
+		t.Error("the caller's findings were changed in place")
+	}
+}
+
+// A statement that did not apply (rolled back on a lock timeout, for instance) keeps the offer.
+func TestForOutcome_ARolledBackStatementKeepsTheOffer(t *testing.T) {
+	findings := AnalyzeWith(Postgres, "UPDATE orders SET a = 1 WHERE a IS NULL", Options{OfferBackfill: true})
+	if after := ForOutcome(Postgres, findings, false); len(after) != 1 || after[0].Backfill == nil {
+		t.Errorf("after a rollback: %+v", after)
+	}
+}
+
+// MySQL commits DDL by itself, so a script of several statements that failed may be partly applied: no offer there. A
+// single statement that failed did not apply.
+func TestForOutcome_AMySQLScriptThatMayBePartlyAppliedGetsNoOffer(t *testing.T) {
+	single := AnalyzeWith(MySQL, "UPDATE orders SET a = 1", Options{OfferBackfill: true})
+	if after := ForOutcome(MySQL, single, false); len(after) != 1 || after[0].Backfill == nil {
+		t.Errorf("one failed statement: %+v", after)
+	}
+	several := AnalyzeWith(MySQL, "CREATE TABLE x (a int); UPDATE orders SET a = 1", Options{OfferBackfill: true})
+	after := ForOutcome(MySQL, several, false)
+	for _, finding := range after {
+		if finding.Backfill != nil || strings.Contains(finding.Message, "batched backfill") {
+			t.Errorf("a partly applied script was offered the backfill: %+v", finding)
+		}
+	}
+}

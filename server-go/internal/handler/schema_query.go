@@ -29,8 +29,7 @@ func (h *SchemaHandler) ExecuteDDL(w http.ResponseWriter, r *http.Request) {
 	}
 	advice := h.adviceFor(r, body.SQL)
 	result := catalog.ExecuteDDL(r.Context(), db, body.SQL)
-	result.Advice = advice
-	result.SafeSQL = migrationcheck.SafeScript(body.SQL, advice)
+	result.Advice, result.SafeSQL = h.adviceAfterRun(r, body.SQL, advice, result.Success)
 	writeJSON(w, result)
 }
 
@@ -82,9 +81,20 @@ func (h *SchemaHandler) ExecuteQuery(w http.ResponseWriter, r *http.Request) {
 	// Advice is read before the statement runs: the API diff compares the schema as it is now.
 	advice := h.adviceFor(r, query)
 	result := catalog.ExecuteQuery(r.Context(), db, query)
-	result.Advice = advice
-	result.SafeQuery = migrationcheck.SafeScript(query, advice)
+	result.Advice, result.SafeQuery = h.adviceAfterRun(r, query, advice, result.Error == "")
 	writeJSON(w, result)
+}
+
+// adviceAfterRun is the advice and rewritten script to hand back once the statement has run. After a success the
+// warning stays, but no offer to run it as a batched backfill, and no rewritten script that holds a bulk data change:
+// either would apply what already applied (EXC-973). A statement that did not apply keeps both.
+func (h *SchemaHandler) adviceAfterRun(r *http.Request, script string, advice []migrationcheck.Finding, applied bool) ([]migrationcheck.Finding, string) {
+	engine, err := h.engineFor(chi.URLParam(r, snapshotProjectParam))
+	if err != nil {
+		engine = migrationcheck.Postgres
+	}
+	settled := migrationcheck.ForOutcome(engine, advice, applied)
+	return settled, migrationcheck.SafeScriptAfter(script, settled, applied)
 }
 
 // adviceFor reads script as its project's engine does. A project whose

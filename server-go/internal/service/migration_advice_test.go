@@ -1,6 +1,7 @@
 package service
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -71,5 +72,46 @@ func TestMigrationServiceAsksWhetherBackfillsAreOn(t *testing.T) {
 	on = false
 	if svc.backfillOffered() {
 		t.Error("still offered once off")
+	}
+}
+
+// EXC-973: the answer to a migration that applied is the plain warning, never an offer to run the statement again, and
+// carries no rewritten script to run again either; one that was rolled back keeps the offer.
+func TestFinalAdvice_SuccessHasNoOfferAndNoScriptToRunAgain(t *testing.T) {
+	const update = "UPDATE accounts SET status = 'closed'"
+	advice, safe := adviceAfterRunOf(domain.PostgreSQL, update, nil)
+	if len(advice) != 1 || advice[0].Backfill != nil || advice[0].Message == "" || safe != "" {
+		t.Errorf("after a success: advice=%+v safe=%q", advice, safe)
+	}
+}
+
+func TestFinalAdvice_ARolledBackMigrationKeepsTheOffer(t *testing.T) {
+	const update = "UPDATE accounts SET status = 'closed'"
+	advice, _ := adviceAfterRunOf(domain.PostgreSQL, update, errors.New("lock timeout"))
+	if len(advice) != 1 || advice[0].Backfill == nil || advice[0].Backfill.SQL != update {
+		t.Errorf("after a rollback: %+v", advice)
+	}
+}
+
+func TestFinalAdvice_AFailedMySQLScriptOfSeveralStatementsGetsNoOffer(t *testing.T) {
+	advice, _ := adviceAfterRunOf(domain.MySQL, "CREATE TABLE x (a int); UPDATE accounts SET balance = 0", errors.New("boom"))
+	for _, finding := range advice {
+		if finding.Backfill != nil {
+			t.Errorf("offered after a script that may be partly applied: %+v", finding)
+		}
+	}
+}
+
+// adviceAfterRunOf reads sql with the backfill on, then settles it for the outcome, as ApplyMigration does.
+func adviceAfterRunOf(dbType domain.DatabaseType, sql string, execErr error) ([]migrationcheck.Finding, string) {
+	advice, _ := migrationAdvice(dbType, sql, true)
+	return finalAdvice(dbType, sql, advice, execErr)
+}
+
+// A rewritten script without a bulk change stays after a success: an index built CONCURRENTLY is a version for the next run.
+func TestFinalAdvice_ASafeRewriteOfDDLStaysAfterASuccess(t *testing.T) {
+	_, safe := adviceAfterRunOf(domain.PostgreSQL, "CREATE INDEX i ON t (a)", nil)
+	if safe != "CREATE INDEX CONCURRENTLY i ON t (a)" {
+		t.Errorf("safe = %q", safe)
 	}
 }

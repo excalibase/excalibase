@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -196,5 +197,43 @@ func TestSchemaHandler_CheckOffersTheBackfillOnlyWhileItIsOn(t *testing.T) {
 		if got := check(on); len(got.Advice) != 1 || got.Advice[0].Backfill != nil {
 			t.Errorf("%s: %+v", name, got.Advice)
 		}
+	}
+}
+
+// EXC-973: the answer to a query that ran carries the plain warning; the backfill offer is for one that did not apply.
+func TestSchemaHandler_QueryOffersTheBackfillOnlyWhenTheStatementDidNotApply(t *testing.T) {
+	const update = "UPDATE orders SET note = 'x' WHERE note IS NULL"
+	run := func(fail bool) schema.QueryResult {
+		db, mock, err := sqlmock.New()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		mock.ExpectBegin()
+		mock.ExpectExec(`SET LOCAL statement_timeout`).WillReturnResult(sqlmock.NewResult(0, 0))
+		mock.ExpectExec(`SET LOCAL lock_timeout`).WillReturnResult(sqlmock.NewResult(0, 0))
+		if fail {
+			mock.ExpectExec(`UPDATE orders`).WillReturnError(errors.New("canceling statement due to lock timeout"))
+			mock.ExpectRollback()
+		} else {
+			mock.ExpectExec(`UPDATE orders`).WillReturnResult(sqlmock.NewResult(0, 3))
+			mock.ExpectCommit()
+		}
+		h := NewSchemaHandler(&livePools{db: db}, time.Second)
+		h.OfferBackfill(func() bool { return true })
+		r := chi.NewRouter()
+		r.Route("/api/schema", h.Routes)
+		w := postToSchema(r, checkQueryPath, `{"query":"`+update+`"}`)
+		var result schema.QueryResult
+		if err := json.NewDecoder(w.Body).Decode(&result); err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	if got := run(false); got.Error != "" || len(got.Advice) != 1 || got.Advice[0].Backfill != nil || got.SafeQuery != "" {
+		t.Errorf("after a success: %+v", got)
+	}
+	if got := run(true); got.Error == "" || len(got.Advice) != 1 || got.Advice[0].Backfill == nil {
+		t.Errorf("after a rollback: %+v", got)
 	}
 }

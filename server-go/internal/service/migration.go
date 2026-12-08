@@ -125,6 +125,7 @@ func (s *MigrationService) ApplyMigration(ctx context.Context, projectID string,
 	// for locks as SQL run from Studio does (EXC-934).
 	_, execErr := s.locks.ExecPostgres(ctx, db, req.SQL)
 	elapsed := time.Since(start).Milliseconds()
+	advice, safeSQL = finalAdvice(inst.DBType, req.SQL, advice, execErr)
 
 	// Display-only fingerprint (truncated SHA-256), not a security control.
 	checksum := fmt.Sprintf("%x", sha256.Sum256([]byte(req.SQL)))[:8]
@@ -161,6 +162,15 @@ func (s *MigrationService) ApplyMigration(ctx context.Context, projectID string,
 	}
 
 	return record, nil
+}
+
+// finalAdvice is the advice and script to hand back once the migration has run. Advice read before it ran may offer
+// to run a statement as a batched backfill, and a rewritten script; after a success both would apply a bulk data change
+// a second time, so the warning stays and the offer goes, and so does a script that holds such a change. A migration that
+// failed keeps both.
+func finalAdvice(dbType domain.DatabaseType, sql string, advice []migrationcheck.Finding, execErr error) ([]migrationcheck.Finding, string) {
+	settled := migrationcheck.ForOutcome(migrationEngine(dbType), advice, execErr == nil)
+	return settled, migrationcheck.SafeScriptAfter(sql, settled, execErr == nil)
 }
 
 // migrationEngine is the dialect a project's SQL is read in.
