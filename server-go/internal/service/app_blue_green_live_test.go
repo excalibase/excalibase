@@ -77,37 +77,47 @@ func TestLiveBlueGreenSwitchLosesNoRequest(t *testing.T) {
 	}
 
 	t.Run("a switch after the window has ended is refused", func(t *testing.T) {
-		time.Sleep(time.Until(standbyUntil.Add(2 * time.Second)))
-		_, err := switchBackResult(svc, app, second.ID)
-		if !errors.Is(err, ErrSwitchBackExpired) {
-			t.Fatalf("want the expired window refused, got %v", err)
-		}
-		if got := probe.get(); got.err != nil || got.version != blueGreenV1 {
-			t.Fatalf("the refused switch moved traffic: %+v", got)
-		}
+		expectExpiredSwitchRefused(t, svc, probe, app, second.ID, standbyUntil)
 	})
 
 	t.Run("a restarted platform retires the warm copies at the window end and no request fails", func(t *testing.T) {
-		if before := len(strings.Fields(lab.readyPods(t, app))); before != 2 {
-			t.Fatalf("%d ready pods before the retire, want the serving copy and the warm one", before)
-		}
-		afterRestart := lab.newService(apps, deploys)
-		afterRestart.SetFeatureFlags(features.NewStatic(features.AppBlueGreen))
-		load := probe.startLoad()
-		if retired := afterRestart.RetireExpiredStandbys(lab.ctx, time.Now()); retired != 1 {
-			t.Fatalf("the restarted platform retired %d standbys, want 1", retired)
-		}
-		eventuallyLive(t, "only the serving copy is left", 3*time.Minute, func() bool { return len(strings.Fields(lab.readyPods(t, app))) == 1 })
-		time.Sleep(blueGreenSettle)
-		total, failures, answers := load.stop()
-		t.Logf("%d requests across the retire, %d failed; answers: %v", total, len(failures), answers)
-		if len(failures) > 0 {
-			t.Errorf("the retire dropped %d of %d requests; first: %s", len(failures), total, failures[0])
-		}
-		if want := []string{blueGreenV1}; !equalStrings(answers, want) {
-			t.Errorf("the retire moved traffic: %v, want only %v", answers, want)
-		}
+		expectRestartedPlatformRetires(t, lab, probe, apps, deploys, app)
 	})
+}
+
+func expectExpiredSwitchRefused(t *testing.T, svc *AppDeployService, probe *edgeProbe, app *apphost.App, target string, standbyUntil time.Time) {
+	t.Helper()
+	time.Sleep(time.Until(standbyUntil.Add(2 * time.Second)))
+	_, err := switchBackResult(svc, app, target)
+	if !errors.Is(err, ErrSwitchBackExpired) {
+		t.Fatalf("want the expired window refused, got %v", err)
+	}
+	if got := probe.get(); got.err != nil || got.version != blueGreenV1 {
+		t.Fatalf("the refused switch moved traffic: %+v", got)
+	}
+}
+
+func expectRestartedPlatformRetires(t *testing.T, lab *appLiveLab, probe *edgeProbe, apps *fakeAppStoreForDeploy, deploys *fakeDeployStore, app *apphost.App) {
+	t.Helper()
+	if before := len(strings.Fields(lab.readyPods(t, app))); before != 2 {
+		t.Fatalf("%d ready pods before the retire, want the serving copy and the warm one", before)
+	}
+	afterRestart := lab.newService(apps, deploys)
+	afterRestart.SetFeatureFlags(features.NewStatic(features.AppBlueGreen))
+	load := probe.startLoad()
+	if retired := afterRestart.RetireExpiredStandbys(lab.ctx, time.Now()); retired != 1 {
+		t.Fatalf("the restarted platform retired %d standbys, want 1", retired)
+	}
+	eventuallyLive(t, "only the serving copy is left", 3*time.Minute, func() bool { return len(strings.Fields(lab.readyPods(t, app))) == 1 })
+	time.Sleep(blueGreenSettle)
+	total, failures, answers := load.stop()
+	t.Logf("%d requests across the retire, %d failed; answers: %v", total, len(failures), answers)
+	if len(failures) > 0 {
+		t.Errorf("the retire dropped %d of %d requests; first: %s", len(failures), total, failures[0])
+	}
+	if want := []string{blueGreenV1}; !equalStrings(answers, want) {
+		t.Errorf("the retire moved traffic: %v, want only %v", answers, want)
+	}
 }
 
 func equalStrings(a, b []string) bool {
