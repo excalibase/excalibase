@@ -51,8 +51,9 @@ mdb_refused() {
     *) ok "$label" ;;
   esac
 }
+# mdb_add <database> <name>: a database beside another needs a name of its own in the project.
 mdb_add() {
-  api -X POST "$API/projects/$PRJ/databases" -d "{\"databaseType\":\"POSTGRESQL\",\"postgresVersion\":\"17\",\"databaseName\":\"$1\"}" | json 'd.get("projectId","")'
+  api -X POST "$API/projects/$PRJ/databases" -d "{\"databaseType\":\"POSTGRESQL\",\"postgresVersion\":\"17\",\"databaseName\":\"$1\",\"projectName\":\"$2\"}" | json 'd.get("projectId","")'
 }
 mdb_delete() {
   api -X PATCH "$API/provision/$1/deletion-protection" -d '{"enabled":false}' -o /dev/null
@@ -73,7 +74,7 @@ FREE=$(api "$API/admin/tiers/" | json 'json.dumps(dict([t for t in (d if isinsta
 api -X PUT "$API/admin/tiers/FREE" -d "$FREE" -o /dev/null
 PRJ=$(api "$API/projects" | json '[p["id"] for p in d if any(s["id"]=="'"$PID"'" for s in p.get("services") or [])][0]')
 case "$PRJ" in prj-*) ok "project A is container $PRJ" ;; *) ko "no container holds $PID: '$PRJ'" ;; esac
-DB2=$(mdb_add orders)
+DB2=$(mdb_add orders second)
 st=$(mdb_wait "$DB2" ACTIVE)
 case "$st" in ACTIVE*) ok "second database $DB2 ACTIVE in $PRJ" ;; *) ko "second database: '$DB2' $st" ;; esac
 DB2C=excalibase-$DB2-postgres
@@ -126,7 +127,7 @@ mdb_refused "the second database reaches neither B's database, B's app nor the m
   "$(mdb_from "$DB2C" "$BDBIP" 5432)" "$(mdb_from "$DB2C" "$BAPPIP" 8080)" "$(mdb_from "$DB2C" 169.254.169.254 80)"
 
 echo "== multi-database: a name two databases share is refused"
-DB3=$(mdb_add orders)
+DB3=$(mdb_add orders third)
 st=$(mdb_wait "$DB3" ACTIVE)
 case "$st" in ACTIVE*) ;; *) ko "third database: '$DB3' $st" ;; esac
 LAST=$(deploys "$PID" "$MID" | json 'd[0]["id"]')

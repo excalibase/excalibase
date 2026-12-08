@@ -19,7 +19,7 @@ func boundRefusal(project string) error {
 
 type addProjectDatabaseArgs struct {
 	projectArg
-	Name            string `json:"name" jsonschema:"a name for the database, e.g. main"`
+	Name            string `json:"name" jsonschema:"a name for the database, e.g. ledger; required once the project already holds a database, and unique in the project; the first database takes the project's name, so leave it out there"`
 	DatabaseType    string `json:"database_type" jsonschema:"POSTGRESQL or MYSQL"`
 	PostgresVersion string `json:"postgres_version,omitempty" jsonschema:"a Postgres major version the platform offers, e.g. 17; left out takes the platform's default"`
 	DatabaseName    string `json:"database_name,omitempty" jsonschema:"the name of the database inside the server; left out takes the default"`
@@ -33,6 +33,10 @@ type addDatabaseBody struct {
 	DatabaseName    string `json:"databaseName,omitempty"`
 }
 
+// singleHostGap is said where a database is added: on a single host the databases of one project are not fenced from each other.
+const singleHostGap = "On a single host, the databases of one project share one network, so a second database can open a connection to the first and to " +
+	"the project's apps (each still needs its own login); Kubernetes fences them from each other."
+
 const addDatabasePollHint = "The database is being built in the background and can take minutes. Call list_project_services with this project_id every few seconds " +
 	"until its status is no longer PROVISIONING. Its password is never sent to an AI tool; reset it in Studio to get one."
 
@@ -43,7 +47,7 @@ func projectContainerTools() []entry {
 		dark(features.ProjectContainers, tool("list_project_services", "List what one project container holds: its databases, apps and sites, each with kind, id, name and status. "+
 			"project_id is the container's id (prj-...), from list_project_containers. Read-only.", readTool, listProjectServices)),
 		dark(features.ProjectContainers, tool("add_project_database", "Add a database to a project container. It spends the org's plan budget, so it needs the org's owner or admin role, "+
-			"and a connection limited to one project is refused. A project holds more than one database only while the platform allows it. "+
+			"and a connection limited to one project is refused. A project holds more than one database only while the platform allows it, and from the second on the database needs a name of its own (unique in the project, even beside one being deleted). "+singleHostGap+" "+
 			"The answer comes back at once with the database provisioning; "+addDatabasePollHint, writeTool, addProjectDatabase)),
 	}
 }
@@ -85,8 +89,8 @@ func addProjectDatabase(ctx context.Context, c *call, in addProjectDatabaseArgs)
 	if err != nil {
 		return nil, err
 	}
-	if in.Name == "" || in.DatabaseType == "" {
-		return nil, errors.New("name and database_type are required")
+	if in.DatabaseType == "" {
+		return nil, errors.New("database_type is required")
 	}
 	body := addDatabaseBody{ProjectName: in.Name, DatabaseType: in.DatabaseType, PostgresVersion: in.PostgresVersion, DatabaseName: in.DatabaseName}
 	header := http.Header{"Prefer": {"respond-async"}}
@@ -100,5 +104,8 @@ func addProjectDatabase(ctx context.Context, c *call, in addProjectDatabaseArgs)
 	// The one-time owner password never reaches a model; the owner resets it in Studio.
 	delete(added, ownerPasswordField)
 	added["poll"] = addDatabasePollHint
+	if c.settings.Edge != nil {
+		added["singleHostNote"] = singleHostGap
+	}
 	return added, nil
 }

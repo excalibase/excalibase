@@ -65,8 +65,10 @@ func writeAddDatabaseError(w http.ResponseWriter, projectID string, err error) {
 	case errors.Is(err, service.ErrDocumentDBNotInstalled):
 		httpError(w, service.ErrDocumentDBNotInstalled.Error(), http.StatusConflict)
 	case errors.Is(err, service.ErrAddDatabaseRequest), errors.Is(err, service.ErrNoDatabaseNeedsKubernetes),
-		errors.Is(err, service.ErrDatabaseRequestInvalid):
+		errors.Is(err, service.ErrDatabaseRequestInvalid), errors.Is(err, service.ErrDatabaseNameRequired):
 		httpError(w, safeError(err), http.StatusBadRequest)
+	case errors.Is(err, service.ErrDatabaseNameTaken):
+		httpError(w, storage.ErrDatabaseNameTaken.Error(), http.StatusConflict)
 	case errors.Is(err, service.ErrProjectNotFound):
 		httpError(w, "project not found", http.StatusNotFound)
 	case unsettledOr(err, 0) != 0, errors.Is(err, storage.ErrProjectDeleting):

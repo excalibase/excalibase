@@ -42,6 +42,8 @@ export interface PostgresSettings {
   password?: string;
   // How many copies run; absent is one (EXC-952).
   copies?: number;
+  // The database's name inside its project: required once the project holds a database (EXC-946).
+  projectName?: string;
 }
 
 // A MySQL project (ADR 0041) names a version from the MySQL catalogue.
@@ -50,6 +52,7 @@ export interface MySQLSettings {
   mysqlVersion: string;
   password?: string;
   copies?: number;
+  projectName?: string;
 }
 
 export type DatabaseSettings = PostgresSettings | MySQLSettings;
@@ -63,6 +66,8 @@ export type ProvisioningRequest =
 export interface DatabaseInstance {
   id: number;
   projectId: string;
+  // READ_REPLICA for a replica of another database; absent for a primary.
+  kind?: string;
   projectName?: string;
   orgId: string;
   databaseType: DatabaseType;

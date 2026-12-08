@@ -1186,19 +1186,6 @@ func isProjectGone(err error) bool {
 	return errors.Is(err, storage.ErrProjectDeleting) || errors.Is(err, storage.ErrProjectNotFound)
 }
 
-// DeprovisionOptions tunes what Deprovision removes beyond the project.
-type DeprovisionOptions struct {
-	// DeleteBackups purges the project's backup objects once its resources
-	// are gone. nil means the caller expressed no preference — a retry then
-	// inherits whatever the running deletion recorded, so a bare retry can
-	// never drop a purge someone already confirmed. A caller that explicitly
-	// asks to keep backups over a confirmed purge is refused.
-	DeleteBackups *bool
-	// dueAt, set only by the deletion sweep, makes the teardown proceed only
-	// if the row it re-reads under the lease is still due at that time.
-	dueAt *time.Time
-}
-
 // DeleteBackupsOption builds the explicit form of the option.
 func DeleteBackupsOption(delete bool) *bool { return &delete }
 

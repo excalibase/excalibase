@@ -12,6 +12,7 @@ import { useTiers } from '../../../api/tiers';
 import { budgetRefusal } from '../../../api/planBudget';
 import type { BackupInfo, DatabaseInstance } from '../../../types';
 import { DangerZone } from '../../../pages/SettingsPage';
+import { DeleteDatabaseModal } from '../../containers/DeleteDatabaseModal';
 import { isDeletionProtected } from '../../../utils/deletionProtection';
 import { databaseSize } from '../../../utils/databaseSize';
 import { ConfirmModal } from '../../ui/ConfirmModal';
@@ -189,20 +190,17 @@ function Danger({ project }: { readonly project: DatabaseInstance }) {
         deleting={deprovision.isPending}
         deleteError={deprovision.error}
       />
-      <ConfirmModal
+      <DeleteDatabaseModal
         open={confirming}
+        project={project}
         onClose={() => setConfirming(false)}
-        onConfirm={() =>
-          deprovision.mutate(project.projectId, {
+        onConfirm={(told) =>
+          deprovision.mutate({ projectId: project.projectId, ...told }, {
             onSuccess: () => navigate('/instances'),
             onError: () => setConfirming(false),
           })
         }
-        title="Delete Project"
-        message={`This stops "${project.projectId}" now and permanently deletes it and all associated data after 7 days. An org owner can cancel until then.`}
-        confirmText={project.projectId}
-        confirmLabel="Delete Project"
-        destructive
+        legacyMessage={`This stops "${project.projectId}" now and permanently deletes it and all associated data after 7 days. An org owner can cancel until then.`}
         loading={deprovision.isPending}
       />
     </>

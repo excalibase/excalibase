@@ -230,6 +230,9 @@ func (s *ProvisioningService) admitDeletion(ctx context.Context, projectID strin
 	if err := s.refuseWhileOthersDependOn(ctx, inst); err != nil {
 		return true, nil, err
 	}
+	if err := s.checkExpectedLast(ctx, inst, opts); err != nil {
+		return true, nil, err
+	}
 	if inst.Status == string(domain.StatusPendingDeletion) {
 		scheduled, err := s.updatePendingChoice(ctx, inst, opts)
 		return true, scheduled, err
@@ -624,7 +627,7 @@ func (s *ProvisioningService) RunDueDeletions(ctx context.Context) DeletionSweep
 			errors.Is(err, ErrDeletionNotDue):
 			// Another replica or a caller holds it, it is already gone, or it
 			// was cancelled or rescheduled since the list was read.
-		case errors.Is(err, ErrSourceHasReplicas), errors.Is(err, ErrDatabaseHoldsProjectApps):
+		case errors.Is(err, ErrSourceHasReplicas), errors.Is(err, ErrDatabaseHoldsProjectApps), errors.Is(err, ErrDatabaseHoldsApps):
 			// A replica that is not due yet, or a sibling whose teardown has not started, holds it: it
 			// stays scheduled, and a later pass finds it free.
 			log.Printf("deletion sweep: %s waits for what depends on it: %v", inst.ProjectID, err)
@@ -640,13 +643,21 @@ func (s *ProvisioningService) RunDueDeletions(ctx context.Context) DeletionSweep
 // recordDeletionHold leaves on the row the sibling that keeps its due deletion from starting, so the API
 // and the Studio show why it waits. Starting the teardown, or cancelling it, clears it.
 func (s *ProvisioningService) recordDeletionHold(projectID string, err error) {
-	var held *storage.AppsNamespaceHeldError
+	var inNamespace *storage.AppsNamespaceHeldError
+	var withApps *storage.DatabaseHoldsAppsError
 	recorder, ok := s.store.(storage.DeletionHoldRecorder)
-	if !ok || !errors.As(err, &held) {
+	heldBy := ""
+	switch {
+	case errors.As(err, &inNamespace):
+		heldBy = inNamespace.HeldBy
+	case errors.As(err, &withApps):
+		heldBy = withApps.HeldBy
+	}
+	if !ok || heldBy == "" {
 		return
 	}
-	if err := recorder.RecordDeletionHeldBy(projectID, held.HeldBy); err != nil {
-		log.Printf("deletion sweep: record that %s waits for %s: %v", projectID, held.HeldBy, err)
+	if err := recorder.RecordDeletionHeldBy(projectID, heldBy); err != nil {
+		log.Printf("deletion sweep: record that %s waits for %s: %v", projectID, heldBy, err)
 	}
 }
 

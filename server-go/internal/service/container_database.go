@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"regexp"
+	"strings"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
@@ -84,7 +86,7 @@ func (s *ProvisioningService) admitContainerDatabase(ctx context.Context, contai
 	if s.containers == nil {
 		return containerAdd{}, errStoreCannotAddDatabase
 	}
-	if err := s.checkAddRequest(req); err != nil {
+	if err := s.checkContainerAddRequest(req); err != nil {
 		return containerAdd{}, err
 	}
 	container, err := s.openContainer(ctx, containerID)
@@ -99,12 +101,18 @@ func (s *ProvisioningService) admitContainerDatabase(ctx context.Context, contai
 		return containerAdd{}, err
 	}
 	if stub != "" {
+		if req.ProjectName != "" {
+			return containerAdd{}, fmt.Errorf("%w: the project's first database keeps the project's name", ErrAddDatabaseRequest)
+		}
 		admitted, release, err := s.admitDatabaseAdd(ctx, stub, req)
 		return containerAdd{svc: s, admitted: admitted, release: release}, err
 	}
 	// Refused here before anything is prepared for the database; the store decides again under the org lock.
 	if held > 0 && !features.Enabled(ctx, s.flags, features.MultiDatabase) {
 		return containerAdd{}, fmt.Errorf("container %s: %w", container.ID, storage.ErrProjectHasDatabase)
+	}
+	if err := s.checkDatabaseName(ctx, container.ID, req.ProjectName, held); err != nil {
+		return containerAdd{}, err
 	}
 	if err := s.labelContainerNamespace(ctx, container); err != nil {
 		return containerAdd{}, err
@@ -140,6 +148,15 @@ func (s *ProvisioningService) checkAddRequest(req domain.ProvisioningRequest) er
 		return fmt.Errorf(wrappedPair, ErrDatabaseRequestInvalid, err)
 	}
 	return s.requireDocumentDBInstalled(req)
+}
+
+// checkContainerAddRequest is checkAddRequest for an add to a project container, which may name the database.
+func (s *ProvisioningService) checkContainerAddRequest(req domain.ProvisioningRequest) error {
+	if err := validateDatabaseName(req.ProjectName); err != nil {
+		return err
+	}
+	req.ProjectName = ""
+	return s.checkAddRequest(req)
 }
 
 // openContainer reads a container that may take a database. An id that is not a container's, an unknown
@@ -233,7 +250,11 @@ func (s *ProvisioningService) prepareContainerDatabase(ctx context.Context, cont
 	if err != nil {
 		return nil, nil, config.TierConfig{}, err
 	}
-	inst := newDatabaseRow(databaseID, container.Name, container.OrgID, req.OwnerID, tierType, s.deploymentMode())
+	name := container.Name
+	if req.ProjectName != "" {
+		name = req.ProjectName
+	}
+	inst := newDatabaseRow(databaseID, name, container.OrgID, req.OwnerID, tierType, s.deploymentMode())
 	applyDatabaseChoices(inst, *req, tier, major)
 	return inst, prov, tier, nil
 }
@@ -317,4 +338,54 @@ func (s *ProvisioningService) databaseNamespaceContainer(ctx context.Context, in
 		return "", nil
 	}
 	return container.ID, nil
+}
+
+// maxDatabaseNameLength is the longest name a database of a project may have.
+const maxDatabaseNameLength = 63
+
+var databaseNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 _.-]*$`)
+
+// ErrDatabaseNameRequired refuses a database added beside another without a name to tell them apart.
+var ErrDatabaseNameRequired = errors.New("a database added beside another needs a name of its own")
+
+// ErrDatabaseNameTaken refuses a name another database of the project already has, one being deleted included.
+var ErrDatabaseNameTaken = storage.ErrDatabaseNameTaken
+
+// validateDatabaseName accepts no name, or a plain one: letters, digits, spaces, dots, dashes and underscores.
+func validateDatabaseName(name string) error {
+	if name == "" {
+		return nil
+	}
+	if len(name) > maxDatabaseNameLength || strings.TrimSpace(name) != name || !databaseNamePattern.MatchString(name) {
+		return fmt.Errorf("%w: a database name is up to %d letters, digits, spaces, dots, dashes or underscores", ErrDatabaseRequestInvalid, maxDatabaseNameLength)
+	}
+	return nil
+}
+
+// checkDatabaseName is the early answer on a database's name; the store decides again under the org lock.
+// held is how many databases the project already has: from the second on, the name is required.
+func (s *ProvisioningService) checkDatabaseName(ctx context.Context, containerID, name string, held int) error {
+	if held > 0 && name == "" {
+		return ErrDatabaseNameRequired
+	}
+	if name == "" {
+		return nil
+	}
+	services, err := s.containers.ServicesOfProject(ctx, containerID)
+	if err != nil {
+		return fmt.Errorf("%w: list the services of %s: %v", ErrProjectStoreUnavailable, containerID, err)
+	}
+	for _, service := range services {
+		if service.Kind != domain.ServiceDatabase {
+			continue
+		}
+		row, err := s.store.FindByProjectID(service.ID)
+		if err != nil {
+			return fmt.Errorf("%w: read database %s: %v", ErrProjectStoreUnavailable, service.ID, err)
+		}
+		if row != nil && strings.EqualFold(row.ProjectName, name) {
+			return fmt.Errorf(namedFormat, ErrDatabaseNameTaken, name)
+		}
+	}
+	return nil
 }
