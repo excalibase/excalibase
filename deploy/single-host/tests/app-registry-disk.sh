@@ -81,4 +81,43 @@ if [ "$(id -u)" != 0 ]; then
   refused 'run as root' --root "$never" --size 1G
   [ ! -e "$never" ] && [ ! -e "$never.img" ] || fail "a refused run left files behind"
 fi
+# What is mounted on the root is judged from the kernel's own list, with stand-ins for findmnt and losetup: one
+# filesystem there, ext4, every option, on a loop device whose backing file is this disk's file (the kernel's own
+# answer, not a match by inode). Anything else is refused and never vouched for.
+sed -n '/^# verify_mount begin/,/^# verify_mount end/p' "$SCRIPT" >"$WORK/verify.sh"
+[ -s "$WORK/verify.sh" ] || fail "app-registry-disk.sh has no verify_mount"
+mkdir "$WORK/mnt"
+cat >"$WORK/mnt/findmnt" <<'SHIM'
+#!/bin/sh
+cat "$FAKE_MOUNTS"
+SHIM
+cat >"$WORK/mnt/losetup" <<'SHIM'
+#!/bin/sh
+# losetup -nO BACK-FILE <device>
+awk -v dev="$3" '$1 == dev { print $2 }' "$FAKE_LOOPS"
+SHIM
+chmod +x "$WORK/mnt/findmnt" "$WORK/mnt/losetup"
+verified() { # <want: ok | the refusal's words> <mounts file text> <loops file text>
+  want=$1
+  printf '%s\n' "$2" >"$WORK/mounts"; printf '%s\n' "$3" >"$WORK/loops"
+  if PATH="$WORK/mnt:$PATH" FAKE_MOUNTS=$WORK/mounts FAKE_LOOPS=$WORK/loops root=/srv/registry disk_file=/srv/registry.img \
+      sh -c '. "$1"; verify_mount' sh "$WORK/verify.sh" >"$WORK/out" 2>&1; then got=ok; else got=$(cat "$WORK/out"); fi
+  case $got in
+    *"$want"*) ;;
+    *) fail "verify_mount wanted '$want' for [$2] [$3]: $got" ;;
+  esac
+}
+good='/srv/registry ext4 /dev/loop3 rw,nosuid,nodev,noexec,relatime'
+verified ok "$good" '/dev/loop3 /srv/registry.img'
+verified 'is not /srv/registry.img' "$good" '/dev/loop3 /srv/other.img'
+verified 'is not /srv/registry.img' "$good" '/dev/loop4 /srv/registry.img'
+verified 'not a loop device' '/srv/registry ext4 /dev/sda1 rw,nosuid,nodev,noexec' ''
+verified 'more than one' "/srv/registry ext4 /dev/loop4 rw,nosuid,nodev,noexec
+$good" '/dev/loop3 /srv/registry.img
+/dev/loop4 /srv/other.img'
+verified 'not the ext4' '/srv/registry xfs /dev/loop3 rw,nosuid,nodev,noexec' '/dev/loop3 /srv/registry.img'
+verified 'not the ext4' '' ''
+verified 'not mounted noexec' '/srv/registry ext4 /dev/loop3 rw,nosuid,nodev' '/dev/loop3 /srv/registry.img'
+verified 'not mounted nosuid' '/srv/registry ext4 /dev/loop3 rw,nodev,noexec' '/dev/loop3 /srv/registry.img'
+verified 'not mounted nodev' '/srv/registry ext4 /dev/loop3 rw,nosuid,noexec' '/dev/loop3 /srv/registry.img'
 echo "app-registry-disk ok"

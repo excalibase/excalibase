@@ -33,6 +33,7 @@ func checkPostgres(s statement) []Finding {
 	var findings []Finding
 	for _, rule := range []func(statement) *Finding{
 		indexRule, constraintRule, columnRule, typeRule, notNullRule, breakingRule,
+		uniqueRule, dropIndexRule, maintenanceRule, truncateOrLockRule, enumRule,
 	} {
 		if finding := rule(s); finding != nil {
 			findings = append(findings, *finding)
