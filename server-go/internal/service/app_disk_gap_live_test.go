@@ -124,24 +124,29 @@ func startGapLoad(p *edgeProbe) *gapLoad {
 				load.wg.Add(1)
 				go func() {
 					defer load.wg.Done()
-					answer := p.get()
-					load.mu.Lock()
-					defer load.mu.Unlock()
-					load.total++
-					if answer.err != nil {
-						load.failed++
-						if load.firstFail.IsZero() || at.Before(load.firstFail) {
-							load.firstFail = at
-						}
-						if at.After(load.end) {
-							load.end = at
-						}
-					}
+					load.record(at, p.get().err != nil)
 				}()
 			}
 		}
 	}()
 	return load
+}
+
+// record counts one request sent at the given time.
+func (l *gapLoad) record(at time.Time, failed bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.total++
+	if !failed {
+		return
+	}
+	l.failed++
+	if l.firstFail.IsZero() || at.Before(l.firstFail) {
+		l.firstFail = at
+	}
+	if at.After(l.end) {
+		l.end = at
+	}
 }
 
 // stop is the gap: from the first failed request to the last one, plus one interval; zero when none failed.
