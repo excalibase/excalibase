@@ -435,7 +435,7 @@ func (s *AppDeployService) record(ctx context.Context, app *apphost.App, cfg app
 	}
 	cfg.Tier = tierType
 	// The disk is the app's, not the frozen config's: every deploy mounts the current one.
-	target := cfg.ToApp(app.ID, app.ProjectID, app.Name)
+	target := cfg.ToAppOf(app, app.Name)
 	target.Disk = app.Disk
 
 	url, routeErr := s.publicURL(target)
@@ -454,8 +454,8 @@ func (s *AppDeployService) record(ctx context.Context, app *apphost.App, cfg app
 				MemoryRequest: tier.MemoryRequest, MemoryLimit: tier.MemoryLimit,
 			},
 			URL:     url,
-			AppName: app.Name,
-			Disk:    app.Disk,
+			AppName: app.Name, PreviewOf: app.PreviewOf,
+			Disk: app.Disk,
 		},
 		ImageRef:   meta.imageRef,
 		Digest:     meta.digest,
