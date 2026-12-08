@@ -1,5 +1,6 @@
 import type { Deploy, PreDeployRun, RollbackOutcome, StrategyReport } from '../../api/apps';
 import { restartableDeployId, SwitchBackButton, warmDeployId } from './SwitchBackButton';
+import { CanaryBanner } from './CanaryBanner';
 
 const ROLLBACK_HEADLINE: Record<RollbackOutcome, string> = {
   'previous-kept': 'Your previous deploy is still serving. The new copies were removed.',
@@ -22,9 +23,33 @@ const UNAVAILABLE: Record<string, string> = {
   'strategy-unavailable: shape-differs':
     'the port, internal ports, egress or database variables differ from the version that serves',
   'strategy-unavailable: first-deploy': 'nothing was serving yet to switch from',
+  'strategy-unavailable: canary-percent-unreachable': "the canary share cannot be reached with the app's copies",
 };
 
+// Why a canary ended without a promote (EXC-919).
+const CANARY_ABORT: Record<string, string> = {
+  asked: 'it was aborted',
+  'hold-ended': 'its hold ended before a promote',
+  unhealthy: 'its copies were unhealthy',
+  'new-deploy': 'a newer deploy replaced it',
+  stopped: 'the app was stopped',
+  'never-ready': 'its copies never got ready',
+};
+
+function canaryLine(strategy: StrategyReport): string {
+  if (strategy.phase === 'aborted') {
+    const why = strategy.abortReason ? (CANARY_ABORT[strategy.abortReason] ?? strategy.abortReason) : 'it was aborted';
+    return `Canary ended unpromoted: ${why}. The previous version kept serving.`;
+  }
+  if (strategy.phase === 'standby') {
+    const until = strategy.standbyUntil ? ` until ${new Date(strategy.standbyUntil).toLocaleTimeString()}` : '';
+    return `Canary promoted: all traffic moved to this version. The old version stays warm${until}.`;
+  }
+  return '';
+}
+
 function strategyLine(strategy: StrategyReport): string {
+  if (strategy.kind === 'canary') return canaryLine(strategy);
   if (strategy.kind === 'rolling') {
     const why = strategy.unavailable
       ? (UNAVAILABLE[strategy.unavailable] ?? strategy.unavailable)
@@ -125,6 +150,7 @@ export function DeployReportPanel({ deploy }: { readonly deploy: Deploy }) {
           {strategy}
         </p>
       )}
+      {deploy.status === 'canary' && <CanaryBanner deploy={deploy} />}
       {(warmDeployId(deploy) || restartableDeployId(deploy)) && <SwitchBackButton deploy={deploy} />}
       {run && run.status !== 'running' && (
         <>

@@ -63,6 +63,8 @@ export const DEPLOY_STATUS: Record<DeployStatus, { label: string; tone: Tone }> 
   succeeded: { label: 'Live', tone: 'success' },
   failed: { label: 'Failed', tone: 'error' },
   superseded: { label: 'Replaced by a newer deploy', tone: 'neutral' },
+  canary: { label: 'Canary', tone: 'progress' },
+  aborted: { label: 'Canary aborted', tone: 'neutral' },
 };
 
 const LIFECYCLE_STATUS: Record<string, { label: string; tone: Tone }> = {

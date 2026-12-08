@@ -23,6 +23,7 @@ export type Feature =
   | 'sitepreviews'
   | 'apppreviews'
   | 'app_blue_green'
+  | 'app_canary'
   // On only on a single-host Docker/Podman install (EXC-670).
   | 'hostmetrics'
   | 'sitesserver'
