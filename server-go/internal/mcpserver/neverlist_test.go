@@ -93,6 +93,7 @@ var allowedRoutes = []*regexp.Regexp{
 	regexp.MustCompile(`^POST /api/projects/[^/]+/apps/[^/]+/deploys/[^/]+/redeploy$`),
 	// Switching traffic back to the standby copies of a blue-green deploy: nothing is deployed or deleted.
 	regexp.MustCompile(`^POST /api/projects/[^/]+/apps/[^/]+/switch-back$`),
+	regexp.MustCompile(`^POST /api/projects/[^/]+/apps/[^/]+/deploys/[^/]+/(promote|abort)$`),
 	// Custom domains of an app: the user adds the CNAME, the platform checks it.
 	regexp.MustCompile(`^(GET|POST) /api/projects/[^/]+/apps/[^/]+/domains/$`),
 	regexp.MustCompile(`^POST /api/projects/[^/]+/apps/[^/]+/domains/[^/]+/verify$`),

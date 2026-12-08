@@ -22,4 +22,18 @@ func mountDeployRollbackRoutes(r chi.Router, sqlStore any, d *handlerDeps, dev f
 		switchBack.SetAuditLog(audit)
 	}
 	r.With(features.Require(d.features, features.AppBlueGreen), dev).Post("/switch-back", switchBack.SwitchBack)
+	mountCanaryRoutes(r, sqlStore, d, dev)
+}
+
+// mountCanaryRoutes mounts the end of a canary deploy (EXC-919). The promote is not mounted, so it answers 404,
+// while canary deploys are off; the abort always is, so a canary left running when they went off can be stopped.
+func mountCanaryRoutes(r chi.Router, sqlStore any, d *handlerDeps, dev func(http.Handler) http.Handler) {
+	canary := handler.NewAppCanaryHandler(d.appDeploySvc)
+	if audit, ok := sqlStore.(interface {
+		LogAudit(ctx context.Context, entry *domain.AuditEntry) error
+	}); ok {
+		canary.SetAuditLog(audit)
+	}
+	r.With(features.Require(d.features, features.AppCanary), dev).Post("/deploys/{deployId}/promote", canary.Promote)
+	r.With(dev).Post("/deploys/{deployId}/abort", canary.Abort)
 }
