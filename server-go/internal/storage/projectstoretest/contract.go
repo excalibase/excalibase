@@ -458,6 +458,7 @@ func secondDatabaseAdmittedWhenAllowed(t *testing.T, store storage.ProjectWriteS
 	project := containerWithOneDatabase(t, store)
 	second := newDatabase("db-two", orgOne)
 	second.Namespace = "ns-second"
+	second.ProjectName = "Second"
 	if id, err := addContainerDatabase(t, store, second, project.ID, true); err != nil || id != "db-two" {
 		t.Fatalf("a second database with more allowed: %q %v", id, err)
 	}
@@ -535,7 +536,9 @@ func filledStubIsADatabase(t *testing.T, store storage.ProjectWriteStore) {
 	if _, err := addContainerDatabase(t, store, newDatabase("db-again", orgOne), project.ID, false); !errors.Is(err, storage.ErrProjectHasDatabase) {
 		t.Fatalf("the filled stub is a database: %v", err)
 	}
-	id, err := addContainerDatabase(t, store, newDatabase("db-more", orgOne), project.ID, true)
+	more := newDatabase("db-more", orgOne)
+	more.ProjectName = "More"
+	id, err := addContainerDatabase(t, store, more, project.ID, true)
 	if err != nil || id != "db-more" {
 		t.Fatalf("with more allowed the next add is a new row, not the stub again: %q %v", id, err)
 	}
