@@ -73,6 +73,7 @@ func analyze(engine Engine, script string) []Finding {
 	code := maskComments(engine, script)
 	spans := splitStatements(masked)
 	var findings []Finding
+	fkChecksOff := false
 	for index, span := range spans {
 		statement := statement{
 			original: script[span.start:span.end],
@@ -80,6 +81,11 @@ func analyze(engine Engine, script string) []Finding {
 			code:     code[span.start:span.end],
 			index:    index,
 			count:    len(spans),
+			// fkChecksOff is whether an earlier statement turned foreign_key_checks off.
+			fkChecksOff: fkChecksOff,
+		}
+		if off, isSet := checksTurnedOff(statement.masked); isSet {
+			fkChecksOff = off
 		}
 		var found []Finding
 		if engine == MySQL {
@@ -142,6 +148,8 @@ type statement struct {
 	code string
 	// index is the statement's place in the script, from 0, and count how many the script holds.
 	index, count int
+	// fkChecksOff is whether an earlier statement turned foreign_key_checks off.
+	fkChecksOff bool
 }
 
 // with is the statement with insert placed at offset, without the space around it.
