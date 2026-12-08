@@ -1,3 +1,5 @@
+import type { StartBackfill } from './backfill';
+
 export interface TableInfo {
   name: string;
   schema: string;
@@ -58,6 +60,8 @@ export interface SqlFinding {
   rest?: string[];
   // The safe version cannot run inside a transaction block.
   runOutsideTransaction?: boolean;
+  // The batched backfill's request for this statement, prefilled; present only while backfills are on (EXC-973).
+  backfill?: StartBackfill;
 }
 
 export interface QueryResult {

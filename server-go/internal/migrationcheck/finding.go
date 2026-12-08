@@ -48,6 +48,9 @@ type Finding struct {
 	// GraphQL and REST list the fields and endpoints an API-breaking change touches.
 	GraphQL []string `json:"graphql,omitempty"`
 	REST    []string `json:"rest,omitempty"`
+	// Backfill is the batched backfill's request for this statement, prefilled; it is offered only while
+	// that helper is on, and nothing runs it until the caller confirms.
+	Backfill *BackfillOffer `json:"backfill,omitempty"`
 	// RunOutsideTransaction says SafeSQL cannot run inside a transaction block.
 	RunOutsideTransaction bool `json:"runOutsideTransaction,omitempty"`
 
@@ -58,17 +61,24 @@ type Finding struct {
 
 // Analyze flags what each statement of script would lock or break.
 func Analyze(engine Engine, script string) []Finding {
+	return AnalyzeWith(engine, script, Options{})
+}
+
+// AnalyzeWith is Analyze for a caller that can act on more than the plain advice.
+func AnalyzeWith(engine Engine, script string, opts Options) []Finding {
 	if len(script) > MaxScriptBytes {
 		return []Finding{{
 			Code: CodeScriptTooLarge, Severity: SeverityLock, Statement: 1,
 			Message: "This script is larger than 64 KiB, so it was not checked. Run it in smaller parts to see what each locks or breaks.",
 		}}
 	}
-	return analyze(engine, script)
+	return analyzeWith(engine, script, opts)
 }
 
 // analyze is the pass itself, without the size cap, so a test can measure how it scales.
-func analyze(engine Engine, script string) []Finding {
+func analyze(engine Engine, script string) []Finding { return analyzeWith(engine, script, Options{}) }
+
+func analyzeWith(engine Engine, script string, opts Options) []Finding {
 	masked := mask(engine, script)
 	code := maskComments(engine, script)
 	spans := splitStatements(masked)
@@ -92,6 +102,9 @@ func analyze(engine Engine, script string) []Finding {
 			found = checkMySQL(statement)
 		} else {
 			found = checkPostgres(statement)
+		}
+		if bulk := bulkWriteRule(statement, engine, opts); bulk != nil {
+			found = append(found, *bulk)
 		}
 		for _, finding := range found {
 			finding.Statement = index + 1

@@ -53,7 +53,12 @@ type SchemaHandler struct {
 	publisher    PolicyChangePublisher // optional
 	// onProjectStopped ends the project's batched backfills (EXC-935); optional.
 	onProjectStopped func(projectID string)
+	// offersBackfill says whether the batched backfill is on, so advice only offers what can be used (EXC-973); optional.
+	offersBackfill func() bool
 }
+
+// OfferBackfill sets how this handler learns that the batched backfill is on. Left unset, advice never offers it.
+func (h *SchemaHandler) OfferBackfill(on func() bool) { h.offersBackfill = on }
 
 // SetPublisher wires the bus this handler announces schema changes on. Leave
 // it unset and nothing is announced.

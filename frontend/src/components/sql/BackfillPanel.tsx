@@ -1,12 +1,14 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useBackfills, useContinueBackfill, useStartBackfill, useStopBackfill } from '../../hooks/useBackfills';
 import { serverErrorMessage } from '../../utils/serverError';
-import { isActive, type Backfill } from '../../types/backfill';
+import { isActive, type Backfill, type StartBackfill } from '../../types/backfill';
 
 interface BackfillPanelProps {
   readonly projectId: string;
   // The statement to run in batches: the selection, or the whole editor.
   readonly getSql: () => string;
+  // A statement and settings handed over by the SQL advice (EXC-973). Nothing starts until the user runs it.
+  readonly offer?: StartBackfill | null;
 }
 
 const FIELD = 'w-28 rounded-lg border border-border-primary bg-surface-secondary px-2 py-1 text-sm text-text-primary';
@@ -22,10 +24,17 @@ const STATUS: Record<Backfill['status'], string> = {
 
 // BackfillPanel runs an UPDATE over a big table in key-range batches, so no
 // batch holds a lock for long, and shows each run's progress.
-export function BackfillPanel({ projectId, getSql }: BackfillPanelProps) {
+export function BackfillPanel({ projectId, getSql, offer }: BackfillPanelProps) {
   const [batchSize, setBatchSize] = useState(1000);
   const [pauseMs, setPauseMs] = useState(0);
   const [error, setError] = useState('');
+  const [prefilled, setPrefilled] = useState<string | null>(null);
+  useEffect(() => {
+    if (!offer) return;
+    setPrefilled(offer.sql);
+    setBatchSize(offer.batchSize);
+    setPauseMs(offer.pauseMs);
+  }, [offer]);
   const backfills = useBackfills(projectId, true);
   const start = useStartBackfill(projectId);
   const stop = useStopBackfill(projectId);
@@ -34,7 +43,10 @@ export function BackfillPanel({ projectId, getSql }: BackfillPanelProps) {
   const reportTo = (fallback: string) => ({ onError: (err: unknown) => setError(serverErrorMessage(err, fallback)) });
   const begin = () => {
     setError('');
-    start.mutate({ sql: getSql().trim(), batchSize, pauseMs }, reportTo('The backfill could not start'));
+    start.mutate({ sql: (prefilled ?? getSql()).trim(), batchSize, pauseMs }, {
+      ...reportTo('The backfill could not start'),
+      onSuccess: () => setPrefilled(null),
+    });
   };
   const stopOne = (id: string) => {
     setError('');
@@ -51,6 +63,13 @@ export function BackfillPanel({ projectId, getSql }: BackfillPanelProps) {
       <p className="mt-1 text-xs text-text-secondary">
         Walks the table by primary key, commits each batch on its own and waits out a busy lock. Write the UPDATE so running it twice is harmless, for example SET col = value WHERE col IS NULL.
       </p>
+      {prefilled !== null && (
+        <div data-testid="backfill-offer" className="mt-3 rounded-lg border border-border-primary p-3">
+          <p className="text-xs text-text-secondary">Statement from your SQL, to run in batches once you confirm:</p>
+          <pre className="mt-1 whitespace-pre-wrap font-mono text-xs text-text-primary">{prefilled}</pre>
+          <button type="button" className={`${BUTTON} mt-2`} onClick={() => setPrefilled(null)}>Use the editor statement instead</button>
+        </div>
+      )}
       <div className="mt-3 flex flex-wrap items-end gap-3">
         <label className="text-xs text-text-secondary"><span>Rows per batch</span>
           <input type="number" min={1} max={100000} value={batchSize} onChange={(e) => setBatchSize(Number(e.target.value))} className={`${FIELD} mt-1 block`} />
