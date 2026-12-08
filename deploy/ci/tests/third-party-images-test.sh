@@ -43,6 +43,12 @@ grep -qx 'pull -q ghcr.io/excalibase/mirror/python:3.12-alpine' "$CALLS"; check 
 grep -qx 'tag ghcr.io/excalibase/mirror/python:3.12-alpine docker.io/library/python:3.12-alpine' "$CALLS"; check "load names the pulled image as the code asks" $?
 
 : > "$CALLS"
+printf 'some layers that the download cut off' | gzip -c | head -c 30 > "$WORK/cut.tar.gz"
+sh "$DIR/third-party-images.sh" load single-host-fence "$WORK/cut.tar.gz" >/dev/null 2>&1; check "a cut-off download does not fail the job" $?
+! grep -q '^load ' "$CALLS"; check "a cut-off download is not loaded" $?
+grep -qx 'pull -q ghcr.io/excalibase/mirror/alpine:3.20' "$CALLS"; check "a cut-off download is pulled from the mirror instead" $?
+
+: > "$CALLS"
 unset IMAGE_MIRROR
 sh "$DIR/third-party-images.sh" save single-host-fence "$WORK/out2.tar.gz" >/dev/null
 grep -qx 'pull -q docker.io/library/alpine:3.20' "$CALLS"; check "without a mirror save pulls Docker Hub as before" $?
