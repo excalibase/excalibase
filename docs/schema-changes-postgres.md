@@ -133,3 +133,16 @@ ALTER TABLE orders DROP COLUMN old_status;
 ## Advice on migrations
 
 `apply_migration` and `POST /api/provision/{id}/migrations/` read the SQL with the same checker as the SQL editor before they run it. The saved record in the answer carries `advice` (each finding: `code`, `severity`, `message`, `statement`, `safeSql`, `followUp`) and `safeSql`, the script with the safer version of each flagged statement. Nothing is refused: the migration runs as written, and the checker only reads the text.
+
+## What the checker also flags (EXC-970)
+
+| Statement | Why | Safe version |
+|---|---|---|
+| `ADD UNIQUE` / `ADD PRIMARY KEY` | builds its index under a lock that blocks writes | `CREATE UNIQUE INDEX CONCURRENTLY n ON t (cols)`, then `ALTER TABLE t ADD CONSTRAINT n UNIQUE USING INDEX n` (or `PRIMARY KEY USING INDEX n`, whose columns must already be `NOT NULL`) |
+| `DROP INDEX` | queues behind running queries, and new ones queue behind it | `DROP INDEX CONCURRENTLY` (one index, no `CASCADE`) |
+| `REINDEX` | blocks writes while it rebuilds | `REINDEX ... CONCURRENTLY` (Postgres 12+, not `SYSTEM`) |
+| `VACUUM FULL`, `CLUSTER` | rewrite the table under a lock that blocks reads and writes | none online; run when quiet |
+| `TRUNCATE`, `LOCK TABLE` without a light mode | `ACCESS EXCLUSIVE` | batched delete; name the lightest lock mode |
+| `ALTER TYPE ... ADD VALUE` followed by more statements | the value cannot be used until the script commits | run it on its own first |
+
+A safe version that uses `CONCURRENTLY` cannot run inside a transaction, so it is offered for a statement run on its own.
