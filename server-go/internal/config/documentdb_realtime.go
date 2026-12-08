@@ -3,6 +3,8 @@ package config
 import (
 	_ "embed"
 	"strings"
+
+	"github.com/excalibase/provisioning-poc/internal/natsauth"
 )
 
 // Realtime on a DocumentDB project (EXC-929). DocumentDB serves no change
@@ -20,7 +22,7 @@ const DocumentDBWatcherPublication = "documentdb_watcher_pub"
 // DocumentDBWatcherSlot is the document watcher's replication slot. It
 // matches the watcher's default cleanup pattern (^cdc_) like the row
 // watcher's own, and lives in another database, so neither drops the other's.
-const DocumentDBWatcherSlot = "cdc_documentdb"
+const DocumentDBWatcherSlot = natsauth.NamesSlot
 
 // DocumentDBSlotOwnersTable is the watcher's slot owner registry in the
 // DocumentDB database, schema-qualified so no search_path decides it.
@@ -28,7 +30,7 @@ const DocumentDBSlotOwnersTable = "excalibase_cdc.excalibase_cdc_slot_owners"
 
 // DocumentDBWatcherNamesBucket is the JetStream bucket the document watcher
 // keeps its collection id to name map in.
-const DocumentDBWatcherNamesBucket = "WATCHER_PG_NAMES"
+const DocumentDBWatcherNamesBucket = natsauth.NamesBucket
 
 // DocumentDBRealtimeSQL returns the file's statements in order, without their
 // terminators, so each can be a CNPG postInitSQL entry or one psql script line.
