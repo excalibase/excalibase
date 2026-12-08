@@ -157,3 +157,78 @@ func TestCanaryBilling_NoCanaryUnderCreditBurnWithoutSurgeBilling(t *testing.T) 
 		})
 	}
 }
+
+func failFinishes(deploys *fakeDeployStore, err error) {
+	deploys.mu.Lock()
+	defer deploys.mu.Unlock()
+	deploys.finishCanaryErr = err
+}
+
+// The store drops a window recorded under a key it already holds, even one that was closed.
+func TestCanaryBilling_APromoteRecordedLateBillsTheWholeStandby(t *testing.T) {
+	svc, deploys, kube, app, recorder := billedCanary(t)
+	deploy := runningCanary(t, svc, deploys, kube, app)
+	renameApp(t, svc, app, "renamed")
+	failFinishes(deploys, errors.New("db down"))
+	if _, err := svc.PromoteCanary(context.Background(), app.ProjectID, app.ID, deploy.ID, appVersionOf(t, svc, app)); err != nil {
+		t.Fatal(err)
+	}
+	failFinishes(deploys, nil)
+	svc.SweepCanaries(context.Background(), time.Now())
+	if got := deploys.getByID(deploy.ID).Status; got != apphost.DeployStatusSucceeded {
+		t.Fatalf("status %q", got)
+	}
+	opened, _, _ := recorder.snapshot()
+	keys := map[string]bool{}
+	for _, window := range opened {
+		if keys[window.DeployID] {
+			t.Errorf("window %q recorded twice: %+v", window.DeployID, opened)
+		}
+		keys[window.DeployID] = true
+	}
+	if ended(recorder, app) || !lastWindow(t, recorder).Until.After(time.Now()) {
+		t.Errorf("the warm copies run unbilled: %v", recorder.events)
+	}
+	if len(opened) != 4 {
+		t.Errorf("windows %+v, want the canary, its growth, the warm set and the rest of its standby", opened)
+	}
+}
+
+// A refused scale-up grew nothing, so nothing more is billed although the scale back is refused too.
+func TestCanaryBilling_ACanaryThatNeverGrewIsBilledAtItsOwnCount(t *testing.T) {
+	svc, deploys, kube, app, recorder := billedCanary(t)
+	deploy := runningCanary(t, svc, deploys, kube, app)
+	kube.SetSlotError("canary-scale", errors.New("refused"))
+	if _, err := svc.PromoteCanary(context.Background(), app.ProjectID, app.ID, deploy.ID, appVersionOf(t, svc, app)); err != nil {
+		t.Fatal(err)
+	}
+	wantCopies(t, lastWindow(t, recorder), deploy, 1)
+}
+
+func TestCanaryBilling_ACanaryThatCannotBeScaledBackIsBilledInFull(t *testing.T) {
+	for name, fail := range map[string]func(*k8s.MockClient){
+		"the scale is refused": func(kube *k8s.MockClient) { kube.SetSlotError("canary-scale", errors.New("refused")) },
+		"it cannot be read":    func(kube *k8s.MockClient) { kube.SetSlotError("state", errors.New("away")) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			svc, deploys, kube, app, recorder := billedCanary(t)
+			deploy := runningCanary(t, svc, deploys, kube, app)
+			kube.AppRolloutFunc = func(context.Context, string, string, string, time.Duration) error {
+				fail(kube)
+				kube.SetSlotError("flip", errors.New("refused"))
+				svc.timeout = -2 * preparedSlotGrace // the promote's time is up, so an unread canary ends it
+				return nil
+			}
+			if _, err := svc.PromoteCanary(context.Background(), app.ProjectID, app.ID, deploy.ID, appVersionOf(t, svc, app)); err != nil {
+				t.Fatal(err)
+			}
+			if got := deploys.getByID(deploy.ID); promoting(got) {
+				t.Fatalf("report %+v, want the promote ended", got.Spec.Report.Strategy)
+			}
+			wantCopies(t, lastWindow(t, recorder), deploy, 3)
+			if until := deploys.getByID(deploy.ID).Spec.Report.Strategy.CanaryUntil; !lastWindow(t, recorder).Until.Equal(*until) {
+				t.Errorf("billed until %v, the canary runs until %v", lastWindow(t, recorder).Until, until)
+			}
+		})
+	}
+}
