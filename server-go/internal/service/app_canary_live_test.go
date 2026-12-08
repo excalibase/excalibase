@@ -4,7 +4,6 @@ package service
 
 import (
 	"fmt"
-	"io"
 	"strconv"
 	"strings"
 	"sync"
@@ -15,6 +14,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/features"
+	"github.com/excalibase/provisioning-poc/internal/testutil/containerexec"
 	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 )
 
@@ -219,10 +219,8 @@ func dumpCanaryRouting(t *testing.T, lab *appLiveLab, namespace string) {
 	script := "pod=$(kubectl -n " + appLiveHAProxyNS + " get pods -o name | head -1); " +
 		"kubectl -n " + appLiveHAProxyNS + " exec $pod -- sh -c '" + direct +
 		"echo \"show stat\" | socat stdio unix-connect:/var/run/haproxy-runtime-api.sock 2>&1 | grep " + namespace + " | grep -v 127.0.0.1 | cut -d, -f1,2,5,8,18,37,38'"
-	if _, reader, err := lab.container.Exec(lab.ctx, []string{"sh", "-c", script}); err == nil {
-		out, _ := io.ReadAll(reader)
-		t.Logf("haproxy:\n%s", out)
-	}
+	_, out, err := containerexec.Run(lab.ctx, lab.container, []string{"sh", "-c", script})
+	t.Logf("haproxy (%v):\n%s", err, out)
 	ingresses, _ := lab.cs.NetworkingV1().Ingresses(namespace).List(lab.ctx, metav1.ListOptions{})
 	for _, ingress := range ingresses.Items {
 		t.Logf("ingress %s annotations %v rules %+v", ingress.Name, ingress.Annotations, ingress.Spec.Rules)

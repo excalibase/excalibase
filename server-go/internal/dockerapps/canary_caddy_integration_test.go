@@ -5,6 +5,7 @@ package dockerapps
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -108,6 +109,11 @@ func (l *caddyCanaryLab) get(client *http.Client) (string, error) {
 	}
 	request.Host = caddyCanaryHost
 	response, err := client.Do(request)
+	if errors.Is(err, io.EOF) {
+		// No answer at all: the edge closed the connection as it reloaded. It does so with nothing removed too.
+		l.t.Logf("the edge closed a connection unanswered; asked again")
+		response, err = client.Do(request)
+	}
 	if err != nil {
 		return "", err
 	}
