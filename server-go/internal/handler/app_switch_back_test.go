@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/abuse"
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -25,21 +26,24 @@ import (
 func (f *fakeSwitcher) moved() bool { return (f.deploy != nil || f.unrecorded) && !f.notMoved }
 
 type fakeSwitcher struct {
-	unrecorded bool
-	deploy     *apphost.Deploy
-	notMoved   bool
-	err        error
-	got        [4]string
-	version    int
-	origin     apphost.DeployOrigin
-	calls      int
+	unrecorded   bool
+	deploy       *apphost.Deploy
+	notMoved     bool
+	err          error
+	got          [4]string
+	version      int
+	origin       apphost.DeployOrigin
+	calls        int
+	allowRestart bool
+	restarted    bool
 }
 
-func (f *fakeSwitcher) SwitchBackApp(_ context.Context, projectID, appID, deployID string, version int, origin apphost.DeployOrigin) (service.SwitchBackResult, error) {
+func (f *fakeSwitcher) SwitchBackApp(_ context.Context, projectID, appID, deployID string, version int, origin apphost.DeployOrigin, allowRestart bool) (service.SwitchBackResult, error) {
 	f.calls++
+	f.allowRestart = allowRestart
 	f.got = [4]string{projectID, appID, deployID}
 	f.version, f.origin = version, origin
-	return service.SwitchBackResult{Deploy: f.deploy, Moved: f.moved(), From: "dep-2", To: "dep-0"}, f.err
+	return service.SwitchBackResult{Deploy: f.deploy, Moved: f.moved() && !f.restarted, Restarted: f.restarted, From: "dep-2", To: "dep-0"}, f.err
 }
 
 const switchBackPath = "/api/projects/" + deployHandlerProject + "/apps/app-1/switch-back"
@@ -123,6 +127,8 @@ func TestSwitchBackHandler_RefusalsAreStatusesTheCallerCanActOn(t *testing.T) {
 		"plan budget":     {&planbudget.Refusal{Dimension: "memory"}, http.StatusConflict},
 		"invalid":         {fmt.Errorf("%w: x", service.ErrSwitchBackInvalid), http.StatusConflict},
 		"too often":       {service.ErrSwitchBackTooOften, http.StatusConflict},
+		"image removed":   {service.ErrRollbackImageRemoved, http.StatusUnprocessableEntity},
+		"proxy app":       {abuse.ErrProxyApp, http.StatusForbidden},
 		"stale version":   {fmt.Errorf("%w: it is at version 9", apphost.ErrAppVersionConflict), http.StatusPreconditionFailed},
 		"app missing":     {apphost.ErrAppNotFound, http.StatusNotFound},
 		"deploy missing":  {apphost.ErrDeployNotFound, http.StatusNotFound},
@@ -227,5 +233,28 @@ func TestSwitchBackHandler_AMoveThatCouldNotBeRecordedIsAuditedAsUnrecorded(t *t
 		if !strings.Contains(audit.entries[0].Details, want) {
 			t.Errorf("details %s lack %s", audit.entries[0].Details, want)
 		}
+	}
+}
+
+func TestSwitchBackHandler_AllowRestartIsPassedOnAndARestartIsAcceptedAndAudited(t *testing.T) {
+	f := &fakeSwitcher{deploy: servedDeploy(), restarted: true}
+	audit := &recordingAudit{}
+	rec := postSwitchBack(switchBackRouter(f, audit), `{"deployId":"dep-1","allowRestart":true}`)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body)
+	}
+	if !f.allowRestart {
+		t.Error("allowRestart did not reach the service")
+	}
+	if len(audit.entries) != 1 || !strings.Contains(audit.entries[0].Details, `"outcome":"restarted"`) || !strings.Contains(audit.entries[0].Details, `"entry":"dep-1"`) {
+		t.Fatalf("audit %+v: a restart must be recorded as one", audit.entries)
+	}
+}
+
+func TestSwitchBackHandler_WithoutAllowRestartTheServiceIsToldNo(t *testing.T) {
+	f := &fakeSwitcher{deploy: servedDeploy()}
+	postSwitchBack(switchBackRouter(f, nil), `{"deployId":"dep-1"}`)
+	if f.allowRestart {
+		t.Error("a restart was allowed by a request that did not ask")
 	}
 }

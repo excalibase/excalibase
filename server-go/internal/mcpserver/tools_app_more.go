@@ -25,7 +25,8 @@ type redeployAppArgs struct {
 
 type switchBackAppArgs struct {
 	appArgs
-	DeployID string `json:"deploy_id" jsonschema:"the earlier deploy whose copies are still warm: the standbyDeployId in get_deploy_status of the deploy that serves"`
+	DeployID     string `json:"deploy_id" jsonschema:"the earlier deploy whose copies are still warm: the standbyDeployId in get_deploy_status of the deploy that serves"`
+	AllowRestart bool   `json:"allow_restart,omitempty" jsonschema:"set true to redeploy that version when its copies are no longer warm (the window ended, or it differs in shape): it boots the copies as a normal deploy, so it is slower than a switch and returns a deploy to follow"`
 }
 
 type appDomainArgs struct {
@@ -55,7 +56,7 @@ func appMoreTools() []entry {
 		dark(features.AppBlueGreen, tool("switch_back_app", "Send a container app's traffic back to the previous version at once, while its copies are still warm after a blue-green deploy "+
 			"(get_deploy_status shows standbyUntil and standbyDeployId on the deploy that serves). Nothing is deployed or deleted: the version that stops serving stays warm for the same window, "+
 			"so calling it again with that deploy's id goes forward again. It is refused (409) when there is no standby, the window ended, a deploy is running, the app is busy, or the two versions differ in port, "+
-			"internal ports, egress or database references; then redeploy_app runs the earlier version again. Needs Developer.", writeTool, switchBackApp)),
+			"internal ports, egress or database references; then allow_restart=true redeploys that version through the normal deploy path (slower: it boots the copies; follow it with get_deploy_status). Needs Developer.", writeTool, switchBackApp)),
 		tool("list_app_domains", "A container app's custom domains with their status (pending, issuing, active, issue_failed or detached) and the CNAME target each must point at.", readTool, listAppDomains),
 		tool("add_app_domain", "Add the user's own domain to a container app, such as www.example.com (a subdomain: a bare example.com cannot point a CNAME). "+
 			"Nothing is routed until the user adds a CNAME to the answer's cnameTarget at their DNS provider and verify_app_domain sees it. At most 5 domains per app.", writeTool, addAppDomain),
@@ -179,10 +180,17 @@ func switchBackApp(ctx context.Context, c *call, in switchBackAppArgs) (any, err
 		return nil, err
 	}
 	header := http.Header{"If-Match": {strconv.Itoa(current.Version)}}
-	if err := c.do(ctx, request{method: http.MethodPost, path: path + "/switch-back", body: map[string]string{"deployId": deployID}, header: header}, &raw); err != nil {
+	body := map[string]any{"deployId": deployID}
+	if in.AllowRestart {
+		body["allowRestart"] = true
+	}
+	if err := c.do(ctx, request{method: http.MethodPost, path: path + "/switch-back", body: body, header: header}, &raw); err != nil {
 		return nil, err
 	}
 	raw.URL = raw.Spec.URL
+	if raw.Status == "pending" || raw.Status == "rolling" {
+		return map[string]any{"deploy": raw.deployResultView, "next": "the warm copies were gone, so that version is being redeployed as a normal deploy (slower than a switch): call get_deploy_status with this deploy's id until it is succeeded or failed"}, nil
+	}
 	out := map[string]any{"deploy": raw.deployResultView, "next": "traffic now goes to this deploy; get_deploy_status shows how long the other version stays warm"}
 	if strategy := raw.Spec.Report.Strategy; strategy != nil {
 		out["standbyUntil"], out["standbyDeployId"] = strategy.StandbyUntil, strategy.StandbyDeployID
