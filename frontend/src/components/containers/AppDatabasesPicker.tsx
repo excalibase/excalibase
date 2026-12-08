@@ -19,9 +19,10 @@ function variableFor(database: string, firstDatabase: string | undefined, taken:
   const base = database === firstDatabase
     ? DEFAULT_VARIABLE
     : `${database.toUpperCase().replace(/\W/g, '_')}_${DEFAULT_VARIABLE}`;
-  let candidate = base;
-  for (let n = 2; taken.has(candidate); n += 1) candidate = `${base}_${n}`;
-  return candidate;
+  if (!taken.has(base)) return base;
+  let suffix = 2;
+  while (taken.has(`${base}_${suffix}`)) suffix += 1;
+  return `${base}_${suffix}`;
 }
 
 // Which of the project's databases the app reads, by name (EXC-946). Each tick is one variable of the

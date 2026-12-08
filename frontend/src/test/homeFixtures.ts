@@ -30,6 +30,8 @@ export interface Backend {
   // The answer of GET /orgs/{id}/plan-budget; absent answers 500.
   budget?: unknown;
   config?: Record<string, unknown>;
+  // The answer of GET /projects, the project containers (EXC-943); an empty list when absent.
+  containers?: unknown[];
   failApps?: string[];
   failAllowed?: string[];
   // A request that never answers, to see a page while it loads.
@@ -63,6 +65,7 @@ function answer(backend: Backend, url: string) {
   if (url === '/config') return configReply(backend);
   if (url === '/orgs') return reply(ORGS);
   if (url === '/provision') return provisionReply(backend);
+  if (url === '/projects') return reply(backend.containers ?? []);
   if (/^\/orgs\/[^/]+\/credits\/$/.test(url)) return backend.credits ? reply(backend.credits) : fail(500, 'boom');
   if (/^\/orgs\/[^/]+\/plan-budget$/.test(url)) return backend.budget ? reply(backend.budget) : fail(500, 'boom');
   if (url === '/tiers') return reply(backend.tiers ?? []);

@@ -53,7 +53,7 @@ func testOptions(dir string) Options {
 		EdgeContainer: "excalibase-edge", EdgeTLSAddress: "excalibase-edge:443", RoutesDir: dir,
 		SandboxRuntime: "runsc", ProbeBinary: []byte("probe"), ToolsImage: "tools:1",
 		Route: apphost.Route{Domain: "apps.example.com", TLS: true}, ReservedHosts: []string{"studio.example.com"},
-		Projects: fakeScopes{testDB: testProject}, PollInterval: time.Millisecond, MinReady: 0, CrashRestarts: 3,
+		Projects: fakeScopes{testDB: testProject}, PollInterval: time.Millisecond, AliasDrain: time.Millisecond, MinReady: 0, CrashRestarts: 3,
 	}
 }
 

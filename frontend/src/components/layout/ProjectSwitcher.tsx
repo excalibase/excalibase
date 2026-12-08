@@ -1,9 +1,11 @@
 import { useState, useRef, useEffect } from 'react';
-import { ChevronDown, Database } from 'lucide-react';
+import { Boxes, ChevronDown, Database } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useInstances } from '../../hooks/useProvisioning';
 import { useRouteProjectId } from '../../hooks/useRouteProjectId';
 import { cn } from '../../utils/cn';
+import { useProjectContainers } from '../../api/projectContainers';
+import { containerPath } from '../containers/ContainerNav';
 
 // The same page of another project: picking one navigates there, it never
 // re-targets the page that is open.
@@ -18,6 +20,7 @@ export function ProjectSwitcher() {
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const { data: instances = [] } = useInstances();
+  const { containers } = useProjectContainers();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
@@ -67,6 +70,18 @@ export function ProjectSwitcher() {
               </button>
             ))
           )}
+          {containers.map((container) => (
+            <button
+              key={container.id}
+              aria-label={`Project container: ${container.name}`}
+              onClick={() => { setOpen(false); navigate(containerPath(container)); }}
+              className="w-full text-left px-3 py-2 text-sm transition-colors flex items-center gap-2 text-text-secondary hover:bg-surface-hover hover:text-text-primary"
+            >
+              <Boxes className="w-3.5 h-3.5 flex-shrink-0" />
+              <span className="truncate">{container.name}</span>
+              <span className="ml-auto text-[10px] text-text-tertiary uppercase">container</span>
+            </button>
+          ))}
         </div>
       )}
     </div>

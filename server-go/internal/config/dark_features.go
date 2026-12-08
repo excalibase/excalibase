@@ -139,9 +139,6 @@ func (c AppConfig) availableHere(feature features.Feature) bool {
 	switch feature {
 	case features.HostMetrics, features.HostLogs:
 		return singleHost
-	case features.AppBlueGreen:
-		// The second copy and the switch are Kubernetes objects; a single host has no standby yet (EXC-918).
-		return !singleHost
 	case features.CrashLoopGuard:
 		// It reads container restarts from the Kubernetes API; Docker and Podman have no such source.
 		return !singleHost

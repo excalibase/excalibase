@@ -26,6 +26,9 @@ type KubeClient interface {
 	// CreateContainerNamespace is CreateProjectNamespace for the apps namespace
 	// of a project container: labelled with the container at creation.
 	CreateContainerNamespace(ctx context.Context, name, orgID, containerID string) error
+	// LabelContainerNamespace adds the container label to a project namespace made without it, once;
+	// ErrNamespaceMissing when there is no such namespace.
+	LabelContainerNamespace(ctx context.Context, name, orgID, containerID string) error
 	DeleteNamespace(ctx context.Context, name string) error
 	// NamespaceExists reports whether the namespace object is still present.
 	// A namespace stuck in Terminating still exists, so a teardown that

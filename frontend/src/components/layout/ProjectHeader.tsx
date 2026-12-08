@@ -4,6 +4,7 @@ import { ProjectSwitcher } from './ProjectSwitcher';
 import { PROJECT_NAV } from './navigation';
 import { useDarkMode } from '../../hooks/useDarkMode';
 import { useAuthStore } from '../../stores/auth-store';
+import { ContainerBackLink } from '../containers/ContainerNav';
 
 export function ProjectHeader() {
   const { dark, toggle } = useDarkMode();
@@ -15,6 +16,7 @@ export function ProjectHeader() {
 
   return (
     <header className="flex items-center gap-3 h-12 px-4 bg-surface-card border-b border-border-primary flex-shrink-0">
+      <ContainerBackLink databaseId={projectId ?? ''} separated />
       <ProjectSwitcher />
 
       {breadcrumbs.length > 0 && (
