@@ -98,6 +98,7 @@ var ProjectIDTables = map[string]ProjectIDScope{
 	"project_audit":     ScopeOwner,
 	"container_metrics": ScopeOwner,
 	"egress_caps":       ScopeOwner,
+	"app_surge_windows": ScopeOwner, // billed time with its org on the row; outlives the app so no time goes unbilled
 	"mcp_confirmations": ScopeOwner, // a five-minute token naming the project it would delete from; never a container row
 	// Credential: a token bound to one id by string.
 	"access_tokens": ScopeCredential,

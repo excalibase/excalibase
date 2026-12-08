@@ -119,3 +119,17 @@ func reservedAppFacts(facts appFacts) (Size, error) {
 	size.MemoryBytes = memory * int64(facts.Replicas)
 	return size, nil
 }
+
+// ReservedCopies is what that many copies of an app at that tier hold while they run: the tier's limits for each, no
+// disk. It is the size of the second set a blue-green switch keeps warm (EXC-918).
+func ReservedCopies(tier domain.TierType, replicas int) (Size, error) {
+	if replicas <= 0 {
+		return Size{}, nil
+	}
+	size, err := reservedAppFacts(appFacts{Tier: tier, Replicas: replicas, Status: "running"})
+	if err != nil {
+		return Size{}, err
+	}
+	size.Services = 0
+	return size, nil
+}
