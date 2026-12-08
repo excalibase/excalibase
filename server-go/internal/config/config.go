@@ -476,13 +476,12 @@ type AppConfig struct {
 	AppIngressFromNamespace string
 	AppIngressFromLabels    map[string]string
 
-	// EdgeNamespace, EdgePodLabels and EdgePodPorts name the public edge's
-	// pods: a workload calling a public platform host lands on them (EXC-558).
+	// The public edge's pods: a workload calling a public platform host lands on them (EXC-558).
 	EdgeNamespace string
 	EdgePodLabels map[string]string
 	EdgePodPorts  []int
-	// FunctionEgressPolicy is how function runtimes are fenced: by address and
-	// port ("networkpolicy") or by host name ("cilium").
+	EdgeNodes     EdgeNodes
+	// FunctionEgressPolicy fences function runtimes by address and port ("networkpolicy") or by host name ("cilium").
 	FunctionEgressPolicy string
 
 	// TenantStorageClass is the StorageClass a project's database runs on when
@@ -823,6 +822,7 @@ func load() AppConfig {
 		AppIngressFromLabels:           envIngressFromLabels("APP_INGRESS_FROM_LABELS"),
 		EdgeNamespace:                  os.Getenv("EDGE_NAMESPACE"),
 		EdgePodLabels:                  envIngressFromLabels("EDGE_POD_LABELS"),
+		EdgeNodes:                      envEdgeNodes(),
 		EdgePodPorts:                   envEdgePodPorts("EDGE_POD_PORTS"),
 		FunctionEgressPolicy:           envOr("FUNCTION_EGRESS_POLICY", FunctionEgressNetworkPolicy),
 		TenantStorageClass:             strings.TrimSpace(os.Getenv("TENANT_STORAGE_CLASS")),

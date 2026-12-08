@@ -64,7 +64,8 @@ func edgePeer(cfg config.AppConfig) k8s.EdgePeer {
 		log.Printf("WARN: EDGE_NAMESPACE, EDGE_POD_LABELS and EDGE_POD_PORTS are unset: functions and apps cannot call the platform's public hosts")
 		return k8s.EdgePeer{}
 	}
-	return k8s.EdgePeer{Namespace: cfg.EdgeNamespace, Labels: maps.Clone(cfg.EdgePodLabels), Ports: slices.Clone(cfg.EdgePodPorts)}
+	return k8s.EdgePeer{Namespace: cfg.EdgeNamespace, Labels: maps.Clone(cfg.EdgePodLabels), Ports: slices.Clone(cfg.EdgePodPorts),
+		OnNodes: cfg.EdgeNodes.Enabled, NodeAddresses: slices.Clone(cfg.EdgeNodes.Addresses)}
 }
 
 // wireAppLifecycle shares the lease with every replica and lets a deleted app

@@ -167,6 +167,7 @@ jobs:
               - 'server-go/internal/k8s/testdata/namespace_policies/**'
               - 'server-go/internal/k8s/*_k3s_test.go'
               - 'server-go/internal/k8s/deno_*'
+              - 'server-go/internal/k8s/edge_peer*'
               - 'server-go/internal/testutil/fenceprobe/**'
               - 'server-go/internal/k8s/testdata/app_workload/**'
               - 'server-go/internal/apphost/**'
@@ -1204,7 +1205,7 @@ jobs:
           go-version: '1.26.10'
           cache-dependency-path: server-go/go.sum
       - name: Run live cluster tests
-        run: go test -tags=live ./internal/k8s/ -run 'TestK3s' -skip 'StartFence|MySQLBackup|TestK3sSiteBuild|TestK3sAppBuild' -v -timeout 50m
+        run: go test -tags=live ./internal/k8s/ -run 'TestK3s' -skip 'StartFence|CrossNodeEdge|MySQLBackup|TestK3sSiteBuild|TestK3sAppBuild' -v -timeout 50m
 
   live-start-fence:
     name: Live cluster tests (start fence)
@@ -1231,6 +1232,32 @@ jobs:
           cache-dependency-path: server-go/go.sum
       - name: Run start-fence probes
         run: go test -tags=live ./internal/k8s/ -run 'TestK3s.*StartFence' -v -timeout 30m
+
+  live-cross-node:
+    name: Live cluster tests (two nodes)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: read
+    needs: [changes, go-lint]
+    # EXC-686: an app reaches the edge of another node, and nothing else there.
+    if: needs.changes.outputs.hosting == 'true'
+    env:
+      # The k3s clusters in these tests pull through the mirror with this login (k3smirror).
+      MIRROR_REGISTRY_USER: ${{ github.actor }}
+      MIRROR_REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    defaults:
+      run:
+        working-directory: server-go
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: ./.github/actions/mirror-login
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26.10'
+          cache-dependency-path: server-go/go.sum
+      - name: Run the two-node edge probes
+        run: go test -tags=live ./internal/k8s/ -run 'TestK3s.*CrossNodeEdge' -v -count=1 -timeout 40m
 
   live-mysql-backup:
     name: Live cluster tests (MySQL backup)

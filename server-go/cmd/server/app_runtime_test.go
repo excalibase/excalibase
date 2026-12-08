@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"net/netip"
 	"strings"
 	"testing"
 
@@ -22,9 +23,10 @@ func TestEdgePeerFromConfig(t *testing.T) {
 		EdgeNamespace: "haproxy-controller",
 		EdgePodLabels: map[string]string{"app.kubernetes.io/name": "kubernetes-ingress"},
 		EdgePodPorts:  []int{8080, 8443},
+		EdgeNodes:     config.EdgeNodes{Enabled: true, Addresses: []netip.Addr{netip.MustParseAddr("203.0.113.7")}},
 	}
 	edge := edgePeer(cfg)
-	if edge.Namespace != "haproxy-controller" || edge.Labels["app.kubernetes.io/name"] != "kubernetes-ingress" || len(edge.Ports) != 2 {
+	if edge.Namespace != "haproxy-controller" || edge.Labels["app.kubernetes.io/name"] != "kubernetes-ingress" || len(edge.Ports) != 2 || !edge.OnNodes || len(edge.NodeAddresses) != 1 {
 		t.Fatalf("edge = %+v", edge)
 	}
 	if empty := edgePeer(config.AppConfig{}); empty.Namespace != "" || len(empty.Ports) != 0 {
