@@ -59,7 +59,7 @@ describe('QueryActivityPage', () => {
 
   test('the lock tree shows who blocks whom, and a blocker outside the project by pid only', async () => {
     renderPage();
-    const tree = await screen.findByRole('tree', { name: 'Who blocks whom' });
+    const tree = await screen.findByRole('list', { name: 'Who blocks whom' });
     expect(tree).toHaveTextContent('11');
     expect(tree).toHaveTextContent('12');
     expect(tree).toHaveTextContent('99');

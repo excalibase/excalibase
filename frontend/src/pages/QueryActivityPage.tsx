@@ -68,22 +68,28 @@ function LockTree({ locks }: { readonly locks: LockNode[] }) {
   return (
     <section className="bg-surface-card border border-border-primary rounded-xl p-4">
       <Heading level={4} className="text-sm font-semibold text-text-primary mb-2">Waiting on a lock</Heading>
-      <ul role="tree" aria-label="Who blocks whom" className="text-sm space-y-1">
+      <ul aria-label="Who blocks whom" className="text-sm space-y-1">
         {locks.map((node) => <LockItem key={node.pid} node={node} />)}
       </ul>
     </section>
   );
 }
 
+function lockText(node: LockNode): string {
+  if (node.hidden) return 'not a session of this project';
+  const waits = node.waitEvent ? `, waits on ${node.waitEvent}` : '';
+  return `${node.role ?? ''} ${node.state ?? ''}${waits}`;
+}
+
 function LockItem({ node }: { readonly node: LockNode }) {
   return (
-    <li role="treeitem" aria-selected={false}>
+    <li>
       <span className="font-mono text-text-primary">{node.pid}</span>{' '}
       <span className="text-text-secondary">
-        {node.hidden ? 'not a session of this project' : `${node.role ?? ''} ${node.state ?? ''}${node.waitEvent ? `, waits on ${node.waitEvent}` : ''}`}
+        {lockText(node)}
       </span>
       {node.blocking && node.blocking.length > 0 && (
-        <ul role="group" className="ml-5 border-l border-border-primary pl-3 space-y-1">
+        <ul className="ml-5 border-l border-border-primary pl-3 space-y-1">
           {node.blocking.map((child) => <LockItem key={child.pid} node={child} />)}
         </ul>
       )}
