@@ -107,6 +107,9 @@ func (r *Runtime) appLabels(spec containerSpec, replica int) map[string]string {
 	if spec.EgressBitsPerSecond > 0 {
 		labels[labelEgressBPS] = strconv.FormatInt(spec.EgressBitsPerSecond, 10)
 	}
+	if spec.Slot != "" {
+		labels[labelSlot] = spec.Slot
+	}
 	return withUsernsLabel(labels, spec.Userns)
 }
 
@@ -185,8 +188,12 @@ func (r *Runtime) createAppContainer(ctx context.Context, spec containerSpec, re
 	if err != nil {
 		return "", err
 	}
+	aliases := []string{alias}
+	if spec.NoAlias {
+		aliases = nil
+	}
 	endpoints := &network.NetworkingConfig{EndpointsConfig: map[string]*network.EndpointSettings{
-		r.appNetwork(spec): {Aliases: []string{alias}},
+		r.appNetwork(spec): {Aliases: aliases},
 	}}
 	probeVolume, err := r.probeVolume(ctx, edgeCA)
 	if err != nil {

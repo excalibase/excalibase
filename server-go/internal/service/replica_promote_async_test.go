@@ -213,3 +213,44 @@ func TestResumePromotions_LeavesAReplicaNobodyAskedToPromote(t *testing.T) {
 		t.Fatal("an unasked replica was promoted")
 	}
 }
+
+func TestStartPromotion_ManyAsksAtOnceStartOneRunAndSwitchTheClusterOnce(t *testing.T) {
+	const askers = 16
+	p := newPromotable(t)
+	release := p.gateRecovery()
+	defer release()
+	var mu sync.Mutex
+	var started, joined int
+	var wg sync.WaitGroup
+	begin := make(chan struct{})
+	for range askers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-begin
+			answer, err := p.svc.StartReadReplicaPromotion(context.Background(), replicaSrcID, p.replica.ProjectID, nil)
+			mu.Lock()
+			defer mu.Unlock()
+			switch {
+			case err != nil:
+			case answer.Joined:
+				joined++
+			default:
+				started++
+			}
+		}()
+	}
+	close(begin)
+	wg.Wait()
+	mu.Lock()
+	gotStarted, gotJoined := started, joined
+	mu.Unlock()
+	if gotStarted != 1 {
+		t.Fatalf("%d of %d concurrent asks started a run (%d joined), want exactly one", gotStarted, askers, gotJoined)
+	}
+	release()
+	p.waitForPromotion(t)
+	if switched := p.call("UpdateCRD:"); switched != 1 {
+		t.Fatalf("the cluster was switched %d times", switched)
+	}
+}

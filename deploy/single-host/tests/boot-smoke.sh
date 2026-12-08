@@ -225,6 +225,8 @@ fi
 [ -n "${APPS:-}" ] && echo "FEATURE_TEMPLATECATALOG=true" >> "$W/.env"
 # and the Cloudflare Tunnel connector, deployed with a made-up token (EXC-926).
 [ -n "${APPS:-}" ] && echo "FEATURE_TUNNELTEMPLATE=true" >> "$W/.env"
+# and a blue-green deploy with a switch back, behind a request loop through the edge (EXC-918).
+[ -n "${APPS:-}" ] && echo "FEATURE_APP_BLUE_GREEN=true" >> "$W/.env"
 # The allow-list reports a single host's loopback-only database (EXC-665).
 echo "FEATURE_DBALLOWLIST=true" >> "$W/.env"
 # Blocked addresses report host-only on a single host (EXC-923).

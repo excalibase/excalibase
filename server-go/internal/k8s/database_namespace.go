@@ -89,19 +89,23 @@ func (c *Client) ensureDatabaseOwnAppsPolicies(ctx context.Context, namespace, c
 
 func databaseOwnAppsPolicies(namespace, containerID string) []*networkingv1.NetworkPolicy {
 	return []*networkingv1.NetworkPolicy{
-		buildDatabaseOwnAppsPolicy(namespace, containerID, databasePostgresAppsPolicy, databasePodLabels(), postgresPortNumber),
+		buildDatabaseOwnAppsPolicy(namespace, containerID, databasePostgresAppsPolicy, databasePodLabels(), cnpgDatabasePorts()...),
 		buildDatabaseOwnAppsPolicy(namespace, containerID, databaseMySQLAppsPolicy, mysqlPodLabels(), mysqlPortNumber),
 	}
 }
 
-// buildDatabaseOwnAppsPolicy opens one database port on one kind of database
+// buildDatabaseOwnAppsPolicy opens the database ports of one kind of database
 // pod to the app pods (previews excluded) of this container's namespaces.
 // Apps are named by pod label because the isolation policy deliberately leaves
 // them out of its same-namespace allow; the pod selector keeps the port off
 // every other pod in the namespace.
-func buildDatabaseOwnAppsPolicy(namespace, containerID, name string, databasePods map[string]string, port int) *networkingv1.NetworkPolicy {
+func buildDatabaseOwnAppsPolicy(namespace, containerID, name string, databasePods map[string]string, ports ...int) *networkingv1.NetworkPolicy {
 	tcp := corev1.ProtocolTCP
-	value := intstr.FromInt32(int32(port))
+	opened := make([]networkingv1.NetworkPolicyPort, 0, len(ports))
+	for _, port := range ports {
+		value := intstr.FromInt32(int32(port))
+		opened = append(opened, networkingv1.NetworkPolicyPort{Protocol: &tcp, Port: &value})
+	}
 	return &networkingv1.NetworkPolicy{
 		ObjectMeta: namespacePolicyMeta(namespace, name),
 		Spec: networkingv1.NetworkPolicySpec{
@@ -115,7 +119,7 @@ func buildDatabaseOwnAppsPolicy(namespace, containerID, name string, databasePod
 						MatchExpressions: []metav1.LabelSelectorRequirement{notAPreview()},
 					},
 				}},
-				Ports: []networkingv1.NetworkPolicyPort{{Protocol: &tcp, Port: &value}},
+				Ports: opened,
 			}},
 		},
 	}

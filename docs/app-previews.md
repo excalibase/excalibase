@@ -21,6 +21,8 @@ database and apps. The operator view of the same feature is in [`OPERATOR.md`](.
 - Its address is `https://pv-<26 random characters>-<the project id without its proj- prefix>.<apps domain>`. The random
   part is 128 bits, so the link cannot be guessed; anyone who has the link can open the preview, so treat it like a
   secret link. Previews are not behind a sign-in. Every response from a preview host carries `X-Robots-Tag: noindex, nofollow`, set at the edge, so it replaces whatever the preview's own code sends. It is set for every answer, the proxy's own redirect, refusal and error pages included.
+- A preview is ready, and gets its link and the "Preview deployed" status, only once its deploy is healthy. Until then it is
+  building. A deploy that fails its health check makes the preview failed, with the reason, and the commit status says failed. The wait survives a platform restart: the deploy is recorded on the build, and the next replica to start picks the wait up again, counting its time limit from when the build finished.
 - The pull request's commit shows a status check named `excalibase/preview: <app name>` with the outcome. The link is
   put on the check for private repositories; for public ones only when the Admin opts in to public links.
 

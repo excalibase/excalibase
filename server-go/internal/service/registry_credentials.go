@@ -100,7 +100,7 @@ func (s *RegistryCredentialService) Remove(ctx context.Context, projectID, regis
 	}
 	inst, err := s.instances.FindByProjectID(projectID)
 	if err != nil {
-		return fmt.Errorf("look up project namespace: %w", err)
+		return fmt.Errorf(lookUpNamespaceFormat, err)
 	}
 	if inst == nil || inst.Namespace == "" {
 		return nil

@@ -58,6 +58,8 @@ export type Feature =
   | 'failedretry'
   // Project containers: a deleted project's service backups are held and listed (EXC-944).
   | 'projectcontainers'
+  // A project holds more than one database, and apps bind to them by name (EXC-946).
+  | 'multidatabase'
   // Read replicas of a database: their lag and a by-hand promotion (EXC-956).
   | 'readreplicas';
 

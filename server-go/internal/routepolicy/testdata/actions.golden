@@ -271,6 +271,8 @@ DELETE	/api/projects/{projectId}/sites/{siteId}/previews/{previewId}	site:Manage
 GET	/api/projects/{projectId}/sites/{siteId}/tokens	site:ListDeployTokens	developer
 POST	/api/projects/{projectId}/sites/{siteId}/tokens	site:ManageDeployTokens	developer
 DELETE	/api/projects/{projectId}/sites/{siteId}/tokens/{tokenId}	site:ManageDeployTokens	developer
+GET	/api/projects/{projectId}/ssh-tunnel/	database:GetSSHTunnel	developer
+PUT	/api/projects/{projectId}/ssh-tunnel/	database:SetSSHTunnel	admin
 GET	/api/projects/{projectId}/storage/buckets	storage:ListBuckets	viewer
 POST	/api/projects/{projectId}/storage/buckets	storage:CreateBucket	developer
 DELETE	/api/projects/{projectId}/storage/buckets/{bucket}	storage:DeleteBucket	developer

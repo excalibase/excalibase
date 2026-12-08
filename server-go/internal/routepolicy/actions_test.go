@@ -225,6 +225,19 @@ func TestNoActionMixesSecretAndPlainReads(t *testing.T) {
 	}
 }
 
+func TestSSHTunnelRowsNameTheirActions(t *testing.T) {
+	want := map[string]authz.Action{
+		get[0] + " " + sshTunnelSwitchPattern: authz.DatabaseGetSSHTunnel,
+		put[0] + " " + sshTunnelSwitchPattern: authz.DatabaseSetSSHTunnel,
+	}
+	for _, row := range sshTunnelRows {
+		key := row.Methods[0] + " " + row.Pattern
+		if row.Action != want[key] {
+			t.Errorf("%s: action %q, want %q", key, row.Action, want[key])
+		}
+	}
+}
+
 func TestSSHKeyRowsNameTheirActions(t *testing.T) {
 	want := map[string]authz.Action{
 		get[0] + " /api/auth/ssh-keys/":           authz.SelfListSSHKeys,

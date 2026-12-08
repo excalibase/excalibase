@@ -118,3 +118,33 @@ describe('credential-looking names (EXC-761)', () => {
     expect(emptyEnvRow().kind).toBe('secret');
   });
 });
+
+// EXC-946: an app may read another database of its project, and saving keeps the one it named.
+describe('references to a named database', () => {
+  const stored = {
+    name: 'LEDGER_URL', kind: 'reference' as const,
+    reference: { sourceKind: 'database' as const, sourceName: 'ledger', variable: 'DATABASE_URL' },
+  };
+  const app = {
+    id: 'a', projectId: 'p', name: 'web', image: 'nginx:1', env: [stored], port: 80, replicas: 1,
+    tier: 'STANDARD', status: 'RUNNING', version: 1, createdAt: '', updatedAt: '',
+  } as never;
+
+  test('a stored reference keeps its database when the form is saved', () => {
+    const values = initialValues(app);
+    expect(values.env[0].source).toBe('ledger');
+    expect(toAppSubmission(values, 'shop').input.env).toEqual([stored]);
+  });
+
+  test('a reference with no database of its own reads the first one', () => {
+    const row = { ...emptyEnvRow(), name: 'DATABASE_URL', kind: 'reference' as const };
+    expect(toAppSubmission({ ...base, env: [row] }, 'shop').input.env).toEqual([
+      { name: 'DATABASE_URL', kind: 'reference', reference: { sourceKind: 'database', sourceName: 'shop', variable: 'DATABASE_URL' } },
+    ]);
+  });
+
+  test('a reference that names its database needs no first database', () => {
+    const row = { ...emptyEnvRow(), name: 'LEDGER_URL', kind: 'reference' as const, source: 'ledger' };
+    expect(validateAppForm({ ...base, env: [row] }, 3).env).toBeUndefined();
+  });
+});

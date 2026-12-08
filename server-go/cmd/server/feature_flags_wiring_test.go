@@ -129,6 +129,8 @@ var darkRoutes = map[features.Feature][]darkProbe{
 		{http.MethodPost, "/api/auth/ssh-keys/challenge"},
 		{http.MethodPost, "/api/auth/ssh-keys/confirm"},
 		{http.MethodDelete, "/api/auth/ssh-keys/sshk_0123456789abcdef0123456789abcdef"},
+		{http.MethodGet, "/api/projects/" + matrixProjectA + "/ssh-tunnel/"},
+		{http.MethodPut, "/api/projects/" + matrixProjectA + "/ssh-tunnel/"},
 	},
 	features.DBGuard: {
 		{http.MethodGet, "/api/projects/" + matrixProjectA + "/db-endpoint/bans"},
@@ -300,7 +302,7 @@ var darkWork = map[features.Feature]string{
 	// Studio's layout only: the server reports it through /api/config.
 	features.StudioV2: "TestConfig_ReportsEveryFeature",
 	// A flag with no route of its own: it decides whether a container may hold a second database (EXC-946).
-	features.MultiDatabase: "TestBootRefusesMultiDatabaseUntilItsNamespaceLifecycleExists",
+	features.MultiDatabase: "TestBootRefusesMultiDatabaseOnlyOnASingleHost",
 	// The tunnel connector template answers as an unknown id while it is off, catalog on or not (internal/service).
 	features.TunnelTemplate: "TestTunnelTemplate_HiddenAndRefusedWhileItsFlagIsOff",
 }

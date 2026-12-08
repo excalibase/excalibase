@@ -443,4 +443,19 @@ describe('AppForm examples', () => {
       'Names are letters, digits and underscores, not starting with a digit; up to 100 variables.',
     )).toBeInTheDocument();
   });
+
+  test('offers the databases picker only when the project has several', async () => {
+    renderForm();
+    expect(screen.queryByTestId('app-databases')).not.toBeInTheDocument();
+  });
+
+  test('binds the app to another database by name', async () => {
+    const { onSubmit, user } = renderForm({ databases: ['appdb', 'ledger'] });
+    await user.type(screen.getByTestId('app-image'), 'nginx:1.27');
+    await user.click(screen.getByLabelText('ledger'));
+    await user.click(screen.getByTestId('app-submit'));
+    expect(onSubmit.mock.calls[0][0].input.env).toEqual([
+      { name: 'LEDGER_DATABASE_URL', kind: 'reference', reference: { sourceKind: 'database', sourceName: 'ledger', variable: 'DATABASE_URL' } },
+    ]);
+  });
 });

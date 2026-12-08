@@ -148,6 +148,8 @@ func catalogue() []entry {
 	tools = append(tools, dbBansTools()...)
 	tools = append(tools, databaseCopiesTools()...)
 	tools = append(tools, readReplicaTools()...)
+	tools = append(tools, projectContainerTools()...)
+	tools = append(tools, projectDatabaseTools()...)
 	tools = append(tools, monitoringTools()...)
 	return tools
 }

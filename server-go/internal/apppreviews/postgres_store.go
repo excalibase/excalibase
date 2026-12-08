@@ -142,13 +142,34 @@ func (s *PostgresStore) FindByNumber(ctx context.Context, projectID, appID strin
 	return preview, err
 }
 
-func (s *PostgresStore) MarkReady(ctx context.Context, projectID, id, deployedSHA string) error {
+// MarkReady is the conditional update that settles a wait: only a preview still BUILDING the commit that deployed, and only
+// for the newest build of it, becomes ready, so of two replicas finishing the same wait one wins and the other gets ErrNotBuilding.
+func (s *PostgresStore) MarkReady(ctx context.Context, projectID, id, deployedSHA, buildID string) error {
 	result, err := s.db.ExecContext(ctx, `UPDATE app_previews SET status = $3, deployed_sha = $4, failure_reason = NULL, updated_at = NOW()
-		WHERE project_id = $1 AND id = $2 AND status <> $5`, projectID, id, StatusReady, deployedSHA, StatusRemoving)
+		WHERE project_id = $1 AND id = $2 AND status = $5 AND commit_sha = $4
+		AND NOT EXISTS (SELECT 1 FROM site_builds n, site_builds me WHERE me.id = $6 AND n.app_preview_id = $2 AND n.created_at > me.created_at)`,
+		projectID, id, StatusReady, deployedSHA, StatusBuilding, buildID)
 	if err != nil {
 		return fmt.Errorf("record the preview as ready: %w", err)
 	}
-	return touchedOne(result, ErrNotFound)
+	return s.settledNone(ctx, result, projectID, id)
+}
+
+// settledNone says why an update that settles a build touched no row: the preview is gone or being removed (ErrNotFound),
+// or it is no longer building that commit (ErrNotBuilding).
+func (s *PostgresStore) settledNone(ctx context.Context, result sql.Result, projectID, id string) error {
+	if err := touchedOne(result, ErrNotBuilding); err == nil {
+		return nil
+	}
+	var status string
+	err := s.db.QueryRowContext(ctx, `SELECT status FROM app_previews WHERE project_id = $1 AND id = $2`, projectID, id).Scan(&status)
+	if errors.Is(err, sql.ErrNoRows) || status == StatusRemoving {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	return ErrNotBuilding
 }
 
 func (s *PostgresStore) Fail(ctx context.Context, projectID, id, reason string) error {
@@ -333,4 +354,16 @@ func touchedOne(result sql.Result, none error) error {
 		return none
 	}
 	return nil
+}
+
+// FailBuilding fails a preview that is still BUILDING sha, for the newest build of it, and no other.
+func (s *PostgresStore) FailBuilding(ctx context.Context, projectID, id, sha, buildID, reason string) error {
+	result, err := s.db.ExecContext(ctx, `UPDATE app_previews SET status = $3, failure_reason = $4, updated_at = NOW()
+		WHERE project_id = $1 AND id = $2 AND status = $5 AND commit_sha = $6
+		AND NOT EXISTS (SELECT 1 FROM site_builds n, site_builds me WHERE me.id = $7 AND n.app_preview_id = $2 AND n.created_at > me.created_at)`,
+		projectID, id, StatusFailed, reason, StatusBuilding, sha, buildID)
+	if err != nil {
+		return fmt.Errorf("record why the preview failed: %w", err)
+	}
+	return s.settledNone(ctx, result, projectID, id)
 }

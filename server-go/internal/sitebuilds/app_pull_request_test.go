@@ -41,6 +41,8 @@ type fakeAppPreviews struct {
 	allowCalls      []bool
 	onAllow         func(allow bool)
 	failRemoveAllOn int
+	// readyErr and failBuildingErr answer the conditional settling calls, as when another replica got there first.
+	readyErr, failBuildingErr error
 }
 
 func (f *fakeAppPreviews) AllowAPIAccess(_ context.Context, _, _, id string, allow bool) error {
@@ -108,14 +110,28 @@ func (f *fakeAppPreviews) RemoveByNumber(_ context.Context, _, _ string, number 
 	return nil
 }
 
-func (f *fakeAppPreviews) Ready(_ context.Context, projectID, appID, id, sha string) (*apppreviews.Preview, error) {
+func (f *fakeAppPreviews) Ready(_ context.Context, projectID, appID, id, sha, _ string) (*apppreviews.Preview, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.readyErr != nil {
+		return nil, f.readyErr
+	}
 	if f.ready == nil {
 		f.ready = map[string]string{}
 	}
 	f.ready[id] = sha
 	return &apppreviews.Preview{ID: id, AppID: appID, ProjectID: projectID, Hostname: "pv--abc-a.apps.test", Status: apppreviews.StatusReady, DeployedSHA: sha}, nil
+}
+
+// FailBuilding is the conditional failure: refused with failBuildingErr when another replica settled the preview first.
+func (f *fakeAppPreviews) FailBuilding(ctx context.Context, projectID, id, _, _, reason string) error {
+	f.mu.Lock()
+	err := f.failBuildingErr
+	f.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	return f.Fail(ctx, projectID, id, reason)
 }
 
 func (f *fakeAppPreviews) Fail(_ context.Context, _, id, reason string) error {
@@ -133,7 +149,7 @@ func prBed(t *testing.T, mode string) (*testBed, *fakeAppPreviews) {
 	t.Helper()
 	bed := newTestBed(true)
 	previews := &fakeAppPreviews{}
-	bed.service.EnableApps(AppSupport{Apps: fakeApps{}, Limits: fakeLimits{}, Files: bed.provider, Previews: previews,
+	bed.service.EnableApps(AppSupport{Apps: fakeApps{}, Limits: fakeLimits{}, Files: bed.provider, Previews: previews, Deploys: &fakeDeploys{},
 		Flags: features.NewStatic(features.AppGitBuilds, features.AppPreviews)})
 	bed.connectApp(AppSettings{})
 	if err := bed.store.SaveAppPreviewMode(context.Background(), testProject, testApp, mode); err != nil {
@@ -198,7 +214,7 @@ func TestPullRequest_OffMeansNoPreview(t *testing.T) {
 
 func TestPullRequest_FlagOffMeansNoPreview(t *testing.T) {
 	bed, previews := prBed(t, PreviewModePullRequests)
-	bed.service.EnableApps(AppSupport{Apps: fakeApps{}, Limits: fakeLimits{}, Files: bed.provider, Previews: previews,
+	bed.service.EnableApps(AppSupport{Apps: fakeApps{}, Limits: fakeLimits{}, Files: bed.provider, Previews: previews, Deploys: &fakeDeploys{},
 		Flags: features.NewStatic(features.AppGitBuilds)})
 	bed.pullRequestEvent(gitprovider.PullRequestOpened, 15, "d-pr-flag")
 	if queued := bed.deliver(t); queued != 0 || len(previews.opened) != 0 {

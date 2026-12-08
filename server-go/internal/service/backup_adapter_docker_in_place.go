@@ -137,23 +137,40 @@ func keptGatewayTLS(ctx context.Context, dc provisioner.DockerClient, inst *doma
 	return &kept, nil
 }
 
+// gatewayStartAttempts bounds the starts of a rebuilt gateway the firewall refuses.
+const gatewayStartAttempts = 3
+
 // rebuildGateway gives a rebuilt DocumentDB project its gateway again, with
-// the certificate it had, or a new one when it had no gateway.
+// the certificate it had, or a new one when it had no gateway. The old
+// database is gone by now, so a refusal of the host firewall is waited out and
+// the start made again, never skipped: the engine proxy refuses a tenant's
+// start for as long as the firewall reads unhealthy, which it may for a moment
+// after the database's own start changed the host's network.
 func rebuildGateway(ctx context.Context, dc provisioner.DockerClient, inst *domain.DatabaseInstance, seeded recovered, kept *provisioner.GatewayTLS) error {
 	if !inst.DocumentDB {
 		return nil
 	}
-	limits := seeded.spec.gatewayLimits()
 	var err error
-	if kept == nil {
-		err = provisioner.StartDocumentDBGateway(ctx, dc, inst.ProjectID, seeded.containerID, limits)
-	} else {
-		err = provisioner.StartDocumentDBGatewayWithTLS(ctx, dc, inst.ProjectID, seeded.containerID, limits, *kept)
+	for attempt := 1; attempt <= gatewayStartAttempts; attempt++ {
+		if err = provisioner.WaitHostFirewall(ctx, dc, restoreFirewallPoller); err != nil {
+			break
+		}
+		if err = startGateway(ctx, dc, inst.ProjectID, seeded, kept); !errors.Is(err, provisioner.ErrHostFirewallDown) {
+			break
+		}
 	}
 	if err != nil {
 		return fmt.Errorf("start the rebuilt DocumentDB gateway: %w", err)
 	}
 	return nil
+}
+
+func startGateway(ctx context.Context, dc provisioner.DockerClient, projectID string, seeded recovered, kept *provisioner.GatewayTLS) error {
+	limits := seeded.spec.gatewayLimits()
+	if kept == nil {
+		return provisioner.StartDocumentDBGateway(ctx, dc, projectID, seeded.containerID, limits)
+	}
+	return provisioner.StartDocumentDBGatewayWithTLS(ctx, dc, projectID, seeded.containerID, limits, *kept)
 }
 
 // retireContainer ships what the running database archived since the safety

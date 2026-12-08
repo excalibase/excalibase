@@ -26,6 +26,7 @@ func routeCases() []routeCase {
 	cases = append(cases, dbAllowListRouteCases()...)
 	cases = append(cases, dbBansRouteCases()...)
 	cases = append(cases, databaseCopiesRouteCases()...)
+	cases = append(append(cases, projectContainerRouteCases()...), multiDatabaseRouteCases()...)
 	return append(cases, s3KeyRouteCases()...)
 }
 

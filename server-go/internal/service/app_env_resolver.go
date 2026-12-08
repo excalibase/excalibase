@@ -27,10 +27,15 @@ type AppEnvResolver struct {
 	vault     vaultclient.VaultClient
 	instances storage.InstanceStore
 	flags     features.Flags
+	// databases finds the other databases of the project's container; nil gives an app its project's own only.
+	databases *AppDatabases
 }
 
 // SetFeatures gives the resolver the dark-feature switches it consults.
 func (r *AppEnvResolver) SetFeatures(flags features.Flags) { r.flags = flags }
+
+// SetAppDatabases lets a reference name another database of the app's project container (EXC-946).
+func (r *AppEnvResolver) SetAppDatabases(databases *AppDatabases) { r.databases = databases }
 
 var _ k8s.Resolver = (*AppEnvResolver)(nil)
 
@@ -88,8 +93,12 @@ func (r *AppEnvResolver) databaseLogin(projectID, databaseName string) (database
 	if inst == nil || inst.NoDatabase || inst.DatabaseName == "" {
 		return databaseLogin{}, errors.New("the project has no database")
 	}
-	if inst.DatabaseName != databaseName {
-		return databaseLogin{}, fmt.Errorf("the project has no database named %q", databaseName)
+	// With the container's databases wired, every name goes through them, so a name the first database
+	// shares with another is refused at deploy too.
+	if r.databases != nil || inst.DatabaseName != databaseName {
+		if inst, err = r.containerDatabase(projectID, databaseName); err != nil {
+			return databaseLogin{}, err
+		}
 	}
 	if domain.IsNotServable(inst.Status) || domain.IsBuildingStatus(inst.Status) {
 		return databaseLogin{}, fmt.Errorf("the project's database is not available (%s)", inst.Status)
@@ -105,13 +114,13 @@ func (r *AppEnvResolver) databaseLogin(projectID, databaseName string) (database
 	if r.flags == nil || features.Enabled(context.Background(), r.flags, features.AppRuntimeLogin) {
 		role = roleRuntime
 	}
-	record, err := r.vault.Get(vaultCredentialPath(projectID, role))
+	record, err := r.vault.Get(vaultCredentialPath(inst.ProjectID, role))
 	if errors.Is(err, vault.ErrNotFound) && role == roleRuntime {
-		log.Printf("app env: project %s has no runtime login filed yet", projectID)
+		log.Printf("app env: database %s has no runtime login filed yet", inst.ProjectID)
 		return databaseLogin{}, errors.New("the project's database login for apps is still being created; deploy again in a few minutes")
 	}
 	if err != nil {
-		log.Printf("app env: read %s login for %s: %v", role, projectID, err)
+		log.Printf("app env: read %s login for %s: %v", role, inst.ProjectID, err)
 		return databaseLogin{}, errors.New("could not read the project's database login")
 	}
 	login := databaseLogin{
@@ -128,6 +137,25 @@ func (r *AppEnvResolver) databaseLogin(projectID, databaseName string) (database
 		}
 	}
 	return login, nil
+}
+
+// containerDatabase is another database of the app's project container, named by its database name.
+func (r *AppEnvResolver) containerDatabase(projectID, databaseName string) (*domain.DatabaseInstance, error) {
+	if r.databases == nil {
+		return nil, fmt.Errorf("the project has no database named %q", databaseName)
+	}
+	inst, err := r.databases.Find(context.Background(), projectID, databaseName)
+	if errors.Is(err, ErrDatabaseNameAmbiguous) {
+		return nil, fmt.Errorf("more than one database of the project is named %q", databaseName)
+	}
+	if err != nil {
+		log.Printf("app env: look up database %q of project %s: %v", databaseName, projectID, err)
+		return nil, errors.New("could not look up the project's database")
+	}
+	if inst == nil {
+		return nil, fmt.Errorf("the project has no database named %q", databaseName)
+	}
+	return inst, nil
 }
 
 // mysqlVariable is one variable of a MySQL database (ADR 0041).

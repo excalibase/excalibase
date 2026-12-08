@@ -23,6 +23,7 @@ var roleReadsAllowed = map[string]string{
 	"cmd/server:mountInternalRegistry":     whyGate,
 	"cmd/server:mountLogDrains":            whyGate,
 	"cmd/server:mountMetricsEndpoint":      whyGate,
+	"cmd/server:mountSSHTunnelSwitch":      whyGate,
 	"cmd/server:mountProjectScopedRoutes":  whyGate,
 	"cmd/server:mountProvisioningRoutes":   whyGate,
 	"cmd/server:mountSchemaRoutes":         whyGate,
@@ -41,6 +42,7 @@ var roleReadsAllowed = map[string]string{
 	"internal/handler:OrgHandler.UpdateOrgMemberRole":          whyRoleName,
 	"internal/handler:ProjectRightsHandler.Get":                "reports canDelete and canAdminister to Studio from the role until phase 7",
 	"internal/handler:isValidOrgRole":                          whyRoleName,
+	"internal/handler:projectAdminMember":                      "answers the action through the member's own role, which platform staff do not hold",
 	"internal/handler:mayInOrg":                                "the one place a handler's membership meets the action check",
 
 	"internal/middleware:ProjectAccess.May":         "answers an action through the role until policies do",

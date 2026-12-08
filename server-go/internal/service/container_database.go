@@ -10,6 +10,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/features"
+	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/metrics"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
 	"github.com/excalibase/provisioning-poc/internal/storage"
@@ -105,12 +106,29 @@ func (s *ProvisioningService) admitContainerDatabase(ctx context.Context, contai
 	if held > 0 && !features.Enabled(ctx, s.flags, features.MultiDatabase) {
 		return containerAdd{}, fmt.Errorf("container %s: %w", container.ID, storage.ErrProjectHasDatabase)
 	}
+	if err := s.labelContainerNamespace(ctx, container); err != nil {
+		return containerAdd{}, err
+	}
 	start := time.Now()
 	admitted, release, err := s.admitNewContainerDatabase(ctx, container, ownerID, req, start)
 	if err != nil {
 		metrics.ObserveProvision(start, err)
 	}
 	return containerAdd{svc: s, admitted: admitted, release: release, clearFrom: container.ID}, err
+}
+
+// labelContainerNamespace labels the container's own namespace, where a legacy project's apps run, with
+// the container before a database is built in a namespace of its own, so that database admits those apps.
+// A container with no namespace of its own runs no apps there and has nothing to label.
+func (s *ProvisioningService) labelContainerNamespace(ctx context.Context, container *domain.Project) error {
+	if s.deploymentMode() != domain.ModeK8s || s.k8sClient == nil || container.Namespace == "" {
+		return nil
+	}
+	err := s.k8sClient.LabelContainerNamespace(ctx, container.Namespace, container.OrgID, container.ID)
+	if errors.Is(err, k8s.ErrNamespaceMissing) {
+		return nil
+	}
+	return err
 }
 
 // checkAddRequest refuses an add that names more than database settings, or settings no database can have.
@@ -293,7 +311,7 @@ func (s *ProvisioningService) databaseNamespaceContainer(ctx context.Context, in
 	}
 	container, err := s.containers.ProjectForDatabase(ctx, inst.ProjectID)
 	if err != nil {
-		return "", fmt.Errorf("read the container of %s: %w", inst.ProjectID, err)
+		return "", fmt.Errorf(readContainerFormat, inst.ProjectID, err)
 	}
 	if container.Namespace == inst.Namespace {
 		return "", nil

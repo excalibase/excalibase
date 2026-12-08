@@ -460,6 +460,32 @@ func TestMembersFileSitsBesideTheBridgesFile(t *testing.T) {
 	}
 }
 
+// EXC-965: the function runtimes' ports go beside the bridges file, where the firewall reads them, and only where
+// there are function runtimes: an install without them writes no file, and the firewall then lets no function bridge out.
+func TestFunctionPortsFileSitsBesideTheBridgesFileWhenThereAreFunctionRuntimes(t *testing.T) {
+	if got := functionPortsPath("/var/lib/excalibase-bridges/networks"); got != "/var/lib/excalibase-bridges/functions" {
+		t.Fatalf("functions file at %s: the firewall reads it beside the bridges file", got)
+	}
+	base := map[string]string{"PROXY_NETWORKS": "excalibase-tenants", "PROXY_NETWORK_PREFIX": "excalibase-net-",
+		"PROXY_BRIDGE_NETWORKS": "excalibase-tenants", "PROXY_BRIDGES_FILE": "/var/lib/excalibase-bridges/networks"}
+	cfg, err := loadConfig(env(base))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if publishesFunctionPorts(cfg) {
+		t.Fatal("ports published with no function caller")
+	}
+	base["PROXY_FUNCTION_CALLER"] = "excalibase-provisioning"
+	if cfg, err = loadConfig(env(base)); err != nil || !publishesFunctionPorts(cfg) {
+		t.Fatalf("no ports published for function runtimes: %v", err)
+	}
+	delete(base, "PROXY_BRIDGE_NETWORKS")
+	delete(base, "PROXY_BRIDGES_FILE")
+	if cfg, err = loadConfig(env(base)); err != nil || publishesFunctionPorts(cfg) {
+		t.Fatalf("ports published with no firewall to read them: %v", err)
+	}
+}
+
 func TestTenantMembersAreTheirOwnList(t *testing.T) {
 	envMap := map[string]string{"PROXY_NETWORKS": "excalibase-tenants", "PROXY_TENANT_MEMBERS": "excalibase-provisioning, excalibase-auth",
 		"PROXY_STATS_CONTAINERS": "excalibase-nats"}

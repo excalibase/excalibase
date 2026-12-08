@@ -94,6 +94,10 @@ func buildSingleHostAppRuntime(ctx context.Context, cfg config.AppConfig, docker
 	if err := runtime.VerifyEngine(ctx); err != nil {
 		return nil, err
 	}
+	// A crash between an app's record and its route leaves the edge on copies the record no longer names.
+	if err := runtime.RewriteRoutes(); err != nil {
+		return nil, fmt.Errorf("write the apps' routes again from their records: %w", err)
+	}
 	if apps.SandboxRuntime == "" {
 		log.Printf("WARN: APP_SANDBOX_RUNTIME=none: apps run without a sandbox, sharing the host's kernel directly")
 	}

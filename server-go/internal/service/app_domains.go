@@ -193,7 +193,7 @@ func (s *AppDomainService) SyncApp(ctx context.Context, namespace string, app *a
 	if namespace == "" {
 		inst, err := s.instances.FindByProjectID(app.ProjectID)
 		if err != nil {
-			return fmt.Errorf("look up project namespace: %w", err)
+			return fmt.Errorf(lookUpNamespaceFormat, err)
 		}
 		if inst == nil || inst.Namespace == "" {
 			return nil
@@ -241,7 +241,7 @@ func (s *AppDomainService) HostCertificate(ctx context.Context, projectID, appID
 	view := &HostCertificateView{Hostname: host, Status: HostCertificateNone}
 	inst, err := s.instances.FindByProjectID(projectID)
 	if err != nil {
-		return nil, fmt.Errorf("look up project namespace: %w", err)
+		return nil, fmt.Errorf(lookUpNamespaceFormat, err)
 	}
 	if inst == nil || inst.Namespace == "" {
 		return view, nil
@@ -294,7 +294,7 @@ func (s *AppDomainService) sweepOne(ctx context.Context, domain *apphost.Domain)
 	}
 	inst, err := s.instances.FindByProjectID(domain.ProjectID)
 	if err != nil || inst == nil {
-		return fmt.Errorf("look up project namespace: %w", errors.Join(err, errNoAppNamespace))
+		return fmt.Errorf(lookUpNamespaceFormat, errors.Join(err, errNoAppNamespace))
 	}
 	if domain.LastCheckedAt == nil || s.now().Sub(*domain.LastCheckedAt) >= apphost.DomainRecheckInterval {
 		detached, err := s.recheck(ctx, inst.Namespace, app, domain)

@@ -86,7 +86,11 @@ func (r *Runtime) rejoinPreviews(ctx context.Context, project string, inspect ne
 	if err != nil {
 		return err
 	}
-	for id, settings := range appEndpoints(previews) {
+	lives, err := r.liveSlots(project)
+	if err != nil {
+		return err
+	}
+	for id, settings := range appEndpoints(previews, lives) {
 		if err := r.joinAs(ctx, inspect, id, settings); err != nil && !errdefs.IsNotFound(err) && !beingRemoved(err) {
 			return fmt.Errorf("put preview container %s back on the previews' network: %w", id, err)
 		}
@@ -100,7 +104,11 @@ func (r *Runtime) remakePreviewNetwork(ctx context.Context, project string, olde
 	if err != nil {
 		return network.Inspect{}, err
 	}
-	endpoints := appEndpoints(previews)
+	lives, err := r.liveSlots(project)
+	if err != nil {
+		return network.Inspect{}, err
+	}
+	endpoints := appEndpoints(previews, lives)
 	members := r.memberRefs(older, slices.Collect(maps.Keys(endpoints))...)
 	for _, member := range members {
 		if err := r.engine.NetworkDisconnect(ctx, older.Name, member, true); err != nil && !notMember(err) {

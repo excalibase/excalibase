@@ -18,26 +18,8 @@ import (
 // a rolling update with one surge does; the route moves only once they are
 // ready (WaitForAppRollout). With a disk the old ones stop first, as Recreate.
 func (r *Runtime) ApplyAppWorkload(ctx context.Context, namespace string, workload *k8s.AppWorkload) error {
-	spec, err := specFromWorkload(workload)
+	spec, err := r.prepareSpec(ctx, namespace, workload)
 	if err != nil {
-		return err
-	}
-	if err := r.requireProject(namespace, spec.Project); err != nil {
-		return err
-	}
-	if err := r.requireLimiter(spec); err != nil {
-		return err
-	}
-	// A preview's record comes first: the sweep takes a preview network no record or container holds.
-	if spec.Preview {
-		if err := r.recordPending(spec); err != nil {
-			return err
-		}
-	}
-	if err := r.ensureAppNetwork(ctx, spec.Project, namespace, spec.Port != 0, spec.Preview); err != nil {
-		return err
-	}
-	if spec.Userns, err = r.appUserns(ctx, spec.Project, spec.AppID); err != nil {
 		return err
 	}
 	if !spec.Preview {
@@ -68,6 +50,32 @@ func (r *Runtime) ApplyAppWorkload(ctx context.Context, namespace string, worklo
 		return err
 	}
 	return r.start(ctx, ids)
+}
+
+// prepareSpec reads the workload and gets the host ready to run it: the project's scope, the limiter, the
+// project's network and the app's user range.
+func (r *Runtime) prepareSpec(ctx context.Context, namespace string, workload *k8s.AppWorkload) (containerSpec, error) {
+	spec, err := specFromWorkload(workload)
+	if err != nil {
+		return spec, err
+	}
+	if err := r.requireProject(namespace, spec.Project); err != nil {
+		return spec, err
+	}
+	if err := r.requireLimiter(spec); err != nil {
+		return spec, err
+	}
+	// A preview's record comes first: the sweep takes a preview network no record or container holds.
+	if spec.Preview {
+		if err := r.recordPending(spec); err != nil {
+			return spec, err
+		}
+	}
+	if err := r.ensureAppNetwork(ctx, spec.Project, namespace, spec.Port != 0, spec.Preview); err != nil {
+		return spec, err
+	}
+	spec.Userns, err = r.appUserns(ctx, spec.Project, spec.AppID)
+	return spec, err
 }
 
 // swapIfPrepared makes the switch with the new containers created first when the deploy asks for it
@@ -201,6 +209,9 @@ func (r *Runtime) rolloutStep(ctx, waitCtx context.Context, name string, record 
 	if err != nil {
 		return true, fmt.Errorf("%w: %s %v", k8s.ErrAppRollout, name, err)
 	}
+	if ready && record.Pending.Slot != "" {
+		return true, nil // a blue-green deploy waits for its copies only; FlipAppSlot moves the route
+	}
 	if ready {
 		return true, r.finishRollout(ctx, record, deployID)
 	}
@@ -289,6 +300,7 @@ func (r *Runtime) finishRollout(ctx context.Context, rolled *appRecord, deployID
 			return nil
 		}
 		record.Serving, record.Pending = names, nil
+		record.LiveSlot, record.Standby = "", nil // what replaces the app leaves one version, in blue
 		return nil
 	})
 	if err != nil || superseded {

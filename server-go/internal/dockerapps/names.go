@@ -37,6 +37,8 @@ const (
 	labelUserns = "excalibase.userns"
 	// labelPreview marks the containers and networks of a pull request's preview (EXC-660).
 	labelPreview = "excalibase.preview"
+	// labelSlot is the slot a blue-green deploy runs in (EXC-918); a container without it runs in blue.
+	labelSlot = "excalibase.slot"
 
 	componentApp      = "app"
 	componentDiskTool = "app-disk-tool"
