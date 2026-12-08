@@ -96,22 +96,22 @@ func runMySQLScript(ctx context.Context, conn *sql.Conn, query string) QueryResu
 	}
 	affected, err := execScript(ctx, conn, query)
 	if err != nil {
-		return mysqlFailure(err)
+		return mysqlFailure(ctx, err)
 	}
 	return QueryResult{Command: "EXEC", AffectedRows: affected}
 }
 
 // mysqlFailure is a failed statement as the SQL editor shows it, marked when
 // a lock wait timeout caused it.
-func mysqlFailure(err error) QueryResult {
-	return QueryResult{Error: mysqlMessage(err), lockTimedOut: isMySQLLockTimeout(err)}
+func mysqlFailure(ctx context.Context, err error) QueryResult {
+	return QueryResult{Error: mysqlMessage(err), lockTimedOut: isMySQLLockTimeout(err), ServerRefused: ctx.Err() == nil && ServerReported(err)}
 }
 
 // ExecuteDDL runs a script for its effect.
 func (m *MySQLCatalog) ExecuteDDL(ctx context.Context, db *sql.DB, ddl string) DDLResult {
 	result := m.ExecuteQuery(ctx, db, ddl)
 	if result.Error != "" {
-		return DDLResult{Success: false, Error: result.Error, Guide: result.Guide}
+		return DDLResult{Success: false, Error: result.Error, Guide: result.Guide, ServerRefused: result.ServerRefused}
 	}
 	return DDLResult{Success: true, UpdateCount: int(result.AffectedRows)}
 }
@@ -214,7 +214,7 @@ func KillMySQLQuery(ctx context.Context, connector driver.Connector, threadID in
 func readScript(ctx context.Context, conn *sql.Conn, query string) QueryResult {
 	rows, err := conn.QueryContext(ctx, query)
 	if err != nil {
-		return mysqlFailure(err)
+		return mysqlFailure(ctx, err)
 	}
 	defer rows.Close()
 	last := QueryResult{Command: "EXEC"}

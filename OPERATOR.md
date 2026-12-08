@@ -917,13 +917,19 @@ Two kinds of work pin a connection for longer than a query:
 `PLATFORM_DB_MAX_CONNS` (main pool) + half of it (lifecycle lock pool) + half
 of it (inner lock pool) + 1 (readiness) connections: 41 at the default of 20.
 At boot the control plane reads `SHOW max_connections` and refuses to start
-when `(PROVISIONING_REPLICAS + 1) x` that number, the extra one being the surge
-pod of a rolling update, exceeds `max_connections` minus 10 kept free for the
-superuser and maintenance. `PROVISIONING_REPLICAS` defaults to 1 (the chart
-sets it to its `replicaCount`; a single host runs one). Prod today is
-`max_connections` 100, the default pool and one replica: 2 x 41 = 82, within
-the 90 usable. **Going to 2 replicas on that database does not fit** (3 x 41 =
-123), so raise `max_connections` or lower `PLATFORM_DB_MAX_CONNS` first.
+when `2 x PROVISIONING_REPLICAS x` that number exceeds `max_connections` minus
+10 kept free for the superuser, backups and maintenance. Twice, because a
+rolling update starts the next new pod while the old one is still draining with
+its connections open. `PROVISIONING_REPLICAS` defaults to 1 (the charts set it
+to their replica count; a single host runs one). `max_connections` 100, the
+default pool and one replica fit: 2 x 41 = 82, within the 90 usable. **Two
+replicas need 4 x 41 = 164, so at least `max_connections` 174** (set 200).
+
+Raise `max_connections` for a second replica rather than shrink the pool. The
+query pool has room to spare (200 open Studio pages were served as fast from 10
+connections as from 20), but the lock pools are half its size: while one project
+of five apps was being stopped, a pod below 18 refused other projects' pauses
+with "the platform is busy" (`TestThePoolsCarryABusyPod`).
 
 - **Standing leadership claims — 5 per replica.** The backup scheduler, the
   idle-pause sweep, the storage reaper, the restore sweeper and the function
@@ -948,13 +954,13 @@ the 90 usable. **Going to 2 replicas on that database does not fit** (3 x 41 =
   has its own 10-second limit. Snapshot exports are capped at a quarter of
   `PLATFORM_DB_MAX_CONNS`. Each replica has both pools, so count them per
   replica in `max_connections`.
-- **App image publishes — 1 each, for the whole push (flag `appgitbuilds`).**
-  A finished app build's publish holds its project's lock (a transaction
-  advisory lock) from the registry quota check through the push and the deploy
-  record, so a slow push pins that connection for as long as it uploads. Up to
-  `SITES_BUILD_SLOTS` publishes can run at once on a replica, so keep
-  `SITES_BUILD_SLOTS` well below `PLATFORM_DB_MAX_CONNS` minus the five standing
-  claims, or publishes and ordinary queries wait on the pool.
+- **App image publishes — 1 inner-pool connection each, for the whole push
+  (flag `appgitbuilds`).** A finished app build's publish holds its project's
+  lock from the registry quota check through the push and the deploy record. Up
+  to `SITES_BUILD_SLOTS` publishes run at once on a replica; keep it well below
+  half of `PLATFORM_DB_MAX_CONNS`, or secrets changes and backups wait behind
+  pushes. The lock is not on the query pool, so a publish never waits for the
+  queries of another.
 
 So a replica needs `5 + (concurrent lifecycle operations) + (headroom for
 ordinary query traffic)`. The default pool is **20**, which leaves room for
@@ -1796,6 +1802,10 @@ compatibility floor (7.1), and refuses to start otherwise.
   defaults to true). `docker run ... migrate` runs the same step by hand.
 - **Rolling back** with `helm rollback` runs no hook; the older release starts on the newer
   schema as described in 7.1.
+- **Before rolling back to 1.9.0 or older** from a release with canary deploys: turn the canary
+  flag off, abort or promote every canary, and set `status='failed'` on the app deploys left
+  `aborted`. Nothing in 1.9.0 ends a live canary, its Studio crashes on an app page with a `canary`
+  or `aborted` deploy, and `helm rollback` runs no down migration.
 
 Watcher image tag is hard-coded in the provisioner (because it's deployed lazily per project) — bump `excalibase-provisioning/server-go/internal/provisioner/postgresql.go` when releasing a new watcher.
 
@@ -2249,6 +2259,7 @@ Off until `FEATURE_SELFHEAL=true` (Helm `env.FEATURE_SELFHEAL`, or `.env` on a s
 - A teardown whose backup purge failed (`BACKUPS_PENDING_DELETE`) is purged again by the rollback sweep, every 5 minutes at first and doubling to an hour, under the project lease. The admin `POST /backups/purge` still works.
 - A project stuck in `PAUSING` or `RESUMING` is retried on every plan, and also with `EXCALIBASE_AUTOPAUSE_ENABLED=false`; the sweep then judges no project idle. The wait between tries is kept on the project row, as before.
 - After `EXCALIBASE_SELFHEAL_ALERT_AFTER` failed attempts (default 5) a CRITICAL platform alert is raised, `selfheal.stuck:<project>` or `selfheal.retry:<project>`, and mailed to the platform admins like the backup-credential alert. It closes when the project recovers or is gone. Retries go on at the ceiling after the alert.
+- `EXCALIBASE_DELETION_SWEEP_INTERVAL_SECONDS` (default 900, at least 5) is how often due project deletions and due backup purges are looked for. A deletion finishes at the next sweep after its grace period; a test host sets a short one.
 - A pause or resume that did not settle tells the customer "we are retrying automatically" instead of asking them to retry.
 
 The purge retry's attempt count lives in the process, so a restart or a new leader delays the alert by at most its limit and never raises a false one.
@@ -2284,10 +2295,15 @@ against the plan budget, which sums every database of the organisation whatever 
 that does not fit is refused with the numbers (needed, left, plan allows) and nothing is written. There is no cap on
 the count: the smallest database is the floor.
 
-**Boot refuses `FEATURE_MULTI_DATABASE=true` for now.** A second database has no namespace of its own until the
-namespace lifecycle lands (PR 3), so admitting one would build it outside the fence. The single-host compose file
-passes the variable through (default `false`). The chart value `features.multiDatabase` is a follow-up chart PR in
-excalibase-service.
+**Where a second database lives.** On Kubernetes it gets a namespace of its own, fenced to the project's apps by
+network policy. On a single host it is a container on the shared tenant bridge like any database (the host firewall
+drops what one tenant sends another, and its traffic to metadata and private ranges), and it joins its project's own
+network, beside the first database and the project's apps; nothing else joins that network. An app names it by its
+database name and is given its own login. A recreated database (an upgrade, an in-place restore) comes back on the
+project's network within the 30-second reconcile; a deleted one is gone from it with its container. Unlike Kubernetes,
+the databases of one project share that network, so the second database can open a connection to the first and to
+the project's apps (each still needs its own login). The single-host compose file passes the variable through
+(default `false`). The chart value `features.multiDatabase` is a follow-up chart PR in excalibase-service.
 
 ## Read replicas (EXC-956, `FEATURE_READREPLICAS`, off by default)
 

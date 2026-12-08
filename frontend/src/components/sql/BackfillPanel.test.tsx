@@ -131,4 +131,33 @@ describe('BackfillPanel', () => {
     expect(await screen.findByTestId('backfill-row')).toBeInTheDocument();
     expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
   });
+
+  // EXC-973: an offer from the SQL advice prefills the panel, and nothing starts until the user runs it.
+  test('an offer prefills the statement and batch settings and starts nothing by itself', async () => {
+    const offer = { sql: 'UPDATE orders SET a = 1 WHERE a IS NULL', batchSize: 500, pauseMs: 20 };
+    vi.mocked(api.get).mockResolvedValue({ data: [] } as never);
+    vi.mocked(api.post).mockResolvedValue({ data: {} } as never);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+    render(<QueryClientProvider client={client}><BackfillPanel projectId="p1" getSql={() => 'SELECT 1'} offer={offer} /></QueryClientProvider>);
+
+    expect(screen.getByTestId('backfill-offer')).toHaveTextContent('UPDATE orders SET a = 1 WHERE a IS NULL');
+    expect(screen.getByLabelText(/Rows per batch/)).toHaveValue(500);
+    expect(screen.getByLabelText(/Pause between batches/)).toHaveValue(20);
+    expect(api.post).not.toHaveBeenCalled();
+
+    await userEvent.click(screen.getByTestId('start-backfill'));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith(BASE, offer));
+  });
+
+  test('clearing the offer goes back to the editor statement', async () => {
+    const offer = { sql: 'UPDATE orders SET a = 1', batchSize: 500, pauseMs: 0 };
+    vi.mocked(api.get).mockResolvedValue({ data: [] } as never);
+    vi.mocked(api.post).mockResolvedValue({ data: {} } as never);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+    render(<QueryClientProvider client={client}><BackfillPanel projectId="p1" getSql={() => 'UPDATE t SET b = 2'} offer={offer} /></QueryClientProvider>);
+    await userEvent.click(screen.getByRole('button', { name: 'Use the editor statement instead' }));
+    expect(screen.queryByTestId('backfill-offer')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByTestId('start-backfill'));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith(BASE, { sql: 'UPDATE t SET b = 2', batchSize: 500, pauseMs: 0 }));
+  });
 });

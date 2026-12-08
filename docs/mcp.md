@@ -90,6 +90,24 @@ It flags, on Postgres: `CREATE INDEX` without `CONCURRENTLY`; `ADD CONSTRAINT` (
 `CREATE INDEX` that does not name an `ALGORITHM`, adding an `AUTO_INCREMENT` column or a `FULLTEXT` index, `DROP TABLE`,
 and `DROP`, `RENAME` or `CHANGE` of a column. The guides are `docs/schema-changes-postgres.md` and `docs/schema-changes-mysql.md`.
 
+### `check_schema_change`
+
+Ask what a change would break in the GraphQL and REST API before you make it. Pass `changes`, a list of
+`{op, table, column?, newName?, dataType?}` where `op` is `drop_table`, `rename_table`, `drop_column`, `rename_column`,
+`set_column_type`, `set_not_null` or `drop_default`. Nothing runs: it calls `POST /api/schema/{id}/api-impact`, which reads the
+schema the API is generated from. The answer has `breaking`, `checked`, `findings` (the GraphQL fields in `graphql` and the
+REST endpoints in `rest`, with `severity`; finding `statement` n is change n) and `plan`: one entry per change with its
+severity and a safe sequence in `expand`, `migrate` and `contract`. `checked: false` means the schema could not be read, so
+nothing is claimed either way. The tool needs a Developer and a write-capable token, like the route, so a read-only
+connection is not offered it. It works on Postgres and MySQL projects.
+
+An `UPDATE` or `DELETE` that nothing narrows (no `WHERE`, or one with no equality or `IN` list) is flagged `bulk_write_locks_rows`: it holds its
+locks until it has gone through the whole table. While `FEATURE_BACKFILL` is on, an `UPDATE` the backfill helper accepts also carries
+`backfill`, the request `start_backfill` takes (`{"sql": ..., "batchSize": 1000, "pauseMs": 0}`) prefilled from the statement. Nothing
+runs it: Studio's SQL editor shows "Run as batched backfill", which opens the backfill panel with the statement for you to confirm, and an
+agent passes the same values to `start_backfill`. With the feature off the finding is the plain warning, with no `backfill`. A `DELETE`
+gets the warning only: the helper runs UPDATEs. `apply_migration` and `POST /api/provision/{id}/migrations/` carry the same offer in the migration's `advice`, and so do `execute_sql` and `POST /api/schema/{id}/query`, only when nothing ran (`check_only`, Studio's check before a run) or when the database server itself refused a script of one statement (a lock timeout, say), because only then did it not apply. After a statement ran, or when the run ended some other way (a lost connection, a cancelled or timed-out request), `advice` is the plain warning, with no `backfill` and no `safeQuery` for a script holding a bulk `UPDATE` or `DELETE`: running it again could apply the change twice. A script of several statements (MySQL DDL commits by itself; a Postgres script can hold its own `COMMIT`) may be partly applied, so it gets no offer either.
+
 It also names the GraphQL fields and REST endpoints a change breaks (codes starting `api_`, with `graphql` and `rest`
 lists): a dropped or renamed table or column, a changed GraphQL type, a newly required input and a relationship field
 that goes away. A statement it cannot read comes back as an `api_unchecked` note, and nothing is claimed about it.
@@ -108,6 +126,7 @@ DDL that a function or procedure runs is invisible to the checker, so calling on
 | `get_graphql_schema` | the tables, columns and foreign keys the API is generated from, plus the introspection command |
 | `generate_typescript_types` | `GET /api/schema/{id}/tables` and each table's columns |
 | `execute_sql` | `POST /api/schema/{id}/query`; read-only: `GET /api/schema/{id}/query?sql=` |
+| `check_schema_change` | `POST /api/schema/{id}/api-impact` (reads the catalogue, runs nothing) |
 | `list_migrations` / `apply_migration` | `GET` / `POST /api/provision/{id}/migrations/`; the apply answer carries `advice` and `safeQuery` (same shape as `execute_sql`) and the migration still runs as written |
 | `list_permissions` / `set_permission` | `GET /api/provision/{id}/permissions/`, `PUT`/`DELETE .../permissions/tables/{t}/roles/{r}/{op}`; counting rows needs `allowAggregations` |
 | `list_functions` / `deploy_function` / `set_function_secret` | `GET`/`POST /api/projects/{id}/functions/`, `POST .../functions/secrets` |
@@ -122,6 +141,7 @@ DDL that a function or procedure runs is invisible to the checker, so calling on
 | `test_auth_flow` | `GET /api/projects/{id}/info/`, then one register or password sign-in against the project's own auth API with a test account the caller gives; reports status, outcome and the userId and role claims, never the password or a token; with `origin` the CORS preflight is checked first |
 | `get_logs` | Offered only to a write-capable connection: logs can hold what an app printed or a statement's values, so the API refuses a read-only token and a read-only connection does not list the tool. database: `GET /api/provision/{id}/logs` (optional `query`, and `since` 1h/6h/24h/7d); app: `.../apps/{a}/logs`; function: `.../functions/{f}/logs`. A log backend that does not answer gives "not available", never its address |
 | `get_slow_queries` | `GET /api/provision/{id}/slow-queries/?sort=total\|mean&limit=N`: the project's own normalized statements; the tool is offered only while `FEATURE_SLOWQUERIES` is on. Reset and turning statistics on stay in Studio |
+| `get_running_queries` | `GET /api/provision/{id}/activity/`: the project's own sessions (running first, 200 at most with the total), what each waits for, and who blocks whom; statement text is normalized and only shown when query statistics hold it; PostgreSQL only, MySQL is not covered; offered only while `FEATURE_QUERYACTIVITY` is on. Cancelling a statement stays in Studio, never over MCP |
 | `start_backfill` | `POST /api/schema/{id}/backfills`: run one UPDATE over a big table in primary-key batches (each batch commits alone, a busy lock is waited out, the run can be stopped and continued); offered only while `FEATURE_BACKFILL` is on |
 | `list_backfills` | `GET /api/schema/{id}/backfills[/{job}]`: status, rows done and progress; offered only while `FEATURE_BACKFILL` is on |
 | `stop_backfill` | `POST /api/schema/{id}/backfills/{job}/stop`: stop after the current batch; offered only while `FEATURE_BACKFILL` is on |

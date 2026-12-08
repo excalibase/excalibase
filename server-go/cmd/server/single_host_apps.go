@@ -123,7 +123,24 @@ func singleHostAppOptions(cfg config.AppConfig, probe []byte, podman bool, insta
 		ProbeBinary:           probe, ToolsImage: cfg.AppDiskToolsImage, EgressLimiterImage: apps.EgressLimiterImage,
 		Route: appPublicRoute(cfg), ReservedHosts: platformHosts(cfg),
 		Projects: projectScopes{instances: instances}, MinReady: dockerapps.DefaultMinReady,
+		ContainerDatabases: containerDatabases{databases: appDatabasesFor(cfg, instances)},
 	}
+}
+
+// containerDatabases gives a project's network the other databases of its container (EXC-946), by the
+// rows the env resolver reads, so an app is put beside exactly the databases it may be given.
+type containerDatabases struct{ databases *service.AppDatabases }
+
+func (c containerDatabases) OtherDatabasesOf(ctx context.Context, projectID string) ([]string, error) {
+	others, err := c.databases.OthersOf(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	scopes := make([]string, 0, len(others))
+	for _, inst := range others {
+		scopes = append(scopes, inst.Namespace)
+	}
+	return scopes, nil
 }
 
 // platformHosts are the platform's own hostnames, never an app's custom domain.

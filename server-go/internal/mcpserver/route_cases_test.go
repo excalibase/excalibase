@@ -22,11 +22,13 @@ func routeCases() []routeCase {
 	cases = append(append(cases, sitePreviewRouteCases()...), appPreviewRouteCases()...)
 	cases = append(cases, monitoringRouteCases()...)
 	cases = append(cases, authSettingsRouteCases()...)
+	cases = append(cases, activityRouteCases()...)
 	cases = append(cases, advisorRouteCases()...)
 	cases = append(cases, dbAllowListRouteCases()...)
 	cases = append(cases, dbBansRouteCases()...)
 	cases = append(cases, databaseCopiesRouteCases()...)
 	cases = append(append(cases, projectContainerRouteCases()...), multiDatabaseRouteCases()...)
+	cases = append(cases, schemaImpactRouteCases()...)
 	return append(cases, s3KeyRouteCases()...)
 }
 

@@ -33,6 +33,9 @@ type VaultDatabaseProbe struct {
 	vault     vaultclient.VaultClient
 	overrides dsnOverrides
 	timeout   time.Duration
+	// settle and interval are how long the probe keeps asking a database that is not answering yet, and how often;
+	// zero means the defaults.
+	settle, interval time.Duration
 	// instances lets the probe reach a single host the way its row says; nil reads no row.
 	instances storage.InstanceStore
 }
@@ -64,6 +67,15 @@ func (p *VaultDatabaseProbe) Probe(ctx context.Context, projectID string) error 
 		return fmt.Errorf("read %s credentials: %w", roleApp, err)
 	}
 	overrides := p.overridesFor(projectID)
+	window, interval := p.settle, p.interval
+	if window == 0 {
+		window, interval = probeSettleWindow, probeSettleInterval
+	}
+	return retryWhileUnavailable(ctx, window, interval, func() error { return p.probeOnce(ctx, creds, overrides) })
+}
+
+// probeOnce opens the database and runs one query; each attempt has its own timeout.
+func (p *VaultDatabaseProbe) probeOnce(ctx context.Context, creds map[string]string, overrides dsnOverrides) error {
 	db, err := p.open(creds, overrides)
 	if err != nil {
 		return err

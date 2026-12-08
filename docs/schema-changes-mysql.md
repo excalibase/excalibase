@@ -115,3 +115,16 @@ FROM sys.innodb_lock_waits;
 ```
 
 End the blocking transaction in your application, or run the change again when it is done.
+
+## What the checker also flags (EXC-971)
+
+Checked against the MySQL 8.4 manual, "Online DDL Operations".
+
+| Statement | What MySQL does | Safe version |
+|---|---|---|
+| `MODIFY` / `CHANGE c c ...` | a data type change is `ALGORITHM=COPY` only and blocks writes; only a longer `VARCHAR` in the same length-byte class is in place | name `ALGORITHM=INPLACE, LOCK=NONE` so MySQL refuses a copy; to change a type online, add a column, copy in batches, switch, drop |
+| `ADD PRIMARY KEY` | in place, writes continue, but a heavy rebuild | `ALGORITHM=INPLACE, LOCK=NONE` |
+| `DROP PRIMARY KEY` alone | a copy that blocks writes | none; `DROP PRIMARY KEY, ADD PRIMARY KEY (...)` in one ALTER is in place |
+| `CONVERT TO CHARACTER SET` | rebuilds when the encoding differs; writes are blocked | none online |
+| `OPTIMIZE TABLE` | in place rebuild, writes continue; `ALGORITHM` and `LOCK` are not allowed on it | none; run it when quiet |
+| `ADD FOREIGN KEY` with `foreign_key_checks` on | a copy; in place only with the checks off, which skips checking existing rows | check for orphaned rows, then `SET foreign_key_checks=0` around an `ALGORITHM=INPLACE, LOCK=NONE` ALTER |

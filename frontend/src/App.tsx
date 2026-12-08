@@ -55,6 +55,7 @@ const TypesPage = lazy(() => import('./pages/TypesPage').then(m => ({ default: m
 const AdvisorsRoute = lazy(() => import('./pages/V2MonitoringRoutes').then(m => ({ default: m.AdvisorsRoute })));
 const LogsRoute = lazy(() => import('./pages/V2MonitoringRoutes').then(m => ({ default: m.LogsRoute })));
 const RequestsPage = lazy(() => import('./pages/RequestsPage').then(m => ({ default: m.RequestsPage })));
+const QueryActivityRoute = lazy(() => import('./pages/V2MonitoringRoutes').then(m => ({ default: m.QueryActivityRoute })));
 const SlowQueriesRoute = lazy(() => import('./pages/V2MonitoringRoutes').then(m => ({ default: m.SlowQueriesRoute })));
 const HostMonitoringPage = lazy(() => import('./pages/HostMonitoringPage').then(m => ({ default: m.HostMonitoringPage })));
 const AdminUserDetailPage = lazy(() => import('./pages/AdminUserDetailPage').then(m => ({ default: m.AdminUserDetailPage })));
@@ -140,6 +141,7 @@ export default function App() {
                 <Route path="database/tables/:schema/:table/permissions" element={<TablePermissionsPage />} />
                 <Route path="database/functions" element={<FunctionsPage />} />
                 <Route path="database/indexes" element={<IndexesPage />} />
+                <Route path="monitoring/activity" element={<FeatureGate feature="queryactivity"><QueryActivityRoute /></FeatureGate>} />
                 <Route path="monitoring/slow-queries" element={<FeatureGate feature="slowqueries"><SlowQueriesRoute /></FeatureGate>} />
               </Route>
             </Route>

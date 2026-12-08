@@ -313,6 +313,13 @@ func mountProvisioningRoutes(r *chi.Mux, sqlStore storage.OrgStore, store storag
 				r.With(admin).Post("/enable", d.queryStatsHandler.Enable)
 			})
 
+			// Why a query is slow (EXC-739), behind queryactivity: reading the sessions is open to any member as
+			// slow queries are, cancelling one needs Developer.
+			r.With(features.Require(d.features, features.QueryActivity), db).Route("/activity", func(r chi.Router) {
+				r.Get("/", d.queryStatsHandler.Activity)
+				r.With(dev).Post("/cancel", d.queryStatsHandler.Cancel)
+			})
+
 			// Request charts (EXC-656): any member reads them.
 			if d.requestMetricsHandler != nil {
 				r.With(features.Require(d.features, features.RequestMetrics), db).Get("/requests", d.requestMetricsHandler.Charts)

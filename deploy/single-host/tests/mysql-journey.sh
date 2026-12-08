@@ -60,7 +60,7 @@ backup_now() {
 }
 # backup_listing <project>: the stored backup objects with their times, for a failure to name.
 backup_listing() {
-  $COMPOSE $P run --rm -T --no-deps --entrypoint sh objectstore-setup -c \
+  timeout 120 $COMPOSE $P run --rm -T --no-deps --entrypoint sh objectstore-setup -c \
     'rc alias set store "$ENDPOINT" "$BACKUPS_ID" "$BACKUPS_SECRET" >/dev/null && rc ls --recursive store/excalibase-backups/backups/'"$1"'/ 2>/dev/null' 2>/dev/null
 }
 backup_keys() { backup_listing "$1" | grep -c mysql; }
@@ -184,7 +184,9 @@ case "$st" in PENDING_DELETION*) ok "copy pending deletion with its backups ($ke
 $DOCKER exec excalibase-postgres psql -qU excalibase -d excalibase_platform \
   -c "UPDATE database_instances SET deletion_due_at = now() - interval '1 minute' WHERE project_id = '$RPID'" >/dev/null
 for i in $(seq 110); do
-  [ -z "$($DOCKER ps -aq --filter name="excalibase-$RPID-mysql")" ] && [ "$(backup_keys "$RPID")" = 0 ] && break
+  # Each command is bounded, so a stalled daemon or object store fails here with what it was doing.
+  left_ctr=$(timeout 60 $DOCKER ps -aq --filter name="excalibase-$RPID-mysql") || echo "info: 'docker ps' did not answer in 60s (attempt $i)"
+  [ -z "$left_ctr" ] && [ "$(backup_keys "$RPID")" = 0 ] && break
   sleep 10
 done
 left=$(backup_keys "$RPID")

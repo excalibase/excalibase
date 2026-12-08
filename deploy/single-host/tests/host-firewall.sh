@@ -7,7 +7,8 @@ set -eu
 
 DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 WORK=$(mktemp -d)
-trap 'rm -rf "$WORK"' EXIT
+guard_pid=
+trap '[ -z "$guard_pid" ] || kill "$guard_pid" 2>/dev/null || true; rm -rf "$WORK"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
 # A fake iptables keeping its rules in a file per family. "absent" answers no
@@ -18,6 +19,7 @@ fake() {
 rules="$WORK/$2.rules"
 touch "\$rules"
 echo "\$*" >>"$WORK/$2.calls"
+[ ! -r "$WORK/hook" ] || . "$WORK/hook"
 [ "${3:-}" = broken ] && exit 4
 shift # -w
 op=\$1; shift
@@ -48,6 +50,7 @@ EOF
 rules="$WORK/$2.rules"
 echo "restore \$*" >>"$WORK/$2.calls"
 input=\$(cat)
+[ ! -r "$WORK/restore-hook" ] || . "$WORK/restore-hook"
 if [ -r "$WORK/refuse" ] && echo "\$input" | grep -qF -- "\$(cat "$WORK/refuse")"; then exit 2; fi
 chain=\$(echo "\$input" | sed -n 's/^:\([^ ]*\) .*/\1/p')
 grep -v "^\$chain " "\$rules" >"\$rules.n" || true
@@ -58,7 +61,7 @@ EOF
 }
 
 reset() {
-  rm -rf "$WORK/brnf" "$WORK/bin" "$WORK/sys" "$WORK"/*.rules "$WORK"/*.calls "$WORK"/*.chains "$WORK/refuse" "$WORK/blind-icmpv6"
+  rm -rf "$WORK/brnf" "$WORK/bin" "$WORK/sys" "$WORK"/*.rules "$WORK"/*.calls "$WORK"/*.chains "$WORK/refuse" "$WORK/blind-icmpv6" "$WORK/hook" "$WORK/restore-hook"
   mkdir -p "$WORK/brnf" "$WORK/bin" "$WORK/sys/br-3f1c9a2b7d4e" "$WORK/sys/br-aa11bb22cc33" "$WORK/sys/br-77aa88bb99cc"
   # br_netfilter on: frames between two containers of one bridge reach iptables.
   echo 1 >"$WORK/brnf/bridge-nf-call-iptables"
@@ -660,5 +663,67 @@ for bad in 'exnetza1b2c3d4e 443 -j' 'exnetza1b2c3d4e 443,-j' 'exnetza1b2c3d4e 44
   if fn_run; then fail "a bad functions file was accepted: $bad"; fi
   ! grep -q -- '--dport' "$WORK/v4.calls" 2>/dev/null || ! grep -q 'EXCALIBASE-FN -i' "$WORK/v4.rules" || fail "a bad line reached iptables: $bad"
 done
+
+# EXC-683: the loop's own pace. A container the platform recreated is let through within seconds, not at the next
+# full look (INTERVAL, here far away).
+guard_start() {
+  PATH="$WORK/bin:$PATH" HOST_FIREWALL_INTERVAL=600 HOST_FIREWALL_WAIT=0 HOST_FIREWALL_SYSFS="$WORK/sys" HOST_FIREWALL_BRIDGE_NF="$WORK/brnf" \
+    HOST_FIREWALL_BRIDGES_FILE="$WORK/bridges" HOST_FIREWALL_MEMBERS_FILE="$WORK/members" HOST_FIREWALL_FUNCTIONS_FILE="$WORK/functions" \
+    HOST_FIREWALL_RESOLV_CONF="$WORK/resolv.conf" HOST_FIREWALL_NETWORKS=excalibase-tenants,excalibase-platform,excalibase-edge,excalibase-drains \
+    HOST_FIREWALL_TENANT_NETWORKS=excalibase-tenants HOST_FIREWALL_PROJECT_BRIDGES=exnet+ HOST_FIREWALL_EDGE_NETWORK=excalibase-edge \
+    sh "$DIR/../host-firewall.sh" >"$WORK/out" 2>&1 &
+  guard_pid=$!
+  within 30 grep -q 'are dropped' "$WORK/out" || fail "the guard did not come up: $(cat "$WORK/out")"
+}
+guard_stop() { kill "$guard_pid"; wait "$guard_pid" 2>/dev/null || true; }
+# within <seconds> <command>: it succeeds by then.
+within() {
+  tries=$(($1 * 10)); shift
+  until "$@"; do
+    tries=$((tries - 1))
+    [ "$tries" -gt 0 ] || return 1
+    sleep 0.1
+  done
+}
+write_members() { printf '%s\n' "$@" >"$WORK/members.n"; mv "$WORK/members.n" "$WORK/members"; }
+passes() { grep -qxF "EXCALIBASE-TENANT -s $1/32 -d 172.19.0.0/16 -j RETURN" "$WORK/v4.rules"; }
+shut() { ! passes "$1"; }
+
+# A refused pass is tried again at once.
+reset
+rm -f "$WORK/functions"
+guard_start
+echo 172.19.0.9 >"$WORK/refuse"
+write_members 'excalibase-tenants 172.19.0.9'
+within 30 grep -q 'not in place' "$WORK/out" || fail "a refused rule was not said: $(cat "$WORK/out")"
+rm "$WORK/refuse"
+within 30 passes 172.19.0.9 || fail "a failed pass was not tried again: $(cat "$WORK/out")"
+guard_stop
+
+# The members file changes while a pass runs and is back as it was before the next look: what that pass wrote
+# must not stand. flicker <the file for the pass> <the file before and after>.
+flicker() {
+  echo "$1" >"$WORK/during"; echo "$2" >"$WORK/after"
+  reset
+  : >"$WORK/functions"
+  write_members "$2"
+  guard_start
+  # The first call of the pass swaps the file, and the last chain it refills puts it back.
+  echo "[ ! -e $WORK/during ] || { cp $WORK/during $WORK/m.n; rm $WORK/during; mv $WORK/m.n $WORK/members; }" >"$WORK/hook"
+  echo "[ -e $WORK/during ] || ! [ -e $WORK/after ] || case \"\$rules \$input\" in *v6.rules*:EXCALIBASE-FN*) mv $WORK/after $WORK/members ;; esac" >"$WORK/restore-hook"
+  # What starts the pass: a function runtime's line, as when provisioning is recreated.
+  echo 'exnetza1b2c3d4e 443' >"$WORK/functions"
+  within 30 test ! -e "$WORK/after" || fail "the pass did not run: $(cat "$WORK/out")"
+}
+# The platform's container is recreated at the same address: gone for a moment, then back.
+flicker 'excalibase-tenants 172.19.0.6' 'excalibase-tenants 172.19.0.5'
+within 30 passes 172.19.0.5 || fail "a recreated platform container stayed shut out: $(cat "$WORK/out")"
+within 30 shut 172.19.0.6 || fail "the old address stayed"
+guard_stop
+# An address that was a member for a moment, and may be a tenant's next, does not keep its pass.
+flicker 'excalibase-tenants 172.19.0.5
+excalibase-tenants 172.19.0.7' 'excalibase-tenants 172.19.0.5'
+within 30 shut 172.19.0.7 || fail "an address no longer a member kept its way to every tenant: $(cat "$WORK/out")"
+guard_stop
 
 echo "host-firewall: ok"

@@ -73,3 +73,19 @@ func TestUnsettledOrAnswersConflictForAnInactiveProject(t *testing.T) {
 		t.Errorf("got %d, want the fallback", got)
 	}
 }
+
+// A database the platform cannot reach is a service that is not there yet, not a failure of the request: 503, so
+// a client retries.
+func TestUnavailableOrAnswers503WhenTheDatabaseCannotBeReached(t *testing.T) {
+	err := fmt.Errorf("rotate: %w", service.ErrDatabaseUnavailable)
+	if got := unavailableOr(err, http.StatusInternalServerError); got != http.StatusServiceUnavailable {
+		t.Errorf("status %d, want 503", got)
+	}
+	if got := unavailableOr(errors.New("boom"), http.StatusInternalServerError); got != http.StatusInternalServerError {
+		t.Errorf("another error answered %d", got)
+	}
+	// What the lifecycle routes treat as "settled elsewhere" is not widened: such a route never turns this into a 409.
+	if got := unsettledOr(err, 0); got != 0 {
+		t.Errorf("unsettledOr answered %d for an unreachable database", got)
+	}
+}

@@ -26,7 +26,10 @@ import (
 var statsServerArgs = []string{"-c", "shared_preload_libraries=pg_stat_statements",
 	"-c", "pg_stat_statements.track=top", "-c", "pg_stat_statements.track_utility=off"}
 
-func startStatsPostgres(t *testing.T) *rolePostgres {
+func startStatsPostgres(t *testing.T) *rolePostgres { return startStatsPostgresWith(t) }
+
+// startStatsPostgresWith is startStatsPostgres with more server settings, each as "-c name=value" arguments.
+func startStatsPostgresWith(t *testing.T, extra ...string) *rolePostgres {
 	t.Helper()
 	ctx := context.Background()
 	if err := imagepull.EnsureLocal(ctx, testimages.Postgres16Alpine); err != nil {
@@ -35,7 +38,7 @@ func startStatsPostgres(t *testing.T) *rolePostgres {
 	pg, err := containerstart.Start(ctx, func() (*postgres.PostgresContainer, error) {
 		return postgres.Run(ctx, testimages.Postgres16Alpine,
 			postgres.WithDatabase("app"), postgres.WithUsername("postgres"), postgres.WithPassword("p"),
-			testcontainers.WithCmd(append([]string{"postgres"}, statsServerArgs...)...),
+			testcontainers.WithCmd(append(append([]string{"postgres"}, statsServerArgs...), extra...)...),
 			pgready.Wait(),
 		)
 	}, containerstart.Terminate)

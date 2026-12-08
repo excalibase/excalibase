@@ -112,7 +112,8 @@ describe('SqlEditorPage', () => {
   });
 
   test('a statement without rows reports how many it touched', async () => {
-    vi.mocked(api.post).mockResolvedValueOnce({ data: { command: 'UPDATE', affectedRows: 3 } } as never);
+    // An UPDATE is read for locks first (EXC-973); nothing to say, so it runs.
+    vi.mocked(api.post).mockResolvedValueOnce({ data: { advice: [] } } as never).mockResolvedValueOnce({ data: { command: 'UPDATE', affectedRows: 3 } } as never);
     const { container } = renderPage();
     await run(container, 'UPDATE users SET x = 1');
 
