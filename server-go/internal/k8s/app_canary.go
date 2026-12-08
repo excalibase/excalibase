@@ -220,7 +220,17 @@ func expectCanary(service *corev1.Service, slot AppSlot, phase string) error {
 // CloseCanary sends all traffic back to the live slot and forgets the canary. The canary's copies stay until the
 // caller discards them, so no request is routed to a copy that is going away. An app with no canary is left alone.
 func (c *Client) CloseCanary(ctx context.Context, namespace, appName, appID string) error {
-	err := c.updateAppService(ctx, namespace, appName, appID, func(service *corev1.Service) error {
+	service, err := c.appService(ctx, namespace, appName, appID)
+	if err != nil {
+		return err
+	}
+	if slot := AppSlot(service.Annotations[canarySlotAnnotation]); validSlot(slot) {
+		// The hold comes off first, so a Service recreated later never routes to a canary that was closed.
+		if err := c.dropCanaryHold(ctx, namespace, AppSlotDeploymentName(appName, slot), appID); err != nil {
+			return err
+		}
+	}
+	err = c.updateAppService(ctx, namespace, appName, appID, func(service *corev1.Service) error {
 		if _, has := service.Annotations[canarySlotAnnotation]; !has {
 			return errNothingToClose
 		}
@@ -234,6 +244,20 @@ func (c *Client) CloseCanary(ctx context.Context, namespace, appName, appID stri
 }
 
 var errNothingToClose = errors.New("no canary")
+
+func (c *Client) dropCanaryHold(ctx context.Context, namespace, name, appID string) error {
+	err := c.updateAppDeployment(ctx, namespace, name, func(dep *appsv1.Deployment) error {
+		if !ownsApp(dep.Labels, appID) {
+			return fmt.Errorf(errSlotForeignOwner, ErrAppRollout, dep.Name)
+		}
+		delete(dep.Annotations, canaryUntilAnnotation)
+		return nil
+	})
+	if apierrors.IsNotFound(err) {
+		return nil
+	}
+	return err
+}
 
 // CanaryScale is a canary's new count of copies: the deploy and slot it must be, and its version as rendered,
 // which a runtime that makes each copy itself (a single host) needs to make more.

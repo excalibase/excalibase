@@ -229,6 +229,9 @@ func (c *Client) applyAppService(ctx context.Context, namespace string, desired 
 		if err := keepLiveSlot(created, desired); err != nil {
 			return err
 		}
+		if err := c.rebuildCanary(ctx, namespace, created); err != nil {
+			return err
+		}
 		if _, err := services.Create(ctx, created, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
 			return fmt.Errorf("create app service: %w", err)
 		}
