@@ -160,12 +160,25 @@ func ociArchive(t *testing.T, archive []byte) bool {
 	return found["index.json"] && found["oci-layout"]
 }
 
+// runAppBuildToEnd runs a build once more when the sandbox could not start a step. The runtime (runsc)
+// sometimes reports "cannot start container in state stopped" with exit 128 on a busy CI node; the
+// platform's dispatcher retries such a build once (sitebuilds execution.retry), and this test drives
+// the runner directly, so it does the same.
 func runAppBuildToEnd(t *testing.T, runner *AppBuildRunner, build appbuilds.RunSpec) sitebuilds.RunStatus {
 	t.Helper()
-	ctx := context.Background()
-	if err := runner.Start(ctx, build); err != nil {
-		t.Fatalf("start %s: %v", build.BuildID, err)
+	status := runAppBuildOnce(t, runner, build)
+	if status.StartFailed {
+		t.Logf("sandbox could not start a step of %s (%s); retrying once:\n%s", build.BuildID, status.Detail, appBuildLogs(runner, build.BuildID))
+		removeAppBuild(t, runner, build.BuildID)
+		status = runAppBuildOnce(t, runner, build)
 	}
+	return status
+}
+
+func runAppBuildOnce(t *testing.T, runner *AppBuildRunner, build appbuilds.RunSpec) sitebuilds.RunStatus {
+	t.Helper()
+	ctx := context.Background()
+	startAppBuild(t, runner, build)
 	deadline := time.Now().Add(appBuildWait)
 	for time.Now().Before(deadline) {
 		status, err := runner.Status(ctx, build.BuildID)
@@ -179,6 +192,18 @@ func runAppBuildToEnd(t *testing.T, runner *AppBuildRunner, build appbuilds.RunS
 	}
 	t.Fatalf("build %s did not finish in %s\n%s", build.BuildID, appBuildWait, appBuildLogs(runner, build.BuildID))
 	return sitebuilds.RunStatus{}
+}
+
+// startAppBuild starts the build, waiting out a removed Job of the same name that is still going away.
+func startAppBuild(t *testing.T, runner *AppBuildRunner, build appbuilds.RunSpec) {
+	t.Helper()
+	var err error
+	for deadline := time.Now().Add(time.Minute); time.Now().Before(deadline); time.Sleep(2 * time.Second) {
+		if err = runner.Start(context.Background(), build); err == nil {
+			return
+		}
+	}
+	t.Fatalf("start %s: %v", build.BuildID, err)
 }
 
 func appBuildLogs(runner *AppBuildRunner, buildID string) string {
