@@ -21,6 +21,7 @@ type fakeSurge struct {
 	opened  []apphost.SurgeWindow
 	closed  []string
 	openErr error
+	onOpen  func()
 }
 
 func (f *fakeSurge) OpenSurge(_ context.Context, window apphost.SurgeWindow) error {
@@ -28,6 +29,9 @@ func (f *fakeSurge) OpenSurge(_ context.Context, window apphost.SurgeWindow) err
 	defer f.mu.Unlock()
 	if f.openErr != nil {
 		return f.openErr
+	}
+	if f.onOpen != nil {
+		f.onOpen()
 	}
 	f.opened = append(f.opened, window)
 	f.events = append(f.events, "open:"+window.DeployID)
@@ -216,8 +220,8 @@ func TestSurge_PausingOrDeletingTheAppEndsItsWindow(t *testing.T) {
 	}
 }
 
-// An app paused for credit or a suspension stops with the same call, and a pause that did not finish ends nothing.
-func TestSurge_APauseThatLeavesPodsRunningKeepsTheWindowOpen(t *testing.T) {
+// Billing never runs long: once the pause is asked for the window ends, even if the pods are slow to go.
+func TestSurge_APauseThatLeavesPodsRunningStillEndsTheWindow(t *testing.T) {
 	f := newLifecycleFixture(t, apphost.StatusRunning)
 	recorder := &fakeSurge{}
 	f.svc.SetSurgeRecorder(recorder)
@@ -226,8 +230,58 @@ func TestSurge_APauseThatLeavesPodsRunningKeepsTheWindowOpen(t *testing.T) {
 	if _, err := f.svc.PauseApp(context.Background(), f.app.ProjectID, f.app.ID); err == nil {
 		t.Fatal("the pause finished with pods left")
 	}
-	if _, closed, _ := recorder.snapshot(); len(closed) != 0 {
-		t.Fatalf("the window ended with pods still running: %v", closed)
+	if _, closed, _ := recorder.snapshot(); len(closed) != 1 {
+		t.Fatalf("the window kept running after the pause was asked for: %v", closed)
+	}
+}
+
+// A project stop pauses apps that are not RUNNING through another path; their windows end too.
+func TestSurge_StoppingAProjectEndsTheWindowOfAnAppThatIsNotRunning(t *testing.T) {
+	f := newLifecycleFixture(t, apphost.StatusStopped)
+	recorder := &fakeSurge{}
+	f.svc.SetSurgeRecorder(recorder)
+	f.svc.SetFeatureFlags(features.NewStatic(features.AppSurgeBilling))
+	namespace, err := f.svc.namespaceFor(f.app.ProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.svc.pauseServing(context.Background(), f.app.ProjectID, namespace, []*apphost.App{f.app}); err != nil {
+		t.Fatal(err)
+	}
+	if _, closed, _ := recorder.snapshot(); len(closed) != 1 || closed[0] != f.app.ID {
+		t.Fatalf("closed = %v", closed)
+	}
+}
+
+// Traffic moved and only the route failed: the old copies still run to their stop time, so they are billed.
+func TestSurge_AFlipWhoseRouteWasNotWrittenStillBillsTheWarmCopies(t *testing.T) {
+	svc, deploys, kube, app, recorder := surgeService(t, true)
+	kube.SetSlotError("flip-route-once", errors.New("ingress refused"))
+	kube.SetSlotError("flip-then", errors.New("policy refused"))
+	second := deploys.getByID(secondDeploy(t, svc, app).ID)
+	if second.Status != apphost.DeployStatusFailed {
+		t.Fatalf("status %q", second.Status)
+	}
+	opened, _, _ := recorder.snapshot()
+	if len(opened) != 1 || opened[0].DeployID != second.ID || opened[0].Until.Sub(opened[0].From) != 15*time.Minute {
+		t.Fatalf("windows = %+v, want the 15 minute standby of the new version", opened)
+	}
+}
+
+// The next deploy closes the app's window while holding the lease, so the window must be written before the lease goes.
+func TestSurge_TheWindowIsWrittenWhileTheLeaseIsHeld(t *testing.T) {
+	svc, _, _, app, recorder := surgeService(t, true)
+	var leaseFree error
+	recorder.onOpen = func() {
+		release, err := svc.holdAppForDeploy(context.Background(), app.ProjectID, app.ID)
+		leaseFree = err
+		if err == nil {
+			release()
+		}
+	}
+	secondDeploy(t, svc, app)
+	if leaseFree == nil {
+		t.Fatal("the window was written after the lease was released: the next deploy could close it first")
 	}
 }
 

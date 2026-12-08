@@ -347,7 +347,6 @@ func (s *AppDeployService) flipSlot(ctx context.Context, deploy *apphost.Deploy,
 	}
 	report := apphost.StrategyReport{Kind: run.plan.kind, Phase: apphost.PhaseSwitched, Unavailable: run.plan.unavailable}
 	if run.plan.standby > 0 {
-		s.openSurge(ctx, deploy, run.plan.state.Deploys[run.plan.state.Live], until.Add(-run.plan.standby), until)
 		report.Phase, report.StandbyUntil = apphost.PhaseStandby, &until
 		report.StandbyDeployID = run.plan.state.Deploys[run.plan.state.Live]
 	}
@@ -383,6 +382,7 @@ func (s *AppDeployService) flipUnderLease(ctx context.Context, deploy *apphost.D
 	err = s.flipOnce(ctx, run, until)
 	if err != nil {
 		if errors.Is(err, k8s.ErrTrafficMovedRouteNotWritten) {
+			s.recordWarmCopies(ctx, deploy, run, until)
 			return time.Time{}, false, err
 		}
 		if !s.flipLanded(ctx, deploy, run) {
@@ -391,11 +391,20 @@ func (s *AppDeployService) flipUnderLease(ctx context.Context, deploy *apphost.D
 		log.Printf("deploy %s: traffic moved but the old copies' stop time was not written: %v", deploy.ID, err)
 		s.markOldSlot(ctx, run, until)
 	}
+	s.recordWarmCopies(ctx, deploy, run, until)
 	s.stopOldSlotWhenNothingIsKept(ctx, deploy, run)
 	if err := s.runtime.PruneAppWorkload(ctx, run.namespace, deploy.AppID, run.target.Name, s.stopTimeout); err != nil {
 		log.Printf("deploy %s: remove what the app ran under an earlier name: %v", deploy.ID, err)
 	}
 	return until, true, nil
+}
+
+// recordWarmCopies records the window of the old copies kept warm after traffic moved. It runs while the app's lease is
+// held, so the next deploy cannot close the window before it is written.
+func (s *AppDeployService) recordWarmCopies(ctx context.Context, deploy *apphost.Deploy, run slotDeploy, until time.Time) {
+	if run.plan.standby > 0 {
+		s.openSurge(ctx, deploy, run.plan.state.Deploys[run.plan.state.Live], until.Add(-run.plan.standby), until)
+	}
 }
 
 // flipOnce switches the Service and, when only the route failed after traffic moved, writes it once more:

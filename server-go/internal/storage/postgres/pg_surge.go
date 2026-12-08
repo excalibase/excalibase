@@ -19,6 +19,10 @@ const openSurgeSQL = `INSERT INTO app_surge_windows (deploy_id, project_id, app_
 	LEFT JOIN database_instances d ON d.project_id = a.project_id
 	WHERE a.project_id = $2 AND a.id = $3 AND COALESCE(pc.org_id, d.org_id) IS NOT NULL`
 
+// maxSurgeLength is the longest a window may run: the hard cap on a standby is a day. The table checks it, and the meter's
+// query uses it to read only the windows that started within a day before the hour, through the (org_id, started_at) index.
+const maxSurgeLength = 24 * time.Hour
+
 // errNoSurgeOrg is a window of an app whose org cannot be found: nobody could be billed for it.
 var errNoSurgeOrg = errors.New("the app has no org to bill the warm copies to")
 
@@ -37,6 +41,9 @@ func (s *Store) OpenSurge(ctx context.Context, window apphost.SurgeWindow) error
 	var recorded bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM app_surge_windows WHERE deploy_id = $1)`, window.DeployID).Scan(&recorded); err != nil {
 		return fmt.Errorf("look for the surge window: %w", err)
+	}
+	if recorded {
+		return tx.Commit()
 	}
 
 	if _, err := tx.ExecContext(ctx, `UPDATE app_surge_windows SET ended_at = LEAST($3, until_at)
@@ -73,8 +80,8 @@ func (s *Store) SurgeWindows(ctx context.Context, orgID string, from, to time.Ti
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT started_at, LEAST(until_at, COALESCE(ended_at, until_at)), cpu_milli, memory_bytes
 		FROM app_surge_windows
-		WHERE org_id = $1 AND started_at < $3 AND LEAST(until_at, COALESCE(ended_at, until_at)) > $2
-		ORDER BY started_at, deploy_id`, orgID, from.UTC(), to.UTC())
+		WHERE org_id = $1 AND started_at < $3 AND started_at > $4 AND LEAST(until_at, COALESCE(ended_at, until_at)) > $2
+		ORDER BY started_at, deploy_id`, orgID, from.UTC(), to.UTC(), from.UTC().Add(-maxSurgeLength))
 	if err != nil {
 		return nil, fmt.Errorf("read the surge windows: %w", err)
 	}

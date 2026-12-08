@@ -12,7 +12,7 @@ CREATE TABLE IF NOT EXISTS app_surge_windows (
     ended_at     TIMESTAMPTZ,
     cpu_milli    BIGINT NOT NULL,
     memory_bytes BIGINT NOT NULL,
-    CONSTRAINT app_surge_windows_ordered CHECK (until_at >= started_at AND cpu_milli >= 0 AND memory_bytes >= 0)
+    CONSTRAINT app_surge_windows_ordered CHECK (until_at >= started_at AND until_at - started_at <= INTERVAL '24 hours' AND cpu_milli >= 0 AND memory_bytes >= 0)
 );
 
 CREATE INDEX IF NOT EXISTS idx_app_surge_windows_org ON app_surge_windows (org_id, started_at);

@@ -68,6 +68,7 @@ func (s *AppDeployService) pauseServing(ctx context.Context, projectID, namespac
 			} else {
 				// Not ACTIVE yet (a first rollout) or already stopped: the
 				// withdrawal scaled it to zero; wait for any pods it still has.
+				s.closeSurge(ctx, projectID, appID)
 				err = s.runtime.WaitForAppPodsGone(ctx, namespace, appID, s.stopTimeout)
 			}
 			if err != nil && !errors.Is(err, k8s.ErrAppNotDeployed) {

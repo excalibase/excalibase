@@ -189,17 +189,24 @@ func surgeBilling(cfg config.AppConfig, store any) (source creditmeter.SurgeSour
 }
 
 // surgeRecorder is the store the app deploy service writes the windows of warm copies to: only while usage is metered
-// and FEATURE_APP_SURGE_BILLING is on.
-func surgeRecorder(cfg config.AppConfig, store any) service.SurgeRecorder {
-	recorder, can := store.(service.SurgeRecorder)
-	if !can || !creditBurnOn(cfg) || !features.Enabled(context.Background(), cfg.Features(), features.AppSurgeBilling) {
-		return nil
+// and FEATURE_APP_SURGE_BILLING is on. A store that cannot keep them is an error: the copies would run unbilled.
+func surgeRecorder(cfg config.AppConfig, store any) (service.SurgeRecorder, error) {
+	if !creditBurnOn(cfg) || !features.Enabled(context.Background(), cfg.Features(), features.AppSurgeBilling) {
+		return nil, nil
 	}
-	return recorder
+	recorder, can := store.(service.SurgeRecorder)
+	if !can {
+		return nil, errors.New("FEATURE_APP_SURGE_BILLING is on but the store cannot record the warm copies: they would run unbilled")
+	}
+	return recorder, nil
 }
 
 // wireAppStandby sets how long a blue-green switch keeps the old copies warm, and where the warm time is written to be billed.
 func wireAppStandby(cfg config.AppConfig, svc *service.AppDeployService, store any) {
 	svc.SetStandbyLimits(cfg.Standby.DefaultMinutes, cfg.Standby.MaxMinutes)
-	svc.SetSurgeRecorder(surgeRecorder(cfg, store))
+	recorder, err := surgeRecorder(cfg, store)
+	if err != nil {
+		log.Fatal(err)
+	}
+	svc.SetSurgeRecorder(recorder)
 }

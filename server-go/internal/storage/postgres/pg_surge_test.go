@@ -207,3 +207,20 @@ func TestTheMeterBillsASurgeHourOnceThroughTheRealLedgerHoweverManyMetersRun(t *
 	}
 	creditInvariant(t, store, org)
 }
+
+// A window is at most a day long (the hard cap on a standby), which is what lets the meter read only the last day of starts.
+func TestOpenSurge_AWindowLongerThanADayIsRefusedAndADayIsRead(t *testing.T) {
+	store, org, project, app := surgeOrg(t, "sg10")
+	hour := surgeHour(t, store)
+	ctx := context.Background()
+	if err := store.OpenSurge(ctx, surgeWindow(project, app, "too-long", hour.Add(-26*time.Hour), 24*time.Hour+time.Minute)); err == nil {
+		t.Fatal("a window longer than a day was recorded")
+	}
+	if err := store.OpenSurge(ctx, surgeWindow(project, app, "a-day", hour.Add(-23*time.Hour), 24*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	got := windowsOf(t, store, org, hour, hour.Add(time.Hour))
+	if len(got) != 1 || !got[0].To.Equal(hour.Add(time.Hour)) {
+		t.Fatalf("windows = %+v: the day-long window covers the hour", got)
+	}
+}

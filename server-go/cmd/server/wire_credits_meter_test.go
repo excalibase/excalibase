@@ -254,19 +254,26 @@ func TestSurgeBillingIsWiredOnlyWithItsFlagAndAStoreThatKeepsWindows(t *testing.
 }
 
 func TestWarmCopiesAreRecordedOnlyWhileUsageIsMeteredAndSurgeBillingIsOn(t *testing.T) {
-	if surgeRecorder(burnConfig("cloud", features.CreditBurn, features.AppSurgeBilling), fakeSurgeStore{}) == nil {
-		t.Fatal("metering and surge billing on: the windows are recorded")
+	recorder, err := surgeRecorder(burnConfig("cloud", features.CreditBurn, features.AppSurgeBilling), fakeSurgeStore{})
+	if recorder == nil || err != nil {
+		t.Fatalf("metering and surge billing on: the windows are recorded, got %v, %v", recorder, err)
 	}
 	for name, cfg := range map[string]config.AppConfig{
 		"flag off":    burnConfig("cloud", features.CreditBurn),
 		"not metered": burnConfig("cloud", features.AppSurgeBilling),
 		"self-hosted": burnConfig("selfhosted", features.CreditBurn, features.AppSurgeBilling),
 	} {
-		if surgeRecorder(cfg, fakeSurgeStore{}) != nil {
-			t.Errorf("%s: windows are recorded", name)
+		if recorder, err := surgeRecorder(cfg, fakeSurgeStore{}); recorder != nil || err != nil {
+			t.Errorf("%s: windows are recorded (%v, %v)", name, recorder, err)
 		}
 	}
-	if surgeRecorder(burnConfig("cloud", features.CreditBurn, features.AppSurgeBilling), struct{}{}) != nil {
-		t.Error("a store that keeps no windows was used")
+}
+
+func TestSurgeBillingOnWithAStoreThatCannotRecordRefusesToBoot(t *testing.T) {
+	if _, err := surgeRecorder(burnConfig("cloud", features.CreditBurn, features.AppSurgeBilling), struct{}{}); err == nil {
+		t.Fatal("the warm copies would run unbilled and the server booted")
+	}
+	if _, err := surgeRecorder(burnConfig("cloud", features.AppSurgeBilling), struct{}{}); err != nil {
+		t.Fatalf("metering off needs no store: %v", err)
 	}
 }
