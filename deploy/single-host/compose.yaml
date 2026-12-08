@@ -478,6 +478,8 @@ services:
       # An app set to blue-green runs its new version beside the old, switches the edge in one write and keeps the old
       # containers running, unrouted, for the standby window so the switch can be undone at once (EXC-918).
       FEATURE_APP_BLUE_GREEN: ${FEATURE_APP_BLUE_GREEN:-false}
+      # Bills the warm second set of a blue-green switch to the credit; a single host is not metered, so it records nothing here (EXC-918).
+      FEATURE_APP_SURGE_BILLING: ${FEATURE_APP_SURGE_BILLING:-false}
       # DocumentDB projects served to the engine as document databases (EXC-930).
       FEATURE_DOCUMENTDBENGINE: ${FEATURE_DOCUMENTDBENGINE:-false}
       FEATURE_FUNCTIONRUNTIMEDOCKER: ${FEATURE_FUNCTIONRUNTIMEDOCKER:-false}

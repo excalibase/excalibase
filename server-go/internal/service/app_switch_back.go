@@ -311,6 +311,7 @@ func (s *AppDeployService) recordSwitchBack(app *apphost.App, pair standbyPair, 
 		return moved, fmt.Errorf("traffic moved back but the switch could not be recorded: switch back again to record it: %w", err)
 	}
 	moved.Deploy = entry
+	s.openSurge(context.Background(), entry, pair.serving.SlotDeployID(), entry.CreatedAt, pair.until)
 	return moved, nil
 }
 

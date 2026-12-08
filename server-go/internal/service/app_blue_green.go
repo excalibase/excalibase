@@ -276,6 +276,7 @@ func (s *AppDeployService) applyIdleSlot(ctx context.Context, deploy *apphost.De
 		return err
 	}
 	s.retireEarlierStandbyReport(deploy, run)
+	s.closeSurge(ctx, deploy.ProjectID, deploy.AppID)
 	return nil
 }
 
@@ -346,6 +347,7 @@ func (s *AppDeployService) flipSlot(ctx context.Context, deploy *apphost.Deploy,
 	}
 	report := apphost.StrategyReport{Kind: run.plan.kind, Phase: apphost.PhaseSwitched, Unavailable: run.plan.unavailable}
 	if run.plan.standby > 0 {
+		s.openSurge(ctx, deploy, run.plan.state.Deploys[run.plan.state.Live], until.Add(-run.plan.standby), until)
 		report.Phase, report.StandbyUntil = apphost.PhaseStandby, &until
 		report.StandbyDeployID = run.plan.state.Deploys[run.plan.state.Live]
 	}
@@ -527,10 +529,12 @@ func (s *AppDeployService) stampOldSlotAfterRestart(ctx context.Context, deploy 
 	if _, exists := state.Deploys[old]; !exists {
 		return
 	}
-	until := time.Now().UTC().Add(s.standbyWindow(deploy.Config.StandbyMinutes))
+	now := time.Now().UTC()
+	until := now.Add(s.standbyWindow(deploy.Config.StandbyMinutes))
 	if err := slots.MarkStandby(ctx, namespace, app.Name, app.ID, old, until); err != nil {
 		log.Printf("resume deploy %s: the old copies have no stop time yet, the standby sweep will give them one: %v", deploy.ID, err)
 	}
+	s.openSurge(ctx, deploy, state.Deploys[old], now, until)
 }
 
 // RetireExpiredStandbys stops the old copies of every project whose standby time has passed, and returns how

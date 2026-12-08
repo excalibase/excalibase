@@ -52,6 +52,9 @@ type Meter struct {
 	prices Prices
 	// billingStart is when billing begins; zero means no floor. No hour that starts before it is billed.
 	billingStart time.Time
+	// surge, when set, adds what an hour's warm blue-green copies cost, at surgePercent of the app prices (EXC-918).
+	surge        SurgeSource
+	surgePercent int64
 }
 
 func NewMeter(store Store, ledger Ledger, prices Prices) *Meter {
@@ -153,17 +156,25 @@ func (m *Meter) billHour(ctx context.Context, orgID string, hour time.Time) erro
 		return fmt.Errorf("read the samples of %s: %w", hour.Format(time.RFC3339), err)
 	}
 	used := SumOver(slots)
-	cost := used.Cost(m.prices)
+	surgeCost, surgeWindows, err := m.surgeOf(ctx, orgID, hour, end)
+	if err != nil {
+		return err
+	}
+	cost := used.Cost(m.prices) + surgeCost
 	if cost <= 0 {
 		return nil
+	}
+	details := map[string]any{
+		"priceVersion": m.prices.Version, "slots": len(slots),
+		"cpuMilliSlots": used.CPUMilliSlots, "memoryByteSlots": used.MemoryByteSlots, "diskByteSlots": used.DiskByteSlots,
+	}
+	if m.surge != nil {
+		details["surgeMicros"], details["surgeWindows"] = surgeCost, surgeWindows
 	}
 	result, err := m.ledger.Debit(ctx, credits.DebitRequest{
 		OrgID: orgID, Amount: cost, PeriodStart: hour, PeriodEnd: end,
 		IdempotencyKey: fmt.Sprintf("usage:%s:%s", orgID, hour.Format(time.RFC3339)),
-		Details: map[string]any{
-			"priceVersion": m.prices.Version, "slots": len(slots),
-			"cpuMilliSlots": used.CPUMilliSlots, "memoryByteSlots": used.MemoryByteSlots, "diskByteSlots": used.DiskByteSlots,
-		},
+		Details:        details,
 	})
 	if errors.Is(err, credits.ErrIdempotencyConflict) {
 		// A crash after the debit and before the watermark, then a change of price,

@@ -150,6 +150,10 @@ func startCreditMeter(cfg config.AppConfig, sqlStore storage.PlatformStore, svc 
 		log.Fatalf("credit meter: record when metering began: %v", err)
 	}
 	meter := creditmeter.NewMeter(pg, svc, creditPrices(cfg)).WithBillingStart(creditBillingStart(cfg))
+	if source, percent, ok := surgeBilling(cfg, pg); ok {
+		meter.WithSurgeBilling(source, percent)
+		log.Printf("credit meter: billing the warm copies of blue-green switches at %d%% of the app prices", percent)
+	}
 	sampler := creditmeter.NewSampler(pg)
 	lock := leaderLock(sqlStore, creditMeterLockID)
 	runner := creditmeter.NewRunner(service.NewLeadership(lock), sampler.Pass, func(ctx context.Context) error {
@@ -163,16 +167,39 @@ func startCreditMeter(cfg config.AppConfig, sqlStore storage.PlatformStore, svc 
 	return runner.Start(context.Background())
 }
 
-// surgeBillingWired is whether the copies a blue-green switch runs beside the serving ones are billed for the
-// time they run (EXC-918 PR 4). Until it is true, metering and blue-green must not both be on: a customer
-// could run a second set of copies for up to an hour and be charged for none of it.
-const surgeBillingWired = false
-
-// blueGreenBillingBootCheck refuses to start metering usage while blue-green deploys are on and their second
-// set of copies is not billed. It runs only with metering on, so a free install may use blue-green.
+// blueGreenBillingBootCheck refuses to start metering usage while blue-green deploys are on and the second set of
+// copies they keep warm is not billed (EXC-918): without FEATURE_APP_SURGE_BILLING a customer could run that set for up
+// to an hour and be charged for none of it. It runs only with metering on, so a free install may use blue-green.
 func blueGreenBillingBootCheck(cfg config.AppConfig) error {
-	if surgeBillingWired || !features.Enabled(context.Background(), cfg.Features(), features.AppBlueGreen) {
+	flags, ctx := cfg.Features(), context.Background()
+	if !features.Enabled(ctx, flags, features.AppBlueGreen) || features.Enabled(ctx, flags, features.AppSurgeBilling) {
 		return nil
 	}
-	return errors.New("FEATURE_CREDITBURN with FEATURE_APP_BLUE_GREEN needs surge billing, which is not built yet: standby copies would run unbilled")
+	return errors.New("FEATURE_CREDITBURN with FEATURE_APP_BLUE_GREEN needs FEATURE_APP_SURGE_BILLING: standby copies would run unbilled")
+}
+
+// surgeBilling is the store the meter bills the warm copies of blue-green switches from, and the percent of the app
+// prices it bills them at. ok is false while FEATURE_APP_SURGE_BILLING is off, or for a store that keeps no windows.
+func surgeBilling(cfg config.AppConfig, store any) (source creditmeter.SurgeSource, percent int64, ok bool) {
+	source, can := store.(creditmeter.SurgeSource)
+	if !can || !features.Enabled(context.Background(), cfg.Features(), features.AppSurgeBilling) {
+		return nil, 0, false
+	}
+	return source, int64(cfg.CreditMeter.SurgePricePercent), true
+}
+
+// surgeRecorder is the store the app deploy service writes the windows of warm copies to: only while usage is metered
+// and FEATURE_APP_SURGE_BILLING is on.
+func surgeRecorder(cfg config.AppConfig, store any) service.SurgeRecorder {
+	recorder, can := store.(service.SurgeRecorder)
+	if !can || !creditBurnOn(cfg) || !features.Enabled(context.Background(), cfg.Features(), features.AppSurgeBilling) {
+		return nil
+	}
+	return recorder
+}
+
+// wireAppStandby sets how long a blue-green switch keeps the old copies warm, and where the warm time is written to be billed.
+func wireAppStandby(cfg config.AppConfig, svc *service.AppDeployService, store any) {
+	svc.SetStandbyLimits(cfg.Standby.DefaultMinutes, cfg.Standby.MaxMinutes)
+	svc.SetSurgeRecorder(surgeRecorder(cfg, store))
 }

@@ -146,6 +146,7 @@ func (s *AppDeployService) pause(ctx context.Context, projectID, appID string, f
 	if err := s.runtime.WaitForAppPodsGone(ctx, namespace, appID, s.stopTimeout); err != nil {
 		return nil, err
 	}
+	s.closeSurge(ctx, projectID, appID)
 	return s.apps.Transition(projectID, appID, []string{apphost.StatusPausing}, apphost.StatusStopped)
 }
 
@@ -287,7 +288,11 @@ func (s *AppDeployService) deleteWorkload(ctx context.Context, projectID, appID 
 	if err != nil {
 		return err
 	}
-	return s.runtime.DeleteAppWorkload(ctx, namespace, appID, s.stopTimeout)
+	if err := s.runtime.DeleteAppWorkload(ctx, namespace, appID, s.stopTimeout); err != nil {
+		return err
+	}
+	s.closeSurge(ctx, projectID, appID)
+	return nil
 }
 
 func (s *AppDeployService) lookupApp(projectID, appID string) (*apphost.App, error) {
