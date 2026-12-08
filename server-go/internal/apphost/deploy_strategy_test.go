@@ -11,7 +11,7 @@ func strategyApp() *App {
 }
 
 func TestDeployStrategy_OnlyKnownValuesAreValid(t *testing.T) {
-	for _, ok := range []string{"", StrategyRolling, StrategyBlueGreen} {
+	for _, ok := range []string{"", StrategyRolling, StrategyBlueGreen, StrategyCanary} {
 		app := strategyApp()
 		app.DeployStrategy = ok
 		if err := app.Validate(); err != nil {
@@ -19,9 +19,9 @@ func TestDeployStrategy_OnlyKnownValuesAreValid(t *testing.T) {
 		}
 	}
 	app := strategyApp()
-	app.DeployStrategy = "canary"
+	app.DeployStrategy = "linear"
 	if err := app.Validate(); err == nil || !strings.Contains(err.Error(), "deployStrategy") {
-		t.Fatalf("canary is not built yet: %v", err)
+		t.Fatalf("an unknown strategy is refused: %v", err)
 	}
 }
 

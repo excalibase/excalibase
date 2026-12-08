@@ -311,6 +311,9 @@ type App struct {
 	DeployStrategy string `json:"deployStrategy,omitempty"`
 	// StandbyMinutes is how long a blue-green deploy keeps the old copies warm; zero is the platform's default.
 	StandbyMinutes int `json:"standbyMinutes,omitempty"`
+	// CanaryPercent and CanaryHoldMinutes shape a canary deploy (EXC-919); zero is the default.
+	CanaryPercent     int `json:"canaryPercent,omitempty"`
+	CanaryHoldMinutes int `json:"canaryHoldMinutes,omitempty"`
 	// Replicas is 0-3; zero means intentionally stopped.
 	Replicas int `json:"replicas"`
 	// Disk is the app's one persistent volume, when it has one (EXC-523).
