@@ -3,22 +3,11 @@ package postgres
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"strings"
 
+	"github.com/excalibase/provisioning-poc/internal/authz"
 	"github.com/excalibase/provisioning-poc/internal/iam"
 	"github.com/excalibase/provisioning-poc/internal/storage"
-)
-
-// iamPersonLockSpace keys the advisory lock that serialises writes to one person's attachments, which
-// have no member row to lock when the person holds a deny or no org-wide role.
-const iamPersonLockSpace int32 = 0x6961_6d70
-
-const (
-	lockOrgSQL    = `SELECT owner_id FROM orgs WHERE id = $1 FOR KEY SHARE`
-	lockUserSQL   = `SELECT 1 FROM users WHERE id = $1 FOR KEY SHARE`
-	lockPersonSQL = `SELECT pg_advisory_xact_lock($1, hashtext($2))`
-	lockPolicySQL = `SELECT has_deny FROM iam_policies WHERE id = $1 AND org_id = $2 FOR KEY SHARE`
 )
 
 // principalChange is one write to one person: the policy it names, if any, and how it turns what the
@@ -26,6 +15,8 @@ const (
 type principalChange struct {
 	who    storage.MemberChange
 	policy *storage.PolicyRef
+	// needs is the catalogue action the actor must hold, as of now.
+	needs  authz.Action
 	derive func(have held, policyDenies bool) (access, error)
 }
 
@@ -35,7 +26,7 @@ func (s *Store) AttachPolicy(ctx context.Context, change storage.AttachmentChang
 	if err != nil {
 		return err
 	}
-	return s.changePrincipal(ctx, principalChange{who: change.MemberChange, policy: lockedRef(change.Policy),
+	return s.changePrincipal(ctx, principalChange{who: change.MemberChange, policy: lockedRef(change.Policy), needs: authz.IAMUpdateMember,
 		derive: func(have held, policyDenies bool) (access, error) {
 			want := have.access.clone()
 			if key.managed != "" && key.scope == iam.ScopeAll {
@@ -62,7 +53,7 @@ func (s *Store) DetachPolicy(ctx context.Context, change storage.AttachmentChang
 	if err != nil {
 		return err
 	}
-	return s.changePrincipal(ctx, principalChange{who: change.MemberChange,
+	return s.changePrincipal(ctx, principalChange{who: change.MemberChange, needs: authz.IAMUpdateMember,
 		derive: func(have held, _ bool) (access, error) {
 			want := have.access.clone()
 			if key.managed != "" && key.scope == iam.ScopeAll {
@@ -85,7 +76,7 @@ func (s *Store) ChangePrincipalRole(ctx context.Context, change storage.MemberCh
 	if !validRole(role) {
 		return storage.ErrRoleInvalid
 	}
-	return s.changePrincipal(ctx, principalChange{who: change,
+	return s.changePrincipal(ctx, principalChange{who: change, needs: authz.IAMUpdateMember,
 		derive: func(have held, _ bool) (access, error) {
 			if have.access.role == "" {
 				return have.access, storage.ErrOrgMemberNotFound
@@ -98,7 +89,7 @@ func (s *Store) ChangePrincipalRole(ctx context.Context, change storage.MemberCh
 
 // RemovePrincipal: see storage.IAMStore.
 func (s *Store) RemovePrincipal(ctx context.Context, change storage.MemberChange) error {
-	return s.changePrincipal(ctx, principalChange{who: change,
+	return s.changePrincipal(ctx, principalChange{who: change, needs: authz.IAMRemoveMember,
 		derive: func(have held, _ bool) (access, error) {
 			if have.rowRole == "" && len(have.stored) == 0 {
 				return have.access, storage.ErrOrgMemberNotFound
@@ -107,69 +98,61 @@ func (s *Store) RemovePrincipal(ctx context.Context, change storage.MemberChange
 		}})
 }
 
-// changePrincipal takes the locks in one fixed order, and every writer of these rows follows it so none
-// waits in a cycle: the org and the user (key share, so a delete of either waits for this), the person's
-// advisory lock, the owners and the member row in user id order, then the policy. It reads what the
-// person holds, derives the new state, checks the owner rules and writes, in one transaction.
+// changePrincipal takes the locks of lockForChange, then reads what the person holds and what the actor
+// holds now (new statements, after the locks, so a writer that held them first is seen), refuses an actor
+// without the right, derives the new state, checks the owner rules and writes, in one transaction.
 func (s *Store) changePrincipal(ctx context.Context, change principalChange) error {
 	return s.inTx(ctx, func(tx *sql.Tx) error {
-		accountableID, err := lockParents(ctx, tx, change.who)
+		locked, err := lockForChange(ctx, tx, changeScope{orgID: change.who.OrgID, actorID: change.who.ActorID,
+			targetID: change.who.UserID, orgLockSQL: lockOrgSQL})
 		if err != nil {
 			return err
 		}
-		roles, err := lockOwnersAndMember(ctx, tx, change.who)
+		if !locked.actor.may(change.needs) {
+			return storage.ErrActorNotAllowed
+		}
+		attaching, err := lockPolicy(ctx, tx, change)
 		if err != nil {
 			return err
 		}
-		denies, err := lockPolicy(ctx, tx, change)
+		have, err := loadHeld(ctx, tx, change.who, locked.roles[change.who.UserID])
 		if err != nil {
 			return err
 		}
-		have, err := loadHeld(ctx, tx, change.who, roles[change.who.UserID])
+		if attaching.policy != nil {
+			have.policies[change.policy.CustomID] = attaching.policy
+		}
+		want, err := change.derive(have, attaching.denies)
 		if err != nil {
 			return err
 		}
-		want, err := change.derive(have, denies)
-		if err != nil {
-			return err
-		}
-		if err := refuseChange(roles, change.who, accountableID, have, want); err != nil {
+		if err := refuseChange(locked.roles, change.who, locked.accountableID, have, want); err != nil {
 			return err
 		}
 		return writeAccess(ctx, tx, change.who, have, want)
 	})
 }
 
-func lockParents(ctx context.Context, tx *sql.Tx, who storage.MemberChange) (string, error) {
-	var accountableID string
-	if err := tx.QueryRowContext(ctx, lockOrgSQL, who.OrgID).Scan(&accountableID); err != nil {
-		return "", notFoundAs(err, storage.ErrOrgNotFound)
-	}
-	var present int
-	if err := tx.QueryRowContext(ctx, lockUserSQL, who.UserID).Scan(&present); err != nil {
-		return "", notFoundAs(err, storage.ErrUserNotFound)
-	}
-	if _, err := tx.ExecContext(ctx, lockPersonSQL, iamPersonLockSpace, who.OrgID+"/"+who.UserID); err != nil {
-		return "", err
-	}
-	return accountableID, nil
+// lockedPolicy is a custom policy share-locked against a delete: whether it bears a deny, and its form.
+type lockedPolicy struct {
+	denies bool
+	policy *iam.Policy
 }
 
-// lockPolicy share-locks a custom policy so a delete waits for this change, and says whether it bears a deny.
-func lockPolicy(ctx context.Context, tx *sql.Tx, change principalChange) (bool, error) {
+// lockPolicy share-locks a custom policy so a delete waits for this change.
+func lockPolicy(ctx context.Context, tx *sql.Tx, change principalChange) (lockedPolicy, error) {
 	if change.policy == nil {
-		return false, nil
+		return lockedPolicy{}, nil
 	}
-	var denies bool
-	err := tx.QueryRowContext(ctx, lockPolicySQL, change.policy.CustomID, change.who.OrgID).Scan(&denies)
-	return denies, notFoundAs(err, storage.ErrPolicyNotFound)
-}
-
-func notFoundAs(err, replacement error) error {
-	if errors.Is(err, sql.ErrNoRows) {
-		return replacement
+	var locked lockedPolicy
+	var version int
+	var document string
+	err := tx.QueryRowContext(ctx, lockPolicySQL, change.policy.CustomID, change.who.OrgID).Scan(&locked.denies, &version, &document)
+	if err != nil {
+		return locked, notFoundAs(err, storage.ErrPolicyNotFound)
 	}
-	return err
+	locked.policy, err = compileStored(change.policy.CustomID, version, []byte(document))
+	return locked, err
 }
 
 // lockedRef is the policy a change must lock: managed policies are code, with no row.

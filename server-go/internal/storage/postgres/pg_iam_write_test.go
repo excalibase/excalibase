@@ -19,24 +19,25 @@ func TestPolicyLifecycle(t *testing.T) {
 	if err != nil || created.Version != 1 || created.DenyBearing || created.CreatedBy != env.owner {
 		t.Fatalf("create = %+v, %v", created, err)
 	}
-	if _, err := env.store.CreatePolicy(env.ctx(), storage.PolicyDraft{OrgID: writeOrgID, Name: "reader", Document: []byte(allowDocument)}); !errors.Is(err, storage.ErrPolicyNameTaken) {
+	if _, err := env.store.CreatePolicy(env.ctx(), storage.PolicyDraft{OrgID: writeOrgID, Name: "reader", Document: []byte(allowDocument), CreatedBy: env.owner}); !errors.Is(err, storage.ErrPolicyNameTaken) {
 		t.Fatalf("same name twice = %v", err)
 	}
 	var documentErr *iam.DocumentError
-	if _, err := env.store.CreatePolicy(env.ctx(), storage.PolicyDraft{OrgID: writeOrgID, Name: "bad", Document: []byte(`{"version":1,"statements":[{"effect":"maybe"}]}`)}); !errors.As(err, &documentErr) {
+	if _, err := env.store.CreatePolicy(env.ctx(), storage.PolicyDraft{OrgID: writeOrgID, Name: "bad", Document: []byte(`{"version":1,"statements":[{"effect":"maybe"}]}`), CreatedBy: env.owner}); !errors.As(err, &documentErr) {
 		t.Fatalf("a bad document = %v, want the engine's DocumentError", err)
 	}
 	if got := countRows(t, env.store, "iam_policies"); got != 1 {
 		t.Fatalf("a refused create left %d rows", got)
 	}
-	edited, err := env.store.EditPolicy(env.ctx(), writeOrgID, created.ID, []byte(`{"version":1,"statements":[{"effect":"allow","actions":["app:List"],"resources":["*"]}]}`))
+	edited, err := env.store.EditPolicy(env.ctx(), env.policyChange(created.ID), []byte(`{"version":1,"statements":[{"effect":"allow","actions":["app:List"],"resources":["*"]}]}`))
 	if err != nil || edited.Version != 2 {
 		t.Fatalf("edit = %+v, %v", edited, err)
 	}
-	if _, err := env.store.EditPolicy(env.ctx(), writeOrgID, created.ID, []byte(`{"version":1,"statements":[{"effect":"nope"}]}`)); !errors.As(err, &documentErr) {
+	if _, err := env.store.EditPolicy(env.ctx(), env.policyChange(created.ID), []byte(`{"version":1,"statements":[{"effect":"nope"}]}`)); !errors.As(err, &documentErr) {
 		t.Fatalf("a bad edit = %v", err)
 	}
-	if _, err := env.store.EditPolicy(env.ctx(), "org-other", created.ID, []byte(allowDocument)); !errors.Is(err, storage.ErrPolicyNotFound) {
+	seedOrgWithOwner(t, env.store, "org-other", env.owner)
+	if _, err := env.store.EditPolicy(env.ctx(), storage.PolicyChange{OrgID: "org-other", ActorID: env.owner, PolicyID: created.ID}, []byte(allowDocument)); !errors.Is(err, storage.ErrPolicyNotFound) {
 		t.Fatalf("edit through another org = %v", err)
 	}
 	if listed, err := env.store.ListPolicies(env.ctx(), writeOrgID); err != nil || len(listed) != 1 || listed[0].Version != 2 {
@@ -44,14 +45,14 @@ func TestPolicyLifecycle(t *testing.T) {
 	}
 	holder := env.outsider("u-holder")
 	env.mustAttach(holder, customOf(created.ID), iam.ScopeAll)
-	if err := env.store.DeletePolicy(env.ctx(), writeOrgID, created.ID); !errors.Is(err, storage.ErrPolicyAttached) {
+	if err := env.store.DeletePolicy(env.ctx(), env.policyChange(created.ID)); !errors.Is(err, storage.ErrPolicyAttached) {
 		t.Fatalf("delete of an attached policy = %v", err)
 	}
 	env.mustDetach(holder, customOf(created.ID), iam.ScopeAll)
-	if err := env.store.DeletePolicy(env.ctx(), writeOrgID, created.ID); err != nil {
+	if err := env.store.DeletePolicy(env.ctx(), env.policyChange(created.ID)); err != nil {
 		t.Fatal(err)
 	}
-	if err := env.store.DeletePolicy(env.ctx(), writeOrgID, created.ID); !errors.Is(err, storage.ErrPolicyNotFound) {
+	if err := env.store.DeletePolicy(env.ctx(), env.policyChange(created.ID)); !errors.Is(err, storage.ErrPolicyNotFound) {
 		t.Fatalf("delete twice = %v", err)
 	}
 }
@@ -59,14 +60,14 @@ func TestPolicyLifecycle(t *testing.T) {
 func TestDenyBearingIsFixedAtCreation(t *testing.T) {
 	env := newIAMEnv(t)
 	plain, denying := env.policy("plain", false), env.policy("denying", true)
-	if _, err := env.store.EditPolicy(env.ctx(), writeOrgID, plain, []byte(denyDocument)); !errors.Is(err, storage.ErrPolicyDenyFlagChanged) {
+	if _, err := env.store.EditPolicy(env.ctx(), env.policyChange(plain), []byte(denyDocument)); !errors.Is(err, storage.ErrPolicyDenyFlagChanged) {
 		t.Fatalf("adding the first deny = %v", err)
 	}
-	if _, err := env.store.EditPolicy(env.ctx(), writeOrgID, denying, []byte(allowDocument)); !errors.Is(err, storage.ErrPolicyDenyFlagChanged) {
+	if _, err := env.store.EditPolicy(env.ctx(), env.policyChange(denying), []byte(allowDocument)); !errors.Is(err, storage.ErrPolicyDenyFlagChanged) {
 		t.Fatalf("removing the last deny = %v", err)
 	}
 	other := `{"version":1,"statements":[{"effect":"deny","actions":["app:Delete"],"resources":["*"]}]}`
-	if edited, err := env.store.EditPolicy(env.ctx(), writeOrgID, denying, []byte(other)); err != nil || !edited.DenyBearing || edited.Version != 2 {
+	if edited, err := env.store.EditPolicy(env.ctx(), env.policyChange(denying), []byte(other)); err != nil || !edited.DenyBearing || edited.Version != 2 {
 		t.Fatalf("a deny policy edited to another deny = %+v, %v", edited, err)
 	}
 	if got := countRows(t, env.store, "iam_policies WHERE version <> 1 AND id = '"+plain+"'"); got != 0 {
@@ -86,7 +87,7 @@ func TestPolicyLimitHoldsUnderConcurrentCreates(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, err := env.store.CreatePolicy(env.ctx(), storage.PolicyDraft{OrgID: writeOrgID, Name: fmt.Sprintf("race-%d", i), Document: []byte(allowDocument)})
+			_, err := env.store.CreatePolicy(env.ctx(), storage.PolicyDraft{OrgID: writeOrgID, Name: fmt.Sprintf("race-%d", i), Document: []byte(allowDocument), CreatedBy: env.owner})
 			mu.Lock()
 			defer mu.Unlock()
 			switch {
@@ -108,16 +109,20 @@ func TestPolicyLimitHoldsUnderConcurrentCreates(t *testing.T) {
 func TestAttachmentLimitHoldsUnderConcurrentAttaches(t *testing.T) {
 	env := newIAMEnv(t)
 	person := env.outsider("u-busy")
+	actor := env.rowTwoPerson("u-actor")
+	ids := make([]string, 14)
+	for i := range ids {
+		ids[i] = env.policy(fmt.Sprintf("p-%d", i), false)
+	}
 	// With no owner row to lock, only the person's own lock keeps the count honest.
 	mustExec(t, env.store, `DELETE FROM org_members WHERE org_id = $1 AND role = 'owner'`, writeOrgID)
 	var wg sync.WaitGroup
-	results := make(chan error, 14)
-	for i := range 14 {
-		id := env.policy(fmt.Sprintf("p-%d", i), false)
+	results := make(chan error, len(ids))
+	for _, id := range ids {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			results <- env.attach(person, customOf(id), iam.ScopeAll)
+			results <- env.store.AttachPolicy(env.ctx(), env.attachment(actor, person, customOf(id), iam.ScopeAll))
 		}()
 	}
 	wg.Wait()
@@ -161,21 +166,21 @@ func TestRowMoveFollowsTheRollbackTable(t *testing.T) {
 	person := env.member("u-mover", domain.OrgRoleDeveloper)
 	extra, denier := env.policy("extra", false), env.policy("denier", true)
 	env.mustAttach(person, customOf(extra), projectScope)
-	wantAttachments(t, env.store, writeOrgID, person, mirrorOf(developerPolicy), "iam:"+extra+":"+projectScope)
+	wantAttachments(t, env.store, writeOrgID, person, mirrorOf(developerPolicy), iamSource+":"+extra+":"+projectScope)
 
 	env.mustAttach(person, customOf(denier), iam.ScopeAll) // row 1 to row 2
-	wantAttachments(t, env.store, writeOrgID, person, iamPolicySource(developerPolicy), iamPolicySource(denier), "iam:"+extra+":"+projectScope)
+	wantAttachments(t, env.store, writeOrgID, person, iamPolicySource(developerPolicy), iamPolicySource(denier), iamSource+":"+extra+":"+projectScope)
 	if env.rowRole(person) != "" {
 		t.Fatal("row 2 keeps a member row")
 	}
 	env.mustDetach(person, customOf(denier), iam.ScopeAll) // row 2 back to row 1
-	wantAttachments(t, env.store, writeOrgID, person, mirrorOf(developerPolicy), "iam:"+extra+":"+projectScope)
+	wantAttachments(t, env.store, writeOrgID, person, mirrorOf(developerPolicy), iamSource+":"+extra+":"+projectScope)
 	if env.rowRole(person) != domain.OrgRoleDeveloper {
 		t.Fatal("row 1 lost its member row")
 	}
 
 	env.mustDetach(person, managedOf(developerPolicy), iam.ScopeAll) // row 1 to row 3
-	wantAttachments(t, env.store, writeOrgID, person, "iam:"+extra+":"+projectScope)
+	wantAttachments(t, env.store, writeOrgID, person, iamSource+":"+extra+":"+projectScope)
 	if env.rowRole(person) != "" {
 		t.Fatal("row 3 keeps a member row")
 	}

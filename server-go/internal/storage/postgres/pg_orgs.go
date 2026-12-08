@@ -172,13 +172,13 @@ func (s *Store) changeOrgMember(ctx context.Context, member storage.MemberChange
 	return tx.Commit()
 }
 
-// lockOwnersAndMember locks every owner row and the member's row in user id order, and returns their
-// roles. Every membership write takes these locks first and in this order.
-func lockOwnersAndMember(ctx context.Context, tx *sql.Tx, member storage.MemberChange) (map[string]string, error) {
+// lockOwnersAndMember locks every owner row, the member's row and any named person's row in user id
+// order, and returns their roles. Every membership write takes these locks first and in this order.
+func lockOwnersAndMember(ctx context.Context, tx *sql.Tx, member storage.MemberChange, alsoLocked ...string) (map[string]string, error) {
 	rows, err := tx.QueryContext(ctx,
 		`SELECT user_id, role FROM org_members
-		 WHERE org_id = $1 AND (role = $2 OR user_id = $3)
-		 ORDER BY user_id FOR UPDATE`, member.OrgID, domain.OrgRoleOwner, member.UserID)
+		 WHERE org_id = $1 AND (role = $2 OR user_id = ANY($3))
+		 ORDER BY user_id FOR UPDATE`, member.OrgID, domain.OrgRoleOwner, pq.Array(append([]string{member.UserID}, alsoLocked...)))
 	if err != nil {
 		return nil, err
 	}

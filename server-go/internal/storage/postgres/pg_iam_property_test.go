@@ -74,7 +74,7 @@ func TestFlagOffIsNeverWider(t *testing.T) {
 // deleteAndReplacePolicy deletes a policy; a policy that went is replaced by one of the same kind.
 func (r *propertyRun) deleteAndReplacePolicy() (string, error) {
 	index := r.rng.IntN(len(r.policies))
-	err := r.store.DeletePolicy(r.ctx(), writeOrgID, r.policies[index])
+	err := r.store.DeletePolicy(r.ctx(), r.policyChange(r.policies[index]))
 	what := "delete " + r.policies[index]
 	if err == nil {
 		r.policies[index] = r.policy(fmt.Sprintf("again-%d-%d", index, len(r.trace)), index >= denyingFrom)
@@ -111,7 +111,7 @@ func (r *propertyRun) randomStep(step int) string {
 	case 5:
 		id, document := r.pick(r.policies), r.pick([]string{allowDocument, denyDocument})
 		what = "edit " + id
-		_, err = r.store.EditPolicy(r.ctx(), writeOrgID, id, []byte(document))
+		_, err = r.store.EditPolicy(r.ctx(), r.policyChange(id), []byte(document))
 	case 6:
 		what = fmt.Sprintf("role %s of %s by %s", "random", person, actor)
 		err = r.store.ChangePrincipalRole(r.ctx(), r.change(actor, person), r.pick(orgRoles))
@@ -144,7 +144,7 @@ func (r *propertyRun) inviteAndAccept(step int, person string) error {
 }
 
 var refusals = []error{storage.ErrLastOwner, storage.ErrOwnerOnly, storage.ErrAccountableOwner, storage.ErrOrgMemberNotFound,
-	storage.ErrAttachmentExists, storage.ErrAttachmentNotFound, storage.ErrAttachmentLimit, storage.ErrPolicyDenyFlagChanged, storage.ErrPolicyAttached}
+	storage.ErrAttachmentExists, storage.ErrAttachmentNotFound, storage.ErrAttachmentLimit, storage.ErrPolicyDenyFlagChanged, storage.ErrPolicyAttached, storage.ErrActorNotAllowed}
 
 func refusalOrNil(err error) bool {
 	for _, known := range refusals {
@@ -241,6 +241,8 @@ func (r *propertyRun) checkRows(t *testing.T, person string) {
 	}
 }
 
+// checkOwners holds because this walk never calls today's member handlers, which may demote the accountable
+// owner while a second owner exists (TestDemotedAccountableOwnerCanBePutRight).
 func (r *propertyRun) checkOwners(t *testing.T) {
 	t.Helper()
 	if got := countRows(t, r.store, "org_members WHERE org_id = '"+writeOrgID+"' AND role = 'owner'"); got < 1 {

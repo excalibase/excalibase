@@ -12,7 +12,8 @@ import (
 
 const sourceMirror = "mirror"
 
-const loadAttachmentsSQL = `SELECT a.source, COALESCE(a.managed_policy, ''), COALESCE(a.custom_policy_id, ''), a.scope, COALESCE(p.has_deny, false)
+const loadAttachmentsSQL = `SELECT a.source, COALESCE(a.managed_policy, ''), COALESCE(a.custom_policy_id, ''), a.scope, COALESCE(p.has_deny, false),
+		COALESCE(p.version, 0), COALESCE(p.document::text, '')
 	FROM iam_attachments a
 	LEFT JOIN iam_policies p ON p.id = a.custom_policy_id AND p.org_id = a.org_id
 	WHERE a.org_id = $1 AND a.user_id = $2`
@@ -65,9 +66,10 @@ func (a access) storedRows(keepsRow bool) map[grantKey]bool {
 
 // held is the person as the database has them, read under the locks.
 type held struct {
-	rowRole string
-	access  access
-	stored  map[grantKey]bool
+	rowRole  string
+	access   access
+	stored   map[grantKey]bool
+	policies map[string]*iam.Policy
 }
 
 func managedIDOf(role string) string {
@@ -94,47 +96,49 @@ func validRole(role string) bool {
 }
 
 // loadHeld reads one person's attachments. Mirror rows only restate the member row, so they are skipped.
+// It runs after the person's locks are held, as a new statement, so it sees what a writer that held them
+// before us committed.
 func loadHeld(ctx context.Context, tx *sql.Tx, who storage.MemberChange, rowRole string) (held, error) {
-	state := held{rowRole: rowRole, access: access{role: rowRole, grants: map[grantKey]bool{}}, stored: map[grantKey]bool{}}
-	rows, err := tx.QueryContext(ctx, loadAttachmentsSQL, who.OrgID, who.UserID)
+	state := held{rowRole: rowRole, access: access{role: rowRole, grants: map[grantKey]bool{}}, stored: map[grantKey]bool{},
+		policies: map[string]*iam.Policy{}}
+	rows, err := loadAttachmentRows(ctx, tx, who.OrgID, who.UserID)
 	if err != nil {
 		return state, err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var source string
-		var key grantKey
-		var denies bool
-		if err := rows.Scan(&source, &key.managed, &key.custom, &key.scope, &denies); err != nil {
-			return state, err
-		}
-		if source == sourceMirror {
+	for _, row := range rows {
+		if row.source == sourceMirror {
 			continue
 		}
-		state.stored[key] = denies
-		if key.managed != "" && key.scope == iam.ScopeAll {
+		state.stored[row.key] = row.denies
+		if row.key.custom != "" {
+			state.policies[row.key.custom] = row.policy
+		}
+		if row.key.managed != "" && row.key.scope == iam.ScopeAll {
 			if rowRole == "" {
-				state.access.role = roleOfManaged(key.managed)
+				state.access.role = roleOfManaged(row.key.managed)
 			}
 			continue
 		}
-		state.access.grants[key] = denies
+		state.access.grants[row.key] = row.denies
 	}
-	return state, rows.Err()
+	return state, nil
 }
 
 // refuseChange applies the owner rules to a change from have to want, in the order of today's
-// member checks: last owner, then who may act. The accountable owner stays an owner.
+// member checks: last owner, then who may act. An accountable owner who holds an Owner row keeps it and
+// takes no deny through this store; today's member handlers can still demote or remove them while a second
+// owner exists, and from then on this store treats them as anyone, so a customer can put them right. A
+// change that touches owner-level power, held before or after, is for an Owner.
 func refuseChange(roles map[string]string, who storage.MemberChange, accountableID string, have held, want access) error {
 	wasOwnerRow := have.rowRole == domain.OrgRoleOwner
 	staysOwnerRow := want.keepsRow() && want.role == domain.OrgRoleOwner
 	if wasOwnerRow && !staysOwnerRow && ownersIn(roles) <= 1 {
 		return storage.ErrLastOwner
 	}
-	if who.UserID == accountableID && !staysOwnerRow {
+	if who.UserID == accountableID && (wasOwnerRow && !staysOwnerRow || want.role == domain.OrgRoleOwner && want.bearsDeny()) {
 		return storage.ErrAccountableOwner
 	}
-	touchesOwner := have.access.role == domain.OrgRoleOwner || want.role == domain.OrgRoleOwner
+	touchesOwner := reachesOwner(have.access, have.policies) || reachesOwner(want, have.policies)
 	if touchesOwner && roles[who.ActorID] != domain.OrgRoleOwner {
 		return storage.ErrOwnerOnly
 	}

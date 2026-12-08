@@ -1,3 +1,5 @@
+DROP TRIGGER IF EXISTS org_members_iam_lock ON org_members;
+DROP FUNCTION IF EXISTS iam_lock_org_member();
 -- Back to the function of 000177.
 CREATE OR REPLACE FUNCTION iam_mirror_org_member() RETURNS TRIGGER AS $$
 BEGIN

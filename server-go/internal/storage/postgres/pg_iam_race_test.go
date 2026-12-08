@@ -17,13 +17,16 @@ import (
 
 const raceRounds = 12
 
-// Row moves run beside the reconcile and beside a delete of the person or of the org. No statement
-// deadlocks, and what is left after the dust settles is a state the rollback table allows.
+// Row moves run beside the reconcile and beside a delete of the person or of the org, or no delete. No
+// statement deadlocks, and after every round the end state is one the rollback table allows: a
+// deleted person or org leaves nothing behind, and a person who is still there passes checkRows and
+// is not wider with the flag off.
 func TestRowMoveAgainstReconcileAndDeletes(t *testing.T) {
 	env := newIAMEnv(t)
 	deleteBy := map[string]string{
 		"user": `DELETE FROM users WHERE id = $1`,
 		"org":  `DELETE FROM orgs WHERE id = $1`,
+		"none": "",
 	}
 	var failures sync.Map
 	record := func(err error) {
@@ -33,17 +36,9 @@ func TestRowMoveAgainstReconcileAndDeletes(t *testing.T) {
 	}
 	for kind, deleteSQL := range deleteBy {
 		for round := range raceRounds {
-			orgID, person := fmt.Sprintf("org-%s-%d", kind, round), fmt.Sprintf("u-%s-%d", kind, round)
-			addInvitee(t, env.store, person)
-			seedOrgWithOwner(t, env.store, orgID, env.owner)
-			if err := env.store.AddOrgMember(env.ctx(), &domain.OrgMember{OrgID: orgID, UserID: person, Role: domain.OrgRoleAdmin}); err != nil {
-				t.Fatal(err)
-			}
-			created, err := env.store.CreatePolicy(env.ctx(), storage.PolicyDraft{OrgID: orgID, Name: "denier", Document: []byte(denyDocument)})
-			if err != nil {
-				t.Fatal(err)
-			}
-			raceOnce(env, orgID, person, created.ID, deleteSQL, kind == "org", record)
+			orgID, person, denier := env.seedRaceRound(kind, round)
+			raceOnce(env, orgID, person, denier, deleteSQL, kind == "org", record)
+			env.assertEndState(orgID, person, kind)
 		}
 	}
 	failures.Range(func(message, _ any) bool {
@@ -52,6 +47,43 @@ func TestRowMoveAgainstReconcileAndDeletes(t *testing.T) {
 	})
 	if _, err := env.store.ReconcileIAMMirror(env.ctx()); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// seedRaceRound makes a person who is an Admin member of an org and a deny policy to move them with.
+func (e *iamEnv) seedRaceRound(kind string, round int) (orgID, person, denier string) {
+	e.t.Helper()
+	orgID, person = fmt.Sprintf("org-%s-%d", kind, round), fmt.Sprintf("u-%s-%d", kind, round)
+	if kind == "none" {
+		orgID = writeOrgID
+	} else {
+		seedOrgWithOwner(e.t, e.store, orgID, e.owner)
+	}
+	addInvitee(e.t, e.store, person)
+	if err := e.store.AddOrgMember(e.ctx(), &domain.OrgMember{OrgID: orgID, UserID: person, Role: domain.OrgRoleAdmin}); err != nil {
+		e.t.Fatal(err)
+	}
+	created, err := e.store.CreatePolicy(e.ctx(), storage.PolicyDraft{OrgID: orgID, Name: "denier-" + person, Document: []byte(denyDocument), CreatedBy: e.owner})
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return orgID, person, created.ID
+}
+
+// assertEndState is what is left once a round's writers have all returned.
+func (e *iamEnv) assertEndState(orgID, person, kind string) {
+	e.t.Helper()
+	if kind == "none" {
+		e.assertQuiet(person)
+		return
+	}
+	if left := attachmentsOf(e.t, e.store, orgID, person); len(left) != 0 {
+		e.t.Fatalf("%s: %s left %v behind", kind, person, left)
+	}
+	if kind == "user" {
+		if held := countRows(e.t, e.store, "org_members WHERE user_id = '"+person+"'"); held != 0 {
+			e.t.Fatalf("a deleted user keeps %d member rows", held)
+		}
 	}
 }
 
@@ -77,6 +109,9 @@ func raceOnce(env *iamEnv, orgID, person, denier, deleteSQL string, deletesOrg b
 	}
 	deletes := func() {
 		defer wg.Done()
+		if deleteSQL == "" {
+			return
+		}
 		time.Sleep(3 * time.Millisecond)
 		target := person
 		if deletesOrg {
@@ -108,7 +143,7 @@ func TestPolicyDeleteNeverDropsAnAttachmentInFlight(t *testing.T) {
 		}()
 		go func() {
 			defer wg.Done()
-			deleteErr = env.store.DeletePolicy(env.ctx(), writeOrgID, policyID)
+			deleteErr = env.store.DeletePolicy(env.ctx(), env.policyChange(policyID))
 		}()
 		wg.Wait()
 		held := len(attachmentsOf(t, env.store, writeOrgID, person))
@@ -132,11 +167,13 @@ func TestPolicyDeleteWaitsForAnAttachInFlight(t *testing.T) {
 	}
 	defer func() { _ = attach.Rollback() }()
 	var denies bool
-	if err := attach.QueryRow(lockPolicySQL, policyID, writeOrgID).Scan(&denies); err != nil {
+	var version int
+	var document string
+	if err := attach.QueryRow(lockPolicySQL, policyID, writeOrgID).Scan(&denies, &version, &document); err != nil {
 		t.Fatal(err)
 	}
 	deleted := make(chan error, 1)
-	go func() { deleted <- env.store.DeletePolicy(env.ctx(), writeOrgID, policyID) }()
+	go func() { deleted <- env.store.DeletePolicy(env.ctx(), env.policyChange(policyID)) }()
 	select {
 	case err := <-deleted:
 		t.Fatalf("the delete did not wait for the attach: %v", err)

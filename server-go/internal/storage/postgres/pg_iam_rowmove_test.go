@@ -126,11 +126,17 @@ func TestRowMoveMarkerMigrationDownRestoresTheOldFunction(t *testing.T) {
 		}
 		return body
 	}
-	if !strings.Contains(source(), "iam_row_move") {
-		t.Fatal("the trigger function does not read the marker")
+	lockTriggers := func() int {
+		return countRows(t, env.store, "pg_trigger WHERE tgname = 'org_members_iam_lock'")
+	}
+	if !strings.Contains(source(), "iam_row_move") || lockTriggers() != 1 {
+		t.Fatal("the trigger function does not read the marker, or the member lock is missing")
 	}
 	if err := env.store.migrateTo(iamMigration); err != nil {
 		t.Fatal(err)
+	}
+	if lockTriggers() != 0 {
+		t.Fatal("down left the member lock trigger")
 	}
 	if strings.Contains(source(), "iam_row_move") {
 		t.Fatal("down left the marker in the function")
@@ -188,7 +194,7 @@ func TestEveryOrgKeepsARowOneOwner(t *testing.T) {
 		if err := store.AddOrgMember(ctx, &domain.OrgMember{OrgID: orgID, UserID: second, Role: domain.OrgRoleOwner}); err != nil {
 			t.Fatal(err)
 		}
-		created, err := store.CreatePolicy(ctx, storage.PolicyDraft{OrgID: orgID, Name: "denier", Document: []byte(denyDocument)})
+		created, err := store.CreatePolicy(ctx, storage.PolicyDraft{OrgID: orgID, Name: "denier", Document: []byte(denyDocument), CreatedBy: first})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -211,7 +217,7 @@ func TestEveryOrgKeepsARowOneOwner(t *testing.T) {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				if err := attempt(); err != nil && !errors.Is(err, storage.ErrLastOwner) && !errors.Is(err, storage.ErrOwnerOnly) && !errors.Is(err, storage.ErrOrgMemberNotFound) {
+				if err := attempt(); err != nil && !errors.Is(err, storage.ErrLastOwner) && !errors.Is(err, storage.ErrOwnerOnly) && !errors.Is(err, storage.ErrOrgMemberNotFound) && !errors.Is(err, storage.ErrActorNotAllowed) {
 					t.Errorf("round %d: %v", round, err)
 				}
 			}()

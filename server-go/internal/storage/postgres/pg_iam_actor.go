@@ -1,0 +1,114 @@
+package postgres
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+
+	"github.com/excalibase/provisioning-poc/internal/authz"
+	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/iam"
+)
+
+const orgResource = "org"
+
+// attachmentRow is one stored attachment with its compiled policy.
+type attachmentRow struct {
+	source string
+	key    grantKey
+	denies bool
+	policy *iam.Policy
+}
+
+// actorState is the acting person as of now, read under the locks of the change: the role of their member
+// row, if any, and every attachment they hold.
+type actorState struct {
+	rowRole string
+	grants  []iam.Grant
+	denies  bool
+}
+
+func loadActor(ctx context.Context, tx *sql.Tx, orgID, actorID, rowRole string) (actorState, error) {
+	state := actorState{rowRole: rowRole}
+	rows, err := loadAttachmentRows(ctx, tx, orgID, actorID)
+	if err != nil {
+		return state, err
+	}
+	for _, row := range rows {
+		state.grants = append(state.grants, iam.Grant{Policy: row.policy, Scope: row.key.scope})
+		state.denies = state.denies || row.denies
+	}
+	return state, nil
+}
+
+// may asks the real engine whether the actor's attachments allow the action on the org.
+func (a actorState) may(action authz.Action) bool {
+	return iam.Decide(a.grants, action, orgResource).Allowed
+}
+
+// mayWritePolicies is the narrowest rule for policy writes, which the catalogue names no action for: an
+// Admin or Owner row, and no deny anywhere.
+func (a actorState) mayWritePolicies() bool {
+	return (a.rowRole == domain.OrgRoleAdmin || a.rowRole == domain.OrgRoleOwner) && !a.denies
+}
+
+func (a actorState) isOwner() bool { return a.rowRole == domain.OrgRoleOwner }
+
+// loadAttachmentRows reads one person's attachments, mirror rows included, each with its compiled policy.
+func loadAttachmentRows(ctx context.Context, tx *sql.Tx, orgID, userID string) ([]attachmentRow, error) {
+	rows, err := tx.QueryContext(ctx, loadAttachmentsSQL, orgID, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var loaded []attachmentRow
+	for rows.Next() {
+		var row attachmentRow
+		var version int
+		var document string
+		if err := rows.Scan(&row.source, &row.key.managed, &row.key.custom, &row.key.scope, &row.denies, &version, &document); err != nil {
+			return nil, err
+		}
+		if row.policy, err = policyOfRow(row.key, version, document); err != nil {
+			return nil, err
+		}
+		loaded = append(loaded, row)
+	}
+	return loaded, rows.Err()
+}
+
+func policyOfRow(key grantKey, version int, document string) (*iam.Policy, error) {
+	if key.managed != "" {
+		policy, _ := iam.ManagedForRole(roleOfManaged(key.managed))
+		return policy, nil
+	}
+	return compileStored(key.custom, version, []byte(document))
+}
+
+func compileStored(id string, version int, document []byte) (*iam.Policy, error) {
+	parsed, err := iam.ParseDocument(document)
+	if err != nil {
+		return nil, fmt.Errorf("stored policy %s: %w", id, err)
+	}
+	return iam.Compile(id, version, parsed)
+}
+
+// reachesOwner is whether what a person holds hands them owner-level power: the Owner role, managed
+// OwnerAccess at any scope, or a custom policy whose allows name an owner-only action. A policy that
+// cannot be found counts as reaching it.
+func reachesOwner(a access, policies map[string]*iam.Policy) bool {
+	if a.role == domain.OrgRoleOwner {
+		return true
+	}
+	for key := range a.grants {
+		if key.managed != "" {
+			policy, _ := iam.ManagedForRole(roleOfManaged(key.managed))
+			if policy == nil || policy.ReachesOwner() {
+				return true
+			}
+		} else if policy := policies[key.custom]; policy == nil || policy.ReachesOwner() {
+			return true
+		}
+	}
+	return false
+}

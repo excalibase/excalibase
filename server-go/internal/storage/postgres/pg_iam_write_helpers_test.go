@@ -58,11 +58,16 @@ func (e *iamEnv) policy(name string, denies bool) string {
 	if denies {
 		document = denyDocument
 	}
-	created, err := e.store.CreatePolicy(e.ctx(), storage.PolicyDraft{OrgID: writeOrgID, Name: name, Document: []byte(document)})
+	created, err := e.store.CreatePolicy(e.ctx(), storage.PolicyDraft{OrgID: writeOrgID, Name: name, Document: []byte(document), CreatedBy: e.owner})
 	if err != nil {
 		e.t.Fatalf("create policy %s: %v", name, err)
 	}
 	return created.ID
+}
+
+// policyChange is a policy write by the accountable owner.
+func (e *iamEnv) policyChange(policyID string) storage.PolicyChange {
+	return storage.PolicyChange{OrgID: writeOrgID, ActorID: e.owner, PolicyID: policyID}
 }
 
 func (e *iamEnv) change(actor, user string) storage.MemberChange {
