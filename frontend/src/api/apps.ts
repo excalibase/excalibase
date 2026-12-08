@@ -146,18 +146,15 @@ export interface ImageWatch {
 }
 
 // canary: a few new copies take a share of the traffic until a promote or an abort (EXC-919).
-export type DeployStatus = 'pending' | 'rolling' | 'succeeded' | 'failed' | 'superseded' | 'canary' | 'aborted';
+export type DeployStatus =
+  'pending' | 'rolling' | 'succeeded' | 'failed' | 'superseded' | 'canary' | 'aborted';
 
 // Where a deploy was asked for: Studio, the API (CI or a script), the image watcher, or a git build.
 export type DeploySource = 'studio' | 'api' | 'image-watcher' | 'git-build';
 
 export type PreDeployStatus = 'running' | 'succeeded' | 'failed' | 'timed-out';
 export type RollbackOutcome =
-  | 'previous-kept'
-  | 'restored'
-  | 'restore-failed'
-  | 'nothing-to-restore'
-  | 'nothing-switched';
+  'previous-kept' | 'restored' | 'restore-failed' | 'nothing-to-restore' | 'nothing-switched';
 
 export interface PreDeployRun {
   status: PreDeployStatus;
@@ -314,9 +311,13 @@ export const setAutoDeploy = async (
   autoDeploy: boolean,
 ): Promise<App> =>
   (
-    await api.patch<App>(`${appsBase(projectId)}/${appId}`, { autoDeploy }, {
-      headers: { 'If-Match': String(version) },
-    })
+    await api.patch<App>(
+      `${appsBase(projectId)}/${appId}`,
+      { autoDeploy },
+      {
+        headers: { 'If-Match': String(version) },
+      },
+    )
   ).data;
 
 export interface DeployPolicy {
@@ -392,12 +393,20 @@ export const promoteCanary = async (
   version: number,
 ): Promise<Deploy> =>
   (
-    await api.post<Deploy>(`${appsBase(projectId)}/${appId}/deploys/${deployId}/promote`, undefined, {
-      headers: { 'If-Match': String(version) },
-    })
+    await api.post<Deploy>(
+      `${appsBase(projectId)}/${appId}/deploys/${deployId}/promote`,
+      undefined,
+      {
+        headers: { 'If-Match': String(version) },
+      },
+    )
   ).data;
 
-export const abortCanary = async (projectId: string, appId: string, deployId: string): Promise<Deploy> =>
+export const abortCanary = async (
+  projectId: string,
+  appId: string,
+  deployId: string,
+): Promise<Deploy> =>
   (await api.post<Deploy>(`${appsBase(projectId)}/${appId}/deploys/${deployId}/abort`)).data;
 
 // Sends traffic back to the deploy kept warm in the other slot (EXC-918); it answers the deploy that serves again.
@@ -429,10 +438,22 @@ export interface AppLifecycleAccepted {
 const RESPOND_ASYNC = { headers: { Prefer: 'respond-async' } };
 
 export const pauseApp = async (projectId: string, appId: string): Promise<AppLifecycleAccepted> =>
-  (await api.post<AppLifecycleAccepted>(`${appsBase(projectId)}/${appId}/pause`, undefined, RESPOND_ASYNC)).data;
+  (
+    await api.post<AppLifecycleAccepted>(
+      `${appsBase(projectId)}/${appId}/pause`,
+      undefined,
+      RESPOND_ASYNC,
+    )
+  ).data;
 
 export const resumeApp = async (projectId: string, appId: string): Promise<AppLifecycleAccepted> =>
-  (await api.post<AppLifecycleAccepted>(`${appsBase(projectId)}/${appId}/resume`, undefined, RESPOND_ASYNC)).data;
+  (
+    await api.post<AppLifecycleAccepted>(
+      `${appsBase(projectId)}/${appId}/resume`,
+      undefined,
+      RESPOND_ASYNC,
+    )
+  ).data;
 
 // A container with a disk is only deleted with the explicit confirmation that erases it.
 export const deleteApp = async (
@@ -442,7 +463,10 @@ export const deleteApp = async (
 ): Promise<AppLifecycleAccepted> => {
   const url = `${appsBase(projectId)}/${appId}`;
   const response = confirmDeleteDisk
-    ? await api.delete<AppLifecycleAccepted>(url, { data: { confirmDeleteDisk: true }, ...RESPOND_ASYNC })
+    ? await api.delete<AppLifecycleAccepted>(url, {
+        data: { confirmDeleteDisk: true },
+        ...RESPOND_ASYNC,
+      })
     : await api.delete<AppLifecycleAccepted>(url, RESPOND_ASYNC);
   return response.data;
 };
@@ -463,9 +487,7 @@ export interface PendingLifecycle {
 }
 
 export type LifecycleOutcome =
-  | { state: 'pending' }
-  | { state: 'done' }
-  | { state: 'failed'; reason: string };
+  { state: 'pending' } | { state: 'done' } | { state: 'failed'; reason: string };
 
 const LIFECYCLE_DONE: Record<LifecycleOperation, (app: App | null) => boolean> = {
   pause: (app) => app?.status === 'PAUSED',
@@ -476,7 +498,10 @@ const LIFECYCLE_DONE: Record<LifecycleOperation, (app: App | null) => boolean> =
 // Whether the operation started at acceptedAt has finished, from the app as read.
 export function lifecycleOutcome(pending: PendingLifecycle, app: App | null): LifecycleOutcome {
   const failure = app?.lifecycleFailure;
-  if (failure?.operation === pending.operation && parseInstant(failure.at) >= parseInstant(pending.acceptedAt)) {
+  if (
+    failure?.operation === pending.operation &&
+    parseInstant(failure.at) >= parseInstant(pending.acceptedAt)
+  ) {
     return { state: 'failed', reason: failure.reason };
   }
   return LIFECYCLE_DONE[pending.operation](app) ? { state: 'done' } : { state: 'pending' };
@@ -591,8 +616,15 @@ export const useSwitchBackApp = (projectId: string, appId: string) => {
   return useMutation({
     // The version is read now, so the switch is made from what the app is, not from a page left open.
     mutationFn: async (target: string | { deployId: string; allowRestart: boolean }) => {
-      const { deployId, allowRestart } = typeof target === 'string' ? { deployId: target, allowRestart: false } : target;
-      return switchBackApp(projectId, appId, deployId, (await getApp(projectId, appId)).version, allowRestart);
+      const { deployId, allowRestart } =
+        typeof target === 'string' ? { deployId: target, allowRestart: false } : target;
+      return switchBackApp(
+        projectId,
+        appId,
+        deployId,
+        (await getApp(projectId, appId)).version,
+        allowRestart,
+      );
     },
     // The app record follows the version that serves, so the app is read again with the history.
     onSettled: () => qc.invalidateQueries({ queryKey: appKey(projectId, appId) }),
@@ -604,10 +636,15 @@ export const useSwitchBackApp = (projectId: string, appId: string) => {
 export const useEndCanary = (projectId: string, appId: string) => {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async ({ deployId, action }: { deployId: string; action: 'promote' | 'abort' }) =>
-      action === 'promote'
-        ? promoteCanary(projectId, appId, deployId, (await getApp(projectId, appId)).version)
-        : abortCanary(projectId, appId, deployId),
+    // A promote is made at the app version the user saw, so a change made since is refused (412).
+    mutationFn: (
+      end:
+        | { deployId: string; action: 'abort' }
+        | { deployId: string; action: 'promote'; version: number },
+    ) =>
+      end.action === 'promote'
+        ? promoteCanary(projectId, appId, end.deployId, end.version)
+        : abortCanary(projectId, appId, end.deployId),
     onSettled: () => {
       qc.invalidateQueries({ queryKey: appKey(projectId, appId) });
       qc.invalidateQueries({ queryKey: deploysKey(projectId, appId) });
@@ -635,7 +672,9 @@ export const useResumeApp = (projectId: string, appId: string) =>
   useLifecycle(projectId, appId, 'resume', resumeApp);
 
 export const useDeleteApp = (projectId: string, appId: string, confirmDeleteDisk: boolean) =>
-  useLifecycle(projectId, appId, 'deletion', (project, app) => deleteApp(project, app, confirmDeleteDisk));
+  useLifecycle(projectId, appId, 'deletion', (project, app) =>
+    deleteApp(project, app, confirmDeleteDisk),
+  );
 
 // Re-reads the project's containers, their deploys and disks.
 export const useRefreshApps = (projectId: string) => {

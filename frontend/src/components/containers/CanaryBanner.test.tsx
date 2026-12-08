@@ -8,7 +8,13 @@ import type { Deploy } from '../../api/apps';
 vi.mock('../../api/client', () => ({ api: { get: vi.fn(), post: vi.fn() } }));
 const role = vi.hoisted(() => ({ canDevelop: true }));
 vi.mock('../../hooks/useProjectRole', () => ({
-  useProjectRole: () => ({ role: 'developer', canDevelop: role.canDevelop, canAdmin: false, isLoading: false, failed: false }),
+  useProjectRole: () => ({
+    role: 'developer',
+    canDevelop: role.canDevelop,
+    canAdmin: false,
+    isLoading: false,
+    failed: false,
+  }),
 }));
 
 const FUTURE = '2099-01-01T10:30:00Z';
@@ -23,22 +29,42 @@ function canaryDeploy(status: Deploy['status'] = 'canary'): Deploy {
     status,
     createdBy: 'dev',
     createdAt: '2026-12-08T10:00:00Z',
-    spec: { report: { strategy: { kind: 'canary', phase: 'canary', canaryPercent: 25, canaryCopies: 1, canaryUntil: FUTURE } } },
+    spec: {
+      report: {
+        strategy: {
+          kind: 'canary',
+          phase: 'canary',
+          canaryPercent: 25,
+          canaryCopies: 1,
+          canaryUntil: FUTURE,
+        },
+      },
+    },
   };
 }
 
+// The page shows the app at version 9 (seeded in mount); a read now answers 10: a change made after the user saw it.
 function config(on: boolean) {
   vi.mocked(api.get).mockImplementation((url: string) =>
     url === '/config'
-      ? Promise.resolve({ data: { deploymentMode: 'cloud', appHosting: true, features: { app_blue_green: true, app_canary: on } } } as never)
+      ? Promise.resolve({
+          data: {
+            deploymentMode: 'cloud',
+            appHosting: true,
+            features: { app_blue_green: true, app_canary: on },
+          },
+        } as never)
       : url === '/projects/p1/apps/a1'
-        ? Promise.resolve({ data: { id: 'a1', version: 9 } } as never)
+        ? Promise.resolve({ data: { id: 'a1', version: 10 } } as never)
         : Promise.reject(new Error(`unexpected GET ${url}`)),
   );
 }
 
 function mount(deploy: Deploy) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: Infinity }, mutations: { retry: false } },
+  });
+  client.setQueryData(['apps', 'p1', 'a1'], { id: 'a1', version: 9 });
   render(
     <QueryClientProvider client={client}>
       <DeployReportPanel deploy={deploy} />
@@ -61,7 +87,7 @@ describe('CanaryBanner (EXC-919)', () => {
     expect(banner).toHaveTextContent(/aborted by itself/i);
   });
 
-  test('promote asks first, then sends the version read now', async () => {
+  test('promote asks first, then sends the version the page showed, not one read at the click', async () => {
     config(true);
     vi.mocked(api.post).mockResolvedValue({ data: { ...canaryDeploy('succeeded') } } as never);
     mount(canaryDeploy());
@@ -80,7 +106,9 @@ describe('CanaryBanner (EXC-919)', () => {
     vi.mocked(api.post).mockResolvedValue({ data: { ...canaryDeploy('aborted') } } as never);
     mount(canaryDeploy());
     fireEvent.click(await screen.findByTestId('canary-abort'));
-    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/projects/p1/apps/a1/deploys/d3/abort'));
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith('/projects/p1/apps/a1/deploys/d3/abort'),
+    );
     expect(screen.queryByTestId('canary-promote-ask')).toBeNull();
   });
 
@@ -96,7 +124,9 @@ describe('CanaryBanner (EXC-919)', () => {
   test('an aborted canary says why and that the previous version kept serving', () => {
     config(true);
     const deploy = canaryDeploy('aborted');
-    deploy.spec = { report: { strategy: { kind: 'canary', phase: 'aborted', abortReason: 'hold-ended' } } };
+    deploy.spec = {
+      report: { strategy: { kind: 'canary', phase: 'aborted', abortReason: 'hold-ended' } },
+    };
     mount(deploy);
     expect(screen.queryByTestId('canary-banner')).toBeNull();
     expect(screen.getByTestId('strategy-line')).toHaveTextContent(/hold ended/i);
