@@ -44,6 +44,15 @@ const (
 // creates it; a watcher may only open it and read and write the keys of its own project.
 const NamesBucket = "WATCHER_PG_NAMES"
 
+// OffsetsBucket is the bucket a MySQL watcher keeps its binlog resume offset in, under the keys <subject prefix>.<schema>.
+const OffsetsBucket = "WATCHER_MYSQL_OFFSETS"
+
+const (
+	subjectOffsetsStreamInfo = "$JS.API.STREAM.INFO.KV_" + OffsetsBucket
+	offsetsKeyScope          = "$KV." + OffsetsBucket + ".cdc.%s.>"
+	offsetsDirectGetScope    = "$JS.API.DIRECT.GET.KV_" + OffsetsBucket + ".$KV." + OffsetsBucket + ".cdc.%s.>"
+)
+
 const (
 	// subjectNamesStreamInfo is how a client opens the bucket: the info of the stream behind it.
 	subjectNamesStreamInfo = "$JS.API.STREAM.INFO.KV_" + NamesBucket
@@ -117,7 +126,7 @@ func PermissionsFor(principal, cdcStream string) (Permissions, error) {
 		return Permissions{}, fmt.Errorf("unknown NATS principal")
 	}
 	// Tenant watcher: publish-only, and only beneath its own project
-	// prefix, plus its own keys of the names bucket. Subscribing is limited to
+	// prefix, plus its own keys of the names and offsets buckets. Subscribing is limited to
 	// its own JetStream ack inbox.
 	return withInbox(tenantInboxToken(projectID), Permissions{
 		Publish: []string{
@@ -127,6 +136,9 @@ func PermissionsFor(principal, cdcStream string) (Permissions, error) {
 			subjectNamesStreamInfo,
 			fmt.Sprintf(namesKeyScope, projectID),
 			fmt.Sprintf(namesDirectGetScope, projectID),
+			subjectOffsetsStreamInfo,
+			fmt.Sprintf(offsetsKeyScope, projectID),
+			fmt.Sprintf(offsetsDirectGetScope, projectID),
 		},
 	}), nil
 }

@@ -19,14 +19,16 @@ import (
 )
 
 const (
-	adminUser    = "bus-admin"
-	adminSecret  = "admin-secret"
-	watcherPass  = "watcher-secret"
-	opTimeout    = 4 * time.Second
-	alphaKey     = "documentdb.cdc.alpha.cdc_documentdb"
-	betaKey      = "documentdb.cdc.beta.cdc_documentdb"
-	namesPayload = `{"names":{"1":"orders"}}`
-	betaPayload  = `{"names":{"9":"secret"}}`
+	adminUser      = "bus-admin"
+	adminSecret    = "admin-secret"
+	watcherPass    = "watcher-secret"
+	opTimeout      = 4 * time.Second
+	alphaKey       = "documentdb.cdc.alpha.cdc_documentdb"
+	betaKey        = "documentdb.cdc.beta.cdc_documentdb"
+	namesPayload   = `{"names":{"1":"orders"}}`
+	offsetAlphaKey = "cdc.alpha.shop"
+	offsetBetaKey  = "cdc.beta.shop"
+	betaPayload    = `{"names":{"9":"secret"}}`
 )
 
 func quoted(subjects []string) string {
@@ -100,23 +102,25 @@ func jetStreamOf(t *testing.T, url, user, secret, inbox string) jetstream.JetStr
 	return js
 }
 
-func watcherBucket(t *testing.T, url, project string) jetstream.KeyValue {
+func watcherBucket(t *testing.T, url, project, bucket string) jetstream.KeyValue {
 	t.Helper()
 	perms := permsOrFatal(t, TenantWatcherPrincipal(project))
 	js := jetStreamOf(t, url, TenantWatcherPrincipal(project), watcherPass, perms.InboxPrefix)
 	ctx, cancel := context.WithTimeout(context.Background(), opTimeout)
 	defer cancel()
-	kv, err := js.KeyValue(ctx, NamesBucket)
+	kv, err := js.KeyValue(ctx, bucket)
 	if err != nil {
-		t.Fatalf("%s cannot open the names bucket: %v", project, err)
+		t.Fatalf("%s cannot open %s: %v", project, bucket, err)
 	}
 	return kv
 }
 
 type namesFixture struct {
-	url     string
-	adminKV jetstream.KeyValue
-	alpha   jetstream.KeyValue
+	url          string
+	adminKV      jetstream.KeyValue
+	alpha        jetstream.KeyValue
+	offsets      jetstream.KeyValue
+	offsetsAdmin jetstream.KeyValue
 }
 
 func opContext() (context.Context, context.CancelFunc) {
@@ -136,7 +140,15 @@ func newNamesFixture(t *testing.T) namesFixture {
 	if _, err := adminKV.Put(ctx, betaKey, []byte(betaPayload)); err != nil {
 		t.Fatalf("seed beta's key: %v", err)
 	}
-	return namesFixture{url: url, adminKV: adminKV, alpha: watcherBucket(t, url, "alpha")}
+	offsetsAdmin, err := admin.CreateKeyValue(ctx, jetstream.KeyValueConfig{Bucket: OffsetsBucket})
+	if err != nil {
+		t.Fatalf("provisioning creates the offsets bucket: %v", err)
+	}
+	if _, err := offsetsAdmin.Put(ctx, offsetBetaKey, []byte(betaPayload)); err != nil {
+		t.Fatalf("seed beta's offset: %v", err)
+	}
+	return namesFixture{url: url, adminKV: adminKV, alpha: watcherBucket(t, url, "alpha", NamesBucket),
+		offsets: watcherBucket(t, url, "alpha", OffsetsBucket), offsetsAdmin: offsetsAdmin}
 }
 
 func (f namesFixture) ownKeyRoundTrips(t *testing.T) {
@@ -186,6 +198,27 @@ func (f namesFixture) bucketsCannotBeCreatedOrDeleted(t *testing.T) {
 	}
 }
 
+func (f namesFixture) mysqlOffsetStaysWithinItsProject(t *testing.T) {
+	ctx, done := opContext()
+	defer done()
+	if _, err := f.offsets.Put(ctx, offsetAlphaKey, []byte(namesPayload)); err != nil {
+		t.Fatalf("put own offset: %v", err)
+	}
+	if entry, err := f.offsets.Get(ctx, offsetAlphaKey); err != nil || string(entry.Value()) != namesPayload {
+		t.Fatalf("get own offset = %v, %v", entry, err)
+	}
+	deniedCtx, deniedDone := opContext()
+	defer deniedDone()
+	if _, err := f.offsets.Put(deniedCtx, offsetBetaKey, []byte("{}")); err == nil {
+		t.Fatal("alpha wrote beta's offset")
+	}
+	readCtx, readDone := opContext()
+	defer readDone()
+	if entry, err := f.offsets.Get(readCtx, offsetBetaKey); err == nil {
+		t.Fatalf("alpha read beta's offset: %s", entry.Value())
+	}
+}
+
 func TestScopedWatchersShareTheNamesBucketButNotEachOthersKeys(t *testing.T) {
 	fixture := newNamesFixture(t)
 
@@ -193,4 +226,5 @@ func TestScopedWatchersShareTheNamesBucketButNotEachOthersKeys(t *testing.T) {
 	t.Run("it cannot write another project's key", fixture.otherKeyCannotBeWritten)
 	t.Run("it cannot read another project's key", fixture.otherKeyCannotBeRead)
 	t.Run("it cannot create or delete a bucket", fixture.bucketsCannotBeCreatedOrDeleted)
+	t.Run("a mysql watcher's offset stays within its project", fixture.mysqlOffsetStaysWithinItsProject)
 }
