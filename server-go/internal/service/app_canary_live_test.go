@@ -155,6 +155,10 @@ func TestLiveCanaryShareThenPromoteAndAbort(t *testing.T) {
 	if _, err := svc.PromoteCanary(lab.ctx, app.ProjectID, app.ID, second.ID, current.Version); err != nil {
 		t.Fatalf("promote: %v", err)
 	}
+	eventuallyLive(t, "the promote finishes", 7*time.Minute, func() bool {
+		return deploys.getByID(second.ID).Status != apphost.DeployStatusCanary
+	})
+	lab.expectOutcome(t, deploys, second.ID, apphost.DeployStatusSucceeded, apphost.StatusRunning)
 	time.Sleep(blueGreenSettle)
 	promoted := windowOf(load, 5*time.Second)
 	if promoted[blueGreenV1] > 0 || promoted[blueGreenV2] == 0 {
