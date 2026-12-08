@@ -456,6 +456,14 @@ func (r *Runtime) removeIdleSlot(ctx context.Context, namespace, appID string, s
 	if err := r.refuseRoutedCanary(project, appID, name); err != nil {
 		return err
 	}
+	record, err := r.recordNow(project, appID)
+	if err != nil {
+		return err
+	}
+	if now := time.Now(); r.draining(record, name, now) {
+		r.removeAfterDrain(project, appID, name, record.CanaryClosed.At.Add(r.opts.AliasDrain).Sub(now))
+		return nil
+	}
 	if err := r.clearSlot(ctx, project, appID, name); err != nil {
 		return err
 	}
