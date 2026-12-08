@@ -98,11 +98,19 @@ func TestLiveSTSSessionCannotTouchAnotherProject(t *testing.T) {
 	if len(versions.DeleteMarkers) != 0 {
 		t.Fatalf("DeleteObjects left a delete marker on the other project's object")
 	}
+	if len(versions.Versions) != 1 {
+		t.Fatalf("the other project's object has %d versions, want 1", len(versions.Versions))
+	}
+	victimVersion := aws.ToString(versions.Versions[0].VersionId)
+	if victimVersion == "" {
+		victimVersion = "null"
+	}
 
+	t.Logf("attacking version %q", victimVersion)
 	for _, key := range escapes {
 		_, _ = client(attacker, parent).PutObject(ctx, &s3.PutObjectInput{Bucket: aws.String(parent.Bucket), Key: aws.String(key), Body: strings.NewReader("hijacked")})
 		_, _ = client(attacker, parent).PutObject(ctx, &s3.PutObjectInput{Bucket: aws.String(parent.Bucket), Key: aws.String(key), Body: strings.NewReader("hijacked")},
-			withQuery("versionId", "null"))
+			withQuery("versionId", victimVersion))
 		intact("PutObject onto " + key)
 	}
 
