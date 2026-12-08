@@ -106,7 +106,7 @@ locks until it has gone through the whole table. While `FEATURE_BACKFILL` is on,
 `backfill`, the request `start_backfill` takes (`{"sql": ..., "batchSize": 1000, "pauseMs": 0}`) prefilled from the statement. Nothing
 runs it: Studio's SQL editor shows "Run as batched backfill", which opens the backfill panel with the statement for you to confirm, and an
 agent passes the same values to `start_backfill`. With the feature off the finding is the plain warning, with no `backfill`. A `DELETE`
-gets the warning only: the helper runs UPDATEs.
+gets the warning only: the helper runs UPDATEs. `apply_migration` and `POST /api/provision/{id}/migrations/` carry the same offer in the migration's `advice`.
 
 It also names the GraphQL fields and REST endpoints a change breaks (codes starting `api_`, with `graphql` and `rest`
 lists): a dropped or renamed table or column, a changed GraphQL type, a newly required input and a relationship field

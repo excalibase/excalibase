@@ -25,6 +25,18 @@ type MigrationService struct {
 	overrides dsnOverrides
 	now       func() time.Time
 	locks     schema.LockPolicy
+	// offersBackfill says whether the batched backfill is on, so advice only offers what can be used (EXC-973); optional.
+	offersBackfill func() bool
+}
+
+// WithBackfillOffer sets how the service learns that the batched backfill is on. Left unset, advice never offers it.
+func (s *MigrationService) WithBackfillOffer(on func() bool) *MigrationService {
+	s.offersBackfill = on
+	return s
+}
+
+func (s *MigrationService) backfillOffered() bool {
+	return s.offersBackfill != nil && s.offersBackfill()
 }
 
 // dsnOverrides lets local dev point the tenant connection at a port-forward
@@ -105,7 +117,7 @@ func (s *MigrationService) ApplyMigration(ctx context.Context, projectID string,
 	defer db.Close()
 
 	now := s.now()
-	advice, safeSQL := migrationAdvice(inst.DBType, req.SQL)
+	advice, safeSQL := migrationAdvice(inst.DBType, req.SQL, s.backfillOffered())
 
 	start := time.Now()
 	// Runs as excalibase_app (non-superuser). lib/pq sends the whole SQL as a
@@ -161,8 +173,8 @@ func migrationEngine(dbType domain.DatabaseType) migrationcheck.Engine {
 
 // migrationAdvice reads sql for what it would lock or break, and the script
 // with each flagged statement made safe. It only reads text: nothing runs.
-func migrationAdvice(dbType domain.DatabaseType, sql string) ([]migrationcheck.Finding, string) {
-	advice := migrationcheck.Analyze(migrationEngine(dbType), sql)
+func migrationAdvice(dbType domain.DatabaseType, sql string, offerBackfill bool) ([]migrationcheck.Finding, string) {
+	advice := migrationcheck.AnalyzeWith(migrationEngine(dbType), sql, migrationcheck.Options{OfferBackfill: offerBackfill})
 	return advice, migrationcheck.SafeScript(sql, advice)
 }
 
