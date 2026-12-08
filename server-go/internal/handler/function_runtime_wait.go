@@ -178,9 +178,22 @@ func (h *FunctionHandler) invokeDeployed(ctx context.Context, client *edgefn.Run
 
 // redeployFunction sends fn to the runtime as replay does: stored source,
 // the project's secrets and its egress.
-func (h *FunctionHandler) redeployFunction(ctx context.Context, client *edgefn.RuntimeClient, fn *edgefn.Function) error {
-	if err := h.containerGate.CheckProject(ctx, fn.ProjectID); err != nil {
+func (h *FunctionHandler) redeployFunction(ctx context.Context, client *edgefn.RuntimeClient, listed *edgefn.Function) error {
+	if err := h.containerGate.CheckProject(ctx, listed.ProjectID); err != nil {
 		return err
+	}
+	// Behind any deploy of the function in flight, and from the record as it is then (EXC-31).
+	release, err := h.deploys.acquire(ctx, listed.ProjectID+"/"+listed.ID)
+	if err != nil {
+		return err
+	}
+	defer release()
+	fn, err := h.store.Get(listed.ProjectID, listed.ID)
+	if err != nil {
+		return err
+	}
+	if fn == nil {
+		return edgefn.ErrFunctionNotDeployed
 	}
 	env, err := h.deployEnv(ctx, fn.ProjectID)
 	if err != nil {

@@ -51,6 +51,8 @@ const sharedClientKey = "__shared__"
 //   - caches clients per projectId
 type FunctionHandler struct {
 	store edgefn.Store
+	// deploys orders the deploys of one function (EXC-31).
+	deploys *deployLocks
 	// orgGuard refuses deploys for an organisation whose owner is abuse-suspended (EXC-843).
 	orgGuard      *orgguard.Guard
 	containerGate *trust.Gate
@@ -228,6 +230,7 @@ func NewFunctionHandler(
 		requireAud:    true,
 		audPrefix:     DefaultAudPrefix,
 		store:         store,
+		deploys:       newDeployLocks(),
 		secrets:       secrets,
 		instanceStore: instanceStore,
 		orgStore:      orgStore,
@@ -681,6 +684,14 @@ func (h *FunctionHandler) Create(w http.ResponseWriter, r *http.Request) {
 		httpError(w, safeError(err), http.StatusBadRequest)
 		return
 	}
+	// One deploy of a function at a time, in the order they asked (EXC-31).
+	release, lockErr := h.deploys.acquire(r.Context(), projectID+"/"+fn.ID)
+	if lockErr != nil {
+		httpError(w, "the deploy was cancelled while waiting for an earlier one", http.StatusServiceUnavailable)
+		return
+	}
+	defer release()
+
 	// A failed redeploy must leave the version the runtime still serves.
 	previous, err := h.store.Get(projectID, fn.ID)
 	if err != nil {
@@ -1472,17 +1483,34 @@ func (h *FunctionHandler) pushAllFunctions(r *http.Request, projectID string) er
 	shared := h.sharedFilesFor(projectID)
 	allowedHosts := h.workerEgressHosts(projectID)
 	var failures []error
-	for _, fn := range list {
-		code, err := fn.BundleWith(shared)
-		if err != nil {
-			failures = append(failures, fmt.Errorf("bundle %s: %w", fn.ID, err))
-			continue
-		}
-		if err := client.Deploy(r.Context(), deployRequestFor(fn, code, env, allowedHosts)); err != nil {
-			failures = append(failures, fmt.Errorf("deploy %s: %w", fn.RuntimeID(), err))
+	for _, listed := range list {
+		if err := h.pushStored(r.Context(), client, listed, shared, env, allowedHosts); err != nil {
+			failures = append(failures, err)
 		}
 	}
 	return errors.Join(failures...)
+}
+
+// pushStored deploys what the store holds for fn once its turn comes: a deploy in flight finishes first, and the
+// record is read again after it, so an older copy never replaces a newer accepted version (EXC-31).
+func (h *FunctionHandler) pushStored(ctx context.Context, client *edgefn.RuntimeClient, listed *edgefn.Function, shared []edgefn.File, env map[string]string, allowedHosts []string) error {
+	release, err := h.deploys.acquire(ctx, listed.ProjectID+"/"+listed.ID)
+	if err != nil {
+		return fmt.Errorf("deploy %s: %w", listed.RuntimeID(), err)
+	}
+	defer release()
+	fn, err := h.store.Get(listed.ProjectID, listed.ID)
+	if err != nil || fn == nil {
+		return nil // deleted while waiting: nothing to push
+	}
+	code, err := fn.BundleWith(shared)
+	if err != nil {
+		return fmt.Errorf("bundle %s: %w", fn.ID, err)
+	}
+	if err := client.Deploy(ctx, deployRequestFor(fn, code, env, allowedHosts)); err != nil {
+		return fmt.Errorf("deploy %s: %w", fn.RuntimeID(), err)
+	}
+	return nil
 }
 
 // RuntimeStatus reports whether the project's runtime is reachable, and
