@@ -90,6 +90,8 @@ func schemaWriteRows() []Row {
 		schemaWrite(authz.SchemaImport, http.MethodPost, "/import"),
 		schemaWrite(authz.SchemaImport, http.MethodPost, "/import/preview"),
 		mysqlCapable(schemaWrite(authz.SchemaRunSQL, http.MethodPost, "/query")),
+		refusedOnMySQL(withNote(schemaWrite(authz.SchemaExplainSQL, http.MethodPost, "/explain"),
+			"plans one statement under EXPLAIN, never ANALYZE, as the SQL editor's role in a rolled-back read-only transaction (EXC-739); dark behind FEATURE_QUERYACTIVITY"), mysqlNoActivity),
 		mysqlCapable(withNote(schemaWrite(authz.SchemaCheckChange, http.MethodPost, "/check"),
 			"reads SQL for what it would lock or break and runs nothing (EXC-933); on the rung that may run it")),
 		mysqlCapable(withNote(schemaWrite(authz.SchemaCheckChange, http.MethodPost, "/api-impact"),
@@ -140,6 +142,7 @@ const (
 	mysqlNoPolicies   = "CREATE POLICY is Postgres row-level security; on MySQL, API access is set in each table's permissions"
 	mysqlNoTypes      = "MySQL has no user-defined types; ENUM and SET are column types"
 	mysqlNoAdvisors   = "the advisors read Postgres statistics catalogs"
+	mysqlNoActivity   = "running queries, lock waits and plans are shown for PostgreSQL projects only"
 	mysqlNoRoles      = "MySQL users are created and rotated by the platform"
 	mysqlNoTriggers   = "Studio's trigger editor builds Postgres trigger functions; create MySQL triggers with SQL"
 	// MySQLNoTrackedFunctions is also MCP's answer to track_db_function.

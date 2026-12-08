@@ -17,7 +17,9 @@ import (
 // router gates each route by role: reads any member, reset Developer, turning
 // statistics on Admin, as it restarts the database.
 type QueryStatsHandler struct {
-	svc *service.QueryStatsService
+	svc      *service.QueryStatsService
+	activity *service.ActivityService
+	audit    auditWriter
 }
 
 func NewQueryStatsHandler(svc *service.QueryStatsService) *QueryStatsHandler {

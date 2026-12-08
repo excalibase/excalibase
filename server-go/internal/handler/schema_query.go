@@ -125,6 +125,30 @@ func (h *SchemaHandler) engineFor(projectID string) (migrationcheck.Engine, erro
 	return migrationcheck.Postgres, nil
 }
 
+// ExplainQuery is POST /explain: the plan of one statement, never run. It is planned as the role POST /query runs
+// as, in a read-only transaction that is rolled back (EXC-739). MySQL is not covered.
+func (h *SchemaHandler) ExplainQuery(w http.ResponseWriter, r *http.Request) {
+	mysqlProject, err := h.isMySQL(chi.URLParam(r, projectParam))
+	if err != nil {
+		h.handleDBError(w, err)
+		return
+	}
+	if mysqlProject {
+		httpError(w, "plans are shown for PostgreSQL projects only", http.StatusConflict)
+		return
+	}
+	query, ok := readQuery(w, r)
+	if !ok {
+		return
+	}
+	_, db, err := h.catalogFor(r, true)
+	if err != nil {
+		h.handleDBError(w, err)
+		return
+	}
+	writeJSON(w, h.introspector.ExplainQuery(r.Context(), db, query))
+}
+
 // ExecuteReadOnlyQuery is GET /query: one statement in a read-only
 // transaction, so a read-only token can query without being able to write.
 // A sign-in session is refused: Studio runs SQL with POST, and a GET that a

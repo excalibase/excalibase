@@ -147,6 +147,7 @@ export const PROJECT_NAV: NavSection[] = [
       { label: 'Alerts', icon: Bell, to: 'monitoring/alerts' },
       { label: 'Logs', icon: FileText, to: 'monitoring/logs' },
       { label: 'Slow queries', icon: Timer, to: 'monitoring/slow-queries', feature: 'slowqueries' },
+      { label: 'Running queries', icon: Activity, to: 'monitoring/activity', postgresOnly: true, feature: 'queryactivity' },
       { label: 'Requests', icon: Gauge, to: 'monitoring/requests', feature: 'requestmetrics' },
     ],
   },

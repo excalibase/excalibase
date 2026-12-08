@@ -9,6 +9,7 @@ import (
 	"log"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/lib/pq"
 )
@@ -56,13 +57,18 @@ func (i *Introspector) ExecuteReadOnlyQuery(ctx context.Context, db *sql.DB, que
 }
 
 func (i *Introspector) readOnly(ctx context.Context, conn *sql.Conn, query string) QueryResult {
+	return i.readOnlyFor(ctx, conn, query, i.statementTimeout)
+}
+
+// readOnlyFor is readOnly under its own statement timeout.
+func (i *Introspector) readOnlyFor(ctx context.Context, conn *sql.Conn, query string, timeoutFor time.Duration, args ...any) QueryResult {
 	tx, err := conn.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return QueryResult{Error: userMessage(fmt.Errorf(beginTxFormat, err))}
 	}
 	// Always rolled back: nothing a read-only call runs is ever committed.
 	defer tx.Rollback()
-	timeout := fmt.Sprintf("SET LOCAL statement_timeout = %d", i.statementTimeout.Milliseconds())
+	timeout := fmt.Sprintf("SET LOCAL statement_timeout = %d", timeoutFor.Milliseconds())
 	if _, err := tx.ExecContext(ctx, timeout); err != nil {
 		return QueryResult{Error: userMessage(fmt.Errorf("set timeout: %w", err))}
 	}
@@ -71,7 +77,7 @@ func (i *Introspector) readOnly(ctx context.Context, conn *sql.Conn, query strin
 		return QueryResult{Error: readOnlyError(err)}
 	}
 	defer statement.Close()
-	rows, err := statement.QueryContext(ctx)
+	rows, err := statement.QueryContext(ctx, args...)
 	if err != nil {
 		return QueryResult{Error: readOnlyError(err)}
 	}

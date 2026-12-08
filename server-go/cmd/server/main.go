@@ -1036,7 +1036,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		metricsHandler:        handler.NewMetricsHandler(metricsSvc),
 		backupHandler:         newBackupHandler(backupSvc, sqlStore),
 		perfHandler:           handler.NewPerformanceHandler(perfSvc),
-		queryStatsHandler:     newQueryStatsHandler(cfg, store, provSvc, a.projectDB),
+		queryStatsHandler:     newQueryStatsHandler(cfg, store, provSvc, a.projectDB, sqlStore),
 		requestMetricsHandler: newRequestMetricsHandler(requestMetricsSvc),
 		auditHandler:          handler.NewAuditHandler(auditSvc),
 		snapshotHandler:       handler.NewSnapshotHandler(snapshotSvc),
