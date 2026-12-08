@@ -74,3 +74,10 @@ export function useAddContainerDatabase(containerId: string) {
     onSettled: () => queryClient.invalidateQueries({ queryKey: containersKey }),
   });
 }
+
+// The container that holds a database, read from the same list; none while the feature is off or the list is loading.
+export function useContainerOfDatabase(databaseId: string, wanted = true) {
+  const feature = useFeatureEnabled('projectcontainers');
+  const query = useQuery({ queryKey: containersKey, queryFn: listContainers, enabled: wanted && feature.enabled && !!databaseId });
+  return query.data ? containerOfDatabase(query.data, databaseId) : undefined;
+}

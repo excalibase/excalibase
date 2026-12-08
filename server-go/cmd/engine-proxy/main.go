@@ -21,7 +21,8 @@
 //	PROXY_BRIDGE_NETWORKS and PROXY_BRIDGES_FILE  platform networks whose host bridges the proxy
 //	                      writes to the file for the host firewall (optional, together; EXC-683);
 //	                      beside it the proxy writes "members", the platform's own containers on the
-//	                      PROXY_NETWORKS, the only ones that may reach a tenant database across its bridge
+//	                      PROXY_NETWORKS, the only ones that may reach a tenant database across its bridge,
+//	                      and, with PROXY_FUNCTION_CALLER, "functions", each function runtime bridge's TCP ports (EXC-965)
 //	PROXY_FIREWALL_CONTAINER and PROXY_STOPPED_FILE  the firewall tenants wait for, and the record of those
 //	                      stopped on purpose (optional, together; EXC-683); off when ENGINE_SOCKET_UID is 0,
 //	                      rootless Podman, whose bridges live in the user's own namespace
@@ -98,6 +99,16 @@ func membersPath(bridgesFile string) string {
 	return filepath.Join(filepath.Dir(bridgesFile), membersFileName)
 }
 
+// functionPortsPath is where the function runtimes' bridges and their ports are written (EXC-965).
+func functionPortsPath(bridgesFile string) string {
+	return filepath.Join(filepath.Dir(bridgesFile), engineproxy.FunctionPortsFileName)
+}
+
+// publishesFunctionPorts: there are function runtimes, and a firewall reading beside the bridges file.
+func publishesFunctionPorts(cfg config) bool {
+	return cfg.bridgesFile != "" && cfg.policy.FunctionCaller != ""
+}
+
 // rootlessAttempts bounds, in seconds, the wait for the engine to answer whether it is rootless.
 const rootlessAttempts = 30
 
@@ -138,7 +149,12 @@ func serve(getenv func(string) string) error {
 	}
 	if cfg.bridgesFile != "" {
 		go publishBridges(handler, cfg.bridgeNetworks, cfg.bridgesFile)
-		go publishMembers(handler, cfg.policy.Networks, membersPath(cfg.bridgesFile))
+		go publishLines("platform members", func(ctx context.Context) ([]string, error) {
+			return handler.ResolveMembers(ctx, cfg.policy.Networks)
+		}, membersPath(cfg.bridgesFile))
+	}
+	if publishesFunctionPorts(cfg) {
+		go publishLines("function runtime ports", handler.ResolveFunctionPorts, functionPortsPath(cfg.bridgesFile))
 	}
 	if cfg.restarts != nil {
 		if handler, err = handler.WithRestarts(*cfg.restarts); err != nil {
@@ -226,16 +242,16 @@ func publishBridges(handler *engineproxy.Handler, networks []string, path string
 	}
 }
 
-// publishMembers keeps the file naming the platform's containers on the tenant networks current. A
-// read that fails keeps the file for a few tries, then writes what it could read: the firewall never
-// learns of a member by guessing, and never keeps one it can no longer vouch for.
-func publishMembers(handler *engineproxy.Handler, networks []string, path string) {
+// publishLines keeps a file the firewall reads current: the platform's containers on the tenant networks, or
+// the function runtimes' ports. A read that fails keeps the file for a few tries, then writes what it could
+// read: the firewall never learns of a line by guessing, and never keeps one the engine can no longer vouch for.
+func publishLines(what string, resolve func(context.Context) ([]string, error), path string) {
 	failures := 0
 	for {
-		lines, err := handler.ResolveMembers(context.Background(), networks)
+		lines, err := resolve(context.Background())
 		failures = nextMembersFailures(failures, err)
 		if err != nil {
-			log.Printf("engine proxy: platform members: %v", err)
+			log.Printf("engine proxy: %s: %v", what, err)
 		}
 		if err == nil || failures >= membersStaleAfter {
 			if err := engineproxy.WriteBridges(path, lines); err != nil {

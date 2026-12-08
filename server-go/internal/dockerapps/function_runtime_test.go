@@ -128,7 +128,7 @@ func TestFunctionRuntimeLivesOnItsOwnFencedNetworkWithProvisioning(t *testing.T)
 }
 
 func TestFunctionRuntimeNetworkHasEgressOnlyWhenTheOperatorGaveApps(t *testing.T) {
-	host, engine := functionRuntime(t, func(o *Options) { o.Egress = true })
+	host, engine := functionRuntime(t, fencedEgress)
 	if err := host.Ensure(context.Background(), functionScope, functionSpec()); err != nil {
 		t.Fatalf("Ensure: %v", err)
 	}
@@ -155,7 +155,7 @@ func TestFunctionRuntimeNetworkIsInternalUnlessTheProjectHasAnAllowlist(t *testi
 		"no egress and an allowlist":     {false, []string{"api.example.com"}, nil, true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			host, engine := functionRuntime(t, func(o *Options) { o.Egress = tc.egress })
+			host, engine := functionRuntime(t, func(o *Options) { o.Egress, o.HostFirewall = tc.egress, true })
 			spec := functionSpec()
 			spec.AllowedHosts, spec.PlatformHosts = tc.hosts, tc.platform
 			if err := host.Ensure(context.Background(), functionScope, spec); err != nil {
@@ -171,7 +171,7 @@ func TestFunctionRuntimeNetworkIsInternalUnlessTheProjectHasAnAllowlist(t *testi
 // An engine cannot change a network's options, so a project that gains or loses its allowlist gets a
 // remade network, with provisioning back on it and the runtime on the new one.
 func TestFunctionRuntimeNetworkIsRemadeWhenTheAllowlistAppearsOrGoes(t *testing.T) {
-	host, engine := functionRuntime(t, func(o *Options) { o.Egress = true })
+	host, engine := functionRuntime(t, fencedEgress)
 	ctx := context.Background()
 	with, without := functionSpec(), functionSpec()
 	without.AllowedHosts = nil
@@ -199,7 +199,7 @@ func TestFunctionRuntimeNetworkIsRemadeWhenTheAllowlistAppearsOrGoes(t *testing.
 // A network that cannot be remade must not take a runtime: it would sit on a route the project has no
 // right to, and a network that cannot be read is not known to have the right one.
 func TestFunctionRuntimeIsNotMadeOnANetworkWithTheWrongRouteOrOneThatCannotBeRead(t *testing.T) {
-	host, engine := functionRuntime(t, func(o *Options) { o.Egress = true })
+	host, engine := functionRuntime(t, fencedEgress)
 	ctx := context.Background()
 	without := functionSpec()
 	without.AllowedHosts = nil
@@ -226,7 +226,7 @@ func TestFunctionRuntimeIsNotMadeOnANetworkWithTheWrongRouteOrOneThatCannotBeRea
 // The runtime's own network is made like an internal project network where the engine can: with egress
 // on for the host and no allowlist, still no address on the host.
 func TestFunctionRuntimeWithoutAnAllowlistGetsNoAddressOnTheHostWhereTheEngineCanDoThat(t *testing.T) {
-	host, engine := functionRuntime(t, func(o *Options) { o.Egress = true })
+	host, engine := functionRuntime(t, fencedEgress)
 	host.apps.setHostIsolation(hostIsolation{gateway: true, isolated: true})
 	spec := functionSpec()
 	spec.AllowedHosts = nil
@@ -281,7 +281,7 @@ func TestChangesToAProjectsRuntimeWaitForTheProjectsLock(t *testing.T) {
 // Two Ensures for one project, one with an allowlist and one without, end with the network and the
 // runtime of one of them, not a mix.
 func TestConcurrentEnsuresLeaveTheNetworkAndTheRuntimeOfOneAllowlist(t *testing.T) {
-	host, engine := functionRuntime(t, func(o *Options) { o.Egress = true })
+	host, engine := functionRuntime(t, fencedEgress)
 	with, without := functionSpec(), functionSpec()
 	without.AllowedHosts = nil
 	var wg sync.WaitGroup

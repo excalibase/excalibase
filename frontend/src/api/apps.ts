@@ -374,16 +374,18 @@ export const redeployApp = async (
   (await api.post<Deploy>(`${appsBase(projectId)}/${appId}/deploys/${deployId}/redeploy`)).data;
 
 // Sends traffic back to the deploy kept warm in the other slot (EXC-918); it answers the deploy that serves again.
+// With allowRestart a version whose copies are gone is redeployed instead, and the answer is that new deploy.
 export const switchBackApp = async (
   projectId: string,
   appId: string,
   deployId: string,
   version: number,
+  allowRestart = false,
 ): Promise<Deploy> =>
   (
     await api.post<Deploy>(
       `${appsBase(projectId)}/${appId}/switch-back`,
-      { deployId },
+      allowRestart ? { deployId, allowRestart } : { deployId },
       { headers: { 'If-Match': String(version) } },
     )
   ).data;
@@ -561,8 +563,10 @@ export const useSwitchBackApp = (projectId: string, appId: string) => {
   const qc = useQueryClient();
   return useMutation({
     // The version is read now, so the switch is made from what the app is, not from a page left open.
-    mutationFn: async (deployId: string) =>
-      switchBackApp(projectId, appId, deployId, (await getApp(projectId, appId)).version),
+    mutationFn: async (target: string | { deployId: string; allowRestart: boolean }) => {
+      const { deployId, allowRestart } = typeof target === 'string' ? { deployId: target, allowRestart: false } : target;
+      return switchBackApp(projectId, appId, deployId, (await getApp(projectId, appId)).version, allowRestart);
+    },
     // The app record follows the version that serves, so the app is read again with the history.
     onSettled: () => qc.invalidateQueries({ queryKey: appKey(projectId, appId) }),
     onSuccess: () => qc.invalidateQueries({ queryKey: deploysKey(projectId, appId) }),

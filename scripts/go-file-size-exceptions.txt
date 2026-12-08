@@ -6,7 +6,7 @@
 1308 server-go/internal/config/config.go
 1214 server-go/internal/handler/coverage_boost_test.go
 1128 server-go/internal/storage/postgres/pg_instances.go
-1153 server-go/internal/service/app_deploy.go
+1131 server-go/internal/service/app_deploy.go
 1156 server-go/internal/k8s/app_workload_test.go
 1143 server-go/internal/handler/app_test.go
 1104 server-go/internal/service/provisioning_test.go
@@ -31,7 +31,7 @@
 853 server-go/internal/service/db_endpoint.go
 851 server-go/internal/service/project_registration.go
 848 server-go/cmd/server/route_policy_coverage_test.go
-842 server-go/internal/apppreviews/service.go
+824 server-go/internal/apppreviews/service.go
 840 server-go/internal/storage/postgres/pg_credit_meter_test.go
 839 server-go/internal/sitebuilds/fakes_test.go
 821 server-go/internal/service/pause.go

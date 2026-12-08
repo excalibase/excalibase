@@ -43,6 +43,8 @@ type appRecord struct {
 	Withdrawn bool `json:"withdrawn,omitempty"`
 	// DenyWebSocket: the plan the app was last deployed under refuses WebSocket upgrades at its route (EXC-899).
 	DenyWebSocket bool `json:"denyWebSocket,omitempty"`
+	// Preview: a pull request's preview, routed with noindex and kept off the project's network (EXC-660).
+	Preview bool `json:"preview,omitempty"`
 	// Userns is where the app's files belong, decided once (userns.go); nil before that.
 	Userns *appUserns `json:"userns,omitempty"`
 }
@@ -218,6 +220,9 @@ func (r *Runtime) renderRoute(record *appRecord) (string, error) {
 			return "", err
 		}
 		fmt.Fprintf(&out, "%s {\n\ttls {$EXCALIBASE_TLS}\n", strings.Join(hosts, ", "))
+		if record.Preview {
+			out.WriteString(noindexBlock)
+		}
 		if len(upstreams) == 0 {
 			out.WriteString("\trespond \"This app is not running.\" 503\n}\n")
 			continue
@@ -231,6 +236,10 @@ func (r *Runtime) renderRoute(record *appRecord) (string, error) {
 	}
 	return out.String(), nil
 }
+
+// noindexBlock keeps a preview's link out of search indexes whatever its code answers: the deferred header replaces
+// any X-Robots-Tag the app sets, and is written on the edge's own refusals and errors too.
+const noindexBlock = "\theader >X-Robots-Tag \"noindex, nofollow\"\n"
 
 // denyWebSocketBlock refuses any protocol switch before the request reaches the app: an
 // Upgrade header of any kind (websocket, h2c, a tunnel), a Connection that asks to upgrade,

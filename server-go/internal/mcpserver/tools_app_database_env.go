@@ -41,6 +41,9 @@ func databaseReferences(ctx context.Context, c *call, projectID string, in updat
 			return nil, fmt.Errorf("%s is named in both set_env and database_env; pick one", literal.Name)
 		}
 	}
+	if in.databaseName != "" {
+		return namedReferences(in.databaseName, in.DatabaseEnv)
+	}
 	database, err := findProjectDatabase(ctx, c, projectID)
 	if err != nil {
 		return nil, err

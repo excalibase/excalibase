@@ -383,6 +383,11 @@ DocumentDB gateway with it); a stopped one stays stopped. The old container is s
 takes its data over and must answer before the old one is removed; if anything fails, the old one is
 put back and started again, and the error says so. One recreate runs at a time.
 
+An edge function runtime's routed network (EXC-965) is `exnetz<hash>`, under the same wildcard,
+and the firewall's `exnetz+` rule holds it further: to the internet only on the TCP ports its allowlist
+names, which the engine proxy writes to `functions` beside the bridges file; one with no line reaches no port.
+See [single-host-functions.md](../single-host-functions.md).
+
 The project's database and DocumentDB gateway join the same bridge, and their default route
 moves to it, so all of this covers them too. With `APP_EGRESS=none` on Docker 28 or later
 nothing changes: those networks have no route and no address on the host, so they need no rule.
@@ -484,7 +489,7 @@ event for builds. Branch and pull request previews (EXC-660) also need
 commit), **Commit statuses: write** (to post the preview's result on the
 commit) and the **Pull request** event. An App set up before previews must
 add these, and each installation must accept the new permissions on GitHub
-before previews work there. Previews are for static sites only for now.
+before previews work there. Previews of apps (`FEATURE_APPPREVIEWS`, [docs/app-previews.md](../app-previews.md)) need the same grants.
 
 Each build is a short chain of containers (`excalibase-build-<id>-*`): clone,
 then install and build, then pack the output, which provisioning deploys the

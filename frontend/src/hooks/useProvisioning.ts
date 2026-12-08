@@ -5,8 +5,9 @@ import { useSSE } from './useSSE';
 import { PROJECT_FOLLOW_MS, RESPOND_ASYNC, settleProject } from './projectFollow';
 import type { DatabaseInstance, DatabaseSettings, ProvisioningRequest, CredentialsResponse, BackupConfig, BackupInfo, RotatedCredentials, WithPassword } from '../types';
 
-export const useInstances = () => {
+export const useInstances = (enabled = true) => {
   return useQuery({
+    enabled,
     queryKey: ['instances'],
     queryFn: async () => {
       const response = await api.get<DatabaseInstance[]>('/provision');

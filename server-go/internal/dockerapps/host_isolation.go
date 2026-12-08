@@ -217,12 +217,12 @@ func (r *Runtime) remakeProjectNetwork(ctx context.Context, project string, data
 	for _, member := range members {
 		if err := r.engine.NetworkDisconnect(ctx, older.Name, member, true); err != nil && !notMember(err) {
 			return network.Inspect{}, errors.Join(fmt.Errorf("take %s off the older project network: %w", member, err),
-				r.restoreMembers(ctx, older, members, endpoints))
+				r.restoreMembers(ctx, older, members, endpoints, r.projectEdgeSettings()))
 		}
 	}
 	if err := r.engine.NetworkRemove(ctx, older.Name); err != nil && !errdefs.IsNotFound(err) {
 		return network.Inspect{}, errors.Join(fmt.Errorf("remove the older project network: %w", err),
-			r.restoreMembers(ctx, older, members, endpoints))
+			r.restoreMembers(ctx, older, members, endpoints, r.projectEdgeSettings()))
 	}
 	// From here a failed pass leaves no network: the next one makes it and puts everyone back.
 	if _, err := r.engine.NetworkCreate(ctx, older.Name, r.networkOptions(project)); err != nil && !errdefs.IsConflict(err) {
@@ -234,12 +234,12 @@ func (r *Runtime) remakeProjectNetwork(ctx context.Context, project string, data
 
 // restoreMembers puts members back on the older network when it could not be removed,
 // so a failed remake leaves the project as it was rather than offline.
-func (r *Runtime) restoreMembers(ctx context.Context, older network.Inspect, members []string, endpoints map[string]*network.EndpointSettings) error {
+func (r *Runtime) restoreMembers(ctx context.Context, older network.Inspect, members []string, endpoints map[string]*network.EndpointSettings, edge *network.EndpointSettings) error {
 	var errs []error
 	for _, member := range members {
 		settings := endpoints[member]
 		if member == r.opts.EdgeContainer {
-			settings = &network.EndpointSettings{Aliases: slices.Clone(r.opts.EdgeAliases)}
+			settings = edge
 		}
 		if err := r.connect(ctx, older.Name, member, settings); err != nil && !errdefs.IsNotFound(err) && !beingRemoved(err) {
 			errs = append(errs, fmt.Errorf("put %s back on the older project network: %w", member, err))
@@ -278,7 +278,8 @@ func (r *Runtime) projectApps(ctx context.Context, project string) ([]container.
 	if err != nil {
 		return nil, fmt.Errorf("list the project's apps: %w", err)
 	}
-	return list, nil
+	// A preview is never a member of the project's network, so a remake or a rejoin never takes it there.
+	return where(list, notAPreview), nil
 }
 
 // appEndpoints are the settings each app joins its project's network under, by id: its one

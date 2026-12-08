@@ -17,6 +17,8 @@ interface World {
   features: Record<string, boolean>;
   role: string;
   container: Record<string, unknown>;
+  instances?: Record<string, unknown>[];
+  apps?: Record<string, unknown>[];
 }
 
 let world: World;
@@ -25,6 +27,8 @@ function install() {
   vi.mocked(api.get).mockImplementation((url: string) => {
     if (url === '/config') return Promise.resolve({ data: { deploymentMode: 'cloud', features: world.features } } as never);
     if (url === '/projects') return Promise.resolve({ data: [world.container] } as never);
+    if (url === '/provision') return Promise.resolve({ data: world.instances ?? [] } as never);
+    if (url === '/projects/db-1/apps/') return Promise.resolve({ data: world.apps ?? [] } as never);
     if (url === '/orgs') return Promise.resolve({ data: [{ id: 'o1', name: 'Org', slug: 'o', ownerId: 'u9', tier: 'FREE', role: world.role }] } as never);
     if (url === '/postgres/catalog' || url.includes('catalog')) return Promise.resolve({ data: { majors: [{ major: '17', available: true, documentDb: false }] } } as never);
     return Promise.reject(new Error(`unexpected GET ${url}`));
@@ -147,5 +151,41 @@ describe('ProjectContainerPage', () => {
     fireEvent.click(await screen.findByTestId('add-database-submit'));
     expect(await screen.findByRole('alert')).toBeInTheDocument();
     expect(screen.queryByTestId('one-time-password-panel')).toBeNull();
+  });
+
+  describe('with more than one database per project on', () => {
+    const ledger = { kind: 'database', id: 'db-2', name: 'ledger', status: 'ACTIVE' };
+    const reads = (sourceName: string) => ({ name: 'URL', kind: 'reference', reference: { sourceKind: 'database', sourceName, variable: 'DATABASE_URL' } });
+    beforeEach(() => {
+      world.features = { projectcontainers: true, multidatabase: true };
+      world.container = { ...base, services: [db('ACTIVE'), ledger, app] };
+      world.instances = [{ projectId: 'db-1', databaseName: 'shop_db' }, { projectId: 'db-2', databaseName: 'ledger_db' }];
+      world.apps = [{ id: 'app-1', name: 'web', env: [reads('ledger_db')] }, { id: 'app-2', name: 'api', env: [reads('shop_db'), reads('ledger_db')] }];
+    });
+
+    test('names each database and the apps that read it', async () => {
+      renderPage();
+      const shop = await screen.findByTestId('database-apps-db-1');
+      await waitFor(() => expect(shop).toHaveTextContent('Read by api'));
+      expect(shop).toHaveTextContent('shop_db');
+      const ledgerRow = screen.getByTestId('database-apps-db-2');
+      expect(ledgerRow).toHaveTextContent('ledger_db');
+      expect(ledgerRow).toHaveTextContent('Read by web, api');
+    });
+
+    test('says so when no app reads a database', async () => {
+      world.apps = [];
+      renderPage();
+      await waitFor(async () => expect(await screen.findByTestId('database-apps-db-2')).toHaveTextContent('No app reads it yet'));
+    });
+
+    test('with the flag off the page shows no database names and asks for no apps', async () => {
+      world.features = { projectcontainers: true };
+      renderPage();
+      await screen.findAllByTestId('service-row');
+      expect(screen.queryByTestId('database-apps-db-1')).toBeNull();
+      expect(api.get).not.toHaveBeenCalledWith('/projects/db-1/apps/');
+      expect(api.get).not.toHaveBeenCalledWith('/provision');
+    });
   });
 });

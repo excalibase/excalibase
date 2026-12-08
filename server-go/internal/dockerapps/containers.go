@@ -95,6 +95,9 @@ func (r *Runtime) appLabels(spec containerSpec, replica int) map[string]string {
 		labelCPURequest: strconv.FormatInt(spec.CPURequestMilli, 10), labelMemoryRequest: strconv.FormatInt(spec.MemoryRequest, 10),
 		labelPort: strconv.Itoa(spec.Port), labelProbe: string(probe),
 	}
+	if spec.Preview {
+		labels[labelPreview] = "true"
+	}
 	if spec.DiskClaim != "" {
 		labels[labelDisk], labels[labelDiskMount] = spec.DiskClaim, spec.DiskMountPath
 		if r.opts.DiskNoexec {
@@ -123,7 +126,7 @@ func (r *Runtime) hostConfig(spec containerSpec, probeVolume string, imageVolume
 	}
 	pids := appPidsLimit
 	host := &container.HostConfig{
-		NetworkMode:   container.NetworkMode(r.networkName(spec.Project)),
+		NetworkMode:   container.NetworkMode(r.appNetwork(spec)),
 		RestartPolicy: container.RestartPolicy{Name: container.RestartPolicyUnlessStopped},
 		SecurityOpt:   []string{"no-new-privileges"},
 		Runtime:       r.opts.SandboxRuntime,
@@ -190,7 +193,7 @@ func (r *Runtime) createAppContainer(ctx context.Context, spec containerSpec, re
 		aliases = nil
 	}
 	endpoints := &network.NetworkingConfig{EndpointsConfig: map[string]*network.EndpointSettings{
-		r.networkName(spec.Project): {Aliases: aliases},
+		r.appNetwork(spec): {Aliases: aliases},
 	}}
 	probeVolume, err := r.probeVolume(ctx, edgeCA)
 	if err != nil {

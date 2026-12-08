@@ -5,9 +5,9 @@ it is merged. It is off by default: the server answers 404 on every route below 
 flag needs `FEATURE_APPGITBUILDS` too, because a preview is built from the app's connected repository. An install with
 no apps domain (`APP_DOMAIN`) has nowhere to serve a preview, so previews stay off there.
 
-Previews are for Kubernetes installs. On a single host the server drops the flag, so every preview route answers a plain
-404. The network rules below need Cilium. The operator view of the same feature is in
-[`OPERATOR.md`](../OPERATOR.md) section 6.5f.
+Previews work on Kubernetes and on a single Docker or Podman host, with the same limits, links and removal. On Kubernetes
+the network rules below need Cilium; on a single host a preview runs on a network of its own, apart from the project's
+database and apps. The operator view of the same feature is in [`OPERATOR.md`](../OPERATOR.md) section 6.5f.
 
 ## What a preview is
 
@@ -21,6 +21,8 @@ Previews are for Kubernetes installs. On a single host the server drops the flag
 - Its address is `https://pv-<26 random characters>-<the project id without its proj- prefix>.<apps domain>`. The random
   part is 128 bits, so the link cannot be guessed; anyone who has the link can open the preview, so treat it like a
   secret link. Previews are not behind a sign-in. Every response from a preview host carries `X-Robots-Tag: noindex, nofollow`, set at the edge, so it replaces whatever the preview's own code sends. It is set for every answer, the proxy's own redirect, refusal and error pages included.
+- A preview is ready, and gets its link and the "Preview deployed" status, only once its deploy is healthy. Until then it is
+  building. A deploy that fails its health check makes the preview failed, with the reason, and the commit status says failed. The wait survives a platform restart: the deploy is recorded on the build, and the next replica to start picks the wait up again, counting its time limit from when the build finished.
 - The pull request's commit shows a status check named `excalibase/preview: <app name>` with the outcome. The link is
   put on the check for private repositories; for public ones only when the Admin opts in to public links.
 
@@ -47,6 +49,8 @@ settings say. There is no opt-in for it. The API refuses `{"forks": true}`.
 - No database reference, and no database from the platform.
 - No traffic into your project: on Kubernetes a preview is denied every pod of the project's namespace that is not itself
   a preview (the database, your apps, the platform's pods there) and is left out of the project's private network.
+  On a single host a preview is on a network of its own with the project's other previews and the edge, and the database
+  and your apps are not on it.
 - A preview can still reach the internet and the project's public database port. A database password or URL that an Admin
   shares into a preview therefore gives that pull request's code production data. Share none.
 

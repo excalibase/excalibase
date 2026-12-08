@@ -48,6 +48,7 @@ func appMoreRouteCases() []routeCase {
 		routeSetAppSecret(),
 		routeRedeployApp(),
 		routeSwitchBackApp(),
+		routeSwitchBackAppRestart(),
 		routeListAppDomains(),
 		routeAddAppDomain(),
 		routeVerifyAppDomain(),
@@ -128,6 +129,29 @@ func routeSwitchBackApp() routeCase {
 				if _, ok := deploy[hidden]; ok {
 					t.Errorf("deploy carries %s: %v", hidden, deploy)
 				}
+			}
+		},
+	}
+}
+
+// After the window the caller may allow a restart: the old version is redeployed, so the answer is a deploy to follow.
+func routeSwitchBackAppRestart() routeCase {
+	started := apphost.Deploy{ID: "d9", AppID: "web", ProjectID: testProjectA, Revision: 5, Image: "ghcr.io/a/web:1", Kind: "deploy", Status: "pending", CreatedAt: appNow, RedeployOf: "d1"}
+	return routeCase{
+		name: "switch_back_app allow_restart", tool: "switch_back_app", features: blueGreenOn,
+		args: map[string]any{"project_id": testProjectA, "app_id": "web", "deploy_id": "d1", "allow_restart": true},
+		setup: func(f *fakeRoutes) {
+			f.on(http.MethodGet, projectsA+"/apps/web/", 200, `{"id":"web","name":"web","image":"ghcr.io/a/web:2","port":8080,"replicas":2,"version":7}`)
+			f.on(http.MethodPost, projectsA+"/apps/web/switch-back", 202, strings.Replace(realJSON(started, plantedFields), "{", `{"restarted":true,`, 1))
+		},
+		expect: []string{"GET " + projectsA + "/apps/web/", "POST " + projectsA + "/apps/web/switch-back"},
+		check: func(t *testing.T, calls []recordedCall, out map[string]any) {
+			if calls[1].Body != `{"allowRestart":true,"deployId":"d1"}` {
+				t.Errorf("body %s", calls[1].Body)
+			}
+			next, _ := out["next"].(string)
+			if !strings.Contains(next, "get_deploy_status") || !strings.Contains(next, "redeploy") {
+				t.Errorf("next %q: a restart is a deploy to follow, slower than a switch", next)
 			}
 		},
 	}

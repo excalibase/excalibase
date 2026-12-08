@@ -99,3 +99,19 @@ func TestApplyMigration_ASelfCommittingScriptIsNotRetried(t *testing.T) {
 		t.Errorf("a script that is not retried keeps its own message and gains the guide: %+v", rec)
 	}
 }
+
+// EXC-969: a flagged migration still runs, and its record carries what the
+// checker said and the safe version.
+func TestApplyMigration_ReturnsTheCheckersAdviceAndStillRuns(t *testing.T) {
+	svc, release := lockedMigrationService(t)
+	release()
+
+	rec, err := svc.ApplyMigration(context.Background(), lockedProject,
+		domain.MigrationRequest{Name: "index", SQL: "CREATE INDEX widgets_id ON widgets (id)"})
+	if err != nil || rec.Status != "APPLIED" {
+		t.Fatalf("rec=%+v err=%v", rec, err)
+	}
+	if len(rec.Advice) != 1 || rec.Advice[0].Code != "index_locks_writes" || rec.SafeSQL != "CREATE INDEX CONCURRENTLY widgets_id ON widgets (id)" {
+		t.Errorf("advice=%+v safe=%q", rec.Advice, rec.SafeSQL)
+	}
+}

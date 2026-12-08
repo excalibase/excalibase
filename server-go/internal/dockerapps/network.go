@@ -105,12 +105,17 @@ func (r *Runtime) joinOthers(ctx context.Context, inspect network.Inspect, other
 	return nil
 }
 
+// projectEdgeSettings are how the edge joins a project's network: under the platform's hostnames.
+func (r *Runtime) projectEdgeSettings() *network.EndpointSettings {
+	return &network.EndpointSettings{Aliases: slices.Clone(r.opts.EdgeAliases)}
+}
+
 // joinEdge puts the edge on the network under the platform's hostnames, so apps reach them through it.
 func (r *Runtime) joinEdge(ctx context.Context, inspect network.Inspect) error {
 	if isMember(inspect, r.opts.EdgeContainer) {
 		return nil
 	}
-	return r.connect(ctx, inspect.Name, r.opts.EdgeContainer, &network.EndpointSettings{Aliases: slices.Clone(r.opts.EdgeAliases)})
+	return r.connect(ctx, inspect.Name, r.opts.EdgeContainer, r.projectEdgeSettings())
 }
 
 func (r *Runtime) join(ctx context.Context, inspect network.Inspect, container string) error {
@@ -221,18 +226,28 @@ func (r *Runtime) reconcileNetworks(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	public := map[string]bool{}
+	public, previewPublic := map[string]bool{}, map[string]bool{}
 	var errs []error
 	for _, record := range records {
+		routed := public
+		if record.Preview {
+			routed = previewPublic
+		}
 		rendered, err := r.renderRoute(record)
 		if err != nil {
 			// The others' bridges still get remade; this one's route is read as public, which only keeps the edge on.
 			errs = append(errs, fmt.Errorf("project %s: %w", record.Project, err))
-			public[record.Project] = true
+			routed[record.Project] = true
 			continue
 		}
-		public[record.Project] = public[record.Project] || rendered != ""
+		routed[record.Project] = routed[record.Project] || rendered != ""
 	}
+	for project, routed := range previewPublic {
+		if err := r.ensurePreviewNetwork(ctx, project, routed); err != nil {
+			errs = append(errs, fmt.Errorf("project %s: %w", project, err))
+		}
+	}
+	errs = append(errs, r.sweepPreviewNetworks(ctx))
 	for project, routed := range public {
 		database, err := r.opts.Projects.NamespaceOf(project)
 		if err != nil {

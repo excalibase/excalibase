@@ -29,7 +29,9 @@ type updateAppArgs struct {
 	DeployTimeoutSeconds    *int         `json:"deploy_timeout_seconds,omitempty" jsonschema:"how long a deploy may take to become healthy before it is marked failed and the previous deploy kept, 30 to 1800; 0 is the platform default"`
 	DeployStrategy          *string      `json:"deploy_strategy,omitempty" jsonschema:"how a deploy reaches traffic: rolling (the default) or blue-green, which starts the new version beside the old, switches all traffic at once when every copy is ready, and keeps the old copies warm for standby_minutes; blue-green needs the feature on and an app with no disk"`
 	StandbyMinutes          *int         `json:"standby_minutes,omitempty" jsonschema:"how long a blue-green switch keeps the old copies running; 0 is the platform default of 15 minutes, and the platform caps it (60 by default); the warm copies will be billed once surge billing is on"`
-	PrivateNetwork          *bool        `json:"private_network,omitempty" jsonschema:"let the project's apps reach each other by name; a project-wide switch that needs the admin role"`
+	// databaseName names the project database database_env reads from; bind_app_database sets it.
+	databaseName   string
+	PrivateNetwork *bool `json:"private_network,omitempty" jsonschema:"let the project's apps reach each other by name; a project-wide switch that needs the admin role"`
 }
 
 func appManageTools() []entry {

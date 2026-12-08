@@ -134,6 +134,9 @@ func (p Policy) CheckNetworkCreate(body []byte) error {
 	if err := p.checkFunctionNetworkLabel(name, create["Labels"]); err != nil {
 		return err
 	}
+	if err := p.checkEgressPortsLabel(name, create["Labels"]); err != nil {
+		return err
+	}
 	if err := checkFields("network create", create, networkCreateFields, p); err != nil {
 		return err
 	}
@@ -166,9 +169,10 @@ func (p Policy) isFunctionNetwork(name string) bool {
 func (p Policy) checkProjectBridge(name string, create map[string]any) error {
 	options, _ := create["Options"].(map[string]any)
 	bridge, named := options[bridgeNameOption]
+	own := p.bridgeNameFor(name, stringLabels(create["Labels"]))
 	if named {
-		if bridge != ProjectBridgeName(name) {
-			return refuse("network Options on %q may name the bridge %q alone, not %v", name, ProjectBridgeName(name), bridge)
+		if bridge != own {
+			return refuse("network Options on %q may name the bridge %q alone, not %v", name, own, bridge)
 		}
 		return nil
 	}
@@ -178,7 +182,7 @@ func (p Policy) checkProjectBridge(name string, create map[string]any) error {
 	if create["Internal"] == true && options[gatewayModeIPv4] == gatewayIsolated && options[gatewayModeIPv6] == gatewayIsolated {
 		return nil
 	}
-	return refuse("network %q must name the bridge %q, which the host firewall guards", name, ProjectBridgeName(name))
+	return refuse("network %q must name the bridge %q, which the host firewall guards", name, own)
 }
 
 // CheckNetworkConnect admits joining a container with no endpoint settings:

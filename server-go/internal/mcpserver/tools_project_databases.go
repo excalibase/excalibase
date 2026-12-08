@@ -1,0 +1,177 @@
+package mcpserver
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/features"
+)
+
+// defaultBoundVariable is what an app reads a database through when the caller names no variable.
+const (
+	defaultBoundVariable = "DATABASE_URL"
+	databaseSource       = "database"
+	referenceKind        = "reference"
+)
+
+type databaseView struct {
+	ID           string   `json:"id"`
+	Name         string   `json:"name"`
+	DatabaseName string   `json:"databaseName"`
+	DatabaseType string   `json:"databaseType,omitempty"`
+	Status       string   `json:"status"`
+	Apps         []string `json:"apps"`
+}
+
+type appDatabaseBinding struct {
+	Variable string `json:"variable"`
+	Database string `json:"database"`
+}
+
+type bindAppDatabaseArgs struct {
+	appArgs
+	DatabaseName string   `json:"database_name" jsonschema:"the name of the database inside its server, as list_project_databases shows it in databaseName"`
+	Variables    []string `json:"variables,omitempty" jsonschema:"the variables to fill from that database at deploy time; left out takes DATABASE_URL. The credential never passes through MCP"`
+}
+
+func projectDatabaseTools() []entry {
+	return []entry{
+		dark(features.MultiDatabase, tool("list_project_databases", "List the databases of a project container, each with the name apps bind to (databaseName), its type, status and the apps that read it. "+
+			"project_id is the container's id (prj-...), from list_project_containers. Never returns a password. Read-only.", readTool, listProjectDatabases)),
+		dark(features.MultiDatabase, tool("get_app_databases", "Show which databases an app reads, by name: one binding per variable that points at a database. "+
+			"Values and secrets are never shown. Read-only.", readTool, getAppDatabases)),
+		dark(features.MultiDatabase, tool("bind_app_database", "Make an app read a database of its project by name (databaseName from list_project_databases). "+
+			"The platform refuses a name two databases share, a database of another project, and any database but the project's first while more than one per project is off. "+
+			"Other variables of the app are kept; the change reaches the running app on the next deploy_app.", writeTool, bindAppDatabase)),
+	}
+}
+
+func listProjectDatabases(ctx context.Context, c *call, in projectArg) (any, error) {
+	containerID, err := c.useProject(in.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	var services []domain.ProjectService
+	if err := c.get(ctx, projectsAPI+containerID+"/services", nil, &services); err != nil {
+		return nil, err
+	}
+	var rows []projectDatabase
+	if err := c.get(ctx, provisionAPI, nil, &rows); err != nil {
+		return nil, err
+	}
+	views := databaseViews(services, rows)
+	if len(views) > 0 {
+		// Apps are keyed by the project's first database, the oldest.
+		if err := addAppUsage(ctx, c, views[0].ID, views); err != nil {
+			return nil, err
+		}
+	}
+	return map[string]any{"databases": views}, nil
+}
+
+func databaseViews(services []domain.ProjectService, rows []projectDatabase) []databaseView {
+	views := []databaseView{}
+	for _, service := range services {
+		if service.Kind != domain.ServiceDatabase {
+			continue
+		}
+		view := databaseView{ID: service.ID, Name: service.Name, Status: service.Status, Apps: []string{}}
+		for _, row := range rows {
+			if row.ProjectID == service.ID {
+				view.DatabaseName, view.DatabaseType = row.DatabaseName, row.DatabaseType
+			}
+		}
+		views = append(views, view)
+	}
+	return views
+}
+
+// addAppUsage names, on each database, the apps whose variables reference it.
+func addAppUsage(ctx context.Context, c *call, appsProject string, views []databaseView) error {
+	var apps []appView
+	if err := c.get(ctx, projectsAPI+appsProject+"/apps/", nil, &apps); err != nil {
+		return err
+	}
+	for _, app := range apps {
+		bindings, err := bindingsOf(ctx, c, appsProject, app.ID)
+		if err != nil {
+			return err
+		}
+		for _, binding := range bindings {
+			for i := range views {
+				if views[i].DatabaseName == binding.Database && !slices.Contains(views[i].Apps, app.Name) {
+					views[i].Apps = append(views[i].Apps, app.Name)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func bindingsOf(ctx context.Context, c *call, projectID, appID string) ([]appDatabaseBinding, error) {
+	path, err := appPath(projectID, appID)
+	if err != nil {
+		return nil, err
+	}
+	var stored storedApp
+	if err := c.get(ctx, path+"/", nil, &stored); err != nil {
+		return nil, err
+	}
+	bindings := []appDatabaseBinding{}
+	for _, raw := range stored.Env {
+		var variable referenceVariable
+		if err := json.Unmarshal(raw, &variable); err != nil {
+			return nil, errors.New("the app's stored environment could not be read")
+		}
+		if variable.Kind == referenceKind && variable.Reference.SourceKind == databaseSource {
+			bindings = append(bindings, appDatabaseBinding{Variable: variable.Name, Database: variable.Reference.SourceName})
+		}
+	}
+	return bindings, nil
+}
+
+func getAppDatabases(ctx context.Context, c *call, in appArgs) (any, error) {
+	projectID, err := c.useProject(in.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	bindings, err := bindingsOf(ctx, c, projectID, in.AppID)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"bindings": bindings}, nil
+}
+
+func bindAppDatabase(ctx context.Context, c *call, in bindAppDatabaseArgs) (any, error) {
+	if strings.TrimSpace(in.DatabaseName) == "" {
+		return nil, errors.New("database_name is required: use the databaseName list_project_databases shows")
+	}
+	variables := in.Variables
+	if len(variables) == 0 {
+		variables = []string{defaultBoundVariable}
+	}
+	return updateApp(ctx, c, updateAppArgs{appArgs: in.appArgs, DatabaseEnv: variables, databaseName: in.DatabaseName})
+}
+
+// namedReferences declares each variable as a reference to the database called name. Whether that name
+// is the project's to read is the platform's to decide when the app is stored.
+func namedReferences(name string, variables []string) ([]json.RawMessage, error) {
+	references := make([]json.RawMessage, 0, len(variables))
+	for _, variable := range variables {
+		if !slices.Contains(postgresVariables, variable) && !slices.Contains(mysqlVariables, variable) {
+			return nil, fmt.Errorf("a database exposes no variable %q; it exposes %s (Postgres) or %s (MySQL)", variable, strings.Join(postgresVariables, ", "), strings.Join(mysqlVariables, ", "))
+		}
+		reference, err := json.Marshal(referenceVariable{Name: variable, Kind: referenceKind,
+			Reference: referenceTarget{SourceKind: databaseSource, SourceName: name, Variable: variable}})
+		if err != nil {
+			return nil, err
+		}
+		references = append(references, reference)
+	}
+	return references, nil
+}
