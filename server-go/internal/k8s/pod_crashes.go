@@ -28,9 +28,11 @@ type ContainerExit struct {
 // how often it has restarted and how its last run ended. A pod that is being
 // deleted is marked, because its containers' exits belong to a rollout.
 type ContainerCrash struct {
-	PodUID       string
-	PodName      string
-	Container    string
+	PodUID    string
+	PodName   string
+	Container string
+	// Canary marks a container of the app's canary (EXC-919): its crashes end the canary, never suspend the app.
+	Canary       bool
 	RestartCount int32
 	LastExit     *ContainerExit
 	Deleting     bool
@@ -38,7 +40,23 @@ type ContainerCrash struct {
 
 // AppContainerStates reads the containers of the app's pods.
 func (c *Client) AppContainerStates(ctx context.Context, namespace, appID string) ([]ContainerCrash, error) {
-	return c.containerStates(ctx, namespace, appOwnedSelector(appID))
+	canary, err := c.canarySlotOfApp(ctx, namespace, appID)
+	if err != nil {
+		return nil, err
+	}
+	pods, err := c.clientset.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{LabelSelector: appOwnedSelector(appID)})
+	if err != nil {
+		return nil, fmt.Errorf("list the app's pods: %w", err)
+	}
+	var states []ContainerCrash
+	for i := range pods.Items {
+		inCanary := canary != "" && pods.Items[i].Labels[slotLabel] == string(canary)
+		for _, state := range podContainerStates(&pods.Items[i]) {
+			state.Canary = inCanary
+			states = append(states, state)
+		}
+	}
+	return states, nil
 }
 
 // databaseSelectors match a CNPG cluster's pods and a MOCO MySQL cluster's pods.
@@ -64,16 +82,21 @@ func (c *Client) containerStates(ctx context.Context, namespace, selector string
 	}
 	var states []ContainerCrash
 	for i := range pods.Items {
-		pod := &pods.Items[i]
-		for _, status := range pod.Status.ContainerStatuses {
-			states = append(states, ContainerCrash{
-				PodUID: string(pod.UID), PodName: pod.Name, Container: status.Name,
-				RestartCount: status.RestartCount, LastExit: lastExitOf(status),
-				Deleting: pod.DeletionTimestamp != nil,
-			})
-		}
+		states = append(states, podContainerStates(&pods.Items[i])...)
 	}
 	return states, nil
+}
+
+func podContainerStates(pod *corev1.Pod) []ContainerCrash {
+	states := make([]ContainerCrash, 0, len(pod.Status.ContainerStatuses))
+	for _, status := range pod.Status.ContainerStatuses {
+		states = append(states, ContainerCrash{
+			PodUID: string(pod.UID), PodName: pod.Name, Container: status.Name,
+			RestartCount: status.RestartCount, LastExit: lastExitOf(status),
+			Deleting: pod.DeletionTimestamp != nil,
+		})
+	}
+	return states
 }
 
 func lastExitOf(status corev1.ContainerStatus) *ContainerExit {

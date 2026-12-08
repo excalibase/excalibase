@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"strings"
 
 	"github.com/excalibase/provisioning-poc/internal/edgefn"
 )
@@ -57,6 +58,7 @@ func (h *FunctionHandler) ReplayDeploys(ctx context.Context, projectID string) (
 	allowedHosts := h.workerEgressHosts(projectID)
 	out := make([]edgefn.DeployRequest, 0, len(list))
 	for _, fn := range list {
+		h.replaySeen.put(fn.RuntimeID(), h.loads.current(projectID+"/"+fn.ID))
 		code, err := fn.BundleWith(shared)
 		if err != nil {
 			log.Printf("WARN: replay bundle %s/%s: %v", projectID, fn.ID, err)
@@ -76,7 +78,7 @@ func (h *FunctionHandler) ReplayRuntimeFor(ctx context.Context, projectID string
 		return nil, err
 	}
 	if client, ok := h.cachedClient(projectID); ok {
-		return client, nil
+		return h.replayTarget(client), nil
 	}
 	if h.host() == nil {
 		return nil, fmt.Errorf("no runtime client available")
@@ -85,7 +87,42 @@ func (h *FunctionHandler) ReplayRuntimeFor(ctx context.Context, projectID string
 	if namespace == "" {
 		return nil, fmt.Errorf("no namespace for project %s", projectID)
 	}
-	return h.newProjectClient(projectID, namespace), nil
+	return h.replayTarget(h.newProjectClient(projectID, namespace)), nil
+}
+
+// replayTarget is the runtime a replay deploys into. Each function goes in on its turn and from the record as it is
+// then, not from the snapshot the replay was built from (EXC-31): a deploy or delete that happened meanwhile wins.
+func (h *FunctionHandler) replayTarget(client *edgefn.RuntimeClient) edgefn.ReplayRuntime {
+	return &turnReplayRuntime{RuntimeClient: client, h: h}
+}
+
+type turnReplayRuntime struct {
+	*edgefn.RuntimeClient
+	h *FunctionHandler
+}
+
+func (t *turnReplayRuntime) Deploy(ctx context.Context, req edgefn.DeployRequest) error {
+	projectID, fnID, ok := strings.Cut(req.ID, "__")
+	if !ok {
+		return t.RuntimeClient.Deploy(ctx, req)
+	}
+	ctx, release, err := t.h.turn(ctx, projectID, fnID)
+	if err != nil {
+		return err
+	}
+	defer release()
+	// A cold-start invoke or a deploy loaded it after this replay's set was built: that one is newer.
+	if seen, ok := t.h.replaySeen.take(req.ID); ok && t.h.loads.current(projectID+"/"+fnID) != seen {
+		return nil
+	}
+	fn, err := t.h.store.Get(projectID, fnID)
+	if err != nil {
+		return err
+	}
+	if fn == nil {
+		return nil // deleted since the replay was built
+	}
+	return t.h.deployStored(ctx, t.RuntimeClient, fn)
 }
 
 // cachedClient returns the project's cached client, or the shared client in

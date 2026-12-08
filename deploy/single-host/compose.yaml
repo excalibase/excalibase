@@ -490,6 +490,7 @@ services:
       FEATURE_APP_BLUE_GREEN: ${FEATURE_APP_BLUE_GREEN:-false}
       # Bills the warm second set of a blue-green switch to the credit; a single host is not metered, so it records nothing here (EXC-918).
       FEATURE_APP_SURGE_BILLING: ${FEATURE_APP_SURGE_BILLING:-false}
+      FEATURE_APP_CANARY: ${FEATURE_APP_CANARY:-false}
       # DocumentDB projects served to the engine as document databases (EXC-930).
       FEATURE_DOCUMENTDBENGINE: ${FEATURE_DOCUMENTDBENGINE:-false}
       FEATURE_FUNCTIONRUNTIMEDOCKER: ${FEATURE_FUNCTIONRUNTIMEDOCKER:-false}

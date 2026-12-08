@@ -264,3 +264,18 @@ Deno.test("createRequestWorkers derives its cap from the container memory when n
   pool.end("fn3", await fourth);
   assertEquals(pool.inUse, 0);
 });
+
+Deno.test({
+  name: "bootWorker evicts idle workers unless the module reported exactly idleEviction false",
+  async fn() {
+    for (const [reported, expected] of [[undefined, true], [false, false], ["off", true], [0, true]] as const) {
+      const booted = await bootWorker(specFor(`self.postMessage({ type: "ready", isolation: "warm", idleEviction: ${JSON.stringify(reported) ?? "undefined"} });`));
+      try {
+        assertEquals(booted.evictWhenIdle, expected, String(reported));
+      } finally {
+        booted.worker.terminate();
+      }
+    }
+  },
+  ...NO_SANITIZE,
+});

@@ -12,6 +12,7 @@ import { ADVISORS_NOTE } from '../../advisors/ProjectAdvisors';
 import { api } from '../../../api/client';
 
 vi.mock('../../../api/client', () => ({ api: { get: vi.fn(), post: vi.fn() } }));
+vi.mock('../../../hooks/useProjectRole', () => ({ useProjectRole: () => ({ role: 'developer', canDevelop: true, canAdmin: false, isLoading: false, failed: false }) }));
 vi.mock('../ProjectContainersSection', () => ({ ProjectContainersSection: () => <p>containers section</p> }));
 vi.mock('../../MetricsEndpointCard', () => ({ MetricsEndpointCard: () => <p>metrics endpoint</p> }));
 vi.mock('../../LogDrainsCard', () => ({ LogDrainsCard: () => <p>log drains</p> }));
@@ -79,20 +80,19 @@ describe('LogsV2', () => {
     serve({ '/provision/p1/logs': { logs: 'INFO started\nERROR boom\n' } });
     renderAt(<LogsV2 />);
     expect(h1('Logs')).toBeInTheDocument();
-    expect(await screen.findByText('ERROR boom')).toHaveClass('text-red-400');
-    fireEvent.change(screen.getByRole('searchbox', { name: 'Search logs' }), { target: { value: 'error' } });
-    expect(screen.queryByText('INFO started')).not.toBeInTheDocument();
+    expect(await screen.findByText('ERROR boom')).toHaveClass('min-w-0');
+    expect(screen.getByText('ERROR boom').parentElement).toHaveClass('text-red-400');
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search logs' }), { target: { value: 'zzz' } });
-    expect(screen.getByText('No matching log lines')).toBeInTheDocument();
+    expect(await screen.findByTestId('log-filtered-out')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: '24h' }));
-    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/provision/p1/logs?lines=500&since=24h'));
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/provision/p1/logs?lines=500&since=24h', expect.anything()));
     expect(screen.getByText('log drains')).toBeInTheDocument();
   });
 
   test('a failed load shows the server reason', async () => {
     serve({ '/provision/p1/logs': new Error('loki is down') });
     renderAt(<LogsV2 />);
-    expect(await screen.findByTestId('logs-error')).toHaveTextContent('loki is down');
+    expect(await screen.findByTestId('log-source-database')).toHaveTextContent('loki is down');
   });
 });
 

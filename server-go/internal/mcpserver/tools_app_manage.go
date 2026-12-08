@@ -27,7 +27,9 @@ type updateAppArgs struct {
 	PreDeployCommand        []string     `json:"pre_deploy_command,omitempty" jsonschema:"arguments that replace the image's CMD in a one-off container of the new image, run with the app's variables before a deploy switches, e.g. [\"npm\",\"run\",\"migrate\"]; if it fails the deploy stops and the previous one keeps serving; an empty list removes it"`
 	PreDeployTimeoutSeconds *int         `json:"pre_deploy_timeout_seconds,omitempty" jsonschema:"how long the pre-deploy command may run, 10 to 1800; 0 is the default of 300"`
 	DeployTimeoutSeconds    *int         `json:"deploy_timeout_seconds,omitempty" jsonschema:"how long a deploy may take to become healthy before it is marked failed and the previous deploy kept, 30 to 1800; 0 is the platform default"`
-	DeployStrategy          *string      `json:"deploy_strategy,omitempty" jsonschema:"how a deploy reaches traffic: rolling (the default) or blue-green, which starts the new version beside the old, switches all traffic at once when every copy is ready, and keeps the old copies warm for standby_minutes; blue-green needs the feature on and an app with no disk"`
+	DeployStrategy          *string      `json:"deploy_strategy,omitempty" jsonschema:"how a deploy reaches traffic: rolling (the default); blue-green, which starts the new version beside the old, switches all traffic at once when every copy is ready, and keeps the old copies warm for standby_minutes; or canary, where a few new copies take canary_percent of the traffic until promote_deploy or abort_deploy; both need their feature on and an app with no disk"`
+	CanaryPercent           *int         `json:"canary_percent,omitempty" jsonschema:"with deploy_strategy canary: the share of traffic, 1 to 50, the new version takes until promote_deploy or abort_deploy; it is reached by running new copies beside the app's, so it is rounded to what the copies give; 0 means one copy"`
+	CanaryHoldMinutes       *int         `json:"canary_hold_minutes,omitempty" jsonschema:"with deploy_strategy canary: how long, 5 to 120, a canary runs before it is aborted unless promoted; 0 means 30"`
 	StandbyMinutes          *int         `json:"standby_minutes,omitempty" jsonschema:"how long a blue-green switch keeps the old copies running; 0 is the platform default of 15 minutes, and the platform caps it (60 by default); the warm copies will be billed once surge billing is on"`
 	// databaseName names the project database database_env reads from; bind_app_database sets it.
 	databaseName   string
@@ -54,7 +56,8 @@ func (in updateAppArgs) changesApp() bool {
 }
 
 func (in updateAppArgs) changesDeployPolicy() bool {
-	return in.PreDeployCommand != nil || in.PreDeployTimeoutSeconds != nil || in.DeployTimeoutSeconds != nil || in.DeployStrategy != nil || in.StandbyMinutes != nil
+	return in.PreDeployCommand != nil || in.PreDeployTimeoutSeconds != nil || in.DeployTimeoutSeconds != nil || in.DeployStrategy != nil || in.StandbyMinutes != nil ||
+		in.CanaryPercent != nil || in.CanaryHoldMinutes != nil
 }
 
 func (in updateAppArgs) changesEnv() bool {
@@ -140,6 +143,12 @@ func patchApp(ctx context.Context, c *call, projectID, path string, in updateApp
 	}
 	if in.StandbyMinutes != nil {
 		body["standbyMinutes"] = *in.StandbyMinutes
+	}
+	if in.CanaryPercent != nil {
+		body["canaryPercent"] = *in.CanaryPercent
+	}
+	if in.CanaryHoldMinutes != nil {
+		body["canaryHoldMinutes"] = *in.CanaryHoldMinutes
 	}
 	if in.changesEnv() {
 		env, err := mergeEnv(current.Env, in.SetEnv, append(slices.Clone(in.RemoveEnv), in.DatabaseEnv...))
@@ -228,7 +237,7 @@ func deleteApp(ctx context.Context, c *call, in deleteAppArgs) (any, error) {
 }
 
 // strategyChoices are the values deploy_strategy takes; empty clears it back to the default.
-var strategyChoices = []any{"rolling", "blue-green", ""}
+var strategyChoices = []any{"rolling", "blue-green", "canary", ""}
 
 func (updateAppArgs) enums() map[string][]any {
 	return map[string][]any{"deploy_strategy": strategyChoices}

@@ -224,3 +224,23 @@ func TestOpenSurge_AWindowLongerThanADayIsRefusedAndADayIsRead(t *testing.T) {
 		t.Fatalf("windows = %+v: the day-long window covers the hour", got)
 	}
 }
+
+// A canary's own windows (EXC-919) and the warm set of its promote share a deploy: each is kept, and one ends where the next starts.
+func TestOpenSurge_ACanarysWindowsAndItsPromotesWarmSetFollowOneAnother(t *testing.T) {
+	store, org, project, app := surgeOrg(t, "sgcanary")
+	hour := surgeHour(t, store)
+	for i, key := range []string{"d-1/canary/1", "d-1/canary/2", "d-1"} {
+		if err := store.OpenSurge(context.Background(), surgeWindow(project, app, key, hour.Add(time.Duration(i*10)*time.Minute), 30*time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := windowsOf(t, store, org, hour, hour.Add(time.Hour))
+	if len(got) != 3 {
+		t.Fatalf("windows = %+v, want three", got)
+	}
+	for i, minutes := range []time.Duration{10, 10, 30} {
+		if length := got[i].To.Sub(got[i].From); length != minutes*time.Minute {
+			t.Errorf("window %d runs %v, want %v", i, length, minutes*time.Minute)
+		}
+	}
+}

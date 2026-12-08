@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
+	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/imagedigest"
 )
 
@@ -318,5 +320,65 @@ func TestImageWatcher_JitterSpreadsChecks(t *testing.T) {
 		if got < 0 || got > watchEvery/5 {
 			t.Fatalf("jitter %s outside [0, %s]", got, watchEvery/5)
 		}
+	}
+}
+
+// canaryWatchLab is a watched app that deploys by canary and has served resolvedDigest once.
+func canaryWatchLab(t *testing.T) *watchLab {
+	t.Helper()
+	lab := newWatchLab(t, func(app *apphost.App) {
+		app.Replicas, app.Tier, app.DeployStrategy = 3, domain.Standard, apphost.StrategyCanary
+	})
+	svc := lab.watcher.deploys
+	svc.SetFeatureFlags(features.NewStatic(features.AppBlueGreen, features.AppCanary))
+	if _, err := svc.DeployImage(context.Background(), deployTestProject, deployTestApp, "ghcr.io/acme/storefront:main", ciOrigin()); err != nil {
+		t.Fatal(err)
+	}
+	lab.pass(t, 0)
+	return lab
+}
+
+func (l *watchLab) latest(t *testing.T) *apphost.Deploy {
+	t.Helper()
+	latest, err := l.deploys.GetLatest(deployTestProject, deployTestApp)
+	if err != nil || latest == nil {
+		t.Fatalf("latest deploy %v, %v", latest, err)
+	}
+	return latest
+}
+
+func TestImageWatcher_AnAbortedCanaryIsNotDeployedAgainButANewerImageIs(t *testing.T) {
+	for name, abort := range map[string]func(*watchLab, string) error{
+		"asked": func(l *watchLab, id string) error {
+			_, err := l.watcher.deploys.AbortCanary(context.Background(), deployTestProject, deployTestApp, id)
+			return err
+		},
+		"hold ended": func(l *watchLab, _ string) error {
+			l.watcher.deploys.SweepCanaries(context.Background(), time.Now().Add(time.Hour))
+			return nil
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			lab := canaryWatchLab(t)
+			lab.resolver.digest = movedDigest
+			lab.pass(t, watchEvery)
+			canary := lab.latest(t)
+			if canary.Status != apphost.DeployStatusCanary || canary.Digest != movedDigest {
+				t.Fatalf("deploy %q %q, want the moved image as a canary", canary.Status, canary.Digest)
+			}
+			if err := abort(lab, canary.ID); err != nil {
+				t.Fatal(err)
+			}
+			lab.pass(t, 2*watchEvery)
+			if got := lab.latest(t); got.ID != canary.ID || got.Status != apphost.DeployStatusAborted {
+				t.Fatalf("the watcher deployed the aborted image again: %q %q", got.Status, got.Digest)
+			}
+			newer := "sha256:" + strings.Repeat("9", 64)
+			lab.resolver.digest = newer
+			lab.pass(t, 2*watchEvery)
+			if got := lab.latest(t); got.Digest != newer {
+				t.Fatalf("a newer image was not deployed: latest is %q", got.Digest)
+			}
+		})
 	}
 }

@@ -178,7 +178,7 @@ func (g *CrashGuard) sweepApp(ctx context.Context, inst *domain.DatabaseInstance
 		return
 	}
 	key := "app/" + app.ID
-	crashes := g.history(key).observe(states, g.config.Now())
+	crashes := g.history(key).observe(withoutCanary(states), g.config.Now())
 	if crashes < g.config.Threshold {
 		return
 	}
@@ -196,6 +196,18 @@ func (g *CrashGuard) sweepApp(ctx context.Context, inst *domain.DatabaseInstance
 	if g.config.Notifier != nil {
 		g.config.Notifier.AppStopped(ctx, inst, app, suspension)
 	}
+}
+
+// withoutCanary drops the containers of the app's canary (EXC-919): the canary sweep aborts a crashing canary,
+// and its crashes must never suspend the version that serves.
+func withoutCanary(states []k8s.ContainerCrash) []k8s.ContainerCrash {
+	kept := make([]k8s.ContainerCrash, 0, len(states))
+	for _, state := range states {
+		if !state.Canary {
+			kept = append(kept, state)
+		}
+	}
+	return kept
 }
 
 // sweepDatabases only reads and alerts: a database is never scaled or stopped.

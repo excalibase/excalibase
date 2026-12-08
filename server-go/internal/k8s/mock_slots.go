@@ -13,11 +13,13 @@ import (
 // the standby time of the one that does not serve. SlotErr makes an operation ("adopt", "apply", "flip",
 // "discard", "retire", "state") fail.
 type mockSlots struct {
-	live    map[string]AppSlot
-	deploys map[string]map[AppSlot]string
-	standby map[string]map[AppSlot]time.Time
-	stopped map[string]map[AppSlot]bool
-	SlotErr map[string]error
+	live      map[string]AppSlot
+	deploys   map[string]map[AppSlot]string
+	standby   map[string]map[AppSlot]time.Time
+	stopped   map[string]map[AppSlot]bool
+	canary    map[string]*MockCanary
+	noService map[string]bool
+	SlotErr   map[string]error
 }
 
 func slotKey(namespace, appName string) string { return namespace + "/" + appName }
@@ -84,9 +86,13 @@ func (m *MockClient) AppSlotState(_ context.Context, namespace string, app *apph
 	}
 	key := slotKey(namespace, app.Name)
 	state := AppSlotState{Live: m.liveOf(key), Deploys: map[AppSlot]string{}}
+	if canary := m.slots.canary[key]; canary != nil {
+		state.Canary, state.CanaryPhase = canary.Slot, canary.Phase
+	}
 	for slot, id := range m.slots.deploys[key] {
 		state.Deploys[slot] = id
 	}
+	state.NoService = m.slots.noService[key]
 	if _, tracked := state.Deploys[SlotBlue]; !tracked {
 		if workload := m.AppWorkloads[namespace+"/"+AppObjectName(app.Name)]; workload != nil && workload.Deployment != nil {
 			state.Deploys[SlotBlue] = workload.Deployment.Annotations[appDeployAnnotation]
@@ -162,6 +168,7 @@ func (m *MockClient) FlipAppSlot(_ context.Context, namespace string, workload *
 		return fmt.Errorf("flip app slot: the %s slot has no ready copies to take traffic", to)
 	}
 	m.slots.live[key] = to
+	delete(m.slots.canary, key)
 	if err := m.slots.SlotErr["flip-after-move"]; err != nil {
 		return err // traffic moved, but the old slot's stop time was not written
 	}
@@ -234,7 +241,7 @@ func (m *MockClient) RetireExpiredStandbys(_ context.Context, namespace string, 
 			continue
 		}
 		for slot, until := range slots {
-			if !now.Before(until) && slot != m.liveOf(key) {
+			if !now.Before(until) && slot != m.liveOf(key) && !m.isCanary(key, slot) {
 				delete(slots, slot)
 				m.markStopped(key, slot)
 				retired++
@@ -265,7 +272,7 @@ func (m *MockClient) MarkStandby(_ context.Context, namespace, appName, _ string
 		return err
 	}
 	key := slotKey(namespace, appName)
-	if slot == m.liveOf(key) {
+	if slot == m.liveOf(key) || m.isCanary(key, slot) {
 		return fmt.Errorf("the %s slot serves the app and cannot be given a time to stop", slot)
 	}
 	m.setStandby(key, slot, until)
@@ -306,7 +313,7 @@ func (m *MockClient) StampUnmarkedStandbys(_ context.Context, namespace string, 
 			continue
 		}
 		for slot := range slots {
-			if slot == m.liveOf(key) || m.slots.stopped[key][slot] {
+			if slot == m.liveOf(key) || m.slots.stopped[key][slot] || m.isCanary(key, slot) {
 				continue
 			}
 			if _, marked := m.slots.standby[key][slot]; !marked {
@@ -323,4 +330,11 @@ func (m *MockClient) UnmarkStandby(namespace, appName string, slot AppSlot) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	delete(m.slots.standby[slotKey(namespace, appName)], slot)
+}
+
+// SetNoService makes the app read as having no Service.
+func (m *MockClient) SetNoService(namespace, appName string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.slots.noService = map[string]bool{slotKey(namespace, appName): true}
 }

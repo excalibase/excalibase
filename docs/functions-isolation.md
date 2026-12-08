@@ -39,6 +39,27 @@ and at most `EXCALIBASE_MAX_QUEUED_REQUESTS` (default 4 per slot) may wait; past
 either the runtime answers `503` with `Retry-After: 1`. A bigger bundle costs
 more memory per worker.
 
+A warm function's worker does not stay forever. After `EXCALIBASE_WARM_IDLE_TTL_MS`
+(default 600000, ten minutes) with no request running and nothing heard from the
+worker (a log line or a call it makes counts), the runtime stops it, writes a line
+to the function's logs, and boots a new one on the next request, which starts with
+empty module state like a fresh deploy. A busy worker is never stopped. `0` turns
+eviction off for the whole runtime; a value that is not zero or a positive number
+stops the runtime from starting.
+
+A warm function that does quiet background work (a `setInterval` that fetches, an
+open outgoing WebSocket) looks idle and is stopped. To keep it running, declare it
+the way you declare `isolation`, with exactly this export:
+
+```js
+export const isolation = "warm";
+export const idleEviction = false;
+```
+
+Any other value is ignored. If the new worker fails to start, the failure is
+logged and requests get it for 3 seconds before another start is tried; deploying
+again clears the wait.
+
 The Cache API (`caches`) and nested workers (`Worker`) are not available in
 functions. Deleting a global is not a sandbox boundary, though: a worker made
 some other way starts with fresh globals. What actually turns the cache off is

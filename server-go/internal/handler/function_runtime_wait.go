@@ -163,32 +163,53 @@ func writeRedeployFailure(w http.ResponseWriter, projectID string, err error) {
 
 // invokeDeployed invokes fn and, when the runtime no longer holds it (a
 // restarted pod before the periodic replay reaches it), deploys it again
-// from the store and invokes once more.
+// from the store and invokes once more. A load another invoke just made is used
+// instead of loading again; if the runtime lost that one too (it restarted again),
+// the second miss loads it for certain.
 func (h *FunctionHandler) invokeDeployed(ctx context.Context, client *edgefn.RuntimeClient, fn *edgefn.Function, req edgefn.InvokeRequest) (*edgefn.InvokeResponse, error) {
+	key := fn.ProjectID + "/" + fn.ID
+	seen := h.loads.current(key)
 	resp, err := client.Invoke(ctx, fn.RuntimeID(), req)
-	if !errors.Is(err, edgefn.ErrFunctionNotDeployed) {
-		return resp, err
+	for attempt := 0; errors.Is(err, edgefn.ErrFunctionNotDeployed) && attempt < 2; attempt++ {
+		log.Printf("function %s is not in its runtime; deploying it again", fn.RuntimeID())
+		if err := h.redeployFunction(ctx, client, fn, seen); err != nil {
+			return nil, fmt.Errorf("redeploy %s: %w", fn.RuntimeID(), err)
+		}
+		seen = h.loads.current(key)
+		resp, err = client.Invoke(ctx, fn.RuntimeID(), req)
 	}
-	log.Printf("function %s is not in its runtime; deploying it again", fn.RuntimeID())
-	if err := h.redeployFunction(ctx, client, fn); err != nil {
-		return nil, fmt.Errorf("redeploy %s: %w", fn.RuntimeID(), err)
-	}
-	return client.Invoke(ctx, fn.RuntimeID(), req)
+	return resp, err
 }
 
-// redeployFunction sends fn to the runtime as replay does: stored source,
-// the project's secrets and its egress.
-func (h *FunctionHandler) redeployFunction(ctx context.Context, client *edgefn.RuntimeClient, fn *edgefn.Function) error {
-	if err := h.containerGate.CheckProject(ctx, fn.ProjectID); err != nil {
+// redeployFunction sends the stored function to the runtime as replay does: stored source, the project's secrets and
+// its egress, behind any change of the function in flight and read after it (EXC-31). seen is the load count from before
+// the invoke that found the function missing: if it moved, someone loaded it meanwhile and this one does not. When the
+// lease table cannot be reached the load goes ahead under this replica's own queue, as it did before the turn existed.
+func (h *FunctionHandler) redeployFunction(ctx context.Context, client *edgefn.RuntimeClient, listed *edgefn.Function, seen uint64) error {
+	if err := h.containerGate.CheckProject(ctx, listed.ProjectID); err != nil {
 		return err
 	}
-	env, err := h.deployEnv(ctx, fn.ProjectID)
+	turnCtx, release, err := h.turn(ctx, listed.ProjectID, listed.ID)
+	if errors.Is(err, ErrTurnUnavailable) {
+		log.Printf("WARN: %v: loading %s under this replica's queue alone", err, listed.RuntimeID())
+		turnCtx, release, err = h.turnOnThisReplica(ctx, listed.ProjectID, listed.ID)
+	}
 	if err != nil {
 		return err
 	}
-	code, err := fn.BundleWith(h.sharedFilesFor(fn.ProjectID))
-	if err != nil {
-		return fmt.Errorf("bundle: %w", err)
+	defer release()
+	ctx = turnCtx
+	// Another invoke, a replay or a deploy loaded the function while this one waited: use that one. A secret changed
+	// meanwhile is not lost by this, because the change redeploys the functions itself, on its own turn.
+	if h.loads.current(listed.ProjectID+"/"+listed.ID) != seen {
+		return nil
 	}
-	return client.Deploy(ctx, deployRequestFor(fn, code, env, h.workerEgressHosts(fn.ProjectID)))
+	fn, err := h.store.Get(listed.ProjectID, listed.ID)
+	if err != nil {
+		return err
+	}
+	if fn == nil {
+		return edgefn.ErrFunctionNotDeployed
+	}
+	return h.deployStored(ctx, client, fn)
 }

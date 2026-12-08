@@ -49,6 +49,8 @@ func appMoreRouteCases() []routeCase {
 		routeRedeployApp(),
 		routeSwitchBackApp(),
 		routeSwitchBackAppRestart(),
+		routePromoteDeploy(),
+		routeAbortDeploy(),
 		routeListAppDomains(),
 		routeAddAppDomain(),
 		routeVerifyAppDomain(),

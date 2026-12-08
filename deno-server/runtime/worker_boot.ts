@@ -27,11 +27,30 @@ export interface BootedWorker {
   worker: Worker;
   metadataExports: unknown;
   isolation: Isolation;
+  // False only when the module exports `idleEviction = false`; any other value is ignored, as for isolation.
+  evictWhenIdle: boolean;
 }
 
 // UserCodeError is a deploy refused because of the function's own code (it
 // does not load, or breaks the handler contract): the caller's 400, not ours.
 export class UserCodeError extends Error {}
+
+// WorkerInitTimeout is a worker that never answered in time. Alone it says nothing about the cause (a slow host
+// and a function that waits at its top level look the same), so every caller that boots a worker for a request keeps
+// its old answer. Only the deploy check turns it into the caller's 400, with deployTimeoutReason.
+export class WorkerInitTimeout extends Error {
+  constructor(readonly initTimeoutMs: number) {
+    super("worker init timeout");
+  }
+}
+
+/** What the deploy check tells the caller when the load did not finish in time: what was seen, not why. */
+export function deployTimeoutReason(initTimeoutMs: number): string {
+  const limit = initTimeoutMs < 1000 ? `${initTimeoutMs} ms` : `${Math.round(initTimeoutMs / 1000)} seconds`;
+  return `the function did not finish loading within ${limit}, so this version was not put live. ` +
+    `Its top-level code runs at every deploy, so keep it short and do not wait on the network there. ` +
+    `If the cause was a slow host or a package that was not downloaded yet, deploy again.`;
+}
 
 export function terminateQuietly(worker: Worker, what: string): void {
   try {
@@ -73,12 +92,13 @@ export async function bootWorker(spec: WorkerSpec): Promise<BootedWorker> {
   // handshake so a failed HTTP callback never blocks the deploy.
   let metadataExports: unknown = null;
   let isolation: Isolation = "request";
+  let evictWhenIdle = true;
 
   await new Promise<void>((resolve, reject) => {
     const timeout = setTimeout(() => {
       // Terminate the orphan so we don't leak it on init failure.
       terminateQuietly(worker, "on init timeout");
-      reject(new Error("worker init timeout"));
+      reject(new WorkerInitTimeout(spec.initTimeoutMs));
     }, spec.initTimeoutMs);
     worker.onmessage = (e) => {
       if (e.data?.type === "metadata") {
@@ -100,6 +120,7 @@ export async function bootWorker(spec: WorkerSpec): Promise<BootedWorker> {
       if (e.data?.type === "ready") {
         clearTimeout(timeout);
         isolation = e.data.isolation === "warm" ? "warm" : "request";
+        evictWhenIdle = e.data.idleEviction !== false;
         resolve();
       }
     };
@@ -113,7 +134,7 @@ export async function bootWorker(spec: WorkerSpec): Promise<BootedWorker> {
       reject(new Error(err.message ?? "worker init error"));
     };
   }).finally(() => URL.revokeObjectURL(workerUrl));
-  return { worker, metadataExports, isolation };
+  return { worker, metadataExports, isolation, evictWhenIdle };
 }
 
 /** Give a worker the function's permanent message and error handlers. */

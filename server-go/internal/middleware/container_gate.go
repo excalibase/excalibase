@@ -12,7 +12,7 @@ import (
 // under /apps/ is closed to a limited account until someone decides it
 // starts nothing (EXC-899). Reads and DELETE never start a container.
 var appsMayWrite = regexp.MustCompile(
-	`^/api/projects/[^/]+/apps/[^/]+/(pause|disk|secrets/[^/]+|domains(/.*)?|git/sign-in)/?$`)
+	`^/api/projects/[^/]+/apps/[^/]+/(pause|disk|secrets/[^/]+|domains(/.*)?|git/sign-in|deploys/[^/]+/abort)/?$`)
 
 // Writes that run tenant code in a container but sit outside /apps/: a
 // template deploy makes apps, a site build runs in a build Job, and a function
