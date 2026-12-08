@@ -303,19 +303,42 @@ func (r *Runtime) setAlias(ctx context.Context, project, id, alias string, want 
 	if endpoint != nil && slices.Contains(endpoint.Aliases, alias) == want {
 		return nil
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	var moveErr error
 	if endpoint != nil {
-		if err := r.engine.NetworkDisconnect(ctx, net, id, true); err != nil && !notMember(err) {
-			return fmt.Errorf("move %s off the network: %w", id, err)
-		}
+		moveErr = r.takeOffNetwork(ctx, net, id)
 	}
 	settings := &network.EndpointSettings{}
 	if want {
 		settings.Aliases = []string{alias}
 	}
-	if err := r.engine.NetworkConnect(ctx, net, id, settings); err != nil {
-		return fmt.Errorf("put %s back on the network: %w", id, err)
+	// A caller that ends now must not leave the container off its network. Nor must a disconnect that failed: it may
+	// have worked and only its answer been lost.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), aliasStepLimit)
+	defer cancel()
+	err = r.engine.NetworkConnect(ctx, net, id, settings)
+	if moveErr != nil && err != nil && alreadyMember(err) {
+		return moveErr // it never left, so it keeps the aliases and the cap it had
+	}
+	if err != nil {
+		return errors.Join(moveErr, fmt.Errorf("put %s back on the network: %w", id, err))
 	}
 	return r.capAgain(ctx, id)
+}
+
+// aliasStepLimit bounds taking a container off its network, and putting it back, apart from the caller's own deadline.
+const aliasStepLimit = time.Minute
+
+// takeOffNetwork outlives its caller: a request cut half way could still be carried out after the container was put back.
+func (r *Runtime) takeOffNetwork(ctx context.Context, net, id string) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), aliasStepLimit)
+	defer cancel()
+	if err := r.engine.NetworkDisconnect(ctx, net, id, true); err != nil && !notMember(err) {
+		return fmt.Errorf("move %s off the network: %w", id, err)
+	}
+	return nil
 }
 
 // capAgain sets the plan's egress cap again on a container that was taken off its network and put back: its

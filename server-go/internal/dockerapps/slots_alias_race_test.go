@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/docker/docker/api/types/container"
+	"github.com/docker/docker/api/types/network"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 )
 
@@ -151,4 +153,70 @@ func TestAliasLock_IsPerAppAndEndsWithTheCaller(t *testing.T) {
 	if !errors.Is(err, context.DeadlineExceeded) || !h.routedTo("dep-2") {
 		t.Fatalf("flip past a held lock: %v", err)
 	}
+}
+
+// cutEngine ends the caller during the disconnect, and refuses calls whose context has ended, as a real engine's client does.
+type cutEngine struct {
+	Engine
+	cut func()
+	// failure is what the disconnect answers although the container was taken off.
+	failure error
+}
+
+func (e *cutEngine) NetworkDisconnect(ctx context.Context, name, ref string, force bool) error {
+	err := e.Engine.NetworkDisconnect(ctx, name, ref, force)
+	e.cut()
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return errors.Join(err, e.failure)
+}
+
+func (e *cutEngine) NetworkConnect(ctx context.Context, name, ref string, settings *network.EndpointSettings) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return e.Engine.NetworkConnect(ctx, name, ref, settings)
+}
+
+func (e *cutEngine) ContainerInspect(ctx context.Context, ref string) (container.InspectResponse, error) {
+	if ctx.Err() != nil {
+		return container.InspectResponse{}, ctx.Err()
+	}
+	return e.Engine.ContainerInspect(ctx, ref)
+}
+
+func TestSetAlias_ACallerThatEndsMidMoveLeavesTheContainerOnItsNetwork(t *testing.T) {
+	for name, failure := range map[string]error{"disconnected": nil, "disconnected, but the answer was lost": errors.New("EOF")} {
+		t.Run(name, func(t *testing.T) {
+			h, _ := servedBlueGreen(t, time.Now().Add(48*time.Hour))
+			h.rt.aliasWork.Wait()
+			alias, err := h.rt.serviceAlias("web")
+			if err != nil {
+				t.Fatal(err)
+			}
+			id := h.containerOf("dep-2").id
+			ctx, cancel := context.WithCancel(context.Background())
+			h.rt.engine = &cutEngine{Engine: h.rt.engine, cut: cancel, failure: failure}
+			if err := h.rt.setAlias(ctx, testProject, id, alias, false); err != nil {
+				t.Errorf("the move was finished, so it is no error: %v", err)
+			}
+			if !slices.Contains(h.containerOf("dep-2").networks, testNet) {
+				t.Fatal("the container was left off its project's network")
+			}
+		})
+	}
+}
+
+// A caller that has already ended starts no move.
+func TestSetAlias_AnEndedCallerTakesNothingOffTheNetwork(t *testing.T) {
+	h, _ := servedBlueGreen(t, time.Now().Add(48*time.Hour))
+	h.rt.aliasWork.Wait()
+	alias, _ := h.rt.serviceAlias("web")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := h.rt.setAlias(ctx, testProject, h.containerOf("dep-2").id, alias, false); !errors.Is(err, context.Canceled) {
+		t.Errorf("err %v, want canceled", err)
+	}
+	h.wantAliasOn("after a move that never started", "dep-2")
 }
