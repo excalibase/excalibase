@@ -13,6 +13,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 cosign="${COSIGN:-cosign}"
 trivy="${TRIVY:-trivy}"
 inspect="${INSPECT:-docker buildx imagetools inspect --raw}"
+jq="${JQ:-jq}"
 issuer=https://token.actions.githubusercontent.com
 : "${GITHUB_WORKFLOW_REF:?GITHUB_WORKFLOW_REF required}" "${GITHUB_REPOSITORY:?GITHUB_REPOSITORY required}"
 if [ "$GITHUB_WORKFLOW_REF" != "$GITHUB_REPOSITORY/.github/workflows/release.yml@refs/heads/main" ]; then
@@ -42,17 +43,21 @@ while read -r repository digest _; do
     echo "would sign $ref and attest its SBOM"
     continue
   fi
-  platforms=$($inspect "$ref" | jq '[.manifests[]? | select(.platform.os != "unknown")] | length')
+  # Fail closed: a failed or empty or odd answer from the registry must never end in a signature.
+  index=$($inspect "$ref" </dev/null) || { echo "::error::could not read $ref from the registry"; exit 1; }
+  platforms=$(printf '%s' "$index" | "$jq" -e 'if type == "object" then [.manifests[]? | select(.platform.os != "unknown")] | length else error("not an object") end') \
+    || { echo "::error::$ref: the registry's answer is not an image index or manifest"; exit 1; }
+  case "$platforms" in '' | *[!0-9]*) echo "::error::$ref: platform count '$platforms' is not a number"; exit 1 ;; esac
   if [ "$platforms" -gt 1 ]; then
     echo "::error::$ref has $platforms platforms; one SBOM would describe only one of them"
     exit 1
   fi
   sbom="$work/sbom-$(printf '%s' "$ref" | tr '/:@' '___').spdx.json"
   # From RUNNER_TEMP, so a trivy.yaml or .trivyignore in the checkout cannot shape the SBOM (as the CVE scan does).
-  (cd "$work" && "$trivy" image --quiet --image-src remote --ignorefile /dev/null --platform linux/amd64 --format spdx-json --output "$sbom" "$ref")
-  "$cosign" sign --yes "$ref"
-  "$cosign" attest --yes --type spdxjson --predicate "$sbom" "$ref"
-  "$cosign" verify --certificate-identity "$identity" --certificate-oidc-issuer "$issuer" "$ref" >/dev/null
-  "$cosign" verify-attestation --type spdxjson --certificate-identity "$identity" --certificate-oidc-issuer "$issuer" "$ref" >/dev/null
+  (cd "$work" && "$trivy" image --quiet --image-src remote --ignorefile /dev/null --platform linux/amd64 --format spdx-json --output "$sbom" "$ref" </dev/null)
+  "$cosign" sign --yes "$ref" </dev/null
+  "$cosign" attest --yes --type spdxjson --predicate "$sbom" "$ref" </dev/null
+  "$cosign" verify --certificate-identity "$identity" --certificate-oidc-issuer "$issuer" "$ref" </dev/null >/dev/null
+  "$cosign" verify-attestation --type spdxjson --certificate-identity "$identity" --certificate-oidc-issuer "$issuer" "$ref" </dev/null >/dev/null
   echo "signed $ref"
 done < "$plan"

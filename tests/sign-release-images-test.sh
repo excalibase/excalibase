@@ -80,6 +80,37 @@ check "and nothing is signed for it" "$(grep -c '^cosign sign' "$CALLS")" 0
 INDEX='{"schemaVersion":2,"config":{}}' run "excalibase/provisioning $D1 1.9.1\n"
 check "a single image manifest is fine" "$status" 0
 
+# The platform check fails closed: a failed or empty or odd answer from the registry never ends in a signature.
+printf '#!/usr/bin/env bash\nexit 3\n' > "$work/inspect-fails"; chmod +x "$work/inspect-fails"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$work/inspect-empty"; chmod +x "$work/inspect-empty"
+printf '#!/usr/bin/env bash\necho "<html>rate limited</html>"\n' > "$work/inspect-html"; chmod +x "$work/inspect-html"
+printf '#!/usr/bin/env bash\necho "[1,2]"\n' > "$work/inspect-array"; chmod +x "$work/inspect-array"
+printf '#!/usr/bin/env bash\necho abc\n' > "$work/jq-odd"; chmod +x "$work/jq-odd"
+for name in inspect-fails inspect-empty inspect-html inspect-array; do
+  INSPECT_OVERRIDE="$work/$name"; export INSPECT_OVERRIDE
+  CALLS="$work/calls"; : > "$CALLS"; printf 'excalibase/provisioning %s 1.9.1\n' "$D1" > "$work/plan"; status=0
+  COSIGN="$work/cosign" TRIVY="$work/trivy" INSPECT="$INSPECT_OVERRIDE" GITHUB_REPOSITORY=excalibase/excalibase GITHUB_WORKFLOW_REF=excalibase/excalibase/.github/workflows/release.yml@refs/heads/main \
+    RUNNER_TEMP="$work" bash "$script" "$work/plan" >"$work/out" 2>&1 || status=$?
+  check "$name: refused" "$status" 1
+  check "$name: nothing signed" "$(grep -c '^cosign sign' "$CALLS")" 0
+done
+unset INSPECT_OVERRIDE
+CALLS="$work/calls"; : > "$CALLS"; status=0
+JQ="$work/jq-odd" COSIGN="$work/cosign" TRIVY="$work/trivy" INSPECT="$work/inspect" GITHUB_REPOSITORY=excalibase/excalibase GITHUB_WORKFLOW_REF=excalibase/excalibase/.github/workflows/release.yml@refs/heads/main \
+  RUNNER_TEMP="$work" bash "$script" "$work/plan" >"$work/out" 2>&1 || status=$?
+check "a platform count that is not a number is refused" "$status" 1
+check "and nothing is signed for it" "$(grep -c '^cosign sign' "$CALLS")" 0
+
+# A command that reads stdin must not swallow the rest of the plan.
+printf '#!/usr/bin/env bash\ncat >/dev/null\necho "cosign $*" >> "$CALLS"\nexit 0\n' > "$work/cosign-greedy"; chmod +x "$work/cosign-greedy"
+printf '#!/usr/bin/env bash\ncat >/dev/null\necho "trivy $*" >> "$CALLS"; out=""; while [ $# -gt 0 ]; do [ "$1" = --output ] && out=$2; shift; done; echo {} > "$out"\n' > "$work/trivy-greedy"; chmod +x "$work/trivy-greedy"
+printf '#!/usr/bin/env bash\ncat >/dev/null\nprintf "%%s" "$DEFAULT_INDEX"\n' > "$work/inspect-greedy"; chmod +x "$work/inspect-greedy"
+CALLS="$work/calls"; : > "$CALLS"; export CALLS; status=0
+printf 'excalibase/provisioning %s 1.9.1\nexcalibase/studio %s 1.9.1\nexcalibase/excalibase-auth %s 1.9.1\n' "$D1" "$D2" "$D1" > "$work/plan"
+COSIGN="$work/cosign-greedy" TRIVY="$work/trivy-greedy" INSPECT="$work/inspect-greedy" GITHUB_REPOSITORY=excalibase/excalibase GITHUB_WORKFLOW_REF=excalibase/excalibase/.github/workflows/release.yml@refs/heads/main \
+  RUNNER_TEMP="$work" bash "$script" "$work/plan" >"$work/out" 2>&1 || status=$?
+check "commands that read stdin leave no image unsigned" "$(grep -c '^cosign sign ' "$CALLS")" 3
+
 run "excalibase/provisioning 1.9.1 1.9.1\n"
 check "a tag where a digest belongs is refused" "$status" 1
 check "nothing was signed" "$(grep -c '^cosign' "$CALLS")" 0
