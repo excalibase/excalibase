@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/docker/docker/api/types/container"
+
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 )
 
@@ -175,15 +177,21 @@ func TestCanary_TheDrainRemovesAnIdleSlotWhenItFires(t *testing.T) {
 func TestCanary_TheSharedRouteDropsACopyThatStopsAnswering(t *testing.T) {
 	h, _ := openedCanary(t)
 	route := h.route()
-	for _, want := range []string{"fail_duration ", "max_fails ", "lb_try_duration "} {
+	for _, want := range []string{"lb_try_duration ", "lb_retry_match "} {
 		if !strings.Contains(route, want) {
-			t.Errorf("route %q has no %q: a crashed canary keeps its share until the next sweep", route, strings.TrimSpace(want))
+			t.Errorf("route %q has no %q: a crashed canary fails its share of requests until the next sweep", route, strings.TrimSpace(want))
+		}
+	}
+	// One request that makes a copy drop its connection, tried on each in turn, would take the whole app out.
+	for _, never := range []string{"fail_duration", "max_fails"} {
+		if strings.Contains(route, never) {
+			t.Errorf("route %q has %q: the app's own copies would be taken out of its route", route, never)
 		}
 	}
 	if err := h.rt.CloseCanary(context.Background(), testDB, "web", slotTestApp); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(h.route(), "fail_duration") {
+	if strings.Contains(h.route(), "lb_") {
 		t.Errorf("route %q: a route with no canary keeps its plain form", h.route())
 	}
 }
@@ -343,5 +351,115 @@ func TestCanary_TheDrainRemovesOnlyTheClosedCanarysCopies(t *testing.T) {
 	}
 	if h.containerOf("dep-3") == nil {
 		t.Error("the drain removed a newer deploy's copies")
+	}
+}
+
+func scaledTo(deployID string, replicas int32, workload *k8s.AppWorkload) k8s.CanaryScale {
+	return k8s.CanaryScale{DeployID: deployID, Slot: k8s.SlotGreen, Replicas: replicas, Workload: workload}
+}
+
+// The canary's version is the image its copies run: pulling could be refused, or bring what the tag names by now.
+func TestCanary_ScalePullsNothing(t *testing.T) {
+	for name, replicas := range map[string]int{"no copy is needed": 1, "copies are made": 3} {
+		t.Run(name, func(t *testing.T) {
+			h, _ := openedCanary(t)
+			running := h.containerOf("dep-2").config.Image
+			h.engine.pullErr[running] = "denied"
+			err := h.rt.ScaleCanary(context.Background(), testDB, "web", slotTestApp, scaledTo("dep-2", int32(replicas), slotWorkloadOf(t, "dep-2", k8s.SlotGreen, replicas)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			copies := mustList(t, h, "dep-2")
+			if len(copies) != replicas {
+				t.Errorf("%d copies, want %d", len(copies), replicas)
+			}
+			for _, c := range copies {
+				if c.ImageID != fakeImageID(running) {
+					t.Errorf("copy runs %q, the canary %q", c.Image, running)
+				}
+			}
+		})
+	}
+}
+
+func TestCanary_ScaleRefusesACanaryWithNoCopyToTakeTheImageFrom(t *testing.T) {
+	h, _ := openedCanary(t)
+	if err := h.rt.retire(context.Background(), mustList(t, h, "dep-2")); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.rt.ScaleCanary(context.Background(), testDB, "web", slotTestApp, scaledTo("dep-2", 2, slotWorkloadOf(t, "dep-2", k8s.SlotGreen, 2))); err == nil {
+		t.Error("made copies of an image nothing runs")
+	}
+}
+
+func mustList(t *testing.T, h *harness, deployID string) []container.Summary {
+	t.Helper()
+	list, err := h.rt.listApps(context.Background(), labelDeploy, deployID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return list
+}
+
+func (h *harness) pending() *pendingDeploy {
+	h.t.Helper()
+	record, err := h.rt.recordNow(testProject, slotTestApp)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return record.Pending
+}
+
+func TestCanary_AnAbortMidPromoteRemovesEveryCopy(t *testing.T) {
+	h, _ := openedCanaryWith(t, func(o *Options) { o.AliasDrain = 100 * time.Millisecond })
+	ctx := context.Background()
+	if err := h.rt.ScaleCanary(ctx, testDB, "web", slotTestApp, scaledTo("dep-2", 3, slotWorkloadOf(t, "dep-2", k8s.SlotGreen, 3))); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.rt.CloseCanary(ctx, testDB, "web", slotTestApp); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.rt.DiscardAppSlot(ctx, testDB, "web", slotTestApp, k8s.SlotGreen); err != nil {
+		t.Fatal(err)
+	}
+	h.rt.aliasWork.Wait()
+	if left := mustList(t, h, "dep-2"); len(left) != 0 {
+		t.Errorf("%d copies of the aborted canary still run", len(left))
+	}
+	if pending := h.pending(); pending != nil {
+		t.Errorf("pending %+v: the app's name is never moved while a deploy is under way", pending)
+	}
+}
+
+func TestCanary_AScaleBackWithNothingToRemoveLeavesNoDeployUnderWay(t *testing.T) {
+	h, _ := openedCanary(t)
+	ctx := context.Background()
+	if err := h.rt.ScaleCanary(ctx, testDB, "web", slotTestApp, scaledTo("dep-2", 1, slotWorkloadOf(t, "dep-2", k8s.SlotGreen, 1))); err != nil {
+		t.Fatal(err)
+	}
+	if h.pending() == nil {
+		t.Fatal("a promote waits on the deploy under way, copies or none to make")
+	}
+	if err := h.rt.ScaleCanary(ctx, testDB, "web", slotTestApp, scaledTo("dep-2", 1, nil)); err != nil {
+		t.Fatal(err)
+	}
+	if pending := h.pending(); pending != nil || len(mustList(t, h, "dep-2")) != 1 {
+		t.Errorf("pending %+v", pending)
+	}
+}
+
+func TestCanary_ACloseLeavesAnotherSlotsDeployUnderWay(t *testing.T) {
+	h, _ := openedCanary(t)
+	if err := h.rt.updateRecord(testProject, slotTestApp, func(record *appRecord) error {
+		record.Pending = &pendingDeploy{Deploy: "dep-3"}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.rt.CloseCanary(context.Background(), testDB, "web", slotTestApp); err != nil {
+		t.Fatal(err)
+	}
+	if h.pending() == nil {
+		t.Error("the close forgot a deploy that is not the canary's")
 	}
 }

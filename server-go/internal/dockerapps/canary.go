@@ -36,10 +36,11 @@ type canaryClosed struct {
 	Deploy string    `json:"deploy,omitempty"`
 }
 
-// canaryProxyBlock makes the edge stop sending requests to a copy that refuses a connection, for a while, and
-// retry the request on another: a crashed canary loses its share at once, not at the next sweep. Only failed
-// connections count, so an app that answers 5xx is never taken out of its own route.
-const canaryProxyBlock = " {\n\tfail_duration 30s\n\tmax_fails 1\n\tlb_try_duration 5s\n}"
+// canaryProxyBlock makes the edge try another copy when one refuses the connection, so a crashed canary fails only what
+// it was answering until the sweep ends it. Nothing else is tried again (lb_retry_match matches no request), and no copy
+// is marked down: the edge counts a connection closed unanswered as a failure, so a request that crashes its handler,
+// tried on each copy in turn, would take the whole app out.
+const canaryProxyBlock = " {\n\tlb_try_duration 5s\n\tlb_try_interval 50ms\n\tlb_retry_match {\n\t\tnot path *\n\t}\n}"
 
 // canarySlot is the slot a canary holds, "" for none.
 func (r *appRecord) canarySlot() string {
@@ -108,9 +109,17 @@ func (r *Runtime) CloseCanary(_ context.Context, namespace, _, appID string) err
 		if record.canaryRouted() {
 			record.CanaryClosed = &canaryClosed{Slot: record.Canary.Slot, At: time.Now(), Deploy: record.Canary.Deploy}
 		}
+		record.forgetPending(record.canarySlot())
 		record.Canary = nil
 		return nil
 	})
+}
+
+// forgetPending drops a deploy under way in the slot: a promote's copies coming up, when the canary ends first.
+func (r *appRecord) forgetPending(slot string) {
+	if slot != "" && r.Pending != nil && r.Pending.Slot == slot {
+		r.Pending = nil
+	}
 }
 
 // draining reports whether slot holds a closed canary the edge may still send requests to.
@@ -176,7 +185,7 @@ func (r *Runtime) removeDrained(ctx context.Context, project, appID, slot string
 
 // ScaleCanary runs replicas copies of the live canary's deploy in its slot. New copies are not routed: only a
 // flip sends them traffic, so a promote that does not get ready changes nothing. Copies past replicas, newest
-// first, are removed, but never one the route names.
+// first, are removed, but never one the route names. With no workload it only removes copies.
 func (r *Runtime) ScaleCanary(ctx context.Context, namespace, _, appID string, scale k8s.CanaryScale) error {
 	deployID, replicas, workload := scale.DeployID, scale.Replicas, scale.Workload
 	name, project, err := r.canaryScope(namespace, scale.Slot)
@@ -194,7 +203,7 @@ func (r *Runtime) ScaleCanary(ctx context.Context, namespace, _, appID string, s
 	if err != nil {
 		return err
 	}
-	if int(replicas) < len(held) {
+	if scale.Workload == nil || int(replicas) < len(held) {
 		return r.shrinkCanary(ctx, record, held, int(replicas))
 	}
 	return r.growCanary(ctx, namespace, workload, deployID, name, held, int(replicas))
@@ -202,20 +211,18 @@ func (r *Runtime) ScaleCanary(ctx context.Context, namespace, _, appID string, s
 
 func (r *Runtime) shrinkCanary(ctx context.Context, record *appRecord, held []container.Summary, replicas int) error {
 	slices.SortFunc(held, func(a, b container.Summary) int { return replicaOf(a) - replicaOf(b) })
-	extra := where(held[replicas:], func(c container.Summary) bool { return !slices.Contains(record.Canary.Serving, nameOf(c)) })
+	extra := where(held[min(replicas, len(held)):], func(c container.Summary) bool { return !slices.Contains(record.Canary.Serving, nameOf(c)) })
 	if err := r.retire(ctx, extra); err != nil {
 		return err
 	}
 	return r.updateRecord(record.Project, record.AppID, func(fresh *appRecord) error {
-		if fresh.Pending != nil && fresh.Pending.Slot == record.Canary.Slot {
-			fresh.Pending = nil
-		}
+		fresh.forgetPending(record.Canary.Slot)
 		return nil
 	})
 }
 
 func (r *Runtime) growCanary(ctx context.Context, namespace string, workload *k8s.AppWorkload, deployID, slot string, held []container.Summary, replicas int) error {
-	if workload == nil || workload.Deployment == nil {
+	if workload.Deployment == nil {
 		return errors.New("scale canary: nothing rendered")
 	}
 	spec, err := r.prepareSpec(ctx, namespace, workload)
@@ -226,9 +233,12 @@ func (r *Runtime) growCanary(ctx context.Context, namespace string, workload *k8
 		return fmt.Errorf("scale canary: the workload is not deploy %s in the %s slot", deployID, slot)
 	}
 	spec.Slot, spec.NoAlias, spec.Replicas = slot, true, replicas
-	if spec, err = r.imageToRun(ctx, spec); err != nil {
-		return err
+	// What the canary runs, never a pull: that could be refused, or bring what the tag names by now.
+	running := slices.IndexFunc(held, func(c container.Summary) bool { return c.Labels[labelDeploy] == deployID && c.ImageID != "" })
+	if running < 0 {
+		return fmt.Errorf("%w: the canary has no copy left to take its image from", k8s.ErrAppRollout)
 	}
+	spec.Image, spec.Pull = held[running].ImageID, nil
 	if err := r.updateRecord(spec.Project, spec.AppID, func(record *appRecord) error {
 		record.Pending = &pendingDeploy{Deploy: deployID, Replicas: replicas, Slot: slot}
 		return nil

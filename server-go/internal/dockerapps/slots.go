@@ -471,9 +471,7 @@ func (r *Runtime) removeIdleSlot(ctx context.Context, namespace, appID string, s
 		return err
 	}
 	return r.updateRecord(project, appID, func(record *appRecord) error {
-		if record.Pending != nil && record.Pending.Slot == name {
-			record.Pending = nil
-		}
+		record.forgetPending(name)
 		if record.canarySlot() == name {
 			record.Canary = nil
 		}
