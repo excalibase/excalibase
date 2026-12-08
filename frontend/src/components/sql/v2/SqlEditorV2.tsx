@@ -18,6 +18,7 @@ import { useAuthStore } from '../../../stores/auth-store';
 import { ResultPanel } from '../ResultPanel';
 import { SqlAdvicePanel } from '../SqlAdvicePanel';
 import { BackfillPanel } from '../BackfillPanel';
+import type { StartBackfill } from '../../../types/backfill';
 import { useFeatureEnabled } from '../../../hooks/useDeploymentMode';
 import { selectedOrWhole } from '../../../utils/editorSelection';
 import { SqlEngineNote } from '../SqlEngineNote';
@@ -69,6 +70,7 @@ function SqlWorkbench({ projectId, scope }: { readonly projectId: string; readon
   const blocked = readOnlyReason(role);
   const canRun = canDevelop && !execute.isPending;
   const backfills = useFeatureEnabled('backfill').enabled && canDevelop;
+  const [backfillOffer, setBackfillOffer] = useState<StartBackfill | null>(null);
 
   const schemaMap = useMemo(() => Object.fromEntries((tables.data ?? []).map((table) => [table.name, [] as string[]])), [tables.data]);
 
@@ -215,9 +217,10 @@ function SqlWorkbench({ projectId, scope }: { readonly projectId: string; readon
               onUseSafe={(safeQuery) => { execute.dismiss(); replaceText(safeQuery); }}
               onRunAnyway={() => execute.runHeld(runHandlers)}
               onDismiss={execute.dismiss}
+              onRunAsBackfill={backfills ? (offer) => { execute.dismiss(); setBackfillOffer(offer); } : undefined}
             />
           )}
-          {backfills && <BackfillPanel projectId={projectId} getSql={() => selectedOrWhole(view.current)} />}
+          {backfills && <BackfillPanel projectId={projectId} getSql={() => selectedOrWhole(view.current)} offer={backfillOffer} />}
           <div aria-live="polite">{activeTab?.result && <ResultPanel result={activeTab.result} />}</div>
         </section>
       </div>

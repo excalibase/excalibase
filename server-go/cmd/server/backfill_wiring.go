@@ -31,6 +31,7 @@ const (
 // ones a stopped process left running.
 func newBackfillHandler(ctx context.Context, cfg config.AppConfig, schema *handler.SchemaHandler, platformDB *sql.DB) *handler.BackfillHandler {
 	jobs := pgstore.NewBackfillJobs(platformDB)
+	schema.OfferBackfill(backfillOffered(cfg))
 	backfills := handler.NewBackfillHandler(schema, jobs, cfg.ProjectDBLockTimeout)
 	manager := backfill.NewManager(ctx, jobs, backfills.Target,
 		backfill.Options{LockBackoff: backfillLockBackoff, MaxBackoff: backfillMaxBackoff}, backfillsPerProject)
@@ -70,4 +71,10 @@ func mountBackfills(r chi.Router, backfills *handler.BackfillHandler, flags feat
 	writer.Post("/backfills", backfills.Start)
 	writer.Post("/backfills/{jobId}/stop", backfills.Stop)
 	writer.Post("/backfills/{jobId}/continue", backfills.Resume)
+}
+
+// backfillOffered is whether advice may offer the batched backfill: it is asked each time, so turning the
+// feature on or off takes effect without a restart of the offer.
+func backfillOffered(cfg config.AppConfig) func() bool {
+	return func() bool { return features.Enabled(context.Background(), cfg.Features(), features.Backfill) }
 }

@@ -101,6 +101,13 @@ severity and a safe sequence in `expand`, `migrate` and `contract`. `checked: fa
 nothing is claimed either way. The tool needs a Developer and a write-capable token, like the route, so a read-only
 connection is not offered it. It works on Postgres and MySQL projects.
 
+An `UPDATE` or `DELETE` that nothing narrows (no `WHERE`, or one with no equality or `IN` list) is flagged `bulk_write_locks_rows`: it holds its
+locks until it has gone through the whole table. While `FEATURE_BACKFILL` is on, an `UPDATE` the backfill helper accepts also carries
+`backfill`, the request `start_backfill` takes (`{"sql": ..., "batchSize": 1000, "pauseMs": 0}`) prefilled from the statement. Nothing
+runs it: Studio's SQL editor shows "Run as batched backfill", which opens the backfill panel with the statement for you to confirm, and an
+agent passes the same values to `start_backfill`. With the feature off the finding is the plain warning, with no `backfill`. A `DELETE`
+gets the warning only: the helper runs UPDATEs.
+
 It also names the GraphQL fields and REST endpoints a change breaks (codes starting `api_`, with `graphql` and `rest`
 lists): a dropped or renamed table or column, a changed GraphQL type, a newly required input and a relationship field
 that goes away. A statement it cannot read comes back as an `api_unchecked` note, and nothing is claimed about it.
