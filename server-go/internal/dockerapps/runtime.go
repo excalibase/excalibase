@@ -122,6 +122,8 @@ type Runtime struct {
 	execScan    ExecDiskScan
 	// probeMu serialises making the probe volume.
 	probeMu sync.Mutex
+	// aliasLocks holds a lock per app over deciding which copies answer to its name and moving it (see lockAliases).
+	aliasLocks sync.Map
 	// networkMu serialises making, remaking and removing project networks.
 	networkMu sync.Mutex
 	// isolation is what VerifyEngine found about project networks and the host (EXC-676).
