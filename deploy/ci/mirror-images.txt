@@ -26,6 +26,7 @@ postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4
 postgres:18@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
 rancher/k3s:v1.31.6-k3s1@sha256:654b028f2d213cf1ba28b4c69ed41bada00796a9c4b065c0a21bc93ac36fc49b
 testcontainers/ryuk:0.13.0
+
 # Single-host boot shards: Docker in Docker and the fence checks
 alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc
 docker:27-dind
@@ -33,6 +34,7 @@ docker:28-dind
 docker:29-dind
 python:3.12-alpine
 python:3.13-alpine
+
 # Single-host boot shards: the compose file and what the journeys start
 busybox:1.37.0@sha256:bdf57e528e45e4433820e045b29b4597825a1c9e38353532d90a01445013f82e
 caddy:2.11@sha256:4851e54a46b206517c574821bb5cc67f170d2156041e9fbc4c9193b45e84a75b
@@ -58,6 +60,7 @@ node@sha256:0a7108bf6c7bf5de370ffb1a3ed6be93d405b43ff159f681a8d18c0e2bc2e402
 paketobuildpacks/ubuntu-noble-run:0.0.138@sha256:3af16be0ed95c43c46a92e81b95ab68544ef8169c6be6026169889ad5c6d6ef0
 rustfs/rc:v0.1.36@sha256:ab024bfebee49a750ce886b4c70963ccd9ddaa03f491704a90710641d7a26699
 rustfs/rustfs:1.0.1@sha256:1803faef57627e2d9c2e7d89d655d712ddded5389040054987163043fecb6a3c
+
 # Dockerfile base images
 alpine:3.24
 alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
@@ -66,9 +69,11 @@ golang:1.27.4-alpine
 nginx:1.29-alpine@sha256:5616878291a2eed594aee8db4dade5878cf7edcb475e59193904b198d9b830de
 node:20-alpine
 node:22-alpine
+
 # Images the live and integration tests start through Docker or k3s
 pgsty/minio:RELEASE.2026-08-04T00-00-00Z@sha256:b6bfe7239bfc83fb90d31612d9704d86039dd714f7904b3f1ad68f211e602372
 valkey/valkey@sha256:2d04268dfa26ab31cfa3fdc538866e76438b2d00e41db41b8cb86d780ac5a416
+
 # k3s system images the k3d smoke cluster pulls (k3s-images.txt of rancher/k3s:v1.31.6-k3s1)
 rancher/klipper-helm:v0.9.4-build20250113
 rancher/klipper-lb:v0.4.10
@@ -78,6 +83,7 @@ rancher/mirrored-library-busybox:1.36.1
 rancher/mirrored-library-traefik:2.11.20
 rancher/mirrored-metrics-server:v0.7.2
 rancher/mirrored-pause:3.6
+
 # Images the live k3s tests deploy into their clusters
 excalibase/deno-runtime:main-a5d6148@sha256:6fef932ecda5e78ecd2fbff79d9ffa5c40061506baaae8ca8d14955b1a6f62c4
 mongo:7@sha256:41e8195b2791692695e1dc9bd21cd51d0a3af05fff8ace9304a5c1acf94f1ae1
