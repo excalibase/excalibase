@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -87,6 +88,7 @@ func TestReconcileIsSafeBesideMembershipWrites(t *testing.T) {
 	}
 
 	stop := make(chan struct{})
+	var inserted atomic.Int64
 	var reconciles, writers sync.WaitGroup
 	reconciles.Add(1)
 	go func() {
@@ -96,10 +98,12 @@ func TestReconcileIsSafeBesideMembershipWrites(t *testing.T) {
 			case <-stop:
 				return
 			default:
-				if _, err := store.ReconcileIAMMirror(context.Background()); err != nil {
+				drift, err := store.ReconcileIAMMirror(context.Background())
+				if err != nil {
 					t.Errorf("reconcile: %v", err)
 					return
 				}
+				inserted.Add(int64(drift.Missing))
 			}
 		}
 	}()
@@ -119,6 +123,9 @@ func TestReconcileIsSafeBesideMembershipWrites(t *testing.T) {
 	close(stop)
 	reconciles.Wait()
 
+	if inserted.Load() == 0 {
+		t.Fatal("the reconcile never inserted a mirror row, so no insert overlapped a delete")
+	}
 	if bad := mirrorMismatches(t, store, owner); bad != 0 {
 		t.Fatalf("%d memberships touched by a writer disagree with their mirror before the final reconcile", bad)
 	}
@@ -163,6 +170,8 @@ func churnUsers(t *testing.T, store *Store) {
 				return
 			}
 		}
+		// Drift every round, so the reconcile's insert has something to race the delete for.
+		execWithoutTriggers(t, store, `DELETE FROM iam_attachments WHERE user_id = $1`, id)
 		if err := store.DeleteUser(ctx, id); err != nil {
 			t.Errorf("delete %s: %v", id, err)
 			return

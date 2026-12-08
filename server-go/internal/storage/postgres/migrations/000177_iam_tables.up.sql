@@ -34,9 +34,9 @@ CREATE TABLE IF NOT EXISTS iam_attachments (
     CHECK (source <> 'mirror' OR (managed_policy IS NOT NULL AND scope = '*'))
 );
 
--- old-binary-safe: an index on the new table
+-- old-binary-safe: an index on the new table; mirror rows have their own index below, so a mirror row never clashes with an iam row
 CREATE UNIQUE INDEX IF NOT EXISTS iam_attachments_one_per_policy
-    ON iam_attachments (org_id, user_id, COALESCE(managed_policy, custom_policy_id), scope);
+    ON iam_attachments (org_id, user_id, COALESCE(managed_policy, custom_policy_id), scope) WHERE source = 'iam';
 -- old-binary-safe: an index on the new table; a person has one mirror row per org
 CREATE UNIQUE INDEX IF NOT EXISTS iam_attachments_one_mirror
     ON iam_attachments (org_id, user_id) WHERE source = 'mirror';
