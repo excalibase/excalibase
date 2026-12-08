@@ -177,7 +177,7 @@ func (scan *roleScan) roleUsesAt(info *types.Info, node ast.Node) []string {
 			return roleNamesAgainst(info, n.Args...)
 		}
 	case *ast.CompositeLit:
-		return mapKeyRoleNames(info, n)
+		return append(mapKeyRoleNames(info, n), grantsLiteral(info, n)...)
 	}
 	return nil
 }
@@ -267,6 +267,16 @@ func mapKeyRoleNames(info *types.Info, lit *ast.CompositeLit) []string {
 		return found
 	}
 	return nil
+}
+
+// grantsLiteral flags grants written out by hand: they answer for a role no
+// membership row holds.
+func grantsLiteral(info *types.Info, lit *ast.CompositeLit) []string {
+	named, ok := types.Unalias(info.Types[lit].Type).(*types.Named)
+	if !ok || len(lit.Elts) == 0 || named.Obj().Name() != "Grants" || named.Obj().Pkg().Name() != "membership" {
+		return nil
+	}
+	return []string{"Grants built from a role"}
 }
 
 // roleReadProblems compares what the scan found with what is allowed: a read
