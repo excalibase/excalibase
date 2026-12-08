@@ -170,7 +170,7 @@ export type DeployStrategy = '' | 'rolling' | 'blue-green' | 'canary';
 // How a deploy reached traffic (EXC-918): the kind it ran as, where it is, and why a strategy was not used.
 export interface StrategyReport {
   kind: 'rolling' | 'blue-green' | 'canary';
-  phase?: 'preparing' | 'standby' | 'switched' | 'retired' | 'aborted' | 'canary';
+  phase?: 'preparing' | 'standby' | 'switched' | 'retired' | 'aborted' | 'canary' | 'promoting';
   standbyUntil?: string;
   // The deploy whose copies stay warm in the other slot: the one a switch back goes to.
   standbyDeployId?: string;
@@ -182,6 +182,8 @@ export interface StrategyReport {
   canaryCopies?: number;
   canaryUntil?: string;
   abortReason?: string;
+  // Why the last promote did not finish, or finished without its route.
+  promoteError?: string;
 }
 
 // How a deploy went beyond its status (EXC-907): where it stopped, what the
@@ -542,7 +544,9 @@ export const useDeploys = (projectId: string, appId: string, pollMs: number, lim
     enabled: !!projectId && !!appId,
     refetchInterval: (query) => {
       const newest = query.state.data?.[0];
-      return newest && isDeployInProgress(newest.status) ? pollMs : false;
+      // A canary still moves: it is promoted, aborted or ended by itself.
+      const moving = newest && (isDeployInProgress(newest.status) || newest.status === 'canary');
+      return moving ? pollMs : false;
     },
   });
 

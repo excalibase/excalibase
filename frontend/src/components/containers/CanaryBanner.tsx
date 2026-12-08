@@ -21,6 +21,7 @@ export function CanaryBanner({ deploy }: { readonly deploy: Deploy }) {
   const strategy = deploy.spec?.report?.strategy;
   const until = strategy?.canaryUntil ? new Date(strategy.canaryUntil).toLocaleTimeString() : '';
   const copies = strategy?.canaryCopies ?? 1;
+  const promoting = strategy?.phase === 'promoting';
   return (
     <div
       className="space-y-2 rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2"
@@ -29,12 +30,19 @@ export function CanaryBanner({ deploy }: { readonly deploy: Deploy }) {
       <p className="text-sm text-text-primary">
         Canary: the new version takes about {strategy?.canaryPercent ?? '?'}% of the traffic, from{' '}
         {copies} {copies === 1 ? 'copy' : 'copies'} beside the ones that serve.
-        {until && ` Unless promoted, it is aborted by itself at ${until}.`} A visitor&apos;s open
+        {promoting &&
+          " It is being promoted: its copies grow to the app's count, then all traffic moves to it. Abort still stops it."}
+        {!promoting && until && ` Unless promoted, it is aborted by itself at ${until}.`} A visitor&apos;s open
         connection stays on the copy it reached.
       </p>
-      {canDevelop && asking === null && (
+      {strategy?.promoteError && (
+        <p className="text-sm text-red-400" data-testid="canary-promote-failed">
+          The last promote did not finish: {strategy.promoteError}.
+        </p>
+      )}
+      {canDevelop && (asking === null || promoting) && (
         <div className="flex items-center gap-2">
-          {promoteOffered && (
+          {promoteOffered && !promoting && (
             <button
               type="button"
               className={primaryButton}
@@ -56,7 +64,7 @@ export function CanaryBanner({ deploy }: { readonly deploy: Deploy }) {
           </button>
         </div>
       )}
-      {canDevelop && asking !== null && (
+      {canDevelop && asking !== null && !promoting && (
         <div className="flex items-center justify-between gap-3">
           <p className="text-sm text-text-primary">
             Send all traffic to the new version? Its copies grow to the app&apos;s count first; the

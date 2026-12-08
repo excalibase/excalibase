@@ -70,6 +70,7 @@ function mount(deploy: Deploy) {
       <DeployReportPanel deploy={deploy} />
     </QueryClientProvider>,
   );
+  return client;
 }
 
 describe('CanaryBanner (EXC-919)', () => {
@@ -99,6 +100,41 @@ describe('CanaryBanner (EXC-919)', () => {
         headers: { 'If-Match': '9' },
       }),
     );
+  });
+
+  test('a promote under way says so, offers no second one and can still be aborted', async () => {
+    config(true);
+    const deploy = canaryDeploy();
+    deploy.spec!.report!.strategy!.phase = 'promoting';
+    const client = mount(deploy);
+    expect(await screen.findByTestId('canary-banner')).toHaveTextContent(/being promoted/i);
+    expect(screen.getByTestId('canary-banner')).not.toHaveTextContent(/aborted by itself/i);
+    // An absent Promote must not be just one whose config has not loaded.
+    await waitFor(() => {
+      expect(api.get).toHaveBeenCalledWith('/config');
+      expect(client.isFetching()).toBe(0);
+    });
+    expect(screen.getByTestId('canary-abort')).toBeEnabled();
+    expect(screen.queryByTestId('canary-promote-ask')).toBeNull();
+  });
+
+  test('a promote that did not finish says why and can be asked again', async () => {
+    config(true);
+    const deploy = canaryDeploy();
+    deploy.spec!.report!.strategy!.promoteError = 'the copies did not all get ready';
+    mount(deploy);
+    expect(await screen.findByTestId('canary-promote-ask')).toBeInTheDocument();
+    expect(screen.getByTestId('canary-promote-failed')).toHaveTextContent(/did not all get ready/);
+  });
+
+  test('a promoted canary whose route was not written says so', () => {
+    config(true);
+    const deploy = canaryDeploy('succeeded');
+    deploy.spec = {
+      report: { strategy: { kind: 'canary', phase: 'standby', promoteError: 'deploy again to write it' } },
+    };
+    mount(deploy);
+    expect(screen.getByTestId('strategy-line')).toHaveTextContent(/deploy again to write it/);
   });
 
   test('abort works even after the install switched canary off', async () => {
