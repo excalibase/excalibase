@@ -210,7 +210,12 @@ func (r *Runtime) FlipAppSlot(ctx context.Context, namespace string, workload *k
 	if err != nil {
 		return err
 	}
-	if err := r.setSlotAliases(ctx, spec, names, true); err != nil {
+	release, err := r.lockAliases(ctx, spec.Project, spec.AppID)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if err := r.nameRouted(ctx, spec, names); err != nil {
 		return err
 	}
 	err = r.updateRecord(spec.Project, spec.AppID, func(record *appRecord) error {
@@ -248,29 +253,30 @@ func (r *Runtime) takeAliasAfterDrain(spec containerSpec) {
 	go func() {
 		defer r.aliasWork.Done()
 		time.Sleep(r.opts.AliasDrain)
-		record, err := r.recordNow(spec.Project, spec.AppID)
-		if err == nil && record != nil && record.Pending == nil {
-			err = r.reconcileAliases(context.Background(), record, time.Now())
-		}
-		if err != nil {
+		if err := r.reconcileAliases(context.Background(), spec.Project, spec.AppID, time.Now()); err != nil {
 			r.warn("app %s: the copies that stopped serving still answer to the app's name, the sweep will fix it: %v", spec.AppID, err)
 		}
 	}()
 }
 
-// setSlotAliases gives the app's name on the project network to the copies named routed (add), or takes it off
-// every other copy of the app (not add). Connecting an endpoint again is how an engine changes its aliases.
-func (r *Runtime) setSlotAliases(ctx context.Context, spec containerSpec, routed []string, add bool) error {
+// nameRouted gives the app's name on the project network to the copies named routed. The caller holds lockAliases.
+func (r *Runtime) nameRouted(ctx context.Context, spec containerSpec, routed []string) error {
+	copies, err := r.listApps(ctx, labelProject, spec.Project, labelApp, spec.AppID)
+	if err != nil {
+		return err
+	}
+	return r.setSlotAliases(ctx, spec, copies, routed, true)
+}
+
+// setSlotAliases gives the app's name on the project network to those of copies named routed (add), or takes it off
+// the others (not add). Connecting an endpoint again is how an engine changes its aliases.
+func (r *Runtime) setSlotAliases(ctx context.Context, spec containerSpec, copies []container.Summary, routed []string, add bool) error {
 	alias, err := r.serviceAlias(spec.AppName)
 	if err != nil {
 		return err
 	}
-	list, err := r.listApps(ctx, labelProject, spec.Project, labelApp, spec.AppID)
-	if err != nil {
-		return err
-	}
 	var failures []error
-	for _, summary := range list {
+	for _, summary := range copies {
 		if slices.Contains(routed, nameOf(summary)) == add {
 			failures = append(failures, r.setAlias(ctx, spec.Project, summary.ID, alias, add))
 		}
@@ -278,7 +284,22 @@ func (r *Runtime) setSlotAliases(ctx context.Context, spec containerSpec, routed
 	return errors.Join(failures...)
 }
 
-// setAlias makes one container answer, or not, to the app's name on its project's network.
+// lockAliases takes the app's alias lock, so deciding from the record which copies answer to the app's name and moving
+// it is one step. It is held across engine calls, so it is per app and waiting for it ends with ctx. Take it before r.mu
+// (updateRecord, recordNow) and never while holding r.mu or networkMu.
+func (r *Runtime) lockAliases(ctx context.Context, project, appID string) (func(), error) {
+	held, _ := r.aliasLocks.LoadOrStore(project+"."+appID, make(chan struct{}, 1))
+	lock := held.(chan struct{})
+	select {
+	case lock <- struct{}{}:
+		return func() { <-lock }, nil
+	case <-ctx.Done():
+		return nil, fmt.Errorf("wait for the app's name to move: %w", ctx.Err())
+	}
+}
+
+// setAlias makes one container answer, or not, to the app's name on its project's network. The caller holds lockAliases:
+// a second move between the disconnect and the connect would make that connect find the endpoint there.
 func (r *Runtime) setAlias(ctx context.Context, project, id, alias string, want bool) error {
 	net := r.networkName(project)
 	inspect, err := r.engine.ContainerInspect(ctx, id)
@@ -292,19 +313,42 @@ func (r *Runtime) setAlias(ctx context.Context, project, id, alias string, want 
 	if endpoint != nil && slices.Contains(endpoint.Aliases, alias) == want {
 		return nil
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	var moveErr error
 	if endpoint != nil {
-		if err := r.engine.NetworkDisconnect(ctx, net, id, true); err != nil && !notMember(err) {
-			return fmt.Errorf("move %s off the network: %w", id, err)
-		}
+		moveErr = r.takeOffNetwork(ctx, net, id)
 	}
 	settings := &network.EndpointSettings{}
 	if want {
 		settings.Aliases = []string{alias}
 	}
-	if err := r.engine.NetworkConnect(ctx, net, id, settings); err != nil {
-		return fmt.Errorf("put %s back on the network: %w", id, err)
+	// A caller that ends now must not leave the container off its network. Nor must a disconnect that failed: it may
+	// have worked and only its answer been lost.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), aliasStepLimit)
+	defer cancel()
+	err = r.engine.NetworkConnect(ctx, net, id, settings)
+	if moveErr != nil && err != nil && alreadyMember(err) {
+		return moveErr // it never left, so it keeps the aliases and the cap it had
+	}
+	if err != nil {
+		return errors.Join(moveErr, fmt.Errorf("put %s back on the network: %w", id, err))
 	}
 	return r.capAgain(ctx, id)
+}
+
+// aliasStepLimit bounds taking a container off its network, and putting it back, apart from the caller's own deadline.
+const aliasStepLimit = time.Minute
+
+// takeOffNetwork outlives its caller: a request cut half way could still be carried out after the container was put back.
+func (r *Runtime) takeOffNetwork(ctx context.Context, net, id string) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), aliasStepLimit)
+	defer cancel()
+	if err := r.engine.NetworkDisconnect(ctx, net, id, true); err != nil && !notMember(err) {
+		return fmt.Errorf("move %s off the network: %w", id, err)
+	}
+	return nil
 }
 
 // capAgain sets the plan's egress cap again on a container that was taken off its network and put back: its
@@ -324,21 +368,33 @@ func (r *Runtime) capAgain(ctx context.Context, id string) error {
 	return nil
 }
 
-// reconcileAliases puts the app's name on the copies the record routes to and, once the drain has passed,
-// takes it off the warm ones.
-func (r *Runtime) reconcileAliases(ctx context.Context, record *appRecord, now time.Time) error {
-	spec := containerSpec{Project: record.Project, AppID: record.AppID, AppName: record.AppName}
-	if err := r.setSlotAliases(ctx, spec, record.Serving, true); err != nil {
+// aliasMoveLimit bounds one reconcile of an app's name, so an engine that hangs does not hold the app's lock for ever.
+const aliasMoveLimit = 2 * time.Minute
+
+// reconcileAliases puts the app's name on the copies the record routes to and, once the drain has passed, takes it
+// off the warm ones. An app that is deploying is left alone.
+func (r *Runtime) reconcileAliases(ctx context.Context, project, appID string, now time.Time) error {
+	ctx, cancel := context.WithTimeout(ctx, aliasMoveLimit)
+	defer cancel()
+	release, err := r.lockAliases(ctx, project, appID)
+	if err != nil {
 		return err
 	}
-	if now.Before(record.AliasMoveAfter) {
-		return nil
-	}
-	// A flip since the record was read changed what is routed: the name is taken off nothing then.
-	if fresh, err := r.recordNow(record.Project, record.AppID); err != nil || fresh == nil || !slices.Equal(fresh.Serving, record.Serving) {
+	defer release()
+	// Listed before the record is read: a rolling deploy takes no alias lock, and its copies are not in this list.
+	copies, err := r.listApps(ctx, labelProject, project, labelApp, appID)
+	if err != nil {
 		return err
 	}
-	return r.setSlotAliases(ctx, spec, record.Serving, false)
+	record, err := r.recordNow(project, appID)
+	if err != nil || record == nil || record.Pending != nil {
+		return err
+	}
+	spec := containerSpec{Project: project, AppID: appID, AppName: record.AppName}
+	if err := r.setSlotAliases(ctx, spec, copies, record.Serving, true); err != nil || now.Before(record.AliasMoveAfter) {
+		return err
+	}
+	return r.setSlotAliases(ctx, spec, copies, record.Serving, false)
 }
 
 // markOutgoing drops the stop time of the slot that serves from now on and gives the one that stopped serving
@@ -538,7 +594,7 @@ func (r *Runtime) RetireExpiredStandbys(ctx context.Context, namespace string, n
 	var failures []error
 	for _, record := range records {
 		if len(record.Standby) > 0 && record.Pending == nil {
-			if err := r.reconcileAliases(ctx, record, now); err != nil {
+			if err := r.reconcileAliases(ctx, record.Project, record.AppID, now); err != nil {
 				failures = append(failures, fmt.Errorf(errAppFailure, record.AppID, err))
 			}
 		}

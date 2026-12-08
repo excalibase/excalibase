@@ -97,17 +97,17 @@ func TestPostgresMoreRulesLeaveTheSafeFormsClean(t *testing.T) {
 
 // A new enum value cannot be used until the script that adds it commits.
 func TestEnumValueIsFlaggedOnlyWhenLaterStatementsFollowIt(t *testing.T) {
-	findings := Analyze(Postgres, "ALTER TYPE status ADD VALUE 'shipped'; UPDATE orders SET s = 'shipped'")
+	findings := Analyze(Postgres, "ALTER TYPE status ADD VALUE 'shipped'; UPDATE orders SET s = 'shipped' WHERE id = 1")
 	if len(findings) != 1 || findings[0].Code != CodeEnumValueInTransaction || findings[0].Statement != 1 {
 		t.Fatalf("got %+v", findings)
 	}
 	if findings[0].SafeSQL != "ALTER TYPE status ADD VALUE 'shipped'" || !findings[0].RunOutsideTransaction {
 		t.Errorf("safe=%q outside=%v", findings[0].SafeSQL, findings[0].RunOutsideTransaction)
 	}
-	if got := SafeScript("ALTER TYPE status ADD VALUE 'shipped'; UPDATE orders SET s = 'shipped'", findings); got != "" {
+	if got := SafeScript("ALTER TYPE status ADD VALUE 'shipped'; UPDATE orders SET s = 'shipped' WHERE id = 1", findings); got != "" {
 		t.Errorf("a script that must be split has no single safe version, got %q", got)
 	}
-	if findings := Analyze(Postgres, "UPDATE orders SET s = 'a'; ALTER TYPE status ADD VALUE 'shipped'"); len(findings) != 0 {
+	if findings := Analyze(Postgres, "UPDATE orders SET s = 'a' WHERE id = 1; ALTER TYPE status ADD VALUE 'shipped'"); len(findings) != 0 {
 		t.Errorf("the last statement flagged: %v", codes(findings))
 	}
 }

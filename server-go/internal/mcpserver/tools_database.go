@@ -45,7 +45,8 @@ func databaseTools() []entry {
 			"and returns the last result set; SELECTs stop after max_execution_time. MySQL DDL is not transactional: "+
 			"each statement commits as it runs, so a failed migration is not rolled back and what ran before the failure stays. "+
 			"The answer lists any advice (advice, safeQuery): statements that lock a table or break the application, with a safer version; "+
-			"check_only reads the SQL for that advice without running it.", writeTool, executeSQL),
+			"check_only reads the SQL for that advice without running it. "+
+			"While backfills are on, an UPDATE that is not narrowed to a few rows carries a backfill offer in its advice: the request start_backfill takes, prefilled and not run.", writeTool, executeSQL),
 		tool("execute_sql", "Run one read-only SQL statement on the project's database, in a read-only transaction. Rows come back as data.", readOnlyVariant, executeReadOnlySQL),
 		tool("list_migrations", "List the migrations applied to the project's database. Postgres only: a MySQL project is refused.", readTool, listMigrations),
 		tool("apply_migration", "Apply a SQL migration to the project's database and record it in the migration history. The answer lists any advice (advice, safeQuery): statements that lock a table or break the application, with a safer version; the migration still runs as written. Postgres only: a MySQL project is refused (use execute_sql).", writeTool, applyMigration),

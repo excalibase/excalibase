@@ -2253,6 +2253,7 @@ Off until `FEATURE_SELFHEAL=true` (Helm `env.FEATURE_SELFHEAL`, or `.env` on a s
 - A teardown whose backup purge failed (`BACKUPS_PENDING_DELETE`) is purged again by the rollback sweep, every 5 minutes at first and doubling to an hour, under the project lease. The admin `POST /backups/purge` still works.
 - A project stuck in `PAUSING` or `RESUMING` is retried on every plan, and also with `EXCALIBASE_AUTOPAUSE_ENABLED=false`; the sweep then judges no project idle. The wait between tries is kept on the project row, as before.
 - After `EXCALIBASE_SELFHEAL_ALERT_AFTER` failed attempts (default 5) a CRITICAL platform alert is raised, `selfheal.stuck:<project>` or `selfheal.retry:<project>`, and mailed to the platform admins like the backup-credential alert. It closes when the project recovers or is gone. Retries go on at the ceiling after the alert.
+- `EXCALIBASE_DELETION_SWEEP_INTERVAL_SECONDS` (default 900, at least 5) is how often due project deletions and due backup purges are looked for. A deletion finishes at the next sweep after its grace period; a test host sets a short one.
 - A pause or resume that did not settle tells the customer "we are retrying automatically" instead of asking them to retry.
 
 The purge retry's attempt count lives in the process, so a restart or a new leader delays the alert by at most its limit and never raises a false one.
@@ -2288,10 +2289,15 @@ against the plan budget, which sums every database of the organisation whatever 
 that does not fit is refused with the numbers (needed, left, plan allows) and nothing is written. There is no cap on
 the count: the smallest database is the floor.
 
-**Boot refuses `FEATURE_MULTI_DATABASE=true` for now.** A second database has no namespace of its own until the
-namespace lifecycle lands (PR 3), so admitting one would build it outside the fence. The single-host compose file
-passes the variable through (default `false`). The chart value `features.multiDatabase` is a follow-up chart PR in
-excalibase-service.
+**Where a second database lives.** On Kubernetes it gets a namespace of its own, fenced to the project's apps by
+network policy. On a single host it is a container on the shared tenant bridge like any database (the host firewall
+drops what one tenant sends another, and its traffic to metadata and private ranges), and it joins its project's own
+network, beside the first database and the project's apps; nothing else joins that network. An app names it by its
+database name and is given its own login. A recreated database (an upgrade, an in-place restore) comes back on the
+project's network within the 30-second reconcile; a deleted one is gone from it with its container. Unlike Kubernetes,
+the databases of one project share that network, so the second database can open a connection to the first and to
+the project's apps (each still needs its own login). The single-host compose file passes the variable through
+(default `false`). The chart value `features.multiDatabase` is a follow-up chart PR in excalibase-service.
 
 ## Read replicas (EXC-956, `FEATURE_READREPLICAS`, off by default)
 

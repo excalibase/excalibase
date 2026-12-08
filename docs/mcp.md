@@ -90,6 +90,24 @@ It flags, on Postgres: `CREATE INDEX` without `CONCURRENTLY`; `ADD CONSTRAINT` (
 `CREATE INDEX` that does not name an `ALGORITHM`, adding an `AUTO_INCREMENT` column or a `FULLTEXT` index, `DROP TABLE`,
 and `DROP`, `RENAME` or `CHANGE` of a column. The guides are `docs/schema-changes-postgres.md` and `docs/schema-changes-mysql.md`.
 
+### `check_schema_change`
+
+Ask what a change would break in the GraphQL and REST API before you make it. Pass `changes`, a list of
+`{op, table, column?, newName?, dataType?}` where `op` is `drop_table`, `rename_table`, `drop_column`, `rename_column`,
+`set_column_type`, `set_not_null` or `drop_default`. Nothing runs: it calls `POST /api/schema/{id}/api-impact`, which reads the
+schema the API is generated from. The answer has `breaking`, `checked`, `findings` (the GraphQL fields in `graphql` and the
+REST endpoints in `rest`, with `severity`; finding `statement` n is change n) and `plan`: one entry per change with its
+severity and a safe sequence in `expand`, `migrate` and `contract`. `checked: false` means the schema could not be read, so
+nothing is claimed either way. The tool needs a Developer and a write-capable token, like the route, so a read-only
+connection is not offered it. It works on Postgres and MySQL projects.
+
+An `UPDATE` or `DELETE` that nothing narrows (no `WHERE`, or one with no equality or `IN` list) is flagged `bulk_write_locks_rows`: it holds its
+locks until it has gone through the whole table. While `FEATURE_BACKFILL` is on, an `UPDATE` the backfill helper accepts also carries
+`backfill`, the request `start_backfill` takes (`{"sql": ..., "batchSize": 1000, "pauseMs": 0}`) prefilled from the statement. Nothing
+runs it: Studio's SQL editor shows "Run as batched backfill", which opens the backfill panel with the statement for you to confirm, and an
+agent passes the same values to `start_backfill`. With the feature off the finding is the plain warning, with no `backfill`. A `DELETE`
+gets the warning only: the helper runs UPDATEs.
+
 It also names the GraphQL fields and REST endpoints a change breaks (codes starting `api_`, with `graphql` and `rest`
 lists): a dropped or renamed table or column, a changed GraphQL type, a newly required input and a relationship field
 that goes away. A statement it cannot read comes back as an `api_unchecked` note, and nothing is claimed about it.
@@ -108,6 +126,7 @@ DDL that a function or procedure runs is invisible to the checker, so calling on
 | `get_graphql_schema` | the tables, columns and foreign keys the API is generated from, plus the introspection command |
 | `generate_typescript_types` | `GET /api/schema/{id}/tables` and each table's columns |
 | `execute_sql` | `POST /api/schema/{id}/query`; read-only: `GET /api/schema/{id}/query?sql=` |
+| `check_schema_change` | `POST /api/schema/{id}/api-impact` (reads the catalogue, runs nothing) |
 | `list_migrations` / `apply_migration` | `GET` / `POST /api/provision/{id}/migrations/`; the apply answer carries `advice` and `safeQuery` (same shape as `execute_sql`) and the migration still runs as written |
 | `list_permissions` / `set_permission` | `GET /api/provision/{id}/permissions/`, `PUT`/`DELETE .../permissions/tables/{t}/roles/{r}/{op}`; counting rows needs `allowAggregations` |
 | `list_functions` / `deploy_function` / `set_function_secret` | `GET`/`POST /api/projects/{id}/functions/`, `POST .../functions/secrets` |

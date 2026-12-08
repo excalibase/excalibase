@@ -171,3 +171,30 @@ func TestSchemaHandler_CheckRefusesAnInvalidSchemaParam(t *testing.T) {
 		t.Fatalf("got %d %s", w.Code, w.Body.String())
 	}
 }
+
+// EXC-973: a bulk UPDATE carries the backfill helper's prefilled request only while that helper is on.
+func TestSchemaHandler_CheckOffersTheBackfillOnlyWhileItIsOn(t *testing.T) {
+	const update = "UPDATE orders SET note = 'x' WHERE note IS NULL"
+	check := func(on func() bool) schema.QueryResult {
+		h := NewSchemaHandler(&fakeProjectDB{}, time.Second)
+		if on != nil {
+			h.OfferBackfill(on)
+		}
+		r := chi.NewRouter()
+		r.Route("/api/schema", h.Routes)
+		w := postToSchema(r, checkPath, `{"query":"`+update+`"}`)
+		var result schema.QueryResult
+		if err := json.NewDecoder(w.Body).Decode(&result); err != nil || w.Code != http.StatusOK {
+			t.Fatalf("%d %v", w.Code, err)
+		}
+		return result
+	}
+	if got := check(func() bool { return true }); len(got.Advice) != 1 || got.Advice[0].Backfill == nil || got.Advice[0].Backfill.SQL != update {
+		t.Errorf("flag on: %+v", got.Advice)
+	}
+	for name, on := range map[string]func() bool{"never wired": nil, "flag off": func() bool { return false }} {
+		if got := check(on); len(got.Advice) != 1 || got.Advice[0].Backfill != nil {
+			t.Errorf("%s: %+v", name, got.Advice)
+		}
+	}
+}

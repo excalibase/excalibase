@@ -11,8 +11,8 @@ interface DdlResult {
   guide?: string;
 }
 
-// Only DDL can lock or break a schema, so only it is read before it runs.
-const SCHEMA_CHANGE = /\b(create|alter|drop)\b/i;
+// Only DDL and writes that can touch a whole table (UPDATE, DELETE) can lock or break, so only they are read before they run.
+const SCHEMA_CHANGE = /\b(create|alter|drop|update|delete)\b/i;
 async function runThroughDdlRoute(projectId: string, sql: string): Promise<QueryResult> {
   const res = await api.post<DdlResult>(`/schema/${projectId}/ddl`, { sql });
   const { success, updateCount, error, guide } = res.data;

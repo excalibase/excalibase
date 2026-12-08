@@ -8,6 +8,7 @@ var mcpValidArguments = map[string]map[string]any{
 	"connect_app_repo":            {"repository": "acme/web", "root_dir": ".", "dockerfile_path": "Dockerfile", "build_args": map[string]any{}},
 	"connect_site_repo":           {"repository": "acme/site", "build_env": map[string]any{}},
 	"apply_migration":             {"name": "add_notes", "sql": "create table notes (id int)"},
+	"check_schema_change":         {"changes": []any{map[string]any{"op": "drop_column", "table": "orders", "column": "total"}}},
 	"create_storage_bucket":       {"name": "uploads"},
 	"deploy_function":             {"id": "fn", "files": []any{map[string]any{"path": "index.ts", "content": "export default () => new Response('ok')"}}},
 	"deploy_site":                 {"site_id": "site-1", "archive_base64": "H4sIAAAAAAAA/wMAAAAAAAAAAAA="},

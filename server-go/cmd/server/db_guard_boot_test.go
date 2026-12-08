@@ -1,7 +1,6 @@
 package main
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
@@ -28,20 +27,14 @@ func TestBootRefusesIPv6AddressesWithoutTheirRangeAndDNSToken(t *testing.T) {
 	}
 }
 
-// EXC-946: on Kubernetes a second database has its own namespace, fenced to its project's apps, so the flag
-// may be on. A single host has no per-database network yet (PR 4), so there it is still refused.
-func TestBootRefusesMultiDatabaseOnlyOnASingleHost(t *testing.T) {
+// EXC-946: on Kubernetes a second database has its own namespace, fenced to its project's apps; on a single
+// host it sits on the shared tenant bridge like any database and joins only its own project's network. The
+// flag may be on with either.
+func TestBootTakesMultiDatabaseOnEveryHost(t *testing.T) {
 	on := []features.Feature{features.MultiDatabase}
-	if err := bootPolicyError(config.AppConfig{ProvisionerMode: "k8s", DarkFeatures: on}, nil); err != nil {
-		t.Errorf("k8s: FEATURE_MULTI_DATABASE was refused: %v", err)
-	}
-	err := bootPolicyError(config.AppConfig{ProvisionerMode: "docker", DarkFeatures: on}, nil)
-	if err == nil || !strings.Contains(err.Error(), "FEATURE_MULTI_DATABASE") {
-		t.Errorf("docker: the boot went on with FEATURE_MULTI_DATABASE on: %v", err)
-	}
 	for _, mode := range []string{"k8s", "docker"} {
-		if err := bootPolicyError(config.AppConfig{ProvisionerMode: mode}, nil); err != nil {
-			t.Errorf("%s: refused with the flag off: %v", mode, err)
+		if err := bootPolicyError(config.AppConfig{ProvisionerMode: mode, DarkFeatures: on}, nil); err != nil {
+			t.Errorf("%s: FEATURE_MULTI_DATABASE was refused: %v", mode, err)
 		}
 	}
 }

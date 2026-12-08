@@ -147,9 +147,18 @@ func lineEnd(script string, from int) int {
 // statements that hold more than space.
 func splitStatements(masked string) []span {
 	var spans []span
-	start := 0
+	start, depth := 0, 0
 	for index := 0; index <= len(masked); index++ {
-		if index < len(masked) && masked[index] != ';' {
+		if index < len(masked) {
+			switch masked[index] {
+			case '(':
+				depth++
+			case ')':
+				depth = max(depth-1, 0)
+			}
+		}
+		// A semicolon inside parentheses belongs to the statement, as in CREATE RULE ... DO (a; b).
+		if index < len(masked) && (masked[index] != ';' || depth > 0) {
 			continue
 		}
 		if strings.TrimSpace(masked[start:index]) != "" {
