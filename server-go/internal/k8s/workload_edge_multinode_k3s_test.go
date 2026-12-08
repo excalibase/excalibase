@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
+	"github.com/excalibase/provisioning-poc/internal/imagepull"
 	"github.com/excalibase/provisioning-poc/internal/testutil/containerexec"
 	"github.com/excalibase/provisioning-poc/internal/testutil/containerstart"
 	"github.com/excalibase/provisioning-poc/internal/testutil/k3smirror"
@@ -192,6 +193,9 @@ func (lab *egressLab) joinAgent(t *testing.T, server *k3s.K3sContainer) (corev1.
 	serverIP, err := server.ContainerIP(lab.ctx)
 	if err != nil {
 		t.Fatalf("k3s server IP: %v", err)
+	}
+	if err := imagepull.EnsureLocal(lab.ctx, testimages.K3S1316); err != nil {
+		t.Fatalf("k3s agent image: %v", err)
 	}
 	agent, err := containerstart.Start(lab.ctx, func() (*testcontainers.DockerContainer, error) {
 		return testcontainers.Run(lab.ctx, testimages.K3S1316, k3smirror.Option(),
