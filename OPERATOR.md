@@ -1475,8 +1475,15 @@ A preview runs a pull request's code, so it is treated as untrusted.
   policy, get no database rule, and are denied every pod of the project namespace. The namespace policy
   `app-previews-fence` also denies preview traffic into every non-preview pod. If a policy cannot be applied the
   deploy fails; nothing runs unfenced.
-- Previews need Cilium (the policies are `CiliumNetworkPolicy`) and are Kubernetes only: the server keeps the flag off
-  on a single host, which has no per-container policy.
+- Previews on Kubernetes need Cilium (the policies are `CiliumNetworkPolicy`).
+- Single host (Docker or Podman): a preview container carries `excalibase.preview=true` and runs on one network of its
+  own per project (`<APP_NETWORK_PREFIX>pv-<project id>`), made like a project network (same bridge, firewall and egress
+  settings). The project's database and apps are not on it, only the project's previews and the edge, which joins with
+  no platform hostnames. Another project's previews are on another bridge. The preview runs under the same sandbox
+  runtime and the smallest tier as on Kubernetes. Its route sets `X-Robots-Tag: noindex, nofollow` at the edge, on the
+  edge's own answers too. Removing the last preview takes its network; each reconcile pass (30 s) puts the edge back
+  after an upgrade and removes a preview network no preview uses. Not the same as Kubernetes: the edge's automatic
+  HTTP-to-HTTPS redirect is Caddy's own and carries no noindex header.
 - A preview can still reach the database edge and the internet, so a shared database password or URL gives pull request
   code production data. Share none. App build arguments reach preview builds (a preview's Dockerfile can expose them):
   never put secrets in build args.

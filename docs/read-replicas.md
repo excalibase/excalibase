@@ -51,3 +51,27 @@ A step that fails after the cluster was switched ends the run as `failed`, is au
 - A promotion that failed on the database's side, not the platform's, still waits at most 10 minutes for the database to accept writes before it is reported `failed`.
 - The status of a promoted database reads `done` while its step column still names the promotion; another feature that rewrites the step column ends that answer with a 404, and Studio stops polling on it.
 - The lag in the list is measured on the replica at most every 15 seconds.
+
+## MySQL read replicas (design note, not built)
+
+Postgres replicas stream from the source through CloudNativePG. MySQL projects run on the MOCO operator (ADR 0041), and MOCO can do the same job, so a MySQL replica is possible. Nothing of it is built or flagged; this is what it would take.
+
+What MOCO offers ([clustering.md](https://github.com/cybozu-go/moco/blob/main/docs/clustering.md), [usage.md, "Creating a cluster that replicates data from an external mysqld"](https://github.com/cybozu-go/moco/blob/main/docs/usage.md)): a `MySQLCluster` with `spec.replicationSourceSecretName` set is an _intermediate primary_. MOCO copies the donor with the MySQL clone plugin (state `Cloning`), then replicates asynchronously from it, and the instance stays read-only. The Secret holds `HOST`, `PORT`, `USER`, `PASSWORD`, `INIT_USER` and `INIT_PASSWORD`. Setting the field to `null` stops the replication, and the cluster becomes a writable primary of its own. That is the manual promotion, and nothing promotes it by itself. The pinned images are in `server-go/internal/config/mysql_catalog.yaml`; MOCO needs the replica on the same MySQL version as the donor.
+
+How it would map to the Postgres design:
+
+1. Create: a second `MySQLCluster` (`<replica>-mysql`) in a namespace of its own, one copy, the source's image. On the source, create the two accounts MOCO's docs describe (`clone-donor` with `BACKUP_ADMIN, REPLICATION SLAVE`, and `clone-init`), install `mysql_clone.so`, and file their passwords in a Secret in the replica's namespace. This is the counterpart of `EnsureReplicaStreamingAccess`, and its undo must drop both accounts.
+2. Network: the source's namespace policy admits the replica namespace to the source's MySQL port, as the Postgres replica's ingress policy does; the donor address is the source's `moco-<cluster>-primary` Service.
+3. Promote: patch the cluster to drop `replicationSourceSecretName`, wait for the primary pod to be ready and writable, then do the same detach steps (drop the donor accounts, new vault passwords, backups, flip the row).
+4. Reads: the replica's read-only login is the source's, as for Postgres.
+
+Risks:
+
+- `partial_revokes` must be on at the donor, or replication breaks silently (MOCO's docs say so). Projects made by this platform get MOCO's defaults, which set it; older or imported sources must be checked first.
+- The clone plugin takes a physical copy, and the donor must hold GTIDs and binary logs long enough for the replica to catch up. A replica that falls behind past the donor's binlog retention cannot resume and has to be rebuilt.
+- MOCO's own accounts and the platform's logins arrive with the clone and carry the source's passwords: a promotion must replace every one, as the Postgres promotion does, and end the donor accounts first.
+- A donor failover moves the primary; the replica follows the Service, but a replica that was reading an old primary can hold errant transactions, and MOCO then refuses to rejoin it (docs: "Limitations"). Rebuild it.
+- MOCO has no way to remove copies, so a promoted replica keeps whatever it was made with (ADR 0041, `ErrMySQLScaleDown`).
+- Backups: MOCO backups are a `BackupPolicy` per cluster; a promotion must create one, and the first backup must be taken at once.
+- The clone makes the donor busy (I/O and a brief metadata lock); a replica must be refused on a busy or small source plan, as the Postgres one is.
+- Nothing here has run on a cluster. Before building, run one clone and one promotion on k3s the way `moco_backup_wait_k3s_test.go` does.

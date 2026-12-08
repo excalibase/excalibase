@@ -28,7 +28,7 @@ type promotable struct {
 
 func newPromotable(t *testing.T) *promotable {
 	t.Helper()
-	replicaPromotePoll, replicaPromoteWait = time.Millisecond, 50*time.Millisecond
+	replicaPromotePoll, replicaPromoteWait, replicaRestartGrace = time.Millisecond, 50*time.Millisecond, time.Millisecond
 	svc, kube, vault := builtReplicaSetup(t)
 	// A background run still writes the store after the status reads done: the test's files outlive it.
 	t.Cleanup(svc.promotions.runs.Wait)

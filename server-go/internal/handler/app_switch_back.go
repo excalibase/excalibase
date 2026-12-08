@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/abuse"
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
@@ -21,7 +22,7 @@ const msgInvalidAppID = "invalid appId"
 
 // AppSwitcher sends an app's traffic back to the deploy kept warm in its other slot (EXC-918).
 type AppSwitcher interface {
-	SwitchBackApp(ctx context.Context, projectID, appID, deployID string, expectedVersion int, origin apphost.DeployOrigin) (service.SwitchBackResult, error)
+	SwitchBackApp(ctx context.Context, projectID, appID, deployID string, expectedVersion int, origin apphost.DeployOrigin, allowRestart bool) (service.SwitchBackResult, error)
 }
 
 // AppSwitchBackHandler is POST .../apps/{appId}/switch-back. The route is mounted only while blue-green is on,
@@ -42,6 +43,8 @@ func (h *AppSwitchBackHandler) SetAuditLog(audit auditWriter) { h.audit = audit 
 // by id means a deploy that replaced it meanwhile is refused instead of switched to by surprise.
 type switchBackRequest struct {
 	DeployID string `json:"deployId"`
+	// AllowRestart redeploys that version through the normal deploy path when its copies are no longer warm.
+	AllowRestart bool `json:"allowRestart"`
 }
 
 func (h *AppSwitchBackHandler) SwitchBack(w http.ResponseWriter, r *http.Request) {
@@ -64,15 +67,28 @@ func (h *AppSwitchBackHandler) SwitchBack(w http.ResponseWriter, r *http.Request
 		return
 	}
 	origin := apphost.DeployOrigin{Actor: actorID(r), Source: deploySource(r)}
-	result, err := h.switcher.SwitchBackApp(r.Context(), projectID, appID, body.DeployID, version, origin)
+	result, err := h.switcher.SwitchBackApp(r.Context(), projectID, appID, body.DeployID, version, origin, body.AllowRestart)
 	if result.Moved {
 		h.auditSwitchBack(r, appID, result)
+	}
+	if result.Restarted {
+		h.auditRestart(r, appID, body.DeployID, result)
 	}
 	if err != nil {
 		writeSwitchBackError(w, err)
 		return
 	}
+	if result.Restarted {
+		writeJSONStatus(w, http.StatusAccepted, restartView{deployView: newDeployView(result.Deploy), Restarted: true})
+		return
+	}
 	writeJSON(w, newDeployView(result.Deploy))
+}
+
+// restartView is the new deploy a restart started, marked so a caller does not take it for the entry of a switch.
+type restartView struct {
+	deployView
+	Restarted bool `json:"restarted"`
 }
 
 func decodeSwitchBack(w http.ResponseWriter, r *http.Request) (switchBackRequest, error) {
@@ -98,13 +114,18 @@ func writeSwitchBackError(w http.ResponseWriter, err error) {
 	case errors.Is(err, apphost.ErrAppVersionConflict):
 		httpError(w, err.Error(), http.StatusPreconditionFailed)
 	case errors.Is(err, service.ErrSwitchBackNoStandby), errors.Is(err, service.ErrSwitchBackExpired), errors.Is(err, service.ErrSwitchBackTooOften), errors.Is(err, service.ErrSwitchBackInvalid),
-		errors.Is(err, service.ErrSwitchBackDeployRunning), errors.Is(err, service.ErrSwitchBackShapeDiffers),
+		errors.Is(err, service.ErrSwitchBackDeployRunning), errors.Is(err, service.ErrSwitchBackShapeDiffers), errors.Is(err, service.ErrSwitchBackRestartRefused),
 		errors.Is(err, service.ErrProjectOperationRunning), errors.Is(err, storage.ErrProjectBusy), errors.Is(err, apphost.ErrAppBusy):
 		httpError(w, err.Error(), http.StatusConflict)
+	case errors.Is(err, service.ErrRollbackImageRemoved):
+		httpError(w, err.Error(), http.StatusUnprocessableEntity)
+	case errors.Is(err, abuse.ErrProxyApp), errors.Is(err, abuse.ErrBlockedRegistry):
+		httpError(w, err.Error(), http.StatusForbidden)
 	case errors.Is(err, service.ErrSwitchBackRouteNotWritten), errors.Is(err, k8s.ErrAppRollout):
 		httpError(w, err.Error(), http.StatusBadGateway)
 	case isStartRefusal(err):
 		writeStartRefusal(w, err)
+	case writeAppDeployRefusal(w, err):
 	default:
 		log.Printf("ERROR: switch back: %v", err)
 		httpError(w, "the switch back failed; try again", http.StatusInternalServerError)
@@ -114,6 +135,10 @@ func writeSwitchBackError(w http.ResponseWriter, err error) {
 // auditSwitchBack records which deploy took traffic from which, and the history entry that now stands for it.
 // It runs whenever traffic moved, including a switch whose route could not be written or whose record failed
 // (outcome unrecorded, with no entry): the audit is how such a move is found.
+func (h *AppSwitchBackHandler) auditRestart(r *http.Request, appID, target string, result service.SwitchBackResult) {
+	h.writeAudit(r, appID, map[string]string{"to": target, "entry": result.Deploy.ID, auditKeyOutcome: "restarted"})
+}
+
 func (h *AppSwitchBackHandler) auditSwitchBack(r *http.Request, appID string, result service.SwitchBackResult) {
 	if h.audit == nil {
 		return
@@ -123,6 +148,14 @@ func (h *AppSwitchBackHandler) auditSwitchBack(r *http.Request, appID string, re
 		details["entry"] = result.Deploy.ID
 	} else {
 		details[auditKeyOutcome] = "unrecorded"
+	}
+	h.writeAudit(r, appID, details)
+}
+
+// writeAudit records app.switch_back with the details given.
+func (h *AppSwitchBackHandler) writeAudit(r *http.Request, appID string, details map[string]string) {
+	if h.audit == nil {
+		return
 	}
 	encoded, err := json.Marshal(details)
 	if err != nil {

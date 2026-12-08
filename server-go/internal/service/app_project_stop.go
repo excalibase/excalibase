@@ -107,7 +107,7 @@ func (s *AppDeployService) restoreRoutes(ctx context.Context, namespace string, 
 		return fmt.Errorf("read the app's deploy history: %w", err)
 	}
 	if latest != nil {
-		served := latest.Config.ToApp(app.ID, app.ProjectID, app.Name)
+		served := latest.Config.ToAppOf(app, app.Name)
 		served.Disk = app.Disk
 		app = served
 	}
