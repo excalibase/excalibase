@@ -56,6 +56,7 @@ func bulkWriteRule(s statement, engine Engine, opts Options) *Finding {
 	if !opts.OfferBackfill || !isUpdate || !backfillAccepts(engine, statement) {
 		return finding
 	}
+	finding.plainMessage = finding.Message
 	finding.Message = "This UPDATE is not narrowed to a few rows, so it holds a lock on every row it changes, and keeps its transaction open, until it " +
 		"has gone through the whole table. Run it as a batched backfill: it walks the table by primary key, commits each batch on its own and waits out a busy lock. " +
 		"Write it so running it twice is harmless, such as SET col = value WHERE col IS NULL."

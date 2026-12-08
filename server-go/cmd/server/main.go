@@ -824,7 +824,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	auditSvc := service.NewAuditService(store, k8sClient, provSvc)
 	// Snapshot exports stay Kubernetes-only: no engine for the connector.
 	snapshotSvc := buildSnapshotService(cfg, lifecycleLockOf(sqlStore), store, k8sClient, buildDocumentConnector(k8sClient, nil, vc, store))
-	migrationSvc := service.NewMigrationService(store, vc, a.migrationHistory).WithLockPolicy(sqlLockPolicy(cfg))
+	migrationSvc := service.NewMigrationService(store, vc, a.migrationHistory).WithLockPolicy(sqlLockPolicy(cfg)).WithBackfillOffer(backfillOffered(cfg))
 	alertSvc := service.NewAlertingService(cfg.StoragePath)
 	provSvc.SetSchemaAlerts(alertSvc)
 	requestMetricsSvc := newRequestMetricsService(cfg, sqlStore, store)

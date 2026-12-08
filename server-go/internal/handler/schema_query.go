@@ -29,8 +29,7 @@ func (h *SchemaHandler) ExecuteDDL(w http.ResponseWriter, r *http.Request) {
 	}
 	advice := h.adviceFor(r, body.SQL)
 	result := catalog.ExecuteDDL(r.Context(), db, body.SQL)
-	result.Advice = advice
-	result.SafeSQL = migrationcheck.SafeScript(body.SQL, advice)
+	result.Advice, result.SafeSQL = adviceAfterRun(body.SQL, advice, ranOutcome(result.Success, result.ServerRefused))
 	writeJSON(w, result)
 }
 
@@ -82,9 +81,29 @@ func (h *SchemaHandler) ExecuteQuery(w http.ResponseWriter, r *http.Request) {
 	// Advice is read before the statement runs: the API diff compares the schema as it is now.
 	advice := h.adviceFor(r, query)
 	result := catalog.ExecuteQuery(r.Context(), db, query)
-	result.Advice = advice
-	result.SafeQuery = migrationcheck.SafeScript(query, advice)
+	result.Advice, result.SafeQuery = adviceAfterRun(query, advice, ranOutcome(result.Error == "", result.ServerRefused))
 	writeJSON(w, result)
+}
+
+// ranOutcome is what a run's answer says of the statement: it applied, the server refused it, or it is unknown.
+func ranOutcome(applied, serverRefused bool) migrationcheck.Outcome {
+	switch {
+	case applied:
+		return migrationcheck.OutcomeRan
+	case serverRefused:
+		return migrationcheck.OutcomeRefused
+	default:
+		return migrationcheck.OutcomeUnknown
+	}
+}
+
+// adviceAfterRun is the advice and rewritten script to hand back once the statement has run. The warning always stays;
+// the offer to run it as a batched backfill, and a rewritten script that holds a bulk data change, stay only when the
+// server refused a script of one statement, because anything else may have applied and running it again could apply it
+// twice (EXC-973).
+func adviceAfterRun(script string, advice []migrationcheck.Finding, outcome migrationcheck.Outcome) ([]migrationcheck.Finding, string) {
+	settled := migrationcheck.ForOutcome(advice, outcome)
+	return settled, migrationcheck.SafeScriptAfter(script, settled, outcome)
 }
 
 // adviceFor reads script as its project's engine does. A project whose

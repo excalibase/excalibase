@@ -173,12 +173,13 @@ func (i *Introspector) ExecuteDDL(ctx context.Context, db *sql.DB, ddl string) D
 	ctx, cancel := i.bounded(ctx)
 	defer cancel()
 	affected, err := i.lockPolicy.ExecPostgres(ctx, db, ddl)
+	refused := ctx.Err() == nil && ServerReported(err)
 	var busy *LockBusyError
 	if errors.As(err, &busy) {
-		return DDLResult{Error: busy.Message, Guide: busy.Guide}
+		return DDLResult{Error: busy.Message, Guide: busy.Guide, ServerRefused: refused}
 	}
 	if err != nil {
-		return DDLResult{Error: userMessage(err)}
+		return DDLResult{Error: userMessage(err), ServerRefused: refused}
 	}
 	return DDLResult{Success: true, UpdateCount: int(affected)}
 }
@@ -239,8 +240,8 @@ func (i *Introspector) runInTransaction(ctx context.Context, db *sql.DB, query s
 
 // postgresFailure is a failed statement as the SQL editor shows it, marked
 // when a lock timeout caused it.
-func postgresFailure(err error) QueryResult {
-	return QueryResult{Error: userMessage(err), lockTimedOut: isPostgresLockTimeout(err)}
+func postgresFailure(ctx context.Context, err error) QueryResult {
+	return QueryResult{Error: userMessage(err), lockTimedOut: isPostgresLockTimeout(err), ServerRefused: ctx.Err() == nil && ServerReported(err)}
 }
 
 // executeReadQuery runs a SELECT/EXPLAIN/WITH/SHOW query inside tx and returns the row set.
@@ -250,7 +251,7 @@ func (i *Introspector) executeReadQuery(ctx context.Context, tx interface {
 }, query string) QueryResult {
 	rows, err := tx.QueryContext(ctx, query)
 	if err != nil {
-		return postgresFailure(err)
+		return postgresFailure(ctx, err)
 	}
 	result := readResult(rows)
 	if result.Error != "" {
@@ -335,11 +336,11 @@ func (i *Introspector) executeDMLQuery(ctx context.Context, tx interface {
 }, query string) QueryResult {
 	result, err := tx.ExecContext(ctx, query)
 	if err != nil {
-		return postgresFailure(err)
+		return postgresFailure(ctx, err)
 	}
 	affected, _ := result.RowsAffected()
 	if err := tx.Commit(); err != nil {
-		return QueryResult{Error: userMessage(fmt.Errorf("commit: %w", err))}
+		return QueryResult{Error: userMessage(fmt.Errorf("commit: %w", err)), ServerRefused: ctx.Err() == nil && ServerReported(err)}
 	}
 	return QueryResult{Command: "EXEC", AffectedRows: affected}
 }
