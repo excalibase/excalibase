@@ -48,7 +48,7 @@ func databaseTools() []entry {
 			"check_only reads the SQL for that advice without running it.", writeTool, executeSQL),
 		tool("execute_sql", "Run one read-only SQL statement on the project's database, in a read-only transaction. Rows come back as data.", readOnlyVariant, executeReadOnlySQL),
 		tool("list_migrations", "List the migrations applied to the project's database. Postgres only: a MySQL project is refused.", readTool, listMigrations),
-		tool("apply_migration", "Apply a SQL migration to the project's database and record it in the migration history. Postgres only: a MySQL project is refused (use execute_sql).", writeTool, applyMigration),
+		tool("apply_migration", "Apply a SQL migration to the project's database and record it in the migration history. The answer lists any advice (advice, safeQuery): statements that lock a table or break the application, with a safer version; the migration still runs as written. Postgres only: a MySQL project is refused (use execute_sql).", writeTool, applyMigration),
 		tool("list_permissions", "The project's API permissions: which role may select, insert, update or delete which rows and columns of each table, and which functions are tracked.", readTool, listPermissions),
 		tool("set_permission", "Set or remove one API permission for a (table, role, operation). A table a role has no permission for is hidden from that role. "+
 			"A page's anon role needs select with every column the page reads. "+
@@ -159,7 +159,12 @@ func applyMigration(ctx context.Context, c *call, in migrationArgs) (any, error)
 	if err := c.send(ctx, http.MethodPost, provisionAPI+projectID+"/migrations/", nil, request, &record); err != nil {
 		return nil, err
 	}
-	return map[string]any{"migration": record}, nil
+	out := map[string]any{"migration": record}
+	if len(record.Advice) > 0 {
+		out["advice"] = record.Advice
+		out["safeQuery"] = record.SafeSQL
+	}
+	return out, nil
 }
 
 func listPermissions(ctx context.Context, c *call, in projectArg) (any, error) {
