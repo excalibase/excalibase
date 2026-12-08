@@ -23,6 +23,10 @@ type DeployStore interface {
 	// UpdateReport replaces how the deploy went (EXC-907); it never changes its status.
 	// A deploy that does not exist is a no-op, as for UpdateStatus.
 	UpdateReport(id string, report *DeployReport) error
+	// FinishCanary ends a canary deploy (EXC-919) as succeeded or aborted, with the app status it observed, only
+	// while it is still a canary; false when it no longer was, writing nothing. UpdateStatus moves a rolling deploy
+	// to canary; Create aborts a canary the new deploy replaces.
+	FinishCanary(id, status, failureReason string, finishedAt time.Time, appStatus string) (bool, error)
 	// ClaimWatch makes owner the one replica watching a pending/rolling deploy, for
 	// lease, or renews it when owner already is. False when another owner's lease is
 	// still running, or the deploy has finished: only one replica watches a rollout
@@ -32,6 +36,9 @@ type DeployStore interface {
 	ReleaseWatch(id, owner string) error
 	// ListUnfinished returns every pending/rolling deploy, across projects.
 	ListUnfinished() ([]*Deploy, error)
+	// ListCanaries returns every deploy recorded as a running canary (EXC-919), across projects, so a record the
+	// cluster lost is still ended.
+	ListCanaries() ([]*Deploy, error)
 	ListByApp(projectID, appID string, limit int) ([]*Deploy, error)
 	GetLatest(projectID, appID string) (*Deploy, error)
 	// GetLastSucceeded is the newest succeeded entry however much history

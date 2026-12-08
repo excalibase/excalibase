@@ -84,10 +84,12 @@ var featureEnv = map[features.Feature]string{
 	features.DBIsolate:             "FEATURE_DBISOLATE",
 	features.AppBlueGreen:          "FEATURE_APP_BLUE_GREEN",
 	features.AppSurgeBilling:       "FEATURE_APP_SURGE_BILLING",
+	features.AppCanary:             "FEATURE_APP_CANARY",
 	features.ReadReplicas:          "FEATURE_READREPLICAS",
 	features.DBIPv6:                "FEATURE_DBIPV6",
 	features.MultiDatabase:         "FEATURE_MULTI_DATABASE",
 	features.SSHBastion:            "FEATURE_SSHBASTION",
+	features.QueryActivity:         "FEATURE_QUERYACTIVITY",
 }
 
 // defaultOn are the features that are on until their variable says "false":
@@ -153,6 +155,11 @@ func (c AppConfig) availableHere(feature features.Feature) bool {
 		return !singleHost
 	case features.LogDrains:
 		return !singleHost || slices.Contains(c.DarkFeatures, features.HostLogs)
+	case features.AppCanary:
+		// A canary is a blue-green deploy that stops half way. Its extra copies are billed as a surge, so
+		// an install that burns credit without surge billing runs none rather than give compute away (EXC-919).
+		return slices.Contains(c.DarkFeatures, features.AppBlueGreen) &&
+			(!slices.Contains(c.DarkFeatures, features.CreditBurn) || slices.Contains(c.DarkFeatures, features.AppSurgeBilling))
 	default:
 		return true
 	}

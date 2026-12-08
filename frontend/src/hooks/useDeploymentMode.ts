@@ -10,6 +10,8 @@ export type Feature =
   | 'appstorage'
   | 'mysql'
   | 'slowqueries'
+  // Running queries, plans and cancel (EXC-739).
+  | 'queryactivity'
   // Batched backfills of a table in the SQL editor (EXC-935).
   | 'backfill'
   | 'requestmetrics'
@@ -23,6 +25,10 @@ export type Feature =
   | 'sitepreviews'
   | 'apppreviews'
   | 'app_blue_green'
+  | 'app_canary'
+  // Metered installs, and billing an app's extra copies beside the serving ones (EXC-918).
+  | 'creditburn'
+  | 'app_surge_billing'
   // On only on a single-host Docker/Podman install (EXC-670).
   | 'hostmetrics'
   | 'sitesserver'

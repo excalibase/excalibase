@@ -28,12 +28,20 @@ jobs:
   retag:
     name: Retag ${{ inputs.version }}
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      # The job's own OIDC token is the keyless signing identity (EXC-332); no key or secret is added.
+      id-token: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - uses: ./.github/actions/install-trivy
 
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v3.1.5
 
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -188,6 +196,10 @@ jobs:
             reports+=("$report")
           done < "$plan"
           bash scripts/cve-watch/gate.sh --waivers security/release-waivers.json "${reports[@]}"
+
+          # Phase 1c: sign each image by its digest and attach its SBOM (EXC-332), before any tag moves, so a
+          # failure leaves nothing half-released. Only images listed in scripts/signable-images.txt are signed.
+          bash scripts/sign-release-images.sh "$plan"
 
           # Phase 2: create.
           summary=""

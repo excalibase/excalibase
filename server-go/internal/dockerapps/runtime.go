@@ -38,6 +38,11 @@ type ProjectScopes interface {
 	NamespaceOf(projectID string) (string, error)
 }
 
+// ContainerDatabases names, by their scope, the databases of a project's container besides its first one.
+type ContainerDatabases interface {
+	OtherDatabasesOf(ctx context.Context, projectID string) ([]string, error)
+}
+
 // Options are the operator's single-host settings; New refuses any missing one.
 type Options struct {
 	// NetworkPrefix and VolumePrefix are the engine proxy's PROXY_NETWORK_PREFIX and PROXY_VOLUME_PREFIX.
@@ -96,6 +101,9 @@ type Options struct {
 	Route              apphost.Route
 	ReservedHosts      []string
 	Projects           ProjectScopes
+	// ContainerDatabases are the other databases of a project's container, which its network takes too
+	// (EXC-946); nil keeps each project network to its first database.
+	ContainerDatabases ContainerDatabases
 	// MinReady is how long a container must stay ready to count (DefaultMinReady in production).
 	// PollInterval and CrashRestarts tune the rollout watch; zero takes the defaults.
 	PollInterval, MinReady time.Duration
@@ -122,6 +130,8 @@ type Runtime struct {
 	execScan    ExecDiskScan
 	// probeMu serialises making the probe volume.
 	probeMu sync.Mutex
+	// aliasLocks holds a lock per app over deciding which copies answer to its name and moving it (see lockAliases).
+	aliasLocks sync.Map
 	// networkMu serialises making, remaking and removing project networks.
 	networkMu sync.Mutex
 	// isolation is what VerifyEngine found about project networks and the host (EXC-676).
@@ -138,7 +148,7 @@ type Runtime struct {
 	// limiterPullMu guards pulling the limiter image once.
 	limiterPullMu sync.Mutex
 	limiterPulled bool
-	// aliasWork counts the alias moves still waiting out their drain.
+	// aliasWork counts the alias moves and closed canaries' removals still waiting out their drain.
 	aliasWork sync.WaitGroup
 	// warn reports what an operator should know but a deploy survives; log.Printf unless a test says otherwise.
 	warn func(format string, args ...any)

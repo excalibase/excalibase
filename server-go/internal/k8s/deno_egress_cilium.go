@@ -41,9 +41,7 @@ func (c *Client) applyDenoCiliumFence(ctx context.Context, namespace string, spe
 // ranges are denied, so a name that resolves into them stays closed.
 func buildDenoCiliumEgressPolicy(namespace string, allowedHosts []string, edge EdgePeer) (*unstructured.Unstructured, error) {
 	allow := []ciliumEgressRule{denoDNSProxyRule(), appOwnDatabaseRule(), appOwnMySQLRule(), denoCiliumProvisioningRule()}
-	if edge.configured() {
-		allow = append(allow, edge.ciliumEgressRule())
-	}
+	allow = append(allow, edge.ciliumEgressRules()...)
 	allow = append(allow, allowlistRules(edgefn.EgressDestinations(allowedHosts))...)
 	spec := ciliumPolicySpec{
 		EndpointSelector: metav1.LabelSelector{MatchLabels: map[string]string{"app": denoRuntimeName}},

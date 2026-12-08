@@ -27,8 +27,20 @@ const (
 // SetDeployWait bounds how long ?wait=true holds a request.
 func (h *AppDeployHandler) SetDeployWait(longest time.Duration) { h.waitLongest = longest }
 
+// DeployWait is the longest ?wait=true holds a request, 0 for the default.
+func (h *AppDeployHandler) DeployWait() time.Duration {
+	if h == nil {
+		return 0
+	}
+	return h.waitLongest
+}
+
 // deployWaitRequest reads ?wait and ?timeout (seconds, held to the server's bound).
 func (h *AppDeployHandler) deployWaitRequest(r *http.Request) (time.Duration, error) {
+	return deployWaitFrom(r, h.waitLongest)
+}
+
+func deployWaitFrom(r *http.Request, longest time.Duration) (time.Duration, error) {
 	query := r.URL.Query()
 	wait, timeout := query.Get("wait"), query.Get("timeout")
 	switch wait {
@@ -41,7 +53,6 @@ func (h *AppDeployHandler) deployWaitRequest(r *http.Request) (time.Duration, er
 	default:
 		return 0, errors.New("wait must be true or false")
 	}
-	longest := h.waitLongest
 	if longest <= 0 {
 		longest = defaultDeployWait
 	}
@@ -64,15 +75,26 @@ var errDeployWaitEnded = errors.New("the wait for the deploy ended")
 // awaitDeploy polls the deploy until it finishes, the wait runs out
 // (errDeployWaitEnded) or the caller leaves (the context's error).
 func (h *AppDeployHandler) awaitDeploy(ctx context.Context, projectID, appID string, deploy *apphost.Deploy, wait time.Duration) (*apphost.Deploy, error) {
-	poll := h.waitPoll
+	return awaitDeploy(ctx, func() (*apphost.Deploy, error) { return h.deploys.GetDeploy(projectID, appID, deploy.ID) },
+		deploy, deployWait{longest: wait, poll: h.waitPoll, done: func(d *apphost.Deploy) bool { return deployFinished(d.Status) }})
+}
+
+// deployWait is how long to poll a deploy, how often, and what ends the wait.
+type deployWait struct {
+	longest, poll time.Duration
+	done          func(*apphost.Deploy) bool
+}
+
+func awaitDeploy(ctx context.Context, read func() (*apphost.Deploy, error), deploy *apphost.Deploy, wait deployWait) (*apphost.Deploy, error) {
+	poll := wait.poll
 	if poll <= 0 {
 		poll = defaultWaitPoll
 	}
-	deadline := time.NewTimer(wait)
+	deadline := time.NewTimer(wait.longest)
 	defer deadline.Stop()
 	ticker := time.NewTicker(poll)
 	defer ticker.Stop()
-	for !deployFinished(deploy.Status) {
+	for !wait.done(deploy) {
 		select {
 		case <-ctx.Done():
 			return deploy, ctx.Err()
@@ -80,7 +102,7 @@ func (h *AppDeployHandler) awaitDeploy(ctx context.Context, projectID, appID str
 			return deploy, errDeployWaitEnded
 		case <-ticker.C:
 		}
-		latest, err := h.deploys.GetDeploy(projectID, appID, deploy.ID)
+		latest, err := read()
 		switch {
 		case errors.Is(err, apphost.ErrDeployNotFound), errors.Is(err, apphost.ErrAppNotFound):
 			return deploy, err
@@ -96,7 +118,8 @@ func (h *AppDeployHandler) awaitDeploy(ctx context.Context, projectID, appID str
 
 func deployFinished(status string) bool {
 	switch status {
-	case apphost.DeployStatusSucceeded, apphost.DeployStatusFailed, apphost.DeployStatusSuperseded:
+	case apphost.DeployStatusSucceeded, apphost.DeployStatusFailed, apphost.DeployStatusSuperseded,
+		apphost.DeployStatusCanary, apphost.DeployStatusAborted:
 		return true
 	}
 	return false
@@ -121,6 +144,12 @@ func (h *AppDeployHandler) answerWaited(w http.ResponseWriter, r *http.Request, 
 		h.writeError(w, err)
 	case deploy.Status == apphost.DeployStatusSucceeded:
 		writeJSON(w, view)
+	case deploy.Status == apphost.DeployStatusCanary:
+		writeJSONStatus(w, http.StatusAccepted, waitedDeployView{view, fmt.Sprintf(
+			"deploy %s runs as a canary beside the version that serves; promote or abort it: %s/deploys/%s/promote", deploy.ID, appPathOf(r), deploy.ID)})
+	case deploy.Status == apphost.DeployStatusAborted:
+		writeJSONStatus(w, http.StatusConflict, waitedDeployView{view,
+			fmt.Sprintf("deploy %s was aborted as a canary; the previous version kept serving", deploy.ID)})
 	case deploy.Status == apphost.DeployStatusSuperseded:
 		writeJSONStatus(w, http.StatusConflict, waitedDeployView{view,
 			fmt.Sprintf("deploy %s was superseded: a newer deploy of the app replaced it", deploy.ID)})

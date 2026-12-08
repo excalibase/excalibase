@@ -13,7 +13,7 @@ import (
 // list on purpose: the endpoint is built for coding, and every addition is a
 // decision about what an AI tool may do with a person's credential.
 var offeredTools = []string{
-	"add_app_domain", "add_cors_origin", "add_site_domain", "apply_migration", "check_site_domain", "connect_site_repo", "create_app", "create_publishable_key", "create_storage_bucket", "create_site", "delete_app", "delete_function", "delete_function_secret",
+	"abort_deploy", "add_app_domain", "add_cors_origin", "add_site_domain", "apply_migration", "check_schema_change", "check_site_domain", "connect_site_repo", "create_app", "create_publishable_key", "create_storage_bucket", "create_site", "delete_app", "delete_function", "delete_function_secret",
 	"delete_site", "deploy_app", "deploy_function", "deploy_site", "describe_table", "disconnect_app_repo", "disconnect_site_repo", "execute_sql", "generate_typescript_types", "get_auth_settings", "get_ci_snippet",
 	"get_database_info", "get_db_endpoint", "get_deploy_status", "get_dockerfile_template", "get_graphql_schema", "get_logs", "get_metrics", "get_project_info",
 	"list_alerts", "list_app_domains", "list_apps", "list_cors_origins", "list_function_secrets", "list_functions", "list_migrations", "list_permissions", "list_projects",
@@ -49,6 +49,8 @@ var allowedRoutes = []*regexp.Regexp{
 	regexp.MustCompile(`^GET /api/schema/[^/]+/(tables|relationships)(\?.*)?$`),
 	regexp.MustCompile(`^GET /api/schema/[^/]+/tables/[^/]+/(columns|indexes|checks)(\?.*)?$`),
 	regexp.MustCompile(`^(GET|POST) /api/schema/[^/]+/query(\?.*)?$`),
+	// What structured schema changes would break in the API: reads the catalogue, runs nothing (EXC-972).
+	regexp.MustCompile(`^POST /api/schema/[^/]+/api-impact(\?.*)?$`),
 	// Batched backfills of the project's own table (EXC-935): start, read, stop and continue one.
 	regexp.MustCompile(`^(GET|POST) /api/schema/[^/]+/backfills(/[^/]+(/(stop|continue))?)?$`),
 	regexp.MustCompile(`^(GET|POST) /api/provision/[^/]+/migrations/$`),
@@ -57,6 +59,8 @@ var allowedRoutes = []*regexp.Regexp{
 	regexp.MustCompile(`^GET /api/provision/[^/]+/logs(\?.*)?$`),
 	// Normalized statement statistics; reset and turning them on stay in Studio (EXC-654).
 	regexp.MustCompile(`^GET /api/provision/[^/]+/slow-queries/(\?.*)?$`),
+	// What the database is doing now; cancelling stays in Studio, never over MCP (EXC-739).
+	regexp.MustCompile(`^GET /api/provision/[^/]+/activity/$`),
 	// Read-only checks of the project's catalog and permissions (EXC-655).
 	regexp.MustCompile(`^GET /api/provision/[^/]+/advisors$`),
 	// Monitoring reads (EXC-633/656): request charts, CPU and memory, the project's alerts, the database's size and plan.
@@ -93,6 +97,7 @@ var allowedRoutes = []*regexp.Regexp{
 	regexp.MustCompile(`^POST /api/projects/[^/]+/apps/[^/]+/deploys/[^/]+/redeploy$`),
 	// Switching traffic back to the standby copies of a blue-green deploy: nothing is deployed or deleted.
 	regexp.MustCompile(`^POST /api/projects/[^/]+/apps/[^/]+/switch-back$`),
+	regexp.MustCompile(`^POST /api/projects/[^/]+/apps/[^/]+/deploys/[^/]+/(promote|abort)$`),
 	// Custom domains of an app: the user adds the CNAME, the platform checks it.
 	regexp.MustCompile(`^(GET|POST) /api/projects/[^/]+/apps/[^/]+/domains/$`),
 	regexp.MustCompile(`^POST /api/projects/[^/]+/apps/[^/]+/domains/[^/]+/verify$`),

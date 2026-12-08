@@ -33,6 +33,7 @@ const (
 	liveSlotAnnotation   = "excalibase.io/live-slot"
 	errSlotForeignOwner  = "%w: %s belongs to something other than this app"
 	errReadAppDeployment = "read app deployment: %w"
+	errReadAppService    = "read the app's service: %w"
 )
 
 // validSlot is true for the two slots; anything else must never reach a name or a delete.
@@ -49,17 +50,34 @@ func AppSlotDeploymentName(appName string, slot AppSlot) string {
 // liveSlot reads which slot serves. Nothing recorded is blue; a value that is
 // not a slot fails, since guessing could point a resume at the standby.
 func (c *Client) liveSlot(ctx context.Context, namespace, appName, appID string) (AppSlot, error) {
-	service, err := c.clientset.CoreV1().Services(namespace).Get(ctx, AppServiceName(appName), metav1.GetOptions{})
+	live, _, _, err := c.slotRecord(ctx, namespace, appName, appID)
+	return live, err
+}
+
+// slotRecord reads the live slot and the canary, if any, from the app's Service.
+func (c *Client) slotRecord(ctx context.Context, namespace, appName, appID string) (live, canary AppSlot, phase string, err error) {
+	service, err := c.appService(ctx, namespace, appName, appID)
 	if apierrors.IsNotFound(err) {
-		return SlotBlue, nil
+		return SlotBlue, "", "", nil
 	}
 	if err != nil {
-		return "", fmt.Errorf("read the app's service: %w", err)
+		return "", "", "", err
 	}
-	if service.Labels[AppLabelApp] != appID {
-		return "", fmt.Errorf("service %s/%s belongs to something other than this app", namespace, service.Name)
+	if live, err = parseLiveSlot(service.Annotations[liveSlotAnnotation]); err != nil {
+		return "", "", "", err
 	}
-	return parseLiveSlot(service.Annotations[liveSlotAnnotation])
+	canary, phase, err = canaryOf(service, live)
+	return live, canary, phase, err
+}
+
+// protectedSlot is true for the Deployment that serves the app or runs as its canary: no standby time stops it.
+func (c *Client) protectedSlot(ctx context.Context, namespace string, dep *appsv1.Deployment) (bool, error) {
+	appName := dep.Labels[AppLabelName]
+	live, canary, _, err := c.slotRecord(ctx, namespace, appName, dep.Labels[AppLabelApp])
+	if err != nil {
+		return false, fmt.Errorf("deployment %s: %w", dep.Name, err)
+	}
+	return dep.Name == AppSlotDeploymentName(appName, live) || (canary != "" && dep.Name == AppSlotDeploymentName(appName, canary)), nil
 }
 
 // parseLiveSlot reads a recorded live slot: nothing recorded is blue, a value that is no slot fails.
@@ -204,7 +222,7 @@ func (c *Client) recordLiveSlot(ctx context.Context, namespace string, app *apph
 	services := c.clientset.CoreV1().Services(namespace)
 	service, err := services.Get(ctx, AppServiceName(app.Name), metav1.GetOptions{})
 	if err != nil {
-		return fmt.Errorf("read the app's service: %w", err)
+		return fmt.Errorf(errReadAppService, err)
 	}
 	if !ownsApp(service.Labels, app.ID) {
 		return fmt.Errorf("service %s/%s belongs to something other than this app; refusing to record its live slot", namespace, service.Name)
@@ -230,8 +248,7 @@ func setLiveSlot(service *corev1.Service, slot AppSlot) error {
 		service.Annotations = map[string]string{}
 	}
 	service.Annotations[liveSlotAnnotation] = string(slot)
-	service.Spec.Selector = withSlotLabel(service.Spec.Selector, slot)
-	return nil
+	return selectServing(service)
 }
 
 // ApplyAppSlot runs the workload in its slot beside the one serving. It writes the slot's Deployment
@@ -329,10 +346,12 @@ func (c *Client) StopSlot(ctx context.Context, namespace, appName, appID string,
 	})
 }
 
-// clearStandby removes a slot's stop time; a failure is logged, since the next sweep re-checks the slot.
+// clearStandby removes a slot's stop time, and the hold of a canary it was promoted from; a failure is logged,
+// since the next sweep re-checks the slot.
 func (c *Client) clearStandby(ctx context.Context, namespace, name string) {
 	err := c.updateAppDeployment(ctx, namespace, name, func(dep *appsv1.Deployment) error {
 		delete(dep.Annotations, standbyUntilAnnotation)
+		delete(dep.Annotations, canaryUntilAnnotation)
 		return nil
 	})
 	if err != nil {
@@ -355,10 +374,13 @@ func (c *Client) requireOutgoingSlotOwned(ctx context.Context, namespace, name, 
 	return nil
 }
 
-// clearStandbyOfReadySlot refuses a slot whose copies are not all ready and removes its standby time,
-// returning what it was.
-func (c *Client) clearStandbyOfReadySlot(ctx context.Context, namespace, name string, want *appsv1.Deployment) (string, error) {
-	before := ""
+// slotTimes are the annotations that limit how long a slot runs: a standby's stop time and a canary's hold.
+var slotTimes = []string{standbyUntilAnnotation, canaryUntilAnnotation}
+
+// clearStandbyOfReadySlot refuses a slot whose copies are not all ready and removes its standby time and its canary
+// hold, returning what they were.
+func (c *Client) clearStandbyOfReadySlot(ctx context.Context, namespace, name string, want *appsv1.Deployment) (map[string]string, error) {
+	var before map[string]string
 	err := c.updateAppDeployment(ctx, namespace, name, func(dep *appsv1.Deployment) error {
 		if !ownsApp(dep.Labels, want.Labels[AppLabelApp]) {
 			return fmt.Errorf(errSlotForeignOwner, ErrAppRollout, name)
@@ -369,22 +391,27 @@ func (c *Client) clearStandbyOfReadySlot(ctx context.Context, namespace, name st
 		if dep.Spec.Replicas == nil || *dep.Spec.Replicas == 0 || !converged(dep) {
 			return fmt.Errorf("%w: %s has no ready copies to send traffic to", ErrAppRollout, name)
 		}
-		before = dep.Annotations[standbyUntilAnnotation]
-		delete(dep.Annotations, standbyUntilAnnotation)
+		before = map[string]string{}
+		for _, key := range slotTimes {
+			if value, has := dep.Annotations[key]; has {
+				before[key] = value
+				delete(dep.Annotations, key)
+			}
+		}
 		return nil
 	})
 	return before, err
 }
 
-func (c *Client) restoreStandby(ctx context.Context, namespace, name, standbyUntil string) {
-	if standbyUntil == "" {
+func (c *Client) restoreStandby(ctx context.Context, namespace, name string, times map[string]string) {
+	if len(times) == 0 {
 		return
 	}
 	err := c.updateAppDeployment(ctx, namespace, name, func(dep *appsv1.Deployment) error {
 		if dep.Annotations == nil {
 			dep.Annotations = map[string]string{}
 		}
-		dep.Annotations[standbyUntilAnnotation] = standbyUntil
+		maps.Copy(dep.Annotations, times)
 		return nil
 	})
 	if err != nil {
@@ -456,12 +483,8 @@ func (c *Client) retireIfExpired(ctx context.Context, namespace string, dep *app
 	if now.Before(until) {
 		return false, nil
 	}
-	live, err := c.liveDeploymentName(ctx, namespace, dep.Labels[AppLabelName], dep.Labels[AppLabelApp])
-	if err != nil {
-		return false, fmt.Errorf("deployment %s: %w", dep.Name, err)
-	}
-	if dep.Name == live {
-		return false, nil
+	if protected, err := c.protectedSlot(ctx, namespace, dep); err != nil || protected {
+		return false, err
 	}
 	stop := c.stopExpiredStandby(ctx, namespace, now)
 	stopped := false
@@ -484,13 +507,10 @@ func (c *Client) stopExpiredStandby(ctx context.Context, namespace string, now t
 		if !standby {
 			return nil
 		}
-		// A flip may have moved traffic here since the sweep read the Service: a slot that serves is never stopped.
-		live, err := c.liveDeploymentName(ctx, namespace, dep.Labels[AppLabelName], dep.Labels[AppLabelApp])
-		if err != nil {
-			return fmt.Errorf("deployment %s: %w", dep.Name, err)
-		}
-		if dep.Name == live {
-			return nil
+		// A flip or a canary may have moved traffic here since the sweep read the Service: a slot that serves
+		// all or a share of it is never stopped.
+		if protected, err := c.protectedSlot(ctx, namespace, dep); err != nil || protected {
+			return err
 		}
 		until, err := time.Parse(time.RFC3339, raw)
 		if err != nil {
@@ -557,16 +577,25 @@ func (c *Client) deleteOwnedDeployment(ctx context.Context, namespace, name, app
 type AppSlotState struct {
 	Live    AppSlot
 	Deploys map[AppSlot]string
+	// Canary is the idle slot running as a canary (EXC-919), "" for none; CanaryPhase is starting or live.
+	Canary      AppSlot
+	CanaryPhase string
+	// NoService: the app has no Service under this name, so Live is only the default and nothing says where traffic goes.
+	NoService bool
 }
 
 // AppSlotState reads the live slot from the app's Service and the deploy annotation of each slot's
 // Deployment. A slot with no Deployment has no entry; an app never deployed is blue with none.
 func (c *Client) AppSlotState(ctx context.Context, namespace string, app *apphost.App) (AppSlotState, error) {
-	live, err := c.liveSlot(ctx, namespace, app.Name, app.ID)
+	live, canary, phase, err := c.slotRecord(ctx, namespace, app.Name, app.ID)
 	if err != nil {
 		return AppSlotState{}, err
 	}
-	state := AppSlotState{Live: live, Deploys: map[AppSlot]string{}}
+	state := AppSlotState{Live: live, Deploys: map[AppSlot]string{}, Canary: canary, CanaryPhase: phase}
+	if canary == "" {
+		_, err := c.appService(ctx, namespace, app.Name, app.ID)
+		state.NoService = apierrors.IsNotFound(err)
+	}
 	for _, slot := range []AppSlot{SlotBlue, SlotGreen} {
 		dep, err := c.clientset.AppsV1().Deployments(namespace).Get(ctx, AppSlotDeploymentName(app.Name, slot), metav1.GetOptions{})
 		if apierrors.IsNotFound(err) {
@@ -592,11 +621,11 @@ func (c *Client) MarkStandby(ctx context.Context, namespace, appName, appID stri
 	if !validSlot(slot) {
 		return fmt.Errorf("mark standby: %q is not a slot", slot)
 	}
-	live, err := c.liveSlot(ctx, namespace, appName, appID)
+	live, canary, _, err := c.slotRecord(ctx, namespace, appName, appID)
 	if err != nil {
 		return err
 	}
-	if slot == live {
+	if slot == live || slot == canary {
 		return fmt.Errorf("the %s slot serves the app and cannot be given a time to stop", slot)
 	}
 	return c.updateAppDeployment(ctx, namespace, AppSlotDeploymentName(appName, slot), func(dep *appsv1.Deployment) error {
@@ -627,10 +656,10 @@ func (c *Client) StampUnmarkedStandbys(ctx context.Context, namespace string, no
 		if _, marked := dep.Annotations[standbyUntilAnnotation]; marked || dep.Spec.Replicas == nil || *dep.Spec.Replicas == 0 {
 			continue
 		}
-		live, err := c.liveDeploymentName(ctx, namespace, dep.Labels[AppLabelName], dep.Labels[AppLabelApp])
-		if err != nil || dep.Name == live {
+		protected, err := c.protectedSlot(ctx, namespace, dep)
+		if err != nil || protected {
 			if err != nil {
-				failures = append(failures, fmt.Errorf("deployment %s: %w", dep.Name, err))
+				failures = append(failures, err)
 			}
 			continue
 		}

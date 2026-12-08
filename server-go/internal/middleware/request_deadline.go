@@ -49,6 +49,7 @@ var longRoutes = []longRoute{
 	route(`/api/admin/logs`, http.MethodGet),
 	route(`/api/projects/`+seg+`/apps/`+seg+`/deploy`, http.MethodGet, http.MethodPost),
 	route(`/api/projects/`+seg+`/apps/`+seg+`/deploys/`+seg+`/redeploy`, http.MethodPost),
+	route(`/api/projects/`+seg+`/apps/`+seg+`/deploys/`+seg+`/promote`, http.MethodPost),
 	route(`/api/projects/`+seg+`/apps/`+seg+`/(pause|resume)`, http.MethodPost),
 	route(`/api/schema/`+seg+`/import`, http.MethodPost),
 	// An XLSX preview spools up to 20 MiB, which a slow upload does not finish in a minute.

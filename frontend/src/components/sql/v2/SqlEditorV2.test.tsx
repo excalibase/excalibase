@@ -346,3 +346,42 @@ describe('SqlEditorV2 backfills', () => {
     expect(screen.queryByTestId('backfill-panel')).not.toBeInTheDocument();
   });
 });
+
+// EXC-973: the advice for a bulk UPDATE offers the batched backfill, prefilled; the user confirms.
+describe('SqlEditorV2 backfill offer', () => {
+  const update = 'UPDATE users SET a = 1';
+  const bulkAdvice = {
+    advice: [{ code: 'bulk_write_locks_rows', severity: 'lock', message: 'Run it as a batched backfill.', statement: 1, backfill: { sql: update, batchSize: 1000, pauseMs: 0 } }],
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+    useAuthStore.getState().setAuth({ id: 'u1', username: 'a', email: 'a@x.test', role: 'user' });
+  });
+
+  async function runUpdate(features: Record<string, boolean>) {
+    const view = renderPage({ features });
+    const runSql = () => screen.getByRole('button', { name: /^Run\s*Ctrl/ });
+    await waitFor(() => expect(runSql()).toBeEnabled());
+    typeIntoEditor(view.container, update);
+    vi.mocked(api.post).mockResolvedValueOnce({ data: bulkAdvice } as never);
+    await userEvent.click(runSql());
+    return screen.findByTestId('sql-advice');
+  }
+
+  test('the action opens the backfill panel with the statement and runs nothing', async () => {
+    await runUpdate({ backfill: true });
+    await userEvent.click(screen.getByRole('button', { name: 'Run as batched backfill' }));
+    expect(await screen.findByTestId('backfill-offer')).toHaveTextContent(update);
+    expect(screen.queryByTestId('sql-advice')).not.toBeInTheDocument();
+    expect(api.post).toHaveBeenCalledTimes(1);
+  });
+
+  test('with the feature off there is no action, only the warning', async () => {
+    const panel = await runUpdate({ backfill: false });
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/config'));
+    expect(panel).toHaveTextContent('Run it as a batched backfill.');
+    expect(screen.queryByRole('button', { name: 'Run as batched backfill' })).not.toBeInTheDocument();
+  });
+});

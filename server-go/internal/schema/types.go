@@ -61,6 +61,8 @@ type DDLResult struct {
 	// script with the safer versions swapped in (EXC-933).
 	Advice  []migrationcheck.Finding `json:"advice,omitempty"`
 	SafeSQL string                   `json:"safeSql,omitempty"`
+	// ServerRefused is as on QueryResult.
+	ServerRefused bool `json:"-"`
 }
 
 type ColumnMeta struct {
@@ -88,6 +90,9 @@ type QueryResult struct {
 	SafeQuery string                   `json:"safeQuery,omitempty"`
 	// lockTimedOut marks a failure the lock policy may retry.
 	lockTimedOut bool
+	// ServerRefused says the database server answered with an error, so the statement did not apply; any other failure
+	// (a lost connection, a cancelled run) leaves it unknown. Not sent: callers use it to word what they hand back.
+	ServerRefused bool `json:"-"`
 }
 
 // --- Table CRUD types ---

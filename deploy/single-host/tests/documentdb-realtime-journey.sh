@@ -145,10 +145,19 @@ stop_listening "$RA"; stop_listening "$RB"
 if [ -n "${DOCUMENTDB_ENGINE:-}" ] && [ -n "${GRAPHQL_IMAGE:-}" ]; then
   echo "== documentdb realtime: subscribers through the engine"
   LIVE='[{"name":"orders","fields":{"owner":"string","qty":"int"}}]'
-  for p in "$RA" "$RB"; do
-    code=$(dapi -o /dev/null -w '%{http_code}' -X PUT "$DAPI/provision/$p/documentdb/collections/" -d "$LIVE")
-    [ "$code" = 200 ] || ko "$p: declaring orders answered $code"
-  done
+  # A 409 right after a project is created is a lease another operation still holds (EXC-739 round: seen once, 8 ms
+  # after 12 s of ACTIVE); the declaration is tried again for 30 s on a 409 only, and the answer is shown if it stays.
+  declare_orders() {
+    local p=$1 code= body=
+    for i in $(seq 15); do
+      body=$(dapi -w ' HTTP%{http_code}' -X PUT "$DAPI/provision/$p/documentdb/collections/" -d "$LIVE")
+      code=${body##*HTTP}
+      [ "$code" = 409 ] || break
+      sleep 2
+    done
+    [ "$code" = 200 ] || ko "$p: declaring orders answered $code after $i tries: ${body:0:300}"
+  }
+  for p in "$RA" "$RB"; do declare_orders "$p"; done
   LTA=$(engine_token "$RA"); LTB=$(engine_token "$RB")
   [ -n "$LTA" ] && [ -n "$LTB" ] && ok "a key for each project exchanged" || ko "tokens: '${LTA:+a}' '${LTB:+b}'"
   # subscribable <project> <token>: the engine's schema has the collection's subscription.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/go-chi/chi/v5"
+	"github.com/lib/pq"
 
 	"github.com/excalibase/provisioning-poc/internal/schema"
 )
@@ -169,5 +171,76 @@ func TestSchemaHandler_CheckRefusesAnInvalidSchemaParam(t *testing.T) {
 	w := postToSchema(checkRouter(&fakeProjectDB{}), checkPath+"?schema=bad%20name", `{"query":"`+lockyIndex+`"}`)
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("got %d %s", w.Code, w.Body.String())
+	}
+}
+
+// EXC-973: a bulk UPDATE carries the backfill helper's prefilled request only while that helper is on.
+func TestSchemaHandler_CheckOffersTheBackfillOnlyWhileItIsOn(t *testing.T) {
+	const update = "UPDATE orders SET note = 'x' WHERE note IS NULL"
+	check := func(on func() bool) schema.QueryResult {
+		h := NewSchemaHandler(&fakeProjectDB{}, time.Second)
+		if on != nil {
+			h.OfferBackfill(on)
+		}
+		r := chi.NewRouter()
+		r.Route("/api/schema", h.Routes)
+		w := postToSchema(r, checkPath, `{"query":"`+update+`"}`)
+		var result schema.QueryResult
+		if err := json.NewDecoder(w.Body).Decode(&result); err != nil || w.Code != http.StatusOK {
+			t.Fatalf("%d %v", w.Code, err)
+		}
+		return result
+	}
+	if got := check(func() bool { return true }); len(got.Advice) != 1 || got.Advice[0].Backfill == nil || got.Advice[0].Backfill.SQL != update {
+		t.Errorf("flag on: %+v", got.Advice)
+	}
+	for name, on := range map[string]func() bool{"never wired": nil, "flag off": func() bool { return false }} {
+		if got := check(on); len(got.Advice) != 1 || got.Advice[0].Backfill != nil {
+			t.Errorf("%s: %+v", name, got.Advice)
+		}
+	}
+}
+
+// EXC-973: the answer to a query that ran carries the plain warning; the backfill offer is for one the database server
+// refused (a lock timeout, say). A lost connection may have landed: no offer.
+func TestSchemaHandler_QueryOffersTheBackfillOnlyWhenTheServerRefusedTheStatement(t *testing.T) {
+	const update = "UPDATE orders SET note = 'x' WHERE note IS NULL"
+	run := func(execErr error) schema.QueryResult {
+		db, mock, err := sqlmock.New()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		mock.ExpectBegin()
+		mock.ExpectExec(`SET LOCAL statement_timeout`).WillReturnResult(sqlmock.NewResult(0, 0))
+		mock.ExpectExec(`SET LOCAL lock_timeout`).WillReturnResult(sqlmock.NewResult(0, 0))
+		if execErr != nil {
+			mock.ExpectExec(`UPDATE orders`).WillReturnError(execErr)
+			mock.ExpectRollback()
+		} else {
+			mock.ExpectExec(`UPDATE orders`).WillReturnResult(sqlmock.NewResult(0, 3))
+			mock.ExpectCommit()
+		}
+		h := NewSchemaHandler(&livePools{db: db}, time.Second)
+		h.OfferBackfill(func() bool { return true })
+		r := chi.NewRouter()
+		r.Route("/api/schema", h.Routes)
+		w := postToSchema(r, checkQueryPath, `{"query":"`+update+`"}`)
+		var result schema.QueryResult
+		if err := json.NewDecoder(w.Body).Decode(&result); err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	if got := run(nil); got.Error != "" || len(got.Advice) != 1 || got.Advice[0].Backfill != nil || got.SafeQuery != "" {
+		t.Errorf("after a success: %+v", got)
+	}
+	// A lock timeout is retried by the lock policy and ends the same way; a statement timeout is the plain case here.
+	statementTimeout := &pq.Error{Code: "57014", Message: "canceling statement due to statement timeout"}
+	if got := run(statementTimeout); got.Error == "" || len(got.Advice) != 1 || got.Advice[0].Backfill == nil {
+		t.Errorf("after a statement timeout: %+v", got)
+	}
+	if got := run(io.ErrUnexpectedEOF); got.Error == "" || len(got.Advice) != 1 || got.Advice[0].Backfill != nil {
+		t.Errorf("after a lost connection: %+v", got)
 	}
 }

@@ -125,7 +125,7 @@ func (s *AppDeployService) switchBackUnderLease(ctx context.Context, app *apphos
 		return SwitchBackResult{}, err
 	}
 	if pair.stage == stageToMove && app.Version != expectedVersion {
-		return SwitchBackResult{}, fmt.Errorf("%w: it is at version %d, not %d", apphost.ErrAppVersionConflict, app.Version, expectedVersion)
+		return SwitchBackResult{}, fmt.Errorf(msgAppVersionAt, apphost.ErrAppVersionConflict, app.Version, expectedVersion)
 	}
 	if err := s.admitFollow(app, pair); err != nil {
 		return SwitchBackResult{}, err
@@ -161,7 +161,7 @@ func (s *AppDeployService) readStandbyPair(ctx context.Context, app *apphost.App
 	}
 	if latest, err := s.deploys.GetLatest(app.ProjectID, app.ID); err != nil {
 		return standbyPair{}, fmt.Errorf("look up the app's latest deploy: %w", err)
-	} else if latest != nil && isUnfinished(latest.Status) {
+	} else if latest != nil && (isUnfinished(latest.Status) || latest.Status == apphost.DeployStatusCanary) {
 		return standbyPair{}, ErrSwitchBackDeployRunning
 	}
 	state, err := slots.AppSlotState(ctx, namespace, app)

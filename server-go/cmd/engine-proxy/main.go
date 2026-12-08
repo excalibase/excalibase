@@ -83,13 +83,14 @@ const memoryShare = 80
 // re-created by compose gets a new bridge.
 const bridgesEvery = 15 * time.Second
 
-// membersEvery is how often the members file is rewritten: a watcher that starts is
-// let through to its database within this and the firewall's next look.
-const membersEvery = 3 * time.Second
+// membersEvery is how often the members file is rewritten: a watcher that starts, or a platform container
+// recreated, is let through within this and the firewall's next look. A dial sends again 1, 3 and 7 seconds
+// in, so one made in between is slow rather than refused (EXC-683).
+const membersEvery = 2 * time.Second
 
-// membersStaleAfter is how many failed reads in a row keep the file as it was. A longer failure
+// membersStaleAfter is how many failed reads in a row keep the file as it was, half a minute of them. A longer failure
 // writes what could be read, none for a network that cannot: an address that left must not stay let through.
-const membersStaleAfter = 10
+const membersStaleAfter = 15
 
 // membersFileName is written in the bridges file's directory, which the firewall mounts.
 const membersFileName = "members"

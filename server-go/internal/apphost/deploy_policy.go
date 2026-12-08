@@ -122,6 +122,20 @@ type StrategyReport struct {
 	SwitchedBackAt *time.Time `json:"switchedBackAt,omitempty"`
 	// Unavailable is why the deploy ran as a rolling update although the app asked for a strategy.
 	Unavailable string `json:"unavailable,omitempty"`
+	// CanaryPercent is the share of traffic a canary takes (EXC-919), from CanaryCopies beside the app's copies;
+	// CanaryUntil is when it is aborted unless promoted first, and AbortReason why it ended without a promote.
+	CanaryPercent int        `json:"canaryPercent,omitempty"`
+	CanaryCopies  int        `json:"canaryCopies,omitempty"`
+	CanaryUntil   *time.Time `json:"canaryUntil,omitempty"`
+	AbortReason   string     `json:"abortReason,omitempty"`
+	// PromoteAt and PromoteVersion are when a promote under way was accepted and the app version it was accepted
+	// at; PromoteName is the name the app runs under meanwhile, which an edit may have changed since its last deploy.
+	// PromoteGrown is set once the canary was scaled to the app's count. PromoteError is why the last one did not finish.
+	PromoteAt      *time.Time `json:"promoteAt,omitempty"`
+	PromoteName    string     `json:"promoteName,omitempty"`
+	PromoteGrown   bool       `json:"promoteGrown,omitempty"`
+	PromoteVersion int        `json:"promoteVersion,omitempty"`
+	PromoteError   string     `json:"promoteError,omitempty"`
 }
 
 // SwitchReport is the measured gap of a deploy that had to stop the old copy before the new one could run.
@@ -182,8 +196,12 @@ func validateStrategy(a *App) error {
 		if a.Disk != nil {
 			return fmt.Errorf("deployStrategy blue-green needs two copies running at once, and an app with a disk has one writer")
 		}
+	case StrategyCanary:
 	default:
-		return fmt.Errorf("deployStrategy must be empty, %q or %q", StrategyRolling, StrategyBlueGreen)
+		return fmt.Errorf("deployStrategy must be empty, %q, %q or %q", StrategyRolling, StrategyBlueGreen, StrategyCanary)
+	}
+	if err := validateCanary(a); err != nil {
+		return err
 	}
 	if a.StandbyMinutes < 0 || a.StandbyMinutes > MaxStandbyMinutes {
 		return fmt.Errorf("standbyMinutes must be 0 (the default) or from 1 to %d", MaxStandbyMinutes)

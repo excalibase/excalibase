@@ -249,11 +249,11 @@ func (f *fakeEngine) ContainerList(_ context.Context, options container.ListOpti
 		if !matchesLabels(c.config.Labels, options.Filters.Get("label")) {
 			continue
 		}
-		if !mountsVolumes(&c.host, options.Filters.Get("volume")) {
+		if !mountsVolumes(&c.host, options.Filters.Get("volume")) || !onNetworks(c.networks, options.Filters.Get("network")) {
 			continue
 		}
 		out = append(out, container.Summary{ID: c.id, Names: []string{"/" + c.name}, Labels: c.config.Labels,
-			State: c.state, Created: c.created.Unix(), Image: c.config.Image})
+			State: c.state, Created: c.created.Unix(), Image: c.config.Image, ImageID: fakeImageID(c.config.Image)})
 	}
 	slices.SortFunc(out, func(a, b container.Summary) int { return strings.Compare(a.ID, b.ID) })
 	return out, nil
@@ -290,7 +290,7 @@ func (f *fakeEngine) ContainerCreate(_ context.Context, config *container.Config
 	if _, err := f.find(name); err == nil {
 		return container.CreateResponse{}, errdefs.ErrConflict.WithMessage("name in use " + name)
 	}
-	if !slices.Contains(f.pulled, config.Image) && !strings.HasPrefix(config.Image, "tools") {
+	if !f.holdsImage(config.Image) && !strings.HasPrefix(config.Image, "tools") {
 		return container.CreateResponse{}, errdefs.ErrNotFound.WithMessage("no such image " + config.Image)
 	}
 	if err := f.checkVolumeMounts(config, host); err != nil {
@@ -615,7 +615,7 @@ func (f *fakeEngine) ImageInspect(_ context.Context, ref string, _ ...client.Ima
 	if f.failImageInspect {
 		return image.InspectResponse{}, errdefs.ErrUnavailable.WithMessage("inspect failed")
 	}
-	if !slices.Contains(f.pulled, ref) && !strings.HasPrefix(ref, "tools") {
+	if !f.holdsImage(ref) && !strings.HasPrefix(ref, "tools") {
 		return image.InspectResponse{}, errdefs.ErrNotFound.WithMessage("no such image " + ref)
 	}
 	volumes := map[string]struct{}{}

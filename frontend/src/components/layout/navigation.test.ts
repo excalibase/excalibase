@@ -57,6 +57,15 @@ describe('project navigation', () => {
     expect(labels(false, true)).toEqual(['Metrics', 'Alerts', 'Logs', 'Slow queries']);
     expect(monitoring?.children?.find((item) => item.label === 'Slow queries')).toMatchObject({ to: 'monitoring/slow-queries', feature: 'slowqueries' });
   });
+  // EXC-739: Running queries ships dark and is PostgreSQL only.
+  test('Running queries is listed only with its feature on, and never on a MySQL project', () => {
+    const monitoring = PROJECT_NAV.find((section) => section.key === 'monitoring');
+    const labels = (postgres: boolean, queryactivity?: boolean) =>
+      visibleNavItems(monitoring?.children ?? [], false, postgres, { queryactivity }).map((item) => item.label);
+    expect(labels(true)).not.toContain('Running queries');
+    expect(labels(true, true)).toContain('Running queries');
+    expect(labels(false, true)).not.toContain('Running queries');
+  });
   // EXC-656: Requests ships dark and serves Postgres and MySQL alike.
   test('Requests is listed only with its feature on, on either engine', () => {
     const monitoring = PROJECT_NAV.find((section) => section.key === 'monitoring');

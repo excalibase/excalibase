@@ -183,6 +183,12 @@ func describeDeploy(ctx context.Context, c *call, path string, app appView, depl
 		}
 		addCertificate(ctx, c, path, app, deploy, out)
 		describeSucceeded(ctx, c.settings, app, out)
+	case state.Status == apphost.DeployStatusCanary && state.Spec.Report != nil && state.Spec.Report.Strategy != nil && state.Spec.Report.Strategy.Phase == apphost.PhasePromoting:
+		out["state"] = apphost.PhasePromoting
+		out["next"] = "the canary's copies grow to the app's count while traffic stays split, then everything switches to it; poll again, or abort_deploy ends it"
+	case state.Status == apphost.DeployStatusCanary:
+		out["state"] = apphost.DeployStatusCanary
+		out["next"] = "the new version takes a share of the traffic beside the one that serves; promote_deploy with app.version from this answer makes it serve everything, abort_deploy sends everything back; it is aborted by itself at canaryUntil"
 	default:
 		out["state"] = state.Status
 	}

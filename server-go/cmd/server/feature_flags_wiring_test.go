@@ -132,6 +132,11 @@ var darkRoutes = map[features.Feature][]darkProbe{
 		{http.MethodGet, "/api/projects/" + matrixProjectA + "/ssh-tunnel/"},
 		{http.MethodPut, "/api/projects/" + matrixProjectA + "/ssh-tunnel/"},
 	},
+	features.QueryActivity: {
+		{http.MethodGet, "/api/provision/" + matrixProjectA + "/activity/"},
+		{http.MethodPost, "/api/provision/" + matrixProjectA + "/activity/cancel"},
+		{http.MethodPost, "/api/schema/" + matrixProjectA + "/explain"},
+	},
 	features.DBGuard: {
 		{http.MethodGet, "/api/projects/" + matrixProjectA + "/db-endpoint/bans"},
 		{http.MethodPost, "/api/projects/" + matrixProjectA + "/db-endpoint/bans"},
@@ -231,6 +236,7 @@ var darkWork = map[features.Feature]string{
 	features.AppDiskPreparedSwitch: "TestPreparedSwitch_FlagOffPreparesNothing",
 	features.AppBlueGreen:          "TestBlueGreen_FlagOffDeploysRolling",
 	features.AppSurgeBilling:       "TestSurge_FlagOffRecordsNothing",
+	features.AppCanary:             "TestAppStrategy_CanaryIsRefusedWhileItsFlagIsOff",
 	features.MySQLPITR:             "TestMySQLBinlogShippingStartsOnlyWithItsFeature",
 	features.LogRetention:          "TestLogPlanSweepStartsOnlyWithItsFeature",
 	features.AuthOTP:               "TestAuthOTP_OffHidesTheSwitchEvenWithOAuthOn",
@@ -303,7 +309,7 @@ var darkWork = map[features.Feature]string{
 	// Studio's layout only: the server reports it through /api/config.
 	features.StudioV2: "TestConfig_ReportsEveryFeature",
 	// A flag with no route of its own: it decides whether a container may hold a second database (EXC-946).
-	features.MultiDatabase: "TestBootRefusesMultiDatabaseOnlyOnASingleHost",
+	features.MultiDatabase: "TestBootTakesMultiDatabaseOnEveryHost",
 	// The tunnel connector template answers as an unknown id while it is off, catalog on or not (internal/service).
 	features.TunnelTemplate: "TestTunnelTemplate_HiddenAndRefusedWhileItsFlagIsOff",
 }

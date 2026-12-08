@@ -121,7 +121,7 @@ func TestMySQLNamesTheAlgorithmAndLock(t *testing.T) {
 		{"add column", "ALTER TABLE orders ADD COLUMN note text", "ALTER TABLE orders ADD COLUMN note text, ALGORITHM=INSTANT"},
 		{"add index", "ALTER TABLE orders ADD INDEX i (a)", "ALTER TABLE orders ADD INDEX i (a), ALGORITHM=INPLACE, LOCK=NONE"},
 		{"create index", "CREATE INDEX i ON orders (a)", "CREATE INDEX i ON orders (a) ALGORITHM=INPLACE LOCK=NONE"},
-		{"modify", "ALTER TABLE orders MODIFY COLUMN total bigint", "ALTER TABLE orders MODIFY COLUMN total bigint, ALGORITHM=INPLACE, LOCK=NONE"},
+		{"set default", "ALTER TABLE orders ALTER COLUMN total SET DEFAULT 0", "ALTER TABLE orders ALTER COLUMN total SET DEFAULT 0, ALGORITHM=INPLACE, LOCK=NONE"},
 		{"two actions", "ALTER TABLE orders ADD COLUMN a int, ADD COLUMN b int", "ALTER TABLE orders ADD COLUMN a int, ADD COLUMN b int, ALGORITHM=INPLACE, LOCK=NONE"},
 	}
 	for _, tc := range cases {

@@ -77,8 +77,8 @@ func TestAppStrategy_StandbyAboveThePlatformMaximumIsRefused(t *testing.T) {
 func TestAppStrategy_AnUnknownStrategyAndABlueGreenDiskAppAreRefused(t *testing.T) {
 	r := strategyRouter(t, true)
 	created := createAppForTest(t, r)
-	if code, _ := patchApp(t, r, created.ID, map[string]any{"deployStrategy": "canary"}); code != http.StatusBadRequest {
-		t.Errorf("canary: %d", code)
+	if code, _ := patchApp(t, r, created.ID, map[string]any{"deployStrategy": "linear"}); code != http.StatusBadRequest {
+		t.Errorf("linear: %d", code)
 	}
 	code, body := patchApp(t, r, created.ID, map[string]any{"deployStrategy": "blue-green", "replicas": 1, "disk": map[string]any{"mountPath": "/data", "size": "1Gi"}})
 	if code != http.StatusBadRequest {
@@ -133,5 +133,48 @@ func TestAppStrategy_AnUnchangedSettingIsNotRefusedAfterTheInstallSwitchesItOff(
 	}
 	if code := patch(map[string]any{"deployStrategy": "blue-green"}); code != http.StatusBadRequest {
 		t.Errorf("moving to blue-green with the flag off: %d", code)
+	}
+}
+
+func canaryRouter(t *testing.T, flags ...features.Feature) chi.Router {
+	t.Helper()
+	return canaryRouterOn(t, newFakeAppStore(), flags...)
+}
+
+func canaryRouterOn(t *testing.T, store *fakeAppStore, flags ...features.Feature) chi.Router {
+	t.Helper()
+	h := NewAppHandler(store, newFakeSources("storefront_db"), testAppRoute)
+	h.SetFeatures(features.NewStatic(flags...))
+	h.SetAppLimits(fakeAppLimits{limit: testAppLimit})
+	r := chi.NewRouter()
+	r.Route("/api/projects/{projectId}/apps", func(r chi.Router) { h.Routes(r) })
+	return r
+}
+
+func TestAppStrategy_CanaryIsRefusedWhileItsFlagIsOff(t *testing.T) {
+	r := canaryRouter(t, features.AppBlueGreen)
+	created := createAppForTest(t, r)
+	code, body := patchApp(t, r, created.ID, map[string]any{"deployStrategy": "canary"})
+	if code != http.StatusBadRequest || !strings.Contains(body, "strategy-unavailable") {
+		t.Fatalf("%d %s", code, body)
+	}
+}
+
+func TestAppStrategy_CanarySavesItsShareAndHold(t *testing.T) {
+	r := canaryRouter(t, features.AppBlueGreen, features.AppCanary)
+	created := createAppForTest(t, r)
+	code, body := patchApp(t, r, created.ID, map[string]any{"deployStrategy": "canary", "canaryPercent": 50, "canaryHoldMinutes": 20})
+	if code != http.StatusOK || !strings.Contains(body, `"canaryPercent":50`) || !strings.Contains(body, `"canaryHoldMinutes":20`) {
+		t.Fatalf("%d %s", code, body)
+	}
+	r = canaryRouter(t, features.AppBlueGreen, features.AppCanary)
+	other := createAppForTest(t, r)
+	code, body = patchApp(t, r, other.ID, map[string]any{"deployStrategy": "canary", "canaryPercent": 10})
+	if code != http.StatusBadRequest || !strings.Contains(body, "reachable") {
+		t.Fatalf("a share one copy cannot give: %d %s", code, body)
+	}
+	code, body = patchApp(t, r, other.ID, map[string]any{"deployStrategy": "canary", "canaryHoldMinutes": 121})
+	if code != http.StatusBadRequest || !strings.Contains(body, "canaryHoldMinutes") {
+		t.Fatalf("a hold over two hours: %d %s", code, body)
 	}
 }

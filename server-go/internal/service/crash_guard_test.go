@@ -253,3 +253,19 @@ func TestCrashGuard_AFailedStopIsRetriedOnTheNextSweep(t *testing.T) {
 		t.Errorf("mail sent %d times, want once, for the stop that happened", len(rig.mail.stopped))
 	}
 }
+
+func TestCrashGuard_ACrashingCanaryNeverSuspendsTheApp(t *testing.T) {
+	rig := newGuardRig(t)
+	canaryAt := func(minutes int, restarts int32) {
+		rig.now = rig.now.Add(time.Duration(minutes) * time.Minute)
+		states := appStateAt(restarts, "Error", 1)
+		states[0].Canary = true
+		rig.pods.apps[guardNS+"/"+guardApp] = states
+		rig.guard.Sweep(context.Background())
+	}
+	canaryAt(0, 0)
+	canaryAt(1, 30)
+	if len(rig.stopper.calls) != 0 {
+		t.Fatalf("a crash-looping canary suspended the app: %+v", rig.stopper.calls)
+	}
+}

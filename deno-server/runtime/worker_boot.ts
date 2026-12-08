@@ -27,6 +27,8 @@ export interface BootedWorker {
   worker: Worker;
   metadataExports: unknown;
   isolation: Isolation;
+  // False only when the module exports `idleEviction = false`; any other value is ignored, as for isolation.
+  evictWhenIdle: boolean;
 }
 
 // UserCodeError is a deploy refused because of the function's own code (it
@@ -90,6 +92,7 @@ export async function bootWorker(spec: WorkerSpec): Promise<BootedWorker> {
   // handshake so a failed HTTP callback never blocks the deploy.
   let metadataExports: unknown = null;
   let isolation: Isolation = "request";
+  let evictWhenIdle = true;
 
   await new Promise<void>((resolve, reject) => {
     const timeout = setTimeout(() => {
@@ -117,6 +120,7 @@ export async function bootWorker(spec: WorkerSpec): Promise<BootedWorker> {
       if (e.data?.type === "ready") {
         clearTimeout(timeout);
         isolation = e.data.isolation === "warm" ? "warm" : "request";
+        evictWhenIdle = e.data.idleEviction !== false;
         resolve();
       }
     };
@@ -130,7 +134,7 @@ export async function bootWorker(spec: WorkerSpec): Promise<BootedWorker> {
       reject(new Error(err.message ?? "worker init error"));
     };
   }).finally(() => URL.revokeObjectURL(workerUrl));
-  return { worker, metadataExports, isolation };
+  return { worker, metadataExports, isolation, evictWhenIdle };
 }
 
 /** Give a worker the function's permanent message and error handlers. */

@@ -57,6 +57,7 @@ var neverGrowWriters = map[string]string{
 	"storage/postgres/pg_budget.go:MarkFunctionsRuntimes":                   "boot backfill: records runtimes already running",
 	"apphost/postgres_store.go:RecordLifecycleFailure":                      "writes a failure note into the record",
 	"apphost/postgres_deploy_store.go:Finish":                               "records the status a deploy observed; the deploy was admitted when it started",
+	"apphost/postgres_deploy_store.go:FinishCanary":                         "records how a canary ended; its copies were admitted when it started and at its promote",
 	"apphost/postgres_suspension.go:RecordSuspension":                       "writes the suspension note; a suspension stops the app",
 	"apphost/postgres_store.go:RecordImageWatch":                            "writes what the image watcher saw",
 }

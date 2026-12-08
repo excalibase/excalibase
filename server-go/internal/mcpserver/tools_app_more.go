@@ -57,6 +57,10 @@ func appMoreTools() []entry {
 			"(get_deploy_status shows standbyUntil and standbyDeployId on the deploy that serves). Nothing is deployed or deleted: the version that stops serving stays warm for the same window, "+
 			"so calling it again with that deploy's id goes forward again. It is refused (409) when there is no standby, the window ended, a deploy is running, the app is busy, or the two versions differ in port, "+
 			"internal ports, egress or database references; then allow_restart=true redeploys that version through the normal deploy path (slower: it boots the copies; follow it with get_deploy_status). Needs Developer.", writeTool, switchBackApp)),
+		dark(features.AppCanary, tool("promote_deploy", "Make a container app's running canary deploy the version that serves: its copies grow to the app's count while traffic stays split, "+
+			"then one switch sends everything to them and the old copies stay warm for a switch back, as after blue-green. It answers once the promote is accepted; poll get_deploy_status for the result. Refused (409) unless deploy_id is the running canary (get_deploy_status shows state canary), and (412) when the app changed since the app_version given. Needs Developer.", writeTool, promoteDeploy)),
+		tool("abort_deploy", "Stop a container app's running canary deploy: all traffic goes back to the version that served and the canary's copies are removed. "+
+			"Asking again answers the same aborted deploy. It stays available while canary deploys are off, so a canary left running can still be stopped. Needs Developer.", writeTool, abortDeploy),
 		tool("list_app_domains", "A container app's custom domains with their status (pending, issuing, active, issue_failed or detached) and the CNAME target each must point at.", readTool, listAppDomains),
 		tool("add_app_domain", "Add the user's own domain to a container app, such as www.example.com (a subdomain: a bare example.com cannot point a CNAME). "+
 			"Nothing is routed until the user adds a CNAME to the answer's cnameTarget at their DNS provider and verify_app_domain sees it. At most 5 domains per app.", writeTool, addAppDomain),

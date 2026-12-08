@@ -391,6 +391,8 @@ services:
       # older ones turn it on from the page with one restart (EXC-673).
       FEATURE_SLOWQUERIES: ${FEATURE_SLOWQUERIES:-false}
       FEATURE_BACKFILL: ${FEATURE_BACKFILL:-false}
+      # Why a query is slow (EXC-739): running sessions, lock waits, a plan, cancel. Postgres only.
+      FEATURE_QUERYACTIVITY: ${FEATURE_QUERYACTIVITY:-false}
       # Request charts (EXC-656): graphql and auth count per project, read once a minute
       # over the metrics network only (EXC-673). Turns their counters on too, below.
       FEATURE_REQUESTMETRICS: ${FEATURE_REQUESTMETRICS:-true}
@@ -445,7 +447,6 @@ services:
       FEATURE_READREPLICAS: ${FEATURE_READREPLICAS:-false}
       # IPv6 per database (EXC-925) needs a dual-stack cluster and MetalLB; a single host has no equivalent, so it stays off here.
       FEATURE_DBIPV6: ${FEATURE_DBIPV6:-false}
-      FEATURE_MULTI_DATABASE: ${FEATURE_MULTI_DATABASE:-false}
       EXCALIBASE_SELFHEAL_ALERT_AFTER: ${EXCALIBASE_SELFHEAL_ALERT_AFTER:-5}
       # Limited trial until verified (EXC-899); off until chosen. Only the trust state exists so far; the verify flow and the limits come later.
       FEATURE_LIMITEDTRIAL: ${FEATURE_LIMITEDTRIAL:-false}
@@ -474,6 +475,10 @@ services:
       # Retrying a failed project's database build (EXC-762); off until chosen.
       FEATURE_FAILEDRETRY: ${FEATURE_FAILEDRETRY:-false}
       FEATURE_PROJECTCONTAINERS: ${FEATURE_PROJECTCONTAINERS:-false}
+      # How often due deletions are looked for; empty keeps the 15-minute default (a test host shortens it).
+      EXCALIBASE_DELETION_SWEEP_INTERVAL_SECONDS: ${EXCALIBASE_DELETION_SWEEP_INTERVAL_SECONDS:-}
+      # More than one database per project (EXC-946): each joins its project's network; off until chosen.
+      FEATURE_MULTI_DATABASE: ${FEATURE_MULTI_DATABASE:-false}
       # New app disks are ReadWriteOncePod on Kubernetes (EXC-917); a single host has no such mode and ignores it.
       FEATURE_APP_DISK_RWOP: ${FEATURE_APP_DISK_RWOP:-false}
       # Realtime on DocumentDB projects (EXC-929): new ones decode logically and run a document watcher.
@@ -485,6 +490,7 @@ services:
       FEATURE_APP_BLUE_GREEN: ${FEATURE_APP_BLUE_GREEN:-false}
       # Bills the warm second set of a blue-green switch to the credit; a single host is not metered, so it records nothing here (EXC-918).
       FEATURE_APP_SURGE_BILLING: ${FEATURE_APP_SURGE_BILLING:-false}
+      FEATURE_APP_CANARY: ${FEATURE_APP_CANARY:-false}
       # DocumentDB projects served to the engine as document databases (EXC-930).
       FEATURE_DOCUMENTDBENGINE: ${FEATURE_DOCUMENTDBENGINE:-false}
       FEATURE_FUNCTIONRUNTIMEDOCKER: ${FEATURE_FUNCTIONRUNTIMEDOCKER:-false}

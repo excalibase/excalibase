@@ -56,6 +56,11 @@ func (s *PostgresDeployStore) Create(deploy *Deploy) error {
 		deploy.AppID, DeployStatusPending, DeployStatusSuperseded, DeployStatusRolling); err != nil {
 		return fmt.Errorf("supersede earlier deploy: %w", err)
 	}
+	// A canary the new deploy replaces never served everything: it ends aborted, and the deploy removes its copies.
+	if _, err := tx.Exec(`UPDATE app_deploys SET status = $3, finished_at = now() WHERE app_id = $1 AND status = $2`,
+		deploy.AppID, DeployStatusCanary, DeployStatusAborted); err != nil {
+		return fmt.Errorf("abort the running canary: %w", err)
+	}
 
 	var maxRevision sql.NullInt64
 	if err := tx.QueryRow(`SELECT max(revision) FROM app_deploys WHERE app_id = $1`, deploy.AppID).
@@ -396,6 +401,47 @@ func (s *PostgresDeployStore) Finish(id, status, failureReason string, finishedA
 	return tx.Commit()
 }
 
+// FinishCanary ends a canary deploy as succeeded (promoted) or aborted, with the app status it observed, only
+// while it is still a canary: of a promote and an abort that race, one writes and the other is told false.
+func (s *PostgresDeployStore) FinishCanary(id, status, failureReason string, finishedAt time.Time, appStatus string) (bool, error) {
+	if status != DeployStatusSucceeded && status != DeployStatusAborted {
+		return false, fmt.Errorf("a canary ends %s or %s, not %q", DeployStatusSucceeded, DeployStatusAborted, status)
+	}
+	if appStatus != "" && !validStatuses[appStatus] {
+		return false, fmt.Errorf("unknown app status: %q", appStatus)
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return false, fmt.Errorf("begin canary finish transaction: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck // rollback after a commit is a no-op
+
+	if _, err := tx.Exec(
+		`SELECT 1 FROM apps WHERE (project_id, id) = (SELECT project_id, app_id FROM app_deploys WHERE id = $1) FOR UPDATE`,
+		id); err != nil {
+		return false, fmt.Errorf("lock app for canary finish: %w", err)
+	}
+	var projectID, appID string
+	err = tx.QueryRow(
+		`UPDATE app_deploys SET status = $2, failure_reason = NULLIF($3, ''), finished_at = $4
+		 WHERE id = $1 AND status = $5 RETURNING project_id, app_id`,
+		id, status, failureReason, finishedAt, DeployStatusCanary).Scan(&projectID, &appID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("finish canary: %w", err)
+	}
+	if appStatus != "" {
+		if _, err := tx.Exec(
+			`UPDATE apps SET status = $3, doc = jsonb_set(doc, '{status}', to_jsonb($3::text))
+			 WHERE project_id = $1 AND id = $2`, projectID, appID, appStatus); err != nil {
+			return false, fmt.Errorf("record app status: %w", err)
+		}
+	}
+	return true, tx.Commit()
+}
+
 func (s *PostgresDeployStore) ListUnfinished() ([]*Deploy, error) {
 	rows, err := s.db.Query(
 		listUnfinishedDeploys, DeployStatusPending, DeployStatusRolling)
@@ -415,6 +461,24 @@ func (s *PostgresDeployStore) ListUnfinished() ([]*Deploy, error) {
 		return nil, err
 	}
 	return out, s.markClaimed(out)
+}
+
+// ListCanaries returns every deploy recorded as a running canary, oldest first.
+func (s *PostgresDeployStore) ListCanaries() ([]*Deploy, error) {
+	rows, err := s.db.Query(listCanaryDeploys, DeployStatusCanary)
+	if err != nil {
+		return nil, fmt.Errorf("list canary deploys: %w", err)
+	}
+	defer rows.Close()
+	out := make([]*Deploy, 0)
+	for rows.Next() {
+		deploy, err := scanDeploy(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, deploy)
+	}
+	return out, rows.Err()
 }
 
 // markClaimed flags the deploys some replica has claimed.
@@ -521,6 +585,9 @@ const (
 	listUnfinishedDeploys = `SELECT id, app_id, project_id, revision, image, spec, config, redeploy_of, status, failure_reason,
        created_by, created_at, finished_at, kind, source, commit_sha, image_ref, digest
 FROM app_deploys WHERE status IN ($1, $2) ORDER BY created_at`
+	listCanaryDeploys = `SELECT id, app_id, project_id, revision, image, spec, config, redeploy_of, status, failure_reason,
+       created_by, created_at, finished_at, kind, source, commit_sha, image_ref, digest
+FROM app_deploys WHERE status = $1 ORDER BY created_at`
 	listAppDeploys = `SELECT id, app_id, project_id, revision, image, spec, config, redeploy_of, status, failure_reason,
        created_by, created_at, finished_at, kind, source, commit_sha, image_ref, digest
 FROM app_deploys WHERE project_id = $1 AND app_id = $2 ORDER BY revision DESC LIMIT $3`

@@ -70,11 +70,58 @@ func (a *AppDatabases) inContainer(ctx context.Context, own, ownMatch *domain.Da
 	if containerID == "" {
 		return ownMatch, nil
 	}
+	all, err := a.databasesOf(ctx, containerID, own.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	var found *domain.DatabaseInstance
+	for _, inst := range all {
+		if inst.DatabaseName == "" || inst.DatabaseName != name {
+			continue
+		}
+		if found != nil {
+			return nil, ErrDatabaseNameAmbiguous
+		}
+		found = inst
+	}
+	return found, nil
+}
+
+// OthersOf are the databases besides projectID's own that its apps reach, with the flag on: every other
+// database of its container that is built, of the same org, no read replica and not being deleted. A single
+// host joins each to the project's network (EXC-946).
+func (a *AppDatabases) OthersOf(ctx context.Context, projectID string) ([]*domain.DatabaseInstance, error) {
+	if !a.multi(ctx) {
+		return nil, nil
+	}
+	own, err := a.instances.FindByProjectID(projectID)
+	if err != nil || own == nil {
+		return nil, err
+	}
+	containerID, err := a.containerOf(ctx, projectID)
+	if err != nil || containerID == "" {
+		return nil, err
+	}
+	all, err := a.databasesOf(ctx, containerID, own.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	var others []*domain.DatabaseInstance
+	for _, inst := range all {
+		if inst.ProjectID != own.ProjectID && inst.Namespace != "" && !inst.IsReadReplica() && !domain.IsDeletionStatus(inst.Status) {
+			others = append(others, inst)
+		}
+	}
+	return others, nil
+}
+
+// databasesOf are the databases of a container that belong to orgID.
+func (a *AppDatabases) databasesOf(ctx context.Context, containerID, orgID string) ([]*domain.DatabaseInstance, error) {
 	services, err := a.containers.ServicesOfProject(ctx, containerID)
 	if err != nil {
 		return nil, fmt.Errorf("list the databases of %s: %w", containerID, err)
 	}
-	var found *domain.DatabaseInstance
+	var found []*domain.DatabaseInstance
 	for _, service := range services {
 		if service.Kind != domain.ServiceDatabase {
 			continue
@@ -83,13 +130,9 @@ func (a *AppDatabases) inContainer(ctx context.Context, own, ownMatch *domain.Da
 		if err != nil {
 			return nil, fmt.Errorf("read database %s: %w", service.ID, err)
 		}
-		if inst == nil || inst.OrgID != own.OrgID || inst.DatabaseName == "" || inst.DatabaseName != name {
-			continue
+		if inst != nil && inst.OrgID == orgID {
+			found = append(found, inst)
 		}
-		if found != nil {
-			return nil, ErrDatabaseNameAmbiguous
-		}
-		found = inst
 	}
 	return found, nil
 }

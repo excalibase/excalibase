@@ -55,6 +55,8 @@
 # GRAPHQL_IMAGE and AUTH_IMAGE locally built engine images.
 # MAJOR_UPGRADE=1 walks a major upgrade left open by a firewall outage (EXC-683, major-upgrade-journey.sh):
 # what it says, its delete, its cancel, the way out it names, and a teardown that takes the old database.
+# With APPS=1, MULTI_DATABASE=1 adds a second database to the project (EXC-946, multi-database-journey.sh):
+# only the project's apps reach it, with its own login; it is backed up, restored and deleted on its own.
 # Every run checks the read address (EXC-666, read-address-journey.sh): one copy, none.
 # Every run walks realtime (EXC-612, realtime-journey.sh): a subscriber receives
 # a table's changes across a NATS restart, a pause and a resume.
@@ -227,6 +229,10 @@ fi
 [ -n "${APPS:-}" ] && echo "FEATURE_TUNNELTEMPLATE=true" >> "$W/.env"
 # and a blue-green deploy with a switch back, behind a request loop through the edge (EXC-918).
 [ -n "${APPS:-}" ] && echo "FEATURE_APP_BLUE_GREEN=true" >> "$W/.env"
+# The deletion sweep looks every 15 minutes by default; each deletion a journey waits for would cost that.
+echo "EXCALIBASE_DELETION_SWEEP_INTERVAL_SECONDS=15" >> "$W/.env"
+# A second database in a project (EXC-946, multi-database-journey.sh), added through the project's container.
+[ -n "${MULTI_DATABASE:-}" ] && printf 'FEATURE_MULTI_DATABASE=true\nFEATURE_PROJECTCONTAINERS=true\n' >> "$W/.env"
 # The allow-list reports a single host's loopback-only database (EXC-665).
 echo "FEATURE_DBALLOWLIST=true" >> "$W/.env"
 # Blocked addresses report host-only on a single host (EXC-923).
@@ -426,6 +432,7 @@ if [ -n "${MANUAL_UNSEAL:-}" ]; then
 fi
 
 [ -n "${APPS:-}" ] && . "$TESTS/apps-journey.sh"
+[ -n "${APPS:-}" ] && [ -n "${MULTI_DATABASE:-}" ] && . "$TESTS/multi-database-journey.sh"
 [ -n "${SITE_BUILDS:-}" ] && . "$TESTS/sitebuilds-journey.sh"
 if [ -n "${APP_REGISTRY:-}" ]; then
   . "$TESTS/app-registry-journey.sh"
@@ -480,6 +487,8 @@ echo "== result: $pass passed, $fail failed"
 if [ "$fail" -gt 0 ]; then
   $COMPOSE $P ps -a 2>&1 | tail -20
   $COMPOSE $P logs --tail 400 provisioning engine-proxy 2>&1 | tail -600
+  # Who was let through to the tenants' databases, and when (EXC-683).
+  $DOCKER logs -t --tail 60 excalibase-host-firewall 2>&1
 fi
 [ -n "${KEEP:-}" ] || { smoke_teardown; drains_teardown; }
 [ "$fail" -eq 0 ]
