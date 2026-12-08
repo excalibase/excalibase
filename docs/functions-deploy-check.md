@@ -45,8 +45,12 @@ exactly as before.
 * **Platform restart mid-check.** The runtime loads the new version first and the record is stored only after the
   runtime said yes. A restart between the two leaves the store on the version the caller was last told yes to; the
   runtime may serve the newer one until its own restart, and the replay then returns it to the stored one. No
-  last-good copy is needed. If the record cannot be stored after the yes, the caller gets 500 and the runtime is put
-  back on the stored version.
+  last-good copy is needed. After any deploy error that is not a plain refusal (a lost answer, a timeout, the caller
+  gone), and if the record cannot be stored after the yes, the caller is told no and the runtime is put back on the
+  stored version before the turn is given up, within 30 seconds.
+* **Cold start after a runtime restart.** Invokes that find the function missing queue for its turn, but once one has
+  loaded it the others use it instead of loading again; the same holds for the replay. A secret changed meanwhile
+  is not lost: the change redeploys the functions on its own turn.
 * **Secrets or environment changed between versions.** A secret change redeploys the stored version with the new
   values. If that version no longer loads with them (its top-level code reads a secret that is now missing), the
   redeploy is refused, the running copies keep the previous values, and the change is answered as saved but not

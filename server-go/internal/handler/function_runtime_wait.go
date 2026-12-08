@@ -165,12 +165,13 @@ func writeRedeployFailure(w http.ResponseWriter, projectID string, err error) {
 // restarted pod before the periodic replay reaches it), deploys it again
 // from the store and invokes once more.
 func (h *FunctionHandler) invokeDeployed(ctx context.Context, client *edgefn.RuntimeClient, fn *edgefn.Function, req edgefn.InvokeRequest) (*edgefn.InvokeResponse, error) {
+	seen := h.loads.current(fn.ProjectID + "/" + fn.ID)
 	resp, err := client.Invoke(ctx, fn.RuntimeID(), req)
 	if !errors.Is(err, edgefn.ErrFunctionNotDeployed) {
 		return resp, err
 	}
 	log.Printf("function %s is not in its runtime; deploying it again", fn.RuntimeID())
-	if err := h.redeployFunction(ctx, client, fn); err != nil {
+	if err := h.redeployFunction(ctx, client, fn, seen); err != nil {
 		return nil, fmt.Errorf("redeploy %s: %w", fn.RuntimeID(), err)
 	}
 	return client.Invoke(ctx, fn.RuntimeID(), req)
@@ -178,7 +179,7 @@ func (h *FunctionHandler) invokeDeployed(ctx context.Context, client *edgefn.Run
 
 // redeployFunction sends the stored function to the runtime as replay does: stored source, the project's secrets and
 // its egress, behind any change of the function in flight and read after it (EXC-31).
-func (h *FunctionHandler) redeployFunction(ctx context.Context, client *edgefn.RuntimeClient, listed *edgefn.Function) error {
+func (h *FunctionHandler) redeployFunction(ctx context.Context, client *edgefn.RuntimeClient, listed *edgefn.Function, seen uint64) error {
 	if err := h.containerGate.CheckProject(ctx, listed.ProjectID); err != nil {
 		return err
 	}
@@ -187,6 +188,11 @@ func (h *FunctionHandler) redeployFunction(ctx context.Context, client *edgefn.R
 		return err
 	}
 	defer release()
+	// Another invoke, a replay or a deploy loaded the function while this one waited: use that one. A secret changed
+	// meanwhile is not lost by this, because the change redeploys the functions itself, on its own turn.
+	if h.loads.current(listed.ProjectID+"/"+listed.ID) != seen {
+		return nil
+	}
 	fn, err := h.store.Get(listed.ProjectID, listed.ID)
 	if err != nil {
 		return err

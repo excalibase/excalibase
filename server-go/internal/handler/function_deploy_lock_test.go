@@ -51,7 +51,8 @@ func (s *sharedLease) Valid(context.Context) bool { return true }
 func twoReplicas() (*deployLocks, *deployLocks, *sharedLocks) {
 	shared := newSharedLocks()
 	a, b := newDeployLocks(), newDeployLocks()
-	a.shared, b.shared = shared.lock, shared.lock
+	a.share(shared.lock, 4)
+	b.share(shared.lock, 4)
 	return a, b, shared
 }
 

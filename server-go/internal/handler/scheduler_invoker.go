@@ -71,9 +71,10 @@ func (i *RuntimeInvoker) Invoke(
 		Headers: map[string]string{"content-type": "application/json"},
 		Body:    string(body),
 	}
+	seen := i.handler.loads.current(projectID + "/" + moduleName)
 	resp, err := client.Invoke(ctx, runtimeID, req)
 	if errors.Is(err, edgefn.ErrFunctionNotDeployed) {
-		resp, err = i.invokeStored(ctx, client, projectID, moduleName, req, err)
+		resp, err = i.invokeStored(ctx, client, projectID, moduleName, req, err, seen)
 	}
 	if err != nil {
 		return fmt.Errorf("invoke %s.%s: %w", moduleName, exportName, err)
@@ -86,7 +87,7 @@ func (i *RuntimeInvoker) Invoke(
 
 // invokeStored deploys a function a restarted runtime lost and invokes it
 // again. A function the store no longer holds keeps the runtime's answer.
-func (i *RuntimeInvoker) invokeStored(ctx context.Context, client *edgefn.RuntimeClient, projectID, moduleName string, req edgefn.InvokeRequest, notDeployed error) (*edgefn.InvokeResponse, error) {
+func (i *RuntimeInvoker) invokeStored(ctx context.Context, client *edgefn.RuntimeClient, projectID, moduleName string, req edgefn.InvokeRequest, notDeployed error, seen uint64) (*edgefn.InvokeResponse, error) {
 	if i.handler.store == nil {
 		return nil, notDeployed
 	}
@@ -97,7 +98,7 @@ func (i *RuntimeInvoker) invokeStored(ctx context.Context, client *edgefn.Runtim
 	if fn == nil {
 		return nil, notDeployed
 	}
-	if err := i.handler.redeployFunction(ctx, client, fn); err != nil {
+	if err := i.handler.redeployFunction(ctx, client, fn, seen); err != nil {
 		return nil, fmt.Errorf("redeploy %s: %w", fn.RuntimeID(), err)
 	}
 	return client.Invoke(ctx, fn.RuntimeID(), req)

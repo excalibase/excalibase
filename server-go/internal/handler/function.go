@@ -52,7 +52,9 @@ const sharedClientKey = "__shared__"
 type FunctionHandler struct {
 	store edgefn.Store
 	// deploys orders the deploys of one function (EXC-31).
-	deploys *deployLocks
+	deploys    *deployLocks
+	loads      *loadGenerations
+	replaySeen replaySeen
 	// orgGuard refuses deploys for an organisation whose owner is abuse-suspended (EXC-843).
 	orgGuard      *orgguard.Guard
 	containerGate *trust.Gate
@@ -231,6 +233,7 @@ func NewFunctionHandler(
 		audPrefix:     DefaultAudPrefix,
 		store:         store,
 		deploys:       newDeployLocks(),
+		loads:         newLoadGenerations(),
 		secrets:       secrets,
 		instanceStore: instanceStore,
 		orgStore:      orgStore,
@@ -753,27 +756,7 @@ func (h *FunctionHandler) Create(w http.ResponseWriter, r *http.Request) {
 		writeRuntimeUnavailable(w, "deploy "+fn.RuntimeID(), err)
 		return
 	}
-	deployErr := client.Deploy(r.Context(), deployRequestFor(&fn, code, env, h.workerEgressHosts(projectID)))
-	if deployErr != nil {
-		// The deploy didn't land, so the cron sync is undone too. The store was not touched.
-		_ = rollbackCronSync(cronTx)
-		var refused *edgefn.CodeRejectedError
-		if errors.As(deployErr, &refused) {
-			httpError(w, refused.Reason, http.StatusBadRequest)
-			return
-		}
-		if !writeRuntimeFailure(w, "deploy "+fn.RuntimeID(), deployErr) {
-			httpError(w, "failed to deploy: "+safeError(deployErr), http.StatusBadGateway)
-		}
-		return
-	}
-	// The runtime said yes: now the record. If it cannot be stored the caller is told no and the runtime goes back
-	// to the version the store holds.
-	if err := h.store.Save(&fn); err != nil {
-		log.Printf("function %s/%s: store after deploy: %v", projectID, fn.ID, err)
-		_ = rollbackCronSync(cronTx)
-		h.restoreRuntime(r.Context(), client, projectID, fn.ID, previous)
-		httpError(w, "the function loaded but could not be saved, so it was not put live; try again", http.StatusInternalServerError)
+	if !h.deployThenStore(w, r, client, &fn, deployRequestFor(&fn, code, env, h.workerEgressHosts(projectID)), previous, cronTx) {
 		return
 	}
 	// Phase 8.5: deploy succeeded — commit the cron sync so the cron
@@ -950,6 +933,7 @@ func (h *FunctionHandler) Delete(w http.ResponseWriter, r *http.Request) {
 		httpError(w, safeError(err), http.StatusInternalServerError)
 		return
 	}
+	h.loads.forget(projectID + "/" + fnID)
 	writeJSON(w, map[string]string{"status": "deleted", "id": fnID})
 }
 

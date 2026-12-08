@@ -58,6 +58,7 @@ func (h *FunctionHandler) ReplayDeploys(ctx context.Context, projectID string) (
 	allowedHosts := h.workerEgressHosts(projectID)
 	out := make([]edgefn.DeployRequest, 0, len(list))
 	for _, fn := range list {
+		h.replaySeen.put(fn.RuntimeID(), h.loads.current(projectID+"/"+fn.ID))
 		code, err := fn.BundleWith(shared)
 		if err != nil {
 			log.Printf("WARN: replay bundle %s/%s: %v", projectID, fn.ID, err)
@@ -110,6 +111,10 @@ func (t *turnReplayRuntime) Deploy(ctx context.Context, req edgefn.DeployRequest
 		return err
 	}
 	defer release()
+	// A cold-start invoke or a deploy loaded it after this replay's set was built: that one is newer.
+	if seen, ok := t.h.replaySeen.take(req.ID); ok && t.h.loads.current(projectID+"/"+fnID) != seen {
+		return nil
+	}
 	fn, err := t.h.store.Get(projectID, fnID)
 	if err != nil {
 		return err

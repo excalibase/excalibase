@@ -93,7 +93,7 @@ func TestRedeployFunction_BundleFailure(t *testing.T) {
 	fn := &edgefn.Function{ID: "broken", ProjectID: testRestartProject,
 		Files: []edgefn.File{{Path: testIndexTS, Content: "export default (("}}}
 	client := edgefn.NewRuntimeClient(f.runtime.url(), "")
-	if err := f.handler.redeployFunction(context.Background(), client, fn); err == nil {
+	if err := f.handler.redeployFunction(context.Background(), client, fn, 0); err == nil {
 		t.Fatal("a function that does not bundle cannot be redeployed")
 	}
 }
@@ -101,7 +101,7 @@ func TestRedeployFunction_BundleFailure(t *testing.T) {
 func TestSchedulerInvokeStored_WithoutAStoreKeepsTheRuntimeAnswer(t *testing.T) {
 	h := NewFunctionHandler(nil, nil, nil, nil, nil, "")
 	notDeployed := fmt.Errorf("invoke: %w", edgefn.ErrFunctionNotDeployed)
-	_, err := h.SchedulerInvoker().invokeStored(context.Background(), nil, "proj_a", "jobs", edgefn.InvokeRequest{}, notDeployed)
+	_, err := h.SchedulerInvoker().invokeStored(context.Background(), nil, "proj_a", "jobs", edgefn.InvokeRequest{}, notDeployed, 0)
 	if !errors.Is(err, edgefn.ErrFunctionNotDeployed) {
 		t.Fatalf("err = %v", err)
 	}

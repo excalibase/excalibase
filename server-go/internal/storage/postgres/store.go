@@ -76,6 +76,17 @@ func InnerLockConns(mainPool int) int {
 	return LifecycleLockConns(mainPool)
 }
 
+// deployLockShare is the share of the inner lock pool that function deploys may hold at once.
+const deployLockShare = 0.2
+
+// DeployLockHolders is how many function deploys may hold an inner-pool connection at once on one replica, for a
+// main pool of mainPool connections: a fifth of the inner pool and at least one (2 of 10, 1 of 5). A deploy holds its
+// connection for the whole check, which runs the customer's code, so it must never be able to fill the pool the
+// secrets and backups lock through.
+func DeployLockHolders(mainPool int) int {
+	return max(1, int(float64(InnerLockConns(mainPool))*deployLockShare))
+}
+
 // ConnectionsPerReplica is the most platform-database connections one replica
 // opens: the main pool, the lifecycle lock pool, the inner lock pool and the
 // readiness connection (EXC-914).

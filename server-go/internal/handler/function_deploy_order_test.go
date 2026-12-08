@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -21,12 +22,14 @@ import (
 // order the runtime took them.
 type orderedRuntime struct {
 	*httptest.Server
-	release  chan struct{}
-	arrived  chan string
-	mu       sync.Mutex
-	taken    []string
-	secrets  []map[string]string
-	onDeploy func() // runs while the runtime holds a deploy, before it answers
+	release     chan struct{}
+	arrived     chan string
+	mu          sync.Mutex
+	taken       []string
+	secrets     []map[string]string
+	lostAnswer  string            // a bundle holding this is taken, then answered with an error
+	afterAccept func(code string) // runs once a bundle was taken
+	onDeploy    func()            // runs while the runtime holds a deploy, before it answers
 }
 
 func newOrderedRuntime(t *testing.T) *orderedRuntime {
@@ -61,6 +64,14 @@ func newOrderedRuntime(t *testing.T) *orderedRuntime {
 		o.taken = append(o.taken, req.Code)
 		o.secrets = append(o.secrets, req.Secrets)
 		o.mu.Unlock()
+		if o.afterAccept != nil {
+			o.afterAccept(req.Code)
+		}
+		if o.lostAnswer != "" && strings.Contains(req.Code, o.lostAnswer) {
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte(`{"error":"lost"}`))
+			return
+		}
 		w.WriteHeader(http.StatusCreated)
 		_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
 	}))
@@ -443,4 +454,93 @@ func TestCreateFunction_AStoreFailureAfterTheYesPutsTheRuntimeBack(t *testing.T)
 	if got := runtime.last(); !strings.Contains(got, "v1") {
 		t.Errorf("the runtime was left on %q after the store refused v2", got)
 	}
+}
+
+// A deploy that fails in a way that does not say "refused" may still have been accepted (the answer was lost, or the
+// caller went away). The caller is told no, so the runtime must go back to the stored version, holding the turn.
+func TestCreateFunction_AnUnknownOutcomePutsTheRuntimeBack(t *testing.T) {
+	runtime := newOrderedRuntime(t)
+	h, _ := newFunctionHandlerFor(t, runtime.URL)
+	router := functionCreateRouter(h)
+	if w := deployFunction(router, "export default () => new Response('v1')"); w.Code != http.StatusCreated {
+		t.Fatalf("first deploy: %d", w.Code)
+	}
+	runtime.lostAnswer = "lost-answer"
+	if w := deployFunction(router, "export default () => new Response('lost-answer')"); w.Code < 500 {
+		t.Fatalf("a lost answer was reported as %d", w.Code)
+	}
+	if got := runtime.last(); !strings.Contains(got, "v1") {
+		t.Errorf("the runtime serves %q though the caller was told no", got)
+	}
+	if fn, _ := h.store.Get("proj_p1", "hello"); fn == nil || strings.Contains(fn.Files[0].Content, "lost-answer") {
+		t.Errorf("the store moved: %+v", fn)
+	}
+}
+
+// A plain refusal changed nothing in the runtime, so nothing is sent to put back.
+func TestCreateFunction_ARefusalSendsNothingToTheRuntimeAfterwards(t *testing.T) {
+	runtime := newOrderedRuntime(t)
+	h, _ := newFunctionHandlerFor(t, runtime.URL)
+	router := functionCreateRouter(h)
+	deployFunction(router, "export default () => new Response('v1')")
+	before := runtime.count()
+	go func() { <-runtime.arrived; close(runtime.release) }()
+	if w := deployFunction(router, "export default () => new Response('slow-fail')"); w.Code != http.StatusBadRequest {
+		t.Fatalf("refusal answered %d", w.Code)
+	}
+	if runtime.count() != before {
+		t.Errorf("the runtime was sent %d more deploys after a refusal", runtime.count()-before)
+	}
+}
+
+// The caller goes away after the runtime said yes: the answer is lost, so the runtime goes back.
+func TestCreateFunction_ACallerGoneAfterTheYesLeavesTheRuntimeOnTheStoredVersion(t *testing.T) {
+	runtime := newOrderedRuntime(t)
+	h, _ := newFunctionHandlerFor(t, runtime.URL)
+	router := functionCreateRouter(h)
+	deployFunction(router, "export default () => new Response('v1')")
+	ctx, cancel := context.WithCancel(t.Context())
+	runtime.afterAccept = func(code string) {
+		if strings.Contains(code, "v2") {
+			cancel()
+		}
+	}
+	body := `{"id":"hello","name":"Hello","files":[{"path":"index.ts","content":"export default () => new Response('v2')"}]}`
+	req := httptest.NewRequest("POST", "/api/projects/proj_p1/functions", strings.NewReader(body)).WithContext(ctx)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	if w.Code == http.StatusCreated {
+		t.Fatalf("a caller that was gone was told yes")
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && !strings.Contains(runtime.last(), "v1") {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if got := runtime.last(); !strings.Contains(got, "v1") {
+		t.Errorf("the runtime serves %q", got)
+	}
+}
+
+// Putting the runtime back holds the turn, so it is bounded: a runtime that hangs cannot hold a function forever.
+func TestRestoreRuntime_IsBoundedByADeadline(t *testing.T) {
+	hang := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { <-hang }))
+	defer srv.Close()
+	defer close(hang)
+	h, _ := newFunctionHandlerFor(t, srv.URL)
+	defer func(old time.Duration) { restoreDeadline = old }(restoreDeadline)
+	restoreDeadline = 300 * time.Millisecond
+	client, _ := h.runtimeClientFor(t.Context(), "proj_p1")
+	previous := &edgefn.Function{ProjectID: "proj_p1", ID: "hello", Files: []edgefn.File{{Path: "index.ts", Content: "export default () => new Response('v1')"}}}
+	start := time.Now()
+	h.restoreRuntime(t.Context(), client, "proj_p1", "hello", previous)
+	if took := time.Since(start); took > 3*time.Second {
+		t.Errorf("restoring waited %v on a hung runtime", took)
+	}
+}
+
+func (o *orderedRuntime) count() int {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return len(o.taken)
 }

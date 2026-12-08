@@ -2,10 +2,12 @@ package handler
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log"
 	"net/http"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/edgefn"
 )
@@ -65,14 +67,19 @@ func (h *FunctionHandler) deployStored(ctx context.Context, client *edgefn.Runti
 	if err != nil {
 		return fmt.Errorf("bundle %s: %w", fn.ID, err)
 	}
-	return client.Deploy(ctx, deployRequestFor(fn, code, env, h.workerEgressHosts(fn.ProjectID)))
+	if err := client.Deploy(ctx, deployRequestFor(fn, code, env, h.workerEgressHosts(fn.ProjectID))); err != nil {
+		return err
+	}
+	h.loads.loaded(fn.ProjectID + "/" + fn.ID)
+	return nil
 }
 
 // restoreRuntime puts the runtime back on the version the store holds after a deploy it accepted could not be
 // recorded: a first deploy is removed, a redeploy sends the previous version again. It is best effort and logged; if
 // it fails too, the next replay (which deploys from the store) makes the runtime agree.
 func (h *FunctionHandler) restoreRuntime(ctx context.Context, client *edgefn.RuntimeClient, projectID, fnID string, previous *edgefn.Function) {
-	ctx = context.WithoutCancel(ctx)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), restoreDeadline)
+	defer cancel()
 	if previous == nil {
 		if err := client.Delete(ctx, projectID+"__"+fnID); err != nil {
 			log.Printf("WARN: remove %s/%s from the runtime: %v", projectID, fnID, err)
@@ -82,4 +89,48 @@ func (h *FunctionHandler) restoreRuntime(ctx context.Context, client *edgefn.Run
 	if err := h.deployStored(ctx, client, previous); err != nil {
 		log.Printf("WARN: put %s/%s back in the runtime: %v", projectID, fnID, err)
 	}
+}
+
+// restoreDeadline bounds putting the runtime back, which happens holding the function's turn.
+var restoreDeadline = 30 * time.Second
+
+// deployThenStore sends fn to the runtime and, once it said yes, stores the record (EXC-31). It answers the caller and
+// returns false when either failed, with the cron sync undone and the runtime on the stored version.
+func (h *FunctionHandler) deployThenStore(w http.ResponseWriter, r *http.Request, client *edgefn.RuntimeClient, fn *edgefn.Function, request edgefn.DeployRequest, previous *edgefn.Function, cronTx *sql.Tx) bool {
+	projectID := fn.ProjectID
+	deployErr := client.Deploy(r.Context(), request)
+	if deployErr != nil {
+		// The deploy didn't land, so the cron sync is undone too. The store was not touched.
+		_ = rollbackCronSync(cronTx)
+		var refused *edgefn.CodeRejectedError
+		if errors.As(deployErr, &refused) {
+			httpError(w, refused.Reason, http.StatusBadRequest)
+			return false
+		}
+		// Anything but a plain refusal may still have been accepted (the answer was lost, or the caller went away):
+		// the caller is told no, so the runtime goes back to the stored version before the turn is given up.
+		h.restoreRuntime(r.Context(), client, projectID, fn.ID, previous)
+		if !writeRuntimeFailure(w, "deploy "+fn.RuntimeID(), deployErr) {
+			httpError(w, "failed to deploy: "+safeError(deployErr), http.StatusBadGateway)
+		}
+		return false
+	}
+	h.loads.loaded(projectID + "/" + fn.ID)
+	// The runtime said yes: now the record. If it cannot be stored, or the caller is gone and its answer (and the
+	// schedule's transaction, which ends with its request) is lost, the caller is told no and the runtime goes back
+	// to the version the store holds.
+	saveErr := h.store.Save(fn)
+	if saveErr == nil && r.Context().Err() != nil {
+		saveErr = r.Context().Err()
+	}
+	if saveErr != nil {
+		log.Printf("function %s/%s: store after deploy: %v", projectID, fn.ID, saveErr)
+		_ = rollbackCronSync(cronTx)
+		h.restoreRuntime(r.Context(), client, projectID, fn.ID, previous)
+		if r.Context().Err() == nil {
+			httpError(w, "the function loaded but could not be saved, so it was not put live; try again", http.StatusInternalServerError)
+		}
+		return false
+	}
+	return true
 }
