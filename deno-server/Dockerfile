@@ -26,7 +26,7 @@
 # node_modules into the final image.
 # EXC-881: CI builds from the mirror of Docker Hub (--build-arg HUB_MIRROR=ghcr.io/excalibase/mirror/); empty pulls Docker Hub.
 ARG HUB_MIRROR=
-FROM ${HUB_MIRROR}node:20-alpine AS lib-build
+FROM ${HUB_MIRROR}node:20-alpine@sha256:fb4cd12c85ee03686f6af5362a0b0d56d50c58a04632e6c0fb8363f609372293 AS lib-build
 
 WORKDIR /lib
 
@@ -37,7 +37,7 @@ RUN --mount=type=cache,target=/root/.npm \
     rm -rf node_modules src test
 
 # ─── Stage 2 — Final Deno runtime image ─────────────────────────────────
-FROM ${HUB_MIRROR}denoland/deno:alpine-2.9.8
+FROM ${HUB_MIRROR}denoland/deno:alpine-2.9.8@sha256:75749604f68aea01d39bead15fd1c86343639e44eb8c58ab051da8a924799d01
 
 WORKDIR /app
 

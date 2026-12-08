@@ -3,7 +3,7 @@
 # as excalibase/studio and referenced by the platform-aio Helm chart.
 # EXC-881: CI builds from the mirror of Docker Hub (--build-arg HUB_MIRROR=ghcr.io/excalibase/mirror/); empty pulls Docker Hub.
 ARG HUB_MIRROR=
-FROM ${HUB_MIRROR}node:24-alpine AS build
+FROM ${HUB_MIRROR}node:24-alpine@sha256:c20202e30389495313c0525dea9595a486ff2b09dda6bdf40bf95706e2498a54 AS build
 WORKDIR /app
 COPY package*.json ./
 RUN npm ci
@@ -13,7 +13,7 @@ ARG VITE_API_URL=/api
 ENV VITE_API_URL=$VITE_API_URL
 RUN npm run build
 
-FROM ${HUB_MIRROR}nginx:1.29-alpine
+FROM ${HUB_MIRROR}nginx:1.29-alpine@sha256:5616878291a2eed594aee8db4dade5878cf7edcb475e59193904b198d9b830de
 # Security fixes from Alpine published since the base image was cut (EXC-642).
 RUN apk upgrade --no-cache
 COPY nginx.conf /etc/nginx/conf.d/default.conf
