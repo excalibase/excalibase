@@ -148,6 +148,12 @@ func (w *ImageWatcher) check(ctx context.Context, app *apphost.App) {
 	if baseline == "" || digest == baseline {
 		return
 	}
+	if aborted, err := w.deploys.abortedImage(app, digest); err != nil || aborted {
+		if err != nil {
+			w.failed(app, err)
+		}
+		return
+	}
 	origin := apphost.DeployOrigin{Actor: ImageWatcherActor, Source: apphost.DeploySourceImageWatcher}
 	_, err = w.deploys.deployDigest(ctx, app.ProjectID, app.ID, app.Image, digest, origin, stillWatching(app.Image))
 	if errors.Is(err, errWatchOutdated) {

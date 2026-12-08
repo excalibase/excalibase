@@ -176,7 +176,7 @@ func (s *RegistrySweeper) removable(tags []string, keep quotaKeepSet) map[string
 }
 
 func inFlight(deploy *apphost.Deploy) bool {
-	return deploy.Status == apphost.DeployStatusPending || deploy.Status == apphost.DeployStatusRolling
+	return isUnfinished(deploy.Status) || deploy.Status == apphost.DeployStatusCanary
 }
 
 func (s *RegistrySweeper) repositoryImages(ctx context.Context, repository string, keep quotaKeepSet) ([]pushedImage, error) {

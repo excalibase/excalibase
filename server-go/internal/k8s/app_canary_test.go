@@ -412,3 +412,18 @@ func TestFlip_AFlipThatNeverMovedLeavesTheCanaryItsHold(t *testing.T) {
 		t.Errorf("canary-until = %q after a flip that never moved: the sweep would end a healthy canary", got)
 	}
 }
+
+func TestAppSlotState_SaysWhenTheAppHasNoService(t *testing.T) {
+	c, clientset := newLifecycleFakeClient()
+	convergeSlots(clientset)
+	app := fullApp()
+	openedCanary(t, c, app, time.Now().Add(time.Hour))
+	if state, err := c.AppSlotState(context.Background(), testNamespace, app); err != nil || state.NoService {
+		t.Fatalf("state %+v, %v", state, err)
+	}
+	renamed := *app
+	renamed.Name = "renamed"
+	if state, err := c.AppSlotState(context.Background(), testNamespace, &renamed); err != nil || !state.NoService {
+		t.Fatalf("state %+v, %v: the new name has no Service yet", state, err)
+	}
+}

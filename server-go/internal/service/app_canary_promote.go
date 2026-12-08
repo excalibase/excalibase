@@ -13,11 +13,12 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 )
 
-// PromoteCanary makes the running canary the version that serves: its copies are scaled to the app's count
-// while traffic stays split, then the blue-green switch moves everything to them and keeps the old copies warm
-// for a switch back. It holds the app's lease throughout, so no deploy, abort or sweep runs beside it, and it is
-// refused unless deployID is the live canary and the app is still at expectedVersion. Copies that do not get
-// ready are scaled back and the canary keeps running.
+// PromoteCanary starts making the running canary the version that serves and answers at once, with the deploy still a
+// canary in phase promoting: its copies are scaled to the app's count while traffic stays split, then the blue-green
+// switch moves everything to them and keeps the old copies warm for a switch back. The promote is recorded on the
+// deploy, so a restart or another replica finishes it, and nothing holds the app's lease while the copies come up: an
+// abort, a pause and the health sweep all still end it. It is refused unless deployID is the live canary and the
+// app is still at expectedVersion. Asking again while it runs changes nothing.
 func (s *AppDeployService) PromoteCanary(ctx context.Context, projectID, appID, deployID string, expectedVersion int) (*apphost.Deploy, error) {
 	if !features.Enabled(ctx, s.flags, features.AppCanary) {
 		return nil, ErrCanaryOff
@@ -25,6 +26,16 @@ func (s *AppDeployService) PromoteCanary(ctx context.Context, projectID, appID, 
 	if err := s.checkStart(ctx, projectID); err != nil {
 		return nil, err
 	}
+	deploy, err := s.acceptPromote(context.WithoutCancel(ctx), projectID, appID, deployID, expectedVersion)
+	if err != nil {
+		return nil, err
+	}
+	s.watchPromote(ctx, deploy)
+	return s.deploys.Get(projectID, appID, deployID)
+}
+
+// acceptPromote checks the promote under the app's lease and records it.
+func (s *AppDeployService) acceptPromote(ctx context.Context, projectID, appID, deployID string, expectedVersion int) (*apphost.Deploy, error) {
 	release, err := s.holdAppForDeploy(ctx, projectID, appID)
 	if err != nil {
 		return nil, err
@@ -41,18 +52,25 @@ func (s *AppDeployService) PromoteCanary(ctx context.Context, projectID, appID, 
 	if app.Version != expectedVersion {
 		return nil, fmt.Errorf(msgAppVersionAt, apphost.ErrAppVersionConflict, app.Version, expectedVersion)
 	}
-	ctx = context.WithoutCancel(ctx)
 	run, err := s.liveCanaryRun(ctx, app, deploy)
 	if err != nil {
 		return nil, err
 	}
-	if err := s.growCanary(ctx, deploy, run); err != nil {
+	if promoting(deploy) {
+		return deploy, nil
+	}
+	if err := s.admitPromote(ctx, deploy, run); err != nil {
 		return nil, err
 	}
-	if err := s.switchToCanary(ctx, deploy, run); err != nil {
-		return nil, err
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	strategy := strategyOf(deploy)
+	strategy.Phase, strategy.PromoteAt, strategy.PromoteVersion, strategy.PromoteError = apphost.PhasePromoting, &now, expectedVersion, ""
+	report := reportWithStrategy(deploy, strategy)
+	if err := s.deploys.UpdateReport(deploy.ID, report); err != nil {
+		return nil, fmt.Errorf("record the promote: %w", err)
 	}
-	return s.deployByID(app, deployID)
+	deploy.Spec.Report = report
+	return deploy, nil
 }
 
 // liveCanaryRun is the switch a promote makes: the canary's version rendered into its slot at the app's count of
@@ -66,9 +84,15 @@ func (s *AppDeployService) liveCanaryRun(ctx context.Context, app *apphost.App, 
 	if err != nil {
 		return slotDeploy{}, err
 	}
+	if app, err = s.asRun(ctx, namespace, app); err != nil {
+		return slotDeploy{}, err
+	}
 	state, err := slots.AppSlotState(ctx, namespace, app)
 	if err != nil {
 		return slotDeploy{}, fmt.Errorf(msgReadSlotState, err)
+	}
+	if state.Live != "" && state.Deploys[state.Live] == deploy.ID {
+		return slotDeploy{}, errCanaryServes
 	}
 	if state.Canary == "" || state.CanaryPhase != k8s.CanaryLive || state.Deploys[state.Canary] != deploy.ID {
 		return slotDeploy{}, ErrCanaryNotRunning
@@ -102,36 +126,27 @@ func canaryCopiesOf(deploy *apphost.Deploy) int32 {
 	return 1
 }
 
-// growCanary scales the canary to the app's count once the cluster has room, and waits until every copy is ready.
-// Traffic stays split meanwhile. Copies that do not get ready are scaled back to the canary's own count.
-func (s *AppDeployService) growCanary(ctx context.Context, deploy *apphost.Deploy, run slotDeploy) error {
-	canaries, ok := run.plan.slots.(CanaryRuntime)
-	if !ok {
-		return ErrCanaryNotRunning
-	}
+// admitPromote refuses a promote the plan or the cluster has no room for.
+func (s *AppDeployService) admitPromote(ctx context.Context, deploy *apphost.Deploy, run slotDeploy) error {
 	replicas := deploy.Config.Replicas
 	_, tier, err := s.appTier(ctx, run.app, replicas)
 	if err != nil {
 		return err
 	}
-	if err := s.admitSlots(ctx, run.namespace, deploy, tier, replicas, true); err != nil {
-		return err
+	return s.admitSlots(ctx, run.namespace, deploy, tier, replicas, true)
+}
+
+func (s *AppDeployService) scaleCanary(ctx context.Context, deploy *apphost.Deploy, run slotDeploy, copies int32) error {
+	canaries, ok := run.plan.slots.(CanaryRuntime)
+	if !ok {
+		return errNoCanaryRuntime
 	}
-	if err := canaries.ScaleCanary(ctx, run.namespace, run.target.Name, run.app.ID, k8s.CanaryScale{DeployID: deploy.ID, Slot: run.plan.idle(), Replicas: int32(replicas), Workload: run.workload}); err != nil {
-		return fmt.Errorf("scale the canary to the app's copies: %w", err)
-	}
-	waitErr := s.runtime.WaitForAppRollout(ctx, run.namespace, run.idleName(), deploy.ID, deploy.Config.DeployTimeout(s.timeout))
-	if waitErr == nil {
-		return nil
-	}
-	if err := canaries.ScaleCanary(ctx, run.namespace, run.target.Name, run.app.ID, k8s.CanaryScale{DeployID: deploy.ID, Slot: run.plan.idle(), Replicas: run.plan.canary.copies, Workload: run.workload}); err != nil {
-		log.Printf("deploy %s: scale the canary back after a promote that did not get ready: %v", deploy.ID, err)
-	}
-	return fmt.Errorf("%w: the canary's copies did not all get ready, so it keeps its share: %v", k8s.ErrAppRollout, waitErr)
+	return canaries.ScaleCanary(ctx, run.namespace, run.target.Name, run.app.ID,
+		k8s.CanaryScale{DeployID: deploy.ID, Slot: run.plan.idle(), Replicas: copies, Workload: run.workload})
 }
 
 // switchToCanary is the blue-green switch to the canary's slot, then the record: the deploy succeeded and the old
-// copies stay warm for the standby window.
+// copies stay warm for the standby window. An error that is not errPromoteMoved means traffic did not move.
 func (s *AppDeployService) switchToCanary(ctx context.Context, deploy *apphost.Deploy, run slotDeploy) error {
 	until := time.Now().UTC().Add(run.plan.standby)
 	err := s.flipOnce(ctx, run, until)
@@ -145,16 +160,15 @@ func (s *AppDeployService) switchToCanary(ctx context.Context, deploy *apphost.D
 	s.stopOldSlotWhenNothingIsKept(ctx, deploy, run)
 	now := time.Now().UTC()
 	if _, recordErr := s.deploys.FinishCanary(deploy.ID, apphost.DeployStatusSucceeded, "", now, apphost.StatusAfterDeploy(true, deploy.Config.Replicas, true)); recordErr != nil {
-		return fmt.Errorf("traffic moved to the canary but the promote was not recorded: %w", recordErr)
+		return fmt.Errorf("%w: %v", errPromoteMoved, recordErr)
 	}
+	previous := strategyOf(deploy)
 	strategy := apphost.StrategyReport{Kind: apphost.StrategyCanary, Phase: apphost.PhaseStandby, StandbyUntil: &until,
-		StandbyDeployID: run.plan.state.Deploys[run.plan.state.Live], CanaryCopies: int(run.plan.canary.copies)}
-	if previous := deploy.Spec.Report; previous != nil && previous.Strategy != nil {
-		strategy.CanaryPercent = previous.Strategy.CanaryPercent
+		StandbyDeployID: run.plan.state.Deploys[run.plan.state.Live], CanaryCopies: previous.CanaryCopies, CanaryPercent: previous.CanaryPercent}
+	if routeStale {
+		log.Printf("deploy %s: %v", deploy.ID, err)
+		strategy.PromoteError = "the canary serves everything, but its route (Ingress or certificate) could not be written: deploy again to write it"
 	}
 	s.saveReport(deploy, &apphost.DeployReport{Strategy: &strategy})
-	if routeStale {
-		return fmt.Errorf("%w: the canary serves everything, but deploy again to write its route", err)
-	}
 	return nil
 }

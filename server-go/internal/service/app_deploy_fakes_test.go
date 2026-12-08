@@ -199,6 +199,8 @@ type fakeDeployStore struct {
 	statusErr map[string]error
 	// finishCanaryErr fails FinishCanary with nothing written.
 	finishCanaryErr error
+	// reportErr fails UpdateReport with nothing written.
+	reportErr error
 }
 
 type fakeClaim struct {
@@ -462,6 +464,9 @@ func (f *fakeDeployStore) FinishCanary(id, status, failureReason string, finishe
 func (f *fakeDeployStore) UpdateReport(id string, report *apphost.DeployReport) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.reportErr != nil {
+		return f.reportErr
+	}
 	for _, d := range f.deploys {
 		if d.ID == id {
 			copied := *report
