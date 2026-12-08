@@ -9,7 +9,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/features"
 )
 
-const activityAnswer = `[{"pid":10,"backendStart":"2026-12-08T10:00:00.123456Z","role":"shop_owner","state":"active","waitEventType":"Lock","waitEvent":"transactionid","durationMs":1500.7,"blockedBy":[9],"statement":"UPDATE orders SET note = $1 /* card 4111 */ WHERE id = $2"},{"pid":9,"backendStart":"2026-12-08T09:00:00.000001Z","role":"excalibase_app","state":"idle in transaction","durationMs":90000,"blockedBy":[],"statement":null},{"pid":8,"backendStart":"2026-12-08T09:30:00.000001Z","role":"shop_owner","state":"active","durationMs":5,"blockedBy":[],"statement":"CREATE ROLE x PASSWORD 'p'"}]`
+const activityAnswer = `{"total":3,"sessions":[{"pid":10,"backendStart":"2026-12-08T10:00:00.123456Z","role":"shop_owner","state":"active","waitEventType":"Lock","waitEvent":"transactionid","durationMs":1500.7,"blockedBy":[9],"statement":"UPDATE orders SET note = $1 /* card 4111 */ WHERE id = $2"},{"pid":9,"backendStart":"2026-12-08T09:00:00.000001Z","role":"excalibase_app","state":"idle in transaction","durationMs":90000,"blockedBy":[],"statement":null},{"pid":8,"backendStart":"2026-12-08T09:30:00.000001Z","role":"shop_owner","state":"active","durationMs":5,"blockedBy":[],"statement":"CREATE ROLE x PASSWORD 'p'"}]}`
 
 func activityService(dbs *fakeStatsDatabases) *ActivityService {
 	stats := NewQueryStatsService(statsProjects(pgStatsProject(), mysqlStatsProject()), dbs, nil, features.NewStatic(features.MySQL))
@@ -22,7 +22,7 @@ func TestActivity_ShowsNormalizedTextOrSaysThereIsNone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(report.Sessions) != 3 {
+	if report.Total != 3 || len(report.Sessions) != 3 {
 		t.Fatalf("sessions %+v", report.Sessions)
 	}
 	first := report.Sessions[0]
@@ -37,8 +37,12 @@ func TestActivity_ShowsNormalizedTextOrSaysThereIsNone(t *testing.T) {
 	if len(report.Locks) != 1 || report.Locks[0].PID != 9 || report.Locks[0].Blocking[0].PID != 10 {
 		t.Errorf("lock tree %+v", report.Locks)
 	}
-	sql := dbs.lastSQL(t)
-	for _, want := range []string{"pg_blocking_pids", "pg_stat_statements", "query_id", "a.datid = (SELECT d.oid"} {
+	assertActivityScript(t, dbs.lastSQL(t))
+}
+
+func assertActivityScript(t *testing.T, sql string) {
+	t.Helper()
+	for _, want := range []string{"pg_blocking_pids", "wait_event_type = 'Lock'", "LIMIT 200", "pg_stat_statements", "query_id", "a.datid = (SELECT d.oid"} {
 		if !strings.Contains(sql, want) {
 			t.Errorf("the script lacks %q", want)
 		}

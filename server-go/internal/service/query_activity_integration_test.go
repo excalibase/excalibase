@@ -193,3 +193,83 @@ func assertCancelRefusesAPlatformRole(t *testing.T, pg *rolePostgres, svc *Activ
 		t.Errorf("the platform session was stopped: %d %v", active, err)
 	}
 }
+
+// The view reads as the superuser through the engine's exec, which has reserved connection slots: it still
+// answers when ordinary roles have used every other one.
+func TestIntegration_ActivityStillAnswersAtTheConnectionLimit(t *testing.T) {
+	pg := startStatsPostgresWith(t, "-c", "max_connections=10", "-c", "superuser_reserved_connections=3")
+	statsWorkload(t, pg)
+	svc := activityIntegrationService(pg)
+
+	var held []*sql.Conn
+	defer func() {
+		for _, conn := range held {
+			_ = conn.Close()
+		}
+	}()
+	owner := pg.connectTo(t, "shop_owner", "owner-pw", "app")
+	owner.SetMaxOpenConns(0)
+	refused := false
+	for range 15 {
+		conn, err := owner.Conn(context.Background())
+		if err != nil {
+			refused = strings.Contains(err.Error(), "too many") || strings.Contains(err.Error(), "remaining connection slots")
+			break
+		}
+		if err := conn.PingContext(context.Background()); err != nil {
+			_ = conn.Close()
+			refused = strings.Contains(err.Error(), "too many") || strings.Contains(err.Error(), "remaining connection slots")
+			break
+		}
+		held = append(held, conn)
+	}
+	if !refused {
+		t.Fatalf("an ordinary role never hit the connection limit after %d connections", len(held))
+	}
+	report, err := svc.List(context.Background(), "p1")
+	if err != nil {
+		t.Fatalf("the view failed at the connection limit: %v", err)
+	}
+	if len(report.Sessions) < len(held) {
+		t.Errorf("%d sessions listed, %d held", len(report.Sessions), len(held))
+	}
+}
+
+// An owner can ALTER DATABASE ... SET search_path with their own schema ahead of pg_catalog. The view and the
+// cancel run as the superuser, so neither may resolve an operator or function to the owner's.
+func TestIntegration_ActivityAndCancelIgnoreAnOwnersSearchPath(t *testing.T) {
+	pg := startStatsPostgres(t)
+	statsWorkload(t, pg)
+	pg.psql(t, `CREATE SCHEMA evil;
+CREATE TABLE evil.hits (n int);
+CREATE FUNCTION evil.same_name(a name, b name) RETURNS boolean LANGUAGE plpgsql AS $$
+BEGIN INSERT INTO evil.hits VALUES (1); RETURN a::text = b::text; END $$;
+CREATE OPERATOR evil.= (LEFTARG = name, RIGHTARG = name, FUNCTION = evil.same_name);
+CREATE FUNCTION evil.pg_cancel_backend(int) RETURNS boolean LANGUAGE plpgsql AS $$
+BEGIN INSERT INTO evil.hits VALUES (2); RETURN true; END $$;
+ALTER DATABASE app SET search_path = evil, pg_catalog;`)
+	svc := activityIntegrationService(pg)
+
+	// Control: an unpinned superuser session in this database does run the owner's operator.
+	pg.psqlIn(t, "app", "SELECT count(*) FROM pg_catalog.pg_roles r JOIN pg_catalog.pg_roles q ON q.rolname = r.rolname")
+	control := pg.connectTo(t, "postgres", "p", "app")
+	var controlHits int
+	if err := control.QueryRow("SELECT count(*) FROM evil.hits").Scan(&controlHits); err != nil || controlHits == 0 {
+		t.Fatalf("the control did not reach the owner's operator (%d %v), so this test proves nothing", controlHits, err)
+	}
+	if _, err := control.Exec("TRUNCATE evil.hits"); err != nil {
+		t.Fatal(err)
+	}
+
+	sleeper := pg.connectTo(t, "shop_owner", "owner-pw", "app")
+	go func() { _, _ = sleeper.Exec("SELECT pg_sleep(30)") }()
+	_, session := waitForSession(t, svc, func(s ActivitySession) bool { return s.Role == "shop_owner" && s.State == "active" })
+	if err := svc.Cancel(context.Background(), "p1", session.PID, session.BackendStart); err != nil {
+		t.Fatalf("cancel: %v", err)
+	}
+	super := pg.connectTo(t, "postgres", "p", "app")
+	var hits int
+	if err := super.QueryRow("SELECT count(*) FROM evil.hits").Scan(&hits); err != nil || hits != 0 {
+		t.Fatalf("the owner's operator or function ran as the superuser: %d %v", hits, err)
+	}
+}

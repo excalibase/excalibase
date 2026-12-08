@@ -49,6 +49,10 @@ func TestIntegration_ExplainQueryPlansAndNeverRuns(t *testing.T) {
 	}
 
 	// A parameter takes a generic plan where the server has one, and says so where it does not.
+	typo := introspector.ExplainQuery(ctx, appDB, "SELEKT email FROM users WHERE id = $1")
+	if typo.Error == "" || strings.Contains(typo.Error, "PostgreSQL 16") {
+		t.Errorf("a typo is a syntax error, not a version problem: %+v", typo)
+	}
 	generic := introspector.ExplainQuery(ctx, appDB, "SELECT email FROM users WHERE id = $1")
 	if generic.Error != "" && !strings.Contains(generic.Error, "PostgreSQL 16") {
 		t.Errorf("generic plan: %+v", generic)

@@ -15,7 +15,7 @@ const activityTextMax = 2000
 var normalizedStatements = regexp.MustCompile(`(?i)^(select|insert|update|delete|with|merge|values|table)\b`)
 
 // dollarQuote is the opening of a dollar-quoted string, $$ or $tag$; $1 is a parameter, not one.
-var dollarQuote = regexp.MustCompile(`\$[A-Za-z_]*\$`)
+var dollarQuote = regexp.MustCompile(`\$(?:[A-Za-z_\x{80}-\x{10FFFF}][A-Za-z_0-9\x{80}-\x{10FFFF}]*)?\$`)
 
 // activityText is the statement text that may be shown for a session, and whether there is any. It is taken only
 // from pg_stat_statements, where constants are already replaced by $1; this is the second lock on that door. Comments
@@ -115,61 +115,61 @@ type LockNode struct {
 	Blocking []LockNode `json:"blocking,omitempty"`
 }
 
-// lockTree arranges the sessions by who blocks whom. Its roots are the sessions that block others and wait on
-// no one shown; a cycle (a deadlock about to be broken) is rooted at its lowest pid so it still shows.
+// lockTree arranges the sessions by who blocks whom, each pid exactly once. pg_blocking_pids lists every session
+// ahead in a lock queue too, so N waiters on one row are each blocked by all the ones before them: the same pid
+// would sit under many parents and the tree would hold 2^(N-1) nodes. Here a session hangs under the first blocker
+// that reaches it (depth-first, lowest pid first, which follows the queue), and its full blocker list stays on the
+// session. Roots are the blockers nobody is blocking; a cycle with no way in (a deadlock about to be broken) is
+// rooted at its lowest pid, beside any other roots.
 func lockTree(sessions []ActivitySession) []LockNode {
 	byPID := map[int]ActivitySession{}
-	blocking := map[int][]int{}
+	waiters := map[int][]int{}
 	blocked := map[int]bool{}
 	for _, session := range sessions {
 		byPID[session.PID] = session
-		for _, blocker := range session.BlockedBy {
-			blocking[blocker] = append(blocking[blocker], session.PID)
+		for _, blocker := range uniquePIDs(session.BlockedBy) {
+			waiters[blocker] = append(waiters[blocker], session.PID)
 			blocked[session.PID] = true
 		}
 	}
-	roots := []int{}
-	for pid := range blocking {
+	blockers := make([]int, 0, len(waiters))
+	for pid, list := range waiters {
+		slices.Sort(list)
+		blockers = append(blockers, pid)
+	}
+	slices.Sort(blockers)
+	seen := map[int]bool{}
+	tree := []LockNode{}
+	for _, pid := range blockers {
 		if !blocked[pid] {
-			roots = append(roots, pid)
+			tree = append(tree, lockNode(pid, byPID, waiters, seen))
 		}
 	}
-	slices.Sort(roots)
-	if len(roots) == 0 && len(blocking) > 0 {
-		roots = []int{lowest(blocking)}
-	}
-	tree := make([]LockNode, 0, len(roots))
-	for _, pid := range roots {
-		tree = append(tree, lockNode(pid, byPID, blocking, map[int]bool{}))
+	for _, pid := range blockers {
+		if !seen[pid] {
+			tree = append(tree, lockNode(pid, byPID, waiters, seen))
+		}
 	}
 	return tree
 }
 
-func lowest(byPID map[int][]int) int {
-	first := true
-	var low int
-	for pid := range byPID {
-		if first || pid < low {
-			low, first = pid, false
-		}
-	}
-	return low
+func uniquePIDs(pids []int) []int {
+	out := slices.Clone(pids)
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
-func lockNode(pid int, byPID map[int]ActivitySession, blocking map[int][]int, path map[int]bool) LockNode {
+func lockNode(pid int, byPID map[int]ActivitySession, waiters map[int][]int, seen map[int]bool) LockNode {
 	session, known := byPID[pid]
 	node := LockNode{PID: pid, Hidden: !known}
 	if known {
 		node.Role, node.State, node.WaitEvent, node.DurationMs = session.Role, session.State, session.WaitEvent, session.DurationMs
 	}
-	path[pid] = true
-	waiting := slices.Clone(blocking[pid])
-	slices.Sort(waiting)
-	for _, next := range waiting {
-		if !path[next] {
-			node.Blocking = append(node.Blocking, lockNode(next, byPID, blocking, path))
+	seen[pid] = true
+	for _, next := range waiters[pid] {
+		if !seen[next] {
+			node.Blocking = append(node.Blocking, lockNode(next, byPID, waiters, seen))
 		}
 	}
-	delete(path, pid)
 	return node
 }

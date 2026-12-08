@@ -63,11 +63,23 @@ func (i *Introspector) ExplainQuery(ctx context.Context, db *sql.DB, query strin
 		return QueryResult{Error: userMessage(fmt.Errorf(openConnectionFormat, err))}
 	}
 	defer discard(conn)
-	result := i.readOnlyFor(ctx, conn, prefix+query, ExplainTimeout, genericArguments(prefix, query)...)
-	if prefix == explainGeneric && isSyntaxError(result) {
+	if prefix == explainGeneric && !genericPlanAvailable(ctx, conn) {
 		return QueryResult{Error: "a statement with $1 parameters needs PostgreSQL 16 or later to be planned"}
 	}
-	return result
+	return i.readOnlyFor(ctx, conn, prefix+query, ExplainTimeout, genericArguments(prefix, query)...)
+}
+
+// genericPlanMinVersion is the first server whose EXPLAIN takes GENERIC_PLAN (16).
+const genericPlanMinVersion = 160000
+
+// genericPlanAvailable reads the server's version instead of guessing it from an error: a typo in a statement must
+// not be told it needs PostgreSQL 16.
+func genericPlanAvailable(ctx context.Context, conn *sql.Conn) bool {
+	var version int
+	if err := conn.QueryRowContext(ctx, "SELECT current_setting('server_version_num')::int").Scan(&version); err != nil {
+		return false
+	}
+	return version >= genericPlanMinVersion
 }
 
 // genericArguments are the NULLs a generic plan is asked for with: the server plans without looking at them, but
@@ -87,9 +99,3 @@ func genericArguments(prefix, query string) []any {
 
 // maxGenericParameters bounds how many parameters a generic plan is prepared for.
 const maxGenericParameters = 100
-
-// isSyntaxError reports a refusal the server raised as a syntax error, which is how a server before 16 answers
-// EXPLAIN (GENERIC_PLAN).
-func isSyntaxError(result QueryResult) bool {
-	return strings.Contains(strings.ToLower(result.Error), "syntax") && result.Error != ""
-}

@@ -20,6 +20,9 @@ func TestActivityText_ShowsOnlyNormalizedStatements(t *testing.T) {
 		{"a dollar quote left in is never shown", "SELECT $tag$ secret $tag$", false, ""},
 		{"a quote that only opens inside a comment is dropped with the comment", "SELECT $1 -- it's", true, "SELECT $1"},
 		{"a utility statement keeps its literals in pg_stat_statements", "CREATE ROLE x PASSWORD 'p'", false, ""},
+		{"a dollar quote tag with a digit", "SELECT $a1$ secret $a1$", false, ""},
+		{"a dollar quote tag with a non-ascii letter", "SELECT $é$ secret $é$", false, ""},
+		{"a parameter followed by another is no dollar quote", "SELECT $1, $2 FROM t WHERE a = $10", true, "SELECT $1, $2 FROM t WHERE a = $10"},
 		{"a utility statement without a quote is still not shown", "CREATE TABLE t (a int)", false, ""},
 		{"alter role", "ALTER ROLE x PASSWORD 'p'", false, ""},
 		{"set", "SET search_path = 'a'", false, ""},
@@ -67,5 +70,44 @@ func TestLockTree_ACycleDoesNotLoop(t *testing.T) {
 	tree := lockTree([]ActivitySession{{PID: 1, BlockedBy: []int{2}}, {PID: 2, BlockedBy: []int{1}}})
 	if len(tree) == 0 {
 		t.Fatal("a deadlock is a lock tree too")
+	}
+}
+
+func countNodes(nodes []LockNode) int {
+	total := 0
+	for _, node := range nodes {
+		total += 1 + countNodes(node.Blocking)
+	}
+	return total
+}
+
+// pg_blocking_pids lists every waiter ahead in the queue as a blocker too: N waiters on one row would be 2^(N-1)
+// paths. Each pid shows once, and the output is as long as the sessions are.
+func TestLockTree_AQueueOnOneRowIsLinear(t *testing.T) {
+	const waiting = 200
+	sessions := []ActivitySession{{PID: 1}}
+	for pid := 2; pid <= waiting; pid++ {
+		blockers := make([]int, 0, pid-1)
+		for earlier := pid - 1; earlier >= 1; earlier-- {
+			blockers = append(blockers, earlier, earlier) // parallel workers repeat a pid
+		}
+		sessions = append(sessions, ActivitySession{PID: pid, BlockedBy: blockers})
+	}
+	tree := lockTree(sessions)
+	if got := countNodes(tree); got != waiting {
+		t.Fatalf("%d nodes for %d sessions", got, waiting)
+	}
+	if len(tree) != 1 || tree[0].PID != 1 {
+		t.Errorf("roots %+v", tree[0].PID)
+	}
+}
+
+func TestLockTree_ACycleShowsBesideOtherRoots(t *testing.T) {
+	tree := lockTree([]ActivitySession{
+		{PID: 1}, {PID: 2, BlockedBy: []int{1}},
+		{PID: 7, BlockedBy: []int{8}}, {PID: 8, BlockedBy: []int{7}},
+	})
+	if countNodes(tree) != 4 || len(tree) != 2 || tree[0].PID != 1 || tree[1].PID != 7 {
+		t.Fatalf("tree %+v", tree)
 	}
 }

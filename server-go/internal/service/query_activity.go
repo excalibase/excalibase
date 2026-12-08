@@ -41,9 +41,13 @@ type ActivitySession struct {
 	Note string `json:"note,omitempty"`
 }
 
+// activityMaxSessions caps the sessions returned, longest first; Total is how many there are.
+const activityMaxSessions = 200
+
 // ActivityReport is the sessions, longest-running first, and who blocks whom among them.
 type ActivityReport struct {
 	Engine   string            `json:"engine"`
+	Total    int               `json:"total"`
 	Sessions []ActivitySession `json:"sessions"`
 	Locks    []LockNode        `json:"locks"`
 }
@@ -83,11 +87,11 @@ func (s *ActivityService) List(ctx context.Context, projectID string) (*Activity
 	if err != nil {
 		return nil, err
 	}
-	sessions, err := readActivity(answer)
+	total, sessions, err := readActivity(answer)
 	if err != nil {
 		return nil, fmt.Errorf("read activity of %s: %w", projectID, err)
 	}
-	return &ActivityReport{Engine: engineNamePostgres, Sessions: sessions, Locks: lockTree(sessions)}, nil
+	return &ActivityReport{Engine: engineNamePostgres, Total: total, Sessions: sessions, Locks: lockTree(sessions)}, nil
 }
 
 // rawSession is a session as the SQL reports it.
@@ -103,11 +107,15 @@ type rawSession struct {
 	Statement     *string  `json:"statement"`
 }
 
-func readActivity(answer string) ([]ActivitySession, error) {
-	var raw []rawSession
-	if err := json.Unmarshal([]byte(answer), &raw); err != nil {
-		return nil, errors.New("unexpected answer")
+func readActivity(answer string) (int, []ActivitySession, error) {
+	var parsed struct {
+		Total    int          `json:"total"`
+		Sessions []rawSession `json:"sessions"`
 	}
+	if err := json.Unmarshal([]byte(answer), &parsed); err != nil {
+		return 0, nil, errors.New("unexpected answer")
+	}
+	raw := parsed.Sessions
 	sessions := make([]ActivitySession, 0, len(raw))
 	for _, row := range raw {
 		session := ActivitySession{PID: row.PID, BackendStart: row.BackendStart, Role: row.Role, State: row.State, BlockedBy: row.BlockedBy}
@@ -128,7 +136,7 @@ func readActivity(answer string) ([]ActivitySession, error) {
 		}
 		sessions = append(sessions, session)
 	}
-	return sessions, nil
+	return parsed.Total, sessions, nil
 }
 
 var backendStartFormat = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$`)
@@ -188,21 +196,27 @@ BEGIN
       statements := format('%I.pg_stat_statements', stats_schema);
     END IF;
   END IF;
-  EXECUTE format($q$SELECT coalesce(jsonb_agg(jsonb_build_object(
-      'pid', x.pid, 'backendStart', x.backend_start, 'role', x.role, 'state', x.state,
-      'waitEventType', x.wait_event_type, 'waitEvent', x.wait_event, 'durationMs', x.duration_ms,
-      'blockedBy', x.blocked_by, 'statement', x.statement) ORDER BY x.duration_ms DESC NULLS LAST, x.pid), '[]')::text
-    FROM (
-      SELECT a.pid, to_char(a.backend_start AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS backend_start,
-        a.usename::text AS role, a.state, a.wait_event_type, a.wait_event,
-        extract(epoch FROM (clock_timestamp() - coalesce(CASE WHEN a.state = 'active' THEN a.query_start ELSE a.state_change END, a.query_start))) * 1000 AS duration_ms,
-        pg_blocking_pids(a.pid) AS blocked_by, st.query AS statement
+  EXECUTE format($q$WITH base AS (
+      SELECT a.pid, a.backend_start, a.usename::text AS role, a.state, a.wait_event_type, a.wait_event,
+        %s AS query_id, a.datid, r.oid AS role_oid,
+        extract(epoch FROM (clock_timestamp() - coalesce(CASE WHEN a.state = 'active' THEN a.query_start ELSE a.state_change END, a.query_start))) * 1000 AS duration_ms
       FROM pg_stat_activity a JOIN pg_roles r ON r.rolname = a.usename
-      LEFT JOIN LATERAL (SELECT s.query FROM %s s
-        WHERE s.queryid = %s AND s.dbid = a.datid AND s.userid = r.oid LIMIT 1) st ON true
       WHERE a.datid = ` + target.databaseOID + ` AND a.backend_type = 'client backend'
         AND a.pid <> pg_backend_pid() AND ` + projectStatementRoleFilter + `
-    ) x$q$, statements, query_id) INTO result;
+    ), top AS (
+      SELECT * FROM base ORDER BY duration_ms DESC NULLS LAST, pid LIMIT ` + strconv.Itoa(activityMaxSessions) + `
+    )
+    SELECT jsonb_build_object('total', (SELECT count(*) FROM base), 'sessions', coalesce(jsonb_agg(jsonb_build_object(
+      'pid', x.pid, 'backendStart', to_char(x.backend_start AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+      'role', x.role, 'state', x.state, 'waitEventType', x.wait_event_type, 'waitEvent', x.wait_event,
+      'durationMs', x.duration_ms, 'blockedBy', x.blocked_by, 'statement', x.statement) ORDER BY x.duration_ms DESC NULLS LAST, x.pid), '[]'::jsonb))::text
+    FROM (
+      SELECT top.*,
+        CASE WHEN top.wait_event_type = 'Lock' THEN pg_blocking_pids(top.pid) ELSE '{}'::int[] END AS blocked_by,
+        st.query AS statement
+      FROM top LEFT JOIN LATERAL (SELECT s.query FROM %s s
+        WHERE s.queryid = top.query_id AND s.dbid = top.datid AND s.userid = top.role_oid LIMIT 1) st ON true
+    ) x$q$, query_id, statements) INTO result;
   RETURN result;
 END
 $excalibase_activity$;
