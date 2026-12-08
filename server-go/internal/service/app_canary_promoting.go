@@ -18,9 +18,6 @@ const logPromote = "promote %s: %v"
 // next sweep records it.
 var errPromoteMoved = errors.New("traffic moved to the canary but the promote was not recorded")
 
-// errCanaryNotGrown: the canary could not be scaled up, so it still runs its own count of copies.
-var errCanaryNotGrown = errors.New("scale the canary up")
-
 // strategyOf is a copy of the deploy's strategy report, a canary's when it has none.
 func strategyOf(deploy *apphost.Deploy) apphost.StrategyReport {
 	if report := deploy.Spec.Report; report != nil && report.Strategy != nil {
@@ -32,6 +29,7 @@ func strategyOf(deploy *apphost.Deploy) apphost.StrategyReport {
 // withoutPromote is the report of a promote that ended in phase.
 func withoutPromote(strategy apphost.StrategyReport, phase, failure string) apphost.StrategyReport {
 	strategy.Phase, strategy.PromoteAt, strategy.PromoteVersion, strategy.PromoteName, strategy.PromoteError = phase, nil, 0, "", failure
+	strategy.PromoteGrown = false
 	return strategy
 }
 
@@ -74,8 +72,9 @@ func (s *AppDeployService) finishPromote(ctx context.Context, accepted *apphost.
 	if !s.promoteStep(ctx, accepted, func(deploy *apphost.Deploy, run slotDeploy) error {
 		grown = run
 		if err := s.scaleCanary(ctx, deploy, run, int32(deploy.Config.Replicas)); err != nil {
-			return errors.Join(errCanaryNotGrown, err)
+			return err
 		}
+		s.recordGrown(deploy)
 		s.billCanary(ctx, deploy, deploy.Config.Replicas, time.Now().Add(deploy.Config.DeployTimeout(s.timeout)+preparedSlotGrace))
 		return nil
 	}) {
@@ -174,7 +173,7 @@ func (s *AppDeployService) mayPromote(ctx context.Context, app *apphost.App, dep
 // holds the app's lease.
 func (s *AppDeployService) endPromote(ctx context.Context, deploy *apphost.Deploy, run slotDeploy, cause error) {
 	log.Printf(logPromote, deploy.ID, cause)
-	grown := !errors.Is(cause, errCanaryNotGrown)
+	grown := strategyOf(deploy).PromoteGrown
 	if run.plan.canary != nil {
 		run.workload = nil // nothing to make copies from: they are only taken away
 		if err := s.scaleCanary(ctx, deploy, run, run.plan.canary.copies); err != nil {
@@ -189,6 +188,16 @@ func (s *AppDeployService) endPromote(ctx context.Context, deploy *apphost.Deplo
 	strategy := withoutPromote(strategyOf(deploy), apphost.PhaseCanary, promoteFailure(cause))
 	if err := s.deploys.UpdateReport(deploy.ID, reportWithStrategy(deploy, strategy)); err != nil {
 		log.Printf("promote %s: report why it ended: %v", deploy.ID, err)
+	}
+}
+
+// recordGrown writes down that the canary was scaled to the app's count, so whoever ends the promote bills what runs.
+// Unwritten, an end that cannot scale it back bills its own count: too little rather than copies that may not run.
+func (s *AppDeployService) recordGrown(deploy *apphost.Deploy) {
+	strategy := strategyOf(deploy)
+	strategy.PromoteGrown = true
+	if err := s.deploys.UpdateReport(deploy.ID, reportWithStrategy(deploy, strategy)); err != nil {
+		log.Printf("promote %s: record that the canary grew: %v", deploy.ID, err)
 	}
 }
 

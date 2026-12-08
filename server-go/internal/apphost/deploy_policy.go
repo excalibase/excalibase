@@ -130,9 +130,10 @@ type StrategyReport struct {
 	AbortReason   string     `json:"abortReason,omitempty"`
 	// PromoteAt and PromoteVersion are when a promote under way was accepted and the app version it was accepted
 	// at; PromoteName is the name the app runs under meanwhile, which an edit may have changed since its last deploy.
-	// PromoteError is why the last one did not finish.
+	// PromoteGrown is set once the canary was scaled to the app's count. PromoteError is why the last one did not finish.
 	PromoteAt      *time.Time `json:"promoteAt,omitempty"`
 	PromoteName    string     `json:"promoteName,omitempty"`
+	PromoteGrown   bool       `json:"promoteGrown,omitempty"`
 	PromoteVersion int        `json:"promoteVersion,omitempty"`
 	PromoteError   string     `json:"promoteError,omitempty"`
 }

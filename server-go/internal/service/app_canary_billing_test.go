@@ -232,3 +232,85 @@ func TestCanaryBilling_ACanaryThatCannotBeScaledBackIsBilledInFull(t *testing.T)
 		})
 	}
 }
+
+// lostPromote is a promote whose process is gone and whose time is up, on a cluster that cannot be read: the sweep ends it.
+func lostPromote(t *testing.T, svc *AppDeployService, deploys *fakeDeployStore, kube *k8s.MockClient, deployID string) {
+	t.Helper()
+	deploy := deploys.getByID(deployID)
+	strategy := strategyOf(deploy)
+	long := time.Now().Add(-24 * time.Hour)
+	strategy.PromoteAt = &long
+	if err := deploys.UpdateReport(deployID, reportWithStrategy(deploy, strategy)); err != nil {
+		t.Fatal(err)
+	}
+	svc.promotes.Clear()
+	svc.async = func(f func()) { f() }
+	kube.SetSlotError("state", errors.New("away"))
+	svc.SweepCanaries(context.Background(), time.Now())
+	if got := deploys.getByID(deployID); promoting(got) {
+		t.Fatalf("report %+v, want the promote ended", got.Spec.Report.Strategy)
+	}
+}
+
+func TestCanaryBilling_ALostPromoteIsBilledForWhatItGrew(t *testing.T) {
+	for name, tc := range map[string]struct {
+		prepare func(*AppDeployService, *k8s.MockClient)
+		copies  int
+	}{
+		"never started": {func(svc *AppDeployService, _ *k8s.MockClient) { svc.async = func(func()) {} }, 1},
+		"grown, then unreadable": {func(_ *AppDeployService, kube *k8s.MockClient) {
+			kube.AppRolloutFunc = func(context.Context, string, string, string, time.Duration) error {
+				kube.SetSlotError("state", errors.New("away"))
+				return nil
+			}
+		}, 3},
+	} {
+		t.Run(name, func(t *testing.T) {
+			svc, deploys, kube, app, recorder := billedCanary(t)
+			deploy := runningCanary(t, svc, deploys, kube, app)
+			tc.prepare(svc, kube)
+			if _, err := svc.PromoteCanary(context.Background(), app.ProjectID, app.ID, deploy.ID, appVersionOf(t, svc, app)); err != nil {
+				t.Fatal(err)
+			}
+			lostPromote(t, svc, deploys, kube, deploy.ID)
+			wantCopies(t, lastWindow(t, recorder), deploy, tc.copies)
+			if until := deploys.getByID(deploy.ID).Spec.Report.Strategy.CanaryUntil; !lastWindow(t, recorder).Until.Equal(*until) {
+				t.Errorf("billed until %v, the canary runs until %v", lastWindow(t, recorder).Until, until)
+			}
+		})
+	}
+}
+
+// The scale went through but could not be recorded, so an end that cannot read the canary charges for its own count.
+func TestCanaryBilling_GrowthThatWasNotRecordedIsNotAssumed(t *testing.T) {
+	svc, deploys, kube, app, recorder := billedCanary(t)
+	deploy := runningCanary(t, svc, deploys, kube, app)
+	svc.runtime = &reportFailsAfterScale{MockClient: kube, deploys: deploys}
+	kube.AppRolloutFunc = func(context.Context, string, string, string, time.Duration) error {
+		failReports(deploys, nil)
+		kube.SetSlotError("state", errors.New("away"))
+		return nil
+	}
+	if _, err := svc.PromoteCanary(context.Background(), app.ProjectID, app.ID, deploy.ID, appVersionOf(t, svc, app)); err != nil {
+		t.Fatal(err)
+	}
+	wantCopies(t, lastWindow(t, recorder), deploy, 3)
+	lostPromote(t, svc, deploys, kube, deploy.ID)
+	wantCopies(t, lastWindow(t, recorder), deploy, 1)
+}
+
+type reportFailsAfterScale struct {
+	*k8s.MockClient
+	deploys *fakeDeployStore
+}
+
+func (r *reportFailsAfterScale) ScaleCanary(ctx context.Context, namespace, appName, appID string, scale k8s.CanaryScale) error {
+	defer failReports(r.deploys, errors.New("db down"))
+	return r.MockClient.ScaleCanary(ctx, namespace, appName, appID, scale)
+}
+
+func failReports(deploys *fakeDeployStore, err error) {
+	deploys.mu.Lock()
+	defer deploys.mu.Unlock()
+	deploys.reportErr = err
+}
