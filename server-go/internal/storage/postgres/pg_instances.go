@@ -122,11 +122,7 @@ func insertInstance(q execQuerier, inst *domain.DatabaseInstance, containerID st
 		infraNameArg(inst.Infra.BackupPrefix), infraNameArg(inst.Infra.SecretPrefix), infraNameArg(inst.Infra.HostLabel),
 		inst.KindOrDefault(), nullString(inst.SourceProjectID),
 	)
-	var pqErr *pq.Error
-	if errors.As(err, &pqErr) && string(pqErr.Code) == uniqueViolation {
-		return storage.ErrProjectExists
-	}
-	return err
+	return mapInsertError(err)
 }
 
 // Update persists changes to an existing project. project_id, org_id and

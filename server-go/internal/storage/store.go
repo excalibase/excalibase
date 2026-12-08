@@ -15,6 +15,11 @@ import (
 // collision is always a conflict — never an overwrite of the existing row.
 var ErrProjectExists = errors.New("project id already registered")
 
+// ErrDatabaseKeyRetired is returned by Create when the key belonged to a database
+// that was deleted: a key is never issued twice. It is also an ErrProjectExists,
+// so a caller that only knows a taken id still refuses.
+var ErrDatabaseKeyRetired = fmt.Errorf("%w: the key was issued to a database before", ErrProjectExists)
+
 // ErrProjectNotFound is returned by InstanceStore.Update when there is no row
 // to update. Update never inserts: a missing row means the caller is working
 // from a stale view.
@@ -167,6 +172,13 @@ type ProjectDatabaseStore interface {
 
 // ErrProjectHasDatabase refuses adding a database to a project that has one.
 var ErrProjectHasDatabase = errors.New("project already has a database")
+
+// IssuedKeyReader says whether a database key was ever issued, live or deleted.
+// A read error is returned, never turned into false: an unreadable record must
+// refuse the key.
+type IssuedKeyReader interface {
+	DatabaseKeyEverIssued(key string) (bool, error)
+}
 
 // InstanceStore persists database instance metadata and credentials.
 type InstanceStore interface {
