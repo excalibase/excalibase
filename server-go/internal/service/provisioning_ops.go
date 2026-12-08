@@ -611,14 +611,10 @@ func allocateProjectIDFrom(store storage.InstanceStore, draw func() string) (str
 	return "", fmt.Errorf("failed to generate unique project ref after %d attempts", projectRefAttempts)
 }
 
-// keyEverIssued asks the store's record of every key it ever issued. A store
-// that keeps none, or cannot read it, refuses: it is never read as "unused".
+// keyEverIssued asks the store's record of every key it ever issued. An
+// error refuses the key: it is never read as "unused".
 func keyEverIssued(store storage.InstanceStore, key string) (bool, error) {
-	reader, ok := store.(storage.IssuedKeyReader)
-	if !ok {
-		return false, errors.New("check issued database keys: the store keeps no record of issued keys")
-	}
-	issued, err := reader.DatabaseKeyEverIssued(key)
+	issued, err := store.DatabaseKeyEverIssued(key)
 	if err != nil {
 		return false, fmt.Errorf("check issued database keys: %w", err)
 	}

@@ -173,18 +173,15 @@ type ProjectDatabaseStore interface {
 // ErrProjectHasDatabase refuses adding a database to a project that has one.
 var ErrProjectHasDatabase = errors.New("project already has a database")
 
-// IssuedKeyReader says whether a database key was ever issued, live or deleted.
-// A read error is returned, never turned into false: an unreadable record must
-// refuse the key.
-type IssuedKeyReader interface {
-	DatabaseKeyEverIssued(key string) (bool, error)
-}
-
 // InstanceStore persists database instance metadata and credentials.
 type InstanceStore interface {
 	// Create registers a new project. Returns ErrProjectExists when the
 	// project id is taken.
 	Create(instance *domain.DatabaseInstance) error
+	// DatabaseKeyEverIssued reports whether any database ever held key, live or
+	// deleted. A read error is returned, never turned into false: an unreadable
+	// record must refuse the key.
+	DatabaseKeyEverIssued(key string) (bool, error)
 	// CreateWithinOrgLimit registers a new project only while its
 	// organisation holds fewer than maxProjects slot-holding projects (see
 	// HoldsOrgProjectSlot). The count and the insert are one atomic step, so

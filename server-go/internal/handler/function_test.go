@@ -140,6 +140,10 @@ func (s *inMemoryInstanceStore) Update(inst *domain.DatabaseInstance) error {
 	s.insts[inst.ProjectID] = &updated
 	return nil
 }
+func (s *inMemoryInstanceStore) DatabaseKeyEverIssued(key string) (bool, error) {
+	_, live := s.insts[key]
+	return live, nil
+}
 func (s *inMemoryInstanceStore) FindByProjectID(id string) (*domain.DatabaseInstance, error) {
 	return s.insts[id], nil
 }

@@ -2,11 +2,9 @@ package service
 
 import (
 	"errors"
-	"strings"
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/excalibase/provisioning-poc/internal/testutil/fakestore"
 )
 
@@ -34,16 +32,6 @@ func TestAllocationRefusesWhenTheIssuedKeysCannotBeRead(t *testing.T) {
 	store.Err = errors.New("tombstone unreadable")
 	if got, err := allocateProjectIDFrom(store, refs("proj-fresh00001")); err == nil || got != "" {
 		t.Fatalf("an unreadable tombstone must refuse, got %q, %v", got, err)
-	}
-}
-
-// A store that cannot say which keys were issued is refused, not treated as "none".
-type storeWithoutIssuedKeys struct{ storage.InstanceStore }
-
-func TestAllocationRefusesAStoreThatCannotSayWhichKeysWereIssued(t *testing.T) {
-	_, err := allocateProjectIDFrom(storeWithoutIssuedKeys{fakestore.NewInstances()}, refs("proj-fresh00001"))
-	if err == nil || !strings.Contains(err.Error(), "issued") {
-		t.Fatalf("got %v, want a refusal naming the issued keys", err)
 	}
 }
 
