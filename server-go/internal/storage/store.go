@@ -15,6 +15,11 @@ import (
 // collision is always a conflict — never an overwrite of the existing row.
 var ErrProjectExists = errors.New("project id already registered")
 
+// ErrDatabaseKeyRetired is returned by Create when the key belonged to a database
+// that was deleted: a key is never issued twice. It is also an ErrProjectExists,
+// so a caller that only knows a taken id still refuses.
+var ErrDatabaseKeyRetired = fmt.Errorf("%w: the key was issued to a database before", ErrProjectExists)
+
 // ErrProjectNotFound is returned by InstanceStore.Update when there is no row
 // to update. Update never inserts: a missing row means the caller is working
 // from a stale view.
@@ -173,6 +178,10 @@ type InstanceStore interface {
 	// Create registers a new project. Returns ErrProjectExists when the
 	// project id is taken.
 	Create(instance *domain.DatabaseInstance) error
+	// DatabaseKeyEverIssued reports whether any database ever held key, live or
+	// deleted. A read error is returned, never turned into false: an unreadable
+	// record must refuse the key.
+	DatabaseKeyEverIssued(key string) (bool, error)
 	// CreateWithinOrgLimit registers a new project only while its
 	// organisation holds fewer than maxProjects slot-holding projects (see
 	// HoldsOrgProjectSlot). The count and the insert are one atomic step, so

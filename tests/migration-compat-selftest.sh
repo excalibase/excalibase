@@ -52,6 +52,8 @@ ok 'CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_t_c ON t (c);'
 ok 'COMMENT ON TABLE t IS $$what it is$$;'
 ok 'CREATE SEQUENCE s;'
 ok 'GRANT SELECT ON t TO app;'
+ok "SET LOCAL lock_timeout = '10s';"
+refuse "SET LOCAL search_path = x;"
 ok 'CREATE EXTENSION IF NOT EXISTS pgcrypto;'
 ok 'ALTER TABLE t ADD COLUMN c text;'
 ok "ALTER TABLE t ADD COLUMN c text NOT NULL DEFAULT '';"

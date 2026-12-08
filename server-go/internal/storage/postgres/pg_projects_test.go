@@ -227,16 +227,14 @@ func TestT1MintedContainerCarriesLegacyId(t *testing.T) {
 	}
 }
 
-func TestReinsertReuseRequiresSameOrg(t *testing.T) {
+// A deleted key is never inserted again, by the same org or another (EXC-975), so a container is never reused through its key.
+func TestReinsertOfADeletedKeyIsRefusedForAnyOrg(t *testing.T) {
 	store := testStore(t)
-	for org, wantReuse := range map[string]bool{"org-1": true, "org-2": false} {
+	for _, org := range []string{"org-1", "org-2"} {
 		oldInsert(t, store, "proj-r-"+org, "org-1")
-		first := containerIDOf(t, store, "proj-r-"+org)
-		mustExec(t, store, `INSERT INTO apps (project_id, id, name, status, doc) VALUES ($1, 'a1', 'app-'||$1, 'RUNNING', '{}')`, "proj-r-"+org)
 		mustExec(t, store, `DELETE FROM database_instances WHERE project_id = $1`, "proj-r-"+org)
-		oldInsert(t, store, "proj-r-"+org, org)
-		if reused := containerIDOf(t, store, "proj-r-"+org) == first; reused != wantReuse {
-			t.Errorf("re-insert into %s: reused = %v, want %v", org, reused, wantReuse)
+		if err := store.Create(instanceRow("proj-r-"+org, org)); !errors.Is(err, storage.ErrDatabaseKeyRetired) {
+			t.Errorf("re-insert into %s: got %v, want ErrDatabaseKeyRetired", org, err)
 		}
 	}
 }

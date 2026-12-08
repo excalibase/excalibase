@@ -19,6 +19,8 @@ type FileSystemStore struct {
 	encryptor *security.Encryptor
 	mu        sync.RWMutex
 	cache     map[string]*domain.DatabaseInstance
+	// retired holds the keys of deleted projects for this process: a key is never issued twice.
+	retired map[string]struct{}
 }
 
 func NewFileSystemStore(basePath string) (*FileSystemStore, error) {
@@ -36,6 +38,7 @@ func NewFileSystemStore(basePath string) (*FileSystemStore, error) {
 		basePath:  basePath,
 		encryptor: enc,
 		cache:     make(map[string]*domain.DatabaseInstance),
+		retired:   make(map[string]struct{}),
 	}
 
 	if err := store.loadAll(); err != nil {
@@ -53,7 +56,19 @@ func (s *FileSystemStore) Create(inst *domain.DatabaseInstance) error {
 	if _, taken := s.cache[inst.ProjectID]; taken {
 		return ErrProjectExists
 	}
+	if _, retired := s.retired[inst.ProjectID]; retired {
+		return ErrDatabaseKeyRetired
+	}
 	return s.write(inst)
+}
+
+// DatabaseKeyEverIssued reports whether the key is live or was deleted by this process.
+func (s *FileSystemStore) DatabaseKeyEverIssued(key string) (bool, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	_, live := s.cache[key]
+	_, retired := s.retired[key]
+	return live || retired, nil
 }
 
 // CreateWithinOrgLimit registers a new project only while its organisation has
@@ -63,6 +78,9 @@ func (s *FileSystemStore) CreateWithinOrgLimit(inst *domain.DatabaseInstance, ma
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	if _, retired := s.retired[inst.ProjectID]; retired {
+		return ErrDatabaseKeyRetired
+	}
 	if err := AdmitOrgProject(s.cache, inst, maxProjects); err != nil {
 		return err
 	}
@@ -414,6 +432,9 @@ func (s *FileSystemStore) Delete(projectID string) error {
 		return fmt.Errorf("remove project dir: %w", err)
 	}
 
+	if _, live := s.cache[projectID]; live {
+		s.retired[projectID] = struct{}{}
+	}
 	delete(s.cache, projectID)
 	return nil
 }

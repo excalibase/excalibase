@@ -134,6 +134,10 @@ func (s *e2eInstanceStore) Update(inst *domain.DatabaseInstance) error {
 	s.insts[inst.ProjectID] = &updated
 	return nil
 }
+func (s *e2eInstanceStore) DatabaseKeyEverIssued(key string) (bool, error) {
+	_, live := s.insts[key]
+	return live, nil
+}
 func (s *e2eInstanceStore) FindByProjectID(id string) (*domain.DatabaseInstance, error) {
 	return s.insts[id], nil
 }

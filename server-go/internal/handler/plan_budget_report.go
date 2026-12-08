@@ -8,6 +8,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
+	"github.com/excalibase/provisioning-poc/internal/iam/membership"
 	"github.com/excalibase/provisioning-poc/internal/planbudget"
 )
 
@@ -40,7 +41,7 @@ func (h *PlanBudgetHandler) Report(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !auth.IsPlatformServicePrincipal(user, auth.GetToken(r.Context())) {
-		if member, err := h.members.GetOrgMember(r.Context(), orgID, user.ID); err != nil || member == nil {
+		if member, err := membership.Of(r.Context(), h.members, orgID, user.ID); err != nil || member == nil {
 			httpError(w, errOrgNotFound, http.StatusNotFound)
 			return
 		}

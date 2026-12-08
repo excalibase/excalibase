@@ -42,13 +42,19 @@ var roleReadsAllowed = map[string]string{
 	"internal/handler:OrgHandler.UpdateOrgMemberRole":          whyRoleName,
 	"internal/handler:ProjectRightsHandler.Get":                "reports canDelete and canAdminister to Studio from the role until phase 7",
 	"internal/handler:isValidOrgRole":                          whyRoleName,
-	"internal/handler:projectAdminMember":                      "answers the action through the member's own role, which platform staff do not hold",
-	"internal/handler:mayInOrg":                                "the one place a handler's membership meets the action check",
+
+	"internal/iam/membership:GrantsOf":       "the one place a membership row's role becomes grants",
+	"internal/iam/membership:Grants.AtLeast": "the one place a stored role is compared by rank",
+	"internal/iam/membership:Grants.Holds":   "the one place a stored role answers for an action",
+	"internal/iam/membership:Grants.IsOwner": "the one place a stored role is compared to owner",
+	"internal/iam:var managedIDs":            "names the managed policy of each role",
+	"internal/iam:managedDocument":           "derives each managed policy from the route table's rungs",
 
 	"internal/iam:var managedIDs":  "names the managed policy of each role",
 	"internal/iam:managedDocument": "derives each managed policy from the route table's rungs",
 
 	"internal/middleware:ProjectAccess.May":         "answers an action through the role until policies do",
+	"internal/middleware:ProjectAccess.MemberRole":  "gives the rights endpoint the stored role it still reports",
 	"internal/middleware:ProjectAccess.RoleAtLeast": whyLadder,
 	"internal/middleware:gateProjectRole":           "the route gate holds the row's role",
 
@@ -68,7 +74,6 @@ var roleReadsAllowed = map[string]string{
 	"internal/routepolicy:platformAdminOutsider":                      whyTable,
 
 	"internal/service:mayOpenSSHTunnel": "the one place the SSH authorizer meets the action check",
-	"internal/service:ownerAddresses":   "picks the owners to mail",
 
 	"internal/storage/postgres:var audienceRoles":          "the roles a credit notice is mailed to",
 	"internal/storage/postgres:Store.AddOrgMember":         whyStore,

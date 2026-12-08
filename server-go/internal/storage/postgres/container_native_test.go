@@ -51,6 +51,7 @@ func nativeWithDatabase(t *testing.T, store *Store, database string) string {
 
 func TestLegacyContainerWithNullLegacyIdStillMirrorsAndFreesItsSlot(t *testing.T) {
 	store := strictStore(t)
+	permitKeyReuse(t, store)
 	oldInsert(t, store, "proj-taken", "org-1")
 	first := containerIDOf(t, store, "proj-taken")
 	mustExec(t, store, `UPDATE database_instances SET project_id = 'proj-renamed-away' WHERE project_id = 'proj-taken'`)

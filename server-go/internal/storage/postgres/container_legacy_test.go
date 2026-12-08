@@ -246,6 +246,7 @@ func TestAQueuedLogDeletionDoesNotKeepTheContainer(t *testing.T) {
 
 func TestReinsertAfterMarkedDeleteReusesContainer(t *testing.T) {
 	store := strictStore(t)
+	permitKeyReuse(t, store)
 	oldInsert(t, store, "proj-again", "org-1")
 	id := containerIDOf(t, store, "proj-again")
 	addContainerApp(t, store, "proj-again", "a1")
@@ -266,6 +267,7 @@ func TestReinsertAfterMarkedDeleteReusesContainer(t *testing.T) {
 
 func TestReinsertOrgMismatchMakesAContainerWithoutLegacyId(t *testing.T) {
 	store := strictStore(t)
+	permitKeyReuse(t, store)
 	oldInsert(t, store, "proj-moved", "org-1")
 	first := containerIDOf(t, store, "proj-moved")
 	addContainerApp(t, store, "proj-moved", "a1")
@@ -287,6 +289,7 @@ func TestReinsertOrgMismatchMakesAContainerWithoutLegacyId(t *testing.T) {
 
 func TestReinsertWhileALiveDatabaseHoldsTheContainerMakesANewOne(t *testing.T) {
 	store := strictStore(t)
+	permitKeyReuse(t, store)
 	oldInsert(t, store, "proj-live", "org-1")
 	first := containerIDOf(t, store, "proj-live")
 	mustExec(t, store, `UPDATE database_instances SET project_id = 'proj-renamed' WHERE project_id = 'proj-live'`)

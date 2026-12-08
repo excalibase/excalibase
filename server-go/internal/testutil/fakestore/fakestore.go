@@ -21,6 +21,8 @@ import (
 type Instances struct {
 	Items map[string]*domain.DatabaseInstance
 	Err   error
+	// Retired holds the keys of deleted instances: a key is never issued twice.
+	Retired map[string]bool
 }
 
 // NewInstances returns an empty instance store.
@@ -30,6 +32,9 @@ func NewInstances() *Instances {
 
 // Create registers the instance, refusing an id that is already taken.
 func (s *Instances) Create(inst *domain.DatabaseInstance) error {
+	if s.Retired[inst.ProjectID] {
+		return storage.ErrDatabaseKeyRetired
+	}
 	if _, taken := s.Items[inst.ProjectID]; taken {
 		return storage.ErrProjectExists
 	}
@@ -184,8 +189,23 @@ func (s *Instances) FindAll() ([]*domain.DatabaseInstance, error) {
 
 // Delete removes the instance for the project id.
 func (s *Instances) Delete(projectID string) error {
+	if _, live := s.Items[projectID]; live {
+		if s.Retired == nil {
+			s.Retired = map[string]bool{}
+		}
+		s.Retired[projectID] = true
+	}
 	delete(s.Items, projectID)
 	return nil
+}
+
+// DatabaseKeyEverIssued reports whether the key is live or was deleted.
+func (s *Instances) DatabaseKeyEverIssued(key string) (bool, error) {
+	if s.Err != nil {
+		return false, s.Err
+	}
+	_, live := s.Items[key]
+	return live || s.Retired[key], nil
 }
 
 // Orgs is an OrgStore that only models org membership and org records; every

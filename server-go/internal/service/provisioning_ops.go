@@ -579,24 +579,46 @@ func canonicalPostgresMajor(version string) (string, error) {
 	return entry.Major, nil
 }
 
-// allocateProjectID returns a fresh project id no registered project holds.
-// Every project id in the platform — provisioned or restored — comes
-// from here, so no caller can name the project it is creating.
+// allocateProjectID returns a fresh project id no registered project holds
+// and no deleted one ever held. Every project id in the platform — provisioned
+// or restored — comes from here, so no caller can name the project it is
+// creating.
 func allocateProjectID(store storage.InstanceStore) (string, error) {
+	return allocateProjectIDFrom(store, generateProjectRef)
+}
+
+func allocateProjectIDFrom(store storage.InstanceStore, draw func() string) (string, error) {
 	if store == nil {
 		return "", errors.New("allocate project id: instance store not configured")
 	}
 	for i := 0; i < projectRefAttempts; i++ {
-		ref := generateProjectRef()
+		ref := draw()
 		existing, err := store.FindByProjectID(ref)
 		if err != nil {
 			return "", fmt.Errorf("check project id availability: %w", err)
 		}
-		if existing == nil {
+		if existing != nil {
+			continue
+		}
+		issued, err := keyEverIssued(store, ref)
+		if err != nil {
+			return "", err
+		}
+		if !issued {
 			return ref, nil
 		}
 	}
 	return "", fmt.Errorf("failed to generate unique project ref after %d attempts", projectRefAttempts)
+}
+
+// keyEverIssued asks the store's record of every key it ever issued. An
+// error refuses the key: it is never read as "unused".
+func keyEverIssued(store storage.InstanceStore, key string) (bool, error) {
+	issued, err := store.DatabaseKeyEverIssued(key)
+	if err != nil {
+		return false, fmt.Errorf("check issued database keys: %w", err)
+	}
+	return issued, nil
 }
 
 // projectRefAttempts bounds the collision retry loop.
@@ -625,6 +647,13 @@ func assertProjectIDAvailable(store storage.InstanceStore, projectID string) err
 		return fmt.Errorf("check target project id: %w", err)
 	}
 	if existing != nil {
+		return ErrProjectIDTaken
+	}
+	issued, err := keyEverIssued(store, projectID)
+	if err != nil {
+		return err
+	}
+	if issued {
 		return ErrProjectIDTaken
 	}
 	return nil

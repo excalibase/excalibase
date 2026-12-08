@@ -9,7 +9,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/authz"
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/routepolicy"
+	"github.com/excalibase/provisioning-poc/internal/iam/membership"
 )
 
 // The decision made on every SSH tunnel open (EXC-966), from live state and
@@ -174,7 +174,7 @@ func (a *SSHAuthorizer) memberTarget(ctx context.Context, userID string, req SSH
 // mayOpenSSHTunnel answers the tunnel action for the role the user holds in
 // the project's org.
 func mayOpenSSHTunnel(role string) bool {
-	return routepolicy.RoleHolds(role, authz.DatabaseOpenSSHTunnel)
+	return membership.Grants{Role: role}.Holds(authz.DatabaseOpenSSHTunnel)
 }
 
 // projectAdmits applies the project's own settings: its switch, its state,

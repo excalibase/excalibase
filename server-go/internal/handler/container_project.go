@@ -12,14 +12,15 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/authz"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/iam/membership"
 	"github.com/excalibase/provisioning-poc/internal/orgguard"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
 // ContainerOrgs is the part of the org store the container routes use.
 type ContainerOrgs interface {
-	GetOrgMember(ctx context.Context, orgID, userID string) (*domain.OrgMember, error)
-	FindOrgsByUser(ctx context.Context, userID string) ([]*domain.Org, error)
+	membership.Getter
+	membership.OrgLister
 }
 
 // ProjectLimit says how many projects the org's plan allows; zero or less is unlimited.
@@ -118,7 +119,7 @@ func (h *ContainerProjectHandler) createProject(ctx context.Context, orgID, owne
 
 func (h *ContainerProjectHandler) List(w http.ResponseWriter, r *http.Request) {
 	user := auth.GetUser(r.Context())
-	orgs, err := h.orgs.FindOrgsByUser(r.Context(), user.ID)
+	orgs, err := membership.OrgsOf(r.Context(), h.orgs, user.ID)
 	if err != nil {
 		httpError(w, errContainerFailed, http.StatusInternalServerError)
 		return

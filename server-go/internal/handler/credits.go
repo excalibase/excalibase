@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,6 +16,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/credits"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/iam/membership"
 )
 
 const (
@@ -34,9 +34,7 @@ var (
 )
 
 // creditMembers is how the credit routes tell who belongs to an org.
-type creditMembers interface {
-	GetOrgMember(ctx context.Context, orgID, userID string) (*domain.OrgMember, error)
-}
+type creditMembers interface{ membership.Getter }
 
 // CreditsHandler serves an org's credit balance, statement and terms, and the
 // admin's grants (EXC-866). Its routes are mounted behind the credits feature gate.
@@ -92,7 +90,7 @@ func (h *CreditsHandler) member(w http.ResponseWriter, r *http.Request) (orgID s
 	if auth.IsPlatformServicePrincipal(user, auth.GetToken(r.Context())) {
 		return orgID, user, true
 	}
-	member, err := h.members.GetOrgMember(r.Context(), orgID, user.ID)
+	member, err := membership.Of(r.Context(), h.members, orgID, user.ID)
 	if err != nil || member == nil {
 		httpError(w, errOrgNotFound, http.StatusNotFound)
 		return "", nil, false
