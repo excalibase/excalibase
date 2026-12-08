@@ -32,16 +32,35 @@ function Line({ line, withPod }: { readonly line: LogLine; readonly withPod: boo
   );
 }
 
+const SCROLL_BOX = 'overflow-y-auto rounded-lg border border-border-primary bg-bg-primary p-3 font-mono text-xs';
+
+// The button keeps keyboard focus inside the scrolling box, so the arrow keys scroll it in every browser.
+function ScrollBox({ label, height, testId, children }: { readonly label: string; readonly height: string; readonly testId?: string; readonly children: React.ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
+  return (
+    <div ref={box} role="log" aria-live="off" aria-label={label} data-testid={testId} className={`${height} ${SCROLL_BOX}`}>
+      <button
+        type="button"
+        onClick={() => box.current?.scrollTo({ top: box.current.scrollHeight })}
+        className="sticky top-0 float-right rounded border border-border-primary bg-bg-secondary px-2 py-0.5 text-xs text-text-secondary hover:text-text-primary focus:outline-none focus:ring-2 focus:ring-purple-500"
+      >
+        Jump to newest
+      </button>
+      {children}
+    </div>
+  );
+}
+
 export function LogList({ lines, follow, podSources }: { readonly lines: readonly LogLine[]; readonly follow: boolean; readonly podSources: ReadonlySet<string> }) {
   const end = useRef<HTMLDivElement>(null);
   // Newest lines are at the bottom; a person following the log keeps them in view.
   const count = lines.length;
   useEffect(() => { if (follow && count > 0) end.current?.scrollIntoView?.({ block: 'end' }); }, [count, follow]);
   return (
-    <div role="log" aria-label="Log lines" tabIndex={0} className="max-h-[600px] overflow-y-auto rounded-lg border border-border-primary bg-bg-primary p-3 font-mono text-xs focus:outline-none focus:ring-2 focus:ring-purple-500" data-testid="log-lines">
+    <ScrollBox label="Log lines" height="max-h-[600px]" testId="log-lines">
       <ol>{lines.map((line) => <Line key={line.key} line={line} withPod={podSources.has(line.sourceId)} />)}</ol>
       <div ref={end} />
-    </div>
+    </ScrollBox>
   );
 }
 
@@ -51,9 +70,9 @@ export function UntimedLines({ lines, podSources }: { readonly lines: readonly L
     <section className="space-y-2" data-testid="log-untimed">
       <h2 className="text-sm font-semibold text-text-primary">Lines with no time ({lines.length})</h2>
       <p className="text-xs text-text-tertiary">The database sends some lines without a time. They cannot be placed in the order above and are listed as they came.</p>
-      <ol className="max-h-64 overflow-y-auto rounded-lg border border-border-primary bg-bg-primary p-3 font-mono text-xs" tabIndex={0} aria-label="Log lines with no time">
-        {lines.map((line) => <Line key={line.key} line={line} withPod={podSources.has(line.sourceId)} />)}
-      </ol>
+      <ScrollBox label="Log lines with no time" height="max-h-64">
+        <ol>{lines.map((line) => <Line key={line.key} line={line} withPod={podSources.has(line.sourceId)} />)}</ol>
+      </ScrollBox>
     </section>
   );
 }

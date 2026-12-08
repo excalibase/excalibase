@@ -30,7 +30,7 @@ function Controls({ logs }: { readonly logs: Logs }) {
         />
       </div>
       <label className="flex items-center gap-2 text-xs text-text-tertiary">
-        Source
+        <span>Source</span>
         <select
           value={controls.sourceId}
           onChange={(e) => controls.setSourceId(e.target.value)}
@@ -39,7 +39,8 @@ function Controls({ logs }: { readonly logs: Logs }) {
           {sourceOptions.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
         </select>
       </label>
-      <div role="group" aria-label="Time range" className="flex overflow-hidden rounded-lg border border-border-primary">
+      <fieldset className="flex overflow-hidden rounded-lg border border-border-primary">
+        <legend className="sr-only">Time range</legend>
         {ranges.map((r) => (
           <button
             key={r.label}
@@ -51,10 +52,10 @@ function Controls({ logs }: { readonly logs: Logs }) {
             {r.label}
           </button>
         ))}
-      </div>
+      </fieldset>
       <label className="flex items-center gap-2 text-sm text-text-secondary">
         <input type="checkbox" checked={controls.follow} onChange={(e) => controls.setFollow(e.target.checked)} />
-        Follow
+        <span>Follow</span>
       </label>
     </div>
   );

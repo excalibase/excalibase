@@ -20,7 +20,8 @@ export interface RawLine {
 
 export const MAX_KEPT_LINES = 3000;
 
-const ZONED_ISO = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?)\s?(Z|UTC|[+-]\d{2}(?::?\d{2})?)/;
+const DATE_TIME = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2}(?:\.\d+)?)/;
+const ZONE = /^ ?(Z|UTC|[+-]\d{2}(?::?\d{2})?)/;
 const JSON_TIME_KEYS = ['ts', 'time', 'timestamp'] as const;
 const MAX_JSON_LINE = 4000;
 // Epoch seconds below this, epoch milliseconds above.
@@ -38,12 +39,14 @@ function toMilliseconds(value: string): string {
 }
 
 function parseZoned(value: string): number | null {
-  const match = ZONED_ISO.exec(value.trim());
-  if (!match) return null;
-  let zone = match[3].toUpperCase() === 'UTC' ? 'Z' : match[3];
+  const text = value.trim();
+  const stamp = DATE_TIME.exec(text);
+  const found = stamp ? ZONE.exec(text.slice(stamp[0].length)) : null;
+  if (!stamp || !found) return null;
+  let zone = found[1] === 'UTC' ? 'Z' : found[1];
   if (/^[+-]\d{2}$/.test(zone)) zone += ':00';
   if (/^[+-]\d{4}$/.test(zone)) zone = `${zone.slice(0, 3)}:${zone.slice(3)}`;
-  return validTime(Date.parse(`${match[1]}T${toMilliseconds(match[2])}${zone}`));
+  return validTime(Date.parse(`${stamp[1]}T${toMilliseconds(stamp[2])}${zone}`));
 }
 
 function jsonTime(text: string): number | null {

@@ -65,8 +65,9 @@ test.describe('All logs (studio v2)', () => {
     await page.getByLabel('Search logs').focus();
     await page.keyboard.press('Tab');
     await expect(page.getByLabel('Source')).toBeFocused();
-    await page.getByTestId('log-lines').focus();
-    await expect(page.getByTestId('log-lines')).toBeFocused();
+    const jump = page.getByTestId('log-lines').getByRole('button', { name: 'Jump to newest' });
+    await jump.focus();
+    await expect(jump).toBeFocused();
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/all-logs-desktop.png`, fullPage: true });
     await page.setViewportSize({ width: 390, height: 800 });
     await expect(page.getByTestId('log-lines')).toBeVisible();

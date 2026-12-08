@@ -397,7 +397,7 @@ describe('follow ticks', () => {
     expect(reads).toBe(2);
     expect(busiest).toBe(1);
     await act(async () => { release(); await vi.advanceTimersByTimeAsync(5_000); });
-    expect(vi.mocked(api.get).mock.calls.filter(([u]) => String(u).endsWith('/hello/logs')).length).toBe(3);
+    expect(vi.mocked(api.get).mock.calls.filter(([u]) => String(u).endsWith('/hello/logs'))).toHaveLength(3);
     expect(listed).toBe(1);
   });
 

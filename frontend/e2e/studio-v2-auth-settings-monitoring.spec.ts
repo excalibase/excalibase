@@ -89,7 +89,7 @@ for (const [name, size] of [['desktop', { width: 1280, height: 800 }], ['phone',
     test('logs: a failing load shows the reason', async ({ page }) => {
       world.logsFail = true;
       await page.goto('/project/p1/monitoring/logs');
-      await expect(page.getByTestId('logs-error')).toContainText('loki is down');
+      await expect(page.getByTestId('log-source-database')).toContainText('loki is down');
     });
 
     test('slow queries: statements, and reset after confirming', async ({ page }) => {

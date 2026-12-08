@@ -50,18 +50,17 @@ const dropped = (signal: AbortSignal) => signal.aborted;
 // Runs the reads a few at a time; stops starting new ones once the run is dropped.
 async function inGroups<T>(items: readonly T[], size: number, signal: AbortSignal, run: (item: T) => Promise<void>) {
   let next = 0;
-  const worker = async () => {
-    while (next < items.length && !dropped(signal)) {
-      const item = items[next];
-      next += 1;
-      await run(item);
-    }
+  const worker = (): Promise<void> => {
+    if (next >= items.length || dropped(signal)) return Promise.resolve();
+    const item = items[next];
+    next += 1;
+    return run(item).then(worker);
   };
   await Promise.all(Array.from({ length: Math.min(size, items.length) }, worker));
 }
 
 export function useAllLogs({ projectId, hasDatabase, allowed }: Options) {
-  const [rangeLabel, setRange] = useState(TIME_RANGES[0].label);
+  const [rangeLabel, setRangeLabel] = useState(TIME_RANGES[0].label);
   const [text, setText] = useState('');
   const [sourceId, setSourceId] = useState(ALL_SOURCES);
   const [follow, setFollow] = useState(false);
@@ -283,7 +282,7 @@ export function useAllLogs({ projectId, hasDatabase, allowed }: Options) {
   ], [hasDatabase, options]);
 
   return {
-    controls: { range: rangeLabel, setRange, text, setText, sourceId, setSourceId, follow, setFollow },
+    controls: { range: rangeLabel, setRange: setRangeLabel, text, setText, sourceId, setSourceId, follow, setFollow },
     ranges: TIME_RANGES,
     sourceOptions,
     statuses,
