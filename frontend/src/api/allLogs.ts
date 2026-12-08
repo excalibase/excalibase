@@ -14,6 +14,7 @@ export interface SourceAnswer {
   readonly lines: RawLine[];
   readonly cutOff?: boolean;
   readonly cursor?: string;
+  readonly skipped?: boolean;
 }
 
 interface DatabasePage {
@@ -70,6 +71,7 @@ export async function fetchApps(projectId: string, signal: AbortSignal): Promise
 interface AppPage {
   lines?: { pod?: string; time: string; text: string }[];
   cursor?: string;
+  truncated?: boolean;
 }
 
 export interface AppAnswer {
@@ -77,15 +79,23 @@ export interface AppAnswer {
   // Only a first read can say it was cut off; a follow read continues from its cursor.
   readonly cutOff?: boolean;
   readonly cursor?: string;
+  // A follow read that could not catch up and jumped to the newest lines.
+  readonly skipped?: boolean;
 }
 
 // The server's most a tail read returns.
 export const APP_TAIL = 1000;
+// A follow read goes on from its cursor this many pages in one tick before it gives up catching up.
+export const MAX_FOLLOW_PAGES = 3;
 
 const toLine = (line: { pod?: string; time: string; text: string }): RawLine => ({ text: line.text, pod: line.pod, timeMs: appLineTime(line.time) });
 
-// A read with a cursor is a follow read: the lines after it, oldest first. The first read has none and takes the
-// last APP_TAIL lines, which are the newest; a tail read never says "truncated", so a full tail still inside the range is the cut-off.
+const inRange = (sinceMs: number) => (line: RawLine) => line.timeMs === null || line.timeMs >= sinceMs;
+
+// The first read has no cursor and takes the last APP_TAIL lines, which are the newest; a tail read never says
+// "truncated", so a full tail still inside the range is the cut-off. A follow read has a cursor and takes the lines
+// after it, oldest first, and goes on from the new cursor while the server says more follow. Still behind after
+// MAX_FOLLOW_PAGES, it jumps to the newest lines and says so.
 export async function fetchAppLines(
   projectId: string,
   appId: string,
@@ -94,16 +104,28 @@ export async function fetchAppLines(
   signal: AbortSignal,
 ): Promise<AppAnswer> {
   const url = `/projects/${projectId}/apps/${appId}/logs`;
-  if (cursor) {
-    const { data } = await api.get<AppPage>(url, { params: { since: cursor }, signal });
-    return { lines: (data.lines ?? []).map(toLine), cursor: data.cursor ?? cursor };
-  }
+  if (cursor) return followAppLines(url, sinceMs, cursor, signal);
   const { data } = await api.get<AppPage>(url, { params: { tail: APP_TAIL }, signal });
   const raw = (data.lines ?? []).map(toLine);
   const oldest = raw[0]?.timeMs ?? null;
   return {
-    lines: raw.filter((line) => line.timeMs === null || line.timeMs >= sinceMs),
+    lines: raw.filter(inRange(sinceMs)),
     cutOff: raw.length >= APP_TAIL && (oldest === null || oldest >= sinceMs),
     cursor: data.cursor,
   };
+}
+
+async function followAppLines(url: string, sinceMs: number, start: string, signal: AbortSignal): Promise<AppAnswer> {
+  const lines: RawLine[] = [];
+  let cursor = start;
+  for (let page = 0; page < MAX_FOLLOW_PAGES; page += 1) {
+    signal.throwIfAborted();
+    const { data } = await api.get<AppPage>(url, { params: { since: cursor, tail: APP_TAIL }, signal });
+    lines.push(...(data.lines ?? []).map(toLine));
+    cursor = data.cursor ?? cursor;
+    if (data.truncated !== true) return { lines, cursor };
+  }
+  signal.throwIfAborted();
+  const { data } = await api.get<AppPage>(url, { params: { tail: APP_TAIL }, signal });
+  return { lines: [...lines, ...(data.lines ?? []).map(toLine)].filter(inRange(sinceMs)), cursor: data.cursor ?? cursor, skipped: true };
 }

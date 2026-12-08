@@ -96,12 +96,12 @@ export function useAllLogs({ projectId, hasDatabase, allowed }: Options) {
     return () => document.removeEventListener('visibilitychange', onVisibility);
   }, []);
 
-  // keepNotes leaves a source's earlier notes in place: a follow read cannot say again what the first one found.
+  // keepNotes keeps a source's earlier notes and adds to them: a follow read cannot say again what the first one found.
   const putStatus = useCallback((run: number, next: SourceStatus, keepNotes = false) => {
     if (run !== runRef.current) return;
     setStatuses((all) => {
       const before = all.find((s) => s.id === next.id);
-      const merged = keepNotes && before ? { ...next, notes: before.notes } : next;
+      const merged = keepNotes && before ? { ...next, notes: [...new Set([...before.notes, ...next.notes])] } : next;
       return before ? all.map((s) => (s.id === next.id ? merged : s)) : [...all, merged];
     });
   }, []);
@@ -125,7 +125,10 @@ export function useAllLogs({ projectId, hasDatabase, allowed }: Options) {
       const cutOffNote = target.id.startsWith('function:')
         ? 'Cut off: a function keeps only its last 100 lines.'
         : `Cut off: only the app's last ${APP_TAIL} lines were read, so older lines in this range are missing.`;
-      putStatus(run, { id: target.id, label: target.label, state: 'ok', notes: answer.cutOff ? [cutOffNote] : [] }, answer.cutOff === undefined);
+      const notes: string[] = [];
+      if (answer.cutOff) notes.push(cutOffNote);
+      if (answer.skipped) notes.push(`Some of this app's lines were left out: it printed faster than Follow could read, so Follow jumped to the newest lines.`);
+      putStatus(run, { id: target.id, label: target.label, state: 'ok', notes }, answer.cutOff === undefined);
     } catch (error) {
       if (signal.aborted) return;
       const refused = isRefusal(error);

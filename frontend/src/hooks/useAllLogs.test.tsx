@@ -237,13 +237,15 @@ describe('useAllLogs', () => {
   });
 });
 
-// A fake app that keeps `all` lines. A tail read answers the newest ones, a since read the lines after the cursor oldest first.
+// A fake app that behaves like the server: 200 lines when no tail is sent, at most 1000; a read with no cursor answers
+// the newest lines, a read with a cursor the lines strictly after it, oldest first, up to the same limit, and says when more follow.
 function fakeApp(all: { pod: string; time: string; text: string }[]) {
   return (config: unknown) => {
     const params = (config as { params?: { since?: string; tail?: number } }).params ?? {};
-    if (params.since === undefined) return { lines: all.slice(-(params.tail ?? 200)), cursor: all.at(-1)?.time };
+    const limit = Math.min(params.tail ?? 200, 1000);
+    if (params.since === undefined) return { lines: all.slice(-limit), cursor: all.at(-1)?.time };
     const after = all.filter((line) => Date.parse(line.time) > Date.parse(params.since as string));
-    const page = after.slice(0, 1000);
+    const page = after.slice(0, limit);
     return { lines: page, cursor: page.at(-1)?.time ?? params.since, truncated: after.length > page.length };
   };
 }
@@ -289,7 +291,9 @@ describe('app logs read from the newest end', () => {
     expect(result.current.statuses.find((s) => s.id === 'app:web')?.notes).toEqual([]);
   });
 
-  test('follow asks from the cursor, adds only later lines, and keeps reading a truncated answer on the next tick', async () => {
+  const appReads = () => vi.mocked(api.get).mock.calls.filter(([url]) => url === '/projects/p1/apps/web/logs').map(([, c]) => (c as { params: { since?: string; tail?: number } }).params);
+
+  test('follow asks from the cursor with a tail and catches a busy app up in the same tick', async () => {
     const all = [lineAt(0), lineAt(1)];
     serve({ apps: [{ id: 'web', name: 'Web' }], appLogs: { web: fakeApp(all) } });
     const { result } = mount();
@@ -297,13 +301,57 @@ describe('app logs read from the newest end', () => {
     await act(async () => { result.current.controls.setFollow(true); });
     for (let i = 2; i < 1103; i += 1) all.push(lineAt(i));
     await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
-    const asked = vi.mocked(api.get).mock.calls.filter(([url]) => url === '/projects/p1/apps/web/logs').map(([, c]) => (c as { params: { since?: string } }).params.since);
-    expect(asked.at(-1)).toBe(all[1].time);
-    expect(texts(result.current.timed)).toContain('line 1001');
-    expect(texts(result.current.timed)).not.toContain('line 1102');
-    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(appReads().slice(1)).toEqual([{ since: all[1].time, tail: 1000 }, { since: all[1001].time, tail: 1000 }]);
     expect(texts(result.current.timed)).toContain('line 1102');
     expect(texts(result.current.timed).filter((t) => t === 'line 0')).toHaveLength(1);
+    expect(result.current.statuses.find((s) => s.id === 'app:web')?.notes).toEqual([]);
+  });
+
+  test('an app too busy to catch up in three pages jumps to its newest lines and says some were left out', async () => {
+    const all = [lineAt(0)];
+    serve({ apps: [{ id: 'web', name: 'Web' }], appLogs: { web: fakeApp(all) } });
+    const { result } = mount();
+    await settle();
+    await act(async () => { result.current.controls.setFollow(true); });
+    for (let i = 1; i < 5001; i += 1) all.push(lineAt(i));
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    const reads = appReads().slice(1);
+    expect(reads).toHaveLength(4);
+    expect(reads.slice(0, 3).every((read) => read.since !== undefined && read.tail === 1000)).toBe(true);
+    expect(reads[3]).toEqual({ tail: 1000 });
+    expect(texts(result.current.timed)).toContain('line 5000');
+    expect(texts(result.current.timed)).toContain('line 3000');
+    expect(texts(result.current.timed)).not.toContain('line 3500');
+    expect(result.current.statuses.find((s) => s.id === 'app:web')?.notes.join(' ')).toMatch(/left out/);
+    all.push(lineAt(5001));
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(appReads().at(-1)).toEqual({ since: all[5000].time, tail: 1000 });
+    expect(texts(result.current.timed)).toContain('line 5001');
+  });
+
+  test('a read that is dropped between pages adds nothing', async () => {
+    const all = [lineAt(0)];
+    serve({ apps: [{ id: 'web', name: 'Web' }], appLogs: { web: fakeApp(all) } });
+    const { result, rerender } = mount();
+    await settle();
+    await act(async () => { result.current.controls.setFollow(true); });
+    for (let i = 1; i < 2500; i += 1) all.push(lineAt(i));
+    vi.mocked(api.get).mockClear();
+    const inner = fakeApp(all);
+    let open: () => void = () => {};
+    const gate = new Promise<void>((resolve) => { open = resolve; });
+    vi.mocked(api.get).mockImplementation((async (url: string, config: unknown) => {
+      if (url !== '/projects/p1/apps/web/logs') return { data: [] };
+      await gate;
+      return { data: inner(config) };
+    }) as never);
+    const ticking = vi.advanceTimersByTimeAsync(5_000);
+    await settle();
+    await act(async () => { rerender({ projectId: 'p2' }); });
+    open();
+    await act(async () => { await ticking; await vi.advanceTimersByTimeAsync(0); });
+    expect(vi.mocked(api.get).mock.calls.filter(([url]) => url === '/projects/p1/apps/web/logs')).toHaveLength(1);
+    expect(texts(result.current.timed)).not.toContain('line 999');
   });
 
   test('the same time and text from two pods are two lines, and the page can tell which sources have more than one pod', async () => {
