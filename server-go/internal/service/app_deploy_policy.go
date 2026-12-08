@@ -394,6 +394,7 @@ func (s *AppDeployService) deploySecretValues(namespace string, deploy *apphost.
 	render := s.render
 	render.DeployID, render.EnvRevision = deploy.ID, strconv.Itoa(deploy.Revision)
 	target := deploy.Config.ToApp(deploy.AppID, deploy.ProjectID, deploy.Spec.AppName)
+	target.PreviewOf = deploy.Spec.PreviewOf
 	workload, err := k8s.RenderAppWorkload(namespace, target, s.resolver, render)
 	if err != nil {
 		return nil, err
@@ -486,7 +487,7 @@ func (s *AppDeployService) renderRestore(ctx context.Context, app *apphost.App, 
 	if appName == "" {
 		appName = app.Name
 	}
-	target := cfg.ToApp(app.ID, app.ProjectID, appName)
+	target := cfg.ToAppOf(app, appName)
 	target.Disk = app.Disk
 	render, err := s.baseRender(ctx, app.ProjectID)
 	if err != nil {
