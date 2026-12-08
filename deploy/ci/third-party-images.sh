@@ -223,8 +223,12 @@ case "$cmd" in
   load)
     file=${3:?usage: load <set> <file>}
     tar_file=${file%.gz}
-    gunzip -c "$file" > "$tar_file"
-    docker load -i "$tar_file" >/dev/null
+    # GitHub has cut this download short without failing it; the pulls below then fetch every image.
+    if gunzip -c "$file" > "$tar_file"; then
+      docker load -i "$tar_file" >/dev/null
+    else
+      echo "::warning::$file is damaged; pulling the images instead"
+    fi
     rm -f "$tar_file"
     # `docker save` and `load` drop a name@sha256 reference on every Docker storage driver, so those
     # always come back unnamed. Their layers are loaded, so this pull only fetches the manifest, from
