@@ -258,10 +258,8 @@ func (s *ProvisioningService) rotateRoleCredential(ctx context.Context, inst *do
 	if target.password != "" && filed[pendingPath] {
 		return ErrResetUnfinished
 	}
-	if !filed[pendingPath] {
-		if err := s.databaseReachable(ctx, inst, target); err != nil {
-			return err
-		}
+	if err := s.databaseReachable(ctx, inst, target, filed[pendingPath]); err != nil {
+		return err
 	}
 	password := target.password
 	if password == "" {
@@ -296,7 +294,10 @@ func (s *ProvisioningService) rotateRoleCredential(ctx context.Context, inst *do
 // so a database the platform cannot dial would be altered and then fail its proof twice over, leaving the customer on
 // a password the record does not hold. Only "not there to answer" stops the rotation; a refused or missing record
 // does not, since a rotation is how a stale record is mended.
-func (s *ProvisioningService) databaseReachable(ctx context.Context, inst *domain.DatabaseInstance, target credentialRotationTarget) error {
+func (s *ProvisioningService) databaseReachable(ctx context.Context, inst *domain.DatabaseInstance, target credentialRotationTarget, resuming bool) error {
+	if resuming {
+		return nil
+	}
 	record, err := s.vault.Get(vaultCredentialPath(inst.ProjectID, target.role))
 	if err != nil || record["password"] == "" {
 		return nil
