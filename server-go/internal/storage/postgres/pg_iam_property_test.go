@@ -74,7 +74,7 @@ func TestFlagOffIsNeverWider(t *testing.T) {
 // deleteAndReplacePolicy deletes a policy; a policy that went is replaced by one of the same kind.
 func (r *propertyRun) deleteAndReplacePolicy() (string, error) {
 	index := r.rng.IntN(len(r.policies))
-	err := r.store.DeletePolicy(r.ctx, writeOrgID, r.policies[index])
+	err := r.store.DeletePolicy(r.ctx(), writeOrgID, r.policies[index])
 	what := "delete " + r.policies[index]
 	if err == nil {
 		r.policies[index] = r.policy(fmt.Sprintf("again-%d-%d", index, len(r.trace)), index >= denyingFrom)
@@ -103,21 +103,21 @@ func (r *propertyRun) randomStep(step int) string {
 	case 0, 1, 2:
 		ref, scope := r.randomRef()
 		what = fmt.Sprintf("attach %v %s to %s by %s", ref, scope, person, actor)
-		err = r.store.AttachPolicy(r.ctx, r.attachment(actor, person, ref, scope))
+		err = r.store.AttachPolicy(r.ctx(), r.attachment(actor, person, ref, scope))
 	case 3, 4:
 		ref, scope := r.randomRef()
 		what = fmt.Sprintf("detach %v %s from %s by %s", ref, scope, person, actor)
-		err = r.store.DetachPolicy(r.ctx, r.attachment(actor, person, ref, scope))
+		err = r.store.DetachPolicy(r.ctx(), r.attachment(actor, person, ref, scope))
 	case 5:
 		id, document := r.pick(r.policies), r.pick([]string{allowDocument, denyDocument})
 		what = "edit " + id
-		_, err = r.store.EditPolicy(r.ctx, writeOrgID, id, []byte(document))
+		_, err = r.store.EditPolicy(r.ctx(), writeOrgID, id, []byte(document))
 	case 6:
 		what = fmt.Sprintf("role %s of %s by %s", "random", person, actor)
-		err = r.store.ChangePrincipalRole(r.ctx, r.change(actor, person), r.pick(orgRoles))
+		err = r.store.ChangePrincipalRole(r.ctx(), r.change(actor, person), r.pick(orgRoles))
 	case 7:
 		what = fmt.Sprintf("remove %s by %s", person, actor)
-		err = r.store.RemovePrincipal(r.ctx, r.change(actor, person))
+		err = r.store.RemovePrincipal(r.ctx(), r.change(actor, person))
 	case 8:
 		what, err = r.deleteAndReplacePolicy()
 	default:
@@ -133,10 +133,10 @@ func (r *propertyRun) inviteAndAccept(step int, person string) error {
 	hash := fmt.Sprintf("hash-%d", step)
 	invite := &domain.PendingInvite{OrgID: writeOrgID, Email: hash + "@test.com", Role: r.pick(orgRoles), InvitedBy: r.owner,
 		TokenHash: hash, ExpiresAt: &domain.FlexTime{Time: time.Now().Add(time.Hour)}}
-	if err := r.store.CreatePendingInvite(r.ctx, invite); err != nil {
+	if err := r.store.CreatePendingInvite(r.ctx(), invite); err != nil {
 		return err
 	}
-	_, err := r.store.AcceptPendingInvite(r.ctx, hash, person, time.Now())
+	_, err := r.store.AcceptPendingInvite(r.ctx(), hash, person, time.Now())
 	if errors.Is(err, storage.ErrAlreadyOrgMember) {
 		return nil
 	}

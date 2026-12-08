@@ -36,10 +36,10 @@ func TestRowMoveAgainstReconcileAndDeletes(t *testing.T) {
 			orgID, person := fmt.Sprintf("org-%s-%d", kind, round), fmt.Sprintf("u-%s-%d", kind, round)
 			addInvitee(t, env.store, person)
 			seedOrgWithOwner(t, env.store, orgID, env.owner)
-			if err := env.store.AddOrgMember(env.ctx, &domain.OrgMember{OrgID: orgID, UserID: person, Role: domain.OrgRoleAdmin}); err != nil {
+			if err := env.store.AddOrgMember(env.ctx(), &domain.OrgMember{OrgID: orgID, UserID: person, Role: domain.OrgRoleAdmin}); err != nil {
 				t.Fatal(err)
 			}
-			created, err := env.store.CreatePolicy(env.ctx, storage.PolicyDraft{OrgID: orgID, Name: "denier", Document: []byte(denyDocument)})
+			created, err := env.store.CreatePolicy(env.ctx(), storage.PolicyDraft{OrgID: orgID, Name: "denier", Document: []byte(denyDocument)})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -50,7 +50,7 @@ func TestRowMoveAgainstReconcileAndDeletes(t *testing.T) {
 		t.Errorf("deadlock: %v", message)
 		return true
 	})
-	if _, err := env.store.ReconcileIAMMirror(env.ctx); err != nil {
+	if _, err := env.store.ReconcileIAMMirror(env.ctx()); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -61,13 +61,13 @@ func raceOnce(env *iamEnv, orgID, person, denier, deleteSQL string, deletesOrg b
 		defer wg.Done()
 		for range 6 {
 			change := storage.AttachmentChange{MemberChange: storage.MemberChange{OrgID: orgID, ActorID: env.owner, UserID: person}, Policy: customOf(denier), Scope: iam.ScopeAll}
-			record(env.store.AttachPolicy(env.ctx, change))
-			record(env.store.DetachPolicy(env.ctx, change))
+			record(env.store.AttachPolicy(env.ctx(), change))
+			record(env.store.DetachPolicy(env.ctx(), change))
 		}
 	}
 	reconciles := func() {
 		defer wg.Done()
-		ctx, cancel := context.WithTimeout(env.ctx, time.Second)
+		ctx, cancel := context.WithTimeout(env.ctx(), time.Second)
 		defer cancel()
 		for range 4 {
 			if _, err := env.store.ReconcileIAMMirror(ctx); err != nil && !errors.Is(err, storage.ErrOrgNotFound) {
@@ -108,7 +108,7 @@ func TestPolicyDeleteNeverDropsAnAttachmentInFlight(t *testing.T) {
 		}()
 		go func() {
 			defer wg.Done()
-			deleteErr = env.store.DeletePolicy(env.ctx, writeOrgID, policyID)
+			deleteErr = env.store.DeletePolicy(env.ctx(), writeOrgID, policyID)
 		}()
 		wg.Wait()
 		held := len(attachmentsOf(t, env.store, writeOrgID, person))
@@ -136,7 +136,7 @@ func TestPolicyDeleteWaitsForAnAttachInFlight(t *testing.T) {
 		t.Fatal(err)
 	}
 	deleted := make(chan error, 1)
-	go func() { deleted <- env.store.DeletePolicy(env.ctx, writeOrgID, policyID) }()
+	go func() { deleted <- env.store.DeletePolicy(env.ctx(), writeOrgID, policyID) }()
 	select {
 	case err := <-deleted:
 		t.Fatalf("the delete did not wait for the attach: %v", err)

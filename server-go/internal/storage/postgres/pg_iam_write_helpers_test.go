@@ -24,21 +24,22 @@ type iamEnv struct {
 	t     *testing.T
 	store *Store
 	owner string
-	ctx   context.Context
 }
+
+func (e *iamEnv) ctx() context.Context { return context.Background() }
 
 func newIAMEnv(t *testing.T) *iamEnv {
 	t.Helper()
 	store, owner := setupOrgTest(t)
 	seedOrgWithOwner(t, store, writeOrgID, owner)
-	return &iamEnv{t: t, store: store, owner: owner, ctx: context.Background()}
+	return &iamEnv{t: t, store: store, owner: owner}
 }
 
 // member adds a user with a membership row, written the way the invite and the old binary write it.
 func (e *iamEnv) member(id, role string) string {
 	e.t.Helper()
 	addInvitee(e.t, e.store, id)
-	if err := e.store.AddOrgMember(e.ctx, &domain.OrgMember{OrgID: writeOrgID, UserID: id, Role: role}); err != nil {
+	if err := e.store.AddOrgMember(e.ctx(), &domain.OrgMember{OrgID: writeOrgID, UserID: id, Role: role}); err != nil {
 		e.t.Fatal(err)
 	}
 	return id
@@ -57,7 +58,7 @@ func (e *iamEnv) policy(name string, denies bool) string {
 	if denies {
 		document = denyDocument
 	}
-	created, err := e.store.CreatePolicy(e.ctx, storage.PolicyDraft{OrgID: writeOrgID, Name: name, Document: []byte(document)})
+	created, err := e.store.CreatePolicy(e.ctx(), storage.PolicyDraft{OrgID: writeOrgID, Name: name, Document: []byte(document)})
 	if err != nil {
 		e.t.Fatalf("create policy %s: %v", name, err)
 	}
@@ -73,7 +74,7 @@ func (e *iamEnv) attachment(actor, user string, ref storage.PolicyRef, scope str
 }
 
 func (e *iamEnv) attach(user string, ref storage.PolicyRef, scope string) error {
-	return e.store.AttachPolicy(e.ctx, e.attachment(e.owner, user, ref, scope))
+	return e.store.AttachPolicy(e.ctx(), e.attachment(e.owner, user, ref, scope))
 }
 
 func (e *iamEnv) mustAttach(user string, ref storage.PolicyRef, scope string) {
@@ -85,7 +86,7 @@ func (e *iamEnv) mustAttach(user string, ref storage.PolicyRef, scope string) {
 
 func (e *iamEnv) mustDetach(user string, ref storage.PolicyRef, scope string) {
 	e.t.Helper()
-	if err := e.store.DetachPolicy(e.ctx, e.attachment(e.owner, user, ref, scope)); err != nil {
+	if err := e.store.DetachPolicy(e.ctx(), e.attachment(e.owner, user, ref, scope)); err != nil {
 		e.t.Fatalf("detach %v from %s: %v", ref, user, err)
 	}
 }

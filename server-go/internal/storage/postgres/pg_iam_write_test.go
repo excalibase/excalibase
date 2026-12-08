@@ -15,43 +15,43 @@ import (
 
 func TestPolicyLifecycle(t *testing.T) {
 	env := newIAMEnv(t)
-	created, err := env.store.CreatePolicy(env.ctx, storage.PolicyDraft{OrgID: writeOrgID, Name: "reader", Document: []byte(allowDocument), CreatedBy: env.owner})
+	created, err := env.store.CreatePolicy(env.ctx(), storage.PolicyDraft{OrgID: writeOrgID, Name: "reader", Document: []byte(allowDocument), CreatedBy: env.owner})
 	if err != nil || created.Version != 1 || created.DenyBearing || created.CreatedBy != env.owner {
 		t.Fatalf("create = %+v, %v", created, err)
 	}
-	if _, err := env.store.CreatePolicy(env.ctx, storage.PolicyDraft{OrgID: writeOrgID, Name: "reader", Document: []byte(allowDocument)}); !errors.Is(err, storage.ErrPolicyNameTaken) {
+	if _, err := env.store.CreatePolicy(env.ctx(), storage.PolicyDraft{OrgID: writeOrgID, Name: "reader", Document: []byte(allowDocument)}); !errors.Is(err, storage.ErrPolicyNameTaken) {
 		t.Fatalf("same name twice = %v", err)
 	}
 	var documentErr *iam.DocumentError
-	if _, err := env.store.CreatePolicy(env.ctx, storage.PolicyDraft{OrgID: writeOrgID, Name: "bad", Document: []byte(`{"version":1,"statements":[{"effect":"maybe"}]}`)}); !errors.As(err, &documentErr) {
+	if _, err := env.store.CreatePolicy(env.ctx(), storage.PolicyDraft{OrgID: writeOrgID, Name: "bad", Document: []byte(`{"version":1,"statements":[{"effect":"maybe"}]}`)}); !errors.As(err, &documentErr) {
 		t.Fatalf("a bad document = %v, want the engine's DocumentError", err)
 	}
 	if got := countRows(t, env.store, "iam_policies"); got != 1 {
 		t.Fatalf("a refused create left %d rows", got)
 	}
-	edited, err := env.store.EditPolicy(env.ctx, writeOrgID, created.ID, []byte(`{"version":1,"statements":[{"effect":"allow","actions":["app:List"],"resources":["*"]}]}`))
+	edited, err := env.store.EditPolicy(env.ctx(), writeOrgID, created.ID, []byte(`{"version":1,"statements":[{"effect":"allow","actions":["app:List"],"resources":["*"]}]}`))
 	if err != nil || edited.Version != 2 {
 		t.Fatalf("edit = %+v, %v", edited, err)
 	}
-	if _, err := env.store.EditPolicy(env.ctx, writeOrgID, created.ID, []byte(`{"version":1,"statements":[{"effect":"nope"}]}`)); !errors.As(err, &documentErr) {
+	if _, err := env.store.EditPolicy(env.ctx(), writeOrgID, created.ID, []byte(`{"version":1,"statements":[{"effect":"nope"}]}`)); !errors.As(err, &documentErr) {
 		t.Fatalf("a bad edit = %v", err)
 	}
-	if _, err := env.store.EditPolicy(env.ctx, "org-other", created.ID, []byte(allowDocument)); !errors.Is(err, storage.ErrPolicyNotFound) {
+	if _, err := env.store.EditPolicy(env.ctx(), "org-other", created.ID, []byte(allowDocument)); !errors.Is(err, storage.ErrPolicyNotFound) {
 		t.Fatalf("edit through another org = %v", err)
 	}
-	if listed, err := env.store.ListPolicies(env.ctx, writeOrgID); err != nil || len(listed) != 1 || listed[0].Version != 2 {
+	if listed, err := env.store.ListPolicies(env.ctx(), writeOrgID); err != nil || len(listed) != 1 || listed[0].Version != 2 {
 		t.Fatalf("list = %v, %v", listed, err)
 	}
 	holder := env.outsider("u-holder")
 	env.mustAttach(holder, customOf(created.ID), iam.ScopeAll)
-	if err := env.store.DeletePolicy(env.ctx, writeOrgID, created.ID); !errors.Is(err, storage.ErrPolicyAttached) {
+	if err := env.store.DeletePolicy(env.ctx(), writeOrgID, created.ID); !errors.Is(err, storage.ErrPolicyAttached) {
 		t.Fatalf("delete of an attached policy = %v", err)
 	}
 	env.mustDetach(holder, customOf(created.ID), iam.ScopeAll)
-	if err := env.store.DeletePolicy(env.ctx, writeOrgID, created.ID); err != nil {
+	if err := env.store.DeletePolicy(env.ctx(), writeOrgID, created.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := env.store.DeletePolicy(env.ctx, writeOrgID, created.ID); !errors.Is(err, storage.ErrPolicyNotFound) {
+	if err := env.store.DeletePolicy(env.ctx(), writeOrgID, created.ID); !errors.Is(err, storage.ErrPolicyNotFound) {
 		t.Fatalf("delete twice = %v", err)
 	}
 }
@@ -59,14 +59,14 @@ func TestPolicyLifecycle(t *testing.T) {
 func TestDenyBearingIsFixedAtCreation(t *testing.T) {
 	env := newIAMEnv(t)
 	plain, denying := env.policy("plain", false), env.policy("denying", true)
-	if _, err := env.store.EditPolicy(env.ctx, writeOrgID, plain, []byte(denyDocument)); !errors.Is(err, storage.ErrPolicyDenyFlagChanged) {
+	if _, err := env.store.EditPolicy(env.ctx(), writeOrgID, plain, []byte(denyDocument)); !errors.Is(err, storage.ErrPolicyDenyFlagChanged) {
 		t.Fatalf("adding the first deny = %v", err)
 	}
-	if _, err := env.store.EditPolicy(env.ctx, writeOrgID, denying, []byte(allowDocument)); !errors.Is(err, storage.ErrPolicyDenyFlagChanged) {
+	if _, err := env.store.EditPolicy(env.ctx(), writeOrgID, denying, []byte(allowDocument)); !errors.Is(err, storage.ErrPolicyDenyFlagChanged) {
 		t.Fatalf("removing the last deny = %v", err)
 	}
 	other := `{"version":1,"statements":[{"effect":"deny","actions":["app:Delete"],"resources":["*"]}]}`
-	if edited, err := env.store.EditPolicy(env.ctx, writeOrgID, denying, []byte(other)); err != nil || !edited.DenyBearing || edited.Version != 2 {
+	if edited, err := env.store.EditPolicy(env.ctx(), writeOrgID, denying, []byte(other)); err != nil || !edited.DenyBearing || edited.Version != 2 {
 		t.Fatalf("a deny policy edited to another deny = %+v, %v", edited, err)
 	}
 	if got := countRows(t, env.store, "iam_policies WHERE version <> 1 AND id = '"+plain+"'"); got != 0 {
@@ -86,7 +86,7 @@ func TestPolicyLimitHoldsUnderConcurrentCreates(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, err := env.store.CreatePolicy(env.ctx, storage.PolicyDraft{OrgID: writeOrgID, Name: fmt.Sprintf("race-%d", i), Document: []byte(allowDocument)})
+			_, err := env.store.CreatePolicy(env.ctx(), storage.PolicyDraft{OrgID: writeOrgID, Name: fmt.Sprintf("race-%d", i), Document: []byte(allowDocument)})
 			mu.Lock()
 			defer mu.Unlock()
 			switch {
@@ -193,27 +193,27 @@ func TestRowlessPrincipalsAreListedAndRemovableWithFlagOff(t *testing.T) {
 	scoped := env.outsider("u-scoped")
 	env.mustAttach(scoped, managedOf(viewerPolicy), projectScope)
 
-	listed, err := env.store.ListRowlessPrincipals(env.ctx, writeOrgID)
+	listed, err := env.store.ListRowlessPrincipals(env.ctx(), writeOrgID)
 	if err != nil || len(listed) != 2 || listed[0].UserID != denied || listed[0].Attachments != 2 || listed[1].UserID != scoped {
 		t.Fatalf("rowless = %+v, %v", listed, err)
 	}
-	if err := env.store.RemoveOrgMember(env.ctx, env.change(env.owner, denied)); !errors.Is(err, storage.ErrOrgMemberNotFound) {
+	if err := env.store.RemoveOrgMember(env.ctx(), env.change(env.owner, denied)); !errors.Is(err, storage.ErrOrgMemberNotFound) {
 		t.Fatalf("today's removal of a rowless person = %v, want it unchanged", err)
 	}
 	for _, person := range []string{denied, scoped} {
-		if err := env.store.RemovePrincipal(env.ctx, env.change(env.owner, person)); err != nil {
+		if err := env.store.RemovePrincipal(env.ctx(), env.change(env.owner, person)); err != nil {
 			t.Fatalf("remove %s: %v", person, err)
 		}
 	}
-	if listed, _ := env.store.ListRowlessPrincipals(env.ctx, writeOrgID); len(listed) != 0 {
+	if listed, _ := env.store.ListRowlessPrincipals(env.ctx(), writeOrgID); len(listed) != 0 {
 		t.Fatalf("still listed: %+v", listed)
 	}
-	if err := env.store.RemovePrincipal(env.ctx, env.change(env.owner, denied)); !errors.Is(err, storage.ErrOrgMemberNotFound) {
+	if err := env.store.RemovePrincipal(env.ctx(), env.change(env.owner, denied)); !errors.Is(err, storage.ErrOrgMemberNotFound) {
 		t.Fatalf("removing nobody = %v", err)
 	}
 	row1 := env.member("u-row1", domain.OrgRoleDeveloper)
 	env.mustAttach(row1, managedOf(viewerPolicy), projectScope)
-	if err := env.store.RemovePrincipal(env.ctx, env.change(env.owner, row1)); err != nil {
+	if err := env.store.RemovePrincipal(env.ctx(), env.change(env.owner, row1)); err != nil {
 		t.Fatal(err)
 	}
 	wantAttachments(t, env.store, writeOrgID, row1)
@@ -224,15 +224,15 @@ func TestRoleChangeOfARowTwoPersonReplacesTheirManagedAttachment(t *testing.T) {
 	person := env.member("u-r2", domain.OrgRoleAdmin)
 	denier := env.policy("denier", true)
 	env.mustAttach(person, customOf(denier), iam.ScopeAll)
-	if err := env.store.ChangePrincipalRole(env.ctx, env.change(env.owner, person), domain.OrgRoleViewer); err != nil {
+	if err := env.store.ChangePrincipalRole(env.ctx(), env.change(env.owner, person), domain.OrgRoleViewer); err != nil {
 		t.Fatal(err)
 	}
 	wantAttachments(t, env.store, writeOrgID, person, iamPolicySource(viewerPolicy), iamPolicySource(denier))
 	stranger := env.outsider("u-none")
-	if err := env.store.ChangePrincipalRole(env.ctx, env.change(env.owner, stranger), domain.OrgRoleViewer); !errors.Is(err, storage.ErrOrgMemberNotFound) {
+	if err := env.store.ChangePrincipalRole(env.ctx(), env.change(env.owner, stranger), domain.OrgRoleViewer); !errors.Is(err, storage.ErrOrgMemberNotFound) {
 		t.Fatalf("a role for nobody = %v", err)
 	}
-	if err := env.store.ChangePrincipalRole(env.ctx, env.change(env.owner, person), "root"); !errors.Is(err, storage.ErrRoleInvalid) {
+	if err := env.store.ChangePrincipalRole(env.ctx(), env.change(env.owner, person), "root"); !errors.Is(err, storage.ErrRoleInvalid) {
 		t.Fatalf("an unknown role = %v", err)
 	}
 }
@@ -241,7 +241,7 @@ func TestInviteAcceptedWithFlagOffClearsLeftovers(t *testing.T) {
 	env := newIAMEnv(t)
 	person := env.member("u-back", domain.OrgRoleAdmin)
 	env.mustAttach(person, customOf(env.policy("denier", true)), iam.ScopeAll)
-	if err := env.store.AddOrgMember(env.ctx, &domain.OrgMember{OrgID: writeOrgID, UserID: person, Role: domain.OrgRoleViewer}); err != nil {
+	if err := env.store.AddOrgMember(env.ctx(), &domain.OrgMember{OrgID: writeOrgID, UserID: person, Role: domain.OrgRoleViewer}); err != nil {
 		t.Fatal(err)
 	}
 	wantAttachments(t, env.store, writeOrgID, person, mirrorOf(viewerPolicy))

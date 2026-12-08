@@ -147,13 +147,13 @@ func TestDenyOnAccountableOrLastOwnerIsRefused(t *testing.T) {
 	if err := env.attach(env.owner, customOf(denier), iam.ScopeAll); !errors.Is(err, storage.ErrAccountableOwner) {
 		t.Fatalf("a deny on the accountable owner = %v", err)
 	}
-	if err := env.store.ChangePrincipalRole(env.ctx, env.change(second, env.owner), domain.OrgRoleAdmin); !errors.Is(err, storage.ErrAccountableOwner) {
+	if err := env.store.ChangePrincipalRole(env.ctx(), env.change(second, env.owner), domain.OrgRoleAdmin); !errors.Is(err, storage.ErrAccountableOwner) {
 		t.Fatalf("a demotion of the accountable owner = %v", err)
 	}
-	if err := env.store.RemovePrincipal(env.ctx, env.change(second, env.owner)); !errors.Is(err, storage.ErrAccountableOwner) {
+	if err := env.store.RemovePrincipal(env.ctx(), env.change(second, env.owner)); !errors.Is(err, storage.ErrAccountableOwner) {
 		t.Fatalf("a removal of the accountable owner = %v", err)
 	}
-	if err := env.store.DetachPolicy(env.ctx, env.attachment(second, env.owner, managedOf(ownerPolicy), iam.ScopeAll)); !errors.Is(err, storage.ErrAccountableOwner) {
+	if err := env.store.DetachPolicy(env.ctx(), env.attachment(second, env.owner, managedOf(ownerPolicy), iam.ScopeAll)); !errors.Is(err, storage.ErrAccountableOwner) {
 		t.Fatalf("a detach of the accountable owner's role = %v", err)
 	}
 
@@ -166,10 +166,10 @@ func TestDenyOnAccountableOrLastOwnerIsRefused(t *testing.T) {
 		t.Fatalf("a deny on a spare owner = %v", err)
 	}
 	admin := env.member("u-admin", domain.OrgRoleAdmin)
-	if err := env.store.ChangePrincipalRole(env.ctx, env.change(admin, env.owner), domain.OrgRoleViewer); !errors.Is(err, storage.ErrOwnerOnly) {
+	if err := env.store.ChangePrincipalRole(env.ctx(), env.change(admin, env.owner), domain.OrgRoleViewer); !errors.Is(err, storage.ErrOwnerOnly) {
 		t.Fatalf("an admin acting on an owner = %v", err)
 	}
-	if err := env.store.ChangePrincipalRole(env.ctx, env.change(admin, "u-admin"), domain.OrgRoleOwner); !errors.Is(err, storage.ErrOwnerOnly) {
+	if err := env.store.ChangePrincipalRole(env.ctx(), env.change(admin, "u-admin"), domain.OrgRoleOwner); !errors.Is(err, storage.ErrOwnerOnly) {
 		t.Fatalf("an admin making an owner = %v", err)
 	}
 }
