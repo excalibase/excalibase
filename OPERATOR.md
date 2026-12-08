@@ -80,7 +80,7 @@ Off by default (Helm `env.FEATURE_PROJECTSTORESHADOW`, or `.env` on a single hos
 
 #### App disks that one pod can mount (EXC-917, `FEATURE_APP_DISK_RWOP`)
 
-Off by default (Helm `env.FEATURE_APP_DISK_RWOP`, or `.env` on a single host; the single host ignores it, since Docker and Podman have no such mode). On, a new app disk on Kubernetes is made `ReadWriteOncePod`, so two pods can never mount it, even for a moment during a rollout or a restore. A disk that already exists keeps its mode (a claim's mode cannot change); only new disks get the new one. Turn it on only on a storage class that supports `ReadWriteOncePod`; try it on the real class (openebs lvm-localpv in prod) before enabling it there, because it was tested only on k3d with local-path.
+Off by default (Helm `env.FEATURE_APP_DISK_RWOP`, or `.env` on a single host; the single host ignores it, since Docker and Podman have no such mode). On, a new app disk on Kubernetes is made `ReadWriteOncePod`, so two pods can never mount it, even for a moment during a rollout or a restore. A disk that already exists keeps its mode (a claim's mode cannot change); only new disks get the new one. Turn it on only on a storage class that supports `ReadWriteOncePod`. It was checked on openebs lvm-localpv 1.10.1 on k3d (Kubernetes 1.35) on 2026-12-08: claims provision and mount, a second pod waits `Pending` until the first is gone, and deploys run; see `docs/deploy-checks.md` (One writer on the disk, Measured gap). Prod's own class and driver version still deserve one try before the flag is turned on there.
 
 #### Project containers API (EXC-764 P4, `FEATURE_PROJECTCONTAINERS`)
 
