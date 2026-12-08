@@ -1,8 +1,13 @@
 package service
 
 import (
-	"errors"
+	"context"
+	"fmt"
+	"io"
+
 	"testing"
+
+	"github.com/lib/pq"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/migrationcheck"
@@ -76,36 +81,60 @@ func TestMigrationServiceAsksWhetherBackfillsAreOn(t *testing.T) {
 }
 
 // EXC-973: the answer to a migration that applied is the plain warning, never an offer to run the statement again, and
-// carries no rewritten script to run again either; one that was rolled back keeps the offer.
+// carries no rewritten script to run again either. The offer stays only when the server reported the error and the script
+// is one statement: a lost connection may have landed, and a script of several statements may be partly applied.
 func TestFinalAdvice_SuccessHasNoOfferAndNoScriptToRunAgain(t *testing.T) {
-	const update = "UPDATE accounts SET status = 'closed'"
-	advice, safe := adviceAfterRunOf(domain.PostgreSQL, update, nil)
+	advice, safe := adviceAfterRunOf(domain.PostgreSQL, bulkUpdate, nil)
 	if len(advice) != 1 || advice[0].Backfill != nil || advice[0].Message == "" || safe != "" {
 		t.Errorf("after a success: advice=%+v safe=%q", advice, safe)
 	}
 }
 
-func TestFinalAdvice_ARolledBackMigrationKeepsTheOffer(t *testing.T) {
-	const update = "UPDATE accounts SET status = 'closed'"
-	advice, _ := adviceAfterRunOf(domain.PostgreSQL, update, errors.New("lock timeout"))
-	if len(advice) != 1 || advice[0].Backfill == nil || advice[0].Backfill.SQL != update {
-		t.Errorf("after a rollback: %+v", advice)
+const bulkUpdate = "UPDATE accounts SET status = 'closed'"
+
+func TestFinalAdvice_ALockTimeoutKeepsTheOffer(t *testing.T) {
+	timeout := &pq.Error{Code: "55P03", Message: "canceling statement due to lock timeout"}
+	advice, safe := adviceAfterRunOf(domain.PostgreSQL, bulkUpdate, fmt.Errorf("exec: %w", timeout))
+	if len(advice) != 1 || advice[0].Backfill == nil || advice[0].Backfill.SQL != bulkUpdate || safe != migrationcheck.SafeScript(bulkUpdate, advice) {
+		t.Errorf("after a lock timeout: %+v safe=%q", advice, safe)
 	}
 }
 
-func TestFinalAdvice_AFailedMySQLScriptOfSeveralStatementsGetsNoOffer(t *testing.T) {
-	advice, _ := adviceAfterRunOf(domain.MySQL, "CREATE TABLE x (a int); UPDATE accounts SET balance = 0", errors.New("boom"))
-	for _, finding := range advice {
-		if finding.Backfill != nil {
-			t.Errorf("offered after a script that may be partly applied: %+v", finding)
+func TestFinalAdvice_ALostConnectionMayHaveLandedSoNoOffer(t *testing.T) {
+	for _, dbType := range []domain.DatabaseType{domain.PostgreSQL, domain.MySQL} {
+		advice, safe := adviceAfterRunOf(dbType, bulkUpdate, io.ErrUnexpectedEOF)
+		if len(advice) != 1 || advice[0].Backfill != nil || safe != "" {
+			t.Errorf("%s after a lost connection: advice=%+v safe=%q", dbType, advice, safe)
 		}
 	}
 }
 
-// adviceAfterRunOf reads sql with the backfill on, then settles it for the outcome, as ApplyMigration does.
-func adviceAfterRunOf(dbType domain.DatabaseType, sql string, execErr error) ([]migrationcheck.Finding, string) {
-	advice, _ := migrationAdvice(dbType, sql, true)
-	return finalAdvice(dbType, sql, advice, execErr)
+func TestFinalAdvice_ACancelledRunGetsNoOffer(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	advice, _ := migrationAdvice(domain.PostgreSQL, bulkUpdate, true)
+	settled, _ := finalAdvice(ctx, domain.PostgreSQL, bulkUpdate, advice, &pq.Error{Code: "57014", Message: "canceling statement due to user request"})
+	if len(settled) != 1 || settled[0].Backfill != nil {
+		t.Errorf("after a cancelled run: %+v", settled)
+	}
+}
+
+func TestFinalAdvice_AScriptOfSeveralStatementsGetsNoOfferEvenOnAServerError(t *testing.T) {
+	cases := map[domain.DatabaseType]string{
+		domain.PostgreSQL: "BEGIN; UPDATE accounts SET status = 'closed'; COMMIT; UPDATE accounts SET kind = 'x'",
+		domain.MySQL:      "CREATE TABLE x (a int); UPDATE accounts SET status = 'closed'",
+	}
+	for dbType, script := range cases {
+		advice, safe := adviceAfterRunOf(dbType, script, &pq.Error{Code: "55P03", Message: "lock timeout"})
+		for _, finding := range advice {
+			if finding.Backfill != nil {
+				t.Errorf("%s: offered after a script that may be partly applied: %+v", dbType, finding)
+			}
+		}
+		if safe != "" {
+			t.Errorf("%s: kept the rewritten script %q", dbType, safe)
+		}
+	}
 }
 
 // A rewritten script without a bulk change stays after a success: an index built CONCURRENTLY is a version for the next run.
@@ -114,4 +143,10 @@ func TestFinalAdvice_ASafeRewriteOfDDLStaysAfterASuccess(t *testing.T) {
 	if safe != "CREATE INDEX CONCURRENTLY i ON t (a)" {
 		t.Errorf("safe = %q", safe)
 	}
+}
+
+// adviceAfterRunOf reads sql with the backfill on, then settles it for the outcome, as ApplyMigration does.
+func adviceAfterRunOf(dbType domain.DatabaseType, sql string, execErr error) ([]migrationcheck.Finding, string) {
+	advice, _ := migrationAdvice(dbType, sql, true)
+	return finalAdvice(context.Background(), dbType, sql, advice, execErr)
 }

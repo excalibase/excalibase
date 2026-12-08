@@ -114,7 +114,7 @@ func TestForOutcome_AnAppliedStatementKeepsTheWarningAndLosesTheOffer(t *testing
 	if len(findings) != 1 || findings[0].Backfill == nil {
 		t.Fatalf("setup: %+v", findings)
 	}
-	after := ForOutcome(Postgres, findings, true)
+	after := ForOutcome(findings, OutcomeRan)
 	if len(after) != 1 || after[0].Backfill != nil || strings.Contains(after[0].Message, "batched backfill") || after[0].Message == "" {
 		t.Errorf("after a success: %+v", after)
 	}
@@ -123,26 +123,55 @@ func TestForOutcome_AnAppliedStatementKeepsTheWarningAndLosesTheOffer(t *testing
 	}
 }
 
-// A statement that did not apply (rolled back on a lock timeout, for instance) keeps the offer.
-func TestForOutcome_ARolledBackStatementKeepsTheOffer(t *testing.T) {
-	findings := AnalyzeWith(Postgres, "UPDATE orders SET a = 1 WHERE a IS NULL", Options{OfferBackfill: true})
-	if after := ForOutcome(Postgres, findings, false); len(after) != 1 || after[0].Backfill == nil {
-		t.Errorf("after a rollback: %+v", after)
+// Only an error the server reported, on a script of one statement, leaves the statement not applied: that keeps the offer.
+func TestForOutcome_AServerRefusalOfOneStatementKeepsTheOffer(t *testing.T) {
+	for _, engine := range []Engine{Postgres, MySQL} {
+		findings := AnalyzeWith(engine, "UPDATE orders SET a = 1 WHERE a IS NULL", Options{OfferBackfill: true})
+		if after := ForOutcome(findings, OutcomeRefused); len(after) != 1 || after[0].Backfill == nil {
+			t.Errorf("%s: after a server refusal: %+v", engine, after)
+		}
 	}
 }
 
-// MySQL commits DDL by itself, so a script of several statements that failed may be partly applied: no offer there. A
-// single statement that failed did not apply.
-func TestForOutcome_AMySQLScriptThatMayBePartlyAppliedGetsNoOffer(t *testing.T) {
-	single := AnalyzeWith(MySQL, "UPDATE orders SET a = 1", Options{OfferBackfill: true})
-	if after := ForOutcome(MySQL, single, false); len(after) != 1 || after[0].Backfill == nil {
-		t.Errorf("one failed statement: %+v", after)
-	}
-	several := AnalyzeWith(MySQL, "CREATE TABLE x (a int); UPDATE orders SET a = 1", Options{OfferBackfill: true})
-	after := ForOutcome(MySQL, several, false)
-	for _, finding := range after {
-		if finding.Backfill != nil || strings.Contains(finding.Message, "batched backfill") {
-			t.Errorf("a partly applied script was offered the backfill: %+v", finding)
+// A lost connection or a cancelled run may have landed: no offer, on either engine.
+func TestForOutcome_AnUnknownOutcomeGetsNoOffer(t *testing.T) {
+	for _, engine := range []Engine{Postgres, MySQL} {
+		findings := AnalyzeWith(engine, "UPDATE orders SET a = 1 WHERE a IS NULL", Options{OfferBackfill: true})
+		after := ForOutcome(findings, OutcomeUnknown)
+		if len(after) != 1 || after[0].Backfill != nil || strings.Contains(after[0].Message, "batched backfill") {
+			t.Errorf("%s: after an unknown outcome: %+v", engine, after)
 		}
+	}
+}
+
+// A script of several statements may be partly applied (MySQL DDL commits by itself; a Postgres script with its own
+// COMMIT can too), so even a server refusal gets no offer, on either engine.
+func TestForOutcome_AScriptOfSeveralStatementsGetsNoOffer(t *testing.T) {
+	for engine, script := range map[Engine]string{
+		MySQL:    "CREATE TABLE x (a int); UPDATE orders SET a = 1",
+		Postgres: "BEGIN; UPDATE orders SET a = 1; COMMIT; UPDATE orders SET b = 2",
+	} {
+		findings := AnalyzeWith(engine, script, Options{OfferBackfill: true})
+		for _, finding := range ForOutcome(findings, OutcomeRefused) {
+			if finding.Backfill != nil || strings.Contains(finding.Message, "batched backfill") {
+				t.Errorf("%s: a script that may be partly applied was offered the backfill: %+v", engine, finding)
+			}
+		}
+	}
+}
+
+func TestSafeScriptAfter_KeepsABulkWriteOnlyAfterAServerRefusalOfOneStatement(t *testing.T) {
+	one := Analyze(Postgres, "UPDATE orders SET a = 1")
+	if SafeScriptAfter("UPDATE orders SET a = 1", one, OutcomeRefused) == "" && SafeScript("UPDATE orders SET a = 1", one) != "" {
+		t.Error("a refused single statement lost its script")
+	}
+	for _, outcome := range []Outcome{OutcomeRan, OutcomeUnknown} {
+		if got := SafeScriptAfter("UPDATE orders SET a = 1", one, outcome); got != "" {
+			t.Errorf("outcome %d kept %q", outcome, got)
+		}
+	}
+	several := Analyze(Postgres, "UPDATE orders SET a = 1; UPDATE orders SET b = 2")
+	if got := SafeScriptAfter("UPDATE orders SET a = 1; UPDATE orders SET b = 2", several, OutcomeRefused); got != "" {
+		t.Errorf("a script of two statements kept %q", got)
 	}
 }
