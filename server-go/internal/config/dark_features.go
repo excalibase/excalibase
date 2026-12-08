@@ -156,8 +156,8 @@ func (c AppConfig) availableHere(feature features.Feature) bool {
 		return !singleHost || slices.Contains(c.DarkFeatures, features.HostLogs)
 	case features.AppCanary:
 		// A canary is a blue-green deploy that stops half way. Its extra copies are not billed yet, so an install
-		// that burns credit runs none rather than give compute away (EXC-919). A single host routes no share yet.
-		return !singleHost && slices.Contains(c.DarkFeatures, features.AppBlueGreen) && !slices.Contains(c.DarkFeatures, features.CreditBurn)
+		// that burns credit runs none rather than give compute away (EXC-919).
+		return slices.Contains(c.DarkFeatures, features.AppBlueGreen) && !slices.Contains(c.DarkFeatures, features.CreditBurn)
 	default:
 		return true
 	}

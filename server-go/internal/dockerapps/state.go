@@ -34,6 +34,8 @@ type appRecord struct {
 	LiveSlot string `json:"liveSlot,omitempty"`
 	// Standby is when the copies of a slot that does not serve may stop, by slot.
 	Standby map[string]slotStop `json:"standby,omitempty"`
+	// Canary is a canary of the app in the slot that does not serve (EXC-919); live, it shares the route.
+	Canary *canaryRecord `json:"canary,omitempty"`
 	// AliasMoveAfter is when the copies that stopped serving lose the app's name on the project network: a drain
 	// after the route moved, so connections still open on them are not cut at once.
 	AliasMoveAfter time.Time `json:"aliasMoveAfter,omitempty"`
@@ -259,8 +261,14 @@ func routeUpstreams(record *appRecord) ([]string, error) {
 	if record.Port < 1 || record.Port > 65535 {
 		return nil, fmt.Errorf("the app's port %d cannot be routed", record.Port)
 	}
-	upstreams := make([]string, 0, len(record.Serving))
-	for _, name := range record.Serving {
+	routed := record.Serving
+	if len(routed) > 0 && record.canaryRouted() {
+		// One proxy over both versions: the edge spreads requests across every upstream, so the canary takes
+		// about its share of copies (EXC-919).
+		routed = append(slices.Clone(routed), record.Canary.Serving...)
+	}
+	upstreams := make([]string, 0, len(routed))
+	for _, name := range routed {
 		if !upstreamName.MatchString(name) {
 			return nil, fmt.Errorf("%q is not an app container the edge may route to", name)
 		}
