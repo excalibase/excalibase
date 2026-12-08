@@ -155,6 +155,9 @@ func (r *Runtime) ApplyAppSlot(ctx context.Context, namespace string, workload *
 	if spec, err = r.imageToRun(ctx, spec); err != nil {
 		return err
 	}
+	if err := r.waitOutDrain(ctx, spec.Project, spec.AppID, spec.Slot); err != nil {
+		return err
+	}
 	if err := r.clearSlot(ctx, spec.Project, spec.AppID, spec.Slot); err != nil {
 		return err
 	}
