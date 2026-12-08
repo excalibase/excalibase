@@ -88,21 +88,30 @@ func TestAddingADenyNeverAllowsMore(t *testing.T) {
 		before := build(t, specs)
 		after := build(t, append(append([]spec(nil), specs...), extra))
 		grown := build(t, append([]spec{inside}, specs[1:]...))
-		for _, action := range propRequests {
-			for _, resource := range propResources {
-				if !allowed(before, action, resource) && (allowed(after, action, resource) || allowed(grown, action, resource)) {
-					t.Fatalf("round %d: a deny turned %s on %s from denied to allowed: %+v", round, action, resource, specs)
-				}
-				if oracleDenies(extra, action, resource) {
-					covered++
-					requireExplicitDeny(t, round, after, action, resource)
-				}
-			}
-		}
+		covered += checkDenyRound(t, round, [3][]Grant{before, after, grown}, extra)
 	}
 	if covered < 2000 {
 		t.Errorf("only %d random cases hit an added deny that covers the request; the inputs are too thin", covered)
 	}
+}
+
+// checkDenyRound returns how many requests the added deny covered.
+func checkDenyRound(t *testing.T, round int, grants [3][]Grant, extra spec) int {
+	t.Helper()
+	before, after, grown := grants[0], grants[1], grants[2]
+	covered := 0
+	for _, action := range propRequests {
+		for _, resource := range propResources {
+			if !allowed(before, action, resource) && (allowed(after, action, resource) || allowed(grown, action, resource)) {
+				t.Fatalf("round %d: a deny turned %s on %s from denied to allowed", round, action, resource)
+			}
+			if oracleDenies(extra, action, resource) {
+				covered++
+				requireExplicitDeny(t, round, after, action, resource)
+			}
+		}
+	}
+	return covered
 }
 
 func requireExplicitDeny(t *testing.T, round int, grants []Grant, action authz.Action, resource string) {
