@@ -10,11 +10,21 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
+// CanaryStatus says whether the deploy is recorded as a running canary.
+type CanaryStatus func(ctx context.Context, deployID string) (bool, error)
+
+// SetCanaryStatus lets a recreated Service get its canary back; without it none is rebuilt.
+func (c *Client) SetCanaryStatus(status CanaryStatus) { c.canaryStatus = status }
+
 // rebuildCanary gives a Service being created again the live canary its Deployments still run (EXC-919): the
-// one Deployment of the app with canary-until is the canary and the other slot serves, as OpenCanary left them.
+// one Deployment of the app with canary-until is the canary and the other slot serves, as OpenCanary left them. A
+// Deployment whose deploy is no longer recorded as a canary, such as one promoted by a server that then died, is not.
 // Two that both claim it, or a live slot named that is the canary's, is refused: guessing could route a visitor
 // to a version nobody chose.
 func (c *Client) rebuildCanary(ctx context.Context, namespace string, service *corev1.Service) error {
+	if c.canaryStatus == nil {
+		return nil
+	}
 	appName, appID := service.Labels[AppLabelName], service.Labels[AppLabelApp]
 	var claims []AppSlot
 	for _, slot := range []AppSlot{SlotBlue, SlotGreen} {
@@ -25,7 +35,14 @@ func (c *Client) rebuildCanary(ctx context.Context, namespace string, service *c
 		if err != nil {
 			return fmt.Errorf(errReadAppDeployment, err)
 		}
-		if _, claimed := dep.Annotations[canaryUntilAnnotation]; claimed && ownsApp(dep.Labels, appID) {
+		if _, claimed := dep.Annotations[canaryUntilAnnotation]; !claimed || !ownsApp(dep.Labels, appID) {
+			continue
+		}
+		running, err := c.canaryStatus(ctx, dep.Annotations[appDeployAnnotation])
+		if err != nil {
+			return fmt.Errorf("rebuild the app's service: ask whether its canary still runs: %w", err)
+		}
+		if running {
 			claims = append(claims, slot)
 		}
 	}

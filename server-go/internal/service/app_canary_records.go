@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
@@ -180,4 +181,13 @@ func (s *AppDeployService) recordLanded(app *apphost.App, deploy *apphost.Deploy
 		log.Printf("deploy %s of app %s: report its promote: %v", deploy.ID, app.ID, err)
 	}
 	return nil
+}
+
+// IsCanary reports whether the deploy is recorded as a running canary.
+func (s *AppDeployService) IsCanary(_ context.Context, deployID string) (bool, error) {
+	records, err := s.deploys.ListCanaries()
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(records, func(deploy *apphost.Deploy) bool { return deploy.ID == deployID }), nil
 }
