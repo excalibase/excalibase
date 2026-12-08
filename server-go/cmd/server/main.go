@@ -247,9 +247,7 @@ func runServer(cfg config.AppConfig) {
 		cfg: cfg, store: store, sqlStore: sqlStore, factory: factory, k8sClient: k8sClient, vc: vc,
 		dockerClientRef: dockerClientRef, migrationHistory: migrationHistory,
 	})
-	// Function invocation caches "is this project live" for a few seconds so
-	// it does not read the platform database per request; this tells it the
-	// moment a project is claimed for teardown.
+	// Function invocation keeps a runtime client per project; a teardown drops it at once.
 	provSvc.AddDeletionObserver(fnHandler)
 	provSvc.SetStorageBudget(storageBudget)
 	wireReplicaBuilder(cfg, provSvc, k8sClient)
@@ -397,7 +395,9 @@ func runServer(cfg config.AppConfig) {
 		// DELETE stops a project with the same pause before its grace period.
 		provSvc.SetDeletionPauser(pauseSvc)
 	}
-	defer startDeletionSweeper(cfg, sqlStore, provSvc, deps.backupHandler.Service())()
+	defer startStoppedProjectSweep(cfg, store, projectDB, deps.schemaHandler)()
+	stopDeletionSweep := startDeletionSweeper(cfg, sqlStore, provSvc, deps.backupHandler.Service())
+	defer stopDeletionSweep()
 	defer startSSHKeySweeper(cfg, sqlStore, deps.emailSender)()
 	defer startSSHTunnelSweeper(cfg, sqlStore, deps.sshBastion.service)()
 	// A retry that keeps failing is handed to the platform admins (EXC-873).
@@ -1015,7 +1015,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	studioMFAHandler.SetAfterSignIn(oauthHandler.AfterSecondStep)
 	return &handlerDeps{
 		stopMetricsHistory:    stopMetricsHistory,
-		orgGuard:              newOrgGuard(store, sqlStore),
+		orgGuard:              newOrgGuard(store, sqlStore).WithReplicas(cfg.ProvisioningReplicas),
 		containerFinder:       containerFinderOf(sqlStore),
 		containerReplicas:     containerReplicasOf(sqlStore),
 		containerProjects:     buildContainerProjects(sqlStore, a.provSvc),
@@ -1173,7 +1173,7 @@ func startServer(cfg config.AppConfig, r *chi.Mux, deps *handlerDeps) {
 		log.Fatalf("Server failed: %v", err)
 	}
 	log.Printf("Excalibase Go server starting: public (edge) on %s, internal on %s", public.Addr, internal.Addr)
-	plan := shutdownPlan{Grace: cfg.ShutdownTimeout, DrainDelay: cfg.ShutdownDrainDelay, Drain: shutdownDrain(deps.ready, deps.iamShadow), EndStreams: deps.streams.End, Release: releaseDeployClaims(deps.appDeploySvc)}
+	plan := shutdownPlan{Grace: cfg.ShutdownTimeout, DrainDelay: cfg.ShutdownDrainDelay, Drain: shutdownDrain(deps.ready, deps.iamShadow), EndStreams: deps.streams.End, Release: endWithin(backgroundStopLimit, os.Exit, releaseDeployClaims(deps.appDeploySvc))}
 	if err := serveUntilStopped(ctx, servers, plan); err != nil {
 		log.Fatalf("Server failed: %v", err)
 	}

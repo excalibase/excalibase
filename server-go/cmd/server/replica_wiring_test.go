@@ -87,6 +87,13 @@ func TestTheReplicaSafeguardsAreWired(t *testing.T) {
 		"dispatcher runs backups":                 "storage.DueBackup: duework.NewBackupHandler(",
 		"dispatcher is started on cutover":        "startDueWork(cfg, sqlStore, store, fnHandler, projectDB, deps.backupHandler)",
 		"MCP confirmation tokens":                 "mcpConfirms: mcpConfirmStoreOf(sqlStore)",
+		"suspensions read for project requests":   "orgGuard: newOrgGuard(store, sqlStore).WithReplicas(cfg.ProvisioningReplicas)",
+		"suspensions read for functions":          "fnHandler.SetOrgGuard(newOrgGuard(store, sqlStore).WithReplicas(cfg.ProvisioningReplicas))",
+		"suspensions read for sites":              "OrgGuard: newOrgGuard(sqlStore, sqlStore).WithReplicas(cfg.ProvisioningReplicas)",
+		"one table import per project":            "imports.SetProjectLock(lifecycleLockOf(sqlStore))",
+		"connections of stopped projects dropped": "startStoppedProjectSweep(cfg, store, projectDB, deps.schemaHandler)",
+		"function call limit shared out":          "fnHandler.SetRateLimit(callShare, float64(callShare))",
+		"stop ends inside the grace period":       "endWithin(backgroundStopLimit, os.Exit, releaseDeployClaims(deploys))",
 		"MCP settings get the tokens":             "settings.Confirmations = d.mcpConfirms",
 	} {
 		found := false

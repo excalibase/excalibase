@@ -32,6 +32,26 @@ type shutdownPlan struct {
 	Release func()
 }
 
+// backgroundStopLimit is how long what runs behind the requests gets to stop
+// once they are done: handing over app deploys (10 s), then builds (10 s), sweeps
+// and schedules. A scheduled backup may be waited on for ten minutes, so without
+// it the stop would end in Kubernetes' SIGKILL.
+// Kubernetes' grace period must exceed DrainDelay + Grace + this.
+const backgroundStopLimit = 30 * time.Second
+
+// endWithin is release, with the process ended when all that follows it takes longer than limit.
+func endWithin(limit time.Duration, exit func(int), release func()) func() {
+	return func() {
+		time.AfterFunc(limit, func() {
+			log.Printf("WARN: shutdown: background work still running after %s was cut", limit)
+			exit(0)
+		})
+		if release != nil {
+			release()
+		}
+	}
+}
+
 // serveUntilStopped serves every listener until ctx ends, then stops in order:
 // Drain (readiness fails), DrainDelay (the pod keeps serving while its address
 // leaves the Service and the edge), then each server stops accepting, EndStreams

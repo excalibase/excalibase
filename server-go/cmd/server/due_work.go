@@ -131,7 +131,7 @@ func startDueWork(
 	}
 	dispatcher := duework.New(duework.Config{
 		Store: due, Owner: dueWorkOwner(), Handlers: handlers,
-		Lease: dueWorkLease, Heartbeat: dueWorkHeartbeat, Concurrency: cfg.SchedulerGlobalConcurrency,
+		Lease: dueWorkLease, Heartbeat: dueWorkHeartbeat, Concurrency: shareOfLimit(cfg.SchedulerGlobalConcurrency, cfg.ProvisioningReplicas),
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	finished := make(chan struct{})

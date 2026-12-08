@@ -366,17 +366,10 @@ its way out.
 
 ### Function invocation while a project is being deleted
 
-Invoking a function of a project under teardown answers `409`. The check sits
-where the handler already resolves the project (the per-project runtime
-lookup), so a warm project is still served without reading the platform
-database, and an unknown project id on the public route is answered by the
-function lookup without reaching the database at all.
-
-Claiming a project for deletion drops its cached runtime client on the
-replica that ran the `DELETE`, so that replica refuses the next invocation
-immediately. **Another replica keeps serving until its own cached runtime
-client is dropped** — in practice until the namespace goes, which the
-teardown waits for, so the window closes before the project's resources do.
+Invoking a function of a project under teardown answers `409`. Claiming a
+project for deletion drops its cached runtime client on the replica that ran
+the `DELETE`; with two or more replicas every invocation also reads the
+project's row, so the others refuse the next one too.
 On a single shared runtime (docker / self-hosted), where clients are not
 per-project, invocation is not refused this way; the project's functions stop
 resolving when its record is removed at the end of the teardown.
@@ -904,12 +897,36 @@ unauthenticated routes, the per-user mail sends, the vault lifecycle calls and
 the token and organization creates. One statement per hit. When the database
 cannot be read these refuse (503 with `Retry-After`) rather than let requests
 through; sign-in, which needs the database anyway, fails the same way. The
-leading replica deletes ended windows every five minutes. A refusal says in `Retry-After` how many seconds are left of the window. The anonymous status reads (`/api/auth/setup-status`, `/api/setup/status`) have a bucket of their own, 120 a minute per network, so Studio loading a page never spends the 30 a minute that login, register and sign-in share. Cost limits stay per
+leading replica deletes ended windows every five minutes. A refusal says in `Retry-After` how many seconds are left of the window. The anonymous status reads (`/api/auth/setup-status`, `/api/setup/status`) have a bucket of their own, 120 a minute per network, so Studio loading a page never spends the 30 a minute that login, register and sign-in share. Limits that protect the platform's capacity or other customers are divided
+between the replicas (`PROVISIONING_REPLICAS`, set by the chart): function calls
+per project (100 a second), and scheduled functions running at once, per project
+and in all. A limit smaller than the replica count stays 1 on each, and a rolling
+upgrade adds one pod's share while it runs. Cost limits stay per
 replica, so two replicas allow twice their number: the authenticated per-user
 limit, the data-plane limit, the trust-card and metrics-scrape limits, the
 registry token calls, the site webhook and domain limits, and the email
 provider send rate (halve `SendsPerSecond` per replica to stay under a
 provider quota).
+
+With one replica a suspension check is cached for 5 seconds, and the suspending
+call clears it. With two or more every check of a public file, end-user storage
+call, function call or project write reads the platform database, because another
+pod's suspension clears nothing here. When the database cannot be read, both
+answer from the project's last check for 5 seconds and then refuse (503); the
+suspension list alone, if only it fails, is trusted for one minute. A pod also
+closes its connections to a project another pod paused or is deleting within 10
+seconds, and one table import per project runs at a time across replicas.
+
+Still per pod, and harmless twice: two table imports at once per pod (its memory),
+the function cold-start replay above, the banner (15 seconds), the db- id lookup
+(30 seconds), and the token-signing keys functions trust (30 seconds, five minutes
+while the vault cannot be read; the same with one replica).
+
+A stop takes at most 65 seconds: 5 draining, up to 30 (`SHUTDOWN_TIMEOUT`) for
+requests under way, up to 30 for background work, then the process ends whatever
+is left. A scheduled backup being waited for is the usual cause of the last; it is
+given up as when a pod is killed. The AIO chart's grace period is 75
+seconds from two replicas up; raise it with `SHUTDOWN_TIMEOUT`.
 
 Each replica keeps its own pool-pressure alert (`platform.db_pool/<pod>`) and
 checks in every 30 seconds through the readiness connection, a pool of one

@@ -67,10 +67,16 @@ func startFunctionScheduler(
 // schedulerLimits carries the operator's bounds on tenant-written work into
 // the sweep.
 func schedulerLimits(cfg config.AppConfig) scheduler.Limits {
+	perProject := cfg.SchedulerProjectConcurrency
+	if !cfg.DueWorkEnabled {
+		// Every replica sweeps every project; the due-work table instead leases a
+		// project to one replica at a time.
+		perProject = shareOfLimit(perProject, cfg.ProvisioningReplicas)
+	}
 	return scheduler.Limits{
 		Batch:              cfg.SchedulerBatch,
-		ProjectConcurrency: cfg.SchedulerProjectConcurrency,
-		GlobalConcurrency:  cfg.SchedulerGlobalConcurrency,
+		ProjectConcurrency: perProject,
+		GlobalConcurrency:  shareOfLimit(cfg.SchedulerGlobalConcurrency, cfg.ProvisioningReplicas),
 		MaxArgsBytes:       cfg.SchedulerMaxArgsBytes,
 		MaxAttempts:        cfg.SchedulerMaxAttempts,
 		CronMinInterval:    cfg.CronMinInterval,
@@ -142,7 +148,9 @@ func buildFunctionHandler(
 	fnSecrets := edgefn.NewSecretsStore(vc)
 	fnClient := edgefn.NewRuntimeClient(cfg.DenoRuntimeURL, cfg.DenoRuntimeSecret)
 	fnHandler := handler.NewFunctionHandler(fnStore, fnSecrets, fnClient, store, sqlStore, cfg.PublicBaseURL)
-	fnHandler.SetOrgGuard(newOrgGuard(store, sqlStore))
+	fnHandler.SetOrgGuard(newOrgGuard(store, sqlStore).WithReplicas(cfg.ProvisioningReplicas))
+	callShare := shareOfLimit(functionCallsPerSecond, cfg.ProvisioningReplicas)
+	fnHandler.SetRateLimit(callShare, float64(callShare))
 	fnHandler.SetContainerGate(newTrustGate(cfg, store, sqlStore))
 	wireFunctionFreeLimits(cfg, fnHandler, store, sqlStore, egressCapsOf(cfg, sqlStore))
 	if pg, ok := sqlStore.(*pgstore.Store); ok {

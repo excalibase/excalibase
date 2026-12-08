@@ -19,7 +19,9 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/excalibase/provisioning-poc/internal/tableimport"
+	"github.com/excalibase/provisioning-poc/internal/testutil/locktest"
 )
 
 const importProject = "proj_import"
@@ -474,6 +476,51 @@ func TestImport_OneImportPerProjectAtATime(t *testing.T) {
 		t.Fatalf("status %d", rec.Code)
 	}
 	f.handler.releaseProject(importProject)
+}
+
+// EXC-916: two pods share one platform database; the claim is the project's, not the pod's.
+func TestImport_OneImportPerProjectAcrossReplicas(t *testing.T) {
+	locks := locktest.NewSource()
+	podA, podB := newImportFixture(t), newImportFixture(t)
+	podA.handler.SetProjectLock(locks.Lock)
+	podB.handler.SetProjectLock(locks.Lock)
+	lease, got, err := locks.Lock(importLockKey(importProject)).Acquire(context.Background())
+	if err != nil || !got {
+		t.Fatal(got, err)
+	}
+	send := func(f *importFixture) int {
+		return f.do(multipartRequest(t, importPath(), formPart{name: "options", body: validImportOptions},
+			formPart{name: "file", filename: "a.csv", body: "Name,Age\nann,31\n"})).Code
+	}
+	if code := send(podB); code != http.StatusTooManyRequests {
+		t.Fatalf("while another pod imports: %d, want 429", code)
+	}
+	_ = lease.Release(context.Background())
+	for _, pod := range []*importFixture{podB, podA} {
+		if code := send(pod); code != http.StatusCreated {
+			t.Fatalf("after it finished: %d, want 201", code)
+		}
+	}
+	if locks.Holders() != 0 {
+		t.Fatalf("%d import locks left held", locks.Holders())
+	}
+}
+
+type brokenLock struct{}
+
+func (brokenLock) Acquire(context.Context) (storage.LeaderLease, bool, error) {
+	return nil, false, errors.New("db down")
+}
+
+func TestImport_UnreadableLockRefusesAndFreesTheSlot(t *testing.T) {
+	f := newImportFixture(t)
+	f.handler.SetProjectLock(func(int64) storage.LeaderLock { return brokenLock{} })
+	for range importSlots + 1 {
+		rec := f.do(multipartRequest(t, importPath(), formPart{name: "options", body: validImportOptions}, formPart{name: "file", filename: "a.csv", body: "a\n"}))
+		if rec.Code != http.StatusServiceUnavailable {
+			t.Fatalf("status %d, want 503", rec.Code)
+		}
+	}
 }
 
 func TestSweepSpoolFiles_RemovesLeftovers(t *testing.T) {

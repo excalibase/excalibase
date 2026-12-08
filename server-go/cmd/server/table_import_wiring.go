@@ -22,8 +22,11 @@ func newTableImportHandler(cfg config.AppConfig, schemaHandler *handler.SchemaHa
 		StatementTimeout: cfg.ProjectDBStatementTimeout,
 		LockTimeout:      cfg.ProjectDBLockTimeout,
 	}
-	return handler.NewTableImportHandler(schemaHandler.NewImportTarget(loader),
+	imports := handler.NewTableImportHandler(schemaHandler.NewImportTarget(loader),
 		importLimits(cfg, service.NewOrgPlanTiers(store, sqlStore)), tableimport.NewSheetsFetcher(), sqlStore)
+	// An upload may take minutes, so it waits beside the long operations, never in the inner pool.
+	imports.SetProjectLock(lifecycleLockOf(sqlStore))
+	return imports
 }
 
 // importLimits follows the org's plan in cloud mode; a self-hosted platform

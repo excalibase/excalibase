@@ -26,6 +26,10 @@ func Invalidate() { generation.Add(1) }
 // stops serving, and an unsuspend restores it, within this long.
 const defaultServingTTL = 5 * time.Second
 
+// maxListAge bounds the last good suspension list when it cannot be read again.
+// The project's own read ends an outage of the whole database at servingTTL.
+const maxListAge = time.Minute
+
 // maxCachedProjects bounds the per-project cache; past it the cache starts over.
 const maxCachedProjects = 50000
 
@@ -38,6 +42,7 @@ type servingLists struct {
 
 type projectOwner struct {
 	orgID, ownerID string
+	status         string
 	known          bool
 	at             time.Time
 	generation     uint64
@@ -55,6 +60,36 @@ func (g *Guard) WithServingTTL(ttl time.Duration) *Guard {
 	return g
 }
 
+// WithReplicas says how many pods share the platform database. From two up every
+// check reads it: another pod's suspension or teardown never reaches this
+// pod's Invalidate (EXC-916). What was read only answers when a read fails.
+func (g *Guard) WithReplicas(replicas int) *Guard {
+	g.everyCheck = replicas > 1
+	return g
+}
+
+// CheckRunning is CheckServingUnlessAdmin that also says whether the project is
+// still there to run, from the same read. A nil guard says it is.
+func (g *Guard) CheckRunning(ctx context.Context, projectID string) (bool, error) {
+	if g == nil {
+		return true, nil
+	}
+	owner, err := g.projectOwnerOf(projectID, false)
+	if err != nil {
+		return false, err
+	}
+	if !owner.known || domain.IsNotServable(owner.status) {
+		return false, nil
+	}
+	if overridden(ctx) {
+		return true, nil
+	}
+	if err := g.refuseSuspended(ctx, owner, false); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 // CheckServing refuses while the owner of the project's org is suspended. It
 // keys on the org owner alone: a suspended account that merely created a
 // project in a good-standing org must not take that org's project down.
@@ -64,8 +99,8 @@ func (g *Guard) WithServingTTL(ttl time.Duration) *Guard {
 // service ask on behalf of nobody.
 //
 // An unknown project passes; the caller's own not-found stands. When the
-// suspension list cannot be read the last good copy answers; with none, the
-// call is refused with ErrCheckUnavailable.
+// suspension list cannot be read the last good copy answers for maxListAge;
+// after that, or with none, the call is refused with ErrCheckUnavailable.
 func (g *Guard) CheckServing(ctx context.Context, projectID string) error {
 	return g.checkServing(ctx, projectID, false)
 }
@@ -104,6 +139,10 @@ func (g *Guard) checkServing(ctx context.Context, projectID string, fresh bool) 
 	if err != nil || !owner.known {
 		return err
 	}
+	return g.refuseSuspended(ctx, owner, fresh)
+}
+
+func (g *Guard) refuseSuspended(ctx context.Context, owner projectOwner, fresh bool) error {
 	lists, err := g.servingLists(ctx, fresh)
 	if err != nil {
 		return err
@@ -118,12 +157,16 @@ func (g *Guard) projectOwnerOf(projectID string, fresh bool) (projectOwner, erro
 	g.mu.Lock()
 	cached, ok := g.projects[projectID]
 	g.mu.Unlock()
-	if ok && !fresh && cached.generation == generation.Load() && g.now().Sub(cached.at) < g.servingTTL {
+	trusted := ok && !fresh && cached.generation == generation.Load() && g.now().Sub(cached.at) < g.servingTTL
+	if trusted && !g.everyCheck {
 		return cached, nil
 	}
 	gen := generation.Load()
 	owner, err := g.lookupOwner(context.Background(), projectID)
 	if err != nil {
+		if trusted && cached.generation == generation.Load() {
+			return cached, nil
+		}
 		return projectOwner{}, err
 	}
 	owner.at, owner.generation = g.now(), gen
@@ -140,14 +183,17 @@ func (g *Guard) servingLists(ctx context.Context, fresh bool) (servingLists, err
 	g.mu.Lock()
 	cached := g.lists
 	g.mu.Unlock()
-	if cached.loaded && !fresh && cached.generation == generation.Load() && g.now().Sub(cached.at) < g.servingTTL {
+	trusted := func(age time.Duration) bool {
+		return cached.loaded && !fresh && cached.generation == generation.Load() && g.now().Sub(cached.at) < age
+	}
+	if !g.everyCheck && trusted(g.servingTTL) {
 		return cached, nil
 	}
 	read, err := g.readLists(ctx)
 	if err != nil {
 		// A fresh check is asked because the last answer is not good enough, and
 		// a copy older than the last Invalidate predates the change it announced.
-		if cached.loaded && !fresh && cached.generation == generation.Load() {
+		if trusted(maxListAge) {
 			return cached, nil
 		}
 		return servingLists{}, fmt.Errorf("%w: %w", ErrCheckUnavailable, err)
@@ -177,14 +223,30 @@ func (g *Guard) lookupOwner(ctx context.Context, projectID string) (projectOwner
 	if domain.IsContainerID(projectID) {
 		return g.containerOwner(ctx, projectID)
 	}
-	inst, err := g.instances.FindByProjectID(projectID)
+	inst, err := g.findInstance(ctx, projectID)
 	if err != nil {
 		return projectOwner{}, fmt.Errorf("%w: read the project: %w", ErrCheckUnavailable, err)
 	}
 	if inst == nil {
 		return projectOwner{}, nil
 	}
-	return projectOwner{orgID: inst.OrgID, ownerID: inst.OwnerID, known: true}, nil
+	return projectOwner{orgID: inst.OrgID, ownerID: inst.OwnerID, status: inst.Status, known: true}, nil
+}
+
+// instanceFinder reads a project's row and gives up with ctx; the platform store is one.
+type instanceFinder interface {
+	FindByProjectIDContext(ctx context.Context, projectID string) (*domain.DatabaseInstance, error)
+}
+
+// findInstance bounds the read, so a database that hangs is an unreadable one.
+func (g *Guard) findInstance(ctx context.Context, projectID string) (*domain.DatabaseInstance, error) {
+	finder, ok := g.instances.(instanceFinder)
+	if !ok {
+		return g.instances.FindByProjectID(projectID)
+	}
+	lookupCtx, cancel := context.WithTimeout(ctx, g.timeout)
+	defer cancel()
+	return finder.FindByProjectIDContext(lookupCtx, projectID)
 }
 
 func (g *Guard) containerOwner(ctx context.Context, containerID string) (projectOwner, error) {

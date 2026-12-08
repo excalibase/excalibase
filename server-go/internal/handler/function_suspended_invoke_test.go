@@ -68,6 +68,27 @@ func TestRuntimeClientFor_WarmClientRefusesASuspendedOrg(t *testing.T) {
 	}
 }
 
+// EXC-916: the pod that deletes a project drops only its own cached client.
+func TestRuntimeClientFor_WarmClientRefusesAProjectAnotherPodDeleted(t *testing.T) {
+	h, client := suspendedInvokeHandler(t)
+	instStore := h.instanceStore.(*inMemoryInstanceStore)
+	h.SetOrgGuard(orgguard.New(instStore, func(context.Context) (map[string]bool, error) { return nil, nil }).WithReplicas(2))
+	h.SetK8sClient(k8s.NewMockClient(), "deno:test", "secret")
+	h.clients["proj_p1"] = client
+	if got, err := h.runtimeClientFor(context.Background(), "proj_p1"); err != nil || got != client {
+		t.Fatalf("live project: %v %v, want its cached client", got, err)
+	}
+	instStore.insts["proj_p1"].Status = string(domain.StatusDeleting)
+	if _, err := h.runtimeClientFor(context.Background(), "proj_p1"); !errors.Is(err, ErrProjectDeleting) {
+		t.Fatalf("project being deleted = %v, want ErrProjectDeleting", err)
+	}
+	h.clients["proj_p1"] = client
+	delete(instStore.insts, "proj_p1")
+	if _, err := h.runtimeClientFor(context.Background(), "proj_p1"); err == nil {
+		t.Fatal("a deleted project's cached client still answers")
+	}
+}
+
 // The function scheduler dispatches through the same warm client: cron
 // tasks of a suspended org keep firing.
 func TestSchedulerInvoker_WarmClientRefusesASuspendedOrg(t *testing.T) {

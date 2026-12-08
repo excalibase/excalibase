@@ -64,6 +64,8 @@ type Guard struct {
 	// serving state: CheckServing sits on request paths, so it reads the
 	// suspension lists and each project's owner at most once per servingTTL.
 	servingTTL time.Duration
+	// everyCheck reads on every check: other pods change what this one cached.
+	everyCheck bool
 	now        func() time.Time
 	mu         sync.Mutex
 	lists      servingLists

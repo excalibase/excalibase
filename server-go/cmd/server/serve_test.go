@@ -323,7 +323,7 @@ func TestStartServerReleasesTheDeployClaimsOfTheService(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(body), "Release: releaseDeployClaims(") {
+	if !strings.Contains(string(body), "Release: endWithin(backgroundStopLimit, os.Exit, releaseDeployClaims(") {
 		t.Error("main does not hand the deploy claims to the shutdown plan")
 	}
 	if !strings.Contains(string(body), "NewPostgresDeployStore(sqlStore.DB()).WithClaimDB(heartbeatDB(sqlStore))") {
@@ -331,5 +331,20 @@ func TestStartServerReleasesTheDeployClaimsOfTheService(t *testing.T) {
 	}
 	if releaseDeployClaims(nil) == nil {
 		t.Error("no deploy service must still give a callable release")
+	}
+}
+
+// EXC-916: a running backup may hold the stop for minutes; the pod must end
+// inside its grace period so the limit is the platform's, not a SIGKILL.
+func TestEndWithinEndsAStopThatHangs(t *testing.T) {
+	ended, released := make(chan int, 1), false
+	endWithin(10*time.Millisecond, func(code int) { ended <- code }, func() { released = true })()
+	select {
+	case code := <-ended:
+		if code != 0 || !released {
+			t.Fatalf("exit %d, released %v", code, released)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the stop was never ended")
 	}
 }
