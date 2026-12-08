@@ -133,3 +133,26 @@ func (f namesFixture) writesStayWithinTheKeyAndTheSize(t *testing.T) {
 		t.Error("an oversized offset was accepted")
 	}
 }
+
+func (f namesFixture) oneProjectCannotFillTheOffsetsBucket(t *testing.T) {
+	abc := watcherBucket(t, f.url, "abc", OffsetsBucket)
+	abcd := watcherBucket(t, f.url, "abcd", OffsetsBucket)
+	for _, junk := range []string{"cdc.abc.junk1", "cdc.abc.shop.junk", "cdc.abc.shop.seeded.junk"} {
+		ctx, done := opContext()
+		if _, err := abc.Put(ctx, junk, []byte("{}")); err == nil {
+			t.Errorf("abc wrote the key %q of its own invention", junk)
+		}
+		done()
+	}
+	ctx, done := opContext()
+	defer done()
+	if _, err := abc.Put(ctx, "cdc.abc.shop", []byte(namesPayload)); err != nil {
+		t.Fatalf("abc saves its own offset: %v", err)
+	}
+	if _, err := abc.Put(ctx, "cdc.abc.shop.seeded", []byte("token")); err != nil {
+		t.Fatalf("abc saves its own marker: %v", err)
+	}
+	if _, err := abcd.Put(ctx, "cdc.abcd.shop", []byte(namesPayload)); err != nil {
+		t.Fatalf("abcd saves its offset beside abc: %v", err)
+	}
+}

@@ -31,6 +31,16 @@ const (
 	betaPayload    = `{"names":{"9":"secret"}}`
 )
 
+// watcherPerms is what a watcher of the project holds when it follows the MySQL schema "shop".
+func watcherPerms(t *testing.T, project string) Permissions {
+	t.Helper()
+	perms, err := TenantWatcherPermissions(project, testStream, "shop")
+	if err != nil {
+		t.Fatalf("permissions of %s: %v", project, err)
+	}
+	return perms
+}
+
 func quoted(subjects []string) string {
 	items := make([]string, len(subjects))
 	for i, subject := range subjects {
@@ -46,7 +56,7 @@ func serverConfig(t *testing.T, projects ...string) string {
 	fmt.Fprintf(&users, "    {user: %q, password: %q}\n", adminUser, adminSecret)
 	for _, project := range projects {
 		principal := TenantWatcherPrincipal(project)
-		perms := permsOrFatal(t, principal)
+		perms := watcherPerms(t, project)
 		fmt.Fprintf(&users, "    {user: %q, password: %q, permissions: {publish: {allow: %s}, subscribe: {allow: %s}}}\n",
 			principal, watcherPass, quoted(perms.Publish), quoted(perms.Subscribe))
 	}
@@ -104,7 +114,7 @@ func jetStreamOf(t *testing.T, url, user, secret, inbox string) jetstream.JetStr
 
 func watcherBucket(t *testing.T, url, project, bucket string) jetstream.KeyValue {
 	t.Helper()
-	perms := permsOrFatal(t, TenantWatcherPrincipal(project))
+	perms := watcherPerms(t, project)
 	js := jetStreamOf(t, url, TenantWatcherPrincipal(project), watcherPass, perms.InboxPrefix)
 	ctx, cancel := context.WithTimeout(context.Background(), opTimeout)
 	defer cancel()
@@ -130,7 +140,7 @@ func opContext() (context.Context, context.CancelFunc) {
 
 func newNamesFixture(t *testing.T) namesFixture {
 	t.Helper()
-	url := startScopedBus(t, "alpha", "beta")
+	url := startScopedBus(t, "alpha", "beta", "abc", "abcd")
 	runStreamInit(t, url)
 	admin := jetStreamOf(t, url, adminUser, adminSecret, "")
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -151,7 +161,7 @@ func newNamesFixture(t *testing.T) namesFixture {
 	}
 	return namesFixture{url: url, adminKV: adminKV, alpha: watcherBucket(t, url, "alpha", NamesBucket),
 		offsets: watcherBucket(t, url, "alpha", OffsetsBucket), offsetsAdmin: offsetsAdmin,
-		watcherJS: jetStreamOf(t, url, TenantWatcherPrincipal("alpha"), watcherPass, permsOrFatal(t, TenantWatcherPrincipal("alpha")).InboxPrefix)}
+		watcherJS: jetStreamOf(t, url, TenantWatcherPrincipal("alpha"), watcherPass, watcherPerms(t, "alpha").InboxPrefix)}
 }
 
 func (f namesFixture) ownKeyRoundTrips(t *testing.T) {
@@ -189,7 +199,7 @@ func (f namesFixture) otherKeyCannotBeRead(t *testing.T) {
 }
 
 func (f namesFixture) bucketsCannotBeCreatedOrDeleted(t *testing.T) {
-	perms := permsOrFatal(t, TenantWatcherPrincipal("alpha"))
+	perms := watcherPerms(t, "alpha")
 	js := jetStreamOf(t, f.url, TenantWatcherPrincipal("alpha"), watcherPass, perms.InboxPrefix)
 	ctx, done := opContext()
 	defer done()
@@ -231,5 +241,6 @@ func TestScopedWatchersShareTheNamesBucketButNotEachOthersKeys(t *testing.T) {
 	t.Run("it cannot create or delete a bucket", fixture.bucketsCannotBeCreatedOrDeleted)
 	t.Run("a mysql watcher's offset stays within its project", fixture.mysqlOffsetStaysWithinItsProject)
 	t.Run("a rollup publish cannot wipe another project's keys", fixture.rollupCannotWipeAnotherProject)
+	t.Run("one project cannot fill the offsets bucket for the others", fixture.oneProjectCannotFillTheOffsetsBucket)
 	t.Run("writes stay within the exact key and a small size", fixture.writesStayWithinTheKeyAndTheSize)
 }

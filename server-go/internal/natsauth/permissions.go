@@ -52,9 +52,27 @@ const OffsetsBucket = "WATCHER_MYSQL_OFFSETS"
 
 const (
 	subjectOffsetsStreamInfo = "$JS.API.STREAM.INFO.KV_" + OffsetsBucket
-	offsetsKeyScope          = "$KV." + OffsetsBucket + ".cdc.%s.>"
-	offsetsDirectGetScope    = "$JS.API.DIRECT.GET.KV_" + OffsetsBucket + ".$KV." + OffsetsBucket + ".cdc.%s.>"
+	// offsetsKeyScope and offsetsDirectGetScope name one exact key: a watcher writes only <subject prefix>.<schema>
+	// and that plus ".seeded", so a project can never fill the shared bucket with keys of its own invention.
+	offsetsKeyScope       = "$KV." + OffsetsBucket + ".%s"
+	offsetsDirectGetScope = "$JS.API.DIRECT.GET.KV_" + OffsetsBucket + ".$KV." + OffsetsBucket + ".%s"
+	offsetsSeededSuffix   = ".seeded"
 )
+
+// offsetKeyChars is what the watcher leaves in a key (mysql.OffsetKey): any other character becomes "_", which is
+// also why a schema can never put a wildcard into the key.
+var offsetKeyChars = regexp.MustCompile(`[^A-Za-z0-9_.=/-]`)
+
+// offsetKey is the key a MySQL watcher of the project saves its offset under, as the watcher spells it.
+func offsetKey(projectID, schema string) (string, error) {
+	key := offsetKeyChars.ReplaceAllString("cdc."+projectID+"."+schema, "_")
+	for _, token := range strings.Split(key, ".") {
+		if token == "" {
+			return "", fmt.Errorf("schema %q cannot be part of a bus key", schema)
+		}
+	}
+	return key, nil
+}
 
 const (
 	// subjectNamesStreamInfo is how a client opens the bucket: the info of the stream behind it.
@@ -128,24 +146,54 @@ func PermissionsFor(principal, cdcStream string) (Permissions, error) {
 	if !ok {
 		return Permissions{}, fmt.Errorf("unknown NATS principal")
 	}
+	return TenantWatcherPermissions(projectID, cdcStream)
+}
+
+// TenantWatcherPermissions is a project watcher's allow-list. A MySQL watcher also names the schemas it follows: each
+// gets exactly its two offset keys, and a watcher that names none gets no offset key at all.
+func TenantWatcherPermissions(projectID, cdcStream string, mysqlSchemas ...string) (Permissions, error) {
+	if !safeToken.MatchString(projectID) {
+		return Permissions{}, fmt.Errorf("unknown NATS principal")
+	}
+	if !safeToken.MatchString(cdcStream) {
+		return Permissions{}, fmt.Errorf("unsafe CDC stream name")
+	}
+	offsets, err := offsetGrants(projectID, mysqlSchemas)
+	if err != nil {
+		return Permissions{}, err
+	}
 	// Accepted: stream info of the CDC stream and of the two buckets answers any client with the subjects they hold
 	// (subjects_filter), so a watcher can list other projects' ids and key names, never values. Opening a bucket needs it.
 	// Tenant watcher: publish-only, and only beneath its own project
 	// prefix, plus its own keys of the names and offsets buckets. Subscribing is limited to
 	// its own JetStream ack inbox.
 	return withInbox(tenantInboxToken(projectID), Permissions{
-		Publish: []string{
+		Publish: append([]string{
 			fmt.Sprintf("cdc.%s.>", projectID),
 			subjectJSInfo,
 			streamInfoSubject(cdcStream),
 			subjectNamesStreamInfo,
 			fmt.Sprintf(namesKeyScope, projectID),
 			fmt.Sprintf(namesDirectGetScope, projectID),
-			subjectOffsetsStreamInfo,
-			fmt.Sprintf(offsetsKeyScope, projectID),
-			fmt.Sprintf(offsetsDirectGetScope, projectID),
-		},
+		}, offsets...),
 	}), nil
+}
+
+func offsetGrants(projectID string, schemas []string) ([]string, error) {
+	if len(schemas) == 0 {
+		return nil, nil
+	}
+	grants := []string{subjectOffsetsStreamInfo}
+	for _, schema := range schemas {
+		key, err := offsetKey(projectID, schema)
+		if err != nil {
+			return nil, err
+		}
+		for _, exact := range []string{key, key + offsetsSeededSuffix} {
+			grants = append(grants, fmt.Sprintf(offsetsKeyScope, exact), fmt.Sprintf(offsetsDirectGetScope, exact))
+		}
+	}
+	return grants, nil
 }
 
 // InboxPrefixFor reports the request/reply inbox prefix a principal must
