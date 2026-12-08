@@ -25,26 +25,10 @@ func (c *Client) rebuildCanary(ctx context.Context, namespace string, service *c
 	if c.canaryStatus == nil {
 		return nil
 	}
-	appName, appID := service.Labels[AppLabelName], service.Labels[AppLabelApp]
-	var claims []AppSlot
-	for _, slot := range []AppSlot{SlotBlue, SlotGreen} {
-		dep, err := c.clientset.AppsV1().Deployments(namespace).Get(ctx, AppSlotDeploymentName(appName, slot), metav1.GetOptions{})
-		if apierrors.IsNotFound(err) {
-			continue
-		}
-		if err != nil {
-			return fmt.Errorf(errReadAppDeployment, err)
-		}
-		if _, claimed := dep.Annotations[canaryUntilAnnotation]; !claimed || !ownsApp(dep.Labels, appID) {
-			continue
-		}
-		running, err := c.canaryStatus(ctx, dep.Annotations[appDeployAnnotation])
-		if err != nil {
-			return fmt.Errorf("rebuild the app's service: ask whether its canary still runs: %w", err)
-		}
-		if running {
-			claims = append(claims, slot)
-		}
+	appName := service.Labels[AppLabelName]
+	claims, err := c.runningCanarySlots(ctx, namespace, appName, service.Labels[AppLabelApp])
+	if err != nil {
+		return err
 	}
 	switch len(claims) {
 	case 0:
@@ -69,4 +53,29 @@ func (c *Client) rebuildCanary(ctx context.Context, namespace string, service *c
 	service.Annotations[canaryPhaseAnnotation] = CanaryLive
 	service.Annotations[canarySinceAnnotation] = time.Now().UTC().Format(time.RFC3339)
 	return selectServing(service)
+}
+
+// runningCanarySlots are the slots of the app whose Deployment claims to be its canary and whose deploy is recorded as one.
+func (c *Client) runningCanarySlots(ctx context.Context, namespace, appName, appID string) ([]AppSlot, error) {
+	var claims []AppSlot
+	for _, slot := range []AppSlot{SlotBlue, SlotGreen} {
+		dep, err := c.clientset.AppsV1().Deployments(namespace).Get(ctx, AppSlotDeploymentName(appName, slot), metav1.GetOptions{})
+		if apierrors.IsNotFound(err) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf(errReadAppDeployment, err)
+		}
+		if _, claimed := dep.Annotations[canaryUntilAnnotation]; !claimed || !ownsApp(dep.Labels, appID) {
+			continue
+		}
+		running, err := c.canaryStatus(ctx, dep.Annotations[appDeployAnnotation])
+		if err != nil {
+			return nil, fmt.Errorf("rebuild the app's service: ask whether its canary still runs: %w", err)
+		}
+		if running {
+			claims = append(claims, slot)
+		}
+	}
+	return claims, nil
 }
