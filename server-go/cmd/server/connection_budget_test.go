@@ -23,9 +23,9 @@ func TestTheProdNumbersFitTheConnectionBudget(t *testing.T) {
 func TestTwoReplicasOnAHundredConnectionsAreRefused(t *testing.T) {
 	err := connectionBudget(100, config.DefaultPlatformDBMaxConns, 2)
 	if err == nil {
-		t.Fatal("2 replicas plus a surge pod on max_connections 100 were allowed")
+		t.Fatal("2 replicas on max_connections 100 were allowed")
 	}
-	for _, want := range []string{"123", "max_connections is 100", "PLATFORM_DB_MAX_CONNS"} {
+	for _, want := range []string{"164", "max_connections is 100", "PLATFORM_DB_MAX_CONNS"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("the refusal %q does not mention %q", err, want)
 		}
@@ -40,8 +40,12 @@ func TestTheConnectionBudgetKeepsTenFree(t *testing.T) {
 	if err := connectionBudget(91, config.DefaultPlatformDBMaxConns, 1); err == nil {
 		t.Error("82 needed, 81 usable: allowed")
 	}
-	if err := connectionBudget(200, config.DefaultPlatformDBMaxConns, 2); err != nil {
-		t.Errorf("the chart's 200 with 2 replicas: %v", err)
+	// 4 pods of 41 is 164: two old ones draining beside two new ones.
+	if err := connectionBudget(174, config.DefaultPlatformDBMaxConns, 2); err != nil {
+		t.Errorf("164 needed, 164 usable: %v", err)
+	}
+	if err := connectionBudget(173, config.DefaultPlatformDBMaxConns, 2); err == nil {
+		t.Error("164 needed, 163 usable: allowed")
 	}
 }
 

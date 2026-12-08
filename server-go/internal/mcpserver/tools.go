@@ -129,6 +129,7 @@ func catalogue() []entry {
 	tools = append(tools, functionTools()...)
 	tools = append(tools, appTools()...)
 	tools = append(tools, slowQueryTools()...)
+	tools = append(tools, activityTools()...)
 	tools = append(tools, backfillTools()...)
 	tools = append(tools, appManageTools()...)
 	tools = append(tools, siteTools()...)

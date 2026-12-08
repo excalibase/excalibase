@@ -5,6 +5,7 @@ package k8s
 import (
 	"context"
 	"net"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -29,6 +30,7 @@ var liveEdge = EdgePeer{
 	Namespace: haproxyNamespace,
 	Labels:    map[string]string{"app.kubernetes.io/name": "kubernetes-ingress"},
 	Ports:     []int{8080, 8443},
+	OnNodes:   true,
 }
 
 // The production datapath: Cilium replaces kube-proxy and serves hostPort, with socket LB in the host namespace only.
@@ -52,7 +54,7 @@ func TestK3sCiliumWorkloadsReachTheEdge(t *testing.T) {
 	t.Setenv("POD_NAMESPACE", routePlatform)
 	lab.createNamespaces(t, haproxyNamespace, routePlatform, egressNamespaceB)
 	lab.createProjectNamespaces(t, map[string]string{egressNamespaceA: "org1"})
-	lab.installHAProxyEdge(t)
+	lab.installHAProxyEdge(t, 1)
 	lab.startTenantB(t)
 	platformDBLabels := map[string]string{"cnpg.io/cluster": edgePlatformDB, "cnpg.io/podRole": "instance"}
 	runPod(lab.ctx, t, lab.cs, routePlatform, edgePlatformDB, platformDBLabels, []string{"/agnhost", "netexec", "--http-port=5432"})
@@ -212,7 +214,7 @@ func (lab *egressLab) applyFunctionFence(t *testing.T, spec DenoRuntimeSpec) {
 }
 
 // installHAProxyEdge installs the edge as rke2/install-platform.sh does: a DaemonSet on hostPort 80/443, no Service.
-func (lab *egressLab) installHAProxyEdge(t *testing.T) {
+func (lab *egressLab) installHAProxyEdge(t *testing.T, nodes int) {
 	t.Helper()
 	locate := action.ChartPathOptions{RepoURL: haproxyChartRepo, Version: haproxyChartVersion}
 	chartPath, err := locate.LocateChart("kubernetes-ingress", cli.New())
@@ -229,17 +231,12 @@ func (lab *egressLab) installHAProxyEdge(t *testing.T) {
 	if err := lab.client.InstallHelmChart(lab.ctx, haproxyNamespace, "haproxy", chartPath, values); err != nil {
 		t.Fatalf("install haproxy edge: %v", err)
 	}
-	eventually(t, "edge pod ready", 5*time.Minute, func() bool {
+	eventually(t, "an edge pod ready on every node", 5*time.Minute, func() bool {
 		pods, err := lab.cs.CoreV1().Pods(haproxyNamespace).List(lab.ctx, metav1.ListOptions{LabelSelector: "app.kubernetes.io/name=kubernetes-ingress"})
-		if err != nil || len(pods.Items) != 1 {
+		if err != nil || len(pods.Items) != nodes {
 			return false
 		}
-		for _, condition := range pods.Items[0].Status.Conditions {
-			if condition.Type == corev1.PodReady && condition.Status == corev1.ConditionTrue {
-				return true
-			}
-		}
-		return false
+		return !slices.ContainsFunc(pods.Items, func(pod corev1.Pod) bool { return !podReady(pod) })
 	})
 }
 

@@ -81,7 +81,9 @@ SYSFS=${HOST_FIREWALL_SYSFS:-/sys/class/net}
 # The host's resolv.conf Docker reads: tenants' lookups are forwarded to its resolvers.
 RESOLV_CONF=${HOST_FIREWALL_RESOLV_CONF:-/etc/host-resolv.conf}
 INTERVAL=${HOST_FIREWALL_INTERVAL:-30}
-TICK=${HOST_FIREWALL_TICK:-3}
+TICK=${HOST_FIREWALL_TICK:-1}
+# How soon a pass that failed is tried again.
+RETRY=${HOST_FIREWALL_RETRY:-3}
 BRIDGE_NF=${HOST_FIREWALL_BRIDGE_NF:-/proc/sys/net/bridge}
 # How long a first start waits for the engine proxy to name the bridges.
 WAIT=${HOST_FIREWALL_WAIT:-120}
@@ -92,7 +94,7 @@ DENY4="169.254.0.0/16 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 127.
 DENY6="fe80::/10 fc00::/7 64:ff9b::/96 64:ff9b:1::/48 2002::/16 ff00::/8"
 
 IFACES= TENANT_IFACES= LOGS_IFACES= OWN4= OWN6= EDGE4= EDGE6= DNS4= DNS6= EXTRA4= PLANNED= KNOWN4= KNOWN6=
-SHARED4='' SHARED6='' MEMBERS4='' MEMBERS6='' FN_PORTS=''
+SHARED4='' SHARED6='' MEMBERS4='' MEMBERS6='' FN_PORTS='' READ=''
 
 say() { echo "host-firewall: $*"; }
 err() { echo "host-firewall: ERROR: $*" >&2; return 1; }
@@ -145,6 +147,9 @@ KEPT
 
 # read_plan: the bridges file into IFACES, TENANT_IFACES, OWN4, OWN6, EDGE4 and EDGE6, the resolvers and the deny list.
 read_plan() {
+  members_text=$(cat "$MEMBERS_FILE" 2>/dev/null || true)
+  functions_text=$(cat "$FUNCTIONS_FILE" 2>/dev/null || true)
+  READ="$members_text|$functions_text"
   IFACES= TENANT_IFACES= LOGS_IFACES= OWN4= OWN6= EDGE4= EDGE6=
   SHARED4='' SHARED6='' MEMBERS4='' MEMBERS6=''
   resolvers || return 1
@@ -189,7 +194,7 @@ functions_fenced() { [ -n "$PROJECT_BRIDGES" ] && [ -n "$FUNCTION_BRIDGES" ]; }
 # guessed at.
 read_functions() {
   FN_PORTS=''
-  functions_fenced && [ -r "$FUNCTIONS_FILE" ] || return 0
+  functions_fenced || return 0
   while read -r bridge ports extra; do
     [ -n "$bridge" ] || continue
     [ -z "$extra" ] || { err "functions file: more than a bridge and its ports on a line"; return 1; }
@@ -206,7 +211,9 @@ read_functions() {
       [ "$port" -le 65535 ] || { err "functions file: $bridge: $port is not a port"; return 1; }
       FN_PORTS="$FN_PORTS $bridge:$port"
     done
-  done <"$FUNCTIONS_FILE"
+  done <<FUNCTIONS
+$functions_text
+FUNCTIONS
 }
 
 # read_members: MEMBERS4 and MEMBERS6, the platform containers' addresses on the tenant networks. A file
@@ -224,7 +231,9 @@ read_members() {
       *.*.*.*) MEMBERS4="$MEMBERS4 $address/32" ;;
       *) err "members file: $address is not an address"; return 1 ;;
     esac
-  done <"$MEMBERS_FILE"
+  done <<MEMBERS
+$members_text
+MEMBERS
 }
 
 # bridge_filtering: the kernel hands frames between two containers of one bridge to iptables only while
@@ -594,20 +603,33 @@ trap 'exit 0' TERM INT
 # A project's watcher starts at any time, and until the members file names it nothing passes to its database; a
 # function runtime too, and until the functions file names it it reaches no port: look at those files every TICK
 # seconds, and at everything else every INTERVAL.
-waited=0
-seen=$(cat "$MEMBERS_FILE" "$FUNCTIONS_FILE" 2>/dev/null || true)
+# seen is what the rules in place were written from: the files as the pass read them, not as they were when it began.
+# They change under a running pass, and one back as it was by the next look would otherwise leave the wrong rules
+# in place until INTERVAL: the platform shut out, or an address no longer its own let through.
+waited=0 failures=0
+seen=$READ
 while :; do
   sleep "$TICK" &
   wait $! || true
   waited=$((waited + TICK))
-  now=$(cat "$MEMBERS_FILE" "$FUNCTIONS_FILE" 2>/dev/null || true)
-  [ "$now" != "$seen" ] || [ "$waited" -ge "$INTERVAL" ] || continue
+  now="$(cat "$MEMBERS_FILE" 2>/dev/null || true)|$(cat "$FUNCTIONS_FILE" 2>/dev/null || true)"
+  [ "$now" != "$seen" ] || [ "$waited" -ge "$INTERVAL" ] || { [ "$failures" -gt 0 ] && [ "$waited" -ge "$RETRY" ]; } || continue
   waited=0
-  seen=$now
+  # One failure in ten is said, or a lasting one would fill the log.
+  if [ $((failures % 10)) = 0 ]; then exec 3>&2; else exec 3>/dev/null; fi
   # A rule removed (a firewall reload) or a network re-created: rebuild. What cannot be
   # read or written leaves the rest in place and the health check failing, and it tries
   # again: this process is what puts the rules back, so nothing here may end it.
-  if ! check >/dev/null 2>&1; then
-    if guard && check; then say "rules restored for$IFACES"; else err "the rules are not in place" || true; fi
+  if check >/dev/null 2>&1; then
+    failures=0
+  elif guard 2>&3 && check 2>&3; then
+    failures=0
+    say "rules restored for$IFACES; the platform on the tenants' bridge:$MEMBERS4$MEMBERS6"
+  else
+    err "the rules are not in place" 2>&3 || true
+    failures=$((failures + 1))
   fi
+  seen=$READ
+  # A first failure is most often the files changing under it: at once again, then every RETRY.
+  [ "$failures" != 1 ] || seen=
 done

@@ -106,6 +106,7 @@ const (
 const (
 	SchemaApplyMigration Action = "schema:ApplyMigration"
 	SchemaCheckChange    Action = "schema:CheckChange"
+	SchemaExplainSQL     Action = "schema:ExplainSQL"
 	SchemaGetAdvisors    Action = "schema:GetAdvisors"
 	SchemaImport         Action = "schema:Import"
 	SchemaListBackfills  Action = "schema:ListBackfills"
@@ -227,7 +228,9 @@ const (
 
 // Metrics, alerts, slow queries and log drains.
 const (
+	MonitoringCancelQuery       Action = "monitoring:CancelQuery"
 	MonitoringEnableSlowQueries Action = "monitoring:EnableSlowQueries"
+	MonitoringGetActivity       Action = "monitoring:GetActivity"
 	MonitoringGetAlerts         Action = "monitoring:GetAlerts"
 	MonitoringGetMetrics        Action = "monitoring:GetMetrics"
 	MonitoringGetSlowQueries    Action = "monitoring:GetSlowQueries"

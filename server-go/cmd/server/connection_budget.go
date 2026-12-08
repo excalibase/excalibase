@@ -13,11 +13,13 @@ import (
 // for maintenance, as Postgres's own superuser_reserved_connections does.
 const reservedConnections = 10
 
-// surgePods is the pod a rolling update adds beside the replicas.
-const surgePods = 1
+// rolloutPods is the most pods that hold connections at once. A rolling update
+// starts the next new pod as soon as it tells an old one to stop, and a stopping
+// pod keeps its connections while it drains, so every replica can be there twice.
+func rolloutPods(replicas int) int { return 2 * replicas }
 
-// checkConnectionBudget refuses to start when the replicas, and the surge pod
-// of a rollout, could together open more platform-database connections than the
+// checkConnectionBudget refuses to start when the replicas, twice over
+// during a rollout, could together open more platform-database connections than the
 // database allows (EXC-914). Failing closed here is a clear message at boot;
 // the alternative is a rollout that starves the pods already serving.
 func checkConnectionBudget(ctx context.Context, db *sql.DB, mainPool, replicas int) error {
@@ -35,12 +37,12 @@ func checkConnectionBudget(ctx context.Context, db *sql.DB, mainPool, replicas i
 // connectionBudget is the arithmetic of checkConnectionBudget.
 func connectionBudget(maxConnections, mainPool, replicas int) error {
 	perPod := pgstore.ConnectionsPerReplica(mainPool)
-	pods := replicas + surgePods
+	pods := rolloutPods(replicas)
 	need, usable := pods*perPod, maxConnections-reservedConnections
 	if need <= usable {
 		return nil
 	}
-	return fmt.Errorf("%d pods (PROVISIONING_REPLICAS=%d plus %d for a rollout) of up to %d connections each (PLATFORM_DB_MAX_CONNS=%d) need %d, "+
+	return fmt.Errorf("%d pods (PROVISIONING_REPLICAS=%d, twice over during a rollout) of up to %d connections each (PLATFORM_DB_MAX_CONNS=%d) need %d, "+
 		"but the database's max_connections is %d and %d are kept free: raise max_connections or lower PLATFORM_DB_MAX_CONNS",
-		pods, replicas, surgePods, perPod, mainPool, need, maxConnections, reservedConnections)
+		pods, replicas, perPod, mainPool, need, maxConnections, reservedConnections)
 }

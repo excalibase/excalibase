@@ -162,9 +162,10 @@ func newRequestMetricsHandler(requests *service.RequestMetricsService) *handler.
 }
 
 // newQueryStatsHandler reads MySQL digests through the shared project pools.
-func newQueryStatsHandler(cfg config.AppConfig, store storage.InstanceStore, provSvc *service.ProvisioningService, pools permissions.ProjectPools) *handler.QueryStatsHandler {
+func newQueryStatsHandler(cfg config.AppConfig, store storage.InstanceStore, provSvc *service.ProvisioningService, pools permissions.ProjectPools, audit auditLogger) *handler.QueryStatsHandler {
 	mysqlStats, _ := pools.(service.MySQLStatsOpener)
-	return handler.NewQueryStatsHandler(service.NewQueryStatsService(store, provSvc, mysqlStats, cfg.Features()))
+	stats := service.NewQueryStatsService(store, provSvc, mysqlStats, cfg.Features())
+	return handler.NewQueryStatsHandler(stats).WithActivity(service.NewActivityService(stats, cfg.Features()), audit)
 }
 
 // queryStatsOn is the slowqueries feature: whether new clusters carry statement statistics.

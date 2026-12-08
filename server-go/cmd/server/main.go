@@ -824,7 +824,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	auditSvc := service.NewAuditService(store, k8sClient, provSvc)
 	// Snapshot exports stay Kubernetes-only: no engine for the connector.
 	snapshotSvc := buildSnapshotService(cfg, lifecycleLockOf(sqlStore), store, k8sClient, buildDocumentConnector(k8sClient, nil, vc, store))
-	migrationSvc := service.NewMigrationService(store, vc, a.migrationHistory).WithLockPolicy(sqlLockPolicy(cfg))
+	migrationSvc := service.NewMigrationService(store, vc, a.migrationHistory).WithLockPolicy(sqlLockPolicy(cfg)).WithBackfillOffer(backfillOffered(cfg))
 	alertSvc := service.NewAlertingService(cfg.StoragePath)
 	provSvc.SetSchemaAlerts(alertSvc)
 	requestMetricsSvc := newRequestMetricsService(cfg, sqlStore, store)
@@ -997,7 +997,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		members: custommw.DeployTokenStanding{Users: sqlStore, Instances: store, Orgs: sqlStore}, docker: a.dockerClient,
 		apps: appBuildArgs{internal: internalRegistry, registry: appRegistry, deploys: appDeploySvc,
 			apps: apphost.NewPostgresAppStore(sqlStore.DB()), limits: service.NewAppBuildLimits(service.NewOrgPlanTiers(store, sqlStore), provSvc),
-			platformDB: sqlStore.DB(), vault: vc, previews: appPreviewArgs{apps: apphost.NewPostgresAppStore(sqlStore.DB()),
+			platformDB: sqlStore.DB(), locks: innerLockOf(sqlStore), vault: vc, previews: appPreviewArgs{apps: apphost.NewPostgresAppStore(sqlStore.DB()),
 				limits: service.NewAppPreviewLimits(service.NewOrgPlanTiers(store, sqlStore), provSvc),
 				gate:   newTrustGate(cfg, store, sqlStore), route: appPublicRoute(cfg), origins: projectCorsList(sqlStore),
 				leadership: service.NewLeadership(leaderLock(sqlStore, appPreviewSweepLockID)),
@@ -1036,7 +1036,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		metricsHandler:        handler.NewMetricsHandler(metricsSvc),
 		backupHandler:         newBackupHandler(backupSvc, sqlStore),
 		perfHandler:           handler.NewPerformanceHandler(perfSvc),
-		queryStatsHandler:     newQueryStatsHandler(cfg, store, provSvc, a.projectDB),
+		queryStatsHandler:     newQueryStatsHandler(cfg, store, provSvc, a.projectDB, sqlStore),
 		requestMetricsHandler: newRequestMetricsHandler(requestMetricsSvc),
 		auditHandler:          handler.NewAuditHandler(auditSvc),
 		snapshotHandler:       handler.NewSnapshotHandler(snapshotSvc),

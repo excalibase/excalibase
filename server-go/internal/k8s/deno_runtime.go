@@ -439,9 +439,7 @@ func buildDenoEgressPolicy(namespace string, allowedHosts []string, edge EdgePee
 	rules := []networkingv1.NetworkPolicyEgressRule{
 		denoDNSRule(), denoOwnPostgresRule(), denoOwnMySQLRule(), denoProvisioningRule(),
 	}
-	if edge.configured() {
-		rules = append(rules, edge.networkPolicyEgressRule())
-	}
+	rules = append(rules, edge.networkPolicyEgressRules()...)
 	if len(allowedHosts) > 0 {
 		rules = append(rules, denoInternetRule(edgefn.EgressHostPorts(allowedHosts)))
 	}

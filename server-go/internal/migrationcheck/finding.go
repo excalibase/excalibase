@@ -54,6 +54,9 @@ type Finding struct {
 	// RunOutsideTransaction says SafeSQL cannot run inside a transaction block.
 	RunOutsideTransaction bool `json:"runOutsideTransaction,omitempty"`
 
+	// plainMessage is Message as it reads without a backfill offer, kept for ForOutcome.
+	plainMessage string
+
 	start, end int
 	// statements is how many statements the script holds.
 	statements int

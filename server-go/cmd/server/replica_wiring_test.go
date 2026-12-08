@@ -69,6 +69,7 @@ func TestTheReplicaSafeguardsAreWired(t *testing.T) {
 		"Kubernetes backup naming":                "k8sAdapter.SetNameLock(nameLock)",
 		"MySQL backup naming":                     "adapter.SetNameLock(nameLock)",
 		"name lock comes from inner pool":         "innerLockOf(sqlStore)",
+		"app publish lock across replicas":        "locks: innerLockOf(sqlStore)",
 		"connection budget at boot":               "checkConnectionBudget(context.Background(), pgStore.DB(), cfg.PlatformDBMaxConns, cfg.ProvisioningReplicas)",
 		"preview sweep leader":                    "startPreviewSweep(context.Background(), sitesSvc, service.NewLeadership(leaderLock(sqlStore, previewSweepLockID)))",
 		"app preview sweep runs":                  "runAppPreviewSweep(context.Background(), previews, args.previews.leadership, appPreviewSweepInterval)",

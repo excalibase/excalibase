@@ -487,6 +487,8 @@ echo "== result: $pass passed, $fail failed"
 if [ "$fail" -gt 0 ]; then
   $COMPOSE $P ps -a 2>&1 | tail -20
   $COMPOSE $P logs --tail 400 provisioning engine-proxy 2>&1 | tail -600
+  # Who was let through to the tenants' databases, and when (EXC-683).
+  $DOCKER logs -t --tail 60 excalibase-host-firewall 2>&1
 fi
 [ -n "${KEEP:-}" ] || { smoke_teardown; drains_teardown; }
 [ "$fail" -eq 0 ]
