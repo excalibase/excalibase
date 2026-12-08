@@ -1,6 +1,6 @@
 # EXC-881: CI builds from the mirror of Docker Hub (--build-arg HUB_MIRROR=ghcr.io/excalibase/mirror/); empty pulls Docker Hub.
 ARG HUB_MIRROR=
-FROM ${HUB_MIRROR}golang:1.27.4-alpine AS build
+FROM ${HUB_MIRROR}golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS build
 
 RUN apk add --no-cache gcc musl-dev
 
@@ -18,7 +18,7 @@ RUN CGO_ENABLED=0 go build -o /bin/excalibase-log-forwarder ./cmd/log-forwarder/
 # A single host's git builds reach the internet only through this proxy (EXC-671), one per build.
 RUN CGO_ENABLED=0 go build -ldflags="-s -w" -o /bin/excalibase-build-egress ./cmd/build-egress/
 
-FROM ${HUB_MIRROR}alpine:3.24
+FROM ${HUB_MIRROR}alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
 
 # iptables for the single host's firewall (EXC-683), which runs this image: in
 # the image, so a start with no network still sets its rules. Both backends: it
