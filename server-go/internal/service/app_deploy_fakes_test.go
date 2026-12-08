@@ -373,6 +373,10 @@ func (f *fakeDeployStore) Create(deploy *apphost.Deploy) error {
 		if d.Status == apphost.DeployStatusPending || d.Status == apphost.DeployStatusRolling {
 			d.Status = apphost.DeployStatusSuperseded
 		}
+		if d.Status == apphost.DeployStatusCanary {
+			now := f.clock()
+			d.Status, d.FinishedAt = apphost.DeployStatusAborted, &now
+		}
 		if d.Revision > revision {
 			revision = d.Revision
 		}
@@ -420,6 +424,25 @@ func (f *fakeDeployStore) Finish(id, status, failureReason string, finishedAt ti
 		}
 	}
 	return nil
+}
+
+func (f *fakeDeployStore) FinishCanary(id, status, failureReason string, finishedAt time.Time, appStatus string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.updateErr != nil {
+		return false, f.updateErr
+	}
+	for _, d := range f.deploys {
+		if d.ID != id || d.Status != apphost.DeployStatusCanary {
+			continue
+		}
+		d.Status, d.FailureReason, d.FinishedAt = status, failureReason, &finishedAt
+		if appStatus != "" {
+			f.appStatus[d.AppID] = appStatus
+		}
+		return true, nil
+	}
+	return false, nil
 }
 
 func (f *fakeDeployStore) UpdateReport(id string, report *apphost.DeployReport) error {

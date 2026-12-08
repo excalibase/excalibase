@@ -56,6 +56,11 @@ func (s *PostgresDeployStore) Create(deploy *Deploy) error {
 		deploy.AppID, DeployStatusPending, DeployStatusSuperseded, DeployStatusRolling); err != nil {
 		return fmt.Errorf("supersede earlier deploy: %w", err)
 	}
+	// A canary the new deploy replaces never served everything: it ends aborted, and the deploy removes its copies.
+	if _, err := tx.Exec(`UPDATE app_deploys SET status = $3, finished_at = now() WHERE app_id = $1 AND status = $2`,
+		deploy.AppID, DeployStatusCanary, DeployStatusAborted); err != nil {
+		return fmt.Errorf("abort the running canary: %w", err)
+	}
 
 	var maxRevision sql.NullInt64
 	if err := tx.QueryRow(`SELECT max(revision) FROM app_deploys WHERE app_id = $1`, deploy.AppID).
@@ -394,6 +399,47 @@ func (s *PostgresDeployStore) Finish(id, status, failureReason string, finishedA
 		return fmt.Errorf("record app status: %w", err)
 	}
 	return tx.Commit()
+}
+
+// FinishCanary ends a canary deploy as succeeded (promoted) or aborted, with the app status it observed, only
+// while it is still a canary: of a promote and an abort that race, one writes and the other is told false.
+func (s *PostgresDeployStore) FinishCanary(id, status, failureReason string, finishedAt time.Time, appStatus string) (bool, error) {
+	if status != DeployStatusSucceeded && status != DeployStatusAborted {
+		return false, fmt.Errorf("a canary ends %s or %s, not %q", DeployStatusSucceeded, DeployStatusAborted, status)
+	}
+	if appStatus != "" && !validStatuses[appStatus] {
+		return false, fmt.Errorf("unknown app status: %q", appStatus)
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return false, fmt.Errorf("begin canary finish transaction: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck // rollback after a commit is a no-op
+
+	if _, err := tx.Exec(
+		`SELECT 1 FROM apps WHERE (project_id, id) = (SELECT project_id, app_id FROM app_deploys WHERE id = $1) FOR UPDATE`,
+		id); err != nil {
+		return false, fmt.Errorf("lock app for canary finish: %w", err)
+	}
+	var projectID, appID string
+	err = tx.QueryRow(
+		`UPDATE app_deploys SET status = $2, failure_reason = NULLIF($3, ''), finished_at = $4
+		 WHERE id = $1 AND status = $5 RETURNING project_id, app_id`,
+		id, status, failureReason, finishedAt, DeployStatusCanary).Scan(&projectID, &appID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("finish canary: %w", err)
+	}
+	if appStatus != "" {
+		if _, err := tx.Exec(
+			`UPDATE apps SET status = $3, doc = jsonb_set(doc, '{status}', to_jsonb($3::text))
+			 WHERE project_id = $1 AND id = $2`, projectID, appID, appStatus); err != nil {
+			return false, fmt.Errorf("record app status: %w", err)
+		}
+	}
+	return true, tx.Commit()
 }
 
 func (s *PostgresDeployStore) ListUnfinished() ([]*Deploy, error) {

@@ -122,6 +122,12 @@ type StrategyReport struct {
 	SwitchedBackAt *time.Time `json:"switchedBackAt,omitempty"`
 	// Unavailable is why the deploy ran as a rolling update although the app asked for a strategy.
 	Unavailable string `json:"unavailable,omitempty"`
+	// CanaryPercent is the share of traffic a canary takes (EXC-919), from CanaryCopies beside the app's copies;
+	// CanaryUntil is when it is aborted unless promoted first, and AbortReason why it ended without a promote.
+	CanaryPercent int        `json:"canaryPercent,omitempty"`
+	CanaryCopies  int        `json:"canaryCopies,omitempty"`
+	CanaryUntil   *time.Time `json:"canaryUntil,omitempty"`
+	AbortReason   string     `json:"abortReason,omitempty"`
 }
 
 // SwitchReport is the measured gap of a deploy that had to stop the old copy before the new one could run.

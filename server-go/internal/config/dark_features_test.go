@@ -61,6 +61,9 @@ func TestLoad_MCPConfirmIsOnUnlessSwitchedOff(t *testing.T) {
 	}
 }
 
+// featureNeeds is the one other flag a dark feature is off without (TestDarkFeatures_CanaryNeedsBlueGreenAndNoCreditBurn).
+var featureNeeds = map[features.Feature]features.Feature{features.AppCanary: features.AppBlueGreen}
+
 func TestLoad_EachDarkFeatureIsTurnedOnByItsOwnVariable(t *testing.T) {
 	t.Setenv("CORS_ORIGINS", "https://app.test")
 	for feature, env := range featureEnv {
@@ -75,9 +78,13 @@ func TestLoad_EachDarkFeatureIsTurnedOnByItsOwnVariable(t *testing.T) {
 			if feature == features.HostMetrics || feature == features.HostLogs {
 				t.Setenv("PROVISIONER_MODE", "docker")
 			}
+			needed := featureNeeds[feature]
+			if needed != "" {
+				t.Setenv(featureEnv[needed], "true")
+			}
 			flags := Load().Features()
 			for _, each := range features.All() {
-				if got := flags.Enabled(context.Background(), each); got != (each == feature || defaultOn[each]) {
+				if got := flags.Enabled(context.Background(), each); got != (each == feature || each == needed || defaultOn[each]) {
 					t.Errorf("%s=true: %s enabled=%v", env, each, got)
 				}
 			}
