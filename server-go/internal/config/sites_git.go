@@ -32,8 +32,8 @@ type SiteGitConfig struct {
 	BuildNamespace string
 	// BuildSlots is how many site and app builds run at once on this install, across every project;
 	// an app build takes the last free slot only while no site build that could run is queued.
-	// Each app publish pins a platform DB connection under its project lock for the whole push,
-	// so keep it well below PLATFORM_DB_MAX_CONNS minus the standing claims (OPERATOR.md).
+	// Each app publish holds an inner-pool lock connection for the whole push, so keep it well below
+	// half of PLATFORM_DB_MAX_CONNS (OPERATOR.md).
 	BuildSlots int
 	// PriorityClass is the build pods' class, below every tenant workload; required in a cluster.
 	PriorityClass string

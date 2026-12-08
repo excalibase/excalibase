@@ -917,13 +917,19 @@ Two kinds of work pin a connection for longer than a query:
 `PLATFORM_DB_MAX_CONNS` (main pool) + half of it (lifecycle lock pool) + half
 of it (inner lock pool) + 1 (readiness) connections: 41 at the default of 20.
 At boot the control plane reads `SHOW max_connections` and refuses to start
-when `(PROVISIONING_REPLICAS + 1) x` that number, the extra one being the surge
-pod of a rolling update, exceeds `max_connections` minus 10 kept free for the
-superuser and maintenance. `PROVISIONING_REPLICAS` defaults to 1 (the chart
-sets it to its `replicaCount`; a single host runs one). Prod today is
-`max_connections` 100, the default pool and one replica: 2 x 41 = 82, within
-the 90 usable. **Going to 2 replicas on that database does not fit** (3 x 41 =
-123), so raise `max_connections` or lower `PLATFORM_DB_MAX_CONNS` first.
+when `2 x PROVISIONING_REPLICAS x` that number exceeds `max_connections` minus
+10 kept free for the superuser, backups and maintenance. Twice, because a
+rolling update starts the next new pod while the old one is still draining with
+its connections open. `PROVISIONING_REPLICAS` defaults to 1 (the charts set it
+to their replica count; a single host runs one). `max_connections` 100, the
+default pool and one replica fit: 2 x 41 = 82, within the 90 usable. **Two
+replicas need 4 x 41 = 164, so at least `max_connections` 174** (set 200).
+
+Raise `max_connections` for a second replica rather than shrink the pool. The
+query pool has room to spare (200 open Studio pages were served as fast from 10
+connections as from 20), but the lock pools are half its size: while one project
+of five apps was being stopped, a pod below 18 refused other projects' pauses
+with "the platform is busy" (`TestThePoolsCarryABusyPod`).
 
 - **Standing leadership claims — 5 per replica.** The backup scheduler, the
   idle-pause sweep, the storage reaper, the restore sweeper and the function
@@ -948,13 +954,13 @@ the 90 usable. **Going to 2 replicas on that database does not fit** (3 x 41 =
   has its own 10-second limit. Snapshot exports are capped at a quarter of
   `PLATFORM_DB_MAX_CONNS`. Each replica has both pools, so count them per
   replica in `max_connections`.
-- **App image publishes — 1 each, for the whole push (flag `appgitbuilds`).**
-  A finished app build's publish holds its project's lock (a transaction
-  advisory lock) from the registry quota check through the push and the deploy
-  record, so a slow push pins that connection for as long as it uploads. Up to
-  `SITES_BUILD_SLOTS` publishes can run at once on a replica, so keep
-  `SITES_BUILD_SLOTS` well below `PLATFORM_DB_MAX_CONNS` minus the five standing
-  claims, or publishes and ordinary queries wait on the pool.
+- **App image publishes — 1 inner-pool connection each, for the whole push
+  (flag `appgitbuilds`).** A finished app build's publish holds its project's
+  lock from the registry quota check through the push and the deploy record. Up
+  to `SITES_BUILD_SLOTS` publishes run at once on a replica; keep it well below
+  half of `PLATFORM_DB_MAX_CONNS`, or secrets changes and backups wait behind
+  pushes. The lock is not on the query pool, so a publish never waits for the
+  queries of another.
 
 So a replica needs `5 + (concurrent lifecycle operations) + (headroom for
 ordinary query traffic)`. The default pool is **20**, which leaves room for
@@ -1796,6 +1802,10 @@ compatibility floor (7.1), and refuses to start otherwise.
   defaults to true). `docker run ... migrate` runs the same step by hand.
 - **Rolling back** with `helm rollback` runs no hook; the older release starts on the newer
   schema as described in 7.1.
+- **Before rolling back to 1.9.0 or older** from a release with canary deploys: turn the canary
+  flag off, abort or promote every canary, and set `status='failed'` on the app deploys left
+  `aborted`. Nothing in 1.9.0 ends a live canary, its Studio crashes on an app page with a `canary`
+  or `aborted` deploy, and `helm rollback` runs no down migration.
 
 Watcher image tag is hard-coded in the provisioner (because it's deployed lazily per project) — bump `excalibase-provisioning/server-go/internal/provisioner/postgresql.go` when releasing a new watcher.
 

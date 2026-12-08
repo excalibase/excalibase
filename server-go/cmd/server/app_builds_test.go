@@ -89,7 +89,7 @@ func appBuildTestArgs(t *testing.T, cfg config.AppConfig, internal *appregistry.
 		t.Fatal(err)
 	}
 	apps := apphost.NewPostgresAppStore(store.DB())
-	return siteBuildArgs{cfg: cfg, sqlStore: store, kube: kube, apps: appBuildArgs{internal: internal, registry: registry, apps: apps, platformDB: store.DB()}}
+	return siteBuildArgs{cfg: cfg, sqlStore: store, kube: kube, apps: appBuildArgs{internal: internal, registry: registry, apps: apps, platformDB: store.DB(), locks: locktest.NewSource().Lock}}
 }
 
 // EXC-547 dark work: with appgitbuilds off, or without what an app build needs, nothing app-related is wired.
@@ -172,7 +172,7 @@ func TestEnableAppBuilds_RefusesWhatAPublishNeeds(t *testing.T) {
 	}
 	// The publish lock lives in the platform database; without it two publishes could pass the quota on one measure.
 	noLock := args.apps
-	noLock.platformDB = nil
+	noLock.locks = nil
 	if err := enableAppBuilds(cfg, clusterBuildHost{cluster}, nil, nil, nil, noLock); err == nil || !strings.Contains(err.Error(), "platform database") {
 		t.Errorf("no platform database for the publish lock: %v", err)
 	}
