@@ -58,8 +58,8 @@ func (s *ProvisioningService) afterRestart(ctx context.Context, what string, ste
 
 // clusterHealthy is CloudNativePG saying the cluster is settled: the phase is healthy and every instance is ready.
 func clusterHealthy(cluster *unstructured.Unstructured) bool {
-	phase, _, _ := unstructured.NestedString(cluster.Object, "status", statusPhaseField)
-	ready, _, _ := unstructured.NestedInt64(cluster.Object, "status", "readyInstances")
+	phase, _, _ := unstructured.NestedString(cluster.Object, cnpgStatusField, statusPhaseField)
+	ready, _, _ := unstructured.NestedInt64(cluster.Object, cnpgStatusField, "readyInstances")
 	instances, found, _ := unstructured.NestedInt64(cluster.Object, "spec", cnpgInstancesField)
 	return phase == healthyClusterPhase && ready > 0 && (!found || ready == instances)
 }
