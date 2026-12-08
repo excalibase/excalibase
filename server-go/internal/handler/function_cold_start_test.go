@@ -1,8 +1,8 @@
 package handler
 
 import (
-	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -13,141 +13,16 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/edgefn"
-	"github.com/excalibase/provisioning-poc/internal/storage"
 )
-
-// boundedPool stands in for a lock pool of fixed size: a lock holds one connection from Acquire to Release, and an
-// Acquire with none free answers storage.ErrPoolBusy as the real pool does.
-type boundedPool struct {
-	mu      sync.Mutex
-	free    int
-	held    map[int64]bool
-	maxUsed int
-	size    int
-}
-
-func newBoundedPool(size int) *boundedPool {
-	return &boundedPool{free: size, size: size, held: map[int64]bool{}}
-}
-
-func (p *boundedPool) lock(key int64) storage.LeaderLock { return &boundedLock{p: p, key: key} }
-
-func (p *boundedPool) used() int {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.size - p.free
-}
-
-type boundedLock struct {
-	p   *boundedPool
-	key int64
-}
-
-func (l *boundedLock) Acquire(context.Context) (storage.LeaderLease, bool, error) {
-	l.p.mu.Lock()
-	defer l.p.mu.Unlock()
-	if l.p.free == 0 {
-		return nil, false, storage.ErrPoolBusy
-	}
-	if l.p.held[l.key] {
-		return nil, false, nil
-	}
-	l.p.free--
-	l.p.held[l.key] = true
-	if used := l.p.size - l.p.free; used > l.p.maxUsed {
-		l.p.maxUsed = used
-	}
-	return &boundedLease{l: l}, true, nil
-}
-
-type boundedLease struct{ l *boundedLock }
-
-func (b *boundedLease) Release(context.Context) error {
-	b.l.p.mu.Lock()
-	defer b.l.p.mu.Unlock()
-	delete(b.l.p.held, b.l.key)
-	b.l.p.free++
-	return nil
-}
-func (b *boundedLease) Valid(context.Context) bool { return true }
-
-// A full set of slow deploys, from one project or many, holds no more than the bound of connections; the rest wait
-// without one. The pool the secrets and backups use is a different one, so it is never asked.
-func TestDeployLock_SlowDeploysHoldABoundedNumberOfConnections(t *testing.T) {
-	pool := newBoundedPool(10) // the one pool the deploys, the secrets and the backups share
-	d := newDeployLocks()
-	d.share(pool.lock, 2)
-	var wg sync.WaitGroup
-	for i := range 24 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			key := []string{"proj_a", "proj_b", "proj_c"}[i%3] + "/fn" + string(rune('a'+i))
-			release, err := d.acquire(t.Context(), key)
-			if err != nil {
-				t.Errorf("acquire %s: %v", key, err)
-				return
-			}
-			time.Sleep(60 * time.Millisecond)
-			release()
-		}()
-	}
-	time.Sleep(120 * time.Millisecond)
-	if _, got, err := pool.lock(1).Acquire(t.Context()); err != nil || !got {
-		t.Errorf("a secrets lock stalled behind the deploys: got=%v err=%v", got, err)
-	}
-	wg.Wait()
-	if pool.maxUsed > 3 { // two deploys and the one secrets lock taken above
-		t.Errorf("deploys and a secrets lock held %d connections at once", pool.maxUsed)
-	}
-	if n := pool.maxUsed; n == 0 {
-		t.Error("the shared lock was never used")
-	}
-}
-
-// One project cannot take every slot: with a project's slow deploys filling its share, another project's deploy
-// still gets its turn at once.
-func TestDeployLock_OneProjectCannotTakeEveryConnection(t *testing.T) {
-	pool := newBoundedPool(10)
-	d := newDeployLocks()
-	d.share(pool.lock, 2)
-	hold := make(chan struct{})
-	var holding atomic.Int32
-	for i := range 10 {
-		go func() {
-			release, err := d.acquire(t.Context(), "proj_hog/fn"+string(rune('a'+i)))
-			if err == nil {
-				holding.Add(1)
-				<-hold
-				release()
-			}
-		}()
-	}
-	defer close(hold)
-	time.Sleep(300 * time.Millisecond)
-	if n := holding.Load(); n > 1 {
-		t.Errorf("one project holds %d turns at once; its share is 1", n)
-	}
-	got := make(chan struct{})
-	go func() {
-		release, err := d.acquire(t.Context(), "proj_other/fn")
-		if err == nil {
-			release()
-		}
-		close(got)
-	}()
-	select {
-	case <-got:
-	case <-time.After(1500 * time.Millisecond):
-		t.Fatal("another project's deploy waited behind one project's")
-	}
-}
 
 // coldRuntime does not hold the function until it is deployed. A deploy takes a while, as a worker boot does.
 type coldRuntime struct {
 	*httptest.Server
 	deploys  atomic.Int32
 	deployed atomic.Bool
+	// the first load is forgotten at once, as if the runtime restarted again right after it
+	forgetAfterFirstLoad atomic.Bool
+	forgot               atomic.Bool
 }
 
 func newColdRuntime(t *testing.T, boot time.Duration) *coldRuntime {
@@ -161,6 +36,9 @@ func newColdRuntime(t *testing.T, boot time.Duration) *coldRuntime {
 			c.deploys.Add(1)
 			time.Sleep(boot)
 			c.deployed.Store(true)
+			if c.forgetAfterFirstLoad.Load() && c.forgot.CompareAndSwap(false, true) {
+				c.deployed.Store(false)
+			}
 			w.WriteHeader(http.StatusCreated)
 			_, _ = w.Write([]byte(`{"status":"ok"}`))
 		case strings.HasPrefix(r.URL.Path, "/invoke/"):
@@ -263,5 +141,76 @@ func TestReplayDeploy_SkipsAFunctionAColdInvokeJustLoaded(t *testing.T) {
 	}
 	if n := runtime.deploys.Load(); n != 1 {
 		t.Errorf("%d deploys: the replay loaded what the invoke had loaded", n)
+	}
+}
+
+// A runtime that restarts again right after a load is healed: the invoke that skipped a load because another had just
+// made one finds the function missing once more and loads it itself.
+func TestInvokeDeployed_ARuntimeThatRestartsAgainAfterALoadStillHeals(t *testing.T) {
+	runtime := newColdRuntime(t, 150*time.Millisecond)
+	runtime.forgetAfterFirstLoad.Store(true)
+	h, _ := newFunctionHandlerFor(t, runtime.URL)
+	if w := deployFunction(functionCreateRouter(h), "export default () => new Response('v1')"); w.Code != http.StatusCreated {
+		t.Fatalf("deploy: %d", w.Code)
+	}
+	runtime.deployed.Store(false)
+	runtime.deploys.Store(0)
+	runtime.forgot.Store(false)
+	fn, _ := h.store.Get("proj_p1", "hello")
+	client, _ := h.runtimeClientFor(t.Context(), "proj_p1")
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := h.invokeDeployed(t.Context(), client, fn, edgefn.InvokeRequest{}); err != nil {
+				t.Errorf("invoke after a second restart: %v", err)
+			}
+		}()
+	}
+	wg.Wait()
+}
+
+func handlerWithBrokenTurns(t *testing.T, runtimeURL string) *FunctionHandler {
+	t.Helper()
+	h, _ := newFunctionHandlerFor(t, runtimeURL)
+	turns := newFakeTurns()
+	turns.failWith = errors.New("platform database unreachable")
+	h.deploys = newTurnLocks(turns)
+	return h
+}
+
+// With the lease table unreachable a deploy and a delete are refused with 503: a change that cannot be ordered
+// against another replica's is not made.
+func TestFunctionChanges_AnUnreachableLeaseTableAnswers503(t *testing.T) {
+	runtime := newOrderedRuntime(t)
+	h := handlerWithBrokenTurns(t, runtime.URL)
+	router := functionAdminRouter(h)
+	if w := deployFunction(router, "export default () => new Response('v1')"); w.Code != http.StatusServiceUnavailable {
+		t.Errorf("deploy answered %d", w.Code)
+	}
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, httptest.NewRequest(http.MethodDelete, "/api/projects/proj_p1/functions/hello", nil))
+	if w.Code != http.StatusServiceUnavailable {
+		t.Errorf("delete answered %d", w.Code)
+	}
+}
+
+// A cold-start invoke is no worse than before the turn existed: with the lease table unreachable it still loads the
+// function (this replica's own queue keeps its order) rather than failing a request that main would have served.
+func TestInvokeDeployed_AnUnreachableLeaseTableDoesNotStopAColdStart(t *testing.T) {
+	runtime := newColdRuntime(t, 20*time.Millisecond)
+	h, _ := newFunctionHandlerFor(t, runtime.URL)
+	if w := deployFunction(functionCreateRouter(h), "export default () => new Response('v1')"); w.Code != http.StatusCreated {
+		t.Fatalf("deploy: %d", w.Code)
+	}
+	turns := newFakeTurns()
+	turns.failWith = errors.New("platform database unreachable")
+	h.deploys = newTurnLocks(turns)
+	runtime.deployed.Store(false)
+	fn, _ := h.store.Get("proj_p1", "hello")
+	client, _ := h.runtimeClientFor(t.Context(), "proj_p1")
+	if _, err := h.invokeDeployed(t.Context(), client, fn, edgefn.InvokeRequest{}); err != nil {
+		t.Errorf("cold-start invoke failed with the lease table down: %v", err)
 	}
 }

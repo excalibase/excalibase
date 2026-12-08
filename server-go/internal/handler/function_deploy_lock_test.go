@@ -7,66 +7,77 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
-// sharedLocks stands in for the platform database's advisory locks: one registry two "replicas" take locks from.
-type sharedLocks struct {
+// fakeTurns is the function_turns table with its semantics: one unexpired lease per function, the database's clock
+// (here this process's), a take over of an expired one, and a release that only the owner can make.
+type fakeTurns struct {
 	mu       sync.Mutex
-	held     map[int64]bool
-	attempts atomic.Int64
+	rows     map[string]fakeTurn
+	takes    atomic.Int64
+	failWith error
 }
 
-func newSharedLocks() *sharedLocks { return &sharedLocks{held: map[int64]bool{}} }
-
-func (s *sharedLocks) lock(key int64) storage.LeaderLock { return &sharedLock{s: s, key: key} }
-
-type sharedLock struct {
-	s   *sharedLocks
-	key int64
+type fakeTurn struct {
+	owner   string
+	expires time.Time
 }
 
-func (l *sharedLock) Acquire(context.Context) (storage.LeaderLease, bool, error) {
-	l.s.attempts.Add(1)
-	l.s.mu.Lock()
-	defer l.s.mu.Unlock()
-	if l.s.held[l.key] {
-		return nil, false, nil
+func newFakeTurns() *fakeTurns { return &fakeTurns{rows: map[string]fakeTurn{}} }
+
+func (f *fakeTurns) Take(_ context.Context, projectID, functionID, owner string, ttl time.Duration) (bool, error) {
+	f.takes.Add(1)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.failWith != nil {
+		return false, f.failWith
 	}
-	l.s.held[l.key] = true
-	return &sharedLease{l: l}, true, nil
+	key := projectID + "/" + functionID
+	if row, ok := f.rows[key]; ok && row.expires.After(time.Now()) {
+		return false, nil
+	}
+	f.rows[key] = fakeTurn{owner: owner, expires: time.Now().Add(ttl)}
+	return true, nil
 }
 
-type sharedLease struct{ l *sharedLock }
-
-func (s *sharedLease) Release(context.Context) error {
-	s.l.s.mu.Lock()
-	defer s.l.s.mu.Unlock()
-	delete(s.l.s.held, s.l.key)
+func (f *fakeTurns) Release(_ context.Context, projectID, functionID, owner string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	key := projectID + "/" + functionID
+	if f.rows[key].owner == owner {
+		delete(f.rows, key)
+	}
 	return nil
 }
-func (s *sharedLease) Valid(context.Context) bool { return true }
 
-func twoReplicas() (*deployLocks, *deployLocks, *sharedLocks) {
-	shared := newSharedLocks()
-	a, b := newDeployLocks(), newDeployLocks()
-	a.share(shared.lock, 4)
-	b.share(shared.lock, 4)
-	return a, b, shared
+func (f *fakeTurns) held() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.rows)
 }
 
-// Another replica's deploy of the same function is waited for, and a different function is not.
+func twoReplicas() (*deployLocks, *deployLocks, *fakeTurns) {
+	turns := newFakeTurns()
+	a, b := newTurnLocks(turns), newTurnLocks(turns)
+	return a, b, turns
+}
+
+func mustAcquire(t *testing.T, d *deployLocks, key string) (context.Context, func()) {
+	t.Helper()
+	ctx, release, err := d.acquire(t.Context(), key)
+	if err != nil {
+		t.Fatalf("acquire %s: %v", key, err)
+	}
+	return ctx, release
+}
+
+// Another replica's turn on the same function is waited for, and a different function is not.
 func TestDeployLock_AnotherReplicaWaitsForTheTurn(t *testing.T) {
 	a, b, _ := twoReplicas()
-	release, err := a.acquire(t.Context(), "proj_p1/hello")
-	if err != nil {
-		t.Fatal(err)
-	}
+	_, release := mustAcquire(t, a, "proj_p1/hello")
 	got := make(chan struct{})
 	go func() {
-		unlock, err := b.acquire(t.Context(), "proj_p1/hello")
-		if err == nil {
+		if _, unlock, err := b.acquire(t.Context(), "proj_p1/hello"); err == nil {
 			unlock()
 		}
 		close(got)
@@ -76,10 +87,7 @@ func TestDeployLock_AnotherReplicaWaitsForTheTurn(t *testing.T) {
 		t.Fatal("the second replica took the turn while the first held it")
 	case <-time.After(250 * time.Millisecond):
 	}
-	other, err := b.acquire(t.Context(), "proj_p1/other")
-	if err != nil {
-		t.Fatalf("a different function had to wait: %v", err)
-	}
+	_, other := mustAcquire(t, b, "proj_p1/other")
 	other()
 	release()
 	select {
@@ -89,67 +97,142 @@ func TestDeployLock_AnotherReplicaWaitsForTheTurn(t *testing.T) {
 	}
 }
 
-// Callers of one replica queue in process: only the head of the queue asks the shared lock, so waiting deploys do
-// not each poll it (each poll would be a connection of the pool).
-func TestDeployLock_OnlyTheHeadOfTheQueueAsksTheSharedLock(t *testing.T) {
-	a, b, shared := twoReplicas()
-	release, err := a.acquire(t.Context(), "proj_p1/hello")
-	if err != nil {
-		t.Fatal(err)
-	}
+// Callers of one replica queue in process and only the head polls the lease, so waiting deploys do not each hit the
+// database.
+func TestDeployLock_OnlyTheHeadOfTheQueuePollsTheLease(t *testing.T) {
+	a, b, turns := twoReplicas()
+	_, release := mustAcquire(t, a, "proj_p1/hello")
 	var wg sync.WaitGroup
 	for range 8 {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			unlock, err := b.acquire(t.Context(), "proj_p1/hello")
-			if err == nil {
+			if _, unlock, err := b.acquire(t.Context(), "proj_p1/hello"); err == nil {
 				unlock()
 			}
 		}()
 	}
 	time.Sleep(550 * time.Millisecond)
-	// One poller every deployLockPoll (100 ms) would be about 5 tries; eight would be about 40.
-	if n := shared.attempts.Load(); n > 12 {
-		t.Errorf("%d tries on the shared lock from 8 waiters: they all poll it", n)
+	if n := turns.takes.Load(); n > 14 {
+		t.Errorf("%d takes from 8 waiters on one function: they all poll", n)
 	}
 	release()
 	wg.Wait()
 }
 
-// A wait that outlasts the bound says the function is busy, and leaves the process queue free for the next caller.
+// A wait that outlasts the bound says the function is busy and leaves the queue free for the next caller.
 func TestDeployLock_ABusyFunctionIsReportedNotWaitedOnForever(t *testing.T) {
 	a, b, _ := twoReplicas()
 	defer func(old time.Duration) { deployLockWait = old }(deployLockWait)
 	deployLockWait = 300 * time.Millisecond
-	release, _ := a.acquire(t.Context(), "proj_p1/hello")
-	if _, err := b.acquire(t.Context(), "proj_p1/hello"); !errors.Is(err, ErrFunctionBusy) {
+	_, release := mustAcquire(t, a, "proj_p1/hello")
+	if _, _, err := b.acquire(t.Context(), "proj_p1/hello"); !errors.Is(err, ErrFunctionBusy) {
 		t.Fatalf("waited out the bound with %v, want ErrFunctionBusy", err)
 	}
 	release()
-	unlock, err := b.acquire(t.Context(), "proj_p1/hello")
-	if err != nil {
-		t.Fatalf("the queue stayed blocked after a caller gave up: %v", err)
-	}
+	_, unlock := mustAcquire(t, b, "proj_p1/hello")
 	unlock()
 }
 
-// A caller that goes away (its request is cancelled) while waiting does not keep the turn.
+// A caller that goes away while waiting does not keep the turn.
 func TestDeployLock_ACancelledWaiterLeavesTheQueue(t *testing.T) {
 	a, _, _ := twoReplicas()
-	release, _ := a.acquire(t.Context(), "proj_p1/hello")
+	_, release := mustAcquire(t, a, "proj_p1/hello")
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
-	go func() { _, err := a.acquire(ctx, "proj_p1/hello"); done <- err }()
+	go func() { _, _, err := a.acquire(ctx, "proj_p1/hello"); done <- err }()
 	time.Sleep(100 * time.Millisecond)
 	cancel()
 	if err := <-done; err == nil {
 		t.Fatal("a cancelled waiter got the turn")
 	}
 	release()
-	unlock, err := a.acquire(t.Context(), "proj_p1/hello")
-	if err != nil {
-		t.Fatalf("the cancelled waiter left the function locked: %v", err)
-	}
+	_, unlock := mustAcquire(t, a, "proj_p1/hello")
 	unlock()
+}
+
+// Two customers whose modules hang, deployed in a loop, hold no connection and no slot: a third customer's turn
+// comes at once, however many of the first two are running.
+func TestDeployLock_HungDeploysOfTwoCustomersDoNotDelayAThird(t *testing.T) {
+	a, _, turns := twoReplicas()
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := range 12 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			key := []string{"proj_hang1", "proj_hang2"}[i%2] + "/fn" + string(rune('a'+i))
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				if _, release, err := a.acquire(t.Context(), key); err == nil {
+					time.Sleep(300 * time.Millisecond)
+					release()
+				}
+			}
+		}()
+	}
+	time.Sleep(150 * time.Millisecond)
+	if turns.held() < 12 {
+		t.Errorf("only %d of 12 hung deploys hold a turn: they wait on each other", turns.held())
+	}
+	start := time.Now()
+	_, release := mustAcquire(t, a, "proj_third/fn")
+	release()
+	if took := time.Since(start); took > 200*time.Millisecond {
+		t.Errorf("a third customer waited %v behind two customers' hung deploys", took)
+	}
+	close(stop)
+	wg.Wait()
+}
+
+// A holder is cut off by its context before its lease can be taken by anyone else: nothing acts after expiry.
+func TestDeployLock_AHolderIsStoppedBeforeItsLeaseExpires(t *testing.T) {
+	defer func(w, r, m time.Duration) { turnWork, turnRestore, turnMargin = w, r, m }(turnWork, turnRestore, turnMargin)
+	turnWork, turnRestore, turnMargin = 150*time.Millisecond, 100*time.Millisecond, 100*time.Millisecond
+	a, b, _ := twoReplicas()
+	ctx, _ := mustAcquire(t, a, "proj_p1/hello") // the holder hangs and never releases
+	stopped := make(chan time.Time, 1)
+	go func() { <-ctx.Done(); stopped <- time.Now() }()
+	_, unlock, err := b.acquire(t.Context(), "proj_p1/hello")
+	if err != nil {
+		t.Fatalf("an expired lease was never taken over: %v", err)
+	}
+	took := time.Now()
+	unlock()
+	if stoppedAt := <-stopped; !stoppedAt.Before(took) {
+		t.Errorf("the holder was still running at %v when the next took the turn at %v", stoppedAt, took)
+	}
+}
+
+// A turn's context outlives the caller: a request that is closed does not stop work already begun under the turn.
+func TestDeployLock_TheTurnContextIsDetachedFromTheRequest(t *testing.T) {
+	a, _, _ := twoReplicas()
+	request, cancel := context.WithCancel(t.Context())
+	ctx, release, err := a.acquire(request, "proj_p1/hello")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	cancel()
+	time.Sleep(50 * time.Millisecond)
+	if ctx.Err() != nil {
+		t.Errorf("the turn's context ended with the request: %v", ctx.Err())
+	}
+	if _, ok := ctx.Deadline(); !ok {
+		t.Error("the turn's context has no deadline")
+	}
+}
+
+// With the lease table unreachable the turn is refused as unavailable, so a caller can choose what to do.
+func TestDeployLock_AnUnreachableLeaseTableIsReportedAsUnavailable(t *testing.T) {
+	turns := newFakeTurns()
+	turns.failWith = errors.New("connection refused")
+	d := newTurnLocks(turns)
+	if _, _, err := d.acquire(t.Context(), "proj_p1/hello"); !errors.Is(err, ErrTurnUnavailable) {
+		t.Fatalf("got %v, want ErrTurnUnavailable", err)
+	}
 }

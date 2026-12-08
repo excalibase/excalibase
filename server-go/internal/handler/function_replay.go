@@ -106,7 +106,7 @@ func (t *turnReplayRuntime) Deploy(ctx context.Context, req edgefn.DeployRequest
 	if !ok {
 		return t.RuntimeClient.Deploy(ctx, req)
 	}
-	release, err := t.h.turn(ctx, projectID, fnID)
+	ctx, release, err := t.h.turn(ctx, projectID, fnID)
 	if err != nil {
 		return err
 	}

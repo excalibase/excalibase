@@ -688,12 +688,14 @@ func (h *FunctionHandler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// One deploy of a function at a time, in the order they asked (EXC-31).
-	release, lockErr := h.turn(r.Context(), projectID, fn.ID)
+	turnCtx, release, lockErr := h.turn(r.Context(), projectID, fn.ID)
 	if lockErr != nil {
 		writeTurnError(w, lockErr)
 		return
 	}
 	defer release()
+	// From here the work is the turn's, not the request's: a caller that closes its tab does not stop it half done.
+	r = r.WithContext(turnCtx)
 
 	// A failed redeploy must leave the version the runtime still serves.
 	previous, err := h.store.Get(projectID, fn.ID)
@@ -768,20 +770,6 @@ func (h *FunctionHandler) Create(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
 	json.NewEncoder(w).Encode(fn)
-}
-
-// deployEnv merges the project's user secrets over the platform builtins.
-// A secrets failure is an error: deploy, replay and redeploy must not ship a
-// function without its secrets.
-func (h *FunctionHandler) deployEnv(ctx context.Context, projectID string) (map[string]string, error) {
-	return h.mergeSecrets(projectID, h.builtinEnv(ctx, projectID))
-}
-
-func (h *FunctionHandler) mergeSecrets(projectID string, builtins map[string]string) (map[string]string, error) {
-	if h.secrets == nil {
-		return builtins, nil
-	}
-	return h.secrets.BuildEnvForDeploy(projectID, builtins)
 }
 
 // deployRequestFor is the single place a runtime deploy payload is assembled,
@@ -909,12 +897,13 @@ func (h *FunctionHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	projectID := chi.URLParam(r, "projectId")
 	fnID := chi.URLParam(r, "fnId")
 	// Behind any deploy of the function in flight (EXC-31): a refused one would otherwise put its record back.
-	release, lockErr := h.turn(r.Context(), projectID, fnID)
+	turnCtx, release, lockErr := h.turn(r.Context(), projectID, fnID)
 	if lockErr != nil {
 		writeTurnError(w, lockErr)
 		return
 	}
 	defer release()
+	r = r.WithContext(turnCtx)
 	fn, err := h.store.Get(projectID, fnID)
 	if err != nil {
 		httpError(w, safeError(err), http.StatusBadRequest)
@@ -1584,7 +1573,7 @@ func (h *FunctionHandler) ReceiveExportMetadata(w http.ResponseWriter, r *http.R
 
 	// The record is read and written back whole, so this takes the turn like any other writer (EXC-31). The runtime
 	// does not wait for this call, so a deploy holding the turn is not waiting on it.
-	release, lockErr := h.turn(r.Context(), body.ProjectID, fnID)
+	_, release, lockErr := h.turn(r.Context(), body.ProjectID, fnID)
 	if lockErr != nil {
 		writeTurnError(w, lockErr)
 		return

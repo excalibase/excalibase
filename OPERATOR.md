@@ -946,9 +946,7 @@ the 90 usable. **Going to 2 replicas on that database does not fit** (3 x 41 =
   inner connection for their whole run. A wait for an inner lock gives up after
   30 seconds (a 409 or a refused step), never forever, and giving a lock back
   has its own 10-second limit. Snapshot exports are capped at a quarter of
-  `PLATFORM_DB_MAX_CONNS`. A function deploy holds an inner connection for the whole
-  check of the customer's code, so at most a fifth of the inner pool (2 of 10, 1 of 5) is held by deploys at once, and one
-  project holds at most one. Each replica has both pools, so count them per
+  `PLATFORM_DB_MAX_CONNS`. Each replica has both pools, so count them per
   replica in `max_connections`.
 - **App image publishes — 1 each, for the whole push (flag `appgitbuilds`).**
   A finished app build's publish holds its project's lock (a transaction

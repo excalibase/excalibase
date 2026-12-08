@@ -12,6 +12,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/testutil/pgready"
 	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 	"testing"
+	"time"
 
 	"github.com/testcontainers/testcontainers-go/modules/postgres"
 
@@ -318,5 +319,41 @@ func TestPGStore_ProjectIDs_DistinctProjectsWithFunctions(t *testing.T) {
 	ids, _ = s.ProjectIDs()
 	if len(ids) != 1 || ids[0] != "proj_pl1" {
 		t.Fatalf("after delete: got %v", ids)
+	}
+}
+
+// A lease row is taken by one owner, refused to another until it ends, taken over once expired, and removed on release.
+func TestPostgresTurnStore_LeaseRowSemantics(t *testing.T) {
+	db := newPGPlatformDB(t)
+	turns := edgefn.NewPostgresTurnStore(db)
+	ctx := context.Background()
+	if got, err := turns.Take(ctx, "p", "f", "a", time.Minute); err != nil || !got {
+		t.Fatalf("first take: %v %v", got, err)
+	}
+	if got, _ := turns.Take(ctx, "p", "f", "b", time.Minute); got {
+		t.Fatal("a second owner took an unexpired lease")
+	}
+	if got, _ := turns.Take(ctx, "p", "other", "b", time.Minute); !got {
+		t.Fatal("another function was refused")
+	}
+	if err := turns.Release(ctx, "p", "f", "b"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := turns.Take(ctx, "p", "f", "b", time.Minute); got {
+		t.Fatal("a release by a non-owner freed the lease")
+	}
+	if err := turns.Release(ctx, "p", "f", "a"); err != nil {
+		t.Fatal(err)
+	}
+	var rows int
+	if err := db.QueryRow(`SELECT count(*) FROM function_turns WHERE function_id = 'f'`).Scan(&rows); err != nil || rows != 0 {
+		t.Fatalf("a released lease left %d rows (%v)", rows, err)
+	}
+	if got, _ := turns.Take(ctx, "p", "f", "a", 200*time.Millisecond); !got {
+		t.Fatal("take after release")
+	}
+	time.Sleep(400 * time.Millisecond)
+	if got, _ := turns.Take(ctx, "p", "f", "b", time.Minute); !got {
+		t.Fatal("an expired lease was not taken over")
 	}
 }

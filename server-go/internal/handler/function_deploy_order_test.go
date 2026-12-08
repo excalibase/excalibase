@@ -170,7 +170,7 @@ func TestPushAllFunctions_WaitsForADeployInFlightAndPushesTheNewVersion(t *testi
 	if w := deployFunction(router, "export default () => new Response('v1')"); w.Code != http.StatusCreated {
 		t.Fatalf("deploy: %d", w.Code)
 	}
-	release, err := h.deploys.acquire(t.Context(), "proj_p1/hello")
+	_, release, err := h.deploys.acquire(t.Context(), "proj_p1/hello")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -279,7 +279,7 @@ func TestReceiveExportMetadata_WaitsForTheTurnOfTheFunction(t *testing.T) {
 	if w := deployFunction(router, "export default () => new Response('v1')"); w.Code != http.StatusCreated {
 		t.Fatalf("deploy: %d", w.Code)
 	}
-	release, err := h.deploys.acquire(t.Context(), "proj_p1/hello")
+	_, release, err := h.deploys.acquire(t.Context(), "proj_p1/hello")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -318,7 +318,7 @@ func TestReplayDeploy_TakesTheTurnAndPushesTheRecordAsItIsThen(t *testing.T) {
 		t.Fatal(err)
 	}
 	stale := edgefn.DeployRequest{ID: "proj_p1__hello", Code: "stale-snapshot"}
-	release, _ := h.deploys.acquire(t.Context(), "proj_p1/hello")
+	_, release, _ := h.deploys.acquire(t.Context(), "proj_p1/hello")
 	done := make(chan error, 1)
 	go func() { done <- target.Deploy(t.Context(), stale) }()
 	select {
@@ -378,7 +378,7 @@ func TestPushAllFunctions_ShipsTheSecretsAsTheyAreWhenTheTurnComes(t *testing.T)
 	if w := deployFunction(functionCreateRouter(h), "export default () => new Response('v1')"); w.Code != http.StatusCreated {
 		t.Fatalf("deploy: %d", w.Code)
 	}
-	release, _ := h.deploys.acquire(t.Context(), "proj_p1/hello")
+	_, release, _ := h.deploys.acquire(t.Context(), "proj_p1/hello")
 	pushed := make(chan error, 1)
 	go func() { pushed <- h.pushAllFunctions(httptest.NewRequest(http.MethodPost, "/", nil), "proj_p1") }()
 	time.Sleep(200 * time.Millisecond)
@@ -493,8 +493,9 @@ func TestCreateFunction_ARefusalSendsNothingToTheRuntimeAfterwards(t *testing.T)
 	}
 }
 
-// The caller goes away after the runtime said yes: the answer is lost, so the runtime goes back.
-func TestCreateFunction_ACallerGoneAfterTheYesLeavesTheRuntimeOnTheStoredVersion(t *testing.T) {
+// A caller who goes away after the work began changes nothing: the deploy, the save and the schedule finish on the
+// turn's context, and the new version is the one both the store and the runtime hold.
+func TestCreateFunction_ACallerGoneMidDeployStillFinishesTheDeploy(t *testing.T) {
 	runtime := newOrderedRuntime(t)
 	h, _ := newFunctionHandlerFor(t, runtime.URL)
 	router := functionCreateRouter(h)
@@ -509,15 +510,55 @@ func TestCreateFunction_ACallerGoneAfterTheYesLeavesTheRuntimeOnTheStoredVersion
 	req := httptest.NewRequest("POST", "/api/projects/proj_p1/functions", strings.NewReader(body)).WithContext(ctx)
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, req)
-	if w.Code == http.StatusCreated {
-		t.Fatalf("a caller that was gone was told yes")
+	if w.Code != http.StatusCreated {
+		t.Fatalf("the deploy of a caller who went away answered %d %s", w.Code, w.Body.String())
 	}
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) && !strings.Contains(runtime.last(), "v1") {
-		time.Sleep(20 * time.Millisecond)
-	}
-	if got := runtime.last(); !strings.Contains(got, "v1") {
+	if got := runtime.last(); !strings.Contains(got, "v2") {
 		t.Errorf("the runtime serves %q", got)
+	}
+	if fn, _ := h.store.Get("proj_p1", "hello"); fn == nil || !strings.Contains(fn.Files[0].Content, "v2") {
+		t.Errorf("the store does not hold v2: %+v", fn)
+	}
+}
+
+type lostAnswerStore struct {
+	edgefn.Store
+	saved bool // the write lands, the answer is an error
+}
+
+func (s *lostAnswerStore) Save(fn *edgefn.Function) error {
+	if s.saved {
+		if err := s.Store.Save(fn); err != nil {
+			return err
+		}
+	}
+	return errors.New("connection reset after the write")
+}
+
+// A save whose outcome is unknown is read back: if the new version is in the store the runtime keeps it, and if not the
+// runtime is made to match what the store holds.
+func TestCreateFunction_ASaveWithAnUnknownOutcomeIsReadBack(t *testing.T) {
+	t.Run("the write landed", func(t *testing.T) { expectSaveReadBack(t, true, "v2", http.StatusCreated) })
+	t.Run("the write did not land", func(t *testing.T) { expectSaveReadBack(t, false, "v1", http.StatusInternalServerError) })
+}
+
+func expectSaveReadBack(t *testing.T, landed bool, want string, wantCode int) {
+	t.Helper()
+	runtime := newOrderedRuntime(t)
+	h, _ := newFunctionHandlerFor(t, runtime.URL)
+	router := functionCreateRouter(h)
+	deployFunction(router, "export default () => new Response('v1')")
+	h.store = &lostAnswerStore{Store: h.store, saved: landed}
+	w := deployFunction(router, "export default () => new Response('v2')")
+	stored, _ := h.store.Get("proj_p1", "hello")
+	if got := runtime.last(); !strings.Contains(got, want) {
+		t.Errorf("the runtime serves %q, want %s", got, want)
+	}
+	if !strings.Contains(stored.Files[0].Content, want) {
+		t.Errorf("the store holds %q, want %s", stored.Files[0].Content, want)
+	}
+	if w.Code != wantCode {
+		t.Errorf("answered %d, want %d", w.Code, wantCode)
 	}
 }
 
@@ -528,8 +569,8 @@ func TestRestoreRuntime_IsBoundedByADeadline(t *testing.T) {
 	defer srv.Close()
 	defer close(hang)
 	h, _ := newFunctionHandlerFor(t, srv.URL)
-	defer func(old time.Duration) { restoreDeadline = old }(restoreDeadline)
-	restoreDeadline = 300 * time.Millisecond
+	defer func(old time.Duration) { turnRestore = old }(turnRestore)
+	turnRestore = 300 * time.Millisecond
 	client, _ := h.runtimeClientFor(t.Context(), "proj_p1")
 	previous := &edgefn.Function{ProjectID: "proj_p1", ID: "hello", Files: []edgefn.File{{Path: "index.ts", Content: "export default () => new Response('v1')"}}}
 	start := time.Now()

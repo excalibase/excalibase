@@ -143,12 +143,12 @@ func buildFunctionHandler(
 	fnClient := edgefn.NewRuntimeClient(cfg.DenoRuntimeURL, cfg.DenoRuntimeSecret)
 	fnHandler := handler.NewFunctionHandler(fnStore, fnSecrets, fnClient, store, sqlStore, cfg.PublicBaseURL)
 	fnHandler.SetOrgGuard(newOrgGuard(store, sqlStore))
-	// A function's deploy turn holds across replicas, so a rolling upgrade or two replicas cannot interleave (EXC-31).
-	fnHandler.ShareDeployLock(innerLockOf(sqlStore), pgstore.DeployLockHolders(cfg.PlatformDBMaxConns))
 	fnHandler.SetContainerGate(newTrustGate(cfg, store, sqlStore))
 	wireFunctionFreeLimits(cfg, fnHandler, store, sqlStore, egressCapsOf(cfg, sqlStore))
 	if pg, ok := sqlStore.(*pgstore.Store); ok {
 		fnHandler.SetRuntimeBudget(pg)
+		// A function's deploy turn is a lease row, so two replicas cannot change one function at once (EXC-31).
+		fnHandler.UseTurnStore(edgefn.NewPostgresTurnStore(pg.DB()))
 		recordFunctionRuntimes(cfg, pg, fnStore)
 	}
 	if cfg.ProvisionerMode != singleHostMode {

@@ -34,23 +34,35 @@ exactly as before.
 * **Two deploys of one function at once, on one replica or two.** They run one at a time. Everything that writes a
   function's record or its copy in the runtime takes the function's turn first: a deploy, a delete, a secret or egress
   change that redeploys functions, a cold-start redeploy, the platform's replay, and the runtime's metadata callback.
-  Callers on one replica queue in the order they asked; the head of the queue then takes a Postgres advisory lock
-  that the other replica sees (two replicas run side by side in a rolling upgrade). A waiter holds no database
-  connection: it polls, and only the head of a queue polls. The database frees the lock if its holder's connection
-  dies, so a crashed replica cannot keep a function locked. The one that asked later stays; a slow older check that is
-  refused undoes nothing of a newer one, and a delete is not undone by a deploy that was already running. What is
+  Callers on one replica queue in the order they asked; the head of the queue then takes a lease row in
+  `function_turns` that the other replica sees. The row holds no database connection and no slot of any pool, so one
+  customer's hung module delays only that customer's own function: a customer cannot use it to stall another's deploys,
+  secrets or cold starts. The row carries a random owner and an expiry on the database's clock, is deleted when the turn
+  ends, and is taken over once expired (expired rows nobody takes over are swept every ten minutes). A waiter polls with
+  jitter; only the head of a replica's queue polls. Everything inside a turn runs under a context detached from the
+  request that ends 90 seconds after the turn began; the lease lasts 150 seconds, so the work, the 30 seconds putting the
+  runtime back may need, and a margin are over before another replica can take the function. Nothing renews a lease. A
+  caller that waits more than two minutes gets 503 "try again". The one that asked later stays; a slow older check that
+  is refused undoes nothing of a newer one, and a delete is not undone by a deploy that was already running. What is
   pushed (record, secrets, egress, shared files) is read after the turn comes, so a rotated secret is never put back
-  by an older push. A caller that waits more than two minutes for another replica's deploy gets 503 "try again".
-  A single host without a platform database keeps the in-process queue, which is then the only writer.
+  by an older push. If the platform database cannot be reached, a deploy, delete or secret redeploy is refused with 503;
+  a cold-start invoke, which needs no ordering against another replica to be safe, still loads the function under this
+  replica's queue (as it did before the turn existed). While the previous release is running beside this one during an
+  upgrade it does not know the lease, so nothing orders the two, as before. A single host without a platform database
+  keeps the in-process queue, which is then the only writer.
 * **Platform restart mid-check.** The runtime loads the new version first and the record is stored only after the
   runtime said yes. A restart between the two leaves the store on the version the caller was last told yes to; the
   runtime may serve the newer one until its own restart, and the replay then returns it to the stored one. No
-  last-good copy is needed. After any deploy error that is not a plain refusal (a lost answer, a timeout, the caller
-  gone), and if the record cannot be stored after the yes, the caller is told no and the runtime is put back on the
-  stored version before the turn is given up, within 30 seconds.
+  last-good copy is needed. After a deploy error that is not a plain refusal (a lost answer, a timeout) the caller is
+  told no and the runtime is put back on the stored version before the turn is given up, within 30 seconds. A caller who
+  closes the tab changes nothing: the deploy, the save and the schedule commit finish under the turn's context. If the
+  save answers with an error, the store is read back: when it holds the new version the deploy stands, otherwise the
+  runtime is made to match what the store holds.
 * **Cold start after a runtime restart.** Invokes that find the function missing queue for its turn, but once one has
   loaded it the others use it instead of loading again; the same holds for the replay. A secret changed meanwhile
-  is not lost: the change redeploys the functions on its own turn.
+  is not lost: the change redeploys the functions on its own turn. The count is this replica's; if the runtime lost the
+  function again right after a load, the invoke that skipped a load finds it missing once more and loads it for
+  certain.
 * **Secrets or environment changed between versions.** A secret change redeploys the stored version with the new
   values. If that version no longer loads with them (its top-level code reads a secret that is now missing), the
   redeploy is refused, the running copies keep the previous values, and the change is answered as saved but not

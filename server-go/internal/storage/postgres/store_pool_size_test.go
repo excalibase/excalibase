@@ -17,11 +17,3 @@ func TestInnerLockConns_MatchesTheLifecyclePool(t *testing.T) {
 		}
 	}
 }
-
-func TestDeployLockHolders_AreASmallShareOfTheInnerPool(t *testing.T) {
-	for main, want := range map[int]int{20: 2, 10: 1, 2: 1, 40: 4} {
-		if got := DeployLockHolders(main); got != want {
-			t.Errorf("DeployLockHolders(%d) = %d, want %d", main, got, want)
-		}
-	}
-}
