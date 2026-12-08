@@ -36,6 +36,9 @@ type appRecord struct {
 	Standby map[string]slotStop `json:"standby,omitempty"`
 	// Canary is a canary of the app in the slot that does not serve (EXC-919); live, it shares the route.
 	Canary *canaryRecord `json:"canary,omitempty"`
+	// CanaryClosed is the slot whose routed canary was last closed and when: its copies are removed only once the
+	// edge, which reads the route on its own poll, has stopped sending them requests.
+	CanaryClosed *canaryClosed `json:"canaryClosed,omitempty"`
 	// AliasMoveAfter is when the copies that stopped serving lose the app's name on the project network: a drain
 	// after the route moved, so connections still open on them are not cut at once.
 	AliasMoveAfter time.Time `json:"aliasMoveAfter,omitempty"`
@@ -229,12 +232,16 @@ func (r *Runtime) renderRoute(record *appRecord) (string, error) {
 			out.WriteString("\trespond \"This app is not running.\" 503\n}\n")
 			continue
 		}
+		proxy := "reverse_proxy " + strings.Join(upstreams, " ")
+		if record.canaryRouted() {
+			proxy += canaryProxyBlock
+		}
 		if record.DenyWebSocket {
 			out.WriteString(denyWebSocketBlock)
-			fmt.Fprintf(&out, "\thandle {\n\t\treverse_proxy %s\n\t}\n}\n", strings.Join(upstreams, " "))
+			fmt.Fprintf(&out, "\thandle {\n\t\t%s\n\t}\n}\n", strings.ReplaceAll(proxy, "\n", "\n\t\t"))
 			continue
 		}
-		fmt.Fprintf(&out, "\treverse_proxy %s\n}\n", strings.Join(upstreams, " "))
+		fmt.Fprintf(&out, "\t%s\n}\n", strings.ReplaceAll(proxy, "\n", "\n\t"))
 	}
 	return out.String(), nil
 }

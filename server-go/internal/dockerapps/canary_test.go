@@ -12,7 +12,12 @@ import (
 // startedCanary is dep-1 serving from blue and dep-2 started as a canary in green, its copies ready and unrouted.
 func startedCanary(t *testing.T) (*harness, *k8s.AppWorkload) {
 	t.Helper()
-	h := newHarness(t, nil)
+	return startedCanaryWith(t, nil)
+}
+
+func startedCanaryWith(t *testing.T, mutate func(*Options)) (*harness, *k8s.AppWorkload) {
+	t.Helper()
+	h := newHarness(t, mutate)
 	h.rollout(freeApp(), "dep-1")
 	if err := h.rt.BeginCanary(context.Background(), testDB, "web", slotTestApp, k8s.SlotGreen); err != nil {
 		t.Fatalf("begin: %v", err)
@@ -22,7 +27,12 @@ func startedCanary(t *testing.T) (*harness, *k8s.AppWorkload) {
 
 func openedCanary(t *testing.T) (*harness, *k8s.AppWorkload) {
 	t.Helper()
-	h, workload := startedCanary(t)
+	return openedCanaryWith(t, nil)
+}
+
+func openedCanaryWith(t *testing.T, mutate func(*Options)) (*harness, *k8s.AppWorkload) {
+	t.Helper()
+	h, workload := startedCanaryWith(t, mutate)
 	if err := h.rt.OpenCanary(context.Background(), testDB, "web", slotTestApp, "dep-2", k8s.SlotGreen, slotNow.Add(30*time.Minute)); err != nil {
 		t.Fatalf("open: %v", err)
 	}
@@ -103,8 +113,77 @@ func TestCanary_DiscardRefusesALiveCanaryUntilItIsClosed(t *testing.T) {
 	if err := h.rt.DiscardAppSlot(ctx, testDB, "web", slotTestApp, k8s.SlotGreen); err != nil {
 		t.Fatal(err)
 	}
+	h.rt.aliasWork.Wait()
 	if h.containerOf("dep-2") != nil {
-		t.Error("the canary's copies are still there")
+		t.Error("the canary's copies are still there once the drain passed")
+	}
+}
+
+func TestCanary_AClosedCanarysCopiesWaitOutTheDrainBeforeTheyAreRemoved(t *testing.T) {
+	h, _ := openedCanaryWith(t, func(o *Options) { o.AliasDrain = time.Hour })
+	ctx := context.Background()
+	if err := h.rt.CloseCanary(ctx, testDB, "web", slotTestApp); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.rt.DiscardAppSlot(ctx, testDB, "web", slotTestApp, k8s.SlotGreen); err != nil {
+		t.Fatalf("discard during the drain: %v", err)
+	}
+	if h.containerOf("dep-2") == nil {
+		t.Fatal("the canary's copies were removed while the edge may still send them requests")
+	}
+	if h.routedTo("dep-2") {
+		t.Errorf("route %q still names the closed canary", h.route())
+	}
+}
+
+func TestCanary_ADrainedSlotTakenByANewCanaryIsNotRemoved(t *testing.T) {
+	h, _ := openedCanaryWith(t, func(o *Options) { o.AliasDrain = time.Hour })
+	ctx := context.Background()
+	if err := h.rt.CloseCanary(ctx, testDB, "web", slotTestApp); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.rt.DiscardAppSlot(ctx, testDB, "web", slotTestApp, k8s.SlotGreen); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.rt.BeginCanary(ctx, testDB, "web", slotTestApp, k8s.SlotGreen); err != nil {
+		t.Fatalf("begin again: %v", err)
+	}
+	// What the drain does when it fires, read from the record then: the slot is a canary's again.
+	if err := h.rt.removeDrained(ctx, testProject, slotTestApp, slotGreen); err != nil {
+		t.Fatal(err)
+	}
+	if h.containerOf("dep-2") == nil {
+		t.Error("the drain removed copies of a slot a new canary had taken")
+	}
+}
+
+func TestCanary_TheDrainRemovesAnIdleSlotWhenItFires(t *testing.T) {
+	h, _ := openedCanaryWith(t, func(o *Options) { o.AliasDrain = time.Hour })
+	ctx := context.Background()
+	if err := h.rt.CloseCanary(ctx, testDB, "web", slotTestApp); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.rt.removeDrained(ctx, testProject, slotTestApp, slotGreen); err != nil {
+		t.Fatal(err)
+	}
+	if h.containerOf("dep-2") != nil || !h.routedTo("dep-1") {
+		t.Errorf("the idle slot's copies are still there, or the serving ones lost their route: %q", h.route())
+	}
+}
+
+func TestCanary_TheSharedRouteDropsACopyThatStopsAnswering(t *testing.T) {
+	h, _ := openedCanary(t)
+	route := h.route()
+	for _, want := range []string{"fail_duration ", "max_fails ", "lb_try_duration "} {
+		if !strings.Contains(route, want) {
+			t.Errorf("route %q has no %q: a crashed canary keeps its share until the next sweep", route, strings.TrimSpace(want))
+		}
+	}
+	if err := h.rt.CloseCanary(context.Background(), testDB, "web", slotTestApp); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(h.route(), "fail_duration") {
+		t.Errorf("route %q: a route with no canary keeps its plain form", h.route())
 	}
 }
 

@@ -29,6 +29,17 @@ type canaryRecord struct {
 	Serving []string `json:"serving,omitempty"`
 }
 
+// canaryClosed is a routed canary taken off the route at At, whose copies wait out the drain.
+type canaryClosed struct {
+	Slot string    `json:"slot"`
+	At   time.Time `json:"at"`
+}
+
+// canaryProxyBlock makes the edge stop sending requests to a copy that refuses a connection, for a while, and
+// retry the request on another: a crashed canary loses its share at once, not at the next sweep. Only failed
+// connections count, so an app that answers 5xx is never taken out of its own route.
+const canaryProxyBlock = " {\n\tfail_duration 30s\n\tmax_fails 1\n\tlb_try_duration 5s\n}"
+
 // canarySlot is the slot a canary holds, "" for none.
 func (r *appRecord) canarySlot() string {
 	if r.Canary == nil {
@@ -93,7 +104,48 @@ func (r *Runtime) CloseCanary(_ context.Context, namespace, _, appID string) err
 		return err
 	}
 	return r.updateRecord(project, appID, func(record *appRecord) error {
+		if record.canaryRouted() {
+			record.CanaryClosed = &canaryClosed{Slot: record.Canary.Slot, At: time.Now()}
+		}
 		record.Canary = nil
+		return nil
+	})
+}
+
+// draining reports whether slot holds a closed canary the edge may still send requests to.
+func (r *Runtime) draining(record *appRecord, slot string, now time.Time) bool {
+	return record != nil && record.CanaryClosed != nil && record.CanaryClosed.Slot == slot && now.Before(record.CanaryClosed.At.Add(r.opts.AliasDrain))
+}
+
+// removeAfterDrain removes a closed canary's copies once the drain has passed. It reads the record when it fires:
+// a slot that serves or holds a canary or a deploy by then is left alone. A restart loses it; the standby sweeps
+// stamp and stop copies that run unrouted.
+func (r *Runtime) removeAfterDrain(project, appID, slot string, wait time.Duration) {
+	r.aliasWork.Add(1)
+	go func() {
+		defer r.aliasWork.Done()
+		time.Sleep(wait)
+		if err := r.removeDrained(context.Background(), project, appID, slot); err != nil {
+			r.warn("app %s: remove the closed canary's copies, the standby sweep will: %v", appID, err)
+		}
+	}()
+}
+
+func (r *Runtime) removeDrained(ctx context.Context, project, appID, slot string) error {
+	record, err := r.recordNow(project, appID)
+	if err != nil || record == nil {
+		return err
+	}
+	taken := record.liveSlot() == slot || record.canarySlot() == slot || (record.Pending != nil && record.Pending.Slot == slot)
+	if !taken {
+		if err := r.clearSlot(ctx, project, appID, slot); err != nil {
+			return err
+		}
+	}
+	return r.updateRecord(project, appID, func(record *appRecord) error {
+		if record.CanaryClosed != nil && record.CanaryClosed.Slot == slot {
+			record.CanaryClosed = nil
+		}
 		return nil
 	})
 }

@@ -138,7 +138,7 @@ type Runtime struct {
 	// limiterPullMu guards pulling the limiter image once.
 	limiterPullMu sync.Mutex
 	limiterPulled bool
-	// aliasWork counts the alias moves still waiting out their drain.
+	// aliasWork counts the alias moves and closed canaries' removals still waiting out their drain.
 	aliasWork sync.WaitGroup
 	// warn reports what an operator should know but a deploy survives; log.Printf unless a test says otherwise.
 	warn func(format string, args ...any)
