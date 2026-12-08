@@ -179,7 +179,7 @@ func TestArchivingKeepsLogicalDecoding(t *testing.T) {
 	}
 }
 
-const testDocumentWatcherImage = "docker.io/excalibase/excalibase-watcher-go@sha256:d22c859ef7ae3ae26b9d0f1d457109dad1bdb337ab1af5cb793201cd6f9d0157"
+const testDocumentWatcherImage = "docker.io/excalibase/excalibase-watcher-go@sha256:54d1e0f3402bd71e73da7e5000d3b416486e4ba591bf60b799d2382c0bb36216"
 
 func documentWatcherProvisioner(engine *fakeEngine) *DockerPostgreSQLProvisioner {
 	p := NewDockerPostgreSQLProvisioner(engine)
@@ -256,7 +256,7 @@ func TestTheDocumentWatcherImageCheckOnASingleHost(t *testing.T) {
 		t.Fatalf("err %v", err)
 	}
 	prov := watcherProvisioner(newFakeEngine())
-	prov.watcher.DocumentImage = "excalibase/excalibase-watcher-go@sha256:d22c859ef7ae3ae26b9d0f1d457109dad1bdb337ab1af5cb793201cd6f9d0157"
+	prov.watcher.DocumentImage = "excalibase/excalibase-watcher-go@sha256:54d1e0f3402bd71e73da7e5000d3b416486e4ba591bf60b799d2382c0bb36216"
 	if err := prov.DocumentWatcherImageSet(); err != nil {
 		t.Fatalf("a pinned image refused: %v", err)
 	}

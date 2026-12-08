@@ -16,7 +16,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 )
 
-const pinnedDocumentWatcher = "excalibase/excalibase-watcher-go:main-b1e6eae@sha256:" +
+const pinnedDocumentWatcher = "excalibase/excalibase-watcher-go:main-4c866e8@sha256:" +
 	"d22c859ef7ae3ae26b9d0f1d457109dad1bdb337ab1af5cb793201cd6f9d0157"
 
 func deployDocumentWatcher(t *testing.T) (*k8s.MockClient, *PostgreSQLProvisioner) {
@@ -117,7 +117,7 @@ func TestDocumentWatcherIsASecondReleaseBesideTheRowWatcher(t *testing.T) {
 		t.Fatalf("the document watcher lacks the label NATS admits: %v", labels)
 	}
 	image, _ := documents["image"].(map[string]interface{})
-	if image["repository"] != "excalibase/excalibase-watcher-go" || !strings.HasPrefix(image["tag"].(string), "main-b1e6eae@sha256:") {
+	if image["repository"] != "excalibase/excalibase-watcher-go" || !strings.HasPrefix(image["tag"].(string), "main-4c866e8@sha256:") {
 		t.Fatalf("image %v, want the pinned document watcher", image)
 	}
 }

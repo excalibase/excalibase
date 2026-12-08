@@ -12,7 +12,7 @@
 #
 # Sets: go-integration (testcontainers in the Go Integration shards) and, for the single-host boot
 # shards, single-host-fence, single-host-smoke (every smoke shard), single-host-gvisor and
-# single-host-mysql (the extras only that shard needs). Both of those also run apps.
+# single-host-mysql and single-host-documentdb (the extras only that shard needs). The first two also run apps.
 # References carry the same digests the code pins; the lists are read from those sources.
 set -eu
 
@@ -101,6 +101,18 @@ list_single_host_mysql() {
   sed -n 's/^ *image: \([^$ ]*\)$/\1/p' "$MYSQL_CATALOG"
 }
 
+# DocumentDB journeys (EXC-929): the major's database image and the gateway beside it from the catalog, the
+# Mongo client and the NATS client the journeys run. The documents watcher is in the smoke set (compose).
+list_single_host_documentdb() {
+  awk '$1 == "-" && $2 == "major:" { current = $3; gsub(/"/, "", current) }
+    $1 == "image:" && current == "17" { print $2 }
+    $1 == "documentDBGatewayImage:" { print $2 }' "$CATALOG"
+  # shellcheck disable=SC2016 # the pattern is literal text of the journey file
+  sed -n 's/^MONGO_IMAGE=$(mirror_ref \(.*\))$/\1/p' "$TESTS/documentdb-journey.sh"
+  # shellcheck disable=SC2016 # the pattern is literal text of the journey file
+  sed -n 's/^NATS_BOX=$(mirror_ref \(.*\))$/\1/p' "$TESTS/documentdb-realtime-journey.sh"
+}
+
 refs_of() {
   case "$1" in
     go-integration) list_go_integration ;;
@@ -108,6 +120,7 @@ refs_of() {
     single-host-smoke) list_single_host_smoke ;;
     single-host-gvisor) list_single_host_gvisor ;;
     single-host-mysql) list_single_host_mysql ;;
+    single-host-documentdb) list_single_host_documentdb ;;
     *) echo "unknown set: $1" >&2; exit 2 ;;
   esac | sed '/^$/d' | sort -u
 }

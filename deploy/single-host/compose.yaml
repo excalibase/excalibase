@@ -18,8 +18,8 @@ x-watcher-image: &watcher_image docker.io/excalibase/excalibase-watcher-go@sha25
 # The document watcher a DocumentDB project runs for realtime (EXC-929): a
 # watcher that knows document mode, admitted to the bus network beside the row
 # watcher. Provisioning refuses to start one without it.
-# watcher main-b1e6eae
-x-document-watcher-image: &document_watcher_image docker.io/excalibase/excalibase-watcher-go@sha256:d22c859ef7ae3ae26b9d0f1d457109dad1bdb337ab1af5cb793201cd6f9d0157
+# watcher main-4c866e8
+x-document-watcher-image: &document_watcher_image docker.io/excalibase/excalibase-watcher-go@sha256:54d1e0f3402bd71e73da7e5000d3b416486e4ba591bf60b799d2382c0bb36216
 # The networks the host firewall guards (EXC-683): their bridges drop new
 # connections to the host; the tenants' also drop metadata and private ranges.
 # Project networks with a route out or a host address are on bridges exnet<hash>, under
@@ -292,7 +292,7 @@ services:
       # Project watchers alone reach NATS on the bus network (EXC-612): the
       # row watcher and the document watcher (EXC-929), exactly provisioning's two.
       PROXY_CDC_NETWORK: excalibase-cdc
-      PROXY_CDC_IMAGES: docker.io/excalibase/excalibase-watcher-go@sha256:7b2f9feb21b2a92b34c3f7b136399c619d460bf5d296215b8662a7a334126d9e,docker.io/excalibase/excalibase-watcher-go@sha256:d22c859ef7ae3ae26b9d0f1d457109dad1bdb337ab1af5cb793201cd6f9d0157
+      PROXY_CDC_IMAGES: docker.io/excalibase/excalibase-watcher-go@sha256:7b2f9feb21b2a92b34c3f7b136399c619d460bf5d296215b8662a7a334126d9e,docker.io/excalibase/excalibase-watcher-go@sha256:54d1e0f3402bd71e73da7e5000d3b416486e4ba591bf60b799d2382c0bb36216
       # The one image that may hold NET_ADMIN, only in an app's network namespace, to cap its bandwidth (EXC-899).
       PROXY_LIMITER_IMAGES: ${APP_EGRESS_LIMITER_IMAGE:-}
       PROXY_NETNS_JOIN_IMAGES: ${DOCUMENTDB_ENABLED:+excalibase/documentdb-gateway:0.117.0@sha256:893e6085f202fa0c4b65f3205c84f9b343aa9defe978cf1650577040ef755e6c}
