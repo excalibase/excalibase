@@ -15,7 +15,6 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/authz"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
-	"github.com/excalibase/provisioning-poc/internal/routepolicy"
 )
 
 // A project's SSH tunnel switch (EXC-966). A tunnel is an internet entry to
@@ -128,7 +127,7 @@ var errSSHTunnelSwitchStaffOffOnly = errors.New("only an admin of the project ca
 // membership, which platform staff are not unless they also hold that role.
 func projectAdminMember(r *http.Request) bool {
 	access := custommw.ProjectAccessFromContext(r.Context())
-	return access != nil && access.Member != nil && routepolicy.RoleHolds(access.Member.Role, authz.DatabaseSetSSHTunnel)
+	return access.MemberMay(authz.DatabaseSetSSHTunnel)
 }
 
 // signedInSession reports whether a person's Studio session made the request,

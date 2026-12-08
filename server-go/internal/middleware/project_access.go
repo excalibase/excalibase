@@ -9,6 +9,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/iam/membership"
 	"github.com/excalibase/provisioning-poc/internal/orgguard"
 	"github.com/excalibase/provisioning-poc/internal/routepolicy"
 	"github.com/excalibase/provisioning-poc/internal/storage"
@@ -156,7 +157,21 @@ func (a *ProjectAccess) RoleAtLeast(minRole string) bool {
 	if a.PlatformAdmin {
 		return true
 	}
-	return a.Member != nil && auth.OrgRoleAtLeast(a.Member.Role, minRole)
+	return membership.GrantsOf(a.Member).AtLeast(minRole)
+}
+
+// MemberMay reports whether the caller's own membership holds the action.
+// Unlike May it gives a platform admin nothing for being one.
+func (a *ProjectAccess) MemberMay(action authz.Action) bool {
+	return a != nil && membership.GrantsOf(a.Member).Holds(action)
+}
+
+// MemberRole is the caller's stored org role, empty when they are not a member.
+func (a *ProjectAccess) MemberRole() string {
+	if a == nil {
+		return ""
+	}
+	return membership.GrantsOf(a.Member).Role
 }
 
 // WithProjectAccess carries access on ctx, as RequireProjectAccess does.
@@ -230,14 +245,14 @@ func resolveProjectAccess(ctx context.Context, user *domain.User, token *domain.
 	}
 	memberCtx, cancel := context.WithTimeout(ctx, accessLookupTimeout)
 	defer cancel()
-	member, err := orgStore.GetOrgMember(memberCtx, orgID, user.ID)
+	member, err := membership.Of(memberCtx, orgStore, orgID, user.ID)
 	if storage.IsUnavailable(err) {
 		return nil, err
 	}
 	if err != nil || member == nil {
 		return nil, nil
 	}
-	access.Member = member
+	access.Member = member.Row
 	return access, nil
 }
 

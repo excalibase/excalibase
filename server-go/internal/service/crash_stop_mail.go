@@ -10,12 +10,11 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/email"
+	"github.com/excalibase/provisioning-poc/internal/iam/membership"
 )
 
 // OrgMemberLister reads an organisation's members.
-type OrgMemberLister interface {
-	ListOrgMembers(ctx context.Context, orgID string) ([]*domain.OrgMember, error)
-}
+type OrgMemberLister interface{ membership.MemberLister }
 
 // CrashStopMail tells a project's organisation owners that an app was stopped
 // for crashing (EXC-839). A failure is logged and never stops the guard.
@@ -34,12 +33,12 @@ func NewCrashStopMail(members OrgMemberLister, sender email.Sender, from, fromNa
 func (m *CrashStopMail) AppStopped(ctx context.Context, inst *domain.DatabaseInstance, app *apphost.App, suspension *apphost.Suspension) {
 	ctx, cancel := context.WithTimeout(ctx, adminMailTimeout)
 	defer cancel()
-	members, err := m.members.ListOrgMembers(ctx, inst.OrgID)
+	members, err := membership.Members(ctx, m.members, inst.OrgID)
 	if err != nil {
 		log.Printf("crash stop mail: list owners of org %s: %v", inst.OrgID, err)
 		return
 	}
-	owners := ownerAddresses(members)
+	owners := membership.OwnerAddresses(members)
 	if len(owners) == 0 {
 		log.Printf("crash stop mail: org %s has no owner with an address", inst.OrgID)
 		return

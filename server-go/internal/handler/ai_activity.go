@@ -11,6 +11,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/authz"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/iam/membership"
 	"github.com/excalibase/provisioning-poc/internal/middleware"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/go-chi/chi/v5"
@@ -36,7 +37,7 @@ type ActivityRevokeStore interface {
 	ProjectAuditUsedToken(ctx context.Context, projectID, via, tokenHash string) (bool, error)
 	FindByTokenHash(ctx context.Context, hash string) (*domain.AccessToken, error)
 	DeleteToken(ctx context.Context, tokenHash string) error
-	GetOrgMember(ctx context.Context, orgID, userID string) (*domain.OrgMember, error)
+	membership.Getter
 	LogAudit(ctx context.Context, entry *domain.AuditEntry) error
 }
 
@@ -229,7 +230,7 @@ func (h *AIActivityHandler) mayRevokeMembersToken(w http.ResponseWriter, r *http
 	if access.PlatformAdmin {
 		return true
 	}
-	member, err := h.revokes.GetOrgMember(r.Context(), access.Instance.OrgID, token.UserID)
+	member, err := membership.Of(r.Context(), h.revokes, access.Instance.OrgID, token.UserID)
 	if err != nil {
 		log.Printf("ai activity: look up member: %v", err)
 		httpError(w, "revoke failed", http.StatusInternalServerError)
@@ -239,7 +240,7 @@ func (h *AIActivityHandler) mayRevokeMembersToken(w http.ResponseWriter, r *http
 		httpError(w, "the token's owner is not a member of this organization", http.StatusForbidden)
 		return false
 	}
-	if access.Member.Role != domain.OrgRoleOwner && auth.OrgRoleAtLeast(member.Role, domain.OrgRoleAdmin) {
+	if !membership.GrantsOf(access.Member).IsOwner() && member.AtLeast(domain.OrgRoleAdmin) {
 		httpError(w, "only an organization owner may revoke an owner's or admin's token", http.StatusForbidden)
 		return false
 	}
