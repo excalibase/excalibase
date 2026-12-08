@@ -7,7 +7,7 @@ import {
   type ContainerService,
   type ProjectContainer,
 } from './projectContainers';
-import { useFeatureEnabled } from '../hooks/useDeploymentMode';
+import { useAppHostingEnabled, useFeatureEnabled } from '../hooks/useDeploymentMode';
 import { useInstances } from '../hooks/useProvisioning';
 import type { DatabaseInstance } from '../types';
 
@@ -136,16 +136,25 @@ export function useDatabaseSiblings(databaseId: string, open: boolean): Siblings
     refetchOnMount: 'always',
   });
   const container = list.data ? containerOfDatabase(list.data, databaseId) : undefined;
+  // Apps are read only where the server hosts them; where it does not, no app reads the database.
+  const hosting = useAppHostingEnabled();
   const apps = useApps(
     container?.services.find((service) => service.kind === DATABASE)?.id ?? '',
-    flag.enabled && open,
+    flag.enabled && open && hosting.enabled,
   );
-  if (flag.isLoading || containers.isLoading) return { state: 'loading' };
+  if (flag.isLoading || containers.isLoading || hosting.isLoading) return { state: 'loading' };
   if (!flag.enabled || !containers.enabled) return { state: 'off' };
-  if (list.isError) return { state: 'error', retry: () => void list.refetch() };
+  const retry = () => {
+    void list.refetch();
+    if (instances.isError) void instances.refetch();
+    if (apps.isError) void apps.refetch();
+  };
+  if (list.isError || instances.isError || apps.isError) return { state: 'error', retry };
   if (!list.data || list.isFetching) return { state: 'loading' };
   if (!container) return { state: 'off' };
-  const databases = databasesOf(container.services, instances.data ?? []);
+  // The delete says which apps read the database and what its name is: both lists must be in.
+  if (!instances.data || (hosting.enabled && !apps.data)) return { state: 'loading' };
+  const databases = databasesOf(container.services, instances.data);
   const self = databases.find((database) => database.id === databaseId);
   const readers = self && apps.data ? appsReading(apps.data, self.databaseName) : [];
   const siblings = siblingsOf(container, databases, databaseId, readers);

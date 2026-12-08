@@ -330,3 +330,33 @@ func TestADeleteWithTheRightExpectationGoes(t *testing.T) {
 		t.Fatalf("a sibling stays and the page said so: %v", err)
 	}
 }
+
+// The expectation is checked at admission, before anything stops. After the stop a refusal would leave the
+// database paused with nothing scheduled, so scheduling never re-checks it.
+func TestSchedulingAfterTheStopDoesNotRefuseOnTheExpectation(t *testing.T) {
+	svc, store, _, _, second := legacyWithSecond(t)
+	row, _ := store.FindByProjectID(second)
+	row.Status, row.PauseReason = string(domain.StatusPaused), PauseReasonDeletion
+	if err := store.Update(row); err != nil {
+		t.Fatal(err)
+	}
+	stopped, err := svc.markPendingDeletion(context.Background(), second, DeprovisionOptions{ExpectLastDatabase: boolRef(true)})
+	if err != nil {
+		t.Fatalf("scheduling after the stop: %v", err)
+	}
+	if row, _ := store.FindByProjectID(second); row.Status != string(domain.StatusPendingDeletion) || stopped == nil {
+		t.Fatalf("row is %s, want it scheduled", row.Status)
+	}
+}
+
+// A due deletion refused because apps or sites are filed under the database shows the sibling that stays as the reason.
+func TestADueDeletionHeldByAppsShowsTheSiblingAsTheReason(t *testing.T) {
+	svc, store, _, legacy, second := legacyWithSecond(t)
+	schedule(t, svc, store, second)
+
+	svc.recordDeletionHold(second, &storage.DatabaseHoldsAppsError{ProjectID: second, HeldBy: legacy})
+
+	if row, _ := store.FindByProjectID(second); row.DeletionHeldBy != legacy {
+		t.Fatalf("deletionHeldBy %q, want %q", row.DeletionHeldBy, legacy)
+	}
+}

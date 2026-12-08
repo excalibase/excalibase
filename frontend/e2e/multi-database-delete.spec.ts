@@ -60,7 +60,7 @@ test.describe('more than one database per project', () => {
     await page.getByTestId('delete-project-btn').click();
     await expect(page.getByRole('heading', { name: 'Delete database ledger' })).toBeVisible();
     await expect(page.getByText(/What stays: the project shop/)).toBeVisible();
-    await expect(page.getByText(/its data, its end users, its files, its functions and its access rules/)).toBeVisible();
+    await expect(page.getByText(/its data, end users, files, functions, access rules, S3 keys, secrets, sign-in settings and public address/)).toBeVisible();
     await expect(page.getByPlaceholder('ledger')).toBeVisible();
     await expect(page.getByPlaceholder('db-2')).toHaveCount(0);
     await page.screenshot({ path: `${SHOTS_DIR}/multidb-del-6-two-delete.png` });

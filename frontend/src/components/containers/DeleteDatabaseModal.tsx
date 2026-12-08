@@ -26,7 +26,7 @@ function severalMessage(siblings: DatabaseSiblings, projectId: string): string {
     readers.length > 0 ? ` These apps read it and lose it: ${readers.join(', ')}.` : '';
   return (
     `This stops the database ${self.name} (${self.databaseName || projectId}, id ${projectId}) now and permanently deletes it after 7 days; an org owner can cancel until then. ` +
-    `What goes with it: its data, its end users, its files, its functions and its access rules. Its backups are kept for 14 days. ` +
+    `What goes with it: its data, end users, files, functions, access rules, S3 keys, secrets, sign-in settings and public address. Its backups are kept for 14 days. ` +
     `What stays: the project ${container.name}, its other databases (${names(others)}), its apps and its members.${reading} ` +
     `A database that still has apps or sites filed under it cannot be deleted while others stay: remove them first.`
   );

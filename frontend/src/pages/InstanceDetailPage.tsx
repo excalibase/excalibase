@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { serverErrorMessage } from '../utils/serverError';
-import { projectOperationMessage } from '../hooks/projectFollow';
+import { useDatabaseDeletion } from '../components/containers/useDatabaseDeletion';
 import { useParams, useNavigate } from 'react-router-dom';
-import { useInstance, useDeprovisionDatabase, useListBackups, useTriggerBackup, useLogs } from '../hooks/useProvisioning';
+import { useInstance, useListBackups, useTriggerBackup, useLogs } from '../hooks/useProvisioning';
 import { useCurrentMetrics } from '../hooks/useMetrics';
 import { useStudioV2 } from '../hooks/useDeploymentMode';
 import { tabBarLayout } from './phoneLayout';
@@ -45,19 +45,8 @@ export function InstanceDetailPage() {
   const { data: backupData, refetch: refetchBackups } = useListBackups(projectId!);
   const backups = Array.isArray(backupData?.backups) ? backupData.backups : [];
   const { data: logs, error: logsError } = useLogs(projectId!, 200, { since: '7d' });
-  const deprovision = useDeprovisionDatabase();
+  const { requestDelete, modal: deleteModal, deprovision } = useDatabaseDeletion(() => navigate('/instances'));
   const triggerBackup = useTriggerBackup();
-
-  const handleDelete = async () => {
-    if (confirm(`Delete ${projectId}? It is stopped now and permanently deleted after 7 days; an org owner can cancel until then.`)) {
-      try {
-        await deprovision.mutateAsync(projectId!);
-        navigate('/instances');
-      } catch (err) {
-        alert(projectOperationMessage(err, `${projectId} was not scheduled for deletion`));
-      }
-    }
-  };
 
   const external = publicTarget(endpoint);
   const publicAddress = external ? `${external.host}:${external.port}` : null;
@@ -72,6 +61,7 @@ export function InstanceDetailPage() {
 
   return (
     <div className="max-w-6xl mx-auto space-y-6">
+      {deleteModal}
       {/* Header */}
       <div className="flex items-start justify-between">
         <div className="flex items-center gap-3">
@@ -95,7 +85,7 @@ export function InstanceDetailPage() {
           <Button
             variant="danger"
             size="sm"
-            onClick={handleDelete}
+            onClick={() => void requestDelete(projectId!)}
             disabled={deprovision.isPending || isDeletionProtected(instance)}
             data-testid="deprovision-btn"
           >

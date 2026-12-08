@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/lib/pq"
+
+	"github.com/excalibase/provisioning-poc/internal/domain"
 )
 
 // siteLimitLockSpace keeps the per-project site count apart from other advisory locks.
@@ -60,6 +62,9 @@ func (s *PostgresStore) Create(ctx context.Context, site *Site, maxSites, maxSer
 	}
 	if siteKind(site) == KindServer && heldServer >= maxServerSites {
 		return ErrServerSiteLimitReached
+	}
+	if err := refuseLeavingProject(ctx, tx, site.ProjectID); err != nil {
+		return err
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO sites (id, project_id, name, hostname, kind, spa_fallback, created_by, created_at, updated_at, container_id)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, (SELECT container_id FROM database_instances WHERE project_id = $2))`,
@@ -295,4 +300,22 @@ func (s *PostgresStore) SetServerVisibleSecrets(ctx context.Context, projectID s
 		}
 	}
 	return tx.Commit()
+}
+
+// refuseLeavingProject reads the project's database row FOR SHARE, the last lock a create takes, so it waits for a
+// delete claim (which holds the row FOR UPDATE) and sees the status the claim set. A project with no database row
+// has nothing to leave. One read of the primary key.
+func refuseLeavingProject(ctx context.Context, tx *sql.Tx, projectID string) error {
+	var status string
+	err := tx.QueryRowContext(ctx, `SELECT status FROM database_instances WHERE project_id = $1 FOR SHARE`, projectID).Scan(&status)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read the project before filing a site: %w", err)
+	}
+	if status == string(domain.StatusPendingDeletion) || domain.IsDeletionStatus(status) {
+		return ErrProjectNotServing
+	}
+	return nil
 }

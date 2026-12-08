@@ -381,10 +381,6 @@ func (s *ProvisioningService) markPendingDeletion(ctx context.Context, projectID
 	if isProtected(inst) {
 		return nil, fmt.Errorf("%w for %s", ErrDeletionProtected, projectID)
 	}
-	// Again, after the stop: the project may have changed while the database was backed up.
-	if err := s.checkExpectedLast(ctx, inst, opts); err != nil {
-		return nil, err
-	}
 	// Again: an app deployed or resumed while the database was being backed
 	// up would otherwise serve through the whole grace period.
 	if err := s.stopWorkloads(ctx, projectID); err != nil {
@@ -647,13 +643,21 @@ func (s *ProvisioningService) RunDueDeletions(ctx context.Context) DeletionSweep
 // recordDeletionHold leaves on the row the sibling that keeps its due deletion from starting, so the API
 // and the Studio show why it waits. Starting the teardown, or cancelling it, clears it.
 func (s *ProvisioningService) recordDeletionHold(projectID string, err error) {
-	var held *storage.AppsNamespaceHeldError
+	var inNamespace *storage.AppsNamespaceHeldError
+	var withApps *storage.DatabaseHoldsAppsError
 	recorder, ok := s.store.(storage.DeletionHoldRecorder)
-	if !ok || !errors.As(err, &held) {
+	heldBy := ""
+	switch {
+	case errors.As(err, &inNamespace):
+		heldBy = inNamespace.HeldBy
+	case errors.As(err, &withApps):
+		heldBy = withApps.HeldBy
+	}
+	if !ok || heldBy == "" {
 		return
 	}
-	if err := recorder.RecordDeletionHeldBy(projectID, held.HeldBy); err != nil {
-		log.Printf("deletion sweep: record that %s waits for %s: %v", projectID, held.HeldBy, err)
+	if err := recorder.RecordDeletionHeldBy(projectID, heldBy); err != nil {
+		log.Printf("deletion sweep: record that %s waits for %s: %v", projectID, heldBy, err)
 	}
 }
 

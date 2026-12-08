@@ -28,6 +28,10 @@ interface World {
   listFails?: boolean;
   listCalls: number;
   listDelayMs?: number;
+  instancesFail?: boolean;
+  instancesHang?: boolean;
+  appsFail?: boolean;
+  appsHang?: boolean;
   services: { kind: string; id: string; name: string; status: string }[];
   apps: Record<string, unknown>[];
 }
@@ -53,6 +57,7 @@ function install() {
       return Promise.resolve({
         data: {
           deploymentMode: 'cloud',
+          appHosting: true,
           features: { projectcontainers: true, multidatabase: world.multi },
         },
       } as never);
@@ -66,10 +71,14 @@ function install() {
         );
       return Promise.resolve(listAnswer() as never);
     }
+    if (url === '/provision' && world.instancesHang) return new Promise(() => undefined);
+    if (url === '/provision' && world.instancesFail) return Promise.reject(new Error('down'));
     if (url === '/provision')
       return Promise.resolve({
         data: [instance('db-1', 'shop_db'), instance('db-2', 'ledger_db')],
       } as never);
+    if (url.endsWith('/apps/') && world.appsHang) return new Promise(() => undefined);
+    if (url.endsWith('/apps/') && world.appsFail) return Promise.reject(new Error('down'));
     if (url.endsWith('/apps/')) return Promise.resolve({ data: world.apps } as never);
     return Promise.reject(new Error(`unexpected GET ${url}`));
   });
@@ -129,7 +138,9 @@ describe('DeleteDatabaseModal', () => {
     expect(text).toContain('ledger_db');
     expect(text).toContain('shop');
     expect(text).toMatch(/What stays/);
-    expect(text).toMatch(/its data, its end users, its files, its functions and its access rules/);
+    expect(text).toMatch(
+      /its data, end users, files, functions, access rules, S3 keys, secrets, sign-in settings and public address/,
+    );
     expect(text).toMatch(/backups are kept for 14 days/);
     expect(text).not.toMatch(/files, apps and members stay/i);
     expect(text).toMatch(/its apps and its members/);
@@ -263,6 +274,32 @@ describe('DeleteDatabaseModal', () => {
     expect(screen.queryByPlaceholderText('ledger')).toBeNull();
     expect(await screen.findByText(/last database/)).toBeTruthy();
     expect(world.listCalls).toBeGreaterThan(0);
+  });
+
+  test('the name and the apps that read it are known before anything can be confirmed', async () => {
+    world.instancesHang = true;
+    open('db-2');
+    await waitFor(() => expect(world.listCalls).toBeGreaterThan(0));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(screen.getByTestId('delete-database-unknown')).toBeTruthy();
+    expect(screen.queryByPlaceholderText('ledger')).toBeNull();
+  });
+
+  test('the apps that read the database are known before anything can be confirmed', async () => {
+    world.appsHang = true;
+    open('db-2');
+    await waitFor(() => expect(world.listCalls).toBeGreaterThan(0));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(screen.getByTestId('delete-database-unknown')).toBeTruthy();
+    expect(screen.queryByPlaceholderText('ledger')).toBeNull();
+  });
+
+  test('a failed list of databases or apps is an error with a retry, not a confirmation', async () => {
+    world.appsFail = true;
+    open('db-2');
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(screen.queryByPlaceholderText('ledger')).toBeNull();
+    expect(screen.getByRole('button', { name: /Try again/ })).toBeTruthy();
   });
 
   test('the last database of a project says the apps, files and members go too', async () => {

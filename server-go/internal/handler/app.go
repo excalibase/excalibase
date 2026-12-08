@@ -755,7 +755,7 @@ func (h *AppHandler) writeStoreError(w http.ResponseWriter, err error) {
 	case errors.Is(err, apphost.ErrAppVersionConflict):
 		httpError(w, err.Error(), http.StatusPreconditionFailed)
 	case errors.Is(err, apphost.ErrAppLimitReached), errors.Is(err, apphost.ErrAppNameTaken),
-		errors.Is(err, apphost.ErrAppBusy):
+		errors.Is(err, apphost.ErrAppBusy), errors.Is(err, apphost.ErrProjectLeaving):
 		httpError(w, err.Error(), http.StatusConflict)
 	default:
 		httpError(w, safeError(err), http.StatusInternalServerError)
