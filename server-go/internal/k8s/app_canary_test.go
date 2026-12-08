@@ -9,6 +9,8 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 )
@@ -364,5 +366,49 @@ func TestCanaryPhase_EachStepNeedsTheOneBefore(t *testing.T) {
 	}
 	if err := c.OpenCanary(ctx, testNamespace, app.Name, app.ID, canaryDeployID, SlotGreen, time.Now()); err == nil {
 		t.Error("a live canary was opened again")
+	}
+}
+
+// A platform that dies right after the Service moved writes nothing more: the hold must be gone by then, or a Service
+// recreated later would take the version that serves for a canary.
+func TestFlip_TheCanaryHoldIsGoneBeforeTrafficMoves(t *testing.T) {
+	c, clientset := newLifecycleFakeClient()
+	convergeSlots(clientset)
+	app := fullApp()
+	green := openedCanary(t, c, app, time.Now().Add(time.Hour))
+	moved := false
+	clientset.PrependReactor("update", "services", func(k8stesting.Action) (bool, runtime.Object, error) {
+		moved = true
+		return false, nil, nil
+	})
+	clientset.PrependReactor("update", "deployments", func(k8stesting.Action) (bool, runtime.Object, error) {
+		if moved {
+			return true, nil, errors.New("the platform died")
+		}
+		return false, nil, nil
+	})
+	_ = c.FlipAppSlot(context.Background(), testNamespace, green, SlotGreen, time.Now().Add(time.Hour))
+	if !moved {
+		t.Fatal("traffic never moved")
+	}
+	if _, has := readSlotDeployment(t, c, app, SlotGreen).Annotations[canaryUntilAnnotation]; has {
+		t.Error("the slot that serves still claims to be a canary")
+	}
+}
+
+func TestFlip_AFlipThatNeverMovedLeavesTheCanaryItsHold(t *testing.T) {
+	c, clientset := newLifecycleFakeClient()
+	convergeSlots(clientset)
+	app := fullApp()
+	until := time.Now().Add(time.Hour).UTC()
+	green := openedCanary(t, c, app, until)
+	clientset.PrependReactor("update", "services", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, errors.New("api down")
+	})
+	if err := c.FlipAppSlot(context.Background(), testNamespace, green, SlotGreen, time.Now().Add(time.Hour)); err == nil {
+		t.Fatal("the flip reported success")
+	}
+	if got := readSlotDeployment(t, c, app, SlotGreen).Annotations[canaryUntilAnnotation]; got != until.Format(time.RFC3339) {
+		t.Errorf("canary-until = %q after a flip that never moved: the sweep would end a healthy canary", got)
 	}
 }
