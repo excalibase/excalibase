@@ -72,7 +72,7 @@ func TestPreviewBuild_ADeployThatFailsMakesThePreviewFailedWithItsReason(t *test
 	if len(previews.ready) != 0 {
 		t.Fatalf("a preview whose deploy failed went ready: %v", previews.ready)
 	}
-	if got := previews.failed["pv-id-1"]; got != "web did not become ready within 10m0s" {
+	if previews.failed["pv-id-1"] != "web did not become ready within 10m0s" {
 		t.Fatalf("failed = %v", previews.failed)
 	}
 	statuses := bed.provider.postedStatuses()

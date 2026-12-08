@@ -133,25 +133,9 @@ func (e *execution) reportAppPreview(ctx context.Context, result outcome) {
 	}
 	previews := service.apps.Previews
 	if result.status == StatusSucceeded {
-		if !e.previewDeployHealthy(ctx, result.deployID) {
-			return
+		if e.previewDeployHealthy(ctx, result.deployID) {
+			e.reportPreviewReady(ctx)
 		}
-		preview, err := previews.Ready(ctx, build.ProjectID, build.AppID, build.PreviewID, build.CommitSHA, build.ID)
-		if errors.Is(err, apppreviews.ErrNotBuilding) {
-			return
-		}
-		if err != nil {
-			log.Printf("app build %s: record the preview ready: %v", build.ID, err)
-			return
-		}
-		description := "Preview deployed"
-		if err := service.grantAppPreviewAccess(ctx, build); err != nil {
-			log.Printf("app build %s: set the preview's API access: %v", build.ID, err)
-			if !errors.Is(err, apppreviews.ErrRemoving) && !errors.Is(err, apppreviews.ErrNotFound) {
-				description = apiAccessNotApplied
-			}
-		}
-		service.postAppStatus(ctx, build, gitprovider.StatusSuccess, preview.URL(), description)
 		return
 	}
 	if service.dropPreviewOfDisconnectedApp(ctx, build) {
@@ -209,4 +193,26 @@ func (s *Service) dropPreviewOfDisconnectedApp(ctx context.Context, build *Build
 		return false
 	}
 	return true
+}
+
+// reportPreviewReady makes the preview ready, once its deploy is healthy, and posts its link on the commit. A preview that
+// is no longer building this build's commit was settled by someone else, and gets nothing more.
+func (e *execution) reportPreviewReady(ctx context.Context) {
+	service, build := e.dispatcher.service, e.build
+	preview, err := service.apps.Previews.Ready(ctx, build.ProjectID, build.AppID, build.PreviewID, build.CommitSHA, build.ID)
+	if errors.Is(err, apppreviews.ErrNotBuilding) {
+		return
+	}
+	if err != nil {
+		log.Printf("app build %s: record the preview ready: %v", build.ID, err)
+		return
+	}
+	description := "Preview deployed"
+	if err := service.grantAppPreviewAccess(ctx, build); err != nil {
+		log.Printf("app build %s: set the preview's API access: %v", build.ID, err)
+		if !errors.Is(err, apppreviews.ErrRemoving) && !errors.Is(err, apppreviews.ErrNotFound) {
+			description = apiAccessNotApplied
+		}
+	}
+	service.postAppStatus(ctx, build, gitprovider.StatusSuccess, preview.URL(), description)
 }
