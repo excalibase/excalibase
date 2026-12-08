@@ -58,29 +58,12 @@ func (s *ProvisioningService) afterRestart(ctx context.Context, what string, ste
 	}
 }
 
-// clusterHealthy is CloudNativePG saying the cluster is settled on the spec as it stands now: the operator has
-// observed the current generation (its Ready condition carries the generation it was set for), the phase is healthy
-// and every instance is ready. A replica cluster already reads healthy when its switch is written, so health alone
-// can be the state from before the operator saw the change.
+// clusterHealthy is CloudNativePG saying the cluster is settled: the phase is healthy and every instance is ready.
 func clusterHealthy(cluster *unstructured.Unstructured) bool {
 	phase, _, _ := unstructured.NestedString(cluster.Object, cnpgStatusField, statusPhaseField)
 	ready, _, _ := unstructured.NestedInt64(cluster.Object, cnpgStatusField, "readyInstances")
 	instances, found, _ := unstructured.NestedInt64(cluster.Object, "spec", cnpgInstancesField)
-	return phase == healthyClusterPhase && ready > 0 && (!found || ready == instances) && readyObserved(cluster)
-}
-
-// readyObserved is whether the Ready condition was set for the generation the cluster has now.
-func readyObserved(cluster *unstructured.Unstructured) bool {
-	conditions, _, _ := unstructured.NestedSlice(cluster.Object, cnpgStatusField, "conditions")
-	for _, entry := range conditions {
-		condition, ok := entry.(map[string]interface{})
-		if !ok || condition["type"] != "Ready" {
-			continue
-		}
-		observed, _ := condition["observedGeneration"].(int64)
-		return condition["status"] == "True" && observed == cluster.GetGeneration()
-	}
-	return false
+	return phase == healthyClusterPhase && ready > 0 && (!found || ready == instances)
 }
 
 // healthyClusterPhase is the phase CloudNativePG reports for a cluster with nothing left to do.
@@ -89,17 +72,40 @@ const healthyClusterPhase = "Cluster in healthy state"
 // statusPhaseField is where a Kubernetes object reports its phase.
 const statusPhaseField = "phase"
 
-// awaitHealthy waits until the promoted cluster is settled. Switching replica mode off makes CloudNativePG restart
-// the instance, and a database that has just left recovery can still be about to go down: the steps after it
-// (new passwords, the first backup) would meet that restart half way, and a backup that fails there is never
-// taken again. A cluster that cannot be read is not settled.
-func (s *ProvisioningService) awaitHealthy(ctx context.Context, replica *domain.DatabaseInstance) error {
+// replicaRestartGrace is how long a promoted cluster is given to show the restart CloudNativePG makes after the
+// switch before it is taken as not making one. Variable so a test need not wait.
+var replicaRestartGrace = 2 * time.Minute
+
+const postmasterStartSQL = "SELECT pg_postmaster_start_time()"
+
+// postmasterStart is when the database's server process started: a restart changes it, whoever made it and
+// whichever CloudNativePG version is running, which no field of the Cluster says on every version.
+func (s *ProvisioningService) postmasterStart(ctx context.Context, replica *domain.DatabaseInstance) (string, error) {
+	return s.queryPrimary(ctx, replica, postmasterStartSQL)
+}
+
+// awaitSettled waits until the promoted cluster has settled after the switch. Switching replica mode off makes
+// CloudNativePG restart the instance, and a database that has just left recovery can still be about to go down:
+// the steps after it (new passwords, the first backup) would meet that restart half way, and a backup that fails
+// there is never taken again. Settled is healthy, and either the server process has started again since before
+// the switch (before), or the cluster was seen leaving the healthy phase and returning, or the grace passed with
+// neither, which is a restart that never came. The restart may already be over when this first looks.
+func (s *ProvisioningService) awaitSettled(ctx context.Context, replica *domain.DatabaseInstance, before string) error {
 	ctx, cancel := context.WithTimeout(ctx, replicaPromoteWait)
 	defer cancel()
+	graceEnds := time.Now().Add(replicaRestartGrace)
+	sawUnsettled := false
 	for {
 		cluster, err := s.k8sClient.GetCRD(ctx, k8s.CNPGClusterGVR, replica.Namespace, replica.Infra.PostgresCluster())
-		if err == nil && clusterHealthy(cluster) {
-			return nil
+		healthy := err == nil && clusterHealthy(cluster)
+		sawUnsettled = sawUnsettled || !healthy
+		if healthy {
+			started, startErr := s.postmasterStart(ctx, replica)
+			restarted := before != "" && started != before
+			if startErr == nil && (restarted || sawUnsettled || time.Now().After(graceEnds)) {
+				return nil
+			}
+			err = startErr
 		}
 		select {
 		case <-ctx.Done():

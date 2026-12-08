@@ -665,9 +665,7 @@ func markClusterHealthy(obj *unstructured.Unstructured) {
 		"phase":          "Cluster in healthy state",
 		"currentPrimary": obj.GetName() + "-1",
 		"readyInstances": int64(1),
-		conditionsField:  []interface{}{map[string]interface{}{"type": readyConditionType, statusField: "True", "observedGeneration": int64(1)}},
 	}, "status")
-	obj.SetGeneration(1)
 }
 
 // markMySQLClusterHealthy stamps what MOCO reports for a serving cluster.
@@ -1711,10 +1709,4 @@ func isReplicaCluster(obj *unstructured.Unstructured) bool {
 const (
 	metadataField   = "metadata"
 	mockClusterKind = "Cluster"
-)
-
-// readyConditionType is the condition CloudNativePG sets once a cluster serves.
-const (
-	readyConditionType = "Ready"
-	conditionsField    = "conditions"
 )

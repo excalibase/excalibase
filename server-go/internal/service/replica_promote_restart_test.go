@@ -65,9 +65,7 @@ type healingKube struct {
 	*k8s.MockClient
 	switched    atomic.Bool
 	unhealthy   atomic.Int32
-	unobserved  atomic.Int32
 	leftAtFirst atomic.Int32
-	leftUnseen  atomic.Int32
 	ran         atomic.Bool
 }
 
@@ -81,11 +79,6 @@ func (k *healingKube) GetCRD(ctx context.Context, gvr schema.GroupVersionResourc
 	if err == nil && k.switched.Load() && k.unhealthy.Add(-1) >= 0 {
 		cluster = cluster.DeepCopy()
 		_ = unstructured.SetNestedField(cluster.Object, "Waiting for the instances to become active", "status", "phase")
-	} else if err == nil && k.switched.Load() && k.unobserved.Add(-1) >= 0 {
-		// Healthy, every instance ready, but the operator has not yet looked at the spec just written.
-		cluster = cluster.DeepCopy()
-		_ = unstructured.SetNestedField(cluster.Object, int64(2), "metadata", "generation")
-		_ = unstructured.SetNestedSlice(cluster.Object, []interface{}{map[string]interface{}{"type": "Ready", "status": "True", "observedGeneration": int64(1)}}, "status", "conditions")
 	}
 	return cluster, err
 }
@@ -93,7 +86,6 @@ func (k *healingKube) GetCRD(ctx context.Context, gvr schema.GroupVersionResourc
 func (k *healingKube) ExecInPodStdin(ctx context.Context, namespace, pod, container string, cmd []string, stdin string) (string, error) {
 	if k.ran.CompareAndSwap(false, true) {
 		k.leftAtFirst.Store(max(k.unhealthy.Load(), 0))
-		k.leftUnseen.Store(max(k.unobserved.Load(), 0))
 	}
 	return k.MockClient.ExecInPodStdin(ctx, namespace, pod, container, cmd, stdin)
 }
@@ -161,19 +153,72 @@ func TestPromoteReplica_RetriesOnTheVerifiersUnavailableErrorOnly(t *testing.T) 
 	}
 }
 
-// A replica cluster already reads healthy and fully ready when its switch is written, so health alone can be the
-// state from before the operator saw the change: the promotion waits for the operator to have observed the
-// generation it wrote.
-func TestPromoteReplica_WaitsUntilTheOperatorHasObservedTheSwitch(t *testing.T) {
+// startClock answers pg_postmaster_start_time: the first answer (taken before the switch) is the old start, and the
+// one after changes at the given read, which is the restart. Statements that run before that change are counted.
+type startClock struct {
+	reads    atomic.Int32
+	changeAt int32
+	early    atomic.Int32
+}
+
+func (c *startClock) answer(cmd []string) (string, error) {
+	line := strings.Join(cmd, " ")
+	if strings.Contains(line, "pg_is_in_recovery") {
+		return "f\n", nil
+	}
+	if strings.Contains(line, "pg_postmaster_start_time") {
+		if c.reads.Add(1) >= c.changeAt {
+			return "2026-12-08 07:00:00+00\n", nil
+		}
+		return "2026-12-08 06:00:00+00\n", nil
+	}
+	return "", nil
+}
+
+func (c *startClock) statement(string) (string, error) {
+	if c.reads.Load() < c.changeAt {
+		c.early.Add(1)
+	}
+	return "", nil
+}
+
+func promotableWithClock(t *testing.T, changeAt int32, grace time.Duration) (*promotable, *startClock) {
+	t.Helper()
 	p := newPromotable(t)
-	replicaPromoteWait = 5 * time.Second
-	kube := &healingKube{MockClient: p.kube}
-	kube.unobserved.Store(8)
-	p.svc.k8sClient = kube
+	replicaPromoteWait, replicaRestartGrace = 5*time.Second, grace
+	t.Cleanup(func() { replicaRestartGrace = time.Millisecond })
+	clock := &startClock{changeAt: changeAt}
+	p.kube.ExecAnswer, p.kube.ExecAnswerStdin = clock.answer, clock.statement
+	return p, clock
+}
+
+// The restart can be over before the wait first looks: the start time recorded before the switch is what shows it.
+func TestPromoteReplica_SeesARestartThatWasOverBeforeItLooked(t *testing.T) {
+	p, clock := promotableWithClock(t, 2, time.Hour)
+	if _, err := p.promote(t); err != nil {
+		t.Fatalf("the wait did not see the restart that had already happened: %v", err)
+	}
+	if clock.early.Load() > 0 {
+		t.Error("a statement ran before the restart")
+	}
+}
+
+// The restart can come after the wait first looks: the cluster reads healthy and ready, as a replica's does, and
+// nothing runs until the server process has started again.
+func TestPromoteReplica_WaitsForARestartThatComesLater(t *testing.T) {
+	p, clock := promotableWithClock(t, 6, time.Hour)
 	if _, err := p.promote(t); err != nil {
 		t.Fatal(err)
 	}
-	if left := kube.leftUnseen.Load(); left > 0 {
-		t.Errorf("a statement ran on a cluster whose newest spec the operator had not observed (%d reads were left)", left)
+	if clock.early.Load() > 0 {
+		t.Errorf("%d statements ran before the server process restarted", clock.early.Load())
+	}
+}
+
+// A restart that never comes is not waited for for ever: after the grace the promotion goes on.
+func TestPromoteReplica_GoesOnAfterTheGraceWhenNoRestartCame(t *testing.T) {
+	p, _ := promotableWithClock(t, 1<<30, 30*time.Millisecond)
+	if _, err := p.promote(t); err != nil {
+		t.Fatalf("the promotion waited for a restart that never came: %v", err)
 	}
 }

@@ -215,13 +215,16 @@ func (s *ProvisioningService) promoteInCluster(ctx context.Context, replica, sou
 			return err
 		}
 	}
+	// Before the switch, so a restart that is over by the time anything looks is still seen. A replica that cannot
+	// say leaves "", and the wait then rests on the cluster's phase and the grace.
+	startedBefore, _ := s.postmasterStart(ctx, replica)
 	if err := s.switchClusterOff(ctx, replica, source, access, backup); err != nil {
 		return fmt.Errorf("switch the replica cluster off: %w", err)
 	}
 	if err := s.awaitWritable(ctx, replica); err != nil {
 		return err
 	}
-	if err := s.awaitHealthy(ctx, replica); err != nil {
+	if err := s.awaitSettled(ctx, replica, startedBefore); err != nil {
 		return err
 	}
 	// Only now: a source that lost the login before the promotion would have starved a replica that was still
