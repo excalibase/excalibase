@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/features"
@@ -23,6 +24,12 @@ func strategyOf(deploy *apphost.Deploy) apphost.StrategyReport {
 		return *report.Strategy
 	}
 	return apphost.StrategyReport{Kind: apphost.StrategyCanary}
+}
+
+// withoutPromote is the report of a promote that ended in phase.
+func withoutPromote(strategy apphost.StrategyReport, phase, failure string) apphost.StrategyReport {
+	strategy.Phase, strategy.PromoteAt, strategy.PromoteVersion, strategy.PromoteName, strategy.PromoteError = phase, nil, 0, "", failure
+	return strategy
 }
 
 // promoting is true for a canary whose promote was accepted and has not ended.
@@ -102,6 +109,10 @@ func (s *AppDeployService) promoteStep(ctx context.Context, accepted *apphost.De
 		}
 		return false
 	}
+	if unread := err != nil && !errors.Is(err, ErrCanaryNotRunning); unread && time.Now().Before(s.promoteLimit(deploy)) {
+		log.Printf("promote %s: read its canary, left for the next sweep: %v", deploy.ID, err)
+		return false
+	}
 	if err == nil {
 		err = s.mayPromote(ctx, app, deploy)
 	}
@@ -112,6 +123,11 @@ func (s *AppDeployService) promoteStep(ctx context.Context, accepted *apphost.De
 		s.endPromote(ctx, deploy, run, err)
 	}
 	return err == nil
+}
+
+// promoteLimit is when a promote whose canary still cannot be read is given up.
+func (s *AppDeployService) promoteLimit(deploy *apphost.Deploy) time.Time {
+	return strategyOf(deploy).PromoteAt.Add(deploy.Config.DeployTimeout(s.timeout) + preparedSlotGrace)
 }
 
 // mayPromote asks again what was asked when the promote was accepted: the copies took a while to come up.
@@ -130,12 +146,12 @@ func (s *AppDeployService) mayPromote(ctx context.Context, app *apphost.App, dep
 func (s *AppDeployService) endPromote(ctx context.Context, deploy *apphost.Deploy, run slotDeploy, cause error) {
 	log.Printf(logPromote, deploy.ID, cause)
 	if run.plan.canary != nil {
+		run.workload = nil // nothing to make copies from: they are only taken away
 		if err := s.scaleCanary(ctx, deploy, run, run.plan.canary.copies); err != nil {
 			log.Printf("promote %s: scale the canary back: %v", deploy.ID, err)
 		}
 	}
-	strategy := strategyOf(deploy)
-	strategy.Phase, strategy.PromoteAt, strategy.PromoteVersion, strategy.PromoteError = apphost.PhaseCanary, nil, 0, promoteFailure(cause)
+	strategy := withoutPromote(strategyOf(deploy), apphost.PhaseCanary, promoteFailure(cause))
 	if err := s.deploys.UpdateReport(deploy.ID, reportWithStrategy(deploy, strategy)); err != nil {
 		log.Printf("promote %s: report why it ended: %v", deploy.ID, err)
 	}
