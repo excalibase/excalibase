@@ -162,7 +162,7 @@ func TestTwoOrgsWithTheSamePolicyIdEachGetTheirOwnForm(t *testing.T) {
 	if !allowed(wide(orgA), "app:Deploy", "project/prj-a/app/x") || allowed(wide(orgB), "app:Deploy", "project/prj-a/app/x") {
 		t.Error("an org was decided with the other org's statements")
 	}
-	if again := get("org-b", allowEverything, true); again != orgB {
+	if get("org-b", allowEverything, true) != orgB {
 		t.Error("org B's second lookup did not reuse its own form")
 	}
 }
