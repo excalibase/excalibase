@@ -11,6 +11,8 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 )
 
+const logPromote = "promote %s: %v"
+
 // errPromoteMoved: the canary serves everything but the promote was not recorded. The deploy stays promoting, and the
 // next sweep records it.
 var errPromoteMoved = errors.New("traffic moved to the canary but the promote was not recorded")
@@ -86,7 +88,7 @@ func (s *AppDeployService) promoteStep(ctx context.Context, accepted *apphost.De
 	defer release()
 	app, err := s.lookupApp(accepted.ProjectID, accepted.AppID)
 	if err != nil {
-		log.Printf("promote %s: %v", accepted.ID, err)
+		log.Printf(logPromote, accepted.ID, err)
 		return false
 	}
 	deploy, err := s.deployByID(app, accepted.ID)
@@ -96,7 +98,7 @@ func (s *AppDeployService) promoteStep(ctx context.Context, accepted *apphost.De
 	run, err := s.liveCanaryRun(ctx, app, deploy)
 	if errors.Is(err, errCanaryServes) {
 		if err := s.recordLanded(app, deploy); err != nil {
-			log.Printf("promote %s: %v", deploy.ID, err)
+			log.Printf(logPromote, deploy.ID, err)
 		}
 		return false
 	}
@@ -126,7 +128,7 @@ func (s *AppDeployService) mayPromote(ctx context.Context, app *apphost.App, dep
 // endPromote puts a promote that did not finish back to a running canary at its own count, and says why. The caller
 // holds the app's lease.
 func (s *AppDeployService) endPromote(ctx context.Context, deploy *apphost.Deploy, run slotDeploy, cause error) {
-	log.Printf("promote %s: %v", deploy.ID, cause)
+	log.Printf(logPromote, deploy.ID, cause)
 	if run.plan.canary != nil {
 		if err := s.scaleCanary(ctx, deploy, run, run.plan.canary.copies); err != nil {
 			log.Printf("promote %s: scale the canary back: %v", deploy.ID, err)
