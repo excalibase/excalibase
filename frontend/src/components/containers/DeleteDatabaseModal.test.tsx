@@ -25,10 +25,27 @@ const instance = (id: string, databaseName: string) => ({
 
 interface World {
   multi: boolean;
+  listFails?: boolean;
+  listCalls: number;
+  listDelayMs?: number;
   services: { kind: string; id: string; name: string; status: string }[];
   apps: Record<string, unknown>[];
 }
 let world: World;
+
+const listAnswer = () => ({
+  data: [
+    {
+      id: 'prj-1',
+      orgId: 'o1',
+      name: 'shop',
+      status: 'ACTIVE',
+      namespace: 'n',
+      createdAt: 'x',
+      services: world.services,
+    },
+  ],
+});
 
 function install() {
   vi.mocked(api.get).mockImplementation((url: string) => {
@@ -41,19 +58,13 @@ function install() {
       } as never);
     }
     if (url === '/projects') {
-      return Promise.resolve({
-        data: [
-          {
-            id: 'prj-1',
-            orgId: 'o1',
-            name: 'shop',
-            status: 'ACTIVE',
-            namespace: 'n',
-            createdAt: 'x',
-            services: world.services,
-          },
-        ],
-      } as never);
+      world.listCalls += 1;
+      if (world.listFails) return Promise.reject(new Error('down'));
+      if (world.listDelayMs)
+        return new Promise((resolve) =>
+          setTimeout(() => resolve(listAnswer() as never), world.listDelayMs),
+        );
+      return Promise.resolve(listAnswer() as never);
     }
     if (url === '/provision')
       return Promise.resolve({
@@ -92,7 +103,7 @@ const two = [
 describe('DeleteDatabaseModal', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    world = { multi: true, services: two, apps: [] };
+    world = { multi: true, services: two, apps: [], listCalls: 0 };
     install();
   });
 
@@ -112,13 +123,16 @@ describe('DeleteDatabaseModal', () => {
 
   test('several databases: names which database goes and what stays, and asks for the database name', async () => {
     open('db-2');
-    await waitFor(() => expect(screen.queryByText(LEGACY_MESSAGE)).toBeNull());
+    await screen.findByPlaceholderText('ledger');
     const text = document.body.textContent ?? '';
     expect(text).toContain('Delete database ledger');
     expect(text).toContain('ledger_db');
     expect(text).toContain('shop');
-    expect(text).toMatch(/stays/);
-    expect(text).toMatch(/apps, files and members/);
+    expect(text).toMatch(/What stays/);
+    expect(text).toMatch(/its data, its end users, its files, its functions and its access rules/);
+    expect(text).toMatch(/backups are kept for 14 days/);
+    expect(text).not.toMatch(/files, apps and members stay/i);
+    expect(text).toMatch(/its apps and its members/);
     expect(screen.getByPlaceholderText('ledger')).toBeTruthy();
     expect(screen.queryByPlaceholderText('db-2')).toBeNull();
   });
@@ -154,7 +168,101 @@ describe('DeleteDatabaseModal', () => {
       },
     ];
     open('db-2');
-    expect(await screen.findByText(/read it: web/)).toBeTruthy();
+    expect(await screen.findByText(/read it and lose it: web/)).toBeTruthy();
+  });
+
+  test('a sibling already being deleted does not stay: deleting the other says it is the last database', async () => {
+    world.services = [two[0], { ...(two[1] as object), status: 'DELETING' } as never, two[2]];
+    const onConfirm = open('db-1');
+    expect(await screen.findByText(/last database/)).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/The project shop stays/);
+    fireEvent.change(screen.getByPlaceholderText('db-1'), { target: { value: 'db-1' } });
+    fireEvent.click(screen.getByRole('button', { name: /Delete Project/ }));
+    expect(onConfirm).toHaveBeenCalledWith({ lastDatabase: true });
+  });
+
+  test('several databases: tells the server it is not the last', async () => {
+    const onConfirm = open('db-2');
+    fireEvent.change(await screen.findByPlaceholderText('ledger'), { target: { value: 'ledger' } });
+    fireEvent.click(screen.getByRole('button', { name: /Delete database/ }));
+    expect(onConfirm).toHaveBeenCalledWith({ lastDatabase: false });
+  });
+
+  test('the flag off: says nothing of the other databases', async () => {
+    world.multi = false;
+    const onConfirm = open('db-2');
+    fireEvent.change(await screen.findByPlaceholderText('db-2'), { target: { value: 'db-2' } });
+    fireEvent.click(screen.getByRole('button', { name: /Delete Project/ }));
+    expect(onConfirm).toHaveBeenCalledWith({});
+  });
+
+  test('while the project is loading nothing can be confirmed', async () => {
+    vi.mocked(api.get).mockImplementation((url: string) => {
+      if (url === '/config')
+        return Promise.resolve({
+          data: {
+            deploymentMode: 'cloud',
+            features: { projectcontainers: true, multidatabase: true },
+          },
+        } as never);
+      return new Promise(() => undefined);
+    });
+    open('db-2');
+    expect(await screen.findByTestId('delete-database-unknown')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /^Delete/ })).toBeNull();
+    expect(screen.queryByPlaceholderText('db-2')).toBeNull();
+  });
+
+  test('when the project cannot be read: an error and a retry, no confirmation', async () => {
+    world.listFails = true;
+    open('db-2');
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(screen.queryByPlaceholderText('db-2')).toBeNull();
+    world.listFails = false;
+    const before = world.listCalls;
+    fireEvent.click(screen.getByRole('button', { name: /Try again/ }));
+    expect(await screen.findByPlaceholderText('ledger')).toBeTruthy();
+    expect(world.listCalls).toBeGreaterThan(before);
+  });
+
+  test('the project is read afresh when the modal opens, not taken from a minute ago', async () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: 60_000 } },
+    });
+    client.setQueryData(
+      ['project-containers'],
+      [
+        {
+          id: 'prj-1',
+          orgId: 'o1',
+          name: 'shop',
+          status: 'ACTIVE',
+          namespace: 'n',
+          createdAt: 'x',
+          services: [two[0], two[1], two[2]],
+        },
+      ],
+    );
+    world.services = [two[1], two[2]];
+    world.listDelayMs = 150;
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <DeleteDatabaseModal
+            open
+            project={{ projectId: 'db-2', projectName: 'db-2' } as DatabaseInstance}
+            legacyMessage={LEGACY_MESSAGE}
+            onClose={() => undefined}
+            onConfirm={vi.fn()}
+            loading={false}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(world.listCalls).toBeGreaterThan(0));
+    expect(screen.queryByPlaceholderText('ledger')).toBeNull();
+    expect(await screen.findByText(/last database/)).toBeTruthy();
+    expect(world.listCalls).toBeGreaterThan(0);
   });
 
   test('the last database of a project says the apps, files and members go too', async () => {

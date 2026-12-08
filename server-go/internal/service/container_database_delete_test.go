@@ -285,3 +285,48 @@ func TestADatabaseWhoseContainerCannotBeReadIsOrderedLast(t *testing.T) {
 		t.Fatalf("order %s, %s: want the unread one last", got[0].ProjectID, got[1].ProjectID)
 	}
 }
+
+// EXC-946: Studio says whether it told the user this is the project's last database. A delete that finds
+// otherwise is refused, so a stale page never deletes a project it described as staying.
+func TestADeleteTellingItIsNotTheLastDatabaseIsRefusedWhenNoSiblingStays(t *testing.T) {
+	svc, store, _, legacy, second := legacyWithSecond(t)
+	secondRow, _ := store.FindByProjectID(second)
+	secondRow.Status = string(domain.StatusDeleting)
+	if err := store.Update(secondRow); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := svc.ScheduleDeletion(context.Background(), legacy, DeprovisionOptions{ExpectLastDatabase: boolRef(false)})
+	if !errors.Is(err, ErrDatabasesChanged) {
+		t.Fatalf("a sibling already being deleted does not stay: got %v, want ErrDatabasesChanged", err)
+	}
+	if row, _ := store.FindByProjectID(legacy); row.Status != rowActive {
+		t.Fatalf("a refused delete moved the row to %s", row.Status)
+	}
+}
+
+func TestADeleteTellingItIsTheLastDatabaseIsRefusedWhileASiblingStays(t *testing.T) {
+	svc, store, _, _, second := legacyWithSecond(t)
+
+	_, err := svc.ScheduleDeletion(context.Background(), second, DeprovisionOptions{ExpectLastDatabase: boolRef(true)})
+	if !errors.Is(err, ErrDatabasesChanged) {
+		t.Fatalf("got %v, want ErrDatabasesChanged", err)
+	}
+	if row, _ := store.FindByProjectID(second); row.Status != rowActive {
+		t.Fatalf("a refused delete moved the row to %s", row.Status)
+	}
+}
+
+func TestADeleteThatSaysNothingOfTheLastDatabaseIsAsItWas(t *testing.T) {
+	svc, _, _, _, second := legacyWithSecond(t)
+	if _, err := svc.ScheduleDeletion(context.Background(), second, DeprovisionOptions{}); err != nil && errors.Is(err, ErrDatabasesChanged) {
+		t.Fatalf("no expectation was given: %v", err)
+	}
+}
+
+func TestADeleteWithTheRightExpectationGoes(t *testing.T) {
+	svc, _, _, _, second := legacyWithSecond(t)
+	if _, err := svc.ScheduleDeletion(context.Background(), second, DeprovisionOptions{ExpectLastDatabase: boolRef(false)}); errors.Is(err, ErrDatabasesChanged) {
+		t.Fatalf("a sibling stays and the page said so: %v", err)
+	}
+}

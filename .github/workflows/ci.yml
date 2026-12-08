@@ -186,6 +186,10 @@ jobs:
               - 'server-go/internal/features/**'
             readreplicas:
               - 'server-go/internal/service/replica_*'
+              - 'server-go/internal/service/container_database*'
+              - 'server-go/internal/service/multi_database_live_test.go'
+              - 'server-go/internal/storage/postgres/pg_apps_namespace_guard.go'
+              - 'server-go/internal/storage/postgres/pg_container_database.go'
               - 'server-go/internal/service/read_replica*'
               - 'server-go/internal/service/provisioning_failure_live_test.go'
               - 'server-go/internal/service/backup_plugin_live_test.go'

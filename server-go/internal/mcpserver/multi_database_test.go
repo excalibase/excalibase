@@ -19,6 +19,10 @@ const (
 		`{"kind":"app","id":"web","name":"web","status":"RUNNING"}]}]`
 	oneDatabase = `[{"id":"prj-abcdefghijkl","orgId":"o","name":"shop","status":"ACTIVE","services":[` +
 		`{"kind":"database","id":"proj-db000001","name":"shop","status":"ACTIVE"}]}]`
+	// one database and an app: the project holds two services, but only one database, so nothing about it changes
+	oneDatabaseWithApp = `[{"id":"prj-abcdefghijkl","orgId":"o","name":"shop","status":"ACTIVE","services":[` +
+		`{"kind":"database","id":"proj-db000001","name":"shop","status":"ACTIVE"},` +
+		`{"kind":"app","id":"web","name":"web","status":"RUNNING"}]}]`
 	provisionRows = `[{"projectId":"proj-db000001","projectName":"shop","status":"ACTIVE","orgId":"o","databaseName":"shop_db"},` +
 		`{"projectId":"proj-db000002","projectName":"ledger","status":"ACTIVE","orgId":"o","databaseName":"ledger_db"}]`
 )
@@ -65,7 +69,7 @@ func TestListProjects_IsUnchangedForOneDatabaseOrTheFlagOff(t *testing.T) {
 
 	one := newFakeRoutes()
 	one.on(http.MethodGet, "/api/provision/", 200, provisionRows)
-	one.on(http.MethodGet, "/api/projects", 200, oneDatabase)
+	one.on(http.MethodGet, "/api/projects", 200, oneDatabaseWithApp)
 	got := structured(t, callTool(t, multiSession(t, one, features.ProjectContainers, features.MultiDatabase), "list_projects", map[string]any{}))
 	for _, entry := range got["projects"].([]any) {
 		if _, has := entry.(map[string]any)["database"]; has {
@@ -173,5 +177,49 @@ func TestAddProjectDatabase_SaysTheSingleHostGap(t *testing.T) {
 	out := structured(t, callTool(t, cs, "add_project_database", map[string]any{"project_id": testContainer, "name": "ledger", "database_type": "POSTGRESQL"}))
 	if note, _ := out["singleHostNote"].(string); !strings.Contains(note, "share one network") {
 		t.Errorf("answer = %v", out)
+	}
+}
+
+// A write that worked is never answered as a failure: the database's name is looked up before the write, and a
+// lookup that fails runs nothing, so an agent never retries an INSERT that went in.
+func TestWritesLookTheDatabaseUpBeforeRunningAndRunNothingWhenItFails(t *testing.T) {
+	for _, projects := range []string{oneDatabase, twoDatabases} {
+		for name, call := range map[string]struct {
+			tool string
+			args map[string]any
+			path string
+		}{
+			"execute_sql":     {"execute_sql", map[string]any{"project_id": ledgerDatabase, "query": "INSERT INTO t VALUES (1)"}, "/api/schema/" + ledgerDatabase + "/query"},
+			"apply_migration": {"apply_migration", map[string]any{"project_id": ledgerDatabase, "name": "add_t", "sql": "CREATE TABLE t (id int)"}, "/api/provision/" + ledgerDatabase + "/migrations/"},
+		} {
+			routes := newFakeRoutes()
+			routes.on(http.MethodPost, call.path, 200, `{"command":"INSERT","affectedRows":1}`)
+			routes.on(http.MethodGet, "/api/projects", 500, `{"error":"boom"}`)
+			cs := multiSession(t, routes, features.ProjectContainers, features.MultiDatabase)
+			if res := callTool(t, cs, call.tool, call.args); !res.IsError {
+				t.Errorf("%s: answered although the name could not be read", name)
+			}
+			for _, made := range routes.calls {
+				if made.Method == http.MethodPost {
+					t.Errorf("%s ran the write (%s %s) before the name was known (%s)", name, made.Method, made.Path, projects[:20])
+				}
+			}
+		}
+	}
+}
+
+func TestAWriteThatWorkedIsAnsweredAsSuccessWhateverComesAfter(t *testing.T) {
+	routes := newFakeRoutes()
+	routes.on(http.MethodPost, "/api/schema/"+ledgerDatabase+"/query", 200, `{"command":"INSERT","affectedRows":1}`)
+	routes.on(http.MethodGet, "/api/projects", 200, twoDatabases)
+	cs := multiSession(t, routes, features.ProjectContainers, features.MultiDatabase)
+	res := callTool(t, cs, "execute_sql", map[string]any{"project_id": ledgerDatabase, "query": "INSERT INTO t VALUES (1)"})
+	if res.IsError {
+		t.Fatalf("a write that went in was answered as an error: %v", res.Content)
+	}
+	for i, made := range routes.calls {
+		if made.Method == http.MethodGet && made.Path == "/api/projects" && i > 0 {
+			t.Errorf("the name was read again after the write: %v", routes.calls)
+		}
 	}
 }

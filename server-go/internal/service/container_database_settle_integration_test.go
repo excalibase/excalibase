@@ -22,7 +22,7 @@ func TestFailedAddLeavesTheProjectEmptyOnARealPlatformDatabase(t *testing.T) {
 	container := pgContainer(t, pg, "org1")
 	mock.CRDError = errors.New("cluster rejected")
 
-	failed, err := svc.AddContainerDatabase(ctx, container.ID, "user-caller", addPostgres())
+	failed, err := svc.AddContainerDatabase(ctx, container.ID, "user-caller", addRequestFor(svc, container.ID))
 	if err != nil || failed.Status != rowFailed {
 		t.Fatalf("a failed add: %+v %v", failed, err)
 	}
@@ -41,7 +41,7 @@ func TestFailedAddLeavesTheProjectEmptyOnARealPlatformDatabase(t *testing.T) {
 	}
 
 	mock.CRDError = nil
-	added, err := svc.AddContainerDatabase(ctx, container.ID, "user-caller", addPostgres())
+	added, err := svc.AddContainerDatabase(ctx, container.ID, "user-caller", addRequestFor(svc, container.ID))
 	if err != nil || added.Status != rowActive {
 		t.Fatalf("the add made again: %+v %v", added, err)
 	}

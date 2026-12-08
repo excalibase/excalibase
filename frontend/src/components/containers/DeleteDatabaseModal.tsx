@@ -1,4 +1,5 @@
 import { ConfirmModal } from '../ui/ConfirmModal';
+import { Button } from '../Button';
 import { useDatabaseSiblings, type DatabaseSiblings } from '../../api/projectDatabases';
 import type { DatabaseInstance } from '../../types';
 
@@ -8,31 +9,36 @@ interface DeleteDatabaseModalProps {
   // What the modal says when the project holds one database: unchanged by this feature.
   readonly legacyMessage: string;
   readonly onClose: () => void;
-  readonly onConfirm: () => void | Promise<unknown>;
+  // lastDatabase is what this modal told the user; undefined when it said nothing of the project's other databases.
+  readonly onConfirm: (told: { readonly lastDatabase?: boolean }) => void | Promise<unknown>;
   readonly loading: boolean;
 }
 
 const names = (databases: readonly { name: string }[]): string =>
   databases.map((database) => database.name).join(', ');
 
-// One database of several goes: which one, and what stays beside it (EXC-946).
+// One database of several goes: which one, what goes with it, and what stays (EXC-946). Traced against the
+// deletion steps: the database's files, functions, access rules and end users go with it; its backups are kept
+// for 14 days; the project, its other databases, its apps and its members stay.
 function severalMessage(siblings: DatabaseSiblings, projectId: string): string {
   const { self, others, container, readers } = siblings;
   const reading =
-    readers.length > 0 ? ` These apps read it: ${readers.join(', ')}; they lose it.` : '';
+    readers.length > 0 ? ` These apps read it and lose it: ${readers.join(', ')}.` : '';
   return (
-    `This stops the database ${self.name} (${self.databaseName || projectId}, id ${projectId}) now and permanently deletes its data after 7 days. ` +
-    `An org owner can cancel until then. The project ${container.name} stays, and so do the other databases (${names(others)}) and the project's ` +
-    `apps, files and members.${reading}`
+    `This stops the database ${self.name} (${self.databaseName || projectId}, id ${projectId}) now and permanently deletes it after 7 days; an org owner can cancel until then. ` +
+    `What goes with it: its data, its end users, its files, its functions and its access rules. Its backups are kept for 14 days. ` +
+    `What stays: the project ${container.name}, its other databases (${names(others)}), its apps and its members.${reading} ` +
+    `A database that still has apps or sites filed under it cannot be deleted while others stay: remove them first.`
   );
 }
 
-// The last database of a project that holds more than the database: what goes with it.
+// The last database of a project: the project goes with it.
 const lastMessage = (legacy: string): string =>
   `${legacy} This is the project's last database: the project's apps, files and members go with it.`;
 
-// Delete confirmation for a database. With one database, or the flag off, it is the confirmation it always was; with
-// two or more it names the database that goes and what stays, and asks for that database's name, not the project's.
+// Delete confirmation for a database. With the flag off, or no project known for it, it is the confirmation it
+// always was. With the flag on it waits for the project's databases, read afresh; with two or more it names the
+// database that goes and what stays, and asks for that database's name, not the project's.
 export function DeleteDatabaseModal({
   open,
   project,
@@ -41,14 +47,24 @@ export function DeleteDatabaseModal({
   onConfirm,
   loading,
 }: DeleteDatabaseModalProps) {
-  const siblings = useDatabaseSiblings(project.projectId);
-  const several = siblings !== undefined && siblings.others.length > 0;
-  if (siblings && several) {
+  const found = useDatabaseSiblings(project.projectId, open);
+  if (found.state === 'loading' || found.state === 'error') {
+    return (
+      <Unknown
+        open={open}
+        onClose={onClose}
+        failed={found.state === 'error'}
+        retry={found.state === 'error' ? found.retry : undefined}
+      />
+    );
+  }
+  if (found.state === 'ready' && found.siblings.others.length > 0) {
+    const { siblings } = found;
     return (
       <ConfirmModal
         open={open}
         onClose={onClose}
-        onConfirm={onConfirm}
+        onConfirm={() => onConfirm({ lastDatabase: false })}
         title={`Delete database ${siblings.self.name}`}
         message={severalMessage(siblings, project.projectId)}
         confirmText={siblings.self.name}
@@ -58,18 +74,61 @@ export function DeleteDatabaseModal({
       />
     );
   }
-  const last = siblings !== undefined && siblings.otherServices > 0;
+  const last = found.state === 'ready';
+  const holdsMore = last && found.siblings.otherServices > 0;
   return (
     <ConfirmModal
       open={open}
       onClose={onClose}
-      onConfirm={onConfirm}
+      onConfirm={() => onConfirm(last ? { lastDatabase: true } : {})}
       title="Delete Project"
-      message={last ? lastMessage(legacyMessage) : legacyMessage}
+      message={holdsMore ? lastMessage(legacyMessage) : legacyMessage}
       confirmText={project.projectId}
       confirmLabel="Delete Project"
       destructive
       loading={loading}
     />
+  );
+}
+
+interface UnknownProps {
+  readonly open: boolean;
+  readonly onClose: () => void;
+  readonly failed: boolean;
+  readonly retry?: () => void;
+}
+
+// Shown while the project's databases are not known: nothing can be confirmed, because what goes depends on them.
+function Unknown({ open, onClose, failed, retry }: UnknownProps) {
+  if (!open) return null;
+  return (
+    <div
+      role="dialog"
+      aria-label="Delete database"
+      data-testid="delete-database-unknown"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60"
+    >
+      <div className="w-full max-w-md rounded-xl border border-border-primary bg-surface-card p-6 space-y-4">
+        <h3 className="text-lg font-semibold text-text-primary">Delete database</h3>
+        {failed ? (
+          <p role="alert" className="text-sm text-red-400">
+            The project&apos;s databases could not be read, so what a delete would remove is not
+            known. Try again.
+          </p>
+        ) : (
+          <p className="text-sm text-text-secondary">Reading the project&apos;s databases...</p>
+        )}
+        <div className="flex gap-3 justify-end">
+          <Button type="button" variant="secondary" onClick={onClose}>
+            Cancel
+          </Button>
+          {failed && retry && (
+            <Button type="button" onClick={retry}>
+              Try again
+            </Button>
+          )}
+        </div>
+      </div>
+    </div>
   );
 }

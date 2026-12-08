@@ -19,7 +19,7 @@ func boundRefusal(project string) error {
 
 type addProjectDatabaseArgs struct {
 	projectArg
-	Name            string `json:"name" jsonschema:"a name for the database, e.g. main"`
+	Name            string `json:"name" jsonschema:"a name for the database, e.g. ledger; required once the project already holds a database, and unique in the project; the first database takes the project's name, so leave it out there"`
 	DatabaseType    string `json:"database_type" jsonschema:"POSTGRESQL or MYSQL"`
 	PostgresVersion string `json:"postgres_version,omitempty" jsonschema:"a Postgres major version the platform offers, e.g. 17; left out takes the platform's default"`
 	DatabaseName    string `json:"database_name,omitempty" jsonschema:"the name of the database inside the server; left out takes the default"`
@@ -47,7 +47,7 @@ func projectContainerTools() []entry {
 		dark(features.ProjectContainers, tool("list_project_services", "List what one project container holds: its databases, apps and sites, each with kind, id, name and status. "+
 			"project_id is the container's id (prj-...), from list_project_containers. Read-only.", readTool, listProjectServices)),
 		dark(features.ProjectContainers, tool("add_project_database", "Add a database to a project container. It spends the org's plan budget, so it needs the org's owner or admin role, "+
-			"and a connection limited to one project is refused. A project holds more than one database only while the platform allows it. "+singleHostGap+" "+
+			"and a connection limited to one project is refused. A project holds more than one database only while the platform allows it, and from the second on the database needs a name of its own (unique in the project, even beside one being deleted). "+singleHostGap+" "+
 			"The answer comes back at once with the database provisioning; "+addDatabasePollHint, writeTool, addProjectDatabase)),
 	}
 }
@@ -89,8 +89,8 @@ func addProjectDatabase(ctx context.Context, c *call, in addProjectDatabaseArgs)
 	if err != nil {
 		return nil, err
 	}
-	if in.Name == "" || in.DatabaseType == "" {
-		return nil, errors.New("name and database_type are required")
+	if in.DatabaseType == "" {
+		return nil, errors.New("database_type is required")
 	}
 	body := addDatabaseBody{ProjectName: in.Name, DatabaseType: in.DatabaseType, PostgresVersion: in.PostgresVersion, DatabaseName: in.DatabaseName}
 	header := http.Header{"Prefer": {"respond-async"}}

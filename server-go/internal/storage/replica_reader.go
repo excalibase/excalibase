@@ -45,6 +45,36 @@ var (
 	ErrDatabaseHoldsProjectApps = errors.New("this database runs alongside the project's apps, so it is deleted last: delete the project's other databases first")
 )
 
+// ErrDatabaseHoldsApps refuses deleting a database that has apps or sites filed under it while a sibling
+// stays: its delete removes them. Remove them first, or delete the project's last database.
+var ErrDatabaseHoldsApps = errors.New("this database still has apps or sites, and deleting it removes them: remove them first")
+
+// DatabaseHoldsAppsError is ErrDatabaseHoldsApps naming the database refused and a sibling that stays.
+type DatabaseHoldsAppsError struct {
+	ProjectID string
+	HeldBy    string
+}
+
+func (e *DatabaseHoldsAppsError) Error() string {
+	return fmt.Sprintf("%s (%s, beside %s)", ErrDatabaseHoldsApps, e.ProjectID, e.HeldBy)
+}
+
+func (e *DatabaseHoldsAppsError) Unwrap() error { return ErrDatabaseHoldsApps }
+
+// ErrDatabasesChanged refuses a delete whose caller described the project's databases differently from what
+// the store finds: it told the user this was the last database, or that others stay, and that is no longer so.
+var ErrDatabasesChanged = errors.New("the project's databases changed since the delete was confirmed: reload and confirm again")
+
+// ErrDatabaseNameTaken refuses a database name another database of the project already has.
+var ErrDatabaseNameTaken = errors.New("another database of this project already has that name")
+
+// SiblingChecker answers whether a database of the project, other than projectID, stays: it is not scheduled
+// for deletion or being deleted. A store that holds containers answers under the org lock an add and a
+// delete take, so the answer is never torn by either.
+type SiblingChecker interface {
+	SiblingStays(ctx context.Context, projectID string) (bool, error)
+}
+
 // AppsNamespaceHeldError is ErrDatabaseHoldsProjectApps naming the database refused and a sibling that holds it.
 type AppsNamespaceHeldError struct {
 	ProjectID string

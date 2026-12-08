@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -53,7 +54,8 @@ func newContainer(t *testing.T, containers linkedContainers, orgID string) strin
 
 func addToContainer(t *testing.T, svc *ProvisioningService, containerID string) *domain.ProvisioningResponse {
 	t.Helper()
-	resp, err := svc.AddContainerDatabase(context.Background(), containerID, testUser1, addPostgres())
+	req := addRequestFor(svc, containerID)
+	resp, err := svc.AddContainerDatabase(context.Background(), containerID, testUser1, req)
 	if err != nil {
 		t.Fatalf("add a database to %s: %v", containerID, err)
 	}
@@ -150,7 +152,7 @@ func TestFailedSecondDatabaseRemovesOnlyItsNamespace(t *testing.T) {
 	first := addToContainer(t, svc, container)
 	mock.CRDError = errors.New("cluster rejected")
 
-	second, err := svc.AddContainerDatabase(context.Background(), container, testUser1, addPostgres())
+	second, err := svc.AddContainerDatabase(context.Background(), container, testUser1, namedPostgres("second"))
 
 	if err != nil {
 		t.Fatalf("add: %v", err)
@@ -205,9 +207,8 @@ func TestAddContainerDatabaseToAnUnknownOrClosedContainerIsNotFound(t *testing.T
 func TestAddContainerDatabaseTakesOnlyDatabaseSettings(t *testing.T) {
 	svc, _, _, container := containerService(t, features.MultiDatabase)
 	for name, req := range map[string]domain.ProvisioningRequest{
-		"project name": {ProjectName: "rename", DBType: domain.PostgreSQL, PostgresVersion: "17"},
-		"org":          {OrgID: "org2", DBType: domain.PostgreSQL, PostgresVersion: "17"},
-		"no database":  {NoDatabase: true},
+		"org":         {OrgID: "org2", DBType: domain.PostgreSQL, PostgresVersion: "17"},
+		"no database": {NoDatabase: true},
 	} {
 		if _, err := svc.AddContainerDatabase(context.Background(), container, testUser1, req); !errors.Is(err, ErrAddDatabaseRequest) {
 			t.Errorf("%s: got %v, want ErrAddDatabaseRequest", name, err)
@@ -458,7 +459,7 @@ func TestRetryOfAFailedContainerDatabaseRebuildsItInAFencedNamespace(t *testing.
 	svc.SetBackupCredentials(newTestIssuer(t, &recordingMinter{}, deleter))
 	addToContainer(t, svc, container)
 	mock.CRDError = errors.New("cluster rejected")
-	failed, err := svc.AddContainerDatabase(context.Background(), container, testUser1, addPostgres())
+	failed, err := svc.AddContainerDatabase(context.Background(), container, testUser1, namedPostgres("second"))
 	mock.CRDError = nil
 	if err != nil || failed.Status != rowFailed {
 		t.Fatalf("setup: %+v %v", failed, err)
@@ -511,7 +512,7 @@ func TestARetryThatCannotReadTheContainerMakesAndRemovesNothing(t *testing.T) {
 	svc.SetBackupCredentials(newTestIssuer(t, &recordingMinter{}, deleter))
 	addToContainer(t, svc, container)
 	mock.CRDError = errors.New("cluster rejected")
-	failed, err := svc.AddContainerDatabase(context.Background(), container, testUser1, addPostgres())
+	failed, err := svc.AddContainerDatabase(context.Background(), container, testUser1, namedPostgres("second"))
 	mock.CRDError = nil
 	if err != nil || failed.Status != rowFailed {
 		t.Fatalf("setup: %+v %v", failed, err)
@@ -577,4 +578,22 @@ func TestTheEarlyCountLeavesOutWhatTheStoreLeavesOut(t *testing.T) {
 			t.Errorf("%s: stub %q held %d err %v, want %d databases", id, stub, held, err, want)
 		}
 	}
+}
+
+// namedPostgres is a Postgres add that names the database, as every add beside another database does.
+func namedPostgres(name string) domain.ProvisioningRequest {
+	req := addPostgres()
+	req.ProjectName = name
+	return req
+}
+
+// addRequestFor is a Postgres add to the container: beside another database it is named, as the add route requires.
+func addRequestFor(svc *ProvisioningService, containerID string) domain.ProvisioningRequest {
+	req := addPostgres()
+	if svc.containers != nil {
+		if _, held, _ := svc.databasesOf(context.Background(), containerID); held > 0 {
+			req.ProjectName = fmt.Sprintf("db-%d", held+1)
+		}
+	}
+	return req
 }

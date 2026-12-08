@@ -115,6 +115,28 @@ describe('ProjectContainerPage', () => {
       expect(screen.queryByTestId('single-host-gap')).toBeNull();
     });
 
+    test('the second database is named: the form asks for it, and the add sends it', async () => {
+      world.features = { projectcontainers: true, multidatabase: true };
+      vi.mocked(api.post).mockResolvedValue({ data: { projectId: 'db-2', status: 'PROVISIONING', password: SECRET } } as never);
+      await openForm();
+      fireEvent.click(await screen.findByTestId('pg-version-17'));
+      const submit = await screen.findByTestId('add-database-submit');
+      expect(submit).toBeDisabled();
+      fireEvent.change(await screen.findByTestId('add-database-name'), { target: { value: 'ledger' } });
+      expect(submit).toBeEnabled();
+      fireEvent.click(submit);
+      await screen.findByTestId('one-time-password-panel');
+      expect(api.post).toHaveBeenCalledWith('/projects/prj-1/databases', expect.objectContaining({ projectName: 'ledger' }), expect.anything());
+    });
+
+    test('the first database of a project is not asked for a name', async () => {
+      world.features = { projectcontainers: true, multidatabase: true };
+      world.container = { ...base, services: [app] };
+      await openForm();
+      await screen.findByTestId('pg-version-17');
+      expect(screen.queryByTestId('add-database-name')).toBeNull();
+    });
+
     test('the first database of a project is not told of a gap', async () => {
       world.singleHost = true;
       world.features = { projectcontainers: true, multidatabase: true };

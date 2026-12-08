@@ -7,7 +7,7 @@ import { projectPath } from '../ProjectSwitcher';
 import { usePopup } from './TopBar';
 import { ContainerBackLink, containerPath } from '../../containers/ContainerNav';
 import { useProjectContainers } from '../../../api/projectContainers';
-import { useDatabaseSiblings } from '../../../api/projectDatabases';
+import { useKnownSiblings } from '../../../api/projectDatabases';
 
 // Org / Project ▾: the project list holds only projects of the person's own orgs.
 export function ProjectCrumb() {
@@ -15,7 +15,7 @@ export function ProjectCrumb() {
   const { org } = useCurrentOrg();
   const { data: projects } = useMyProjects();
   const { containers } = useProjectContainers();
-  const siblings = useDatabaseSiblings(projectId);
+  const siblings = useKnownSiblings(projectId);
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const { open, setOpen, ref } = usePopup();

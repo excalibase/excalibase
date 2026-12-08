@@ -6,7 +6,7 @@ import { useRouteProjectId } from '../../hooks/useRouteProjectId';
 import { cn } from '../../utils/cn';
 import { useProjectContainers } from '../../api/projectContainers';
 import { containerPath } from '../containers/ContainerNav';
-import { useDatabaseSiblings } from '../../api/projectDatabases';
+import { useKnownSiblings } from '../../api/projectDatabases';
 
 // The same page of another project: picking one navigates there, it never
 // re-targets the page that is open.
@@ -22,7 +22,7 @@ export function ProjectSwitcher() {
   const { pathname } = useLocation();
   const { data: instances = [] } = useInstances();
   const { containers } = useProjectContainers();
-  const siblings = useDatabaseSiblings(projectId);
+  const siblings = useKnownSiblings(projectId);
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 

@@ -70,13 +70,19 @@ func executeSQL(ctx context.Context, c *call, in sqlArgs) (any, error) {
 	if in.CheckOnly {
 		route = "/check"
 	}
+	var label writeLabel
+	if !in.CheckOnly {
+		if label, err = labelBeforeWrite(ctx, c, projectID); err != nil {
+			return nil, err
+		}
+	}
 	var result schema.QueryResult
 	if err := c.send(ctx, http.MethodPost, schemaAPI+projectID+route, nil, map[string]string{"query": in.Query}, &result); err != nil {
 		return nil, err
 	}
 	out, err := queryOutput(result)
 	if err == nil && !in.CheckOnly {
-		out, err = annotateWrite(ctx, c, projectID, out)
+		out = label.annotate(out)
 	}
 	if err == nil && in.CheckOnly {
 		advice := result.Advice
@@ -158,6 +164,10 @@ func applyMigration(ctx context.Context, c *call, in migrationArgs) (any, error)
 	if strings.TrimSpace(in.Name) == "" || strings.TrimSpace(in.SQL) == "" {
 		return nil, fmt.Errorf("name and sql are required")
 	}
+	label, err := labelBeforeWrite(ctx, c, projectID)
+	if err != nil {
+		return nil, err
+	}
 	request := domain.MigrationRequest{Version: in.Version, Name: in.Name, Description: in.Description, SQL: in.SQL}
 	var record domain.MigrationRecord
 	if err := c.send(ctx, http.MethodPost, provisionAPI+projectID+"/migrations/", nil, request, &record); err != nil {
@@ -168,7 +178,7 @@ func applyMigration(ctx context.Context, c *call, in migrationArgs) (any, error)
 		out["advice"] = record.Advice
 		out["safeQuery"] = record.SafeSQL
 	}
-	return annotateWrite(ctx, c, projectID, out)
+	return label.annotate(out), nil
 }
 
 func listPermissions(ctx context.Context, c *call, in projectArg) (any, error) {

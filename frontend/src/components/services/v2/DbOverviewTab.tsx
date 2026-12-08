@@ -194,8 +194,8 @@ function Danger({ project }: { readonly project: DatabaseInstance }) {
         open={confirming}
         project={project}
         onClose={() => setConfirming(false)}
-        onConfirm={() =>
-          deprovision.mutate(project.projectId, {
+        onConfirm={(told) =>
+          deprovision.mutate({ projectId: project.projectId, ...told }, {
             onSuccess: () => navigate('/instances'),
             onError: () => setConfirming(false),
           })

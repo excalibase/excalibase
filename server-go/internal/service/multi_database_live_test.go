@@ -25,7 +25,7 @@ func TestLiveMultiDatabaseFlow(t *testing.T) {
 	if err != nil || container == nil {
 		t.Fatalf("the first database has no project (%v)", err)
 	}
-	added, err := lab.svc.AddContainerDatabase(lab.ctx, container.ID, "", domain.ProvisioningRequest{DBType: domain.PostgreSQL, PostgresVersion: "17"})
+	added, err := lab.svc.AddContainerDatabase(lab.ctx, container.ID, "", domain.ProvisioningRequest{ProjectName: "ledger", DBType: domain.PostgreSQL, PostgresVersion: "17"})
 	if err != nil {
 		t.Fatalf("add the second database: %v", err)
 	}
@@ -40,6 +40,14 @@ func TestLiveMultiDatabaseFlow(t *testing.T) {
 	t.Run("both databases answer", func(t *testing.T) {
 		lab.clusterAnswers(t, firstID, firstNamespace)
 		lab.clusterAnswers(t, second.ProjectID, second.Namespace)
+	})
+	t.Run("a second database needs a name of its own, and a taken one is refused", func(t *testing.T) {
+		if _, err := lab.svc.AddContainerDatabase(lab.ctx, container.ID, "", domain.ProvisioningRequest{DBType: domain.PostgreSQL, PostgresVersion: "17"}); !errors.Is(err, ErrDatabaseNameRequired) {
+			t.Errorf("no name: %v, want ErrDatabaseNameRequired", err)
+		}
+		if _, err := lab.svc.AddContainerDatabase(lab.ctx, container.ID, "", domain.ProvisioningRequest{ProjectName: "LEDGER", DBType: domain.PostgreSQL, PostgresVersion: "17"}); !errors.Is(err, ErrDatabaseNameTaken) {
+			t.Errorf("a taken name: %v, want ErrDatabaseNameTaken", err)
+		}
 	})
 	t.Run("the first database goes last", func(t *testing.T) {
 		if err := lab.svc.SetDeletionProtection(firstID, false); err != nil {

@@ -9,6 +9,7 @@ import type { DatabaseInstance } from '../types';
 vi.mock('../api/client', () => ({ api: { get: vi.fn(), post: vi.fn() } }));
 
 const database = (id: string, name: string) => ({ kind: 'database', id, name, status: 'ACTIVE' });
+const app = { kind: 'app', id: 'web', name: 'web', status: 'RUNNING' };
 let services: ReturnType<typeof database>[];
 
 beforeEach(() => {
@@ -70,7 +71,7 @@ describe('Danger Zone of a database among several', () => {
   });
 
   test('with one database it is the Danger Zone it always was', async () => {
-    services = [database('db-2', 'ledger')];
+    services = [database('db-2', 'ledger'), app as never];
     show();
     await waitFor(() => expect(api.get).toHaveBeenCalledWith('/projects'));
     await waitFor(() => expect(api.get).toHaveBeenCalledWith('/provision'));

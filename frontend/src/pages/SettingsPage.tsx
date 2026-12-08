@@ -6,7 +6,7 @@ import { Loader2, Server, Database, Shield, Clock, Trash2, Check, AlertTriangle,
 import { useState } from 'react';
 import { api } from '../api/client';
 import { useCancelDeletion, useDeprovisionDatabase, usePauseProject, useResumeProject, useSetDeletionProtection } from '../hooks/useProvisioning';
-import { useDatabaseSiblings } from '../api/projectDatabases';
+import { useKnownSiblings } from '../api/projectDatabases';
 import { DeleteDatabaseModal } from '../components/containers/DeleteDatabaseModal';
 import { ConnectionStrings } from '../components/ConnectionStrings';
 import { ConnectSnippets } from '../components/ConnectSnippets';
@@ -214,8 +214,8 @@ export function SettingsPage() {
         open={showDelete}
         project={project}
         onClose={() => setShowDelete(false)}
-        onConfirm={() => {
-          if (projectId) deprovision.mutate(projectId, {
+        onConfirm={(told) => {
+          if (projectId) deprovision.mutate({ projectId, ...told }, {
             onSuccess: () => navigate('/instances'),
             onError: () => setShowDelete(false),
           });
@@ -297,7 +297,7 @@ interface DangerZoneProps {
 export function DangerZone({ project, protectedFromDeletion, onDelete, deleting, deleteError }: DangerZoneProps) {
   const setProtection = useSetDeletionProtection();
   const cancelDeletion = useCancelDeletion();
-  const siblings = useDatabaseSiblings(project.projectId);
+  const siblings = useKnownSiblings(project.projectId);
   // Of several databases in a project, this deletes one: the page names it and says the rest stays (EXC-946).
   const ofSeveral = siblings !== undefined && siblings.others.length > 0 ? siblings : undefined;
   return (

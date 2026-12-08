@@ -385,31 +385,6 @@ func (h *ProvisioningHandler) GetStatus(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, view)
 }
 
-// deprovisionBody is the optional JSON body of DELETE /{projectId}.
-type deprovisionBody struct {
-	// ConfirmDeleteBackups also deletes every backup object under the
-	// project's prefix once the project is gone. Absent leaves the choice
-	// unstated, which on a retry inherits what the running deletion
-	// recorded; false keeps them.
-	ConfirmDeleteBackups *bool `json:"confirmDeleteBackups"`
-}
-
-// decodeDeprovisionOptions reads the optional deprovision body. An absent
-// field leaves the backup choice unstated — the safe default for a bare
-// retry, which must not drop a purge an earlier attempt was told to perform.
-// Malformed JSON is an error so a typo can never silently turn into "keep"
-// or "delete".
-func decodeDeprovisionOptions(r *http.Request) (service.DeprovisionOptions, error) {
-	var body deprovisionBody
-	if r.Body == nil {
-		return service.DeprovisionOptions{}, nil
-	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
-		return service.DeprovisionOptions{}, err
-	}
-	return service.DeprovisionOptions{DeleteBackups: body.ConfirmDeleteBackups}, nil
-}
-
 func (h *ProvisioningHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	projectID := chi.URLParam(r, "projectId")
 	tenant, _ := custommw.TenantIDFromContext(r.Context())
@@ -488,7 +463,7 @@ func writeDeprovisionError(w http.ResponseWriter, err error) {
 		httpError(w, safeError(err), http.StatusBadRequest)
 	case errors.Is(err, service.ErrProjectOperationRunning), errors.Is(err, storage.ErrProjectStatusChanged):
 		httpError(w, safeError(err), http.StatusConflict)
-	case errors.Is(err, service.ErrSourceHasReplicas), errors.Is(err, service.ErrDatabaseHoldsProjectApps):
+	case errors.Is(err, service.ErrSourceHasReplicas), errors.Is(err, service.ErrDatabaseHoldsProjectApps), errors.Is(err, service.ErrDatabaseHoldsApps), errors.Is(err, service.ErrDatabasesChanged):
 		httpError(w, err.Error(), http.StatusConflict)
 	case errors.Is(err, service.ErrReplicaStoreUnsupported):
 		httpError(w, err.Error(), http.StatusServiceUnavailable)

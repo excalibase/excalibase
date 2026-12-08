@@ -56,6 +56,11 @@ func siblingGroups(ctx context.Context, c *call) (map[string]*containerLabel, er
 		}
 		return nil, err
 	}
+	return groupsOf(rows), nil
+}
+
+// groupsOf maps each database of a project that holds two or more to that project's label.
+func groupsOf(rows []containerRow) map[string]*containerLabel {
 	groups := map[string]*containerLabel{}
 	for _, row := range rows {
 		label := &containerLabel{ID: row.ID, Name: row.Name, Databases: []databaseLabel{}}
@@ -71,7 +76,7 @@ func siblingGroups(ctx context.Context, c *call) (map[string]*containerLabel, er
 			groups[database.ID] = label
 		}
 	}
-	return groups, nil
+	return groups
 }
 
 // labelOf is the database's own label inside its group.
@@ -84,17 +89,30 @@ func labelOf(group *containerLabel, databaseID string) databaseLabel {
 	return databaseLabel{ID: databaseID}
 }
 
-// annotateWrite adds the database a write ran on to its answer, when the project holds several.
-func annotateWrite(ctx context.Context, c *call, projectID string, out any) (any, error) {
+// writeLabel is what a write's answer says about the database it ran on, found before the write runs: nothing
+// after a write may fail it. The zero value says nothing (one database, or the flag off).
+type writeLabel struct {
+	database  databaseLabel
+	container *containerLabel
+}
+
+// labelBeforeWrite looks the database's name up. An error is returned before anything is written, so a lookup that
+// fails runs nothing.
+func labelBeforeWrite(ctx context.Context, c *call, projectID string) (writeLabel, error) {
 	groups, err := siblingGroups(ctx, c)
 	if err != nil || groups[projectID] == nil {
-		return out, err
+		return writeLabel{}, err
 	}
-	if answer, ok := out.(map[string]any); ok {
-		answer["database"] = labelOf(groups[projectID], projectID)
-		answer["container"] = groups[projectID]
+	return writeLabel{database: labelOf(groups[projectID], projectID), container: groups[projectID]}, nil
+}
+
+// annotate adds the database to the answer of a write. It reads nothing.
+func (l writeLabel) annotate(out any) any {
+	if answer, ok := out.(map[string]any); ok && l.container != nil {
+		answer["database"] = l.database
+		answer["container"] = l.container
 	}
-	return out, nil
+	return out
 }
 
 // addDatabaseLabel names the database in get_project_info once its project holds several.

@@ -14,6 +14,12 @@ import (
 // the project's apps run, while the project holds another database: its delete removes that namespace.
 var ErrDatabaseHoldsProjectApps = storage.ErrDatabaseHoldsProjectApps
 
+// ErrDatabaseHoldsApps refuses deleting a database with apps or sites filed under it while a sibling stays.
+var ErrDatabaseHoldsApps = storage.ErrDatabaseHoldsApps
+
+// ErrDatabasesChanged refuses a delete whose caller's account of the project's databases is out of date.
+var ErrDatabasesChanged = storage.ErrDatabasesChanged
+
 // refuseWhileOthersDependOn is the delete guard, whatever path the delete takes: a database replicas
 // stream from, and the database that holds the project's apps namespace while siblings exist, stay.
 func (s *ProvisioningService) refuseWhileOthersDependOn(ctx context.Context, inst *domain.DatabaseInstance) error {
@@ -100,4 +106,38 @@ func (s *ProvisioningService) siblingStaying(ctx context.Context, containerID, p
 		}
 	}
 	return "", nil
+}
+
+// checkExpectedLast refuses a delete whose caller said whether this is the project's last database and was
+// wrong. A store that holds containers answers under the org lock; nothing said, nothing checked.
+func (s *ProvisioningService) checkExpectedLast(ctx context.Context, inst *domain.DatabaseInstance, opts DeprovisionOptions) error {
+	if opts.ExpectLastDatabase == nil || domain.IsDeletionStatus(inst.Status) {
+		return nil
+	}
+	stays, err := s.siblingStays(ctx, inst)
+	if err != nil {
+		return err
+	}
+	if stays == *opts.ExpectLastDatabase {
+		return fmt.Errorf(banBusyFormat, ErrDatabasesChanged, inst.ProjectID)
+	}
+	return nil
+}
+
+func (s *ProvisioningService) siblingStays(ctx context.Context, inst *domain.DatabaseInstance) (bool, error) {
+	if checker, ok := s.store.(storage.SiblingChecker); ok {
+		return checker.SiblingStays(ctx, inst.ProjectID)
+	}
+	if s.containers == nil {
+		return false, nil
+	}
+	container, err := s.containers.ProjectForDatabase(ctx, inst.ProjectID)
+	if errors.Is(err, storage.ErrContainerNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf(readContainerFormat, inst.ProjectID, err)
+	}
+	staying, err := s.siblingStaying(ctx, container.ID, inst.ProjectID)
+	return staying != "", err
 }

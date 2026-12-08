@@ -51,6 +51,7 @@ test.describe('more than one database per project', () => {
     await page.screenshot({ path: `${SHOTS_DIR}/multidb-del-4-two-project.png` });
     await page.getByRole('button', { name: /add database/i }).click();
     await expect(page.getByTestId('single-host-gap')).toContainText('share one network');
+    await expect(page.getByTestId('add-database-name')).toBeVisible();
     await page.screenshot({ path: `${SHOTS_DIR}/multidb-del-5-two-add-form.png` });
     await page.goto('/project/db-2/settings');
     await expect(page.getByTestId('project-switcher')).toContainText('ledger (db-2)');
@@ -58,7 +59,8 @@ test.describe('more than one database per project', () => {
     await expect(page.getByTestId('delete-project-btn')).toHaveText('Delete database ledger');
     await page.getByTestId('delete-project-btn').click();
     await expect(page.getByRole('heading', { name: 'Delete database ledger' })).toBeVisible();
-    await expect(page.getByText(/The project shop stays/)).toBeVisible();
+    await expect(page.getByText(/What stays: the project shop/)).toBeVisible();
+    await expect(page.getByText(/its data, its end users, its files, its functions and its access rules/)).toBeVisible();
     await expect(page.getByPlaceholder('ledger')).toBeVisible();
     await expect(page.getByPlaceholder('db-2')).toHaveCount(0);
     await page.screenshot({ path: `${SHOTS_DIR}/multidb-del-6-two-delete.png` });

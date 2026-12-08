@@ -230,6 +230,9 @@ func (s *ProvisioningService) admitDeletion(ctx context.Context, projectID strin
 	if err := s.refuseWhileOthersDependOn(ctx, inst); err != nil {
 		return true, nil, err
 	}
+	if err := s.checkExpectedLast(ctx, inst, opts); err != nil {
+		return true, nil, err
+	}
 	if inst.Status == string(domain.StatusPendingDeletion) {
 		scheduled, err := s.updatePendingChoice(ctx, inst, opts)
 		return true, scheduled, err
@@ -377,6 +380,10 @@ func (s *ProvisioningService) markPendingDeletion(ctx context.Context, projectID
 	}
 	if isProtected(inst) {
 		return nil, fmt.Errorf("%w for %s", ErrDeletionProtected, projectID)
+	}
+	// Again, after the stop: the project may have changed while the database was backed up.
+	if err := s.checkExpectedLast(ctx, inst, opts); err != nil {
+		return nil, err
 	}
 	// Again: an app deployed or resumed while the database was being backed
 	// up would otherwise serve through the whole grace period.
@@ -624,7 +631,7 @@ func (s *ProvisioningService) RunDueDeletions(ctx context.Context) DeletionSweep
 			errors.Is(err, ErrDeletionNotDue):
 			// Another replica or a caller holds it, it is already gone, or it
 			// was cancelled or rescheduled since the list was read.
-		case errors.Is(err, ErrSourceHasReplicas), errors.Is(err, ErrDatabaseHoldsProjectApps):
+		case errors.Is(err, ErrSourceHasReplicas), errors.Is(err, ErrDatabaseHoldsProjectApps), errors.Is(err, ErrDatabaseHoldsApps):
 			// A replica that is not due yet, or a sibling whose teardown has not started, holds it: it
 			// stays scheduled, and a later pass finds it free.
 			log.Printf("deletion sweep: %s waits for what depends on it: %v", inst.ProjectID, err)

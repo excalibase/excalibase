@@ -9,18 +9,34 @@ import { ProjectPasswordPanel } from '../components/ProjectPasswordPanel';
 import { ToneBadge } from '../components/containers/ContainerBits';
 import { apiErrorMessage } from '../api/apps';
 import { usePostgresCatalog } from '../api/postgresCatalog';
-import { useContainerDatabases, type ProjectDatabase } from '../api/projectDatabases';
+import { isLeaving, useContainerDatabases, type ProjectDatabase } from '../api/projectDatabases';
 import { useMySQLCatalog } from '../api/mysqlCatalog';
 import { useFeatureEnabled, useSingleHost } from '../hooks/useDeploymentMode';
-import { useAddContainerDatabase, useProjectContainer, type ContainerService, type ProjectContainer } from '../api/projectContainers';
+import {
+  useAddContainerDatabase,
+  useProjectContainer,
+  type ContainerService,
+  type ProjectContainer,
+} from '../api/projectContainers';
 import { useMemberOrgs } from '../hooks/useMemberOrgs';
 import { plainProvisionFailure } from '../utils/provisionFailure';
 import type { Tone } from '../components/containers/appCopy';
 import type { DatabaseSettings } from '../types';
 
 const DATABASE = 'database';
-const KIND_LABELS: Record<string, string> = { [DATABASE]: 'Database', app: 'App', site: 'Site', storage: 'Storage', functions: 'Functions' };
-const STATUS_TONES: Record<string, Tone> = { ACTIVE: 'success', RUNNING: 'success', PROVISIONING: 'progress', FAILED: 'error' };
+const KIND_LABELS: Record<string, string> = {
+  [DATABASE]: 'Database',
+  app: 'App',
+  site: 'Site',
+  storage: 'Storage',
+  functions: 'Functions',
+};
+const STATUS_TONES: Record<string, Tone> = {
+  ACTIVE: 'success',
+  RUNNING: 'success',
+  PROVISIONING: 'progress',
+  FAILED: 'error',
+};
 const ADMIN_ROLES = new Set(['owner', 'admin']);
 export const ADD_DENIED = 'Only an owner or admin can add a database.';
 
@@ -41,7 +57,13 @@ const readersText = (readers?: readonly string[]): string => {
   return readers.length === 0 ? 'No app reads it yet' : `Read by ${readers.join(', ')}`;
 };
 
-function DatabaseReaders({ database, readers }: { readonly database: ProjectDatabase; readonly readers?: readonly string[] }) {
+function DatabaseReaders({
+  database,
+  readers,
+}: {
+  readonly database: ProjectDatabase;
+  readonly readers?: readonly string[];
+}) {
   return (
     <p data-testid={`database-apps-${database.id}`} className="mt-1 text-xs text-text-tertiary">
       <span className="font-mono">{database.databaseName || 'starting'}</span>
@@ -51,25 +73,44 @@ function DatabaseReaders({ database, readers }: { readonly database: ProjectData
   );
 }
 
-function databaseOf(usage: ReturnType<typeof useContainerDatabases>, service: ContainerService): Pick<ServiceRowProps, 'database' | 'readers'> {
+function databaseOf(
+  usage: ReturnType<typeof useContainerDatabases>,
+  service: ContainerService,
+): Pick<ServiceRowProps, 'database' | 'readers'> {
   const database = usage.databases.find((candidate) => candidate.id === service.id);
   return { database, readers: database ? usage.appsReading(database.databaseName) : undefined };
 }
 
 function ServiceRow({ service, database, readers }: ServiceRowProps) {
-  const name = service.kind === DATABASE
-    ? <Link to={`/project/${service.id}`} className="font-medium text-accent-primary hover:underline">{service.name}</Link>
-    : <span className="font-medium text-text-primary">{service.name}</span>;
+  const name =
+    service.kind === DATABASE ? (
+      <Link
+        to={`/project/${service.id}`}
+        className="font-medium text-accent-primary hover:underline"
+      >
+        {service.name}
+      </Link>
+    ) : (
+      <span className="font-medium text-text-primary">{service.name}</span>
+    );
   return (
-    <li data-testid="service-row" className="flex items-center justify-between gap-3 rounded-lg border border-border-primary bg-surface-card px-4 py-3">
+    <li
+      data-testid="service-row"
+      className="flex items-center justify-between gap-3 rounded-lg border border-border-primary bg-surface-card px-4 py-3"
+    >
       <span className="min-w-0">
         <span className="flex items-center gap-3">
-          <span className="text-xs uppercase tracking-wide text-text-tertiary w-20">{kindLabel(service.kind)}</span>
+          <span className="text-xs uppercase tracking-wide text-text-tertiary w-20">
+            {kindLabel(service.kind)}
+          </span>
           {name}
         </span>
         {database && <DatabaseReaders database={database} readers={readers} />}
       </span>
-      <ToneBadge label={statusLabel(service.status)} tone={STATUS_TONES[service.status] ?? 'neutral'} />
+      <ToneBadge
+        label={statusLabel(service.status)}
+        tone={STATUS_TONES[service.status] ?? 'neutral'}
+      />
     </li>
   );
 }
@@ -79,7 +120,8 @@ function AddFailure({ container }: { readonly container: ProjectContainer }) {
   if (!failure) return null;
   return (
     <p data-testid="add-failure" role="alert" className="text-sm text-red-400">
-      The last database could not be added. {failure.message || plainProvisionFailure(undefined, failure.kind)}
+      The last database could not be added.{' '}
+      {failure.message || plainProvisionFailure(undefined, failure.kind)}
     </p>
   );
 }
@@ -93,9 +135,14 @@ interface AddFormProps {
 }
 
 type Engine = 'POSTGRESQL' | 'MYSQL';
-const ENGINES: readonly { engine: Engine; label: string }[] = [{ engine: 'POSTGRESQL', label: 'PostgreSQL' }, { engine: 'MYSQL', label: 'MySQL' }];
+const ENGINES: readonly { engine: Engine; label: string }[] = [
+  { engine: 'POSTGRESQL', label: 'PostgreSQL' },
+  { engine: 'MYSQL', label: 'MySQL' },
+];
 const tileClass = (selected: boolean): string =>
-  selected ? 'border-purple-500 bg-purple-500/15' : 'border-border-primary bg-bg-tertiary hover:border-border-secondary';
+  selected
+    ? 'border-purple-500 bg-purple-500/15'
+    : 'border-border-primary bg-bg-tertiary hover:border-border-secondary';
 
 function AddDatabaseForm({ containerId, holdsDatabase, onIssued, onCancel }: AddFormProps) {
   const catalog = usePostgresCatalog();
@@ -112,8 +159,15 @@ function AddDatabaseForm({ containerId, holdsDatabase, onIssued, onCancel }: Add
   const singleHost = useSingleHost();
   const { enabled: multiDatabaseOn } = useFeatureEnabled('multidatabase');
 
+  // Beside another database, this one is told apart by its name (EXC-946).
+  const [databaseName, setDatabaseName] = useState('');
+  const needsName = multiDatabaseOn && holdsDatabase;
+  const name = needsName ? { projectName: databaseName.trim() } : {};
+
   const settings = (): DatabaseSettings =>
-    isMySQL ? { databaseType: 'MYSQL', mysqlVersion } : { databaseType: 'POSTGRESQL', postgresVersion: version, documentDb };
+    isMySQL
+      ? { databaseType: 'MYSQL', mysqlVersion, ...name }
+      : { databaseType: 'POSTGRESQL', postgresVersion: version, documentDb, ...name };
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -123,36 +177,98 @@ function AddDatabaseForm({ containerId, holdsDatabase, onIssued, onCancel }: Add
   };
 
   return (
-    <form onSubmit={(event) => void submit(event).catch(() => undefined)} className="space-y-4" data-testid="add-database-form">
+    <form
+      onSubmit={(event) => void submit(event).catch(() => undefined)}
+      className="space-y-4"
+      data-testid="add-database-form"
+    >
       {mysqlOn && (
         <div className="grid grid-cols-2 gap-3">
           {ENGINES.map(({ engine: option, label }) => (
-            <button key={option} type="button" onClick={() => setEngine(option)} aria-pressed={engine === option} data-testid={`add-engine-${option}`}
-              className={`p-3 rounded-xl border-2 text-left text-sm font-semibold text-text-primary transition-all ${tileClass(engine === option)}`}>
+            <button
+              key={option}
+              type="button"
+              onClick={() => setEngine(option)}
+              aria-pressed={engine === option}
+              data-testid={`add-engine-${option}`}
+              className={`p-3 rounded-xl border-2 text-left text-sm font-semibold text-text-primary transition-all ${tileClass(engine === option)}`}
+            >
               {label}
             </button>
           ))}
         </div>
       )}
       {isMySQL ? (
-        <MySQLVersionPicker catalog={mysqlCatalog.data} isLoading={mysqlCatalog.isLoading} error={mysqlCatalog.error} version={mysqlVersion} onVersionChange={setChosenMysqlVersion} />
+        <MySQLVersionPicker
+          catalog={mysqlCatalog.data}
+          isLoading={mysqlCatalog.isLoading}
+          error={mysqlCatalog.error}
+          version={mysqlVersion}
+          onVersionChange={setChosenMysqlVersion}
+        />
       ) : (
         <PostgresVersionPicker
-          catalog={catalog.data} isLoading={catalog.isLoading} error={catalog.error}
-          version={version} onVersionChange={setVersion} documentDb={documentDb} onDocumentDbChange={setDocumentDb}
+          catalog={catalog.data}
+          isLoading={catalog.isLoading}
+          error={catalog.error}
+          version={version}
+          onVersionChange={setVersion}
+          documentDb={documentDb}
+          onDocumentDbChange={setDocumentDb}
         />
       )}
+      {needsName && (
+        <label className="block space-y-1 text-sm text-text-secondary">
+          Database name
+          <input
+            data-testid="add-database-name"
+            value={databaseName}
+            onChange={(event) => setDatabaseName(event.target.value)}
+            maxLength={63}
+            placeholder="e.g. ledger"
+            className="w-full rounded-lg border border-border-primary bg-bg-tertiary px-3 py-2 text-text-primary"
+          />
+          <span className="block text-xs text-text-tertiary">
+            Tells this database from the others in the project; it must be new here.
+          </span>
+        </label>
+      )}
       {singleHost && multiDatabaseOn && holdsDatabase && (
-        <p role="note" data-testid="single-host-gap" className="rounded-lg border border-amber-500/40 bg-amber-500/5 px-3 py-2 text-xs text-amber-300">
-          On a single host the databases of one project share one network, so this database can open a connection to the project&apos;s other
-          databases and to its apps (each still needs its own login). Kubernetes keeps them apart.
+        <p
+          role="note"
+          data-testid="single-host-gap"
+          className="rounded-lg border border-amber-500/40 bg-amber-500/5 px-3 py-2 text-xs text-amber-300"
+        >
+          On a single host the databases of one project share one network, so this database can open
+          a connection to the project&apos;s other databases and to its apps (each still needs its
+          own login). Multi-server installs keep them apart.
         </p>
       )}
-      {add.error != null && <p role="alert" className="text-sm text-red-400 break-words">{apiErrorMessage(add.error, 'Could not add the database')}</p>}
+      {add.error != null && (
+        <p role="alert" className="text-sm text-red-400 break-words">
+          {apiErrorMessage(add.error, 'Could not add the database')}
+        </p>
+      )}
       <div className="flex gap-3">
-        <Button type="button" variant="secondary" onClick={onCancel}>Cancel</Button>
-        <Button type="submit" data-testid="add-database-submit" disabled={add.isPending || !(isMySQL ? mysqlVersion : version)}>
-          {add.isPending ? <><Loader2 className="w-4 h-4 mr-2 animate-spin inline" /> Adding...</> : 'Create database'}
+        <Button type="button" variant="secondary" onClick={onCancel}>
+          Cancel
+        </Button>
+        <Button
+          type="submit"
+          data-testid="add-database-submit"
+          disabled={
+            add.isPending ||
+            !(isMySQL ? mysqlVersion : version) ||
+            (needsName && databaseName.trim() === '')
+          }
+        >
+          {add.isPending ? (
+            <>
+              <Loader2 className="w-4 h-4 mr-2 animate-spin inline" /> Adding...
+            </>
+          ) : (
+            'Create database'
+          )}
         </Button>
       </div>
     </form>
@@ -167,8 +283,14 @@ function ContainerBody({ containerId }: { readonly containerId: string }) {
   // The password lives in this state only until the customer confirms they saved it.
   const [issued, setIssued] = useState<{ databaseId: string; password: string } | null>(null);
 
-  if (isLoading || orgs.isLoading) return <Loader2 className="mx-auto my-12 w-5 h-5 animate-spin text-text-tertiary" />;
-  if (error) return <p role="alert" className="text-sm text-red-400">{apiErrorMessage(error, 'Could not load the project')}</p>;
+  if (isLoading || orgs.isLoading)
+    return <Loader2 className="mx-auto my-12 w-5 h-5 animate-spin text-text-tertiary" />;
+  if (error)
+    return (
+      <p role="alert" className="text-sm text-red-400">
+        {apiErrorMessage(error, 'Could not load the project')}
+      </p>
+    );
   if (!container) return <p className="text-sm text-text-secondary">This project was not found.</p>;
 
   const role = orgs.orgs.find((org) => org.id === container.orgId)?.role ?? '';
@@ -176,7 +298,11 @@ function ContainerBody({ containerId }: { readonly containerId: string }) {
 
   if (issued) {
     return (
-      <ProjectPasswordPanel projectId={issued.databaseId} password={issued.password} onDone={() => setIssued(null)} />
+      <ProjectPasswordPanel
+        projectId={issued.databaseId}
+        password={issued.password}
+        onDone={() => setIssued(null)}
+      />
     );
   }
   return (
@@ -184,7 +310,9 @@ function ContainerBody({ containerId }: { readonly containerId: string }) {
       <div className="flex items-center justify-between gap-3">
         <div>
           <h2 className="text-xl font-bold text-text-primary">{container.name}</h2>
-          <p className="text-sm text-text-tertiary">The services in this project, databases first.</p>
+          <p className="text-sm text-text-tertiary">
+            The services in this project, databases first.
+          </p>
         </div>
         {!adding && (
           <Button type="button" disabled={!mayAdd} onClick={() => setAdding(true)}>
@@ -197,14 +325,29 @@ function ContainerBody({ containerId }: { readonly containerId: string }) {
       {adding && mayAdd && (
         <AddDatabaseForm
           containerId={containerId}
-          holdsDatabase={container.services.some((service) => service.kind === 'database')}
+          holdsDatabase={container.services.some(
+            (service) => service.kind === 'database' && !isLeaving(service.status),
+          )}
           onCancel={() => setAdding(false)}
-          onIssued={(databaseId, password) => { setAdding(false); setIssued({ databaseId, password }); }}
+          onIssued={(databaseId, password) => {
+            setAdding(false);
+            setIssued({ databaseId, password });
+          }}
         />
       )}
-      {container.services.length === 0
-        ? <p className="text-sm text-text-secondary">This project has no services yet.</p>
-        : <ul className="space-y-2">{databasesFirst(container.services).map((service) => <ServiceRow key={`${service.kind}-${service.id}`} service={service} {...databaseOf(usage, service)} />)}</ul>}
+      {container.services.length === 0 ? (
+        <p className="text-sm text-text-secondary">This project has no services yet.</p>
+      ) : (
+        <ul className="space-y-2">
+          {databasesFirst(container.services).map((service) => (
+            <ServiceRow
+              key={`${service.kind}-${service.id}`}
+              service={service}
+              {...databaseOf(usage, service)}
+            />
+          ))}
+        </ul>
+      )}
     </div>
   );
 }
@@ -214,7 +357,9 @@ export function ProjectContainerPage() {
   const { projectId = '' } = useParams<{ projectId: string }>();
   return (
     <FeatureGate feature="projectcontainers">
-      <div className="mx-auto max-w-3xl"><ContainerBody containerId={projectId} /></div>
+      <div className="mx-auto max-w-3xl">
+        <ContainerBody containerId={projectId} />
+      </div>
     </FeatureGate>
   );
 }
