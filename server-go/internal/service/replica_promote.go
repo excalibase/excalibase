@@ -221,19 +221,22 @@ func (s *ProvisioningService) promoteInCluster(ctx context.Context, replica, sou
 	if err := s.awaitWritable(ctx, replica); err != nil {
 		return err
 	}
+	if err := s.awaitHealthy(ctx, replica); err != nil {
+		return err
+	}
 	// Only now: a source that lost the login before the promotion would have starved a replica that was still
 	// meant to stream. The promoted database no longer asks for it.
 	if err := s.removeReplicaAccess(ctx, replica); err != nil {
 		return fmt.Errorf("take the replica off its source: %w", err)
 	}
 	promoted := promotedView(replica)
-	if err := s.afterRestart(ctx, "close the logins the replica carried", func() error { return s.closeCarriedLogins(ctx, promoted) }); err != nil {
+	if err := s.afterRestart(ctx, "close the logins the replica carried", func(ctx context.Context) error { return s.closeCarriedLogins(ctx, promoted) }); err != nil {
 		return err
 	}
 	if err := s.ensureOwnerSecret(ctx, promoted, source); err != nil {
 		return err
 	}
-	if err := s.afterRestart(ctx, "give the promoted database its own logins", func() error { return s.issuePromotedCredentials(ctx, promoted, source) }); err != nil {
+	if err := s.afterRestart(ctx, "give the promoted database its own logins", func(ctx context.Context) error { return s.issuePromotedCredentials(ctx, promoted, source) }); err != nil {
 		return err
 	}
 	if backup != nil {

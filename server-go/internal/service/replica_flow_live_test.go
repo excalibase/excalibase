@@ -22,15 +22,19 @@ import (
 //
 //	go test ./internal/service/ -tags=live -run TestLiveReadReplicaFlow -v -count=1 -timeout 45m
 
+// authFailed is what postgres answers a wrong password with. A refusal for any other reason (a restart, a missing
+// role, a broken exec) proves nothing about the password.
+const authFailed = "password authentication failed"
+
 // podPsqlVerifier proves a password the way a client would, from inside the database's own pod: the platform's
-// service address does not resolve outside the cluster.
+// service address does not resolve outside the cluster. It returns psql's own error.
 type podPsqlVerifier struct{ client k8s.KubeClient }
 
 func (v podPsqlVerifier) VerifyRole(ctx context.Context, inst *domain.DatabaseInstance, username, password, _ string) error {
 	_, err := v.client.ExecInPod(ctx, inst.Namespace, inst.Infra.PostgresPrimaryPod(), postgresContainer,
 		[]string{"env", "PGPASSWORD=" + password, "psql", "-h", "127.0.0.1", "-U", username, "-d", inst.DatabaseName, "-tAc", "SELECT 1"})
 	if err != nil {
-		return fmt.Errorf("login %s refused", username)
+		return fmt.Errorf("login %s: %w", username, err)
 	}
 	return nil
 }
@@ -136,8 +140,8 @@ func (lab *failureLab) expectLoginsWork(t *testing.T, promoted *domain.DatabaseI
 		}
 		if old := sourceLogins[role][recordPasswordKey]; old != "" && old == record[recordPasswordKey] {
 			t.Errorf("the promoted %s login still has the source's password", role)
-		} else if old != "" && verifier.VerifyRole(lab.ctx, promoted, record[recordUsernameKey], old, "") == nil {
-			t.Errorf("the source's %s password opens the promoted database", role)
+		} else if old != "" {
+			requireAuthRefusal(t, verifier.VerifyRole(lab.ctx, promoted, record[recordUsernameKey], old, ""), "the source's "+role+" password")
 		}
 	}
 	t.Logf("logins proved on the promoted database: %v", opened)
@@ -199,8 +203,8 @@ func (lab *failureLab) expectRotation(t *testing.T, promoted *domain.DatabaseIns
 		rotated = append(rotated, role)
 		if record[recordPasswordKey] == old {
 			t.Errorf("the %s password was not rotated", role)
-		} else if verifier.VerifyRole(lab.ctx, promoted, record[recordUsernameKey], old, "") == nil {
-			t.Errorf("the %s password from before the rotation still opens the database", role)
+		} else {
+			requireAuthRefusal(t, verifier.VerifyRole(lab.ctx, promoted, record[recordUsernameKey], old, ""), "the "+role+" password from before the rotation")
 		}
 	}
 	t.Logf("logins rotated and proved: %v", rotated)
@@ -244,4 +248,14 @@ func replicaFlowStreams(t *testing.T, lab *failureLab, source *domain.DatabaseIn
 		t.Fatalf("the replica is not in recovery: %q", got)
 	}
 	return replica
+}
+
+// requireAuthRefusal fails unless the database refused the password for being wrong.
+func requireAuthRefusal(t *testing.T, err error, what string) {
+	t.Helper()
+	if err == nil {
+		t.Errorf("%s opens the promoted database", what)
+	} else if !strings.Contains(err.Error(), authFailed) {
+		t.Errorf("%s was refused, but not as a wrong password: %v", what, err)
+	}
 }

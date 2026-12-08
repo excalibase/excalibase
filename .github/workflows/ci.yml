@@ -182,6 +182,9 @@ jobs:
             readreplicas:
               - 'server-go/internal/service/replica_*'
               - 'server-go/internal/service/read_replica*'
+              - 'server-go/internal/service/provisioning_failure_live_test.go'
+              - 'server-go/internal/service/backup_plugin_live_test.go'
+              - 'server-go/internal/service/documentdb_cnpg_live_test.go'
               - 'server-go/internal/service/credential_rotation.go'
               - 'server-go/internal/service/backup_adapter_k8s.go'
               - 'server-go/internal/k8s/replica_*'
