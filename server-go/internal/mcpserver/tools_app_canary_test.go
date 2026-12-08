@@ -18,15 +18,15 @@ func routePromoteDeploy() routeCase {
 			Kind: apphost.StrategyCanary, Phase: apphost.PhaseStandby, StandbyUntil: &until, StandbyDeployID: "d1"}}}}
 	return routeCase{
 		name: "promote_deploy", tool: "promote_deploy", features: canaryOn,
-		args: map[string]any{"project_id": testProjectA, "app_id": "web", "deploy_id": "d2"},
+		args: map[string]any{"project_id": testProjectA, "app_id": "web", "deploy_id": "d2", "app_version": 9},
 		setup: func(f *fakeRoutes) {
-			f.on(http.MethodGet, projectsA+"/apps/web/", 200, `{"id":"web","name":"web","image":"ghcr.io/a/web:2","port":8080,"replicas":2,"version":9}`)
+			f.on(http.MethodGet, projectsA+"/apps/web/", 200, `{"id":"web","name":"web","image":"ghcr.io/a/web:2","port":8080,"replicas":2,"version":10}`)
 			f.on(http.MethodPost, projectsA+"/apps/web/deploys/d2/promote", 200, realJSON(promoted, plantedFields))
 		},
-		expect: []string{"GET " + projectsA + "/apps/web/", "POST " + projectsA + "/apps/web/deploys/d2/promote"},
+		expect: []string{"POST " + projectsA + "/apps/web/deploys/d2/promote"},
 		check: func(t *testing.T, calls []recordedCall, out map[string]any) {
-			if calls[1].Header.Get("If-Match") != "9" {
-				t.Errorf("If-Match %q: the promote is made at the version read", calls[1].Header.Get("If-Match"))
+			if calls[0].Header.Get("If-Match") != "9" {
+				t.Errorf("If-Match %q: the promote is made at the version the caller saw, not one read just before", calls[0].Header.Get("If-Match"))
 			}
 			deploy, _ := out["deploy"].(map[string]any)
 			if deploy["id"] != "d2" || deploy["status"] != "succeeded" || out["standbyDeployId"] != "d1" {
@@ -44,7 +44,7 @@ func routePromoteDeploy() routeCase {
 func routeAbortDeploy() routeCase {
 	aborted := apphost.Deploy{ID: "d2", AppID: "web", ProjectID: testProjectA, Revision: 4, Image: "ghcr.io/a/web:2", Kind: "deploy", Status: "aborted", CreatedAt: appNow}
 	return routeCase{
-		name: "abort_deploy", tool: "abort_deploy", features: canaryOn,
+		name: "abort_deploy", tool: "abort_deploy",
 		args: map[string]any{"project_id": testProjectA, "app_id": "web", "deploy_id": "d2"},
 		setup: func(f *fakeRoutes) {
 			f.on(http.MethodPost, projectsA+"/apps/web/deploys/d2/abort", 200, realJSON(aborted, plantedFields))

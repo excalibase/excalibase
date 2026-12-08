@@ -41,7 +41,6 @@ var darkTools = map[string]features.Feature{
 	"get_read_replica_promotion": features.ReadReplicas,
 	"switch_back_app":            features.AppBlueGreen,
 	"promote_deploy":             features.AppCanary,
-	"abort_deploy":               features.AppCanary,
 	"list_project_containers":    features.ProjectContainers,
 	"list_project_services":      features.ProjectContainers,
 	"add_project_database":       features.ProjectContainers,

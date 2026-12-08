@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strconv"
 	"time"
@@ -22,6 +23,12 @@ func versionHeader(version int) http.Header {
 type canaryDeployArgs struct {
 	appArgs
 	DeployID string `json:"deploy_id" jsonschema:"the canary deploy: the deploy get_deploy_status shows in state canary"`
+}
+
+// promoteDeployArgs adds the app version the caller decided on, so a change made since is refused.
+type promoteDeployArgs struct {
+	canaryDeployArgs
+	AppVersion int `json:"app_version" jsonschema:"the app's version (app.version) from the get_deploy_status answer the decision to promote was made on"`
 }
 
 type canaryDeployResult struct {
@@ -53,18 +60,16 @@ func canaryDeployPaths(c *call, in canaryDeployArgs) (app, deploy string, err er
 	return app, app + "/deploys/" + deployID, nil
 }
 
-func promoteDeploy(ctx context.Context, c *call, in canaryDeployArgs) (any, error) {
-	app, path, err := canaryDeployPaths(c, in)
+func promoteDeploy(ctx context.Context, c *call, in promoteDeployArgs) (any, error) {
+	_, path, err := canaryDeployPaths(c, in.canaryDeployArgs)
 	if err != nil {
 		return nil, err
 	}
-	// The promote is made at the version of the app read now, so a change made meanwhile is refused.
-	var current storedApp
-	if err := c.get(ctx, app+"/", nil, &current); err != nil {
-		return nil, err
+	if in.AppVersion <= 0 {
+		return nil, errors.New("app_version is required: pass app.version from the get_deploy_status answer you decided on")
 	}
 	var raw canaryDeployResult
-	header := versionHeader(current.Version)
+	header := versionHeader(in.AppVersion)
 	if err := c.do(ctx, request{method: http.MethodPost, path: path + "/promote", header: header}, &raw); err != nil {
 		return nil, err
 	}
