@@ -8,7 +8,7 @@ import (
 )
 
 // ErrIAMMirrorIncomplete means the reconcile ended with mirror rows still out of step.
-var ErrIAMMirrorIncomplete = errors.New("IAM mirror still differs from org_members")
+var ErrIAMMirrorIncomplete = errors.New("IAM mirror still differs from the members' roles")
 
 // Variables so a test can shorten the pause.
 var (

@@ -30,6 +30,8 @@ var readerTokens = map[string]bool{
 	"RoleAtLeast": true, "OrgRoleAtLeast": true, "HasOrgPermission": true, "RoleHolds": true,
 }
 
+const whyMirror = "SQL that backs the IAM mirror of the roles; moves with the tables"
+
 const whyStore = "the store behind the interface: reads and writes the table rows"
 
 const (
@@ -65,6 +67,9 @@ var stillOutside = []reader{
 	{"internal/storage", "OrgStore", "ListOrgMembers", "the store interface declares the read; it answers nothing"},
 	{"internal/storage/postgres", "CreditNoticeStore.Audience", "org_members", "SQL join picking owner and admin mail recipients in bulk; moves with the tables"},
 	{"internal/storage/postgres", "CreditNoticeStore.CanReceive", "org_members", "SQL join deciding one credit-notice recipient; moves with the tables"},
+	{"internal/storage/postgres", "missingMirrorSQL", "org_members", whyMirror},
+	{"internal/storage/postgres", "remainingMirrorSQL", "org_members", whyMirror},
+	{"internal/storage/postgres", "staleMirrorSQL", "org_members", whyMirror},
 	{"internal/storage/postgres", "userOrgsSQL", "org_members", "SQL join for the admin console's user detail; moves with the tables"},
 	{"internal/storage/postgres", "userProjectsSQL", "org_members", "SQL join for the admin console's user detail; moves with the tables"},
 }
