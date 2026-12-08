@@ -113,7 +113,18 @@ func watcherBucket(t *testing.T, url, project string) jetstream.KeyValue {
 	return kv
 }
 
-func TestScopedWatchersShareTheNamesBucketButNotEachOthersKeys(t *testing.T) {
+type namesFixture struct {
+	url     string
+	adminKV jetstream.KeyValue
+	alpha   jetstream.KeyValue
+}
+
+func opContext() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), opTimeout)
+}
+
+func newNamesFixture(t *testing.T) namesFixture {
+	t.Helper()
 	url := startScopedBus(t, "alpha", "beta")
 	admin := jetStreamOf(t, url, adminUser, adminSecret, "")
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -125,50 +136,61 @@ func TestScopedWatchersShareTheNamesBucketButNotEachOthersKeys(t *testing.T) {
 	if _, err := adminKV.Put(ctx, betaKey, []byte(betaPayload)); err != nil {
 		t.Fatalf("seed beta's key: %v", err)
 	}
-	alpha := watcherBucket(t, url, "alpha")
-	opCtx := func() (context.Context, context.CancelFunc) {
-		return context.WithTimeout(context.Background(), opTimeout)
-	}
+	return namesFixture{url: url, adminKV: adminKV, alpha: watcherBucket(t, url, "alpha")}
+}
 
-	t.Run("a watcher saves and loads its own key", func(t *testing.T) {
-		c, done := opCtx()
-		defer done()
-		if _, err := alpha.Put(c, alphaKey, []byte(namesPayload)); err != nil {
-			t.Fatalf("put own key: %v", err)
-		}
-		entry, err := alpha.Get(c, alphaKey)
-		if err != nil || string(entry.Value()) != namesPayload {
-			t.Fatalf("get own key = %v, %v", entry, err)
-		}
-	})
-	t.Run("it cannot write another project's key", func(t *testing.T) {
-		c, done := opCtx()
-		defer done()
-		if _, err := alpha.Put(c, betaKey, []byte("{}")); err == nil {
-			t.Fatal("alpha wrote beta's key")
-		}
-		entry, err := adminKV.Get(ctx, betaKey)
-		if err != nil || string(entry.Value()) != betaPayload {
-			t.Fatalf("beta's key changed: %v, %v", entry, err)
-		}
-	})
-	t.Run("it cannot read another project's key", func(t *testing.T) {
-		c, done := opCtx()
-		defer done()
-		if entry, err := alpha.Get(c, betaKey); err == nil {
-			t.Fatalf("alpha read beta's map: %s", entry.Value())
-		}
-	})
-	t.Run("it cannot create or delete a bucket", func(t *testing.T) {
-		perms := permsOrFatal(t, TenantWatcherPrincipal("alpha"))
-		js := jetStreamOf(t, url, TenantWatcherPrincipal("alpha"), watcherPass, perms.InboxPrefix)
-		c, done := opCtx()
-		defer done()
-		if _, err := js.CreateKeyValue(c, jetstream.KeyValueConfig{Bucket: "STOLEN"}); err == nil {
-			t.Fatal("a watcher created a bucket")
-		}
-		if err := js.DeleteKeyValue(c, NamesBucket); err == nil {
-			t.Fatal("a watcher deleted the names bucket")
-		}
-	})
+func (f namesFixture) ownKeyRoundTrips(t *testing.T) {
+	ctx, done := opContext()
+	defer done()
+	if _, err := f.alpha.Put(ctx, alphaKey, []byte(namesPayload)); err != nil {
+		t.Fatalf("put own key: %v", err)
+	}
+	entry, err := f.alpha.Get(ctx, alphaKey)
+	if err != nil || string(entry.Value()) != namesPayload {
+		t.Fatalf("get own key = %v, %v", entry, err)
+	}
+}
+
+func (f namesFixture) otherKeyCannotBeWritten(t *testing.T) {
+	ctx, done := opContext()
+	defer done()
+	if _, err := f.alpha.Put(ctx, betaKey, []byte("{}")); err == nil {
+		t.Fatal("alpha wrote beta's key")
+	}
+	readCtx, readDone := opContext()
+	defer readDone()
+	entry, err := f.adminKV.Get(readCtx, betaKey)
+	if err != nil || string(entry.Value()) != betaPayload {
+		t.Fatalf("beta's key changed: %v, %v", entry, err)
+	}
+}
+
+func (f namesFixture) otherKeyCannotBeRead(t *testing.T) {
+	ctx, done := opContext()
+	defer done()
+	if entry, err := f.alpha.Get(ctx, betaKey); err == nil {
+		t.Fatalf("alpha read beta's map: %s", entry.Value())
+	}
+}
+
+func (f namesFixture) bucketsCannotBeCreatedOrDeleted(t *testing.T) {
+	perms := permsOrFatal(t, TenantWatcherPrincipal("alpha"))
+	js := jetStreamOf(t, f.url, TenantWatcherPrincipal("alpha"), watcherPass, perms.InboxPrefix)
+	ctx, done := opContext()
+	defer done()
+	if _, err := js.CreateKeyValue(ctx, jetstream.KeyValueConfig{Bucket: "STOLEN"}); err == nil {
+		t.Fatal("a watcher created a bucket")
+	}
+	if err := js.DeleteKeyValue(ctx, NamesBucket); err == nil {
+		t.Fatal("a watcher deleted the names bucket")
+	}
+}
+
+func TestScopedWatchersShareTheNamesBucketButNotEachOthersKeys(t *testing.T) {
+	fixture := newNamesFixture(t)
+
+	t.Run("a watcher saves and loads its own key", fixture.ownKeyRoundTrips)
+	t.Run("it cannot write another project's key", fixture.otherKeyCannotBeWritten)
+	t.Run("it cannot read another project's key", fixture.otherKeyCannotBeRead)
+	t.Run("it cannot create or delete a bucket", fixture.bucketsCannotBeCreatedOrDeleted)
 }
