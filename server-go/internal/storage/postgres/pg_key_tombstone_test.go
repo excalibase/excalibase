@@ -3,9 +3,11 @@
 package postgres
 
 import (
+	"database/sql"
 	"errors"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/lib/pq"
@@ -169,4 +171,151 @@ func TestTombstoneHoldsOnlyKeyAndTimeAndHasNoForeignKey(t *testing.T) {
 func permitKeyReuse(t *testing.T, store *Store) {
 	t.Helper()
 	mustExec(t, store, `DROP TRIGGER dbi_refuse_issued_key ON database_instances`)
+}
+
+const (
+	deleteInstanceSQL   = `DELETE FROM database_instances WHERE project_id = $1`
+	insertPlainSQL      = `INSERT INTO database_instances (project_id, org_id, owner_id, status, project_name, namespace, storage_size, no_database) VALUES ($1, 'org-1', 'u-1', 'ACTIVE', 'Again', 'ns-' || $1, '1Gi', FALSE)`
+	renameInstanceSQL   = `UPDATE database_instances SET project_id = $2 WHERE project_id = $1`
+	blockedSessionCount = `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND pid <> pg_backend_pid()`
+)
+
+// openDelete deletes key in a transaction that stays open, like Store.Delete does while it works through its tables.
+func openDelete(t *testing.T, store *Store, key string) *sql.Tx {
+	t.Helper()
+	tx, err := store.seed().Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(deleteInstanceSQL, key); err != nil {
+		t.Fatal(err)
+	}
+	return tx
+}
+
+// startBlocked runs a write on its own connection and returns once the database reports a session waiting on a lock.
+func startBlocked(t *testing.T, store *Store, query string, args ...any) <-chan error {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() {
+		_, err := store.seed().Exec(query, args...)
+		done <- err
+	}()
+	deadline := time.Now().Add(20 * time.Second)
+	for syncInt(t, store, blockedSessionCount) == 0 {
+		select {
+		case err := <-done:
+			t.Fatalf("the write finished instead of waiting for the open delete: %v", err)
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the write never waited on the open delete")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	return done
+}
+
+func awaitWrite(t *testing.T, done <-chan error) error {
+	t.Helper()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(20 * time.Second):
+		t.Fatal("the blocked write never finished")
+		return nil
+	}
+}
+
+func requireUniqueViolation(t *testing.T, err error, what string) *pq.Error {
+	t.Helper()
+	var pqErr *pq.Error
+	if !errors.As(err, &pqErr) || pqErr.Code != "23505" {
+		t.Fatalf("%s: got %v, want unique_violation", what, err)
+	}
+	return pqErr
+}
+
+func TestInsertWaitsForAnOpenDeleteThenIsRefused(t *testing.T) {
+	store := testStore(t)
+	legacyRow(t, store, "proj-open000001")
+	tx := openDelete(t, store, "proj-open000001")
+	done := startBlocked(t, store, insertPlainSQL, "proj-open000001")
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	pqErr := requireUniqueViolation(t, awaitWrite(t, done), "insert of a key whose delete just committed")
+	if pqErr.Constraint != "database_key_tombstones_pkey" {
+		t.Fatalf("refused by %q, want the tombstone", pqErr.Constraint)
+	}
+	if found, _ := store.FindByProjectID("proj-open000001"); found != nil {
+		t.Fatal("a deleted key was issued again")
+	}
+}
+
+func TestInsertWaitsForAnOpenDeleteThatRollsBack(t *testing.T) {
+	store := testStore(t)
+	legacyRow(t, store, "proj-back000001")
+	tx := openDelete(t, store, "proj-back000001")
+	done := startBlocked(t, store, insertPlainSQL, "proj-back000001")
+	if err := tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	pqErr := requireUniqueViolation(t, awaitWrite(t, done), "insert of a key whose delete rolled back")
+	if pqErr.Constraint != "database_instances_pkey" {
+		t.Fatalf("refused by %q, want the ordinary primary key", pqErr.Constraint)
+	}
+}
+
+func TestRenameWaitsForAnOpenDeleteThenIsRefused(t *testing.T) {
+	store := testStore(t)
+	legacyRow(t, store, "proj-rgone00001")
+	legacyRow(t, store, "proj-rmove00001")
+	tx := openDelete(t, store, "proj-rgone00001")
+	done := startBlocked(t, store, renameInstanceSQL, "proj-rmove00001", "proj-rgone00001")
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	requireUniqueViolation(t, awaitWrite(t, done), "rename onto a key whose delete just committed")
+	if found, _ := store.FindByProjectID("proj-rgone00001"); found != nil {
+		t.Fatal("a deleted key was taken by a rename")
+	}
+}
+
+func TestRenameWaitsForAnOpenDeleteThatRollsBack(t *testing.T) {
+	store := testStore(t)
+	legacyRow(t, store, "proj-rkeep00001")
+	legacyRow(t, store, "proj-rmove00002")
+	tx := openDelete(t, store, "proj-rkeep00001")
+	done := startBlocked(t, store, renameInstanceSQL, "proj-rmove00002", "proj-rkeep00001")
+	if err := tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	pqErr := requireUniqueViolation(t, awaitWrite(t, done), "rename onto a key whose delete rolled back")
+	if pqErr.Constraint != "database_instances_pkey" {
+		t.Fatalf("refused by %q, want the ordinary primary key", pqErr.Constraint)
+	}
+}
+
+// Rolling the migration back and forward again must not make a deleted key reusable.
+func TestDeletedKeyStaysRefusedAfterDownAndUp(t *testing.T) {
+	store := testStore(t)
+	if err := store.Create(instanceRow("proj-cycle000001", "org-1")); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Delete("proj-cycle000001"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.migrateTo(tombstoneMigration - 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.migrateTo(tombstoneMigration); err != nil {
+		t.Fatal(err)
+	}
+	if !issued(t, store, "proj-cycle000001") {
+		t.Fatal("down then up forgot a deleted key")
+	}
+	if err := store.Create(instanceRow("proj-cycle000001", "org-2")); !errors.Is(err, storage.ErrDatabaseKeyRetired) {
+		t.Fatalf("re-issuing after down and up: got %v, want ErrDatabaseKeyRetired", err)
+	}
 }

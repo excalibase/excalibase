@@ -2,7 +2,11 @@
 -- be issued twice. This table keeps every key ever inserted into database_instances: the key and when,
 -- nothing else. It has no foreign key and no project_id column, so deleting a database, project or
 -- organisation never touches it. Triggers fill and check it, so an older binary stays correct too.
-CREATE TABLE database_key_tombstones (
+-- old-binary-safe: a transaction-local timeout for this file only; fails fast instead of queueing behind a long write
+SET LOCAL lock_timeout = '10s';
+
+-- IF NOT EXISTS: the down file keeps this table, so a down then up must keep every key already recorded.
+CREATE TABLE IF NOT EXISTS database_key_tombstones (
     database_key TEXT PRIMARY KEY,
     issued_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -18,10 +22,13 @@ $$ LANGUAGE plpgsql;
 -- old-binary-safe: a function only the new triggers call; it refuses a key that was issued and has no live row
 CREATE OR REPLACE FUNCTION dbi_refuse_issued_key() RETURNS TRIGGER AS $$
 BEGIN
-    IF EXISTS (SELECT 1 FROM database_key_tombstones WHERE database_key = NEW.project_id)
-       AND NOT EXISTS (SELECT 1 FROM database_instances WHERE project_id = NEW.project_id) THEN
-        RAISE EXCEPTION 'database key % was issued before', NEW.project_id
-            USING ERRCODE = 'unique_violation', CONSTRAINT = 'database_key_tombstones_pkey';
+    IF EXISTS (SELECT 1 FROM database_key_tombstones WHERE database_key = NEW.project_id) THEN
+        -- FOR KEY SHARE waits for an uncommitted delete of the key, then sees the row gone; a rollback leaves it, so the primary key refuses.
+        PERFORM 1 FROM database_instances WHERE project_id = NEW.project_id FOR KEY SHARE;
+        IF NOT FOUND THEN
+            RAISE EXCEPTION 'database key % was issued before', NEW.project_id
+                USING ERRCODE = 'unique_violation', CONSTRAINT = 'database_key_tombstones_pkey';
+        END IF;
     END IF;
     RETURN NEW;
 END;
