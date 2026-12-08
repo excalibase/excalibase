@@ -38,7 +38,7 @@ func (s *Store) OpenSurge(ctx context.Context, window apphost.SurgeWindow) error
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM app_surge_windows WHERE deploy_id = $1)`, window.DeployID).Scan(&recorded); err != nil {
 		return fmt.Errorf("look for the surge window: %w", err)
 	}
-	
+
 	if _, err := tx.ExecContext(ctx, `UPDATE app_surge_windows SET ended_at = LEAST($3, until_at)
 		WHERE project_id = $1 AND app_id = $2 AND ended_at IS NULL`, window.ProjectID, window.AppID, window.From.UTC()); err != nil {
 		return fmt.Errorf("end the earlier surge window: %w", err)
