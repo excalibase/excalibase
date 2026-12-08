@@ -91,7 +91,7 @@ func (errInstanceStore) CountOrgProjects(string) (int, error) {
 func (errInstanceStore) FindByProjectID(string) (*domain.DatabaseInstance, error) {
 	return nil, nil
 }
-func (errInstanceStore) DatabaseKeyEverIssued(string) (bool, error) { return false, nil }
+func (errInstanceStore) DatabaseKeyEverIssued(string) (bool, error)             { return false, nil }
 func (errInstanceStore) FindByOwner(string) ([]*domain.DatabaseInstance, error) { return nil, nil }
 func (errInstanceStore) FindAll() ([]*domain.DatabaseInstance, error) {
 	return nil, errors.New("db down")
