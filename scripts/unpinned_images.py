@@ -29,11 +29,13 @@ RUN = re.compile(r"\b(?:docker|podman)\s+(?:container\s+|image\s+)?(?:run|create
 SKIP_PATH = re.compile(r"(?:^|/)(?:docs|node_modules|testdata)/|_test\.|-test\.sh$|\.golden")
 
 
-VARIABLE = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*(?::?-([^{}$]*))?\}")
+VARIABLE = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*:?-([^{}$]*)\}")
+MIRROR_PREFIX = re.compile(r"^\$\{[A-Za-z_][A-Za-z0-9_]*\}")
 
 
 def defaults_applied(ref):
-    """What a reference is when every ${VAR:-default} takes its default and a bare ${VAR} is empty (a mirror prefix)."""
+    """What a reference is when every ${VAR:-default} takes its default and a leading bare ${VAR} (a mirror prefix) is empty."""
+    ref = MIRROR_PREFIX.sub("", ref)
     while True:
         replaced = VARIABLE.sub(lambda match: match.group(1) or "", ref)
         if replaced == ref:
