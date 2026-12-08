@@ -72,3 +72,20 @@ Deno.test("a failed revive reports the error and the next request tries again", 
   const fresh = fake("fresh");
   assertEquals(await reviveWarmWorker(fn, () => Promise.resolve(fresh), () => true), fresh);
 });
+
+Deno.test("after a failed boot, requests fail fast for the wait and then boot again", async () => {
+  let clock = 1000;
+  let boots = 0;
+  const failures: string[] = [];
+  const fn = warmFn({ reviveFailure: null });
+  const opts = { now: () => clock, retryAfterMs: 3000, onFailure: (err: unknown) => failures.push(String(err)) };
+  const failing = () => { boots++; return Promise.reject(new Error("boom")); };
+  await assertRejects(() => reviveWarmWorker(fn, failing, () => true, opts), Error, "boom");
+  clock += 2999;
+  await assertRejects(() => reviveWarmWorker(fn, failing, () => true, opts), Error, "boom");
+  assertEquals([boots, failures.length], [1, 1]);
+  clock += 1;
+  const fresh = fake("fresh");
+  assertEquals(await reviveWarmWorker(fn, () => Promise.resolve(fresh), () => true, opts), fresh);
+  assertEquals(fn.reviveFailure, null);
+});

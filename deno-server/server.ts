@@ -46,7 +46,7 @@ import { rpcFailure, serveRpc } from "./runtime/worker_rpc.ts";
 import { createRequestWorkers } from "./runtime/request_workers.ts";
 import { memoryBudget, positiveNumber } from "./runtime/worker_budget.ts";
 import { isStuckWarmWorker, keepWhenWarm, leaseWorker, reviveWarmWorker, type WorkerLease } from "./runtime/worker_lease.ts";
-import { createIdleTimer, type IdleTimer, warmIdleTtlMs } from "./runtime/idle_timer.ts";
+import { createIdleTimer, evictionNotice, type IdleTimer, warmIdleTtlMs } from "./runtime/idle_timer.ts";
 import { busyResponse } from "./runtime/worker_slots.ts";
 import { bootWorker, handleWorkerCrash, terminateQuietly, UserCodeError, type WorkerSpec, wireWorker } from "./runtime/worker_boot.ts";
 import { runXFailure, runXTargetError, withoutCrashDetail } from "./runtime/invoke_errors.ts";
@@ -107,6 +107,7 @@ interface ScriptMetadata {
   worker: Worker | null;
   // EXC-339: the boot of a new worker after the idle one was evicted, shared by the requests waiting for it.
   warming: Promise<Worker> | null;
+  reviveFailure: { until: number; error: unknown } | null;
   // Requests between taking the worker and giving it back; an idle worker has none.
   leased: number;
   // Evicts the warm worker when it sits idle; null for a function that is not warm.
@@ -158,6 +159,8 @@ const MAX_SCRIPTS = 100;
 const INVOKE_TIMEOUT_MS = positiveNumber(Deno.env.get("EXCALIBASE_INVOKE_TIMEOUT_MS"), 30_000, "EXCALIBASE_INVOKE_TIMEOUT_MS");
 const WORKER_INIT_TIMEOUT_MS = 5_000;
 const WARM_IDLE_TTL_MS = warmIdleTtlMs(Deno.env);
+// After a warm worker failed to restart, requests get that failure for this long instead of each trying to boot.
+const REVIVE_RETRY_MS = 3_000;
 // Allow dot so the Go side's runtime id (`projectId__moduleName.exportName`)
 // can register the parity-sweep `db.insert` / `db.find` bundle ids.
 // Provisioning's `f.RuntimeID()` is `${projectID}__${f.ID}` and `f.ID` is
@@ -448,6 +451,8 @@ function buildWorkerCode(userCode: string, secrets: Record<string, string>): str
     let __exportNames = [];
     // EXC-336: only the exact string "warm" keeps module state between requests.
     let __isolation = 'request';
+    // EXC-339: only an exact idleEviction = false export keeps a warm worker from being stopped when idle.
+    let __idleEviction = true;
     {
       const __userCode = ${JSON.stringify(userCode)};
       const __userBlob = new Blob([__userCode], { type: 'application/javascript' });
@@ -456,6 +461,7 @@ function buildWorkerCode(userCode: string, secrets: Record<string, string>): str
         const __userModule = await import(__userUrl);
         __exportNames = __userModule ? Object.keys(__userModule) : [];
         if (__userModule && __userModule.isolation === 'warm') __isolation = 'warm';
+        if (__userModule && __userModule.idleEviction === false) __idleEviction = false;
         // Prefer the ESM default export when present; fall back to the
         // legacy global slot for test and historical bundles that did not
         // use export default.
@@ -1209,7 +1215,7 @@ function buildWorkerCode(userCode: string, secrets: Record<string, string>): str
       }
     } catch (_metaErr) { /* ignore */ }
 
-    self.postMessage({ type: 'ready', isolation: __isolation });
+    self.postMessage({ type: 'ready', isolation: __isolation, idleEviction: __idleEviction });
   `;
 }
 
@@ -1501,7 +1507,7 @@ class FunctionRuntime {
     const attach = (target: Worker): void => wireWorker(target, route, onCrash);
     const meta: ScriptMetadata = {
       id,
-      worker: warmWorker, warming: null, leased: 0, idle: null, spec, attach,
+      worker: warmWorker, warming: null, reviveFailure: null, leased: 0, idle: null, spec, attach,
       createdAt: new Date(),
       invocations: 0,
       pending: new Map(),
@@ -1581,7 +1587,7 @@ class FunctionRuntime {
     };
     if (warmWorker) {
       attach(warmWorker);
-      this.watchIdle(meta);
+      if (booted.evictWhenIdle && WARM_IDLE_TTL_MS > 0) this.watchIdle(meta);
     }
 
     metrics.deploysTotal++;
@@ -1611,11 +1617,17 @@ class FunctionRuntime {
       console.log(`[runtime] evicting idle warm worker ${meta.id}`);
       terminateQuietly(meta.worker, "idle worker");
       meta.worker = null;
+      appendLog(meta.logs, { level: "warn", msg: evictionNotice(WARM_IDLE_TTL_MS), ts: Date.now() }, LOG_RING_SIZE);
+    };
+    const onReviveFailure = (err: unknown) => {
+      // Only the function's own error is shown; anything else is the runtime's.
+      const reason = err instanceof UserCodeError ? err.message : "the runtime could not start it";
+      appendLog(meta.logs, this.refusals.entry(`warm worker did not restart: ${reason}`), LOG_RING_SIZE);
     };
     const idle = createIdleTimer(WARM_IDLE_TTL_MS, isBusy, evict);
     meta.idle = idle;
     meta.revive = () =>
-      reviveWarmWorker(meta, (spec) => bootWorker(spec).then((booted) => booted.worker), () => this.scripts.get(meta.id) === meta)
+      reviveWarmWorker(meta, (spec) => bootWorker(spec).then((booted) => booted.worker), () => this.scripts.get(meta.id) === meta, { retryAfterMs: REVIVE_RETRY_MS, onFailure: onReviveFailure })
         .then((worker) => {
           idle.start();
           return worker;

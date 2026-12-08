@@ -9,9 +9,15 @@ import { positiveNumber } from "./worker_budget.ts";
  */
 export const DEFAULT_WARM_IDLE_TTL_MS = 600_000;
 
+/** The longest delay setTimeout takes; a longer one wraps to 1 ms and fires at once. */
+export const MAX_TIMER_DELAY_MS = 2 ** 31 - 1;
+
+/** The TTL from the environment; 0 turns eviction off, anything else that is not a positive number is an error. */
 export function warmIdleTtlMs(env: { get(name: string): string | undefined }): number {
   const name = "EXCALIBASE_WARM_IDLE_TTL_MS";
-  return positiveNumber(env.get(name), DEFAULT_WARM_IDLE_TTL_MS, name);
+  const raw = env.get(name);
+  if (raw !== undefined && raw !== "" && Number(raw) === 0) return 0;
+  return positiveNumber(raw, DEFAULT_WARM_IDLE_TTL_MS, name);
 }
 
 export interface IdleTimer {
@@ -27,12 +33,13 @@ export interface IdleTimer {
  * the eviction run in one callback, so no request can slip in between.
  */
 export function createIdleTimer(ttlMs: number, isBusy: () => boolean, evict: () => void): IdleTimer {
+  if (ttlMs === 0) return { start() {}, touch() {}, cancel() {} };
   let handle: number | null = null;
   let lastActivity = 0;
 
   const arm = (delayMs: number): void => {
     // Unref'd so a pending timer never delays the process exiting.
-    handle = setTimeout(onFire, delayMs);
+    handle = setTimeout(onFire, Math.min(delayMs, MAX_TIMER_DELAY_MS));
     Deno.unrefTimer(handle);
   };
   const onFire = (): void => {
@@ -57,4 +64,11 @@ export function createIdleTimer(ttlMs: number, isBusy: () => boolean, evict: () 
     touch,
     cancel,
   };
+}
+
+/** The line a function's logs get when its idle warm worker is stopped, so quiet background work that stopped is explained. */
+export function evictionNotice(ttlMs: number): string {
+  const idle = ttlMs >= 60_000 ? `${+(ttlMs / 60_000).toFixed(1)} minutes` : `${+(ttlMs / 1000).toFixed(1)} seconds`;
+  return `warm worker stopped after ${idle} idle: module state was reset and timers, intervals and open connections ended. ` +
+    "Add `export const idleEviction = false` to keep it running.";
 }

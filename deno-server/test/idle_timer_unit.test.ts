@@ -1,6 +1,6 @@
 import { assertEquals, assertThrows } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { FakeTime } from "https://deno.land/std@0.224.0/testing/time.ts";
-import { createIdleTimer, DEFAULT_WARM_IDLE_TTL_MS, warmIdleTtlMs } from "../runtime/idle_timer.ts";
+import { createIdleTimer, DEFAULT_WARM_IDLE_TTL_MS, MAX_TIMER_DELAY_MS, warmIdleTtlMs } from "../runtime/idle_timer.ts";
 
 const TTL = 1000;
 const env = (value?: string) => ({ get: () => value });
@@ -71,7 +71,39 @@ Deno.test("the TTL defaults to ten minutes and a bad value is refused by name", 
   assertEquals(DEFAULT_WARM_IDLE_TTL_MS, 600_000);
   assertEquals(warmIdleTtlMs(env()), DEFAULT_WARM_IDLE_TTL_MS);
   assertEquals(warmIdleTtlMs(env("30000")), 30_000);
-  for (const bad of ["0", "-5", "soon", "NaN"]) {
+  assertEquals(warmIdleTtlMs(env("0")), 0);
+  for (const bad of ["-5", "soon", "NaN"]) {
     assertThrows(() => warmIdleTtlMs(env(bad)), Error, "EXCALIBASE_WARM_IDLE_TTL_MS");
   }
+});
+
+Deno.test("a TTL past what setTimeout can hold is waited out in capped steps, not wrapped", () => {
+  using time = new FakeTime();
+  const delays: number[] = [];
+  const realSetTimeout = globalThis.setTimeout;
+  globalThis.setTimeout = ((fn: () => void, ms: number) => {
+    delays.push(ms);
+    return realSetTimeout(fn, ms);
+  }) as typeof setTimeout;
+  try {
+    const ttl = MAX_TIMER_DELAY_MS * 2 + 1000;
+    let evicted = 0;
+    createIdleTimer(ttl, () => false, () => evicted++).start();
+    time.tick(MAX_TIMER_DELAY_MS * 2);
+    assertEquals(evicted, 0);
+    time.tick(1000);
+    assertEquals(evicted, 1);
+    assertEquals(delays.every((ms) => ms <= MAX_TIMER_DELAY_MS), true, String(delays));
+  } finally {
+    globalThis.setTimeout = realSetTimeout;
+  }
+});
+
+Deno.test("a TTL of 0 turns eviction off: no timer is ever set", () => {
+  using time = new FakeTime();
+  let evicted = 0;
+  const timer = createIdleTimer(0, () => false, () => evicted++);
+  timer.start();
+  time.tick(1e9);
+  assertEquals(evicted, 0);
 });

@@ -76,7 +76,25 @@ Deno.test({
 });
 
 Deno.test({
-  name: "a function deleted or redeployed after an eviction behaves as before",
+  name: "a redeploy after an eviction runs the new code on a new worker, and the old one is not revived",
+  async fn() {
+    const rt = await startRuntime({ warmIdleTtlMs: TTL_MS });
+    try {
+      await rt.deploy("redo", COUNTER);
+      await calls(rt, "redo");
+      await sleep(TTL_MS * 3);
+      await rt.deploy("redo", COUNTER.replace("calls++;", "calls += 100;"));
+      assertEquals(await calls(rt, "redo"), 100);
+      assertEquals(await calls(rt, "redo"), 200);
+    } finally {
+      await rt.stop();
+    }
+  },
+  ...NO_SANITIZE,
+});
+
+Deno.test({
+  name: "a deleted function stays deleted after its worker was evicted",
   async fn() {
     const rt = await startRuntime({ warmIdleTtlMs: TTL_MS });
     try {
@@ -85,12 +103,127 @@ Deno.test({
       await sleep(TTL_MS * 3);
       assertEquals((await rt.raw("/delete/gone", { method: "DELETE", headers: { "X-Runtime-Secret": rt.secret } })).status, 200);
       assertEquals((await rt.invoke("gone", {})).body.includes("function not found"), true);
-      await rt.deploy("redo", COUNTER);
-      await sleep(TTL_MS * 3);
-      await rt.deploy("redo", COUNTER);
-      assertEquals(await calls(rt, "redo"), 1);
     } finally {
       await rt.stop();
+    }
+  },
+  ...NO_SANITIZE,
+});
+
+async function logsOf(rt: Awaited<ReturnType<typeof startRuntime>>, id: string): Promise<string> {
+  return await (await rt.raw(`/logs/${id}`, { headers: { "X-Runtime-Secret": rt.secret } })).text();
+}
+
+Deno.test({
+  name: "an eviction leaves a line in the function's logs saying what stopped and how to keep it",
+  async fn() {
+    const rt = await startRuntime({ warmIdleTtlMs: TTL_MS });
+    try {
+      await rt.deploy("noted", COUNTER);
+      await calls(rt, "noted");
+      await sleep(TTL_MS * 3);
+      const logs = await logsOf(rt, "noted");
+      assertEquals(logs.includes("warm worker stopped after"), true, logs);
+      assertEquals(logs.includes("idleEviction = false"), true, logs);
+    } finally {
+      await rt.stop();
+    }
+  },
+  ...NO_SANITIZE,
+});
+
+Deno.test({
+  name: "idleEviction = false keeps a warm worker; any other value, or none, does not",
+  async fn() {
+    const rt = await startRuntime({ warmIdleTtlMs: TTL_MS });
+    try {
+      await rt.deploy("kept", `export const idleEviction = false;\n${COUNTER}`);
+      await rt.deploy("text", `export const idleEviction = "false";\n${COUNTER}`);
+      await calls(rt, "kept");
+      await calls(rt, "text");
+      await sleep(TTL_MS * 3);
+      assertEquals(await calls(rt, "kept"), 2);
+      assertEquals(await calls(rt, "text"), 1);
+      assertEquals((await logsOf(rt, "kept")).includes("warm worker stopped"), false);
+    } finally {
+      await rt.stop();
+    }
+  },
+  ...NO_SANITIZE,
+});
+
+Deno.test({
+  name: "a TTL of 0 turns eviction off",
+  async fn() {
+    const rt = await startRuntime({ warmIdleTtlMs: 0 });
+    try {
+      await rt.deploy("off", COUNTER);
+      await calls(rt, "off");
+      await sleep(TTL_MS * 2);
+      assertEquals(await calls(rt, "off"), 2);
+    } finally {
+      await rt.stop();
+    }
+  },
+  ...NO_SANITIZE,
+});
+
+Deno.test({
+  name: "a worker that keeps logging between requests is not idle",
+  async fn() {
+    const rt = await startRuntime({ warmIdleTtlMs: TTL_MS });
+    try {
+      await rt.deploy("chatty", `setInterval(() => console.log("tick"), 150);\n${COUNTER}`);
+      await calls(rt, "chatty");
+      await sleep(TTL_MS * 3);
+      assertEquals(await calls(rt, "chatty"), 2);
+    } finally {
+      await rt.stop();
+    }
+  },
+  ...NO_SANITIZE,
+});
+
+Deno.test({
+  name: "a warm worker that fails to restart is logged, fails fast, recovers, and a redeploy clears the wait",
+  async fn() {
+    let healthy = true;
+    let hits = 0;
+    const upstream = Deno.serve({ port: 0, hostname: "127.0.0.1", onListen() {} }, () => {
+      hits++;
+      return healthy ? new Response("ok") : new Response("no", { status: 500 });
+    });
+    const port = (upstream.addr as Deno.NetAddr).port;
+    const module = (marker: string) => `export const isolation = "warm";
+const r = await fetch("http://127.0.0.1:${port}/");
+if (!r.ok) throw new Error("upstream said no");
+export default async () => Response.json({ calls: ${marker} });`;
+    const rt = await startRuntime({ warmIdleTtlMs: TTL_MS, allowedHosts: "127.0.0.1" });
+    try {
+      assertEquals((await rt.deploy("flaky", module("1"))).status, 201);
+      assertEquals(await calls(rt, "flaky"), 1);
+      await sleep(TTL_MS * 3);
+      healthy = false;
+      hits = 0;
+      assertEquals((await rt.invoke("flaky", {})).status >= 500, true);
+      const logs = await logsOf(rt, "flaky");
+      assertEquals(logs.includes("warm worker did not restart"), true, logs);
+      assertEquals(logs.includes("upstream said no"), true, logs);
+      for (let i = 0; i < 3; i++) assertEquals((await rt.invoke("flaky", {})).status >= 500, true);
+      assertEquals(hits, 1, "requests inside the wait must not boot again");
+      healthy = true;
+      await sleep(3_200);
+      assertEquals(await calls(rt, "flaky"), 1);
+
+      await sleep(TTL_MS * 3);
+      healthy = false;
+      assertEquals((await rt.invoke("flaky", {})).status >= 500, true);
+      healthy = true;
+      assertEquals((await rt.deploy("flaky", module("7"))).status, 201);
+      assertEquals(await calls(rt, "flaky"), 7);
+    } finally {
+      await rt.stop();
+      await upstream.shutdown();
     }
   },
   ...NO_SANITIZE,
