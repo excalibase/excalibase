@@ -107,10 +107,8 @@ func analyzeWith(engine Engine, script string, opts Options) []Finding {
 		if bulk := bulkWriteRule(statement, engine, opts); bulk != nil {
 			found = append(found, *bulk)
 		}
-		if engine == Postgres {
-			found = withoutNewTableLocks(found, statement.masked, created)
-			noteCreatedTable(statement.masked, created)
-		}
+		found = withoutNewTableLocks(found, statement.masked, created)
+		noteCreatedTable(statement.masked, created)
 		for _, finding := range found {
 			finding.Statement = index + 1
 			finding.start, finding.end = span.start, span.end

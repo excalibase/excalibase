@@ -143,3 +143,19 @@ func TestAnAddedConstraintIsNotAnAddedColumn(t *testing.T) {
 		t.Errorf("got %v", got)
 	}
 }
+
+// ory/kratos and ory/hydra (Apache-2.0) create a MySQL table and alter or index it in the same migration. The
+// table is brand new and no application uses it yet, so naming an algorithm for it is noise.
+func TestMySQLAlterOfATableTheScriptCreatedIsNotWarnedAbout(t *testing.T) {
+	script := "CREATE TABLE `hydra_client` (`id` char(36) NOT NULL);\nALTER TABLE `hydra_client` ADD COLUMN `nid` char(36);\nCREATE INDEX hydra_client_idx ON hydra_client (`id`)"
+	if got := codes(Analyze(MySQL, script)); len(got) != 0 {
+		t.Errorf("got %v", got)
+	}
+	other := "CREATE TABLE a (id int);\nALTER TABLE b ADD COLUMN c int"
+	if got := codes(Analyze(MySQL, other)); len(got) != 1 || got[0] != CodeMySQLNoAlgorithm {
+		t.Errorf("another table is still warned about: %v", got)
+	}
+	if got := codes(Analyze(MySQL, "CREATE TABLE a (id int);\nALTER TABLE a DROP COLUMN id")); len(got) != 1 || got[0] != CodeBreaking {
+		t.Errorf("a break is still said: %v", got)
+	}
+}

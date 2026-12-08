@@ -7,17 +7,17 @@ import (
 
 var (
 	createTableStmt = regexp.MustCompile(`(?is)^\s*create\s+(?:(?:global\s+|local\s+)?(?:temp|temporary)\s+|unlogged\s+)?table\s+(if\s+not\s+exists\s+)?(` + tableName + `)`)
-	indexTarget     = regexp.MustCompile(`(?is)^\s*create\s+(?:unique\s+)?index\s+(?:concurrently\s+)?(?:if\s+not\s+exists\s+)?(?:` + tableName + `\s+)?on\s+(?:only\s+)?(` + tableName + `)`)
+	indexTarget     = regexp.MustCompile(`(?is)^\s*create\s+(?:(?:unique|fulltext|spatial)\s+)?index\s+(?:concurrently\s+)?(?:if\s+not\s+exists\s+)?(?:` + tableName + `\s+)?on\s+(?:only\s+)?(` + tableName + `)`)
 	alterTarget     = regexp.MustCompile(`(?is)^\s*alter\s+table\s+(?:if\s+exists\s+)?(?:only\s+)?(` + tableName + `)`)
 )
 
 // tableName is a table as written: bare or quoted, with an optional schema.
-const tableName = `(?:"[^"]+"|[A-Za-z_][\w$]*)(?:\.(?:"[^"]+"|[A-Za-z_][\w$]*))?`
+const tableName = "(?:\"[^\"]+\"|`[^`]+`|[A-Za-z_][\\w$]*)(?:\\.(?:\"[^\"]+\"|`[^`]+`|[A-Za-z_][\\w$]*))?"
 
 // normalTable is a table name compared as written, ignoring case and quotes. A schema is kept: a name given with
 // and without one is never taken for the same table.
 func normalTable(name string) string {
-	return strings.ToLower(strings.ReplaceAll(name, `"`, ""))
+	return strings.ToLower(strings.NewReplacer(`"`, "", "`", "").Replace(name))
 }
 
 // noteCreatedTable records the table a CREATE TABLE makes. IF NOT EXISTS may name a table that is already there,
