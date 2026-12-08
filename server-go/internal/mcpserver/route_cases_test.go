@@ -22,6 +22,7 @@ func routeCases() []routeCase {
 	cases = append(append(cases, sitePreviewRouteCases()...), appPreviewRouteCases()...)
 	cases = append(cases, monitoringRouteCases()...)
 	cases = append(cases, authSettingsRouteCases()...)
+	cases = append(cases, activityRouteCases()...)
 	cases = append(cases, advisorRouteCases()...)
 	cases = append(cases, dbAllowListRouteCases()...)
 	cases = append(cases, dbBansRouteCases()...)

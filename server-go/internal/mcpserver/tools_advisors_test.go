@@ -16,6 +16,7 @@ var darkTools = map[string]features.Feature{
 	"get_request_metrics":        features.RequestMetrics,
 	"get_db_read_address":        features.DBReadAddress,
 	"get_slow_queries":           features.SlowQueries,
+	"get_running_queries":        features.QueryActivity,
 	"start_backfill":             features.Backfill,
 	"list_backfills":             features.Backfill,
 	"stop_backfill":              features.Backfill,

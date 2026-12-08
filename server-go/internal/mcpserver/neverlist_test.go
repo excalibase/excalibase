@@ -57,6 +57,8 @@ var allowedRoutes = []*regexp.Regexp{
 	regexp.MustCompile(`^GET /api/provision/[^/]+/logs(\?.*)?$`),
 	// Normalized statement statistics; reset and turning them on stay in Studio (EXC-654).
 	regexp.MustCompile(`^GET /api/provision/[^/]+/slow-queries/(\?.*)?$`),
+	// What the database is doing now; cancelling stays in Studio, never over MCP (EXC-739).
+	regexp.MustCompile(`^GET /api/provision/[^/]+/activity/$`),
 	// Read-only checks of the project's catalog and permissions (EXC-655).
 	regexp.MustCompile(`^GET /api/provision/[^/]+/advisors$`),
 	// Monitoring reads (EXC-633/656): request charts, CPU and memory, the project's alerts, the database's size and plan.
