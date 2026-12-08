@@ -22,7 +22,7 @@ done < <(awk '
 ' "$root/.github/workflows/ci.yml")
 
 # CI builds through the Docker Hub mirror (EXC-881), so the image name may follow ${HUB_MIRROR}.
-grep -Eq '^FROM (\$\{HUB_MIRROR\})?node:'"$want"'-alpine AS build' "$root/frontend/Dockerfile" ||
+grep -Eq '^FROM (\$\{HUB_MIRROR\})?node:'"$want"'-alpine(@sha256:[0-9a-f]{64})? AS build' "$root/frontend/Dockerfile" ||
   { echo "FAIL frontend/Dockerfile build stage is not node:${want}-alpine"; fail=1; }
 
 # the awk must actually have found the frontend jobs, or the loop above proves nothing
