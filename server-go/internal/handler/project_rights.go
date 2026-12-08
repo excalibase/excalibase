@@ -28,7 +28,7 @@ func (ProjectRightsHandler) Get(w http.ResponseWriter, r *http.Request) {
 	case access.PlatformAdmin:
 		role = "platform_admin"
 	case access.Member != nil:
-		role = access.Member.Role
+		role = access.MemberRole()
 	}
 	writeJSON(w, map[string]any{
 		"role":          role,
