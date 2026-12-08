@@ -58,14 +58,17 @@ func (s *ProvisioningService) afterRestart(ctx context.Context, what string, ste
 
 // clusterHealthy is CloudNativePG saying the cluster is settled: the phase is healthy and every instance is ready.
 func clusterHealthy(cluster *unstructured.Unstructured) bool {
-	phase, _, _ := unstructured.NestedString(cluster.Object, "status", "phase")
+	phase, _, _ := unstructured.NestedString(cluster.Object, "status", statusPhaseField)
 	ready, _, _ := unstructured.NestedInt64(cluster.Object, "status", "readyInstances")
-	instances, found, _ := unstructured.NestedInt64(cluster.Object, "spec", "instances")
+	instances, found, _ := unstructured.NestedInt64(cluster.Object, "spec", cnpgInstancesField)
 	return phase == healthyClusterPhase && ready > 0 && (!found || ready == instances)
 }
 
 // healthyClusterPhase is the phase CloudNativePG reports for a cluster with nothing left to do.
 const healthyClusterPhase = "Cluster in healthy state"
+
+// statusPhaseField is where a Kubernetes object reports its phase.
+const statusPhaseField = "phase"
 
 // awaitHealthy waits until the promoted cluster is settled. Switching replica mode off makes CloudNativePG restart
 // the instance, and a database that has just left recovery can still be about to go down: the steps after it
