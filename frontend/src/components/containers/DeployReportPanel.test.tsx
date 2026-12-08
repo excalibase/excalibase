@@ -177,6 +177,17 @@ describe('DeployReportPanel strategy (EXC-918)', () => {
     expect(screen.getByTestId('strategy-line')).toHaveTextContent(/port|ports|database/i);
   });
 
+  test('a canary refused because its copies cannot be billed says so', () => {
+    render(
+      <DeployReportPanel
+        deploy={deploy('succeeded', {
+          strategy: { kind: 'rolling', unavailable: 'strategy-unavailable: canary-unbilled' },
+        })}
+      />,
+    );
+    expect(screen.getByTestId('strategy-line')).toHaveTextContent(/cannot bill a canary/i);
+  });
+
   test('an aborted blue-green deploy says the old version never stopped serving', () => {
     render(
       <DeployReportPanel

@@ -23,7 +23,10 @@ const UNAVAILABLE: Record<string, string> = {
   'strategy-unavailable: shape-differs':
     'the port, internal ports, egress or database variables differ from the version that serves',
   'strategy-unavailable: first-deploy': 'nothing was serving yet to switch from',
-  'strategy-unavailable: canary-percent-unreachable': "the canary share cannot be reached with the app's copies",
+  'strategy-unavailable: canary-percent-unreachable':
+    "the canary share cannot be reached with the app's copies",
+  'strategy-unavailable: canary-unbilled':
+    "this install bills credit and cannot bill a canary's extra copies yet",
 };
 
 // Why a canary ended without a promote (EXC-919).
@@ -38,11 +41,15 @@ const CANARY_ABORT: Record<string, string> = {
 
 function canaryLine(strategy: StrategyReport): string {
   if (strategy.phase === 'aborted') {
-    const why = strategy.abortReason ? (CANARY_ABORT[strategy.abortReason] ?? strategy.abortReason) : 'it was aborted';
+    const why = strategy.abortReason
+      ? (CANARY_ABORT[strategy.abortReason] ?? strategy.abortReason)
+      : 'it was aborted';
     return `Canary ended unpromoted: ${why}. The previous version kept serving.`;
   }
   if (strategy.phase === 'standby') {
-    const until = strategy.standbyUntil ? ` until ${new Date(strategy.standbyUntil).toLocaleTimeString()}` : '';
+    const until = strategy.standbyUntil
+      ? ` until ${new Date(strategy.standbyUntil).toLocaleTimeString()}`
+      : '';
     const route = strategy.promoteError ? ` ${strategy.promoteError}` : '';
     return `Canary promoted: all traffic moved to this version. The old version stays warm${until}.${route}`;
   }
@@ -153,7 +160,9 @@ export function DeployReportPanel({ deploy }: { readonly deploy: Deploy }) {
         </p>
       )}
       {deploy.status === 'canary' && <CanaryBanner deploy={deploy} />}
-      {(warmDeployId(deploy) || restartableDeployId(deploy)) && <SwitchBackButton deploy={deploy} />}
+      {(warmDeployId(deploy) || restartableDeployId(deploy)) && (
+        <SwitchBackButton deploy={deploy} />
+      )}
       {run && run.status !== 'running' && (
         <>
           <p

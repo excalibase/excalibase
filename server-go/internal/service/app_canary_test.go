@@ -96,6 +96,7 @@ func TestCanary_RunsAsRollingAndSaysWhy(t *testing.T) {
 		want   string
 	}{
 		{"flag off", []features.Feature{features.AppBlueGreen}, nil, apphost.UnavailableFlagOff},
+		{"credit burn without canary billing", []features.Feature{features.AppBlueGreen, features.AppCanary, features.CreditBurn}, nil, apphost.UnavailableCanaryUnbilled},
 		{"share unreachable", []features.Feature{features.AppBlueGreen, features.AppCanary}, func(a *apphost.App) { a.Replicas, a.CanaryPercent = 1, 10 }, apphost.UnavailableCanaryPercent},
 	}
 	for _, tc := range cases {
