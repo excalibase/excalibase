@@ -33,49 +33,59 @@ func TestRealEngineDiskDeployGap(t *testing.T) {
 	for _, prepared := range []bool{false, true} {
 		name := map[bool]string{false: "off", true: "on"}[prepared]
 		t.Run("prepared switch "+name, func(t *testing.T) {
-			var gaps []int64
-			// A cold deploy runs an image the engine does not hold yet, so the pull is part of the switch. The two
-			// tags are ones only this test pulls: it removes each once the other runs, and never touches another image.
-			images := []string{itBusybox, itBusybox}
-			if cold {
-				images = []string{"busybox:1.35.0", "busybox:1.36.0"}
-				for _, image := range images {
-					if exec.Command("docker", "image", "inspect", image).Run() == nil {
-						t.Skipf("%s is already on the engine, so it is not this test's to remove", image)
-					}
-				}
-			}
-			if cold {
-				// Registered before the rig, so it runs after the rig has removed the containers that use the images.
-				t.Cleanup(func() {
-					for _, image := range images {
-						_ = exec.Command("docker", "rmi", image).Run()
-					}
-				})
-			}
-			rig := newRealRig(t)
-			versioned := func(run int) *apphost.App {
-				app := itApp(fmt.Sprintf("v%d", run))
-				app.Image = images[run%2]
-				return app
-			}
-			rig.deployDisk(versioned(0), "dep-0", prepared)
-			for run := 1; run <= diskGapRuns; run++ {
-				stop := rig.startLoop()
-				time.Sleep(2 * time.Second)
-				rig.deployDisk(versioned(run), fmt.Sprintf("dep-%d", run), prepared)
-				time.Sleep(3 * time.Second)
-				gap, failed, total := stop()
-				t.Logf("run %d: gap %d ms, %d of %d requests failed", run, gap.Milliseconds(), failed, total)
-				gaps = append(gaps, gap.Milliseconds())
-				if cold {
-					_ = exec.Command("docker", "rmi", images[(run+1)%2]).Run()
-				}
-			}
+			gaps := measureSingleHostGaps(t, prepared, cold)
 			slices.Sort(gaps)
 			t.Logf("RESULT singlehost cold=%v prepared=%s gaps(ms) sorted=%v p50=%d max=%d", cold, name, gaps, gaps[len(gaps)/2], gaps[len(gaps)-1])
 		})
 	}
+}
+
+// gapImages are the images the deploys alternate between. A cold deploy runs an image the engine does not hold yet,
+// so the pull is part of the switch: the two tags are ones only this test pulls, removed after the rig is gone.
+func gapImages(t *testing.T, cold bool) []string {
+	t.Helper()
+	if !cold {
+		return []string{itBusybox, itBusybox}
+	}
+	images := []string{"busybox:1.35.0", "busybox:1.36.0"}
+	for _, image := range images {
+		if exec.Command("docker", "image", "inspect", image).Run() == nil {
+			t.Skipf("%s is already on the engine, so it is not this test's to remove", image)
+		}
+	}
+	// Registered before the rig, so it runs after the rig has removed the containers that use the images.
+	t.Cleanup(func() {
+		for _, image := range images {
+			_ = exec.Command("docker", "rmi", image).Run()
+		}
+	})
+	return images
+}
+
+func measureSingleHostGaps(t *testing.T, prepared, cold bool) []int64 {
+	t.Helper()
+	images := gapImages(t, cold)
+	rig := newRealRig(t)
+	versioned := func(run int) *apphost.App {
+		app := itApp(fmt.Sprintf("v%d", run))
+		app.Image = images[run%2]
+		return app
+	}
+	var gaps []int64
+	rig.deployDisk(versioned(0), "dep-0", prepared)
+	for run := 1; run <= diskGapRuns; run++ {
+		stop := rig.startLoop()
+		time.Sleep(2 * time.Second)
+		rig.deployDisk(versioned(run), fmt.Sprintf("dep-%d", run), prepared)
+		time.Sleep(3 * time.Second)
+		gap, failed, total := stop()
+		t.Logf("run %d: gap %d ms, %d of %d requests failed", run, gap.Milliseconds(), failed, total)
+		gaps = append(gaps, gap.Milliseconds())
+		if cold {
+			_ = exec.Command("docker", "rmi", images[(run+1)%2]).Run()
+		}
+	}
+	return gaps
 }
 
 // deployDisk is realRig.deploy with the prepared switch chosen, as the service sets it on the workload.
