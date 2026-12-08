@@ -35,6 +35,8 @@ export interface RuntimeOptions {
   maxRequestWorkers?: number;
   /** EXCALIBASE_INVOKE_TIMEOUT_MS, so a stuck handler is reaped in test time. */
   invokeTimeoutMs?: number;
+  /** EXC-339: EXCALIBASE_WARM_IDLE_TTL_MS, a string so a bad value can be tried. */
+  warmIdleTtlMs?: number | string;
   /** EXCALIBASE_MAX_QUEUED_REQUESTS, the bound on requests waiting for a worker. */
   maxQueuedRequests?: number;
   /** EXCALIBASE_MEMORY_LIMIT_BYTES, the limit the platform tells the runtime it runs under. */
@@ -144,6 +146,7 @@ export async function startRuntime(opts: RuntimeOptions = {}): Promise<RuntimeHa
   if (opts.allowedHosts) env.ALLOWED_HOSTS = opts.allowedHosts;
   if (opts.invokeTimeoutMs) env.EXCALIBASE_INVOKE_TIMEOUT_MS = String(opts.invokeTimeoutMs);
   if (opts.memoryLimitBytes !== undefined) env.EXCALIBASE_MEMORY_LIMIT_BYTES = String(opts.memoryLimitBytes);
+  if (opts.warmIdleTtlMs !== undefined) env.EXCALIBASE_WARM_IDLE_TTL_MS = String(opts.warmIdleTtlMs);
   if (opts.maxQueuedRequests) env.EXCALIBASE_MAX_QUEUED_REQUESTS = String(opts.maxQueuedRequests);
   if (opts.maxRequestWorkers) env.EXCALIBASE_MAX_REQUEST_WORKERS = String(opts.maxRequestWorkers);
   if (opts.provisioningUrl) env.EXCALIBASE_PROVISIONING_URL = opts.provisioningUrl;
