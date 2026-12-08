@@ -8,6 +8,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
 // defaultAppStopTimeout covers the drain and the grace period of every pod of an app.
@@ -65,7 +66,9 @@ func (s *AppDeployService) holdAppQueued(ctx context.Context, projectID, appID s
 	deadline := time.Now().Add(wait)
 	for {
 		release, err := s.holdApp(ctx, projectID, appID, op)
-		if !errors.Is(err, ErrProjectOperationRunning) || time.Now().After(deadline) {
+		// A project stop takes every app's lease at once, which may be more than the lock pool holds.
+		waits := errors.Is(err, ErrProjectOperationRunning) || errors.Is(err, storage.ErrPoolBusy)
+		if !waits || time.Now().After(deadline) {
 			return release, err
 		}
 		select {

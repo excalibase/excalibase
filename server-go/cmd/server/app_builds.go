@@ -38,8 +38,10 @@ type appBuildArgs struct {
 	deploys  *service.AppDeployService
 	apps     apphost.Store
 	limits   sitebuilds.AppLimitsSource
-	// platformDB holds each project's publish lock (apphost.PostgresPublishLock).
+	// platformDB keeps the previews' records and variables.
 	platformDB *sql.DB
+	// locks is the inner lock pool, where each project's publish lock lives (apphost.PublishLock).
+	locks func(key int64) storage.LeaderLock
 	// vault holds the values of a preview's own secret variables and their copies for each preview app.
 	vault vaultclient.VaultClient
 	// previews is what the previews of pull requests need (EXC-660); they are used only while apppreviews is on.
@@ -119,7 +121,7 @@ func enableAppBuilds(cfg config.AppConfig, host appBuildHost, files gitprovider.
 	if args.registry.client == nil || args.registry.sweeper == nil {
 		return errors.New("the internal registry's client and sweeper are not built; app builds have nowhere to push")
 	}
-	if args.platformDB == nil {
+	if args.platformDB == nil || args.locks == nil {
 		return errors.New("app builds need the platform database: each project's publishes take its lock there")
 	}
 	if cfg.AppBuild.SpoolPath == "" {
@@ -134,7 +136,7 @@ func enableAppBuilds(cfg config.AppConfig, host appBuildHost, files gitprovider.
 		return err
 	}
 	publisher := service.NewAppBuildPublisher(args.internal, runner, args.registry.client, args.registry.sweeper,
-		apphost.NewPostgresPublishLock(args.platformDB), args.deploys, spool)
+		apphost.NewPublishLock(args.locks), args.deploys, spool)
 	support := sitebuilds.AppSupport{Apps: args.apps, Limits: args.limits, Files: files, Flags: cfg.Features()}
 	var previewEnv service.PreviewEnvSync
 	if args.previews.route.Domain == "" {
