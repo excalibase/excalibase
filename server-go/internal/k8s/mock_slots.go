@@ -13,12 +13,13 @@ import (
 // the standby time of the one that does not serve. SlotErr makes an operation ("adopt", "apply", "flip",
 // "discard", "retire", "state") fail.
 type mockSlots struct {
-	live    map[string]AppSlot
-	deploys map[string]map[AppSlot]string
-	standby map[string]map[AppSlot]time.Time
-	stopped map[string]map[AppSlot]bool
-	canary  map[string]*MockCanary
-	SlotErr map[string]error
+	live      map[string]AppSlot
+	deploys   map[string]map[AppSlot]string
+	standby   map[string]map[AppSlot]time.Time
+	stopped   map[string]map[AppSlot]bool
+	canary    map[string]*MockCanary
+	noService map[string]bool
+	SlotErr   map[string]error
 }
 
 func slotKey(namespace, appName string) string { return namespace + "/" + appName }
@@ -91,6 +92,7 @@ func (m *MockClient) AppSlotState(_ context.Context, namespace string, app *apph
 	for slot, id := range m.slots.deploys[key] {
 		state.Deploys[slot] = id
 	}
+	state.NoService = m.slots.noService[key]
 	if _, tracked := state.Deploys[SlotBlue]; !tracked {
 		if workload := m.AppWorkloads[namespace+"/"+AppObjectName(app.Name)]; workload != nil && workload.Deployment != nil {
 			state.Deploys[SlotBlue] = workload.Deployment.Annotations[appDeployAnnotation]
@@ -328,4 +330,11 @@ func (m *MockClient) UnmarkStandby(namespace, appName string, slot AppSlot) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	delete(m.slots.standby[slotKey(namespace, appName)], slot)
+}
+
+// SetNoService makes the app read as having no Service.
+func (m *MockClient) SetNoService(namespace, appName string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.slots.noService = map[string]bool{slotKey(namespace, appName): true}
 }

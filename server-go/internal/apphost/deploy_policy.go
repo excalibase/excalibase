@@ -128,6 +128,11 @@ type StrategyReport struct {
 	CanaryCopies  int        `json:"canaryCopies,omitempty"`
 	CanaryUntil   *time.Time `json:"canaryUntil,omitempty"`
 	AbortReason   string     `json:"abortReason,omitempty"`
+	// PromoteAt and PromoteVersion are when a promote under way was accepted and the app version it was accepted
+	// at; PromoteError is why the last one did not finish.
+	PromoteAt      *time.Time `json:"promoteAt,omitempty"`
+	PromoteVersion int        `json:"promoteVersion,omitempty"`
+	PromoteError   string     `json:"promoteError,omitempty"`
 }
 
 // SwitchReport is the measured gap of a deploy that had to stop the old copy before the new one could run.

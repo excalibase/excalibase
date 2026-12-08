@@ -13,6 +13,58 @@ import (
 // errCanaryServes refuses an abort of a canary whose promote moved traffic but was never recorded.
 var errCanaryServes = fmt.Errorf("%w: it already serves all traffic", ErrCanaryNotRunning)
 
+// errCanaryNoService refuses to record a canary ended while nothing says where the app's traffic goes.
+var errCanaryNoService = fmt.Errorf("%w: the app's Service is missing, so where its traffic goes is unknown: deploy it again", ErrCanaryNotRunning)
+
+// asRun is the app under the name its canary runs by: an edit renames the app at once, the cluster only with the
+// next deploy. An app with no canary is answered as it is; one whose canary cannot be looked up is an error.
+func (s *AppDeployService) asRun(ctx context.Context, namespace string, app *apphost.App) (*apphost.App, error) {
+	if _, ok := s.runtime.(CanaryRuntime); !ok {
+		return app, nil
+	}
+	info, found, err := s.canaryNow(ctx, namespace, app.ID, time.Now())
+	if err != nil {
+		return nil, fmt.Errorf("look for the app's canary: %w", err)
+	}
+	if !found || info.AppName == "" || info.AppName == app.Name {
+		return app, nil
+	}
+	run := *app
+	run.Name = info.AppName
+	return &run, nil
+}
+
+// refuseServing refuses to remove the copies of a deploy recorded as the one that serves, whatever the cluster
+// calls them: that could leave the app with none.
+func (s *AppDeployService) refuseServing(app *apphost.App, deployID string) error {
+	if deployID == "" {
+		return nil
+	}
+	deploy, err := s.deploys.Get(app.ProjectID, app.ID, deployID)
+	if err != nil {
+		return fmt.Errorf("read the canary's deploy: %w", err)
+	}
+	if deploy != nil && deploy.Status == apphost.DeployStatusSucceeded {
+		return fmt.Errorf("deploy %s is marked a canary in the cluster but recorded as serving; its copies are kept", deployID)
+	}
+	return nil
+}
+
+// abortedImage reports whether the app's last deploy of the digest was a canary that was aborted: the image
+// watcher leaves that image alone, and a person may still deploy it.
+func (s *AppDeployService) abortedImage(app *apphost.App, digest string) (bool, error) {
+	deploys, err := s.deploys.ListByApp(app.ProjectID, app.ID, recentDeploysScanned)
+	if err != nil {
+		return false, fmt.Errorf("read the app's deploy history: %w", err)
+	}
+	for _, deploy := range deploys {
+		if deploy.Digest == digest {
+			return deploy.Status == apphost.DeployStatusAborted, nil
+		}
+	}
+	return false, nil
+}
+
 // sweepCanaryRecords ends canary records the cluster no longer runs once their hold has passed: a recreated
 // Service, or a promote whose record write failed, leaves one that would block a switch back for ever.
 func (s *AppDeployService) sweepCanaryRecords(ctx context.Context, now time.Time) int {
@@ -26,7 +78,7 @@ func (s *AppDeployService) sweepCanaryRecords(ctx context.Context, now time.Time
 		if ctx.Err() != nil {
 			break
 		}
-		if now.Before(s.canaryRecordUntil(record)) {
+		if promoting(record) || now.Before(s.canaryRecordUntil(record)) {
 			continue
 		}
 		if s.endLostCanary(ctx, record) {
@@ -73,7 +125,12 @@ func (s *AppDeployService) endLostCanary(ctx context.Context, record *apphost.De
 	if !ok {
 		return false
 	}
-	state, err := slots.AppSlotState(ctx, namespace, app)
+	run, err := s.asRun(ctx, namespace, app)
+	if err != nil {
+		log.Printf(msgSweepApp, app.ID, err)
+		return false
+	}
+	state, err := slots.AppSlotState(ctx, namespace, run)
 	if err != nil {
 		log.Printf("canary sweep: app %s: read which copy serves: %v", app.ID, err)
 		return false
@@ -96,9 +153,20 @@ func (s *AppDeployService) endCanaryRecord(ctx context.Context, app *apphost.App
 	if !errors.Is(err, errCanaryServes) {
 		return err
 	}
+	return s.recordLanded(app, deploy)
+}
+
+// recordLanded records a promote that moved traffic but was never written down. The old copies get their stop time
+// from the flip, or from the standby sweep.
+func (s *AppDeployService) recordLanded(app *apphost.App, deploy *apphost.Deploy) error {
 	if _, err := s.deploys.FinishCanary(deploy.ID, apphost.DeployStatusSucceeded, "", time.Now().UTC(),
 		apphost.StatusAfterDeploy(true, deploy.Config.Replicas, true)); err != nil {
 		return fmt.Errorf("record the promote that already moved traffic: %w", err)
+	}
+	strategy := strategyOf(deploy)
+	strategy.Phase, strategy.PromoteAt, strategy.PromoteVersion, strategy.PromoteError = apphost.PhaseSwitched, nil, 0, ""
+	if err := s.deploys.UpdateReport(deploy.ID, reportWithStrategy(deploy, strategy)); err != nil {
+		log.Printf("deploy %s of app %s: report its promote: %v", deploy.ID, app.ID, err)
 	}
 	return nil
 }

@@ -580,6 +580,8 @@ type AppSlotState struct {
 	// Canary is the idle slot running as a canary (EXC-919), "" for none; CanaryPhase is starting or live.
 	Canary      AppSlot
 	CanaryPhase string
+	// NoService: the app has no Service under this name, so Live is only the default and nothing says where traffic goes.
+	NoService bool
 }
 
 // AppSlotState reads the live slot from the app's Service and the deploy annotation of each slot's
@@ -590,6 +592,10 @@ func (c *Client) AppSlotState(ctx context.Context, namespace string, app *apphos
 		return AppSlotState{}, err
 	}
 	state := AppSlotState{Live: live, Deploys: map[AppSlot]string{}, Canary: canary, CanaryPhase: phase}
+	if canary == "" {
+		_, err := c.appService(ctx, namespace, app.Name, app.ID)
+		state.NoService = apierrors.IsNotFound(err)
+	}
 	for _, slot := range []AppSlot{SlotBlue, SlotGreen} {
 		dep, err := c.clientset.AppsV1().Deployments(namespace).Get(ctx, AppSlotDeploymentName(app.Name, slot), metav1.GetOptions{})
 		if apierrors.IsNotFound(err) {

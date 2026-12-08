@@ -189,8 +189,12 @@ func TestCanary_APromoteWhoseCopiesDoNotGetReadyKeepsTheCanary(t *testing.T) {
 	svc, deploys, kube, app := canaryService(t, nil)
 	deploy := runningCanary(t, svc, deploys, kube, app)
 	kube.AppRolloutErr[testDeployNamespace+"/"+greenName(app)] = fmt.Errorf("%w: no room", k8s.ErrAppRollout)
-	if _, err := svc.PromoteCanary(context.Background(), app.ProjectID, app.ID, deploy.ID, appVersionOf(t, svc, app)); err == nil {
-		t.Fatal("a promote whose copies never got ready succeeded")
+	answered, err := svc.PromoteCanary(context.Background(), app.ProjectID, app.ID, deploy.ID, appVersionOf(t, svc, app))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strategy := answered.Spec.Report.Strategy; strategy.Phase != apphost.PhaseCanary || strategy.PromoteError == "" || strategy.PromoteAt != nil {
+		t.Errorf("report %+v, want a running canary that says why its promote ended", strategy)
 	}
 	canary := kube.CanaryOf(testDeployNamespace, app.Name)
 	if canary == nil || canary.Copies != 1 || kube.LiveSlotOf(testDeployNamespace, app.Name) != k8s.SlotBlue {
@@ -497,8 +501,11 @@ func TestCanary_APromoteWhoseRecordFailedIsNeverAbortedAndTheSweepRecordsIt(t *t
 	deploys.mu.Lock()
 	deploys.finishCanaryErr = errors.New("db down")
 	deploys.mu.Unlock()
-	if _, err := svc.PromoteCanary(context.Background(), app.ProjectID, app.ID, deploy.ID, appVersionOf(t, svc, app)); err == nil {
-		t.Fatal("a promote whose record failed reported success")
+	if _, err := svc.PromoteCanary(context.Background(), app.ProjectID, app.ID, deploy.ID, appVersionOf(t, svc, app)); err != nil {
+		t.Fatal(err)
+	}
+	if got := deploys.getByID(deploy.ID); !promoting(got) {
+		t.Fatalf("status %q report %+v, want it still promoting", got.Status, got.Spec.Report.Strategy)
 	}
 	deploys.mu.Lock()
 	deploys.finishCanaryErr = nil
@@ -509,9 +516,7 @@ func TestCanary_APromoteWhoseRecordFailedIsNeverAbortedAndTheSweepRecordsIt(t *t
 	if got := kube.LiveSlotOf(testDeployNamespace, app.Name); got != k8s.SlotGreen {
 		t.Fatalf("live slot %q", got)
 	}
-	if ended := svc.SweepCanaries(context.Background(), time.Now().Add(31*time.Minute)); ended != 1 {
-		t.Fatalf("ended %d", ended)
-	}
+	svc.SweepCanaries(context.Background(), time.Now())
 	if got := deploys.getByID(deploy.ID).Status; got != apphost.DeployStatusSucceeded {
 		t.Errorf("status %q: the version that serves is recorded as promoted", got)
 	}

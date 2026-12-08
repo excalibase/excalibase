@@ -27,8 +27,12 @@ const (
 	DeployStatusAborted = "aborted"
 )
 
-// PhaseCanary is the report's phase while the new version takes a share of the traffic.
-const PhaseCanary = "canary"
+// The report's phases of a running canary: canary while the new version takes a share of the traffic, promoting
+// once a promote was accepted and its copies are being brought up to the app's count, traffic still shared.
+const (
+	PhaseCanary    = "canary"
+	PhasePromoting = "promoting"
+)
 
 // UnavailableCanaryPercent: the app's copies cannot give a share near the one asked for, so it rolled.
 const UnavailableCanaryPercent = "strategy-unavailable: canary-percent-unreachable"

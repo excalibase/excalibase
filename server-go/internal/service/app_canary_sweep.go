@@ -41,7 +41,9 @@ func (s *AppDeployService) SweepCanaries(ctx context.Context, now time.Time) int
 			}
 		}
 	}
-	return ended + s.sweepCanaryRecords(ctx, now)
+	ended += s.sweepCanaryRecords(ctx, now)
+	s.resumePromotes(ctx)
+	return ended
 }
 
 // canaryVerdict is why the sweep ends the canary, "" while it may run on.
@@ -55,6 +57,10 @@ func (s *AppDeployService) canaryVerdict(projectID string, info k8s.CanaryInfo, 
 			return ""
 		}
 	}
+	if deploy != nil && deploy.Status == apphost.DeployStatusSucceeded {
+		log.Printf("canary sweep: app %s: deploy %s is marked a canary but recorded as serving; its copies are kept", info.AppID, deploy.ID)
+		return ""
+	}
 	if info.Phase == k8s.CanaryStarting {
 		return s.startingVerdict(deploy, info, now)
 	}
@@ -63,6 +69,8 @@ func (s *AppDeployService) canaryVerdict(projectID string, info k8s.CanaryInfo, 
 		return apphost.CanaryAbortStopped
 	case info.Problem != "":
 		return apphost.CanaryAbortUnhealthy
+	case promoting(deploy):
+		return ""
 	case info.Until.IsZero() || !now.Before(info.Until):
 		return apphost.CanaryAbortHoldEnded
 	}
@@ -106,6 +114,11 @@ func (s *AppDeployService) endCanaryFromSweep(ctx context.Context, projectID, na
 	reason := s.canaryVerdict(projectID, info, now)
 	if reason == "" {
 		return false
+	}
+	if info.AppName != "" {
+		run := *app
+		run.Name = info.AppName
+		app = &run
 	}
 	if err := s.endSweptCanary(ctx, app, namespace, info, reason); err != nil {
 		log.Printf("canary sweep: end the canary of app %s: %v", appID, err)
