@@ -4,7 +4,9 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/creditmeter"
 	"github.com/excalibase/provisioning-poc/internal/credits"
@@ -212,8 +214,11 @@ func TestTheGateIsGivenTheSamplingObserverOnlyWhileMetering(t *testing.T) {
 
 func TestMeteringRefusesToBootWithBlueGreenWhileSurgeIsNotBilled(t *testing.T) {
 	burn := []features.Feature{features.CreditBurn, features.Credits, features.PlanBudget}
-	if err := creditBurnBootCheck(burnConfig("cloud", append(burn, features.AppBlueGreen)...)); err == nil || !strings.Contains(err.Error(), "surge billing") {
+	if err := creditBurnBootCheck(burnConfig("cloud", append(burn, features.AppBlueGreen)...)); err == nil || !strings.Contains(err.Error(), "FEATURE_APP_SURGE_BILLING") {
 		t.Fatalf("err %v: a second set of copies would run unbilled", err)
+	}
+	if err := creditBurnBootCheck(burnConfig("cloud", append(burn, features.AppBlueGreen, features.AppSurgeBilling)...)); err != nil && strings.Contains(err.Error(), "SURGE") {
+		t.Fatalf("blue-green with its warm copies billed must not be refused for billing: %v", err)
 	}
 	if err := creditBurnBootCheck(burnConfig("cloud", burn...)); err != nil && strings.Contains(err.Error(), "surge") {
 		t.Fatalf("metering without blue-green must not be refused for billing: %v", err)
@@ -223,5 +228,52 @@ func TestMeteringRefusesToBootWithBlueGreenWhileSurgeIsNotBilled(t *testing.T) {
 	}
 	if err := creditBurnBootCheck(burnConfig("selfhosted", features.CreditBurn, features.AppBlueGreen)); err != nil {
 		t.Fatalf("a self-hosted install is never metered: %v", err)
+	}
+}
+
+type fakeSurgeStore struct{}
+
+func (fakeSurgeStore) SurgeWindows(context.Context, string, time.Time, time.Time) ([]creditmeter.SurgeWindow, error) {
+	return nil, nil
+}
+func (fakeSurgeStore) OpenSurge(context.Context, apphost.SurgeWindow) error           { return nil }
+func (fakeSurgeStore) CloseAppSurge(context.Context, string, string, time.Time) error { return nil }
+
+func TestSurgeBillingIsWiredOnlyWithItsFlagAndAStoreThatKeepsWindows(t *testing.T) {
+	cfg := burnConfig("cloud", features.CreditBurn, features.AppSurgeBilling)
+	cfg.CreditMeter.SurgePricePercent = 40
+	if _, percent, ok := surgeBilling(cfg, fakeSurgeStore{}); !ok || percent != 40 {
+		t.Fatalf("surge billing on: ok %v, %d%%", ok, percent)
+	}
+	if _, _, ok := surgeBilling(burnConfig("cloud", features.CreditBurn), fakeSurgeStore{}); ok {
+		t.Fatal("the meter bills surge with the flag off")
+	}
+	if _, _, ok := surgeBilling(cfg, struct{}{}); ok {
+		t.Fatal("a store with no windows was asked for them")
+	}
+}
+
+func TestWarmCopiesAreRecordedOnlyWhileUsageIsMeteredAndSurgeBillingIsOn(t *testing.T) {
+	recorder, err := surgeRecorder(burnConfig("cloud", features.CreditBurn, features.AppSurgeBilling), fakeSurgeStore{})
+	if recorder == nil || err != nil {
+		t.Fatalf("metering and surge billing on: the windows are recorded, got %v, %v", recorder, err)
+	}
+	for name, cfg := range map[string]config.AppConfig{
+		"flag off":    burnConfig("cloud", features.CreditBurn),
+		"not metered": burnConfig("cloud", features.AppSurgeBilling),
+		"self-hosted": burnConfig("selfhosted", features.CreditBurn, features.AppSurgeBilling),
+	} {
+		if recorder, err := surgeRecorder(cfg, fakeSurgeStore{}); recorder != nil || err != nil {
+			t.Errorf("%s: windows are recorded (%v, %v)", name, recorder, err)
+		}
+	}
+}
+
+func TestSurgeBillingOnWithAStoreThatCannotRecordRefusesToBoot(t *testing.T) {
+	if _, err := surgeRecorder(burnConfig("cloud", features.CreditBurn, features.AppSurgeBilling), struct{}{}); err == nil {
+		t.Fatal("the warm copies would run unbilled and the server booted")
+	}
+	if _, err := surgeRecorder(burnConfig("cloud", features.AppSurgeBilling), struct{}{}); err != nil {
+		t.Fatalf("metering off needs no store: %v", err)
 	}
 }

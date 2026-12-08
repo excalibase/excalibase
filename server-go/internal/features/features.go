@@ -282,6 +282,10 @@ const (
 	// AppBlueGreen lets an app deploy blue-green: the new version starts beside the old, all copies ready, one
 	// switch moves the traffic, and the old copies stay warm for a while (EXC-918). Kubernetes only for now.
 	AppBlueGreen Feature = "app_blue_green"
+	// AppSurgeBilling bills the second set of copies a blue-green switch keeps warm, for the time it runs, with the app's
+	// CPU and RAM at CREDIT_SURGE_PRICE_PERCENT of their price (EXC-918). Off: warm copies are not recorded or billed,
+	// and the server refuses to start with FEATURE_CREDITBURN and FEATURE_APP_BLUE_GREEN on without it.
+	AppSurgeBilling Feature = "app_surge_billing"
 	// DBIPv6 gives each public database an IPv6 address of its own beside the
 	// shared IPv4 one, with its AAAA record (EXC-925). Needs a dual-stack
 	// cluster; off: Services, the endpoint API and Studio are as before.
@@ -298,7 +302,7 @@ const (
 
 // All is every declared feature; Studio is told the state of each.
 func All() []Feature {
-	return []Feature{MCP, Pipeline, AppStorage, MySQL, MySQLPITR, SlowQueries, Backfill, RequestMetrics, Advisors, MetricsEndpoint, LogRetention, LogDrains, AuthOAuth, AuthOTP, AuthUser, AuthGuest, HostMetrics, SitesServer, AuthHooks, AuthMFA, DBAllowList, DBGuard, DBReadAddress, DBReadRole, DBHA, DBCopy, MajorUpgrade, TemplateCatalog, HostLogs, SingleHostBuilds, AppGitBuilds, LogDeletion, S3, SitePreviews, AppPreviews, ProxyBlock, SignupGuard, OneTimeCredentials, WALArchiveAlert, FreeWALUpload, FunctionInvoke, StudioV2, AppRuntimeLogin, MCPConfirm, FunctionHTMLGuard, AppImagePin, CrashLoopGuard, SuspensionEmails, SelfHeal, NetMeter, LimitedTrial, BehaviourReview, AdminAnalytics, Credits, PlanBudget, CreditBurn, FreeLimits, MaintenanceUpdates, AccessKeys, ProjectStoreShadow, AttackView, FailedRetry, ProjectContainers, AppDiskRWOP, TunnelTemplate, DocumentDBEngine, FunctionRuntimeDocker, AppDiskPreparedSwitch, DocumentDBRealtime, DBIsolate, DBIPv6, ReadReplicas, DBGuardAuto, AppBlueGreen, MultiDatabase, SSHBastion}
+	return []Feature{MCP, Pipeline, AppStorage, MySQL, MySQLPITR, SlowQueries, Backfill, RequestMetrics, Advisors, MetricsEndpoint, LogRetention, LogDrains, AuthOAuth, AuthOTP, AuthUser, AuthGuest, HostMetrics, SitesServer, AuthHooks, AuthMFA, DBAllowList, DBGuard, DBReadAddress, DBReadRole, DBHA, DBCopy, MajorUpgrade, TemplateCatalog, HostLogs, SingleHostBuilds, AppGitBuilds, LogDeletion, S3, SitePreviews, AppPreviews, ProxyBlock, SignupGuard, OneTimeCredentials, WALArchiveAlert, FreeWALUpload, FunctionInvoke, StudioV2, AppRuntimeLogin, MCPConfirm, FunctionHTMLGuard, AppImagePin, CrashLoopGuard, SuspensionEmails, SelfHeal, NetMeter, LimitedTrial, BehaviourReview, AdminAnalytics, Credits, PlanBudget, CreditBurn, FreeLimits, MaintenanceUpdates, AccessKeys, ProjectStoreShadow, AttackView, FailedRetry, ProjectContainers, AppDiskRWOP, TunnelTemplate, DocumentDBEngine, FunctionRuntimeDocker, AppDiskPreparedSwitch, DocumentDBRealtime, DBIsolate, DBIPv6, ReadReplicas, DBGuardAuto, AppBlueGreen, AppSurgeBilling, MultiDatabase, SSHBastion}
 }
 
 type Flags interface {

@@ -1,6 +1,10 @@
 package planbudget
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/excalibase/provisioning-poc/internal/domain"
+)
 
 var freeDatabase = Size{CPUMilli: 500, MemoryBytes: 512 << 20, DiskBytes: 5 * gib}
 
@@ -85,5 +89,29 @@ func TestTheSameRecordIsAdmittedAsRunningWhenItIsAboutToRun(t *testing.T) {
 	running, err := ReservedAppAs(doc, "ACTIVE")
 	if err != nil || now.CPUMilli != 0 || running.CPUMilli != 500 {
 		t.Fatalf("paused %+v, as running %+v, %v", now, running, err)
+	}
+}
+
+// EXC-918: the warm second set of a blue-green switch holds the tier's limits per copy, and no service or disk of its own.
+func TestReservedCopies_AreTheTiersLimitsPerCopyWithNoServiceOrDisk(t *testing.T) {
+	one, err := ReservedCopies(domain.Free, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	three, err := ReservedCopies(domain.Free, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if one.CPUMilli == 0 || one.MemoryBytes == 0 || one.DiskBytes != 0 || one.Services != 0 {
+		t.Fatalf("one copy = %+v", one)
+	}
+	if three.CPUMilli != 3*one.CPUMilli || three.MemoryBytes != 3*one.MemoryBytes {
+		t.Fatalf("three copies = %+v, one = %+v", three, one)
+	}
+	if none, err := ReservedCopies(domain.Free, 0); err != nil || none != (Size{}) {
+		t.Fatalf("no copies = %+v, %v", none, err)
+	}
+	if _, err := ReservedCopies("NOPE", 1); err == nil {
+		t.Fatal("an unknown tier was reserved")
 	}
 }

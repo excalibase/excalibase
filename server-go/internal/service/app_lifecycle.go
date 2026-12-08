@@ -143,6 +143,8 @@ func (s *AppDeployService) pause(ctx context.Context, projectID, appID string, f
 	if err := s.runtime.PauseAppWorkload(ctx, namespace, appID); err != nil {
 		return nil, s.putBack(projectID, appID, apphost.StatusPausing, app.Status, err, k8s.ErrAppNotDeployed)
 	}
+	// The pause is asked for, so the warm copies stop being billed even if the pods are slow to go: billing never runs long.
+	s.closeSurge(ctx, projectID, appID)
 	if err := s.runtime.WaitForAppPodsGone(ctx, namespace, appID, s.stopTimeout); err != nil {
 		return nil, err
 	}
@@ -287,7 +289,11 @@ func (s *AppDeployService) deleteWorkload(ctx context.Context, projectID, appID 
 	if err != nil {
 		return err
 	}
-	return s.runtime.DeleteAppWorkload(ctx, namespace, appID, s.stopTimeout)
+	if err := s.runtime.DeleteAppWorkload(ctx, namespace, appID, s.stopTimeout); err != nil {
+		return err
+	}
+	s.closeSurge(ctx, projectID, appID)
+	return nil
 }
 
 func (s *AppDeployService) lookupApp(projectID, appID string) (*apphost.App, error) {

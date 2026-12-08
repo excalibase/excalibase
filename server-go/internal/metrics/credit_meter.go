@@ -21,6 +21,8 @@ const (
 	CreditMeterPauseFailed = "pause_failed"
 	// CreditMeterPauseStuck: a service that still fails to pause after waiting the longest backoff was skipped so it cannot block the org.
 	CreditMeterPauseStuck = "pause_stuck"
+	// CreditMeterSurgeNotRecorded: the warm copies of a blue-green switch could not be written down, so their time is not billed (EXC-918).
+	CreditMeterSurgeNotRecorded = "surge_not_recorded"
 )
 
 var creditMeterEvents = promauto.NewCounterVec(
