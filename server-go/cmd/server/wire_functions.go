@@ -148,7 +148,7 @@ func buildFunctionHandler(
 	fnSecrets := edgefn.NewSecretsStore(vc)
 	fnClient := edgefn.NewRuntimeClient(cfg.DenoRuntimeURL, cfg.DenoRuntimeSecret)
 	fnHandler := handler.NewFunctionHandler(fnStore, fnSecrets, fnClient, store, sqlStore, cfg.PublicBaseURL)
-	fnHandler.SetOrgGuard(newOrgGuard(store, sqlStore).WithReplicas(cfg.ProvisioningReplicas))
+	fnHandler.SetOrgGuard(newOrgGuard(cfg.ProvisioningReplicas, store, sqlStore))
 	callShare := shareOfLimit(functionCallsPerSecond, cfg.ProvisioningReplicas)
 	fnHandler.SetRateLimit(callShare, float64(callShare))
 	fnHandler.SetContainerGate(newTrustGate(cfg, store, sqlStore))

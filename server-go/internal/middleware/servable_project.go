@@ -18,7 +18,8 @@ import (
 // RequireProjectAccess because they are anonymous: the public storage object
 // path is the one that matters today. The answer is 404 rather than 409 —
 // an anonymous caller is downloading a file, and a project it may not reach
-// is indistinguishable from one that does not exist.
+// is indistinguishable from one that does not exist. A project that could not
+// be read answers a retryable 503.
 func RequireServableProject(instances storage.InstanceStore, owners ...*orgguard.Guard) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -33,8 +34,12 @@ func RequireServableProject(instances storage.InstanceStore, owners ...*orgguard
 				next.ServeHTTP(w, r)
 				return
 			}
-			inst, err := instances.FindByProjectID(projectID)
-			if err != nil || inst == nil || domain.IsNotServable(inst.Status) {
+			inst, err := findProject(r.Context(), instances, projectID)
+			if err != nil {
+				refuseUnread(w)
+				return
+			}
+			if inst == nil || domain.IsNotServable(inst.Status) {
 				http.Error(w, errBodyProjectNotFound, http.StatusNotFound)
 				return
 			}
@@ -51,8 +56,6 @@ func RequireServableProject(instances storage.InstanceStore, owners ...*orgguard
 // absent project, or a retryable 503 when the standing could not be read.
 func refuseSuspendedServing(w http.ResponseWriter, r *http.Request, projectID string, owners []*orgguard.Guard) bool {
 	for _, guard := range owners {
-		// Cached on purpose: this runs per public-file request, and a suspension made
-		// on another replica shows within the guard's TTL (5 s).
 		err := guard.CheckServing(r.Context(), projectID)
 		switch {
 		case err == nil:
@@ -60,11 +63,16 @@ func refuseSuspendedServing(w http.ResponseWriter, r *http.Request, projectID st
 			http.Error(w, errBodyProjectNotFound, http.StatusNotFound)
 			return true
 		default:
-			// Not judged: never the 404 that says the project is gone.
-			w.Header().Set("Retry-After", "5")
-			writeSuspendedBody(w, http.StatusServiceUnavailable, errBodyUnavailable)
+			refuseUnread(w)
 			return true
 		}
 	}
 	return false
+}
+
+// refuseUnread answers for a project that could not be read: never the 404 that
+// says it is gone, which a browser or CDN may keep.
+func refuseUnread(w http.ResponseWriter) {
+	w.Header().Set(headerRetryAfter, "5")
+	writeSuspendedBody(w, http.StatusServiceUnavailable, errBodyUnavailable)
 }

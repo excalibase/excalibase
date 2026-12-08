@@ -2,6 +2,9 @@ package main
 
 import (
 	"go/ast"
+	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -75,7 +78,7 @@ func TestTheReplicaSafeguardsAreWired(t *testing.T) {
 		"app preview sweep runs":                  "runAppPreviewSweep(context.Background(), previews, args.previews.leadership, appPreviewSweepInterval)",
 		"app preview waits for its deploy":        "support.Deploys = args.deploys",
 		"app preview sweep leader":                "leadership: service.NewLeadership(leaderLock(sqlStore, appPreviewSweepLockID))",
-		"app preview standing":                    "standing: apppreviews.NewProjectStanding(newOrgGuard(store, sqlStore), store, containerFinderOf(sqlStore))",
+		"app preview standing":                    "standing: apppreviews.NewProjectStanding(newOrgGuard(cfg.ProvisioningReplicas, store, sqlStore), store, containerFinderOf(sqlStore))",
 		"custom-domain sweep leader":              "startHostnameSweep(context.Background(), sitesSvc, service.NewLeadership(leaderLock(sqlStore, hostnameSweepLockID)))",
 		"function deploy turn across replicas":    "fnHandler.UseTurnStore(edgefn.NewPostgresTurnStore(pg.DB()))",
 		"function calls wake the due-work table":  "fnHandler.SetDueNotifier(dueNotifierOf(sqlStore))",
@@ -87,9 +90,6 @@ func TestTheReplicaSafeguardsAreWired(t *testing.T) {
 		"dispatcher runs backups":                 "storage.DueBackup: duework.NewBackupHandler(",
 		"dispatcher is started on cutover":        "startDueWork(cfg, sqlStore, store, fnHandler, projectDB, deps.backupHandler)",
 		"MCP confirmation tokens":                 "mcpConfirms: mcpConfirmStoreOf(sqlStore)",
-		"suspensions read for project requests":   "orgGuard: newOrgGuard(store, sqlStore).WithReplicas(cfg.ProvisioningReplicas)",
-		"suspensions read for functions":          "fnHandler.SetOrgGuard(newOrgGuard(store, sqlStore).WithReplicas(cfg.ProvisioningReplicas))",
-		"suspensions read for sites":              "OrgGuard: newOrgGuard(sqlStore, sqlStore).WithReplicas(cfg.ProvisioningReplicas)",
 		"one table import per project":            "imports.SetProjectLock(lifecycleLockOf(sqlStore))",
 		"connections of stopped projects dropped": "startStoppedProjectSweep(cfg, store, projectDB, deps.schemaHandler)",
 		"function call limit shared out":          "fnHandler.SetRateLimit(callShare, float64(callShare))",
@@ -107,4 +107,44 @@ func TestTheReplicaSafeguardsAreWired(t *testing.T) {
 			t.Errorf("%s is not wired: no %q in cmd/server", name, want)
 		}
 	}
+}
+
+// Every suspension check is made by newOrgGuard, which needs the replica count: a guard built
+// without it keeps what another pod changed (EXC-916).
+func TestEverySuspensionGuardIsToldTheReplicaCount(t *testing.T) {
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	guards := 0
+	for _, name := range files {
+		if !strings.HasSuffix(name, "_test.go") {
+			guards += checkOrgGuards(t, name)
+		}
+	}
+	if guards < 15 {
+		t.Errorf("found %d guards: the search no longer matches how they are built", guards)
+	}
+}
+
+var orgGuardCall = regexp.MustCompile(`newOrgGuard\(([^,)]*)`)
+
+// checkOrgGuards fails for each guard a file builds without the configured count, and answers how many it builds.
+func checkOrgGuards(t *testing.T, name string) int {
+	t.Helper()
+	source, err := os.ReadFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(source)
+	if strings.Contains(text, "orgguard.New(") && (name != "org_guard.go" || !strings.Contains(text, ".WithReplicas(replicas)")) {
+		t.Errorf("%s builds a suspension guard that is not told the replica count", name)
+	}
+	calls := orgGuardCall.FindAllStringSubmatch(text, -1)
+	for _, call := range calls {
+		if !strings.HasSuffix(call[1], "eplicas") && call[1] != "replicas int" {
+			t.Errorf("%s: newOrgGuard(%s...) is not given the configured replica count", name, call[1])
+		}
+	}
+	return len(calls)
 }

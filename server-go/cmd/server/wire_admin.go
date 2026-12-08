@@ -40,9 +40,9 @@ func newAIActivityHandler(sqlStore storage.PlatformStore) *handler.AIActivityHan
 // newOrgHandler builds the org handler and wires the instance store so the
 // project-member endpoints can verify a project belongs to the URL's org
 // before operating on it (prevents cross-org project-member enumeration).
-func newOrgHandler(sqlStore storage.PlatformStore, instances storage.InstanceStore, nodes handler.NodePlacement, planChanged func()) *handler.OrgHandler {
+func newOrgHandler(replicas int, sqlStore storage.PlatformStore, instances storage.InstanceStore, nodes handler.NodePlacement, planChanged func()) *handler.OrgHandler {
 	h := handler.NewOrgHandler(sqlStore, sqlStore)
-	configureOrgHandler(h, instances, newOrgGuard(instances, sqlStore), nodes, planChanged)
+	configureOrgHandler(h, instances, newOrgGuard(replicas, instances, sqlStore), nodes, planChanged)
 	h.SetAudit(sqlStore)
 	return h
 }

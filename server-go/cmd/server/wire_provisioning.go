@@ -192,7 +192,7 @@ func buildProvisioningService(a provisioningServiceArgs) (*service.ProvisioningS
 	k8sClient, vc, dockerClientRef, migrationHistory := a.k8sClient, a.vc, a.dockerClientRef, a.migrationHistory
 	var lifecycleClaimer service.ProjectOperationClaimer
 	provSvc := newProvisioningService(store, factory, k8sClient)
-	provSvc.SetOrgGuard(newOrgGuard(store, sqlStore))
+	provSvc.SetOrgGuard(newOrgGuard(cfg.ProvisioningReplicas, store, sqlStore))
 	wireMaintenanceChoices(provSvc, sqlStore)
 	provSvc.SetVault(vc)
 	// A rotated password is only good if the database accepts it, and the
@@ -320,7 +320,7 @@ func buildDBEndpointService(cfg config.AppConfig, sqlStore storage.PlatformStore
 		AllowList:    allowList,
 		Flags:        cfg.Features(),
 	})
-	endpointSvc.SetOrgGuard(newOrgGuard(instances, sqlStore))
+	endpointSvc.SetOrgGuard(newOrgGuard(cfg.ProvisioningReplicas, instances, sqlStore))
 	if bans, ok := sqlStore.(storage.DBBanStore); ok {
 		endpointSvc.UseBans(bans, cfg.Features(), cfg.DBEdgeDatapath)
 	}

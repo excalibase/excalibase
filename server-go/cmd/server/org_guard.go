@@ -11,13 +11,14 @@ import (
 )
 
 // newOrgGuard refuses to start compute for an organisation whose owner the
-// admin console abuse-suspended (EXC-843). The suspension list is read on use.
-func newOrgGuard(instances storage.InstanceStore, sqlStore storage.PlatformStore) *orgguard.Guard {
+// admin console abuse-suspended (EXC-843). The suspension list is read on use:
+// with two or more replicas on every check, so every guard is told how many there are (EXC-916).
+func newOrgGuard(replicas int, instances storage.InstanceStore, sqlStore storage.PlatformStore) *orgguard.Guard {
 	return orgguard.New(instances, func(ctx context.Context) (map[string]bool, error) {
 		return pgstore.NewAdminConsole(sqlStore.DB()).OwnerSuspendedOrgs(ctx)
 	}).WithSuspendedUsers(func(ctx context.Context) (map[string]bool, error) {
 		return pgstore.NewAdminConsole(sqlStore.DB()).SuspendedUsers(ctx)
-	}).WithContainers(containerFinderOf(sqlStore))
+	}).WithContainers(containerFinderOf(sqlStore)).WithReplicas(replicas)
 }
 
 // projectAccess binds the path project to the caller, then refuses a write on

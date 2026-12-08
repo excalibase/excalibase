@@ -913,7 +913,9 @@ call clears it. With two or more every check of a public file, end-user storage
 call, function call or project write reads the platform database, because another
 pod's suspension clears nothing here. When the database cannot be read, both
 answer from the project's last check for 5 seconds and then refuse (503); the
-suspension list alone, if only it fails, is trusted for one minute. A pod also
+suspension list alone, if only it fails, is trusted for one minute. A public file or
+end-user storage call whose project cannot be read at all answers 503 with
+`Retry-After`, never a 404 a browser or CDN could keep. A pod also
 closes its connections to a project another pod paused or is deleting within 10
 seconds, and one table import per project runs at a time across replicas.
 
@@ -924,9 +926,16 @@ while the vault cannot be read; the same with one replica).
 
 A stop takes at most 65 seconds: 5 draining, up to 30 (`SHUTDOWN_TIMEOUT`) for
 requests under way, up to 30 for background work, then the process ends whatever
-is left. A scheduled backup being waited for is the usual cause of the last; it is
-given up as when a pod is killed. The AIO chart's grace period is 75
+is left. The AIO chart's grace period is 75
 seconds from two replicas up; raise it with `SHUTDOWN_TIMEOUT`.
+
+The last 30 seconds end scheduled backups too. A scheduled window is tried once:
+one cut is not retried, and the next window runs as usual. On Kubernetes
+provisioning only starts a backup (a CloudNativePG `Backup`, or a Job for MySQL),
+so one that has started runs on and is listed with its own result; only a window
+whose backup was not started yet is skipped. On a single host provisioning writes
+the backup itself: one cut there stays listed as `IN_PROGRESS` and is never marked
+failed, so take a manual backup after a restart that cut one.
 
 Each replica keeps its own pool-pressure alert (`platform.db_pool/<pod>`) and
 checks in every 30 seconds through the readiness connection, a pool of one
@@ -936,6 +945,38 @@ restarts after exhausting its pool does not leave the alert open, while a pod
 whose pool stays full keeps its alert. The alert of the releases before this
 one (`platform.db_pool`, no pod) is resolved once it is 10 minutes old; an old
 pod still running during a rollout may raise it again until it is replaced.
+
+### Before two replicas: take provisioning off the `/data` volume
+
+Two replicas need `provisioning.persistence.enabled=false`. Do it as a change of its
+own, at one replica. What `/data` (`STORAGE_PATH`) may hold on a Kubernetes install:
+
+| On `/data` | Written by | Once persistence is off | Lost with the volume |
+|---|---|---|---|
+| `projects/<id>/migrations/` | releases before 1.9 | table `migration_history_records`, imported at every boot since 1.9 | nothing |
+| `quarantine/migrations/` | 1.9 and later, at boot | nowhere | migration files that held no readable record; this is their only copy |
+| `parameter-groups/` | releases before 1.9 | table `parameter_groups`, **not imported** | every group not recreated since 1.9 |
+| `functions/` | `deploymentMode` other than `cloud`; on `cloud`, only releases before functions moved to Postgres | `cloud`: the platform database. Otherwise **still `/data`** | not `cloud`: **all function source**. The chart refuses two replicas there |
+| `snapshots/` | releases before 1.9 | nowhere; exports stream to the caller | old exports, which no route serves any more. They are customers' data |
+| `projects/<id>/backups/` | early releases | the object store and the operators | nothing that is read |
+| `alerts-history.json`, `projects/<id>/metrics-history.json` | early releases | tables of the platform database, not imported | old alerts and charts nothing shows |
+| `unseal.key`, `vault.bolt` | only the Docker provisioner; `vault.bolt` early releases | Secret `platform-bootstrap` or KMS, and the platform database | nothing on Kubernetes, but keep a copy if either is there |
+
+The DocumentDB export spool is a volume of its own, and the app build spool becomes
+one volume per pod at two replicas: the claim `provisioning-app-build-spool` goes, and
+holds only images waiting to be pushed, so let running publishes finish first.
+
+1. Deploy the chart release that keeps the claim, and see that it does:
+   `kubectl -n <namespace> get pvc provisioning-data -o jsonpath='{.metadata.annotations.helm\.sh/resource-policy}'`
+   must print `keep`. Helm reads it from the cluster, so on an older chart
+   `kubectl -n <namespace> annotate pvc provisioning-data helm.sh/resource-policy=keep` does the same.
+   **Without it the next step deletes the claim, and on a `Delete` reclaim policy the volume.**
+2. List what is there: `kubectl -n <namespace> exec deploy/provisioning -- find /data -type f`.
+   Anything in `quarantine/`, `parameter-groups/` or `functions/`, or not in the table: decide about it first.
+3. Set `provisioning.persistence.enabled=false` and deploy. The claim stays, unused.
+   To go back, set it to `true`: Helm takes the same claim up again.
+4. Once somebody has checked that nothing on it is needed, delete the claim by hand:
+   `kubectl -n <namespace> delete pvc provisioning-data`. Only this step cannot be undone.
 
 ### Platform database pool sizing
 
