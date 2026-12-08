@@ -929,7 +929,7 @@ restart. DocumentDB projects have no slow-queries page on a single host.
 
 Running queries (Monitoring) shows what a Postgres project's database is doing
 now, on Kubernetes and a single host alike (EXC-739). It lists the project's own
-sessions, longest first (200 at most, with the total), and who blocks whom when
+sessions (200 at most with the total: running statements first, then idle in transaction, then idle, longest first in each; a blocker of a listed session is always kept), and who blocks whom when
 sessions wait on a lock. A statement's text is shown only when query statistics
 hold it (turn them on as above) and only in its normalized form, without values;
 otherwise the page says the text is not available. Sessions are read as the
@@ -939,7 +939,7 @@ connection slot (tested with `max_connections` filled by a normal role). A plan 
 `EXPLAIN` only, never `ANALYZE`, run as the SQL editor's role in a read-only
 transaction that is rolled back, so nothing it plans is executed; a statement
 with `$1` parameters needs PostgreSQL 16. Cancelling needs Developer and stops
-one statement with `pg_cancel_backend`, only if that session is still the one
+a running statement (an idle session has none, and the answer is 409) with `pg_cancel_backend`, only if that session is still the one
 listed, and is recorded in the audit log; a session that already left answers
 409. MySQL projects are not covered: the page answers that it is PostgreSQL only.
 

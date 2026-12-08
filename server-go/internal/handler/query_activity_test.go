@@ -48,10 +48,11 @@ func TestActivityHandler_SaysWhetherTheCallerMayCancel(t *testing.T) {
 			t.Fatalf("%s: %d %s", role, w.Code, w.Body)
 		}
 		var body struct {
-			Engine    string `json:"engine"`
-			CanCancel bool   `json:"canCancel"`
+			Engine     string `json:"engine"`
+			CanCancel  bool   `json:"canCancel"`
+			CanExplain bool   `json:"canExplain"`
 		}
-		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || body.Engine != "postgresql" || body.CanCancel != want {
+		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || body.Engine != "postgresql" || body.CanCancel != want || body.CanExplain != want {
 			t.Errorf("%s: %s (%v)", role, w.Body, err)
 		}
 	}

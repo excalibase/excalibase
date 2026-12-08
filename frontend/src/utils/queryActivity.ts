@@ -10,6 +10,8 @@ export interface ActivitySession {
   blockedBy?: number[];
   statement?: string;
   statementAvailable: boolean;
+  statementTruncated?: boolean;
+  lastStatement?: boolean;
   note?: string;
 }
 
@@ -29,14 +31,15 @@ export interface ActivityReport {
   sessions: ActivitySession[];
   locks: LockNode[];
   canCancel: boolean;
+  canExplain: boolean;
 }
 
 export const activityPath = (projectId: string) => `/provision/${encodeURIComponent(projectId)}/activity/`;
 export const cancelPath = (projectId: string) => `/provision/${encodeURIComponent(projectId)}/activity/cancel`;
 export const explainPath = (projectId: string) => `/schema/${encodeURIComponent(projectId)}/explain`;
 
-// A statement that is not waiting on a lock and is not running has nothing to cancel.
-export const isCancellable = (session: ActivitySession) => session.state === 'active' || session.state === 'idle in transaction';
+// Cancel stops a running statement. A session that is idle, even inside a transaction, has none: ending it means closing its connection.
+export const isCancellable = (session: ActivitySession) => session.state === 'active';
 
 export function formatActivityDuration(ms: number): string {
   if (ms < 1000) return `${Math.max(0, Math.round(ms))} ms`;

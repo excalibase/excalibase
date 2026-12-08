@@ -15,10 +15,12 @@ const START = '2026-12-08T10:00:00.123456Z';
 function report(overrides: Partial<ActivityReport> = {}): ActivityReport {
   return {
     engine: 'postgresql',
-    total: 2,
+    total: 3,
     canCancel: true,
+    canExplain: true,
     sessions: [
-      { pid: 11, backendStart: START, role: 'shop_owner', state: 'idle in transaction', durationMs: 90_000, statementAvailable: true, statement: 'UPDATE stock SET n = n - $1 WHERE id = $2' },
+      { pid: 11, backendStart: START, role: 'shop_owner', state: 'idle in transaction', durationMs: 90_000, statementAvailable: true, lastStatement: true, statement: 'UPDATE stock SET n = n - $1 WHERE id = $2' },
+      { pid: 13, backendStart: START, role: 'shop_app', state: 'active', durationMs: 800, statementAvailable: true, statement: 'SELECT * FROM stock WHERE id = $1' },
       { pid: 12, backendStart: START, role: 'shop_app', state: 'active', waitEventType: 'Lock', waitEvent: 'transactionid', durationMs: 4200, blockedBy: [11], statementAvailable: false, note: 'statement text not available' },
     ],
     locks: [{ pid: 11, role: 'shop_owner', state: 'idle in transaction', blocking: [{ pid: 12, role: 'shop_app', state: 'active' }, { pid: 99, hidden: true }] }],
@@ -69,7 +71,7 @@ describe('QueryActivityPage', () => {
     await screen.findByText('UPDATE stock SET n = n - $1 WHERE id = $2');
     fireEvent.click(screen.getAllByRole('button', { name: 'Cancel query' })[0]);
     fireEvent.click(await screen.findByRole('button', { name: 'Cancel it' }));
-    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/provision/proj-1/activity/cancel', { pid: 11, backendStart: START }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/provision/proj-1/activity/cancel', { pid: 13, backendStart: START }));
   });
 
   test('a viewer reads the sessions but is not offered cancel', async () => {
@@ -92,8 +94,8 @@ describe('QueryActivityPage', () => {
     vi.mocked(api.post).mockResolvedValueOnce({ data: { rows: [['Seq Scan on stock'], ['  Filter: (id = $2)']] } } as never);
     renderPage();
     await screen.findByText('UPDATE stock SET n = n - $1 WHERE id = $2');
-    expect(screen.getAllByRole('button', { name: 'Show plan' })).toHaveLength(1);
-    fireEvent.click(screen.getByRole('button', { name: 'Show plan' }));
+    expect(screen.getAllByRole('button', { name: 'Show plan' })).toHaveLength(2);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Show plan' })[0]);
     expect(await screen.findByText(/Seq Scan on stock/)).toBeInTheDocument();
     expect(api.post).toHaveBeenCalledWith('/schema/proj-1/explain', { query: 'UPDATE stock SET n = n - $1 WHERE id = $2' });
   });
@@ -101,12 +103,43 @@ describe('QueryActivityPage', () => {
   test('says when only the longest of many sessions are listed', async () => {
     vi.mocked(api.get).mockResolvedValue({ data: report({ total: 350 }) } as never);
     renderPage();
-    expect(await screen.findByText(/Showing the 2 longest-running of 350/)).toBeInTheDocument();
+    expect(await screen.findByText(/Showing the 3 longest-running of 350/)).toBeInTheDocument();
   });
 
   test('a MySQL project is told the page is PostgreSQL only', async () => {
     vi.mocked(api.get).mockRejectedValue({ response: { status: 409, data: { error: 'running queries are shown for PostgreSQL projects only' } } });
     renderPage();
     expect(await screen.findByText('running queries are shown for PostgreSQL projects only')).toBeInTheDocument();
+  });
+
+  test('only a running statement can be cancelled; an idle-in-transaction holder is told why not', async () => {
+    renderPage();
+    await screen.findByText('UPDATE stock SET n = n - $1 WHERE id = $2');
+    expect(screen.getAllByRole('button', { name: 'Cancel query' })).toHaveLength(2);
+    expect(screen.getByText(/cannot be cancelled here/i)).toBeInTheDocument();
+  });
+
+  test('the text of a session that is not running is labelled as its last statement', async () => {
+    renderPage();
+    await screen.findByText('UPDATE stock SET n = n - $1 WHERE id = $2');
+    expect(screen.getAllByText('last statement')).toHaveLength(1);
+  });
+
+  test('a viewer is not offered a plan, which the server would refuse', async () => {
+    vi.mocked(api.get).mockResolvedValue({ data: report({ canExplain: false }) } as never);
+    renderPage();
+    await screen.findByText('UPDATE stock SET n = n - $1 WHERE id = $2');
+    expect(screen.queryByRole('button', { name: 'Show plan' })).not.toBeInTheDocument();
+  });
+
+  test('text cut at the display cap says so and offers no plan', async () => {
+    const cut = report();
+    cut.sessions = [{ pid: 14, backendStart: START, role: 'shop_app', state: 'active', durationMs: 10, statementAvailable: true, statementTruncated: true, statement: 'SELECT a' }];
+    cut.locks = [];
+    vi.mocked(api.get).mockResolvedValue({ data: cut } as never);
+    renderPage();
+    await screen.findByText(/SELECT a/);
+    expect(screen.getByText(/cut here, so it cannot be planned/i)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Show plan' })).not.toBeInTheDocument();
   });
 });

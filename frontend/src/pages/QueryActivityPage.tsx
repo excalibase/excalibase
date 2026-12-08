@@ -106,7 +106,7 @@ function SessionTable({ projectId, report }: { readonly projectId: string; reado
         </thead>
         <tbody>
           {report.sessions.map((session) => (
-            <SessionRow key={`${session.pid}-${session.backendStart}`} projectId={projectId} session={session} canCancel={report.canCancel} />
+            <SessionRow key={`${session.pid}-${session.backendStart}`} projectId={projectId} session={session} canCancel={report.canCancel} canExplain={report.canExplain} />
           ))}
         </tbody>
       </table>
@@ -118,7 +118,14 @@ function stateText(session: ActivitySession): string {
   return session.waitEventType === 'Lock' ? `${session.state}, waiting on a lock` : session.state;
 }
 
-function SessionRow({ projectId, session, canCancel }: { readonly projectId: string; readonly session: ActivitySession; readonly canCancel: boolean }) {
+interface SessionRowProps {
+  readonly projectId: string;
+  readonly session: ActivitySession;
+  readonly canCancel: boolean;
+  readonly canExplain: boolean;
+}
+
+function SessionRow({ projectId, session, canCancel, canExplain }: SessionRowProps) {
   const [asking, setAsking] = useState(false);
   const cancel = useCancelQuery(projectId);
   const explain = useExplain(projectId);
@@ -126,7 +133,9 @@ function SessionRow({ projectId, session, canCancel }: { readonly projectId: str
   return (
     <tr className="border-b border-border-primary last:border-0 align-top">
       <td className="py-3 px-4 font-mono text-xs max-w-xl whitespace-pre-wrap break-words">
+        {session.lastStatement && <span className="block mb-1 text-text-tertiary">last statement</span>}
         {text ?? <span className="text-text-tertiary">{session.note ?? 'statement text not available'}</span>}
+        {session.statementTruncated && <span className="block mt-1 text-text-tertiary">Text cut here, so it cannot be planned.</span>}
         {explain.data && <pre className="mt-2 p-2 rounded bg-surface-secondary text-text-secondary overflow-x-auto">{explain.data.join('\n')}</pre>}
         {explain.error && <p role="alert" className="mt-2 text-red-400">{serverErrorMessage(explain.error, 'No plan')}</p>}
       </td>
@@ -134,10 +143,13 @@ function SessionRow({ projectId, session, canCancel }: { readonly projectId: str
       <td className="py-3 px-4 text-text-secondary">{stateText(session)}</td>
       <td className="py-3 px-4 text-right text-yellow-400">{formatActivityDuration(session.durationMs)}</td>
       <td className="py-3 px-4 space-x-2 whitespace-nowrap">
-        {text && (
+        {text && canExplain && !session.statementTruncated && (
           <button type="button" disabled={explain.isPending} onClick={() => explain.mutate(text)} className="px-2 py-1 rounded-md text-xs border border-border-primary text-text-secondary hover:text-text-primary">
             Show plan
           </button>
+        )}
+        {canCancel && !isCancellable(session) && session.state.startsWith('idle in transaction') && (
+          <span className="text-xs text-text-tertiary">Holds locks but runs nothing: cannot be cancelled here, only by closing its connection.</span>
         )}
         {canCancel && isCancellable(session) && (
           <button type="button" onClick={() => setAsking(true)} className="px-2 py-1 rounded-md text-xs border border-red-400 text-red-400 hover:bg-red-500/10">

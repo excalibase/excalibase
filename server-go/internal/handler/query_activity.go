@@ -41,8 +41,9 @@ func (h *QueryStatsHandler) Activity(w http.ResponseWriter, r *http.Request) {
 	access := custommw.ProjectAccessFromContext(r.Context())
 	writeJSON(w, struct {
 		*service.ActivityReport
-		CanCancel bool `json:"canCancel"`
-	}{report, access.May(authz.MonitoringCancelQuery)})
+		CanCancel  bool `json:"canCancel"`
+		CanExplain bool `json:"canExplain"`
+	}{report, access.May(authz.MonitoringCancelQuery), access.May(authz.SchemaExplainSQL)})
 }
 
 // Cancel asks one listed session to stop its statement. It answers 204, or 409 when that session is no
