@@ -312,7 +312,7 @@ func (h *AppHandler) Create(w http.ResponseWriter, r *http.Request) {
 		Tier:                    tier,
 		Status:                  apphost.StatusFor(*req.Replicas),
 	}
-	if problem := firstProblem(app.Validate(), func() string { return h.refuseStrategy(r, app.DeployStrategy, app.StandbyMinutes) }); problem != "" {
+	if problem := firstProblem(errors.Join(app.Validate(), apphost.CanaryReachable(app)), func() string { return h.refuseStrategy(r, app.DeployStrategy, app.StandbyMinutes) }); problem != "" {
 		httpError(w, problem, http.StatusBadRequest)
 		return
 	}

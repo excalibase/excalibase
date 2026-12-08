@@ -103,8 +103,7 @@ func CanaryHold(minutes int) int {
 	return minutes
 }
 
-// validateCanary checks the canary settings. They belong to the canary strategy only, and the share must be
-// reachable with the copies the app runs now (a stopped app is checked when it deploys).
+// validateCanary checks the canary settings, which belong to the canary strategy only.
 func validateCanary(a *App) error {
 	if a.DeployStrategy != StrategyCanary {
 		if a.CanaryPercent != 0 || a.CanaryHoldMinutes != 0 {
@@ -121,7 +120,14 @@ func validateCanary(a *App) error {
 	if a.CanaryHoldMinutes != 0 && (a.CanaryHoldMinutes < MinCanaryHoldMinutes || a.CanaryHoldMinutes > MaxCanaryHoldMinutes) {
 		return fmt.Errorf("canaryHoldMinutes must be 0 (the default of %d) or from %d to %d", DefaultCanaryHoldMinutes, MinCanaryHoldMinutes, MaxCanaryHoldMinutes)
 	}
-	if a.Replicas == 0 {
+	return nil
+}
+
+// CanaryReachable refuses a canary share the app's copies cannot give within 15 points. It is asked when the
+// setting is saved, not by Validate: a frozen config whose share became unreachable deploys as rolling and says
+// why, it is not an invalid app. A stopped app is checked when it runs again.
+func CanaryReachable(a *App) error {
+	if a.DeployStrategy != StrategyCanary || a.Replicas == 0 {
 		return nil
 	}
 	_, _, err := ChooseCanaryCopies(a.Replicas, a.CanaryPercent)
