@@ -235,9 +235,20 @@ func (c *Client) CloseCanary(ctx context.Context, namespace, appName, appID stri
 
 var errNothingToClose = errors.New("no canary")
 
+// CanaryScale is a canary's new count of copies: the deploy and slot it must be, and its version as rendered,
+// which a runtime that makes each copy itself (a single host) needs to make more.
+type CanaryScale struct {
+	DeployID string
+	Slot     AppSlot
+	Replicas int32
+	Workload *AppWorkload
+}
+
 // ScaleCanary sets how many copies the live canary runs, a promote's first step: traffic stays split while the
-// copies come up, so the flip that follows moves it to a slot already sized to serve it all.
-func (c *Client) ScaleCanary(ctx context.Context, namespace, appName, appID, deployID string, slot AppSlot, replicas int32) error {
+// copies come up, so the flip that follows moves it to a slot already sized to serve it all. The Deployment already
+// holds the canary's version, so only its count changes here.
+func (c *Client) ScaleCanary(ctx context.Context, namespace, appName, appID string, scale CanaryScale) error {
+	deployID, slot, replicas := scale.DeployID, scale.Slot, scale.Replicas
 	if replicas < 1 {
 		return errors.New("scale canary: a canary runs at least one copy")
 	}

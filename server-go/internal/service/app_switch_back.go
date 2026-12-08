@@ -161,7 +161,7 @@ func (s *AppDeployService) readStandbyPair(ctx context.Context, app *apphost.App
 	}
 	if latest, err := s.deploys.GetLatest(app.ProjectID, app.ID); err != nil {
 		return standbyPair{}, fmt.Errorf("look up the app's latest deploy: %w", err)
-	} else if latest != nil && isUnfinished(latest.Status) {
+	} else if latest != nil && (isUnfinished(latest.Status) || latest.Status == apphost.DeployStatusCanary) {
 		return standbyPair{}, ErrSwitchBackDeployRunning
 	}
 	state, err := slots.AppSlotState(ctx, namespace, app)

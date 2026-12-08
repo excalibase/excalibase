@@ -101,7 +101,8 @@ func (m *MockClient) CloseCanary(_ context.Context, namespace, appName, _ string
 	return nil
 }
 
-func (m *MockClient) ScaleCanary(_ context.Context, namespace, appName, _, deployID string, slot AppSlot, replicas int32) error {
+func (m *MockClient) ScaleCanary(_ context.Context, namespace, appName, _ string, scale CanaryScale) error {
+	deployID, slot, replicas := scale.DeployID, scale.Slot, scale.Replicas
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err := m.slotFail("canary-scale"); err != nil {

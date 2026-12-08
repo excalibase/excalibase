@@ -220,7 +220,7 @@ func TestPromote_ScaleThenFlipEndsTheCanaryOnTheNewSlot(t *testing.T) {
 	app := fullApp()
 	green := openedCanary(t, c, app, time.Now().Add(time.Hour))
 	ctx := context.Background()
-	if err := c.ScaleCanary(ctx, testNamespace, app.Name, app.ID, canaryDeployID, SlotGreen, 3); err != nil {
+	if err := c.ScaleCanary(ctx, testNamespace, app.Name, app.ID, CanaryScale{DeployID: canaryDeployID, Slot: SlotGreen, Replicas: 3}); err != nil {
 		t.Fatalf("ScaleCanary: %v", err)
 	}
 	if got := *readSlotDeployment(t, c, app, SlotGreen).Spec.Replicas; got != 3 {
@@ -256,10 +256,10 @@ func TestScaleCanary_RefusesWhatIsNotTheCanary(t *testing.T) {
 	app := fullApp()
 	openedCanary(t, c, app, time.Now().Add(time.Hour))
 	ctx := context.Background()
-	if err := c.ScaleCanary(ctx, testNamespace, app.Name, app.ID, "other", SlotGreen, 3); err == nil {
+	if err := c.ScaleCanary(ctx, testNamespace, app.Name, app.ID, CanaryScale{DeployID: "other", Slot: SlotGreen, Replicas: 3}); err == nil {
 		t.Error("scaled a canary of another deploy")
 	}
-	if err := c.ScaleCanary(ctx, testNamespace, app.Name, app.ID, canaryDeployID, SlotBlue, 3); err == nil {
+	if err := c.ScaleCanary(ctx, testNamespace, app.Name, app.ID, CanaryScale{DeployID: canaryDeployID, Slot: SlotBlue, Replicas: 3}); err == nil {
 		t.Error("scaled the live slot as a canary")
 	}
 }
@@ -358,7 +358,7 @@ func TestCanaryPhase_EachStepNeedsTheOneBefore(t *testing.T) {
 	app := fullApp()
 	startedCanary(t, c, app, 1)
 	ctx := context.Background()
-	if err := c.ScaleCanary(ctx, testNamespace, app.Name, app.ID, canaryDeployID, SlotGreen, 3); err == nil {
+	if err := c.ScaleCanary(ctx, testNamespace, app.Name, app.ID, CanaryScale{DeployID: canaryDeployID, Slot: SlotGreen, Replicas: 3}); err == nil {
 		t.Error("a starting canary, which takes no traffic yet, was scaled for a promote")
 	}
 	if err := c.OpenCanary(ctx, testNamespace, app.Name, app.ID, canaryDeployID, SlotGreen, time.Now()); err != nil {
