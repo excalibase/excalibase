@@ -3,14 +3,23 @@
 # Usage: sign-release-images.sh PLAN_FILE     PLAN_FILE has one "repository sha256:<digest> tag..." per line, as release.yml writes it.
 # Keyless: the signing identity is this workflow's GitHub OIDC token (the job needs `id-token: write`); there is
 # no key, secret or account. Each signature is checked straight after, against this workflow's identity.
-# COSIGN and TRIVY name the binaries; DRY_RUN=1 prints what would be signed and calls nothing.
+# Only the release workflow, run from main, may sign (docs/RELEASING.md step 6): any other ref or file is refused.
+# The SBOM describes the linux/amd64 image. All promoted images are single-platform amd64 (BuildKit's attestation
+# manifest sits beside it); an index with a second real platform is refused, since one SBOM cannot describe both.
+# COSIGN, TRIVY and INSPECT name the binaries; DRY_RUN=1 prints what would be signed and calls nothing.
 set -eu
 plan="${1:?plan file required}"
 here="$(cd "$(dirname "$0")" && pwd)"
 cosign="${COSIGN:-cosign}"
 trivy="${TRIVY:-trivy}"
+inspect="${INSPECT:-docker buildx imagetools inspect --raw}"
 issuer=https://token.actions.githubusercontent.com
-identity="https://github.com/${GITHUB_WORKFLOW_REF:?GITHUB_WORKFLOW_REF required}"
+: "${GITHUB_WORKFLOW_REF:?GITHUB_WORKFLOW_REF required}" "${GITHUB_REPOSITORY:?GITHUB_REPOSITORY required}"
+if [ "$GITHUB_WORKFLOW_REF" != "$GITHUB_REPOSITORY/.github/workflows/release.yml@refs/heads/main" ]; then
+  echo "::error::signing runs only from release.yml on main; this is $GITHUB_WORKFLOW_REF"
+  exit 1
+fi
+identity="https://github.com/$GITHUB_WORKFLOW_REF"
 work="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
 allowed="$here/signable-images.txt"
 done_list=$(mktemp)
@@ -33,8 +42,14 @@ while read -r repository digest _; do
     echo "would sign $ref and attest its SBOM"
     continue
   fi
+  platforms=$($inspect "$ref" | jq '[.manifests[]? | select(.platform.os != "unknown")] | length')
+  if [ "$platforms" -gt 1 ]; then
+    echo "::error::$ref has $platforms platforms; one SBOM would describe only one of them"
+    exit 1
+  fi
   sbom="$work/sbom-$(printf '%s' "$ref" | tr '/:@' '___').spdx.json"
-  "$trivy" image --quiet --image-src remote --format spdx-json --output "$sbom" "$ref"
+  # From RUNNER_TEMP, so a trivy.yaml or .trivyignore in the checkout cannot shape the SBOM (as the CVE scan does).
+  (cd "$work" && "$trivy" image --quiet --image-src remote --ignorefile /dev/null --platform linux/amd64 --format spdx-json --output "$sbom" "$ref")
   "$cosign" sign --yes "$ref"
   "$cosign" attest --yes --type spdxjson --predicate "$sbom" "$ref"
   "$cosign" verify --certificate-identity "$identity" --certificate-oidc-issuer "$issuer" "$ref" >/dev/null

@@ -22,3 +22,6 @@ server-go/Dockerfile	${HUB_MIRROR}golang:1.27.4-alpine
 tests/platform/setup.sh	excalibase/auth:sh2
 tests/platform/setup.sh	excalibase/provisioning:latest
 tests/platform/setup.sh	nats:2.10-alpine
+server-go/scripts/dockerbuilds-docker27.sh	docker.io/library/docker:27.5.1-dind
+tests/e2e-docker.sh	postgres:16-alpine
+tests/e2e-docker.sh	quay.io/minio/minio
