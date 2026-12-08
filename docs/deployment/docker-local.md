@@ -148,6 +148,10 @@ log ends with `OBJECT STORE READY`. The root key is used by that one-shot only.
 - Its data is in the `excalibase-platform-objectstore` volume, on the same
   disk as the databases. A lost disk loses the backups too: copy the volume
   off the host, or send backups to an outside bucket.
+- Keep the image at 1.0.2 or newer: RustFS 1.0.1 and older let a key limited
+  to one prefix act outside it and serve WebDAV/FTP/SFTP outside bucket
+  policies. An existing volume upgrades in place; copy it first if you want a
+  way back.
 
 To use an outside bucket instead, set all of these in `.env` and run
 `docker compose up -d` again:

@@ -172,8 +172,11 @@ How it is used:
   upgrades and uninstall.
 - **Tenants never hold a store key.** Projects get STS sessions narrowed to
   their own prefix (`BACKUP_CREDENTIALS_PROVIDER=sts`), renewed by
-  provisioning, exactly as on MinIO. Verified against RustFS 1.0.1: a session
-  writes and lists inside its prefix and is denied outside it.
+  provisioning, exactly as on MinIO. Verified against RustFS 1.0.7: a session
+  writes and lists inside its prefix and is denied outside it, and it cannot
+  delete or overwrite another project's object. RustFS 1.0.1 and older have
+  published authorization flaws (fixed in 1.0.2); upgrade by pulling the new
+  image on the same volume, and copy the volume first if you want a way back.
 - **Network.** RustFS is reachable only from provisioning, the setup Job, the
   platform database and tenant database pods (their Barman sidecars). Customer
   app pods cannot reach it. Only the customer-file bucket is exposed through

@@ -44,7 +44,7 @@ const (
 	mocoLabCertManager = "https://github.com/cert-manager/cert-manager/releases/download/v1.16.2/cert-manager.yaml"
 	mocoLabMOCO        = "https://github.com/cybozu-go/moco/releases/download/v0.37.0/moco.yaml"
 	// The images the platform-aio chart and the MySQL catalogue pin.
-	mocoLabRustFS      = "docker.io/rustfs/rustfs:1.0.1@sha256:1803faef57627e2d9c2e7d89d655d712ddded5389040054987163043fecb6a3c"
+	mocoLabRustFS      = "docker.io/rustfs/rustfs:1.0.7@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c"
 	mocoLabRustFSCli   = "docker.io/rustfs/rc:v0.1.36@sha256:ab024bfebee49a750ce886b4c70963ccd9ddaa03f491704a90710641d7a26699"
 	mocoLabMySQLImage  = "ghcr.io/cybozu-go/moco/mysql:8.4.10@sha256:6a8b7362a5b15dd5343c69f316adfc5d1798924470b1d38ce9cad85febb23120"
 	mocoLabWaitedRuns  = 5
