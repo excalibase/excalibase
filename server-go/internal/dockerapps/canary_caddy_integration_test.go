@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -24,6 +25,8 @@ const (
 	caddyCanaryHost = "web.example.test"
 	caddyCanaryV1   = "nginx/1.27"
 	caddyCanaryV2   = "nginx/1.28"
+	// caddyCanaryWorkers each have one request under way at most.
+	caddyCanaryWorkers = 4
 	// caddyCanaryPace keeps each worker near 100 requests a second: a busy app, not a benchmark. Far harder, a
 	// reload of the edge itself drops the odd request whatever the route says, which is no canary's doing.
 	caddyCanaryPace = 10 * time.Millisecond
@@ -35,15 +38,22 @@ type caddyCanaryLab struct {
 	t       *testing.T
 	network string
 	dir     string
+	configs string
 	base    string
 	prefix  string
 	made    []string
+	// dropped counts connections the edge closed unanswered.
+	dropped atomic.Int32
 }
+
+// caddyReloadDrops is how many connections the edge may close unanswered in one run, and be asked again. Its reloads
+// drop a few with nothing removed: 3 in a run were the most seen, so more than twice that is something else.
+const caddyReloadDrops = 6
 
 func startCaddyCanaryLab(t *testing.T) *caddyCanaryLab {
 	t.Helper()
 	tag := shortHash(time.Now().String(), 8)
-	lab := &caddyCanaryLab{t: t, network: "excalibase-it-canary-" + tag, dir: t.TempDir(), prefix: "excalibase-app-" + shortHash(tag, 12) + "-"}
+	lab := &caddyCanaryLab{t: t, network: "excalibase-it-canary-" + tag, dir: t.TempDir(), configs: t.TempDir(), prefix: "excalibase-app-" + shortHash(tag, 12) + "-"}
 	lab.docker("network", "create", lab.network)
 	t.Cleanup(func() {
 		for _, name := range lab.made {
@@ -66,9 +76,20 @@ func (l *caddyCanaryLab) docker(args ...string) string {
 // app starts one copy of a version, named as provisioning names app containers.
 func (l *caddyCanaryLab) app(version, image string, replica int) string {
 	name := l.prefix + shortHash(version, 8) + "-" + string(rune('0'+replica))
-	l.docker("run", "-d", "--name", name, "--network", l.network, imagepull.Mirrored(image))
+	l.docker("run", "-d", "--name", name, "--network", l.network, "-v", l.appConfig()+":/etc/nginx/conf.d/default.conf:ro,z", imagepull.Mirrored(image))
 	l.made = append(l.made, name)
 	return name
+}
+
+// appConfig makes a copy drop a request for /crash unanswered, as a handler that panics does.
+func (l *caddyCanaryLab) appConfig() string {
+	l.t.Helper()
+	path := filepath.Join(l.configs, "app.conf")
+	config := "server {\n\tlisten 8080;\n\tlocation = /crash { return 444; }\n\tlocation / { root /usr/share/nginx/html; index index.html; }\n}\n"
+	if err := os.WriteFile(path, []byte(config), 0o644); err != nil {
+		l.t.Fatal(err)
+	}
+	return path
 }
 
 // route writes the route provisioning renders for record, served over plain http on the lab's port.
@@ -109,8 +130,7 @@ func (l *caddyCanaryLab) get(client *http.Client) (string, error) {
 	}
 	request.Host = caddyCanaryHost
 	response, err := client.Do(request)
-	if errors.Is(err, io.EOF) {
-		// No answer at all: the edge closed the connection as it reloaded. It does so with nothing removed too.
+	if errors.Is(err, io.EOF) && l.dropped.Add(1) <= caddyReloadDrops {
 		l.t.Logf("the edge closed a connection unanswered; asked again")
 		response, err = client.Do(request)
 	}
@@ -180,7 +200,7 @@ func (c *tally) snapshot() (map[string]int, []string) {
 // during runs load while step does its work, and answers what the requests saw.
 func (l *caddyCanaryLab) during(settle time.Duration, step func()) (map[string]int, []string) {
 	stop := make(chan struct{})
-	counts := l.load(4, stop)
+	counts := l.load(caddyCanaryWorkers, stop)
 	step()
 	time.Sleep(settle)
 	close(stop)
@@ -189,7 +209,7 @@ func (l *caddyCanaryLab) during(settle time.Duration, step func()) (map[string]i
 }
 
 // EXC-919 on the real edge: a live canary takes about its share, a closed one is drained before its copies go,
-// and a canary copy that crashes loses its share at once, all without a failed request.
+// and a canary copy that crashes, or a request that crashes it, fails no other request.
 func TestRealCaddyCanaryShareDrainAndCrash(t *testing.T) {
 	lab := startCaddyCanaryLab(t)
 	serving := []string{lab.app("v1", testimages.NginxUnprivileged127, 0), lab.app("v1", testimages.NginxUnprivileged127, 1), lab.app("v1", testimages.NginxUnprivileged127, 2)}
@@ -222,16 +242,9 @@ func TestRealCaddyCanaryShareDrainAndCrash(t *testing.T) {
 		}
 	})
 
-	t.Run("a crashed canary copy loses its share without a failed request", func(t *testing.T) {
-		versions, failures := lab.during(5*time.Second, func() {
-			time.Sleep(time.Second)
-			lab.docker("kill", canary)
-		})
-		t.Logf("seen %v, %d failed", versions, len(failures))
-		if len(failures) > 0 {
-			t.Errorf("a dead canary failed %d requests: %v", len(failures), failures[:min(3, len(failures))])
-		}
-	})
+	t.Run("a request that crashes its handler takes no copy out", func(t *testing.T) { crashingRequest(t, lab, client) })
+
+	t.Run("a crashed canary copy fails only what it was answering", func(t *testing.T) { crashedCopy(t, lab, canary) })
 
 	t.Run("a closed canary is drained before its copies are removed", func(t *testing.T) {
 		second := lab.app("v2b", testimages.NginxUnprivileged128, 0)
@@ -254,6 +267,52 @@ func TestRealCaddyCanaryShareDrainAndCrash(t *testing.T) {
 			t.Errorf("the closed canary still answered %d requests", after[caddyCanaryV2])
 		}
 	})
+}
+
+func crashingRequest(t *testing.T, lab *caddyCanaryLab, client *http.Client) {
+	t.Helper()
+	versions, failures := lab.during(3*time.Second, func() {
+		for range 5 {
+			if status, err := crash(lab, client); err != nil || status != http.StatusBadGateway {
+				t.Errorf("a dropped request answered %d (%v), want 502", status, err)
+			}
+		}
+	})
+	t.Logf("seen %v, %d failed", versions, len(failures))
+	if len(failures) > 0 || versions[caddyCanaryV1] == 0 || versions[caddyCanaryV2] == 0 {
+		t.Errorf("after requests that crash: %v, %d failed: %v", versions, len(failures), failures[:min(3, len(failures))])
+	}
+}
+
+func crashedCopy(t *testing.T, lab *caddyCanaryLab, canary string) {
+	t.Helper()
+	_, cut := lab.during(time.Second, func() {
+		time.Sleep(time.Second)
+		lab.docker("kill", canary)
+	})
+	if len(cut) > caddyCanaryWorkers {
+		t.Errorf("the crash cut %d requests, more than were being answered: %v", len(cut), cut[:3])
+	}
+	versions, failures := lab.during(5*time.Second, func() {})
+	t.Logf("%d cut by the crash; then seen %v, %d failed", len(cut), versions, len(failures))
+	if len(failures) > 0 {
+		t.Errorf("a dead canary failed %d requests: %v", len(failures), failures[:min(3, len(failures))])
+	}
+}
+
+// crash asks for the page every copy drops unanswered.
+func crash(lab *caddyCanaryLab, client *http.Client) (int, error) {
+	request, err := http.NewRequestWithContext(context.Background(), http.MethodGet, lab.base+"/crash", nil)
+	if err != nil {
+		return 0, err
+	}
+	request.Host = caddyCanaryHost
+	response, err := client.Do(request)
+	if err != nil {
+		return 0, err
+	}
+	defer response.Body.Close()
+	return response.StatusCode, nil
 }
 
 func waitForVersion(t *testing.T, lab *caddyCanaryLab, client *http.Client, version string) {
