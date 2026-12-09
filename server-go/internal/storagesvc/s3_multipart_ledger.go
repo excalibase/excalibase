@@ -11,33 +11,18 @@ import (
 // of them. A link counts until it expires, and it is kept past the link's own
 // expiry for as long as a part can still be in flight (the store checks a link
 // only when the request starts), so by then the part has landed (and is listed)
-// or never will. It is per process: replicas each keep their own, and
-// Complete checks the joined size again whatever was granted.
+// or never will. It is per process: replicas each keep their own (so across
+// replicas parts in flight are not seen until stored), and Complete checks the
+// joined size again whatever was granted. The limits on open uploads and the
+// project quota are checked under a store-backed lock where the store has one.
 type partLedger struct {
-	mu       sync.Mutex
-	links    map[string]map[int32]linkHold
-	projects map[string]*sync.Mutex
+	mu    sync.Mutex
+	links map[string]map[int32]linkHold
 }
 
 type linkHold struct {
 	size    int64
 	expires time.Time
-}
-
-// lockProject serialises the check-and-grant steps of one project's uploads.
-func (l *partLedger) lockProject(projectID string) (unlock func()) {
-	l.mu.Lock()
-	if l.projects == nil {
-		l.projects = map[string]*sync.Mutex{}
-	}
-	lock, ok := l.projects[projectID]
-	if !ok {
-		lock = &sync.Mutex{}
-		l.projects[projectID] = lock
-	}
-	l.mu.Unlock()
-	lock.Lock()
-	return lock.Unlock
 }
 
 func (l *partLedger) record(uploadID string, number int32, size int64, expires time.Time) {

@@ -436,3 +436,37 @@ func TestS3CreateMultipart_UploadsPastTheirDayStopCountingAndTheReaperAbortsThem
 		t.Fatalf("%d uploads left open after the sweep, want only the fresh one", left)
 	}
 }
+
+// lockingStore records the locks a service takes from a store that can lock across processes.
+type lockingStore struct {
+	*memStore
+	mu   sync.Mutex
+	held []string
+}
+
+func (l *lockingStore) LockProject(_ context.Context, key string) (func(), error) {
+	l.mu.Lock()
+	l.held = append(l.held, key)
+	l.mu.Unlock()
+	return func() {}, nil
+}
+
+func TestS3Multipart_StartAndPartChecksRunUnderTheStoresCrossProcessLock(t *testing.T) {
+	store := &lockingStore{memStore: newMemStore()}
+	svc := NewServiceWithObjectStore(store, newFakeObjectStore(), nil)
+	ctx := context.Background()
+	if _, err := svc.CreateBucket(ctx, testProjX, CreateBucketRequest{Name: "photos"}); err != nil {
+		t.Fatal(err)
+	}
+	ref, err := svc.S3CreateMultipart(ctx, testProjX, "photos", "FREE", "a.bin", "text/plain")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.S3PartLink(ctx, testProjX, "photos", "FREE", *ref, 1, 10); err != nil {
+		t.Fatal(err)
+	}
+	want := multipartLockPrefix + testProjX
+	if len(store.held) != 2 || store.held[0] != want || store.held[1] != want {
+		t.Fatalf("locks taken from the store: %v, want %q twice", store.held, want)
+	}
+}

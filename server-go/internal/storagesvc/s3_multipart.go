@@ -16,6 +16,8 @@ const (
 	MaxOpenUploads = 16
 	// multipartStagingPrefix starts the staging id of every multipart upload.
 	multipartStagingPrefix = "mpu"
+	// multipartLockPrefix names the per-project lock that makes an upload's check-and-grant one step.
+	multipartLockPrefix = "multipart:"
 	// MultipartTTL is how long a multipart upload may stay open; the S3 gateway's grant lasts as long. A store
 	// may date the joined object from the start of the upload, so the reaper leaves a multipart staging object
 	// this much longer than a single put's.
@@ -97,7 +99,11 @@ func (s *Service) S3CreateMultipart(ctx context.Context, projectID, bucketName, 
 	if err != nil {
 		return nil, err
 	}
-	defer s.parts.lockProject(projectID)()
+	unlock, err := s.lockProject(ctx, multipartLockPrefix+projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	open, err := s.openUploads(ctx, store, projectID, "")
 	if err != nil {
 		return nil, err
@@ -209,7 +215,11 @@ func (s *Service) S3PartLink(ctx context.Context, projectID, bucketName, tier st
 	if err != nil {
 		return "", err
 	}
-	defer s.parts.lockProject(projectID)()
+	unlock, err := s.lockProject(ctx, multipartLockPrefix+projectID)
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
 	held, err := s.uploadedBytes(ctx, store, projectID, bucket.ID, ref, number)
 	if err != nil {
 		return "", err
