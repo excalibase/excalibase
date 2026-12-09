@@ -30,7 +30,7 @@ function ValueRow({ label, value, copyLabel, copied, onCopy }: {
 
 export function NewKeyNotice({ issued, onDone }: { readonly issued: IssuedKey; readonly onDone: () => void }) {
   const [copy, setCopy] = useState<CopyState>('idle');
-  const region = useRef<HTMLDivElement>(null);
+  const region = useRef<HTMLElement>(null);
   useEffect(() => region.current?.focus(), []);
 
   const copyValue = async (value: string, done: CopyState) => {
@@ -44,7 +44,7 @@ export function NewKeyNotice({ issued, onDone }: { readonly issued: IssuedKey; r
   const saveCsv = () => downloadCsv(`excalibase-access-key-${issued.keyId}.csv`, newKeyCsv(issued));
 
   return (
-    <div ref={region} tabIndex={-1} role="region" aria-label="New access key" data-testid="new-access-key"
+    <section ref={region} tabIndex={-1} aria-label="New access key" data-testid="new-access-key"
       className="space-y-3 p-4 rounded-lg border border-purple-500/30 bg-purple-500/10 focus:outline-none focus:ring-2 focus:ring-accent-primary">
       <p className="text-sm text-text-primary">
         Copy the secret for <strong>{issued.name}</strong> now. It will not be shown again.
@@ -56,17 +56,17 @@ export function NewKeyNotice({ issued, onDone }: { readonly issued: IssuedKey; r
       <p className="text-xs text-text-secondary">
         Call the API with the header <code>Authorization: Bearer {issued.isLegacy ? '' : `${issued.keyId}.`}&lt;secret&gt;</code>.
       </p>
-      <p role="status" className="text-xs text-text-secondary empty:hidden">
+      <output className="block text-xs text-text-secondary empty:hidden">
         {copy === 'key' && 'Key ID copied to the clipboard.'}
         {copy === 'secret' && 'Secret copied to the clipboard.'}
         {copy === 'failed' && <span className="text-red-400">The browser refused the clipboard; select the text and copy it by hand.</span>}
-      </p>
+      </output>
       <div className="flex flex-wrap gap-2">
         <Button type="button" variant="secondary" onClick={saveCsv} className="flex items-center gap-2">
           <Download className="w-4 h-4" /> Download CSV
         </Button>
         <Button type="button" onClick={onDone}>I have saved it</Button>
       </div>
-    </div>
+    </section>
   );
 }
