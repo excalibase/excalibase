@@ -43,7 +43,7 @@ func TestDirectTrafficToolsSendNothingForAProjectThatReadsAsUnknown(t *testing.T
 // it must be named in directTrafficTools so the test above covers it.
 func TestEveryWriteToolEitherWritesThroughTheRouterOrIsDeclaredDirect(t *testing.T) {
 	for _, tc := range routeCases() {
-		if _, direct := directTrafficTools[tc.tool]; direct || !isWriteTool(tc.tool) {
+		if _, direct := directTrafficTools[tc.tool]; direct || !isWriteTool(tc.tool) || asksFirst(tc.tool) {
 			continue
 		}
 		t.Run(tc.name, func(t *testing.T) {
@@ -90,4 +90,14 @@ func withFeatures(settings Settings, tc routeCase) Settings {
 		settings.Features = features.NewStatic(tc.features...)
 	}
 	return settings
+}
+
+// asksFirst is a tool whose first call only asks; TestEveryIAMChangeNeedsConfirmation holds its second call to the router.
+func asksFirst(tool string) bool {
+	for _, call := range iamWriteCalls {
+		if call.tool == tool {
+			return true
+		}
+	}
+	return false
 }

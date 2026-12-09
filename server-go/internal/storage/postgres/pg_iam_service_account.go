@@ -39,7 +39,7 @@ func (s *Store) AttachServiceAccountPolicy(ctx context.Context, change storage.S
 	if err != nil {
 		return err
 	}
-	return s.changeAccount(ctx, change, lockedRef(change.Policy), func(have access, policyDenies bool) (access, error) {
+	return s.changeAccount(ctx, change, false, func(have access, policyDenies bool) (access, error) {
 		want := have.clone()
 		if _, held := want.grants[key]; held {
 			return want, storage.ErrAttachmentExists
@@ -71,7 +71,7 @@ func (s *Store) DetachServiceAccountPolicy(ctx context.Context, change storage.S
 	if err != nil {
 		return err
 	}
-	return s.changeAccount(ctx, change, nil, func(have access, _ bool) (access, error) {
+	return s.changeAccount(ctx, change, true, func(have access, _ bool) (access, error) {
 		want := have.clone()
 		if _, found := want.grants[key]; !found {
 			return want, storage.ErrAttachmentNotFound
@@ -88,7 +88,7 @@ func accountGrantKey(change storage.ServiceAccountPolicyChange) (grantKey, error
 // changeAccount takes the locks of lockForChange with the account among them, then reads what the account
 // holds and what the actor holds now, refuses an actor without the right, derives the new state, keeps
 // owner-level power for an Owner and writes, in one transaction.
-func (s *Store) changeAccount(ctx context.Context, change storage.ServiceAccountPolicyChange, ref *storage.PolicyRef,
+func (s *Store) changeAccount(ctx context.Context, change storage.ServiceAccountPolicyChange, detaching bool,
 	derive func(have access, policyDenies bool) (access, error)) error {
 	return s.inTx(ctx, func(tx *sql.Tx) error {
 		locked, err := lockForChange(ctx, tx, changeScope{orgID: change.OrgID, actorID: change.ActorID, orgLockSQL: lockOrgSQL,
@@ -99,16 +99,9 @@ func (s *Store) changeAccount(ctx context.Context, change storage.ServiceAccount
 		if !locked.actor.may(authz.IAMUpdateMember) {
 			return storage.ErrActorNotAllowed
 		}
-		attaching, err := lockPolicy(ctx, tx, principalChange{who: storage.MemberChange{OrgID: change.OrgID}, policy: ref})
+		state, attaching, err := loadAccountChange(ctx, tx, change, detaching)
 		if err != nil {
 			return err
-		}
-		state, err := loadAccountState(ctx, tx, change.OrgID, change.ServiceAccountID)
-		if err != nil {
-			return err
-		}
-		if attaching.policy != nil {
-			state.policies[ref.CustomID] = attaching.policy
 		}
 		want, err := derive(state.held, attaching.denies)
 		if err != nil {
@@ -117,8 +110,31 @@ func (s *Store) changeAccount(ctx context.Context, change storage.ServiceAccount
 		if err := refuseOwnerLevel(locked, state, want); err != nil {
 			return err
 		}
+		if err := refuseAccountGrant(locked.actor, change, state, attaching, detaching); err != nil {
+			return err
+		}
 		return syncAccountGrants(ctx, tx, change, state.held.grants, want.grants)
 	})
+}
+
+// loadAccountChange share-locks the policy an attach names and reads what the account holds, the policy among it.
+func loadAccountChange(ctx context.Context, tx *sql.Tx, change storage.ServiceAccountPolicyChange, detaching bool) (accountState, lockedPolicy, error) {
+	ref := lockedRef(change.Policy)
+	if detaching {
+		ref = nil
+	}
+	attaching, err := lockPolicy(ctx, tx, principalChange{who: storage.MemberChange{OrgID: change.OrgID}, policy: ref})
+	if err != nil {
+		return accountState{}, attaching, err
+	}
+	state, err := loadAccountState(ctx, tx, change.OrgID, change.ServiceAccountID)
+	if err != nil {
+		return state, attaching, err
+	}
+	if attaching.policy != nil {
+		state.policies[change.Policy.CustomID] = attaching.policy
+	}
+	return state, attaching, nil
 }
 
 // refuseOwnerLevel keeps owner-level power, held before or granted after, for an Owner.
@@ -128,6 +144,19 @@ func refuseOwnerLevel(locked lockedChange, state accountState, want access) erro
 		return storage.ErrOwnerOnly
 	}
 	return nil
+}
+
+// refuseAccountGrant is the rule on the policy a change names, as for a person: an actor gives or takes away only
+// what they hold, and a deny on an account is lifted by an Owner.
+func refuseAccountGrant(actor actorState, change storage.ServiceAccountPolicyChange, state accountState, attaching lockedPolicy, detaching bool) error {
+	given := attaching.policy
+	if given == nil {
+		given = policyNamed(change.Policy, state.policies)
+	}
+	if given == nil {
+		return storage.ErrPolicyNotFound
+	}
+	return refuseGiven(actor, given, change.Scope, detaching, false)
 }
 
 func loadAccountState(ctx context.Context, tx *sql.Tx, orgID, accountID string) (accountState, error) {

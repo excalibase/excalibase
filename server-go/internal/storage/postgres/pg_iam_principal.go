@@ -154,27 +154,34 @@ func refuseGrant(actor actorState, change principalChange, have held, attaching 
 	}
 	given := attaching.policy
 	if given == nil {
-		given = policyNamed(*change.named, have)
+		given = policyNamed(*change.named, have.policies)
 	}
 	if given == nil {
 		return storage.ErrPolicyNotFound
 	}
-	if change.detaching && change.who.UserID == change.who.ActorID && given.DenyBearing() {
+	ownDeny := change.detaching && change.who.UserID == change.who.ActorID && given.DenyBearing()
+	return refuseGiven(actor, given, change.scope, change.detaching, ownDeny)
+}
+
+// refuseGiven is the rule on one policy being given or taken: taking away a deny from oneself is refused, taking
+// one from anyone else is for an Owner, and so is giving or taking away what the actor does not hold.
+func refuseGiven(actor actorState, given *iam.Policy, scope string, detaching, ownDeny bool) error {
+	if ownDeny {
 		return storage.ErrDenyOwnRemoval
 	}
-	if change.detaching && given.DenyBearing() && !actor.isOwner() {
+	if detaching && given.DenyBearing() && !actor.isOwner() {
 		return storage.ErrOwnerOnly
 	}
-	return actor.refuseBeyond(given, change.scope, "")
+	return actor.refuseBeyond(given, scope, "")
 }
 
 // policyNamed is the policy a reference names: a built-in one, or a custom one the person holds.
-func policyNamed(ref storage.PolicyRef, have held) *iam.Policy {
+func policyNamed(ref storage.PolicyRef, held map[string]*iam.Policy) *iam.Policy {
 	if ref.Managed != "" {
 		policy, _ := iam.ManagedByID(ref.Managed)
 		return policy
 	}
-	return have.policies[ref.CustomID]
+	return held[ref.CustomID]
 }
 
 // lockedPolicy is a custom policy share-locked against a delete: whether it bears a deny, and its form.

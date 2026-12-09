@@ -39,9 +39,10 @@ type IAMBackend interface {
 // IAMHandler serves an org's policies and who holds them. Every change is judged again by the store inside its
 // transaction, as of now; the checks here only answer an outsider with 404 and a member without the right with 403.
 type IAMHandler struct {
-	store   IAMBackend
-	members membership.Getter
-	dir     ResourceDirectory
+	store    IAMBackend
+	members  membership.Getter
+	dir      ResourceDirectory
+	accounts ServiceAccountBackend
 }
 
 func NewIAMHandler(store IAMBackend, members membership.Getter, dir ResourceDirectory) *IAMHandler {
@@ -64,6 +65,7 @@ func (h *IAMHandler) OrgRoutes(r chi.Router, gate func(http.Handler) http.Handle
 			r.Post("/", h.Attach)
 			r.Delete(routePolicyID, h.Detach)
 		})
+		h.mountServiceAccountRoutes(r)
 	})
 }
 

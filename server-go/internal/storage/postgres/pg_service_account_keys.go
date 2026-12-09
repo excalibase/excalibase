@@ -28,6 +28,17 @@ const (
 // concurrent creates: they queue on one lock per account and each counts what the one before committed. A
 // revoked or expired key frees its slot.
 func (s *Store) CreateServiceAccountKey(ctx context.Context, draft storage.ServiceAccountKeyDraft) (*domain.ServiceAccountKey, error) {
+	var created *domain.ServiceAccountKey
+	err := s.inServiceAccountTx(ctx, serviceAccountKeyLockStem+draft.ServiceAccountID, func(tx *sql.Tx) error {
+		var err error
+		created, err = s.createKeyIn(ctx, tx, draft)
+		return err
+	})
+	return created, err
+}
+
+// createKeyIn checks the draft and stores the key inside tx, which holds the key lock of its account.
+func (s *Store) createKeyIn(ctx context.Context, tx *sql.Tx, draft storage.ServiceAccountKeyDraft) (*domain.ServiceAccountKey, error) {
 	now := time.Now().UTC()
 	if !auth.ValidServiceAccountKeyID(draft.KeyID) || draft.SecretHash == "" {
 		return nil, storage.ErrServiceAccountKeyShape
@@ -39,21 +50,18 @@ func (s *Store) CreateServiceAccountKey(ctx context.Context, draft storage.Servi
 		KeyID: draft.KeyID, ServiceAccountID: draft.ServiceAccountID, OrgID: draft.OrgID, Name: draft.Name,
 		Status: domain.TokenStatusActive, ExpiresAt: draft.ExpiresAt.UTC(), CreatedBy: draft.CreatedBy, CreatedAt: now,
 	}
-	err := s.inServiceAccountTx(ctx, serviceAccountKeyLockStem+draft.ServiceAccountID, func(tx *sql.Tx) error {
-		if err := requireEnabledAccount(ctx, tx, draft.OrgID, draft.ServiceAccountID); err != nil {
-			return err
-		}
-		var held int
-		if err := tx.QueryRowContext(ctx, countActiveAccountKeysSQL, draft.ServiceAccountID, now).Scan(&held); err != nil {
-			return fmt.Errorf("count service account keys: %w", err)
-		}
-		if held >= storage.MaxActiveKeysPerServiceAccount {
-			return storage.ErrServiceAccountKeyLimit
-		}
-		_, err := tx.ExecContext(ctx, insertServiceAccountKeySQL, key.KeyID, key.ServiceAccountID, key.Name, draft.SecretHash,
-			auth.AccessKeyHashAlg, key.ExpiresAt, nullString(key.CreatedBy), now)
-		return err
-	})
+	if err := requireEnabledAccount(ctx, tx, draft.OrgID, draft.ServiceAccountID); err != nil {
+		return nil, err
+	}
+	var held int
+	if err := tx.QueryRowContext(ctx, countActiveAccountKeysSQL, draft.ServiceAccountID, now).Scan(&held); err != nil {
+		return nil, fmt.Errorf("count service account keys: %w", err)
+	}
+	if held >= storage.MaxActiveKeysPerServiceAccount {
+		return nil, storage.ErrServiceAccountKeyLimit
+	}
+	_, err := tx.ExecContext(ctx, insertServiceAccountKeySQL, key.KeyID, key.ServiceAccountID, key.Name, draft.SecretHash,
+		auth.AccessKeyHashAlg, key.ExpiresAt, nullString(key.CreatedBy), now)
 	if err != nil {
 		return nil, err
 	}

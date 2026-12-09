@@ -30,6 +30,12 @@ var allowedRoutes = []*regexp.Regexp{
 	// What the caller may do on the project, read before a destructive tool asks for its confirmation (EXC-824).
 	regexp.MustCompile(`^GET /api/projects/[^/]+/access/$`),
 	regexp.MustCompile(`^GET /api/provision/$`),
+	// Policies and service accounts of an organization (EXC-980), behind iam: every change asks twice in the tool.
+	regexp.MustCompile(`^(GET|POST) /api/orgs/[^/]+/iam/(policies|service-accounts)/$`),
+	regexp.MustCompile(`^(GET|PUT|DELETE) /api/orgs/[^/]+/iam/(policies|service-accounts)/[^/]+$`),
+	regexp.MustCompile(`^POST /api/orgs/[^/]+/iam/service-accounts/[^/]+/(disable|enable)$`),
+	regexp.MustCompile(`^(GET|POST) /api/orgs/[^/]+/iam/service-accounts/[^/]+/(keys|policies)/$`),
+	regexp.MustCompile(`^DELETE /api/orgs/[^/]+/iam/service-accounts/[^/]+/(keys|policies)/[^/]+(\?scope=[^&]+)?$`),
 	// Project containers (EXC-943), behind projectcontainers: list them, list their services, add a database. Never create or delete one.
 	regexp.MustCompile(`^GET /api/projects$`),
 	regexp.MustCompile(`^GET /api/projects/prj-[a-z2-7]{12}/services$`),
@@ -154,6 +160,22 @@ var allowedRoutes = []*regexp.Regexp{
 	regexp.MustCompile(`^GET /api/projects/[^/]+/apps/[^/]+/previews$`),
 	regexp.MustCompile(`^PUT /api/projects/[^/]+/apps/[^/]+/previews/mode$`),
 	regexp.MustCompile(`^DELETE /api/projects/[^/]+/apps/[^/]+/previews/[^/]+$`),
+}
+
+// orgIAMRoute is the one part of /api/orgs a tool may reach (EXC-980): an organization's policies and service
+// accounts. It must still match allowedRoutes, which name no members route.
+var orgIAMRoute = regexp.MustCompile(`^[A-Z]+ /api/orgs/[^/]+/iam/(policies|service-accounts)/`)
+
+func TestNoToolMayReachAnOrganizationsMembersOrAttachments(t *testing.T) {
+	for _, call := range []string{
+		"GET /api/orgs/o/iam/members/u/policies/", "POST /api/orgs/o/iam/members/u/policies/",
+		"DELETE /api/orgs/o/iam/members/u/policies/ViewerAccess?scope=*", "POST /api/orgs/o/members/", "PATCH /api/orgs/o/",
+		"GET /api/orgs/o/iam/policies/p/holders",
+	} {
+		if matchesAny(allowedRoutes, call) {
+			t.Errorf("%s is an allowed MCP route", call)
+		}
+	}
 }
 
 // neverReached is the surface ADR 0037 keeps out of MCP: project lifecycle,
@@ -359,7 +381,7 @@ func TestNoToolLeavesItsAllowedRoutes(t *testing.T) {
 	for _, tc := range routeCases() {
 		for _, call := range tc.expect {
 			for _, never := range neverReached {
-				if never.MatchString(call) {
+				if never.MatchString(call) && !orgIAMRoute.MatchString(call) {
 					t.Errorf("%s calls %s, which MCP must never reach", tc.tool, call)
 				}
 			}

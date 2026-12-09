@@ -102,13 +102,21 @@ func (h *IAMHandler) Detach(w http.ResponseWriter, r *http.Request) {
 
 // attachment is one change as the store takes it: the policy by its kind, the scope in its canonical form.
 func (h *IAMHandler) attachment(r *http.Request, orgID, actorID, policy, scope string) (storage.AttachmentChange, error) {
-	canonical, err := normaliseScope(r.Context(), h.dir, orgID, scope)
+	ref, canonical, err := h.policyAndScope(r, orgID, policy, scope)
 	if err != nil {
 		return storage.AttachmentChange{}, err
 	}
-	ref := storage.PolicyRef{CustomID: policy}
-	if _, isManaged := iam.ManagedByID(policy); isManaged {
-		ref = storage.PolicyRef{Managed: policy}
-	}
 	return storage.AttachmentChange{MemberChange: memberChange(r, orgID, actorID), Policy: ref, Scope: canonical}, nil
+}
+
+// policyAndScope names the policy by its kind and writes the scope in its canonical form.
+func (h *IAMHandler) policyAndScope(r *http.Request, orgID, policy, scope string) (storage.PolicyRef, string, error) {
+	canonical, err := normaliseScope(r.Context(), h.dir, orgID, scope)
+	if err != nil {
+		return storage.PolicyRef{}, "", err
+	}
+	if _, isManaged := iam.ManagedByID(policy); isManaged {
+		return storage.PolicyRef{Managed: policy}, canonical, nil
+	}
+	return storage.PolicyRef{CustomID: policy}, canonical, nil
 }

@@ -27,11 +27,12 @@ import (
 // decided once and kept here beside the test, not derived from the code under test.
 //   - any DELETE except removing a member of the org or a project: removing a project, app, site,
 //     function or key starts and exposes nothing, and lets the member clean up;
-//     membership is a write like adding one, so the org guard answers first;
+//     membership is a write like adding one, so the org guard answers first, and so is taking a policy from a
+//     service account;
 //   - POST .../pause: stopping compute is what the suspension wants.
 func suspendedMayWrite(method, path string) bool {
 	if method == http.MethodDelete {
-		return !strings.Contains(path, "/members/")
+		return !strings.Contains(path, "/members/") && !(strings.Contains(path, "/service-accounts/") && strings.Contains(path, "/policies/"))
 	}
 	return method == http.MethodPost && strings.HasSuffix(strings.TrimSuffix(path, "/"), "/pause")
 }

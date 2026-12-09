@@ -61,13 +61,19 @@ func (h *OrgHandler) mountPlanBudgetRoutes(r chi.Router) {
 	}
 }
 
+// changesWhoHoldsWhat is whether a DELETE under /iam detaches a policy from a member or from a service account. Revoking
+// a key and deleting an account only take access away and stay open.
+func changesWhoHoldsWhat(path string) bool {
+	return strings.Contains(path, "/members/") || strings.Contains(path, "/service-accounts/") && strings.Contains(path, "/policies/")
+}
+
 // refuseSuspendedIAMDeletes is the suspended-org guard for the deletes of the IAM routes. The org's own guard lets a
 // DELETE through so a member can clean up, but a detach changes who may do what, so it is a write like removing a
 // member. Deleting a policy nobody holds changes no one's access and stays open. Someone outside the org still meets the handler's 404.
 func (h *OrgHandler) refuseSuspendedIAMDeletes(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		user := auth.GetUser(r.Context())
-		if r.Method != http.MethodDelete || user == nil || !strings.Contains(r.URL.Path, "/members/") {
+		if r.Method != http.MethodDelete || user == nil || !changesWhoHoldsWhat(r.URL.Path) {
 			next.ServeHTTP(w, r)
 			return
 		}

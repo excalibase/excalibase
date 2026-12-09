@@ -70,3 +70,22 @@ func TestSuspendedOrgStillLetsAnUnheldPolicyBeDeletedAndAGoodOrgDetach(t *testin
 		t.Fatalf("reached %d", *reached)
 	}
 }
+
+const (
+	accountDetachPath = "/org1/iam/service-accounts/sa-1/policies/pol-x"
+	keyRevokePath     = "/org1/iam/service-accounts/sa-1/keys/EXSKabc"
+	accountDeletePath = "/org1/iam/service-accounts/sa-1"
+)
+
+func TestSuspendedOrgRefusesAServiceAccountsDetachButNotItsCleanup(t *testing.T) {
+	router, reached := iamDeleteRouter(suspendedOrgGuard("org1"))
+	w := iamDelete(router, accountDetachPath, "member")
+	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), orgguard.Message) || *reached != 0 {
+		t.Fatalf("account detach = %d %s (reached %d), want 403 with the suspension message", w.Code, w.Body.String(), *reached)
+	}
+	for _, path := range []string{keyRevokePath, accountDeletePath} {
+		if w := iamDelete(router, path, "member"); w.Code != http.StatusNoContent {
+			t.Fatalf("%s in a suspended org = %d, want it let through", path, w.Code)
+		}
+	}
+}

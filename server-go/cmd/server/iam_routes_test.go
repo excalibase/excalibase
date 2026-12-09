@@ -49,6 +49,9 @@ func (matrixIAMStore) DetachPolicy(context.Context, storage.AttachmentChange) er
 	return errMatrixIAM
 }
 
+// matrixAccountStore has no method of its own: the gates refuse every matrix call before the store is reached.
+type matrixAccountStore struct{ handler.ServiceAccountBackend }
+
 // matrixIAMDirectory knows no project, so a policy that names one is refused before it reaches the store.
 type matrixIAMDirectory struct{}
 
@@ -63,7 +66,7 @@ func (matrixIAMDirectory) DatabaseKey(context.Context, string) (string, bool, er
 }
 
 func matrixIAMHandler(members *fakePlatform) *handler.IAMHandler {
-	return handler.NewIAMHandler(matrixIAMStore{}, members, matrixIAMDirectory{})
+	return handler.NewIAMHandler(matrixIAMStore{}, members, matrixIAMDirectory{}).WithServiceAccounts(matrixAccountStore{})
 }
 
 // iamRouteCalls is every route of the IAM family, with a body where one is read.
@@ -77,6 +80,18 @@ var iamRouteCalls = []struct{ method, path, body string }{
 	{http.MethodGet, "/api/orgs/org-a/iam/members/u-1/policies/", ""},
 	{http.MethodPost, "/api/orgs/org-a/iam/members/u-1/policies/", `{"policy":"ViewerAccess","scope":"*"}`},
 	{http.MethodDelete, "/api/orgs/org-a/iam/members/u-1/policies/ViewerAccess?scope=*", ""},
+	{http.MethodGet, "/api/orgs/org-a/iam/service-accounts/", ""},
+	{http.MethodPost, "/api/orgs/org-a/iam/service-accounts/", `{"name":"deployer"}`},
+	{http.MethodGet, "/api/orgs/org-a/iam/service-accounts/sa-1", ""},
+	{http.MethodDelete, "/api/orgs/org-a/iam/service-accounts/sa-1", ""},
+	{http.MethodPost, "/api/orgs/org-a/iam/service-accounts/sa-1/disable", ""},
+	{http.MethodPost, "/api/orgs/org-a/iam/service-accounts/sa-1/enable", ""},
+	{http.MethodGet, "/api/orgs/org-a/iam/service-accounts/sa-1/keys/", ""},
+	{http.MethodPost, "/api/orgs/org-a/iam/service-accounts/sa-1/keys/", `{"expiresInDays":30}`},
+	{http.MethodDelete, "/api/orgs/org-a/iam/service-accounts/sa-1/keys/EXSKabc", ""},
+	{http.MethodGet, "/api/orgs/org-a/iam/service-accounts/sa-1/policies/", ""},
+	{http.MethodPost, "/api/orgs/org-a/iam/service-accounts/sa-1/policies/", `{"policy":"ViewerAccess","scope":"*"}`},
+	{http.MethodDelete, "/api/orgs/org-a/iam/service-accounts/sa-1/policies/ViewerAccess?scope=*", ""},
 }
 
 func iamRouter(t *testing.T, on bool) (http.Handler, callers) {
