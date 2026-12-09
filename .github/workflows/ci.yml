@@ -294,6 +294,15 @@ jobs:
           python3 scripts/image_digests_test.py
           python3 scripts/unpinned_images.py --baseline scripts/unpinned-images-baseline.txt
 
+  smoke-script:
+    name: Platform smoke script
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      # The smoke (scripts/prod-smoke) runs against a fake platform on localhost; CI never calls a real install (EXC-813).
+      - name: Smoke script tests
+        run: python3 scripts/prod-smoke/smoke_test.py
+
   go-file-size:
     name: Go file size
     runs-on: ubuntu-24.04
