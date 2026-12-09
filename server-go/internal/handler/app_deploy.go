@@ -13,6 +13,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/auth"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/service"
@@ -439,7 +440,12 @@ func (h *AppDeployHandler) writeError(w http.ResponseWriter, err error) {
 	}
 }
 
+// actorID is who a record names as the one who acted: a service account under its own prefix, so no row can
+// take it for a person, else the signed-in user.
 func actorID(r *http.Request) string {
+	if account, ok := auth.GetServiceAccountPrincipal(r.Context()); ok && account.ID != "" {
+		return domain.ServiceAccountActor(account.ID)
+	}
 	if user := auth.GetUser(r.Context()); user != nil && user.ID != "" {
 		return user.ID
 	}

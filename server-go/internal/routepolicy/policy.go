@@ -241,5 +241,5 @@ func Table() []Row {
 	rows = append(rows, appBuildRows...)
 	rows = append(rows, runtimeRows...)
 	rows = append(rows, containerRows...)
-	return rows
+	return withServiceAccountRoutes(rows)
 }

@@ -11,6 +11,13 @@ const ServiceAccountIDPrefix = "sa-"
 // ServiceAccountKeyPrefix starts every service account key ID, so an ID names one table.
 const ServiceAccountKeyPrefix = "EXSK"
 
+// ServiceAccountActorPrefix starts the name a service account is recorded under wherever a person's id would be
+// (a deploy's author, an audit row's actor). No user id carries it.
+const ServiceAccountActorPrefix = "service-account:"
+
+// ServiceAccountActor is the name the account is recorded under.
+func ServiceAccountActor(accountID string) string { return ServiceAccountActorPrefix + accountID }
+
 // serviceAccountName is a short lowercase slug, as the platform's own service principals use.
 var serviceAccountName = regexp.MustCompile(`^[a-z][a-z0-9-]{1,39}$`)
 

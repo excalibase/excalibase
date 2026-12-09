@@ -163,8 +163,9 @@ func buildRouter(cfg config.AppConfig, sqlStore routerStores, store storage.Inst
 	r.Use(auth.ExtractAuthWithServiceAccounts(sqlStore, d.keyFailureGuard, keyRecorder, serviceAccountKeys(sqlStore), iamEnabled(d.features)))
 	// A legacy token learns it is on the way out once access keys are on (EXC-981).
 	r.Use(features.WhenOn(d.features, features.AccessKeys, auth.DeprecateLegacyTokens))
-	// A service account has no user: every route whose row does not say yes refuses it before its handler runs.
-	r.Use(custommw.ServiceAccountGate)
+	// A service account has no user: every route whose row does not say yes refuses it, and the policy decision
+	// answers for the ones that do, before any handler runs.
+	r.Use(custommw.ServiceAccountGate(serviceAccountDecider(sqlStore, d)))
 	// A site deploy token (EXC-620) reaches only its own site's deploys.
 	r.Use(custommw.SiteDeployTokenGate(d.siteDeployTokens, sqlStore))
 	// With FEATURE_IAMSHADOW on, each request is checked against the policy decision after it has been

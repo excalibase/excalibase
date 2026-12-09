@@ -220,6 +220,11 @@ func TokenHasScope(t *domain.AccessToken, scope string) bool {
 // capability tokens stay governed by middleware.CapabilityGate on top.
 func RequireAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, permitted := ServiceAccountPermitOf(r.Context()); permitted {
+			// The decision in front of the router already judged this account's policies for this route.
+			next.ServeHTTP(w, r)
+			return
+		}
 		if GetUser(r.Context()) == nil {
 			writeUnauthorized(w, authFailure(r.Context()))
 			return
