@@ -10,7 +10,6 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/email"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/testutil/fakestore"
@@ -45,21 +44,15 @@ func archiveWiringRun(t *testing.T, cfg config.AppConfig) []string {
 
 // EXC-784: on by default, so a database that cannot archive is reported with nothing set.
 func TestWALArchiveSampler_RaisesWhenTheGuardIsOn(t *testing.T) {
-	cfg := config.AppConfig{DarkFeatures: []features.Feature{features.WALArchiveAlert}, WALArchiveAlertAfter: 30 * time.Minute}
+	cfg := config.AppConfig{WALArchiveAlertAfter: 30 * time.Minute}
 	if got := archiveWiringRun(t, cfg); len(got) != 1 || got[0] != "wal.archiving:ns-p1/p1-postgres" {
-		t.Fatalf("alerts = %v", got)
-	}
-}
-
-func TestWALArchiveSampler_OffWhenTheGuardIsOff(t *testing.T) {
-	if got := archiveWiringRun(t, config.AppConfig{WALArchiveAlertAfter: 30 * time.Minute}); len(got) != 0 {
 		t.Fatalf("alerts = %v", got)
 	}
 }
 
 // Single-host databases have no CloudNativePG conditions to read.
 func TestWALArchiveSampler_NoneOnSingleHost(t *testing.T) {
-	cfg := config.AppConfig{ProvisionerMode: "docker", DarkFeatures: []features.Feature{features.WALArchiveAlert}, WALArchiveAlertAfter: time.Minute}
+	cfg := config.AppConfig{ProvisionerMode: "docker", WALArchiveAlertAfter: time.Minute}
 	if got := archiveWiringRun(t, cfg); len(got) != 0 {
 		t.Fatalf("alerts = %v", got)
 	}
@@ -78,31 +71,25 @@ type countingSampler struct{ n *int }
 
 func (c countingSampler) Sample(context.Context) { *c.n++ }
 
-// The renewer alerts only while the guard is on, and the admin mail is only built when a mailer is set.
-func TestRenewalAlertsFollowTheGuard(t *testing.T) {
+// The renewer alerts whenever there is an alert service.
+func TestRenewalAlertsNeedAnAlertService(t *testing.T) {
 	alerts := service.NewAlertingService(t.TempDir())
 	renewer := service.NewBackupCredentialRenewer(service.BackupCredentialRenewerConfig{})
-	on := config.AppConfig{DarkFeatures: []features.Feature{features.WALArchiveAlert}, WALArchiveAlertAfter: time.Minute}
+	on := config.AppConfig{WALArchiveAlertAfter: time.Minute}
 	if !wireRenewalAlerts(on, renewer, alerts, nil) {
 		t.Error("guard on: renewer alerts not wired")
-	}
-	if wireRenewalAlerts(config.AppConfig{}, renewer, alerts, nil) {
-		t.Error("guard off: renewer alerts wired")
 	}
 	if wireRenewalAlerts(on, renewer, nil, nil) {
 		t.Error("no alert service: renewer alerts wired")
 	}
 }
 
-func TestRoleCertAlertsFollowTheGuard(t *testing.T) {
+func TestRoleCertAlertsNeedAnAlertService(t *testing.T) {
 	alerts := service.NewAlertingService(t.TempDir())
 	renewer := service.NewRoleCertificateRenewer(service.RoleCertificateRenewerConfig{})
-	on := config.AppConfig{DarkFeatures: []features.Feature{features.WALArchiveAlert}, WALArchiveAlertAfter: time.Minute}
+	on := config.AppConfig{WALArchiveAlertAfter: time.Minute}
 	if !wireRoleCertAlerts(on, renewer, alerts, nil) {
 		t.Error("guard on: role certificate alerts not wired")
-	}
-	if wireRoleCertAlerts(config.AppConfig{}, renewer, alerts, nil) {
-		t.Error("guard off: role certificate alerts wired")
 	}
 	if wireRoleCertAlerts(on, renewer, nil, nil) {
 		t.Error("no alert service: role certificate alerts wired")
@@ -118,7 +105,7 @@ func TestAdminAlertNotifier_NilWithoutAMailerOrUserTable(t *testing.T) {
 // The single-host sweep alerts under the same guard and threshold as the cluster check.
 func TestHostWALAlertsFollowTheGuard(t *testing.T) {
 	alerts := service.NewAlertingService(t.TempDir())
-	on := config.AppConfig{DarkFeatures: []features.Feature{features.WALArchiveAlert}, WALArchiveAlertAfter: 45 * time.Minute}
+	on := config.AppConfig{WALArchiveAlertAfter: 45 * time.Minute}
 	got := hostWALAlertsOf(on, nil, alerts, nil)
 	if !got.on || got.after != 45*time.Minute || got.alerts != alerts {
 		t.Errorf("guard on: %+v", got)

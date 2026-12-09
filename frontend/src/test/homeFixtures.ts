@@ -43,7 +43,7 @@ const reply = (data: unknown) => Promise.resolve({ data });
 const fail = (status: number, message: string) => Promise.reject(Object.assign(new Error(message), { response: { status } }));
 
 function configReply(backend: Backend) {
-  return reply({ deploymentMode: 'cloud', appHosting: true, sites: true, ...backend.config, features: { studio_v2: true, dballowlist: true, mcp: true, ...backend.features } });
+  return reply({ deploymentMode: 'cloud', appHosting: true, sites: true, ...backend.config, features: { studio_v2: true, dballowlist: true, ...backend.features } });
 }
 
 function provisionReply(backend: Backend) {

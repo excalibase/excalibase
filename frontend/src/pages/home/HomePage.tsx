@@ -42,7 +42,6 @@ function recentVisits(projects: readonly DatabaseInstance[] | undefined): Visit[
 function useBuildLinks(projects: readonly DatabaseInstance[], ready: boolean): { links: BuildLink[]; hint?: string } {
   const apps = useAppHostingEnabled().enabled;
   const sites = useSitesEnabled().enabled;
-  const mcp = useFeatureEnabled('mcp').enabled;
   const target = projects.find((p) => p.status === 'ACTIVE');
   const links: BuildLink[] = [{ to: '/provision', label: 'Create a Postgres database' }];
   if (!ready) return { links };
@@ -50,7 +49,7 @@ function useBuildLinks(projects: readonly DatabaseInstance[], ready: boolean): {
   const base = `/project/${target.projectId}`;
   if (apps) links.push({ to: `${base}/containers/new`, label: 'Deploy an app from a container image' });
   if (sites) links.push({ to: `${base}/sites/new`, label: 'Host a static site' });
-  if (mcp) links.push({ to: `${base}/ai-tools`, label: 'Connect an AI coding tool (MCP)' });
+  links.push({ to: `${base}/ai-tools`, label: 'Connect an AI coding tool (MCP)' });
   return { links };
 }
 

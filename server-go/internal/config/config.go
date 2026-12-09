@@ -1,7 +1,6 @@
 package config
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"log"
@@ -925,9 +924,9 @@ func (c AppConfig) FeatureFlags() []Flag {
 }
 
 // MySQLInstalled is whether MySQL clusters may exist and count against the
-// storage budget: MOCO installed, or MySQL projects switched on (which need it).
+// storage budget: the MOCO operator is installed.
 func (c AppConfig) MySQLInstalled() bool {
-	return c.MySQLEnabled || c.Features().Enabled(context.Background(), features.MySQL)
+	return c.MySQLEnabled
 }
 
 // CheckStudioURL refuses a missing or malformed STUDIO_URL. Emailed links are

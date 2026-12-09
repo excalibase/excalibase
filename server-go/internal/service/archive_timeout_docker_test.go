@@ -71,7 +71,7 @@ func hostArchivedProject(id string, tier domain.TierType, status string) *domain
 // EXC-784: single-host Free projects made before the guard get the hourly upload on the next reconcile pass.
 func TestReconcileArchiveTimeouts_SingleHostFreeMovesToHourlyWithoutARestart(t *testing.T) {
 	docker := &archiveDocker{current: map[string]string{"ctr-free": "5min"}}
-	svc := hostArchiveSvc(t, features.NewStatic(features.FreeWALUpload), docker, hostArchivedProject("free", domain.Free, "ACTIVE"))
+	svc := hostArchiveSvc(t, features.NewStatic(), docker, hostArchivedProject("free", domain.Free, "ACTIVE"))
 
 	report := svc.ReconcileArchiveTimeouts(context.Background())
 	if len(report.Failed) != 0 || report.Updated != 1 || docker.alters() != 1 {
@@ -89,10 +89,9 @@ func TestReconcileArchiveTimeouts_SingleHostLeavesPausedNoBackupAndCorrectProjec
 		flags   features.Flags
 		project *domain.DatabaseInstance
 	}{
-		"standard plan already on the default": {features.NewStatic(features.FreeWALUpload), hostArchivedProject("p", domain.Standard, "ACTIVE")},
-		"paused":                               {features.NewStatic(features.FreeWALUpload), hostArchivedProject("p", domain.Free, string(domain.StatusPaused))},
-		"guard off, already on the default":    {features.NewStatic(), hostArchivedProject("p", domain.Free, "ACTIVE")},
-		"no backups":                           {features.NewStatic(features.FreeWALUpload), noBackups},
+		"standard plan already on the default": {features.NewStatic(), hostArchivedProject("p", domain.Standard, "ACTIVE")},
+		"paused":                               {features.NewStatic(), hostArchivedProject("p", domain.Free, string(domain.StatusPaused))},
+		"no backups":                           {features.NewStatic(), noBackups},
 	}
 	for name, tc := range cases {
 		docker := &archiveDocker{current: map[string]string{"ctr-p": "5min"}}
@@ -103,23 +102,9 @@ func TestReconcileArchiveTimeouts_SingleHostLeavesPausedNoBackupAndCorrectProjec
 	}
 }
 
-// EXC-784 review: with the guard off a Free container goes back to five minutes. RESET would leave
-// archive_timeout at Postgres' own 0, which never closes a quiet segment, so the default is set explicitly.
-func TestReconcileArchiveTimeouts_SingleHostGuardOffBringsBackTheFiveMinuteDefault(t *testing.T) {
-	docker := &archiveDocker{current: map[string]string{"ctr-free": "1h"}}
-	svc := hostArchiveSvc(t, features.NewStatic(), docker, hostArchivedProject("free", domain.Free, "ACTIVE"))
-	report := svc.ReconcileArchiveTimeouts(context.Background())
-	if report.Updated != 1 || docker.alters() != 1 {
-		t.Fatalf("report = %+v, alters %d", report, docker.alters())
-	}
-	if !strings.Contains(strings.Join(docker.sent, "\n"), "SET archive_timeout = '5min'") {
-		t.Fatalf("sent %v", docker.sent)
-	}
-}
-
 func TestReconcileArchiveTimeouts_SingleHostReportsAContainerItCannotReach(t *testing.T) {
 	docker := &archiveDocker{err: errors.New("no such container")}
-	svc := hostArchiveSvc(t, features.NewStatic(features.FreeWALUpload), docker, hostArchivedProject("free", domain.Free, "ACTIVE"))
+	svc := hostArchiveSvc(t, features.NewStatic(), docker, hostArchivedProject("free", domain.Free, "ACTIVE"))
 	if report := svc.ReconcileArchiveTimeouts(context.Background()); len(report.Failed) != 1 || report.Updated != 0 {
 		t.Fatalf("report = %+v", report)
 	}

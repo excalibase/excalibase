@@ -59,4 +59,4 @@ applies to functions without a custom domain). Case and parameters such as
 * To serve a page, a sitemap or a feed, host it as a container app or a site. A
   function can still return JSON, plain text, CSV and other data types, and the
   page can `fetch` them.
-* Operators: `FEATURE_FUNCTIONHTMLGUARD` is on unless set to `false`.
+* Operators: the guard is always on; its `FEATURE_FUNCTIONHTMLGUARD` switch was removed (EXC-902).

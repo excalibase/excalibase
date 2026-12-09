@@ -582,24 +582,16 @@ func (h *FunctionHandler) builtinEnv(ctx context.Context, projectID string) map[
 
 // injectedDBTarget is the login EXCALIBASE_DB_URL is built from, when a
 // function gets one: secrets are wired and vault holds a complete login. It is
-// the project's runtime login, which cannot create or change logins; the
-// owner's login only while the runtime login is switched off (EXC-765). A
+// the project's runtime login, which cannot create or change logins (EXC-765). A
 // project with no runtime login filed gets no URL, never the owner's.
 func (h *FunctionHandler) injectedDBTarget(projectID string) (dbTarget, bool) {
 	if h.secrets == nil || h.vault == nil {
 		return dbTarget{}, false
 	}
-	role := "admin"
-	// Fail closed: a handler nobody gave the switches still keeps the owner's login from functions.
-	if h.flags == nil || features.Enabled(context.Background(), h.flags, features.AppRuntimeLogin) {
-		role = pgroles.RuntimeRole
-	}
-	path := fmt.Sprintf("projects/%s/credentials/%s", projectID, role)
+	path := fmt.Sprintf("projects/%s/credentials/%s", projectID, pgroles.RuntimeRole)
 	creds, err := h.vault.Get(path)
 	if err != nil || creds == nil {
-		if role != "admin" {
-			log.Printf("WARN: functions of %s get no database URL: no runtime login is filed yet", projectID)
-		}
+		log.Printf("WARN: functions of %s get no database URL: no runtime login is filed yet", projectID)
 		return dbTarget{}, false
 	}
 	target := dbTarget{
@@ -1329,7 +1321,7 @@ func (h *FunctionHandler) forwardToRuntime(w http.ResponseWriter, r *http.Reques
 		}
 		return
 	}
-	writeRuntimeResponse(w, fn.ProjectID, resp, h.htmlGuardOn(r.Context()))
+	writeRuntimeResponse(w, fn.ProjectID, resp)
 }
 
 // --- Secrets ---

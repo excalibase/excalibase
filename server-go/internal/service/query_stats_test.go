@@ -226,20 +226,6 @@ func TestQueryStats_PostgresResetWithoutTheExtensionIsRefused(t *testing.T) {
 	}
 }
 
-// MySQL projects are served only while the mysql feature is on.
-func TestQueryStats_MySQLNeedsTheMySQLFeature(t *testing.T) {
-	svc := NewQueryStatsService(statsProjects(mysqlStatsProject()), &fakeStatsDatabases{}, fakeStatsOpener{}, features.NewStatic())
-	if _, err := svc.List(context.Background(), "m1", "total", 5); !errors.Is(err, ErrNotForMySQL) {
-		t.Fatalf("list err = %v", err)
-	}
-	if err := svc.Reset(context.Background(), "m1"); !errors.Is(err, ErrNotForMySQL) {
-		t.Fatalf("reset err = %v", err)
-	}
-	if err := svc.Enable(context.Background(), "m1"); !errors.Is(err, ErrNotForMySQL) {
-		t.Fatalf("enable err = %v", err)
-	}
-}
-
 func mysqlStatsService(t *testing.T) (*QueryStatsService, sqlmock.Sqlmock) {
 	t.Helper()
 	db, mock, err := sqlmock.New()
@@ -248,7 +234,7 @@ func mysqlStatsService(t *testing.T) (*QueryStatsService, sqlmock.Sqlmock) {
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	return NewQueryStatsService(statsProjects(mysqlStatsProject()), &fakeStatsDatabases{}, fakeStatsOpener{db: db},
-		features.NewStatic(features.MySQL)), mock
+		features.NewStatic()), mock
 }
 
 func TestQueryStats_MySQLReadsTheDigestsOfTheProjectDatabaseOnly(t *testing.T) {

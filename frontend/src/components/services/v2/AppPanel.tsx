@@ -38,7 +38,6 @@ function Overview({ projectId, app, deploys }: DeploysProps) {
   const deployApp = useDeployApp(projectId, app.id);
   const [lifecycleError, setLifecycleError] = useState<unknown>(null);
   const customDomains = useCustomDomainsEnabled();
-  const { enabled: pipeline } = useFeatureEnabled('pipeline');
   const { canDevelop } = useProjectRole(projectId);
   const newest = deploys[0];
   const busy = deployApp.isPending || (newest !== undefined && isDeployInProgress(newest.status));
@@ -50,11 +49,9 @@ function Overview({ projectId, app, deploys }: DeploysProps) {
           <Rocket className="h-4 w-4" aria-hidden="true" /> Deploy
         </button>
         <LifecycleActions app={app} deployed={newest !== undefined} onError={setLifecycleError} followMs={POLL_MS} />
-        {pipeline && (
-          <Link to={`/project/${projectId}/containers/${app.id}/pipeline`} className={secondaryButton} data-testid="pipeline-link">
-            <Workflow className="h-4 w-4" aria-hidden="true" /> Pipeline
-          </Link>
-        )}
+        <Link to={`/project/${projectId}/containers/${app.id}/pipeline`} className={secondaryButton} data-testid="pipeline-link">
+          <Workflow className="h-4 w-4" aria-hidden="true" /> Pipeline
+        </Link>
       </div>
       {app.url && (
         <p className="flex flex-wrap items-center gap-2 text-sm">

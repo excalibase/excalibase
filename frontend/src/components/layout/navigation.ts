@@ -74,8 +74,6 @@ export interface NavCapabilities {
   // The caller is platform staff (admin or operator), the only roles the vault serves.
   platformStaff?: boolean;
   appHosting: boolean;
-  // MCP for coding tools ships dark (EXC-554).
-  mcp: boolean;
   // Static frontend hosting, only where the server reports it (EXC-353).
   sites?: boolean;
   // False for a MySQL project: the Postgres-only pages are not listed.
@@ -135,7 +133,7 @@ export const PROJECT_NAV: NavSection[] = [
   // { key: 'realtime', label: 'Realtime', icon: Radio, to: 'realtime' },
   { key: 'storage', label: 'Storage', icon: FolderOpen, to: 'storage' },
   { key: 'api-keys', label: 'API Keys', icon: KeyRound, to: 'api-keys', postgresOnly: true },
-  { key: 'ai-tools', label: 'AI Tools', icon: Bot, to: 'ai-tools', requires: 'mcp' },
+  { key: 'ai-tools', label: 'AI Tools', icon: Bot, to: 'ai-tools' },
   {
     key: 'monitoring',
     label: 'Monitoring',

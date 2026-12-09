@@ -11,7 +11,6 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/edgefn"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/pgroles"
 	"github.com/excalibase/provisioning-poc/internal/pgscram"
 	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
@@ -214,7 +213,6 @@ func TestFunctionDBURL_IsTheRuntimeLoginAndCannotMintALogin(t *testing.T) {
 		&inMemoryInstanceStore{insts: map[string]*domain.DatabaseInstance{wiringProjectID: {ProjectID: wiringProjectID, OrgID: "default"}}},
 		nil, testAPIBase)
 	h.SetVault(v)
-	h.SetFeatures(features.NewStatic(features.AppRuntimeLogin))
 	url := h.builtinEnv(context.Background(), wiringProjectID)["EXCALIBASE_DB_URL"]
 	if !strings.Contains(url, pgroles.RuntimeRole+":") || strings.Contains(url, runtimeTestOwner) || strings.Contains(url, runtimeTestOwnerPassword) {
 		t.Fatalf("the function's database URL is not the runtime login: %q", url)

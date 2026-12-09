@@ -332,7 +332,7 @@ func (h *ProvisioningHandler) Provision(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 	}
-	if !h.confirmStatedTier(w, r, req.OrgID, statedTier) || !h.settleOwnerPassword(w, r, &req) {
+	if !h.confirmStatedTier(w, r, req.OrgID, statedTier) || !h.settleOwnerPassword(w, &req) {
 		return
 	}
 
@@ -645,10 +645,6 @@ func (h *ProvisioningHandler) RotateCredentials(w http.ResponseWriter, r *http.R
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxPasswordBodyBytes)).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
 		httpError(w, errInvalidRequestBody, http.StatusBadRequest)
-		return
-	}
-	if body.Password != "" && !h.svc.OneTimeCredentials(r.Context()) {
-		httpError(w, "a database password cannot be chosen here", http.StatusBadRequest)
 		return
 	}
 	creds, err := h.svc.RotateCredentialsTo(r.Context(), projectID, body.Password)

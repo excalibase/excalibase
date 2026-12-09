@@ -776,7 +776,7 @@ found after the container is restored, upgraded or removed:
 docker compose up -d
 ```
 
-`--host-logs` writes `FEATURE_HOSTLOGS=true` and `COMPOSE_PROFILES=hostlogs`,
+`--host-logs` writes `HOST_LOGS_LOKI_URL=http://loki:3100` and `COMPOSE_PROFILES=hostlogs`,
 which starts the `loki` service (the same Loki and configuration Kubernetes
 uses, `loki/loki.yaml`). There is no collector: provisioning follows each
 project database container's output through the engine proxy it already uses
@@ -815,7 +815,7 @@ storage (Cloudflare R2, S3, B2), use `--host-logs-s3` in place of `--host-logs`
 docker compose up -d
 ```
 
-`--host-logs-s3` writes `FEATURE_HOSTLOGS=true`, `COMPOSE_PROFILES=hostlogs-s3` (the
+`--host-logs-s3` writes `HOST_LOGS_LOKI_URL=http://loki:3100`, `COMPOSE_PROFILES=hostlogs-s3` (the
 `loki-s3` service, container `excalibase-loki`, `loki/loki-s3.yaml`) and the values below,
 with `LOG_S3_FROM` set to tomorrow (UTC). The preflight service refuses to start the stack
 while one is empty, `LOG_S3_FROM` is not a real date, or the key is the install's own (a
@@ -875,7 +875,7 @@ Verify: a new line is found by the project's Logs page, and after about 15 minut
 
 | `.env` | Default | Meaning |
 |---|---|---|
-| `FEATURE_HOSTLOGS` | unset (`true` with `--host-logs`) | store and search project logs in the bundled Loki |
+| `HOST_LOGS_LOKI_URL` | unset (`http://loki:3100` with `--host-logs`) | store and search project logs in the bundled Loki; unset, nothing is shipped. An install made before EXC-902 that sets `FEATURE_HOSTLOGS=true` must add this line, since the old switch is ignored |
 | `COMPOSE_PROFILES` | unset (`hostlogs` with `--host-logs`) | starts the `loki` service |
 | `HOST_LOGS_DAILY_MB` | `64` | stored log text per UTC day for a plan not named below |
 | `HOST_LOGS_DAILY_MB_FREE`, `_STANDARD`, `_ENTERPRISE` | `64`, `256`, `1024` | each plan's daily budget |
@@ -971,7 +971,6 @@ the code.
 | `.env` | Default | Meaning |
 |---|---|---|
 | `FEATURE_FUNCTIONINVOKE` | unset (off) | the MCP `invoke_function` tool |
-| `FEATURE_MCPCONFIRM` | on (set `false` to switch off) | MCP's six destructive tools (`delete_app`, `delete_function`, `delete_site`, `delete_function_secret`, `revoke_publishable_key`, `revoke_s3_key`) delete nothing on the first call and need a second call with the token it returns |
 | `FEATURE_STUDIO_V2` | unset (off) | the cloud-console layout of Studio: new top bar, side navigation, command palette (⌘K) and shared table |
 
 ## Refusals you may see

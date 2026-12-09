@@ -103,7 +103,7 @@ func validCookieToken(name string) bool {
 // those that would let a function act on the shared origin: see
 // platformOwnedHeaders, sanitizeFunctionCookie and the sandbox policy below;
 // guardHTML serves a page type as plain text (function_response_html.go).
-func writeRuntimeResponse(w http.ResponseWriter, projectID string, resp *edgefn.InvokeResponse, guardHTML bool) {
+func writeRuntimeResponse(w http.ResponseWriter, projectID string, resp *edgefn.InvokeResponse) {
 	var contentTypes []string
 	for k, v := range resp.Headers {
 		lk := strings.ToLower(k)
@@ -122,11 +122,7 @@ func writeRuntimeResponse(w http.ResponseWriter, projectID string, resp *edgefn.
 	// Set last so the function cannot clear it: Studio tells a function's own
 	// 401 from its session ending by this mark.
 	w.Header().Set(custommw.FunctionResponseHeader, "1")
-	if guardHTML {
-		w.Header().Set("Content-Type", guardedContentType(contentTypes, resp.Body))
-	} else if len(contentTypes) > 0 {
-		w.Header().Set("Content-Type", contentTypes[0])
-	}
+	w.Header().Set("Content-Type", guardedContentType(contentTypes, resp.Body))
 	// Whatever HTML a function serves runs in an opaque origin.
 	w.Header().Set("Content-Security-Policy", custommw.FunctionContentSecurityPolicy)
 	w.Header().Set("X-Content-Type-Options", "nosniff")

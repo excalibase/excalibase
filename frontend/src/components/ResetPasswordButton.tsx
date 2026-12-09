@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { KeyRound } from 'lucide-react';
 import { useResetPassword } from '../hooks/useProvisioning';
-import { useFeatureEnabled } from '../hooks/useDeploymentMode';
 import { useProjectRole } from '../hooks/useProjectRole';
 import { passwordProblem } from '../utils/databasePassword';
 import { serverErrorMessage } from '../utils/serverError';
@@ -57,14 +56,13 @@ function StaleReplicasWarning({ stale, onDismiss }: { readonly stale: Stale; rea
 // Resets the database password: the customer types a new one or leaves it
 // blank for a generated one, and sees the result once in the one-time panel.
 export function ResetPasswordButton({ projectId }: { readonly projectId: string }) {
-  const { enabled } = useFeatureEnabled('onetimecredentials');
   const { canAdmin } = useProjectRole(projectId);
   const reset = useResetPassword(projectId);
   const [step, setStep] = useState<Step>({ kind: 'closed' });
   const [chosen, setChosen] = useState('');
   const [problem, setProblem] = useState<string | undefined>();
 
-  if (!enabled || !canAdmin) return null;
+  if (!canAdmin) return null;
 
   const close = () => {
     reset.reset();

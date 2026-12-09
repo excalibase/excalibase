@@ -19,7 +19,7 @@ const PROJECT = { projectId: 'proj-1', status: 'ACTIVE', noDatabase: true, canAd
 
 function renderPage() {
   vi.mocked(api.get).mockImplementation(async (url: string) => {
-    if (url === '/config') return { data: { deploymentMode: 'cloud', features: { onetimecredentials: true } } } as never;
+    if (url === '/config') return { data: { deploymentMode: 'cloud', features: {} } } as never;
     if (url === '/provision/proj-1') return { data: PROJECT } as never;
     if (url === '/postgres/catalog') return { data: CATALOG } as never;
     if (url === '/provision/proj-1/credentials') {

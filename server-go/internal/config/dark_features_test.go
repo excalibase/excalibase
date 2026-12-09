@@ -3,6 +3,7 @@ package config
 import (
 	"context"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -23,44 +24,6 @@ func TestLoad_DarkFeaturesDefaultOff(t *testing.T) {
 	}
 }
 
-// EXC-755: the abuse guards are security fixes, so they are on until an install says "false".
-func TestLoad_AbuseGuardsAreOnUnlessSwitchedOff(t *testing.T) {
-	t.Setenv("CORS_ORIGINS", "https://app.test")
-	for _, feature := range []features.Feature{features.ProxyBlock, features.SignupGuard} {
-		env := featureEnv[feature]
-		for value, want := range map[string]bool{"": true, "true": true, "yes": true, "false": false} {
-			t.Setenv(env, value)
-			if got := Load().Features().Enabled(context.Background(), feature); got != want {
-				t.Errorf("%s=%q: enabled=%v, want %v", env, value, got, want)
-			}
-		}
-	}
-}
-
-// EXC-759: showing a password once is a security fix, so it is on unless switched off.
-func TestLoad_OneTimeCredentialsAreOnUnlessSwitchedOff(t *testing.T) {
-	t.Setenv("CORS_ORIGINS", "https://app.test")
-	t.Setenv("FEATURE_ONETIMECREDENTIALS", "")
-	if !Load().Features().Enabled(context.Background(), features.OneTimeCredentials) {
-		t.Error("one-time credentials are off with nothing set")
-	}
-	t.Setenv("FEATURE_ONETIMECREDENTIALS", "false")
-	if Load().Features().Enabled(context.Background(), features.OneTimeCredentials) {
-		t.Error("FEATURE_ONETIMECREDENTIALS=false did not switch them off")
-	}
-}
-
-// MCP's destructive tools asking twice is a safety rail, so it is on unless an install says "false".
-func TestLoad_MCPConfirmIsOnUnlessSwitchedOff(t *testing.T) {
-	t.Setenv("CORS_ORIGINS", "https://app.test")
-	for value, want := range map[string]bool{"": true, "true": true, "yes": true, "false": false} {
-		t.Setenv("FEATURE_MCPCONFIRM", value)
-		if got := Load().Features().Enabled(context.Background(), features.MCPConfirm); got != want {
-			t.Errorf("FEATURE_MCPCONFIRM=%q: enabled=%v, want %v", value, got, want)
-		}
-	}
-}
-
 // featureNeeds is the one other flag a dark feature is off without (TestDarkFeatures_CanaryNeedsBlueGreenAndNoCreditBurn).
 var featureNeeds = map[features.Feature]features.Feature{features.AppCanary: features.AppBlueGreen}
 
@@ -72,10 +35,10 @@ func TestLoad_EachDarkFeatureIsTurnedOnByItsOwnVariable(t *testing.T) {
 				t.Setenv(other, "")
 			}
 			if defaultOn[feature] {
-				t.Skip("on without its variable; covered by TestLoad_AbuseGuardsAreOnUnlessSwitchedOff")
+				t.Skip("on without its variable")
 			}
 			t.Setenv(env, "true")
-			if feature == features.HostMetrics || feature == features.HostLogs {
+			if feature == features.HostMetrics {
 				t.Setenv("PROVISIONER_MODE", "docker")
 			}
 			needed := featureNeeds[feature]
@@ -148,12 +111,12 @@ func TestDarkFeatures_HostMetricsIsOnOnlyOnASingleHost(t *testing.T) {
 	if got := featureEnv[features.HostMetrics]; got != "FEATURE_HOSTMETRICS" {
 		t.Errorf("host metrics variable = %q", got)
 	}
-	on := AppConfig{AppTmpPercent: 25, DarkFeatures: []features.Feature{features.HostMetrics, features.MCP}}
+	on := AppConfig{AppTmpPercent: 25, DarkFeatures: []features.Feature{features.HostMetrics}}
 	for mode, want := range map[string]bool{"docker": true, "kubernetes": false, "": false} {
 		on.ProvisionerMode = mode
 		flags := on.Features()
-		if flags.Enabled(context.Background(), features.HostMetrics) != want || !flags.Enabled(context.Background(), features.MCP) {
-			t.Errorf("mode %q: hostmetrics=%v mcp=%v", mode, flags.Enabled(context.Background(), features.HostMetrics), flags.Enabled(context.Background(), features.MCP))
+		if flags.Enabled(context.Background(), features.HostMetrics) != want {
+			t.Errorf("mode %q: hostmetrics=%v", mode, flags.Enabled(context.Background(), features.HostMetrics))
 		}
 	}
 }
@@ -203,18 +166,45 @@ func TestDarkFeatures_TunnelTemplateVariable(t *testing.T) {
 	}
 }
 
-// EXC-672: the single-host compose file sets this exact name; Kubernetes has its own Loki.
-func TestDarkFeatures_HostLogsIsOnOnlyOnASingleHost(t *testing.T) {
-	if got := featureEnv[features.HostLogs]; got != "FEATURE_HOSTLOGS" {
-		t.Errorf("host logs variable = %q", got)
-	}
-	on := AppConfig{AppTmpPercent: 25, DarkFeatures: []features.Feature{features.HostLogs, features.LogRetention}}
-	for mode, want := range map[string]bool{"docker": true, "kubernetes": false, "": false} {
-		on.ProvisionerMode = mode
-		flags := on.Features()
-		if flags.Enabled(context.Background(), features.HostLogs) != want || !flags.Enabled(context.Background(), features.LogRetention) {
-			t.Errorf("mode %q: hostlogs=%v logretention=%v", mode, flags.Enabled(context.Background(), features.HostLogs), flags.Enabled(context.Background(), features.LogRetention))
+// EXC-672: host logs need the single host's bundled Loki; Kubernetes has its own.
+func TestHostLogsAvailable_NeedsASingleHostAndItsLoki(t *testing.T) {
+	for _, tc := range []struct {
+		mode, loki string
+		want       bool
+	}{
+		{"docker", "http://loki:3100", true},
+		{"docker", "", false},
+		{"kubernetes", "http://loki:3100", false},
+		{"", "http://loki:3100", false},
+	} {
+		cfg := AppConfig{ProvisionerMode: tc.mode, HostLogs: HostLogs{LokiURL: tc.loki}}
+		if got := cfg.HostLogsAvailable(); got != tc.want {
+			t.Errorf("mode %q, loki %q: available=%v, want %v", tc.mode, tc.loki, got, tc.want)
 		}
+	}
+}
+
+// EXC-902: the removed flags have no variable and no default any more; setting one changes nothing.
+func TestDarkFeatures_RetiredFlagsHaveNoVariable(t *testing.T) {
+	retired := map[string]bool{}
+	for _, name := range features.Retired {
+		retired["FEATURE_"+strings.ToUpper(name)] = true
+	}
+	for feature, env := range featureEnv {
+		if retired[env] {
+			t.Errorf("%s still maps %s, a retired flag", feature, env)
+		}
+	}
+	t.Setenv("CORS_ORIGINS", "https://app.test")
+	for env := range retired {
+		t.Setenv(env, "")
+	}
+	before := Load().DarkFeatures
+	for env := range retired {
+		t.Setenv(env, "false")
+	}
+	if after := Load().DarkFeatures; !slices.Equal(before, after) {
+		t.Errorf("a retired variable changed the flags: %v then %v", before, after)
 	}
 }
 
@@ -233,26 +223,6 @@ func TestLoad_SignupsPerHour(t *testing.T) {
 	t.Setenv("SIGNUPS_PER_NETWORK_PER_HOUR", "3")
 	if got := Load().SignupsPerHour; got != 3 {
 		t.Errorf("SIGNUPS_PER_NETWORK_PER_HOUR=3: %d", got)
-	}
-}
-
-// EXC-784: the archive alert and Free's hourly upload are safety fixes, so they are on unless switched off.
-func TestLoad_WALGuardsAreOnUnlessSwitchedOff(t *testing.T) {
-	t.Setenv("CORS_ORIGINS", "https://app.test")
-	for feature, env := range map[features.Feature]string{
-		features.WALArchiveAlert:   "FEATURE_WALARCHIVEALERT",
-		features.FreeWALUpload:     "FEATURE_FREEWALUPLOAD",
-		features.AppRuntimeLogin:   "FEATURE_APPRUNTIMELOGIN",
-		features.FunctionHTMLGuard: "FEATURE_FUNCTIONHTMLGUARD",
-	} {
-		t.Setenv(env, "")
-		if !Load().Features().Enabled(context.Background(), feature) {
-			t.Errorf("%s is off with nothing set", feature)
-		}
-		t.Setenv(env, "false")
-		if Load().Features().Enabled(context.Background(), feature) {
-			t.Errorf("%s=false did not switch it off", env)
-		}
 	}
 }
 

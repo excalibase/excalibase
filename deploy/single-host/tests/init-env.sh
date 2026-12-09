@@ -36,7 +36,7 @@ sh "$DIR/../init.sh" --env-file "$WORK/metrics.env" --domain example.com --admin
   --engine docker --engine-socket "$WORK/docker.sock" --engine-socket-gid 998 --host-metrics >/dev/null
 grep -q '^FEATURE_HOSTMETRICS=true$' "$WORK/metrics.env" && grep -q '^HOST_METRICS_NET_DEV_SOURCE=/proc/1/net/dev$' "$WORK/metrics.env" \
   || fail "--host-metrics not written"
-! grep -q '^FEATURE_HOSTLOGS' "$WORK/.env" || fail "stored logs on without --host-logs"
+! grep -q '^HOST_LOGS_LOKI_URL' "$WORK/.env" || fail "stored logs on without --host-logs"
 # EXC-683: Docker installs guard the host from the platform's bridges unless told not to.
 ! grep -q '^COMPOSE_PROFILES' "$WORK/.env" || fail "the firewall is a profile again: off profiles, a gated service would start unguarded"
 sh "$DIR/../init.sh" --env-file "$WORK/nofw.env" --domain example.com --admin-email me@example.com \
@@ -60,14 +60,14 @@ grep -qx 'HOST_RESOLV_CONF=/run/systemd/resolve/resolv.conf' "$WORK/resolved.env
   || fail "systemd-resolved's stub: Docker reads the upstream file, $(grep HOST_RESOLV "$WORK/resolved.env")"
 sh "$DIR/../init.sh" --env-file "$WORK/logs.env" --domain example.com --admin-email me@example.com \
   --engine docker --engine-socket "$WORK/docker.sock" --engine-socket-gid 998 --host-logs >/dev/null
-grep -q '^FEATURE_HOSTLOGS=true$' "$WORK/logs.env" && grep -q '^COMPOSE_PROFILES=hostlogs$' "$WORK/logs.env" \
+grep -q '^HOST_LOGS_LOKI_URL=http://loki:3100$' "$WORK/logs.env" && grep -q '^COMPOSE_PROFILES=hostlogs$' "$WORK/logs.env" \
   || fail "--host-logs not written"
 ! grep -q '^FEATURE_LOGDRAINS\|^LOG_FORWARDER' "$WORK/.env" "$WORK/logs.env" || fail "log drains on without --log-drains"
 # EXC-905: --host-logs-s3 stores logs in S3-compatible storage; the values to fill come blank.
 sh "$DIR/../init.sh" --env-file "$WORK/logs-s3.env" --domain example.com --admin-email me@example.com \
   --engine docker --engine-socket "$WORK/docker.sock" --engine-socket-gid 998 --host-logs-s3 >/dev/null
-grep -qx 'FEATURE_HOSTLOGS=true' "$WORK/logs-s3.env" && grep -qx 'COMPOSE_PROFILES=hostlogs-s3' "$WORK/logs-s3.env" \
-  || fail "--host-logs-s3 profile: $(grep -E 'HOSTLOGS|PROFILES' "$WORK/logs-s3.env")"
+grep -qx 'HOST_LOGS_LOKI_URL=http://loki:3100' "$WORK/logs-s3.env" && grep -qx 'COMPOSE_PROFILES=hostlogs-s3' "$WORK/logs-s3.env" \
+  || fail "--host-logs-s3 profile: $(grep -E 'LOKI|PROFILES' "$WORK/logs-s3.env")"
 grep -qx "LOG_S3_FROM=$(date -u -d tomorrow +%F)" "$WORK/logs-s3.env" || fail "LOG_S3_FROM is not tomorrow: $(grep LOG_S3_FROM "$WORK/logs-s3.env")"
 for key in LOG_S3_ENDPOINT LOG_S3_BUCKET LOG_S3_REGION LOG_S3_ACCESS_KEY_ID LOG_S3_SECRET_ACCESS_KEY; do
   grep -qx "$key=" "$WORK/logs-s3.env" || fail "--host-logs-s3 wrote no blank $key"
@@ -80,7 +80,7 @@ fi
 printf '#!/bin/sh\ncase $1 in api.*) echo "203.0.113.7 STREAM $1"; echo "2001:db8::7 STREAM $1" ;; esac\n' > "$WORK/resolve"; chmod +x "$WORK/resolve"
 RESOLVE_HOSTS="$WORK/resolve" HOST_IF_INET6="$WORK/no-ipv6" sh "$DIR/../init.sh" --env-file "$WORK/drains.env" --domain example.com --admin-email me@example.com \
   --engine docker --engine-socket "$WORK/docker.sock" --engine-socket-gid 998 --log-drains >/dev/null
-for line in FEATURE_LOGDRAINS=true FEATURE_HOSTLOGS=true COMPOSE_PROFILES=hostlogs,logdrains HOST_IF_INET6_SOURCE=/dev/null; do
+for line in FEATURE_LOGDRAINS=true HOST_LOGS_LOKI_URL=http://loki:3100 COMPOSE_PROFILES=hostlogs,logdrains HOST_IF_INET6_SOURCE=/dev/null; do
   grep -qx "$line" "$WORK/drains.env" || fail "--log-drains did not write $line"
 done
 grep -qx 'LOG_FORWARDER_EXTRA_DENY_CIDRS=2001:db8::7/128,203.0.113.7/32' "$WORK/drains.env" || fail "--log-drains did not refuse the addresses the install's names resolve to"

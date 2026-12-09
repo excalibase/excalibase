@@ -44,7 +44,7 @@ func (h *ProvisioningHandler) RetryFailed(w http.ResponseWriter, r *http.Request
 		return
 	}
 	var chosen domain.ProvisioningRequest
-	if !h.settleOwnerPassword(w, r, &chosen) {
+	if !h.settleOwnerPassword(w, &chosen) {
 		return
 	}
 	projectID := chi.URLParam(r, routepolicy.ParamProject)

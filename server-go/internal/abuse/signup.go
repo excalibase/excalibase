@@ -7,7 +7,6 @@ import (
 	"net/netip"
 	"time"
 
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/ratelimit"
 )
 
@@ -44,23 +43,22 @@ var ErrSignupUnavailable = errors.New("sign-up budget unavailable")
 
 // SignupGuard is the sign-up side of EXC-755: no throwaway mail, and a limit per network.
 type SignupGuard struct {
-	flags   features.Flags
 	email   *EmailPolicy
 	limiter *ratelimit.Limiter
 }
 
 // NewSignupGuard allows perHour sign-ups per network per hour, counted in counter so every
 // replica spends the same budget.
-func NewSignupGuard(flags features.Flags, email *EmailPolicy, counter ratelimit.Counter, perHour int) *SignupGuard {
+func NewSignupGuard(email *EmailPolicy, counter ratelimit.Counter, perHour int) *SignupGuard {
 	if perHour < 1 {
 		perHour = DefaultSignupsPerHour
 	}
-	return &SignupGuard{flags: flags, email: email, limiter: ratelimit.NewLimiter(counter, "signup", perHour, time.Hour)}
+	return &SignupGuard{email: email, limiter: ratelimit.NewLimiter(counter, "signup", perHour, time.Hour)}
 }
 
 // CheckEmail refuses an address that may not open an account; nil guard allows all.
 func (g *SignupGuard) CheckEmail(ctx context.Context, address string) error {
-	if g == nil || !features.Enabled(ctx, g.flags, features.SignupGuard) {
+	if g == nil {
 		return nil
 	}
 	return g.email.Check(ctx, address)
@@ -69,7 +67,7 @@ func (g *SignupGuard) CheckEmail(ctx context.Context, address string) error {
 // AllowSignup takes one sign-up from the address's network budget. When the budget cannot
 // be counted it refuses with ErrSignupUnavailable.
 func (g *SignupGuard) AllowSignup(ctx context.Context, clientAddr string) (bool, error) {
-	if g == nil || !features.Enabled(ctx, g.flags, features.SignupGuard) {
+	if g == nil {
 		return true, nil
 	}
 	allowed, err := g.limiter.Allow(ctx, SignupNetworkKey(clientAddr))

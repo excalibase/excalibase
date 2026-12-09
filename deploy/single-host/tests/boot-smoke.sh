@@ -202,7 +202,6 @@ echo "== install"
 P="$P ${DISKS_ARGS:-}"
 sed -i '/^EDGE_HTTP_PORT=\|^EDGE_HTTPS_PORT=/d; s|^FILES_PUBLIC_URL=.*|FILES_PUBLIC_URL=https://files.localhost:'"$PORT"'|' "$W/.env"
 [ -n "${APPS:-}" ] && echo "APP_DOMAIN_RESOLVER=$SMOKE_DNS:53" >> "$W/.env"
-[ -n "${MYSQL:-}" ] && echo "FEATURE_MYSQL=true" >> "$W/.env"
 # With the flag on the registry issues tokens and pull credentials, as it will once builds run (EXC-677).
 [ -n "${APP_REGISTRY:-}" ] && echo "FEATURE_APPGITBUILDS=true" >> "$W/.env"
 [ -n "${APP_REGISTRY:-}" ] && [ -n "${SITE_BUILDS:-}" ] && { APP_PREVIEWS=1; echo "FEATURE_APPPREVIEWS=true" >> "$W/.env"; }
@@ -221,9 +220,7 @@ if [ -n "${FUNCTIONS:-}" ]; then
   printf 'FEATURE_FUNCTIONRUNTIMEDOCKER=true\nDENO_RUNTIME_IMAGE=%s\nDENO_RUNTIME_SECRET=%s\n' \
     "$(mirror_ref docker.io/excalibase/deno-runtime:main-a5d6148@sha256:6fef932ecda5e78ecd2fbff79d9ffa5c40061506baaae8ca8d14955b1a6f62c4)" "$DENO_RUNTIME_SECRET" >> "$W/.env"
 fi
-# The apps journey drives create_app through MCP, as a coding tool does (EXC-606).
-[ -n "${APPS:-}" ] && echo "FEATURE_MCP=true" >> "$W/.env"
-# and deploys a catalog template, reached by its siblings by name (EXC-669).
+# The apps journey deploys a catalog template, reached by its siblings by name (EXC-669).
 [ -n "${APPS:-}" ] && echo "FEATURE_TEMPLATECATALOG=true" >> "$W/.env"
 # and the Cloudflare Tunnel connector, deployed with a made-up token (EXC-926).
 [ -n "${APPS:-}" ] && echo "FEATURE_TUNNELTEMPLATE=true" >> "$W/.env"

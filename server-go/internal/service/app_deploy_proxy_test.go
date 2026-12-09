@@ -9,7 +9,6 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/abuse"
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
 )
 
 type proxyAudit struct{ entries []*domain.AuditEntry }
@@ -20,7 +19,7 @@ func (a *proxyAudit) LogAudit(_ context.Context, entry *domain.AuditEntry) error
 }
 
 func proxyGuardOn(audit abuse.AuditWriter) *abuse.AppGuard {
-	return abuse.NewAppGuard(features.NewStatic(features.ProxyBlock), audit)
+	return abuse.NewAppGuard(audit)
 }
 
 func proxyEnv(names ...string) []apphost.EnvVar {
@@ -209,7 +208,7 @@ func TestDeploy_RefusesCodeLoadedFromTheEnvironmentOnEveryDeployPathWithNoFlag(t
 	app.Env = codeLoadingEnv()
 	svc, deploys, kube := newDeployTestService(t, app)
 	audit := &proxyAudit{}
-	svc.SetProxyGuard(abuse.NewAppGuard(features.NewStatic(), audit))
+	svc.SetProxyGuard(abuse.NewAppGuard(audit))
 
 	if _, err := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev-1"); !errors.Is(err, abuse.ErrEnvLoadsCode) {
 		t.Errorf("DeployApp: %v", err)
@@ -235,7 +234,7 @@ func TestDeploy_RefusesACodeLoadingNameBehindASecretWithNoFlag(t *testing.T) {
 	app := sampleDeployApp()
 	app.Env = []apphost.EnvVar{{Name: "LD_PRELOAD", Kind: apphost.KindSecret}}
 	svc, deploys, _ := newDeployTestService(t, app)
-	svc.SetProxyGuard(abuse.NewAppGuard(features.NewStatic(), &proxyAudit{}))
+	svc.SetProxyGuard(abuse.NewAppGuard(&proxyAudit{}))
 	if _, err := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev-1"); !errors.Is(err, abuse.ErrEnvLoadsCode) {
 		t.Fatalf("err = %v", err)
 	}
@@ -252,7 +251,7 @@ func TestDeploy_RefusesALoaderFlagInArgsAndPreDeployCommandWithNoFlag(t *testing
 		app := sampleDeployApp()
 		mutate(app)
 		svc, deploys, _ := newDeployTestService(t, app)
-		svc.SetProxyGuard(abuse.NewAppGuard(features.NewStatic(), &proxyAudit{}))
+		svc.SetProxyGuard(abuse.NewAppGuard(&proxyAudit{}))
 		if _, err := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev-1"); !errors.Is(err, abuse.ErrEnvLoadsCode) {
 			t.Errorf("%s: err = %v", name, err)
 		}

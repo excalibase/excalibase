@@ -27,10 +27,9 @@ func mountSimpleAuthRoutes(r *chi.Mux, sqlStore storage.OrgStore, store storage.
 		r.Use(auth.RequireAuth)
 		d.pgCatalogHandler.Routes(r)
 	})
-	// The MySQL versions a project may be created on (ADR 0041), dark until
-	// the mysql feature is on.
+	// The MySQL versions a project may be created on (ADR 0041).
 	r.Route("/api/mysql", func(r chi.Router) {
-		r.Use(features.Require(d.features, features.MySQL), auth.RequireAuth)
+		r.Use(auth.RequireAuth)
 		handler.NewMySQLCatalogHandler().Routes(r)
 	})
 	r.Route("/api/alerts", func(r chi.Router) {

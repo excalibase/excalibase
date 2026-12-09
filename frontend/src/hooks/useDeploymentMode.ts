@@ -5,10 +5,6 @@ export type DeploymentMode = 'selfhosted' | 'cloud';
 
 // Features that ship dark and are turned on per installation (EXC-554).
 export type Feature =
-  | 'mcp'
-  | 'pipeline'
-  | 'appstorage'
-  | 'mysql'
   | 'slowqueries'
   // Running queries, plans and cancel (EXC-739).
   | 'queryactivity'
@@ -43,7 +39,6 @@ export type Feature =
   | 'majorupgrade'
   | 'appgitbuilds'
   | 's3'
-  | 'onetimecredentials'
   // Analytics tabs in the admin console (EXC-898); staff only, off until turned on.
   | 'adminanalytics'
   // The admin console's Network tab: who hit which database (EXC-924).

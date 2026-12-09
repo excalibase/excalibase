@@ -35,7 +35,7 @@ func (h *ProvisioningHandler) AddDatabase(w http.ResponseWriter, r *http.Request
 			return
 		}
 	}
-	if !h.settleOwnerPassword(w, r, &req) {
+	if !h.settleOwnerPassword(w, &req) {
 		return
 	}
 	if prefersRespondAsync(r) {

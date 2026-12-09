@@ -11,7 +11,6 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/tenantcert"
 )
@@ -135,9 +134,6 @@ func (s *ProvisioningService) missingSchedulerLogin(projectID string) (bool, err
 // missingRuntimeLogin reports whether apps are to use the runtime login and
 // vault holds none for the project: one registered before EXC-765.
 func (s *ProvisioningService) missingRuntimeLogin(ctx context.Context, projectID string) (bool, error) {
-	if !features.Enabled(ctx, s.flags, features.AppRuntimeLogin) {
-		return false, nil
-	}
 	filed, err := s.filedCredentialPaths(projectID)
 	if err != nil {
 		return false, err

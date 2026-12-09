@@ -97,8 +97,7 @@ func (s *ProvisioningService) RotateCredentials(ctx context.Context, projectID s
 }
 
 // RotateCredentialsTo is RotateCredentials with the owner's new password chosen
-// by the caller; empty has one generated. While OneTimeCredentials is on the
-// answer carries the owner's new password, this once, and never a reader's.
+// by the caller; empty has one generated. The answer carries the owner's new password, this once, and never a reader's.
 func (s *ProvisioningService) RotateCredentialsTo(ctx context.Context, projectID, ownerPassword string) (*domain.CredentialsResponse, error) {
 	if err := s.orgGuard.CheckProject(ctx, projectID); err != nil {
 		return nil, err
@@ -170,12 +169,9 @@ func (s *ProvisioningService) rotateTargets(ctx context.Context, inst *domain.Da
 }
 
 // rotationAnswer is what the caller of a rotation is told: the credentials,
-// with the owner's new password when passwords are shown once.
+// with the owner's new password, shown once.
 func (s *ProvisioningService) rotationAnswer(ctx context.Context, projectID string) (*domain.CredentialsResponse, error) {
-	if !s.oneTimeCredentials(ctx) {
-		return s.GetCredentials(ctx, projectID)
-	}
-	creds, err := s.storedCredentials(ctx, projectID, true)
+	creds, err := s.storedCredentials(ctx, projectID)
 	if err != nil {
 		return nil, err
 	}

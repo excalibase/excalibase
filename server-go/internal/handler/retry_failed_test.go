@@ -13,7 +13,6 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
 	"github.com/excalibase/provisioning-poc/internal/service"
@@ -41,7 +40,7 @@ type retryRouteFixture struct {
 	now       time.Time
 }
 
-func newRetryRouteFixture(t *testing.T, oneTimePasswords bool) *retryRouteFixture {
+func newRetryRouteFixture(t *testing.T) *retryRouteFixture {
 	t.Helper()
 	store, err := storage.NewFileSystemStore(t.TempDir())
 	if err != nil {
@@ -62,9 +61,6 @@ func newRetryRouteFixture(t *testing.T, oneTimePasswords bool) *retryRouteFixtur
 	creds := &domain.S3Credentials{AccessKeyID: "k", SecretAccessKey: "s", Bucket: "b"}
 	svc.SetBackupPurger(service.NewBackupPurger(service.StaticBackupStorage(creds), "backups/",
 		func(context.Context, *domain.S3Credentials) (service.ObjectDeleter, error) { return emptyStore{}, nil }))
-	if oneTimePasswords {
-		svc.SetFeatures(features.NewStatic(features.OneTimeCredentials))
-	}
 	f := &retryRouteFixture{svc: svc, store: store, mock: mock, ledger: fakestore.NewRetryLedger(), now: time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)}
 	svc.SetFailedRetry(f.ledger, f.ledger)
 	svc.SetRetryClock(func() time.Time { return f.now })
@@ -96,7 +92,7 @@ func (f *retryRouteFixture) post(body, prefer string) *httptest.ResponseRecorder
 }
 
 func TestRetryFailedBuildsAndShowsTheOwnerPasswordOnce(t *testing.T) {
-	f := newRetryRouteFixture(t, true)
+	f := newRetryRouteFixture(t)
 
 	w := f.post("", "")
 	if w.Code != http.StatusOK {
@@ -119,16 +115,8 @@ func TestRetryFailedBuildsAndShowsTheOwnerPasswordOnce(t *testing.T) {
 	}
 }
 
-func TestRetryFailedDoesNotMintAPasswordWhenOneTimeCredentialsAreOff(t *testing.T) {
-	f := newRetryRouteFixture(t, false)
-	w := f.post("", "")
-	if w.Code != http.StatusOK || strings.Contains(w.Body.String(), `"password"`) {
-		t.Fatalf("got %d %s, want a built project and no password", w.Code, w.Body.String())
-	}
-}
-
 func TestRetryFailedPreferRespondAsyncAnswers202WhileTheDatabaseIsBuilt(t *testing.T) {
-	f := newRetryRouteFixture(t, true)
+	f := newRetryRouteFixture(t)
 
 	w := f.post("{}", "respond-async")
 	if w.Code != http.StatusAccepted {
@@ -156,7 +144,7 @@ func TestRetryFailedPreferRespondAsyncAnswers202WhileTheDatabaseIsBuilt(t *testi
 // The recorded choices are the request: nothing a caller sends widens them.
 func TestRetryFailedTakesNoSettings(t *testing.T) {
 	for _, body := range []string{`{"tier":"STANDARD"}`, `{"postgresVersion":"16"}`, `[]`, `not json`, `{"databaseType":"POSTGRESQL"}`} {
-		f := newRetryRouteFixture(t, true)
+		f := newRetryRouteFixture(t)
 		w := f.post(body, "")
 		if w.Code != http.StatusBadRequest {
 			t.Fatalf("body %q: got %d %s, want 400", body, w.Code, w.Body.String())
@@ -198,7 +186,7 @@ func TestRetryFailedAnswersEachRefusalPlainly(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			f := newRetryRouteFixture(t, true)
+			f := newRetryRouteFixture(t)
 			tc.stage(f)
 			w := f.post("", "")
 			if w.Code != tc.want || !strings.Contains(w.Body.String(), tc.says) {
@@ -214,7 +202,7 @@ func TestRetryFailedAnswersEachRefusalPlainly(t *testing.T) {
 }
 
 func TestRetryFailedTellsWhenToComeBack(t *testing.T) {
-	f := newRetryRouteFixture(t, true)
+	f := newRetryRouteFixture(t)
 	for i := 0; i < 3; i++ {
 		_ = f.ledger.RecordRetryAttempt(context.Background(), f.projectID, f.now.Add(-time.Duration(10+i)*time.Minute))
 	}
@@ -228,7 +216,7 @@ func TestRetryFailedTellsWhenToComeBack(t *testing.T) {
 
 // What went wrong inside is for the log, never for the caller.
 func TestRetryFailedHidesAnInternalFailure(t *testing.T) {
-	f := newRetryRouteFixture(t, true)
+	f := newRetryRouteFixture(t)
 	f.mock.NamespaceExistsError = errors.New("dial tcp 10.0.0.7:6443: connect: connection refused")
 	w := f.post("", "")
 	if w.Code != http.StatusInternalServerError || strings.Contains(w.Body.String(), "10.0.0.7") || strings.Contains(w.Body.String(), "dial") {
@@ -255,7 +243,7 @@ func TestRetryFailedAnswersTheRefusalsOfEveryKind(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			f := newRetryRouteFixture(t, true)
+			f := newRetryRouteFixture(t)
 			tc.stage(f)
 			if w := f.post("", ""); w.Code != tc.want {
 				t.Fatalf("got %d %s, want %d", w.Code, w.Body.String(), tc.want)
@@ -265,7 +253,7 @@ func TestRetryFailedAnswersTheRefusalsOfEveryKind(t *testing.T) {
 }
 
 func TestRetryFailedNeedsASignedInCaller(t *testing.T) {
-	f := newRetryRouteFixture(t, true)
+	f := newRetryRouteFixture(t)
 	req := httptest.NewRequest(http.MethodPost, "/api/provision/"+f.projectID+"/retry", strings.NewReader(""))
 	w := httptest.NewRecorder()
 	f.router.ServeHTTP(w, req)
@@ -275,7 +263,7 @@ func TestRetryFailedNeedsASignedInCaller(t *testing.T) {
 }
 
 func TestRetryFailedAsyncRefusalIsAnswered(t *testing.T) {
-	f := newRetryRouteFixture(t, true)
+	f := newRetryRouteFixture(t)
 	f.mock.Namespaces["org1-"+f.projectID] = true
 	if w := f.post("", "respond-async"); w.Code != http.StatusConflict || len(f.builds) != 0 {
 		t.Fatalf("got %d, builds %d, want 409 and none started", w.Code, len(f.builds))
@@ -295,7 +283,7 @@ func TestRetryFailedAnswers404ForAProjectThatVanished(t *testing.T) {
 
 // A build that fails leaves no database, so the password minted for it is not shown.
 func TestRetryFailedShowsNoPasswordWhenTheBuildFails(t *testing.T) {
-	f := newRetryRouteFixture(t, true)
+	f := newRetryRouteFixture(t)
 	f.mock.CRDError = errors.New("cluster rejected")
 
 	w := f.post("", "")

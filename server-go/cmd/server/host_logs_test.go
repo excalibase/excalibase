@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/hostlogs"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
 	"github.com/excalibase/provisioning-poc/internal/service"
@@ -46,29 +45,27 @@ func (onlyCursors) SaveHostLogCursor(context.Context, string, string, int64) err
 }
 func (onlyCursors) PruneHostLogCursors(context.Context, []string) error { return nil }
 
-// EXC-672: the shipper exists only with hostlogs on, on a single host, with its Loki named.
-func TestHostLogShippingStartsOnlyWithItsFeature(t *testing.T) {
-	on := []features.Feature{features.HostLogs}
+// EXC-672: the shipper exists only on a single host, with its Loki named.
+func TestHostLogShippingStartsOnlyOnASingleHostWithItsLoki(t *testing.T) {
 	disk := t.TempDir()
-	docker := func(dark []features.Feature, loki string) config.AppConfig {
-		return config.AppConfig{DarkFeatures: dark, ProvisionerMode: "docker", DockerHost: "tcp://engine-proxy:2375",
+	docker := func(loki string) config.AppConfig {
+		return config.AppConfig{ProvisionerMode: "docker", DockerHost: "tcp://engine-proxy:2375",
 			HostLogs: config.HostLogs{LokiURL: loki, DailyBytesPerProject: 1 << 20, DiskPath: disk}}
 	}
-	unreadable := docker([]features.Feature{features.HostLogs}, "http://loki:3100")
+	unreadable := docker("http://loki:3100")
 	unreadable.HostLogs.DiskPath = disk + "/missing"
 	for name, tc := range map[string]struct {
 		cfg    config.AppConfig
 		tables storage.PlatformStore
 		want   bool
 	}{
-		"off":            {docker(nil, "http://loki:3100"), cursorTables{}, false},
-		"on, Kubernetes": {config.AppConfig{DarkFeatures: on, HostLogs: config.HostLogs{LokiURL: "http://loki:3100"}}, cursorTables{}, false},
-		"on, no Loki":    {docker(on, ""), cursorTables{}, false},
-		"on, no table":   {docker(on, "http://loki:3100"), nil, false},
-		"on, no budgets": {docker(on, "http://loki:3100"), onlyCursors{}, false},
-		"on, no disk":    {unreadable, cursorTables{}, false},
-		"on, bad engine": {config.AppConfig{DarkFeatures: on, ProvisionerMode: "docker", DockerHost: "unix:///x", HostLogs: config.HostLogs{LokiURL: "http://loki:3100"}}, cursorTables{}, false},
-		"on":             {docker(on, "http://loki:3100"), cursorTables{}, true},
+		"Kubernetes":  {config.AppConfig{HostLogs: config.HostLogs{LokiURL: "http://loki:3100"}}, cursorTables{}, false},
+		"no Loki":     {docker(""), cursorTables{}, false},
+		"no table":    {docker("http://loki:3100"), nil, false},
+		"no budgets":  {docker("http://loki:3100"), onlyCursors{}, false},
+		"no disk":     {unreadable, cursorTables{}, false},
+		"bad engine":  {config.AppConfig{ProvisionerMode: "docker", DockerHost: "unix:///x", HostLogs: config.HostLogs{LokiURL: "http://loki:3100"}}, cursorTables{}, false},
+		"single host": {docker("http://loki:3100"), cursorTables{}, true},
 	} {
 		store, _ := storage.NewFileSystemStore(t.TempDir())
 		svc := service.NewProvisioningService(store, provisioner.NewFactory(), nil)
@@ -80,7 +77,7 @@ func TestHostLogShippingStartsOnlyWithItsFeature(t *testing.T) {
 }
 
 // EXC-678: deletion goes to the chart's Loki on Kubernetes and to the bundled
-// one on a single host with hostlogs on; nowhere otherwise.
+// one on a single host that has it; nowhere otherwise.
 func TestLogDeletionLokiURL(t *testing.T) {
 	hostLogs := config.HostLogs{LokiURL: "http://loki:3100"}
 	for name, tc := range map[string]struct {
@@ -88,9 +85,9 @@ func TestLogDeletionLokiURL(t *testing.T) {
 		want string
 	}{
 		"kubernetes":            {config.AppConfig{LokiURL: "http://loki.ns.svc:3100"}, "http://loki.ns.svc:3100"},
-		"single host, logs on":  {config.AppConfig{ProvisionerMode: "docker", DarkFeatures: []features.Feature{features.HostLogs}, HostLogs: hostLogs}, "http://loki:3100"},
-		"single host, logs off": {config.AppConfig{ProvisionerMode: "docker", HostLogs: hostLogs}, ""},
-		"kubernetes, host flag": {config.AppConfig{DarkFeatures: []features.Feature{features.HostLogs}, HostLogs: hostLogs}, ""},
+		"single host, logs on":  {config.AppConfig{ProvisionerMode: "docker", HostLogs: hostLogs}, "http://loki:3100"},
+		"single host, no Loki":  {config.AppConfig{ProvisionerMode: "docker"}, ""},
+		"kubernetes, host Loki": {config.AppConfig{HostLogs: hostLogs}, ""},
 	} {
 		if got := logDeletionLokiURL(tc.cfg); got != tc.want {
 			t.Errorf("%s: %q, want %q", name, got, tc.want)
@@ -112,7 +109,7 @@ func (h heldLeader) LeaderLock(key int64) storage.LeaderLock { return h.source.L
 // one with no leader says so first).
 func TestTheHostLogShipperLeadsOnItsOwnKey(t *testing.T) {
 	disk := t.TempDir()
-	cfg := config.AppConfig{DarkFeatures: []features.Feature{features.HostLogs}, ProvisionerMode: "docker", DockerHost: "tcp://engine-proxy:2375",
+	cfg := config.AppConfig{ProvisionerMode: "docker", DockerHost: "tcp://engine-proxy:2375",
 		HostLogs: config.HostLogs{LokiURL: "http://loki:3100", DailyBytesPerProject: 1 << 20, DiskPath: disk}}
 	locks := locktest.NewSource()
 	held, got, err := locks.Lock(hostLogsLockID).Acquire(context.Background())

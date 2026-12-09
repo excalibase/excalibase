@@ -5,10 +5,9 @@ Excalibase serves an MCP endpoint (streamable HTTP) at `https://<studio host>/mc
 read the schema, run SQL and migrations, generate types, set API permissions, deploy
 functions and apps, and read logs (ADR 0037, decision 6).
 
-MCP ships dark (EXC-554): until an install sets `FEATURE_MCP=true` (chart value
-`features.mcp`), `/mcp`, `GET /api/schema/{projectId}/query` and the AI activity
-feed answer 404 and Studio hides AI Tools. The deploy-by-image and CI tools also
-need `FEATURE_PIPELINE=true` (`features.pipeline`).
+MCP, `GET /api/schema/{projectId}/query`, the AI activity feed and the
+deploy-by-image and CI tools are always on (the `FEATURE_MCP` and
+`FEATURE_PIPELINE` switches were removed in EXC-902).
 
 ## Authentication
 
@@ -62,8 +61,8 @@ left alone for its owner. Each user may hold 30 waiting tokens (10,000 in all); 
 first call says `confirmation: requested`, the second `confirmed`; Studio's AI activity shows the first
 as "Waiting for confirmation".
 
-`FEATURE_MCPCONFIRM` is **on unless set to `false`**. Off, the six
-tools delete on the first call as before. The call still has to pass the route's own authorization
+The confirmation is always on (the `FEATURE_MCPCONFIRM` switch was removed in
+EXC-902). The call still has to pass the route's own authorization
 (Developer, and the token's write scope) on the call that deletes.
 
 Not covered: `execute_sql` and `apply_migration` (a statement can drop a table; telling a destructive
@@ -171,7 +170,7 @@ DDL that a function or procedure runs is invisible to the checker, so calling on
 | `list_templates` | `GET .../app-templates/`: id, summary, apps, and the fit against the project's plan with refusals. Deploying one is not a tool, because its answer carries generated credentials readable once |
 | `invoke_function` | Only while `FEATURE_FUNCTIONINVOKE` is on (off by default). `POST .../functions/{fn}/invoke`: one real run with an optional JSON body and no Authorization or Cookie header; returns the function's own status and text answer (shortened at 64 KiB on a character boundary). The flag is not a safeguard: code deployed with `deploy_function` can already read the project's function secrets and `EXCALIBASE_DB_URL` from its environment and return them through its error text or `get_logs`, so anyone who may deploy a function can read them; the flag only removes one convenient way of running that code. Paced like the probes (10 at once, then one every 2 seconds). A platform refusal is an error |
 | `list_function_secrets` / `delete_function_secret` | `GET .../functions/secrets` (names only) and `DELETE .../functions/secrets/{key}`; the platform redeploys the functions but logs a failed redeploy without reporting it, so the answer also reads `.../functions/runtime/status` and warns when the runtime is not healthy. Setting one is `set_function_secret`. No secret-listing tool returns a value; deployed function code can read them (see `invoke_function`) |
-| `list_storage_buckets` / `list_storage_objects` / `create_storage_bucket` / `set_bucket_access` | `GET/POST .../storage/buckets`, `GET .../storage/buckets/{bucket}/objects` (key, size, type; names are data), and `PUT .../buckets/{bucket}/access` while `FEATURE_APPSTORAGE` is on. Buckets are created private. `set_bucket_access` refuses the `anon` and `guest` roles in any case or with spaces (a publishable key or a visitor would reach private files) and notes that a rule for `authenticated`, a scope and not a role, grants nobody and an empty rule set (it would remove all access); `own` is the folder `<userId>/`. Making a bucket public, uploads, downloads, deleting files and dropping a bucket stay in Studio |
+| `list_storage_buckets` / `list_storage_objects` / `create_storage_bucket` / `set_bucket_access` | `GET/POST .../storage/buckets`, `GET .../storage/buckets/{bucket}/objects` (key, size, type; names are data), and `PUT .../buckets/{bucket}/access`. Buckets are created private. `set_bucket_access` refuses the `anon` and `guest` roles in any case or with spaces (a publishable key or a visitor would reach private files) and notes that a rule for `authenticated`, a scope and not a role, grants nobody and an empty rule set (it would remove all access); `own` is the folder `<userId>/`. Making a bucket public, uploads, downloads, deleting files and dropping a bucket stay in Studio |
 | `get_ci_snippet` | `kind: app` (default): `GET .../apps/{app}/` for the app's image; renders the same GitHub Actions, GitLab CI, Jenkins or curl pipeline as Studio's pipeline page. `kind: site`: `GET .../sites/{site}/` when a site is named; the pipeline runs `npm ci` and `npm run build` in `context`, packs `output` (default `dist`) with `tar czf` and uploads it with one curl using the `EXCALIBASE_DEPLOY_TOKEN` CI secret: the site's deploy token, made by a Developer in Studio under the site's Deploy tokens and able to deploy only that site (EXC-620). MCP's own `deploy_site` keeps using the caller's personal access token |
 
 Site writes need Developer or above, as on the HTTP routes. Where Sites is off (no Cloudflare

@@ -18,10 +18,10 @@ vi.mock('react-router-dom', async () => {
 const CATALOG = { documentDbRef: 'v', majors: [{ major: '16', available: true, documentDb: true }] };
 const SHOWN = 'Shown-Once-Pass-77xQ';
 
-function renderPage(flag = true) {
+function renderPage() {
   vi.mocked(listMyOrgs).mockResolvedValue([{ id: 'org-1', name: 'Acme', slug: 'acme', tier: 'FREE', ownerId: 'u1' }]);
   vi.mocked(api.get).mockImplementation(async (url: string) => {
-    if (url === '/config') return { data: { deploymentMode: 'cloud', features: { onetimecredentials: flag } } } as never;
+    if (url === '/config') return { data: { deploymentMode: 'cloud', features: {} } } as never;
     if (url === '/postgres/catalog') return { data: CATALOG } as never;
     if (url === '/tiers') return { data: [] } as never;
     if (url === '/provision/p-1/credentials') {
@@ -83,12 +83,5 @@ describe('ProvisionPage — database password', () => {
     await user.click(screen.getByRole('button', { name: /i've saved it/i }));
     await waitFor(() => expect(navigate).toHaveBeenCalledWith('/project/p-1'));
     expect(container.innerHTML).not.toContain(SHOWN);
-  });
-
-  test('has no password field while the flag is off', async () => {
-    renderPage(false);
-    await screen.findByLabelText('Project Name');
-    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/config'));
-    expect(screen.queryByLabelText(/database password/i)).not.toBeInTheDocument();
   });
 });

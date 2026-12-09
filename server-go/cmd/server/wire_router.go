@@ -240,7 +240,7 @@ func mountMCP(r *chi.Mux, cfg config.AppConfig, d *handlerDeps) {
 	settings := mcpSettings(cfg)
 	settings.Features = d.features
 	settings.Confirmations = d.mcpConfirms
-	r.With(features.Require(d.features, features.MCP), d.rlAuthed).Handle("/mcp", mcpserver.NewHandler(r, d.mcpAudit, settings))
+	r.With(d.rlAuthed).Handle("/mcp", mcpserver.NewHandler(r, d.mcpAudit, settings))
 }
 
 // mountProvisioningRoutes attaches /api/provision and its per-project sub-router.

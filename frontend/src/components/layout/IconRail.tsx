@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useLocation, useParams, useNavigate, Link } from 'react-router-dom';
 import { sectionLabel, sectionLanding, visibleProjectNav, type NavSection } from './navigation';
-import { useAppHostingEnabled, useFeatureEnabled, useSitesEnabled } from '../../hooks/useDeploymentMode';
+import { useAppHostingEnabled, useSitesEnabled } from '../../hooks/useDeploymentMode';
 import { cn } from '../../utils/cn';
 import { useInstance } from '../../hooks/useProvisioning';
 import { isMySQLProject } from '../../utils/engine';
@@ -32,12 +32,11 @@ export function IconRail({ activeSection, onSectionClick, drawer = false, v2Name
   const location = useLocation();
   const basePath = `/project/${projectId}`;
   const { enabled: appHosting } = useAppHostingEnabled();
-  const { enabled: mcp } = useFeatureEnabled('mcp');
   const { enabled: sites } = useSitesEnabled();
   const { data: project } = useInstance(projectId ?? '');
   const postgres = !isMySQLProject(project);
   const platformStaff = useAuthStore((s) => s.user?.role === 'platform_admin' || s.user?.role === 'platform_operator');
-  const sections = visibleProjectNav({ appHosting, mcp, sites, postgres, platformStaff });
+  const sections = visibleProjectNav({ appHosting, sites, postgres, platformStaff });
 
   const [mode, setMode] = useState<SidebarMode>(() => {
     return (localStorage.getItem(STORAGE_KEY) as SidebarMode) ?? 'expandable';

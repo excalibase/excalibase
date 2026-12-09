@@ -53,17 +53,6 @@ var darkRoutes = map[features.Feature][]darkProbe{
 		{http.MethodPost, "/api/provision/" + matrixProjectA + "/replicas/"},
 		{http.MethodPost, "/api/provision/" + matrixProjectA + "/replicas/proj-rep00001/promote"},
 	},
-	features.MCP: {
-		{http.MethodPost, "/mcp"},
-		{http.MethodGet, "/api/schema/" + matrixProjectA + "/query?sql=select+1"},
-		{http.MethodGet, "/api/projects/" + matrixProjectA + "/ai-activity/"},
-	},
-	features.Pipeline: {
-		{http.MethodGet, "/api/projects/" + matrixProjectA + "/apps/app-1/deploys/dep-1"},
-	},
-	features.MySQL: {
-		{http.MethodGet, "/api/mysql/catalog"},
-	},
 
 	features.SlowQueries: {
 		{http.MethodGet, "/api/provision/" + matrixProjectA + "/slow-queries/"},
@@ -184,11 +173,6 @@ var darkRoutes = map[features.Feature][]darkProbe{
 		{http.MethodPut, "/api/projects/" + matrixProjectA + "/apps/app-1/previews/access"},
 		{http.MethodPut, "/api/projects/" + matrixProjectA + "/apps/app-1/previews/variables"},
 	},
-	features.AppStorage: {
-		{http.MethodPost, "/storage/v1/" + matrixProjectA + "/buckets/files/upload-url"},
-		{http.MethodGet, "/storage/v1/" + matrixProjectA + "/buckets/files/objects"},
-		{http.MethodPut, "/api/projects/" + matrixProjectA + "/storage/buckets/files/access"},
-	},
 	features.S3: {
 		{http.MethodGet, "/api/projects/" + matrixProjectA + "/storage/s3-keys"},
 		{http.MethodPost, "/api/projects/" + matrixProjectA + "/storage/s3-keys"},
@@ -246,13 +230,10 @@ var darkWork = map[features.Feature]string{
 	features.SitesServer:           "TestSites_ServerKindAnswersAsUnmountedWhileOff",
 	// The catalog's templates answer as unknown ids while it is off (internal/service).
 	features.TemplateCatalog: "TestTemplateCatalog_OffIsInvisible",
-	features.HostLogs:        "TestHostLogShippingStartsOnlyWithItsFeature",
 	// Off, a single host keeps answering that it builds nothing (ModeSingleHost).
 	features.SingleHostBuilds: "TestSiteBuildMode",
 	features.AppGitBuilds:     "TestAppBuilds_NothingWiredWhileTheFlagIsOff",
 	features.LogDeletion:      "TestLogDeletionStartsOnlyWithItsFeature",
-	// Off, credentials keep their old shape (internal/service, internal/handler).
-	features.OneTimeCredentials: "TestCredentialsStillCarryThePasswordWhileOneTimeIsOff",
 	// Off, a new personal token stays a legacy bearer token (internal/handler).
 	features.AccessKeys: "TestCreateToken_FlagOffStaysLegacy",
 	// Off, a service account key is an unknown key and no service account table is read (cmd/server).
@@ -270,18 +251,6 @@ var darkWork = map[features.Feature]string{
 	features.DBReadRole: "TestRotationLeavesSessionsAloneWhileTheFlagIsOff",
 	// Off, a copies request is refused and the plan's count stands (internal/service); the route is gated in main.go.
 	features.DBHA: "TestProvisionCopies_RefusedWhileTheFeatureIsOff",
-	// On unless switched off: off, an app and a sign-up are not checked (internal/handler).
-	features.ProxyBlock:  "TestAppCreate_AllowsANormalAppAndAnOffFlag",
-	features.SignupGuard: "TestRegister_OffFlagAcceptsADisposableAddress",
-	// On unless switched off: off, no archive alert is raised and Free keeps the operator's interval.
-	features.WALArchiveAlert: "TestWALArchiveSampler_OffWhenTheGuardIsOff",
-	features.FreeWALUpload:   "TestTierConfig_GuardOffLeavesTheOperatorsInterval",
-	// On unless switched off: off, apps and functions keep the owner's login (internal/service).
-	features.AppRuntimeLogin: "TestAppRuntimeLogin_OffKeepsTheOwnerLogin",
-	// On unless switched off: off, a function's HTML answer keeps its type (internal/handler).
-	features.FunctionHTMLGuard: "TestRuntimeResponseGuardOffKeepsTheFunctionsType",
-	// On unless switched off: only MCP's destructive tools read it; no route is gated (internal/mcpserver).
-	features.MCPConfirm: "TestTheSwitchedOffGuardDeletesAtOnce",
 	// Off, apps deploy by tag and are pulled always (internal/service, internal/k8s).
 	features.AppImagePin: "TestDeployApp_FlagOffLeavesTheDeployUnchanged",
 	// Off, no guard is started (cmd/server).
@@ -372,7 +341,7 @@ func TestDarkRoutes_FollowOnlyTheirOwnFeature(t *testing.T) {
 }
 
 func TestConfig_ReportsEveryFeature(t *testing.T) {
-	for _, on := range [][]features.Feature{nil, {features.MCP}, features.All()} {
+	for _, on := range [][]features.Feature{nil, {}, features.All()} {
 		router, _ := darkFeatureRouter(t, on...)
 		w := httptest.NewRecorder()
 		router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/config", nil))
@@ -390,26 +359,6 @@ func TestConfig_ReportsEveryFeature(t *testing.T) {
 			if body.Features[name] != enabled {
 				t.Errorf("on %v: /api/config says %s=%v", on, name, body.Features[name])
 			}
-		}
-	}
-}
-
-func TestImageWatcher_RunsOnlyWithThePipelineOn(t *testing.T) {
-	hosting := config.AppConfig{AppHostingEnabled: true}
-	cases := []struct {
-		cfg   config.AppConfig
-		flags features.Flags
-		want  bool
-	}{
-		{hosting, features.NewStatic(), false},
-		{hosting, nil, false},
-		{hosting, features.NewStatic(features.MCP), false},
-		{hosting, features.NewStatic(features.Pipeline), true},
-		{config.AppConfig{}, features.NewStatic(features.Pipeline), false},
-	}
-	for _, tc := range cases {
-		if got := imageWatcherWanted(t.Context(), tc.cfg, tc.flags); got != tc.want {
-			t.Errorf("hosting=%v flags=%v: watcher wanted=%v, want %v", tc.cfg.AppHostingEnabled, tc.flags, got, tc.want)
 		}
 	}
 }

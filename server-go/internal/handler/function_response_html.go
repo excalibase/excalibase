@@ -1,13 +1,10 @@
 package handler
 
 import (
-	"context"
 	"errors"
 	"mime"
 	"net/http"
 	"strings"
-
-	"github.com/excalibase/provisioning-poc/internal/features"
 )
 
 // EXC-810: a browser renders HTML, XHTML and SVG as a page. A function that
@@ -39,12 +36,6 @@ func placeable(mediaType string) bool {
 		return false
 	}
 	return strings.Contains(mediaType, "/") && !strings.HasPrefix(mediaType, "*/") && !strings.HasSuffix(mediaType, "/*")
-}
-
-// htmlGuardOn is the EXC-810 switch. A handler built without flags keeps the
-// guard on: a missing wiring must not open the origin.
-func (h *FunctionHandler) htmlGuardOn(ctx context.Context) bool {
-	return h.flags == nil || features.Enabled(ctx, h.flags, features.FunctionHTMLGuard)
 }
 
 // parseMediaType is the lower-case type/subtype of one Content-Type value, and

@@ -36,7 +36,7 @@ func TestCrashGuard_WantedOnlyWithHostingAndTheFlag(t *testing.T) {
 	}{
 		{hosting, features.NewStatic(), false},
 		{hosting, nil, false},
-		{hosting, features.NewStatic(features.Pipeline), false},
+		{hosting, features.NewStatic(), false},
 		{hosting, features.NewStatic(features.CrashLoopGuard), true},
 		{config.AppConfig{}, features.NewStatic(features.CrashLoopGuard), false},
 	}

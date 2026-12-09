@@ -240,11 +240,11 @@ func TestLoadMySQLEnabled(t *testing.T) {
 	if Load().MySQLEnabled {
 		t.Error("only the exact value \"true\" may enable MySQL")
 	}
-	// MySQL projects on means MOCO must be there; never undercount their disks.
+	// The removed FEATURE_MYSQL says nothing about MOCO any more (EXC-902).
 	t.Setenv("MYSQL_ENABLED", "")
 	t.Setenv("FEATURE_MYSQL", "true")
-	if !Load().MySQLInstalled() {
-		t.Error("FEATURE_MYSQL=true must count MySQL clusters")
+	if Load().MySQLInstalled() {
+		t.Error("FEATURE_MYSQL no longer counts MySQL clusters; MYSQL_ENABLED does")
 	}
 }
 

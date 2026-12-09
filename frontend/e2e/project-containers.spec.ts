@@ -92,8 +92,8 @@ test.describe('project container page', () => {
     await expect(page.getByTestId('project-container-page')).toBeVisible();
   });
 
-  test('the add form offers MySQL only while the mysql feature is on', async ({ page }) => {
-    await mockWorld(page, 'owner', { row: container([web]) }, [], { mysql: true });
+  test('the add form offers MySQL', async ({ page }) => {
+    await mockWorld(page, 'owner', { row: container([web]) }, []);
     await page.goto('/projects/prj-1');
     await page.getByRole('button', { name: /add database/i }).click();
     await page.getByTestId('add-engine-MYSQL').click();

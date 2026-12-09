@@ -204,7 +204,7 @@ func requestToken(t *testing.T, cs *mcp.ClientSession, tool string, args map[str
 func TestFirstCallDeletesNothingAndAsksForConfirmation(t *testing.T) {
 	for _, c := range destructiveCases() {
 		t.Run(c.tool, func(t *testing.T) {
-			h := newHarness(t, c, features.MCPConfirm)
+			h := newHarness(t, c)
 			out := structured(t, callTool(t, h.connect(writeCaller()), c.tool, c.args))
 			if h.anyDelete() {
 				t.Fatal("the first call deleted something")
@@ -239,7 +239,7 @@ func assertAsksForConfirmation(t *testing.T, out map[string]any, named string) {
 func TestSecondCallWithTheTokenDeletes(t *testing.T) {
 	for _, c := range destructiveCases() {
 		t.Run(c.tool, func(t *testing.T) {
-			h := newHarness(t, c, features.MCPConfirm)
+			h := newHarness(t, c)
 			cs := h.connect(writeCaller())
 			token := requestToken(t, cs, c.tool, c.args)
 			res := callTool(t, cs, c.tool, withToken(c.args, token))
@@ -255,7 +255,7 @@ func TestSecondCallWithTheTokenDeletes(t *testing.T) {
 
 func TestAConfirmedCallWorksOnAnotherConnectionOfTheSameCaller(t *testing.T) {
 	c := destructiveCases()[0]
-	h := newHarness(t, c, features.MCPConfirm)
+	h := newHarness(t, c)
 	token := requestToken(t, h.connect(writeCaller()), c.tool, c.args)
 	if res := callTool(t, h.connect(writeCaller()), c.tool, withToken(c.args, token)); res.IsError {
 		t.Fatalf("a stateless reconnect lost the token: %s", resultText(res))
@@ -268,7 +268,7 @@ func TestAConfirmedCallWorksOnAnotherConnectionOfTheSameCaller(t *testing.T) {
 func TestAReplayedTokenIsRefused(t *testing.T) {
 	for _, c := range destructiveCases() {
 		t.Run(c.tool, func(t *testing.T) {
-			h := newHarness(t, c, features.MCPConfirm)
+			h := newHarness(t, c)
 			cs := h.connect(writeCaller())
 			token := requestToken(t, cs, c.tool, c.args)
 			callTool(t, cs, c.tool, withToken(c.args, token))
@@ -286,7 +286,7 @@ func TestAReplayedTokenIsRefused(t *testing.T) {
 func TestATokenForAnotherTargetIsRefused(t *testing.T) {
 	for _, c := range destructiveCases() {
 		t.Run(c.tool, func(t *testing.T) {
-			h := newHarness(t, c, features.MCPConfirm)
+			h := newHarness(t, c)
 			cs := h.connect(writeCaller())
 			token := requestToken(t, cs, c.tool, c.args)
 			res := callTool(t, cs, c.tool, withToken(c.otherArgs, token))
@@ -302,7 +302,7 @@ func TestATokenForAnotherTargetIsRefused(t *testing.T) {
 
 func TestATokenForAnotherToolIsRefused(t *testing.T) {
 	cases := destructiveCases()
-	h := newHarness(t, cases[0], features.MCPConfirm)
+	h := newHarness(t, cases[0])
 	for _, c := range cases[1:] {
 		c.setup(h.routes)
 	}
@@ -320,7 +320,7 @@ func TestATokenForAnotherToolIsRefused(t *testing.T) {
 
 func TestATokenForAnotherProjectIsRefused(t *testing.T) {
 	c := destructiveCases()[0]
-	h := newHarness(t, c, features.MCPConfirm)
+	h := newHarness(t, c)
 	h.routes.on(http.MethodGet, "/api/projects/proj-b/apps/web/", 200, `{"id":"web","name":"storefront","image":"nginx:1","port":80,"replicas":1,"status":"RUNNING","version":1}`)
 	h.routes.on(http.MethodDelete, "/api/projects/proj-b/apps/web/", 204, ``)
 	cs := h.connect(writeCaller())
@@ -339,7 +339,7 @@ func TestATokenForAnotherProjectIsRefused(t *testing.T) {
 func TestATokenForAnotherProjectIsRefusedOnEveryTool(t *testing.T) {
 	for _, c := range destructiveCases() {
 		t.Run(c.tool, func(t *testing.T) {
-			h := newHarness(t, c, features.MCPConfirm)
+			h := newHarness(t, c)
 			h.mirrorProject(testProjectA, "proj-b")
 			cs := h.connect(writeCaller())
 			token := requestToken(t, cs, c.tool, c.args)
@@ -358,7 +358,7 @@ func TestATokenForAnotherProjectIsRefusedOnEveryTool(t *testing.T) {
 func TestAnExpiredTokenIsRefused(t *testing.T) {
 	for _, c := range destructiveCases() {
 		t.Run(c.tool, func(t *testing.T) {
-			h := newHarness(t, c, features.MCPConfirm)
+			h := newHarness(t, c)
 			cs := h.connect(writeCaller())
 			token := requestToken(t, cs, c.tool, c.args)
 			h.clock.now = h.clock.now.Add(confirmTTL + time.Second)
@@ -379,7 +379,7 @@ func TestATokenOfAnotherCallerIsRefused(t *testing.T) {
 	other.Token = tokenNamed("hash-2")
 	for _, c := range destructiveCases() {
 		t.Run(c.tool, func(t *testing.T) {
-			h := newHarness(t, c, features.MCPConfirm)
+			h := newHarness(t, c)
 			token := requestToken(t, h.connect(writeCaller()), c.tool, c.args)
 			res := callTool(t, h.connect(other), c.tool, withToken(c.args, token))
 			if !res.IsError {
@@ -395,7 +395,7 @@ func TestATokenOfAnotherCallerIsRefused(t *testing.T) {
 func TestAGarbageTokenIsRefused(t *testing.T) {
 	for _, c := range destructiveCases() {
 		t.Run(c.tool, func(t *testing.T) {
-			h := newHarness(t, c, features.MCPConfirm)
+			h := newHarness(t, c)
 			cs := h.connect(writeCaller())
 			for _, token := range []string{"nope", "mcpc_", strings.Repeat("a", 500)} {
 				if res := callTool(t, cs, c.tool, withToken(c.args, token)); !res.IsError {
@@ -414,7 +414,7 @@ func TestAGarbageTokenIsRefused(t *testing.T) {
 func TestNoTokenIsIssuedForATargetThatIsNotThere(t *testing.T) {
 	for _, c := range destructiveCases() {
 		t.Run(c.tool, func(t *testing.T) {
-			h := newHarness(t, c, features.MCPConfirm)
+			h := newHarness(t, c)
 			res := callTool(t, h.connect(writeCaller()), c.tool, c.missingArgs)
 			if !res.IsError {
 				t.Fatalf("a missing target got an answer: %v", res.StructuredContent)
@@ -426,24 +426,9 @@ func TestNoTokenIsIssuedForATargetThatIsNotThere(t *testing.T) {
 	}
 }
 
-func TestTheSwitchedOffGuardDeletesAtOnce(t *testing.T) {
-	for _, c := range destructiveCases() {
-		t.Run(c.tool, func(t *testing.T) {
-			h := newHarness(t, c)
-			res := callTool(t, h.connect(writeCaller()), c.tool, c.args)
-			if res.IsError {
-				t.Fatalf("failed: %s", resultText(res))
-			}
-			if h.deleteCount(c.deletes) != 1 {
-				t.Fatal("the call did not delete with the guard off")
-			}
-		})
-	}
-}
-
 func TestTheAuditTrailSaysWhichCallAskedAndWhichConfirmed(t *testing.T) {
 	c := destructiveCases()[0]
-	h := newHarness(t, c, features.MCPConfirm)
+	h := newHarness(t, c)
 	cs := h.connect(writeCaller())
 	token := requestToken(t, cs, c.tool, c.args)
 	callTool(t, cs, c.tool, withToken(c.args, token))
@@ -464,7 +449,7 @@ func TestTheAuditTrailSaysWhichCallAskedAndWhichConfirmed(t *testing.T) {
 }
 
 func TestTheConfirmationArgumentIsDocumentedOnEveryGuardedTool(t *testing.T) {
-	h := newHarness(t, destructiveCases()[0], features.MCPConfirm)
+	h := newHarness(t, destructiveCases()[0])
 	listed, err := h.connect(writeCaller()).ListTools(context.Background(), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -488,7 +473,7 @@ func TestTheConfirmationArgumentIsDocumentedOnEveryGuardedTool(t *testing.T) {
 }
 
 func TestEveryGuardedToolStaysAWriteTool(t *testing.T) {
-	h := newHarness(t, destructiveCases()[0], features.MCPConfirm)
+	h := newHarness(t, destructiveCases()[0])
 	listed, err := h.connect(readOnlyCaller()).ListTools(context.Background(), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -510,7 +495,7 @@ func rightsOf(canDelete, canAdminister bool) string {
 func TestACallerWithoutDeleteRightsIsRefusedOnTheFirstCall(t *testing.T) {
 	for _, c := range destructiveCases() {
 		t.Run(c.tool, func(t *testing.T) {
-			h := newHarness(t, c, features.MCPConfirm)
+			h := newHarness(t, c)
 			h.routes.on(http.MethodGet, projectsA+"/access/", 200, rightsOf(false, false))
 			res := callTool(t, h.connect(writeCaller()), c.tool, c.args)
 			if !res.IsError || strings.Contains(resultText(res), "confirmationToken") {
@@ -526,7 +511,7 @@ func TestACallerWithoutDeleteRightsIsRefusedOnTheFirstCall(t *testing.T) {
 func TestOnlyTheS3KeyAndReplicaToolsNeedTheAdminRung(t *testing.T) {
 	for _, c := range destructiveCases() {
 		t.Run(c.tool, func(t *testing.T) {
-			h := newHarness(t, c, features.MCPConfirm)
+			h := newHarness(t, c)
 			h.routes.on(http.MethodGet, projectsA+"/access/", 200, rightsOf(true, false))
 			res := callTool(t, h.connect(writeCaller()), c.tool, c.args)
 			if refused := res.IsError; refused != (c.tool == "revoke_s3_key" || c.tool == "promote_read_replica") {
@@ -538,7 +523,7 @@ func TestOnlyTheS3KeyAndReplicaToolsNeedTheAdminRung(t *testing.T) {
 
 func TestAnUnreadableAccessAnswerRefusesTheCall(t *testing.T) {
 	c := destructiveCases()[0]
-	h := newHarness(t, c, features.MCPConfirm)
+	h := newHarness(t, c)
 	h.routes.on(http.MethodGet, projectsA+"/access/", 404, `{"error":"project not found"}`)
 	if res := callTool(t, h.connect(writeCaller()), c.tool, c.args); !res.IsError {
 		t.Fatalf("asked for confirmation without knowing the caller's rights: %s", resultText(res))

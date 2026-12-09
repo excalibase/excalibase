@@ -1,7 +1,7 @@
 import { describe, test, expect } from 'vitest';
 import { projectPages } from './CommandPalette';
 
-const BASE = { appHosting: true, mcp: true, sites: true, postgres: true, platformStaff: true };
+const BASE = { appHosting: true, sites: true, postgres: true, platformStaff: true };
 const labels = (pages: { label: string }[]) => pages.map((p) => p.label);
 
 describe('project pages in the palette follow the navigation', () => {
@@ -23,7 +23,7 @@ describe('project pages in the palette follow the navigation', () => {
   });
 
   test('no capability section while its capability is off', () => {
-    expect(labels(projectPages('p1', { ...BASE, mcp: false }, false, {}))).not.toContain('AI Tools');
+    expect(labels(projectPages('p1', { ...BASE, sites: false }, false, {}))).not.toContain('Sites');
   });
 
   test('no Postgres-only page for a MySQL project', () => {

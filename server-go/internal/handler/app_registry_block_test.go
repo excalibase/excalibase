@@ -16,7 +16,7 @@ const blockedRegistryMessage = "images from ttl.sh are not allowed; push to a re
 
 func TestAppCreate_RefusesAnImageFromABlockedRegistry(t *testing.T) {
 	for _, image := range []string{"ttl.sh/abc:1h", "TTL.SH:443/abc:1h", "ttl.sh/abc@sha256:" + strings.Repeat("a", 64)} {
-		r, store, audit := proxyGuardRouter(t, false)
+		r, store, audit := proxyGuardRouter(t)
 		body := validAppBody()
 		body["image"] = image
 		w := doAppRequest(t, r, http.MethodPost, proxyAppsPath, body)
@@ -33,7 +33,7 @@ func TestAppCreate_RefusesAnImageFromABlockedRegistry(t *testing.T) {
 }
 
 func TestAppUpdate_RefusesAnImageFromABlockedRegistry(t *testing.T) {
-	r, store, _ := proxyGuardRouter(t, false)
+	r, store, _ := proxyGuardRouter(t)
 	created := doAppRequest(t, r, http.MethodPost, proxyAppsPath, validAppBody())
 	if created.Code != http.StatusCreated {
 		t.Fatalf("seed: %d %s", created.Code, created.Body.String())
@@ -64,7 +64,7 @@ func TestTemplateDeploy_ARegistryRefusalNamesTheHostItRefused(t *testing.T) {
 }
 
 func TestAppCreate_RefusesAnImageFromASubdomainOfABlockedRegistry(t *testing.T) {
-	r, store, _ := proxyGuardRouter(t, false)
+	r, store, _ := proxyGuardRouter(t)
 	body := validAppBody()
 	body["image"] = "eu.ttl.sh/abc:1h"
 	w := doAppRequest(t, r, http.MethodPost, proxyAppsPath, body)

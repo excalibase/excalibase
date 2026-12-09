@@ -40,7 +40,7 @@ func resolverFixture() (*AppEnvResolver, *fakeVault, *fakestore.Instances) {
 		SSLMode: "require", Namespace: "org1-proj-res1",
 	}
 	resolver := NewAppEnvResolver(vault, instances)
-	resolver.SetFeatures(features.NewStatic(features.AppRuntimeLogin))
+	resolver.SetFeatures(features.NewStatic())
 	return resolver, vault, instances
 }
 
@@ -274,19 +274,8 @@ func TestAppEnvResolver_NoRuntimeLoginIsNeverAnOwnerFallback(t *testing.T) {
 	}
 }
 
-// EXC-765: off, an app keeps getting the owner's login, so an install that
-// switches the runtime login off sees no change.
-func TestAppRuntimeLogin_OffKeepsTheOwnerLogin(t *testing.T) {
-	resolver, _, _ := resolverFixture()
-	resolver.SetFeatures(features.NewStatic())
-	got, err := resolver.ResolveReference(resolverProject, databaseRef("PGUSER"))
-	if err != nil || got != "owner_user" {
-		t.Fatalf("PGUSER = %q, %v; want the owner's login while the feature is off", got, err)
-	}
-}
-
-// A resolver nobody wired the switches into keeps the owner's login from apps.
-func TestAppEnvResolver_UnwiredFlagsFailClosed(t *testing.T) {
+// A resolver gives apps the runtime login, never the owner's.
+func TestAppEnvResolver_NeverGivesTheOwnersLogin(t *testing.T) {
 	resolver, _, _ := resolverFixture()
 	resolver.SetFeatures(nil)
 	got, err := resolver.ResolveReference(resolverProject, databaseRef("PGUSER"))

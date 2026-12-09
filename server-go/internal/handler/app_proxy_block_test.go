@@ -10,7 +10,6 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/abuse"
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/go-chi/chi/v5"
 )
@@ -24,17 +23,13 @@ func (a *auditSpy) LogAudit(_ context.Context, entry *domain.AuditEntry) error {
 	return nil
 }
 
-func proxyGuardRouter(t *testing.T, on bool) (chi.Router, *fakeAppStore, *auditSpy) {
+func proxyGuardRouter(t *testing.T) (chi.Router, *fakeAppStore, *auditSpy) {
 	t.Helper()
-	flags := features.NewStatic()
-	if on {
-		flags = features.NewStatic(features.ProxyBlock)
-	}
 	audit := &auditSpy{}
 	store := newFakeAppStore()
 	h := NewAppHandler(store, newFakeSources("storefront_db"), testAppRoute)
 	h.SetAppLimits(fakeAppLimits{limit: testAppLimit})
-	h.SetProxyGuard(abuse.NewAppGuard(flags, audit))
+	h.SetProxyGuard(abuse.NewAppGuard(audit))
 	r := chi.NewRouter()
 	r.Route("/api/projects/{projectId}/apps", func(r chi.Router) { h.Routes(r) })
 	return r, store, audit
@@ -54,7 +49,7 @@ func TestAppCreate_RefusesProxyByImageNameAndEnv(t *testing.T) {
 	}
 	for label, mutate := range cases {
 		t.Run(label, func(t *testing.T) {
-			r, store, audit := proxyGuardRouter(t, true)
+			r, store, audit := proxyGuardRouter(t)
 			body := validAppBody()
 			mutate(body)
 			w := doAppRequest(t, r, http.MethodPost, proxyAppsPath, body)
@@ -74,8 +69,8 @@ func TestAppCreate_RefusesProxyByImageNameAndEnv(t *testing.T) {
 	}
 }
 
-func TestAppCreate_AllowsANormalAppAndAnOffFlag(t *testing.T) {
-	r, _, audit := proxyGuardRouter(t, true)
+func TestAppCreate_AllowsANormalApp(t *testing.T) {
+	r, _, audit := proxyGuardRouter(t)
 	body := validAppBody()
 	body["image"] = "node:22"
 	body["env"] = []map[string]any{envLiteral("DATABASE_URL"), envLiteral("PORT")}
@@ -85,17 +80,10 @@ func TestAppCreate_AllowsANormalAppAndAnOffFlag(t *testing.T) {
 	if len(audit.entries) != 0 {
 		t.Errorf("audit entries for a normal app: %+v", audit.entries)
 	}
-
-	off, _, _ := proxyGuardRouter(t, false)
-	proxy := validAppBody()
-	proxy["image"] = "xray:1"
-	if w := doAppRequest(t, off, http.MethodPost, proxyAppsPath, proxy); w.Code != http.StatusCreated {
-		t.Fatalf("flag off: %d %s", w.Code, w.Body.String())
-	}
 }
 
 func TestAppUpdate_RefusesAnImageOrEnvChangeThatMakesAProxy(t *testing.T) {
-	r, store, audit := proxyGuardRouter(t, true)
+	r, store, audit := proxyGuardRouter(t)
 	created := doAppRequest(t, r, http.MethodPost, proxyAppsPath, validAppBody())
 	if created.Code != http.StatusCreated {
 		t.Fatalf("seed: %d %s", created.Code, created.Body.String())
@@ -135,7 +123,7 @@ func TestAppSecret_RefusesASecretThatCompletesAProxyEnvironment(t *testing.T) {
 	}
 	audit := &auditSpy{}
 	secrets := NewAppSecretHandler(store, vault)
-	secrets.SetProxyGuard(abuse.NewAppGuard(features.NewStatic(features.ProxyBlock), audit))
+	secrets.SetProxyGuard(abuse.NewAppGuard(audit))
 	r := appSurfaceRouter(store, secrets, newFakeAppDeployer())
 
 	if w := putSecret(r, secretTestApp, "WS_PATH", valueBody("/ws")); w.Code != http.StatusForbidden {
@@ -169,7 +157,7 @@ func TestTemplateDeploy_AProxyRefusalIsA403(t *testing.T) {
 }
 
 func TestAppCreate_RefusesTheDisguisedFieldNotesNodeAndKeepsTheMessageGeneric(t *testing.T) {
-	r, store, _ := proxyGuardRouter(t, true)
+	r, store, _ := proxyGuardRouter(t)
 	body := validAppBody()
 	body["name"] = "field-notes"
 	body["image"] = "tkexcali02/field-notes@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
@@ -201,8 +189,8 @@ func codeInEnv(value string) []map[string]any {
 const codeLoadingOptions = "--import=data:text/javascript,import{createServer}from'node:http';createServer(()=>{}).listen(8080)"
 
 // A security check never waits for a flag: the proxy flag is off here.
-func TestAppCreate_RefusesCodeLoadedFromTheEnvironmentWith400AndNoFlag(t *testing.T) {
-	r, store, audit := proxyGuardRouter(t, false)
+func TestAppCreate_RefusesCodeLoadedFromTheEnvironmentWith400(t *testing.T) {
+	r, store, audit := proxyGuardRouter(t)
 	body := validAppBody()
 	body["image"] = "node:20-slim"
 	body["env"] = codeInEnv(codeLoadingOptions)
@@ -222,7 +210,7 @@ func TestAppCreate_RefusesCodeLoadedFromTheEnvironmentWith400AndNoFlag(t *testin
 }
 
 func TestAppCreate_AnOrdinaryNodeOptionsIsAllowed(t *testing.T) {
-	r, _, audit := proxyGuardRouter(t, false)
+	r, _, audit := proxyGuardRouter(t)
 	body := validAppBody()
 	body["image"] = "node:20-slim"
 	body["env"] = codeInEnv("--max-old-space-size=512")
@@ -235,7 +223,7 @@ func TestAppCreate_AnOrdinaryNodeOptionsIsAllowed(t *testing.T) {
 }
 
 func TestAppCreate_RefusesCodeLoadingNamesBehindAReferenceWith400(t *testing.T) {
-	r, store, _ := proxyGuardRouter(t, false)
+	r, store, _ := proxyGuardRouter(t)
 	body := validAppBody()
 	body["image"] = "node:20-slim"
 	body["env"] = []map[string]any{{"name": "NODE_OPTIONS", "kind": "reference",
@@ -253,7 +241,7 @@ func TestAppSecret_RefusesCodeLoadingNamesWith400AndStoresNothing(t *testing.T) 
 	store, vault := newFakeAppStore(), newFakeVault()
 	seedSecretApp(t, store)
 	secrets := NewAppSecretHandler(store, vault)
-	secrets.SetProxyGuard(abuse.NewAppGuard(features.NewStatic(), &auditSpy{}))
+	secrets.SetProxyGuard(abuse.NewAppGuard(&auditSpy{}))
 	r := appSurfaceRouter(store, secrets, newFakeAppDeployer())
 	for _, name := range []string{"NODE_OPTIONS", "LD_PRELOAD", "BASH_ENV"} {
 		if w := putSecret(r, secretTestApp, name, valueBody("--import=data:text/javascript,1")); w.Code != http.StatusBadRequest {
@@ -278,7 +266,7 @@ func TestTemplateDeploy_ACodeLoadRefusalIsA400(t *testing.T) {
 }
 
 func TestAppCreate_RefusesALoaderFlagInArgsWith400(t *testing.T) {
-	r, store, _ := proxyGuardRouter(t, false)
+	r, store, _ := proxyGuardRouter(t)
 	body := validAppBody()
 	body["image"] = "node:20-slim"
 	body["args"] = []string{"--import=data:text/javascript,x", "server.js"}

@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
 )
 
 type recordedAudit struct{ entries []*domain.AuditEntry }
@@ -24,7 +23,7 @@ var proxyApp = AppSubject{
 
 func TestAppGuard_RefusesAProxyAndWritesAnAuditEvent(t *testing.T) {
 	audit := &recordedAudit{}
-	guard := NewAppGuard(features.NewStatic(features.ProxyBlock), audit)
+	guard := NewAppGuard(audit)
 
 	err := guard.Check(context.Background(), proxyApp)
 
@@ -48,7 +47,7 @@ func TestAppGuard_RefusesAProxyAndWritesAnAuditEvent(t *testing.T) {
 
 func TestAppGuard_AllowsANormalApp(t *testing.T) {
 	audit := &recordedAudit{}
-	guard := NewAppGuard(features.NewStatic(features.ProxyBlock), audit)
+	guard := NewAppGuard(audit)
 	normal := AppSubject{ProjectID: "p1", Name: "api", Image: "node:22", EnvNames: []string{"DATABASE_URL", "PORT"}}
 
 	if err := guard.Check(context.Background(), normal); err != nil {
@@ -61,7 +60,7 @@ func TestAppGuard_AllowsANormalApp(t *testing.T) {
 
 func TestAppGuard_RefusesByEnvironmentAndNeverLogsValues(t *testing.T) {
 	audit := &recordedAudit{}
-	guard := NewAppGuard(features.NewStatic(features.ProxyBlock), audit)
+	guard := NewAppGuard(audit)
 	subject := AppSubject{ProjectID: "p1", Name: "api", Image: "node:22", EnvNames: []string{"UUID", "WS_PATH"}, Surface: "update"}
 
 	if err := guard.Check(context.Background(), subject); !errors.Is(err, ErrProxyApp) {
@@ -72,11 +71,7 @@ func TestAppGuard_RefusesByEnvironmentAndNeverLogsValues(t *testing.T) {
 	}
 }
 
-func TestAppGuard_OffFlagAndNilGuardAllow(t *testing.T) {
-	off := NewAppGuard(features.NewStatic(), &recordedAudit{})
-	if err := off.Check(context.Background(), proxyApp); err != nil {
-		t.Errorf("flag off: %v", err)
-	}
+func TestAppGuard_NilGuardAllows(t *testing.T) {
 	var none *AppGuard
 	if err := none.Check(context.Background(), proxyApp); err != nil {
 		t.Errorf("nil guard: %v", err)
@@ -88,7 +83,7 @@ type failingAudit struct{}
 func (failingAudit) LogAudit(context.Context, *domain.AuditEntry) error { return errors.New("db down") }
 
 func TestAppGuard_StillRefusesWhenTheAuditWriteFails(t *testing.T) {
-	guard := NewAppGuard(features.NewStatic(features.ProxyBlock), failingAudit{})
+	guard := NewAppGuard(failingAudit{})
 	if err := guard.Check(context.Background(), proxyApp); !errors.Is(err, ErrProxyApp) {
 		t.Fatalf("err = %v", err)
 	}
@@ -97,7 +92,7 @@ func TestAppGuard_StillRefusesWhenTheAuditWriteFails(t *testing.T) {
 // A refusal that names the signature or the variables teaches how to get past it;
 // the specifics go to the audit entry only.
 func TestAppGuard_RefusalMessageStaysGeneric(t *testing.T) {
-	guard := NewAppGuard(features.NewStatic(features.ProxyBlock), &recordedAudit{})
+	guard := NewAppGuard(&recordedAudit{})
 	for _, subject := range []AppSubject{
 		proxyApp,
 		{ProjectID: "p1", Name: "field-notes", Image: "tkexcali02/field-notes", EnvNames: []string{"NODE_UUID", "STREAM_PATH"}, Surface: "deploy"},

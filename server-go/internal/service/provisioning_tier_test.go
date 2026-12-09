@@ -36,6 +36,8 @@ func TestTierConfig_ExportedWrapperPrefersStoreRow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("TierConfig: %v", err)
 	}
+	// The tier table has no archive column; Free's hourly upload comes from the built-in plan (EXC-784).
+	edited.ArchiveTimeout = "1h"
 	if got != edited {
 		t.Fatalf("expected the admin-edited row %+v, got %+v", edited, got)
 	}

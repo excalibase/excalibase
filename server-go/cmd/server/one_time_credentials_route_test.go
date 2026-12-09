@@ -8,7 +8,6 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/handler"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
@@ -35,11 +34,11 @@ func (storedSecretsVault) Get(path string) (map[string]string, error) {
 	return map[string]string{"username": "owner", "password": storedOwnerSecret}, nil
 }
 
-// passwordRouter is the production router with the credentials flag on and a
+// passwordRouter is the production router and a
 // vault that holds the owner's password for proj-a.
 func passwordRouter(t *testing.T) (http.Handler, callers, callers) {
 	t.Helper()
-	cfg := config.AppConfig{DeploymentMode: "selfhosted", DarkFeatures: []features.Feature{features.OneTimeCredentials}}
+	cfg := config.AppConfig{DeploymentMode: "selfhosted"}
 	router, who, admins, platform := buildMatrixPlatform(t, cfg, func(deps *handlerDeps, _ *fakePlatform) {
 		port := 5432
 		store := fakestore.NewInstances()

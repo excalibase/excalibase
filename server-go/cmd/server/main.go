@@ -433,7 +433,7 @@ func runServer(cfg config.AppConfig) {
 	defer stopAppRollouts()
 	wireEgressCap(cfg, sqlStore, deps.appDeploySvc, deps.emailSender)
 	defer startFreeLimitSweeper(cfg, sqlStore, deps.appDeploySvc, deps.fnHandler)()
-	stopImageWatcher := startImageWatcher(cfg, deps.features, sqlStore, deps.appDeploySvc)
+	stopImageWatcher := startImageWatcher(cfg, sqlStore, deps.appDeploySvc)
 	defer stopImageWatcher()
 	stopCrashGuard := startCrashGuard(cfg, sqlStore, store, k8sClient, deps)
 	defer stopCrashGuard()
@@ -1088,7 +1088,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		storageBudgetH:        handler.NewStorageBudgetHandler(a.budget),
 		appSecretHandler:      newAppSecretHandler(cfg, sqlStore, vc),
 		appDeploySvc:          appDeploySvc,
-		appDeployHandler:      newAppDeployHandler(appDeploySvc, cfg.Features(), cfg.DeployWait),
+		appDeployHandler:      newAppDeployHandler(appDeploySvc, cfg.DeployWait),
 		registryCredHandler:   newRegistryCredentialHandler(registryCreds),
 		appLogHandler: handler.NewAppLogHandler(service.NewAppLogService(
 			apphost.NewPostgresAppStore(sqlStore.DB()), store, appRuntime)),

@@ -154,7 +154,7 @@ func startIdlePauseScheduler(
 			DashboardURL: studioURL(cfg),
 		}),
 	})
-	if reader := mysqlIdleActivity(cfg, provSvc.MySQLWorkReader()); reader != nil {
+	if reader := mysqlIdleActivity(provSvc.MySQLWorkReader()); reader != nil {
 		scheduler.SetEngineActivity(domain.MySQL, reader, sqlStore)
 	}
 	scheduler.Start(context.Background())
@@ -203,7 +203,6 @@ func buildProvisioningService(a provisioningServiceArgs) (*service.ProvisioningS
 	provSvc.SetOrgStore(sqlStore)
 	provSvc.SetRestoredSettings(sqlStore)
 	provSvc.SetMigrationHistory(migrationHistory)
-	provSvc.AllowMySQLCreation(mysqlCreationAllowed(cfg))
 	provSvc.SetQueryStats(queryStatsOn(cfg))
 	provSvc.SetTierStore(sqlStore)
 	provSvc.SetStorageClassPolicy(cfg.TenantStorageClassPolicy())
@@ -414,19 +413,12 @@ func buildK8sFactory(cfg config.AppConfig, k8sClient k8s.KubeClient) *provisione
 }
 
 // mysqlIdleActivity is what the idle sweep judges MySQL projects by: their
-// clients' work read from mysqld (EXC-588, EXC-592), behind the mysql feature.
-// Without it MySQL projects are never paused for idleness.
-func mysqlIdleActivity(cfg config.AppConfig, mysql service.MySQLWorkReader) service.EngineActivityReader {
-	if mysql == nil || !mysqlCreationAllowed(cfg) {
+// clients' work read from mysqld (EXC-588, EXC-592).
+func mysqlIdleActivity(mysql service.MySQLWorkReader) service.EngineActivityReader {
+	if mysql == nil {
 		return nil
 	}
 	return service.NewMySQLEngineActivity(mysql)
-}
-
-// mysqlCreationAllowed is the mysql feature: whether new MySQL projects may be
-// created. Existing ones are paused, resumed and deleted either way.
-func mysqlCreationAllowed(cfg config.AppConfig) bool {
-	return features.Enabled(context.Background(), cfg.Features(), features.MySQL)
 }
 
 // Teardown wait budget. CNPG finalizers plus PVC release routinely take a

@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"testing"
-
-	"github.com/excalibase/provisioning-poc/internal/features"
 )
 
 func argsApp(args []string, env map[string]string, opaque []string, mounts ...string) AppSubject {
@@ -16,7 +14,7 @@ func argsApp(args []string, env map[string]string, opaque []string, mounts ...st
 }
 
 func TestAppGuard_RefusesEnvExpandedIntoArgs(t *testing.T) {
-	guard := NewAppGuard(features.NewStatic(), &recordedAudit{})
+	guard := NewAppGuard(&recordedAudit{})
 	payload := "--import=data:text/javascript,x"
 	refused := map[string]AppSubject{
 		"literal in args":      argsApp([]string{"node", "$(A)", "server.js"}, map[string]string{"A": payload}, nil),
@@ -56,7 +54,7 @@ func TestAppGuard_RefusesEnvExpandedIntoArgs(t *testing.T) {
 }
 
 func TestAppGuard_WritablePathsIncludeRunCacheAndDiskMounts(t *testing.T) {
-	guard := NewAppGuard(features.NewStatic(), &recordedAudit{})
+	guard := NewAppGuard(&recordedAudit{})
 	for name, subject := range map[string]AppSubject{
 		"var run":      argsApp([]string{"node", "--require=/var/run/x.js"}, nil, nil),
 		"var cache":    argsApp([]string{"node", "--require=/var/cache/x.js"}, nil, nil),
@@ -187,7 +185,7 @@ func TestLoadsCode_FourthReviewNamesAndPaths(t *testing.T) {
 }
 
 func TestAppGuard_RelativePathsReachTheDisk(t *testing.T) {
-	guard := NewAppGuard(features.NewStatic(), &recordedAudit{})
+	guard := NewAppGuard(&recordedAudit{})
 	for name, subject := range map[string]AppSubject{
 		"node dot slash": argsApp([]string{"node", "--require", "./data/x.js"}, nil, nil, "/app/data"),
 		"node dot dot":   argsApp([]string{"node", "--require=../x.js"}, nil, nil, "/app/data"),
@@ -253,7 +251,7 @@ func TestLoadsCode_ThirdRoundNamesJSONAndRelativePaths(t *testing.T) {
 }
 
 func TestAppGuard_RelativeEntriesWithADisk(t *testing.T) {
-	guard := NewAppGuard(features.NewStatic(), &recordedAudit{})
+	guard := NewAppGuard(&recordedAudit{})
 	disk := []string{"/app/data"}
 	for name, env := range map[string]map[string]string{
 		"preload":        {"LD_PRELOAD": "data/x.so"},

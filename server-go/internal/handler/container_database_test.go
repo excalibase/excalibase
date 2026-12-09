@@ -48,6 +48,7 @@ func newContainerAddFixture(t *testing.T, role string) *containerAddFixture {
 	}
 	mock := k8s.NewMockClient()
 	mock.WildcardPodReady = true
+	mock.AutoReconcileClusters = true
 	orgs := fakestore.NewOrgs()
 	orgs.AddOrg(containerOrg, domain.Free)
 	orgs.AddMember(containerOrg, containerUser, role)

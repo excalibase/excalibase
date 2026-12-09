@@ -1453,15 +1453,15 @@ Stock `nginx` starts under the read-only root, because its cache and pid paths a
 
 ## 6.5b. WAL archive guards (EXC-784)
 
-Two guards, both **on unless switched off** (`FEATURE_WALARCHIVEALERT=false`, `FEATURE_FREEWALUPLOAD=false`), on Kubernetes and on a single host.
+Two guards, both always on (their `FEATURE_WALARCHIVEALERT` and `FEATURE_FREEWALUPLOAD` switches were removed in EXC-902; a value set for either is ignored), on Kubernetes and on a single host.
 
 **Archive alerts.** A database whose CloudNativePG `ContinuousArchiving` condition has been False for `EXCALIBASE_WAL_ARCHIVE_ALERT_AFTER` (default `30m`) raises a platform alert, metric `wal.archiving:<namespace>/<cluster>`, severity CRITICAL. A project whose backup credential renewal fails on every pass for the same time raises `backup.renewal:<project>`. Both go through the same path as the pod-pressure alerts (EXC-747): the platform alerts table (the admin alerts list) and an email to every verified platform admin when a mailer is configured: one mail per kind of alert (`backup.renewal`, `wal.archiving`, `wal.shipping`, `wal.monitor`) per hour, listing every affected project, so one shared cause is one mail while each project keeps its own alert row. Alerts of a kind raised close together are batched for 30 seconds; one raised inside the hour after a mail waits for the next mail of its kind, sent when the hour is up, so none is dropped, and an alert that has resolved by the time that mail goes out is left out of it (read once per mail; if the alerts table cannot be read at that moment, every queued alert is listed). Mail still queued when the process exits (inside that window, or waiting out the hour) is lost; the alert rows remain, and the alerts list is the source of truth. They resolve by themselves. A paused (hibernated) cluster never alerts: nothing runs and its last backup stays valid. On a single host, closed WAL waits in the project's container until the one-minute sweep ships it, so a store that refuses uploads fills that container's disk; a project whose shipping fails on every pass for the same time raises `wal.shipping:<project>` (paused projects are not swept and never alert).
 
-**Free uploads hourly.** Free databases get `archive_timeout = 1h`; Standard and Enterprise keep the operator's 5 minutes. An idle database otherwise writes a 16 MB segment every 5 minutes (about 4.6 GB a day) that fills a 5Gi disk within days if uploads fail. The cost: if a Free database's disk is destroyed, up to an hour of writes can be lost. New Free clusters get the setting at creation; existing ones get it on the next platform reconcile pass (at startup and every 10 minutes, no restart: `archive_timeout` reloads). On a single host the bootstrap organization is on Free, so every project there gets it unless `FEATURE_FREEWALUPLOAD=false`; a new Free container is started with it, and the same reconcile pass reads each running Free container's `archive_timeout` and reloads it when it differs (no restart); a restored or major-upgraded project, which comes back on 5 minutes, and a paused project after it resumes are corrected by that pass too. A project moved to another plan loses it with the plan change (Kubernetes). To undo, set `FEATURE_FREEWALUPLOAD=false`: the same reconcile pass then removes `archive_timeout` from every Kubernetes cluster (the operator's 5 minutes returns) and sets single-host containers back to `5min` explicitly (a `RESET` would leave Postgres' own 0, which never closes a quiet segment). No manual step. The reconcile skips projects still being provisioned or failed, which have no cluster yet.
+**Free uploads hourly.** Free databases get `archive_timeout = 1h`; Standard and Enterprise keep the operator's 5 minutes. An idle database otherwise writes a 16 MB segment every 5 minutes (about 4.6 GB a day) that fills a 5Gi disk within days if uploads fail. The cost: if a Free database's disk is destroyed, up to an hour of writes can be lost. New Free clusters get the setting at creation; existing ones get it on the next platform reconcile pass (at startup and every 10 minutes, no restart: `archive_timeout` reloads). On a single host the bootstrap organization is on Free, so every project there gets it; a new Free container is started with it, and the same reconcile pass reads each running Free container's `archive_timeout` and reloads it when it differs (no restart); a restored or major-upgraded project, which comes back on 5 minutes, and a paused project after it resumes are corrected by that pass too. A project moved to another plan loses it with the plan change (Kubernetes). The reconcile skips projects still being provisioned or failed, which have no cluster yet.
 
 ## 6.5c. App and function database login (EXC-765)
 
-Customer apps and functions connect with `excalibase_runtime`, not the project owner's login (**on unless switched off**, `FEATURE_APPRUNTIMELOGIN=false`, on Kubernetes and on a single host). On Postgres 16 and later the owner holds `CREATEROLE`, so code that held its password could create or alter logins, which breaks the rule that no credential does more than its creator.
+Customer apps and functions connect with `excalibase_runtime`, not the project owner's login (always, on Kubernetes and on a single host; the `FEATURE_APPRUNTIMELOGIN` switch was removed in EXC-902). On Postgres 16 and later the owner holds `CREATEROLE`, so code that held its password could create or alter logins, which breaks the rule that no credential does more than its creator.
 
 - **Postgres.** `excalibase_runtime` is `LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS`. It inherits the owner's and `excalibase_app`'s rights over objects (DML, DDL on their tables, sequences, schemas) but not their attributes; from Postgres 16 the memberships carry `SET FALSE`, so it cannot `SET ROLE` to either. `excalibase.create_role`, `alter_role_password` and `drop_role` also refuse any session that is not the owner's (`session_user`), which is what keeps a member of the owner role on Postgres 15 out of them. Tables it creates are shared with the owner, `excalibase_app` and the reader through default privileges.
 - **MySQL.** `excalibase_runtime` holds `ALL PRIVILEGES` on the project database and nothing global: no `CREATE USER`, `GRANT OPTION` or `SUPER` (the owner's `admin` has none either). Database grants name the database with `_` and `%` escaped, since an unescaped `aut_` matched `auth`; the reconcile sets the grants again once for an older project whose name holds one, and the names `auth`, `excalibase`, `excalibase_*`, `mysql`, `sys`, `information_schema` and `performance_schema` are refused.
@@ -1472,7 +1472,7 @@ Customer apps and functions connect with `excalibase_runtime`, not the project o
 
 ## 6.5d. Function pages served as plain text (EXC-810)
 
-A function answer typed `text/html`, `application/xhtml+xml` or `image/svg+xml` is served as `text/plain` on the shared API origin (**on unless switched off**, `FEATURE_FUNCTIONHTMLGUARD=false`, on Kubernetes and on a single host), so a fake login page cannot be served from the platform's own host. Functions have no custom domain, so there is no pass-through. Details and the cases covered: `docs/functions-response-headers.md`. Customers host pages as apps or sites.
+A function answer typed `text/html`, `application/xhtml+xml` or `image/svg+xml` is served as `text/plain` on the shared API origin (always, on Kubernetes and on a single host; the `FEATURE_FUNCTIONHTMLGUARD` switch was removed in EXC-902), so a fake login page cannot be served from the platform's own host. Functions have no custom domain, so there is no pass-through. Details and the cases covered: `docs/functions-response-headers.md`. Customers host pages as apps or sites.
 
 ## 6.5f. Previews of apps: variables and network (EXC-660, `FEATURE_APPPREVIEWS`, off by default)
 
@@ -1546,8 +1546,7 @@ Provisioning also needs `S3_PUBLIC_URL` (what Studio shows clients), `STORAGE_IN
 
 ## 6.6. Project database credential rotation
 
-**Passwords are shown once (`FEATURE_ONETIMECREDENTIALS`, on by default, EXC-759).** With the
-flag on, a database owner password is returned only by the call that sets it:
+**Passwords are shown once (EXC-759; the `FEATURE_ONETIMECREDENTIALS` switch was removed in EXC-902).** A database owner password is returned only by the call that sets it:
 `POST /api/provision` and `POST /api/provision/{id}/database` accept an
 optional `password` (16 to 128 characters; blank generates one) and return it
 once; `POST .../credentials/rotate` takes an optional `{"password": ...}` and
@@ -1555,8 +1554,7 @@ returns the new one once. `GET .../credentials` carries no password at all (the
 owner's or the read-only login's) and its `connectionUrl` holds `<password>`.
 The engine, functions, backups, the watcher and app deploys read the vault
 directly and are not affected. A project created before the flag has no way to
-read its password back: reset it. The flag is on unless
-`FEATURE_ONETIMECREDENTIALS=false` is set, on Kubernetes and on a single host.
+read its password back: reset it. This holds on Kubernetes and on a single host.
 
 `POST /api/provision/{id}/credentials/rotate` replaces the passwords of every
 platform role filed under `projects/{id}/credentials/` — `auth_admin`, then

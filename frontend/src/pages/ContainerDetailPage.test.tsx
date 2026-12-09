@@ -105,7 +105,7 @@ function renderPage(scenario: Scenario) {
       return Promise.resolve({
         data: {
           deploymentMode: 'cloud', appHosting: true, customDomains: true,
-          features: scenario.features ?? { mcp: true, pipeline: true },
+          features: scenario.features ?? {},
         },
       } as never);
     if (url === '/projects/proj-1/apps/app-1/domains/')
@@ -223,12 +223,6 @@ describe('ContainerDetailPage', () => {
       'href',
       '/project/proj-1/containers/app-1/pipeline',
     );
-  });
-
-  test('with the pipeline dark there is no pipeline link, and deploy stays', async () => {
-    renderPage({ deploys: [], features: { mcp: true, pipeline: false } });
-    expect(await screen.findByRole('button', { name: /^deploy$/i })).toBeInTheDocument();
-    expect(screen.queryByTestId('pipeline-link')).not.toBeInTheDocument();
   });
 
   test('shows the arguments a container is started with, as written', async () => {

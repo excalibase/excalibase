@@ -13,7 +13,6 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
 	"github.com/excalibase/provisioning-poc/internal/service"
@@ -27,7 +26,7 @@ const (
 	passwordMember = `,"password":"` + chosenPassword + `"`
 )
 
-func oneTimeProvisionRouter(t *testing.T, flagOn bool) chi.Router {
+func oneTimeProvisionRouter(t *testing.T) chi.Router {
 	t.Helper()
 	mock := k8s.NewMockClient()
 	mock.WildcardPodReady = true
@@ -38,9 +37,6 @@ func oneTimeProvisionRouter(t *testing.T, flagOn bool) chi.Router {
 	withBackupTarget(t, svc)
 	svc.SetOrgStore(orgs)
 	svc.SetBackgroundRunner(func(func()) {})
-	if flagOn {
-		svc.SetFeatures(features.NewStatic(features.OneTimeCredentials))
-	}
 	h := NewProvisioningHandler(svc, &owningOrgStore{})
 	r := chi.NewRouter()
 	r.Use(func(next http.Handler) http.Handler {
@@ -65,7 +61,7 @@ func createdBody(t *testing.T, w *httptest.ResponseRecorder) map[string]any {
 }
 
 func TestCreateReturnsAGeneratedPasswordOnce(t *testing.T) {
-	r := oneTimeProvisionRouter(t, true)
+	r := oneTimeProvisionRouter(t)
 	body := createdBody(t, postProvision(r, strings.Replace(oneTimeBodyFmt, "%s", "", 1), "respond-async"))
 	password, _ := body["password"].(string)
 	if len(password) < 16 {
@@ -74,7 +70,7 @@ func TestCreateReturnsAGeneratedPasswordOnce(t *testing.T) {
 }
 
 func TestCreateReturnsTheChosenPasswordAndRefusesAWeakOne(t *testing.T) {
-	r := oneTimeProvisionRouter(t, true)
+	r := oneTimeProvisionRouter(t)
 	body := createdBody(t, postProvision(r, strings.Replace(oneTimeBodyFmt, "%s", passwordMember, 1), "respond-async"))
 	if body["password"] != chosenPassword {
 		t.Errorf("create returned %v, want the chosen password", body["password"])
@@ -82,14 +78,6 @@ func TestCreateReturnsTheChosenPasswordAndRefusesAWeakOne(t *testing.T) {
 	weak := postProvision(r, strings.Replace(oneTimeBodyFmt, "%s", `,"password":"short"`, 1), "respond-async")
 	if weak.Code != http.StatusBadRequest || strings.Contains(weak.Body.String(), "short\"") && strings.Contains(weak.Body.String(), `"password"`) {
 		t.Errorf("weak password: %d %s, want 400 that does not echo it", weak.Code, weak.Body.String())
-	}
-}
-
-func TestCreateWithTheFlagOffNeitherReturnsNorAcceptsAPassword(t *testing.T) {
-	r := oneTimeProvisionRouter(t, false)
-	body := createdBody(t, postProvision(r, strings.Replace(oneTimeBodyFmt, "%s", "", 1), "respond-async"))
-	if _, has := body["password"]; has {
-		t.Errorf("flag off, yet create returned a password: %v", body)
 	}
 }
 
@@ -102,15 +90,11 @@ func (acceptingVerifier) VerifyRole(context.Context, *domain.DatabaseInstance, s
 const oneTimeRotProject = "rot-proj"
 
 func rotateRouter(t *testing.T, audit *recordingAudit) (chi.Router, *fakeVault) {
-	return rotateRouterWithFlag(t, audit, true)
-}
-
-func rotateRouterWithFlag(t *testing.T, audit *recordingAudit, flagOn bool) (chi.Router, *fakeVault) {
-	return rotateRouterSeeded(t, audit, flagOn, nil)
+	return rotateRouterSeeded(t, audit, nil)
 }
 
 // rotateRouterSeeded is the rotation router after seed has added to the project's store and vault.
-func rotateRouterSeeded(t *testing.T, audit *recordingAudit, flagOn bool, seed func(*inMemoryInstanceStore, *fakeVault)) (chi.Router, *fakeVault) {
+func rotateRouterSeeded(t *testing.T, audit *recordingAudit, seed func(*inMemoryInstanceStore, *fakeVault)) (chi.Router, *fakeVault) {
 	t.Helper()
 	mock := k8s.NewMockClient()
 	mock.ExecOutput["org1-rot-proj/rot-proj-postgres-1"] = "ALTER ROLE"
@@ -131,9 +115,6 @@ func rotateRouterSeeded(t *testing.T, audit *recordingAudit, flagOn bool, seed f
 	svc := service.NewProvisioningService(store, provisioner.NewFactory(provisioner.NewPostgreSQLProvisioner(mock, "")), mock)
 	svc.SetVault(vault)
 	svc.SetCredentialVerifier(acceptingVerifier{})
-	if flagOn {
-		svc.SetFeatures(features.NewStatic(features.OneTimeCredentials))
-	}
 	h := NewProvisioningHandler(svc, nil)
 	if audit != nil {
 		h.SetAuditLog(audit)
@@ -191,13 +172,6 @@ func TestRotateToAChosenPasswordAndRefusesAWeakOne(t *testing.T) {
 	}
 }
 
-func TestResetRefusesAChosenPasswordWhileTheFlagIsOff(t *testing.T) {
-	r, _ := rotateRouterWithFlag(t, nil, false)
-	if w := rotatePost(r, `{"password":"`+chosenPassword+`"}`); w.Code != http.StatusBadRequest {
-		t.Errorf("status %d, want 400", w.Code)
-	}
-}
-
 func TestResetAnswers400ForAnUnreadableBodyAnd409ForAnUnfinishedReset(t *testing.T) {
 	r, vault := rotateRouter(t, nil)
 	if w := rotatePost(r, `{"password":`); w.Code != http.StatusBadRequest {
@@ -210,13 +184,9 @@ func TestResetAnswers400ForAnUnreadableBodyAnd409ForAnUnfinishedReset(t *testing
 	}
 }
 
-func TestCreateRefusesAChosenPasswordWithNoDatabaseOrWithTheFlagOff(t *testing.T) {
-	withDatabase := strings.Replace(oneTimeBodyFmt, "%s", passwordMember, 1)
-	if w := postProvision(oneTimeProvisionRouter(t, false), withDatabase, "respond-async"); w.Code != http.StatusBadRequest {
-		t.Errorf("flag off: %d %s", w.Code, w.Body.String())
-	}
+func TestCreateRefusesAChosenPasswordWithNoDatabase(t *testing.T) {
 	noDatabase := `{"projectName":"fresh","orgId":"org1","noDatabase":true` + passwordMember + `}`
-	if w := postProvision(oneTimeProvisionRouter(t, true), noDatabase, "respond-async"); w.Code != http.StatusBadRequest {
+	if w := postProvision(oneTimeProvisionRouter(t), noDatabase, "respond-async"); w.Code != http.StatusBadRequest {
 		t.Errorf("no database: %d %s", w.Code, w.Body.String())
 	}
 }
@@ -244,7 +214,7 @@ func TestCreatingAReadLoginIsAudited(t *testing.T) {
 // answer and in the audit log, and never reads as a plain success.
 func TestRotateNamesAndAuditsAReplicaWhoseReadOnlyLoginWasNotRefiled(t *testing.T) {
 	audit := &recordingAudit{}
-	r, _ := rotateRouterSeeded(t, audit, true, func(store *inMemoryInstanceStore, vault *fakeVault) {
+	r, _ := rotateRouterSeeded(t, audit, func(store *inMemoryInstanceStore, vault *fakeVault) {
 		vault.data["projects/rot-proj/credentials/excalibase_reader"] = map[string]string{"username": "excalibase_reader", "password": "old-reader"}
 		store.insts["rot-rep"] = &domain.DatabaseInstance{ProjectID: "rot-rep", OrgID: "org1", Status: "ACTIVE", DBType: domain.PostgreSQL,
 			Kind: domain.KindReadReplica, SourceProjectID: oneTimeRotProject}
@@ -270,7 +240,7 @@ func TestRotateNamesAndAuditsAReplicaWhoseReadOnlyLoginWasNotRefiled(t *testing.
 // Replicas that could not be listed are said in the answer and the audit log, as a flag with no list.
 func TestRotateSaysSoWhenTheReplicasCouldNotBeChecked(t *testing.T) {
 	audit := &recordingAudit{}
-	r, _ := rotateRouterSeeded(t, audit, true, func(store *inMemoryInstanceStore, vault *fakeVault) {
+	r, _ := rotateRouterSeeded(t, audit, func(store *inMemoryInstanceStore, vault *fakeVault) {
 		vault.data["projects/rot-proj/credentials/excalibase_reader"] = map[string]string{"username": "excalibase_reader", "password": "old-reader"}
 		store.findReplicasErr = errors.New("store down")
 	})

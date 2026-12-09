@@ -11,7 +11,6 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/handler"
 	"github.com/excalibase/provisioning-poc/internal/service"
 )
@@ -87,7 +86,7 @@ func TestPromotePreviewDescribesTheReplicaTheRealListRouteGives(t *testing.T) {
 			c = candidate
 		}
 	}
-	h := newHarness(t, c, features.MCPConfirm)
+	h := newHarness(t, c)
 	out := structured(t, callTool(t, h.connect(writeCaller()), c.tool, c.args))
 	text := realJSON(out, nil)
 	for _, want := range []string{"reports", "2048 bytes", "1.5 seconds", "behind what it received"} {

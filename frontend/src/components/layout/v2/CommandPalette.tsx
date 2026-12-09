@@ -4,7 +4,7 @@ import { Command } from 'cmdk';
 import { BookOpen, Database, Compass } from 'lucide-react';
 import { useMyProjects, useCurrentOrg } from '../../../hooks/useMemberOrgs';
 import { sectionLabel, visibleNavItems, visibleProjectNav, type NavCapabilities } from '../navigation';
-import { useAppHostingEnabled, useFeatureEnabled, useFeatures, useSitesEnabled } from '../../../hooks/useDeploymentMode';
+import { useAppHostingEnabled, useFeatures, useSitesEnabled } from '../../../hooks/useDeploymentMode';
 import { useInstance } from '../../../hooks/useProvisioning';
 import { useProjectIsDocumentDB } from '../../../hooks/useDocuments';
 import { isMySQLProject } from '../../../utils/engine';
@@ -45,15 +45,14 @@ export function CommandPalette({ open, onOpenChange }: { readonly open: boolean;
   const { data: projects } = useMyProjects();
   const { org } = useCurrentOrg();
   const { enabled: appHosting } = useAppHostingEnabled();
-  const { enabled: mcp } = useFeatureEnabled('mcp');
   const { enabled: sites } = useSitesEnabled();
   const { data: project } = useInstance(projectId ?? '');
   const { data: documentDb = false } = useProjectIsDocumentDB(projectId ?? '');
   const features = useFeatures();
   const platformStaff = useAuthStore((s) => s.user?.role === 'platform_admin' || s.user?.role === 'platform_operator');
   const pages = useMemo(
-    () => projectPages(projectId, { appHosting, mcp, sites, postgres: !isMySQLProject(project), platformStaff }, documentDb, features),
-    [projectId, appHosting, mcp, sites, project, platformStaff, documentDb, features],
+    () => projectPages(projectId, { appHosting, sites, postgres: !isMySQLProject(project), platformStaff }, documentDb, features),
+    [projectId, appHosting, sites, project, platformStaff, documentDb, features],
   );
 
   useEffect(() => {

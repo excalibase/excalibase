@@ -22,7 +22,7 @@ func sdkKeyRouteCases() []routeCase {
 				f.on(http.MethodGet, projectsA+"/sdk-keys/", 200, listedKeys())
 				f.on(http.MethodDelete, projectsA+"/sdk-keys/7", 204, ``)
 			},
-			expect: []string{"GET " + projectsA + "/sdk-keys/", "DELETE " + projectsA + "/sdk-keys/7"},
+			expect: []string{"GET " + projectsA + "/sdk-keys/", "GET " + projectsA + "/access/", "DELETE " + projectsA + "/sdk-keys/7"},
 			check: func(t *testing.T, _ []recordedCall, out map[string]any) {
 				if out["revoked"] != float64(7) || out["keyPrefix"] != "esk_pub_ab12" {
 					t.Errorf("out = %v", out)

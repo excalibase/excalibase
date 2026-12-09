@@ -34,7 +34,6 @@ var darkTools = map[string]features.Feature{
 	"set_app_preview_mode":       features.AppPreviews,
 	"remove_app_preview":         features.AppPreviews,
 	"invoke_function":            features.FunctionInvoke,
-	"set_bucket_access":          features.AppStorage,
 	"connect_app_repo":           features.AppGitBuilds,
 	"rebuild_app":                features.AppGitBuilds,
 	"list_app_builds":            features.AppGitBuilds,

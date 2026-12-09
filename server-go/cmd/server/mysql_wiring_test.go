@@ -9,32 +9,19 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
 )
 
 // ADR 0041, EXC-583: on Kubernetes the MySQL provisioner is always there, so
-// MySQL projects that exist are looked after; the mysql feature decides only
-// whether new ones may be created.
+// MySQL projects are looked after and may be created.
 func TestMySQLProvisionerAlwaysRegisteredOnKubernetes(t *testing.T) {
-	for _, flags := range [][]features.Feature{nil, {features.MySQL}} {
-		factory := buildK8sFactory(config.AppConfig{DarkFeatures: flags}, k8s.NewMockClient())
-		if _, ok := factory.Get(domain.MySQL); !ok {
-			t.Errorf("flags %v: no MySQL provisioner", flags)
-		}
-		if _, ok := factory.Get(domain.PostgreSQL); !ok {
-			t.Errorf("flags %v: Postgres went missing", flags)
-		}
+	factory := buildK8sFactory(config.AppConfig{}, k8s.NewMockClient())
+	if _, ok := factory.Get(domain.MySQL); !ok {
+		t.Error("no MySQL provisioner")
 	}
-}
-
-func TestMySQLCreationFollowsTheFeature(t *testing.T) {
-	if mysqlCreationAllowed(config.AppConfig{}) {
-		t.Error("MySQL creation is on with the feature off")
-	}
-	if !mysqlCreationAllowed(config.AppConfig{DarkFeatures: []features.Feature{features.MySQL}}) {
-		t.Error("MySQL creation is off with the feature on")
+	if _, ok := factory.Get(domain.PostgreSQL); !ok {
+		t.Error("Postgres went missing")
 	}
 }
 

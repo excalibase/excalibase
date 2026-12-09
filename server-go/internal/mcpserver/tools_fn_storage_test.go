@@ -24,7 +24,7 @@ func photosBucket() storagesvc.Bucket {
 	}
 }
 
-var appStorageOn = []features.Feature{features.AppStorage}
+var appStorageOn = []features.Feature{}
 
 func fnStorageRouteCases() []routeCase {
 	return []routeCase{
@@ -79,7 +79,7 @@ func routeDeleteFunctionSecret() routeCase {
 			f.on(http.MethodDelete, projectsA+"/functions/secrets/STRIPE_KEY", 200, `{"status":"deleted","key":"STRIPE_KEY"}`)
 			f.on(http.MethodGet, projectsA+"/functions/runtime/status", 200, `{"status":"healthy","healthy":true}`)
 		},
-		expect: []string{"DELETE " + projectsA + "/functions/secrets/STRIPE_KEY", "GET " + projectsA + "/functions/runtime/status"},
+		expect: []string{"GET " + projectsA + "/access/", "GET " + projectsA + "/functions/secrets", "DELETE " + projectsA + "/functions/secrets/STRIPE_KEY", "GET " + projectsA + "/functions/runtime/status"},
 		check: func(t *testing.T, _ []recordedCall, out map[string]any) {
 			if out["deleted"] != "STRIPE_KEY" || out["warning"] != nil {
 				t.Errorf("out = %v", out)
@@ -248,12 +248,12 @@ func TestDeleteFunctionSecretDoesNotSayAllIsWellWhenTheRuntimeIsNotHealthy(t *te
 		"unreadable":  {500, `{"error":"x"}`},
 	} {
 		f := newFakeRoutes()
-		f.on(http.MethodDelete, projectsA+"/functions/secrets/K", 200, `{"status":"deleted","key":"K"}`)
+		f.on(http.MethodDelete, projectsA+"/functions/secrets/STRIPE_KEY", 200, `{"status":"deleted","key":"STRIPE_KEY"}`)
 		f.on(http.MethodGet, projectsA+"/functions/runtime/status", reply.status, reply.body)
-		out := structured(t, callTool(t, session(t, f, &recordingAudit{}, writeCaller()), "delete_function_secret", map[string]any{"project_id": testProjectA, "key": "K"}))
+		out := structured(t, callConfirmed(t, session(t, f, &recordingAudit{}, writeCaller()), f, "delete_function_secret", map[string]any{"project_id": testProjectA, "key": "STRIPE_KEY"}))
 		warning, _ := out["warning"].(string)
 		want := map[string]string{"unavailable": "runtime is unavailable", "unreadable": "could not be read"}[name]
-		if out["deleted"] != "K" || !strings.Contains(warning, "redeploy") || !strings.Contains(warning, want) {
+		if out["deleted"] != "STRIPE_KEY" || !strings.Contains(warning, "redeploy") || !strings.Contains(warning, want) {
 			t.Errorf("%s: out = %v", name, out)
 		}
 	}
@@ -262,7 +262,7 @@ func TestDeleteFunctionSecretDoesNotSayAllIsWellWhenTheRuntimeIsNotHealthy(t *te
 // Anon and guest are the roles a publishable key or a visitor holds: giving them a bucket would open private files.
 func TestSetBucketAccessRefusesAnonAndGuestAndAnEmptyRuleSet(t *testing.T) {
 	settings := testSettings
-	settings.Features = features.NewStatic(features.AppStorage)
+	settings.Features = features.NewStatic()
 	f := newFakeRoutes()
 	cs := sessionWith(t, f, &recordingAudit{}, writeCaller(), settings)
 	for name, access := range map[string]any{
@@ -339,7 +339,7 @@ func invokeSession(t *testing.T, router http.Handler) *mcp.ClientSession {
 // authenticated is a token scope, not a role any token carries, so a rule for it grants nobody.
 func TestSetBucketAccessSaysWhenARoleGrantsNobody(t *testing.T) {
 	settings := testSettings
-	settings.Features = features.NewStatic(features.AppStorage)
+	settings.Features = features.NewStatic()
 	f := newFakeRoutes()
 	f.on(http.MethodPut, projectsA+"/storage/buckets/photos/access", 200, realJSON(photosBucket(), nil))
 	cs := sessionWith(t, f, &recordingAudit{}, writeCaller(), settings)

@@ -15,7 +15,7 @@ import (
 
 func TestRegistrationFilesTheRuntimeLoginWhileItsFeatureIsOn(t *testing.T) {
 	h := newRegistrationHarness(t)
-	h.svc.SetFeatures(features.NewStatic(features.AppRuntimeLogin))
+	h.svc.SetFeatures(features.NewStatic())
 	if err := h.svc.RegisterProject(context.Background(), restoredInstance(), RegistrationOptions{ResetRolePasswords: true}); err != nil {
 		t.Fatalf("RegisterProject: %v", err)
 	}
@@ -31,26 +31,12 @@ func TestRegistrationFilesTheRuntimeLoginWhileItsFeatureIsOn(t *testing.T) {
 	assertSetsVerifierOf(t, sql, roleRuntime, record["password"])
 }
 
-func TestRegistrationWithoutTheFeatureLocksAnyRuntimeLogin(t *testing.T) {
-	h := newRegistrationHarness(t)
-	if err := h.svc.RegisterProject(context.Background(), restoredInstance(), RegistrationOptions{ResetRolePasswords: true}); err != nil {
-		t.Fatalf("RegisterProject: %v", err)
-	}
-	if _, err := h.vault.Get(vaultCredentialPath(testRegProject, roleRuntime)); err == nil {
-		t.Fatal("a runtime login was filed with the feature off")
-	}
-	sql := registeredStatements(h)
-	if !strings.Contains(sql, "excalibase_runtime_lock") || strings.Contains(sql, "excalibase_runtime_role") {
-		t.Error("an unfiled runtime login is not locked")
-	}
-}
-
 // A project registered before the feature gets its login at the next reconcile
 // pass; one that has it is left alone.
 func TestReconcileProjectRoles_CreatesTheRuntimeLoginOfAnOlderProject(t *testing.T) {
 	h := newRotationHarness(t)
 	h.seedPreSchedulerCluster(t)
-	h.svc.SetFeatures(features.NewStatic(features.AppRuntimeLogin))
+	h.svc.SetFeatures(features.NewStatic())
 	// The scheduler login is already filed: only the runtime login is missing.
 	h.vault.data[rotSchedulerCurrent] = map[string]string{"host": "h.local", "port": "5432", "database": "app",
 		"username": roleScheduler, "password": testutil.FixturePassword(roleScheduler)}
@@ -81,19 +67,6 @@ func TestReconcileProjectRoles_CreatesTheRuntimeLoginOfAnOlderProject(t *testing
 	// One batched probe: auth access, platform schemas and stored verifiers (EXC-821).
 	if len(h.kube.ExecCommands) != execs+1 {
 		t.Fatalf("a second pass ran more than the one probe: %d commands", len(h.kube.ExecCommands)-execs)
-	}
-}
-
-func TestReconcileProjectRoles_LeavesTheRuntimeLoginAloneWhileItsFeatureIsOff(t *testing.T) {
-	h := newRotationHarness(t)
-	h.seedPreSchedulerCluster(t)
-	h.vault.data[rotSchedulerCurrent] = map[string]string{"host": "h.local", "port": "5432", "database": "app",
-		"username": roleScheduler, "password": testutil.FixturePassword(roleScheduler)}
-	if report := h.svc.ReconcileProjectRoles(context.Background()); report.Reconciled != 0 || len(report.Failed) != 0 {
-		t.Fatalf("report = %+v", report)
-	}
-	if _, ok := h.vault.data[vaultCredentialPath(rotProject, roleRuntime)]; ok {
-		t.Fatal("a runtime login was filed with the feature off")
 	}
 }
 
@@ -138,7 +111,7 @@ func TestMySQLRuntimeLoginRecordCarriesTheServerCAAndIsRefiledWithIt(t *testing.
 // with the CA its clients verify the server against.
 func TestProvisionMySQLFilesTheRuntimeLogin(t *testing.T) {
 	svc, store, mock := setupMySQLTest(t)
-	svc.SetFeatures(features.NewStatic(features.AppRuntimeLogin))
+	svc.SetFeatures(features.NewStatic())
 	inst := provisionMySQL(t, svc, store, "")
 	record, err := svc.vault.Get(vaultCredentialPath(inst.ProjectID, roleRuntime))
 	if err != nil || record["username"] != roleRuntime || len(record["password"]) < 32 || record["sslrootcert"] == "" || record["engine"] != "mysql" {
@@ -158,10 +131,10 @@ func TestProvisionMySQLFilesTheRuntimeLogin(t *testing.T) {
 func TestReconcileProjectRoles_CreatesTheRuntimeUserOfAnOlderMySQLProject(t *testing.T) {
 	svc, store, mock := setupMySQLTest(t)
 	inst := provisionMySQL(t, svc, store, "")
-	if _, err := svc.vault.Get(vaultCredentialPath(inst.ProjectID, roleRuntime)); err == nil {
-		t.Fatal("precondition: the project already has a runtime login")
+	// A project made before EXC-765 has none filed.
+	if err := svc.vault.Delete(vaultCredentialPath(inst.ProjectID, roleRuntime)); err != nil {
+		t.Fatal(err)
 	}
-	svc.SetFeatures(features.NewStatic(features.AppRuntimeLogin))
 	before := len(mock.ExecStdin)
 
 	report := svc.ReconcileProjectRoles(context.Background())

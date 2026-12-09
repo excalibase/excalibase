@@ -150,15 +150,10 @@ func (s *ProvisioningService) MySQLWorkReader() MySQLWorkReader {
 	return reader
 }
 
-// AllowMySQLCreation turns the creation of new MySQL projects on or off.
-func (s *ProvisioningService) AllowMySQLCreation(allowed bool) { s.mysqlCreation = allowed }
-
 // creates reports whether a new database of this engine may be created.
 func (s *ProvisioningService) creates(dbType domain.DatabaseType) bool {
-	if _, ok := s.factory.Get(dbType); !ok {
-		return false
-	}
-	return dbType != domain.MySQL || s.mysqlCreation
+	_, ok := s.factory.Get(dbType)
+	return ok
 }
 
 // requirePostgres refuses a Postgres-only cluster operation on any other engine.

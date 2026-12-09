@@ -416,7 +416,7 @@ func TestFunctionHandler_BuiltinEnv_WiresDBURLFromVault(t *testing.T) {
 	}}
 	h := NewFunctionHandler(store, secrets, client, instStore, nil, testAPIBase)
 	h.SetVault(v)
-	h.SetFeatures(features.NewStatic(features.AppRuntimeLogin))
+	h.SetFeatures(features.NewStatic())
 
 	r := chi.NewRouter()
 	r.Route(testFunctionsRoute, func(r chi.Router) {
@@ -1397,7 +1397,7 @@ func TestFunctionHandler_BuiltinEnv_MySQLURL(t *testing.T) {
 		&inMemoryInstanceStore{insts: map[string]*domain.DatabaseInstance{"proj_my": {ProjectID: "proj_my", OrgID: "default"}}},
 		nil, testAPIBase)
 	h.SetVault(v)
-	h.SetFeatures(features.NewStatic(features.AppRuntimeLogin))
+	h.SetFeatures(features.NewStatic())
 	env := h.builtinEnv(context.Background(), "proj_my")
 	want := "mysql://excalibase_runtime:p4ss%2Fw0rd@moco-proj_my-mysql-primary.org-proj_my.svc.cluster.local:3306/app?ssl-mode=VERIFY_IDENTITY"
 	if got := env["EXCALIBASE_DB_URL"]; got != want {
@@ -1419,30 +1419,14 @@ func TestFunctionHandler_BuiltinEnv_NeverFallsBackToTheOwnerLogin(t *testing.T) 
 		&inMemoryInstanceStore{insts: map[string]*domain.DatabaseInstance{"proj_p1": {ProjectID: "proj_p1", OrgID: "default"}}},
 		nil, testAPIBase)
 	h.SetVault(v)
-	h.SetFeatures(features.NewStatic(features.AppRuntimeLogin))
+	h.SetFeatures(features.NewStatic())
 	if url, ok := h.builtinEnv(context.Background(), "proj_p1")["EXCALIBASE_DB_URL"]; ok {
 		t.Fatalf("the owner's login stood in for the runtime login: %q", url)
 	}
 }
 
-// EXC-765: off, a function keeps the owner's login.
-func TestAppRuntimeLogin_OffKeepsTheFunctionsOwnerLogin(t *testing.T) {
-	v := newFakeVault()
-	v.data["projects/proj_p1/credentials/admin"] = map[string]string{
-		"host": "db.svc", "port": "5432", "database": "app", "username": "owner", "password": "owner-pass",
-	}
-	h := NewFunctionHandler(edgefn.NewFunctionStore(t.TempDir()), edgefn.NewSecretsStore(v), nil,
-		&inMemoryInstanceStore{insts: map[string]*domain.DatabaseInstance{"proj_p1": {ProjectID: "proj_p1", OrgID: "default"}}},
-		nil, testAPIBase)
-	h.SetVault(v)
-	h.SetFeatures(features.NewStatic())
-	if url := h.builtinEnv(context.Background(), "proj_p1")["EXCALIBASE_DB_URL"]; !strings.Contains(url, "owner:owner-pass@") {
-		t.Fatalf("EXCALIBASE_DB_URL = %q, want the owner's login while the feature is off", url)
-	}
-}
-
-// A handler nobody wired the switches into keeps the owner's login from functions.
-func TestFunctionHandler_BuiltinEnv_UnwiredFlagsFailClosed(t *testing.T) {
+// A function never gets the owner's login, only the runtime login.
+func TestFunctionHandler_BuiltinEnv_NeverGivesTheOwnersLogin(t *testing.T) {
 	v := newFakeVault()
 	v.data["projects/proj_p1/credentials/admin"] = map[string]string{
 		"host": "db.svc", "port": "5432", "database": "app", "username": "owner", "password": "owner-pass",

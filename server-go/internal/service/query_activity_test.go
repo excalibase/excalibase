@@ -12,7 +12,7 @@ import (
 const activityAnswer = `{"total":3,"sessions":[{"pid":10,"backendStart":"2026-12-08T10:00:00.123456Z","role":"shop_owner","state":"active","waitEventType":"Lock","waitEvent":"transactionid","durationMs":1500.7,"blockedBy":[9],"statement":"UPDATE orders SET note = $1 /* card 4111 */ WHERE id = $2"},{"pid":9,"backendStart":"2026-12-08T09:00:00.000001Z","role":"excalibase_app","state":"idle in transaction","durationMs":90000,"blockedBy":[],"statement":null},{"pid":8,"backendStart":"2026-12-08T09:30:00.000001Z","role":"shop_owner","state":"active","durationMs":5,"blockedBy":[],"statement":"CREATE ROLE x PASSWORD 'p'"}]}`
 
 func activityService(dbs *fakeStatsDatabases) *ActivityService {
-	stats := NewQueryStatsService(statsProjects(pgStatsProject(), mysqlStatsProject()), dbs, nil, features.NewStatic(features.MySQL))
+	stats := NewQueryStatsService(statsProjects(pgStatsProject(), mysqlStatsProject()), dbs, nil, features.NewStatic())
 	return NewActivityService(stats, features.NewStatic())
 }
 

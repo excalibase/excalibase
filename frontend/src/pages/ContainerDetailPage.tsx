@@ -25,7 +25,7 @@ import { DeployReportPanel } from '../components/containers/DeployReportPanel';
 import { DeployPolicyCard } from '../components/containers/DeployPolicyCard';
 import { DeployHistory } from '../components/containers/DeployHistory';
 import { AppDomains, HostCertificateBadge } from '../components/containers/AppDomains';
-import { useCustomDomainsEnabled, useFeatureEnabled } from '../hooks/useDeploymentMode';
+import { useCustomDomainsEnabled } from '../hooks/useDeploymentMode';
 import { isTrustRequired } from '../api/trust';
 import { VerifyAccountCard } from '../components/trust/VerifyAccountCard';
 import { CrashLoopNotice } from '../components/containers/CrashLoopNotice';
@@ -171,7 +171,6 @@ function Detail({
   const redeploy = useRedeployApp(projectId, appId);
   const [lifecycleError, setLifecycleError] = useState<unknown>(null);
   const customDomains = useCustomDomainsEnabled();
-  const { enabled: pipeline } = useFeatureEnabled('pipeline');
   const { canDevelop, canAdmin } = useProjectRole(projectId);
 
   if (isLoading) return <Spinner />;
@@ -203,15 +202,13 @@ function Detail({
             >
               <Pencil className="w-4 h-4" /> Edit
             </Link>
-            {pipeline && (
-              <Link
-                to={`/project/${projectId}/containers/${appId}/pipeline`}
-                className={secondaryButton}
-                data-testid="pipeline-link"
-              >
-                <Workflow className="w-4 h-4" /> Pipeline
-              </Link>
-            )}
+            <Link
+              to={`/project/${projectId}/containers/${appId}/pipeline`}
+              className={secondaryButton}
+              data-testid="pipeline-link"
+            >
+              <Workflow className="w-4 h-4" /> Pipeline
+            </Link>
             <button
               type="button"
               onClick={() => deployApp.mutate()}

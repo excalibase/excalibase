@@ -17,12 +17,12 @@ func TestStatic_EveryFeatureIsOffUnlessSwitchedOn(t *testing.T) {
 }
 
 func TestStatic_OnlyTheNamedFeaturesAreOn(t *testing.T) {
-	flags := NewStatic(MCP)
-	if !flags.Enabled(context.Background(), MCP) {
-		t.Error("mcp was switched on")
+	flags := NewStatic(AuthOAuth)
+	if !flags.Enabled(context.Background(), AuthOAuth) {
+		t.Error("authoauth was switched on")
 	}
-	if flags.Enabled(context.Background(), Pipeline) {
-		t.Error("pipeline was not switched on")
+	if flags.Enabled(context.Background(), AuthOTP) {
+		t.Error("authotp was not switched on")
 	}
 }
 
@@ -33,7 +33,7 @@ func TestStatic_AnUndeclaredFeatureIsNeverOn(t *testing.T) {
 }
 
 func TestEnabled_NilFlagsMeanEverythingOff(t *testing.T) {
-	if Enabled(context.Background(), nil, MCP) {
+	if Enabled(context.Background(), nil, AuthOAuth) {
 		t.Error("no flags means no new features")
 	}
 }
@@ -52,17 +52,36 @@ func TestAll_NamesAreUniqueAndLowercase(t *testing.T) {
 			}
 		}
 	}
-	if !seen[MCP] || !seen[Pipeline] {
-		t.Error("mcp and pipeline are declared")
+	if !seen[AuthOAuth] || !seen[AuthOTP] {
+		t.Error("authoauth and authotp are declared")
+	}
+}
+
+func TestAll_RetiredFlagsAreGoneAndStillReportedOn(t *testing.T) {
+	declared := map[string]bool{}
+	for _, feature := range All() {
+		declared[string(feature)] = true
+	}
+	got := Snapshot(context.Background(), NewStatic())
+	for _, name := range Retired {
+		if declared[name] {
+			t.Errorf("%s was removed (EXC-902) and must not be declared", name)
+		}
+		if !got[name] {
+			t.Errorf("snapshot reports retired %s as %v, want true so clients that read it still see it on", name, got[name])
+		}
+	}
+	if len(Retired) != 13 {
+		t.Errorf("retired = %d names, want the 13 of EXC-902 part 1", len(Retired))
 	}
 }
 
 func TestSnapshot_ReportsEveryDeclaredFeature(t *testing.T) {
-	got := Snapshot(context.Background(), NewStatic(Pipeline))
-	if len(got) != len(All()) {
-		t.Fatalf("snapshot names %d features, %d are declared", len(got), len(All()))
+	got := Snapshot(context.Background(), NewStatic(AuthOTP))
+	if len(got) != len(All())+len(Retired) {
+		t.Fatalf("snapshot names %d features, %d are declared and %d retired", len(got), len(All()), len(Retired))
 	}
-	if got[string(MCP)] || !got[string(Pipeline)] {
+	if got[string(AuthOAuth)] || !got[string(AuthOTP)] {
 		t.Errorf("snapshot: %v", got)
 	}
 }
@@ -71,7 +90,7 @@ func TestRequire_AnswersNotFoundWhenOff(t *testing.T) {
 	reached := false
 	next := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true })
 	rec := httptest.NewRecorder()
-	Require(NewStatic(), MCP)(next).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/mcp", nil))
+	Require(NewStatic(), AuthOAuth)(next).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/mcp", nil))
 	if rec.Code != http.StatusNotFound || reached {
 		t.Fatalf("off: %d, reached=%v", rec.Code, reached)
 	}
@@ -80,7 +99,7 @@ func TestRequire_AnswersNotFoundWhenOff(t *testing.T) {
 func TestRequire_PassesThroughWhenOn(t *testing.T) {
 	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) })
 	rec := httptest.NewRecorder()
-	Require(NewStatic(MCP), MCP)(next).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/mcp", nil))
+	Require(NewStatic(AuthOAuth), AuthOAuth)(next).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/mcp", nil))
 	if rec.Code != http.StatusTeapot {
 		t.Fatalf("on: %d", rec.Code)
 	}
@@ -125,7 +144,7 @@ func TestWhenAnyOnAppliesTheMiddlewareWhileEitherFeatureIsOn(t *testing.T) {
 	for _, tc := range []struct {
 		flags Flags
 		want  int
-	}{{NewStatic(AuthOTP), http.StatusForbidden}, {NewStatic(AuthOAuth), http.StatusForbidden}, {NewStatic(MCP), http.StatusOK}} {
+	}{{NewStatic(AuthOTP), http.StatusForbidden}, {NewStatic(AuthOAuth), http.StatusForbidden}, {NewStatic(AuthHooks), http.StatusOK}} {
 		w := httptest.NewRecorder()
 		WhenAnyOn(tc.flags, either, refuse)(ok).ServeHTTP(w, httptest.NewRequest(http.MethodPut, "/", nil))
 		if w.Code != tc.want {
@@ -207,7 +226,7 @@ func TestRequireAny_PassesWhenAnyOfTheFeaturesIsOn(t *testing.T) {
 	}{
 		"first on":  {NewStatic(DBHA), http.StatusTeapot},
 		"second on": {NewStatic(PlanBudget), http.StatusTeapot},
-		"none on":   {NewStatic(MCP), http.StatusNotFound},
+		"none on":   {NewStatic(AuthHooks), http.StatusNotFound},
 		"no flags":  {nil, http.StatusNotFound},
 	}
 	for name, tc := range cases {

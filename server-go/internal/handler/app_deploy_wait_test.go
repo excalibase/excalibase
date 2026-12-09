@@ -14,20 +14,15 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/go-chi/chi/v5"
 )
 
 const waitDeployPath = "/api/projects/" + deployHandlerProject + "/apps/app-1/deploy"
 
-// waitRouter serves POST .../deploy with the pipeline on, a short poll and the given longest wait.
-func waitRouter(t *testing.T, deployer *fakeAppDeployer, longest time.Duration, flags ...features.Feature) chi.Router {
+// waitRouter serves POST .../deploy with a short poll and the given longest wait.
+func waitRouter(t *testing.T, deployer *fakeAppDeployer, longest time.Duration) chi.Router {
 	t.Helper()
-	if flags == nil {
-		flags = features.All()
-	}
 	h := NewAppDeployHandler(deployer)
-	h.SetFeatures(features.NewStatic(flags...))
 	h.SetDeployWait(longest)
 	h.waitPoll = time.Millisecond
 	r := chi.NewRouter()
@@ -170,16 +165,6 @@ func TestDeployWait_WithoutWaitTheAnswerIsUnchanged(t *testing.T) {
 		if rec.Code != http.StatusAccepted || deployBody(t, rec)["status"] != "rolling" || calls.Load() != 0 {
 			t.Errorf("%q: status %d, polls %d: %s", query, rec.Code, calls.Load(), rec.Body.String())
 		}
-	}
-}
-
-// With the pipeline dark the deploy route answers as it did before it, wait included (EXC-554).
-func TestDeployWait_IsDarkWithThePipeline(t *testing.T) {
-	deployer := ciDeployer()
-	calls := statusesThen(deployer, apphost.DeployStatusSucceeded)
-	rec := ciDeployRequest(t, waitRouter(t, deployer, time.Minute, features.MCP), http.MethodPost, waitDeployPath+"?wait=true", "", studioCookie)
-	if rec.Code != http.StatusAccepted || calls.Load() != 0 {
-		t.Fatalf("status %d, polls %d", rec.Code, calls.Load())
 	}
 }
 

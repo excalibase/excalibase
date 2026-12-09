@@ -18,7 +18,7 @@ var offeredTools = []string{
 	"get_database_info", "get_db_endpoint", "get_deploy_status", "get_dockerfile_template", "get_graphql_schema", "get_logs", "get_metrics", "get_project_info",
 	"list_alerts", "list_app_domains", "list_apps", "list_cors_origins", "list_function_secrets", "list_functions", "list_migrations", "list_permissions", "list_projects",
 	"list_site_build_secrets", "list_site_builds", "list_site_deploys", "list_site_domains", "list_sites", "list_templates", "list_storage_buckets", "list_storage_objects", "list_tables", "rebuild_site", "redeploy_app", "remove_app_domain", "remove_cors_origin", "remove_site_domain", "revoke_publishable_key", "rollback_site", "set_app_secret", "set_db_function_permission", "set_function_outbound_hosts",
-	"set_function_secret", "set_permission", "set_realtime", "test_api_request", "test_auth_flow", "track_db_function", "update_app", "verify_app_domain",
+	"set_bucket_access", "set_function_secret", "set_permission", "set_realtime", "test_api_request", "test_auth_flow", "track_db_function", "update_app", "verify_app_domain",
 }
 
 // allowedRoutes is every route a tool may call. Anything else is refused by
@@ -27,6 +27,8 @@ var offeredTools = []string{
 // publishable key) or as one of its signed-in end users (that user's own
 // access token), so it holds no more than the page would (tools_probe_test.go).
 var allowedRoutes = []*regexp.Regexp{
+	// What the caller may do on the project, read before a destructive tool asks for its confirmation (EXC-824).
+	regexp.MustCompile(`^GET /api/projects/[^/]+/access/$`),
 	regexp.MustCompile(`^GET /api/provision/$`),
 	// Project containers (EXC-943), behind projectcontainers: list them, list their services, add a database. Never create or delete one.
 	regexp.MustCompile(`^GET /api/projects$`),

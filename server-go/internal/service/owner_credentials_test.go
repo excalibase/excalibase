@@ -3,8 +3,6 @@ package service
 import (
 	"context"
 	"errors"
-	"net/url"
-	"strings"
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -32,7 +30,7 @@ func vaultWithOwner(password string) *fakeVault {
 	return vault
 }
 
-func TestGetCredentialsHandsOutTheVaultedOwnerPassword(t *testing.T) {
+func TestGetCredentialsNeverHandsOutTheVaultedOwnerPassword(t *testing.T) {
 	svc := seedOwnerProject(t)
 	svc.SetVault(vaultWithOwner("from-vault"))
 
@@ -40,10 +38,10 @@ func TestGetCredentialsHandsOutTheVaultedOwnerPassword(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetCredentials: %v", err)
 	}
-	if creds.Password != "from-vault" {
-		t.Errorf("password = %q, want the vault's", creds.Password)
+	if creds.Password != "" {
+		t.Errorf("password = %q, want none: it is shown once, at creation and at a reset", creds.Password)
 	}
-	if creds.ConnectionURL != "postgresql://owner:from-vault@<host>:<port>/mydb?sslmode=require" {
+	if creds.ConnectionURL != "postgresql://owner:<password>@<host>:<port>/mydb?sslmode=require" {
 		t.Errorf("connectionUrl = %q", creds.ConnectionURL)
 	}
 }
@@ -84,31 +82,9 @@ func TestRegistrationRefusesWhenTheOwnerCredentialHasNowhereToBeKept(t *testing.
 	}
 }
 
-// EXC-636: a reserved character in the password does not break the URL.
-func TestGetCredentialsConnectionURLEscapesThePassword(t *testing.T) {
-	const password = "p@ss:w/rd?#%x"
-	svc := seedOwnerProject(t)
-	svc.SetVault(vaultWithOwner(password))
-
-	creds, err := svc.GetCredentials(context.Background(), ownerProject)
-	if err != nil {
-		t.Fatalf("GetCredentials: %v", err)
-	}
-	parsed, err := url.Parse(strings.Replace(creds.ConnectionURL, "<host>:<port>", "host.local:5432", 1))
-	if err != nil {
-		t.Fatalf("connectionUrl does not parse: %v", err)
-	}
-	if got, _ := parsed.User.Password(); got != password || parsed.User.Username() != "owner" {
-		t.Errorf("login = %q / %q", parsed.User.Username(), got)
-	}
-	if parsed.Host != "host.local:5432" || parsed.Path != "/mydb" || parsed.Query().Get("sslmode") != "require" {
-		t.Errorf("host %q path %q query %q", parsed.Host, parsed.Path, parsed.RawQuery)
-	}
-}
-
-// EXC-675: an Admin is handed the SELECT-only login beside the owner's, only
-// while its feature is on.
-func TestGetCredentialsHandsOutTheReaderWhileItsFeatureIsOn(t *testing.T) {
+// EXC-675: an Admin is told the SELECT-only login's name beside the owner's, only
+// while its feature is on, and never its password.
+func TestGetCredentialsNamesTheReaderWhileItsFeatureIsOn(t *testing.T) {
 	for _, on := range []bool{false, true} {
 		svc := seedOwnerProject(t)
 		vault := vaultWithOwner("from-vault")
@@ -121,8 +97,7 @@ func TestGetCredentialsHandsOutTheReaderWhileItsFeatureIsOn(t *testing.T) {
 		if err != nil {
 			t.Fatalf("GetCredentials: %v", err)
 		}
-		gotReader := creds.ReaderUsername == roleReader && creds.ReaderPassword == "reader-pass"
-		if gotReader != on || (!on && (creds.ReaderUsername != "" || creds.ReaderPassword != "")) {
+		if (creds.ReaderUsername == roleReader) != on || creds.ReaderPassword != "" {
 			t.Errorf("feature %v: reader = %q/%q", on, creds.ReaderUsername, creds.ReaderPassword)
 		}
 	}

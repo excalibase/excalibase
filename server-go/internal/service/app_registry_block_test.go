@@ -8,7 +8,6 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/abuse"
 	"github.com/excalibase/provisioning-poc/internal/apphost"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 )
 
@@ -17,7 +16,7 @@ const blockedImage = "ttl.sh/test:1h"
 
 // registryGuard has the proxy flag off: a blocked registry is refused regardless.
 func registryGuard(audit abuse.AuditWriter) *abuse.AppGuard {
-	return abuse.NewAppGuard(features.NewStatic(), audit)
+	return abuse.NewAppGuard(audit)
 }
 
 func TestDeploy_RefusesABlockedRegistryOnEveryDeployPath(t *testing.T) {

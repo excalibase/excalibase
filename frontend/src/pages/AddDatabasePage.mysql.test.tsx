@@ -12,13 +12,13 @@ vi.mock('react-router-dom', async () => {
   return { ...actual, useNavigate: () => vi.fn() };
 });
 
-function stub(mysql: boolean) {
+function stub() {
   vi.mocked(api.get).mockImplementation((url: string) => {
     const answers: Record<string, unknown> = {
       '/provision/proj-1': { projectId: 'proj-1', status: 'ACTIVE', noDatabase: true, canAddDatabase: true },
       '/postgres/catalog': { majors: [{ major: '17', available: true, documentDb: true }] },
       '/mysql/catalog': { defaultVersion: '8.4.10', versions: [{ version: '8.4.10' }, { version: '8.4.9' }] },
-      '/config': { deploymentMode: 'cloud', features: { mysql } },
+      '/config': { deploymentMode: 'cloud', features: {} },
     };
     return url in answers ? Promise.resolve({ data: answers[url] } as never) : Promise.reject(new Error(url));
   });
@@ -37,12 +37,12 @@ function renderPage() {
   );
 }
 
-// ADR 0041 decision 9: the version picker follows the engine, MySQL behind its flag.
+// ADR 0041 decision 9: the version picker follows the engine, MySQL on its own.
 describe('AddDatabasePage MySQL', () => {
   beforeEach(() => vi.clearAllMocks());
 
   test('adds a MySQL database on the chosen catalogue version', async () => {
-    stub(true);
+    stub();
     vi.mocked(api.post).mockResolvedValue({ data: { projectId: 'proj-1', status: 'PROVISIONING', noDatabase: true } } as never);
     const user = userEvent.setup();
     renderPage();
@@ -54,12 +54,5 @@ describe('AddDatabasePage MySQL', () => {
     await waitFor(() => expect(api.post).toHaveBeenCalledWith(
       '/provision/proj-1/database', { databaseType: 'MYSQL', mysqlVersion: '8.4.9' }, expect.anything(),
     ));
-  });
-
-  test('offers no MySQL while the feature is off', async () => {
-    stub(false);
-    renderPage();
-    expect(await screen.findByTestId('add-engine-POSTGRESQL')).toBeInTheDocument();
-    expect(screen.queryByTestId('add-engine-MYSQL')).not.toBeInTheDocument();
   });
 });

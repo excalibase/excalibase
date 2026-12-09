@@ -542,7 +542,7 @@ func baseRouteCases() []routeCase {
 			setup: func(f *fakeRoutes) {
 				f.on(http.MethodDelete, projectsA+"/functions/shorten/", 204, ``)
 			},
-			expect: []string{"DELETE " + projectsA + "/functions/shorten/"},
+			expect: []string{"GET " + projectsA + "/access/", "GET " + projectsA + "/functions/", "DELETE " + projectsA + "/functions/shorten/"},
 		},
 		{
 			name: "set_function_outbound_hosts", tool: "set_function_outbound_hosts",
@@ -778,7 +778,7 @@ func TestEveryToolGoesThroughItsRoute(t *testing.T) {
 				settings.DataPlaneURL = plane.URL
 			}
 			cs := sessionWith(t, routes, &recordingAudit{}, writeCaller(), settings)
-			out := structured(t, callTool(t, cs, tc.tool, tc.args))
+			out := structured(t, callConfirmed(t, cs, routes, tc.tool, tc.args))
 			got := make([]string, 0, len(routes.calls))
 			for _, call := range routes.calls {
 				got = append(got, callKey(call))

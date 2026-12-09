@@ -186,7 +186,7 @@ export default function App() {
             <Route path="containers/templates" element={<ContainerTemplatesPage />} />
             <Route path="containers/:appId" element={<AppDetailRoute />} />
             <Route path="containers/:appId/edit" element={<ContainerFormPage />} />
-            <Route path="containers/:appId/pipeline" element={<FeatureGate feature="pipeline"><ContainerPipelinePage /></FeatureGate>} />
+            <Route path="containers/:appId/pipeline" element={<ContainerPipelinePage />} />
             {/* Sites (EXC-353): each page explains itself when the server has Sites off */}
             <Route path="sites" element={<SitesPage />} />
             <Route path="sites/new" element={<NewSiteRoute />} />
@@ -196,7 +196,7 @@ export default function App() {
             {/* Storage */}
             <Route path="storage" element={<StorageRoute />} />
             <Route path="variables" element={<FeatureGate feature="studio_v2"><ProjectVariablesPage /></FeatureGate>} />
-            <Route path="ai-tools" element={<FeatureGate feature="mcp"><ConnectAiToolPage /></FeatureGate>} />
+            <Route path="ai-tools" element={<ConnectAiToolPage />} />
             <Route path="monitoring/alerts" element={<AlertsPage />} />
             {/* Settings */}
             <Route path="vault" element={<VaultPage />} />

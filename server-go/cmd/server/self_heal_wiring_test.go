@@ -9,7 +9,7 @@ import (
 )
 
 func TestSelfHeal_WantedOnlyWithItsFlag(t *testing.T) {
-	if selfHealOn(config.AppConfig{}, nil) || selfHealOn(config.AppConfig{}, features.NewStatic(features.Pipeline)) {
+	if selfHealOn(config.AppConfig{}, nil) || selfHealOn(config.AppConfig{}, features.NewStatic()) {
 		t.Error("self-heal is on without its flag")
 	}
 	if !selfHealOn(config.AppConfig{}, features.NewStatic(features.SelfHeal)) {
