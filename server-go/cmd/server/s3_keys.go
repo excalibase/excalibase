@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log"
 
+	"github.com/excalibase/provisioning-poc/internal/authz"
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/handler"
@@ -16,13 +17,23 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/vaultclient"
 )
 
-// s3KeyStanding answers by the deploy route's own checks: an active account
-// with project access on the Developer rung (EXC-630 decision 2).
+// s3KeyStanding answers by the deploy route's own role checks (EXC-630 decision 2): an active account
+// with project access on the Developer rung keeps the key. The policies judge its use by the storage action
+// its permissions need, and a policy only refuses that use; it never revokes the key.
 type s3KeyStanding struct{ members custommw.DeployTokenStanding }
 
-func (s s3KeyStanding) CanUse(ctx context.Context, userID, projectID string) (bool, error) {
-	standing, err := s.members.Standing(ctx, userID, projectID)
-	return standing.CanDeploy, err
+func (s s3KeyStanding) CanUse(ctx context.Context, key *s3keys.Key) (s3keys.Standing, error) {
+	member, err := s.members.StandingFor(ctx, key.CreatedBy, key.ProjectID, s3KeyAction(key))
+	return s3keys.Standing{MayKeep: member.CanDeploy, PolicyRefused: member.PolicyRefused}, err
+}
+
+// s3KeyAction is the storage action a key's permissions need: writing for a key that can write or delete,
+// reading for one that only reads.
+func s3KeyAction(key *s3keys.Key) authz.Action {
+	if key.Write || key.Delete {
+		return authz.StorageWriteObjects
+	}
+	return authz.StorageReadObjects
 }
 
 type s3KeyBuckets struct{ storage *storagesvc.Service }

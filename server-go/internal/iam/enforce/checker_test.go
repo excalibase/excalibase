@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strconv"
 	"testing"
 	"time"
 
@@ -111,17 +112,87 @@ func (d *discard) Header() http.Header {
 func (d *discard) Write(b []byte) (int, error) { return len(b), nil }
 func (d *discard) WriteHeader(int)             {}
 
-func TestGate_ProjectPolicyHasNoSayWhileTheFlagIsOff(t *testing.T) {
+func TestGate_ProjectAllowsHasNoSayWhileTheFlagIsOff(t *testing.T) {
 	w := &world{attachments: viewer()}
 	off := New(Options{Flags: features.NewStatic(), Directory: w, Grants: w})
-	if policy := off.ProjectPolicy(context.Background(), testUser, testContainer); policy != nil {
-		t.Error("with the flag off the policies have a say")
+	if allowed, err := off.ProjectAllows(context.Background(), testUser, testContainer, authz.ProjectDelete); !allowed || err != nil {
+		t.Errorf("with the flag off the policies have a say: %v %v", allowed, err)
 	}
 	if w.reads.Load() != 0 {
 		t.Errorf("the store was read %d times with the flag off", w.reads.Load())
 	}
-	policy := checkerOf(w).ProjectPolicy(context.Background(), testUser, testContainer)
-	if policy == nil || !policy(authz.ProjectGet) || policy(authz.ProjectDelete) {
-		t.Error("with the flag on the policies did not answer for a viewer")
+}
+
+func TestGate_ProjectAllowsAnswersNoOnlyWhenThePoliciesSayNo(t *testing.T) {
+	gate := checkerOf(&world{attachments: viewer()})
+	for action, want := range map[authz.Action]bool{authz.ProjectGet: true, authz.ProjectDelete: false} {
+		if allowed, err := gate.ProjectAllows(context.Background(), testUser, testContainer, action); allowed != want || err != nil {
+			t.Errorf("%s: %v %v, want %v", action, allowed, err, want)
+		}
+	}
+	for name, tc := range map[string]struct {
+		w       *world
+		project string
+	}{"not a member": {&world{notAMember: true}, testContainer}, "a project that is not there": {&world{attachments: viewer()}, "not-a-project-id"}} {
+		if allowed, err := checkerOf(tc.w).ProjectAllows(context.Background(), testUser, tc.project, authz.ProjectGet); allowed || err != nil {
+			t.Errorf("%s: %v %v, want a plain no", name, allowed, err)
+		}
+	}
+}
+
+// A policy that could not be read is not a no: whoever acts for good on a no must stop and retry.
+func TestGate_ProjectAllowsReportsWhatItCannotRead(t *testing.T) {
+	cases := map[string]*world{
+		"unreadable grants":          {failGrants: errors.New("down")},
+		"the project cannot be read": {failReads: errors.New("down")},
+		"a read that hangs":          {blockOnRead: true},
+	}
+	for name, w := range cases {
+		t.Run(name, func(t *testing.T) {
+			allowed, err := checkerOf(w).ProjectAllows(context.Background(), testUser, testContainer, authz.ProjectGet)
+			if allowed || !errors.Is(err, policyctx.ErrUnreadable) {
+				t.Fatalf("%v %v, want ErrUnreadable", allowed, err)
+			}
+		})
+	}
+	unwired := New(Options{Flags: features.NewStatic(features.IAM)})
+	if _, err := unwired.ProjectAllows(context.Background(), testUser, testContainer, authz.ProjectGet); !errors.Is(err, policyctx.ErrUnreadable) {
+		t.Errorf("a gate with no store: %v", err)
+	}
+}
+
+func TestGate_AListReadsTheGrantsOncePerOrgWhateverItsLength(t *testing.T) {
+	w := &world{attachments: viewer()}
+	list, err := checkerOf(w).ForList(context.Background(), testUser, []string{testOrg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reads := w.reads.Load()
+	if reads != 1 {
+		t.Fatalf("the list read the store %d times for one org", reads)
+	}
+	for i := range 200 {
+		list.Allows(testOrg, "prj-"+strconv.Itoa(i), authz.ProjectGet)
+	}
+	if w.reads.Load() != reads {
+		t.Fatalf("deciding 200 projects read the store %d more times", w.reads.Load()-reads)
+	}
+	if !list.Allows(testOrg, testContainer, authz.ProjectGet) || list.Allows(testOrg, testContainer, authz.ProjectDelete) {
+		t.Error("the list does not follow a viewer's policy")
+	}
+	if list.Allows("org-not-asked", testContainer, authz.ProjectGet) {
+		t.Error("an org the list did not read was allowed")
+	}
+}
+
+func TestGate_AListWhoseGrantsCannotBeReadIsAnError(t *testing.T) {
+	for name, w := range map[string]*world{"down": {failGrants: errors.New("down")}} {
+		if _, err := checkerOf(w).ForList(context.Background(), testUser, []string{testOrg}); !errors.Is(err, policyctx.ErrUnreadable) {
+			t.Errorf("%s: %v, want ErrUnreadable", name, err)
+		}
+	}
+	off := New(Options{Flags: features.NewStatic(), Directory: &world{}, Grants: &world{}})
+	if list, err := off.ForList(context.Background(), testUser, []string{testOrg}); list != nil || err != nil {
+		t.Errorf("flag off: %v %v", list, err)
 	}
 }

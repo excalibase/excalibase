@@ -146,8 +146,20 @@ type DeployTokenStanding struct {
 }
 
 // Standing answers a git connection's connector (EXC-354) by the deploy route's own checks:
-// an active account with project access on the developer rung.
+// an active account with project access on the developer rung. CanDeploy is the role alone, and is
+// what a connection is kept or deactivated by; a policy that denies the deploy is PolicyRefused, which
+// refuses the use and revokes nothing. A policy that cannot be read is an error.
 func (s DeployTokenStanding) Standing(ctx context.Context, userID, projectID string) (sitebuilds.MemberStanding, error) {
+	return s.standingFor(ctx, userID, projectID, authz.SiteDeploy)
+}
+
+// StandingFor is Standing with the policy asked about another action: what a use of the project's
+// resources other than a deploy (an S3 access key) is judged by.
+func (s DeployTokenStanding) StandingFor(ctx context.Context, userID, projectID string, policyAction authz.Action) (sitebuilds.MemberStanding, error) {
+	return s.standingFor(ctx, userID, projectID, policyAction)
+}
+
+func (s DeployTokenStanding) standingFor(ctx context.Context, userID, projectID string, policyAction authz.Action) (sitebuilds.MemberStanding, error) {
 	user, err := s.Users.FindUserByID(ctx, userID)
 	if err != nil {
 		return sitebuilds.MemberStanding{}, fmt.Errorf("read the connector %s: %w", userID, err)
@@ -160,22 +172,32 @@ func (s DeployTokenStanding) Standing(ctx context.Context, userID, projectID str
 		return standing, nil
 	}
 	token := &domain.AccessToken{UserID: user.ID, Name: "site git connection", Scopes: auth.ScopeWrite, ProjectID: projectID}
-	access := ResolveProjectAccess(ctx, user, token, projectID, s.Instances, s.Orgs)
-	standing.CanDeploy = access.May(authz.SiteDeploy) && s.Policy.Allowed(ctx, user.ID, projectID, authz.SiteDeploy)
-	return standing, nil
+	standing.CanDeploy = s.keepsAccess(ctx, user, token, projectID)
+	if !standing.CanDeploy {
+		return standing, nil
+	}
+	allowed, err := s.Policy.Allowed(ctx, user.ID, projectID, policyAction)
+	standing.PolicyRefused = !allowed && err == nil
+	return standing, err
 }
 
-// CreatorCanDeploy is false when the creator lost the role or was deactivated.
+// keepsAccess is whether the person still holds the developer rung on the project, by the role alone.
+func (s DeployTokenStanding) keepsAccess(ctx context.Context, user *domain.User, token *domain.AccessToken, projectID string) bool {
+	access := ResolveProjectAccess(policyctx.Without(ctx), user, token, projectID, s.Instances, s.Orgs)
+	return access.May(authz.SiteDeploy)
+}
+
+// CreatorCanDeploy is false when the creator lost the role or was deactivated, or a policy denies the deploy;
+// a policy that cannot be read is an error.
 func (s DeployTokenStanding) CreatorCanDeploy(ctx context.Context, token *sites.DeployToken) (bool, error) {
 	user, err := deployTokenCreator(ctx, s.Users, token)
 	if err != nil {
 		return false, fmt.Errorf("read the creator of deploy token %s: %w", token.ID, err)
 	}
-	if user == nil {
+	if user == nil || !s.keepsAccess(ctx, user, creatorAccessToken(user, token), token.ProjectID) {
 		return false, nil
 	}
-	access := ResolveProjectAccess(ctx, user, creatorAccessToken(user, token), token.ProjectID, s.Instances, s.Orgs)
-	return access.May(authz.SiteDeploy) && s.Policy.Allowed(ctx, user.ID, token.ProjectID, authz.SiteDeploy), nil
+	return s.Policy.Allowed(ctx, user.ID, token.ProjectID, authz.SiteDeploy)
 }
 
 func writeGateError(w http.ResponseWriter, status int, message string) {

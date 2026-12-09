@@ -166,7 +166,14 @@ func (a *SSHAuthorizer) memberTarget(ctx context.Context, userID string, req SSH
 	if err != nil {
 		return nil, unreadable("role", err)
 	}
-	if !mayOpenSSHTunnel(role) || !a.policyAllowsTunnel(ctx, userID, inst.ProjectID) {
+	if !mayOpenSSHTunnel(role) {
+		return nil, domain.SSHDenyForbidden
+	}
+	allowed, err := a.policy.Allowed(ctx, userID, inst.ProjectID, authz.DatabaseOpenSSHTunnel)
+	if err != nil {
+		return nil, unreadable("policy", err)
+	}
+	if !allowed {
 		return nil, domain.SSHDenyForbidden
 	}
 	suspended, err := a.facts.OrgSuspended(ctx, inst.OrgID)
@@ -177,11 +184,6 @@ func (a *SSHAuthorizer) memberTarget(ctx context.Context, userID string, req SSH
 		return nil, domain.SSHDenyForbidden
 	}
 	return inst, sshPassed
-}
-
-// policyAllowsTunnel is whether the policies, where they have a say, allow the user a tunnel to the database.
-func (a *SSHAuthorizer) policyAllowsTunnel(ctx context.Context, userID, projectID string) bool {
-	return a.policy.Allowed(ctx, userID, projectID, authz.DatabaseOpenSSHTunnel)
 }
 
 // mayOpenSSHTunnel answers the tunnel action for the role the user holds in

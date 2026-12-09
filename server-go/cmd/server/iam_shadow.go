@@ -36,7 +36,7 @@ func newIAMEnforce(store any, flags features.Flags) *enforce.Gate {
 // projectPolicyOf is what the policies attached to a user say about a project, for a check made with no
 // request in hand (a git connection's standing, a deploy token's creator): nil while the flag is off.
 func projectPolicyOf(store any, flags features.Flags) policyctx.ProjectPolicyOf {
-	return newIAMEnforce(store, flags).ProjectPolicy
+	return newIAMEnforce(store, flags).ProjectAllows
 }
 
 // poolStatsOf reads the platform pool the check shares with the requests, so the check

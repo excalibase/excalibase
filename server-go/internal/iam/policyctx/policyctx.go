@@ -6,6 +6,7 @@ package policyctx
 
 import (
 	"context"
+	"errors"
 
 	"github.com/excalibase/provisioning-poc/internal/authz"
 )
@@ -25,6 +26,12 @@ type contextKey struct{}
 // With returns ctx carrying the checker.
 func With(ctx context.Context, checker Checker) context.Context {
 	return context.WithValue(ctx, contextKey{}, checker)
+}
+
+// Without returns ctx carrying no checker: a read of the role alone, for a decision that acts for good on a lost
+// role and so must not be moved by a policy, which narrows a use and revokes nothing.
+func Without(ctx context.Context) context.Context {
+	return context.WithValue(ctx, contextKey{}, nil)
 }
 
 // From is the checker on ctx, or nil when the policies have no say in the request.
@@ -62,16 +69,50 @@ func AllowsProject(ctx context.Context, userID, projectID string, action authz.A
 	return policy == nil || policy(action)
 }
 
-// ProjectPolicyOf is ProjectPolicy for a caller that has no request context to carry a checker (a tunnel
-// open, a git connection's standing): it answers what the policies of the person say about a project, or
-// nil when they have no say.
-type ProjectPolicyOf func(ctx context.Context, userID, projectID string) func(authz.Action) bool
+// ErrUnreadable is a policy answer that could not be read: the store was down or slow. It is never a "no": a
+// caller that would act for good on a refusal (revoke a key, turn off a connection) must stop and retry instead.
+var ErrUnreadable = errors.New("the policies could not be read")
+
+// ProjectPolicyOf asks, for a caller that has no request context to carry a checker (a tunnel open, a git
+// connection's standing), whether the policies of the person allow the action on the project. A source that
+// has no say (the flag is off) answers true; a read that failed answers ErrUnreadable, never false.
+type ProjectPolicyOf func(ctx context.Context, userID, projectID string, action authz.Action) (bool, error)
 
 // Allowed is whether the policies, where they have a say, allow the person the action on the project.
-func (p ProjectPolicyOf) Allowed(ctx context.Context, userID, projectID string, action authz.Action) bool {
+func (p ProjectPolicyOf) Allowed(ctx context.Context, userID, projectID string, action authz.Action) (bool, error) {
 	if p == nil {
-		return true
+		return true, nil
 	}
-	policy := p(ctx, userID, projectID)
-	return policy == nil || policy(action)
+	return p(ctx, userID, projectID, action)
+}
+
+// ProjectList decides, for a list, each project against grants read once for the whole request.
+type ProjectList interface {
+	// Allows is whether the person may do the action on the project container of that org; it reads nothing.
+	Allows(orgID, containerID string, action authz.Action) bool
+}
+
+// ListChecker is a Checker that can read the grants of a person in several orgs at once.
+type ListChecker interface {
+	// ForList reads the person's grants in each org once; any read that fails is ErrUnreadable.
+	ForList(ctx context.Context, userID string, orgIDs []string) (ProjectList, error)
+}
+
+// ListPolicy is what the policies say about the projects of the orgs, read once, or nil when they have no say.
+// A checker that cannot read for a list is an error, never a shorter list.
+func ListPolicy(ctx context.Context, userID string, orgIDs []string) (ProjectList, error) {
+	checker := From(ctx)
+	if checker == nil {
+		return nil, nil
+	}
+	lister, ok := checker.(ListChecker)
+	if !ok {
+		return nil, ErrUnreadable
+	}
+	return lister.ForList(ctx, userID, orgIDs)
+}
+
+// ListAllows is whether the list, where the policies have a say, allows the action on the project.
+func ListAllows(list ProjectList, orgID, containerID string, action authz.Action) bool {
+	return list == nil || list.Allows(orgID, containerID, action)
 }

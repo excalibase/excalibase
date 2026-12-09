@@ -39,8 +39,3 @@ func orgIDsOf(ctx context.Context, src membership.OrgLister, userID string) map[
 	}
 	return ids
 }
-
-// policyAllowsProject is whether the policies, where they have a say, allow the person the action on the project.
-func policyAllowsProject(ctx context.Context, userID, projectID string, action authz.Action) bool {
-	return policyctx.AllowsProject(ctx, userID, projectID, action)
-}

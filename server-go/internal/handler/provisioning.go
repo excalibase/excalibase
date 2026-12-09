@@ -37,10 +37,11 @@ func backupDisposition(opts service.DeprovisionOptions) string {
 }
 
 type ProvisioningHandler struct {
-	svc       *service.ProvisioningService
-	orgStore  storage.OrgStore
-	pauseSvc  *service.PauseService // optional; nil → /pause + /resume return 503
-	instances storage.InstanceStore
+	svc        *service.ProvisioningService
+	orgStore   storage.OrgStore
+	pauseSvc   *service.PauseService // optional; nil → /pause + /resume return 503
+	instances  storage.InstanceStore
+	containers DatabaseContainers // for a list the policies filter; nil refuses such a list
 	// activity supplies lastSeenAt for GET / list; nil → field omitted.
 	activity storage.ProjectActivityStore
 	// suspendedOrgs names the orgs whose owner is suspended (EXC-757); nil → no marker.
@@ -289,13 +290,10 @@ func (h *ProvisioningHandler) ListInstances(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	orgIDs := orgIDsOf(r.Context(), h.orgStore, user.ID)
-
-	var filtered []*domain.DatabaseInstance
-	for _, inst := range allInstances {
-		if orgIDs[inst.OrgID] && policyAllowsProject(r.Context(), user.ID, inst.ProjectID, authz.ProjectGet) {
-			filtered = append(filtered, inst)
-		}
+	filtered, err := h.visibleInstances(r.Context(), user.ID, orgIDsOf(r.Context(), h.orgStore, user.ID), allInstances)
+	if err != nil {
+		httpError(w, errPoliciesUnreadable, http.StatusServiceUnavailable)
+		return
 	}
 	if filtered == nil {
 		filtered = []*domain.DatabaseInstance{}

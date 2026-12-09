@@ -257,6 +257,32 @@ func TestMintedIdClashIsMintedAgain(t *testing.T) {
 	}
 }
 
+// The map the policy-filtered database list is decided by: every database to the container that holds it, in one read.
+func TestDatabaseContainersMapsEveryDatabaseToItsContainer(t *testing.T) {
+	store := testStore(t)
+	ctx := context.Background()
+	project := &domain.Project{OrgID: "org-1", Name: "Shop", Status: domain.ProjectActive}
+	err := store.WithV2Writer(ctx, func(w storage.ProjectWriter) error {
+		if err := w.CreateProject(ctx, project); err != nil {
+			return err
+		}
+		for _, id := range []string{"db-map-a", "db-map-b"} {
+			inst := &domain.DatabaseInstance{ProjectID: id, OrgID: "org-1", Namespace: "ns", StorageSize: "1Gi", Status: "ACTIVE"}
+			if err := w.InsertDatabase(ctx, inst, project.ID); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.DatabaseContainers(ctx)
+	if err != nil || len(got) != 2 || got["db-map-a"] != project.ID || got["db-map-b"] != project.ID {
+		t.Fatalf("DatabaseContainers = %v, %v; want both databases in %s", got, err, project.ID)
+	}
+}
+
 // A database that cannot be reached is an error, never "not found" and never an empty list.
 func TestProjectStoreReportsAnUnreachableDatabase(t *testing.T) {
 	store := testStore(t)
@@ -272,6 +298,9 @@ func TestProjectStoreReportsAnUnreachableDatabase(t *testing.T) {
 	}
 	if _, err := store.ProjectsOfOrg(ctx, "org-1"); err == nil {
 		t.Error("ProjectsOfOrg must fail")
+	}
+	if _, err := store.DatabaseContainers(ctx); err == nil {
+		t.Error("DatabaseContainers must fail")
 	}
 	if _, err := store.DatabasesInProject(ctx, "prj-aaaaaaaaaaaa"); err == nil {
 		t.Error("DatabasesInProject must fail")

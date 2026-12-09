@@ -3,6 +3,7 @@ package fakestore
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"sync"
@@ -67,6 +68,13 @@ func (p *Projects) ProjectForDatabase(ctx context.Context, databaseID string) (*
 		return nil, storage.ErrContainerNotFound
 	}
 	return p.FindProject(ctx, container)
+}
+
+// DatabaseContainers maps every database to the container that holds it.
+func (p *Projects) DatabaseContainers(context.Context) (map[string]string, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return maps.Clone(p.databases), nil
 }
 
 // ProjectsOfOrg lists an org's containers, oldest first.

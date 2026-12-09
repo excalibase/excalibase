@@ -35,10 +35,17 @@ type Secrets interface {
 	Delete(projectID, accessKeyID string) error
 }
 
-// CanUser answers whether a key's creator may still use it: an active
-// account on the project's Developer rung or above.
+// Standing is what the creator of a key may still do. MayKeep is an active account on the project's
+// Developer rung or above; losing it revokes the key. PolicyRefused is a policy that denies the creator the
+// storage action the key's permissions need while the role holds: that refuses the use and revokes nothing.
+type Standing struct {
+	MayKeep       bool
+	PolicyRefused bool
+}
+
+// CanUser answers what a key's creator may still do with it. A policy that cannot be read is an error.
 type CanUser interface {
-	CanUse(ctx context.Context, userID, projectID string) (bool, error)
+	CanUse(ctx context.Context, key *Key) (Standing, error)
 }
 
 // BucketExister answers whether a project has a bucket by that name.
@@ -180,11 +187,11 @@ func (s *Service) List(ctx context.Context, projectID string) ([]*Key, error) {
 	}
 	kept := make([]*Key, 0, len(keys))
 	for _, key := range keys {
-		usable, err := s.standing.CanUse(ctx, key.CreatedBy, key.ProjectID)
+		standing, err := s.standing.CanUse(ctx, key)
 		if err != nil {
 			return nil, fmt.Errorf("check the creator of S3 access key %s: %w", key.AccessKeyID, err)
 		}
-		if !usable {
+		if !standing.MayKeep {
 			s.revokeForStanding(ctx, key)
 			continue
 		}
@@ -233,12 +240,15 @@ func (s *Service) Resolve(ctx context.Context, accessKeyID string) (*Key, string
 	if key == nil || key.expired(now) {
 		return nil, "", ErrUnknownKey
 	}
-	usable, err := s.standing.CanUse(ctx, key.CreatedBy, key.ProjectID)
+	standing, err := s.standing.CanUse(ctx, key)
 	if err != nil {
 		return nil, "", fmt.Errorf("check the creator of S3 access key: %w", err)
 	}
-	if !usable {
+	if !standing.MayKeep {
 		s.revokeForStanding(ctx, key)
+		return nil, "", ErrUnknownKey
+	}
+	if standing.PolicyRefused {
 		return nil, "", ErrUnknownKey
 	}
 	secret, err := s.secret(key)

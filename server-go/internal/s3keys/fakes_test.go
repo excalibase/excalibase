@@ -158,18 +158,20 @@ func (f *fakeSecrets) Delete(projectID, accessKeyID string) error {
 }
 
 type fakeStanding struct {
-	mu   sync.Mutex
-	lost map[string]bool
-	err  error
+	mu      sync.Mutex
+	lost    map[string]bool
+	refused map[string]bool
+	err     error
 }
 
-func (f *fakeStanding) CanUse(_ context.Context, userID, projectID string) (bool, error) {
+func (f *fakeStanding) CanUse(_ context.Context, key *Key) (Standing, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.err != nil {
-		return false, f.err
+		return Standing{}, f.err
 	}
-	return !f.lost[userID+"@"+projectID], nil
+	at := key.CreatedBy + "@" + key.ProjectID
+	return Standing{MayKeep: !f.lost[at], PolicyRefused: f.refused[at]}, nil
 }
 
 type fakeBuckets map[string]bool

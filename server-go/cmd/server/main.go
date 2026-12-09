@@ -947,7 +947,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	provHandler.SetAuditLog(sqlStore)
 	provHandler.SetActivityStore(sqlStore)
 	suspendedOwners := pgstore.NewAdminConsole(sqlStore.DB()).OwnerSuspendedOrgs
-	provHandler.SetSuspendedOrgs(suspendedOwners)
+	wireProvisioningLookups(provHandler, sqlStore, suspendedOwners)
 	provHandler.SetServingGuard(newOrgGuard(store, sqlStore))
 	provHandler.SetAuthHookDeny(cfg.ExtraDenyPrefixes())
 	wireProjectCors(sqlStore, provHandler)

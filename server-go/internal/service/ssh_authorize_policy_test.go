@@ -18,8 +18,8 @@ func TestSSHAuthorize_FollowsThePoliciesToo(t *testing.T) {
 		allow  bool
 	}{
 		"no policy source: the role decides": {domain.OrgRoleDeveloper, nil, true},
-		"a source with no say (flag off)": {domain.OrgRoleDeveloper, func(context.Context, string, string) func(authz.Action) bool {
-			return nil
+		"a source with no say (flag off)": {domain.OrgRoleDeveloper, func(context.Context, string, string, authz.Action) (bool, error) {
+			return true, nil
 		}, true},
 		"the policy allows":                {domain.OrgRoleDeveloper, policyThat(func(authz.Action) bool { return true }), true},
 		"the policy denies the tunnel":     {domain.OrgRoleDeveloper, policyThat(func(a authz.Action) bool { return a != authz.DatabaseOpenSSHTunnel }), false},
@@ -41,9 +41,9 @@ func TestSSHAuthorize_FollowsThePoliciesToo(t *testing.T) {
 func TestSSHAuthorize_AsksThePolicyAboutTheKeysUserAndTheDatabase(t *testing.T) {
 	w := newSSHWorld()
 	var user, project string
-	w.authorizer().WithPolicy(func(_ context.Context, userID, projectID string) func(authz.Action) bool {
+	w.authorizer().WithPolicy(func(_ context.Context, userID, projectID string, _ authz.Action) (bool, error) {
 		user, project = userID, projectID
-		return func(authz.Action) bool { return true }
+		return true, nil
 	}).Authorize(context.Background(), sshOpenRequest())
 	if user != sshOpenUser || project != sshOpenProject {
 		t.Errorf("asked about user %q project %q", user, project)
@@ -51,5 +51,17 @@ func TestSSHAuthorize_AsksThePolicyAboutTheKeysUserAndTheDatabase(t *testing.T) 
 }
 
 func policyThat(allow func(authz.Action) bool) policyctx.ProjectPolicyOf {
-	return func(context.Context, string, string) func(authz.Action) bool { return allow }
+	return func(_ context.Context, _, _ string, action authz.Action) (bool, error) { return allow(action), nil }
+}
+
+// A policy that cannot be read is no answer: the open is refused as an unreadable state, not as a denial.
+func TestSSHAuthorize_AnUnreadablePolicyIsNotADenial(t *testing.T) {
+	w := newSSHWorld()
+	unreadable := func(context.Context, string, string, authz.Action) (bool, error) {
+		return false, policyctx.ErrUnreadable
+	}
+	got := w.authorizer().WithPolicy(unreadable).Authorize(context.Background(), sshOpenRequest())
+	if got.Allow || got.Reason == domain.SSHDenyForbidden || got.Reason == "" {
+		t.Fatalf("got %+v, want a refusal that says the state could not be read", got)
+	}
 }
