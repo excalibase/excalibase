@@ -25,6 +25,7 @@ var (
 )
 
 const (
+	maxVersionLength       = 100
 	migrationQueueWait     = 30 * time.Second
 	migrationStatusFailed  = "FAILED"
 	migrationStatusApplied = "APPLIED"
@@ -136,20 +137,30 @@ func (s *MigrationService) PlanMigrations(ctx context.Context, projectID string,
 	return plan, nil
 }
 
-// refuseTransactionControl is why a versioned script may not run, or nil: a script that commits or rolls back by
-// itself can keep part of its work when it fails, and its version would then be free to run again.
-func refuseTransactionControl(version, script string) error {
-	if version != "" && schema.HasTransactionControl(script) {
-		return fmt.Errorf("%w: version %s has its own BEGIN, COMMIT, ROLLBACK or SAVEPOINT; a versioned migration runs as one transaction", ErrMigrationInvalid, version)
+// refuseUnsafeScript is why a versioned script may not run, or nil. The script runs as one transaction, so one that
+// commits or rolls back by itself could keep part of its work when it fails and leave its version free to run again,
+// and one Postgres will not run in a transaction block (CONCURRENTLY, VACUUM, ...) could not run at all.
+func refuseUnsafeScript(version, script string) error {
+	if version == "" {
+		return nil
+	}
+	if schema.HasTransactionControl(script) {
+		return fmt.Errorf("%w: version %s has its own BEGIN, COMMIT, ROLLBACK, SAVEPOINT or PREPARE TRANSACTION; a versioned migration runs as one transaction", ErrMigrationInvalid, version)
+	}
+	if what := schema.OutsideTransaction(script); what != "" {
+		return fmt.Errorf("%w: version %s uses %s, which cannot run inside a transaction; a versioned migration runs as one transaction", ErrMigrationInvalid, version, what)
 	}
 	return nil
 }
 
-// normalizeVersion trims a version, so "V1" and "V1 " are one; a version of only spaces is refused.
+// normalizeVersion trims a version, so "V1" and "V1 " are one; a version of only spaces, or a long one, is refused.
 func normalizeVersion(raw string) (string, error) {
 	version := strings.TrimSpace(raw)
-	if raw != "" && version == "" {
+	switch {
+	case raw != "" && version == "":
 		return "", fmt.Errorf("%w: a version cannot be blank", ErrMigrationInvalid)
+	case len(version) > maxVersionLength:
+		return "", fmt.Errorf("%w: a version is at most %d characters", ErrMigrationInvalid, maxVersionLength)
 	}
 	return version, nil
 }
@@ -158,7 +169,7 @@ func validatePlan(items []domain.MigrationRequest) error {
 	seen := map[string]bool{}
 	for _, item := range items {
 		version := strings.TrimSpace(item.Version)
-		if err := refuseTransactionControl(version, item.SQL); err != nil {
+		if err := refuseUnsafeScript(version, item.SQL); err != nil {
 			return err
 		}
 		switch {

@@ -56,3 +56,12 @@ func TestMigrationFailure_AnUnrecordedMigrationIs500AndSaysSo(t *testing.T) {
 		t.Fatalf("got %d %s", w.Code, w.Body.String())
 	}
 }
+
+func TestMigrationFailure_AnUnrecordedMigrationKeepsItsChecksumAndWarningWithALongVersion(t *testing.T) {
+	checksum := strings.Repeat("ab12", 16)
+	w := httptest.NewRecorder()
+	migrationFailure(w, service.NotRecordedError(strings.Repeat("v", 100), checksum))
+	if w.Code != http.StatusInternalServerError || !strings.Contains(w.Body.String(), checksum) || !strings.Contains(w.Body.String(), "do not run it again") {
+		t.Fatalf("got %d %s", w.Code, w.Body.String())
+	}
+}

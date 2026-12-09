@@ -80,3 +80,31 @@ func TestRecordWithRetry_EachAttemptHasItsOwnTimeout(t *testing.T) {
 		t.Fatalf("took %s with a 20ms budget per attempt", took)
 	}
 }
+
+// commitsThenFailsAndListFails stores the first insert but loses the reply, and then cannot list once.
+type commitsThenFailsAndListFails struct {
+	commitsThenFails
+	listFailures int
+}
+
+func (c *commitsThenFailsAndListFails) List(ctx context.Context, projectID string) ([]domain.MigrationRecord, error) {
+	if c.listFailures > 0 {
+		c.listFailures--
+		return nil, errors.New("database flaky")
+	}
+	return c.MigrationHistoryStore.List(ctx, projectID)
+}
+
+func TestRecordWithRetry_AFailedListDuringARetryNeverWritesASecondRecord(t *testing.T) {
+	memory := NewMemoryMigrationHistoryStore()
+	store := &commitsThenFailsAndListFails{commitsThenFails: commitsThenFails{MigrationHistoryStore: memory}, listFailures: 1}
+	svc := newRetryService(store)
+	record := &domain.MigrationRecord{ProjectID: "p", Version: "V1", Checksum: "abc", Status: migrationStatusApplied}
+	if err := svc.recordWithRetry(context.Background(), time.Unix(1700000000, 5), record); err != nil {
+		t.Fatal(err)
+	}
+	rows, _ := memory.List(context.Background(), "p")
+	if len(rows) != 1 || rows[0].ID != record.ID {
+		t.Fatalf("rows = %+v, record id %q; want exactly one row", rows, record.ID)
+	}
+}

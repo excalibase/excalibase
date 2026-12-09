@@ -118,7 +118,7 @@ func (s *MigrationService) ApplyMigration(ctx context.Context, projectID string,
 		return nil, err
 	}
 	req.Version = version
-	if err := refuseTransactionControl(req.Version, req.SQL); err != nil {
+	if err := refuseUnsafeScript(req.Version, req.SQL); err != nil {
 		return nil, err
 	}
 	inst, err := s.store.FindByProjectID(projectID)
@@ -151,7 +151,7 @@ func (s *MigrationService) ApplyMigration(ctx context.Context, projectID string,
 	if execErr == nil {
 		// Runs as excalibase_app (non-superuser). lib/pq sends the whole SQL as a simple query, so a
 		// multi-statement migration is one implicit transaction, and waits for locks as SQL run from Studio does (EXC-934).
-		_, execErr = s.locks.ExecPostgres(ctx, db, req.SQL)
+		_, execErr = s.execScript(ctx, db, req)
 	}
 	elapsed := time.Since(start).Milliseconds()
 	advice, safeSQL = finalAdvice(ctx, inst.DBType, req.SQL, advice, execErr)
@@ -173,7 +173,7 @@ func (s *MigrationService) ApplyMigration(ctx context.Context, projectID string,
 	if err := s.recordWithRetry(ctx, now, record); err != nil {
 		log.Printf("ERROR: migration %q of %s ran (%s) but its record was not saved: %v", req.Version, projectID, record.Status, err)
 		if record.Status == migrationStatusApplied {
-			return nil, fmt.Errorf("%w: version %q, checksum %s; do not run it again", ErrMigrationNotRecorded, req.Version, record.Checksum)
+			return nil, NotRecordedError(req.Version, record.Checksum)
 		}
 	}
 
@@ -221,6 +221,15 @@ func settleRecord(record *domain.MigrationRecord, execErr error, now time.Time) 
 	}
 }
 
+// execScript runs a versioned script as one transaction, so a failure leaves nothing and its version stays free;
+// an unversioned one runs as it always has.
+func (s *MigrationService) execScript(ctx context.Context, db *sql.DB, req domain.MigrationRequest) (int64, error) {
+	if req.Version != "" {
+		return s.locks.ExecPostgresAtomic(ctx, db, req.SQL)
+	}
+	return s.locks.ExecPostgres(ctx, db, req.SQL)
+}
+
 func (s *MigrationService) refuseRepeat(ctx context.Context, projectID string, req domain.MigrationRequest) error {
 	if req.Version == "" {
 		return nil
@@ -266,4 +275,10 @@ func migrationAdvice(dbType domain.DatabaseType, sql string, offerBackfill bool)
 
 func (s *MigrationService) ListMigrations(ctx context.Context, projectID string) ([]domain.MigrationRecord, error) {
 	return s.history.List(ctx, projectID)
+}
+
+// NotRecordedError says a migration ran and its record was lost. The warning and the checksum come before the
+// version, so a cut of the message at the handler's limit takes only the end of the version.
+func NotRecordedError(version, checksum string) error {
+	return fmt.Errorf("%w: do not run it again; checksum %s; version %q", ErrMigrationNotRecorded, checksum, version)
 }

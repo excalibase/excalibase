@@ -84,21 +84,25 @@ func (h *MigrationHistory) retrySave(ctx context.Context, record *domain.Migrati
 	if err != nil {
 		return false, fmt.Errorf("save migration record %s: %w", record.ID, err)
 	}
-	return inserted || h.alreadySaved(ctx, record), nil
+	if inserted {
+		return true, nil
+	}
+	return h.alreadySaved(ctx, record)
 }
 
-// alreadySaved is whether the table holds record under its own id, with the same version, checksum and status.
-func (h *MigrationHistory) alreadySaved(ctx context.Context, record *domain.MigrationRecord) bool {
+// alreadySaved is whether the table holds record under its own id, with the same version, checksum and status. A table
+// that cannot be read is an error, not a "no": the caller tries again with the same id and never starts a second record.
+func (h *MigrationHistory) alreadySaved(ctx context.Context, record *domain.MigrationRecord) (bool, error) {
 	rows, err := h.table.List(ctx, record.ProjectID)
 	if err != nil {
-		return false
+		return false, fmt.Errorf("read migration record %s: %w", record.ID, err)
 	}
 	for _, row := range rows {
 		if row.ID == record.ID {
-			return row.Version == record.Version && row.Checksum == record.Checksum && row.Status == record.Status
+			return row.Version == record.Version && row.Checksum == record.Checksum && row.Status == record.Status, nil
 		}
 	}
-	return false
+	return false, nil
 }
 
 // List is the table's records and the legacy files', once per id (the table's copy wins), in id order.
