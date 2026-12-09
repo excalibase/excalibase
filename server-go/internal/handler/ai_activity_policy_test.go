@@ -88,6 +88,7 @@ func TestAIActivityRevokeComparesOrgRightsToo(t *testing.T) {
 		{"owner has no org rights", fakepolicy.Outsider(), fakepolicy.Outsider(), everything, http.StatusOK},
 		{"owner's org rights unreadable", everything, fakepolicy.Unreadable(), everything, http.StatusServiceUnavailable},
 		{"no database pinned, owner may hold databases", everything, everything, unpinnedDatabases(everything), http.StatusForbidden},
+		{"a database id never pins creating a database", everything, everything, unpinnedCreate(everything), http.StatusOK},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -112,4 +113,30 @@ func TestAIActivityRevokeComparesOrgRightsToo(t *testing.T) {
 func unpinnedDatabases(base fakepolicy.Standing) fakepolicy.Standing {
 	base.Unpinned = map[authz.Action]bool{authz.DatabaseCreateServiceKey: true}
 	return base
+}
+
+// unpinnedCreate is the standing of a database id: creating a database is about the container, so it has no name there.
+func unpinnedCreate(base fakepolicy.Standing) fakepolicy.Standing {
+	base.Unpinned = map[authz.Action]bool{authz.DatabaseCreate: true}
+	return base
+}
+
+func TestAIActivityRevokeThroughAContainerIdAsksForADatabaseId(t *testing.T) {
+	everything := fakepolicy.Allow(authz.All()...)
+	const container = "prj-aaaaaaaaaaaa"
+	store := newFakeRevokeStore()
+	store.tokens["boxed"] = &domain.AccessToken{TokenHash: "boxed", TokenPrefix: "excali_bo", UserID: "teammate", Name: "c", ProjectID: container}
+	store.used[container+"/boxed"] = true
+	owner := store.tokens["boxed"].UserID
+	checker := fakepolicy.Split{
+		Projects: fakepolicy.Checker{"me": everything, owner: everything},
+		Orgs:     fakepolicy.Checker{"me": everything, owner: everything},
+	}
+	w := asPolicyMemberOn(t, revokeHandler(store), "/api/projects/"+container+"/ai-activity/tokens/boxed", checker.On, everything)
+	if w.Code != http.StatusConflict {
+		t.Fatalf("status %d, want 409: %s", w.Code, w.Body.String())
+	}
+	if _, kept := store.tokens["boxed"]; !kept {
+		t.Fatal("the token was revoked")
+	}
 }

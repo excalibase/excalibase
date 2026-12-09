@@ -22,7 +22,13 @@ const errRevokeFailed = "revoke failed"
 // stored role is compared.
 func (h *AIActivityHandler) mayRevokeUnderPolicies(w http.ResponseWriter, r *http.Request, access *middleware.ProjectAccess, token *domain.AccessToken) bool {
 	ctx := r.Context()
-	owner := policyctx.ProjectStanding(ctx, token.UserID, chi.URLParam(r, projectParam))
+	projectID := chi.URLParam(r, projectParam)
+	if domain.IsContainerID(projectID) {
+		// A container id names none of its databases, so the owner's database rights cannot be compared.
+		httpError(w, "revoke this token through the id of the database it is for", http.StatusConflict)
+		return false
+	}
+	owner := policyctx.ProjectStanding(ctx, token.UserID, projectID)
 	ownerOrg := policyctx.OrgStanding(ctx, token.UserID, access.OrgID())
 	caller := auth.GetUser(ctx)
 	if caller == nil || owner == nil || ownerOrg == nil {
@@ -69,6 +75,9 @@ func (c containment) holds() bool {
 		case decision.OrgLevel(action):
 			holder, other = c.holderOrg, c.otherOrg
 		case policyctx.Pins(other, action):
+		case action == authz.DatabaseCreate:
+			// A database id never names the container a database is created in; that right is not compared here.
+			continue
 		default:
 			return false
 		}
