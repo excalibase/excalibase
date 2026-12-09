@@ -256,6 +256,13 @@ describe('ProjectServicesPage', () => {
     expect(screen.queryByTestId('maintenance-card')).not.toBeInTheDocument();
   });
 
+  test('no maintenance card for a DocumentDB database', async () => {
+    stub({ project: project({ documentDb: true }), config: { features: { studio_v2: true, maintenanceupdates: true } } });
+    renderAt('/project/p1?service=database&tab=settings');
+    expect(await screen.findByTestId('minor-upgrade-card')).toBeInTheDocument();
+    expect(screen.queryByTestId('maintenance-card')).not.toBeInTheDocument();
+  });
+
   test('a DocumentDB project names its engine and keeps the same panel', async () => {
     stub({ project: project({ documentDb: true }) });
     renderAt('/project/p1?service=database');

@@ -127,6 +127,15 @@ func TakesPartInMaintenance(inst *DatabaseInstance) bool {
 	return inst.AutoMinorVersionUpgrade == nil || *inst.AutoMinorVersionUpgrade
 }
 
+// UpdatesRun: the automatic updates act on this database. It takes part, is
+// active Postgres on Kubernetes, and is not MySQL (MOCO), DocumentDB or
+// single-host, which are left to their own paths.
+func UpdatesRun(inst *DatabaseInstance) bool {
+	onKubernetes := inst.DeploymentMode == "" || inst.DeploymentMode == ModeK8s
+	return TakesPartInMaintenance(inst) && onKubernetes && inst.DBType == PostgreSQL && !inst.DocumentDB && !inst.NoDatabase &&
+		inst.PostgresVersion != "" && inst.Status == string(StatusActive)
+}
+
 // MaintenanceSkip is why the automatic updates last left a database alone, so
 // its owner can see why it is not updated.
 type MaintenanceSkip struct {

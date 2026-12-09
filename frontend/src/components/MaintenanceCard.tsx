@@ -42,7 +42,7 @@ function Summary({ settings }: { readonly settings: MaintenanceWindow }) {
       </p>
       {settings.nextRunAt && settings.autoMinorVersionUpgrade
         ? <NextRun at={settings.nextRunAt} />
-        : <p>No update is planned while automatic updates are off.</p>}
+        : <p>{noRunReason(settings.autoMinorVersionUpgrade)}</p>}
       {settings.lastSkip && (
         <p>
           Last left alone: {settings.lastSkip.reason} ({new Date(settings.lastSkip.at).toLocaleDateString()}).
@@ -98,6 +98,11 @@ function Editor({ projectId, settings }: { readonly projectId: string; readonly 
       {save.isError && <p className="w-full text-color-error">{serverErrorMessage(save.error, 'The window was not saved')}</p>}
     </form>
   );
+}
+
+function noRunReason(optedIn: boolean): string {
+  if (optedIn) return 'No update is planned until the database is running.';
+  return 'No update is planned while automatic updates are off.';
 }
 
 // MaintenanceCard shows when the automatic minor updates may restart this

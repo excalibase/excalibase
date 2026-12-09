@@ -310,3 +310,29 @@ func TestUpgradeVersionNotFound(t *testing.T) {
 		t.Error(testExpectedErr)
 	}
 }
+
+// A database the updater never touches has no next run to promise.
+func TestGetMaintenanceWindowNamesNoNextRunWhereUpdatesDoNotRun(t *testing.T) {
+	cases := map[string]func(*domain.DatabaseInstance){
+		"documentdb":  func(i *domain.DatabaseInstance) { i.DocumentDB = true },
+		"paused":      func(i *domain.DatabaseInstance) { i.Status = "PAUSED" },
+		"single host": func(i *domain.DatabaseInstance) { i.DeploymentMode = domain.ModeDocker },
+	}
+	for name, change := range cases {
+		t.Run(name, func(t *testing.T) {
+			svc, store, _ := setupOpsTest(t)
+			inst, _ := store.FindByProjectID(testOpsDB)
+			change(inst)
+			if err := store.Update(inst); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := svc.GetMaintenanceWindow(testOpsDB)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.NextRunAt != nil {
+				t.Errorf("next run %v for a database the updater skips", cfg.NextRunAt)
+			}
+		})
+	}
+}

@@ -26,3 +26,9 @@ export function engineIcon(project: EngineFields): string {
 export function isMySQLProject(project: { databaseType?: string } | undefined): boolean {
   return project?.databaseType === 'MYSQL';
 }
+
+// The automatic minor updates act on Postgres only: MySQL and DocumentDB
+// projects have no maintenance window to show.
+export function hasMaintenanceWindow(project: { databaseType?: string; documentDb?: boolean } | undefined): boolean {
+  return !isMySQLProject(project) && project?.documentDb !== true;
+}

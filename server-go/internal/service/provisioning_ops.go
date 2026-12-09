@@ -409,7 +409,7 @@ func (s *ProvisioningService) GetMaintenanceWindow(projectID string) (*domain.Ma
 	if slotErr == nil {
 		cfg.Window = fmt.Sprintf("%s %02d:%02d", strings.ToLower(slot.Weekday.String()), slot.Hour, slot.Minute)
 		cfg.DurationMinutes = int(slot.Duration / time.Minute)
-		if autoUpgrade {
+		if domain.UpdatesRun(inst) {
 			next := slot.NextStart(time.Now())
 			cfg.NextRunAt = &next
 		}

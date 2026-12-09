@@ -9,14 +9,14 @@ vi.mock('../api/client', () => ({
   api: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() },
 }));
 
-function renderSettings(majorupgrade: boolean, maintenanceupdates = false) {
+function renderSettings(majorupgrade: boolean, maintenanceupdates = false, projectFields: Record<string, unknown> = {}) {
   vi.mocked(api.get).mockImplementation((url: string) => {
     if (url === '/config') {
       return Promise.resolve({ data: { deploymentMode: 'cloud', features: { majorupgrade, maintenanceupdates } } } as never);
     }
     if (url === '/provision/p-1') {
       return Promise.resolve({
-        data: { projectId: 'p-1', orgId: 'o-1', databaseType: 'POSTGRESQL', tier: 'FREE', status: 'ACTIVE', postgresVersion: '16' },
+        data: { projectId: 'p-1', orgId: 'o-1', databaseType: 'POSTGRESQL', tier: 'FREE', status: 'ACTIVE', postgresVersion: '16', ...projectFields },
       } as never);
     }
     if (url === '/provision/p-1/major-upgrade') {
@@ -65,6 +65,12 @@ describe('SettingsPage — major upgrade', () => {
   test('shows the maintenance card where the updates run (EXC-902)', async () => {
     renderSettings(false, true);
     expect(await screen.findByTestId('maintenance-card')).toBeInTheDocument();
+  });
+
+  test('has no maintenance card for a DocumentDB project', async () => {
+    renderSettings(false, true, { documentDb: true });
+    expect(await screen.findByTestId('minor-upgrade-card')).toBeInTheDocument();
+    expect(screen.queryByTestId('maintenance-card')).not.toBeInTheDocument();
   });
 
   test('has no maintenance card where they do not run', async () => {

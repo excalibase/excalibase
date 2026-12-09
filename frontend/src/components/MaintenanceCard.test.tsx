@@ -52,6 +52,14 @@ describe('MaintenanceCard', () => {
     expect(screen.getByTestId('maintenance-next-local')).toHaveTextContent(local);
   });
 
+  test('says why no run is planned for an opted-in database that is not running', async () => {
+    renderCard({ window: 'sunday 02:00', durationMinutes: 120, autoMinorVersionUpgrade: true });
+    const card = await screen.findByTestId('maintenance-card');
+    await waitFor(() => expect(card).toHaveTextContent('Automatic minor updates are on'));
+    expect(card).toHaveTextContent('No update is planned until the database is running');
+    expect(card).not.toHaveTextContent('while automatic updates are off');
+  });
+
   test('says no run is planned while updates are off', async () => {
     renderCard({ window: 'monday 04:00', durationMinutes: 30, autoMinorVersionUpgrade: false });
     const card = await screen.findByTestId('maintenance-card');

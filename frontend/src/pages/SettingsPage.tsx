@@ -24,7 +24,7 @@ import { useProjectEndpoint } from '../api/projectEndpoint';
 import type { DatabaseInstance } from '../types';
 import { DELETION_PROTECTED_REASON, isDeletionProtected } from '../utils/deletionProtection';
 import { serverErrorMessage } from '../utils/serverError';
-import { engineLabel, isMySQLProject } from '../utils/engine';
+import { engineLabel, hasMaintenanceWindow, isMySQLProject } from '../utils/engine';
 import { describeBackupSchedule } from '../utils/backupSchedule';
 import { projectOperationMessage } from '../hooks/projectFollow';
 import { PageHeader } from '../components/ui/v2/PageParts';
@@ -188,7 +188,7 @@ export function SettingsPage() {
         <MinorUpgradeCard project={project} />
       </div>
 
-      {maintenanceupdates && postgres && (
+      {maintenanceupdates && postgres && hasMaintenanceWindow(project) && (
       <div className="mb-8">
         <MaintenanceCard project={project} />
       </div>

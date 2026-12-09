@@ -92,3 +92,30 @@ func TestMaintenanceSlot_NextStartIsTheNextOpening(t *testing.T) {
 		}
 	}
 }
+
+func TestUpdatesRunOnlyOnActiveKubernetesPostgres(t *testing.T) {
+	optedOut := false
+	cases := map[string]struct {
+		change func(*DatabaseInstance)
+		want   bool
+	}{
+		"active postgres, no mode":  {func(*DatabaseInstance) {}, true},
+		"kubernetes mode":           {func(i *DatabaseInstance) { i.DeploymentMode = ModeK8s }, true},
+		"opted out":                 {func(i *DatabaseInstance) { i.AutoMinorVersionUpgrade = &optedOut }, false},
+		"single host":               {func(i *DatabaseInstance) { i.DeploymentMode = "docker" }, false},
+		"mysql":                     {func(i *DatabaseInstance) { i.DBType = MySQL }, false},
+		"documentdb":                {func(i *DatabaseInstance) { i.DocumentDB = true }, false},
+		"no database":               {func(i *DatabaseInstance) { i.NoDatabase = true }, false},
+		"paused":                    {func(i *DatabaseInstance) { i.Status = "PAUSED" }, false},
+		"no postgres version known": {func(i *DatabaseInstance) { i.PostgresVersion = "" }, false},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			inst := &DatabaseInstance{DBType: PostgreSQL, Status: string(StatusActive), PostgresVersion: "17"}
+			tc.change(inst)
+			if got := UpdatesRun(inst); got != tc.want {
+				t.Errorf("UpdatesRun = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
