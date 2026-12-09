@@ -25,6 +25,7 @@ import secrets
 import signal
 import sys
 import time
+from datetime import datetime, timedelta, timezone
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -39,6 +40,17 @@ GONE_STATUSES = ("DELETED", "PENDING_DELETION", "BACKUPS_PENDING_DELETE")
 # that finds it has not finished. It does not hold the org's slot, so for "holds" it still counts as gone.
 LEFT_OVER_STATUSES = ("BACKUPS_PENDING_DELETE",)
 SMOKE_NAME = re.compile(r"smoke-[0-9a-f]{8}")
+# A container younger than one whole run may be another run's, still adding its database.
+SWEEP_MIN_AGE = timedelta(hours=1)
+
+
+def parse_time(text):
+    """An RFC 3339 time as the API writes it (Go may add nanoseconds); None when it does not read."""
+    match = re.fullmatch(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(\.\d+)?(Z|[+-]\d\d:\d\d)", str(text or ""))
+    if not match:
+        return None
+    zone = "+00:00" if match.group(3) == "Z" else match.group(3)
+    return datetime.fromisoformat(match.group(1) + zone)
 DELETE_BODY = {"confirmDeleteBackups": True}
 MAX_FAILURE = 300
 
@@ -120,13 +132,14 @@ def describe(body):
 
 class Smoke:
     def __init__(self, base, username, password, org_slug, org_name, api_url="", ready_timeout=900,
-                 delete_timeout=600, sleep=time.sleep, clock=time.monotonic, out=print):
+                 delete_timeout=600, sleep=time.sleep, clock=time.monotonic, out=print,
+                 wall=lambda: datetime.now(timezone.utc)):
         self.base = base.rstrip("/")
         self.username, self.password = username, password
         self.org_slug, self.org_name = org_slug, org_name
         self.api_url = api_url.rstrip("/")
         self.ready_timeout, self.delete_timeout = ready_timeout, delete_timeout
-        self.sleep, self.clock, self.out = sleep, clock, out
+        self.sleep, self.clock, self.out, self.wall = sleep, clock, out, wall
         self.hidden = [password]
         self.http = Http(self.hidden, sleep)
         self.run_id = "smoke-" + secrets.token_hex(4)
@@ -245,13 +258,21 @@ class Smoke:
             return False
         if self.live_services(box):
             return True
-        return not SMOKE_NAME.fullmatch(str(box.get("name")))
+        if not SMOKE_NAME.fullmatch(str(box.get("name"))):
+            return True
+        # Only gone services: a finished run's. None at all: maybe a run still adding its database, unless old.
+        return not box.get("services") and not self.sweepable(box)
+
+    def sweepable(self, box):
+        """This script's naming and old enough that no run still running can own it; an undated one is never swept."""
+        created = parse_time(box.get("createdAt"))
+        return bool(SMOKE_NAME.fullmatch(str(box.get("name")))) and created is not None and self.wall() - created >= SWEEP_MIN_AGE
 
     def sweep_empty_containers(self):
         """Remove the containers earlier runs left empty: this org, this script's own name, no service at all."""
         swept = []
         for box in self.list_boxes():
-            if SMOKE_NAME.fullmatch(str(box.get("name"))) and not box.get("services") and box.get("status") not in GONE_STATUSES:
+            if self.sweepable(box) and not box.get("services") and box.get("status") not in GONE_STATUSES:
                 self.created[box["id"]] = "container"
                 self.delete_owned(box["id"], f"/api/projects/{box['id']}?keep_backups=false")
                 swept.append(box["id"])

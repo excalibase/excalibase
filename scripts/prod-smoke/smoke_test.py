@@ -15,6 +15,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import smoke
 
+OLD = "2026-12-09T01:00:00.123456789Z"
+NOW = "2026-12-10T04:00:00+07:00"
+
 PASSWORD, SESSION, KEY, ACCESS = "pw-secret-1", "session-secret-2", "key-secret-3", "access-secret-4"
 ME = "user-1"
 
@@ -135,7 +138,7 @@ def handler_for(fake):
             if path == "/api/projects" and method == "GET":
                 return self.reply(200, [fake.box_view(b) for b in fake.boxes.values()])
             if path == "/api/projects":
-                box = {"id": fake.new_id("prj"), "orgId": body["orgId"], "name": body["name"]}
+                box = {"id": fake.new_id("prj"), "orgId": body["orgId"], "name": body["name"], "createdAt": NOW}
                 fake.boxes[box["id"]] = box
                 return self.reply(201, box)
             if path.endswith("/query"):
@@ -219,7 +222,8 @@ class SmokeTest(unittest.TestCase):
     def run_smoke(self, password=PASSWORD, ready_timeout=900, org_slug="smoke"):
         clock = FakeClock()
         runner = smoke.Smoke(f"http://127.0.0.1:{self.server.server_port}", "admin", password, org_slug, "Smoke tests",
-                             ready_timeout=ready_timeout, delete_timeout=60, sleep=clock.sleep, clock=clock, out=self.lines.append)
+                             ready_timeout=ready_timeout, delete_timeout=60, sleep=clock.sleep, clock=clock, out=self.lines.append,
+                             wall=lambda: smoke.parse_time("2026-12-09T21:00:00Z"))
         self.runner = runner
         err = io.StringIO()
         with redirect_stderr(err):
@@ -375,7 +379,7 @@ class SmokeTest(unittest.TestCase):
     def test_an_empty_container_an_earlier_run_left_is_removed_before_the_next_run(self):
         self.fake.containers = True
         self.fake.orgs.append({"id": "org-1", "slug": "smoke", "ownerId": ME})
-        self.fake.boxes["prj-old"] = {"id": "prj-old", "orgId": "org-1", "name": "smoke-0a1b2c3d"}
+        self.fake.boxes["prj-old"] = {"id": "prj-old", "orgId": "org-1", "name": "smoke-0a1b2c3d", "createdAt": OLD}
         code, err = self.run_smoke()
         self.assertEqual((code, err), (0, ""))
         self.assertNotIn("prj-old", self.fake.boxes)
@@ -384,8 +388,8 @@ class SmokeTest(unittest.TestCase):
     def test_the_sweep_leaves_alone_what_is_not_an_empty_smoke_container_of_this_org(self):
         self.fake.containers = True
         self.fake.orgs.append({"id": "org-1", "slug": "smoke", "ownerId": ME})
-        self.fake.boxes["prj-other-org"] = {"id": "prj-other-org", "orgId": "org-x", "name": "smoke-0a1b2c3d"}
-        self.fake.boxes["prj-grace"] = {"id": "prj-grace", "orgId": "org-1", "name": "smoke-11111111"}
+        self.fake.boxes["prj-other-org"] = {"id": "prj-other-org", "orgId": "org-x", "name": "smoke-0a1b2c3d", "createdAt": OLD}
+        self.fake.boxes["prj-grace"] = {"id": "prj-grace", "orgId": "org-1", "name": "smoke-11111111", "createdAt": OLD}
         self.fake.databases["proj-grace"] = {"projectId": "proj-grace", "projectName": "g", "orgId": "org-1",
                                              "status": "PENDING_DELETION", "containerId": "prj-grace"}
         code, err = self.run_smoke()
@@ -396,7 +400,7 @@ class SmokeTest(unittest.TestCase):
     def test_an_empty_container_with_another_name_is_not_swept_and_blocks(self):
         self.fake.containers = True
         self.fake.orgs.append({"id": "org-1", "slug": "smoke", "ownerId": ME})
-        self.fake.boxes["prj-mine"] = {"id": "prj-mine", "orgId": "org-1", "name": "my app"}
+        self.fake.boxes["prj-mine"] = {"id": "prj-mine", "orgId": "org-1", "name": "my app", "createdAt": OLD}
         code, err = self.run_smoke()
         self.assertEqual(code, 1)
         self.assertIn("prj-mine", err)
@@ -405,12 +409,23 @@ class SmokeTest(unittest.TestCase):
     def test_a_container_with_a_live_service_blocks_and_is_not_deleted(self):
         self.fake.containers = True
         self.fake.orgs.append({"id": "org-1", "slug": "smoke", "ownerId": ME})
-        self.fake.boxes["prj-busy"] = {"id": "prj-busy", "orgId": "org-1", "name": "smoke-22222222"}
+        self.fake.boxes["prj-busy"] = {"id": "prj-busy", "orgId": "org-1", "name": "smoke-22222222", "createdAt": OLD}
         self.fake.databases["proj-busy"] = {"projectId": "proj-busy", "projectName": "b", "orgId": "org-1",
                                             "status": "ACTIVE", "containerId": "prj-busy"}
         code, err = self.run_smoke()
         self.assertEqual(code, 1)
         self.assertIn("prj-busy", err)
+        self.assertEqual(self.fake.deleted, [])
+
+    def test_a_young_empty_container_of_another_run_blocks_and_is_not_swept(self):
+        self.fake.containers = True
+        self.fake.orgs.append({"id": "org-1", "slug": "smoke", "ownerId": ME})
+        self.fake.boxes["prj-young"] = {"id": "prj-young", "orgId": "org-1", "name": "smoke-33333333", "createdAt": "2026-12-09T20:50:00Z"}
+        self.fake.boxes["prj-undated"] = {"id": "prj-undated", "orgId": "org-1", "name": "smoke-44444444"}
+        code, err = self.run_smoke()
+        self.assertEqual(code, 1)
+        self.assertIn("prj-young", err)
+        self.assertIn("prj-undated", err)
         self.assertEqual(self.fake.deleted, [])
 
     def test_a_failed_backup_purge_is_reported_as_not_cleaned_up(self):
