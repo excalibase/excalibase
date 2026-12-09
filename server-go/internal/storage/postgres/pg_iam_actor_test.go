@@ -189,12 +189,12 @@ func TestPolicyEditsAreForAnOwnerWhenAnyHolderReachesOwnerLevel(t *testing.T) {
 	env := newIAMEnv(t)
 	admin := env.member("u-adm", domain.OrgRoleAdmin)
 	edit := func(id string) error {
-		_, err := env.store.EditPolicy(env.ctx(), storage.PolicyChange{OrgID: writeOrgID, ActorID: admin, PolicyID: id}, []byte(denyDocument))
+		_, err := env.store.EditPolicy(env.ctx(), storage.PolicyChange{OrgID: writeOrgID, ActorID: admin, PolicyID: id}, []byte(allowDocument))
 		return err
 	}
 	viaManaged := env.member("u-q-managed", domain.OrgRoleViewer)
 	env.mustAttach(viaManaged, managedOf(ownerPolicy), projectScope)
-	shared := env.policy("shared-managed", true)
+	shared := env.policy("shared-managed", false)
 	env.mustAttach(viaManaged, customOf(shared), projectScope)
 	wantRefusal(t, "a policy held by someone with OwnerAccess at a project", edit(shared), storage.ErrOwnerOnly)
 
@@ -204,7 +204,7 @@ func TestPolicyEditsAreForAnOwnerWhenAnyHolderReachesOwnerLevel(t *testing.T) {
 	}
 	viaCustom := env.member("u-q-custom", domain.OrgRoleViewer)
 	env.mustAttach(viaCustom, customOf(orgDelete.ID), projectScope)
-	sharedToo := env.policy("shared-custom", true)
+	sharedToo := env.policy("shared-custom", false)
 	env.mustAttach(viaCustom, customOf(sharedToo), projectScope)
 	wantRefusal(t, "a policy held by someone with an owner-reaching custom policy", edit(sharedToo), storage.ErrOwnerOnly)
 
