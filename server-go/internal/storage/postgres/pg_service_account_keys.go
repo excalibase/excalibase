@@ -29,8 +29,11 @@ const (
 // revoked or expired key frees its slot.
 func (s *Store) CreateServiceAccountKey(ctx context.Context, draft storage.ServiceAccountKeyDraft) (*domain.ServiceAccountKey, error) {
 	now := time.Now().UTC()
-	if !auth.ValidServiceAccountKeyID(draft.KeyID) || draft.SecretHash == "" || !draft.ExpiresAt.After(now) {
+	if !auth.ValidServiceAccountKeyID(draft.KeyID) || draft.SecretHash == "" {
 		return nil, storage.ErrServiceAccountKeyShape
+	}
+	if err := storage.CheckServiceAccountKeyExpiry(now, draft.ExpiresAt); err != nil {
+		return nil, err
 	}
 	key := &domain.ServiceAccountKey{
 		KeyID: draft.KeyID, ServiceAccountID: draft.ServiceAccountID, OrgID: draft.OrgID, Name: draft.Name,

@@ -1,0 +1,40 @@
+package postgres
+
+import (
+	"context"
+	"database/sql"
+	"time"
+
+	"github.com/excalibase/provisioning-poc/internal/authz"
+	"github.com/excalibase/provisioning-poc/internal/storage"
+)
+
+// DisableServiceAccount stops the account's keys from authenticating: see storage.ServiceAccountStore.
+func (s *Store) DisableServiceAccount(ctx context.Context, orgID, accountID, actorID string, at time.Time) error {
+	return s.setAccountDisabledAt(ctx, orgID, accountID, actorID, disableServiceAccountSQL, at.UTC())
+}
+
+// EnableServiceAccount lets the account's keys authenticate again: see storage.ServiceAccountStore.
+func (s *Store) EnableServiceAccount(ctx context.Context, orgID, accountID, actorID string) error {
+	return s.setAccountDisabledAt(ctx, orgID, accountID, actorID, enableServiceAccountSQL, nil)
+}
+
+// setAccountDisabledAt takes the locks of every IAM write (the account among them, so a delete of it waits),
+// refuses an actor without iam:UpdateMember as they hold it now, and runs the update, in one transaction.
+func (s *Store) setAccountDisabledAt(ctx context.Context, orgID, accountID, actorID, query string, at any) error {
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		locked, err := lockForChange(ctx, tx, changeScope{orgID: orgID, actorID: actorID, orgLockSQL: lockOrgSQL, accountID: accountID})
+		if err != nil {
+			return err
+		}
+		if !locked.actor.may(authz.IAMUpdateMember) {
+			return storage.ErrActorNotAllowed
+		}
+		args := []any{accountID, orgID}
+		if at != nil {
+			args = append(args, at)
+		}
+		result, err := tx.ExecContext(ctx, query, args...)
+		return requireOneServiceAccount(result, err)
+	})
+}

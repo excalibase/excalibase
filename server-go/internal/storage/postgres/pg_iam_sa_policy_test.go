@@ -175,7 +175,7 @@ func TestServiceAccountGrantsAreLoadedLikeAPersons(t *testing.T) {
 	if got := load("org-other", account); len(got) != 0 {
 		t.Fatalf("another org's id found %d grants", len(got))
 	}
-	if err := env.store.DisableServiceAccount(env.ctx(), writeOrgID, account, time.Now()); err != nil {
+	if err := env.store.DisableServiceAccount(env.ctx(), writeOrgID, account, env.owner, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if got := load(writeOrgID, account); len(got) != 0 {
