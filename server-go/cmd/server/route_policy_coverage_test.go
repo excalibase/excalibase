@@ -258,7 +258,7 @@ func policyPrincipals(platform *fakePlatform) []principal {
 	addCapability(platform, &out, "svcAuthToken", policySvcAuthID, chartPermissions[svcAuth])
 	addCapability(platform, &out, "svcBootstrapToken", policySvcBootID, chartPermissions[svcBootstrap])
 	addCapability(platform, &out, "svcGraphqlToken", policySvcGqlID, chartPermissions[svcGraphql])
-	return out
+	return append(out, serviceAccountPrincipal(platform))
 }
 
 func addCapability(platform *fakePlatform, out *[]principal, name, userID string, perms []string) {

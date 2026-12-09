@@ -27,27 +27,37 @@ func PerIP(r *http.Request) string {
 // context — caller decides whether to allow (typically combined with
 // PerIP fallback) or fail closed.
 func PerUser(r *http.Request) string {
-	u := auth.GetUser(r.Context())
-	if u == nil {
-		return ""
+	return callerBucket(r)
+}
+
+// callerBucket names who a request is for limiting: "u:<id>" for a user, "sa:<id>" for a service account.
+// A service account has no user, so it must never fall into the empty-user bucket anonymous callers share; one
+// without an id (the store never makes one) is limited by its network instead.
+func callerBucket(r *http.Request) string {
+	if account, ok := auth.GetServiceAccountPrincipal(r.Context()); ok {
+		if account.ID == "" {
+			return "sa-unidentified:" + PerIP(r)
+		}
+		return "sa:" + account.ID
 	}
-	return "u:" + u.ID
+	if u := auth.GetUser(r.Context()); u != nil {
+		return "u:" + u.ID
+	}
+	return ""
 }
 
 // PerProjectAndUser combines projectId from URL with user ID. Used on the
 // per-project data plane so a chatty user on one project doesn't choke a
 // quiet user on another.
 func PerProjectAndUser(r *http.Request) string {
-	pid := projectIDFromURL(r)
-	u := auth.GetUser(r.Context())
-	uid := ""
-	if u != nil {
-		uid = u.ID
-	}
-	if pid == "" && uid == "" {
+	pid, caller := projectIDFromURL(r), callerBucket(r)
+	if pid == "" && caller == "" {
 		return ""
 	}
-	return "p:" + pid + "/u:" + uid
+	if caller == "" {
+		caller = "u:"
+	}
+	return "p:" + pid + "/" + caller
 }
 
 // PerProject keys by the project alone, so every member shares its budget:
