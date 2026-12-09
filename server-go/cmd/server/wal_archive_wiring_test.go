@@ -102,16 +102,13 @@ func TestAdminAlertNotifier_NilWithoutAMailerOrUserTable(t *testing.T) {
 	}
 }
 
-// The single-host sweep alerts under the same guard and threshold as the cluster check.
-func TestHostWALAlertsFollowTheGuard(t *testing.T) {
+// The single-host sweep alerts under the same threshold as the cluster check.
+func TestHostWALAlertsNeedAnAlertService(t *testing.T) {
 	alerts := service.NewAlertingService(t.TempDir())
 	on := config.AppConfig{WALArchiveAlertAfter: 45 * time.Minute}
 	got := hostWALAlertsOf(on, nil, alerts, nil)
 	if !got.on || got.after != 45*time.Minute || got.alerts != alerts {
 		t.Errorf("guard on: %+v", got)
-	}
-	if hostWALAlertsOf(config.AppConfig{}, nil, alerts, nil).on {
-		t.Error("guard off: alerts wired")
 	}
 	if hostWALAlertsOf(on, nil, nil, nil).on {
 		t.Error("no alert service: alerts wired")
