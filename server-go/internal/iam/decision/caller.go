@@ -1,0 +1,39 @@
+package decision
+
+import "strings"
+
+// Caller is what the credential in front of the router says about itself.
+type Caller struct {
+	UserID    string
+	Anonymous bool
+	// PlatformAdmin is whether the caller holds the platform permission a row
+	// names; the same flag stands for "holds every platform permission".
+	PlatformAdmin bool
+	// ReadOnly is a token whose scopes permit no mutating method.
+	ReadOnly bool
+	// NonSession is a credential that is not a signed-in Studio session.
+	NonSession bool
+	// Restricted is any narrowed token: scope-limited or bound to a project.
+	Restricted bool
+	// BoundProjectID is the project the token is bound to, or "".
+	BoundProjectID string
+	// BoundSiteID is the site a deploy token was minted for.
+	BoundSiteID     string
+	Capabilities    []string
+	SiteDeployToken bool
+	MetricsKey      bool
+}
+
+// bootstrapCapabilityPrefix is held by the platform-bootstrap token alone.
+const bootstrapCapabilityPrefix = "service-tokens:manage:"
+
+func (c Caller) isCapabilityToken() bool { return len(c.Capabilities) > 0 }
+
+func (c Caller) holdsBootstrapCapability() bool {
+	for _, capability := range c.Capabilities {
+		if strings.HasPrefix(capability, bootstrapCapabilityPrefix) {
+			return true
+		}
+	}
+	return false
+}

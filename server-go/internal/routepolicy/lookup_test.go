@@ -43,3 +43,35 @@ func TestLookupFindsASlashRowWithoutItsSlash(t *testing.T) {
 		t.Fatalf("found %v, row %+v", ok, row)
 	}
 }
+
+func TestLookupMatchReportsThePathParameters(t *testing.T) {
+	match, ok := LookupMatch("GET", "/api/projects/prj-abc/apps/app-1/deploys/d-9")
+	if !ok || match.Row.Pattern != "/api/projects/{projectId}/apps/{appId}/deploys/{deployId}" {
+		t.Fatalf("found %v: %q", ok, match.Row.Pattern)
+	}
+	want := map[string]string{"projectId": "prj-abc", "appId": "app-1", "deployId": "d-9"}
+	for name, value := range want {
+		if match.Params[name] != value {
+			t.Errorf("param %s = %q, want %q", name, match.Params[name], value)
+		}
+	}
+	if len(match.Params) != len(want) {
+		t.Errorf("extra params: %v", match.Params)
+	}
+}
+
+func TestLookupMatchOfAnUnknownRouteHasNoParams(t *testing.T) {
+	match, ok := LookupMatch("GET", "/api/nowhere/x")
+	if ok || match.Params != nil || match.Row.Pattern != "" {
+		t.Errorf("an unknown route matched: %+v", match)
+	}
+}
+
+func TestLookupMatchParamsAreNotSharedBetweenCalls(t *testing.T) {
+	first, _ := LookupMatch("GET", "/api/projects/prj-a/apps/app-1/deploys/d-1")
+	first.Params["projectId"] = "prj-tampered"
+	second, _ := LookupMatch("GET", "/api/projects/prj-b/apps/app-2/deploys/d-2")
+	if second.Params["projectId"] != "prj-b" {
+		t.Errorf("params leaked between calls: %v", second.Params)
+	}
+}
