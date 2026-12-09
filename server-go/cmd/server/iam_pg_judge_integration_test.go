@@ -117,13 +117,37 @@ func (c sliceCell) twinKey() string {
 	return c.caller + " " + c.route.method + " " + c.route.path + " " + c.project
 }
 
-// decisionAllowsOnServedSpelling is every caller, route and project the decision allows on a spelling the route serves.
+// decisionAllowsOnServedSpelling is every caller, route and project the decision allows on a spelling the route
+// serves, where the live route allowed it too, or failed after its gate (5xx, 409, or 400 on the slice's empty
+// body) for a caller the live server
+// let into that project elsewhere.
 func decisionAllowsOnServedSpelling(cells []sliceCell) map[string]bool {
+	admitted := liveAdmittedToProject(cells)
 	allowed := map[string]bool{}
 	for _, cell := range cells {
-		if result, ok := cell.decided(); ok && cell.servedSpelling() && result.Decision == 0 {
+		result, ok := cell.decided()
+		if !ok || !cell.servedSpelling() || result.Decision != 0 {
+			continue
+		}
+		failedAfterGate := cell.real >= 500 || cell.real == http.StatusConflict || cell.real == http.StatusBadRequest
+		if liveAllowed(cell) || (failedAfterGate && admitted[cell.caller+" "+cell.project]) {
 			allowed[cell.twinKey()] = true
 		}
 	}
 	return allowed
+}
+
+// liveAdmittedToProject is every caller and project with a read the live server answered 2xx and the decision allowed.
+func liveAdmittedToProject(cells []sliceCell) map[string]bool {
+	admitted := map[string]bool{}
+	for _, cell := range cells {
+		if result, ok := cell.decided(); ok && cell.route.method == http.MethodGet && liveAllowed(cell) && result.Decision == 0 {
+			admitted[cell.caller+" "+cell.project] = true
+		}
+	}
+	return admitted
+}
+
+func liveAllowed(c sliceCell) bool {
+	return c.real >= 200 && c.real < 300
 }
