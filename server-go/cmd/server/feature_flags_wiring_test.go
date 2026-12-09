@@ -252,6 +252,8 @@ var darkWork = map[features.Feature]string{
 	features.OneTimeCredentials: "TestCredentialsStillCarryThePasswordWhileOneTimeIsOff",
 	// Off, a new personal token stays a legacy bearer token (internal/handler).
 	features.AccessKeys: "TestCreateToken_FlagOffStaysLegacy",
+	// Off, the policy gate is next: every answer is as before and nothing is read (cmd/server).
+	features.IAM: "TestIAMEnforcement_FlagOffChangesNoAnswerAndReadsNothing",
 	// Only compares and reports: off, no database row is read for the comparison (internal/projectshadow).
 	features.ProjectStoreShadow: "TestShadowReadIsSilentWhenTheFlagIsOff",
 	// Off, no container route is mounted and the access gate gets no container store (cmd/server).

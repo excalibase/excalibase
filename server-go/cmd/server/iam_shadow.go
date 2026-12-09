@@ -5,6 +5,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/iam"
 	"github.com/excalibase/provisioning-poc/internal/iam/decision"
+	"github.com/excalibase/provisioning-poc/internal/iam/enforce"
 	"github.com/excalibase/provisioning-poc/internal/iam/shadow"
 	"github.com/excalibase/provisioning-poc/internal/readiness"
 )
@@ -20,6 +21,15 @@ func newIAMShadow(store any, flags features.Flags) *shadow.Shadow {
 		return nil
 	}
 	return shadow.New(shadow.Options{Flags: flags, Directory: directory, Grants: grants, PoolStats: poolStatsOf(store)})
+}
+
+// newIAMEnforce is the enforcing gate over the platform store, the same reads the shadow check makes.
+// A store that cannot answer them (the file store) still gets a gate, which refuses every request while the
+// flag is on: a flag that is on never runs without the decision. The flag is read on every request.
+func newIAMEnforce(store any, flags features.Flags) *enforce.Gate {
+	directory, _ := store.(decision.Directory)
+	grants, _ := store.(iam.GrantSource)
+	return enforce.New(enforce.Options{Flags: flags, Directory: directory, Grants: grants})
 }
 
 // poolStatsOf reads the platform pool the check shares with the requests, so the check

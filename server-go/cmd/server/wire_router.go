@@ -177,6 +177,11 @@ func buildRouter(cfg config.AppConfig, sqlStore routerStores, store storage.Inst
 	// default-deny: mounted here, the gate covers every route including ones
 	// added later. Human PATs and sessions pass straight through.
 	r.Use(custommw.CapabilityGate)
+	// With FEATURE_IAM on, the policy decision answers every request before its handler runs, beside the
+	// gates below it, which stay: a request must pass both (EXC-979). Off, it is next and nothing more.
+	if d.iamEnforce != nil {
+		r.Use(d.iamEnforce.Middleware)
+	}
 
 	// Scrapes come from inside the cluster; the edge never reaches /metrics.
 	r.Group(func(r chi.Router) {
