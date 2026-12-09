@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { useRouteProjectId } from '../hooks/useRouteProjectId';
-import { useMigrations, useApplyMigration, type MigrationRequest } from '../hooks/useMigrations';
+import { useMigrations, useApplyMigration, usePlanMigration, nextMigrationVersion, type MigrationRequest } from '../hooks/useMigrations';
+import { SqlAdvicePanel } from '../components/sql/SqlAdvicePanel';
+import type { HeldQuery } from '../hooks/useSchemaQuery';
 import { CheckCircle, XCircle, Clock, ArrowUpDown, Plus, X } from 'lucide-react';
 import { serverErrorMessage } from '../utils/serverError';
 import { formatInstant } from '../utils/instant';
@@ -37,7 +39,11 @@ export function MigrationsPage() {
   const projectId = useRouteProjectId();
 
   const { data: migrations = [], isLoading } = useMigrations(projectId);
-  const { mutate: apply, isPending, reset } = useApplyMigration(projectId);
+  const { mutate: apply, isPending: isApplying, reset } = useApplyMigration(projectId);
+  const { mutate: plan, isPending: isReviewing } = usePlanMigration(projectId);
+  const isPending = isApplying || isReviewing;
+  const [held, setHeld] = useState<HeldQuery | null>(null);
+  const [refusal, setRefusal] = useState<string | null>(null);
 
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState<MigrationRequest>({
@@ -48,31 +54,48 @@ export function MigrationsPage() {
   });
   const [toast, setToast] = useState<{ msg: string; ok: boolean } | null>(null);
 
-  const nextVersion = `V${(migrations.length + 1)}`;
+  const nextVersion = nextMigrationVersion(migrations);
 
   function openForm() {
     setForm({ version: nextVersion, name: '', description: '', sql: DEFAULT_SQL });
     reset();
+    setHeld(null);
+    setRefusal(null);
     setShowForm(true);
   }
 
   function submit() {
     if (!form.version.trim() || !form.name.trim() || !form.sql.trim()) return;
+    setHeld(null);
+    setRefusal(null);
+    plan(form, {
+      onSuccess: (item) => {
+        if (item.state === 'applied') setRefusal(`${item.version} is already applied. Pick a new version.`);
+        else if (item.state === 'drifted') setRefusal(`${item.version} was applied with different SQL. An applied migration is never edited: add a new version.`);
+        else if (item.advice?.some((finding) => finding.severity !== 'note')) setHeld({ text: form.sql, advice: item.advice, safeQuery: item.safeSql });
+        else applyNow();
+      },
+      onError: (e: unknown) => showToast(serverErrorMessage(e, 'The migration could not be checked') || 'Request failed', false),
+    });
+  }
+
+  function showToast(msg: string, ok: boolean) {
+    setToast({ msg, ok });
+    setTimeout(() => setToast(null), 5000);
+  }
+
+  function applyNow() {
+    setHeld(null);
     apply(form, {
       onSuccess: (record) => {
         if (record.status === 'APPLIED') {
-          setToast({ msg: `${record.version} applied in ${record.executionTimeMs}ms`, ok: true });
+          showToast(`${record.version} applied in ${record.executionTimeMs}ms`, true);
           setShowForm(false);
         } else {
-          setToast({ msg: record.errorMessage ?? 'Migration failed', ok: false });
+          showToast(record.errorMessage ?? 'Migration failed', false);
         }
-        setTimeout(() => setToast(null), 5000);
       },
-      onError: (e: unknown) => {
-        const msg = serverErrorMessage(e, 'The migration was not applied');
-        setToast({ msg: msg || 'Request failed', ok: false });
-        setTimeout(() => setToast(null), 5000);
-      },
+      onError: (e: unknown) => showToast(serverErrorMessage(e, 'The migration was not applied') || 'Request failed', false),
     });
   }
 
@@ -101,7 +124,7 @@ export function MigrationsPage() {
         <div className="px-6 py-4 border-b border-border-primary flex items-center gap-2">
           <ArrowUpDown className="w-4 h-4 text-text-tertiary" />
           <span className="text-sm font-semibold text-text-primary">Migration History</span>
-          <span className="ml-auto text-xs text-text-tertiary">{migrations.length} applied</span>
+          <span className="ml-auto text-xs text-text-tertiary">{migrations.filter((m) => m.status === 'APPLIED').length} applied</span>
         </div>
 
         {isLoading && (
@@ -121,6 +144,7 @@ export function MigrationsPage() {
                 <th className="px-6 py-3 font-medium">Name</th>
                 <th className="px-6 py-3 font-medium">Status</th>
                 <th className="px-6 py-3 font-medium">Applied At</th>
+                <th className="px-6 py-3 font-medium">Applied by</th>
                 <th className="px-6 py-3 font-medium">Duration</th>
                 <th className="px-6 py-3 font-medium">Checksum</th>
               </tr>
@@ -135,6 +159,7 @@ export function MigrationsPage() {
                   </td>
                   <td className="px-6 py-4"><StatusBadge status={m.status} /></td>
                   <td className="px-6 py-4 text-text-tertiary">{formatInstant(m.appliedAt)}</td>
+                  <td className="px-6 py-4 text-text-tertiary">{m.appliedBy ?? ''}</td>
                   <td className="px-6 py-4 text-text-tertiary">
                     <span className="inline-flex items-center gap-1">
                       <Clock className="w-3 h-3" />{m.executionTimeMs}ms
@@ -202,6 +227,15 @@ export function MigrationsPage() {
                   className="w-full px-3 py-2 bg-bg-secondary border border-border-primary rounded-lg text-text-primary text-sm font-mono focus:outline-none focus:ring-2 focus:ring-accent-primary resize-none"
                 />
               </div>
+              {refusal && <p role="alert" className="text-sm text-red-400">{refusal}</p>}
+              {held && (
+                <SqlAdvicePanel
+                  held={held}
+                  onUseSafe={(safe) => { setForm({ ...form, sql: safe }); setHeld(null); }}
+                  onRunAnyway={applyNow}
+                  onDismiss={() => setHeld(null)}
+                />
+              )}
             </div>
             <div className="flex items-center justify-end gap-3 px-6 py-4 border-t border-border-primary">
               <button
@@ -215,7 +249,7 @@ export function MigrationsPage() {
                 disabled={isPending || !form.version.trim() || !form.name.trim() || !form.sql.trim()}
                 className="px-4 py-2 bg-accent-primary hover:bg-accent-primary-hover disabled:opacity-50 text-white text-sm font-medium rounded-lg transition-colors"
               >
-                {isPending ? 'Applying…' : 'Apply Migration'}
+                {isPending ? 'Working…' : 'Apply Migration'}
               </button>
             </div>
           </div>
