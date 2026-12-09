@@ -79,7 +79,11 @@ func (s *Shadow) reportPath(base Result, row *routepolicy.Row, queued job) {
 func (s *Shadow) decide(ctx context.Context, base Result, match routepolicy.Match, queued job) {
 	caller := queued.credential.CallerFor(match.Row)
 	resource := decision.Resolve(ctx, s.directory, match, "")
-	caller = s.withBoundContainer(ctx, caller, match.Row, resource)
+	caller, err := s.withBoundContainer(ctx, caller, match.Row, resource)
+	if err != nil {
+		s.emit(withKind(base, KindSkippedUnavailable))
+		return
+	}
 	grants, err := s.grantsFor(ctx, caller, resource)
 	if err != nil || ctx.Err() != nil {
 		s.emit(withKind(base, unansweredKind(ctx, err)))

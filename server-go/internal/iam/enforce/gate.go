@@ -144,21 +144,32 @@ func (g *Gate) judge(r *http.Request) (outcome Outcome) {
 // attachments in its org, decide. A failed read is a refusal.
 func (g *Gate) decide(ctx context.Context, r *http.Request, match routepolicy.Match) decision.Decision {
 	caller := shadow.CredentialOf(ctx).CallerFor(match.Row)
+	input := decision.Input{Row: match.Row, Method: r.Method, Caller: caller}
+	if match.Row.Auth == routepolicy.AuthPublic || len(caller.Capabilities) > 0 {
+		return decision.Decide(input)
+	}
 	resource := decision.Resolve(ctx, g.directory, match, "")
 	if resource.Unavailable || ctx.Err() != nil {
-		return decision.Decision{Status: http.StatusServiceUnavailable, Reason: decision.ReasonLookupUnavailable}
+		return unavailableDecision(decision.ReasonLookupUnavailable)
 	}
-	caller = decision.BindContainer(ctx, g.directory, caller, match.Row, resource)
-	input := decision.Input{Row: match.Row, Method: r.Method, Caller: caller, Resource: resource, GrantsOrgID: resource.OrgID}
-	if caller.Anonymous || caller.UserID == "" || len(caller.Capabilities) > 0 || resource.OrgID == "" {
+	caller, err := decision.BindContainer(ctx, g.directory, caller, match.Row, resource)
+	if err != nil || ctx.Err() != nil {
+		return unavailableDecision(decision.ReasonLookupUnavailable)
+	}
+	input.Caller, input.Resource, input.GrantsOrgID = caller, resource, resource.OrgID
+	if caller.Anonymous || caller.UserID == "" || resource.OrgID == "" {
 		return decision.Decide(input)
 	}
 	grants, err := iam.LoadGrants(ctx, g.grants, g.cache, resource.OrgID, caller.UserID)
 	if err != nil || ctx.Err() != nil {
-		return decision.Decision{Status: http.StatusServiceUnavailable, Reason: decision.ReasonGrantsUnavailable}
+		return unavailableDecision(decision.ReasonGrantsUnavailable)
 	}
 	input.Grants = grants
 	return decision.Decide(input)
+}
+
+func unavailableDecision(reason decision.Reason) decision.Decision {
+	return decision.Decision{Status: http.StatusServiceUnavailable, Reason: reason}
 }
 
 // authenticatesBelow is a route whose handler reads its own credential (a function JWT, the runtime

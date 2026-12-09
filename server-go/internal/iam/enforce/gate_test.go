@@ -27,6 +27,9 @@ type world struct {
 	reads        atomic.Int64
 	attachments  []iam.Attachment
 	failGrants   error
+	failReads    error
+	failBound    bool
+	findCalls    atomic.Int64
 	panicOnRead  bool
 	blockOnRead  bool
 	notAMember   bool
@@ -37,6 +40,9 @@ func (w *world) read(ctx context.Context) error {
 	w.reads.Add(1)
 	if w.panicOnRead {
 		panic("the store blew up")
+	}
+	if w.failReads != nil {
+		return w.failReads
 	}
 	if w.blockOnRead {
 		<-ctx.Done()
@@ -53,6 +59,9 @@ func (w *world) FindOrgByID(ctx context.Context, id string) (*domain.Org, error)
 }
 
 func (w *world) FindProject(ctx context.Context, id string) (*domain.Project, error) {
+	if w.failBound && w.findCalls.Add(1) > 1 {
+		return nil, errors.New("platform database down")
+	}
 	if err := w.read(ctx); err != nil {
 		return nil, err
 	}
@@ -220,5 +229,53 @@ func TestRefusalStatusIsNeverASuccess(t *testing.T) {
 		if got := refusalStatus(status); got != status {
 			t.Errorf("%d became %d", status, got)
 		}
+	}
+}
+
+func serveWith(c *call, path string, user *domain.User, token *domain.AccessToken) *httptest.ResponseRecorder {
+	request := httptest.NewRequest(http.MethodGet, path, nil)
+	if user != nil {
+		request = request.WithContext(auth.SetUser(request.Context(), user))
+		request = request.WithContext(auth.SetToken(request.Context(), token))
+	}
+	recorder := httptest.NewRecorder()
+	c.gate.Middleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		c.reached = true
+		w.WriteHeader(http.StatusNoContent)
+	})).ServeHTTP(recorder, request)
+	return recorder
+}
+
+func TestGate_AFailedReadOfABoundTokensProjectIsA503(t *testing.T) {
+	c := newCall(&world{attachments: viewer(), failBound: true}, features.NewStatic(features.IAM))
+	token := &domain.AccessToken{UserID: testUser, Scopes: "read", ProjectID: testContainer}
+	recorder := serveWith(c, "/api/orgs/"+testOrg+"/projects/"+testContainer+"/members/", person(), token)
+	if recorder.Code != http.StatusServiceUnavailable || c.reached {
+		t.Fatalf("%d, reached %v; want 503", recorder.Code, c.reached)
+	}
+}
+
+func TestGate_APublicRouteAndADeferredCallerReadNothing(t *testing.T) {
+	capability := &domain.AccessToken{UserID: testUser, Permissions: []string{"projects:read:*"}}
+	cases := map[string]struct {
+		path  string
+		user  *domain.User
+		token *domain.AccessToken
+	}{
+		"public object": {"/storage/v1/object/public/" + testContainer + "/bucket/a.png", nil, nil},
+		"capability":    {projectRead, person(), capability},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			w := &world{failReads: errors.New("platform database down")}
+			c := newCall(w, features.NewStatic(features.IAM))
+			recorder := serveWith(c, tc.path, tc.user, tc.token)
+			if w.reads.Load() != 0 {
+				t.Fatalf("read the store %d times", w.reads.Load())
+			}
+			if recorder.Code == http.StatusServiceUnavailable {
+				t.Fatalf("a store outage turned this into a 503")
+			}
+		})
 	}
 }
