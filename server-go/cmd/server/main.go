@@ -1118,7 +1118,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		rlDataPlane:            custommw.RateLimit(custommw.PerProjectAndUser, 120, time.Second),
 		rlMailSend:             sharedLimit(rateCounter, "mail-send", custommw.PerUser, 5, time.Hour),
 		rlTokenCreate:          newTokenCreateLimiter(rateCounter),
-		keyFailureGuard:        auth.NewKeyFailureGuard(rateCounter, accessKeyFailureBudget, auth.KeyFailureWindow),
+		keyFailureGuard:        newKeyFailures(cfg, sqlStore, rateCounter),
 		rlTrustVerify:          custommw.RateLimit(custommw.PerUser, trustVerifyBudget, time.Minute),
 		rlOrgCreate:            newOrgCreateLimiter(rateCounter),
 		rlMetricsScrape:        newMetricsScrapeLimiter(),

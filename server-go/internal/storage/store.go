@@ -607,6 +607,38 @@ type AccessKeyStore interface {
 	RevokeAccessKey(ctx context.Context, keyID string, at time.Time) error
 }
 
+// ErrAccessKeyLimit is returned when a person already holds the most active
+// access keys they may.
+var ErrAccessKeyLimit = errors.New("access key limit reached")
+
+// CappedAccessKeyStore creates an access key only while its owner holds fewer
+// than maxActive active keys, counted and inserted as one step so parallel
+// creates cannot all take the last slot. A holder already over the cap keeps
+// their keys and only cannot create more.
+type CappedAccessKeyStore interface {
+	CreateAccessKeyCapped(ctx context.Context, token *domain.AccessToken, maxActive int) error
+}
+
+// ErrAccessKeyNotRotatable is returned when the key to rotate is gone, revoked
+// or expired.
+var ErrAccessKeyNotRotatable = errors.New("access key cannot be rotated")
+
+// ErrAccessKeyEnding is returned when the key to rotate expires within the
+// longest grace window, which includes a key already in a grace window.
+var ErrAccessKeyEnding = errors.New("access key is about to expire")
+
+// RotatingAccessKeyStore replaces an access key in one step, under the same
+// per-owner lock as the capped create. The old key is read again under the
+// lock and must still be active. With no grace it is revoked as the new key is
+// stored, so the owner's count does not change. With a grace window it stays
+// valid until the window ends, and that is allowed only while the owner holds
+// at most maxActive keys, so the count never passes maxActive+1. Either both
+// the new key is stored and the old one retired, or nothing changes. It returns
+// when the old key now ends, nil for no grace.
+type RotatingAccessKeyStore interface {
+	RotateAccessKey(ctx context.Context, oldKeyID string, fresh *domain.AccessToken, grace time.Duration, maxActive int) (*time.Time, error)
+}
+
 // AuditLogStore persists audit entries.
 type AuditLogStore interface {
 	Log(ctx context.Context, entry *domain.AuditEntry) error

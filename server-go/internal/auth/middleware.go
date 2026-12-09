@@ -64,25 +64,29 @@ func ExtractAuth(lookup TokenLookup) func(http.Handler) http.Handler {
 	return ExtractAuthGuarded(lookup, nil)
 }
 
+// keyFailure is an access key that was presented and did not verify. known says
+// a stored key has its ID.
+type keyFailure struct{ known bool }
+
 // authenticateRaw resolves a presented credential: an access key by its ID, any
-// other string as a legacy token by hash. failed is true when an access key was
+// other string as a legacy token by hash. failure is set when an access key was
 // presented and did not verify, for the failure budget.
-func authenticateRaw(ctx context.Context, lookup TokenLookup, raw string) (out context.Context, failed bool, err error) {
+func authenticateRaw(ctx context.Context, lookup TokenLookup, raw string) (out context.Context, failure *keyFailure, err error) {
 	if !IsAccessKeyShaped(raw) {
 		out, err = authenticate(ctx, lookup, HashToken(raw))
-		return out, false, err
+		return out, nil, err
 	}
 	lookupCtx, cancel := context.WithTimeout(ctx, lookupTimeout)
 	defer cancel()
-	token, err := resolveAccessKey(lookupCtx, lookup, raw)
+	token, known, err := resolveAccessKey(lookupCtx, lookup, raw)
 	if err != nil {
-		return ctx, false, err
+		return ctx, nil, err
 	}
 	if token == nil {
-		return ctx, true, nil
+		return ctx, &keyFailure{known: known}, nil
 	}
 	out, err = authorizeToken(ctx, lookupCtx, lookup, token)
-	return out, false, err
+	return out, nil, err
 }
 
 // authenticate resolves a token hash to a user and returns the enriched

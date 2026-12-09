@@ -87,6 +87,26 @@ const (
 // IsAccessKey reports whether the row is an access key rather than a legacy token.
 func (t *AccessToken) IsAccessKey() bool { return t != nil && t.KeyID != "" }
 
+// MaxActiveAccessKeys is how many active access keys one person may hold. A
+// revoked or expired key frees its slot; legacy tokens are not counted.
+const MaxActiveAccessKeys = 2
+
+// MaxRotationGrace is the longest a rotated key may stay valid beside its
+// replacement.
+const MaxRotationGrace = time.Hour
+
+// EndsWithinGrace reports whether the key expires within the longest grace
+// window. A key in the grace window of an earlier rotation always does. Such a
+// key is not rotated again: the rotation would leave the owner a key past the cap.
+func (t *AccessToken) EndsWithinGrace(now time.Time) bool {
+	return t.ExpiresAt != nil && t.ExpiresAt.Sub(now) <= MaxRotationGrace
+}
+
+// CountsAgainstKeyCap reports whether the row holds one of its owner's key slots.
+func (t *AccessToken) CountsAgainstKeyCap(now time.Time) bool {
+	return t.IsAccessKey() && !t.IsRevoked() && (t.ExpiresAt == nil || t.ExpiresAt.After(now))
+}
+
 // IsRevoked reports whether the key was revoked. A legacy row has no status
 // and is never revoked this way (its revoke deletes the row).
 func (t *AccessToken) IsRevoked() bool { return t != nil && t.Status == TokenStatusRevoked }

@@ -21,6 +21,7 @@ func TestQueryTextMatchesSharedColumns(t *testing.T) {
 		{"findTokenByHashSQL", findTokenByHashSQL, `SELECT ` + tokenColumns + ` FROM access_tokens WHERE token_hash = $1`},
 		{"listTokensByUserSQL", listTokensByUserSQL, `SELECT ` + tokenColumns + ` FROM access_tokens WHERE user_id = $1 AND status = 'active'`},
 		{"findTokenByKeyIDSQL", findTokenByKeyIDSQL, `SELECT ` + tokenColumns + ` FROM access_tokens WHERE key_id = $1`},
+		{"lockTokenByKeyIDSQL", lockTokenByKeyIDSQL, `SELECT ` + tokenColumns + ` FROM access_tokens WHERE key_id = $1 FOR UPDATE`},
 		{"listTokensByProjectSQL", listTokensByProjectSQL, `SELECT ` + tokenColumns + ` FROM access_tokens WHERE project_id = $1 ORDER BY created_at, token_hash`},
 		{"findRestoreJobSQL", findRestoreJobSQL, restoreJobColumns + `
 		WHERE id = $1 AND ($2 IN (source_project_id, new_project_id))`},

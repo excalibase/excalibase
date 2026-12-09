@@ -159,7 +159,10 @@ func buildRouter(cfg config.AppConfig, sqlStore routerStores, store storage.Inst
 	r.Use(custommw.EndStreamsOnShutdown(d.streams.Done()))
 	r.Use(custommw.RequestDeadline(requestDeadline))
 	// Failed access-key attempts spend a shared per-network budget (EXC-763); a valid key spends nothing.
-	r.Use(auth.ExtractAuthGuarded(sqlStore, d.keyFailureGuard))
+	keyRecorder, _ := d.keyFailureGuard.(auth.FailedKeyRecorder)
+	r.Use(auth.ExtractAuthRecorded(sqlStore, d.keyFailureGuard, keyRecorder))
+	// A legacy token learns it is on the way out once access keys are on (EXC-981).
+	r.Use(features.WhenOn(d.features, features.AccessKeys, auth.DeprecateLegacyTokens))
 	// A site deploy token (EXC-620) reaches only its own site's deploys.
 	r.Use(custommw.SiteDeployTokenGate(d.siteDeployTokens, sqlStore))
 	// A metrics key (EXC-657) reaches only its own project's metrics endpoint.
@@ -384,6 +387,28 @@ const tokenCreateBudget = 20
 // accessKeyFailureBudget is how many failed access-key attempts one network may
 // make per minute before further failures answer 429. A valid key is not counted.
 const accessKeyFailureBudget = 30
+
+// Refused access keys are audited within a budget per stored key, and per network and
+// overall for the rest, per minute, so a flood fills at most a row a second of the audit
+// table and cannot use up the rows of a real key (EXC-981).
+const (
+	keyFailureAuditPerKey     = 5
+	keyFailureAuditPerNetwork = 5
+	keyFailureAuditOverall    = 60
+)
+
+// keyFailures is the failure budget and the failure audit of refused access keys.
+type keyFailures struct {
+	*auth.KeyFailureGuard
+	*auth.FailedKeyAuditor
+}
+
+func newKeyFailures(cfg config.AppConfig, audit auth.AuditSink, counter ratelimit.Counter) *keyFailures {
+	return &keyFailures{
+		KeyFailureGuard:  auth.NewKeyFailureGuard(counter, accessKeyFailureBudget, auth.KeyFailureWindow),
+		FailedKeyAuditor: auth.NewFailedKeyAuditor(audit, counter, cfg.Features(), keyFailureAuditPerKey, keyFailureAuditPerNetwork, keyFailureAuditOverall, auth.KeyFailureWindow),
+	}
+}
 
 func newTokenCreateLimiter(counter ratelimit.Counter) func(http.Handler) http.Handler {
 	return sharedLimit(counter, "token-create", custommw.PerUser, tokenCreateBudget, time.Hour)

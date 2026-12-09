@@ -114,7 +114,7 @@ func IsSessionToken(t *domain.AccessToken) bool {
 
 // IsUnrestrictedCredential reports whether the credential authenticating a
 // request carries no restriction of its own: a browser session, or a legacy
-// all-purpose PAT with neither scopes nor a project binding. A capability
+// all-purpose PAT with neither scopes, a project binding nor a key policy. A capability
 // token is never unrestricted however wide its permission list looks — its
 // authority is delegated to a machine, not held by the user directly.
 //
@@ -129,7 +129,7 @@ func IsUnrestrictedCredential(t *domain.AccessToken) bool {
 	if IsSessionToken(t) {
 		return true
 	}
-	return t.Scopes == "" && t.ProjectID == ""
+	return t.Scopes == "" && t.ProjectID == "" && t.PolicyRef == ""
 }
 
 // ScopesSubsetOf reports whether every scope in requested is one the holder

@@ -86,7 +86,7 @@ func mountAuthRoutes(r *chi.Mux, d *handlerDeps) {
 			r.Get("/", d.authHandler.ListTokens)
 			r.With(d.rlTokenCreate).Post("/", d.authHandler.CreateToken)
 			r.Delete("/{tokenHash}", d.authHandler.RevokeToken)
-			r.Post("/{tokenHash}/rotate", d.authHandler.RotateToken)
+			r.With(rotationBudget(d.features, d.authHandler, d.rlTokenCreate)).Post("/{tokenHash}/rotate", d.authHandler.RotateToken)
 		})
 	})
 }

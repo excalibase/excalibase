@@ -10,6 +10,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/features"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/excalibase/provisioning-poc/internal/testutil"
 	"github.com/go-chi/chi/v5"
 )
@@ -69,11 +70,17 @@ type keyFixture struct {
 
 func newKeyFixture(t *testing.T, flagOn bool) *keyFixture {
 	t.Helper()
+	return newKeyFixtureOver(t, flagOn, func(store keyStore) storage.TokenStore { return store })
+}
+
+// newKeyFixtureOver lets a test hand the handler a store that does less than keyStore.
+func newKeyFixtureOver(t *testing.T, flagOn bool, wrap func(keyStore) storage.TokenStore) *keyFixture {
+	t.Helper()
 	us, base, audit := newMockUserStore(), newMockTokenStore(), &mockAudit{}
 	now := time.Now()
 	us.users[tokenUser] = &domain.User{ID: tokenUser, Username: testutil.FixtureToken("alice"), Role: "user", Active: true, CreatedAt: &now}
 	store := keyStore{base}
-	h := NewAuthHandler(us, store)
+	h := NewAuthHandler(us, wrap(store))
 	h.SetAuditLog(audit)
 	if flagOn {
 		h.SetAccessKeyFlags(features.NewStatic(features.AccessKeys))

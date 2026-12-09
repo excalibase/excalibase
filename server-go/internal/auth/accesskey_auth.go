@@ -53,17 +53,18 @@ var dummySecretHash = HashAccessKeySecret("no access key has this secret")
 
 // resolveAccessKey returns the stored key when raw names an active key and
 // carries its secret, and nil when anything is wrong: malformed, unknown,
-// revoked or a wrong secret. The failures are not told apart. A non-nil error
+// revoked or a wrong secret. The failures are not told apart to the caller;
+// known says only that a stored key has the presented ID, for the failure audit. A non-nil error
 // means the database could not answer.
-func resolveAccessKey(ctx context.Context, lookup TokenLookup, raw string) (*domain.AccessToken, error) {
+func resolveAccessKey(ctx context.Context, lookup TokenLookup, raw string) (token *domain.AccessToken, known bool, err error) {
 	keyID, secret, ok := ParseAccessKey(raw)
 	finder, canFind := lookup.(AccessKeyLookup)
 	if !ok || !canFind {
-		return nil, nil
+		return nil, false, nil
 	}
-	token, err := finder.FindByAccessKeyID(ctx, keyID)
+	token, err = finder.FindByAccessKeyID(ctx, keyID)
 	if storage.IsUnavailable(err) {
-		return nil, err
+		return nil, false, err
 	}
 	stored := dummySecretHash
 	if token != nil && err == nil {
@@ -71,32 +72,52 @@ func resolveAccessKey(ctx context.Context, lookup TokenLookup, raw string) (*dom
 	}
 	verified := VerifyAccessKeySecret(secret, stored)
 	if token == nil || err != nil || !verified || token.IsRevoked() {
-		return nil, nil
+		return nil, token != nil && err == nil, nil
 	}
-	return token, nil
+	return token, true, nil
 }
 
 // ExtractAuthGuarded is ExtractAuth that also throttles failed access-key
 // attempts through guard (nil disables throttling).
 func ExtractAuthGuarded(lookup TokenLookup, guard FailureGuard) func(http.Handler) http.Handler {
+	return ExtractAuthRecorded(lookup, guard, nil)
+}
+
+// ExtractAuthRecorded is ExtractAuthGuarded that also tells recorder about
+// each refused access key (nil records nothing).
+func ExtractAuthRecorded(lookup TokenLookup, guard FailureGuard, recorder FailedKeyRecorder) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			ctx := r.Context()
 			if raw := extractRawToken(r); raw != "" {
 				var err error
-				var failed bool
-				if ctx, failed, err = authenticateRaw(ctx, lookup, raw); err != nil {
+				var failure *keyFailure
+				if ctx, failure, err = authenticateRaw(ctx, lookup, raw); err != nil {
 					writeUnavailable(w)
 					return
 				}
-				if failed && guard != nil && !guard.Failed(ctx, clientaddr.Network(clientaddr.FromRequest(r))) {
-					writeTooManyFailures(w)
+				if failure != nil && refusedFailure(w, r, guard, recorder, raw, failure.known) {
 					return
 				}
 			}
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
+}
+
+// refusedFailure records a refused key and answers 429 once its network is
+// over the failure budget. It reports whether it answered.
+func refusedFailure(w http.ResponseWriter, r *http.Request, guard FailureGuard, recorder FailedKeyRecorder, raw string, known bool) bool {
+	addr := clientaddr.Network(clientaddr.FromRequest(r))
+	if recorder != nil {
+		keyID, _, _ := ParseAccessKey(raw)
+		recorder.Record(r.Context(), keyID, addr, known)
+	}
+	if guard != nil && !guard.Failed(r.Context(), addr) {
+		writeTooManyFailures(w)
+		return true
+	}
+	return false
 }
 
 func writeTooManyFailures(w http.ResponseWriter) {
