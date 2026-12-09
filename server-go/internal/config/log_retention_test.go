@@ -69,3 +69,25 @@ func TestLoad_ReadsLogRetention(t *testing.T) {
 		t.Errorf("loaded %+v", got)
 	}
 }
+
+// The sweep and the search cap run only where Loki was told a period: unset
+// is not a promise that Loki keeps logs for the default.
+func TestParseLogRetention_OnlyANamedPeriodIsConfigured(t *testing.T) {
+	for name, tc := range map[string]struct {
+		platform, byPlan string
+		want             bool
+	}{
+		"unset":    {"", "", false},
+		"platform": {"72h", "", true},
+		"by plan":  {"", "free=24h", true},
+		"both":     {"168h", "free=24h", true},
+	} {
+		got, err := ParseLogRetention(tc.platform, tc.byPlan)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if got.Configured != tc.want {
+			t.Errorf("%s: configured %v, want %v", name, got.Configured, tc.want)
+		}
+	}
+}

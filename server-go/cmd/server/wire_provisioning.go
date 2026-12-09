@@ -255,7 +255,7 @@ func buildProvisioningService(a provisioningServiceArgs) (*service.ProvisioningS
 		provSvc.SetDockerClient(dockerClientRef)
 	}
 	provSvc.SetLokiURL(cfg.LokiURL)
-	startLogPlanSweep(context.Background(), cfg, provSvc, k8sClient)
+	startLogPlanSweep(context.Background(), cfg, provSvc, k8sClient, leaderLock(sqlStore, logPlanSweepLockID))
 	deletionStore, _ := sqlStore.(logDeletionStore)
 	if worker := wireLogDeletion(cfg, deletionStore, provSvc, logDeletionLokiURL(cfg)); worker != nil {
 		go worker.Run(context.Background())

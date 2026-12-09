@@ -99,22 +99,3 @@ func (s *ProvisioningService) SyncLogPlans(ctx context.Context) (int, error) {
 	}
 	return written, errors.Join(failures...)
 }
-
-// RunLogPlanSweep labels project namespaces now and every interval until ctx
-// ends, so a new or restored project's logs take its plan within one interval.
-func (s *ProvisioningService) RunLogPlanSweep(ctx context.Context, interval time.Duration) {
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-	for {
-		if written, err := s.SyncLogPlans(ctx); err != nil {
-			log.Printf("log plan sweep: %v", err)
-		} else if written > 0 {
-			log.Printf("log plan sweep: labelled %d project namespaces", written)
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-		}
-	}
-}

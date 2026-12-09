@@ -25,6 +25,9 @@ var logRetentionHours = regexp.MustCompile(`^[0-9]+h$`)
 type LogRetention struct {
 	Default time.Duration
 	ByPlan  map[domain.TierType]time.Duration
+	// Configured is true only when LOG_RETENTION or LOG_RETENTION_BY_PLAN was
+	// set: Loki is then known to keep what these periods say.
+	Configured bool
 }
 
 // For is how long the logs of a project on tier are kept.
@@ -38,7 +41,7 @@ func (r LogRetention) For(tier domain.TierType) time.Duration {
 // ParseLogRetention reads LOG_RETENTION ("168h") and LOG_RETENTION_BY_PLAN
 // ("free=24h,standard=168h"), as the chart renders them for Loki.
 func ParseLogRetention(platform, byPlan string) (LogRetention, error) {
-	retention := LogRetention{Default: defaultLogRetention, ByPlan: map[domain.TierType]time.Duration{}}
+	retention := LogRetention{Default: defaultLogRetention, ByPlan: map[domain.TierType]time.Duration{}, Configured: platform != "" || byPlan != ""}
 	if platform != "" {
 		period, err := parseLogPeriod(platform)
 		if err != nil {
