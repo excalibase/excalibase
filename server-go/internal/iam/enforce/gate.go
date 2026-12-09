@@ -150,7 +150,8 @@ func (g *Gate) judge(r *http.Request) (outcome Outcome) {
 func (g *Gate) decide(ctx context.Context, r *http.Request, match routepolicy.Match) decision.Decision {
 	caller := shadow.CredentialOf(ctx).CallerFor(match.Row)
 	input := decision.Input{Row: match.Row, Method: r.Method, Caller: caller}
-	if match.Row.Auth == routepolicy.AuthPublic || len(caller.Capabilities) > 0 {
+	// Nothing about the resource changes the answer for these, so no read.
+	if match.Row.Auth == routepolicy.AuthPublic || len(caller.Capabilities) > 0 || caller.Anonymous {
 		return decision.Decide(input)
 	}
 	resource := decision.Resolve(ctx, g.directory, match, "")

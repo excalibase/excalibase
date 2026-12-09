@@ -281,6 +281,19 @@ func TestGate_APublicRouteAndADeferredCallerReadNothing(t *testing.T) {
 	}
 }
 
+// A caller who is not signed in is answered 401 without a database read, so an outage never turns it into a 503.
+func TestGate_AnAnonymousCallerOnATenantRouteReadsNothing(t *testing.T) {
+	w := &world{failReads: errors.New("platform database down")}
+	c := newCall(w, features.NewStatic(features.IAMEnforce))
+	recorder := serveWith(c, projectRead, nil, nil)
+	if w.reads.Load() != 0 {
+		t.Fatalf("read the store %d times", w.reads.Load())
+	}
+	if recorder.Code != http.StatusUnauthorized {
+		t.Fatalf("anonymous caller got %d, want 401", recorder.Code)
+	}
+}
+
 // A service account passes only with the permit its own gate gave this request for this route's action.
 func TestGate_AServiceAccountPassesOnlyWithItsPermitForThisAction(t *testing.T) {
 	account := auth.ServiceAccountIdentity{AccountID: "sa-1", OrgID: testOrg}
