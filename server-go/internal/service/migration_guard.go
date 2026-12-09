@@ -147,6 +147,10 @@ func refuseUnsafeScript(version, script string) error {
 	if schema.HasTransactionControl(script) {
 		return fmt.Errorf("%w: version %s has its own BEGIN, COMMIT, ROLLBACK, SAVEPOINT or PREPARE TRANSACTION; a versioned migration runs as one transaction", ErrMigrationInvalid, version)
 	}
+	if schema.IsSingleConcurrentStatement(script) {
+		// Our own advice suggests it; alone it runs outside a transaction, where it either applies or fails.
+		return nil
+	}
 	if what := schema.OutsideTransaction(script); what != "" {
 		return fmt.Errorf("%w: version %s uses %s, which cannot run inside a transaction; a versioned migration runs as one transaction", ErrMigrationInvalid, version, what)
 	}

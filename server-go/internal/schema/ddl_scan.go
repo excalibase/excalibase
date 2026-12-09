@@ -16,6 +16,10 @@ func HasTransactionControl(script string) bool {
 	return scanScript(script).transactionControl
 }
 
+// IsSingleConcurrentStatement is a script that is one concurrent index build, drop or reindex: the one kind of
+// statement Postgres will not run in a transaction block that a migration may still run, on its own.
+func IsSingleConcurrentStatement(script string) bool { return isSingleConcurrentStatement(script) }
+
 // OutsideTransaction names the first statement of a script that Postgres will not run inside a transaction block
 // (CONCURRENTLY builds, VACUUM, CREATE or DROP DATABASE or TABLESPACE, ALTER SYSTEM, REINDEX DATABASE or SYSTEM),
 // or "" when there is none.
@@ -53,6 +57,28 @@ func (h statementHead) opensRoutineBody() bool {
 		return true
 	}
 	return len(h) == headWords && h[1] == "or" && h[2] == "replace" && routine(h[3])
+}
+
+// buildsConcurrently is a statement whose CONCURRENTLY Postgres refuses inside a transaction block: an index build,
+// drop or reindex, or a partition detach. REFRESH MATERIALIZED VIEW CONCURRENTLY runs in one, and a name is a name.
+func (h statementHead) buildsConcurrently() bool {
+	second, third := "", ""
+	if len(h) > 2 {
+		second, third = h[1], h[2]
+	} else if len(h) > 1 {
+		second = h[1]
+	}
+	switch h[0] {
+	case wordCreate:
+		return second == "index" || (second == "unique" && third == "index")
+	case "drop":
+		return second == "index"
+	case "reindex":
+		return true
+	case "alter":
+		return second == "table"
+	}
+	return false
 }
 
 // outsideTransaction is what the head of a statement says cannot run in a transaction block, or "".
@@ -136,7 +162,7 @@ func (scan *scriptScan) word(word string) {
 	if scan.found.outsideTransaction == "" && position < 2 {
 		scan.found.outsideTransaction = scan.head.outsideTransaction()
 	}
-	if word == "concurrently" && scan.found.outsideTransaction == "" {
+	if word == "concurrently" && scan.found.outsideTransaction == "" && scan.head.buildsConcurrently() {
 		scan.found.outsideTransaction = "CONCURRENTLY"
 	}
 	if word == "atomic" && scan.previous == "begin" && scan.parens == 0 && scan.head.opensRoutineBody() {

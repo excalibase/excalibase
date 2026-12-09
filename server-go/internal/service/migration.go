@@ -224,7 +224,7 @@ func settleRecord(record *domain.MigrationRecord, execErr error, now time.Time) 
 // execScript runs a versioned script as one transaction, so a failure leaves nothing and its version stays free;
 // an unversioned one runs as it always has.
 func (s *MigrationService) execScript(ctx context.Context, db *sql.DB, req domain.MigrationRequest) (int64, error) {
-	if req.Version != "" {
+	if req.Version != "" && !schema.IsSingleConcurrentStatement(req.SQL) {
 		return s.locks.ExecPostgresAtomic(ctx, db, req.SQL)
 	}
 	return s.locks.ExecPostgres(ctx, db, req.SQL)
