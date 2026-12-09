@@ -536,6 +536,8 @@ s3.{$EXCALIBASE_DOMAIN} {
 	}
 }
 CADDY
+else
+  rm -f "$(dirname "$env_file")/edge/s3.d/s3.caddy"
 fi
 profiles=${profiles:+COMPOSE_PROFILES=$profiles}
 logs_s3_blanks=

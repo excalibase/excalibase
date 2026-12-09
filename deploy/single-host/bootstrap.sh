@@ -125,11 +125,14 @@ waiting_for_admin() {
   echo "  provisioning container. The unseal key is never stored on this host."
 }
 
-# s3gateway_settled — true when the gateway's token is not wanted (FEATURE_S3 is not
-# true) or is stored, valid and minted with this version's list.
+# s3gateway_settled — true when the gateway's token is not wanted and none is stored
+# (FEATURE_S3 is not true), or is stored, valid and minted with this version's list.
 s3gateway_settled() {
-  [ "${FEATURE_S3:-false}" != true ] ||
-    { token_valid "$S3GATEWAY_TOKEN_FILE" && permissions_recorded "$S3GATEWAY_TOKEN_FILE" "$S3GATEWAY_PERMISSIONS"; }
+  if [ "${FEATURE_S3:-false}" != true ]; then
+    [ ! -e "$S3GATEWAY_TOKEN_FILE" ]
+    return
+  fi
+  { token_valid "$S3GATEWAY_TOKEN_FILE" && permissions_recorded "$S3GATEWAY_TOKEN_FILE" "$S3GATEWAY_PERMISSIONS"; }
 }
 
 echo "[2/5] checking the stored service tokens ..."
@@ -168,6 +171,18 @@ if token_valid "$AUTH_TOKEN_FILE" && token_valid "$GRAPHQL_TOKEN_FILE" && s3gate
   else
     echo "  their permission lists may differ from this version's — re-minting needs an admin session"
   fi
+elif token_valid "$AUTH_TOKEN_FILE" && token_valid "$GRAPHQL_TOKEN_FILE" && [ -z "${ADMIN_PASSWORD:-}" ]; then
+  # Only the gateway's token is off (minted for a flag just turned on, or left
+  # over from one turned off). Auth and graphql keep working; a login that is
+  # bound to fail is not attempted because it counts toward the admin's lockout.
+  restrict_token "$AUTH_TOKEN_FILE" "$AUTH_TOKEN_UID"
+  restrict_token "$GRAPHQL_TOKEN_FILE" "$GRAPHQL_TOKEN_UID"
+  echo "WARN: the S3 gateway's token needs an admin session: to mint it after FEATURE_S3"
+  echo "      was turned on, or to revoke it after FEATURE_S3 was turned off. Set"
+  echo "      ADMIN_PASSWORD (the platform admin's password) and run the bootstrap"
+  echo "      service again. Auth and graphql are unaffected."
+  echo "BOOTSTRAP COMPLETE"
+  exit 0
 fi
 
 echo "[3/5] platform admin ..."
@@ -286,8 +301,13 @@ ensure_service_token() {
 echo "[4/5] service identities ..."
 ensure_service_token svc-auth "$AUTH_PERMISSIONS" "$AUTH_TOKEN_FILE" "$AUTH_TOKEN_UID"
 ensure_service_token svc-graphql "$GRAPHQL_PERMISSIONS" "$GRAPHQL_TOKEN_FILE" "$GRAPHQL_TOKEN_UID"
-[ "${FEATURE_S3:-false}" != true ] ||
+if [ "${FEATURE_S3:-false}" = true ]; then
   ensure_service_token svc-s3gateway "$S3GATEWAY_PERMISSIONS" "$S3GATEWAY_TOKEN_FILE" "$S3GATEWAY_TOKEN_UID"
+else
+  # The endpoint is off: no token of the gateway's stays honoured.
+  revoke_service_tokens svc-s3gateway || { echo "ERROR: could not revoke the stored svc-s3gateway tokens"; exit 1; }
+  rm -f "$S3GATEWAY_TOKEN_FILE" "$S3GATEWAY_TOKEN_FILE$PERMISSIONS_SUFFIX"
+fi
 
 echo "[5/5] signing key ..."
 VAULT=$(vault_state) || exit 1

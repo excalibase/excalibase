@@ -267,5 +267,38 @@ expect_rc 0
 expect_not_called "/api/auth/login"
 expect_owned s3gateway-token 65532
 
+start "turning the S3 endpoint on later without the admin password leaves auth and graphql running"
+installed recorded
+FEATURE_S3=true
+export FEATURE_S3
+run
+expect_rc 0
+expect_not_called "/api/auth/login"
+expect_not_called "/api/auth/register"
+expect_owned auth-token 65532
+expect_owned graphql-token 1000
+if grep -q 'WARN: the S3 gateway' "$OUTPUT"; then ok "says the gateway token needs ADMIN_PASSWORD"; else bad "no warning about the gateway token"; fi
+
+start "turning the S3 endpoint off revokes the gateway token and removes its files"
+installed recorded
+printf 'excb_svc-s3gateway' > "$SECRETS_DIR/s3gateway-token"
+printf '["s3gateway:serve"]' > "$SECRETS_DIR/s3gateway-token.permissions"
+PRINCIPALS_EXIST="svc-auth svc-graphql svc-s3gateway" ADMIN_PASSWORD=admin-password
+export PRINCIPALS_EXIST ADMIN_PASSWORD
+run
+expect_rc 0
+expect_called "DELETE .*tokens/hash-svc-s3gateway"
+expect_not_called "tokens/hash-svc-auth"
+expect_not_called "tokens/hash-svc-graphql"
+if [ ! -e "$SECRETS_DIR/s3gateway-token" ] && [ ! -e "$SECRETS_DIR/s3gateway-token.permissions" ]; then ok "gateway token files removed"; else bad "gateway token files remain"; fi
+
+start "turning the S3 endpoint off without the admin password keeps auth and graphql running"
+installed recorded
+printf 'excb_svc-s3gateway' > "$SECRETS_DIR/s3gateway-token"
+printf '["s3gateway:serve"]' > "$SECRETS_DIR/s3gateway-token.permissions"
+run
+expect_rc 0
+expect_not_called "/api/auth/login"
+
 echo "bootstrap: $PASSED passed, $FAILED failed"
 [ "$FAILED" = 0 ]
