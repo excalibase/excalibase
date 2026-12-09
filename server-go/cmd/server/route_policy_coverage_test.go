@@ -187,9 +187,8 @@ type policyHarness struct {
 
 func (h *policyHarness) request(method, path, token string) (int, string) {
 	h.reseed()
-	// The runtime metadata callback names its project in the body rather than
-	// the path; without it the route answers 400 before authenticating.
-	req := httptest.NewRequest(method, path, strings.NewReader(`{"projectId":"`+matrixProjectA+`"}`))
+	// The runtime metadata callback names its project in the body; without it the route answers 400.
+	req := httptest.NewRequest(method, path, strings.NewReader(policyRequestBody(method, path)))
 	req.Header.Set("Content-Type", "application/json")
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
@@ -285,6 +284,7 @@ func policyDeps(t *testing.T, instances *fakestore.Instances, platform *fakePlat
 		users.Add(&domain.User{ID: id, Role: u.Role, Active: true})
 	}
 	deps.orgHandler = newOrgHandler2(platform.Orgs, users, instances)
+	deps.provHandler = matrixProvisioningHandler(instances, platform)
 	deps.creditsHandler = matrixCreditsHandler(platform)
 	deps.planBudgetHandler = matrixPlanBudgetHandler(platform)
 	deps.retainedBackups = handler.NewRetainedBackupsHandler(matrixHeldBackups{}, platform)

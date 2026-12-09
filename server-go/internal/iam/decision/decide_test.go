@@ -146,8 +146,8 @@ func TestBodyOrgRowsAreDecidedInTheNamedOrg(t *testing.T) {
 			if got.Allowed != reaches {
 				t.Errorf("%s as %q: allowed=%v want %v (%+v)", key, role, got.Allowed, reaches, got)
 			}
-			if role == "" && got.Status != http.StatusNotFound {
-				t.Errorf("%s as a non-member: status %d", key, got.Status)
+			if role == "" && got.Status != http.StatusForbidden {
+				t.Errorf("%s as a non-member: status %d, the handler says 403 whoever the caller is", key, got.Status)
 			}
 		}
 	}

@@ -16,8 +16,10 @@ const (
 	KindSkippedStatus      Kind = "skipped_status"
 	KindSkippedUnavailable Kind = "skipped_lookup_unavailable"
 	KindSkippedOutOfScope  Kind = "skipped_out_of_scope"
-	KindSkippedBodyOrg     Kind = "skipped_body_org"
-	KindSkippedGrants      Kind = "skipped_grants"
+	// KindSkippedBodyOrg is a request that names its org in the body and that no handler reported one for,
+	// where the decision needs the org to answer.
+	KindSkippedBodyOrg Kind = "skipped_body_org"
+	KindSkippedGrants  Kind = "skipped_grants"
 	// KindSkippedStateChanged is a write that succeeded and may itself have
 	// changed what the decision reads, so a refusal is not compared.
 	KindSkippedStateChanged Kind = "skipped_state_changed"

@@ -16,6 +16,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/authz"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/iam/orgreport"
 	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
 	"github.com/excalibase/provisioning-poc/internal/orgguard"
 	"github.com/excalibase/provisioning-poc/internal/service"
@@ -318,15 +319,14 @@ func (h *ProvisioningHandler) Provision(w http.ResponseWriter, r *http.Request) 
 	}
 	req.OwnerID = user.ID
 
-	// Creating a project requires the create_project org permission (Owner or
-	// Admin) in the TARGET org — so a Developer/Viewer in someone else's org
-	// can't spin up projects there. A user creating in their own freshly-made
-	// org is its Owner, so self-serve stays open. platform_admin bypasses.
+	// Creating a project needs the create_project right (Owner or Admin) in the TARGET org; a user
+	// creating in their own new org is its Owner. platform_admin bypasses.
 	if !auth.IsPlatformServicePrincipal(user, auth.GetToken(r.Context())) {
 		if req.OrgID == "" || h.orgStore == nil {
 			httpError(w, "org is required to create a project", http.StatusBadRequest)
 			return
 		}
+		orgreport.Resolved(r.Context(), req.OrgID)
 		if _, may := mayInOrg(r.Context(), h.orgStore, req.OrgID, user.ID, authz.DatabaseCreate); !may {
 			httpError(w, "insufficient org role to create a project (owner/admin required)", http.StatusForbidden)
 			return

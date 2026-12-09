@@ -25,10 +25,6 @@ func (s *Shadow) process(ctx context.Context, queued job) {
 		s.emit(withKind(base, kind))
 		return
 	}
-	if match.Row.BodyOrgRole != "" {
-		s.emit(withKind(base, KindSkippedBodyOrg))
-		return
-	}
 	s.decide(ctx, base, match, queued)
 }
 
@@ -78,7 +74,7 @@ func (s *Shadow) reportPath(base Result, row *routepolicy.Row, queued job) {
 
 func (s *Shadow) decide(ctx context.Context, base Result, match routepolicy.Match, queued job) {
 	caller := queued.credential.CallerFor(match.Row)
-	resource := decision.Resolve(ctx, s.directory, match, "")
+	resource := decision.Resolve(ctx, s.directory, match, queued.bodyOrg)
 	caller = s.withBoundContainer(ctx, caller, match.Row, resource)
 	grants, err := s.grantsFor(ctx, caller, resource)
 	if err != nil || ctx.Err() != nil {
@@ -88,6 +84,10 @@ func (s *Shadow) decide(ctx context.Context, base Result, match routepolicy.Matc
 	answer := decision.Decide(decision.Input{
 		Row: match.Row, Method: queued.method, Caller: caller, Resource: resource, Grants: grants, GrantsOrgID: resource.OrgID,
 	})
+	if namesNoOrg(match.Row, queued) && answer.Reason == decision.ReasonUnresolved {
+		s.emit(withKind(base, KindSkippedBodyOrg))
+		return
+	}
 	kind, direction := classify(answer, queued.status)
 	if changedItsOwnState(match, queued.method, queued.status, caller, answer, direction) {
 		kind, direction = KindSkippedStateChanged, ""
@@ -97,6 +97,13 @@ func (s *Shadow) decide(ctx context.Context, base Result, match routepolicy.Matc
 	}
 	base.Kind, base.Direction, base.Decision, base.Reason = kind, direction, answer.Status, string(answer.Reason)
 	s.emit(base)
+}
+
+// namesNoOrg is a request whose org is in the body and that no handler reported one for: a gate refused it
+// first, or the handler never got as far as the org. What the decision says before it needs the org is
+// still compared; once it needs one it has none, and the request is counted as skipped.
+func namesNoOrg(row routepolicy.Row, queued job) bool {
+	return row.BodyOrgRole != "" && queued.bodyOrg == ""
 }
 
 // grantsFor reads the caller's attachments in the org that owns the resource,

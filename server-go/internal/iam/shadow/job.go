@@ -18,15 +18,17 @@ type job struct {
 	status        int
 	routedPattern string
 	routedParams  map[string]string
+	// bodyOrg is the org the handler said it resolved from the request body, when it said.
+	bodyOrg string
 }
 
 // jobOf copies out what the check needs. The router's context is complete only
 // now, after the handler has run: its pattern is the whole route and its
 // parameters are the ones the handler read.
-func jobOf(r *http.Request, status int) job {
+func jobOf(r *http.Request, status int, bodyOrg string) job {
 	queued := job{
 		method: r.Method, path: r.URL.Path, rawPath: r.URL.RawPath,
-		credential: CredentialOf(r.Context()), status: status,
+		credential: CredentialOf(r.Context()), status: status, bodyOrg: bodyOrg,
 	}
 	if routing := chi.RouteContext(r.Context()); routing != nil {
 		queued.routedPattern = routing.RoutePattern()

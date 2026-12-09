@@ -13,6 +13,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/authz"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/iam/membership"
+	"github.com/excalibase/provisioning-poc/internal/iam/orgreport"
 	"github.com/excalibase/provisioning-poc/internal/iam/policyctx"
 	"github.com/excalibase/provisioning-poc/internal/orgguard"
 	"github.com/excalibase/provisioning-poc/internal/storage"
@@ -83,6 +84,7 @@ func (h *ContainerProjectHandler) Create(w http.ResponseWriter, r *http.Request)
 		httpError(w, "a project needs an org and a name", http.StatusBadRequest)
 		return
 	}
+	orgreport.Resolved(r.Context(), req.OrgID)
 	if _, may := mayInOrg(r.Context(), h.orgs, req.OrgID, user.ID, authz.ProjectCreate); !may {
 		httpError(w, "insufficient org role to create a project (owner/admin required)", http.StatusForbidden)
 		return

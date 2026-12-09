@@ -150,12 +150,27 @@ func decideSession(in Input) Decision {
 		return deny(in, http.StatusNotFound, ReasonOutsideBinding)
 	case isPlatformOutsider(in):
 		return deny(in, http.StatusNotFound, ReasonPlatformOutsider)
-	case row.Discloses == routepolicy.Secret && caller.ReadOnly:
+	case refusesSecretBeforeMembership(in):
 		return deny(in, http.StatusForbidden, ReasonSecretForReadOnly)
 	case row.Permission != "":
 		return decidePlatform(in)
 	}
 	return decideTenant(in)
+}
+
+// refusesSecretBeforeMembership is a read-only credential on a route that discloses a secret, where
+// no tenant is looked up first. On a tenant route the caller meets membership first (an outsider is
+// told 404, as the live gates do) and decideTenant refuses the secret after it.
+func refusesSecretBeforeMembership(in Input) bool {
+	return readOnlySecret(in) && (in.Row.Permission != "" || !namesTenant(in.Row))
+}
+
+func readOnlySecret(in Input) bool {
+	return in.Row.Discloses == routepolicy.Secret && in.Caller.ReadOnly
+}
+
+func namesTenant(row routepolicy.Row) bool {
+	return row.Param == routepolicy.ParamProject || row.Param == routepolicy.ParamOrg || row.BodyOrgRole != ""
 }
 
 func decidePlatform(in Input) Decision {
