@@ -1,0 +1,224 @@
+package enforce
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/excalibase/provisioning-poc/internal/auth"
+	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/features"
+	"github.com/excalibase/provisioning-poc/internal/iam"
+)
+
+const (
+	testOrg       = "org-1"
+	testContainer = "prj-aaaaaaaaaaaa"
+	testUser      = "user-1"
+	projectRead   = "/api/projects/" + testContainer + "/services"
+)
+
+// world is a platform with one org, one project and one member with the given managed policy.
+type world struct {
+	reads        atomic.Int64
+	attachments  []iam.Attachment
+	failGrants   error
+	panicOnRead  bool
+	blockOnRead  bool
+	notAMember   bool
+	lastObserved []Outcome
+}
+
+func (w *world) read(ctx context.Context) error {
+	w.reads.Add(1)
+	if w.panicOnRead {
+		panic("the store blew up")
+	}
+	if w.blockOnRead {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	return nil
+}
+
+func (w *world) FindOrgByID(ctx context.Context, id string) (*domain.Org, error) {
+	if err := w.read(ctx); err != nil {
+		return nil, err
+	}
+	return &domain.Org{ID: id}, nil
+}
+
+func (w *world) FindProject(ctx context.Context, id string) (*domain.Project, error) {
+	if err := w.read(ctx); err != nil {
+		return nil, err
+	}
+	return &domain.Project{ID: id, OrgID: testOrg, Status: domain.ProjectActive}, nil
+}
+
+func (w *world) ProjectForDatabase(ctx context.Context, _ string) (*domain.Project, error) {
+	return w.FindProject(ctx, testContainer)
+}
+
+func (w *world) DatabaseKey(_ context.Context, alias string) (string, bool, error) {
+	return alias, false, nil
+}
+
+func (w *world) Attachments(context.Context, string, string) ([]iam.Attachment, error) {
+	w.reads.Add(1)
+	if w.failGrants != nil {
+		return nil, w.failGrants
+	}
+	if w.notAMember {
+		return nil, nil
+	}
+	return w.attachments, nil
+}
+
+func (w *world) PolicyDocument(context.Context, string, string, int) ([]byte, error) {
+	return nil, errors.New("managed policies only")
+}
+
+func viewer() []iam.Attachment {
+	return []iam.Attachment{{Managed: "ViewerAccess", Scope: iam.ScopeAll}}
+}
+
+type call struct {
+	gate     *Gate
+	reached  bool
+	outcomes []Outcome
+}
+
+func newCall(w *world, flags features.Flags) *call {
+	c := &call{}
+	c.gate = New(Options{Flags: flags, Directory: w, Grants: w, Timeout: 200 * time.Millisecond, Observe: func(o Outcome) { c.outcomes = append(c.outcomes, o) }})
+	return c
+}
+
+func (c *call) serve(method, path string, user *domain.User) *httptest.ResponseRecorder {
+	request := httptest.NewRequest(method, path, nil)
+	if user != nil {
+		request = request.WithContext(auth.SetUser(request.Context(), user))
+		request = request.WithContext(auth.SetToken(request.Context(), &domain.AccessToken{UserID: user.ID, Scopes: auth.ScopeSession}))
+	}
+	recorder := httptest.NewRecorder()
+	c.gate.Middleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		c.reached = true
+		w.WriteHeader(http.StatusNoContent)
+	})).ServeHTTP(recorder, request)
+	return recorder
+}
+
+func person() *domain.User { return &domain.User{ID: testUser, Role: "user", Active: true} }
+
+func TestGate_FlagOffIsNextAndReadsNothing(t *testing.T) {
+	w := &world{attachments: viewer()}
+	c := newCall(w, features.NewStatic())
+	if recorder := c.serve(http.MethodGet, projectRead, nil); recorder.Code != http.StatusNoContent || !c.reached {
+		t.Fatalf("flag off: %d, reached %v", recorder.Code, c.reached)
+	}
+	if recorder := c.serve(http.MethodGet, "/api/no-such-route", nil); recorder.Code != http.StatusNoContent {
+		t.Fatalf("flag off refused an unknown route: %d", recorder.Code)
+	}
+	if w.reads.Load() != 0 || len(c.outcomes) != 0 {
+		t.Fatalf("flag off read the store %d times and judged %d requests", w.reads.Load(), len(c.outcomes))
+	}
+}
+
+func TestGate_AMemberWhoseRoleHoldsTheActionPasses(t *testing.T) {
+	c := newCall(&world{attachments: viewer()}, features.NewStatic(features.IAM))
+	if recorder := c.serve(http.MethodGet, projectRead, person()); recorder.Code != http.StatusNoContent || !c.reached {
+		t.Fatalf("a viewer reading a project: %d, reached %v", recorder.Code, c.reached)
+	}
+	if len(c.outcomes) != 1 || c.outcomes[0].Verdict != Allowed {
+		t.Fatalf("outcomes %+v", c.outcomes)
+	}
+}
+
+func TestGate_RefusalsNeverReachTheHandler(t *testing.T) {
+	cases := map[string]struct {
+		world  *world
+		method string
+		path   string
+		user   *domain.User
+		status int
+		reason string
+	}{
+		"not a member":        {&world{notAMember: true}, http.MethodGet, projectRead, person(), http.StatusNotFound, "not-a-member"},
+		"no attachment holds": {&world{attachments: viewer()}, http.MethodDelete, "/api/projects/" + testContainer, person(), http.StatusForbidden, "no-allow"},
+		"anonymous":           {&world{attachments: viewer()}, http.MethodGet, projectRead, nil, http.StatusUnauthorized, "not-authenticated"},
+		"no row":              {&world{attachments: viewer()}, http.MethodGet, "/api/no-such-route", person(), http.StatusForbidden, "no-route-row"},
+		"escaped path":        {&world{attachments: viewer()}, http.MethodGet, "/api/projects/" + testContainer + "/%73ervices", person(), http.StatusForbidden, "unsafe-path"},
+		"unreadable grants":   {&world{failGrants: errors.New("down")}, http.MethodGet, projectRead, person(), http.StatusServiceUnavailable, "grants-unavailable"},
+		"a read that panics":  {&world{panicOnRead: true}, http.MethodGet, projectRead, person(), http.StatusServiceUnavailable, "internal-error"},
+		"a read that hangs":   {&world{blockOnRead: true}, http.MethodGet, projectRead, person(), http.StatusServiceUnavailable, "lookup-unavailable"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			c := newCall(tc.world, features.NewStatic(features.IAM))
+			recorder := c.serve(tc.method, tc.path, tc.user)
+			if recorder.Code != tc.status || c.reached {
+				t.Fatalf("%d (want %d), handler reached %v", recorder.Code, tc.status, c.reached)
+			}
+			if len(c.outcomes) != 1 || c.outcomes[0].Verdict != Refused || string(c.outcomes[0].Reason) != tc.reason {
+				t.Fatalf("outcomes %+v, want reason %s", c.outcomes, tc.reason)
+			}
+			if tc.status == http.StatusServiceUnavailable && recorder.Header().Get("Retry-After") == "" {
+				t.Fatal("a 503 names no Retry-After")
+			}
+		})
+	}
+}
+
+func TestGate_AStoreThatCannotDecideRefusesEverythingWhileTheFlagIsOn(t *testing.T) {
+	c := &call{}
+	c.gate = New(Options{Flags: features.NewStatic(features.IAM)})
+	for _, path := range []string{projectRead, "/healthz", "/api/config"} {
+		if recorder := c.serve(http.MethodGet, path, person()); recorder.Code != http.StatusServiceUnavailable || c.reached {
+			t.Errorf("%s: %d, reached %v", path, recorder.Code, c.reached)
+		}
+	}
+	off := &call{}
+	off.gate = New(Options{Flags: features.NewStatic()})
+	if recorder := off.serve(http.MethodGet, "/healthz", nil); recorder.Code != http.StatusNoContent {
+		t.Errorf("with the flag off it must be next: %d", recorder.Code)
+	}
+}
+
+func TestGate_WhatTheGatesBelowDecideIsDeferred(t *testing.T) {
+	cases := map[string]struct{ method, path string }{
+		"preflight":              {http.MethodOptions, projectRead},
+		"function JWT":           {http.MethodGet, "/functions/v1/" + testContainer + "/fn"},
+		"runtime token":          {http.MethodPost, "/internal/runtime/functions/fn/metadata"},
+		"org named in the body":  {http.MethodPost, "/api/projects"},
+		"public route, no login": {http.MethodGet, "/healthz"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			w := &world{attachments: viewer()}
+			c := newCall(w, features.NewStatic(features.IAM))
+			if recorder := c.serve(tc.method, tc.path, nil); recorder.Code != http.StatusNoContent || !c.reached {
+				t.Fatalf("%d, reached %v", recorder.Code, c.reached)
+			}
+			if len(c.outcomes) != 1 || c.outcomes[0].Verdict == Refused {
+				t.Fatalf("outcomes %+v", c.outcomes)
+			}
+		})
+	}
+}
+
+func TestRefusalStatusIsNeverASuccess(t *testing.T) {
+	for _, status := range []int{0, http.StatusOK, http.StatusNoContent, http.StatusFound} {
+		if got := refusalStatus(status); got != http.StatusForbidden {
+			t.Errorf("a refusal that carries %d is answered %d, want 403", status, got)
+		}
+	}
+	for _, status := range []int{http.StatusUnauthorized, http.StatusNotFound, http.StatusServiceUnavailable} {
+		if got := refusalStatus(status); got != status {
+			t.Errorf("%d became %d", status, got)
+		}
+	}
+}
