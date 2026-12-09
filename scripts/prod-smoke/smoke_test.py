@@ -39,6 +39,7 @@ class Fake:
         self.final_status = "ACTIVE"
         self.engine_returns_row = True
         self.lose_create_answer = False
+        self.purge_fails = False  # a delete of a non-ACTIVE database leaves BACKUPS_PENDING_DELETE behind
         self.next_id = 0
 
     def live(self):
@@ -46,9 +47,10 @@ class Fake:
         return {k: v for k, v in self.databases.items() if v["status"] != "PENDING_DELETION"}
 
     def box_view(self, box):
+        """A native container (migration 000156) stays ACTIVE whatever its databases do; it lists what it holds."""
         mine = [d for d in self.databases.values() if d.get("containerId") == box["id"]]
-        pending = mine and all(d["status"] == "PENDING_DELETION" for d in mine)
-        return dict(box, status="PENDING_DELETION" if pending else "ACTIVE")
+        services = [{"kind": "database", "id": d["projectId"], "name": d["projectName"], "status": d["status"]} for d in mine]
+        return dict(box, status="ACTIVE", services=services)
 
     def new_id(self, prefix):
         self.next_id += 1
@@ -172,6 +174,9 @@ def handler_for(fake):
                 return self.reply(202, {"projectId": ident, "status": db["status"]})
             if db and db["status"] == "PENDING_DELETION":
                 return self.reply(202, {"projectId": ident, "status": db["status"]})
+            if db and fake.purge_fails:
+                db["status"] = "BACKUPS_PENDING_DELETE"
+                return self.reply(202, {"projectId": ident, "status": db["status"]})
             fake.databases.pop(ident, None)
             if any(d.get("containerId") == ident for d in fake.databases.values()):
                 return self.reply(409, {"error": "project is not empty"})
@@ -245,8 +250,10 @@ class SmokeTest(unittest.TestCase):
         self.assertEqual((code, err), (0, ""))
         self.assertEqual(len(self.fake.deleted), 1)
         self.assertTrue(self.fake.deleted[0].startswith("proj-"))
+        self.assertNotIn(("DELETE", "/api/projects/prj-2"), self.fake.requests)
+        self.assertTrue(any("grace" in line and "prj-" in line for line in self.lines))
         self.assertEqual(self.fake.live(), {})
-        self.assertEqual([b["status"] for b in map(self.fake.box_view, self.fake.boxes.values())], ["PENDING_DELETION"])
+        self.assertEqual([b["status"] for b in map(self.fake.box_view, self.fake.boxes.values())], ["ACTIVE"])
         self.assertIn("INFO containers on", self.lines)
         self.assert_clean(err)
 
@@ -365,6 +372,54 @@ class SmokeTest(unittest.TestCase):
         self.assertEqual(len(self.fake.deleted), 2)
         self.assertEqual(len(self.fake.boxes), 2)
 
+    def test_an_empty_container_an_earlier_run_left_is_removed_before_the_next_run(self):
+        self.fake.containers = True
+        self.fake.orgs.append({"id": "org-1", "slug": "smoke", "ownerId": ME})
+        self.fake.boxes["prj-old"] = {"id": "prj-old", "orgId": "org-1", "name": "smoke-0a1b2c3d"}
+        code, err = self.run_smoke()
+        self.assertEqual((code, err), (0, ""))
+        self.assertNotIn("prj-old", self.fake.boxes)
+        self.assertIn("prj-old", self.fake.deleted)
+
+    def test_the_sweep_leaves_alone_what_is_not_an_empty_smoke_container_of_this_org(self):
+        self.fake.containers = True
+        self.fake.orgs.append({"id": "org-1", "slug": "smoke", "ownerId": ME})
+        self.fake.boxes["prj-other-org"] = {"id": "prj-other-org", "orgId": "org-x", "name": "smoke-0a1b2c3d"}
+        self.fake.boxes["prj-grace"] = {"id": "prj-grace", "orgId": "org-1", "name": "smoke-11111111"}
+        self.fake.databases["proj-grace"] = {"projectId": "proj-grace", "projectName": "g", "orgId": "org-1",
+                                             "status": "PENDING_DELETION", "containerId": "prj-grace"}
+        code, err = self.run_smoke()
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual({"prj-other-org", "prj-grace"} - set(self.fake.boxes), set())
+        self.assertEqual(self.fake.deleted, [d for d in self.fake.deleted if d.startswith("proj-") and d != "proj-grace"])
+
+    def test_an_empty_container_with_another_name_is_not_swept_and_blocks(self):
+        self.fake.containers = True
+        self.fake.orgs.append({"id": "org-1", "slug": "smoke", "ownerId": ME})
+        self.fake.boxes["prj-mine"] = {"id": "prj-mine", "orgId": "org-1", "name": "my app"}
+        code, err = self.run_smoke()
+        self.assertEqual(code, 1)
+        self.assertIn("prj-mine", err)
+        self.assertEqual(self.fake.deleted, [])
+
+    def test_a_container_with_a_live_service_blocks_and_is_not_deleted(self):
+        self.fake.containers = True
+        self.fake.orgs.append({"id": "org-1", "slug": "smoke", "ownerId": ME})
+        self.fake.boxes["prj-busy"] = {"id": "prj-busy", "orgId": "org-1", "name": "smoke-22222222"}
+        self.fake.databases["proj-busy"] = {"projectId": "proj-busy", "projectName": "b", "orgId": "org-1",
+                                            "status": "ACTIVE", "containerId": "prj-busy"}
+        code, err = self.run_smoke()
+        self.assertEqual(code, 1)
+        self.assertIn("prj-busy", err)
+        self.assertEqual(self.fake.deleted, [])
+
+    def test_a_failed_backup_purge_is_reported_as_not_cleaned_up(self):
+        self.fake.final_status = "FAILED"
+        self.fake.purge_fails = True
+        code, err = self.run_smoke(ready_timeout=30)
+        self.assertEqual(code, 1)
+        self.assertIn("NOT CLEANED UP", err)
+
     def test_a_leftover_that_is_still_active_still_blocks(self):
         self.fake.orgs.append({"id": "org-1", "slug": "smoke", "ownerId": ME})
         self.fake.databases["proj-old"] = {"projectId": "proj-old", "orgId": "org-1", "status": "PENDING_DELETION"}
@@ -447,7 +502,8 @@ class SmokeTest(unittest.TestCase):
             if len(sent) < 2:
                 sent.append(1)
                 os.kill(os.getpid(), signal.SIGTERM)
-        self.fake.final_status = "PROVISIONING"
+        self.fake.engine_returns_row = False  # the engine poll sleeps: the first signal lands in the steps
+        self.fake.pausing_polls = 3  # the cleanup's delete polls, so the second signal lands inside it
         runner = smoke.Smoke(f"http://127.0.0.1:{self.server.server_port}", "admin", PASSWORD, "smoke", "Smoke",
                              ready_timeout=900, delete_timeout=60, sleep=sleep, clock=clock, out=self.lines.append)
         err = io.StringIO()
@@ -455,6 +511,7 @@ class SmokeTest(unittest.TestCase):
             code = runner.run()
         self.assertEqual(code, 1)
         self.assertIn("interrupted", err.getvalue())
+        self.assertEqual(len(sent), 2)
         self.assertEqual(self.fake.live(), {})
         self.assertEqual(len(self.fake.deleted), 1)
 
