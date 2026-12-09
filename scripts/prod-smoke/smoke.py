@@ -10,7 +10,12 @@ Settings (environment): SMOKE_BASE_URL (default https://app.excalibase.io), SMOK
 SMOKE_ORG_NAME, SMOKE_API_URL (default: apiUrl of /api/config), SMOKE_READY_TIMEOUT and
 SMOKE_DELETE_TIMEOUT (seconds). Exit 0 on success; otherwise 1 with one FAIL line on stderr
 (2 when the settings are wrong).
+
+A delete of an ACTIVE database starts the server's 7-day grace period (PENDING_DELETION: stopped, disk
+kept); no call ends it sooner, so the run counts that as deleted and sends confirmDeleteBackups. Each run
+leaves one such row for 7 days: on a Free org (6 services, disk ceiling) run it about daily at most.
 """
+import http.client
 import json
 import os
 import secrets
@@ -24,6 +29,30 @@ import urllib.request
 LOCAL_HOSTS = ("127.0.0.1", "localhost", "[::1]")
 CONTAINERS_FEATURE = "projectcontainers"
 JSON = "application/json"
+# A database that was deleted stays in its 7-day grace period (PENDING_DELETION, stopped, its disk kept):
+# for this script that is gone. No call finishes it sooner. DELETING is a teardown still running.
+GONE_STATUSES = ("DELETED", "PENDING_DELETION", "BACKUPS_PENDING_DELETE")
+DELETE_BODY = {"confirmDeleteBackups": True}
+MAX_FAILURE = 300
+
+
+class NoRedirects(urllib.request.HTTPRedirectHandler):
+    """A redirect is an answer, never followed: the session token must not travel to another address."""
+
+    def redirect_request(self, *_args, **_kwargs):
+        return None
+
+
+OPENER = urllib.request.build_opener(NoRedirects)
+
+
+def require_https(url, what):
+    parts = urllib.parse.urlsplit(url)
+    local = parts.scheme == "http" and (parts.hostname or "") in [h.strip("[]") for h in LOCAL_HOSTS]
+    if parts.scheme != "https" and not local:
+        raise SmokeError(f"{what} must be https (http only for localhost)")
+    if not parts.hostname:
+        raise SmokeError(f"{what} has no host")
 
 
 class SmokeError(Exception):
@@ -46,8 +75,8 @@ class Http:
                 text = text.replace(value, "***")
         return text
 
-    def call(self, method, url, body=None, token=None, prefer=None):
-        headers = {"Accept": JSON}
+    def call(self, method, url, body=None, token=None, prefer=None, headers=None):
+        headers = {"Accept": JSON, **(headers or {})}
         data = None
         if body is not None:
             data, headers["Content-Type"] = json.dumps(body).encode(), JSON
@@ -58,11 +87,11 @@ class Http:
         attempts = 3 if method == "GET" else 1
         for attempt in range(attempts):
             try:
-                with urllib.request.urlopen(urllib.request.Request(url, data=data, method=method, headers=headers), timeout=60) as res:
+                with OPENER.open(urllib.request.Request(url, data=data, method=method, headers=headers), timeout=60) as res:
                     return res.status, self.parse(res.read())
             except urllib.error.HTTPError as err:
                 return err.code, self.parse(err.read())
-            except (urllib.error.URLError, TimeoutError, ConnectionError) as err:
+            except (urllib.error.URLError, OSError, http.client.HTTPException) as err:
                 if attempt == attempts - 1:
                     raise SmokeError(f"{method} {urllib.parse.urlsplit(url).path} unreachable: {self.scrub(str(err))}") from err
                 self.sleep(2)
@@ -96,6 +125,7 @@ class Smoke:
         self.run_id = "smoke-" + secrets.token_hex(4)
         self.token = self.user_id = self.org_id = ""
         self.containers = False
+        self.armed = False
         self.container_id = self.database_id = ""
         self.created = {}  # id -> kind, everything this run made in its own org
 
@@ -104,18 +134,23 @@ class Smoke:
         self.hidden.append(value)
         return value
 
-    def api(self, method, path, body=None, prefer=None, token=None):
-        return self.http.call(method, self.base + path, body, token or self.token, prefer)
+    def api(self, method, path, body=None, prefer=None, token=None, headers=None):
+        return self.http.call(method, self.base + path, body, self.token if token is None else token, prefer, headers)
 
     def step(self, name, action):
         started = self.clock()
         try:
             result = action()
-        except SmokeError as err:
+        except Exception as err:
             self.out(f"FAIL {name} ({self.clock() - started:.1f}s)")
-            raise SmokeError(f"{name}: {err}") from err
+            raise SmokeError(f"{name}: {self.explain(err)}") from err
         self.out(f"PASS {name} ({self.clock() - started:.1f}s)")
         return result
+
+    def explain(self, err):
+        """One scrubbed line for any failure; an unexpected one names its type, never a traceback."""
+        text = str(err) if isinstance(err, SmokeError) else f"unexpected {type(err).__name__}: {err}"
+        return " ".join(self.http.scrub(text).split())[:MAX_FAILURE]
 
     def expect(self, status, body, ok, what):
         if status not in ok:
@@ -140,19 +175,15 @@ class Smoke:
         self.api_url = self.api_url or str(body.get("apiUrl") or "").rstrip("/")
         if not self.api_url:
             raise SmokeError("no engine address: /api/config has no apiUrl and SMOKE_API_URL is not set")
+        self.check_engine_url()
         return "containers " + ("on" if self.containers else "off")
 
+    def check_engine_url(self):
+        require_https(self.api_url, "the engine address (apiUrl / SMOKE_API_URL)")
+
     def sign_in(self):
-        req = urllib.request.Request(self.base + "/api/auth/login", method="POST",
-                                     data=json.dumps({"username": self.username, "password": self.password}).encode(),
-                                     headers={"Content-Type": JSON, "X-Return-Session-Token": "true"})
-        try:
-            with urllib.request.urlopen(req, timeout=60) as res:
-                status, body = res.status, Http.parse(res.read())
-        except urllib.error.HTTPError as err:
-            status, body = err.code, Http.parse(err.read())
-        except (urllib.error.URLError, TimeoutError) as err:
-            raise SmokeError(f"sign-in unreachable: {self.http.scrub(str(err))}") from err
+        status, body = self.api("POST", "/api/auth/login", {"username": self.username, "password": self.password},
+                                token="", headers={"X-Return-Session-Token": "true"})
         self.expect(status, body, (200,), "sign-in")
         token = next((body[key] for key in ("token", "accessToken", "sessionToken", "access_token") if isinstance(body, dict) and body.get(key)), "")
         if not token:
@@ -181,13 +212,17 @@ class Smoke:
         """A leftover of a killed run holds the slot; say so, never delete what this run did not make."""
         status, listed = self.api("GET", "/api/provision/")
         self.expect(status, listed, (200,), "GET /api/provision/")
-        held = [p.get("projectId") for p in listed if isinstance(p, dict) and p.get("orgId") == self.org_id]
+        held = [p.get("projectId") for p in listed if self.holds(p)]
         if self.containers:
             status, boxes = self.api("GET", "/api/projects")
             self.expect(status, boxes, (200,), "GET /api/projects")
-            held += [p.get("id") for p in boxes if isinstance(p, dict) and p.get("orgId") == self.org_id]
+            held += [p.get("id") for p in boxes if self.holds(p)]
         if held:
             raise SmokeError(f"org '{self.org_slug}' already holds {', '.join(map(str, held))} (an earlier run?); delete it by hand, this run will not")
+
+    def holds(self, row):
+        """Something in this org that is not gone: a row in its deletion grace period holds nothing."""
+        return isinstance(row, dict) and row.get("orgId") == self.org_id and row.get("status") not in GONE_STATUSES
 
     def create_project(self):
         if self.containers:
@@ -237,16 +272,16 @@ class Smoke:
         """The org id of something this run made, or None once it is gone."""
         if self.created[ident] == "database":
             status, body = self.api("GET", f"/api/provision/{ident}/")
-            if status == 404 or (status == 200 and body.get("status") == "DELETED"):
+            if status == 404 or (status == 200 and body.get("status") in GONE_STATUSES):
                 return None
             if status != 200:
                 raise SmokeError(f"status check of {ident} answered {status}")
             return body.get("orgId")
         status, boxes = self.api("GET", "/api/projects")
         self.expect(status, boxes, (200,), "GET /api/projects")
-        return next((box.get("orgId") for box in boxes if box.get("id") == ident), None)
+        return next((box.get("orgId") for box in boxes if box.get("id") == ident and box.get("status") not in GONE_STATUSES), None)
 
-    def delete_owned(self, ident, path):
+    def delete_owned(self, ident, path, body=None):
         """The one place anything is deleted: only what this run created, and only while it is in its own org."""
         if ident not in self.created:
             raise Refused(f"{ident} was not created by this run")
@@ -255,7 +290,7 @@ class Smoke:
             return
         if org != self.org_id:
             raise Refused(f"{ident} is not in org '{self.org_slug}'")
-        status, body = self.api("DELETE", path, prefer="respond-async")
+        status, body = self.api("DELETE", path, body, prefer="respond-async")
         self.expect(status, body, (200, 202, 204), f"delete {ident}")
         self.poll(self.delete_timeout, lambda: True if self.lookup(ident) is None else None)
 
@@ -273,45 +308,60 @@ class Smoke:
         left = []
         try:
             self.adopt_by_name()
-        except SmokeError as err:
-            left.append(f"lookup: {err}")
+        except Exception as err:  # noqa: BLE001 - whatever failed, the cleanup still runs
+            left.append(f"lookup: {self.explain(err)}")
         if self.database_id:
-            self.try_delete(left, self.database_id, f"/api/provision/{self.database_id}/")
+            self.try_delete(left, self.database_id, f"/api/provision/{self.database_id}/", DELETE_BODY)
         if self.container_id and not left:
             self.try_delete(left, self.container_id, f"/api/projects/{self.container_id}?keep_backups=false")
         elif self.container_id:
             left.append(self.container_id)
         return left
 
-    def try_delete(self, left, ident, path):
+    def try_delete(self, left, ident, path, body=None):
         try:
-            self.step(f"delete {ident}", lambda: self.delete_owned(ident, path))
-        except SmokeError as err:
-            left.append(f"{ident} ({err})")
+            self.step(f"delete {ident}", lambda: self.delete_owned(ident, path, body))
+        except Exception as err:  # noqa: BLE001 - whatever failed, the cleanup still runs
+            left.append(f"{ident} ({self.explain(err)})")
 
     # --- run ------------------------------------------------------------------------------
+    def on_signal(self, *_):
+        """Interrupts the run once, and only while the steps are running: it disarms itself before it raises,
+        so no later signal can break out of the cleanup."""
+        if self.armed:
+            self.armed = False
+            raise SmokeError("interrupted")
+
+    def run_steps(self):
+        self.out(f"base {self.base}, run {self.run_id}")
+        self.out("INFO " + self.step("read config", self.read_config))
+        self.step("sign in", self.sign_in)
+        self.out("INFO " + self.step("own org", self.own_org))
+        self.step("org has no leftovers", self.refuse_busy_org)
+        self.step("create project and database", self.create_project)
+        self.step("database ACTIVE", self.wait_ready)
+        self.step("GraphQL, REST and anonymous refusal through the engine", self.query_engine)
+
     def run(self):
         started, failure = self.clock(), None
-        # A kill or Ctrl-C must still reach the cleanup, so it becomes an ordinary failure; once the
-        # cleanup starts, further signals are ignored so it cannot be cut short.
-        def interrupted(*_):
-            raise SmokeError("interrupted")
-        for sig in (signal.SIGTERM, signal.SIGINT):
-            signal.signal(sig, interrupted)
+        self.armed = False
+        # A kill or Ctrl-C during the steps becomes an ordinary failure so the cleanup still runs.
+        previous = {sig: signal.signal(sig, self.on_signal) for sig in (signal.SIGTERM, signal.SIGINT)}
         try:
-            self.out(f"base {self.base}, run {self.run_id}")
-            self.out("INFO " + self.step("read config", self.read_config))
-            self.step("sign in", self.sign_in)
-            self.out("INFO " + self.step("own org", self.own_org))
-            self.step("org has no leftovers", self.refuse_busy_org)
-            self.step("create project and database", self.create_project)
-            self.step("database ACTIVE", self.wait_ready)
-            self.step("GraphQL, REST and anonymous refusal through the engine", self.query_engine)
-        except SmokeError as err:
-            failure = str(err)
-        for sig in (signal.SIGTERM, signal.SIGINT):
-            signal.signal(sig, signal.SIG_IGN)
-        left = self.clean_up() if self.token else []
+            try:
+                self.armed = True
+                self.run_steps()
+            finally:
+                self.armed = False
+        except Exception as err:  # noqa: BLE001 - whatever failed, the cleanup still runs
+            failure = self.explain(err)
+        try:
+            left = self.clean_up() if self.token else []
+        except Exception as err:  # noqa: BLE001 - whatever failed, the cleanup still runs
+            left = [f"cleanup ({self.explain(err)})"]
+        finally:
+            for sig, handler in previous.items():
+                signal.signal(sig, handler)
         if left:
             failure = (failure + "; " if failure else "") + "NOT CLEANED UP: " + ", ".join(left)
         if failure:
@@ -323,9 +373,7 @@ class Smoke:
 
 def settings(env):
     base = env.get("SMOKE_BASE_URL", "https://app.excalibase.io").rstrip("/")
-    host = urllib.parse.urlsplit(base).hostname or ""
-    if not base.startswith("https://") and not (base.startswith("http://") and host in [h.strip("[]") for h in LOCAL_HOSTS]):
-        raise SmokeError("SMOKE_BASE_URL must be https (http only for localhost)")
+    require_https(base, "SMOKE_BASE_URL")
     password = env.get("SMOKE_PASSWORD", "")
     if env.get("SMOKE_PASSWORD_FILE"):
         try:

@@ -4,6 +4,7 @@ No real install is called."""
 import io
 import json
 import os
+import signal
 import sys
 import tempfile
 import threading
@@ -28,11 +29,26 @@ class Fake:
         self.boxes = {}       # id -> {id, orgId, name}
         self.requests = []    # (method, path)
         self.deleted = []
+        self.delete_bodies = {}  # id -> JSON body sent with the DELETE
+        self.pausing_polls = 0   # GETs that still answer PAUSING after an ACTIVE database was deleted
+        self.redirect_to = ""    # when set, /api/provision/ GETs answer 302 to this URL
+        self.html_status = ""    # when set, the first GET of an ACTIVE database answers 200 with an HTML page
+        self.html_served = False
+        self.seen_auth = []      # (path, Authorization header) for every request
         self.org_create_status = 201
         self.final_status = "ACTIVE"
         self.engine_returns_row = True
         self.lose_create_answer = False
         self.next_id = 0
+
+    def live(self):
+        """Databases that still hold something: not removed, not in their deletion grace."""
+        return {k: v for k, v in self.databases.items() if v["status"] != "PENDING_DELETION"}
+
+    def box_view(self, box):
+        mine = [d for d in self.databases.values() if d.get("containerId") == box["id"]]
+        pending = mine and all(d["status"] == "PENDING_DELETION" for d in mine)
+        return dict(box, status="PENDING_DELETION" if pending else "ACTIVE")
 
     def new_id(self, prefix):
         self.next_id += 1
@@ -68,12 +84,20 @@ def handler_for(fake):
         def route(self, method):
             path = self.path.split("?")[0]
             fake.requests.append((method, path))
-            body = self.read() if method == "POST" else {}
+            body = self.read() if method in ("POST", "DELETE") else {}
             bearer = (self.headers.get("Authorization") or "").removeprefix("Bearer ")
+            fake.seen_auth.append((path, self.headers.get("Authorization")))
+            if fake.redirect_to and path.startswith("/api/") and path != "/api/config":
+                self.send_response(302)
+                self.send_header("Location", fake.redirect_to)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
             if path.startswith("/api/admin/"):
                 return self.reply(403, {"error": "behind Cloudflare Access"})
             if path == "/api/config":
-                return self.reply(200, {"apiUrl": f"http://127.0.0.1:{self.server.server_port}", "features": {"projectcontainers": fake.containers}})
+                api_url = getattr(fake, "api_url_override", "") or f"http://127.0.0.1:{self.server.server_port}"
+                return self.reply(200, {"apiUrl": api_url, "features": {"projectcontainers": fake.containers}})
             if path == "/api/auth/login":
                 ok = body.get("username") == "admin" and body.get("password") == PASSWORD
                 return self.reply(200, {"token": SESSION}) if ok else self.reply(401, {"error": "invalid"})
@@ -107,7 +131,7 @@ def handler_for(fake):
             if path == "/api/provision/" or path.endswith("/databases"):
                 return self.create_database(path, body)
             if path == "/api/projects" and method == "GET":
-                return self.reply(200, list(fake.boxes.values()))
+                return self.reply(200, [fake.box_view(b) for b in fake.boxes.values()])
             if path == "/api/projects":
                 box = {"id": fake.new_id("prj"), "orgId": body["orgId"], "name": body["name"]}
                 fake.boxes[box["id"]] = box
@@ -119,18 +143,46 @@ def handler_for(fake):
                 return self.reply(201, {"plaintext": KEY})
             ident = path.strip("/").split("/")[-1]
             if method == "DELETE":
-                fake.deleted.append(ident)
-                fake.databases.pop(ident, None)
-                fake.boxes.pop(ident, None)
-                return self.reply(202)
+                return self.delete(ident, body)
             if ident in fake.databases:
-                return self.reply(200, fake.databases[ident])
+                if fake.html_status and fake.databases[ident]["status"] == "ACTIVE" and not fake.html_served:
+                    fake.html_served = True
+                    raw = b"<html>challenge</html>"
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(raw)))
+                    self.end_headers()
+                    self.wfile.write(raw)
+                    return
+                db = fake.databases[ident]
+                if db["status"] == "PAUSING" and fake.pausing_polls <= 0:
+                    db["status"] = "PENDING_DELETION"
+                elif db["status"] == "PAUSING":
+                    fake.pausing_polls -= 1
+                return self.reply(200, db)
             return self.reply(404)
+
+        def delete(self, ident, body):
+            """The server's DELETE: an ACTIVE database is stopped and kept for its grace period, anything else
+            goes at once; a container holding any database row, pending ones included, is refused."""
+            fake.deleted.append(ident)
+            fake.delete_bodies[ident] = body
+            db = fake.databases.get(ident)
+            if db and db["status"] == "ACTIVE":
+                db["status"] = "PAUSING" if fake.pausing_polls else "PENDING_DELETION"
+                return self.reply(202, {"projectId": ident, "status": db["status"]})
+            if db and db["status"] == "PENDING_DELETION":
+                return self.reply(202, {"projectId": ident, "status": db["status"]})
+            fake.databases.pop(ident, None)
+            if any(d.get("containerId") == ident for d in fake.databases.values()):
+                return self.reply(409, {"error": "project is not empty"})
+            fake.boxes.pop(ident, None)
+            return self.reply(202)
 
         def create_database(self, path, body):
             name = body.get("projectName") or "inside-" + path.split("/")[3]
-            db = {"projectId": fake.new_id("proj"), "projectName": name, "orgId": body.get("orgId") or fake.boxes[path.split("/")[3]]["orgId"],
-                  "status": fake.final_status}
+            box = path.split("/")[3] if path.endswith("/databases") else ""
+            db = {"projectId": fake.new_id("proj"), "projectName": name, "orgId": body.get("orgId") or fake.boxes[box]["orgId"],
+                  "status": fake.final_status, "containerId": box}
             fake.databases[db["projectId"]] = db
             if fake.lose_create_answer:
                 return self.reply(500, {"error": "gateway timeout"})
@@ -191,9 +243,10 @@ class SmokeTest(unittest.TestCase):
         self.fake.containers = True
         code, err = self.run_smoke()
         self.assertEqual((code, err), (0, ""))
-        self.assertEqual(len(self.fake.deleted), 2)
-        self.assertTrue(self.fake.deleted[0].startswith("proj-") and self.fake.deleted[1].startswith("prj-"))
-        self.assertEqual((self.fake.databases, self.fake.boxes), ({}, {}))
+        self.assertEqual(len(self.fake.deleted), 1)
+        self.assertTrue(self.fake.deleted[0].startswith("proj-"))
+        self.assertEqual(self.fake.live(), {})
+        self.assertEqual([b["status"] for b in map(self.fake.box_view, self.fake.boxes.values())], ["PENDING_DELETION"])
         self.assertIn("INFO containers on", self.lines)
         self.assert_clean(err)
 
@@ -233,7 +286,7 @@ class SmokeTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertEqual(len(err.strip().splitlines()), 1)
         self.assertIn("GraphQL", err)
-        self.assertEqual(self.fake.databases, {})
+        self.assertEqual(self.fake.live(), {})
         self.assertEqual(len(self.fake.deleted), 1)
         self.assert_clean(err)
 
@@ -250,13 +303,13 @@ class SmokeTest(unittest.TestCase):
         code, err = self.run_smoke(ready_timeout=30)
         self.assertEqual(code, 1)
         self.assertIn("timed out", err)
-        self.assertEqual(self.fake.databases, {})
+        self.assertEqual(self.fake.live(), {})
 
     def test_a_create_whose_answer_was_lost_is_found_by_its_name_and_deleted(self):
         self.fake.lose_create_answer = True
         code, _ = self.run_smoke()
         self.assertEqual(code, 1)
-        self.assertEqual(self.fake.databases, {})
+        self.assertEqual(self.fake.live(), {})
         self.assertEqual(len(self.fake.deleted), 1)
 
     def test_refuses_to_delete_what_it_did_not_create(self):
@@ -284,6 +337,159 @@ class SmokeTest(unittest.TestCase):
         self.assertEqual(len(err.strip().splitlines()), 1)
         self.assertNotIn("wrong-pw", err)
         self.assertEqual((self.fake.databases, self.fake.boxes, self.fake.orgs), ({}, {}, []))
+
+    # --- EXC-813 review findings ----------------------------------------------------------
+    def test_delete_of_an_active_database_confirms_backups_and_ends_in_its_grace_period(self):
+        code, err = self.run_smoke()
+        self.assertEqual((code, err), (0, ""))
+        (ident,) = self.fake.deleted
+        self.assertEqual(self.fake.delete_bodies[ident], {"confirmDeleteBackups": True})
+        self.assertEqual(self.fake.databases[ident]["status"], "PENDING_DELETION")
+
+    def test_waits_through_pausing_until_the_grace_period_starts(self):
+        self.fake.pausing_polls = 2
+        code, err = self.run_smoke()
+        self.assertEqual((code, err), (0, ""))
+
+    def test_a_database_in_its_grace_period_does_not_block_the_next_run(self):
+        for _ in range(3):
+            code, err = self.run_smoke()
+            self.assertEqual((code, err), (0, ""))
+        self.assertEqual(len(self.fake.deleted), 3)
+
+    def test_containers_on_runs_repeat_while_the_old_containers_wait_out_their_grace(self):
+        self.fake.containers = True
+        for _ in range(2):
+            code, err = self.run_smoke()
+            self.assertEqual((code, err), (0, ""))
+        self.assertEqual(len(self.fake.deleted), 2)
+        self.assertEqual(len(self.fake.boxes), 2)
+
+    def test_a_leftover_that_is_still_active_still_blocks(self):
+        self.fake.orgs.append({"id": "org-1", "slug": "smoke", "ownerId": ME})
+        self.fake.databases["proj-old"] = {"projectId": "proj-old", "orgId": "org-1", "status": "PENDING_DELETION"}
+        self.fake.databases["proj-live"] = {"projectId": "proj-live", "orgId": "org-1", "status": "ACTIVE"}
+        code, err = self.run_smoke()
+        self.assertEqual(code, 1)
+        self.assertIn("proj-live", err)
+        self.assertNotIn("proj-old", err)
+
+    def test_an_unexpected_error_still_cleans_up_and_is_one_scrubbed_line(self):
+        self.fake.html_status = "on"
+        code, err = self.run_smoke(ready_timeout=30)
+        self.assertEqual(code, 1)
+        self.assertEqual(len(err.strip().splitlines()), 1)
+        self.assertEqual(self.fake.live(), {})
+        self.assertEqual(len(self.fake.deleted), 1)
+        self.assertNotIn("Traceback", err)
+
+    def test_an_error_inside_a_delete_is_reported_not_raised(self):
+        self.runner_boom = True
+        original = smoke.Smoke.lookup
+
+        def boom(runner, ident):
+            raise AttributeError("'str' object has no attribute 'get' " + PASSWORD)
+        self.addCleanup(setattr, smoke.Smoke, "lookup", original)
+        smoke.Smoke.lookup = boom
+        code, err = self.run_smoke()
+        self.assertEqual(code, 1)
+        self.assertEqual(len(err.strip().splitlines()), 1)
+        self.assertIn("NOT CLEANED UP", err)
+        self.assertNotIn(PASSWORD, err)
+
+    def test_a_redirect_is_never_followed_and_the_token_goes_nowhere_else(self):
+        other = Fake()
+        other.marker = ""
+        target = ThreadingHTTPServer(("127.0.0.1", 0), handler_for(other))
+        threading.Thread(target=target.serve_forever, daemon=True).start()
+        self.addCleanup(target.server_close)
+        self.addCleanup(target.shutdown)
+        self.fake.redirect_to = f"http://127.0.0.1:{target.server_port}/api/auth/me"
+        code, err = self.run_smoke()
+        self.assertEqual(code, 1)
+        self.assertIn("302", err)
+        self.assertEqual(other.requests, [])
+
+    def test_sign_in_does_not_follow_a_redirect_either(self):
+        other = Fake()
+        target = ThreadingHTTPServer(("127.0.0.1", 0), handler_for(other))
+        threading.Thread(target=target.serve_forever, daemon=True).start()
+        self.addCleanup(target.server_close)
+        self.addCleanup(target.shutdown)
+        self.fake.redirect_to = f"http://127.0.0.1:{target.server_port}/api/auth/login"
+        code, err = self.run_smoke()
+        self.assertEqual(code, 1)
+        self.assertEqual(other.requests, [])
+        self.assertNotIn(PASSWORD, err)
+
+    def test_the_engine_address_must_be_https_unless_local(self):
+        self.run_smoke()  # signs in once; the fake's apiUrl is http://127.0.0.1, which is allowed
+        for url in ("http://engine.example.com", "ftp://engine.example.com", "engine.example.com"):
+            runner = smoke.Smoke("http://127.0.0.1:1", "admin", PASSWORD, "smoke", "Smoke", api_url=url)
+            with self.assertRaises(smoke.SmokeError):
+                runner.check_engine_url()
+        for url in ("https://engine.example.com", "http://localhost:8080", "http://127.0.0.1:9", "http://[::1]:9"):
+            smoke.Smoke("http://127.0.0.1:1", "admin", PASSWORD, "smoke", "Smoke", api_url=url).check_engine_url()
+
+    def test_a_plain_http_engine_address_from_config_fails_before_any_credential_is_sent(self):
+        self.fake.api_url_override = "http://engine.example.com"
+        code, err = self.run_smoke()
+        self.assertEqual(code, 1)
+        self.assertIn("https", err)
+        self.assertNotIn(("POST", "/api/auth/login"), self.fake.requests)
+
+    def test_a_signal_mid_run_runs_the_cleanup_and_a_second_one_cannot_cut_it_short(self):
+        sent = []
+        clock = FakeClock()
+
+        def sleep(seconds):
+            clock.sleep(seconds)
+            if len(sent) < 2:
+                sent.append(1)
+                os.kill(os.getpid(), signal.SIGTERM)
+        self.fake.final_status = "PROVISIONING"
+        runner = smoke.Smoke(f"http://127.0.0.1:{self.server.server_port}", "admin", PASSWORD, "smoke", "Smoke",
+                             ready_timeout=900, delete_timeout=60, sleep=sleep, clock=clock, out=self.lines.append)
+        err = io.StringIO()
+        with redirect_stderr(err):
+            code = runner.run()
+        self.assertEqual(code, 1)
+        self.assertIn("interrupted", err.getvalue())
+        self.assertEqual(self.fake.live(), {})
+        self.assertEqual(len(self.fake.deleted), 1)
+
+    def test_a_signal_after_the_steps_but_before_cleanup_cannot_skip_it(self):
+        runner = smoke.Smoke(f"http://127.0.0.1:{self.server.server_port}", "admin", PASSWORD, "smoke", "Smoke",
+                             delete_timeout=60, sleep=lambda _s: None, out=self.lines.append)
+        original = runner.query_engine
+
+        def then_signal():
+            original()
+            os.kill(os.getpid(), signal.SIGTERM)
+            os.kill(os.getpid(), signal.SIGTERM)
+        runner.query_engine = then_signal
+        err = io.StringIO()
+        with redirect_stderr(err):
+            code = runner.run()
+        self.assertEqual(code, 1)
+        self.assertEqual(self.fake.live(), {})
+        self.assertEqual(len(self.fake.deleted), 1)
+
+    def test_the_signal_handler_interrupts_once_and_only_while_armed(self):
+        runner = smoke.Smoke("http://127.0.0.1:1", "admin", PASSWORD, "smoke", "Smoke")
+        runner.on_signal()  # disarmed: nothing
+        runner.armed = True
+        with self.assertRaises(smoke.SmokeError):
+            runner.on_signal()
+        runner.on_signal()  # it disarmed itself: a second signal cannot interrupt the cleanup
+
+    def test_run_puts_the_signal_handlers_back(self):
+        marker = lambda *_: None
+        signal.signal(signal.SIGTERM, marker)
+        signal.signal(signal.SIGINT, marker)
+        before = (signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGINT))
+        self.run_smoke()
+        self.assertEqual((signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGINT)), before)
 
     def test_settings(self):
         with tempfile.NamedTemporaryFile("w", suffix=".pw") as handle:
