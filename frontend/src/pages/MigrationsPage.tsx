@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useRouteProjectId } from '../hooks/useRouteProjectId';
 import { useMigrations, useApplyMigration, usePlanMigration, nextMigrationVersion, type MigrationRequest } from '../hooks/useMigrations';
 import { SqlAdvicePanel } from '../components/sql/SqlAdvicePanel';
@@ -43,7 +43,9 @@ export function MigrationsPage() {
   const { mutate: plan, isPending: isReviewing } = usePlanMigration(projectId);
   const isPending = isApplying || isReviewing;
   const [held, setHeld] = useState<HeldQuery | null>(null);
+  const [reviewed, setReviewed] = useState<MigrationRequest | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
+  const submission = useRef(0);
 
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState<MigrationRequest>({
@@ -56,7 +58,19 @@ export function MigrationsPage() {
 
   const nextVersion = nextMigrationVersion(migrations);
 
+  function closeForm() {
+    submission.current += 1;
+    setHeld(null);
+    setShowForm(false);
+  }
+
+  function editForm(changes: Partial<MigrationRequest>) {
+    setForm({ ...form, ...changes });
+    setHeld(null);
+  }
+
   function openForm() {
+    submission.current += 1;
     setForm({ version: nextVersion, name: '', description: '', sql: DEFAULT_SQL });
     reset();
     setHeld(null);
@@ -68,14 +82,17 @@ export function MigrationsPage() {
     if (!form.version.trim() || !form.name.trim() || !form.sql.trim()) return;
     setHeld(null);
     setRefusal(null);
-    plan(form, {
+    const request = form;
+    const ticket = ++submission.current;
+    plan(request, {
       onSuccess: (item) => {
+        if (ticket !== submission.current) return;
         if (item.state === 'applied') setRefusal(`${item.version} is already applied. Pick a new version.`);
         else if (item.state === 'drifted') setRefusal(`${item.version} was applied with different SQL. An applied migration is never edited: add a new version.`);
-        else if (item.advice?.some((finding) => finding.severity !== 'note')) setHeld({ text: form.sql, advice: item.advice, safeQuery: item.safeSql });
-        else applyNow();
+        else if (item.advice?.some((finding) => finding.severity !== 'note')) { setReviewed(request); setHeld({ text: request.sql, advice: item.advice, safeQuery: item.safeSql }); }
+        else applyNow(request);
       },
-      onError: (e: unknown) => showToast(serverErrorMessage(e, 'The migration could not be checked') || 'Request failed', false),
+      onError: (e: unknown) => ticket === submission.current && showToast(serverErrorMessage(e, 'The migration could not be checked') || 'Request failed', false),
     });
   }
 
@@ -84,9 +101,9 @@ export function MigrationsPage() {
     setTimeout(() => setToast(null), 5000);
   }
 
-  function applyNow() {
+  function applyNow(request: MigrationRequest) {
     setHeld(null);
-    apply(form, {
+    apply(request, {
       onSuccess: (record) => {
         if (record.status === 'APPLIED') {
           showToast(`${record.version} applied in ${record.executionTimeMs}ms`, true);
@@ -179,7 +196,7 @@ export function MigrationsPage() {
           <div className="bg-surface-card border border-border-primary rounded-xl w-full max-w-2xl mx-4 shadow-2xl">
             <div className="flex items-center justify-between px-6 py-4 border-b border-border-primary">
               <h2 className="text-sm font-semibold text-text-primary">Apply Migration — {projectId}</h2>
-              <button onClick={() => setShowForm(false)} className="text-text-tertiary hover:text-text-primary">
+              <button onClick={closeForm} className="text-text-tertiary hover:text-text-primary">
                 <X className="w-4 h-4" />
               </button>
             </div>
@@ -190,7 +207,7 @@ export function MigrationsPage() {
                   <input
                     id="migration-version"
                     value={form.version}
-                    onChange={(e) => setForm({ ...form, version: e.target.value })}
+                    onChange={(e) => editForm({ version: e.target.value })}
                     placeholder="e.g. V3"
                     className="w-full px-3 py-2 bg-bg-secondary border border-border-primary rounded-lg text-text-primary text-sm focus:outline-none focus:ring-2 focus:ring-accent-primary"
                   />
@@ -200,7 +217,7 @@ export function MigrationsPage() {
                   <input
                     id="migration-name"
                     value={form.name}
-                    onChange={(e) => setForm({ ...form, name: e.target.value })}
+                    onChange={(e) => editForm({ name: e.target.value })}
                     placeholder="e.g. add_orders_table"
                     className="w-full px-3 py-2 bg-bg-secondary border border-border-primary rounded-lg text-text-primary text-sm focus:outline-none focus:ring-2 focus:ring-accent-primary"
                   />
@@ -211,7 +228,7 @@ export function MigrationsPage() {
                 <input
                   id="migration-desc"
                   value={form.description}
-                  onChange={(e) => setForm({ ...form, description: e.target.value })}
+                  onChange={(e) => editForm({ description: e.target.value })}
                   placeholder="Optional description"
                   className="w-full px-3 py-2 bg-bg-secondary border border-border-primary rounded-lg text-text-primary text-sm focus:outline-none focus:ring-2 focus:ring-accent-primary"
                 />
@@ -221,7 +238,7 @@ export function MigrationsPage() {
                 <textarea
                   id="migration-sql"
                   value={form.sql}
-                  onChange={(e) => setForm({ ...form, sql: e.target.value })}
+                  onChange={(e) => editForm({ sql: e.target.value })}
                   placeholder="ALTER TABLE orders ADD COLUMN shipped_at timestamptz;"
                   rows={10}
                   className="w-full px-3 py-2 bg-bg-secondary border border-border-primary rounded-lg text-text-primary text-sm font-mono focus:outline-none focus:ring-2 focus:ring-accent-primary resize-none"
@@ -231,15 +248,15 @@ export function MigrationsPage() {
               {held && (
                 <SqlAdvicePanel
                   held={held}
-                  onUseSafe={(safe) => { setForm({ ...form, sql: safe }); setHeld(null); }}
-                  onRunAnyway={applyNow}
+                  onUseSafe={(safe) => editForm({ sql: safe })}
+                  onRunAnyway={() => reviewed && applyNow(reviewed)}
                   onDismiss={() => setHeld(null)}
                 />
               )}
             </div>
             <div className="flex items-center justify-end gap-3 px-6 py-4 border-t border-border-primary">
               <button
-                onClick={() => setShowForm(false)}
+                onClick={closeForm}
                 className="px-4 py-2 text-text-secondary hover:text-text-primary text-sm transition-colors"
               >
                 Cancel

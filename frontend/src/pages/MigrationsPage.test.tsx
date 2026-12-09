@@ -1,5 +1,5 @@
 import { describe, test, expect, beforeEach, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
@@ -130,5 +130,49 @@ describe('MigrationsPage', () => {
 
     expect(await screen.findByText('V2 applied in 12ms')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Apply Migration' })).not.toBeInTheDocument();
+  });
+
+  test('editing the SQL after the review withdraws it: Run anyway cannot apply unreviewed SQL', async () => {
+    const advice = [{ code: 'index_locks_writes', severity: 'lock', message: 'blocks writes while it builds', statement: 1 }];
+    vi.mocked(api.post).mockResolvedValueOnce(pendingPlan({ advice }));
+    renderPage();
+    await screen.findByText('init');
+    await applyNamed('add_index');
+    expect(await screen.findByText(/blocks writes while it builds/)).toBeInTheDocument();
+
+    await userEvent.type(screen.getByLabelText(/SQL \*/), ' DROP TABLE users;');
+
+    expect(screen.queryByRole('button', { name: 'Run anyway' })).not.toBeInTheDocument();
+    expect(api.post).toHaveBeenCalledTimes(1);
+  });
+
+  test('Run anyway applies the SQL that was reviewed', async () => {
+    const advice = [{ code: 'index_locks_writes', severity: 'lock', message: 'blocks writes while it builds', statement: 1 }];
+    vi.mocked(api.post).mockResolvedValueOnce(pendingPlan({ advice })).mockResolvedValueOnce({ data: { ...applied, version: 'V2' } } as never);
+    renderPage();
+    await screen.findByText('init');
+    await applyNamed('add_index');
+    await screen.findByText(/blocks writes while it builds/);
+    const reviewed = (screen.getByLabelText(/SQL \*/) as HTMLTextAreaElement).value;
+
+    await userEvent.click(screen.getByRole('button', { name: 'Run anyway' }));
+
+    expect(await screen.findByText('V2 applied in 12ms')).toBeInTheDocument();
+    expect(api.post).toHaveBeenLastCalledWith('/provision/p1/migrations', expect.objectContaining({ sql: reviewed }));
+  });
+
+  test('cancelling while the review is running applies nothing', async () => {
+    let finishReview: (value: never) => void = () => undefined;
+    vi.mocked(api.post).mockReturnValueOnce(new Promise((resolve) => { finishReview = resolve; }) as never);
+    renderPage();
+    await screen.findByText('init');
+    await applyNamed('add_orders');
+    expect(screen.getByRole('button', { name: 'Working…' })).toBeDisabled();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await act(async () => { finishReview(pendingPlan({})); });
+
+    expect(screen.queryByRole('button', { name: 'Apply Migration' })).not.toBeInTheDocument();
+    expect(api.post).toHaveBeenCalledTimes(1);
   });
 });
