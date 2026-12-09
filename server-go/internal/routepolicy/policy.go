@@ -231,6 +231,7 @@ func Table() []Row {
 	rows = append(rows, sshKeyRows...)
 	rows = append(rows, sshTunnelRows...)
 	rows = append(rows, orgRows...)
+	rows = append(rows, iamRows...)
 	rows = append(rows, vaultRows...)
 	rows = append(rows, provisionRows...)
 	rows = append(rows, schemaRows...)

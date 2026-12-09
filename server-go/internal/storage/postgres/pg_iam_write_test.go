@@ -43,7 +43,7 @@ func TestPolicyLifecycle(t *testing.T) {
 	if listed, err := env.store.ListPolicies(env.ctx(), writeOrgID); err != nil || len(listed) != 1 || listed[0].Version != 2 {
 		t.Fatalf("list = %v, %v", listed, err)
 	}
-	holder := env.outsider("u-holder")
+	holder := env.member("u-holder", domain.OrgRoleViewer)
 	env.mustAttach(holder, customOf(created.ID), iam.ScopeAll)
 	if err := env.store.DeletePolicy(env.ctx(), env.policyChange(created.ID)); !errors.Is(err, storage.ErrPolicyAttached) {
 		t.Fatalf("delete of an attached policy = %v", err)
@@ -108,7 +108,7 @@ func TestPolicyLimitHoldsUnderConcurrentCreates(t *testing.T) {
 
 func TestAttachmentLimitHoldsUnderConcurrentAttaches(t *testing.T) {
 	env := newIAMEnv(t)
-	person := env.outsider("u-busy")
+	person := env.member("u-busy", domain.OrgRoleViewer)
 	actor := env.rowTwoPerson("u-actor")
 	ids := make([]string, 14)
 	for i := range ids {
@@ -135,7 +135,7 @@ func TestAttachmentLimitHoldsUnderConcurrentAttaches(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if held := len(attachmentsOf(t, env.store, writeOrgID, person)); held != storage.MaxAttachmentsPerPerson || refused != 4 {
+	if held := len(attachmentsOf(t, env.store, writeOrgID, person)); held != storage.MaxAttachmentsPerPerson || refused != 5 {
 		t.Fatalf("held %d, refused %d", held, refused)
 	}
 }
@@ -195,7 +195,8 @@ func TestRowlessPrincipalsAreListedAndRemovableWithFlagOff(t *testing.T) {
 	denier := env.policy("denier", true)
 	denied := env.member("u-denied", domain.OrgRoleAdmin)
 	env.mustAttach(denied, customOf(denier), iam.ScopeAll)
-	scoped := env.outsider("u-scoped")
+	scoped := env.member("u-scoped", domain.OrgRoleViewer)
+	env.mustAttach(scoped, customOf(env.policy("denier-two", true)), iam.ScopeAll)
 	env.mustAttach(scoped, managedOf(viewerPolicy), projectScope)
 
 	listed, err := env.store.ListRowlessPrincipals(env.ctx(), writeOrgID)

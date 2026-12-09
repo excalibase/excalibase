@@ -500,6 +500,8 @@ func checkFeatureWiring(cfg config.AppConfig, deps wiring.Deps) {
 type handlerDeps struct {
 	// stopMetricsHistory ends the metrics sampler and the behaviour watchdog at shutdown.
 	stopMetricsHistory func()
+	// iamHandler serves the policy routes under each org (EXC-980); nil mounts nothing.
+	iamHandler *handler.IAMHandler
 	// iamShadow compares each answered request with the policy decision (EXC-978); nil mounts nothing.
 	iamShadow *shadow.Shadow
 	// ready answers /readyz: draining, the platform database and the vault. Nil answers not ready.
@@ -1126,6 +1128,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		mcpConfirms:            mcpConfirmStoreOf(sqlStore),
 		features:               cfg.Features(),
 		iamShadow:              newIAMShadow(sqlStore, cfg.Features()),
+		iamHandler:             newIAMHandler(sqlStore),
 		activity:               custommw.ProjectActivity(activityRecorder),
 		emailSender:            emailSender,
 		alerts:                 alertSvc,
@@ -1393,27 +1396,6 @@ func envOr(key, fallback string) string {
 		return v
 	}
 	return fallback
-}
-
-// lifecycleLockOf is the store's lifecycle lock source (a pool of its own), nil for a store without one.
-func lifecycleLockOf(store any) func(int64) storage.LeaderLock {
-	if locks, ok := store.(interface {
-		LifecycleLock(int64) storage.LeaderLock
-	}); ok {
-		return locks.LifecycleLock
-	}
-	return nil
-}
-
-// innerLockOf is the store's pool for locks taken inside an operation (secrets, the storage
-// budget, backup names, MySQL runs), nil for a store without one.
-func innerLockOf(store any) func(int64) storage.LeaderLock {
-	if locks, ok := store.(interface {
-		InnerLock(int64) storage.LeaderLock
-	}); ok {
-		return locks.InnerLock
-	}
-	return nil
 }
 
 // databaseKeyResolver resolves db- ids to internal keys from the alias table, and

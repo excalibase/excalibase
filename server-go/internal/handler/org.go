@@ -49,24 +49,9 @@ type OrgHandler struct {
 	retainedBackups     *RetainedBackupsHandler
 	retainedBackupsGate func(http.Handler) http.Handler
 	creditsGate         func(http.Handler) http.Handler
-}
-
-// SetCredits mounts the credit routes under each org.
-func (h *OrgHandler) SetCredits(credits *CreditsHandler, gate func(http.Handler) http.Handler) {
-	h.credits, h.creditsGate = credits, gate
-}
-
-// SetPlanBudget mounts the plan-budget read under each org.
-func (h *OrgHandler) SetPlanBudget(planBudget *PlanBudgetHandler, gate func(http.Handler) http.Handler) {
-	h.planBudget, h.planBudgetGate = planBudget, gate
-}
-
-// mountCreditRoutes is a no-op while no credit handler is wired, and on the
-// handler-less value route tests build.
-func (h *OrgHandler) mountCreditRoutes(r chi.Router) {
-	if h != nil && h.credits != nil {
-		h.credits.OrgRoutes(r, h.creditsGate)
-	}
+	// iam serves the policy routes under each org (EXC-980); nil leaves them unmounted.
+	iam     *IAMHandler
+	iamGate func(http.Handler) http.Handler
 }
 
 // SetOrgGuard makes inviting and accepting refuse an org whose owner is suspended.
@@ -143,6 +128,7 @@ func (h *OrgHandler) Routes(r chi.Router, isCloud bool, createLimits ...func(htt
 		h.mountCreditRoutes(r)
 		h.mountPlanBudgetRoutes(r)
 		h.mountRetainedBackupRoutes(r)
+		h.mountIAMRoutes(r)
 
 		r.Route("/projects/{projectId}/members", func(r chi.Router) {
 			r.Get("/", h.ListProjectMembers)
@@ -819,25 +805,6 @@ func isReadOrDelete(method string) bool {
 		return true
 	}
 	return false
-}
-
-// SetRetainedBackups mounts the read-only list of held service backups under each org.
-func (h *OrgHandler) SetRetainedBackups(retained *RetainedBackupsHandler, gate func(http.Handler) http.Handler) {
-	h.retainedBackups, h.retainedBackupsGate = retained, gate
-}
-
-// mountRetainedBackupRoutes is a no-op while no held-backups handler is wired.
-func (h *OrgHandler) mountRetainedBackupRoutes(r chi.Router) {
-	if h != nil && h.retainedBackups != nil {
-		h.retainedBackups.OrgRoutes(r, h.retainedBackupsGate)
-	}
-}
-
-// mountPlanBudgetRoutes is a no-op while no plan-budget handler is wired.
-func (h *OrgHandler) mountPlanBudgetRoutes(r chi.Router) {
-	if h != nil && h.planBudget != nil {
-		h.planBudget.OrgRoutes(r, h.planBudgetGate)
-	}
 }
 
 // orgAllowsChange answers the request and returns false when the org guard

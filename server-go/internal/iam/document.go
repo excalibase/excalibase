@@ -12,6 +12,9 @@ const DocumentVersion = 1
 const (
 	MaxStatements    = 32
 	MaxDocumentBytes = 16 * 1024
+	// The resource caps bound what a containment check and the lookups of a policy write cost.
+	MaxResourcesPerStatement = 100
+	MaxResourcesPerDocument  = 200
 )
 
 // Effect is what a matching statement does.

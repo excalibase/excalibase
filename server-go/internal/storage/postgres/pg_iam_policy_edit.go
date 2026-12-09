@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"slices"
 
 	"github.com/excalibase/provisioning-poc/internal/iam"
@@ -22,7 +23,7 @@ const (
 )
 
 // errHoldersMoved means someone attached the policy between the read of its holders and the lock on it.
-var errHoldersMoved = errors.New("the holders of the policy changed during the edit, try again")
+var errHoldersMoved = fmt.Errorf("%w: the holders of the policy changed during the edit, try again", storage.ErrMembershipRaced)
 
 // EditPolicy writes the next version. Whether a policy bears a deny is fixed at creation: an edit that
 // would change it never moves a person between holding a membership row and holding attachments only.
@@ -143,9 +144,12 @@ func holderIDs(ctx context.Context, tx *sql.Tx, query string, change storage.Pol
 	return ids, rows.Err()
 }
 
-// refuseEdit is refusePolicyWrite for an edit: owner-level reach before or after, or in anyone who holds the
-// policy, is for an Owner. Holders are judged as a detach judges them, by what they hold now.
+// refuseEdit is refusePolicyWrite for an edit, after refuseHeldDenyEdit: owner-level reach before or after, or in
+// anyone who holds the policy, is for an Owner. Holders are judged as a detach judges them, by what they hold now.
 func refuseEdit(ctx context.Context, tx *sql.Tx, locked lockedChange, edit policyEdit) error {
+	if err := refuseHeldDenyEdit(ctx, tx, locked.actor, edit); err != nil {
+		return err
+	}
 	touchesOwner := edit.before.ReachesOwner() || edit.after.ReachesOwner()
 	if !touchesOwner && !locked.actor.isOwner() {
 		var err error
@@ -153,7 +157,29 @@ func refuseEdit(ctx context.Context, tx *sql.Tx, locked lockedChange, edit polic
 			return err
 		}
 	}
-	return refusePolicyWrite(locked.actor, touchesOwner)
+	if err := refusePolicyWrite(locked.actor, touchesOwner); err != nil {
+		return err
+	}
+	return locked.actor.refuseBeyond(edit.after, iam.ScopeAll, edit.change.PolicyID)
+}
+
+// refuseHeldDenyEdit is for an Owner: any edit of a policy with a deny that someone holds. An edit that points the
+// deny at nothing lifts it as surely as a detach does, and whether a deny still restricts anything is not judged.
+func refuseHeldDenyEdit(ctx context.Context, tx *sql.Tx, actor actorState, edit policyEdit) error {
+	if actor.isOwner() || !edit.before.DenyBearing() {
+		return nil
+	}
+	now, err := holdersOf(ctx, tx, edit.change)
+	if err != nil {
+		return err
+	}
+	if !subset(now.people, edit.seen.people) || !subset(now.accounts, edit.seen.accounts) {
+		return errHoldersMoved
+	}
+	if len(now.people)+len(now.accounts) > 0 {
+		return storage.ErrOwnerOnly
+	}
+	return nil
 }
 
 // holderReachesOwner reads the policy's holders again, after the policy lock, and applies the rule of a detach to each.

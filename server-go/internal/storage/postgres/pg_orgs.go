@@ -441,6 +441,9 @@ func (s *Store) AcceptPendingInvite(ctx context.Context, tokenHash, userID strin
 	if err != nil {
 		return nil, err
 	}
+	if err := refuseHolderOfAttachments(ctx, tx, inv.OrgID, userID); err != nil {
+		return nil, err
+	}
 	res, err := tx.ExecContext(ctx,
 		`INSERT INTO org_members (org_id, user_id, role, created_at) VALUES ($1, $2, $3, $4)
 		 ON CONFLICT DO NOTHING`,
@@ -452,6 +455,25 @@ func (s *Store) AcceptPendingInvite(ctx context.Context, tokenHash, userID strin
 		return nil, errors.Join(storage.ErrAlreadyOrgMember, err)
 	}
 	return inv, tx.Commit()
+}
+
+// refuseHolderOfAttachments stops an invite from turning someone who already holds attachments in the org into a
+// plain member: the insert of a member row clears what they hold, a deny included. They are a member already, so
+// the invite is refused as one and the transaction leaves it unspent. The person's lock is taken first, as every
+// change to their attachments does, so a change in flight is seen.
+func refuseHolderOfAttachments(ctx context.Context, tx *sql.Tx, orgID, userID string) error {
+	if _, err := tx.ExecContext(ctx, lockPersonSQL, iamPersonLockSpace, orgID+"/"+userID); err != nil {
+		return err
+	}
+	var holds bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM iam_attachments WHERE org_id = $1 AND user_id = $2)`,
+		orgID, userID).Scan(&holds); err != nil {
+		return err
+	}
+	if holds {
+		return storage.ErrAlreadyOrgMember
+	}
+	return nil
 }
 
 func (s *Store) DeletePendingInvite(ctx context.Context, id int64) error {

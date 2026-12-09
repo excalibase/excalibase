@@ -23,6 +23,8 @@ var (
 	ErrAccountableOwner      = errors.New("the accountable owner keeps an owner row and no deny")
 	ErrMembershipRaced       = errors.New("membership changed meanwhile; retry")
 	ErrActorNotAllowed       = errors.New("the acting person may not make this change")
+	ErrBeyondActor           = errors.New("the change gives more than the acting person holds")
+	ErrDenyOwnRemoval        = errors.New("a person cannot remove a deny that applies to themselves")
 )
 
 // Limits of one organization and one person.
@@ -88,16 +90,13 @@ type RowlessPrincipal struct {
 // deny keeps an org_members row; everyone else holds attachments only. Every change runs in one
 // transaction under the locks of the member functions, and keeps at least one such owner in the org.
 // Every write also checks, in that transaction and as of now, that the acting person holds the right:
-// iam:UpdateMember or iam:RemoveMember from their attachments for the member operations, and an Admin or
-// Owner row with no deny for policy writes (the catalogue names no action for them). A change that grants,
-// detaches or edits anything reaching owner level, or touches a person who holds it, is for an Owner only.
-//
-// NO ROUTE MAY CALL THESE BEFORE THE IAM API PHASE ADDS WHAT IS MISSING (plan EXC-444 2.6):
-//   - containment: the actor's effective access must cover what they grant, detach or edit, so an
-//     Admin cannot attach to themselves a policy wider than their own, nor detach a deny an Owner set;
-//   - invites for a person who already holds attachments must be refused or go through this store,
-//     or accepting wipes their deny and project grants;
-//   - attaching to someone who never accepted an invite must be refused.
+// iam:UpdateMember or iam:RemoveMember from their attachments for the member operations, and iam:WritePolicy with
+// no deny anywhere for policy writes. Nobody hands out more than they hold (what a policy allows must be covered by
+// the actor's own allows and clear of their denies; an Owner holds everything grantable), a person cannot detach a
+// deny that applies to themselves, a policy edit cannot use the policy being edited to cover itself, and a change
+// that grants, detaches or edits anything reaching owner level, or touches a person who holds it, is for an Owner
+// only. Attaching to someone who holds nothing in the org (never accepted an invite) is refused, and accepting an
+// invite never replaces what someone already holds. A role change and a removal are judged by the owner rules alone.
 type IAMStore interface {
 	CreatePolicy(ctx context.Context, draft PolicyDraft) (*IAMPolicy, error)
 	// EditPolicy bumps the version. It refuses an edit that adds the first deny or removes the last.
@@ -114,4 +113,26 @@ type IAMStore interface {
 	// RemovePrincipal removes the person's membership and every attachment, rowless people included.
 	RemovePrincipal(ctx context.Context, change MemberChange) error
 	ListRowlessPrincipals(ctx context.Context, orgID string) ([]*RowlessPrincipal, error)
+}
+
+// PolicyHolder is a person or a service account that holds a policy, and where it applies.
+type PolicyHolder struct {
+	// Kind is "user" or "serviceAccount".
+	Kind  string
+	ID    string
+	Name  string
+	Email string
+	Scope string
+}
+
+const (
+	HolderUser           = "user"
+	HolderServiceAccount = "serviceAccount"
+)
+
+// IAMReader reads what IAMStore writes. A policy of another org is not found.
+type IAMReader interface {
+	GetPolicy(ctx context.Context, orgID, policyID string) (*IAMPolicy, error)
+	// PolicyHolders lists who holds a built-in or custom policy, people first, each in id order.
+	PolicyHolders(ctx context.Context, orgID string, ref PolicyRef) ([]*PolicyHolder, error)
 }

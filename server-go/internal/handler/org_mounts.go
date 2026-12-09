@@ -1,0 +1,85 @@
+package handler
+
+import (
+	"fmt"
+	"net/http"
+	"strings"
+
+	"github.com/go-chi/chi/v5"
+
+	"github.com/excalibase/provisioning-poc/internal/auth"
+	"github.com/excalibase/provisioning-poc/internal/iam/membership"
+	"github.com/excalibase/provisioning-poc/internal/orgguard"
+)
+
+// SetCredits mounts the credit routes under each org.
+func (h *OrgHandler) SetCredits(credits *CreditsHandler, gate func(http.Handler) http.Handler) {
+	h.credits, h.creditsGate = credits, gate
+}
+
+// SetPlanBudget mounts the plan-budget read under each org.
+func (h *OrgHandler) SetPlanBudget(planBudget *PlanBudgetHandler, gate func(http.Handler) http.Handler) {
+	h.planBudget, h.planBudgetGate = planBudget, gate
+}
+
+// mountCreditRoutes is a no-op while no credit handler is wired, and on the
+// handler-less value route tests build.
+func (h *OrgHandler) mountCreditRoutes(r chi.Router) {
+	if h != nil && h.credits != nil {
+		h.credits.OrgRoutes(r, h.creditsGate)
+	}
+}
+
+// mountIAMRoutes is a no-op while no IAM handler is wired, and on the handler-less value route tests build.
+func (h *OrgHandler) mountIAMRoutes(r chi.Router) {
+	if h != nil && h.iam != nil {
+		h.iam.OrgRoutes(r.With(h.refuseSuspendedIAMDeletes), h.iamGate)
+	}
+}
+
+// SetIAM mounts the policy routes under each org, behind the gate.
+func (h *OrgHandler) SetIAM(iam *IAMHandler, gate func(http.Handler) http.Handler) {
+	h.iam, h.iamGate = iam, gate
+}
+
+// SetRetainedBackups mounts the read-only list of held service backups under each org.
+func (h *OrgHandler) SetRetainedBackups(retained *RetainedBackupsHandler, gate func(http.Handler) http.Handler) {
+	h.retainedBackups, h.retainedBackupsGate = retained, gate
+}
+
+// mountRetainedBackupRoutes is a no-op while no held-backups handler is wired.
+func (h *OrgHandler) mountRetainedBackupRoutes(r chi.Router) {
+	if h != nil && h.retainedBackups != nil {
+		h.retainedBackups.OrgRoutes(r, h.retainedBackupsGate)
+	}
+}
+
+// mountPlanBudgetRoutes is a no-op while no plan-budget handler is wired.
+func (h *OrgHandler) mountPlanBudgetRoutes(r chi.Router) {
+	if h != nil && h.planBudget != nil {
+		h.planBudget.OrgRoutes(r, h.planBudgetGate)
+	}
+}
+
+// refuseSuspendedIAMDeletes is the suspended-org guard for the deletes of the IAM routes. The org's own guard lets a
+// DELETE through so a member can clean up, but a detach changes who may do what, so it is a write like removing a
+// member. Deleting a policy nobody holds changes no one's access and stays open. Someone outside the org still meets the handler's 404.
+func (h *OrgHandler) refuseSuspendedIAMDeletes(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		user := auth.GetUser(r.Context())
+		if r.Method != http.MethodDelete || user == nil || !strings.Contains(r.URL.Path, "/members/") {
+			next.ServeHTTP(w, r)
+			return
+		}
+		orgID := chi.URLParam(r, iamOrgParam)
+		member, err := membership.Of(r.Context(), h.orgStore, orgID, user.ID)
+		switch {
+		case membership.IsAbsent(err), err == nil && member == nil:
+			next.ServeHTTP(w, r)
+		case err != nil:
+			writeOrgGuardError(w, fmt.Errorf("%w: read the membership: %w", orgguard.ErrCheckUnavailable, err))
+		case h.orgAllowsChange(w, r, orgID):
+			next.ServeHTTP(w, r)
+		}
+	})
+}

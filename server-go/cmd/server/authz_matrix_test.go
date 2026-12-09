@@ -246,6 +246,7 @@ func withPlatformContainers(deps *handlerDeps, platform *fakePlatform) {
 	containers := fakestore.NewProjects()
 	deps.containerFinder = containers
 	deps.containerProjects = handler.NewContainerProjectHandler(containers, platform.Orgs, unlimitedProjects)
+	deps.iamHandler = matrixIAMHandler(platform)
 }
 
 func matrixRequest(router http.Handler, method, path, token string) int {

@@ -63,6 +63,9 @@ func (s *Store) CreatePolicy(ctx context.Context, draft storage.PolicyDraft) (*s
 		if err := refusePolicyWrite(locked.actor, compiled.ReachesOwner()); err != nil {
 			return err
 		}
+		if err := locked.actor.refuseBeyond(compiled, iam.ScopeAll, ""); err != nil {
+			return err
+		}
 		var held int
 		if err := tx.QueryRowContext(ctx, countPoliciesSQL, draft.OrgID).Scan(&held); err != nil {
 			return fmt.Errorf("count policies: %w", err)
@@ -197,4 +200,55 @@ func (s *Store) inTx(ctx context.Context, fn func(*sql.Tx) error) error {
 		return err
 	}
 	return tx.Commit()
+}
+
+const (
+	policyHolderUsersSQL = `SELECT a.user_id, COALESCE(u.username, ''), COALESCE(u.email, ''), a.scope FROM iam_attachments a
+		JOIN users u ON u.id = a.user_id
+		WHERE a.org_id = $1 AND COALESCE(a.managed_policy, a.custom_policy_id) = $2 ORDER BY a.user_id, a.scope`
+	policyHolderAccountsSQL = `SELECT a.service_account_id, s.name, a.scope FROM iam_service_account_attachments a
+		JOIN service_accounts s ON s.id = a.service_account_id AND s.org_id = a.org_id
+		WHERE a.org_id = $1 AND COALESCE(a.managed_policy, a.custom_policy_id) = $2 ORDER BY a.service_account_id, a.scope`
+)
+
+// GetPolicy returns one custom policy of the org.
+func (s *Store) GetPolicy(ctx context.Context, orgID, policyID string) (*storage.IAMPolicy, error) {
+	policy, err := scanPolicy(s.db.QueryRowContext(ctx, getPolicySQL, policyID, orgID))
+	return policy, notFoundAs(err, storage.ErrPolicyNotFound)
+}
+
+// PolicyHolders lists who holds a policy: people, then service accounts. A role's mirror row counts as holding the
+// built-in policy of that role.
+func (s *Store) PolicyHolders(ctx context.Context, orgID string, ref storage.PolicyRef) ([]*storage.PolicyHolder, error) {
+	name := ref.Managed
+	if name == "" {
+		name = ref.CustomID
+	}
+	users, err := s.holders(ctx, policyHolderUsersSQL, orgID, name, storage.HolderUser)
+	if err != nil {
+		return nil, err
+	}
+	accounts, err := s.holders(ctx, policyHolderAccountsSQL, orgID, name, storage.HolderServiceAccount)
+	return append(users, accounts...), err
+}
+
+func (s *Store) holders(ctx context.Context, query, orgID, policy, kind string) ([]*storage.PolicyHolder, error) {
+	rows, err := s.db.QueryContext(ctx, query, orgID, policy)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var found []*storage.PolicyHolder
+	for rows.Next() {
+		holder := &storage.PolicyHolder{Kind: kind}
+		dest := []any{&holder.ID, &holder.Name, &holder.Scope}
+		if kind == storage.HolderUser {
+			dest = []any{&holder.ID, &holder.Name, &holder.Email, &holder.Scope}
+		}
+		if err := rows.Scan(dest...); err != nil {
+			return nil, err
+		}
+		found = append(found, holder)
+	}
+	return found, rows.Err()
 }

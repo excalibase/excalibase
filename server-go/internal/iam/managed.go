@@ -71,3 +71,9 @@ func IsManagedID(id string) bool {
 	}
 	return false
 }
+
+// ManagedByID is the built-in policy with that id.
+func ManagedByID(id string) (*Policy, bool) {
+	policy, err := managedByID(id)
+	return policy, err == nil
+}
