@@ -97,7 +97,9 @@ func TestShadowDropsAndCountsWhenThePoolIsFull(t *testing.T) {
 	for i := 0; i < 100; i++ {
 		answerOf(handler)
 	}
-	if grown := runtime.NumGoroutine() - before; grown > 3 {
+	// One worker is bounded; an unbounded pool would leave about 100. The slack
+	// absorbs goroutines the test runtime starts and stops meanwhile.
+	if grown := runtime.NumGoroutine() - before; grown > 10 {
 		t.Errorf("%d goroutines were left behind by 100 requests; the pool is not bounded", grown)
 	}
 	dropped := got.ofKind(KindDropped)
