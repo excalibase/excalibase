@@ -1,7 +1,7 @@
 import { test, expect, Page } from '@playwright/test';
 import { FORCED_V2, loginAs, mockSchemaEndpoints } from './helpers';
 
-// ADR 0041: MySQL projects ship dark behind the mysql feature.
+// ADR 0041: MySQL is offered only where the server can create it (/api/config's top-level mysql).
 const FIRST_RENDER = 20_000;
 const PROJECT_ID = 'shop-mysql';
 const HOST = 'moco-shop-mysql-mysql-primary.org-1-shop-mysql.svc.cluster.local';
@@ -13,18 +13,19 @@ async function json(page: Page, pattern: string | RegExp, body: unknown) {
 }
 
 async function mockPlatform(page: Page, mysql: boolean) {
-  await json(page, '**/api/config', { deploymentMode: 'cloud', features: { mysql } });
+  await json(page, '**/api/config', { deploymentMode: 'cloud', mysql, features: {} });
   await json(page, '**/api/postgres/catalog', { majors: [{ major: '17', available: true, documentDb: true }] });
   await json(page, '**/api/mysql/catalog', { defaultVersion: '8.4.10', versions: [{ version: '8.4.10' }, { version: '8.4.9' }] });
   await json(page, /\/api\/orgs(\?.*)?$/, [{ id: 'org-1', name: 'Org One', slug: 'org-one', tier: 'FREE', ownerId: '1' }]);
 }
 
 test.describe('MySQL projects', () => {
-  test('the MySQL card is closed while the feature is off', async ({ page }) => {
+  test('no MySQL card where the server cannot create MySQL', async ({ page }) => {
     await loginAs(page);
     await mockPlatform(page, false);
     await page.goto('/provision');
-    await expect(page.getByTestId('engine-MYSQL')).toBeDisabled({ timeout: FIRST_RENDER });
+    await expect(page.getByTestId('engine-POSTGRESQL')).toBeVisible({ timeout: FIRST_RENDER });
+    await expect(page.getByTestId('engine-MYSQL')).toHaveCount(0);
   });
 
   test('creates a MySQL project on a catalogue version', async ({ page }) => {
