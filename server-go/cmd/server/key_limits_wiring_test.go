@@ -149,7 +149,7 @@ func deprecationHeaderOf(t *testing.T, flags features.Flags) string {
 }
 
 func TestLegacyTokenDeprecationHeaderFollowsTheFlag(t *testing.T) {
-	if got := deprecationHeaderOf(t, features.NewStatic(features.AccessKeys)); got == "" {
+	if deprecationHeaderOf(t, features.NewStatic(features.AccessKeys)) == "" {
 		t.Fatal("a legacy token got no Deprecation header with access keys on")
 	}
 	if got := deprecationHeaderOf(t, features.NewStatic()); got != "" {
