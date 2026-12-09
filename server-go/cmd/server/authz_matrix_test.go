@@ -65,6 +65,19 @@ type callers map[string]string
 type fakePlatform struct {
 	*fakestore.Orgs
 	*fakestore.Tokens
+	serviceKeys map[string]*domain.ServiceAccountKey
+}
+
+// FindServiceAccountKeyByID makes the fake platform an auth.ServiceAccountKeyLookup.
+func (p *fakePlatform) FindServiceAccountKeyByID(_ context.Context, keyID string) (*domain.ServiceAccountKey, error) {
+	return p.serviceKeys[keyID], nil
+}
+
+func (p *fakePlatform) addServiceAccountKey(key *domain.ServiceAccountKey) {
+	if p.serviceKeys == nil {
+		p.serviceKeys = map[string]*domain.ServiceAccountKey{}
+	}
+	p.serviceKeys[key.KeyID] = key
 }
 
 // matrixRouter builds the production router over fake stores and returns the

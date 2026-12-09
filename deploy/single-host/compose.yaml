@@ -461,6 +461,8 @@ services:
       FEATURE_FREELIMITS: ${FEATURE_FREELIMITS:-false}
       # New personal access tokens become access keys: a public ID plus a secret shown once (EXC-763); off until chosen.
       FEATURE_ACCESSKEYS: ${FEATURE_ACCESSKEYS:-false}
+      # A request may carry a service account key; every route refuses it for now (EXC-977); off until chosen.
+      FEATURE_IAM: ${FEATURE_IAM:-false}
       FEATURE_PROJECTSTORESHADOW: ${FEATURE_PROJECTSTORESHADOW:-false}
       # Checks each request against the IAM policy decision after it is answered and counts the differences (EXC-978); off until chosen.
       FEATURE_IAMSHADOW: ${FEATURE_IAMSHADOW:-false}
