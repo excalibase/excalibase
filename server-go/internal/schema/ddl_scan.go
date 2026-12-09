@@ -38,6 +38,9 @@ type statementHead []string
 const (
 	headWords  = 4
 	wordCreate = "create"
+	wordIndex  = "index"
+	wordAlter  = "alter"
+	wordTable  = "table"
 )
 
 func (h statementHead) add(word string) statementHead {
@@ -70,13 +73,13 @@ func (h statementHead) buildsConcurrently() bool {
 	}
 	switch h[0] {
 	case wordCreate:
-		return second == "index" || (second == "unique" && third == "index")
+		return second == wordIndex || (second == "unique" && third == wordIndex)
 	case "drop":
-		return second == "index"
+		return second == wordIndex
 	case "reindex":
 		return true
-	case "alter":
-		return second == "table"
+	case wordAlter:
+		return second == wordTable
 	}
 	return false
 }
@@ -90,7 +93,7 @@ func (h statementHead) outsideTransaction() string {
 	switch {
 	case h[0] == "vacuum":
 		return "VACUUM"
-	case h[0] == "alter" && second == "system":
+	case h[0] == wordAlter && second == "system":
 		return "ALTER SYSTEM"
 	case (h[0] == wordCreate || h[0] == "drop") && (second == "database" || second == "tablespace"):
 		return strings.ToUpper(h[0] + " " + second)
