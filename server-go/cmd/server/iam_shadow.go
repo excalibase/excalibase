@@ -9,6 +9,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/iam/shadow"
 	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
 	"github.com/excalibase/provisioning-poc/internal/readiness"
+	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
@@ -41,6 +42,10 @@ func newEnforcement(sqlStore storage.PlatformStore, instances storage.InstanceSt
 	gate := newIAMEnforce(sqlStore, flags)
 	return gate, custommw.DeployTokenStanding{Users: sqlStore, Instances: instances, Orgs: sqlStore, Policies: gate, Flags: flags}
 }
+
+// The gate is the policy source of the SSH tunnel authorizer: with the flag on, a tunnel opens by the person's
+// policies and never by their role.
+var _ service.SSHPolicy = (*enforce.Gate)(nil)
 
 // poolStatsOf reads the platform pool the check shares with the requests, so the check
 // can step aside while the pool is busy; nil for a store that has none.

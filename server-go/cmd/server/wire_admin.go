@@ -61,7 +61,15 @@ func configureOrgHandler(h *handler.OrgHandler, instances storage.InstanceStore,
 func newAlertHandler(svc *service.AlertingService, instances storage.InstanceStore, orgs storage.OrgStore) *handler.AlertHandler {
 	h := handler.NewAlertHandler(svc)
 	h.SetScope(instances, orgs)
+	h.SetDatabaseHomes(databaseHomesOf(orgs))
 	return h
+}
+
+// databaseHomesOf is the platform store's read of where each database lives, for the lists the policies filter. A
+// store that cannot say is nil, which those lists refuse.
+func databaseHomesOf(store any) handler.DatabaseHomes {
+	homes, _ := store.(storage.DatabaseHomeReader)
+	return homes
 }
 
 // bootstrapDefaultOrgIfNeeded creates the default org for self-hosted mode

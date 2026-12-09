@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/iam/membership"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/lib/pq"
 )
@@ -50,6 +51,28 @@ func (s *Store) FindOrgsByUser(ctx context.Context, userID string) ([]*domain.Or
 			return nil, err
 		}
 		org.Role = role
+		orgs = append(orgs, org)
+	}
+	return orgs, rows.Err()
+}
+
+// FindOrgsByAttachment lists the orgs where the user holds an attachment, once each, with no role: the member
+// rows are not asked, so a person who holds policies only is found as well.
+func (s *Store) FindOrgsByAttachment(ctx context.Context, userID string) ([]*domain.Org, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT o.id, o.name, o.slug, o.tier, o.owner_id, o.created_at, o.updated_at
+		 FROM orgs o WHERE EXISTS (SELECT 1 FROM iam_attachments a WHERE a.org_id = o.id AND a.user_id = $1)
+		 ORDER BY o.id`, userID)
+	if err != nil {
+		return nil, fmt.Errorf("list the orgs of the attachments: %w", err)
+	}
+	defer rows.Close()
+	var orgs []*domain.Org
+	for rows.Next() {
+		org, err := s.scanOrgRow(rows)
+		if err != nil {
+			return nil, err
+		}
 		orgs = append(orgs, org)
 	}
 	return orgs, rows.Err()
@@ -535,3 +558,5 @@ func (s *Store) scanOrgRow(rows *sql.Rows, extra ...any) (*domain.Org, error) {
 	}
 	return org, nil
 }
+
+var _ membership.AttachedOrgLister = (*Store)(nil)

@@ -214,7 +214,9 @@ func (s *Instances) DatabaseKeyEverIssued(key string) (bool, error) {
 type Orgs struct {
 	Members map[string]map[string]*domain.OrgMember
 	ByID    map[string]*domain.Org
-	Err     error
+	// Attached is who holds an attachment in each org, whatever the member rows say.
+	Attached map[string]map[string]bool
+	Err      error
 }
 
 // NewOrgs returns an empty org store.
@@ -252,6 +254,33 @@ func (s *Orgs) FindOrgsByUser(_ context.Context, userID string) ([]*domain.Org, 
 		if joined && known {
 			found := *org
 			found.Role = member.Role
+			orgs = append(orgs, &found)
+		}
+	}
+	sort.Slice(orgs, func(i, j int) bool { return orgs[i].ID < orgs[j].ID })
+	return orgs, nil
+}
+
+// Attach records that userID holds an attachment in orgID, with no member row.
+func (s *Orgs) Attach(orgID, userID string) {
+	if s.Attached == nil {
+		s.Attached = map[string]map[string]bool{}
+	}
+	if s.Attached[orgID] == nil {
+		s.Attached[orgID] = map[string]bool{}
+	}
+	s.Attached[orgID][userID] = true
+}
+
+// FindOrgsByAttachment lists the recorded orgs where the user holds an attachment, with no role.
+func (s *Orgs) FindOrgsByAttachment(_ context.Context, userID string) ([]*domain.Org, error) {
+	if s.Err != nil {
+		return nil, s.Err
+	}
+	var orgs []*domain.Org
+	for orgID, holders := range s.Attached {
+		if org, known := s.ByID[orgID]; known && holders[userID] {
+			found := *org
 			orgs = append(orgs, &found)
 		}
 	}

@@ -76,6 +76,22 @@ type SSHAuthorizer struct {
 	bans     ProjectBans
 	dbSuffix string
 	now      func() time.Time
+	policy   SSHPolicy
+}
+
+// SSHPolicy is the person's policies, for a decision made with no request to carry them.
+type SSHPolicy interface {
+	// Enforcing is whether the policies decide instead of the role.
+	Enforcing(ctx context.Context) bool
+	// ProjectAllows is whether the person's policies allow the action on the project, in either spelling of
+	// its id. A read that failed is an error, never a no.
+	ProjectAllows(ctx context.Context, userID, projectID string, action authz.Action) (bool, error)
+}
+
+// WithPolicy makes an open follow the person's policies while they decide. A nil policy leaves the role alone.
+func (a *SSHAuthorizer) WithPolicy(policy SSHPolicy) *SSHAuthorizer {
+	a.policy = policy
+	return a
 }
 
 // NewSSHAuthorizer refuses to be built without a way to read state or bans:
@@ -154,12 +170,8 @@ func (a *SSHAuthorizer) memberTarget(ctx context.Context, userID string, req SSH
 	if inst == nil || inst.ProjectID != selector.ProjectID {
 		return nil, domain.SSHDenyNoSuchTarget
 	}
-	role, err := a.facts.MemberRole(ctx, userID, inst)
-	if err != nil {
-		return nil, unreadable("role", err)
-	}
-	if !mayOpenSSHTunnel(role) {
-		return nil, domain.SSHDenyForbidden
+	if refusal := a.mayOpen(ctx, userID, inst); refusal != sshPassed {
+		return nil, refusal
 	}
 	suspended, err := a.facts.OrgSuspended(ctx, inst.OrgID)
 	if err != nil {
@@ -169,6 +181,29 @@ func (a *SSHAuthorizer) memberTarget(ctx context.Context, userID string, req SSH
 		return nil, domain.SSHDenyForbidden
 	}
 	return inst, sshPassed
+}
+
+// mayOpen is whether the user may open a tunnel to the database: by their policies while those decide, and by
+// the role they hold in its org otherwise.
+func (a *SSHAuthorizer) mayOpen(ctx context.Context, userID string, inst *domain.DatabaseInstance) sshRefusal {
+	if a.policy != nil && a.policy.Enforcing(ctx) {
+		allowed, err := a.policy.ProjectAllows(ctx, userID, inst.ProjectID, authz.DatabaseOpenSSHTunnel)
+		switch {
+		case err != nil:
+			return unreadable("policy", err)
+		case !allowed:
+			return domain.SSHDenyForbidden
+		}
+		return sshPassed
+	}
+	role, err := a.facts.MemberRole(ctx, userID, inst)
+	if err != nil {
+		return unreadable("role", err)
+	}
+	if !mayOpenSSHTunnel(role) {
+		return domain.SSHDenyForbidden
+	}
+	return sshPassed
 }
 
 // mayOpenSSHTunnel answers the tunnel action for the role the user holds in

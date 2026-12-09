@@ -65,6 +65,15 @@ type ProjectReader interface {
 	DatabasesInProject(ctx context.Context, projectID string) (int, error)
 }
 
+// DatabaseHome is where a database lives: the container that holds it and that container's org.
+type DatabaseHome struct{ ContainerID, OrgID string }
+
+// DatabaseHomeReader reads the home of every database at once, so a list decided by the container of each item
+// reads once for the request.
+type DatabaseHomeReader interface {
+	DatabaseHomes(ctx context.Context) (map[string]DatabaseHome, error)
+}
+
 // ProjectWriter writes containers and the database rows that point at them.
 // The database row is always written before the container, which is the lock
 // order the mirror triggers of the previous binary use too.

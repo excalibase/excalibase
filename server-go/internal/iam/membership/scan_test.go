@@ -67,7 +67,7 @@ var stillOutside = []reader{
 	{"internal/storage", "OrgStore", "FindOrgsByUser", "the store interface declares the read; it answers nothing"},
 	{"internal/storage", "OrgStore", "GetOrgMember", "the store interface declares the read; it answers nothing"},
 	{"internal/storage", "OrgStore", "ListOrgMembers", "the store interface declares the read; it answers nothing"},
-	{"internal/storage/postgres", "CreditNoticeStore.Audience", "org_members", "SQL join picking owner and admin mail recipients in bulk; moves with the tables"},
+	{"internal/storage/postgres", "CreditNoticeStore.audienceRows", "org_members", "SQL join picking owner and admin mail recipients in bulk; moves with the tables"},
 	{"internal/storage/postgres", "CreditNoticeStore.CanReceive", "org_members", "SQL join deciding one credit-notice recipient; moves with the tables"},
 	{"internal/storage/postgres", "missingMirrorSQL", "org_members", whyMirror},
 	{"internal/storage/postgres", "remainingMirrorSQL", "org_members", whyMirror},

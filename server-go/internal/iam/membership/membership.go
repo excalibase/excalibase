@@ -110,9 +110,54 @@ func ofStanding(standing policyctx.Standing) (*Member, error) {
 // IsAbsent reports whether err is the store saying there is no such row.
 func IsAbsent(err error) bool { return errors.Is(err, sql.ErrNoRows) }
 
-// OrgsOf lists the orgs the user is a member of.
+// AttachedOrgLister lists the orgs where a person holds an attachment, whatever their member rows say.
+type AttachedOrgLister interface {
+	FindOrgsByAttachment(ctx context.Context, userID string) ([]*domain.Org, error)
+}
+
+// OrgsOf lists the orgs the user is a member of. While the policies decide it is the orgs an attachment of
+// theirs reaches, each with the role of its managed policy; a read that fails is policyctx.ErrUnreadable and a
+// source that cannot list attachments refuses, never a list with orgs missing.
 func OrgsOf(ctx context.Context, src OrgLister, userID string) ([]*domain.Org, error) {
-	return src.FindOrgsByUser(ctx, userID)
+	if !policyctx.Enforcing(ctx) {
+		return src.FindOrgsByUser(ctx, userID)
+	}
+	attached, ok := src.(AttachedOrgLister)
+	if !ok {
+		return nil, policyctx.ErrUnreadable
+	}
+	rows, err := src.FindOrgsByUser(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	more, err := attached.FindOrgsByAttachment(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	return orgsReached(ctx, userID, append(rows, more...))
+}
+
+// orgsReached keeps each distinct org the policies of the person reach, as a copy that shows their policy's role.
+func orgsReached(ctx context.Context, userID string, candidates []*domain.Org) ([]*domain.Org, error) {
+	seen := map[string]bool{}
+	reached := []*domain.Org{}
+	for _, candidate := range candidates {
+		if seen[candidate.ID] {
+			continue
+		}
+		seen[candidate.ID] = true
+		standing := policyctx.OrgStanding(ctx, userID, candidate.ID)
+		member, err := standing.Member()
+		if err != nil {
+			return nil, err
+		}
+		if member {
+			shown := *candidate
+			shown.Role = standing.Role()
+			reached = append(reached, &shown)
+		}
+	}
+	return reached, nil
 }
 
 // Members lists the members of the org.
@@ -130,4 +175,35 @@ func OwnerAddresses(members []*domain.OrgMember) []string {
 		}
 	}
 	return owners
+}
+
+// PolicyOwnerLister lists the addresses of the people who hold the owner-level managed policy in an org.
+type PolicyOwnerLister interface {
+	PolicyOwnerAddresses(ctx context.Context, orgID string) ([]string, error)
+}
+
+// OwnerPolicy makes the recipients of an "owners" mail follow the policies while they decide. Enforcing is
+// read on each use, since a mail is sent with no request to say so.
+type OwnerPolicy struct {
+	Enforcing func(ctx context.Context) bool
+	Owners    PolicyOwnerLister
+}
+
+var errNoPolicyOwners = errors.New("no store to read the owners' policies from")
+
+// OwnerRecipients are the addresses an "owners" mail goes to: the owner rows' while the roles decide, and while
+// the policies decide those of the people who hold the owner-level managed policy, whatever the rows say. A
+// read that fails is an error, never a shorter list.
+func OwnerRecipients(ctx context.Context, members MemberLister, orgID string, policy *OwnerPolicy) ([]string, error) {
+	if policy != nil && policy.Enforcing != nil && policy.Enforcing(ctx) {
+		if policy.Owners == nil {
+			return nil, errNoPolicyOwners
+		}
+		return policy.Owners.PolicyOwnerAddresses(ctx, orgID)
+	}
+	rows, err := Members(ctx, members, orgID)
+	if err != nil {
+		return nil, err
+	}
+	return OwnerAddresses(rows), nil
 }

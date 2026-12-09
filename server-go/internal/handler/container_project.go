@@ -121,9 +121,9 @@ func (h *ContainerProjectHandler) createProject(ctx context.Context, orgID, owne
 
 func (h *ContainerProjectHandler) List(w http.ResponseWriter, r *http.Request) {
 	user := auth.GetUser(r.Context())
-	orgs, err := membership.OrgsOf(r.Context(), h.orgs, user.ID)
+	orgs, list, err := callerOrgs(r.Context(), h.orgs, user.ID)
 	if err != nil {
-		httpError(w, errContainerFailed, http.StatusInternalServerError)
+		writeListError(w, err, http.StatusInternalServerError, errContainerFailed)
 		return
 	}
 	views := []ContainerProjectView{}
@@ -134,8 +134,8 @@ func (h *ContainerProjectHandler) List(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		for i := range projects {
-			if projects[i].Status == domain.ProjectDeleted {
-				continue // a container the sweep has yet to remove answers 404 everywhere
+			if projects[i].Status == domain.ProjectDeleted || !policyctx.ListAllows(list, org.ID, projects[i].ID, "", authz.ProjectGet) {
+				continue // a container the sweep has yet to remove answers 404 everywhere, and one the policies hide is not named
 			}
 			services, err := h.projects.ServicesOfProject(r.Context(), projects[i].ID)
 			if err != nil {

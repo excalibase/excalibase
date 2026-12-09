@@ -206,7 +206,7 @@ func (h *OrgHandler) ListMyOrgs(w http.ResponseWriter, r *http.Request) {
 	// customer org is reached through the admin console (EXC-757).
 	orgs, err := membership.OrgsOf(r.Context(), h.orgStore, user.ID)
 	if err != nil {
-		httpError(w, "failed to list orgs", http.StatusInternalServerError)
+		writeListError(w, err, http.StatusInternalServerError, "failed to list orgs")
 		return
 	}
 	if orgs == nil {
