@@ -318,6 +318,8 @@ if services["provisioning"]["environment"].get("HOST_LOGS_LOKI_URL") != "http://
 preflight = services["preflight"]["environment"]
 if preflight.get("COMPOSE_PROFILES") != "hostlogs-s3" or not preflight.get("LOG_S3_FROM"):
     sys.exit("preflight is not told the profile and the values")
+if preflight.get("HOST_LOGS_LOKI_URL") != "http://loki:3100":
+    sys.exit("preflight is not told the Loki URL, so it refuses every log profile")
 for key in ("BACKUP_DEFAULT_SECRET_ACCESS_KEY", "STORAGE_SECRET_ACCESS_KEY", "BACKUP_DEFAULT_ACCESS_KEY_ID", "STORAGE_ACCESS_KEY_ID"):
     if key not in preflight:
         sys.exit(f"preflight cannot compare the logs key with {key}")

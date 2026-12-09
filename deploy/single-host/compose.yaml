@@ -70,6 +70,7 @@ services:
       LOG_FORWARDER_TOKEN: ${LOG_FORWARDER_TOKEN:-}
       # Stored logs in object storage (EXC-905): the profile and its values, which must be the logs' own.
       COMPOSE_PROFILES: ${COMPOSE_PROFILES:-}
+      HOST_LOGS_LOKI_URL: ${HOST_LOGS_LOKI_URL:-}
       LOG_S3_ENDPOINT: ${LOG_S3_ENDPOINT:-}
       LOG_S3_BUCKET: ${LOG_S3_BUCKET:-}
       LOG_S3_REGION: ${LOG_S3_REGION:-}
