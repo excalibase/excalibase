@@ -86,9 +86,9 @@ func callerOf(p routepolicy.Principal) Caller {
 	}
 	switch {
 	case p.ForeignProject:
-		caller.BoundProjectID = otherProject
+		caller.BoundProjectID, caller.BoundContainerID = otherProject, otherProject
 	case p.BoundSameProject || p.SiteDeployToken || p.MetricsKey:
-		caller.BoundProjectID = testProject
+		caller.BoundProjectID, caller.BoundContainerID = testProject, testProject
 	}
 	return caller
 }

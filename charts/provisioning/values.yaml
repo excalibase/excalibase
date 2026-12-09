@@ -159,6 +159,9 @@ env:
   # Compare each project container with its database row wherever a container fact is read, and log
   # every column that differs (EXC-764); it never changes an answer. Off until "true".
   FEATURE_PROJECTSTORESHADOW: "false"
+  # Check every request against the IAM policy decision after it has been answered and count where the two
+  # differ (EXC-978); it never changes an answer. Off until "true".
+  FEATURE_IAMSHADOW: "false"
   # POST /api/provision/{id}/retry: a failed, fully rolled-back project builds its database again under
   # its own id and namespace (EXC-762); off until "true", and the route answers 404 while off.
   FEATURE_FAILEDRETRY: "false"

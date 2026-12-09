@@ -609,7 +609,7 @@ func (h *OrgHandler) ListProjectMembers(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	projectID := chi.URLParam(r, "projectId")
-	if !h.projectBelongsToOrg(projectID, orgID) {
+	if !h.tokenReachesProject(r.Context(), auth.GetToken(r.Context()), projectID) || !h.projectBelongsToOrg(projectID, orgID) {
 		httpError(w, errOrgNotFound, http.StatusNotFound)
 		return
 	}

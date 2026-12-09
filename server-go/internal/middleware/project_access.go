@@ -287,6 +287,15 @@ func (a *ProjectAccess) orgID() string {
 	return a.Instance.OrgID
 }
 
+// OrgID is the org that owns what the access names, "" when it names nothing
+// (a platform service principal's access carries neither a database nor a container).
+func (a *ProjectAccess) OrgID() string {
+	if a == nil || a.Container == nil && a.Instance == nil {
+		return ""
+	}
+	return a.orgID()
+}
+
 // findContainer reads a prj- id. A missing container, or no container store, is
 // nil with no error (a 404); a read that could not answer is the error.
 func findContainer(ctx context.Context, containers storage.ContainerFinder, containerID string) (*domain.Project, error) {

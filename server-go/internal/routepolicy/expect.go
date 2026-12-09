@@ -161,6 +161,9 @@ func expectSession(row Row, method string, p Principal) Expectation {
 	if row.SessionOnly && (p.NonSession || p.Restricted) {
 		return Deny403
 	}
+	if namesProjectThroughOrg(row) && p.ForeignProject {
+		return Deny404
+	}
 	if platformAdminOutsider(row, p) {
 		return Deny404
 	}
@@ -234,4 +237,10 @@ func orgOutsiderExpectation(Row) Expectation {
 // token's scopes refuse.
 func isWrite(method string) bool {
 	return method != http.MethodGet && method != http.MethodHead
+}
+
+// namesProjectThroughOrg is a route under an org that reads one of its
+// projects: a token bound to another project finds no such project there.
+func namesProjectThroughOrg(row Row) bool {
+	return row.Param == ParamOrg && strings.Contains(row.Pattern, "{"+ParamProject+"}")
 }
