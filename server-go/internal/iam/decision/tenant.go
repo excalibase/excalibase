@@ -3,6 +3,7 @@ package decision
 import (
 	"net/http"
 
+	"github.com/excalibase/provisioning-poc/internal/authz"
 	"github.com/excalibase/provisioning-poc/internal/iam"
 	"github.com/excalibase/provisioning-poc/internal/routepolicy"
 )
@@ -74,9 +75,19 @@ func decideByPolicy(in Input) Decision {
 		allowed.Policy = verdict
 		return allowed
 	}
-	refused := deny(in, http.StatusForbidden, policyReason(verdict.Outcome))
+	refused := deny(in, policyRefusalStatus(in), policyReason(verdict.Outcome))
 	refused.Policy = verdict
 	return refused
+}
+
+// policyRefusalStatus is 403, except for a project the policies do not let the caller see: that is told what
+// an id that is not there is told, so a refusal never confirms the project exists. The org's own routes
+// keep the 403, since a caller who is in the org is not hidden from it.
+func policyRefusalStatus(in Input) int {
+	if in.Resource.Kind == KindProject && !iam.Decide(in.Grants, authz.ProjectGet, "project/"+in.Resource.ProjectID).Allowed {
+		return http.StatusNotFound
+	}
+	return http.StatusForbidden
 }
 
 func policyReason(outcome iam.Outcome) Reason {

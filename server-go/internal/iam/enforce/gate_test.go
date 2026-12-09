@@ -34,6 +34,8 @@ type world struct {
 	panicOnRead  bool
 	blockOnRead  bool
 	notAMember   bool
+	document     []byte
+	missing      bool
 	lastObserved []Outcome
 }
 
@@ -66,6 +68,9 @@ func (w *world) FindProject(ctx context.Context, id string) (*domain.Project, er
 	if err := w.read(ctx); err != nil {
 		return nil, err
 	}
+	if w.missing {
+		return nil, nil
+	}
 	return &domain.Project{ID: id, OrgID: testOrg, Status: domain.ProjectActive}, nil
 }
 
@@ -89,6 +94,9 @@ func (w *world) Attachments(context.Context, string, string) ([]iam.Attachment, 
 }
 
 func (w *world) PolicyDocument(context.Context, string, string, int) ([]byte, error) {
+	if w.document != nil {
+		return w.document, nil
+	}
 	return nil, errors.New("managed policies only")
 }
 

@@ -62,12 +62,33 @@ func TestContainerReadIsDecidedByThePolicies(t *testing.T) {
 		want     int
 	}{
 		{"policy allows", fakepolicy.Allow(authz.ProjectGet), http.StatusOK},
-		{"member, policy says no", fakepolicy.Allow(authz.AppList), http.StatusForbidden},
+		{"policies hide the project", fakepolicy.Allow(authz.AppList), http.StatusNotFound},
 		{"owner row, no attachment", fakepolicy.Outsider(), http.StatusNotFound},
 	}
 	for _, tc := range cases {
 		if w := f.doUnder(tc.standing, http.MethodGet, path, ""); w.Code != tc.want {
 			t.Errorf("%s: %d %s, want %d", tc.name, w.Code, w.Body, tc.want)
 		}
+	}
+}
+
+// A caller the policies hide the project from is answered exactly as for a project that is not there, on a write
+// too; one who can see it and may not delete it keeps the 403.
+func TestContainerRefusalNeverConfirmsAHiddenProject(t *testing.T) {
+	f := newContainerFixture(t, domain.OrgRoleOwner, 5)
+	id := f.create(t)
+	absent := f.doUnder(fakepolicy.Allow(authz.ProjectDelete), http.MethodDelete, "/api/projects/prj-zzzzzzzzzzzz", "")
+	for _, method := range []string{http.MethodGet, http.MethodDelete} {
+		path := "/api/projects/" + id + "/services"
+		if method == http.MethodDelete {
+			path = "/api/projects/" + id
+		}
+		hiddenFrom := f.doUnder(fakepolicy.Allow(authz.AppList), method, path, "")
+		if hiddenFrom.Code != http.StatusNotFound || hiddenFrom.Body.String() != absent.Body.String() {
+			t.Errorf("%s hidden: %d %q, want %d %q", method, hiddenFrom.Code, hiddenFrom.Body, absent.Code, absent.Body)
+		}
+	}
+	if w := f.doUnder(fakepolicy.Allow(authz.ProjectGet), http.MethodDelete, "/api/projects/"+id, ""); w.Code != http.StatusForbidden {
+		t.Errorf("a caller who sees the project: %d %s, want 403", w.Code, w.Body)
 	}
 }

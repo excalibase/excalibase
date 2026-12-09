@@ -501,6 +501,10 @@ func gateProjectRole(w http.ResponseWriter, r *http.Request, minRole string, ins
 		return false
 	}
 	if !access.Account && !holdsRung(r.Context(), access, minRole) {
+		if access.Standing != nil && !access.Standing.May(authz.ProjectGet) {
+			http.Error(w, errBodyProjectNotFound, http.StatusNotFound)
+			return false
+		}
 		http.Error(w, errBodyRole, http.StatusForbidden)
 		return false
 	}

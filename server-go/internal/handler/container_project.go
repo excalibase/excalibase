@@ -261,8 +261,9 @@ func (h *ContainerProjectHandler) containerForCaller(w http.ResponseWriter, r *h
 }
 
 // callerOnContainer is whether the caller is in the container's org and may do the action on it. While the policies
-// decide, that is their answer about this project, so a grant on one project reaches it and no other; readable is
-// false when those policies could not be read.
+// decide, that is their answer about this project, so a grant on one project reaches it and no other, and member is
+// whether they let the caller see the project at all: a caller they hide it from is told it is not there. readable
+// is false when those policies could not be read.
 func (h *ContainerProjectHandler) callerOnContainer(r *http.Request, container *domain.Project, pathID, userID string, action authz.Action) (member, may, readable bool) {
 	standing := policyctx.ProjectStanding(r.Context(), userID, pathID)
 	if standing == nil {
@@ -270,7 +271,7 @@ func (h *ContainerProjectHandler) callerOnContainer(r *http.Request, container *
 		return member, may, true
 	}
 	member, err := standing.Member()
-	return member, member && standing.May(action), err == nil
+	return member && standing.May(authz.ProjectGet), member && standing.May(action), err == nil
 }
 
 // containerForAccount answers for a service account without asking a role: its decision allowed this action on

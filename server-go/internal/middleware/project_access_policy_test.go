@@ -63,12 +63,21 @@ func TestProjectGates_PoliciesDecideNotTheRole(t *testing.T) {
 // with no decision is a refusal, never a pass.
 func TestProjectGates_RoleRungNeedsTheGatesDecision(t *testing.T) {
 	inst, orgs := storesWithMember(roleOnlyUser, domain.OrgRoleOwner)
-	checker := fakepolicy.Checker{policyOnlyUser: fakepolicy.Allow(authz.AppDeploy)}
+	checker := fakepolicy.Checker{policyOnlyUser: fakepolicy.Allow(authz.AppDeploy, authz.ProjectGet)}
 	if code := serve(t, chain(inst, orgs, domain.OrgRoleDeveloper), policyRequest(policyOnlyUser, checker, false)); code != http.StatusForbidden {
 		t.Errorf("a request the gate did not allow passed the rung: %d, want 403", code)
 	}
 	if code := serve(t, chain(inst, orgs, domain.OrgRoleDeveloper), policyRequest(policyOnlyUser, checker, true)); code != http.StatusOK {
 		t.Errorf("a request the gate allowed was refused by the rung: %d, want 200", code)
+	}
+}
+
+// A rung that refuses a caller the policies hide the project from answers as for a project that is not there.
+func TestProjectGates_ARungNeverConfirmsAProjectThePoliciesHide(t *testing.T) {
+	inst, orgs := storesWithMember(roleOnlyUser, domain.OrgRoleOwner)
+	checker := fakepolicy.Checker{policyOnlyUser: fakepolicy.Allow(authz.AppDeploy)}
+	if code := serve(t, chain(inst, orgs, domain.OrgRoleDeveloper), policyRequest(policyOnlyUser, checker, false)); code != http.StatusNotFound {
+		t.Errorf("a refused rung told a caller who cannot see the project %d, want 404", code)
 	}
 }
 
