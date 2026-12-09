@@ -8,6 +8,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/authz"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/iam"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
 const orgResource = "org"
@@ -46,13 +47,33 @@ func (a actorState) may(action authz.Action) bool {
 	return iam.Decide(a.grants, action, orgResource).Allowed
 }
 
-// mayWritePolicies is the narrowest rule for policy writes, which the catalogue names no action for: an
-// Admin or Owner row, and no deny anywhere.
+// mayWritePolicies is the right to write policies, and no deny anywhere: a person who holds a deny may not touch
+// a policy at all, so they cannot edit away the deny that applies to them.
 func (a actorState) mayWritePolicies() bool {
-	return (a.rowRole == domain.OrgRoleAdmin || a.rowRole == domain.OrgRoleOwner) && !a.denies
+	return a.may(authz.IAMWritePolicy) && !a.denies
 }
 
 func (a actorState) isOwner() bool { return a.rowRole == domain.OrgRoleOwner }
+
+// refuseBeyond is the rule that nobody hands out more than they hold: everything the policy allows, at the scope
+// it is given, must be covered by what the actor holds and not overlap a deny that applies to them. An Owner holds
+// every grantable action. The policy named in except is left out of what the actor holds, so an edit cannot use the
+// policy being edited to vouch for itself.
+func (a actorState) refuseBeyond(given *iam.Policy, scope, except string) error {
+	if a.isOwner() {
+		return nil
+	}
+	held := make([]iam.Grant, 0, len(a.grants))
+	for _, grant := range a.grants {
+		if grant.Policy == nil || grant.Policy.ID() != except {
+			held = append(held, grant)
+		}
+	}
+	if err := iam.Contains(held, iam.Grant{Policy: given, Scope: scope}); err != nil {
+		return fmt.Errorf("%w: %v", storage.ErrBeyondActor, err)
+	}
+	return nil
+}
 
 // loadAttachmentRows reads one person's attachments, mirror rows included, each with its compiled policy.
 func loadAttachmentRows(ctx context.Context, tx *sql.Tx, orgID, userID string) ([]attachmentRow, error) {

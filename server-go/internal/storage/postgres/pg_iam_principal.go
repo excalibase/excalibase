@@ -16,8 +16,12 @@ type principalChange struct {
 	who    storage.MemberChange
 	policy *storage.PolicyRef
 	// needs is the catalogue action the actor must hold, as of now.
-	needs  authz.Action
-	derive func(have held, policyDenies bool) (access, error)
+	needs authz.Action
+	// scope and detaching say how a named policy is given or taken: the actor must hold what they give or take away.
+	named     *storage.PolicyRef
+	scope     string
+	detaching bool
+	derive    func(have held, policyDenies bool) (access, error)
 }
 
 // AttachPolicy: see storage.IAMStore. A managed policy org-wide is a role change.
@@ -27,7 +31,11 @@ func (s *Store) AttachPolicy(ctx context.Context, change storage.AttachmentChang
 		return err
 	}
 	return s.changePrincipal(ctx, principalChange{who: change.MemberChange, policy: lockedRef(change.Policy), needs: authz.IAMUpdateMember,
+		named: &change.Policy, scope: change.Scope,
 		derive: func(have held, policyDenies bool) (access, error) {
+			if have.rowRole == "" && len(have.stored) == 0 {
+				return have.access, storage.ErrOrgMemberNotFound
+			}
 			want := have.access.clone()
 			if key.managed != "" && key.scope == iam.ScopeAll {
 				if want.role == roleOfManaged(key.managed) {
@@ -54,6 +62,7 @@ func (s *Store) DetachPolicy(ctx context.Context, change storage.AttachmentChang
 		return err
 	}
 	return s.changePrincipal(ctx, principalChange{who: change.MemberChange, needs: authz.IAMUpdateMember,
+		named: &change.Policy, scope: change.Scope, detaching: true,
 		derive: func(have held, _ bool) (access, error) {
 			want := have.access.clone()
 			if key.managed != "" && key.scope == iam.ScopeAll {
@@ -129,8 +138,40 @@ func (s *Store) changePrincipal(ctx context.Context, change principalChange) err
 		if err := refuseChange(locked.roles, change.who, locked.accountableID, have, want); err != nil {
 			return err
 		}
+		if err := refuseGrant(locked.actor, change, have, attaching); err != nil {
+			return err
+		}
 		return writeAccess(ctx, tx, change.who, have, want)
 	})
+}
+
+// refuseGrant is the rule on the policy a change names. Taking away a deny that applies to the actor is refused,
+// and so is giving or taking away what the actor does not hold. A change that names no policy (a role change or a
+// removal) is judged by the owner rules alone.
+func refuseGrant(actor actorState, change principalChange, have held, attaching lockedPolicy) error {
+	if change.named == nil {
+		return nil
+	}
+	given := attaching.policy
+	if given == nil {
+		given = policyNamed(*change.named, have)
+	}
+	if given == nil {
+		return storage.ErrPolicyNotFound
+	}
+	if change.detaching && change.who.UserID == change.who.ActorID && given.DenyBearing() {
+		return storage.ErrDenyOwnRemoval
+	}
+	return actor.refuseBeyond(given, change.scope, "")
+}
+
+// policyNamed is the policy a reference names: a built-in one, or a custom one the person holds.
+func policyNamed(ref storage.PolicyRef, have held) *iam.Policy {
+	if ref.Managed != "" {
+		policy, _ := iam.ManagedByID(ref.Managed)
+		return policy
+	}
+	return have.policies[ref.CustomID]
 }
 
 // lockedPolicy is a custom policy share-locked against a delete: whether it bears a deny, and its form.

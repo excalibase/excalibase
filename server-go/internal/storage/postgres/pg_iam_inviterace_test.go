@@ -17,8 +17,7 @@ import (
 // rowTwoPerson is an Admin who holds a deny: no member row, attachments only (row 2 of the rollback table).
 func (e *iamEnv) rowTwoPerson(id string) string {
 	e.t.Helper()
-	person := e.outsider(id)
-	e.mustAttach(person, managedOf(adminPolicy), iam.ScopeAll)
+	person := e.member(id, domain.OrgRoleAdmin)
 	e.mustAttach(person, customOf(e.policy("first-"+id, true)), iam.ScopeAll)
 	if e.rowRole(person) != "" {
 		e.t.Fatalf("%s kept a member row", id)
@@ -97,7 +96,15 @@ func TestInviteWaitsForAStoreChangeInFlight(t *testing.T) {
 			invite := goRun(func() error { return env.inviteWriters()[name](person) })
 			invite.settle(t, env.store)
 			mustCommit(t, change)
-			if err := invite.result(); err != nil {
+			err := invite.result()
+			if name == "AcceptPendingInvite" {
+				wantRefusal(t, name, err, storage.ErrAlreadyOrgMember)
+				if kept := attachmentsOf(t, env.store, writeOrgID, person); len(kept) != 3 || env.rowRole(person) != "" {
+					t.Fatalf("the invite changed what the person holds: %v, row %q", kept, env.rowRole(person))
+				}
+				return
+			}
+			if err != nil {
 				t.Fatalf("%s = %v", name, err)
 			}
 			wantAttachments(t, env.store, writeOrgID, person, mirrorOf(adminPolicy))

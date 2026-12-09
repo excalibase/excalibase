@@ -192,7 +192,7 @@ func TestPolicyEditsAreForAnOwnerWhenAnyHolderReachesOwnerLevel(t *testing.T) {
 		_, err := env.store.EditPolicy(env.ctx(), storage.PolicyChange{OrgID: writeOrgID, ActorID: admin, PolicyID: id}, []byte(denyDocument))
 		return err
 	}
-	viaManaged := env.outsider("u-q-managed")
+	viaManaged := env.member("u-q-managed", domain.OrgRoleViewer)
 	env.mustAttach(viaManaged, managedOf(ownerPolicy), projectScope)
 	shared := env.policy("shared-managed", true)
 	env.mustAttach(viaManaged, customOf(shared), projectScope)
@@ -202,7 +202,7 @@ func TestPolicyEditsAreForAnOwnerWhenAnyHolderReachesOwnerLevel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	viaCustom := env.outsider("u-q-custom")
+	viaCustom := env.member("u-q-custom", domain.OrgRoleViewer)
 	env.mustAttach(viaCustom, customOf(orgDelete.ID), projectScope)
 	sharedToo := env.policy("shared-custom", true)
 	env.mustAttach(viaCustom, customOf(sharedToo), projectScope)
@@ -210,7 +210,7 @@ func TestPolicyEditsAreForAnOwnerWhenAnyHolderReachesOwnerLevel(t *testing.T) {
 
 	ordinary := env.policy("ordinary", true)
 	env.mustAttach(env.member("u-dev", domain.OrgRoleDeveloper), customOf(ordinary), projectScope)
-	env.mustAttach(env.outsider("u-plain"), customOf(ordinary), projectScope)
+	env.mustAttach(env.member("u-plain", domain.OrgRoleViewer), customOf(ordinary), projectScope)
 	if err := edit(ordinary); err != nil {
 		t.Fatalf("an admin editing a policy held by ordinary people = %v", err)
 	}
@@ -229,7 +229,9 @@ func TestDemotedAccountableOwnerCanBePutRight(t *testing.T) {
 		t.Fatalf("a deny on the demoted accountable owner = %v", err)
 	}
 	wantRefusal(t, "an owner role beside the deny", env.store.ChangePrincipalRole(env.ctx(), env.change(boss, env.owner), domain.OrgRoleOwner), storage.ErrAccountableOwner)
-	env.mustDetach(env.owner, customOf(denier), iam.ScopeAll)
+	if err := env.store.DetachPolicy(env.ctx(), env.attachment(boss, env.owner, customOf(denier), iam.ScopeAll)); err != nil {
+		t.Fatalf("an owner lifting the deny = %v", err)
+	}
 	if err := env.store.ChangePrincipalRole(env.ctx(), env.change(boss, env.owner), domain.OrgRoleOwner); err != nil {
 		t.Fatalf("making them an owner again = %v", err)
 	}

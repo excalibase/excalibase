@@ -105,7 +105,7 @@ func (o *ownerlessOrg) state() string {
 
 var ownerlessRefusals = []error{storage.ErrActorNotAllowed, storage.ErrOwnerOnly, storage.ErrLastOwner, storage.ErrOrgMemberNotFound,
 	storage.ErrAttachmentExists, storage.ErrAttachmentNotFound, storage.ErrPolicyAttached, storage.ErrPolicyNotFound, storage.ErrAccountableOwner,
-	storage.ErrPolicyDenyFlagChanged, storage.ErrMembershipRaced}
+	storage.ErrPolicyDenyFlagChanged, storage.ErrMembershipRaced, storage.ErrBeyondActor, storage.ErrDenyOwnRemoval}
 
 // kindOf names an answer, and keeps what is not a refusal of the store whole, so a deadlock shows.
 func kindOf(err error) string {

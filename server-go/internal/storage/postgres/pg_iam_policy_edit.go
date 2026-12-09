@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"slices"
 
 	"github.com/excalibase/provisioning-poc/internal/iam"
@@ -22,7 +23,7 @@ const (
 )
 
 // errHoldersMoved means someone attached the policy between the read of its holders and the lock on it.
-var errHoldersMoved = errors.New("the holders of the policy changed during the edit, try again")
+var errHoldersMoved = fmt.Errorf("%w: the holders of the policy changed during the edit, try again", storage.ErrMembershipRaced)
 
 // EditPolicy writes the next version. Whether a policy bears a deny is fixed at creation: an edit that
 // would change it never moves a person between holding a membership row and holding attachments only.
@@ -153,7 +154,10 @@ func refuseEdit(ctx context.Context, tx *sql.Tx, locked lockedChange, edit polic
 			return err
 		}
 	}
-	return refusePolicyWrite(locked.actor, touchesOwner)
+	if err := refusePolicyWrite(locked.actor, touchesOwner); err != nil {
+		return err
+	}
+	return locked.actor.refuseBeyond(edit.after, iam.ScopeAll, edit.change.PolicyID)
 }
 
 // holderReachesOwner reads the policy's holders again, after the policy lock, and applies the rule of a detach to each.

@@ -90,6 +90,15 @@ PATCH	/api/orgs/{orgId}/	org:Update	admin
 GET	/api/orgs/{orgId}/credits/	billing:Get	member
 GET	/api/orgs/{orgId}/credits/entries	billing:Get	member
 GET	/api/orgs/{orgId}/credits/statement	billing:Get	member
+GET	/api/orgs/{orgId}/iam/members/{userId}/policies/	iam:ListPolicies	admin
+POST	/api/orgs/{orgId}/iam/members/{userId}/policies/	iam:UpdateMember	admin
+DELETE	/api/orgs/{orgId}/iam/members/{userId}/policies/{policyId}	iam:UpdateMember	admin
+GET	/api/orgs/{orgId}/iam/policies/	iam:ListPolicies	admin
+POST	/api/orgs/{orgId}/iam/policies/	iam:WritePolicy	admin
+DELETE	/api/orgs/{orgId}/iam/policies/{policyId}	iam:WritePolicy	admin
+GET	/api/orgs/{orgId}/iam/policies/{policyId}	iam:ListPolicies	admin
+PUT	/api/orgs/{orgId}/iam/policies/{policyId}	iam:WritePolicy	admin
+GET	/api/orgs/{orgId}/iam/policies/{policyId}/holders	iam:ListPolicies	admin
 GET	/api/orgs/{orgId}/invites	iam:ListMembers	member
 GET	/api/orgs/{orgId}/members/	iam:ListMembers	member
 POST	/api/orgs/{orgId}/members/	iam:InviteMember	admin

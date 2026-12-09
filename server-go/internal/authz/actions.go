@@ -11,9 +11,11 @@ const (
 const (
 	IAMInviteMember         Action = "iam:InviteMember"
 	IAMListMembers          Action = "iam:ListMembers"
+	IAMListPolicies         Action = "iam:ListPolicies"
 	IAMManageProjectMembers Action = "iam:ManageProjectMembers"
 	IAMRemoveMember         Action = "iam:RemoveMember"
 	IAMUpdateMember         Action = "iam:UpdateMember"
+	IAMWritePolicy          Action = "iam:WritePolicy"
 )
 
 // Credits and the plan budget.
