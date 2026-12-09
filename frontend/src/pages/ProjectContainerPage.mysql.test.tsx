@@ -11,10 +11,10 @@ vi.mock('../api/client', () => ({ api: { get: vi.fn(), post: vi.fn() } }));
 // EXC-943: the add-database form offers MySQL.
 const container = { id: 'prj-1', orgId: 'o1', name: 'shop', status: 'ACTIVE', namespace: 'o1-prj-1', createdAt: '2026-12-01T00:00:00Z', services: [] };
 
-function stub() {
+function stub(mysql = true) {
   vi.mocked(api.get).mockImplementation((url: string) => {
     const answers: Record<string, unknown> = {
-      '/config': { deploymentMode: 'cloud', features: { projectcontainers: true } },
+      '/config': { deploymentMode: 'cloud', mysql, features: { projectcontainers: true } },
       '/projects': [container],
       '/orgs': [{ id: 'o1', name: 'Org', slug: 'o', ownerId: 'u9', tier: 'FREE', role: 'owner' }],
       '/postgres/catalog': { majors: [{ major: '17', available: true, documentDb: false }] },
@@ -60,6 +60,14 @@ describe('add database form engines', () => {
     fireEvent.click(await screen.findByTestId('pg-version-17'));
     fireEvent.click(screen.getByTestId('add-database-submit'));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/projects/prj-1/databases', expect.objectContaining({ databaseType: 'POSTGRESQL', postgresVersion: '17' }), expect.anything()));
+  });
+
+  test('offers only PostgreSQL where the server creates no MySQL, and never asks for its catalogue', async () => {
+    stub(false);
+    await open();
+    await screen.findByTestId('pg-version-17');
+    expect(screen.queryByTestId('add-engine-MYSQL')).not.toBeInTheDocument();
+    expect(vi.mocked(api.get).mock.calls.some(([url]) => url === '/mysql/catalog')).toBe(false);
   });
 
   test('only the chosen engine is pressed and styled as selected', async () => {

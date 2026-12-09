@@ -11,7 +11,7 @@ import { apiErrorMessage } from '../api/apps';
 import { usePostgresCatalog } from '../api/postgresCatalog';
 import { isLeaving, useContainerDatabases, type ProjectDatabase } from '../api/projectDatabases';
 import { useMySQLCatalog } from '../api/mysqlCatalog';
-import { useFeatureEnabled, useSingleHost } from '../hooks/useDeploymentMode';
+import { useFeatureEnabled, useMySQLOffered, useSingleHost } from '../hooks/useDeploymentMode';
 import {
   useAddContainerDatabase,
   useProjectContainer,
@@ -147,7 +147,8 @@ const tileClass = (selected: boolean): string =>
 function AddDatabaseForm({ containerId, holdsDatabase, onIssued, onCancel }: AddFormProps) {
   const catalog = usePostgresCatalog();
   const add = useAddContainerDatabase(containerId);
-  const mysqlCatalog = useMySQLCatalog();
+  const mysqlOffered = useMySQLOffered();
+  const mysqlCatalog = useMySQLCatalog(mysqlOffered);
   const [engine, setEngine] = useState<Engine>('POSTGRESQL');
   const [version, setVersion] = useState('');
   const [chosenMysqlVersion, setChosenMysqlVersion] = useState('');
@@ -181,7 +182,7 @@ function AddDatabaseForm({ containerId, holdsDatabase, onIssued, onCancel }: Add
       data-testid="add-database-form"
     >
       <div className="grid grid-cols-2 gap-3">
-        {ENGINES.map(({ engine: option, label }) => (
+        {ENGINES.filter(({ engine: option }) => option !== 'MYSQL' || mysqlOffered).map(({ engine: option, label }) => (
           <button
             key={option}
             type="button"

@@ -203,6 +203,9 @@ func buildProvisioningService(a provisioningServiceArgs) (*service.ProvisioningS
 	provSvc.SetOrgStore(sqlStore)
 	provSvc.SetRestoredSettings(sqlStore)
 	provSvc.SetMigrationHistory(migrationHistory)
+	if mysqlCreationClosed(cfg) {
+		provSvc.CloseMySQLCreation()
+	}
 	provSvc.SetQueryStats(queryStatsOn(cfg))
 	provSvc.SetTierStore(sqlStore)
 	provSvc.SetStorageClassPolicy(cfg.TenantStorageClassPolicy())
@@ -410,6 +413,12 @@ func buildK8sFactory(cfg config.AppConfig, k8sClient k8s.KubeClient) *provisione
 	mysql.SetBackupPathStyle(backupUsePathStyle())
 	mysql.SetPublicDomainSuffix(cfg.DBEndpointDomain)
 	return provisioner.NewFactory(pgProvisioner, mysql)
+}
+
+// mysqlCreationClosed is whether new MySQL projects are refused: on Kubernetes
+// without the MOCO operator their build could only fail after the project exists.
+func mysqlCreationClosed(cfg config.AppConfig) bool {
+	return !cfg.MySQLCreationOn()
 }
 
 // mysqlIdleActivity is what the idle sweep judges MySQL projects by: their

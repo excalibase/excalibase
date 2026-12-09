@@ -10,7 +10,7 @@ hex=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 good() {
   env -i POSTGRES_PASSWORD=$hex SETUP_TOKEN=${hex%?}d OBJECTSTORE_ROOT_SECRET=${hex%?}1 \
     OBJECTSTORE_BACKUPS_SECRET=${hex%?}2 OBJECTSTORE_FILES_SECRET=${hex%?}3 \
-    ENGINE_SOCKET_UID=1000 PLATFORM_TAG=1.7.0 HOST_RESOLV_CONF=/etc/resolv.conf \
+    ENGINE_SOCKET_UID=1000 PLATFORM_TAG=1.7.0 HOST_RESOLV_CONF=/etc/resolv.conf HOST_LOGS_LOKI_URL=http://loki:3100 \
     "$@" sh "$DIR/../preflight.sh"
 }
 
@@ -88,6 +88,12 @@ want=HOST_FIREWALL refused HOST_FIREWALL=no
 want=HOST_FIREWALL refused HOST_FIREWALL=on
 good HOST_FIREWALL=off HOST_RESOLV_CONF= >/dev/null || fail "an explicit opt-out refused"
 good COMPOSE_PROFILES=hostlogs >/dev/null || fail "another profile refused"
+# EXC-902: the log profiles need HOST_LOGS_LOKI_URL, which compose no longer defaults: an .env
+# written before that has the profile and no URL, and shipping, drains and deletion would stop silently.
+for profile in hostlogs hostlogs-s3 logdrains hostlogs,logdrains; do
+  want=HOST_LOGS_LOKI_URL refused COMPOSE_PROFILES=$profile HOST_LOGS_LOKI_URL=
+done
+good HOST_LOGS_LOKI_URL= >/dev/null || fail "no log profile still needs a Loki URL"
 # Rootless Podman (init.sh writes uid 0 for it alone): its bridges live in the
 # user's own namespace and its engine has no DOCKER-USER chain, so no firewall.
 good ENGINE_SOCKET_UID=0 HOST_RESOLV_CONF= PLATFORM_TAG=latest >/dev/null || fail "rootless Podman was asked for the host firewall"

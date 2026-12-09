@@ -11,8 +11,9 @@ export interface MySQLCatalog {
 export const getMySQLCatalog = async (): Promise<MySQLCatalog> =>
   (await api.get<MySQLCatalog>('/mysql/catalog')).data;
 
-export const useMySQLCatalog = () =>
+export const useMySQLCatalog = (enabled = true) =>
   useQuery({
+    enabled,
     queryKey: ['mysql-catalog'],
     queryFn: getMySQLCatalog,
     staleTime: 60_000,

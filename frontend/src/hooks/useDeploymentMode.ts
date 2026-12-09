@@ -76,6 +76,8 @@ interface ConfigResponse {
   siteCustomDomains?: boolean;
   // Git builds of sites are switched on (EXC-354); single-host builds only with FEATURE_SINGLEHOSTBUILDS (EXC-671), else refuses by name.
   siteGitBuilds?: boolean;
+  // New MySQL projects may be created here: Kubernetes with the MySQL operator, or a single host (EXC-902).
+  mysql?: boolean;
   features?: Partial<Record<Feature, boolean>>;
   // The credit terms a sign-up can accept; present only while credits are on (EXC-866).
   credits?: { termsVersion: string; termsUrl?: string; billingStartsAt?: string };
@@ -162,6 +164,12 @@ export function useSiteCustomDomainsEnabled(): { enabled: boolean; isLoading: bo
 export function useSiteGitBuildsEnabled(): boolean {
   const { data } = useStudioConfig();
   return data?.siteGitBuilds === true;
+}
+
+// Off until the server says it creates MySQL projects, so no card is offered for an engine it lacks.
+export function useMySQLOffered(): boolean {
+  const { data } = useStudioConfig();
+  return data?.mysql === true;
 }
 
 // Off unless the server has an ACME issuer for custom domains.

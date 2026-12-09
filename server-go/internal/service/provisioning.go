@@ -51,6 +51,7 @@ type ProvisioningService struct {
 	documentDBEnabled bool
 	// schemaAlerts records a platform schema the reconcile left for an operator (EXC-821); nil only logs.
 	schemaAlerts *AlertingService
+	mysqlCreationClosed bool // no MySQL operator: new MySQL projects are refused, existing ones still looked after
 	// queryStats is the slowqueries feature: new MySQL projects are granted
 	// their digests at creation (EXC-654).
 	queryStats bool
@@ -719,8 +720,7 @@ func (s *ProvisioningService) prepareProvisioning(ctx context.Context, req *doma
 	if err := validateProvisioningRequest(*req); err != nil {
 		return nil, nil, config.TierConfig{}, err
 	}
-	// An engine this platform does not create (MySQL with its feature off)
-	// is refused before any row, credential or capacity is touched.
+	// An engine this platform does not create is refused before any row, credential or capacity is touched.
 	if !s.creates(req.DBType) {
 		return nil, nil, config.TierConfig{}, fmt.Errorf("unsupported database type: %s", req.DBType)
 	}

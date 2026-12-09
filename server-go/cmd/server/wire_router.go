@@ -85,6 +85,8 @@ func serveConfigAt(cfg config.AppConfig, flags features.Flags, now func() time.T
 		SupportEmail string `json:"supportEmail,omitempty"`
 		// SingleHost is true on a Docker/Podman install, which runs one copy of each database (ADR 0038).
 		SingleHost bool `json:"singleHost,omitempty"`
+		// MySQL is whether new MySQL projects may be created here, so Studio offers the engine only then.
+		MySQL bool `json:"mysql"`
 		// Functions is false on an install with no function runtime, so Studio says so instead of offering a deploy (EXC-965).
 		Functions bool `json:"functions"`
 		// StandbyMaxMinutes is the longest an app may keep its old copies warm after a blue-green switch (EXC-918).
@@ -95,7 +97,7 @@ func serveConfigAt(cfg config.AppConfig, flags features.Flags, now func() time.T
 			SiteGitBuilds: cfg.SiteGitBuildsOn(),
 			CustomDomains: customDomainsOn(cfg), SiteCustomDomains: cfg.SitesCustomDomainsAvailable(), Features: reportedFeatures(cfg, features.Snapshot(r.Context(), flags)),
 			APIURL: strings.TrimRight(cfg.PublicBaseURL, "/"), AdminHost: cfg.AdminHost, AdminConsole: !cfg.AdminConsoleDisabled(), SupportEmail: cfg.SupportEmail,
-			SingleHost: cfg.ProvisionerMode == singleHostMode, Functions: cfg.FunctionsAvailable(), StandbyMaxMinutes: standbyMaxMinutes(cfg)}
+			SingleHost: cfg.ProvisionerMode == singleHostMode, MySQL: cfg.MySQLCreationOn(), Functions: cfg.FunctionsAvailable(), StandbyMaxMinutes: standbyMaxMinutes(cfg)}
 		if features.Enabled(r.Context(), flags, features.Credits) {
 			body.Credits = &creditTermsBody{TermsVersion: cfg.Credits.TermsVersion, TermsURL: cfg.Credits.TermsURL, BillingStartsAt: announcedBillingStart(cfg, now())}
 		}
@@ -203,7 +205,7 @@ func buildRouter(cfg config.AppConfig, sqlStore routerStores, store storage.Inst
 		http.HandlerFunc(d.capDeps.serveCapacity))).ServeHTTP)
 
 	mountProvisioningRoutes(r, sqlStore, store, d)
-	mountSimpleAuthRoutes(r, sqlStore, store, d)
+	mountSimpleAuthRoutes(r, sqlStore, store, d, cfg.MySQLCreationOn())
 	mountAuthRoutes(r, d)
 	mountTrustRoutes(r, d)
 	mountOrgAndAdminRoutes(r, cfg, d)

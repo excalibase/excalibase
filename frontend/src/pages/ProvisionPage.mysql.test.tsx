@@ -16,10 +16,10 @@ vi.mock('react-router-dom', async () => {
 
 const MYSQL_CATALOG = { defaultVersion: '8.4.10', versions: [{ version: '8.4.10' }, { version: '8.4.9' }] };
 
-function renderPage() {
+function renderPage(mysql = true) {
   vi.mocked(listMyOrgs).mockResolvedValue([{ id: 'org-1', name: 'Acme', slug: 'acme', tier: 'FREE', ownerId: 'u1' }]);
   vi.mocked(api.get).mockImplementation((url: string) => {
-    if (url === '/config') return Promise.resolve({ data: { deploymentMode: 'cloud', features: {} } } as never);
+    if (url === '/config') return Promise.resolve({ data: { deploymentMode: 'cloud', mysql, features: {} } } as never);
     if (url === '/postgres/catalog') return Promise.resolve({ data: { majors: [] } } as never);
     if (url === '/mysql/catalog') return Promise.resolve({ data: MYSQL_CATALOG } as never);
     if (url === '/tiers') {
@@ -41,6 +41,14 @@ function renderPage() {
 // ADR 0041: MySQL projects on MOCO.
 describe('ProvisionPage — MySQL', () => {
   beforeEach(() => vi.clearAllMocks());
+
+  test('there is no MySQL card where the server creates no MySQL', async () => {
+    renderPage(false);
+    await screen.findByTestId('engine-POSTGRESQL');
+    await vi.waitFor(() => expect(api.get).toHaveBeenCalledWith('/config'));
+    expect(screen.queryByTestId('engine-MYSQL')).not.toBeInTheDocument();
+    expect(api.get).not.toHaveBeenCalledWith('/mysql/catalog');
+  });
 
   test('it creates a MySQL project on the version chosen', async () => {
     renderPage();

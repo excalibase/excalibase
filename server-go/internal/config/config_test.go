@@ -313,3 +313,21 @@ func TestShutdownDrainDelayFromEnv(t *testing.T) {
 		t.Fatalf("drain delay = %v, want 8s", got)
 	}
 }
+
+// EXC-902: with FEATURE_MYSQL gone, new MySQL projects are offered where MOCO is
+// installed (Kubernetes) and always on a single host, which runs its own.
+func TestMySQLCreationOn(t *testing.T) {
+	cases := map[string]struct {
+		cfg  AppConfig
+		want bool
+	}{
+		"kubernetes without the operator": {AppConfig{ProvisionerMode: "k8s"}, false},
+		"kubernetes with the operator":    {AppConfig{ProvisionerMode: "k8s", MySQLEnabled: true}, true},
+		"single host":                     {AppConfig{ProvisionerMode: "docker"}, true},
+	}
+	for name, tc := range cases {
+		if got := tc.cfg.MySQLCreationOn(); got != tc.want {
+			t.Errorf("%s: MySQLCreationOn = %v, want %v", name, got, tc.want)
+		}
+	}
+}

@@ -10,7 +10,7 @@ import { usePostgresCatalog, findMajor, type PostgresMajor } from '../api/postgr
 import { PostgresVersionPicker } from '../components/PostgresVersionPicker';
 import { MySQLVersionPicker } from '../components/MySQLVersionPicker';
 import { useMySQLCatalog } from '../api/mysqlCatalog';
-import { useFeatureEnabled, useSingleHost } from '../hooks/useDeploymentMode';
+import { useFeatureEnabled, useMySQLOffered, useSingleHost } from '../hooks/useDeploymentMode';
 import type { DatabaseSettings } from '../types';
 import { DOCUMENTDB_LABEL } from '../utils/engine';
 import { serverErrorMessage } from '../utils/serverError';
@@ -138,7 +138,8 @@ export function ProvisionPage() {
   const [postgresVersion, setPostgresVersion] = useState('');
   const [documentDb, setDocumentDb] = useState(false);
   const [mysqlVersion, setMysqlVersion] = useState('');
-  const mysqlCatalog = useMySQLCatalog();
+  const mysqlOffered = useMySQLOffered();
+  const mysqlCatalog = useMySQLCatalog(mysqlOffered);
   // The plan budget charges every copy in full, so it makes copies the database's own choice too (EXC-901).
   const { enabled: haOn } = useFeatureEnabled('dbha');
   const { enabled: budgetOn } = useFeatureEnabled('planbudget');
@@ -155,7 +156,7 @@ export function ProvisionPage() {
   const documentDbClosed = catalog.data && !catalog.data.majors.some((entry) => entry.documentDb)
     ? catalog.data.majors[0]?.documentDbUnavailableReason ?? 'DocumentDB is not available on this platform.'
     : null;
-  const engines = ENGINES.map((card) => {
+  const engines = ENGINES.filter(({ engine: option }) => option !== 'MYSQL' || mysqlOffered).map((card) => {
     if (card.engine === 'DOCUMENTDB' && documentDbClosed) return { ...card, desc: documentDbClosed, disabled: true };
     return card;
   });

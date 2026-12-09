@@ -7,6 +7,7 @@ import { usePostgresCatalog, findMajor } from '../api/postgresCatalog';
 import { PostgresVersionPicker } from '../components/PostgresVersionPicker';
 import { MySQLVersionPicker } from '../components/MySQLVersionPicker';
 import { useMySQLCatalog } from '../api/mysqlCatalog';
+import { useMySQLOffered } from '../hooks/useDeploymentMode';
 import type { DatabaseSettings } from '../types';
 import { apiErrorMessage } from '../api/apps';
 import { DOCUMENTDB_LABEL } from '../utils/engine';
@@ -43,7 +44,8 @@ export function AddDatabasePage({ headless = false }: { readonly headless?: bool
   const { data: project } = useInstance(projectId);
   const catalog = usePostgresCatalog();
   const addDatabase = useAddDatabase(projectId);
-  const mysqlCatalog = useMySQLCatalog();
+  const mysqlOffered = useMySQLOffered();
+  const mysqlCatalog = useMySQLCatalog(mysqlOffered);
   const [mysqlVersion, setMysqlVersion] = useState('');
 
   const [engine, setEngine] = useState<Engine>('POSTGRESQL');
@@ -147,7 +149,7 @@ export function AddDatabasePage({ headless = false }: { readonly headless?: bool
         </div>
       )}
       <div className="grid grid-cols-2 gap-3">
-        {ENGINES.map(({ engine: option, icon, label, desc }) => (
+        {ENGINES.filter(({ engine: option }) => option !== 'MYSQL' || mysqlOffered).map(({ engine: option, icon, label, desc }) => (
           <button key={option} type="button" onClick={() => chooseEngine(option)} aria-pressed={engine === option}
             data-testid={`add-engine-${option}`}
             className={`p-4 rounded-xl border-2 text-left transition-all ${tileClass(engine === option)}`}

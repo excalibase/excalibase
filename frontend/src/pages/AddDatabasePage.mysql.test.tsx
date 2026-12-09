@@ -12,13 +12,13 @@ vi.mock('react-router-dom', async () => {
   return { ...actual, useNavigate: () => vi.fn() };
 });
 
-function stub() {
+function stub(mysql = true) {
   vi.mocked(api.get).mockImplementation((url: string) => {
     const answers: Record<string, unknown> = {
       '/provision/proj-1': { projectId: 'proj-1', status: 'ACTIVE', noDatabase: true, canAddDatabase: true },
       '/postgres/catalog': { majors: [{ major: '17', available: true, documentDb: true }] },
       '/mysql/catalog': { defaultVersion: '8.4.10', versions: [{ version: '8.4.10' }, { version: '8.4.9' }] },
-      '/config': { deploymentMode: 'cloud', features: {} },
+      '/config': { deploymentMode: 'cloud', mysql, features: {} },
     };
     return url in answers ? Promise.resolve({ data: answers[url] } as never) : Promise.reject(new Error(url));
   });
@@ -54,5 +54,14 @@ describe('AddDatabasePage MySQL', () => {
     await waitFor(() => expect(api.post).toHaveBeenCalledWith(
       '/provision/proj-1/database', { databaseType: 'MYSQL', mysqlVersion: '8.4.9' }, expect.anything(),
     ));
+  });
+
+  test('offers no MySQL where the server creates none, and never asks for its catalogue', async () => {
+    stub(false);
+    renderPage();
+    await screen.findByTestId('add-engine-POSTGRESQL');
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/config'));
+    expect(screen.queryByTestId('add-engine-MYSQL')).not.toBeInTheDocument();
+    expect(api.get).not.toHaveBeenCalledWith('/mysql/catalog');
   });
 });

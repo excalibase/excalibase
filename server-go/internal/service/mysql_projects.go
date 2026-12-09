@@ -152,9 +152,16 @@ func (s *ProvisioningService) MySQLWorkReader() MySQLWorkReader {
 
 // creates reports whether a new database of this engine may be created.
 func (s *ProvisioningService) creates(dbType domain.DatabaseType) bool {
+	if dbType == domain.MySQL && s.mysqlCreationClosed {
+		return false
+	}
 	_, ok := s.factory.Get(dbType)
 	return ok
 }
+
+// CloseMySQLCreation refuses new MySQL projects, for an installation without
+// the MySQL operator.
+func (s *ProvisioningService) CloseMySQLCreation() { s.mysqlCreationClosed = true }
 
 // requirePostgres refuses a Postgres-only cluster operation on any other engine.
 func requirePostgres(inst *domain.DatabaseInstance) error {
