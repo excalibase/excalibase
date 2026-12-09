@@ -35,6 +35,7 @@ var (
 	// A script with its own transaction control or a procedure call may keep
 	// part of its work when a later statement times out, or leave its
 	// transaction aborted; a false match only means no retry.
+	dollarQuoteTag   = regexp.MustCompile(`\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$`)
 	keepsPartialWork = regexp.MustCompile(`(?i)\b(?:begin|start\s+transaction|commit|end|rollback|abort|savepoint|call|do)\b`)
 )
 
@@ -118,4 +119,39 @@ func setsOwnMySQLLockTimeout(query string) bool { return ownMySQLLockTimeout.Mat
 // lockWaitSeconds is MySQL's lock wait for d: whole seconds, at least one.
 func lockWaitSeconds(d time.Duration) int {
 	return max(1, int(math.Ceil(d.Seconds())))
+}
+
+var transactionControlWord = regexp.MustCompile(`(?i)^(?:begin|start|commit|end|rollback|abort|savepoint|release)\b`)
+
+// HasTransactionControl is a script with a statement of its own that begins, ends or splits a transaction
+// (BEGIN, START TRANSACTION, COMMIT, END, ROLLBACK, ABORT, SAVEPOINT, RELEASE). Comments, strings and
+// dollar-quoted bodies are set aside, so a CASE ... END or a function body does not count.
+func HasTransactionControl(script string) bool {
+	bare := stripDollarQuoted(sqlCommentsAndStrings.ReplaceAllString(script, " "))
+	for _, statement := range strings.Split(bare, ";") {
+		if transactionControlWord.MatchString(strings.TrimSpace(statement)) {
+			return true
+		}
+	}
+	return false
+}
+
+// stripDollarQuoted blanks every $tag$ ... $tag$ body; an unclosed one runs to the end.
+func stripDollarQuoted(script string) string {
+	var out strings.Builder
+	for {
+		open := dollarQuoteTag.FindStringIndex(script)
+		if open == nil {
+			out.WriteString(script)
+			return out.String()
+		}
+		out.WriteString(script[:open[0]])
+		out.WriteString(" ")
+		rest := script[open[1]:]
+		end := strings.Index(rest, script[open[0]:open[1]])
+		if end < 0 {
+			return out.String()
+		}
+		script = rest[end+open[1]-open[0]:]
+	}
 }

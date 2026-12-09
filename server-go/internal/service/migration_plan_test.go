@@ -97,3 +97,19 @@ func TestPlanMigrations_RefusesAVersionlessOrRepeatedOrEmptyItem(t *testing.T) {
 		}
 	}
 }
+
+func TestPlanMigrations_ReadsAVersionWithoutItsSpaces(t *testing.T) {
+	svc := planService(t, appliedRecord("V1", "CREATE TABLE a (id int)"))
+	items, err := svc.PlanMigrations(context.Background(), migPlanProject, []domain.MigrationRequest{{Version: " V1 ", SQL: "CREATE TABLE a (id int)"}})
+	if err != nil || items[0].State != domain.MigrationApplied || items[0].Version != "V1" {
+		t.Fatalf("items=%+v err=%v", items, err)
+	}
+}
+
+func TestPlanMigrations_RefusesAScriptWithTransactionControl(t *testing.T) {
+	svc := planService(t)
+	_, err := svc.PlanMigrations(context.Background(), migPlanProject, []domain.MigrationRequest{{Version: "V1", SQL: "CREATE TABLE a (id int); COMMIT"}})
+	if !errors.Is(err, ErrMigrationInvalid) {
+		t.Fatalf("err = %v, want ErrMigrationInvalid", err)
+	}
+}

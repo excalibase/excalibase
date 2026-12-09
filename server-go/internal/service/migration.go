@@ -18,13 +18,14 @@ import (
 )
 
 type MigrationService struct {
-	store     storage.InstanceStore
-	vault     vaultclient.VaultClient
-	history   *MigrationHistory
-	overrides dsnOverrides
-	now       func() time.Time
-	queueWait time.Duration
-	locks     schema.LockPolicy
+	store         storage.InstanceStore
+	vault         vaultclient.VaultClient
+	history       *MigrationHistory
+	overrides     dsnOverrides
+	now           func() time.Time
+	queueWait     time.Duration
+	recordBackoff time.Duration
+	locks         schema.LockPolicy
 	// offersBackfill says whether the batched backfill is on, so advice only offers what can be used (EXC-973); optional.
 	offersBackfill func() bool
 }
@@ -49,12 +50,13 @@ type dsnOverrides struct {
 
 func NewMigrationService(store storage.InstanceStore, vault vaultclient.VaultClient, history *MigrationHistory) *MigrationService {
 	return &MigrationService{
-		store:     store,
-		vault:     vault,
-		history:   history,
-		now:       time.Now,
-		queueWait: migrationQueueWait,
-		locks:     schema.DefaultLockPolicy(),
+		store:         store,
+		vault:         vault,
+		history:       history,
+		now:           time.Now,
+		queueWait:     migrationQueueWait,
+		recordBackoff: recordWait,
+		locks:         schema.DefaultLockPolicy(),
 		overrides: dsnOverrides{
 			host:    os.Getenv("SCHEMA_DB_HOST"),
 			port:    os.Getenv("SCHEMA_DB_PORT"),
@@ -109,6 +111,14 @@ func (s *MigrationService) openTenantDB(inst *domain.DatabaseInstance) (*sql.DB,
 // version is already applied (ErrMigrationApplied) or was applied with other SQL (ErrMigrationDrift); a failed run is
 // rolled back by the database and kept as a FAILED record, which holds no version.
 func (s *MigrationService) ApplyMigration(ctx context.Context, projectID string, req domain.MigrationRequest) (*domain.MigrationRecord, error) {
+	version, err := normalizeVersion(req.Version)
+	if err != nil {
+		return nil, err
+	}
+	req.Version = version
+	if err := refuseTransactionControl(req.Version, req.SQL); err != nil {
+		return nil, err
+	}
 	inst, err := s.store.FindByProjectID(projectID)
 	if err != nil || inst == nil {
 		return nil, fmt.Errorf(errProjectNotFoundFmt, projectID)
@@ -158,11 +168,30 @@ func (s *MigrationService) ApplyMigration(ctx context.Context, projectID string,
 	}
 	settleRecord(record, execErr, now)
 
-	if err := s.history.Record(ctx, now, record); err != nil {
-		log.Printf("WARN: migration record for %s not saved: %v", projectID, err)
+	if err := s.recordWithRetry(ctx, now, record); err != nil {
+		log.Printf("ERROR: migration %q of %s ran (%s) but its record was not saved: %v", req.Version, projectID, record.Status, err)
+		if record.Status == migrationStatusApplied {
+			return nil, fmt.Errorf("%w: version %q, checksum %s; do not run it again", ErrMigrationNotRecorded, req.Version, record.Checksum)
+		}
 	}
 
 	return record, nil
+}
+
+// recordWithRetry saves the record on a context the caller cannot cancel, a few times with a growing wait: it runs
+// under the migration lock, and a migration that ran must not be left out of the history.
+func (s *MigrationService) recordWithRetry(ctx context.Context, now time.Time, record *domain.MigrationRecord) error {
+	detached := context.WithoutCancel(ctx)
+	wait := s.recordBackoff
+	var err error
+	for attempt := 0; attempt < recordAttempts; attempt++ {
+		if err = s.history.Record(detached, now, record); err == nil {
+			return nil
+		}
+		time.Sleep(wait)
+		wait *= 2
+	}
+	return err
 }
 
 func settleRecord(record *domain.MigrationRecord, execErr error, now time.Time) {

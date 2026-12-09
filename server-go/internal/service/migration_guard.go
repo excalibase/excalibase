@@ -12,14 +12,16 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/schema"
 	"github.com/lib/pq"
 )
 
 var (
-	ErrMigrationApplied = errors.New("migration version already applied")
-	ErrMigrationDrift   = errors.New("migration version was applied with different SQL")
-	ErrMigrationBusy    = errors.New("another migration is running on this database")
-	ErrMigrationInvalid = errors.New("invalid migration")
+	ErrMigrationApplied     = errors.New("migration version already applied")
+	ErrMigrationDrift       = errors.New("migration version was applied with different SQL")
+	ErrMigrationBusy        = errors.New("another migration is running on this database")
+	ErrMigrationInvalid     = errors.New("invalid migration")
+	ErrMigrationNotRecorded = errors.New("migration applied but was not recorded")
 )
 
 const (
@@ -30,6 +32,8 @@ const (
 	migrationLockKey  = int64(0x6578632d6d6967)
 	lockNotAvailable  = "55P03"
 	releaseLockBudget = 5 * time.Second
+	recordAttempts    = 4
+	recordWait        = 200 * time.Millisecond
 )
 
 // migrationChecksum is the SHA-256 of the script. Records kept before EXC-266 hold its first 8 hex digits.
@@ -114,6 +118,7 @@ func (s *MigrationService) PlanMigrations(ctx context.Context, projectID string,
 	}
 	plan := make([]domain.MigrationPlanItem, 0, len(items))
 	for _, item := range items {
+		item.Version = strings.TrimSpace(item.Version)
 		entry := domain.MigrationPlanItem{Version: item.Version, Name: item.Name, Checksum: migrationChecksum(item.SQL), State: domain.MigrationPending}
 		if held := appliedVersion(history, item.Version); held != nil {
 			entry.AppliedAt = held.AppliedAt
@@ -129,10 +134,31 @@ func (s *MigrationService) PlanMigrations(ctx context.Context, projectID string,
 	return plan, nil
 }
 
+// refuseTransactionControl is why a versioned script may not run, or nil: a script that commits or rolls back by
+// itself can keep part of its work when it fails, and its version would then be free to run again.
+func refuseTransactionControl(version, script string) error {
+	if version != "" && schema.HasTransactionControl(script) {
+		return fmt.Errorf("%w: version %s has its own BEGIN, COMMIT, ROLLBACK or SAVEPOINT; a versioned migration runs as one transaction", ErrMigrationInvalid, version)
+	}
+	return nil
+}
+
+// normalizeVersion trims a version, so "V1" and "V1 " are one; a version of only spaces is refused.
+func normalizeVersion(raw string) (string, error) {
+	version := strings.TrimSpace(raw)
+	if raw != "" && version == "" {
+		return "", fmt.Errorf("%w: a version cannot be blank", ErrMigrationInvalid)
+	}
+	return version, nil
+}
+
 func validatePlan(items []domain.MigrationRequest) error {
 	seen := map[string]bool{}
 	for _, item := range items {
 		version := strings.TrimSpace(item.Version)
+		if err := refuseTransactionControl(version, item.SQL); err != nil {
+			return err
+		}
 		switch {
 		case version == "" || strings.TrimSpace(item.SQL) == "":
 			return fmt.Errorf("%w: every migration needs a version and sql", ErrMigrationInvalid)

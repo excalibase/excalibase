@@ -310,3 +310,24 @@ func TestPostgresLockMillisIsNeverZero(t *testing.T) {
 		}
 	}
 }
+
+func TestHasTransactionControl(t *testing.T) {
+	for script, want := range map[string]bool{
+		"CREATE TABLE a (id int); COMMIT":             true,
+		"begin; create table a (id int); end":         true,
+		"CREATE TABLE a (id int);\nROLLBACK;":         true,
+		"SAVEPOINT s; DROP TABLE a; ROLLBACK TO s":    true,
+		"START TRANSACTION; SELECT 1":                 true,
+		"ABORT":                                       true,
+		"RELEASE SAVEPOINT s":                         true,
+		"SELECT CASE WHEN a THEN 1 ELSE 2 END FROM t": false,
+		"INSERT INTO t VALUES ('commit; begin')":      false,
+		"-- commit;\nCREATE TABLE a (id int)":         false,
+		"CREATE FUNCTION f() RETURNS int AS $$ BEGIN RETURN 1; END; $$ LANGUAGE plpgsql": false,
+		"CREATE TABLE endings (begin_at int)":                                            false,
+	} {
+		if got := HasTransactionControl(script); got != want {
+			t.Errorf("%q: got %v want %v", script, got, want)
+		}
+	}
+}

@@ -48,3 +48,11 @@ func TestMigrationPending_AListWithoutAVersionIs400(t *testing.T) {
 		t.Fatalf("got %d %s", w.Code, w.Body.String())
 	}
 }
+
+func TestMigrationFailure_AnUnrecordedMigrationIs500AndSaysSo(t *testing.T) {
+	w := httptest.NewRecorder()
+	migrationFailure(w, fmt.Errorf("%w: version \"V1\", checksum abc123; do not run it again", service.ErrMigrationNotRecorded))
+	if w.Code != http.StatusInternalServerError || !strings.Contains(w.Body.String(), "applied but was not recorded") || !strings.Contains(w.Body.String(), "abc123") {
+		t.Fatalf("got %d %s", w.Code, w.Body.String())
+	}
+}

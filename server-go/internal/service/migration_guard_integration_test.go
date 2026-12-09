@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -157,18 +158,66 @@ func TestApplyMigration_ConcurrentAppliesOfOneVersionRunOnce(t *testing.T) {
 func TestApplyMigration_AMigrationQueuedTooLongIsRefusedAsBusy(t *testing.T) {
 	env := newGuardEnv(t)
 	env.svc.queueWait = 300 * time.Millisecond
-	started := make(chan struct{})
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		close(started)
-		_, _ = env.apply(t, "V1", "SELECT pg_sleep(3)")
-	}()
-	<-started
-	time.Sleep(500 * time.Millisecond)
-	_, err := env.apply(t, "V2", "CREATE TABLE b (id int)")
+	holder, err := env.app.Conn(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer holder.Close()
+	if _, err := holder.ExecContext(context.Background(), "SELECT pg_advisory_lock($1)", migrationLockKey); err != nil {
+		t.Fatal(err)
+	}
+	_, err = env.apply(t, "V2", "CREATE TABLE b (id int)")
 	if !errors.Is(err, ErrMigrationBusy) {
 		t.Fatalf("err = %v, want ErrMigrationBusy", err)
 	}
-	<-done
+	if _, err := holder.ExecContext(context.Background(), "SELECT pg_advisory_unlock($1)", migrationLockKey); err != nil {
+		t.Fatal(err)
+	}
+}
+
+type refusingInsertStore struct{ MigrationHistoryStore }
+
+func (refusingInsertStore) Insert(context.Context, domain.MigrationRecord) (bool, error) {
+	return false, errors.New("platform database is down")
+}
+
+func TestApplyMigration_AnAppliedMigrationThatCannotBeRecordedIsAnError(t *testing.T) {
+	env := newGuardEnv(t)
+	env.svc.history = NewMigrationHistory(refusingInsertStore{NewMemoryMigrationHistoryStore()}, t.TempDir())
+	env.svc.recordBackoff = time.Millisecond
+	script := "CREATE TABLE kept (id int)"
+	rec, err := env.apply(t, "V1", script)
+	if !errors.Is(err, ErrMigrationNotRecorded) || rec != nil {
+		t.Fatalf("rec=%+v err=%v, want ErrMigrationNotRecorded", rec, err)
+	}
+	if !strings.Contains(err.Error(), migrationChecksum(script)) {
+		t.Errorf("the error must name the checksum: %v", err)
+	}
+	if env.rowCount(t, "kept") != 0 {
+		t.Error("the table is there, as the error says it applied")
+	}
+}
+
+func TestApplyMigration_AScriptWithItsOwnCommitIsRefusedAndRunsNothing(t *testing.T) {
+	env := newGuardEnv(t)
+	_, err := env.apply(t, "V3", "CREATE TABLE a (id int); COMMIT; INSERT INTO nowhere VALUES (1)")
+	if !errors.Is(err, ErrMigrationInvalid) {
+		t.Fatalf("err = %v, want ErrMigrationInvalid", err)
+	}
+	if _, qErr := env.app.Exec("SELECT 1 FROM a"); qErr == nil {
+		t.Error("a refused script ran")
+	}
+}
+
+func TestApplyMigration_AVersionWithSpacesIsTheSameVersion(t *testing.T) {
+	env := newGuardEnv(t)
+	if _, err := env.apply(t, "V1", "CREATE TABLE a (id int)"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.apply(t, "V1 ", "CREATE TABLE a (id int)"); !errors.Is(err, ErrMigrationApplied) {
+		t.Fatalf("err = %v, want ErrMigrationApplied", err)
+	}
+	if _, err := env.apply(t, "   ", "SELECT 1"); !errors.Is(err, ErrMigrationInvalid) {
+		t.Fatalf("a blank version: err = %v, want ErrMigrationInvalid", err)
+	}
 }
