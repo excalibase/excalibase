@@ -327,8 +327,7 @@ func (h *ProvisioningHandler) Provision(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		orgreport.Resolved(r.Context(), req.OrgID)
-		if _, may := mayInOrg(r.Context(), h.orgStore, req.OrgID, user.ID, authz.DatabaseCreate); !may {
-			httpError(w, "insufficient org role to create a project (owner/admin required)", http.StatusForbidden)
+		if !mayCreateInOrg(w, r, h.orgStore, req.OrgID, user.ID, authz.DatabaseCreate) {
 			return
 		}
 	}

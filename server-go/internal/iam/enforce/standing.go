@@ -1,0 +1,161 @@
+package enforce
+
+import (
+	"context"
+	"errors"
+	"sync"
+
+	"github.com/excalibase/provisioning-poc/internal/authz"
+	"github.com/excalibase/provisioning-poc/internal/iam"
+	"github.com/excalibase/provisioning-poc/internal/iam/decision"
+	"github.com/excalibase/provisioning-poc/internal/iam/policyctx"
+)
+
+var errNoGrantSource = errors.New("no store to read the policies from")
+
+// grantReader reads one person's grants in one org. A failed read is an error, never a shorter list.
+type grantReader func(ctx context.Context, orgID, userID string) ([]iam.Grant, error)
+
+// loadGrants reads the person's attachments in the org through the gate's own cache of documents.
+func (g *Gate) loadGrants(ctx context.Context, orgID, userID string) ([]iam.Grant, error) {
+	if g.grants == nil || orgID == "" || userID == "" {
+		return nil, errNoGrantSource
+	}
+	grants, err := iam.LoadGrants(ctx, g.grants, g.cache, orgID, userID)
+	if err == nil && ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	return grants, err
+}
+
+// ForProject is the person's standing on one project; see policyctx.Checker.
+func (g *Gate) ForProject(ctx context.Context, userID, projectID string) policyctx.Standing {
+	return g.standingOf(ctx, userID, g.projectResolver(projectID), g.loadGrants)
+}
+
+// ForOrg is the person's standing on the org itself; see policyctx.Checker.
+func (g *Gate) ForOrg(ctx context.Context, userID, orgID string) policyctx.Standing {
+	return g.standingOf(ctx, userID, func(context.Context) decision.Resource { return decision.OrgResource(orgID) }, g.loadGrants)
+}
+
+func (g *Gate) projectResolver(projectID string) func(context.Context) decision.Resource {
+	return func(ctx context.Context) decision.Resource {
+		if g.directory == nil {
+			return decision.Resource{Kind: decision.KindUnresolved, Unavailable: true}
+		}
+		return decision.ResolveProject(ctx, g.directory, projectID)
+	}
+}
+
+// requestReads is the checker of one request: everything one request reads about one person's grants is read
+// once, whether the gate or a gate below it asks first.
+type requestReads struct {
+	*Gate
+	mu     sync.Mutex
+	grants map[string]*grantsRead
+}
+
+type grantsRead struct {
+	once   sync.Once
+	grants []iam.Grant
+	err    error
+}
+
+func newRequestReads(gate *Gate) *requestReads {
+	return &requestReads{Gate: gate, grants: map[string]*grantsRead{}}
+}
+
+// load is the grants of the person in the org, read on first use.
+func (q *requestReads) load(ctx context.Context, orgID, userID string) ([]iam.Grant, error) {
+	key := orgID + "\x00" + userID
+	q.mu.Lock()
+	read := q.grants[key]
+	if read == nil {
+		read = &grantsRead{}
+		q.grants[key] = read
+	}
+	q.mu.Unlock()
+	read.once.Do(func() { read.grants, read.err = q.Gate.loadGrants(ctx, orgID, userID) })
+	return read.grants, read.err
+}
+
+// ForProject is the person's standing on one project, over the reads this request already made.
+func (q *requestReads) ForProject(ctx context.Context, userID, projectID string) policyctx.Standing {
+	return q.standingOf(ctx, userID, q.projectResolver(projectID), q.load)
+}
+
+// ForOrg is the person's standing on the org, over the reads this request already made.
+func (q *requestReads) ForOrg(ctx context.Context, userID, orgID string) policyctx.Standing {
+	return q.standingOf(ctx, userID, func(context.Context) decision.Resource { return decision.OrgResource(orgID) }, q.load)
+}
+
+// standing is one person's grants on one resource, read once on first use.
+type standing struct {
+	ctx      context.Context
+	timeout  func() (context.Context, context.CancelFunc)
+	userID   string
+	resolve  func(context.Context) decision.Resource
+	load     grantReader
+	once     sync.Once
+	resource decision.Resource
+	grants   []iam.Grant
+	err      error
+}
+
+func (g *Gate) standingOf(ctx context.Context, userID string, resolve func(context.Context) decision.Resource, load grantReader) *standing {
+	return &standing{ctx: ctx, userID: userID, resolve: resolve, load: load,
+		timeout: func() (context.Context, context.CancelFunc) { return context.WithTimeout(ctx, g.timeout) }}
+}
+
+func (s *standing) read() {
+	s.once.Do(func() {
+		ctx, cancel := s.timeout()
+		defer cancel()
+		s.resource = s.resolve(ctx)
+		switch {
+		case s.resource.Unavailable || ctx.Err() != nil:
+			s.err = policyctx.ErrUnreadable
+		case s.resource.Kind == decision.KindUnresolved:
+			return
+		default:
+			if s.grants, s.err = s.load(ctx, s.resource.OrgID, s.userID); s.err != nil {
+				s.err = policyctx.ErrUnreadable
+			}
+		}
+	})
+}
+
+// Member implements policyctx.Standing.
+func (s *standing) Member() (bool, error) {
+	s.read()
+	if s.err != nil {
+		return false, s.err
+	}
+	return s.resource.Kind != decision.KindUnresolved && decision.Reaches(s.grants, s.resource), nil
+}
+
+// May implements policyctx.Standing.
+func (s *standing) May(action authz.Action) bool {
+	if member, err := s.Member(); err != nil || !member {
+		return false
+	}
+	name := s.resource.Name
+	if s.resource.Kind == decision.KindProject {
+		var pinned bool
+		if name, pinned = decision.ScopedName(s.resource, action); !pinned {
+			return false
+		}
+	}
+	return iam.Decide(s.grants, action, name).Allowed
+}
+
+// Role implements policyctx.Standing.
+func (s *standing) Role() string {
+	if member, err := s.Member(); err != nil || !member {
+		return ""
+	}
+	if role := iam.ManagedRoleOf(s.grants); role != "" {
+		return role
+	}
+	return policyctx.RoleCustom
+}

@@ -39,7 +39,7 @@ var roleReadsAllowed = map[string]string{
 
 	"internal/handler:AIActivityHandler.mayRevokeMembersToken": "compares two members: only an owner revokes an owner's or admin's token",
 	"internal/handler:OrgHandler.UpdateOrgMemberRole":          whyRoleName,
-	"internal/handler:ProjectRightsHandler.Get":                "reports canDelete and canAdminister to Studio from the role until phase 7",
+	"internal/handler:rightsOf":                                "reports canDelete and canAdminister to Studio from the role until the policies decide",
 	"internal/handler:isValidOrgRole":                          whyRoleName,
 
 	"internal/iam/membership:GrantsOf":       "the one place a membership row's role becomes grants",
@@ -52,7 +52,7 @@ var roleReadsAllowed = map[string]string{
 	"internal/middleware:ProjectAccess.May":         "answers an action through the role until policies do",
 	"internal/middleware:ProjectAccess.MemberRole":  "gives the rights endpoint the stored role it still reports",
 	"internal/middleware:ProjectAccess.RoleAtLeast": whyLadder,
-	"internal/middleware:gateProjectRole":           "the route gate holds the row's role",
+	"internal/middleware:holdsRung":                 "the route gate holds the row's role; while the policies decide it passes what the enforcing gate allowed",
 
 	"internal/routepolicy:const roleOwner":                            whyTable,
 	"internal/routepolicy:const roleAdmin":                            whyTable,

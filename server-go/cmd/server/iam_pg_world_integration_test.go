@@ -19,6 +19,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/edgefn"
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/handler"
+	"github.com/excalibase/provisioning-poc/internal/iam/enforce"
 	"github.com/excalibase/provisioning-poc/internal/iam/shadow"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
@@ -38,7 +39,15 @@ type pgWorld struct {
 	check   *shadow.Shadow
 	sink    *shadowSink
 	keys    *switchedFlags
+	enforce *switchedEnforce
 	persons map[string]*pgPerson
+}
+
+// switchedEnforce turns FEATURE_IAMENFORCE on and off between requests.
+type switchedEnforce struct{ on atomic.Bool }
+
+func (s *switchedEnforce) Enabled(_ context.Context, feature features.Feature) bool {
+	return feature == features.IAMEnforce && s.on.Load()
 }
 
 type pgPerson struct {
@@ -63,7 +72,7 @@ func newPGWorld(t *testing.T) *pgWorld {
 	t.Helper()
 	silenceRecovererStacks(t)
 	store := pgstore.New(t)
-	world := &pgWorld{t: t, store: store, sink: &shadowSink{}, persons: map[string]*pgPerson{},
+	world := &pgWorld{t: t, store: store, sink: &shadowSink{}, persons: map[string]*pgPerson{}, enforce: &switchedEnforce{},
 		keys: &switchedFlags{rest: features.NewStatic(features.All()...)}}
 	world.check = shadow.New(shadow.Options{Flags: features.NewStatic(features.IAMShadow), Directory: store, Grants: store, Observe: world.sink.add})
 	t.Cleanup(world.check.Close)
@@ -90,6 +99,7 @@ func (w *pgWorld) deps() *handlerDeps {
 	deps.authHandler.SetAccessKeyFlags(w.keys)
 	deps.features = w.keys
 	deps.iamShadow = w.check
+	deps.iamEnforce = enforce.New(enforce.Options{Flags: w.enforce, Directory: store, Grants: store})
 	return deps
 }
 
