@@ -40,6 +40,8 @@ func perDatabasePaths(id string) map[string]struct{ method, path, suffix string 
 		"end users":        {http.MethodGet, projects + "/end-users/", ""},
 		"auth settings":    {http.MethodGet, projects + "/auth-settings/", ""},
 		"cors":             {http.MethodGet, projects + "/cors/", ""},
+		"ai activity":      {http.MethodGet, projects + "/ai-activity/", ""},
+		"ai token revoke":  {http.MethodDelete, projects + "/ai-activity/tokens/abc123", ""},
 		"schema":           {http.MethodGet, "/api/schema/" + id + "/tables", ""},
 		"backup":           {http.MethodGet, provision + "/backup/list", ""},
 		"monitoring":       {http.MethodGet, provision + "/metrics/current", ""},
@@ -116,6 +118,28 @@ func TestADenyOnOneDatabaseHoldsForItsStorageFunctionsAndAuthUnderEachSpelling(t
 		for name, request := range perDatabasePaths(spelling) {
 			if got := evaluate(t, twoDatabases(), source, userCaller, request.method, request.path); !got.Allowed {
 				t.Errorf("the other database's %s via %s was refused: %+v", name, spelling, got)
+			}
+		}
+	}
+}
+
+func TestAnAllowOnOneDatabaseReachesItsAiActivityUnderEachSpellingAndNotTheOthers(t *testing.T) {
+	source := &fakeSource{
+		byOrg: map[string][]iam.Attachment{testOrg: {{CustomID: "pol-ai", Version: 1, Scope: iam.ScopeAll}}},
+		docs: map[string]string{"pol-ai": `{"version":1,"statements":[{"effect":"allow","actions":["project:ListAiActivity","project:RevokeAiToken"],"resources":["project/` +
+			testProject + `/database/` + firstKey + `"]}]}`},
+	}
+	for _, name := range []string{"ai activity", "ai token revoke"} {
+		for _, spelling := range firstSpellings {
+			request := perDatabasePaths(spelling)[name]
+			if got := evaluate(t, twoDatabases(), source, userCaller, request.method, request.path); !got.Allowed {
+				t.Errorf("%s via %s was refused: %+v", name, spelling, got)
+			}
+		}
+		for _, spelling := range secondSpellings {
+			request := perDatabasePaths(spelling)[name]
+			if got := evaluate(t, twoDatabases(), source, userCaller, request.method, request.path); got.Allowed {
+				t.Errorf("the other database's %s via %s was allowed: %+v", name, spelling, got)
 			}
 		}
 	}

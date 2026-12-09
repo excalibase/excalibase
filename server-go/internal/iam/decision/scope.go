@@ -1,8 +1,6 @@
 package decision
 
 import (
-	"strings"
-
 	"github.com/excalibase/provisioning-poc/internal/authz"
 	"github.com/excalibase/provisioning-poc/internal/iam"
 	"github.com/excalibase/provisioning-poc/internal/routepolicy"
@@ -11,31 +9,41 @@ import (
 const (
 	databaseSegment = "/database/"
 	siteKind        = "site"
-	provisionPrefix = "/api/provision/"
+	projectsRoot    = "/api/projects/{projectId}"
+	orgMembersRoot  = "/api/orgs/{orgId}/projects/{projectId}/members/"
 )
 
-// containerServices are the services whose rows are about the project
-// container itself. Every other service is stored under the id the path
-// carries, which is a database key, and a container (prj-) can hold several
-// databases: those rows are named under their database,
-// project/{prj}/database/{key}/..., and a service nobody has classified yet is
-// one of them, which only fails closed.
-//
-// Stored per database key, from the tables:
-//
-//	database, backup, monitoring, documentdb: database_instances and its per-key tables (000001, 000008, 000065)
-//	function: edge_functions PRIMARY KEY (project_id, id), 000013:14,21
-//	storage:  storage_buckets UNIQUE (project_id, name), 000006:42,49
-//	auth:     project_auth_settings, project_auth_providers and project_auth_hooks reference database_instances, 000026:8, 000084:11, 000091:6
-//	app:      apps PRIMARY KEY (project_id, id), 000040:18,26
-//	site:     sites, project_id, 000076:6
-//	schema:   served only behind RequireProjectDatabase, which answers 409 to a prj- id
-var containerServices = map[string]bool{"project": true, "iam": true, "org": true, "billing": true}
+// containerRow names a route by its pattern and action.
+type containerRow struct {
+	pattern string
+	action  authz.Action
+}
 
-// storedPerDatabase is whether the row acts on one database. Every route under
-// /api/provision is keyed by the database, whatever its action's service says.
+// containerLevelRows is the whole list of rows about the project container itself,
+// each checked against its handler. Every other row with a project id is
+// stored under a database key, and a container (prj-) can hold several
+// databases, so it is named under its database, project/{prj}/database/{key}/...,
+// and only an id that pins one database can name it. A row nobody listed here
+// is one of those, which only fails closed.
+//
+//	projects/{id}/services, DELETE projects/{id}: ContainerProjectHandler.containerForCaller reads either id to its container
+//	projects/{id}/databases: ContainerDatabaseHandler.AddDatabase wants the container id and answers 409 to a database id
+//	projects/{id}/access/: ProjectRightsHandler.Get reads the caller's role on the project, not a database's data
+//	orgs/{org}/projects/{id}/members/...: OrgHandler checks {id} belongs to {org}; project_members is container-level
+var containerLevelRows = map[containerRow]bool{
+	{projectsRoot + "/services", authz.ProjectGet}:               true,
+	{projectsRoot, authz.ProjectDelete}:                          true,
+	{projectsRoot + "/access/", authz.ProjectGetAccess}:          true,
+	{projectsRoot + "/databases", authz.DatabaseCreate}:          true,
+	{orgMembersRoot, authz.IAMListMembers}:                       true,
+	{orgMembersRoot, authz.IAMManageProjectMembers}:              true,
+	{orgMembersRoot + "{userId}", authz.IAMManageProjectMembers}: true,
+}
+
+// storedPerDatabase is whether the row acts on one database: every row not on
+// the container list.
 func storedPerDatabase(row routepolicy.Row) bool {
-	return !containerServices[row.Action.Service()] || strings.HasPrefix(row.Pattern, provisionPrefix)
+	return !containerLevelRows[containerRow{row.Pattern, row.Action}]
 }
 
 // scopedToRow is the project resource named as the row needs it: under its

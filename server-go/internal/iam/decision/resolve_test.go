@@ -9,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/excalibase/provisioning-poc/internal/authz"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/routepolicy"
 	"github.com/excalibase/provisioning-poc/internal/storage"
@@ -221,7 +220,7 @@ func TestEveryRowResolvesItsResource(t *testing.T) {
 		if row.Auth != routepolicy.AuthSession || row.Param == routepolicy.ParamNone {
 			continue
 		}
-		resource, path := resolveSample(t, key, containerOf(row))
+		resource, path := resolveSample(t, key, containerOf(key))
 		if resource.Kind == KindUnresolved {
 			t.Errorf("%s %s did not resolve (%+v)", key.Method, key.Pattern, resource)
 			continue
@@ -232,13 +231,36 @@ func TestEveryRowResolvesItsResource(t *testing.T) {
 	}
 }
 
-// containerRowService is written by hand, from the handlers: only these
-// services, and adding a database, are served for a project container's id.
-var containerRowService = map[string]bool{"project": true, "iam": true, "org": true, "billing": true}
+// containerRows is written by hand, from the handlers, as method and pattern:
+// the only rows served for a project container's id (ContainerProjectHandler
+// resolves either id to the container; the access and member rows read only
+// the project's role and members). Nothing derives it from the resolver.
+var containerRows = map[string]bool{
+	"GET /api/projects/{projectId}/services":                         true,
+	"DELETE /api/projects/{projectId}":                               true,
+	"GET /api/projects/{projectId}/access/":                          true,
+	"POST /api/projects/{projectId}/databases":                       true,
+	"GET /api/orgs/{orgId}/projects/{projectId}/members/":            true,
+	"POST /api/orgs/{orgId}/projects/{projectId}/members/":           true,
+	"PATCH /api/orgs/{orgId}/projects/{projectId}/members/{userId}":  true,
+	"DELETE /api/orgs/{orgId}/projects/{projectId}/members/{userId}": true,
+}
 
-func containerOf(row routepolicy.Row) bool {
-	return containerRowService[row.Action.Service()] && !strings.HasPrefix(row.Pattern, "/api/provision/") ||
-		row.Action == authz.DatabaseCreate
+func containerOf(key routepolicy.Key) bool {
+	return containerRows[key.Method+" "+key.Pattern]
+}
+
+func TestEveryContainerRowIsARealRoute(t *testing.T) {
+	index, err := routepolicy.Index()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name := range containerRows {
+		method, pattern, _ := strings.Cut(name, " ")
+		if _, found := index[routepolicy.Key{Method: method, Pattern: pattern}]; !found {
+			t.Errorf("%s is not a route", name)
+		}
+	}
 }
 
 func resolveSample(t *testing.T, key routepolicy.Key, byContainerID bool) (Resource, string) {
@@ -261,7 +283,7 @@ func TestNoPerDatabaseRowResolvesByTheContainerId(t *testing.T) {
 	}
 	checked := 0
 	for key, row := range index {
-		if row.Auth != routepolicy.AuthSession || row.Param != routepolicy.ParamProject || containerOf(row) {
+		if row.Auth != routepolicy.AuthSession || row.Param != routepolicy.ParamProject || containerOf(key) {
 			continue
 		}
 		checked++
