@@ -99,6 +99,9 @@ files.{$EXCALIBASE_DOMAIN} {
 	}
 }
 
+# The S3 endpoint (EXC-630): one file, present only when init.sh --s3 wrote it.
+import /etc/caddy/s3/*.caddy
+
 # Apps (EXC-575): one file per app, written by provisioning when an app is
 # deployed, paused, given a domain or deleted.
 import /etc/caddy/apps/*.caddy

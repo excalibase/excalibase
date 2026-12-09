@@ -6,7 +6,7 @@
 #   ./init.sh --domain example.com --admin-email you@example.com [--engine docker|podman] [--manual-unseal]
 #             [--apps] [--app-domain apps.example.com] [--app-sandbox runsc|none] [--documentdb] [--host-metrics]
 #             [--host-logs | --host-logs-s3] [--log-drains]
-#             [--auth-hooks] [--no-host-firewall] [--app-userns auto|per-app|shared]
+#             [--auth-hooks] [--s3] [--no-host-firewall] [--app-userns auto|per-app|shared]
 #             [--app-registry] [--app-registry-root /var/lib/excalibase-app-registry]
 #   ./init.sh --grow-subids <platform user> [--max-apps 100]      (as root, once; see below)
 #
@@ -34,6 +34,8 @@
 # own; the stack refuses to start until they are (OPERATOR.md, Loki object storage).
 # --auth-hooks: end-user auth hooks, signed calls to each project's own endpoint. The addresses
 # the install's names resolve to are refused to them; behind a CDN or proxy, edit AUTH_HOOKS_DENY_CIDRS.
+# --s3: the S3 endpoint at https://s3.<domain> (compose profile s3, FEATURE_S3=true): any S3 client reaches a
+# project's buckets with an access key made in Studio. Point s3.<domain> at this host. Path style only.
 # --log-drains: project Admins forward their database logs to Datadog or an HTTPS endpoint
 # (compose profile logdrains). Reads what --host-logs stores, so it turns that on too. The
 # forwarder refuses private ranges and the host's own addresses; behind NAT, add the public
@@ -118,6 +120,7 @@ host_logs=
 host_logs_fs=
 host_logs_s3=
 log_drains=
+s3_endpoint=
 host_firewall=1
 app_domain=
 app_sandbox=runsc
@@ -148,6 +151,7 @@ HOST_METRICS_NET_DEV_SOURCE=/proc/1/net/dev"; shift ;;
     --host-logs-s3) host_logs="FEATURE_HOSTLOGS=true"; host_logs_s3=1; shift ;;
     --auth-hooks) auth_hooks=1; shift ;;
     --log-drains) log_drains=1; shift ;;
+    --s3) s3_endpoint=1; shift ;;
     --no-host-firewall) host_firewall=; shift ;;
     --app-domain) app_domain=$2; shift 2 ;;
     --app-sandbox) app_sandbox=$2; shift 2 ;;
@@ -515,6 +519,26 @@ if [ -n "$host_logs" ]; then
   profiles=${profiles:+$profiles,}$logs_profile
 fi
 [ -n "$log_drains" ] && profiles=${profiles:+$profiles,}logdrains
+s3_env=
+mkdir -p "$(dirname "$env_file")/edge/s3.d"
+if [ -n "$s3_endpoint" ]; then
+  profiles=${profiles:+$profiles,}s3
+  s3_env="FEATURE_S3=true"
+  cat >"$(dirname "$env_file")/edge/s3.d/s3.caddy" <<'CADDY'
+s3.{$EXCALIBASE_DOMAIN} {
+	import tls_mode
+	import security_headers
+	# Objects stream both ways: no body cap, no buffering. The gateway bounds what a request may send.
+	handle {
+		reverse_proxy s3gateway:8333 {
+			flush_interval -1
+		}
+	}
+}
+CADDY
+else
+  rm -f "$(dirname "$env_file")/edge/s3.d/s3.caddy"
+fi
 profiles=${profiles:+COMPOSE_PROFILES=$profiles}
 logs_s3_blanks=
 # The first day the bucket is used: tomorrow, so what is written today stays readable on the volume.
@@ -524,7 +548,7 @@ LOG_S3_REGION=
 LOG_S3_FROM=$(date -u -d tomorrow +%F)
 LOG_S3_ACCESS_KEY_ID=
 LOG_S3_SECRET_ACCESS_KEY="
-for line in "$edge_ports" "$selinux_label" "$manual_unseal" "$apps" "$app_disks" "$registry" "$compose_file_line" "$documentdb" "$host_metrics" "$host_logs" "$logs_s3_blanks" "$profiles" "$firewall_env" "$hooks" "$drains"; do
+for line in "$edge_ports" "$selinux_label" "$manual_unseal" "$apps" "$app_disks" "$registry" "$compose_file_line" "$documentdb" "$host_metrics" "$host_logs" "$logs_s3_blanks" "$profiles" "$firewall_env" "$hooks" "$drains" "$s3_env"; do
   [ -n "$line" ] && printf '%s\n' "$line" >>"$env_file"
 done
 chmod 600 "$env_file"

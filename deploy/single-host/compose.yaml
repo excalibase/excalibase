@@ -866,10 +866,14 @@ services:
       FEATURE_AUTHHOOKS: ${FEATURE_AUTHHOOKS:-false}
       # ...and project MFA keys only while this is on.
       FEATURE_AUTHMFA: ${FEATURE_AUTHMFA:-false}
+      # ...and the S3 gateway gets its own token (svc-s3gateway, s3gateway:serve) only while this is on (EXC-630).
+      FEATURE_S3: ${FEATURE_S3:-false}
       SECRETS_DIR: /var/run/excalibase
+      S3GATEWAY_SECRETS_DIR: /var/run/excalibase-s3gateway
     command: ["sh", "/bootstrap.sh"]
     volumes:
       - excalibase_secrets:/var/run/excalibase
+      - s3gateway_secrets:/var/run/excalibase-s3gateway
       - ./bootstrap.sh:/bootstrap.sh:ro,z
     depends_on:
       provisioning:
@@ -921,6 +925,45 @@ services:
       tenants: {}
       metrics:
         aliases: [auth-metrics]
+    restart: unless-stopped
+
+  # The S3 endpoint (EXC-630, ADR 0044), profile s3 (init.sh --s3): the provisioning image's
+  # own binary, no database, vault or object-store credentials. It checks every request with
+  # provisioning as svc-s3gateway (token file from bootstrap) and moves bytes over short-lived
+  # links on the store's internal address. The edge serves it at s3.<domain>, path style only;
+  # the edge is the only client it trusts X-Forwarded-For from.
+  s3gateway:
+    image: docker.io/excalibase/provisioning:${TAG:-1.8.3}
+    container_name: excalibase-s3gateway
+    entrypoint: ["/bin/excalibase-s3gateway"]
+    # Its own uid (bootstrap.sh S3GATEWAY_TOKEN_UID): internet-facing, so it must not share one with auth,
+    # whose token reads the platform signing key.
+    user: "65531:65531"
+    environment:
+      FEATURE_S3: "true"
+      PROVISIONING_URL: http://provisioning:24005
+      S3_GATEWAY_TOKEN_FILE: /var/run/excalibase-s3gateway/s3gateway-token
+      S3_GATEWAY_LISTEN: ":8333"
+      S3_PUBLIC_HOST: s3.${EXCALIBASE_DOMAIN:?run ./init.sh first}
+      TRUSTED_PROXIES: ${AIO_DATAPLANE_SUBNET:-10.203.250.16/28}
+      S3_GATEWAY_MAX_IN_FLIGHT: ${S3_GATEWAY_MAX_IN_FLIGHT:-256}
+    volumes:
+      - s3gateway_secrets:/var/run/excalibase-s3gateway:ro
+    depends_on:
+      provisioning:
+        condition: service_started
+      bootstrap:
+        condition: service_completed_successfully
+    profiles: ["s3"]
+    <<: *hardened
+    read_only: true
+    tmpfs:
+      - /tmp
+    mem_limit: ${S3_GATEWAY_MEMORY:-512m}
+    pids_limit: 256
+    networks:
+      platform: {}
+      dataplane: {}
     restart: unless-stopped
 
   # Serves every project Studio creates at /{projectId}/graphql and
@@ -994,6 +1037,8 @@ services:
       - "${EDGE_BIND_ADDRESS:-0.0.0.0}:${EDGE_HTTPS_PORT:-443}:443"
     volumes:
       - ./edge/Caddyfile:/etc/caddy/Caddyfile:ro,z
+      # s3.<domain>'s site, written by init.sh --s3 and absent otherwise (EXC-630).
+      - ./edge/s3.d:/etc/caddy/s3:ro,z
       - app_routes:/etc/caddy/apps:ro
       - edge_data:/data
       - edge_config:/config
@@ -1094,6 +1139,9 @@ volumes:
   # log, never written here.
   excalibase_secrets:
     name: excalibase-platform-secrets
+  # The S3 gateway's own token, written by bootstrap and mounted by the gateway alone.
+  s3gateway_secrets:
+    name: excalibase-platform-s3gateway-secrets
   edge_data:
     name: excalibase-platform-edge-data
   edge_config:

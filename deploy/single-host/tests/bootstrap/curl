@@ -68,6 +68,7 @@ case "$URL" in
     elif principal_exists "$principal"; then
       case "$principal" in
         svc-auth) perms=${STORED_AUTH_PERMISSIONS:-$WANT_AUTH} ;;
+        svc-s3gateway) perms='["s3gateway:serve"]' ;;
         *) perms=${STORED_GRAPHQL_PERMISSIONS:-$WANT_GRAPHQL} ;;
       esac
       emit "[{\"tokenHash\":\"hash-$principal\",\"name\":\"$principal\",\"permissions\":$perms}]"

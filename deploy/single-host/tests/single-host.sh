@@ -195,6 +195,32 @@ for name in ("provisioning", "edge"):
     if (gate or {}).get("condition") != "service_healthy" or (gate or {}).get("required", True) is not True:
         sys.exit(f"{name} does not wait for a healthy host firewall: {gate}")
 '
+# EXC-630: the S3 gateway runs as a uid of its own and mounts only its own token's volume, so a gateway
+# compromise cannot read svc-auth's token (which reads the platform signing key) or svc-graphql's.
+render COMPOSE_PROFILES=s3 FEATURE_S3=true | python3 -c '
+import re, sys, yaml
+doc = yaml.safe_load(sys.stdin)
+services = doc["services"]
+gw = services.get("s3gateway") or sys.exit("no s3gateway with the s3 profile")
+uid = str(gw.get("user", "")).split(":")[0]
+boot = open(sys.argv[1]).read()
+want = re.search(r"^S3GATEWAY_TOKEN_UID=\"\$\{S3GATEWAY_TOKEN_UID:-(\d+)\}\"$", boot, re.M)
+if not want or want.group(1) != uid:
+    sys.exit(f"the gateway runs as {uid!r} but bootstrap.sh gives its token to {want and want.group(1)!r}")
+if uid in ("", "0", "65532", "1000"):
+    sys.exit(f"the gateway uid {uid!r} is shared with another service")
+others = {n: str(s["user"]).split(":")[0] for n, s in services.items() if n != "s3gateway" and s.get("user")}
+if uid in others.values():
+    sys.exit(f"the gateway uid {uid} is also {others}")
+sources = [v.get("source") if isinstance(v, dict) else str(v).split(":")[0] for v in gw.get("volumes", [])]
+if "excalibase_secrets" in sources:
+    sys.exit(f"the gateway mounts the shared secrets volume: {sources}")
+if "s3gateway_secrets" not in sources:
+    sys.exit(f"the gateway does not mount its own token volume: {sources}")
+bsrc = [v.get("source") for v in services["bootstrap"].get("volumes", []) if isinstance(v, dict)]
+if "s3gateway_secrets" not in bsrc or not services["bootstrap"]["environment"].get("S3GATEWAY_SECRETS_DIR"):
+    sys.exit("bootstrap does not write the gateway token to its own volume")
+' "$DIR/../bootstrap.sh"
 # Stored log search (EXC-672): Loki only with the profile, on a network only provisioning shares.
 render | python3 -c 'import sys,yaml; sys.exit("loki runs without the hostlogs profile" if "loki" in yaml.safe_load(sys.stdin)["services"] else 0)'
 render COMPOSE_PROFILES=hostlogs FEATURE_HOSTLOGS=true | python3 -c '

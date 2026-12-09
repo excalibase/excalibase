@@ -7,7 +7,8 @@
 #      this version's permission lists, there is nothing to do
 #   3. otherwise register (first run) or reuse the platform admin and log in for
 #      a 12h session — the session is never written anywhere
-#   4. ensure the svc-auth and svc-graphql service principals exist and mint one
+#   4. ensure the svc-auth and svc-graphql service principals (and svc-s3gateway while
+#      FEATURE_S3 is true) exist and mint one
 #      non-expiring capability token each, written to $SECRETS_DIR; a token whose
 #      permission list differs from the one below is revoked and re-minted
 #   5. seed the ES256 signing keypair into vault (bbolt auto-init/unseal in
@@ -26,6 +27,9 @@ PROV_URL="${PROVISIONING_URL:-http://provisioning:24005}"
 SECRETS_DIR="${SECRETS_DIR:-/var/run/excalibase}"
 AUTH_TOKEN_FILE="$SECRETS_DIR/auth-token"
 GRAPHQL_TOKEN_FILE="$SECRETS_DIR/graphql-token"
+# The gateway's token sits in a volume of its own (S3GATEWAY_SECRETS_DIR) that only the gateway mounts.
+S3GATEWAY_SECRETS_DIR="${S3GATEWAY_SECRETS_DIR:-$SECRETS_DIR}"
+S3GATEWAY_TOKEN_FILE="$S3GATEWAY_SECRETS_DIR/s3gateway-token"
 # Next to each token, the permission list it was minted with, so a restart can
 # tell without an admin session that this version asks for the same list.
 PERMISSIONS_SUFFIX=.permissions
@@ -51,14 +55,18 @@ if [ "${FEATURE_AUTHMFA:-false}" = true ]; then
   AUTH_PERMISSIONS=$(printf '%s' "$AUTH_PERMISSIONS" | jq -c '. + ["vault:read:projects/*/auth/mfa"]')
 fi
 GRAPHQL_PERMISSIONS='["vault:read:projects/*/credentials/excalibase_app","projects:info:read","policies:read"]'
+# The S3 gateway's one capability (EXC-630); its token exists only while FEATURE_S3 is on.
+S3GATEWAY_PERMISSIONS='["s3gateway:serve"]'
 
 # Each token is read by one container only, so it is 0600 and owned by that
 # container's user: auth runs as distroless nonroot (65532), graphql as uid
-# 1000. The directory stays 0755 so both can reach their own file.
+# 1000, the S3 gateway as 65531, a uid no other service runs as (it is internet-facing, so it must not be
+# able to read auth's token). The directory stays 0755 so each can reach its own file.
 AUTH_TOKEN_UID="${AUTH_TOKEN_UID:-65532}"
 GRAPHQL_TOKEN_UID="${GRAPHQL_TOKEN_UID:-1000}"
-mkdir -p "$SECRETS_DIR"
-chmod 0755 "$SECRETS_DIR"
+S3GATEWAY_TOKEN_UID="${S3GATEWAY_TOKEN_UID:-65531}"
+mkdir -p "$SECRETS_DIR" "$S3GATEWAY_SECRETS_DIR"
+chmod 0755 "$SECRETS_DIR" "$S3GATEWAY_SECRETS_DIR"
 
 echo "[1/5] waiting for provisioning at $PROV_URL ..."
 for _ in $(seq 1 60); do
@@ -120,11 +128,22 @@ waiting_for_admin() {
   echo "  provisioning container. The unseal key is never stored on this host."
 }
 
+# s3gateway_settled — true when the gateway's token is not wanted and none is stored
+# (FEATURE_S3 is not true), or is stored, valid and minted with this version's list.
+s3gateway_settled() {
+  if [ "${FEATURE_S3:-false}" != true ]; then
+    [ ! -e "$S3GATEWAY_TOKEN_FILE" ]
+    return
+  fi
+  { token_valid "$S3GATEWAY_TOKEN_FILE" && permissions_recorded "$S3GATEWAY_TOKEN_FILE" "$S3GATEWAY_PERMISSIONS"; }
+}
+
 echo "[2/5] checking the stored service tokens ..."
-if token_valid "$AUTH_TOKEN_FILE" && token_valid "$GRAPHQL_TOKEN_FILE"; then
-  echo "  both service tokens are valid"
+if token_valid "$AUTH_TOKEN_FILE" && token_valid "$GRAPHQL_TOKEN_FILE" && s3gateway_settled; then
+  echo "  every service token is valid"
   restrict_token "$AUTH_TOKEN_FILE" "$AUTH_TOKEN_UID"
   restrict_token "$GRAPHQL_TOKEN_FILE" "$GRAPHQL_TOKEN_UID"
+  [ "${FEATURE_S3:-false}" != true ] || restrict_token "$S3GATEWAY_TOKEN_FILE" "$S3GATEWAY_TOKEN_UID"
   VAULT=$(vault_state) || exit 1
   KEY_SETTLED=0
   if [ "$VAULT" != open ] || [ -n "$(signing_key_present "$(cat "$AUTH_TOKEN_FILE")")" ]; then
@@ -155,6 +174,18 @@ if token_valid "$AUTH_TOKEN_FILE" && token_valid "$GRAPHQL_TOKEN_FILE"; then
   else
     echo "  their permission lists may differ from this version's — re-minting needs an admin session"
   fi
+elif token_valid "$AUTH_TOKEN_FILE" && token_valid "$GRAPHQL_TOKEN_FILE" && [ -z "${ADMIN_PASSWORD:-}" ]; then
+  # Only the gateway's token is off (minted for a flag just turned on, or left
+  # over from one turned off). Auth and graphql keep working; a login that is
+  # bound to fail is not attempted because it counts toward the admin's lockout.
+  restrict_token "$AUTH_TOKEN_FILE" "$AUTH_TOKEN_UID"
+  restrict_token "$GRAPHQL_TOKEN_FILE" "$GRAPHQL_TOKEN_UID"
+  echo "WARN: the S3 gateway's token needs an admin session: to mint it after FEATURE_S3"
+  echo "      was turned on, or to revoke it after FEATURE_S3 was turned off. Set"
+  echo "      ADMIN_PASSWORD (the platform admin's password) and run the bootstrap"
+  echo "      service again. Auth and graphql are unaffected."
+  echo "BOOTSTRAP COMPLETE"
+  exit 0
 fi
 
 echo "[3/5] platform admin ..."
@@ -273,6 +304,13 @@ ensure_service_token() {
 echo "[4/5] service identities ..."
 ensure_service_token svc-auth "$AUTH_PERMISSIONS" "$AUTH_TOKEN_FILE" "$AUTH_TOKEN_UID"
 ensure_service_token svc-graphql "$GRAPHQL_PERMISSIONS" "$GRAPHQL_TOKEN_FILE" "$GRAPHQL_TOKEN_UID"
+if [ "${FEATURE_S3:-false}" = true ]; then
+  ensure_service_token svc-s3gateway "$S3GATEWAY_PERMISSIONS" "$S3GATEWAY_TOKEN_FILE" "$S3GATEWAY_TOKEN_UID"
+else
+  # The endpoint is off: no token of the gateway's stays honoured.
+  revoke_service_tokens svc-s3gateway || { echo "ERROR: could not revoke the stored svc-s3gateway tokens"; exit 1; }
+  rm -f "$S3GATEWAY_TOKEN_FILE" "$S3GATEWAY_TOKEN_FILE$PERMISSIONS_SUFFIX"
+fi
 
 echo "[5/5] signing key ..."
 VAULT=$(vault_state) || exit 1

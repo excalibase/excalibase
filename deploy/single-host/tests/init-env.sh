@@ -384,6 +384,21 @@ if sh "$DIR/../init.sh" --env-file "$WORK/nosock.env" --domain example.com --adm
   fail "init.sh accepted an engine socket that does not exist"
 fi
 
+# EXC-630: the S3 endpoint is off unless asked for, and --s3 turns on the flag, the compose profile
+# and the edge's s3.<domain> site together.
+! grep -q '^FEATURE_S3' "$WORK/.env" || fail "the S3 endpoint is on without --s3"
+[ ! -e "$WORK/edge/s3.d/s3.caddy" ] || fail "the edge serves s3.<domain> without --s3"
+mkdir "$WORK/s3"
+sh "$DIR/../init.sh" --env-file "$WORK/s3/.env" --domain example.com --admin-email me@example.com \
+  --engine docker --engine-socket "$WORK/docker.sock" --engine-socket-gid 998 --s3 >/dev/null 2>&1
+grep -q '^FEATURE_S3=true$' "$WORK/s3/.env" || fail "--s3 did not turn the flag on"
+grep -Eq '^COMPOSE_PROFILES=(.*,)?s3(,.*)?$' "$WORK/s3/.env" || fail "--s3 did not select the s3 profile"
+grep -q 'reverse_proxy s3gateway:8333' "$WORK/s3/edge/s3.d/s3.caddy" || fail "--s3 wrote no edge site for the gateway"
+rm -f "$WORK/s3/.env"
+sh "$DIR/../init.sh" --env-file "$WORK/s3/.env" --domain example.com --admin-email me@example.com \
+  --engine docker --engine-socket "$WORK/docker.sock" --engine-socket-gid 998 >/dev/null 2>&1
+[ ! -e "$WORK/s3/edge/s3.d/s3.caddy" ] || fail "a run without --s3 left the edge serving s3.<domain>"
+
 # Required arguments.
 if sh "$DIR/../init.sh" --env-file "$WORK/none.env" --admin-email me@example.com >/dev/null 2>&1; then
   fail "init.sh ran without a domain"
