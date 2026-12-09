@@ -53,7 +53,7 @@ func (s *hidingSpy) ForList(_ context.Context, _ string, orgIDs []string) (polic
 
 type hidingList struct{ hidden map[string]bool }
 
-func (l hidingList) Allows(_, containerID string, action authz.Action) bool {
+func (l hidingList) Allows(_, containerID, _ string, action authz.Action) bool {
 	return action != authz.ProjectGet || !l.hidden[containerID]
 }
 

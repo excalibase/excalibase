@@ -90,10 +90,11 @@ func (g *Gate) ForList(ctx context.Context, userID string, orgIDs []string) (pol
 // projectList is the grants of one person in the orgs a list covers.
 type projectList struct{ grants map[string][]iam.Grant }
 
-// Allows decides one project container of an org against the grants already read; an org not read is no.
-func (l projectList) Allows(orgID, containerID string, action authz.Action) bool {
+// Allows decides one project container of an org, or one database in it for an action about a database, against the grants already read; an org not read is no.
+func (l projectList) Allows(orgID, containerID, databaseKey string, action authz.Action) bool {
 	grants, read := l.grants[orgID]
-	name, pinned := decision.ScopedName(decision.Resource{Kind: decision.KindProject, Name: "project/" + containerID}, action)
+	project := decision.Resource{Kind: decision.KindProject, Name: "project/" + containerID, DatabaseKey: databaseKey}
+	name, pinned := decision.ScopedName(project, action)
 	return read && containerID != "" && pinned && iam.Decide(grants, action, name).Allowed
 }
 

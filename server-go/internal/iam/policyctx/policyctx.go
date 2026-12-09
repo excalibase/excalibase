@@ -88,8 +88,9 @@ func (p ProjectPolicyOf) Allowed(ctx context.Context, userID, projectID string, 
 
 // ProjectList decides, for a list, each project against grants read once for the whole request.
 type ProjectList interface {
-	// Allows is whether the person may do the action on the project container of that org; it reads nothing.
-	Allows(orgID, containerID string, action authz.Action) bool
+	// Allows is whether the person may do the action on the project container of that org, or for an action
+	// about a database inside it, on the database the key names; it reads nothing.
+	Allows(orgID, containerID, databaseKey string, action authz.Action) bool
 }
 
 // ListChecker is a Checker that can read the grants of a person in several orgs at once.
@@ -113,6 +114,6 @@ func ListPolicy(ctx context.Context, userID string, orgIDs []string) (ProjectLis
 }
 
 // ListAllows is whether the list, where the policies have a say, allows the action on the project.
-func ListAllows(list ProjectList, orgID, containerID string, action authz.Action) bool {
-	return list == nil || list.Allows(orgID, containerID, action)
+func ListAllows(list ProjectList, orgID, containerID, databaseKey string, action authz.Action) bool {
+	return list == nil || list.Allows(orgID, containerID, databaseKey, action)
 }

@@ -58,7 +58,7 @@ func (f *fixedPolicy) ForList(context.Context, string, []string) (policyctx.Proj
 
 type fixedList struct{ allow func(authz.Action) bool }
 
-func (l fixedList) Allows(_, _ string, action authz.Action) bool { return l.allow(action) }
+func (l fixedList) Allows(_, _, _ string, action authz.Action) bool { return l.allow(action) }
 
 type alertContainers map[string]string
 

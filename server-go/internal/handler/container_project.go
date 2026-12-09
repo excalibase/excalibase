@@ -141,7 +141,7 @@ func (h *ContainerProjectHandler) List(w http.ResponseWriter, r *http.Request) {
 			if projects[i].Status == domain.ProjectDeleted {
 				continue // a container the sweep has yet to remove answers 404 everywhere
 			}
-			if !policyctx.ListAllows(list, org.ID, projects[i].ID, authz.ProjectGet) {
+			if !policyctx.ListAllows(list, org.ID, projects[i].ID, "", authz.ProjectGet) {
 				continue // a project the policies hide from the caller is not listed
 			}
 			services, err := h.projects.ServicesOfProject(r.Context(), projects[i].ID)

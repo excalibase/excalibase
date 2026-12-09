@@ -172,15 +172,15 @@ func TestGate_AListReadsTheGrantsOncePerOrgWhateverItsLength(t *testing.T) {
 		t.Fatalf("the list read the store %d times for one org", reads)
 	}
 	for i := range 200 {
-		list.Allows(testOrg, "prj-"+strconv.Itoa(i), authz.ProjectGet)
+		list.Allows(testOrg, "prj-"+strconv.Itoa(i), "", authz.ProjectGet)
 	}
 	if w.reads.Load() != reads {
 		t.Fatalf("deciding 200 projects read the store %d more times", w.reads.Load()-reads)
 	}
-	if !list.Allows(testOrg, testContainer, authz.ProjectGet) || list.Allows(testOrg, testContainer, authz.ProjectDelete) {
+	if !list.Allows(testOrg, testContainer, "", authz.ProjectGet) || list.Allows(testOrg, testContainer, "", authz.ProjectDelete) {
 		t.Error("the list does not follow a viewer's policy")
 	}
-	if list.Allows("org-not-asked", testContainer, authz.ProjectGet) {
+	if list.Allows("org-not-asked", testContainer, "", authz.ProjectGet) {
 		t.Error("an org the list did not read was allowed")
 	}
 }
@@ -194,5 +194,18 @@ func TestGate_AListWhoseGrantsCannotBeReadIsAnError(t *testing.T) {
 	off := New(Options{Flags: features.NewStatic(), Directory: &world{}, Grants: &world{}})
 	if list, err := off.ForList(context.Background(), testUser, []string{testOrg}); list != nil || err != nil {
 		t.Errorf("flag off: %v %v", list, err)
+	}
+}
+
+func TestGate_AListNamesTheDatabaseForAnActionAboutADatabase(t *testing.T) {
+	list, err := checkerOf(&world{attachments: viewer()}).ForList(context.Background(), testUser, []string{testOrg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !list.Allows(testOrg, testContainer, "app-db", authz.MonitoringGetAlerts) {
+		t.Error("a viewer cannot read the alerts of a database in the list")
+	}
+	if list.Allows(testOrg, testContainer, "", authz.MonitoringGetAlerts) {
+		t.Error("an action about a database was decided with no database named")
 	}
 }

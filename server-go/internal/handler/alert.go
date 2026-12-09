@@ -164,8 +164,16 @@ func (p alertPolicy) allows(orgID, projectID string) bool {
 	if domain.IsContainerID(projectID) {
 		containerID = projectID
 	}
-	return containerID != "" && policyctx.ListAllows(p.list, orgID, containerID, authz.ProjectGet) &&
-		policyctx.ListAllows(p.list, orgID, containerID, authz.MonitoringGetAlerts)
+	return containerID != "" && policyctx.ListAllows(p.list, orgID, containerID, "", authz.ProjectGet) &&
+		policyctx.ListAllows(p.list, orgID, containerID, p.databaseKey(projectID), authz.MonitoringGetAlerts)
+}
+
+// databaseKey is the key of the database an alert names; an alert of a container itself names none.
+func (p alertPolicy) databaseKey(projectID string) string {
+	if domain.IsContainerID(projectID) {
+		return ""
+	}
+	return projectID
 }
 
 // projectVisibility returns a predicate over project ids, memoised because a

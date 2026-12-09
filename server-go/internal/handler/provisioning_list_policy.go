@@ -42,7 +42,7 @@ func (h *ProvisioningHandler) policyVisible(ctx context.Context, userID string, 
 	}
 	return func(inst *domain.DatabaseInstance) bool {
 		containerID := containers[inst.ProjectID]
-		return containerID != "" && policyctx.ListAllows(list, inst.OrgID, containerID, authz.ProjectGet)
+		return containerID != "" && policyctx.ListAllows(list, inst.OrgID, containerID, "", authz.ProjectGet)
 	}, nil
 }
 
