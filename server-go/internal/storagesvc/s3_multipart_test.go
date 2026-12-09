@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sort"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -160,7 +161,7 @@ func TestS3PartLink_CountsWhatTheUploadHoldsAndLetsAPartNumberBeReplaced(t *test
 	if _, err := f.svc.S3PartLink(ctx, testProjX, "photos", "FREE", *ref, 2, 40); err != nil {
 		t.Fatalf("a second part at the cap: %v", err)
 	}
-	if _, err := f.svc.S3PartLink(ctx, testProjX, "photos", "FREE", *ref, 1, 100); err != nil {
+	if _, err := f.svc.S3PartLink(ctx, testProjX, "photos", "FREE", *ref, 1, 60); err != nil {
 		t.Fatalf("replacing part 1 is counted by what it replaces: %v", err)
 	}
 	for _, bad := range []int32{0, MaxMultipartParts + 1} {
@@ -275,5 +276,116 @@ func TestS3CreateMultipart_RefusesAnotherOpenUploadAtTheLimit(t *testing.T) {
 	}
 	if _, err := f.svc.S3CreateMultipart(ctx, testProjX, "photos", "FREE", "a.bin", "text/plain"); err == nil {
 		t.Fatal("an upload past the open-upload limit was started")
+	}
+}
+
+func TestS3PartLink_PartsStillInFlightCountTowardTheCapUntilTheirLinksExpire(t *testing.T) {
+	f := newS3WriteFixture(t, CreateBucketRequest{FileSizeLimit: 100}, nil)
+	now := time.Now()
+	f.svc.now = func() time.Time { return now }
+	ctx := context.Background()
+	ref, _ := f.svc.S3CreateMultipart(ctx, testProjX, "photos", "FREE", "p.bin", "text/plain")
+	if _, err := f.svc.S3PartLink(ctx, testProjX, "photos", "FREE", *ref, 1, 60); err != nil {
+		t.Fatal(err)
+	}
+	// Part 1 has a link but nothing is stored yet: a parallel part 2 must still see its 60 bytes.
+	if _, err := f.svc.S3PartLink(ctx, testProjX, "photos", "FREE", *ref, 2, 41); !errors.Is(err, ErrEntityTooLarge) {
+		t.Fatalf("a part that, with a part still uploading, passes the cap: %v", err)
+	}
+	if _, err := f.svc.S3PartLink(ctx, testProjX, "photos", "FREE", *ref, 2, 40); err != nil {
+		t.Fatalf("a part that fits beside the one in flight: %v", err)
+	}
+	if _, err := f.svc.S3PartLink(ctx, testProjX, "photos", "FREE", *ref, 1, 100); err == nil {
+		t.Fatal("a new link for part 1 ignored the 40 bytes of part 2 in flight")
+	}
+	now = now.Add(uploadURLTTL + time.Second)
+	if _, err := f.svc.S3PartLink(ctx, testProjX, "photos", "FREE", *ref, 3, 100); err != nil {
+		t.Fatalf("links that expired without a part landing still count: %v", err)
+	}
+}
+
+func TestS3PartLink_ParallelPartsOfOneUploadNeverGoPastTheCap(t *testing.T) {
+	f := newS3WriteFixture(t, CreateBucketRequest{FileSizeLimit: 100}, nil)
+	ctx := context.Background()
+	ref, _ := f.svc.S3CreateMultipart(ctx, testProjX, "photos", "FREE", "p.bin", "text/plain")
+	var granted int32
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	for n := int32(1); n <= 20; n++ {
+		wg.Add(1)
+		go func(number int32) {
+			defer wg.Done()
+			if _, err := f.svc.S3PartLink(ctx, testProjX, "photos", "FREE", *ref, number, 30); err == nil {
+				mu.Lock()
+				granted++
+				mu.Unlock()
+			}
+		}(n)
+	}
+	wg.Wait()
+	if granted != 3 {
+		t.Fatalf("%d parallel links of 30 bytes were granted under a cap of 100, want 3", granted)
+	}
+}
+
+func TestS3PartLink_ParallelUploadsShareTheProjectQuota(t *testing.T) {
+	f := newS3WriteFixture(t, CreateBucketRequest{}, map[string]int64{"free": 100})
+	ctx := context.Background()
+	var refs []*MultipartRef
+	for i := 0; i < 8; i++ {
+		ref, err := f.svc.S3CreateMultipart(ctx, testProjX, "photos", "FREE", "p.bin", "text/plain")
+		if err != nil {
+			t.Fatal(err)
+		}
+		refs = append(refs, ref)
+	}
+	var granted int32
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	for _, ref := range refs {
+		wg.Add(1)
+		go func(ref *MultipartRef) {
+			defer wg.Done()
+			if _, err := f.svc.S3PartLink(ctx, testProjX, "photos", "FREE", *ref, 1, 30); err == nil {
+				mu.Lock()
+				granted++
+				mu.Unlock()
+			}
+		}(ref)
+	}
+	wg.Wait()
+	if granted != 3 {
+		t.Fatalf("%d links of 30 bytes granted across uploads under a quota of 100, want 3", granted)
+	}
+}
+
+func TestS3CreateMultipart_ParallelStartsNeverPassTheOpenUploadLimit(t *testing.T) {
+	f := newS3WriteFixture(t, CreateBucketRequest{}, nil)
+	ctx := context.Background()
+	var started int32
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	for i := 0; i < 3*MaxOpenUploads; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := f.svc.S3CreateMultipart(ctx, testProjX, "photos", "FREE", "a.bin", "text/plain"); err == nil {
+				mu.Lock()
+				started++
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+	if started != MaxOpenUploads {
+		t.Fatalf("%d uploads started in parallel, the limit is %d", started, MaxOpenUploads)
+	}
+}
+
+func TestS3CreateMultipart_StagesUnderAnIdThatTheReaperKnowsIsAMultipartOne(t *testing.T) {
+	f := newS3WriteFixture(t, CreateBucketRequest{}, nil)
+	ref, err := f.svc.S3CreateMultipart(context.Background(), testProjX, "photos", "FREE", "a.bin", "text/plain")
+	if err != nil || !strings.HasPrefix(ref.StagingID, multipartStagingPrefix+"_") {
+		t.Fatalf("staging id %v, err %v", ref, err)
 	}
 }

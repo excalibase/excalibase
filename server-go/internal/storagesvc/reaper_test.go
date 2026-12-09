@@ -100,3 +100,29 @@ func TestService_ReapUnconfirmedUploads_RequiresObjectStore(t *testing.T) {
 		t.Fatal("a sweep with no object store must report that, not report success")
 	}
 }
+
+// A multipart upload's joined object may be dated from the start of the upload, up to a day before the join; the
+// reaper must not take it between the join and its confirm, while a single put's staged bytes go after the grace.
+func TestService_ReapUnconfirmedUploads_LeavesAJoinedMultipartObjectForTheDayItMayHaveBeenOpen(t *testing.T) {
+	backend := newStubBackend()
+	svc, _ := newStubbedService(t, backend, nil)
+	ctx := context.Background()
+	_, _ = svc.CreateBucket(ctx, testProjX, CreateBucketRequest{Name: "files"})
+	now := time.Now().UTC()
+	backend.putAt(stagingObjectKey(multipartStagingPrefix+"_joined"), 5, "application/octet-stream", now.Add(-20*time.Hour))
+	backend.putAt(stagingObjectKey(multipartStagingPrefix+"_stale"), 5, "application/octet-stream", now.Add(-26*time.Hour))
+	backend.putAt(stagingObjectKey("upl_single"), 5, "application/octet-stream", now.Add(-3*time.Hour))
+
+	report, err := svc.ReapUnconfirmedUploads(ctx, time.Hour, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := backend.lookup("/" + stagingObjectKey(multipartStagingPrefix+"_joined")); !ok {
+		t.Error("a joined multipart object that may be 20 hours old by its upload's start was reaped before its confirm")
+	}
+	for _, gone := range []string{multipartStagingPrefix + "_stale", "upl_single"} {
+		if _, ok := backend.lookup("/" + stagingObjectKey(gone)); ok {
+			t.Errorf("%s is past its grace and was not reaped (report %v)", gone, report.Deleted)
+		}
+	}
+}

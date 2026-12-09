@@ -87,3 +87,11 @@ func TestS3GatewayWrites_AClientThatHangsUpDoesNotAbortAConfirmDiscardOrDelete(t
 		t.Errorf("deletemany: %d ran=%v cancelled=%v", rec.Code, ran, cancelled)
 	}
 }
+
+// The reaper keeps a joined multipart object as long as an upload may stay open; the gateway's grant says how
+// long that is, so the two must be the same number.
+func TestTheReapersMultipartKeepMatchesTheGrantsOpenTime(t *testing.T) {
+	if storagesvc.MultipartTTL != wire.MultipartTTL {
+		t.Fatalf("the reaper keeps a joined multipart object for %v, an upload may stay open for %v", storagesvc.MultipartTTL, wire.MultipartTTL)
+	}
+}

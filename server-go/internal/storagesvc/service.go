@@ -40,6 +40,8 @@ type Service struct {
 	// confirms holds the in-process locks lockProject hands out, by name; a
 	// store that can lock across processes adds that on top (see ProjectLocker).
 	confirms sync.Map // lock name -> *sync.Mutex
+	// parts remembers the multipart part links still out (see partLedger).
+	parts partLedger
 }
 
 // BucketStore is the persistence shape Service depends on. Implemented by

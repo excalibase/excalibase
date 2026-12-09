@@ -2,7 +2,6 @@ package s3gateway
 
 import (
 	"encoding/xml"
-	"io"
 	"net/http"
 	"strconv"
 
@@ -123,7 +122,7 @@ func (s *Server) completeMultipart(w http.ResponseWriter, r *http.Request, c cal
 		writeError(w, r, &sigv4.Error{Status: http.StatusBadRequest, Code: codeMalformedXML, Message: "the request is too large"})
 		return
 	}
-	raw, err := io.ReadAll(body)
+	raw, err := s.readStalling(w, body)
 	if err != nil {
 		writeError(w, r, err)
 		return

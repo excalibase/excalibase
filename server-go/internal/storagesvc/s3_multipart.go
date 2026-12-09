@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 )
 
 const (
@@ -13,6 +14,12 @@ const (
 	// MaxOpenUploads is how many multipart uploads a project may have open: what they hold is
 	// counted against its quota, so the count bounds the cost of that check.
 	MaxOpenUploads = 16
+	// multipartStagingPrefix starts the staging id of every multipart upload.
+	multipartStagingPrefix = "mpu"
+	// MultipartTTL is how long a multipart upload may stay open; the S3 gateway's grant lasts as long. A store
+	// may date the joined object from the start of the upload, so the reaper leaves a multipart staging object
+	// this much longer than a single put's.
+	MultipartTTL = 24 * time.Hour
 )
 
 var errNoMultipart = errors.New("the object store cannot run multipart uploads")
@@ -86,6 +93,7 @@ func (s *Service) S3CreateMultipart(ctx context.Context, projectID, bucketName, 
 	if err != nil {
 		return nil, err
 	}
+	defer s.parts.lockProject(projectID)()
 	open, err := s.openUploads(ctx, store, projectID, "")
 	if err != nil {
 		return nil, err
@@ -96,7 +104,7 @@ func (s *Service) S3CreateMultipart(ctx context.Context, projectID, bucketName, 
 	if err := s.checkQuotaRoom(ctx, tier, projectID, open.bytes, 1); err != nil {
 		return nil, err
 	}
-	stagingID, err := randomID("upl")
+	stagingID, err := randomID(multipartStagingPrefix)
 	if err != nil {
 		return nil, err
 	}
@@ -159,8 +167,10 @@ func (s *Service) uploadedBytes(ctx context.Context, store MultipartStore, proje
 	return s.heldBy(ctx, store, OpenUpload{ProjectID: projectID, BucketID: bucketID, Key: stagingObjectKey(ref.StagingID), UploadID: ref.BackendID}, skip)
 }
 
+// heldBy is what the upload holds besides part skip: the parts the store lists and the parts whose links are
+// still out.
 func (s *Service) heldBy(ctx context.Context, store MultipartStore, upload OpenUpload, skip int32) (int64, error) {
-	var total int64
+	stored := map[int32]int64{}
 	var after int32
 	for {
 		parts, more, err := store.ListMultipartParts(ctx, upload.ProjectID, upload.BucketID, upload.Key, upload.UploadID, after, partsPage)
@@ -168,13 +178,11 @@ func (s *Service) heldBy(ctx context.Context, store MultipartStore, upload OpenU
 			return 0, err
 		}
 		for _, p := range parts {
-			if p.Number != skip {
-				total += p.Size
-			}
+			stored[p.Number] = p.Size
 			after = p.Number
 		}
 		if !more || len(parts) == 0 {
-			return total, nil
+			return s.parts.held(upload.UploadID, stored, skip, s.now()), nil
 		}
 	}
 }
@@ -197,6 +205,7 @@ func (s *Service) S3PartLink(ctx context.Context, projectID, bucketName, tier st
 	if err != nil {
 		return "", err
 	}
+	defer s.parts.lockProject(projectID)()
 	held, err := s.uploadedBytes(ctx, store, projectID, bucket.ID, ref, number)
 	if err != nil {
 		return "", err
@@ -216,6 +225,7 @@ func (s *Service) S3PartLink(ctx context.Context, projectID, bucketName, tier st
 	if err != nil {
 		return "", fmt.Errorf("sign part link: %w", err)
 	}
+	s.parts.record(ref.BackendID, number, size, s.now().Add(uploadURLTTL))
 	return link, nil
 }
 
@@ -256,6 +266,7 @@ func (s *Service) S3CompleteMultipart(ctx context.Context, projectID, bucketName
 	if err != nil {
 		return nil, err
 	}
+	s.parts.forget(ref.BackendID)
 	return s.s3Confirm(ctx, projectID, bucketName, tier, ownerID, ConfirmUploadRequest{Key: done.Key, UploadID: ref.StagingID, joined: true})
 }
 
@@ -269,6 +280,7 @@ func (s *Service) S3AbortMultipart(ctx context.Context, projectID, bucketName st
 	if err != nil {
 		return err
 	}
+	s.parts.forget(ref.BackendID)
 	return store.AbortMultipartUpload(ctx, projectID, bucket.ID, stagingObjectKey(ref.StagingID), ref.BackendID)
 }
 

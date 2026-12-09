@@ -236,6 +236,25 @@ func malformedDelete() *sigv4.Error {
 	return &sigv4.Error{Status: http.StatusBadRequest, Code: codeMalformedXML, Message: "the delete request is not valid: name 1 to 1000 keys"}
 }
 
+// readStalling reads a small request body whole. It cuts the transfer when the client stops sending for the
+// stall time, and when the whole body takes longer than DeleteBodyDeadline: the grant was issued before the body
+// started and lasts shorter than that, so a slower body would be read in full and then refused.
+func (s *Server) readStalling(w http.ResponseWriter, body *sigv4.Body) ([]byte, error) {
+	conn := http.NewResponseController(w)
+	guarded := newStallReader(body, s.cfg.WriteStall, conn, func() {})
+	defer guarded.stop()
+	deadline := time.AfterFunc(s.cfg.DeleteBodyDeadline, func() {
+		guarded.expire()
+		_ = conn.SetReadDeadline(time.Now())
+	})
+	defer deadline.Stop()
+	raw, err := io.ReadAll(guarded)
+	if err != nil {
+		return nil, guarded.failure(err)
+	}
+	return raw, nil
+}
+
 // readDeleteBody reads and parses the keys through the signature's own checks.
 // A client that stops sending is cut after the stall time, like a put's.
 func (s *Server) readDeleteBody(w http.ResponseWriter, r *http.Request, c caller) (*deleteBody, error) {
@@ -246,22 +265,9 @@ func (s *Server) readDeleteBody(w http.ResponseWriter, r *http.Request, c caller
 	if body.Length() > maxDeleteBody {
 		return nil, malformedDelete()
 	}
-	_, cancel := context.WithCancel(r.Context())
-	defer cancel()
-	conn := http.NewResponseController(w)
-	guarded := newStallReader(body, s.cfg.WriteStall, conn, cancel)
-	defer guarded.stop()
-	// The grant was issued before the body started; a body that outlasts it
-	// would be read in full and then refused, so it is cut first.
-	deadline := time.AfterFunc(s.cfg.DeleteBodyDeadline, func() {
-		guarded.expire()
-		_ = conn.SetReadDeadline(time.Now())
-		cancel()
-	})
-	defer deadline.Stop()
-	raw, err := io.ReadAll(guarded)
+	raw, err := s.readStalling(w, body)
 	if err != nil {
-		return nil, guarded.failure(err)
+		return nil, err
 	}
 	var parsed deleteBody
 	if xml.Unmarshal(raw, &parsed) != nil || len(parsed.Objects) == 0 || len(parsed.Objects) > wire.MaxDeleteKeys {

@@ -9,10 +9,12 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"github.com/excalibase/provisioning-poc/internal/s3gateway"
 	"github.com/excalibase/provisioning-poc/internal/s3gateway/wire"
 )
 
@@ -241,5 +243,29 @@ func TestAKeyThatLostItsWriteFlagCannotAddAPartCompleteOrAbortAnOpenUpload(t *te
 	}
 	if g.world.openUploads() != 1 {
 		t.Errorf("%d uploads open, want the one left alone", g.world.openUploads())
+	}
+}
+
+func TestACompleteBodyThatStopsArrivingIsCutAndItsSlotFreed(t *testing.T) {
+	g := newRig(t, func(cfg *s3gateway.Config) { cfg.WriteStall = 300 * time.Millisecond; cfg.PerKeyInFlight = 1 })
+	client := g.client(rwdKeyID, rwdSecret)
+	created, err := client.CreateMultipartUpload(context.Background(), &s3.CreateMultipartUploadInput{Bucket: aws.String("photos"), Key: aws.String("c.bin")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	slow := &stalledBody{first: []byte("<CompleteMultipartUpload>"), release: make(chan struct{})}
+	defer close(slow.release)
+	done := make(chan int, 1)
+	go func() {
+		status, _ := g.do(t, http.MethodPost, rawPut{path: "/photos/c.bin?uploadId=" + aws.ToString(created.UploadId), keyID: rwdKeyID, secret: rwdSecret, payloadHash: unsignedPayload, body: slow, length: 1000})
+		done <- status
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("a stalled Complete body was never cut")
+	}
+	if status, raw := g.put(t, "/photos/after.txt", unsignedPayload, []byte("fine")); status != http.StatusOK {
+		t.Fatalf("the slot was not freed: %d %s", status, raw)
 	}
 }

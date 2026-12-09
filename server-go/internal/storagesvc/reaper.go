@@ -3,6 +3,7 @@ package storagesvc
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -89,7 +90,7 @@ func (s *Service) reapBucket(ctx context.Context, bucket Bucket, cutoff time.Tim
 		return err
 	}
 	for _, upload := range staged {
-		if !upload.LastModified.Before(cutoff) {
+		if !upload.LastModified.Before(cutoffFor(upload.UploadID, cutoff)) {
 			continue
 		}
 		if err := s.objects.DeleteStagingObject(ctx, bucket.ProjectID, bucket.ID, upload.UploadID); err != nil {
@@ -98,4 +99,13 @@ func (s *Service) reapBucket(ctx context.Context, bucket Bucket, cutoff time.Tim
 		report.Deleted = append(report.Deleted, bucket.Name+"/"+stagingObjectKey(upload.UploadID))
 	}
 	return nil
+}
+
+// cutoffFor is the age a staged object must pass to be reaped. A multipart upload's joined object may be
+// dated from the start of the upload, so it keeps for the time an upload may stay open on top of the grace.
+func cutoffFor(uploadID string, cutoff time.Time) time.Time {
+	if strings.HasPrefix(uploadID, multipartStagingPrefix+"_") {
+		return cutoff.Add(-MultipartTTL)
+	}
+	return cutoff
 }
