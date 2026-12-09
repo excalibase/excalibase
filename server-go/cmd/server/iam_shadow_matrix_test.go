@@ -131,6 +131,9 @@ var knownShadowMismatches = map[string]string{
 		"No client sends a database id to this route; one that did would be counted here.",
 }
 
+// knownShadowMismatchCount pins how many cells each known row explains, so a new one fails.
+var knownShadowMismatchCount = map[string]int{"POST /api/projects/{projectId}/databases": 7}
+
 // knownDirections is how the decision's refusal (404) shows against each live answer of a known row: a
 // role refusal (403) is another status, a handler's conflict (409) reads as the route allowing.
 var knownDirections = map[int]shadow.Direction{
@@ -222,8 +225,8 @@ func TestRoutePolicyMatrixHasNoShadowMismatch(t *testing.T) {
 		t.Errorf("%s", finding)
 	}
 	for row := range knownShadowMismatches {
-		if run.known[row] == 0 {
-			t.Errorf("%s no longer differs; drop it from knownShadowMismatches", row)
+		if run.known[row] != knownShadowMismatchCount[row] {
+			t.Errorf("%s differs in %d cells, want %d; a new one is not known", row, run.known[row], knownShadowMismatchCount[row])
 		}
 	}
 	if run.compared < 1000 {

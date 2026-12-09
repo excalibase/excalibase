@@ -40,20 +40,23 @@ func containsString(list []string, want string) bool {
 }
 
 const (
-	classSpelling  = "the route does not take this spelling of the project id; the decision cannot name the resource and refuses"
-	classRoleFirst = "an org route naming another org's project: the live route checks the role first (403), the decision the project first (404)"
+	classSpelling        = "the route does not take this spelling of the project id; the decision cannot name the resource and refuses"
+	classSpellingAllowed = "the route does not take this spelling of the project id and refuses; the decision allows it, as it allows the same caller on a spelling the route serves"
+	classRoleFirst       = "an org route naming another org's project: the live route checks the role first (403), the decision the project first (404)"
 )
 
 // explained is why a cell that disagrees is still not a fault of the decision, or "" when nothing explains it.
 // Each class is exact: it names the answers on both sides, so a cell that drifts out of it fails.
-func (c sliceCell) explained() string {
+func (c sliceCell) explained(allowedServed map[string]bool) string {
 	result, ok := c.decided()
 	if !ok {
 		return ""
 	}
 	switch {
-	case !c.servedSpelling() && c.refusedLive() && (c.real == http.StatusNotFound || c.real == http.StatusConflict || c.real == http.StatusBadRequest || result.Decision != 0):
+	case !c.servedSpelling() && c.refusedLive() && result.Decision != 0:
 		return classSpelling
+	case !c.servedSpelling() && c.refusedLive() && result.Decision == 0 && allowedServed[c.twinKey()]:
+		return classSpellingAllowed
 	case c.project == "gamma" && strings.HasPrefix(c.route.path, "/api/orgs/{o}/projects/{p}/members") &&
 		c.real == http.StatusForbidden && result.Reason == string(decision.ReasonUnresolved):
 		return classRoleFirst
@@ -86,6 +89,7 @@ type sliceReport struct {
 // judge sorts the cells of the callers whose access the live server reads too.
 func judgeSlice(cells []sliceCell) *sliceReport {
 	report := &sliceReport{explained: map[string]int{}, statuses: map[int]int{}}
+	allowedServed := decisionAllowsOnServedSpelling(cells)
 	for _, cell := range cells {
 		report.statuses[cell.real]++
 		result, ok := cell.decided()
@@ -98,12 +102,28 @@ func judgeSlice(cells []sliceCell) *sliceReport {
 			report.faults = append(report.faults, "a server error the decision refuses: "+cell.String())
 		case cell.agrees():
 			report.agreed++
-		case cell.explained() != "":
-			report.explained[cell.explained()]++
+		case cell.explained(allowedServed) != "":
+			report.explained[cell.explained(allowedServed)]++
 		default:
 			report.faults = append(report.faults, cell.String())
 		}
 	}
 	sort.Strings(report.faults)
 	return report
+}
+
+// twinKey names a cell without its spelling of the project id.
+func (c sliceCell) twinKey() string {
+	return c.caller + " " + c.route.method + " " + c.route.path + " " + c.project
+}
+
+// decisionAllowsOnServedSpelling is every caller, route and project the decision allows on a spelling the route serves.
+func decisionAllowsOnServedSpelling(cells []sliceCell) map[string]bool {
+	allowed := map[string]bool{}
+	for _, cell := range cells {
+		if result, ok := cell.decided(); ok && cell.servedSpelling() && result.Decision == 0 {
+			allowed[cell.twinKey()] = true
+		}
+	}
+	return allowed
 }
