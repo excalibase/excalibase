@@ -351,6 +351,7 @@ GET	/api/provision/{projectId}/metrics/current	monitoring:GetMetrics	viewer
 GET	/api/provision/{projectId}/metrics/history	monitoring:GetMetrics	viewer
 GET	/api/provision/{projectId}/migrations/	schema:ListMigrations	developer
 POST	/api/provision/{projectId}/migrations/	schema:ApplyMigration	developer
+POST	/api/provision/{projectId}/migrations/pending	schema:ListMigrations	developer
 PUT	/api/provision/{projectId}/parameters	database:SetParameters	admin
 POST	/api/provision/{projectId}/pause	database:Pause	admin
 GET	/api/provision/{projectId}/performance/summary	monitoring:GetMetrics	viewer

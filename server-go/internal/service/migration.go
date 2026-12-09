@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -24,6 +23,7 @@ type MigrationService struct {
 	history   *MigrationHistory
 	overrides dsnOverrides
 	now       func() time.Time
+	queueWait time.Duration
 	locks     schema.LockPolicy
 	// offersBackfill says whether the batched backfill is on, so advice only offers what can be used (EXC-973); optional.
 	offersBackfill func() bool
@@ -49,11 +49,12 @@ type dsnOverrides struct {
 
 func NewMigrationService(store storage.InstanceStore, vault vaultclient.VaultClient, history *MigrationHistory) *MigrationService {
 	return &MigrationService{
-		store:   store,
-		vault:   vault,
-		history: history,
-		now:     time.Now,
-		locks:   schema.DefaultLockPolicy(),
+		store:     store,
+		vault:     vault,
+		history:   history,
+		now:       time.Now,
+		queueWait: migrationQueueWait,
+		locks:     schema.DefaultLockPolicy(),
 		overrides: dsnOverrides{
 			host:    os.Getenv("SCHEMA_DB_HOST"),
 			port:    os.Getenv("SCHEMA_DB_PORT"),
@@ -104,10 +105,13 @@ func (s *MigrationService) openTenantDB(inst *domain.DatabaseInstance) (*sql.DB,
 	return db, nil
 }
 
+// ApplyMigration runs a migration and records the attempt. A versioned one is refused, running nothing, when its
+// version is already applied (ErrMigrationApplied) or was applied with other SQL (ErrMigrationDrift); a failed run is
+// rolled back by the database and kept as a FAILED record, which holds no version.
 func (s *MigrationService) ApplyMigration(ctx context.Context, projectID string, req domain.MigrationRequest) (*domain.MigrationRecord, error) {
 	inst, err := s.store.FindByProjectID(projectID)
 	if err != nil || inst == nil {
-		return nil, fmt.Errorf("project not found: %s", projectID)
+		return nil, fmt.Errorf(errProjectNotFoundFmt, projectID)
 	}
 
 	db, err := s.openTenantDB(inst)
@@ -116,19 +120,29 @@ func (s *MigrationService) ApplyMigration(ctx context.Context, projectID string,
 	}
 	defer db.Close()
 
+	release, lockErr := s.lockMigrations(ctx, db)
+	if errors.Is(lockErr, ErrMigrationBusy) {
+		return nil, lockErr
+	}
+	if lockErr == nil {
+		defer release()
+		if err := s.refuseRepeat(ctx, projectID, req); err != nil {
+			return nil, err
+		}
+	}
+
 	now := s.now()
 	advice, safeSQL := migrationAdvice(inst.DBType, req.SQL, s.backfillOffered())
 
 	start := time.Now()
-	// Runs as excalibase_app (non-superuser). lib/pq sends the whole SQL as a
-	// simple query, so multi-statement migrations execute together, and wait
-	// for locks as SQL run from Studio does (EXC-934).
-	_, execErr := s.locks.ExecPostgres(ctx, db, req.SQL)
+	execErr := lockErr
+	if execErr == nil {
+		// Runs as excalibase_app (non-superuser). lib/pq sends the whole SQL as a simple query, so a
+		// multi-statement migration is one implicit transaction, and waits for locks as SQL run from Studio does (EXC-934).
+		_, execErr = s.locks.ExecPostgres(ctx, db, req.SQL)
+	}
 	elapsed := time.Since(start).Milliseconds()
 	advice, safeSQL = finalAdvice(ctx, inst.DBType, req.SQL, advice, execErr)
-
-	// Display-only fingerprint (truncated SHA-256), not a security control.
-	checksum := fmt.Sprintf("%x", sha256.Sum256([]byte(req.SQL)))[:8]
 
 	record := &domain.MigrationRecord{
 		ProjectID:       projectID,
@@ -137,31 +151,45 @@ func (s *MigrationService) ApplyMigration(ctx context.Context, projectID string,
 		Description:     req.Description,
 		SQL:             req.SQL,
 		ExecutionTimeMs: elapsed,
-		Checksum:        checksum,
+		Checksum:        migrationChecksum(req.SQL),
+		AppliedBy:       req.AppliedBy,
 		Advice:          advice,
 		SafeSQL:         safeSQL,
 	}
-
-	ft := &domain.UTCTime{Time: now}
-	if execErr != nil {
-		record.Status = "FAILED"
-		record.ErrorMessage = execErr.Error()
-		record.Output = execErr.Error()
-		var busy *schema.LockBusyError
-		if errors.As(execErr, &busy) {
-			record.Guide = busy.Guide
-		}
-	} else {
-		record.Status = "APPLIED"
-		record.Output = "ok"
-		record.AppliedAt = ft
-	}
+	settleRecord(record, execErr, now)
 
 	if err := s.history.Record(ctx, now, record); err != nil {
 		log.Printf("WARN: migration record for %s not saved: %v", projectID, err)
 	}
 
 	return record, nil
+}
+
+func settleRecord(record *domain.MigrationRecord, execErr error, now time.Time) {
+	if execErr == nil {
+		record.Status = migrationStatusApplied
+		record.Output = "ok"
+		record.AppliedAt = &domain.UTCTime{Time: now}
+		return
+	}
+	record.Status = migrationStatusFailed
+	record.ErrorMessage = execErr.Error()
+	record.Output = execErr.Error()
+	var busy *schema.LockBusyError
+	if errors.As(execErr, &busy) {
+		record.Guide = busy.Guide
+	}
+}
+
+func (s *MigrationService) refuseRepeat(ctx context.Context, projectID string, req domain.MigrationRequest) error {
+	if req.Version == "" {
+		return nil
+	}
+	history, err := s.history.List(ctx, projectID)
+	if err != nil {
+		return err
+	}
+	return refuseRepeat(history, req)
 }
 
 // finalAdvice is the advice and script to hand back once the migration has run. Advice read before it ran may offer

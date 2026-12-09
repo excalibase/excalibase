@@ -1,0 +1,50 @@
+package handler
+
+import (
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/excalibase/provisioning-poc/internal/service"
+	"github.com/go-chi/chi/v5"
+)
+
+func TestMigrationFailure_RefusalsAre409AndABadRequestIs400(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		code int
+	}{
+		{fmt.Errorf("%w: V1", service.ErrMigrationApplied), http.StatusConflict},
+		{fmt.Errorf("%w: V1", service.ErrMigrationDrift), http.StatusConflict},
+		{service.ErrMigrationBusy, http.StatusConflict},
+		{fmt.Errorf("%w: needs a version", service.ErrMigrationInvalid), http.StatusBadRequest},
+		{fmt.Errorf("dial tcp 10.0.0.7:5432: refused"), http.StatusInternalServerError},
+	} {
+		w := httptest.NewRecorder()
+		migrationFailure(w, tc.err)
+		if w.Code != tc.code {
+			t.Errorf("%v: got %d want %d", tc.err, w.Code, tc.code)
+		}
+	}
+}
+
+func TestMigrationApply_AnEmptyOrBrokenBodyIs400(t *testing.T) {
+	router := chi.NewRouter()
+	router.Route("/m", NewMigrationHandler(service.NewMigrationService(nil, nil, nil)).Routes)
+	for _, body := range []string{`{"version":"V1"}`, `not json`} {
+		if w := doRequest(router, "POST", "/m/", body); w.Code != http.StatusBadRequest {
+			t.Errorf("%q: got %d", body, w.Code)
+		}
+	}
+}
+
+func TestMigrationPending_AListWithoutAVersionIs400(t *testing.T) {
+	router := chi.NewRouter()
+	router.Route("/m", NewMigrationHandler(service.NewMigrationService(nil, nil, nil)).Routes)
+	w := doRequest(router, "POST", "/m/pending", `{"migrations":[{"sql":"select 1"}]}`)
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "version") {
+		t.Fatalf("got %d %s", w.Code, w.Body.String())
+	}
+}
