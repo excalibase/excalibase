@@ -90,3 +90,36 @@ func TestPerProject(t *testing.T) {
 		t.Errorf("PerProject without a project: got %q, want empty", got)
 	}
 }
+
+func reqAsServiceAccount(id string) *http.Request {
+	r := httptest.NewRequest("GET", "/", nil)
+	return r.WithContext(auth.WithServiceAccountPrincipal(r.Context(), auth.ServiceAccountIdentity{AccountID: id}))
+}
+
+func TestPerUserKeysAServiceAccountByItsOwnID(t *testing.T) {
+	first, second := PerUser(reqAsServiceAccount("sa-1")), PerUser(reqAsServiceAccount("sa-2"))
+	if first != "sa:sa-1" || second != "sa:sa-2" || first == PerUser(reqWithUser("sa-1")) {
+		t.Fatalf("keys %q %q", first, second)
+	}
+}
+
+func TestPerProjectAndUserNeverGivesAServiceAccountTheEmptyUserBucket(t *testing.T) {
+	anonymous := PerProjectAndUser(reqWithTenant("proj-1"))
+	r := reqWithTenant("proj-1")
+	r = r.WithContext(auth.WithServiceAccountPrincipal(r.Context(), auth.ServiceAccountIdentity{AccountID: "sa-1"}))
+	if got := PerProjectAndUser(r); got != "p:proj-1/sa:sa-1" || got == anonymous {
+		t.Fatalf("service account bucket %q, anonymous %q", got, anonymous)
+	}
+}
+
+func TestAServiceAccountWithoutAnIDIsNeverKeyedOnNothing(t *testing.T) {
+	if got := PerUser(reqAsServiceAccount("")); got == "" || got == "sa:" {
+		t.Fatalf("key %q", got)
+	}
+}
+
+func TestPerProjectAndUserKeepsTheAnonymousBucketAsItWas(t *testing.T) {
+	if got := PerProjectAndUser(reqWithTenant("proj-1")); got != "p:proj-1/u:" {
+		t.Fatalf("anonymous bucket %q", got)
+	}
+}

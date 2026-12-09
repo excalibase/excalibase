@@ -156,6 +156,9 @@ env:
   # New personal access tokens become access keys (a public EXCK... ID plus a secret shown once,
   # EXC-763); off until "true". Tokens already minted keep working either way.
   FEATURE_ACCESSKEYS: "false"
+  # A request may carry a service account key (EXSK...); every route refuses it for now (EXC-977, EXC-444).
+  # Off until "true": its keys are unknown keys and no service account table is read.
+  FEATURE_IAM: "false"
   # Compare each project container with its database row wherever a container fact is read, and log
   # every column that differs (EXC-764); it never changes an answer. Off until "true".
   FEATURE_PROJECTSTORESHADOW: "false"

@@ -159,6 +159,9 @@ type Row struct {
 	// Action is what the caller does here, the name a policy grants. Every
 	// row a person or their key may call declares one.
 	Action authz.Action
+	// ServiceAccount marks a route a service account may call. Without it the request is refused 403 before
+	// any handler runs, so a handler that reads the user is never reached by an account that has none.
+	ServiceAccount bool
 	// Permission is the platform permission the mount requires, or "".
 	Permission string
 	// Param is the path parameter naming the tenant this route acts on.

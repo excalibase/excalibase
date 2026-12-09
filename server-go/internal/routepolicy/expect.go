@@ -49,6 +49,9 @@ type Principal struct {
 	ForeignProject bool
 	// BoundSameProject is a PAT bound to the project the path names.
 	BoundSameProject bool
+	// ServiceAccount is a service account's key. It has no user; a route answers it only where its row says
+	// ServiceAccount, and public routes answer it as anyone.
+	ServiceAccount bool
 	// Capabilities is the permission list of a platform service token. A
 	// non-empty list makes this a capability token, which is default-deny.
 	Capabilities []string
@@ -73,6 +76,9 @@ func Expect(row Row, method string, p Principal) Expectation {
 	// OPTIONS at the root, above authentication.
 	if method == http.MethodOptions {
 		return Unasserted
+	}
+	if p.ServiceAccount {
+		return expectServiceAccount(row)
 	}
 	if p.IsCapabilityToken() {
 		return expectCapabilityToken(row, p)
@@ -102,6 +108,18 @@ func Expect(row Row, method string, p Principal) Expectation {
 		return Deny404
 	}
 	return expectSession(row, method, p)
+}
+
+// expectServiceAccount is the gate in front of every handler: only a public row, or one that says yes, is
+// reached. A row that says yes is asserted by the tests that move its handler, not by this table.
+func expectServiceAccount(row Row) Expectation {
+	switch {
+	case row.Auth == AuthPublic:
+		return Allow
+	case row.ServiceAccount:
+		return Unasserted
+	}
+	return Deny403
 }
 
 // expectCapabilityToken applies the default-deny capability gate. A route the
