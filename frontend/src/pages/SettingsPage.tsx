@@ -13,6 +13,7 @@ import { ConnectSnippets } from '../components/ConnectSnippets';
 import { MinorUpgradeCard } from '../components/MinorUpgradeCard';
 import { MajorUpgradeCard } from '../components/MajorUpgradeCard';
 import { useFeatures, useStudioV2 } from '../hooks/useDeploymentMode';
+import { MaintenanceCard } from '../components/MaintenanceCard';
 import { ClusterSettingsCard } from '../components/ClusterSettingsCard';
 import { PublicPortCard } from '../components/PublicPortCard';
 import { ReadReplicasCard } from '../components/ReadReplicasCard';
@@ -55,7 +56,7 @@ export function SettingsPage() {
   const navigate = useNavigate();
   const [showDelete, setShowDelete] = useState(false);
   const deprovision = useDeprovisionDatabase();
-  const { majorupgrade } = useFeatures();
+  const { majorupgrade, maintenanceupdates } = useFeatures();
   const { data: project, isLoading, error: loadError } = useQuery({
     queryKey: ['project', projectId],
     queryFn: async () => {
@@ -186,6 +187,12 @@ export function SettingsPage() {
       <div className="mb-8">
         <MinorUpgradeCard project={project} />
       </div>
+
+      {maintenanceupdates && postgres && (
+      <div className="mb-8">
+        <MaintenanceCard project={project} />
+      </div>
+      )}
 
       {majorupgrade && (
       <div className="mb-8">

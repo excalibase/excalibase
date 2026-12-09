@@ -109,6 +109,18 @@ func (s MaintenanceSlot) Occurrence(now time.Time) (time.Time, bool) {
 	return time.Time{}, false
 }
 
+// NextStart is the first opening of the window after now, in UTC: a window
+// that is open at now has its next opening a week on.
+func (s MaintenanceSlot) NextStart(now time.Time) time.Time {
+	now = now.UTC()
+	start := time.Date(now.Year(), now.Month(), now.Day(), s.Hour, s.Minute, 0, 0, time.UTC)
+	start = start.AddDate(0, 0, (int(s.Weekday)-int(start.Weekday())+7)%7)
+	if !start.After(now) {
+		start = start.AddDate(0, 0, 7)
+	}
+	return start
+}
+
 // TakesPartInMaintenance: every database takes part in the automatic patch
 // updates unless its owner opted out. A database with no setting takes part.
 func TakesPartInMaintenance(inst *DatabaseInstance) bool {

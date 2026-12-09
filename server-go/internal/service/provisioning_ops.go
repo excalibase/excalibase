@@ -404,6 +404,16 @@ func (s *ProvisioningService) GetMaintenanceWindow(projectID string) (*domain.Ma
 		DurationMinutes: dur,
 		AutoUpgrade:     &autoUpgrade,
 	}
+	// A database with no window of its own is updated in the default one.
+	slot, slotErr := domain.ParseMaintenanceSlot(cfg.Window, cfg.DurationMinutes)
+	if slotErr == nil {
+		cfg.Window = fmt.Sprintf("%s %02d:%02d", strings.ToLower(slot.Weekday.String()), slot.Hour, slot.Minute)
+		cfg.DurationMinutes = int(slot.Duration / time.Minute)
+		if autoUpgrade {
+			next := slot.NextStart(time.Now())
+			cfg.NextRunAt = &next
+		}
+	}
 	if s.maintenanceSkips != nil {
 		skip, err := s.maintenanceSkips.MaintenanceSkip(context.Background(), projectID)
 		if err != nil {

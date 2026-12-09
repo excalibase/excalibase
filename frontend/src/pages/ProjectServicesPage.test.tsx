@@ -236,6 +236,26 @@ describe('ProjectServicesPage', () => {
     expect(screen.queryByTestId('cluster-settings-card')).not.toBeInTheDocument();
   });
 
+  test('the database settings tab shows the maintenance card where updates run (EXC-902)', async () => {
+    stub({ config: { features: { studio_v2: true, maintenanceupdates: true } } });
+    renderAt('/project/p1?service=database&tab=settings');
+    expect(await screen.findByTestId('maintenance-card')).toBeInTheDocument();
+  });
+
+  test('no maintenance card on an install without the updates', async () => {
+    stub({ config: { features: { studio_v2: true, maintenanceupdates: false } } });
+    renderAt('/project/p1?service=database&tab=settings');
+    expect(await screen.findByTestId('minor-upgrade-card')).toBeInTheDocument();
+    expect(screen.queryByTestId('maintenance-card')).not.toBeInTheDocument();
+  });
+
+  test('no maintenance card for a MySQL database', async () => {
+    stub({ project: project({ databaseType: 'MYSQL' }), config: { features: { studio_v2: true, maintenanceupdates: true } } });
+    renderAt('/project/p1?service=database&tab=settings');
+    expect(await screen.findByTestId('minor-upgrade-card')).toBeInTheDocument();
+    expect(screen.queryByTestId('maintenance-card')).not.toBeInTheDocument();
+  });
+
   test('a DocumentDB project names its engine and keeps the same panel', async () => {
     stub({ project: project({ documentDb: true }) });
     renderAt('/project/p1?service=database');

@@ -23,6 +23,8 @@ export type Feature =
   | 'app_surge_billing'
   // On only on a single-host Docker/Podman install (EXC-670).
   | 'hostmetrics'
+  // Weekly automatic minor updates of a database: Kubernetes only (EXC-751).
+  | 'maintenanceupdates'
   | 'sitesserver'
   | 'authhooks'
   | 'authmfa'

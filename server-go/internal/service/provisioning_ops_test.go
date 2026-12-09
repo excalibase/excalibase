@@ -89,6 +89,36 @@ func TestGetMaintenanceWindow(t *testing.T) {
 
 func boolRef(b bool) *bool { return &b }
 
+// EXC-902: Studio shows the window the updates really use and when it next opens.
+func TestGetMaintenanceWindowAnswersTheDefaultWindowAndTheNextRun(t *testing.T) {
+	svc, _, _ := setupOpsTest(t)
+	before := time.Now().UTC()
+	cfg, err := svc.GetMaintenanceWindow(testOpsDB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Window != domain.DefaultMaintenanceWindow || cfg.DurationMinutes != domain.DefaultMaintenanceDurationMinutes {
+		t.Errorf("window %q for %d minutes, want the default", cfg.Window, cfg.DurationMinutes)
+	}
+	next := cfg.NextRunAt
+	if next == nil || !next.After(before) || next.After(before.AddDate(0, 0, 7)) ||
+		next.Weekday() != time.Sunday || next.Hour() != 2 || next.Minute() != 0 || next.Location() != time.UTC {
+		t.Errorf("next run %v", next)
+	}
+}
+
+func TestGetMaintenanceWindowNamesNoNextRunWhileUpdatesAreOff(t *testing.T) {
+	svc, _, _ := setupOpsTest(t)
+	_ = svc.SetMaintenanceWindow(context.Background(), testOpsDB, domain.MaintenanceWindowConfig{Window: "monday 04:00", DurationMinutes: 30, AutoUpgrade: boolRef(false)})
+	cfg, _ := svc.GetMaintenanceWindow(testOpsDB)
+	if cfg.NextRunAt != nil {
+		t.Errorf("an opted-out database has a next run: %v", cfg.NextRunAt)
+	}
+	if cfg.Window != "monday 04:00" || cfg.DurationMinutes != 30 {
+		t.Errorf("its own window was not kept: %+v", cfg)
+	}
+}
+
 func TestMaintenanceWindowWithoutASettingLeavesTheDatabaseTakingPart(t *testing.T) {
 	svc, _, _ := setupOpsTest(t)
 	err := svc.SetMaintenanceWindow(context.Background(), testOpsDB, domain.MaintenanceWindowConfig{Window: "monday 04:00", DurationMinutes: 30})

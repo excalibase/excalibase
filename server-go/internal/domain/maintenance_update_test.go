@@ -76,3 +76,19 @@ func TestParseMaintenanceSlot_RefusesBadInput(t *testing.T) {
 		t.Error("a window with no duration accepted")
 	}
 }
+
+func TestMaintenanceSlot_NextStartIsTheNextOpening(t *testing.T) {
+	slot, _ := ParseMaintenanceSlot("sunday 02:00", 120)
+	cases := map[string]struct{ now, want time.Time }{
+		"before this week's window":   {utc(27, 12, 0), utc(29, 2, 0)},
+		"inside the window":           {utc(29, 2, 30), utc(29+7, 2, 0)},
+		"at its start":                {utc(29, 2, 0), utc(29+7, 2, 0)},
+		"after the window":            {utc(29, 5, 0), utc(29+7, 2, 0)},
+		"a local zone is read in UTC": {utc(29, 1, 0).In(time.FixedZone("x", 7*3600)), utc(29, 2, 0)},
+	}
+	for name, tc := range cases {
+		if got := slot.NextStart(tc.now); !got.Equal(tc.want) {
+			t.Errorf("%s: got %v, want %v", name, got, tc.want)
+		}
+	}
+}
