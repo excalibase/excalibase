@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -17,11 +18,14 @@ const failureAddr = "203.0.113.0/24"
 
 type saLookup struct {
 	keys    map[string]*domain.ServiceAccountKey
+	mu      sync.Mutex
 	lookups int
 	err     error
 }
 
 func (l *saLookup) FindServiceAccountKeyByID(_ context.Context, id string) (*domain.ServiceAccountKey, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	l.lookups++
 	if l.err != nil {
 		return nil, l.err

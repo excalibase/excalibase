@@ -73,11 +73,14 @@ func TestServiceAccountKeyLastUsedIsWrittenOncePerWindow(t *testing.T) {
 	}
 	old := time.Now().Add(-2 * lastUsedThrottle)
 	stored.LastUsed = &old
+	// The fake never stores the new time, so hold the first write open across the burst.
+	lookup.gate = make(chan struct{})
 	for range 5 {
 		if err := verifyNow(t, lookup, key.Raw); err != nil {
 			t.Fatal(err)
 		}
 	}
+	close(lookup.gate)
 	waitForLastUsedWrites()
 	if got := lookup.touches.Load(); got != 1 {
 		t.Fatalf("a stale key's burst of 5 requests wrote %d times, want 1", got)
