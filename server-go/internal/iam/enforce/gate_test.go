@@ -3,6 +3,7 @@ package enforce
 import (
 	"context"
 	"errors"
+	"github.com/excalibase/provisioning-poc/internal/routepolicy"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -280,21 +281,35 @@ func TestGate_APublicRouteAndADeferredCallerReadNothing(t *testing.T) {
 	}
 }
 
-// A service account was decided by its own gate above, from its own policies; this gate has no user to judge.
-func TestGate_AServiceAccountIsLeftToItsOwnGate(t *testing.T) {
-	w := &world{attachments: viewer()}
-	c := newCall(w, features.NewStatic(features.IAM))
-	request := httptest.NewRequest(http.MethodGet, projectRead, nil)
-	request = request.WithContext(auth.WithServiceAccountPrincipal(request.Context(), auth.ServiceAccountIdentity{AccountID: "sa-1", OrgID: testOrg}))
-	recorder := httptest.NewRecorder()
-	c.gate.Middleware(http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
-		c.reached = true
-		rw.WriteHeader(http.StatusNoContent)
-	})).ServeHTTP(recorder, request)
-	if recorder.Code != http.StatusNoContent || !c.reached {
-		t.Fatalf("a service account got %d, reached %v", recorder.Code, c.reached)
+// A service account passes only with the permit its own gate gave this request for this route's action.
+func TestGate_AServiceAccountPassesOnlyWithItsPermitForThisAction(t *testing.T) {
+	account := auth.ServiceAccountIdentity{AccountID: "sa-1", OrgID: testOrg}
+	match, _ := routepolicy.LookupMatch(http.MethodGet, projectRead)
+	cases := map[string]struct {
+		permit *auth.ServiceAccountPermit
+		want   int
+	}{
+		"no permit":           {nil, http.StatusForbidden},
+		"permit for another":  {&auth.ServiceAccountPermit{AccountID: "sa-1", OrgID: testOrg, Action: "project:Delete"}, http.StatusForbidden},
+		"permit for this one": {&auth.ServiceAccountPermit{AccountID: "sa-1", OrgID: testOrg, Action: string(match.Row.Action)}, http.StatusNoContent},
 	}
-	if len(c.outcomes) != 1 || c.outcomes[0].Verdict != Deferred || w.reads.Load() != 0 {
-		t.Fatalf("outcomes %+v, reads %d", c.outcomes, w.reads.Load())
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			w := &world{attachments: viewer()}
+			c := newCall(w, features.NewStatic(features.IAM))
+			ctx := auth.WithServiceAccountPrincipal(context.Background(), account)
+			if tc.permit != nil {
+				ctx = auth.WithServiceAccountPermit(ctx, *tc.permit)
+			}
+			request := httptest.NewRequest(http.MethodGet, projectRead, nil).WithContext(ctx)
+			recorder := httptest.NewRecorder()
+			c.gate.Middleware(http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
+				c.reached = true
+				rw.WriteHeader(http.StatusNoContent)
+			})).ServeHTTP(recorder, request)
+			if recorder.Code != tc.want || c.reached != (tc.want == http.StatusNoContent) || w.reads.Load() != 0 {
+				t.Fatalf("%d reached %v reads %d, want %d", recorder.Code, c.reached, w.reads.Load(), tc.want)
+			}
+		})
 	}
 }

@@ -84,7 +84,7 @@ func answeredProjectRead(t *testing.T, plain *policyHarness, plainPrincipals []p
 	return pickedRow{}, ""
 }
 
-func denyDocument(t *testing.T, action authz.Action, resource string) []byte {
+func enforceDenyDocument(t *testing.T, action authz.Action, resource string) []byte {
 	t.Helper()
 	encoded, err := iam.Document{Version: iam.DocumentVersion, Statements: []iam.Statement{
 		{Effect: iam.Deny, Actions: []string{string(action)}, Resources: []string{resource}},
@@ -108,7 +108,7 @@ func TestIAMEnforcement_ADenyWinsOverAnOrgWideAllow(t *testing.T) {
 		}
 		return []iam.Attachment{{CustomID: "no-project-read", Version: 1, DenyBearing: true, Scope: iam.ScopeAll}}
 	}
-	source.documents = map[string][]byte{"no-project-read": denyDocument(t, action, "project/"+matrixContainerA+"/*")}
+	source.documents = map[string][]byte{"no-project-read": enforceDenyDocument(t, action, "project/"+matrixContainerA+"/*")}
 	enforced, principals, _ := enforcedMatrix(t, source, iamOn())
 	for who, p := range principals {
 		plainCode, _ := plain.request(read.key.Method, read.path, plainPrincipals[who].token)

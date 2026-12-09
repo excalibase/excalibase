@@ -124,16 +124,15 @@ func (g *Gate) judge(r *http.Request) (outcome Outcome) {
 	if r.Method == http.MethodOptions {
 		return deferral(r, "", decision.ReasonPreflight)
 	}
-	// ServiceAccountGate above has already answered a service account from its own policies.
-	if _, isAccount := auth.GetServiceAccountPrincipal(r.Context()); isAccount {
-		return deferral(r, "", reasonOwnGate)
-	}
 	match, found := routepolicy.LookupMatch(r.Method, r.URL.Path)
 	if !found {
 		return refusal(r, "", http.StatusForbidden, reasonNoRow)
 	}
 	if decision.CheckPath(r.URL.Path, r.URL.RawPath, &match.Row) != decision.PathClean {
 		return refusal(r, match.Row.Pattern, http.StatusForbidden, reasonUnsafePath)
+	}
+	if _, isAccount := auth.GetServiceAccountPrincipal(r.Context()); isAccount {
+		return judgeAccount(r, match)
 	}
 	if authenticatesBelow(match.Row) {
 		return deferral(r, match.Row.Pattern, decision.ReasonCredentialNotHeld)
@@ -220,4 +219,14 @@ func (g *Gate) report(outcome Outcome) {
 	if g.observe != nil {
 		g.observe(outcome)
 	}
+}
+
+// judgeAccount passes a service account only with the permit ServiceAccountGate gave this request, after
+// deciding it from the account's own policies, for this route's action.
+func judgeAccount(r *http.Request, match routepolicy.Match) Outcome {
+	permit, held := auth.ServiceAccountPermitOf(r.Context())
+	if !held || permit.Action != string(match.Row.Action) {
+		return refusal(r, match.Row.Pattern, http.StatusForbidden, reasonOwnGate)
+	}
+	return deferral(r, match.Row.Pattern, reasonOwnGate)
 }
