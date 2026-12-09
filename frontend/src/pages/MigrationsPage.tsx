@@ -40,7 +40,7 @@ export function MigrationsPage() {
 
   const { data: migrations = [], isLoading } = useMigrations(projectId);
   const { mutate: apply, isPending: isApplying, reset } = useApplyMigration(projectId);
-  const { mutate: plan, isPending: isReviewing } = usePlanMigration(projectId);
+  const { mutate: plan, isPending: isReviewing, reset: resetReview } = usePlanMigration(projectId);
   const isPending = isApplying || isReviewing;
   const [held, setHeld] = useState<HeldQuery | null>(null);
   const [reviewed, setReviewed] = useState<MigrationRequest | null>(null);
@@ -60,11 +60,13 @@ export function MigrationsPage() {
 
   function closeForm() {
     submission.current += 1;
+    resetReview();
     setHeld(null);
     setShowForm(false);
   }
 
   function editForm(changes: Partial<MigrationRequest>) {
+    submission.current += 1;
     setForm({ ...form, ...changes });
     setHeld(null);
   }
@@ -73,6 +75,7 @@ export function MigrationsPage() {
     submission.current += 1;
     setForm({ version: nextVersion, name: '', description: '', sql: DEFAULT_SQL });
     reset();
+    resetReview();
     setHeld(null);
     setRefusal(null);
     setShowForm(true);

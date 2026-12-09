@@ -175,4 +175,30 @@ describe('MigrationsPage', () => {
     expect(screen.queryByRole('button', { name: 'Apply Migration' })).not.toBeInTheDocument();
     expect(api.post).toHaveBeenCalledTimes(1);
   });
+  test('typing into the SQL while the review runs withdraws it: nothing is applied', async () => {
+    let finishReview: (value: never) => void = () => undefined;
+    vi.mocked(api.post).mockReturnValueOnce(new Promise((resolve) => { finishReview = resolve; }) as never);
+    renderPage();
+    await screen.findByText('init');
+    await applyNamed('add_orders');
+
+    await userEvent.type(screen.getByLabelText(/SQL \*/), ' -- fixed');
+    await act(async () => { finishReview(pendingPlan({})); });
+
+    expect(api.post).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(/V2 applied/)).not.toBeInTheDocument();
+  });
+
+  test('reopening the form after cancelling a review that never answers is not stuck on Working', async () => {
+    vi.mocked(api.post).mockReturnValueOnce(new Promise(() => undefined) as never);
+    renderPage();
+    await screen.findByText('init');
+    await applyNamed('add_orders');
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+
+    await userEvent.click(screen.getByRole('button', { name: /New Migration/ }));
+    await userEvent.type(screen.getByLabelText(/Name \*/), 'again');
+
+    expect(screen.getByRole('button', { name: 'Apply Migration' })).toBeEnabled();
+  });
 });
