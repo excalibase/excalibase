@@ -81,7 +81,6 @@ var roleReadsAllowed = map[string]string{
 	"internal/storage/postgres:actorState.isOwner":          "an owner-level change is for an owner row, read under the locks of the change",
 	"internal/storage/postgres:actorState.mayWritePolicies": "the narrowest rule for policy writes, which the catalogue names no action for",
 	"internal/storage/postgres:reachesOwner":                "whether what a person holds hands them owner-level power",
-	"internal/storage/postgres:refuseEdit":                  "an edit of a policy an owner holds is for an owner",
 	"internal/storage/postgres:lockOwnersAndMember":         "locks every owner row with the member's, so a change cannot orphan the org",
 	"internal/storage/postgres:ownersIn":                    "counts the owners a change would leave, to keep an org's last one",
 	"internal/storage/postgres:refuseChange":                "the owner rules of a write to attachments: last owner, accountable owner, who may act on an owner",

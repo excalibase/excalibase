@@ -7,6 +7,9 @@
 -- binary, take the same lock first, so the insert and its clearing of leftovers wait for a store change in flight
 -- and the store waits for an insert in flight, and each then decides on what the other committed. The key space is
 -- 0x69616d70 (1767992688); the store pins it in Go.
+-- old-binary-safe: a transaction-local timeout for this file only; fails fast instead of queueing behind a write on org_members
+SET LOCAL lock_timeout = '10s';
+
 -- old-binary-safe: same function as 000177 plus one test of a transaction-local setting the previous binary never sets
 CREATE OR REPLACE FUNCTION iam_mirror_org_member() RETURNS TRIGGER AS $$
 BEGIN

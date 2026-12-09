@@ -12,7 +12,6 @@ import (
 
 	"github.com/lib/pq"
 
-	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/iam"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
@@ -28,10 +27,7 @@ const (
 		VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''))`
 	// FOR UPDATE, not NO KEY UPDATE: an attach share-locks the policy, so an edit waits for it and sees who holds the policy.
 	lockPolicyForEditSQL = `SELECT version, has_deny, document FROM iam_policies WHERE id = $1 AND org_id = $2 FOR UPDATE`
-	ownerHoldsPolicySQL  = `SELECT EXISTS (SELECT 1 FROM iam_attachments held
-		JOIN iam_attachments top ON top.org_id = held.org_id AND top.user_id = held.user_id AND top.managed_policy = $3 AND top.scope = $4
-		WHERE held.custom_policy_id = $1 AND held.org_id = $2)`
-	updatePolicySQL = `UPDATE iam_policies SET document = $1, version = version + 1, updated_at = now()
+	updatePolicySQL      = `UPDATE iam_policies SET document = $1, version = version + 1, updated_at = now()
 		WHERE id = $2 AND org_id = $3`
 	getPolicySQL = `SELECT id, org_id, name, document, version, has_deny, COALESCE(created_by, ''), created_at, updated_at
 		FROM iam_policies WHERE id = $1 AND org_id = $2`
@@ -84,58 +80,6 @@ func (s *Store) CreatePolicy(ctx context.Context, draft storage.PolicyDraft) (*s
 		return nil, storage.ErrPolicyNameTaken
 	}
 	return created, err
-}
-
-// EditPolicy writes the next version. Whether a policy bears a deny is fixed at creation: an edit that
-// would change it never moves a person between holding a membership row and holding attachments only.
-// A policy that reaches owner level before or after the edit, or that an Owner holds, is for an Owner.
-func (s *Store) EditPolicy(ctx context.Context, change storage.PolicyChange, document []byte) (*storage.IAMPolicy, error) {
-	var edited *storage.IAMPolicy
-	err := s.inTx(ctx, func(tx *sql.Tx) error {
-		locked, err := lockForChange(ctx, tx, changeScope{orgID: change.OrgID, actorID: change.ActorID, orgLockSQL: lockOrgSQL})
-		if err != nil {
-			return err
-		}
-		if !locked.actor.mayWritePolicies() {
-			return storage.ErrActorNotAllowed
-		}
-		var version int
-		var hasDeny bool
-		var stored string
-		err = tx.QueryRowContext(ctx, lockPolicyForEditSQL, change.PolicyID, change.OrgID).Scan(&version, &hasDeny, &stored)
-		if err != nil {
-			return notFoundAs(err, storage.ErrPolicyNotFound)
-		}
-		compiled, encoded, err := compileDraft(change.PolicyID, version+1, document)
-		if err != nil {
-			return err
-		}
-		if compiled.DenyBearing() != hasDeny {
-			return storage.ErrPolicyDenyFlagChanged
-		}
-		if err := refuseEdit(ctx, tx, locked.actor, change, stored, version, compiled); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, updatePolicySQL, encoded, change.PolicyID, change.OrgID); err != nil {
-			return err
-		}
-		edited, err = scanPolicy(tx.QueryRowContext(ctx, getPolicySQL, change.PolicyID, change.OrgID))
-		return err
-	})
-	return edited, err
-}
-
-func refuseEdit(ctx context.Context, tx *sql.Tx, actor actorState, change storage.PolicyChange, stored string, version int, edited *iam.Policy) error {
-	before, err := compileStored(change.PolicyID, version, []byte(stored))
-	if err != nil {
-		return err
-	}
-	var ownerHolds bool
-	err = tx.QueryRowContext(ctx, ownerHoldsPolicySQL, change.PolicyID, change.OrgID, managedIDOf(domain.OrgRoleOwner), iam.ScopeAll).Scan(&ownerHolds)
-	if err != nil {
-		return err
-	}
-	return refusePolicyWrite(actor, before.ReachesOwner() || edited.ReachesOwner() || ownerHolds)
 }
 
 // refusePolicyWrite is the rule for every policy write: the actor holds the right as of now, and owner-level

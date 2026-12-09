@@ -251,8 +251,8 @@ func (r *propertyRun) checkOwners(t *testing.T) {
 	if r.rowRole(r.owner) != domain.OrgRoleOwner {
 		t.Errorf("the accountable owner is %q, not owner", r.rowRole(r.owner))
 	}
-	if denies := countRows(t, r.store, `iam_attachments a JOIN iam_policies p ON p.id = a.custom_policy_id AND p.org_id = a.org_id
-		WHERE p.has_deny AND a.user_id = '`+r.owner+`'`); denies != 0 {
+	if countRows(t, r.store, `iam_attachments a JOIN iam_policies p ON p.id = a.custom_policy_id AND p.org_id = a.org_id
+		WHERE p.has_deny AND a.user_id = '`+r.owner+`'`) != 0 {
 		t.Error("the accountable owner holds a deny")
 	}
 }

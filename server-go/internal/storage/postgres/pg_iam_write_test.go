@@ -70,7 +70,7 @@ func TestDenyBearingIsFixedAtCreation(t *testing.T) {
 	if edited, err := env.store.EditPolicy(env.ctx(), env.policyChange(denying), []byte(other)); err != nil || !edited.DenyBearing || edited.Version != 2 {
 		t.Fatalf("a deny policy edited to another deny = %+v, %v", edited, err)
 	}
-	if got := countRows(t, env.store, "iam_policies WHERE version <> 1 AND id = '"+plain+"'"); got != 0 {
+	if countRows(t, env.store, "iam_policies WHERE version <> 1 AND id = '"+plain+"'") != 0 {
 		t.Fatal("a refused edit bumped the version")
 	}
 }

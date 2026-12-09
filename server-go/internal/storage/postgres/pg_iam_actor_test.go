@@ -183,6 +183,39 @@ func TestPolicyEditsReachingOwnerLevelAreForAnOwner(t *testing.T) {
 	}
 }
 
+// A holder reaches owner level by OwnerAccess at one project or by a custom policy that names an owner-only
+// action, not only by OwnerAccess at *. Editing a policy such a person holds is for an Owner.
+func TestPolicyEditsAreForAnOwnerWhenAnyHolderReachesOwnerLevel(t *testing.T) {
+	env := newIAMEnv(t)
+	admin := env.member("u-adm", domain.OrgRoleAdmin)
+	edit := func(id string) error {
+		_, err := env.store.EditPolicy(env.ctx(), storage.PolicyChange{OrgID: writeOrgID, ActorID: admin, PolicyID: id}, []byte(denyDocument))
+		return err
+	}
+	viaManaged := env.outsider("u-q-managed")
+	env.mustAttach(viaManaged, managedOf(ownerPolicy), projectScope)
+	shared := env.policy("shared-managed", true)
+	env.mustAttach(viaManaged, customOf(shared), projectScope)
+	wantRefusal(t, "a policy held by someone with OwnerAccess at a project", edit(shared), storage.ErrOwnerOnly)
+
+	orgDelete, err := env.policyAs(env.owner, "org-delete", orgDeleteDocument)
+	if err != nil {
+		t.Fatal(err)
+	}
+	viaCustom := env.outsider("u-q-custom")
+	env.mustAttach(viaCustom, customOf(orgDelete.ID), projectScope)
+	sharedToo := env.policy("shared-custom", true)
+	env.mustAttach(viaCustom, customOf(sharedToo), projectScope)
+	wantRefusal(t, "a policy held by someone with an owner-reaching custom policy", edit(sharedToo), storage.ErrOwnerOnly)
+
+	ordinary := env.policy("ordinary", true)
+	env.mustAttach(env.member("u-dev", domain.OrgRoleDeveloper), customOf(ordinary), projectScope)
+	env.mustAttach(env.outsider("u-plain"), customOf(ordinary), projectScope)
+	if err := edit(ordinary); err != nil {
+		t.Fatalf("an admin editing a policy held by ordinary people = %v", err)
+	}
+}
+
 // Today's member handlers may demote the accountable owner while a second owner exists. The store does not
 // then treat them as untouchable: the customer can make them an owner again, change them or remove them.
 func TestDemotedAccountableOwnerCanBePutRight(t *testing.T) {

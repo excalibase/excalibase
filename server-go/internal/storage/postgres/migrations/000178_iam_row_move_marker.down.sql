@@ -1,3 +1,5 @@
+-- A transaction-local timeout, as in the up file: DROP TRIGGER waits for a lock on org_members.
+SET LOCAL lock_timeout = '10s';
 DROP TRIGGER IF EXISTS org_members_iam_lock ON org_members;
 DROP FUNCTION IF EXISTS iam_lock_org_member();
 -- Back to the function of 000177.

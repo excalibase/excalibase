@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 	"sort"
 
 	"github.com/excalibase/provisioning-poc/internal/storage"
@@ -26,6 +27,8 @@ const (
 // policy write). orgLockSQL says how hard the org row is held.
 type changeScope struct {
 	orgID, actorID, targetID, orgLockSQL string
+	// alsoPeople are further people whose state the write reads, locked in the same key order as the rest.
+	alsoPeople []string
 }
 
 // lockedChange is what the locks protect: who answers for the org, the owners' and the people's member
@@ -45,7 +48,7 @@ func lockForChange(ctx context.Context, tx *sql.Tx, scope changeScope) (lockedCh
 	if err := tx.QueryRowContext(ctx, scope.orgLockSQL, scope.orgID).Scan(&locked.accountableID); err != nil {
 		return locked, notFoundAs(err, storage.ErrOrgNotFound)
 	}
-	people := distinctPeople(scope.actorID, scope.targetID)
+	people := distinctPeople(append([]string{scope.actorID, scope.targetID}, scope.alsoPeople...)...)
 	if err := lockUsers(ctx, tx, scope); err != nil {
 		return locked, err
 	}
@@ -63,7 +66,7 @@ func lockForChange(ctx context.Context, tx *sql.Tx, scope changeScope) (lockedCh
 func distinctPeople(ids ...string) []string {
 	var people []string
 	for _, id := range ids {
-		if id != "" && (len(people) == 0 || people[0] != id) {
+		if id != "" && !slices.Contains(people, id) {
 			people = append(people, id)
 		}
 	}
