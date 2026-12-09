@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/excalibase/provisioning-poc/internal/authz"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/routepolicy"
 	"github.com/excalibase/provisioning-poc/internal/storage"
@@ -112,15 +113,15 @@ func TestResolveGivesEachSpellingOfADatabaseTheSameProject(t *testing.T) {
 
 func TestResolveNamesTheSubResourceOnEveryRowThatNamesOne(t *testing.T) {
 	cases := []struct{ path, suffix string }{
-		{"/api/projects/" + testProject + "/apps/app-1/deploys/d-1", "/app/app-1"},
-		{"/api/projects/" + testProject + "/sites/site-1/deploys", "/site/site-1"},
-		{"/api/projects/" + testProject + "/functions/fn-1/logs", "/function/fn-1"},
-		{"/api/projects/" + testProject + "/storage/buckets/photos/objects", "/bucket/photos"},
-		{"/api/projects/" + testProject + "/apps/", ""},
+		{"/api/projects/" + firstKey + "/apps/app-1/deploys/d-1", "/app/app-1"},
+		{"/api/projects/" + firstKey + "/sites/site-1/deploys", "/site/site-1"},
+		{"/api/projects/" + firstKey + "/functions/fn-1/logs", "/function/fn-1"},
+		{"/api/projects/" + firstKey + "/storage/buckets/photos/objects", "/bucket/photos"},
+		{"/api/projects/" + firstKey + "/apps/", ""},
 	}
 	for _, c := range cases {
 		resource := resolveOf(t, newDirectory(), http.MethodGet, c.path)
-		if resource.Name != "project/"+testProject+c.suffix {
+		if resource.Name != "project/"+testProject+"/database/"+firstKey+c.suffix {
 			t.Errorf("%s resolved to %q", c.path, resource.Name)
 		}
 	}
@@ -170,7 +171,7 @@ func TestResolveRefusesWhatDoesNotResolve(t *testing.T) {
 
 func TestResolveRefusesASubResourceOutsideTheNameGrammar(t *testing.T) {
 	for _, id := range []string{"a%b", "a*b", "a b", "a/b", "x/app/y", strings.Repeat("a", 65)} {
-		match := matchOf(t, http.MethodGet, "/api/projects/"+testProject+"/apps/x/deploys/d")
+		match := matchOf(t, http.MethodGet, "/api/projects/"+firstKey+"/apps/x/deploys/d")
 		match.Params["appId"] = id
 		if resource := Resolve(context.Background(), newDirectory(), match, ""); resource.Kind != KindUnresolved {
 			t.Errorf("app id %q resolved to %+v", id, resource)
@@ -209,7 +210,8 @@ func TestResolveTakesABodyOrgFromTheDatabaseNotTheCaller(t *testing.T) {
 
 // Every row a person may call that has a project or org in its path resolves
 // when its own sample path is looked up, and a row that carries one of the
-// sub-resource parameters names it.
+// sub-resource parameters names it. A row about the container resolves by the
+// container's id; any other needs a database id.
 func TestEveryRowResolvesItsResource(t *testing.T) {
 	index, err := routepolicy.Index()
 	if err != nil {
@@ -219,9 +221,7 @@ func TestEveryRowResolvesItsResource(t *testing.T) {
 		if row.Auth != routepolicy.AuthSession || row.Param == routepolicy.ParamNone {
 			continue
 		}
-		path := samplePath(key.Pattern)
-		match := matchOf(t, key.Method, path)
-		resource := Resolve(context.Background(), newDirectory(), match, "")
+		resource, path := resolveSample(t, key, containerOf(row))
 		if resource.Kind == KindUnresolved {
 			t.Errorf("%s %s did not resolve (%+v)", key.Method, key.Pattern, resource)
 			continue
@@ -229,6 +229,48 @@ func TestEveryRowResolvesItsResource(t *testing.T) {
 		if want := subResourceWanted(row, path); want != "" && !strings.HasSuffix(resource.Name, want) {
 			t.Errorf("%s %s resolved to %q, want it to end in %q", key.Method, key.Pattern, resource.Name, want)
 		}
+	}
+}
+
+// containerRowService is written by hand, from the handlers: only these
+// services, and adding a database, are served for a project container's id.
+var containerRowService = map[string]bool{"project": true, "iam": true, "org": true, "billing": true}
+
+func containerOf(row routepolicy.Row) bool {
+	return containerRowService[row.Action.Service()] && !strings.HasPrefix(row.Pattern, "/api/provision/") ||
+		row.Action == authz.DatabaseCreate
+}
+
+func resolveSample(t *testing.T, key routepolicy.Key, byContainerID bool) (Resource, string) {
+	t.Helper()
+	sampleValues["projectId"] = firstKey
+	if byContainerID {
+		sampleValues["projectId"] = testProject
+	}
+	defer func() { sampleValues["projectId"] = testProject }()
+	path := samplePath(key.Pattern)
+	return Resolve(context.Background(), newDirectory(), matchOf(t, key.Method, path), ""), path
+}
+
+// A row on one database is never resolved by the container's id, so a service
+// nobody classified yet fails closed.
+func TestNoPerDatabaseRowResolvesByTheContainerId(t *testing.T) {
+	index, err := routepolicy.Index()
+	if err != nil {
+		t.Fatal(err)
+	}
+	checked := 0
+	for key, row := range index {
+		if row.Auth != routepolicy.AuthSession || row.Param != routepolicy.ParamProject || containerOf(row) {
+			continue
+		}
+		checked++
+		if resource, _ := resolveSample(t, key, true); resource.Kind != KindUnresolved {
+			t.Errorf("%s %s (%s) resolved by the container id: %+v", key.Method, key.Pattern, row.Action, resource)
+		}
+	}
+	if checked < 100 {
+		t.Errorf("only %d per-database rows checked", checked)
 	}
 }
 

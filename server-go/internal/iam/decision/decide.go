@@ -138,6 +138,8 @@ func decideSession(in Input) Decision {
 		return deny(in, http.StatusForbidden, ReasonServiceOnly)
 	case row.Param == routepolicy.ParamProject && outsideBinding(in):
 		return deny(in, http.StatusNotFound, ReasonOutsideBinding)
+	case row.Param == routepolicy.ParamProject && markNotBoundHere(in):
+		return deny(in, http.StatusForbidden, ReasonOutsideBinding)
 	case row.HiddenFromOthers:
 		return decideHidden(in)
 	case tokenRefused(in):
@@ -176,6 +178,17 @@ func decideHidden(in Input) Decision {
 
 func outsideBinding(in Input) bool {
 	return in.Caller.BoundProjectID != "" && in.Caller.BoundProjectID != in.Resource.PathID
+}
+
+// markNotBoundHere is a deploy token or metrics key that is not tied to the
+// project, and for a deploy token the site, the route names. Both are minted
+// for one target, so a token that names none is refused, not trusted.
+func markNotBoundHere(in Input) bool {
+	caller := in.Caller
+	if caller.SiteDeployToken && (caller.BoundSiteID == "" || caller.BoundSiteID != in.Resource.SiteID) {
+		return true
+	}
+	return (caller.SiteDeployToken || caller.MetricsKey) && caller.BoundProjectID == ""
 }
 
 func tokenRefused(in Input) bool {

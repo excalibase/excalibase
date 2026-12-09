@@ -16,7 +16,9 @@ type Caller struct {
 	// Restricted is any narrowed token: scope-limited or bound to a project.
 	Restricted bool
 	// BoundProjectID is the project the token is bound to, or "".
-	BoundProjectID  string
+	BoundProjectID string
+	// BoundSiteID is the site a deploy token was minted for.
+	BoundSiteID     string
 	Capabilities    []string
 	SiteDeployToken bool
 	MetricsKey      bool

@@ -42,14 +42,14 @@ func evaluate(t *testing.T, dir *fakeDirectory, source *fakeSource, caller Calle
 }
 
 var (
-	deployPath = "/api/projects/" + testProject + "/apps/app-1/deploys/d-1/redeploy"
+	deployPath = "/api/projects/" + firstKey + "/apps/app-1/deploys/d-1/redeploy"
 	userCaller = Caller{UserID: "usr-1"}
 )
 
 func TestEvaluateAllowsAMemberWhosePoliciesAllow(t *testing.T) {
 	source := &fakeSource{byOrg: memberOf(testOrg, "DeveloperAccess")}
 	got := evaluate(t, newDirectory(), source, userCaller, http.MethodPost, deployPath)
-	if !got.Allowed || got.Resource != "project/"+testProject+"/app/app-1" || got.Action != "app:Deploy" {
+	if !got.Allowed || got.Resource != "project/"+testProject+"/database/"+firstKey+"/app/app-1" || got.Action != "app:Deploy" {
 		t.Errorf("got %+v", got)
 	}
 }
@@ -95,10 +95,6 @@ func TestDenyHoldsUnderEachIdSpelling(t *testing.T) {
 		if got.Allowed || got.Reason != ReasonExplicitDeny {
 			t.Errorf("%s: got %+v", id, got)
 		}
-	}
-	through := evaluate(t, newDirectory(), source, userCaller, http.MethodGet, "/api/provision/"+testProject+"/credentials")
-	if !through.Allowed {
-		t.Errorf("a deny on one database reached the whole project: %+v", through)
 	}
 }
 

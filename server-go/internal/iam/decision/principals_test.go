@@ -12,6 +12,7 @@ const (
 	testOrg       = "org-a"
 	testProject   = "prj-aaaaaaaaaaaa"
 	otherProject  = "prj-zzzzzzzzzzzz"
+	testSite      = "site-1"
 	bootstrapCapa = "service-tokens:manage:svc-auth"
 )
 
@@ -80,11 +81,14 @@ func callerOf(p routepolicy.Principal) Caller {
 		NonSession: p.NonSession, Restricted: p.Restricted, Capabilities: p.Capabilities,
 		SiteDeployToken: p.SiteDeployToken, MetricsKey: p.MetricsKey,
 	}
+	if p.SiteDeployToken {
+		caller.BoundSiteID = testSite
+	}
 	switch {
-	case p.BoundSameProject:
-		caller.BoundProjectID = testProject
 	case p.ForeignProject:
 		caller.BoundProjectID = otherProject
+	case p.BoundSameProject || p.SiteDeployToken || p.MetricsKey:
+		caller.BoundProjectID = testProject
 	}
 	return caller
 }

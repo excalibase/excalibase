@@ -31,8 +31,10 @@ type Resource struct {
 	PathID string
 	// DatabaseKey is the internal key of the database the path named, when it named one.
 	DatabaseKey string
-	// Name is the resource as policies write it: "org", "project/{prj}" or a
-	// service inside it.
+	// SiteID is the site the path named, when it named one.
+	SiteID string
+	// Name is the resource as policies write it: "org", "project/{prj}", a
+	// database in it, or a service inside the project or that database.
 	Name string
 }
 

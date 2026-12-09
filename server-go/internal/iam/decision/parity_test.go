@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"sort"
+	"strings"
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/routepolicy"
@@ -14,11 +15,23 @@ import (
 func resourceFor(row routepolicy.Row) Resource {
 	switch row.Param {
 	case routepolicy.ParamProject:
-		return Resource{Kind: KindProject, OrgID: testOrg, ProjectID: testProject, PathID: testProject, Name: "project/" + testProject}
+		return projectResourceFor(row)
 	case routepolicy.ParamOrg:
+		if strings.Contains(row.Pattern, "{projectId}") {
+			return projectResourceFor(row)
+		}
 		return Resource{Kind: KindOrg, OrgID: testOrg, Name: "org"}
 	}
 	return Resource{Kind: KindNone}
+}
+
+// projectResourceFor is a project, and the site when the row's path names one.
+func projectResourceFor(row routepolicy.Row) Resource {
+	resource := Resource{Kind: KindProject, OrgID: testOrg, ProjectID: testProject, PathID: testProject, Name: "project/" + testProject}
+	if strings.Contains(row.Pattern, "{siteId}") {
+		resource.SiteID = testSite
+	}
+	return resource
 }
 
 func statusOf(e routepolicy.Expectation) int {
@@ -98,5 +111,32 @@ func TestEveryPrincipalNameIsUnique(t *testing.T) {
 	sort.Strings(duplicates)
 	if len(duplicates) > 0 {
 		t.Errorf("duplicate principals: %v", duplicates)
+	}
+}
+
+// An org route that names a project is about that project: the parity cells
+// for it are decided on a project resource, and refused for another org's.
+func TestParityCoversOrgRoutesThatNameAProject(t *testing.T) {
+	index, err := routepolicy.Index()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := 0
+	for key, row := range index {
+		if row.Param != routepolicy.ParamOrg || !strings.Contains(row.Pattern, "{projectId}") {
+			continue
+		}
+		rows++
+		if resource := resourceFor(row); resource.Kind != KindProject || resource.ProjectID != testProject {
+			t.Errorf("%s %s is decided on %+v", key.Method, key.Pattern, resource)
+		}
+		in := inputFor(row, key.Method, routepolicy.Principal{Name: "owner", OrgRole: "owner"})
+		in.Resource.OrgID = "org-b"
+		if got := Decide(in); got.Allowed {
+			t.Errorf("%s %s allowed on a project of another org: %+v", key.Method, key.Pattern, got)
+		}
+	}
+	if rows < 4 {
+		t.Errorf("%d org rows name a project, expected at least 4", rows)
 	}
 }

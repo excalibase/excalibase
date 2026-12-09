@@ -29,7 +29,6 @@ const (
 	projectParam  = "projectId"
 	orgName       = "org"
 	projectPrefix = "project/"
-	databaseKind  = "database"
 )
 
 var (
@@ -140,29 +139,32 @@ var subResources = map[string]struct{ kind, param string }{
 }
 
 // within names the service inside the project the row is about. A row with no
-// such id in its path (a list, a create) is about the project; so is a
-// database row whose path named the project rather than a database.
+// such id in its path (a list, a create) is about the project, or about the
+// database it is stored under.
 func within(project Resource, row routepolicy.Row, params map[string]string) Resource {
 	if project.Kind != KindProject {
 		return refusal(project)
 	}
-	kind, id := subResourceOf(row.Action, params, project)
-	if id == "" {
-		return project
-	}
-	if !isOneSegment(id) || !iam.ValidResource(project.Name+"/"+kind+"/"+id) {
+	scoped, pinned := scopedToRow(project, row)
+	if !pinned {
 		return unresolved
 	}
-	project.Name += "/" + kind + "/" + id
-	return project
+	kind, id := subResourceOf(row.Action, params)
+	if id == "" {
+		return scoped
+	}
+	if !isOneSegment(id) || !iam.ValidResource(scoped.Name+"/"+kind+"/"+id) {
+		return unresolved
+	}
+	scoped.Name += "/" + kind + "/" + id
+	if kind == siteKind {
+		scoped.SiteID = id
+	}
+	return scoped
 }
 
-func subResourceOf(action authz.Action, params map[string]string, project Resource) (kind, id string) {
-	service := action.Service()
-	if service == databaseKind {
-		return databaseKind, project.DatabaseKey
-	}
-	if sub, named := subResources[service]; named {
+func subResourceOf(action authz.Action, params map[string]string) (kind, id string) {
+	if sub, named := subResources[action.Service()]; named {
 		return sub.kind, params[sub.param]
 	}
 	return "", ""
