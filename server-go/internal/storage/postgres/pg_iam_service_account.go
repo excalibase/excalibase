@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 
 	"github.com/excalibase/provisioning-poc/internal/authz"
@@ -85,14 +86,31 @@ func accountGrantKey(change storage.ServiceAccountPolicyChange) (grantKey, error
 	return grantKeyOf(storage.AttachmentChange{Policy: change.Policy, Scope: change.Scope})
 }
 
-// changeAccount takes the locks of lockForChange with the account among them, then reads what the account
-// holds and what the actor holds now, refuses an actor without the right, derives the new state, keeps
-// owner-level power for an Owner and writes, in one transaction.
+// changeAccount runs one change of an account's attachments. An attach is judged against the makers of the
+// account's live keys too, so it starts over when a key of a new maker appeared while it waited for the locks.
 func (s *Store) changeAccount(ctx context.Context, change storage.ServiceAccountPolicyChange, detaching bool,
 	derive func(have access, policyDenies bool) (access, error)) error {
+	for range editAttempts {
+		err := s.changeAccountOnce(ctx, change, detaching, derive)
+		if !errors.Is(err, errKeyMakersMoved) {
+			return err
+		}
+	}
+	return errKeyMakersMoved
+}
+
+// changeAccountOnce takes the locks of lockForChange with the account and its key makers among them, then reads
+// what the account holds and what the actor holds now, refuses an actor without the right, derives the new
+// state, keeps owner-level power for an Owner and writes, in one transaction.
+func (s *Store) changeAccountOnce(ctx context.Context, change storage.ServiceAccountPolicyChange, detaching bool,
+	derive func(have access, policyDenies bool) (access, error)) error {
 	return s.inTx(ctx, func(tx *sql.Tx) error {
+		makers, err := makersToJudge(ctx, tx, change.ServiceAccountID, detaching)
+		if err != nil {
+			return err
+		}
 		locked, err := lockForChange(ctx, tx, changeScope{orgID: change.OrgID, actorID: change.ActorID, orgLockSQL: lockOrgSQL,
-			accountID: change.ServiceAccountID})
+			accountID: change.ServiceAccountID, alsoPeople: makers})
 		if err != nil {
 			return err
 		}
@@ -107,10 +125,10 @@ func (s *Store) changeAccount(ctx context.Context, change storage.ServiceAccount
 		if err != nil {
 			return err
 		}
-		if err := refuseOwnerLevel(locked, state, want); err != nil {
+		if err := refuseAccountChange(locked, change, state, attaching, want, detaching); err != nil {
 			return err
 		}
-		if err := refuseAccountGrant(locked.actor, change, state, attaching, detaching); err != nil {
+		if err := refuseBeyondKeyMakers(ctx, tx, locked, change, makers, accountState{held: want, policies: state.policies}, detaching); err != nil {
 			return err
 		}
 		return syncAccountGrants(ctx, tx, change, state.held.grants, want.grants)
@@ -135,6 +153,15 @@ func loadAccountChange(ctx context.Context, tx *sql.Tx, change storage.ServiceAc
 		state.policies[change.Policy.CustomID] = attaching.policy
 	}
 	return state, attaching, nil
+}
+
+// refuseAccountChange applies the owner-level rule and the rule on the policy the change names.
+func refuseAccountChange(locked lockedChange, change storage.ServiceAccountPolicyChange, state accountState, attaching lockedPolicy,
+	want access, detaching bool) error {
+	if err := refuseOwnerLevel(locked, state, want); err != nil {
+		return err
+	}
+	return refuseAccountGrant(locked.actor, change, state, attaching, detaching)
 }
 
 // refuseOwnerLevel keeps owner-level power, held before or granted after, for an Owner.

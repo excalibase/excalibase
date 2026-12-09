@@ -18,6 +18,7 @@ var _ storage.ServiceAccountActing = (*Store)(nil)
 // so what the account holds cannot grow between the check and the insert.
 func (s *Store) CreateServiceAccountKeyAs(ctx context.Context, actorID string, draft storage.ServiceAccountKeyDraft) (*domain.ServiceAccountKey, error) {
 	var created *domain.ServiceAccountKey
+	draft.CreatedBy = actorID
 	err := s.actOnAccount(ctx, draft.OrgID, draft.ServiceAccountID, actorID, authz.IAMCreateServiceAccountKey, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, lockServiceAccountSQL, serviceAccountLockSpace, serviceAccountKeyLockStem+draft.ServiceAccountID); err != nil {
 			return fmt.Errorf("lock service account key write: %w", err)
@@ -80,11 +81,20 @@ func refuseWithoutReach(ctx context.Context, tx *sql.Tx, actor actorState, orgID
 	if err != nil {
 		return err
 	}
+	return refuseBeyondReach(actor, state)
+}
+
+// refuseBeyondReach refuses a person who does not hold everything the account holds, and any non-Owner when the
+// account is at owner level.
+func refuseBeyondReach(person actorState, state accountState) error {
+	if person.isOwner() {
+		return nil
+	}
 	if reachesOwner(state.held, state.policies) {
 		return storage.ErrOwnerOnly
 	}
 	for key := range state.held.grants {
-		if err := actor.refuseBeyond(accountPolicy(key, state.policies), key.scope, ""); err != nil {
+		if err := person.refuseBeyond(accountPolicy(key, state.policies), key.scope, ""); err != nil {
 			return err
 		}
 	}

@@ -229,3 +229,34 @@ func iamRouteCases() []routeCase {
 	}
 	return cases
 }
+
+// A token covers the change that was shown: the same tool and target with other arguments is not that change.
+func TestAnIAMTokenIsGoodForTheExactChangeShown(t *testing.T) {
+	wide := map[string]any{"version": 1, "statements": []any{map[string]any{"effect": "allow", "actions": []any{"app:Deploy"}, "resources": []any{"*"}}}}
+	changed := []struct {
+		tool  string
+		first map[string]any
+		then  map[string]any
+	}{
+		{"create_iam_policy", map[string]any{"org_id": iamOrgA, "name": "p", "document": map[string]any{"version": 1, "statements": []any{}}},
+			map[string]any{"org_id": iamOrgA, "name": "p", "document": wide}},
+		{"edit_iam_policy", map[string]any{"org_id": iamOrgA, "policy_id": "pol-1", "document": map[string]any{"version": 1, "statements": []any{}}},
+			map[string]any{"org_id": iamOrgA, "policy_id": "pol-1", "document": wide}},
+		{"create_service_account_key", map[string]any{"org_id": iamOrgA, "account_id": iamAccountA, "name": "ci", "expires_in_days": 30},
+			map[string]any{"org_id": iamOrgA, "account_id": iamAccountA, "name": "ci", "expires_in_days": 365}},
+		{"create_service_account_key", map[string]any{"org_id": iamOrgA, "account_id": iamAccountA, "name": "ci"},
+			map[string]any{"org_id": iamOrgA, "account_id": iamAccountA, "name": "other"}},
+	}
+	for _, one := range changed {
+		routes := iamRoutes()
+		cs := sessionWith(t, routes, &recordingAudit{}, writeCaller(), iamSettings())
+		token, _ := structured(t, callTool(t, cs, one.tool, one.first))["confirmationToken"].(string)
+		one.then["confirmation_token"] = token
+		if !callTool(t, cs, one.tool, one.then).IsError {
+			t.Errorf("%s: a token for one change was accepted for another", one.tool)
+		}
+		if len(routes.calls) != 0 {
+			t.Errorf("%s: the other change reached the routes: %v", one.tool, routes.calls)
+		}
+	}
+}

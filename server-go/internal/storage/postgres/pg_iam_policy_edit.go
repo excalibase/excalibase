@@ -49,8 +49,12 @@ func (s *Store) editPolicyOnce(ctx context.Context, change storage.PolicyChange,
 		if err != nil {
 			return err
 		}
+		makers, err := accountKeyMakers(ctx, tx, seen.accounts)
+		if err != nil {
+			return err
+		}
 		locked, err := lockForChange(ctx, tx, changeScope{orgID: change.OrgID, actorID: change.ActorID, orgLockSQL: lockOrgSQL,
-			alsoPeople: seen.people})
+			alsoPeople: append(slices.Clone(seen.people), makers...)})
 		if err != nil {
 			return err
 		}
@@ -61,7 +65,7 @@ func (s *Store) editPolicyOnce(ctx context.Context, change storage.PolicyChange,
 		if err != nil {
 			return err
 		}
-		edit.seen = seen
+		edit.seen, edit.seenMakers = seen, makers
 		if err := refuseEdit(ctx, tx, locked, edit); err != nil {
 			return err
 		}
@@ -80,6 +84,8 @@ type policyEdit struct {
 	before *iam.Policy
 	after  *iam.Policy
 	seen   holders
+	// seenMakers are who made the live keys of the accounts that hold the policy, read before the locks.
+	seenMakers []string
 }
 
 func lockPolicyToEdit(ctx context.Context, tx *sql.Tx, change storage.PolicyChange, document []byte) (policyEdit, []byte, error) {
@@ -160,7 +166,10 @@ func refuseEdit(ctx context.Context, tx *sql.Tx, locked lockedChange, edit polic
 	if err := refusePolicyWrite(locked.actor, touchesOwner); err != nil {
 		return err
 	}
-	return locked.actor.refuseBeyond(edit.after, iam.ScopeAll, edit.change.PolicyID)
+	if err := locked.actor.refuseBeyond(edit.after, iam.ScopeAll, edit.change.PolicyID); err != nil {
+		return err
+	}
+	return refuseEditBeyondKeyMakers(ctx, tx, locked, edit)
 }
 
 // refuseHeldDenyEdit is for an Owner: any edit of a policy with a deny that someone holds. An edit that points the

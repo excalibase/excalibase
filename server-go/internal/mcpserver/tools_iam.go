@@ -2,6 +2,9 @@ package mcpserver
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -66,6 +69,18 @@ type iamChange struct {
 	wouldDo string
 }
 
+// boundTo ties the confirmation to the exact request: the route and a digest of its query and body, so a token
+// shown for one document, key name or lifetime is not good for another.
+func (change iamChange) boundTo(req iamRequest) (iamChange, error) {
+	encoded, err := json.Marshal([]any{req.method, req.path, req.query, req.body})
+	if err != nil {
+		return change, fmt.Errorf("the change cannot be encoded: %w", err)
+	}
+	sum := sha256.Sum256(encoded)
+	change.target += "#" + hex.EncodeToString(sum[:])
+	return change, nil
+}
+
 // confirmChange makes a change ask twice. It returns the answer to hand back instead when the change is only
 // being asked about, and an error when the token is not good.
 func (c *call) confirmChange(ctx context.Context, change iamChange) (map[string]any, error) {
@@ -127,7 +142,11 @@ func iamRead(ctx context.Context, c *call, orgID string, parts ...string) (any, 
 
 // iamSend asks, then makes the change: it is the whole of every write tool.
 func iamSend(ctx context.Context, c *call, change iamChange, req iamRequest) (any, error) {
-	preview, err := c.confirmChange(ctx, change)
+	bound, err := change.boundTo(req)
+	if err != nil {
+		return nil, err
+	}
+	preview, err := c.confirmChange(ctx, bound)
 	if preview != nil || err != nil {
 		return preview, err
 	}
