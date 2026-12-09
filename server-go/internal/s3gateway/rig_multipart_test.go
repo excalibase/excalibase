@@ -42,7 +42,7 @@ func (w *world) stagePart(rw http.ResponseWriter, r *http.Request) {
 	rw.WriteHeader(http.StatusOK)
 }
 
-func (w *world) S3CreateMultipart(_ context.Context, project, bucket, _, _ string) (*storagesvc.MultipartRef, error) {
+func (w *world) S3CreateMultipart(_ context.Context, project, bucket, _, _, _ string) (*storagesvc.MultipartRef, error) {
 	w.record(project)
 	if !w.hasBucket(project, bucket) {
 		return nil, storagesvc.ErrBucketNotFound
@@ -63,7 +63,7 @@ func (w *world) upload(project, bucket string, ref storagesvc.MultipartRef) (*fa
 	return upload, nil
 }
 
-func (w *world) S3PartLink(_ context.Context, project, bucket string, ref storagesvc.MultipartRef, number int32, size int64) (string, error) {
+func (w *world) S3PartLink(_ context.Context, project, bucket, _ string, ref storagesvc.MultipartRef, number int32, size int64) (string, error) {
 	w.record(project)
 	w.mu.Lock()
 	defer w.mu.Unlock()

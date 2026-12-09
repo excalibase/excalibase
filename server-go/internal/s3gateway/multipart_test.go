@@ -221,3 +221,25 @@ func TestAKeyThatLostItsWriteFlagCannotStartOrContinueAnUpload(t *testing.T) {
 		t.Fatalf("a key without write started an upload: %d", status)
 	}
 }
+
+func TestAKeyThatLostItsWriteFlagCannotAddAPartCompleteOrAbortAnOpenUpload(t *testing.T) {
+	g := newRig(t)
+	g.seed()
+	ctx := context.Background()
+	client := g.client(allKeyID, allSecret)
+	id, done := startUpload(t, client, "photos", "open.bin", []byte("one"))
+	g.world.keys[allKeyID].key.Permissions.Write = false
+	bucket, name := aws.String("photos"), aws.String("open.bin")
+	if _, err := client.UploadPart(ctx, &s3.UploadPartInput{Bucket: bucket, Key: name, UploadId: aws.String(id), PartNumber: aws.Int32(2), Body: bytes.NewReader([]byte("two"))}); err == nil {
+		t.Error("a part was added by a key without write")
+	}
+	if _, err := client.CompleteMultipartUpload(ctx, &s3.CompleteMultipartUploadInput{Bucket: bucket, Key: name, UploadId: aws.String(id), MultipartUpload: &types.CompletedMultipartUpload{Parts: done}}); err == nil {
+		t.Error("an upload was completed by a key without write")
+	}
+	if _, err := client.AbortMultipartUpload(ctx, &s3.AbortMultipartUploadInput{Bucket: bucket, Key: name, UploadId: aws.String(id)}); err == nil {
+		t.Error("an upload was aborted by a key without write")
+	}
+	if g.world.openUploads() != 1 {
+		t.Errorf("%d uploads open, want the one left alone", g.world.openUploads())
+	}
+}

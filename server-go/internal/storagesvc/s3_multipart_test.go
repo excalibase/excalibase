@@ -14,23 +14,27 @@ import (
 type fakeMultipart struct {
 	mu      sync.Mutex
 	parts   map[string]map[int32]int64
+	opened  map[string]OpenUpload
 	counter int
+	// joinedAt, when set, dates a joined object as AWS S3 does: from the start of the upload.
+	joinedAt time.Time
 }
 
 var multipartStores sync.Map
 
 func (f *fakeObjectStore) multipart() *fakeMultipart {
-	state, _ := multipartStores.LoadOrStore(f, &fakeMultipart{parts: map[string]map[int32]int64{}})
+	state, _ := multipartStores.LoadOrStore(f, &fakeMultipart{parts: map[string]map[int32]int64{}, opened: map[string]OpenUpload{}})
 	return state.(*fakeMultipart)
 }
 
-func (f *fakeObjectStore) CreateMultipartUpload(_ context.Context, _, _, _, _ string) (string, error) {
+func (f *fakeObjectStore) CreateMultipartUpload(_ context.Context, projectID, bucketID, key, _ string) (string, error) {
 	m := f.multipart()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.counter++
 	id := "backend-" + string(rune('a'+m.counter))
 	m.parts[id] = map[int32]int64{}
+	m.opened[id] = OpenUpload{ProjectID: projectID, BucketID: bucketID, Key: key, UploadID: id}
 	return id, nil
 }
 
@@ -63,7 +67,12 @@ func (f *fakeObjectStore) CompleteMultipartUpload(_ context.Context, projectID, 
 		total += size
 	}
 	delete(m.parts, uploadID)
-	f.put(projectID, bucketID, key, total, "text/plain")
+	delete(m.opened, uploadID)
+	written := time.Now().UTC()
+	if !m.joinedAt.IsZero() {
+		written = m.joinedAt
+	}
+	f.putAt(projectID, bucketID, key, total, "text/plain", written)
 	return nil
 }
 
@@ -75,7 +84,21 @@ func (f *fakeObjectStore) AbortMultipartUpload(_ context.Context, _, _, _, uploa
 		return ErrNoSuchUpload
 	}
 	delete(m.parts, uploadID)
+	delete(m.opened, uploadID)
 	return nil
+}
+
+func (f *fakeObjectStore) ListOpenMultipartUploads(_ context.Context, projectID string, limit int) ([]OpenUpload, error) {
+	m := f.multipart()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []OpenUpload
+	for _, open := range m.opened {
+		if open.ProjectID == projectID && len(out) < limit {
+			out = append(out, open)
+		}
+	}
+	return out, nil
 }
 
 func (f *fakeObjectStore) ListMultipartParts(_ context.Context, _, _, _, uploadID string, after, limit int32) ([]MultipartPart, bool, error) {
@@ -106,13 +129,13 @@ func (f *fakeObjectStore) ListMultipartParts(_ context.Context, _, _, _, uploadI
 func TestS3CreateMultipart_AppliesTheBucketsTypeRulesAndOpensNothingWhenRefused(t *testing.T) {
 	f := newS3WriteFixture(t, CreateBucketRequest{AllowedMimeTypes: []string{"image/png"}}, nil)
 	ctx := context.Background()
-	if _, err := f.svc.S3CreateMultipart(ctx, testProjX, "photos", "a.txt", "text/plain"); err == nil {
+	if _, err := f.svc.S3CreateMultipart(ctx, testProjX, "photos", "FREE", "a.txt", "text/plain"); err == nil {
 		t.Fatal("a type the bucket does not take started an upload")
 	}
-	if _, err := f.svc.S3CreateMultipart(ctx, testProjX, "photos", ".staging/x", "image/png"); err == nil {
+	if _, err := f.svc.S3CreateMultipart(ctx, testProjX, "photos", "FREE", ".staging/x", "image/png"); err == nil {
 		t.Fatal("a staging key started an upload")
 	}
-	if _, err := f.svc.S3CreateMultipart(ctx, "other", "photos", "a.png", "image/png"); !errors.Is(err, ErrBucketNotFound) {
+	if _, err := f.svc.S3CreateMultipart(ctx, "other", "photos", "FREE", "a.png", "image/png"); !errors.Is(err, ErrBucketNotFound) {
 		t.Fatalf("another project's bucket: %v", err)
 	}
 	if f.store.multipart().counter != 0 {
@@ -123,26 +146,26 @@ func TestS3CreateMultipart_AppliesTheBucketsTypeRulesAndOpensNothingWhenRefused(
 func TestS3PartLink_CountsWhatTheUploadHoldsAndLetsAPartNumberBeReplaced(t *testing.T) {
 	f := newS3WriteFixture(t, CreateBucketRequest{FileSizeLimit: 100}, nil)
 	ctx := context.Background()
-	ref, err := f.svc.S3CreateMultipart(ctx, testProjX, "photos", "a.bin", "application/octet-stream")
+	ref, err := f.svc.S3CreateMultipart(ctx, testProjX, "photos", "FREE", "a.bin", "application/octet-stream")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.svc.S3PartLink(ctx, testProjX, "photos", *ref, 1, 60); err != nil {
+	if _, err := f.svc.S3PartLink(ctx, testProjX, "photos", "FREE", *ref, 1, 60); err != nil {
 		t.Fatal(err)
 	}
 	f.store.addPart(ref.BackendID, 1, 60)
-	if _, err := f.svc.S3PartLink(ctx, testProjX, "photos", *ref, 2, 41); !errors.Is(err, ErrEntityTooLarge) {
+	if _, err := f.svc.S3PartLink(ctx, testProjX, "photos", "FREE", *ref, 2, 41); !errors.Is(err, ErrEntityTooLarge) {
 		t.Fatalf("a second part past the cap: %v", err)
 	}
-	if _, err := f.svc.S3PartLink(ctx, testProjX, "photos", *ref, 2, 40); err != nil {
+	if _, err := f.svc.S3PartLink(ctx, testProjX, "photos", "FREE", *ref, 2, 40); err != nil {
 		t.Fatalf("a second part at the cap: %v", err)
 	}
-	if _, err := f.svc.S3PartLink(ctx, testProjX, "photos", *ref, 1, 100); err != nil {
+	if _, err := f.svc.S3PartLink(ctx, testProjX, "photos", "FREE", *ref, 1, 100); err != nil {
 		t.Fatalf("replacing part 1 is counted by what it replaces: %v", err)
 	}
 	for _, bad := range []int32{0, MaxMultipartParts + 1} {
 		var invalid *ValidationError
-		if _, err := f.svc.S3PartLink(ctx, testProjX, "photos", *ref, bad, 1); !errors.As(err, &invalid) {
+		if _, err := f.svc.S3PartLink(ctx, testProjX, "photos", "FREE", *ref, bad, 1); !errors.As(err, &invalid) {
 			t.Errorf("part %d: %v", bad, err)
 		}
 	}
@@ -151,7 +174,7 @@ func TestS3PartLink_CountsWhatTheUploadHoldsAndLetsAPartNumberBeReplaced(t *test
 func TestS3CompleteMultipart_RecordsThroughTheConfirmPathAndChargesTheQuota(t *testing.T) {
 	f := newS3WriteFixture(t, CreateBucketRequest{}, map[string]int64{"free": 100})
 	ctx := context.Background()
-	ref, _ := f.svc.S3CreateMultipart(ctx, testProjX, "photos", "joined.txt", "text/plain")
+	ref, _ := f.svc.S3CreateMultipart(ctx, testProjX, "photos", "FREE", "joined.txt", "text/plain")
 	f.store.addPart(ref.BackendID, 1, 40)
 	f.store.addPart(ref.BackendID, 2, 30)
 	accepted, err := f.svc.S3CompleteMultipart(ctx, testProjX, "photos", "FREE", "s3key:k", S3Completion{Key: "joined.txt", Ref: *ref, Parts: []S3Part{{1, "e"}, {2, "e"}}})
@@ -161,7 +184,7 @@ func TestS3CompleteMultipart_RecordsThroughTheConfirmPathAndChargesTheQuota(t *t
 	if _, err := f.svc.S3Stat(ctx, testProjX, "photos", "joined.txt"); err != nil {
 		t.Fatalf("not recorded: %v", err)
 	}
-	over, _ := f.svc.S3CreateMultipart(ctx, testProjX, "photos", "over.txt", "text/plain")
+	over, _ := f.svc.S3CreateMultipart(ctx, testProjX, "photos", "FREE", "over.txt", "text/plain")
 	f.store.addPart(over.BackendID, 1, 40)
 	if _, err := f.svc.S3CompleteMultipart(ctx, testProjX, "photos", "FREE", "s3key:k", S3Completion{Key: "over.txt", Ref: *over, Parts: []S3Part{{1, "e"}}}); err == nil {
 		t.Fatal("an object past the project's quota was recorded")
@@ -177,7 +200,7 @@ func TestS3CompleteMultipart_RecordsThroughTheConfirmPathAndChargesTheQuota(t *t
 func TestS3AbortAndListParts(t *testing.T) {
 	f := newS3WriteFixture(t, CreateBucketRequest{}, nil)
 	ctx := context.Background()
-	ref, _ := f.svc.S3CreateMultipart(ctx, testProjX, "photos", "a.bin", "text/plain")
+	ref, _ := f.svc.S3CreateMultipart(ctx, testProjX, "photos", "FREE", "a.bin", "text/plain")
 	for n := int32(1); n <= 3; n++ {
 		f.store.addPart(ref.BackendID, n, int64(n))
 	}
@@ -190,5 +213,67 @@ func TestS3AbortAndListParts(t *testing.T) {
 	}
 	if _, err := f.svc.S3ListParts(ctx, testProjX, "photos", *ref, 0, 10); !errors.Is(err, ErrNoSuchUpload) {
 		t.Fatalf("listing an aborted upload: %v", err)
+	}
+}
+
+func TestS3CompleteMultipart_AcceptsAJoinedObjectThatTheStoreDatesFromTheStartOfTheUpload(t *testing.T) {
+	f := newS3WriteFixture(t, CreateBucketRequest{}, nil)
+	ctx := context.Background()
+	ref, _ := f.svc.S3CreateMultipart(ctx, testProjX, "photos", "FREE", "slow.bin", "text/plain")
+	f.store.addPart(ref.BackendID, 1, 10)
+	f.store.multipart().joinedAt = time.Now().Add(-70 * time.Minute)
+	if _, err := f.svc.S3CompleteMultipart(ctx, testProjX, "photos", "FREE", "s3key:k", S3Completion{Key: "slow.bin", Ref: *ref, Parts: []S3Part{{1, "e"}}}); err != nil {
+		t.Fatalf("an upload that took over an hour: %v", err)
+	}
+}
+
+func TestS3CompleteMultipart_ARetryAfterAJoinThatWasNotConfirmedFinishesTheConfirm(t *testing.T) {
+	f := newS3WriteFixture(t, CreateBucketRequest{}, nil)
+	ctx := context.Background()
+	ref, _ := f.svc.S3CreateMultipart(ctx, testProjX, "photos", "FREE", "again.bin", "text/plain")
+	f.store.addPart(ref.BackendID, 1, 10)
+	if err := f.store.CompleteMultipartUpload(ctx, testProjX, f.bucket.ID, stagingObjectKey(ref.StagingID), ref.BackendID, []MultipartPart{{Number: 1}}); err != nil {
+		t.Fatal(err)
+	}
+	done := S3Completion{Key: "again.bin", Ref: *ref, Parts: []S3Part{{1, "e"}}}
+	if _, err := f.svc.S3CompleteMultipart(ctx, testProjX, "photos", "FREE", "s3key:k", done); err != nil {
+		t.Fatalf("the retry of a join the store already made: %v", err)
+	}
+	if _, err := f.svc.S3CompleteMultipart(ctx, testProjX, "photos", "FREE", "s3key:k", done); !errors.Is(err, ErrNoSuchUpload) && !errors.Is(err, ErrObjectNotFound) {
+		t.Fatalf("a completion with nothing joined and nothing staged: %v", err)
+	}
+}
+
+func TestS3Multipart_OpenUploadsCountAgainstTheProjectQuotaAndAreLimited(t *testing.T) {
+	f := newS3WriteFixture(t, CreateBucketRequest{}, map[string]int64{"free": 100})
+	ctx := context.Background()
+	first, _ := f.svc.S3CreateMultipart(ctx, testProjX, "photos", "FREE", "a.bin", "text/plain")
+	f.store.addPart(first.BackendID, 1, 60)
+	second, err := f.svc.S3CreateMultipart(ctx, testProjX, "photos", "FREE", "b.bin", "text/plain")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.S3PartLink(ctx, testProjX, "photos", "FREE", *second, 1, 41); err == nil {
+		t.Fatal("a part that, with another open upload's bytes, goes past the quota was linked")
+	}
+	if _, err := f.svc.S3PartLink(ctx, testProjX, "photos", "FREE", *second, 1, 40); err != nil {
+		t.Fatalf("a part within what is left: %v", err)
+	}
+	f.store.addPart(second.BackendID, 1, 40)
+	if _, err := f.svc.S3CreateMultipart(ctx, testProjX, "photos", "FREE", "c.bin", "text/plain"); err == nil {
+		t.Fatal("an upload was started on a project whose open uploads already fill its quota")
+	}
+}
+
+func TestS3CreateMultipart_RefusesAnotherOpenUploadAtTheLimit(t *testing.T) {
+	f := newS3WriteFixture(t, CreateBucketRequest{}, nil)
+	ctx := context.Background()
+	for i := 0; i < MaxOpenUploads; i++ {
+		if _, err := f.svc.S3CreateMultipart(ctx, testProjX, "photos", "FREE", "a.bin", "text/plain"); err != nil {
+			t.Fatalf("upload %d: %v", i, err)
+		}
+	}
+	if _, err := f.svc.S3CreateMultipart(ctx, testProjX, "photos", "FREE", "a.bin", "text/plain"); err == nil {
+		t.Fatal("an upload past the open-upload limit was started")
 	}
 }

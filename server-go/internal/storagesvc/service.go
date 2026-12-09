@@ -442,8 +442,7 @@ func (s *Service) ConfirmUpload(ctx context.Context, projectID, bucketName, tier
 	// The reaper deletes staged bytes past the grace. Refusing a confirm
 	// before that point keeps the two windows apart, so a confirm can never
 	// accept bytes the reaper is about to remove.
-	if !stat.LastModified.IsZero() &&
-		s.now().Sub(stat.LastModified) >= confirmWindow(DefaultUnconfirmedGrace) {
+	if !req.joined && s.pastConfirmWindow(stat) {
 		return nil, invalidf("upload expired, request a new URL")
 	}
 
@@ -536,6 +535,10 @@ func (s *Service) lockProject(ctx context.Context, key string) (func(), error) {
 		release()
 		local.Unlock()
 	}, nil
+}
+
+func (s *Service) pastConfirmWindow(stat ObjectStat) bool {
+	return !stat.LastModified.IsZero() && s.now().Sub(stat.LastModified) >= confirmWindow(DefaultUnconfirmedGrace)
 }
 
 // rejectStagedUpload removes the staged bytes and returns the reason they

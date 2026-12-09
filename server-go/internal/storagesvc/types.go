@@ -133,4 +133,7 @@ type ConfirmUploadRequest struct {
 	// content type are not accepted here at all — they are read back from
 	// the object store.
 	ETag string `json:"etag,omitempty"`
+	// joined marks the join of a multipart upload, which a store may date
+	// from the start of the upload: its age is no evidence it is abandoned.
+	joined bool
 }

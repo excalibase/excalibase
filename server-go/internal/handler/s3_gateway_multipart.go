@@ -14,8 +14,8 @@ import (
 )
 
 type gatewayMultipart interface {
-	S3CreateMultipart(ctx context.Context, projectID, bucket, key, mimeType string) (*storagesvc.MultipartRef, error)
-	S3PartLink(ctx context.Context, projectID, bucket string, ref storagesvc.MultipartRef, number int32, size int64) (string, error)
+	S3CreateMultipart(ctx context.Context, projectID, bucket, tier, key, mimeType string) (*storagesvc.MultipartRef, error)
+	S3PartLink(ctx context.Context, projectID, bucket, tier string, ref storagesvc.MultipartRef, number int32, size int64) (string, error)
 	S3CompleteMultipart(ctx context.Context, projectID, bucket, tier, ownerID string, done storagesvc.S3Completion) (*storagesvc.S3Object, error)
 	S3AbortMultipart(ctx context.Context, projectID, bucket string, ref storagesvc.MultipartRef) error
 	S3ListParts(ctx context.Context, projectID, bucket string, ref storagesvc.MultipartRef, after, limit int32) (*storagesvc.S3PartsPage, error)
@@ -71,7 +71,12 @@ func (h *S3GatewayHandler) multipartCreate(w http.ResponseWriter, r *http.Reques
 	if contentType == "" {
 		contentType = defaultPutContent
 	}
-	ref, err := h.multipart.S3CreateMultipart(r.Context(), key.ProjectID, request.Bucket, request.Key, contentType)
+	tier, err := h.tier(key.ProjectID)
+	if err != nil {
+		writeGatewayError(w, err)
+		return
+	}
+	ref, err := h.multipart.S3CreateMultipart(r.Context(), key.ProjectID, request.Bucket, tier, request.Key, contentType)
 	if err != nil {
 		writeGatewayError(w, err)
 		return
@@ -89,7 +94,12 @@ func (h *S3GatewayHandler) multipartPart(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
-	link, err := h.multipart.S3PartLink(r.Context(), key.ProjectID, request.Bucket, ref, request.PartNumber, request.Size)
+	tier, err := h.tier(key.ProjectID)
+	if err != nil {
+		writeGatewayError(w, err)
+		return
+	}
+	link, err := h.multipart.S3PartLink(r.Context(), key.ProjectID, request.Bucket, tier, ref, request.PartNumber, request.Size)
 	if err != nil {
 		writeGatewayError(w, err)
 		return
@@ -112,7 +122,9 @@ func (h *S3GatewayHandler) multipartComplete(w http.ResponseWriter, r *http.Requ
 	for _, p := range request.Parts {
 		parts = append(parts, storagesvc.S3Part{Number: p.Number, ETag: p.ETag})
 	}
-	accepted, err := h.multipart.S3CompleteMultipart(r.Context(), key.ProjectID, request.Bucket, tier, s3OwnerPrefix+key.ID, storagesvc.S3Completion{Key: request.Key, Ref: ref, Parts: parts})
+	ctx, cancel := detached(r)
+	defer cancel()
+	accepted, err := h.multipart.S3CompleteMultipart(ctx, key.ProjectID, request.Bucket, tier, s3OwnerPrefix+key.ID, storagesvc.S3Completion{Key: request.Key, Ref: ref, Parts: parts})
 	if err != nil {
 		writeGatewayError(w, err)
 		return

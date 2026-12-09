@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -44,6 +45,17 @@ type MultipartStore interface {
 	// ListMultipartParts returns up to limit parts numbered above after, and
 	// whether more follow.
 	ListMultipartParts(ctx context.Context, projectID, bucketID, key, uploadID string, after, limit int32) ([]MultipartPart, bool, error)
+	// ListOpenMultipartUploads returns up to limit of the project's uploads
+	// that are neither completed nor aborted.
+	ListOpenMultipartUploads(ctx context.Context, projectID string, limit int) ([]OpenUpload, error)
+}
+
+// OpenUpload is a multipart upload the store still holds parts for.
+type OpenUpload struct {
+	ProjectID string
+	BucketID  string
+	Key       string
+	UploadID  string
 }
 
 func multipartFault(action string, err error) error {
@@ -138,4 +150,30 @@ func (r *R2Client) ListMultipartParts(ctx context.Context, projectID, bucketID, 
 		parts = append(parts, MultipartPart{Number: aws.ToInt32(p.PartNumber), ETag: aws.ToString(p.ETag), Size: aws.ToInt64(p.Size), LastModified: aws.ToTime(p.LastModified)})
 	}
 	return parts, aws.ToBool(out.IsTruncated), nil
+}
+
+func (r *R2Client) ListOpenMultipartUploads(ctx context.Context, projectID string, limit int) ([]OpenUpload, error) {
+	if projectID == "" {
+		return nil, fmt.Errorf("r2: project id required")
+	}
+	prefix := fmt.Sprintf("projects/%s/buckets/", projectID)
+	var open []OpenUpload
+	input := &s3.ListMultipartUploadsInput{Bucket: aws.String(r.cfg.Bucket), Prefix: aws.String(prefix)}
+	for len(open) < limit {
+		out, err := r.s3.ListMultipartUploads(ctx, input)
+		if err != nil {
+			return nil, multipartFault("list multipart uploads", err)
+		}
+		for _, upload := range out.Uploads {
+			bucketID, key, found := strings.Cut(strings.TrimPrefix(aws.ToString(upload.Key), prefix), "/")
+			if found && len(open) < limit {
+				open = append(open, OpenUpload{ProjectID: projectID, BucketID: bucketID, Key: key, UploadID: aws.ToString(upload.UploadId)})
+			}
+		}
+		if !aws.ToBool(out.IsTruncated) {
+			break
+		}
+		input.KeyMarker, input.UploadIdMarker = out.NextKeyMarker, out.NextUploadIdMarker
+	}
+	return open, nil
 }

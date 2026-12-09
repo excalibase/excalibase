@@ -10,6 +10,9 @@ const (
 	// MaxMultipartParts is S3's limit on the parts of one upload.
 	MaxMultipartParts = 10000
 	partsPage         = 1000
+	// MaxOpenUploads is how many multipart uploads a project may have open: what they hold is
+	// counted against its quota, so the count bounds the cost of that check.
+	MaxOpenUploads = 16
 )
 
 var errNoMultipart = errors.New("the object store cannot run multipart uploads")
@@ -61,7 +64,7 @@ func (s *Service) multipartStore() (MultipartStore, error) {
 // S3CreateMultipart starts an upload on a staging key after the checks that
 // need no size: the key, the type and the bucket's rules. Nothing is recorded;
 // the object exists only once S3CompleteMultipart has had its bytes accepted.
-func (s *Service) S3CreateMultipart(ctx context.Context, projectID, bucketName, key, mimeType string) (*MultipartRef, error) {
+func (s *Service) S3CreateMultipart(ctx context.Context, projectID, bucketName, tier, key, mimeType string) (*MultipartRef, error) {
 	bucket, err := s.uploadTarget(ctx, projectID, bucketName)
 	if err != nil {
 		return nil, err
@@ -83,6 +86,16 @@ func (s *Service) S3CreateMultipart(ctx context.Context, projectID, bucketName, 
 	if err != nil {
 		return nil, err
 	}
+	open, err := s.openUploads(ctx, store, projectID, "")
+	if err != nil {
+		return nil, err
+	}
+	if open.count >= MaxOpenUploads {
+		return nil, invalidf("a project may have %d multipart uploads open: complete or abort one", MaxOpenUploads)
+	}
+	if err := s.checkQuotaRoom(ctx, tier, projectID, open.bytes, 1); err != nil {
+		return nil, err
+	}
 	stagingID, err := randomID("upl")
 	if err != nil {
 		return nil, err
@@ -94,12 +107,63 @@ func (s *Service) S3CreateMultipart(ctx context.Context, projectID, bucketName, 
 	return &MultipartRef{StagingID: stagingID, BackendID: backendID}, nil
 }
 
+// openHeld is what a project's open uploads hold.
+type openHeld struct {
+	count int
+	bytes int64
+}
+
+// openUploads sums the bytes the project's open uploads hold, apart from the
+// upload named except: bytes the quota has not been charged for yet.
+func (s *Service) openUploads(ctx context.Context, store MultipartStore, projectID, except string) (openHeld, error) {
+	open, err := store.ListOpenMultipartUploads(ctx, projectID, MaxOpenUploads+1)
+	if err != nil {
+		return openHeld{}, err
+	}
+	held := openHeld{count: len(open)}
+	for _, upload := range open {
+		if upload.UploadID == except {
+			continue
+		}
+		bytes, err := s.heldBy(ctx, store, upload, 0)
+		if errors.Is(err, ErrNoSuchUpload) {
+			continue
+		}
+		if err != nil {
+			return openHeld{}, err
+		}
+		held.bytes += bytes
+	}
+	return held, nil
+}
+
+// checkQuotaRoom refuses when what the project has stored, plus what its open
+// uploads hold, plus extra would pass its quota.
+func (s *Service) checkQuotaRoom(ctx context.Context, tier, projectID string, openBytes, extra int64) error {
+	limit := s.quotaForTier(tier)
+	if limit <= 0 {
+		return nil
+	}
+	used, err := s.store.GetQuotaBytes(ctx, projectID)
+	if err != nil {
+		return fmt.Errorf("read quota: %w", err)
+	}
+	if used+openBytes+extra > limit {
+		return invalidf("project storage quota exceeded (%d / %d bytes)", used+openBytes, limit)
+	}
+	return nil
+}
+
 // uploadedBytes is what the upload holds besides part number skip.
 func (s *Service) uploadedBytes(ctx context.Context, store MultipartStore, projectID, bucketID string, ref MultipartRef, skip int32) (int64, error) {
+	return s.heldBy(ctx, store, OpenUpload{ProjectID: projectID, BucketID: bucketID, Key: stagingObjectKey(ref.StagingID), UploadID: ref.BackendID}, skip)
+}
+
+func (s *Service) heldBy(ctx context.Context, store MultipartStore, upload OpenUpload, skip int32) (int64, error) {
 	var total int64
 	var after int32
 	for {
-		parts, more, err := store.ListMultipartParts(ctx, projectID, bucketID, stagingObjectKey(ref.StagingID), ref.BackendID, after, partsPage)
+		parts, more, err := store.ListMultipartParts(ctx, upload.ProjectID, upload.BucketID, upload.Key, upload.UploadID, after, partsPage)
 		if err != nil {
 			return 0, err
 		}
@@ -118,7 +182,7 @@ func (s *Service) uploadedBytes(ctx context.Context, store MultipartStore, proje
 // S3PartLink checks a part against the bucket's cap and the 5 GiB one copy can
 // move, counting what the upload already holds, and returns the staging link
 // for it. A part number uploaded again replaces the earlier one.
-func (s *Service) S3PartLink(ctx context.Context, projectID, bucketName string, ref MultipartRef, number int32, size int64) (string, error) {
+func (s *Service) S3PartLink(ctx context.Context, projectID, bucketName, tier string, ref MultipartRef, number int32, size int64) (string, error) {
 	bucket, err := s.uploadTarget(ctx, projectID, bucketName)
 	if err != nil {
 		return "", err
@@ -139,6 +203,13 @@ func (s *Service) S3PartLink(ctx context.Context, projectID, bucketName string, 
 	}
 	if limit := effectiveLimit(bucket); held+size > limit {
 		return "", ErrEntityTooLarge
+	}
+	open, err := s.openUploads(ctx, store, projectID, ref.BackendID)
+	if err != nil {
+		return "", err
+	}
+	if err := s.checkQuotaRoom(ctx, tier, projectID, open.bytes+held, size); err != nil {
+		return "", err
 	}
 	link, err := store.InternalSignedPartURL(ctx, projectID, bucket.ID,
 		PartLink{Key: stagingObjectKey(ref.StagingID), UploadID: ref.BackendID, Number: number, Size: size}, uploadURLTTL)
@@ -174,10 +245,18 @@ func (s *Service) S3CompleteMultipart(ctx context.Context, projectID, bucketName
 	for _, p := range parts {
 		listed = append(listed, MultipartPart{Number: p.Number, ETag: p.ETag})
 	}
-	if err := store.CompleteMultipartUpload(ctx, projectID, bucket.ID, stagingObjectKey(ref.StagingID), ref.BackendID, listed); err != nil {
+	err = store.CompleteMultipartUpload(ctx, projectID, bucket.ID, stagingObjectKey(ref.StagingID), ref.BackendID, listed)
+	if errors.Is(err, ErrNoSuchUpload) {
+		// A join the store already made whose confirm failed: the staged bytes are still there
+		// and the confirm can be run again.
+		if _, headErr := s.objects.HeadObject(ctx, projectID, bucket.ID, stagingObjectKey(ref.StagingID)); headErr == nil {
+			err = nil
+		}
+	}
+	if err != nil {
 		return nil, err
 	}
-	return s.S3ConfirmPut(ctx, projectID, bucketName, tier, ownerID, done.Key, ref.StagingID)
+	return s.s3Confirm(ctx, projectID, bucketName, tier, ownerID, ConfirmUploadRequest{Key: done.Key, UploadID: ref.StagingID, joined: true})
 }
 
 // S3AbortMultipart drops an upload and the parts it holds.

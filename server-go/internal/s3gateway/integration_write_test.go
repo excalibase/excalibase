@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"io"
+	"strings"
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -139,12 +140,18 @@ func (e *itEnv) multipartAbortAndIds(t *testing.T) {
 	if errorCode(t, err) != "AccessDenied" {
 		t.Fatalf("another key's part: %v", err)
 	}
+	if open, err := e.r2.ListOpenMultipartUploads(e.ctx, "proj-it", 10); err != nil || len(open) == 0 || open[0].BucketID == "" || !strings.HasPrefix(open[0].Key, ".staging/") {
+		t.Fatalf("open uploads while one is open = %+v, %v", open, err)
+	}
 	if _, err := client.AbortMultipartUpload(e.ctx, &s3.AbortMultipartUploadInput{Bucket: aws.String("backups"), Key: aws.String("multi/aborted.bin"), UploadId: aws.String(id)}); err != nil {
 		t.Fatal(err)
 	}
 	_, err = client.CompleteMultipartUpload(e.ctx, &s3.CompleteMultipartUploadInput{Bucket: aws.String("backups"), Key: aws.String("multi/aborted.bin"), UploadId: aws.String(id), MultipartUpload: &types.CompletedMultipartUpload{Parts: done}})
 	if errorCode(t, err) != "NoSuchUpload" {
 		t.Fatalf("completing an aborted upload: %v", err)
+	}
+	if open, err := e.r2.ListOpenMultipartUploads(e.ctx, "proj-it", 10); err != nil || len(open) != 0 {
+		t.Fatalf("open uploads after the abort = %+v, %v", open, err)
 	}
 	if _, err := e.svc.S3Stat(e.ctx, "proj-it", "backups", "multi/aborted.bin"); err == nil {
 		t.Fatal("an aborted upload was recorded")
