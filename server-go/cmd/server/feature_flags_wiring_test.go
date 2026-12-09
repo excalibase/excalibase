@@ -257,6 +257,8 @@ var darkWork = map[features.Feature]string{
 	features.AccessKeys: "TestCreateToken_FlagOffStaysLegacy",
 	// Off, a service account key is an unknown key and no service account table is read (cmd/server).
 	features.IAM: "TestServiceAccountKeyWithTheFlagOffIsRefusedLikeAnUnknownKey",
+	// Off, the policy gate is next: every answer is as before and nothing is read (cmd/server).
+	features.IAMEnforce: "TestIAMEnforcement_FlagOffChangesNoAnswerAndReadsNothing",
 	// Only compares and reports: off, no database row is read for the comparison (internal/projectshadow).
 	features.ProjectStoreShadow: "TestShadowReadIsSilentWhenTheFlagIsOff",
 	// Off, no container route is mounted and the access gate gets no container store (cmd/server).

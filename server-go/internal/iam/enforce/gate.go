@@ -96,7 +96,7 @@ func New(options Options) *Gate {
 // goes to next only when it is allowed, or is left to the gates below (Deferred).
 func (g *Gate) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !features.Enabled(r.Context(), g.flags, features.IAM) {
+		if !features.Enabled(r.Context(), g.flags, features.IAMEnforce) {
 			next.ServeHTTP(w, r)
 			return
 		}

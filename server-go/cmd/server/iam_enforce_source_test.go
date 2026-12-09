@@ -119,7 +119,7 @@ func enforcedMatrix(t *testing.T, source *enforceSource, flags features.Flags) (
 	return harness, principals, sink
 }
 
-func iamOn() features.Flags  { return features.NewStatic(features.IAM) }
+func iamOn() features.Flags  { return features.NewStatic(features.IAMEnforce) }
 func iamOff() features.Flags { return features.NewStatic() }
 
 // The gate main builds comes from the store: one that can read orgs and attachments decides, and one that cannot

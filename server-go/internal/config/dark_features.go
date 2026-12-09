@@ -92,6 +92,7 @@ var featureEnv = map[features.Feature]string{
 	features.QueryActivity:         "FEATURE_QUERYACTIVITY",
 	features.IAMShadow:             "FEATURE_IAMSHADOW",
 	features.IAM:                   "FEATURE_IAM",
+	features.IAMEnforce:            "FEATURE_IAMENFORCE",
 }
 
 // defaultOn are the features that are on until their variable says "false":

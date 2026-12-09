@@ -139,7 +139,7 @@ func TestGate_FlagOffIsNextAndReadsNothing(t *testing.T) {
 }
 
 func TestGate_AMemberWhoseRoleHoldsTheActionPasses(t *testing.T) {
-	c := newCall(&world{attachments: viewer()}, features.NewStatic(features.IAM))
+	c := newCall(&world{attachments: viewer()}, features.NewStatic(features.IAMEnforce))
 	if recorder := c.serve(http.MethodGet, projectRead, person()); recorder.Code != http.StatusNoContent || !c.reached {
 		t.Fatalf("a viewer reading a project: %d, reached %v", recorder.Code, c.reached)
 	}
@@ -168,7 +168,7 @@ func TestGate_RefusalsNeverReachTheHandler(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			c := newCall(tc.world, features.NewStatic(features.IAM))
+			c := newCall(tc.world, features.NewStatic(features.IAMEnforce))
 			recorder := c.serve(tc.method, tc.path, tc.user)
 			if recorder.Code != tc.status || c.reached {
 				t.Fatalf("%d (want %d), handler reached %v", recorder.Code, tc.status, c.reached)
@@ -185,7 +185,7 @@ func TestGate_RefusalsNeverReachTheHandler(t *testing.T) {
 
 func TestGate_AStoreThatCannotDecideRefusesEverythingWhileTheFlagIsOn(t *testing.T) {
 	c := &call{}
-	c.gate = New(Options{Flags: features.NewStatic(features.IAM)})
+	c.gate = New(Options{Flags: features.NewStatic(features.IAMEnforce)})
 	for _, path := range []string{projectRead, "/healthz", "/api/config"} {
 		if recorder := c.serve(http.MethodGet, path, person()); recorder.Code != http.StatusServiceUnavailable || c.reached {
 			t.Errorf("%s: %d, reached %v", path, recorder.Code, c.reached)
@@ -209,7 +209,7 @@ func TestGate_WhatTheGatesBelowDecideIsDeferred(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			w := &world{attachments: viewer()}
-			c := newCall(w, features.NewStatic(features.IAM))
+			c := newCall(w, features.NewStatic(features.IAMEnforce))
 			if recorder := c.serve(tc.method, tc.path, nil); recorder.Code != http.StatusNoContent || !c.reached {
 				t.Fatalf("%d, reached %v", recorder.Code, c.reached)
 			}
@@ -248,7 +248,7 @@ func serveWith(c *call, path string, user *domain.User, token *domain.AccessToke
 }
 
 func TestGate_AFailedReadOfABoundTokensProjectIsA503(t *testing.T) {
-	c := newCall(&world{attachments: viewer(), failBound: true}, features.NewStatic(features.IAM))
+	c := newCall(&world{attachments: viewer(), failBound: true}, features.NewStatic(features.IAMEnforce))
 	token := &domain.AccessToken{UserID: testUser, Scopes: "read", ProjectID: testContainer}
 	recorder := serveWith(c, "/api/orgs/"+testOrg+"/projects/"+testContainer+"/members/", person(), token)
 	if recorder.Code != http.StatusServiceUnavailable || c.reached {
@@ -269,7 +269,7 @@ func TestGate_APublicRouteAndADeferredCallerReadNothing(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			w := &world{failReads: errors.New("platform database down")}
-			c := newCall(w, features.NewStatic(features.IAM))
+			c := newCall(w, features.NewStatic(features.IAMEnforce))
 			recorder := serveWith(c, tc.path, tc.user, tc.token)
 			if w.reads.Load() != 0 {
 				t.Fatalf("read the store %d times", w.reads.Load())
@@ -296,7 +296,7 @@ func TestGate_AServiceAccountPassesOnlyWithItsPermitForThisAction(t *testing.T) 
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			w := &world{attachments: viewer()}
-			c := newCall(w, features.NewStatic(features.IAM))
+			c := newCall(w, features.NewStatic(features.IAMEnforce))
 			ctx := auth.WithServiceAccountPrincipal(context.Background(), account)
 			if tc.permit != nil {
 				ctx = auth.WithServiceAccountPermit(ctx, *tc.permit)

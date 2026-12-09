@@ -467,7 +467,7 @@ services:
       # Checks each request against the IAM policy decision after it is answered and counts the differences (EXC-978); off until chosen.
       FEATURE_IAMSHADOW: ${FEATURE_IAMSHADOW:-false}
       # The IAM policy decision answers every request before its handler runs, beside the existing gates (EXC-979); off until chosen, after the shadow check is clean.
-      FEATURE_IAM: ${FEATURE_IAM:-false}
+      FEATURE_IAMENFORCE: ${FEATURE_IAMENFORCE:-false}
       # Switches the server reads that this file once left out, so a single host sets them like a cluster does.
       FEATURE_APPSTORAGE: ${FEATURE_APPSTORAGE:-false}
       FEATURE_METRICSENDPOINT: ${FEATURE_METRICSENDPOINT:-false}
