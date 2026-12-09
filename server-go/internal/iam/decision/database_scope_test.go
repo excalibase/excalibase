@@ -2,6 +2,7 @@ package decision
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/iam"
@@ -66,9 +67,29 @@ func TestEveryPerDatabaseServiceIsNamedUnderItsDatabase(t *testing.T) {
 
 func TestAPerDatabaseServiceReachedByTheContainerIdIsUnresolved(t *testing.T) {
 	for name, request := range perDatabasePaths(testProject) {
+		if strings.Contains(request.path, "/ai-activity/") {
+			continue
+		}
 		resource := resolveOf(t, twoDatabases(), request.method, request.path)
 		if resource.Kind != KindUnresolved || resource.Unavailable {
 			t.Errorf("%s via the container id resolved to %+v", name, resource)
+		}
+	}
+}
+
+func TestTheContainersOwnAiActivityIsNamedByTheContainer(t *testing.T) {
+	onlyFirstDatabase := &fakeSource{
+		byOrg: map[string][]iam.Attachment{testOrg: {{CustomID: "pol-ai", Version: 1, Scope: iam.ScopeAll}}},
+		docs: map[string]string{"pol-ai": `{"version":1,"statements":[{"effect":"allow","actions":["project:ListAiActivity","project:RevokeAiToken"],"resources":["project/` +
+			testProject + `/database/` + firstKey + `"]}]}`},
+	}
+	for _, name := range []string{"ai activity", "ai token revoke"} {
+		request := perDatabasePaths(testProject)[name]
+		if resource := resolveOf(t, twoDatabases(), request.method, request.path); resource.Name != "project/"+testProject {
+			t.Errorf("%s by the container id resolved to %+v", name, resource)
+		}
+		if got := evaluate(t, twoDatabases(), onlyFirstDatabase, userCaller, request.method, request.path); got.Allowed {
+			t.Errorf("an allow on one database reached the container's %s: %+v", name, got)
 		}
 	}
 }

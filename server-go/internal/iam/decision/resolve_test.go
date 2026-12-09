@@ -246,6 +246,13 @@ var containerRows = map[string]bool{
 	"DELETE /api/orgs/{orgId}/projects/{projectId}/members/{userId}": true,
 }
 
+// feedRows are kept under whichever id the MCP call was made with, so they
+// answer for a container's id and for a database's.
+var feedRows = map[string]bool{
+	"GET /api/projects/{projectId}/ai-activity/":                      true,
+	"DELETE /api/projects/{projectId}/ai-activity/tokens/{tokenHash}": true,
+}
+
 func containerOf(key routepolicy.Key) bool {
 	return containerRows[key.Method+" "+key.Pattern]
 }
@@ -283,7 +290,7 @@ func TestNoPerDatabaseRowResolvesByTheContainerId(t *testing.T) {
 	}
 	checked := 0
 	for key, row := range index {
-		if row.Auth != routepolicy.AuthSession || row.Param != routepolicy.ParamProject || containerOf(key) {
+		if row.Auth != routepolicy.AuthSession || row.Param != routepolicy.ParamProject || containerOf(key) || feedRows[key.Method+" "+key.Pattern] {
 			continue
 		}
 		checked++

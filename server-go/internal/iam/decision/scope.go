@@ -40,6 +40,13 @@ var containerLevelRows = map[containerRow]bool{
 	{orgMembersRoot + "{userId}", authz.IAMManageProjectMembers}: true,
 }
 
+// spelledRows are stored under the id the MCP call was made with, a container's or
+// a database's, so each id names its own feed.
+var spelledRows = map[containerRow]bool{
+	{projectsRoot + "/ai-activity/", authz.ProjectListAiActivity}:                  true,
+	{projectsRoot + "/ai-activity/tokens/{tokenHash}", authz.ProjectRevokeAiToken}: true,
+}
+
 // storedPerDatabase is whether the row acts on one database: every row not on
 // the container list.
 func storedPerDatabase(row routepolicy.Row) bool {
@@ -55,6 +62,8 @@ func scopedToRow(project Resource, row routepolicy.Row) (scoped Resource, pinned
 	case row.Action == authz.DatabaseCreate:
 		return project, project.DatabaseKey == ""
 	case !storedPerDatabase(row):
+		return project, true
+	case project.DatabaseKey == "" && spelledRows[containerRow{row.Pattern, row.Action}]:
 		return project, true
 	case project.DatabaseKey == "" || !iam.ValidResource(project.Name+databaseSegment+project.DatabaseKey):
 		return project, false
