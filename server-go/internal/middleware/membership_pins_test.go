@@ -23,8 +23,9 @@ func (s standingOrgs) GetOrgMember(context.Context, string, string) (*domain.Org
 }
 
 // What the store says about the caller decides the access: a member keeps the
-// role the store holds; no row, a wrapped ErrNoRows and any other failure all
-// resolve to no access (a 404); only an unavailable database is an error (503).
+// role the store holds; no row and a wrapped ErrNoRows resolve to no access;
+// every failed read is an error, which a request gate answers 404 (503 when
+// unavailable) and a caller that revokes must not read as a lost role.
 func TestPinResolveProjectAccessByStanding(t *testing.T) {
 	member := func(role string) *domain.OrgMember {
 		return &domain.OrgMember{OrgID: testOrg, UserID: "u1", Role: role}
@@ -43,7 +44,7 @@ func TestPinResolveProjectAccessByStanding(t *testing.T) {
 		{"viewer", standingOrgs{member: member("viewer")}, "viewer", true, false},
 		{"non-member", standingOrgs{}, "", false, false},
 		{"no rows", standingOrgs{err: noRows}, "", false, false},
-		{"store error", standingOrgs{err: errors.New("down")}, "", false, false},
+		{"store error", standingOrgs{err: errors.New("down")}, "", false, true},
 		{"unavailable", standingOrgs{err: context.DeadlineExceeded}, "", false, true},
 	}
 	for _, tc := range cases {

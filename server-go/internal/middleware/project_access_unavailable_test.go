@@ -3,6 +3,7 @@ package middleware
 import (
 	"context"
 	"database/sql/driver"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/sites"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/excalibase/provisioning-poc/internal/testutil/fakestore"
 )
 
@@ -31,6 +33,33 @@ func TestRequireProjectAccess_DatabaseDownAnswers503Not404(t *testing.T) {
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("status = %d, want 503", rec.Code)
 	}
+}
+
+// A read that failed for another reason keeps the request gate's 404; only the callers that revoke see the error.
+func TestRequireProjectAccess_ANonOutageReadFailureStaysA404(t *testing.T) {
+	inst, orgs := storesWithMember("u1", "owner")
+	for name, stores := range map[string]struct {
+		instances storage.InstanceStore
+		orgs      storage.OrgStore
+	}{
+		"project read": {erroringInstances{inst}, orgs},
+		"member read":  {inst, standingOrgs{err: errors.New("lock timeout")}},
+	} {
+		handler := RequireProjectAccess(stores.instances, stores.orgs)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+			t.Fatal("handler must not run")
+		}))
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, projectRequest(http.MethodGet, testProject, memberUser("u1"), nil))
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("%s: status = %d, want 404", name, rec.Code)
+		}
+	}
+}
+
+type erroringInstances struct{ storage.InstanceStore }
+
+func (erroringInstances) FindByProjectID(string) (*domain.DatabaseInstance, error) {
+	return nil, errors.New("instance has no infra names")
 }
 
 func TestRequireProjectRole_DatabaseDownAnswers503(t *testing.T) {
