@@ -240,6 +240,8 @@ func (s *Server) dispatch(w http.ResponseWriter, r *http.Request, request s3op.R
 		s.deleteObject(w, r, c, request)
 	case s3op.DeleteObjects:
 		s.deleteObjects(w, r, c, request.Bucket)
+	case s3op.CreateMultipart, s3op.UploadPart, s3op.CompleteMultipart, s3op.AbortMultipart, s3op.ListParts:
+		s.multipart(w, r, c, request)
 	default:
 		writeError(w, r, &sigv4.Error{Status: http.StatusNotImplemented, Code: "NotImplemented", Message: "this operation is not supported"})
 	}

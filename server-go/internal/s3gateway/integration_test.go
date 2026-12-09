@@ -176,6 +176,8 @@ func TestRealClientsAgainstARealStore(t *testing.T) {
 	t.Run("a put lands through staging and reads back byte for byte", env.putRoundTrip)
 	t.Run("puts obey the bucket's cap, the key's flags and the project", env.putLimits)
 	t.Run("deletes remove bytes and rows", env.deletes)
+	t.Run("a multipart upload of three parts reads back byte for byte", env.multipart)
+	t.Run("an upload id opens for its own key; abort ends it; parts obey the cap", env.multipartAbortAndIds)
 	t.Run("a revoked key stops at once", env.revoked)
 }
 

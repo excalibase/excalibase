@@ -49,7 +49,9 @@ type world struct {
 	bodies  map[string][]byte              // project/bucket/key -> bytes
 	asked   []string                       // project of every storage call
 	staged  map[string][]byte              // project/bucket/uploadID -> bytes put on a staging link
-	uploads int
+	// uploadsByID are the open multipart uploads.
+	uploadsByID map[string]*fakeUpload
+	uploads     int
 	// maxObject refuses a larger object at the start of a put, like a bucket's size cap.
 	maxObject int64
 	// stageHits counts the staging links the store was given bytes on.
@@ -70,9 +72,10 @@ func newWorld() *world {
 			"proj-1": {{Name: "photos", CreatedAt: time.Unix(1700000000, 0)}, {Name: "backups", CreatedAt: time.Unix(1700000100, 0)}},
 			"proj-2": {{Name: "secrets-of-others", CreatedAt: time.Unix(1700000200, 0)}},
 		},
-		objects: map[string][]storagesvc.Object{},
-		bodies:  map[string][]byte{},
-		staged:  map[string][]byte{},
+		objects:     map[string][]storagesvc.Object{},
+		bodies:      map[string][]byte{},
+		staged:      map[string][]byte{},
+		uploadsByID: map[string]*fakeUpload{},
 	}
 	w.keys[readKeyID] = key(readKeyID, readSecret, "proj-1", nil, s3keys.Permissions{Read: true})
 	w.keys[rwdKeyID] = key(rwdKeyID, rwdSecret, "proj-1", []string{"photos"}, s3keys.Permissions{Read: true, Write: true})
@@ -217,6 +220,10 @@ func newRig(t *testing.T, options ...rigOption) *rig {
 	t.Helper()
 	w := newWorld()
 	store := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, partPath) {
+			w.stagePart(rw, r)
+			return
+		}
 		if r.Method == http.MethodPut {
 			w.stage(rw, r)
 			return

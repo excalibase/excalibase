@@ -54,7 +54,7 @@ func (s *Server) listObjects(w http.ResponseWriter, r *http.Request, c caller, n
 	}
 	encoding := query.Get("encoding-type")
 	if encoding != "" && encoding != "url" {
-		writeError(w, r, &sigv4.Error{Status: http.StatusBadRequest, Code: "InvalidArgument", Message: "encoding-type must be url"})
+		writeError(w, r, &sigv4.Error{Status: http.StatusBadRequest, Code: codeInvalidArg, Message: "encoding-type must be url"})
 		return
 	}
 	page, err := s.cfg.Control.List(r.Context(), wire.ListRequest{
@@ -87,7 +87,7 @@ func parseMaxKeys(raw string) (int, error) {
 	}
 	value, err := strconv.Atoi(raw)
 	if err != nil || value < 0 {
-		return 0, &sigv4.Error{Status: http.StatusBadRequest, Code: "InvalidArgument", Message: "max-keys must be a number from 0 to 1000"}
+		return 0, &sigv4.Error{Status: http.StatusBadRequest, Code: codeInvalidArg, Message: "max-keys must be a number from 0 to 1000"}
 	}
 	return min(value, maxKeysLimit), nil
 }

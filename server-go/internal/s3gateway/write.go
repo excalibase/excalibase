@@ -62,7 +62,7 @@ func (s *Server) putObject(w http.ResponseWriter, r *http.Request, c caller, req
 		return
 	}
 	done := wire.PutDoneRequest{AccessKeyID: c.keyID, Ticket: ticket.Ticket, Bucket: request.Bucket, Key: request.Key, UploadID: ticket.UploadID}
-	if err := s.stage(ctx, w, ticket, body); err != nil {
+	if _, err := s.stage(ctx, w, ticket.URL, ticket.Headers, body); err != nil {
 		done.Discard = true
 		if _, discardErr := s.cfg.Control.FinishPut(context.WithoutCancel(ctx), done); discardErr != nil {
 			log.Printf("s3 gateway: staged bytes of a refused put were not discarded: %v", discardErr)
@@ -79,9 +79,10 @@ func (s *Server) putObject(w http.ResponseWriter, r *http.Request, c caller, req
 	w.WriteHeader(http.StatusOK)
 }
 
-// stage streams body to the store link. It returns nil only when the whole
-// body was read to its end, every digest matched, and the store said yes.
-func (s *Server) stage(ctx context.Context, w http.ResponseWriter, ticket *wire.PutResponse, body *sigv4.Body) error {
+// stage streams body to the store link. It returns the store's ETag only when
+// the whole body was read to its end, every digest matched, and the store said
+// yes.
+func (s *Server) stage(ctx context.Context, w http.ResponseWriter, link string, headers map[string]string, body *sigv4.Body) (string, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	conn := http.NewResponseController(w)
@@ -94,28 +95,28 @@ func (s *Server) stage(ctx context.Context, w http.ResponseWriter, ticket *wire.
 		cancel()
 	})
 	defer deadline.Stop()
-	upstream, err := http.NewRequestWithContext(ctx, http.MethodPut, ticket.URL, guarded)
+	upstream, err := http.NewRequestWithContext(ctx, http.MethodPut, link, guarded)
 	if err != nil {
-		return unavailable()
+		return "", unavailable()
 	}
 	upstream.ContentLength = body.Length()
-	for name, value := range ticket.Headers {
+	for name, value := range headers {
 		upstream.Header.Set(name, value)
 	}
 	resp, err := s.cfg.Store.Do(upstream)
 	if err != nil {
-		return guarded.failure(withoutLink(err))
+		return "", guarded.failure(withoutLink(err))
 	}
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxControlReply))
 	if resp.StatusCode != http.StatusOK {
 		log.Printf("s3 gateway: the object store answered %d to a staged upload", resp.StatusCode)
-		return unavailable()
+		return "", unavailable()
 	}
 	if !guarded.finished() {
-		return guarded.failure(errors.New("the body was not read to its end"))
+		return "", guarded.failure(errors.New("the body was not read to its end"))
 	}
-	return nil
+	return resp.Header.Get("ETag"), nil
 }
 
 // stallReader reads a request body and cuts the transfer when it makes no
@@ -232,7 +233,7 @@ type deleteErrXML struct {
 }
 
 func malformedDelete() *sigv4.Error {
-	return &sigv4.Error{Status: http.StatusBadRequest, Code: "MalformedXML", Message: "the delete request is not valid: name 1 to 1000 keys"}
+	return &sigv4.Error{Status: http.StatusBadRequest, Code: codeMalformedXML, Message: "the delete request is not valid: name 1 to 1000 keys"}
 }
 
 // readDeleteBody reads and parses the keys through the signature's own checks.

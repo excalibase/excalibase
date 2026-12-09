@@ -45,13 +45,16 @@ type S3GatewayHandler struct {
 	keys    gatewayKeys
 	storage gatewayStorage
 	writer  gatewayWriter
-	tiers   func(projectID string) (string, error)
-	now     func() time.Time
+	// multipart is nil when the storage cannot run multipart uploads.
+	multipart gatewayMultipart
+	tiers     func(projectID string) (string, error)
+	now       func() time.Time
 }
 
 func NewS3GatewayHandler(keys gatewayKeys, storage gatewayStorage) *S3GatewayHandler {
 	writer, _ := storage.(gatewayWriter)
-	return &S3GatewayHandler{keys: keys, storage: storage, writer: writer, now: time.Now}
+	multipart, _ := storage.(gatewayMultipart)
+	return &S3GatewayHandler{keys: keys, storage: storage, writer: writer, multipart: multipart, now: time.Now}
 }
 
 // WithTiers says how to find the plan a project's quota is measured against.
@@ -71,6 +74,11 @@ func (h *S3GatewayHandler) Routes(r chi.Router) {
 	r.Post(wire.Path+wire.PutDone, h.putDone)
 	r.Post(wire.Path+wire.Delete, h.deleteOne)
 	r.Post(wire.Path+wire.DeleteMany, h.deleteMany)
+	r.Post(wire.Path+wire.MultipartCreate, h.multipartCreate)
+	r.Post(wire.Path+wire.MultipartPart, h.multipartPart)
+	r.Post(wire.Path+wire.MultipartComplete, h.multipartComplete)
+	r.Post(wire.Path+wire.MultipartAbort, h.multipartAbort)
+	r.Post(wire.Path+wire.MultipartParts, h.multipartParts)
 }
 
 // S3GatewayGate admits a service token holding the gateway's capability.
@@ -101,6 +109,8 @@ func writeGatewayError(w http.ResponseWriter, err error) {
 		s3err = &sigv4.Error{Status: http.StatusNotFound, Code: "NoSuchBucket", Message: "the specified bucket does not exist"}
 	case errors.Is(err, storagesvc.ErrEntityTooLarge):
 		s3err = &sigv4.Error{Status: http.StatusBadRequest, Code: "EntityTooLarge", Message: "the object is larger than this bucket accepts"}
+	case errors.Is(err, storagesvc.ErrNoSuchUpload):
+		s3err = &sigv4.Error{Status: http.StatusNotFound, Code: "NoSuchUpload", Message: "the specified upload does not exist"}
 	case errors.Is(err, storagesvc.ErrObjectNotFound):
 		s3err = &sigv4.Error{Status: http.StatusNotFound, Code: "NoSuchKey", Message: "the specified key does not exist"}
 	default:

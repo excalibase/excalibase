@@ -31,6 +31,11 @@ type Control interface {
 	FinishPut(ctx context.Context, request wire.PutDoneRequest) (*wire.PutDoneResponse, error)
 	Delete(ctx context.Context, request wire.DeleteRequest) error
 	DeleteMany(ctx context.Context, request wire.DeleteManyRequest) (*wire.DeleteManyResponse, error)
+	CreateMultipart(ctx context.Context, request wire.MultipartCreateRequest) (*wire.MultipartCreateResponse, error)
+	PartLink(ctx context.Context, request wire.MultipartPartRequest) (*wire.MultipartPartResponse, error)
+	CompleteMultipart(ctx context.Context, request wire.MultipartCompleteRequest) (*wire.PutDoneResponse, error)
+	AbortMultipart(ctx context.Context, request wire.MultipartUpload) error
+	ListParts(ctx context.Context, request wire.MultipartListRequest) (*wire.MultipartListResponse, error)
 }
 
 const (
@@ -174,6 +179,43 @@ func (c *HTTPControl) Delete(ctx context.Context, request wire.DeleteRequest) er
 func (c *HTTPControl) DeleteMany(ctx context.Context, request wire.DeleteManyRequest) (*wire.DeleteManyResponse, error) {
 	var reply wire.DeleteManyResponse
 	if err := c.callWithin(ctx, confirmTimeout, wire.DeleteMany, request, &reply); err != nil {
+		return nil, err
+	}
+	return &reply, nil
+}
+
+func (c *HTTPControl) CreateMultipart(ctx context.Context, request wire.MultipartCreateRequest) (*wire.MultipartCreateResponse, error) {
+	var reply wire.MultipartCreateResponse
+	if err := c.call(ctx, wire.MultipartCreate, request, &reply); err != nil {
+		return nil, err
+	}
+	return &reply, nil
+}
+
+func (c *HTTPControl) PartLink(ctx context.Context, request wire.MultipartPartRequest) (*wire.MultipartPartResponse, error) {
+	var reply wire.MultipartPartResponse
+	if err := c.call(ctx, wire.MultipartPart, request, &reply); err != nil {
+		return nil, err
+	}
+	return &reply, nil
+}
+
+func (c *HTTPControl) CompleteMultipart(ctx context.Context, request wire.MultipartCompleteRequest) (*wire.PutDoneResponse, error) {
+	var reply wire.PutDoneResponse
+	if err := c.callWithin(ctx, confirmTimeout, wire.MultipartComplete, request, &reply); err != nil {
+		return nil, err
+	}
+	return &reply, nil
+}
+
+func (c *HTTPControl) AbortMultipart(ctx context.Context, request wire.MultipartUpload) error {
+	var reply struct{}
+	return c.call(ctx, wire.MultipartAbort, request, &reply)
+}
+
+func (c *HTTPControl) ListParts(ctx context.Context, request wire.MultipartListRequest) (*wire.MultipartListResponse, error) {
+	var reply wire.MultipartListResponse
+	if err := c.call(ctx, wire.MultipartParts, request, &reply); err != nil {
 		return nil, err
 	}
 	return &reply, nil

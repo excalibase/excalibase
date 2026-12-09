@@ -101,3 +101,57 @@ func (e *itEnv) deletes(t *testing.T) {
 		}
 	}
 }
+
+func (e *itEnv) multipart(t *testing.T) {
+	client := e.writer()
+	parts := [][]byte{make([]byte, 5<<20+1), make([]byte, 5<<20), make([]byte, 123)}
+	for _, p := range parts {
+		_, _ = rand.Read(p)
+	}
+	id, done := startUpload(t, client, "backups", "multi/big.bin", parts...)
+	listed, err := client.ListParts(e.ctx, &s3.ListPartsInput{Bucket: aws.String("backups"), Key: aws.String("multi/big.bin"), UploadId: aws.String(id)})
+	if err != nil || len(listed.Parts) != 3 {
+		t.Fatalf("ListParts = %v, %v", listed, err)
+	}
+	if _, err := client.CompleteMultipartUpload(e.ctx, &s3.CompleteMultipartUploadInput{Bucket: aws.String("backups"), Key: aws.String("multi/big.bin"), UploadId: aws.String(id), MultipartUpload: &types.CompletedMultipartUpload{Parts: done}}); err != nil {
+		t.Fatal(err)
+	}
+	want := bytes.Join(parts, nil)
+	row, err := e.svc.S3Stat(e.ctx, "proj-it", "backups", "multi/big.bin")
+	if err != nil || row.Size != int64(len(want)) {
+		t.Fatalf("catalogue row = %+v, %v", row, err)
+	}
+	object, err := client.GetObject(e.ctx, &s3.GetObjectInput{Bucket: aws.String("backups"), Key: aws.String("multi/big.bin")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := io.ReadAll(object.Body)
+	if sha256.Sum256(got) != sha256.Sum256(want) {
+		t.Fatalf("read back %d bytes that differ from the %d uploaded", len(got), len(want))
+	}
+}
+
+func (e *itEnv) multipartAbortAndIds(t *testing.T) {
+	client := e.writer()
+	id, done := startUpload(t, client, "backups", "multi/aborted.bin", []byte("one part"))
+	stranger := e.writer()
+	_, err := stranger.UploadPart(e.ctx, &s3.UploadPartInput{Bucket: aws.String("backups"), Key: aws.String("multi/aborted.bin"), UploadId: aws.String(id), PartNumber: aws.Int32(2), Body: bytes.NewReader([]byte("x"))})
+	if errorCode(t, err) != "AccessDenied" {
+		t.Fatalf("another key's part: %v", err)
+	}
+	if _, err := client.AbortMultipartUpload(e.ctx, &s3.AbortMultipartUploadInput{Bucket: aws.String("backups"), Key: aws.String("multi/aborted.bin"), UploadId: aws.String(id)}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = client.CompleteMultipartUpload(e.ctx, &s3.CompleteMultipartUploadInput{Bucket: aws.String("backups"), Key: aws.String("multi/aborted.bin"), UploadId: aws.String(id), MultipartUpload: &types.CompletedMultipartUpload{Parts: done}})
+	if errorCode(t, err) != "NoSuchUpload" {
+		t.Fatalf("completing an aborted upload: %v", err)
+	}
+	if _, err := e.svc.S3Stat(e.ctx, "proj-it", "backups", "multi/aborted.bin"); err == nil {
+		t.Fatal("an aborted upload was recorded")
+	}
+	id, _ = startUpload(t, client, "tiny", "p.bin")
+	_, err = client.UploadPart(e.ctx, &s3.UploadPartInput{Bucket: aws.String("tiny"), Key: aws.String("p.bin"), UploadId: aws.String(id), PartNumber: aws.Int32(1), Body: bytes.NewReader(make([]byte, 17))})
+	if errorCode(t, err) != "EntityTooLarge" {
+		t.Fatalf("a part over the bucket's cap: %v", err)
+	}
+}

@@ -13,6 +13,8 @@ import (
 const (
 	headerContentType = "Content-Type"
 	codeSlowDown      = "SlowDown"
+	codeInvalidArg    = "InvalidArgument"
+	codeMalformedXML  = "MalformedXML"
 )
 
 func slowDown(message string) *sigv4.Error {
