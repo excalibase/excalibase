@@ -23,7 +23,16 @@ const (
 	OpListObjects    = "ListObjects"
 	OpGetObject      = "GetObject"
 	OpHeadObject     = "HeadObject"
+	OpPutObject      = "PutObject"
+	OpDeleteObject   = "DeleteObject"
+	OpDeleteObjects  = "DeleteObjects"
+	// OpPutDone is the ticket a put's start gives, good to finish that upload.
+	OpPutDone = "PutDone"
 )
+
+// TicketTTL is how long a put may take from its start to its confirmation; the
+// store's own window for an unconfirmed upload is about as long.
+const TicketTTL = time.Hour
 
 // ErrGrant is every reason a grant is not good: missing, forged, for another
 // call, or expired. Callers get one answer for all of them.
@@ -37,6 +46,8 @@ type GrantClaims struct {
 	Op      string `json:"o"`
 	Bucket  string `json:"b,omitempty"`
 	Subject string `json:"s,omitempty"`
+	// Ref pins one upload to a put's ticket.
+	Ref     string `json:"r,omitempty"`
 	Expires int64  `json:"e"`
 }
 

@@ -10,11 +10,11 @@ import (
 
 // newS3GatewayHandler answers the S3 gateway process (EXC-630, ADR 0044); it
 // exists only where there are keys to answer for and storage to read.
-func newS3GatewayHandler(keys *s3keys.Service, storageSvc *storagesvc.Service) *handler.S3GatewayHandler {
-	if keys == nil || storageSvc == nil {
+func newS3GatewayHandler(keys *s3keys.Service, storageSvc *storagesvc.Service, storage *handler.StorageHandler) *handler.S3GatewayHandler {
+	if keys == nil || storageSvc == nil || storage == nil {
 		return nil
 	}
-	return handler.NewS3GatewayHandler(keys, storageSvc)
+	return handler.NewS3GatewayHandler(keys, storageSvc).WithTiers(storage.TierFor)
 }
 
 // mountS3GatewayRoutes serves the gateway's calls while the s3 flag is on, to

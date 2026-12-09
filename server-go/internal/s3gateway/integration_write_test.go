@@ -1,0 +1,103 @@
+//go:build integration
+
+package s3gateway_test
+
+import (
+	"bytes"
+	"crypto/rand"
+	"crypto/sha256"
+	"io"
+	"testing"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"github.com/excalibase/provisioning-poc/internal/s3keys"
+	"github.com/excalibase/provisioning-poc/internal/storagesvc"
+)
+
+func (e *itEnv) writer() *s3.Client {
+	client, _ := e.issue(s3keys.Permissions{Read: true, Write: true, Delete: true})
+	return client
+}
+
+func (e *itEnv) putRoundTrip(t *testing.T) {
+	client := e.writer()
+	payload := make([]byte, 9<<20+3)
+	_, _ = rand.Read(payload)
+	out, err := client.PutObject(e.ctx, &s3.PutObjectInput{Bucket: aws.String("backups"), Key: aws.String("put/big.bin"), Body: bytes.NewReader(payload), ContentType: aws.String("application/octet-stream")})
+	if err != nil || aws.ToString(out.ETag) == "" {
+		t.Fatalf("PutObject = %v, %v", out, err)
+	}
+	row, err := e.svc.S3Stat(e.ctx, "proj-it", "backups", "put/big.bin")
+	if err != nil || row.Size != int64(len(payload)) {
+		t.Fatalf("catalogue row = %+v, %v", row, err)
+	}
+	object, err := client.GetObject(e.ctx, &s3.GetObjectInput{Bucket: aws.String("backups"), Key: aws.String("put/big.bin")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := io.ReadAll(object.Body)
+	if sha256.Sum256(got) != sha256.Sum256(payload) {
+		t.Fatalf("read back %d bytes that differ from the %d put", len(got), len(payload))
+	}
+	staged, err := e.r2.ListKeysWithPrefix(e.ctx, "projects/proj-it/buckets/", 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range staged {
+		if bytes.Contains([]byte(name), []byte(".staging/")) {
+			t.Errorf("staging bytes left behind: %s", name)
+		}
+	}
+}
+
+func (e *itEnv) putLimits(t *testing.T) {
+	if _, err := e.svc.CreateBucket(e.ctx, "proj-it", storagesvc.CreateBucketRequest{Name: "tiny", FileSizeLimit: 16}); err != nil {
+		t.Fatal(err)
+	}
+	client := e.writer()
+	_, err := client.PutObject(e.ctx, &s3.PutObjectInput{Bucket: aws.String("tiny"), Key: aws.String("big.txt"), Body: bytes.NewReader(make([]byte, 17))})
+	if errorCode(t, err) != "EntityTooLarge" {
+		t.Fatalf("over the bucket's cap: %v", err)
+	}
+	if _, err := client.PutObject(e.ctx, &s3.PutObjectInput{Bucket: aws.String("tiny"), Key: aws.String("ok.txt"), Body: bytes.NewReader(make([]byte, 16))}); err != nil {
+		t.Fatalf("at the cap: %v", err)
+	}
+	if _, err := e.svc.S3Stat(e.ctx, "proj-it", "tiny", "big.txt"); err == nil {
+		t.Fatal("a refused put was recorded")
+	}
+	_, err = e.reader.PutObject(e.ctx, &s3.PutObjectInput{Bucket: aws.String("backups"), Key: aws.String("w.txt"), Body: bytes.NewReader([]byte("x"))})
+	if errorCode(t, err) != "AccessDenied" {
+		t.Fatalf("read-only key: %v", err)
+	}
+	_, err = client.PutObject(e.ctx, &s3.PutObjectInput{Bucket: aws.String("theirs"), Key: aws.String("w.txt"), Body: bytes.NewReader([]byte("x"))})
+	if errorCode(t, err) != "NoSuchBucket" {
+		t.Fatalf("another project's bucket: %v", err)
+	}
+}
+
+func (e *itEnv) deletes(t *testing.T) {
+	client := e.writer()
+	for _, name := range []string{"del/a.txt", "del/b.txt", "del/c.txt"} {
+		if _, err := client.PutObject(e.ctx, &s3.PutObjectInput{Bucket: aws.String("backups"), Key: aws.String(name), Body: bytes.NewReader([]byte(name))}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := client.DeleteObject(e.ctx, &s3.DeleteObjectInput{Bucket: aws.String("backups"), Key: aws.String("del/a.txt")}); err != nil {
+		t.Fatal(err)
+	}
+	out, err := client.DeleteObjects(e.ctx, &s3.DeleteObjectsInput{Bucket: aws.String("backups"), Delete: &types.Delete{Objects: []types.ObjectIdentifier{{Key: aws.String("del/b.txt")}, {Key: aws.String("del/c.txt")}}}})
+	if err != nil || len(out.Deleted) != 2 || len(out.Errors) != 0 {
+		t.Fatalf("DeleteObjects = %+v, %v", out, err)
+	}
+	bucket, _ := e.svc.Bucket(e.ctx, "proj-it", "backups")
+	for _, name := range []string{"del/a.txt", "del/b.txt", "del/c.txt"} {
+		if _, err := e.svc.S3Stat(e.ctx, "proj-it", "backups", name); err == nil {
+			t.Errorf("%s still has a catalogue row", name)
+		}
+		if _, err := e.r2.HeadObject(e.ctx, "proj-it", bucket.ID, name); err == nil {
+			t.Errorf("%s still has bytes in the store", name)
+		}
+	}
+}

@@ -44,11 +44,20 @@ type gatewayStorage interface {
 type S3GatewayHandler struct {
 	keys    gatewayKeys
 	storage gatewayStorage
+	writer  gatewayWriter
+	tiers   func(projectID string) (string, error)
 	now     func() time.Time
 }
 
 func NewS3GatewayHandler(keys gatewayKeys, storage gatewayStorage) *S3GatewayHandler {
-	return &S3GatewayHandler{keys: keys, storage: storage, now: time.Now}
+	writer, _ := storage.(gatewayWriter)
+	return &S3GatewayHandler{keys: keys, storage: storage, writer: writer, now: time.Now}
+}
+
+// WithTiers says how to find the plan a project's quota is measured against.
+func (h *S3GatewayHandler) WithTiers(tiers func(projectID string) (string, error)) *S3GatewayHandler {
+	h.tiers = tiers
+	return h
 }
 
 // Routes mounts the calls; the caller admits only the gateway's service token.
@@ -58,6 +67,10 @@ func (h *S3GatewayHandler) Routes(r chi.Router) {
 	r.Post(wire.Path+wire.Bucket, h.bucket)
 	r.Post(wire.Path+wire.Objects, h.objects)
 	r.Post(wire.Path+wire.Object, h.object)
+	r.Post(wire.Path+wire.Put, h.putBegin)
+	r.Post(wire.Path+wire.PutDone, h.putDone)
+	r.Post(wire.Path+wire.Delete, h.deleteOne)
+	r.Post(wire.Path+wire.DeleteMany, h.deleteMany)
 }
 
 // S3GatewayGate admits a service token holding the gateway's capability.
@@ -86,6 +99,8 @@ func writeGatewayError(w http.ResponseWriter, err error) {
 		s3err = &sigv4.Error{Status: http.StatusForbidden, Code: "AccessDenied", Message: "the access key may not do this"}
 	case errors.Is(err, storagesvc.ErrBucketNotFound):
 		s3err = &sigv4.Error{Status: http.StatusNotFound, Code: "NoSuchBucket", Message: "the specified bucket does not exist"}
+	case errors.Is(err, storagesvc.ErrEntityTooLarge):
+		s3err = &sigv4.Error{Status: http.StatusBadRequest, Code: "EntityTooLarge", Message: "the object is larger than this bucket accepts"}
 	case errors.Is(err, storagesvc.ErrObjectNotFound):
 		s3err = &sigv4.Error{Status: http.StatusNotFound, Code: "NoSuchKey", Message: "the specified key does not exist"}
 	default:
@@ -148,18 +163,25 @@ func grantSubject(request s3op.Request, query url.Values) string {
 // for exactly this call is the same denial as a bad signature, so a service
 // token alone, or a guessed key id, learns nothing.
 func (h *S3GatewayHandler) admit(ctx context.Context, want wire.GrantClaims, grant string, ops ...string) (*s3keys.Key, error) {
-	key, grantKey, err := h.keys.Access(ctx, want.KeyID, want.Bucket, s3keys.OpRead)
+	key, _, err := h.admitFor(ctx, s3keys.OpRead, want, grant, ops...)
+	return key, err
+}
+
+// admitFor is admit for a call that needs the key to hold op, and also hands
+// back the key's grant key, for the calls that seal a ticket of their own.
+func (h *S3GatewayHandler) admitFor(ctx context.Context, op s3keys.Operation, want wire.GrantClaims, grant string, ops ...string) (*s3keys.Key, []byte, error) {
+	key, grantKey, err := h.keys.Access(ctx, want.KeyID, want.Bucket, op)
 	if errors.Is(err, s3keys.ErrNotPermitted) {
 		// Without a valid grant, what a key covers stays as unknown as whether the key exists.
-		return nil, sigv4.ErrDenied
+		return nil, nil, sigv4.ErrDenied
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if !slices.Contains(ops, want.Op) || wire.OpenGrant(grantKey, grant, want, h.now()) != nil {
-		return nil, sigv4.ErrDenied
+		return nil, nil, sigv4.ErrDenied
 	}
-	return key, nil
+	return key, grantKey, nil
 }
 
 func (h *S3GatewayHandler) buckets(w http.ResponseWriter, r *http.Request) {

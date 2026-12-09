@@ -132,6 +132,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 type caller struct {
 	keyID, grant string
 	query        url.Values
+	auth         *sigv4.Auth
 }
 
 func (c caller) bucketCall(op, bucket string) wire.BucketRequest {
@@ -178,7 +179,7 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) (s3op.Requ
 		writeError(w, r, err)
 		return s3op.Request{}, caller{}, false
 	}
-	return request, caller{keyID: auth.AccessKeyID, grant: grant, query: query}, true
+	return request, caller{keyID: auth.AccessKeyID, grant: grant, query: query, auth: auth}, true
 }
 
 // failedVerification settles the budgets for a request whose signature was
@@ -221,6 +222,12 @@ func (s *Server) dispatch(w http.ResponseWriter, r *http.Request, request s3op.R
 		s.listObjects(w, r, c, request.Bucket)
 	case s3op.GetObject, s3op.HeadObject:
 		s.getObject(w, r, c, request)
+	case s3op.PutObject:
+		s.putObject(w, r, c, request)
+	case s3op.DeleteObject:
+		s.deleteObject(w, r, c, request)
+	case s3op.DeleteObjects:
+		s.deleteObjects(w, r, c, request.Bucket)
 	default:
 		writeError(w, r, &sigv4.Error{Status: http.StatusNotImplemented, Code: "NotImplemented", Message: "this operation is not supported"})
 	}

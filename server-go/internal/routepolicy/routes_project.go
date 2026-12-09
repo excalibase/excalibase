@@ -242,6 +242,10 @@ var runtimeRows = []Row{
 	{Methods: post, Pattern: "/internal/s3gateway/bucket", Trust: trustNone, Auth: AuthSession, Owner: OwnerNone, Capability: s3GatewayCapability, ServiceOnly: true, Note: s3GatewayNote},
 	{Methods: post, Pattern: "/internal/s3gateway/objects", Trust: trustNone, Auth: AuthSession, Owner: OwnerNone, Capability: s3GatewayCapability, ServiceOnly: true, Note: s3GatewayNote},
 	{Methods: post, Pattern: "/internal/s3gateway/object", Trust: trustNone, Auth: AuthSession, Owner: OwnerNone, Capability: s3GatewayCapability, ServiceOnly: true, Note: s3GatewayNote},
+	{Methods: post, Pattern: "/internal/s3gateway/put", Trust: trustNone, Auth: AuthSession, Owner: OwnerNone, Capability: s3GatewayCapability, ServiceOnly: true, Note: s3GatewayNote},
+	{Methods: post, Pattern: "/internal/s3gateway/putdone", Trust: trustNone, Auth: AuthSession, Owner: OwnerNone, Capability: s3GatewayCapability, ServiceOnly: true, Note: s3GatewayNote},
+	{Methods: post, Pattern: "/internal/s3gateway/delete", Trust: trustNone, Auth: AuthSession, Owner: OwnerNone, Capability: s3GatewayCapability, ServiceOnly: true, Note: s3GatewayNote},
+	{Methods: post, Pattern: "/internal/s3gateway/deletemany", Trust: trustNone, Auth: AuthSession, Owner: OwnerNone, Capability: s3GatewayCapability, ServiceOnly: true, Note: s3GatewayNote},
 }
 
 // dbEndpointBansPattern is the one path the blocked-address rows share (EXC-923).

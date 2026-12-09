@@ -27,9 +27,18 @@ type Control interface {
 	Bucket(ctx context.Context, request wire.BucketRequest) error
 	List(ctx context.Context, request wire.ListRequest) (*wire.ListResponse, error)
 	Object(ctx context.Context, request wire.ObjectRequest) (*wire.ObjectResponse, error)
+	BeginPut(ctx context.Context, request wire.PutRequest) (*wire.PutResponse, error)
+	FinishPut(ctx context.Context, request wire.PutDoneRequest) (*wire.PutDoneResponse, error)
+	Delete(ctx context.Context, request wire.DeleteRequest) error
+	DeleteMany(ctx context.Context, request wire.DeleteManyRequest) (*wire.DeleteManyResponse, error)
 }
 
-const maxControlReply = 4 << 20
+const (
+	maxControlReply = 4 << 20
+	controlTimeout  = 30 * time.Second
+	// confirmTimeout covers the server-side copy of a large object onto its key.
+	confirmTimeout = 10 * time.Minute
+)
 
 // HTTPControl calls the control plane's S3 gateway routes with the gateway's
 // service token. Token is read per call so a rotated token is picked up.
@@ -44,6 +53,12 @@ func unavailable() *sigv4.Error {
 }
 
 func (c *HTTPControl) call(ctx context.Context, name string, in, out any) error {
+	return c.callWithin(ctx, controlTimeout, name, in, out)
+}
+
+func (c *HTTPControl) callWithin(ctx context.Context, timeout time.Duration, name string, in, out any) error {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	token, err := c.Token()
 	if err != nil {
 		log.Printf("s3 gateway: no service token: %v", err)
@@ -135,11 +150,40 @@ func (c *HTTPControl) Object(ctx context.Context, request wire.ObjectRequest) (*
 	return &reply, nil
 }
 
+func (c *HTTPControl) BeginPut(ctx context.Context, request wire.PutRequest) (*wire.PutResponse, error) {
+	var reply wire.PutResponse
+	if err := c.call(ctx, wire.Put, request, &reply); err != nil {
+		return nil, err
+	}
+	return &reply, nil
+}
+
+func (c *HTTPControl) FinishPut(ctx context.Context, request wire.PutDoneRequest) (*wire.PutDoneResponse, error) {
+	var reply wire.PutDoneResponse
+	if err := c.callWithin(ctx, confirmTimeout, wire.PutDone, request, &reply); err != nil {
+		return nil, err
+	}
+	return &reply, nil
+}
+
+func (c *HTTPControl) Delete(ctx context.Context, request wire.DeleteRequest) error {
+	var reply struct{}
+	return c.call(ctx, wire.Delete, request, &reply)
+}
+
+func (c *HTTPControl) DeleteMany(ctx context.Context, request wire.DeleteManyRequest) (*wire.DeleteManyResponse, error) {
+	var reply wire.DeleteManyResponse
+	if err := c.callWithin(ctx, confirmTimeout, wire.DeleteMany, request, &reply); err != nil {
+		return nil, err
+	}
+	return &reply, nil
+}
+
 // NewHTTPControl returns a client for the control plane at baseURL.
 func NewHTTPControl(baseURL string, token func() (string, error)) (*HTTPControl, error) {
 	parsed, err := url.Parse(baseURL)
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
 		return nil, fmt.Errorf("the control plane address %q is not an http(s) URL", baseURL)
 	}
-	return &HTTPControl{BaseURL: baseURL, Token: token, Client: &http.Client{Timeout: 30 * time.Second}}, nil
+	return &HTTPControl{BaseURL: baseURL, Token: token, Client: &http.Client{}}, nil
 }

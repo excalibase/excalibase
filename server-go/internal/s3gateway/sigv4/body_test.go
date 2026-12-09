@@ -230,6 +230,14 @@ func TestBody_ChunkedDecodedLengthMustMatch(t *testing.T) {
 	}
 }
 
+func TestBody_SignedChunksAreRefusedWhenThereIsNoSigningKey(t *testing.T) {
+	for _, mode := range []PayloadMode{PayloadStreamingSigned, PayloadStreamingSignedTrailer} {
+		req := awsChunkedExample(t, nil)
+		_, err := (&Auth{Payload: mode}).Body(req)
+		wantCode(t, err, "NotImplemented")
+	}
+}
+
 func TestBody_ChunkedNeedsADecodedLength(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPut, "http://s3.example.test/photos/a.txt",
 		bytes.NewReader(unsignedTrailerBody([]byte("hello"), "")))
