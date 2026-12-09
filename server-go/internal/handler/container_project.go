@@ -241,6 +241,9 @@ func (h *ContainerProjectHandler) containerForCaller(w http.ResponseWriter, r *h
 		httpError(w, errContainerFailed, http.StatusInternalServerError)
 		return nil, false
 	}
+	if account, isAccount := auth.GetServiceAccountPrincipal(r.Context()); isAccount {
+		return h.containerForAccount(w, r, container, account, action)
+	}
 	member, may := mayInOrg(r.Context(), h.orgs, container.OrgID, user.ID, action)
 	if !may {
 		code := http.StatusNotFound
@@ -248,6 +251,17 @@ func (h *ContainerProjectHandler) containerForCaller(w http.ResponseWriter, r *h
 			code = http.StatusForbidden
 		}
 		httpError(w, errNotFound, code)
+		return nil, false
+	}
+	return container, true
+}
+
+// containerForAccount answers for a service account without asking a role: its decision allowed this action on
+// one project of its org, and the container the path names must be that project.
+func (h *ContainerProjectHandler) containerForAccount(w http.ResponseWriter, r *http.Request, container *domain.Project, account auth.Principal, action authz.Action) (*domain.Project, bool) {
+	permit, ok := auth.ServiceAccountPermitOf(r.Context())
+	if !ok || permit.Action != string(action) || permit.ProjectID != container.ID || container.OrgID != account.OrgID || permit.OrgID != container.OrgID {
+		httpError(w, errNotFound, http.StatusNotFound)
 		return nil, false
 	}
 	return container, true

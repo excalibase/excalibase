@@ -135,6 +135,9 @@ type ProjectAccess struct {
 	Container     *domain.Project
 	Member        *domain.OrgMember
 	PlatformAdmin bool
+	// Account is a service account's access: the project was resolved for the permit its decision gave, it holds
+	// no membership row, and it answers every role and action question with no.
+	Account bool
 	// projectID is the path project this access was resolved for. A platform
 	// admin carries no Instance, so the deletion gate looks the row up by it.
 	projectID string
@@ -154,6 +157,9 @@ func (a *ProjectAccess) May(action authz.Action) bool {
 // RoleAtLeast reports whether the caller holds at least minRole on the
 // project's org. Platform admins satisfy every role.
 func (a *ProjectAccess) RoleAtLeast(minRole string) bool {
+	if a.Account {
+		return false
+	}
 	if a.PlatformAdmin {
 		return true
 	}
@@ -362,7 +368,7 @@ func RequireProjectAccess(instStore storage.InstanceStore, orgStore storage.OrgS
 				http.Error(w, notServableBody(status), http.StatusConflict)
 				return
 			}
-			if !auth.TokenAllowsMethod(auth.GetToken(r.Context()), r.Method) {
+			if !access.Account && !auth.TokenAllowsMethod(auth.GetToken(r.Context()), r.Method) {
 				http.Error(w, errBodyScope, http.StatusForbidden)
 				return
 			}
@@ -413,6 +419,9 @@ const errBodyUnavailable = `{"error":"service temporarily unavailable","code":"u
 // request already passed RequireProjectAccess) and writes 401/404 on refusal.
 func gateProjectAccess(w http.ResponseWriter, r *http.Request, instStore storage.InstanceStore, orgStore storage.OrgStore, containers storage.ContainerFinder) (*ProjectAccess, bool) {
 	ctx := r.Context()
+	if _, isAccount := auth.GetServiceAccountPrincipal(ctx); isAccount {
+		return gateAccountAccess(w, r, instStore, containers)
+	}
 	user := auth.GetUser(ctx)
 	if user == nil {
 		http.Error(w, errBodyUnauthenticated, http.StatusUnauthorized)
@@ -437,13 +446,14 @@ func gateProjectAccess(w http.ResponseWriter, r *http.Request, instStore storage
 	return access, true
 }
 
-// gateProjectRole enforces the minimum org role on top of gateProjectAccess.
+// gateProjectRole enforces the minimum org role on top of gateProjectAccess. A service account holds no role:
+// what it may do was decided before the router, and gateProjectAccess has bound that decision to this project.
 func gateProjectRole(w http.ResponseWriter, r *http.Request, minRole string, instStore storage.InstanceStore, orgStore storage.OrgStore) bool {
 	access, ok := gateProjectAccess(w, r, instStore, orgStore, nil)
 	if !ok {
 		return false
 	}
-	if !access.RoleAtLeast(minRole) {
+	if !access.Account && !access.RoleAtLeast(minRole) {
 		http.Error(w, errBodyRole, http.StatusForbidden)
 		return false
 	}

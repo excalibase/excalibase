@@ -46,3 +46,37 @@ func GetPrincipal(ctx context.Context) (Principal, bool) {
 	}
 	return Principal{}, false
 }
+
+const permitKey contextKey = "auth_service_account_permit"
+
+// ServiceAccountPermit is the answer of the policy decision that allowed this request for a service account:
+// who, in which org, and what the path named once it was resolved. Only the gate that decides sets it. A gate
+// below it never asks the account for a role; it asks whether this permit covers the project it resolved.
+type ServiceAccountPermit struct {
+	AccountID string
+	OrgID     string
+	// ProjectID is the project container the path resolved to; empty on a route that names none.
+	ProjectID string
+	// TargetID is the id the path resolved to: the container's prj- id, or the internal key of the database
+	// the path named. A gate compares it with what it resolves from the path itself.
+	TargetID string
+	// Action is what the route asks for.
+	Action string
+}
+
+// WithServiceAccountPermit returns ctx carrying the decision that allowed the request.
+func WithServiceAccountPermit(ctx context.Context, permit ServiceAccountPermit) context.Context {
+	return context.WithValue(ctx, permitKey, permit)
+}
+
+// ServiceAccountPermitOf returns the permit the request holds. A permit counts only for the account and org
+// the request's principal is: one that was given to any other, or a request that carries no service account,
+// holds none.
+func ServiceAccountPermitOf(ctx context.Context) (ServiceAccountPermit, bool) {
+	principal, ok := GetServiceAccountPrincipal(ctx)
+	permit, held := ctx.Value(permitKey).(ServiceAccountPermit)
+	if !ok || !held || permit.AccountID != principal.ID || permit.OrgID != principal.OrgID || permit.OrgID == "" {
+		return ServiceAccountPermit{}, false
+	}
+	return permit, true
+}

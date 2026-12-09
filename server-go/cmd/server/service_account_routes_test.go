@@ -11,7 +11,9 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/features"
+	"github.com/excalibase/provisioning-poc/internal/handler"
 	"github.com/excalibase/provisioning-poc/internal/routepolicy"
+	"github.com/excalibase/provisioning-poc/internal/testutil/fakestore"
 )
 
 const (
@@ -36,7 +38,7 @@ func serviceAccountPrincipal(platform *fakePlatform) principal {
 	platform.addServiceAccountKey(&domain.ServiceAccountKey{
 		KeyID: serviceAccountKeyOf.KeyID, ServiceAccountID: serviceAccountID, OrgID: matrixOrgA,
 		SecretHash: auth.HashAccessKeySecret(serviceAccountKeyOf.Secret), Status: domain.TokenStatusActive,
-		ExpiresAt: time.Now().Add(24 * time.Hour),
+		ExpiresAt: time.Now().Add(24 * time.Hour), AccountDisabled: platform.accounts.keyDisabled,
 	})
 	return principal{Principal: routepolicy.Principal{Name: "serviceAccountKey", ServiceAccount: true}, token: serviceAccountKeyOf.Raw}
 }
@@ -45,10 +47,12 @@ func isServiceAccountRefusal(code int, body string) bool {
 	return code == http.StatusForbidden && strings.TrimSpace(body) == serviceAccountRefusal
 }
 
-// TestServiceAccountNeverCrashesARoute drives every row with a service account key and the flag on: a public row
-// answers as it answers anyone, every other row answers 403 from the gate, and none answers 500.
+// TestServiceAccountNeverCrashesARoute drives every row with a service account key and the flag on, in a world
+// where its org holds projects: a public row answers as it answers anyone, a row that does not say yes answers
+// 403 from the gate, a row that does is refused by the decision for an account that holds no policy, and none
+// answers 500.
 func TestServiceAccountNeverCrashesARoute(t *testing.T) {
-	harness, _ := policyRouter(t)
+	world := newAccountWorld(t)
 	index, err := routepolicy.Index()
 	if err != nil {
 		t.Fatal(err)
@@ -58,10 +62,19 @@ func TestServiceAccountNeverCrashesARoute(t *testing.T) {
 			continue // a preflight is answered by the CORS layer, above authentication
 		}
 		path := concreteRequestPath(key.Pattern)
-		code, body := harness.request(key.Method, path, serviceAccountKeyOf.Raw)
-		if row.Auth == routepolicy.AuthPublic {
-			assertAnswersLikeAnyone(t, harness, key, path, code, body)
-		} else if !isServiceAccountRefusal(code, body) {
+		code, body := world.call(key.Method, path)
+		switch {
+		case row.Auth == routepolicy.AuthPublic:
+			assertAnswersLikeAnyone(t, world.policyHarness, key, path, code, body)
+		case row.ServiceAccount && row.Param == routepolicy.ParamProject:
+			if code != http.StatusNotFound || strings.TrimSpace(body) != bodyNoSuchProject {
+				t.Errorf("%s: %d %q, want the decision's refusal of an account with no policy", key, code, strings.TrimSpace(body))
+			}
+		case row.ServiceAccount:
+			if code != http.StatusOK {
+				t.Errorf("%s: %d %q, a route with no tenant answers every account", key, code, strings.TrimSpace(body))
+			}
+		case !isServiceAccountRefusal(code, body):
 			t.Errorf("%s: %d %q, want the gate's 403 (never a 500)", key, code, strings.TrimSpace(body))
 		}
 	}
@@ -77,12 +90,12 @@ func assertAnswersLikeAnyone(t *testing.T, harness *policyHarness, key routepoli
 
 func TestServiceAccountPrincipalReachesTheGate(t *testing.T) {
 	harness, _ := policyRouter(t)
-	code, body := harness.request(http.MethodGet, "/api/auth/me", serviceAccountKeyOf.Raw)
+	code, body := harness.request(http.MethodGet, "/api/auth/tokens/", serviceAccountKeyOf.Raw)
 	if !isServiceAccountRefusal(code, body) {
 		t.Fatalf("%d %q: a verified key must be refused by the gate, not as an unauthenticated caller", code, body)
 	}
 	other, _ := auth.GenerateServiceAccountKey()
-	code, body = harness.request(http.MethodGet, "/api/auth/me", other.Raw)
+	code, body = harness.request(http.MethodGet, "/api/auth/tokens/", other.Raw)
 	if code != http.StatusUnauthorized || isServiceAccountRefusal(code, body) {
 		t.Fatalf("an unknown key answered %d %q, want 401 as a bad access key does", code, body)
 	}
@@ -112,17 +125,45 @@ func featuresWithout(off features.Feature) features.Flags {
 	return features.NewStatic(on...)
 }
 
+// A person whose username is the account's name, or its id, exists and can sign in with their own password; the
+// account's key secret is no password for either of them, and no name of an account is a username.
 func TestServiceAccountCannotSignIn(t *testing.T) {
-	harness, _ := policyRouter(t)
-	for _, username := range []string{serviceAccountName, serviceAccountID} {
-		req := httptest.NewRequest(http.MethodPost, "/api/auth/login", strings.NewReader(`{"username":"`+username+`","password":"`+serviceAccountKeyOf.Secret+`"}`))
+	const userPassword = "fake-user-password-1"
+	hash, err := auth.HashPassword(userPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verified := time.Now()
+	harness, _ := policyRouterTweaked(t, func(*domain.DatabaseInstance) {}, func(deps *handlerDeps) {
+		users := fakestore.NewUsers()
+		for id, username := range map[string]string{"usr-clash-name": serviceAccountName, "usr-clash-id": serviceAccountID} {
+			users.Add(&domain.User{ID: id, Username: username, Email: id + "@example.test", PasswordHash: hash, Role: "user", Active: true, EmailVerifiedAt: &verified})
+		}
+		deps.authHandler = handler.NewAuthHandler(users, &policyTokenStore{Tokens: fakestore.NewTokens()})
+	})
+	harness.platform.addServiceAccountKey(&domain.ServiceAccountKey{
+		KeyID: serviceAccountKeyOf.KeyID, ServiceAccountID: serviceAccountID, OrgID: matrixOrgA,
+		SecretHash: auth.HashAccessKeySecret(serviceAccountKeyOf.Secret), Status: domain.TokenStatusActive, ExpiresAt: time.Now().Add(time.Hour),
+	})
+	login := func(username, password, bearer string) (int, int) {
+		req := httptest.NewRequest(http.MethodPost, "/api/auth/login", strings.NewReader(`{"username":"`+username+`","password":"`+password+`"}`))
 		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Authorization", "Bearer "+serviceAccountKeyOf.Raw)
+		if bearer != "" {
+			req.Header.Set("Authorization", "Bearer "+bearer)
+		}
 		w := httptest.NewRecorder()
 		harness.reseed()
 		harness.router.ServeHTTP(w, req)
-		if w.Code != http.StatusUnauthorized || len(w.Result().Cookies()) != 0 {
-			t.Fatalf("login as %q answered %d with %d cookies: %s", username, w.Code, len(w.Result().Cookies()), w.Body)
+		return w.Code, len(w.Result().Cookies())
+	}
+	for _, username := range []string{serviceAccountName, serviceAccountID} {
+		if code, cookies := login(username, userPassword, ""); code != http.StatusOK || cookies == 0 {
+			t.Fatalf("the person named %q cannot sign in with their own password: %d, %d cookies", username, code, cookies)
+		}
+		for _, bearer := range []string{"", serviceAccountKeyOf.Raw} {
+			if code, cookies := login(username, serviceAccountKeyOf.Secret, bearer); code != http.StatusUnauthorized || cookies != 0 {
+				t.Errorf("the key secret signed in as %q (key sent: %v): %d, %d cookies", username, bearer != "", code, cookies)
+			}
 		}
 	}
 }
@@ -150,15 +191,27 @@ func TestServiceAccountCannotCreateOrgAcceptInviteOrMintAKey(t *testing.T) {
 	}
 }
 
+// A person whose user id is the account's id is an Owner of the org; that membership is theirs. The account has
+// no role from it, from any member row or from its org's people: only its policies answer for it.
 func TestServiceAccountCannotBeAnOrgMember(t *testing.T) {
-	harness, principals := policyRouter(t)
-	owner := principalNamed(t, principals, "orgOwner")
-	code, _ := harness.request(http.MethodPatch, "/api/orgs/"+matrixOrgA+"/members/"+serviceAccountID, owner.token)
-	if code == http.StatusOK {
-		t.Fatalf("an owner changed the role of a service account in org: %d", code)
+	world := newAccountWorld(t)
+	world.platform.AddMember(matrixOrgA, serviceAccountID, domain.OrgRoleOwner)
+	world.platform.accounts.hold(matrixOrgA, serviceAccountID)
+	if member, _ := world.platform.GetOrgMember(context.Background(), matrixOrgA, serviceAccountID); member == nil {
+		t.Fatal("the clashing member row was not seeded")
 	}
-	if member, _ := harness.platform.GetOrgMember(context.Background(), matrixOrgA, serviceAccountID); member != nil {
-		t.Fatalf("service account became a member: %+v", member)
+	for _, path := range []string{"/api/orgs/" + matrixOrgA + "/members/", "/api/orgs/" + matrixOrgA + "/"} {
+		if code, body := world.call(http.MethodGet, path); !isServiceAccountRefusal(code, body) {
+			t.Errorf("%s: %d %q", path, code, body)
+		}
+	}
+	for _, c := range markedCalls(t) {
+		if !c.tenant() {
+			continue
+		}
+		if code, body := world.call(c.method, c.path); code != http.StatusNotFound || strings.TrimSpace(body) != bodyNoSuchProject {
+			t.Errorf("%s %s: %d %s", c.method, c.pattern, code, strings.TrimSpace(body))
+		}
 	}
 }
 
@@ -178,8 +231,8 @@ func TestMixedCredentialsAreNeverAUnion(t *testing.T) {
 		harness.router.ServeHTTP(w, req)
 		return w.Code, w.Body.String()
 	}
-	if code, body := send(serviceAccountKeyOf.Raw, owner.token); !isServiceAccountRefusal(code, body) {
-		t.Fatalf("service account header with an owner's session cookie: %d %q", code, body)
+	if code, body := send(serviceAccountKeyOf.Raw, owner.token); code != http.StatusOK || !strings.Contains(body, `"kind":"service_account"`) || strings.Contains(body, policyOwnerID) {
+		t.Fatalf("service account header with an owner's session cookie answered as the owner: %d %q", code, body)
 	}
 	if code, body := send(owner.token, serviceAccountKeyOf.Raw); code != http.StatusOK || isServiceAccountRefusal(code, body) {
 		t.Fatalf("owner header with a service account cookie: %d %q", code, body)

@@ -66,6 +66,7 @@ type fakePlatform struct {
 	*fakestore.Orgs
 	*fakestore.Tokens
 	serviceKeys map[string]*domain.ServiceAccountKey
+	accounts    fakeAccounts
 }
 
 // FindServiceAccountKeyByID makes the fake platform an auth.ServiceAccountKeyLookup.

@@ -69,16 +69,18 @@ type Decision struct {
 	Reason     Reason
 	Action     authz.Action
 	Resource   string
+	// Target is the resolved resource the name above is made of.
+	Target Resource
 	// Policy is what the policies said, when they decided.
 	Policy iam.Decision
 }
 
 func allow(in Input, reason Reason) Decision {
-	return Decision{Allowed: true, Reason: reason, Action: in.Row.Action, Resource: in.Resource.Name, Policy: iam.Decision{Statement: -1}}
+	return Decision{Allowed: true, Reason: reason, Action: in.Row.Action, Resource: in.Resource.Name, Target: in.Resource, Policy: iam.Decision{Statement: -1}}
 }
 
 func deny(in Input, status int, reason Reason) Decision {
-	return Decision{Status: status, Reason: reason, Action: in.Row.Action, Resource: in.Resource.Name, Policy: iam.Decision{Statement: -1}}
+	return Decision{Status: status, Reason: reason, Action: in.Row.Action, Resource: in.Resource.Name, Target: in.Resource, Policy: iam.Decision{Statement: -1}}
 }
 
 func outOfScope(in Input, reason Reason) Decision {
