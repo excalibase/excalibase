@@ -1,0 +1,44 @@
+package main
+
+import (
+	"database/sql"
+	"github.com/excalibase/provisioning-poc/internal/features"
+	"github.com/excalibase/provisioning-poc/internal/iam"
+	"github.com/excalibase/provisioning-poc/internal/iam/decision"
+	"github.com/excalibase/provisioning-poc/internal/iam/shadow"
+	"github.com/excalibase/provisioning-poc/internal/readiness"
+)
+
+// newIAMShadow is the shadow check over the platform store, which reads the
+// org that owns each resource and the caller's attachments. A store that holds
+// neither (the file store) has nothing to check against, so none is mounted.
+// The flag is read on every request, so the check does nothing while it is off.
+func newIAMShadow(store any, flags features.Flags) *shadow.Shadow {
+	directory, hasDirectory := store.(decision.Directory)
+	grants, hasGrants := store.(iam.GrantSource)
+	if !hasDirectory || !hasGrants {
+		return nil
+	}
+	return shadow.New(shadow.Options{Flags: flags, Directory: directory, Grants: grants, PoolStats: poolStatsOf(store)})
+}
+
+// poolStatsOf reads the platform pool the check shares with the requests, so the check
+// can step aside while the pool is busy; nil for a store that has none.
+func poolStatsOf(store any) func() sql.DBStats {
+	pool, ok := store.(interface{ DB() *sql.DB })
+	if !ok || pool.DB() == nil {
+		return nil
+	}
+	return pool.DB().Stats
+}
+
+// shutdownDrain is the first step of a stop: the shadow check stops before the
+// platform store closes under it, then readiness fails.
+func shutdownDrain(ready *readiness.Checker, check *shadow.Shadow) func() {
+	return func() {
+		if check != nil {
+			check.Close()
+		}
+		ready.Drain()
+	}
+}

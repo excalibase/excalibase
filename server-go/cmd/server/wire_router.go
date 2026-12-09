@@ -165,6 +165,12 @@ func buildRouter(cfg config.AppConfig, sqlStore routerStores, store storage.Inst
 	r.Use(features.WhenOn(d.features, features.AccessKeys, auth.DeprecateLegacyTokens))
 	// A site deploy token (EXC-620) reaches only its own site's deploys.
 	r.Use(custommw.SiteDeployTokenGate(d.siteDeployTokens, sqlStore))
+	// With FEATURE_IAMSHADOW on, each request is checked against the policy decision after it has been
+	// answered (EXC-978). It sits after the deploy-token gate, which puts a deploy token's credential on
+	// the context, and before the metrics-key and capability gates, so their refusals are checked too.
+	if d.iamShadow != nil {
+		r.Use(d.iamShadow.Middleware)
+	}
 	// A metrics key (EXC-657) reaches only its own project's metrics endpoint.
 	r.Use(custommw.MetricsKeyGate)
 	// Capability tokens (the platform's own service principals) are

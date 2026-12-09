@@ -17,6 +17,11 @@ type Caller struct {
 	Restricted bool
 	// BoundProjectID is the project the token is bound to, or "".
 	BoundProjectID string
+	// BoundContainerID is the project container BoundProjectID belongs to, read from the
+	// database by whoever builds the Caller. A route that reads a project through its org
+	// accepts any spelling of the project's id, so the binding is compared by container;
+	// a binding that could not be resolved is "" and reaches no project there.
+	BoundContainerID string
 	// BoundSiteID is the site a deploy token was minted for.
 	BoundSiteID     string
 	Capabilities    []string

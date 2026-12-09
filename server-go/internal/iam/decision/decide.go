@@ -146,6 +146,8 @@ func decideSession(in Input) Decision {
 		return deny(in, http.StatusForbidden, ReasonTokenLimit)
 	case row.SessionOnly && (caller.NonSession || caller.Restricted):
 		return deny(in, http.StatusForbidden, ReasonSessionOnly)
+	case namesProjectThroughOrg(in) && outsideContainerBinding(in):
+		return deny(in, http.StatusNotFound, ReasonOutsideBinding)
 	case isPlatformOutsider(in):
 		return deny(in, http.StatusNotFound, ReasonPlatformOutsider)
 	case row.Discloses == routepolicy.Secret && caller.ReadOnly:
@@ -178,6 +180,16 @@ func decideHidden(in Input) Decision {
 
 func outsideBinding(in Input) bool {
 	return in.Caller.BoundProjectID != "" && in.Caller.BoundProjectID != in.Resource.PathID
+}
+
+// namesProjectThroughOrg is a route under an org that reads one of its projects
+// (its members): the project is in the path but the route is the org's.
+func namesProjectThroughOrg(in Input) bool {
+	return in.Row.Param == routepolicy.ParamOrg && in.Resource.Kind == KindProject
+}
+
+func outsideContainerBinding(in Input) bool {
+	return in.Caller.BoundProjectID != "" && in.Caller.BoundContainerID != in.Resource.ProjectID
 }
 
 // markNotBoundHere is a deploy token or metrics key that is not tied to the

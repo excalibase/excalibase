@@ -28,10 +28,10 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/dbid"
 	"github.com/excalibase/provisioning-poc/internal/docbrowser"
 	"github.com/excalibase/provisioning-poc/internal/dockerapps"
-	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/email"
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/handler"
+	"github.com/excalibase/provisioning-poc/internal/iam/shadow"
 	"github.com/excalibase/provisioning-poc/internal/imagedigest"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/mcpserver"
@@ -467,7 +467,7 @@ func runServer(cfg config.AppConfig) {
 
 	r := buildRouter(cfg, sqlStore, store, deps)
 
-	startServer(cfg, r, deps.ready, deps.streams, deps.appDeploySvc)
+	startServer(cfg, r, deps)
 }
 
 // featureWiringDeps reports what main actually built. The project database
@@ -495,19 +495,13 @@ func checkFeatureWiring(cfg config.AppConfig, deps wiring.Deps) {
 	}
 }
 
-// newDBAllowListHandler starts without its service, which is wired once built.
-func newDBAllowListHandler(sqlStore any) *handler.DBAllowListHandler {
-	audit, _ := sqlStore.(interface {
-		LogAudit(ctx context.Context, entry *domain.AuditEntry) error
-	})
-	return handler.NewDBAllowListHandler(nil, audit)
-}
-
 // handlerDeps groups all wired handlers + middleware used during route mounting.
 // Centralising the bag keeps buildRouter focused on routing rather than wiring.
 type handlerDeps struct {
 	// stopMetricsHistory ends the metrics sampler and the behaviour watchdog at shutdown.
 	stopMetricsHistory func()
+	// iamShadow compares each answered request with the policy decision (EXC-978); nil mounts nothing.
+	iamShadow *shadow.Shadow
 	// ready answers /readyz: draining, the platform database and the vault. Nil answers not ready.
 	ready *readiness.Checker
 	// streams ends event streams and upgraded requests as shutdown begins; nil never does.
@@ -1131,6 +1125,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		mcpAudit:               sqlStore,
 		mcpConfirms:            mcpConfirmStoreOf(sqlStore),
 		features:               cfg.Features(),
+		iamShadow:              newIAMShadow(sqlStore, cfg.Features()),
 		activity:               custommw.ProjectActivity(activityRecorder),
 		emailSender:            emailSender,
 		alerts:                 alertSvc,
@@ -1162,7 +1157,7 @@ func newListeners(cfg config.AppConfig, router http.Handler) (public, internal *
 // /readyz fails first, then each listener finishes its in-flight requests (up
 // to cfg.ShutdownTimeout). It returns after a clean stop so runServer's
 // deferred stops run; a listener that breaks on its own exits the process.
-func startServer(cfg config.AppConfig, r *chi.Mux, ready *readiness.Checker, streams *streamGate, deploys *service.AppDeployService) {
+func startServer(cfg config.AppConfig, r *chi.Mux, deps *handlerDeps) {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
 	public, internal := newListeners(cfg, r)
@@ -1171,7 +1166,7 @@ func startServer(cfg config.AppConfig, r *chi.Mux, ready *readiness.Checker, str
 		log.Fatalf("Server failed: %v", err)
 	}
 	log.Printf("Excalibase Go server starting: public (edge) on %s, internal on %s", public.Addr, internal.Addr)
-	plan := shutdownPlan{Grace: cfg.ShutdownTimeout, DrainDelay: cfg.ShutdownDrainDelay, Drain: ready.Drain, EndStreams: streams.End, Release: releaseDeployClaims(deploys)}
+	plan := shutdownPlan{Grace: cfg.ShutdownTimeout, DrainDelay: cfg.ShutdownDrainDelay, Drain: shutdownDrain(deps.ready, deps.iamShadow), EndStreams: deps.streams.End, Release: releaseDeployClaims(deps.appDeploySvc)}
 	if err := serveUntilStopped(ctx, servers, plan); err != nil {
 		log.Fatalf("Server failed: %v", err)
 	}

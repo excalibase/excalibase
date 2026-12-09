@@ -306,6 +306,8 @@ var darkWork = map[features.Feature]string{
 	features.FreeLimits: "TestFlagOffNoAppIsLimited",
 	// No route: the updater only starts while the flag is on, on Kubernetes (EXC-751).
 	features.MaintenanceUpdates: "TestMaintenanceUpdates_StartOnlyWhenOnAndOnKubernetes",
+	// Decides after the answer has gone and changes nothing: off, no request is queued or checked (internal/iam/shadow).
+	features.IAMShadow: "TestShadowNeverChangesAnAnswer",
 	// Studio's layout only: the server reports it through /api/config.
 	features.StudioV2: "TestConfig_ReportsEveryFeature",
 	// A flag with no route of its own: it decides whether a container may hold a second database (EXC-946).
