@@ -442,12 +442,24 @@ func (h *AuthHandler) callerCanSeeProject(r *http.Request, user *domain.User, pr
 // is set, confined to that project). The raw secret is returned exactly once
 // and never stored.
 func (h *AuthHandler) issueToken(ctx context.Context, spec tokenSpec) (string, *domain.AccessToken, error) {
+	raw, token, err := newIssuedToken(spec)
+	if err != nil {
+		return "", nil, err
+	}
+	if err := h.storeToken(ctx, token, spec); err != nil {
+		return "", nil, err
+	}
+	return raw, token, nil
+}
+
+// newIssuedToken mints the credential and its row, without storing it.
+func newIssuedToken(spec tokenSpec) (string, *domain.AccessToken, error) {
 	raw, identity, err := newCredential(spec.accessKey)
 	if err != nil {
 		return "", nil, err
 	}
 	now := time.Now()
-	token := &domain.AccessToken{
+	return raw, &domain.AccessToken{
 		TokenHash:   identity.TokenHash,
 		TokenPrefix: identity.TokenPrefix,
 		KeyID:       identity.KeyID,
@@ -459,11 +471,7 @@ func (h *AuthHandler) issueToken(ctx context.Context, spec tokenSpec) (string, *
 		Permissions: spec.permissions,
 		CreatedAt:   &now,
 		ExpiresAt:   spec.lifetime.ExpiryFrom(now),
-	}
-	if err := h.storeToken(ctx, token, spec); err != nil {
-		return "", nil, err
-	}
-	return raw, token, nil
+	}, nil
 }
 
 // storeToken saves a new credential. A new access key takes a slot under the
@@ -574,23 +582,9 @@ func (h *AuthHandler) RotateToken(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	raw, fresh, err := h.issueToken(r.Context(), tokenSpec{
-		userID:      tok.UserID,
-		name:        tok.Name,
-		scopes:      tok.Scopes,
-		projectID:   tok.ProjectID,
-		permissions: tok.Permissions,
-		lifetime:    auth.LifetimeOf(tok),
-		accessKey:   tok.IsAccessKey() && h.accessKeyStore() != nil,
-		replacesKey: true,
-	})
+	raw, fresh, previousExpiry, err := h.reissueToken(r.Context(), tok, grace)
 	if err != nil {
-		httpError(w, safeError(err), http.StatusInternalServerError)
-		return
-	}
-	previousExpiry, err := h.retireToken(r.Context(), tok, grace)
-	if err != nil {
-		httpError(w, "rotation incomplete: old token not retired", http.StatusInternalServerError)
+		h.writeRotationFailure(w, err)
 		return
 	}
 	h.auditRotation(r, tok, fresh, grace)
@@ -599,6 +593,60 @@ func (h *AuthHandler) RotateToken(w http.ResponseWriter, r *http.Request) {
 	resp["previousExpiresAt"] = previousExpiry
 	w.WriteHeader(http.StatusCreated)
 	writeJSON(w, resp)
+}
+
+// rotationSpec is the new credential for a rotation: same owner, name, scopes,
+// project and lifetime, measured from now.
+func rotationSpec(tok *domain.AccessToken, accessKey bool) tokenSpec {
+	return tokenSpec{
+		userID: tok.UserID, name: tok.Name, scopes: tok.Scopes, projectID: tok.ProjectID,
+		permissions: tok.Permissions, lifetime: auth.LifetimeOf(tok), accessKey: accessKey, replacesKey: true,
+	}
+}
+
+// reissueToken mints the replacement and retires tok. With access keys on, an
+// access key is rotated as one store step under the per-owner lock; anything
+// else is created, then retired, as before.
+func (h *AuthHandler) reissueToken(ctx context.Context, tok *domain.AccessToken, grace time.Duration) (string, *domain.AccessToken, *time.Time, error) {
+	if rotator, ok := h.tokenStore.(storage.RotatingAccessKeyStore); ok && tok.IsAccessKey() && features.Enabled(ctx, h.accessKeyFlags, features.AccessKeys) {
+		return h.rotateAccessKey(ctx, rotator, tok, grace)
+	}
+	raw, fresh, err := h.issueToken(ctx, rotationSpec(tok, tok.IsAccessKey() && h.accessKeyStore() != nil))
+	if err != nil {
+		return "", nil, nil, err
+	}
+	previousExpiry, err := h.retireToken(ctx, tok, grace)
+	if err != nil {
+		return "", nil, nil, errRotationIncomplete
+	}
+	return raw, fresh, previousExpiry, nil
+}
+
+var errRotationIncomplete = errors.New("rotation incomplete: old token not retired")
+
+func (h *AuthHandler) rotateAccessKey(ctx context.Context, rotator storage.RotatingAccessKeyStore, tok *domain.AccessToken, grace time.Duration) (string, *domain.AccessToken, *time.Time, error) {
+	raw, fresh, err := newIssuedToken(rotationSpec(tok, true))
+	if err != nil {
+		return "", nil, nil, err
+	}
+	previousExpiry, err := rotator.RotateAccessKey(ctx, tok.KeyID, fresh, grace, domain.MaxActiveAccessKeys)
+	if err != nil {
+		return "", nil, nil, err
+	}
+	return raw, fresh, previousExpiry, nil
+}
+
+func (h *AuthHandler) writeRotationFailure(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, storage.ErrAccessKeyNotRotatable):
+		httpError(w, errTokenNotFound, http.StatusNotFound)
+	case errors.Is(err, storage.ErrAccessKeyLimit):
+		httpError(w, "you hold too many access keys to keep the old key during a grace period: rotate with no grace, or wait for the grace period of an earlier rotation to end", http.StatusConflict)
+	case errors.Is(err, errRotationIncomplete):
+		httpError(w, err.Error(), http.StatusInternalServerError)
+	default:
+		httpError(w, safeError(err), http.StatusInternalServerError)
+	}
 }
 
 // tokenForCaller resolves {tokenHash} and enforces ownership. It writes the

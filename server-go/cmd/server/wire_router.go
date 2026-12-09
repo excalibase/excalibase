@@ -388,9 +388,11 @@ const tokenCreateBudget = 20
 // make per minute before further failures answer 429. A valid key is not counted.
 const accessKeyFailureBudget = 30
 
-// Refused access keys are audited within a budget per network and one overall
-// per minute, so a flood fills at most a row a second of the audit table (EXC-981).
+// Refused access keys are audited within a budget per stored key, and per network and
+// overall for the rest, per minute, so a flood fills at most a row a second of the audit
+// table and cannot use up the rows of a real key (EXC-981).
 const (
+	keyFailureAuditPerKey     = 5
 	keyFailureAuditPerNetwork = 5
 	keyFailureAuditOverall    = 60
 )
@@ -404,7 +406,7 @@ type keyFailures struct {
 func newKeyFailures(cfg config.AppConfig, audit auth.AuditSink, counter ratelimit.Counter) *keyFailures {
 	return &keyFailures{
 		KeyFailureGuard:  auth.NewKeyFailureGuard(counter, accessKeyFailureBudget, auth.KeyFailureWindow),
-		FailedKeyAuditor: auth.NewFailedKeyAuditor(audit, counter, cfg.Features(), keyFailureAuditPerNetwork, keyFailureAuditOverall, auth.KeyFailureWindow),
+		FailedKeyAuditor: auth.NewFailedKeyAuditor(audit, counter, cfg.Features(), keyFailureAuditPerKey, keyFailureAuditPerNetwork, keyFailureAuditOverall, auth.KeyFailureWindow),
 	}
 }
 

@@ -29,6 +29,8 @@ const accessKeyLockSpace = 981
 
 const (
 	lockAccessKeysSQL        = `SELECT pg_advisory_xact_lock($1, hashtext($2))`
+	lockTokenByKeyIDSQL      = `SELECT token_hash, token_prefix, user_id, name, created_at, expires_at, last_used, scopes, project_id, permissions, key_id, secret_hash, status, policy_ref FROM access_tokens WHERE key_id = $1 FOR UPDATE`
+	revokeAccessKeySQL       = `UPDATE access_tokens SET status = 'revoked', revoked_at = COALESCE(revoked_at, $2) WHERE key_id = $1`
 	countActiveAccessKeysSQL = `SELECT count(*) FROM access_tokens WHERE user_id = $1 AND key_id IS NOT NULL AND status = 'active' AND (expires_at IS NULL OR expires_at > $2)`
 )
 
@@ -90,6 +92,60 @@ func (s *Store) CreateAccessKeyCapped(ctx context.Context, t *domain.AccessToken
 	return tx.Commit()
 }
 
+// RotateAccessKey stores fresh and retires the old key in one transaction,
+// under the owner's key lock, so rotations cannot get past the cap by racing.
+func (s *Store) RotateAccessKey(ctx context.Context, oldKeyID string, fresh *domain.AccessToken, grace time.Duration, maxActive int) (*time.Time, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("begin access key rotation: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, lockAccessKeysSQL, accessKeyLockSpace, fresh.UserID); err != nil {
+		return nil, fmt.Errorf("lock the owner's access key count: %w", err)
+	}
+	now := time.Now().UTC()
+	old, err := scanPgToken(tx.QueryRowContext(ctx, lockTokenByKeyIDSQL, oldKeyID))
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && (old.UserID != fresh.UserID || !old.CountsAgainstKeyCap(now))) {
+		return nil, storage.ErrAccessKeyNotRotatable
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read the key to rotate: %w", err)
+	}
+	until, err := retireInTx(ctx, tx, old, grace, maxActive, now)
+	if err != nil {
+		return nil, err
+	}
+	if err := insertToken(ctx, tx, fresh); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit access key rotation: %w", err)
+	}
+	return until, nil
+}
+
+// retireInTx ends the old key now, or after the grace window when the owner
+// has room for one more key. It returns when the old key now ends.
+func retireInTx(ctx context.Context, tx *sql.Tx, old *domain.AccessToken, grace time.Duration, maxActive int, now time.Time) (*time.Time, error) {
+	if grace <= 0 {
+		_, err := tx.ExecContext(ctx, revokeAccessKeySQL, old.KeyID, now)
+		return nil, err
+	}
+	var active int
+	if err := tx.QueryRowContext(ctx, countActiveAccessKeysSQL, old.UserID, now).Scan(&active); err != nil {
+		return nil, fmt.Errorf("count access keys: %w", err)
+	}
+	if active > maxActive {
+		return nil, storage.ErrAccessKeyLimit
+	}
+	until := now.Add(grace)
+	if old.ExpiresAt != nil && old.ExpiresAt.Before(until) {
+		until = *old.ExpiresAt
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE access_tokens SET expires_at = $2 WHERE token_hash = $1`, old.TokenHash, until)
+	return &until, err
+}
+
 func (s *Store) FindByTokenHash(ctx context.Context, hash string) (*domain.AccessToken, error) {
 	row := s.db.QueryRowContext(ctx, findTokenByHashSQL, hash)
 	t, err := scanPgToken(row)
@@ -118,9 +174,7 @@ func (s *Store) FindByAccessKeyID(ctx context.Context, keyID string) (*domain.Ac
 // RevokeAccessKey marks the key revoked and keeps the row, so audit and
 // last_used still say which key it was. Revoking twice is not an error.
 func (s *Store) RevokeAccessKey(ctx context.Context, keyID string, at time.Time) error {
-	_, err := s.db.ExecContext(ctx,
-		`UPDATE access_tokens SET status = 'revoked', revoked_at = COALESCE(revoked_at, $2) WHERE key_id = $1`,
-		keyID, at.UTC())
+	_, err := s.db.ExecContext(ctx, revokeAccessKeySQL, keyID, at.UTC())
 	return err
 }
 

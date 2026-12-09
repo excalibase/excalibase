@@ -45,7 +45,7 @@ func newAuditor(sink AuditSink, counter ratelimit.Counter, flagOn bool, perNetwo
 	if flagOn {
 		flags = features.NewStatic(features.AccessKeys)
 	}
-	return NewFailedKeyAuditor(sink, counter, flags, perNetwork, overall, testFailureWindow)
+	return NewFailedKeyAuditor(sink, counter, flags, perNetwork, perNetwork, overall, testFailureWindow)
 }
 
 func serveAudited(lookup TokenLookup, auditor *FailedKeyAuditor, raw, remote string) *httptest.ResponseRecorder {

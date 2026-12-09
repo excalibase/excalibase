@@ -155,3 +155,120 @@ func TestRestrictToCallerTokenRefusesAPolicyKey(t *testing.T) {
 		t.Fatalf("refusal = %+v, want 403", refused)
 	}
 }
+
+func (f *keyFixture) rotate(keyID, body string) int {
+	return doAuthRequest(f.r, "POST", routeTokens+"/"+keyID+rotateSuffix, f.session, body).Code
+}
+
+func TestExpiredKeyCannotBeRotated(t *testing.T) {
+	f := newKeyFixture(t, true)
+	f.seedActiveKeys(t, 2)
+	expiredAt := time.Now().Add(-time.Hour)
+	createdAt := expiredAt.Add(-365 * 24 * time.Hour)
+	f.ts.tokens["EXCKEXPIRED"] = &domain.AccessToken{
+		TokenHash: "EXCKEXPIRED", KeyID: "EXCKEXPIRED", UserID: tokenUser, SecretHash: "x",
+		Status: domain.TokenStatusActive, CreatedAt: &createdAt, ExpiresAt: &expiredAt,
+	}
+	before := len(f.ts.tokens)
+	for _, body := range []string{bodyEmpty, `{"graceSeconds":60}`} {
+		if code := f.rotate("EXCKEXPIRED", body); code != http.StatusNotFound {
+			t.Fatalf("rotating an expired key answered %d, want 404", code)
+		}
+	}
+	if len(f.ts.tokens) != before {
+		t.Fatalf("a refused rotation stored a key: %d rows, was %d", len(f.ts.tokens), before)
+	}
+}
+
+func TestChainedGraceRotationsStayWithinOneExtraKey(t *testing.T) {
+	f := newKeyFixture(t, true)
+	first := f.create(t, bodyCreateCI)
+	f.create(t, bodyCreateCI)
+	rotated := doAuthRequest(f.r, "POST", routeTokens+"/"+first[fieldAccessKeyID].(string)+rotateSuffix, f.session, `{"graceSeconds":3600}`)
+	if rotated.Code != http.StatusCreated {
+		t.Fatalf("first grace rotation: "+statusFmt, rotated.Code, rotated.Body.String())
+	}
+	chained := decodeBody(t, rotated.Body.String())[fieldAccessKeyID].(string)
+	if held := len(activeKeyIDs(f)); held != domain.MaxActiveAccessKeys+1 {
+		t.Fatalf("%d active keys during the grace window, want %d", held, domain.MaxActiveAccessKeys+1)
+	}
+	w := doAuthRequest(f.r, "POST", routeTokens+"/"+chained+rotateSuffix, f.session, `{"graceSeconds":3600}`)
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "grace") {
+		t.Fatalf("chained grace rotation: "+statusFmt+", want 409 naming the grace", w.Code, w.Body.String())
+	}
+	if held := len(activeKeyIDs(f)); held != domain.MaxActiveAccessKeys+1 {
+		t.Fatalf("a refused rotation changed the count to %d", held)
+	}
+	if code := f.rotate(chained, bodyEmpty); code != http.StatusCreated {
+		t.Fatalf("rotation with no grace must stay allowed, answered %d", code)
+	}
+}
+
+func TestOverCapHolderRotatesOnlyWithoutGrace(t *testing.T) {
+	f := newKeyFixture(t, true)
+	f.seedActiveKeys(t, 4)
+	ids := activeKeyIDs(f)
+	if code := f.rotate(ids[0], `{"graceSeconds":60}`); code != http.StatusConflict {
+		t.Fatalf("over the cap with grace answered %d, want 409", code)
+	}
+	if held := len(activeKeyIDs(f)); held != 4 {
+		t.Fatalf("a refused rotation changed the count to %d", held)
+	}
+	if code := f.rotate(ids[0], bodyEmpty); code != http.StatusCreated {
+		t.Fatalf("over the cap without grace answered %d, want 201", code)
+	}
+	if held := len(activeKeyIDs(f)); held != 4 {
+		t.Fatalf("rotation without grace changed the count to %d", held)
+	}
+}
+
+// RotateAccessKey is the fake's version of the Postgres store's rotation.
+func (s keyStore) RotateAccessKey(_ context.Context, oldKeyID string, fresh *domain.AccessToken, grace time.Duration, maxActive int) (*time.Time, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now, held := time.Now(), 0
+	var old *domain.AccessToken
+	for _, existing := range s.tokens {
+		if existing.UserID == fresh.UserID && existing.CountsAgainstKeyCap(now) {
+			held++
+		}
+		if existing.KeyID == oldKeyID {
+			old = existing
+		}
+	}
+	if old == nil || old.UserID != fresh.UserID || !old.CountsAgainstKeyCap(now) {
+		return nil, storage.ErrAccessKeyNotRotatable
+	}
+	var until *time.Time
+	switch {
+	case grace <= 0:
+		old.Status = domain.TokenStatusRevoked
+	case held > maxActive:
+		return nil, storage.ErrAccessKeyLimit
+	default:
+		end := now.Add(grace)
+		if old.ExpiresAt != nil && old.ExpiresAt.Before(end) {
+			end = *old.ExpiresAt
+		}
+		old.ExpiresAt, until = &end, &end
+	}
+	s.tokens[fresh.TokenHash] = fresh
+	return until, nil
+}
+
+func TestRotatingAKeyInItsGraceWindowNeverLivesLongerThanTheOriginal(t *testing.T) {
+	f := newKeyFixture(t, true)
+	first := f.create(t, bodyCreateCI)
+	original := f.ts.tokens[first[fieldAccessKeyID].(string)].ExpiresAt.Add(time.Second)
+	if code := f.rotate(first[fieldAccessKeyID].(string), `{"graceSeconds":60}`); code != http.StatusCreated {
+		t.Fatalf("grace rotation answered %d", code)
+	}
+	w := doAuthRequest(f.r, "POST", routeTokens+"/"+first[fieldAccessKeyID].(string)+rotateSuffix, f.session, bodyEmpty)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("second rotation: "+statusFmt, w.Code, w.Body.String())
+	}
+	expiry := f.ts.tokens[decodeBody(t, w.Body.String())[fieldAccessKeyID].(string)].ExpiresAt
+	if expiry.After(original) {
+		t.Fatalf("a rotated key expires %v, after the original %v", expiry, original)
+	}
+}

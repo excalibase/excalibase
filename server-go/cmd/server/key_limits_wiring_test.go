@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -21,6 +23,7 @@ func rotateUntilRefused(t *testing.T, flags features.Flags, attempts int) int {
 	platform := &fakePlatform{Orgs: fakestore.NewOrgs(), Tokens: fakestore.NewTokens()}
 	deps := policyDeps(t, instances, platform, edgefn.NewFunctionStore(t.TempDir()))
 	deps.features = flags
+	deps.authHandler.SetAccessKeyFlags(flags)
 	router := buildRouter(config.AppConfig{DeploymentMode: "cloud"}, platform, instances, deps)
 	caller := principalNamed(t, policyPrincipals(platform), "orgDeveloper")
 	send := func(method, path, bearer string) *httptest.ResponseRecorder {
@@ -35,18 +38,38 @@ func rotateUntilRefused(t *testing.T, flags features.Flags, attempts int) int {
 	if minted.Code != http.StatusCreated {
 		t.Fatalf("mint answered %d", minted.Code)
 	}
-	current := tokenFrom(t, minted.Body.String())
+	current := rotationIDOf(t, minted.Body.String(), flags)
 	for i := 1; i <= attempts; i++ {
-		rec := send(http.MethodPost, "/api/auth/tokens/"+auth.HashToken(current)+"/rotate", caller.token)
+		rec := send(http.MethodPost, "/api/auth/tokens/"+current+"/rotate", caller.token)
 		if rec.Code == http.StatusTooManyRequests {
 			return i
 		}
 		if rec.Code != http.StatusCreated {
 			t.Fatalf("rotation %d answered %d: %s", i, rec.Code, rec.Body.String())
 		}
-		current = tokenFrom(t, rec.Body.String())
+		current = rotationIDOf(t, rec.Body.String(), flags)
 	}
 	return 0
+}
+
+// rotationIDOf is the path id of the credential a response issued. With access
+// keys on it must be a real access key, not a legacy token.
+func rotationIDOf(t *testing.T, body string, flags features.Flags) string {
+	t.Helper()
+	var issued struct {
+		AccessKeyID string `json:"accessKeyId"`
+		Token       string `json:"token"`
+	}
+	if err := json.Unmarshal([]byte(body), &issued); err != nil {
+		t.Fatalf("response %s: %v", body, err)
+	}
+	if want := flags.Enabled(context.Background(), features.AccessKeys); want != (issued.AccessKeyID != "") {
+		t.Fatalf("access key issued = %v with the flag %v: %s", issued.AccessKeyID != "", want, body)
+	}
+	if issued.AccessKeyID != "" {
+		return issued.AccessKeyID
+	}
+	return auth.HashToken(issued.Token)
 }
 
 func tokenFrom(t *testing.T, body string) string {

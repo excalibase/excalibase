@@ -21,10 +21,15 @@ const (
 	overallBudgetKey = "all"
 )
 
+// maxPendingAudits bounds the budget checks and writes in flight for each of
+// the two kinds of failure; a failure that finds them all busy is not audited.
+const maxPendingAudits = 32
+
 // FailedKeyRecorder is told about each access-key attempt that was refused.
-// keyID is the presented public ID, empty when the string was not a well-formed key.
+// keyID is the presented public ID, empty when the string was not a well-formed
+// key. known says a stored key has that ID.
 type FailedKeyRecorder interface {
-	Record(ctx context.Context, keyID, addr string)
+	Record(ctx context.Context, keyID, addr string, known bool)
 }
 
 // AuditSink stores audit entries.
@@ -32,32 +37,51 @@ type AuditSink interface {
 	LogAudit(ctx context.Context, entry *domain.AuditEntry) error
 }
 
-// FailedKeyAuditor writes one audit row per refused key attempt, within a
-// budget per network and one overall, so an attacker cannot fill the audit
-// table. It never sees the presented secret. A counter that cannot count
-// drops the row: the request is refused either way.
+// FailedKeyAuditor writes one audit row per refused key attempt. An attempt
+// that names a stored key spends that key's own budget. Any other attempt
+// spends a budget per network and one overall, so strangers cannot fill the
+// audit table or use up the rows that belong to a real key. It never sees the
+// presented secret. A counter that cannot count drops the row: the request is
+// refused either way.
 type FailedKeyAuditor struct {
 	sink       AuditSink
 	flags      features.Flags
+	perKey     *ratelimit.Limiter
 	perNetwork *ratelimit.Limiter
 	overall    *ratelimit.Limiter
+	knownSlots chan struct{}
+	otherSlots chan struct{}
 	pending    sync.WaitGroup
 }
 
-// NewFailedKeyAuditor allows perNetwork rows per address and overall rows in total per window.
-func NewFailedKeyAuditor(sink AuditSink, counter ratelimit.Counter, flags features.Flags, perNetwork, overall int, window time.Duration) *FailedKeyAuditor {
+// NewFailedKeyAuditor allows perKey rows per stored key, and perNetwork rows per
+// address and overall rows in total for the rest, per window.
+func NewFailedKeyAuditor(sink AuditSink, counter ratelimit.Counter, flags features.Flags, perKey, perNetwork, overall int, window time.Duration) *FailedKeyAuditor {
 	return &FailedKeyAuditor{
 		sink:       sink,
 		flags:      flags,
+		perKey:     ratelimit.NewLimiter(counter, "access-key-failure-audit-key", perKey, window),
 		perNetwork: ratelimit.NewLimiter(counter, "access-key-failure-audit", perNetwork, window),
 		overall:    ratelimit.NewLimiter(counter, "access-key-failure-audit-all", overall, window),
+		knownSlots: make(chan struct{}, maxPendingAudits),
+		otherSlots: make(chan struct{}, maxPendingAudits),
 	}
 }
 
-// Record spends the budgets and writes the row in the background, so the
-// refusal does not wait on the audit table.
-func (a *FailedKeyAuditor) Record(ctx context.Context, keyID, addr string) {
-	if !features.Enabled(ctx, a.flags, features.AccessKeys) || !a.withinBudget(ctx, addr) {
+// Record checks the budget and writes the row in the background, so neither
+// the refusal nor its timing depends on the counter or the audit table, nor on
+// whether the key exists.
+func (a *FailedKeyAuditor) Record(ctx context.Context, keyID, addr string, known bool) {
+	if !features.Enabled(ctx, a.flags, features.AccessKeys) {
+		return
+	}
+	slots := a.otherSlots
+	if known {
+		slots = a.knownSlots
+	}
+	select {
+	case slots <- struct{}{}:
+	default:
 		return
 	}
 	entry := &domain.AuditEntry{
@@ -67,20 +91,33 @@ func (a *FailedKeyAuditor) Record(ctx context.Context, keyID, addr string) {
 	a.pending.Add(1)
 	go func() {
 		defer a.pending.Done()
+		defer func() { <-slots }()
 		writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), failedKeyAuditTimeout)
 		defer cancel()
+		if !a.withinBudget(writeCtx, keyID, addr, known) {
+			return
+		}
 		if err := a.sink.LogAudit(writeCtx, entry); err != nil {
 			log.Printf("WARN: audit %s: %v", auditActionKeyAuthFailed, err)
 		}
 	}()
 }
 
-func (a *FailedKeyAuditor) withinBudget(ctx context.Context, addr string) bool {
-	if allowed, err := a.perNetwork.Allow(ctx, addr); err != nil || !allowed {
+func (a *FailedKeyAuditor) withinBudget(ctx context.Context, keyID, addr string, known bool) bool {
+	if known {
+		allowed, err := a.perKey.Allow(ctx, keyID)
+		return err == nil && allowed
+	}
+	network, err := a.perNetwork.Take(ctx, addr)
+	if err != nil || !network.Allowed {
 		return false
 	}
 	allowed, err := a.overall.Allow(ctx, overallBudgetKey)
-	return err == nil && allowed
+	if err != nil || !allowed {
+		_ = a.perNetwork.Refund(ctx, addr, network)
+		return false
+	}
+	return true
 }
 
 // Wait returns when every row accepted so far has been written or given up on.
