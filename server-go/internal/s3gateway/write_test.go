@@ -116,10 +116,11 @@ func TestPutWithAnUnsignedPayloadAndWithAnUnsignedTrailerStream(t *testing.T) {
 	if status != http.StatusOK || string(stored(t, g, "proj-1", "photos", "t.txt")) != string(body) {
 		t.Fatalf("unsigned trailer stream: %d %s", status, raw)
 	}
+	before := g.world.stageHits
 	bad := strings.Replace(framed, trailer, base64.StdEncoding.EncodeToString([]byte{1, 2, 3, 4}), 1)
 	status, raw = g.do(t, http.MethodPut, rawPut{path: "/photos/bad.txt", keyID: rwdKeyID, secret: rwdSecret, payloadHash: streamingUnsignedTr, headers: headers, body: strings.NewReader(bad), length: int64(len(bad))})
-	if status != http.StatusBadRequest || stored(t, g, "proj-1", "photos", "bad.txt") != nil || g.world.stagedCount() != 0 {
-		t.Fatalf("wrong trailer checksum: %d %s staged=%d", status, raw, g.world.stagedCount())
+	if status != http.StatusBadRequest || stored(t, g, "proj-1", "photos", "bad.txt") != nil || g.world.stagedCount() != 0 || g.world.stageHits != before {
+		t.Fatalf("wrong trailer checksum: %d %s staged=%d hits=%d", status, raw, g.world.stagedCount(), g.world.stageHits)
 	}
 }
 
@@ -129,8 +130,8 @@ func TestAPayloadThatIsNotWhatWasSignedStoresNothingAndLeavesNothingStaged(t *te
 	if status != http.StatusBadRequest || !strings.Contains(raw, "XAmzContentSHA256Mismatch") {
 		t.Fatalf("hash mismatch: %d %s", status, raw)
 	}
-	if stored(t, g, "proj-1", "photos", "forged.txt") != nil || g.world.stagedCount() != 0 {
-		t.Fatalf("a refused body was kept: staged=%d", g.world.stagedCount())
+	if stored(t, g, "proj-1", "photos", "forged.txt") != nil || g.world.stagedCount() != 0 || g.world.stageHits != 0 {
+		t.Fatalf("a refused body was kept or reached the store: staged=%d hits=%d", g.world.stagedCount(), g.world.stageHits)
 	}
 }
 
@@ -327,6 +328,25 @@ func TestAClientThatStopsSendingIsCutAndItsSlotFreed(t *testing.T) {
 	}
 	if stored(t, g, "proj-1", "photos", "slow.bin") != nil || g.world.stagedCount() != 0 {
 		t.Fatal("a cut upload left bytes behind")
+	}
+}
+
+func TestADeleteBodyThatStopsArrivingIsCutAndItsSlotFreed(t *testing.T) {
+	g := newRig(t, func(cfg *s3gateway.Config) { cfg.WriteStall = 300 * time.Millisecond; cfg.PerKeyInFlight = 1 })
+	slow := &stalledBody{first: []byte("<Delete>"), release: make(chan struct{})}
+	defer close(slow.release)
+	done := make(chan int, 1)
+	go func() {
+		status, _ := g.do(t, http.MethodPost, rawPut{path: "/photos?delete", keyID: allKeyID, secret: allSecret, payloadHash: unsignedPayload, body: slow, length: 1000})
+		done <- status
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("a stalled delete body was never cut")
+	}
+	if status, raw := g.put(t, "/photos/after.txt", unsignedPayload, []byte("fine")); status != http.StatusOK {
+		t.Fatalf("the slot was not freed: %d %s", status, raw)
 	}
 }
 

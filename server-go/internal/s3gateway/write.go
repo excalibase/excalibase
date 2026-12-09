@@ -70,7 +70,7 @@ func (s *Server) putObject(w http.ResponseWriter, r *http.Request, c caller, req
 		writeError(w, r, err)
 		return
 	}
-	accepted, err := s.cfg.Control.FinishPut(ctx, done)
+	accepted, err := s.cfg.Control.FinishPut(context.WithoutCancel(ctx), done)
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -180,7 +180,7 @@ func (s *stallReader) failure(cause error) error {
 }
 
 func (s *Server) deleteObject(w http.ResponseWriter, r *http.Request, c caller, request s3op.Request) {
-	err := s.cfg.Control.Delete(r.Context(), wire.DeleteRequest{AccessKeyID: c.keyID, Grant: c.grant, Bucket: request.Bucket, Key: request.Key})
+	err := s.cfg.Control.Delete(context.WithoutCancel(r.Context()), wire.DeleteRequest{AccessKeyID: c.keyID, Grant: c.grant, Bucket: request.Bucket, Key: request.Key})
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -218,7 +218,8 @@ func malformedDelete() *sigv4.Error {
 }
 
 // readDeleteBody reads and parses the keys through the signature's own checks.
-func readDeleteBody(r *http.Request, c caller) (*deleteBody, error) {
+// A client that stops sending is cut after the stall time, like a put's.
+func (s *Server) readDeleteBody(w http.ResponseWriter, r *http.Request, c caller) (*deleteBody, error) {
 	body, err := c.auth.Body(r)
 	if err != nil {
 		return nil, err
@@ -226,9 +227,13 @@ func readDeleteBody(r *http.Request, c caller) (*deleteBody, error) {
 	if body.Length() > maxDeleteBody {
 		return nil, malformedDelete()
 	}
-	raw, err := io.ReadAll(body)
+	_, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	guarded := newStallReader(body, s.cfg.WriteStall, http.NewResponseController(w), cancel)
+	defer guarded.stop()
+	raw, err := io.ReadAll(guarded)
 	if err != nil {
-		return nil, err
+		return nil, guarded.failure(err)
 	}
 	var parsed deleteBody
 	if xml.Unmarshal(raw, &parsed) != nil || len(parsed.Objects) == 0 || len(parsed.Objects) > wire.MaxDeleteKeys {
@@ -238,7 +243,7 @@ func readDeleteBody(r *http.Request, c caller) (*deleteBody, error) {
 }
 
 func (s *Server) deleteObjects(w http.ResponseWriter, r *http.Request, c caller, bucketName string) {
-	parsed, err := readDeleteBody(r, c)
+	parsed, err := s.readDeleteBody(w, r, c)
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -247,7 +252,7 @@ func (s *Server) deleteObjects(w http.ResponseWriter, r *http.Request, c caller,
 	for _, object := range parsed.Objects {
 		keys = append(keys, object.Key)
 	}
-	reply, err := s.cfg.Control.DeleteMany(r.Context(), wire.DeleteManyRequest{AccessKeyID: c.keyID, Grant: c.grant, Bucket: bucketName, Keys: keys})
+	reply, err := s.cfg.Control.DeleteMany(context.WithoutCancel(r.Context()), wire.DeleteManyRequest{AccessKeyID: c.keyID, Grant: c.grant, Bucket: bucketName, Keys: keys})
 	if err != nil {
 		writeError(w, r, err)
 		return

@@ -6,6 +6,7 @@ import (
 	"log"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/s3gateway/s3op"
 	"github.com/excalibase/provisioning-poc/internal/s3gateway/sigv4"
@@ -25,6 +26,14 @@ type gatewayWriter interface {
 	S3ConfirmPut(ctx context.Context, projectID, bucket, tier, ownerID, key, uploadID string) (*storagesvc.S3Object, error)
 	S3DiscardPut(ctx context.Context, projectID, bucket, uploadID string) error
 	S3Delete(ctx context.Context, projectID, bucket, key string) error
+}
+
+// writeTimeout bounds a write that must run to its end: a copy and the row
+// that records it are one change, so a client hanging up must not split them.
+const writeTimeout = 10 * time.Minute
+
+func detached(r *http.Request) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(r.Context()), writeTimeout)
 }
 
 func errNotImplemented() *sigv4.Error {
@@ -92,8 +101,10 @@ func (h *S3GatewayHandler) putDone(w http.ResponseWriter, r *http.Request) {
 		writeGatewayError(w, err)
 		return
 	}
+	ctx, cancel := detached(r)
+	defer cancel()
 	if request.Discard {
-		if err := h.writer.S3DiscardPut(r.Context(), key.ProjectID, request.Bucket, request.UploadID); err != nil {
+		if err := h.writer.S3DiscardPut(ctx, key.ProjectID, request.Bucket, request.UploadID); err != nil {
 			writeGatewayError(w, err)
 			return
 		}
@@ -105,7 +116,7 @@ func (h *S3GatewayHandler) putDone(w http.ResponseWriter, r *http.Request) {
 		writeGatewayError(w, err)
 		return
 	}
-	accepted, err := h.writer.S3ConfirmPut(r.Context(), key.ProjectID, request.Bucket, tier, s3OwnerPrefix+key.ID, request.Key, request.UploadID)
+	accepted, err := h.writer.S3ConfirmPut(ctx, key.ProjectID, request.Bucket, tier, s3OwnerPrefix+key.ID, request.Key, request.UploadID)
 	if err != nil {
 		writeGatewayError(w, err)
 		return
@@ -128,7 +139,9 @@ func (h *S3GatewayHandler) deleteOne(w http.ResponseWriter, r *http.Request) {
 		writeGatewayError(w, err)
 		return
 	}
-	if err := h.writer.S3Delete(r.Context(), key.ProjectID, request.Bucket, request.Key); err != nil {
+	ctx, cancel := detached(r)
+	defer cancel()
+	if err := h.writer.S3Delete(ctx, key.ProjectID, request.Bucket, request.Key); err != nil {
 		writeGatewayError(w, err)
 		return
 	}
@@ -158,9 +171,11 @@ func (h *S3GatewayHandler) deleteMany(w http.ResponseWriter, r *http.Request) {
 		writeGatewayError(w, &sigv4.Error{Status: http.StatusBadRequest, Code: "MalformedXML", Message: "a delete names from 1 to 1000 keys"})
 		return
 	}
+	ctx, cancel := detached(r)
+	defer cancel()
 	reply := wire.DeleteManyResponse{Results: make([]wire.DeleteResult, 0, len(request.Keys))}
 	for _, name := range request.Keys {
-		reply.Results = append(reply.Results, h.deleteResult(r.Context(), key.ProjectID, request.Bucket, name))
+		reply.Results = append(reply.Results, h.deleteResult(ctx, key.ProjectID, request.Bucket, name))
 	}
 	writeJSON(w, reply)
 }
