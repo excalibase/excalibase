@@ -145,7 +145,7 @@ func (s *Store) changePrincipal(ctx context.Context, change principalChange) err
 	})
 }
 
-// refuseGrant is the rule on the policy a change names. Taking away a deny that applies to the actor is refused,
+// refuseGrant is the rule on the policy a change names. Taking away a deny that applies to the actor is refused, taking one from anyone else is for an Owner,
 // and so is giving or taking away what the actor does not hold. A change that names no policy (a role change or a
 // removal) is judged by the owner rules alone.
 func refuseGrant(actor actorState, change principalChange, have held, attaching lockedPolicy) error {
@@ -161,6 +161,9 @@ func refuseGrant(actor actorState, change principalChange, have held, attaching 
 	}
 	if change.detaching && change.who.UserID == change.who.ActorID && given.DenyBearing() {
 		return storage.ErrDenyOwnRemoval
+	}
+	if change.detaching && given.DenyBearing() && !actor.isOwner() {
+		return storage.ErrOwnerOnly
 	}
 	return actor.refuseBeyond(given, change.scope, "")
 }

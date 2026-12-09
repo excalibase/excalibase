@@ -50,6 +50,9 @@ func compileStatements(doc Document) ([]statement, error) {
 	if len(doc.Statements) == 0 || len(doc.Statements) > MaxStatements {
 		return nil, documentError(-1, "statements must hold 1 to %d entries", MaxStatements)
 	}
+	if err := checkResourceCaps(doc); err != nil {
+		return nil, err
+	}
 	compiled := make([]statement, len(doc.Statements))
 	for i, source := range doc.Statements {
 		one, err := compileStatement(source)
@@ -59,6 +62,20 @@ func compileStatements(doc Document) ([]statement, error) {
 		compiled[i] = one
 	}
 	return compiled, nil
+}
+
+func checkResourceCaps(doc Document) error {
+	total := 0
+	for i, one := range doc.Statements {
+		if len(one.Resources) > MaxResourcesPerStatement {
+			return documentError(i, "more than %d resources in one statement", MaxResourcesPerStatement)
+		}
+		total += len(one.Resources)
+	}
+	if total > MaxResourcesPerDocument {
+		return documentError(-1, "more than %d resources in the document", MaxResourcesPerDocument)
+	}
+	return nil
 }
 
 func compileStatement(source Statement) (statement, error) {

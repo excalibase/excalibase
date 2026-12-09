@@ -25,9 +25,19 @@ const (
 
 // fakeDirectory knows one project of org-mine, with one database that has an internal key and a public id, and one
 // project of another org.
-type fakeDirectory struct{ failWith error }
+type fakeDirectory struct {
+	failWith error
+	asked    *int
+}
+
+func (d fakeDirectory) count() {
+	if d.asked != nil {
+		*d.asked++
+	}
+}
 
 func (d fakeDirectory) FindProject(_ context.Context, id string) (*domain.Project, error) {
+	d.count()
 	switch {
 	case d.failWith != nil:
 		return nil, d.failWith
@@ -40,6 +50,7 @@ func (d fakeDirectory) FindProject(_ context.Context, id string) (*domain.Projec
 }
 
 func (d fakeDirectory) ProjectForDatabase(_ context.Context, key string) (*domain.Project, error) {
+	d.count()
 	if key == testDBInternal {
 		return &domain.Project{ID: testProject, OrgID: testOrg}, nil
 	}
@@ -47,6 +58,7 @@ func (d fakeDirectory) ProjectForDatabase(_ context.Context, key string) (*domai
 }
 
 func (d fakeDirectory) DatabaseKey(_ context.Context, alias string) (string, bool, error) {
+	d.count()
 	if alias == testDBInternal || alias == testDBExternal {
 		return testDBInternal, true, nil
 	}
@@ -184,5 +196,20 @@ func TestScopesAreStoredInTheirCanonicalForm(t *testing.T) {
 	}
 	if _, err := normaliseScope(t.Context(), fakeDirectory{}, testOrg, "project/"+otherProject); !errors.Is(err, errUnknownProject) {
 		t.Errorf("a scope in another org's project = %v", err)
+	}
+}
+
+func TestADocumentNamingOneProjectManyTimesAsksTheDirectoryOnce(t *testing.T) {
+	asked := 0
+	names := make([]string, 0, 60)
+	for range 30 {
+		names = append(names, "project/"+testProject+"/app/x", "project/"+testProject+"/database/"+testDBExternal+"/*")
+	}
+	_, err := normaliseDocument(t.Context(), fakeDirectory{asked: &asked}, testOrg, documentOf("allow", []string{"app:Get"}, names...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := 3; asked != want {
+		t.Errorf("directory asked %d times, want %d (project, database key, database owner)", asked, want)
 	}
 }

@@ -4,6 +4,7 @@ package handler
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/iam"
 	pgstore "github.com/excalibase/provisioning-poc/internal/storage/postgres"
 	"github.com/excalibase/provisioning-poc/internal/testutil"
 	"github.com/go-chi/chi/v5"
@@ -194,4 +196,16 @@ func TestAnUnknownProjectInAPolicyIsRefusedAtWrite(t *testing.T) {
 	doc := `{"version":1,"statements":[{"effect":"allow","actions":["app:Get"],"resources":["project/prj-bcdefghijklm/*"]}]}`
 	wantCode(t, "policy naming a project that is not there", o.call("POST", iamPoliciesDir, `{"name":"x","document":`+doc+`}`, testAliceID), http.StatusBadRequest)
 	wantCode(t, "scope naming a project that is not there", o.attach(testDaveID, "ViewerAccess", "project/prj-bcdefghijklm", testAliceID), http.StatusBadRequest)
+}
+
+func TestADocumentOverTheResourceCapIsRefusedAtWrite(t *testing.T) {
+	o := newIAMOrg(t)
+	names := make([]string, 0, iam.MaxResourcesPerStatement+1)
+	for i := 0; i <= iam.MaxResourcesPerStatement; i++ {
+		names = append(names, fmt.Sprintf(`"project/prj-bcdefghijklm/app/a%d"`, i))
+	}
+	doc := `{"version":1,"statements":[{"effect":"allow","actions":["app:Get"],"resources":[` + strings.Join(names, ",") + `]}]}`
+	wantCode(t, "create over the cap", o.call("POST", iamPoliciesDir, `{"name":"big","document":`+doc+`}`, testAliceID), http.StatusBadRequest)
+	policy := o.createPolicy("plain", iamAppGet, testAliceID)
+	wantCode(t, "edit over the cap", o.call("PUT", iamPoliciesDir+policy, `{"document":`+doc+`}`, testAliceID), http.StatusBadRequest)
 }

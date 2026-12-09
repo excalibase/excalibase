@@ -31,6 +31,58 @@ type ResourceDirectory interface {
 	DatabaseKey(ctx context.Context, alias string) (key string, found bool, err error)
 }
 
+// rememberedDirectory answers each question once for the life of one request, so a document that names the same
+// project or database many times costs one lookup each. Not for sharing between requests: an answer is never stale
+// for longer than the request, which is the point.
+type rememberedDirectory struct {
+	next      ResourceDirectory
+	projects  map[string]lookup[*domain.Project]
+	databases map[string]lookup[*domain.Project]
+	keys      map[string]lookup[dbKey]
+}
+
+type lookup[T any] struct {
+	value T
+	err   error
+}
+
+type dbKey struct {
+	key   string
+	found bool
+}
+
+func newRememberedDirectory(next ResourceDirectory) *rememberedDirectory {
+	return &rememberedDirectory{next: next, projects: map[string]lookup[*domain.Project]{},
+		databases: map[string]lookup[*domain.Project]{}, keys: map[string]lookup[dbKey]{}}
+}
+
+func (d *rememberedDirectory) FindProject(ctx context.Context, id string) (*domain.Project, error) {
+	if seen, ok := d.projects[id]; ok {
+		return seen.value, seen.err
+	}
+	project, err := d.next.FindProject(ctx, id)
+	d.projects[id] = lookup[*domain.Project]{project, err}
+	return project, err
+}
+
+func (d *rememberedDirectory) ProjectForDatabase(ctx context.Context, databaseKey string) (*domain.Project, error) {
+	if seen, ok := d.databases[databaseKey]; ok {
+		return seen.value, seen.err
+	}
+	project, err := d.next.ProjectForDatabase(ctx, databaseKey)
+	d.databases[databaseKey] = lookup[*domain.Project]{project, err}
+	return project, err
+}
+
+func (d *rememberedDirectory) DatabaseKey(ctx context.Context, alias string) (string, bool, error) {
+	if seen, ok := d.keys[alias]; ok {
+		return seen.value.key, seen.value.found, seen.err
+	}
+	key, found, err := d.next.DatabaseKey(ctx, alias)
+	d.keys[alias] = lookup[dbKey]{dbKey{key, found}, err}
+	return key, found, err
+}
+
 var (
 	errUnknownProject  = errors.New(errUnknownResource)
 	errProjectByID     = errors.New(errNameByProject)
@@ -47,6 +99,7 @@ var containerDatabaseActions = []authz.Action{authz.DatabaseCreate}
 // project or database that is not the org's own is refused with one answer. The names of apps, sites, functions and
 // buckets are not looked up: a policy names them by name, and a name freed by a delete means whatever takes it next.
 func normaliseDocument(ctx context.Context, dir ResourceDirectory, orgID string, doc iam.Document) (iam.Document, error) {
+	dir = newRememberedDirectory(dir)
 	out := iam.Document{Version: doc.Version, Statements: make([]iam.Statement, len(doc.Statements))}
 	for i, one := range doc.Statements {
 		resources, err := normaliseResources(ctx, dir, orgID, one.Resources)

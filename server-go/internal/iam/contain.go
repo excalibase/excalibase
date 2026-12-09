@@ -35,12 +35,14 @@ func Contains(held []Grant, given Grant) error {
 	if given.Policy == nil {
 		return errNoPolicy
 	}
+	reach := newHeldReach(held)
 	for _, one := range given.Policy.statements {
 		if one.effect != Allow {
 			continue
 		}
+		wanted := effectivePatterns(given.Scope, one.resources)
 		for _, action := range grantableActions(one.actions) {
-			if err := containsAction(held, action, effectivePatterns(given.Scope, one.resources)); err != nil {
+			if err := reach.containsAction(action, wanted); err != nil {
 				return err
 			}
 		}
@@ -58,43 +60,49 @@ func grantableActions(matcher actionMatcher) []authz.Action {
 	return matched
 }
 
-func containsAction(held []Grant, action authz.Action, wanted []resourcePattern) error {
+// reachOf is one statement of a held grant: the actions it names and the resources it reaches once the scope of
+// its attachment limits it.
+type reachOf struct {
+	actions   actionMatcher
+	resources []resourcePattern
+}
+
+// heldReach is what the held grants allow and deny, worked out once for a whole check.
+type heldReach struct{ allows, denies []reachOf }
+
+func newHeldReach(held []Grant) heldReach {
+	var reach heldReach
+	for _, grant := range held {
+		if grant.Policy == nil {
+			continue
+		}
+		for _, one := range grant.Policy.statements {
+			entry := reachOf{actions: one.actions, resources: effectivePatterns(grant.Scope, one.resources)}
+			if one.effect == Allow {
+				reach.allows = append(reach.allows, entry)
+			} else {
+				reach.denies = append(reach.denies, entry)
+			}
+		}
+	}
+	return reach
+}
+
+func (r heldReach) containsAction(action authz.Action, wanted []resourcePattern) error {
 	for _, want := range wanted {
-		if !someAllowCovers(held, action, want) {
+		if !anyReach(r.allows, action, func(have resourcePattern) bool { return have.contains(want) }) {
 			return &BeyondError{Action: action, Resource: want.String()}
 		}
-		if someDenyTouches(held, action, want) {
+		if anyReach(r.denies, action, func(have resourcePattern) bool { return have.contains(want) || want.contains(have) }) {
 			return &BeyondError{Action: action, Resource: want.String(), Denied: true}
 		}
 	}
 	return nil
 }
 
-func someAllowCovers(held []Grant, action authz.Action, want resourcePattern) bool {
-	return anyStatement(held, Allow, action, func(have resourcePattern) bool { return have.contains(want) })
-}
-
-func someDenyTouches(held []Grant, action authz.Action, want resourcePattern) bool {
-	return anyStatement(held, Deny, action, func(have resourcePattern) bool { return have.contains(want) || want.contains(have) })
-}
-
-// anyStatement is whether some statement of the given effect, in some usable held grant, names the action and has a
-// resource pattern, limited to the grant's scope, that satisfies test.
-func anyStatement(held []Grant, effect Effect, action authz.Action, test func(resourcePattern) bool) bool {
-	for _, grant := range held {
-		if grant.Policy != nil && grantReaches(grant, effect, action, test) {
-			return true
-		}
-	}
-	return false
-}
-
-func grantReaches(grant Grant, effect Effect, action authz.Action, test func(resourcePattern) bool) bool {
-	for _, one := range grant.Policy.statements {
-		if one.effect != effect || !one.actions.matches(action) {
-			continue
-		}
-		if slices.ContainsFunc(effectivePatterns(grant.Scope, one.resources), test) {
+func anyReach(entries []reachOf, action authz.Action, test func(resourcePattern) bool) bool {
+	for _, entry := range entries {
+		if entry.actions.matches(action) && slices.ContainsFunc(entry.resources, test) {
 			return true
 		}
 	}

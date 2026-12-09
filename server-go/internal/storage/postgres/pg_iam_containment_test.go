@@ -85,6 +85,36 @@ func TestAdminCannotRemoveTheirOwnDeny(t *testing.T) {
 	}
 }
 
+func TestAdminCannotLiftADenyAnOwnerPutOnSomeoneElse(t *testing.T) {
+	env := newIAMEnv(t)
+	adminA := env.admin("u-adm-a")
+	adminB := env.admin("u-adm-b")
+	denier := env.ownerPolicy("denier", denyDeployInB)
+	env.mustAttach(adminB, customOf(denier), iam.ScopeAll)
+	wantRefusal(t, "detach of an owner's deny from another admin", env.store.DetachPolicy(env.ctx(), env.attachment(adminA, adminB, customOf(denier), iam.ScopeAll)), storage.ErrOwnerOnly)
+	wantAttachments(t, env.store, writeOrgID, adminB, iamSource+":"+denier+":*", iamSource+":"+adminPolicy+":*")
+	elsewhere := []byte(`{"version":1,"statements":[{"effect":"deny","actions":["app:Deploy"],"resources":["project/prj-zzz/*"]}]}`)
+	_, err := env.store.EditPolicy(env.ctx(), storage.PolicyChange{OrgID: writeOrgID, ActorID: adminA, PolicyID: denier}, elsewhere)
+	wantRefusal(t, "edit of a held deny to an unrelated resource", err, storage.ErrOwnerOnly)
+	wantRefusal(t, "delete of a held deny", env.store.DeletePolicy(env.ctx(), storage.PolicyChange{OrgID: writeOrgID, ActorID: adminA, PolicyID: denier}), storage.ErrPolicyAttached)
+	if _, err := env.store.EditPolicy(env.ctx(), storage.PolicyChange{OrgID: writeOrgID, ActorID: env.owner, PolicyID: denier}, elsewhere); err != nil {
+		t.Fatalf("an owner edits the deny: %v", err)
+	}
+	if err := env.store.DetachPolicy(env.ctx(), env.attachment(env.owner, adminB, customOf(denier), iam.ScopeAll)); err != nil {
+		t.Fatalf("an owner lifts the deny: %v", err)
+	}
+}
+
+func TestAdminMayEditADenyNobodyHolds(t *testing.T) {
+	env := newIAMEnv(t)
+	admin := env.admin("u-adm")
+	free := env.ownerPolicy("free", denyDeployInB)
+	elsewhere := []byte(`{"version":1,"statements":[{"effect":"deny","actions":["app:Deploy"],"resources":["project/prj-zzz/*"]}]}`)
+	if _, err := env.store.EditPolicy(env.ctx(), storage.PolicyChange{OrgID: writeOrgID, ActorID: admin, PolicyID: free}, elsewhere); err != nil {
+		t.Fatalf("a deny with no holders is the admin's to edit: %v", err)
+	}
+}
+
 func TestAdminCannotGiveWhatTheirOwnDenyForbids(t *testing.T) {
 	env := newIAMEnv(t)
 	admin := env.admin("u-adm")
@@ -106,14 +136,14 @@ func TestAdminCannotWidenAPolicyTheyHold(t *testing.T) {
 	if _, err := env.store.EditPolicy(env.ctx(), change, []byte(appGetDocument)); err != nil {
 		t.Fatalf("an edit within what the admin holds: %v", err)
 	}
-	given := env.ownerPolicy("given", selfOnlyDocument)
-	env.mustAttach(admin, customOf(given), iam.ScopeAll)
-	_, err = env.store.EditPolicy(env.ctx(), storage.PolicyChange{OrgID: writeOrgID, ActorID: admin, PolicyID: given}, []byte(selfOnlyDocument))
-	wantRefusal(t, "an edit that keeps power the admin only holds through the policy itself", err, storage.ErrBeyondActor)
 	other := env.ownerPolicy("other", appGetDocument)
 	env.mustAttach(env.member("u-v", domain.OrgRoleViewer), customOf(other), iam.ScopeAll)
 	_, err = env.store.EditPolicy(env.ctx(), storage.PolicyChange{OrgID: writeOrgID, ActorID: admin, PolicyID: other}, []byte(appGetAndSelfDocument))
 	wantRefusal(t, "edit that widens someone else's access", err, storage.ErrBeyondActor)
+	given := env.ownerPolicy("given", selfOnlyDocument)
+	env.mustAttach(admin, customOf(given), iam.ScopeAll)
+	_, err = env.store.EditPolicy(env.ctx(), storage.PolicyChange{OrgID: writeOrgID, ActorID: admin, PolicyID: given}, []byte(selfOnlyDocument))
+	wantRefusal(t, "an edit that keeps power the admin only holds through the policy itself", err, storage.ErrBeyondActor)
 	owned := storage.PolicyChange{OrgID: writeOrgID, ActorID: env.owner, PolicyID: mine}
 	if _, err := env.store.EditPolicy(env.ctx(), owned, []byte(appGetAndSelfDocument)); err != nil {
 		t.Fatalf("an owner may widen it: %v", err)
