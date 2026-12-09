@@ -77,7 +77,26 @@ func TestProviderFromWinsOverEmailFrom(t *testing.T) {
 			t.Errorf("%s: got %q %q", c.name, c.gotA, c.gotN)
 		}
 	}
-	if cfg.EmailFromAddress != "ops@corp" || cfg.EmailFromName != "Ops" {
-		t.Errorf("shared from must stay the EMAIL_FROM_* value: %q %q", cfg.EmailFromAddress, cfg.EmailFromName)
+	// No EMAIL_PROVIDER means SES, so operational mail sends as the SES identity.
+	if cfg.EmailFromAddress != "ses@corp" || cfg.EmailFromName != "SES" {
+		t.Errorf("shared from must be the active provider's: %q %q", cfg.EmailFromAddress, cfg.EmailFromName)
+	}
+}
+
+// Operational mail passes cfg.EmailFrom* explicitly, so it must send as the
+// identity the active provider is verified for.
+func TestSharedFromFollowsTheActiveProvider(t *testing.T) {
+	for _, tc := range []struct{ provider, want string }{
+		{"", "ses@corp"}, {"ses", "ses@corp"}, {"resend", "resend@corp"}, {"smtp", "smtp@corp"}, {"noop", "ops@corp"},
+	} {
+		clearEmailFrom(t)
+		t.Setenv("EMAIL_PROVIDER", tc.provider)
+		t.Setenv("EMAIL_FROM_ADDRESS", "ops@corp")
+		t.Setenv("SES_FROM_ADDRESS", "ses@corp")
+		t.Setenv("RESEND_FROM_ADDRESS", "resend@corp")
+		t.Setenv("SMTP_FROM_ADDRESS", "smtp@corp")
+		if got := Load().EmailFromAddress; got != tc.want {
+			t.Errorf("EMAIL_PROVIDER=%q: shared from = %q, want %q", tc.provider, got, tc.want)
+		}
 	}
 }
