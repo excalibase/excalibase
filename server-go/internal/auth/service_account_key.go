@@ -93,11 +93,21 @@ type ServiceAccountIdentity struct {
 // verifies spends nothing. A lookup the database could not answer returns an error satisfying
 // storage.IsUnavailable and is neither a refusal nor a failure. Nothing that does not resolve is allowed.
 func VerifyServiceAccountKey(ctx context.Context, lookup ServiceAccountKeyLookup, guard FailureGuard, addr, raw string, now time.Time) (*ServiceAccountIdentity, error) {
-	key, err := resolveServiceAccountKey(ctx, lookup, raw)
+	return VerifyServiceAccountKeyRecorded(ctx, lookup, guard, nil, addr, raw, now)
+}
+
+// VerifyServiceAccountKeyRecorded is VerifyServiceAccountKey that also hands a refused key to recorder, as a
+// refused access key is (nil records nothing).
+func VerifyServiceAccountKeyRecorded(ctx context.Context, lookup ServiceAccountKeyLookup, guard FailureGuard, recorder FailedKeyRecorder, addr, raw string, now time.Time) (*ServiceAccountIdentity, error) {
+	key, known, err := resolveServiceAccountKey(ctx, lookup, raw)
 	if err != nil {
 		return nil, err
 	}
 	if key == nil {
+		if recorder != nil {
+			keyID, _, _ := ParseServiceAccountKey(raw)
+			recorder.Record(ctx, keyID, addr, known)
+		}
 		if guard != nil && !guard.Failed(ctx, addr) {
 			return nil, ErrServiceAccountKeyFailures
 		}
@@ -113,17 +123,18 @@ func VerifyServiceAccountKey(ctx context.Context, lookup ServiceAccountKeyLookup
 }
 
 // resolveServiceAccountKey returns the stored key when raw names a key that is not revoked and carries its
-// secret, and nil when anything is wrong with it. A non-nil error means the database could not answer.
-func resolveServiceAccountKey(ctx context.Context, lookup ServiceAccountKeyLookup, raw string) (*domain.ServiceAccountKey, error) {
+// secret, and nil when anything is wrong with it; known is whether a stored key has the ID. A non-nil error
+// means the database could not answer.
+func resolveServiceAccountKey(ctx context.Context, lookup ServiceAccountKeyLookup, raw string) (key *domain.ServiceAccountKey, known bool, err error) {
 	keyID, secret, ok := ParseServiceAccountKey(raw)
 	if !ok || lookup == nil {
-		return nil, nil
+		return nil, false, nil
 	}
 	lookupCtx, cancel := context.WithTimeout(ctx, lookupTimeout)
 	defer cancel()
-	key, err := lookup.FindServiceAccountKeyByID(lookupCtx, keyID)
+	key, err = lookup.FindServiceAccountKeyByID(lookupCtx, keyID)
 	if storage.IsUnavailable(err) {
-		return nil, err
+		return nil, false, err
 	}
 	stored := dummySecretHash
 	if key != nil && err == nil {
@@ -131,7 +142,7 @@ func resolveServiceAccountKey(ctx context.Context, lookup ServiceAccountKeyLooku
 	}
 	verified := VerifyAccessKeySecret(secret, stored)
 	if key == nil || err != nil || !verified || key.IsRevoked() {
-		return nil, nil
+		return nil, key != nil && err == nil, nil
 	}
-	return key, nil
+	return key, true, nil
 }

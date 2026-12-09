@@ -263,3 +263,26 @@ func TestServiceAccountKeyWithoutAnAccountIDIsNoPrincipal(t *testing.T) {
 		t.Fatalf("principal %+v with no account id", got.principal)
 	}
 }
+
+type failedKeys struct{ records []string }
+
+func (f *failedKeys) Record(_ context.Context, keyID, _ string, known bool) {
+	f.records = append(f.records, keyID+map[bool]string{true: " known", false: " unknown"}[known])
+}
+
+func TestARefusedServiceAccountKeyIsAuditedLikeAnAccessKey(t *testing.T) {
+	accounts, key := newServiceAccountKeyFixture(t)
+	other, err := GenerateServiceAccountKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	audit := &failedKeys{}
+	chain := ExtractAuthWithServiceAccounts(&sessionLookup{stubLookup: &stubLookup{}}, nil, audit, accounts, on)(record(&seen{}))
+	serveSA(chain, bearer(key.KeyID+"."+other.Secret))
+	serveSA(chain, bearer(other.Raw))
+	serveSA(chain, bearer(key.Raw))
+	want := []string{key.KeyID + " known", other.KeyID + " unknown"}
+	if strings.Join(audit.records, ",") != strings.Join(want, ",") {
+		t.Fatalf("audited %v, want %v", audit.records, want)
+	}
+}

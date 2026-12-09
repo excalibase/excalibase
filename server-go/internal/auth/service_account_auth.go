@@ -27,7 +27,7 @@ func ExtractAuthWithServiceAccounts(lookup TokenLookup, guard FailureGuard, reco
 				viaUsers.ServeHTTP(w, r)
 				return
 			}
-			ctx, proceed := authenticateServiceAccount(w, r, accounts, guard, raw)
+			ctx, proceed := authenticateServiceAccount(w, r, accounts, guard, recorder, raw)
 			if proceed {
 				next.ServeHTTP(w, r.WithContext(ctx))
 			}
@@ -43,11 +43,12 @@ func serviceAccountBearer(r *http.Request) (string, bool) {
 }
 
 // authenticateServiceAccount judges the key the way an access key is judged: a key that does not verify
-// leaves the request unauthenticated and spends the network's shared failure budget.
-func authenticateServiceAccount(w http.ResponseWriter, r *http.Request, accounts ServiceAccountKeyLookup, guard FailureGuard, raw string) (context.Context, bool) {
+// leaves the request unauthenticated, is recorded like a refused access key, and spends the network's
+// shared failure budget.
+func authenticateServiceAccount(w http.ResponseWriter, r *http.Request, accounts ServiceAccountKeyLookup, guard FailureGuard, recorder FailedKeyRecorder, raw string) (context.Context, bool) {
 	ctx := r.Context()
 	addr := clientaddr.Network(clientaddr.FromRequest(r))
-	identity, err := VerifyServiceAccountKey(ctx, accounts, guard, addr, raw, time.Now())
+	identity, err := VerifyServiceAccountKeyRecorded(ctx, accounts, guard, recorder, addr, raw, time.Now())
 	switch {
 	case err == nil && identity.AccountID != "":
 		return WithServiceAccountPrincipal(ctx, *identity), true
