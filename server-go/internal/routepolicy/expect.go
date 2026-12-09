@@ -172,7 +172,7 @@ func expectAdmitted(row Row, p Principal) Expectation {
 	if platformAdminOutsider(row, p) {
 		return Deny404
 	}
-	if row.Discloses == Secret && p.ReadOnly {
+	if row.Discloses == Secret && p.ReadOnly && !outsiderOfTenant(row, p) {
 		return Deny403
 	}
 	if p.PlatformAdmin {
@@ -182,6 +182,13 @@ func expectAdmitted(row Row, p Principal) Expectation {
 		return Deny403
 	}
 	return expectTenant(row, p)
+}
+
+// outsiderOfTenant is a caller with no role in the org a tenant route is about. The live gates answer
+// that caller 404 before they look at what the token may do, so a secret route is no exception.
+func outsiderOfTenant(row Row, p Principal) bool {
+	tenant := row.Param == ParamProject || row.Param == ParamOrg
+	return tenant && row.Permission == "" && p.OrgRole == ""
 }
 
 // expectHidden is the outcome on a route only a platform admin's session may

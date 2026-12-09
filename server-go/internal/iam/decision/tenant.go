@@ -21,6 +21,9 @@ func decideTenant(in Input) Decision {
 	if !isMember(in.Grants, in.Resource) {
 		return deny(in, http.StatusNotFound, ReasonNotAMember)
 	}
+	if readOnlySecret(in) {
+		return deny(in, http.StatusForbidden, ReasonSecretForReadOnly)
+	}
 	if row.Action == "" {
 		return deny(in, http.StatusForbidden, ReasonNoAction)
 	}
