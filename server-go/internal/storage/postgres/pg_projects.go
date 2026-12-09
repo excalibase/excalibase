@@ -80,6 +80,25 @@ func (s *Store) ProjectsOfOrg(ctx context.Context, orgID string) ([]domain.Proje
 	return projects, rows.Err()
 }
 
+// DatabaseContainers maps every database to the container that holds it, in one read, for a list decided
+// by the container of each item.
+func (s *Store) DatabaseContainers(ctx context.Context) (map[string]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT project_id, container_id FROM database_instances WHERE container_id IS NOT NULL`)
+	if err != nil {
+		return nil, fmt.Errorf("read the containers of the databases: %w", err)
+	}
+	defer rows.Close()
+	containers := map[string]string{}
+	for rows.Next() {
+		var databaseID, containerID string
+		if err := rows.Scan(&databaseID, &containerID); err != nil {
+			return nil, fmt.Errorf("read the containers of the databases: %w", err)
+		}
+		containers[databaseID] = containerID
+	}
+	return containers, rows.Err()
+}
+
 // DatabasesInProject counts the database rows that point at a container.
 func (s *Store) DatabasesInProject(ctx context.Context, projectID string) (int, error) {
 	var count int

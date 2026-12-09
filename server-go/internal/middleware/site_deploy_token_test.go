@@ -9,7 +9,9 @@ import (
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
+	"github.com/excalibase/provisioning-poc/internal/authz"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/iam/policyctx"
 	"github.com/excalibase/provisioning-poc/internal/sites"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/excalibase/provisioning-poc/internal/testutil/fakestore"
@@ -313,5 +315,64 @@ func TestMemberStandingOfAMissingUser(t *testing.T) {
 	member, err := standing.Standing(context.Background(), "no-such-user", gateProject)
 	if err != nil || member.CanDeploy || member.Name != "" {
 		t.Fatalf("member %+v %v", member, err)
+	}
+}
+
+// Where policies have a say, a creator the role lets deploy is refused by a policy that denies site:Deploy, in
+// the standing Studio shows and in a git connection's; the role still holds, so it is a refusal of the use and
+// not a lost role. A policy that cannot be read is an error, never a refusal.
+func TestDeployTokenStandingFollowsThePoliciesToo(t *testing.T) {
+	policyOf := func(deny bool) policyctx.ProjectPolicyOf {
+		return func(_ context.Context, _, _ string, action authz.Action) (bool, error) {
+			return !(deny && action == authz.SiteDeploy), nil
+		}
+	}
+	for name, tc := range map[string]struct {
+		policy  policyctx.ProjectPolicyOf
+		refused bool
+		failure bool
+	}{
+		"no policy source":         {nil, false, false},
+		"the policy allows":        {policyOf(false), false, false},
+		"the policy denies deploy": {policyOf(true), true, false},
+		"the policy cannot be read": {func(context.Context, string, string, authz.Action) (bool, error) {
+			return false, policyctx.ErrUnreadable
+		}, false, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tokens, users := gateFixtures()
+			users.users[gateCreator] = &domain.User{ID: gateCreator, Role: "user", Active: true}
+			instances := fakestore.NewInstances()
+			instances.Create(&domain.DatabaseInstance{ProjectID: gateProject, OrgID: testOrg})
+			orgs := fakestore.NewOrgs()
+			orgs.AddMember(testOrg, gateCreator, domain.OrgRoleDeveloper)
+			standing := DeployTokenStanding{Users: users, Instances: instances, Orgs: orgs, Policy: tc.policy}
+			canDeploy, err := standing.CreatorCanDeploy(context.Background(), tokens.tokens[gateRawToken])
+			if tc.failure != (err != nil) || canDeploy != (!tc.refused && !tc.failure) {
+				t.Fatalf("creator standing = %v, %v", canDeploy, err)
+			}
+			member, err := standing.Standing(context.Background(), gateCreator, gateProject)
+			if tc.failure != (err != nil) || member.PolicyRefused != tc.refused || !member.CanDeploy {
+				t.Fatalf("member standing = %+v, %v", member, err)
+			}
+		})
+	}
+}
+
+// A creator who lost the role is a lost role, whatever the policies say or cannot say.
+func TestDeployTokenStandingARoleLostIsNotAPolicyRefusal(t *testing.T) {
+	tokens, users := gateFixtures()
+	users.users[gateCreator] = &domain.User{ID: gateCreator, Role: "user", Active: true}
+	instances := fakestore.NewInstances()
+	instances.Create(&domain.DatabaseInstance{ProjectID: gateProject, OrgID: testOrg})
+	policy := func(context.Context, string, string, authz.Action) (bool, error) {
+		return false, policyctx.ErrUnreadable
+	}
+	standing := DeployTokenStanding{Users: users, Instances: instances, Orgs: fakestore.NewOrgs(), Policy: policy}
+	if member, err := standing.Standing(context.Background(), gateCreator, gateProject); err != nil || member.CanDeploy || member.PolicyRefused {
+		t.Fatalf("member standing = %+v, %v; want a lost role", member, err)
+	}
+	if canDeploy, err := standing.CreatorCanDeploy(context.Background(), tokens.tokens[gateRawToken]); err != nil || canDeploy {
+		t.Fatalf("creator standing = %v, %v", canDeploy, err)
 	}
 }

@@ -9,7 +9,9 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/iam/decision"
 	"github.com/excalibase/provisioning-poc/internal/iam/membership"
+	"github.com/excalibase/provisioning-poc/internal/iam/policyctx"
 	"github.com/excalibase/provisioning-poc/internal/orgguard"
 	"github.com/excalibase/provisioning-poc/internal/routepolicy"
 	"github.com/excalibase/provisioning-poc/internal/storage"
@@ -138,6 +140,9 @@ type ProjectAccess struct {
 	// projectID is the path project this access was resolved for. A platform
 	// admin carries no Instance, so the deletion gate looks the row up by it.
 	projectID string
+	// policy is what the policies attached to the caller allow on this project while FEATURE_IAM is on;
+	// nil means they have no say, and the role decides alone. Where both speak, both must allow.
+	policy func(authz.Action) bool
 }
 
 // May reports whether the caller holds the action on the project. An
@@ -148,7 +153,44 @@ func (a *ProjectAccess) May(action authz.Action) bool {
 		return false
 	}
 	role, known := routepolicy.RoleFor(action)
-	return known && a.RoleAtLeast(role)
+	return known && a.RoleAtLeast(role) && a.PolicyAllows(action)
+}
+
+// PolicyAllows reports whether the policies attached to the caller allow the action on the project: always
+// while they have no say (FEATURE_IAM off, or a platform service credential), and never for an access that
+// did not resolve.
+func (a *ProjectAccess) PolicyAllows(action authz.Action) bool {
+	return a != nil && (a.PlatformAdmin || a.policy == nil || a.policy(action))
+}
+
+// HoldsRung reports whether the caller holds a whole rung of the role ladder: the role reaches it and,
+// where policies have a say, they allow every action on it or below that the id the caller used can name.
+// One denied action makes the rung not held, so a summary built on it can only understate what the caller may do.
+func (a *ProjectAccess) HoldsRung(minRole string) bool {
+	if a == nil || !a.RoleAtLeast(minRole) {
+		return false
+	}
+	if a.PlatformAdmin || a.policy == nil {
+		return true
+	}
+	for _, action := range authz.All() {
+		role, known := routepolicy.RoleFor(action)
+		if known && auth.OrgRoleAtLeast(minRole, role) && a.namesAction(action) && !a.policy(action) {
+			return false
+		}
+	}
+	return true
+}
+
+// namesAction is whether the id the access was reached by can name the action's resource at all: a database
+// id names the database's actions and not the creation of another, a container id the container's.
+func (a *ProjectAccess) namesAction(action authz.Action) bool {
+	project := decision.Resource{Name: "project/" + a.projectID}
+	if a.Instance != nil {
+		project.DatabaseKey = a.Instance.ProjectID
+	}
+	_, named := decision.ScopedName(project, action)
+	return named
 }
 
 // RoleAtLeast reports whether the caller holds at least minRole on the
@@ -163,7 +205,7 @@ func (a *ProjectAccess) RoleAtLeast(minRole string) bool {
 // MemberMay reports whether the caller's own membership holds the action.
 // Unlike May it gives a platform admin nothing for being one.
 func (a *ProjectAccess) MemberMay(action authz.Action) bool {
-	return a != nil && membership.GrantsOf(a.Member).Holds(action)
+	return a != nil && membership.GrantsOf(a.Member).Holds(action) && a.PolicyAllows(action)
 }
 
 // MemberRole is the caller's stored org role, empty when they are not a member.
@@ -204,6 +246,9 @@ func ProjectAccessFromContext(ctx context.Context) *ProjectAccess {
 // GetProjectInfo.
 func ResolveProjectAccess(ctx context.Context, user *domain.User, token *domain.AccessToken, projectID string, instStore storage.InstanceStore, orgStore storage.OrgStore) *ProjectAccess {
 	access, _ := resolveProjectAccess(ctx, user, token, projectID, instStore, orgStore, nil)
+	if access != nil && !access.PolicyAllows(authz.ProjectGet) {
+		return nil
+	}
 	return access
 }
 
@@ -253,6 +298,7 @@ func resolveProjectAccess(ctx context.Context, user *domain.User, token *domain.
 		return nil, nil
 	}
 	access.Member = member.Row
+	access.policy = policyctx.ProjectPolicy(ctx, user.ID, projectID)
 	return access, nil
 }
 

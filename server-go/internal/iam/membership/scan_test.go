@@ -46,10 +46,11 @@ var homeDirs = []string{"internal/iam/membership", "internal/testutil"}
 // stillOutside is every reader left, pinned: a new one fails the test, and so
 // does an entry that no longer matches code.
 var stillOutside = []reader{
-	{"internal/handler", "ProjectRightsHandler.Get", "RoleAtLeast", "asks the ProjectAccess the gate resolved, which asks membership; no store read"},
 	{"internal/handler", "OrgHandler.Routes", "ListOrgMembers", "names the route's own handler method, not a store read"},
 	{"internal/iam", "managedDocument", "RoleHolds", "builds the managed policy from the role table; reads no row"},
 	{"internal/middleware", "ProjectAccess.May", "RoleAtLeast", "calls the ProjectAccess own RoleAtLeast, which asks membership"},
+	{"internal/middleware", "ProjectAccess.HoldsRung", "RoleAtLeast", "calls the ProjectAccess own RoleAtLeast, which asks membership; no store read"},
+	{"internal/middleware", "ProjectAccess.HoldsRung", "OrgRoleAtLeast", "ranks the rung of each action over the role it is handed; no store read"},
 	{"internal/middleware", "gateProjectRole", "RoleAtLeast", "the route gate asks the resolved ProjectAccess"},
 	{"internal/routepolicy", "RoleHolds", "OrgRoleAtLeast", "the role ladder itself, over a role it is handed"},
 	{"internal/routepolicy", "expectTenant", "OrgRoleAtLeast", "route-table expectation over a stated role, not a stored one"},

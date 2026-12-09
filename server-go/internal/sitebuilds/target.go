@@ -18,7 +18,7 @@ type connected interface {
 const connectorGoneReason = "the member who connected this repository can no longer deploy this project"
 
 // checkConnector deactivates a connection whose connector lost the project or the developer rung,
-// and cancels its target's waiting builds; a repository is only ever read under its connector's sign-in.
+// and cancels its target's waiting builds. A policy that denies the deploy refuses this use and changes nothing stored; a repository is only ever read under its connector's sign-in.
 func (s *Service) checkConnector(ctx context.Context, connection connected) error {
 	source := connection.source()
 	if source.InactiveReason != "" {
@@ -32,6 +32,9 @@ func (s *Service) checkConnector(ctx context.Context, connection connected) erro
 		return fmt.Errorf("read the connector's role: %w", err)
 	}
 	source.ConnectedByName = standing.Name
+	if standing.CanDeploy && standing.PolicyRefused {
+		return ErrConnectionInactive
+	}
 	if standing.CanDeploy {
 		return nil
 	}
@@ -54,7 +57,7 @@ func (s *Service) mayConnect(ctx context.Context, userID, projectID string) erro
 	if err != nil {
 		return fmt.Errorf("read the connector's role: %w", err)
 	}
-	if !standing.CanDeploy {
+	if !standing.CanDeploy || standing.PolicyRefused {
 		return ErrNotDeveloper
 	}
 	return nil

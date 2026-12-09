@@ -22,7 +22,7 @@ type harness struct {
 }
 
 func newHarness() *harness {
-	h := &harness{store: newFakeStore(), secrets: newFakeSecrets(), standing: &fakeStanding{lost: map[string]bool{}}, clock: now}
+	h := &harness{store: newFakeStore(), secrets: newFakeSecrets(), standing: &fakeStanding{lost: map[string]bool{}, refused: map[string]bool{}}, clock: now}
 	h.svc = NewService(h.store, h.secrets, h.standing, fakeBuckets{project + "/photos": true, project + "/backups": true})
 	h.svc.now = func() time.Time { return h.clock }
 	return h
@@ -219,6 +219,34 @@ func TestResolve_KeyIsRevokedWhenItsCreatorLosesStanding(t *testing.T) {
 	h.standing.lost = map[string]bool{}
 	if _, _, err := h.svc.Resolve(context.Background(), key.AccessKeyID); !errors.Is(err, ErrUnknownKey) {
 		t.Fatal("regaining the role does not bring a revoked key back")
+	}
+}
+
+// A policy that denies the creator the storage action refuses the key's use and revokes nothing: the key and
+// its secret stay, so lifting the deny brings it back. A policy that could not be read is an error, not a refusal.
+func TestResolve_APolicyRefusesTheUseAndRevokesNothing(t *testing.T) {
+	h := newHarness()
+	_, key, _ := h.svc.Create(context.Background(), readWrite())
+	h.standing.refused["user-dev@"+project] = true
+	if _, _, err := h.svc.Resolve(context.Background(), key.AccessKeyID); !errors.Is(err, ErrUnknownKey) {
+		t.Fatalf("err = %v", err)
+	}
+	if len(h.store.keys) != 1 || len(h.secrets.secrets) != 1 {
+		t.Fatal("a policy refusal must not delete the key or its secret")
+	}
+	h.standing.refused = map[string]bool{}
+	if _, _, err := h.svc.Resolve(context.Background(), key.AccessKeyID); err != nil {
+		t.Fatalf("lifting the deny did not bring the key back: %v", err)
+	}
+}
+
+func TestList_APolicyRefusalKeepsTheKeyListedAndStored(t *testing.T) {
+	h := newHarness()
+	_, key, _ := h.svc.Create(context.Background(), readWrite())
+	h.standing.refused["user-dev@"+project] = true
+	listed, err := h.svc.List(context.Background(), project)
+	if err != nil || len(listed) != 1 || listed[0].ID != key.ID || len(h.store.keys) != 1 || len(h.secrets.secrets) != 1 {
+		t.Fatalf("listed %v, %v; stored %d keys %d secrets", listed, err, len(h.store.keys), len(h.secrets.secrets))
 	}
 }
 

@@ -5,18 +5,28 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/authz"
 	"github.com/excalibase/provisioning-poc/internal/iam/membership"
+	"github.com/excalibase/provisioning-poc/internal/iam/policyctx"
 )
 
 type orgMemberLookup interface{ membership.Getter }
 
+// orgResource is the org itself, as a policy names it.
+const orgResource = "org"
+
 // mayInOrg reports whether the user belongs to the org and whether the role
-// they hold there holds the action. A failed lookup reads as no membership.
+// they hold there holds the action on the org. A failed lookup reads as no
+// membership. Where policies have a say (FEATURE_IAM), they must allow it too.
 func mayInOrg(ctx context.Context, members orgMemberLookup, orgID, userID string, action authz.Action) (member, may bool) {
+	return mayInOrgOn(ctx, members, orgID, orgResource, userID, action)
+}
+
+// mayInOrgOn is mayInOrg for an action on one resource of the org: the org, or a project of it.
+func mayInOrgOn(ctx context.Context, members orgMemberLookup, orgID, resource, userID string, action authz.Action) (member, may bool) {
 	found, err := membership.Of(ctx, members, orgID, userID)
 	if err != nil || found == nil {
 		return false, false
 	}
-	return true, found.Holds(action)
+	return true, found.Holds(action) && policyctx.Allows(ctx, userID, orgID, resource, action)
 }
 
 // orgIDsOf is the set of orgs the user belongs to. A failed lookup is an empty

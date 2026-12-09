@@ -73,9 +73,13 @@ type MembershipChecker interface {
 	Standing(ctx context.Context, userID, projectID string) (MemberStanding, error)
 }
 
+// MemberStanding is what a member may still do. CanDeploy is the role alone: losing it is what
+// deactivates a connection. PolicyRefused is a policy that denies the deploy while the role holds, which
+// refuses the use and changes nothing stored.
 type MemberStanding struct {
-	Name      string
-	CanDeploy bool
+	Name          string
+	CanDeploy     bool
+	PolicyRefused bool
 }
 
 // noNudge serves until a dispatcher registers; its next poll finds the build anyway.
