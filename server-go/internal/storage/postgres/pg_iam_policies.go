@@ -32,9 +32,10 @@ const (
 	getPolicySQL = `SELECT id, org_id, name, document, version, has_deny, COALESCE(created_by, ''), created_at, updated_at
 		FROM iam_policies WHERE id = $1 AND org_id = $2`
 	lockPolicyForDeleteSQL = `SELECT 1 FROM iam_policies WHERE id = $1 AND org_id = $2 FOR UPDATE`
-	policyIsAttachedSQL    = `SELECT EXISTS (SELECT 1 FROM iam_attachments WHERE custom_policy_id = $1 AND org_id = $2)`
-	deletePolicySQL        = `DELETE FROM iam_policies WHERE id = $1 AND org_id = $2`
-	listPoliciesSQL        = `SELECT id, org_id, name, document, version, has_deny, COALESCE(created_by, ''), created_at, updated_at
+	policyIsAttachedSQL    = `SELECT EXISTS (SELECT 1 FROM iam_attachments WHERE custom_policy_id = $1 AND org_id = $2)
+		OR EXISTS (SELECT 1 FROM iam_service_account_attachments WHERE custom_policy_id = $1 AND org_id = $2)`
+	deletePolicySQL = `DELETE FROM iam_policies WHERE id = $1 AND org_id = $2`
+	listPoliciesSQL = `SELECT id, org_id, name, document, version, has_deny, COALESCE(created_by, ''), created_at, updated_at
 		FROM iam_policies WHERE org_id = $1 ORDER BY name`
 )
 

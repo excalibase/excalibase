@@ -20,6 +20,7 @@ const (
 	lockUserSQL      = `SELECT 1 FROM users WHERE id = $1 FOR KEY SHARE`
 	personLockKeySQL = `SELECT hashtext($1)`
 	lockPersonSQL    = `SELECT pg_advisory_xact_lock($1, hashtext($2))`
+	lockAccountSQL   = `SELECT 1 FROM service_accounts WHERE id = $1 AND org_id = $2 FOR KEY SHARE`
 	lockPolicySQL    = `SELECT has_deny, version, document FROM iam_policies WHERE id = $1 AND org_id = $2 FOR KEY SHARE`
 )
 
@@ -29,6 +30,8 @@ type changeScope struct {
 	orgID, actorID, targetID, orgLockSQL string
 	// alsoPeople are further people whose state the write reads, locked in the same key order as the rest.
 	alsoPeople []string
+	// accountID is the service account a write changes: it must exist in the org.
+	accountID string
 }
 
 // lockedChange is what the locks protect: who answers for the org, the owners' and the people's member
@@ -40,7 +43,8 @@ type lockedChange struct {
 }
 
 // lockForChange takes the locks of every IAM write in one fixed order, so none waits in a cycle: the
-// org, the users (key share, so a delete of any waits for this), the advisory locks of the actor and the
+// org, the users (key share, so a delete of any waits for this), the service account being changed (key
+// share, so its delete waits too), the advisory locks of the actor and the
 // target in key order, then every owner row and the actor's and target's rows in user id order. A writer
 // of a member row takes the same advisory lock in a trigger, before it inserts.
 func lockForChange(ctx context.Context, tx *sql.Tx, scope changeScope) (lockedChange, error) {
@@ -50,6 +54,9 @@ func lockForChange(ctx context.Context, tx *sql.Tx, scope changeScope) (lockedCh
 	}
 	people := distinctPeople(append([]string{scope.actorID, scope.targetID}, scope.alsoPeople...)...)
 	if err := lockUsers(ctx, tx, scope); err != nil {
+		return locked, err
+	}
+	if err := lockAccount(ctx, tx, scope); err != nil {
 		return locked, err
 	}
 	if err := lockPeople(ctx, tx, scope.orgID, people); err != nil {
@@ -85,6 +92,18 @@ func lockUsers(ctx context.Context, tx *sql.Tx, scope changeScope) error {
 	}
 	err := tx.QueryRowContext(ctx, lockUserSQL, scope.actorID).Scan(&present)
 	return notFoundAs(err, storage.ErrActorNotAllowed)
+}
+
+// lockAccount share-locks the service account a write changes, so a delete of it waits for the write and a
+// write that comes after a delete finds no account. Every IAM write already queues on the owner rows, so
+// writes need no further lock among themselves; only the delete of the account is outside that queue.
+func lockAccount(ctx context.Context, tx *sql.Tx, scope changeScope) error {
+	if scope.accountID == "" {
+		return nil
+	}
+	var present int
+	err := tx.QueryRowContext(ctx, lockAccountSQL, scope.accountID, scope.orgID).Scan(&present)
+	return notFoundAs(err, storage.ErrServiceAccountNotFound)
 }
 
 // lockPeople takes each person's advisory lock, lowest key first. Two people who share a key wait on one
