@@ -35,3 +35,10 @@ func TestRefuseUnsafeScript_ASingleConcurrentIndexBuildIsAllowed(t *testing.T) {
 		t.Error("a concurrent build inside a longer script must be refused")
 	}
 }
+
+func TestRefuseUnsafeScript_AVersionedConcurrentBuildMayNotSkipAnExistingIndex(t *testing.T) {
+	err := refuseUnsafeScript("V7", "CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS u ON t (email)")
+	if !errors.Is(err, ErrMigrationInvalid) || !strings.Contains(err.Error(), "IF NOT EXISTS") {
+		t.Fatalf("err = %v", err)
+	}
+}

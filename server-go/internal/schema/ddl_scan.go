@@ -18,7 +18,17 @@ func HasTransactionControl(script string) bool {
 
 // IsSingleConcurrentStatement is a script that is one concurrent index build, drop or reindex: the one kind of
 // statement Postgres will not run in a transaction block that a migration may still run, on its own.
-func IsSingleConcurrentStatement(script string) bool { return isSingleConcurrentStatement(script) }
+func IsSingleConcurrentStatement(script string) bool {
+	found := scanScript(script)
+	return found.statements == 1 && found.concurrentBuild && isSingleConcurrentStatement(script)
+}
+
+// ConcurrentBuildIfNotExists is a concurrent build that would skip an index of the same name, even an invalid one
+// a failed build left behind.
+func ConcurrentBuildIfNotExists(script string) bool {
+	found := scanScript(script)
+	return found.concurrentBuild && found.ifNotExists
+}
 
 // OutsideTransaction names the first statement of a script that Postgres will not run inside a transaction block
 // (CONCURRENTLY builds, VACUUM, CREATE or DROP DATABASE or TABLESPACE, ALTER SYSTEM, REINDEX DATABASE or SYSTEM),
@@ -30,6 +40,9 @@ func OutsideTransaction(script string) string {
 type scriptFindings struct {
 	transactionControl bool
 	outsideTransaction string
+	statements         int
+	concurrentBuild    bool
+	ifNotExists        bool
 }
 
 // statementHead is the first words of the statement being read, enough to tell what kind it is.
@@ -152,6 +165,9 @@ func (scan *scriptScan) word(word string) {
 	}
 	word = strings.ToLower(word)
 	position := len(scan.head)
+	if position == 0 {
+		scan.found.statements++
+	}
 	scan.head = scan.head.add(word)
 	defer func() { scan.previous = word }()
 	switch {
@@ -164,6 +180,12 @@ func (scan *scriptScan) word(word string) {
 	}
 	if scan.found.outsideTransaction == "" && position < 2 {
 		scan.found.outsideTransaction = scan.head.outsideTransaction()
+	}
+	if word == "exists" && scan.previous == "not" && scan.head[0] == wordCreate {
+		scan.found.ifNotExists = true
+	}
+	if word == "concurrently" && scan.head.buildsConcurrently() {
+		scan.found.concurrentBuild = true
 	}
 	if word == "concurrently" && scan.found.outsideTransaction == "" && scan.head.buildsConcurrently() {
 		scan.found.outsideTransaction = "CONCURRENTLY"

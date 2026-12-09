@@ -59,3 +59,26 @@ func TestOutsideTransaction(t *testing.T) {
 		}
 	}
 }
+
+func TestIsSingleConcurrentStatementUsesTheScanner(t *testing.T) {
+	for script, want := range map[string]bool{
+		"CREATE INDEX CONCURRENTLY i ON t (a)":                                             true,
+		"create unique index concurrently u on t (email);":                                 true,
+		`REFRESH MATERIALIZED VIEW CONCURRENTLY "mv--x"; ALTER TABLE big ADD COLUMN c int`: false,
+		"REFRESH MATERIALIZED VIEW CONCURRENTLY v":                                         false,
+		"CREATE INDEX CONCURRENTLY i ON t (a); SELECT 1":                                   false,
+	} {
+		if got := IsSingleConcurrentStatement(script); got != want {
+			t.Errorf("%q: got %v want %v", script, got, want)
+		}
+	}
+}
+
+func TestConcurrentBuildIfNotExists(t *testing.T) {
+	if !ConcurrentBuildIfNotExists("CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS u ON t (email)") {
+		t.Error("IF NOT EXISTS on a concurrent build must be seen")
+	}
+	if ConcurrentBuildIfNotExists("CREATE INDEX CONCURRENTLY u ON t (email)") {
+		t.Error("a plain concurrent build has no IF NOT EXISTS")
+	}
+}
