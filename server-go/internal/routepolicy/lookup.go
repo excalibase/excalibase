@@ -19,7 +19,13 @@ var (
 	lookupRouter *chi.Mux
 )
 
-type matchedRowKey struct{}
+type matchedKey struct{}
+
+// Match is the row a request reaches and the path parameters chi read for it.
+type Match struct {
+	Row    Row
+	Params map[string]string
+}
 
 func buildLookup() {
 	index, err := Index()
@@ -29,8 +35,8 @@ func buildLookup() {
 	router := chi.NewRouter()
 	for key, row := range index {
 		router.Method(key.Method, key.Pattern, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-			if matched, ok := r.Context().Value(matchedRowKey{}).(*Row); ok {
-				*matched = row
+			if matched, ok := r.Context().Value(matchedKey{}).(*Match); ok {
+				matched.Row, matched.Params = row, paramsOf(r)
 			}
 		}))
 	}
@@ -40,20 +46,36 @@ func buildLookup() {
 // Lookup finds the row of the route a request reaches. Unknown routes are
 // reported as such; a caller deciding access treats that as a refusal.
 func Lookup(method, path string) (Row, bool) {
+	match, ok := LookupMatch(method, path)
+	return match.Row, ok
+}
+
+// LookupMatch is Lookup that also returns the path parameters, read by the
+// same matcher that chose the row. The map is the caller's own.
+func LookupMatch(method, path string) (Match, bool) {
 	lookupOnce.Do(buildLookup)
-	if row, ok := lookupExact(method, path); ok || strings.HasSuffix(path, "/") {
-		return row, ok
+	if match, ok := lookupExact(method, path); ok || strings.HasSuffix(path, "/") {
+		return match, ok
 	}
 	// A subtree's root is served with and without its slash.
 	return lookupExact(method, path+"/")
 }
 
-func lookupExact(method, path string) (Row, bool) {
-	var matched Row
-	ctx := context.WithValue(context.Background(), matchedRowKey{}, &matched)
+func lookupExact(method, path string) (Match, bool) {
+	var matched Match
+	ctx := context.WithValue(context.Background(), matchedKey{}, &matched)
 	request := (&http.Request{Method: method, URL: &url.URL{Path: path}, Header: http.Header{}}).WithContext(ctx)
 	lookupRouter.ServeHTTP(discardResponse{}, request)
-	return matched, matched.Pattern != ""
+	return matched, matched.Row.Pattern != ""
+}
+
+func paramsOf(r *http.Request) map[string]string {
+	routeContext := chi.RouteContext(r.Context())
+	params := make(map[string]string, len(routeContext.URLParams.Keys))
+	for i, key := range routeContext.URLParams.Keys {
+		params[key] = routeContext.URLParams.Values[i]
+	}
+	return params
 }
 
 // discardResponse swallows what chi writes for an unmatched route.
