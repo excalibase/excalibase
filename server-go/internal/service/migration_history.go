@@ -53,16 +53,22 @@ func NewMigrationHistory(table MigrationHistoryStore, legacyRoot string) *Migrat
 // Record gives record the first free id at or after now and stores it without ever
 // replacing another record. Ids are mig-<yyyymmdd-hhmmss>-<nanoseconds, 9 digits>, so id order is
 // application order, and second-precision ids written before EXC-605 still sort by their time.
+// A record that already holds an id is a retry: when that id is stored and is this very record,
+// the earlier save landed and nothing more is written. A failed save leaves the id on the record
+// for that retry; the caller clears it when it gives up.
 func (h *MigrationHistory) Record(ctx context.Context, now time.Time, record *domain.MigrationRecord) error {
+	if record.ID != "" {
+		if saved, err := h.retrySave(ctx, record); err != nil || saved {
+			return err
+		}
+	}
 	stamp := now.Format("20060102-150405")
 	nanos := now.Nanosecond()
 	for attempt := 0; attempt < maxIDAttempts; attempt++ {
 		record.ID = fmt.Sprintf("mig-%s-%09d", stamp, nanos+attempt)
 		inserted, err := h.table.Insert(ctx, *record)
 		if err != nil {
-			id := record.ID
-			record.ID = ""
-			return fmt.Errorf("save migration record %s: %w", id, err)
+			return fmt.Errorf("save migration record %s: %w", record.ID, err)
 		}
 		if inserted {
 			return nil
@@ -70,6 +76,29 @@ func (h *MigrationHistory) Record(ctx context.Context, now time.Time, record *do
 	}
 	record.ID = ""
 	return fmt.Errorf("no free migration id at %s", stamp)
+}
+
+// retrySave stores record under the id it holds, and says whether it is stored: false means the id is another record's.
+func (h *MigrationHistory) retrySave(ctx context.Context, record *domain.MigrationRecord) (bool, error) {
+	inserted, err := h.table.Insert(ctx, *record)
+	if err != nil {
+		return false, fmt.Errorf("save migration record %s: %w", record.ID, err)
+	}
+	return inserted || h.alreadySaved(ctx, record), nil
+}
+
+// alreadySaved is whether the table holds record under its own id, with the same version, checksum and status.
+func (h *MigrationHistory) alreadySaved(ctx context.Context, record *domain.MigrationRecord) bool {
+	rows, err := h.table.List(ctx, record.ProjectID)
+	if err != nil {
+		return false
+	}
+	for _, row := range rows {
+		if row.ID == record.ID {
+			return row.Version == record.Version && row.Checksum == record.Checksum && row.Status == record.Status
+		}
+	}
+	return false
 }
 
 // List is the table's records and the legacy files', once per id (the table's copy wins), in id order.

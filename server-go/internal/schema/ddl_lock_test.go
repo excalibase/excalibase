@@ -320,14 +320,53 @@ func TestHasTransactionControl(t *testing.T) {
 		"START TRANSACTION; SELECT 1":                 true,
 		"ABORT":                                       true,
 		"RELEASE SAVEPOINT s":                         true,
+		"/* a */ -- b\n COMMIT":                       true,
 		"SELECT CASE WHEN a THEN 1 ELSE 2 END FROM t": false,
 		"INSERT INTO t VALUES ('commit; begin')":      false,
 		"-- commit;\nCREATE TABLE a (id int)":         false,
 		"CREATE FUNCTION f() RETURNS int AS $$ BEGIN RETURN 1; END; $$ LANGUAGE plpgsql": false,
 		"CREATE TABLE endings (begin_at int)":                                            false,
+		"DO $body$ BEGIN PERFORM 1; COMMIT; END $body$":                                  false,
 	} {
 		if got := HasTransactionControl(script); got != want {
 			t.Errorf("%q: got %v want %v", script, got, want)
+		}
+	}
+}
+
+// Postgres reads a script once, left to right, so a quote inside a dollar body, an identifier or an
+// E-string must not open a string that swallows a real COMMIT.
+func TestHasTransactionControlLexesLikePostgres(t *testing.T) {
+	for name, tc := range map[string]struct {
+		script string
+		want   bool
+	}{
+		"quote inside a dollar body":       {"COMMENT ON TABLE t IS $$it's$$; COMMIT; COMMENT ON COLUMN t.a IS 'x';", true},
+		"quote inside an identifier":       {`CREATE TABLE "it's" (id int); COMMIT; SELECT 'x'`, true},
+		"escaped quote in an E-string":     {`SELECT E'a\'b'; COMMIT; SELECT 'c'`, true},
+		"lowercase e-string":               {`select e'a\'b'; commit; select 'c'`, true},
+		"backslash ends a plain string":    {`SELECT 'a\'; COMMIT; SELECT 'c'`, true},
+		"doubled quote in a string":        {`SELECT 'it''s'; COMMIT`, true},
+		"doubled quote in an identifier":   {`CREATE TABLE "a""b" (id int); COMMIT`, true},
+		"commit after a nested comment":    {"/* a /* b */ c */ COMMIT", true},
+		"tagged dollar body":               {"SELECT $a$ ; $$ ; $a$; COMMIT", true},
+		"dollar sign inside an identifier": {"SELECT a$b$c; COMMIT", true},
+		"parameter is not a dollar quote":  {"SELECT $1; COMMIT; SELECT $2", true},
+		"commit hidden in nested comment":  {"/* a /* b */ ; commit; */ SELECT 1", false},
+		"semicolon in a quoted identifier": {`CREATE TABLE "x;commit" (id int)`, false},
+		"commit text in a dollar body":     {"SELECT $$ ; commit; $$", false},
+		"commit text in an E-string":       {`SELECT E'\'; commit; '`, false},
+		"unclosed dollar body":             {"SELECT $$ ; commit", false},
+		"sql-standard function body": {
+			"CREATE FUNCTION f() RETURNS int LANGUAGE sql BEGIN ATOMIC SELECT 1; END;", false},
+		"atomic body then commit": {
+			"CREATE FUNCTION f() RETURNS int LANGUAGE sql BEGIN ATOMIC SELECT 1; SELECT 2; END; COMMIT", true},
+		"atomic body with case": {
+			"CREATE PROCEDURE p() LANGUAGE sql BEGIN ATOMIC SELECT CASE WHEN true THEN 1 END; END; SELECT 1", false},
+		"end with no atomic body": {"SELECT 1; END", true},
+	} {
+		if got := HasTransactionControl(tc.script); got != tc.want {
+			t.Errorf("%s: %q: got %v want %v", name, tc.script, got, tc.want)
 		}
 	}
 }

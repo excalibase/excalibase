@@ -34,6 +34,8 @@ const (
 	releaseLockBudget = 5 * time.Second
 	recordAttempts    = 4
 	recordWait        = 200 * time.Millisecond
+	// recordAttemptTimeout bounds one save of the record while the migration lock is held.
+	recordAttemptTimeout = 10 * time.Second
 )
 
 // migrationChecksum is the SHA-256 of the script. Records kept before EXC-266 hold its first 8 hex digits.

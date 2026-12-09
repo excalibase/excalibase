@@ -25,6 +25,7 @@ type MigrationService struct {
 	now           func() time.Time
 	queueWait     time.Duration
 	recordBackoff time.Duration
+	recordTimeout time.Duration
 	locks         schema.LockPolicy
 	// offersBackfill says whether the batched backfill is on, so advice only offers what can be used (EXC-973); optional.
 	offersBackfill func() bool
@@ -56,6 +57,7 @@ func NewMigrationService(store storage.InstanceStore, vault vaultclient.VaultCli
 		now:           time.Now,
 		queueWait:     migrationQueueWait,
 		recordBackoff: recordWait,
+		recordTimeout: recordAttemptTimeout,
 		locks:         schema.DefaultLockPolicy(),
 		overrides: dsnOverrides{
 			host:    os.Getenv("SCHEMA_DB_HOST"),
@@ -178,20 +180,29 @@ func (s *MigrationService) ApplyMigration(ctx context.Context, projectID string,
 	return record, nil
 }
 
-// recordWithRetry saves the record on a context the caller cannot cancel, a few times with a growing wait: it runs
-// under the migration lock, and a migration that ran must not be left out of the history.
+// recordWithRetry saves the record on a context the caller cannot cancel, a few times with a growing wait, each
+// attempt within its own timeout: it runs under the migration lock, and a migration that ran must not be left out of
+// the history. A retry keeps the id of the attempt before it, so a save whose reply was lost is not written twice.
 func (s *MigrationService) recordWithRetry(ctx context.Context, now time.Time, record *domain.MigrationRecord) error {
 	detached := context.WithoutCancel(ctx)
 	wait := s.recordBackoff
 	var err error
 	for attempt := 0; attempt < recordAttempts; attempt++ {
-		if err = s.history.Record(detached, now, record); err == nil {
+		err = s.recordOnce(detached, now, record)
+		if err == nil {
 			return nil
 		}
 		time.Sleep(wait)
 		wait *= 2
 	}
+	record.ID = ""
 	return err
+}
+
+func (s *MigrationService) recordOnce(detached context.Context, now time.Time, record *domain.MigrationRecord) error {
+	attemptCtx, cancel := context.WithTimeout(detached, s.recordTimeout)
+	defer cancel()
+	return s.history.Record(attemptCtx, now, record)
 }
 
 func settleRecord(record *domain.MigrationRecord, execErr error, now time.Time) {
