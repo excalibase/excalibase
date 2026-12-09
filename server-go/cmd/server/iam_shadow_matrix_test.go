@@ -131,10 +131,23 @@ var knownShadowMismatches = map[string]string{
 		"No client sends a database id to this route; one that did would be counted here.",
 }
 
-func knownRowOf(cell string) (row string, known bool) {
-	row, _, _ = strings.Cut(cell, " as ")
-	_, known = knownShadowMismatches[row]
-	return row, known
+// knownShadowMismatchCount pins how many cells each known row explains, so a new one fails.
+var knownShadowMismatchCount = map[string]int{"POST /api/projects/{projectId}/databases": 7}
+
+// knownDirections is how the decision's refusal (404) shows against each live answer of a known row: a
+// role refusal (403) is another status, a handler's conflict (409) reads as the route allowing.
+var knownDirections = map[int]shadow.Direction{
+	http.StatusForbidden: shadow.DirectionStatusDiffers,
+	http.StatusConflict:  shadow.DirectionDecisionRefuses,
+}
+
+// knownRowOf is the row of a mismatch the table explains, and only in the way it explains it: the decision
+// refusing what the route refuses with 403 or 409. A live 2xx there, or the decision allowing, is not known.
+func knownRowOf(finding shadowFinding) (row string, known bool) {
+	row, _, _ = strings.Cut(finding.cell, " as ")
+	_, listed := knownShadowMismatches[row]
+	direction, status := knownDirections[finding.result.RealStatus]
+	return row, listed && status && finding.result.Direction == direction && finding.result.Decision != 0
 }
 
 // shadowRun drives rows x principals, the cells the table asserts, and sorts
@@ -167,7 +180,7 @@ func (run *shadowRun) judge(cell, body string, results []shadow.Result) {
 }
 
 func (run *shadowRun) record(finding shadowFinding) {
-	if row, known := knownRowOf(finding.cell); known {
+	if row, known := knownRowOf(finding); known {
 		run.known[row]++
 		return
 	}
@@ -212,12 +225,15 @@ func TestRoutePolicyMatrixHasNoShadowMismatch(t *testing.T) {
 		t.Errorf("%s", finding)
 	}
 	for row := range knownShadowMismatches {
-		if run.known[row] == 0 {
-			t.Errorf("%s no longer differs; drop it from knownShadowMismatches", row)
+		if run.known[row] != knownShadowMismatchCount[row] {
+			t.Errorf("%s differs in %d cells, want %d; a new one is not known", row, run.known[row], knownShadowMismatchCount[row])
 		}
 	}
 	if run.compared < 1000 {
 		t.Errorf("only %d requests were compared; the matrix did not drive the shadow check", run.compared)
+	}
+	if skipped := run.skipped[shadow.KindSkippedBodyOrg]; skipped != 0 {
+		t.Errorf("%d requests that name their org in the body were skipped; the handler reports it (orgreport)", skipped)
 	}
 }
 

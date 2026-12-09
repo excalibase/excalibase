@@ -175,10 +175,10 @@ func TestEvaluateOfABodyOrgRowChecksTheNamedOrg(t *testing.T) {
 	if got := decide("DeveloperAccess", testOrg); got.Allowed || got.Status != http.StatusForbidden {
 		t.Errorf("developer: %+v", got)
 	}
-	if got := decide("OwnerAccess", "org-b"); got.Allowed || got.Status != http.StatusNotFound {
+	if got := decide("OwnerAccess", "org-b"); got.Allowed || got.Status != http.StatusForbidden {
 		t.Errorf("an org the caller is not in: %+v", got)
 	}
-	if got := decide("OwnerAccess", "org-nope"); got.Allowed || got.Reason != ReasonUnresolved {
+	if got := decide("OwnerAccess", "org-nope"); got.Allowed || got.Reason != ReasonUnresolved || got.Status != http.StatusForbidden {
 		t.Errorf("an org that does not exist: %+v", got)
 	}
 }

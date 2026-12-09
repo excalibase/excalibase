@@ -172,7 +172,7 @@ func expectAdmitted(row Row, p Principal) Expectation {
 	if platformAdminOutsider(row, p) {
 		return Deny404
 	}
-	if row.Discloses == Secret && p.ReadOnly {
+	if row.Discloses == Secret && p.ReadOnly && !namesTenantRole(row) {
 		return Deny403
 	}
 	if p.PlatformAdmin {
@@ -182,6 +182,12 @@ func expectAdmitted(row Row, p Principal) Expectation {
 		return Deny403
 	}
 	return expectTenant(row, p)
+}
+
+// namesTenantRole is a tenant route that no platform permission stands in for: the caller meets the
+// membership rung first there, and expectTenant refuses a secret to a read-only credential after it.
+func namesTenantRole(row Row) bool {
+	return (row.Param == ParamProject || row.Param == ParamOrg) && row.Permission == ""
 }
 
 // expectHidden is the outcome on a route only a platform admin's session may
@@ -225,6 +231,9 @@ func expectTenant(row Row, p Principal) Expectation {
 		}
 	default:
 		return Allow
+	}
+	if row.Discloses == Secret && p.ReadOnly {
+		return Deny403
 	}
 	if row.MinRole != "" && !auth.OrgRoleAtLeast(p.OrgRole, row.MinRole) {
 		return Deny403
