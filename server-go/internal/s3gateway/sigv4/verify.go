@@ -51,11 +51,13 @@ const (
 // there is none, or another error when it cannot tell.
 type SecretLookup func(ctx context.Context, accessKeyID string) (string, error)
 
-// Verifier checks header-signed SigV4 requests.
+// Verifier checks header-signed SigV4 requests. Authenticate decides whether
+// the signature is the key's: in process from a secret, or by asking the
+// control plane, which alone holds secrets.
 type Verifier struct {
-	Lookup  SecretLookup
-	Now     func() time.Time
-	MaxSkew time.Duration
+	Authenticate Authenticator
+	Now          func() time.Time
+	MaxSkew      time.Duration
 }
 
 // Auth is a verified request: who signed it, and what the body must be read
@@ -69,6 +71,8 @@ type Auth struct {
 	scope       string
 	amzDate     string
 	seed        string
+	// Principal is what the Authenticator knew about the key.
+	Principal any
 }
 
 type authorization struct {
@@ -131,13 +135,6 @@ func (v *Verifier) checkSkew(signedAt time.Time) error {
 }
 
 func (v *Verifier) checkSignature(r *http.Request, parsed authorization, mode PayloadMode, payloadHash, amzDate string) (*Auth, error) {
-	secret, err := v.Lookup(r.Context(), parsed.accessKeyID)
-	if errors.Is(err, ErrUnknownKey) {
-		return nil, errDenied()
-	}
-	if err != nil {
-		return nil, s3Error(http.StatusServiceUnavailable, "ServiceUnavailable", "please retry the request later")
-	}
 	query, ok := canonicalQuery(r.URL.RawQuery)
 	if !ok {
 		return nil, errInvalidRequest("the query string is not valid percent-encoding")
@@ -150,20 +147,27 @@ func (v *Verifier) checkSignature(r *http.Request, parsed authorization, mode Pa
 		strings.Join(parsed.signedHeaders, ";"),
 		payloadHash,
 	}, "\n")
-	scope := strings.Join([]string{parsed.scopeDate, parsed.region, scopeService, scopeTerminal}, "/")
-	stringToSign := strings.Join([]string{algorithm, amzDate, scope, sha256Hex([]byte(canonical))}, "\n")
-	key := signingKey(secret, parsed.scopeDate, parsed.region)
-	if !signatureMatches(parsed.signature, hmacSHA256(key, []byte(stringToSign))) {
-		return nil, errDenied()
+	check := Check{
+		AccessKeyID: parsed.accessKeyID, ScopeDate: parsed.scopeDate, Region: parsed.region,
+		AmzDate: amzDate, CanonicalRequest: canonical, Signature: parsed.signature,
+	}
+	grant, err := v.Authenticate(r.Context(), check)
+	var s3err *Error
+	switch {
+	case errors.As(err, &s3err):
+		return nil, s3err
+	case err != nil:
+		return nil, s3Error(http.StatusServiceUnavailable, "ServiceUnavailable", "please retry the request later")
 	}
 	return &Auth{
 		AccessKeyID: parsed.accessKeyID,
 		Payload:     mode,
 		payloadHash: payloadHash,
-		signingKey:  key,
-		scope:       scope,
+		signingKey:  grant.SigningKey,
+		scope:       check.scope(),
 		amzDate:     amzDate,
 		seed:        parsed.signature,
+		Principal:   grant.Principal,
 	}, nil
 }
 

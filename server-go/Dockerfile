@@ -17,6 +17,8 @@ RUN CGO_ENABLED=0 go build -ldflags="-s -w" -o /bin/excalibase-app-probe ./cmd/a
 RUN CGO_ENABLED=0 go build -o /bin/excalibase-log-forwarder ./cmd/log-forwarder/
 # A single host's git builds reach the internet only through this proxy (EXC-671), one per build.
 RUN CGO_ENABLED=0 go build -ldflags="-s -w" -o /bin/excalibase-build-egress ./cmd/build-egress/
+# The S3 endpoint (EXC-630) runs this image as its own Deployment with this binary as its command.
+RUN CGO_ENABLED=0 go build -ldflags="-s -w" -o /bin/excalibase-s3gateway ./cmd/s3gateway/
 
 FROM ${HUB_MIRROR}alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
 
@@ -30,6 +32,7 @@ COPY --from=build /bin/excalibase-engine-proxy /bin/excalibase-engine-proxy
 COPY --from=build /bin/excalibase-app-probe /usr/local/bin/excalibase-app-probe
 COPY --from=build /bin/excalibase-log-forwarder /bin/excalibase-log-forwarder
 COPY --from=build /bin/excalibase-build-egress /bin/excalibase-build-egress
+COPY --from=build /bin/excalibase-s3gateway /bin/excalibase-s3gateway
 
 # Bundle watcher Helm chart so provisioning can auto-deploy per-tenant CDC watchers.
 # Path matches default WATCHER_CHART_PATH env.

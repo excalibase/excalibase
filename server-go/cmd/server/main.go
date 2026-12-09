@@ -541,8 +541,9 @@ type handlerDeps struct {
 	internalEmail      *handler.InternalEmailHandler
 	storageHandler     *handler.StorageHandler
 	// s3KeysHandler issues S3 access keys (EXC-630); nil without storage and a vault.
-	s3KeysHandler  *handler.S3KeysHandler
-	sshKeysHandler *handler.SSHKeysHandler
+	s3KeysHandler    *handler.S3KeysHandler
+	s3GatewayHandler *handler.S3GatewayHandler
+	sshKeysHandler   *handler.SSHKeysHandler
 	// documentsHandler is Studio's DocumentDB document browser; nil without
 	// Kubernetes, which is where DocumentDB projects run.
 	documentsHandler *handler.DocumentBrowserHandler
@@ -841,18 +842,16 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	logDrainSvc := newLogDrainService(cfg, sqlStore, vc, provSvc)
 
 	storageSvc := buildStorageService(cfg, sqlStore)
+	s3KeyService := newS3Keys(sqlStore, store, vc, storageSvc)
 	var storageHandler *handler.StorageHandler
 	if storageSvc != nil {
-		// A deleted project's files are cleared by the teardown itself:
-		// afterwards no row, bucket or endpoint names them. Left unwired when
-		// R2 is not configured, so the teardown carries no purge step.
+		// A deleted project's files are cleared by the teardown itself: afterwards no row,
+		// bucket or endpoint names them. Unwired without R2, so the teardown has no purge step.
 		provSvc.SetObjectPurger(storageSvc)
 		storageHandler = handler.NewStorageHandler(storageSvc, store)
-		// Phase 10: ctx.storage internal routes share the Deno runtime
-		// secret. Empty value disables the routes (all calls 401).
+		// Phase 10: ctx.storage internal routes share the Deno runtime secret; empty disables them.
 		storageHandler.SetRuntimeSecret(cfg.DenoRuntimeSecret)
-		// Resumable/multipart uploads (tus) over the same R2 backend. Skipped
-		// silently when R2 isn't configured (TusComposer returns nil).
+		// Resumable (tus) uploads over the same R2 backend; skipped when R2 isn't configured.
 		if err := storageHandler.EnableResumableUploads(storageSvc.TusComposer()); err != nil {
 			log.Printf("WARN: resumable uploads disabled: %v", err)
 		} else {
@@ -1041,7 +1040,8 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		pgHandler:             handler.NewParameterGroupHandler(pgStore),
 		emailTokensHandler:    emailTokensHandler,
 		storageHandler:        storageHandler,
-		s3KeysHandler:         wireS3Keys(cfg, newS3Keys(sqlStore, store, vc, storageSvc), sqlStore, provSvc),
+		s3KeysHandler:         wireS3Keys(cfg, s3KeyService, sqlStore, provSvc),
+		s3GatewayHandler:      newS3GatewayHandler(s3KeyService, storageSvc),
 		sshKeysHandler:        newSSHKeysHandler(cfg, sqlStore, studioMFAHandler, emailSender, rateCounter),
 		documentsHandler:      buildDocumentBrowser(k8sClient, a.dockerClient, vc, store),
 		adminHandler:          adminHandler,

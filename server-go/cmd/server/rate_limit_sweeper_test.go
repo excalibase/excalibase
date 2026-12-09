@@ -69,6 +69,8 @@ func TestNoProductionCodeCountsLimitsInProcessOutsideTheTestDefaults(t *testing.
 		"../../internal/handler/auth.go":           true,
 		"../../internal/handler/email_tokens.go":   true,
 		"../../internal/handler/email_verifier.go": true,
+		// The S3 gateway has no database by design (ADR 0044); its failure budgets are per replica.
+		"../../cmd/s3gateway/main.go": true,
 	}
 	for path, file := range productionFiles(t) {
 		if strings.HasPrefix(path, "../../internal/ratelimit/") || allowed[path] {

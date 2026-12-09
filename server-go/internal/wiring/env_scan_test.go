@@ -43,6 +43,7 @@ var envReadAllowList = map[string]string{
 	// Operator tunables and one-off CLI subcommands in the entrypoint. None
 	// of them selects a provider or enables a subsystem; the switches that
 	// do were moved into internal/config.
+	"cmd/s3gateway/main.go":           "the S3 gateway binary's own settings (it has no database and no internal/config), read once through run's getenv",
 	"cmd/server/main.go":              "the REALTIME_PUBLICATION_NAME tunable and the unseal material",
 	"cmd/server/wire_apps.go":         "the HOST_FIREWALL tunable",
 	"cmd/server/wire_auth.go":         "the one-time SETUP_TOKEN and BOOTSTRAP_SERVICE_TOKEN secrets",

@@ -301,7 +301,7 @@ func policyDeps(t *testing.T, instances *fakestore.Instances, platform *fakePlat
 	deps.emailTokensHandler = handler.NewEmailTokensHandler(offlineDB(t), nil, nil, "", "")
 	deps.capDeps = &capacityDeps{k8sClient: k8s.NewMockClient(), store: instances}
 	deps.siteDeployTokens = policyDeployTokens{}
-	deps.s3KeysHandler = handler.NewS3KeysHandler(policyS3Keys{}, "https://s3.example.test")
+	deps.s3KeysHandler, deps.s3GatewayHandler = handler.NewS3KeysHandler(policyS3Keys{}, "https://s3.example.test"), handler.NewS3GatewayHandler(policyGatewayKeys{}, policyGatewayStorage{})
 	// The matrix fires thousands of requests as the same user against the same
 	// project; the production limits would answer 429 instead of the
 	// authorization outcome under test.

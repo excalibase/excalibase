@@ -10,6 +10,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/s3gateway/wire"
 	"github.com/excalibase/provisioning-poc/internal/s3keys"
 	"github.com/go-chi/chi/v5"
 )
@@ -19,7 +20,7 @@ import (
 
 // S3Region is the region clients are told to sign with. The gateway accepts
 // any region, so this only has to be one every SDK knows.
-const S3Region = "us-east-1"
+const S3Region = wire.Region
 
 const maxS3KeyBodyBytes = 16 << 10
 

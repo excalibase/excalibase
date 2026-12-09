@@ -236,9 +236,20 @@ var runtimeRows = []Row{
 	{Methods: del, Pattern: "/internal/storage/{projectId}/{storageId}", Trust: trustNone, Auth: AuthRuntimeToken, Param: ParamProject, Owner: OwnerRuntimeSecret},
 
 	{Methods: post, Pattern: "/internal/email/send", Trust: trustNone, Auth: AuthSession, Owner: OwnerNone, Capability: "email:send", ServiceOnly: true, Note: "the auth service has no mail SDK of its own; a studio session is refused"},
+	{Methods: post, Pattern: "/internal/s3gateway/authorize", Trust: trustNone, Auth: AuthSession, Owner: OwnerNone, Capability: s3GatewayCapability, ServiceOnly: true, Note: s3GatewayNote},
+	{Methods: post, Pattern: "/internal/s3gateway/buckets", Trust: trustNone, Auth: AuthSession, Owner: OwnerNone, Capability: s3GatewayCapability, ServiceOnly: true, Note: s3GatewayNote},
+	{Methods: post, Pattern: "/internal/s3gateway/bucket", Trust: trustNone, Auth: AuthSession, Owner: OwnerNone, Capability: s3GatewayCapability, ServiceOnly: true, Note: s3GatewayNote},
+	{Methods: post, Pattern: "/internal/s3gateway/objects", Trust: trustNone, Auth: AuthSession, Owner: OwnerNone, Capability: s3GatewayCapability, ServiceOnly: true, Note: s3GatewayNote},
+	{Methods: post, Pattern: "/internal/s3gateway/object", Trust: trustNone, Auth: AuthSession, Owner: OwnerNone, Capability: s3GatewayCapability, ServiceOnly: true, Note: s3GatewayNote},
 }
 
 // dbEndpointBansPattern is the one path the blocked-address rows share (EXC-923).
+// s3GatewayCapability is the one capability the S3 gateway's token holds (EXC-630).
+const (
+	s3GatewayCapability = "s3gateway:serve"
+	s3GatewayNote       = "the S3 gateway's call for one access key; the project is always the key's own (EXC-630)"
+)
+
 const dbEndpointBansPattern = "/api/projects/{projectId}/db-endpoint/bans/"
 
 // endUserRoute is the one path the rows on a single end user share.

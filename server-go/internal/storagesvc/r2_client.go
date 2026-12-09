@@ -38,6 +38,8 @@ type R2Client struct {
 	cfg     R2Config
 	s3      *s3.Client
 	presign *s3.PresignClient
+	// internalPresign signs for the address the platform itself reaches the store on.
+	internalPresign *s3.PresignClient
 }
 
 // NewR2Client constructs the SDK clients. UsePathStyle=true is required for
@@ -76,9 +78,10 @@ func NewR2Client(cfg R2Config) (*R2Client, error) {
 		calls = clientFor(cfg.InternalEndpoint)
 	}
 	return &R2Client{
-		cfg:     cfg,
-		s3:      calls,
-		presign: s3.NewPresignClient(signing),
+		cfg:             cfg,
+		s3:              calls,
+		presign:         s3.NewPresignClient(signing),
+		internalPresign: s3.NewPresignClient(calls),
 	}, nil
 }
 
@@ -196,6 +199,24 @@ func (r *R2Client) SignedGetURL(ctx context.Context, projectID, bucketID, key st
 		return "", time.Time{}, fmt.Errorf("presign get: %w", err)
 	}
 	return signed.URL, time.Now().Add(ttl), nil
+}
+
+// InternalSignedGetURL mints a read link for the platform's own network, never
+// for a browser: the S3 gateway streams objects through it without holding the
+// store's credentials.
+func (r *R2Client) InternalSignedGetURL(ctx context.Context, projectID, bucketID, key string, ttl time.Duration) (string, error) {
+	storeKey, err := objectKey(projectID, bucketID, key)
+	if err != nil {
+		return "", err
+	}
+	signed, err := r.internalPresign.PresignGetObject(ctx, &s3.GetObjectInput{
+		Bucket: aws.String(r.cfg.Bucket),
+		Key:    aws.String(storeKey),
+	}, s3.WithPresignExpires(ttl))
+	if err != nil {
+		return "", fmt.Errorf("presign internal get: %w", err)
+	}
+	return signed.URL, nil
 }
 
 // PublicURL returns the static URL for a public-bucket object. Falls back

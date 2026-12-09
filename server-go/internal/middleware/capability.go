@@ -31,6 +31,8 @@ const (
 	capResourceProjects = "projects"
 	capResourceEmail    = "email"
 	capResourceTriage   = "triage"
+	capResourceS3       = "s3gateway"
+	capActionServe      = "serve"
 	capActionRead       = "read"
 	capActionInfo       = "info"
 	capActionSend       = "send"
@@ -62,6 +64,8 @@ var (
 	// permissions (EXC-370); nothing below it is readable with a capability.
 	permissionDocumentRoute = regexp.MustCompile(`^/api/provision/[^/]+/permissions$`)
 	// triageContextRoute and triageReportRoute are the abuse triage agent's per-review calls (EXC-756).
+	// s3GatewayRoute is one of the S3 gateway's calls (EXC-630).
+	s3GatewayRoute     = regexp.MustCompile(`^/internal/s3gateway/(authorize|buckets|bucket|objects|object)$`)
 	triageContextRoute = regexp.MustCompile(`^/api/admin/triage/reviews/[0-9]+/context$`)
 	triageReportRoute  = regexp.MustCompile(`^/api/admin/triage/reviews/[0-9]+/report$`)
 )
@@ -71,18 +75,8 @@ var (
 // request — the gate refuses it outright.
 func RequiredCapability(method, rawPath string) (auth.Capability, bool) {
 	cleaned := normalizePath(rawPath)
-	// The one write a capability token may make: relaying a transactional
-	// email. Checked before the read-only guard below, which every other
-	// route is still held to.
-	if method == http.MethodPost && cleaned == emailRelayRoute {
-		return EmailRelayCapability(), true
-	}
-	// The vault lifecycle calls the bootstrap Job makes (EXC-485).
-	if method == http.MethodPost && cleaned == vaultInitRoute {
-		return auth.VaultInitCapability(), true
-	}
-	if method == http.MethodPost && cleaned == vaultUnsealRoute {
-		return auth.VaultUnsealCapability(), true
+	if want, ok := writeCapability(method, cleaned); ok {
+		return want, true
 	}
 	if want, ok := triageCapability(method, cleaned); ok {
 		return want, true
@@ -104,6 +98,26 @@ func RequiredCapability(method, rawPath string) (auth.Capability, bool) {
 	}
 	if m := serviceAccountTokensRoute.FindStringSubmatch(cleaned); m != nil {
 		return auth.ManageServiceTokensCapability(m[1]), true
+	}
+	return auth.Capability{}, false
+}
+
+// writeCapability names the few writes a capability token may make: relaying a transactional email, the S3
+// gateway's calls, and the vault lifecycle calls the bootstrap Job makes (EXC-485). They are checked before the
+// read-only guard every other route is held to.
+func writeCapability(method, cleaned string) (auth.Capability, bool) {
+	if method != http.MethodPost {
+		return auth.Capability{}, false
+	}
+	switch {
+	case cleaned == emailRelayRoute:
+		return EmailRelayCapability(), true
+	case s3GatewayRoute.MatchString(cleaned):
+		return S3GatewayCapability(), true
+	case cleaned == vaultInitRoute:
+		return auth.VaultInitCapability(), true
+	case cleaned == vaultUnsealRoute:
+		return auth.VaultUnsealCapability(), true
 	}
 	return auth.Capability{}, false
 }
@@ -138,6 +152,12 @@ func RequiresServiceTokenManager(method, rawPath string) bool {
 // EmailRelayCapability is the capability POST /internal/email/send demands.
 func EmailRelayCapability() auth.Capability {
 	return auth.Capability{Resource: capResourceEmail, Action: capActionSend}
+}
+
+// S3GatewayCapability is what the S3 gateway's token holds: its calls to the
+// control plane, which answer for one access key at a time.
+func S3GatewayCapability() auth.Capability {
+	return auth.Capability{Resource: capResourceS3, Action: capActionServe}
 }
 
 // TriageReadCapability and TriageWriteCapability are what the abuse triage agent's
