@@ -49,11 +49,12 @@ type scriptFindings struct {
 type statementHead []string
 
 const (
-	headWords  = 4
-	wordCreate = "create"
-	wordIndex  = "index"
-	wordAlter  = "alter"
-	wordTable  = "table"
+	headWords        = 4
+	wordCreate       = "create"
+	wordIndex        = "index"
+	wordAlter        = "alter"
+	wordTable        = "table"
+	wordConcurrently = "concurrently"
 )
 
 func (h statementHead) add(word string) statementHead {
@@ -181,14 +182,19 @@ func (scan *scriptScan) word(word string) {
 	if scan.found.outsideTransaction == "" && position < 2 {
 		scan.found.outsideTransaction = scan.head.outsideTransaction()
 	}
+	scan.clause(word)
+}
+
+// clause notes what a word past the statement's head says: IF NOT EXISTS, a concurrent build, an atomic body.
+func (scan *scriptScan) clause(word string) {
 	if word == "exists" && scan.previous == "not" && scan.head[0] == wordCreate {
 		scan.found.ifNotExists = true
 	}
-	if word == "concurrently" && scan.head.buildsConcurrently() {
+	if word == wordConcurrently && scan.head.buildsConcurrently() {
 		scan.found.concurrentBuild = true
-	}
-	if word == "concurrently" && scan.found.outsideTransaction == "" && scan.head.buildsConcurrently() {
-		scan.found.outsideTransaction = "CONCURRENTLY"
+		if scan.found.outsideTransaction == "" {
+			scan.found.outsideTransaction = "CONCURRENTLY"
+		}
 	}
 	if word == "atomic" && scan.previous == "begin" && scan.parens == 0 && scan.head.opensRoutineBody() {
 		scan.atomicDepth++
