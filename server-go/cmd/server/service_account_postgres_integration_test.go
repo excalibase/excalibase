@@ -99,7 +99,7 @@ func (w *pgAccountWorld) buildRouter() http.Handler {
 		_, _ = rw.Write([]byte(permit.ProjectID + "|" + permit.AccountID))
 	})
 	router := chi.NewRouter()
-	router.Use(auth.ExtractAuthWithServiceAccounts(w.store, nil, w.store, iamEnabled(deps.features)))
+	router.Use(auth.ExtractAuthWithServiceAccounts(w.store, nil, nil, w.store, iamEnabled(deps.features)))
 	router.Use(custommw.ServiceAccountGate(serviceAccountDecider(w.store, deps)))
 	router.With(auth.RequireAuth).Get("/api/projects/{projectId}/services", reached)
 	router.With(auth.RequireAuth).Get("/api/projects/{projectId}/info/", reached)
