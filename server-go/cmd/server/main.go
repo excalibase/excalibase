@@ -1393,27 +1393,6 @@ func buildDocumentConnector(k8sClient k8s.KubeClient, docker provisioner.DockerC
 	return docbrowser.NewGatewayConnector(config)
 }
 
-// lifecycleLockOf is the store's lifecycle lock source (a pool of its own), nil for a store without one.
-func lifecycleLockOf(store any) func(int64) storage.LeaderLock {
-	if locks, ok := store.(interface {
-		LifecycleLock(int64) storage.LeaderLock
-	}); ok {
-		return locks.LifecycleLock
-	}
-	return nil
-}
-
-// innerLockOf is the store's pool for locks taken inside an operation (secrets, the storage
-// budget, backup names, MySQL runs), nil for a store without one.
-func innerLockOf(store any) func(int64) storage.LeaderLock {
-	if locks, ok := store.(interface {
-		InnerLock(int64) storage.LeaderLock
-	}); ok {
-		return locks.InnerLock
-	}
-	return nil
-}
-
 // databaseKeyResolver resolves db- ids to internal keys from the alias table, and
 // drops what it cached whenever a database is created or deleted. A store without
 // the table (a test double) yields nil: db- ids then simply do not resolve.
