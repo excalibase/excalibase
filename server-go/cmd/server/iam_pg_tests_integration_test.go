@@ -51,7 +51,7 @@ func (w *sliceWorld) judgeOwnAccess(t *testing.T, cells []sliceCell) {
 		t.Error(fault)
 	}
 	admitted := liveAdmittedToProject(own)
-	for _, outsider := range []string{"stranger alpha", "stranger beta", "otherowner alpha", "otherowner beta", "out alpha"} {
+	for _, outsider := range []string{"stranger alpha", "stranger beta", "otherowner alpha", "otherowner beta", w.out.name + " alpha", w.out.name + " beta"} {
 		if admitted[outsider] {
 			t.Errorf("%s counts as let into the project; a twin could hide a wider allow", outsider)
 		}
