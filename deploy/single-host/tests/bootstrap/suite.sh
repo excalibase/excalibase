@@ -31,6 +31,13 @@ FEATURE_AUTHHOOKS=true
 FEATURE_AUTHMFA=true
 export WANT_AUTH WANT_GRAPHQL FEATURE_AUTHOAUTH FEATURE_AUTHGUEST FEATURE_AUTHHOOKS FEATURE_AUTHMFA
 
+# The reader uids the script under test defaults to. The gateway's own token must never share a uid with
+# auth's (which can read the platform signing key) or graphql's.
+default_uid() { sed -n "s/^$1=\"\${$1:-\([0-9]*\)}\"\$/\1/p" /bootstrap.sh; }
+AUTH_UID=$(default_uid AUTH_TOKEN_UID)
+GRAPHQL_UID=$(default_uid GRAPHQL_TOKEN_UID)
+GW_UID=$(default_uid S3GATEWAY_TOKEN_UID)
+
 CALL_LOG=/tmp/calls.log
 OUTPUT=/tmp/case.out
 SECRETS_DIR=/tmp/secrets
@@ -237,7 +244,7 @@ run
 expect_rc 0
 expect_file "$SECRETS_DIR/s3gateway-token" excb_svc-s3gateway-new
 expect_recorded s3gateway-token '["s3gateway:serve"]'
-expect_owned s3gateway-token 65532
+expect_owned s3gateway-token "$GW_UID"
 
 start "fresh install with the S3 endpoint off mints no gateway token"
 PRINCIPALS_EXIST= REGISTERED=1
@@ -265,7 +272,7 @@ export FEATURE_S3 FEATURE_AUTHOAUTH FEATURE_AUTHGUEST FEATURE_AUTHHOOKS FEATURE_
 run
 expect_rc 0
 expect_not_called "/api/auth/login"
-expect_owned s3gateway-token 65532
+expect_owned s3gateway-token "$GW_UID"
 
 start "turning the S3 endpoint on later without the admin password leaves auth and graphql running"
 installed recorded
@@ -299,6 +306,13 @@ printf '["s3gateway:serve"]' > "$SECRETS_DIR/s3gateway-token.permissions"
 run
 expect_rc 0
 expect_not_called "/api/auth/login"
+
+start "the gateway's token reader is a uid of its own"
+if [ -n "$GW_UID" ] && [ -n "$AUTH_UID" ] && [ -n "$GRAPHQL_UID" ] && [ "$GW_UID" != "$AUTH_UID" ] && [ "$GW_UID" != "$GRAPHQL_UID" ]; then
+  ok "gateway uid $GW_UID differs from auth $AUTH_UID and graphql $GRAPHQL_UID"
+else
+  bad "gateway uid '$GW_UID' is not distinct from auth '$AUTH_UID' and graphql '$GRAPHQL_UID'"
+fi
 
 echo "bootstrap: $PASSED passed, $FAILED failed"
 [ "$FAILED" = 0 ]

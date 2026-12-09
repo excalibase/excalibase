@@ -869,9 +869,11 @@ services:
       # ...and the S3 gateway gets its own token (svc-s3gateway, s3gateway:serve) only while this is on (EXC-630).
       FEATURE_S3: ${FEATURE_S3:-false}
       SECRETS_DIR: /var/run/excalibase
+      S3GATEWAY_SECRETS_DIR: /var/run/excalibase-s3gateway
     command: ["sh", "/bootstrap.sh"]
     volumes:
       - excalibase_secrets:/var/run/excalibase
+      - s3gateway_secrets:/var/run/excalibase-s3gateway
       - ./bootstrap.sh:/bootstrap.sh:ro,z
     depends_on:
       provisioning:
@@ -934,17 +936,19 @@ services:
     image: docker.io/excalibase/provisioning:${TAG:-1.8.3}
     container_name: excalibase-s3gateway
     entrypoint: ["/bin/excalibase-s3gateway"]
-    user: "65532:65532"
+    # Its own uid (bootstrap.sh S3GATEWAY_TOKEN_UID): internet-facing, so it must not share one with auth,
+    # whose token reads the platform signing key.
+    user: "65531:65531"
     environment:
       FEATURE_S3: "true"
       PROVISIONING_URL: http://provisioning:24005
-      S3_GATEWAY_TOKEN_FILE: /var/run/excalibase/s3gateway-token
+      S3_GATEWAY_TOKEN_FILE: /var/run/excalibase-s3gateway/s3gateway-token
       S3_GATEWAY_LISTEN: ":8333"
       S3_PUBLIC_HOST: s3.${EXCALIBASE_DOMAIN:?run ./init.sh first}
       TRUSTED_PROXIES: ${AIO_DATAPLANE_SUBNET:-10.203.250.16/28}
       S3_GATEWAY_MAX_IN_FLIGHT: ${S3_GATEWAY_MAX_IN_FLIGHT:-256}
     volumes:
-      - excalibase_secrets:/var/run/excalibase:ro
+      - s3gateway_secrets:/var/run/excalibase-s3gateway:ro
     depends_on:
       provisioning:
         condition: service_started
@@ -1135,6 +1139,9 @@ volumes:
   # log, never written here.
   excalibase_secrets:
     name: excalibase-platform-secrets
+  # The S3 gateway's own token, written by bootstrap and mounted by the gateway alone.
+  s3gateway_secrets:
+    name: excalibase-platform-s3gateway-secrets
   edge_data:
     name: excalibase-platform-edge-data
   edge_config:

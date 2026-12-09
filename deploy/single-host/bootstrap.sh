@@ -27,7 +27,9 @@ PROV_URL="${PROVISIONING_URL:-http://provisioning:24005}"
 SECRETS_DIR="${SECRETS_DIR:-/var/run/excalibase}"
 AUTH_TOKEN_FILE="$SECRETS_DIR/auth-token"
 GRAPHQL_TOKEN_FILE="$SECRETS_DIR/graphql-token"
-S3GATEWAY_TOKEN_FILE="$SECRETS_DIR/s3gateway-token"
+# The gateway's token sits in a volume of its own (S3GATEWAY_SECRETS_DIR) that only the gateway mounts.
+S3GATEWAY_SECRETS_DIR="${S3GATEWAY_SECRETS_DIR:-$SECRETS_DIR}"
+S3GATEWAY_TOKEN_FILE="$S3GATEWAY_SECRETS_DIR/s3gateway-token"
 # Next to each token, the permission list it was minted with, so a restart can
 # tell without an admin session that this version asks for the same list.
 PERMISSIONS_SUFFIX=.permissions
@@ -58,12 +60,13 @@ S3GATEWAY_PERMISSIONS='["s3gateway:serve"]'
 
 # Each token is read by one container only, so it is 0600 and owned by that
 # container's user: auth runs as distroless nonroot (65532), graphql as uid
-# 1000. The directory stays 0755 so both can reach their own file.
+# 1000, the S3 gateway as 65531, a uid no other service runs as (it is internet-facing, so it must not be
+# able to read auth's token). The directory stays 0755 so each can reach its own file.
 AUTH_TOKEN_UID="${AUTH_TOKEN_UID:-65532}"
 GRAPHQL_TOKEN_UID="${GRAPHQL_TOKEN_UID:-1000}"
-S3GATEWAY_TOKEN_UID="${S3GATEWAY_TOKEN_UID:-65532}"
-mkdir -p "$SECRETS_DIR"
-chmod 0755 "$SECRETS_DIR"
+S3GATEWAY_TOKEN_UID="${S3GATEWAY_TOKEN_UID:-65531}"
+mkdir -p "$SECRETS_DIR" "$S3GATEWAY_SECRETS_DIR"
+chmod 0755 "$SECRETS_DIR" "$S3GATEWAY_SECRETS_DIR"
 
 echo "[1/5] waiting for provisioning at $PROV_URL ..."
 for _ in $(seq 1 60); do
