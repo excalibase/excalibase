@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"github.com/excalibase/provisioning-poc/internal/iam/decision"
 	"net/http"
 	"sort"
 	"testing"
@@ -81,7 +82,12 @@ func refusedOrNotReached(outcomes []enforce.Outcome, status int) bool {
 	if len(outcomes) == 0 {
 		return true
 	}
-	return len(outcomes) == 1 && outcomes[0].Verdict == enforce.Refused && outcomes[0].Status == status
+	if len(outcomes) != 1 {
+		return false
+	}
+	// A route whose org is in the body is left to its handler, which must then refuse as the decision does.
+	deferredToHandler := outcomes[0].Verdict == enforce.Deferred && outcomes[0].Reason == decision.ReasonHandlerChecks
+	return deferredToHandler || outcomes[0].Verdict == enforce.Refused && outcomes[0].Status == status
 }
 
 func isAnswer(code int) bool {
