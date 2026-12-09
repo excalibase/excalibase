@@ -27,6 +27,7 @@ function answer(url: string): unknown {
       { projectId: URL_PROJECT, tier: 'FREE', status: 'ACTIVE' },
     ];
   }
+  if (url === '/orgs') return [];
   if (url.includes('/metrics/history')) return historyAnswer;
   if (url.endsWith('/backup/list')) return { backups: [], backupEnabled: true, schedule: '', retentionDays: 0 };
   if (/\/(migrations|top-queries|wait-events)/.test(url) || url.startsWith('/alerts')) return [];

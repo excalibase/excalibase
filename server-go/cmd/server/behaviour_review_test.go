@@ -45,7 +45,7 @@ func TestBehaviourSampler_RunsOnKubernetesAndSingleHostWithoutOtherFlags(t *test
 		if behaviourSampler(cfg, fullReviewStore{}, nil) == nil {
 			t.Errorf("mode %q: the detector needs only the flag and the tables", mode)
 		}
-		if !metricsLoopRuns(cfg, nil, nil) && mode == "docker" {
+		if !metricsLoopRuns(cfg, nil) && mode == "docker" {
 			t.Error("on a single host the loop must run for the detector alone")
 		}
 	}

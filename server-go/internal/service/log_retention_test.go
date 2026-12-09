@@ -10,7 +10,6 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
 )
 
 // fakeNamespacePlans records the plan labels provisioning writes.
@@ -50,12 +49,8 @@ var testLogRetention = config.LogRetention{
 	ByPlan:  map[domain.TierType]time.Duration{domain.Free: 24 * time.Hour, domain.Standard: 7 * 24 * time.Hour},
 }
 
-func withLogRetention(svc *ProvisioningService, on bool, plans *fakeNamespacePlans) {
-	flags := features.NewStatic()
-	if on {
-		flags = features.NewStatic(features.LogRetention)
-	}
-	svc.SetLogRetention(flags, testLogRetention, plans)
+func withLogRetention(svc *ProvisioningService, plans *fakeNamespacePlans) {
+	svc.SetLogRetention(testLogRetention, plans)
 }
 
 func searchedBack(t *testing.T, loki *fakeLoki, before time.Time) time.Duration {
@@ -66,7 +61,7 @@ func searchedBack(t *testing.T, loki *fakeLoki, before time.Time) time.Duration 
 // EXC-659: a Free project's search never reaches past the day Loki keeps.
 func TestLogSearchIsClampedToThePlansRetention(t *testing.T) {
 	svc, _, _ := setupOpsTest(t)
-	withLogRetention(svc, true, &fakeNamespacePlans{plans: map[string]string{}})
+	withLogRetention(svc, &fakeNamespacePlans{plans: map[string]string{}})
 	loki := &fakeLoki{lines: map[string][]string{testOpsDBNS: {"one"}}}
 	server := httptest.NewServer(loki)
 	defer server.Close()
@@ -85,10 +80,8 @@ func TestLogSearchIsClampedToThePlansRetention(t *testing.T) {
 	}
 }
 
-func TestLogSearchKeepsTheAskedRangeWithTheFlagOff(t *testing.T) {
+func TestLogSearchKeepsTheAskedRangeWhereNoRetentionIsSetUp(t *testing.T) {
 	svc, _, _ := setupOpsTest(t)
-	plans := &fakeNamespacePlans{plans: map[string]string{}}
-	withLogRetention(svc, false, plans)
 	loki := &fakeLoki{lines: map[string][]string{testOpsDBNS: {"one"}}}
 	server := httptest.NewServer(loki)
 	defer server.Close()
@@ -100,7 +93,7 @@ func TestLogSearchKeepsTheAskedRangeWithTheFlagOff(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := searchedBack(t, loki, before); got < 7*24*time.Hour-time.Minute {
-		t.Errorf("flag off searched back %s, want the 7 days asked", got)
+		t.Errorf("searched back %s, want the 7 days asked", got)
 	}
 	if page.KeptFor != 0 {
 		t.Errorf("flag off reports retention %s", page.KeptFor)
@@ -120,7 +113,7 @@ func TestSyncLogPlansLabelsEachProjectNamespaceWithItsPlan(t *testing.T) {
 		}
 	}
 	plans := &fakeNamespacePlans{plans: map[string]string{testOpsDBNS: "free", "org2-proj-paid": ""}}
-	withLogRetention(svc, true, plans)
+	withLogRetention(svc, plans)
 
 	written, err := svc.SyncLogPlans(context.Background())
 	if err != nil || written != 1 || len(plans.writes) != 1 || plans.writes[0] != "org2-proj-paid=standard" {
@@ -131,18 +124,16 @@ func TestSyncLogPlansLabelsEachProjectNamespaceWithItsPlan(t *testing.T) {
 	}
 }
 
-func TestSyncLogPlansWritesNothingWithTheFlagOff(t *testing.T) {
+func TestSyncLogPlansWritesNothingWhereNoRetentionIsSetUp(t *testing.T) {
 	svc, _, _ := setupOpsTest(t)
-	plans := &fakeNamespacePlans{plans: map[string]string{testOpsDBNS: ""}}
-	withLogRetention(svc, false, plans)
-	if written, err := svc.SyncLogPlans(context.Background()); err != nil || written != 0 || len(plans.writes) != 0 {
-		t.Fatalf("flag off: written %d err %v writes %v", written, err, plans.writes)
+	if written, err := svc.SyncLogPlans(context.Background()); err != nil || written != 0 {
+		t.Fatalf("written %d err %v", written, err)
 	}
 }
 
 func TestSyncLogPlansReportsWhatItCouldNotRead(t *testing.T) {
 	svc, _, _ := setupOpsTest(t)
-	withLogRetention(svc, true, &fakeNamespacePlans{plans: map[string]string{}, fail: errors.New("forbidden")})
+	withLogRetention(svc, &fakeNamespacePlans{plans: map[string]string{}, fail: errors.New("forbidden")})
 	if _, err := svc.SyncLogPlans(context.Background()); err == nil {
 		t.Fatal("a failed namespace read reported success")
 	}
@@ -153,7 +144,7 @@ func TestSyncLogPlansReportsWhatItCouldNotRead(t *testing.T) {
 func TestApplyOrgTierRelabelsTheProjectsLogs(t *testing.T) {
 	svc, _, mock := setupClusterChangeTest(t)
 	plans := &fakeNamespacePlans{plans: map[string]string{testOpsDBNS: "free"}}
-	withLogRetention(svc, true, plans)
+	withLogRetention(svc, plans)
 	setOrgTier(svc, "org1", domain.Standard)
 	mock.Capacity = threeNodes()
 	if err := svc.ApplyOrgTier(context.Background(), testOpsDB, domain.Standard); err != nil {
@@ -168,7 +159,7 @@ func TestApplyOrgTierRelabelsTheProjectsLogs(t *testing.T) {
 // and the sweep writes it later.
 func TestApplyOrgTierStandsWhenTheLabelCannotBeWritten(t *testing.T) {
 	svc, store, mock := setupClusterChangeTest(t)
-	withLogRetention(svc, true, &fakeNamespacePlans{plans: map[string]string{}, fail: errors.New("forbidden")})
+	withLogRetention(svc, &fakeNamespacePlans{plans: map[string]string{}, fail: errors.New("forbidden")})
 	setOrgTier(svc, "org1", domain.Standard)
 	mock.Capacity = threeNodes()
 	if err := svc.ApplyOrgTier(context.Background(), testOpsDB, domain.Standard); err != nil {
@@ -179,25 +170,11 @@ func TestApplyOrgTierStandsWhenTheLabelCannotBeWritten(t *testing.T) {
 	}
 }
 
-func TestApplyOrgTierLeavesTheLabelWithTheFlagOff(t *testing.T) {
-	svc, _, mock := setupClusterChangeTest(t)
-	plans := &fakeNamespacePlans{plans: map[string]string{testOpsDBNS: ""}}
-	withLogRetention(svc, false, plans)
-	setOrgTier(svc, "org1", domain.Standard)
-	mock.Capacity = threeNodes()
-	if err := svc.ApplyOrgTier(context.Background(), testOpsDB, domain.Standard); err != nil {
-		t.Fatalf("ApplyOrgTier: %v", err)
-	}
-	if len(plans.writes) != 0 {
-		t.Errorf("flag off wrote %v", plans.writes)
-	}
-}
-
 // The sweep labels at once, not only after its first interval.
 func TestRunLogPlanSweepLabelsOnStartAndStopsWithItsContext(t *testing.T) {
 	svc, _, _ := setupOpsTest(t)
 	plans := &fakeNamespacePlans{plans: map[string]string{testOpsDBNS: ""}}
-	withLogRetention(svc, true, plans)
+	withLogRetention(svc, plans)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
@@ -228,7 +205,7 @@ func TestRunLogPlanSweepLabelsOnStartAndStopsWithItsContext(t *testing.T) {
 
 func TestRunLogPlanSweepKeepsGoingWhenAReadFails(t *testing.T) {
 	svc, _, _ := setupOpsTest(t)
-	withLogRetention(svc, true, &fakeNamespacePlans{plans: map[string]string{}, fail: errors.New("forbidden")})
+	withLogRetention(svc, &fakeNamespacePlans{plans: map[string]string{}, fail: errors.New("forbidden")})
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 	svc.RunLogPlanSweep(ctx, 10*time.Millisecond)

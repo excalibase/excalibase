@@ -66,7 +66,6 @@ services:
       OBJECTSTORE_FILES_SECRET: ${OBJECTSTORE_FILES_SECRET:?run ./init.sh first}
       FEATURE_AUTHHOOKS: ${FEATURE_AUTHHOOKS:-false}
       AUTH_HOOKS_DENY_CIDRS: ${AUTH_HOOKS_DENY_CIDRS:-}
-      FEATURE_LOGDRAINS: ${FEATURE_LOGDRAINS:-false}
       LOG_FORWARDER_TOKEN: ${LOG_FORWARDER_TOKEN:-}
       # Stored logs in object storage (EXC-905): the profile and its values, which must be the logs' own.
       COMPOSE_PROFILES: ${COMPOSE_PROFILES:-}
@@ -383,20 +382,14 @@ services:
       # Studio's SDK key routes relay here with a key-admin token provisioning signs.
       AUTH_INTERNAL_URL: http://auth:24000
       # Features that ship dark (EXC-554): off unless the env file says "true".
+      # Request charts (EXC-656): graphql and auth count per project, read once a minute
+      # over the metrics network only (EXC-673).
+      REQUEST_METRICS_TARGETS: graphql-metrics:9464,auth-metrics:9465
       # MySQL binlogs shipped every minute between backups (EXC-587).
       FEATURE_MYSQLPITR: ${FEATURE_MYSQLPITR:-false}
-      # Slow-queries page and tool (EXC-654): new Postgres projects keep pg_stat_statements,
-      # older ones turn it on from the page with one restart (EXC-673).
-      FEATURE_SLOWQUERIES: ${FEATURE_SLOWQUERIES:-false}
       FEATURE_BACKFILL: ${FEATURE_BACKFILL:-false}
       # Why a query is slow (EXC-739): running sessions, lock waits, a plan, cancel. Postgres only.
       FEATURE_QUERYACTIVITY: ${FEATURE_QUERYACTIVITY:-false}
-      # Request charts (EXC-656): graphql and auth count per project, read once a minute
-      # over the metrics network only (EXC-673). Turns their counters on too, below.
-      FEATURE_REQUESTMETRICS: ${FEATURE_REQUESTMETRICS:-true}
-      REQUEST_METRICS_TARGETS: graphql-metrics:9464,auth-metrics:9465
-      # Security and performance checks per project, in Studio and MCP (EXC-655).
-      FEATURE_ADVISORS: ${FEATURE_ADVISORS:-false}
       # End-user Google and GitHub sign-in for customers' apps (EXC-662).
       FEATURE_AUTHOAUTH: ${FEATURE_AUTHOAUTH:-false}
       # End-user sign-in by emailed link or code (EXC-662); no new grant.
@@ -407,8 +400,6 @@ services:
       FEATURE_AUTHGUEST: ${FEATURE_AUTHGUEST:-false}
       # End-user TOTP MFA, recovery codes and the aal claim (EXC-662).
       FEATURE_AUTHMFA: ${FEATURE_AUTHMFA:-false}
-      # Host and container monitoring, alerts and notices (EXC-670; init.sh --host-metrics).
-      FEATURE_HOSTMETRICS: ${FEATURE_HOSTMETRICS:-false}
       # A preview per branch or pull request of a git-connected site (EXC-660); needs site git builds.
       FEATURE_SITEPREVIEWS: ${FEATURE_SITEPREVIEWS:-false}
       # A preview per pull request of a git-connected app (EXC-660); needs FEATURE_APPGITBUILDS and an apps domain. Each preview runs on a
@@ -458,7 +449,6 @@ services:
       # The IAM policy decision answers every request before its handler runs, beside the existing gates (EXC-979); off until chosen, after the shadow check is clean.
       FEATURE_IAMENFORCE: ${FEATURE_IAMENFORCE:-false}
       # Switches the server reads that this file once left out, so a single host sets them like a cluster does.
-      FEATURE_METRICSENDPOINT: ${FEATURE_METRICSENDPOINT:-false}
       FEATURE_S3: ${FEATURE_S3:-false}
       FEATURE_APPIMAGEPIN: ${FEATURE_APPIMAGEPIN:-false}
       FEATURE_SUSPENSIONEMAILS: ${FEATURE_SUSPENSIONEMAILS:-false}
@@ -522,13 +512,10 @@ services:
       HOST_LOGS_MIN_FREE_PERCENT: ${HOST_LOGS_MIN_FREE_PERCENT:-10}
       # A deleted project's stored lines are removed from the bundled Loki (EXC-678).
       FEATURE_LOGDELETION: ${FEATURE_LOGDELETION:-false}
-      # How long Loki keeps logs; by plan only with FEATURE_LOGRETENTION (EXC-659).
-      FEATURE_LOGRETENTION: ${FEATURE_LOGRETENTION:-false}
       LOG_RETENTION: ${LOG_RETENTION:-168h}
       LOG_RETENTION_BY_PLAN: free=${LOG_RETENTION_FREE:-24h},standard=${LOG_RETENTION_STANDARD:-168h},enterprise=${LOG_RETENTION_ENTERPRISE:-168h}
       # Log drains (EXC-658; init.sh --log-drains): projects' database logs sent to Datadog or HTTPS by
       # the log-forwarder below, read from the Loki above, so they need HOST_LOGS_LOKI_URL.
-      FEATURE_LOGDRAINS: ${FEATURE_LOGDRAINS:-false}
       LOG_FORWARDER_TOKEN: ${LOG_FORWARDER_TOKEN:-}
       # The host's own public ranges, refused to running apps (by the host firewall), the alert webhook and the
       # log forwarder; empty: only private ranges are.
@@ -554,8 +541,6 @@ services:
       FEATURE_DBCOPY: ${FEATURE_DBCOPY:-false}
       # Database major version upgrade in Studio (EXC-668): one-way, backup first.
       FEATURE_MAJORUPGRADE: ${FEATURE_MAJORUPGRADE:-false}
-      # Self-managed service templates beside the starters (EXC-669).
-      FEATURE_TEMPLATECATALOG: ${FEATURE_TEMPLATECATALOG:-false}
       # The Cloudflare Tunnel connector template (EXC-926); needs APP_EGRESS to dial out.
       FEATURE_TUNNELTEMPLATE: ${FEATURE_TUNNELTEMPLATE:-false}
       # Apps build on git push (EXC-547). On this host that needs the registry of
@@ -894,7 +879,7 @@ services:
       # preflight refuses to start with hooks on and this empty (init.sh --auth-hooks fills it).
       AUTH_HOOKS_DENY_CIDRS: ${AUTH_HOOKS_DENY_CIDRS:-}
       # Request counters (EXC-656), bound to the metrics network alone (EXC-673).
-      REQUEST_METRICS_ENABLED: ${FEATURE_REQUESTMETRICS:-true}
+      REQUEST_METRICS_ENABLED: "true"
       REQUEST_METRICS_PORT: "9465"
       REQUEST_METRICS_ADDRESS: auth-metrics
     volumes:
@@ -982,7 +967,7 @@ services:
       TENANT_DB_SSLMODE: disable
       SERVER_SHUTDOWN: graceful
       # Request counters (EXC-656), bound to the metrics network alone (EXC-673).
-      APP_REQUEST_METRICS_ENABLED: ${FEATURE_REQUESTMETRICS:-true}
+      APP_REQUEST_METRICS_ENABLED: "true"
       APP_REQUEST_METRICS_PORT: "9464"
       APP_REQUEST_METRICS_ADDRESS: graphql-metrics
     volumes:

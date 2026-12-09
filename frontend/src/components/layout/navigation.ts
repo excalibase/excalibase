@@ -52,8 +52,6 @@ export interface NavItem {
   mysqlUnavailable?: string;
   // Shown only while this dark feature is on (EXC-554).
   feature?: Feature;
-  // Offered on MySQL after all while this feature is on.
-  mysqlWith?: Feature;
 }
 
 export interface NavSection {
@@ -88,7 +86,6 @@ const MYSQL_REASONS = {
   rls: "CREATE POLICY is Postgres row-level security; on MySQL, API access is set in each table's permissions.",
   triggers: "Studio's trigger editor builds Postgres trigger functions; create MySQL triggers in the SQL editor.",
   types: 'MySQL has no user-defined types; ENUM and SET are column types.',
-  advisors: 'The advisors read Postgres statistics catalogs.',
   documentDb: 'DocumentDB runs on Postgres.',
 } as const;
 
@@ -110,7 +107,7 @@ export const PROJECT_NAV: NavSection[] = [
       { label: 'Triggers', icon: Zap, to: 'database/triggers', mysqlUnavailable: MYSQL_REASONS.triggers },
       { label: 'Indexes', icon: List, to: 'database/indexes' },
       { label: 'Types', icon: Hash, to: 'database/types', mysqlUnavailable: MYSQL_REASONS.types },
-      { label: 'Advisors', icon: AlertTriangle, to: 'database/advisors', mysqlUnavailable: MYSQL_REASONS.advisors, mysqlWith: 'advisors' },
+      { label: 'Advisors', icon: AlertTriangle, to: 'database/advisors' },
       { label: 'Documents', icon: FileJson, to: 'database/documents', documentDbOnly: true, mysqlUnavailable: MYSQL_REASONS.documentDb },
       { label: 'Mongo Users', icon: UserCog, to: 'database/mongo-users', documentDbOnly: true, mysqlUnavailable: MYSQL_REASONS.documentDb },
     ],
@@ -144,9 +141,9 @@ export const PROJECT_NAV: NavSection[] = [
       { label: 'Performance', icon: Zap, to: 'monitoring/performance', postgresOnly: true },
       { label: 'Alerts', icon: Bell, to: 'monitoring/alerts' },
       { label: 'Logs', icon: FileText, to: 'monitoring/logs' },
-      { label: 'Slow queries', icon: Timer, to: 'monitoring/slow-queries', feature: 'slowqueries' },
+      { label: 'Slow queries', icon: Timer, to: 'monitoring/slow-queries' },
       { label: 'Running queries', icon: Activity, to: 'monitoring/activity', postgresOnly: true, feature: 'queryactivity' },
-      { label: 'Requests', icon: Gauge, to: 'monitoring/requests', feature: 'requestmetrics' },
+      { label: 'Requests', icon: Gauge, to: 'monitoring/requests' },
     ],
   },
   {
@@ -176,12 +173,10 @@ export function visibleNavItems(
   postgres = true,
   features: Partial<Record<Feature, boolean>> = {},
 ): NavItem[] {
-  const onMySQL = (item: NavItem) =>
-    (!item.postgresOnly && !item.mysqlUnavailable) || (item.mysqlWith !== undefined && features[item.mysqlWith] === true);
   return items.filter(
     (item) =>
       (!item.documentDbOnly || documentDb) &&
-      (postgres || onMySQL(item)) &&
+      (postgres || (!item.postgresOnly && !item.mysqlUnavailable)) &&
       (!item.feature || features[item.feature] === true)
   );
 }

@@ -294,7 +294,7 @@ func buildBackupService(
 	k8sAdapter := service.NewK8sBackupAdapter(k8sClient, backupStorage)
 	k8sAdapter.SetInstanceStore(store)
 	k8sAdapter.SetPublicDomainSuffix(cfg.DBEndpointDomain)
-	k8sAdapter.SetQueryStats(queryStatsOn(cfg))
+	k8sAdapter.SetQueryStats(true)
 	if nameLock := innerLockOf(sqlStore); nameLock != nil {
 		k8sAdapter.SetNameLock(nameLock)
 	}
@@ -324,7 +324,7 @@ func buildBackupService(
 				})
 				if err == nil {
 					dockerAdapter := hostPostgresBackupAdapter(sqlStore.BackupRecords(), mustSingleHostPorts(cfg, sqlStore), store, runner, uploader, defaults.Bucket, dockerClient)
-					dockerAdapter.SetQueryStats(queryStatsOn(cfg))
+					dockerAdapter.SetQueryStats(true)
 					adapters[domain.ModeDocker] = dockerAdapter
 					hostMySQL = hostMySQLBackupAdapter(singleHostMySQL, dockerClient, service.NewDockerStreamer(dockerSDK.RawClient()), uploader, sqlStore.BackupRecords(), defaults.Bucket, store)
 				}

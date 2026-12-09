@@ -9,7 +9,6 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/storage"
@@ -72,15 +71,15 @@ func TestMetricsHistoryIsKeptInThePlatformDBOnKubernetes(t *testing.T) {
 	}
 }
 
-func TestASingleHostKeepsAlertsInThePlatformDBAndSamplesNothing(t *testing.T) {
+func TestASingleHostKeepsAlertsAndSamplesInThePlatformDB(t *testing.T) {
 	table := &tablePlatformStore{samples: []domain.DatabaseMetrics{{ProjectID: "p1"}}}
 	metrics := service.NewMetricsService(fakestore.NewInstances(), nil, t.TempDir())
 	alerts := service.NewAlertingService(t.TempDir())
 
 	t.Cleanup(wireMetricsHistory(config.AppConfig{ProvisionerMode: "docker"}, table, nil, metrics, alerts, nil, nil))
 
-	if history, _ := metrics.GetMetricsHistory(context.Background(), "p1", 10); history.TotalPoints != 0 {
-		t.Fatalf("history = %+v, want the file's (none)", history)
+	if history, _ := metrics.GetMetricsHistory(context.Background(), "p1", 10); history.TotalPoints != 1 {
+		t.Fatalf("history = %+v, want the table's sample", history)
 	}
 	alerts.AddAlert(domain.Alert{ID: "a1", ProjectID: "p1"})
 	if len(table.alerts) != 1 {
@@ -111,13 +110,13 @@ func TestMetricsReadTierLimitsFromTheTierRows(t *testing.T) {
 	}
 }
 
-// EXC-673: request charts on a single host need the loop, not host monitoring.
+// EXC-673: a single host samples into the platform DB, with request targets or without.
 func TestASingleHostWithRequestChartsSamplesIntoThePlatformDB(t *testing.T) {
 	table := &tablePlatformStore{samples: []domain.DatabaseMetrics{{ProjectID: "p1"}}}
 	metrics := service.NewMetricsService(fakestore.NewInstances(), nil, t.TempDir())
 	alerts := service.NewAlertingService(t.TempDir())
 	requests := service.NewRequestMetricsService(nil, nil, fakestore.NewInstances())
-	cfg := config.AppConfig{ProvisionerMode: "docker", DarkFeatures: []features.Feature{features.RequestMetrics},
+	cfg := config.AppConfig{ProvisionerMode: "docker",
 		RequestMetricsTargets: []string{"graphql-metrics:9464"}}
 
 	t.Cleanup(wireMetricsHistory(cfg, table, nil, metrics, alerts, requests, nil))
@@ -127,18 +126,18 @@ func TestASingleHostWithRequestChartsSamplesIntoThePlatformDB(t *testing.T) {
 	}
 }
 
-// The feature on with nothing to scrape starts no loop on a single host.
-func TestASingleHostWithRequestChartsButNoTargetsSamplesNothing(t *testing.T) {
+// With nothing to scrape the request sample is left out; the databases are still sampled.
+func TestASingleHostWithNoRequestTargetsStillSamplesTheDatabases(t *testing.T) {
 	table := &tablePlatformStore{samples: []domain.DatabaseMetrics{{ProjectID: "p1"}}}
 	metrics := service.NewMetricsService(fakestore.NewInstances(), nil, t.TempDir())
 	alerts := service.NewAlertingService(t.TempDir())
 	requests := service.NewRequestMetricsService(nil, nil, fakestore.NewInstances())
-	cfg := config.AppConfig{ProvisionerMode: "docker", DarkFeatures: []features.Feature{features.RequestMetrics}}
+	cfg := config.AppConfig{ProvisionerMode: "docker"}
 
 	t.Cleanup(wireMetricsHistory(cfg, table, nil, metrics, alerts, requests, nil))
 
-	if history, _ := metrics.GetMetricsHistory(context.Background(), "p1", 10); history.TotalPoints != 0 {
-		t.Fatalf("history = %+v, want none", history)
+	if history, _ := metrics.GetMetricsHistory(context.Background(), "p1", 10); history.TotalPoints != 1 {
+		t.Fatalf("history = %+v, want the table's sample", history)
 	}
 }
 

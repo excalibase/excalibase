@@ -5,14 +5,10 @@ export type DeploymentMode = 'selfhosted' | 'cloud';
 
 // Features that ship dark and are turned on per installation (EXC-554).
 export type Feature =
-  | 'slowqueries'
   // Running queries, plans and cancel (EXC-739).
   | 'queryactivity'
   // Batched backfills of a table in the SQL editor (EXC-935).
   | 'backfill'
-  | 'requestmetrics'
-  | 'advisors'
-  | 'metricsendpoint'
   | 'logdrains'
   | 'authoauth'
   | 'authotp'

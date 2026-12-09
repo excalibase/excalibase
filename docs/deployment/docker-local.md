@@ -761,7 +761,6 @@ read; the URL is kept in the vault and shown by its host only.
 
 | `.env` | Default | Meaning |
 |---|---|---|
-| `FEATURE_HOSTMETRICS` | unset (`true` with `--host-metrics`) | host monitoring, its Studio pages and alerts |
 | `APP_EGRESS_EXTRA_DENY_CIDRS` | unset | the host's own public ranges, comma-separated, refused to the alert webhook, the log forwarder and running apps (by the host firewall, so not with `HOST_FIREWALL=off` or on rootless Podman) |
 | `HOST_METRICS_NET_DEV_SOURCE` | unset (`/proc/1/net/dev` with `--host-metrics`) | the host file mounted for network counters |
 
@@ -882,7 +881,7 @@ Verify: a new line is found by the project's Logs page, and after about 15 minut
 | `HOST_LOGS_MIN_FREE_PERCENT` | `10` | shipping pauses below this share of the disk free (1-50) |
 | `FEATURE_LOGDELETION` | unset | delete a project's stored lines from Loki when the project is deleted (Loki removes them within a day) |
 | `LOG_RETENTION` | `168h` | how long lines are kept (whole hours, at least 24h) |
-| `FEATURE_LOGRETENTION` | unset | keep each project's lines for its plan instead: `LOG_RETENTION_FREE` (`24h`), `LOG_RETENTION_STANDARD` and `LOG_RETENTION_ENTERPRISE` (`168h`) |
+| `LOG_RETENTION_FREE`, `_STANDARD`, `_ENTERPRISE` | `24h`, `168h`, `168h` | how long each plan's lines are kept, instead of `LOG_RETENTION` |
 
 ## End-user auth hooks
 
@@ -907,11 +906,9 @@ install without `auth.hooks.extraDenyCIDRs`.
 ## Request charts and slow queries
 
 A project's Requests and Slow queries pages (Monitoring) work on a single host
-as on Kubernetes (EXC-673), each behind its own setting in `.env`:
+as on Kubernetes (EXC-673), always on. Two more pages have a setting in `.env`:
 
 ```bash
-FEATURE_REQUESTMETRICS=true   # Requests: calls, errors, latency per project
-FEATURE_SLOWQUERIES=true      # Slow queries: the project's costliest statements
 FEATURE_QUERYACTIVITY=true    # Running queries: who waits, who blocks, plans, cancel (PostgreSQL only)
 FEATURE_BACKFILL=true         # Batched backfills: run an UPDATE over a big table in key-range batches
 ```
@@ -953,9 +950,7 @@ single host. On Kubernetes it restarts the database to preload the library (OPER
 
 | `.env` | Default | Meaning |
 |---|---|---|
-| `FEATURE_REQUESTMETRICS` | on (set `false` to turn it off) | request counting in graphql and auth, and the Requests page |
 | `FEATURE_BACKFILL` | unset (off) | batched backfills of a table's rows, with progress, stop and resume, in Studio, the API and MCP |
-| `FEATURE_SLOWQUERIES` | unset (off) | statement statistics for new Postgres projects, and the Slow queries page |
 | `FEATURE_QUERYACTIVITY` | unset (off) | the Running queries page, plans and cancel for Postgres projects |
 
 ## MCP function invoke
@@ -1001,9 +996,9 @@ the code.
 | DocumentDB projects | yes, with `--documentdb` (see DocumentDB projects) |
 | Registry of built images | yes, with `--app-registry` (see Registry of built images) |
 | Git builds of apps | built, pushed to that registry and run, behind `FEATURE_APPGITBUILDS` (see Git builds of apps); on Podman built but not run |
-| Host and container monitoring, alerts | yes, with `--host-metrics` (see Host monitoring) |
+| Host and container monitoring, alerts | yes (the host's network counters need `--host-metrics`; see Host monitoring) |
 | Stored log search with retention | yes, with `--host-logs` (see Stored log search) |
-| Request charts, slow queries | yes, with `FEATURE_REQUESTMETRICS` / `FEATURE_SLOWQUERIES` (see Request charts and slow queries); not for DocumentDB slow queries |
+| Request charts, slow queries | yes, always on (see Request charts and slow queries); not for DocumentDB slow queries |
 | Sites: upload deploys, and git builds with `FEATURE_SINGLEHOSTBUILDS` | where Cloudflare is configured (see Git builds of sites) |
 | Realtime (Postgres projects) | yes: a watcher per project publishes changes over NATS; not for DocumentDB or MySQL projects |
 | Edge functions | no: the bundle ships no Deno runtime, and Studio, the API and MCP answer "functions are not available on this install" |
@@ -1035,7 +1030,7 @@ project's alert and the restart resolving it. `HOST_LOGS=1` installs with
 `--host-logs` and walks stored log search: a line a project's database writes is
 stored in Loki under that project's labels, found by its search and never by a
 second project's, and still found after Loki and provisioning restart and the
-database container is removed (it runs last). `REQUEST_METRICS=1` turns both on and walks them: a project's calls in its
+database container is removed (it runs last). `REQUEST_METRICS=1` walks them: a project's calls in its
 own charts and not another's, a slow statement in its own slow queries only,
 and a tenant container unable to open the counters' ports. `MANUAL_UNSEAL=1` installs with `--manual-unseal` and also
 initializes, restarts and unseals the vault with the CLI. It destroys the bundle's containers and

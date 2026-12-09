@@ -12,7 +12,6 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/email"
 	"github.com/excalibase/provisioning-poc/internal/enginestats"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/handler"
 	"github.com/excalibase/provisioning-poc/internal/hostmetrics"
 	"github.com/excalibase/provisioning-poc/internal/hostmonitor"
@@ -31,11 +30,6 @@ type hostMonitoringTables interface {
 	LogAudit(ctx context.Context, entry *domain.AuditEntry) error
 }
 
-// hostMonitoringOn is the hostmetrics flag, which config keeps off off a single host.
-func hostMonitoringOn(cfg config.AppConfig) bool {
-	return features.Enabled(context.Background(), cfg.Features(), features.HostMetrics)
-}
-
 // hostMonitoringDeps is what single-host monitoring is built from.
 type hostMonitoringDeps struct {
 	cfg       config.AppConfig
@@ -51,9 +45,9 @@ type hostMonitoringDeps struct {
 }
 
 // wireHostMonitoring samples the host and its containers on the metrics loop
-// (EXC-670) and answers the handler serving them; nil while the flag is off.
+// (EXC-670) and answers the handler serving them; nil off a single host.
 func wireHostMonitoring(d hostMonitoringDeps) *handler.HostMonitoringHandler {
-	if !hostMonitoringOn(d.cfg) {
+	if !d.cfg.HostMetricsAvailable() {
 		return nil
 	}
 	tables, ok := d.sqlStore.(hostMonitoringTables)
@@ -93,7 +87,6 @@ func mountHostMonitoring(admin chi.Router, d *handlerDeps) {
 		return
 	}
 	admin.Route("/monitoring", func(r chi.Router) {
-		r.Use(features.Require(d.features, features.HostMetrics))
 		r.Group(func(r chi.Router) {
 			r.Use(auth.RequirePermission(auth.PermViewAny))
 			d.hostMonitoringHandler.ReadRoutes(r)
@@ -112,7 +105,6 @@ func mountProjectContainers(r *chi.Mux, sqlStore storage.OrgStore, store storage
 		return
 	}
 	r.Route("/api/projects/{projectId}/containers", func(r chi.Router) {
-		r.Use(features.Require(d.features, features.HostMetrics))
 		r.Use(custommw.TenantContext)
 		r.Use(auth.RequireAuth)
 		r.Use(projectAccess(store, sqlStore, d)...)

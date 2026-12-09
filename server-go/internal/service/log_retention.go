@@ -9,7 +9,6 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
 )
 
 // NamespacePlans reads and writes the plan label the log collector copies
@@ -19,26 +18,25 @@ type NamespacePlans interface {
 	SetNamespacePlan(ctx context.Context, namespace, plan string) error
 }
 
-// logRetention is how long each plan's project logs are kept, while its flag is on.
+// logRetention is how long each plan's project logs are kept.
 type logRetention struct {
-	flags   features.Flags
 	periods config.LogRetention
 	plans   NamespacePlans
 }
 
 // SetLogRetention keeps each project's logs for its plan: its namespace is
 // labelled with the plan and its searches reach no further back than kept.
-func (s *ProvisioningService) SetLogRetention(flags features.Flags, periods config.LogRetention, plans NamespacePlans) {
-	s.logRetention = &logRetention{flags: flags, periods: periods, plans: plans}
+func (s *ProvisioningService) SetLogRetention(periods config.LogRetention, plans NamespacePlans) {
+	s.logRetention = &logRetention{periods: periods, plans: plans}
 }
 
-func (s *ProvisioningService) logRetentionOn(ctx context.Context) bool {
-	return s.logRetention != nil && features.Enabled(ctx, s.logRetention.flags, features.LogRetention)
+func (s *ProvisioningService) logRetentionOn() bool {
+	return s.logRetention != nil
 }
 
-// logsKeptFor is how long the project's logs are kept; zero with the flag off.
+// logsKeptFor is how long the project's logs are kept; zero where none is set up.
 func (s *ProvisioningService) logsKeptFor(ctx context.Context, inst *domain.DatabaseInstance) time.Duration {
-	if !s.logRetentionOn(ctx) {
+	if !s.logRetentionOn() {
 		return 0
 	}
 	return s.logRetention.periods.For(inst.Tier)
@@ -55,7 +53,7 @@ func logPlanLabel(inst *domain.DatabaseInstance) string {
 // relabelLogPlan labels the project's namespace with its recorded plan. A
 // failure is logged, not returned: the sweep writes the label later.
 func (s *ProvisioningService) relabelLogPlan(ctx context.Context, projectID string) {
-	if !s.logRetentionOn(ctx) {
+	if !s.logRetentionOn() {
 		return
 	}
 	inst, err := s.GetInstance(projectID)
@@ -74,7 +72,7 @@ func (s *ProvisioningService) relabelLogPlan(ctx context.Context, projectID stri
 // its project's plan, and answers how many it wrote. Lines already stored keep
 // the plan they were stored under; only new lines take the new one.
 func (s *ProvisioningService) SyncLogPlans(ctx context.Context) (int, error) {
-	if !s.logRetentionOn(ctx) {
+	if !s.logRetentionOn() {
 		return 0, nil
 	}
 	current, err := s.logRetention.plans.ProjectNamespacePlans(ctx)

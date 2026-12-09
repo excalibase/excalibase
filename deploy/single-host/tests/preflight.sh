@@ -69,11 +69,11 @@ good SITES_GIT_BUILDS_ENABLED=true 'BUILD_EGRESS_EXTRA_DENY_CIDRS=203.0.113.0/24
 good SITES_GIT_BUILDS_ENABLED=false >/dev/null || fail "git builds off need no list"
 
 # EXC-658: the log forwarder's token unlocks every drain's key; checked when drains are on.
-good LOG_FORWARDER_TOKEN=weak >/dev/null || fail "the forwarder token was checked with drains off"
-good FEATURE_LOGDRAINS=true LOG_FORWARDER_TOKEN=${hex%?}4 >/dev/null || fail "a generated forwarder token refused"
-for bad in LOG_FORWARDER_TOKEN= LOG_FORWARDER_TOKEN=changeme LOG_FORWARDER_TOKEN=$hex; do
-  if good FEATURE_LOGDRAINS=true "$bad" >/dev/null 2>&1; then
-    fail "preflight accepted $bad with drains on"
+good LOG_FORWARDER_TOKEN= >/dev/null || fail "an empty forwarder token refused: drains are not wanted"
+good LOG_FORWARDER_TOKEN=${hex%?}4 >/dev/null || fail "a generated forwarder token refused"
+for bad in LOG_FORWARDER_TOKEN=weak LOG_FORWARDER_TOKEN=changeme LOG_FORWARDER_TOKEN=$hex; do
+  if good "$bad" >/dev/null 2>&1; then
+    fail "preflight accepted $bad with a forwarder token set"
   fi
 done
 # EXC-683: on Docker the host firewall runs unless turned off on purpose; a

@@ -11,7 +11,6 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/handler"
 	"github.com/excalibase/provisioning-poc/internal/hostmetrics"
 	"github.com/excalibase/provisioning-poc/internal/hostmonitor"
@@ -59,34 +58,26 @@ func matrixHostMonitoring() *handler.HostMonitoringHandler {
 	return handler.NewHostMonitoringHandler(tables, hostmonitor.NewSettings(tables, nil), tables)
 }
 
-func monitoringDeps(t *testing.T, mode string, on bool) hostMonitoringDeps {
+func monitoringDeps(t *testing.T, mode string) hostMonitoringDeps {
 	t.Helper()
 	cfg := config.AppConfig{ProvisionerMode: mode, DockerHost: "tcp://engine-proxy:2375"}
-	if on {
-		cfg.DarkFeatures = []features.Feature{features.HostMetrics}
-	}
 	return hostMonitoringDeps{cfg: cfg, sqlStore: monitoringTables{}, metrics: service.NewMetricsService(nil, nil, t.TempDir()),
 		alerts: service.NewAlertingService(t.TempDir())}
 }
 
-func TestHostMonitoringIsBuiltOnlyOnASingleHostWithTheFlagOn(t *testing.T) {
-	if wireHostMonitoring(monitoringDeps(t, "docker", true)) == nil {
-		t.Error("docker with hostmetrics on builds host monitoring")
+func TestHostMonitoringIsBuiltOnlyOnASingleHost(t *testing.T) {
+	if wireHostMonitoring(monitoringDeps(t, "docker")) == nil {
+		t.Error("docker builds host monitoring")
 	}
-	for name, deps := range map[string]hostMonitoringDeps{
-		"flag off":                 monitoringDeps(t, "docker", false),
-		"kubernetes with the flag": monitoringDeps(t, "kubernetes", true),
-	} {
-		if wireHostMonitoring(deps) != nil {
-			t.Errorf("%s: host monitoring was built", name)
-		}
+	if wireHostMonitoring(monitoringDeps(t, "kubernetes")) != nil {
+		t.Error("kubernetes: host monitoring was built")
 	}
-	noTables := monitoringDeps(t, "docker", true)
+	noTables := monitoringDeps(t, "docker")
 	noTables.sqlStore = nil
 	if wireHostMonitoring(noTables) != nil {
 		t.Error("without the monitoring tables nothing is built")
 	}
-	noProxy := monitoringDeps(t, "docker", true)
+	noProxy := monitoringDeps(t, "docker")
 	noProxy.cfg.DockerHost = "unix:///var/run/docker.sock"
 	if wireHostMonitoring(noProxy) != nil {
 		t.Error("provisioning reaches the engine only through the proxy")

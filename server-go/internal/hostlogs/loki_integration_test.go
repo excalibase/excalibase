@@ -20,7 +20,6 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/enginestats"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
 	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/storage"
@@ -103,7 +102,7 @@ func shipTwoProjects(t *testing.T, lokiURL string) {
 		"db-b": {{At: at, Text: `ERROR:  relation "marker_b" does not exist {project_id="proj-a"}`}},
 	}}
 	shipper := New(Deps{Leader: leadsAlways{}, Engine: engine, Cursors: &fakeCursors{}, Pusher: NewLokiPusher(lokiURL, http.DefaultClient),
-		Flags: features.NewStatic(features.LogRetention), DailyBytes: 1 << 20})
+		DailyBytes: 1 << 20})
 	shipper.deps.Retention.Default = 24 * time.Hour
 	for _, project := range []string{"proj-a", "proj-b"} {
 		id := "db-" + project[len(project)-1:]

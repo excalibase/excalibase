@@ -6,7 +6,6 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/enginestats"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/hostlogs"
 	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/storage"
@@ -39,7 +38,6 @@ func wireHostLogs(d hostLogDeps) *hostlogs.Shipper {
 	if !d.cfg.HostLogsAvailable() {
 		return nil
 	}
-	flags := d.cfg.Features()
 	tables, ok := d.sqlStore.(hostLogTables)
 	if !ok {
 		log.Printf("host logs: the platform store keeps no cursor or budget table; off")
@@ -60,12 +58,10 @@ func wireHostLogs(d hostLogDeps) *hostlogs.Shipper {
 		Engine: hostlogs.EngineFrom(engine), Cursors: tables, Budgets: tables, Instances: d.instances,
 		Pusher: hostlogs.NewLokiPusher(d.cfg.HostLogs.LokiURL, hostlogs.NewPushClient()),
 		Disk:   disk, Leader: service.NewLeadership(leaderLock(d.sqlStore, hostLogsLockID)),
-		Flags: flags, Retention: d.cfg.LogRetention,
+		Retention:  d.cfg.LogRetention,
 		DailyBytes: d.cfg.HostLogs.DailyBytesPerProject, DailyBytesByPlan: d.cfg.HostLogs.DailyBytesByPlan,
 	})
-	if features.Enabled(context.Background(), flags, features.LogRetention) {
-		d.provisioning.SetLogRetention(flags, d.cfg.LogRetention, noNamespacePlans{})
-	}
+	d.provisioning.SetLogRetention(d.cfg.LogRetention, noNamespacePlans{})
 	d.provisioning.SetHostLogStore(d.cfg.HostLogs.LokiURL)
 	d.provisioning.SetSingleHostLogs(engine)
 	log.Printf("host logs: on; %d MiB per project per day unless its plan says otherwise; paused under %d%% disk free",

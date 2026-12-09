@@ -6,29 +6,10 @@ import (
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
-
-func TestMaintenanceUpdates_StartOnlyWhenOnAndOnKubernetes(t *testing.T) {
-	on := []features.Feature{features.MaintenanceUpdates}
-	cases := []struct {
-		name string
-		cfg  config.AppConfig
-		want bool
-	}{
-		{"flag off", config.AppConfig{ProvisionerMode: "k8s"}, false},
-		{"flag on, kubernetes", config.AppConfig{ProvisionerMode: "k8s", DarkFeatures: on}, true},
-		{"flag on, single host", config.AppConfig{ProvisionerMode: "docker", DarkFeatures: on}, false},
-	}
-	for _, c := range cases {
-		if got := maintenanceUpdatesWanted(c.cfg); got != c.want {
-			t.Errorf("%s: wanted = %v, want %v", c.name, got, c.want)
-		}
-	}
-}
 
 type backfillStore struct {
 	storage.MaintenanceUpdateStore
@@ -83,18 +64,18 @@ func (s *startStore) LeaderLock(int64) storage.LeaderLock { return noLeader{} }
 
 type startKube struct{ k8s.KubeClient }
 
-func TestMaintenanceUpdates_StartingWithTheFlagOnRunsTheBackfillOnce(t *testing.T) {
+func TestMaintenanceUpdates_StartRunTheBackfillOnceOnKubernetesOnly(t *testing.T) {
 	cases := []struct {
-		name     string
-		features []features.Feature
-		want     int
+		name string
+		mode string
+		want int
 	}{
-		{"flag on", []features.Feature{features.MaintenanceUpdates}, 1},
-		{"flag off", nil, 0},
+		{"kubernetes", "k8s", 1},
+		{"single host", "docker", 0},
 	}
 	for _, c := range cases {
 		store := &startStore{}
-		cfg := config.AppConfig{ProvisionerMode: "k8s", DarkFeatures: c.features}
+		cfg := config.AppConfig{ProvisionerMode: c.mode}
 		svc := service.NewProvisioningService(nil, nil, nil)
 		stop := startMaintenanceUpdates(cfg, store, nil, svc, startKube{}, nil)
 		stop()

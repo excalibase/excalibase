@@ -305,10 +305,10 @@ if penv.get("FEATURE_FUNCTIONINVOKE") != "false":
 if penv.get("FEATURE_STUDIO_V2") != "false":
     failures.append(f"FEATURE_STUDIO_V2={penv.get('FEATURE_STUDIO_V2')!r} by default, want false")
 
-# EXC-670: host monitoring is off by default and mounts no host file then; the
+# EXC-670: host monitoring mounts no host file unless asked (--host-metrics); the
 # proxy and provisioning read the same platform containers, by exact name.
-if penv.get("FEATURE_HOSTMETRICS") != "false":
-    failures.append(f"FEATURE_HOSTMETRICS={penv.get('FEATURE_HOSTMETRICS')!r} by default, want false")
+if "FEATURE_HOSTMETRICS" in penv:
+    failures.append("FEATURE_HOSTMETRICS is set; host monitoring has no switch since EXC-902")
 net_dev = [v for v in services["provisioning"].get("volumes") or [] if v.get("target") == penv.get("HOST_METRICS_NET_DEV")]
 if len(net_dev) != 1 or net_dev[0].get("source") != "/dev/null" or not net_dev[0].get("read_only"):
     failures.append(f"provisioning's network-counters mount by default is {net_dev}, want /dev/null read-only")
@@ -319,8 +319,7 @@ long_running = {s.get("container_name") for s in services.values() if s.get("res
 if set(monitored) != long_running:
     failures.append(f"monitored platform containers {sorted(monitored)}, want every long-running one {sorted(long_running)}")
 
-# EXC-673, EXC-898: request counters are on by default (monitoring ships on); they are on only when
-# FEATURE_REQUESTMETRICS says so, and then graphql and auth bind
+# EXC-673, EXC-898: request counters are always on, and graphql and auth bind
 # them to the internal metrics network only, which nothing else joins, and
 # provisioning reads them there by the aliases that network alone resolves.
 metrics_net = networks.get("metrics") or {}
@@ -329,8 +328,9 @@ if not metrics_net.get("internal") or metrics_net.get("name") != "excalibase-met
 on_metrics = {n for n, s in services.items() if "metrics" in (s.get("networks") or {})}
 if on_metrics != {"provisioning", "graphql", "auth"}:
     failures.append(f"metrics network members {sorted(on_metrics)}, want provisioning, graphql and auth")
-if penv.get("FEATURE_REQUESTMETRICS") != "true" or penv.get("FEATURE_SLOWQUERIES") != "false":
-    failures.append(f"request charts default {penv.get('FEATURE_REQUESTMETRICS')!r}, want on; slow queries {penv.get('FEATURE_SLOWQUERIES')!r}, want off")
+for retired in ("FEATURE_REQUESTMETRICS", "FEATURE_SLOWQUERIES", "FEATURE_ADVISORS", "FEATURE_METRICSENDPOINT", "FEATURE_LOGRETENTION", "FEATURE_LOGDRAINS", "FEATURE_TEMPLATECATALOG"):
+    if retired in penv:
+        failures.append(f"{retired} is set; the switch is gone (EXC-902)")
 counters = {"graphql": ("APP_REQUEST_METRICS_", "graphql-metrics", "9464"), "auth": ("REQUEST_METRICS_", "auth-metrics", "9465")}
 targets = []
 for name, (prefix, alias, port) in counters.items():

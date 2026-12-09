@@ -8,7 +8,6 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/handler"
 	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
 	"github.com/excalibase/provisioning-poc/internal/service"
@@ -18,10 +17,10 @@ import (
 )
 
 // newLogDrainService serves log forwarding (EXC-658); nil without the
-// platform DB tables. It runs no loop: the forwarder pod pulls.
+// platform DB tables, or on a single host without its stored logs. It runs no loop: the forwarder pod pulls.
 func newLogDrainService(cfg config.AppConfig, sqlStore any, vc vaultclient.VaultClient, provSvc *service.ProvisioningService) *service.LogDrainService {
 	drains, ok := sqlStore.(service.LogDrainStore)
-	if !ok {
+	if !ok || !cfg.LogDrainsAvailable() {
 		return nil
 	}
 	var logs service.ProjectLogReader
@@ -73,7 +72,6 @@ func newLogForwarderHandler(drains *service.LogDrainService, token string) *hand
 func mountLogDrains(r *chi.Mux, sqlStore storage.OrgStore, store storage.InstanceStore, d *handlerDeps) {
 	if d.logDrainsHandler != nil {
 		r.Route("/api/projects/{projectId}/log-drains", func(r chi.Router) {
-			r.Use(features.Require(d.features, features.LogDrains))
 			r.Use(custommw.TenantContext)
 			r.Use(auth.RequireAuth)
 			r.Use(projectAccess(store, sqlStore, d)...)
@@ -83,9 +81,6 @@ func mountLogDrains(r *chi.Mux, sqlStore storage.OrgStore, store storage.Instanc
 		})
 	}
 	if d.logForwarderHandler != nil {
-		r.Group(func(r chi.Router) {
-			r.Use(features.Require(d.features, features.LogDrains))
-			d.logForwarderHandler.Mount(r, custommw.RequireInternalListener)
-		})
+		d.logForwarderHandler.Mount(r, custommw.RequireInternalListener)
 	}
 }

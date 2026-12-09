@@ -142,11 +142,10 @@ export default function App() {
                 <Route path="database/functions" element={<FunctionsPage />} />
                 <Route path="database/indexes" element={<IndexesPage />} />
                 <Route path="monitoring/activity" element={<FeatureGate feature="queryactivity"><QueryActivityRoute /></FeatureGate>} />
-                <Route path="monitoring/slow-queries" element={<FeatureGate feature="slowqueries"><SlowQueriesRoute /></FeatureGate>} />
+                <Route path="monitoring/slow-queries" element={<SlowQueriesRoute />} />
               </Route>
             </Route>
-            {/* Postgres-only until the advisors feature checks MySQL too (EXC-655). */}
-            <Route element={<DatabaseRequired mysqlFeature="advisors" />}>
+            <Route element={<DatabaseRequired mysql />}>
               <Route element={<DatabaseRunning />}>
                 <Route path="database/advisors" element={<AdvisorsRoute />} />
               </Route>
@@ -178,7 +177,7 @@ export default function App() {
               <Route path="operations/backups" element={<BackupsPage />} />
               <Route path="monitoring/metrics" element={<MetricsRoute />} />
               <Route path="monitoring/logs" element={<LogsRoute />} />
-              <Route path="monitoring/requests" element={<FeatureGate feature="requestmetrics"><RequestsPage /></FeatureGate>} />
+              <Route path="monitoring/requests" element={<RequestsPage />} />
             </Route>
             {/* Containers */}
             <Route path="containers" element={<ContainersPage />} />

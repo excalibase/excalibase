@@ -13,7 +13,7 @@ import { api } from '../../../api/client';
 
 vi.mock('../../../api/client', () => ({ api: { get: vi.fn(), post: vi.fn(), put: vi.fn() } }));
 
-const ALL_AUTH = { authoauth: true, authotp: true, authguest: true, authhooks: true, authmfa: true, advisors: true, hostmetrics: true, logdrains: true, metricsendpoint: true };
+const ALL_AUTH = { authoauth: true, authotp: true, authguest: true, authhooks: true, authmfa: true, hostmetrics: true, logdrains: true, metricsendpoint: true };
 const POD = { name: 'db-1', role: 'primary', cpuCores: 0.1, cpuLimitCores: 1, memoryMB: 100, memoryLimitMB: 1024 };
 const BODIES: Record<string, unknown> = {
   '/provision/p1/metrics/current': { metricsAvailable: true, cpuUsageCores: 0.2, healthStatus: 'HEALTHY', instanceCount: 1, pods: [POD] },

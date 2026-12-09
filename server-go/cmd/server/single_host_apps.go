@@ -208,7 +208,7 @@ func edgeCA(apps config.SingleHostAppsConfig) func(context.Context) ([]byte, err
 // (EXC-608); elsewhere they go where DNS says.
 func mcpSettings(cfg config.AppConfig) mcpserver.Settings {
 	settings := mcpserver.Settings{PublicBaseURL: cfg.PublicBaseURL, StudioURL: cfg.StudioURL, DataPlaneURL: cfg.MCPDataPlaneURL,
-		FunctionsUnavailable: !cfg.FunctionsAvailable()}
+		FunctionsUnavailable: !cfg.FunctionsAvailable(), HostMetrics: cfg.HostMetricsAvailable()}
 	apps := cfg.SingleHostApps
 	if cfg.ProvisionerMode != "docker" || apps.EdgeTLSAddress == "" {
 		return settings

@@ -11,7 +11,6 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/handler"
 	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
 	"github.com/excalibase/provisioning-poc/internal/promexport"
@@ -25,7 +24,7 @@ func (s storedTotals) Snapshot(_ context.Context, projectID string) (promexport.
 
 // metricsEndpointRouter is the production router with the metrics endpoint
 // over fixed totals for both matrix projects.
-func metricsEndpointRouter(t *testing.T, on ...features.Feature) (http.Handler, callers) {
+func metricsEndpointRouter(t *testing.T) (http.Handler, callers) {
 	t.Helper()
 	totals := storedTotals{rows: []domain.RequestTotalsRow{
 		{ProjectID: matrixProjectA, Family: "graphql", Requests: 7},
@@ -35,7 +34,6 @@ func metricsEndpointRouter(t *testing.T, on ...features.Feature) (http.Handler, 
 		// The key is minted as a member: a platform admin is a customer of
 		// every org but their own (EXC-757).
 		platform.AddMember(matrixOrgA, matrixAdminID, domain.OrgRoleOwner)
-		deps.features = features.NewStatic(on...)
 		deps.metricsKeysHandler = handler.NewMetricsKeysHandler(platform.Tokens, nil)
 		deps.metricsEndpointHandler = handler.NewMetricsEndpointHandler(totals)
 		deps.rlMetricsScrape = custommw.RateLimit(custommw.PerProjectAndUser, 1000, time.Minute)
@@ -70,7 +68,7 @@ func mintMetricsKey(t *testing.T, router http.Handler, admins callers) string {
 
 // EXC-657: a metrics key reads its own project's endpoint, and only that.
 func TestMetricsKey_ReadsOnlyItsOwnProjectsEndpoint(t *testing.T) {
-	router, admins := metricsEndpointRouter(t, features.MetricsEndpoint)
+	router, admins := metricsEndpointRouter(t)
 	key := mintMetricsKey(t, router, admins)
 
 	own := send(router, http.MethodGet, "/api/projects/"+matrixProjectA+"/metrics", key, "")
@@ -99,7 +97,7 @@ func TestMetricsKey_ReadsOnlyItsOwnProjectsEndpoint(t *testing.T) {
 }
 
 func TestMetricsKey_NeverInTheQueryString(t *testing.T) {
-	router, admins := metricsEndpointRouter(t, features.MetricsEndpoint)
+	router, admins := metricsEndpointRouter(t)
 	key := mintMetricsKey(t, router, admins)
 	for _, param := range []string{"token", "access_token", "key"} {
 		got := send(router, http.MethodGet, "/api/projects/"+matrixProjectA+"/metrics?"+param+"="+key, "", "")
@@ -110,7 +108,7 @@ func TestMetricsKey_NeverInTheQueryString(t *testing.T) {
 }
 
 func TestMetricsKey_RevokedIsRefused(t *testing.T) {
-	router, admins := metricsEndpointRouter(t, features.MetricsEndpoint)
+	router, admins := metricsEndpointRouter(t)
 	key := mintMetricsKey(t, router, admins)
 	listed := send(router, http.MethodGet, "/api/projects/"+matrixProjectA+"/metrics-keys", admins[callerAdminSession], "")
 	var keys []struct{ ID string }
@@ -128,7 +126,6 @@ func TestMetricsKey_RevokedIsRefused(t *testing.T) {
 // Only Admins make or revoke keys; any member may read the endpoint itself.
 func TestMetricsKeys_AreForAdmins(t *testing.T) {
 	router, who, _, _ := buildMatrixPlatform(t, config.AppConfig{DeploymentMode: "selfhosted"}, func(deps *handlerDeps, platform *fakePlatform) {
-		deps.features = features.NewStatic(features.MetricsEndpoint)
 		deps.metricsKeysHandler = handler.NewMetricsKeysHandler(platform.Tokens, nil)
 		deps.metricsEndpointHandler = handler.NewMetricsEndpointHandler(storedTotals{})
 		deps.rlMetricsScrape = custommw.RateLimit(custommw.PerProjectAndUser, 1000, time.Minute)
@@ -147,26 +144,10 @@ func TestMetricsKeys_AreForAdmins(t *testing.T) {
 	}
 }
 
-// With the flag off nothing answers: no endpoint, no key routes.
-func TestMetricsEndpoint_FlagOffIsNotMounted(t *testing.T) {
-	router, admins := metricsEndpointRouter(t)
-	for _, probe := range []struct{ method, path string }{
-		{http.MethodGet, "/api/projects/" + matrixProjectA + "/metrics"},
-		{http.MethodGet, "/api/projects/" + matrixProjectA + "/metrics-keys"},
-		{http.MethodPost, "/api/projects/" + matrixProjectA + "/metrics-keys"},
-	} {
-		got := send(router, probe.method, probe.path, admins[callerAdminSession], `{"name":"g"}`)
-		if got.Code != http.StatusNotFound || got.Body.String() != unmountedBody {
-			t.Errorf("%s %s: %d %q", probe.method, probe.path, got.Code, got.Body)
-		}
-	}
-}
-
 // The scrape budget is per key holder and project, separate from Studio's.
 func TestMetricsEndpoint_IsRateLimited(t *testing.T) {
 	router, _, admins, _ := buildMatrixPlatform(t, config.AppConfig{DeploymentMode: "selfhosted"}, func(deps *handlerDeps, platform *fakePlatform) {
 		platform.AddMember(matrixOrgA, matrixAdminID, domain.OrgRoleOwner)
-		deps.features = features.NewStatic(features.MetricsEndpoint)
 		deps.metricsKeysHandler = handler.NewMetricsKeysHandler(platform.Tokens, nil)
 		deps.metricsEndpointHandler = handler.NewMetricsEndpointHandler(storedTotals{})
 		deps.rlMetricsScrape = newMetricsScrapeLimiter()
@@ -181,17 +162,13 @@ func TestMetricsEndpoint_IsRateLimited(t *testing.T) {
 	}
 }
 
-// The running totals are only kept while the endpoint is on.
-func TestMetricsTotals_KeptOnlyWithTheFeature(t *testing.T) {
+// The running totals are kept where the store has the table.
+func TestMetricsTotals_KeptWhereTheStoreHasTheTable(t *testing.T) {
 	totals := &fakeRequestTotals{}
-	if metricsEndpointTotals(config.AppConfig{}, totals) != nil {
-		t.Error("off: no totals")
+	if metricsEndpointTotals(totals) == nil {
+		t.Error("totals")
 	}
-	on := config.AppConfig{DarkFeatures: []features.Feature{features.MetricsEndpoint}}
-	if metricsEndpointTotals(on, totals) == nil {
-		t.Error("on: totals")
-	}
-	if metricsEndpointTotals(on, struct{}{}) != nil {
+	if metricsEndpointTotals(struct{}{}) != nil {
 		t.Error("no table: no totals")
 	}
 }

@@ -206,7 +206,7 @@ func buildProvisioningService(a provisioningServiceArgs) (*service.ProvisioningS
 	if mysqlCreationClosed(cfg) {
 		provSvc.CloseMySQLCreation()
 	}
-	provSvc.SetQueryStats(queryStatsOn(cfg))
+	provSvc.SetQueryStats(true)
 	provSvc.SetTierStore(sqlStore)
 	provSvc.SetStorageClassPolicy(cfg.TenantStorageClassPolicy())
 	provSvc.SetSelfHostedMode(!cfg.IsCloud())
@@ -373,7 +373,7 @@ func buildProvisionerFactory(cfg config.AppConfig, k8sClient k8s.KubeClient, sql
 func newDockerPostgres(cfg config.AppConfig, client provisioner.DockerClient) *provisioner.DockerPostgreSQLProvisioner {
 	pg := provisioner.NewDockerPostgreSQLProvisioner(client)
 	pg.SetDeletionPoller(deletionPoller())
-	pg.SetQueryStats(queryStatsOn(cfg))
+	pg.SetQueryStats(true)
 	pg.SetDocumentDBRealtime(documentDBRealtimeOn(cfg))
 	return pg
 }
@@ -407,7 +407,7 @@ func buildK8sFactory(cfg config.AppConfig, k8sClient k8s.KubeClient) *provisione
 	pgProvisioner.SetDocumentWatcherImage(cfg.DocumentDBWatcherImage)
 	pgProvisioner.SetDocumentDBRealtime(documentDBRealtimeOn(cfg))
 	pgProvisioner.SetPublicDomainSuffix(cfg.DBEndpointDomain)
-	pgProvisioner.SetQueryStats(queryStatsOn(cfg))
+	pgProvisioner.SetQueryStats(true)
 	pgProvisioner.SetDeletionPoller(deletionPoller())
 	mysql := provisioner.NewMySQLProvisioner(k8sClient)
 	mysql.SetBackupPathStyle(backupUsePathStyle())

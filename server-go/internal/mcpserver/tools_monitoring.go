@@ -31,8 +31,8 @@ type metricsArgs struct {
 
 func monitoringTools() []entry {
 	return []entry{
-		dark(features.RequestMetrics, tool("get_request_metrics", "The project's API traffic over a range (1h, 24h or 7d): per family (graphql, rest, auth, realtime) the requests, "+
-			"client and server errors and latency p50 and p95 in milliseconds, in steps over time (points) and summed (totals). Read-only.", readTool, getRequestMetrics)),
+		tool("get_request_metrics", "The project's API traffic over a range (1h, 24h or 7d): per family (graphql, rest, auth, realtime) the requests, "+
+			"client and server errors and latency p50 and p95 in milliseconds, in steps over time (points) and summed (totals). Read-only.", readTool, getRequestMetrics),
 		tool("get_metrics", "The project database's CPU, memory, disk and connections now (Postgres or MySQL), and with history the recent samples. "+
 			"When metricsAvailable is false, unavailableReason says why. On a single host that reports container monitoring it also lists the project's own containers "+
 			"(database, apps) with their state, health, CPU, memory and network now, and with container_range their samples over that range. Read-only.", readTool, getMetrics),
@@ -159,7 +159,7 @@ func getMetrics(ctx context.Context, c *call, in metricsArgs) (any, error) {
 	out := map[string]any{}
 	var current domain.DatabaseMetrics
 	if err := c.get(ctx, provisionAPI+projectID+"/metrics/current", nil, &current); err != nil {
-		if !noDatabase(err) || !features.Enabled(ctx, c.settings.Features, features.HostMetrics) {
+		if !noDatabase(err) || !c.settings.HostMetrics {
 			return nil, err
 		}
 		// An app-only project has no database; its containers are still worth showing.
@@ -214,7 +214,7 @@ type containerView struct {
 // addContainerMetrics folds in the project's containers where the host reports
 // them. A platform that does not (Kubernetes) says so and keeps the database answer whole.
 func addContainerMetrics(ctx context.Context, c *call, projectID, rangeName string, out map[string]any) {
-	if !features.Enabled(ctx, c.settings.Features, features.HostMetrics) {
+	if !c.settings.HostMetrics {
 		return
 	}
 	query := url.Values{}

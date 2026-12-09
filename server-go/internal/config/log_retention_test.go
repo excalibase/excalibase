@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
 )
 
 // EXC-659: the chart passes logs.retention and logs.retentionByPlan as these.
@@ -59,12 +58,6 @@ func TestParseLogRetention_RefusesWhatLokiCannotKeep(t *testing.T) {
 		if _, err := ParseLogRetention(tc.platform, tc.byPlan); err == nil {
 			t.Errorf("LOG_RETENTION=%q LOG_RETENTION_BY_PLAN=%q accepted", tc.platform, tc.byPlan)
 		}
-	}
-}
-
-func TestDarkFeatures_LogRetentionVariable(t *testing.T) {
-	if got := featureEnv[features.LogRetention]; got != "FEATURE_LOGRETENTION" {
-		t.Errorf("log retention variable = %q", got)
 	}
 }
 

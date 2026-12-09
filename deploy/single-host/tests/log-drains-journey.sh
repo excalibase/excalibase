@@ -116,22 +116,4 @@ drains_journey() {
   $DOCKER exec excalibase-postgres pg_dump -U excalibase excalibase_platform 2>/dev/null | grep -qF "$SECRET_A" && leaked=1
   $DOCKER exec excalibase-provisioning grep -rqF "$SECRET_A" /var/lib/excalibase 2>/dev/null && leaked=1
   [ "$leaked" = 0 ] && ok "the drain's key is in no log, table or file in the clear" || ko "the drain's key leaked"
-
-  echo "== log drains: flag off"
-  sed -i 's/^FEATURE_LOGDRAINS=true$/FEATURE_LOGDRAINS=false/' "$W/.env"
-  $COMPOSE $P up -d provisioning >/dev/null 2>&1
-  unseal_after_restart
-  [ "$(dapi "/$PID/log-drains/" -o /dev/null -w '%{http_code}')" = 404 ] && ok "flag off: the drain routes answer 404" || ko "flag off: drain routes still answer"
-  MARK_OFF=exc658off_$(date +%s)_$RANDOM
-  log_line "$PID" "$MARK_OFF"
-  stored=
-  for i in $(seq 20); do
-    stored=$($DOCKER exec excalibase-provisioning wget -qO- "http://loki:3100/loki/api/v1/query_range?query=$(python3 -c 'import sys,urllib.parse;print(urllib.parse.quote(sys.argv[1],safe=""))' "{project_id=\"$PID\"} |= \"$MARK_OFF\"")&start=$(( ($(date +%s) - 600) * 1000000000 ))" 2>/dev/null)
-    case "$stored" in *"$MARK_OFF"*) break ;; esac
-    sleep 3
-  done
-  case "$stored" in *"$MARK_OFF"*) ok "flag off: the line is still stored, so a drain would take it" ;; *) ko "flag off: the line is not in Loki" ;; esac
-  sleep 40
-  [ "$($DOCKER inspect excalibase-log-forwarder --format '{{.State.Status}}' 2>/dev/null)" = running ] && ok "flag off: the forwarder still runs and pulls" || ko "flag off: the forwarder stopped"
-  case "$(sink_log a)" in *"$MARK_OFF"*) ko "flag off: a line was still sent" ;; *) ok "flag off: nothing is sent" ;; esac
 }

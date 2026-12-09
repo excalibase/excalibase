@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/handler"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/service"
@@ -47,7 +46,6 @@ func TestMonitoringToolsReadTheRealHandlers(t *testing.T) {
 	router.Route("/api/alerts/project/{projectId}", handler.NewAlertHandler(alerts).ProjectRoutes)
 
 	settings := testSettings
-	settings.Features = features.NewStatic(features.RequestMetrics)
 	cs := sessionWith(t, router, &recordingAudit{}, writeCaller(), settings)
 
 	got := structured(t, callTool(t, cs, "get_request_metrics", map[string]any{"project_id": testProjectA}))

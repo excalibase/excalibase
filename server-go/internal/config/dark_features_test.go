@@ -38,9 +38,6 @@ func TestLoad_EachDarkFeatureIsTurnedOnByItsOwnVariable(t *testing.T) {
 				t.Skip("on without its variable")
 			}
 			t.Setenv(env, "true")
-			if feature == features.HostMetrics {
-				t.Setenv("PROVISIONER_MODE", "docker")
-			}
 			needed := featureNeeds[feature]
 			if needed != "" {
 				t.Setenv(featureEnv[needed], "true")
@@ -71,20 +68,6 @@ func TestDarkFeatures_EveryDeclaredFeatureHasAVariable(t *testing.T) {
 	}
 }
 
-// EXC-657: the chart sets this exact name from features.metricsEndpoint.
-func TestDarkFeatures_MetricsEndpointVariable(t *testing.T) {
-	if got := featureEnv[features.MetricsEndpoint]; got != "FEATURE_METRICSENDPOINT" {
-		t.Errorf("metrics endpoint variable = %q", got)
-	}
-}
-
-// EXC-658: the chart sets this exact name from features.logDrains.
-func TestDarkFeatures_LogDrainsVariable(t *testing.T) {
-	if got := featureEnv[features.LogDrains]; got != "FEATURE_LOGDRAINS" {
-		t.Errorf("log drains variable = %q", got)
-	}
-}
-
 // EXC-662: the chart and the single-host compose file set this exact name.
 func TestDarkFeatures_AuthOAuthVariable(t *testing.T) {
 	if got := featureEnv[features.AuthOAuth]; got != "FEATURE_AUTHOAUTH" {
@@ -103,21 +86,6 @@ func TestDarkFeatures_AuthOTPVariable(t *testing.T) {
 func TestDarkFeatures_AuthUserVariable(t *testing.T) {
 	if got := featureEnv[features.AuthUser]; got != "FEATURE_AUTHUSER" {
 		t.Errorf("auth user variable = %q", got)
-	}
-}
-
-// EXC-670: the single-host compose file sets this exact name; Kubernetes ignores it.
-func TestDarkFeatures_HostMetricsIsOnOnlyOnASingleHost(t *testing.T) {
-	if got := featureEnv[features.HostMetrics]; got != "FEATURE_HOSTMETRICS" {
-		t.Errorf("host metrics variable = %q", got)
-	}
-	on := AppConfig{AppTmpPercent: 25, DarkFeatures: []features.Feature{features.HostMetrics}}
-	for mode, want := range map[string]bool{"docker": true, "kubernetes": false, "": false} {
-		on.ProvisionerMode = mode
-		flags := on.Features()
-		if flags.Enabled(context.Background(), features.HostMetrics) != want {
-			t.Errorf("mode %q: hostmetrics=%v", mode, flags.Enabled(context.Background(), features.HostMetrics))
-		}
 	}
 }
 
@@ -146,13 +114,6 @@ func TestDarkFeatures_DBCopyVariable(t *testing.T) {
 func TestDarkFeatures_MajorUpgradeVariable(t *testing.T) {
 	if got := featureEnv[features.MajorUpgrade]; got != "FEATURE_MAJORUPGRADE" {
 		t.Fatalf("major upgrade variable = %q, want FEATURE_MAJORUPGRADE", got)
-	}
-}
-
-// EXC-669: the chart and the single-host compose file set this exact name.
-func TestDarkFeatures_TemplateCatalogVariable(t *testing.T) {
-	if got := featureEnv[features.TemplateCatalog]; got != "FEATURE_TEMPLATECATALOG" {
-		t.Errorf("template catalog variable = %q", got)
 	}
 }
 
@@ -264,41 +225,6 @@ func TestLoad_BackupRecordSyncPace(t *testing.T) {
 	got = Load()
 	if got.BackupRecordSyncInterval != 2*time.Minute || got.BackupRecordSyncLookback != 24*time.Hour {
 		t.Errorf("configured = %v / %v, want 2m / 24h", got.BackupRecordSyncInterval, got.BackupRecordSyncLookback)
-	}
-}
-
-// EXC-751: the chart sets this exact name; the feature is off unless switched on
-// and never available on a single host, which has no operator to roll a database.
-func TestDarkFeatures_MaintenanceUpdatesAreKubernetesOnlyAndOffByDefault(t *testing.T) {
-	if got := featureEnv[features.MaintenanceUpdates]; got != "FEATURE_MAINTENANCEUPDATES" {
-		t.Fatalf("variable = %q", got)
-	}
-	t.Setenv("FEATURE_MAINTENANCEUPDATES", "")
-	if slices.Contains(loadDarkFeatures(), features.MaintenanceUpdates) {
-		t.Fatal("on without being switched on")
-	}
-	t.Setenv("FEATURE_MAINTENANCEUPDATES", "true")
-	cfg := AppConfig{DarkFeatures: loadDarkFeatures(), ProvisionerMode: "k8s"}
-	if !cfg.Features().Enabled(context.Background(), features.MaintenanceUpdates) {
-		t.Fatal("not on in Kubernetes mode when switched on")
-	}
-	cfg.ProvisionerMode = "docker"
-	if cfg.Features().Enabled(context.Background(), features.MaintenanceUpdates) {
-		t.Fatal("on for a single host")
-	}
-}
-
-// The crash-loop guard reads container restarts from the Kubernetes API; Docker and Podman have no
-// source for it, so on a single host the switch would be on and do nothing. It is refused there.
-func TestDarkFeatures_CrashLoopGuardIsKubernetesOnly(t *testing.T) {
-	t.Setenv("FEATURE_CRASHLOOPGUARD", "true")
-	cfg := AppConfig{DarkFeatures: loadDarkFeatures(), ProvisionerMode: "k8s"}
-	if !cfg.Features().Enabled(context.Background(), features.CrashLoopGuard) {
-		t.Fatal("not on in Kubernetes mode when switched on")
-	}
-	cfg.ProvisionerMode = "docker"
-	if cfg.Features().Enabled(context.Background(), features.CrashLoopGuard) {
-		t.Fatal("on for a single host, where nothing can feed it")
 	}
 }
 

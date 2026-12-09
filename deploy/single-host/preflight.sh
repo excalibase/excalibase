@@ -76,7 +76,7 @@ if [ "${SITES_GIT_BUILDS_ENABLED:-}" = true ]; then
 fi
 
 # Log drains (EXC-658): the forwarder's token unlocks every drain's key.
-if [ "${FEATURE_LOGDRAINS:-}" = true ]; then
+if [ -n "${LOG_FORWARDER_TOKEN:-}" ]; then
   check_secret LOG_FORWARDER_TOKEN "${LOG_FORWARDER_TOKEN:-}"
   for other in "${POSTGRES_PASSWORD:-}" "${SETUP_TOKEN:-}" "${OBJECTSTORE_ROOT_SECRET:-}" \
     "${OBJECTSTORE_BACKUPS_SECRET:-}" "${OBJECTSTORE_FILES_SECRET:-}"; do

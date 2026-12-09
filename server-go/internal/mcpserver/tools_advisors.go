@@ -2,8 +2,6 @@ package mcpserver
 
 import (
 	"context"
-
-	"github.com/excalibase/provisioning-poc/internal/features"
 )
 
 const advisorsNote = "fixSql is a suggestion and is never applied by the platform: show it to the developer and run it only once they agree " +
@@ -11,10 +9,10 @@ const advisorsNote = "fixSql is a suggestion and is never applied by the platfor
 
 func advisorTools() []entry {
 	return []entry{
-		dark(features.Advisors, tool("get_advisors", "Security and performance checks of the project's database and API permissions, Postgres or MySQL: "+
+		tool("get_advisors", "Security and performance checks of the project's database and API permissions, Postgres or MySQL: "+
 			"foreign keys without an index, unused and duplicate indexes, tables without a primary key, large tables read by full scans, "+
 			"tables anon reaches with no row filter, and writes a role cannot read back. Each finding has a level, a fix hint and, where safe, fixSql. "+
-			"Read-only: nothing is changed.", readTool, getAdvisors)),
+			"Read-only: nothing is changed.", readTool, getAdvisors),
 	}
 }
 

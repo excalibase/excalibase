@@ -133,8 +133,8 @@ describe('SlowQueriesV2', () => {
 describe('AdvisorsV2', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  test('with the advisors feature: heading, findings per tab, skipped checks, re-run', async () => {
-    serve({ '/provision/p1/advisors': PROJECT_REPORT }, { advisors: true });
+  test('heading, findings per tab, skipped checks, re-run', async () => {
+    serve({ '/provision/p1/advisors': PROJECT_REPORT });
     renderAt(<AdvisorsV2 />);
     expect(h1('Advisors')).toBeInTheDocument();
     await userEvent.click(await screen.findByTestId('tab-performance'));
@@ -145,27 +145,10 @@ describe('AdvisorsV2', () => {
     await waitFor(() => expect(vi.mocked(api.get).mock.calls.filter(([u]) => u === '/provision/p1/advisors').length).toBeGreaterThan(1));
   });
 
-  test('says what the page is for once, with the feature on or off', async () => {
-    serve({ '/provision/p1/advisors': PROJECT_REPORT }, { advisors: true });
-    const { unmount } = renderAt(<AdvisorsV2 />);
+  test('says what the page is for once', async () => {
+    serve({ '/provision/p1/advisors': PROJECT_REPORT });
+    renderAt(<AdvisorsV2 />);
     await screen.findByTestId('tab-performance');
     expect(screen.getAllByText(ADVISORS_NOTE)).toHaveLength(1);
-    unmount();
-    serve({ '/schema/p1/advisors/performance': [], '/schema/p1/advisors/security': [] });
-    renderAt(<AdvisorsV2 />);
-    await screen.findByText(/No performance findings/);
-    expect(screen.getAllByText(ADVISORS_NOTE)).toHaveLength(1);
-  });
-
-  test('without the feature: the schema advisor, performance and security', async () => {
-    serve({
-      '/schema/p1/advisors/performance': [{ ruleId: 'perf-1', severity: 'high', title: 'Missing index', description: 'd', fix: 'CREATE INDEX x;' }],
-      '/schema/p1/advisors/security': [],
-    });
-    renderAt(<AdvisorsV2 />);
-    expect(h1('Advisors')).toBeInTheDocument();
-    expect(await screen.findByText('Missing index')).toBeInTheDocument();
-    await userEvent.click(screen.getByTestId('tab-security'));
-    expect(await screen.findByText(/No security findings/)).toBeInTheDocument();
   });
 });

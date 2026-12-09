@@ -54,37 +54,12 @@ var darkRoutes = map[features.Feature][]darkProbe{
 		{http.MethodPost, "/api/provision/" + matrixProjectA + "/replicas/proj-rep00001/promote"},
 	},
 
-	features.SlowQueries: {
-		{http.MethodGet, "/api/provision/" + matrixProjectA + "/slow-queries/"},
-		{http.MethodPost, "/api/provision/" + matrixProjectA + "/slow-queries/reset"},
-		{http.MethodPost, "/api/provision/" + matrixProjectA + "/slow-queries/enable"},
-	},
 	features.Backfill: {
 		{http.MethodGet, "/api/schema/" + matrixProjectA + "/backfills"},
 		{http.MethodGet, "/api/schema/" + matrixProjectA + "/backfills/bf-1"},
 		{http.MethodPost, "/api/schema/" + matrixProjectA + "/backfills"},
 		{http.MethodPost, "/api/schema/" + matrixProjectA + "/backfills/bf-1/stop"},
 		{http.MethodPost, "/api/schema/" + matrixProjectA + "/backfills/bf-1/continue"},
-	},
-	features.RequestMetrics: {
-		{http.MethodGet, "/api/provision/" + matrixProjectA + "/requests?range=1h"},
-	},
-	features.Advisors: {
-		{http.MethodGet, "/api/provision/" + matrixProjectA + "/advisors"},
-	},
-	features.MetricsEndpoint: {
-		{http.MethodGet, "/api/projects/" + matrixProjectA + "/metrics"},
-		{http.MethodGet, "/api/projects/" + matrixProjectA + "/metrics-keys"},
-		{http.MethodPost, "/api/projects/" + matrixProjectA + "/metrics-keys"},
-		{http.MethodDelete, "/api/projects/" + matrixProjectA + "/metrics-keys/key-1"},
-	},
-	features.LogDrains: {
-		{http.MethodGet, "/api/projects/" + matrixProjectA + "/log-drains"},
-		{http.MethodPost, "/api/projects/" + matrixProjectA + "/log-drains"},
-		{http.MethodPatch, "/api/projects/" + matrixProjectA + "/log-drains/ld_1"},
-		{http.MethodDelete, "/api/projects/" + matrixProjectA + "/log-drains/ld_1"},
-		{http.MethodPost, "/internal/log-forwarder/pull"},
-		{http.MethodPost, "/internal/log-forwarder/ack"},
 	},
 	features.AuthOAuth: {
 		{http.MethodGet, "/api/projects/" + matrixProjectA + "/auth-providers"},
@@ -138,12 +113,6 @@ var darkRoutes = map[features.Feature][]darkProbe{
 		{http.MethodGet, "/api/projects/" + matrixProjectA + "/end-users/7"},
 		{http.MethodPatch, "/api/projects/" + matrixProjectA + "/end-users/7"},
 		{http.MethodDelete, "/api/projects/" + matrixProjectA + "/end-users/7"},
-	},
-	features.HostMetrics: {
-		{http.MethodGet, "/api/admin/monitoring/host"},
-		{http.MethodPut, "/api/admin/monitoring/alert-settings"},
-		{http.MethodPost, "/api/admin/monitoring/alert-settings/test"},
-		{http.MethodGet, "/api/projects/" + matrixProjectA + "/containers/metrics"},
 	},
 	features.DBCopy: {
 		{http.MethodPost, "/api/provision/" + matrixProjectA + "/backup/copy"},
@@ -229,11 +198,8 @@ var darkWork = map[features.Feature]string{
 	features.AppSurgeBilling:       "TestSurge_FlagOffRecordsNothing",
 	features.AppCanary:             "TestAppStrategy_CanaryIsRefusedWhileItsFlagIsOff",
 	features.MySQLPITR:             "TestMySQLBinlogShippingStartsOnlyWithItsFeature",
-	features.LogRetention:          "TestLogPlanSweepStartsOnlyWithItsFeature",
 	features.AuthOTP:               "TestAuthOTP_OffHidesTheSwitchEvenWithOAuthOn",
 	features.SitesServer:           "TestSites_ServerKindAnswersAsUnmountedWhileOff",
-	// The catalog's templates answer as unknown ids while it is off (internal/service).
-	features.TemplateCatalog: "TestTemplateCatalog_OffIsInvisible",
 	// Off, a single host keeps answering that it builds nothing (ModeSingleHost).
 	features.SingleHostBuilds: "TestSiteBuildMode",
 	features.AppGitBuilds:     "TestAppBuilds_NothingWiredWhileTheFlagIsOff",
@@ -257,8 +223,6 @@ var darkWork = map[features.Feature]string{
 	features.DBHA: "TestProvisionCopies_RefusedWhileTheFeatureIsOff",
 	// Off, apps deploy by tag and are pulled always (internal/service, internal/k8s).
 	features.AppImagePin: "TestDeployApp_FlagOffLeavesTheDeployUnchanged",
-	// Off, no guard is started (cmd/server).
-	features.CrashLoopGuard: "TestCrashGuard_WantedOnlyWithHostingAndTheFlag",
 	// Off, a suspension sends no mail (internal/adminconsole).
 	features.SuspensionEmails: "TestSuspendSendsNothingWhileTheFlagIsOff",
 	// Off, no retry sweep, no extra alert and the old "retry to continue" text (cmd/server, internal/service).
@@ -284,15 +248,13 @@ var darkWork = map[features.Feature]string{
 	features.CreditBurn: "TestMeteringRunsOnlyOnACloudInstallWithTheFlagOn",
 	// Off, no app is rendered with a bandwidth cap or a WebSocket refusal (internal/freelimits).
 	features.FreeLimits: "TestFlagOffNoAppIsLimited",
-	// No route: the updater only starts while the flag is on, on Kubernetes (EXC-751).
-	features.MaintenanceUpdates: "TestMaintenanceUpdates_StartOnlyWhenOnAndOnKubernetes",
 	// Decides after the answer has gone and changes nothing: off, no request is queued or checked (internal/iam/shadow).
 	features.IAMShadow: "TestShadowNeverChangesAnAnswer",
 	// Studio's layout only: the server reports it through /api/config.
 	features.StudioV2: "TestConfig_ReportsEveryFeature",
 	// A flag with no route of its own: it decides whether a container may hold a second database (EXC-946).
 	features.MultiDatabase: "TestBootTakesMultiDatabaseOnEveryHost",
-	// The tunnel connector template answers as an unknown id while it is off, catalog on or not (internal/service).
+	// The tunnel connector template answers as an unknown id while it is off (internal/service).
 	features.TunnelTemplate: "TestTunnelTemplate_HiddenAndRefusedWhileItsFlagIsOff",
 }
 
@@ -355,7 +317,11 @@ func TestConfig_ReportsEveryFeature(t *testing.T) {
 		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
 			t.Fatalf("decode /api/config: %v", err)
 		}
-		want := features.Snapshot(t.Context(), features.NewStatic(on...))
+		mode := "selfhosted"
+		if slices.Contains(on, features.PlanBudget) {
+			mode = "cloud"
+		}
+		want := reportedFeatures(config.AppConfig{DeploymentMode: mode, AppHostingEnabled: true}, features.Snapshot(t.Context(), features.NewStatic(on...)))
 		if len(body.Features) != len(want) {
 			t.Fatalf("on %v: /api/config features %v, want %v", on, body.Features, want)
 		}

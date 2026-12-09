@@ -56,3 +56,28 @@ func TestASelfHostedInstallKeepsNoProjectCapEvenWithTheFlagOn(t *testing.T) {
 		t.Fatal("self-hosters are unlimited: the budget's project cap must not apply")
 	}
 }
+
+// EXC-902: the retired names stay in /api/config as on, except the features that belong to one platform, which
+// Studio reads to show or hide their pages.
+func TestReportedFeatures_PlatformFeaturesShowOnlyWhereTheyRun(t *testing.T) {
+	snapshot := features.Snapshot(context.Background(), features.NewStatic())
+	for _, tc := range []struct {
+		name string
+		cfg  config.AppConfig
+		want map[string]bool
+	}{
+		{"single host", config.AppConfig{ProvisionerMode: "docker", AppHostingEnabled: true},
+			map[string]bool{"hostmetrics": true, "logdrains": false, "crashloopguard": false, "maintenanceupdates": false, "advisors": true, "slowqueries": true}},
+		{"single host with host logs", config.AppConfig{ProvisionerMode: "docker", LogForwarderToken: "t", HostLogs: config.HostLogs{LokiURL: "http://loki:3100"}},
+			map[string]bool{"logdrains": true}},
+		{"kubernetes", config.AppConfig{ProvisionerMode: "kubernetes", AppHostingEnabled: true, LogForwarderToken: "t"},
+			map[string]bool{"hostmetrics": false, "logdrains": true, "crashloopguard": true, "maintenanceupdates": true, "metricsendpoint": true}},
+	} {
+		got := reportedFeatures(tc.cfg, snapshot)
+		for name, want := range tc.want {
+			if got[name] != want {
+				t.Errorf("%s: %s reported %v, want %v", tc.name, name, got[name], want)
+			}
+		}
+	}
+}

@@ -101,16 +101,10 @@ describe('Traffic tab', () => {
     expect(await screen.findByText(PEAK_LABEL)).toBeInTheDocument();
     expect(screen.getByText(PEAK_LABEL).nextElementSibling).toHaveTextContent('35');
     for (const label of ['API requests', 'Egress', 'DB queries/s']) expect(screen.getByText(label).nextElementSibling).toHaveTextContent('—');
-    expect(screen.getByRole('note')).toHaveTextContent('off on this install');
+    expect(screen.getByRole('note')).toHaveTextContent('REQUEST_METRICS_TARGETS');
     expect(screen.getByText('Peak database connections per day, last 7 days')).toBeInTheDocument();
     expect(screen.queryByText(/API requests per day/)).toBeNull();
     expect(screen.getAllByTestId(/^bar-hit-/)).toHaveLength(7);
-  });
-
-  test('the notice follows the request-metrics flag instead of claiming it is off', async () => {
-    renderTab(<TrafficAnalyticsTab />, { '/admin/analytics/traffic': traffic }, { requestmetrics: true });
-    await screen.findByText(PEAK_LABEL);
-    expect(await screen.findByText(/on here/)).toBeInTheDocument();
   });
 
   test('collected requests and egress are numbers with their own charts and the notice is gone', async () => {

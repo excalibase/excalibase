@@ -9,7 +9,6 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/enginestats"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
 )
 
@@ -184,7 +183,7 @@ func TestScanStopsAndStartsFollowsWithTheDisk(t *testing.T) {
 	blocking := &blockingEngine{fakeEngine: engine}
 	clock := newTestClock(now)
 	disk := &fakeDisk{free: gib / 2, total: 100 * gib}
-	shipper := newTestShipper(engine, &fakeCursors{}, &fakePusher{}, features.NewStatic(), dockerProject("proj-a", domain.Free, "db-a"))
+	shipper := newTestShipper(engine, &fakeCursors{}, &fakePusher{}, dockerProject("proj-a", domain.Free, "db-a"))
 	shipper.deps.Engine = blocking
 	shipper.deps.Disk = newTestGuard(disk, clock)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -220,7 +219,7 @@ func TestFlushHoldsTheBatchWhilePaused(t *testing.T) {
 	clock := newTestClock(now)
 	disk := &fakeDisk{free: gib / 2, total: 100 * gib}
 	cursors, pusher := &fakeCursors{}, &fakePusher{}
-	shipper := newTestShipper(&fakeEngine{}, cursors, pusher, features.NewStatic())
+	shipper := newTestShipper(&fakeEngine{}, cursors, pusher)
 	shipper.deps.Disk = newTestGuard(disk, clock)
 	target := Target{ID: "db-a", Labels: Labels{ProjectID: "proj-a", Component: "database", Container: "c"}, Retention: time.Hour, DailyBytes: 1 << 20}
 	b := newBatch(target, 0, 0)

@@ -145,8 +145,7 @@ while [ $# -gt 0 ]; do
     --manual-unseal) manual_unseal="VAULT_UNSEAL_PROVIDER=manual"; shift ;;
     --apps) apps="APP_HOSTING_ENABLED=true"; shift ;;
     --documentdb) documentdb="DOCUMENTDB_ENABLED=true"; shift ;;
-    --host-metrics) host_metrics="FEATURE_HOSTMETRICS=true
-HOST_METRICS_NET_DEV_SOURCE=/proc/1/net/dev"; shift ;;
+    --host-metrics) host_metrics="HOST_METRICS_NET_DEV_SOURCE=/proc/1/net/dev"; shift ;;
     --host-logs) host_logs="HOST_LOGS_LOKI_URL=http://loki:3100"; host_logs_fs=1; shift ;;
     --host-logs-s3) host_logs="HOST_LOGS_LOKI_URL=http://loki:3100"; host_logs_s3=1; shift ;;
     --auth-hooks) auth_hooks=1; shift ;;
@@ -457,8 +456,7 @@ if [ -n "$log_drains" ]; then
   own=$(for name in "studio.$domain" "api.$domain" "files.$domain" "$app_domain"; do
     ${RESOLVE_HOSTS:-getent ahosts} "$name" 2>/dev/null | awk '{print $1}'
   done | sort -u | awk '/:/ {printf "%s%s/128", sep, $1; sep=","; next} /^[0-9.]+$/ {printf "%s%s/32", sep, $1; sep=","}')
-  drains="FEATURE_LOGDRAINS=true
-LOG_FORWARDER_TOKEN=$(secret)
+  drains="LOG_FORWARDER_TOKEN=$(secret)
 # Addresses the install's names resolved to at init, refused to drains. Behind a CDN or proxy, remove its addresses.
 LOG_FORWARDER_EXTRA_DENY_CIDRS=$own
 HOST_IF_INET6_SOURCE=$inet6"

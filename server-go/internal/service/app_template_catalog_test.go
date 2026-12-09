@@ -2,24 +2,13 @@ package service
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
 )
-
-func withCatalog(rig *tplRig, on bool) *tplRig {
-	if on {
-		rig.svc.deps.Flags = features.NewStatic(features.TemplateCatalog)
-	} else {
-		rig.svc.deps.Flags = features.NewStatic()
-	}
-	return rig
-}
 
 func listedIDs(t *testing.T, rig *tplRig) []string {
 	t.Helper()
@@ -34,27 +23,8 @@ func listedIDs(t *testing.T, rig *tplRig) []string {
 	return ids
 }
 
-// Off, the catalog answers as if it did not exist; the starters are unchanged.
-func TestTemplateCatalog_OffIsInvisible(t *testing.T) {
-	rig := withCatalog(newTemplateRig(t), false)
-	if got := strings.Join(listedIDs(t, rig), ","); got != "redis,web-redis,web-postgres,storefront-demo" {
-		t.Fatalf("listed %s", got)
-	}
-	if _, err := rig.svc.Get(context.Background(), tplProject, "valkey", true); !errors.Is(err, ErrTemplateNotFound) {
-		t.Fatalf("get: %v", err)
-	}
-	if _, err := rig.svc.Deploy(context.Background(), tplProject, "valkey", "dev", adminConfirmed); !errors.Is(err, ErrTemplateNotFound) {
-		t.Fatalf("deploy: %v", err)
-	}
-	rig.expectNothingDone(t)
-	rig.svc.deps.Flags = nil
-	if _, err := rig.svc.Get(context.Background(), tplProject, "valkey", true); !errors.Is(err, ErrTemplateNotFound) {
-		t.Fatalf("no flags is off: %v", err)
-	}
-}
-
-func TestTemplateCatalog_OnListsItAfterTheStarters(t *testing.T) {
-	rig := withCatalog(newTemplateRig(t), true)
+func TestTemplateCatalog_ListsItAfterTheStarters(t *testing.T) {
+	rig := newTemplateRig(t)
 	ids := listedIDs(t, rig)
 	if len(ids) != 6 || ids[3] != "storefront-demo" || ids[4] != "valkey" {
 		t.Fatalf("listed %v", ids)
@@ -70,7 +40,7 @@ func TestTemplateCatalog_OnListsItAfterTheStarters(t *testing.T) {
 
 // The deployer sees the connection URL once, in the deploy's answer; it is never printed.
 func TestTemplateCatalog_DeployShowsTheGeneratedURLOnce(t *testing.T) {
-	rig := withCatalog(newTemplateRig(t), true)
+	rig := newTemplateRig(t)
 	result, err := rig.svc.Deploy(context.Background(), tplProject, "valkey", "dev", adminConfirmed)
 	if err != nil {
 		t.Fatalf("deploy: %v", err)
@@ -87,7 +57,7 @@ func TestTemplateCatalog_DeployShowsTheGeneratedURLOnce(t *testing.T) {
 }
 
 func TestTemplateCatalog_MemoryAboveThePlanIsRefused(t *testing.T) {
-	rig := withCatalog(newTemplateRig(t), true)
+	rig := newTemplateRig(t)
 	_, err := rig.svc.Deploy(context.Background(), tplProject, "rabbitmq", "dev", adminConfirmed)
 	refusedWith(t, err, `app "rabbitmq" needs at least 1Gi of memory per copy and the FREE plan gives 256Mi`)
 	rig.expectNothingDone(t)

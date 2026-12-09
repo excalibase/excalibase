@@ -13,7 +13,6 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/enginestats"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
 )
 
@@ -66,7 +65,7 @@ func TestRunShipsThroughTheEngineClient(t *testing.T) {
 	}
 	pusher := &syncPusher{}
 	shipper := New(Deps{Leader: leadsAlways{},
-		Engine: EngineFrom(client), Cursors: &fakeCursors{}, Pusher: pusher, Flags: features.NewStatic(),
+		Engine: EngineFrom(client), Cursors: &fakeCursors{}, Pusher: pusher,
 		Instances:  instances{dockerProject("proj-a", domain.Free, "db-a"), dockerProject("proj-b", domain.Free, "db-b")},
 		DailyBytes: 1 << 20, Now: func() time.Time { return now.Add(time.Minute) }, RetryDelay: time.Hour, ScanEvery: time.Hour,
 	})
@@ -92,7 +91,7 @@ func TestRunShipsThroughTheEngineClient(t *testing.T) {
 // A follow that fails is reopened from its cursor after the retry delay.
 func TestFollowReopensAfterAFailure(t *testing.T) {
 	engine := &fakeEngine{followErr: errors.New("engine follow: answered 502")}
-	shipper := newTestShipper(engine, &fakeCursors{}, &fakePusher{}, features.NewStatic())
+	shipper := newTestShipper(engine, &fakeCursors{}, &fakePusher{})
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
 	defer cancel()
 	shipper.wg.Add(1)
@@ -109,12 +108,12 @@ func (failingInstances) FindAll() ([]*domain.DatabaseInstance, error) {
 }
 
 func TestScanReportsWhatItCouldNotRead(t *testing.T) {
-	shipper := newTestShipper(&fakeEngine{}, &fakeCursors{}, &fakePusher{}, features.NewStatic())
+	shipper := newTestShipper(&fakeEngine{}, &fakeCursors{}, &fakePusher{})
 	shipper.deps.Instances = failingInstances{}
 	if err := shipper.Scan(context.Background(), false); err == nil {
 		t.Error("no error with the projects unreadable")
 	}
-	shipper = newTestShipper(&fakeEngine{}, &fakeCursors{failed: errors.New("db down")}, &fakePusher{}, features.NewStatic())
+	shipper = newTestShipper(&fakeEngine{}, &fakeCursors{failed: errors.New("db down")}, &fakePusher{})
 	if err := shipper.Scan(context.Background(), false); err == nil {
 		t.Error("no error with the cursors unreadable")
 	}
@@ -158,7 +157,7 @@ func (*failingSave) SaveHostLogCursor(context.Context, string, string, int64) er
 func TestShipStreamLeavesNoReaderBehind(t *testing.T) {
 	before := runtime.NumGoroutine()
 	shipper := New(Deps{Leader: leadsAlways{}, Engine: endlessEngine{&fakeEngine{}}, Cursors: &failingSave{&fakeCursors{}}, Pusher: &fakePusher{}, Instances: instances{},
-		Flags: features.NewStatic(), DailyBytes: 1 << 30, Now: func() time.Time { return now }, RetryDelay: time.Millisecond})
+		DailyBytes: 1 << 30, Now: func() time.Time { return now }, RetryDelay: time.Millisecond})
 	target := Target{ID: "db-a", Labels: Labels{ProjectID: "proj-a", Component: "database", Container: "c"}, Retention: time.Hour}
 	for i := 0; i < 5; i++ {
 		if _, err := shipper.shipStream(context.Background(), target, 0); err == nil {

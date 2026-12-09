@@ -827,7 +827,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	alertSvc := service.NewAlertingService(cfg.StoragePath)
 	provSvc.SetSchemaAlerts(alertSvc)
 	requestMetricsSvc := newRequestMetricsService(cfg, sqlStore, store)
-	requestTotals := metricsEndpointTotals(cfg, sqlStore)
+	requestTotals := metricsEndpointTotals(sqlStore)
 	if requestMetricsSvc != nil && requestTotals != nil {
 		requestMetricsSvc.SetTotals(requestTotals)
 	}

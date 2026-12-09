@@ -204,15 +204,13 @@ func TestMCPNarrowingOverTheRealRouter(t *testing.T) {
 	}
 }
 
-// EXC-655: the hosted endpoint offers get_advisors only with its feature on,
-// and the tool meets the route's role gate.
-func TestMCPOffersTheAdvisorsToolOnlyWithItsFeature(t *testing.T) {
+// EXC-655: the hosted endpoint offers get_advisors, and the tool meets the route's role gate.
+func TestMCPOffersTheAdvisorsTool(t *testing.T) {
 	for _, tc := range []struct {
 		flags features.Flags
 		want  bool
 	}{
-		{features.NewStatic(), false},
-		{features.NewStatic(features.Advisors), true},
+		{features.NewStatic(), true},
 	} {
 		server, _ := mcpServerWith(t, tc.flags)
 		dev, err := mcpConnect(t, server.URL+"/mcp", mcpDevPAT)

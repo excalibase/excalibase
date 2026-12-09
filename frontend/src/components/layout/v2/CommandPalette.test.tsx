@@ -18,8 +18,8 @@ describe('project pages in the palette follow the navigation', () => {
   });
 
   test('no page behind a flag that is off', () => {
-    expect(labels(projectPages('p1', BASE, false, { slowqueries: false }))).not.toContain('Monitoring: Slow queries');
-    expect(labels(projectPages('p1', BASE, false, { slowqueries: true }))).toContain('Monitoring: Slow queries');
+    expect(labels(projectPages('p1', BASE, false, { queryactivity: false }))).not.toContain('Monitoring: Running queries');
+    expect(labels(projectPages('p1', BASE, false, { queryactivity: true }))).toContain('Monitoring: Running queries');
   });
 
   test('no capability section while its capability is off', () => {

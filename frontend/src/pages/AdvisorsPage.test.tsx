@@ -29,11 +29,10 @@ const REPORT = {
   ],
 };
 
-function renderPage(features: Record<string, boolean>, report: unknown = REPORT) {
+function renderPage(report: unknown = REPORT) {
   vi.mocked(api.get).mockImplementation(async (url: string) => {
-    if (url === '/config') return { data: { deploymentMode: 'cloud', features } } as never;
+    if (url === '/config') return { data: { deploymentMode: 'cloud', features: {} } } as never;
     if (url === '/provision/p-1/advisors') return { data: report } as never;
-    if (url.startsWith('/schema/p-1/advisors/')) return { data: [] } as never;
     throw new Error(`unexpected GET ${url}`);
   });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -55,8 +54,8 @@ function requested(url: string) {
 describe('Advisors (EXC-655)', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  test('with the feature on, the security findings of the project are listed with their hint', async () => {
-    renderPage({ advisors: true });
+  test('the security findings of the project are listed with their hint', async () => {
+    renderPage();
     const finding = await screen.findByTestId('advisor-finding-anon_unfiltered_access');
     expect(finding).toHaveTextContent('app.orders');
     expect(finding).toHaveTextContent('anon delete');
@@ -66,7 +65,7 @@ describe('Advisors (EXC-655)', () => {
   });
 
   test('a performance finding shows its suggested SQL, never applied', async () => {
-    renderPage({ advisors: true });
+    renderPage();
     await userEvent.click(await screen.findByTestId('tab-performance'));
     const finding = await screen.findByTestId('advisor-finding-duplicate_index');
     expect(within(finding).getByTestId('advisor-fix-sql')).toHaveTextContent('ALTER TABLE `app`.`items` DROP INDEX `items_sku_b`;');
@@ -74,7 +73,7 @@ describe('Advisors (EXC-655)', () => {
   });
 
   test('a check that could not run says why instead of reading as clean', async () => {
-    renderPage({ advisors: true });
+    renderPage();
     await userEvent.click(await screen.findByTestId('tab-performance'));
     const skipped = await screen.findByTestId('advisor-check-unused_index');
     expect(skipped).toHaveTextContent(/not run/i);
@@ -83,23 +82,16 @@ describe('Advisors (EXC-655)', () => {
   });
 
   test('no findings is said plainly', async () => {
-    renderPage({ advisors: true }, { engine: 'postgres', findings: [], checks: [] });
+    renderPage({ engine: 'postgres', findings: [], checks: [] });
     expect(await screen.findByText(/no security findings/i)).toBeInTheDocument();
   });
 
   test('re-running asks the server again', async () => {
-    renderPage({ advisors: true });
+    renderPage();
     await screen.findByTestId('advisor-finding-anon_unfiltered_access');
     await userEvent.click(screen.getByTestId('rescan-btn'));
     await waitFor(() =>
       expect(vi.mocked(api.get).mock.calls.filter(([url]) => url === '/provision/p-1/advisors').length).toBe(2),
     );
-  });
-
-  test('with the feature off, the page is the schema advisor it was', async () => {
-    renderPage({});
-    expect(await screen.findByText('Database Advisors')).toBeInTheDocument();
-    await waitFor(() => expect(requested('/schema/p-1/advisors/performance')).toBe(true));
-    expect(requested('/provision/p-1/advisors')).toBe(false);
   });
 });

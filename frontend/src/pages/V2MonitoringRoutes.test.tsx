@@ -41,7 +41,7 @@ const CASES: [string, string, string | null][] = [
   ['/project/p1/monitoring/metrics', 'Metrics', null],
   ['/project/p1/monitoring/logs', 'Logs', 'Log Explorer'],
   ['/project/p1/monitoring/slow-queries', 'Slow queries', 'Slow queries'],
-  ['/project/p1/database/advisors', 'Advisors', 'Database Advisors'],
+  ['/project/p1/database/advisors', 'Advisors', 'Advisors'],
 ];
 
 describe('v2 auth settings and monitoring routes', () => {

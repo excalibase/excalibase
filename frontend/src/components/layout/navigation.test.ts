@@ -45,16 +45,13 @@ describe('project navigation', () => {
     expect(PROJECT_NAV.find((section) => section.key === 'sites')).toMatchObject({ label: 'Sites', to: 'sites' });
   });
 
-  // EXC-654: Slow queries ships dark and serves Postgres and MySQL alike.
-  test('Slow queries is listed only with its feature on, on either engine', () => {
+  // EXC-654: Slow queries serves Postgres and MySQL alike.
+  test('Slow queries is listed on either engine', () => {
     const monitoring = PROJECT_NAV.find((section) => section.key === 'monitoring');
-    const labels = (postgres: boolean, slowqueries?: boolean) =>
-      visibleNavItems(monitoring?.children ?? [], false, postgres, { slowqueries }).map((item) => item.label);
-    expect(labels(true)).not.toContain('Slow queries');
-    expect(labels(true, false)).not.toContain('Slow queries');
-    expect(labels(true, true)).toContain('Slow queries');
-    expect(labels(false, true)).toEqual(['Metrics', 'Alerts', 'Logs', 'Slow queries']);
-    expect(monitoring?.children?.find((item) => item.label === 'Slow queries')).toMatchObject({ to: 'monitoring/slow-queries', feature: 'slowqueries' });
+    const labels = (postgres: boolean) => visibleNavItems(monitoring?.children ?? [], false, postgres, {}).map((item) => item.label);
+    expect(labels(true)).toContain('Slow queries');
+    expect(labels(false)).toEqual(['Metrics', 'Alerts', 'Logs', 'Slow queries', 'Requests']);
+    expect(monitoring?.children?.find((item) => item.label === 'Slow queries')).toMatchObject({ to: 'monitoring/slow-queries' });
   });
   // EXC-739: Running queries ships dark and is PostgreSQL only.
   test('Running queries is listed only with its feature on, and never on a MySQL project', () => {
@@ -65,15 +62,13 @@ describe('project navigation', () => {
     expect(labels(true, true)).toContain('Running queries');
     expect(labels(false, true)).not.toContain('Running queries');
   });
-  // EXC-656: Requests ships dark and serves Postgres and MySQL alike.
-  test('Requests is listed only with its feature on, on either engine', () => {
+  // EXC-656: Requests serves Postgres and MySQL alike.
+  test('Requests is listed on either engine', () => {
     const monitoring = PROJECT_NAV.find((section) => section.key === 'monitoring');
-    const labels = (postgres: boolean, requestmetrics?: boolean) =>
-      visibleNavItems(monitoring?.children ?? [], false, postgres, { requestmetrics }).map((item) => item.label);
-    expect(labels(true)).not.toContain('Requests');
-    expect(labels(true, true)).toContain('Requests');
-    expect(labels(false, true)).toContain('Requests');
-    expect(monitoring?.children?.find((item) => item.label === 'Requests')).toMatchObject({ to: 'monitoring/requests', feature: 'requestmetrics' });
+    const labels = (postgres: boolean) => visibleNavItems(monitoring?.children ?? [], false, postgres, {}).map((item) => item.label);
+    expect(labels(true)).toContain('Requests');
+    expect(labels(false)).toContain('Requests');
+    expect(monitoring?.children?.find((item) => item.label === 'Requests')).toMatchObject({ to: 'monitoring/requests' });
   });
 });
 

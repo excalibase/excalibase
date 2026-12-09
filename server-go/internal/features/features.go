@@ -15,26 +15,9 @@ const (
 	// MySQLPITR ships MySQL binlogs between backups, so a point-in-time
 	// restore reaches about a minute ago instead of the last backup (EXC-587).
 	MySQLPITR Feature = "mysqlpitr"
-	// SlowQueries is the slow-queries page and tool, and pg_stat_statements
-	// on the clusters it creates (EXC-654).
-	SlowQueries Feature = "slowqueries"
 	// Backfill runs a customer's UPDATE over a table in key-range batches with
 	// progress, stop and resume: a bulk write to their data (EXC-935).
 	Backfill Feature = "backfill"
-	// RequestMetrics is the request charts: graphql and auth scraped into
-	// per-project request, error and latency history (EXC-656).
-	RequestMetrics Feature = "requestmetrics"
-	// Advisors are a project's security and performance checks, in Studio and MCP (EXC-655).
-	Advisors Feature = "advisors"
-	// MetricsEndpoint is each project's Prometheus metrics endpoint and the
-	// metrics keys that read it (EXC-657).
-	MetricsEndpoint Feature = "metricsendpoint"
-	// LogRetention keeps each project's logs for its plan's period: provisioning
-	// labels project namespaces with their plan and clamps log searches (EXC-659).
-	LogRetention Feature = "logretention"
-	// LogDrains forwards a project's logs to Datadog or an HTTPS endpoint its
-	// Admins configure, through the log-forwarder pod (EXC-658).
-	LogDrains Feature = "logdrains"
 	// AuthOAuth is end-user Google and GitHub sign-in for customers' apps:
 	// provider settings, redirect URLs and the new-user switch (EXC-662).
 	AuthOAuth Feature = "authoauth"
@@ -50,9 +33,6 @@ const (
 	// AuthMFA is end-user TOTP factors, recovery codes and the aal claim:
 	// the project's switch and its per-project key in the vault.
 	AuthMFA Feature = "authmfa"
-	// HostMetrics is single-host monitoring: the host and every container
-	// sampled into history, alerts and notices, and Studio's Host page (EXC-670).
-	HostMetrics Feature = "hostmetrics"
 	// SitesServer is server-rendered sites: a site of kind server runs its
 	// build's Worker code beside its assets (ADR 0045, EXC-661). Needs Sites.
 	SitesServer Feature = "sitesserver"
@@ -87,8 +67,6 @@ const (
 	// MajorUpgrade moves a project's Postgres database to a newer major
 	// version after a forced backup, and its Studio card (EXC-668).
 	MajorUpgrade Feature = "majorupgrade"
-	// TemplateCatalog is the self-managed service catalog beside the starter templates (EXC-669).
-	TemplateCatalog Feature = "templatecatalog"
 	// SingleHostBuilds runs git builds of sites on a single Docker or Podman
 	// host, under the sandbox runtime behind the build egress proxy (EXC-671).
 	SingleHostBuilds Feature = "singlehostbuilds"
@@ -117,10 +95,6 @@ const (
 	// and runs it with imagePullPolicy IfNotPresent, so a pod restart never
 	// asks the registry again (EXC-839). Off: apps are rendered as before.
 	AppImagePin Feature = "appimagepin"
-	// CrashLoopGuard stops a customer app that keeps crashing (scales it to
-	// zero with a recorded reason Studio shows) and only alerts for a
-	// database that does (EXC-839).
-	CrashLoopGuard Feature = "crashloopguard"
 	// SuspensionEmails mails the account holder when an admin suspends the
 	// account: the rule, what was stopped and how to appeal (EXC-841). Off, a
 	// suspension is silent as before.
@@ -167,12 +141,6 @@ const (
 	// an optional ban on WebSocket upgrades at the public route (EXC-899). Free
 	// is capped whether or not the owner is verified. Off: no app is limited.
 	FreeLimits Feature = "freelimits"
-	// MaintenanceUpdates rolls Postgres databases on Kubernetes onto
-	// the catalogue's newest image of their own major inside their weekly
-	// maintenance window, through the operator's rolling update, and puts the
-	// old image back when the new one does not serve (EXC-751). Never changes a
-	// major. Off: nothing is updated automatically.
-	MaintenanceUpdates Feature = "maintenanceupdates"
 	// AppDiskRWOP makes a new app disk ReadWriteOncePod, so the scheduler itself
 	// refuses to run a second pod on the volume while the first is still
 	// terminating (EXC-917). The storage class must support it (a CSI driver;
@@ -275,7 +243,7 @@ const (
 
 // All is every declared feature; Studio is told the state of each.
 func All() []Feature {
-	return []Feature{MySQLPITR, SlowQueries, Backfill, RequestMetrics, Advisors, MetricsEndpoint, LogRetention, LogDrains, AuthOAuth, AuthOTP, AuthUser, AuthGuest, HostMetrics, SitesServer, AuthHooks, AuthMFA, DBAllowList, DBGuard, DBReadAddress, DBReadRole, DBHA, DBCopy, MajorUpgrade, TemplateCatalog, SingleHostBuilds, AppGitBuilds, LogDeletion, S3, SitePreviews, AppPreviews, FunctionInvoke, StudioV2, AppImagePin, CrashLoopGuard, SuspensionEmails, SelfHeal, NetMeter, LimitedTrial, BehaviourReview, AdminAnalytics, Credits, PlanBudget, CreditBurn, FreeLimits, MaintenanceUpdates, AccessKeys, ProjectStoreShadow, AttackView, FailedRetry, ProjectContainers, AppDiskRWOP, TunnelTemplate, DocumentDBEngine, FunctionRuntimeDocker, AppDiskPreparedSwitch, DocumentDBRealtime, DBIsolate, DBIPv6, ReadReplicas, DBGuardAuto, AppBlueGreen, AppSurgeBilling, AppCanary, MultiDatabase, SSHBastion, QueryActivity, IAMShadow, IAM, IAMEnforce}
+	return []Feature{MySQLPITR, Backfill, AuthOAuth, AuthOTP, AuthUser, AuthGuest, SitesServer, AuthHooks, AuthMFA, DBAllowList, DBGuard, DBReadAddress, DBReadRole, DBHA, DBCopy, MajorUpgrade, SingleHostBuilds, AppGitBuilds, LogDeletion, S3, SitePreviews, AppPreviews, FunctionInvoke, StudioV2, AppImagePin, SuspensionEmails, SelfHeal, NetMeter, LimitedTrial, BehaviourReview, AdminAnalytics, Credits, PlanBudget, CreditBurn, FreeLimits, AccessKeys, ProjectStoreShadow, AttackView, FailedRetry, ProjectContainers, AppDiskRWOP, TunnelTemplate, DocumentDBEngine, FunctionRuntimeDocker, AppDiskPreparedSwitch, DocumentDBRealtime, DBIsolate, DBIPv6, ReadReplicas, DBGuardAuto, AppBlueGreen, AppSurgeBilling, AppCanary, MultiDatabase, SSHBastion, QueryActivity, IAMShadow, IAM, IAMEnforce}
 }
 
 // Retired are the names of flags that were removed once their feature was on
@@ -284,6 +252,8 @@ func All() []Feature {
 var Retired = []string{
 	"mcp", "pipeline", "appstorage", "mysql", "appruntimelogin", "freewalupload", "functionhtmlguard",
 	"hostlogs", "mcpconfirm", "onetimecredentials", "proxyblock", "signupguard", "walarchivealert",
+	"advisors", "slowqueries", "logretention", "logdrains", "metricsendpoint", "requestmetrics", "hostmetrics",
+	"templatecatalog", "maintenanceupdates", "crashloopguard",
 }
 
 type Flags interface {

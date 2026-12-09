@@ -23,14 +23,13 @@ const keyFixture = (overrides: Partial<MetricsKey> = {}): MetricsKey => ({
 });
 
 function renderCard({
-  featureOn = true,
   orgRole = 'admin',
   keys = [keyFixture()],
-}: { featureOn?: boolean; orgRole?: string; keys?: MetricsKey[] } = {}) {
+}: { orgRole?: string; keys?: MetricsKey[] } = {}) {
   vi.mocked(api.get).mockImplementation((url: string) => {
     if (url === '/config')
       return Promise.resolve({
-        data: { deploymentMode: 'cloud', features: { metricsendpoint: featureOn } },
+        data: { deploymentMode: 'cloud', features: {} },
       } as never);
     if (url === '/provision/proj-1')
       return Promise.resolve({ data: { projectId: 'proj-1', orgId: 'o1' } } as never);
@@ -66,14 +65,6 @@ describe('MetricsEndpointCard', () => {
     expect(row).toHaveTextContent('grafana');
     expect(row).toHaveTextContent('excb_1a2b3c4…');
     expect(row).toHaveTextContent('Never used');
-  });
-
-  test('is hidden while the feature is off', async () => {
-    renderCard({ featureOn: false });
-    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/config'));
-    expect(screen.queryByTestId('metrics-endpoint')).not.toBeInTheDocument();
-    expect(api.get).not.toHaveBeenCalledWith(KEYS_URL);
-    expect(api.get).not.toHaveBeenCalledWith('/orgs');
   });
 
   test('is hidden from anyone below Admin', async () => {

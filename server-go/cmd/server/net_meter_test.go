@@ -89,21 +89,21 @@ func TestNetMeterSampler_StampsOwnersWhenTheStoreCanNameThem(t *testing.T) {
 	var _ netmeter.Owners = (*postgres.Store)(nil)
 }
 
-func TestNetMeterSampler_SingleHostNeedsNoKubeletAndNoHostMetricsFlag(t *testing.T) {
+func TestNetMeterSampler_SingleHostNeedsNoKubelet(t *testing.T) {
 	cfg := netMeterConfig(t, "docker", "true")
 	if netMeterSampler(cfg, nullNetStore{}, nil) == nil {
-		t.Fatal("single host meters from the engine; FEATURE_HOSTMETRICS is not needed")
+		t.Fatal("single host meters from the engine")
 	}
 }
 
-func TestMetricsLoopRuns_SingleHostWithNetMeterAlone(t *testing.T) {
-	cfg := netMeterConfig(t, "docker", "true")
-	if !metricsLoopRuns(cfg, nil, nil) {
-		t.Fatal("the loop that samples must run for the meter alone on a single host")
+func TestMetricsLoopRuns_OnASingleHostWithOrWithoutTheMeter(t *testing.T) {
+	for _, meter := range []string{"true", ""} {
+		if !metricsLoopRuns(netMeterConfig(t, "docker", meter), nil) {
+			t.Fatalf("the loop that samples must run on a single host (netmeter=%q)", meter)
+		}
 	}
-	cfg = netMeterConfig(t, "docker", "")
-	if metricsLoopRuns(cfg, nil, nil) {
-		t.Fatal("and not run when nothing needs it")
+	if metricsLoopRuns(netMeterConfig(t, "kubernetes", ""), nil) {
+		t.Fatal("and not run where nothing needs it: no Kubernetes client, no meter")
 	}
 }
 
