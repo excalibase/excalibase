@@ -184,7 +184,7 @@ func (o outcome) String() string {
 	return fmt.Sprintf("a1: %s | b1: %s\n%s", o.first, o.second, o.state)
 }
 
-func runSerial(o *ownerlessOrg, first, second ownerlessOp, firstActor, secondActor string, firstOther, secondOther string) outcome {
+func runSerial(o *ownerlessOrg, first, second ownerlessOp, firstActor, secondActor, firstOther, secondOther string) outcome {
 	a := kindOf(first.run(o, firstActor, firstOther))
 	b := kindOf(second.run(o, secondActor, secondOther))
 	return orderedOutcome(firstActor, a, b, o.state())

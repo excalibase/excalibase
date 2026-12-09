@@ -81,16 +81,24 @@ func (w *sliceWorld) drive() []sliceCell {
 		for _, route := range sliceRoutes {
 			for projectName, project := range projects {
 				for spelling, id := range w.spellings(project) {
-					if !strings.Contains(route.path, "{p}") && (projectName != "alpha" || spelling != "key") {
+					if sentOnce(route, projectName, spelling) {
 						continue
 					}
-					path := strings.NewReplacer("{o}", w.orgA, "{p}", id).Replace(route.path)
-					code, body := w.call(caller.token, route.method, path, strings.NewReplacer("{o}", w.orgA).Replace(route.body))
-					cells = append(cells, sliceCell{caller: caller.name, route: route, project: projectName, spell: spelling,
-						path: path, real: code, body: body, results: w.sink.take()})
+					cells = append(cells, w.send(caller, route, projectName, spelling, id))
 				}
 			}
 		}
 	}
 	return cells
+}
+
+// sentOnce is a repeat of a route that names no project: only alpha's key is sent.
+func sentOnce(route sliceRoute, projectName, spelling string) bool {
+	return !strings.Contains(route.path, "{p}") && (projectName != "alpha" || spelling != "key")
+}
+
+func (w *sliceWorld) send(caller sliceCaller, route sliceRoute, projectName, spelling, id string) sliceCell {
+	path := strings.NewReplacer("{o}", w.orgA, "{p}", id).Replace(route.path)
+	code, body := w.call(caller.token, route.method, path, strings.NewReplacer("{o}", w.orgA).Replace(route.body))
+	return sliceCell{caller: caller.name, route: route, project: projectName, spell: spelling, path: path, real: code, body: body, results: w.sink.take()}
 }
