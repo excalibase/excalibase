@@ -183,8 +183,12 @@ func checkDenyNeverWidens(t *testing.T, input Input, base Decision) {
 		return
 	}
 	input.Grants = append(append([]iam.Grant{}, input.Grants...), deny)
-	if Decide(input).Allowed && !base.Allowed {
+	after := Decide(input)
+	if after.Allowed && !base.Allowed {
 		t.Fatalf("adding a deny allowed %s %s: %+v", input.Method, input.Row.Pattern, input.Caller)
+	}
+	if input.Row.Action != "" && isTenantSessionRow(input.Row) && holdsNothingSpecial(input.Caller) && after.Allowed {
+		t.Fatalf("a deny on its own action %s did not refuse %s %s: %+v", input.Row.Action, input.Method, input.Row.Pattern, input.Caller)
 	}
 }
 

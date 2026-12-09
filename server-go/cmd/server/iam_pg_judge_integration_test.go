@@ -39,6 +39,11 @@ func containsString(list []string, want string) bool {
 	return false
 }
 
+const (
+	classSpelling  = "the route does not take this spelling of the project id; the decision cannot name the resource and refuses"
+	classRoleFirst = "an org route naming another org's project: the live route checks the role first (403), the decision the project first (404)"
+)
+
 // explained is why a cell that disagrees is still not a fault of the decision, or "" when nothing explains it.
 // Each class is exact: it names the answers on both sides, so a cell that drifts out of it fails.
 func (c sliceCell) explained() string {
@@ -47,13 +52,19 @@ func (c sliceCell) explained() string {
 		return ""
 	}
 	switch {
-	case !c.servedSpelling() && (c.real == http.StatusNotFound || c.real == http.StatusConflict || c.real == http.StatusBadRequest || result.Decision != 0):
-		return "the route does not take this spelling of the project id; the decision cannot name the resource and refuses"
+	case !c.servedSpelling() && c.refusedLive() && (c.real == http.StatusNotFound || c.real == http.StatusConflict || c.real == http.StatusBadRequest || result.Decision != 0):
+		return classSpelling
 	case c.project == "gamma" && strings.HasPrefix(c.route.path, "/api/orgs/{o}/projects/{p}/members") &&
 		c.real == http.StatusForbidden && result.Reason == string(decision.ReasonUnresolved):
-		return "an org route naming another org's project: the live route checks the role first (403), the decision the project first (404)"
+		return classRoleFirst
 	}
 	return ""
+}
+
+// refusedLive is a live answer in the 4xx range. A 2xx the decision refuses is the live server allowing
+// more than the policy, which no exemption may hide.
+func (c sliceCell) refusedLive() bool {
+	return c.real >= http.StatusBadRequest && c.real < http.StatusInternalServerError
 }
 
 func (c sliceCell) isTenantRoute() bool {
@@ -81,8 +92,10 @@ func judgeSlice(cells []sliceCell) *sliceReport {
 		switch {
 		case !ok:
 			report.faults = append(report.faults, "not decided: "+cell.String())
-		case cell.agrees() && result.Kind == shadow.KindSkippedStatus:
+		case result.Kind == shadow.KindSkippedStatus && result.Decision == 0:
 			report.skipped++
+		case result.Kind == shadow.KindSkippedStatus:
+			report.faults = append(report.faults, "a server error the decision refuses: "+cell.String())
 		case cell.agrees():
 			report.agreed++
 		case cell.explained() != "":

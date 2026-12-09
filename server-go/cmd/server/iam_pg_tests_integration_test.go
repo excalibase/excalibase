@@ -3,7 +3,11 @@
 package main
 
 import (
+	"context"
+	"database/sql"
+	"errors"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -45,6 +49,10 @@ func (w *sliceWorld) judgeOwnAccess(t *testing.T, cells []sliceCell) {
 	t.Logf("%d agreed, %d skipped for a server error, explained %v, real statuses %v", report.agreed, report.skipped, report.explained, report.statuses)
 	for _, fault := range report.faults {
 		t.Error(fault)
+	}
+	pinned := map[string]int{classSpelling: 262, classRoleFirst: 3}
+	if report.skipped != 34 || !reflect.DeepEqual(report.explained, pinned) {
+		t.Errorf("the exemptions drifted: %d skipped for a server error (want 34), explained %v (want %v)", report.skipped, report.explained, pinned)
 	}
 	if report.agreed < 900 {
 		t.Errorf("only %d requests were compared", report.agreed)
@@ -143,7 +151,19 @@ func methodOfTemplate(template string) string {
 	return http.MethodGet
 }
 
+// checkNoMemberRow: what makes the live answer for these two a refusal is that attaching what is not a
+// plain role removes their member row (writeAccess), so the live server, which reads only that row, sees
+// strangers. Without it the live check below would be wrong for the Admin who holds a deny.
+func (w *sliceWorld) checkNoMemberRow(t *testing.T) {
+	for _, person := range []*pgPerson{w.denied, w.scoped} {
+		if _, err := w.store.GetOrgMember(context.Background(), w.orgA, person.id); !errors.Is(err, sql.ErrNoRows) {
+			t.Errorf("%s still has a member row, so the live server reads a role the IAM tables do not give: %v", person.name, err)
+		}
+	}
+}
+
 func (w *sliceWorld) checkIAMOnly(t *testing.T, index map[cellKey]sliceCell, cells []sliceCell) {
+	w.checkNoMemberRow(t)
 	for _, cell := range cells {
 		if !w.callerIsIAMOnly(cell.caller) || !cell.isTenantRoute() {
 			continue
