@@ -2,9 +2,11 @@ package decision
 
 import (
 	"context"
+	"sync"
 
 	"github.com/excalibase/provisioning-poc/internal/authz"
 	"github.com/excalibase/provisioning-poc/internal/iam"
+	"github.com/excalibase/provisioning-poc/internal/routepolicy"
 )
 
 // ResolveProject reads a project container id, or a database id in either spelling, and answers for the
@@ -26,6 +28,27 @@ func actionsOf(rows map[containerRow]bool) map[authz.Action]bool {
 		actions[row.action] = true
 	}
 	return actions
+}
+
+// levels is, per action, whether some route decides it on a project id and whether some decides it on the org.
+type levels struct{ project, org bool }
+
+var actionLevels = sync.OnceValue(func() map[authz.Action]levels {
+	found := map[authz.Action]levels{}
+	for _, row := range routepolicy.Table() {
+		level := found[row.Action]
+		level.project = level.project || row.Param == routepolicy.ParamProject
+		level.org = level.org || row.Param == routepolicy.ParamOrg
+		found[row.Action] = level
+	}
+	return found
+})
+
+// OrgLevel is whether the action is known to be decided on the org itself, never on a project or a database in
+// it. An action no route row names (one a handler checks) is not: it is read as one inside a database.
+func OrgLevel(action authz.Action) bool {
+	level := actionLevels()[action]
+	return level.org && !level.project
 }
 
 // ScopedName is the resource name a decision on an action in that project is made against: the project

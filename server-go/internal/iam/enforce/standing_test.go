@@ -131,3 +131,42 @@ func TestStanding_IsReadOnce(t *testing.T) {
 		t.Errorf("one standing read the store %d more times", after-before)
 	}
 }
+
+// A container id pins no database, so an action inside a database has no name to be decided on: the standing
+// says so, and the org is never pinned by a project.
+func TestStanding_AContainerIdPinsNoDatabaseAction(t *testing.T) {
+	standing := gateOver(&world{attachments: viewer()}).ForProject(context.Background(), testUser, testContainer)
+	pinner, ok := standing.(policyctx.Pinner)
+	if !ok {
+		t.Fatal("a project standing must say what it can name")
+	}
+	if pinner.Pins(authz.DatabaseCreateServiceKey) {
+		t.Error("a container id pinned a database action")
+	}
+	if !pinner.Pins(authz.ProjectGet) {
+		t.Error("a container id did not pin a container action")
+	}
+}
+
+// A request an outer gate allowed and an inner one only deferred (an MCP tool call made from an allowed /mcp
+// request) carries no decision: the mark of the outer request must not carry into the inner.
+func TestGate_ADeferredInnerRequestDoesNotInheritTheOuterDecision(t *testing.T) {
+	w := &world{attachments: viewer()}
+	var decided bool
+	inner := gateOver(w).Middleware(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { decided = policyctx.Decided(r.Context()) }))
+	outer := gateOver(w).Middleware(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		if !policyctx.Decided(r.Context()) {
+			t.Fatal("the outer gate did not allow its request")
+		}
+		next := r.Clone(r.Context())
+		next.Method = http.MethodOptions
+		inner.ServeHTTP(rw, next)
+	}))
+	request := httptest.NewRequest(http.MethodGet, projectRead, nil)
+	request = request.WithContext(auth.SetUser(request.Context(), person()))
+	request = request.WithContext(auth.SetToken(request.Context(), &domain.AccessToken{UserID: testUser, Scopes: auth.ScopeSession}))
+	outer.ServeHTTP(httptest.NewRecorder(), request)
+	if decided {
+		t.Error("a deferred inner request passed as decided")
+	}
+}

@@ -7,7 +7,9 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/iam/decision"
 	"github.com/excalibase/provisioning-poc/internal/iam/enforce"
 	"github.com/excalibase/provisioning-poc/internal/iam/shadow"
+	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
 	"github.com/excalibase/provisioning-poc/internal/readiness"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
 // newIAMShadow is the shadow check over the platform store, which reads the
@@ -30,6 +32,14 @@ func newIAMEnforce(store any, flags features.Flags) *enforce.Gate {
 	directory, _ := store.(decision.Directory)
 	grants, _ := store.(iam.GrantSource)
 	return enforce.New(enforce.Options{Flags: flags, Directory: directory, Grants: grants})
+}
+
+// newEnforcement is the enforcing gate and the standing of a connector or a creator for work that runs with no
+// request (builds, key sweeps): that standing answers from the same gate's policies while the flag is on, and
+// from the role while it is off.
+func newEnforcement(sqlStore storage.PlatformStore, instances storage.InstanceStore, flags features.Flags) (*enforce.Gate, custommw.DeployTokenStanding) {
+	gate := newIAMEnforce(sqlStore, flags)
+	return gate, custommw.DeployTokenStanding{Users: sqlStore, Instances: instances, Orgs: sqlStore, Policies: gate, Flags: flags}
 }
 
 // poolStatsOf reads the platform pool the check shares with the requests, so the check

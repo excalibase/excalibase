@@ -112,6 +112,8 @@ func (g *Gate) Middleware(next http.Handler) http.Handler {
 		ctx := policyctx.With(r.Context(), reads)
 		if outcome.Verdict == Allowed {
 			ctx = policyctx.MarkDecided(ctx)
+		} else {
+			ctx = policyctx.MarkUndecided(ctx)
 		}
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})

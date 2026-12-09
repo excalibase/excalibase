@@ -769,8 +769,8 @@ func newAppHandler(cfg config.AppConfig, store storage.InstanceStore, sqlStore s
 
 func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	cfg, store, sqlStore := a.cfg, a.store, a.sqlStore
-	k8sClient, vc, localVault := a.k8sClient, a.vc, a.localVault
-	provSvc, pgStore := a.provSvc, a.pgStore
+	k8sClient, vc, localVault, provSvc, pgStore := a.k8sClient, a.vc, a.localVault, a.provSvc, a.pgStore
+	enforceGate, tokenStanding := newEnforcement(sqlStore, store, cfg.Features())
 	// Every limit that guards against abuse counts here, so replicas share one budget.
 	// In front of it each pod remembers which budgets it has seen spent, so a flood on one key
 	// stops costing the database a call per request.
@@ -847,7 +847,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	logDrainSvc := newLogDrainService(cfg, sqlStore, vc, provSvc)
 
 	storageSvc := buildStorageService(cfg, sqlStore)
-	s3KeyService := newS3Keys(sqlStore, store, vc, storageSvc)
+	s3KeyService := newS3Keys(tokenStanding, sqlStore, vc, storageSvc)
 	var storageHandler *handler.StorageHandler
 	if storageSvc != nil {
 		// A deleted project's files are cleared by the teardown itself: afterwards no row,
@@ -992,7 +992,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	appRegistry := appRegistryPartsAt(cfg, sqlStore, store, internalRegistry, a.singleHostApps)
 	builds := newSiteBuilds(siteBuildArgs{cfg: cfg, sqlStore: sqlStore, kube: k8sClient, vault: vc, sites: sitesSvc,
 		limits:  service.NewSiteBuildLimits(service.NewOrgPlanTiers(store, sqlStore), provSvc),
-		members: custommw.DeployTokenStanding{Users: sqlStore, Instances: store, Orgs: sqlStore}, docker: a.dockerClient,
+		members: tokenStanding, docker: a.dockerClient,
 		apps: appBuildArgs{internal: internalRegistry, registry: appRegistry, deploys: appDeploySvc,
 			apps: apphost.NewPostgresAppStore(sqlStore.DB()), limits: service.NewAppBuildLimits(service.NewOrgPlanTiers(store, sqlStore), provSvc),
 			platformDB: sqlStore.DB(), locks: innerLockOf(sqlStore), vault: vc, previews: appPreviewArgs{apps: apphost.NewPostgresAppStore(sqlStore.DB()),
@@ -1083,7 +1083,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		registryToken:         newRegistryTokenHandler(internalRegistry, store),
 		internalRegistry:      internalRegistry,
 		internalRegistryH:     newInternalRegistryHandler(internalRegistry, vaultSecrets(vc), store, appRuntime),
-		siteHandler:           newSiteHandler(sitesSvc, sqlStore, store),
+		siteHandler:           newSiteHandler(sitesSvc, sqlStore, tokenStanding),
 		siteDeployTokens:      sitesSvc,
 		storageBudgetH:        handler.NewStorageBudgetHandler(a.budget),
 		appSecretHandler:      newAppSecretHandler(cfg, sqlStore, vc),
@@ -1132,7 +1132,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		features:               cfg.Features(),
 		iamShadow:              newIAMShadow(sqlStore, cfg.Features()),
 		iamHandler:             newIAMHandler(sqlStore),
-		iamEnforce:             newIAMEnforce(sqlStore, cfg.Features()),
+		iamEnforce:             enforceGate,
 		activity:               custommw.ProjectActivity(activityRecorder),
 		emailSender:            emailSender,
 		alerts:                 alertSvc,

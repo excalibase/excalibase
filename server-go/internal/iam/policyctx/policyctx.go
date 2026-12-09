@@ -65,6 +65,12 @@ func MarkDecided(ctx context.Context) context.Context {
 	return context.WithValue(ctx, decidedKey{}, true)
 }
 
+// MarkUndecided records that the gate did not allow this request, whatever the context it was built from said:
+// a request made inside an allowed one (an MCP tool call) never inherits the outer decision.
+func MarkUndecided(ctx context.Context) context.Context {
+	return context.WithValue(ctx, decidedKey{}, false)
+}
+
 // Decided is whether the gate allowed this request on the policies. A role gate that has stepped aside
 // for the policies passes a request only when it is.
 func Decided(ctx context.Context) bool {
@@ -86,4 +92,17 @@ func OrgStanding(ctx context.Context, userID, orgID string) Standing {
 		return checker.ForOrg(ctx, userID, orgID)
 	}
 	return nil
+}
+
+// Pinner is a Standing on a project that can say whether it names the resource an action is decided on. An
+// action on a database inside a container cannot be named by an id that pins no database: May answers no
+// for it whatever the policies say, so a comparison of two standings must not read that no as a right absent.
+type Pinner interface {
+	Pins(action authz.Action) bool
+}
+
+// Pins is whether the standing's May is a real answer for the action; a standing that cannot say answers for all.
+func Pins(standing Standing, action authz.Action) bool {
+	pinner, ok := standing.(Pinner)
+	return !ok || pinner.Pins(action)
 }

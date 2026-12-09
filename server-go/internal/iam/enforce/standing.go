@@ -155,3 +155,13 @@ func (s *standing) Role() string {
 	}
 	return policyctx.RoleCustom
 }
+
+// Pins implements policyctx.Pinner.
+func (s *standing) Pins(action authz.Action) bool {
+	s.read()
+	if s.err != nil || s.resource.Kind != decision.KindProject {
+		return true
+	}
+	_, pinned := decision.ScopedName(s.resource, action)
+	return pinned
+}

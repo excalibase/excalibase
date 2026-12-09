@@ -345,3 +345,24 @@ func TestPurgeProject_ForgetsCachedSecrets(t *testing.T) {
 		t.Fatal("a purged key's last-use throttle stays in memory")
 	}
 }
+
+// A creator the policies say no to is held: the key is refused this time and not revoked, in Resolve and in List.
+func TestKeyOfAHeldCreatorIsRefusedNeverRevoked(t *testing.T) {
+	h := newHarness()
+	_, key, _ := h.svc.Create(context.Background(), readWrite())
+	h.standing.err = ErrStandingHeld
+	if _, _, err := h.svc.Resolve(context.Background(), key.AccessKeyID); !errors.Is(err, ErrUnknownKey) {
+		t.Fatalf("resolve: err = %v, want the key refused", err)
+	}
+	listed, err := h.svc.List(context.Background(), project)
+	if err != nil || len(listed) != 0 {
+		t.Fatalf("list: %v, %v; want the held key left out", listed, err)
+	}
+	if len(h.store.keys) != 1 || len(h.secrets.secrets) != 1 {
+		t.Fatal("a held creator's key must not be revoked")
+	}
+	h.standing.err = nil
+	if _, _, err := h.svc.Resolve(context.Background(), key.AccessKeyID); err != nil {
+		t.Fatalf("lifting the hold brings the key back: %v", err)
+	}
+}

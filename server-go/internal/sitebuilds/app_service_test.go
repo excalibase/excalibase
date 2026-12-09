@@ -342,3 +342,29 @@ func TestConnector_AMembershipOutageNeitherDeactivatesNorCancels(t *testing.T) {
 		t.Errorf("reading the connection: err = %v, want a failure to read the role", err)
 	}
 }
+
+// heldMembers is a connector the policies say no to right now, who is still a member.
+type heldMembers struct{}
+
+func (heldMembers) Standing(_ context.Context, userID, _ string) (MemberStanding, error) {
+	return MemberStanding{Name: userID, Held: true}, nil
+}
+
+// A policy no refuses the build and changes nothing for good: the connection stays active and the
+// waiting builds are not cancelled, so lifting the no lets them run.
+func TestConnector_AHeldConnectorIsRefusedButNeverDeactivated(t *testing.T) {
+	bed := newTestBed(true)
+	bed.connectApp(AppSettings{})
+	bed.service.options.Members = heldMembers{}
+	_, err := bed.service.RebuildApp(context.Background(), testProject, testApp, testUser)
+	if !errors.Is(err, ErrConnectionInactive) {
+		t.Fatalf("rebuild: err = %v, want a refusal", err)
+	}
+	if len(bed.store.deactivated) != 0 || len(bed.store.cancelled) != 0 {
+		t.Errorf("deactivated %+v, cancelled %+v", bed.store.deactivated, bed.store.cancelled)
+	}
+	stored, err := bed.service.AppConnection(context.Background(), testProject, testApp)
+	if err != nil || stored == nil || stored.InactiveReason != "" {
+		t.Errorf("stored %+v, %v; want it still active", stored, err)
+	}
+}

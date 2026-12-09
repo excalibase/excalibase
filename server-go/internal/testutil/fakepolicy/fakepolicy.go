@@ -16,7 +16,12 @@ type Standing struct {
 	Err      error
 	Allowed  map[authz.Action]bool
 	RoleName string
+	// Unpinned names actions the standing cannot name a resource for, as a container id does for a database action.
+	Unpinned map[authz.Action]bool
 }
+
+// Pins implements policyctx.Pinner.
+func (s Standing) Pins(action authz.Action) bool { return !s.Unpinned[action] }
 
 // Member implements policyctx.Standing.
 func (s Standing) Member() (bool, error) { return s.IsMember && s.Err == nil, s.Err }
@@ -57,4 +62,22 @@ func (c Checker) ForOrg(_ context.Context, userID, _ string) policyctx.Standing 
 // as it does for a request it allowed.
 func (c Checker) On(ctx context.Context) context.Context {
 	return policyctx.MarkDecided(policyctx.With(ctx, c))
+}
+
+// Split answers for projects and for orgs from separate checkers, for a person whose rights differ between them.
+type Split struct{ Projects, Orgs Checker }
+
+// ForProject implements policyctx.Checker.
+func (s Split) ForProject(ctx context.Context, userID, projectID string) policyctx.Standing {
+	return s.Projects.ForProject(ctx, userID, projectID)
+}
+
+// ForOrg implements policyctx.Checker.
+func (s Split) ForOrg(ctx context.Context, userID, orgID string) policyctx.Standing {
+	return s.Orgs.ForOrg(ctx, userID, orgID)
+}
+
+// On returns ctx carrying the checker, marked decided.
+func (s Split) On(ctx context.Context) context.Context {
+	return policyctx.MarkDecided(policyctx.With(ctx, s))
 }

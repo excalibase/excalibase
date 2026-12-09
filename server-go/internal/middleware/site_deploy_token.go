@@ -12,6 +12,8 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/authz"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/features"
+	"github.com/excalibase/provisioning-poc/internal/iam/policyctx"
 	"github.com/excalibase/provisioning-poc/internal/sitebuilds"
 	"github.com/excalibase/provisioning-poc/internal/sites"
 	"github.com/excalibase/provisioning-poc/internal/storage"
@@ -139,6 +141,22 @@ type DeployTokenStanding struct {
 	Users     auth.TokenLookup
 	Instances storage.InstanceStore
 	Orgs      storage.OrgStore
+	// Policies and Flags let a check that runs with no request (a build, a key sweep) answer from the policies
+	// while FEATURE_IAMENFORCE is on, as the gate does for a request.
+	Policies policyctx.Checker
+	Flags    features.Flags
+}
+
+// underPolicies is ctx carrying the policies' checker while they decide. A request the gate already judged
+// keeps its own checker; with the flag on and no checker wired the standing is an error, never a role's answer.
+func (s DeployTokenStanding) underPolicies(ctx context.Context) (context.Context, error) {
+	if !features.Enabled(ctx, s.Flags, features.IAMEnforce) || policyctx.Enforcing(ctx) {
+		return ctx, nil
+	}
+	if s.Policies == nil {
+		return nil, errPoliciesUnavailable
+	}
+	return policyctx.With(ctx, s.Policies), nil
 }
 
 // Standing answers a git connection's connector (EXC-354) by the deploy route's own checks:
@@ -155,12 +173,18 @@ func (s DeployTokenStanding) Standing(ctx context.Context, userID, projectID str
 	if !user.Active {
 		return standing, nil
 	}
+	ctx, err = s.underPolicies(ctx)
+	if err != nil {
+		return sitebuilds.MemberStanding{}, fmt.Errorf("read the connector's policies: %w", err)
+	}
 	token := &domain.AccessToken{UserID: user.ID, Name: "site git connection", Scopes: auth.ScopeWrite, ProjectID: projectID}
 	access, err := ResolveProjectAccessOrError(ctx, user, token, projectID, s.Instances, s.Orgs)
 	if err != nil {
 		return sitebuilds.MemberStanding{}, fmt.Errorf("read the connector's project access: %w", err)
 	}
 	standing.CanDeploy = access.May(authz.SiteDeploy)
+	// A member the policies say no to is held, not gone: only a lost membership ends a connection.
+	standing.Held = access != nil && !standing.CanDeploy && policyctx.Enforcing(ctx)
 	return standing, nil
 }
 
@@ -172,6 +196,10 @@ func (s DeployTokenStanding) CreatorCanDeploy(ctx context.Context, token *sites.
 	}
 	if user == nil {
 		return false, nil
+	}
+	ctx, err = s.underPolicies(ctx)
+	if err != nil {
+		return false, fmt.Errorf("read the policies of the creator of deploy token %s: %w", token.ID, err)
 	}
 	access, err := ResolveProjectAccessOrError(ctx, user, creatorAccessToken(user, token), token.ProjectID, s.Instances, s.Orgs)
 	if err != nil {
