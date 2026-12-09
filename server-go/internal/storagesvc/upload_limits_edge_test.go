@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -166,7 +167,7 @@ func TestService_ReapUnconfirmedUploads_RecordsUnreachableBucket(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReapUnconfirmedUploads: %v", err)
 	}
-	if len(report.Failed) != 1 {
+	if !slices.Contains(report.Failed, testProjX+"/files") {
 		t.Errorf("an unreachable bucket must be reported: %+v", report)
 	}
 }

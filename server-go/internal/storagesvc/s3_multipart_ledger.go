@@ -8,8 +8,10 @@ import (
 // partLedger remembers the part links a service has handed out, so parts still
 // uploading count toward the caps like the parts already stored: SDKs send
 // parts in parallel, and a check against what is stored alone passes every one
-// of them. A link counts until it expires; by then its part has landed (and is
-// listed) or never will. It is per process: replicas each keep their own, and
+// of them. A link counts until it expires, and it is kept past the link's own
+// expiry for as long as a part can still be in flight (the store checks a link
+// only when the request starts), so by then the part has landed (and is listed)
+// or never will. It is per process: replicas each keep their own, and
 // Complete checks the joined size again whatever was granted.
 type partLedger struct {
 	mu       sync.Mutex

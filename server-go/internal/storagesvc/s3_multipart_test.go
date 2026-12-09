@@ -19,6 +19,15 @@ type fakeMultipart struct {
 	counter int
 	// joinedAt, when set, dates a joined object as AWS S3 does: from the start of the upload.
 	joinedAt time.Time
+	clock    func() time.Time
+}
+
+// startedAt dates a new upload: the test clock when one is set, otherwise now.
+func (m *fakeMultipart) startedAt() time.Time {
+	if m.clock != nil {
+		return m.clock()
+	}
+	return time.Now()
 }
 
 var multipartStores sync.Map
@@ -35,7 +44,7 @@ func (f *fakeObjectStore) CreateMultipartUpload(_ context.Context, projectID, bu
 	m.counter++
 	id := "backend-" + string(rune('a'+m.counter))
 	m.parts[id] = map[int32]int64{}
-	m.opened[id] = OpenUpload{ProjectID: projectID, BucketID: bucketID, Key: key, UploadID: id}
+	m.opened[id] = OpenUpload{ProjectID: projectID, BucketID: bucketID, Key: key, UploadID: id, Initiated: m.startedAt()}
 	return id, nil
 }
 
@@ -89,13 +98,13 @@ func (f *fakeObjectStore) AbortMultipartUpload(_ context.Context, _, _, _, uploa
 	return nil
 }
 
-func (f *fakeObjectStore) ListOpenMultipartUploads(_ context.Context, projectID string, limit int) ([]OpenUpload, error) {
+func (f *fakeObjectStore) ListOpenMultipartUploads(_ context.Context, projectID string, window UploadWindow, limit int) ([]OpenUpload, error) {
 	m := f.multipart()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var out []OpenUpload
 	for _, open := range m.opened {
-		if open.ProjectID == projectID && len(out) < limit {
+		if open.ProjectID == projectID && len(out) < limit && window.holds(open.Initiated) {
 			out = append(out, open)
 		}
 	}
@@ -298,9 +307,15 @@ func TestS3PartLink_PartsStillInFlightCountTowardTheCapUntilTheirLinksExpire(t *
 	if _, err := f.svc.S3PartLink(ctx, testProjX, "photos", "FREE", *ref, 1, 100); err == nil {
 		t.Fatal("a new link for part 1 ignored the 40 bytes of part 2 in flight")
 	}
+	// A part may run for as long as the gateway lets one put run, long after its link was last
+	// accepted: it still counts then.
 	now = now.Add(uploadURLTTL + time.Second)
+	if _, err := f.svc.S3PartLink(ctx, testProjX, "photos", "FREE", *ref, 3, 100); !errors.Is(err, ErrEntityTooLarge) {
+		t.Fatalf("parts still uploading dropped out of the count when their links expired: %v", err)
+	}
+	now = now.Add(PartInFlightLimit)
 	if _, err := f.svc.S3PartLink(ctx, testProjX, "photos", "FREE", *ref, 3, 100); err != nil {
-		t.Fatalf("links that expired without a part landing still count: %v", err)
+		t.Fatalf("links past the longest a part can run still count: %v", err)
 	}
 }
 
@@ -387,5 +402,37 @@ func TestS3CreateMultipart_StagesUnderAnIdThatTheReaperKnowsIsAMultipartOne(t *t
 	ref, err := f.svc.S3CreateMultipart(context.Background(), testProjX, "photos", "FREE", "a.bin", "text/plain")
 	if err != nil || !strings.HasPrefix(ref.StagingID, multipartStagingPrefix+"_") {
 		t.Fatalf("staging id %v, err %v", ref, err)
+	}
+}
+
+func TestS3CreateMultipart_UploadsPastTheirDayStopCountingAndTheReaperAbortsThem(t *testing.T) {
+	f := newS3WriteFixture(t, CreateBucketRequest{}, nil)
+	now := time.Now().UTC()
+	f.svc.now = func() time.Time { return now }
+	f.store.multipart().clock = func() time.Time { return now }
+	ctx := context.Background()
+	var abandoned []*MultipartRef
+	for i := 0; i < MaxOpenUploads; i++ {
+		ref, err := f.svc.S3CreateMultipart(ctx, testProjX, "photos", "FREE", "a.bin", "text/plain")
+		if err != nil {
+			t.Fatalf("upload %d: %v", i, err)
+		}
+		abandoned = append(abandoned, ref)
+	}
+	now = now.Add(MultipartTTL + DefaultUnconfirmedGrace + time.Minute)
+	if _, err := f.svc.S3CreateMultipart(ctx, testProjX, "photos", "FREE", "a.bin", "text/plain"); err != nil {
+		t.Fatalf("uploads nobody can end any more still hold the limit: %v", err)
+	}
+	if _, err := f.svc.ReapUnconfirmedUploads(ctx, DefaultUnconfirmedGrace, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.svc.S3AbortMultipart(ctx, testProjX, "photos", *abandoned[0]); !errors.Is(err, ErrNoSuchUpload) {
+		t.Fatalf("an upload past its day and the grace was left open: %v", err)
+	}
+	f.store.multipart().mu.Lock()
+	left := len(f.store.multipart().opened)
+	f.store.multipart().mu.Unlock()
+	if left != 1 {
+		t.Fatalf("%d uploads left open after the sweep, want only the fresh one", left)
 	}
 }

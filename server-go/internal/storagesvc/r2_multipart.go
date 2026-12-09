@@ -45,9 +45,11 @@ type MultipartStore interface {
 	// ListMultipartParts returns up to limit parts numbered above after, and
 	// whether more follow.
 	ListMultipartParts(ctx context.Context, projectID, bucketID, key, uploadID string, after, limit int32) ([]MultipartPart, bool, error)
-	// ListOpenMultipartUploads returns up to limit of the project's uploads
-	// that are neither completed nor aborted.
-	ListOpenMultipartUploads(ctx context.Context, projectID string, limit int) ([]OpenUpload, error)
+	// ListOpenMultipartUploads returns up to limit of the project's gateway
+	// uploads (staged under the multipart id prefix, so never a resumable
+	// upload) that are neither completed nor aborted and were started inside
+	// the window.
+	ListOpenMultipartUploads(ctx context.Context, projectID string, window UploadWindow, limit int) ([]OpenUpload, error)
 }
 
 // OpenUpload is a multipart upload the store still holds parts for.
@@ -56,6 +58,18 @@ type OpenUpload struct {
 	BucketID  string
 	Key       string
 	UploadID  string
+	Initiated time.Time
+}
+
+// UploadWindow selects uploads by when they were started; a zero bound is open.
+type UploadWindow struct {
+	StartedAfter  time.Time
+	StartedBefore time.Time
+}
+
+func (w UploadWindow) holds(started time.Time) bool {
+	return (w.StartedAfter.IsZero() || started.After(w.StartedAfter)) &&
+		(w.StartedBefore.IsZero() || started.Before(w.StartedBefore))
 }
 
 func multipartFault(action string, err error) error {
@@ -152,7 +166,7 @@ func (r *R2Client) ListMultipartParts(ctx context.Context, projectID, bucketID, 
 	return parts, aws.ToBool(out.IsTruncated), nil
 }
 
-func (r *R2Client) ListOpenMultipartUploads(ctx context.Context, projectID string, limit int) ([]OpenUpload, error) {
+func (r *R2Client) ListOpenMultipartUploads(ctx context.Context, projectID string, window UploadWindow, limit int) ([]OpenUpload, error) {
 	if projectID == "" {
 		return nil, fmt.Errorf("r2: project id required")
 	}
@@ -166,8 +180,9 @@ func (r *R2Client) ListOpenMultipartUploads(ctx context.Context, projectID strin
 		}
 		for _, upload := range out.Uploads {
 			bucketID, key, found := strings.Cut(strings.TrimPrefix(aws.ToString(upload.Key), prefix), "/")
-			if found && len(open) < limit {
-				open = append(open, OpenUpload{ProjectID: projectID, BucketID: bucketID, Key: key, UploadID: aws.ToString(upload.UploadId)})
+			started := aws.ToTime(upload.Initiated)
+			if found && len(open) < limit && strings.HasPrefix(key, stagingObjectKey(multipartStagingPrefix+"_")) && window.holds(started) {
+				open = append(open, OpenUpload{ProjectID: projectID, BucketID: bucketID, Key: key, UploadID: aws.ToString(upload.UploadId), Initiated: started})
 			}
 		}
 		if !aws.ToBool(out.IsTruncated) {

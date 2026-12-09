@@ -20,6 +20,10 @@ const (
 	// may date the joined object from the start of the upload, so the reaper leaves a multipart staging object
 	// this much longer than a single put's.
 	MultipartTTL = 24 * time.Hour
+	// PartInFlightLimit is the longest one part can take to upload after its link was accepted: the S3
+	// gateway's PutDeadline. The store checks a link's expiry when the request starts, so a part runs on
+	// past uploadURLTTL and must keep counting until this has passed too.
+	PartInFlightLimit = 45 * time.Minute
 )
 
 var errNoMultipart = errors.New("the object store cannot run multipart uploads")
@@ -124,7 +128,7 @@ type openHeld struct {
 // openUploads sums the bytes the project's open uploads hold, apart from the
 // upload named except: bytes the quota has not been charged for yet.
 func (s *Service) openUploads(ctx context.Context, store MultipartStore, projectID, except string) (openHeld, error) {
-	open, err := store.ListOpenMultipartUploads(ctx, projectID, MaxOpenUploads+1)
+	open, err := store.ListOpenMultipartUploads(ctx, projectID, UploadWindow{StartedAfter: s.now().Add(-MultipartTTL)}, MaxOpenUploads+1)
 	if err != nil {
 		return openHeld{}, err
 	}
@@ -225,7 +229,7 @@ func (s *Service) S3PartLink(ctx context.Context, projectID, bucketName, tier st
 	if err != nil {
 		return "", fmt.Errorf("sign part link: %w", err)
 	}
-	s.parts.record(ref.BackendID, number, size, s.now().Add(uploadURLTTL))
+	s.parts.record(ref.BackendID, number, size, s.now().Add(uploadURLTTL+PartInFlightLimit))
 	return link, nil
 }
 

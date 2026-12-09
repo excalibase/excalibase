@@ -408,3 +408,39 @@ func TestR2_DeleteObject_RejectsAnUnnameableBucket(t *testing.T) {
 		t.Error("a delete with no project must be refused")
 	}
 }
+
+// Only the gateway's own multipart uploads count against a project's limit and
+// quota or are the reaper's to end: a resumable (tus) upload runs on the same
+// prefix and has its own lifecycle, and an upload past its day can no longer be
+// ended by its client.
+func TestR2_ListOpenMultipartUploads_ListsOnlyTheGatewaysUploadsInTheWindow(t *testing.T) {
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	stamp := func(age time.Duration) string { return now.Add(-age).Format(time.RFC3339) }
+	c := newStubbedR2(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/xml")
+		_, _ = w.Write([]byte(`<?xml version="1.0" encoding="UTF-8"?>
+<ListMultipartUploadsResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">
+  <Upload><Key>projects/proj-abc/buckets/bkt_1/.staging/mpu_fresh</Key><UploadId>u-fresh</UploadId><Initiated>` + stamp(time.Hour) + `</Initiated></Upload>
+  <Upload><Key>projects/proj-abc/buckets/bkt_1/.staging/mpu_old</Key><UploadId>u-old</UploadId><Initiated>` + stamp(30*time.Hour) + `</Initiated></Upload>
+  <Upload><Key>projects/proj-abc/buckets/bkt_1/.staging/upl_tus</Key><UploadId>u-tus</UploadId><Initiated>` + stamp(time.Hour) + `</Initiated></Upload>
+  <Upload><Key>projects/proj-abc/buckets/bkt_1/live/object.bin</Key><UploadId>u-live</UploadId><Initiated>` + stamp(time.Hour) + `</Initiated></Upload>
+</ListMultipartUploadsResult>`))
+	})
+	ids := func(window UploadWindow) []string {
+		open, err := c.ListOpenMultipartUploads(context.Background(), testProjABC, window, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, upload := range open {
+			out = append(out, upload.UploadID)
+		}
+		return out
+	}
+	if got := ids(UploadWindow{StartedAfter: now.Add(-MultipartTTL)}); len(got) != 1 || got[0] != "u-fresh" {
+		t.Errorf("uploads still open: %v, want only u-fresh", got)
+	}
+	if got := ids(UploadWindow{StartedBefore: now.Add(-MultipartTTL)}); len(got) != 1 || got[0] != "u-old" {
+		t.Errorf("uploads past their day: %v, want only u-old", got)
+	}
+}

@@ -2,6 +2,7 @@ package storagesvc
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -61,6 +62,7 @@ func (s *Service) ReapUnconfirmedUploads(ctx context.Context, grace time.Duratio
 		return report, fmt.Errorf("list buckets: %w", err)
 	}
 	cutoff := now.Add(-grace)
+	reapedProjects := map[string]bool{}
 	for _, bucket := range buckets {
 		if err := ctx.Err(); err != nil {
 			return report, err
@@ -73,6 +75,12 @@ func (s *Service) ReapUnconfirmedUploads(ctx context.Context, grace time.Duratio
 		}
 		if err := s.reapBucket(ctx, bucket, cutoff, &report); err != nil {
 			report.Failed = append(report.Failed, bucket.ProjectID+"/"+bucket.Name)
+		}
+		if !reapedProjects[bucket.ProjectID] {
+			reapedProjects[bucket.ProjectID] = true
+			if err := s.reapStaleMultipart(ctx, bucket.ProjectID, cutoff, &report); err != nil {
+				report.Failed = append(report.Failed, bucket.ProjectID+"/(multipart uploads)")
+			}
 		}
 	}
 	return report, nil
@@ -108,4 +116,27 @@ func cutoffFor(uploadID string, cutoff time.Time) time.Time {
 		return cutoff.Add(-MultipartTTL)
 	}
 	return cutoff
+}
+
+// reapStaleMultipart aborts the project's gateway uploads that were started more than MultipartTTL plus the
+// grace ago. Past MultipartTTL the client's upload id has expired, so nobody can abort them, yet they hold parts
+// and count toward the project's open-upload limit and quota until something ends them.
+func (s *Service) reapStaleMultipart(ctx context.Context, projectID string, cutoff time.Time, report *ReapReport) error {
+	store, err := s.multipartStore()
+	if err != nil {
+		return nil // a blob plane without multipart has none to end
+	}
+	stale, err := store.ListOpenMultipartUploads(ctx, projectID, UploadWindow{StartedBefore: cutoff.Add(-MultipartTTL)}, reaperPageSize)
+	if err != nil {
+		return err
+	}
+	for _, upload := range stale {
+		err := store.AbortMultipartUpload(ctx, upload.ProjectID, upload.BucketID, upload.Key, upload.UploadID)
+		if err != nil && !errors.Is(err, ErrNoSuchUpload) {
+			return fmt.Errorf("abort abandoned multipart upload: %w", err)
+		}
+		s.parts.forget(upload.UploadID)
+		report.Deleted = append(report.Deleted, upload.BucketID+"/"+upload.Key+" (multipart)")
+	}
+	return nil
 }
