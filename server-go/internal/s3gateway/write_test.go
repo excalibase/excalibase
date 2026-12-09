@@ -432,3 +432,69 @@ func TestDeleteObjectsNamesAtMostAThousandKeys(t *testing.T) {
 		t.Errorf("1001 keys straight to the control plane: %d", status)
 	}
 }
+
+func TestTheStoreIsNeverHandedAWholeBodyThatFailedItsDigest(t *testing.T) {
+	var store *wholeBodies
+	g := newRig(t, countingWholeBodies(&store))
+	body := []byte("unsigned but whole")
+	checksum := crc32.ChecksumIEEE(body)
+	trailer := base64.StdEncoding.EncodeToString([]byte{byte(checksum >> 24), byte(checksum >> 16), byte(checksum >> 8), byte(checksum)})
+	framed := fmt.Sprintf("%x\r\n%s\r\n0\r\nx-amz-checksum-crc32:%s\r\n\r\n", len(body), body, trailer)
+	headers := map[string]string{"X-Amz-Decoded-Content-Length": fmt.Sprint(len(body)), "X-Amz-Trailer": "x-amz-checksum-crc32", "Content-Encoding": "aws-chunked"}
+	bad := strings.Replace(framed, trailer, base64.StdEncoding.EncodeToString([]byte{1, 2, 3, 4}), 1)
+	status, raw := g.do(t, http.MethodPut, rawPut{path: "/photos/bad.txt", keyID: rwdKeyID, secret: rwdSecret, payloadHash: streamingUnsignedTr, headers: headers, body: strings.NewReader(bad), length: int64(len(bad))})
+	if status != http.StatusBadRequest || store.count() != 0 {
+		t.Fatalf("a bad trailer checksum: %d %s, %d whole bodies reached the store", status, raw, store.count())
+	}
+	status, raw = g.put(t, "/photos/forged.txt", sha256Hex([]byte("AAAA")), []byte("BBBB"))
+	if status != http.StatusBadRequest || store.count() != 0 {
+		t.Fatalf("a payload that is not what was signed: %d %s, %d whole bodies reached the store", status, raw, store.count())
+	}
+	if status, raw = g.put(t, "/photos/good.txt", sha256Hex([]byte("CCCC")), []byte("CCCC")); status != http.StatusOK || store.count() != 1 {
+		t.Fatalf("a good put: %d %s, %d whole bodies (want exactly 1)", status, raw, store.count())
+	}
+}
+
+func TestAPutThatKeepsMovingPastItsDeadlineIsCutBeforeItsTicketCanExpire(t *testing.T) {
+	g := newRig(t, func(cfg *s3gateway.Config) { cfg.PutDeadline = 400 * time.Millisecond })
+	drip := &dripBody{every: 40 * time.Millisecond, stop: make(chan struct{})}
+	defer close(drip.stop)
+	done := make(chan struct {
+		status int
+		raw    string
+	}, 1)
+	go func() {
+		status, raw := g.do(t, http.MethodPut, rawPut{path: "/photos/slow.bin", keyID: rwdKeyID, secret: rwdSecret, payloadHash: unsignedPayload, body: drip, length: 100000})
+		done <- struct {
+			status int
+			raw    string
+		}{status, raw}
+	}()
+	select {
+	case got := <-done:
+		if got.status != http.StatusBadRequest || !strings.Contains(got.raw, "RequestTimeout") {
+			t.Fatalf("a put past its deadline: %d %s", got.status, got.raw)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("a put that kept moving was never cut at its deadline")
+	}
+	if stored(t, g, "proj-1", "photos", "slow.bin") != nil || g.world.stagedCount() != 0 {
+		t.Fatal("a put cut at its deadline left bytes behind")
+	}
+}
+
+// dripBody sends one byte at a time, steadily, so the stall cut-off never fires.
+type dripBody struct {
+	every time.Duration
+	stop  chan struct{}
+}
+
+func (d *dripBody) Read(p []byte) (int, error) {
+	select {
+	case <-time.After(d.every):
+		p[0] = 'x'
+		return 1, nil
+	case <-d.stop:
+		return 0, io.ErrUnexpectedEOF
+	}
+}

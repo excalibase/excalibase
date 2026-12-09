@@ -84,8 +84,16 @@ func (s *Server) putObject(w http.ResponseWriter, r *http.Request, c caller, req
 func (s *Server) stage(ctx context.Context, w http.ResponseWriter, ticket *wire.PutResponse, body *sigv4.Body) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	guarded := newStallReader(&holdLast{src: body}, s.cfg.WriteStall, http.NewResponseController(w), cancel)
+	conn := http.NewResponseController(w)
+	guarded := newStallReader(&holdLast{src: body}, s.cfg.WriteStall, conn, cancel)
 	defer guarded.stop()
+	// A read blocked on the client is freed by its read deadline, not by the context.
+	deadline := time.AfterFunc(s.cfg.PutDeadline, func() {
+		guarded.expire()
+		_ = conn.SetReadDeadline(time.Now())
+		cancel()
+	})
+	defer deadline.Stop()
 	upstream, err := http.NewRequestWithContext(ctx, http.MethodPut, ticket.URL, guarded)
 	if err != nil {
 		return unavailable()
@@ -122,6 +130,7 @@ type stallReader struct {
 	err     error
 	eof     bool
 	stalled bool
+	expired bool
 }
 
 func newStallReader(src io.Reader, stall time.Duration, conn *http.ResponseController, cancel context.CancelFunc) *stallReader {
@@ -156,6 +165,13 @@ func (s *stallReader) Read(p []byte) (int, error) {
 
 func (s *stallReader) stop() { s.timer.Stop() }
 
+// expire records that the put ran out of its overall time.
+func (s *stallReader) expire() {
+	s.mu.Lock()
+	s.expired = true
+	s.mu.Unlock()
+}
+
 func (s *stallReader) finished() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -174,6 +190,8 @@ func (s *stallReader) failure(cause error) error {
 		return verdict
 	case s.stalled:
 		return &sigv4.Error{Status: http.StatusBadRequest, Code: "RequestTimeout", Message: "the request body was not sent within the timeout period"}
+	case s.expired:
+		return &sigv4.Error{Status: http.StatusBadRequest, Code: "RequestTimeout", Message: "the put took longer than the gateway allows; send a larger object as a multipart upload"}
 	}
 	log.Printf("s3 gateway: stage to the object store: %v", cause)
 	return unavailable()

@@ -48,7 +48,10 @@ type Config struct {
 	// WriteStall is how long a client may take to accept one chunk of a
 	// response before the transfer is cut; 0 takes the default.
 	WriteStall time.Duration
-	Now        func() time.Time
+	// PutDeadline bounds how long one put may take in all, however steadily its
+	// bytes move; 0 takes the default, which sits inside the put's ticket.
+	PutDeadline time.Duration
+	Now         func() time.Time
 }
 
 // Server is the gateway's http.Handler.
@@ -72,6 +75,9 @@ func New(cfg Config) *Server {
 	}
 	if cfg.PerKeyInFlight <= 0 {
 		cfg.PerKeyInFlight = max(1, cfg.InFlight/perKeyShare)
+	}
+	if cfg.PutDeadline <= 0 {
+		cfg.PutDeadline = defaultPutDeadline
 	}
 	if cfg.WriteStall <= 0 {
 		cfg.WriteStall = defaultWriteStall

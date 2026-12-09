@@ -10,6 +10,11 @@ import (
 const (
 	defaultWriteStall = 30 * time.Second
 	copyChunk         = 32 << 10
+	// defaultPutDeadline is how long one put may take in all, however steadily its bytes move. It sits inside
+	// the put's ticket (wire.TicketTTL, an hour) and the reaper's confirm window (55 minutes), so a put whose
+	// bytes all arrive can still be confirmed; a slower one is cut, and its client is told, while it is
+	// still sending, instead of being refused after the last byte. Larger objects belong in a multipart upload.
+	defaultPutDeadline = 45 * time.Minute
 )
 
 // keyCap bounds the requests one access key has in flight, so a single

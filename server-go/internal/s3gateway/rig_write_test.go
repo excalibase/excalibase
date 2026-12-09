@@ -1,12 +1,14 @@
 package s3gateway_test
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -152,4 +154,43 @@ func (g *rig) controlStatus(t *testing.T, name, body string) int {
 	t.Helper()
 	status, _ := g.controlCall(t, name, body)
 	return status
+}
+
+// wholeBodies is a store transport that reads every put body to the length the
+// request declares and counts the bodies that arrived complete, the way a real
+// store does before it finishes an upload, then passes the put on. Go's HTTP client alone cannot show
+// this: on a body that ends in an error it drops the connection with the bytes
+// still in its buffer, so the store never sees the request either way.
+type wholeBodies struct {
+	mu       sync.Mutex
+	complete int
+	next     http.RoundTripper
+}
+
+func (w *wholeBodies) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.Method == http.MethodPut && req.Body != nil {
+		whole := make([]byte, req.ContentLength)
+		if _, err := io.ReadFull(req.Body, whole); err != nil {
+			return nil, err
+		}
+		w.mu.Lock()
+		w.complete++
+		w.mu.Unlock()
+		req.Body = io.NopCloser(bytes.NewReader(whole))
+	}
+	return w.next.RoundTrip(req)
+}
+
+func (w *wholeBodies) count() int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.complete
+}
+
+func countingWholeBodies(into **wholeBodies) rigOption {
+	return func(cfg *s3gateway.Config) {
+		recorder := &wholeBodies{next: cfg.Store.Transport}
+		*into = recorder
+		cfg.Store = &http.Client{Transport: recorder}
+	}
 }
