@@ -12,6 +12,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/authz"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/iam/policyctx"
 	"github.com/excalibase/provisioning-poc/internal/sitebuilds"
 	"github.com/excalibase/provisioning-poc/internal/sites"
 	"github.com/excalibase/provisioning-poc/internal/storage"
@@ -139,6 +140,9 @@ type DeployTokenStanding struct {
 	Users     auth.TokenLookup
 	Instances storage.InstanceStore
 	Orgs      storage.OrgStore
+	// Policy is what the policies attached to the creator allow, for a standing asked outside a request that
+	// carries the gate (a git connection's build). Nil leaves the role, and the request's own gate, to decide.
+	Policy policyctx.ProjectPolicyOf
 }
 
 // Standing answers a git connection's connector (EXC-354) by the deploy route's own checks:
@@ -157,7 +161,7 @@ func (s DeployTokenStanding) Standing(ctx context.Context, userID, projectID str
 	}
 	token := &domain.AccessToken{UserID: user.ID, Name: "site git connection", Scopes: auth.ScopeWrite, ProjectID: projectID}
 	access := ResolveProjectAccess(ctx, user, token, projectID, s.Instances, s.Orgs)
-	standing.CanDeploy = access.May(authz.SiteDeploy)
+	standing.CanDeploy = access.May(authz.SiteDeploy) && s.Policy.Allowed(ctx, user.ID, projectID, authz.SiteDeploy)
 	return standing, nil
 }
 
@@ -171,7 +175,7 @@ func (s DeployTokenStanding) CreatorCanDeploy(ctx context.Context, token *sites.
 		return false, nil
 	}
 	access := ResolveProjectAccess(ctx, user, creatorAccessToken(user, token), token.ProjectID, s.Instances, s.Orgs)
-	return access.May(authz.SiteDeploy), nil
+	return access.May(authz.SiteDeploy) && s.Policy.Allowed(ctx, user.ID, token.ProjectID, authz.SiteDeploy), nil
 }
 
 func writeGateError(w http.ResponseWriter, status int, message string) {

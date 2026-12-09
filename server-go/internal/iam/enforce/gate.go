@@ -19,6 +19,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/iam"
 	"github.com/excalibase/provisioning-poc/internal/iam/decision"
+	"github.com/excalibase/provisioning-poc/internal/iam/policyctx"
 	"github.com/excalibase/provisioning-poc/internal/iam/shadow"
 	"github.com/excalibase/provisioning-poc/internal/routepolicy"
 )
@@ -91,12 +92,16 @@ func New(options Options) *Gate {
 }
 
 // Middleware answers the request exactly as next does while the flag is off. With it on, the request
-// goes to next only when it is allowed, or is left to the gates below (Deferred).
+// goes to next only when it is allowed, or is left to the gates below (Deferred); the handlers below
+// meet the gate on the context, and follow the policies in the checks they make themselves.
 func (g *Gate) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !features.Enabled(r.Context(), g.flags, features.IAM) {
 			next.ServeHTTP(w, r)
 			return
+		}
+		if policyctx.From(r.Context()) == nil {
+			r = r.WithContext(policyctx.With(r.Context(), g))
 		}
 		outcome := g.judge(r)
 		g.report(outcome)

@@ -52,6 +52,14 @@ func (f *containerFixture) do(method, path, body string) *httptest.ResponseRecor
 	return w
 }
 
+// serve sends a request as the fixture's caller.
+func (f *containerFixture) serve(req *http.Request) *httptest.ResponseRecorder {
+	req = req.WithContext(auth.SetUser(req.Context(), &domain.User{ID: containerUser, Role: "user"}))
+	w := httptest.NewRecorder()
+	f.router.ServeHTTP(w, req)
+	return w
+}
+
 func (f *containerFixture) create(t *testing.T) string {
 	t.Helper()
 	w := f.do(http.MethodPost, "/api/projects", containerCreate)
