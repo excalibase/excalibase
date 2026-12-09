@@ -1,14 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import { serverErrorMessage } from '../utils/serverError';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
-import { Settings, Users, Trash2, UserPlus, Shield, ChevronRight, Database, Clock } from 'lucide-react';
+import { Settings, Users, Trash2, UserPlus, Shield, ChevronRight, Database, Clock, KeyRound } from 'lucide-react';
 import { getOrg, listOrgMembers, inviteOrgMember, removeOrgMember, updateOrgMemberRole, updateOrg, deleteOrg, listPendingInvites, type Org, type OrgMember, type PendingInvite } from '../api/orgs';
 import { api } from '../api/client';
 import { Button } from '../components/Button';
 import { InviteLinkNotice } from '../components/InviteLinkNotice';
 import { HeldBackupsSection } from '../components/HeldBackupsSection';
 import { useAuthStore } from '../stores/auth-store';
-import { useStudioV2 } from '../hooks/useDeploymentMode';
+import { useFeatureEnabled, useStudioV2 } from '../hooks/useDeploymentMode';
+import { AccessTab } from '../components/iam/AccessTab';
+import { MemberPolicies } from '../components/iam/MemberPolicies';
 
 interface DatabaseInstance {
   projectId: string;
@@ -39,10 +41,13 @@ export function OrgDetailPage() {
   const requestedTab = searchParams.get('tab');
   // Only with studio_v2 on; with it off the page opens on its projects as before.
   const { enabled: studioV2 } = useStudioV2();
-  const [tab, setTab] = useState<'projects' | 'members' | 'settings'>('projects');
+  const [tab, setTab] = useState<'projects' | 'members' | 'settings' | 'access'>('projects');
   useEffect(() => {
-    if (studioV2 && (requestedTab === 'members' || requestedTab === 'settings')) setTab(requestedTab);
+    if (studioV2 && (requestedTab === 'members' || requestedTab === 'settings' || requestedTab === 'access')) setTab(requestedTab);
   }, [studioV2, requestedTab]);
+  // The policy routes need Admin and answer 404 while the feature is off, so neither is asked for otherwise.
+  const { enabled: iamFeature } = useFeatureEnabled('iam');
+  const [policiesOf, setPoliciesOf] = useState<string | null>(null);
 
   // Invite state
   const [showInvite, setShowInvite] = useState(false);
@@ -152,6 +157,9 @@ export function OrgDetailPage() {
   };
 
 
+  const showAccess = iamFeature && isOwnerOrAdmin;
+  const tabs = showAccess ? (['projects', 'members', 'settings', 'access'] as const) : (['projects', 'members', 'settings'] as const);
+
   if (loadError && !org) {
     return (
       <p data-testid="org-load-error" role="alert" className="py-16 text-center text-sm text-red-400">{loadError}</p>
@@ -180,7 +188,7 @@ export function OrgDetailPage() {
 
       {/* Tabs */}
       <div className="flex gap-1 mb-6 border-b border-border-primary">
-        {(['projects', 'members', 'settings'] as const).map((t) => (
+        {tabs.map((t) => (
           <button
             key={t}
             onClick={() => setTab(t)}
@@ -193,6 +201,7 @@ export function OrgDetailPage() {
             {t === 'projects' && <Database className="w-4 h-4 inline mr-1.5" />}
             {t === 'members' && <Users className="w-4 h-4 inline mr-1.5" />}
             {t === 'settings' && <Settings className="w-4 h-4 inline mr-1.5" />}
+            {t === 'access' && <KeyRound className="w-4 h-4 inline mr-1.5" />}
             {t.charAt(0).toUpperCase() + t.slice(1)}
           </button>
         ))}
@@ -284,7 +293,8 @@ export function OrgDetailPage() {
 
           <div className="space-y-1">
             {members.map((m) => (
-              <div key={m.userId} className="flex items-center gap-3 p-3 bg-surface-card border border-border-primary rounded-lg">
+              <div key={m.userId}>
+              <div className="flex items-center gap-3 p-3 bg-surface-card border border-border-primary rounded-lg">
                 <div className="w-8 h-8 rounded-full bg-purple-500/20 flex items-center justify-center text-sm font-medium text-purple-400">
                   {m.username.charAt(0).toUpperCase()}
                 </div>
@@ -295,6 +305,17 @@ export function OrgDetailPage() {
                 <span className={`px-2 py-0.5 rounded text-xs font-medium ${ROLE_COLORS[m.role] || ROLE_COLORS.viewer}`}>
                   <Shield className="w-3 h-3 inline mr-1" />{m.role}
                 </span>
+                {showAccess && (
+                  <button
+                    type="button"
+                    aria-label={`Policies for ${m.username}`}
+                    aria-expanded={policiesOf === m.userId}
+                    onClick={() => setPoliciesOf(policiesOf === m.userId ? null : m.userId)}
+                    className="px-2 py-1 text-xs text-text-secondary hover:text-text-primary border border-border-primary rounded"
+                  >
+                    Policies
+                  </button>
+                )}
                 {isOwnerOrAdmin && m.role !== 'owner' && m.userId !== currentUser?.id && (
                   <div className="flex items-center gap-1">
                     <select
@@ -316,6 +337,8 @@ export function OrgDetailPage() {
                     </button>
                   </div>
                 )}
+              </div>
+              {showAccess && policiesOf === m.userId && <MemberPolicies orgId={org.id} userId={m.userId} />}
               </div>
             ))}
           </div>
@@ -346,6 +369,9 @@ export function OrgDetailPage() {
           )}
         </div>
       )}
+
+      {/* Access tab */}
+      {tab === 'access' && showAccess && <AccessTab orgId={org.id} />}
 
       {/* Settings tab */}
       {tab === 'settings' && isOwnerOrAdmin && (

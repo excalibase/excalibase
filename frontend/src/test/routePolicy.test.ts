@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { api } from '../api/client';
+import * as iam from '../api/iam';
 import { deleteEndUser, getEndUser, listEndUsers, resetEndUserMFA, setEndUserRole, updateEndUser } from '../api/endUsers';
 
 vi.mock('../api/client', () => ({ api: { get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), delete: vi.fn() } }));
@@ -138,5 +139,28 @@ describe('end-user calls', () => {
     const routes = policyRoutes();
     const unknown = calls.filter(([method, url]) => !serves(routes, method, url));
     expect(unknown).toEqual([]);
+  });
+});
+
+describe('iam calls', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    for (const mock of [api.get, api.post, api.put, api.patch, api.delete]) vi.mocked(mock).mockResolvedValue({ data: {} } as never);
+  });
+
+  test('every request the iam client makes is a route the server serves', async () => {
+    const doc = { version: 1, statements: [] };
+    const change = { policy: 'Viewer', scope: '*' };
+    await Promise.allSettled([
+      iam.listPolicies('o1'), iam.createPolicy('o1', 'n', doc), iam.editPolicy('o1', 'p1', 'n', doc), iam.deletePolicy('o1', 'p1'),
+      iam.listHolders('o1', 'p1'), iam.listMemberPolicies('o1', 'u1'), iam.attachMemberPolicy('o1', 'u1', change), iam.detachMemberPolicy('o1', 'u1', change),
+      iam.listAccounts('o1'), iam.createAccount('o1', 'ci'), iam.disableAccount('o1', 'sa1'), iam.enableAccount('o1', 'sa1'), iam.deleteAccount('o1', 'sa1'),
+      iam.listAccountKeys('o1', 'sa1'), iam.createAccountKey('o1', 'sa1', {}), iam.revokeAccountKey('o1', 'sa1', 'k1'),
+      iam.listAccountPolicies('o1', 'sa1'), iam.attachAccountPolicy('o1', 'sa1', change), iam.detachAccountPolicy('o1', 'sa1', change),
+    ]);
+    const calls = recorded().map(([method, url]) => [method, url.split('?')[0]] as const);
+    expect(calls).toHaveLength(19);
+    const routes = policyRoutes();
+    expect(calls.filter(([method, url]) => !serves(routes, method, url))).toEqual([]);
   });
 });
