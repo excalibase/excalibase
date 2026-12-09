@@ -279,3 +279,22 @@ func TestGate_APublicRouteAndADeferredCallerReadNothing(t *testing.T) {
 		})
 	}
 }
+
+// A service account was decided by its own gate above, from its own policies; this gate has no user to judge.
+func TestGate_AServiceAccountIsLeftToItsOwnGate(t *testing.T) {
+	w := &world{attachments: viewer()}
+	c := newCall(w, features.NewStatic(features.IAM))
+	request := httptest.NewRequest(http.MethodGet, projectRead, nil)
+	request = request.WithContext(auth.WithServiceAccountPrincipal(request.Context(), auth.ServiceAccountIdentity{AccountID: "sa-1", OrgID: testOrg}))
+	recorder := httptest.NewRecorder()
+	c.gate.Middleware(http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
+		c.reached = true
+		rw.WriteHeader(http.StatusNoContent)
+	})).ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusNoContent || !c.reached {
+		t.Fatalf("a service account got %d, reached %v", recorder.Code, c.reached)
+	}
+	if len(c.outcomes) != 1 || c.outcomes[0].Verdict != Deferred || w.reads.Load() != 0 {
+		t.Fatalf("outcomes %+v, reads %d", c.outcomes, w.reads.Load())
+	}
+}

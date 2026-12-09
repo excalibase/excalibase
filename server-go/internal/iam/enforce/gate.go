@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/iam"
 	"github.com/excalibase/provisioning-poc/internal/iam/decision"
@@ -30,6 +31,7 @@ const (
 
 	// The reasons only this gate gives; the others are the decision's.
 	reasonNoRow       decision.Reason = "no-route-row"
+	reasonOwnGate     decision.Reason = "service-account-gate"
 	reasonUnsafePath  decision.Reason = "unsafe-path"
 	reasonNotWired    decision.Reason = "store-cannot-decide"
 	reasonInternalErr decision.Reason = "internal-error"
@@ -121,6 +123,10 @@ func (g *Gate) judge(r *http.Request) (outcome Outcome) {
 	}
 	if r.Method == http.MethodOptions {
 		return deferral(r, "", decision.ReasonPreflight)
+	}
+	// ServiceAccountGate above has already answered a service account from its own policies.
+	if _, isAccount := auth.GetServiceAccountPrincipal(r.Context()); isAccount {
+		return deferral(r, "", reasonOwnGate)
 	}
 	match, found := routepolicy.LookupMatch(r.Method, r.URL.Path)
 	if !found {
