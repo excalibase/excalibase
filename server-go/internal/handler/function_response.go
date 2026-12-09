@@ -122,7 +122,7 @@ func writeRuntimeResponse(w http.ResponseWriter, projectID string, resp *edgefn.
 	// Set last so the function cannot clear it: Studio tells a function's own
 	// 401 from its session ending by this mark.
 	w.Header().Set(custommw.FunctionResponseHeader, "1")
-	w.Header().Set("Content-Type", guardedContentType(contentTypes, resp.Body))
+	w.Header().Set(hdrContentType, guardedContentType(contentTypes, resp.Body))
 	// Whatever HTML a function serves runs in an opaque origin.
 	w.Header().Set("Content-Security-Policy", custommw.FunctionContentSecurityPolicy)
 	w.Header().Set("X-Content-Type-Options", "nosniff")

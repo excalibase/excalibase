@@ -13,7 +13,7 @@ import (
 // to archive WAL for too long (EXC-784), or nil when the platform has no CloudNativePG clusters to read.
 func walArchiveSampler(cfg config.AppConfig, kube any, instances storage.InstanceStore, alerts *service.AlertingService, notifier service.AlertNotifier) service.LoopSampler {
 	clusters, ok := kube.(service.ClusterLister)
-	if !ok || instances == nil || cfg.ProvisionerMode == "docker" {
+	if !ok || instances == nil || cfg.ProvisionerMode == singleHostMode {
 		return nil
 	}
 	monitor := service.NewWALArchiveMonitor(clusters, service.ProjectNamespaces(instances), alerts, cfg.WALArchiveAlertAfter, time.Now)
