@@ -116,7 +116,10 @@ func TestPreviewsFencePolicy_DeniesPreviewPodsIntoEveryOtherPodOfTheNamespace(t 
 	if !reflect.DeepEqual(spec.EndpointSelector.MatchExpressions, []metav1.LabelSelectorRequirement{wantNotAPreview}) || len(spec.EndpointSelector.MatchLabels) != 0 {
 		t.Errorf("selector %+v: the fence protects every pod that is not a preview", spec.EndpointSelector)
 	}
-	peer := metav1.LabelSelector{MatchLabels: map[string]string{previewLabelKey: "true", podNamespaceKey: testNamespace}}
+	peer := metav1.LabelSelector{
+		MatchLabels:      map[string]string{previewLabelKey: "true", podNamespaceKey: testNamespace},
+		MatchExpressions: []metav1.LabelSelectorRequirement{{Key: previewDatabaseLabelKey, Operator: metav1.LabelSelectorOpDoesNotExist}},
+	}
 	if len(spec.IngressDeny) != 1 || !reflect.DeepEqual(spec.IngressDeny[0].FromEndpoints, []metav1.LabelSelector{peer}) || len(spec.Ingress) != 0 {
 		t.Errorf("ingress deny %+v, allow %+v", spec.IngressDeny, spec.Ingress)
 	}

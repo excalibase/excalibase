@@ -243,7 +243,9 @@ func (r *Runtime) reconcileNetworks(ctx context.Context) error {
 		routed[record.Project] = routed[record.Project] || rendered != ""
 	}
 	for project, routed := range previewPublic {
-		if err := r.ensurePreviewNetwork(ctx, project, routed); err != nil {
+		// A project that is gone has no database to put on the network; its previews are still seen to.
+		database, _ := r.opts.Projects.NamespaceOf(project)
+		if err := r.ensurePreviewNetwork(ctx, project, database, routed); err != nil {
 			errs = append(errs, fmt.Errorf("project %s: %w", project, err))
 		}
 	}

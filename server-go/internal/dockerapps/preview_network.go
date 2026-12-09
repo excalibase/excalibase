@@ -13,8 +13,9 @@ import (
 )
 
 // A pull request's preview runs unreviewed code, so it never shares the project's network (EXC-660). The
-// project's previews share one network of their own: it has no database and none of the project's apps, only the
-// edge, which routes to each preview by its own host. Another project's previews are on another bridge.
+// project's previews share one network of their own: it has none of the project's apps, only the edge, which routes
+// to each preview by its own host, and the database only while an Admin let a preview read it. Another project's
+// previews are on another bridge.
 
 func isPreview(summary container.Summary) bool { return summary.Labels[labelPreview] == "true" }
 
@@ -23,7 +24,7 @@ func notAPreview(summary container.Summary) bool { return !isPreview(summary) }
 // ensureAppNetwork makes the network an app of the project runs on: the project's, or a preview's own.
 func (r *Runtime) ensureAppNetwork(ctx context.Context, project, database string, public, preview bool) error {
 	if preview {
-		return r.ensurePreviewNetwork(ctx, project, public)
+		return r.ensurePreviewNetwork(ctx, project, database, public)
 	}
 	return r.ensureProjectNetwork(ctx, project, database, public)
 }
@@ -36,7 +37,7 @@ func (r *Runtime) previewNetworkOptions(project string) network.CreateOptions {
 
 // ensurePreviewNetwork makes the project's preview network and puts the edge on it while a preview is public. The
 // edge joins with no alias: a preview is not given the platform's hostnames the way the project's apps are.
-func (r *Runtime) ensurePreviewNetwork(ctx context.Context, project string, public bool) error {
+func (r *Runtime) ensurePreviewNetwork(ctx context.Context, project, database string, public bool) error {
 	r.networkMu.Lock()
 	defer r.networkMu.Unlock()
 	name := r.previewNetworkName(project)
@@ -62,11 +63,38 @@ func (r *Runtime) ensurePreviewNetwork(ctx context.Context, project string, publ
 	if err := r.rejoinPreviews(ctx, project, inspect); err != nil {
 		return err
 	}
+	if err := r.syncPreviewDatabase(ctx, project, database, inspect); err != nil {
+		return err
+	}
 	if !public {
 		return nil
 	}
 	if err := r.joinAs(ctx, inspect, r.opts.EdgeContainer, nil); err != nil {
 		return fmt.Errorf("attach the edge to the previews' network: %w", err)
+	}
+	return nil
+}
+
+// syncPreviewDatabase has the project's database on the previews' network exactly while a preview of the project may
+// read it: its records say so, whatever containers are running.
+func (r *Runtime) syncPreviewDatabase(ctx context.Context, project, database string, inspect network.Inspect) error {
+	if database == "" {
+		return nil
+	}
+	records, err := r.projectRecords(project)
+	if err != nil {
+		return err
+	}
+	wanted := slices.ContainsFunc(records, func(record *appRecord) bool { return record.Preview && record.PreviewDatabase })
+	switch member := isMember(inspect, database); {
+	case wanted && !member:
+		if err := r.joinAs(ctx, inspect, database, nil); err != nil {
+			return fmt.Errorf("put the project's database on the previews' network: %w", err)
+		}
+	case !wanted && member:
+		if err := r.engine.NetworkDisconnect(ctx, inspect.Name, database, true); err != nil && !notMember(err) {
+			return fmt.Errorf("take the project's database off the previews' network: %w", err)
+		}
 	}
 	return nil
 }
@@ -133,8 +161,11 @@ func (r *Runtime) removePreviewNetwork(ctx context.Context, project string, only
 	defer r.networkMu.Unlock()
 	if onlyIfUnused {
 		inUse, err := r.previewsRemain(ctx, project)
-		if err != nil || inUse {
+		if err != nil {
 			return err
+		}
+		if inUse {
+			return r.leavePreviewDatabaseUnlessRead(ctx, project)
 		}
 	}
 	name := r.previewNetworkName(project)
@@ -161,6 +192,22 @@ func (r *Runtime) removePreviewNetwork(ctx context.Context, project string, only
 		return fmt.Errorf("remove the previews' network: %w", err)
 	}
 	return nil
+}
+
+// leavePreviewDatabaseUnlessRead takes the database off a previews' network that stays, once no preview reads it.
+func (r *Runtime) leavePreviewDatabaseUnlessRead(ctx context.Context, project string) error {
+	database, err := r.opts.Projects.NamespaceOf(project)
+	if err != nil {
+		return nil // a project that is gone has no database left to take off
+	}
+	inspect, err := r.engine.NetworkInspect(ctx, r.previewNetworkName(project), network.InspectOptions{})
+	if errdefs.IsNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read the previews' network: %w", err)
+	}
+	return r.syncPreviewDatabase(ctx, project, database, inspect)
 }
 
 // previewsRemain is whether a preview of the project still has a container or a record.

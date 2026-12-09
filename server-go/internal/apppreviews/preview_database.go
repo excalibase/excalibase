@@ -1,0 +1,173 @@
+package apppreviews
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/excalibase/provisioning-poc/internal/apphost"
+)
+
+// A preview that may read the project's database (EXC-660) has a read-only login of its own: made when the preview
+// deploys, dropped when the setting goes off or the preview is removed. The Admin's opt-in is the app's setting.
+
+// ErrDatabaseUnreachable is a project whose database is not running: a login cannot be made or dropped now.
+var ErrDatabaseUnreachable = errors.New("the project's database is not running")
+
+// DatabaseRefusal is a reason a project's database cannot give a preview a login that the person can act on.
+type DatabaseRefusal struct{ Reason string }
+
+func (e *DatabaseRefusal) Error() string { return e.Reason }
+
+// ErrDatabaseVariableClash is a preview variable that holds the name the database login is given under.
+var ErrDatabaseVariableClash = errors.New("a preview variable has the name the database login is given under")
+
+// DatabaseAccess is the project's database as a preview reads it (service.PreviewDatabase).
+type DatabaseAccess interface {
+	// Supported says why the project's database cannot give a preview a read-only login, or answers nil.
+	Supported(ctx context.Context, projectID string) error
+	// Grant makes the login of the preview with that id and answers the connection URL it uses.
+	Grant(ctx context.Context, projectID, previewID string) (string, error)
+	// Revoke drops the login; one that is not there is the goal met. ErrDatabaseUnreachable when the database is down.
+	Revoke(ctx context.Context, projectID, previewID string) error
+}
+
+// DatabaseSetting answers whether an app's Admin let its previews read the project's database.
+type DatabaseSetting interface {
+	PreviewDatabaseRead(ctx context.Context, projectID, appID string) (bool, error)
+}
+
+// WithDatabase lets the syncer give previews a read-only login by the app's setting.
+func (s *EnvSyncer) WithDatabase(access DatabaseAccess, setting DatabaseSetting) *EnvSyncer {
+	s.database, s.setting = access, setting
+	return s
+}
+
+// readsDatabase is whether the preview gets a login now. A variable named like the login's is refused, so the
+// Admin's own is never replaced behind their back.
+func (s *EnvSyncer) readsDatabase(ctx context.Context, parent *apphost.App, set []apphost.PreviewVariable) (bool, error) {
+	if s.database == nil || s.setting == nil {
+		return false, nil
+	}
+	reads, err := s.setting.PreviewDatabaseRead(ctx, parent.ProjectID, parent.ID)
+	if err != nil {
+		return false, fmt.Errorf("read the preview database setting: %w", err)
+	}
+	if !reads {
+		return false, nil
+	}
+	for _, variable := range set {
+		if variable.Name == apphost.PreviewDatabaseEnvName {
+			return false, fmt.Errorf("%w: remove %s from the preview variables or turn off database access", ErrDatabaseVariableClash, apphost.PreviewDatabaseEnvName)
+		}
+	}
+	return true, nil
+}
+
+// grantDatabase makes the preview's login and files its URL in the preview's own vault entry.
+func (s *EnvSyncer) grantDatabase(ctx context.Context, parent, preview *apphost.App) (apphost.EnvVar, error) {
+	address, err := s.database.Grant(ctx, parent.ProjectID, apphost.PreviewIDOf(preview.ID))
+	if err != nil {
+		return apphost.EnvVar{}, fmt.Errorf("give the preview its read-only database login: %w", err)
+	}
+	ref := apphost.AppSecretRef(parent.ProjectID, preview.ID, apphost.PreviewDatabaseEnvName)
+	if err := s.vault.Put(ref.Path, map[string]string{ref.Key: address}); err != nil {
+		return apphost.EnvVar{}, fmt.Errorf("keep the preview's database login: %w", err)
+	}
+	return apphost.EnvVar{Name: apphost.PreviewDatabaseEnvName, Kind: apphost.KindSecret, Secret: &ref}, nil
+}
+
+// revokeDatabase drops the login of a preview that had one. A database that is down keeps nothing from anyone: the
+// URL leaves the preview's vault with its variable, and the login goes when the preview is removed or next granted.
+func (s *EnvSyncer) revokeDatabase(ctx context.Context, preview *apphost.App) error {
+	if s.database == nil || !preview.PreviewDatabase {
+		return nil
+	}
+	err := s.database.Revoke(ctx, preview.ProjectID, apphost.PreviewIDOf(preview.ID))
+	if err != nil && !errors.Is(err, ErrDatabaseUnreachable) {
+		return fmt.Errorf("take the preview's database login back: %w", err)
+	}
+	return nil
+}
+
+// ForgetDatabase takes the login from a running preview now: the login is dropped, its URL leaves the preview's
+// record and vault, and the preview no longer counts as reading the database.
+func (s *EnvSyncer) ForgetDatabase(ctx context.Context, preview *apphost.App) error {
+	if s.database == nil || !preview.PreviewDatabase {
+		return nil
+	}
+	if err := s.revokeDatabase(ctx, preview); err != nil {
+		return err
+	}
+	next := *preview
+	next.PreviewDatabase = false
+	next.Env = make([]apphost.EnvVar, 0, len(preview.Env))
+	for _, variable := range preview.Env {
+		if variable.Name != apphost.PreviewDatabaseEnvName {
+			next.Env = append(next.Env, variable)
+		}
+	}
+	if err := s.forgetStale(preview, next.Env); err != nil {
+		return err
+	}
+	if err := s.apps.Update(&next, preview.Version); err != nil {
+		return fmt.Errorf("take the database login from the preview: %w", err)
+	}
+	return nil
+}
+
+// DatabaseForgetter takes the database login from a running preview's record (EnvSyncer).
+type DatabaseForgetter interface {
+	ForgetDatabase(ctx context.Context, preview *apphost.App) error
+}
+
+// revokeDatabase drops the preview's login. A database that is down is no failure: nothing can use the login then,
+// and the URL goes with the preview's vault entries.
+func (s *Service) revokeDatabase(ctx context.Context, preview *Preview) error {
+	if s.options.Database == nil {
+		return nil
+	}
+	err := s.options.Database.Revoke(ctx, preview.ProjectID, preview.ID)
+	if err != nil && !errors.Is(err, ErrDatabaseUnreachable) {
+		return fmt.Errorf("drop the preview's database login: %w", err)
+	}
+	return nil
+}
+
+// WithdrawDatabaseAccess takes the database login from every preview of the app now, as an Admin turning the setting
+// off expects; the previews stay served. Every one is tried, and a failure is told.
+func (s *Service) WithdrawDatabaseAccess(ctx context.Context, projectID, appID string) error {
+	if s.options.Database == nil {
+		return nil
+	}
+	previews, err := s.store.List(ctx, projectID, appID)
+	if err != nil {
+		return err
+	}
+	var failures []error
+	for _, preview := range previews {
+		failures = append(failures, s.withdrawDatabaseFrom(ctx, projectID, appID, preview))
+	}
+	return errors.Join(failures...)
+}
+
+// withdrawDatabaseFrom drops the login, then clears the preview's record of it when it has one.
+func (s *Service) withdrawDatabaseFrom(ctx context.Context, projectID, appID string, preview *Preview) error {
+	if err := s.revokeDatabase(ctx, preview); err != nil {
+		return err
+	}
+	sibling, err := s.apps.Get(projectID, preview.PreviewAppID())
+	if err != nil || sibling == nil || sibling.PreviewOf != appID || s.options.Forget == nil {
+		return err
+	}
+	return s.options.Forget.ForgetDatabase(ctx, sibling)
+}
+
+// DatabaseSupported says why the project's database cannot give a preview a login, or answers nil. Without a database
+// wired no preview may have one.
+func (s *Service) DatabaseSupported(ctx context.Context, projectID string) error {
+	if s.options.Database == nil {
+		return &DatabaseRefusal{Reason: "this install cannot give a preview access to the database"}
+	}
+	return s.options.Database.Supported(ctx, projectID)
+}

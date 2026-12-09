@@ -59,6 +59,8 @@ type appPreviewArgs struct {
 	standing apppreviews.Standing
 	// origins is the project's CORS list, where a preview with API access has its address listed; required.
 	origins apppreviews.Origins
+	// database gives a preview a read-only login to the project's database when an Admin allowed it; nil leaves the setting refused.
+	database apppreviews.DatabaseAccess
 	// leadership picks the one replica that sweeps idle previews and finishes removals that stopped half way.
 	leadership *service.Leadership
 }
@@ -149,7 +151,8 @@ func enableAppBuilds(cfg config.AppConfig, host appBuildHost, files gitprovider.
 		support.Previews = previews
 		support.Deploys = args.deploys
 		support.PreviewSecrets = sitebuilds.NewVaultPreviewSecrets(args.vault)
-		previewEnv = apppreviews.NewEnvSyncer(sitebuilds.NewPreviewVariables(sitebuilds.NewPostgresStore(args.platformDB)), args.vault, args.apps)
+		support.PreviewDatabase = previews
+		previewEnv = newPreviewEnvSyncer(args)
 		runAppPreviewSweep(context.Background(), previews, args.previews.leadership, appPreviewSweepInterval)
 	}
 	builds.EnableApps(support)
@@ -171,10 +174,17 @@ func newAppPreviews(cfg config.AppConfig, args appBuildArgs) (*apppreviews.Servi
 	}
 	service := apppreviews.NewService(apppreviews.NewPostgresStore(args.platformDB), previews.apps, args.deploys, previews.limits,
 		apppreviews.Options{Route: previews.route, MaxInstall: cfg.AppBuild.MaxPreviews, Gate: previews.gate, Standing: previews.standing, Origins: previews.origins,
+			Database: previews.database, Forget: newPreviewEnvSyncer(args),
 			Lifetime: time.Duration(cfg.AppBuild.PreviewTTLDays) * 24 * time.Hour})
 	// An app's previews refer to it, so deleting the app removes them first.
 	args.deploys.SetPreviewRemover(service)
 	return service, nil
+}
+
+// newPreviewEnvSyncer gives a preview its variables and, when the app's Admin allowed it, a read-only database login.
+func newPreviewEnvSyncer(args appBuildArgs) *apppreviews.EnvSyncer {
+	settings := sitebuilds.NewPreviewVariables(sitebuilds.NewPostgresStore(args.platformDB))
+	return apppreviews.NewEnvSyncer(settings, args.vault, args.apps).WithDatabase(args.previews.database, settings)
 }
 
 // appBuildOptions share the site builds' slots, priority class and helper images; only the namespace and builders are the apps' own.

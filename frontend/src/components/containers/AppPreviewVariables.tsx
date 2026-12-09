@@ -56,7 +56,8 @@ function Editor({ projectId, appId, canAdmin }: Props) {
       <p className="text-xs text-amber-400">
         A preview runs a pull request&apos;s code, so it gets none of this app&apos;s variables
         unless you share one here. Share only values that are safe if that code reads them. A
-        preview never reaches the production database. Changes apply to a preview at its next push.
+        preview reaches the project&apos;s database only if an Admin turns on database access below.
+        Changes apply to a preview at its next push.
       </p>
       {held.length === 0 && <p className="text-sm text-text-tertiary">No preview variables.</p>}
       <ul className="divide-y divide-border-primary">

@@ -213,6 +213,10 @@ type Options struct {
 	Origins Origins
 	// Standing refuses a preview of a project that is suspended or going away. Nil allows all.
 	Standing Standing
+	// Database drops a preview's read-only database login when the preview goes; nil means no preview has one.
+	Database DatabaseAccess
+	// Forget takes the login from a running preview's record when the Admin turns database access off.
+	Forget DatabaseForgetter
 	// Lifetime is how long a preview may go without a push; zero is DefaultLifetime.
 	Lifetime time.Duration
 	Now      func() time.Time
@@ -614,18 +618,14 @@ func (s *Service) Remove(ctx context.Context, projectID, appID, id string) error
 
 // finishRemoval deletes the preview's app, then its row and builds. Each step is safe to repeat: an app that is
 // gone and a row another remover deleted are what this wanted. The app is deleted only if it is this preview's.
+// The preview's database login is dropped first and never keeps the app running; see removeApp.
 func (s *Service) finishRemoval(ctx context.Context, preview *Preview) error {
-	sibling, err := s.apps.Get(preview.ProjectID, preview.PreviewAppID())
-	if err != nil {
-		return err
+	loginErr := s.revokeDatabase(ctx, preview)
+	if err := s.removeApp(ctx, preview); err != nil {
+		return errors.Join(err, loginErr)
 	}
-	if sibling != nil {
-		if sibling.PreviewOf != preview.AppID {
-			// No container of this preview exists, and the app that holds its name is not ours to delete: the row goes alone.
-			log.Printf("app previews: the app %s is not a preview of %s; left alone, preview %s dropped", sibling.ID, preview.AppID, preview.ID)
-		} else if err := s.teardown.DeleteApp(ctx, preview.ProjectID, sibling.ID, true); err != nil && !errors.Is(err, apphost.ErrAppNotFound) {
-			return fmt.Errorf("remove the preview's app: %w", err)
-		}
+	if loginErr != nil {
+		return loginErr
 	}
 	if err := s.releaseOrigin(ctx, preview); err != nil {
 		return err

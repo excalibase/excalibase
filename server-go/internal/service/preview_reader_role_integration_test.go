@@ -1,0 +1,180 @@
+//go:build integration
+
+package service
+
+import (
+	"context"
+	"database/sql"
+	"strings"
+	"testing"
+
+	"github.com/excalibase/provisioning-poc/internal/pgroles"
+	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
+)
+
+// EXC-660 on real Postgres: a preview's login reads what the reader reads, writes nothing (not even DDL in public on
+// 14, with read-only turned off), is replaced by a second grant, and is gone with its sessions once revoked.
+
+func TestPreviewReaderRoleOnPostgres14(t *testing.T) {
+	previewReaderSuite(t, testimages.Postgres14Alpine)
+}
+
+func TestPreviewReaderRoleOnPostgres17(t *testing.T) {
+	previewReaderSuite(t, testimages.Postgres17Alpine)
+}
+
+type previewReaderCase struct {
+	pg    *rolePostgres
+	owner *sql.DB
+	app   *sql.DB
+	admin *sql.DB
+	role  string
+}
+
+func (c *previewReaderCase) grant(t *testing.T, password string) {
+	t.Helper()
+	verifier, err := newScramVerifier(password)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := runSuperuserRoleSQL(context.Background(), c.pg.execer(), "app", pgroles.PreviewReaderRoleSQL(c.role, verifier)); err != nil {
+		t.Fatalf("grant: %v", err)
+	}
+}
+
+func (c *previewReaderCase) revoke(t *testing.T) {
+	t.Helper()
+	if err := runSuperuserRoleSQL(context.Background(), c.pg.execer(), "app", pgroles.PreviewReaderRevokeSQL(c.role)); err != nil {
+		t.Fatalf("revoke: %v", err)
+	}
+}
+
+func previewReaderSuite(t *testing.T, image string) {
+	pg := startRolePostgresImage(t, image)
+	pg.psql(t, customerClusterSetupSQL())
+	spec := projectRoleSpec{databaseName: "app", adminUsername: customerOwner}
+	creds := projectRoleCredentials{authPassword: "Auth-Password-1", appPassword: customerAppPassword,
+		watcherPassword: "Watcher-Password-1", readerPassword: readerPassword}
+	if err := runSuperuserRoleSQL(context.Background(), pg.execer(), "app", reservedSchemaFirstSQL(), mustProjectRoleSQL(t, spec, creds, "cdc_watcher_pub")); err != nil {
+		t.Fatalf("registration: %v", err)
+	}
+	role, err := pgroles.PreviewReaderRole("0b7f2c1e-9a4d-4f6b-8c3a-1d2e3f4a5b6c")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &previewReaderCase{pg: pg, role: role,
+		owner: pg.connect(t, customerOwner, customerOwnerPassword), app: pg.connect(t, roleApp, customerAppPassword), admin: pg.connect(t, "postgres", "p")}
+	mustExec(t, c.app, "CREATE TABLE public.teams (id serial PRIMARY KEY, name text)")
+	mustExec(t, c.app, "INSERT INTO public.teams (name) VALUES ('Leeds')")
+
+	t.Run("reads what the reader reads, now and later", c.readsWhatTheReaderReads)
+	t.Run("writes nothing and changes no schema even with read-only off", c.writesNothing)
+	t.Run("holds no privileged attribute and cannot become the reader", c.isPlainAndCannotBecomeTheReader)
+	t.Run("a second grant replaces the password", c.secondGrantReplacesThePassword)
+	t.Run("a registration after the preview exists keeps it refused DDL", c.reRegistrationKeepsDDLRefused)
+	t.Run("revoking ends its sessions and drops it, and the reader stays", c.revokeDropsIt)
+}
+
+const previewPassword = "Preview-Password-1"
+
+func (c *previewReaderCase) readsWhatTheReaderReads(t *testing.T) {
+	c.grant(t, previewPassword)
+	preview := c.pg.connect(t, c.role, previewPassword)
+	mustExec(t, c.owner, "CREATE TABLE public.later (id int)")
+	mustExec(t, c.owner, "INSERT INTO public.later VALUES (4)")
+	mustExec(t, c.app, "CREATE SCHEMA league")
+	mustExec(t, c.app, "CREATE TABLE league.matches (id int)")
+	mustExec(t, c.app, "INSERT INTO league.matches VALUES (3)")
+	for query, want := range map[string]string{
+		"SELECT name FROM public.teams":       "Leeds",
+		"SELECT id::text FROM public.later":   "4",
+		"SELECT id::text FROM league.matches": "3",
+		"SELECT current_user":                 c.role,
+		"SHOW default_transaction_read_only":  "on",
+	} {
+		if got := scanString(t, preview, query); got != want {
+			t.Errorf("%s = %q, want %q", query, got, want)
+		}
+	}
+	mustFail(t, preview, "SELECT * FROM auth.users", "permission denied")
+	mustFail(t, preview, "SELECT * FROM excalibase.excalibase_cron_jobs", "permission denied")
+}
+
+func (c *previewReaderCase) writesNothing(t *testing.T) {
+	preview := c.pg.connect(t, c.role, previewPassword)
+	mustFail(t, preview, "INSERT INTO public.teams (name) VALUES ('x')", "read-only transaction")
+	conn := readWriteConn(t, preview)
+	for _, statement := range []string{
+		"INSERT INTO public.teams (name) VALUES ('x')", "UPDATE public.later SET id = 8", "DELETE FROM league.matches",
+		"TRUNCATE public.later", "SELECT nextval('teams_id_seq')", "SELECT lo_from_bytea(0, 'planted')",
+	} {
+		if _, err := conn.ExecContext(context.Background(), statement); err == nil || !strings.Contains(err.Error(), "permission denied") {
+			t.Errorf("%s: %v", statement, err)
+		}
+	}
+	for _, statement := range []string{
+		"CREATE TABLE public.planted (id int)", "CREATE SCHEMA planted", "ALTER TABLE public.teams ADD COLUMN planted int",
+		"CREATE FUNCTION public.planted() RETURNS int LANGUAGE sql AS 'SELECT 1'",
+	} {
+		if _, err := conn.ExecContext(context.Background(), statement); err == nil {
+			t.Errorf("the preview ran %s", statement)
+		}
+	}
+	if got := scanString(t, c.admin, "SELECT count(*)::text FROM pg_class WHERE relname = 'planted'"); got != "0" {
+		t.Error("the preview left a relation behind")
+	}
+}
+
+func (c *previewReaderCase) isPlainAndCannotBecomeTheReader(t *testing.T) {
+	expectPlainRole(t, c.admin, c.role)
+	if got := scanString(t, c.admin, "SELECT rolconnlimit::text FROM pg_roles WHERE rolname = '"+c.role+"'"); got != "5" {
+		t.Errorf("connection limit %s", got)
+	}
+	preview := c.pg.connect(t, c.role, previewPassword)
+	if scanString(t, c.admin, "SELECT current_setting('server_version_num')::int >= 160000") == "true" {
+		mustFail(t, preview, "SET ROLE "+roleReader, "permission denied")
+	}
+}
+
+func (c *previewReaderCase) secondGrantReplacesThePassword(t *testing.T) {
+	c.grant(t, "Preview-Password-2")
+	c.pg.assertLogin(t, c.role, "Preview-Password-2")
+	if err := c.pg.connect(t, c.role, previewPassword).Ping(); err == nil || !strings.Contains(err.Error(), "password authentication failed") {
+		t.Fatalf("the earlier password still signs in: %v", err)
+	}
+}
+
+func (c *previewReaderCase) reRegistrationKeepsDDLRefused(t *testing.T) {
+	spec := projectRoleSpec{databaseName: "app", adminUsername: customerOwner, resetPasswords: true}
+	creds := projectRoleCredentials{authPassword: "Auth-Password-1", appPassword: customerAppPassword,
+		watcherPassword: "Watcher-Password-1", readerPassword: readerPassword}
+	if err := runSuperuserRoleSQL(context.Background(), c.pg.execer(), "app", reservedSchemaFirstSQL(), mustProjectRoleSQL(t, spec, creds, "cdc_watcher_pub")); err != nil {
+		t.Fatalf("re-registration: %v", err)
+	}
+	conn := readWriteConn(t, c.pg.connect(t, c.role, "Preview-Password-2"))
+	if _, err := conn.ExecContext(context.Background(), "CREATE TABLE public.planted_again (id int)"); err == nil {
+		t.Fatal("the reader's own registration made the preview's DDL refusal go")
+	}
+}
+
+func (c *previewReaderCase) revokeDropsIt(t *testing.T) {
+	open := c.pg.connect(t, c.role, "Preview-Password-2")
+	if got := scanString(t, open, "SELECT 1::text"); got != "1" {
+		t.Fatal("the session did not open")
+	}
+	c.revoke(t)
+	if _, err := open.Exec("SELECT 1"); err == nil {
+		t.Error("a session the preview opened before survived the revoke")
+	}
+	if got := scanString(t, c.admin, "SELECT count(*)::text FROM pg_roles WHERE rolname = '"+c.role+"'"); got != "0" {
+		t.Fatal("the role is still there")
+	}
+	if err := c.pg.connect(t, c.role, "Preview-Password-2").Ping(); err == nil {
+		t.Error("the dropped login signs in")
+	}
+	c.revoke(t) // a role that is not there is the goal already met
+	reader := c.pg.connect(t, roleReader, readerPassword)
+	if got := scanString(t, reader, "SELECT name FROM public.teams"); got != "Leeds" {
+		t.Errorf("the reader read %q after the preview's revoke", got)
+	}
+}

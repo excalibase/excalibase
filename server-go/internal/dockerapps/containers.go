@@ -97,6 +97,9 @@ func (r *Runtime) appLabels(spec containerSpec, replica int) map[string]string {
 	}
 	if spec.Preview {
 		labels[labelPreview] = "true"
+		if spec.PreviewDatabase {
+			labels[labelPreviewDatabase] = "true"
+		}
 	}
 	if spec.DiskClaim != "" {
 		labels[labelDisk], labels[labelDiskMount] = spec.DiskClaim, spec.DiskMountPath

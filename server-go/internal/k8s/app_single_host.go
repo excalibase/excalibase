@@ -15,7 +15,9 @@ const (
 	AppLabelTier        = "excalibase.io/tier"
 	// AppLabelPreview marks the workload of a pull request's preview (EXC-660).
 	AppLabelPreview = previewLabelKey
-	AppHTTPPortName = appServicePortName
+	// AppLabelPreviewDatabase marks a preview that may read the project's database (EXC-660).
+	AppLabelPreviewDatabase = previewDatabaseLabelKey
+	AppHTTPPortName         = appServicePortName
 	// MaxAppLogBytes and MaxAppLogSources bound one log read, shared across its sources.
 	MaxAppLogBytes   = maxAppLogBytes
 	MaxAppLogSources = maxAppLogPods

@@ -395,6 +395,7 @@ func (s *AppDeployService) deploySecretValues(namespace string, deploy *apphost.
 	render.DeployID, render.EnvRevision = deploy.ID, strconv.Itoa(deploy.Revision)
 	target := deploy.Config.ToApp(deploy.AppID, deploy.ProjectID, deploy.Spec.AppName)
 	target.PreviewOf = deploy.Spec.PreviewOf
+	target.PreviewDatabase = deploy.Spec.PreviewDatabase
 	workload, err := k8s.RenderAppWorkload(namespace, target, s.resolver, render)
 	if err != nil {
 		return nil, err

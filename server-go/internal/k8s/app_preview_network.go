@@ -28,6 +28,24 @@ func previewProjectDenyRule(namespace string) ciliumEgressRule {
 	return ciliumEgressRule{ToEndpoints: []metav1.LabelSelector{{MatchLabels: map[string]string{podNamespaceKey: namespace}}}}
 }
 
+// previewProjectDenyFor is the namespace deny of one preview: all of it, or all but the database for a preview that
+// may read it.
+func previewProjectDenyFor(namespace string, app *apphost.App) ciliumEgressRule {
+	if app.PreviewDatabase {
+		return previewProjectDenyExceptDatabaseRule(namespace)
+	}
+	return previewProjectDenyRule(namespace)
+}
+
+// previewProjectDenyExceptDatabaseRule denies a preview that may read the database every pod of its project's
+// namespace but the database's own: a pod without the instance role, which a NotIn matches too.
+func previewProjectDenyExceptDatabaseRule(namespace string) ciliumEgressRule {
+	return ciliumEgressRule{ToEndpoints: []metav1.LabelSelector{{
+		MatchLabels:      map[string]string{podNamespaceKey: namespace},
+		MatchExpressions: []metav1.LabelSelectorRequirement{{Key: cnpgPodRoleKey, Operator: metav1.LabelSelectorOpNotIn, Values: []string{cnpgInstanceRole}}},
+	}}}
+}
+
 // buildPreviewFence is the namespace's fence for a preview's deploy, and nothing for any other app.
 func buildPreviewFence(namespace string, app *apphost.App) (*unstructured.Unstructured, error) {
 	if app.PreviewOf == "" {
@@ -45,8 +63,10 @@ func buildAppPreviewsFencePolicy(namespace string) (*unstructured.Unstructured, 
 	}
 	spec := ciliumPolicySpec{
 		EndpointSelector: metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{notAPreview()}},
+		// A preview that may read the database is let past here; its own egress policy denies it every other pod.
 		IngressDeny: []ciliumIngressRule{{FromEndpoints: []metav1.LabelSelector{{
-			MatchLabels: map[string]string{previewLabelKey: "true", podNamespaceKey: namespace},
+			MatchLabels:      map[string]string{previewLabelKey: "true", podNamespaceKey: namespace},
+			MatchExpressions: []metav1.LabelSelectorRequirement{{Key: previewDatabaseLabelKey, Operator: metav1.LabelSelectorOpDoesNotExist}},
 		}}}},
 	}
 	return newNamespacePolicy(namespace, AppPreviewsFencePolicyName, appPreviewsFenceComponent, spec)

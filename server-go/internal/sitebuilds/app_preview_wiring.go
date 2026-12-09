@@ -39,6 +39,16 @@ type PreviewVariables struct{ store Store }
 
 func NewPreviewVariables(store Store) *PreviewVariables { return &PreviewVariables{store: store} }
 
+// PreviewDatabaseRead answers whether the app's Admin let its previews read the project's database
+// (apppreviews.DatabaseSetting). An app with no connection has none.
+func (p *PreviewVariables) PreviewDatabaseRead(ctx context.Context, projectID, appID string) (bool, error) {
+	connection, err := p.store.GetAppConnection(ctx, projectID, appID)
+	if err != nil || connection == nil {
+		return false, err
+	}
+	return connection.Previews.DatabaseRead, nil
+}
+
 func (p *PreviewVariables) PreviewVariables(ctx context.Context, projectID, appID string) ([]apphost.PreviewVariable, error) {
 	connection, err := p.store.GetAppConnection(ctx, projectID, appID)
 	if err != nil || connection == nil {

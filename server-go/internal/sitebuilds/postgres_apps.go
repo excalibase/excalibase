@@ -101,6 +101,10 @@ func (s *PostgresStore) SaveAppPreviewVariables(ctx context.Context, projectID, 
 	return s.mergeAppPreviewSettings(ctx, projectID, appID, map[string]any{"variables": variables})
 }
 
+func (s *PostgresStore) SaveAppPreviewDatabase(ctx context.Context, projectID, appID string, read bool) error {
+	return s.mergeAppPreviewSettings(ctx, projectID, appID, map[string]any{"databaseRead": read})
+}
+
 // mergeAppPreviewSettings writes the given keys in one statement, leaving the others as they are.
 func (s *PostgresStore) mergeAppPreviewSettings(ctx context.Context, projectID, appID string, keys any) error {
 	encoded, err := json.Marshal(keys)

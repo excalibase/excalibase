@@ -35,13 +35,17 @@ type EnvSyncer struct {
 	vars  VariablesSource
 	vault EnvVault
 	apps  EnvApps
+	// database and setting give a preview a read-only login when the Admin allowed it; nil gives none.
+	database DatabaseAccess
+	setting  DatabaseSetting
 }
 
 func NewEnvSyncer(vars VariablesSource, vault EnvVault, apps EnvApps) *EnvSyncer {
 	return &EnvSyncer{vars: vars, vault: vault, apps: apps}
 }
 
-// Sync makes preview's environment what parent's variable set says now.
+// Sync makes preview's environment what parent's variable set says now, and gives it, or takes from it, a login
+// to the project's database as the Admin's opt-in says.
 func (s *EnvSyncer) Sync(ctx context.Context, parent, preview *apphost.App) error {
 	if preview.PreviewOf != parent.ID || preview.ProjectID != parent.ProjectID {
 		return errNotThisParentsPreview
@@ -54,17 +58,31 @@ func (s *EnvSyncer) Sync(ctx context.Context, parent, preview *apphost.App) erro
 	if err != nil {
 		return err
 	}
+	reads, err := s.readsDatabase(ctx, parent, set)
+	if err != nil {
+		return err
+	}
 	if err := s.copySecrets(built.Copies); err != nil {
 		return err
 	}
-	if err := s.forgetStale(preview, built.Env); err != nil {
+	env := built.Env
+	if reads {
+		login, err := s.grantDatabase(ctx, parent, preview)
+		if err != nil {
+			return err
+		}
+		env = append(env, login)
+	} else if err := s.revokeDatabase(ctx, preview); err != nil {
 		return err
 	}
-	if reflect.DeepEqual(preview.Env, built.Env) {
+	if err := s.forgetStale(preview, env); err != nil {
+		return err
+	}
+	if reflect.DeepEqual(preview.Env, env) && preview.PreviewDatabase == reads {
 		return nil
 	}
 	next := *preview
-	next.Env = built.Env
+	next.Env, next.PreviewDatabase = env, reads
 	if err := s.apps.Update(&next, preview.Version); err != nil {
 		return fmt.Errorf("give the preview its variables: %w", err)
 	}

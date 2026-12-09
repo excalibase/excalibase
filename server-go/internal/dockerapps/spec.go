@@ -53,6 +53,8 @@ type containerSpec struct {
 	Replicas int
 	// Preview: a pull request's preview, which runs on a network of its own, apart from the project's (EXC-660).
 	Preview bool
+	// PreviewDatabase: the preview may read the project's database, which joins the previews' network (EXC-660).
+	PreviewDatabase bool
 	// Recreate stops the old containers before the new ones start: a disk admits one writer.
 	Recreate bool
 	// Slot is the slot a blue-green deploy runs in ("blue" or "green"); empty for a deploy that replaces what runs.
@@ -89,6 +91,7 @@ func specFromWorkload(workload *k8s.AppWorkload) (containerSpec, error) {
 		AppName: dep.Labels[k8s.AppLabelName], Tier: dep.Labels[k8s.AppLabelTier],
 		DeployID:            dep.Annotations[k8s.AppDeployAnnotation],
 		Preview:             dep.Labels[k8s.AppLabelPreview] == "true",
+		PreviewDatabase:     dep.Labels[k8s.AppLabelPreviewDatabase] == "true",
 		Args:                append([]string(nil), container.Args...),
 		Recreate:            dep.Spec.Strategy.Type == appsv1.RecreateDeploymentStrategyType,
 		Prepared:            workload.PreparedSwitch,

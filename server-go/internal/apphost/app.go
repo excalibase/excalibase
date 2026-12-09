@@ -325,6 +325,9 @@ type App struct {
 	// PreviewOf is the app whose pull request this app previews (EXC-660); empty for an app a person made.
 	// A preview app is hidden from the project's app list and its app cap, and only the preview path makes one.
 	PreviewOf string `json:"previewOf,omitempty"`
+	// PreviewDatabase marks a preview that may reach the project's database with a read-only login of its own
+	// (EXC-660). Only the preview's environment sync sets it, from the Admin's opt-in.
+	PreviewDatabase bool `json:"previewDatabase,omitempty"`
 	// Tier resolves to cpu/memory through config.GetAppTierConfig.
 	Tier   domain.TierType `json:"tier"`
 	Status string          `json:"status"`

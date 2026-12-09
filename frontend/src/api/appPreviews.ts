@@ -47,6 +47,8 @@ export interface AppPreview {
 export interface AppPreviewSettings extends Partial<AppPreviewAccess> {
   mode: string;
   variables?: PreviewVariable[];
+  // Whether an Admin let previews read the project's database through a read-only login of their own; off when absent.
+  databaseRead?: boolean;
   previews?: AppPreview[];
   used?: number;
   max?: number;
@@ -100,6 +102,15 @@ export function useSetAppPreviewAccess(projectId: string, appId: string) {
   return useMutation({
     mutationFn: async (access: AppPreviewAccess) =>
       (await api.put<AppPreviewSettings>(`${base(projectId, appId)}/access`, access)).data,
+    onSuccess: (settings) => mergeSettings(client, projectId, appId, settings),
+  });
+}
+
+export function useSetAppPreviewDatabase(projectId: string, appId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: async (enabled: boolean) =>
+      (await api.put<AppPreviewSettings>(`${base(projectId, appId)}/database`, { enabled })).data,
     onSuccess: (settings) => mergeSettings(client, projectId, appId, settings),
   });
 }

@@ -122,6 +122,7 @@ var catalogue = []Action{
 	AppRotatePullCredential,
 	AppSetNetwork,
 	AppSetPreviewAccess,
+	AppSetPreviewDatabase,
 	AppSetPreviewVariables,
 	AppSetSecrets,
 	AppUpdate,

@@ -436,7 +436,7 @@ func (s *AppDeployService) record(ctx context.Context, app *apphost.App, cfg app
 				MemoryRequest: tier.MemoryRequest, MemoryLimit: tier.MemoryLimit,
 			},
 			URL:     url,
-			AppName: app.Name, PreviewOf: app.PreviewOf,
+			AppName: app.Name, PreviewOf: app.PreviewOf, PreviewDatabase: app.PreviewDatabase,
 			Disk: app.Disk,
 		},
 		ImageRef:   meta.imageRef,

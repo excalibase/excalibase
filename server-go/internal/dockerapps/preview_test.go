@@ -342,7 +342,7 @@ func TestAPreviewHasARecordBeforeItsNetworkIsMade(t *testing.T) {
 func TestAPreviewNetworkWithoutThePreviewLabelIsRefused(t *testing.T) {
 	h := newHarness(t, nil)
 	h.engine.networks[previewNet] = &fakeNetwork{options: network.CreateOptions{Labels: map[string]string{labelManaged: "true", labelProject: testProject}}}
-	if err := h.rt.ensurePreviewNetwork(context.Background(), testProject, true); err == nil {
+	if err := h.rt.ensurePreviewNetwork(context.Background(), testProject, testDB, true); err == nil {
 		t.Fatal("a network without the preview label was used as the previews' network")
 	}
 }

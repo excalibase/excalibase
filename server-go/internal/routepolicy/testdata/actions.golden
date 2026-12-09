@@ -158,6 +158,7 @@ GET	/api/projects/{projectId}/apps/{appId}/logs	app:GetLogs	developer
 POST	/api/projects/{projectId}/apps/{appId}/pause	app:Pause	developer
 GET	/api/projects/{projectId}/apps/{appId}/previews	app:ListPreviews	viewer
 PUT	/api/projects/{projectId}/apps/{appId}/previews/access	app:SetPreviewAccess	admin
+PUT	/api/projects/{projectId}/apps/{appId}/previews/database	app:SetPreviewDatabase	admin
 PUT	/api/projects/{projectId}/apps/{appId}/previews/mode	app:ManagePreviews	developer
 PUT	/api/projects/{projectId}/apps/{appId}/previews/variables	app:SetPreviewVariables	admin
 DELETE	/api/projects/{projectId}/apps/{appId}/previews/{previewId}	app:ManagePreviews	developer

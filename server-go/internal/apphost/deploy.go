@@ -54,6 +54,8 @@ type DeploySpec struct {
 	AppName string `json:"appName,omitempty"`
 	// PreviewOf is the app a pull request's preview app belongs to, so the workload is rendered as a preview's again.
 	PreviewOf string `json:"previewOf,omitempty"`
+	// PreviewDatabase: the preview this deploy ran may reach the project's database read-only.
+	PreviewDatabase bool `json:"previewDatabase,omitempty"`
 	// Disk is the app's disk this deploy mounted, if it had one.
 	Disk *AppDisk `json:"disk,omitempty"`
 	// Report is how the deploy went: its pre-deploy command, why it did not become
@@ -160,6 +162,7 @@ func (c DeployConfig) ToApp(id, projectID, name string) *App {
 func (c DeployConfig) ToAppOf(app *App, name string) *App {
 	target := c.ToApp(app.ID, app.ProjectID, name)
 	target.PreviewOf = app.PreviewOf
+	target.PreviewDatabase = app.PreviewDatabase
 	return target
 }
 

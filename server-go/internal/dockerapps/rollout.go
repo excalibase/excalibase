@@ -166,6 +166,7 @@ func (r *Runtime) recordPending(spec containerSpec) error {
 	return r.updateRecord(spec.Project, spec.AppID, func(record *appRecord) error {
 		record.AppName, record.Port, record.Host, record.Withdrawn = spec.AppName, spec.Port, host, false
 		record.Preview = spec.Preview
+		record.PreviewDatabase = spec.Preview && spec.PreviewDatabase
 		record.Pending = &pendingDeploy{Deploy: spec.DeployID, Replicas: spec.Replicas, EarlyRoute: spec.Prepared && spec.Recreate}
 		record.Deploy = spec.DeployID
 		record.DenyWebSocket = spec.DenyWebSocket

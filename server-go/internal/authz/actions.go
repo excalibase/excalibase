@@ -154,6 +154,7 @@ const (
 	AppRotatePullCredential      Action = "app:RotatePullCredential"
 	AppSetNetwork                Action = "app:SetNetwork"
 	AppSetPreviewAccess          Action = "app:SetPreviewAccess"
+	AppSetPreviewDatabase        Action = "app:SetPreviewDatabase"
 	AppSetPreviewVariables       Action = "app:SetPreviewVariables"
 	AppSetSecrets                Action = "app:SetSecrets"
 	AppUpdate                    Action = "app:Update"

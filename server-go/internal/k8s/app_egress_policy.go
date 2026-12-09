@@ -98,16 +98,20 @@ func buildAppEgressPolicy(namespace string, app *apphost.App, extraDenyCIDRs []s
 		return newCiliumPolicy(namespace, AppEgressPolicyName(app.Name), app, spec)
 	}
 	allow := []ciliumEgressRule{appDNSRule()}
-	// A preview never gets the project's database from this policy, whatever its record says.
+	// A preview never gets the project's database from its record's references; only the Admin's opt-in opens
+	// the project's own Postgres, on its port and nothing else.
 	if referencesDatabase(app) && !preview {
 		allow = append(allow, appOwnDatabaseRule(), appOwnMySQLRule())
 		allow = append(allow, appContainerDatabaseRules(containerID)...)
+	}
+	if preview && app.PreviewDatabase {
+		allow = append(allow, appOwnDatabaseRule())
 	}
 	allow = append(allow, edge.ciliumEgressRules()...)
 	allow = append(allow, ciliumEgressRule{ToEntities: []string{worldEntity}})
 	deny := []ciliumEgressRule{appDeniedRangesRule(extraDenyCIDRs), appSMTPDenyRule()}
 	if preview {
-		deny = append(deny, previewProjectDenyRule(namespace))
+		deny = append(deny, previewProjectDenyFor(namespace, app))
 	}
 	spec := ciliumPolicySpec{
 		EndpointSelector: metav1.LabelSelector{MatchLabels: appSelectorLabels(app)},
@@ -149,8 +153,13 @@ func appDNSRule() ciliumEgressRule {
 // selector with no namespace label in a namespaced policy is this namespace
 // only, and the label keeps out every other pod there listening on 5432.
 func databasePodLabels() map[string]string {
-	return map[string]string{"cnpg.io/podRole": "instance"}
+	return map[string]string{cnpgPodRoleKey: cnpgInstanceRole}
 }
+
+const (
+	cnpgPodRoleKey   = "cnpg.io/podRole"
+	cnpgInstanceRole = "instance"
+)
 
 func appOwnDatabaseRule() ciliumEgressRule {
 	return ciliumEgressRule{

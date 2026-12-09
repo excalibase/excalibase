@@ -16,13 +16,16 @@ func appPreviewRouteCases() []routeCase {
 			features: on,
 			setup: func(f *fakeRoutes) {
 				f.on(http.MethodGet, projectsA+"/apps/web/previews", 200,
-					`{"mode":"pull-requests","previews":[{"id":"p1","number":7,"hostname":"pv--abc.apps.test","status":"READY"}],"used":1,"max":2,`+
+					`{"mode":"pull-requests","databaseRead":true,"previews":[{"id":"p1","number":7,"hostname":"pv--abc.apps.test","status":"READY"}],"used":1,"max":2,`+
 						`"variables":[{"name":"STRIPE_KEY","from":"own","kind":"secret"},{"name":"MODE","from":"own","kind":"literal","value":"x"}]}`)
 			},
 			expect: []string{"GET " + projectsA + "/apps/web/previews"},
 			check: func(t *testing.T, _ []recordedCall, out map[string]any) {
 				if previews, _ := out["previews"].([]any); len(previews) != 1 || out["max"] == nil {
 					t.Fatalf("out = %v", out)
+				}
+				if out["databaseRead"] != true {
+					t.Fatalf("the tool hides that previews may read the database: %v", out)
 				}
 				if _, leaked := out["variables"]; leaked {
 					t.Fatalf("the tool passes preview variables on: %v", out)

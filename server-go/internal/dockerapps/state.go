@@ -50,6 +50,8 @@ type appRecord struct {
 	DenyWebSocket bool `json:"denyWebSocket,omitempty"`
 	// Preview: a pull request's preview, routed with noindex and kept off the project's network (EXC-660).
 	Preview bool `json:"preview,omitempty"`
+	// PreviewDatabase: the preview may read the project's database, which is on the previews' network while one does.
+	PreviewDatabase bool `json:"previewDatabase,omitempty"`
 	// Userns is where the app's files belong, decided once (userns.go); nil before that.
 	Userns *appUserns `json:"userns,omitempty"`
 }
