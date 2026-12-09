@@ -91,39 +91,35 @@ func (q *requestReads) ForOrg(ctx context.Context, userID, orgID string) policyc
 
 // standing is one person's grants on one resource, read once on first use.
 type standing struct {
-	ctx      context.Context
-	timeout  func() (context.Context, context.CancelFunc)
-	userID   string
-	resolve  func(context.Context) decision.Resource
-	load     grantReader
+	fetch    func() (decision.Resource, []iam.Grant, error)
 	once     sync.Once
 	resource decision.Resource
 	grants   []iam.Grant
 	err      error
 }
 
+// standingOf reads, on first use and under the gate's timeout, the resource the person's standing is about and their
+// grants in its org. A resource that did not resolve has no grants; one that could not be read is an error.
 func (g *Gate) standingOf(ctx context.Context, userID string, resolve func(context.Context) decision.Resource, load grantReader) *standing {
-	return &standing{ctx: ctx, userID: userID, resolve: resolve, load: load,
-		timeout: func() (context.Context, context.CancelFunc) { return context.WithTimeout(ctx, g.timeout) }}
+	return &standing{fetch: func() (decision.Resource, []iam.Grant, error) {
+		readCtx, cancel := context.WithTimeout(ctx, g.timeout)
+		defer cancel()
+		resource := resolve(readCtx)
+		switch {
+		case resource.Unavailable || readCtx.Err() != nil:
+			return resource, nil, policyctx.ErrUnreadable
+		case resource.Kind == decision.KindUnresolved:
+			return resource, nil, nil
+		}
+		grants, err := load(readCtx, resource.OrgID, userID)
+		if err != nil {
+			return resource, nil, policyctx.ErrUnreadable
+		}
+		return resource, grants, nil
+	}}
 }
 
-func (s *standing) read() {
-	s.once.Do(func() {
-		ctx, cancel := s.timeout()
-		defer cancel()
-		s.resource = s.resolve(ctx)
-		switch {
-		case s.resource.Unavailable || ctx.Err() != nil:
-			s.err = policyctx.ErrUnreadable
-		case s.resource.Kind == decision.KindUnresolved:
-			return
-		default:
-			if s.grants, s.err = s.load(ctx, s.resource.OrgID, s.userID); s.err != nil {
-				s.err = policyctx.ErrUnreadable
-			}
-		}
-	})
-}
+func (s *standing) read() { s.once.Do(func() { s.resource, s.grants, s.err = s.fetch() }) }
 
 // Member implements policyctx.Standing.
 func (s *standing) Member() (bool, error) {

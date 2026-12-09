@@ -131,8 +131,10 @@ type pickedRow struct {
 }
 
 // A policy never widens a credential's own limits: with an allow on every action and resource attached to every
-// member, no cell answers that the gates refuse without the gate (a read-only token's write, a token bound to
-// another project, a session-only route, a secret to a read-only token).
+// member, a narrowed credential (a read-only token, one bound to another project, a legacy token) is answered
+// nowhere the gates refuse it without the gate (a write, another project, a session-only route, a secret). What
+// the policies grant a person beyond their role is the person's, and a row only an owner holds is the one place
+// an allow-everything policy rightly widens an admin's credential, so those cells are left out.
 func TestIAMEnforcement_AnAllowEverythingPolicyWidensNothing(t *testing.T) {
 	silenceRecovererStacks(t)
 	plain, plainPrincipals := policyRouter(t)
@@ -150,7 +152,13 @@ func TestIAMEnforcement_AnAllowEverythingPolicyWidensNothing(t *testing.T) {
 	enforced, principals, _ := enforcedMatrix(t, source, iamOn())
 	narrowed := 0
 	for _, c := range matrixCells(t, principals) {
+		if p := principals[c.who]; !p.ReadOnly && !p.Restricted && !p.NonSession {
+			continue
+		}
 		plainCode, _ := plain.request(c.key.Method, c.path, plainPrincipals[c.who].token)
+		if ownerOnly(t, plain, plainPrincipals, c) {
+			continue
+		}
 		code, body := enforced.request(c.key.Method, c.path, principals[c.who].token)
 		if !isAnswer(plainCode) && isAnswer(code) {
 			t.Errorf("%s: refused %d without the gate, %d %q with an allow-everything policy", c.name(principals), plainCode, code, body)
@@ -162,6 +170,14 @@ func TestIAMEnforcement_AnAllowEverythingPolicyWidensNothing(t *testing.T) {
 	if narrowed < 300 {
 		t.Errorf("only %d refusals of narrowed credentials were checked", narrowed)
 	}
+}
+
+// ownerOnly is a cell the org's owner is answered on and its admin is not: a role rung no narrowing explains.
+func ownerOnly(t *testing.T, plain *policyHarness, principals []principal, c matrixCell) bool {
+	t.Helper()
+	owner, _ := plain.request(c.key.Method, c.path, principalNamed(t, principals, "orgOwner").token)
+	admin, _ := plain.request(c.key.Method, c.path, principalNamed(t, principals, "orgAdmin").token)
+	return isAnswer(owner) && !isAnswer(admin)
 }
 
 // A route that has no row is refused, and so is a path the router and the table would read differently.

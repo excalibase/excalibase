@@ -12,20 +12,22 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/middleware"
 )
 
+const errRevokeFailed = "revoke failed"
+
 // mayRevokeUnderPolicies is the relational check while the policies decide: the owner of the token is a member
 // of the project, and the caller's own access contains everything the owner's holds, so nobody revokes the
 // credential of someone who can do more than they can. No stored role is compared.
 func (h *AIActivityHandler) mayRevokeUnderPolicies(w http.ResponseWriter, r *http.Request, access *middleware.ProjectAccess, token *domain.AccessToken) bool {
-	owner := policyctx.ProjectStanding(r.Context(), token.UserID, chi.URLParam(r, "projectId"))
+	owner := policyctx.ProjectStanding(r.Context(), token.UserID, chi.URLParam(r, projectParam))
 	if owner == nil {
-		httpError(w, "revoke failed", http.StatusInternalServerError)
+		httpError(w, errRevokeFailed, http.StatusInternalServerError)
 		return false
 	}
 	member, err := owner.Member()
 	switch {
 	case err != nil:
 		log.Printf("ai activity: read the policies of the token's owner: %v", err)
-		w.Header().Set("Retry-After", "5")
+		w.Header().Set(headerRetryAfter, "5")
 		httpError(w, "service temporarily unavailable", http.StatusServiceUnavailable)
 		return false
 	case !member:

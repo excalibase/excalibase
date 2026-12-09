@@ -42,6 +42,7 @@ var roleReadsAllowed = map[string]string{
 	"internal/handler:rightsOf":                                "reports canDelete and canAdminister to Studio from the role until the policies decide",
 	"internal/handler:isValidOrgRole":                          whyRoleName,
 
+	"internal/iam/membership:ofStanding":     "the role shown for a person the policies decide is their managed policy's, for display only",
 	"internal/iam/membership:GrantsOf":       "the one place a membership row's role becomes grants",
 	"internal/iam/membership:Grants.AtLeast": "the one place a stored role is compared by rank",
 	"internal/iam/membership:Grants.Holds":   "the one place a stored role answers for an action",
