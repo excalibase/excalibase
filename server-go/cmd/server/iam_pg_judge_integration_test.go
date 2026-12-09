@@ -137,11 +137,12 @@ func decisionAllowsOnServedSpelling(cells []sliceCell) map[string]bool {
 	return allowed
 }
 
-// liveAdmittedToProject is every caller and project with a read the live server answered 2xx and the decision allowed.
+// liveAdmittedToProject is every caller and project with a read behind the project gate that the live server
+// answered 2xx and the decision allowed.
 func liveAdmittedToProject(cells []sliceCell) map[string]bool {
 	admitted := map[string]bool{}
 	for _, cell := range cells {
-		if result, ok := cell.decided(); ok && cell.route.method == http.MethodGet && liveAllowed(cell) && result.Decision == 0 {
+		if result, ok := cell.decided(); ok && cell.runsProjectGate() && cell.route.method == http.MethodGet && liveAllowed(cell) && result.Decision == 0 {
 			admitted[cell.caller+" "+cell.project] = true
 		}
 	}
@@ -150,4 +151,9 @@ func liveAdmittedToProject(cells []sliceCell) map[string]bool {
 
 func liveAllowed(c sliceCell) bool {
 	return c.real >= 200 && c.real < 300
+}
+
+// runsProjectGate is whether the route checks the caller's access to the project it names.
+func (c sliceCell) runsProjectGate() bool {
+	return strings.HasPrefix(c.route.path, "/api/provision/{p}") || strings.HasPrefix(c.route.path, "/api/projects/{p}/")
 }

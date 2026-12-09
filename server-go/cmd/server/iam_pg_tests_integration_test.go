@@ -50,6 +50,12 @@ func (w *sliceWorld) judgeOwnAccess(t *testing.T, cells []sliceCell) {
 	for _, fault := range report.faults {
 		t.Error(fault)
 	}
+	admitted := liveAdmittedToProject(own)
+	for _, outsider := range []string{"stranger alpha", "stranger beta", "otherowner alpha", "otherowner beta", "out alpha"} {
+		if admitted[outsider] {
+			t.Errorf("%s counts as let into the project; a twin could hide a wider allow", outsider)
+		}
+	}
 	pinned := map[string]int{classSpelling: 140, classSpellingAllowed: 122, classRoleFirst: 3}
 	if report.skipped != 34 || !reflect.DeepEqual(report.explained, pinned) {
 		t.Errorf("the exemptions drifted: %d skipped for a server error (want 34), explained %v (want %v)", report.skipped, report.explained, pinned)
