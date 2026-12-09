@@ -29,7 +29,9 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/handler"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
+	"github.com/excalibase/provisioning-poc/internal/provisioner"
 	"github.com/excalibase/provisioning-poc/internal/routepolicy"
+	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/sites"
 	"github.com/excalibase/provisioning-poc/internal/testutil"
 	"github.com/excalibase/provisioning-poc/internal/testutil/fakestore"
@@ -189,7 +191,7 @@ func (h *policyHarness) request(method, path, token string) (int, string) {
 	h.reseed()
 	// The runtime metadata callback names its project in the body rather than
 	// the path; without it the route answers 400 before authenticating.
-	req := httptest.NewRequest(method, path, strings.NewReader(`{"projectId":"`+matrixProjectA+`"}`))
+	req := httptest.NewRequest(method, path, strings.NewReader(policyRequestBody(method, path)))
 	req.Header.Set("Content-Type", "application/json")
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
@@ -202,6 +204,18 @@ func (h *policyHarness) request(method, path, token string) (int, string) {
 	}
 	serve.ServeHTTP(w, req)
 	return w.Code, w.Body.String()
+}
+
+// policyRequestBody is what a request carries. The two routes that name their org in the body get one that
+// names org A, as a client's would, so the handler reaches the check against it.
+func policyRequestBody(method, path string) string {
+	switch {
+	case method == http.MethodPost && path == "/api/projects":
+		return `{"orgId":"` + matrixOrgA + `","name":"shop"}`
+	case method == http.MethodPost && path == "/api/provision/":
+		return `{"projectName":"shop","orgId":"` + matrixOrgA + `","databaseType":"POSTGRESQL","postgresVersion":"17"}`
+	}
+	return `{"projectId":"` + matrixProjectA + `"}`
 }
 
 // policyPrincipals registers each synthetic caller's user row and credential
@@ -285,6 +299,8 @@ func policyDeps(t *testing.T, instances *fakestore.Instances, platform *fakePlat
 		users.Add(&domain.User{ID: id, Role: u.Role, Active: true})
 	}
 	deps.orgHandler = newOrgHandler2(platform.Orgs, users, instances)
+	// Creating a database checks the caller against the org the body names, as production's handler does.
+	deps.provHandler = handler.NewProvisioningHandler(service.NewProvisioningService(instances, provisioner.NewFactory(), k8s.NewMockClient()), platform.Orgs)
 	deps.creditsHandler = matrixCreditsHandler(platform)
 	deps.planBudgetHandler = matrixPlanBudgetHandler(platform)
 	deps.retainedBackups = handler.NewRetainedBackupsHandler(matrixHeldBackups{}, platform)

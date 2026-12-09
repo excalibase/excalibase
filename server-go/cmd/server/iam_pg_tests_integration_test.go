@@ -179,7 +179,7 @@ func (w *sliceWorld) checkIAMOnlyDecision(t *testing.T, index map[cellKey]sliceC
 }
 
 func (w *sliceWorld) checkScoped(t *testing.T, index map[cellKey]sliceCell, cell sliceCell, status int) {
-	if strings.Contains(cell.route.path, "{o}") {
+	if cell.namesOrg() {
 		if cell.route.method != http.MethodGet && status == 0 {
 			t.Errorf("a grant on one project allowed an org write: %s", cell)
 		}

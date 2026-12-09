@@ -219,6 +219,9 @@ func TestRoutePolicyMatrixHasNoShadowMismatch(t *testing.T) {
 	if run.compared < 1000 {
 		t.Errorf("only %d requests were compared; the matrix did not drive the shadow check", run.compared)
 	}
+	if skipped := run.skipped[shadow.KindSkippedBodyOrg]; skipped != 0 {
+		t.Errorf("%d requests that name their org in the body were skipped; the handler reports it (orgreport)", skipped)
+	}
 }
 
 // The matrix must be able to fail: a shadow check that sees nobody's

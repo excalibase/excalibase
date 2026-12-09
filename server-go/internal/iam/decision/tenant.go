@@ -19,7 +19,7 @@ func decideTenant(in Input) Decision {
 		return refused
 	}
 	if !isMember(in.Grants, in.Resource) {
-		return deny(in, http.StatusNotFound, ReasonNotAMember)
+		return deny(in, outsiderStatus(row), ReasonNotAMember)
 	}
 	if readOnlySecret(in) {
 		return deny(in, http.StatusForbidden, ReasonSecretForReadOnly)
@@ -30,6 +30,16 @@ func decideTenant(in Input) Decision {
 	return decideByPolicy(in)
 }
 
+// outsiderStatus is what a caller outside the org, or naming one that is not there, is told: 404, so an
+// id confirms nothing. A route whose org is in the body is answered by its handler with 403 whoever asks
+// and whatever the org, which confirms nothing either, and the answer does not move.
+func outsiderStatus(row routepolicy.Row) int {
+	if row.Param == routepolicy.ParamNone && row.BodyOrgRole != "" {
+		return http.StatusForbidden
+	}
+	return http.StatusNotFound
+}
+
 // refuseUnusableResource refuses what did not resolve, or resolved for another
 // org than the one the grants were read for.
 func refuseUnusableResource(in Input) (Decision, bool) {
@@ -38,7 +48,7 @@ func refuseUnusableResource(in Input) (Decision, bool) {
 	case resource.Unavailable:
 		return deny(in, http.StatusServiceUnavailable, ReasonLookupUnavailable), true
 	case !resource.resolved() || resource.Kind == KindNone:
-		return deny(in, http.StatusNotFound, ReasonUnresolved), true
+		return deny(in, outsiderStatus(in.Row), ReasonUnresolved), true
 	case in.GrantsOrgID != resource.OrgID:
 		return deny(in, http.StatusForbidden, ReasonGrantsOfAnotherOrg), true
 	}

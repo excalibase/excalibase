@@ -17,6 +17,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/iam"
 	"github.com/excalibase/provisioning-poc/internal/iam/decision"
+	"github.com/excalibase/provisioning-poc/internal/iam/orgreport"
 	chimw "github.com/go-chi/chi/v5/middleware"
 )
 
@@ -101,14 +102,15 @@ func (s *Shadow) Middleware(next http.Handler) http.Handler {
 			return
 		}
 		recorder := chimw.NewWrapResponseWriter(w, r.ProtoMajor)
-		next.ServeHTTP(recorder, r)
-		s.enqueue(r, recorder.Status())
+		ctx, report := orgreport.With(r.Context())
+		next.ServeHTTP(recorder, r.WithContext(ctx))
+		s.enqueue(r, recorder.Status(), report.Org())
 	})
 }
 
 // enqueue never blocks and never fails the request: whatever goes wrong here
 // is counted and the response has already been written.
-func (s *Shadow) enqueue(r *http.Request, status int) {
+func (s *Shadow) enqueue(r *http.Request, status int, bodyOrg string) {
 	defer func() {
 		if recover() != nil {
 			s.emit(Result{Kind: KindPanic})
@@ -119,7 +121,7 @@ func (s *Shadow) enqueue(r *http.Request, status int) {
 	}
 	s.pending.Add(1)
 	select {
-	case s.queue <- jobOf(r, status):
+	case s.queue <- jobOf(r, status, bodyOrg):
 	default:
 		s.pending.Done()
 		s.emit(Result{Kind: KindDropped})

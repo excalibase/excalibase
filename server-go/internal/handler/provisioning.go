@@ -16,6 +16,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/authz"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/iam/orgreport"
 	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
 	"github.com/excalibase/provisioning-poc/internal/orgguard"
 	"github.com/excalibase/provisioning-poc/internal/service"
@@ -327,6 +328,7 @@ func (h *ProvisioningHandler) Provision(w http.ResponseWriter, r *http.Request) 
 			httpError(w, "org is required to create a project", http.StatusBadRequest)
 			return
 		}
+		orgreport.Resolved(r.Context(), req.OrgID)
 		if _, may := mayInOrg(r.Context(), h.orgStore, req.OrgID, user.ID, authz.DatabaseCreate); !may {
 			httpError(w, "insufficient org role to create a project (owner/admin required)", http.StatusForbidden)
 			return

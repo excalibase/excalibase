@@ -16,6 +16,8 @@ type sliceRoute struct {
 
 var sliceRoutes = []sliceRoute{
 	{"GET", "/api/projects", ""},
+	{"POST", "/api/projects", `{"orgId":"{o}","name":"shop"}`},
+	{"POST", "/api/provision/", `{"projectName":"shop","orgId":"{o}","databaseType":"POSTGRESQL","postgresVersion":"17"}`},
 	{"GET", "/api/orgs/", ""},
 	{"GET", "/api/orgs/{o}/", ""},
 	{"GET", "/api/orgs/{o}/members/", ""},
@@ -83,7 +85,7 @@ func (w *sliceWorld) drive() []sliceCell {
 						continue
 					}
 					path := strings.NewReplacer("{o}", w.orgA, "{p}", id).Replace(route.path)
-					code, body := w.call(caller.token, route.method, path, route.body)
+					code, body := w.call(caller.token, route.method, path, strings.NewReplacer("{o}", w.orgA).Replace(route.body))
 					cells = append(cells, sliceCell{caller: caller.name, route: route, project: projectName, spell: spelling,
 						path: path, real: code, body: body, results: w.sink.take()})
 				}

@@ -57,7 +57,12 @@ func (c sliceCell) explained() string {
 }
 
 func (c sliceCell) isTenantRoute() bool {
-	return strings.Contains(c.route.path, "{o}") || strings.Contains(c.route.path, "{p}")
+	return c.namesOrg() || strings.Contains(c.route.path, "{p}")
+}
+
+// namesOrg is a route about the org, whether the path or the body names it.
+func (c sliceCell) namesOrg() bool {
+	return strings.Contains(c.route.path, "{o}") || strings.Contains(c.route.body, "{o}")
 }
 
 type sliceReport struct {
