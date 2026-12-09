@@ -156,7 +156,10 @@ func (s DeployTokenStanding) Standing(ctx context.Context, userID, projectID str
 		return standing, nil
 	}
 	token := &domain.AccessToken{UserID: user.ID, Name: "site git connection", Scopes: auth.ScopeWrite, ProjectID: projectID}
-	access := ResolveProjectAccess(ctx, user, token, projectID, s.Instances, s.Orgs)
+	access, err := ResolveProjectAccessOrError(ctx, user, token, projectID, s.Instances, s.Orgs)
+	if err != nil {
+		return sitebuilds.MemberStanding{}, fmt.Errorf("read the connector's project access: %w", err)
+	}
 	standing.CanDeploy = access.May(authz.SiteDeploy)
 	return standing, nil
 }
@@ -170,7 +173,10 @@ func (s DeployTokenStanding) CreatorCanDeploy(ctx context.Context, token *sites.
 	if user == nil {
 		return false, nil
 	}
-	access := ResolveProjectAccess(ctx, user, creatorAccessToken(user, token), token.ProjectID, s.Instances, s.Orgs)
+	access, err := ResolveProjectAccessOrError(ctx, user, creatorAccessToken(user, token), token.ProjectID, s.Instances, s.Orgs)
+	if err != nil {
+		return false, fmt.Errorf("read the project access of the creator of deploy token %s: %w", token.ID, err)
+	}
 	return access.May(authz.SiteDeploy), nil
 }
 

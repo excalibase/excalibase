@@ -2,6 +2,8 @@ package middleware
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"github.com/excalibase/provisioning-poc/internal/authz"
 	"net/http"
 	"strings"
@@ -207,6 +209,12 @@ func ResolveProjectAccess(ctx context.Context, user *domain.User, token *domain.
 	return access
 }
 
+// ResolveProjectAccessOrError is ResolveProjectAccess for a caller that acts on "no access" (revokes, deactivates):
+// a store that could not answer is the error, so an outage is never mistaken for a lost role.
+func ResolveProjectAccessOrError(ctx context.Context, user *domain.User, token *domain.AccessToken, projectID string, instStore storage.InstanceStore, orgStore storage.OrgStore) (*ProjectAccess, error) {
+	return resolveProjectAccess(ctx, user, token, projectID, instStore, orgStore, nil)
+}
+
 // AccessOption configures RequireProjectAccess.
 type AccessOption func(*accessConfig)
 
@@ -220,10 +228,10 @@ func WithContainers(containers storage.ContainerFinder) AccessOption {
 	return func(config *accessConfig) { config.containers = containers }
 }
 
-// resolveProjectAccess is ResolveProjectAccess that also says when the
-// answer is "the database could not tell" (the error satisfies
-// storage.IsUnavailable) rather than "no access": callers turn that into 503,
-// never into the 404 that means the project does not exist.
+// resolveProjectAccess is ResolveProjectAccess that also says when a read failed
+// rather than answered "no access". Only an absent member or an absent project is
+// nil with no error; every other error is returned, so a caller that acts on "no
+// access" never mistakes a lock timeout, a scan error or an outage for a lost role.
 func resolveProjectAccess(ctx context.Context, user *domain.User, token *domain.AccessToken, projectID string, instStore storage.InstanceStore, orgStore storage.OrgStore, containers storage.ContainerFinder) (*ProjectAccess, error) {
 	if user == nil || !auth.TokenBoundToProject(token, projectID) {
 		return nil, nil
@@ -246,18 +254,18 @@ func resolveProjectAccess(ctx context.Context, user *domain.User, token *domain.
 	memberCtx, cancel := context.WithTimeout(ctx, accessLookupTimeout)
 	defer cancel()
 	member, err := membership.Of(memberCtx, orgStore, orgID, user.ID)
-	if storage.IsUnavailable(err) {
-		return nil, err
-	}
-	if err != nil || member == nil {
+	if membership.IsAbsent(err) || err == nil && member == nil {
 		return nil, nil
+	}
+	if err != nil {
+		return nil, err
 	}
 	access.Member = member.Row
 	return access, nil
 }
 
 // lookupAccessTarget reads the database or the container the id names. A missing
-// one is nil with no error (a 404); a read that could not answer is the error.
+// one is nil with no error (a 404); any other failed read is the error.
 func lookupAccessTarget(ctx context.Context, projectID string, instStore storage.InstanceStore, containers storage.ContainerFinder) (*ProjectAccess, error) {
 	access := &ProjectAccess{projectID: projectID}
 	if domain.IsContainerID(projectID) {
@@ -269,10 +277,10 @@ func lookupAccessTarget(ctx context.Context, projectID string, instStore storage
 		return access, nil
 	}
 	inst, err := findProject(ctx, instStore, projectID)
-	if storage.IsUnavailable(err) {
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
-	if err != nil || inst == nil {
+	if inst == nil {
 		return nil, nil
 	}
 	access.Instance = inst
@@ -305,10 +313,10 @@ func findContainer(ctx context.Context, containers storage.ContainerFinder, cont
 	lookupCtx, cancel := context.WithTimeout(ctx, accessLookupTimeout)
 	defer cancel()
 	container, err := containers.FindProject(lookupCtx, containerID)
-	if storage.IsUnavailable(err) {
+	if err != nil && !errors.Is(err, storage.ErrContainerNotFound) {
 		return nil, err
 	}
-	if err != nil || container == nil || container.Status == domain.ProjectDeleted {
+	if container == nil || container.Status == domain.ProjectDeleted {
 		// A deleted container waits only for the sweep: it is gone to callers.
 		return nil, nil
 	}
@@ -422,7 +430,7 @@ func gateProjectAccess(w http.ResponseWriter, r *http.Request, instStore storage
 	if access == nil {
 		var err error
 		access, err = resolveProjectAccess(ctx, user, auth.GetToken(ctx), chi.URLParam(r, projectIDParam), instStore, orgStore, containers)
-		if err != nil {
+		if storage.IsUnavailable(err) {
 			w.Header().Set("Retry-After", "5")
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusServiceUnavailable)

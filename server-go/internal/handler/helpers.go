@@ -113,6 +113,17 @@ func writeIfPoolBusy(w http.ResponseWriter, err error) bool {
 	return true
 }
 
+// writeStoreOutage answers 503 with Retry-After when err says the platform database could not answer, which
+// no caller may read as a verdict; it reports whether it wrote.
+func writeStoreOutage(w http.ResponseWriter, err error) bool {
+	if !storage.IsUnavailable(err) {
+		return false
+	}
+	w.Header().Set("Retry-After", "5")
+	httpError(w, "the platform could not check access right now; retry shortly", http.StatusServiceUnavailable)
+	return true
+}
+
 // writeOrgGuardError answers a refusal from the suspended-owner check: 403 and
 // the plain message for a suspension, 503 when it could not be read.
 func writeOrgGuardError(w http.ResponseWriter, err error) {
