@@ -158,6 +158,11 @@ func expectSession(row Row, method string, p Principal) Expectation {
 	if tokenRefused(row, method, p) {
 		return Deny403
 	}
+	return expectAdmitted(row, p)
+}
+
+// expectAdmitted applies the gates after the credential's own limits.
+func expectAdmitted(row Row, p Principal) Expectation {
 	if row.SessionOnly && (p.NonSession || p.Restricted) {
 		return Deny403
 	}
