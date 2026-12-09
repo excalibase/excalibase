@@ -80,10 +80,17 @@ func (c Check) Request() (method, path string, query url.Values, err error) {
 	if path, err = url.PathUnescape(lines[1]); err != nil {
 		return "", "", nil, errInvalidRequest("the canonical request path is malformed")
 	}
-	if query, err = url.ParseQuery(strings.ReplaceAll(lines[2], "+", "%2B")); err != nil {
+	if query, err = ParseQuery(lines[2]); err != nil {
 		return "", "", nil, errInvalidRequest("the canonical request query is malformed")
 	}
 	return lines[0], path, query, nil
+}
+
+// ParseQuery reads a query the way the signature does: a '+' is a plus, not a
+// space. Everything that acts on a signed query must read it through this, or
+// it acts on a different query from the one that was signed.
+func ParseQuery(raw string) (url.Values, error) {
+	return url.ParseQuery(strings.ReplaceAll(raw, "+", "%2B"))
 }
 
 // SignWith is the signature a client holding secret puts on the check; it

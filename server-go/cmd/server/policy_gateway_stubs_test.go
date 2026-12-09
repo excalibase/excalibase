@@ -17,8 +17,8 @@ func (policyGatewayKeys) Authenticate(context.Context, sigv4.Check) (*s3keys.Key
 	return nil, nil, sigv4.ErrDenied
 }
 
-func (policyGatewayKeys) Access(context.Context, string, string, s3keys.Operation) (*s3keys.Key, error) {
-	return nil, s3keys.ErrUnknownKey
+func (policyGatewayKeys) Access(context.Context, string, string, s3keys.Operation) (*s3keys.Key, []byte, error) {
+	return nil, nil, s3keys.ErrUnknownKey
 }
 
 type policyGatewayStorage struct{}

@@ -2,7 +2,6 @@ package s3gateway
 
 import (
 	"errors"
-	"io"
 	"log"
 	"net/http"
 	"net/url"
@@ -16,8 +15,8 @@ import (
 
 const maxKeysLimit = 1000
 
-func (s *Server) listBuckets(w http.ResponseWriter, r *http.Request, keyID string) {
-	buckets, err := s.cfg.Control.Buckets(r.Context(), keyID)
+func (s *Server) listBuckets(w http.ResponseWriter, r *http.Request, c caller) {
+	buckets, err := s.cfg.Control.Buckets(r.Context(), c.bucketCall(wire.OpListBuckets, ""))
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -29,8 +28,8 @@ func (s *Server) listBuckets(w http.ResponseWriter, r *http.Request, keyID strin
 	writeXML(w, http.StatusOK, reply)
 }
 
-func (s *Server) headBucket(w http.ResponseWriter, r *http.Request, keyID, name string) {
-	if err := s.cfg.Control.Bucket(r.Context(), keyID, name); err != nil {
+func (s *Server) headBucket(w http.ResponseWriter, r *http.Request, c caller, name string) {
+	if err := s.cfg.Control.Bucket(r.Context(), c.bucketCall(wire.OpHeadBucket, name)); err != nil {
 		writeError(w, r, err)
 		return
 	}
@@ -38,16 +37,16 @@ func (s *Server) headBucket(w http.ResponseWriter, r *http.Request, keyID, name 
 	w.WriteHeader(http.StatusOK)
 }
 
-func (s *Server) bucketLocation(w http.ResponseWriter, r *http.Request, keyID, name string) {
-	if err := s.cfg.Control.Bucket(r.Context(), keyID, name); err != nil {
+func (s *Server) bucketLocation(w http.ResponseWriter, r *http.Request, c caller, name string) {
+	if err := s.cfg.Control.Bucket(r.Context(), c.bucketCall(wire.OpBucketLocation, name)); err != nil {
 		writeError(w, r, err)
 		return
 	}
 	writeXML(w, http.StatusOK, locationConstraint{Xmlns: s3Namespace, Region: wire.Region})
 }
 
-func (s *Server) listObjects(w http.ResponseWriter, r *http.Request, keyID, name string) {
-	query := r.URL.Query()
+func (s *Server) listObjects(w http.ResponseWriter, r *http.Request, c caller, name string) {
+	query := c.query
 	maxKeys, err := parseMaxKeys(query.Get("max-keys"))
 	if err != nil {
 		writeError(w, r, err)
@@ -59,14 +58,27 @@ func (s *Server) listObjects(w http.ResponseWriter, r *http.Request, keyID, name
 		return
 	}
 	page, err := s.cfg.Control.List(r.Context(), wire.ListRequest{
-		AccessKeyID: keyID, Bucket: name, Prefix: query.Get("prefix"), Delimiter: query.Get("delimiter"),
-		StartAfter: query.Get("start-after"), Token: query.Get("continuation-token"), MaxKeys: maxKeys,
+		AccessKeyID: c.keyID, Grant: c.grant, Bucket: name, Prefix: query.Get("prefix"), Delimiter: query.Get("delimiter"),
+		StartAfter: query.Get("start-after"), Token: query.Get("continuation-token"), MaxKeys: max(maxKeys, 1),
 	})
 	if err != nil {
 		writeError(w, r, err)
 		return
 	}
+	if maxKeys == 0 {
+		page = &wire.ListResponse{}
+	}
 	writeXML(w, http.StatusOK, listResult(name, query, encoding == "url", maxKeys, page))
+}
+
+// withoutLink drops the request URL a transport error carries: the link is a
+// presigned one and good for a minute.
+func withoutLink(err error) error {
+	var failed *url.Error
+	if errors.As(err, &failed) {
+		return failed.Err
+	}
+	return err
 }
 
 func parseMaxKeys(raw string) (int, error) {
@@ -102,9 +114,9 @@ func listResult(name string, query url.Values, encoded bool, maxKeys int, page *
 	return result
 }
 
-func (s *Server) getObject(w http.ResponseWriter, r *http.Request, keyID string, request s3op.Request) {
+func (s *Server) getObject(w http.ResponseWriter, r *http.Request, c caller, request s3op.Request) {
 	reading := request.Kind == s3op.GetObject
-	info, err := s.cfg.Control.Object(r.Context(), wire.ObjectRequest{AccessKeyID: keyID, Bucket: request.Bucket, Key: request.Key, WithURL: reading})
+	info, err := s.cfg.Control.Object(r.Context(), wire.ObjectRequest{AccessKeyID: c.keyID, Grant: c.grant, Bucket: request.Bucket, Key: request.Key, WithURL: reading})
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -168,7 +180,7 @@ func (s *Server) streamObject(w http.ResponseWriter, r *http.Request, info *wire
 	}
 	resp, err := s.cfg.Store.Do(upstream)
 	if err != nil {
-		log.Printf("s3 gateway: read from the object store: %v", err)
+		log.Printf("s3 gateway: read from the object store: %v", withoutLink(err))
 		writeError(w, r, unavailable())
 		return
 	}
@@ -193,7 +205,7 @@ func (s *Server) streamObject(w http.ResponseWriter, r *http.Request, info *wire
 	}
 	w.WriteHeader(resp.StatusCode)
 	_ = http.NewResponseController(w).Flush()
-	if _, err := io.Copy(w, resp.Body); err != nil && !errors.Is(err, r.Context().Err()) {
+	if err := copyStalling(w, resp.Body, s.cfg.WriteStall); err != nil && !errors.Is(err, r.Context().Err()) {
 		log.Printf("s3 gateway: stream cut short: %v", err)
 	}
 }

@@ -24,13 +24,17 @@ const (
 var Names = []string{Authorize, Buckets, Bucket, Objects, Object}
 
 // AuthorizeResponse is a signature accepted for an operation the key may do.
+// Grant proves it to the later calls; see GrantClaims.
 type AuthorizeResponse struct {
-	SigningKey string `json:"signingKey"`
+	Grant string `json:"grant"`
 }
 
-// BucketRequest names a bucket for a key; empty lists the key's buckets.
+// BucketRequest names a bucket for a key; empty lists the key's buckets. Op is
+// the operation the grant was issued for.
 type BucketRequest struct {
 	AccessKeyID string `json:"accessKeyId"`
+	Grant       string `json:"grant"`
+	Op          string `json:"op"`
 	Bucket      string `json:"bucket,omitempty"`
 }
 
@@ -45,6 +49,7 @@ type BucketsResponse struct {
 
 type ListRequest struct {
 	AccessKeyID string `json:"accessKeyId"`
+	Grant       string `json:"grant"`
 	Bucket      string `json:"bucket"`
 	Prefix      string `json:"prefix,omitempty"`
 	Delimiter   string `json:"delimiter,omitempty"`
@@ -70,6 +75,7 @@ type ListResponse struct {
 
 type ObjectRequest struct {
 	AccessKeyID string `json:"accessKeyId"`
+	Grant       string `json:"grant"`
 	Bucket      string `json:"bucket"`
 	Key         string `json:"key"`
 	WithURL     bool   `json:"withUrl,omitempty"`

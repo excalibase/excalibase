@@ -1,6 +1,7 @@
 package s3keys
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"testing"
@@ -26,12 +27,19 @@ func issued(t *testing.T, h *harness, request CreateRequest) (string, *Key) {
 	return secret, key
 }
 
-func TestAuthenticate_AcceptsTheKeysOwnSignatureAndReturnsTheDaysKey(t *testing.T) {
+func TestAuthenticate_AcceptsTheKeysOwnSignatureAndReturnsItsGrantKeyNeverTheSigningKey(t *testing.T) {
 	h := newHarness()
 	secret, key := issued(t, h, readWrite())
-	got, signingKey, err := h.svc.Authenticate(context.Background(), signedCheck(secret, key.AccessKeyID))
-	if err != nil || got.ID != key.ID || len(signingKey) != 32 {
-		t.Fatalf("got %v, %d-byte key, %v", got, len(signingKey), err)
+	check := signedCheck(secret, key.AccessKeyID)
+	got, grantKey, err := h.svc.Authenticate(context.Background(), check)
+	if err != nil || got.ID != key.ID || !bytes.Equal(grantKey, GrantKey(secret)) {
+		t.Fatalf("got %v, %x, %v", got, grantKey, err)
+	}
+	if signing, _ := sigv4.VerifyWithSecret(secret, check); bytes.Equal(grantKey, signing) {
+		t.Fatal("the grant key is the day's signing key")
+	}
+	if _, otherKey, _ := h.svc.Access(context.Background(), key.AccessKeyID, "photos", OpRead); !bytes.Equal(otherKey, grantKey) {
+		t.Fatal("Access and Authenticate disagree on the grant key")
 	}
 }
 
@@ -80,12 +88,12 @@ func TestAccess_ChecksTheFlagsAndTheBucketScopeEveryTime(t *testing.T) {
 	request.Buckets = []string{"photos"}
 	_, key := issued(t, h, request)
 	ctx := context.Background()
-	if _, err := h.svc.Access(ctx, key.AccessKeyID, "photos", OpRead); err != nil {
+	if _, _, err := h.svc.Access(ctx, key.AccessKeyID, "photos", OpRead); err != nil {
 		t.Fatalf("read of a named bucket: %v", err)
 	}
 	for name, call := range map[string]func() error{
-		"delete without the flag": func() error { _, err := h.svc.Access(ctx, key.AccessKeyID, "photos", OpDelete); return err },
-		"a bucket not named":      func() error { _, err := h.svc.Access(ctx, key.AccessKeyID, "backups", OpRead); return err },
+		"delete without the flag": func() error { _, _, err := h.svc.Access(ctx, key.AccessKeyID, "photos", OpDelete); return err },
+		"a bucket not named":      func() error { _, _, err := h.svc.Access(ctx, key.AccessKeyID, "backups", OpRead); return err },
 	} {
 		if err := call(); !errors.Is(err, ErrNotPermitted) {
 			t.Errorf("%s: err = %v, want ErrNotPermitted", name, err)
@@ -94,7 +102,7 @@ func TestAccess_ChecksTheFlagsAndTheBucketScopeEveryTime(t *testing.T) {
 	if _, err := h.svc.Revoke(ctx, project, key.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.svc.Access(ctx, key.AccessKeyID, "photos", OpRead); !errors.Is(err, ErrUnknownKey) {
+	if _, _, err := h.svc.Access(ctx, key.AccessKeyID, "photos", OpRead); !errors.Is(err, ErrUnknownKey) {
 		t.Fatalf("revoked key: %v", err)
 	}
 }
@@ -104,7 +112,7 @@ func TestAccess_NoBucketMeansListingNeedsOnlyTheReadFlag(t *testing.T) {
 	writeOnly := readWrite()
 	writeOnly.Read = false
 	_, key := issued(t, h, writeOnly)
-	if _, err := h.svc.Access(context.Background(), key.AccessKeyID, "", OpRead); !errors.Is(err, ErrNotPermitted) {
+	if _, _, err := h.svc.Access(context.Background(), key.AccessKeyID, "", OpRead); !errors.Is(err, ErrNotPermitted) {
 		t.Fatalf("listing buckets without read: %v", err)
 	}
 }

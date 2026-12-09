@@ -3,7 +3,6 @@ package handler
 import (
 	"bytes"
 	"context"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -20,7 +19,7 @@ import (
 
 type fakeGatewayKeys struct {
 	key       *s3keys.Key
-	signing   []byte
+	signing   []byte // the key's grant key
 	authErr   error
 	accessErr error
 	accessed  []string
@@ -33,15 +32,15 @@ func (f *fakeGatewayKeys) Authenticate(context.Context, sigv4.Check) (*s3keys.Ke
 	return f.key, f.signing, f.authErr
 }
 
-func (f *fakeGatewayKeys) Access(_ context.Context, accessKeyID, bucket string, op s3keys.Operation) (*s3keys.Key, error) {
+func (f *fakeGatewayKeys) Access(_ context.Context, accessKeyID, bucket string, op s3keys.Operation) (*s3keys.Key, []byte, error) {
 	f.accessed = append(f.accessed, accessKeyID+"|"+bucket)
 	if f.accessErr != nil {
-		return nil, f.accessErr
+		return nil, nil, f.accessErr
 	}
 	if f.key == nil || !f.key.Permits(bucket, op) {
-		return nil, s3keys.ErrNotPermitted
+		return nil, nil, s3keys.ErrNotPermitted
 	}
-	return f.key, nil
+	return f.key, f.signing, nil
 }
 
 type fakeGatewayStorage struct {
@@ -73,6 +72,16 @@ type gatewayRig struct {
 	identity *fakeGatewayKeys
 	storage  *fakeGatewayStorage
 	router   http.Handler
+	now      time.Time
+}
+
+// grant is what the control plane's authorize would have sealed for the call.
+func (g *gatewayRig) grant(op, bucket, subject string) string {
+	return g.grantFor("EXS3KEY", op, bucket, subject, g.now.Add(wire.GrantTTL))
+}
+
+func (g *gatewayRig) grantFor(keyID, op, bucket, subject string, expires time.Time) string {
+	return wire.SealGrant(g.identity.signing, wire.GrantClaims{KeyID: keyID, Op: op, Bucket: bucket, Subject: subject, Expires: expires.Unix()})
 }
 
 func newGatewayRig() *gatewayRig {
@@ -82,9 +91,12 @@ func newGatewayRig() *gatewayRig {
 			signing: bytes.Repeat([]byte{7}, 32),
 		},
 		storage: &fakeGatewayStorage{},
+		now:     time.Unix(1_700_000_000, 0),
 	}
 	r := chi.NewRouter()
-	NewS3GatewayHandler(rig.identity, rig.storage).Routes(r)
+	gateway := NewS3GatewayHandler(rig.identity, rig.storage)
+	gateway.now = func() time.Time { return rig.now }
+	gateway.Routes(r)
 	rig.router = r
 	return rig
 }
@@ -110,12 +122,15 @@ func checkFor(method, path string) sigv4.Check {
 	return sigv4.Check{AccessKeyID: "EXS3KEY", CanonicalRequest: method + "\n" + path + "\n\nhost:s3.test\n\nhost\nUNSIGNED-PAYLOAD"}
 }
 
-func TestS3GatewayAuthorize_AnswersTheSigningKeyOnlyForAnOperationTheKeyMayDo(t *testing.T) {
+func TestS3GatewayAuthorize_AnswersAGrantNeverAKeyOnlyForAnOperationTheKeyMayDo(t *testing.T) {
 	rig := newGatewayRig()
 	status, raw := rig.call(wire.Authorize, checkFor("GET", "/photos/a.txt"))
 	var ok wire.AuthorizeResponse
-	if status != http.StatusOK || json.Unmarshal(raw, &ok) != nil || ok.SigningKey != hex.EncodeToString(rig.identity.signing) {
+	if status != http.StatusOK || json.Unmarshal(raw, &ok) != nil || ok.Grant == "" || bytes.Contains(raw, []byte("igningKey")) {
 		t.Fatalf("%d %s", status, raw)
+	}
+	if err := wire.OpenGrant(rig.identity.signing, ok.Grant, wire.GrantClaims{KeyID: "EXS3KEY", Op: wire.OpGetObject, Bucket: "photos", Subject: "a.txt"}, rig.now); err != nil {
+		t.Fatalf("the grant does not name the signed call: %v", err)
 	}
 	for name, check := range map[string]sigv4.Check{
 		"a write by a read-only key":     checkFor("PUT", "/photos/a.txt"),
@@ -159,15 +174,15 @@ func TestS3GatewayCalls_ProjectAlwaysComesFromTheKeyAndAScopedKeySeesOnlyItsBuck
 	rig := newGatewayRig()
 	rig.identity.key.Read = true
 	rig.storage.buckets = []storagesvc.Bucket{{Name: "photos", CreatedAt: time.Unix(1, 0)}, {Name: "backups"}}
-	status, raw := rig.call(wire.Buckets, wire.BucketRequest{AccessKeyID: "EXS3KEY"})
+	status, raw := rig.call(wire.Buckets, wire.BucketRequest{AccessKeyID: "EXS3KEY", Grant: rig.grant(wire.OpListBuckets, "", "")})
 	var listed wire.BucketsResponse
 	if status != http.StatusOK || json.Unmarshal(raw, &listed) != nil || len(listed.Buckets) != 1 || listed.Buckets[0].Name != "photos" {
 		t.Fatalf("%d %s", status, raw)
 	}
 	rig.storage.object = &storagesvc.Object{Key: "a.txt", Size: 4, ETag: `"x"`, MimeType: "text/plain"}
-	rig.call(wire.Object, wire.ObjectRequest{AccessKeyID: "EXS3KEY", Bucket: "photos", Key: "a.txt", WithURL: true})
+	rig.call(wire.Object, wire.ObjectRequest{AccessKeyID: "EXS3KEY", Grant: rig.grant(wire.OpGetObject, "photos", "a.txt"), Bucket: "photos", Key: "a.txt", WithURL: true})
 	rig.storage.list = &storagesvc.S3ListResult{}
-	rig.call(wire.Objects, wire.ListRequest{AccessKeyID: "EXS3KEY", Bucket: "photos"})
+	rig.call(wire.Objects, wire.ListRequest{AccessKeyID: "EXS3KEY", Grant: rig.grant(wire.OpListObjects, "photos", ""), Bucket: "photos"})
 	for _, project := range rig.storage.projects {
 		if project != "proj-1" {
 			t.Fatalf("storage was asked for project %q, never the key's own", project)
@@ -182,10 +197,10 @@ func TestS3GatewayCalls_AKeyWithoutTheFlagOrBucketIsRefusedBeforeStorageIsTouche
 	rig := newGatewayRig()
 	for name, call := range map[string]func() (int, []byte){
 		"another bucket": func() (int, []byte) {
-			return rig.call(wire.Object, wire.ObjectRequest{AccessKeyID: "EXS3KEY", Bucket: "backups", Key: "a.txt"})
+			return rig.call(wire.Object, wire.ObjectRequest{AccessKeyID: "EXS3KEY", Grant: rig.grant(wire.OpHeadObject, "backups", "a.txt"), Bucket: "backups", Key: "a.txt"})
 		},
 		"list of another bucket": func() (int, []byte) {
-			return rig.call(wire.Objects, wire.ListRequest{AccessKeyID: "EXS3KEY", Bucket: "backups"})
+			return rig.call(wire.Objects, wire.ListRequest{AccessKeyID: "EXS3KEY", Grant: rig.grant(wire.OpListObjects, "backups", ""), Bucket: "backups"})
 		},
 	} {
 		status, raw := call()
@@ -194,7 +209,7 @@ func TestS3GatewayCalls_AKeyWithoutTheFlagOrBucketIsRefusedBeforeStorageIsTouche
 		}
 	}
 	rig.identity.failAccess(s3keys.ErrUnknownKey)
-	status, raw := rig.call(wire.Bucket, wire.BucketRequest{AccessKeyID: "EXS3KEY", Bucket: "photos"})
+	status, raw := rig.call(wire.Bucket, wire.BucketRequest{AccessKeyID: "EXS3KEY", Grant: rig.grant(wire.OpHeadBucket, "photos", ""), Op: wire.OpHeadBucket, Bucket: "photos"})
 	if body := errorOf(t, raw); status != http.StatusForbidden || body.Code != "AccessDenied" {
 		t.Errorf("a revoked key: %d %s", status, raw)
 	}
@@ -212,9 +227,94 @@ func TestS3GatewayCalls_StorageFailuresBecomeS3Errors(t *testing.T) {
 		errors.New("connect to 10.0.0.5:5432 failed"): "ServiceUnavailable",
 	} {
 		rig.storage.err = err
-		status, raw := rig.call(wire.Object, wire.ObjectRequest{AccessKeyID: "EXS3KEY", Bucket: "photos", Key: "a.txt"})
+		status, raw := rig.call(wire.Object, wire.ObjectRequest{AccessKeyID: "EXS3KEY", Grant: rig.grant(wire.OpHeadObject, "photos", "a.txt"), Bucket: "photos", Key: "a.txt"})
 		if body := errorOf(t, raw); body.Code != want || status != body.Status || bytes.Contains(raw, []byte("10.0.0.5")) {
 			t.Errorf("%v: %d %s, want %s", err, status, raw, want)
 		}
+	}
+}
+
+func (g *gatewayRig) allCalls(grant string) map[string]func() (int, []byte) {
+	return map[string]func() (int, []byte){
+		"buckets": func() (int, []byte) {
+			return g.call(wire.Buckets, wire.BucketRequest{AccessKeyID: "EXS3KEY", Grant: grant, Op: wire.OpListBuckets})
+		},
+		"bucket": func() (int, []byte) {
+			return g.call(wire.Bucket, wire.BucketRequest{AccessKeyID: "EXS3KEY", Grant: grant, Op: wire.OpHeadBucket, Bucket: "photos"})
+		},
+		"objects": func() (int, []byte) {
+			return g.call(wire.Objects, wire.ListRequest{AccessKeyID: "EXS3KEY", Grant: grant, Bucket: "photos"})
+		},
+		"object": func() (int, []byte) {
+			return g.call(wire.Object, wire.ObjectRequest{AccessKeyID: "EXS3KEY", Grant: grant, Bucket: "photos", Key: "a.txt", WithURL: true})
+		},
+	}
+}
+
+func TestS3GatewayCalls_AStolenServiceTokenAndAKeyIdWithoutAGrantReadNothing(t *testing.T) {
+	rig := newGatewayRig()
+	rig.storage.object = &storagesvc.Object{Key: "a.txt"}
+	rig.storage.list = &storagesvc.S3ListResult{}
+	for name, call := range rig.allCalls("") {
+		status, raw := call()
+		if body := errorOf(t, raw); status != http.StatusForbidden || body.Code != "AccessDenied" || bytes.Contains(raw, []byte("store.internal")) {
+			t.Errorf("%s without a grant: %d %s", name, status, raw)
+		}
+	}
+	if len(rig.storage.projects) != 0 {
+		t.Fatalf("storage was reached without a grant: %v", rig.storage.projects)
+	}
+}
+
+func TestS3GatewayCalls_AGrantCoversOnlyItsOwnKeyOperationBucketObjectAndTime(t *testing.T) {
+	rig := newGatewayRig()
+	rig.identity.key.Buckets = []string{"photos", "backups"}
+	rig.storage.object = &storagesvc.Object{Key: "a.txt"}
+	rig.storage.list = &storagesvc.S3ListResult{}
+	object := func(grant string) int {
+		status, _ := rig.call(wire.Object, wire.ObjectRequest{AccessKeyID: "EXS3KEY", Grant: grant, Bucket: "photos", Key: "a.txt", WithURL: true})
+		return status
+	}
+	if status := object(rig.grant(wire.OpGetObject, "photos", "a.txt")); status != http.StatusOK {
+		t.Fatalf("the matching grant: %d", status)
+	}
+	for name, grant := range map[string]string{
+		"another bucket": rig.grant(wire.OpGetObject, "backups", "a.txt"),
+		"another object": rig.grant(wire.OpGetObject, "photos", "b.txt"),
+		"another op":     rig.grant(wire.OpHeadObject, "photos", "a.txt"),
+		"a list grant":   rig.grant(wire.OpListObjects, "photos", "a.txt"),
+		"another key":    rig.grantFor("EXS3OTHER", wire.OpGetObject, "photos", "a.txt", rig.now.Add(wire.GrantTTL)),
+		"after expiry":   rig.grantFor("EXS3KEY", wire.OpGetObject, "photos", "a.txt", rig.now.Add(-time.Second)),
+		"garbage":        "not-a-grant",
+	} {
+		if status := object(grant); status != http.StatusForbidden {
+			t.Errorf("%s: %d, want 403", name, status)
+		}
+	}
+	rig.now = rig.now.Add(wire.GrantTTL)
+	if status := object(rig.grant(wire.OpGetObject, "photos", "a.txt")); status != http.StatusOK {
+		t.Fatalf("a fresh grant later: %d", status)
+	}
+}
+
+func TestS3GatewayCalls_ListGrantsBindThePrefixAndBucketGrantsTheirOperation(t *testing.T) {
+	rig := newGatewayRig()
+	rig.storage.list = &storagesvc.S3ListResult{}
+	list := func(grant, prefix string) int {
+		status, _ := rig.call(wire.Objects, wire.ListRequest{AccessKeyID: "EXS3KEY", Grant: grant, Bucket: "photos", Prefix: prefix})
+		return status
+	}
+	if status := list(rig.grant(wire.OpListObjects, "photos", "a+b"), "a+b"); status != http.StatusOK {
+		t.Fatalf("matching prefix: %d", status)
+	}
+	if status := list(rig.grant(wire.OpListObjects, "photos", "a+b"), "a b"); status != http.StatusForbidden {
+		t.Fatalf("another prefix: %d", status)
+	}
+	headBucket := rig.grant(wire.OpHeadBucket, "photos", "")
+	if status, _ := rig.call(wire.Bucket, wire.BucketRequest{AccessKeyID: "EXS3KEY", Grant: headBucket, Op: wire.OpBucketLocation, Bucket: "photos"}); status != http.StatusForbidden {
+		t.Fatalf("a HeadBucket grant used as BucketLocation: %d", status)
+	}
+	if status, _ := rig.call(wire.Bucket, wire.BucketRequest{AccessKeyID: "EXS3KEY", Grant: rig.grant(wire.OpListObjects, "photos", ""), Op: wire.OpListObjects, Bucket: "photos"}); status != http.StatusForbidden {
+		t.Fatalf("a grant for an operation that is not a bucket call: %d", status)
 	}
 }

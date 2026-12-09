@@ -47,6 +47,8 @@ type world struct {
 	bodies  map[string][]byte              // project/bucket/key -> bytes
 	asked   []string                       // project of every storage call
 	storeAt string
+	// linkSuffix rides on every read link, as a presigned link's query does.
+	linkSuffix string
 }
 
 func key(id, secret, project string, buckets []string, perms s3keys.Permissions) *keyRecord {
@@ -110,22 +112,21 @@ func (w *world) Authenticate(_ context.Context, check sigv4.Check) (*s3keys.Key,
 	if rec == nil {
 		return nil, nil, sigv4.ErrDenied
 	}
-	signing, ok := sigv4.VerifyWithSecret(rec.secret, check)
-	if !ok {
+	if _, ok := sigv4.VerifyWithSecret(rec.secret, check); !ok {
 		return nil, nil, sigv4.ErrDenied
 	}
-	return rec.key, signing, nil
+	return rec.key, s3keys.GrantKey(rec.secret), nil
 }
 
-func (w *world) Access(_ context.Context, id, bucket string, op s3keys.Operation) (*s3keys.Key, error) {
+func (w *world) Access(_ context.Context, id, bucket string, op s3keys.Operation) (*s3keys.Key, []byte, error) {
 	rec := w.find(id)
 	if rec == nil {
-		return nil, s3keys.ErrUnknownKey
+		return nil, nil, s3keys.ErrUnknownKey
 	}
 	if !rec.key.Permits(bucket, op) {
-		return nil, s3keys.ErrNotPermitted
+		return nil, nil, s3keys.ErrNotPermitted
 	}
-	return rec.key, nil
+	return rec.key, s3keys.GrantKey(rec.secret), nil
 }
 
 func (w *world) ListBuckets(_ context.Context, project string) ([]storagesvc.Bucket, error) {
@@ -187,13 +188,14 @@ func (w *world) S3ReadURL(ctx context.Context, project, bucket, name string) (st
 	if err != nil {
 		return "", nil, err
 	}
-	return w.storeAt + "/" + project + "/" + bucket + "/" + name, obj, nil
+	return w.storeAt + "/" + project + "/" + bucket + "/" + name + w.linkSuffix, obj, nil
 }
 
 // rig is the gateway, the control plane and the store, each on a port.
 type rig struct {
 	world    *world
 	gateway  *httptest.Server
+	control  *httptest.Server
 	store    *httptest.Server
 	clock    *time.Time
 	failures *s3gateway.Failures
@@ -229,7 +231,7 @@ func newRig(t *testing.T, options ...rigOption) *rig {
 	}
 	gateway := httptest.NewServer(s3gateway.New(cfg))
 	t.Cleanup(func() { gateway.Close(); control.Close(); store.Close() })
-	return &rig{world: w, gateway: gateway, store: store, clock: &now, failures: failures}
+	return &rig{world: w, gateway: gateway, control: control, store: store, clock: &now, failures: failures}
 }
 
 func trustLoopback() rigOption {

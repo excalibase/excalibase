@@ -34,6 +34,20 @@ const (
 	ListParts
 )
 
+// Name is the operation's name in the control plane's grants; operations the
+// gateway does not serve all share one, which no call accepts.
+func (k Kind) Name() string {
+	if name, ok := kindNames[k]; ok {
+		return name
+	}
+	return "Other"
+}
+
+var kindNames = map[Kind]string{
+	ListBuckets: "ListBuckets", HeadBucket: "HeadBucket", BucketLocation: "BucketLocation",
+	ListObjects: "ListObjects", GetObject: "GetObject", HeadObject: "HeadObject",
+}
+
 // Access is what a request needs of a key.
 type Access int
 

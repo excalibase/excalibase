@@ -8,10 +8,16 @@
 //	S3_GATEWAY_TOKEN_FILE    file holding the svc-s3gateway token, read on every call (or S3_GATEWAY_TOKEN)
 //	S3_GATEWAY_LISTEN        listen address (default :8333)
 //	S3_PUBLIC_HOST           the host clients use, so virtual-host style can be refused (optional)
-//	TRUSTED_PROXIES          comma-separated CIDRs whose X-Forwarded-For is believed (optional)
+//	TRUSTED_PROXIES          comma-separated CIDRs whose X-Forwarded-For is believed; required behind a
+//	                         load balancer or proxy, or every client shares the balancer's failure budget
+//	S3_GATEWAY_DIRECT        must be exactly "true" when TRUSTED_PROXIES is empty, saying clients reach the
+//	                         gateway directly; without either the gateway refuses to start
 //	S3_GATEWAY_NETWORK_FAILURES and S3_GATEWAY_KEY_FAILURES  bad signatures per 5 minutes per
 //	                         network and per access key id (defaults 60 and 200)
 //	S3_GATEWAY_MAX_IN_FLIGHT requests served at once (default 256)
+//	S3_GATEWAY_PER_KEY_IN_FLIGHT requests one access key may have at once (default a eighth of the above)
+//	S3_GATEWAY_WRITE_STALL_SECONDS how long a client may take to accept one chunk before the transfer
+//	                         is cut (default 30)
 package main
 
 import (
@@ -43,6 +49,7 @@ type config struct {
 	token                                func() (string, error)
 	trusted                              []*net.IPNet
 	networkFailures, keyFailures, flight int
+	perKey, writeStallSeconds            int
 }
 
 func loadConfig(getenv func(string) string) (config, error) {
@@ -60,8 +67,12 @@ func loadConfig(getenv func(string) string) (config, error) {
 	if cfg.trusted, err = clientaddr.ParseTrustedProxies(getenv("TRUSTED_PROXIES")); err != nil {
 		return cfg, fmt.Errorf("TRUSTED_PROXIES: %w", err)
 	}
+	if len(cfg.trusted) == 0 && getenv("S3_GATEWAY_DIRECT") != "true" {
+		return cfg, errors.New("TRUSTED_PROXIES is required behind a load balancer or proxy; set S3_GATEWAY_DIRECT=true only if clients connect to the gateway directly")
+	}
 	for name, into := range map[string]*int{
 		"S3_GATEWAY_NETWORK_FAILURES": &cfg.networkFailures, "S3_GATEWAY_KEY_FAILURES": &cfg.keyFailures, "S3_GATEWAY_MAX_IN_FLIGHT": &cfg.flight,
+		"S3_GATEWAY_PER_KEY_IN_FLIGHT": &cfg.perKey, "S3_GATEWAY_WRITE_STALL_SECONDS": &cfg.writeStallSeconds,
 	} {
 		if raw := getenv(name); raw != "" {
 			if *into, err = strconv.Atoi(raw); err != nil || *into < 1 {
@@ -101,9 +112,10 @@ func run(ctx context.Context, getenv func(string) string, listen func(network, a
 		return err
 	}
 	server := s3gateway.New(s3gateway.Config{
-		Control: control, PublicHost: cfg.publicHost, Trusted: cfg.trusted, InFlight: cfg.flight,
-		Failures: s3gateway.NewFailures(ratelimit.NewMemory(), cfg.networkFailures, cfg.keyFailures),
-		Store:    &http.Client{Transport: &http.Transport{ResponseHeaderTimeout: 30 * time.Second, MaxIdleConnsPerHost: 32}},
+		Control: control, PublicHost: cfg.publicHost, Trusted: cfg.trusted, InFlight: cfg.flight, PerKeyInFlight: cfg.perKey,
+		WriteStall: time.Duration(cfg.writeStallSeconds) * time.Second,
+		Failures:   s3gateway.NewFailures(ratelimit.NewMemory(), cfg.networkFailures, cfg.keyFailures),
+		Store:      &http.Client{Transport: &http.Transport{ResponseHeaderTimeout: 30 * time.Second, MaxIdleConnsPerHost: 32}},
 	}).HTTPServer(cfg.listen)
 	listener, err := listen("tcp", cfg.listen)
 	if err != nil {

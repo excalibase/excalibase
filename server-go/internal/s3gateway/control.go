@@ -3,7 +3,6 @@ package s3gateway
 import (
 	"bytes"
 	"context"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,12 +17,14 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/s3gateway/wire"
 )
 
-// Control is the control plane as the gateway sees it. Every method names the
-// access key it acts for; every refusal is a *sigv4.Error.
+// Control is the control plane as the gateway sees it. Every call after
+// Authenticate names the access key it acts for and carries the grant
+// Authenticate returned in sigv4.Grant.Principal; every refusal is a
+// *sigv4.Error.
 type Control interface {
 	Authenticate(ctx context.Context, check sigv4.Check) (*sigv4.Grant, error)
-	Buckets(ctx context.Context, accessKeyID string) ([]wire.BucketInfo, error)
-	Bucket(ctx context.Context, accessKeyID, bucket string) error
+	Buckets(ctx context.Context, request wire.BucketRequest) ([]wire.BucketInfo, error)
+	Bucket(ctx context.Context, request wire.BucketRequest) error
 	List(ctx context.Context, request wire.ListRequest) (*wire.ListResponse, error)
 	Object(ctx context.Context, request wire.ObjectRequest) (*wire.ObjectResponse, error)
 }
@@ -101,22 +102,21 @@ func (c *HTTPControl) Authenticate(ctx context.Context, check sigv4.Check) (*sig
 	if err := c.call(ctx, wire.Authorize, check, &reply); err != nil {
 		return nil, err
 	}
-	key, err := hex.DecodeString(reply.SigningKey)
-	if err != nil || len(key) == 0 {
+	if reply.Grant == "" {
 		return nil, unavailable()
 	}
-	return &sigv4.Grant{SigningKey: key}, nil
+	return &sigv4.Grant{Principal: reply.Grant}, nil
 }
 
-func (c *HTTPControl) Buckets(ctx context.Context, accessKeyID string) ([]wire.BucketInfo, error) {
+func (c *HTTPControl) Buckets(ctx context.Context, request wire.BucketRequest) ([]wire.BucketInfo, error) {
 	var reply wire.BucketsResponse
-	err := c.call(ctx, wire.Buckets, wire.BucketRequest{AccessKeyID: accessKeyID}, &reply)
+	err := c.call(ctx, wire.Buckets, request, &reply)
 	return reply.Buckets, err
 }
 
-func (c *HTTPControl) Bucket(ctx context.Context, accessKeyID, bucket string) error {
+func (c *HTTPControl) Bucket(ctx context.Context, request wire.BucketRequest) error {
 	var reply struct{}
-	return c.call(ctx, wire.Bucket, wire.BucketRequest{AccessKeyID: accessKeyID, Bucket: bucket}, &reply)
+	return c.call(ctx, wire.Bucket, request, &reply)
 }
 
 func (c *HTTPControl) List(ctx context.Context, request wire.ListRequest) (*wire.ListResponse, error) {

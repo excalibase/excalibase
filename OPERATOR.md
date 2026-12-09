@@ -1525,13 +1525,16 @@ Any S3 client (aws cli, rclone, SDKs) reaches a project's buckets at `https://s3
 | `S3_GATEWAY_TOKEN_FILE` / `S3_GATEWAY_TOKEN` | the `svc-s3gateway` token; the file is re-read on every call so a rotation needs no restart |
 | `S3_GATEWAY_LISTEN` | listen address, default `:8333` |
 | `S3_PUBLIC_HOST` | the host clients use (refuses virtual-host style) |
-| `TRUSTED_PROXIES` | CIDRs whose `X-Forwarded-For` is believed; without them every client is its proxy |
-| `S3_GATEWAY_NETWORK_FAILURES`, `S3_GATEWAY_KEY_FAILURES` | bad signatures per 5 minutes per network (IPv6 as /64) and per access key id before `SlowDown` (60, 200). Budgets are per replica |
+| `TRUSTED_PROXIES` | CIDRs whose `X-Forwarded-For` is believed. Required behind a load balancer or proxy: without it every client is the balancer's one network and 60 bad signatures from anyone slow everyone. The gateway refuses to start unless this is set or `S3_GATEWAY_DIRECT=true` says clients connect directly; it logs once if it still sees `X-Forwarded-For` from an untrusted peer |
+| `S3_GATEWAY_DIRECT` | exactly `true` when clients reach the gateway with no proxy in front (and `TRUSTED_PROXIES` is empty) |
+| `S3_GATEWAY_NETWORK_FAILURES`, `S3_GATEWAY_KEY_FAILURES` | bad signatures per 5 minutes per network (IPv6 as /64) and per access key id (60, 200). A network over budget gets `SlowDown` on every request; a key over budget gets `SlowDown` instead of `AccessDenied` on its failing requests only, and a request that verifies is never refused for the key it names. Budgets are per replica |
 | `S3_GATEWAY_MAX_IN_FLIGHT` | requests at once, default 256; more get `SlowDown` |
+| `S3_GATEWAY_PER_KEY_IN_FLIGHT` | requests one access key may have at once, default an eighth of the above |
+| `S3_GATEWAY_WRITE_STALL_SECONDS` | how long a client may take to accept one chunk of a download before it is cut, default 30 |
 
 Provisioning also needs `S3_PUBLIC_URL` (what Studio shows clients), `STORAGE_INTERNAL_ENDPOINT`, the object store's address inside the platform (the gateway's read links are signed for it; without it they are signed for the public address, which the gateway may not reach), and the `svc-s3gateway` account with a `s3gateway:serve` token made by the bootstrap job like `svc-auth`'s.
 
-**What a key may do.** Each request is checked against the key's read, write and delete flags and its bucket list, from the method and path the client signed; the project is always the key's own, so another project's bucket answers `NoSuchBucket`. Revoking a key ends it on the next request. A platform database outage answers `ServiceUnavailable` and revokes nothing. Presigned URLs and anonymous requests are refused. Failed signatures are counted per network and per key id; good requests are not.
+**What a key may do.** Each request is checked against the key's read, write and delete flags and its bucket list, from the method and path the client signed; the project is always the key's own, so another project's bucket answers `NoSuchBucket`. Revoking a key ends it on the next request. A platform database outage answers `ServiceUnavailable` and revokes nothing. Presigned URLs and anonymous requests are refused. `authorize` answers a 30-second grant, sealed by provisioning for exactly that key, operation, bucket and object (or list prefix); the later calls need it and refuse any other, so the gateway's token alone reads nothing and the gateway never holds a signing key. Failed signatures are counted per network and per key id; good requests are not.
 
 **Operations in this release:** ListBuckets, HeadBucket, GetBucketLocation, ListObjectsV2 (prefix, delimiter, max-keys, continuation, url encoding), GetObject (Range, If-Match, If-None-Match), HeadObject. Writes, deletes and multipart answer `NotImplemented` until the follow-up lands (the key's flags are still checked first). Reads stream: nothing is held whole.
 

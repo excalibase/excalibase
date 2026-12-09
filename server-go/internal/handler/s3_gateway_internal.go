@@ -2,11 +2,13 @@ package handler
 
 import (
 	"context"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"log"
 	"net/http"
+	"net/url"
+	"slices"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/middleware"
@@ -18,11 +20,14 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
-const maxGatewayBodyBytes = 64 << 10
+const (
+	maxGatewayBodyBytes = 64 << 10
+	queryPrefix         = "prefix"
+)
 
 type gatewayKeys interface {
 	Authenticate(ctx context.Context, check sigv4.Check) (*s3keys.Key, []byte, error)
-	Access(ctx context.Context, accessKeyID, bucket string, op s3keys.Operation) (*s3keys.Key, error)
+	Access(ctx context.Context, accessKeyID, bucket string, op s3keys.Operation) (*s3keys.Key, []byte, error)
 }
 
 type gatewayStorage interface {
@@ -39,10 +44,11 @@ type gatewayStorage interface {
 type S3GatewayHandler struct {
 	keys    gatewayKeys
 	storage gatewayStorage
+	now     func() time.Time
 }
 
 func NewS3GatewayHandler(keys gatewayKeys, storage gatewayStorage) *S3GatewayHandler {
-	return &S3GatewayHandler{keys: keys, storage: storage}
+	return &S3GatewayHandler{keys: keys, storage: storage, now: time.Now}
 }
 
 // Routes mounts the calls; the caller admits only the gateway's service token.
@@ -102,7 +108,7 @@ func (h *S3GatewayHandler) authorize(w http.ResponseWriter, r *http.Request) {
 	if !decodeGateway(w, r, &check) {
 		return
 	}
-	key, signingKey, err := h.keys.Authenticate(r.Context(), check)
+	key, grantKey, err := h.keys.Authenticate(r.Context(), check)
 	if err != nil {
 		writeGatewayError(w, err)
 		return
@@ -121,7 +127,35 @@ func (h *S3GatewayHandler) authorize(w http.ResponseWriter, r *http.Request) {
 		writeGatewayError(w, s3keys.ErrNotPermitted)
 		return
 	}
-	writeJSON(w, wire.AuthorizeResponse{SigningKey: hex.EncodeToString(signingKey)})
+	claims := wire.GrantClaims{
+		KeyID: check.AccessKeyID, Op: request.Kind.Name(), Bucket: request.Bucket,
+		Subject: grantSubject(request, query), Expires: h.now().Add(wire.GrantTTL).Unix(),
+	}
+	writeJSON(w, wire.AuthorizeResponse{Grant: wire.SealGrant(grantKey, claims)})
+}
+
+// grantSubject is the part of a call a grant pins beyond its bucket: the
+// object's key, or the prefix of a listing.
+func grantSubject(request s3op.Request, query url.Values) string {
+	if request.Kind == s3op.ListObjects {
+		return query.Get(queryPrefix)
+	}
+	return request.Key
+}
+
+// admit checks the call's grant against the call's own arguments, under the
+// key the control plane resolves afresh. Anything short of a grant it sealed
+// for exactly this call is the same denial as a bad signature, so a service
+// token alone, or a guessed key id, learns nothing.
+func (h *S3GatewayHandler) admit(ctx context.Context, want wire.GrantClaims, grant string, ops ...string) (*s3keys.Key, error) {
+	key, grantKey, err := h.keys.Access(ctx, want.KeyID, want.Bucket, s3keys.OpRead)
+	if err != nil {
+		return nil, err
+	}
+	if !slices.Contains(ops, want.Op) || wire.OpenGrant(grantKey, grant, want, h.now()) != nil {
+		return nil, sigv4.ErrDenied
+	}
+	return key, nil
 }
 
 func (h *S3GatewayHandler) buckets(w http.ResponseWriter, r *http.Request) {
@@ -129,7 +163,7 @@ func (h *S3GatewayHandler) buckets(w http.ResponseWriter, r *http.Request) {
 	if !decodeGateway(w, r, &request) {
 		return
 	}
-	key, err := h.keys.Access(r.Context(), request.AccessKeyID, "", s3keys.OpRead)
+	key, err := h.admit(r.Context(), wire.GrantClaims{KeyID: request.AccessKeyID, Op: wire.OpListBuckets}, request.Grant, wire.OpListBuckets)
 	if err != nil {
 		writeGatewayError(w, err)
 		return
@@ -153,7 +187,7 @@ func (h *S3GatewayHandler) bucket(w http.ResponseWriter, r *http.Request) {
 	if !decodeGateway(w, r, &request) {
 		return
 	}
-	key, err := h.keys.Access(r.Context(), request.AccessKeyID, request.Bucket, s3keys.OpRead)
+	key, err := h.admit(r.Context(), wire.GrantClaims{KeyID: request.AccessKeyID, Op: request.Op, Bucket: request.Bucket}, request.Grant, wire.OpHeadBucket, wire.OpBucketLocation)
 	if err != nil {
 		writeGatewayError(w, err)
 		return
@@ -170,7 +204,8 @@ func (h *S3GatewayHandler) objects(w http.ResponseWriter, r *http.Request) {
 	if !decodeGateway(w, r, &request) {
 		return
 	}
-	key, err := h.keys.Access(r.Context(), request.AccessKeyID, request.Bucket, s3keys.OpRead)
+	want := wire.GrantClaims{KeyID: request.AccessKeyID, Op: wire.OpListObjects, Bucket: request.Bucket, Subject: request.Prefix}
+	key, err := h.admit(r.Context(), want, request.Grant, wire.OpListObjects)
 	if err != nil {
 		writeGatewayError(w, err)
 		return
@@ -196,7 +231,12 @@ func (h *S3GatewayHandler) object(w http.ResponseWriter, r *http.Request) {
 	if !decodeGateway(w, r, &request) {
 		return
 	}
-	key, err := h.keys.Access(r.Context(), request.AccessKeyID, request.Bucket, s3keys.OpRead)
+	op := wire.OpHeadObject
+	if request.WithURL {
+		op = wire.OpGetObject
+	}
+	want := wire.GrantClaims{KeyID: request.AccessKeyID, Op: op, Bucket: request.Bucket, Subject: request.Key}
+	key, err := h.admit(r.Context(), want, request.Grant, op)
 	if err != nil {
 		writeGatewayError(w, err)
 		return
