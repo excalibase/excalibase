@@ -141,7 +141,7 @@ func (w *sliceWorld) checkServedSpellings(t *testing.T, index map[cellKey]sliceC
 		for _, spell := range []string{"key", "alias", "container"} {
 			cell := w.cellOf(t, index, "owner", methodOfTemplate(template), template, "alpha", spell)
 			notServed := cell.real == http.StatusNotFound || cell.real == http.StatusConflict || strings.Contains(cell.body, "not found")
-			if served := containsString(served, spell); !notServed != served {
+			if !notServed != containsString(served, spell) {
 				t.Errorf("%s as %s: the table says served=%v, the owner got %d %s", route.path, spell, !notServed, cell.real, cell.body)
 			}
 		}
