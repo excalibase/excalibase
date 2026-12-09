@@ -12,10 +12,10 @@ import (
 var _ auth.ServiceAccountKeyLookup = (*pgstore.Store)(nil)
 
 func TestAStoreWithoutAServiceAccountTableRefusesEveryKey(t *testing.T) {
-	if lookup := serviceAccountKeys(&fakePlatform{}); lookup == nil {
+	if serviceAccountKeys(&fakePlatform{}) == nil {
 		t.Fatal("the matrix store has a key lookup")
 	}
-	if lookup := serviceAccountKeys(noKeyStore{}); lookup != nil {
+	if serviceAccountKeys(noKeyStore{}) != nil {
 		t.Fatal("a store without a lookup must give none")
 	}
 }
