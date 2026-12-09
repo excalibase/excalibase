@@ -51,7 +51,10 @@ type Config struct {
 	// PutDeadline bounds how long one put may take in all, however steadily its
 	// bytes move; 0 takes the default, which sits inside the put's ticket.
 	PutDeadline time.Duration
-	Now         func() time.Time
+	// DeleteBodyDeadline bounds how long a DeleteObjects body may take to arrive
+	// in all; 0 takes the default, which sits inside the request's grant.
+	DeleteBodyDeadline time.Duration
+	Now                func() time.Time
 }
 
 // Server is the gateway's http.Handler.
@@ -78,6 +81,9 @@ func New(cfg Config) *Server {
 	}
 	if cfg.PutDeadline <= 0 {
 		cfg.PutDeadline = defaultPutDeadline
+	}
+	if cfg.DeleteBodyDeadline <= 0 {
+		cfg.DeleteBodyDeadline = defaultDeleteBodyDeadline
 	}
 	if cfg.WriteStall <= 0 {
 		cfg.WriteStall = defaultWriteStall

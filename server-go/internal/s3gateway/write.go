@@ -191,7 +191,7 @@ func (s *stallReader) failure(cause error) error {
 	case s.stalled:
 		return &sigv4.Error{Status: http.StatusBadRequest, Code: "RequestTimeout", Message: "the request body was not sent within the timeout period"}
 	case s.expired:
-		return &sigv4.Error{Status: http.StatusBadRequest, Code: "RequestTimeout", Message: "the put took longer than the gateway allows; send a larger object as a multipart upload"}
+		return &sigv4.Error{Status: http.StatusBadRequest, Code: "RequestTimeout", Message: "the request took longer than the gateway allows; send a larger object as a multipart upload"}
 	}
 	log.Printf("s3 gateway: stage to the object store: %v", cause)
 	return unavailable()
@@ -247,8 +247,17 @@ func (s *Server) readDeleteBody(w http.ResponseWriter, r *http.Request, c caller
 	}
 	_, cancel := context.WithCancel(r.Context())
 	defer cancel()
-	guarded := newStallReader(body, s.cfg.WriteStall, http.NewResponseController(w), cancel)
+	conn := http.NewResponseController(w)
+	guarded := newStallReader(body, s.cfg.WriteStall, conn, cancel)
 	defer guarded.stop()
+	// The grant was issued before the body started; a body that outlasts it
+	// would be read in full and then refused, so it is cut first.
+	deadline := time.AfterFunc(s.cfg.DeleteBodyDeadline, func() {
+		guarded.expire()
+		_ = conn.SetReadDeadline(time.Now())
+		cancel()
+	})
+	defer deadline.Stop()
 	raw, err := io.ReadAll(guarded)
 	if err != nil {
 		return nil, guarded.failure(err)

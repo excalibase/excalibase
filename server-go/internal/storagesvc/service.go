@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -36,6 +37,9 @@ type Service struct {
 	// now is the clock the confirm window is measured against; injectable
 	// so the boundary can be tested without waiting an hour.
 	now func() time.Time
+	// confirms holds the in-process locks lockProject hands out, by name; a
+	// store that can lock across processes adds that on top (see ProjectLocker).
+	confirms sync.Map // lock name -> *sync.Mutex
 }
 
 // BucketStore is the persistence shape Service depends on. Implemented by
@@ -415,6 +419,17 @@ func (s *Service) ConfirmUpload(ctx context.Context, projectID, bucketName, tier
 	}
 	staged := stagingObjectKey(req.UploadID)
 
+	// The quota is read, the bytes are copied onto the key and the charge is
+	// recorded as one step per project. Unlocked, two confirms each pass the
+	// check, both copy, and the one the record refuses has already replaced
+	// its key: bytes stored that were never charged, and an object overwritten
+	// by a put that was reported as failed.
+	unlock, err := s.lockProject(ctx, "confirm:"+projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+
 	stat, err := s.objects.HeadObject(ctx, projectID, bucket.ID, staged)
 	if err != nil {
 		// An id nobody staged, or one whose bytes have already been
@@ -491,6 +506,36 @@ func (s *Service) ConfirmUpload(ctx context.Context, projectID, bucketName, tier
 		return nil, fmt.Errorf("clear staged upload: %w", err)
 	}
 	return obj, nil
+}
+
+// ProjectLocker is implemented by a store that can serialise work across
+// processes (Postgres advisory lock). Without it the serialisation holds only
+// within one process, which is all a single-replica deployment needs. The key
+// names what is serialised, e.g. "confirm:<project>".
+type ProjectLocker interface {
+	LockProject(ctx context.Context, key string) (unlock func(), err error)
+}
+
+// lockProject takes the lock named key for the caller until the returned
+// function runs: in this process first, then across processes when the store
+// can.
+func (s *Service) lockProject(ctx context.Context, key string) (func(), error) {
+	entry, _ := s.confirms.LoadOrStore(key, &sync.Mutex{})
+	local := entry.(*sync.Mutex)
+	local.Lock()
+	locker, ok := s.store.(ProjectLocker)
+	if !ok {
+		return local.Unlock, nil
+	}
+	release, err := locker.LockProject(ctx, key)
+	if err != nil {
+		local.Unlock()
+		return nil, fmt.Errorf("lock %s: %w", key, err)
+	}
+	return func() {
+		release()
+		local.Unlock()
+	}, nil
 }
 
 // rejectStagedUpload removes the staged bytes and returns the reason they

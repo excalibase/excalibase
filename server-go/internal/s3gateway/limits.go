@@ -1,6 +1,7 @@
 package s3gateway
 
 import (
+	"github.com/excalibase/provisioning-poc/internal/s3gateway/wire"
 	"io"
 	"net/http"
 	"sync"
@@ -15,6 +16,10 @@ const (
 	// bytes all arrive can still be confirmed; a slower one is cut, and its client is told, while it is
 	// still sending, instead of being refused after the last byte. Larger objects belong in a multipart upload.
 	defaultPutDeadline = 45 * time.Minute
+	// defaultDeleteBodyDeadline is how long a DeleteObjects body may take to arrive. The request's grant
+	// lives wire.GrantTTL from authentication, so a body slower than that would be read in full and then
+	// refused; this cuts it first and keeps a trickling client from holding a slot.
+	defaultDeleteBodyDeadline = wire.GrantTTL * 2 / 3
 )
 
 // keyCap bounds the requests one access key has in flight, so a single

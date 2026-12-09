@@ -498,3 +498,40 @@ func (d *dripBody) Read(p []byte) (int, error) {
 		return 0, io.ErrUnexpectedEOF
 	}
 }
+
+// trickleBody sends one byte per tick, so the stall timer never fires.
+type trickleBody struct {
+	tick time.Duration
+	left int
+}
+
+func (b *trickleBody) Read(p []byte) (int, error) {
+	if b.left == 0 {
+		return 0, io.EOF
+	}
+	time.Sleep(b.tick)
+	b.left--
+	p[0] = ' '
+	return 1, nil
+}
+
+func TestADeleteBodyThatTricklesInIsCutAtItsOverallDeadline(t *testing.T) {
+	g := newRig(t, func(cfg *s3gateway.Config) {
+		cfg.WriteStall = 2 * time.Second
+		cfg.DeleteBodyDeadline = 400 * time.Millisecond
+	})
+	body := &trickleBody{tick: 50 * time.Millisecond, left: 400}
+	done := make(chan int, 1)
+	go func() {
+		status, _ := g.do(t, http.MethodPost, rawPut{path: "/photos?delete", keyID: allKeyID, secret: allSecret, payloadHash: unsignedPayload, body: body, length: 400})
+		done <- status
+	}()
+	select {
+	case status := <-done:
+		if status != http.StatusBadRequest {
+			t.Fatalf("a trickled delete body answered %d, want 400 RequestTimeout", status)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("a delete body that trickles in was never cut")
+	}
+}

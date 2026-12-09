@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -110,5 +111,63 @@ func TestS3DiscardPutAndDelete(t *testing.T) {
 	}
 	if err := f.svc.S3Delete(ctx, testProjX, "photos", "../x"); err == nil {
 		t.Fatal("a traversal key was accepted")
+	}
+}
+
+// Two puts of one project that each fit the quota alone but not together must
+// not both reach the store: the one the quota refuses may not leave its bytes
+// on the key, and the stored bytes are exactly the charged bytes.
+func TestS3ConfirmPut_ParallelPutsNeverStoreBytesTheQuotaRefused(t *testing.T) {
+	f := newS3WriteFixture(t, CreateBucketRequest{}, map[string]int64{"free": 100})
+	ctx := context.Background()
+	// k2 already exists, so its put is an overwrite.
+	f.store.put(testProjX, f.bucket.ID, stagingObjectKey("upl_old"), 1, "text/plain")
+	if _, err := f.svc.S3ConfirmPut(ctx, testProjX, "photos", "FREE", "o", "k2", "upl_old"); err != nil {
+		t.Fatal(err)
+	}
+	// Both confirms wait at the copy for the other; a service that lets them
+	// overlap has both pass the quota check before either records.
+	var arrived sync.WaitGroup
+	arrived.Add(2)
+	f.store.copyHook = func() {
+		arrived.Done()
+		done := make(chan struct{})
+		go func() { arrived.Wait(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(150 * time.Millisecond):
+		}
+	}
+	for _, id := range []string{"upl_a", "upl_b"} {
+		f.store.put(testProjX, f.bucket.ID, stagingObjectKey(id), 80, "text/plain")
+	}
+	var wg sync.WaitGroup
+	errs := make([]error, 2)
+	for i, c := range [][2]string{{"k1", "upl_a"}, {"k2", "upl_b"}} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, errs[i] = f.svc.S3ConfirmPut(ctx, testProjX, "photos", "FREE", "o", c[0], c[1])
+		}()
+	}
+	wg.Wait()
+	succeeded := 0
+	for _, err := range errs {
+		if err == nil {
+			succeeded++
+		}
+	}
+	if succeeded != 1 {
+		t.Fatalf("exactly one 80 byte put fits a 100 byte quota, %d were accepted: %v", succeeded, errs)
+	}
+	used, _ := f.svc.store.GetQuotaBytes(ctx, testProjX)
+	var stored int64
+	for _, key := range []string{"k1", "k2"} {
+		if f.store.has(testProjX, f.bucket.ID, key) {
+			stored += f.store.size(testProjX, f.bucket.ID, key)
+		}
+	}
+	if stored != used {
+		t.Fatalf("the store holds %d bytes but the quota charged %d", stored, used)
 	}
 }
