@@ -87,6 +87,15 @@ const (
 // IsAccessKey reports whether the row is an access key rather than a legacy token.
 func (t *AccessToken) IsAccessKey() bool { return t != nil && t.KeyID != "" }
 
+// MaxActiveAccessKeys is how many active access keys one person may hold. A
+// revoked or expired key frees its slot; legacy tokens are not counted.
+const MaxActiveAccessKeys = 2
+
+// CountsAgainstKeyCap reports whether the row holds one of its owner's key slots.
+func (t *AccessToken) CountsAgainstKeyCap(now time.Time) bool {
+	return t.IsAccessKey() && !t.IsRevoked() && (t.ExpiresAt == nil || t.ExpiresAt.After(now))
+}
+
 // IsRevoked reports whether the key was revoked. A legacy row has no status
 // and is never revoked this way (its revoke deletes the row).
 func (t *AccessToken) IsRevoked() bool { return t != nil && t.Status == TokenStatusRevoked }

@@ -79,6 +79,12 @@ func resolveAccessKey(ctx context.Context, lookup TokenLookup, raw string) (*dom
 // ExtractAuthGuarded is ExtractAuth that also throttles failed access-key
 // attempts through guard (nil disables throttling).
 func ExtractAuthGuarded(lookup TokenLookup, guard FailureGuard) func(http.Handler) http.Handler {
+	return ExtractAuthRecorded(lookup, guard, nil)
+}
+
+// ExtractAuthRecorded is ExtractAuthGuarded that also tells recorder about
+// each refused access key (nil records nothing).
+func ExtractAuthRecorded(lookup TokenLookup, guard FailureGuard, recorder FailedKeyRecorder) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			ctx := r.Context()
@@ -89,14 +95,28 @@ func ExtractAuthGuarded(lookup TokenLookup, guard FailureGuard) func(http.Handle
 					writeUnavailable(w)
 					return
 				}
-				if failed && guard != nil && !guard.Failed(ctx, clientaddr.Network(clientaddr.FromRequest(r))) {
-					writeTooManyFailures(w)
+				if failed && refusedFailure(w, r, guard, recorder, raw) {
 					return
 				}
 			}
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
+}
+
+// refusedFailure records a refused key and answers 429 once its network is
+// over the failure budget. It reports whether it answered.
+func refusedFailure(w http.ResponseWriter, r *http.Request, guard FailureGuard, recorder FailedKeyRecorder, raw string) bool {
+	addr := clientaddr.Network(clientaddr.FromRequest(r))
+	if recorder != nil {
+		keyID, _, _ := ParseAccessKey(raw)
+		recorder.Record(r.Context(), keyID, addr)
+	}
+	if guard != nil && !guard.Failed(r.Context(), addr) {
+		writeTooManyFailures(w)
+		return true
+	}
+	return false
 }
 
 func writeTooManyFailures(w http.ResponseWriter) {

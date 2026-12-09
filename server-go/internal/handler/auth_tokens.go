@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"strconv"
@@ -111,7 +112,7 @@ func (h *AuthHandler) CreateToken(w http.ResponseWriter, r *http.Request) {
 	}
 	raw, token, err := h.issueToken(r.Context(), req)
 	if err != nil {
-		httpError(w, safeError(err), http.StatusInternalServerError)
+		writeIssueError(w, err)
 		return
 	}
 	h.auditToken(r, auditActionTokenCreate, token, map[string]interface{}{
@@ -122,6 +123,21 @@ func (h *AuthHandler) CreateToken(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, issuedTokenResponse(raw, token))
 }
 
+// writeIssueError answers a failed create: the key cap is a 409 that says what
+// to do, a store that cannot enforce it is a 503, anything else a plain 500.
+func writeIssueError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, storage.ErrAccessKeyLimit):
+		httpError(w, fmt.Sprintf("you already hold %d active access keys: revoke one, then create another", domain.MaxActiveAccessKeys), http.StatusConflict)
+	case errors.Is(err, errKeyCapUnavailable):
+		httpError(w, "access keys are unavailable on this platform", http.StatusServiceUnavailable)
+	default:
+		httpError(w, safeError(err), http.StatusInternalServerError)
+	}
+}
+
+var errKeyCapUnavailable = errors.New("the token store cannot enforce the access key limit")
+
 // tokenSpec is a validated createTokenRequest: canonical scopes, parsed
 // lifetime and a project the caller is allowed to bind to.
 type tokenSpec struct {
@@ -130,6 +146,8 @@ type tokenSpec struct {
 	lifetime                        auth.PATLifetime
 	// accessKey asks for an access key rather than a legacy bearer token.
 	accessKey bool
+	// replacesKey marks a rotation: the new key takes the slot of the old one.
+	replacesKey bool
 }
 
 // decodeCreateToken parses and validates a token-creation body. On refusal
@@ -253,6 +271,9 @@ func restrictToCallerToken(caller *domain.AccessToken, projectID, scopes string)
 	}
 	if auth.IsSessionToken(caller) {
 		return nil
+	}
+	if caller.PolicyRef != "" {
+		return &refusal{http.StatusForbidden, "a key narrowed by a policy may not mint, rotate or revoke keys"}
 	}
 	if !auth.ProjectBindingWithin(projectID, caller.ProjectID) {
 		return &refusal{http.StatusForbidden, "a project-bound token may only mint tokens bound to the same project"}
@@ -439,10 +460,24 @@ func (h *AuthHandler) issueToken(ctx context.Context, spec tokenSpec) (string, *
 		CreatedAt:   &now,
 		ExpiresAt:   spec.lifetime.ExpiryFrom(now),
 	}
-	if err := h.tokenStore.CreateToken(ctx, token); err != nil {
+	if err := h.storeToken(ctx, token, spec); err != nil {
 		return "", nil, err
 	}
 	return raw, token, nil
+}
+
+// storeToken saves a new credential. A new access key takes a slot under the
+// cap; a rotation replaces a key and a legacy token is not counted. A store
+// that cannot enforce the cap refuses the key rather than skip the cap.
+func (h *AuthHandler) storeToken(ctx context.Context, token *domain.AccessToken, spec tokenSpec) error {
+	if !spec.accessKey || spec.replacesKey {
+		return h.tokenStore.CreateToken(ctx, token)
+	}
+	capped, ok := h.tokenStore.(storage.CappedAccessKeyStore)
+	if !ok {
+		return errKeyCapUnavailable
+	}
+	return capped.CreateAccessKeyCapped(ctx, token, domain.MaxActiveAccessKeys)
 }
 
 // credentialIdentity is what a new credential stores about itself.
@@ -547,6 +582,7 @@ func (h *AuthHandler) RotateToken(w http.ResponseWriter, r *http.Request) {
 		permissions: tok.Permissions,
 		lifetime:    auth.LifetimeOf(tok),
 		accessKey:   tok.IsAccessKey() && h.accessKeyStore() != nil,
+		replacesKey: true,
 	})
 	if err != nil {
 		httpError(w, safeError(err), http.StatusInternalServerError)

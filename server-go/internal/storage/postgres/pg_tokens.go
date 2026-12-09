@@ -9,6 +9,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/lib/pq"
 )
 
@@ -23,11 +24,28 @@ const (
 	listTokensByProjectSQL = `SELECT token_hash, token_prefix, user_id, name, created_at, expires_at, last_used, scopes, project_id, permissions, key_id, secret_hash, status, policy_ref FROM access_tokens WHERE project_id = $1 ORDER BY created_at, token_hash`
 )
 
+// accessKeyLockSpace keeps the per-owner key count apart from other advisory locks.
+const accessKeyLockSpace = 981
+
+const (
+	lockAccessKeysSQL        = `SELECT pg_advisory_xact_lock($1, hashtext($2))`
+	countActiveAccessKeysSQL = `SELECT count(*) FROM access_tokens WHERE user_id = $1 AND key_id IS NOT NULL AND status = 'active' AND (expires_at IS NULL OR expires_at > $2)`
+)
+
 // errHalfAccessKey is returned for a row with a key ID or a secret hash but not
 // both; the schema leaves that rule to the code so an older release still runs.
 var errHalfAccessKey = errors.New("an access key row needs both its key id and its secret hash")
 
 func (s *Store) CreateToken(ctx context.Context, t *domain.AccessToken) error {
+	return insertToken(ctx, s.db, t)
+}
+
+// tokenExecer is the part of *sql.DB and *sql.Tx an insert needs.
+type tokenExecer interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+func insertToken(ctx context.Context, db tokenExecer, t *domain.AccessToken) error {
 	if (t.KeyID == "") != (t.SecretHash == "") {
 		return errHalfAccessKey
 	}
@@ -39,12 +57,37 @@ func (s *Store) CreateToken(ctx context.Context, t *domain.AccessToken) error {
 	if t.ExpiresAt != nil {
 		expiresAt = sql.NullTime{Valid: true, Time: t.ExpiresAt.UTC()}
 	}
-	_, err := s.db.ExecContext(ctx,
+	_, err := db.ExecContext(ctx,
 		`INSERT INTO access_tokens (token_hash, token_prefix, user_id, name, created_at, expires_at, scopes, project_id, permissions, key_id, secret_hash, hash_alg, policy_ref)
 		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
 		t.TokenHash, t.TokenPrefix, t.UserID, t.Name, createdAt, expiresAt, nullString(t.Scopes), nullString(t.ProjectID), pq.Array(t.Permissions),
 		nullString(t.KeyID), nullString(t.SecretHash), nullString(hashAlgOf(t)), nullString(t.PolicyRef))
 	return err
+}
+
+// CreateAccessKeyCapped inserts the key only while its owner holds fewer than
+// maxActive active keys. The count and the insert run under one per-owner
+// lock, so parallel creates cannot all take the last slot.
+func (s *Store) CreateAccessKeyCapped(ctx context.Context, t *domain.AccessToken, maxActive int) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin access key create: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, lockAccessKeysSQL, accessKeyLockSpace, t.UserID); err != nil {
+		return fmt.Errorf("lock the owner's access key count: %w", err)
+	}
+	var active int
+	if err := tx.QueryRowContext(ctx, countActiveAccessKeysSQL, t.UserID, time.Now().UTC()).Scan(&active); err != nil {
+		return fmt.Errorf("count access keys: %w", err)
+	}
+	if active >= maxActive {
+		return storage.ErrAccessKeyLimit
+	}
+	if err := insertToken(ctx, tx, t); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *Store) FindByTokenHash(ctx context.Context, hash string) (*domain.AccessToken, error) {

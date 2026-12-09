@@ -607,6 +607,18 @@ type AccessKeyStore interface {
 	RevokeAccessKey(ctx context.Context, keyID string, at time.Time) error
 }
 
+// ErrAccessKeyLimit is returned when a person already holds the most active
+// access keys they may.
+var ErrAccessKeyLimit = errors.New("access key limit reached")
+
+// CappedAccessKeyStore creates an access key only while its owner holds fewer
+// than maxActive active keys, counted and inserted as one step so parallel
+// creates cannot all take the last slot. A holder already over the cap keeps
+// their keys and only cannot create more.
+type CappedAccessKeyStore interface {
+	CreateAccessKeyCapped(ctx context.Context, token *domain.AccessToken, maxActive int) error
+}
+
 // AuditLogStore persists audit entries.
 type AuditLogStore interface {
 	Log(ctx context.Context, entry *domain.AuditEntry) error
