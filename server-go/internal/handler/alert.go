@@ -8,6 +8,8 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/authz"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/iam/membership"
+	"github.com/excalibase/provisioning-poc/internal/iam/policyctx"
 	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
 	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/storage"
@@ -21,7 +23,12 @@ type AlertHandler struct {
 	// back to the unscoped list.
 	instances storage.InstanceStore
 	orgs      storage.OrgStore
+	// containers says which project container holds each database, for the policies that name containers.
+	containers DatabaseContainers
 }
+
+// SetDatabaseContainers wires the read the policies' list check needs to map an alert's database to its container.
+func (h *AlertHandler) SetDatabaseContainers(c DatabaseContainers) { h.containers = c }
 
 func NewAlertHandler(svc *service.AlertingService) *AlertHandler { return &AlertHandler{svc: svc} }
 
@@ -46,7 +53,7 @@ func (h *AlertHandler) ProjectRoutes(r chi.Router) {
 }
 
 func (h *AlertHandler) GetActive(w http.ResponseWriter, r *http.Request) {
-	h.writeScoped(w, r, h.svc.GetActiveAlerts())
+	h.writeScoped(w, r, h.svc.GetActiveAlerts(), 0)
 }
 
 func (h *AlertHandler) GetHistory(w http.ResponseWriter, r *http.Request) {
@@ -59,7 +66,7 @@ func (h *AlertHandler) GetHistory(w http.ResponseWriter, r *http.Request) {
 	// The whole history is scoped first and cut afterwards. Cutting first
 	// spends the caller's page on alerts they may not see, so a quiet tenant
 	// behind a busy one reads an empty page (EXC-418).
-	h.writeScoped(w, r, mostRecent(h.scopedAlerts(r, h.svc.GetAlertHistory(0)), limit))
+	h.writeScoped(w, r, h.svc.GetAlertHistory(0), limit)
 }
 
 func (h *AlertHandler) GetForProject(w http.ResponseWriter, r *http.Request) {
@@ -70,11 +77,17 @@ func (h *AlertHandler) GetForProject(w http.ResponseWriter, r *http.Request) {
 // writeScoped answers with only the alerts whose project the caller may see.
 // An alert names a project, so an unscoped list is a cross-tenant inventory of
 // which projects exist and how they are failing (EXC-418).
-func (h *AlertHandler) writeScoped(w http.ResponseWriter, r *http.Request, alerts []domain.Alert) {
+// A limit above zero keeps the most recent of them.
+func (h *AlertHandler) writeScoped(w http.ResponseWriter, r *http.Request, alerts []domain.Alert, limit int) {
 	if !h.canScope(w, r) {
 		return
 	}
-	writeJSON(w, h.scopedAlerts(r, alerts))
+	scoped, err := h.scopedAlerts(r, alerts)
+	if err != nil {
+		httpError(w, errPoliciesUnreadable, http.StatusServiceUnavailable)
+		return
+	}
+	writeJSON(w, mostRecent(scoped, limit))
 }
 
 // canScope answers whether this request can be scoped at all, writing the
@@ -91,17 +104,20 @@ func (h *AlertHandler) canScope(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
-// scopedAlerts drops every alert the caller may not see. It assumes canScope
-// has already run.
-func (h *AlertHandler) scopedAlerts(r *http.Request, alerts []domain.Alert) []domain.Alert {
-	visible := h.projectVisibility(r, auth.GetUser(r.Context()))
+// scopedAlerts drops every alert the caller may not see. It assumes canScope has already run. Policies the
+// caller's grants cannot be read for are an error, never a shorter list.
+func (h *AlertHandler) scopedAlerts(r *http.Request, alerts []domain.Alert) ([]domain.Alert, error) {
+	visible, err := h.projectVisibility(r, auth.GetUser(r.Context()))
+	if err != nil {
+		return nil, err
+	}
 	out := make([]domain.Alert, 0, len(alerts))
 	for _, alert := range alerts {
 		if visible(alert.ProjectID) {
 			out = append(out, alert)
 		}
 	}
-	return out
+	return out, nil
 }
 
 // mostRecent keeps the last limit entries, the history being oldest-first. A
@@ -113,26 +129,69 @@ func mostRecent(alerts []domain.Alert, limit int) []domain.Alert {
 	return alerts[len(alerts)-limit:]
 }
 
+// alertPolicy is what the policies say about the projects of the caller's orgs, read once for the request.
+type alertPolicy struct {
+	list       policyctx.ProjectList
+	containers map[string]string
+}
+
+// readAlertPolicy reads the caller's grants once. Without policies in play it is empty and every project passes.
+func (h *AlertHandler) readAlertPolicy(ctx context.Context, user *domain.User) (alertPolicy, error) {
+	if policyctx.From(ctx) == nil {
+		return alertPolicy{}, nil
+	}
+	orgs, err := membership.OrgsOf(ctx, h.orgs, user.ID)
+	if err != nil {
+		return alertPolicy{}, err
+	}
+	list, err := policyctx.ListPolicy(ctx, user.ID, orgIDsInOrder(orgs))
+	if err != nil || list == nil {
+		return alertPolicy{}, err
+	}
+	if h.containers == nil {
+		return alertPolicy{}, policyctx.ErrUnreadable
+	}
+	containers, err := h.containers.DatabaseContainers(ctx)
+	return alertPolicy{list: list, containers: containers}, err
+}
+
+// allows is whether the policies let the caller read the alerts of the database in the org.
+func (p alertPolicy) allows(orgID, projectID string) bool {
+	if p.list == nil {
+		return true
+	}
+	containerID := p.containers[projectID]
+	if domain.IsContainerID(projectID) {
+		containerID = projectID
+	}
+	return containerID != "" && policyctx.ListAllows(p.list, orgID, containerID, authz.ProjectGet) &&
+		policyctx.ListAllows(p.list, orgID, containerID, authz.MonitoringGetAlerts)
+}
+
 // projectVisibility returns a predicate over project ids, memoised because a
 // history page holds many alerts and few distinct projects.
-func (h *AlertHandler) projectVisibility(r *http.Request, user *domain.User) func(string) bool {
+func (h *AlertHandler) projectVisibility(r *http.Request, user *domain.User) (func(string) bool, error) {
 	ctx := r.Context()
+	policy, err := h.readAlertPolicy(ctx, user)
+	if err != nil {
+		return nil, err
+	}
 	token := auth.GetToken(ctx)
 	seen := map[string]bool{}
 	return func(projectID string) bool {
 		if allowed, ok := seen[projectID]; ok {
 			return allowed
 		}
-		allowed := h.canSeeProject(ctx, user, token, projectID)
+		allowed := h.canSeeProject(ctx, user, token, projectID, policy)
 		seen[projectID] = allowed
 		return allowed
-	}
+	}, nil
 }
 
 // canSeeProject answers for one project. A platform operator sees every
 // tenant, but a credential narrowed to one project never leaves it — the role
 // is wide, the credential is not.
-func (h *AlertHandler) canSeeProject(ctx context.Context, user *domain.User, token *domain.AccessToken, projectID string) bool {
+func (h *AlertHandler) canSeeProject(ctx context.Context, user *domain.User, token *domain.AccessToken, projectID string, policy alertPolicy) bool {
 	if projectID == "" {
 		// A platform-wide alert belongs to whoever reads the platform. A
 		// credential narrowed to one project is not that reader.
@@ -146,6 +205,6 @@ func (h *AlertHandler) canSeeProject(ctx context.Context, user *domain.User, tok
 	if auth.IsPlatformServicePrincipal(user, token) {
 		return true
 	}
-	access := custommw.ResolveProjectAccess(ctx, user, token, projectID, h.instances, h.orgs)
-	return access != nil && access.PolicyAllows(authz.MonitoringGetAlerts)
+	access := custommw.ResolveProjectAccess(policyctx.Without(ctx), user, token, projectID, h.instances, h.orgs)
+	return access != nil && policy.allows(access.OrgID(), projectID)
 }

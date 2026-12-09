@@ -61,6 +61,9 @@ func configureOrgHandler(h *handler.OrgHandler, instances storage.InstanceStore,
 func newAlertHandler(svc *service.AlertingService, instances storage.InstanceStore, orgs storage.OrgStore) *handler.AlertHandler {
 	h := handler.NewAlertHandler(svc)
 	h.SetScope(instances, orgs)
+	if containers, ok := instances.(handler.DatabaseContainers); ok {
+		h.SetDatabaseContainers(containers)
+	}
 	return h
 }
 
