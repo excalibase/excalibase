@@ -56,7 +56,13 @@ func (a actorState) isOwner() bool { return a.rowRole == domain.OrgRoleOwner }
 
 // loadAttachmentRows reads one person's attachments, mirror rows included, each with its compiled policy.
 func loadAttachmentRows(ctx context.Context, tx *sql.Tx, orgID, userID string) ([]attachmentRow, error) {
-	rows, err := tx.QueryContext(ctx, loadAttachmentsSQL, orgID, userID)
+	return queryAttachmentRows(ctx, tx, loadAttachmentsSQL, orgID, userID)
+}
+
+// queryAttachmentRows runs a query that selects source, managed policy, custom policy, scope, deny flag, version
+// and document of one principal's attachments.
+func queryAttachmentRows(ctx context.Context, tx *sql.Tx, query, orgID, principalID string) ([]attachmentRow, error) {
+	rows, err := tx.QueryContext(ctx, query, orgID, principalID)
 	if err != nil {
 		return nil, err
 	}

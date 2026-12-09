@@ -39,6 +39,32 @@ func LoadGrants(ctx context.Context, source GrantSource, cache *Cache, orgID, us
 	if err != nil {
 		return nil, fmt.Errorf("read attachments: %w", err)
 	}
+	return grantsOf(ctx, source, cache, orgID, attachments)
+}
+
+// ServiceAccountGrantSource reads what is stored for a service account.
+type ServiceAccountGrantSource interface {
+	// ServiceAccountAttachments lists the account's attachments in the org. A disabled account, a deleted
+	// one and one of another org have none.
+	ServiceAccountAttachments(ctx context.Context, orgID, accountID string) ([]Attachment, error)
+	PolicyDocument(ctx context.Context, orgID, policyID string, version int) ([]byte, error)
+}
+
+// LoadServiceAccountGrants is LoadGrants for a service account: all or nothing, read on every decision.
+func LoadServiceAccountGrants(ctx context.Context, source ServiceAccountGrantSource, cache *Cache, orgID, accountID string) ([]Grant, error) {
+	attachments, err := source.ServiceAccountAttachments(ctx, orgID, accountID)
+	if err != nil {
+		return nil, fmt.Errorf("read service account attachments: %w", err)
+	}
+	return grantsOf(ctx, source, cache, orgID, attachments)
+}
+
+// documentSource is what turning attachments into grants needs of the store.
+type documentSource interface {
+	PolicyDocument(ctx context.Context, orgID, policyID string, version int) ([]byte, error)
+}
+
+func grantsOf(ctx context.Context, source documentSource, cache *Cache, orgID string, attachments []Attachment) ([]Grant, error) {
 	grants := make([]Grant, 0, len(attachments))
 	for _, attachment := range attachments {
 		policy, err := policyOf(ctx, source, cache, orgID, attachment)
@@ -50,7 +76,7 @@ func LoadGrants(ctx context.Context, source GrantSource, cache *Cache, orgID, us
 	return grants, nil
 }
 
-func policyOf(ctx context.Context, source GrantSource, cache *Cache, orgID string, attachment Attachment) (*Policy, error) {
+func policyOf(ctx context.Context, source documentSource, cache *Cache, orgID string, attachment Attachment) (*Policy, error) {
 	if (attachment.Managed == "") == (attachment.CustomID == "") {
 		return nil, errUnusableAttachment
 	}

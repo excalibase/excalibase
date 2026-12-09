@@ -11,8 +11,14 @@ import (
 )
 
 const (
-	policyHoldersSQL = `SELECT DISTINCT user_id FROM iam_attachments WHERE custom_policy_id = $1 AND org_id = $2 ORDER BY user_id`
-	editAttempts     = 5
+	policyHoldersSQL  = `SELECT DISTINCT user_id FROM iam_attachments WHERE custom_policy_id = $1 AND org_id = $2 ORDER BY user_id`
+	accountHoldersSQL = `SELECT DISTINCT service_account_id FROM iam_service_account_attachments WHERE custom_policy_id = $1 AND org_id = $2
+		ORDER BY service_account_id`
+	editAttempts = 5
+
+	// The guard of migration 000180 lets only a policy edit that has judged its service account holders through.
+	policyEditOnSQL  = `SET LOCAL excalibase.iam_policy_edit = 'on'`
+	policyEditOffSQL = `SET LOCAL excalibase.iam_policy_edit = 'off'`
 )
 
 // errHoldersMoved means someone attached the policy between the read of its holders and the lock on it.
@@ -38,11 +44,12 @@ func (s *Store) EditPolicy(ctx context.Context, change storage.PolicyChange, doc
 func (s *Store) editPolicyOnce(ctx context.Context, change storage.PolicyChange, document []byte) (*storage.IAMPolicy, error) {
 	var edited *storage.IAMPolicy
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
-		seen, err := policyHolders(ctx, tx, change)
+		seen, err := holdersOf(ctx, tx, change)
 		if err != nil {
 			return err
 		}
-		locked, err := lockForChange(ctx, tx, changeScope{orgID: change.OrgID, actorID: change.ActorID, orgLockSQL: lockOrgSQL, alsoPeople: seen})
+		locked, err := lockForChange(ctx, tx, changeScope{orgID: change.OrgID, actorID: change.ActorID, orgLockSQL: lockOrgSQL,
+			alsoPeople: seen.people})
 		if err != nil {
 			return err
 		}
@@ -57,7 +64,7 @@ func (s *Store) editPolicyOnce(ctx context.Context, change storage.PolicyChange,
 		if err := refuseEdit(ctx, tx, locked, edit); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, updatePolicySQL, encoded, change.PolicyID, change.OrgID); err != nil {
+		if err := updateJudgedPolicy(ctx, tx, change, encoded); err != nil {
 			return err
 		}
 		edited, err = scanPolicy(tx.QueryRowContext(ctx, getPolicySQL, change.PolicyID, change.OrgID))
@@ -71,7 +78,7 @@ type policyEdit struct {
 	change storage.PolicyChange
 	before *iam.Policy
 	after  *iam.Policy
-	seen   []string
+	seen   holders
 }
 
 func lockPolicyToEdit(ctx context.Context, tx *sql.Tx, change storage.PolicyChange, document []byte) (policyEdit, []byte, error) {
@@ -94,21 +101,46 @@ func lockPolicyToEdit(ctx context.Context, tx *sql.Tx, change storage.PolicyChan
 	return edit, encoded, err
 }
 
-func policyHolders(ctx context.Context, tx *sql.Tx, change storage.PolicyChange) ([]string, error) {
-	rows, err := tx.QueryContext(ctx, policyHoldersSQL, change.PolicyID, change.OrgID)
+// updateJudgedPolicy writes the new document with the guard's marker on for that one statement.
+func updateJudgedPolicy(ctx context.Context, tx *sql.Tx, change storage.PolicyChange, encoded []byte) error {
+	if _, err := tx.ExecContext(ctx, policyEditOnSQL); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, updatePolicySQL, encoded, change.PolicyID, change.OrgID); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, policyEditOffSQL)
+	return err
+}
+
+// holders are who holds a policy: people by user id and service accounts by account id.
+type holders struct{ people, accounts []string }
+
+func holdersOf(ctx context.Context, tx *sql.Tx, change storage.PolicyChange) (holders, error) {
+	var found holders
+	var err error
+	if found.people, err = holderIDs(ctx, tx, policyHoldersSQL, change); err != nil {
+		return found, err
+	}
+	found.accounts, err = holderIDs(ctx, tx, accountHoldersSQL, change)
+	return found, err
+}
+
+func holderIDs(ctx context.Context, tx *sql.Tx, query string, change storage.PolicyChange) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, query, change.PolicyID, change.OrgID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var holders []string
+	var ids []string
 	for rows.Next() {
 		var id string
 		if err := rows.Scan(&id); err != nil {
 			return nil, err
 		}
-		holders = append(holders, id)
+		ids = append(ids, id)
 	}
-	return holders, rows.Err()
+	return ids, rows.Err()
 }
 
 // refuseEdit is refusePolicyWrite for an edit: owner-level reach before or after, or in anyone who holds the
@@ -127,14 +159,14 @@ func refuseEdit(ctx context.Context, tx *sql.Tx, locked lockedChange, edit polic
 // holderReachesOwner reads the policy's holders again, after the policy lock, and applies the rule of a detach to each.
 func holderReachesOwner(ctx context.Context, tx *sql.Tx, edit policyEdit, roles map[string]string) (bool, error) {
 	change := edit.change
-	holders, err := policyHolders(ctx, tx, change)
+	now, err := holdersOf(ctx, tx, change)
 	if err != nil {
 		return false, err
 	}
-	for _, id := range holders {
-		if !slices.Contains(edit.seen, id) {
-			return false, errHoldersMoved
-		}
+	if !subset(now.people, edit.seen.people) || !subset(now.accounts, edit.seen.accounts) {
+		return false, errHoldersMoved
+	}
+	for _, id := range now.people {
 		have, err := loadHeld(ctx, tx, storage.MemberChange{OrgID: change.OrgID, UserID: id}, roles[id])
 		if err != nil {
 			return false, err
@@ -143,5 +175,23 @@ func holderReachesOwner(ctx context.Context, tx *sql.Tx, edit policyEdit, roles 
 			return true, nil
 		}
 	}
+	for _, id := range now.accounts {
+		state, err := loadAccountState(ctx, tx, change.OrgID, id)
+		if err != nil {
+			return false, err
+		}
+		if reachesOwner(state.held, state.policies) {
+			return true, nil
+		}
+	}
 	return false, nil
+}
+
+func subset(found, seen []string) bool {
+	for _, id := range found {
+		if !slices.Contains(seen, id) {
+			return false
+		}
+	}
+	return true
 }
