@@ -44,7 +44,7 @@ CASE=
 
 start() {
   CASE=$1
-  unset ME_FAIL VAULT_STATUS REGISTERED LOGIN_FAIL PRINCIPALS_EXIST STORED_AUTH_PERMISSIONS \
+  unset FEATURE_S3 ME_FAIL VAULT_STATUS REGISTERED LOGIN_FAIL PRINCIPALS_EXIST STORED_AUTH_PERMISSIONS \
     STORED_GRAPHQL_PERMISSIONS LISTING_CODE REVOKE_FAIL ADMIN_PASSWORD
   SIGNING_PRIVATE='{"key":"stored-private-key"}'
   export SIGNING_PRIVATE
@@ -229,6 +229,43 @@ export PRINCIPALS_EXIST REGISTERED FEATURE_AUTHOAUTH FEATURE_AUTHGUEST FEATURE_A
 run
 expect_rc 0
 expect_recorded auth-token "$(printf '%s' "$BASE_AUTH" | jq -c --arg mfa "$MFA_GRANT" '. + [$mfa]')"
+
+start "fresh install with the S3 endpoint on"
+PRINCIPALS_EXIST= REGISTERED=1 FEATURE_S3=true
+export PRINCIPALS_EXIST REGISTERED FEATURE_S3
+run
+expect_rc 0
+expect_file "$SECRETS_DIR/s3gateway-token" excb_svc-s3gateway-new
+expect_recorded s3gateway-token '["s3gateway:serve"]'
+expect_owned s3gateway-token 65532
+
+start "fresh install with the S3 endpoint off mints no gateway token"
+PRINCIPALS_EXIST= REGISTERED=1
+export PRINCIPALS_EXIST REGISTERED
+run
+expect_rc 0
+expect_not_called '"name":"svc-s3gateway"'
+
+start "turning the S3 endpoint on later mints the gateway token and leaves the others"
+installed recorded
+ADMIN_PASSWORD=admin-password FEATURE_S3=true FEATURE_AUTHOAUTH=true FEATURE_AUTHGUEST=true FEATURE_AUTHHOOKS=true FEATURE_AUTHMFA=true
+export ADMIN_PASSWORD FEATURE_S3 FEATURE_AUTHOAUTH FEATURE_AUTHGUEST FEATURE_AUTHHOOKS FEATURE_AUTHMFA
+run
+expect_rc 0
+expect_file "$SECRETS_DIR/s3gateway-token" excb_svc-s3gateway-new
+expect_not_called "tokens/hash-svc-auth"
+expect_not_called "tokens/hash-svc-graphql"
+
+start "a restart with the S3 endpoint on and its token current does nothing"
+installed recorded
+printf 'excb_svc-s3gateway' > "$SECRETS_DIR/s3gateway-token"
+printf '["s3gateway:serve"]' > "$SECRETS_DIR/s3gateway-token.permissions"
+FEATURE_S3=true FEATURE_AUTHOAUTH=true FEATURE_AUTHGUEST=true FEATURE_AUTHHOOKS=true FEATURE_AUTHMFA=true
+export FEATURE_S3 FEATURE_AUTHOAUTH FEATURE_AUTHGUEST FEATURE_AUTHHOOKS FEATURE_AUTHMFA
+run
+expect_rc 0
+expect_not_called "/api/auth/login"
+expect_owned s3gateway-token 65532
 
 echo "bootstrap: $PASSED passed, $FAILED failed"
 [ "$FAILED" = 0 ]
