@@ -144,8 +144,8 @@ func holderIDs(ctx context.Context, tx *sql.Tx, query string, change storage.Pol
 	return ids, rows.Err()
 }
 
-// refuseEdit is refusePolicyWrite for an edit, after refuseHeldDenyEdit: owner-level reach before or after, or in anyone who holds the
-// policy, is for an Owner. Holders are judged as a detach judges them, by what they hold now.
+// refuseEdit is refusePolicyWrite for an edit, after refuseHeldDenyEdit: owner-level reach before or after, or in
+// anyone who holds the policy, is for an Owner. Holders are judged as a detach judges them, by what they hold now.
 func refuseEdit(ctx context.Context, tx *sql.Tx, locked lockedChange, edit policyEdit) error {
 	if err := refuseHeldDenyEdit(ctx, tx, locked.actor, edit); err != nil {
 		return err
