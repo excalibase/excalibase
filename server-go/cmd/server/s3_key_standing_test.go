@@ -57,6 +57,8 @@ func TestS3KeyStanding_APolicyRefusesTheUseAndTheRoleStaysHeld(t *testing.T) {
 		"no policy source":                      {nil, s3KeyOf(s3keys.Permissions{Read: true, Write: true}), false},
 		"write denied, a writing key":           {deny(authz.StorageWriteObjects), s3KeyOf(s3keys.Permissions{Read: true, Write: true}), true},
 		"write denied, a read-only key":         {deny(authz.StorageWriteObjects), s3KeyOf(s3keys.Permissions{Read: true}), false},
+		"read denied, a read-write key":         {deny(authz.StorageReadObjects), s3KeyOf(s3keys.Permissions{Read: true, Write: true}), true},
+		"read denied, a write-only key":         {deny(authz.StorageReadObjects), s3KeyOf(s3keys.Permissions{Write: true}), false},
 		"read denied, a read-only key":          {deny(authz.StorageReadObjects), s3KeyOf(s3keys.Permissions{Read: true}), true},
 		"site deploy denied has no say on keys": {deny(authz.SiteDeploy), s3KeyOf(s3keys.Permissions{Read: true, Write: true}), false},
 	} {
@@ -80,5 +82,21 @@ func TestS3KeyStanding_AnUnreadablePolicyIsAnErrorAndALostRoleIsLost(t *testing.
 	got, err := s3StandingWith(unreadable, "").CanUse(context.Background(), key)
 	if err != nil || got.MayKeep || got.PolicyRefused {
 		t.Fatalf("a creator who left: %+v, %v", got, err)
+	}
+}
+
+// A key that reads and writes is refused when either use is, and a failed read of either is an error.
+func TestS3KeyStanding_EveryActionTheKeyCoversIsAsked(t *testing.T) {
+	key := s3KeyOf(s3keys.Permissions{Read: true, Write: true})
+	for _, failing := range []authz.Action{authz.StorageReadObjects, authz.StorageWriteObjects} {
+		policy := func(_ context.Context, _, _ string, action authz.Action) (bool, error) {
+			if action == failing {
+				return false, policyctx.ErrUnreadable
+			}
+			return true, nil
+		}
+		if _, err := s3StandingWith(policy, domain.OrgRoleDeveloper).CanUse(context.Background(), key); !errors.Is(err, policyctx.ErrUnreadable) {
+			t.Errorf("%s unreadable: %v", failing, err)
+		}
 	}
 }

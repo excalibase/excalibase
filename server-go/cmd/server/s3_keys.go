@@ -23,17 +23,32 @@ import (
 type s3KeyStanding struct{ members custommw.DeployTokenStanding }
 
 func (s s3KeyStanding) CanUse(ctx context.Context, key *s3keys.Key) (s3keys.Standing, error) {
-	member, err := s.members.StandingFor(ctx, key.CreatedBy, key.ProjectID, s3KeyAction(key))
-	return s3keys.Standing{MayKeep: member.CanDeploy, PolicyRefused: member.PolicyRefused}, err
+	var standing s3keys.Standing
+	for _, action := range s3KeyActions(key) {
+		member, err := s.members.StandingFor(ctx, key.CreatedBy, key.ProjectID, action)
+		if err != nil || !member.CanDeploy {
+			return s3keys.Standing{MayKeep: member.CanDeploy}, err
+		}
+		standing.MayKeep = true
+		standing.PolicyRefused = standing.PolicyRefused || member.PolicyRefused
+	}
+	return standing, nil
 }
 
-// s3KeyAction is the storage action a key's permissions need: writing for a key that can write or delete,
-// reading for one that only reads.
-func s3KeyAction(key *s3keys.Key) authz.Action {
-	if key.Write || key.Delete {
-		return authz.StorageWriteObjects
+// s3KeyActions are the storage actions a key's permissions need: reading when it can read, writing when it
+// can write or delete. A key with no permission is judged by reading, as the least a key can do.
+func s3KeyActions(key *s3keys.Key) []authz.Action {
+	var actions []authz.Action
+	if key.Read {
+		actions = append(actions, authz.StorageReadObjects)
 	}
-	return authz.StorageReadObjects
+	if key.Write || key.Delete {
+		actions = append(actions, authz.StorageWriteObjects)
+	}
+	if len(actions) == 0 {
+		actions = append(actions, authz.StorageReadObjects)
+	}
+	return actions
 }
 
 type s3KeyBuckets struct{ storage *storagesvc.Service }
