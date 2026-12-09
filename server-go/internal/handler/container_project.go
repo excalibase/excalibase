@@ -13,6 +13,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/authz"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/iam/membership"
+	"github.com/excalibase/provisioning-poc/internal/iam/policyctx"
 	"github.com/excalibase/provisioning-poc/internal/orgguard"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
@@ -135,6 +136,9 @@ func (h *ContainerProjectHandler) List(w http.ResponseWriter, r *http.Request) {
 			if projects[i].Status == domain.ProjectDeleted {
 				continue // a container the sweep has yet to remove answers 404 everywhere
 			}
+			if !policyctx.AllowsProject(r.Context(), user.ID, projects[i].ID, authz.ProjectGet) {
+				continue // a project the policies hide from the caller is not listed
+			}
 			services, err := h.projects.ServicesOfProject(r.Context(), projects[i].ID)
 			if err != nil {
 				httpError(w, errContainerFailed, http.StatusInternalServerError)
@@ -239,7 +243,7 @@ func (h *ContainerProjectHandler) containerForCaller(w http.ResponseWriter, r *h
 		httpError(w, errContainerFailed, http.StatusInternalServerError)
 		return nil, false
 	}
-	member, may := mayInOrg(r.Context(), h.orgs, container.OrgID, user.ID, action)
+	member, may := mayInOrgOn(r.Context(), h.orgs, container.OrgID, "project/"+container.ID, user.ID, action)
 	if !may {
 		code := http.StatusNotFound
 		if member {

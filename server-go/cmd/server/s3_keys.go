@@ -6,6 +6,7 @@ import (
 	"log"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
+	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/handler"
 	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
 	"github.com/excalibase/provisioning-poc/internal/s3keys"
@@ -37,11 +38,11 @@ func (b s3KeyBuckets) BucketExists(ctx context.Context, projectID, name string) 
 // newS3Keys builds the S3 access key service (EXC-630). It needs the object
 // store and the vault; without either there is nothing to issue keys for.
 func newS3Keys(sqlStore storage.PlatformStore, instances storage.InstanceStore, vc vaultclient.VaultClient,
-	storageSvc *storagesvc.Service) *s3keys.Service {
+	storageSvc *storagesvc.Service, flags features.Flags) *s3keys.Service {
 	if storageSvc == nil || vc == nil {
 		return nil
 	}
-	standing := s3KeyStanding{members: custommw.DeployTokenStanding{Users: sqlStore, Instances: instances, Orgs: sqlStore}}
+	standing := s3KeyStanding{members: custommw.DeployTokenStanding{Users: sqlStore, Instances: instances, Orgs: sqlStore, Policy: projectPolicyOf(sqlStore, flags)}}
 	return s3keys.NewService(s3keys.NewPostgresStore(sqlStore.DB()), s3keys.NewVaultSecrets(vc), standing, s3KeyBuckets{storage: storageSvc})
 }
 

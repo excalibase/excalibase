@@ -40,7 +40,7 @@ var roleReadsAllowed = map[string]string{
 	"internal/handler:AIActivityHandler.mayRevokeMembersToken": "compares two members: only an owner revokes an owner's or admin's token",
 	"internal/handler:FunctionHandler.injectedDBTarget":        "compares a database role name, not an org role",
 	"internal/handler:OrgHandler.UpdateOrgMemberRole":          whyRoleName,
-	"internal/handler:ProjectRightsHandler.Get":                "reports canDelete and canAdminister to Studio from the role until phase 7",
+	"internal/handler:ProjectRightsHandler.Get":                "reports canDelete and canAdminister to Studio from the role and, with FEATURE_IAM, the policies",
 	"internal/handler:isValidOrgRole":                          whyRoleName,
 
 	"internal/iam/membership:GrantsOf":       "the one place a membership row's role becomes grants",
@@ -50,7 +50,8 @@ var roleReadsAllowed = map[string]string{
 	"internal/iam:var managedIDs":            "names the managed policy of each role",
 	"internal/iam:managedDocument":           "derives each managed policy from the route table's rungs",
 
-	"internal/middleware:ProjectAccess.May":         "answers an action through the role until policies do",
+	"internal/middleware:ProjectAccess.May":         "answers an action through the role and, with FEATURE_IAM, the policies",
+	"internal/middleware:ProjectAccess.HoldsRung":   "a whole rung of the ladder held by the role and, with FEATURE_IAM, the policies",
 	"internal/middleware:ProjectAccess.MemberRole":  "gives the rights endpoint the stored role it still reports",
 	"internal/middleware:ProjectAccess.RoleAtLeast": whyLadder,
 	"internal/middleware:gateProjectRole":           "the route gate holds the row's role",

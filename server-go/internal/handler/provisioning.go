@@ -293,7 +293,7 @@ func (h *ProvisioningHandler) ListInstances(w http.ResponseWriter, r *http.Reque
 
 	var filtered []*domain.DatabaseInstance
 	for _, inst := range allInstances {
-		if orgIDs[inst.OrgID] {
+		if orgIDs[inst.OrgID] && policyAllowsProject(r.Context(), user.ID, inst.ProjectID, authz.ProjectGet) {
 			filtered = append(filtered, inst)
 		}
 	}

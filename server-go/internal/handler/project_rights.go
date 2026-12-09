@@ -13,7 +13,8 @@ import (
 type ProjectRightsHandler struct{}
 
 // Get answers from the access RequireProjectAccess resolved, with the same role
-// test the delete routes run (RequireProjectRole) and the token's write scope.
+// test the delete routes run (RequireProjectRole), the policies where FEATURE_IAM
+// gives them a say, and the token's write scope.
 // The route sits behind that gate, so a project the caller cannot see is a 404
 // before this runs; a request without a resolved access is answered the same.
 func (ProjectRightsHandler) Get(w http.ResponseWriter, r *http.Request) {
@@ -32,7 +33,7 @@ func (ProjectRightsHandler) Get(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, map[string]any{
 		"role":          role,
-		"canDelete":     writes && access.RoleAtLeast(domain.OrgRoleDeveloper),
-		"canAdminister": writes && access.RoleAtLeast(domain.OrgRoleAdmin),
+		"canDelete":     writes && access.HoldsRung(domain.OrgRoleDeveloper),
+		"canAdminister": writes && access.HoldsRung(domain.OrgRoleAdmin),
 	})
 }

@@ -10,6 +10,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/authz"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/iam/membership"
+	"github.com/excalibase/provisioning-poc/internal/iam/policyctx"
 )
 
 // The decision made on every SSH tunnel open (EXC-966), from live state and
@@ -76,6 +77,13 @@ type SSHAuthorizer struct {
 	bans     ProjectBans
 	dbSuffix string
 	now      func() time.Time
+	policy   policyctx.ProjectPolicyOf
+}
+
+// WithPolicy makes a tunnel open follow the policies too. A nil source leaves the role to decide alone.
+func (a *SSHAuthorizer) WithPolicy(policy policyctx.ProjectPolicyOf) *SSHAuthorizer {
+	a.policy = policy
+	return a
 }
 
 // NewSSHAuthorizer refuses to be built without a way to read state or bans:
@@ -158,7 +166,7 @@ func (a *SSHAuthorizer) memberTarget(ctx context.Context, userID string, req SSH
 	if err != nil {
 		return nil, unreadable("role", err)
 	}
-	if !mayOpenSSHTunnel(role) {
+	if !mayOpenSSHTunnel(role) || !a.policyAllowsTunnel(ctx, userID, inst.ProjectID) {
 		return nil, domain.SSHDenyForbidden
 	}
 	suspended, err := a.facts.OrgSuspended(ctx, inst.OrgID)
@@ -169,6 +177,11 @@ func (a *SSHAuthorizer) memberTarget(ctx context.Context, userID string, req SSH
 		return nil, domain.SSHDenyForbidden
 	}
 	return inst, sshPassed
+}
+
+// policyAllowsTunnel is whether the policies, where they have a say, allow the user a tunnel to the database.
+func (a *SSHAuthorizer) policyAllowsTunnel(ctx context.Context, userID, projectID string) bool {
+	return a.policy.Allowed(ctx, userID, projectID, authz.DatabaseOpenSSHTunnel)
 }
 
 // mayOpenSSHTunnel answers the tunnel action for the role the user holds in

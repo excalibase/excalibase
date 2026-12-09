@@ -6,6 +6,7 @@ import (
 	"strconv"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
+	"github.com/excalibase/provisioning-poc/internal/authz"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
 	"github.com/excalibase/provisioning-poc/internal/service"
@@ -145,5 +146,6 @@ func (h *AlertHandler) canSeeProject(ctx context.Context, user *domain.User, tok
 	if auth.IsPlatformServicePrincipal(user, token) {
 		return true
 	}
-	return custommw.ResolveProjectAccess(ctx, user, token, projectID, h.instances, h.orgs) != nil
+	access := custommw.ResolveProjectAccess(ctx, user, token, projectID, h.instances, h.orgs)
+	return access != nil && access.PolicyAllows(authz.MonitoringGetAlerts)
 }

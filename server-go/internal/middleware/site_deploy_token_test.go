@@ -9,7 +9,9 @@ import (
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
+	"github.com/excalibase/provisioning-poc/internal/authz"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/iam/policyctx"
 	"github.com/excalibase/provisioning-poc/internal/sites"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/excalibase/provisioning-poc/internal/testutil/fakestore"
@@ -313,5 +315,40 @@ func TestMemberStandingOfAMissingUser(t *testing.T) {
 	member, err := standing.Standing(context.Background(), "no-such-user", gateProject)
 	if err != nil || member.CanDeploy || member.Name != "" {
 		t.Fatalf("member %+v %v", member, err)
+	}
+}
+
+// Where policies have a say, a creator the role lets deploy is refused by a policy that denies site:Deploy, in
+// the standing Studio shows and in a git connection's, even outside a request that carries the gate.
+func TestDeployTokenStandingFollowsThePoliciesToo(t *testing.T) {
+	policyOf := func(deny bool) policyctx.ProjectPolicyOf {
+		return func(context.Context, string, string) func(authz.Action) bool {
+			return func(action authz.Action) bool { return !(deny && action == authz.SiteDeploy) }
+		}
+	}
+	for name, policy := range map[string]policyctx.ProjectPolicyOf{
+		"no policy source":         nil,
+		"a source with no say":     func(context.Context, string, string) func(authz.Action) bool { return nil },
+		"the policy allows":        policyOf(false),
+		"the policy denies deploy": policyOf(true),
+	} {
+		t.Run(name, func(t *testing.T) {
+			tokens, users := gateFixtures()
+			users.users[gateCreator] = &domain.User{ID: gateCreator, Role: "user", Active: true}
+			instances := fakestore.NewInstances()
+			instances.Create(&domain.DatabaseInstance{ProjectID: gateProject, OrgID: testOrg})
+			orgs := fakestore.NewOrgs()
+			orgs.AddMember(testOrg, gateCreator, domain.OrgRoleDeveloper)
+			standing := DeployTokenStanding{Users: users, Instances: instances, Orgs: orgs, Policy: policy}
+			want := name != "the policy denies deploy"
+			canDeploy, err := standing.CreatorCanDeploy(context.Background(), tokens.tokens[gateRawToken])
+			if err != nil || canDeploy != want {
+				t.Fatalf("creator standing = %v, %v; want %v", canDeploy, err, want)
+			}
+			member, err := standing.Standing(context.Background(), gateCreator, gateProject)
+			if err != nil || member.CanDeploy != want {
+				t.Fatalf("member standing = %+v, %v; want %v", member, err, want)
+			}
+		})
 	}
 }
