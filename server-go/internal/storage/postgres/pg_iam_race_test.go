@@ -132,8 +132,9 @@ func raceOnce(env *iamEnv, orgID, person, denier, deleteSQL string, deletesOrg b
 func TestPolicyDeleteNeverDropsAnAttachmentInFlight(t *testing.T) {
 	env := newIAMEnv(t)
 	for round := range 25 {
-		person := env.outsider(fmt.Sprintf("u-del-%d", round))
-		policyID := env.policy(fmt.Sprintf("racer-%d", round), true)
+		person := env.member(fmt.Sprintf("u-del-%d", round), domain.OrgRoleViewer)
+		policyID := env.policy(fmt.Sprintf("racer-%d", round), false)
+		before := len(attachmentsOf(t, env.store, writeOrgID, person))
 		var attachErr, deleteErr error
 		var wg sync.WaitGroup
 		wg.Add(2)
@@ -146,7 +147,7 @@ func TestPolicyDeleteNeverDropsAnAttachmentInFlight(t *testing.T) {
 			deleteErr = env.store.DeletePolicy(env.ctx(), env.policyChange(policyID))
 		}()
 		wg.Wait()
-		held := len(attachmentsOf(t, env.store, writeOrgID, person))
+		held := len(attachmentsOf(t, env.store, writeOrgID, person)) - before
 		switch {
 		case attachErr == nil && (!errors.Is(deleteErr, storage.ErrPolicyAttached) || held != 1):
 			t.Fatalf("round %d: attached, yet delete = %v and %d attachments are held", round, deleteErr, held)
