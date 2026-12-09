@@ -102,6 +102,15 @@ func (k *Key) Allows(bucket string, op Operation) bool {
 	return false
 }
 
+// Permits is Allows where an empty bucket means listing the project's buckets,
+// which needs only the read flag.
+func (k *Key) Permits(bucket string, op Operation) bool {
+	if bucket == "" {
+		return op == OpRead && k.Read
+	}
+	return k.Allows(bucket, op)
+}
+
 func (k *Key) expired(at time.Time) bool {
 	return k.ExpiresAt != nil && !at.Before(*k.ExpiresAt)
 }

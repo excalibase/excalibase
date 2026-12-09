@@ -31,6 +31,8 @@ const (
 	capResourceProjects = "projects"
 	capResourceEmail    = "email"
 	capResourceTriage   = "triage"
+	capResourceS3       = "s3gateway"
+	capActionServe      = "serve"
 	capActionRead       = "read"
 	capActionInfo       = "info"
 	capActionSend       = "send"
@@ -62,6 +64,8 @@ var (
 	// permissions (EXC-370); nothing below it is readable with a capability.
 	permissionDocumentRoute = regexp.MustCompile(`^/api/provision/[^/]+/permissions$`)
 	// triageContextRoute and triageReportRoute are the abuse triage agent's per-review calls (EXC-756).
+	// s3GatewayRoute is one of the S3 gateway's calls (EXC-630).
+	s3GatewayRoute     = regexp.MustCompile(`^/internal/s3gateway/(authorize|buckets|bucket|objects|object)$`)
 	triageContextRoute = regexp.MustCompile(`^/api/admin/triage/reviews/[0-9]+/context$`)
 	triageReportRoute  = regexp.MustCompile(`^/api/admin/triage/reviews/[0-9]+/report$`)
 )
@@ -76,6 +80,9 @@ func RequiredCapability(method, rawPath string) (auth.Capability, bool) {
 	// route is still held to.
 	if method == http.MethodPost && cleaned == emailRelayRoute {
 		return EmailRelayCapability(), true
+	}
+	if method == http.MethodPost && s3GatewayRoute.MatchString(cleaned) {
+		return S3GatewayCapability(), true
 	}
 	// The vault lifecycle calls the bootstrap Job makes (EXC-485).
 	if method == http.MethodPost && cleaned == vaultInitRoute {
@@ -138,6 +145,12 @@ func RequiresServiceTokenManager(method, rawPath string) bool {
 // EmailRelayCapability is the capability POST /internal/email/send demands.
 func EmailRelayCapability() auth.Capability {
 	return auth.Capability{Resource: capResourceEmail, Action: capActionSend}
+}
+
+// S3GatewayCapability is what the S3 gateway's token holds: its calls to the
+// control plane, which answer for one access key at a time.
+func S3GatewayCapability() auth.Capability {
+	return auth.Capability{Resource: capResourceS3, Action: capActionServe}
 }
 
 // TriageReadCapability and TriageWriteCapability are what the abuse triage agent's

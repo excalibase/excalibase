@@ -193,6 +193,8 @@ var darkRoutes = map[features.Feature][]darkProbe{
 		{http.MethodGet, "/api/projects/" + matrixProjectA + "/storage/s3-keys"},
 		{http.MethodPost, "/api/projects/" + matrixProjectA + "/storage/s3-keys"},
 		{http.MethodDelete, "/api/projects/" + matrixProjectA + "/storage/s3-keys/s3k_1"},
+		{http.MethodPost, "/internal/s3gateway/authorize"},
+		{http.MethodPost, "/internal/s3gateway/object"},
 	},
 }
 
@@ -214,6 +216,7 @@ func darkFeatureRouterIn(t *testing.T, mode string, on ...features.Feature) (htt
 		deps.storageHandler = handler.NewStorageHandler(nil, nil)
 		deps.fnHandler = handler.NewFunctionHandler(nil, nil, nil, nil, nil, "")
 		deps.s3KeysHandler = handler.NewS3KeysHandler(policyS3Keys{}, "")
+		deps.s3GatewayHandler = handler.NewS3GatewayHandler(policyGatewayKeys{}, policyGatewayStorage{})
 	})
 	return router, who[callerDeveloper]
 }
