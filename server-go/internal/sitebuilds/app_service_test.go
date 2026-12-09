@@ -317,3 +317,28 @@ func TestAppsWired_ReportsEnableApps(t *testing.T) {
 		t.Error("no service reports wired")
 	}
 }
+
+// outageMembers cannot read the membership store.
+type outageMembers struct{}
+
+func (outageMembers) Standing(context.Context, string, string) (MemberStanding, error) {
+	return MemberStanding{}, errors.New("membership store unavailable")
+}
+
+// A membership read that fails is an error for the caller, never a lost role: the connection stays active
+// and its builds are not cancelled.
+func TestConnector_AMembershipOutageNeitherDeactivatesNorCancels(t *testing.T) {
+	bed := newTestBed(true)
+	bed.connectApp(AppSettings{})
+	bed.service.options.Members = outageMembers{}
+	_, err := bed.service.RebuildApp(context.Background(), testProject, testApp, testUser)
+	if err == nil || errors.Is(err, ErrConnectionInactive) {
+		t.Fatalf("rebuild: err = %v, want a failure to read the role", err)
+	}
+	if len(bed.store.deactivated) != 0 || len(bed.store.cancelled) != 0 {
+		t.Errorf("deactivated %+v, cancelled %+v", bed.store.deactivated, bed.store.cancelled)
+	}
+	if _, err := bed.service.AppConnection(context.Background(), testProject, testApp); err == nil || errors.Is(err, ErrConnectionInactive) {
+		t.Errorf("reading the connection: err = %v, want a failure to read the role", err)
+	}
+}

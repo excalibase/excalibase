@@ -73,6 +73,9 @@ func (h *SiteHandler) listTokens(w http.ResponseWriter, r *http.Request) {
 	listed, err := h.withStanding(r.Context(), tokens)
 	if err != nil {
 		log.Printf("site deploy tokens: %v", err)
+		if writeStoreOutage(w, err) {
+			return
+		}
 		httpError(w, "could not check who may still deploy with these tokens", http.StatusInternalServerError)
 		return
 	}

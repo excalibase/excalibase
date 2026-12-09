@@ -142,6 +142,7 @@ func (h *S3KeysHandler) revoke(w http.ResponseWriter, r *http.Request) {
 func writeS3KeyError(w http.ResponseWriter, op string, err error) {
 	var input *s3keys.InputError
 	switch {
+	case writeStoreOutage(w, err):
 	case errors.As(err, &input):
 		httpError(w, input.Error(), http.StatusBadRequest)
 	case errors.Is(err, s3keys.ErrNotFound):

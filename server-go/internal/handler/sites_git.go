@@ -317,6 +317,7 @@ func siteGitCookie(value string, maxAge int) *http.Cookie {
 func writeSiteGitError(w http.ResponseWriter, err error) {
 	var input *sitebuilds.InputError
 	switch {
+	case writeStoreOutage(w, err):
 	case errors.Is(err, sitebuilds.ErrSingleHost), errors.Is(err, sitebuilds.ErrUnavailable):
 		httpError(w, err.Error(), http.StatusServiceUnavailable)
 	case errors.Is(err, sitebuilds.ErrNotConnected), errors.Is(err, sitebuilds.ErrBuildNotFound):

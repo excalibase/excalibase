@@ -207,6 +207,12 @@ func ResolveProjectAccess(ctx context.Context, user *domain.User, token *domain.
 	return access
 }
 
+// ResolveProjectAccessOrError is ResolveProjectAccess for a caller that acts on "no access" (revokes, deactivates):
+// a store that could not answer is the error, so an outage is never mistaken for a lost role.
+func ResolveProjectAccessOrError(ctx context.Context, user *domain.User, token *domain.AccessToken, projectID string, instStore storage.InstanceStore, orgStore storage.OrgStore) (*ProjectAccess, error) {
+	return resolveProjectAccess(ctx, user, token, projectID, instStore, orgStore, nil)
+}
+
 // AccessOption configures RequireProjectAccess.
 type AccessOption func(*accessConfig)
 
