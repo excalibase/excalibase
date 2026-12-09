@@ -75,21 +75,8 @@ var (
 // request — the gate refuses it outright.
 func RequiredCapability(method, rawPath string) (auth.Capability, bool) {
 	cleaned := normalizePath(rawPath)
-	// The one write a capability token may make: relaying a transactional
-	// email. Checked before the read-only guard below, which every other
-	// route is still held to.
-	if method == http.MethodPost && cleaned == emailRelayRoute {
-		return EmailRelayCapability(), true
-	}
-	if method == http.MethodPost && s3GatewayRoute.MatchString(cleaned) {
-		return S3GatewayCapability(), true
-	}
-	// The vault lifecycle calls the bootstrap Job makes (EXC-485).
-	if method == http.MethodPost && cleaned == vaultInitRoute {
-		return auth.VaultInitCapability(), true
-	}
-	if method == http.MethodPost && cleaned == vaultUnsealRoute {
-		return auth.VaultUnsealCapability(), true
+	if want, ok := writeCapability(method, cleaned); ok {
+		return want, true
 	}
 	if want, ok := triageCapability(method, cleaned); ok {
 		return want, true
@@ -111,6 +98,26 @@ func RequiredCapability(method, rawPath string) (auth.Capability, bool) {
 	}
 	if m := serviceAccountTokensRoute.FindStringSubmatch(cleaned); m != nil {
 		return auth.ManageServiceTokensCapability(m[1]), true
+	}
+	return auth.Capability{}, false
+}
+
+// writeCapability names the few writes a capability token may make: relaying a transactional email, the S3
+// gateway's calls, and the vault lifecycle calls the bootstrap Job makes (EXC-485). They are checked before the
+// read-only guard every other route is held to.
+func writeCapability(method, cleaned string) (auth.Capability, bool) {
+	if method != http.MethodPost {
+		return auth.Capability{}, false
+	}
+	switch {
+	case cleaned == emailRelayRoute:
+		return EmailRelayCapability(), true
+	case s3GatewayRoute.MatchString(cleaned):
+		return S3GatewayCapability(), true
+	case cleaned == vaultInitRoute:
+		return auth.VaultInitCapability(), true
+	case cleaned == vaultUnsealRoute:
+		return auth.VaultUnsealCapability(), true
 	}
 	return auth.Capability{}, false
 }

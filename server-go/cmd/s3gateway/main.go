@@ -129,7 +129,7 @@ func run(ctx context.Context, getenv func(string) string, listen func(network, a
 		return err
 	case <-ctx.Done():
 	}
-	stopCtx, cancel := context.WithTimeout(context.Background(), shutdownGrace)
+	stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownGrace)
 	defer cancel()
 	return server.Shutdown(stopCtx)
 }

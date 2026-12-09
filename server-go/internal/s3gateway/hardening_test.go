@@ -61,7 +61,7 @@ func TestTwoHundredBadSignaturesNamingAKeyFromManyNetworksDoNotStopItsOwner(t *t
 	g.seed()
 	for i := 0; i < 200; i++ {
 		network := "10." + string(rune('0'+i/100)) + "." + string(rune('0'+i/10%10)) + "." + string(rune('0'+i%10))
-		if got := g.statusFrom(t, network, readKeyID, "wrong"); got == http.StatusOK {
+		if g.statusFrom(t, network, readKeyID, "wrong") == http.StatusOK {
 			t.Fatalf("a bad signature was accepted from %s", network)
 		}
 	}

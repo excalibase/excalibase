@@ -19,7 +19,7 @@ func slowDown(message string) *sigv4.Error {
 	return &sigv4.Error{Status: http.StatusServiceUnavailable, Code: codeSlowDown, Message: message}
 }
 
-const s3Namespace = "http://s3.amazonaws.com/doc/2006-03-01/"
+const s3Namespace = "http://s3.amazonaws.com/doc/2006-03-01/" // NOSONAR: S3's XML namespace is this exact URI; nothing is fetched
 
 type errorBody struct {
 	XMLName   xml.Name `xml:"Error"`
