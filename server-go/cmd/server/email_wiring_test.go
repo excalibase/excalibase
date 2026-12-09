@@ -11,7 +11,7 @@ import (
 // refuses stops the boot instead of degrading every sign-up to a 503.
 func TestBuildSMTPSender(t *testing.T) {
 	sender, err := buildSMTPSender(config.AppConfig{
-		EmailProvider: "smtp", SMTPHost: "mail.internal", EmailFromAddress: "noreply@self.test",
+		EmailProvider: "smtp", SMTPHost: "mail.internal", SMTPFrom: config.EmailFrom{Address: "noreply@self.test"},
 	})
 	if err != nil {
 		t.Fatalf("buildSMTPSender: %v", err)
@@ -21,12 +21,12 @@ func TestBuildSMTPSender(t *testing.T) {
 	}
 
 	if _, err := buildSMTPSender(config.AppConfig{
-		EmailProvider: "smtp", SMTPHost: "mail.internal", EmailFromAddress: "noreply@self.test", SMTPTLS: "sometimes",
+		EmailProvider: "smtp", SMTPHost: "mail.internal", SMTPFrom: config.EmailFrom{Address: "noreply@self.test"}, SMTPTLS: "sometimes",
 	}); err == nil {
 		t.Error("an unknown SMTP_TLS mode was accepted")
 	}
 	if _, err := buildSMTPSender(config.AppConfig{
-		EmailProvider: "smtp", SMTPHost: "mail.internal", EmailFromAddress: "noreply@self.test",
+		EmailProvider: "smtp", SMTPHost: "mail.internal", SMTPFrom: config.EmailFrom{Address: "noreply@self.test"},
 		SMTPTLS: "none", SMTPUsername: "u", SMTPPassword: "p",
 	}); err == nil {
 		t.Error("credentials over a plain connection were accepted")
