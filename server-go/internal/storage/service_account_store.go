@@ -10,21 +10,37 @@ import (
 
 // Refusals of the service account store.
 var (
-	ErrServiceAccountNotFound  = errors.New("service account not found")
-	ErrServiceAccountNameTaken = errors.New("a service account with this name exists in the organization")
-	ErrServiceAccountName      = errors.New("a service account name is a lowercase slug of 2 to 40 characters")
-	ErrServiceAccountLimit     = errors.New("the organization holds the most service accounts it may")
-	ErrServiceAccountDisabled  = errors.New("the service account is disabled")
-	ErrServiceAccountKeyLimit  = errors.New("the service account holds the most active keys it may")
-	ErrServiceAccountKeyShape  = errors.New("a service account key needs an EXSK key id, a secret digest and a future expiry")
-	ErrServiceAccountKeyGone   = errors.New("service account key not found")
+	ErrServiceAccountNotFound    = errors.New("service account not found")
+	ErrServiceAccountNameTaken   = errors.New("a service account with this name exists in the organization")
+	ErrServiceAccountName        = errors.New("a service account name is a lowercase slug of 2 to 40 characters")
+	ErrServiceAccountLimit       = errors.New("the organization holds the most service accounts it may")
+	ErrServiceAccountDisabled    = errors.New("the service account is disabled")
+	ErrServiceAccountKeyLimit    = errors.New("the service account holds the most active keys it may")
+	ErrServiceAccountKeyShape    = errors.New("a service account key needs an EXSK key id, a secret digest and a future expiry")
+	ErrServiceAccountKeyLifetime = errors.New("a service account key may not outlive the longest lifetime the platform allows")
+	ErrServiceAccountKeyGone     = errors.New("service account key not found")
 )
 
 // Limits of one organisation and one service account.
 const (
 	MaxServiceAccountsPerOrg       = 25
 	MaxActiveKeysPerServiceAccount = 2
+	// MaxServiceAccountKeyLifetime is the longest a key may live from the moment it is created, the longest a
+	// personal token may live too (EXC-444 gives no figure for service account keys).
+	MaxServiceAccountKeyLifetime = 365 * 24 * time.Hour
 )
+
+// CheckServiceAccountKeyExpiry refuses an expiry that is missing, already past, or later than now plus
+// MaxServiceAccountKeyLifetime. An expiry exactly at the cap is allowed.
+func CheckServiceAccountKeyExpiry(now, expiresAt time.Time) error {
+	switch {
+	case expiresAt.IsZero() || !expiresAt.After(now):
+		return ErrServiceAccountKeyShape
+	case expiresAt.After(now.Add(MaxServiceAccountKeyLifetime)):
+		return ErrServiceAccountKeyLifetime
+	}
+	return nil
+}
 
 // ServiceAccountDraft is a new service account. CreatedBy is the person acting, if any.
 type ServiceAccountDraft struct {
@@ -51,10 +67,16 @@ type ServiceAccountKeyDraft struct {
 type ServiceAccountStore interface {
 	CreateServiceAccount(ctx context.Context, draft ServiceAccountDraft) (*domain.ServiceAccount, error)
 	ListServiceAccounts(ctx context.Context, orgID string) ([]*domain.ServiceAccount, error)
-	DisableServiceAccount(ctx context.Context, orgID, accountID string, at time.Time) error
+	// DisableServiceAccount and EnableServiceAccount judge the acting person inside the transaction, on the
+	// right they hold now (iam:UpdateMember), under the locks every IAM write takes in the same order. An
+	// actor without it is refused with ErrActorNotAllowed. Disabling twice keeps the first time; enabling an
+	// enabled account is not an error.
+	DisableServiceAccount(ctx context.Context, orgID, accountID, actorID string, at time.Time) error
+	EnableServiceAccount(ctx context.Context, orgID, accountID, actorID string) error
 	DeleteServiceAccount(ctx context.Context, orgID, accountID string) error
 
-	// CreateServiceAccountKey refuses a disabled account and a third active key.
+	// CreateServiceAccountKey, which a rotation also goes through, refuses a disabled account, a third active
+	// key and an expiry CheckServiceAccountKeyExpiry refuses.
 	CreateServiceAccountKey(ctx context.Context, draft ServiceAccountKeyDraft) (*domain.ServiceAccountKey, error)
 	ListServiceAccountKeys(ctx context.Context, orgID, accountID string) ([]*domain.ServiceAccountKey, error)
 	// RevokeServiceAccountKey keeps the row; revoking twice is not an error.

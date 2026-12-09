@@ -66,10 +66,10 @@ func TestServiceAccountCreateListDisableDelete(t *testing.T) {
 		t.Fatalf("list = %+v, %v", listed, err)
 	}
 
-	if err := store.DisableServiceAccount(ctx, "org-other", idB, time.Now()); !errors.Is(err, storage.ErrServiceAccountNotFound) {
+	if err := store.DisableServiceAccount(ctx, "org-other", idB, owner, time.Now()); !errors.Is(err, storage.ErrServiceAccountNotFound) {
 		t.Fatalf("disable through another org: %v", err)
 	}
-	if err := store.DisableServiceAccount(ctx, "org-sa", idB, time.Now()); err != nil {
+	if err := store.DisableServiceAccount(ctx, "org-sa", idB, owner, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if listed, _ = store.ListServiceAccounts(ctx, "org-sa"); listed[1].DisabledAt == nil {
@@ -151,7 +151,7 @@ func TestServiceAccountKeySlotsFreeWhenRevokedOrDisabled(t *testing.T) {
 	if _, err := seedKey(t, store, "org-slots", accountID, inOneHour()); err != nil {
 		t.Fatalf("a revoked key must free its slot: %v", err)
 	}
-	if err := store.DisableServiceAccount(ctx, "org-slots", accountID, time.Now()); err != nil {
+	if err := store.DisableServiceAccount(ctx, "org-slots", accountID, owner, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := seedKey(t, store, "org-slots", accountID, inOneHour()); !errors.Is(err, storage.ErrServiceAccountDisabled) {
@@ -320,7 +320,7 @@ func TestDisabledServiceAccountKeyIsRefused(t *testing.T) {
 	seedOrgWithOwner(t, store, "org-dis", owner)
 	accountID := seedServiceAccount(t, store, "org-dis", "ci")
 	key, _ := seedKey(t, store, "org-dis", accountID, inOneHour())
-	if err := store.DisableServiceAccount(ctx, "org-dis", accountID, time.Now()); err != nil {
+	if err := store.DisableServiceAccount(ctx, "org-dis", accountID, owner, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := auth.VerifyServiceAccountKey(ctx, store, nil, noAddr, key.Raw, time.Now()); !errors.Is(err, auth.ErrServiceAccountInactive) {

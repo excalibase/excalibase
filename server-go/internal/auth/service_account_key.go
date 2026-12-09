@@ -119,6 +119,7 @@ func VerifyServiceAccountKeyRecorded(ctx context.Context, lookup ServiceAccountK
 	case key.AccountDisabled || key.OrgSuspended:
 		return nil, ErrServiceAccountInactive
 	}
+	recordServiceAccountKeyUse(ctx, lookup, key, now)
 	return &ServiceAccountIdentity{AccountID: key.ServiceAccountID, OrgID: key.OrgID, KeyID: key.KeyID}, nil
 }
 

@@ -180,7 +180,7 @@ func TestServiceAccountDenyAndDisableThroughTheRealStore(t *testing.T) {
 	if code, _ := w.get("/api/projects/" + projectA + "/services"); code != http.StatusForbidden {
 		t.Fatalf("a deny beside an allow: %d, want 403", code)
 	}
-	if err := w.store.DisableServiceAccount(context.Background(), pgOrgA, w.accountID, time.Now()); err != nil {
+	if err := w.store.DisableServiceAccount(context.Background(), pgOrgA, w.accountID, w.owner, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if code, _ := w.get("/api/projects/" + projectA + "/services"); code != http.StatusUnauthorized {

@@ -24,6 +24,7 @@ const (
 	insertServiceAccountSQL   = `INSERT INTO service_accounts (id, org_id, name, created_by, created_at) VALUES ($1, $2, $3, $4, $5)`
 	listServiceAccountsSQL    = `SELECT id, org_id, name, disabled_at, created_by, created_at FROM service_accounts WHERE org_id = $1 ORDER BY name`
 	disableServiceAccountSQL  = `UPDATE service_accounts SET disabled_at = COALESCE(disabled_at, $3) WHERE id = $1 AND org_id = $2`
+	enableServiceAccountSQL   = `UPDATE service_accounts SET disabled_at = NULL WHERE id = $1 AND org_id = $2`
 	deleteServiceAccountSQL   = `DELETE FROM service_accounts WHERE id = $1 AND org_id = $2`
 	serviceAccountOrgLockStem = "org/"
 	serviceAccountKeyLockStem = "key/"
@@ -84,12 +85,6 @@ func (s *Store) ListServiceAccounts(ctx context.Context, orgID string) ([]*domai
 		accounts = append(accounts, account)
 	}
 	return accounts, rows.Err()
-}
-
-// DisableServiceAccount stops the account's keys from authenticating. Disabling twice keeps the first time.
-func (s *Store) DisableServiceAccount(ctx context.Context, orgID, accountID string, at time.Time) error {
-	result, err := s.db.ExecContext(ctx, disableServiceAccountSQL, accountID, orgID, at.UTC())
-	return requireOneServiceAccount(result, err)
 }
 
 // DeleteServiceAccount removes the account and its keys.
