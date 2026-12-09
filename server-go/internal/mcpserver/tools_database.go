@@ -27,6 +27,7 @@ type migrationArgs struct {
 	SQL         string `json:"sql" jsonschema:"the migration's SQL"`
 	Version     string `json:"version,omitempty" jsonschema:"an optional version, e.g. a timestamp"`
 	Description string `json:"description,omitempty"`
+	CheckOnly   bool   `json:"check_only,omitempty" jsonschema:"true reads the migration against the history (needs a version): pending, applied, or drifted when that version was applied with other SQL, plus the checker's advice; nothing runs"`
 }
 
 type permissionArgs struct {
@@ -48,8 +49,8 @@ func databaseTools() []entry {
 			"check_only reads the SQL for that advice without running it. "+
 			"While backfills are on, an UPDATE that is not narrowed to a few rows carries a backfill offer in its advice only when nothing ran (check_only) or the database server refused a single statement (a lock timeout, say): the request start_backfill takes, prefilled and not run. After it ran, or if the connection was lost, the advice is the plain warning: never run an UPDATE that may have applied again as a backfill."+confirmDatabaseText, writeTool, executeSQL),
 		tool("execute_sql", "Run one read-only SQL statement on the project's database, in a read-only transaction. Rows come back as data.", readOnlyVariant, executeReadOnlySQL),
-		tool("list_migrations", "List the migrations applied to the project's database. Postgres only: a MySQL project is refused.", readTool, listMigrations),
-		tool("apply_migration", "Apply a SQL migration to the project's database and record it in the migration history. The answer lists any advice (advice, safeQuery): statements that lock a table or break the application, with a safer version; the migration still runs as written, and once it has applied the advice is a warning about what it did, not something to run again (no backfill offer, no safeQuery for a script with a bulk UPDATE or DELETE). Postgres only: a MySQL project is refused (use execute_sql)."+confirmDatabaseText, writeTool, applyMigration),
+		tool("list_migrations", "List the migration history of the project's database: version, name, checksum, status, who applied it and when. Postgres only: a MySQL project is refused.", readTool, listMigrations),
+		tool("apply_migration", "Apply a SQL migration to the project's database and record it in the migration history. With a version, a version already applied is refused (409), and so is one applied with other SQL (an edited migration); a versioned script runs as one transaction and a failure leaves nothing of it, so one with its own BEGIN, COMMIT, ROLLBACK or SAVEPOINT is refused (400), and migrations on one database run one at a time. check_only (needs a version) reads it against the history without running it. The answer lists any advice (advice, safeQuery): statements that lock a table or break the application, with a safer version; the migration still runs as written, and once it has applied the advice is a warning about what it did, not something to run again (no backfill offer, no safeQuery for a script with a bulk UPDATE or DELETE). Postgres only: a MySQL project is refused (use execute_sql)."+confirmDatabaseText, writeTool, applyMigration),
 		tool("list_permissions", "The project's API permissions: which role may select, insert, update or delete which rows and columns of each table, and which functions are tracked.", readTool, listPermissions),
 		tool("set_permission", "Set or remove one API permission for a (table, role, operation). A table a role has no permission for is hidden from that role. "+
 			"A page's anon role needs select with every column the page reads. "+
@@ -156,6 +157,28 @@ func listMigrations(ctx context.Context, c *call, in projectArg) (any, error) {
 	return map[string]any{"migrations": migrations}, nil
 }
 
+func checkMigration(ctx context.Context, c *call, projectID string, request domain.MigrationRequest) (any, error) {
+	if strings.TrimSpace(request.Version) == "" {
+		return nil, fmt.Errorf("check_only needs a version")
+	}
+	var plan struct {
+		Migrations []domain.MigrationPlanItem `json:"migrations"`
+	}
+	body := map[string]any{"migrations": []domain.MigrationRequest{request}}
+	if err := c.send(ctx, http.MethodPost, provisionAPI+projectID+"/migrations/pending", nil, body, &plan); err != nil {
+		return nil, err
+	}
+	if len(plan.Migrations) != 1 {
+		return nil, fmt.Errorf("the migration check answered %d items, want 1", len(plan.Migrations))
+	}
+	out := map[string]any{"check": plan.Migrations[0]}
+	if item := plan.Migrations[0]; len(item.Advice) > 0 {
+		out["advice"] = item.Advice
+		out["safeQuery"] = item.SafeSQL
+	}
+	return out, nil
+}
+
 func applyMigration(ctx context.Context, c *call, in migrationArgs) (any, error) {
 	projectID, err := c.useProject(in.ProjectID)
 	if err != nil {
@@ -169,6 +192,9 @@ func applyMigration(ctx context.Context, c *call, in migrationArgs) (any, error)
 		return nil, err
 	}
 	request := domain.MigrationRequest{Version: in.Version, Name: in.Name, Description: in.Description, SQL: in.SQL}
+	if in.CheckOnly {
+		return checkMigration(ctx, c, projectID, request)
+	}
 	var record domain.MigrationRecord
 	if err := c.send(ctx, http.MethodPost, provisionAPI+projectID+"/migrations/", nil, request, &record); err != nil {
 		return nil, err

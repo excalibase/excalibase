@@ -539,6 +539,7 @@ type MigrationRecord struct {
 	ExecutionTimeMs int64    `json:"executionTimeMs"`
 	ErrorMessage    string   `json:"errorMessage,omitempty"`
 	Checksum        string   `json:"checksum,omitempty"`
+	AppliedBy       string   `json:"appliedBy,omitempty"`
 	Output          string   `json:"output,omitempty"`
 	// Guide explains the failure when a lock timeout stopped the migration.
 	Guide string `json:"guide,omitempty"`
@@ -554,6 +555,28 @@ type MigrationRequest struct {
 	Name        string `json:"name,omitempty"`
 	Description string `json:"description,omitempty"`
 	SQL         string `json:"sql"`
+	// AppliedBy is the caller, set by the handler from the session, never read from the body.
+	AppliedBy string `json:"-"`
+}
+
+// Migration plan states: where a versioned migration stands against the project's history.
+const (
+	MigrationPending = "pending"
+	MigrationApplied = "applied"
+	MigrationDrifted = "drifted"
+)
+
+// MigrationPlanItem is one candidate migration read against the history. Nothing ran: Advice is what the
+// checker reads in a pending one, and a drifted one holds the checksum it was applied with.
+type MigrationPlanItem struct {
+	Version         string                   `json:"version"`
+	Name            string                   `json:"name,omitempty"`
+	Checksum        string                   `json:"checksum"`
+	State           string                   `json:"state"`
+	AppliedChecksum string                   `json:"appliedChecksum,omitempty"`
+	AppliedAt       *UTCTime                 `json:"appliedAt,omitempty"`
+	Advice          []migrationcheck.Finding `json:"advice,omitempty"`
+	SafeSQL         string                   `json:"safeSql,omitempty"`
 }
 
 // --- Setup ---

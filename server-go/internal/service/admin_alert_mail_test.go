@@ -24,7 +24,9 @@ type allUsers struct {
 
 func (a allUsers) FindAllUsers(context.Context) ([]*domain.User, error) { return a.users, nil }
 
-func (a allUsers) HasHumanUser(context.Context) (bool, error) { return len(domain.HumanUsers(a.users)) > 0, nil }
+func (a allUsers) HasHumanUser(context.Context) (bool, error) {
+	return len(domain.HumanUsers(a.users)) > 0, nil
+}
 
 func TestPlatformAdminEmails_HumanAdminsWithAVerifiedAddressOnly(t *testing.T) {
 	verified := time.Now()

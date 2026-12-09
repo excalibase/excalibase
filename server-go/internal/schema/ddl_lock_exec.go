@@ -79,7 +79,7 @@ func (p LockPolicy) postgresLockSetting(script string) (string, bool) {
 	if setsOwnPostgresLockTimeout(script) {
 		return "", false
 	}
-	if isSingleConcurrentStatement(script) {
+	if IsSingleConcurrentStatement(script) {
 		return "SET lock_timeout = 0", true
 	}
 	return fmt.Sprintf("SET lock_timeout = %d", p.postgresLockMillis()), true

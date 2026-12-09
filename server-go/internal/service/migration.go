@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -19,12 +18,15 @@ import (
 )
 
 type MigrationService struct {
-	store     storage.InstanceStore
-	vault     vaultclient.VaultClient
-	history   *MigrationHistory
-	overrides dsnOverrides
-	now       func() time.Time
-	locks     schema.LockPolicy
+	store         storage.InstanceStore
+	vault         vaultclient.VaultClient
+	history       *MigrationHistory
+	overrides     dsnOverrides
+	now           func() time.Time
+	queueWait     time.Duration
+	recordBackoff time.Duration
+	recordTimeout time.Duration
+	locks         schema.LockPolicy
 	// offersBackfill says whether the batched backfill is on, so advice only offers what can be used (EXC-973); optional.
 	offersBackfill func() bool
 }
@@ -49,11 +51,14 @@ type dsnOverrides struct {
 
 func NewMigrationService(store storage.InstanceStore, vault vaultclient.VaultClient, history *MigrationHistory) *MigrationService {
 	return &MigrationService{
-		store:   store,
-		vault:   vault,
-		history: history,
-		now:     time.Now,
-		locks:   schema.DefaultLockPolicy(),
+		store:         store,
+		vault:         vault,
+		history:       history,
+		now:           time.Now,
+		queueWait:     migrationQueueWait,
+		recordBackoff: recordWait,
+		recordTimeout: recordAttemptTimeout,
+		locks:         schema.DefaultLockPolicy(),
 		overrides: dsnOverrides{
 			host:    os.Getenv("SCHEMA_DB_HOST"),
 			port:    os.Getenv("SCHEMA_DB_PORT"),
@@ -104,10 +109,21 @@ func (s *MigrationService) openTenantDB(inst *domain.DatabaseInstance) (*sql.DB,
 	return db, nil
 }
 
+// ApplyMigration runs a migration and records the attempt. A versioned one is refused, running nothing, when its
+// version is already applied (ErrMigrationApplied) or was applied with other SQL (ErrMigrationDrift); a failed run is
+// rolled back by the database and kept as a FAILED record, which holds no version.
 func (s *MigrationService) ApplyMigration(ctx context.Context, projectID string, req domain.MigrationRequest) (*domain.MigrationRecord, error) {
+	version, err := normalizeVersion(req.Version)
+	if err != nil {
+		return nil, err
+	}
+	req.Version = version
+	if err := refuseUnsafeScript(req.Version, req.SQL); err != nil {
+		return nil, err
+	}
 	inst, err := s.store.FindByProjectID(projectID)
 	if err != nil || inst == nil {
-		return nil, fmt.Errorf("project not found: %s", projectID)
+		return nil, fmt.Errorf(errProjectNotFoundFmt, projectID)
 	}
 
 	db, err := s.openTenantDB(inst)
@@ -116,19 +132,29 @@ func (s *MigrationService) ApplyMigration(ctx context.Context, projectID string,
 	}
 	defer db.Close()
 
+	release, lockErr := s.lockMigrations(ctx, db)
+	if errors.Is(lockErr, ErrMigrationBusy) {
+		return nil, lockErr
+	}
+	if lockErr == nil {
+		defer release()
+		if err := s.refuseRepeat(ctx, projectID, req); err != nil {
+			return nil, err
+		}
+	}
+
 	now := s.now()
 	advice, safeSQL := migrationAdvice(inst.DBType, req.SQL, s.backfillOffered())
 
 	start := time.Now()
-	// Runs as excalibase_app (non-superuser). lib/pq sends the whole SQL as a
-	// simple query, so multi-statement migrations execute together, and wait
-	// for locks as SQL run from Studio does (EXC-934).
-	_, execErr := s.locks.ExecPostgres(ctx, db, req.SQL)
+	execErr := lockErr
+	if execErr == nil {
+		// Runs as excalibase_app (non-superuser). lib/pq sends the whole SQL as a simple query, so a
+		// multi-statement migration is one implicit transaction, and waits for locks as SQL run from Studio does (EXC-934).
+		_, execErr = s.execScript(ctx, db, req)
+	}
 	elapsed := time.Since(start).Milliseconds()
 	advice, safeSQL = finalAdvice(ctx, inst.DBType, req.SQL, advice, execErr)
-
-	// Display-only fingerprint (truncated SHA-256), not a security control.
-	checksum := fmt.Sprintf("%x", sha256.Sum256([]byte(req.SQL)))[:8]
 
 	record := &domain.MigrationRecord{
 		ProjectID:       projectID,
@@ -137,31 +163,82 @@ func (s *MigrationService) ApplyMigration(ctx context.Context, projectID string,
 		Description:     req.Description,
 		SQL:             req.SQL,
 		ExecutionTimeMs: elapsed,
-		Checksum:        checksum,
+		Checksum:        migrationChecksum(req.SQL),
+		AppliedBy:       req.AppliedBy,
 		Advice:          advice,
 		SafeSQL:         safeSQL,
 	}
+	settleRecord(record, execErr, now)
 
-	ft := &domain.UTCTime{Time: now}
-	if execErr != nil {
-		record.Status = "FAILED"
-		record.ErrorMessage = execErr.Error()
-		record.Output = execErr.Error()
-		var busy *schema.LockBusyError
-		if errors.As(execErr, &busy) {
-			record.Guide = busy.Guide
+	if err := s.recordWithRetry(ctx, now, record); err != nil {
+		log.Printf("ERROR: migration %q of %s ran (%s) but its record was not saved: %v", req.Version, projectID, record.Status, err)
+		if record.Status == migrationStatusApplied {
+			return nil, NotRecordedError(req.Version, record.Checksum)
 		}
-	} else {
-		record.Status = "APPLIED"
-		record.Output = "ok"
-		record.AppliedAt = ft
-	}
-
-	if err := s.history.Record(ctx, now, record); err != nil {
-		log.Printf("WARN: migration record for %s not saved: %v", projectID, err)
 	}
 
 	return record, nil
+}
+
+// recordWithRetry saves the record on a context the caller cannot cancel, a few times with a growing wait, each
+// attempt within its own timeout: it runs under the migration lock, and a migration that ran must not be left out of
+// the history. A retry keeps the id of the attempt before it, so a save whose reply was lost is not written twice.
+func (s *MigrationService) recordWithRetry(ctx context.Context, now time.Time, record *domain.MigrationRecord) error {
+	detached := context.WithoutCancel(ctx)
+	wait := s.recordBackoff
+	var err error
+	for attempt := 0; attempt < recordAttempts; attempt++ {
+		err = s.recordOnce(detached, now, record)
+		if err == nil {
+			return nil
+		}
+		time.Sleep(wait)
+		wait *= 2
+	}
+	record.ID = ""
+	return err
+}
+
+func (s *MigrationService) recordOnce(detached context.Context, now time.Time, record *domain.MigrationRecord) error {
+	attemptCtx, cancel := context.WithTimeout(detached, s.recordTimeout)
+	defer cancel()
+	return s.history.Record(attemptCtx, now, record)
+}
+
+func settleRecord(record *domain.MigrationRecord, execErr error, now time.Time) {
+	if execErr == nil {
+		record.Status = migrationStatusApplied
+		record.Output = "ok"
+		record.AppliedAt = &domain.UTCTime{Time: now}
+		return
+	}
+	record.Status = migrationStatusFailed
+	record.ErrorMessage = execErr.Error()
+	record.Output = execErr.Error()
+	var busy *schema.LockBusyError
+	if errors.As(execErr, &busy) {
+		record.Guide = busy.Guide
+	}
+}
+
+// execScript runs a versioned script as one transaction, so a failure leaves nothing and its version stays free;
+// an unversioned one runs as it always has.
+func (s *MigrationService) execScript(ctx context.Context, db *sql.DB, req domain.MigrationRequest) (int64, error) {
+	if req.Version != "" && !schema.IsSingleConcurrentStatement(req.SQL) {
+		return s.locks.ExecPostgresAtomic(ctx, db, req.SQL)
+	}
+	return s.locks.ExecPostgres(ctx, db, req.SQL)
+}
+
+func (s *MigrationService) refuseRepeat(ctx context.Context, projectID string, req domain.MigrationRequest) error {
+	if req.Version == "" {
+		return nil
+	}
+	history, err := s.history.List(ctx, projectID)
+	if err != nil {
+		return err
+	}
+	return refuseRepeat(history, req)
 }
 
 // finalAdvice is the advice and script to hand back once the migration has run. Advice read before it ran may offer
@@ -198,4 +275,10 @@ func migrationAdvice(dbType domain.DatabaseType, sql string, offerBackfill bool)
 
 func (s *MigrationService) ListMigrations(ctx context.Context, projectID string) ([]domain.MigrationRecord, error) {
 	return s.history.List(ctx, projectID)
+}
+
+// NotRecordedError says a migration ran and its record was lost. The warning and the checksum come before the
+// version, so a cut of the message at the handler's limit takes only the end of the version.
+func NotRecordedError(version, checksum string) error {
+	return fmt.Errorf("%w: do not run it again; checksum %s; version %q", ErrMigrationNotRecorded, checksum, version)
 }
