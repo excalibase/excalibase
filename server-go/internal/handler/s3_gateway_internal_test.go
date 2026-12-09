@@ -318,3 +318,18 @@ func TestS3GatewayCalls_ListGrantsBindThePrefixAndBucketGrantsTheirOperation(t *
 		t.Fatalf("a grant for an operation that is not a bucket call: %d", status)
 	}
 }
+
+// Without a grant, a key the bucket list leaves out answers exactly as one that covers the bucket.
+func TestS3GatewayCalls_WithoutAGrantABucketTheKeyLeavesOutLooksTheSame(t *testing.T) {
+	rig := newGatewayRig()
+	rig.identity.key.Buckets = []string{"photos"}
+	ask := func(bucket string) (int, string) {
+		status, raw := rig.call(wire.Object, wire.ObjectRequest{AccessKeyID: "EXS3KEY", Grant: "", Bucket: bucket, Key: "a.txt"})
+		return status, string(raw)
+	}
+	coveredStatus, covered := ask("photos")
+	outsideStatus, outside := ask("backups")
+	if coveredStatus != outsideStatus || covered != outside {
+		t.Fatalf("covered %d %s, outside %d %s", coveredStatus, covered, outsideStatus, outside)
+	}
+}

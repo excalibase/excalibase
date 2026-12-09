@@ -149,6 +149,10 @@ func grantSubject(request s3op.Request, query url.Values) string {
 // token alone, or a guessed key id, learns nothing.
 func (h *S3GatewayHandler) admit(ctx context.Context, want wire.GrantClaims, grant string, ops ...string) (*s3keys.Key, error) {
 	key, grantKey, err := h.keys.Access(ctx, want.KeyID, want.Bucket, s3keys.OpRead)
+	if errors.Is(err, s3keys.ErrNotPermitted) {
+		// Without a valid grant, what a key covers stays as unknown as whether the key exists.
+		return nil, sigv4.ErrDenied
+	}
 	if err != nil {
 		return nil, err
 	}
