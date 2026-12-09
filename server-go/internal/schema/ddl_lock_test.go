@@ -292,6 +292,9 @@ func TestPostgresLockSetting(t *testing.T) {
 		{"REINDEX (CONCURRENTLY, CONCURRENTLY/**/false) INDEX i", "SET lock_timeout = 300", true},
 		{`REINDEX (CONCURRENTLY, "concurrently" false) INDEX i`, "SET lock_timeout = 300", true},
 		{"REINDEX (VERBOSE, CONCURRENTLY) INDEX i", "SET lock_timeout = 0", true},
+		// A "--" inside a quoted name is not a comment: the ALTER after it keeps the limit.
+		{`REFRESH MATERIALIZED VIEW CONCURRENTLY "mv--x"; ALTER TABLE big ADD COLUMN c int`, "SET lock_timeout = 300", true},
+		{`CREATE INDEX CONCURRENTLY "i--x" ON t (c); ALTER TABLE t ADD COLUMN d int`, "SET lock_timeout = 300", true},
 	}
 	for _, tc := range cases {
 		got, set := policy.postgresLockSetting(tc.script)
