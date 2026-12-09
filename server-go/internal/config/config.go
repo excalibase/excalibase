@@ -125,8 +125,9 @@ type AppConfig struct {
 	// SES + R2 are read directly from K8s secrets at startup; see main.go.
 	// We only carry the public-facing knobs (URLs, default From) in config
 	// so per-deployment overrides don't require touching the secret.
-	EmailFromAddress string
-	EmailFromName    string
+	EmailFromAddress              string
+	EmailFromName                 string
+	SESFrom, ResendFrom, SMTPFrom EmailFrom
 	// SupportEmail is where a suspended account holder appeals; AcceptableUseURL
 	// is the policy page their mail links to, one anchor per rule (EXC-841).
 	SupportEmail     string
@@ -607,6 +608,7 @@ func (c AppConfig) validateScheduler() error {
 
 func Load() AppConfig {
 	cfg := load()
+	loadEmailFrom(&cfg)
 	cfg.Behaviour, cfg.BehaviourErr = loadBehaviour()
 	cfg.StuckRetryAfter = envDuration("EXCALIBASE_STUCK_RETRY_AFTER", stuckRetryAfter(cfg.PauseTimeout))
 	cfg.SelfHealAlertAfter = envInt("EXCALIBASE_SELFHEAL_ALERT_AFTER", 5)
@@ -713,8 +715,6 @@ func load() AppConfig {
 		ProjectNamespaceRole:           os.Getenv("PROJECT_NAMESPACE_ROLE"),
 		ProvisioningServiceAccount:     os.Getenv("PROVISIONING_SERVICE_ACCOUNT"),
 		PodNamespace:                   os.Getenv("POD_NAMESPACE"),
-		EmailFromAddress:               envOr("EMAIL_FROM", "noreply@excalibase.io"),
-		EmailFromName:                  envOr("EMAIL_FROM_NAME", "Excalibase"),
 		SupportEmail:                   envOr("SUPPORT_EMAIL", "support@excalibase.io"),
 		AcceptableUseURL:               envOr("ACCEPTABLE_USE_URL", "https://excalibase.io/acceptable-use"),
 		EmailProductName:               envOr("EMAIL_PRODUCT_NAME", "Excalibase"),

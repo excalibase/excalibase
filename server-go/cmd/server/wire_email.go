@@ -48,11 +48,6 @@ func mountEmailRoutes(r *chi.Mux, d *handlerDeps) {
 	})
 }
 
-const (
-	envEmailFromAddress = "EMAIL_FROM_ADDRESS"
-	envEmailFromName    = "EMAIL_FROM_NAME"
-)
-
 // buildEmailSender picks the email provider from EMAIL_PROVIDER env.
 // Supported values: "ses" (default — back-compat), "resend", "smtp", "noop".
 // Falls back to noop on unrecognised values or missing creds so the
@@ -98,8 +93,7 @@ func buildSESSender(cfg config.AppConfig) email.Sender {
 	if region == "" {
 		region = "us-east-1"
 	}
-	from := envOr("SES_FROM_ADDRESS", envOr(envEmailFromAddress, cfg.EmailFromAddress))
-	fromName := envOr("SES_FROM_NAME", envOr(envEmailFromName, cfg.EmailFromName))
+	from, fromName := cfg.SESFrom.Address, cfg.SESFrom.Name
 	sender, err := email.NewSESSender(email.SESConfig{
 		AccessKeyID:      keyID,
 		SecretAccessKey:  secret,
@@ -123,8 +117,7 @@ func buildResendSender(cfg config.AppConfig) email.Sender {
 		log.Printf("INFO: RESEND_API_KEY not set, email features will return 503")
 		return email.NewNoopSender()
 	}
-	from := envOr("RESEND_FROM_ADDRESS", envOr(envEmailFromAddress, cfg.EmailFromAddress))
-	fromName := envOr("RESEND_FROM_NAME", envOr(envEmailFromName, cfg.EmailFromName))
+	from, fromName := cfg.ResendFrom.Address, cfg.ResendFrom.Name
 	rate := 2 // free tier; production tier raises via RESEND_RATE_PER_SEC
 	if v := os.Getenv("RESEND_RATE_PER_SEC"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil && n > 0 {

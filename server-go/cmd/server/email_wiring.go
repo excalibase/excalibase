@@ -12,8 +12,7 @@ import (
 // the cloud providers it errors instead of degrading to a no-op: an operator
 // who chose SMTP wants a boot failure, not 503s at the first sign-up.
 func buildSMTPSender(cfg config.AppConfig) (email.Sender, error) {
-	from := envOr("SMTP_FROM_ADDRESS", envOr("EMAIL_FROM_ADDRESS", cfg.EmailFromAddress))
-	fromName := envOr("SMTP_FROM_NAME", envOr("EMAIL_FROM_NAME", cfg.EmailFromName))
+	from, fromName := cfg.SMTPFrom.Address, cfg.SMTPFrom.Name
 	sender, err := email.NewSMTPSender(email.SMTPConfig{
 		Host:            cfg.SMTPHost,
 		Port:            cfg.SMTPPort,

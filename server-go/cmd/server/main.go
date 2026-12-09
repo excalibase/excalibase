@@ -31,6 +31,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/email"
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/handler"
+	"github.com/excalibase/provisioning-poc/internal/iam/enforce"
 	"github.com/excalibase/provisioning-poc/internal/iam/shadow"
 	"github.com/excalibase/provisioning-poc/internal/imagedigest"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
@@ -504,6 +505,8 @@ type handlerDeps struct {
 	iamHandler *handler.IAMHandler
 	// iamShadow compares each answered request with the policy decision (EXC-978); nil mounts nothing.
 	iamShadow *shadow.Shadow
+	// iamEnforce lets the policy decision answer each request before its handler (EXC-979); nil mounts nothing.
+	iamEnforce *enforce.Gate
 	// ready answers /readyz: draining, the platform database and the vault. Nil answers not ready.
 	ready *readiness.Checker
 	// streams ends event streams and upgraded requests as shutdown begins; nil never does.
@@ -1129,6 +1132,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		features:               cfg.Features(),
 		iamShadow:              newIAMShadow(sqlStore, cfg.Features()),
 		iamHandler:             newIAMHandler(sqlStore),
+		iamEnforce:             newIAMEnforce(sqlStore, cfg.Features()),
 		activity:               custommw.ProjectActivity(activityRecorder),
 		emailSender:            emailSender,
 		alerts:                 alertSvc,
@@ -1387,15 +1391,6 @@ func buildDocumentConnector(k8sClient k8s.KubeClient, docker provisioner.DockerC
 		config.SingleHost = singleHostGateways{docker: docker}
 	}
 	return docbrowser.NewGatewayConnector(config)
-}
-
-// envOr returns os.Getenv(key) or fallback when empty. Local helper to keep
-// main.go's per-feature config blocks readable.
-func envOr(key, fallback string) string {
-	if v := os.Getenv(key); v != "" {
-		return v
-	}
-	return fallback
 }
 
 // databaseKeyResolver resolves db- ids to internal keys from the alias table, and
