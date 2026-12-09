@@ -199,7 +199,7 @@ func TestMarkedWriteStillMeetsTheSuspensionOfItsOrgOwner(t *testing.T) {
 			standing.allowing(c.action())
 			code, body := suspended.call(c.method, c.names(matrixProjectA))
 			refused := code == http.StatusForbidden && strings.Contains(body, orgguard.Message)
-			if write := c.method != http.MethodGet; refused != write {
+			if refused != (c.method != http.MethodGet) {
 				t.Errorf("suspended: %d %s (a write is refused, a read is not)", code, strings.TrimSpace(body))
 			}
 			if _, body := standing.call(c.method, c.names(matrixProjectA)); strings.Contains(body, orgguard.Message) {

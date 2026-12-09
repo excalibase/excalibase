@@ -68,7 +68,7 @@ func TestAnAccountPassesEveryRoleGateOnlyThroughItsPermitAndHoldsNoRole(t *testi
 		}
 		bare := projectRequest(http.MethodPost, testProject, nil, nil)
 		bare = bare.WithContext(auth.WithServiceAccountPrincipal(bare.Context(), auth.ServiceAccountIdentity{AccountID: "sa-1", OrgID: accountOrgID}))
-		if code := serve(t, RequireProjectRole(role, inst, orgs), bare); code == http.StatusOK {
+		if serve(t, RequireProjectRole(role, inst, orgs), bare) == http.StatusOK {
 			t.Errorf("role gate %s without a permit let an account in", role)
 		}
 	}
@@ -85,7 +85,7 @@ func TestAnAccountWritesPassTheRoleGateForWritesToo(t *testing.T) {
 		t.Errorf("a write with a permit: %d", code)
 	}
 	r = projectRequest(http.MethodPost, testProject, nil, nil)
-	if code := serve(t, RequireProjectRoleForWrites(domain.OrgRoleDeveloper, inst, orgs), r); code == http.StatusOK {
+	if serve(t, RequireProjectRoleForWrites(domain.OrgRoleDeveloper, inst, orgs), r) == http.StatusOK {
 		t.Error("a write with neither user nor permit passed")
 	}
 }
