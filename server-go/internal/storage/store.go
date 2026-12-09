@@ -623,6 +623,10 @@ type CappedAccessKeyStore interface {
 // or expired.
 var ErrAccessKeyNotRotatable = errors.New("access key cannot be rotated")
 
+// ErrAccessKeyEnding is returned when the key to rotate expires within the
+// longest grace window, which includes a key already in a grace window.
+var ErrAccessKeyEnding = errors.New("access key is about to expire")
+
 // RotatingAccessKeyStore replaces an access key in one step, under the same
 // per-owner lock as the capped create. The old key is read again under the
 // lock and must still be active. With no grace it is revoked as the new key is

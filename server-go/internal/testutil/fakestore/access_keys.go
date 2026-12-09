@@ -54,6 +54,9 @@ func (s *Tokens) RotateAccessKey(_ context.Context, oldKeyID string, fresh *doma
 	if old == nil || old.UserID != fresh.UserID || !old.CountsAgainstKeyCap(now) {
 		return nil, storage.ErrAccessKeyNotRotatable
 	}
+	if old.EndsWithinGrace(now) {
+		return nil, storage.ErrAccessKeyEnding
+	}
 	var until *time.Time
 	if grace <= 0 {
 		old.Status = domain.TokenStatusRevoked
@@ -62,9 +65,6 @@ func (s *Tokens) RotateAccessKey(_ context.Context, oldKeyID string, fresh *doma
 			return nil, storage.ErrAccessKeyLimit
 		}
 		end := now.Add(grace)
-		if old.ExpiresAt != nil && old.ExpiresAt.Before(end) {
-			end = *old.ExpiresAt
-		}
 		old.ExpiresAt, until = &end, &end
 	}
 	s.ByHash[fresh.TokenHash] = fresh

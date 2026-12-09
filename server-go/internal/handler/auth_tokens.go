@@ -23,7 +23,7 @@ const (
 	auditActionTokenRevoke  = "token.revoke"
 	auditActionTokenRotate  = "token.rotate"
 	auditResourceToken      = "access_token"
-	maxRotationGraceSeconds = 3600
+	maxRotationGraceSeconds = int(domain.MaxRotationGrace / time.Second)
 	errTokenNotFound        = "token not found"
 )
 
@@ -211,6 +211,13 @@ func (h *AuthHandler) SetAccessKeyFlags(flags features.Flags) { h.accessKeyFlags
 func (h *AuthHandler) accessKeyStore() storage.AccessKeyStore {
 	keys, _ := h.tokenStore.(storage.AccessKeyStore)
 	return keys
+}
+
+// IsAccessKey reports whether the stored credential with that hash is an
+// access key. A missing credential or a store error reads as not one.
+func (h *AuthHandler) IsAccessKey(ctx context.Context, tokenHash string) bool {
+	tok, err := h.tokenStore.FindByTokenHash(ctx, tokenHash)
+	return err == nil && tok != nil && tok.IsAccessKey()
 }
 
 // chooseCredential decides whether a new token is an access key: only when the
@@ -604,14 +611,18 @@ func rotationSpec(tok *domain.AccessToken, accessKey bool) tokenSpec {
 	}
 }
 
-// reissueToken mints the replacement and retires tok. With access keys on, an
-// access key is rotated as one store step under the per-owner lock; anything
-// else is created, then retired, as before.
+// reissueToken mints the replacement and retires tok. An access key is always
+// rotated as one store step under the per-owner lock, whatever the flag says;
+// a store that cannot do that refuses. Anything else is created, then retired.
 func (h *AuthHandler) reissueToken(ctx context.Context, tok *domain.AccessToken, grace time.Duration) (string, *domain.AccessToken, *time.Time, error) {
-	if rotator, ok := h.tokenStore.(storage.RotatingAccessKeyStore); ok && tok.IsAccessKey() && features.Enabled(ctx, h.accessKeyFlags, features.AccessKeys) {
+	if tok.IsAccessKey() {
+		rotator, ok := h.tokenStore.(storage.RotatingAccessKeyStore)
+		if !ok {
+			return "", nil, nil, errKeyCapUnavailable
+		}
 		return h.rotateAccessKey(ctx, rotator, tok, grace)
 	}
-	raw, fresh, err := h.issueToken(ctx, rotationSpec(tok, tok.IsAccessKey() && h.accessKeyStore() != nil))
+	raw, fresh, err := h.issueToken(ctx, rotationSpec(tok, false))
 	if err != nil {
 		return "", nil, nil, err
 	}
@@ -642,6 +653,10 @@ func (h *AuthHandler) writeRotationFailure(w http.ResponseWriter, err error) {
 		httpError(w, errTokenNotFound, http.StatusNotFound)
 	case errors.Is(err, storage.ErrAccessKeyLimit):
 		httpError(w, "you hold too many access keys to keep the old key during a grace period: rotate with no grace, or wait for the grace period of an earlier rotation to end", http.StatusConflict)
+	case errors.Is(err, storage.ErrAccessKeyEnding):
+		httpError(w, "this key is about to expire; create a new one", http.StatusConflict)
+	case errors.Is(err, errKeyCapUnavailable):
+		httpError(w, "access keys are unavailable on this platform", http.StatusServiceUnavailable)
 	case errors.Is(err, errRotationIncomplete):
 		httpError(w, err.Error(), http.StatusInternalServerError)
 	default:
@@ -705,7 +720,7 @@ func decodeGrace(w http.ResponseWriter, r *http.Request) (time.Duration, bool) {
 		}
 	}
 	if req.GraceSeconds < 0 || req.GraceSeconds > maxRotationGraceSeconds {
-		httpError(w, "graceSeconds must be between 0 and 3600", http.StatusBadRequest)
+		httpError(w, fmt.Sprintf("graceSeconds must be between 0 and %d", maxRotationGraceSeconds), http.StatusBadRequest)
 		return 0, false
 	}
 	return time.Duration(req.GraceSeconds) * time.Second, true

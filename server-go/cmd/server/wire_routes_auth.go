@@ -86,8 +86,7 @@ func mountAuthRoutes(r *chi.Mux, d *handlerDeps) {
 			r.Get("/", d.authHandler.ListTokens)
 			r.With(d.rlTokenCreate).Post("/", d.authHandler.CreateToken)
 			r.Delete("/{tokenHash}", d.authHandler.RevokeToken)
-			// A rotation mints a credential too, so it spends the create budget once keys are on.
-			r.With(features.WhenOn(d.features, features.AccessKeys, d.rlTokenCreate)).Post("/{tokenHash}/rotate", d.authHandler.RotateToken)
+			r.With(rotationBudget(d.features, d.authHandler, d.rlTokenCreate)).Post("/{tokenHash}/rotate", d.authHandler.RotateToken)
 		})
 	})
 }

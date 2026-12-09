@@ -99,7 +99,7 @@ func TestChainedGraceRotationsStopAtOneExtraKey(t *testing.T) {
 	seedKeyOwner(t, store)
 	keys := seedKeys(t, store, domain.MaxActiveAccessKeys, time.Now().Add(24*time.Hour))
 	ctx := context.Background()
-	first := newKeyRow(t, keyOwnerID, time.Now().Add(time.Hour))
+	first := newKeyRow(t, keyOwnerID, time.Now().Add(24*time.Hour))
 	if _, err := store.RotateAccessKey(ctx, keys[0].KeyID, first, rotationGrace, domain.MaxActiveAccessKeys); err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +120,7 @@ func TestChainedGraceRotationsStopAtOneExtraKey(t *testing.T) {
 func TestOverCapHolderRotatesWithoutGraceOnly(t *testing.T) {
 	store := testStore(t)
 	seedKeyOwner(t, store)
-	keys := seedKeys(t, store, 4, time.Now().Add(time.Hour))
+	keys := seedKeys(t, store, 4, time.Now().Add(24*time.Hour))
 	ctx := context.Background()
 	if _, err := store.RotateAccessKey(ctx, keys[0].KeyID, newKeyRow(t, keyOwnerID, time.Now().Add(time.Hour)), rotationGrace, domain.MaxActiveAccessKeys); !errors.Is(err, storage.ErrAccessKeyLimit) {
 		t.Fatalf("over the cap with grace: %v, want the limit", err)
@@ -139,7 +139,7 @@ func TestOverCapHolderRotatesWithoutGraceOnly(t *testing.T) {
 func TestParallelRotationsOfOneKeyWithoutGraceStoreOneKey(t *testing.T) {
 	store := testStore(t)
 	seedKeyOwner(t, store)
-	keys := seedKeys(t, store, 1, time.Now().Add(time.Hour))
+	keys := seedKeys(t, store, 1, time.Now().Add(24*time.Hour))
 	errs := rotateTogether(t, store, keys, 0)
 	if done, refused := countErrors(errs, nil), countErrors(errs, storage.ErrAccessKeyNotRotatable); done != 1 || refused != rotationRacers-1 {
 		t.Fatalf("%d rotations done, %d refused, of %d", done, refused, rotationRacers)
@@ -152,7 +152,7 @@ func TestParallelRotationsOfOneKeyWithoutGraceStoreOneKey(t *testing.T) {
 func TestParallelRotationsOfTwoKeysWithoutGraceKeepTheCount(t *testing.T) {
 	store := testStore(t)
 	seedKeyOwner(t, store)
-	keys := seedKeys(t, store, domain.MaxActiveAccessKeys, time.Now().Add(time.Hour))
+	keys := seedKeys(t, store, domain.MaxActiveAccessKeys, time.Now().Add(24*time.Hour))
 	errs := rotateTogether(t, store, keys, 0)
 	if done := countErrors(errs, nil); done != len(keys) {
 		t.Fatalf("%d rotations done, want one per key", done)
@@ -178,7 +178,7 @@ func TestParallelGraceRotationsNeverPassOneExtraKey(t *testing.T) {
 func TestRotationThatCannotStoreTheNewKeyKeepsTheOldOne(t *testing.T) {
 	store := testStore(t)
 	seedKeyOwner(t, store)
-	keys := seedKeys(t, store, 2, time.Now().Add(time.Hour))
+	keys := seedKeys(t, store, 2, time.Now().Add(24*time.Hour))
 	clash := newKeyRow(t, keyOwnerID, time.Now().Add(time.Hour))
 	clash.TokenHash = keys[1].TokenHash
 	if _, err := store.RotateAccessKey(context.Background(), keys[0].KeyID, clash, 0, domain.MaxActiveAccessKeys); err == nil {

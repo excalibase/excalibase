@@ -37,7 +37,7 @@ func (f *keyFixture) seedActiveKeys(t *testing.T, count int) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		expires := time.Now().Add(time.Hour)
+		expires := time.Now().Add(24 * time.Hour)
 		f.ts.tokens[key.KeyID] = &domain.AccessToken{
 			TokenHash: key.KeyID, TokenPrefix: key.KeyID, KeyID: key.KeyID, UserID: tokenUser,
 			SecretHash: auth.HashAccessKeySecret(key.Secret), Status: domain.TokenStatusActive, ExpiresAt: &expires,
@@ -239,6 +239,9 @@ func (s keyStore) RotateAccessKey(_ context.Context, oldKeyID string, fresh *dom
 	if old == nil || old.UserID != fresh.UserID || !old.CountsAgainstKeyCap(now) {
 		return nil, storage.ErrAccessKeyNotRotatable
 	}
+	if old.EndsWithinGrace(now) {
+		return nil, storage.ErrAccessKeyEnding
+	}
 	var until *time.Time
 	switch {
 	case grace <= 0:
@@ -247,28 +250,72 @@ func (s keyStore) RotateAccessKey(_ context.Context, oldKeyID string, fresh *dom
 		return nil, storage.ErrAccessKeyLimit
 	default:
 		end := now.Add(grace)
-		if old.ExpiresAt != nil && old.ExpiresAt.Before(end) {
-			end = *old.ExpiresAt
-		}
 		old.ExpiresAt, until = &end, &end
 	}
 	s.tokens[fresh.TokenHash] = fresh
 	return until, nil
 }
 
-func TestRotatingAKeyInItsGraceWindowNeverLivesLongerThanTheOriginal(t *testing.T) {
+func TestReRotatingTheOldKeyInItsGraceWindowIsRefused(t *testing.T) {
 	f := newKeyFixture(t, true)
-	first := f.create(t, bodyCreateCI)
-	original := f.ts.tokens[first[fieldAccessKeyID].(string)].ExpiresAt.Add(time.Second)
-	if code := f.rotate(first[fieldAccessKeyID].(string), `{"graceSeconds":60}`); code != http.StatusCreated {
+	first := f.create(t, bodyCreateCI)[fieldAccessKeyID].(string)
+	f.create(t, bodyCreateCI)
+	if code := f.rotate(first, `{"graceSeconds":3600}`); code != http.StatusCreated {
 		t.Fatalf("grace rotation answered %d", code)
 	}
-	w := doAuthRequest(f.r, "POST", routeTokens+"/"+first[fieldAccessKeyID].(string)+rotateSuffix, f.session, bodyEmpty)
-	if w.Code != http.StatusCreated {
-		t.Fatalf("second rotation: "+statusFmt, w.Code, w.Body.String())
+	for _, body := range []string{bodyEmpty, `{"graceSeconds":60}`} {
+		w := doAuthRequest(f.r, "POST", routeTokens+"/"+first+rotateSuffix, f.session, body)
+		if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "about to expire") {
+			t.Fatalf("re-rotating the old key: "+statusFmt+", want 409 about to expire", w.Code, w.Body.String())
+		}
 	}
-	expiry := f.ts.tokens[decodeBody(t, w.Body.String())[fieldAccessKeyID].(string)].ExpiresAt
-	if expiry.After(original) {
-		t.Fatalf("a rotated key expires %v, after the original %v", expiry, original)
+	if held := len(activeKeyIDs(f)); held != domain.MaxActiveAccessKeys+1 {
+		t.Fatalf("%d active keys, want %d", held, domain.MaxActiveAccessKeys+1)
+	}
+}
+
+func TestKeyRotatabilityFollowsItsRemainingLife(t *testing.T) {
+	f := newKeyFixture(t, true)
+	soon, later := time.Now().Add(domain.MaxRotationGrace/2), time.Now().Add(domain.MaxRotationGrace*2)
+	cases := map[string]struct {
+		expires *time.Time
+		want    int
+	}{"ends within the longest grace": {&soon, http.StatusConflict}, "ends later": {&later, http.StatusCreated}, "never ends": {nil, http.StatusCreated}}
+	for name, c := range cases {
+		id := "EXCK" + strings.ReplaceAll(strings.ToUpper(name), " ", "")
+		f.ts.tokens[id] = &domain.AccessToken{TokenHash: id, KeyID: id, UserID: tokenUser, SecretHash: "x", Status: domain.TokenStatusActive, ExpiresAt: c.expires}
+		if code := f.rotate(id, bodyEmpty); code != c.want {
+			t.Errorf("%s: answered %d, want %d", name, code, c.want)
+		}
+	}
+}
+
+func TestFlagOffAccessKeyRotationKeepsTheCap(t *testing.T) {
+	f := newKeyFixture(t, false)
+	f.seedActiveKeys(t, 4)
+	ids := activeKeyIDs(f)
+	if code := f.rotate(ids[0], `{"graceSeconds":60}`); code != http.StatusConflict {
+		t.Fatalf("flag off, over the cap, with grace answered %d, want 409", code)
+	}
+	if held := len(activeKeyIDs(f)); held != 4 {
+		t.Fatalf("the rotation changed the count to %d", held)
+	}
+}
+
+type storeWithoutRotation struct {
+	storage.TokenStore
+	storage.AccessKeyStore
+	storage.CappedAccessKeyStore
+}
+
+func TestFlagOffAccessKeyRotationNeedsAStoreThatCanCapIt(t *testing.T) {
+	f := newKeyFixtureOver(t, false, func(s keyStore) storage.TokenStore { return storeWithoutRotation{s, s, s} })
+	f.seedActiveKeys(t, 1)
+	id := activeKeyIDs(f)[0]
+	if code := f.rotate(id, bodyEmpty); code != http.StatusServiceUnavailable {
+		t.Fatalf("answered %d, want 503", code)
+	}
+	if held := len(activeKeyIDs(f)); held != 1 || len(f.ts.tokens) != 2 {
+		t.Fatalf("a refused rotation changed the keys: %d active, %d rows", held, len(f.ts.tokens))
 	}
 }

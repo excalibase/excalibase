@@ -25,6 +25,9 @@ const (
 // the two kinds of failure; a failure that finds them all busy is not audited.
 const maxPendingAudits = 32
 
+// knownAuditsPerNetwork is how many of the stored-key slots one network may hold at once.
+const knownAuditsPerNetwork = 4
+
 // FailedKeyRecorder is told about each access-key attempt that was refused.
 // keyID is the presented public ID, empty when the string was not a well-formed
 // key. known says a stored key has that ID.
@@ -52,6 +55,9 @@ type FailedKeyAuditor struct {
 	knownSlots chan struct{}
 	otherSlots chan struct{}
 	pending    sync.WaitGroup
+
+	mu                sync.Mutex
+	perNetworkPending map[string]int
 }
 
 // NewFailedKeyAuditor allows perKey rows per stored key, and perNetwork rows per
@@ -65,6 +71,8 @@ func NewFailedKeyAuditor(sink AuditSink, counter ratelimit.Counter, flags featur
 		overall:    ratelimit.NewLimiter(counter, "access-key-failure-audit-all", overall, window),
 		knownSlots: make(chan struct{}, maxPendingAudits),
 		otherSlots: make(chan struct{}, maxPendingAudits),
+
+		perNetworkPending: map[string]int{},
 	}
 }
 
@@ -75,13 +83,8 @@ func (a *FailedKeyAuditor) Record(ctx context.Context, keyID, addr string, known
 	if !features.Enabled(ctx, a.flags, features.AccessKeys) {
 		return
 	}
-	slots := a.otherSlots
-	if known {
-		slots = a.knownSlots
-	}
-	select {
-	case slots <- struct{}{}:
-	default:
+	release, ok := a.acquire(addr, known)
+	if !ok {
 		return
 	}
 	entry := &domain.AuditEntry{
@@ -91,7 +94,7 @@ func (a *FailedKeyAuditor) Record(ctx context.Context, keyID, addr string, known
 	a.pending.Add(1)
 	go func() {
 		defer a.pending.Done()
-		defer func() { <-slots }()
+		defer release()
 		writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), failedKeyAuditTimeout)
 		defer cancel()
 		if !a.withinBudget(writeCtx, keyID, addr, known) {
@@ -101,6 +104,48 @@ func (a *FailedKeyAuditor) Record(ctx context.Context, keyID, addr string, known
 			log.Printf("WARN: audit %s: %v", auditActionKeyAuthFailed, err)
 		}
 	}()
+}
+
+// acquire takes a slot of the pool for this kind of failure, or reports that
+// none is free. A stored key's pool also holds each network to a few slots, so
+// one account's own key cannot crowd out the failures on someone else's. The
+// returned function gives the slot back.
+func (a *FailedKeyAuditor) acquire(addr string, known bool) (func(), bool) {
+	if !known {
+		return a.takeSlot(a.otherSlots)
+	}
+	a.mu.Lock()
+	if a.perNetworkPending[addr] >= knownAuditsPerNetwork {
+		a.mu.Unlock()
+		return nil, false
+	}
+	a.perNetworkPending[addr]++
+	a.mu.Unlock()
+	release, ok := a.takeSlot(a.knownSlots)
+	if !ok {
+		a.releaseNetwork(addr)
+		return nil, false
+	}
+	return func() { release(); a.releaseNetwork(addr) }, true
+}
+
+func (a *FailedKeyAuditor) takeSlot(slots chan struct{}) (func(), bool) {
+	select {
+	case slots <- struct{}{}:
+		return func() { <-slots }, true
+	default:
+		return nil, false
+	}
+}
+
+// releaseNetwork drops one hold, and the entry with the last one, so the map
+// never holds more networks than the pool has slots.
+func (a *FailedKeyAuditor) releaseNetwork(addr string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.perNetworkPending[addr]--; a.perNetworkPending[addr] <= 0 {
+		delete(a.perNetworkPending, addr)
+	}
 }
 
 func (a *FailedKeyAuditor) withinBudget(ctx context.Context, keyID, addr string, known bool) bool {

@@ -163,3 +163,35 @@ func TestExistingAndUnknownKeysAreAnsweredAlike(t *testing.T) {
 		t.Fatalf("existing and unknown keys are answered differently: %d %q vs %d %q", known.Code, known.Body, unknown.Code, unknown.Body)
 	}
 }
+
+func TestOneNetworkCannotFillThePoolForStoredKeys(t *testing.T) {
+	counter := &gateCounter{Counter: ratelimit.NewMemory(), release: make(chan struct{})}
+	sink := &recordingSink{}
+	auditor := newKeyAuditor(sink, counter, 1000, 5, 10)
+	attacker, victim := "203.0.113.9", "198.51.100.7"
+	for i := 0; i < 10*maxPendingAudits; i++ {
+		auditor.Record(context.Background(), "EXCKATTACKER", attacker, true)
+	}
+	auditor.Record(context.Background(), "EXCKVICTIM", victim, true)
+	deadline := time.Now().Add(2 * time.Second)
+	for counter.inFlight.Load() < knownAuditsPerNetwork+1 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if held := counter.inFlight.Load(); held != knownAuditsPerNetwork+1 {
+		t.Fatalf("%d budget checks in flight, want %d from the attacker and the victim's", held, knownAuditsPerNetwork+1)
+	}
+	close(counter.release)
+	auditor.Wait()
+	victimRows := 0
+	for _, entry := range sink.entries {
+		if entry.ResourceID == "EXCKVICTIM" {
+			victimRows++
+		}
+	}
+	if victimRows != 1 {
+		t.Fatalf("the victim's failure left %d rows, want 1", victimRows)
+	}
+	if len(auditor.perNetworkPending) != 0 {
+		t.Fatalf("%d networks still tracked after every check ended", len(auditor.perNetworkPending))
+	}
+}

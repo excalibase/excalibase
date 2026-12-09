@@ -103,6 +103,9 @@ func (s *Store) RotateAccessKey(ctx context.Context, oldKeyID string, fresh *dom
 	if _, err := tx.ExecContext(ctx, lockAccessKeysSQL, accessKeyLockSpace, fresh.UserID); err != nil {
 		return nil, fmt.Errorf("lock the owner's access key count: %w", err)
 	}
+	if err := lockKeyOwnerRow(ctx, tx, fresh.UserID); err != nil {
+		return nil, err
+	}
 	now := time.Now().UTC()
 	old, err := scanPgToken(tx.QueryRowContext(ctx, lockTokenByKeyIDSQL, oldKeyID))
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && (old.UserID != fresh.UserID || !old.CountsAgainstKeyCap(now))) {
@@ -110,6 +113,9 @@ func (s *Store) RotateAccessKey(ctx context.Context, oldKeyID string, fresh *dom
 	}
 	if err != nil {
 		return nil, fmt.Errorf("read the key to rotate: %w", err)
+	}
+	if old.EndsWithinGrace(now) {
+		return nil, storage.ErrAccessKeyEnding
 	}
 	until, err := retireInTx(ctx, tx, old, grace, maxActive, now)
 	if err != nil {
@@ -122,6 +128,21 @@ func (s *Store) RotateAccessKey(ctx context.Context, oldKeyID string, fresh *dom
 		return nil, fmt.Errorf("commit access key rotation: %w", err)
 	}
 	return until, nil
+}
+
+// lockKeyOwnerRow takes the user row FOR KEY SHARE before any key row is locked.
+// A user delete locks the user row and then its keys; taking the same order
+// here keeps the two from waiting on each other. A user who is gone owns no key.
+func lockKeyOwnerRow(ctx context.Context, tx *sql.Tx, userID string) error {
+	var locked int
+	err := tx.QueryRowContext(ctx, `SELECT 1 FROM users WHERE id = $1 FOR KEY SHARE`, userID).Scan(&locked)
+	if errors.Is(err, sql.ErrNoRows) {
+		return storage.ErrAccessKeyNotRotatable
+	}
+	if err != nil {
+		return fmt.Errorf("lock the key owner: %w", err)
+	}
+	return nil
 }
 
 // retireInTx ends the old key now, or after the grace window when the owner
@@ -139,9 +160,6 @@ func retireInTx(ctx context.Context, tx *sql.Tx, old *domain.AccessToken, grace 
 		return nil, storage.ErrAccessKeyLimit
 	}
 	until := now.Add(grace)
-	if old.ExpiresAt != nil && old.ExpiresAt.Before(until) {
-		until = *old.ExpiresAt
-	}
 	_, err := tx.ExecContext(ctx, `UPDATE access_tokens SET expires_at = $2 WHERE token_hash = $1`, old.TokenHash, until)
 	return &until, err
 }
