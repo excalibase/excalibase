@@ -52,6 +52,8 @@ export interface NavItem {
   mysqlUnavailable?: string;
   // Shown only while this dark feature is on (EXC-554).
   feature?: Feature;
+  // Shown only to a Developer and above; the server refuses a Viewer.
+  developerOnly?: boolean;
 }
 
 export interface NavSection {
@@ -107,7 +109,7 @@ export const PROJECT_NAV: NavSection[] = [
       { label: 'Triggers', icon: Zap, to: 'database/triggers', mysqlUnavailable: MYSQL_REASONS.triggers },
       { label: 'Indexes', icon: List, to: 'database/indexes' },
       { label: 'Types', icon: Hash, to: 'database/types', mysqlUnavailable: MYSQL_REASONS.types },
-      { label: 'Advisors', icon: AlertTriangle, to: 'database/advisors' },
+      { label: 'Advisors', icon: AlertTriangle, to: 'database/advisors', developerOnly: true },
       { label: 'Documents', icon: FileJson, to: 'database/documents', documentDbOnly: true, mysqlUnavailable: MYSQL_REASONS.documentDb },
       { label: 'Mongo Users', icon: UserCog, to: 'database/mongo-users', documentDbOnly: true, mysqlUnavailable: MYSQL_REASONS.documentDb },
     ],
@@ -172,12 +174,14 @@ export function visibleNavItems(
   documentDb: boolean,
   postgres = true,
   features: Partial<Record<Feature, boolean>> = {},
+  canDevelop = true,
 ): NavItem[] {
   return items.filter(
     (item) =>
       (!item.documentDbOnly || documentDb) &&
       (postgres || (!item.postgresOnly && !item.mysqlUnavailable)) &&
-      (!item.feature || features[item.feature] === true)
+      (!item.feature || features[item.feature] === true) &&
+      (!item.developerOnly || canDevelop)
   );
 }
 

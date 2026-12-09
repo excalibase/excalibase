@@ -100,3 +100,14 @@ describe('vault nav entry (EXC-761)', () => {
     expect(keys(false)).not.toContain('vault');
   });
 });
+
+describe('advisors nav entry (EXC-902)', () => {
+  const children = PROJECT_NAV.find((section) => section.key === 'database')?.children ?? [];
+  const advisors = (canDevelop: boolean) =>
+    visibleNavItems(children, false, true, {}, canDevelop).some((item) => item.to === 'database/advisors');
+
+  test('a Developer sees it and a Viewer does not', () => {
+    expect(advisors(true)).toBe(true);
+    expect(advisors(false)).toBe(false);
+  });
+});
