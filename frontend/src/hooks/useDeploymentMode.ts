@@ -67,7 +67,9 @@ export type Feature =
   // A project holds more than one database, and apps bind to them by name (EXC-946).
   | 'multidatabase'
   // Read replicas of a database: their lag and a by-hand promotion (EXC-956).
-  | 'readreplicas';
+  | 'readreplicas'
+  // Personal tokens become access keys: a key ID and a secret, two active at most (EXC-763, EXC-981).
+  | 'accesskeys';
 
 interface ConfigResponse {
   deploymentMode: DeploymentMode;

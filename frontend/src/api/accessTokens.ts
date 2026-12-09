@@ -7,6 +7,8 @@ import { api } from './client';
 // the response that created it.
 export interface AccessToken {
   id: string;
+  // The public key ID of an access key; absent on a legacy token.
+  accessKeyId?: string;
   tokenPrefix: string;
   name: string;
   // Comma-separated; empty is a legacy all-purpose token.
@@ -19,6 +21,9 @@ export interface AccessToken {
 
 export interface CreatedAccessToken {
   token: string;
+  // Present when the server issued an access key: the secret exists only here.
+  accessKeyId?: string;
+  secretAccessKey?: string;
   prefix: string;
   name: string;
   scopes: string;
