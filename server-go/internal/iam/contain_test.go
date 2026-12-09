@@ -45,7 +45,7 @@ func TestContainsTable(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			err := Contains(tc.held, tc.given)
 			var beyond *BeyondError
-			if got := errors.As(err, &beyond); got != tc.beyond {
+			if errors.As(err, &beyond) != tc.beyond {
 				t.Fatalf("Contains = %v, want beyond=%v", err, tc.beyond)
 			}
 			if tc.beyond && beyond.Denied != tc.denied {

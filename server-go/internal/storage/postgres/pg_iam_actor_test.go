@@ -208,10 +208,10 @@ func TestPolicyEditsAreForAnOwnerWhenAnyHolderReachesOwnerLevel(t *testing.T) {
 	env.mustAttach(viaCustom, customOf(sharedToo), projectScope)
 	wantRefusal(t, "a policy held by someone with an owner-reaching custom policy", edit(sharedToo), storage.ErrOwnerOnly)
 
-	ordinary := env.policy("ordinary", true)
+	ordinary := env.policy("ordinary", false) // a held deny is an owner's to change (refuseHeldDenyEdit)
 	env.mustAttach(env.member("u-dev", domain.OrgRoleDeveloper), customOf(ordinary), projectScope)
 	env.mustAttach(env.member("u-plain", domain.OrgRoleViewer), customOf(ordinary), projectScope)
-	if err := edit(ordinary); err != nil {
+	if _, err := env.store.EditPolicy(env.ctx(), storage.PolicyChange{OrgID: writeOrgID, ActorID: admin, PolicyID: ordinary}, []byte(allowDocument)); err != nil {
 		t.Fatalf("an admin editing a policy held by ordinary people = %v", err)
 	}
 }
