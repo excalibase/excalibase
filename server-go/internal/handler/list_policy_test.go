@@ -14,6 +14,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/iam"
+	"github.com/excalibase/provisioning-poc/internal/iam/decision"
 	"github.com/excalibase/provisioning-poc/internal/iam/enforce"
 	"github.com/excalibase/provisioning-poc/internal/iam/policyctx"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
@@ -45,9 +46,15 @@ func (g *listGrants) Attachments(_ context.Context, _, userID string) ([]iam.Att
 // denyReachAlerts denies the alert read of one database, on top of whatever else a person holds.
 const denyReachAlerts = `{"version":1,"statements":[{"effect":"deny","actions":["monitoring:GetAlerts"],"resources":["project/prj-aaaaaaaaaaaa/database/db-alert-reach"]}]}`
 
+// denyReachDatabase denies reading the database itself, which hides it from every list.
+const denyReachDatabase = `{"version":1,"statements":[{"effect":"deny","actions":["database:Get"],"resources":["project/prj-aaaaaaaaaaaa/database/db-alert-reach"]}]}`
+
 func (*listGrants) PolicyDocument(_ context.Context, _, policyID string, _ int) ([]byte, error) {
-	if policyID == "pol-deny" {
+	switch policyID {
+	case "pol-deny":
 		return []byte(denyReachAlerts), nil
+	case "pol-deny-db":
+		return []byte(denyReachDatabase), nil
 	}
 	return nil, errors.New("no custom policy")
 }
@@ -58,7 +65,21 @@ func viewerOn(containerID string) iam.Attachment {
 
 // onThePolicies is the request of the person with the real gate's policy answers on it, as the enforcing gate leaves it.
 func onThePolicies(grants *listGrants, userID, path string) *http.Request {
-	gate := enforce.New(enforce.Options{Flags: features.NewStatic(features.IAMEnforce), Grants: grants})
+	return onThePoliciesIn(grants, nil, userID, path)
+}
+
+// listDirectory places projects and databases for a gate that resolves the project a path names.
+type listDirectory struct {
+	*fakestore.Projects
+	*fakestore.Orgs
+}
+
+func (listDirectory) DatabaseKey(_ context.Context, alias string) (string, bool, error) {
+	return alias, true, nil
+}
+
+func onThePoliciesIn(grants *listGrants, directory decision.Directory, userID, path string) *http.Request {
+	gate := enforce.New(enforce.Options{Flags: features.NewStatic(features.IAMEnforce), Grants: grants, Directory: directory})
 	req := httptest.NewRequest(http.MethodGet, path, nil)
 	ctx := policyctx.MarkDecided(policyctx.With(req.Context(), gate))
 	return req.WithContext(auth.SetUser(ctx, &domain.User{ID: userID, Role: "user", Active: true}))
@@ -250,5 +271,109 @@ func TestListDatabasesReadsThePoliciesOnceWhateverTheNumberOfDatabases(t *testin
 	}
 	if reads := grants.reads.Load(); reads > 2 {
 		t.Errorf("%d policy reads for 200 databases, want a constant number", reads)
+	}
+}
+
+func addDatabaseTo(t *testing.T, f *containerFixture, containerID, databaseID string) {
+	t.Helper()
+	inst := &domain.DatabaseInstance{ProjectID: databaseID, OrgID: listOrgID, Status: "ACTIVE"}
+	if err := f.projects.WithV2Writer(context.Background(), func(w storage.ProjectWriter) error {
+		return w.InsertDatabase(context.Background(), inst, containerID)
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func deniedDatabaseFixture(t *testing.T) (*containerFixture, *listGrants) {
+	t.Helper()
+	f := newContainerFixture(t, domain.OrgRoleOwner, 0)
+	f.orgs.Attach(listOrgID, policyOnly)
+	addContainer(t, f, "prj-aaaaaaaaaaaa")
+	addDatabaseTo(t, f, "prj-aaaaaaaaaaaa", "db-alert-reach")
+	addDatabaseTo(t, f, "prj-aaaaaaaaaaaa", "db-open")
+	grants := &listGrants{byUser: map[string][]iam.Attachment{policyOnly: {
+		{Managed: "ViewerAccess", Scope: iam.ScopeAll},
+		{CustomID: "pol-deny-db", Version: 1, Scope: iam.ScopeAll, DenyBearing: true},
+	}}}
+	return f, grants
+}
+
+func serviceIDs(t *testing.T, services []domain.ProjectService) []string {
+	t.Helper()
+	ids := []string{}
+	for _, service := range services {
+		ids = append(ids, service.ID)
+	}
+	return ids
+}
+
+func TestListProjectsDoesNotNameADatabaseThePoliciesHide(t *testing.T) {
+	f, grants := deniedDatabaseFixture(t)
+	w := httptest.NewRecorder()
+	f.handler.List(w, onThePolicies(grants, policyOnly, "/api/projects"))
+	var views []ContainerProjectView
+	if err := json.Unmarshal(w.Body.Bytes(), &views); err != nil || len(views) != 1 {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	if ids := serviceIDs(t, views[0].Services); len(ids) != 1 || ids[0] != "db-open" {
+		t.Fatalf("services %v, want only the database the policies do not deny", ids)
+	}
+}
+
+func TestProjectServicesDoNotNameADatabaseThePoliciesHide(t *testing.T) {
+	f, grants := deniedDatabaseFixture(t)
+	req := onThePoliciesIn(grants, listDirectory{f.projects, f.orgs}, policyOnly, "/api/projects/prj-aaaaaaaaaaaa/services")
+	rec := httptest.NewRecorder()
+	f.router.ServeHTTP(rec, req)
+	var services []domain.ProjectService
+	if err := json.Unmarshal(rec.Body.Bytes(), &services); err != nil || rec.Code != http.StatusOK {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	if ids := serviceIDs(t, services); len(ids) != 1 || ids[0] != "db-open" {
+		t.Fatalf("services %v, want only the database the policies do not deny", ids)
+	}
+}
+
+// A store that cannot list the caller's orgs while the policies decide is a 503 on every list, never a shorter
+// one and never a 500.
+func TestListsRefuseWhenTheCallersOrgsCannotBeRead(t *testing.T) {
+	down := errors.New("platform database down")
+	grants := &listGrants{byUser: map[string][]iam.Attachment{policyOnly: {{Managed: "ViewerAccess", Scope: iam.ScopeAll}}}}
+	failures := map[string]func(orgs *fakestore.Orgs){
+		"attachments": func(orgs *fakestore.Orgs) { orgs.AttachErr = down },
+		"member rows": func(orgs *fakestore.Orgs) { orgs.Err = down },
+	}
+	for failure, breakOrgs := range failures {
+		t.Run(failure, func(t *testing.T) {
+			orgs := orgsWithMembers().(*fakestore.Orgs)
+			breakOrgs(orgs)
+			lists := map[string]func(w *httptest.ResponseRecorder){
+				"orgs": func(w *httptest.ResponseRecorder) {
+					NewOrgHandler(orgs, nil).ListMyOrgs(w, onThePolicies(grants, policyOnly, "/api/orgs/"))
+				},
+				"projects": func(w *httptest.ResponseRecorder) {
+					f := newContainerFixture(t, domain.OrgRoleOwner, 0)
+					breakOrgs(f.orgs)
+					f.handler.List(w, onThePolicies(grants, policyOnly, "/api/projects"))
+				},
+				"databases": func(w *httptest.ResponseRecorder) {
+					h := instanceListHandler(t, fixedHomes{}, "db-reach")
+					h.orgStore = orgs
+					h.ListInstances(w, onThePolicies(grants, policyOnly, "/api/provision/"))
+				},
+				"alerts": func(w *httptest.ResponseRecorder) {
+					h := policyAlertHandler(t, alertHomes)
+					h.SetScope(noInstanceReads{}, orgs)
+					h.GetActive(w, onThePolicies(grants, policyOnly, "/api/alerts/"))
+				},
+			}
+			for name, call := range lists {
+				w := httptest.NewRecorder()
+				call(w)
+				if w.Code != http.StatusServiceUnavailable {
+					t.Errorf("%s list: %d %s, want 503", name, w.Code, w.Body)
+				}
+			}
+		})
 	}
 }

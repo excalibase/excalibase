@@ -7,6 +7,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/authz"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/features"
 )
 
 // sshPolicy is the person's policies as the enforcing gate reads them, with a fixed answer.
@@ -68,5 +69,21 @@ func TestSSHAuthorize_WithTheFlagOffTheRoleDecides(t *testing.T) {
 	}
 	if policy.asked != [3]string{} {
 		t.Errorf("the policies were asked with the flag off: %v", policy.asked)
+	}
+}
+
+// With the flag on and no policy source set, an open is refused, never decided by the role.
+func TestSSHAuthorize_FlagOnWithoutAPolicySourceFailsClosed(t *testing.T) {
+	w := newSSHWorld()
+	on := w.authorizer().WithFlags(features.NewStatic(features.IAMEnforce))
+	if got := on.Authorize(context.Background(), sshOpenRequest()); got.Allow || got.Reason != domain.SSHDenyUnavailable {
+		t.Fatalf("%+v, want the unavailable refusal though the role would allow", got)
+	}
+	if w.roleAsked != [2]string{} {
+		t.Errorf("the role was read with the flag on: %v", w.roleAsked)
+	}
+	off := w.authorizer().WithFlags(features.NewStatic())
+	if got := off.Authorize(context.Background(), sshOpenRequest()); !got.Allow {
+		t.Fatalf("flag off keeps the role: %+v", got)
 	}
 }

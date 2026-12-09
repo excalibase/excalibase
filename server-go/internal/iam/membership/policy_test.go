@@ -111,3 +111,30 @@ func TestOrgsOfUnreadablePoliciesAreAnErrorNeverAShorterList(t *testing.T) {
 		t.Errorf("a store that cannot list attachments must refuse, got %v", err)
 	}
 }
+
+type failingLists struct {
+	userErr, attachErr error
+}
+
+func (f failingLists) FindOrgsByUser(context.Context, string) ([]*domain.Org, error) {
+	return nil, f.userErr
+}
+
+func (f failingLists) FindOrgsByAttachment(context.Context, string) ([]*domain.Org, error) {
+	return nil, f.attachErr
+}
+
+// While the policies decide, a store that cannot list a person's orgs is unreadable, never a raw error a caller
+// may turn into an empty list; with the flag off the store's own error comes back unchanged.
+func TestOrgsOfWrapsStoreErrorsWhileEnforcing(t *testing.T) {
+	down := errors.New("platform database down")
+	enforcing := fakepolicy.Checker{}.On(t.Context())
+	for name, src := range map[string]failingLists{"member rows": {userErr: down}, "attachments": {attachErr: down}} {
+		if _, err := OrgsOf(enforcing, src, "u"); !errors.Is(err, policyctx.ErrUnreadable) {
+			t.Errorf("%s: %v, want policyctx.ErrUnreadable", name, err)
+		}
+	}
+	if _, err := OrgsOf(t.Context(), failingLists{userErr: down}, "u"); !errors.Is(err, down) || errors.Is(err, policyctx.ErrUnreadable) {
+		t.Errorf("flag off: %v, want the store's own error", err)
+	}
+}

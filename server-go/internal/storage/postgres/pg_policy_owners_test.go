@@ -66,3 +66,22 @@ func TestCreditAudienceWhilePoliciesDecideIsOwnerAndAdminAccessHolders(t *testin
 		t.Fatalf("with the flag off the roles decide: %v %v", rows.Recipients, err)
 	}
 }
+
+func TestPolicyOwnerAddressesSkipInactiveAndUnverifiedPeople(t *testing.T) {
+	store, org := policyOrg(t)
+	ctx := context.Background()
+	creditPersonNoOrg(t, store, "po-off")
+	if err := store.CreateUser(ctx, userNamed("po-unverified", "po-unverified")); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"po-off", "po-unverified"} {
+		mustExec(t, store, `INSERT INTO iam_attachments (org_id, user_id, managed_policy, scope, source) VALUES ($1, $2, 'OwnerAccess', '*', 'iam')`, org, id)
+	}
+	mustExec(t, store, `UPDATE users SET active = false WHERE id = 'po-off'`)
+
+	got, err := store.PolicyOwnerAddresses(ctx, org)
+	want := []string{"po-only@x.example.com", "po@x.example.com"}
+	if err != nil || !slices.Equal(sorted(got), want) {
+		t.Fatalf("%v %v, want %v: an inactive or unverified owner gets no mail, as the credit audience", got, err, want)
+	}
+}

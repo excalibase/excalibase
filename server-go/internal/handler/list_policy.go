@@ -103,3 +103,19 @@ func (h *ProvisioningHandler) visibleInstances(ctx context.Context, userID strin
 	}
 	return kept, nil
 }
+
+// visibleServices is the services of a container the policies, where they have a say, let the caller see: a
+// database that database:Get is denied on is not named, whatever the container allows.
+func visibleServices(list policyctx.ProjectList, orgID, containerID string, services []domain.ProjectService) []domain.ProjectService {
+	if list == nil {
+		return services
+	}
+	kept := make([]domain.ProjectService, 0, len(services))
+	for _, service := range services {
+		if service.Kind == domain.ServiceDatabase && !list.Allows(orgID, containerID, service.ID, authz.DatabaseGet) {
+			continue
+		}
+		kept = append(kept, service)
+	}
+	return kept
+}

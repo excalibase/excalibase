@@ -9,6 +9,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/authz"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/iam/membership"
 )
 
@@ -77,6 +78,7 @@ type SSHAuthorizer struct {
 	dbSuffix string
 	now      func() time.Time
 	policy   SSHPolicy
+	flags    features.Flags
 }
 
 // SSHPolicy is the person's policies, for a decision made with no request to carry them.
@@ -94,6 +96,13 @@ func (a *SSHAuthorizer) WithPolicy(policy SSHPolicy) *SSHAuthorizer {
 	return a
 }
 
+// WithFlags tells the authorizer whether FEATURE_IAMENFORCE is on. With it on and no policy set, every open is
+// refused, so a wiring that forgot WithPolicy never falls back to the role.
+func (a *SSHAuthorizer) WithFlags(flags features.Flags) *SSHAuthorizer {
+	a.flags = flags
+	return a
+}
+
 // NewSSHAuthorizer refuses to be built without a way to read state or bans:
 // a missing check must stop the server, not pass silently.
 func NewSSHAuthorizer(facts SSHTunnelFacts, bans ProjectBans, dbSuffix string) (*SSHAuthorizer, error) {
@@ -102,6 +111,8 @@ func NewSSHAuthorizer(facts SSHTunnelFacts, bans ProjectBans, dbSuffix string) (
 	}
 	return &SSHAuthorizer{facts: facts, bans: bans, dbSuffix: dbSuffix, now: time.Now}, nil
 }
+
+var errNoSSHPolicy = errors.New("policies decide but the authorizer has no policy source")
 
 // sshRefusal is a reason on its way out of a check; "" means the check passed.
 type sshRefusal = domain.SSHDenyReason
@@ -186,6 +197,10 @@ func (a *SSHAuthorizer) memberTarget(ctx context.Context, userID string, req SSH
 // mayOpen is whether the user may open a tunnel to the database: by their policies while those decide, and by
 // the role they hold in its org otherwise.
 func (a *SSHAuthorizer) mayOpen(ctx context.Context, userID string, inst *domain.DatabaseInstance) sshRefusal {
+	flagOn := a.flags != nil && features.Enabled(ctx, a.flags, features.IAMEnforce)
+	if flagOn && a.policy == nil {
+		return unreadable("policy", errNoSSHPolicy)
+	}
 	if a.policy != nil && a.policy.Enforcing(ctx) {
 		allowed, err := a.policy.ProjectAllows(ctx, userID, inst.ProjectID, authz.DatabaseOpenSSHTunnel)
 		switch {

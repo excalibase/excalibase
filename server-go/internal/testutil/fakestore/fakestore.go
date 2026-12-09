@@ -217,6 +217,8 @@ type Orgs struct {
 	// Attached is who holds an attachment in each org, whatever the member rows say.
 	Attached map[string]map[string]bool
 	Err      error
+	// AttachErr fails only the read of attachments.
+	AttachErr error
 }
 
 // NewOrgs returns an empty org store.
@@ -276,6 +278,9 @@ func (s *Orgs) Attach(orgID, userID string) {
 func (s *Orgs) FindOrgsByAttachment(_ context.Context, userID string) ([]*domain.Org, error) {
 	if s.Err != nil {
 		return nil, s.Err
+	}
+	if s.AttachErr != nil {
+		return nil, s.AttachErr
 	}
 	var orgs []*domain.Org
 	for orgID, holders := range s.Attached {

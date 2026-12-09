@@ -13,6 +13,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/authz"
@@ -128,11 +129,11 @@ func OrgsOf(ctx context.Context, src OrgLister, userID string) ([]*domain.Org, e
 	}
 	rows, err := src.FindOrgsByUser(ctx, userID)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: list the orgs by member row: %v", policyctx.ErrUnreadable, err)
 	}
 	more, err := attached.FindOrgsByAttachment(ctx, userID)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: list the orgs by attachment: %v", policyctx.ErrUnreadable, err)
 	}
 	return orgsReached(ctx, userID, append(rows, more...))
 }

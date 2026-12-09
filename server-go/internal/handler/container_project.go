@@ -142,7 +142,7 @@ func (h *ContainerProjectHandler) List(w http.ResponseWriter, r *http.Request) {
 				httpError(w, errContainerFailed, http.StatusInternalServerError)
 				return
 			}
-			views = append(views, containerView(r.Context(), &projects[i], services))
+			views = append(views, containerView(r.Context(), &projects[i], visibleServices(list, org.ID, projects[i].ID, services)))
 		}
 	}
 	writeJSON(w, views)
@@ -158,7 +158,22 @@ func (h *ContainerProjectHandler) Services(w http.ResponseWriter, r *http.Reques
 		httpError(w, errContainerFailed, http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, services)
+	list, err := h.servicesList(r.Context(), container.OrgID)
+	if err != nil {
+		writeListError(w, err, http.StatusInternalServerError, errContainerFailed)
+		return
+	}
+	writeJSON(w, visibleServices(list, container.OrgID, container.ID, services))
+}
+
+// servicesList is what the policies say about the services of one org's container for the caller; nil while they
+// have no say, and for a service account, which its own decision already scoped.
+func (h *ContainerProjectHandler) servicesList(ctx context.Context, orgID string) (policyctx.ProjectList, error) {
+	user := auth.GetUser(ctx)
+	if user == nil {
+		return nil, nil
+	}
+	return policyctx.ListPolicy(ctx, user.ID, []string{orgID})
 }
 
 // keepBackupsParam names the query parameter that says what a delete does with the project's service backups.
