@@ -1009,6 +1009,10 @@ to their replica count; a single host runs one). `max_connections` 100, the
 default pool and one replica fit: 2 x 41 = 82, within the 90 usable. **Two
 replicas need 4 x 41 = 164, so at least `max_connections` 174** (set 200).
 
+While the `sshbastion` feature is on, each replica also holds one connection for
+`LISTEN` (the SSH tunnel push, EXC-966), and the boot check counts it: 42 per
+replica instead of 41. With the feature off nothing changes.
+
 Raise `max_connections` for a second replica rather than shrink the pool. The
 query pool has room to spare (200 open Studio pages were served as fast from 10
 connections as from 20), but the lock pools are half its size: while one project

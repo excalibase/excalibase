@@ -4,6 +4,7 @@ import (
 	"context"
 	"log"
 	"sync"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/features"
@@ -29,6 +30,23 @@ type sshBastionStores interface {
 type sshBastionParts struct {
 	handler *handler.SSHBastionHandler
 	service *sshtunnel.Service
+	events  *sshtunnel.Events
+}
+
+const (
+	// sshEventRingSize is how many pushed closures a replica remembers for a poll that is late.
+	sshEventRingSize = 256
+	// sshEventsMaxWait is the longest the long-poll is held; shorter than any proxy's idle timeout.
+	sshEventsMaxWait = 25 * time.Second
+)
+
+// listenerConnections is the platform-database connections the SSH tunnel
+// listener holds on top of the pools: one while sshbastion is on.
+func listenerConnections(cfg config.AppConfig) int {
+	if cfg.Features().Enabled(context.Background(), features.SSHBastion) {
+		return sshtunnel.ListenConnections
+	}
+	return 0
 }
 
 // newSSHBastion answers the SSH bastion (EXC-966) from the platform database:
@@ -53,7 +71,8 @@ func newSSHBastion(cfg config.AppConfig, sqlStore storage.PlatformStore, instanc
 		log.Printf("ERROR: ssh bastion: %v", err)
 		return sshBastionParts{}
 	}
-	return sshBastionParts{handler: handler.NewSSHBastionHandler(svc), service: svc}
+	events := sshtunnel.NewEvents(sshEventRingSize)
+	return sshBastionParts{handler: handler.NewSSHBastionHandler(svc).WithEvents(events, sshEventsMaxWait), service: svc, events: events}
 }
 
 // mountSSHBastionRoutes serves the bastion's calls while sshbastion is on, to
@@ -73,8 +92,9 @@ func mountSSHBastionRoutes(r chi.Router, d *handlerDeps) {
 // startSSHTunnelSweeper writes the bastion service's counted refusals
 // whenever it is wired, and, while the feature is on, keeps the session and
 // auth event tables to their retention and closes sessions whose close report
-// was lost. The returned stop writes what is still counted before it returns.
-func startSSHTunnelSweeper(cfg config.AppConfig, sqlStore storage.PlatformStore, bastion *sshtunnel.Service) func() {
+// was lost, and starts the push of changes to live tunnels. The returned stop writes what is still counted before it returns.
+func startSSHTunnelSweeper(cfg config.AppConfig, sqlStore storage.PlatformStore, parts sshBastionParts) func() {
+	bastion := parts.service
 	ctx, cancel := context.WithCancel(context.Background())
 	var running sync.WaitGroup
 	if bastion != nil {
@@ -84,8 +104,36 @@ func startSSHTunnelSweeper(cfg config.AppConfig, sqlStore storage.PlatformStore,
 		sweeper := sshtunnel.NewSweeper(sshtunnel.NewPostgresStore(sqlStore.DB()), sshtunnel.DefaultSweepInterval, sshtunnel.DefaultRetention())
 		go sweeper.Run(ctx)
 	}
+	stopPush := startSSHTunnelPusher(cfg, parts)
+	return func() {
+		stopPush()
+		cancel()
+		running.Wait()
+	}
+}
+
+// startSSHTunnelPusher listens for changes a live tunnel depends on, from any
+// replica, and pushes the closures they cause to the bastion's long-poll. It
+// runs only while sshbastion is on and the bastion is wired; if the listener
+// cannot start, the periodic recheck still closes tunnels, only later.
+func startSSHTunnelPusher(cfg config.AppConfig, bastion sshBastionParts) func() {
+	if bastion.service == nil || bastion.events == nil || cfg.PlatformDBURL == "" || listenerConnections(cfg) == 0 {
+		return func() {}
+	}
+	listener := sshtunnel.NewListener(cfg.PlatformDBURL)
+	ctx, cancel := context.WithCancel(context.Background())
+	var running sync.WaitGroup
+	running.Go(func() {
+		// Listen waits for the database; stopping closes the listener, which ends the wait.
+		if err := sshtunnel.Listen(listener); err != nil {
+			log.Printf("WARN: ssh tunnel push is off, tunnels close on the periodic recheck: %v", err)
+			return
+		}
+		sshtunnel.NewPusher(bastion.service, bastion.events, log.Printf).Run(ctx, listener.NotificationChannel())
+	})
 	return func() {
 		cancel()
+		_ = listener.Close()
 		running.Wait()
 	}
 }

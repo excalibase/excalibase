@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
@@ -21,6 +22,9 @@ const (
 	SSHBastionAuthorizePath = "/internal/ssh/authorize"
 	SSHBastionRecheckPath   = "/internal/ssh/recheck"
 	SSHBastionReportPath    = "/internal/ssh/report"
+	// SSHBastionEventsPath is the long-poll the bastion holds open for closures
+	// pushed to it; the same capability as the recheck.
+	SSHBastionEventsPath = "/internal/ssh/events"
 )
 
 // maxBastionBodyBytes bounds one call; a full report of 1000 closes and 1000
@@ -42,19 +46,39 @@ type sshBastion interface {
 	Report(ctx context.Context, report sshtunnel.Report) (int, error)
 }
 
+// sshEventSource holds a poll until a closure is pushed or the wait ends.
+type sshEventSource interface {
+	Wait(ctx context.Context, after string, maxWait time.Duration) sshtunnel.Batch
+}
+
+// maxCursorBytes bounds the cursor a poll names.
+const maxCursorBytes = 64
+
 // SSHBastionHandler answers the bastion.
-type SSHBastionHandler struct{ bastion sshBastion }
+type SSHBastionHandler struct {
+	bastion sshBastion
+	events  sshEventSource
+	maxWait time.Duration
+}
 
 // NewSSHBastionHandler answers from bastion.
 func NewSSHBastionHandler(bastion sshBastion) *SSHBastionHandler {
 	return &SSHBastionHandler{bastion: bastion}
 }
 
-// Routes mounts the three calls, each behind its own capability.
+// WithEvents also serves the long-poll, holding each poll for at most maxWait.
+func (h *SSHBastionHandler) WithEvents(events sshEventSource, maxWait time.Duration) *SSHBastionHandler {
+	return &SSHBastionHandler{bastion: h.bastion, events: events, maxWait: maxWait}
+}
+
+// Routes mounts the calls, each behind its own capability.
 func (h *SSHBastionHandler) Routes(r chi.Router) {
 	r.With(bastionGate(middleware.SSHBastionAuthorizeCapability())).Post(SSHBastionAuthorizePath, h.authorize)
 	r.With(bastionGate(middleware.SSHBastionRecheckCapability())).Post(SSHBastionRecheckPath, h.recheck)
 	r.With(bastionGate(middleware.SSHBastionReportCapability())).Post(SSHBastionReportPath, h.report)
+	if h.events != nil {
+		r.With(bastionGate(middleware.SSHBastionRecheckCapability())).Get(SSHBastionEventsPath, h.pollEvents)
+	}
 }
 
 // bastionGate admits a service token granted want, and nobody else.
@@ -123,6 +147,37 @@ func (h *SSHBastionHandler) recheck(w http.ResponseWriter, r *http.Request) {
 		closeIDs = []string{}
 	}
 	writeJSON(w, recheckAnswer{Close: closeIDs})
+}
+
+type eventsAnswer struct {
+	Close  []string `json:"close"`
+	Cursor string   `json:"cursor"`
+	Resync bool     `json:"resync"`
+}
+
+// pollEvents holds the call until a closure is pushed. The bastion names the
+// wait it can afford; the server never holds longer than its own limit.
+func (h *SSHBastionHandler) pollEvents(w http.ResponseWriter, r *http.Request) {
+	after := r.URL.Query().Get("after")
+	if len(after) > maxCursorBytes {
+		writeRawJSON(w, http.StatusBadRequest, errBodyBastionCall)
+		return
+	}
+	batch := h.events.Wait(r.Context(), after, h.waitFor(r.URL.Query().Get("wait")))
+	if batch.Close == nil {
+		batch.Close = []string{}
+	}
+	writeJSON(w, eventsAnswer{Close: batch.Close, Cursor: batch.Cursor, Resync: batch.Resync})
+}
+
+// waitFor is the asked number of seconds, or the server's limit when it is
+// missing, malformed, negative or longer than the limit.
+func (h *SSHBastionHandler) waitFor(asked string) time.Duration {
+	seconds, err := strconv.Atoi(asked)
+	if err != nil || seconds < 0 || time.Duration(seconds)*time.Second > h.maxWait {
+		return h.maxWait
+	}
+	return time.Duration(seconds) * time.Second
 }
 
 type closeCall struct {

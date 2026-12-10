@@ -86,6 +86,10 @@ type Store interface {
 	OpenSession(ctx context.Context, session Session) error
 	// Sessions reads the named sessions; an id with no row is left out.
 	Sessions(ctx context.Context, ids []string) ([]SessionState, error)
+	// OpenSessionsIn reads the sessions that the scope reaches and are not
+	// closed, or were closed by a recheck within the last minute, a bounded
+	// number of them, oldest first.
+	OpenSessionsIn(ctx context.Context, scope Scope) ([]SessionState, error)
 	// MarkChecked records that a recheck found these sessions still allowed.
 	MarkChecked(ctx context.Context, ids []string) error
 	// CloseSessions records closes. The first close wins its time and reason;

@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/config"
@@ -39,6 +40,13 @@ const (
 )
 
 var bastionCalls = []string{handler.SSHBastionAuthorizePath, handler.SSHBastionRecheckPath, handler.SSHBastionReportPath}
+
+// matrixEvents answers the long-poll with nothing to close.
+type matrixEvents struct{}
+
+func (matrixEvents) Wait(context.Context, string, time.Duration) sshtunnel.Batch {
+	return sshtunnel.Batch{Cursor: "e.0"}
+}
 
 func bastionRouter(t *testing.T, on bool) (http.Handler, callers) {
 	t.Helper()
@@ -132,5 +140,42 @@ func TestSSHBastionPermissionsNameOnlyItsOwnCalls(t *testing.T) {
 		if err != nil || capability.Resource != "sshbastion" || capability.Selector != "" {
 			t.Errorf("%s: %+v %v", perm, capability, err)
 		}
+	}
+}
+
+func getBastionEvents(router http.Handler, token string) int {
+	req := httptest.NewRequest(http.MethodGet, handler.SSHBastionEventsPath+"?wait=0", nil)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	return w.Code
+}
+
+// The long-poll is the recheck capability's: the bastion's recheck token reads it, a token that
+// can only open or report cannot, and neither can any user.
+func TestSSHBastionEvents_ReachOnlyTheRecheckToken(t *testing.T) {
+	router, who := bastionRouter(t, true)
+	inside := custommw.MarkInternalListener(router)
+	for caller, want := range map[string]int{
+		bastionCaller:      http.StatusOK,
+		bastionRecheckOnly: http.StatusOK,
+		callerAnonymous:    http.StatusUnauthorized,
+		callerDeveloper:    http.StatusForbidden,
+		callerAdminSession: http.StatusForbidden,
+		callerAdminWrite:   http.StatusForbidden,
+		"svcS3":            http.StatusForbidden,
+	} {
+		if code := getBastionEvents(inside, who[caller]); code != want {
+			t.Errorf("%s = %d, want %d", caller, code, want)
+		}
+	}
+	if code := getBastionEvents(router, who[bastionCaller]); code != http.StatusNotFound {
+		t.Errorf("the bastion token on the edge = %d, want 404", code)
+	}
+	off, offWho := bastionRouter(t, false)
+	if code := getBastionEvents(custommw.MarkInternalListener(off), offWho[bastionCaller]); code != http.StatusNotFound {
+		t.Errorf("with the flag off = %d, want 404", code)
 	}
 }
