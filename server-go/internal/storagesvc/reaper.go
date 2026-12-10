@@ -172,8 +172,24 @@ func (s *Service) reapOrphanMultipart(ctx context.Context, projectID string, act
 	if err != nil {
 		return err
 	}
+	var candidates []OpenUpload
 	for _, upload := range open {
-		if active[upload.BucketID] {
+		if !active[upload.BucketID] {
+			candidates = append(candidates, upload)
+		}
+	}
+	if len(candidates) == 0 {
+		return nil
+	}
+	// The bucket list is as old as the sweep. A bucket made since then, with an upload in it, is live, so
+	// the buckets are read again before anything is ended.
+	fresh, err := s.store.ListAllBuckets(ctx)
+	if err != nil {
+		return fmt.Errorf("list buckets: %w", err)
+	}
+	current := activeBucketIDs(fresh)[projectID]
+	for _, upload := range candidates {
+		if current[upload.BucketID] {
 			continue
 		}
 		err := store.AbortMultipartUpload(ctx, upload.ProjectID, upload.BucketID, upload.Key, upload.UploadID)

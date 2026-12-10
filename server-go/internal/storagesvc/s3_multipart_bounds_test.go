@@ -287,3 +287,59 @@ func TestReap_AbortsFreshUploadsOfBucketsThatAreDeletingOrGone(t *testing.T) {
 		t.Fatalf("the live bucket's upload was ended: %v", err)
 	}
 }
+
+// afterListStore runs hook once, right after the first ListAllBuckets returns, the way a request on another
+// replica lands in the middle of a sweep.
+type afterListStore struct {
+	*memStore
+	hook func()
+}
+
+func (s *afterListStore) ListAllBuckets(ctx context.Context) ([]Bucket, error) {
+	buckets, err := s.memStore.ListAllBuckets(ctx)
+	if hook := s.hook; hook != nil {
+		s.hook = nil
+		hook()
+	}
+	return buckets, err
+}
+
+// A bucket made, with an upload in it, after the sweep listed the buckets is live: the sweep keeps its upload.
+func TestReap_KeepsUploadsOfBucketsCreatedAfterTheSweepListedBuckets(t *testing.T) {
+	store := &afterListStore{memStore: newMemStore()}
+	blobs := newFakeObjectStore()
+	svc := NewServiceWithObjectStore(store, blobs, nil)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	svc.now = func() time.Time { return now }
+	blobs.multipart().clock = func() time.Time { return now }
+	if _, err := svc.CreateBucket(ctx, testProjX, CreateBucketRequest{Name: "early"}); err != nil {
+		t.Fatal(err)
+	}
+	var lateRef *MultipartRef
+	store.hook = func() {
+		if _, err := svc.CreateBucket(ctx, testProjX, CreateBucketRequest{Name: "late"}); err != nil {
+			t.Error(err)
+			return
+		}
+		ref, err := svc.S3CreateMultipart(ctx, testProjX, "late", "FREE", "c.bin", "text/plain")
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		lateRef = ref
+	}
+	if _, err := svc.ReapUnconfirmedUploads(ctx, DefaultUnconfirmedGrace, now); err != nil {
+		t.Fatal(err)
+	}
+	if lateRef == nil {
+		t.Fatal("the hook did not run")
+	}
+	m := blobs.multipart()
+	m.mu.Lock()
+	got := len(m.opened)
+	m.mu.Unlock()
+	if got != 1 {
+		t.Fatalf("%d uploads open after the sweep, want the late bucket's one", got)
+	}
+}
