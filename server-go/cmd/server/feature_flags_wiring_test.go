@@ -172,6 +172,7 @@ var darkRoutes = map[features.Feature][]darkProbe{
 		{http.MethodPut, "/api/projects/" + matrixProjectA + "/apps/app-1/previews/mode"},
 		{http.MethodPut, "/api/projects/" + matrixProjectA + "/apps/app-1/previews/access"},
 		{http.MethodPut, "/api/projects/" + matrixProjectA + "/apps/app-1/previews/variables"},
+		{http.MethodPut, "/api/projects/" + matrixProjectA + "/apps/app-1/previews/database"},
 	},
 	features.S3: {
 		{http.MethodGet, "/api/projects/" + matrixProjectA + "/storage/s3-keys"},

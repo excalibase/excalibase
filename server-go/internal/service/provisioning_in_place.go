@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
+	"slices"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/pgroles"
@@ -76,6 +78,10 @@ func (s *ProvisioningService) AnnounceDatabaseReplaced(ctx context.Context, proj
 	})
 }
 
+// ErrPreviewLoginPurge is a restore that set the passwords back but could not drop the preview logins it brought
+// back; they are locked.
+var ErrPreviewLoginPurge = errors.New("drop the preview logins a restore brought back")
+
 // ReapplyCredentials sets every password-authenticated role the project has
 // on file back to its filed password, in one batch on the primary. Roles that
 // sign in with a client certificate are left alone: the kept CA still signs
@@ -88,14 +94,27 @@ func (s *ProvisioningService) ReapplyCredentials(ctx context.Context, inst *doma
 		return ErrCredentialRotationUnavailable
 	}
 	roles, err := s.filedPasswordRoles(inst.ProjectID)
-	if err != nil || len(roles) == 0 {
+	if err != nil {
 		return err
 	}
 	verifiers, err := roleVerifiers(roles)
 	if err != nil {
 		return err
 	}
-	statement := pgroles.PinnedSearchPath + pgroles.QuietSessionSQL() + BuildProjectRoleResetSQL(verifiers) + "\n"
+	keep := s.previewLoginsToKeep(ctx, inst.ProjectID)
+	lock, err := pgroles.PreviewReaderLockSQL(keep)
+	if err != nil {
+		return err
+	}
+	purge, err := pgroles.PreviewReaderPurgeSQL(keep)
+	if err != nil {
+		return err
+	}
+	statement := pgroles.PinnedSearchPath + pgroles.QuietSessionSQL() + lock
+	if len(roles) > 0 {
+		statement += BuildProjectRoleResetSQL(verifiers)
+	}
+	statement += "\n"
 	psql := []string{"psql", "-U", "postgres", "-q", "-v", "ON_ERROR_STOP=1", "-f", "-"}
 	switch {
 	case inst.DeploymentMode == domain.ModeDocker && s.dockerClient != nil:
@@ -111,6 +130,10 @@ func (s *ProvisioningService) ReapplyCredentials(ctx context.Context, inst *doma
 			message = redactSecret(message, role.Password)
 		}
 		return withoutVerifiers(errors.New("set the filed passwords back: " + message))
+	}
+	// After the passwords: a login that cannot be dropped is already closed, and must not keep the project from them.
+	if err := s.runPreviewRoleSQL(ctx, inst, purge); err != nil {
+		return fmt.Errorf("%w (they are locked, the next restore retries): %v", ErrPreviewLoginPurge, err)
 	}
 	return nil
 }
@@ -154,4 +177,31 @@ func (s *ProvisioningService) HoldForMajorUpgrade(ctx context.Context, projectID
 		return nil, nil, fmt.Errorf("%w: %s", domain.ErrNoDatabase, projectID)
 	}
 	return inst, release, nil
+}
+
+// PreviewLoginSource answers the ids of the previews of a project that are on record (apppreviews.PostgresStore).
+type PreviewLoginSource interface {
+	PreviewIDs(ctx context.Context, projectID string) ([]string, error)
+}
+
+// SetPreviewLogins wires where a restore learns which preview logins have a preview behind them (EXC-660).
+func (s *ProvisioningService) SetPreviewLogins(source PreviewLoginSource) { s.previewLogins = source }
+
+// previewLoginsToKeep are the ids of the previews whose logins a restore keeps: the preview logins a restored database
+// brought back that no preview on record holds are closed and dropped, since a login dropped when its preview went
+// returns with a backup, and its password was in a pull request's code. A preview that cannot be listed keeps
+// nothing, so the next deploy of a live one makes its login again.
+func (s *ProvisioningService) previewLoginsToKeep(ctx context.Context, projectID string) []string {
+	if s.previewLogins == nil {
+		return nil
+	}
+	ids, err := s.previewLogins.PreviewIDs(ctx, projectID)
+	if err != nil {
+		log.Printf("restore %s: list the previews that keep a database login: %v", projectID, err)
+		return nil
+	}
+	return slices.DeleteFunc(slices.Clone(ids), func(id string) bool {
+		_, err := pgroles.PreviewReaderRole(id)
+		return err != nil // no login was ever made under it
+	})
 }

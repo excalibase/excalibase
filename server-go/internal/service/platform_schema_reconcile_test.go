@@ -43,6 +43,9 @@ func (h *rotationHarness) seedPreSchedulerCluster(t *testing.T) {
 		if strings.Contains(strings.Join(cmd, " "), probeAuthTag) {
 			return probeAnswer("f"), nil
 		}
+		if strings.Contains(strings.Join(cmd, " "), readerFenceProbeTag) {
+			return "true", nil
+		}
 		return "ALTER ROLE", nil
 	}
 }

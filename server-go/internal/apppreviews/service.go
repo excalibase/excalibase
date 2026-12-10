@@ -213,6 +213,13 @@ type Options struct {
 	Origins Origins
 	// Standing refuses a preview of a project that is suspended or going away. Nil allows all.
 	Standing Standing
+	// Database drops a preview's read-only database login when the preview goes; nil means no preview has one.
+	Database DatabaseAccess
+	// Forget takes the login from a running preview's record when the Admin turns database access off.
+	Forget DatabaseForgetter
+	// Setting is whether an app lets its previews read the database; the sweep finishes the withdrawal of a login that
+	// outlived the setting. Without it the sweep leaves such logins to the Admin's next change.
+	Setting DatabaseSetting
 	// Lifetime is how long a preview may go without a push; zero is DefaultLifetime.
 	Lifetime time.Duration
 	Now      func() time.Time
@@ -572,7 +579,7 @@ func (s *Service) RemoveOnRequest(ctx context.Context, projectID, appID, id stri
 	if err != nil {
 		return err
 	}
-	if err := s.finishRemoval(ctx, preview); err != nil {
+	if err := s.finishRemoval(ctx, preview); err != nil && !errors.Is(err, errLoginPending) {
 		s.settleFailedRemoval(ctx, projectID, id, claim, err)
 		return err
 	}
@@ -609,28 +616,7 @@ func (s *Service) Remove(ctx context.Context, projectID, appID, id string) error
 	if err := s.store.MarkRemoving(ctx, projectID, id); err != nil {
 		return err
 	}
-	return s.finishRemoval(ctx, preview)
-}
-
-// finishRemoval deletes the preview's app, then its row and builds. Each step is safe to repeat: an app that is
-// gone and a row another remover deleted are what this wanted. The app is deleted only if it is this preview's.
-func (s *Service) finishRemoval(ctx context.Context, preview *Preview) error {
-	sibling, err := s.apps.Get(preview.ProjectID, preview.PreviewAppID())
-	if err != nil {
-		return err
-	}
-	if sibling != nil {
-		if sibling.PreviewOf != preview.AppID {
-			// No container of this preview exists, and the app that holds its name is not ours to delete: the row goes alone.
-			log.Printf("app previews: the app %s is not a preview of %s; left alone, preview %s dropped", sibling.ID, preview.AppID, preview.ID)
-		} else if err := s.teardown.DeleteApp(ctx, preview.ProjectID, sibling.ID, true); err != nil && !errors.Is(err, apphost.ErrAppNotFound) {
-			return fmt.Errorf("remove the preview's app: %w", err)
-		}
-	}
-	if err := s.releaseOrigin(ctx, preview); err != nil {
-		return err
-	}
-	if err := s.store.Delete(ctx, preview.ProjectID, preview.ID); err != nil && !errors.Is(err, ErrNotFound) {
+	if err := s.finishRemoval(ctx, preview); !errors.Is(err, errLoginPending) {
 		return err
 	}
 	return nil
@@ -653,6 +639,7 @@ func (s *Service) Sweep(ctx context.Context) SweepReport {
 		return report
 	}
 	report.merge(s.sweepStoppedProjects(ctx))
+	report.merge(s.sweepLogins(ctx))
 	report.merge(s.sweepOrphanOrigins(ctx))
 	for _, preview := range due {
 		if ctx.Err() != nil {
@@ -667,6 +654,8 @@ func (s *Service) Sweep(ctx context.Context) SweepReport {
 			report.Removed++
 		case errors.Is(err, ErrNotFound):
 			// A push, or another remover, got to the preview first.
+		case errors.Is(err, errLoginPending):
+			// Only the login is left, and the database is stopped: the next pass tries again.
 		default:
 			log.Printf("app previews: remove preview %s: %v", preview.ID, err)
 			report.Failed++
@@ -789,7 +778,7 @@ func (s *Service) removeAllInProject(ctx context.Context, projectID string) (int
 			defer wg.Done()
 			if err := s.Remove(ctx, projectID, preview.AppID, preview.ID); err != nil && !errors.Is(err, ErrNotFound) {
 				mu.Lock()
-				failures = append(failures, fmt.Errorf("remove the preview of pull request #%d: %w", preview.Number, err))
+				failures = append(failures, fmt.Errorf(removePreviewFailure, preview.Number, err))
 				mu.Unlock()
 			}
 		}()
@@ -807,8 +796,8 @@ func (s *Service) RemoveAllOf(ctx context.Context, projectID, appID string) erro
 		return err
 	}
 	for _, preview := range previews {
-		if err := s.Remove(ctx, projectID, appID, preview.ID); err != nil && !errors.Is(err, ErrNotFound) {
-			return fmt.Errorf("remove the preview of pull request #%d: %w", preview.Number, err)
+		if err := s.removeKeepingLogin(ctx, projectID, appID, preview.ID); err != nil && !errors.Is(err, ErrNotFound) {
+			return fmt.Errorf(removePreviewFailure, preview.Number, err)
 		}
 	}
 	return nil

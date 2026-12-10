@@ -3,10 +3,12 @@ package service
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/pgroles"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
 	"github.com/excalibase/provisioning-poc/internal/tenantcert"
@@ -46,10 +48,8 @@ func TestReapplyCredentialsSetsTheFiledPasswordsBack(t *testing.T) {
 	if err := h.svc.ReapplyCredentials(context.Background(), inst); err != nil {
 		t.Fatalf("ReapplyCredentials: %v", err)
 	}
-	if len(h.kube.ExecStdin) != 1 {
-		t.Fatalf("one statement batch, got %d", len(h.kube.ExecStdin))
-	}
-	sql := h.kube.ExecStdin[0]
+	reset, _ := previewBatches(t, h.kube.ExecStdin)
+	sql := reset
 	for _, want := range []string{rotOwner, roleAuthAdmin, roleApp} {
 		assertSetsVerifierOf(t, sql, want, testutil.FixturePassword(want))
 		assertNoPassword(t, "the batch", sql, map[string]string{want: testutil.FixturePassword(want)})
@@ -155,10 +155,124 @@ func TestReapplyCredentialsOnASingleHostRunsInTheProjectsContainer(t *testing.T)
 	if err := h.svc.ReapplyCredentials(context.Background(), inst); err != nil {
 		t.Fatalf("ReapplyCredentials: %v", err)
 	}
-	if len(engine.stdin) != 1 || len(h.kube.ExecStdin) != 0 {
+	if len(engine.stdin) == 0 || len(h.kube.ExecStdin) != 0 {
 		t.Fatalf("container batches %d, cluster batches %d", len(engine.stdin), len(h.kube.ExecStdin))
 	}
 	for _, want := range []string{rotOwner, roleAuthAdmin, roleApp} {
 		assertSetsVerifierOf(t, engine.stdin[0], want, testutil.FixturePassword(want))
+	}
+}
+
+type fakePreviewLogins struct {
+	ids []string
+	err error
+}
+
+func (f fakePreviewLogins) PreviewIDs(context.Context, string) ([]string, error) { return f.ids, f.err }
+
+const (
+	livePreviewID = "0b7f2c1e-9a4d-4f6b-8c3a-1d2e3f4a5b6c"
+	liveRole      = "excalibase_preview_0b7f2c1e9a4d4f6b8c3a1d2e3f4a5b6c"
+)
+
+// EXC-660: a restore brings back the preview logins of its time; one with no live preview record is dropped before
+// the database is served, one with a record is kept.
+func TestReapplyCredentialsDropsPreviewLoginsWithNoLivePreview(t *testing.T) {
+	for name, tc := range map[string]struct {
+		source   PreviewLoginSource
+		wantKept bool
+	}{
+		"a live preview keeps its login": {fakePreviewLogins{ids: []string{livePreviewID}}, true},
+		"no previews keeps none":         {fakePreviewLogins{}, false},
+		"no source keeps none":           {nil, false},
+		"a failed read keeps none":       {fakePreviewLogins{err: errors.New("platform db down")}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newRotationHarness(t)
+			h.svc.SetPreviewLogins(tc.source)
+			inst, _ := h.store.FindByProjectID(rotProject)
+			if err := h.svc.ReapplyCredentials(context.Background(), inst); err != nil {
+				t.Fatalf("ReapplyCredentials: %v", err)
+			}
+			assertPreviewPurgeBatches(t, h.kube, tc.wantKept)
+		})
+	}
+}
+
+func TestProjectRoleSQL_DropsEveryPreviewLoginOfARestoredCopyOnly(t *testing.T) {
+	creds := projectRoleCredentials{authPassword: "a", appPassword: "b", watcherPassword: "c"}
+	restored := mustProjectRoleSQL(t, projectRoleSpec{databaseName: "app", adminUsername: "owner", restored: true}, creds, "pub")
+	if !strings.Contains(restored, "excalibase_preview_purge") {
+		t.Error("a copy restored from a backup keeps the source's preview logins")
+	}
+	fresh := mustProjectRoleSQL(t, projectRoleSpec{databaseName: "app", adminUsername: "owner"}, creds, "pub")
+	if strings.Contains(fresh, "excalibase_preview_purge") {
+		t.Error("a new project runs the purge")
+	}
+}
+
+// previewBatches splits the statements a ReapplyCredentials sent into the batch that resets the passwords and the one that purges.
+func previewBatches(t *testing.T, statements []string) (reset, purge string) {
+	t.Helper()
+	for _, sql := range statements {
+		switch {
+		case strings.Contains(sql, "excalibase_preview_purge"):
+			purge = sql
+		case strings.Contains(sql, "excalibase_preview_lock"):
+			reset = sql
+		}
+	}
+	if reset == "" || purge == "" {
+		t.Fatalf("want a reset batch and a purge batch, got %d statements", len(statements))
+	}
+	return reset, purge
+}
+
+type purgeFailingKube struct{ *k8s.MockClient }
+
+func (k purgeFailingKube) ExecInPodStdin(ctx context.Context, namespace, pod, container string, cmd []string, stdin string) (string, error) {
+	if strings.Contains(stdin, "excalibase_preview_purge") {
+		return "", errors.New("cannot drop role: owner of large object")
+	}
+	return k.MockClient.ExecInPodStdin(ctx, namespace, pod, container, cmd, stdin)
+}
+
+// A purge that cannot finish must not undo the password reset, and the logins it could not drop are already locked.
+func TestReapplyCredentialsAFailedPurgeLeavesPasswordsSetAndLoginsLocked(t *testing.T) {
+	h := newRotationHarness(t)
+	h.svc.k8sClient = purgeFailingKube{h.kube}
+	inst, _ := h.store.FindByProjectID(rotProject)
+	err := h.svc.ReapplyCredentials(context.Background(), inst)
+	if err == nil || !strings.Contains(err.Error(), "preview") {
+		t.Fatalf("a purge that failed was not reported: %v", err)
+	}
+	var reset string
+	for _, sql := range h.kube.ExecStdin {
+		if strings.Contains(sql, "excalibase_preview_lock") {
+			reset = sql
+		}
+	}
+	if reset == "" {
+		t.Fatal("the logins were not locked before the purge")
+	}
+	assertSetsVerifierOf(t, reset, roleApp, testutil.FixturePassword(roleApp))
+}
+
+func assertPreviewPurgeBatches(t *testing.T, kube *k8s.MockClient, wantKept bool) {
+	t.Helper()
+	reset, purge := previewBatches(t, kube.ExecStdin)
+	if strings.Contains(reset, "excalibase_preview_purge") {
+		t.Fatal("the purge runs in the batch that sets the passwords, where a failed drop blocks them")
+	}
+	if !strings.Contains(reset, "excalibase_preview_lock") {
+		t.Fatal("the logins with no preview are not locked before anything else can fail")
+	}
+	for name, sql := range map[string]string{"lock": reset, "purge": purge} {
+		if got := strings.Contains(sql, "'"+liveRole+"'"); got != wantKept {
+			t.Errorf("%s: live login named as kept = %v, want %v", name, got, wantKept)
+		}
+	}
+	if !slices.ContainsFunc(kube.ExecCommands, func(c string) bool { return strings.Contains(c, "-d dbname='app'") }) {
+		t.Errorf("the purge ran outside the project's database: %v", kube.ExecCommands)
 	}
 }

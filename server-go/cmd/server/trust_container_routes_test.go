@@ -34,6 +34,7 @@ var containerWrites = map[string]bool{
 	"PUT /api/projects/{projectId}/apps/{appId}/previews/mode":                true,
 	"PUT /api/projects/{projectId}/apps/{appId}/previews/access":              true,
 	"PUT /api/projects/{projectId}/apps/{appId}/previews/variables":           true,
+	"PUT /api/projects/{projectId}/apps/{appId}/previews/database":            true,
 	"POST /api/projects/{projectId}/app-templates/{templateId}/deploy":        true,
 	"POST /api/projects/{projectId}/sites/{siteId}/builds":                    true,
 	"POST /api/projects/{projectId}/functions/":                               true,

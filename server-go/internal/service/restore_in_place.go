@@ -202,7 +202,10 @@ func (r *InPlaceRestore) replace(ctx context.Context, cluster InPlaceCluster, in
 		return fmt.Errorf("replace database: %w", err)
 	}
 	ReportRestoreProgress(ctx, domain.RestoreStepChecking)
-	if err := r.projects.ReapplyCredentials(ctx, inst); err != nil {
+	if err := r.projects.ReapplyCredentials(ctx, inst); errors.Is(err, ErrPreviewLoginPurge) {
+		// The passwords are set back and the stray preview logins are locked; the next restore drops them.
+		log.Printf("in-place restore %s: %v", inst.ProjectID, err)
+	} else if err != nil {
 		return fmt.Errorf("reapply credentials: %w", err)
 	}
 	if err := r.probe.Probe(ctx, inst.ProjectID); err != nil {

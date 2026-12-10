@@ -177,6 +177,17 @@ type AppSupport struct {
 	Deploys AppDeployStatus
 	// PreviewSecrets keeps the values of previews' own secret variables; nil refuses such a variable.
 	PreviewSecrets PreviewSecretVault
+	// PreviewDatabase checks that a project's database can give a preview a read-only login, and takes the logins back;
+	// nil refuses the setting (EXC-660).
+	PreviewDatabase PreviewDatabaseControl
+}
+
+// PreviewDatabaseControl is what the database access setting needs of the previews (apppreviews.Service).
+type PreviewDatabaseControl interface {
+	// DatabaseSupported says why the project's database cannot give a preview a login, or answers nil.
+	DatabaseSupported(ctx context.Context, projectID string) error
+	// WithdrawDatabaseAccess takes the login from every preview of the app.
+	WithdrawDatabaseAccess(ctx context.Context, projectID, appID string) error
 }
 
 // AppDeployStatus reads one deploy of an app, as the deploy service answers it for a caller polling until it ends.

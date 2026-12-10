@@ -52,6 +52,9 @@ type PreviewSettings struct {
 	PreviewAccess
 	// Variables are what an app's previews run with (EXC-660 phase 5); a secret's value is never here.
 	Variables []apphost.PreviewVariable `json:"variables,omitempty"`
+	// DatabaseRead lets an app's previews read the project's database through a read-only login of their own
+	// (EXC-660); off until an Admin turns it on.
+	DatabaseRead bool `json:"databaseRead,omitempty"`
 }
 
 func (p PreviewSettings) normalised() PreviewSettings {

@@ -50,6 +50,8 @@ type appRecord struct {
 	DenyWebSocket bool `json:"denyWebSocket,omitempty"`
 	// Preview: a pull request's preview, routed with noindex and kept off the project's network (EXC-660).
 	Preview bool `json:"preview,omitempty"`
+	// PreviewDatabase: the preview may read the project's database, which is on the previews' network while one does.
+	PreviewDatabase bool `json:"previewDatabase,omitempty"`
 	// Userns is where the app's files belong, decided once (userns.go); nil before that.
 	Userns *appUserns `json:"userns,omitempty"`
 }
@@ -224,26 +226,31 @@ func (r *Runtime) renderRoute(record *appRecord) (string, error) {
 		if err := r.checkHosts(hosts); err != nil {
 			return "", err
 		}
-		fmt.Fprintf(&out, "%s {\n\ttls {$EXCALIBASE_TLS}\n", strings.Join(hosts, ", "))
-		if record.Preview {
-			out.WriteString(noindexBlock)
-		}
-		if len(upstreams) == 0 {
-			out.WriteString("\trespond \"This app is not running.\" 503\n}\n")
-			continue
-		}
-		proxy := "reverse_proxy " + strings.Join(upstreams, " ")
-		if record.canaryRouted() {
-			proxy += canaryProxyBlock
-		}
-		if record.DenyWebSocket {
-			out.WriteString(denyWebSocketBlock)
-			fmt.Fprintf(&out, "\thandle {\n\t\t%s\n\t}\n}\n", strings.ReplaceAll(proxy, "\n", "\n\t\t"))
-			continue
-		}
-		fmt.Fprintf(&out, "\t%s\n}\n", strings.ReplaceAll(proxy, "\n", "\n\t"))
+		writeSiteBlock(&out, record, hosts, upstreams)
 	}
 	return out.String(), nil
+}
+
+// writeSiteBlock writes the edge's site block for the hosts: the app's upstreams, or the not-running answer.
+func writeSiteBlock(out *strings.Builder, record *appRecord, hosts, upstreams []string) {
+	fmt.Fprintf(out, "%s {\n\ttls {$EXCALIBASE_TLS}\n", strings.Join(hosts, ", "))
+	if record.Preview {
+		out.WriteString(noindexBlock)
+	}
+	if len(upstreams) == 0 {
+		out.WriteString("\trespond \"This app is not running.\" 503\n}\n")
+		return
+	}
+	proxy := "reverse_proxy " + strings.Join(upstreams, " ")
+	if record.canaryRouted() {
+		proxy += canaryProxyBlock
+	}
+	if record.DenyWebSocket {
+		out.WriteString(denyWebSocketBlock)
+		fmt.Fprintf(out, "\thandle {\n\t\t%s\n\t}\n}\n", strings.ReplaceAll(proxy, "\n", "\n\t\t"))
+		return
+	}
+	fmt.Fprintf(out, "\t%s\n}\n", strings.ReplaceAll(proxy, "\n", "\n\t"))
 }
 
 // noindexBlock keeps a preview's link out of search indexes whatever its code answers: the deferred header replaces

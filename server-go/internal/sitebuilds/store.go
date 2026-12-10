@@ -60,6 +60,8 @@ type Store interface {
 	SaveAppPreviewAccess(ctx context.Context, projectID, appID string, access PreviewAccess) error
 	// SaveAppPreviewVariables replaces the app's preview variable set and nothing else of its previews.
 	SaveAppPreviewVariables(ctx context.Context, projectID, appID string, variables []apphost.PreviewVariable) error
+	// SaveAppPreviewDatabase writes whether the app's previews may read the project's database, and nothing else.
+	SaveAppPreviewDatabase(ctx context.Context, projectID, appID string, read bool) error
 	// AppConnectionsForInstallation answers the apps connected through the installation, to the given
 	// repositories only when any are named.
 	AppConnectionsForInstallation(ctx context.Context, provider string, installationID int64, repositoryIDs []int64) ([]*AppConnection, error)

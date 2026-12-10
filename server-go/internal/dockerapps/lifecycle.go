@@ -284,7 +284,7 @@ func specFromContainer(inspect container.InspectResponse) (containerSpec, int, e
 		Port: int(numbers[labelPort]), Probe: probe,
 		NanoCPUs: inspect.HostConfig.NanoCPUs, MemoryBytes: inspect.HostConfig.Memory,
 		CPURequestMilli: numbers[labelCPURequest], MemoryRequest: numbers[labelMemoryRequest],
-		Preview:   labels[labelPreview] == "true",
+		Preview: labels[labelPreview] == "true", PreviewDatabase: labels[labelPreviewDatabase] == "true",
 		DiskClaim: labels[labelDisk], DiskMountPath: labels[labelDiskMount], Userns: usernsOf(labels),
 		EgressBitsPerSecond: egressBitsOf(labels),
 	}, int(numbers[labelReplica]), nil

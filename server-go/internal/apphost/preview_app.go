@@ -3,6 +3,7 @@ package apphost
 import (
 	"errors"
 	"regexp"
+	"strings"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 )
@@ -44,6 +45,12 @@ func NewPreviewApp(parent *App, previewID, label string) (*App, error) {
 		Replicas:             1, Tier: domain.Free, PreviewOf: parent.ID, Status: StatusCreated,
 	}, nil
 }
+
+// PreviewDatabaseEnvName is the variable a preview that may read the project's database gets its connection URL in.
+const PreviewDatabaseEnvName = "DATABASE_URL"
+
+// PreviewIDOf is the id of the preview that the hidden app with that id runs.
+func PreviewIDOf(appID string) string { return strings.TrimPrefix(appID, previewIDPrefix) }
 
 // PreviewAppID is the id of the app that runs the preview with that id.
 func PreviewAppID(previewID string) string { return previewIDPrefix + previewID }

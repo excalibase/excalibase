@@ -99,6 +99,18 @@ func fenceNetworkLoginsScript(dbName string) string {
 `
 }
 
+// ReaderGroupFenceScript puts the reader group's lines first in the pg_hba of a server made before previews' logins
+// (members of the reader) existed, and reloads it. A line already there is not put twice.
+func ReaderGroupFenceScript(dbName string) string {
+	var script strings.Builder
+	script.WriteString("set -eu\n")
+	for _, line := range slices.Backward(pgroles.ReaderHBA("host", dbName)) {
+		script.WriteString(hbaPrepend(showHBA, line))
+	}
+	script.WriteString("psql -X -U " + defaultPostgresSuperuser + " -d postgres -tAc 'SELECT pg_reload_conf()' >/dev/null\n")
+	return script.String()
+}
+
 // platformHBAPrepend puts the platform's lines first in pg_hba: the
 // superuser's reject and the reader's admit above its reject. Each line is put
 // first, so they are written in reverse.

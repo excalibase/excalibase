@@ -30,7 +30,7 @@
 853 server-go/internal/service/db_endpoint.go
 849 server-go/internal/service/project_registration.go
 848 server-go/cmd/server/route_policy_coverage_test.go
-824 server-go/internal/apppreviews/service.go
+813 server-go/internal/apppreviews/service.go
 840 server-go/internal/storage/postgres/pg_credit_meter_test.go
 839 server-go/internal/sitebuilds/fakes_test.go
 821 server-go/internal/service/pause.go

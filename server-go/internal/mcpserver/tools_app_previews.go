@@ -19,12 +19,13 @@ type removeAppPreviewArgs struct {
 }
 
 // appPreviewTools are dark behind apppreviews (EXC-660). The routes enforce the roles: a mode needs Developer, a removal
-// Developer. What widens a preview (opt-ins, variables, secrets) is an Admin's choice in Studio, never a tool.
+// Developer. What widens a preview (opt-ins, variables, secrets, database access) is an Admin's choice in Studio, never a tool.
 func appPreviewTools() []entry {
 	return []entry{
 		dark(features.AppPreviews, tool("list_app_previews", "A git-connected app's previews: one per open pull request, each at its own "+
 			"unguessable link, with its status and commit, the preview mode and how many of the plan's previews the project uses. "+
-			"A preview runs the pull request's code with none of the app's variables or secrets unless an Admin lists them in Studio.",
+			"A preview runs the pull request's code with none of the app's variables or secrets unless an Admin lists them in Studio. "+
+			"databaseRead says whether an Admin let previews read the project's database through a read-only login; only an Admin turns that on, in Studio.",
 			readTool, listAppPreviews)),
 		dark(features.AppPreviews, tool("set_app_preview_mode", "Choose whether pull requests of a git-connected app get a preview: off or pull-requests. "+
 			"A preview is a running container, so a pull request from a fork never gets one. Turning previews off stops new ones; "+
@@ -57,10 +58,12 @@ func appPreviewPath(c *call, in appArgs) (string, error) {
 // previewOverview is what a preview route answers, without the variables an Admin lists: the
 // tool shows the previews, never what a preview is given.
 type previewOverview struct {
-	Mode     string           `json:"mode"`
-	Previews []map[string]any `json:"previews"`
-	Used     int              `json:"used"`
-	Max      int              `json:"max"`
+	Mode string `json:"mode"`
+	// DatabaseRead is whether an Admin let previews read the project's database; the tool only shows it.
+	DatabaseRead bool             `json:"databaseRead"`
+	Previews     []map[string]any `json:"previews"`
+	Used         int              `json:"used"`
+	Max          int              `json:"max"`
 }
 
 func listAppPreviews(ctx context.Context, c *call, in appArgs) (any, error) {

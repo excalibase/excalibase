@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -421,6 +422,19 @@ func TestMajorUpgrade_ConvertedButStepsAfterFailIsCompletedWithWarnings(t *testi
 	}
 	if inst := projectRow(t, w); inst.Status != string(domain.StatusActive) || inst.PostgresVersion != "17" {
 		t.Fatalf("project = %s on %s", inst.Status, inst.PostgresVersion)
+	}
+}
+
+func TestMajorUpgrade_APurgeThatFailsIsToldAsALockedLoginNotAsLostPasswords(t *testing.T) {
+	w, svc := newUpgradeWorld(t, upgradeProject())
+	w.failOnce = map[string]error{"reapply-credentials": fmt.Errorf("%w: boom", ErrPreviewLoginPurge)}
+	if _, err := svc.Start(context.Background(), "proj-up", confirmed("17"), "user-1"); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	latest, _ := w.runs.LatestMajorUpgrade(context.Background(), "proj-up")
+	joined := strings.Join(latest.Warnings, " | ")
+	if strings.Contains(joined, "passwords could not be set again") || !strings.Contains(joined, "preview database logins") || strings.Contains(joined, "boom") {
+		t.Fatalf("warnings = %q", joined)
 	}
 }
 

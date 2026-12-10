@@ -183,6 +183,7 @@ var neverReached = []*regexp.Regexp{
 	regexp.MustCompile(`/documentdb/users`),
 	regexp.MustCompile(`/previews/access`),
 	regexp.MustCompile(`/previews/variables`),
+	regexp.MustCompile(`/previews/database`),
 	regexp.MustCompile(`^(PUT|POST|PATCH|DELETE) .*/registry-credentials`),
 	// Sign-in providers carry client secrets and hooks call out to a URL: reads only (EXC-684).
 	regexp.MustCompile(`^(PUT|POST|PATCH|DELETE) .*/auth-providers`),

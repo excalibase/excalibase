@@ -46,13 +46,14 @@ settings say. There is no opt-in for it. The API refuses `{"forks": true}`.
 ## What a preview never gets
 
 - None of the production app's variables or secrets. An Admin may list variables a preview runs with (below).
-- No database reference, and no database from the platform.
+- No database reference, and no database login, unless an Admin turns on database access (below).
 - No traffic into your project: on Kubernetes a preview is denied every pod of the project's namespace that is not itself
   a preview (the database, your apps, the platform's pods there) and is left out of the project's private network.
   On a single host a preview is on a network of its own with the project's other previews and the edge, and the database
   and your apps are not on it.
 - A preview can still reach the internet and the project's public database port. A database password or URL that an Admin
   shares into a preview therefore gives that pull request's code production data. Share none.
+  Database access (below) is the one way to give a preview data, and it is read-only.
 
 ## Admin opt-ins and the shared-secret warning
 
@@ -62,6 +63,32 @@ Admins (not Developers) can widen what a preview gets. Each change is audited.
   variables. An Admin lists each one by name: shared from the app, or the preview's own literal or secret. A shared
   production secret is readable by the pull request's code, so Studio warns when you share one. An own secret is
   write-only: it is stored in the vault and never returned, shown or audited. Changes reach a preview at its next push.
+- **Database access** (Studio, Database access for previews; `PUT .../previews/database` with `{"enabled": true}`). Off
+  until an Admin turns it on, per app. Previews run code from pull requests, so with it on that code could read all data
+  the project's read-only login can read; Studio says so before you confirm. Each preview then gets `DATABASE_URL`, a
+  secret holding a login of its own: a member of the project's read-only login (`excalibase_reader`), never the owner's or
+  the app's. The login is made at each preview deploy with a new password, starts every session read-only, has a
+  connection limit of 5 and is refused any schema change by the same DDL trigger as the reader. It is dropped, with its
+  open sessions, when the preview is removed by any route (pull request closed, idle sweep, project stop or delete, app
+  delete, Remove in Studio or the API), and for every preview of the app when the option is turned off. A preview is
+  taken off the database's network first and whether or not the database answers. A database that is stopped when a
+  preview or its project is removed does not keep the removal from finishing: the sweep drops the login when the database
+  runs again, and also for a preview whose app has the option off but still holds a login. A login that fails to drop
+  keeps the removal pending until a later pass drops it. On Kubernetes no login is made until the database server
+  reports that it has loaded the access rules that keep the login to the project's database.
+  **What read-only means.** The login holds SELECT and nothing else, so an INSERT, UPDATE, DELETE, TRUNCATE or schema
+  change is refused even if the code turns the session's read-only setting off. The limit is functions: a function
+  marked `SECURITY DEFINER` runs with its owner's rights, and a preview may call any function it is allowed to run, so
+  pull request code can change data through every such function in the project. Where the database has a replica
+  (Kubernetes, two or more copies) the preview's `DATABASE_URL` points at the replica and no write is possible at all; on
+  one copy, and on a single host, it points at the primary and the limit holds. Turn the option on only when you accept
+  that. Postgres only: a MySQL or DocumentDB project is refused with a message, and so is
+  a Postgres project with no read-only login yet (add it in the database settings first). A preview variable named
+  `DATABASE_URL` is refused while this is on. On Kubernetes the preview's pods may reach the database pods on 5432 and no
+  other pod of the project. On a single host the database joins the project's previews' network while any preview of the
+  project may read it, so every preview of that project can reach its port, though only these previews hold a login.
+  Every change of the setting is audited (`app_preview.database.update`); the setting is read-only for MCP, which shows
+  `databaseRead` and cannot change it.
 - **Build-visible secrets** (`secrets`). Gives the preview's build the project's build-visible secrets. Every pull request
   of the repository then builds with them and its code can read them.
 - **Public links** (`publicLinks`). Puts the preview link on the commit status of public repositories too.

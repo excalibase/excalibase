@@ -97,6 +97,9 @@ func (r *Runtime) appLabels(spec containerSpec, replica int) map[string]string {
 	}
 	if spec.Preview {
 		labels[labelPreview] = "true"
+		if spec.PreviewDatabase {
+			labels[labelPreviewDatabase] = "true"
+		}
 	}
 	if spec.DiskClaim != "" {
 		labels[labelDisk], labels[labelDiskMount] = spec.DiskClaim, spec.DiskMountPath
@@ -211,6 +214,9 @@ func (r *Runtime) createAppContainer(ctx context.Context, spec containerSpec, re
 	created, err := r.engine.ContainerCreate(ctx, config, host, endpoints, nil, name)
 	if err != nil {
 		return "", fmt.Errorf("create %s: %w", name, err)
+	}
+	if err := r.joinPreviewDatabase(ctx, spec, created.ID); err != nil {
+		return "", err
 	}
 	return created.ID, nil
 }
@@ -331,4 +337,27 @@ func (r *Runtime) mountDisk(host *container.HostConfig, spec containerSpec) {
 		return
 	}
 	host.Mounts = append(host.Mounts, mount.Mount{Type: mount.TypeVolume, Source: volume, Target: spec.DiskMountPath})
+}
+
+// joinPreviewDatabase puts a preview the project's record lets read the database on the database network. The record
+// decides, not the spec: a spec read back from a container's labels may still hold what the Admin since withdrew.
+func (r *Runtime) joinPreviewDatabase(ctx context.Context, spec containerSpec, id string) error {
+	if !spec.Preview {
+		return nil
+	}
+	readers, err := r.databaseReaders(spec.Project)
+	if err != nil {
+		return err
+	}
+	if !readers[spec.AppID] {
+		return nil
+	}
+	inspect, err := r.engine.NetworkInspect(ctx, r.previewDatabaseNetworkName(spec.Project), network.InspectOptions{})
+	if err != nil {
+		return fmt.Errorf(readDatabaseNetworkFormat, err)
+	}
+	if err := r.joinAs(ctx, inspect, id, nil); err != nil {
+		return fmt.Errorf("put the preview on the previews' database network: %w", err)
+	}
+	return nil
 }

@@ -20,16 +20,20 @@ const (
 // hbaDatabaseName is a database name pg_hba reads as written, unquoted.
 var hbaDatabaseName = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,62}$`)
 
-// ReaderHBA keeps the reader to the project's database: the DDL trigger and
+// readerGroup is the reader as pg_hba names a role and every role that is a member of it: the preview logins
+// (EXC-660) are members, so the lines that keep the reader to the project's database keep them there too.
+const readerGroup = "+" + ReaderRole
+
+// ReaderHBA keeps the reader and every login built on it to the project's database: the DDL trigger and
 // the large-object revoke live only there. connType is the line type the
 // server's other password logins use. A name pg_hba cannot take as written
-// leaves the reader rejected everywhere.
+// leaves them rejected everywhere.
 func ReaderHBA(connType, database string) []string {
-	reject := "host all " + ReaderRole + " all reject"
+	reject := "host all " + readerGroup + " all reject"
 	if !hbaDatabaseName.MatchString(database) {
 		return []string{reject}
 	}
-	return []string{connType + " " + database + " " + ReaderRole + " all scram-sha-256", reject}
+	return []string{connType + " " + database + " " + readerGroup + " all scram-sha-256", reject}
 }
 
 // largeObjectCreators write a large object whatever the transaction mode.
@@ -61,7 +65,7 @@ func ReaderRoleSQL(owner, verifier string) string {
 		"{{DDL_FUNCTION}}", readerDDLFunction,
 		"{{OWNER}}", textLiteral(owner),
 		"{{APP}}", quoteLiteral(appRole),
-	).Replace(readerRoleTemplate + largeObjectSQL())
+	).Replace(strings.Replace(readerRoleTemplate, "{{DDL_FUNCTION_SQL}}", readerDDLFunctionSQL, 1) + largeObjectSQL())
 }
 
 // largeObjectSQL takes large-object creation from PUBLIC, which the reader
@@ -149,20 +153,7 @@ REVOKE ALL ON FUNCTION {{SHARE_FUNCTION}} FROM PUBLIC;
 CREATE EVENT TRIGGER {{SHARE_TRIGGER}} ON ddl_command_end WHEN TAG IN ('CREATE SCHEMA')
   EXECUTE FUNCTION {{SHARE_FUNCTION}};
 
-CREATE FUNCTION {{DDL_FUNCTION}}
-RETURNS event_trigger
-LANGUAGE plpgsql
-SECURITY INVOKER
-SET search_path = pg_catalog, pg_temp
-AS $fn$
-BEGIN
-  IF session_user = {{READER}} OR current_user = {{READER}} THEN
-    RAISE EXCEPTION 'the read-only login cannot change the schema' USING ERRCODE = 'insufficient_privilege';
-  END IF;
-END
-$fn$;
-ALTER FUNCTION {{DDL_FUNCTION}} OWNER TO CURRENT_USER;
-REVOKE ALL ON FUNCTION {{DDL_FUNCTION}} FROM PUBLIC;
+{{DDL_FUNCTION_SQL}}
 CREATE EVENT TRIGGER {{DDL_TRIGGER}} ON ddl_command_start EXECUTE FUNCTION {{DDL_FUNCTION}};
 
 DO $excalibase_share_reader$
@@ -190,4 +181,23 @@ BEGIN
   END LOOP;
 END
 $excalibase_share_reader$;
+`
+
+// readerDDLFunctionSQL is the function the DDL event trigger runs. It refuses the reader and every preview login,
+// and is made again whole, so a project made before previews read its database gets the preview check too.
+const readerDDLFunctionSQL = `
+CREATE OR REPLACE FUNCTION {{DDL_FUNCTION}}
+RETURNS event_trigger
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = pg_catalog, pg_temp
+AS $fn$
+BEGIN
+  IF session_user = {{READER}} OR current_user = {{READER}} OR session_user LIKE 'excalibase\_preview\_%' THEN
+    RAISE EXCEPTION 'the read-only login cannot change the schema' USING ERRCODE = 'insufficient_privilege';
+  END IF;
+END
+$fn$;
+ALTER FUNCTION {{DDL_FUNCTION}} OWNER TO CURRENT_USER;
+REVOKE ALL ON FUNCTION {{DDL_FUNCTION}} FROM PUBLIC;
 `

@@ -167,10 +167,10 @@ type AppPreviews interface {
 	Usage(ctx context.Context, projectID string) (used, allowed int, err error)
 	RemoveOnRequest(ctx context.Context, projectID, appID, id string) error
 	// AllowAPIAccess lists a preview's origin on the project's CORS list, or takes it off; WithdrawAPIAccess takes every
-	// preview of the app off it. RemoveAllOf removes every preview of the app, its hidden apps included.
+	// preview of the app off it. RemoveAllOnDisconnect removes every preview of the app, its hidden apps included.
 	AllowAPIAccess(ctx context.Context, projectID, appID, id string, allow bool) error
 	WithdrawAPIAccess(ctx context.Context, projectID, appID string) error
-	RemoveAllOf(ctx context.Context, projectID, appID string) error
+	RemoveAllOnDisconnect(ctx context.Context, projectID, appID string) error
 }
 
 // appPreviewsWired is whether this service can make and remove previews of apps at all.

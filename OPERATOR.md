@@ -1501,8 +1501,12 @@ A preview runs a pull request's code, so it is treated as untrusted.
 - A preview can still reach the database edge and the internet, so a shared database password or URL gives pull request
   code production data. Share none. App build arguments reach preview builds (a preview's Dockerfile can expose them):
   never put secrets in build args.
-- Not done: a preview gets no database from the platform. Whether a preview may read it through a reader role is an
-  owner decision.
+- Database access for previews is an Admin's opt-in per app (`docs/app-previews.md`). Each preview gets its own login, a
+  member of `excalibase_reader`: SELECT only, so plain writes are refused whatever the session sets, but a
+  `SECURITY DEFINER` function of the project runs with its owner's rights and can write. With a replica
+  (Kubernetes, two or more copies) the preview reads from the replica's service and cannot write at all. On Kubernetes
+  no login is made until `pg_hba_file_rules` shows the reader group's reject line and the server loaded its configuration
+  after the file was written. A stopped database leaves a login to the sweep, which drops it when the database runs.
 
 ## 6.5g. Blue-green deploys of apps (EXC-918, `FEATURE_APP_BLUE_GREEN`, off by default)
 

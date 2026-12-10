@@ -488,7 +488,7 @@ func projectRoleSQL(spec projectRoleSpec, creds projectRoleCredentials, publicat
 		roleSQL += BuildProjectRoleResetSQL(targets)
 	}
 	if spec.restored {
-		roleSQL += endUserSessionsRevokeSQL
+		roleSQL += endUserSessionsRevokeSQL + pgroles.PreviewReaderPurgeAllSQL()
 	}
 	return roleSQL, nil
 }

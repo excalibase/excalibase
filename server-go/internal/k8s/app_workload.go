@@ -287,6 +287,9 @@ func appLabels(app *apphost.App) map[string]string {
 	}
 	if app.PreviewOf != "" {
 		labels[previewLabelKey] = "true"
+		if app.PreviewDatabase {
+			labels[previewDatabaseLabelKey] = "true"
+		}
 	}
 	return labels
 }
@@ -294,6 +297,10 @@ func appLabels(app *apphost.App) map[string]string {
 // previewLabelKey marks the pods of a pull request's preview (EXC-660). The project's app network and the
 // namespace's fence policy read it; it is never part of a Deployment's selector, which cannot change.
 const previewLabelKey = "excalibase.io/preview"
+
+// previewDatabaseLabelKey marks a preview the Admin let read the project's database (EXC-660): its pods may reach the
+// database pods and nothing else of the project.
+const previewDatabaseLabelKey = "excalibase.io/preview-database"
 
 // appSelectorLabels is the app's identity only: a Deployment's selector is
 // immutable, so the tier (unlike Deno's renderer) must stay out of it.

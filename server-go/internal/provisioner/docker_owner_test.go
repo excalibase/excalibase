@@ -165,3 +165,13 @@ func TestOwnerStatementSilencesTheServerLogBeforeItNamesAVerifier(t *testing.T) 
 		t.Error("the owner statement names a verifier before silencing the server log")
 	}
 }
+
+// A single host made before previews read the database gets the group lines first, the reject written before the
+// admit so the admit ends up above it, and a reload.
+func TestReaderGroupFenceScriptPutsTheGroupLinesFirstAndReloads(t *testing.T) {
+	script := ReaderGroupFenceScript("shop")
+	lines := pgroles.ReaderHBA("host", "shop")
+	if !strings.Contains(script, "+"+pgroles.ReaderRole) || strings.Index(script, lines[1]) > strings.Index(script, lines[0]) || !strings.Contains(script, "pg_reload_conf") {
+		t.Fatalf("script:\n%s", script)
+	}
+}

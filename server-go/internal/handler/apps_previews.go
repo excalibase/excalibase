@@ -25,6 +25,7 @@ func (h *AppGitHandler) PreviewRoutes(r chi.Router, developer, admin, dark func(
 	r.With(dark, developer).Put("/previews/mode", h.on(h.setPreviewMode))
 	r.With(dark, admin).Put("/previews/access", h.on(h.setPreviewAccess))
 	r.With(dark, admin).Put("/previews/variables", h.on(h.setPreviewVariables))
+	r.With(dark, admin).Put("/previews/database", h.on(h.setPreviewDatabase))
 	r.With(dark, developer).Delete("/previews/{previewId}", h.on(h.removePreview))
 }
 
@@ -82,6 +83,63 @@ func (h *AppGitHandler) auditPreviewVariables(r *http.Request, appID string, var
 	}
 	if err := h.audit.LogAudit(r.Context(), entry); err != nil {
 		log.Printf("ERROR: audit app_preview.variables.update on %s: %v", appID, err)
+	}
+}
+
+// setPreviewDatabase lets an app's previews read the project's database, or stops it. The body names the choice:
+// a missing or non-boolean "enabled" is refused, so nothing turns on by a malformed request.
+func (h *AppGitHandler) setPreviewDatabase(w http.ResponseWriter, r *http.Request) {
+	projectID, appID, ok := projectApp(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		Enabled *bool `json:"enabled"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxSiteBodyBytes)).Decode(&body); err != nil || body.Enabled == nil {
+		httpError(w, errInvalidJSON, http.StatusBadRequest)
+		return
+	}
+	settings, err := h.builds.SetAppPreviewDatabase(r.Context(), projectID, appID, *body.Enabled)
+	if err == nil {
+		h.auditPreviewDatabase(r, appID, *body.Enabled, "")
+		writeJSON(w, settings)
+		return
+	}
+	if errors.Is(err, sitebuilds.ErrPreviewDatabaseLoginsRemain) {
+		h.auditPreviewDatabase(r, appID, *body.Enabled, auditOutcomeWithdrawalFailed)
+	}
+	writeAppGitError(w, err)
+}
+
+// auditKeyEnabled is the audit detail that says which way the setting was changed.
+const auditKeyEnabled = "enabled"
+
+// auditOutcomeWithdrawalFailed marks a change that was saved while some previews' logins could not be taken back.
+const auditOutcomeWithdrawalFailed = "withdrawal_failed"
+
+// auditPreviewDatabase records every change of the setting: turning it on lets pull request code read the data the
+// read-only login can read.
+func (h *AppGitHandler) auditPreviewDatabase(r *http.Request, appID string, enabled bool, outcome string) {
+	if h.audit == nil {
+		return
+	}
+	details := map[string]any{auditKeyEnabled: enabled}
+	if outcome != "" {
+		details[auditKeyOutcome] = outcome
+	}
+	encoded, err := json.Marshal(details)
+	if err != nil {
+		log.Printf("ERROR: audit app_preview.database.update on %s: %v", appID, err)
+		return
+	}
+	now := time.Now()
+	entry := &domain.AuditEntry{
+		Action: "app_preview.database.update", Resource: "app", ResourceID: appID, ProjectID: chi.URLParam(r, snapshotProjectParam),
+		Details: string(encoded), IPAddress: clientIP(r), Timestamp: &now, UserID: actorID(r),
+	}
+	if err := h.audit.LogAudit(r.Context(), entry); err != nil {
+		log.Printf("ERROR: audit app_preview.database.update on %s: %v", appID, err)
 	}
 }
 

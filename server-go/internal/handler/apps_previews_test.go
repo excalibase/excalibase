@@ -51,6 +51,7 @@ func appPreviewRequest(method, path, rung, body string) *http.Request {
 var appPreviewRoutes = []struct{ method, path string }{
 	{"GET", "/api/projects/p1/apps/a1/previews"}, {"PUT", "/api/projects/p1/apps/a1/previews/mode"},
 	{"PUT", "/api/projects/p1/apps/a1/previews/access"}, {"PUT", "/api/projects/p1/apps/a1/previews/variables"},
+	{"PUT", "/api/projects/p1/apps/a1/previews/database"},
 	{"DELETE", "/api/projects/p1/apps/a1/previews/pv1"},
 }
 
@@ -85,7 +86,7 @@ func TestAppPreviews_SayWhyWithoutAppBuilds(t *testing.T) {
 	router := appPreviewRouter(sitebuilds.NewService(nil, nil, nil, nil, nil, sitebuilds.Options{Mode: sitebuilds.ModeOn}), true, nil)
 	for _, route := range appPreviewRoutes {
 		recorder := httptest.NewRecorder()
-		router.ServeHTTP(recorder, appPreviewRequest(route.method, route.path, "admin", `{"mode":"off"}`))
+		router.ServeHTTP(recorder, appPreviewRequest(route.method, route.path, "admin", `{"mode":"off","enabled":true}`))
 		if recorder.Code != http.StatusServiceUnavailable {
 			t.Errorf("%s %s = %d, want 503", route.method, route.path, recorder.Code)
 		}
@@ -133,6 +134,11 @@ func (s *previewStore) SaveAppPreviewVariables(_ context.Context, _, _ string, v
 
 func (s *previewStore) SaveAppPreviewAccess(_ context.Context, _, _ string, access sitebuilds.PreviewAccess) error {
 	s.connection.Previews.PreviewAccess = access
+	return nil
+}
+
+func (s *previewStore) SaveAppPreviewDatabase(_ context.Context, _, _ string, read bool) error {
+	s.connection.Previews.DatabaseRead = read
 	return nil
 }
 
