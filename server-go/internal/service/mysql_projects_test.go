@@ -33,7 +33,6 @@ func setupMySQLTest(t *testing.T) (*ProvisioningService, *storage.FileSystemStor
 	poll := provisioner.NewPoller(time.Millisecond, 100*time.Millisecond)
 	mysql.SetPollers(poll, poll)
 	svc.factory = provisioner.NewFactory(provisioner.NewPostgreSQLProvisioner(mock, ""), mysql)
-	svc.AllowMySQLCreation(true)
 	svc.SetBackgroundRunner(func(run func()) { run() })
 	return svc, store, mock
 }
@@ -74,18 +73,10 @@ func TestValidateMySQLRequest(t *testing.T) {
 	}
 }
 
-// With the feature off a MySQL request is refused before any row or
-// credential exists.
+// A MySQL request with no MySQL provisioner registered is refused before any
+// row or credential exists.
 func TestProvisionMySQLRefusedWhenNotRegistered(t *testing.T) {
 	svc, store, _ := setupProvisioningTest(t)
-	for _, creation := range []bool{false, true} {
-		svc.AllowMySQLCreation(creation)
-		if _, err := svc.Provision(context.Background(), mysqlProvisionRequest("")); err == nil {
-			t.Fatalf("creation %v: a MySQL project was created with no MySQL provisioner", creation)
-		}
-	}
-	svc, store, _ = setupMySQLTest(t)
-	svc.AllowMySQLCreation(false)
 	if _, err := svc.Provision(context.Background(), mysqlProvisionRequest("")); err == nil ||
 		!strings.Contains(err.Error(), "unsupported database type") {
 		t.Fatalf("err = %v", err)
@@ -301,17 +292,11 @@ func TestAProjectWithoutADatabaseRefusesAMySQLVersion(t *testing.T) {
 	}
 }
 
-// The feature gates creating MySQL projects, not looking after the ones that
-// exist: turned off, they still pause, resume and delete.
-func TestMySQLProjectsOutliveTheFeatureBeingTurnedOff(t *testing.T) {
+// A MySQL project is deleted with its cluster.
+func TestDeprovisionRemovesAMySQLProject(t *testing.T) {
 	svc, store, mock := setupMySQLTest(t)
 	setOrgTier(svc, "org1", domain.Standard)
 	inst := provisionMySQL(t, svc, store, "")
-	svc.AllowMySQLCreation(false)
-	if _, err := svc.AddDatabase(context.Background(), createWithoutDatabase(t, svc).ProjectID,
-		domain.ProvisioningRequest{DBType: domain.MySQL}); err == nil {
-		t.Error("a MySQL database was added with the feature off")
-	}
 	if err := svc.SetDeletionProtection(inst.ProjectID, false); err != nil {
 		t.Fatal(err)
 	}
@@ -362,9 +347,8 @@ func TestMySQLCredentialsAreMySQLConnectionStrings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	password, _ := svc.OwnerPassword(inst.ProjectID)
-	if creds.Engine != "mysql" || creds.Username != "admin" || creds.Password != password || creds.SSLMode != "VERIFY_IDENTITY" ||
-		creds.ConnectionURL != hostPortPlaceholders.Replace(domain.MySQLURL(hostSentinel, portSentinel, "admin", password, "app")) ||
+	if creds.Engine != "mysql" || creds.Username != "admin" || creds.Password != "" || creds.SSLMode != "VERIFY_IDENTITY" ||
+		creds.ConnectionURL != strings.ReplaceAll(hostPortPlaceholders.Replace(domain.MySQLURL(hostSentinel, portSentinel, "admin", passwordSentinel, "app")), passwordSentinel, "<password>") ||
 		creds.JDBCURL != hostPortPlaceholders.Replace(domain.MySQLJDBCURL(hostSentinel, portSentinel, "app")) {
 		t.Errorf("credentials %+v", creds)
 	}
@@ -467,7 +451,7 @@ func TestMySQLVerifyConfig(t *testing.T) {
 
 func TestAMySQLOwnerIsCreatedWithTheChosenPasswordAndShownOnlyAsATemplate(t *testing.T) {
 	svc, store, _ := setupMySQLTest(t)
-	svc.SetFeatures(features.NewStatic(features.OneTimeCredentials, features.MySQL))
+	svc.SetFeatures(features.NewStatic())
 	request := mysqlProvisionRequest("")
 	request.OwnerPassword = chosenOwnerPassword
 	resp, err := svc.Provision(context.Background(), request)

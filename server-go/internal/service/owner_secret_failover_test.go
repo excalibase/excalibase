@@ -157,7 +157,7 @@ func TestACreatedProjectsOwnerSecretHoldsThePasswordItWasCreatedWith(t *testing.
 	svc, _, mock := setupProvisioningTest(t)
 	mock.AutoReconcileClusters = true
 	svc.SetVault(newFakeVault())
-	svc.SetFeatures(features.NewStatic(features.OneTimeCredentials))
+	svc.SetFeatures(features.NewStatic())
 	resp, err := svc.Provision(context.Background(), domain.ProvisioningRequest{
 		PostgresVersion: "17", ProjectName: "chosen", OrgID: "org1", DBType: domain.PostgreSQL, OwnerPassword: chosenOwnerPassword,
 	})

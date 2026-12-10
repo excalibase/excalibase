@@ -49,11 +49,9 @@ type ProvisioningService struct {
 	// documentDBEnabled is whether this installation runs the DocumentDB
 	// gateway plugin; off unless the installation says so (EXC-394).
 	documentDBEnabled bool
-	// mysqlCreation is the mysql feature: new MySQL projects may be created.
-	// Existing ones are looked after either way (ADR 0041).
-	mysqlCreation bool
 	// schemaAlerts records a platform schema the reconcile left for an operator (EXC-821); nil only logs.
 	schemaAlerts *AlertingService
+	mysqlCreationClosed bool // no MySQL operator: new MySQL projects are refused, existing ones still looked after
 	// queryStats is the slowqueries feature: new MySQL projects are granted
 	// their digests at creation (EXC-654).
 	queryStats bool
@@ -268,17 +266,13 @@ func (s *ProvisioningService) tierConfig(ctx context.Context, tier domain.TierTy
 	if err != nil {
 		return config.TierConfig{}, err
 	}
-	return s.withArchiveTimeoutGuard(ctx, tier, tc), nil
+	return withArchiveTimeoutGuard(tier, tc), nil
 }
 
 // withArchiveTimeoutGuard gives the tier its built-in upload interval, which
-// the tier_configs table has no column for, while FreeWALUpload is on, and
-// none while it is off (EXC-784).
-func (s *ProvisioningService) withArchiveTimeoutGuard(ctx context.Context, tier domain.TierType, tc config.TierConfig) config.TierConfig {
+// the tier_configs table has no column for (EXC-784).
+func withArchiveTimeoutGuard(tier domain.TierType, tc config.TierConfig) config.TierConfig {
 	tc.ArchiveTimeout = ""
-	if !features.Enabled(ctx, s.flags, features.FreeWALUpload) {
-		return tc
-	}
 	if builtin, err := config.GetTierConfig(tier); err == nil {
 		tc.ArchiveTimeout = builtin.ArchiveTimeout
 	}
@@ -726,8 +720,7 @@ func (s *ProvisioningService) prepareProvisioning(ctx context.Context, req *doma
 	if err := validateProvisioningRequest(*req); err != nil {
 		return nil, nil, config.TierConfig{}, err
 	}
-	// An engine this platform does not create (MySQL with its feature off)
-	// is refused before any row, credential or capacity is touched.
+	// An engine this platform does not create is refused before any row, credential or capacity is touched.
 	if !s.creates(req.DBType) {
 		return nil, nil, config.TierConfig{}, fmt.Errorf("unsupported database type: %s", req.DBType)
 	}
@@ -1763,29 +1756,16 @@ func notServableErr(status string) error {
 	return ErrProjectDeleting
 }
 
-// GetCredentials is the connection details of a project's database. With
-// OneTimeCredentials on it carries no password at all and its connection
-// string a <password> template: a password is shown once, at creation and at a
-// reset, and never read back (EXC-759).
+// GetCredentials is the connection details of a project's database. It carries
+// no password at all and its connection string a <password> template: a
+// password is shown once, at creation and at a reset, and never read back
+// (EXC-759).
 func (s *ProvisioningService) GetCredentials(ctx context.Context, projectID string) (*domain.CredentialsResponse, error) {
-	creds, err := s.storedCredentials(ctx, projectID, s.oneTimeCredentials(ctx))
+	creds, err := s.storedCredentials(ctx, projectID)
 	if err != nil {
 		return nil, err
 	}
-	if s.oneTimeCredentials(ctx) {
-		return withoutPasswords(creds), nil
-	}
-	return withoutClusterAddress(creds), nil
-}
-
-// OneTimeCredentials reports whether database passwords are shown once and
-// never read back (EXC-759).
-func (s *ProvisioningService) OneTimeCredentials(ctx context.Context) bool {
-	return s.oneTimeCredentials(ctx)
-}
-
-func (s *ProvisioningService) oneTimeCredentials(ctx context.Context) bool {
-	return features.Enabled(ctx, s.flags, features.OneTimeCredentials)
+	return withoutPasswords(creds), nil
 }
 
 // passwordSentinel stands where a connection string's password goes while the
@@ -1799,10 +1779,9 @@ const (
 var hostPortPlaceholders = strings.NewReplacer(hostSentinel, "<host>", portSentinel, "<port>")
 
 // storedCredentials reads the owner and reader passwords from the vault. It is
-// for the platform's own use; no route returns its result unredacted while
-// OneTimeCredentials is on. With template, the connection strings carry
-// <password> where the password goes.
-func (s *ProvisioningService) storedCredentials(ctx context.Context, projectID string, template bool) (*domain.CredentialsResponse, error) {
+// for the platform's own use; no route returns its result unredacted. The
+// connection strings carry <password> where the password goes.
+func (s *ProvisioningService) storedCredentials(ctx context.Context, projectID string) (*domain.CredentialsResponse, error) {
 	inst, err := s.GetInstance(projectID)
 	if err != nil {
 		return nil, err
@@ -1828,10 +1807,7 @@ func (s *ProvisioningService) storedCredentials(ctx context.Context, projectID s
 		return nil, err
 	}
 	// The cluster's own address is never put in a string a customer gets.
-	inURL, urlHost, urlPort := password, hostSentinel, portSentinel
-	if template {
-		inURL = passwordSentinel
-	}
+	inURL, urlHost, urlPort := passwordSentinel, hostSentinel, portSentinel
 	if inst.DBType == domain.MySQL {
 		creds := mysqlCredentials(inst, password)
 		creds.ConnectionURL = domain.MySQLURL(urlHost, urlPort, inst.Username, inURL, inst.DatabaseName)

@@ -428,8 +428,8 @@ func TestGetCredentialsHandler(t *testing.T) {
 	}
 	var creds domain.CredentialsResponse
 	json.NewDecoder(w.Body).Decode(&creds)
-	if creds.Password != testutil.FixturePassword(testPGCreds) {
-		t.Errorf("password: got %s", creds.Password)
+	if creds.Password != "" || strings.Contains(w.Body.String(), testutil.FixturePassword(testPGCreds)) {
+		t.Errorf("credentials carry the stored password: %s", w.Body.String())
 	}
 }
 

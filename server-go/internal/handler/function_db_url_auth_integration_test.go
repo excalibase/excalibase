@@ -10,13 +10,12 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/edgefn"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/pgroles"
+	"github.com/excalibase/provisioning-poc/internal/pgscram"
 )
 
-// EXC-628: the database URL a function is handed is the project owner's login,
-// and that login cannot read the project's end-user auth tables, which only
-// auth_admin reaches.
+// EXC-628: the login a function is handed (the project's runtime login, EXC-765)
+// cannot read the project's end-user auth tables, which only auth_admin reaches.
 func TestFunctionDBURL_CannotReadTheAuthTables(t *testing.T) {
 	db, logins := startProjectPG(t)
 	mustExecE2E(t, db, `CREATE ROLE tenant_owner LOGIN PASSWORD 'owner-pass'`)
@@ -26,20 +25,24 @@ func TestFunctionDBURL_CannotReadTheAuthTables(t *testing.T) {
 	mustExecE2E(t, authAdmin, `CREATE TABLE auth.users (id serial PRIMARY KEY, password text);
 		INSERT INTO auth.users (password) VALUES ('$2a$10$hash')`)
 
+	verifier, err := pgscram.Verifier("runtime-pass")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustExecE2E(t, db, pgroles.RuntimeRoleSQL("tenant_owner", verifier))
+
 	app := logins["excalibase_app"]
 	v := newFakeVault()
-	v.data["projects/"+wiringProjectID+"/credentials/admin"] = map[string]string{
-		"host": app["host"], "port": app["port"], "database": "tenant", "username": "tenant_owner", "password": "owner-pass",
+	v.data["projects/"+wiringProjectID+"/credentials/"+pgroles.RuntimeRole] = map[string]string{
+		"host": app["host"], "port": app["port"], "database": "tenant", "username": pgroles.RuntimeRole, "password": "runtime-pass",
 	}
 	h := NewFunctionHandler(edgefn.NewFunctionStore(t.TempDir()), edgefn.NewSecretsStore(v), nil,
 		&inMemoryInstanceStore{insts: map[string]*domain.DatabaseInstance{wiringProjectID: {ProjectID: wiringProjectID, OrgID: "default"}}},
 		nil, testAPIBase)
 	h.SetVault(v)
-	// The owner's login is what this test reads the auth tables with, so the runtime login is off.
-	h.SetFeatures(features.NewStatic())
 	url := h.builtinEnv(context.Background(), wiringProjectID)["EXCALIBASE_DB_URL"]
-	if !strings.Contains(url, "tenant_owner:") {
-		t.Fatalf("the function's database URL is not the owner login: %q", url)
+	if !strings.Contains(url, pgroles.RuntimeRole+":") {
+		t.Fatalf("the function's database URL is not the runtime login: %q", url)
 	}
 
 	// The test database serves no TLS; the login is what is under test.

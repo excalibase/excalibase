@@ -303,7 +303,7 @@ func TestEgress_WorkerMayOpenTheDatabaseItIsGiven(t *testing.T) {
 		"host": testEgressDBHost, "port": "5432", "database": "app", "username": "excalibase_runtime", "password": "p4ss",
 	}
 	f.handler.SetVault(vault)
-	f.handler.SetFeatures(features.NewStatic(features.AppRuntimeLogin))
+	f.handler.SetFeatures(features.NewStatic())
 	f.egress.hosts[testEgressProject] = []string{"api.stripe.com"}
 	deployEgressFn(t, f, "hello")
 
@@ -342,7 +342,7 @@ func TestEgress_DatabaseHostTheRuntimeCannotReadIsLeftOut(t *testing.T) {
 		"host": "excalibase-my_project-postgres", "port": "5432", "database": "app", "username": "excalibase_runtime", "password": "p4ss",
 	}
 	f.handler.SetVault(vault)
-	f.handler.SetFeatures(features.NewStatic(features.AppRuntimeLogin))
+	f.handler.SetFeatures(features.NewStatic())
 	deployEgressFn(t, f, "hello")
 	if req := (*f.scripts)[testEgressProject+"__hello"]; len(req.AllowedHosts) != 0 {
 		t.Fatalf("an unreadable database host must not reach the deploy, got %v", req.AllowedHosts)

@@ -1,7 +1,6 @@
 import { useRef, useState } from 'react';
 import { Download, Globe, Loader2, Lock, Trash2, Upload, Users } from 'lucide-react';
 import { useDeleteBucket, useDeleteObject, useDownloadURL, useObjects, useUploadFile, type Bucket } from '../../../hooks/useStorage';
-import { useFeatureEnabled } from '../../../hooks/useDeploymentMode';
 import { serverErrorMessage } from '../../../utils/serverError';
 import { formatInstant } from '../../../utils/instant';
 import { Button } from '../../Button';
@@ -39,7 +38,6 @@ export function ObjectBrowserV2({ projectId, bucket, canWrite, onBucketDeleted }
   const removeObject = useDeleteObject(projectId, bucket.name);
   const download = useDownloadURL(projectId, bucket.name);
   const removeBucket = useDeleteBucket(projectId);
-  const { enabled: appAccess } = useFeatureEnabled('appstorage');
   const picker = useRef<HTMLInputElement>(null);
   const [problems, setProblems] = useState<Problem[]>([]);
   const nextProblem = useRef(0);
@@ -122,14 +120,14 @@ export function ObjectBrowserV2({ projectId, bucket, canWrite, onBucketDeleted }
         {canWrite && (
           <div className="flex flex-wrap gap-2">
             <input ref={picker} type="file" multiple className="hidden" aria-label="Choose files to upload" tabIndex={-1} onChange={(event) => pick(event.target)} />
-            {appAccess && <Button type="button" size="sm" variant="ghost" onClick={() => setShowAccess((shown) => !shown)}><Users className="mr-1 inline h-3.5 w-3.5" aria-hidden="true" />App access</Button>}
+            <Button type="button" size="sm" variant="ghost" onClick={() => setShowAccess((shown) => !shown)}><Users className="mr-1 inline h-3.5 w-3.5" aria-hidden="true" />App access</Button>
             <Button type="button" size="sm" disabled={upload.isPending} onClick={() => picker.current?.click()}><Upload className="mr-1 inline h-3.5 w-3.5" aria-hidden="true" />{upload.isPending ? 'Uploading...' : 'Upload'}</Button>
             <Button type="button" size="sm" variant="danger" disabled={removeBucket.isPending} onClick={() => setDeletingBucket(true)}>Delete bucket</Button>
           </div>
         )}
       </div>
       {problems.map((problem) => <Alert key={problem.id}>{problem.text}</Alert>)}
-      {appAccess && canWrite && showAccess && <BucketAccessPanel key={bucket.name} projectId={projectId} bucket={bucket.name} access={bucket.access ?? {}} />}
+      {canWrite && showAccess && <BucketAccessPanel key={bucket.name} projectId={projectId} bucket={bucket.name} access={bucket.access ?? {}} />}
       {objects.isPending && <Loader2 className="mx-auto h-5 w-5 animate-spin text-purple-400" aria-label="Loading files" />}
       {objects.error && <Alert>{`The files could not be loaded: ${serverErrorMessage(objects.error, 'no reason given')}`}</Alert>}
       {objects.data?.objects.length === 0 && <p className="py-10 text-center text-sm text-text-tertiary">{canWrite ? 'No files yet. Choose Upload to add some.' : 'No files yet.'}</p>}

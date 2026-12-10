@@ -9,12 +9,12 @@ const container = (services: unknown[], extra: Record<string, unknown> = {}) => 
 });
 const web = { kind: 'app', id: 'app-1', name: 'web', status: 'ACTIVE' };
 
-async function mockWorld(page: Page, role: string, state: { row: unknown }, posts: string[], extraFeatures: Record<string, boolean> = {}) {
+async function mockWorld(page: Page, role: string, state: { row: unknown }, posts: string[], extraFeatures: Record<string, boolean> = {}, mysql = false) {
   const json = (body: unknown, status = 200) => ({ status, contentType: 'application/json', body: JSON.stringify(body) });
   await page.route(/^https?:\/\/[^/]+\/api\//, (route) => route.fulfill(json({ error: 'not mocked' }, 404)));
   await loginAs(page);
   const at = (pattern: string, body: unknown) => page.route(pattern, (route) => route.fulfill(json(body)));
-  await at('**/api/config', { deploymentMode: 'cloud', features: { projectcontainers: true, ...extraFeatures } });
+  await at('**/api/config', { deploymentMode: 'cloud', mysql, features: { projectcontainers: true, ...extraFeatures } });
   await at('**/api/orgs', [{ id: 'org-1', name: 'Acme', slug: 'acme', tier: 'FREE', ownerId: '9', role }]);
   await page.route('**/api/projects', (route) => route.fulfill(json([state.row])));
   await at('**/api/mysql/catalog', { defaultVersion: '8.4.10', versions: [{ version: '8.4.10' }] });
@@ -92,8 +92,8 @@ test.describe('project container page', () => {
     await expect(page.getByTestId('project-container-page')).toBeVisible();
   });
 
-  test('the add form offers MySQL only while the mysql feature is on', async ({ page }) => {
-    await mockWorld(page, 'owner', { row: container([web]) }, [], { mysql: true });
+  test('the add form offers MySQL', async ({ page }) => {
+    await mockWorld(page, 'owner', { row: container([web]) }, [], {}, true);
     await page.goto('/projects/prj-1');
     await page.getByRole('button', { name: /add database/i }).click();
     await page.getByTestId('add-engine-MYSQL').click();
@@ -105,7 +105,7 @@ test.describe('project container page', () => {
     await page.screenshot({ path: `${SHOTS_DIR}/containers-8-form-mysql.png` });
   });
 
-  test('the add form has no MySQL while the feature is off', async ({ page }) => {
+  test('the add form has no MySQL where the server cannot create it', async ({ page }) => {
     await mockWorld(page, 'owner', { row: container([web]) }, []);
     await page.goto('/projects/prj-1');
     await page.getByRole('button', { name: /add database/i }).click();

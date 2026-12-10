@@ -12,13 +12,13 @@ vi.mock('react-router-dom', async () => {
   return { ...actual, useNavigate: () => vi.fn() };
 });
 
-function stub(mysql: boolean) {
+function stub(mysql = true) {
   vi.mocked(api.get).mockImplementation((url: string) => {
     const answers: Record<string, unknown> = {
       '/provision/proj-1': { projectId: 'proj-1', status: 'ACTIVE', noDatabase: true, canAddDatabase: true },
       '/postgres/catalog': { majors: [{ major: '17', available: true, documentDb: true }] },
       '/mysql/catalog': { defaultVersion: '8.4.10', versions: [{ version: '8.4.10' }, { version: '8.4.9' }] },
-      '/config': { deploymentMode: 'cloud', features: { mysql } },
+      '/config': { deploymentMode: 'cloud', mysql, features: {} },
     };
     return url in answers ? Promise.resolve({ data: answers[url] } as never) : Promise.reject(new Error(url));
   });
@@ -37,12 +37,12 @@ function renderPage() {
   );
 }
 
-// ADR 0041 decision 9: the version picker follows the engine, MySQL behind its flag.
+// ADR 0041 decision 9: the version picker follows the engine, MySQL on its own.
 describe('AddDatabasePage MySQL', () => {
   beforeEach(() => vi.clearAllMocks());
 
   test('adds a MySQL database on the chosen catalogue version', async () => {
-    stub(true);
+    stub();
     vi.mocked(api.post).mockResolvedValue({ data: { projectId: 'proj-1', status: 'PROVISIONING', noDatabase: true } } as never);
     const user = userEvent.setup();
     renderPage();
@@ -56,10 +56,12 @@ describe('AddDatabasePage MySQL', () => {
     ));
   });
 
-  test('offers no MySQL while the feature is off', async () => {
+  test('offers no MySQL where the server creates none, and never asks for its catalogue', async () => {
     stub(false);
     renderPage();
-    expect(await screen.findByTestId('add-engine-POSTGRESQL')).toBeInTheDocument();
+    await screen.findByTestId('add-engine-POSTGRESQL');
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/config'));
     expect(screen.queryByTestId('add-engine-MYSQL')).not.toBeInTheDocument();
+    expect(api.get).not.toHaveBeenCalledWith('/mysql/catalog');
   });
 });

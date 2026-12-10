@@ -45,7 +45,7 @@ func drainLogStore(cfg config.AppConfig) (string, bool) {
 	if cfg.ProvisionerMode != singleHostMode {
 		return cfg.LokiURL, false
 	}
-	if !features.Enabled(context.Background(), cfg.Features(), features.HostLogs) || cfg.HostLogs.LokiURL == "" {
+	if !cfg.HostLogsAvailable() {
 		return "", false
 	}
 	return cfg.HostLogs.LokiURL, true

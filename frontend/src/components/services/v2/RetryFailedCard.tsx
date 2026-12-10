@@ -26,7 +26,6 @@ function useMayRetry(project: DatabaseInstance): boolean {
 export function RetryFailedCard({ project }: { readonly project: DatabaseInstance }) {
   const may = useMayRetry(project);
   const retry = useRetryFailedProject(project.projectId);
-  const { enabled: oneTimePassword } = useFeatureEnabled('onetimecredentials');
   const [asking, setAsking] = useState(false);
   const password = retry.data?.password;
   // The row stops being FAILED as soon as the build starts, so the password is
@@ -76,7 +75,7 @@ export function RetryFailedCard({ project }: { readonly project: DatabaseInstanc
         onClose={() => setAsking(false)}
         onConfirm={confirm}
         title="Build this database again?"
-        message={CONNECTION_CHANGES + (oneTimePassword ? PASSWORD_SHOWN_ONCE : '') + DEFAULTS_KEPT}
+        message={CONNECTION_CHANGES + PASSWORD_SHOWN_ONCE + DEFAULTS_KEPT}
         confirmLabel="Yes, build it again"
       />
     </section>

@@ -29,7 +29,7 @@ func containerResolverWith(t *testing.T, on bool) (*AppEnvResolver, *appDatabase
 		}
 	}
 	resolver := NewAppEnvResolver(vault, f.instances)
-	resolver.SetFeatures(features.NewStatic(features.AppRuntimeLogin))
+	resolver.SetFeatures(features.NewStatic())
 	resolver.SetAppDatabases(f.finder(on))
 	return resolver, f
 }

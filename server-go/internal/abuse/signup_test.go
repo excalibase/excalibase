@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/ratelimit"
 )
 
@@ -37,13 +36,13 @@ func TestSignupNetworkKey_GroupsIPv4By24AndIPv6By64(t *testing.T) {
 
 const signupTestAddress = "203.0.113.1"
 
-func signupGuard(t *testing.T, perHour int, flags ...features.Feature) *SignupGuard {
+func signupGuard(t *testing.T, perHour int) *SignupGuard {
 	t.Helper()
-	return NewSignupGuard(features.NewStatic(flags...), NewEmailPolicy(newDNS()), ratelimit.NewMemory(), perHour)
+	return NewSignupGuard(NewEmailPolicy(newDNS()), ratelimit.NewMemory(), perHour)
 }
 
 func TestSignupGuard_LimitsPerNetworkPerHour(t *testing.T) {
-	guard := signupGuard(t, 3, features.SignupGuard)
+	guard := signupGuard(t, 3)
 	for i := range 3 {
 		if !allowSignup(t, guard, signupTestAddress) {
 			t.Fatalf("sign-up %d refused inside the limit", i+1)
@@ -57,21 +56,8 @@ func TestSignupGuard_LimitsPerNetworkPerHour(t *testing.T) {
 	}
 }
 
-func TestSignupGuard_OffFlagAllowsEverything(t *testing.T) {
-	guard := signupGuard(t, 1)
-	ctx := context.Background()
-	for range 5 {
-		if !allowSignup(t, guard, signupTestAddress) {
-			t.Fatal("limited while the flag is off")
-		}
-	}
-	if err := guard.CheckEmail(ctx, "a@fldubai.com"); err != nil {
-		t.Errorf("email refused while the flag is off: %v", err)
-	}
-}
-
 func TestSignupGuard_ChecksEmailWhenOn(t *testing.T) {
-	guard := signupGuard(t, 5, features.SignupGuard)
+	guard := signupGuard(t, 5)
 	if err := guard.CheckEmail(context.Background(), "a@fldubai.com"); !errors.Is(err, ErrEmailRefused) {
 		t.Errorf("fldubai.com: %v", err)
 	}
@@ -96,9 +82,8 @@ func allowSignup(t *testing.T, guard *SignupGuard, address string) bool {
 // Two replicas sharing one counter share one per-network budget.
 func TestSignupGuard_TwoReplicasShareTheNetworkBudget(t *testing.T) {
 	counter := ratelimit.NewMemory()
-	flags := features.NewStatic(features.SignupGuard)
-	replicaA := NewSignupGuard(flags, NewEmailPolicy(newDNS()), counter, 4)
-	replicaB := NewSignupGuard(flags, NewEmailPolicy(newDNS()), counter, 4)
+	replicaA := NewSignupGuard(NewEmailPolicy(newDNS()), counter, 4)
+	replicaB := NewSignupGuard(NewEmailPolicy(newDNS()), counter, 4)
 	allowed := 0
 	for i := range 8 {
 		guard := replicaA
@@ -124,7 +109,7 @@ func (signupDownCounter) Clear(context.Context, ...string) error          { retu
 
 // A sign-up budget that cannot be counted refuses the sign-up with a distinct error.
 func TestSignupGuard_FailsClosedWhenTheCounterIsDown(t *testing.T) {
-	guard := NewSignupGuard(features.NewStatic(features.SignupGuard), NewEmailPolicy(newDNS()), signupDownCounter{}, 3)
+	guard := NewSignupGuard(NewEmailPolicy(newDNS()), signupDownCounter{}, 3)
 	ok, err := guard.AllowSignup(context.Background(), signupTestAddress)
 	if ok || !errors.Is(err, ErrSignupUnavailable) {
 		t.Fatalf("allowed=%v err=%v", ok, err)

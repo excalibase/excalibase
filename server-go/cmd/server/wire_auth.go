@@ -60,7 +60,7 @@ func wireAuthOAuth(cfg config.AppConfig, sqlStore storage.PlatformStore, vc vaul
 
 // newSignupGuard refuses throwaway mail and floods of sign-ups from one network (EXC-755).
 func newSignupGuard(cfg config.AppConfig, counter ratelimit.Counter) *abuse.SignupGuard {
-	return abuse.NewSignupGuard(cfg.Features(), abuse.NewEmailPolicy(nil), counter, cfg.SignupsPerHour)
+	return abuse.NewSignupGuard(abuse.NewEmailPolicy(nil), counter, cfg.SignupsPerHour)
 }
 
 // buildStudioOAuthHandlers offers Google and GitHub sign-in for the providers

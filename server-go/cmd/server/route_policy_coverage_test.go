@@ -158,7 +158,7 @@ func policyRouterTweaked(t *testing.T, shape func(*domain.DatabaseInstance), twe
 	functions := edgefn.NewFunctionStore(t.TempDir())
 	seedPolicyFunction(t, functions)
 
-	cfg := config.AppConfig{DeploymentMode: "cloud", AppHostingEnabled: true}
+	cfg := config.AppConfig{DeploymentMode: "cloud", AppHostingEnabled: true, MySQLEnabled: true}
 	deps := policyDeps(t, instances, platform, functions)
 	// The matrix tests who each route admits, not the admin host's fence, which
 	// admin_host_wiring_test.go covers: leave the console reachable on any host.

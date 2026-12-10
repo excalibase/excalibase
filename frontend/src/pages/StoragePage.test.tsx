@@ -142,14 +142,8 @@ describe('Storage — app access (EXC-560)', () => {
 
   const AVATARS = [{ id: 'b1', name: 'avatars', public: false, access: { authenticated: { read: 'own' } } }];
 
-  test('hidden while the feature is off', async () => {
+  test("opens the bucket's rules", async () => {
     renderPage(AVATARS);
-    await screen.findByRole('button', { name: 'Delete bucket' });
-    expect(screen.queryByRole('button', { name: 'App access' })).not.toBeInTheDocument();
-  });
-
-  test("opens the bucket's rules when the feature is on", async () => {
-    renderPage(AVATARS, { appstorage: true });
     await userEvent.click(await screen.findByRole('button', { name: 'App access' }));
     expect(screen.getByLabelText('authenticated read')).toHaveValue('own');
   });

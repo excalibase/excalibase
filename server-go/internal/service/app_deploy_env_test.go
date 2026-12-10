@@ -48,7 +48,7 @@ func envDeployFixture(t *testing.T) (*AppDeployService, *fakeDeployStore, *k8s.M
 	kube := k8s.NewMockClient()
 	kube.Capacity = roomyCluster
 	resolver := NewAppEnvResolver(vault, instances)
-	resolver.SetFeatures(features.NewStatic(features.AppRuntimeLogin))
+	resolver.SetFeatures(features.NewStatic())
 	svc := NewAppDeployService(newFakeAppStoreForDeploy(app), deployStore, kube, instances,
 		resolver, testDeployRender)
 	svc.SetPlanTiers(fixedPlan{tier: app.Tier})

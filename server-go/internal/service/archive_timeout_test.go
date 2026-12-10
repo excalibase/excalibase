@@ -39,7 +39,7 @@ func tierWithStore(t *testing.T, flags features.Flags) *ProvisioningService {
 
 // EXC-784: the tier table has no archive column, so Free's hourly upload comes from the built-in plan.
 func TestTierConfig_FreeShipsWALHourlyWhenTheGuardIsOn(t *testing.T) {
-	svc := tierWithStore(t, features.NewStatic(features.FreeWALUpload))
+	svc := tierWithStore(t, features.NewStatic())
 	free, err := svc.tierConfig(context.Background(), domain.Free)
 	if err != nil || free.ArchiveTimeout != "1h" {
 		t.Fatalf("Free archive timeout = %q, err %v; want 1h", free.ArchiveTimeout, err)
@@ -47,18 +47,6 @@ func TestTierConfig_FreeShipsWALHourlyWhenTheGuardIsOn(t *testing.T) {
 	standard, err := svc.tierConfig(context.Background(), domain.Standard)
 	if err != nil || standard.ArchiveTimeout != "" {
 		t.Fatalf("Standard archive timeout = %q, err %v; want none", standard.ArchiveTimeout, err)
-	}
-}
-
-func TestTierConfig_GuardOffLeavesTheOperatorsInterval(t *testing.T) {
-	for name, svc := range map[string]*ProvisioningService{
-		"stored tier": tierWithStore(t, features.NewStatic()),
-		"built-in":    newRotationHarness(t).svc,
-	} {
-		free, err := svc.tierConfig(context.Background(), domain.Free)
-		if err != nil || free.ArchiveTimeout != "" {
-			t.Errorf("%s: Free archive timeout = %q, err %v; want none", name, free.ArchiveTimeout, err)
-		}
 	}
 }
 
@@ -83,7 +71,7 @@ func archiveReconciler(t *testing.T, flags features.Flags) *rotationHarness {
 
 // Existing Free databases get the setting on the next reconcile pass, with no restart.
 func TestReconcileArchiveTimeouts_MovesAnExistingFreeClusterToHourly(t *testing.T) {
-	h := archiveReconciler(t, features.NewStatic(features.FreeWALUpload))
+	h := archiveReconciler(t, features.NewStatic())
 	h.seedClusterWithArchiveTimeout("")
 
 	report := h.svc.ReconcileArchiveTimeouts(context.Background())
@@ -96,7 +84,7 @@ func TestReconcileArchiveTimeouts_MovesAnExistingFreeClusterToHourly(t *testing.
 }
 
 func TestReconcileArchiveTimeouts_LeavesACorrectClusterAlone(t *testing.T) {
-	h := archiveReconciler(t, features.NewStatic(features.FreeWALUpload))
+	h := archiveReconciler(t, features.NewStatic())
 	h.seedClusterWithArchiveTimeout("1h")
 	h.kube.Calls = nil
 
@@ -110,24 +98,10 @@ func TestReconcileArchiveTimeouts_LeavesACorrectClusterAlone(t *testing.T) {
 	}
 }
 
-// EXC-784 review: the off switch switches off. With the guard off the setting is removed from existing
-// clusters, so the operator's own interval returns without anyone running a step.
-func TestReconcileArchiveTimeouts_GuardOffRemovesTheSetting(t *testing.T) {
-	h := archiveReconciler(t, features.NewStatic())
-	h.seedClusterWithArchiveTimeout("1h")
-	report := h.svc.ReconcileArchiveTimeouts(context.Background())
-	if report.Updated != 1 || len(report.Failed) != 0 {
-		t.Fatalf("report = %+v", report)
-	}
-	if got, found := h.clusterArchiveTimeout(); found {
-		t.Fatalf("archive_timeout = %q with the guard off, want it removed", got)
-	}
-}
-
 // Mutant: the early return for a plan with no interval. A project that moved to another plan with
 // Free's setting still on its cluster is brought back to the operator's interval.
 func TestReconcileArchiveTimeouts_NonFreeClusterLosesALeftoverSetting(t *testing.T) {
-	h := archiveReconciler(t, features.NewStatic(features.FreeWALUpload))
+	h := archiveReconciler(t, features.NewStatic())
 	inst, _ := h.store.FindByProjectID(rotProject)
 	inst.Tier = domain.Standard
 	if err := h.store.Update(inst); err != nil {
@@ -145,7 +119,7 @@ func TestReconcileArchiveTimeouts_NonFreeClusterLosesALeftoverSetting(t *testing
 // A project still being built, or one that failed, has no cluster to read: no ERROR every pass.
 func TestReconcileArchiveTimeouts_SkipsProjectsWithNoClusterYet(t *testing.T) {
 	for _, status := range []string{"PROVISIONING", string(domain.StageFailed)} {
-		h := archiveReconciler(t, features.NewStatic(features.FreeWALUpload))
+		h := archiveReconciler(t, features.NewStatic())
 		inst, _ := h.store.FindByProjectID(rotProject)
 		inst.Status = status
 		_ = h.store.Update(inst)
@@ -157,7 +131,7 @@ func TestReconcileArchiveTimeouts_SkipsProjectsWithNoClusterYet(t *testing.T) {
 }
 
 func TestReconcileArchiveTimeouts_ReachesADocumentDBProject(t *testing.T) {
-	h := archiveReconciler(t, features.NewStatic(features.FreeWALUpload))
+	h := archiveReconciler(t, features.NewStatic())
 	inst, _ := h.store.FindByProjectID(rotProject)
 	inst.DocumentDB = true
 	_ = h.store.Update(inst)
@@ -185,7 +159,7 @@ func (o orderedSampler) Sample(context.Context) { *o.log = append(*o.log, o.name
 
 // A paused project's cluster is hibernated; the setting still lands so the resume ships hourly.
 func TestReconcileArchiveTimeouts_ReachesAPausedProject(t *testing.T) {
-	h := archiveReconciler(t, features.NewStatic(features.FreeWALUpload))
+	h := archiveReconciler(t, features.NewStatic())
 	h.seedClusterWithArchiveTimeout("")
 	inst, _ := h.store.FindByProjectID(rotProject)
 	inst.Status = string(domain.StatusPaused)
@@ -196,7 +170,7 @@ func TestReconcileArchiveTimeouts_ReachesAPausedProject(t *testing.T) {
 }
 
 func TestReconcileArchiveTimeouts_ReportsAClusterItCannotWrite(t *testing.T) {
-	h := archiveReconciler(t, features.NewStatic(features.FreeWALUpload))
+	h := archiveReconciler(t, features.NewStatic())
 	h.seedClusterWithArchiveTimeout("")
 	h.kube.UpdateCRDError = errors.New("conflict forever")
 	report := h.svc.ReconcileArchiveTimeouts(context.Background())
@@ -206,7 +180,7 @@ func TestReconcileArchiveTimeouts_ReportsAClusterItCannotWrite(t *testing.T) {
 }
 
 func TestReconcileArchiveTimeouts_NothingToDoOnSingleHost(t *testing.T) {
-	h := archiveReconciler(t, features.NewStatic(features.FreeWALUpload))
+	h := archiveReconciler(t, features.NewStatic())
 	h.svc.k8sClient = nil
 	if report := h.svc.ReconcileArchiveTimeouts(context.Background()); report.Updated != 0 || len(report.Failed) != 0 {
 		t.Fatalf("report = %+v", report)

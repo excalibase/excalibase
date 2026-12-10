@@ -53,6 +53,7 @@ func asyncAddDatabaseFixture(t *testing.T) (*asyncAddFixture, *[]func()) {
 	}
 	mock := k8s.NewMockClient()
 	mock.WildcardPodReady = true
+	mock.AutoReconcileClusters = true
 	mock.Namespaces["org1-apps-only"] = true
 	orgs := fakestore.NewOrgs()
 	orgs.AddOrg("org1", domain.Free)

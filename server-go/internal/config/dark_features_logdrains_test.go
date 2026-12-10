@@ -12,19 +12,20 @@ import (
 func TestDarkFeatures_LogDrainsOnASingleHostNeedHostLogs(t *testing.T) {
 	cases := []struct {
 		mode string
+		loki string
 		on   []features.Feature
 		want bool
 	}{
-		{"docker", []features.Feature{features.LogDrains}, false},
-		{"docker", []features.Feature{features.LogDrains, features.HostLogs}, true},
-		{"kubernetes", []features.Feature{features.LogDrains}, true},
-		{"", []features.Feature{features.LogDrains}, true},
-		{"docker", []features.Feature{features.HostLogs}, false},
+		{"docker", "", []features.Feature{features.LogDrains}, false},
+		{"docker", "http://loki:3100", []features.Feature{features.LogDrains}, true},
+		{"kubernetes", "", []features.Feature{features.LogDrains}, true},
+		{"", "", []features.Feature{features.LogDrains}, true},
+		{"docker", "http://loki:3100", []features.Feature{}, false},
 	}
 	for _, tc := range cases {
-		got := AppConfig{AppTmpPercent: 25, ProvisionerMode: tc.mode, DarkFeatures: tc.on}.Features().Enabled(context.Background(), features.LogDrains)
-		if got != tc.want {
-			t.Errorf("mode %q with %v: logdrains=%v, want %v", tc.mode, tc.on, got, tc.want)
+		cfg := AppConfig{AppTmpPercent: 25, ProvisionerMode: tc.mode, DarkFeatures: tc.on, HostLogs: HostLogs{LokiURL: tc.loki}}
+		if got := cfg.Features().Enabled(context.Background(), features.LogDrains); got != tc.want {
+			t.Errorf("mode %q, loki %q with %v: logdrains=%v, want %v", tc.mode, tc.loki, tc.on, got, tc.want)
 		}
 	}
 }

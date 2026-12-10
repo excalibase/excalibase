@@ -36,7 +36,7 @@ async function mockWorld(page: Page, world: World) {
   await page.route(/^https?:\/\/[^/]+\/api\//, (route) => route.fulfill(json({ error: 'not mocked' }, 404)));
   await loginAs(page);
   const at = (pattern: string, body: unknown, status = 200) => page.route(pattern, (route) => route.fulfill(json(body, status)));
-  await at('**/api/config', { deploymentMode: 'cloud', appHosting: true, sites: true, features: { studio_v2: true, dballowlist: true, onetimecredentials: true } });
+  await at('**/api/config', { deploymentMode: 'cloud', appHosting: true, sites: true, features: { studio_v2: true, dballowlist: true } });
   await at('**/api/orgs', ORGS);
   await at('**/api/provision', world.projects);
   for (const p of world.projects) await at(`**/api/provision/${p.projectId}`, p);

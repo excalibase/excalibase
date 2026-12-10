@@ -1,22 +1,19 @@
 package main
 
 import (
-	"context"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/email"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
 // walArchiveSampler is the check that alerts when a database cluster has failed
-// to archive WAL for too long (EXC-784), or nil when the WALArchiveAlert guard
-// is off or the platform has no CloudNativePG clusters to read.
+// to archive WAL for too long (EXC-784), or nil when the platform has no CloudNativePG clusters to read.
 func walArchiveSampler(cfg config.AppConfig, kube any, instances storage.InstanceStore, alerts *service.AlertingService, notifier service.AlertNotifier) service.LoopSampler {
 	clusters, ok := kube.(service.ClusterLister)
-	if !ok || instances == nil || cfg.ProvisionerMode == "docker" || !features.Enabled(context.Background(), cfg.Features(), features.WALArchiveAlert) {
+	if !ok || instances == nil || cfg.ProvisionerMode == singleHostMode {
 		return nil
 	}
 	monitor := service.NewWALArchiveMonitor(clusters, service.ProjectNamespaces(instances), alerts, cfg.WALArchiveAlertAfter, time.Now)
@@ -29,7 +26,7 @@ func walArchiveSampler(cfg config.AppConfig, kube any, instances storage.Instanc
 // wireRenewalAlerts makes the credential renewer raise an alert for a project
 // whose renewal keeps failing (EXC-784), and reports whether it did.
 func wireRenewalAlerts(cfg config.AppConfig, renewer *service.BackupCredentialRenewer, alerts *service.AlertingService, notifier service.AlertNotifier) bool {
-	if alerts == nil || !features.Enabled(context.Background(), cfg.Features(), features.WALArchiveAlert) {
+	if alerts == nil {
 		return false
 	}
 	renewer.SetAlerts(alerts, notifier, cfg.WALArchiveAlertAfter)
@@ -39,7 +36,7 @@ func wireRenewalAlerts(cfg config.AppConfig, renewer *service.BackupCredentialRe
 // wireRoleCertAlerts makes the role certificate renewer raise an alert for a
 // project whose renewal or watcher restart keeps failing (EXC-887).
 func wireRoleCertAlerts(cfg config.AppConfig, renewer *service.RoleCertificateRenewer, alerts *service.AlertingService, notifier service.AlertNotifier) bool {
-	if alerts == nil || !features.Enabled(context.Background(), cfg.Features(), features.WALArchiveAlert) {
+	if alerts == nil {
 		return false
 	}
 	renewer.SetAlerts(alerts, notifier, cfg.RoleCertAlertAfter)
@@ -65,11 +62,10 @@ func adminAlertNotifier(cfg config.AppConfig, sqlStore storage.PlatformStore, ma
 	return service.NewAdminAlertMail(config)
 }
 
-// hostWALAlertsOf is the single-host sweep's alert wiring: on while the
-// WALArchiveAlert guard is on.
+// hostWALAlertsOf is the single-host sweep's alert wiring.
 func hostWALAlertsOf(cfg config.AppConfig, sqlStore storage.PlatformStore, alerts *service.AlertingService, mail email.Sender) hostWALAlerts {
 	return hostWALAlerts{
-		on:       alerts != nil && features.Enabled(context.Background(), cfg.Features(), features.WALArchiveAlert),
+		on:       alerts != nil,
 		alerts:   alerts,
 		notifier: adminAlertNotifier(cfg, sqlStore, mail, alerts),
 		after:    cfg.WALArchiveAlertAfter,

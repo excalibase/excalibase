@@ -12,14 +12,6 @@ import (
 type Feature string
 
 const (
-	// MCP is the hosted MCP endpoint for coding tools and its Studio pages (EXC-544).
-	MCP Feature = "mcp"
-	// Pipeline is CI deploy by image, deploy status polling and auto-deploy (EXC-542/543/545).
-	Pipeline Feature = "pipeline"
-	// AppStorage is the app-user storage API at /storage/v1/{projectId} and its bucket access rules (EXC-560).
-	AppStorage Feature = "appstorage"
-	// MySQL is creating MySQL projects on MOCO and their Studio card (ADR 0041, EXC-583).
-	MySQL Feature = "mysql"
 	// MySQLPITR ships MySQL binlogs between backups, so a point-in-time
 	// restore reaches about a minute ago instead of the last backup (EXC-587).
 	MySQLPITR Feature = "mysqlpitr"
@@ -97,9 +89,6 @@ const (
 	MajorUpgrade Feature = "majorupgrade"
 	// TemplateCatalog is the self-managed service catalog beside the starter templates (EXC-669).
 	TemplateCatalog Feature = "templatecatalog"
-	// HostLogs is a single host's stored log search: provisioning ships the
-	// project containers' output to the bundled Loki (EXC-672).
-	HostLogs Feature = "hostlogs"
 	// SingleHostBuilds runs git builds of sites on a single Docker or Podman
 	// host, under the sandbox runtime behind the build egress proxy (EXC-671).
 	SingleHostBuilds Feature = "singlehostbuilds"
@@ -124,38 +113,6 @@ const (
 	// database URL and return them through its error text or logs. The flag only
 	// removes one convenient way of running such code from the agent (EXC-684).
 	FunctionInvoke Feature = "functioninvoke"
-	// ProxyBlock refuses an app that is a proxy or VPN node at create, update
-	// and deploy (EXC-755). Unlike the features above it is on unless switched off.
-	ProxyBlock Feature = "proxyblock"
-	// SignupGuard refuses disposable and throwaway mail at account creation and
-	// limits sign-ups per network (EXC-755). On unless switched off.
-	SignupGuard Feature = "signupguard"
-	// OneTimeCredentials shows a database password once, at creation and at a
-	// reset, and never returns it again: the credentials route carries no
-	// password and the connection string a template (EXC-759).
-	OneTimeCredentials Feature = "onetimecredentials"
-	// WALArchiveAlert raises a platform alert, mailed to the platform admins,
-	// when a database's WAL archiving has been failing too long or a project's
-	// backup credential cannot be renewed (EXC-784). On unless switched off.
-	WALArchiveAlert Feature = "walarchivealert"
-	// FreeWALUpload makes a Free database ship its WAL hourly even when idle,
-	// where other plans keep the operator's five minutes (EXC-784). On unless
-	// switched off.
-	FreeWALUpload Feature = "freewalupload"
-	// AppRuntimeLogin hands a project's apps and functions a login of their
-	// own instead of the database owner's, which can create and change logins
-	// on Postgres 16 and later (EXC-765). On unless switched off.
-	AppRuntimeLogin Feature = "appruntimelogin"
-	// FunctionHTMLGuard serves a function's HTML, XHTML and SVG answers as plain
-	// text on the shared API origin, so no fake page is served from the
-	// platform's host (EXC-810). On unless switched off.
-	FunctionHTMLGuard Feature = "functionhtmlguard"
-	// MCPConfirm makes MCP's destructive tools (delete_app, delete_function,
-	// delete_site, delete_function_secret, revoke_publishable_key,
-	// revoke_s3_key) do nothing on the first call and answer with what would be
-	// destroyed plus a short-lived token; only a second call with the token
-	// destroys it. On unless switched off.
-	MCPConfirm Feature = "mcpconfirm"
 	// AppImagePin deploys a customer app by the digest its image resolved to
 	// and runs it with imagePullPolicy IfNotPresent, so a pod restart never
 	// asks the registry again (EXC-839). Off: apps are rendered as before.
@@ -318,7 +275,15 @@ const (
 
 // All is every declared feature; Studio is told the state of each.
 func All() []Feature {
-	return []Feature{MCP, Pipeline, AppStorage, MySQL, MySQLPITR, SlowQueries, Backfill, RequestMetrics, Advisors, MetricsEndpoint, LogRetention, LogDrains, AuthOAuth, AuthOTP, AuthUser, AuthGuest, HostMetrics, SitesServer, AuthHooks, AuthMFA, DBAllowList, DBGuard, DBReadAddress, DBReadRole, DBHA, DBCopy, MajorUpgrade, TemplateCatalog, HostLogs, SingleHostBuilds, AppGitBuilds, LogDeletion, S3, SitePreviews, AppPreviews, ProxyBlock, SignupGuard, OneTimeCredentials, WALArchiveAlert, FreeWALUpload, FunctionInvoke, StudioV2, AppRuntimeLogin, MCPConfirm, FunctionHTMLGuard, AppImagePin, CrashLoopGuard, SuspensionEmails, SelfHeal, NetMeter, LimitedTrial, BehaviourReview, AdminAnalytics, Credits, PlanBudget, CreditBurn, FreeLimits, MaintenanceUpdates, AccessKeys, ProjectStoreShadow, AttackView, FailedRetry, ProjectContainers, AppDiskRWOP, TunnelTemplate, DocumentDBEngine, FunctionRuntimeDocker, AppDiskPreparedSwitch, DocumentDBRealtime, DBIsolate, DBIPv6, ReadReplicas, DBGuardAuto, AppBlueGreen, AppSurgeBilling, AppCanary, MultiDatabase, SSHBastion, QueryActivity, IAMShadow, IAM, IAMEnforce}
+	return []Feature{MySQLPITR, SlowQueries, Backfill, RequestMetrics, Advisors, MetricsEndpoint, LogRetention, LogDrains, AuthOAuth, AuthOTP, AuthUser, AuthGuest, HostMetrics, SitesServer, AuthHooks, AuthMFA, DBAllowList, DBGuard, DBReadAddress, DBReadRole, DBHA, DBCopy, MajorUpgrade, TemplateCatalog, SingleHostBuilds, AppGitBuilds, LogDeletion, S3, SitePreviews, AppPreviews, FunctionInvoke, StudioV2, AppImagePin, CrashLoopGuard, SuspensionEmails, SelfHeal, NetMeter, LimitedTrial, BehaviourReview, AdminAnalytics, Credits, PlanBudget, CreditBurn, FreeLimits, MaintenanceUpdates, AccessKeys, ProjectStoreShadow, AttackView, FailedRetry, ProjectContainers, AppDiskRWOP, TunnelTemplate, DocumentDBEngine, FunctionRuntimeDocker, AppDiskPreparedSwitch, DocumentDBRealtime, DBIsolate, DBIPv6, ReadReplicas, DBGuardAuto, AppBlueGreen, AppSurgeBilling, AppCanary, MultiDatabase, SSHBastion, QueryActivity, IAMShadow, IAM, IAMEnforce}
+}
+
+// Retired are the names of flags that were removed once their feature was on
+// everywhere (EXC-902). They are no longer features: nothing reads or sets
+// them, but a client that reads the reported state of one still finds it, true.
+var Retired = []string{
+	"mcp", "pipeline", "appstorage", "mysql", "appruntimelogin", "freewalupload", "functionhtmlguard",
+	"hostlogs", "mcpconfirm", "onetimecredentials", "proxyblock", "signupguard", "walarchivealert",
 }
 
 type Flags interface {
@@ -354,9 +319,13 @@ func Enabled(ctx context.Context, flags Flags, feature Feature) bool {
 	return flags != nil && flags.Enabled(ctx, feature)
 }
 
-// Snapshot is the state of every declared feature, keyed by name.
+// Snapshot is the state of every declared feature, keyed by name, and every
+// retired name as on.
 func Snapshot(ctx context.Context, flags Flags) map[string]bool {
-	out := make(map[string]bool, len(All()))
+	out := make(map[string]bool, len(All())+len(Retired))
+	for _, name := range Retired {
+		out[name] = true
+	}
 	for _, feature := range All() {
 		out[string(feature)] = Enabled(ctx, flags, feature)
 	}

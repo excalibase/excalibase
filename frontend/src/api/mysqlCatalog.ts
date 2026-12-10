@@ -11,11 +11,10 @@ export interface MySQLCatalog {
 export const getMySQLCatalog = async (): Promise<MySQLCatalog> =>
   (await api.get<MySQLCatalog>('/mysql/catalog')).data;
 
-// Only asked for while MySQL is on: with the feature off the route is a 404.
-export const useMySQLCatalog = (enabled: boolean) =>
+export const useMySQLCatalog = (enabled = true) =>
   useQuery({
+    enabled,
     queryKey: ['mysql-catalog'],
     queryFn: getMySQLCatalog,
     staleTime: 60_000,
-    enabled,
   });

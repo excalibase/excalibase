@@ -109,11 +109,7 @@ func (r *AppEnvResolver) databaseLogin(projectID, databaseName string) (database
 	if r.vault == nil {
 		return databaseLogin{}, errNoVault
 	}
-	role := roleAdmin
-	// Fail closed: a resolver nobody gave the switches still keeps the owner's login from apps.
-	if r.flags == nil || features.Enabled(context.Background(), r.flags, features.AppRuntimeLogin) {
-		role = roleRuntime
-	}
+	role := roleRuntime
 	record, err := r.vault.Get(vaultCredentialPath(inst.ProjectID, role))
 	if errors.Is(err, vault.ErrNotFound) && role == roleRuntime {
 		log.Printf("app env: database %s has no runtime login filed yet", inst.ProjectID)

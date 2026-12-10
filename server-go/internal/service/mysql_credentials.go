@@ -73,9 +73,7 @@ func (s *ProvisioningService) newMySQLPasswords(ctx context.Context, inst *domai
 	if features.Enabled(ctx, s.flags, features.DBReadRole) {
 		passwords.Reader = generatePassword(32)
 	}
-	if features.Enabled(ctx, s.flags, features.AppRuntimeLogin) {
-		passwords.Runtime = generatePassword(32)
-	}
+	passwords.Runtime = generatePassword(32)
 	return passwords
 }
 

@@ -11,7 +11,7 @@ upload is possible. A per-project private bucket (`ctx-storage`) is
 auto-provisioned on first use. Files live in a bucket of their own, apart
 from backups (`STORAGE_*`, EXC-560).
 
-## App uploads without functions (EXC-560, feature `appstorage`)
+## App uploads without functions (EXC-560)
 
 Most apps need no upload function at all. A bucket carries **access rules**
 for the project's app users, by the role in their token, and the SDK calls

@@ -73,7 +73,7 @@ describe('MySQL projects in Studio', () => {
   });
 
   test('the navigation lists only what works on MySQL', () => {
-    const sections = visibleProjectNav({ appHosting: true, mcp: false, postgres: false, platformStaff: true });
+    const sections = visibleProjectNav({ appHosting: true, postgres: false, platformStaff: true });
     const keys = sections.map((section) => section.key);
     for (const hidden of ['auth', 'api-keys']) {
       expect(keys).not.toContain(hidden);
@@ -117,7 +117,7 @@ describe('MySQL projects in Studio', () => {
   });
 
   test('a Postgres project keeps every page', () => {
-    const keys = visibleProjectNav({ appHosting: true, mcp: false, postgres: true }).map((section) => section.key);
+    const keys = visibleProjectNav({ appHosting: true, postgres: true }).map((section) => section.key);
     expect(keys).toEqual(expect.arrayContaining(['sql', 'schema', 'database', 'auth', 'api-keys', 'operations']));
   });
 

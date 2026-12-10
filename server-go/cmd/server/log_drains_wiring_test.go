@@ -38,14 +38,9 @@ func TestLogForwarderRoutesAnswerOnTheInternalListenerOnly(t *testing.T) {
 // shipper's labels; Kubernetes keeps reading the chart's Loki.
 func TestDrainLogStore(t *testing.T) {
 	singleHost := config.AppConfig{ProvisionerMode: "docker", LokiURL: "http://ignored:3100",
-		DarkFeatures: []features.Feature{features.LogDrains, features.HostLogs}, HostLogs: config.HostLogs{LokiURL: "http://loki:3100"}}
+		DarkFeatures: []features.Feature{features.LogDrains}, HostLogs: config.HostLogs{LokiURL: "http://loki:3100"}}
 	if url, onHost := drainLogStore(singleHost); url != "http://loki:3100" || !onHost {
 		t.Errorf("single host: %q %v", url, onHost)
-	}
-	noHostLogs := singleHost
-	noHostLogs.DarkFeatures = []features.Feature{features.LogDrains}
-	if url, onHost := drainLogStore(noHostLogs); url != "" || onHost {
-		t.Errorf("single host without hostlogs: %q %v", url, onHost)
 	}
 	unset := singleHost
 	unset.HostLogs = config.HostLogs{}

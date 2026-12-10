@@ -74,7 +74,7 @@ func appManageRouteCases() []routeCase {
 			setup: func(f *fakeRoutes) {
 				f.on(http.MethodPost, provisionA+"/replicas/proj-rep00001/promote", 202, realPromotionAnswer("proj-rep00001", false))
 			},
-			expect: []string{"POST " + provisionA + "/replicas/proj-rep00001/promote"},
+			expect: []string{"GET " + projectsA + "/access/", "GET " + provisionA + "/replicas/", "POST " + provisionA + "/replicas/proj-rep00001/promote"},
 			check: func(t *testing.T, _ []recordedCall, out map[string]any) {
 				if out["state"] != "running" || !strings.Contains(fmt.Sprint(out["poll"]), "get_read_replica_promotion") {
 					t.Fatalf("the answer lacks the state or the poll hint: %v", out)
@@ -97,13 +97,13 @@ func appManageRouteCases() []routeCase {
 		{
 			name: "delete_app", tool: "delete_app", args: map[string]any{"project_id": testProjectA, "app_id": "web"},
 			setup:  func(f *fakeRoutes) { f.on(http.MethodDelete, projectsA+"/apps/web/", 204, ``) },
-			expect: []string{"DELETE " + projectsA + "/apps/web/"},
+			expect: []string{"GET " + projectsA + "/access/", "GET " + projectsA + "/apps/web/", "DELETE " + projectsA + "/apps/web/"},
 		},
 	}
 }
 
 // testS3KeyID is shaped as a key id; repeated digits keep secret scanners quiet.
-var testS3KeyID = "s3k_" + strings.Repeat("0", 32)
+var testS3KeyID = s3KeyOne
 
 func s3KeyRouteCases() []routeCase {
 	return []routeCase{
@@ -122,7 +122,7 @@ func s3KeyRouteCases() []routeCase {
 			setup: func(f *fakeRoutes) {
 				f.on(http.MethodDelete, projectsA+"/storage/s3-keys/"+testS3KeyID, 204, ``)
 			},
-			expect: []string{"DELETE " + projectsA + "/storage/s3-keys/" + testS3KeyID},
+			expect: []string{"GET " + projectsA + "/access/", "GET " + projectsA + "/storage/s3-keys", "DELETE " + projectsA + "/storage/s3-keys/" + testS3KeyID},
 		},
 	}
 }

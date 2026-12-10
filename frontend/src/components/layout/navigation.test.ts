@@ -23,15 +23,14 @@ describe('project navigation', () => {
     expect(aiTools).toMatchObject({ label: 'AI Tools', to: 'ai-tools' });
   });
 
-  test('AI Tools is listed only when the server has MCP on', () => {
-    const keys = (mcp: boolean) => visibleProjectNav({ appHosting: true, mcp }).map((section) => section.key);
-    expect(keys(false)).not.toContain('ai-tools');
-    expect(keys(true)).toContain('ai-tools');
+  test('AI Tools is always listed', () => {
+    const keys = visibleProjectNav({ appHosting: true }).map((section) => section.key);
+    expect(keys).toContain('ai-tools');
   });
 
   // EXC-586: a MySQL project is backed up; snapshots and migrations stay Postgres pages.
   test('a MySQL project lists Backups and no other operation', () => {
-    const operations = visibleProjectNav({ appHosting: true, mcp: false, postgres: false }).find((section) => section.key === 'operations');
+    const operations = visibleProjectNav({ appHosting: true, postgres: false }).find((section) => section.key === 'operations');
     expect(operations).toBeDefined();
     expect(visibleNavItems(operations?.children ?? [], false, false).map((item) => item.label)).toEqual(['Backups']);
     expect(visibleNavItems(operations?.children ?? [], false, true).map((item) => item.label)).toEqual(['Backups', 'Snapshots', 'Migrations']);
@@ -39,7 +38,7 @@ describe('project navigation', () => {
 
   // EXC-353: Sites follows the server's sites config, which is off unless Cloudflare is set up.
   test('Sites is listed only when the server reports sites', () => {
-    const keys = (sites?: boolean) => visibleProjectNav({ appHosting: true, mcp: false, sites }).map((section) => section.key);
+    const keys = (sites?: boolean) => visibleProjectNav({ appHosting: true, sites }).map((section) => section.key);
     expect(keys(undefined)).not.toContain('sites');
     expect(keys(false)).not.toContain('sites');
     expect(keys(true)).toContain('sites');
@@ -99,7 +98,7 @@ describe('platform navigation', () => {
 
 describe('vault nav entry (EXC-761)', () => {
   const keys = (platformStaff: boolean) =>
-    visibleProjectNav({ appHosting: true, mcp: false, platformStaff }).map((section) => section.key);
+    visibleProjectNav({ appHosting: true, platformStaff }).map((section) => section.key);
 
   test('is offered to platform staff only', () => {
     expect(keys(true)).toContain('vault');

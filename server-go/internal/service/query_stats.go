@@ -108,7 +108,7 @@ func (s *QueryStatsService) Enable(ctx context.Context, projectID string) error 
 	return s.databases.EnableQueryStats(ctx, projectID)
 }
 
-// project is the running project, refused for MySQL while that feature is off.
+// project is the running project.
 func (s *QueryStatsService) project(ctx context.Context, projectID string) (*domain.DatabaseInstance, error) {
 	inst, err := s.instances.FindByProjectID(projectID)
 	if err != nil {
@@ -116,9 +116,6 @@ func (s *QueryStatsService) project(ctx context.Context, projectID string) (*dom
 	}
 	if inst == nil {
 		return nil, fmt.Errorf(errProjectNotFoundFmt, projectID)
-	}
-	if inst.DBType == domain.MySQL && !features.Enabled(ctx, s.flags, features.MySQL) {
-		return nil, ErrNotForMySQL
 	}
 	if inst.DeploymentMode == domain.ModeDocker && inst.DocumentDB {
 		return nil, ErrQueryStatsDocumentDB

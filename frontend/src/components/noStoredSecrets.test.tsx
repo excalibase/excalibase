@@ -32,7 +32,7 @@ const PRIVATE_ENDPOINT = { ...PUBLIC_ENDPOINT, publicEnabled: false, available: 
 
 function mockApi({ endpoint = PRIVATE_ENDPOINT, apps = [] as unknown[] } = {}) {
   vi.mocked(api.get).mockImplementation(async (url: string) => {
-    if (url === '/config') return { data: { deploymentMode: 'cloud', appHosting: true, features: { onetimecredentials: true } } } as never;
+    if (url === '/config') return { data: { deploymentMode: 'cloud', appHosting: true, features: {} } } as never;
     if (url === '/provision/p-1') return { data: PROJECT } as never;
     if (url === '/provision/p-1/credentials') return { data: CREDENTIALS } as never;
     if (url === '/projects/p-1/db-endpoint') return { data: endpoint } as never;

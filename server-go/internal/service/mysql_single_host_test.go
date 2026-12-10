@@ -224,7 +224,6 @@ func setupSingleHostMySQL(t *testing.T) (*ProvisioningService, *storage.FileSyst
 	svc.factory = provisioner.NewFactory(provisioner.NewDockerPostgreSQLProvisioner(engine), mysql)
 	svc.SetDefaultDeploymentMode(domain.ModeDocker)
 	svc.SetDockerClient(engine)
-	svc.AllowMySQLCreation(true)
 	svc.SetBackgroundRunner(func(run func()) { run() })
 	return svc, store, engine
 }

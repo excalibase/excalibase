@@ -99,8 +99,8 @@ func unimplementedProvisioningFields(req domain.ProvisioningRequest) []string {
 // settleOwnerPassword validates the owner password a body chose, or generates
 // one, so the create answer can show it once (EXC-759). It answers 400 itself.
 // A project without a database has no owner and takes none.
-func (h *ProvisioningHandler) settleOwnerPassword(w http.ResponseWriter, r *http.Request, req *domain.ProvisioningRequest) bool {
-	if req.OwnerPassword != "" && (req.NoDatabase || !h.svc.OneTimeCredentials(r.Context())) {
+func (h *ProvisioningHandler) settleOwnerPassword(w http.ResponseWriter, req *domain.ProvisioningRequest) bool {
+	if req.OwnerPassword != "" && req.NoDatabase {
 		httpError(w, "a database password cannot be set at creation here", http.StatusBadRequest)
 		return false
 	}
@@ -111,7 +111,7 @@ func (h *ProvisioningHandler) settleOwnerPassword(w http.ResponseWriter, r *http
 		}
 		return true
 	}
-	if !req.NoDatabase && h.svc.OneTimeCredentials(r.Context()) {
+	if !req.NoDatabase {
 		req.OwnerPassword = provisioner.NewOwnerPassword()
 	}
 	return true

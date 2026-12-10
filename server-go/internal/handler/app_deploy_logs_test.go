@@ -7,7 +7,6 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -23,7 +22,6 @@ func deployWithLogs() *apphost.Deploy {
 func routerAsRole(t *testing.T, deployer *fakeAppDeployer, role string) chi.Router {
 	t.Helper()
 	h := NewAppDeployHandler(deployer)
-	h.SetFeatures(features.NewStatic(features.All()...))
 	r := chi.NewRouter()
 	r.Use(callerWithProjectRole(role))
 	r.Route("/api/projects/{projectId}/apps/{appId}", func(r chi.Router) {

@@ -10,7 +10,7 @@ import { usePostgresCatalog, findMajor, type PostgresMajor } from '../api/postgr
 import { PostgresVersionPicker } from '../components/PostgresVersionPicker';
 import { MySQLVersionPicker } from '../components/MySQLVersionPicker';
 import { useMySQLCatalog } from '../api/mysqlCatalog';
-import { useFeatureEnabled, useSingleHost } from '../hooks/useDeploymentMode';
+import { useFeatureEnabled, useMySQLOffered, useSingleHost } from '../hooks/useDeploymentMode';
 import type { DatabaseSettings } from '../types';
 import { DOCUMENTDB_LABEL } from '../utils/engine';
 import { serverErrorMessage } from '../utils/serverError';
@@ -41,7 +41,7 @@ type Engine = 'POSTGRESQL' | 'DOCUMENTDB' | 'MYSQL' | 'NONE';
 const ENGINES: readonly { engine: Engine; icon: string; label: string; desc: string; disabled: boolean }[] = [
   { engine: 'POSTGRESQL', icon: '🐘', label: 'PostgreSQL',      desc: 'Managed Postgres',                    disabled: false },
   { engine: 'DOCUMENTDB', icon: '🍃', label: DOCUMENTDB_LABEL, desc: 'MongoDB wire protocol on PostgreSQL', disabled: false },
-  { engine: 'MYSQL',      icon: '🐬', label: 'MySQL',           desc: 'Coming soon',                        disabled: true  },
+  { engine: 'MYSQL',      icon: '🐬', label: 'MySQL',           desc: 'MySQL 8.4, TLS required',            disabled: false },
   { engine: 'NONE',       icon: '📦', label: 'No database',     desc: 'Containers, functions and storage',  disabled: false },
 ];
 
@@ -138,9 +138,8 @@ export function ProvisionPage() {
   const [postgresVersion, setPostgresVersion] = useState('');
   const [documentDb, setDocumentDb] = useState(false);
   const [mysqlVersion, setMysqlVersion] = useState('');
-  const { enabled: mysqlOn } = useFeatureEnabled('mysql');
-  const mysqlCatalog = useMySQLCatalog(mysqlOn);
-  const { enabled: choosePasswordOn } = useFeatureEnabled('onetimecredentials');
+  const mysqlOffered = useMySQLOffered();
+  const mysqlCatalog = useMySQLCatalog(mysqlOffered);
   // The plan budget charges every copy in full, so it makes copies the database's own choice too (EXC-901).
   const { enabled: haOn } = useFeatureEnabled('dbha');
   const { enabled: budgetOn } = useFeatureEnabled('planbudget');
@@ -157,9 +156,8 @@ export function ProvisionPage() {
   const documentDbClosed = catalog.data && !catalog.data.majors.some((entry) => entry.documentDb)
     ? catalog.data.majors[0]?.documentDbUnavailableReason ?? 'DocumentDB is not available on this platform.'
     : null;
-  const engines = ENGINES.map((card) => {
+  const engines = ENGINES.filter(({ engine: option }) => option !== 'MYSQL' || mysqlOffered).map((card) => {
     if (card.engine === 'DOCUMENTDB' && documentDbClosed) return { ...card, desc: documentDbClosed, disabled: true };
-    if (card.engine === 'MYSQL' && mysqlOn) return { ...card, desc: 'MySQL 8.4, TLS required', disabled: false };
     return card;
   });
 
@@ -185,7 +183,7 @@ export function ProvisionPage() {
   const isMySQL = engine === 'MYSQL';
   const withoutDatabase = engine === 'NONE';
   const chosenVersion = isMySQL ? mysqlVersion : postgresVersion;
-  const typedPassword = choosePasswordOn && !withoutDatabase ? password : '';
+  const typedPassword = !withoutDatabase ? password : '';
   const passwordError = attempted ? passwordProblem(typedPassword) ?? undefined : undefined;
   const chosenPassword = typedPassword ? { password: typedPassword } : {};
   // The organisation's plan decides the project's tier; the form only shows it.
@@ -399,7 +397,7 @@ export function ProvisionPage() {
             {fieldErrors.postgresVersion && (
               <p data-testid="version-error" className="text-sm text-color-error">{fieldErrors.postgresVersion}</p>
             )}
-            {choosePasswordOn && !withoutDatabase && (
+            {!withoutDatabase && (
               <div className="bg-surface-card border border-border-primary rounded-xl p-6">
                 <DatabasePasswordField id="provision-database-password" label="Database password (optional)" value={password} onChange={setPassword} error={passwordError} />
               </div>

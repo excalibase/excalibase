@@ -136,7 +136,6 @@ function ObjectBrowser({ projectId, bucket, buckets }: ObjectBrowserProps) {
   const fileInput = useRef<HTMLInputElement>(null);
   const [dragOver, setDragOver] = useState(false);
   const [showAccess, setShowAccess] = useState(false);
-  const { enabled: appStorage } = useFeatureEnabled('appstorage');
   const current = buckets.find((b) => b.name === bucket);
   const isPublic = current?.public ?? false;
 
@@ -192,12 +191,10 @@ function ObjectBrowser({ projectId, bucket, buckets }: ObjectBrowserProps) {
             className="hidden"
             onChange={(e) => e.target.files && handleFiles(e.target.files)}
           />
-          {appStorage && (
-            <Button size="sm" variant="ghost" onClick={() => setShowAccess((open) => !open)}>
-              <Users className="w-3.5 h-3.5 mr-1" />
-              App access
-            </Button>
-          )}
+          <Button size="sm" variant="ghost" onClick={() => setShowAccess((open) => !open)}>
+            <Users className="w-3.5 h-3.5 mr-1" />
+            App access
+          </Button>
           <Button size="sm" onClick={() => fileInput.current?.click()} disabled={upload.isPending}>
             <Upload className="w-3.5 h-3.5 mr-1" />
             {upload.isPending ? 'Uploading…' : 'Upload'}
@@ -223,7 +220,7 @@ function ObjectBrowser({ projectId, bucket, buckets }: ObjectBrowserProps) {
       {deleteError && (
         <p data-testid="bucket-delete-error" role="alert" className="px-4 py-2 text-sm text-red-400">{deleteError}</p>
       )}
-      {appStorage && showAccess && (
+      {showAccess && (
         <BucketAccessPanel key={bucket} projectId={projectId} bucket={bucket} access={current?.access ?? {}} />
       )}
 

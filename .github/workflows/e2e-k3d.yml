@@ -249,8 +249,6 @@ jobs:
             --set studioUrl=https://studio.excalibase.test \
             --set trustedProxyCIDRs=10.42.0.0/16 \
             --set setupToken.existingSecret=first-admin-token \
-            --set-string env.FEATURE_MCP=true \
-            --set-string env.FEATURE_PIPELINE=true \
             --set-string env.MYSQL_ENABLED=false \
             --set-string env.TENANT_STORAGE_REQUIRE_SIZED=true \
             --set-string env.TENANT_STORAGE_CLASS=tenant-sized \

@@ -211,8 +211,8 @@ func TestMCPOffersTheAdvisorsToolOnlyWithItsFeature(t *testing.T) {
 		flags features.Flags
 		want  bool
 	}{
-		{features.NewStatic(features.MCP), false},
-		{features.NewStatic(features.MCP, features.Advisors), true},
+		{features.NewStatic(), false},
+		{features.NewStatic(features.Advisors), true},
 	} {
 		server, _ := mcpServerWith(t, tc.flags)
 		dev, err := mcpConnect(t, server.URL+"/mcp", mcpDevPAT)

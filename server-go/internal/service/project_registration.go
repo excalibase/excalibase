@@ -338,9 +338,7 @@ func (s *ProvisioningService) newProjectRoleCredentials(ctx context.Context) pro
 	if features.Enabled(ctx, s.flags, features.DBReadRole) {
 		creds.readerPassword = generatePassword(32)
 	}
-	if features.Enabled(ctx, s.flags, features.AppRuntimeLogin) {
-		creds.runtimePassword = generatePassword(32)
-	}
+	creds.runtimePassword = generatePassword(32)
 	return creds
 }
 

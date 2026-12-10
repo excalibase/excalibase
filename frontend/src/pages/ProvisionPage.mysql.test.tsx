@@ -16,10 +16,10 @@ vi.mock('react-router-dom', async () => {
 
 const MYSQL_CATALOG = { defaultVersion: '8.4.10', versions: [{ version: '8.4.10' }, { version: '8.4.9' }] };
 
-function renderPage(mysql: boolean) {
+function renderPage(mysql = true) {
   vi.mocked(listMyOrgs).mockResolvedValue([{ id: 'org-1', name: 'Acme', slug: 'acme', tier: 'FREE', ownerId: 'u1' }]);
   vi.mocked(api.get).mockImplementation((url: string) => {
-    if (url === '/config') return Promise.resolve({ data: { deploymentMode: 'cloud', features: { mysql } } } as never);
+    if (url === '/config') return Promise.resolve({ data: { deploymentMode: 'cloud', mysql, features: {} } } as never);
     if (url === '/postgres/catalog') return Promise.resolve({ data: { majors: [] } } as never);
     if (url === '/mysql/catalog') return Promise.resolve({ data: MYSQL_CATALOG } as never);
     if (url === '/tiers') {
@@ -38,19 +38,20 @@ function renderPage(mysql: boolean) {
   );
 }
 
-// ADR 0041: MySQL projects ship dark behind the mysql feature.
+// ADR 0041: MySQL projects on MOCO.
 describe('ProvisionPage — MySQL', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  test('the MySQL card stays closed while the feature is off', async () => {
+  test('there is no MySQL card where the server creates no MySQL', async () => {
     renderPage(false);
-    await screen.findByTestId('engine-MYSQL');
-    expect(screen.getByTestId('engine-MYSQL')).toBeDisabled();
+    await screen.findByTestId('engine-POSTGRESQL');
+    await vi.waitFor(() => expect(api.get).toHaveBeenCalledWith('/config'));
+    expect(screen.queryByTestId('engine-MYSQL')).not.toBeInTheDocument();
     expect(api.get).not.toHaveBeenCalledWith('/mysql/catalog');
   });
 
-  test('with the feature on it creates a MySQL project on the version chosen', async () => {
-    renderPage(true);
+  test('it creates a MySQL project on the version chosen', async () => {
+    renderPage();
     const user = userEvent.setup();
     const card = await screen.findByTestId('engine-MYSQL');
     await vi.waitFor(() => expect(card).toBeEnabled());

@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
@@ -134,9 +133,6 @@ type confirmArg struct {
 // to hand back instead (nil when the action may go ahead), or an error when
 // the token is not good. With the guard off, the action goes ahead.
 func (c *call) guard(ctx context.Context, d destruction) (map[string]any, error) {
-	if !features.Enabled(ctx, c.settings.Features, features.MCPConfirm) {
-		return nil, nil
-	}
 	if err := c.checkDeleteRights(ctx, d); err != nil {
 		return nil, err
 	}

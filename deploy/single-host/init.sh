@@ -147,8 +147,8 @@ while [ $# -gt 0 ]; do
     --documentdb) documentdb="DOCUMENTDB_ENABLED=true"; shift ;;
     --host-metrics) host_metrics="FEATURE_HOSTMETRICS=true
 HOST_METRICS_NET_DEV_SOURCE=/proc/1/net/dev"; shift ;;
-    --host-logs) host_logs="FEATURE_HOSTLOGS=true"; host_logs_fs=1; shift ;;
-    --host-logs-s3) host_logs="FEATURE_HOSTLOGS=true"; host_logs_s3=1; shift ;;
+    --host-logs) host_logs="HOST_LOGS_LOKI_URL=http://loki:3100"; host_logs_fs=1; shift ;;
+    --host-logs-s3) host_logs="HOST_LOGS_LOKI_URL=http://loki:3100"; host_logs_s3=1; shift ;;
     --auth-hooks) auth_hooks=1; shift ;;
     --log-drains) log_drains=1; shift ;;
     --s3) s3_endpoint=1; shift ;;
@@ -450,7 +450,7 @@ fi
 # mounted only where the host has one.
 drains=
 if [ -n "$log_drains" ]; then
-  host_logs="FEATURE_HOSTLOGS=true"
+  host_logs="HOST_LOGS_LOKI_URL=http://loki:3100"
   inet6=${HOST_IF_INET6:-/proc/1/net/if_inet6}
   [ -r "$inet6" ] || inet6=/dev/null
   # A host behind NAT does not hold the address its names point at: refuse those too.

@@ -86,6 +86,14 @@ if [ "${FEATURE_LOGDRAINS:-}" = true ]; then
   done
 fi
 
+# Stored logs, search and drains read Loki at HOST_LOGS_LOKI_URL, which compose no longer
+# fills in (EXC-902): an .env with a log profile and no URL would ship and drain nothing, silently.
+case ",${COMPOSE_PROFILES:-}," in
+  *,hostlogs,* | *,hostlogs-s3,* | *,logdrains,*)
+    [ -n "${HOST_LOGS_LOKI_URL:-}" ] || complain "HOST_LOGS_LOKI_URL is empty but a log profile is on: add HOST_LOGS_LOKI_URL=http://loki:3100 to .env, or re-run ./init.sh --host-logs"
+    ;;
+esac
+
 # Stored logs in object storage (EXC-905): a bucket of their own, a day the s3 period
 # starts, and a key that is none of the tenants' (backups, files, the bundled store).
 case ",${COMPOSE_PROFILES:-}," in

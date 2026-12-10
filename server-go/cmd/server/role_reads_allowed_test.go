@@ -38,7 +38,6 @@ var roleReadsAllowed = map[string]string{
 	"internal/auth:var projectRolePermissions": whyProjectRoles,
 
 	"internal/handler:AIActivityHandler.mayRevokeMembersToken": "compares two members: only an owner revokes an owner's or admin's token",
-	"internal/handler:FunctionHandler.injectedDBTarget":        "compares a database role name, not an org role",
 	"internal/handler:OrgHandler.UpdateOrgMemberRole":          whyRoleName,
 	"internal/handler:ProjectRightsHandler.Get":                "reports canDelete and canAdminister to Studio from the role until phase 7",
 	"internal/handler:isValidOrgRole":                          whyRoleName,

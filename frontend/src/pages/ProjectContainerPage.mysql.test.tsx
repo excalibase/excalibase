@@ -8,13 +8,13 @@ import { useAuthStore } from '../stores/auth-store';
 
 vi.mock('../api/client', () => ({ api: { get: vi.fn(), post: vi.fn() } }));
 
-// EXC-943: the add-database form offers MySQL exactly where the server creates it (the mysql feature).
+// EXC-943: the add-database form offers MySQL.
 const container = { id: 'prj-1', orgId: 'o1', name: 'shop', status: 'ACTIVE', namespace: 'o1-prj-1', createdAt: '2026-12-01T00:00:00Z', services: [] };
 
-function stub(mysql: boolean) {
+function stub(mysql = true) {
   vi.mocked(api.get).mockImplementation((url: string) => {
     const answers: Record<string, unknown> = {
-      '/config': { deploymentMode: 'cloud', features: { projectcontainers: true, mysql } },
+      '/config': { deploymentMode: 'cloud', mysql, features: { projectcontainers: true } },
       '/projects': [container],
       '/orgs': [{ id: 'o1', name: 'Org', slug: 'o', ownerId: 'u9', tier: 'FREE', role: 'owner' }],
       '/postgres/catalog': { majors: [{ major: '17', available: true, documentDb: false }] },
@@ -41,8 +41,8 @@ describe('add database form engines', () => {
     useAuthStore.setState({ user: { id: 'u1', role: 'user' } } as never);
   });
 
-  test('offers MySQL when the mysql feature is on and adds it on the chosen version', async () => {
-    stub(true);
+  test('offers MySQL and adds it on the chosen version', async () => {
+    stub();
     vi.mocked(api.post).mockResolvedValue({ data: { projectId: 'db-2', status: 'PROVISIONING' } } as never);
     await open();
     fireEvent.click(await screen.findByTestId('add-engine-MYSQL'));
@@ -52,7 +52,7 @@ describe('add database form engines', () => {
   });
 
   test('goes back to PostgreSQL with its own version', async () => {
-    stub(true);
+    stub();
     vi.mocked(api.post).mockResolvedValue({ data: { projectId: 'db-2', status: 'PROVISIONING' } } as never);
     await open();
     fireEvent.click(await screen.findByTestId('add-engine-MYSQL'));
@@ -62,7 +62,7 @@ describe('add database form engines', () => {
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/projects/prj-1/databases', expect.objectContaining({ databaseType: 'POSTGRESQL', postgresVersion: '17' }), expect.anything()));
   });
 
-  test('offers only PostgreSQL while the mysql feature is off, and never asks for the MySQL catalogue', async () => {
+  test('offers only PostgreSQL where the server creates no MySQL, and never asks for its catalogue', async () => {
     stub(false);
     await open();
     await screen.findByTestId('pg-version-17');
@@ -71,7 +71,7 @@ describe('add database form engines', () => {
   });
 
   test('only the chosen engine is pressed and styled as selected', async () => {
-    stub(true);
+    stub();
     await open();
     const postgres = await screen.findByTestId('add-engine-POSTGRESQL');
     const mysql = screen.getByTestId('add-engine-MYSQL');

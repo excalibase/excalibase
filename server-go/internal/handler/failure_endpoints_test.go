@@ -58,7 +58,7 @@ func failingBuildWith(t *testing.T, role string, heldBuild bool) chi.Router {
 	svc.SetCredentialVerifier(acceptingVerifier{})
 	withBackupTarget(t, svc)
 	if heldBuild {
-		svc.SetFeatures(features.NewStatic(features.OneTimeCredentials))
+		svc.SetFeatures(features.NewStatic())
 		svc.SetBackgroundRunner(func(func()) {})
 	}
 	h := NewProvisioningHandler(svc, memberOfOrg1{orgs})

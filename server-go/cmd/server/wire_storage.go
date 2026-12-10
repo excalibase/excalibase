@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/handler"
 	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
 	"github.com/excalibase/provisioning-poc/internal/service"
@@ -73,7 +72,6 @@ func mountAppStorage(r *chi.Mux, sqlStore storage.OrgStore, store storage.Instan
 	cors, _ := sqlStore.(storage.ProjectCorsStore)
 	endUsers := handler.NewEndUserStorageHandler(d.storageHandler, d.fnHandler, cors)
 	r.Route("/storage/v1/{projectId}", func(r chi.Router) {
-		r.Use(features.Require(d.features, features.AppStorage))
 		r.Use(custommw.TenantContext)
 		r.Use(custommw.RequireServableProject(store, d.orgGuard))
 		r.Use(d.activity)

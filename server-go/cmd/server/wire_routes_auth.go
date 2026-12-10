@@ -12,7 +12,7 @@ import (
 )
 
 // mountSimpleAuthRoutes mounts the small auth-gated subtrees (alerts, setup, parameter groups).
-func mountSimpleAuthRoutes(r *chi.Mux, sqlStore storage.OrgStore, store storage.InstanceStore, d *handlerDeps) {
+func mountSimpleAuthRoutes(r *chi.Mux, sqlStore storage.OrgStore, store storage.InstanceStore, d *handlerDeps, mysqlServed bool) {
 	// Read-only tier specs for any authenticated user (the provision page tier
 	// selector). Editing stays admin-only under /api/admin/tiers.
 	r.Route("/api/tiers", func(r chi.Router) {
@@ -27,10 +27,9 @@ func mountSimpleAuthRoutes(r *chi.Mux, sqlStore storage.OrgStore, store storage.
 		r.Use(auth.RequireAuth)
 		d.pgCatalogHandler.Routes(r)
 	})
-	// The MySQL versions a project may be created on (ADR 0041), dark until
-	// the mysql feature is on.
+	// The MySQL versions a project may be created on (ADR 0041).
 	r.Route("/api/mysql", func(r chi.Router) {
-		r.Use(features.Require(d.features, features.MySQL), auth.RequireAuth)
+		r.Use(auth.RequireAuth, requireMySQLServed(mysqlServed))
 		handler.NewMySQLCatalogHandler().Routes(r)
 	})
 	r.Route("/api/alerts", func(r chi.Router) {

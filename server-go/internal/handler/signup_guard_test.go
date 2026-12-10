@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/abuse"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/ratelimit"
 )
 
@@ -33,7 +32,7 @@ func (guardDNS) LookupHost(context.Context, string) ([]string, error) {
 }
 
 func newSignupGuardOn(perHour int) *abuse.SignupGuard {
-	return abuse.NewSignupGuard(features.NewStatic(features.SignupGuard), abuse.NewEmailPolicy(guardDNS{}), ratelimit.NewMemory(), perHour)
+	return abuse.NewSignupGuard(abuse.NewEmailPolicy(guardDNS{}), ratelimit.NewMemory(), perHour)
 }
 
 func guardedSignup(perHour int) *signupFixture {
@@ -70,14 +69,6 @@ func TestRegister_AllowsRealAddresses(t *testing.T) {
 		if w := postRegister(f.h, "bob", address); w.Code != http.StatusCreated {
 			t.Errorf("%s: %d %s", address, w.Code, w.Body.String())
 		}
-	}
-}
-
-func TestRegister_OffFlagAcceptsADisposableAddress(t *testing.T) {
-	f := newSignupFixture(false)
-	f.h.SetSignupGuard(abuse.NewSignupGuard(features.NewStatic(), abuse.NewEmailPolicy(guardDNS{}), ratelimit.NewMemory(), 1))
-	if w := postRegister(f.h, "bob", "bob@fldubai.com"); w.Code != http.StatusCreated {
-		t.Fatalf("flag off: %d %s", w.Code, w.Body.String())
 	}
 }
 

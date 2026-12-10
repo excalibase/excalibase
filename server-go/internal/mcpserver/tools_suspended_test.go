@@ -67,7 +67,7 @@ func writesThroughTheRouter(t *testing.T, tc routeCase) bool {
 		settings.DataPlaneURL = plane.URL
 	}
 	cs := sessionWith(t, routes, &recordingAudit{}, writeCaller(), withFeatures(settings, tc))
-	callTool(t, cs, tc.tool, tc.args)
+	callConfirmed(t, cs, routes, tc.tool, tc.args)
 	for _, call := range routes.calls {
 		if call.Method != http.MethodGet {
 			return true

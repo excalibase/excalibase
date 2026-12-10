@@ -10,9 +10,9 @@ vi.mock('../BucketAccessPanel', () => ({ BucketAccessPanel: () => <div data-test
 
 const BUCKET = { id: 'b1', projectId: 'p1', name: 'photos', public: false, createdAt: '', updatedAt: '' };
 
-function renderBrowser(canWrite = true, features: Record<string, boolean> = {}) {
+function renderBrowser(canWrite = true) {
   vi.mocked(api.get).mockImplementation(((url: string) => {
-    if (url === '/config') return Promise.resolve({ data: { deploymentMode: 'cloud', features } });
+    if (url === '/config') return Promise.resolve({ data: { deploymentMode: 'cloud', features: {} } });
     return Promise.resolve({ data: { objects: [] } });
   }) as never);
   const onBucketDeleted = vi.fn();
@@ -66,14 +66,14 @@ describe('ObjectBrowserV2', () => {
     expect(onBucketDeleted).not.toHaveBeenCalled();
   });
 
-  test('app access shows only when the install offers it', async () => {
-    renderBrowser(true, { appstorage: true });
+  test('app access opens the access rules', async () => {
+    renderBrowser(true);
     await userEvent.click(await screen.findByRole('button', { name: 'App access' }));
     expect(screen.getByTestId('access-panel')).toBeInTheDocument();
   });
 
   test('a reader gets no upload, access or delete controls', async () => {
-    renderBrowser(false, { appstorage: true });
+    renderBrowser(false);
     await screen.findByText('No files yet.');
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
   });

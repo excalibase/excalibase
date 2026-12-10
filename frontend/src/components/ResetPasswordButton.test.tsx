@@ -1,5 +1,5 @@
 import { describe, test, expect, beforeEach, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ResetPasswordButton } from './ResetPasswordButton';
@@ -12,9 +12,9 @@ vi.mock('../hooks/useProjectRole', () => ({ useProjectRole: () => ({ canAdmin: t
 const GENERATED = 'Gen3rated-Pass-9x2Kq';
 const CHOSEN = 'my chosen passphrase here';
 
-function mockApi(flag = true, staleReplicas?: StaleReplica[], replicasUnchecked?: boolean) {
+function mockApi(staleReplicas?: StaleReplica[], replicasUnchecked?: boolean) {
   vi.mocked(api.get).mockImplementation(async (url: string) => {
-    if (url === '/config') return { data: { deploymentMode: 'cloud', features: { onetimecredentials: flag } } } as never;
+    if (url === '/config') return { data: { deploymentMode: 'cloud', features: {} } } as never;
     if (url === '/provision/p-1/credentials') {
       return { data: { projectId: 'p-1', host: 'h', port: 5432, databaseName: 'appdb', username: 'app', sslMode: 'require', connectionUrl: 'postgresql://app:<password>@h:5432/appdb' } } as never;
     }
@@ -35,13 +35,6 @@ function renderButton() {
 
 describe('ResetPasswordButton', () => {
   beforeEach(() => { vi.clearAllMocks(); mockApi(); });
-
-  test('is absent while the one-time credentials flag is off', async () => {
-    mockApi(false);
-    renderButton();
-    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/config'));
-    expect(screen.queryByRole('button', { name: /reset password/i })).not.toBeInTheDocument();
-  });
 
   test('a blank reset sends no body and shows the generated password once', async () => {
     const user = userEvent.setup();
@@ -100,7 +93,7 @@ describe('ResetPasswordButton', () => {
   });
 
   test('replicas whose saved read-only login could not be replaced are named, before and after the password is saved', async () => {
-    mockApi(true, [{ replicaId: 'proj-rep-1', reason: 'refile_failed' }, { replicaId: 'proj-rep-2', reason: 'replay_timeout' }]);
+    mockApi([{ replicaId: 'proj-rep-1', reason: 'refile_failed' }, { replicaId: 'proj-rep-2', reason: 'replay_timeout' }]);
     const user = userEvent.setup();
     renderButton();
     await user.click(await screen.findByRole('button', { name: /reset password/i }));
@@ -123,7 +116,7 @@ describe('ResetPasswordButton', () => {
   });
 
   test('replicas that could not be listed are said, with no list', async () => {
-    mockApi(true, undefined, true);
+    mockApi(undefined, true);
     const user = userEvent.setup();
     renderButton();
     await user.click(await screen.findByRole('button', { name: /reset password/i }));

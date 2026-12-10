@@ -48,8 +48,8 @@ func mountSchemaRoutes(r chi.Router, sqlStore storage.OrgStore, store storage.In
 	r.Post("/import/preview", d.tableImportHandler.Preview)
 	// Read-only SQL is a GET, so a read-only token reaches it, but only on
 	// the rung that may run SQL at all.
-	// It serves MCP's run_sql, so it is dark with MCP (EXC-554).
-	r.With(features.Require(d.features, features.MCP), custommw.RequireProjectRole(domain.OrgRoleDeveloper, store, sqlStore)).
+	// It serves MCP's run_sql.
+	r.With(custommw.RequireProjectRole(domain.OrgRoleDeveloper, store, sqlStore)).
 		Get("/query", d.schemaHandler.ExecuteReadOnlyQuery)
 	r.Group(func(r chi.Router) {
 		// An oversized body is refused before anything is announced.
@@ -122,8 +122,8 @@ func mountProjectScopedRoutes(r *chi.Mux, cfg config.AppConfig, sqlStore storage
 				r.With(dev).Get("/disk", d.appDeployHandler.DiskStatus)
 				r.With(dev).Post("/deploy", d.appDeployHandler.Deploy)
 				r.Get("/deploys", d.appDeployHandler.ListDeploys)
-				// What CI polls (EXC-543), dark with the pipeline.
-				r.With(features.Require(d.features, features.Pipeline)).Get("/deploys/{deployId}", d.appDeployHandler.GetDeploy)
+				// What CI polls (EXC-543).
+				r.Get("/deploys/{deployId}", d.appDeployHandler.GetDeploy)
 				r.With(dev, auth.RequireWriteCapableForSecrets).Get(logsRoute, d.appLogHandler.Logs)
 				mountDeployRollbackRoutes(r, sqlStore, d, dev)
 				r.With(dev).Put("/secrets/{name}", d.appSecretHandler.Set)
@@ -239,7 +239,6 @@ func mountProjectScopedRoutes(r *chi.Mux, cfg config.AppConfig, sqlStore storage
 	mountAuthHooks(r, sqlStore, store, d)
 	// What AI coding tools did in the project through MCP (EXC-544).
 	r.Route("/api/projects/{projectId}/ai-activity", func(r chi.Router) {
-		r.Use(features.Require(d.features, features.MCP))
 		r.Use(custommw.TenantContext)
 		r.Use(auth.RequireAuth)
 		r.Use(projectAccess(store, sqlStore, d)...)
@@ -390,7 +389,7 @@ func mountProjectScopedRoutes(r *chi.Mux, cfg config.AppConfig, sqlStore storage
 			r.Use(custommw.RequireProjectRoleForWrites(domain.OrgRoleDeveloper, store, sqlStore))
 			r.Use(d.activity)
 			d.storageHandler.Routes(r)
-			r.With(features.Require(d.features, features.AppStorage)).Put("/buckets/{bucket}/access", d.storageHandler.UpdateBucketAccess)
+			r.Put("/buckets/{bucket}/access", d.storageHandler.UpdateBucketAccess)
 			if d.s3KeysHandler != nil {
 				// An S3 key is a credential: minting or revoking one is Admin
 				// work, as it is for every other project credential.

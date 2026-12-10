@@ -105,8 +105,8 @@ func TestDeleteAppDeletesOnlyThatApp(t *testing.T) {
 	routes := newFakeRoutes()
 	routes.on(http.MethodDelete, projectsA+"/apps/web/", 204, ``)
 	cs := session(t, routes, &recordingAudit{}, writeCaller())
-	out := structured(t, callTool(t, cs, "delete_app", map[string]any{"project_id": testProjectA, "app_id": "web"}))
-	if len(routes.calls) != 1 || routes.calls[0].Body != "" || out["deleted"] != "web" {
+	out := structured(t, callConfirmed(t, cs, routes, "delete_app", map[string]any{"project_id": testProjectA, "app_id": "web"}))
+	if len(routes.calls) != 3 || routes.calls[2].Method != http.MethodDelete || routes.calls[0].Body != "" || out["deleted"] != "web" {
 		t.Fatalf("calls %+v out %v", routes.calls, out)
 	}
 }
@@ -115,7 +115,7 @@ func TestDeleteAppWithADiskIsRefusedByTheRoute(t *testing.T) {
 	routes := newFakeRoutes()
 	routes.on(http.MethodDelete, projectsA+"/apps/web/", 409, `{"error":"the app has a disk; confirmDeleteDisk is required"}`)
 	cs := session(t, routes, &recordingAudit{}, writeCaller())
-	res := callTool(t, cs, "delete_app", map[string]any{"project_id": testProjectA, "app_id": "web"})
+	res := callConfirmed(t, cs, routes, "delete_app", map[string]any{"project_id": testProjectA, "app_id": "web"})
 	if !res.IsError || !strings.Contains(resultText(res), "disk") {
 		t.Fatalf("result = %s", resultText(res))
 	}

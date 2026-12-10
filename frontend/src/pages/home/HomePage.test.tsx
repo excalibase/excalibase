@@ -113,13 +113,13 @@ describe('Home', () => {
     expect(recent.queryByText(/gone/)).not.toBeInTheDocument();
   });
 
-  test('build links open the create flows, only for what is switched on', async () => {
-    mountWith({ projects: [project('p1')], features: { mcp: false } }, <HomePage />);
+  test('build links open the create flows', async () => {
+    mountWith({ projects: [project('p1')] }, <HomePage />);
     const build = within(await screen.findByRole('region', { name: 'Build something' }));
     expect(build.getByRole('link', { name: /Create a Postgres database/ })).toHaveAttribute('href', '/provision');
     await waitFor(() => expect(build.getByRole('link', { name: /container image/ })).toHaveAttribute('href', '/project/p1/containers/new'));
     expect(build.getByRole('link', { name: /static site/ })).toHaveAttribute('href', '/project/p1/sites/new');
-    expect(build.queryByRole('link', { name: /AI coding tool/ })).not.toBeInTheDocument();
+    expect(build.getByRole('link', { name: /AI coding tool/ })).toHaveAttribute('href', '/project/p1/ai-tools');
   });
 
   test('widgets can be hidden and the choice is remembered', async () => {

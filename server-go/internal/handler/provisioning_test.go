@@ -312,8 +312,8 @@ func TestGetCredentialsForCDS(t *testing.T) {
 	if creds.Username != pgUsername {
 		t.Errorf("username: got %s", creds.Username)
 	}
-	if creds.Password != testutil.FixturePassword("cds-proj") {
-		t.Errorf("password: got %s", creds.Password)
+	if creds.Password != "" {
+		t.Errorf("password: got %q, want none (shown once, at creation)", creds.Password)
 	}
 	if creds.ConnectionURL == "" {
 		t.Error("connectionUrl should be set")

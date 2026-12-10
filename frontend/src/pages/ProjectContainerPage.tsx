@@ -11,7 +11,7 @@ import { apiErrorMessage } from '../api/apps';
 import { usePostgresCatalog } from '../api/postgresCatalog';
 import { isLeaving, useContainerDatabases, type ProjectDatabase } from '../api/projectDatabases';
 import { useMySQLCatalog } from '../api/mysqlCatalog';
-import { useFeatureEnabled, useSingleHost } from '../hooks/useDeploymentMode';
+import { useFeatureEnabled, useMySQLOffered, useSingleHost } from '../hooks/useDeploymentMode';
 import {
   useAddContainerDatabase,
   useProjectContainer,
@@ -147,9 +147,8 @@ const tileClass = (selected: boolean): string =>
 function AddDatabaseForm({ containerId, holdsDatabase, onIssued, onCancel }: AddFormProps) {
   const catalog = usePostgresCatalog();
   const add = useAddContainerDatabase(containerId);
-  // The server creates MySQL only behind its mysql feature, so the form offers it on the same flag.
-  const { enabled: mysqlOn } = useFeatureEnabled('mysql');
-  const mysqlCatalog = useMySQLCatalog(mysqlOn);
+  const mysqlOffered = useMySQLOffered();
+  const mysqlCatalog = useMySQLCatalog(mysqlOffered);
   const [engine, setEngine] = useState<Engine>('POSTGRESQL');
   const [version, setVersion] = useState('');
   const [chosenMysqlVersion, setChosenMysqlVersion] = useState('');
@@ -182,22 +181,20 @@ function AddDatabaseForm({ containerId, holdsDatabase, onIssued, onCancel }: Add
       className="space-y-4"
       data-testid="add-database-form"
     >
-      {mysqlOn && (
-        <div className="grid grid-cols-2 gap-3">
-          {ENGINES.map(({ engine: option, label }) => (
-            <button
-              key={option}
-              type="button"
-              onClick={() => setEngine(option)}
-              aria-pressed={engine === option}
-              data-testid={`add-engine-${option}`}
-              className={`p-3 rounded-xl border-2 text-left text-sm font-semibold text-text-primary transition-all ${tileClass(engine === option)}`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-      )}
+      <div className="grid grid-cols-2 gap-3">
+        {ENGINES.filter(({ engine: option }) => option !== 'MYSQL' || mysqlOffered).map(({ engine: option, label }) => (
+          <button
+            key={option}
+            type="button"
+            onClick={() => setEngine(option)}
+            aria-pressed={engine === option}
+            data-testid={`add-engine-${option}`}
+            className={`p-3 rounded-xl border-2 text-left text-sm font-semibold text-text-primary transition-all ${tileClass(engine === option)}`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
       {isMySQL ? (
         <MySQLVersionPicker
           catalog={mysqlCatalog.data}

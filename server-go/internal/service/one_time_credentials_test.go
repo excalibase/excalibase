@@ -17,7 +17,7 @@ const chosenOwnerPassword = "correct horse battery staple"
 func oneTimeHarness(t *testing.T) *rotationHarness {
 	t.Helper()
 	h := newRotationHarness(t)
-	h.svc.SetFeatures(features.NewStatic(features.OneTimeCredentials))
+	h.svc.SetFeatures(features.NewStatic())
 	return h
 }
 
@@ -40,7 +40,7 @@ func credentialsJSON(t *testing.T, h *rotationHarness) map[string]any {
 
 func TestCredentialsHaveNoPasswordFieldWhileOneTimeIsOn(t *testing.T) {
 	h := oneTimeHarness(t)
-	h.svc.SetFeatures(features.NewStatic(features.OneTimeCredentials, features.DBReadRole))
+	h.svc.SetFeatures(features.NewStatic(features.DBReadRole))
 	h.vault.data["projects/rot-db/credentials/excalibase_reader"] = map[string]string{"password": "reader-secret", "username": "excalibase_reader"}
 	body := credentialsJSON(t, h)
 	for key := range body {
@@ -56,14 +56,6 @@ func TestCredentialsHaveNoPasswordFieldWhileOneTimeIsOn(t *testing.T) {
 	}
 	if url, _ := body["connectionUrl"].(string); !strings.Contains(url, "<password>") {
 		t.Errorf("connection URL = %q, want a template with <password>", url)
-	}
-}
-
-func TestCredentialsStillCarryThePasswordWhileOneTimeIsOff(t *testing.T) {
-	h := newRotationHarness(t)
-	body := credentialsJSON(t, h)
-	if body["password"] != testutil.FixturePassword(rotOwner) {
-		t.Errorf("flag off must keep the old shape, got %v", body["password"])
 	}
 }
 
@@ -113,7 +105,7 @@ func TestACreatedProjectIsFiledUnderThePasswordItWasCreatedWith(t *testing.T) {
 	mock.AutoReconcileClusters = true
 	v := newFakeVault()
 	svc.SetVault(v)
-	svc.SetFeatures(features.NewStatic(features.OneTimeCredentials))
+	svc.SetFeatures(features.NewStatic())
 	resp, err := svc.Provision(context.Background(), domain.ProvisioningRequest{
 		PostgresVersion: "17", ProjectName: "chosen", OrgID: "org1", DBType: domain.PostgreSQL, OwnerPassword: chosenOwnerPassword,
 	})

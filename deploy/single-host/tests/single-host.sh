@@ -223,14 +223,12 @@ if "s3gateway_secrets" not in bsrc or not services["bootstrap"]["environment"].g
 ' "$DIR/../bootstrap.sh"
 # Stored log search (EXC-672): Loki only with the profile, on a network only provisioning shares.
 render | python3 -c 'import sys,yaml; sys.exit("loki runs without the hostlogs profile" if "loki" in yaml.safe_load(sys.stdin)["services"] else 0)'
-render COMPOSE_PROFILES=hostlogs FEATURE_HOSTLOGS=true | python3 -c '
+render COMPOSE_PROFILES=hostlogs HOST_LOGS_LOKI_URL=http://loki:3100 | python3 -c '
 import sys, yaml
 doc = yaml.safe_load(sys.stdin)
 services, networks = doc["services"], doc["networks"]
 loki = services.get("loki") or sys.exit("no loki with the hostlogs profile")
 prov = services["provisioning"]
-if prov["environment"].get("FEATURE_HOSTLOGS") != "true":
-    sys.exit("FEATURE_HOSTLOGS=true does not reach provisioning")
 if prov["environment"].get("HOST_LOGS_LOKI_URL") != "http://loki:3100":
     sys.exit("provisioning is not pointed at the bundled loki")
 if set(loki.get("networks") or {}) != {"logs"} or not networks["logs"].get("internal"):
@@ -249,7 +247,7 @@ if env.get("HOST_LOGS_DAILY_MB_BY_PLAN") != "free=64,standard=256,enterprise=102
     sys.exit("the per-plan budget or the disk floor does not reach provisioning")
 '
 # EXC-678: the deletion flag reaches provisioning, and Loki states deletion as the chart does.
-render COMPOSE_PROFILES=hostlogs FEATURE_HOSTLOGS=true FEATURE_LOGDELETION=true | grep -q 'FEATURE_LOGDELETION: "true"' \
+render COMPOSE_PROFILES=hostlogs HOST_LOGS_LOKI_URL=http://loki:3100 FEATURE_LOGDELETION=true | grep -q 'FEATURE_LOGDELETION: "true"' \
   || { echo "FEATURE_LOGDELETION=true does not reach provisioning" >&2; exit 1; }
 python3 - "$DIR/../loki/loki.yaml" <<'PY' || exit 1
 import sys, yaml
@@ -263,8 +261,8 @@ if not compactor.get("retention_enabled") or compactor.get("delete_request_store
 PY
 # Stored logs in S3-compatible storage (EXC-905): its own profile in place of hostlogs, the
 # bucket reached through a network of its own, the filesystem service untouched.
-S3ENV="COMPOSE_PROFILES=hostlogs-s3 FEATURE_HOSTLOGS=true LOG_S3_ENDPOINT=https://acct.r2.cloudflarestorage.com LOG_S3_BUCKET=excalibase-logs LOG_S3_REGION=auto LOG_S3_FROM=2027-01-15 LOG_S3_ACCESS_KEY_ID=logskeyid LOG_S3_SECRET_ACCESS_KEY=$hex"
-render COMPOSE_PROFILES=hostlogs FEATURE_HOSTLOGS=true | python3 -c '
+S3ENV="COMPOSE_PROFILES=hostlogs-s3 HOST_LOGS_LOKI_URL=http://loki:3100 LOG_S3_ENDPOINT=https://acct.r2.cloudflarestorage.com LOG_S3_BUCKET=excalibase-logs LOG_S3_REGION=auto LOG_S3_FROM=2027-01-15 LOG_S3_ACCESS_KEY_ID=logskeyid LOG_S3_SECRET_ACCESS_KEY=$hex"
+render COMPOSE_PROFILES=hostlogs HOST_LOGS_LOKI_URL=http://loki:3100 | python3 -c '
 import sys, yaml
 loki = yaml.safe_load(sys.stdin)["services"]
 if "loki-s3" in loki:
@@ -320,6 +318,8 @@ if services["provisioning"]["environment"].get("HOST_LOGS_LOKI_URL") != "http://
 preflight = services["preflight"]["environment"]
 if preflight.get("COMPOSE_PROFILES") != "hostlogs-s3" or not preflight.get("LOG_S3_FROM"):
     sys.exit("preflight is not told the profile and the values")
+if preflight.get("HOST_LOGS_LOKI_URL") != "http://loki:3100":
+    sys.exit("preflight is not told the Loki URL, so it refuses every log profile")
 for key in ("BACKUP_DEFAULT_SECRET_ACCESS_KEY", "STORAGE_SECRET_ACCESS_KEY", "BACKUP_DEFAULT_ACCESS_KEY_ID", "STORAGE_ACCESS_KEY_ID"):
     if key not in preflight:
         sys.exit(f"preflight cannot compare the logs key with {key}")
@@ -354,7 +354,7 @@ if rest != {k: v for k, v in fs["compactor"].items() if k != "delete_request_sto
 PY
 # Log drains (EXC-658): the forwarder only with the profile; it reaches provisioning and the internet only.
 render | python3 "$DIR/log_drains_check.py" off
-render COMPOSE_PROFILES=hostlogs,logdrains FEATURE_HOSTLOGS=true FEATURE_LOGDRAINS=true LOG_FORWARDER_TOKEN=$hex \
+render COMPOSE_PROFILES=hostlogs,logdrains HOST_LOGS_LOKI_URL=http://loki:3100 FEATURE_LOGDRAINS=true LOG_FORWARDER_TOKEN=$hex \
   | python3 "$DIR/log_drains_check.py" on
 # Previews (EXC-660): the flag reaches provisioning.
 render FEATURE_SITEPREVIEWS=true | grep -q 'FEATURE_SITEPREVIEWS: "true"' \
@@ -364,9 +364,6 @@ render FEATURE_APPPREVIEWS=true | grep -q 'FEATURE_APPPREVIEWS: "true"' \
 # MCP invoke_function (EXC-684): the flag reaches provisioning.
 render FEATURE_FUNCTIONINVOKE=true | grep -q 'FEATURE_FUNCTIONINVOKE: "true"' \
   || { echo "FEATURE_FUNCTIONINVOKE=true does not reach provisioning" >&2; exit 1; }
-# MCP double confirmation: on by default, and "false" reaches provisioning.
-render FEATURE_MCPCONFIRM=false | grep -q 'FEATURE_MCPCONFIRM: "false"' \
-  || { echo "FEATURE_MCPCONFIRM=false does not reach provisioning" >&2; exit 1; }
 echo "single-host required settings ok"
 # Email through the operator's own relay (EXC-580) or SES: every setting in .env reaches provisioning.
 out=$(render EMAIL_PROVIDER=smtp SMTP_HOST=mail.example.test SMTP_PORT=2587 SMTP_TLS=starttls \

@@ -6,13 +6,12 @@ import (
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/abuse"
-	"github.com/excalibase/provisioning-poc/internal/features"
 )
 
 // The guard reads $(NAME) the way expandArgs makes it real on single host: what the guard
 // refuses before expansion must be what expansion turns into a loader flag.
 func TestExpandArgs_AgreesWithTheCodeLoadGuard(t *testing.T) {
-	guard := abuse.NewAppGuard(features.NewStatic(), nil)
+	guard := abuse.NewAppGuard(nil)
 	for _, c := range []struct {
 		args    []string
 		env     map[string]string

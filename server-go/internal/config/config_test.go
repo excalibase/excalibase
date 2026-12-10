@@ -240,11 +240,11 @@ func TestLoadMySQLEnabled(t *testing.T) {
 	if Load().MySQLEnabled {
 		t.Error("only the exact value \"true\" may enable MySQL")
 	}
-	// MySQL projects on means MOCO must be there; never undercount their disks.
+	// The removed FEATURE_MYSQL says nothing about MOCO any more (EXC-902).
 	t.Setenv("MYSQL_ENABLED", "")
 	t.Setenv("FEATURE_MYSQL", "true")
-	if !Load().MySQLInstalled() {
-		t.Error("FEATURE_MYSQL=true must count MySQL clusters")
+	if Load().MySQLInstalled() {
+		t.Error("FEATURE_MYSQL no longer counts MySQL clusters; MYSQL_ENABLED does")
 	}
 }
 
@@ -311,5 +311,23 @@ func TestShutdownDrainDelayFromEnv(t *testing.T) {
 	t.Setenv("SHUTDOWN_DRAIN_DELAY", "8s")
 	if got := Load().ShutdownDrainDelay; got != 8*time.Second {
 		t.Fatalf("drain delay = %v, want 8s", got)
+	}
+}
+
+// EXC-902: with FEATURE_MYSQL gone, new MySQL projects are offered where MOCO is
+// installed (Kubernetes) and always on a single host, which runs its own.
+func TestMySQLCreationOn(t *testing.T) {
+	cases := map[string]struct {
+		cfg  AppConfig
+		want bool
+	}{
+		"kubernetes without the operator": {AppConfig{ProvisionerMode: "k8s"}, false},
+		"kubernetes with the operator":    {AppConfig{ProvisionerMode: "k8s", MySQLEnabled: true}, true},
+		"single host":                     {AppConfig{ProvisionerMode: "docker"}, true},
+	}
+	for name, tc := range cases {
+		if got := tc.cfg.MySQLCreationOn(); got != tc.want {
+			t.Errorf("%s: MySQLCreationOn = %v, want %v", name, got, tc.want)
+		}
 	}
 }

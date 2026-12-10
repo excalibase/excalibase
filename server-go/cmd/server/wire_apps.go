@@ -10,7 +10,6 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/behaviour"
 	"github.com/excalibase/provisioning-poc/internal/config"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/handler"
 	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/storage"
@@ -42,16 +41,11 @@ const (
 	appImageWatchTick           = 30 * time.Second
 )
 
-// imageWatcherWanted: auto-deploy is part of the pipeline, dark until it is on (EXC-554).
-func imageWatcherWanted(ctx context.Context, cfg config.AppConfig, flags features.Flags) bool {
-	return cfg.AppHostingEnabled && features.Enabled(ctx, flags, features.Pipeline)
-}
-
 // startImageWatcher runs auto-deploy (EXC-542) on the leading replica.
-func startImageWatcher(cfg config.AppConfig, flags features.Flags, sqlStore storage.PlatformStore, deploys *service.AppDeployService) func() {
-	if !imageWatcherWanted(context.Background(), cfg, flags) || sqlStore == nil || deploys == nil {
+func startImageWatcher(cfg config.AppConfig, sqlStore storage.PlatformStore, deploys *service.AppDeployService) func() {
+	if !cfg.AppHostingEnabled || sqlStore == nil || deploys == nil {
 		return func() {
-			// no app hosting, pipeline dark or no platform store: nothing to watch
+			// no app hosting or no platform store: nothing to watch
 		}
 	}
 	lock := leaderLock(sqlStore, appImageWatchLockID)
@@ -61,7 +55,7 @@ func startImageWatcher(cfg config.AppConfig, flags features.Flags, sqlStore stor
 
 // newProxyGuard refuses proxy and VPN nodes on every app path and records each refusal (EXC-755).
 func newProxyGuard(cfg config.AppConfig, audit abuse.AuditWriter) *abuse.AppGuard {
-	guard := abuse.NewAppGuard(cfg.Features(), audit)
+	guard := abuse.NewAppGuard(audit)
 	if tables, ok := audit.(codeLoadTables); ok {
 		guard.WithCodeLoadSink(newCodeLoadReviews(tables, tables, behaviour.Rules{MuteDays: cfg.Behaviour.MuteDays, GrowthFactor: cfg.Behaviour.GrowthFactor}))
 	} else {
@@ -76,9 +70,8 @@ func newAppSecretHandler(cfg config.AppConfig, sqlStore storage.PlatformStore, v
 	return h
 }
 
-func newAppDeployHandler(deploys handler.AppDeployer, flags features.Flags, deployWait time.Duration) *handler.AppDeployHandler {
+func newAppDeployHandler(deploys handler.AppDeployer, deployWait time.Duration) *handler.AppDeployHandler {
 	h := handler.NewAppDeployHandler(deploys)
-	h.SetFeatures(flags)
 	h.SetDeployWait(deployWait)
 	return h
 }

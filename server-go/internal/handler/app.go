@@ -53,7 +53,7 @@ type AppHandler struct {
 	budget *storagebudget.Budget
 	// vault keeps the values of variables sealed as secrets by the server.
 	vault vaultclient.VaultClient
-	// features gates auto-deploy, part of the pipeline (EXC-554); nil keeps it dark.
+	// features gates blue-green and canary deploys.
 	features features.Flags
 	// restarts reads what the runtime saw of the app's containers; unset, none is shown.
 	restarts AppRestartReader
@@ -82,7 +82,7 @@ type AppRestartReader interface {
 // SetRestarts wires where an app's restarts are read.
 func (h *AppHandler) SetRestarts(restarts AppRestartReader) { h.restarts = restarts }
 
-// SetFeatures wires the flags that decide whether auto-deploy may be set.
+// SetFeatures wires the flags that decide whether blue-green and canary deploys may be set.
 func (h *AppHandler) SetFeatures(flags features.Flags) { h.features = flags }
 
 // SetSecretVault is where a plain variable that holds a credential is kept
@@ -382,10 +382,6 @@ func (h *AppHandler) Update(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxAppBodyBytes)
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		httpError(w, errInvalidJSON, http.StatusBadRequest)
-		return
-	}
-	if req.AutoDeploy != nil && !features.Enabled(r.Context(), h.features, features.Pipeline) {
-		http.NotFound(w, r)
 		return
 	}
 	attaching := existing.Disk == nil && req.Disk != nil

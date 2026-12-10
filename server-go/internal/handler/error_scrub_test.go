@@ -75,15 +75,6 @@ func TestTheLifecycleErrorBodyScrubsTheFailureReason(t *testing.T) {
 	assertScrubbed(t, "lifecycle error", w.Body.String())
 }
 
-func TestCredentialsWithTheFlagOffStillNameNoClusterAddress(t *testing.T) {
-	r := customerRouterWithFlag(t, "user", false)
-	body := answer(r, "GET", "/api/provision/p1/credentials", "")
-	assertScrubbed(t, "credentials (flag off)", body)
-	if !strings.Contains(body, `"password"`) {
-		t.Errorf("flag off must keep the old password shape: %s", body)
-	}
-}
-
 func userContext(role string) context.Context {
 	return auth.SetUser(context.Background(), &domain.User{ID: "u1", Role: role, Active: true})
 }

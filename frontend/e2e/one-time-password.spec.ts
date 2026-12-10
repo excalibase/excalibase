@@ -31,7 +31,7 @@ async function json(page: Page, pattern: string, body: unknown, status = 200) {
 async function mockControlPlane(page: Page) {
   await loginAs(page);
   await mockSchemaEndpoints(page, PROJECT_ID);
-  await json(page, '**/api/config', { deploymentMode: 'cloud', features: { onetimecredentials: true } });
+  await json(page, '**/api/config', { deploymentMode: 'cloud', features: {} });
   await json(page, '**/api/postgres/catalog', { documentDbRef: 'v', majors: [{ major: '17', available: true, documentDb: true }] });
   await json(page, '**/api/tiers', []);
   await mockProjectRole(page, 'admin', PROJECT_ID);

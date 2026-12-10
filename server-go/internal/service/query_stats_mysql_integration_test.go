@@ -99,7 +99,7 @@ func TestIntegration_SlowQueriesOnMySQLAreTheProjectDatabasesOnly(t *testing.T) 
 		t.Error("excalibase_app read the sample text, which keeps literals")
 	}
 	inst := &domain.DatabaseInstance{ProjectID: "m1", DBType: domain.MySQL, Status: "ACTIVE", DatabaseName: "shop"}
-	svc := NewQueryStatsService(statsProjects(inst), &fakeStatsDatabases{}, statsOpener{db: app}, features.NewStatic(features.MySQL))
+	svc := NewQueryStatsService(statsProjects(inst), &fakeStatsDatabases{}, statsOpener{db: app}, features.NewStatic())
 	ctx := context.Background()
 	assertOnlyTheProjectsDigests(t, ctx, svc)
 	assertResetClearsDigests(t, ctx, svc)
@@ -107,7 +107,7 @@ func TestIntegration_SlowQueriesOnMySQLAreTheProjectDatabasesOnly(t *testing.T) 
 	// A login without the grant, as excalibase_app is on a project created before the feature.
 	mustExecMySQL(t, root, "CREATE USER 'ungranted'@'%' IDENTIFIED BY 'ungranted-pw' REQUIRE SSL; GRANT ALL ON shop.* TO 'ungranted'@'%'")
 	svc = NewQueryStatsService(statsProjects(inst), &fakeStatsDatabases{}, statsOpener{db: server.connect(t, "ungranted", "ungranted-pw", "shop", false)},
-		features.NewStatic(features.MySQL))
+		features.NewStatic())
 	off, err := svc.List(ctx, "m1", "total", 10)
 	if err != nil || off.Enabled {
 		t.Errorf("without the grant: %+v, %v", off, err)

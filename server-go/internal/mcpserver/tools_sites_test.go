@@ -120,7 +120,7 @@ func sitesRouteCases() []routeCase {
 		{
 			name: "delete_site", tool: "delete_site", args: map[string]any{"project_id": testProjectA, "site_id": "s1"},
 			setup:  func(f *fakeRoutes) { f.on(http.MethodDelete, projectsA+"/sites/s1/", 204, ``) },
-			expect: []string{"DELETE " + projectsA + "/sites/s1/"},
+			expect: []string{"GET " + projectsA + "/access/", "GET " + projectsA + "/sites/s1/", "DELETE " + projectsA + "/sites/s1/"},
 		},
 		{
 			name: "get_ci_snippet for a site", tool: "get_ci_snippet",
@@ -173,6 +173,12 @@ func newSitesStack(t *testing.T, role string, available bool) sitesStack {
 		r.Use(custommw.RequireProjectAccess(instances, orgs))
 		handler.NewSiteHandler(service).Routes(r, custommw.RequireProjectRole(domain.OrgRoleDeveloper, instances, orgs))
 	})
+	r.Route("/api/projects/{projectId}/access", func(r chi.Router) {
+		r.Use(custommw.TenantContext)
+		r.Use(auth.RequireAuth)
+		r.Use(custommw.RequireProjectAccess(instances, orgs))
+		r.Get("/", handler.ProjectRightsHandler{}.Get)
+	})
 	return sitesStack{router: r, publisher: publisher}
 }
 
@@ -214,7 +220,7 @@ func TestSiteToolsDeployThroughTheRealRouteAsADeveloper(t *testing.T) {
 	if back, _ := rolled["site"].(map[string]any); back["liveDeployId"] != firstDeploy["id"] {
 		t.Fatalf("rollback = %v", rolled)
 	}
-	structured(t, callTool(t, cs, "delete_site", siteCallArgs(map[string]any{"site_id": siteID})))
+	structured(t, callConfirmed(t, cs, nil, "delete_site", siteCallArgs(map[string]any{"site_id": siteID})))
 	if listed := structured(t, callTool(t, cs, "list_sites", siteCallArgs(nil))); len(listed["sites"].([]any)) != 0 {
 		t.Fatalf("after delete = %v", listed)
 	}
@@ -239,7 +245,12 @@ func TestSiteToolsRefuseAViewerEveryChangeButLetThemRead(t *testing.T) {
 		"remove_site_domain": {"site_id": "s1", "domain_id": "h1"},
 	} {
 		res := callTool(t, cs, name, siteCallArgs(args))
-		if !res.IsError || !strings.Contains(resultText(res), "403") {
+		// delete_site is refused one step earlier: the rights check before it asks for a confirmation.
+		want := "403"
+		if name == "delete_site" {
+			want = "Nothing was deleted"
+		}
+		if !res.IsError || !strings.Contains(resultText(res), want) {
 			t.Errorf("%s as a viewer = %s", name, resultText(res))
 		}
 	}

@@ -24,8 +24,8 @@ if mode == "off":
 else:
     fwd = services.get("log-forwarder") or sys.exit("no log-forwarder with the logdrains profile")
     fenv = fwd.get("environment") or {}
-    if penv.get("FEATURE_LOGDRAINS") != "true" or penv.get("FEATURE_HOSTLOGS") != "true":
-        failures.append("FEATURE_LOGDRAINS and FEATURE_HOSTLOGS do not both reach provisioning")
+    if penv.get("FEATURE_LOGDRAINS") != "true" or penv.get("HOST_LOGS_LOKI_URL") != "http://loki:3100":
+        failures.append("FEATURE_LOGDRAINS and HOST_LOGS_LOKI_URL do not both reach provisioning")
     if not penv.get("LOG_FORWARDER_TOKEN") or penv.get("LOG_FORWARDER_TOKEN") != fenv.get("LOG_FORWARDER_TOKEN"):
         failures.append("provisioning and the forwarder do not share the forwarder token")
     if fenv.get("PROVISIONING_URL") != "http://provisioning:24005":

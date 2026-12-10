@@ -34,16 +34,12 @@ func (noNamespacePlans) ProjectNamespacePlans(context.Context) (map[string]strin
 func (noNamespacePlans) SetNamespacePlan(context.Context, string, string) error { return nil }
 
 // wireHostLogs points the project log search at the bundled Loki and answers
-// the shipper that fills it (EXC-672); nil while the flag is off.
+// the shipper that fills it (EXC-672); nil without HOST_LOGS_LOKI_URL.
 func wireHostLogs(d hostLogDeps) *hostlogs.Shipper {
+	if !d.cfg.HostLogsAvailable() {
+		return nil
+	}
 	flags := d.cfg.Features()
-	if !features.Enabled(context.Background(), flags, features.HostLogs) {
-		return nil
-	}
-	if d.cfg.HostLogs.LokiURL == "" {
-		log.Printf("host logs: HOST_LOGS_LOKI_URL is unset; off")
-		return nil
-	}
 	tables, ok := d.sqlStore.(hostLogTables)
 	if !ok {
 		log.Printf("host logs: the platform store keeps no cursor or budget table; off")
@@ -87,12 +83,12 @@ type hostLogTables interface {
 var _ hostLogTables = (*pgstore.Store)(nil)
 
 // logDeletionLokiURL is the Loki a deleted project's lines are removed from
-// (EXC-678): the chart's, or a single host's bundled one while hostlogs is on.
+// (EXC-678): the chart's, or a single host's bundled one when it has one.
 func logDeletionLokiURL(cfg config.AppConfig) string {
 	if cfg.LokiURL != "" {
 		return cfg.LokiURL
 	}
-	if features.Enabled(context.Background(), cfg.Features(), features.HostLogs) {
+	if cfg.HostLogsAvailable() {
 		return cfg.HostLogs.LokiURL
 	}
 	return ""

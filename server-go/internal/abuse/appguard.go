@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
 )
 
 // AuditActionEnvCodeRefused is the audit action written when an environment that loads outside code is refused.
@@ -67,9 +66,8 @@ type AppSubject struct {
 	Surface string
 }
 
-// AppGuard refuses proxy apps while features.ProxyBlock is on, and images from blocked registries always.
+// AppGuard refuses proxy apps and images from blocked registries always.
 type AppGuard struct {
-	flags features.Flags
 	audit AuditWriter
 	sink  CodeLoadSink
 }
@@ -92,8 +90,8 @@ func (g *AppGuard) WithCodeLoadSink(sink CodeLoadSink) *AppGuard {
 }
 
 // NewAppGuard: a nil audit still refuses, it only records nothing.
-func NewAppGuard(flags features.Flags, audit AuditWriter) *AppGuard {
-	return &AppGuard{flags: flags, audit: audit}
+func NewAppGuard(audit AuditWriter) *AppGuard {
+	return &AppGuard{audit: audit}
 }
 
 // Check returns a *ProxyRefusal for a proxy app and nil otherwise. A nil guard allows everything.
@@ -108,9 +106,6 @@ func (g *AppGuard) Check(ctx context.Context, subject AppSubject) error {
 	if BlockedRegistry(subject.Image) {
 		g.recordRegistry(ctx, subject)
 		return &RegistryRefusal{Host: imageRegistryHost(subject.Image)}
-	}
-	if !features.Enabled(ctx, g.flags, features.ProxyBlock) {
-		return nil
 	}
 	finding := FindProxy(subject.Image, subject.Name, subject.EnvNames)
 	if finding == nil {

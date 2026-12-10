@@ -12,7 +12,6 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
 	"github.com/excalibase/provisioning-poc/internal/orgguard"
@@ -50,7 +49,6 @@ func suspendedRouter(t *testing.T, store *pgstore.Store) chi.Router {
 	console := pgstore.NewAdminConsole(store.DB())
 	deploys.SetOrgGuard(orgguard.New(store, console.OwnerSuspendedOrgs).WithSuspendedUsers(console.SuspendedUsers))
 	h := NewAppDeployHandler(deploys)
-	h.SetFeatures(features.NewStatic(features.All()...))
 
 	r := chi.NewRouter()
 	r.Use(auth.ExtractAuth(store))

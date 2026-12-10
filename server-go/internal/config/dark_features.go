@@ -10,10 +10,6 @@ import (
 // featureEnv names the variable that turns each dark feature on (EXC-554);
 // the chart sets it from features.<name>.
 var featureEnv = map[features.Feature]string{
-	features.MCP:             "FEATURE_MCP",
-	features.Pipeline:        "FEATURE_PIPELINE",
-	features.AppStorage:      "FEATURE_APPSTORAGE",
-	features.MySQL:           "FEATURE_MYSQL",
 	features.MySQLPITR:       "FEATURE_MYSQLPITR",
 	features.SlowQueries:     "FEATURE_SLOWQUERIES",
 	features.Backfill:        "FEATURE_BACKFILL",
@@ -39,7 +35,6 @@ var featureEnv = map[features.Feature]string{
 	features.DBCopy:          "FEATURE_DBCOPY",
 	features.MajorUpgrade:    "FEATURE_MAJORUPGRADE",
 	features.TemplateCatalog: "FEATURE_TEMPLATECATALOG",
-	features.HostLogs:        "FEATURE_HOSTLOGS",
 	// Single-host only (the compose file); Kubernetes builds do not read it.
 	features.SingleHostBuilds:      "FEATURE_SINGLEHOSTBUILDS",
 	features.AppGitBuilds:          "FEATURE_APPGITBUILDS",
@@ -47,16 +42,8 @@ var featureEnv = map[features.Feature]string{
 	features.S3:                    "FEATURE_S3",
 	features.SitePreviews:          "FEATURE_SITEPREVIEWS",
 	features.AppPreviews:           "FEATURE_APPPREVIEWS",
-	features.ProxyBlock:            "FEATURE_PROXYBLOCK",
-	features.SignupGuard:           "FEATURE_SIGNUPGUARD",
-	features.OneTimeCredentials:    "FEATURE_ONETIMECREDENTIALS",
-	features.WALArchiveAlert:       "FEATURE_WALARCHIVEALERT",
-	features.FreeWALUpload:         "FEATURE_FREEWALUPLOAD",
-	features.AppRuntimeLogin:       "FEATURE_APPRUNTIMELOGIN",
-	features.MCPConfirm:            "FEATURE_MCPCONFIRM",
 	features.StudioV2:              "FEATURE_STUDIO_V2",
 	features.FunctionInvoke:        "FEATURE_FUNCTIONINVOKE",
-	features.FunctionHTMLGuard:     "FEATURE_FUNCTIONHTMLGUARD",
 	features.AppImagePin:           "FEATURE_APPIMAGEPIN",
 	features.CrashLoopGuard:        "FEATURE_CRASHLOOPGUARD",
 	features.SuspensionEmails:      "FEATURE_SUSPENSIONEMAILS",
@@ -96,21 +83,11 @@ var featureEnv = map[features.Feature]string{
 }
 
 // defaultOn are the features that are on until their variable says "false":
-// security fixes that must hold on every install without anyone setting
-// anything (EXC-755, EXC-759, EXC-765, the MCP double confirmation) and the WAL guards that keep a failed upload from filling
-// a disk unseen (EXC-784), and the request charts, because monitoring ships on
-// and the admin Traffic module reads them (EXC-898); they sample nothing until
-// REQUEST_METRICS_TARGETS names the pods to read.
+// the request charts, because monitoring ships on and the admin Traffic module
+// reads them (EXC-898); they sample nothing until REQUEST_METRICS_TARGETS names
+// the pods to read.
 var defaultOn = map[features.Feature]bool{
-	features.ProxyBlock:         true,
-	features.SignupGuard:        true,
-	features.OneTimeCredentials: true,
-	features.WALArchiveAlert:    true,
-	features.FreeWALUpload:      true,
-	features.AppRuntimeLogin:    true,
-	features.FunctionHTMLGuard:  true,
-	features.MCPConfirm:         true,
-	features.RequestMetrics:     true,
+	features.RequestMetrics: true,
 }
 
 // loadDarkFeatures reads once at startup; only the exact value "true" turns a
@@ -143,7 +120,7 @@ func (c AppConfig) Features() features.Flags {
 func (c AppConfig) availableHere(feature features.Feature) bool {
 	singleHost := c.ProvisionerMode == "docker"
 	switch feature {
-	case features.HostMetrics, features.HostLogs:
+	case features.HostMetrics:
 		return singleHost
 	case features.CrashLoopGuard:
 		// It reads container restarts from the Kubernetes API; Docker and Podman have no such source.
@@ -157,7 +134,7 @@ func (c AppConfig) availableHere(feature features.Feature) bool {
 		// v1 ships no bastion on a single host: the host's own sshd and loopback ports already give ssh -L (EXC-966).
 		return !singleHost
 	case features.LogDrains:
-		return !singleHost || slices.Contains(c.DarkFeatures, features.HostLogs)
+		return !singleHost || c.HostLogsAvailable()
 	case features.AppCanary:
 		// A canary is a blue-green deploy that stops half way. Its extra copies are billed as a surge, so
 		// an install that burns credit without surge billing runs none rather than give compute away (EXC-919).
@@ -166,4 +143,11 @@ func (c AppConfig) availableHere(feature features.Feature) bool {
 	default:
 		return true
 	}
+}
+
+// HostLogsAvailable is a single host's stored log search. It needs the bundled
+// Loki, so it stays off until HOST_LOGS_LOKI_URL names one, and a Kubernetes
+// install keeps its logs in the chart's Loki instead.
+func (c AppConfig) HostLogsAvailable() bool {
+	return c.ProvisionerMode == "docker" && c.HostLogs.LokiURL != ""
 }

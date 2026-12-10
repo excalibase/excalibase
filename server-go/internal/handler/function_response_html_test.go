@@ -14,9 +14,9 @@ import (
 
 const plainText = "text/plain; charset=utf-8"
 
-func relayBody(headers map[string]string, body string, guard bool) *httptest.ResponseRecorder {
+func relayBody(headers map[string]string, body string) *httptest.ResponseRecorder {
 	rec := httptest.NewRecorder()
-	writeRuntimeResponse(rec, testFnProject, &edgefn.InvokeResponse{Status: 200, Headers: headers, Body: body}, guard)
+	writeRuntimeResponse(rec, testFnProject, &edgefn.InvokeResponse{Status: 200, Headers: headers, Body: body})
 	return rec
 }
 
@@ -27,7 +27,7 @@ func TestRuntimeResponseServesRenderableTypesAsPlainText(t *testing.T) {
 		"application/xhtml+xml", "Application/XHTML+XML; charset=utf-8",
 		"image/svg+xml", "IMAGE/SVG+XML", "image/svg+xml; charset=utf-8",
 	} {
-		rec := relayBody(map[string]string{"content-type": contentType}, "<h1>log in</h1>", true)
+		rec := relayBody(map[string]string{"content-type": contentType}, "<h1>log in</h1>")
 		if got := rec.Header().Get("Content-Type"); got != plainText {
 			t.Errorf("%q served as %q, want %q", contentType, got, plainText)
 		}
@@ -43,7 +43,7 @@ func TestRuntimeResponseLeavesDataTypesAlone(t *testing.T) {
 		"application/javascript", "image/png", "application/octet-stream", "text/html-sandboxed", "application/xhtml",
 		"image/svg", "text/htmlx",
 	} {
-		rec := relayBody(map[string]string{"content-type": contentType}, "{}", true)
+		rec := relayBody(map[string]string{"content-type": contentType}, "{}")
 		if got := rec.Header().Get("Content-Type"); got != contentType {
 			t.Errorf("%q changed to %q", contentType, got)
 		}
@@ -52,7 +52,7 @@ func TestRuntimeResponseLeavesDataTypesAlone(t *testing.T) {
 
 func TestRuntimeResponseHeaderNameCaseDoesNotMatter(t *testing.T) {
 	for _, name := range []string{"Content-Type", "CONTENT-TYPE", "content-type"} {
-		if got := relayBody(map[string]string{name: "text/html"}, "x", true).Header().Get("Content-Type"); got != plainText {
+		if got := relayBody(map[string]string{name: "text/html"}, "x").Header().Get("Content-Type"); got != plainText {
 			t.Errorf("header %q: served as %q", name, got)
 		}
 	}
@@ -70,7 +70,7 @@ func TestRuntimeResponseSeesEveryContentTypeTheFunctionSent(t *testing.T) {
 		"three keys":         {"Content-type": "application/json", "content-type": "text/plain", "CONTENT-TYPE": "application/xhtml+xml"},
 	} {
 		for i := 0; i < 20; i++ { // map order is random; the answer must not depend on it
-			rec := relayBody(headers, "<p>x</p>", true)
+			rec := relayBody(headers, "<p>x</p>")
 			if got := rec.Header().Values("Content-Type"); len(got) != 1 || got[0] != plainText {
 				t.Fatalf("%s: Content-Type = %v, want one %q", name, got, plainText)
 			}
@@ -84,7 +84,7 @@ func TestRuntimeResponseWithoutAContentTypeIsNotSniffedIntoAPage(t *testing.T) {
 		"h1": "<h1>log in</h1>", "script": "<script>alert(1)</script>", "comment": "<!-- x --><p>hi",
 		"upper": "<HTML>", "div": "<div>fake</div>",
 	} {
-		rec := relayBody(map[string]string{"x-other": "1"}, body, true)
+		rec := relayBody(map[string]string{"x-other": "1"}, body)
 		if got := rec.Header().Get("Content-Type"); got != plainText {
 			t.Errorf("%s: Content-Type = %q, want %q", name, got, plainText)
 		}
@@ -95,7 +95,7 @@ func TestRuntimeResponseWithoutAContentTypeIsNotSniffedIntoAPage(t *testing.T) {
 }
 
 func TestRuntimeResponseWithoutAContentTypeKeepsPlainDataPlain(t *testing.T) {
-	rec := relayBody(nil, `{"ok":true}`, true)
+	rec := relayBody(nil, `{"ok":true}`)
 	if got := rec.Header().Get("Content-Type"); got != plainText {
 		t.Errorf("Content-Type = %q, want %q", got, plainText)
 	}
@@ -105,7 +105,7 @@ func TestRuntimeResponseWithoutAContentTypeKeepsPlainDataPlain(t *testing.T) {
 }
 
 func TestRuntimeResponseEmptyContentTypeCountsAsMissing(t *testing.T) {
-	if got := relayBody(map[string]string{"content-type": ""}, "<html>", true).Header().Get("Content-Type"); got != plainText {
+	if got := relayBody(map[string]string{"content-type": ""}, "<html>").Header().Get("Content-Type"); got != plainText {
 		t.Errorf("Content-Type = %q", got)
 	}
 }
@@ -127,7 +127,7 @@ func TestRuntimeResponseServesEveryXMLTypeAsPlainText(t *testing.T) {
 		"application/rdf+xml", "application/vnd.foo+xml", "image/svg+xml", "application/mathml+xml",
 	} {
 		for name, body := range bodies {
-			if got := relayBody(map[string]string{"content-type": contentType}, body, true).Header().Get("Content-Type"); got != plainText {
+			if got := relayBody(map[string]string{"content-type": contentType}, body).Header().Get("Content-Type"); got != plainText {
 				t.Errorf("%q with %s served as %q", contentType, name, got)
 			}
 		}
@@ -139,7 +139,7 @@ func TestRuntimeResponseServesMultipartAsPlainText(t *testing.T) {
 		"multipart/x-mixed-replace; boundary=x", "Multipart/X-Mixed-Replace;boundary=\"a,b\"", "multipart/mixed; boundary=x", "multipart/form-data",
 	} {
 		body := "--x\r\nContent-Type: text/html\r\n\r\n<h1>login</h1>\r\n--x--"
-		if got := relayBody(map[string]string{"content-type": contentType}, body, true).Header().Get("Content-Type"); got != plainText {
+		if got := relayBody(map[string]string{"content-type": contentType}, body).Header().Get("Content-Type"); got != plainText {
 			t.Errorf("%q served as %q", contentType, got)
 		}
 	}
@@ -149,20 +149,20 @@ func TestRuntimeResponseServesMultipartAsPlainText(t *testing.T) {
 // controls; it is fixed here the way a missing type is.
 func TestRuntimeResponseTreatsAnUnplaceableTypeLikeAMissingOne(t *testing.T) {
 	for _, contentType := range []string{"*/*", "unknown/unknown", "application/unknown", "garbage", "text/", "/html", "text/html/x y", ";", "text/ht ml", "text/*", "*/html", "*/xml"} {
-		if got := relayBody(map[string]string{"content-type": contentType}, "<html><body>login</body></html>", true).Header().Get("Content-Type"); got != plainText {
+		if got := relayBody(map[string]string{"content-type": contentType}, "<html><body>login</body></html>").Header().Get("Content-Type"); got != plainText {
 			t.Errorf("%q with an HTML body served as %q", contentType, got)
 		}
-		if got := relayBody(map[string]string{"content-type": contentType}, "<?xml version='1.0'?><doc/>", true).Header().Get("Content-Type"); got != plainText {
+		if got := relayBody(map[string]string{"content-type": contentType}, "<?xml version='1.0'?><doc/>").Header().Get("Content-Type"); got != plainText {
 			t.Errorf("%q with an XML body served as %q", contentType, got)
 		}
-		if got := relayBody(map[string]string{"content-type": contentType}, "hello", true).Header().Get("Content-Type"); got != plainText {
+		if got := relayBody(map[string]string{"content-type": contentType}, "hello").Header().Get("Content-Type"); got != plainText {
 			t.Errorf("%q with a text body served as %q", contentType, got)
 		}
 	}
 }
 
 func TestRuntimeResponseWithoutATypeAndAnXMLBodyIsPlainText(t *testing.T) {
-	if got := relayBody(nil, `<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"/>`, true).Header().Get("Content-Type"); got != plainText {
+	if got := relayBody(nil, `<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"/>`).Header().Get("Content-Type"); got != plainText {
 		t.Errorf("served as %q", got)
 	}
 }
@@ -175,7 +175,7 @@ func TestRuntimeResponseSplitsTypesOnlyOutsideQuotes(t *testing.T) {
 		`application/json; note="x", text/html`: plainText,
 		`text/plain; a="\"", text/html`:         plainText,
 	} {
-		if got := relayBody(map[string]string{"content-type": contentType}, "{}", true).Header().Get("Content-Type"); got != want {
+		if got := relayBody(map[string]string{"content-type": contentType}, "{}").Header().Get("Content-Type"); got != want {
 			t.Errorf("%q served as %q, want %q", contentType, got, want)
 		}
 	}
@@ -186,10 +186,8 @@ func TestRuntimeResponseAlwaysSetsNosniff(t *testing.T) {
 		"html": {"content-type": "text/html"}, "json": {"content-type": "application/json"}, "none": nil,
 		"function tries to clear it": {"x-content-type-options": ""}, "function sets something else": {"x-content-type-options": "sniff"},
 	} {
-		for _, guard := range []bool{true, false} {
-			if got := relayBody(headers, "{}", guard).Header().Get("X-Content-Type-Options"); got != "nosniff" {
-				t.Errorf("%s (guard %v): X-Content-Type-Options = %q", name, guard, got)
-			}
+		if got := relayBody(headers, "{}").Header().Get("X-Content-Type-Options"); got != "nosniff" {
+			t.Errorf("%s: X-Content-Type-Options = %q", name, got)
 		}
 	}
 }
@@ -201,7 +199,7 @@ func TestRuntimeResponseHTMLRulesApplyToEveryStatus(t *testing.T) {
 			Status:  status,
 			Headers: map[string]string{"content-type": "text/html", "location": "https://example.test/login"},
 			Body:    "<html>",
-		}, true)
+		})
 		if rec.Code != status || rec.Header().Get("Content-Type") != plainText {
 			t.Errorf("status %d: code %d, Content-Type %q", status, rec.Code, rec.Header().Get("Content-Type"))
 		}
@@ -215,7 +213,7 @@ func TestRuntimeResponseIsTheSameForHEADAndGET(t *testing.T) {
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		writeRuntimeResponse(w, testFnProject, &edgefn.InvokeResponse{
 			Status: 200, Headers: map[string]string{"content-type": "text/html; charset=utf-8"}, Body: "<html><body>hi</body></html>",
-		}, true)
+		})
 	})
 	srv := httptest.NewServer(handler)
 	defer srv.Close()
@@ -239,7 +237,7 @@ func TestRuntimeResponseIsTheSameForHEADAndGET(t *testing.T) {
 // HEAD must carry the same explicit type GET does.
 func TestRuntimeResponseMissingTypeIsExplicitOnHEADToo(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		writeRuntimeResponse(w, testFnProject, &edgefn.InvokeResponse{Status: 200, Body: "<html><body>hi</body></html>"}, true)
+		writeRuntimeResponse(w, testFnProject, &edgefn.InvokeResponse{Status: 200, Body: "<html><body>hi</body></html>"})
 	}))
 	defer srv.Close()
 	for _, method := range []string{http.MethodGet, http.MethodHead} {
@@ -255,28 +253,14 @@ func TestRuntimeResponseMissingTypeIsExplicitOnHEADToo(t *testing.T) {
 	}
 }
 
-func TestRuntimeResponseGuardOffKeepsTheFunctionsType(t *testing.T) {
-	rec := relayBody(map[string]string{"content-type": "text/html"}, "<html>", false)
-	if got := rec.Header().Get("Content-Type"); got != "text/html" {
-		t.Errorf("guard off: Content-Type = %q, want the function's own", got)
-	}
-}
-
-func TestHTMLGuardFailsClosedWithoutFlags(t *testing.T) {
-	h := &FunctionHandler{}
-	if !h.htmlGuardOn(t.Context()) {
-		t.Error("a handler built without flags must keep the guard on")
-	}
-}
-
 // text/html;; is a malformed parameter list, not a second type: next to a JSON
 // type it stays JSON, while a separate text/html value still wins.
 func TestRuntimeResponseMalformedHTMLParametersNextToJSON(t *testing.T) {
-	got := relayBody(map[string]string{"content-type": "application/json; text/html;;"}, "{}", true).Header().Get("Content-Type")
+	got := relayBody(map[string]string{"content-type": "application/json; text/html;;"}, "{}").Header().Get("Content-Type")
 	if mediaTypeOfValue(got) != "application/json" {
 		t.Errorf("one value served as %q, want application/json", got)
 	}
-	if got := relayBody(map[string]string{"content-type": "application/json, text/html;;"}, "{}", true).Header().Get("Content-Type"); got != plainText {
+	if got := relayBody(map[string]string{"content-type": "application/json, text/html;;"}, "{}").Header().Get("Content-Type"); got != plainText {
 		t.Errorf("two values served as %q, want plain text", got)
 	}
 }

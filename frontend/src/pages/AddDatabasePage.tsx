@@ -7,7 +7,7 @@ import { usePostgresCatalog, findMajor } from '../api/postgresCatalog';
 import { PostgresVersionPicker } from '../components/PostgresVersionPicker';
 import { MySQLVersionPicker } from '../components/MySQLVersionPicker';
 import { useMySQLCatalog } from '../api/mysqlCatalog';
-import { useFeatureEnabled } from '../hooks/useDeploymentMode';
+import { useMySQLOffered } from '../hooks/useDeploymentMode';
 import type { DatabaseSettings } from '../types';
 import { apiErrorMessage } from '../api/apps';
 import { DOCUMENTDB_LABEL } from '../utils/engine';
@@ -44,16 +44,14 @@ export function AddDatabasePage({ headless = false }: { readonly headless?: bool
   const { data: project } = useInstance(projectId);
   const catalog = usePostgresCatalog();
   const addDatabase = useAddDatabase(projectId);
-  // MySQL ships dark behind its feature (ADR 0041), as on the create page.
-  const { enabled: mysqlOn } = useFeatureEnabled('mysql');
-  const mysqlCatalog = useMySQLCatalog(mysqlOn);
+  const mysqlOffered = useMySQLOffered();
+  const mysqlCatalog = useMySQLCatalog(mysqlOffered);
   const [mysqlVersion, setMysqlVersion] = useState('');
 
   const [engine, setEngine] = useState<Engine>('POSTGRESQL');
   const [postgresVersion, setPostgresVersion] = useState('');
   const [documentDb, setDocumentDb] = useState(false);
   const [failure, setFailure] = useState('');
-  const { enabled: choosePasswordOn } = useFeatureEnabled('onetimecredentials');
   const [password, setPassword] = useState('');
   const [attempted, setAttempted] = useState(false);
   // The one-time password, held here only until the customer has saved it.
@@ -98,7 +96,7 @@ export function AddDatabasePage({ headless = false }: { readonly headless?: bool
 
   const isMySQL = engine === 'MYSQL';
   const chosenVersion = isMySQL ? mysqlVersion : postgresVersion;
-  const typedPassword = choosePasswordOn ? password : '';
+  const typedPassword = password;
   const passwordError = attempted ? passwordProblem(typedPassword) ?? undefined : undefined;
   const chosenPassword = typedPassword ? { password: typedPassword } : {};
   const databaseSettings = (): DatabaseSettings =>
@@ -151,7 +149,7 @@ export function AddDatabasePage({ headless = false }: { readonly headless?: bool
         </div>
       )}
       <div className="grid grid-cols-2 gap-3">
-        {ENGINES.filter(({ engine: option }) => option !== 'MYSQL' || mysqlOn).map(({ engine: option, icon, label, desc }) => (
+        {ENGINES.filter(({ engine: option }) => option !== 'MYSQL' || mysqlOffered).map(({ engine: option, icon, label, desc }) => (
           <button key={option} type="button" onClick={() => chooseEngine(option)} aria-pressed={engine === option}
             data-testid={`add-engine-${option}`}
             className={`p-4 rounded-xl border-2 text-left transition-all ${tileClass(engine === option)}`}
@@ -182,9 +180,7 @@ export function AddDatabasePage({ headless = false }: { readonly headless?: bool
           documentDbOnly={documentDbOnly}
         />
       )}
-      {choosePasswordOn && (
-        <DatabasePasswordField id="add-database-password" label="Database password (optional)" value={password} onChange={setPassword} error={passwordError} />
-      )}
+      <DatabasePasswordField id="add-database-password" label="Database password (optional)" value={password} onChange={setPassword} error={passwordError} />
       {errorText && (
         <p role="alert" className="text-sm text-red-400 break-words">
           {errorText}

@@ -75,20 +75,12 @@ describe('retrying a failed database', () => {
     expect(dialog).toHaveTextContent(/new database name and user, so your connection string changes/i);
     expect(dialog).toHaveTextContent(/pooler and parameter-group settings go back to the plan defaults/i);
     expect(dialog).toHaveTextContent(/maintenance window and network settings are kept/i);
-    expect(dialog).not.toHaveTextContent(/new owner password/i);
+    expect(dialog).toHaveTextContent(/new owner password, shown once/i);
     expect(api.post).not.toHaveBeenCalled();
   });
 
-  test('the one-time password sentence is there only while one-time credentials are on', async () => {
-    plane.features = { studio_v2: true, failedretry: true, onetimecredentials: true };
-    plane.routes['/provision/p1'] = failed();
-    renderTab(<DbOverviewTab project={failed()} />);
-    await userEvent.click(await screen.findByRole('button', { name: /try again/i }));
-    expect(await screen.findByRole('dialog')).toHaveTextContent(/new owner password, shown once/i);
-  });
-
-  test('confirming asks the server not to wait, then shows the new password once', async () => {
-    plane.features = { studio_v2: true, failedretry: true, onetimecredentials: true };
+    test('confirming asks the server not to wait, then shows the new password once', async () => {
+    plane.features = { studio_v2: true, failedretry: true };
     plane.routes['/provision/p1'] = failed();
     vi.mocked(api.post).mockResolvedValue({ status: 202, data: { projectId: 'p1', status: 'PROVISIONING', password: 'new-secret-1234' } } as never);
     renderTab(<DbOverviewTab project={failed()} />);
@@ -112,7 +104,7 @@ describe('retrying a failed database', () => {
   });
 
   test('the password stays until it is dismissed after the project stops being failed', async () => {
-    plane.features = { studio_v2: true, failedretry: true, onetimecredentials: true };
+    plane.features = { studio_v2: true, failedretry: true };
     const before = failed();
     plane.routes['/provision/p1'] = before;
     vi.mocked(api.post).mockResolvedValue({ status: 202, data: { projectId: 'p1', status: 'PROVISIONING', password: 'new-secret-1234' } } as never);
@@ -154,7 +146,7 @@ describe('retrying a failed database', () => {
   });
 
   test('a password still on screen blocks a second attempt, and the next one shows its own password once the first is dismissed', async () => {
-    plane.features = { studio_v2: true, failedretry: true, onetimecredentials: true };
+    plane.features = { studio_v2: true, failedretry: true };
     plane.routes['/provision/p1'] = failed();
     vi.mocked(api.post)
       .mockResolvedValueOnce({ status: 202, data: { projectId: 'p1', status: 'PROVISIONING', password: 'pw-one-1234' } } as never)

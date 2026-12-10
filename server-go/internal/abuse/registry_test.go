@@ -5,8 +5,6 @@ import (
 	"errors"
 	"strings"
 	"testing"
-
-	"github.com/excalibase/provisioning-poc/internal/features"
 )
 
 func TestBlockedRegistry_MatchesTheRegistryHostOnly(t *testing.T) {
@@ -35,7 +33,7 @@ func TestBlockedRegistry_MatchesTheRegistryHostOnly(t *testing.T) {
 
 func TestAppGuard_RefusesABlockedRegistryEvenWithTheProxyFlagOff(t *testing.T) {
 	audit := &recordedAudit{}
-	guard := NewAppGuard(features.NewStatic(), audit)
+	guard := NewAppGuard(audit)
 
 	err := guard.Check(context.Background(), AppSubject{ProjectID: "p1", AppID: "a1", Name: "web", Image: "ttl.sh/abc:1h", Surface: "create"})
 

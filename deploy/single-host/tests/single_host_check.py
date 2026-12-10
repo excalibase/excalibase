@@ -291,17 +291,15 @@ if penv.get("FEATURE_SITEPREVIEWS") != "false":
 if penv.get("FEATURE_APPPREVIEWS") != "false":
     failures.append(f"FEATURE_APPPREVIEWS={penv.get('FEATURE_APPPREVIEWS')!r} by default, want false")
 
-# EXC-759: database passwords are shown once and never read back, on by default.
-if penv.get("FEATURE_ONETIMECREDENTIALS") != "true":
-    failures.append(f"FEATURE_ONETIMECREDENTIALS={penv.get('FEATURE_ONETIMECREDENTIALS')!r} by default, want true")
+# EXC-902: a flag removed because its feature is always on is no longer passed to provisioning.
+for removed in ("MCP", "PIPELINE", "APPSTORAGE", "MYSQL", "APPRUNTIMELOGIN", "FREEWALUPLOAD", "FUNCTIONHTMLGUARD",
+                "HOSTLOGS", "MCPCONFIRM", "ONETIMECREDENTIALS", "PROXYBLOCK", "SIGNUPGUARD", "WALARCHIVEALERT"):
+    if "FEATURE_" + removed in penv:
+        failures.append(f"FEATURE_{removed} is a removed flag but still reaches provisioning")
 
 # EXC-684: MCP invoke_function is off by default.
 if penv.get("FEATURE_FUNCTIONINVOKE") != "false":
     failures.append(f"FEATURE_FUNCTIONINVOKE={penv.get('FEATURE_FUNCTIONINVOKE')!r} by default, want false")
-
-# MCP's destructive tools ask twice, on by default.
-if penv.get("FEATURE_MCPCONFIRM") != "true":
-    failures.append(f"FEATURE_MCPCONFIRM={penv.get('FEATURE_MCPCONFIRM')!r} by default, want true")
 
 # EXC-762: the cloud-console layout of Studio is off by default.
 if penv.get("FEATURE_STUDIO_V2") != "false":

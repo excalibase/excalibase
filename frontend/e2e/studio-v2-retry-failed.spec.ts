@@ -35,7 +35,7 @@ async function mockWorld(page: Page, features: Record<string, boolean>, retryAns
 test.describe('Studio v2, a failed database', () => {
   test('Try again asks first, then builds it again and shows the new password once', async ({ page }) => {
     const posts: string[] = [];
-    await mockWorld(page, { studio_v2: true, failedretry: true, onetimecredentials: true }, { status: 202, body: { projectId: 'p1', status: 'PROVISIONING', password: 'fresh-pass-0123' } }, posts);
+    await mockWorld(page, { studio_v2: true, failedretry: true }, { status: 202, body: { projectId: 'p1', status: 'PROVISIONING', password: 'fresh-pass-0123' } }, posts);
     await page.goto('/project/p1?service=database&tab=overview');
     await page.getByRole('button', { name: /try again/i }).click();
     await expect(page.getByRole('dialog')).toContainText('your connection string changes');

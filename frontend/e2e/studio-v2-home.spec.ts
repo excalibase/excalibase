@@ -28,7 +28,7 @@ async function mockConsole(page: Page, projects: object[]) {
   await loginAs(page);
   await page.route('**/api/config', (route) => route.fulfill(json({
     deploymentMode: 'cloud', appHosting: true, sites: true,
-    features: { studio_v2: true, dballowlist: true, mcp: true },
+    features: { studio_v2: true, dballowlist: true },
   })));
   await page.route('**/api/orgs', (route) => route.fulfill(json(ORGS)));
   await page.route('**/api/provision', (route) => route.fulfill(json(current)));

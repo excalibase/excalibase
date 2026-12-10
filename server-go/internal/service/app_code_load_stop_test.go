@@ -85,7 +85,7 @@ func TestCodeLoadVariables_ReadsTheNewestDeployWhateverItsStatus(t *testing.T) {
 
 func TestResume_RefusesAnAppWhoseNewestDeployLoadsCode(t *testing.T) {
 	f := newLifecycleFixture(t, apphost.StatusStopped)
-	f.svc.SetProxyGuard(abuse.NewAppGuard(nil, nil))
+	f.svc.SetProxyGuard(abuse.NewAppGuard(nil))
 	f.deploys.deploys = append(f.deploys.deploys, &apphost.Deploy{
 		ID: "failed", AppID: f.app.ID, ProjectID: f.app.ProjectID, Revision: 1, Status: apphost.DeployStatusFailed,
 		Config: apphost.DeployConfig{Image: f.app.Image, Env: []apphost.EnvVar{literal("LD_PRELOAD", "/tmp/x.so")}},
