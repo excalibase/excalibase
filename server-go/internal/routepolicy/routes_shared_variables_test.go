@@ -50,3 +50,17 @@ func TestSharedVariableValuesAreForDeveloperAndAbove(t *testing.T) {
 		}
 	}
 }
+
+// No service token may reach a project's shared values: the rows name no capability, so the capability gate
+// refuses every capability token, as it does for the app variable rows.
+func TestSharedVariableRowsAreClosedToServiceTokens(t *testing.T) {
+	for _, row := range sharedVariableRows {
+		if row.Capability != "" || row.ServiceOnly || row.Bootstrap {
+			t.Errorf("%s %s: a service token may reach the shared variables", row.Methods[0], row.Pattern)
+		}
+		token := Principal{Capabilities: []string{"secrets:read:projects/proj-a/*"}}
+		if got := Expect(row, row.Methods[0], token); got != Deny403 {
+			t.Errorf("%s %s: capability token expectation %v, want Deny403", row.Methods[0], row.Pattern, got)
+		}
+	}
+}
