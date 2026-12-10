@@ -52,6 +52,20 @@ func endWithin(limit time.Duration, exit func(int), release func()) func() {
 	}
 }
 
+// boundedRelease is release, cut after limit from two replicas up, where another
+// pod takes the work over. One replica waits for its own as before: a single
+// host's backup cut there would stay IN_PROGRESS for good.
+func boundedRelease(replicas int, limit time.Duration, exit func(int), release func()) func() {
+	if replicas > 1 {
+		return endWithin(limit, exit, release)
+	}
+	return func() {
+		if release != nil {
+			release()
+		}
+	}
+}
+
 // serveUntilStopped serves every listener until ctx ends, then stops in order:
 // Drain (readiness fails), DrainDelay (the pod keeps serving while its address
 // leaves the Service and the edge), then each server stops accepting, EndStreams

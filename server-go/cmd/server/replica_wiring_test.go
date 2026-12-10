@@ -93,7 +93,7 @@ func TestTheReplicaSafeguardsAreWired(t *testing.T) {
 		"one table import per project":            "imports.SetProjectLock(importLockOf(cfg.ProvisioningReplicas, sqlStore))",
 		"connections of stopped projects dropped": "startStoppedProjectSweep(cfg, store, projectDB, deps.schemaHandler)",
 		"function call limit shared out":          "fnHandler.SetRateLimit(callShare, float64(callShare))",
-		"stop ends inside the grace period":       "endWithin(backgroundStopLimit, os.Exit, releaseDeployClaims(deploys))",
+		"stop ends inside the grace period":       "boundedRelease(cfg.ProvisioningReplicas, backgroundStopLimit, os.Exit, releaseDeployClaims(deps.appDeploySvc))",
 		"MCP settings get the tokens":             "settings.Confirmations = d.mcpConfirms",
 	} {
 		found := false

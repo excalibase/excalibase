@@ -323,7 +323,7 @@ func TestStartServerReleasesTheDeployClaimsOfTheService(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(body), "Release: endWithin(backgroundStopLimit, os.Exit, releaseDeployClaims(") {
+	if !strings.Contains(string(body), "Release: boundedRelease(cfg.ProvisioningReplicas, backgroundStopLimit, os.Exit, releaseDeployClaims(") {
 		t.Error("main does not hand the deploy claims to the shutdown plan")
 	}
 	if !strings.Contains(string(body), "NewPostgresDeployStore(sqlStore.DB()).WithClaimDB(heartbeatDB(sqlStore))") {
@@ -346,5 +346,27 @@ func TestEndWithinEndsAStopThatHangs(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("the stop was never ended")
+	}
+}
+
+// EXC-916 review: one replica waits for its background work as before, so a
+// single host's backup is never cut and left IN_PROGRESS; two are bounded.
+func TestOnlyTwoReplicasCutTheirBackgroundWork(t *testing.T) {
+	for replicas, wantCut := range map[int]bool{1: false, 2: true} {
+		ended, released := make(chan int, 1), false
+		boundedRelease(replicas, 10*time.Millisecond, func(code int) { ended <- code }, func() { released = true })()
+		if !released {
+			t.Fatalf("%d replicas: release was not run", replicas)
+		}
+		select {
+		case <-ended:
+			if !wantCut {
+				t.Fatalf("%d replicas: the stop was cut", replicas)
+			}
+		case <-time.After(200 * time.Millisecond):
+			if wantCut {
+				t.Fatalf("%d replicas: the stop was never ended", replicas)
+			}
+		}
 	}
 }

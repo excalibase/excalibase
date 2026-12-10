@@ -1173,7 +1173,7 @@ func startServer(cfg config.AppConfig, r *chi.Mux, deps *handlerDeps) {
 		log.Fatalf("Server failed: %v", err)
 	}
 	log.Printf("Excalibase Go server starting: public (edge) on %s, internal on %s", public.Addr, internal.Addr)
-	plan := shutdownPlan{Grace: cfg.ShutdownTimeout, DrainDelay: cfg.ShutdownDrainDelay, Drain: shutdownDrain(deps.ready, deps.iamShadow), EndStreams: deps.streams.End, Release: endWithin(backgroundStopLimit, os.Exit, releaseDeployClaims(deps.appDeploySvc))}
+	plan := shutdownPlan{Grace: cfg.ShutdownTimeout, DrainDelay: cfg.ShutdownDrainDelay, Drain: shutdownDrain(deps.ready, deps.iamShadow), EndStreams: deps.streams.End, Release: boundedRelease(cfg.ProvisioningReplicas, backgroundStopLimit, os.Exit, releaseDeployClaims(deps.appDeploySvc))}
 	if err := serveUntilStopped(ctx, servers, plan); err != nil {
 		log.Fatalf("Server failed: %v", err)
 	}

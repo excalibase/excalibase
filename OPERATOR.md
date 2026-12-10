@@ -909,33 +909,37 @@ provider send rate (halve `SendsPerSecond` per replica to stay under a
 provider quota).
 
 With one replica a suspension check is cached for 5 seconds, and the suspending
-call clears it. With two or more every check of a public file, end-user storage
-call, function call or project write reads the platform database, because another
-pod's suspension clears nothing here. When the database cannot be read, both
+call clears it. With two or more a check of a public file, end-user storage call,
+function call or project write trusts a read for one second only, because another
+pod's suspension clears nothing here: the checks of one project in that second, and
+those that arrive while its read is under way, share one read of the project row
+and one of its org (by id, not the whole suspension list). A check stops waiting
+when its request ends. When the database cannot be read, both
 answer from the project's last check for 5 seconds and then refuse (503); the
 suspension list alone, if only it fails, is trusted for one minute. A public file or
 end-user storage call whose project cannot be read at all answers 503 with
 `Retry-After`, never a 404 a browser or CDN could keep. A pod also
 closes its connections to a project another pod paused or is deleting within 10
-seconds, and one table import per project runs at a time across replicas.
+seconds, and one table import per project loads at a time across replicas (the
+lock is taken once the upload is on disk; one replica takes none).
 
 Still per pod, and harmless twice: two table imports at once per pod (its memory),
 the function cold-start replay above, the banner (15 seconds), the db- id lookup
 (30 seconds), and the token-signing keys functions trust (30 seconds, five minutes
 while the vault cannot be read; the same with one replica).
 
-A stop takes at most 65 seconds: 5 draining, up to 30 (`SHUTDOWN_TIMEOUT`) for
-requests under way, up to 30 for background work, then the process ends whatever
-is left. The AIO chart's grace period is 75
-seconds from two replicas up; raise it with `SHUTDOWN_TIMEOUT`.
+From two replicas up a stop takes at most 65 seconds: 5 draining, up to 30
+(`SHUTDOWN_TIMEOUT`) for requests under way, up to 30 for background work, then
+the process ends whatever is left. The AIO chart's grace period is 75 seconds
+from two replicas up; raise it with `SHUTDOWN_TIMEOUT`. One replica, and so every
+single host, waits for its background work as before.
 
 The last 30 seconds end scheduled backups too. A scheduled window is tried once:
-one cut is not retried, and the next window runs as usual. On Kubernetes
-provisioning only starts a backup (a CloudNativePG `Backup`, or a Job for MySQL),
+one cut is not retried, and the next window runs as usual. Provisioning on
+Kubernetes only starts a backup (a CloudNativePG `Backup`, or a Job for MySQL),
 so one that has started runs on and is listed with its own result; only a window
-whose backup was not started yet is skipped. On a single host provisioning writes
-the backup itself: one cut there stays listed as `IN_PROGRESS` and is never marked
-failed, so take a manual backup after a restart that cut one.
+whose backup was not started yet is skipped. A single host writes the backup
+itself, and is never cut.
 
 Each replica keeps its own pool-pressure alert (`platform.db_pool/<pod>`) and
 checks in every 30 seconds through the readiness connection, a pool of one
