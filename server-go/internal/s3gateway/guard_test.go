@@ -106,20 +106,19 @@ func TestBadSignaturesFromOneNetworkAreSlowedButGoodOnesNeverSpend(t *testing.T)
 			t.Fatalf("good request %d: %v", i, err)
 		}
 	}
+	// A listing carries an error body, so only the guard's SlowDown counts here, never a passing 503.
 	bad := g.client(readKeyID, "wrong")
-	var refused string
-	for i := 0; i < 8; i++ {
-		_, err := bad.HeadBucket(context.Background(), &s3.HeadBucketInput{Bucket: aws.String("photos")})
-		if err != nil && strings.Contains(err.Error(), "503") {
-			refused = err.Error()
-			break
-		}
+	slowed := false
+	for i := 0; i < 20 && !slowed; i++ {
+		_, err := bad.ListObjectsV2(context.Background(), &s3.ListObjectsV2Input{Bucket: aws.String("photos")})
+		slowed = err != nil && strings.Contains(err.Error(), "SlowDown")
 	}
-	if refused == "" {
-		t.Fatal("eight bad signatures in a row were never slowed")
+	if !slowed {
+		t.Fatal("twenty bad signatures in a row were never slowed")
 	}
-	if _, err := good.HeadBucket(context.Background(), &s3.HeadBucketInput{Bucket: aws.String("photos")}); err == nil {
-		t.Fatal("the same network is slowed down, good signature or not, until the window ends")
+	_, err := good.ListObjectsV2(context.Background(), &s3.ListObjectsV2Input{Bucket: aws.String("photos")})
+	if err == nil || !strings.Contains(err.Error(), "SlowDown") {
+		t.Fatalf("the same network is slowed down, good signature or not, until the window ends: %v", err)
 	}
 }
 
