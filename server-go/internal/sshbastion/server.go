@@ -1,0 +1,190 @@
+package sshbastion
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net"
+	"strconv"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+)
+
+const (
+	defaultHandshakeTimeout = 10 * time.Second
+	defaultAuthorizeTimeout = 5 * time.Second
+	defaultDialTimeout      = 10 * time.Second
+	maxLogFieldRunes        = 64
+
+	// The authenticated key travels only in ssh.Permissions, which x/crypto
+	// fills from the key that actually signed (never a key merely offered).
+	extKeyID       = "excalibase-key-id"
+	extFingerprint = "excalibase-key-fingerprint"
+)
+
+var errKeyRefused = errors.New("key refused")
+
+// Config is everything one server needs. HostKey, Keys, Authorizer and Dialer
+// are required; zero timeouts take the defaults.
+type Config struct {
+	HostKey          ssh.Signer
+	Keys             KeyDirectory
+	Authorizer       Authorizer
+	Dialer           Dialer
+	HandshakeTimeout time.Duration
+	AuthorizeTimeout time.Duration
+	DialTimeout      time.Duration
+	Logger           *slog.Logger
+}
+
+// Server is the bastion: public-key login, direct-tcpip forwards, nothing else.
+type Server struct {
+	config           *ssh.ServerConfig
+	keys             KeyDirectory
+	auth             Authorizer
+	dialer           Dialer
+	logger           *slog.Logger
+	handshakeTimeout time.Duration
+	authorizeTimeout time.Duration
+	dialTimeout      time.Duration
+
+	refusedChannels atomic.Int64
+	refusedRequests atomic.Int64
+}
+
+// Stats are the server's refusal counts since start.
+type Stats struct {
+	RefusedChannels int64
+	RefusedRequests int64
+}
+
+type identity struct {
+	keyID       string
+	fingerprint string
+}
+
+// New builds a server, refusing an incomplete config.
+func New(cfg Config) (*Server, error) {
+	if cfg.HostKey == nil || cfg.Keys == nil || cfg.Authorizer == nil || cfg.Dialer == nil {
+		return nil, errors.New("sshbastion: host key, key directory, authorizer and dialer are required")
+	}
+	s := &Server{
+		keys:             cfg.Keys,
+		auth:             cfg.Authorizer,
+		dialer:           cfg.Dialer,
+		logger:           cfg.Logger,
+		handshakeTimeout: orDefault(cfg.HandshakeTimeout, defaultHandshakeTimeout),
+		authorizeTimeout: orDefault(cfg.AuthorizeTimeout, defaultAuthorizeTimeout),
+		dialTimeout:      orDefault(cfg.DialTimeout, defaultDialTimeout),
+	}
+	if s.logger == nil {
+		s.logger = slog.New(slog.DiscardHandler)
+	}
+	s.config = newServerConfig(cfg.HostKey, s.publicKey)
+	return s, nil
+}
+
+func orDefault(value, fallback time.Duration) time.Duration {
+	if value <= 0 {
+		return fallback
+	}
+	return value
+}
+
+// Stats reads the refusal counts.
+func (s *Server) Stats() Stats {
+	return Stats{RefusedChannels: s.refusedChannels.Load(), RefusedRequests: s.refusedRequests.Load()}
+}
+
+// Serve accepts on ln until ctx ends (then it returns nil after every
+// connection has closed) or ln fails.
+func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
+	stop := context.AfterFunc(ctx, func() { _ = ln.Close() })
+	defer stop()
+	var conns sync.WaitGroup
+	defer conns.Wait()
+	for {
+		conn, err := ln.Accept()
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
+			return err
+		}
+		conns.Go(func() { s.serveConn(ctx, conn) })
+	}
+}
+
+func (s *Server) serveConn(ctx context.Context, conn net.Conn) {
+	defer conn.Close()
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
+
+	_ = conn.SetDeadline(time.Now().Add(s.handshakeTimeout))
+	sconn, chans, reqs, err := ssh.NewServerConn(conn, s.config)
+	if err != nil {
+		s.logger.Debug("handshake failed", "client_ip", clientIP(conn.RemoteAddr()))
+		return
+	}
+	defer sconn.Close()
+	_ = conn.SetDeadline(time.Time{})
+
+	id, ok := identityFrom(sconn.Permissions)
+	if !ok {
+		return
+	}
+	go s.serveGlobalRequests(reqs)
+	client := clientIP(conn.RemoteAddr())
+	var channels sync.WaitGroup
+	for nc := range chans {
+		channels.Go(func() { s.handleChannel(ctx, id, client, nc) })
+	}
+	channels.Wait()
+}
+
+// publicKey answers from the local key copy. Its result is bound by x/crypto
+// to this exact key; nothing is remembered here between calls.
+func (s *Server) publicKey(_ ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
+	if !isAcceptedKeyType(key.Type()) {
+		return nil, errKeyRefused
+	}
+	fingerprint := ssh.FingerprintSHA256(key)
+	keyID, ok := s.keys.KeyIDFor(fingerprint)
+	if !ok || keyID == "" {
+		return nil, errKeyRefused
+	}
+	return &ssh.Permissions{Extensions: map[string]string{extKeyID: keyID, extFingerprint: fingerprint}}, nil
+}
+
+// identityFrom reads the authenticated key back from the connection.
+func identityFrom(perms *ssh.Permissions) (identity, bool) {
+	if perms == nil || perms.Extensions[extKeyID] == "" {
+		return identity{}, false
+	}
+	return identity{keyID: perms.Extensions[extKeyID], fingerprint: perms.Extensions[extFingerprint]}, true
+}
+
+func clientIP(addr net.Addr) string {
+	if tcp, ok := addr.(*net.TCPAddr); ok {
+		return tcp.AddrPort().Addr().Unmap().String()
+	}
+	host, _, err := net.SplitHostPort(addr.String())
+	if err != nil {
+		return ""
+	}
+	return host
+}
+
+// logField makes a value safe for one log field: at most 64 runes, anything
+// non-printable escaped.
+func logField(value string) string {
+	runes := []rune(value)
+	if len(runes) > maxLogFieldRunes {
+		value = string(runes[:maxLogFieldRunes])
+	}
+	quoted := strconv.QuoteToASCII(value)
+	return quoted[1 : len(quoted)-1]
+}

@@ -68,7 +68,7 @@ func FuzzDirectTCPIPPayload(f *testing.F) {
 		if target.port < 1 || target.port > 65535 {
 			t.Fatalf("accepted port %d", target.port)
 		}
-		if len(payload) > maxDirectTCPIPPayload {
+		if len(payload) > 4+maxForwardHostBytes+4+4+maxForwardHostBytes+4 {
 			t.Fatalf("accepted a payload of %d bytes", len(payload))
 		}
 	})

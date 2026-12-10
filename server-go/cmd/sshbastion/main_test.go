@@ -2,9 +2,12 @@ package main
 
 import (
 	"context"
+	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/rand"
 	"encoding/pem"
+	"errors"
 	"net"
 	"os"
 	"os/exec"
@@ -13,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/sshbastion"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -96,14 +100,49 @@ func loopbackListen(t *testing.T, got *string) func(string, string) (net.Listene
 func TestRunRefusesToStartWithoutAHostKey(t *testing.T) {
 	var asked string
 	cases := map[string]map[string]string{
-		"unset":     {},
-		"missing":   {envHostKeyFile: filepath.Join(t.TempDir(), "absent")},
-		"not a key": {envHostKeyFile: writeFile(t, "not a key")},
+		"unset":       {},
+		"missing":     {envHostKeyFile: filepath.Join(t.TempDir(), "absent")},
+		"not a key":   {envHostKeyFile: writeFile(t, "not a key")},
+		"not ed25519": {envHostKeyFile: writeECDSAHostKey(t)},
+		"too large":   {envHostKeyFile: writeFile(t, strings.Repeat("k", maxHostKeyBytes+1))},
 	}
 	for name, env := range cases {
 		if err := run(context.Background(), envOf(env), loopbackListen(t, &asked)); err == nil {
 			t.Errorf("%s: run started", name)
 		}
+	}
+}
+
+func writeECDSAHostKey(t *testing.T) string {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, err := ssh.MarshalPrivateKey(key, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return writeFile(t, string(pem.EncodeToMemory(block)))
+}
+
+func TestRunRefusesWhenItCannotListen(t *testing.T) {
+	refused := func(string, string) (net.Listener, error) { return nil, errors.New("address in use") }
+	if err := run(context.Background(), envOf(map[string]string{envHostKeyFile: writeHostKey(t)}), refused); err == nil {
+		t.Fatal("run started without a listener")
+	}
+}
+
+func TestUnwiredControlPlaneRefusesEverything(t *testing.T) {
+	if _, ok := (noKeys{}).KeyIDFor("SHA256:anything"); ok {
+		t.Error("the empty key list knew a key")
+	}
+	if _, err := (refuseAll{}).Authorize(context.Background(), sshbastion.AuthorizeRequest{}); err == nil {
+		t.Error("the unwired authorizer did not refuse")
+	}
+	if conn, err := (noDial{}).Dial(context.Background(), sshbastion.Grant{Allow: true}); err == nil {
+		_ = conn.Close()
+		t.Error("the unwired dialer dialled")
 	}
 }
 
