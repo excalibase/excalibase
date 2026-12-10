@@ -8,6 +8,12 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/studiooauth"
 )
 
+type githubEnabledVault struct{}
+
+func (githubEnabledVault) Get(string) (map[string]string, error) {
+	return map[string]string{studiooauth.FieldEnabled: "true"}, nil
+}
+
 func TestConfigureAdminSignIn(t *testing.T) {
 	cases := map[string]struct {
 		cfg  config.AppConfig
@@ -21,7 +27,7 @@ func TestConfigureAdminSignIn(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			signIn := studiooauth.New(studioSignInProviders(), nil, nil, "https://studio.example.test", nil)
+			signIn := studiooauth.New(studioSignInProviders(), githubEnabledVault{}, nil, "https://studio.example.test", nil)
 			configureAdminSignIn(tc.cfg, signIn)
 			if got := signIn.ConfiguredOn(studiooauth.SurfaceAdmin); !slices.Equal(got, tc.want) {
 				t.Fatalf("admin host offers %v, want %v", got, tc.want)
