@@ -137,8 +137,8 @@ func markedCalls(t *testing.T) []markedCall {
 func concretePath2(pattern string) string { return concreteRequestPath(pattern) }
 
 // allowDocument allows exactly one action on the project A container and everything in it.
-func allowDocument(action string) string {
-	return `{"version":1,"statements":[{"effect":"allow","actions":["` + action + `"],"resources":["project/` + worldContainerA + `","project/` + worldContainerA + `/*"]}]}`
+func allowDocument(actions ...string) string {
+	return `{"version":1,"statements":[{"effect":"allow","actions":["` + strings.Join(actions, `","`) + `"],"resources":["project/` + worldContainerA + `","project/` + worldContainerA + `/*"]}]}`
 }
 
 func denyDocument(action string) string {
@@ -153,10 +153,11 @@ func (w *accountWorld) allowing(action string) {
 	w.platform.accounts.hold(matrixOrgA, serviceAccountID, iam.Attachment{CustomID: id, Version: 1, Scope: iam.ScopeAll})
 }
 
-func (w *accountWorld) allowingButDenying(action string) {
+// allowingButDenying allows the route's action and the extra ones on project A, and denies the route's action everywhere.
+func (w *accountWorld) allowingButDenying(action string, extra ...string) {
 	w.version++
 	allow, deny := "pol-allow-"+strconv.Itoa(w.version), "pol-deny-"+strconv.Itoa(w.version)
-	w.platform.accounts.document(allow, allowDocument(action))
+	w.platform.accounts.document(allow, allowDocument(append([]string{action}, extra...)...))
 	w.platform.accounts.document(deny, denyDocument(action))
 	w.platform.accounts.hold(matrixOrgA, serviceAccountID,
 		iam.Attachment{CustomID: allow, Version: 1, Scope: iam.ScopeAll},
