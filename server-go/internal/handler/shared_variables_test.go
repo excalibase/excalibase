@@ -99,7 +99,7 @@ func decodeShared(t *testing.T, rec *httptest.ResponseRecorder) sharedWire {
 func seededShared(t *testing.T) (*sharedvars.Store, *sharedMemVault) {
 	t.Helper()
 	memory := newSharedMemVault()
-	store := sharedvars.New(memory)
+	store := sharedvars.New(memory, servingAlways)
 	for name, value := range map[string]string{"STRIPE_KEY": "sk_live_1", "API_URL": "https://api.test"} {
 		if _, err := store.Put("proj-a", name, value); err != nil {
 			t.Fatal(err)
@@ -148,7 +148,7 @@ func TestSharedVariablesReadOnlyTokenSeesNamesOnlyEvenAsDeveloper(t *testing.T) 
 }
 
 func TestSharedVariablesListIsEmptyNotNull(t *testing.T) {
-	rec := callShared(sharedRouter(sharedvars.New(newSharedMemVault()), nil), http.MethodGet, "", "", domain.OrgRoleViewer, "")
+	rec := callShared(sharedRouter(sharedvars.New(newSharedMemVault(), servingAlways), nil), http.MethodGet, "", "", domain.OrgRoleViewer, "")
 	if !strings.Contains(rec.Body.String(), `"variables":[]`) {
 		t.Fatalf("body = %s", rec.Body)
 	}
@@ -157,7 +157,7 @@ func TestSharedVariablesListIsEmptyNotNull(t *testing.T) {
 func TestSharedVariablesPutCreatesThenReplacesAndAuditsByNameOnly(t *testing.T) {
 	memory := newSharedMemVault()
 	audit := &memoryAudit{}
-	router := sharedRouter(sharedvars.New(memory), audit)
+	router := sharedRouter(sharedvars.New(memory, servingAlways), audit)
 
 	rec := callShared(router, http.MethodPut, "STRIPE_KEY", `{"value":"sk_live_secret"}`, domain.OrgRoleDeveloper, "")
 	if rec.Code != http.StatusCreated || strings.Contains(rec.Body.String(), "sk_live_secret") {
@@ -203,7 +203,7 @@ func TestSharedVariablesDeleteRemovesAndAudits(t *testing.T) {
 
 func TestSharedVariablesRefuseBadInput(t *testing.T) {
 	memory := newSharedMemVault()
-	router := sharedRouter(sharedvars.New(memory), &memoryAudit{})
+	router := sharedRouter(sharedvars.New(memory, servingAlways), &memoryAudit{})
 	cases := []struct {
 		name, path, body string
 	}{
@@ -227,7 +227,7 @@ func TestSharedVariablesRefuseBadInput(t *testing.T) {
 
 func TestSharedVariablesPutPastTheLimitIsAConflict(t *testing.T) {
 	memory := newSharedMemVault()
-	store := sharedvars.New(memory)
+	store := sharedvars.New(memory, servingAlways)
 	for i := 0; i < sharedvars.MaxVariables; i++ {
 		memory.secrets[sharedvars.Prefix("proj-a")+"V"+strings.Repeat("A", i+1)] = map[string]string{"value": "x"}
 	}
@@ -244,7 +244,7 @@ func TestSharedVariablesAVaultFailureIsAnOpaqueErrorAndNeverLogsTheValue(t *test
 	log.SetOutput(&logged)
 	t.Cleanup(func() { log.SetOutput(os.Stderr) })
 
-	rec := callShared(sharedRouter(sharedvars.New(memory), &memoryAudit{}), http.MethodPut, "TOKEN", `{"value":"hunter2-value"}`, domain.OrgRoleDeveloper, "")
+	rec := callShared(sharedRouter(sharedvars.New(memory, servingAlways), &memoryAudit{}), http.MethodPut, "TOKEN", `{"value":"hunter2-value"}`, domain.OrgRoleDeveloper, "")
 	if rec.Code != http.StatusInternalServerError || strings.Contains(rec.Body.String(), "10.0.0.9") {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
@@ -263,7 +263,7 @@ func TestSharedVariablesWithNoStoreAnswers503(t *testing.T) {
 func TestSharedVariablesAnInvalidProjectIdIsRefused(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/api/projects/..%2Fx/shared-variables/", nil)
 	rec := httptest.NewRecorder()
-	sharedRouter(sharedvars.New(newSharedMemVault()), nil).ServeHTTP(rec, req)
+	sharedRouter(sharedvars.New(newSharedMemVault(), servingAlways), nil).ServeHTTP(rec, req)
 	if rec.Code == http.StatusOK {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
@@ -271,7 +271,7 @@ func TestSharedVariablesAnInvalidProjectIdIsRefused(t *testing.T) {
 
 func TestSharedVariablesAProjectContainerIdIsNotFoundOnEveryRoute(t *testing.T) {
 	memory := newSharedMemVault()
-	router := sharedRouter(sharedvars.New(memory), nil)
+	router := sharedRouter(sharedvars.New(memory, servingAlways), nil)
 	const container = "/api/projects/prj-abcdefghijkl/shared-variables/"
 	for method, suffix := range map[string]string{http.MethodGet: "", http.MethodPut: "K", http.MethodDelete: "K"} {
 		req := httptest.NewRequest(method, container+suffix, strings.NewReader(`{"value":"v"}`))
@@ -322,3 +322,5 @@ func TestSharedVariablesABusyProjectAnswers503(t *testing.T) {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
 }
+
+func servingAlways(string) (bool, error) { return true, nil }

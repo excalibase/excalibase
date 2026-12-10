@@ -38,10 +38,22 @@ type Vault interface {
 	List(prefix string) ([]string, error)
 }
 
-// Store reads and writes a project's shared variables.
-type Store struct{ vault Vault }
+// Serving says whether the project still exists and is not being torn down. A false answer is a
+// project that is gone; an error is "could not tell", which refuses the write.
+type Serving func(projectID string) (bool, error)
 
-func New(vault Vault) *Store { return &Store{vault: vault} }
+// Store reads and writes a project's shared variables.
+type Store struct {
+	vault   Vault
+	serving Serving
+}
+
+func New(vault Vault, serving Serving) *Store { return &Store{vault: vault, serving: serving} }
+
+// NewReader is a store that only reads: it has no way to check a project, so every write is refused.
+func NewReader(vault Vault) *Store {
+	return New(vault, func(string) (bool, error) { return false, errors.New("read-only shared variable store") })
+}
 
 // Prefix is where every shared variable of a project lives. It sits under the project's own vault
 // prefix, so deleting the project removes them.
@@ -99,6 +111,19 @@ func lock(projectID string) (func(), error) {
 	return unlock, nil
 }
 
+// requireServing is asked with the lock held, so it sees a deletion that wiped the project's prefix while
+// this change waited: a write then would leave a secret in the vault for a project that is gone.
+func (s *Store) requireServing(projectID string) error {
+	serving, err := s.serving(projectID)
+	if err != nil {
+		return fmt.Errorf("check project: %w", err)
+	}
+	if !serving {
+		return ErrNotFound
+	}
+	return nil
+}
+
 // Put creates or replaces a variable and says which. A read that fails is a failure, not "new": a
 // write that cannot tell the two apart is refused.
 func (s *Store) Put(projectID, name, value string) (created bool, err error) {
@@ -111,6 +136,9 @@ func (s *Store) Put(projectID, name, value string) (created bool, err error) {
 		return false, err
 	}
 	defer unlock()
+	if err := s.requireServing(projectID); err != nil {
+		return false, err
+	}
 	_, err = s.Get(projectID, name)
 	switch {
 	case errors.Is(err, ErrNotFound):

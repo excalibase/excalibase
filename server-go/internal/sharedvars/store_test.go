@@ -7,12 +7,15 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/edgefn"
 	"github.com/excalibase/provisioning-poc/pkg/vault"
 )
+
+func always(string) (bool, error) { return true, nil }
 
 type memVault struct {
 	mu      sync.Mutex
@@ -79,7 +82,7 @@ func (m *memVault) List(prefix string) ([]string, error) {
 }
 
 func TestPutThenGetAndNames(t *testing.T) {
-	store := New(newMemVault())
+	store := New(newMemVault(), always)
 	created, err := store.Put("proj-a", "STRIPE_KEY", "sk_1")
 	if err != nil || !created {
 		t.Fatalf("first put = %v, %v", created, err)
@@ -101,7 +104,7 @@ func TestPutThenGetAndNames(t *testing.T) {
 }
 
 func TestProjectsDoNotShareVariables(t *testing.T) {
-	store := New(newMemVault())
+	store := New(newMemVault(), always)
 	if _, err := store.Put("proj-a", "K", "a"); err != nil {
 		t.Fatal(err)
 	}
@@ -121,7 +124,7 @@ func TestProjectsDoNotShareVariables(t *testing.T) {
 }
 
 func TestDeleteRemovesAndSaysWhenThereWasNone(t *testing.T) {
-	store := New(newMemVault())
+	store := New(newMemVault(), always)
 	if err := store.Delete("proj-a", "K"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("deleting nothing = %v", err)
 	}
@@ -137,7 +140,7 @@ func TestDeleteRemovesAndSaysWhenThereWasNone(t *testing.T) {
 }
 
 func TestPutRefusesBeyondTheLimitButStillReplaces(t *testing.T) {
-	store := New(newMemVault())
+	store := New(newMemVault(), always)
 	for i := 0; i < MaxVariables; i++ {
 		if _, err := store.Put("proj-a", "V"+strconv.Itoa(i), "x"); err != nil {
 			t.Fatal(err)
@@ -153,7 +156,7 @@ func TestPutRefusesBeyondTheLimitButStillReplaces(t *testing.T) {
 
 func TestPutRefusesABadNameWithoutTouchingTheVault(t *testing.T) {
 	memory := newMemVault()
-	store := New(memory)
+	store := New(memory, always)
 	for _, name := range []string{"", "a-b", "1A", "A/B", "../x", strings.Repeat("A", 129)} {
 		if _, err := store.Put("proj-a", name, "v"); !errors.Is(err, ErrInvalidName) {
 			t.Errorf("%q: err = %v", name, err)
@@ -169,7 +172,7 @@ func TestPutRefusesABadNameWithoutTouchingTheVault(t *testing.T) {
 
 func TestAVaultFailureIsNotMistakenForAbsence(t *testing.T) {
 	memory := newMemVault()
-	store := New(memory)
+	store := New(memory, always)
 	if _, err := store.Put("proj-a", "K", "v"); err != nil {
 		t.Fatal(err)
 	}
@@ -188,7 +191,7 @@ func TestAVaultFailureIsNotMistakenForAbsence(t *testing.T) {
 
 func TestAWriteWaitsForTheProjectsSecretsLock(t *testing.T) {
 	memory := newMemVault()
-	store := New(memory)
+	store := New(memory, always)
 	unlock, err := edgefn.LockProjectSecrets(context.Background(), "proj-a")
 	if err != nil {
 		t.Fatal(err)
@@ -213,7 +216,7 @@ func TestAWriteWaitsForTheProjectsSecretsLock(t *testing.T) {
 
 func TestConcurrentCreatesNeverPassTheLimit(t *testing.T) {
 	memory := newMemVault()
-	store := New(memory)
+	store := New(memory, always)
 	for i := 0; i < MaxVariables-1; i++ {
 		if _, err := store.Put("proj-a", "V"+strconv.Itoa(i), "x"); err != nil {
 			t.Fatal(err)
@@ -242,5 +245,37 @@ func TestConcurrentCreatesNeverPassTheLimit(t *testing.T) {
 	names, _ := store.Names("proj-a")
 	if len(names) != MaxVariables || refused != 1 || made != 1 {
 		t.Fatalf("%d variables, %d refused, %d created: want %d, 1, 1", len(names), refused, made, MaxVariables)
+	}
+}
+
+func TestPutAfterTheProjectWasWipedWritesNothing(t *testing.T) {
+	memory := newMemVault()
+	var gone atomic.Bool
+	store := New(memory, func(string) (bool, error) { return !gone.Load(), nil })
+	unlock, err := edgefn.LockProjectSecrets(context.Background(), "proj-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { _, err := store.Put("proj-a", "K", "v"); done <- err }()
+	time.Sleep(50 * time.Millisecond)
+	gone.Store(true) // deletion wipes the prefix and removes the project while the write waits
+	unlock()
+	if err := <-done; !errors.Is(err, ErrNotFound) {
+		t.Fatalf("a write to a deleted project: %v, want ErrNotFound", err)
+	}
+	if names, _ := store.Names("proj-a"); len(names) != 0 {
+		t.Fatalf("a secret was left for a deleted project: %v", names)
+	}
+}
+
+func TestPutRefusesWhenTheProjectCannotBeChecked(t *testing.T) {
+	memory := newMemVault()
+	store := New(memory, func(string) (bool, error) { return false, errors.New("db down") })
+	if _, err := store.Put("proj-a", "K", "v"); err == nil || errors.Is(err, ErrNotFound) {
+		t.Fatalf("want a failure, got %v", err)
+	}
+	if names, _ := store.Names("proj-a"); len(names) != 0 {
+		t.Fatalf("wrote despite an unchecked project: %v", names)
 	}
 }

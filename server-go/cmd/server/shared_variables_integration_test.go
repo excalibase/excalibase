@@ -45,7 +45,7 @@ func newSharedWorld(t *testing.T) *sharedWorld {
 		t.Fatal(err)
 	}
 	router := chi.NewRouter()
-	router.Route("/api/projects/{projectId}/shared-variables", newSharedVariablesHandler(store, local).Routes)
+	router.Route("/api/projects/{projectId}/shared-variables", newSharedVariablesHandler(store, local, func(string) (bool, error) { return true, nil }).Routes)
 	return &sharedWorld{t: t, store: store, router: router, vault: local}
 }
 

@@ -219,7 +219,7 @@ func (r *AppEnvResolver) ResolveShared(projectID, name string) (string, error) {
 	if r.vault == nil {
 		return "", errNoVault
 	}
-	value, err := sharedvars.New(r.vault).Get(projectID, name)
+	value, err := sharedvars.NewReader(r.vault).Get(projectID, name)
 	switch {
 	case errors.Is(err, sharedvars.ErrNotFound):
 		return "", apphost.ErrSharedVariableUnknown

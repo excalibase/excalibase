@@ -1093,7 +1093,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		appDomainSvc:           appDomainSvc,
 		appDomainHandler:       newAppDomainHandler(appDomainSvc),
 		appNetworkHandler:      newAppNetworkHandler(appNetworkSvc),
-		sharedVariablesHandler: newSharedVariablesHandler(sqlStore, vc),
+		sharedVariablesHandler: newSharedVariablesHandler(sqlStore, vc, projectServing(store)),
 		appTemplateHandler: newAppTemplateHandler(appTemplateArgs{
 			replicas: cfg.ProvisioningReplicas, sqlStore: sqlStore, projects: store, deployer: appDeploySvc, tiers: provSvc, disks: appDiskLimits,
 			budget: a.budget, network: appNetworkSvc, vault: vc, claimer: a.claimer, flags: cfg.Features(),
