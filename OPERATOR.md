@@ -21,6 +21,8 @@ Org-scoped routes read on membership and write on the org **admin** rung. Platfo
 
 Anything a caller may not see answers **404**, never 403: a 403 would confirm the project exists.
 
+Roles are being replaced by access policies (`FEATURE_IAM`, `FEATURE_IAMENFORCE`, both off in production). The four rungs above become the four built-in policies `ViewerAccess`, `DeveloperAccess`, `AdminAccess` and `OwnerAccess`, which hold exactly what each role held; [docs/iam.md](docs/iam.md) is the reference.
+
 ## 1. Install
 
 ```bash
@@ -77,6 +79,10 @@ Only the token's owner can rotate it, with one exception: a platform admin may r
 #### Project container shadow read (EXC-764, `FEATURE_PROJECTSTORESHADOW`)
 
 Off by default (Helm `env.FEATURE_PROJECTSTORESHADOW`, or `.env` on a single host; same on both). Nothing reads project containers yet (the reads move over in release R3); the flag is in place for that. Where a container fact (org, owner, name, namespace, status, deletion times) is read through a project container, the read is also compared with the database row the container mirrors, and every column that differs is logged as `project shadow mismatch` with both ids. The answer always comes from the container and a failed comparison never fails the read. Turn it on while the container reads are introduced (release R2 and after) and expect no lines; any line is drift the parity check should also have alerted on.
+
+#### IAM, service accounts and access policies (EXC-977, `FEATURE_IAM`)
+
+Off by default and **off in production** (Helm `env.FEATURE_IAM`, or `.env` on a single host; same on both). On, an org's Owners and Admins can write access policies, attach them to members and keep service accounts with keys (`EXSK...`), under `/api/orgs/{orgId}/iam/`; MCP offers 16 tools for the same; and a service account key signs a request on the few routes marked for it (deploys and project reads). Off, those routes answer 404, the tools are not offered and an `EXSK` key is an unknown key; nothing reads the service account tables. It does not change how people are decided: that is `FEATURE_IAMENFORCE`, below. `FEATURE_IAMENFORCE` waits for seven clean days of `FEATURE_IAMSHADOW` (below). The policy format, the actions, the routes, the tools and a CI example are in [docs/iam.md](docs/iam.md).
 
 #### IAM shadow check (EXC-978, `FEATURE_IAMSHADOW`)
 

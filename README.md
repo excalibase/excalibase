@@ -212,6 +212,25 @@ PATs expire: a request with an expired token gets `401 {"error":"token expired",
 | GET | `/api/orgs/{id}/projects/{pid}/members` | Yes | List project members |
 | POST | `/api/orgs/{id}/projects/{pid}/members` | Yes | Add project member |
 
+### Access policies and service accounts
+
+Under `/api/orgs/{orgId}/iam/`, Admin on the org, and only while `FEATURE_IAM` is on (it is off in production; the routes answer 404 until then). Access is decided by policies (allow and deny statements over actions and resources), and the four org roles are the built-in policies `ViewerAccess`, `DeveloperAccess`, `AdminAccess` and `OwnerAccess`. The full reference, with the actions, policy format, service account keys and a GitHub Actions example, is [docs/iam.md](docs/iam.md).
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET/POST | `/api/orgs/{orgId}/iam/policies/` | List the built-in and custom policies; create one with `{name, document}` |
+| GET/PUT/DELETE | `/api/orgs/{orgId}/iam/policies/{policyId}` | Read, replace (`{document}`) or delete a custom policy (409 while held) |
+| GET | `/api/orgs/{orgId}/iam/policies/{policyId}/holders` | Who holds the policy, and where |
+| GET/POST | `/api/orgs/{orgId}/iam/members/{userId}/policies/` | What a member holds; attach `{policy, scope}` |
+| DELETE | `/api/orgs/{orgId}/iam/members/{userId}/policies/{policyId}?scope=` | Detach a policy at a scope |
+| GET/POST | `/api/orgs/{orgId}/iam/service-accounts/` | List or create (`{name}`) a service account |
+| GET/DELETE | `/api/orgs/{orgId}/iam/service-accounts/{accountId}` | Read or delete one (its keys go with it) |
+| POST | `/api/orgs/{orgId}/iam/service-accounts/{accountId}/disable`, `/enable` | Stop or restore its keys |
+| GET/POST | `/api/orgs/{orgId}/iam/service-accounts/{accountId}/keys/` | List keys; make one with `{name?, expiresInDays?}` (1 to 365, default 90; the `secret` is in this answer only) |
+| DELETE | `/api/orgs/{orgId}/iam/service-accounts/{accountId}/keys/{keyId}` | Revoke a key |
+| GET/POST | `/api/orgs/{orgId}/iam/service-accounts/{accountId}/policies/` | What the account holds; attach `{policy, scope}` |
+| DELETE | `/api/orgs/{orgId}/iam/service-accounts/{accountId}/policies/{policyId}?scope=` | Detach a policy at a scope |
+
 ### Vault
 
 | Method | Endpoint | Auth | Description |
