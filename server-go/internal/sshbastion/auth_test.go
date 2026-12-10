@@ -189,7 +189,8 @@ func TestPasswordAndKeyboardInteractiveAreRefused(t *testing.T) {
 			if method != nil {
 				cfg.Auth = []ssh.AuthMethod{method}
 			}
-			if _, err := h.dial(t, cfg); err == nil {
+			_, err := h.dial(t, cfg)
+			if err == nil {
 				t.Fatalf("%s logged in", name)
 			}
 		})
@@ -198,7 +199,8 @@ func TestPasswordAndKeyboardInteractiveAreRefused(t *testing.T) {
 
 func TestUnknownKeyIsRefused(t *testing.T) {
 	h := startBastion(t, allowAll())
-	if _, err := h.dial(t, h.clientConfig(ssh.PublicKeys(newEd25519Signer(t)))); err == nil {
+	_, err := h.dial(t, h.clientConfig(ssh.PublicKeys(newEd25519Signer(t))))
+	if err == nil {
 		t.Fatal("an unregistered key logged in")
 	}
 }
@@ -207,7 +209,8 @@ func TestDSAKeyIsRefusedEvenWhenListed(t *testing.T) {
 	h := startBastion(t, allowAll())
 	signer := dsaLookalike{pub: dsaPublicKey(t)}
 	h.keys.register(t, signer.pub, keyIDA)
-	if _, err := h.dial(t, h.clientConfig(ssh.PublicKeys(signer))); err == nil {
+	_, err := h.dial(t, h.clientConfig(ssh.PublicKeys(signer)))
+	if err == nil {
 		t.Fatal("a DSA key logged in")
 	}
 	if h.keys.lookupCount() != 0 {
@@ -219,7 +222,8 @@ func TestSHA1RSASignatureIsRefused(t *testing.T) {
 	h := startBastion(t, allowAll())
 	sha1Only := rsaSignerLimitedTo(t, ssh.KeyAlgoRSA)
 	h.keys.register(t, sha1Only.PublicKey(), keyIDA)
-	if _, err := h.dial(t, h.clientConfig(ssh.PublicKeys(sha1Only))); err == nil {
+	_, err := h.dial(t, h.clientConfig(ssh.PublicKeys(sha1Only)))
+	if err == nil {
 		t.Fatal("an ssh-rsa (SHA-1) signature logged in")
 	}
 	if _, err := h.dial(t, h.clientConfig(ssh.PublicKeys(rsaSignerLimitedTo(t, ssh.KeyAlgoRSASHA256)))); err != nil {
@@ -311,7 +315,8 @@ func TestIdentityIgnoresAKeyOfferedAfterLogin(t *testing.T) {
 	if err != nil {
 		t.Fatalf("login with B: %v", err)
 	}
-	if _, err := h.dial(t, h.clientConfig(ssh.PublicKeys(forgedSigner{victim: victim.PublicKey()}))); err == nil {
+	_, err = h.dial(t, h.clientConfig(ssh.PublicKeys(forgedSigner{victim: victim.PublicKey()})))
+	if err == nil {
 		t.Fatal("a forged signature for A logged in")
 	}
 	ch, reqs, err := clientB.OpenChannel("direct-tcpip", directTCPIPPayload(testProjectHost, testProjectPort))
@@ -329,7 +334,8 @@ func TestKeyCallbackRefusesTypesOutsideThePolicy(t *testing.T) {
 	h := startBastion(t, allowAll())
 	pub := dsaPublicKey(t)
 	h.keys.register(t, pub, keyIDA)
-	if _, err := h.server.publicKey(nil, pub); err == nil {
+	_, err := h.server.publicKey(nil, pub)
+	if err == nil {
 		t.Fatal("the key callback accepted a DSA key")
 	}
 	if h.keys.lookupCount() != 0 {
@@ -338,10 +344,12 @@ func TestKeyCallbackRefusesTypesOutsideThePolicy(t *testing.T) {
 }
 
 func TestConnectionWithoutAnIdentityGetsNoChannel(t *testing.T) {
-	if _, ok := identityFrom(nil); ok {
+	_, ok := identityFrom(nil)
+	if ok {
 		t.Fatal("nil permissions gave an identity")
 	}
-	if _, ok := identityFrom(&ssh.Permissions{Extensions: map[string]string{}}); ok {
+	_, ok = identityFrom(&ssh.Permissions{Extensions: map[string]string{}})
+	if ok {
 		t.Fatal("empty permissions gave an identity")
 	}
 }

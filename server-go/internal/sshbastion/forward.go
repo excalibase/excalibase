@@ -35,7 +35,8 @@ func parseDirectTCPIP(payload []byte) (forwardTarget, error) {
 		OrigAddr string
 		OrigPort uint32
 	}
-	if err := ssh.Unmarshal(payload, &msg); err != nil {
+	err := ssh.Unmarshal(payload, &msg)
+	if err != nil {
 		return forwardTarget{}, errBadForward
 	}
 	if msg.Host == "" || len(msg.Host) > maxForwardHostBytes || len(msg.OrigAddr) > maxForwardHostBytes {
@@ -64,7 +65,7 @@ func (s *Server) openForward(ctx context.Context, id identity, clientIP string, 
 	backend, err := s.dialer.Dial(dialCtx, grant)
 	cancel()
 	if err != nil {
-		s.logger.Warn("forward dial failed", "key_id", id.keyID, "session_id", grant.SessionID, "project_id", grant.ProjectID)
+		s.logger.Warn("forward dial failed", logKeyID, id.keyID, logSessionID, grant.SessionID, logProjectID, grant.ProjectID)
 		_ = nc.Reject(ssh.ConnectionFailed, msgConnectFailed)
 		return
 	}
@@ -73,10 +74,11 @@ func (s *Server) openForward(ctx context.Context, id identity, clientIP string, 
 		_ = backend.Close()
 		return
 	}
-	s.logger.Info("forward opened", "key_id", id.keyID, "session_id", grant.SessionID, "project_id", grant.ProjectID, "engine", grant.Engine)
+	s.logger.Info("forward opened", logKeyID, id.keyID, "fingerprint", id.fingerprint, logSessionID, grant.SessionID,
+		logProjectID, grant.ProjectID, "engine", logField(grant.Engine))
 	go s.serveChannelRequests(reqs)
 	pipe(ch, backend)
-	s.logger.Info("forward closed", "key_id", id.keyID, "session_id", grant.SessionID)
+	s.logger.Info("forward closed", logKeyID, id.keyID, logSessionID, grant.SessionID)
 }
 
 // authorize asks the control plane; an error or an allow without an address
@@ -96,7 +98,7 @@ func (s *Server) authorize(ctx context.Context, req AuthorizeRequest) (Grant, bo
 
 func (s *Server) refuseForward(nc ssh.NewChannel, id identity, reason string) {
 	s.refusedChannels.Add(1)
-	s.logger.Info("forward refused", "key_id", id.keyID, "reason", logField(reason))
+	s.logger.Info("forward refused", logKeyID, id.keyID, logReason, logField(reason))
 	_ = nc.Reject(ssh.Prohibited, msgProhibited)
 }
 
