@@ -110,11 +110,14 @@ func TestAFloodOfDroppedConnectionsLogsABoundedNumberOfLines(t *testing.T) {
 
 func TestPendingLimiterForgetsASourceOnceItHasNoHandshakes(t *testing.T) {
 	limiter := newPendingLimiter(3, 2)
-	if !limiter.acquire("a") || !limiter.acquire("a") || limiter.acquire("a") {
-		t.Fatal("the per-source cap of 2 did not hold")
-	}
-	if !limiter.acquire("b") || limiter.acquire("c") {
-		t.Fatal("the total cap of 3 did not hold")
+	steps := []struct {
+		source string
+		want   bool
+	}{{"a", true}, {"a", true}, {"a", false}, {"b", true}, {"c", false}}
+	for i, step := range steps {
+		if got := limiter.acquire(step.source); got != step.want {
+			t.Fatalf("step %d: acquire(%q) = %v, want %v (per-source cap 2, total cap 3)", i, step.source, got, step.want)
+		}
 	}
 	limiter.release("a")
 	if limiter.bySource["a"] != 1 || limiter.total != 2 {
