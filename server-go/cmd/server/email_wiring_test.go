@@ -31,4 +31,14 @@ func TestBuildSMTPSender(t *testing.T) {
 	}); err == nil {
 		t.Error("credentials over a plain connection were accepted")
 	}
+	if _, err := buildSMTPSender(config.AppConfig{
+		EmailProvider: "smtp", SMTPHost: "mail.internal:587", SMTPFrom: config.EmailFrom{Address: "noreply@self.test"},
+	}); err == nil {
+		t.Error("a host with a port pasted in was accepted")
+	}
+	if _, err := buildSMTPSender(config.AppConfig{
+		EmailProvider: "smtp", SMTPHost: "mail.internal", SMTPFrom: config.EmailFrom{Address: "noreply@self.test"}, SMTPPassword: "p",
+	}); err == nil {
+		t.Error("a password without a username was accepted")
+	}
 }

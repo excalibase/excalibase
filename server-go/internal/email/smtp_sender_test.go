@@ -342,6 +342,10 @@ func TestNewSMTPSender_RefusesBadConfig(t *testing.T) {
 		"username without password": {Host: "smtp.test", Port: 587, Username: "u", DefaultFrom: "a@b.test"},
 		"missing ca file":           {Host: "smtp.test", Port: 587, CAFile: "/nonexistent/ca.pem", DefaultFrom: "a@b.test"},
 		"bad port":                  {Host: "smtp.test", Port: 70000, DefaultFrom: "a@b.test"},
+		"password without username": {Host: "smtp.test", Port: 587, Password: "p", DefaultFrom: "a@b.test"},
+		"host with a port":          {Host: "smtp.test:587", DefaultFrom: "a@b.test"},
+		"host with a scheme":        {Host: "smtp://smtp.test", DefaultFrom: "a@b.test"},
+		"host with a space":         {Host: "smtp .test", DefaultFrom: "a@b.test"},
 	}
 	for name, cfg := range cases {
 		t.Run(name, func(t *testing.T) {

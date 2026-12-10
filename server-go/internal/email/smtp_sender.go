@@ -96,6 +96,8 @@ func validateSMTPConfig(cfg SMTPConfig) error {
 	switch {
 	case cfg.Host == "":
 		return errors.New("smtp: host required")
+	case !validSMTPHost(cfg.Host):
+		return fmt.Errorf("smtp: host %q must be a bare host name or IP; the port is SMTP_PORT", cfg.Host)
 	case cfg.Port <= 0 || cfg.Port > 65535:
 		return fmt.Errorf("smtp: port %d out of range", cfg.Port)
 	case cfg.DefaultFrom == "":
@@ -104,6 +106,8 @@ func validateSMTPConfig(cfg SMTPConfig) error {
 		return fmt.Errorf("smtp: tls mode %q is not starttls, tls or none", cfg.TLSMode)
 	case cfg.Username != "" && cfg.Password == "":
 		return errors.New("smtp: a username needs a password")
+	case cfg.Username == "" && cfg.Password != "":
+		return errors.New("smtp: a password needs a username")
 	case cfg.TLSMode == SMTPTLSNone && cfg.Username != "":
 		return errors.New("smtp: credentials are never sent without TLS; use starttls or tls")
 	}
@@ -111,6 +115,15 @@ func validateSMTPConfig(cfg SMTPConfig) error {
 		return fmt.Errorf("smtp: default From %q: %w", cfg.DefaultFrom, err)
 	}
 	return nil
+}
+
+// validSMTPHost accepts a host name or an IP, nothing a URL or host:port
+// paste would add: those would dial the wrong place and fail only at sign-up.
+func validSMTPHost(host string) bool {
+	if net.ParseIP(host) != nil {
+		return true
+	}
+	return !strings.ContainsAny(host, ": /\t\r\n@[]")
 }
 
 func smtpTLSConfig(cfg SMTPConfig) (*tls.Config, error) {
