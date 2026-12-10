@@ -286,3 +286,47 @@ func TestOpen_AMalformedKeyOrAddressIsRefusedUnread(t *testing.T) {
 		}
 	}
 }
+
+// strictCounter refuses to refund on an ended context, as a networked counter does.
+type strictCounter struct{ *ratelimit.Memory }
+
+func (c strictCounter) Refund(ctx context.Context, key string, windowStart time.Time) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return c.Memory.Refund(ctx, key, windowStart)
+}
+
+// cancellingStore is the bastion giving up while the session row is written.
+type cancellingStore struct {
+	*memStore
+	cancel context.CancelFunc
+}
+
+func (s cancellingStore) OpenSession(ctx context.Context, _ Session) error {
+	s.cancel()
+	return ctx.Err()
+}
+
+// The bastion giving up mid-call still gives back every budget the open spent.
+func TestOpen_ACallTheBastionGaveUpOnGivesItsBudgetBack(t *testing.T) {
+	cfg := roomy()
+	cfg.Limits.PerKey, cfg.Limits.PerUser, cfg.Limits.PerProject = 1, 1, 1
+	d, counter := newDecider(), strictCounter{ratelimit.NewMemory()}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	svc, err := NewService(d, d, counter, cancellingStore{memStore: newMemStore(), cancel: cancel}, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := svc.Open(ctx, openReq(keyX, projectP)); got.Allow {
+		t.Fatalf("allowed with no session row: %+v", got)
+	}
+	after, err := NewService(d, d, counter, newMemStore(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := after.Open(context.Background(), openReq(keyX, projectP)); !got.Allow {
+		t.Fatalf("the abandoned open kept its budget: %+v", got)
+	}
+}

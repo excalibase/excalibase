@@ -175,7 +175,17 @@ func (s *Service) spendBudgets(ctx context.Context, decision domain.SSHDecision)
 	return spent, ""
 }
 
+// refundTimeout bounds giving budgets back once the caller has gone.
+const refundTimeout = 3 * time.Second
+
+// refund gives back what an open spent, even when the bastion gave up on the
+// call: a budget left spent would refuse later opens as rate limited.
 func (s *Service) refund(ctx context.Context, spent []budget) {
+	if len(spent) == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), refundTimeout)
+	defer cancel()
 	for _, b := range spent {
 		if err := s.counter.Refund(ctx, b.key, b.result.WindowStart); err != nil {
 			log.Printf("ERROR: ssh open: refund %s: %v", b.key, err)
