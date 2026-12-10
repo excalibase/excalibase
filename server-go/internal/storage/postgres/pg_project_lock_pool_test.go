@@ -104,3 +104,37 @@ func TestLockProject_CancelledWaiterFreesItsSlot(t *testing.T) {
 	}
 	again()
 }
+
+// A confirm that holds a project's lock through a long copy must not make a
+// waiter for the same key fail with the busy error: it waits for the lock as
+// long as its own context allows, holding no slot or connection meanwhile.
+func TestLockProject_WaiterOutlastsTheBusyBoundWhileAnotherHoldsTheLock(t *testing.T) {
+	store := testStore(t)
+	held, err := store.LockProject(context.Background(), "confirm:long-copy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	type result struct {
+		release func()
+		err     error
+	}
+	got := make(chan result, 1)
+	go func() {
+		release, err := store.LockProject(context.Background(), "confirm:long-copy")
+		got <- result{release, err}
+	}()
+	time.Sleep(projectLockWait + time.Second)
+	if used := store.innerLockDB.Stats().InUse; used > 1 {
+		t.Fatalf("a waiting caller holds %d lock-pool connections, want only the holder's", used)
+	}
+	held()
+	select {
+	case r := <-got:
+		if r.err != nil {
+			t.Fatalf("a waiter must get the lock once it is released, got %v", r.err)
+		}
+		r.release()
+	case <-time.After(5 * time.Second):
+		t.Fatal("the waiter did not get the lock after the release")
+	}
+}
