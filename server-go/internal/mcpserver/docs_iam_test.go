@@ -1,17 +1,22 @@
 package mcpserver
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"regexp"
 	"sort"
 	"strings"
 	"testing"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"github.com/excalibase/provisioning-poc/internal/authz"
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/iam"
+	"github.com/excalibase/provisioning-poc/internal/iam/decision"
 	"github.com/excalibase/provisioning-poc/internal/routepolicy"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
@@ -25,6 +30,7 @@ const (
 	goldenPath    = "../routepolicy/testdata/actions.golden"
 	checkPolicy   = "<!-- check:policy -->"
 	checkCreation = "<!-- check:create-policy -->"
+	checkCutOff   = "<!-- check:cut-access -->"
 )
 
 func readText(t *testing.T, path string) string {
@@ -156,6 +162,85 @@ func TestDocExamplesSayWhatTheyClaim(t *testing.T) {
 	}
 }
 
+const (
+	cutOrg     = "org-a"
+	cutProject = "prj-abc123"
+	cutApp     = "project/" + cutProject + "/database/proj-key0000001/app/web"
+	denyGetDoc = `{"version":1,"statements":[{"effect":"deny","actions":["project:Get"],"resources":["project/` + cutProject + `"]}]}`
+)
+
+func customDocGrant(t *testing.T, id, document string) iam.Grant {
+	t.Helper()
+	parsed, err := iam.ParseDocument([]byte(document))
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy, err := iam.Compile(id, 1, parsed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return iam.Grant{Policy: policy, Scope: iam.ScopeAll}
+}
+
+// ownerWith is an Owner (`*` on everything) who also holds the given custom policy.
+func ownerWith(t *testing.T, document string) []iam.Grant {
+	t.Helper()
+	owner, found := iam.ManagedForRole("owner")
+	if !found {
+		t.Fatal("no OwnerAccess policy")
+	}
+	return []iam.Grant{{Policy: owner, Scope: iam.ScopeAll}, customDocGrant(t, "doc-example", document)}
+}
+
+// decideOnApp is the real decision for a request to an action on the example app, made by the caller holding grants.
+func decideOnApp(grants []iam.Grant, action authz.Action) decision.Decision {
+	name := cutApp
+	if action == authz.ProjectGet {
+		name = "project/" + cutProject
+	}
+	row := routepolicy.Row{Methods: []string{http.MethodGet}, Pattern: "/p/{projectId}", Auth: routepolicy.AuthSession,
+		Action: action, Param: routepolicy.ParamProject}
+	resource := decision.Resource{Kind: decision.KindProject, OrgID: cutOrg, ProjectID: cutProject, PathID: cutProject, Name: name}
+	return decision.Decide(decision.Input{Row: row, Method: http.MethodGet, Caller: decision.Caller{UserID: "usr-1"},
+		Resource: resource, Grants: grants, GrantsOrgID: cutOrg})
+}
+
+// Denying project:Get alone leaves every other action allowed; only a refusal changes from 403 to 404.
+// Denying `*` on the project and under it is what cuts access.
+func TestDocSaysWhatDenyingProjectGetAndCuttingAccessDo(t *testing.T) {
+	doc := readText(t, iamDocPath)
+	if !strings.Contains(doc, "Denying `project:Get` does not cut anyone off.") {
+		t.Fatal("docs/iam.md no longer says that denying project:Get does not cut anyone off")
+	}
+	denyGet := ownerWith(t, denyGetDoc)
+	if got := decideOnApp(denyGet, authz.ProjectGet); got.Allowed {
+		t.Errorf("the deny of project:Get did not refuse project:Get: %+v", got)
+	}
+	if got := decideOnApp(denyGet, authz.AppDeploy); !got.Allowed {
+		t.Errorf("a deny of project:Get alone must leave app:Deploy allowed: %+v", got)
+	}
+	noDelete := `{"version":1,"statements":[{"effect":"deny","actions":["app:Delete"],"resources":["*"]}]}`
+	if got := decideOnApp(ownerWith(t, noDelete), authz.AppDelete); got.Allowed || got.Status != http.StatusForbidden {
+		t.Errorf("a refusal on a project the caller may see must be 403: %+v", got)
+	}
+	both := ownerWith(t, `{"version":1,"statements":[{"effect":"deny","actions":["project:Get"],"resources":["project/`+cutProject+`"]},`+
+		`{"effect":"deny","actions":["app:Delete"],"resources":["*"]}]}`)
+	if got := decideOnApp(both, authz.AppDelete); got.Allowed || got.Status != http.StatusNotFound {
+		t.Errorf("a refusal on a project the caller may not see must be 404: %+v", got)
+	}
+
+	blocks := fencedAfter(doc, checkCutOff)
+	if len(blocks) != 1 {
+		t.Fatalf("expected 1 cut-access example, found %d", len(blocks))
+	}
+	cut := ownerWith(t, blocks[0])
+	for _, action := range []authz.Action{authz.ProjectGet, authz.AppDeploy, authz.AppGet, authz.DatabaseGetCredentials} {
+		if got := decideOnApp(cut, action); got.Allowed || got.Status != http.StatusNotFound {
+			t.Errorf("the cut-access policy must make %s answer 404: %+v", action, got)
+		}
+	}
+}
+
 var actionInText = regexp.MustCompile("`([a-z]+):([A-Z][A-Za-z]*|\\*)`")
 
 func TestEveryActionNamedInTheDocExists(t *testing.T) {
@@ -256,7 +341,7 @@ func TestDocLimitsEqualTheCode(t *testing.T) {
 			continue
 		}
 		found++
-		if !strings.HasPrefix(row[1], fmt.Sprint(want)) {
+		if cell := strings.Fields(row[1]); len(cell) == 0 || cell[0] != fmt.Sprint(want) {
 			t.Errorf("%s: docs say %q, the code says %d", row[0], row[1], want)
 		}
 	}
@@ -320,8 +405,82 @@ func TestDocServiceAccountRoutesEqualTheMarkedRows(t *testing.T) {
 	}
 }
 
+func docIAMSettings() Settings {
+	settings := testSettings
+	settings.Features = features.NewStatic(features.IAM)
+	return settings
+}
+
+// toolArgs fills the arguments a tool requires, from the schema it advertises, with one value per name.
+func toolArgs(t *testing.T, tool *mcp.Tool) map[string]any {
+	t.Helper()
+	values := map[string]any{"org_id": "org-a", "account_id": "sa-a", "policy_id": "pol-a", "policy": "pol-a",
+		"key_id": "EXSKkey", "name": "x", "scope": "*", "document": map[string]any{"version": 1, "statements": []any{}}}
+	raw, err := json.Marshal(tool.InputSchema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var schema struct {
+		Required []string `json:"required"`
+	}
+	if err := json.Unmarshal(raw, &schema); err != nil {
+		t.Fatal(err)
+	}
+	args := map[string]any{}
+	for _, name := range schema.Required {
+		value, known := values[name]
+		if !known {
+			t.Fatalf("%s requires %q and the test has no value for it", tool.Name, name)
+		}
+		args[name] = value
+	}
+	return args
+}
+
+// driveTool calls a tool the way an agent would. It says whether the first call asked before changing anything,
+// and returns the one request the tool made to the routes ("METHOD path", the query left out).
+func driveTool(t *testing.T, tool *mcp.Tool) (asked bool, request string) {
+	t.Helper()
+	routes := newFakeRoutes()
+	cs := sessionWith(t, routes, &recordingAudit{}, writeCaller(), docIAMSettings())
+	args := toolArgs(t, tool)
+	res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: tool.Name, Arguments: args})
+	if err != nil {
+		t.Fatalf("call %s: %v", tool.Name, err)
+	}
+	if first, _ := res.StructuredContent.(map[string]any); first["confirmationRequired"] == true {
+		asked = true
+		if len(routes.calls) != 0 {
+			t.Fatalf("%s asked and also reached the routes: %v", tool.Name, routes.calls)
+		}
+		args["confirmation_token"] = first["confirmationToken"]
+		if _, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: tool.Name, Arguments: args}); err != nil {
+			t.Fatalf("call %s with its token: %v", tool.Name, err)
+		}
+	}
+	if len(routes.calls) != 1 {
+		t.Fatalf("%s made %d requests, want 1: %v", tool.Name, len(routes.calls), routes.calls)
+	}
+	return asked, routes.calls[0].Method + " " + routes.calls[0].Path
+}
+
+// docRoute is a route cell of the docs with its placeholders given the values driveTool uses, query left out.
+func docRoute(cell string) string {
+	cell, _, _ = strings.Cut(cell, "?")
+	return strings.NewReplacer("{orgId}", "org-a", "{accountId}", "sa-a", "{policyId}", "pol-a", "{keyId}", "EXSKkey").Replace(cell)
+}
+
 func TestDocToolTableEqualsTheIAMTools(t *testing.T) {
 	golden := goldenRoutes(t)
+	cs := sessionWith(t, newFakeRoutes(), &recordingAudit{}, writeCaller(), docIAMSettings())
+	offered, err := cs.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	advertised := map[string]*mcp.Tool{}
+	for _, one := range offered.Tools {
+		advertised[one.Name] = one
+	}
 	tools := map[string]entry{}
 	for _, tool := range catalogue() {
 		if tool.feature == features.IAM {
@@ -342,8 +501,12 @@ func TestDocToolTableEqualsTheIAMTools(t *testing.T) {
 		if golden[row[1]] != row[2] {
 			t.Errorf("%s: route %s has action %q in the route table, docs say %s", row[0], row[1], golden[row[1]], row[2])
 		}
-		if asks := tool.access == writeTool; asks != (row[3] == "yes") {
-			t.Errorf("%s: docs say asks first=%s, the tool's access is %v", row[0], row[3], tool.access)
+		asked, request := driveTool(t, advertised[tool.name])
+		if want := docRoute(row[1]); request != want {
+			t.Errorf("%s: docs say it calls %s, it called %s", row[0], want, request)
+		}
+		if asked != (row[3] == "yes") {
+			t.Errorf("%s: docs say asks first=%s, the tool asked=%v", row[0], row[3], asked)
 		}
 	}
 	for name := range tools {

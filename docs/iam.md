@@ -368,8 +368,24 @@ A member who holds nothing that reaches a project sees it as an outsider would: 
 | The policies could not be read | 503 with `Retry-After` |
 
 So a 403 never tells a stranger that a project exists. To let someone see a project but not use it, give
-them `project:Get` on `project/{prj}` and nothing else. To hide a project from someone who holds `*`,
-deny `project:Get` on it: every action then answers 404.
+them `project:Get` on `project/{prj}` and nothing else.
+
+Denying `project:Get` does not cut anyone off. A person who holds `*` and is denied `project:Get` on a project
+can still do everything the allow reaches there (deploy an app, read credentials); the deny only changes what
+a refused request is told, 404 where it would have been 403. To cut access to a project, deny `*` on the
+project and on everything in it, since `/*` never matches the project itself:
+
+<!-- check:cut-access -->
+```json
+{
+  "version": 1,
+  "statements": [
+    { "effect": "deny", "actions": ["*"], "resources": ["project/prj-abc123", "project/prj-abc123/*"] }
+  ]
+}
+```
+
+Every action on that project then answers 404 to the person who holds it, as it would to an outsider.
 
 A read that fails is never turned into an allow. A store that is down is a 503.
 
