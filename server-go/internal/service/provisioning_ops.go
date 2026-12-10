@@ -432,10 +432,11 @@ func (s *ProvisioningService) GetMaintenanceWindow(projectID string) (*domain.Ma
 // it is unserved, else the opening a week on once its run is done.
 func (s *ProvisioningService) nextMaintenanceRun(projectID string, slot domain.MaintenanceSlot, now time.Time) time.Time {
 	next := slot.NextStart(now, maintenanceBudget)
-	if s.maintenanceHistory == nil {
+	history, ok := s.maintenanceSkips.(MaintenanceHistoryReader)
+	if !ok {
 		return next
 	}
-	latest, err := s.maintenanceHistory.MaintenanceUpdates(context.Background(), projectID, 1)
+	latest, err := history.MaintenanceUpdates(context.Background(), projectID, 1)
 	if err != nil {
 		log.Printf("maintenance %s: read history: %v", projectID, err)
 		return next

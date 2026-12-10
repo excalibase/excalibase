@@ -34,7 +34,6 @@ func startMaintenanceUpdates(cfg config.AppConfig, sqlStore storage.PlatformStor
 	}
 	runMaintenanceBackfill(context.Background(), updates)
 	provSvc.SetMaintenanceSkips(updates)
-	provSvc.SetMaintenanceHistory(updates)
 	updater := service.NewMaintenanceUpdater(service.MaintenanceUpdaterConfig{
 		Instances: instances,
 		Updates:   updates,

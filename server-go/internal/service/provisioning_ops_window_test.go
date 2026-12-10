@@ -24,7 +24,10 @@ func storedWindow(t *testing.T, svc *ProvisioningService, window string, minutes
 	}
 }
 
-type fakeHistoryReader struct{ runs []domain.MaintenanceUpdate }
+type fakeHistoryReader struct {
+	fakeSkipReader
+	runs []domain.MaintenanceUpdate
+}
 
 func (f fakeHistoryReader) MaintenanceUpdates(context.Context, string, int) ([]domain.MaintenanceUpdate, error) {
 	return f.runs, nil
@@ -73,7 +76,7 @@ func TestGetMaintenanceWindowShowsNextWeekOnceTheOpenWindowWasServed(t *testing.
 	if cfg.NextRunAt == nil || !cfg.NextRunAt.Equal(start) {
 		t.Fatalf("an unserved open window: next %v, want %v", cfg.NextRunAt, start)
 	}
-	svc.SetMaintenanceHistory(fakeHistoryReader{runs: []domain.MaintenanceUpdate{{Window: start, Status: domain.MaintenanceCompleted}}})
+	svc.SetMaintenanceSkips(fakeHistoryReader{runs: []domain.MaintenanceUpdate{{Window: start, Status: domain.MaintenanceCompleted}}})
 	cfg, _ = svc.GetMaintenanceWindow(testOpsDB)
 	if want := start.AddDate(0, 0, 7); cfg.NextRunAt == nil || !cfg.NextRunAt.Equal(want) {
 		t.Errorf("served window shows next %v, want %v", cfg.NextRunAt, want)

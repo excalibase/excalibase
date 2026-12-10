@@ -50,11 +50,7 @@ func (s *ProvisioningService) SetMaintenanceChoices(recorder MaintenanceChoiceRe
 }
 
 // MaintenanceHistoryReader lists a database's past weekly updates, newest first.
+// A skip reader that also does this lets GetMaintenanceWindow skip a window already served.
 type MaintenanceHistoryReader interface {
 	MaintenanceUpdates(ctx context.Context, projectID string, limit int) ([]domain.MaintenanceUpdate, error)
-}
-
-// SetMaintenanceHistory wires what GetMaintenanceWindow reads to skip a window already served.
-func (s *ProvisioningService) SetMaintenanceHistory(reader MaintenanceHistoryReader) {
-	s.maintenanceHistory = reader
 }
