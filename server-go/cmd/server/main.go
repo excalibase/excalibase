@@ -549,6 +549,8 @@ type handlerDeps struct {
 	s3KeysHandler    *handler.S3KeysHandler
 	s3GatewayHandler *handler.S3GatewayHandler
 	sshKeysHandler   *handler.SSHKeysHandler
+	// sshBastionHandler answers the SSH bastion's calls (EXC-966); nil without the platform DB.
+	sshBastionHandler *handler.SSHBastionHandler
 	// documentsHandler is Studio's DocumentDB document browser; nil without
 	// Kubernetes, which is where DocumentDB projects run.
 	documentsHandler *handler.DocumentBrowserHandler

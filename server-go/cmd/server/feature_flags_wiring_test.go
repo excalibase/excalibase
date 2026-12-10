@@ -120,6 +120,9 @@ var darkRoutes = map[features.Feature][]darkProbe{
 		{http.MethodDelete, "/api/auth/ssh-keys/sshk_0123456789abcdef0123456789abcdef"},
 		{http.MethodGet, "/api/projects/" + matrixProjectA + "/ssh-tunnel/"},
 		{http.MethodPut, "/api/projects/" + matrixProjectA + "/ssh-tunnel/"},
+		{http.MethodPost, "/internal/ssh/authorize"},
+		{http.MethodPost, "/internal/ssh/recheck"},
+		{http.MethodPost, "/internal/ssh/report"},
 	},
 	features.QueryActivity: {
 		{http.MethodGet, "/api/provision/" + matrixProjectA + "/activity/"},

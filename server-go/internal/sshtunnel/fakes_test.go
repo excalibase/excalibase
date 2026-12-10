@@ -1,0 +1,200 @@
+package sshtunnel
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/ratelimit"
+	"github.com/excalibase/provisioning-poc/internal/service"
+)
+
+const (
+	keyX       = "sshk_00000000000000000000000000000001"
+	keyX2      = "sshk_00000000000000000000000000000002"
+	keyY       = "sshk_00000000000000000000000000000003"
+	userX      = "user-x"
+	userY      = "user-y"
+	projectP   = "proj-pppppppppp"
+	projectQ   = "proj-qqqqqqqqqq"
+	clientAddr = "203.0.113.7"
+	fpX        = "SHA256:fingerprint-x"
+)
+
+var errStoreDown = errors.New("store down")
+
+// decider is an authorizer whose answer the test sets per key and project.
+type decider struct {
+	mu     sync.Mutex
+	owners map[string]string
+	refuse map[string]domain.SSHDenyReason
+	asked  []service.SSHAuthorizeRequest
+	hold   chan struct{}
+}
+
+func newDecider() *decider {
+	return &decider{owners: map[string]string{keyX: userX, keyX2: userX, keyY: userY}, refuse: map[string]domain.SSHDenyReason{}}
+}
+
+func (d *decider) Authorize(_ context.Context, req service.SSHAuthorizeRequest) domain.SSHDecision {
+	d.mu.Lock()
+	d.asked = append(d.asked, req)
+	hold, reason, user := d.hold, d.refuse[req.KeyID+"|"+req.Host], d.owners[req.KeyID]
+	d.mu.Unlock()
+	if hold != nil {
+		<-hold
+	}
+	if reason != "" {
+		return domain.SSHDecision{Reason: reason}
+	}
+	return domain.SSHDecision{Allow: true, ProjectID: req.Host, Engine: domain.SSHEnginePostgres, InternalHost: "pg-rw.ns.svc.cluster.local",
+		InternalPort: req.Port, KeyID: req.KeyID, UserID: user, Fingerprint: fpX}
+}
+
+func (d *decider) refuseFrom(keyID, projectID string, reason domain.SSHDenyReason) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.refuse[keyID+"|"+projectID] = reason
+}
+
+func (d *decider) calls() int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return len(d.asked)
+}
+
+// KeyOwner makes the decider the key owners too.
+func (d *decider) KeyOwner(_ context.Context, keyID string) (string, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.owners[keyID], nil
+}
+
+type brokenOwners struct{}
+
+func (brokenOwners) KeyOwner(context.Context, string) (string, error) { return "", errStoreDown }
+
+// memStore keeps sessions and events in memory.
+type memStore struct {
+	mu        sync.Mutex
+	sessions  map[string]*SessionState
+	closes    map[string]Close
+	checked   []string
+	events    []AuthEvent
+	failOpen  bool
+	failRead  bool
+	capCalled int
+}
+
+func newMemStore() *memStore {
+	return &memStore{sessions: map[string]*SessionState{}, closes: map[string]Close{}}
+}
+
+func (m *memStore) OpenSession(_ context.Context, session Session) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.failOpen {
+		return errStoreDown
+	}
+	m.sessions[session.ID] = &SessionState{Session: session}
+	return nil
+}
+
+func (m *memStore) Sessions(_ context.Context, ids []string) ([]SessionState, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.failRead {
+		return nil, errStoreDown
+	}
+	var out []SessionState
+	for _, id := range ids {
+		if s, ok := m.sessions[id]; ok {
+			out = append(out, *s)
+		}
+	}
+	return out, nil
+}
+
+func (m *memStore) MarkChecked(_ context.Context, ids []string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.checked = append(m.checked, ids...)
+	return nil
+}
+
+func (m *memStore) CloseSessions(_ context.Context, closes []Close) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, c := range closes {
+		if s, ok := m.sessions[c.SessionID]; ok {
+			s.Closed = true
+		}
+		m.closes[c.SessionID] = c
+	}
+	return nil
+}
+
+func (m *memStore) RecordAuthEvents(_ context.Context, events []AuthEvent, perMinute int) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.capCalled = perMinute
+	m.events = append(m.events, events...)
+	return 0, nil
+}
+
+func (m *memStore) sessionCount() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.sessions)
+}
+
+func (m *memStore) eventList() []AuthEvent {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.Clone(m.events)
+}
+
+// failingCounter cannot count.
+type failingCounter struct{}
+
+func (failingCounter) Take(context.Context, string, int, time.Duration) (ratelimit.Result, error) {
+	return ratelimit.Result{}, errStoreDown
+}
+func (failingCounter) Refund(context.Context, string, time.Time) error { return nil }
+func (failingCounter) Clear(context.Context, ...string) error          { return nil }
+
+type rig struct {
+	svc     *Service
+	decider *decider
+	store   *memStore
+}
+
+func newRig(t *testing.T, cfg Config) *rig {
+	t.Helper()
+	d, store := newDecider(), newMemStore()
+	svc, err := NewService(d, d, ratelimit.NewMemory(), store, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &rig{svc: svc, decider: d, store: store}
+}
+
+func openReq(keyID, projectID string) service.SSHAuthorizeRequest {
+	return service.SSHAuthorizeRequest{KeyID: keyID, Host: projectID, Port: domain.SSHPortPostgres, ClientIP: clientAddr}
+}
+
+func (r *rig) open(keyID, projectID string) Opened {
+	return r.svc.Open(context.Background(), openReq(keyID, projectID))
+}
+
+// roomy is a config no test limit is near, for tests about something else.
+func roomy() Config {
+	cfg := DefaultConfig()
+	cfg.Limits = Limits{PerKey: 100000, PerUser: 100000, PerProject: 100000, Total: 100000, Window: time.Minute}
+	cfg.PerUserInFlight, cfg.TotalInFlight = 2000, 2000
+	return cfg
+}

@@ -272,3 +272,12 @@ func UnlessGrantedCapability(guard func(http.Handler) http.Handler) func(http.Ha
 		})
 	}
 }
+
+// SSHBastionAuthorizeCapability is what POST /internal/ssh/authorize demands (EXC-966).
+func SSHBastionAuthorizeCapability() auth.Capability { return auth.Capability{} }
+
+// SSHBastionRecheckCapability is what POST /internal/ssh/recheck demands.
+func SSHBastionRecheckCapability() auth.Capability { return auth.Capability{} }
+
+// SSHBastionReportCapability is what POST /internal/ssh/report demands.
+func SSHBastionReportCapability() auth.Capability { return auth.Capability{} }

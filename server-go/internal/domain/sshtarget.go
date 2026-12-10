@@ -22,6 +22,9 @@ const (
 	SSHDenyBanned            SSHDenyReason = "banned"
 	SSHDenyProjectNotRunning SSHDenyReason = "project_not_running"
 	SSHDenyUnavailable       SSHDenyReason = "unavailable"
+	// SSHDenyRateLimited is an open over a per-key, per-user, per-project or
+	// platform-wide budget; it refuses that key, user or project only.
+	SSHDenyRateLimited SSHDenyReason = "rate_limited"
 )
 
 // SSHEngine is what answers on a forwarded port.
