@@ -101,6 +101,12 @@ func TestPush_AnAllowListChangeClosesOnlyTheTunnelsItNowRefuses(t *testing.T) {
 	p.wantClosed(t, p.push(t, Trigger{Kind: KindAllowListChanged, Subject: projectP}), p.xOnP)
 }
 
+func TestPush_ANewBanOnTheClientsAddressClosesItsTunnels(t *testing.T) {
+	p := newPushRig(t)
+	p.decider.refuseFrom(keyX, projectP, domain.SSHDenyBanned)
+	p.wantClosed(t, p.push(t, Trigger{Kind: KindBanChanged, Subject: projectP}), p.xOnP)
+}
+
 func TestPush_APausedOrDeletedProjectClosesItsTunnels(t *testing.T) {
 	p := newPushRig(t)
 	p.refuseEveryoneOn(projectQ, domain.SSHDenyProjectNotRunning)

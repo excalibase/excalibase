@@ -10,4 +10,8 @@ DROP TRIGGER IF EXISTS ssh_tunnel_switch_changed ON project_ssh_tunnel;
 DROP TRIGGER IF EXISTS ssh_tunnel_allow_list_changed ON database_endpoint_allowed_sources;
 DROP TRIGGER IF EXISTS ssh_tunnel_project_status ON database_instances;
 DROP TRIGGER IF EXISTS ssh_tunnel_project_deleted ON database_instances;
+DROP TRIGGER IF EXISTS ssh_tunnel_ban_added ON database_endpoint_bans;
+DROP TRIGGER IF EXISTS ssh_tunnel_ban_renewed ON database_endpoint_bans;
 DROP FUNCTION IF EXISTS ssh_tunnel_notify();
+DROP SEQUENCE IF EXISTS ssh_tunnel_event_seq;
+DROP INDEX IF EXISTS idx_ssh_tunnel_sessions_closed;

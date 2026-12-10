@@ -124,12 +124,10 @@ func startSSHTunnelPusher(cfg config.AppConfig, bastion sshBastionParts) func() 
 	ctx, cancel := context.WithCancel(context.Background())
 	var running sync.WaitGroup
 	running.Go(func() {
-		// Listen waits for the database; stopping closes the listener, which ends the wait.
-		if err := sshtunnel.Listen(listener); err != nil {
+		// Serve waits for the database; stopping closes the listener, which ends the wait.
+		if err := sshtunnel.NewPusher(bastion.service, bastion.events, log.Printf).Serve(ctx, listener); err != nil {
 			log.Printf("WARN: ssh tunnel push is off, tunnels close on the periodic recheck: %v", err)
-			return
 		}
-		sshtunnel.NewPusher(bastion.service, bastion.events, log.Printf).Run(ctx, listener.NotificationChannel())
 	})
 	return func() {
 		cancel()

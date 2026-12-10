@@ -23,7 +23,7 @@ const (
 	insertSessionSQL = `INSERT INTO ssh_tunnel_sessions (id, key_id, key_fingerprint, user_id, user_email_copy, project_id, engine, port, client_ip) VALUES ($1, $2, $3, $4, COALESCE((SELECT email FROM users WHERE id = $4), ''), $5, $6, $7, $8)`
 	keyUsedSQL       = `UPDATE ssh_keys SET last_used_at = now(), last_used_ip = $2 WHERE id = $1`
 	sessionsSQL      = `SELECT id, key_id, key_fingerprint, user_id, project_id, engine, port, client_ip, closed_at IS NOT NULL FROM ssh_tunnel_sessions WHERE id = ANY($1)`
-	openInScopeSQL   = `SELECT id, key_id, key_fingerprint, user_id, project_id, engine, port, client_ip, closed_at IS NOT NULL FROM ssh_tunnel_sessions WHERE (closed_at IS NULL OR (closed_at > now() - interval '1 minute' AND close_reason LIKE 'recheck:%')) AND ($1 OR ($2 <> '' AND key_id = $2) OR ($3 <> '' AND user_id = $3) OR ($4 <> '' AND project_id = $4) OR ($5 <> '' AND project_id IN (SELECT i.project_id FROM database_instances i JOIN orgs o ON o.id = i.org_id WHERE o.owner_id = $5))) ORDER BY opened_at LIMIT 5000`
+	openInScopeSQL   = `SELECT id, key_id, key_fingerprint, user_id, project_id, engine, port, client_ip, closed FROM (SELECT id, key_id, key_fingerprint, user_id, project_id, engine, port, client_ip, closed_at IS NOT NULL AS closed, opened_at FROM ssh_tunnel_sessions WHERE closed_at IS NULL AND ($1 OR ($2 <> '' AND key_id = $2) OR ($3 <> '' AND user_id = $3) OR ($4 <> '' AND project_id = $4) OR ($5 <> '' AND project_id IN (SELECT i.project_id FROM database_instances i JOIN orgs o ON o.id = i.org_id WHERE o.owner_id = $5))) UNION ALL SELECT id, key_id, key_fingerprint, user_id, project_id, engine, port, client_ip, closed_at IS NOT NULL AS closed, opened_at FROM ssh_tunnel_sessions WHERE closed_at > now() - interval '1 minute' AND close_reason LIKE 'recheck:%' AND ($1 OR ($2 <> '' AND key_id = $2) OR ($3 <> '' AND user_id = $3) OR ($4 <> '' AND project_id = $4) OR ($5 <> '' AND project_id IN (SELECT i.project_id FROM database_instances i JOIN orgs o ON o.id = i.org_id WHERE o.owner_id = $5)))) AS in_scope ORDER BY opened_at LIMIT 5000`
 	markCheckedSQL   = `UPDATE ssh_tunnel_sessions SET checked_at = now() WHERE id = ANY($1) AND closed_at IS NULL`
 	closeSessionsSQL = `UPDATE ssh_tunnel_sessions AS s SET closed_at = COALESCE(s.closed_at, now()), close_reason = CASE WHEN s.closed_at IS NULL THEN c.reason ELSE s.close_reason END, bytes_in = GREATEST(s.bytes_in, c.bytes_in), bytes_out = GREATEST(s.bytes_out, c.bytes_out) FROM unnest($1::text[], $2::bigint[], $3::bigint[], $4::text[]) AS c(id, bytes_in, bytes_out, reason) WHERE s.id = c.id`
 	lockEventsSQL    = `SELECT pg_advisory_xact_lock($1, $2)`
@@ -91,6 +91,15 @@ func (s *PostgresStore) OpenSessionsIn(ctx context.Context, scope Scope) ([]Sess
 		return nil, fmt.Errorf("read open ssh sessions: %w", err)
 	}
 	return scanSessions(rows)
+}
+
+// NextEventSeq draws the next number of the sequence the push triggers use.
+func (s *PostgresStore) NextEventSeq(ctx context.Context) (uint64, error) {
+	var seq uint64
+	if err := s.db.QueryRowContext(ctx, `SELECT nextval('ssh_tunnel_event_seq')`).Scan(&seq); err != nil {
+		return 0, fmt.Errorf("draw ssh event number: %w", err)
+	}
+	return seq, nil
 }
 
 // MarkChecked records that a recheck found these open sessions still allowed.

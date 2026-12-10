@@ -48,12 +48,13 @@ func (p *pushLive) startReplica(t *testing.T) *replica {
 	svc, err := NewService(authorizer, facts, ratelimit.NewPostgres(p.platform.DB()), NewPostgresStore(p.platform.DB()), roomy())
 	must(t, err)
 	listener := NewListener(p.dsn)
-	must(t, Listen(listener))
 	events := NewEvents(64)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
-		NewPusher(svc, events, t.Logf).Run(ctx, listener.NotificationChannel())
+		if err := NewPusher(svc, events, t.Logf).Serve(ctx, listener); err != nil {
+			t.Logf("serve: %v", err)
+		}
 		close(done)
 	}()
 	t.Cleanup(func() {
@@ -61,6 +62,14 @@ func (p *pushLive) startReplica(t *testing.T) *replica {
 		_ = listener.Close()
 		<-done
 	})
+	// Serve resyncs once it listens, which moves the cursor off zero.
+	deadline := time.Now().Add(pollPatience)
+	for events.Seq() == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("the replica never started listening")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 	return &replica{events: events, cursor: events.Wait(ctx, "", 0).Cursor}
 }
 
@@ -77,7 +86,9 @@ func (r *replica) closed(t *testing.T) []string {
 
 // quiet is true when nothing is pushed for a moment after a change that should close nothing.
 func (r *replica) quiet() bool {
-	return len(r.events.Wait(context.Background(), r.cursor, 1500*time.Millisecond).Close) == 0
+	batch := r.events.Wait(context.Background(), r.cursor, 1500*time.Millisecond)
+	r.cursor = batch.Cursor
+	return !batch.Resync && len(batch.Close) == 0
 }
 
 func (p *pushLive) sessionClosed(t *testing.T, id string) string {
@@ -233,6 +244,67 @@ func TestLivePush_AChangeElsewhereClosesNothing(t *testing.T) {
 	p.exec(t, `UPDATE database_instances SET tags = 'x' WHERE project_id = $1`, projectP)
 	if !rep.quiet() {
 		t.Fatal("a change elsewhere closed our tunnel")
+	}
+}
+
+func TestLivePush_ANewBanOnTheClientsAddressClosesTheTunnel(t *testing.T) {
+	p := newPushLive(t)
+	p.wantPushed(t, func(t *testing.T) {
+		p.exec(t, `INSERT INTO database_endpoint_bans (project_id, cidr, reason, origin, created_by, expires_at) VALUES ($1, $2, 'manual', 'admin', 'admin', now() + interval '1 hour')`, projectP, clientAddr+"/32")
+	})
+}
+
+// A hit counter moving on a ban already in force ends no access and sends nothing.
+func TestLivePush_ABanHitCounterMovingClosesNothingAndSendsNothing(t *testing.T) {
+	p := newPushLive(t)
+	p.exec(t, `INSERT INTO database_endpoint_bans (project_id, cidr, reason, origin, created_by, expires_at) VALUES ($1, '203.0.113.0/24', 'manual', 'admin', 'admin', now() + interval '1 hour')`, projectP)
+	rep := p.startReplica(t)
+	before := rep.events.Seq()
+	p.exec(t, `UPDATE database_endpoint_bans SET hits = hits + 1 WHERE project_id = $1`, projectP)
+	if !rep.quiet() || rep.events.Seq() != before {
+		t.Fatal("a hit counter sent a notification")
+	}
+}
+
+// Notifications sent before LISTEN connected are lost, so a replica that has just started listening
+// asks every poll that holds an earlier cursor for a full recheck.
+func TestLivePush_AReplicaThatHasJustStartedListeningResyncsPollsFromBefore(t *testing.T) {
+	p := newPushLive(t)
+	early := NewEvents(64)
+	cursor := early.Wait(context.Background(), "", 0).Cursor
+	listener := NewListener(p.dsn)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		_ = NewPusher(p.svc, early, t.Logf).Serve(ctx, listener)
+		close(done)
+	}()
+	t.Cleanup(func() { cancel(); _ = listener.Close(); <-done })
+	if batch := early.Wait(ctx, cursor, pollPatience); !batch.Resync {
+		t.Fatalf("a poll from before LISTEN: %+v", batch)
+	}
+}
+
+// A poll that lands on another replica keeps its place: no resync, and the closure is not lost.
+func TestLivePush_APollMovingBetweenReplicasNeitherResyncsNorLosesAClosure(t *testing.T) {
+	p := newPushLive(t)
+	first, second := p.startReplica(t), p.startReplica(t)
+	opened := p.open()
+	if !opened.Allow {
+		t.Fatal("open")
+	}
+	p.exec(t, `UPDATE ssh_keys SET revoked_at = now() WHERE id = $1`, keyX)
+	if got := first.closed(t); !slices.Equal(got, []string{opened.SessionID}) {
+		t.Fatalf("first replica pushed %v", got)
+	}
+	second.cursor = first.cursor
+	if !second.quiet() {
+		t.Fatal("the second replica sent the closure again or asked for a resync")
+	}
+	other := p.addMemberZ(t)
+	p.exec(t, `UPDATE ssh_keys SET revoked_at = now() WHERE id = $1`, keyZ)
+	if got := second.closed(t); !slices.Equal(got, []string{other}) {
+		t.Fatalf("after moving, the second replica pushed %v, want [%s]", got, other)
 	}
 }
 

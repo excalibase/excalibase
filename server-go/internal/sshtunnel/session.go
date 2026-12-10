@@ -90,6 +90,9 @@ type Store interface {
 	// closed, or were closed by a recheck within the last minute, a bounded
 	// number of them, oldest first.
 	OpenSessionsIn(ctx context.Context, scope Scope) ([]SessionState, error)
+	// NextEventSeq draws the next number of the sequence the push triggers
+	// number their notifications by.
+	NextEventSeq(ctx context.Context) (uint64, error)
 	// MarkChecked records that a recheck found these sessions still allowed.
 	MarkChecked(ctx context.Context, ids []string) error
 	// CloseSessions records closes. The first close wins its time and reason;

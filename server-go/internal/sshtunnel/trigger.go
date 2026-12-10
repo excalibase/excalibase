@@ -25,13 +25,16 @@ const (
 	KindSwitchChanged    TriggerKind = "switch_changed"
 	KindAllowListChanged TriggerKind = "allow_list_changed"
 	KindProjectChanged   TriggerKind = "project_changed"
+	KindBanChanged       TriggerKind = "ban_changed"
 )
 
 // Trigger is one change. Subject is the id the kind names: a key id, a user
-// id, the id of the user who owns a suspended org, or a project id.
+// id, the id of the user who owns a suspended org, or a project id. Seq is the
+// change's number from the database sequence, the same on every replica.
 type Trigger struct {
 	Kind    TriggerKind
 	Subject string
+	Seq     uint64
 }
 
 var errBadTrigger = errors.New("ssh tunnel trigger: not a change this server knows")
@@ -39,6 +42,7 @@ var errBadTrigger = errors.New("ssh tunnel trigger: not a change this server kno
 type triggerPayload struct {
 	Kind    string `json:"kind"`
 	Subject string `json:"subject"`
+	Seq     uint64 `json:"seq"`
 }
 
 // ParseTrigger reads one notification payload, refusing anything it cannot act on.
@@ -50,10 +54,10 @@ func ParseTrigger(payload string) (Trigger, error) {
 		return Trigger{}, fmt.Errorf("%w: %v", errBadTrigger, err)
 	}
 	kind := TriggerKind(raw.Kind)
-	if _, known := scopeOf(kind, "x"); !known || raw.Subject == "" {
+	if _, known := scopeOf(kind, "x"); !known || raw.Subject == "" || raw.Seq == 0 {
 		return Trigger{}, errBadTrigger
 	}
-	return Trigger{Kind: kind, Subject: raw.Subject}, nil
+	return Trigger{Kind: kind, Subject: raw.Subject, Seq: raw.Seq}, nil
 }
 
 // Scope is the live sessions a change can have affected. Every field narrows;
@@ -83,7 +87,7 @@ func scopeOf(kind TriggerKind, subject string) (Scope, bool) {
 		return Scope{UserID: subject}, true
 	case KindOrgSuspended:
 		return Scope{OwnerID: subject}, true
-	case KindSwitchChanged, KindAllowListChanged, KindProjectChanged:
+	case KindSwitchChanged, KindAllowListChanged, KindProjectChanged, KindBanChanged:
 		return Scope{ProjectID: subject}, true
 	}
 	return Scope{}, false

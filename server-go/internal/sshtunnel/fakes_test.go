@@ -94,7 +94,8 @@ type memStore struct {
 	// owners maps a project to the user who owns its org.
 	owners map[string]string
 	// scopes records every scope asked for.
-	scopes []Scope
+	scopes   []Scope
+	eventSeq uint64
 }
 
 func newMemStore() *memStore {
@@ -124,6 +125,13 @@ func (m *memStore) Sessions(_ context.Context, ids []string) ([]SessionState, er
 		}
 	}
 	return out, nil
+}
+
+func (m *memStore) NextEventSeq(context.Context) (uint64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.eventSeq++
+	return m.eventSeq, nil
 }
 
 func (m *memStore) OpenSessionsIn(_ context.Context, scope Scope) ([]SessionState, error) {

@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -43,7 +42,7 @@ func TestEvents_APublishWakesAWaitingPollAtOnce(t *testing.T) {
 	got := make(chan Batch, 1)
 	go func() { got <- pollEvents(e, cursor, time.Hour) }()
 	time.Sleep(20 * time.Millisecond)
-	e.Publish([]string{"sshs_a", "sshs_b"})
+	e.Publish(1, []string{"sshs_a", "sshs_b"})
 	select {
 	case batch := <-got:
 		if !slices.Equal(batch.Close, []string{"sshs_a", "sshs_b"}) || batch.Resync || batch.Cursor == cursor {
@@ -63,7 +62,7 @@ func TestEvents_EveryWaitingPollGetsTheClosures(t *testing.T) {
 		wg.Go(func() { results[i] = pollEvents(e, cursor, time.Hour) })
 	}
 	time.Sleep(20 * time.Millisecond)
-	e.Publish([]string{"sshs_a"})
+	e.Publish(1, []string{"sshs_a"})
 	wg.Wait()
 	for i, batch := range results {
 		if !slices.Equal(batch.Close, []string{"sshs_a"}) {
@@ -76,8 +75,8 @@ func TestEvents_EveryWaitingPollGetsTheClosures(t *testing.T) {
 func TestEvents_AClosureBetweenTwoPollsIsServedToTheNextOne(t *testing.T) {
 	e := NewEvents(8)
 	cursor := pollEvents(e, "", 0).Cursor
-	e.Publish([]string{"sshs_a"})
-	e.Publish([]string{"sshs_a", "sshs_b"})
+	e.Publish(1, []string{"sshs_a"})
+	e.Publish(1, []string{"sshs_a", "sshs_b"})
 	got := pollEvents(e, cursor, time.Hour)
 	if !slices.Equal(got.Close, []string{"sshs_a", "sshs_b"}) {
 		t.Fatalf("got %+v, want each id once", got)
@@ -90,9 +89,9 @@ func TestEvents_AClosureBetweenTwoPollsIsServedToTheNextOne(t *testing.T) {
 func TestEvents_APublishOfNothingWakesNobody(t *testing.T) {
 	e := NewEvents(8)
 	cursor := pollEvents(e, "", 0).Cursor
-	e.Publish(nil)
-	if got := pollEvents(e, cursor, 10*time.Millisecond); got.Cursor != cursor {
-		t.Fatalf("cursor moved to %s", got.Cursor)
+	e.Publish(1, nil)
+	if got := pollEvents(e, cursor, 10*time.Millisecond); got.Resync || len(got.Close) != 0 {
+		t.Fatalf("a change that closed nothing woke a poll: %+v", got)
 	}
 }
 
@@ -100,37 +99,75 @@ func TestEvents_ACursorOlderThanTheRingAsksForAFullRecheck(t *testing.T) {
 	e := NewEvents(2)
 	cursor := pollEvents(e, "", 0).Cursor
 	for i := range 5 {
-		e.Publish([]string{fmt.Sprintf("sshs_%d", i)})
+		e.Publish(uint64(i+1), []string{fmt.Sprintf("sshs_%d", i)})
 	}
 	if got := pollEvents(e, cursor, time.Hour); !got.Resync {
 		t.Fatalf("ring overran, got %+v", got)
 	}
 }
 
-func TestEvents_ACursorFromAnotherReplicaOrGarbageAsksForAFullRecheck(t *testing.T) {
-	e, other := NewEvents(8), NewEvents(8)
-	for _, cursor := range []string{pollEvents(other, "", 0).Cursor, "garbage", "x.y", "1", "-1.-1", ".5"} {
+func TestEvents_AGarbageCursorAsksForAFullRecheck(t *testing.T) {
+	e := NewEvents(8)
+	for _, cursor := range []string{"garbage", "x.y", "-1", "a1b2c3d4e5f6.7", "1.5", "1e3"} {
 		if got := pollEvents(e, cursor, time.Hour); !got.Resync || got.Cursor == cursor {
 			t.Errorf("cursor %q: %+v", cursor, got)
 		}
 	}
 }
 
-func TestEvents_ACursorFromTheFutureAsksForAFullRecheck(t *testing.T) {
+// A cursor ahead of this replica came from a replica that heard a change first: wait for it, do not resync.
+func TestEvents_ACursorAheadOfThisReplicaWaitsInsteadOfAskingForARecheck(t *testing.T) {
 	e := NewEvents(8)
-	cursor := pollEvents(e, "", 0).Cursor
-	future := cursor[:strings.LastIndex(cursor, ".")] + ".999"
-	if got := pollEvents(e, future, time.Hour); !got.Resync {
-		t.Fatalf("got %+v", got)
+	start := time.Now()
+	got := pollEvents(e, "999", 30*time.Millisecond)
+	if got.Resync || len(got.Close) != 0 || time.Since(start) < 25*time.Millisecond {
+		t.Fatalf("got %+v after %v", got, time.Since(start))
+	}
+}
+
+// Two replicas hear the same changes under the same numbers, so a poll that moves between them
+// neither resyncs nor loses a closure.
+func TestEvents_APollMovingBetweenTwoReplicasNeitherResyncsNorLosesAClosure(t *testing.T) {
+	first, second := NewEvents(8), NewEvents(8)
+	first.Resync(10)
+	second.Resync(10)
+	cursor := pollEvents(first, "", 0).Cursor
+
+	first.Publish(11, []string{"sshs_a"})
+	second.Publish(11, nil)
+	got := pollEvents(first, cursor, time.Hour)
+	if !slices.Equal(got.Close, []string{"sshs_a"}) || got.Resync {
+		t.Fatalf("first replica: %+v", got)
+	}
+	cursor = got.Cursor
+
+	moved := pollEvents(second, cursor, 20*time.Millisecond)
+	if moved.Resync || len(moved.Close) != 0 {
+		t.Fatalf("a poll moved to the second replica: %+v", moved)
+	}
+	cursor = moved.Cursor
+
+	first.Publish(12, nil)
+	second.Publish(12, []string{"sshs_b"})
+	got = pollEvents(second, cursor, time.Hour)
+	if !slices.Equal(got.Close, []string{"sshs_b"}) || got.Resync {
+		t.Fatalf("second replica: %+v", got)
+	}
+	if back := pollEvents(first, got.Cursor, 20*time.Millisecond); back.Resync || len(back.Close) != 0 {
+		t.Fatalf("a poll moved back to the first replica: %+v", back)
 	}
 }
 
 func TestEvents_AResyncMakesEveryOlderCursorAskForAFullRecheck(t *testing.T) {
 	e := NewEvents(8)
+	e.Publish(4, []string{"sshs_a"})
 	cursor := pollEvents(e, "", 0).Cursor
-	e.Resync()
-	if got := pollEvents(e, cursor, time.Hour); !got.Resync {
+	e.Resync(5)
+	if got := pollEvents(e, cursor, time.Hour); !got.Resync || got.Cursor != "5" {
 		t.Fatalf("got %+v", got)
+	}
+	if got := pollEvents(e, "5", 10*time.Millisecond); got.Resync {
+		t.Fatalf("the cursor a resync hands out resynced again: %+v", got)
 	}
 }
 
@@ -140,7 +177,7 @@ func TestEvents_AResyncWakesAWaitingPoll(t *testing.T) {
 	got := make(chan Batch, 1)
 	go func() { got <- pollEvents(e, cursor, time.Hour) }()
 	time.Sleep(20 * time.Millisecond)
-	e.Resync()
+	e.Resync(1)
 	select {
 	case batch := <-got:
 		if !batch.Resync {
@@ -172,7 +209,7 @@ func TestEvents_ACancelledPollReturnsAtOnceWithItsCursor(t *testing.T) {
 func TestEvents_ARingOfNothingStillWorks(t *testing.T) {
 	e := NewEvents(0)
 	cursor := pollEvents(e, "", 0).Cursor
-	e.Publish([]string{"sshs_a"})
+	e.Publish(1, []string{"sshs_a"})
 	if got := pollEvents(e, cursor, time.Hour); !slices.Equal(got.Close, []string{"sshs_a"}) {
 		t.Fatalf("got %+v", got)
 	}

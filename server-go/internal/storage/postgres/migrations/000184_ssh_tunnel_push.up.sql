@@ -6,6 +6,16 @@
 -- old-binary-safe: a transaction-local timeout for this file only; fails fast instead of queueing behind a long write
 SET LOCAL lock_timeout = '10s';
 
+-- Every notification carries a number from this sequence, the same on every replica, so a long-poll
+-- cursor stays valid when the poll lands on another replica.
+-- old-binary-safe: a new sequence only the notify function draws from
+CREATE SEQUENCE IF NOT EXISTS ssh_tunnel_event_seq;
+
+-- The push query reads the recently closed rows through this index; open rows use the existing partial index.
+-- Plain, not CONCURRENTLY: ssh_tunnel_sessions came with the sshbastion flag off, so it holds no live history yet.
+-- old-binary-safe: a new index on a table no old binary reads, adding no lock the old release waits on beyond a short build
+CREATE INDEX IF NOT EXISTS idx_ssh_tunnel_sessions_closed ON ssh_tunnel_sessions (closed_at) WHERE closed_at IS NOT NULL;
+
 -- old-binary-safe: a function only the new triggers call; it only sends a notification
 CREATE OR REPLACE FUNCTION ssh_tunnel_notify() RETURNS TRIGGER AS $$
 DECLARE
@@ -16,7 +26,7 @@ BEGIN
     ELSE
         changed := to_jsonb(NEW);
     END IF;
-    PERFORM pg_notify('ssh_tunnel_events', jsonb_build_object('kind', TG_ARGV[0], 'subject', changed ->> TG_ARGV[1])::text);
+    PERFORM pg_notify('ssh_tunnel_events', jsonb_build_object('kind', TG_ARGV[0], 'subject', changed ->> TG_ARGV[1], 'seq', nextval('ssh_tunnel_event_seq'))::text);
     RETURN NULL;
 END;
 $$ LANGUAGE plpgsql;
@@ -116,3 +126,18 @@ DROP TRIGGER IF EXISTS ssh_tunnel_project_deleted ON database_instances;
 CREATE TRIGGER ssh_tunnel_project_deleted AFTER DELETE ON database_instances
     FOR EACH ROW
     EXECUTE FUNCTION ssh_tunnel_notify('project_changed', 'project_id');
+
+-- a new ban on a client address, or a ban renewed with a new expiry; a hit counter moving sends nothing
+-- old-binary-safe: drops only the trigger this file creates again, so a re-run is idempotent
+DROP TRIGGER IF EXISTS ssh_tunnel_ban_added ON database_endpoint_bans;
+-- old-binary-safe: an AFTER trigger that only sends a notification, so the old release's writes to database_endpoint_bans are unchanged
+CREATE TRIGGER ssh_tunnel_ban_added AFTER INSERT ON database_endpoint_bans
+    FOR EACH ROW
+    EXECUTE FUNCTION ssh_tunnel_notify('ban_changed', 'project_id');
+
+-- old-binary-safe: drops only the trigger this file creates again, so a re-run is idempotent
+DROP TRIGGER IF EXISTS ssh_tunnel_ban_renewed ON database_endpoint_bans;
+-- old-binary-safe: an AFTER trigger that only sends a notification, so the old release's writes to database_endpoint_bans are unchanged
+CREATE TRIGGER ssh_tunnel_ban_renewed AFTER UPDATE ON database_endpoint_bans
+    FOR EACH ROW WHEN (OLD.expires_at IS DISTINCT FROM NEW.expires_at)
+    EXECUTE FUNCTION ssh_tunnel_notify('ban_changed', 'project_id');

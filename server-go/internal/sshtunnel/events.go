@@ -2,12 +2,8 @@ package sshtunnel
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
-	"fmt"
 	"slices"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 )
@@ -26,17 +22,19 @@ type closure struct {
 	ids []string
 }
 
-// Events hands closures to the bastion's long-poll. It keeps the last few
-// closures in memory under a cursor of this replica's epoch and a counter. A
-// poll that names another epoch (the bastion reached another replica, or this
-// one restarted), or one older than the ring holds, is told to resync, which
-// the bastion answers with a plain recheck of all its tunnels: a missed push
-// is never a missed closure, only a slower one.
+// Events hands closures to the bastion's long-poll. The cursor is the number
+// of the last change notification this replica has handled. The number comes
+// from a database sequence the trigger draws from, so every replica holds the
+// same number for the same change and a poll may move between replicas without
+// losing its place. Each replica keeps the last few closures it made under
+// those numbers. A poll older than the ring holds, or older than a resync, or
+// one with a cursor it cannot read, is told to resync, which the bastion
+// answers with a plain recheck of all its tunnels: a missed push is never a
+// missed closure, only a slower one.
 type Events struct {
 	mu      sync.Mutex
-	epoch   string
 	seq     uint64
-	oldest  uint64
+	floor   uint64
 	ring    []closure
 	size    int
 	changed chan struct{}
@@ -44,33 +42,43 @@ type Events struct {
 
 // NewEvents keeps the last size closures.
 func NewEvents(size int) *Events {
-	raw := make([]byte, 6)
-	_, _ = rand.Read(raw)
-	return &Events{epoch: hex.EncodeToString(raw), size: max(size, 1), changed: make(chan struct{})}
+	return &Events{size: max(size, 1), changed: make(chan struct{})}
 }
 
-// Publish records that these sessions were closed and wakes every waiting poll.
-func (e *Events) Publish(ids []string) {
+// Seq is the number of the last change this replica has handled.
+func (e *Events) Seq() uint64 {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.seq
+}
+
+// Publish records that the change numbered seq closed these sessions and wakes
+// every waiting poll. A change that closed nothing still moves the cursor on,
+// so a poll that reaches another replica finds it at the same place.
+func (e *Events) Publish(seq uint64, ids []string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.seq = max(e.seq, seq)
 	if len(ids) == 0 {
 		return
 	}
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	e.seq++
-	e.ring = append(e.ring, closure{seq: e.seq, ids: slices.Clone(ids)})
+	e.ring = append(e.ring, closure{seq: seq, ids: slices.Clone(ids)})
 	if len(e.ring) > e.size {
+		e.floor = max(e.floor, e.ring[len(e.ring)-e.size-1].seq)
 		e.ring = e.ring[len(e.ring)-e.size:]
 	}
-	e.oldest = e.ring[0].seq
 	e.wake()
 }
 
-// Resync tells every poll, waiting or to come, to recheck all its tunnels.
-func (e *Events) Resync() {
+// Resync tells every poll, waiting or to come, that holds a cursor before seq
+// to recheck all its tunnels. seq must be a number no change has had yet, so
+// the cursor a resync hands out is newer than every change it may have missed.
+func (e *Events) Resync(seq uint64) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.seq++
-	e.ring, e.oldest = nil, e.seq+1
+	e.seq = max(e.seq, seq)
+	e.floor = e.seq
+	e.ring = nil
 	e.wake()
 }
 
@@ -80,7 +88,7 @@ func (e *Events) wake() {
 	e.changed = make(chan struct{})
 }
 
-func (e *Events) cursor() string { return fmt.Sprintf("%s.%d", e.epoch, e.seq) }
+func (e *Events) cursor() string { return strconv.FormatUint(e.seq, 10) }
 
 // Wait answers at once when there is something after the cursor, otherwise
 // holds for up to maxWait.
@@ -106,10 +114,11 @@ func (e *Events) Wait(ctx context.Context, after string, maxWait time.Duration) 
 }
 
 // since is what the cursor has not seen. ready is false when there is nothing.
-// The caller holds the lock.
+// A cursor ahead of this replica means another replica heard a change first:
+// this one holds the poll until it hears it too. The caller holds the lock.
 func (e *Events) since(after string) (Batch, bool) {
-	seen, ok := e.parse(after)
-	if !ok || seen > e.seq || seen+1 < e.oldest {
+	seen, err := strconv.ParseUint(after, 10, 64)
+	if err != nil || seen < e.floor {
 		return Batch{Cursor: e.cursor(), Resync: true}, true
 	}
 	var ids []string
@@ -123,13 +132,4 @@ func (e *Events) since(after string) (Batch, bool) {
 		}
 	}
 	return Batch{Close: ids, Cursor: e.cursor()}, len(ids) > 0
-}
-
-func (e *Events) parse(cursor string) (uint64, bool) {
-	epoch, number, found := strings.Cut(cursor, ".")
-	if !found || epoch != e.epoch {
-		return 0, false
-	}
-	seq, err := strconv.ParseUint(number, 10, 64)
-	return seq, err == nil
 }
