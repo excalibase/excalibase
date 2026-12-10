@@ -51,8 +51,9 @@ func ExpandShared(value string, resolve func(name string) (string, error)) (stri
 		inner := strings.TrimSpace(rest[open+len(sharedOpen) : open+closing])
 		end := open + closing + len(sharedClose)
 		if !strings.HasPrefix(inner, sharedPrefix) {
-			out.WriteString(rest[:end])
-			rest = rest[end:]
+			// Not ours, but a reference may sit inside it: scan on from just past its opening.
+			out.WriteString(rest[:open+len(sharedOpen)])
+			rest = rest[open+len(sharedOpen):]
 			continue
 		}
 		name := strings.TrimPrefix(inner, sharedPrefix)

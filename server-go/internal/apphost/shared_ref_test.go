@@ -17,7 +17,7 @@ func lookupFrom(values map[string]string) func(string) (string, error) {
 }
 
 func TestExpandSharedReplacesEveryReference(t *testing.T) {
-	values := map[string]string{"API_KEY": "k-1", "REGION": "eu"}
+	values := map[string]string{"API_KEY": "k-1", "REGION": "eu", "A": "1"}
 	cases := map[string]string{
 		"${{shared.API_KEY}}":   "k-1",
 		"${{ shared.API_KEY }}": "k-1",
@@ -28,6 +28,9 @@ func TestExpandSharedReplacesEveryReference(t *testing.T) {
 		"${{ github.actor }}":    "${{ github.actor }}",
 		"${{ db.DATABASE_URL }}": "${{ db.DATABASE_URL }}",
 		"${{ unclosed":           "${{ unclosed",
+		// An outer ${{ that is not ours does not hide a reference inside it.
+		"${{ x ${{ shared.A }}":  "${{ x 1",
+		"${{ x }} ${{shared.A}}": "${{ x }} 1",
 		// A resolved value is never scanned again.
 		"${{shared.NESTED}}": "${{shared.REGION}}",
 	}
@@ -48,7 +51,7 @@ func TestExpandSharedRefusesAnUnknownName(t *testing.T) {
 }
 
 func TestExpandSharedRefusesAMalformedReference(t *testing.T) {
-	for _, in := range []string{"${{shared.}}", "${{ shared.9X }}", "${{shared.a-b}}", "${{shared.A B}}", "${{shared.A", "${{ shared.A } }"} {
+	for _, in := range []string{"${{shared.}}", "${{ shared.9X }}", "${{shared.a-b}}", "${{shared.A B}}", "${{shared.A", "${{ shared.A } }", "${{ x ${{ shared.9 }}", "${{ x ${{ shared.A"} {
 		if _, err := ExpandShared(in, lookupFrom(map[string]string{"A": "1"})); !errors.Is(err, ErrSharedReferenceInvalid) {
 			t.Errorf("%q: err = %v, want ErrSharedReferenceInvalid", in, err)
 		}
