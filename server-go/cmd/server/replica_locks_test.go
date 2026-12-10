@@ -115,3 +115,15 @@ func TestMCPConfirmationsLiveInTheStoreThatHasTheTable(t *testing.T) {
 		t.Error("the Postgres store's confirmation table is not used")
 	}
 }
+
+// EXC-916 review: one replica's in-process claim is the whole claim, so an
+// import there takes no lock from the shared lifecycle pool.
+func TestTheImportLockIsSharedFromTwoReplicasUp(t *testing.T) {
+	pool := leaseOnlyPool{source: locktest.NewSource()}
+	if importLockOf(1, pool) != nil {
+		t.Error("one replica takes a shared import lock")
+	}
+	if importLockOf(2, pool) == nil {
+		t.Error("two replicas take no shared import lock")
+	}
+}

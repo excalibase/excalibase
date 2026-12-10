@@ -74,7 +74,7 @@ type TableImportHandler struct {
 	// project cannot hold every slot of the replica.
 	mu   sync.Mutex
 	busy map[string]bool
-	// lock is the same claim across replicas; nil with one replica's store.
+	// lock is the same claim across replicas; nil with one replica, where the in-process claim is the whole claim.
 	lock func(key int64) storage.LeaderLock
 }
 
@@ -157,8 +157,7 @@ type previewResponse struct {
 
 // acquire takes a replica slot and the project's own claim, and bounds how
 // long the upload may take to arrive, so a trickled body cannot hold them. It
-// returns what gives them back, nil when the request was refused. The shared
-// lock comes after the slot, so a replica holds at most importSlots of them.
+// returns what gives them back, nil when the request was refused.
 func (h *TableImportHandler) acquire(w http.ResponseWriter, r *http.Request) func() {
 	projectID := chi.URLParam(r, "projectId")
 	if !h.claimProject(projectID) {
@@ -172,25 +171,17 @@ func (h *TableImportHandler) acquire(w http.ResponseWriter, r *http.Request) fun
 		httpError(w, "another import is running; try again in a moment", http.StatusTooManyRequests)
 		return nil
 	}
-	free := func() {
-		<-h.slots
-		h.releaseProject(projectID)
-	}
-	unlock := h.lockAcrossReplicas(w, r, projectID)
-	if unlock == nil {
-		free()
-		return nil
-	}
 	// Not every writer supports deadlines (tests' recorders); the edge's own timeout still applies then.
 	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(uploadDeadline))
 	return func() {
-		unlock()
-		free()
+		<-h.slots
+		h.releaseProject(projectID)
 	}
 }
 
 // lockAcrossReplicas returns what releases the project's shared lock, nil after
-// answering the request when it is held or cannot be read.
+// answering the request when it is held or cannot be read. It is taken once the
+// file is on disk, so a slow upload never holds the lock or its connection.
 func (h *TableImportHandler) lockAcrossReplicas(w http.ResponseWriter, r *http.Request, projectID string) func() {
 	if h.lock == nil {
 		return func() {
@@ -275,6 +266,11 @@ func (h *TableImportHandler) Import(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer opened.close()
+	unlock := h.lockAcrossReplicas(w, r, chi.URLParam(r, "projectId"))
+	if unlock == nil {
+		return
+	}
+	defer unlock()
 	ctx, cancel := context.WithTimeout(r.Context(), importDeadline)
 	defer cancel()
 	result, err := h.target.Load(ctx, chi.URLParam(r, "projectId"), *opts, opened.src, opened.size)

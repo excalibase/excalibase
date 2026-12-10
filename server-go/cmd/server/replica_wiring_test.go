@@ -90,7 +90,7 @@ func TestTheReplicaSafeguardsAreWired(t *testing.T) {
 		"dispatcher runs backups":                 "storage.DueBackup: duework.NewBackupHandler(",
 		"dispatcher is started on cutover":        "startDueWork(cfg, sqlStore, store, fnHandler, projectDB, deps.backupHandler)",
 		"MCP confirmation tokens":                 "mcpConfirms: mcpConfirmStoreOf(sqlStore)",
-		"one table import per project":            "imports.SetProjectLock(lifecycleLockOf(sqlStore))",
+		"one table import per project":            "imports.SetProjectLock(importLockOf(cfg.ProvisioningReplicas, sqlStore))",
 		"connections of stopped projects dropped": "startStoppedProjectSweep(cfg, store, projectDB, deps.schemaHandler)",
 		"function call limit shared out":          "fnHandler.SetRateLimit(callShare, float64(callShare))",
 		"stop ends inside the grace period":       "endWithin(backgroundStopLimit, os.Exit, releaseDeployClaims(deploys))",
