@@ -86,3 +86,7 @@ Every create, replace and delete is written to the audit log
 **name** and the actor, never the value.
 
 Organisation-level variables are not part of this.
+
+## Previews
+
+A preview app never receives a shared variable. A preview variable whose value names `${{ shared.NAME }}` is refused when you save it, and a preview deploy whose variables still name one fails with that variable's name.
