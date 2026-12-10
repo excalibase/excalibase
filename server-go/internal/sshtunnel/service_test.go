@@ -55,6 +55,9 @@ func TestOpen_ARefusedOpenWritesNoSessionAndRecordsWhoWasRefused(t *testing.T) {
 	if r.store.sessionCount() != 0 {
 		t.Fatal("a refused open wrote a session")
 	}
+	if err := r.svc.FlushRefusals(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 	events := r.store.eventList()
 	if len(events) != 1 {
 		t.Fatalf("events %+v", events)
@@ -279,6 +282,9 @@ func TestOpen_AMalformedKeyOrAddressIsRefusedUnread(t *testing.T) {
 	}
 	if r.decider.calls() != 0 {
 		t.Fatal("a malformed call reached the authorizer")
+	}
+	if err := r.svc.FlushRefusals(context.Background()); err != nil {
+		t.Fatal(err)
 	}
 	for _, event := range r.store.eventList() {
 		if event.KeyID != "" || event.ClientIP != "" {

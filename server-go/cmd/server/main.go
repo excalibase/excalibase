@@ -399,7 +399,7 @@ func runServer(cfg config.AppConfig) {
 	}
 	defer startDeletionSweeper(cfg, sqlStore, provSvc, deps.backupHandler.Service())()
 	defer startSSHKeySweeper(cfg, sqlStore, deps.emailSender)()
-	defer startSSHTunnelSweeper(cfg, sqlStore)()
+	defer startSSHTunnelSweeper(cfg, sqlStore, deps.sshBastion.service)()
 	// A retry that keeps failing is handed to the platform admins (EXC-873).
 	retryEscalator := newRetryEscalator(cfg, cfg.Features(), deps.alerts, adminAlertNotifier(cfg, sqlStore, deps.emailSender, deps.alerts))
 	provSvc.SetRetryEscalator(retryEscalator)
@@ -544,10 +544,10 @@ type handlerDeps struct {
 	internalEmail      *handler.InternalEmailHandler
 	storageHandler     *handler.StorageHandler
 	// s3KeysHandler issues S3 access keys (EXC-630); nil without storage and a vault.
-	s3KeysHandler     *handler.S3KeysHandler
-	s3GatewayHandler  *handler.S3GatewayHandler
-	sshKeysHandler    *handler.SSHKeysHandler
-	sshBastionHandler *handler.SSHBastionHandler
+	s3KeysHandler    *handler.S3KeysHandler
+	s3GatewayHandler *handler.S3GatewayHandler
+	sshKeysHandler   *handler.SSHKeysHandler
+	sshBastion       sshBastionParts
 	// documentsHandler is Studio's DocumentDB document browser; nil without
 	// Kubernetes, which is where DocumentDB projects run.
 	documentsHandler *handler.DocumentBrowserHandler
@@ -1047,7 +1047,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		s3KeysHandler:         wireS3Keys(cfg, s3KeyService, sqlStore, provSvc),
 		s3GatewayHandler:      newS3GatewayHandler(s3KeyService, storageSvc, storageHandler),
 		sshKeysHandler:        newSSHKeysHandler(cfg, sqlStore, studioMFAHandler, emailSender, rateCounter),
-		sshBastionHandler:     newSSHBastionHandler(cfg, sqlStore, store, rateCounter),
+		sshBastion:            newSSHBastion(cfg, sqlStore, store, rateCounter),
 		documentsHandler:      buildDocumentBrowser(k8sClient, a.dockerClient, vc, store),
 		adminHandler:          adminHandler,
 		adminConsoleHandler:   adminConsole,

@@ -61,6 +61,7 @@ type Service struct {
 	counter    ratelimit.Counter
 	store      Store
 	gate       *FairGate
+	refusals   *refusalTally
 	cfg        Config
 	newID      func() (string, error)
 	now        func() time.Time
@@ -75,7 +76,7 @@ func NewService(authorizer Authorizer, owners KeyOwners, counter ratelimit.Count
 		return nil, errMissingPart
 	}
 	return &Service{authorizer: authorizer, owners: owners, counter: counter, store: store,
-		gate: NewFairGate(cfg.PerUserInFlight, cfg.TotalInFlight), cfg: cfg, newID: NewSessionID, now: time.Now}, nil
+		gate: NewFairGate(cfg.PerUserInFlight, cfg.TotalInFlight), refusals: newRefusalTally(max(cfg.AuthEventsPerMinute, 1)), cfg: cfg, newID: NewSessionID, now: time.Now}, nil
 }
 
 // Opened is the answer to one open: the decision and, when allowed, the id of
@@ -89,24 +90,24 @@ type Opened struct {
 // row is committed, so no open goes unrecorded.
 func (s *Service) Open(ctx context.Context, req service.SSHAuthorizeRequest) Opened {
 	if !sshkeys.ValidID(req.KeyID) || !validAddress(req.ClientIP) {
-		return s.refuse(ctx, service.SSHAuthorizeRequest{}, "", domain.SSHDenyForbidden)
+		return s.refuse(service.SSHAuthorizeRequest{}, "", domain.SSHDenyForbidden)
 	}
 	owner, err := s.owners.KeyOwner(ctx, req.KeyID)
 	if err != nil {
 		log.Printf("ERROR: ssh open: read the key's owner: %v", err)
-		return s.refuse(ctx, req, "", domain.SSHDenyUnavailable)
+		return s.refuse(req, "", domain.SSHDenyUnavailable)
 	}
 	if owner == "" {
-		return s.refuse(ctx, req, "", domain.SSHDenyForbidden)
+		return s.refuse(req, "", domain.SSHDenyForbidden)
 	}
 	release, ok := s.gate.Acquire(owner)
 	if !ok {
-		return s.refuse(ctx, req, owner, domain.SSHDenyRateLimited)
+		return s.refuse(req, owner, domain.SSHDenyRateLimited)
 	}
 	defer release()
 	decision := s.authorizer.Authorize(ctx, req)
 	if !decision.Allow {
-		return s.refuse(ctx, req, owner, decision.Reason)
+		return s.refuse(req, owner, decision.Reason)
 	}
 	return s.record(ctx, req, decision)
 }
@@ -116,7 +117,7 @@ func (s *Service) Open(ctx context.Context, req service.SSHAuthorizeRequest) Ope
 func (s *Service) record(ctx context.Context, req service.SSHAuthorizeRequest, decision domain.SSHDecision) Opened {
 	spent, refusal := s.spendBudgets(ctx, decision)
 	if refusal != "" {
-		return s.refuse(ctx, req, decision.UserID, refusal)
+		return s.refuse(req, decision.UserID, refusal)
 	}
 	session, err := s.sessionFor(req, decision)
 	if err == nil {
@@ -125,7 +126,7 @@ func (s *Service) record(ctx context.Context, req service.SSHAuthorizeRequest, d
 	if err != nil {
 		log.Printf("ERROR: ssh open: write the session: %v", err)
 		s.refund(ctx, spent)
-		return s.refuse(ctx, req, decision.UserID, domain.SSHDenyUnavailable)
+		return s.refuse(req, decision.UserID, domain.SSHDenyUnavailable)
 	}
 	return Opened{SSHDecision: decision, SessionID: session.ID}
 }
@@ -193,14 +194,12 @@ func (s *Service) refund(ctx context.Context, spent []budget) {
 	}
 }
 
-// refuse records the refusal, as one auth event under the per-minute cap, and
-// answers it with no address.
-func (s *Service) refuse(ctx context.Context, req service.SSHAuthorizeRequest, userID string, reason domain.SSHDenyReason) Opened {
-	event := AuthEvent{At: s.now().UTC().Truncate(time.Minute), Outcome: OutcomeOpenRefused, Reason: string(reason),
-		KeyID: req.KeyID, UserID: userID, ClientIP: req.ClientIP, Count: 1}
-	if _, err := s.store.RecordAuthEvents(ctx, []AuthEvent{event}, s.cfg.AuthEventsPerMinute); err != nil {
-		log.Printf("ERROR: ssh open: record a refusal: %v", err)
-	}
+// refuse counts the refusal in memory, written later by the flush under the
+// per-minute cap, and answers it with no address. It never waits on the
+// database, so a flood of refusals cannot starve the opens the gate admits.
+func (s *Service) refuse(req service.SSHAuthorizeRequest, userID string, reason domain.SSHDenyReason) Opened {
+	s.refusals.add(refusalKind{at: s.now().UTC().Truncate(time.Minute), reason: string(reason),
+		keyID: req.KeyID, userID: userID, clientIP: req.ClientIP})
 	return Opened{SSHDecision: domain.SSHDecision{Reason: reason}}
 }
 

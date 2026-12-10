@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"log"
+	"sync"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/features"
@@ -22,14 +23,21 @@ type sshBastionStores interface {
 	storage.DBBanStore
 }
 
-// newSSHBastionHandler answers the SSH bastion (EXC-966) from the platform
-// database: each open decided from live state, its session row written before
-// the answer. A store that cannot hold switches, allow-lists or bans leaves it
+// sshBastionParts is the bastion's handler and the service behind it, whose
+// counted refusals a background loop writes.
+type sshBastionParts struct {
+	handler *handler.SSHBastionHandler
+	service *sshtunnel.Service
+}
+
+// newSSHBastion answers the SSH bastion (EXC-966) from the platform database:
+// each open decided from live state, its session row written before the
+// answer. A store that cannot hold switches, allow-lists or bans leaves it
 // unwired, so no tunnel opens.
-func newSSHBastionHandler(cfg config.AppConfig, sqlStore storage.PlatformStore, instances storage.InstanceStore, counter ratelimit.Counter) *handler.SSHBastionHandler {
+func newSSHBastion(cfg config.AppConfig, sqlStore storage.PlatformStore, instances storage.InstanceStore, counter ratelimit.Counter) sshBastionParts {
 	stores, ok := sqlStore.(sshBastionStores)
 	if !ok || counter == nil {
-		return nil
+		return sshBastionParts{}
 	}
 	facts := sshtunnel.NewPostgresFacts(stores.DB(), instances, stores, stores, stores)
 	// IAM: the authorizer still decides by the stored org role (membership.Grants);
@@ -37,39 +45,44 @@ func newSSHBastionHandler(cfg config.AppConfig, sqlStore storage.PlatformStore, 
 	authorizer, err := service.NewSSHAuthorizer(facts, sshtunnel.NewBanList(stores), cfg.DBEndpointDomain)
 	if err != nil {
 		log.Printf("ERROR: ssh bastion: %v", err)
-		return nil
+		return sshBastionParts{}
 	}
 	svc, err := sshtunnel.NewService(authorizer, facts, counter, sshtunnel.NewPostgresStore(stores.DB()), sshtunnel.DefaultConfig())
 	if err != nil {
 		log.Printf("ERROR: ssh bastion: %v", err)
-		return nil
+		return sshBastionParts{}
 	}
-	return handler.NewSSHBastionHandler(svc)
+	return sshBastionParts{handler: handler.NewSSHBastionHandler(svc), service: svc}
 }
 
 // mountSSHBastionRoutes serves the bastion's calls while sshbastion is on, to
 // its service token alone; off, they do not exist.
 func mountSSHBastionRoutes(r chi.Router, d *handlerDeps) {
-	if d.sshBastionHandler == nil {
+	if d.sshBastion.handler == nil {
 		return
 	}
 	r.Group(func(r chi.Router) {
 		r.Use(features.Require(d.features, features.SSHBastion))
-		d.sshBastionHandler.Routes(r)
+		d.sshBastion.handler.Routes(r)
 	})
 }
 
-// startSSHTunnelSweeper keeps the session and auth event tables to their
-// retention and closes sessions whose close report was lost, while the
-// feature is on.
-func startSSHTunnelSweeper(cfg config.AppConfig, sqlStore storage.PlatformStore) func() {
-	if sqlStore == nil || !cfg.Features().Enabled(context.Background(), features.SSHBastion) {
-		return func() {
-			// Nothing was started, so there is nothing to stop.
-		}
-	}
-	sweeper := sshtunnel.NewSweeper(sshtunnel.NewPostgresStore(sqlStore.DB()), sshtunnel.DefaultSweepInterval, sshtunnel.DefaultRetention())
+// startSSHTunnelSweeper writes the bastion service's counted refusals
+// whenever it is wired, and, while the feature is on, keeps the session and
+// auth event tables to their retention and closes sessions whose close report
+// was lost. The returned stop writes what is still counted before it returns.
+func startSSHTunnelSweeper(cfg config.AppConfig, sqlStore storage.PlatformStore, bastion *sshtunnel.Service) func() {
 	ctx, cancel := context.WithCancel(context.Background())
-	go sweeper.Run(ctx)
-	return cancel
+	var running sync.WaitGroup
+	if bastion != nil {
+		running.Go(func() { bastion.RunRefusalFlush(ctx, sshtunnel.DefaultRefusalFlushInterval) })
+	}
+	if sqlStore != nil && cfg.Features().Enabled(context.Background(), features.SSHBastion) {
+		sweeper := sshtunnel.NewSweeper(sshtunnel.NewPostgresStore(sqlStore.DB()), sshtunnel.DefaultSweepInterval, sshtunnel.DefaultRetention())
+		go sweeper.Run(ctx)
+	}
+	return func() {
+		cancel()
+		running.Wait()
+	}
 }
