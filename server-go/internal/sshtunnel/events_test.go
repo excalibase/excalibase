@@ -2,8 +2,9 @@ package sshtunnel
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"slices"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -11,41 +12,148 @@ import (
 
 const patience = 5 * time.Second
 
-func pollEvents(e *Events, after string, maxWait time.Duration) Batch {
-	return e.Wait(context.Background(), after, maxWait)
+// memLog is the closure log in memory: every record commits at once under the next transaction number,
+// so the watermark is the next number. The watermark with transactions still open is the database's
+// part and is tested against Postgres.
+type memLog struct {
+	mu        sync.Mutex
+	next      uint64
+	rows      []memClosure
+	reads     int
+	readErr   error
+	recordErr error
+	// failResyncs is how many resyncs fail before the database answers again.
+	failResyncs int
 }
 
+type memClosure struct {
+	xid    uint64
+	ids    []string
+	reason string
+	resync bool
+}
+
+func newMemLog() *memLog { return &memLog{next: 100} }
+
+func (m *memLog) RecordClosures(_ context.Context, ids []string, reason string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.recordErr != nil {
+		return m.recordErr
+	}
+	m.rows = append(m.rows, memClosure{xid: m.next, ids: slices.Clone(ids), reason: reason})
+	m.next++
+	return nil
+}
+
+func (m *memLog) RecordResync(ctx context.Context, reason string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.failResyncs > 0 {
+		m.failResyncs--
+		return errors.New("db down")
+	}
+	if m.failResyncs < 0 {
+		return errors.New("db down for good")
+	}
+	m.rows = append(m.rows, memClosure{xid: m.next, reason: reason, resync: true})
+	m.next++
+	return nil
+}
+
+func (m *memLog) ClosuresAfter(_ context.Context, after string) (Batch, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.reads++
+	if m.readErr != nil {
+		return Batch{}, m.readErr
+	}
+	from, err := strconv.ParseUint(after, 10, 64)
+	batch := Batch{Cursor: strconv.FormatUint(m.next, 10), Resync: err != nil || from > m.next}
+	for _, row := range m.rows {
+		if row.xid >= from && row.xid < m.next {
+			batch.Resync = batch.Resync || row.resync
+			batch.Close = append(batch.Close, row.ids...)
+		}
+	}
+	return batch, nil
+}
+
+func (m *memLog) reasons() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []string
+	for _, row := range m.rows {
+		out = append(out, row.reason)
+	}
+	return out
+}
+
+func (m *memLog) readCount() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.reads
+}
+
+func pollEvents(e *Events, after string, maxWait time.Duration) Batch {
+	batch, err := e.Wait(context.Background(), after, maxWait)
+	if err != nil {
+		panic(err)
+	}
+	return batch
+}
+
+func cursorNow(e *Events) string { return pollEvents(e, "", 0).Cursor }
+
 func TestEvents_AFirstPollHasNoBaselineSoItAsksForAFullRecheck(t *testing.T) {
-	e := NewEvents(8)
+	e := NewEvents(newMemLog(), time.Hour)
 	got := pollEvents(e, "", time.Hour)
-	if !got.Resync || got.Cursor == "" || len(got.Close) != 0 {
+	if !got.Resync || got.Cursor != "100" || len(got.Close) != 0 {
 		t.Fatalf("first poll %+v", got)
 	}
 }
 
-func TestEvents_APollWithTheCurrentCursorWaitsAndTimesOutEmpty(t *testing.T) {
-	e := NewEvents(8)
-	cursor := pollEvents(e, "", 0).Cursor
+func TestEvents_AClosureAlreadyRecordedIsAnsweredAtOnce(t *testing.T) {
+	log := newMemLog()
+	e := NewEvents(log, time.Hour)
+	cursor := cursorNow(e)
+	noErr(t, log.RecordClosures(context.Background(), []string{"sshs_a"}, "key_revoked"))
+	got := pollEvents(e, cursor, time.Hour)
+	if !slices.Equal(got.Close, []string{"sshs_a"}) || got.Resync || got.Cursor != "101" {
+		t.Fatalf("got %+v", got)
+	}
+	if again := pollEvents(e, got.Cursor, 10*time.Millisecond); len(again.Close) != 0 || again.Resync {
+		t.Fatalf("served twice: %+v", again)
+	}
+}
+
+func TestEvents_AnIdlePollTimesOutEmptyWithTheLatestCursor(t *testing.T) {
+	log := newMemLog()
+	e := NewEvents(log, 5*time.Millisecond)
+	cursor := cursorNow(e)
 	start := time.Now()
-	got := pollEvents(e, cursor, 30*time.Millisecond)
+	got := pollEvents(e, cursor, 40*time.Millisecond)
 	if got.Resync || len(got.Close) != 0 || got.Cursor != cursor {
 		t.Fatalf("idle poll %+v, cursor was %s", got, cursor)
 	}
-	if time.Since(start) < 25*time.Millisecond {
+	if time.Since(start) < 35*time.Millisecond {
 		t.Fatal("returned before the wait ended")
 	}
 }
 
-func TestEvents_APublishWakesAWaitingPollAtOnce(t *testing.T) {
-	e := NewEvents(8)
-	cursor := pollEvents(e, "", 0).Cursor
+// A hint wakes a waiting poll at once, long before its next look of its own.
+func TestEvents_AHintWakesAWaitingPollAtOnce(t *testing.T) {
+	log := newMemLog()
+	e := NewEvents(log, time.Hour)
+	cursor := cursorNow(e)
 	got := make(chan Batch, 1)
 	go func() { got <- pollEvents(e, cursor, time.Hour) }()
-	time.Sleep(20 * time.Millisecond)
-	e.Publish(1, []string{"sshs_a", "sshs_b"})
+	waitForReads(t, log, 2)
+	noErr(t, log.RecordClosures(context.Background(), []string{"sshs_a", "sshs_b"}, "key_revoked"))
+	e.Hint()
 	select {
 	case batch := <-got:
-		if !slices.Equal(batch.Close, []string{"sshs_a", "sshs_b"}) || batch.Resync || batch.Cursor == cursor {
+		if !slices.Equal(batch.Close, []string{"sshs_a", "sshs_b"}) || batch.Resync {
 			t.Fatalf("woken with %+v", batch)
 		}
 	case <-time.After(patience):
@@ -53,16 +161,37 @@ func TestEvents_APublishWakesAWaitingPollAtOnce(t *testing.T) {
 	}
 }
 
+// Correctness never rests on the notification: with no hint at all, the poll looks again on its own.
+func TestEvents_WithoutAHintAPollStillFindsTheClosureOnItsNextLook(t *testing.T) {
+	log := newMemLog()
+	e := NewEvents(log, 10*time.Millisecond)
+	cursor := cursorNow(e)
+	got := make(chan Batch, 1)
+	go func() { got <- pollEvents(e, cursor, time.Hour) }()
+	waitForReads(t, log, 2)
+	noErr(t, log.RecordClosures(context.Background(), []string{"sshs_a"}, "key_revoked"))
+	select {
+	case batch := <-got:
+		if !slices.Equal(batch.Close, []string{"sshs_a"}) {
+			t.Fatalf("got %+v", batch)
+		}
+	case <-time.After(patience):
+		t.Fatal("without a hint the closure was never found")
+	}
+}
+
 func TestEvents_EveryWaitingPollGetsTheClosures(t *testing.T) {
-	e := NewEvents(8)
-	cursor := pollEvents(e, "", 0).Cursor
+	log := newMemLog()
+	e := NewEvents(log, time.Hour)
+	cursor := cursorNow(e)
 	var wg sync.WaitGroup
 	results := make([]Batch, 3)
 	for i := range results {
 		wg.Go(func() { results[i] = pollEvents(e, cursor, time.Hour) })
 	}
-	time.Sleep(20 * time.Millisecond)
-	e.Publish(1, []string{"sshs_a"})
+	waitForReads(t, log, 4)
+	noErr(t, log.RecordClosures(context.Background(), []string{"sshs_a"}, "key_revoked"))
+	e.Hint()
 	wg.Wait()
 	for i, batch := range results {
 		if !slices.Equal(batch.Close, []string{"sshs_a"}) {
@@ -71,130 +200,58 @@ func TestEvents_EveryWaitingPollGetsTheClosures(t *testing.T) {
 	}
 }
 
-// A closure published between two polls is not lost: the next poll with the old cursor gets it.
-func TestEvents_AClosureBetweenTwoPollsIsServedToTheNextOne(t *testing.T) {
-	e := NewEvents(8)
-	cursor := pollEvents(e, "", 0).Cursor
-	e.Publish(1, []string{"sshs_a"})
-	e.Publish(1, []string{"sshs_a", "sshs_b"})
-	got := pollEvents(e, cursor, time.Hour)
-	if !slices.Equal(got.Close, []string{"sshs_a", "sshs_b"}) {
-		t.Fatalf("got %+v, want each id once", got)
-	}
-	if again := pollEvents(e, got.Cursor, 10*time.Millisecond); len(again.Close) != 0 {
-		t.Fatalf("served twice: %+v", again)
-	}
-}
-
-func TestEvents_APublishOfNothingWakesNobody(t *testing.T) {
-	e := NewEvents(8)
-	cursor := pollEvents(e, "", 0).Cursor
-	e.Publish(1, nil)
-	if got := pollEvents(e, cursor, 10*time.Millisecond); got.Resync || len(got.Close) != 0 {
-		t.Fatalf("a change that closed nothing woke a poll: %+v", got)
-	}
-}
-
-func TestEvents_ACursorOlderThanTheRingAsksForAFullRecheck(t *testing.T) {
-	e := NewEvents(2)
-	cursor := pollEvents(e, "", 0).Cursor
-	for i := range 5 {
-		e.Publish(uint64(i+1), []string{fmt.Sprintf("sshs_%d", i)})
-	}
-	if got := pollEvents(e, cursor, time.Hour); !got.Resync {
-		t.Fatalf("ring overran, got %+v", got)
-	}
-}
-
-func TestEvents_AGarbageCursorAsksForAFullRecheck(t *testing.T) {
-	e := NewEvents(8)
-	for _, cursor := range []string{"garbage", "x.y", "-1", "a1b2c3d4e5f6.7", "1.5", "1e3"} {
-		if got := pollEvents(e, cursor, time.Hour); !got.Resync || got.Cursor == cursor {
-			t.Errorf("cursor %q: %+v", cursor, got)
-		}
-	}
-}
-
-// A cursor ahead of this replica came from a replica that heard a change first: wait for it, do not resync.
-func TestEvents_ACursorAheadOfThisReplicaWaitsInsteadOfAskingForARecheck(t *testing.T) {
-	e := NewEvents(8)
-	start := time.Now()
-	got := pollEvents(e, "999", 30*time.Millisecond)
-	if got.Resync || len(got.Close) != 0 || time.Since(start) < 25*time.Millisecond {
-		t.Fatalf("got %+v after %v", got, time.Since(start))
-	}
-}
-
-// Two replicas hear the same changes under the same numbers, so a poll that moves between them
-// neither resyncs nor loses a closure.
+// Two replicas read the same log, so a poll that moves between them neither resyncs nor loses a closure.
 func TestEvents_APollMovingBetweenTwoReplicasNeitherResyncsNorLosesAClosure(t *testing.T) {
-	first, second := NewEvents(8), NewEvents(8)
-	first.Resync(10)
-	second.Resync(10)
-	cursor := pollEvents(first, "", 0).Cursor
-
-	first.Publish(11, []string{"sshs_a"})
-	second.Publish(11, nil)
+	log := newMemLog()
+	first, second := NewEvents(log, time.Hour), NewEvents(log, time.Hour)
+	cursor := cursorNow(first)
+	noErr(t, log.RecordClosures(context.Background(), []string{"sshs_a"}, "key_revoked"))
 	got := pollEvents(first, cursor, time.Hour)
 	if !slices.Equal(got.Close, []string{"sshs_a"}) || got.Resync {
 		t.Fatalf("first replica: %+v", got)
 	}
-	cursor = got.Cursor
-
-	moved := pollEvents(second, cursor, 20*time.Millisecond)
-	if moved.Resync || len(moved.Close) != 0 {
-		t.Fatalf("a poll moved to the second replica: %+v", moved)
-	}
-	cursor = moved.Cursor
-
-	first.Publish(12, nil)
-	second.Publish(12, []string{"sshs_b"})
-	got = pollEvents(second, cursor, time.Hour)
-	if !slices.Equal(got.Close, []string{"sshs_b"}) || got.Resync {
-		t.Fatalf("second replica: %+v", got)
-	}
-	if back := pollEvents(first, got.Cursor, 20*time.Millisecond); back.Resync || len(back.Close) != 0 {
-		t.Fatalf("a poll moved back to the first replica: %+v", back)
+	noErr(t, log.RecordClosures(context.Background(), []string{"sshs_b"}, "key_revoked"))
+	moved := pollEvents(second, got.Cursor, time.Hour)
+	if !slices.Equal(moved.Close, []string{"sshs_b"}) || moved.Resync {
+		t.Fatalf("second replica: %+v", moved)
 	}
 }
 
-func TestEvents_AResyncMakesEveryOlderCursorAskForAFullRecheck(t *testing.T) {
-	e := NewEvents(8)
-	e.Publish(4, []string{"sshs_a"})
-	cursor := pollEvents(e, "", 0).Cursor
-	e.Resync(5)
-	if got := pollEvents(e, cursor, time.Hour); !got.Resync || got.Cursor != "5" {
+func TestEvents_ARecordedResyncAsksEveryOlderCursorForAFullRecheck(t *testing.T) {
+	log := newMemLog()
+	e := NewEvents(log, time.Hour)
+	cursor := cursorNow(e)
+	noErr(t, log.RecordResync(context.Background(), "listening"))
+	got := pollEvents(e, cursor, time.Hour)
+	if !got.Resync || got.Cursor == cursor {
 		t.Fatalf("got %+v", got)
 	}
-	if got := pollEvents(e, "5", 10*time.Millisecond); got.Resync {
-		t.Fatalf("the cursor a resync hands out resynced again: %+v", got)
+	if next := pollEvents(e, got.Cursor, 10*time.Millisecond); next.Resync {
+		t.Fatalf("the cursor a resync hands out resynced again: %+v", next)
 	}
 }
 
-func TestEvents_AResyncWakesAWaitingPoll(t *testing.T) {
-	e := NewEvents(8)
-	cursor := pollEvents(e, "", 0).Cursor
-	got := make(chan Batch, 1)
-	go func() { got <- pollEvents(e, cursor, time.Hour) }()
-	time.Sleep(20 * time.Millisecond)
-	e.Resync(1)
-	select {
-	case batch := <-got:
-		if !batch.Resync {
-			t.Fatalf("woken with %+v", batch)
-		}
-	case <-time.After(patience):
-		t.Fatal("the poll was not woken")
+// A database that cannot answer is an error, never an invented cursor.
+func TestEvents_AReadThatFailsIsAnErrorNotACursor(t *testing.T) {
+	log := newMemLog()
+	log.readErr = errors.New("db down")
+	batch, err := NewEvents(log, time.Hour).Wait(context.Background(), "100", time.Hour)
+	if err == nil || batch.Cursor != "" {
+		t.Fatalf("got %+v, %v", batch, err)
 	}
 }
 
 func TestEvents_ACancelledPollReturnsAtOnceWithItsCursor(t *testing.T) {
-	e := NewEvents(8)
-	cursor := pollEvents(e, "", 0).Cursor
+	log := newMemLog()
+	e := NewEvents(log, time.Hour)
+	cursor := cursorNow(e)
 	ctx, cancel := context.WithCancel(context.Background())
 	got := make(chan Batch, 1)
-	go func() { got <- e.Wait(ctx, cursor, time.Hour) }()
-	time.Sleep(20 * time.Millisecond)
+	go func() {
+		batch, _ := e.Wait(ctx, cursor, time.Hour)
+		got <- batch
+	}()
+	waitForReads(t, log, 2)
 	cancel()
 	select {
 	case batch := <-got:
@@ -206,11 +263,21 @@ func TestEvents_ACancelledPollReturnsAtOnceWithItsCursor(t *testing.T) {
 	}
 }
 
-func TestEvents_ARingOfNothingStillWorks(t *testing.T) {
-	e := NewEvents(0)
-	cursor := pollEvents(e, "", 0).Cursor
-	e.Publish(1, []string{"sshs_a"})
-	if got := pollEvents(e, cursor, time.Hour); !slices.Equal(got.Close, []string{"sshs_a"}) {
-		t.Fatalf("got %+v", got)
+// waitForReads waits until the log was read n times: the poll has looked and is waiting.
+func waitForReads(t *testing.T, log *memLog, n int) {
+	t.Helper()
+	deadline := time.Now().Add(patience)
+	for log.readCount() < n {
+		if time.Now().After(deadline) {
+			t.Fatalf("the log was read %d times, want %d", log.readCount(), n)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func noErr(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
 	}
 }

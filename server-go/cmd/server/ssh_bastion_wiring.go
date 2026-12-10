@@ -29,13 +29,14 @@ type sshBastionStores interface {
 // counted refusals a background loop writes.
 type sshBastionParts struct {
 	handler *handler.SSHBastionHandler
-	service *sshtunnel.Service
-	events  *sshtunnel.Events
+	service  *sshtunnel.Service
+	events   *sshtunnel.Events
+	closures *sshtunnel.PostgresStore
 }
 
 const (
-	// sshEventRingSize is how many pushed closures a replica remembers for a poll that is late.
-	sshEventRingSize = 256
+	// sshEventsRequery is how often a waiting long-poll reads the closure log again without a notification.
+	sshEventsRequery = time.Second
 	// sshEventsMaxWait is the longest the long-poll is held; shorter than any proxy's idle timeout.
 	sshEventsMaxWait = 25 * time.Second
 )
@@ -66,13 +67,14 @@ func newSSHBastion(cfg config.AppConfig, sqlStore storage.PlatformStore, instanc
 		log.Printf("ERROR: ssh bastion: %v", err)
 		return sshBastionParts{}
 	}
-	svc, err := sshtunnel.NewService(authorizer, facts, counter, sshtunnel.NewPostgresStore(stores.DB()), sshtunnel.DefaultConfig())
+	store := sshtunnel.NewPostgresStore(stores.DB())
+	svc, err := sshtunnel.NewService(authorizer, facts, counter, store, sshtunnel.DefaultConfig())
 	if err != nil {
 		log.Printf("ERROR: ssh bastion: %v", err)
 		return sshBastionParts{}
 	}
-	events := sshtunnel.NewEvents(sshEventRingSize)
-	return sshBastionParts{handler: handler.NewSSHBastionHandler(svc).WithEvents(events, sshEventsMaxWait), service: svc, events: events}
+	events := sshtunnel.NewEvents(store, sshEventsRequery)
+	return sshBastionParts{handler: handler.NewSSHBastionHandler(svc).WithEvents(events, sshEventsMaxWait), service: svc, events: events, closures: store}
 }
 
 // mountSSHBastionRoutes serves the bastion's calls while sshbastion is on, to
@@ -122,7 +124,7 @@ func noop() {
 // runs only while sshbastion is on and the bastion is wired; if the listener
 // cannot start, the periodic recheck still closes tunnels, only later.
 func startSSHTunnelPusher(cfg config.AppConfig, bastion sshBastionParts) func() {
-	if bastion.service == nil || bastion.events == nil || cfg.PlatformDBURL == "" || listenerConnections(cfg) == 0 {
+	if bastion.service == nil || bastion.events == nil || bastion.closures == nil || cfg.PlatformDBURL == "" || listenerConnections(cfg) == 0 {
 		return noop
 	}
 	listener := sshtunnel.NewListener(cfg.PlatformDBURL)
@@ -130,7 +132,7 @@ func startSSHTunnelPusher(cfg config.AppConfig, bastion sshBastionParts) func() 
 	var running sync.WaitGroup
 	running.Go(func() {
 		// Serve waits for the database; stopping closes the listener, which ends the wait.
-		if err := sshtunnel.NewPusher(bastion.service, bastion.events, log.Printf).Serve(ctx, listener); err != nil {
+		if err := sshtunnel.NewPusher(bastion.service, bastion.closures, bastion.events, log.Printf).Serve(ctx, listener); err != nil {
 			log.Printf("WARN: ssh tunnel push is off, tunnels close on the periodic recheck: %v", err)
 		}
 	})

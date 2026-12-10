@@ -26,18 +26,16 @@ const (
 	KindAllowListChanged TriggerKind = "allow_list_changed"
 	KindProjectChanged   TriggerKind = "project_changed"
 	KindBanChanged       TriggerKind = "ban_changed"
-	// KindNumberDrawn announces a number a replica drew for itself (a resync, or a late closure
-	// sent again), so every replica's cursor moves past it in commit order. It names no change.
-	KindNumberDrawn TriggerKind = "number_drawn"
+	// KindClosureAdded says a closure was recorded for the long-poll; its subject is the row id.
+	// It only wakes waiting polls early; it names no change to look at.
+	KindClosureAdded TriggerKind = "closure_added"
 )
 
 // Trigger is one change. Subject is the id the kind names: a key id, a user
-// id, the id of the user who owns a suspended org, or a project id. Seq is the
-// change's number from the database sequence, the same on every replica.
+// id, the id of the user who owns a suspended org, or a project id.
 type Trigger struct {
 	Kind    TriggerKind
 	Subject string
-	Seq     uint64
 }
 
 var errBadTrigger = errors.New("ssh tunnel trigger: not a change this server knows")
@@ -45,7 +43,6 @@ var errBadTrigger = errors.New("ssh tunnel trigger: not a change this server kno
 type triggerPayload struct {
 	Kind    string `json:"kind"`
 	Subject string `json:"subject"`
-	Seq     uint64 `json:"seq"`
 }
 
 // ParseTrigger reads one notification payload, refusing anything it cannot act on.
@@ -57,19 +54,10 @@ func ParseTrigger(payload string) (Trigger, error) {
 		return Trigger{}, fmt.Errorf("%w: %v", errBadTrigger, err)
 	}
 	kind := TriggerKind(raw.Kind)
-	if raw.Seq == 0 {
+	if _, known := scopeOf(kind, "x"); (!known && kind != KindClosureAdded) || raw.Subject == "" {
 		return Trigger{}, errBadTrigger
 	}
-	if kind == KindNumberDrawn {
-		if raw.Subject != "" {
-			return Trigger{}, errBadTrigger
-		}
-		return Trigger{Kind: kind, Seq: raw.Seq}, nil
-	}
-	if _, known := scopeOf(kind, "x"); !known || raw.Subject == "" {
-		return Trigger{}, errBadTrigger
-	}
-	return Trigger{Kind: kind, Subject: raw.Subject, Seq: raw.Seq}, nil
+	return Trigger{Kind: kind, Subject: raw.Subject}, nil
 }
 
 // Scope is the live sessions a change can have affected. Every field narrows;

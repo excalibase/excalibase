@@ -7,82 +7,84 @@ import (
 	"github.com/lib/pq"
 )
 
-// The wait between draws of a number while the database cannot hand one out
-// starts at drawBackoff and doubles up to drawBackoffMax.
+// The wait between tries to record a resync while the database is away starts
+// at resyncBackoff and doubles up to resyncBackoffMax.
 const (
-	drawBackoff    = 50 * time.Millisecond
-	drawBackoffMax = 2 * time.Second
+	resyncBackoff    = 50 * time.Millisecond
+	resyncBackoffMax = 2 * time.Second
+)
+
+// Reasons a resync is recorded for.
+const (
+	resyncListening   = "listening"
+	resyncReconnected = "listener reconnected"
+	resyncPushFailed  = "push failed"
 )
 
 // pushService looks at the sessions a change can have affected.
 type pushService interface {
-	Push(ctx context.Context, scope Scope) ([]string, error)
-	// NextEventSeq draws a number from the sequence the triggers number changes
-	// by and announces it to every replica.
-	NextEventSeq(ctx context.Context) (uint64, error)
+	Push(ctx context.Context, scope Scope, reason string) ([]string, error)
 }
 
-// Pusher turns database notifications into closures for the long-poll. Each
-// replica runs one over the notifications it listens to, so a change made
-// through any replica is looked at by this one.
+// closureLog records, in the platform database, that every poll must recheck.
+type closureLog interface {
+	RecordResync(ctx context.Context, reason string) error
+}
+
+// Pusher turns database notifications into recorded closures: the push
+// records what it closes. Each replica
+// runs one over the notifications it listens to, so a change made through any
+// replica is looked at by this one; what it records any replica serves.
 type Pusher struct {
 	svc    pushService
+	log    closureLog
 	events *Events
 	logf   func(format string, args ...any)
 }
 
-// NewPusher pushes what svc closes to events.
-func NewPusher(svc pushService, events *Events, logf func(format string, args ...any)) *Pusher {
-	return &Pusher{svc: svc, events: events, logf: logf}
+// NewPusher pushes through svc, records resyncs in log and wakes the polls waiting on events.
+func NewPusher(svc pushService, log closureLog, events *Events, logf func(format string, args ...any)) *Pusher {
+	return &Pusher{svc: svc, log: log, events: events, logf: logf}
 }
 
-// Serve listens, then asks every poll from before the listening for a full
-// recheck, because a change made while the listener was still connecting was
-// never delivered and the listener reports only a reconnect, not its first
-// connection. It then handles notifications until ctx ends or the listener is
-// closed. Listen waits for the database; closing the listener ends the wait.
+// Serve listens, then records a resync, because a change made while the
+// listener was still connecting was never delivered and the listener reports
+// only a reconnect, not its first connection. It then handles notifications
+// until ctx ends or the listener is closed. Listen waits for the database;
+// closing the listener ends the wait.
 func (p *Pusher) Serve(ctx context.Context, listener *pq.Listener) error {
 	if err := Listen(listener); err != nil {
 		return err
 	}
-	p.Resync(ctx)
+	p.Resync(ctx, resyncListening)
 	p.Run(ctx, listener.NotificationChannel())
 	return nil
 }
 
-// Resync tells every poll holding an earlier cursor to recheck all its tunnels.
-// The new cursor is a number the database drew and announced, newer than any
-// change. It is never made up: a made-up number can later be drawn for a real
-// change, which a poll holding it would then skip. While the database cannot
-// answer, the resync waits; the periodic recheck covers the wait.
-func (p *Pusher) Resync(ctx context.Context) {
-	if seq, ok := p.draw(ctx); ok {
-		p.events.Resync(seq)
-	}
-}
-
-// draw asks the database for a fresh number until it answers or ctx ends.
-func (p *Pusher) draw(ctx context.Context) (uint64, bool) {
-	wait := drawBackoff
+// Resync records that every poll must recheck all its tunnels. While the
+// database cannot take it, it tries again until ctx ends; the periodic
+// recheck covers the wait.
+func (p *Pusher) Resync(ctx context.Context, reason string) {
+	wait := resyncBackoff
 	for {
-		seq, err := p.svc.NextEventSeq(ctx)
+		err := p.log.RecordResync(ctx, reason)
 		if err == nil {
-			return seq, true
+			return
 		}
-		p.logf("ssh tunnel push: no event number yet, retrying: %v", err)
+		p.logf("ssh tunnel push: resync not recorded yet, retrying: %v", err)
 		select {
 		case <-ctx.Done():
-			return 0, false
+			return
 		case <-time.After(wait):
 		}
-		wait = min(wait*2, drawBackoffMax)
+		wait = min(wait*2, resyncBackoffMax)
 	}
 }
 
 // Run handles notifications until the feed ends or ctx does. A nil
 // notification is the listener's sign that its connection was lost and
-// remade: notifications may have been missed, so every poll is told to
-// recheck. So is a push that failed; the 30 s recheck is the floor under both.
+// remade: notifications may have been missed, so a resync is recorded. So it
+// is for a push that failed; the 30 s recheck is the floor under both.
 func (p *Pusher) Run(ctx context.Context, feed <-chan *pq.Notification) {
 	for {
 		select {
@@ -99,7 +101,7 @@ func (p *Pusher) Run(ctx context.Context, feed <-chan *pq.Notification) {
 
 func (p *Pusher) handle(ctx context.Context, note *pq.Notification) {
 	if note == nil {
-		p.Resync(ctx)
+		p.Resync(ctx, resyncReconnected)
 		return
 	}
 	trigger, err := ParseTrigger(note.Extra)
@@ -107,28 +109,12 @@ func (p *Pusher) handle(ctx context.Context, note *pq.Notification) {
 		p.logf("ssh tunnel push: skipped a notification: %v", err)
 		return
 	}
-	if trigger.Kind == KindNumberDrawn {
-		p.events.Publish(trigger.Seq, nil)
+	if trigger.Kind == KindClosureAdded {
+		p.events.Hint()
 		return
 	}
-	ids, err := p.svc.Push(ctx, trigger.Scope())
-	if err != nil {
+	if _, err := p.svc.Push(ctx, trigger.Scope(), string(trigger.Kind)); err != nil {
 		p.logf("ssh tunnel push: %s: %v", trigger.Kind, err)
-		p.Resync(ctx)
-		return
-	}
-	late := trigger.Seq <= p.events.Seq()
-	p.events.Publish(trigger.Seq, ids)
-	if late && len(ids) > 0 {
-		// Numbers are drawn before commit and notices arrive in commit order, so a change numbered at
-		// or below one already handled can be behind a poll's cursor: send it again under a fresh number.
-		p.republish(ctx, ids)
-	}
-}
-
-// republish sends closures again under a number newer than every cursor out.
-func (p *Pusher) republish(ctx context.Context, ids []string) {
-	if seq, ok := p.draw(ctx); ok {
-		p.events.Publish(seq, ids)
+		p.Resync(ctx, resyncPushFailed)
 	}
 }

@@ -6,10 +6,36 @@
 -- old-binary-safe: a transaction-local timeout for this file only; fails fast instead of queueing behind a long write
 SET LOCAL lock_timeout = '10s';
 
--- Every notification carries a number from this sequence, the same on every replica, so a long-poll
--- cursor stays valid when the poll lands on another replica.
--- old-binary-safe: a new sequence only the notify function draws from
-CREATE SEQUENCE IF NOT EXISTS ssh_tunnel_event_seq;
+-- Closures a replica decided, kept for the bastion's long-poll. Any replica answers a poll from this
+-- table, so the answer does not depend on which replica heard which notification. A poll gets the
+-- rows whose transaction is below the snapshot's xmin: every transaction that could still add a row
+-- there has finished, so the set below xmin never grows and a cursor at xmin never skips a row.
+-- old-binary-safe: a new table only the new binary reads and writes
+CREATE TABLE IF NOT EXISTS ssh_tunnel_closures (
+    id          bigserial PRIMARY KEY,
+    session_ids text[] NOT NULL,
+    reason      text NOT NULL,
+    resync      boolean NOT NULL DEFAULT false,
+    created_xid xid8 NOT NULL DEFAULT pg_current_xact_id(),
+    created_at  timestamptz NOT NULL DEFAULT now()
+);
+
+-- old-binary-safe: a new index on a new table, which holds no rows yet
+CREATE INDEX IF NOT EXISTS idx_ssh_tunnel_closures_xid ON ssh_tunnel_closures (created_xid);
+
+-- old-binary-safe: a new index on a new table, which holds no rows yet
+CREATE INDEX IF NOT EXISTS idx_ssh_tunnel_closures_created ON ssh_tunnel_closures (created_at);
+
+-- The highest transaction whose closures the sweeper has removed: a cursor at or below it may have
+-- missed a removed row, so its poll is told to recheck all its tunnels.
+-- old-binary-safe: a new one-row table only the new binary reads and writes
+CREATE TABLE IF NOT EXISTS ssh_tunnel_closure_horizon (
+    only_row       boolean PRIMARY KEY DEFAULT true CHECK (only_row),
+    pruned_through xid8 NOT NULL DEFAULT '0'
+);
+
+-- old-binary-safe: seeds the new one-row table; a re-run inserts nothing
+INSERT INTO ssh_tunnel_closure_horizon DEFAULT VALUES ON CONFLICT (only_row) DO NOTHING;
 
 -- The push query reads the recently closed rows through this index; open rows use the existing partial index.
 -- Plain, not CONCURRENTLY: ssh_tunnel_sessions came with the sshbastion flag off, so it holds no live history yet.
@@ -26,23 +52,19 @@ BEGIN
     ELSE
         changed := to_jsonb(NEW);
     END IF;
-    PERFORM pg_notify('ssh_tunnel_events', jsonb_build_object('kind', TG_ARGV[0], 'subject', changed ->> TG_ARGV[1], 'seq', nextval('ssh_tunnel_event_seq'))::text);
+    PERFORM pg_notify('ssh_tunnel_events', jsonb_build_object('kind', TG_ARGV[0], 'subject', changed ->> TG_ARGV[1])::text);
     RETURN NULL;
 END;
 $$ LANGUAGE plpgsql;
 
--- A replica draws its own number for a resync or a late closure sent again. The number is announced
--- like a change, so every replica's cursor passes it in commit order and a poll carrying it to another
--- replica is measured against the same history.
--- old-binary-safe: a function only the new binary calls; it draws a number and only sends a notification
-CREATE OR REPLACE FUNCTION ssh_tunnel_draw_seq() RETURNS bigint AS $$
-DECLARE
-    drawn bigint := nextval('ssh_tunnel_event_seq');
-BEGIN
-    PERFORM pg_notify('ssh_tunnel_events', jsonb_build_object('kind', 'number_drawn', 'seq', drawn)::text);
-    RETURN drawn;
-END;
-$$ LANGUAGE plpgsql;
+-- A recorded closure wakes the long-polls on every replica at once. Only a hint: polls also look
+-- again on their own every second, so a lost notification only delays.
+-- old-binary-safe: drops only the trigger this file creates again, so a re-run is idempotent
+DROP TRIGGER IF EXISTS ssh_tunnel_closure_added ON ssh_tunnel_closures;
+-- old-binary-safe: an AFTER trigger on a new table that only sends a notification
+CREATE TRIGGER ssh_tunnel_closure_added AFTER INSERT ON ssh_tunnel_closures
+    FOR EACH ROW
+    EXECUTE FUNCTION ssh_tunnel_notify('closure_added', 'id');
 
 -- a revoke or a new expiry
 -- old-binary-safe: drops only the trigger this file creates again, so a re-run is idempotent

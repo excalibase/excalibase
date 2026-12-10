@@ -23,7 +23,7 @@ func newPushRig(t *testing.T) *pushRig {
 
 func (p *pushRig) push(t *testing.T, trigger Trigger) []string {
 	t.Helper()
-	ids, err := p.svc.Push(context.Background(), trigger.Scope())
+	ids, err := p.svc.Push(context.Background(), trigger.Scope(), string(trigger.Kind))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,27 +140,30 @@ func TestPush_ASessionWhoseFactsCannotBeReadIsKept(t *testing.T) {
 func TestPush_AStoreThatCannotBeReadIsAnErrorTheCallerCanCount(t *testing.T) {
 	p := newPushRig(t)
 	p.store.failRead = true
-	if _, err := p.svc.Push(context.Background(), Scope{KeyID: keyX}); err == nil {
+	if _, err := p.svc.Push(context.Background(), Scope{KeyID: keyX}, "test"); err == nil {
 		t.Fatal("a failed read was swallowed")
 	}
 }
 
 func TestPush_EveryScopeEverAskedForNamesSomething(t *testing.T) {
 	p := newPushRig(t)
-	if _, err := p.svc.Push(context.Background(), Scope{}); err == nil {
+	if _, err := p.svc.Push(context.Background(), Scope{}, "test"); err == nil {
 		t.Fatal("an empty scope would recheck nothing, or everything; it must be refused")
 	}
 }
 
-// Every replica hears the change and each answers its own long-poll: the one that looks second finds the
-// sessions already closed by the first, and still has to hand them to the bastion polling it.
-func TestPush_ASessionAnotherReplicaJustClosedIsStillPushed(t *testing.T) {
+// Every replica hears the change; the closure is recorded once, by the one that closed it, and every
+// replica's long-poll serves it from there. The one that looks second closes and records nothing.
+func TestPush_ASessionAnotherReplicaJustClosedIsRecordedOnce(t *testing.T) {
 	p := newPushRig(t)
 	p.decider.refuseFrom(keyX, projectP, domain.SSHDenyForbidden)
 	first := p.push(t, Trigger{Kind: KindKeyRevoked, Subject: keyX})
 	second := p.push(t, Trigger{Kind: KindKeyRevoked, Subject: keyX})
-	if !slices.Equal(first, []string{p.xOnP}) || !slices.Equal(second, first) {
+	if !slices.Equal(first, []string{p.xOnP}) || len(second) != 0 {
 		t.Fatalf("first %v, second %v", first, second)
+	}
+	if !slices.Equal(p.store.recorded, []string{string(KindKeyRevoked)}) {
+		t.Fatalf("recorded %v", p.store.recorded)
 	}
 	if got := p.store.closes[p.xOnP].Reason; got == "" || got == "closed" {
 		t.Fatalf("the second look overwrote the first close reason: %q", got)
@@ -181,11 +184,11 @@ func TestPush_ASessionTheBastionClosedItselfIsNotPushed(t *testing.T) {
 func TestPush_AStoreThatCannotCloseOrMarkIsAnErrorTheCallerCanCount(t *testing.T) {
 	p := newPushRig(t)
 	p.store.failClose = true
-	if _, err := p.svc.Push(context.Background(), Scope{KeyID: keyX}); err == nil {
+	if _, err := p.svc.Push(context.Background(), Scope{KeyID: keyX}, "test"); err == nil {
 		t.Fatal("a failed close was swallowed")
 	}
 	p.store.failClose, p.store.failMark = false, true
-	if _, err := p.svc.Push(context.Background(), Scope{KeyID: keyX}); err == nil {
+	if _, err := p.svc.Push(context.Background(), Scope{KeyID: keyX}, "test"); err == nil {
 		t.Fatal("a failed mark was swallowed")
 	}
 }

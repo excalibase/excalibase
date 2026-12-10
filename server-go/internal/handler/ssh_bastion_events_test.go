@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -18,11 +19,12 @@ type fakeEvents struct {
 	after   string
 	maxWait time.Duration
 	answer  sshtunnel.Batch
+	err     error
 }
 
-func (f *fakeEvents) Wait(_ context.Context, after string, maxWait time.Duration) sshtunnel.Batch {
+func (f *fakeEvents) Wait(_ context.Context, after string, maxWait time.Duration) (sshtunnel.Batch, error) {
 	f.after, f.maxWait = after, maxWait
-	return f.answer
+	return f.answer, f.err
 }
 
 func getEvents(t *testing.T, events *fakeEvents, target string, user bool, perms ...string) *httptest.ResponseRecorder {
@@ -109,5 +111,14 @@ func TestSSHBastionEvents_IsNotMountedWithoutAnEventSource(t *testing.T) {
 	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, SSHBastionEventsPath, nil))
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("%d", rec.Code)
+	}
+}
+
+// A closure log that cannot be read is a plain 503 the bastion retries, with nothing of the cause.
+func TestSSHBastionEvents_AnUnreadableLogIsAPlainServiceUnavailable(t *testing.T) {
+	events := &fakeEvents{err: errors.New("pq: relation ssh_tunnel_closures does not exist")}
+	rec := getEvents(t, events, SSHBastionEventsPath+"?after=100", true, bastionCapRecheck)
+	if rec.Code != http.StatusServiceUnavailable || strings.Contains(rec.Body.String(), "ssh_tunnel_closures") || strings.Contains(rec.Body.String(), "cursor") {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
 }

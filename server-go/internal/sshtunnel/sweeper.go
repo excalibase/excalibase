@@ -48,8 +48,8 @@ func (s *Sweeper) sweep(ctx context.Context) {
 		log.Printf("ERROR: ssh tunnel sweep: %v", err)
 		return
 	}
-	if purged.Sessions+purged.Events+purged.Lost > 0 {
-		log.Printf("ssh tunnel sweep: %d sessions and %d auth events past retention removed, %d lost sessions closed",
-			purged.Sessions, purged.Events, purged.Lost)
+	if purged.Sessions+purged.Events+purged.Closures+purged.Lost > 0 {
+		log.Printf("ssh tunnel sweep: %d sessions, %d auth events and %d pushed closures past retention removed, %d lost sessions closed",
+			purged.Sessions, purged.Events, purged.Closures, purged.Lost)
 	}
 }

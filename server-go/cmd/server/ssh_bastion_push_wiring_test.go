@@ -25,17 +25,20 @@ func TestListenerConnections_AreCountedOnlyWhileSSHBastionIsOn(t *testing.T) {
 
 // With the flag off, or the bastion not wired, nothing listens and the stop is safe to call.
 func TestStartSSHTunnelPusher_DoesNothingUnlessWired(t *testing.T) {
-	events := sshtunnel.NewEvents(1)
+	closures := sshtunnel.NewPostgresStore(nil)
+	events := sshtunnel.NewEvents(closures, time.Second)
+	wired := sshBastionParts{service: &sshtunnel.Service{}, events: events, closures: closures}
 	off := sshOn()
 	off.DarkFeatures = nil
 	for name, tc := range map[string]struct {
 		cfg   config.AppConfig
 		parts sshBastionParts
 	}{
-		"flag off":    {off, sshBastionParts{service: &sshtunnel.Service{}, events: events}},
+		"flag off":    {off, wired},
 		"not wired":   {sshOn(), sshBastionParts{}},
-		"no events":   {sshOn(), sshBastionParts{service: &sshtunnel.Service{}}},
-		"no database": {config.AppConfig{ProvisionerMode: "k8s", DarkFeatures: []features.Feature{features.SSHBastion}}, sshBastionParts{service: &sshtunnel.Service{}, events: events}},
+		"no events":   {sshOn(), sshBastionParts{service: &sshtunnel.Service{}, closures: closures}},
+		"no log":      {sshOn(), sshBastionParts{service: &sshtunnel.Service{}, events: events}},
+		"no database": {config.AppConfig{ProvisionerMode: "k8s", DarkFeatures: []features.Feature{features.SSHBastion}}, wired},
 	} {
 		t.Run(name, func(t *testing.T) { startSSHTunnelPusher(tc.cfg, tc.parts)() })
 	}
@@ -48,7 +51,8 @@ func TestStartSSHTunnelPusher_StartsAndStopsEvenWhileTheDatabaseIsAway(t *testin
 	cfg.PlatformDBURL = "postgres://nobody@127.0.0.1:1/none?sslmode=disable&connect_timeout=1"
 	stopped := make(chan struct{})
 	go func() {
-		startSSHTunnelPusher(cfg, sshBastionParts{service: &sshtunnel.Service{}, events: sshtunnel.NewEvents(1)})()
+		closures := sshtunnel.NewPostgresStore(nil)
+		startSSHTunnelPusher(cfg, sshBastionParts{service: &sshtunnel.Service{}, events: sshtunnel.NewEvents(closures, time.Second), closures: closures})()
 		close(stopped)
 	}()
 	select {

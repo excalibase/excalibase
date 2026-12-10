@@ -208,8 +208,3 @@ func validAddress(text string) bool {
 	addr, err := netip.ParseAddr(text)
 	return err == nil && addr.Zone() == ""
 }
-
-// NextEventSeq draws the next number of the change sequence.
-func (s *Service) NextEventSeq(ctx context.Context) (uint64, error) {
-	return s.store.NextEventSeq(ctx)
-}

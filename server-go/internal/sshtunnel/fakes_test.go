@@ -95,7 +95,8 @@ type memStore struct {
 	owners map[string]string
 	// scopes records every scope asked for.
 	scopes   []Scope
-	eventSeq uint64
+	// recorded is the reason of every closure recorded for the long-poll.
+	recorded []string
 }
 
 func newMemStore() *memStore {
@@ -125,13 +126,6 @@ func (m *memStore) Sessions(_ context.Context, ids []string) ([]SessionState, er
 		}
 	}
 	return out, nil
-}
-
-func (m *memStore) NextEventSeq(context.Context) (uint64, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.eventSeq++
-	return m.eventSeq, nil
 }
 
 func (m *memStore) OpenSessionsIn(_ context.Context, scope Scope) ([]SessionState, error) {
@@ -176,6 +170,28 @@ func (m *memStore) CloseSessions(_ context.Context, closes []Close) error {
 		}
 	}
 	return nil
+}
+
+func (m *memStore) CloseAndRecord(_ context.Context, closes []Close, reason string) ([]string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.failClose {
+		return nil, errStoreDown
+	}
+	var closed []string
+	for _, c := range closes {
+		s, ok := m.sessions[c.SessionID]
+		if !ok || s.Closed {
+			continue
+		}
+		s.Closed = true
+		m.closes[c.SessionID] = c
+		closed = append(closed, c.SessionID)
+	}
+	if len(closed) > 0 {
+		m.recorded = append(m.recorded, reason)
+	}
+	return closed, nil
 }
 
 func (m *memStore) RecordAuthEvents(_ context.Context, events []AuthEvent, perMinute int) (int, error) {

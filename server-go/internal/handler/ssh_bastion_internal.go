@@ -48,7 +48,7 @@ type sshBastion interface {
 
 // sshEventSource holds a poll until a closure is pushed or the wait ends.
 type sshEventSource interface {
-	Wait(ctx context.Context, after string, maxWait time.Duration) sshtunnel.Batch
+	Wait(ctx context.Context, after string, maxWait time.Duration) (sshtunnel.Batch, error)
 }
 
 // maxCursorBytes bounds the cursor a poll names.
@@ -163,7 +163,12 @@ func (h *SSHBastionHandler) pollEvents(w http.ResponseWriter, r *http.Request) {
 		writeRawJSON(w, http.StatusBadRequest, errBodyBastionCall)
 		return
 	}
-	batch := h.events.Wait(r.Context(), after, h.waitFor(r.URL.Query().Get("wait")))
+	batch, err := h.events.Wait(r.Context(), after, h.waitFor(r.URL.Query().Get("wait")))
+	if err != nil {
+		log.Printf("WARN: ssh bastion events: %v", err)
+		writeRawJSON(w, http.StatusServiceUnavailable, errBodyBastionOffline)
+		return
+	}
 	if batch.Close == nil {
 		batch.Close = []string{}
 	}

@@ -17,31 +17,22 @@ type scopeService struct {
 	scopes []Scope
 	answer map[Scope][]string
 	err    error
-	seqErr error
-	// seqFailures is how many draws fail before the database answers again.
-	seqFailures int
-	next        uint64
+	// log, when set, records what the push closes, as the store does in the closing transaction.
+	log *memLog
 }
 
-func (s *scopeService) Push(_ context.Context, scope Scope) ([]string, error) {
+func (s *scopeService) Push(ctx context.Context, scope Scope, reason string) ([]string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.scopes = append(s.scopes, scope)
-	return s.answer[scope], s.err
-}
-
-func (s *scopeService) NextEventSeq(context.Context) (uint64, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.seqErr != nil {
-		return 0, s.seqErr
+	if s.err != nil {
+		return nil, s.err
 	}
-	if s.seqFailures > 0 {
-		s.seqFailures--
-		return 0, errors.New("db down")
+	ids := s.answer[scope]
+	if len(ids) > 0 && s.log != nil {
+		return ids, s.log.RecordClosures(ctx, ids, reason)
 	}
-	s.next++
-	return 1000 + s.next, nil
+	return ids, nil
 }
 
 func (s *scopeService) asked() []Scope {
@@ -54,8 +45,12 @@ func notification(payload string) *pq.Notification {
 	return &pq.Notification{Channel: NotifyChannel, Extra: payload}
 }
 
+func quietLog(string, ...any) {
+	// the tests read what was recorded, not what was logged
+}
+
 // runPusher feeds the notifications in and waits for the loop to drain them.
-func runPusher(t *testing.T, svc pushService, events *Events, notes ...*pq.Notification) {
+func runPusher(t *testing.T, svc pushService, log *memLog, events *Events, notes ...*pq.Notification) {
 	t.Helper()
 	feed := make(chan *pq.Notification, len(notes))
 	for _, n := range notes {
@@ -64,7 +59,7 @@ func runPusher(t *testing.T, svc pushService, events *Events, notes ...*pq.Notif
 	close(feed)
 	done := make(chan struct{})
 	go func() {
-		NewPusher(svc, events, func(string, ...any) {}).Run(context.Background(), feed)
+		NewPusher(svc, log, events, quietLog).Run(context.Background(), feed)
 		close(done)
 	}()
 	select {
@@ -74,164 +69,132 @@ func runPusher(t *testing.T, svc pushService, events *Events, notes ...*pq.Notif
 	}
 }
 
-func TestPusher_ANotificationBecomesAPushThatWakesThePolls(t *testing.T) {
-	events := NewEvents(8)
-	cursor := pollEvents(events, "", 0).Cursor
-	svc := &scopeService{answer: map[Scope][]string{{KeyID: keyX}: {"sshs_a"}}}
-	runPusher(t, svc, events, notification(`{"kind":"key_revoked","subject":"`+keyX+`","seq":7}`))
+func TestPusher_ANotificationBecomesARecordedClosureEveryPollGets(t *testing.T) {
+	log := newMemLog()
+	events := NewEvents(log, time.Hour)
+	cursor := cursorNow(events)
+	svc := &scopeService{answer: map[Scope][]string{{KeyID: keyX}: {"sshs_a"}}, log: log}
+	runPusher(t, svc, log, events, notification(`{"kind":"key_revoked","subject":"`+keyX+`"}`))
 	if got := svc.asked(); !slices.Equal(got, []Scope{{KeyID: keyX}}) {
 		t.Fatalf("asked %v", got)
 	}
-	if got := pollEvents(events, cursor, time.Hour); !slices.Equal(got.Close, []string{"sshs_a"}) {
-		t.Fatalf("poll got %+v", got)
+	if got := log.reasons(); !slices.Equal(got, []string{"key_revoked"}) {
+		t.Fatalf("recorded %v", got)
+	}
+	if got := pollEvents(NewEvents(log, time.Hour), cursor, time.Hour); !slices.Equal(got.Close, []string{"sshs_a"}) {
+		t.Fatalf("a poll on another replica got %+v", got)
 	}
 }
 
-func TestPusher_ANotificationThatClosesNothingWakesNobody(t *testing.T) {
-	events := NewEvents(8)
-	cursor := pollEvents(events, "", 0).Cursor
-	runPusher(t, &scopeService{}, events, notification(`{"kind":"switch_changed","subject":"proj-p","seq":8}`))
-	got := pollEvents(events, cursor, 10*time.Millisecond)
-	if got.Resync || len(got.Close) != 0 || got.Cursor != "8" {
-		t.Fatalf("a change that closed nothing: %+v", got)
+func TestPusher_ANotificationThatClosesNothingRecordsNothing(t *testing.T) {
+	log := newMemLog()
+	runPusher(t, &scopeService{}, log, NewEvents(log, time.Hour), notification(`{"kind":"switch_changed","subject":"proj-p"}`))
+	if got := log.reasons(); len(got) != 0 {
+		t.Fatalf("recorded %v", got)
+	}
+}
+
+// A recorded closure's notification wakes this replica's polls and asks for no push.
+func TestPusher_AClosureNotificationOnlyWakesThePolls(t *testing.T) {
+	log := newMemLog()
+	events := NewEvents(log, time.Hour)
+	cursor := cursorNow(events)
+	got := make(chan Batch, 1)
+	go func() { got <- pollEvents(events, cursor, time.Hour) }()
+	waitForReads(t, log, 2)
+	noErr(t, log.RecordClosures(context.Background(), []string{"sshs_a"}, "key_revoked"))
+	svc := &scopeService{}
+	runPusher(t, svc, log, events, notification(`{"kind":"closure_added","subject":"1"}`))
+	select {
+	case batch := <-got:
+		if !slices.Equal(batch.Close, []string{"sshs_a"}) {
+			t.Fatalf("woken with %+v", batch)
+		}
+	case <-time.After(patience):
+		t.Fatal("the poll was not woken")
+	}
+	if len(svc.asked()) != 0 {
+		t.Fatalf("pushed %v", svc.asked())
 	}
 }
 
 // A reconnect can have lost notifications: every bastion is told to look at all its tunnels.
-func TestPusher_AReconnectAsksEveryPollForAFullRecheck(t *testing.T) {
-	events := NewEvents(8)
-	cursor := pollEvents(events, "", 0).Cursor
-	runPusher(t, &scopeService{}, events, nil)
+func TestPusher_AReconnectRecordsAResync(t *testing.T) {
+	log := newMemLog()
+	events := NewEvents(log, time.Hour)
+	cursor := cursorNow(events)
+	runPusher(t, &scopeService{}, log, events, nil)
 	if got := pollEvents(events, cursor, time.Hour); !got.Resync {
 		t.Fatalf("got %+v", got)
 	}
-}
-
-// The listener only reports a reconnect, never its first connection: a change made while it was
-// still connecting is lost, so the first thing after LISTEN is a resync.
-func TestPusher_ResyncAfterListenAsksEveryEarlierCursorForAFullRecheck(t *testing.T) {
-	events := NewEvents(8)
-	cursor := pollEvents(events, "", 0).Cursor
-	NewPusher(&scopeService{}, events, func(string, ...any) {}).Resync(context.Background())
-	got := pollEvents(events, cursor, time.Hour)
-	if !got.Resync || got.Cursor == cursor {
-		t.Fatalf("got %+v", got)
-	}
-	if next := pollEvents(events, got.Cursor, 10*time.Millisecond); next.Resync {
-		t.Fatalf("the cursor it handed out resynced again: %+v", next)
+	if got := log.reasons(); !slices.Equal(got, []string{resyncReconnected}) {
+		t.Fatalf("recorded %v", got)
 	}
 }
 
-// A database that cannot hand out a number delays the resync; it never makes one up. The
-// resync lands with the database's own number once it answers again.
-func TestPusher_AResyncWaitsForADatabaseNumberInsteadOfInventingOne(t *testing.T) {
-	events := NewEvents(8)
-	cursor := pollEvents(events, "", 0).Cursor
-	NewPusher(&scopeService{seqFailures: 2}, events, func(string, ...any) {}).Resync(context.Background())
-	if got := pollEvents(events, cursor, 10*time.Millisecond); !got.Resync || got.Cursor != "1001" {
-		t.Fatalf("got %+v, want a resync at the database's number 1001", got)
+// A database that cannot take the resync delays it; it is recorded once the database answers again.
+func TestPusher_AResyncIsRetriedUntilTheDatabaseTakesIt(t *testing.T) {
+	log := newMemLog()
+	log.failResyncs = 2
+	NewPusher(&scopeService{}, log, NewEvents(log, time.Hour), quietLog).Resync(context.Background(), resyncListening)
+	if got := log.reasons(); !slices.Equal(got, []string{resyncListening}) {
+		t.Fatalf("recorded %v", got)
 	}
 }
 
-// The resync's cursor cannot collide with a real change: the change the sequence numbers next
-// still reaches a poll holding the cursor the failed draw led to.
-func TestPusher_TheChangeAfterAFailedDrawStillReachesThePollThatResynced(t *testing.T) {
-	events := NewEvents(8)
-	svc := &scopeService{seqFailures: 1, answer: map[Scope][]string{{KeyID: keyX}: {"sshs_a"}}}
-	NewPusher(svc, events, func(string, ...any) {}).Resync(context.Background())
-	cursor := pollEvents(events, "", 0).Cursor
-	runPusher(t, svc, events, notification(`{"kind":"key_revoked","subject":"`+keyX+`","seq":1}`))
-	if got := pollEvents(events, cursor, 50*time.Millisecond); !slices.Equal(got.Close, []string{"sshs_a"}) {
-		t.Fatalf("the next real change was lost behind the resync cursor %s: %+v", cursor, got)
-	}
-}
-
-// With the database gone for good the resync gives up when the pusher stops, leaving every
-// cursor where it was rather than moving it to a number no change has had.
-func TestPusher_AResyncThatNeverGetsANumberLeavesTheCursorAlone(t *testing.T) {
-	events := NewEvents(8)
-	events.Publish(5, nil)
+// With the database gone for good the resync gives up when the pusher stops.
+func TestPusher_AResyncThatIsNeverTakenStopsWithThePusher(t *testing.T) {
+	log := newMemLog()
+	log.failResyncs = -1
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
-	NewPusher(&scopeService{seqErr: errors.New("db down")}, events, func(string, ...any) {}).Resync(ctx)
-	if events.Seq() != 5 {
-		t.Fatalf("the cursor moved to %d without a database number", events.Seq())
-	}
-}
-
-// Numbers are drawn before commit, so a change can arrive after one with a higher number. A poll
-// already past that higher number still gets the closure, at once, under a fresh number.
-func TestPusher_AClosureThatCommitsAfterAHigherNumberStillReachesAPollPastIt(t *testing.T) {
-	events := NewEvents(8)
-	svc := &scopeService{answer: map[Scope][]string{{KeyID: keyX}: {"sshs_a"}}}
-	runPusher(t, svc, events, notification(`{"kind":"switch_changed","subject":"proj-p","seq":11}`))
-	cursor := pollEvents(events, "", 0).Cursor
-	if cursor != "11" {
-		t.Fatalf("cursor %s", cursor)
-	}
-	runPusher(t, svc, events, notification(`{"kind":"key_revoked","subject":"`+keyX+`","seq":10}`))
-	got := pollEvents(events, cursor, 50*time.Millisecond)
-	if !slices.Equal(got.Close, []string{"sshs_a"}) || got.Cursor != "1001" {
-		t.Fatalf("a poll at 11 missed the closure numbered 10: %+v", got)
-	}
-}
-
-// A late change that closed nothing has nothing to deliver: no number is drawn for it.
-func TestPusher_ALateChangeThatClosedNothingDrawsNoNumber(t *testing.T) {
-	events := NewEvents(8)
-	svc := &scopeService{}
-	runPusher(t, svc, events, notification(`{"kind":"switch_changed","subject":"proj-p","seq":11}`),
-		notification(`{"kind":"switch_changed","subject":"proj-q","seq":10}`))
-	if svc.next != 0 || events.Seq() != 11 {
-		t.Fatalf("drew %d numbers, cursor %d", svc.next, events.Seq())
-	}
-}
-
-// Another replica's resync is announced with its number, so this replica's cursor moves past it
-// and a later change numbered below it is seen as late.
-func TestPusher_AnotherReplicasResyncMovesTheCursorWithoutResyncingHere(t *testing.T) {
-	events := NewEvents(8)
-	cursor := pollEvents(events, "", 0).Cursor
-	svc := &scopeService{err: ErrEmptyScope}
-	runPusher(t, svc, events, notification(`{"kind":"number_drawn","seq":40}`))
-	got := pollEvents(events, cursor, 10*time.Millisecond)
-	if got.Resync || got.Cursor != "40" || len(svc.asked()) != 0 || svc.next != 0 {
-		t.Fatalf("got %+v, pushed %v, drew %d", got, svc.asked(), svc.next)
+	NewPusher(&scopeService{}, log, NewEvents(log, time.Hour), quietLog).Resync(ctx, resyncListening)
+	if got := log.reasons(); len(got) != 0 {
+		t.Fatalf("recorded %v", got)
 	}
 }
 
 func TestPusher_AGarbageNotificationIsSkippedAndTheNextOneStillWorks(t *testing.T) {
-	events := NewEvents(8)
+	log := newMemLog()
 	svc := &scopeService{}
-	runPusher(t, svc, events, notification(`not json`), notification(`{"kind":"other","subject":"x"}`),
-		notification(`{"kind":"project_changed","subject":"proj-p","seq":9}`))
+	runPusher(t, svc, log, NewEvents(log, time.Hour), notification(`not json`), notification(`{"kind":"other","subject":"x"}`),
+		notification(`{"kind":"project_changed","subject":"proj-p"}`))
 	if got := svc.asked(); !slices.Equal(got, []Scope{{ProjectID: "proj-p"}}) {
 		t.Fatalf("asked %v", got)
 	}
 }
 
 // A push that fails is not silent: the 30 s recheck is the fallback, and every poll is told to run one now.
-func TestPusher_AFailedPushAsksEveryPollForAFullRecheck(t *testing.T) {
-	events := NewEvents(8)
-	cursor := pollEvents(events, "", 0).Cursor
-	var logged []string
-	feed := make(chan *pq.Notification, 1)
-	feed <- notification(`{"kind":"key_revoked","subject":"` + keyX + `","seq":7}`)
-	close(feed)
-	NewPusher(&scopeService{err: errors.New("db down")}, events, func(format string, _ ...any) { logged = append(logged, format) }).Run(context.Background(), feed)
+func TestPusher_AFailedPushRecordsAResync(t *testing.T) {
+	log := newMemLog()
+	events := NewEvents(log, time.Hour)
+	cursor := cursorNow(events)
+	runPusher(t, &scopeService{err: errors.New("db down")}, log, events, notification(`{"kind":"key_revoked","subject":"`+keyX+`"}`))
 	if got := pollEvents(events, cursor, time.Hour); !got.Resync {
 		t.Fatalf("got %+v", got)
 	}
-	if len(logged) == 0 {
-		t.Fatal("the failure was not logged")
+	if got := log.reasons(); !slices.Equal(got, []string{resyncPushFailed}) {
+		t.Fatalf("recorded %v", got)
+	}
+}
+
+// A closure decided but not recorded would reach no poll: every poll is told to recheck instead.
+func TestPusher_AClosureThatCannotBeRecordedRecordsAResync(t *testing.T) {
+	log := newMemLog()
+	log.recordErr = errors.New("insert refused")
+	svc := &scopeService{answer: map[Scope][]string{{KeyID: keyX}: {"sshs_a"}}, log: log}
+	runPusher(t, svc, log, NewEvents(log, time.Hour), notification(`{"kind":"key_revoked","subject":"`+keyX+`"}`))
+	if got := log.reasons(); !slices.Equal(got, []string{resyncPushFailed}) {
+		t.Fatalf("recorded %v", got)
 	}
 }
 
 func TestPusher_StopsWhenItsContextEnds(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
+	log := newMemLog()
 	go func() {
-		NewPusher(&scopeService{}, NewEvents(8), func(string, ...any) {}).Run(ctx, make(chan *pq.Notification))
+		NewPusher(&scopeService{}, log, NewEvents(log, time.Hour), quietLog).Run(ctx, make(chan *pq.Notification))
 		close(done)
 	}()
 	cancel()

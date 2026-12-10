@@ -93,17 +93,6 @@ func (s *PostgresStore) OpenSessionsIn(ctx context.Context, scope Scope) ([]Sess
 	return scanSessions(rows)
 }
 
-// NextEventSeq draws the next number of the sequence the push triggers use and
-// announces it, so every replica's cursor passes it in commit order. The call
-// commits on return, so the announcement is out before the number is handed out.
-func (s *PostgresStore) NextEventSeq(ctx context.Context) (uint64, error) {
-	var seq uint64
-	if err := s.db.QueryRowContext(ctx, `SELECT ssh_tunnel_draw_seq()`).Scan(&seq); err != nil {
-		return 0, fmt.Errorf("draw ssh event number: %w", err)
-	}
-	return seq, nil
-}
-
 // MarkChecked records that a recheck found these open sessions still allowed.
 func (s *PostgresStore) MarkChecked(ctx context.Context, ids []string) error {
 	if len(ids) == 0 {
@@ -200,20 +189,23 @@ func insertEvents(ctx context.Context, tx *sql.Tx, events []AuthEvent) error {
 type Retention struct {
 	Sessions  time.Duration
 	Events    time.Duration
+	Closures  time.Duration
 	LostAfter time.Duration
 }
 
-// DefaultRetention keeps sessions 90 days and auth events 14 days, and closes
+// DefaultRetention keeps sessions 90 days, auth events 14 days and pushed
+// closures an hour (a poll further behind is told to recheck), and closes
 // a session no recheck has seen for 5 minutes (the bastion rechecks every 30
 // seconds and drops its tunnels after three misses).
 func DefaultRetention() Retention {
-	return Retention{Sessions: 90 * 24 * time.Hour, Events: 14 * 24 * time.Hour, LostAfter: 5 * time.Minute}
+	return Retention{Sessions: 90 * 24 * time.Hour, Events: 14 * 24 * time.Hour, Closures: time.Hour, LostAfter: 5 * time.Minute}
 }
 
 // Purged counts what one purge removed or closed.
 type Purged struct {
 	Sessions int64
 	Events   int64
+	Closures int64
 	Lost     int64
 }
 
@@ -243,6 +235,9 @@ func (s *PostgresStore) Purge(ctx context.Context, now time.Time, keep Retention
 	}
 	if _, err = s.exec(ctx, purgeOverflowSQL, now.Add(-keep.Events)); err != nil {
 		return purged, fmt.Errorf("purge ssh auth event overflow: %w", err)
+	}
+	if purged.Closures, err = s.purgeClosures(ctx, now.Add(-keep.Closures)); err != nil {
+		return purged, fmt.Errorf("purge ssh closures: %w", err)
 	}
 	return purged, nil
 }

@@ -44,8 +44,8 @@ var bastionCalls = []string{handler.SSHBastionAuthorizePath, handler.SSHBastionR
 // matrixEvents answers the long-poll with nothing to close.
 type matrixEvents struct{}
 
-func (matrixEvents) Wait(context.Context, string, time.Duration) sshtunnel.Batch {
-	return sshtunnel.Batch{Cursor: "e.0"}
+func (matrixEvents) Wait(context.Context, string, time.Duration) (sshtunnel.Batch, error) {
+	return sshtunnel.Batch{Cursor: "100"}, nil
 }
 
 func bastionRouter(t *testing.T, on bool) (http.Handler, callers) {
