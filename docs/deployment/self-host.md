@@ -1,7 +1,10 @@
 # Self-hosting without cloud accounts
 
-A self-hosted install needs no AWS, Resend or Cloudflare account. This page
-lists the exact settings for each piece a cloud install gets from a provider.
+A self-hosted install needs no AWS or Resend account, and sends its own
+sign-up mail through any SMTP relay you name. Static Sites are the one piece
+that still needs Cloudflare (see "Known limit: Sites need Cloudflare"). This
+page lists the exact settings for each piece a cloud install gets from a
+provider.
 Values are given for the Kubernetes chart (`charts/platform-aio` in
 `excalibase-service`), the `rke2/install-platform.sh` environment, and the
 provisioning server's own environment (single host).
@@ -23,8 +26,25 @@ sign-up answers 503.
 | `SMTP_CA_FILE` | `email.smtp.caSecret` | `SMTP_CA_SECRET` | — | Secret key `ca.crt`: trusts a relay whose certificate a private CA issued. System roots are always trusted. |
 | `EMAIL_FROM_ADDRESS` / `EMAIL_FROM_NAME` | `email.fromAddress` / `email.fromName` | `EMAIL_FROM_ADDRESS` | `noreply@excalibase.io` | Use an address your relay may send as. |
 
+No relay is bundled. A relay we shipped would send from your server's own IP,
+and mail from there is rejected or filed as spam: most hosts block outbound
+port 25, and receivers want reverse DNS, SPF and DKIM for your domain, which
+only you can publish. There is also no official, maintained MTA image to pin,
+and a relay we run is a relay that can be abused. Use your domain's mail
+provider, or a Postfix you run, as the SMTP relay. For whatever sends the mail:
+publish an SPF record that names it, sign with DKIM, and set
+`EMAIL_FROM_ADDRESS` to an address on that domain.
+
+To try the flow without real delivery, run Mailpit
+(`docker run -p 1025:1025 -p 8025:8025 axllent/mailpit`), set `SMTP_HOST` to it,
+`SMTP_PORT=1025`, `SMTP_TLS=none`, and read the mail at http://localhost:8025.
+Do not use that setup for real users.
+
 Security:
 
+- The settings are checked at boot: `SMTP_HOST` must be a bare host name or IP
+  (no `host:port`, no `smtp://`), a username needs a password and a password
+  needs a username.
 - `starttls` refuses a relay that does not offer STARTTLS, and both TLS modes
   verify the relay's certificate. There is no "skip verify" switch; give a
   private CA with `caSecret` instead.
@@ -70,6 +90,10 @@ SMTP_PASSWORD=...            # from your secret store, not a committed file
 EMAIL_FROM_ADDRESS=noreply@example.com
 ```
 
+The single-host compose file passes `SMTP_HOST`, `SMTP_PORT`, `SMTP_TLS`,
+`SMTP_USERNAME` and `SMTP_PASSWORD` from `.env`. It does not mount a CA file,
+so a relay there needs a certificate a public CA issued.
+
 ### Check it
 
 Sign up a second user in Studio: the verification email arrives and its link
@@ -77,6 +101,14 @@ opens Studio. The provisioning log shows
 `SMTP sender configured (host=... tls=starttls auth=true ...)` at start; a
 relay that refuses STARTTLS, an untrusted certificate or a wrong password
 appears there as the sign-up's error.
+
+## Known limit: Sites need Cloudflare
+
+Static Sites are served from Cloudflare's edge (ADR 0043), so a self-hosted
+install without a Cloudflare account has no Sites: no upload deploys, no git
+builds. Nothing else depends on it. The workaround is to run the frontend as a
+container (app hosting), which serves it from your own host. A built-in way to
+serve Sites without Cloudflare is not planned yet.
 
 ## Vault unseal without a cloud KMS (manual unseal)
 
