@@ -80,7 +80,7 @@ func startSSHTunnelSweeper(cfg config.AppConfig, sqlStore storage.PlatformStore,
 	if bastion != nil {
 		running.Go(func() { bastion.RunRefusalFlush(ctx, sshtunnel.DefaultRefusalFlushInterval) })
 	}
-	if sqlStore != nil && cfg.Features().Enabled(context.Background(), features.SSHBastion) {
+	if sqlStore != nil && cfg.Features().Enabled(ctx, features.SSHBastion) {
 		sweeper := sshtunnel.NewSweeper(sshtunnel.NewPostgresStore(sqlStore.DB()), sshtunnel.DefaultSweepInterval, sshtunnel.DefaultRetention())
 		go sweeper.Run(ctx)
 	}
