@@ -93,14 +93,15 @@ var ProjectIDTables = map[string]ProjectIDScope{
 	"site_server_visible_secrets": ScopeContainer,
 	"sites":                       ScopeContainer,
 	// Owner and observability: project_id is only a label, no container_id.
-	"abuse_review":      ScopeOwner,
-	"alerts":            ScopeOwner,
-	"audit_log":         ScopeOwner,
-	"project_audit":     ScopeOwner,
-	"container_metrics": ScopeOwner,
-	"egress_caps":       ScopeOwner,
-	"app_surge_windows": ScopeOwner, // billed time with its org on the row; outlives the app so no time goes unbilled
-	"mcp_confirmations": ScopeOwner, // a five-minute token naming the project it would delete from; never a container row
+	"abuse_review":        ScopeOwner,
+	"alerts":              ScopeOwner,
+	"audit_log":           ScopeOwner,
+	"project_audit":       ScopeOwner,
+	"container_metrics":   ScopeOwner,
+	"egress_caps":         ScopeOwner,
+	"app_surge_windows":   ScopeOwner, // billed time with its org on the row; outlives the app so no time goes unbilled
+	"mcp_confirmations":   ScopeOwner, // a five-minute token naming the project it would delete from; never a container row
+	"ssh_tunnel_sessions": ScopeOwner, // tunnel audit history (EXC-966); outlives the project, kept 90 days
 	// Credential: a token bound to one id by string.
 	"access_tokens": ScopeCredential,
 }

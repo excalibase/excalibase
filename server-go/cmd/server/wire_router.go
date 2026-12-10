@@ -213,6 +213,7 @@ func buildRouter(cfg config.AppConfig, sqlStore routerStores, store storage.Inst
 	mountProjectScopedRoutes(r, cfg, sqlStore, store, d)
 	mountEmailRoutes(r, d)
 	mountS3GatewayRoutes(r, d)
+	mountSSHBastionRoutes(r, d)
 	mountMCP(r, cfg, d)
 
 	// Phase 7: /http/* dispatch is mounted BEFORE the bare /{fnId} route so

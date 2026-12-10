@@ -80,26 +80,33 @@ func TestSSHBastion_EachRouteAdmitsOnlyItsOwnCapability(t *testing.T) {
 		SSHBastionRecheckPath:   bastionCapRecheck,
 		SSHBastionReportPath:    bastionCapReport,
 	}
-	others := []string{bastionCapAuthorize, bastionCapRecheck, bastionCapReport, "s3gateway:serve", "sshbastion:authorize:x"}
 	for path, own := range routes {
-		if rec := callBastion(t, &fakeBastion{}, path, `{}`, true, own); rec.Code == http.StatusForbidden || rec.Code == http.StatusUnauthorized {
-			t.Errorf("%s with %s: %d", path, own, rec.Code)
+		checkOnlyOwnCapability(t, path, own)
+	}
+}
+
+// checkOnlyOwnCapability calls path with its own capability, every other one,
+// a session and no one.
+func checkOnlyOwnCapability(t *testing.T, path, own string) {
+	t.Helper()
+	others := []string{bastionCapAuthorize, bastionCapRecheck, bastionCapReport, "s3gateway:serve", "sshbastion:authorize:x"}
+	if rec := callBastion(t, &fakeBastion{}, path, `{}`, true, own); rec.Code == http.StatusForbidden || rec.Code == http.StatusUnauthorized {
+		t.Errorf("%s with %s: %d", path, own, rec.Code)
+	}
+	for _, other := range others {
+		if other == own {
+			continue
 		}
-		for _, other := range others {
-			if other == own {
-				continue
-			}
-			bastion := &fakeBastion{}
-			if rec := callBastion(t, bastion, path, `{"keyId":"k"}`, true, other); rec.Code != http.StatusForbidden || bastion.opened.KeyID != "" {
-				t.Errorf("%s with %s: %d", path, other, rec.Code)
-			}
+		bastion := &fakeBastion{}
+		if rec := callBastion(t, bastion, path, `{"keyId":"k"}`, true, other); rec.Code != http.StatusForbidden || bastion.opened.KeyID != "" {
+			t.Errorf("%s with %s: %d", path, other, rec.Code)
 		}
-		if rec := callBastion(t, &fakeBastion{}, path, `{}`, true); rec.Code != http.StatusForbidden {
-			t.Errorf("%s from a session: %d", path, rec.Code)
-		}
-		if rec := callBastion(t, &fakeBastion{}, path, `{}`, false); rec.Code != http.StatusUnauthorized {
-			t.Errorf("%s anonymous: %d", path, rec.Code)
-		}
+	}
+	if rec := callBastion(t, &fakeBastion{}, path, `{}`, true); rec.Code != http.StatusForbidden {
+		t.Errorf("%s from a session: %d", path, rec.Code)
+	}
+	if rec := callBastion(t, &fakeBastion{}, path, `{}`, false); rec.Code != http.StatusUnauthorized {
+		t.Errorf("%s anonymous: %d", path, rec.Code)
 	}
 }
 

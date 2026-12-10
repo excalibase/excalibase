@@ -8,6 +8,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/ratelimit"
+	"github.com/excalibase/provisioning-poc/internal/service"
 )
 
 func TestNewService_RefusesMissingParts(t *testing.T) {
@@ -20,7 +21,7 @@ func TestNewService_RefusesMissingParts(t *testing.T) {
 	}
 	for name, build := range cases {
 		if svc, err := build(); err == nil || svc != nil {
-			t.Errorf("built without the %s", name)
+			t.Errorf("built without the %s: %v %v", name, svc, err)
 		}
 	}
 }
@@ -172,16 +173,14 @@ func TestOpen_TheTotalBackstopRefusesNewOpens(t *testing.T) {
 // A refusal by one budget gives back what the others already counted.
 func TestOpen_ARefusedBudgetGivesBackTheOthers(t *testing.T) {
 	cfg := roomy()
-	cfg.Limits.PerKey, cfg.Limits.PerProject = 2, 1
+	cfg.Limits.PerKey, cfg.Limits.PerUser, cfg.Limits.PerProject = 1, 1, 1
 	r := newRig(t, cfg)
 	r.open(keyY, projectP)
 	if got := r.open(keyX, projectP); got.Allow {
 		t.Fatalf("P over its limit: %+v", got)
 	}
-	for i := range 2 {
-		if got := r.open(keyX, projectQ); !got.Allow {
-			t.Fatalf("open %d: the refused open spent the key's budget: %+v", i, got)
-		}
+	if got := r.open(keyX, projectQ); !got.Allow {
+		t.Fatalf("the refused open spent the key's or the user's budget: %+v", got)
 	}
 }
 
@@ -262,5 +261,28 @@ func waitFor(t *testing.T, cond func() bool) {
 			t.Fatal("condition never held")
 		}
 		time.Sleep(time.Millisecond)
+	}
+}
+
+// A call naming no well-formed key or address is refused before any read, and
+// nothing it named is stored.
+func TestOpen_AMalformedKeyOrAddressIsRefusedUnread(t *testing.T) {
+	r := newRig(t, roomy())
+	for name, req := range map[string]service.SSHAuthorizeRequest{
+		"key":     {KeyID: "key\nforged", Host: projectP, Port: domain.SSHPortPostgres, ClientIP: clientAddr},
+		"address": {KeyID: keyX, Host: projectP, Port: domain.SSHPortPostgres, ClientIP: "not-an-address"},
+		"zone":    {KeyID: keyX, Host: projectP, Port: domain.SSHPortPostgres, ClientIP: "fe80::1%eth0"},
+	} {
+		if got := r.svc.Open(context.Background(), req); got.Allow || got.Reason != domain.SSHDenyForbidden {
+			t.Errorf("%s: %+v", name, got)
+		}
+	}
+	if r.decider.calls() != 0 {
+		t.Fatal("a malformed call reached the authorizer")
+	}
+	for _, event := range r.store.eventList() {
+		if event.KeyID != "" || event.ClientIP != "" {
+			t.Fatalf("stored what a malformed call named: %+v", event)
+		}
 	}
 }

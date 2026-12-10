@@ -62,8 +62,8 @@ func TestRecheck_ASessionNoLongerAllowedIsClosedWithTheReason(t *testing.T) {
 	if got := r.store.closes[lost.SessionID]; got.Reason != "recheck:forbidden" {
 		t.Fatalf("close %+v", got)
 	}
-	if _, closed := r.store.closes[kept.SessionID]; closed {
-		t.Fatal("the allowed session was closed")
+	if keptClose, closed := r.store.closes[kept.SessionID]; closed {
+		t.Fatalf("the allowed session was closed: %+v", keptClose)
 	}
 }
 

@@ -74,6 +74,7 @@ var stillOutside = []reader{
 	{"internal/storage/postgres", "staleMirrorSQL", "org_members", whyMirror},
 	{"internal/storage/postgres", "userOrgsSQL", "org_members", "SQL join for the admin console's user detail; moves with the tables"},
 	{"internal/storage/postgres", "userProjectsSQL", "org_members", "SQL join for the admin console's user detail; moves with the tables"},
+	{"internal/sshtunnel", "PostgresFacts.MemberRole", tokenMemberRole, "reads the key user's grants through membership.Of and hands the role to the SSH authorizer's action check; goes when the authorizer asks the policies"},
 }
 
 func TestOnlyMembershipReadsOrgMembers(t *testing.T) {

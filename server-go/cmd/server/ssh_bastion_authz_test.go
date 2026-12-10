@@ -12,7 +12,6 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/handler"
-	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
 	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/sshtunnel"
 	"github.com/excalibase/provisioning-poc/internal/testutil"
@@ -25,7 +24,7 @@ type matrixBastion struct{}
 func (matrixBastion) Open(context.Context, service.SSHAuthorizeRequest) sshtunnel.Opened {
 	return sshtunnel.Opened{SSHDecision: domain.SSHDecision{Reason: domain.SSHDenyForbidden}}
 }
-func (matrixBastion) Recheck(context.Context, []string) ([]string, error)  { return nil, nil }
+func (matrixBastion) Recheck(context.Context, []string) ([]string, error)   { return nil, nil }
 func (matrixBastion) Report(context.Context, sshtunnel.Report) (int, error) { return 0, nil }
 
 // bastionPermissions is what the bastion's service principal is minted with.
@@ -62,25 +61,21 @@ func bastionRouter(t *testing.T, on bool) (http.Handler, callers) {
 	return router, who
 }
 
-func postBastion(router http.Handler, path, token string, internal bool) int {
+func postBastion(router http.Handler, path, token string) int {
 	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{}`))
 	req.Header.Set("Content-Type", "application/json")
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	w := httptest.NewRecorder()
-	if internal {
-		custommw.MarkInternalListener(router).ServeHTTP(w, req)
-	} else {
-		router.ServeHTTP(w, req)
-	}
+	router.ServeHTTP(w, req)
 	return w.Code
 }
 
-func TestSSHBastionCalls_ReachOnlyTheBastionTokenOnTheInternalListener(t *testing.T) {
+func TestSSHBastionCalls_ReachOnlyTheBastionToken(t *testing.T) {
 	router, who := bastionRouter(t, true)
 	for _, path := range bastionCalls {
-		if code := postBastion(router, path, who[bastionCaller], true); code != http.StatusOK {
+		if code := postBastion(router, path, who[bastionCaller]); code != http.StatusOK {
 			t.Errorf("bastion %s = %d", path, code)
 		}
 		for caller, want := range map[string]int{
@@ -90,19 +85,15 @@ func TestSSHBastionCalls_ReachOnlyTheBastionTokenOnTheInternalListener(t *testin
 			callerAdminWrite:   http.StatusForbidden,
 			"svcS3":            http.StatusForbidden,
 		} {
-			if code := postBastion(router, path, who[caller], true); code != want {
+			if code := postBastion(router, path, who[caller]); code != want {
 				t.Errorf("%s %s = %d, want %d", caller, path, code, want)
 			}
 		}
-		// Through the edge, the calls do not exist.
-		if code := postBastion(router, path, who[bastionCaller], false); code != http.StatusNotFound {
-			t.Errorf("bastion %s on the public listener = %d", path, code)
-		}
 	}
-	if code := postBastion(router, handler.SSHBastionAuthorizePath, who[bastionRecheckOnly], true); code != http.StatusForbidden {
+	if code := postBastion(router, handler.SSHBastionAuthorizePath, who[bastionRecheckOnly]); code != http.StatusForbidden {
 		t.Errorf("a recheck-only token opened a tunnel: %d", code)
 	}
-	if code := postBastion(router, handler.SSHBastionRecheckPath, who[bastionRecheckOnly], true); code != http.StatusOK {
+	if code := postBastion(router, handler.SSHBastionRecheckPath, who[bastionRecheckOnly]); code != http.StatusOK {
 		t.Errorf("a recheck-only token was refused its own call: %d", code)
 	}
 }
@@ -110,7 +101,7 @@ func TestSSHBastionCalls_ReachOnlyTheBastionTokenOnTheInternalListener(t *testin
 func TestSSHBastionCalls_AreUnmountedWhileTheFlagIsOff(t *testing.T) {
 	router, who := bastionRouter(t, false)
 	for _, path := range bastionCalls {
-		if code := postBastion(router, path, who[bastionCaller], true); code != http.StatusNotFound {
+		if code := postBastion(router, path, who[bastionCaller]); code != http.StatusNotFound {
 			t.Errorf("%s with the flag off = %d", path, code)
 		}
 	}

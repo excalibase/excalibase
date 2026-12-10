@@ -111,15 +111,17 @@ func TestPostgresStore_AuthEventsAreCappedPerMinuteAndTheRestCounted(t *testing.
 		})
 	}
 	wg.Wait()
-	var rows, overflow int64
-	if err := platform.DB().QueryRow(`SELECT count(*) FROM ssh_auth_events`).Scan(&rows); err != nil {
+	// A run that crosses a minute boundary may fill two minutes; none holds more than the cap.
+	var rows, busiest, overflow int64
+	if err := platform.DB().QueryRow(`SELECT COALESCE(sum(n), 0), COALESCE(max(n), 0) FROM (SELECT count(*) AS n FROM ssh_auth_events GROUP BY date_trunc('minute', recorded_at)) m`).
+		Scan(&rows, &busiest); err != nil {
 		t.Fatal(err)
 	}
 	if err := platform.DB().QueryRow(`SELECT COALESCE(sum(dropped), 0) FROM ssh_auth_event_overflow`).Scan(&overflow); err != nil {
 		t.Fatal(err)
 	}
-	if rows != perMinute || droppedTotal != writers*each-perMinute || overflow != int64(droppedTotal) {
-		t.Fatalf("rows %d (want %d), dropped %d, overflow %d", rows, perMinute, droppedTotal, overflow)
+	if busiest != perMinute || rows+int64(droppedTotal) != writers*each || overflow != int64(droppedTotal) {
+		t.Fatalf("rows %d (busiest minute %d, cap %d), dropped %d, overflow %d", rows, busiest, perMinute, droppedTotal, overflow)
 	}
 }
 
