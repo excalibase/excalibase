@@ -411,7 +411,7 @@ func docIAMSettings() Settings {
 	return settings
 }
 
-// toolArgs fills the arguments a tool requires, from the schema it advertises, with one value per name.
+// toolArgs fills every argument a tool advertises that the test has a value for, and fails on a required one it has not.
 func toolArgs(t *testing.T, tool *mcp.Tool) map[string]any {
 	t.Helper()
 	values := map[string]any{"org_id": "org-a", "account_id": "sa-a", "policy_id": "pol-a", "policy": "pol-a",
@@ -421,18 +421,22 @@ func toolArgs(t *testing.T, tool *mcp.Tool) map[string]any {
 		t.Fatal(err)
 	}
 	var schema struct {
-		Required []string `json:"required"`
+		Required   []string       `json:"required"`
+		Properties map[string]any `json:"properties"`
 	}
 	if err := json.Unmarshal(raw, &schema); err != nil {
 		t.Fatal(err)
 	}
 	args := map[string]any{}
+	for name := range schema.Properties {
+		if value, known := values[name]; known {
+			args[name] = value
+		}
+	}
 	for _, name := range schema.Required {
-		value, known := values[name]
-		if !known {
+		if _, given := args[name]; !given {
 			t.Fatalf("%s requires %q and the test has no value for it", tool.Name, name)
 		}
-		args[name] = value
 	}
 	return args
 }
