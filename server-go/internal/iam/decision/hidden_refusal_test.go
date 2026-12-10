@@ -57,3 +57,23 @@ func TestAPolicyRefusalOnTheOrgStaysForbidden(t *testing.T) {
 		t.Errorf("got %+v", got)
 	}
 }
+
+// The read-only and no-action refusals answer a hidden project as not found too, or they would confirm it exists.
+func TestEveryRefusalOnAHiddenProjectIsNotFound(t *testing.T) {
+	hidden := append(grantsOf(domain.OrgRoleOwner), customGrant(t, "pol-hide", denyProjectDoc))
+	secret := sessionRow(authz.DatabaseGetCredentials)
+	secret.Discloses = routepolicy.Secret
+	readOnly := projectInput(secret, hidden...)
+	readOnly.Caller.ReadOnly = true
+	noAction := projectInput(sessionRow(""), hidden...)
+	for name, in := range map[string]Input{"read-only token on a secret": readOnly, "row with no action": noAction} {
+		if got := Decide(in); got.Allowed || got.Status != http.StatusNotFound {
+			t.Errorf("%s: got %+v", name, got)
+		}
+	}
+	visible := projectInput(secret, grantsOf(domain.OrgRoleOwner)...)
+	visible.Caller.ReadOnly = true
+	if got := Decide(visible); got.Allowed || got.Status != http.StatusForbidden {
+		t.Errorf("a read-only token on a project it can see keeps the 403: got %+v", got)
+	}
+}

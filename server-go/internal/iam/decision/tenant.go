@@ -23,10 +23,10 @@ func decideTenant(in Input) Decision {
 		return deny(in, outsiderStatus(row), ReasonNotAMember)
 	}
 	if readOnlySecret(in) {
-		return deny(in, http.StatusForbidden, ReasonSecretForReadOnly)
+		return deny(in, policyRefusalStatus(in), ReasonSecretForReadOnly)
 	}
 	if row.Action == "" {
-		return deny(in, http.StatusForbidden, ReasonNoAction)
+		return deny(in, policyRefusalStatus(in), ReasonNoAction)
 	}
 	return decideByPolicy(in)
 }
