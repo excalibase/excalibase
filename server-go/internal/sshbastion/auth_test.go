@@ -256,17 +256,16 @@ func TestEveryAcceptedKeyTypeCanOpenAForward(t *testing.T) {
 	}
 }
 
-// forgedSigner offers victim's public key but cannot sign for it: it signs
-// with another key, so the server's verification of victim fails.
-type forgedSigner struct {
-	victim ssh.PublicKey
-	actual ssh.Signer
-}
+// forgedSigner offers victim's public key but cannot sign for it. Its
+// signature carries an algorithm the server refuses before verifying, which
+// fails this key without ending the connection, so the client goes on to its
+// next key.
+type forgedSigner struct{ victim ssh.PublicKey }
 
 func (f forgedSigner) PublicKey() ssh.PublicKey { return f.victim }
 
-func (f forgedSigner) Sign(r io.Reader, data []byte) (*ssh.Signature, error) {
-	return f.actual.Sign(r, data)
+func (f forgedSigner) Sign(io.Reader, []byte) (*ssh.Signature, error) {
+	return &ssh.Signature{Format: "forged@example.test", Blob: make([]byte, ed25519.SignatureSize)}, nil
 }
 
 // The CVE-2024-45337 shape: the client offers registered key A (the server's
@@ -279,7 +278,7 @@ func TestIdentityIsTheKeyThatSignedNotAKeyMerelyOffered(t *testing.T) {
 	h.keys.register(t, victim.PublicKey(), keyIDA)
 	h.keys.register(t, attacker.PublicKey(), keyIDB)
 
-	client, err := h.dial(t, h.clientConfig(ssh.PublicKeys(forgedSigner{victim: victim.PublicKey(), actual: attacker}, attacker)))
+	client, err := h.dial(t, h.clientConfig(ssh.PublicKeys(forgedSigner{victim: victim.PublicKey()}, attacker)))
 	if err != nil {
 		t.Fatalf("login with B after offering A: %v", err)
 	}
@@ -312,7 +311,7 @@ func TestIdentityIgnoresAKeyOfferedAfterLogin(t *testing.T) {
 	if err != nil {
 		t.Fatalf("login with B: %v", err)
 	}
-	if _, err := h.dial(t, h.clientConfig(ssh.PublicKeys(forgedSigner{victim: victim.PublicKey(), actual: attacker}))); err == nil {
+	if _, err := h.dial(t, h.clientConfig(ssh.PublicKeys(forgedSigner{victim: victim.PublicKey()}))); err == nil {
 		t.Fatal("a forged signature for A logged in")
 	}
 	ch, reqs, err := clientB.OpenChannel("direct-tcpip", directTCPIPPayload(testProjectHost, testProjectPort))

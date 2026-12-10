@@ -238,6 +238,7 @@ func TestMalformedForwardPayloadIsRefusedBeforeAuthorize(t *testing.T) {
 		"port zero":     ssh.Marshal(payload{testProjectHost, 0, "127.0.0.1", 1}),
 		"port too big":  ssh.Marshal(payload{testProjectHost, 65536, "127.0.0.1", 1}),
 		"orig too big":  ssh.Marshal(payload{testProjectHost, testProjectPort, "127.0.0.1", 70000}),
+		"long orig":     ssh.Marshal(payload{testProjectHost, testProjectPort, strings.Repeat("b", 256), 1}),
 	}
 	h := startBastion(t, allowAll())
 	client := h.login(t, newEd25519Signer(t), keyIDA)
