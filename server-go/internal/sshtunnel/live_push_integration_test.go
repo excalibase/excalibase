@@ -334,3 +334,45 @@ func TestLivePush_ADroppedListenerConnectionAsksForAFullRecheck(t *testing.T) {
 		t.Fatalf("after the listener reconnected: %+v", batch)
 	}
 }
+
+// Numbers are drawn before commit: a revoke that draws first and commits last still reaches a poll
+// already past the later number, at once and without a resync.
+func TestLivePush_TwoRevokesCommittedInReverseNumberOrderBothReachAPollBetweenThem(t *testing.T) {
+	p := newPushLive(t)
+	memberSession := p.addMemberZ(t)
+	rep := p.startReplica(t)
+	opened := p.open()
+	if !opened.Allow {
+		t.Fatal("open")
+	}
+	ctx := context.Background()
+	first, err := p.platform.DB().BeginTx(ctx, nil)
+	must(t, err)
+	defer func() { _ = first.Rollback() }()
+	_, err = first.ExecContext(ctx, `UPDATE ssh_keys SET revoked_at = now() WHERE id = $1`, keyX)
+	must(t, err)
+	p.exec(t, `UPDATE ssh_keys SET revoked_at = now() WHERE id = $1`, keyZ)
+	if got := rep.closed(t); !slices.Equal(got, []string{memberSession}) {
+		t.Fatalf("the later number pushed %v, want [%s]", got, memberSession)
+	}
+	must(t, first.Commit())
+	if got := rep.closed(t); !slices.Equal(got, []string{opened.SessionID}) {
+		t.Fatalf("the earlier number, committed last, pushed %v, want [%s]", got, opened.SessionID)
+	}
+}
+
+// A resync's number is announced, so every replica's cursor moves past it in commit order and a
+// poll carrying it to another replica is measured against the same history.
+func TestLivePush_AResyncNumberIsAnnouncedToEveryReplica(t *testing.T) {
+	p := newPushLive(t)
+	rep := p.startReplica(t)
+	seq, err := NewPostgresStore(p.platform.DB()).NextEventSeq(context.Background())
+	must(t, err)
+	deadline := time.Now().Add(pollPatience)
+	for rep.events.Seq() < seq {
+		if time.Now().After(deadline) {
+			t.Fatalf("the replica's cursor %d never reached the resync number %d", rep.events.Seq(), seq)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}

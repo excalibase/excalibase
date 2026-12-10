@@ -2,14 +2,23 @@ package sshtunnel
 
 import (
 	"context"
+	"time"
 
 	"github.com/lib/pq"
+)
+
+// The wait between draws of a number while the database cannot hand one out
+// starts at drawBackoff and doubles up to drawBackoffMax.
+const (
+	drawBackoff    = 50 * time.Millisecond
+	drawBackoffMax = 2 * time.Second
 )
 
 // pushService looks at the sessions a change can have affected.
 type pushService interface {
 	Push(ctx context.Context, scope Scope) ([]string, error)
-	// NextEventSeq draws a number from the sequence the triggers number changes by.
+	// NextEventSeq draws a number from the sequence the triggers number changes
+	// by and announces it to every replica.
 	NextEventSeq(ctx context.Context) (uint64, error)
 }
 
@@ -42,15 +51,32 @@ func (p *Pusher) Serve(ctx context.Context, listener *pq.Listener) error {
 }
 
 // Resync tells every poll holding an earlier cursor to recheck all its tunnels.
-// The new cursor is a number from the database, newer than any change; if the
-// database cannot give one, the next number after this replica's own stands in.
+// The new cursor is a number the database drew and announced, newer than any
+// change. It is never made up: a made-up number can later be drawn for a real
+// change, which a poll holding it would then skip. While the database cannot
+// answer, the resync waits; the periodic recheck covers the wait.
 func (p *Pusher) Resync(ctx context.Context) {
-	seq, err := p.svc.NextEventSeq(ctx)
-	if err != nil {
-		p.logf("ssh tunnel push: no event number for a resync: %v", err)
-		seq = p.events.Seq() + 1
+	if seq, ok := p.draw(ctx); ok {
+		p.events.Resync(seq)
 	}
-	p.events.Resync(seq)
+}
+
+// draw asks the database for a fresh number until it answers or ctx ends.
+func (p *Pusher) draw(ctx context.Context) (uint64, bool) {
+	wait := drawBackoff
+	for {
+		seq, err := p.svc.NextEventSeq(ctx)
+		if err == nil {
+			return seq, true
+		}
+		p.logf("ssh tunnel push: no event number yet, retrying: %v", err)
+		select {
+		case <-ctx.Done():
+			return 0, false
+		case <-time.After(wait):
+		}
+		wait = min(wait*2, drawBackoffMax)
+	}
 }
 
 // Run handles notifications until the feed ends or ctx does. A nil
@@ -81,11 +107,28 @@ func (p *Pusher) handle(ctx context.Context, note *pq.Notification) {
 		p.logf("ssh tunnel push: skipped a notification: %v", err)
 		return
 	}
+	if trigger.Kind == KindNumberDrawn {
+		p.events.Publish(trigger.Seq, nil)
+		return
+	}
 	ids, err := p.svc.Push(ctx, trigger.Scope())
 	if err != nil {
 		p.logf("ssh tunnel push: %s: %v", trigger.Kind, err)
 		p.Resync(ctx)
 		return
 	}
+	late := trigger.Seq <= p.events.Seq()
 	p.events.Publish(trigger.Seq, ids)
+	if late && len(ids) > 0 {
+		// Numbers are drawn before commit and notices arrive in commit order, so a change numbered at
+		// or below one already handled can be behind a poll's cursor: send it again under a fresh number.
+		p.republish(ctx, ids)
+	}
+}
+
+// republish sends closures again under a number newer than every cursor out.
+func (p *Pusher) republish(ctx context.Context, ids []string) {
+	if seq, ok := p.draw(ctx); ok {
+		p.events.Publish(seq, ids)
+	}
 }

@@ -93,10 +93,12 @@ func (s *PostgresStore) OpenSessionsIn(ctx context.Context, scope Scope) ([]Sess
 	return scanSessions(rows)
 }
 
-// NextEventSeq draws the next number of the sequence the push triggers use.
+// NextEventSeq draws the next number of the sequence the push triggers use and
+// announces it, so every replica's cursor passes it in commit order. The call
+// commits on return, so the announcement is out before the number is handed out.
 func (s *PostgresStore) NextEventSeq(ctx context.Context) (uint64, error) {
 	var seq uint64
-	if err := s.db.QueryRowContext(ctx, `SELECT nextval('ssh_tunnel_event_seq')`).Scan(&seq); err != nil {
+	if err := s.db.QueryRowContext(ctx, `SELECT ssh_tunnel_draw_seq()`).Scan(&seq); err != nil {
 		return 0, fmt.Errorf("draw ssh event number: %w", err)
 	}
 	return seq, nil

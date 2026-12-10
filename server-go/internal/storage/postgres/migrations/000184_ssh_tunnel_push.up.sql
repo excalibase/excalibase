@@ -31,6 +31,19 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
+-- A replica draws its own number for a resync or a late closure sent again. The number is announced
+-- like a change, so every replica's cursor passes it in commit order and a poll carrying it to another
+-- replica is measured against the same history.
+-- old-binary-safe: a function only the new binary calls; it draws a number and only sends a notification
+CREATE OR REPLACE FUNCTION ssh_tunnel_draw_seq() RETURNS bigint AS $$
+DECLARE
+    drawn bigint := nextval('ssh_tunnel_event_seq');
+BEGIN
+    PERFORM pg_notify('ssh_tunnel_events', jsonb_build_object('kind', 'number_drawn', 'seq', drawn)::text);
+    RETURN drawn;
+END;
+$$ LANGUAGE plpgsql;
+
 -- a revoke or a new expiry
 -- old-binary-safe: drops only the trigger this file creates again, so a re-run is idempotent
 DROP TRIGGER IF EXISTS ssh_tunnel_key_changed ON ssh_keys;

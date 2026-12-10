@@ -13,6 +13,7 @@ func TestParseTrigger_ReadsEachKindAndItsSubject(t *testing.T) {
 		`{"kind":"allow_list_changed","subject":"proj-p","seq":42}`: {Kind: KindAllowListChanged, Subject: "proj-p", Seq: 42},
 		`{"kind":"project_changed","subject":"proj-p","seq":42}`:    {Kind: KindProjectChanged, Subject: "proj-p", Seq: 42},
 		`{"kind":"ban_changed","subject":"proj-p","seq":42}`:        {Kind: KindBanChanged, Subject: "proj-p", Seq: 42},
+		`{"kind":"number_drawn","seq":42}`:                          {Kind: KindNumberDrawn, Seq: 42},
 	} {
 		got, err := ParseTrigger(payload)
 		if err != nil || got != want {
@@ -23,14 +24,16 @@ func TestParseTrigger_ReadsEachKindAndItsSubject(t *testing.T) {
 
 func TestParseTrigger_RefusesWhatItCannotUse(t *testing.T) {
 	for name, payload := range map[string]string{
-		"not json":      `[`,
-		"empty":         ``,
-		"unknown kind":  `{"kind":"other","subject":"x","seq":1}`,
-		"no subject":    `{"kind":"key_revoked","subject":"","seq":1}`,
-		"missing":       `{"kind":"key_revoked","seq":1}`,
-		"no seq":        `{"kind":"key_revoked","subject":"x"}`,
-		"zero seq":      `{"kind":"key_revoked","subject":"x","seq":0}`,
-		"unknown field": `{"kind":"key_revoked","subject":"x","seq":1,"extra":1}`,
+		"not json":       `[`,
+		"empty":          ``,
+		"unknown kind":   `{"kind":"other","subject":"x","seq":1}`,
+		"no subject":     `{"kind":"key_revoked","subject":"","seq":1}`,
+		"missing":        `{"kind":"key_revoked","seq":1}`,
+		"no seq":         `{"kind":"key_revoked","subject":"x"}`,
+		"zero seq":       `{"kind":"key_revoked","subject":"x","seq":0}`,
+		"unknown field":  `{"kind":"key_revoked","subject":"x","seq":1,"extra":1}`,
+		"drawn, no seq":  `{"kind":"number_drawn"}`,
+		"drawn, subject": `{"kind":"number_drawn","subject":"x","seq":1}`,
 	} {
 		if got, err := ParseTrigger(payload); err == nil {
 			t.Errorf("%s: parsed %+v", name, got)
