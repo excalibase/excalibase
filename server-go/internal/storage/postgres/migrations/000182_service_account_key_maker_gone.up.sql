@@ -14,6 +14,7 @@ $$ LANGUAGE plpgsql;
 
 -- old-binary-safe: a trigger on a table only this release writes
 DROP TRIGGER IF EXISTS service_account_keys_maker_gone ON service_account_keys;
+-- old-binary-safe: fires only when a user delete nulls created_by; the previous binary never writes that column after insert
 CREATE TRIGGER service_account_keys_maker_gone BEFORE UPDATE OF created_by ON service_account_keys
     FOR EACH ROW WHEN (OLD.created_by IS NOT NULL AND NEW.created_by IS NULL)
     EXECUTE FUNCTION service_account_key_maker_gone();
