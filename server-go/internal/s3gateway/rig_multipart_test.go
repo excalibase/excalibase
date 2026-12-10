@@ -144,3 +144,12 @@ func (w *world) openUploads() int {
 	defer w.mu.Unlock()
 	return len(w.uploadsByID)
 }
+
+func (w *world) partsOf(stagingID string) int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if upload := w.uploadsByID[stagingID]; upload != nil {
+		return len(upload.parts)
+	}
+	return 0
+}

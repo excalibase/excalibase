@@ -48,3 +48,33 @@ func TestGrantRefusesForgeriesAndOtherKeys(t *testing.T) {
 		t.Error("an empty key opened a grant")
 	}
 }
+
+func TestOpenGrantRefReturnsTheSealedRefAndStillPinsEveryOtherClaim(t *testing.T) {
+	sealed := claims()
+	sealed.Ref = "stg_1|be_1"
+	token := SealGrant(grantKey, sealed)
+	want := claims()
+	ref, err := OpenGrantRef(grantKey, token, want, grantNow)
+	if err != nil || ref != "stg_1|be_1" {
+		t.Fatalf("%q %v", ref, err)
+	}
+	if OpenGrant(grantKey, token, want, grantNow) == nil {
+		t.Error("OpenGrant accepted a grant that carries a ref it was not told")
+	}
+	for name, mutate := range map[string]func(*GrantClaims){
+		"another key": func(c *GrantClaims) { c.KeyID = "K2" }, "another op": func(c *GrantClaims) { c.Op = OpHeadObject },
+		"another bucket": func(c *GrantClaims) { c.Bucket = "backups" }, "another object": func(c *GrantClaims) { c.Subject = "b.txt" },
+	} {
+		other := claims()
+		mutate(&other)
+		if _, err := OpenGrantRef(grantKey, token, other, grantNow); err == nil {
+			t.Errorf("%s was accepted", name)
+		}
+	}
+	if _, err := OpenGrantRef(grantKey, token, want, grantNow.Add(GrantTTL)); err == nil {
+		t.Error("an expired grant was accepted")
+	}
+	if _, err := OpenGrantRef([]byte("another-fake-key"), token, want, grantNow); err == nil {
+		t.Error("a grant sealed by another key was accepted")
+	}
+}
