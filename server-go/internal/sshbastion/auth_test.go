@@ -302,22 +302,42 @@ func TestIdentityIsTheKeyThatSignedNotAKeyMerelyOffered(t *testing.T) {
 	}
 }
 
-// The same with the offered key queried last: the callback's most recent key
-// is A, the key that authenticated is still B.
-func TestIdentityIgnoresAKeyOfferedAfterLogin(t *testing.T) {
+// beforeSign runs hook once, after the server accepted the key's query and
+// before the signature that completes the login.
+type beforeSign struct {
+	ssh.Signer
+	once *sync.Once
+	hook func()
+}
+
+func (b beforeSign) Sign(random io.Reader, data []byte) (*ssh.Signature, error) {
+	b.once.Do(b.hook)
+	return b.Signer.Sign(random, data)
+}
+
+// Within one connection x/crypto re-runs the callback for the signing key, so
+// the last key queried there is always the signer. What this server could
+// still mix up is a key from another connection: here key A is accepted on a
+// second connection in the middle of B's login, so a server-wide "last key"
+// would be A both when B's login completes and when B opens a channel.
+func TestIdentityIsNotTheServersMostRecentlyAcceptedKey(t *testing.T) {
 	h := startBastion(t, allowAll())
 	victim := newEd25519Signer(t)
 	attacker := newEd25519Signer(t)
 	h.keys.register(t, victim.PublicKey(), keyIDA)
 	h.keys.register(t, attacker.PublicKey(), keyIDB)
 
-	clientB, err := h.dial(t, h.clientConfig(ssh.PublicKeys(attacker)))
+	offerA := func() {
+		if _, err := h.dial(t, h.clientConfig(ssh.PublicKeys(forgedSigner{victim: victim.PublicKey()}))); err == nil {
+			t.Error("a forged signature for A logged in")
+		}
+	}
+	clientB, err := h.dial(t, h.clientConfig(ssh.PublicKeys(beforeSign{Signer: attacker, once: &sync.Once{}, hook: offerA})))
 	if err != nil {
 		t.Fatalf("login with B: %v", err)
 	}
-	_, err = h.dial(t, h.clientConfig(ssh.PublicKeys(forgedSigner{victim: victim.PublicKey()})))
-	if err == nil {
-		t.Fatal("a forged signature for A logged in")
+	if !h.keys.lookedUp(ssh.FingerprintSHA256(victim.PublicKey())) {
+		t.Fatal("key A was never accepted during B's login; the test does not exercise the mix-up")
 	}
 	ch, reqs, err := clientB.OpenChannel("direct-tcpip", directTCPIPPayload(testProjectHost, testProjectPort))
 	if err != nil {
