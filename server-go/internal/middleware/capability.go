@@ -25,6 +25,10 @@ const (
 	// emailRelayRoute is POST /internal/email/send — the server-to-server
 	// mail relay the auth service calls; it has no mail SDK of its own.
 	emailRelayRoute = "/internal/email/send"
+	// The SSH bastion's calls (EXC-966).
+	sshAuthorizeRoute = "/internal/ssh/authorize"
+	sshRecheckRoute   = "/internal/ssh/recheck"
+	sshReportRoute    = "/internal/ssh/report"
 
 	capResourceVault    = "vault"
 	capResourcePolicies = "policies"
@@ -32,11 +36,16 @@ const (
 	capResourceEmail    = "email"
 	capResourceTriage   = "triage"
 	capResourceS3       = "s3gateway"
-	capActionServe      = "serve"
-	capActionRead       = "read"
-	capActionInfo       = "info"
-	capActionSend       = "send"
-	capActionWrite      = "write"
+	// capResourceSSHBastion is the SSH bastion's three calls (EXC-966).
+	capResourceSSHBastion = "sshbastion"
+	capActionAuthorize    = "authorize"
+	capActionRecheck      = "recheck"
+	capActionReport       = "report"
+	capActionServe        = "serve"
+	capActionRead         = "read"
+	capActionInfo         = "info"
+	capActionSend         = "send"
+	capActionWrite        = "write"
 
 	errBodyCapability = `{"error":"token is not permitted to call this endpoint"}`
 
@@ -103,7 +112,7 @@ func RequiredCapability(method, rawPath string) (auth.Capability, bool) {
 }
 
 // writeCapability names the few writes a capability token may make: relaying a transactional email, the S3
-// gateway's calls, and the vault lifecycle calls the bootstrap Job makes (EXC-485). They are checked before the
+// gateway's and the SSH bastion's calls, and the vault lifecycle calls the bootstrap Job makes (EXC-485). They are checked before the
 // read-only guard every other route is held to.
 func writeCapability(method, cleaned string) (auth.Capability, bool) {
 	if method != http.MethodPost {
@@ -114,6 +123,12 @@ func writeCapability(method, cleaned string) (auth.Capability, bool) {
 		return EmailRelayCapability(), true
 	case s3GatewayRoute.MatchString(cleaned):
 		return S3GatewayCapability(), true
+	case cleaned == sshAuthorizeRoute:
+		return SSHBastionAuthorizeCapability(), true
+	case cleaned == sshRecheckRoute:
+		return SSHBastionRecheckCapability(), true
+	case cleaned == sshReportRoute:
+		return SSHBastionReportCapability(), true
 	case cleaned == vaultInitRoute:
 		return auth.VaultInitCapability(), true
 	case cleaned == vaultUnsealRoute:
@@ -271,4 +286,21 @@ func UnlessGrantedCapability(guard func(http.Handler) http.Handler) func(http.Ha
 			guarded.ServeHTTP(w, r)
 		})
 	}
+}
+
+// SSHBastionAuthorizeCapability is what POST /internal/ssh/authorize demands
+// (EXC-966). Each of the bastion's calls has its own, so a token that may
+// recheck or report cannot open a tunnel.
+func SSHBastionAuthorizeCapability() auth.Capability {
+	return auth.Capability{Resource: capResourceSSHBastion, Action: capActionAuthorize}
+}
+
+// SSHBastionRecheckCapability is what POST /internal/ssh/recheck demands.
+func SSHBastionRecheckCapability() auth.Capability {
+	return auth.Capability{Resource: capResourceSSHBastion, Action: capActionRecheck}
+}
+
+// SSHBastionReportCapability is what POST /internal/ssh/report demands.
+func SSHBastionReportCapability() auth.Capability {
+	return auth.Capability{Resource: capResourceSSHBastion, Action: capActionReport}
 }

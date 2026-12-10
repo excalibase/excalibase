@@ -47,6 +47,9 @@ var ownerlessSessionRoutes = map[string]string{
 	"POST /internal/s3gateway/delete":     "refused to anyone but the S3 gateway's token (s3gateway:serve) by RequireCapability",
 	"POST /internal/s3gateway/deletemany": "refused to anyone but the S3 gateway's token (s3gateway:serve) by RequireCapability",
 	"POST /internal/email/send":           "refused to anyone but the auth service's token in the handler",
+	"POST /internal/ssh/authorize":        "refused to anyone but the SSH bastion's token (sshbastion:authorize) by RequireCapability",
+	"POST /internal/ssh/recheck":          "refused to anyone but the SSH bastion's token (sshbastion:recheck) by RequireCapability",
+	"POST /internal/ssh/report":           "refused to anyone but the SSH bastion's token (sshbastion:report) by RequireCapability",
 
 	"GET /api/admin/triage/queue":                "refused to anyone but the triage agent's token (triage:read) by RequireCapability",
 	"GET /api/admin/triage/reviews/{id}/context": "refused to anyone but the triage agent's token (triage:read) by RequireCapability",

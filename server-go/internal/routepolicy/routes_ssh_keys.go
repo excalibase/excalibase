@@ -21,3 +21,14 @@ var sshTunnelRows = []Row{
 	{Methods: get, Pattern: sshTunnelSwitchPattern, Action: authz.DatabaseGetSSHTunnel, Auth: AuthSession, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleDeveloper, Discloses: NoSecret, Note: "whether SSH tunnels to this database are on and whether they ignore its allow-list; no key, address or person; 404 while sshbastion is off (EXC-966)", Database: true, MySQL: true},
 	{Methods: put, Pattern: sshTunnelSwitchPattern, Action: authz.DatabaseSetSSHTunnel, Trust: trustExempt, TrustWhy: whyDatabasePort, Auth: AuthSession, SessionOnly: true, Unrestricted: true, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleAdmin, Note: "turning SSH tunnels on, or letting them ignore the allow-list, is an admin decision; it opens a network path to the database, so a signed-in session only: no access token or key; both settings are named on every change; off by default; audited", Database: true, MySQL: true},
 }
+
+// sshBastionNote is what the bastion's three calls share.
+const sshBastionNote = "the SSH bastion's call, served on the in-cluster listener only, so the edge answers it as an unmounted route and a leaked token is no use from the internet; its token holds one capability per call, so a token that may recheck or report cannot open a tunnel; 404 while sshbastion is off (EXC-966)"
+
+// sshBastionRows are the SSH bastion's calls (EXC-966). Each answers for one
+// key's user from live state and judges no caller's own rights.
+var sshBastionRows = []Row{
+	{Methods: post, Pattern: "/internal/ssh/authorize", Trust: trustNone, Auth: AuthSession, Owner: OwnerNone, Capability: "sshbastion:authorize", ServiceOnly: true, Note: "decides one tunnel open for the key's user from live state and writes the opened session row before it answers; " + sshBastionNote},
+	{Methods: post, Pattern: "/internal/ssh/recheck", Trust: trustNone, Auth: AuthSession, Owner: OwnerNone, Capability: "sshbastion:recheck", ServiceOnly: true, Note: "decides each live tunnel again from live state, key expiry included, and names the ones to close; " + sshBastionNote},
+	{Methods: post, Pattern: "/internal/ssh/report", Trust: trustNone, Auth: AuthSession, Owner: OwnerNone, Capability: "sshbastion:report", ServiceOnly: true, Note: "records tunnel closes, byte counts and failed logins, the latter capped per minute; " + sshBastionNote},
+}
