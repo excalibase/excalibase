@@ -17,12 +17,9 @@ const (
 	defaultHandshakeTimeout = 10 * time.Second
 	defaultAuthorizeTimeout = 5 * time.Second
 	defaultDialTimeout      = 10 * time.Second
-	// Each pending handshake holds a file descriptor for up to the handshake
-	// timeout; the cap keeps unauthenticated clients from exhausting them.
-	defaultMaxPendingHandshakes = 1024
-	minAcceptBackoff            = 5 * time.Millisecond
-	maxAcceptBackoff            = time.Second
-	maxLogFieldRunes            = 64
+	minAcceptBackoff        = 5 * time.Millisecond
+	maxAcceptBackoff        = time.Second
+	maxLogFieldRunes        = 64
 
 	logKeyID     = "key_id"
 	logSessionID = "session_id"
@@ -38,7 +35,7 @@ const (
 var errKeyRefused = errors.New("key refused")
 
 // Config is everything one server needs. HostKey, Keys, Authorizer and Dialer
-// are required; zero timeouts take the defaults.
+// are required; zero timeouts and caps take the defaults.
 type Config struct {
 	HostKey          ssh.Signer
 	Keys             KeyDirectory
@@ -50,6 +47,9 @@ type Config struct {
 	Logger           *slog.Logger
 	// MaxPendingHandshakes caps connections that have not finished logging in.
 	MaxPendingHandshakes int
+	// MaxPendingHandshakesPerSource caps them per client address (per /64
+	// for IPv6), so one source cannot take every slot.
+	MaxPendingHandshakesPerSource int
 }
 
 // Server is the bastion: public-key login, direct-tcpip forwards, nothing else.
@@ -62,16 +62,21 @@ type Server struct {
 	handshakeTimeout time.Duration
 	authorizeTimeout time.Duration
 	dialTimeout      time.Duration
-	pending          chan struct{}
+	pending          *pendingLimiter
+	drops            *dropReporter
 
-	refusedChannels atomic.Int64
-	refusedRequests atomic.Int64
+	refusedChannels    atomic.Int64
+	refusedRequests    atomic.Int64
+	droppedConnections atomic.Int64
 }
 
 // Stats are the server's refusal counts since start.
 type Stats struct {
 	RefusedChannels int64
 	RefusedRequests int64
+	// DroppedConnections were closed unserved because a pending-handshake
+	// cap was full.
+	DroppedConnections int64
 }
 
 type identity struct {
@@ -92,11 +97,13 @@ func New(cfg Config) (*Server, error) {
 		handshakeTimeout: orDefault(cfg.HandshakeTimeout, defaultHandshakeTimeout),
 		authorizeTimeout: orDefault(cfg.AuthorizeTimeout, defaultAuthorizeTimeout),
 		dialTimeout:      orDefault(cfg.DialTimeout, defaultDialTimeout),
-		pending:          make(chan struct{}, orDefault(cfg.MaxPendingHandshakes, defaultMaxPendingHandshakes)),
+		pending: newPendingLimiter(orDefault(cfg.MaxPendingHandshakes, defaultMaxPendingHandshakes),
+			orDefault(cfg.MaxPendingHandshakesPerSource, defaultMaxPendingHandshakesPerSource)),
 	}
 	if s.logger == nil {
 		s.logger = slog.New(slog.DiscardHandler)
 	}
+	s.drops = &dropReporter{logger: s.logger, interval: dropLogInterval}
 	s.config = newServerConfig(cfg.HostKey, s.publicKey)
 	return s, nil
 }
@@ -110,7 +117,8 @@ func orDefault[T time.Duration | int](value, fallback T) T {
 
 // Stats reads the refusal counts.
 func (s *Server) Stats() Stats {
-	return Stats{RefusedChannels: s.refusedChannels.Load(), RefusedRequests: s.refusedRequests.Load()}
+	return Stats{RefusedChannels: s.refusedChannels.Load(), RefusedRequests: s.refusedRequests.Load(),
+		DroppedConnections: s.droppedConnections.Load()}
 }
 
 // Serve accepts on ln until ctx ends (then it returns nil after every
@@ -143,16 +151,17 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 	}
 }
 
-// admit serves conn when a pending-handshake slot is free and drops it
-// otherwise.
+// admit serves conn when a pending-handshake slot is free, both in total and
+// for its source, and drops it otherwise.
 func (s *Server) admit(ctx context.Context, conns *sync.WaitGroup, conn net.Conn) {
-	select {
-	case s.pending <- struct{}{}:
-		conns.Go(func() { s.serveConn(ctx, conn) })
-	default:
-		s.logger.Warn("too many pending handshakes, connection dropped", "client_ip", clientIP(conn.RemoteAddr()))
+	source := sourceKey(conn.RemoteAddr())
+	if !s.pending.acquire(source) {
+		s.droppedConnections.Add(1)
+		s.drops.record(time.Now())
 		_ = conn.Close()
+		return
 	}
+	conns.Go(func() { s.serveConn(ctx, conn, source) })
 }
 
 func nextBackoff(previous time.Duration) time.Duration {
@@ -174,14 +183,14 @@ func sleepCtx(ctx context.Context, d time.Duration) bool {
 	}
 }
 
-func (s *Server) serveConn(ctx context.Context, conn net.Conn) {
+func (s *Server) serveConn(ctx context.Context, conn net.Conn, source string) {
 	defer conn.Close()
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
 
 	_ = conn.SetDeadline(time.Now().Add(s.handshakeTimeout))
 	sconn, chans, reqs, err := ssh.NewServerConn(conn, s.config)
-	<-s.pending
+	s.pending.release(source)
 	if err != nil {
 		s.logger.Debug("handshake failed", "client_ip", clientIP(conn.RemoteAddr()))
 		return

@@ -162,9 +162,10 @@ func newEd25519Signer(t *testing.T) ssh.Signer {
 // bastionSetup changes what startBastionWith builds; zero values keep the
 // defaults (a plain listener, the in-memory echo dialer).
 type bastionSetup struct {
-	wrapListener         func(net.Listener) net.Listener
-	dialer               Dialer
-	maxPendingHandshakes int
+	wrapListener                  func(net.Listener) net.Listener
+	dialer                        Dialer
+	maxPendingHandshakes          int
+	maxPendingHandshakesPerSource int
 }
 
 // startBastion serves a bastion on 127.0.0.1:0 until the test ends.
@@ -184,7 +185,7 @@ func startBastionWith(t *testing.T, auth *fakeAuthorizer, setup bastionSetup) *h
 	logger := slog.New(slog.NewJSONHandler(h.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	server, err := New(Config{HostKey: hostKey, Keys: h.keys, Authorizer: auth, Dialer: dialer,
 		HandshakeTimeout: 5 * time.Second, AuthorizeTimeout: 2 * time.Second, Logger: logger,
-		MaxPendingHandshakes: setup.maxPendingHandshakes})
+		MaxPendingHandshakes: setup.maxPendingHandshakes, MaxPendingHandshakesPerSource: setup.maxPendingHandshakesPerSource})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
