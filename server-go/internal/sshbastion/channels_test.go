@@ -199,11 +199,14 @@ func TestEveryOpenIsAuthorizedOnItsOwn(t *testing.T) {
 
 func TestRefusedOpenLooksTheSameForEveryReason(t *testing.T) {
 	cases := map[string]*fakeAuthorizer{
-		"no such target":     {grant: Grant{Reason: "no_such_target"}},
-		"forbidden":          {grant: Grant{Reason: "forbidden"}},
-		"switch off":         {grant: Grant{Reason: "switch_off"}},
-		"control plane down": {err: errors.New("dial tcp: connection refused")},
-		"allow without an address is still a refusal": {grant: Grant{Allow: false, InternalHost: "x", InternalPort: 5432}},
+		"no such target":             {grant: Grant{Reason: "no_such_target"}},
+		"forbidden":                  {grant: Grant{Reason: "forbidden"}},
+		"switch off":                 {grant: Grant{Reason: "switch_off"}},
+		"control plane down":         {err: errors.New("dial tcp: connection refused")},
+		"allow without a host":       {grant: Grant{Allow: true, InternalPort: testProjectPort}},
+		"allow without a port":       {grant: Grant{Allow: true, InternalHost: "x"}},
+		"allow with a negative port": {grant: Grant{Allow: true, InternalHost: "x", InternalPort: -1}},
+		"allow with a port too big":  {grant: Grant{Allow: true, InternalHost: "x", InternalPort: maxPort + 1}},
 	}
 	for name, auth := range cases {
 		t.Run(name, func(t *testing.T) {
