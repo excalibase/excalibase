@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/excalibase/provisioning-poc/internal/authz"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/orgguard"
 	"github.com/excalibase/provisioning-poc/internal/routepolicy"
@@ -68,12 +69,30 @@ func TestMarkedRouteIsRefusedWithoutAnyPolicy(t *testing.T) {
 	})
 }
 
+// An account that still sees the project (project:Get allowed, not denied) is told 403: it knows the project exists.
 func TestMarkedRouteIsRefusedByADenyThatMeetsAnAllow(t *testing.T) {
 	everyTenantRoute(t, func(t *testing.T, w *accountWorld, c markedCall) {
-		w.allowingButDenying(c.action())
+		if c.row.Action == authz.ProjectGet {
+			t.Skip("a deny on project:Get hides the project; the hidden case below covers it")
+		}
+		w.allowingButDenying(c.action(), string(authz.ProjectGet))
 		code, body := w.call(c.method, c.names(matrixProjectA))
 		if code != http.StatusForbidden || strings.TrimSpace(body) != bodyNotPermitted {
 			t.Errorf("%d %s", code, strings.TrimSpace(body))
+		}
+	})
+}
+
+// With no project:Get left, the deny leaves the account nothing on the project: it is told what an id that is not
+// there is told, so the refusal never confirms the project exists, and the allow never beats the deny.
+func TestMarkedRouteRefusedByADenyOnAProjectTheAccountCannotSeeIsNotFound(t *testing.T) {
+	everyTenantRoute(t, func(t *testing.T, w *accountWorld, c markedCall) {
+		w.allowingButDenying(c.action())
+		for _, spelling := range spellingsOfA {
+			code, body := w.call(c.method, c.names(spelling))
+			if code != http.StatusNotFound || strings.TrimSpace(body) != bodyNoSuchProject {
+				t.Errorf("%s: %d %s", spelling, code, strings.TrimSpace(body))
+			}
 		}
 	})
 }

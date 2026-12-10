@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"github.com/excalibase/provisioning-poc/internal/authz"
 	"net/http"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/iam/membership"
+	"github.com/excalibase/provisioning-poc/internal/iam/policyctx"
 	"github.com/excalibase/provisioning-poc/internal/orgguard"
 	"github.com/excalibase/provisioning-poc/internal/routepolicy"
 	"github.com/excalibase/provisioning-poc/internal/storage"
@@ -140,6 +142,9 @@ type ProjectAccess struct {
 	// Account is a service account's access: the project was resolved for the permit its decision gave, it holds
 	// no membership row, and it answers every role and action question with no.
 	Account bool
+	// Standing is what the policies say about the caller on this project while FEATURE_IAMENFORCE is on. With
+	// it set, no role answers anything: Member is not read and the stored role is never consulted.
+	Standing policyctx.Standing
 	// projectID is the path project this access was resolved for. A platform
 	// admin carries no Instance, so the deletion gate looks the row up by it.
 	projectID string
@@ -147,19 +152,24 @@ type ProjectAccess struct {
 
 // May reports whether the caller holds the action on the project. An
 // unresolved access holds nothing, and neither does an action no org role
-// answers for. Platform admins hold every action a role can.
+// answers for. Platform admins hold every action a role can. While the policies
+// decide, the policies answer and nobody holds an action they do not allow.
 func (a *ProjectAccess) May(action authz.Action) bool {
 	if a == nil {
 		return false
+	}
+	if a.Standing != nil {
+		return a.Standing.May(action)
 	}
 	role, known := routepolicy.RoleFor(action)
 	return known && a.RoleAtLeast(role)
 }
 
 // RoleAtLeast reports whether the caller holds at least minRole on the
-// project's org. Platform admins satisfy every role.
+// project's org. Platform admins satisfy every role. While the policies decide,
+// a role is not a question the gates ask: the answer is no, and callers ask May.
 func (a *ProjectAccess) RoleAtLeast(minRole string) bool {
-	if a.Account {
+	if a.Account || a.Standing != nil {
 		return false
 	}
 	if a.PlatformAdmin {
@@ -171,13 +181,21 @@ func (a *ProjectAccess) RoleAtLeast(minRole string) bool {
 // MemberMay reports whether the caller's own membership holds the action.
 // Unlike May it gives a platform admin nothing for being one.
 func (a *ProjectAccess) MemberMay(action authz.Action) bool {
+	if a != nil && a.Standing != nil {
+		return a.Standing.May(action)
+	}
 	return a != nil && membership.GrantsOf(a.Member).Holds(action)
 }
 
-// MemberRole is the caller's stored org role, empty when they are not a member.
+// MemberRole is the role to show for the caller, empty when they are not a member. It is the stored role until
+// the policies decide, and the role of their managed policy after (policyctx.RoleCustom when none): for
+// display, never for a decision.
 func (a *ProjectAccess) MemberRole() string {
 	if a == nil {
 		return ""
+	}
+	if a.Standing != nil {
+		return a.Standing.Role()
 	}
 	return membership.GrantsOf(a.Member).Role
 }
@@ -254,6 +272,9 @@ func resolveProjectAccess(ctx context.Context, user *domain.User, token *domain.
 		return nil, err
 	}
 	orgID := access.orgID()
+	if standing := policyctx.ProjectStanding(ctx, user.ID, projectID); standing != nil {
+		return withStanding(access, standing)
+	}
 	if orgID == "" || orgStore == nil {
 		return nil, nil
 	}
@@ -267,6 +288,24 @@ func resolveProjectAccess(ctx context.Context, user *domain.User, token *domain.
 		return nil, err
 	}
 	access.Member = member.Row
+	return access, nil
+}
+
+// errPoliciesUnavailable is a policy read that failed, as the platform store being unavailable is: a 503 for a
+// request, and never the "no access" that revokes or hides anything.
+var errPoliciesUnavailable = fmt.Errorf("%w: %w", storage.ErrPoolBusy, policyctx.ErrUnreadable)
+
+// withStanding binds the project to a caller the policies decide for: a member is a person with an attachment
+// that reaches it, whatever the member rows say.
+func withStanding(access *ProjectAccess, standing policyctx.Standing) (*ProjectAccess, error) {
+	member, err := standing.Member()
+	switch {
+	case err != nil:
+		return nil, errPoliciesUnavailable
+	case !member:
+		return nil, nil
+	}
+	access.Standing = standing
 	return access, nil
 }
 
@@ -461,9 +500,24 @@ func gateProjectRole(w http.ResponseWriter, r *http.Request, minRole string, ins
 	if !ok {
 		return false
 	}
-	if !access.Account && !access.RoleAtLeast(minRole) {
+	if !access.Account && !holdsRung(r.Context(), access, minRole) {
+		if access.Standing != nil && !access.Standing.May(authz.ProjectGet) {
+			http.Error(w, errBodyProjectNotFound, http.StatusNotFound)
+			return false
+		}
 		http.Error(w, errBodyRole, http.StatusForbidden)
 		return false
 	}
 	return true
+}
+
+// holdsRung is whether the caller clears a role rung. While the policies decide, a rung is not a role: the enforcing
+// gate has already judged this request against its route's action and the caller's policies, and the rung passes
+// exactly what it allowed. A platform service principal keeps its own answer, and a request the gate did not allow
+// never passes, whatever role the caller holds.
+func holdsRung(ctx context.Context, access *ProjectAccess, minRole string) bool {
+	if !policyctx.Enforcing(ctx) || access.PlatformAdmin {
+		return access.RoleAtLeast(minRole)
+	}
+	return access.Standing != nil && policyctx.Decided(ctx)
 }

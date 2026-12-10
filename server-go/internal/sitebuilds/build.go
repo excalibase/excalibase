@@ -45,7 +45,18 @@ var (
 	// ErrConnectionInactive is a connection whose connector can no longer deploy the project.
 	ErrConnectionInactive = errors.New("the member who connected this repository can no longer deploy this project; " +
 		"a developer has to sign in with GitHub and connect it again")
+	// errConnectorHeld is a connector the policies do not allow to deploy right now; it reads as an inactive
+	// connection to every caller, but nothing is deactivated or cancelled.
+	errConnectorHeld error = heldError{}
 )
+
+type heldError struct{}
+
+func (heldError) Error() string {
+	return "the policies of the member who connected this repository do not allow deploying this project right now; nothing was changed"
+}
+
+func (heldError) Is(target error) bool { return target == ErrConnectionInactive }
 
 // Build kinds: what a build makes. Both share one queue and the install's slots.
 const (

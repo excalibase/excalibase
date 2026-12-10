@@ -35,6 +35,9 @@ func (s *Service) checkConnector(ctx context.Context, connection connected) erro
 	if standing.CanDeploy {
 		return nil
 	}
+	if standing.Held {
+		return errConnectorHeld
+	}
 	if err := s.store.DeactivateConnection(ctx, connection.target(), connectorGoneReason); err != nil {
 		return err
 	}

@@ -77,3 +77,17 @@ func ManagedByID(id string) (*Policy, bool) {
 	policy, err := managedByID(id)
 	return policy, err == nil
 }
+
+// ManagedRoleOf is the highest org role the org-wide managed policies among the grants reproduce, for display; ""
+// when no grant is one. It decides nothing: a custom policy beside it can narrow or widen what the person does.
+func ManagedRoleOf(grants []Grant) string {
+	best := ""
+	for rank, entry := range managedIDs {
+		for _, grant := range grants {
+			if grant.Scope == ScopeAll && grant.Policy != nil && grant.Policy.ID() == entry.id {
+				best = managedIDs[rank].role
+			}
+		}
+	}
+	return best
+}

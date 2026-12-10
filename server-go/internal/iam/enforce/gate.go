@@ -20,6 +20,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/iam"
 	"github.com/excalibase/provisioning-poc/internal/iam/decision"
+	"github.com/excalibase/provisioning-poc/internal/iam/policyctx"
 	"github.com/excalibase/provisioning-poc/internal/iam/shadow"
 	"github.com/excalibase/provisioning-poc/internal/routepolicy"
 )
@@ -93,25 +94,33 @@ func New(options Options) *Gate {
 }
 
 // Middleware answers the request exactly as next does while the flag is off. With it on, the request
-// goes to next only when it is allowed, or is left to the gates below (Deferred).
+// goes to next only when it is allowed, or is left to the gates below (Deferred); it carries the policies'
+// checker, and when it was allowed, the mark that says so, which is what the role rungs below pass on.
 func (g *Gate) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !features.Enabled(r.Context(), g.flags, features.IAMEnforce) {
 			next.ServeHTTP(w, r)
 			return
 		}
-		outcome := g.judge(r)
+		reads := newRequestReads(g)
+		outcome := g.judge(r, reads)
 		g.report(outcome)
 		if outcome.Verdict == Refused {
 			refuse(w, outcome.Status)
 			return
 		}
-		next.ServeHTTP(w, r)
+		ctx := policyctx.With(r.Context(), reads)
+		if outcome.Verdict == Allowed {
+			ctx = policyctx.MarkDecided(ctx)
+		} else {
+			ctx = policyctx.MarkUndecided(ctx)
+		}
+		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 
 // judge decides one request. A panic is a refusal.
-func (g *Gate) judge(r *http.Request) (outcome Outcome) {
+func (g *Gate) judge(r *http.Request, reads *requestReads) (outcome Outcome) {
 	outcome.Method = r.Method
 	defer func() {
 		if recover() != nil {
@@ -142,12 +151,12 @@ func (g *Gate) judge(r *http.Request) (outcome Outcome) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), g.timeout)
 	defer cancel()
-	return outcomeOf(r, match, g.decide(ctx, r, match))
+	return outcomeOf(r, match, g.decide(ctx, r, match, reads))
 }
 
 // decide is the shadow check's own steps: resolve the resource from the database, read the caller's
 // attachments in its org, decide. A failed read is a refusal.
-func (g *Gate) decide(ctx context.Context, r *http.Request, match routepolicy.Match) decision.Decision {
+func (g *Gate) decide(ctx context.Context, r *http.Request, match routepolicy.Match, reads *requestReads) decision.Decision {
 	caller := shadow.CredentialOf(ctx).CallerFor(match.Row)
 	input := decision.Input{Row: match.Row, Method: r.Method, Caller: caller}
 	// Nothing about the resource changes the answer for these, so no read.
@@ -166,7 +175,7 @@ func (g *Gate) decide(ctx context.Context, r *http.Request, match routepolicy.Ma
 	if caller.Anonymous || caller.UserID == "" || resource.OrgID == "" {
 		return decision.Decide(input)
 	}
-	grants, err := iam.LoadGrants(ctx, g.grants, g.cache, resource.OrgID, caller.UserID)
+	grants, err := reads.load(ctx, resource.OrgID, caller.UserID)
 	if err != nil || ctx.Err() != nil {
 		return unavailableDecision(decision.ReasonGrantsUnavailable)
 	}

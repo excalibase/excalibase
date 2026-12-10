@@ -76,6 +76,9 @@ type MembershipChecker interface {
 type MemberStanding struct {
 	Name      string
 	CanDeploy bool
+	// Held is a member the policies do not allow to deploy right now: refused this time, with nothing
+	// deactivated or cancelled. Only a lost membership or a deactivated account ends a connection.
+	Held bool
 }
 
 // noNudge serves until a dispatcher registers; its next poll finds the build anyway.

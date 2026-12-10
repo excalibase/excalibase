@@ -177,8 +177,9 @@ func TestServiceAccountDenyAndDisableThroughTheRealStore(t *testing.T) {
 		t.Fatalf("before the deny: %d", code)
 	}
 	w.attach("deny", "project:Get")
-	if code, _ := w.get("/api/projects/" + projectA + "/services"); code != http.StatusForbidden {
-		t.Fatalf("a deny beside an allow: %d, want 403", code)
+	// The deny takes away project:Get, so the project is hidden: not found, as an id that is not there.
+	if code, _ := w.get("/api/projects/" + projectA + "/services"); code != http.StatusNotFound {
+		t.Fatalf("a deny beside an allow: %d, want 404", code)
 	}
 	if err := w.store.DisableServiceAccount(context.Background(), pgOrgA, w.accountID, w.owner, time.Now()); err != nil {
 		t.Fatal(err)

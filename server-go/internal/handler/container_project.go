@@ -14,6 +14,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/iam/membership"
 	"github.com/excalibase/provisioning-poc/internal/iam/orgreport"
+	"github.com/excalibase/provisioning-poc/internal/iam/policyctx"
 	"github.com/excalibase/provisioning-poc/internal/orgguard"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
@@ -84,8 +85,7 @@ func (h *ContainerProjectHandler) Create(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	orgreport.Resolved(r.Context(), req.OrgID)
-	if _, may := mayInOrg(r.Context(), h.orgs, req.OrgID, user.ID, authz.ProjectCreate); !may {
-		httpError(w, "insufficient org role to create a project (owner/admin required)", http.StatusForbidden)
+	if !mayCreateInOrg(w, r, h.orgs, req.OrgID, user.ID, authz.ProjectCreate) {
 		return
 	}
 	if err := h.guard.CheckOrg(r.Context(), req.OrgID); err != nil {
@@ -244,7 +244,11 @@ func (h *ContainerProjectHandler) containerForCaller(w http.ResponseWriter, r *h
 	if account, isAccount := auth.GetServiceAccountPrincipal(r.Context()); isAccount {
 		return h.containerForAccount(w, r, container, account, action)
 	}
-	member, may := mayInOrg(r.Context(), h.orgs, container.OrgID, user.ID, action)
+	member, may, readable := h.callerOnContainer(r, container, id, user.ID, action)
+	if !readable {
+		httpError(w, errContainerFailed, http.StatusServiceUnavailable)
+		return nil, false
+	}
 	if !may {
 		code := http.StatusNotFound
 		if member {
@@ -254,6 +258,20 @@ func (h *ContainerProjectHandler) containerForCaller(w http.ResponseWriter, r *h
 		return nil, false
 	}
 	return container, true
+}
+
+// callerOnContainer is whether the caller is in the container's org and may do the action on it. While the policies
+// decide, that is their answer about this project, so a grant on one project reaches it and no other, and member is
+// whether they let the caller see the project at all: a caller they hide it from is told it is not there. readable
+// is false when those policies could not be read.
+func (h *ContainerProjectHandler) callerOnContainer(r *http.Request, container *domain.Project, pathID, userID string, action authz.Action) (member, may, readable bool) {
+	standing := policyctx.ProjectStanding(r.Context(), userID, pathID)
+	if standing == nil {
+		member, may = mayInOrg(r.Context(), h.orgs, container.OrgID, userID, action)
+		return member, may, true
+	}
+	member, err := standing.Member()
+	return member && standing.May(authz.ProjectGet), member && standing.May(action), err == nil
 }
 
 // containerForAccount answers for a service account without asking a role: its decision allowed this action on

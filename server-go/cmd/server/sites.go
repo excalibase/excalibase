@@ -127,11 +127,11 @@ func startPreviewSweep(ctx context.Context, sitesSvc *sites.Service, leadership 
 }
 
 // newSiteHandler serves Sites and audits its deploy tokens (EXC-620).
-func newSiteHandler(service *sites.Service, sqlStore storage.PlatformStore, instances storage.InstanceStore) *handler.SiteHandler {
+func newSiteHandler(service *sites.Service, sqlStore storage.PlatformStore, members custommw.DeployTokenStanding) *handler.SiteHandler {
 	h := handler.NewSiteHandler(service)
 	h.SetAuditLog(sqlStore)
 	// The same checks the deploy route runs, so Studio and enforcement agree.
-	h.SetTokenStanding(custommw.DeployTokenStanding{Users: sqlStore, Instances: instances, Orgs: sqlStore})
+	h.SetTokenStanding(members)
 	h.SetDomainWriteLimiter(newSiteDomainWriteLimiter())
 	h.SetDomainCheckLimiter(newSiteDomainCheckLimiter())
 	return h

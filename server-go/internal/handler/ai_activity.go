@@ -230,6 +230,9 @@ func (h *AIActivityHandler) mayRevokeMembersToken(w http.ResponseWriter, r *http
 	if access.PlatformAdmin {
 		return true
 	}
+	if access.Standing != nil {
+		return h.mayRevokeUnderPolicies(w, r, access, token)
+	}
 	member, err := membership.Of(r.Context(), h.revokes, access.OrgID(), token.UserID)
 	if err != nil {
 		log.Printf("ai activity: look up member: %v", err)

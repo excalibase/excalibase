@@ -35,6 +35,10 @@ type Secrets interface {
 	Delete(projectID, accessKeyID string) error
 }
 
+// ErrStandingHeld is CanUse's answer for a creator the policies say no to while they remain a member:
+// the key is refused this time, and never revoked.
+var ErrStandingHeld = errors.New("the policies do not allow the key's creator to use it right now")
+
 // CanUser answers whether a key's creator may still use it: an active
 // account on the project's Developer rung or above.
 type CanUser interface {
@@ -181,6 +185,9 @@ func (s *Service) List(ctx context.Context, projectID string) ([]*Key, error) {
 	kept := make([]*Key, 0, len(keys))
 	for _, key := range keys {
 		usable, err := s.standing.CanUse(ctx, key.CreatedBy, key.ProjectID)
+		if errors.Is(err, ErrStandingHeld) {
+			continue
+		}
 		if err != nil {
 			return nil, fmt.Errorf("check the creator of S3 access key %s: %w", key.AccessKeyID, err)
 		}
@@ -234,6 +241,9 @@ func (s *Service) Resolve(ctx context.Context, accessKeyID string) (*Key, string
 		return nil, "", ErrUnknownKey
 	}
 	usable, err := s.standing.CanUse(ctx, key.CreatedBy, key.ProjectID)
+	if errors.Is(err, ErrStandingHeld) {
+		return nil, "", ErrUnknownKey
+	}
 	if err != nil {
 		return nil, "", fmt.Errorf("check the creator of S3 access key: %w", err)
 	}

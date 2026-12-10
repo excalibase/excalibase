@@ -51,7 +51,7 @@ func TestDenyWinsOverAnAllowInAnotherPolicy(t *testing.T) {
 	}
 	for _, grants := range [][]iam.Grant{{viewer, deny}, {deny, viewer}} {
 		got := Decide(projectInput(row, grants...))
-		if got.Allowed || got.Status != http.StatusForbidden || got.Reason != ReasonExplicitDeny || got.Policy.PolicyID != "pol-deny" {
+		if got.Allowed || got.Status != http.StatusNotFound || got.Reason != ReasonExplicitDeny || got.Policy.PolicyID != "pol-deny" {
 			t.Errorf("deny did not win: %+v", got)
 		}
 	}
@@ -60,7 +60,7 @@ func TestDenyWinsOverAnAllowInAnotherPolicy(t *testing.T) {
 func TestNoAllowIsADenyNotAMissingAnswer(t *testing.T) {
 	other := customGrant(t, "pol-other", `{"version":1,"statements":[{"effect":"allow","actions":["app:List"],"resources":["*"]}]}`)
 	got := Decide(projectInput(sessionRow(authz.ProjectGet), other))
-	if got.Allowed || got.Status != http.StatusForbidden || got.Reason != ReasonNoAllow {
+	if got.Allowed || got.Status != http.StatusNotFound || got.Reason != ReasonNoAllow {
 		t.Errorf("got %+v", got)
 	}
 }
