@@ -39,9 +39,11 @@ type Service struct {
 	now func() time.Time
 	// confirms holds the in-process locks lockProject hands out, by name; a
 	// store that can lock across processes adds that on top (see ProjectLocker).
-	confirms sync.Map // lock name -> *sync.Mutex
+	confirms sync.Map // lock name -> chan struct{} of capacity one
 	// parts remembers the multipart part links still out (see partLedger).
 	parts partLedger
+	// storedParts remembers other uploads' listed parts for a moment (see storedPartsCache).
+	storedParts storedPartsCache
 }
 
 // BucketStore is the persistence shape Service depends on. Implemented by
@@ -204,6 +206,11 @@ func (s *Service) DeleteBucket(ctx context.Context, projectID, name string) erro
 		if err := s.store.SetBucketStatus(ctx, projectID, name, BucketStatusDeleting); err != nil {
 			return fmt.Errorf("mark bucket deleting: %w", err)
 		}
+	}
+	// Open multipart uploads hold parts and count against the quota and the open-upload limit; the
+	// client cannot reach them once the bucket is gone, so they end with it.
+	if err := s.abortBucketUploads(ctx, projectID, bucket.ID); err != nil {
+		return err
 	}
 	if err := s.purgeBucketObjects(ctx, projectID, bucket.ID); err != nil {
 		return err
@@ -517,25 +524,39 @@ type ProjectLocker interface {
 	LockProject(ctx context.Context, key string) (unlock func(), err error)
 }
 
+// lockLocal takes the in-process lock named key, giving up when ctx ends: a
+// waiter whose request is gone must not keep queueing.
+func (s *Service) lockLocal(ctx context.Context, key string) (func(), error) {
+	entry, _ := s.confirms.LoadOrStore(key, make(chan struct{}, 1))
+	slot := entry.(chan struct{})
+	select {
+	case slot <- struct{}{}:
+		return func() { <-slot }, nil
+	case <-ctx.Done():
+		return nil, fmt.Errorf("lock %s: %w", key, ctx.Err())
+	}
+}
+
 // lockProject takes the lock named key for the caller until the returned
 // function runs: in this process first, then across processes when the store
 // can.
 func (s *Service) lockProject(ctx context.Context, key string) (func(), error) {
-	entry, _ := s.confirms.LoadOrStore(key, &sync.Mutex{})
-	local := entry.(*sync.Mutex)
-	local.Lock()
+	unlockLocal, err := s.lockLocal(ctx, key)
+	if err != nil {
+		return nil, err
+	}
 	locker, ok := s.store.(ProjectLocker)
 	if !ok {
-		return local.Unlock, nil
+		return unlockLocal, nil
 	}
 	release, err := locker.LockProject(ctx, key)
 	if err != nil {
-		local.Unlock()
+		unlockLocal()
 		return nil, fmt.Errorf("lock %s: %w", key, err)
 	}
 	return func() {
 		release()
-		local.Unlock()
+		unlockLocal()
 	}, nil
 }
 

@@ -17,6 +17,8 @@ type fakeMultipart struct {
 	parts   map[string]map[int32]int64
 	opened  map[string]OpenUpload
 	counter int
+	// partListings counts the part listings the service asked the store for.
+	partListings int
 	// joinedAt, when set, dates a joined object as AWS S3 does: from the start of the upload.
 	joinedAt time.Time
 	clock    func() time.Time
@@ -115,6 +117,7 @@ func (f *fakeObjectStore) ListMultipartParts(_ context.Context, _, _, _, uploadI
 	m := f.multipart()
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.partListings++
 	held, ok := m.parts[uploadID]
 	if !ok {
 		return nil, false, ErrNoSuchUpload
@@ -465,8 +468,10 @@ func TestS3Multipart_StartAndPartChecksRunUnderTheStoresCrossProcessLock(t *test
 	if _, err := svc.S3PartLink(ctx, testProjX, "photos", "FREE", *ref, 1, 10); err != nil {
 		t.Fatal(err)
 	}
+	// Only the start needs the cross-process lock (the open-upload limit); a part check holds the
+	// in-process one, because the ledger it guards is per process.
 	want := multipartLockPrefix + testProjX
-	if len(store.held) != 2 || store.held[0] != want || store.held[1] != want {
-		t.Fatalf("locks taken from the store: %v, want %q twice", store.held, want)
+	if len(store.held) != 1 || store.held[0] != want {
+		t.Fatalf("locks taken from the store: %v, want %q once", store.held, want)
 	}
 }

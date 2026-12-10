@@ -104,6 +104,10 @@ func (s *Service) S3CreateMultipart(ctx context.Context, projectID, bucketName, 
 		return nil, err
 	}
 	defer unlock()
+	// The bucket may have started to be deleted while this waited for the lock.
+	if _, err := s.uploadTarget(ctx, projectID, bucketName); err != nil {
+		return nil, err
+	}
 	open, err := s.openUploads(ctx, store, projectID, "")
 	if err != nil {
 		return nil, err
@@ -143,7 +147,7 @@ func (s *Service) openUploads(ctx context.Context, store MultipartStore, project
 		if upload.UploadID == except {
 			continue
 		}
-		bytes, err := s.heldBy(ctx, store, upload, 0)
+		bytes, err := s.heldBy(ctx, store, upload, 0, true)
 		if errors.Is(err, ErrNoSuchUpload) {
 			continue
 		}
@@ -174,12 +178,18 @@ func (s *Service) checkQuotaRoom(ctx context.Context, tier, projectID string, op
 
 // uploadedBytes is what the upload holds besides part number skip.
 func (s *Service) uploadedBytes(ctx context.Context, store MultipartStore, projectID, bucketID string, ref MultipartRef, skip int32) (int64, error) {
-	return s.heldBy(ctx, store, OpenUpload{ProjectID: projectID, BucketID: bucketID, Key: stagingObjectKey(ref.StagingID), UploadID: ref.BackendID}, skip)
+	return s.heldBy(ctx, store, OpenUpload{ProjectID: projectID, BucketID: bucketID, Key: stagingObjectKey(ref.StagingID), UploadID: ref.BackendID}, skip, false)
 }
 
 // heldBy is what the upload holds besides part skip: the parts the store lists and the parts whose links are
-// still out.
-func (s *Service) heldBy(ctx context.Context, store MultipartStore, upload OpenUpload, skip int32) (int64, error) {
+// still out. A listing may come from the short-lived record when allowed (other uploads' bytes, not the one
+// being checked).
+func (s *Service) heldBy(ctx context.Context, store MultipartStore, upload OpenUpload, skip int32, mayBeRecent bool) (int64, error) {
+	if mayBeRecent {
+		if stored, ok := s.storedParts.get(upload.UploadID, s.now()); ok {
+			return s.parts.held(upload.UploadID, stored, skip, s.now()), nil
+		}
+	}
 	stored := map[int32]int64{}
 	var after int32
 	for {
@@ -192,9 +202,18 @@ func (s *Service) heldBy(ctx context.Context, store MultipartStore, upload OpenU
 			after = p.Number
 		}
 		if !more || len(parts) == 0 {
+			if mayBeRecent {
+				s.storedParts.put(upload.UploadID, stored, s.now())
+			}
 			return s.parts.held(upload.UploadID, stored, skip, s.now()), nil
 		}
 	}
+}
+
+// forgetUpload drops everything remembered about an upload that has ended.
+func (s *Service) forgetUpload(uploadID string) {
+	s.parts.forget(uploadID)
+	s.storedParts.forget(uploadID)
 }
 
 // S3PartLink checks a part against the bucket's cap and the 5 GiB one copy can
@@ -215,7 +234,9 @@ func (s *Service) S3PartLink(ctx context.Context, projectID, bucketName, tier st
 	if err != nil {
 		return "", err
 	}
-	unlock, err := s.lockProject(ctx, multipartLockPrefix+projectID)
+	// The ledger this check reads and then writes is per process, so the in-process lock is the whole
+	// of its atomicity; no database connection is held across the store calls below.
+	unlock, err := s.lockLocal(ctx, multipartLockPrefix+projectID)
 	if err != nil {
 		return "", err
 	}
@@ -239,7 +260,8 @@ func (s *Service) S3PartLink(ctx context.Context, projectID, bucketName, tier st
 	if err != nil {
 		return "", fmt.Errorf("sign part link: %w", err)
 	}
-	s.parts.record(ref.BackendID, number, size, s.now().Add(uploadURLTTL+PartInFlightLimit))
+	now := s.now()
+	s.parts.record(ref.BackendID, number, size, now.Add(uploadURLTTL+PartInFlightLimit), now)
 	return link, nil
 }
 
@@ -280,7 +302,7 @@ func (s *Service) S3CompleteMultipart(ctx context.Context, projectID, bucketName
 	if err != nil {
 		return nil, err
 	}
-	s.parts.forget(ref.BackendID)
+	s.forgetUpload(ref.BackendID)
 	return s.s3Confirm(ctx, projectID, bucketName, tier, ownerID, ConfirmUploadRequest{Key: done.Key, UploadID: ref.StagingID, joined: true})
 }
 
@@ -294,7 +316,7 @@ func (s *Service) S3AbortMultipart(ctx context.Context, projectID, bucketName st
 	if err != nil {
 		return err
 	}
-	s.parts.forget(ref.BackendID)
+	s.forgetUpload(ref.BackendID)
 	return store.AbortMultipartUpload(ctx, projectID, bucket.ID, stagingObjectKey(ref.StagingID), ref.BackendID)
 }
 
@@ -330,3 +352,46 @@ var (
 	_ InternalWriteSigner = (*R2Client)(nil)
 	_ InternalReadSigner  = (*R2Client)(nil)
 )
+
+// abortBucketUploads ends every open multipart upload of the bucket (of the whole project when bucketID is
+// empty), whatever its age, and forgets what was remembered about them.
+func (s *Service) abortBucketUploads(ctx context.Context, projectID, bucketID string) error {
+	store, err := s.multipartStore()
+	if err != nil {
+		return nil // a blob plane without multipart has none to end
+	}
+	unlock, err := s.lockLocal(ctx, multipartLockPrefix+projectID)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	ended := map[string]bool{}
+	for {
+		open, err := store.ListOpenMultipartUploads(ctx, projectID, UploadWindow{}, reaperPageSize)
+		if err != nil {
+			return fmt.Errorf("list open multipart uploads: %w", err)
+		}
+		progressed, err := s.abortMatching(ctx, store, open, bucketID, ended)
+		if err != nil || !progressed {
+			return err
+		}
+	}
+}
+
+// abortMatching aborts the listed uploads of the bucket (any, when bucketID is empty) that are not already in
+// ended, and reports whether it ended any.
+func (s *Service) abortMatching(ctx context.Context, store MultipartStore, open []OpenUpload, bucketID string, ended map[string]bool) (bool, error) {
+	progressed := false
+	for _, upload := range open {
+		if (bucketID != "" && upload.BucketID != bucketID) || ended[upload.UploadID] {
+			continue
+		}
+		if err := store.AbortMultipartUpload(ctx, upload.ProjectID, upload.BucketID, upload.Key, upload.UploadID); err != nil && !errors.Is(err, ErrNoSuchUpload) {
+			return progressed, fmt.Errorf("abort multipart upload: %w", err)
+		}
+		s.forgetUpload(upload.UploadID)
+		ended[upload.UploadID] = true
+		progressed = true
+	}
+	return progressed, nil
+}

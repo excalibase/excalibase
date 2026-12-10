@@ -67,6 +67,14 @@ func (s *Service) ReapUnconfirmedUploads(ctx context.Context, grace time.Duratio
 		if err := ctx.Err(); err != nil {
 			return report, err
 		}
+		// Stale uploads are the project's, whatever state this bucket is in: a project
+		// whose buckets are all being deleted must still have them ended.
+		if !reapedProjects[bucket.ProjectID] {
+			reapedProjects[bucket.ProjectID] = true
+			if err := s.reapStaleMultipart(ctx, bucket.ProjectID, cutoff, &report); err != nil {
+				report.Failed = append(report.Failed, bucket.ProjectID+"/(multipart uploads)")
+			}
+		}
 		// A bucket mid-delete belongs to the delete path, which purges every
 		// object under its prefix regardless of age. Sweeping it here would
 		// race that purge over the same keys for no gain.
@@ -75,12 +83,6 @@ func (s *Service) ReapUnconfirmedUploads(ctx context.Context, grace time.Duratio
 		}
 		if err := s.reapBucket(ctx, bucket, cutoff, &report); err != nil {
 			report.Failed = append(report.Failed, bucket.ProjectID+"/"+bucket.Name)
-		}
-		if !reapedProjects[bucket.ProjectID] {
-			reapedProjects[bucket.ProjectID] = true
-			if err := s.reapStaleMultipart(ctx, bucket.ProjectID, cutoff, &report); err != nil {
-				report.Failed = append(report.Failed, bucket.ProjectID+"/(multipart uploads)")
-			}
 		}
 	}
 	return report, nil
@@ -135,7 +137,7 @@ func (s *Service) reapStaleMultipart(ctx context.Context, projectID string, cuto
 		if err != nil && !errors.Is(err, ErrNoSuchUpload) {
 			return fmt.Errorf("abort abandoned multipart upload: %w", err)
 		}
-		s.parts.forget(upload.UploadID)
+		s.forgetUpload(upload.UploadID)
 		report.Deleted = append(report.Deleted, upload.BucketID+"/"+upload.Key+" (multipart)")
 	}
 	return nil
