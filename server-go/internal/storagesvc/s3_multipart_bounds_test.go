@@ -69,22 +69,85 @@ func TestReap_AbortsStaleUploadsEvenWhenEveryBucketIsBeingDeleted(t *testing.T) 
 func TestPartLedger_EveryWritePrunesExpiredHoldsOfAnyUploadAndTheSizeIsCapped(t *testing.T) {
 	var ledger partLedger
 	now := time.Now()
-	ledger.record("u-old", 1, 10, now.Add(time.Minute), now)
-	ledger.record("u-old", 2, 10, now.Add(time.Minute), now)
+	ledger.record("p", "u-old", 1, 10, now.Add(time.Minute), now)
+	ledger.record("p", "u-old", 2, 10, now.Add(time.Minute), now)
 	later := now.Add(time.Hour)
-	ledger.record("u-new", 1, 10, later.Add(time.Minute), later)
+	ledger.record("p", "u-new", 1, 10, later.Add(time.Minute), later)
 	if _, ok := ledger.links["u-old"]; ok {
 		t.Fatal("an upload nobody asks about again kept its expired holds")
 	}
+}
+
+// A project at its cap is refused new holds; nothing is evicted, so one
+// project filling its share cannot drop another's holds or its own.
+func TestPartLedger_AProjectAtItsCapIsRefusedAndNobodysHoldsAreEvicted(t *testing.T) {
+	var ledger partLedger
 	ledger.limit = 100
-	for number := int32(1); number <= 300; number++ {
-		ledger.record("u-big", number, 1, later.Add(time.Duration(number)*time.Second), later)
+	now := time.Now()
+	if err := ledger.record("b", "u-b", 1, 5, now.Add(time.Second), now); err != nil {
+		t.Fatal(err)
 	}
-	if got := ledger.size(); got != 100 {
-		t.Fatalf("the ledger holds %d links, the cap is 100", got)
+	if err := ledger.record("a", "u-a", 1, 5, now.Add(time.Minute), now); err != nil {
+		t.Fatal(err)
 	}
-	if _, kept := ledger.links["u-big"][300]; !kept {
-		t.Fatal("the newest link was evicted instead of the soonest to expire")
+	var refused int
+	for number := int32(2); number <= 300; number++ {
+		err := ledger.record("a", "u-flood", number, 1, now.Add(time.Hour), now)
+		if errors.Is(err, ErrTooManyPartLinks) {
+			refused++
+		} else if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if refused == 0 {
+		t.Fatal("a project past its cap was never refused")
+	}
+	if _, ok := ledger.links["u-a"][1]; !ok {
+		t.Fatal("the project's own earlier hold was evicted by its flood")
+	}
+	if _, ok := ledger.links["u-b"][1]; !ok {
+		t.Fatal("another project's hold was evicted")
+	}
+	if err := ledger.record("b", "u-b", 2, 5, now.Add(time.Minute), now); err != nil {
+		t.Fatalf("a project under its cap was refused because another was full: %v", err)
+	}
+	if err := ledger.record("a", "u-a", 1, 9, now.Add(time.Minute), now); err != nil {
+		t.Fatalf("a part link asked for again replaces its hold even at the cap: %v", err)
+	}
+	ledger.forget("u-flood")
+	if err := ledger.record("a", "u-a", 2, 5, now.Add(time.Minute), now); err != nil {
+		t.Fatalf("a project whose upload ended must have room again: %v", err)
+	}
+}
+
+// A flood of links for one upload cannot push the per-upload size cap aside:
+// the earlier part's hold stays, so the next big part is still refused.
+func TestS3PartLink_AFloodOnOneUploadDoesNotLetAnotherGetPastItsCap(t *testing.T) {
+	f := newS3WriteFixture(t, CreateBucketRequest{FileSizeLimit: 1000}, map[string]int64{"free": 1 << 20})
+	f.svc.parts.limit = 5
+	ctx := context.Background()
+	first, err := f.svc.S3CreateMultipart(ctx, testProjX, "photos", "FREE", "a.bin", "text/plain")
+	if err != nil {
+		t.Fatal(err)
+	}
+	flood, err := f.svc.S3CreateMultipart(ctx, testProjX, "photos", "FREE", "b.bin", "text/plain")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.S3PartLink(ctx, testProjX, "photos", "FREE", *first, 1, 600); err != nil {
+		t.Fatal(err)
+	}
+	var refused bool
+	for number := int32(1); number <= 20; number++ {
+		if _, err := f.svc.S3PartLink(ctx, testProjX, "photos", "FREE", *flood, number, 1); errors.Is(err, ErrTooManyPartLinks) {
+			refused = true
+		}
+	}
+	if !refused {
+		t.Fatal("the flood was never refused")
+	}
+	if _, err := f.svc.S3PartLink(ctx, testProjX, "photos", "FREE", *first, 2, 600); !errors.Is(err, ErrEntityTooLarge) {
+		t.Fatalf("part 2 got %v, want the per-upload cap to refuse it", err)
 	}
 }
 
@@ -166,5 +229,61 @@ func TestPurgeProjectObjects_AbortsTheProjectsOpenMultipartUploads(t *testing.T)
 	}
 	if got := openUploadCount(f); got != 0 {
 		t.Fatalf("%d uploads left open after the project's purge", got)
+	}
+}
+
+// A bucket delete takes the project's cross-process multipart lock, so an
+// upload another replica is starting is either seen by the delete or sees the
+// bucket as deleting; none is granted in between and left behind.
+func TestDeleteBucket_EndsItsUploadsUnderTheStoresCrossProcessLock(t *testing.T) {
+	store := &lockingStore{memStore: newMemStore()}
+	svc := NewServiceWithObjectStore(store, newFakeObjectStore(), nil)
+	ctx := context.Background()
+	if _, err := svc.CreateBucket(ctx, testProjX, CreateBucketRequest{Name: "photos"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.DeleteBucket(ctx, testProjX, "photos"); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range store.held {
+		if key == multipartLockPrefix+testProjX {
+			return
+		}
+	}
+	t.Fatalf("locks taken from the store: %v, want the project's multipart lock", store.held)
+}
+
+// An upload left behind by a bucket that is deleting or gone is ended by the
+// next sweep whatever its age, in a project that still has other buckets.
+func TestReap_AbortsFreshUploadsOfBucketsThatAreDeletingOrGone(t *testing.T) {
+	f := newS3WriteFixture(t, CreateBucketRequest{}, nil)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	f.svc.now = func() time.Time { return now }
+	f.store.multipart().clock = func() time.Time { return now }
+	if _, err := f.svc.CreateBucket(ctx, testProjX, CreateBucketRequest{Name: "live"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.S3CreateMultipart(ctx, testProjX, "photos", "FREE", "a.bin", "text/plain"); err != nil {
+		t.Fatal(err)
+	}
+	liveRef, err := f.svc.S3CreateMultipart(ctx, testProjX, "live", "FREE", "b.bin", "text/plain")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.CreateMultipartUpload(ctx, testProjX, "bkt-gone", stagingObjectKey("mpu_gone"), "text/plain"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.svc.store.SetBucketStatus(ctx, testProjX, "photos", BucketStatusDeleting); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.ReapUnconfirmedUploads(ctx, DefaultUnconfirmedGrace, now); err != nil {
+		t.Fatal(err)
+	}
+	if got := openUploadCount(f); got != 1 {
+		t.Fatalf("%d uploads open after the sweep, want only the live bucket's", got)
+	}
+	if err := f.svc.S3AbortMultipart(ctx, testProjX, "live", *liveRef); err != nil {
+		t.Fatalf("the live bucket's upload was ended: %v", err)
 	}
 }

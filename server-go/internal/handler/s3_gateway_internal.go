@@ -111,6 +111,8 @@ func writeGatewayError(w http.ResponseWriter, err error) {
 		s3err = &sigv4.Error{Status: http.StatusBadRequest, Code: "EntityTooLarge", Message: "the object is larger than this bucket accepts"}
 	case errors.Is(err, storagesvc.ErrNoSuchUpload):
 		s3err = &sigv4.Error{Status: http.StatusNotFound, Code: "NoSuchUpload", Message: "the specified upload does not exist"}
+	case errors.Is(err, storagesvc.ErrTooManyPartLinks):
+		s3err = &sigv4.Error{Status: http.StatusServiceUnavailable, Code: "SlowDown", Message: "too many part uploads are in flight; retry shortly"}
 	case errors.Is(err, storagesvc.ErrObjectNotFound):
 		s3err = &sigv4.Error{Status: http.StatusNotFound, Code: "NoSuchKey", Message: "the specified key does not exist"}
 	default:

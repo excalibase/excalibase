@@ -261,7 +261,9 @@ func (s *Service) S3PartLink(ctx context.Context, projectID, bucketName, tier st
 		return "", fmt.Errorf("sign part link: %w", err)
 	}
 	now := s.now()
-	s.parts.record(ref.BackendID, number, size, now.Add(uploadURLTTL+PartInFlightLimit), now)
+	if err := s.parts.record(projectID, ref.BackendID, number, size, now.Add(uploadURLTTL+PartInFlightLimit), now); err != nil {
+		return "", err
+	}
 	return link, nil
 }
 
@@ -360,7 +362,9 @@ func (s *Service) abortBucketUploads(ctx context.Context, projectID, bucketID st
 	if err != nil {
 		return nil // a blob plane without multipart has none to end
 	}
-	unlock, err := s.lockLocal(ctx, multipartLockPrefix+projectID)
+	// The cross-process lock, like an upload's start: an upload another replica is starting either shows in
+	// the listing below or finds the bucket deleting.
+	unlock, err := s.lockProject(ctx, multipartLockPrefix+projectID)
 	if err != nil {
 		return err
 	}

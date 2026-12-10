@@ -19,10 +19,13 @@ import (
 type partLedger struct {
 	mu    sync.Mutex
 	links map[string]map[int32]linkHold
+	// owner is the project each upload's links count against, and perProject how many links each project has out.
+	owner      map[string]string
+	perProject map[string]int
 	// holds is the number of links in all; nextExpiry is no later than the first to expire.
 	holds      int
 	nextExpiry time.Time
-	// limit overrides maxLedgerHolds when set.
+	// limit overrides maxProjectHolds when set.
 	limit int
 }
 
@@ -31,44 +34,62 @@ type linkHold struct {
 	expires time.Time
 }
 
-// maxLedgerHolds bounds the ledger. Expired holds are swept on every write that
-// finds one due, so the bound is only reached by a flood of live links; then
-// the ones expiring soonest go first.
-const maxLedgerHolds = 50000
+// maxProjectHolds bounds the links one project may have out: room for two uploads of the most parts one can
+// have. A project at its bound is refused new links (retryable) rather than having holds dropped, so what a
+// project fills can only hurt that project, and no hold that still counts is ever evicted.
+const maxProjectHolds = 2 * MaxMultipartParts
 
-func (l *partLedger) record(uploadID string, number int32, size int64, expires, now time.Time) {
+func (l *partLedger) record(projectID, uploadID string, number int32, size int64, expires, now time.Time) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.links == nil {
 		l.links = map[string]map[int32]linkHold{}
+		l.owner = map[string]string{}
+		l.perProject = map[string]int{}
 	}
 	if l.holds > 0 && !now.Before(l.nextExpiry) {
 		l.sweep(now)
 	}
 	limit := l.limit
 	if limit == 0 {
-		limit = maxLedgerHolds
+		limit = maxProjectHolds
 	}
 	if _, replaces := l.links[uploadID][number]; !replaces {
-		for l.holds >= limit {
-			l.evictSoonest()
+		if l.perProject[projectID] >= limit {
+			return ErrTooManyPartLinks
 		}
 		l.holds++
+		l.perProject[projectID]++
 	}
 	if l.links[uploadID] == nil {
 		l.links[uploadID] = map[int32]linkHold{}
+		l.owner[uploadID] = projectID
 	}
 	l.links[uploadID][number] = linkHold{size: size, expires: expires}
 	if l.holds == 1 || expires.Before(l.nextExpiry) {
 		l.nextExpiry = expires
 	}
+	return nil
 }
 
 func (l *partLedger) forget(uploadID string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.holds -= len(l.links[uploadID])
+	l.release(uploadID, len(l.links[uploadID]))
 	delete(l.links, uploadID)
+	delete(l.owner, uploadID)
+}
+
+// release gives back n of the links an upload's project has out.
+func (l *partLedger) release(uploadID string, n int) {
+	project, known := l.owner[uploadID]
+	if !known {
+		return
+	}
+	if l.perProject[project] -= n; l.perProject[project] <= 0 {
+		delete(l.perProject, project)
+	}
 }
 
 // held is what the upload holds besides part skip: each part number counts as the size of the latest
@@ -84,6 +105,7 @@ func (l *partLedger) held(uploadID string, stored map[int32]int64, skip int32, n
 		if !hold.expires.After(now) {
 			delete(l.links[uploadID], number)
 			l.holds--
+			l.release(uploadID, 1)
 			continue
 		}
 		sizes[number] = hold.size
@@ -103,6 +125,7 @@ func (l *partLedger) held(uploadID string, stored map[int32]int64, skip int32, n
 func (l *partLedger) sweep(now time.Time) {
 	var next time.Time
 	l.holds = 0
+	l.perProject = map[string]int{}
 	for uploadID, holds := range l.links {
 		for number, hold := range holds {
 			if !hold.expires.After(now) {
@@ -110,12 +133,14 @@ func (l *partLedger) sweep(now time.Time) {
 				continue
 			}
 			l.holds++
+			l.perProject[l.owner[uploadID]]++
 			if next.IsZero() || hold.expires.Before(next) {
 				next = hold.expires
 			}
 		}
 		if len(holds) == 0 {
 			delete(l.links, uploadID)
+			delete(l.owner, uploadID)
 		}
 	}
 	l.nextExpiry = next
@@ -125,31 +150,6 @@ func (l *partLedger) size() int {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.holds
-}
-
-func (l *partLedger) evictSoonest() {
-	var (
-		soonest   time.Time
-		uploadID  string
-		number    int32
-		haveFirst bool
-	)
-	for id, holds := range l.links {
-		for n, hold := range holds {
-			if !haveFirst || hold.expires.Before(soonest) {
-				soonest, uploadID, number, haveFirst = hold.expires, id, n, true
-			}
-		}
-	}
-	if !haveFirst {
-		l.holds = 0
-		return
-	}
-	delete(l.links[uploadID], number)
-	l.holds--
-	if len(l.links[uploadID]) == 0 {
-		delete(l.links, uploadID)
-	}
 }
 
 // storedPartsTTL is how long another upload's stored parts are remembered when

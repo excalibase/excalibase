@@ -63,6 +63,7 @@ func (s *Service) ReapUnconfirmedUploads(ctx context.Context, grace time.Duratio
 	}
 	cutoff := now.Add(-grace)
 	reapedProjects := map[string]bool{}
+	active := activeBucketIDs(buckets)
 	for _, bucket := range buckets {
 		if err := ctx.Err(); err != nil {
 			return report, err
@@ -73,6 +74,8 @@ func (s *Service) ReapUnconfirmedUploads(ctx context.Context, grace time.Duratio
 			reapedProjects[bucket.ProjectID] = true
 			if err := s.reapStaleMultipart(ctx, bucket.ProjectID, cutoff, &report); err != nil {
 				report.Failed = append(report.Failed, bucket.ProjectID+"/(multipart uploads)")
+			} else if err := s.reapOrphanMultipart(ctx, bucket.ProjectID, active[bucket.ProjectID], &report); err != nil {
+				report.Failed = append(report.Failed, bucket.ProjectID+"/(orphan multipart uploads)")
 			}
 		}
 		// A bucket mid-delete belongs to the delete path, which purges every
@@ -136,6 +139,46 @@ func (s *Service) reapStaleMultipart(ctx context.Context, projectID string, cuto
 		err := store.AbortMultipartUpload(ctx, upload.ProjectID, upload.BucketID, upload.Key, upload.UploadID)
 		if err != nil && !errors.Is(err, ErrNoSuchUpload) {
 			return fmt.Errorf("abort abandoned multipart upload: %w", err)
+		}
+		s.forgetUpload(upload.UploadID)
+		report.Deleted = append(report.Deleted, upload.BucketID+"/"+upload.Key+" (multipart)")
+	}
+	return nil
+}
+
+// activeBucketIDs maps each project to the buckets that still take uploads.
+func activeBucketIDs(buckets []Bucket) map[string]map[string]bool {
+	active := map[string]map[string]bool{}
+	for _, bucket := range buckets {
+		if active[bucket.ProjectID] == nil {
+			active[bucket.ProjectID] = map[string]bool{}
+		}
+		if bucket.Status != BucketStatusDeleting {
+			active[bucket.ProjectID][bucket.ID] = true
+		}
+	}
+	return active
+}
+
+// reapOrphanMultipart ends the project's open multipart uploads whose bucket is deleting or gone, whatever
+// their age. A delete on one replica can miss an upload another replica started at that moment; nothing
+// else would end it before the store's own expiry.
+func (s *Service) reapOrphanMultipart(ctx context.Context, projectID string, active map[string]bool, report *ReapReport) error {
+	store, err := s.multipartStore()
+	if err != nil {
+		return nil // a blob plane without multipart has none to end
+	}
+	open, err := store.ListOpenMultipartUploads(ctx, projectID, UploadWindow{}, reaperPageSize)
+	if err != nil {
+		return err
+	}
+	for _, upload := range open {
+		if active[upload.BucketID] {
+			continue
+		}
+		err := store.AbortMultipartUpload(ctx, upload.ProjectID, upload.BucketID, upload.Key, upload.UploadID)
+		if err != nil && !errors.Is(err, ErrNoSuchUpload) {
+			return fmt.Errorf("abort orphaned multipart upload: %w", err)
 		}
 		s.forgetUpload(upload.UploadID)
 		report.Deleted = append(report.Deleted, upload.BucketID+"/"+upload.Key+" (multipart)")
