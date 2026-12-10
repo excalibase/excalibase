@@ -125,6 +125,30 @@ func TestPostgresStore_AuthEventsAreCappedPerMinuteAndTheRestCounted(t *testing.
 	}
 }
 
+// A row the cap turns away adds the refusals it counts to the overflow, not 1.
+func TestPostgresStore_OverflowCountsTheRefusalsInDroppedRows(t *testing.T) {
+	platform := pgstore.New(t)
+	store := NewPostgresStore(platform.DB())
+	minute := time.Now().Truncate(time.Minute)
+	events := []AuthEvent{
+		{At: minute, Outcome: OutcomeOpenRefused, Reason: "forbidden", Count: 500},
+		{At: minute, Outcome: OutcomeAuthFailed, Reason: "bad_signature", ClientIP: clientAddr, Count: 1},
+		{At: minute, Outcome: OutcomeAuthFailed, Reason: "bad_signature", ClientIP: clientAddr, Count: 7},
+		{At: minute, Outcome: OutcomeAuthFailed, Reason: "bad_signature", ClientIP: clientAddr, Count: 5},
+	}
+	dropped, err := store.RecordAuthEvents(context.Background(), events, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var overflow int64
+	if err := platform.DB().QueryRow(`SELECT COALESCE(sum(dropped), 0) FROM ssh_auth_event_overflow`).Scan(&overflow); err != nil {
+		t.Fatal(err)
+	}
+	if dropped != 12 || overflow != 12 {
+		t.Fatalf("dropped %d, overflow %d, want 12", dropped, overflow)
+	}
+}
+
 func TestPostgresStore_PurgeDropsOldRowsAndClosesLostSessions(t *testing.T) {
 	platform := pgstore.New(t)
 	store := NewPostgresStore(platform.DB())

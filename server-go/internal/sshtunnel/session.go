@@ -92,6 +92,6 @@ type Store interface {
 	// byte counts only ever grow.
 	CloseSessions(ctx context.Context, closes []Close) error
 	// RecordAuthEvents stores events while the current minute has fewer than
-	// perMinute rows, and counts the rest as dropped.
+	// perMinute rows, and adds the attempts the rest count to the overflow.
 	RecordAuthEvents(ctx context.Context, events []AuthEvent, perMinute int) (dropped int, err error)
 }

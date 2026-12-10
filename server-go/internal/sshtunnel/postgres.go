@@ -104,7 +104,7 @@ func (s *PostgresStore) CloseSessions(ctx context.Context, closes []Close) error
 }
 
 // RecordAuthEvents stores what fits under the current minute's cap and adds
-// the rest to that minute's overflow count, under one lock.
+// the attempts the rest count to that minute's overflow, under one lock.
 func (s *PostgresStore) RecordAuthEvents(ctx context.Context, events []AuthEvent, perMinute int) (int, error) {
 	if len(events) == 0 {
 		return 0, nil
@@ -125,7 +125,7 @@ func (s *PostgresStore) RecordAuthEvents(ctx context.Context, events []AuthEvent
 	if err := insertEvents(ctx, tx, events[:room]); err != nil {
 		return 0, err
 	}
-	dropped := len(events) - room
+	dropped := countedIn(events[room:])
 	if dropped > 0 {
 		if _, err := tx.ExecContext(ctx, overflowSQL, dropped); err != nil {
 			return 0, fmt.Errorf("count dropped ssh auth events: %w", err)
@@ -135,6 +135,15 @@ func (s *PostgresStore) RecordAuthEvents(ctx context.Context, events []AuthEvent
 		return 0, fmt.Errorf("commit ssh auth events: %w", err)
 	}
 	return dropped, nil
+}
+
+// countedIn is how many attempts the rows count; a folded row counts many.
+func countedIn(events []AuthEvent) int {
+	total := 0
+	for _, event := range events {
+		total += event.Count
+	}
+	return total
 }
 
 func insertEvents(ctx context.Context, tx *sql.Tx, events []AuthEvent) error {

@@ -2,6 +2,7 @@ package sshtunnel
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -113,5 +114,31 @@ func TestRunRefusalFlush_FlushesOnStop(t *testing.T) {
 	<-done
 	if events := r.store.eventList(); len(events) != 1 || events[0].Count != 1 {
 		t.Fatalf("events %+v", events)
+	}
+}
+
+// take lists the folded rows first, in a fixed order, so a flush the cap cuts
+// short drops a single kind's row before the fold that counts a whole flood.
+func TestRefusalTally_TakeListsFoldedRowsFirst(t *testing.T) {
+	minute := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
+	for range 5 {
+		tally := newRefusalTally(20)
+		for i := range 30 {
+			// The fold is of a later minute, so only the fold-first rule puts it ahead.
+			at := minute
+			if i >= 20 {
+				at = minute.Add(time.Minute)
+			}
+			tally.add(refusalKind{at: at, reason: string(domain.SSHDenyForbidden), keyID: fmt.Sprintf("key-%02d", i), clientIP: clientAddr})
+		}
+		events := tally.take()
+		if len(events) != 21 || events[0].KeyID != "" || events[0].ClientIP != "" || events[0].Count != 10 {
+			t.Fatalf("first event %+v of %d", events[0], len(events))
+		}
+		for i := 2; i < len(events); i++ {
+			if events[i-1].KeyID >= events[i].KeyID {
+				t.Fatalf("order is not fixed at %d: %q before %q", i, events[i-1].KeyID, events[i].KeyID)
+			}
+		}
 	}
 }

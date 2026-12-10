@@ -1,9 +1,11 @@
 package sshtunnel
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"log"
+	"slices"
 	"sync"
 	"time"
 )
@@ -47,7 +49,8 @@ func (t *refusalTally) add(kind refusalKind) {
 	t.counts[kind]++
 }
 
-// take empties the tally and returns what it counted as events.
+// take empties the tally and returns what it counted as events, folded rows
+// first so the cap drops them last, then in a fixed order.
 func (t *refusalTally) take() []AuthEvent {
 	t.mu.Lock()
 	counts := t.counts
@@ -58,7 +61,27 @@ func (t *refusalTally) take() []AuthEvent {
 		events = append(events, AuthEvent{At: kind.at, Outcome: OutcomeOpenRefused, Reason: kind.reason,
 			KeyID: kind.keyID, UserID: kind.userID, ClientIP: kind.clientIP, Count: count})
 	}
+	slices.SortFunc(events, compareRefusalRows)
 	return events
+}
+
+func compareRefusalRows(a, b AuthEvent) int {
+	return cmp.Or(
+		cmp.Compare(foldRank(a), foldRank(b)),
+		a.At.Compare(b.At),
+		cmp.Compare(a.Reason, b.Reason),
+		cmp.Compare(a.KeyID, b.KeyID),
+		cmp.Compare(a.UserID, b.UserID),
+		cmp.Compare(a.ClientIP, b.ClientIP),
+	)
+}
+
+// foldRank is 0 for a fold, which carries no key, user or address.
+func foldRank(event AuthEvent) int {
+	if event.KeyID == "" && event.UserID == "" && event.ClientIP == "" {
+		return 0
+	}
+	return 1
 }
 
 // FlushRefusals writes the refusals counted since the last flush, under the
