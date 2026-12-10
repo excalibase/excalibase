@@ -92,7 +92,7 @@ func New(cfg Config) (*Server, error) {
 		handshakeTimeout: orDefault(cfg.HandshakeTimeout, defaultHandshakeTimeout),
 		authorizeTimeout: orDefault(cfg.AuthorizeTimeout, defaultAuthorizeTimeout),
 		dialTimeout:      orDefault(cfg.DialTimeout, defaultDialTimeout),
-		pending:          make(chan struct{}, orDefaultCount(cfg.MaxPendingHandshakes, defaultMaxPendingHandshakes)),
+		pending:          make(chan struct{}, orDefault(cfg.MaxPendingHandshakes, defaultMaxPendingHandshakes)),
 	}
 	if s.logger == nil {
 		s.logger = slog.New(slog.DiscardHandler)
@@ -101,14 +101,7 @@ func New(cfg Config) (*Server, error) {
 	return s, nil
 }
 
-func orDefault(value, fallback time.Duration) time.Duration {
-	if value <= 0 {
-		return fallback
-	}
-	return value
-}
-
-func orDefaultCount(value, fallback int) int {
+func orDefault[T time.Duration | int](value, fallback T) T {
 	if value <= 0 {
 		return fallback
 	}
