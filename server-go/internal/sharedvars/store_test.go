@@ -1,23 +1,32 @@
 package sharedvars
 
 import (
+	"context"
 	"errors"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/edgefn"
 	"github.com/excalibase/provisioning-poc/pkg/vault"
 )
 
 type memVault struct {
+	mu      sync.Mutex
 	secrets map[string]map[string]string
 	failOn  string
+	// listDelay widens the gap between a count and the write that follows it.
+	listDelay time.Duration
 }
 
 func newMemVault() *memVault { return &memVault{secrets: map[string]map[string]string{}} }
 
 func (m *memVault) Get(path string) (map[string]string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if m.failOn == "get" {
 		return nil, errors.New("vault down")
 	}
@@ -29,6 +38,8 @@ func (m *memVault) Get(path string) (map[string]string, error) {
 }
 
 func (m *memVault) Put(path string, data map[string]string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if m.failOn == "put" {
 		return errors.New("vault down")
 	}
@@ -37,6 +48,8 @@ func (m *memVault) Put(path string, data map[string]string) error {
 }
 
 func (m *memVault) Delete(path string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if m.failOn == "delete" {
 		return errors.New("vault down")
 	}
@@ -45,6 +58,8 @@ func (m *memVault) Delete(path string) error {
 }
 
 func (m *memVault) List(prefix string) ([]string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if m.failOn == "list" {
 		return nil, errors.New("vault down")
 	}
@@ -55,6 +70,11 @@ func (m *memVault) List(prefix string) ([]string, error) {
 		}
 	}
 	sort.Strings(paths)
+	// The answer is fixed here; the caller learns it only after the delay.
+	delay := m.listDelay
+	m.mu.Unlock()
+	time.Sleep(delay)
+	m.mu.Lock()
 	return paths, nil
 }
 
@@ -163,5 +183,64 @@ func TestAVaultFailureIsNotMistakenForAbsence(t *testing.T) {
 	memory.failOn = "list"
 	if _, err := store.Names("proj-a"); err == nil {
 		t.Fatal("names hid a vault failure")
+	}
+}
+
+func TestAWriteWaitsForTheProjectsSecretsLock(t *testing.T) {
+	memory := newMemVault()
+	store := New(memory)
+	unlock, err := edgefn.LockProjectSecrets(context.Background(), "proj-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 2)
+	go func() { _, err := store.Put("proj-a", "K", "v"); done <- err }()
+	go func() { done <- store.Delete("proj-a", "K") }()
+	select {
+	case err := <-done:
+		t.Fatalf("a change ran while project deletion held the lock: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	unlock()
+	for range 2 {
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			t.Fatal("a change never ran after the lock was released")
+		}
+	}
+}
+
+func TestConcurrentCreatesNeverPassTheLimit(t *testing.T) {
+	memory := newMemVault()
+	store := New(memory)
+	for i := 0; i < MaxVariables-1; i++ {
+		if _, err := store.Put("proj-a", "V"+strconv.Itoa(i), "x"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	memory.listDelay = 20 * time.Millisecond
+	results := make(chan error, 2)
+	created := make(chan bool, 2)
+	for _, name := range []string{"LAST_A", "LAST_B"} {
+		go func() {
+			isNew, err := store.Put("proj-a", name, "x")
+			created <- isNew
+			results <- err
+		}()
+	}
+	refused, made := 0, 0
+	for range 2 {
+		if errors.Is(<-results, ErrLimitReached) {
+			refused++
+		}
+		if <-created {
+			made++
+		}
+	}
+	memory.listDelay = 0
+	names, _ := store.Names("proj-a")
+	if len(names) != MaxVariables || refused != 1 || made != 1 {
+		t.Fatalf("%d variables, %d refused, %d created: want %d, 1, 1", len(names), refused, made, MaxVariables)
 	}
 }

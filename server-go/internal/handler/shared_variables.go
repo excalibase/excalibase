@@ -12,6 +12,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/authz"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/edgefn"
 	"github.com/excalibase/provisioning-poc/internal/sharedvars"
 )
 
@@ -94,7 +95,11 @@ func (h *SharedVariablesHandler) list(w http.ResponseWriter, r *http.Request) {
 	for _, name := range names {
 		view := sharedVariableView{Name: name}
 		if showValues {
-			if view.Value, err = h.store.Get(projectID, name); err != nil {
+			view.Value, err = h.store.Get(projectID, name)
+			if errors.Is(err, sharedvars.ErrNotFound) {
+				continue // deleted since the names were read
+			}
+			if err != nil {
 				h.fail(w, projectID, err)
 				return
 			}
@@ -150,6 +155,12 @@ func (h *SharedVariablesHandler) ready(w http.ResponseWriter, r *http.Request) (
 	if !ok {
 		return "", false
 	}
+	// A project container keeps no shared variables: apps resolve them by their database's id, so a value
+	// filed under a container id could never be read and nothing would remove it.
+	if domain.IsContainerID(projectID) {
+		httpError(w, errNotFound, http.StatusNotFound)
+		return "", false
+	}
 	if h.store == nil {
 		httpError(w, "shared variables are unavailable: no vault is configured", http.StatusServiceUnavailable)
 		return "", false
@@ -165,6 +176,8 @@ func (h *SharedVariablesHandler) fail(w http.ResponseWriter, projectID string, e
 		httpError(w, "a name starts with a letter or underscore and holds letters, digits and underscores", http.StatusBadRequest)
 	case errors.Is(err, sharedvars.ErrNotFound):
 		httpError(w, errNotFound, http.StatusNotFound)
+	case errors.Is(err, edgefn.ErrSecretsBusy):
+		httpError(w, "another change to this project's variables is running; retry in a moment", http.StatusServiceUnavailable)
 	case errors.Is(err, sharedvars.ErrLimitReached):
 		httpError(w, err.Error(), http.StatusConflict)
 	default:

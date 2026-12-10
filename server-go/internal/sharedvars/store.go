@@ -5,12 +5,14 @@
 package sharedvars
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"sort"
 	"strings"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
+	"github.com/excalibase/provisioning-poc/internal/edgefn"
 	"github.com/excalibase/provisioning-poc/pkg/vault"
 )
 
@@ -86,6 +88,17 @@ func (s *Store) Get(projectID, name string) (string, error) {
 	return record[valueKey], nil
 }
 
+// lock takes the project's secrets lock, the one project deletion holds while it wipes the project's vault
+// prefix: a change either finishes before the wipe or starts after it and finds the project gone. The same
+// lock makes the count behind the limit and the write that follows it one step.
+func lock(projectID string) (func(), error) {
+	unlock, err := edgefn.LockProjectSecrets(context.Background(), projectID)
+	if err != nil {
+		return nil, fmt.Errorf("shared variables of the project are busy: %w", err)
+	}
+	return unlock, nil
+}
+
 // Put creates or replaces a variable and says which. A read that fails is a failure, not "new": a
 // write that cannot tell the two apart is refused.
 func (s *Store) Put(projectID, name, value string) (created bool, err error) {
@@ -93,6 +106,11 @@ func (s *Store) Put(projectID, name, value string) (created bool, err error) {
 	if err != nil {
 		return false, err
 	}
+	unlock, err := lock(projectID)
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
 	_, err = s.Get(projectID, name)
 	switch {
 	case errors.Is(err, ErrNotFound):
@@ -121,6 +139,11 @@ func (s *Store) Delete(projectID, name string) error {
 	if err != nil {
 		return err
 	}
+	unlock, err := lock(projectID)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	if _, err := s.Get(projectID, name); err != nil {
 		return err
 	}

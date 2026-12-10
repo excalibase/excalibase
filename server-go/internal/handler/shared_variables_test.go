@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"github.com/excalibase/provisioning-poc/internal/edgefn"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -263,6 +265,60 @@ func TestSharedVariablesAnInvalidProjectIdIsRefused(t *testing.T) {
 	rec := httptest.NewRecorder()
 	sharedRouter(sharedvars.New(newSharedMemVault()), nil).ServeHTTP(rec, req)
 	if rec.Code == http.StatusOK {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestSharedVariablesAProjectContainerIdIsNotFoundOnEveryRoute(t *testing.T) {
+	memory := newSharedMemVault()
+	router := sharedRouter(sharedvars.New(memory), nil)
+	const container = "/api/projects/prj-abcdefghijkl/shared-variables/"
+	for method, suffix := range map[string]string{http.MethodGet: "", http.MethodPut: "K", http.MethodDelete: "K"} {
+		req := httptest.NewRequest(method, container+suffix, strings.NewReader(`{"value":"v"}`))
+		ctx := custommw.WithProjectAccess(req.Context(), &custommw.ProjectAccess{Member: &domain.OrgMember{Role: domain.OrgRoleOwner}})
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req.WithContext(ctx))
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("%s: %d %s, want 404", method, rec.Code, rec.Body)
+		}
+	}
+	if len(memory.secrets) != 0 {
+		t.Errorf("a value was stored under a container id: %v", memory.secrets)
+	}
+}
+
+// vanishingStore deletes a variable after the list of names was taken, as another user's delete would.
+type vanishingStore struct {
+	*sharedvars.Store
+	vanish string
+}
+
+func (v *vanishingStore) Names(projectID string) ([]string, error) {
+	names, err := v.Store.Names(projectID)
+	if err == nil {
+		err = v.Store.Delete(projectID, v.vanish)
+	}
+	return names, err
+}
+
+func TestSharedVariablesAListSkipsAVariableDeletedWhileItRuns(t *testing.T) {
+	store, _ := seededShared(t)
+	rec := callShared(sharedRouter(&vanishingStore{Store: store, vanish: "API_URL"}, nil), http.MethodGet, "", "", domain.OrgRoleDeveloper, "")
+	wire := decodeShared(t, rec)
+	if rec.Code != http.StatusOK || len(wire.Variables) != 1 || wire.Variables[0].Name != "STRIPE_KEY" {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+}
+
+type busyStore struct{ SharedVariablesAPI }
+
+func (busyStore) Put(string, string, string) (bool, error) {
+	return false, fmt.Errorf("shared variables of the project are busy: %w", edgefn.ErrSecretsBusy)
+}
+
+func TestSharedVariablesABusyProjectAnswers503(t *testing.T) {
+	rec := callShared(sharedRouter(busyStore{}, nil), http.MethodPut, "K", `{"value":"v"}`, domain.OrgRoleDeveloper, "")
+	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
 }
