@@ -156,3 +156,21 @@ func waitFor(t *testing.T, cond func() bool) {
 		time.Sleep(time.Millisecond)
 	}
 }
+
+// EXC-916 review: a check after Invalidate never joins a read that began before it.
+func TestACheckAfterInvalidateDoesNotJoinAnEarlierRead(t *testing.T) {
+	gate := make(chan struct{})
+	rig := newSharedRig(gate)
+	done := make(chan error, 2)
+	go func() { done <- rig.check() }()
+	waitFor(t, func() bool { return rig.instances.reads.Load() == 1 })
+	orgguard.Invalidate()
+	go func() { done <- rig.check() }()
+	waitFor(t, func() bool { return rig.instances.reads.Load() == 2 })
+	close(gate)
+	for range 2 {
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+}

@@ -2,6 +2,7 @@ package orgguard
 
 import (
 	"context"
+	"strconv"
 	"sync"
 	"time"
 
@@ -88,7 +89,9 @@ func readShared[T any](ctx context.Context, cache *readCache[T], key string, fre
 	if fresh {
 		return load(ctx)
 	}
-	results := cache.flights.DoChan(key, func() (any, error) { return load(context.WithoutCancel(ctx)) })
+	// The generation in the key keeps a check after Invalidate out of a read begun before it.
+	flight := key + "#" + strconv.FormatUint(generation.Load(), 10)
+	results := cache.flights.DoChan(flight, func() (any, error) { return load(context.WithoutCancel(ctx)) })
 	select {
 	case result := <-results:
 		if result.Err != nil {

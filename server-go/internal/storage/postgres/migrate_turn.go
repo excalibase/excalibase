@@ -60,12 +60,15 @@ func takeMigrateTurn(ctx context.Context, db *sql.DB) (func(), error) {
 
 func turnError(err error) error { return fmt.Errorf("migration turn: %w", err) }
 
-// endMigrateTurn gives the lock back; closing the connection would too.
+// endMigrateTurn gives the lock back. Close alone would return the session to
+// the pool still holding it, so a failed unlock discards the connection.
 func endMigrateTurn(conn *sql.Conn) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if _, err := conn.ExecContext(ctx, advisoryUnlockSQL, migrateTurnLockID); err != nil {
 		log.Printf("WARN: migration turn: unlock: %v", err)
+		discardConn(conn)
+		return
 	}
 	if err := conn.Close(); err != nil {
 		log.Printf("WARN: migration turn: close: %v", err)
