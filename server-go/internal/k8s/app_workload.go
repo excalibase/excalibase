@@ -441,6 +441,9 @@ func (r *envRenderer) renderShared(declared apphost.EnvVar) (corev1.EnvVar, erro
 // expandShared resolves every ${{ shared.NAME }} in a value. An unknown or malformed one fails the render:
 // a deploy never runs with an empty value in its place.
 func (r *envRenderer) expandShared(name, value string) (string, error) {
+	if r.app.PreviewOf != "" {
+		return "", fmt.Errorf("%w: variable %q: %w", ErrRenderApp, name, apphost.ErrPreviewVariableNotShareable)
+	}
 	if r.resolver == nil {
 		return "", fmt.Errorf("%w: %q uses a shared variable and no resolver was given", ErrRenderApp, name)
 	}

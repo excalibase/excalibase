@@ -148,3 +148,21 @@ func TestAppPreviewSecretRef_LivesBesideTheParentNotUnderTheAppsEnv(t *testing.T
 		t.Fatal("a preview's own secret must not be the app's")
 	}
 }
+
+func TestValidatePreviewVariables_RefusesAnOwnLiteralThatNamesASharedVariable(t *testing.T) {
+	for _, value := range []string{"${{ shared.DB_PASS }}", "postgres://u:${{shared.DB_PASS}}@h/db", "${{ x ${{ shared.A }}"} {
+		vars := []PreviewVariable{{Name: "DATABASE_URL", From: PreviewFromOwn, Kind: KindLiteral, Value: str(value)}}
+		if err := ValidatePreviewVariables(vars); !errors.Is(err, ErrPreviewVariableNotShareable) {
+			t.Errorf("%q: err = %v, want ErrPreviewVariableNotShareable", value, err)
+		}
+	}
+}
+
+func TestPreviewEnv_RefusesAParentLiteralThatNamesASharedVariable(t *testing.T) {
+	parent := previewParent()
+	parent.Env = append(parent.Env, literalVar("DB_URL", "postgres://app:${{ shared.DB_PASS }}@db/app"))
+	_, err := PreviewEnv(parent, "pv-x", []PreviewVariable{{Name: "DB_URL", From: PreviewFromApp}})
+	if !errors.Is(err, ErrPreviewVariableNotShareable) {
+		t.Fatalf("err = %v, want ErrPreviewVariableNotShareable", err)
+	}
+}

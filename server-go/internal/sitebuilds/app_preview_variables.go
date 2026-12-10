@@ -96,6 +96,9 @@ func (s *Service) secretChange(projectID, appID string, input PreviewVariableInp
 	if *input.Value == "" || len(*input.Value) > MaxPreviewSecretBytes {
 		return nil, &InputError{Reason: fmt.Sprintf("preview secret %q needs a value of 1 to %d bytes", input.Name, MaxPreviewSecretBytes)}
 	}
+	if apphost.HasSharedRef(*input.Value) {
+		return nil, &InputError{Reason: fmt.Sprintf("preview secret %q: %s", input.Name, apphost.ErrPreviewVariableNotShareable)}
+	}
 	return &secretWrite{ref: apphost.AppPreviewSecretRef(projectID, appID, input.Name), value: *input.Value}, nil
 }
 

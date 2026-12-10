@@ -131,3 +131,24 @@ func (f *fakeResolver) ResolveShared(string, string) (string, error) {
 }
 
 func (b *brokenResolver) ResolveShared(string, string) (string, error) { return "", nil }
+
+func TestRenderAppWorkloadNeverGivesAPreviewAProductionSharedValue(t *testing.T) {
+	previewID := apphost.PreviewAppID("abc")
+	ref := apphost.AppSecretRef("proj-abc", previewID, "STRIPE_KEY")
+	for name, declared := range map[string]apphost.EnvVar{
+		"literal": {Name: "DB", Kind: apphost.KindLiteral, Value: literal("postgres://u:${{ shared.DB_PASS }}@h/db")},
+		"secret":  {Name: "STRIPE_KEY", Kind: apphost.KindSecret, Secret: &ref},
+	} {
+		resolver := newSharedResolver(map[string]string{"DB_PASS": "prod-pass"})
+		resolver.valueFor = map[string]string{ref.Path: "${{shared.DB_PASS}}"}
+		app := sharedApp(declared)
+		app.ID, app.Name, app.PreviewOf = previewID, previewTestName, "app-01H"
+		_, err := RenderAppWorkload(testNamespace, app, resolver, testRenderOptions)
+		if !errors.Is(err, ErrRenderApp) || !errors.Is(err, apphost.ErrPreviewVariableNotShareable) {
+			t.Errorf("%s: err = %v, want a render refusal", name, err)
+		}
+		if len(resolver.asked) != 0 {
+			t.Errorf("%s: a preview read shared variables: %v", name, resolver.asked)
+		}
+	}
+}
