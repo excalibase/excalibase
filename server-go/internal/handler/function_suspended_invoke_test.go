@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/edgefn"
@@ -68,22 +69,27 @@ func TestRuntimeClientFor_WarmClientRefusesASuspendedOrg(t *testing.T) {
 	}
 }
 
-// EXC-916: the pod that deletes a project drops only its own cached client.
+// EXC-916: the pod that deletes a project drops only its own cached client; the
+// others refuse its warm client within a second.
 func TestRuntimeClientFor_WarmClientRefusesAProjectAnotherPodDeleted(t *testing.T) {
 	h, client := suspendedInvokeHandler(t)
 	instStore := h.instanceStore.(*inMemoryInstanceStore)
-	h.SetOrgGuard(orgguard.New(instStore, func(context.Context) (map[string]bool, error) { return nil, nil }).WithReplicas(2))
+	now := time.Unix(1000, 0)
+	h.SetOrgGuard(orgguard.New(instStore, func(context.Context) (map[string]bool, error) { return nil, nil }).
+		WithClock(func() time.Time { return now }).WithReplicas(2))
 	h.SetK8sClient(k8s.NewMockClient(), "deno:test", "secret")
 	h.clients["proj_p1"] = client
 	if got, err := h.runtimeClientFor(context.Background(), "proj_p1"); err != nil || got != client {
 		t.Fatalf("live project: %v %v, want its cached client", got, err)
 	}
 	instStore.insts["proj_p1"].Status = string(domain.StatusDeleting)
+	now = now.Add(time.Second)
 	if _, err := h.runtimeClientFor(context.Background(), "proj_p1"); !errors.Is(err, ErrProjectDeleting) {
 		t.Fatalf("project being deleted = %v, want ErrProjectDeleting", err)
 	}
 	h.clients["proj_p1"] = client
 	delete(instStore.insts, "proj_p1")
+	now = now.Add(time.Second)
 	if _, err := h.runtimeClientFor(context.Background(), "proj_p1"); err == nil {
 		t.Fatal("a deleted project's cached client still answers")
 	}
