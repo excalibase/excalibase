@@ -241,7 +241,9 @@ func malformedDelete() *sigv4.Error {
 // started and lasts shorter than that, so a slower body would be read in full and then refused.
 func (s *Server) readStalling(w http.ResponseWriter, body *sigv4.Body) ([]byte, error) {
 	conn := http.NewResponseController(w)
-	guarded := newStallReader(body, s.cfg.WriteStall, conn, func() {})
+	guarded := newStallReader(body, s.cfg.WriteStall, conn, func() {
+		// A small body has no upload to release when it stalls.
+	})
 	defer guarded.stop()
 	deadline := time.AfterFunc(s.cfg.DeleteBodyDeadline, func() {
 		guarded.expire()

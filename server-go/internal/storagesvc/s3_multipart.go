@@ -245,7 +245,7 @@ func (s *Service) S3PartLink(ctx context.Context, projectID, bucketName, tier st
 	if err != nil {
 		return "", err
 	}
-	if limit := effectiveLimit(bucket); held+size > limit {
+	if held+size > effectiveLimit(bucket) {
 		return "", ErrEntityTooLarge
 	}
 	open, err := s.openUploads(ctx, store, projectID, ref.BackendID)
