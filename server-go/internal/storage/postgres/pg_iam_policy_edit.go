@@ -39,7 +39,9 @@ func (s *Store) EditPolicy(ctx context.Context, change storage.PolicyChange, doc
 }
 
 // afterEditHoldersRead is a seam for tests to interleave a write between the read of the holders and the locks.
-var afterEditHoldersRead = func() {}
+var afterEditHoldersRead = func() {
+	// no-op outside tests
+}
 
 // editPolicyOnce locks the holders' people before the policy row, in the one key order of every IAM write, so an
 // attach to a holder that would make them owner-level waits for this edit or is seen by it. Attaching the policy to

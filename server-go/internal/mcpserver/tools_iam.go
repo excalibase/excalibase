@@ -185,6 +185,9 @@ func iamPolicyTools() []entry {
 	}
 }
 
+// policyTargetPrefix starts the target a confirmation token for a policy change is bound to.
+const policyTargetPrefix = "policy:"
+
 const changeNote = " It asks twice: the first call changes nothing and returns what would change with a confirmation_token; ask the user, then call again with the same arguments and that token."
 
 type policyDocumentArgs struct {
@@ -200,7 +203,7 @@ func createIAMPolicy(ctx context.Context, c *call, in policyDocumentArgs) (any, 
 	if err != nil {
 		return nil, err
 	}
-	change := iamChange{tool: "create_iam_policy", org: in.OrgID, target: "policy:" + in.Name, token: in.ConfirmationToken,
+	change := iamChange{tool: "create_iam_policy", org: in.OrgID, target: policyTargetPrefix + in.Name, token: in.ConfirmationToken,
 		wouldDo: fmt.Sprintf("create the policy %q with %d statements", in.Name, statementCount(in.Document))}
 	return iamSend(ctx, c, change, iamRequest{method: http.MethodPost, path: path + "/", body: map[string]any{"name": in.Name, "document": in.Document}})
 }
@@ -210,7 +213,7 @@ func editIAMPolicy(ctx context.Context, c *call, in policyDocumentArgs) (any, er
 	if err != nil {
 		return nil, err
 	}
-	change := iamChange{tool: "edit_iam_policy", org: in.OrgID, target: "policy:" + in.PolicyID, token: in.ConfirmationToken,
+	change := iamChange{tool: "edit_iam_policy", org: in.OrgID, target: policyTargetPrefix + in.PolicyID, token: in.ConfirmationToken,
 		wouldDo: fmt.Sprintf("replace the document of policy %s with one of %d statements; everyone who holds it is judged by the new one from the next request", in.PolicyID, statementCount(in.Document))}
 	return iamSend(ctx, c, change, iamRequest{method: http.MethodPut, path: path, body: map[string]any{"document": in.Document}})
 }
@@ -225,7 +228,7 @@ func deleteIAMPolicy(ctx context.Context, c *call, in deletePolicyArgs) (any, er
 	if err != nil {
 		return nil, err
 	}
-	change := iamChange{tool: "delete_iam_policy", org: in.OrgID, target: "policy:" + in.PolicyID, token: in.ConfirmationToken,
+	change := iamChange{tool: "delete_iam_policy", org: in.OrgID, target: policyTargetPrefix + in.PolicyID, token: in.ConfirmationToken,
 		wouldDo: "delete the policy " + in.PolicyID + ", which cannot be restored"}
 	return iamSend(ctx, c, change, iamRequest{method: http.MethodDelete, path: path, done: map[string]any{keyDeleted: in.PolicyID}})
 }

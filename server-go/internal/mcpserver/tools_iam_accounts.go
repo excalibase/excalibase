@@ -9,6 +9,8 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/features"
 )
 
+const accountTargetPrefix = "account:"
+
 type accountWrite struct {
 	accountArg
 	writeIAMArgs
@@ -71,7 +73,7 @@ func createServiceAccount(ctx context.Context, c *call, in createAccountArgs) (a
 	if err != nil {
 		return nil, err
 	}
-	change := iamChange{tool: "create_service_account", org: in.OrgID, target: "account:" + in.Name, token: in.ConfirmationToken,
+	change := iamChange{tool: "create_service_account", org: in.OrgID, target: accountTargetPrefix + in.Name, token: in.ConfirmationToken,
 		wouldDo: fmt.Sprintf("create the service account %q with no access and no key", in.Name)}
 	return iamSend(ctx, c, change, iamRequest{method: http.MethodPost, path: path + "/", body: map[string]any{"name": in.Name}})
 }
@@ -81,7 +83,7 @@ func deleteServiceAccount(ctx context.Context, c *call, in accountWrite) (any, e
 	if err != nil {
 		return nil, err
 	}
-	change := iamChange{tool: "delete_service_account", org: in.OrgID, target: "account:" + in.AccountID, token: in.ConfirmationToken,
+	change := iamChange{tool: "delete_service_account", org: in.OrgID, target: accountTargetPrefix + in.AccountID, token: in.ConfirmationToken,
 		wouldDo: "delete the service account " + in.AccountID + " and every key it has, which cannot be restored"}
 	return iamSend(ctx, c, change, iamRequest{method: http.MethodDelete, path: path, done: map[string]any{keyDeleted: in.AccountID}})
 }
@@ -92,7 +94,7 @@ func accountSwitch(name, verb string) func(context.Context, *call, accountWrite)
 		if err != nil {
 			return nil, err
 		}
-		change := iamChange{tool: name, org: in.OrgID, target: "account:" + in.AccountID, token: in.ConfirmationToken,
+		change := iamChange{tool: name, org: in.OrgID, target: accountTargetPrefix + in.AccountID, token: in.ConfirmationToken,
 			wouldDo: fmt.Sprintf("%s the service account %s: its keys %s", verb, in.AccountID, map[string]string{"disable": "stop working", "enable": "work again"}[verb])}
 		return iamSend(ctx, c, change, iamRequest{method: http.MethodPost, path: path + "/" + verb, done: map[string]any{verb + "d": in.AccountID}})
 	}

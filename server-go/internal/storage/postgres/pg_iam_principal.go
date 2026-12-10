@@ -120,32 +120,38 @@ func (s *Store) changePrincipal(ctx context.Context, change principalChange) err
 		if !locked.actor.may(change.needs) {
 			return storage.ErrActorNotAllowed
 		}
-		attaching, err := lockPolicy(ctx, tx, change)
-		if err != nil {
-			return err
-		}
-		have, err := loadHeld(ctx, tx, change.who, locked.roles[change.who.UserID])
-		if err != nil {
-			return err
-		}
-		if attaching.policy != nil {
-			have.policies[change.policy.CustomID] = attaching.policy
-		}
-		want, err := change.derive(have, attaching.denies)
-		if err != nil {
-			return err
-		}
-		if err := refuseChange(locked.roles, change.who, locked.accountableID, have, want); err != nil {
-			return err
-		}
-		if err := refuseGrant(locked.actor, change, have, attaching); err != nil {
-			return err
-		}
-		if err := writeAccess(ctx, tx, change.who, have, want); err != nil {
+		if err := applyPrincipalChange(ctx, tx, change, locked); err != nil {
 			return err
 		}
 		return revokeKeysBeyondMakers(ctx, tx, change.who.OrgID, []string{change.who.UserID})
 	})
+}
+
+// applyPrincipalChange reads what the person holds under the locks, derives the new state, refuses what the owner
+// rules and the actor's rights forbid, and writes it.
+func applyPrincipalChange(ctx context.Context, tx *sql.Tx, change principalChange, locked lockedChange) error {
+	attaching, err := lockPolicy(ctx, tx, change)
+	if err != nil {
+		return err
+	}
+	have, err := loadHeld(ctx, tx, change.who, locked.roles[change.who.UserID])
+	if err != nil {
+		return err
+	}
+	if attaching.policy != nil {
+		have.policies[change.policy.CustomID] = attaching.policy
+	}
+	want, err := change.derive(have, attaching.denies)
+	if err != nil {
+		return err
+	}
+	if err := refuseChange(locked.roles, change.who, locked.accountableID, have, want); err != nil {
+		return err
+	}
+	if err := refuseGrant(locked.actor, change, have, attaching); err != nil {
+		return err
+	}
+	return writeAccess(ctx, tx, change.who, have, want)
 }
 
 // refuseGrant is the rule on the policy a change names. Taking away a deny that applies to the actor is refused,
