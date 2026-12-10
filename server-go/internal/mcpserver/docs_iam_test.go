@@ -486,8 +486,8 @@ func docRoute(cell string) string {
 	return strings.NewReplacer("{orgId}", "org-a", "{accountId}", "sa-a", "{policyId}", "pol-a", "{keyId}", "EXSKkey").Replace(cell)
 }
 
-// iamTools is what a connection is offered with FEATURE_IAM on, as the tool advertises it, and the catalogue's entry.
-func iamTools(t *testing.T) (map[string]*mcp.Tool, map[string]entry) {
+// docIAMTools is what a connection is offered with FEATURE_IAM on, as the tool advertises it, and the catalogue's entry.
+func docIAMTools(t *testing.T) (map[string]*mcp.Tool, map[string]entry) {
 	t.Helper()
 	cs := sessionWith(t, newFakeRoutes(), &recordingAudit{}, writeCaller(), docIAMSettings())
 	offered, err := cs.ListTools(context.Background(), nil)
@@ -524,7 +524,7 @@ func checkToolRow(t *testing.T, row []string, golden map[string]string, tool *mc
 
 func TestDocToolTableEqualsTheIAMTools(t *testing.T) {
 	golden := goldenRoutes(t)
-	advertised, tools := iamTools(t)
+	advertised, tools := docIAMTools(t)
 	listed := map[string]bool{}
 	for _, row := range tableRows(section(t, readText(t, iamDocPath), "## MCP tools")) {
 		if row[0] == "Tool" || len(row) != 4 {
