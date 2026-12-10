@@ -76,8 +76,7 @@ func (s *Server) openForward(ctx context.Context, id identity, clientIP string, 
 	}
 	s.logger.Info("forward opened", logKeyID, id.keyID, "fingerprint", id.fingerprint, logSessionID, grant.SessionID,
 		logProjectID, grant.ProjectID, "engine", logField(grant.Engine))
-	go s.serveChannelRequests(reqs)
-	pipe(ch, backend)
+	pipe(ch, reqs, backend, s.serveChannelRequests)
 	s.logger.Info("forward closed", logKeyID, id.keyID, logSessionID, grant.SessionID)
 }
 
@@ -102,20 +101,41 @@ func (s *Server) refuseForward(nc ssh.NewChannel, id identity, reason string) {
 	_ = nc.Reject(ssh.Prohibited, msgProhibited)
 }
 
-// pipe copies both ways with bounded buffers; when either side ends, both
-// are closed.
-func pipe(ch ssh.Channel, backend net.Conn) {
+// pipe copies both ways with bounded buffers. A clean EOF on one side is
+// passed on as a half-close, so a reply sent after the client's EOF still
+// arrives; an error on either side closes both. Both close once both
+// directions are done, or when the client closes the channel (reqs ends).
+func pipe(ch ssh.Channel, reqs <-chan *ssh.Request, backend net.Conn, serveRequests func(<-chan *ssh.Request)) {
 	var once sync.Once
 	closeBoth := func() {
 		_ = ch.Close()
 		_ = backend.Close()
 	}
+	go func() {
+		serveRequests(reqs)
+		// The channel is gone: the client closed it or the connection died.
+		_ = backend.Close()
+	}()
 	var wg sync.WaitGroup
-	copyThenClose := func(dst io.Writer, src io.Reader) {
-		_, _ = io.CopyBuffer(dst, src, make([]byte, copyBufferBytes))
-		once.Do(closeBoth)
+	copyHalf := func(dst io.Writer, src io.Reader, closeWrite func()) {
+		_, err := io.CopyBuffer(dst, src, make([]byte, copyBufferBytes))
+		if err != nil {
+			once.Do(closeBoth)
+			return
+		}
+		closeWrite()
 	}
-	wg.Go(func() { copyThenClose(backend, ch) })
-	wg.Go(func() { copyThenClose(ch, backend) })
+	wg.Go(func() { copyHalf(backend, ch, func() { closeWriteOrClose(backend) }) })
+	wg.Go(func() { copyHalf(ch, backend, func() { _ = ch.CloseWrite() }) })
 	wg.Wait()
+	once.Do(closeBoth)
+}
+
+// closeWriteOrClose half-closes conn when it can, and closes it otherwise.
+func closeWriteOrClose(conn net.Conn) {
+	if half, ok := conn.(interface{ CloseWrite() error }); ok {
+		_ = half.CloseWrite()
+		return
+	}
+	_ = conn.Close()
 }
