@@ -124,8 +124,14 @@ func TestLockProject_WaiterOutlastsTheBusyBoundWhileAnotherHoldsTheLock(t *testi
 		got <- result{release, err}
 	}()
 	time.Sleep(projectLockWait + time.Second)
-	if used := store.innerLockDB.Stats().InUse; used > 1 {
-		t.Fatalf("a waiting caller holds %d lock-pool connections, want only the holder's", used)
+	// The waiter takes a connection for an instant on each try, so one reading can land inside a try.
+	lowest := store.innerLockDB.Stats().InUse
+	for range 10 {
+		time.Sleep(20 * time.Millisecond)
+		lowest = min(lowest, store.innerLockDB.Stats().InUse)
+	}
+	if lowest > 1 {
+		t.Fatalf("a waiting caller holds %d lock-pool connections, want only the holder's", lowest)
 	}
 	held()
 	select {
