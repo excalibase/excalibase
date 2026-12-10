@@ -66,6 +66,9 @@ type Resolver interface {
 	ResolveReference(projectID string, ref apphost.ResolvedReference) (string, error)
 	// ResolveSecret reads the value stored at the app's own vault entry.
 	ResolveSecret(projectID string, ref apphost.SecretRef) (string, error)
+	// ResolveShared reads one of the project's shared variables, for a ${{ shared.NAME }} in a
+	// value. A name the project has none of is apphost.ErrSharedVariableUnknown, never an empty value.
+	ResolveShared(projectID, name string) (string, error)
 }
 
 // AppWorkload is one app's rendered manifests; a value, applied by nothing here.
@@ -379,6 +382,9 @@ func (r *envRenderer) render(declared apphost.EnvVar) (corev1.EnvVar, error) {
 		if declared.Value == nil {
 			return corev1.EnvVar{}, missingPayload(declared)
 		}
+		if apphost.HasSharedRef(*declared.Value) {
+			return r.renderShared(declared)
+		}
 		// The empty string is a legitimate value and is rendered as one.
 		return corev1.EnvVar{Name: declared.Name, Value: *declared.Value}, nil
 	case apphost.KindSecret:
@@ -414,7 +420,37 @@ func (r *envRenderer) renderSecret(declared apphost.EnvVar) (corev1.EnvVar, erro
 	if value == "" {
 		return corev1.EnvVar{}, fmt.Errorf("%w: resolve secret for %q: no value is stored", ErrRenderApp, declared.Name)
 	}
+	if apphost.HasSharedRef(value) {
+		if value, err = r.expandShared(declared.Name, value); err != nil {
+			return corev1.EnvVar{}, err
+		}
+	}
 	return r.hide(declared.Name, value)
+}
+
+// renderShared fills in the shared variables a literal names. The result holds values the project keeps
+// as secrets, so it reaches the container only through the env Secret, never the Deployment.
+func (r *envRenderer) renderShared(declared apphost.EnvVar) (corev1.EnvVar, error) {
+	value, err := r.expandShared(declared.Name, *declared.Value)
+	if err != nil {
+		return corev1.EnvVar{}, err
+	}
+	return r.hide(declared.Name, value)
+}
+
+// expandShared resolves every ${{ shared.NAME }} in a value. An unknown or malformed one fails the render:
+// a deploy never runs with an empty value in its place.
+func (r *envRenderer) expandShared(name, value string) (string, error) {
+	if r.resolver == nil {
+		return "", fmt.Errorf("%w: %q uses a shared variable and no resolver was given", ErrRenderApp, name)
+	}
+	expanded, err := apphost.ExpandShared(value, func(shared string) (string, error) {
+		return r.resolver.ResolveShared(r.app.ProjectID, shared)
+	})
+	if err != nil {
+		return "", fmt.Errorf("%w: variable %q: %w", ErrRenderApp, name, err)
+	}
+	return expanded, nil
 }
 
 // renderReference resolves to the internal cluster address; unresolvable or

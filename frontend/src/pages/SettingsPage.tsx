@@ -20,6 +20,7 @@ import { ReadReplicasCard } from '../components/ReadReplicasCard';
 import { ReadAddressCard } from '../components/ReadAddressCard';
 import { AppNetworkSection } from '../components/AppNetworkCard';
 import { CorsOriginsCard } from '../components/CorsOriginsCard';
+import { SharedVariablesSection } from '../components/SharedVariablesCard';
 import { useProjectEndpoint } from '../api/projectEndpoint';
 import type { DatabaseInstance } from '../types';
 import { DELETION_PROTECTED_REASON, isDeletionProtected } from '../utils/deletionProtection';
@@ -150,6 +151,8 @@ export function SettingsPage() {
       </>)}
 
       <AppNetworkSection projectId={project.projectId} status={project.status} />
+
+      <SharedVariablesSection projectId={project.projectId} />
 
       <div className="mb-8">
         <CorsOriginsCard projectId={project.projectId} />

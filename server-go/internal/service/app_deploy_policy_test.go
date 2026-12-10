@@ -177,6 +177,10 @@ func (secretResolver) ResolveSecret(string, apphost.SecretRef) (string, error) {
 	return "one-off-marker", nil
 }
 
+func (secretResolver) ResolveShared(string, string) (string, error) {
+	return "", apphost.ErrSharedVariableUnknown
+}
+
 func ptr[T any](value T) *T { return &value }
 
 func TestPreDeploy_AnAppWithNoCopiesRunsNoCommand(t *testing.T) {

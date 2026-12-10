@@ -1,0 +1,131 @@
+// Package sharedvars holds a project's shared variables: values several of its apps take by
+// reference (${{ shared.NAME }}). A value is as sensitive as a secret app variable, so each one is
+// its own vault entry, encrypted at rest exactly as an app's secrets are; the platform database
+// holds no copy and the vault's path listing is the list of names.
+package sharedvars
+
+import (
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+
+	"github.com/excalibase/provisioning-poc/internal/apphost"
+	"github.com/excalibase/provisioning-poc/pkg/vault"
+)
+
+// MaxVariables caps what one project may keep.
+const MaxVariables = 100
+
+const valueKey = "value"
+
+var (
+	// ErrNotFound is a name the project has no variable for.
+	ErrNotFound = errors.New("no such shared variable")
+	// ErrInvalidName is a name an environment variable cannot have.
+	ErrInvalidName = errors.New("invalid shared variable name")
+	// ErrLimitReached is a new variable beyond MaxVariables.
+	ErrLimitReached = fmt.Errorf("a project keeps at most %d shared variables", MaxVariables)
+)
+
+// Vault is the part of the vault client the store uses.
+type Vault interface {
+	Get(path string) (map[string]string, error)
+	Put(path string, data map[string]string) error
+	Delete(path string) error
+	List(prefix string) ([]string, error)
+}
+
+// Store reads and writes a project's shared variables.
+type Store struct{ vault Vault }
+
+func New(vault Vault) *Store { return &Store{vault: vault} }
+
+// Prefix is where every shared variable of a project lives. It sits under the project's own vault
+// prefix, so deleting the project removes them.
+func Prefix(projectID string) string { return "projects/" + projectID + "/shared/" }
+
+func path(projectID, name string) (string, error) {
+	if err := apphost.ValidateEnvName(name); err != nil {
+		return "", fmt.Errorf("%w: %q", ErrInvalidName, name)
+	}
+	return Prefix(projectID) + name, nil
+}
+
+// Names is the project's variable names, sorted.
+func (s *Store) Names(projectID string) ([]string, error) {
+	prefix := Prefix(projectID)
+	paths, err := s.vault.List(prefix)
+	if err != nil {
+		return nil, fmt.Errorf("list shared variables: %w", err)
+	}
+	names := make([]string, 0, len(paths))
+	for _, entry := range paths {
+		names = append(names, strings.TrimPrefix(entry, prefix))
+	}
+	sort.Strings(names)
+	return names, nil
+}
+
+// Get is one variable's value.
+func (s *Store) Get(projectID, name string) (string, error) {
+	entry, err := path(projectID, name)
+	if err != nil {
+		return "", err
+	}
+	record, err := s.vault.Get(entry)
+	if errors.Is(err, vault.ErrNotFound) {
+		return "", ErrNotFound
+	}
+	if err != nil {
+		return "", fmt.Errorf("read shared variable: %w", err)
+	}
+	if record[valueKey] == "" {
+		return "", ErrNotFound
+	}
+	return record[valueKey], nil
+}
+
+// Put creates or replaces a variable and says which. A read that fails is a failure, not "new": a
+// write that cannot tell the two apart is refused.
+func (s *Store) Put(projectID, name, value string) (created bool, err error) {
+	entry, err := path(projectID, name)
+	if err != nil {
+		return false, err
+	}
+	_, err = s.Get(projectID, name)
+	switch {
+	case errors.Is(err, ErrNotFound):
+		created = true
+	case err != nil:
+		return false, err
+	}
+	if created {
+		names, err := s.Names(projectID)
+		if err != nil {
+			return false, err
+		}
+		if len(names) >= MaxVariables {
+			return false, ErrLimitReached
+		}
+	}
+	if err := s.vault.Put(entry, map[string]string{valueKey: value}); err != nil {
+		return false, fmt.Errorf("store shared variable: %w", err)
+	}
+	return created, nil
+}
+
+// Delete removes a variable, or says there was none.
+func (s *Store) Delete(projectID, name string) error {
+	entry, err := path(projectID, name)
+	if err != nil {
+		return err
+	}
+	if _, err := s.Get(projectID, name); err != nil {
+		return err
+	}
+	if err := s.vault.Delete(entry); err != nil {
+		return fmt.Errorf("remove shared variable: %w", err)
+	}
+	return nil
+}

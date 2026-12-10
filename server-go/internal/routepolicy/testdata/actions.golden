@@ -260,6 +260,9 @@ GET	/api/projects/{projectId}/sdk-keys/	database:ListSDKKeys	member
 POST	/api/projects/{projectId}/sdk-keys/	database:CreateSDKKey	developer
 DELETE	/api/projects/{projectId}/sdk-keys/{keyId}	database:RevokeSDKKey	developer
 GET	/api/projects/{projectId}/services	project:Get	viewer
+GET	/api/projects/{projectId}/shared-variables/	project:GetSharedVariables	viewer
+DELETE	/api/projects/{projectId}/shared-variables/{name}	project:UpdateSharedVariables	developer
+PUT	/api/projects/{projectId}/shared-variables/{name}	project:UpdateSharedVariables	developer
 GET	/api/projects/{projectId}/sites/	site:List	viewer
 POST	/api/projects/{projectId}/sites/	site:Create	developer
 GET	/api/projects/{projectId}/sites/build-secrets	site:ListSecrets	developer
@@ -464,4 +467,5 @@ CHECK	in a handler	auth:SetSignUpPolicy	admin
 CHECK	in a handler	database:CreateLoginRole	admin
 CHECK	in a handler	database:CreateServiceKey	admin
 CHECK	in a handler	database:OpenSSHTunnel	developer
+CHECK	in a handler	project:ReadSharedVariableValues	developer
 CHECK	in a handler	project:RevokeMemberAiToken	admin

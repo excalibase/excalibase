@@ -14,6 +14,8 @@ var checkedInHandlers = map[authz.Action]string{
 	authz.AppReadEnvValues:           roleDeveloper,
 	authz.AuthSetSignUpPolicy:        roleAdmin,
 	authz.DatabaseOpenSSHTunnel:      roleDeveloper,
+	// A Viewer lists the names only; the handler reads a value out for this one.
+	authz.ProjectReadSharedVariableValues: roleDeveloper,
 }
 
 var actionRoles = buildActionRoles()

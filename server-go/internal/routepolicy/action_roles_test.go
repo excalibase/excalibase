@@ -38,12 +38,13 @@ func TestRoleHoldsEachRouteActionFromItsRungUp(t *testing.T) {
 
 func TestRoleHoldsEachHandlerActionFromItsRoleUp(t *testing.T) {
 	want := map[authz.Action]string{
-		authz.DatabaseCreateServiceKey:   roleAdmin,
-		authz.DatabaseCreateLoginRole:    roleAdmin,
-		authz.ProjectRevokeMemberAiToken: roleAdmin,
-		authz.AppReadEnvValues:           roleDeveloper,
-		authz.AuthSetSignUpPolicy:        roleAdmin,
-		authz.DatabaseOpenSSHTunnel:      roleDeveloper,
+		authz.DatabaseCreateServiceKey:        roleAdmin,
+		authz.DatabaseCreateLoginRole:         roleAdmin,
+		authz.ProjectRevokeMemberAiToken:      roleAdmin,
+		authz.AppReadEnvValues:                roleDeveloper,
+		authz.AuthSetSignUpPolicy:             roleAdmin,
+		authz.DatabaseOpenSSHTunnel:           roleDeveloper,
+		authz.ProjectReadSharedVariableValues: roleDeveloper,
 	}
 	if len(checkedInHandlers) != len(want) {
 		t.Errorf("%d handler actions declared, want %d", len(checkedInHandlers), len(want))

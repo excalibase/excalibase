@@ -22,6 +22,10 @@ func (fixedURLResolver) ResolveSecret(string, apphost.SecretRef) (string, error)
 	return "", fmt.Errorf("no secrets here")
 }
 
+func (fixedURLResolver) ResolveShared(string, string) (string, error) {
+	return "", apphost.ErrSharedVariableUnknown
+}
+
 // deployInContainer deploys an app that uses its database, from the first database of a container.
 func deployInContainer(t *testing.T, on bool) (string, string) {
 	t.Helper()
