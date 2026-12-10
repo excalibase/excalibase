@@ -118,3 +118,28 @@ func TestAnAdminStateIsRefusedOnceTheAdminHostIsNoLongerConfigured(t *testing.T)
 		t.Fatalf("got %v", err)
 	}
 }
+
+func TestGitHubTurnedOffInTheVaultIsNotOfferedOrStartedOnTheAdminHost(t *testing.T) {
+	secrets := configured()
+	secrets["oauth/studio/github"]["enabled"] = "false"
+	svc, _ := newAdminService(t, newFakeProvider(t), secrets, adminID, adminSecret)
+	if got := svc.ConfiguredOn(SurfaceAdmin); len(got) != 1 || got[0] != "google" {
+		t.Fatalf("admin host offers %v, want only google", got)
+	}
+	if _, _, err := svc.Start(context.Background(), "github", "", SurfaceAdmin); !errors.Is(err, ErrProviderNotConfigured) {
+		t.Fatalf("got %v, want ErrProviderNotConfigured", err)
+	}
+}
+
+func TestAProviderDisabledMidSignInRefusesTheAdminCallback(t *testing.T) {
+	fake := newFakeProvider(t)
+	fake.clientID, fake.clientSecret = adminID, adminSecret
+	secrets := configured()
+	svc, _ := newAdminService(t, fake, secrets, adminID, adminSecret)
+	params, state := authorizeParams(t, svc, "github", SurfaceAdmin)
+	fake.challenge = params.Get("code_challenge")
+	secrets["oauth/studio/github"]["enabled"] = "false"
+	if _, _, _, err := svc.Finish(context.Background(), "github", state, state, "the-code"); !errors.Is(err, ErrProviderNotConfigured) {
+		t.Fatalf("got %v, want ErrProviderNotConfigured", err)
+	}
+}

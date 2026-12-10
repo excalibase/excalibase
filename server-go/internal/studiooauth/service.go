@@ -209,6 +209,9 @@ func (s *Service) baseFor(surface Surface) (string, error) {
 // clientFor is the OAuth client a provider uses on a surface: the vault's, except GitHub on the admin host.
 func (s *Service) clientFor(provider string, surface Surface) (oauthClient, error) {
 	if surface == SurfaceAdmin && provider == githubProvider {
+		if !s.enabledInVault(provider) {
+			return oauthClient{}, ErrProviderNotConfigured
+		}
 		if s.adminGitHub.id == "" || s.adminGitHub.secret == "" {
 			return oauthClient{}, ErrAdminGitHubNotConfigured
 		}
@@ -222,6 +225,15 @@ func (s *Service) clientFor(provider string, surface Surface) (oauthClient, erro
 		return oauthClient{}, ErrProviderNotConfigured
 	}
 	return oauthClient{id: creds[FieldClientID], secret: creds[FieldClientSecret]}, nil
+}
+
+// enabledInVault is the platform admins' on/off switch for a provider, which holds on every surface.
+func (s *Service) enabledInVault(provider string) bool {
+	if s.secrets == nil {
+		return false
+	}
+	creds, err := s.secrets.Get(SecretPath(provider))
+	return err == nil && creds[FieldEnabled] == "true"
 }
 
 // Vault layout of a provider's settings, read on every sign-in so a change
