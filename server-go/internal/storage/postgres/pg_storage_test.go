@@ -491,3 +491,39 @@ func TestPgStorage_BucketWithoutAccessReadsAsEmpty(t *testing.T) {
 		t.Fatalf("want empty rules, got %+v, %v", got, err)
 	}
 }
+
+// A second confirm for the same project waits for the first to release, on any
+// connection; another project is not held up.
+func TestPgStorage_LockProjectSerialisesOneName(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	release, err := s.LockProject(ctx, "confirm:proj-lock-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := s.LockProject(ctx, "confirm:proj-lock-b")
+	if err != nil {
+		t.Fatalf("another project must not wait: %v", err)
+	}
+	other()
+
+	acquired := make(chan struct{})
+	go func() {
+		again, err := s.LockProject(ctx, "confirm:proj-lock-a")
+		if err == nil {
+			again()
+		}
+		close(acquired)
+	}()
+	select {
+	case <-acquired:
+		t.Fatal("a second confirm for the same project got the lock while it was held")
+	case <-time.After(300 * time.Millisecond):
+	}
+	release()
+	select {
+	case <-acquired:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the lock was not handed on after release")
+	}
+}

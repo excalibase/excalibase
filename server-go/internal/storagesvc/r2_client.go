@@ -219,6 +219,29 @@ func (r *R2Client) InternalSignedGetURL(ctx context.Context, projectID, bucketID
 	return signed.URL, nil
 }
 
+// InternalSignedPutURL mints an upload link for the platform's own network. It
+// pins the type and length like SignedPutURL, so the link authorises exactly
+// one object of one size.
+func (r *R2Client) InternalSignedPutURL(ctx context.Context, projectID, bucketID, key, mimeType string, size int64, ttl time.Duration) (string, error) {
+	if mimeType == "" || size <= 0 {
+		return "", fmt.Errorf("r2: content type and length required to sign an upload")
+	}
+	storeKey, err := objectKey(projectID, bucketID, key)
+	if err != nil {
+		return "", err
+	}
+	signed, err := r.internalPresign.PresignPutObject(ctx, &s3.PutObjectInput{
+		Bucket:        aws.String(r.cfg.Bucket),
+		Key:           aws.String(storeKey),
+		ContentType:   aws.String(mimeType),
+		ContentLength: aws.Int64(size),
+	}, s3.WithPresignExpires(ttl))
+	if err != nil {
+		return "", fmt.Errorf("presign internal put: %w", err)
+	}
+	return signed.URL, nil
+}
+
 // PublicURL returns the static URL for a public-bucket object. Falls back
 // to the R2 public bucket URL pattern when no custom domain is configured.
 // Caller is responsible for ensuring the bucket is actually public — this

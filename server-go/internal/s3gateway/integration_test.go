@@ -167,18 +167,22 @@ func TestRealClientsAgainstARealStore(t *testing.T) {
 			Credentials: awscreds.NewStaticCredentialsProvider(key.AccessKeyID, secret, ""), RetryMaxAttempts: 1}), key
 	}
 	reader, readerKey := issue(s3keys.Permissions{Read: true})
-	env := &itEnv{ctx: ctx, svc: svc, keys: keys, reader: reader, readerKey: readerKey, big: big, endpoint: endpoint, issue: issue}
+	env := &itEnv{ctx: ctx, svc: svc, r2: r2, keys: keys, reader: reader, readerKey: readerKey, big: big, endpoint: endpoint, issue: issue}
 	t.Run("a large object streams back intact, whole and by range", env.largeObject)
 	t.Run("listing comes from the catalogue", env.listing)
 	t.Run("bytes in the store with no catalogue row are not there", env.orphans)
 	t.Run("another project's bucket is unreachable", env.otherProject)
 	t.Run("flags are enforced", env.flags)
+	t.Run("a put lands through staging and reads back byte for byte", env.putRoundTrip)
+	t.Run("puts obey the bucket's cap, the key's flags and the project", env.putLimits)
+	t.Run("deletes remove bytes and rows", env.deletes)
 	t.Run("a revoked key stops at once", env.revoked)
 }
 
 type itEnv struct {
 	ctx       context.Context //nolint:containedctx // a test environment, one per test
 	svc       *storagesvc.Service
+	r2        *storagesvc.R2Client
 	keys      *s3keys.Service
 	reader    *s3.Client
 	readerKey *s3keys.Key

@@ -320,6 +320,9 @@ func (h *StorageHandler) PublicGetObject(w http.ResponseWriter, r *http.Request)
 // lookup that did not happen would silently apply the wrong cap. A project
 // with no instance row, or no tier on it, genuinely has the FREE allowance —
 // the tightest one — so that is not a guess.
+// TierFor is the plan a project's storage quota is measured against.
+func (h *StorageHandler) TierFor(projectID string) (string, error) { return h.tierFor(projectID) }
+
 func (h *StorageHandler) tierFor(projectID string) (string, error) {
 	const freeTier = "FREE"
 	if h.store == nil {

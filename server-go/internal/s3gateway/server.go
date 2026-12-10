@@ -48,7 +48,13 @@ type Config struct {
 	// WriteStall is how long a client may take to accept one chunk of a
 	// response before the transfer is cut; 0 takes the default.
 	WriteStall time.Duration
-	Now        func() time.Time
+	// PutDeadline bounds how long one put may take in all, however steadily its
+	// bytes move; 0 takes the default, which sits inside the put's ticket.
+	PutDeadline time.Duration
+	// DeleteBodyDeadline bounds how long a DeleteObjects body may take to arrive
+	// in all; 0 takes the default, which sits inside the request's grant.
+	DeleteBodyDeadline time.Duration
+	Now                func() time.Time
 }
 
 // Server is the gateway's http.Handler.
@@ -72,6 +78,12 @@ func New(cfg Config) *Server {
 	}
 	if cfg.PerKeyInFlight <= 0 {
 		cfg.PerKeyInFlight = max(1, cfg.InFlight/perKeyShare)
+	}
+	if cfg.PutDeadline <= 0 {
+		cfg.PutDeadline = defaultPutDeadline
+	}
+	if cfg.DeleteBodyDeadline <= 0 {
+		cfg.DeleteBodyDeadline = defaultDeleteBodyDeadline
 	}
 	if cfg.WriteStall <= 0 {
 		cfg.WriteStall = defaultWriteStall
@@ -132,6 +144,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 type caller struct {
 	keyID, grant string
 	query        url.Values
+	auth         *sigv4.Auth
 }
 
 func (c caller) bucketCall(op, bucket string) wire.BucketRequest {
@@ -178,7 +191,7 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) (s3op.Requ
 		writeError(w, r, err)
 		return s3op.Request{}, caller{}, false
 	}
-	return request, caller{keyID: auth.AccessKeyID, grant: grant, query: query}, true
+	return request, caller{keyID: auth.AccessKeyID, grant: grant, query: query, auth: auth}, true
 }
 
 // failedVerification settles the budgets for a request whose signature was
@@ -221,6 +234,12 @@ func (s *Server) dispatch(w http.ResponseWriter, r *http.Request, request s3op.R
 		s.listObjects(w, r, c, request.Bucket)
 	case s3op.GetObject, s3op.HeadObject:
 		s.getObject(w, r, c, request)
+	case s3op.PutObject:
+		s.putObject(w, r, c, request)
+	case s3op.DeleteObject:
+		s.deleteObject(w, r, c, request)
+	case s3op.DeleteObjects:
+		s.deleteObjects(w, r, c, request.Bucket)
 	default:
 		writeError(w, r, &sigv4.Error{Status: http.StatusNotImplemented, Code: "NotImplemented", Message: "this operation is not supported"})
 	}

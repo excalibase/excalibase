@@ -46,6 +46,7 @@ func (k Kind) Name() string {
 var kindNames = map[Kind]string{
 	ListBuckets: "ListBuckets", HeadBucket: "HeadBucket", BucketLocation: "BucketLocation",
 	ListObjects: "ListObjects", GetObject: "GetObject", HeadObject: "HeadObject",
+	PutObject: "PutObject", DeleteObject: "DeleteObject", DeleteObjects: "DeleteObjects",
 }
 
 // Access is what a request needs of a key.
@@ -104,13 +105,14 @@ func Parse(method, path string, query url.Values) (Request, error) {
 	if !bucketName.MatchString(bucket) {
 		return Request{}, &sigv4.Error{Status: http.StatusBadRequest, Code: "InvalidBucketName", Message: "the bucket name is not valid"}
 	}
-	if err := checkKey(key); err != nil {
+	if err := CheckKey(key); err != nil {
 		return Request{}, err
 	}
 	return classify(Request{Bucket: bucket, Key: key}, method, query), nil
 }
 
-func checkKey(key string) error {
+// CheckKey refuses a key that could name anything but one object of a bucket.
+func CheckKey(key string) error {
 	if key == "" {
 		return nil
 	}

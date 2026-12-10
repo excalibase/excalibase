@@ -30,6 +30,8 @@ const (
 	rwdSecret  = "plainly-fake-secret-for-writer"
 	otherKeyID = "EXS3OTHERPROJECT000"
 	otherSec   = "plainly-fake-secret-for-other"
+	allKeyID   = "EXS3ALLPOWERS000000"
+	allSecret  = "plainly-fake-secret-for-all"
 )
 
 type keyRecord struct {
@@ -46,7 +48,13 @@ type world struct {
 	objects map[string][]storagesvc.Object // project/bucket -> rows, sorted
 	bodies  map[string][]byte              // project/bucket/key -> bytes
 	asked   []string                       // project of every storage call
-	storeAt string
+	staged  map[string][]byte              // project/bucket/uploadID -> bytes put on a staging link
+	uploads int
+	// maxObject refuses a larger object at the start of a put, like a bucket's size cap.
+	maxObject int64
+	// stageHits counts the staging links the store was given bytes on.
+	stageHits int
+	storeAt   string
 	// linkSuffix rides on every read link, as a presigned link's query does.
 	linkSuffix string
 }
@@ -64,10 +72,12 @@ func newWorld() *world {
 		},
 		objects: map[string][]storagesvc.Object{},
 		bodies:  map[string][]byte{},
+		staged:  map[string][]byte{},
 	}
 	w.keys[readKeyID] = key(readKeyID, readSecret, "proj-1", nil, s3keys.Permissions{Read: true})
 	w.keys[rwdKeyID] = key(rwdKeyID, rwdSecret, "proj-1", []string{"photos"}, s3keys.Permissions{Read: true, Write: true})
 	w.keys[otherKeyID] = key(otherKeyID, otherSec, "proj-2", nil, s3keys.Permissions{Read: true, Write: true, Delete: true})
+	w.keys[allKeyID] = key(allKeyID, allSecret, "proj-1", nil, s3keys.Permissions{Read: true, Write: true, Delete: true})
 	return w
 }
 
@@ -207,6 +217,10 @@ func newRig(t *testing.T, options ...rigOption) *rig {
 	t.Helper()
 	w := newWorld()
 	store := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPut {
+			w.stage(rw, r)
+			return
+		}
 		body, ok := w.bodies[strings.TrimPrefix(r.URL.Path, "/")]
 		if !ok {
 			rw.WriteHeader(http.StatusNotFound)

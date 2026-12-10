@@ -18,10 +18,15 @@ const (
 	Bucket    = "bucket"
 	Objects   = "objects"
 	Object    = "object"
+	Put       = "put"
+	PutDone   = "putdone"
+	Delete    = "delete"
+	// DeleteMany is DeleteObjects.
+	DeleteMany = "deletemany"
 )
 
 // Names lists every call, for mounting and policy.
-var Names = []string{Authorize, Buckets, Bucket, Objects, Object}
+var Names = []string{Authorize, Buckets, Bucket, Objects, Object, Put, PutDone, Delete, DeleteMany}
 
 // AuthorizeResponse is a signature accepted for an operation the key may do.
 // Grant proves it to the later calls; see GrantClaims.
@@ -92,4 +97,70 @@ type ErrorBody struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
 	Status  int    `json:"status"`
+}
+
+// PutRequest opens a single-part put: what the client declared about the
+// object. The reply names where the bytes go.
+type PutRequest struct {
+	AccessKeyID string `json:"accessKeyId"`
+	Grant       string `json:"grant"`
+	Bucket      string `json:"bucket"`
+	Key         string `json:"key"`
+	Size        int64  `json:"size"`
+	ContentType string `json:"contentType,omitempty"`
+}
+
+// PutResponse is a link on the platform's network onto a staging key, the
+// headers it pins, and the ticket that later confirms or discards exactly this
+// upload and nothing else.
+type PutResponse struct {
+	URL     string            `json:"url"`
+	Headers map[string]string `json:"headers"`
+	Ticket  string            `json:"ticket"`
+	// UploadID names the staged bytes, to the ticket's own check.
+	UploadID string `json:"uploadId"`
+}
+
+// PutDoneRequest closes a put: Ticket is the one PutResponse gave. Discard
+// drops the staged bytes instead of accepting them.
+type PutDoneRequest struct {
+	AccessKeyID string `json:"accessKeyId"`
+	Ticket      string `json:"ticket"`
+	Bucket      string `json:"bucket"`
+	Key         string `json:"key"`
+	UploadID    string `json:"uploadId"`
+	Discard     bool   `json:"discard,omitempty"`
+}
+
+type PutDoneResponse struct {
+	ETag string `json:"etag"`
+}
+
+// DeleteRequest removes one object.
+type DeleteRequest struct {
+	AccessKeyID string `json:"accessKeyId"`
+	Grant       string `json:"grant"`
+	Bucket      string `json:"bucket"`
+	Key         string `json:"key"`
+}
+
+// DeleteManyRequest removes up to MaxDeleteKeys objects of one bucket.
+type DeleteManyRequest struct {
+	AccessKeyID string   `json:"accessKeyId"`
+	Grant       string   `json:"grant"`
+	Bucket      string   `json:"bucket"`
+	Keys        []string `json:"keys"`
+}
+
+// MaxDeleteKeys is S3's own limit for one DeleteObjects call.
+const MaxDeleteKeys = 1000
+
+type DeleteResult struct {
+	Key     string `json:"key"`
+	Code    string `json:"code,omitempty"`
+	Message string `json:"message,omitempty"`
+}
+
+type DeleteManyResponse struct {
+	Results []DeleteResult `json:"results"`
 }

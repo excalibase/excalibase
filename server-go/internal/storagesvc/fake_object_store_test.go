@@ -24,6 +24,9 @@ type fakeObjectStore struct {
 	headErr   error
 	signErr   error
 	copyErr   error
+	// copyHook runs before each copy lands, so a test can hold two confirms
+	// at the same point and see whether the service lets them overlap.
+	copyHook func()
 	// ignoreDeletes models a store that accepts a delete and keeps the
 	// object anyway — a fault a purge must notice rather than spin on.
 	ignoreDeletes bool
@@ -164,6 +167,9 @@ func (f *fakeObjectStore) CopyObject(_ context.Context, projectID, bucketID, sou
 	if f.copyErr != nil {
 		return f.copyErr
 	}
+	if f.copyHook != nil {
+		f.copyHook()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	source, ok := f.objects[fakeStoreKey(projectID, bucketID, sourceKey)]
@@ -226,4 +232,10 @@ func (f *fakeObjectStore) ListObjects(_ context.Context, projectID, bucketID str
 		}
 	}
 	return out, nil
+}
+
+func (f *fakeObjectStore) size(projectID, bucketID, key string) int64 {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.objects[fakeStoreKey(projectID, bucketID, key)].size
 }

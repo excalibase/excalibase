@@ -30,6 +30,14 @@ func errMissingLength() *Error {
 	return s3Error(http.StatusLengthRequired, "MissingContentLength", "the request must declare its length")
 }
 
+// errSignedChunksUnsupported is the answer to chunk signatures this process
+// cannot check: it holds no signing key, and an HMAC under an empty key is one
+// anyone can compute, so accepting them would accept forged chunks.
+func errSignedChunksUnsupported() *Error {
+	return s3Error(http.StatusNotImplemented, "NotImplemented",
+		"signed chunk streams are not supported; send x-amz-content-sha256 as the body's sha256, UNSIGNED-PAYLOAD or STREAMING-UNSIGNED-PAYLOAD-TRAILER")
+}
+
 // Body returns the request's payload as its signature describes it.
 func (a *Auth) Body(r *http.Request) (*Body, error) {
 	digests, err := headerDigests(r)
@@ -72,6 +80,9 @@ func (a *Auth) chunkedBody(r *http.Request, digests []*digest) (*Body, error) {
 	}
 	var signer *chunkSigner
 	if a.Payload == PayloadStreamingSigned || a.Payload == PayloadStreamingSignedTrailer {
+		if len(a.signingKey) == 0 {
+			return nil, errSignedChunksUnsupported()
+		}
 		signer = &chunkSigner{key: a.signingKey, scope: a.scope, amzDate: a.amzDate, previous: a.seed}
 	}
 	var trailer *trailerCheck
