@@ -139,3 +139,31 @@ func TestAKeyStaysWhileItsMakerStillHoldsEnough(t *testing.T) {
 		t.Fatal("a key was revoked though its maker still holds what the account holds")
 	}
 }
+
+// A person who is attached the policy after the edit read its holders, and who made a key meanwhile, is still judged.
+func TestAnOwnersEditJudgesAHolderWhoAppearedAfterTheHoldersWereRead(t *testing.T) {
+	env := newIAMEnv(t)
+	maker := env.admin("u-adm")
+	account := env.account("deployer")
+	shared := env.ownerPolicy("shared", selfOnlyDocument)
+	env.mustAttachAccount(account, customOf(env.ownerPolicy("reads-self", selfOnlyDocument)), iam.ScopeAll)
+	var keyID string
+	afterEditHoldersRead = func() {
+		afterEditHoldersRead = func() {}
+		env.mustAttach(maker, customOf(shared), iam.ScopeAll)
+		key, err := env.store.CreateServiceAccountKeyAs(env.ctx(), maker, env.keyDraft(account))
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		keyID = key.KeyID
+	}
+	t.Cleanup(func() { afterEditHoldersRead = func() {} })
+	change := storage.PolicyChange{OrgID: writeOrgID, ActorID: env.owner, PolicyID: shared}
+	if _, err := env.store.EditPolicy(env.ctx(), change, []byte(appGetDocument)); err != nil {
+		t.Fatal(err)
+	}
+	if keyID == "" || env.keyIsLive(account, keyID) {
+		t.Fatal("the key outlived an edit that took its power from a holder the edit had not seen")
+	}
+}

@@ -38,6 +38,9 @@ func (s *Store) EditPolicy(ctx context.Context, change storage.PolicyChange, doc
 	return nil, errHoldersMoved
 }
 
+// afterEditHoldersRead is a seam for tests to interleave a write between the read of the holders and the locks.
+var afterEditHoldersRead = func() {}
+
 // editPolicyOnce locks the holders' people before the policy row, in the one key order of every IAM write, so an
 // attach to a holder that would make them owner-level waits for this edit or is seen by it. Attaching the policy to
 // a new person needs a share lock on the row, which the edit's lock refuses until it ends; a holder who appeared
@@ -49,6 +52,7 @@ func (s *Store) editPolicyOnce(ctx context.Context, change storage.PolicyChange,
 		if err != nil {
 			return err
 		}
+		afterEditHoldersRead()
 		makers, err := accountKeyMakers(ctx, tx, seen.accounts)
 		if err != nil {
 			return err
@@ -156,6 +160,9 @@ func holderIDs(ctx context.Context, tx *sql.Tx, query string, change storage.Pol
 // refuseEdit is refusePolicyWrite for an edit, after refuseHeldDenyEdit: owner-level reach before or after, or in
 // anyone who holds the policy, is for an Owner. Holders are judged as a detach judges them, by what they hold now.
 func refuseEdit(ctx context.Context, tx *sql.Tx, locked lockedChange, edit policyEdit) error {
+	if err := refuseMovedHolders(ctx, tx, edit); err != nil {
+		return err
+	}
 	if err := refuseHeldDenyEdit(ctx, tx, locked.actor, edit); err != nil {
 		return err
 	}
@@ -173,6 +180,19 @@ func refuseEdit(ctx context.Context, tx *sql.Tx, locked lockedChange, edit polic
 		return err
 	}
 	return refuseEditBeyondKeyMakers(ctx, tx, locked, edit)
+}
+
+// refuseMovedHolders reads the holders again under the policy lock, whoever the actor is: a holder who appeared since
+// the first read was not locked or judged, so the edit starts over with them.
+func refuseMovedHolders(ctx context.Context, tx *sql.Tx, edit policyEdit) error {
+	now, err := holdersOf(ctx, tx, edit.change)
+	if err != nil {
+		return err
+	}
+	if !subset(now.people, edit.seen.people) || !subset(now.accounts, edit.seen.accounts) {
+		return errHoldersMoved
+	}
+	return nil
 }
 
 // refuseHeldDenyEdit is for an Owner: any edit of a policy with a deny that someone holds. An edit that points the
