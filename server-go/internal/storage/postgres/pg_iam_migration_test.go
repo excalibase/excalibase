@@ -40,9 +40,9 @@ func TestIAMMigrationUpDownUp(t *testing.T) {
 		t.Fatalf("a member write after down: %v", err)
 	}
 	change := storage.MemberChange{OrgID: "org-cycle", ActorID: owner, UserID: "u-cycle"}
-	if err := store.UpdateOrgMemberRole(ctx, change, domain.OrgRoleViewer); err != nil {
-		t.Fatal(err)
-	}
+	// The down walked past the service account tables too, so the role change is the statement the previous
+	// release ran; this release's UpdateOrgMemberRole also revokes service account keys and needs those tables.
+	mustExec(t, store, `UPDATE org_members SET role = $1 WHERE org_id = $2 AND user_id = $3`, domain.OrgRoleViewer, "org-cycle", "u-cycle")
 	if err := store.migrateTo(iamMigration); err != nil {
 		t.Fatalf("up again: %v", err)
 	}
@@ -50,6 +50,9 @@ func TestIAMMigrationUpDownUp(t *testing.T) {
 		t.Fatalf("backfill after the second up = %+v, want 2 missing", drift)
 	}
 	wantAttachments(t, store, "org-cycle", "u-cycle", mirrorOf(viewerPolicy))
+	if err := store.migrateToLatest(); err != nil {
+		t.Fatalf("up to the latest: %v", err)
+	}
 	if err := store.RemoveOrgMember(ctx, change); err != nil {
 		t.Fatal(err)
 	}
