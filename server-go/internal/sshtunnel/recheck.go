@@ -19,7 +19,8 @@ const recheckCloseReason = "recheck:"
 // the bastion must close: sessions refused now, sessions it has no open row
 // for, and sessions whose allow names another user or project. It spends no
 // open budget. A read that fails is an error, which the bastion counts as a
-// missed recheck.
+// missed recheck; a session whose facts cannot be read is neither closed nor
+// marked, so only the bastion's missed-recheck rule or the sweeper ends it.
 func (s *Service) Recheck(ctx context.Context, ids []string) ([]string, error) {
 	if len(ids) > s.cfg.MaxRecheck {
 		return nil, ErrBadRecheck
@@ -63,6 +64,9 @@ func (s *Service) decideAgain(ctx context.Context, sessions []SessionState) ([]s
 		if !seen {
 			decision = s.authorizer.Authorize(ctx, req)
 			answers[req] = decision
+		}
+		if !decision.Allow && decision.Reason == domain.SSHDenyUnavailable {
+			continue
 		}
 		if reason := stillAllows(decision, session); reason != "" {
 			closes = append(closes, Close{SessionID: session.ID, Reason: recheckCloseReason + string(reason)})

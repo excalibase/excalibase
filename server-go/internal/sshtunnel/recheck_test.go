@@ -136,3 +136,22 @@ func TestRecheck_AStoreThatCannotBeReadIsAnError(t *testing.T) {
 		t.Fatal("no error")
 	}
 }
+
+// A fact read that fails is no answer: the session is neither closed nor marked
+// checked, so a brief outage closes nothing and a long one ends in the bastion's
+// missed-recheck rule and the sweeper's lost close.
+func TestRecheck_AnUnavailableDecisionNeitherClosesNorMarks(t *testing.T) {
+	r := newRig(t, roomy())
+	kept := r.open(keyY, projectP)
+	unsure := r.open(keyX, projectP)
+	r.decider.refuseFrom(keyX, projectP, domain.SSHDenyUnavailable)
+	if closeIDs := r.recheck(t, kept.SessionID, unsure.SessionID); len(closeIDs) != 0 {
+		t.Fatalf("closed %v on an unavailable read", closeIDs)
+	}
+	if got, closed := r.store.closes[unsure.SessionID]; closed {
+		t.Fatalf("recorded a close on an unavailable read: %+v", got)
+	}
+	if !slices.Equal(r.store.checked, []string{kept.SessionID}) {
+		t.Fatalf("checked %v, want only the decided session", r.store.checked)
+	}
+}
