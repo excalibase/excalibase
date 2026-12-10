@@ -136,6 +136,9 @@ type harness struct {
 	auth    *fakeAuthorizer
 	dialer  *fakeDialer
 	logs    *lockedBuffer
+	// served closes when Serve returns; serveErr is valid after that.
+	served   <-chan struct{}
+	serveErr error
 }
 
 func newHostKey(t *testing.T) ssh.Signer {
@@ -156,26 +159,52 @@ func newEd25519Signer(t *testing.T) ssh.Signer {
 	return newHostKey(t)
 }
 
+// bastionSetup changes what startBastionWith builds; zero values keep the
+// defaults (a plain listener, the in-memory echo dialer).
+type bastionSetup struct {
+	wrapListener         func(net.Listener) net.Listener
+	dialer               Dialer
+	maxPendingHandshakes int
+}
+
 // startBastion serves a bastion on 127.0.0.1:0 until the test ends.
 func startBastion(t *testing.T, auth *fakeAuthorizer) *harness {
 	t.Helper()
+	return startBastionWith(t, auth, bastionSetup{})
+}
+
+func startBastionWith(t *testing.T, auth *fakeAuthorizer, setup bastionSetup) *harness {
+	t.Helper()
 	hostKey := newHostKey(t)
 	h := &harness{hostKey: hostKey.PublicKey(), keys: newFakeKeys(), auth: auth, dialer: &fakeDialer{}, logs: &lockedBuffer{}}
+	var dialer Dialer = h.dialer
+	if setup.dialer != nil {
+		dialer = setup.dialer
+	}
 	logger := slog.New(slog.NewJSONHandler(h.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	server, err := New(Config{HostKey: hostKey, Keys: h.keys, Authorizer: auth, Dialer: h.dialer,
-		HandshakeTimeout: 5 * time.Second, AuthorizeTimeout: 2 * time.Second, Logger: logger})
+	server, err := New(Config{HostKey: hostKey, Keys: h.keys, Authorizer: auth, Dialer: dialer,
+		HandshakeTimeout: 5 * time.Second, AuthorizeTimeout: 2 * time.Second, Logger: logger,
+		MaxPendingHandshakes: setup.maxPendingHandshakes})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
 	h.server = server
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	var ln net.Listener
+	ln, err = net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	h.addr = ln.Addr().String()
+	if setup.wrapListener != nil {
+		ln = setup.wrapListener(ln)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- server.Serve(ctx, ln) }()
+	done := make(chan struct{})
+	h.served = done
+	go func() {
+		h.serveErr = server.Serve(ctx, ln)
+		close(done)
+	}()
 	t.Cleanup(func() {
 		cancel()
 		h.dialer.closeBackends()
