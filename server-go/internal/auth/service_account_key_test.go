@@ -87,6 +87,7 @@ func TestVerifyServiceAccountKeyRefusesWhateverDoesNotResolve(t *testing.T) {
 		"expired":           func(_ *saLookup, k *domain.ServiceAccountKey) { k.ExpiresAt = time.Now().Add(-time.Second) },
 		"disabled account":  func(_ *saLookup, k *domain.ServiceAccountKey) { k.AccountDisabled = true },
 		"suspended org":     func(_ *saLookup, k *domain.ServiceAccountKey) { k.OrgSuspended = true },
+		"suspended maker":   func(_ *saLookup, k *domain.ServiceAccountKey) { k.MakerSuspended = true },
 		"no expiry at all":  func(_ *saLookup, k *domain.ServiceAccountKey) { k.ExpiresAt = time.Time{} },
 		"unknown key":       func(l *saLookup, k *domain.ServiceAccountKey) { delete(l.keys, k.KeyID) },
 		"empty secret hash": func(_ *saLookup, k *domain.ServiceAccountKey) { k.SecretHash = "" },
@@ -177,6 +178,7 @@ func TestServiceAccountKeyFailuresMatchAccessKeyFailures(t *testing.T) {
 		{"revoked", false, func(k *domain.AccessToken, _ *keyLookup) { k.Status = domain.TokenStatusRevoked }, func(_ *saLookup, k *domain.ServiceAccountKey) { k.Status = domain.TokenStatusRevoked }},
 		{"expired", false, func(k *domain.AccessToken, _ *keyLookup) { k.ExpiresAt = &past }, func(_ *saLookup, k *domain.ServiceAccountKey) { k.ExpiresAt = past }},
 		{"owner suspended", false, func(_ *domain.AccessToken, l *keyLookup) { l.user.Active = false }, func(_ *saLookup, k *domain.ServiceAccountKey) { k.OrgSuspended = true }},
+		{"maker suspended", false, func(_ *domain.AccessToken, l *keyLookup) { l.user.Active = false }, func(_ *saLookup, k *domain.ServiceAccountKey) { k.MakerSuspended = true }},
 		{"valid", false, func(*domain.AccessToken, *keyLookup) {}, func(*saLookup, *domain.ServiceAccountKey) {}},
 	}
 	for _, tc := range cases {

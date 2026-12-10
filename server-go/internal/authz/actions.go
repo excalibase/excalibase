@@ -9,13 +9,18 @@ const (
 
 // Who is a member, and of what.
 const (
-	IAMInviteMember         Action = "iam:InviteMember"
-	IAMListMembers          Action = "iam:ListMembers"
-	IAMListPolicies         Action = "iam:ListPolicies"
-	IAMManageProjectMembers Action = "iam:ManageProjectMembers"
-	IAMRemoveMember         Action = "iam:RemoveMember"
-	IAMUpdateMember         Action = "iam:UpdateMember"
-	IAMWritePolicy          Action = "iam:WritePolicy"
+	IAMCreateServiceAccount    Action = "iam:CreateServiceAccount"
+	IAMCreateServiceAccountKey Action = "iam:CreateServiceAccountKey"
+	IAMDeleteServiceAccount    Action = "iam:DeleteServiceAccount"
+	IAMInviteMember            Action = "iam:InviteMember"
+	IAMListMembers             Action = "iam:ListMembers"
+	IAMListPolicies            Action = "iam:ListPolicies"
+	IAMListServiceAccounts     Action = "iam:ListServiceAccounts"
+	IAMManageProjectMembers    Action = "iam:ManageProjectMembers"
+	IAMRemoveMember            Action = "iam:RemoveMember"
+	IAMRevokeServiceAccountKey Action = "iam:RevokeServiceAccountKey"
+	IAMUpdateMember            Action = "iam:UpdateMember"
+	IAMWritePolicy             Action = "iam:WritePolicy"
 )
 
 // Credits and the plan budget.

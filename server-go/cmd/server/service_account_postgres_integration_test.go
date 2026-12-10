@@ -56,7 +56,7 @@ func newPgAccountWorld(t *testing.T) *pgAccountWorld {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = w.store.CreateServiceAccountKey(ctx, storage.ServiceAccountKeyDraft{OrgID: pgOrgA, ServiceAccountID: account.ID,
+	_, err = w.store.CreateServiceAccountKey(ctx, storage.ServiceAccountKeyDraft{OrgID: pgOrgA, ServiceAccountID: account.ID, CreatedBy: w.owner,
 		KeyID: w.key.KeyID, SecretHash: auth.HashAccessKeySecret(w.key.Secret), ExpiresAt: time.Now().Add(time.Hour)})
 	if err != nil {
 		t.Fatal(err)

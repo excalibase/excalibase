@@ -86,3 +86,14 @@ type ServiceAccountStore interface {
 	FindServiceAccountKeyByID(ctx context.Context, keyID string) (*domain.ServiceAccountKey, error)
 	TouchServiceAccountKeyLastUsed(ctx context.Context, keyID string, at time.Time) error
 }
+
+// ServiceAccountActing is the writes on an account that act for a person. Each runs in one transaction under the
+// locks of every IAM write, and refuses the actor without the action as they hold it now (ErrActorNotAllowed) and
+// without reach over the account: a key lets its holder act as the account, so the actor must hold everything
+// the account holds (ErrBeyondActor), and an account at owner level is for an Owner (ErrOwnerOnly). Disable and
+// Enable of ServiceAccountStore judge the same way.
+type ServiceAccountActing interface {
+	CreateServiceAccountKeyAs(ctx context.Context, actorID string, draft ServiceAccountKeyDraft) (*domain.ServiceAccountKey, error)
+	RevokeServiceAccountKeyAs(ctx context.Context, actorID, orgID, accountID, keyID string, at time.Time) error
+	DeleteServiceAccountAs(ctx context.Context, actorID, orgID, accountID string) error
+}

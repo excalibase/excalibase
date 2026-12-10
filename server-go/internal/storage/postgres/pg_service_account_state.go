@@ -20,7 +20,7 @@ func (s *Store) EnableServiceAccount(ctx context.Context, orgID, accountID, acto
 }
 
 // setAccountDisabledAt takes the locks of every IAM write (the account among them, so a delete of it waits),
-// refuses an actor without iam:UpdateMember as they hold it now, and runs the update, in one transaction.
+// refuses an actor without iam:UpdateMember as they hold it now or without reach over the account, and runs the update, in one transaction.
 func (s *Store) setAccountDisabledAt(ctx context.Context, orgID, accountID, actorID, query string, at any) error {
 	return s.inTx(ctx, func(tx *sql.Tx) error {
 		locked, err := lockForChange(ctx, tx, changeScope{orgID: orgID, actorID: actorID, orgLockSQL: lockOrgSQL, accountID: accountID})
@@ -29,6 +29,9 @@ func (s *Store) setAccountDisabledAt(ctx context.Context, orgID, accountID, acto
 		}
 		if !locked.actor.may(authz.IAMUpdateMember) {
 			return storage.ErrActorNotAllowed
+		}
+		if err := refuseWithoutReach(ctx, tx, locked.actor, orgID, accountID); err != nil {
+			return err
 		}
 		args := []any{accountID, orgID}
 		if at != nil {

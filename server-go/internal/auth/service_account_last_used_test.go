@@ -93,6 +93,7 @@ func TestServiceAccountKeyLastUsedIsNeverWrittenForARefusedKey(t *testing.T) {
 		"expired":          func(k *domain.ServiceAccountKey) { k.ExpiresAt = time.Now().Add(-time.Second) },
 		"disabled account": func(k *domain.ServiceAccountKey) { k.AccountDisabled = true },
 		"suspended org":    func(k *domain.ServiceAccountKey) { k.OrgSuspended = true },
+		"suspended maker":  func(k *domain.ServiceAccountKey) { k.MakerSuspended = true },
 		"wrong secret":     func(k *domain.ServiceAccountKey) { k.SecretHash = HashAccessKeySecret("another-secret") },
 	}
 	for name, spoil := range spoilers {

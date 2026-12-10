@@ -6,7 +6,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/iam/membership"
 )
 
-// newIAMHandler serves the IAM routes over a store that can write policies and read them back; a store that
+// newIAMHandler serves the IAM routes over a store that can write policies and read them back, and service accounts when it keeps them; a store that
 // cannot leaves the routes unmounted.
 func newIAMHandler(store any) *handler.IAMHandler {
 	backend, writes := store.(handler.IAMBackend)
@@ -15,7 +15,11 @@ func newIAMHandler(store any) *handler.IAMHandler {
 	if !writes || !reads || !resolves {
 		return nil
 	}
-	return handler.NewIAMHandler(backend, members, directory)
+	iamHandler := handler.NewIAMHandler(backend, members, directory)
+	if accounts, hasAccounts := store.(handler.ServiceAccountBackend); hasAccounts {
+		iamHandler.WithServiceAccounts(accounts)
+	}
+	return iamHandler
 }
 
 // mountIAM adds the policy routes under each org. They answer 404 while FEATURE_IAM is off, decided per request.

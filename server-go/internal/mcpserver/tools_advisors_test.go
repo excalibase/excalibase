@@ -49,6 +49,15 @@ var darkTools = map[string]features.Feature{
 	"bind_app_database":          features.MultiDatabase,
 }
 
+func init() {
+	for name := range iamReadTools {
+		darkTools[name] = features.IAM
+	}
+	for _, call := range iamWriteCalls {
+		darkTools[call.tool] = features.IAM
+	}
+}
+
 func advisorRouteCases() []routeCase {
 	return []routeCase{{
 		name: "get_advisors", tool: "get_advisors", args: map[string]any{"project_id": testProjectA},

@@ -120,29 +120,38 @@ func (s *Store) changePrincipal(ctx context.Context, change principalChange) err
 		if !locked.actor.may(change.needs) {
 			return storage.ErrActorNotAllowed
 		}
-		attaching, err := lockPolicy(ctx, tx, change)
-		if err != nil {
+		if err := applyPrincipalChange(ctx, tx, change, locked); err != nil {
 			return err
 		}
-		have, err := loadHeld(ctx, tx, change.who, locked.roles[change.who.UserID])
-		if err != nil {
-			return err
-		}
-		if attaching.policy != nil {
-			have.policies[change.policy.CustomID] = attaching.policy
-		}
-		want, err := change.derive(have, attaching.denies)
-		if err != nil {
-			return err
-		}
-		if err := refuseChange(locked.roles, change.who, locked.accountableID, have, want); err != nil {
-			return err
-		}
-		if err := refuseGrant(locked.actor, change, have, attaching); err != nil {
-			return err
-		}
-		return writeAccess(ctx, tx, change.who, have, want)
+		return revokeKeysBeyondMakers(ctx, tx, change.who.OrgID, []string{change.who.UserID})
 	})
+}
+
+// applyPrincipalChange reads what the person holds under the locks, derives the new state, refuses what the owner
+// rules and the actor's rights forbid, and writes it.
+func applyPrincipalChange(ctx context.Context, tx *sql.Tx, change principalChange, locked lockedChange) error {
+	attaching, err := lockPolicy(ctx, tx, change)
+	if err != nil {
+		return err
+	}
+	have, err := loadHeld(ctx, tx, change.who, locked.roles[change.who.UserID])
+	if err != nil {
+		return err
+	}
+	if attaching.policy != nil {
+		have.policies[change.policy.CustomID] = attaching.policy
+	}
+	want, err := change.derive(have, attaching.denies)
+	if err != nil {
+		return err
+	}
+	if err := refuseChange(locked.roles, change.who, locked.accountableID, have, want); err != nil {
+		return err
+	}
+	if err := refuseGrant(locked.actor, change, have, attaching); err != nil {
+		return err
+	}
+	return writeAccess(ctx, tx, change.who, have, want)
 }
 
 // refuseGrant is the rule on the policy a change names. Taking away a deny that applies to the actor is refused,
@@ -154,27 +163,34 @@ func refuseGrant(actor actorState, change principalChange, have held, attaching 
 	}
 	given := attaching.policy
 	if given == nil {
-		given = policyNamed(*change.named, have)
+		given = policyNamed(*change.named, have.policies)
 	}
 	if given == nil {
 		return storage.ErrPolicyNotFound
 	}
-	if change.detaching && change.who.UserID == change.who.ActorID && given.DenyBearing() {
+	ownDeny := change.detaching && change.who.UserID == change.who.ActorID && given.DenyBearing()
+	return refuseGiven(actor, given, change.scope, change.detaching, ownDeny)
+}
+
+// refuseGiven is the rule on one policy being given or taken: taking away a deny from oneself is refused, taking
+// one from anyone else is for an Owner, and so is giving or taking away what the actor does not hold.
+func refuseGiven(actor actorState, given *iam.Policy, scope string, detaching, ownDeny bool) error {
+	if ownDeny {
 		return storage.ErrDenyOwnRemoval
 	}
-	if change.detaching && given.DenyBearing() && !actor.isOwner() {
+	if detaching && given.DenyBearing() && !actor.isOwner() {
 		return storage.ErrOwnerOnly
 	}
-	return actor.refuseBeyond(given, change.scope, "")
+	return actor.refuseBeyond(given, scope, "")
 }
 
 // policyNamed is the policy a reference names: a built-in one, or a custom one the person holds.
-func policyNamed(ref storage.PolicyRef, have held) *iam.Policy {
+func policyNamed(ref storage.PolicyRef, held map[string]*iam.Policy) *iam.Policy {
 	if ref.Managed != "" {
 		policy, _ := iam.ManagedByID(ref.Managed)
 		return policy
 	}
-	return have.policies[ref.CustomID]
+	return held[ref.CustomID]
 }
 
 // lockedPolicy is a custom policy share-locked against a delete: whether it bears a deny, and its form.

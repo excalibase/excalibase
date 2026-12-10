@@ -26,6 +26,17 @@ func seedServiceAccount(t *testing.T, store *Store, orgID, name string) string {
 	return account.ID
 }
 
+// ownerOfAccount is the owner of the account's org, who makes the keys these tests store.
+func ownerOfAccount(t *testing.T, store *Store, accountID string) string {
+	t.Helper()
+	var owner string
+	err := store.db.QueryRow(`SELECT o.owner_id FROM service_accounts a JOIN orgs o ON o.id = a.org_id WHERE a.id = $1`, accountID).Scan(&owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return owner
+}
+
 // seedKey stores a key for the account and returns what a caller would present.
 func seedKey(t *testing.T, store *Store, orgID, accountID string, expires time.Time) (auth.ServiceAccountKey, error) {
 	t.Helper()
@@ -34,7 +45,7 @@ func seedKey(t *testing.T, store *Store, orgID, accountID string, expires time.T
 		t.Fatal(err)
 	}
 	_, err = store.CreateServiceAccountKey(context.Background(), storage.ServiceAccountKeyDraft{
-		OrgID: orgID, ServiceAccountID: accountID, KeyID: key.KeyID,
+		OrgID: orgID, ServiceAccountID: accountID, KeyID: key.KeyID, CreatedBy: ownerOfAccount(t, store, accountID),
 		SecretHash: auth.HashAccessKeySecret(key.Secret), ExpiresAt: expires,
 	})
 	return key, err
@@ -104,7 +115,7 @@ func TestServiceAccountKeyLifecycle(t *testing.T) {
 		t.Fatalf("a key that is already expired: %v", err)
 	}
 	if _, err := store.CreateServiceAccountKey(ctx, storage.ServiceAccountKeyDraft{OrgID: "org-k", ServiceAccountID: accountID,
-		KeyID: auth.AccessKeyPrefix + "AAAAAAAAAAAAAAAA", SecretHash: "x", ExpiresAt: inOneHour()}); !errors.Is(err, storage.ErrServiceAccountKeyShape) {
+		CreatedBy: ownerOfAccount(t, store, accountID), KeyID: auth.AccessKeyPrefix + "AAAAAAAAAAAAAAAA", SecretHash: "x", ExpiresAt: inOneHour()}); !errors.Is(err, storage.ErrServiceAccountKeyShape) {
 		t.Fatalf("an access key id in the service account table: %v", err)
 	}
 
@@ -312,6 +323,76 @@ func TestSuspendedOrgDisablesItsServiceAccounts(t *testing.T) {
 	if err := verify(); !errors.Is(err, auth.ErrServiceAccountInactive) {
 		t.Fatalf("an inactive owner must refuse the key: %v", err)
 	}
+}
+
+// A key made by a member who is not the org owner stops when that member is suspended or inactive, as one
+// of a suspended owner does, and works again when they are reactivated; nothing is revoked. The owner's own
+// keys are untouched meanwhile, and the listing says why the key is refused.
+func TestSuspendedMakerStopsTheirKeysUntilReactivated(t *testing.T) {
+	store, owner := setupOrgTest(t)
+	ctx := context.Background()
+	seedOrgWithOwner(t, store, "org-maker", owner)
+	addInvitee(t, store, "u-maker")
+	accountID := seedServiceAccount(t, store, "org-maker", "ci")
+	makerKey := seedKeyBy(t, store, "org-maker", accountID, "u-maker")
+	ownerKey, err := seedKey(t, store, "org-maker", accountID, inOneHour())
+	if err != nil {
+		t.Fatal(err)
+	}
+	verify := func(raw string) error {
+		_, err := auth.VerifyServiceAccountKey(ctx, store, nil, noAddr, raw, time.Now())
+		return err
+	}
+	if err := verify(makerKey.Raw); err != nil {
+		t.Fatalf("before the suspension: %v", err)
+	}
+	for name, suspend := range map[string][2]string{
+		"suspension row": {`INSERT INTO abuse_suspensions (user_id, reason, suspended_at) VALUES ('u-maker', 'x', now())`, `DELETE FROM abuse_suspensions WHERE user_id = 'u-maker'`},
+		"inactive":       {`UPDATE users SET active = FALSE WHERE id = 'u-maker'`, `UPDATE users SET active = TRUE WHERE id = 'u-maker'`},
+	} {
+		mustExec(t, store, suspend[0])
+		if err := verify(makerKey.Raw); !errors.Is(err, auth.ErrServiceAccountInactive) {
+			t.Fatalf("%s: a suspended maker's key authenticated: %v", name, err)
+		}
+		if err := verify(ownerKey.Raw); err != nil {
+			t.Fatalf("%s: the owner's key must be unaffected: %v", name, err)
+		}
+		requireOnlyMakerFlagged(t, store, accountID, makerKey.KeyID, name)
+		mustExec(t, store, suspend[1])
+		if err := verify(makerKey.Raw); err != nil {
+			t.Fatalf("%s: after the maker is reactivated: %v", name, err)
+		}
+	}
+}
+
+// requireOnlyMakerFlagged checks the listing: every key is still active, and only the suspended maker's carries the flag.
+func requireOnlyMakerFlagged(t *testing.T, store *Store, accountID, flaggedKeyID, step string) {
+	t.Helper()
+	keys, err := store.ListServiceAccountKeys(context.Background(), "org-maker", accountID)
+	if err != nil || len(keys) != 2 {
+		t.Fatalf("%s: list = %+v, %v", step, keys, err)
+	}
+	for _, k := range keys {
+		if want := k.KeyID == flaggedKeyID; k.MakerSuspended != want || k.Status != "active" {
+			t.Fatalf("%s: key %s makerSuspended=%v status=%s, want makerSuspended=%v and still active", step, k.KeyID, k.MakerSuspended, k.Status, want)
+		}
+	}
+}
+
+func seedKeyBy(t *testing.T, store *Store, orgID, accountID, maker string) auth.ServiceAccountKey {
+	t.Helper()
+	key, err := auth.GenerateServiceAccountKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = store.CreateServiceAccountKey(context.Background(), storage.ServiceAccountKeyDraft{
+		OrgID: orgID, ServiceAccountID: accountID, KeyID: key.KeyID, CreatedBy: maker,
+		SecretHash: auth.HashAccessKeySecret(key.Secret), ExpiresAt: inOneHour(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return key
 }
 
 func TestDisabledServiceAccountKeyIsRefused(t *testing.T) {

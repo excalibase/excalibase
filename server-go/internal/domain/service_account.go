@@ -53,6 +53,10 @@ type ServiceAccountKey struct {
 	// abuse-suspended or inactive.
 	AccountDisabled bool `json:"-"`
 	OrgSuspended    bool `json:"-"`
+	// MakerSuspended is true when the person who made the key is abuse-suspended, inactive or gone. The key is
+	// refused while it holds and works again when they are reactivated; it stays active and is not revoked.
+	// The listing shows it so an active key that is refused says why.
+	MakerSuspended bool `json:"makerSuspended,omitempty"`
 }
 
 // IsRevoked reports whether the key was revoked.
