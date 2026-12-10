@@ -50,6 +50,9 @@ type Store struct {
 	// postStep bounds the samples that wait for a step to commit; made on first use from the pool size.
 	postStepOnce sync.Once
 	postStep     chan struct{}
+	// projectLockOnce makes projectLocks on first use; see LockProject.
+	projectLockOnce sync.Once
+	projectLocks    chan struct{}
 }
 
 // lifecycleLockShare is the share of the main pool's size given to the lock
