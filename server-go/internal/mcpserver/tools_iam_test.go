@@ -225,7 +225,7 @@ func iamRouteCases() []routeCase {
 			expect: []string{"GET " + path}})
 	}
 	for _, call := range iamWriteCalls {
-		cases = append(cases, routeCase{name: call.tool + " asks first", tool: call.tool, args: call.args, features: on, expect: []string{}})
+		cases = append(cases, routeCase{name: call.tool + " asks first", tool: call.tool, args: call.args, features: on, expect: []string{}, asksOnly: true})
 	}
 	return cases
 }

@@ -172,6 +172,8 @@ type routeCase struct {
 	plane  http.Handler
 	expect []string
 	check  func(t *testing.T, calls []recordedCall, out map[string]any)
+	// asksOnly stops at the first answer, which asks for a confirmation and changes nothing.
+	asksOnly bool
 }
 
 const (
@@ -778,7 +780,13 @@ func TestEveryToolGoesThroughItsRoute(t *testing.T) {
 				settings.DataPlaneURL = plane.URL
 			}
 			cs := sessionWith(t, routes, &recordingAudit{}, writeCaller(), settings)
-			out := structured(t, callConfirmed(t, cs, routes, tc.tool, tc.args))
+			call := callConfirmed
+			if tc.asksOnly {
+				call = func(t *testing.T, cs *mcp.ClientSession, _ *fakeRoutes, name string, args map[string]any) *mcp.CallToolResult {
+					return callTool(t, cs, name, args)
+				}
+			}
+			out := structured(t, call(t, cs, routes, tc.tool, tc.args))
 			got := make([]string, 0, len(routes.calls))
 			for _, call := range routes.calls {
 				got = append(got, callKey(call))
