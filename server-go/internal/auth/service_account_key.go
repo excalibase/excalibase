@@ -116,7 +116,7 @@ func VerifyServiceAccountKeyRecorded(ctx context.Context, lookup ServiceAccountK
 	switch {
 	case key.ExpiredAt(now):
 		return nil, ErrServiceAccountKeyExpired
-	case key.AccountDisabled || key.OrgSuspended:
+	case key.AccountDisabled || key.OrgSuspended || key.MakerSuspended:
 		return nil, ErrServiceAccountInactive
 	}
 	recordServiceAccountKeyUse(ctx, lookup, key, now)

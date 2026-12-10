@@ -18,10 +18,10 @@ const (
 	lockAccountForKeySQL       = `SELECT disabled_at IS NOT NULL FROM service_accounts WHERE id = $1 AND org_id = $2 FOR KEY SHARE`
 	countActiveAccountKeysSQL  = `SELECT count(*) FROM service_account_keys WHERE service_account_id = $1 AND status = 'active' AND expires_at > $2`
 	insertServiceAccountKeySQL = `INSERT INTO service_account_keys (key_id, service_account_id, name, secret_hash, hash_alg, expires_at, created_by, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`
-	listServiceAccountKeysSQL  = `SELECT k.key_id, k.service_account_id, k.name, k.secret_hash, k.status, k.expires_at, k.created_by, k.created_at, k.last_used, k.revoked_at FROM service_account_keys k JOIN service_accounts a ON a.id = k.service_account_id WHERE a.id = $1 AND a.org_id = $2 ORDER BY k.created_at, k.key_id`
+	listServiceAccountKeysSQL  = `SELECT k.key_id, k.service_account_id, k.name, k.secret_hash, k.status, k.expires_at, k.created_by, k.created_at, k.last_used, k.revoked_at, (NOT COALESCE(m.active, FALSE) OR EXISTS (SELECT 1 FROM abuse_suspensions ms WHERE ms.user_id = k.created_by)) FROM service_account_keys k JOIN service_accounts a ON a.id = k.service_account_id LEFT JOIN users m ON m.id = k.created_by WHERE a.id = $1 AND a.org_id = $2 ORDER BY k.created_at, k.key_id`
 	revokeServiceAccountKeySQL = `UPDATE service_account_keys k SET status = 'revoked', revoked_at = COALESCE(k.revoked_at, $4) FROM service_accounts a WHERE k.key_id = $3 AND k.service_account_id = a.id AND a.id = $1 AND a.org_id = $2`
 	touchServiceAccountKeySQL  = `UPDATE service_account_keys SET last_used = $2 WHERE key_id = $1`
-	findServiceAccountKeySQL   = `SELECT k.key_id, k.service_account_id, k.name, k.secret_hash, k.status, k.expires_at, k.created_by, k.created_at, k.last_used, k.revoked_at, a.org_id, a.disabled_at IS NOT NULL, (NOT COALESCE(u.active, FALSE) OR EXISTS (SELECT 1 FROM abuse_suspensions s WHERE s.user_id = o.owner_id)) FROM service_account_keys k JOIN service_accounts a ON a.id = k.service_account_id JOIN orgs o ON o.id = a.org_id LEFT JOIN users u ON u.id = o.owner_id WHERE k.key_id = $1`
+	findServiceAccountKeySQL   = `SELECT k.key_id, k.service_account_id, k.name, k.secret_hash, k.status, k.expires_at, k.created_by, k.created_at, k.last_used, k.revoked_at, a.org_id, a.disabled_at IS NOT NULL, (NOT COALESCE(u.active, FALSE) OR EXISTS (SELECT 1 FROM abuse_suspensions s WHERE s.user_id = o.owner_id)), (NOT COALESCE(m.active, FALSE) OR EXISTS (SELECT 1 FROM abuse_suspensions ms WHERE ms.user_id = k.created_by)) FROM service_account_keys k JOIN service_accounts a ON a.id = k.service_account_id JOIN orgs o ON o.id = a.org_id LEFT JOIN users u ON u.id = o.owner_id LEFT JOIN users m ON m.id = k.created_by WHERE k.key_id = $1`
 )
 
 // CreateServiceAccountKey stores a key's digest. The cap of MaxActiveKeysPerServiceAccount holds under
@@ -93,11 +93,12 @@ func (s *Store) ListServiceAccountKeys(ctx context.Context, orgID, accountID str
 	defer rows.Close()
 	keys := []*domain.ServiceAccountKey{}
 	for rows.Next() {
-		key, err := scanServiceAccountKey(rows)
+		var makerSuspended bool
+		key, err := scanServiceAccountKey(rowWithTail{rows, []any{&makerSuspended}})
 		if err != nil {
 			return nil, err
 		}
-		key.OrgID = orgID
+		key.OrgID, key.MakerSuspended = orgID, makerSuspended
 		keys = append(keys, key)
 	}
 	return keys, rows.Err()
@@ -119,15 +120,15 @@ func (s *Store) RevokeServiceAccountKey(ctx context.Context, orgID, accountID, k
 // FindServiceAccountKeyByID returns the key, revoked or not, with its account's and org's standing, or nil.
 func (s *Store) FindServiceAccountKeyByID(ctx context.Context, keyID string) (*domain.ServiceAccountKey, error) {
 	var orgID string
-	var disabled, suspended bool
-	key, err := scanServiceAccountKey(rowWithTail{s.db.QueryRowContext(ctx, findServiceAccountKeySQL, keyID), []any{&orgID, &disabled, &suspended}})
+	var disabled, suspended, makerSuspended bool
+	key, err := scanServiceAccountKey(rowWithTail{s.db.QueryRowContext(ctx, findServiceAccountKeySQL, keyID), []any{&orgID, &disabled, &suspended, &makerSuspended}})
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	key.OrgID, key.AccountDisabled, key.OrgSuspended = orgID, disabled, suspended
+	key.OrgID, key.AccountDisabled, key.OrgSuspended, key.MakerSuspended = orgID, disabled, suspended, makerSuspended
 	return key, nil
 }
 
