@@ -13,7 +13,7 @@ deploy-by-image and CI tools are always on (the `FEATURE_MCP` and
 
 Send a personal access token in `Authorization: Bearer <token>`; with `FEATURE_ACCESSKEYS` on, that is an access key,
 `Bearer <accessKeyId>.<secretAccessKey>` (OPERATOR.md, section 1.1). Sign-in sessions,
-cookies and service tokens are refused. Studio's "Connect your AI tool" page mints a
+cookies, service tokens and service account keys are refused. Studio's "Connect your AI tool" page mints a
 token bound to one project.
 
 Two query parameters can only narrow what the token allows:
@@ -30,8 +30,9 @@ a refused connection's reason from the user.
 ## How a tool is authorized
 
 A tool is an in-process request through the same API routes Studio calls, carrying
-the caller's token (narrowed as above). Org roles, project access, token scopes and
-the route authorization table apply unchanged: a viewer cannot apply a migration
+the caller's token (narrowed as above). The caller's access (the org role, or the access
+policies once `FEATURE_IAMENFORCE` is on; see [docs/iam.md](iam.md)), project access, token
+scopes and the route authorization table apply unchanged: a viewer cannot apply a migration
 through MCP any more than through Studio. Every call is audited with the tool name,
 the token, the project and the outcome; arguments (SQL, secrets) are not kept, and
 read-only SQL is masked in the access log. A call whose arguments fail the tool's
@@ -40,7 +41,8 @@ input schema is refused before it runs and is not audited.
 MCP never creates or deletes a project container (it can list them and add a database to one), and never offers members and roles, tiers, changes to sign-in
 providers (it can read sign-in settings and providers, never their secrets), backups and restores, credential reads or rotation, or token minting.
 `create_publishable_key` makes only publishable SDK keys, which ship inside client
-apps and grant what the anon role grants.
+apps and grant what the anon role grants. The one exception to "no token minting" is `FEATURE_IAM`, which is
+off in production: with it on, `create_service_account_key` makes a service account's key (below).
 
 ## Destructive tools ask twice
 
@@ -71,6 +73,17 @@ data API as the caller's end user), and tools that remove something a push, a de
 back (`remove_cors_origin`, `remove_app_domain`, `remove_site_domain`, `remove_site_preview`,
 `disconnect_app_repo`, `disconnect_site_repo`, `set_permission` with `remove`, `set_realtime`). Keep a client on
 `read_only=true` to stop the first group.
+
+## Policies and service accounts (`FEATURE_IAM`)
+
+`FEATURE_IAM` is off in production. While it is off, none of the tools below is offered. With it on, a connection
+that is not read-only and not limited to one project has 16 tools for an org's access policies and service
+accounts: five for policies (`list_iam_policies`, `get_iam_policy`, `create_iam_policy`, `edit_iam_policy`,
+`delete_iam_policy`) and eleven for service accounts, their keys and their policies. They need Admin on the org.
+Every tool that changes something asks twice, always: the first call changes nothing and returns
+`confirmationRequired`, `wouldDo` and a `confirmationToken` that works once for five minutes, for that exact
+request; the agent asks the user, then calls again with `confirmation_token`. The tools, the routes and the
+actions they need are in [docs/iam.md](iam.md#mcp-tools). A service account key is not accepted on `/mcp`.
 
 ## Schema change advice
 
