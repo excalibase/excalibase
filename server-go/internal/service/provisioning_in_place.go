@@ -97,11 +97,16 @@ func (s *ProvisioningService) ReapplyCredentials(ctx context.Context, inst *doma
 	if err != nil {
 		return err
 	}
-	purge, err := s.previewLoginPurgeSQL(ctx, inst.ProjectID)
+	keep := s.previewLoginsToKeep(ctx, inst.ProjectID)
+	lock, err := pgroles.PreviewReaderLockSQL(keep)
 	if err != nil {
 		return err
 	}
-	statement := pgroles.PinnedSearchPath + pgroles.QuietSessionSQL() + purge
+	purge, err := pgroles.PreviewReaderPurgeSQL(keep)
+	if err != nil {
+		return err
+	}
+	statement := pgroles.PinnedSearchPath + pgroles.QuietSessionSQL() + lock
 	if len(roles) > 0 {
 		statement += BuildProjectRoleResetSQL(verifiers)
 	}
@@ -121,6 +126,10 @@ func (s *ProvisioningService) ReapplyCredentials(ctx context.Context, inst *doma
 			message = redactSecret(message, role.Password)
 		}
 		return withoutVerifiers(errors.New("set the filed passwords back: " + message))
+	}
+	// After the passwords: a login that cannot be dropped is already closed, and must not keep the project from them.
+	if err := s.runPreviewRoleSQL(ctx, inst, purge); err != nil {
+		return fmt.Errorf("drop the preview logins a restore brought back (they are locked, the next restore retries): %w", err)
 	}
 	return nil
 }
@@ -174,22 +183,21 @@ type PreviewLoginSource interface {
 // SetPreviewLogins wires where a restore learns which preview logins have a preview behind them (EXC-660).
 func (s *ProvisioningService) SetPreviewLogins(source PreviewLoginSource) { s.previewLogins = source }
 
-// previewLoginPurgeSQL drops the preview logins a restored database brought back that no preview on record holds: a
-// login dropped when its preview went returns with a backup, and its password was in a pull request's code. A
-// preview that cannot be listed keeps nothing, so the next deploy of a live one makes its login again.
-func (s *ProvisioningService) previewLoginPurgeSQL(ctx context.Context, projectID string) (string, error) {
-	var keep []string
-	if s.previewLogins != nil {
-		ids, err := s.previewLogins.PreviewIDs(ctx, projectID)
-		if err != nil {
-			log.Printf("restore %s: list the previews that keep a database login: %v", projectID, err)
-		} else {
-			keep = ids
-		}
-		keep = slices.DeleteFunc(slices.Clone(keep), func(id string) bool {
-			_, err := pgroles.PreviewReaderRole(id)
-			return err != nil // no login was ever made under it
-		})
+// previewLoginsToKeep are the ids of the previews whose logins a restore keeps: the preview logins a restored database
+// brought back that no preview on record holds are closed and dropped, since a login dropped when its preview went
+// returns with a backup, and its password was in a pull request's code. A preview that cannot be listed keeps
+// nothing, so the next deploy of a live one makes its login again.
+func (s *ProvisioningService) previewLoginsToKeep(ctx context.Context, projectID string) []string {
+	if s.previewLogins == nil {
+		return nil
 	}
-	return pgroles.PreviewReaderPurgeSQL(keep)
+	ids, err := s.previewLogins.PreviewIDs(ctx, projectID)
+	if err != nil {
+		log.Printf("restore %s: list the previews that keep a database login: %v", projectID, err)
+		return nil
+	}
+	return slices.DeleteFunc(slices.Clone(ids), func(id string) bool {
+		_, err := pgroles.PreviewReaderRole(id)
+		return err != nil // no login was ever made under it
+	})
 }

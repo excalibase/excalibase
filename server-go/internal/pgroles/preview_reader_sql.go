@@ -67,17 +67,49 @@ $excalibase_preview_revoke$;
 `, "{{ROLE}}", textLiteral(role))
 }
 
-// PreviewReaderPurgeSQL ends every preview login except those of the previews with the kept ids: a database brought
-// back from a backup holds the logins that existed then, and a password a preview's code saw must not outlive the
-// preview that held it. Sessions are cut and the roles dropped, as in the revoke.
-func PreviewReaderPurgeSQL(keepIDs []string) (string, error) {
+// previewKeptRoles are the logins of the previews with the kept ids.
+func previewKeptRoles(keepIDs []string) ([]string, error) {
 	kept := make([]string, 0, len(keepIDs))
 	for _, id := range keepIDs {
 		role, err := PreviewReaderRole(id)
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 		kept = append(kept, role)
+	}
+	return kept, nil
+}
+
+// PreviewReaderLockSQL closes every preview login except those of the previews with the kept ids and cuts their
+// sessions. Roles are cluster-wide, so it runs in any database and cannot be stopped by what a login owns; the purge,
+// which can be, follows it.
+func PreviewReaderLockSQL(keepIDs []string) (string, error) {
+	kept, err := previewKeptRoles(keepIDs)
+	if err != nil {
+		return "", err
+	}
+	return strings.NewReplacer("{{KEPT}}", textArray(kept), "{{PREFIX}}", quoteLiteral(`excalibase\_preview\_%`)).Replace(`
+DO $excalibase_preview_lock$
+DECLARE
+  preview_role text;
+BEGIN
+  FOR preview_role IN SELECT rolname FROM pg_roles WHERE rolname LIKE {{PREFIX}} AND rolname <> ALL ({{KEPT}}) LOOP
+    EXECUTE format('ALTER ROLE %I NOLOGIN', preview_role);
+    PERFORM pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = preview_role;
+  END LOOP;
+END
+$excalibase_preview_lock$;
+`), nil
+}
+
+// PreviewReaderPurgeSQL ends every preview login except those of the previews with the kept ids: a database brought
+// back from a backup holds the logins that existed then, and a password a preview's code saw must not outlive the
+// preview that held it. Sessions are cut and the roles dropped, as in the revoke. It must run in the project's
+// database: DROP OWNED clears only the objects of the database it runs in, and a role that still owns one cannot be dropped.
+func PreviewReaderPurgeSQL(keepIDs []string) (string, error) {
+	kept, err := previewKeptRoles(keepIDs)
+	if err != nil {
+		return "", err
 	}
 	return strings.NewReplacer("{{KEPT}}", textArray(kept), "{{PREFIX}}", quoteLiteral(`excalibase\_preview\_%`)).Replace(`
 DO $excalibase_preview_purge$

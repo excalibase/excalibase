@@ -11,6 +11,9 @@ import (
 // still be deleted; the database and every login in it go with the project.
 var errLoginPending = errors.New("the preview's database login is dropped when the database runs again")
 
+// removePreviewFailure words the removal of one of an app's previews that did not finish.
+const removePreviewFailure = "remove the preview of pull request #%d: %w"
+
 // finishRemoval deletes the preview's app, then its row and builds. Each step is safe to repeat: an app that is
 // gone and a row another remover deleted are what this wanted. The app is deleted only if it is this preview's.
 func (s *Service) finishRemoval(ctx context.Context, preview *Preview) error {
@@ -56,4 +59,20 @@ func (s *Service) removeKeepingLogin(ctx context.Context, projectID, appID, id s
 		return fmt.Errorf("%w: start the project's database, then delete the app again", err)
 	}
 	return err
+}
+
+// RemoveAllOnDisconnect removes every preview of an app whose connection ends, and the app stays. A login that a
+// stopped database cannot drop is not a refusal here: the preview's row stays REMOVING and the sweep drops the login
+// once the database runs. Only an app's own delete refuses it (RemoveAllOf), since that row goes with the app.
+func (s *Service) RemoveAllOnDisconnect(ctx context.Context, projectID, appID string) error {
+	previews, err := s.store.List(ctx, projectID, appID)
+	if err != nil {
+		return err
+	}
+	for _, preview := range previews {
+		if err := s.Remove(ctx, projectID, appID, preview.ID); err != nil && !errors.Is(err, ErrNotFound) {
+			return fmt.Errorf(removePreviewFailure, preview.Number, err)
+		}
+	}
+	return nil
 }

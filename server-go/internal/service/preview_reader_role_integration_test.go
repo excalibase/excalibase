@@ -79,6 +79,7 @@ func previewReaderSuite(t *testing.T, image string) {
 	t.Run("a registration after the preview exists keeps it refused DDL", c.reRegistrationKeepsDDLRefused)
 	t.Run("revoking ends its sessions and drops it, and the reader stays", c.revokeDropsIt)
 	t.Run("a purge after a restore drops the logins with no preview and keeps the rest", c.purgeKeepsOnlyLivePreviews)
+	t.Run("a restored database's logins that own objects are locked at once and dropped from the project database", c.purgeOfARestoredDatabaseWithOwnedObjects)
 }
 
 const previewPassword = "Preview-Password-1"
@@ -294,5 +295,52 @@ func (c *previewReaderCase) purgeKeepsOnlyLivePreviews(t *testing.T) {
 	}
 	if got := scanString(t, c.admin, "SELECT count(*)::text FROM pg_roles WHERE rolname LIKE 'excalibase\\_preview\\_%'"); got != "0" {
 		t.Errorf("%s preview logins left after a purge that keeps none", got)
+	}
+}
+
+// A backup carries the objects a preview login owned (a large object needs no grant to create, and a login may be
+// handed tables), and a restore recreates them in the project's database. DROP OWNED clears only the database it runs
+// in, so the purge in the postgres database cannot drop such a login; the lock reaches it from anywhere.
+func (c *previewReaderCase) purgeOfARestoredDatabaseWithOwnedObjects(t *testing.T) {
+	const restoredID = "22222222-3333-4444-8555-666666666666"
+	role, err := pgroles.PreviewReaderRole(restoredID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	(&previewReaderCase{pg: c.pg, role: role}).grant(t, "Preview-Password-4")
+	c.pg.psqlIn(t, "app", "CREATE TABLE public.handed (id int); ALTER TABLE public.handed OWNER TO "+role+
+		"; GRANT SELECT ON public.teams TO "+role+"; SELECT lo_create(424242); ALTER LARGE OBJECT 424242 OWNER TO "+role)
+	c.pg.mustRun(t, []string{"sh", "-c", "psql -U postgres -d postgres -c 'CREATE DATABASE restored' && pg_dump -U postgres -d app | psql -q -U postgres -d restored"}, "")
+	c.pg.psqlIn(t, "app", "DROP OWNED BY "+role) // the source database lets go, the backup's copy does not
+	open := c.pg.connect(t, role, "Preview-Password-4")
+	if got := scanString(t, open, "SELECT 1::text"); got != "1" {
+		t.Fatal("the session did not open")
+	}
+	ctx := context.Background()
+	lock, err := pgroles.PreviewReaderLockSQL(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	purge, err := pgroles.PreviewReaderPurgeSQL(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := runSuperuserRoleSQL(ctx, c.pg.execer(), "postgres", lock); err != nil {
+		t.Fatalf("lock: %v", err)
+	}
+	if _, err := open.Exec("SELECT 1"); err == nil {
+		t.Error("a session of a locked login survived")
+	}
+	if got := scanString(t, c.admin, "SELECT rolcanlogin::text FROM pg_roles WHERE rolname = '"+role+"'"); got != "false" {
+		t.Errorf("rolcanlogin %s after the lock", got)
+	}
+	if err := runSuperuserRoleSQL(ctx, c.pg.execer(), "postgres", purge); err == nil {
+		t.Fatal("the purge in the postgres database dropped a login that owns objects in the project's database")
+	}
+	if err := runSuperuserRoleSQL(ctx, c.pg.execer(), "restored", purge); err != nil {
+		t.Fatalf("purge in the restored database: %v", err)
+	}
+	if got := scanString(t, c.admin, "SELECT count(*)::text FROM pg_roles WHERE rolname = '"+role+"'"); got != "0" {
+		t.Error("the login that owned objects in the restored database is still there")
 	}
 }

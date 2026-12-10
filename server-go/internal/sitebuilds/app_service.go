@@ -152,7 +152,7 @@ func (s *Service) removeAppPreviews(ctx context.Context, projectID, appID string
 	if !s.appPreviewsWired() {
 		return nil
 	}
-	return s.apps.Previews.RemoveAllOf(ctx, projectID, appID)
+	return s.apps.Previews.RemoveAllOnDisconnect(ctx, projectID, appID)
 }
 
 // RebuildApp queues a build of the connected branch's head.

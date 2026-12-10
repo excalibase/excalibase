@@ -778,7 +778,7 @@ func (s *Service) removeAllInProject(ctx context.Context, projectID string) (int
 			defer wg.Done()
 			if err := s.Remove(ctx, projectID, preview.AppID, preview.ID); err != nil && !errors.Is(err, ErrNotFound) {
 				mu.Lock()
-				failures = append(failures, fmt.Errorf("remove the preview of pull request #%d: %w", preview.Number, err))
+				failures = append(failures, fmt.Errorf(removePreviewFailure, preview.Number, err))
 				mu.Unlock()
 			}
 		}()
@@ -797,7 +797,7 @@ func (s *Service) RemoveAllOf(ctx context.Context, projectID, appID string) erro
 	}
 	for _, preview := range previews {
 		if err := s.removeKeepingLogin(ctx, projectID, appID, preview.ID); err != nil && !errors.Is(err, ErrNotFound) {
-			return fmt.Errorf("remove the preview of pull request #%d: %w", preview.Number, err)
+			return fmt.Errorf(removePreviewFailure, preview.Number, err)
 		}
 	}
 	return nil

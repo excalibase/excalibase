@@ -188,7 +188,7 @@ func (s *Service) dropPreviewOfDisconnectedApp(ctx context.Context, build *Build
 	if err != nil || connection != nil {
 		return false
 	}
-	if err := s.apps.Previews.RemoveAllOf(ctx, build.ProjectID, build.AppID); err != nil {
+	if err := s.apps.Previews.RemoveAllOnDisconnect(ctx, build.ProjectID, build.AppID); err != nil {
 		log.Printf("app build %s: remove the preview of a disconnected app: %v", build.ID, err)
 		return false
 	}

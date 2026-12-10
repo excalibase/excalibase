@@ -103,3 +103,23 @@ func TestPreviewReaderPurgeSQLRefusesAKeptIDThatIsNotAUUID(t *testing.T) {
 		t.Fatal("a bad id reached the SQL")
 	}
 }
+
+func TestPreviewReaderLockSQLClosesEveryLoginButTheKeptWithoutDroppingAny(t *testing.T) {
+	sql, err := PreviewReaderLockSQL([]string{testPreviewID})
+	if err != nil {
+		t.Fatalf("PreviewReaderLockSQL: %v", err)
+	}
+	for _, want := range []string{"excalibase_preview_lock", "NOLOGIN", "pg_terminate_backend", "<> ALL", "'excalibase_preview_0b7f2c1e9a4d4f6b8c3a1d2e3f4a5b6c'"} {
+		if !strings.Contains(sql, want) {
+			t.Errorf("the lock SQL lacks %q", want)
+		}
+	}
+	for _, refused := range []string{"DROP OWNED", "DROP ROLE"} {
+		if strings.Contains(sql, refused) {
+			t.Errorf("the lock SQL runs %q, which depends on the database it runs in", refused)
+		}
+	}
+	if _, err := PreviewReaderLockSQL([]string{"x'; --"}); err == nil {
+		t.Fatal("a bad id reached the SQL")
+	}
+}

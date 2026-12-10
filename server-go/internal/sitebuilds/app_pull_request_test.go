@@ -37,7 +37,7 @@ type fakeAppPreviews struct {
 	removedAll []string
 	allowErr   error
 	// allowCalls are the AllowAPIAccess answers in order; onAllow runs inside each, to change the world mid-grant;
-	// failRemoveAllOn makes the nth RemoveAllOf fail (1-based).
+	// failRemoveAllOn makes the nth RemoveAllOnDisconnect fail (1-based).
 	allowCalls      []bool
 	onAllow         func(allow bool)
 	failRemoveAllOn int
@@ -66,7 +66,7 @@ func (f *fakeAppPreviews) WithdrawAPIAccess(context.Context, string, string) err
 	return f.allowErr
 }
 
-func (f *fakeAppPreviews) RemoveAllOf(_ context.Context, _, appID string) error {
+func (f *fakeAppPreviews) RemoveAllOnDisconnect(_ context.Context, _, appID string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.removedAll = append(f.removedAll, appID)

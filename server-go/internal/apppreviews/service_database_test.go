@@ -121,6 +121,24 @@ func TestRemoveAllOf_WithTheDatabaseStoppedRefusesTheDeleteAndKeepsTheRow(t *tes
 	}
 }
 
+// A disconnect keeps the app and so its previews' rows: a login that a stopped database cannot drop waits in the
+// REMOVING row for the sweep, and the disconnect itself goes through.
+func TestRemoveAllOnDisconnect_WithTheDatabaseStoppedWorksAndKeepsTheRowForTheSweep(t *testing.T) {
+	held := readyPreview()
+	store := &fakeStore{held: held, listed: []*Preview{held}}
+	database := &fakeDatabase{revokeErr: ErrDatabaseUnreachable}
+	service := serviceWithDatabase(store, &fakeApps{name: "web"}, &fakeTeardown{}, database, &fakeForgetter{})
+	if err := service.RemoveAllOnDisconnect(context.Background(), testProject, testApp); err != nil {
+		t.Fatalf("a disconnect was refused for a login the sweep will drop: %v", err)
+	}
+	if len(store.deleted) != 0 {
+		t.Fatalf("the row that remembers the login was deleted: %v", store.deleted)
+	}
+	if len(store.removing) != 1 || store.removing[0] != held.ID {
+		t.Fatalf("the preview was not left REMOVING for the sweep: %v", store.removing)
+	}
+}
+
 // The sweep takes a removal that waits on a stopped database again and again, without counting it a failure, and
 // finishes it when the database runs.
 func TestSweep_ALoginWaitingOnAStoppedDatabaseIsNotAFailureAndIsDroppedWhenItRuns(t *testing.T) {
