@@ -395,7 +395,8 @@ func runServer(cfg config.AppConfig) {
 		// DELETE stops a project with the same pause before its grace period.
 		provSvc.SetDeletionPauser(pauseSvc)
 	}
-	defer startStoppedProjectSweep(cfg, store, projectDB, deps.schemaHandler)()
+	replicas := startReplicaWatch(cfg.ProvisioningReplicas, sqlStore)
+	defer startStoppedProjectSweep(cfg, replicas.many, store, projectDB, deps.schemaHandler)()
 	stopDeletionSweep := startDeletionSweeper(cfg, sqlStore, provSvc, deps.backupHandler.Service())
 	defer stopDeletionSweep()
 	defer startSSHKeySweeper(cfg, sqlStore, deps.emailSender)()

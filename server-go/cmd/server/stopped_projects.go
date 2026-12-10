@@ -25,13 +25,10 @@ type connectionHolder interface {
 
 // startStoppedProjectSweep tells this pod's connection holders about projects
 // another pod stopped: the lifecycle hooks run only on the pod that did the work
-// (EXC-916). One replica has no other pod and runs nothing.
-func startStoppedProjectSweep(cfg config.AppConfig, instances storage.InstanceStore, holders ...connectionHolder) func() {
-	if cfg.ProvisioningReplicas < 2 {
-		return func() {
-			// one replica: its own hooks see every change.
-		}
-	}
+// (EXC-916). With one replica configured it sweeps only while the heartbeats
+// show more pods alive than that.
+func startStoppedProjectSweep(cfg config.AppConfig, many func() bool, instances storage.InstanceStore, holders ...connectionHolder) func() {
+	sweep := stoppedProjectSweep(cfg, many, instances, holders...)
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() {
 		ticker := time.NewTicker(stoppedProjectSweepInterval)
@@ -41,11 +38,22 @@ func startStoppedProjectSweep(cfg config.AppConfig, instances storage.InstanceSt
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				dropStoppedProjects(ctx, instances, holders)
+				sweep(ctx)
 			}
 		}
 	}()
 	return cancel
+}
+
+// stoppedProjectSweep is one pass: nothing while this pod is the only one,
+// configured and alive, since its own hooks see every change.
+func stoppedProjectSweep(cfg config.AppConfig, many func() bool, instances storage.InstanceStore, holders ...connectionHolder) func(context.Context) {
+	return func(ctx context.Context) {
+		if cfg.ProvisioningReplicas < 2 && !many() {
+			return
+		}
+		dropStoppedProjects(ctx, instances, holders)
+	}
 }
 
 // dropStoppedProjects passes each held project's current status to its holder,
