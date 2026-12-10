@@ -58,7 +58,7 @@ func cachedRead[T any](ctx context.Context, g *Guard, cache *readCache[T], key s
 	if usable(g.freshFor()) {
 		return cached.value, nil
 	}
-	entry, err := readShared(ctx, cache, key, fresh, g.now, read)
+	entry, err := readShared(ctx, cache, key, fresh, g.now, g.freshFor(), read)
 	if err != nil {
 		if usable(fallbackAge) {
 			return cached.value, nil
@@ -74,7 +74,7 @@ func cachedRead[T any](ctx context.Context, g *Guard, cache *readCache[T], key s
 // one departed client never fails the others; that caller stops waiting at once.
 // A fresh read joins no other: one that began before a change answers from before it.
 func readShared[T any](ctx context.Context, cache *readCache[T], key string, fresh bool,
-	now func() time.Time, read func(context.Context) (T, error)) (stamped[T], error) {
+	now func() time.Time, freshFor time.Duration, read func(context.Context) (T, error)) (stamped[T], error) {
 	load := func(ctx context.Context) (stamped[T], error) {
 		// Taken before the read: an Invalidate during it leaves this copy stale.
 		gen := generation.Load()
@@ -91,7 +91,13 @@ func readShared[T any](ctx context.Context, cache *readCache[T], key string, fre
 	}
 	// The generation in the key keeps a check after Invalidate out of a read begun before it.
 	flight := key + "#" + strconv.FormatUint(generation.Load(), 10)
-	results := cache.flights.DoChan(flight, func() (any, error) { return load(context.WithoutCancel(ctx)) })
+	results := cache.flights.DoChan(flight, func() (any, error) {
+		// A read that ended between this caller's cache miss and now already answered it.
+		if entry, ok := cache.get(key); ok && entry.generation == generation.Load() && now().Sub(entry.at) < freshFor {
+			return entry, nil
+		}
+		return load(context.WithoutCancel(ctx))
+	})
 	select {
 	case result := <-results:
 		if result.Err != nil {
