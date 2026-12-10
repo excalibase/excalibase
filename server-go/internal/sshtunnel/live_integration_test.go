@@ -87,6 +87,9 @@ func TestLive_EachOpenReadsTheRoleAsItIsNow(t *testing.T) {
 	if got := r.open(); !got.Allow {
 		t.Fatalf("developer again: %+v", got)
 	}
+	if err := r.svc.FlushRefusals(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 	var refused int
 	if err := r.platform.DB().QueryRow(`SELECT count(*) FROM ssh_auth_events WHERE outcome = 'open_refused' AND key_id = $1 AND user_id = $2 AND reason = 'forbidden'`,
 		keyX, userX).Scan(&refused); err != nil || refused != 1 {
