@@ -923,6 +923,14 @@ closes its connections to a project another pod paused or is deleting within 10
 seconds, and one table import per project loads at a time across replicas (the
 lock is taken once the upload is on disk; one replica takes none).
 
+Each pod also counts the pods alive from `replica_heartbeats` every 30 seconds
+(alive: checked in within 90 seconds). While more are alive than
+`PROVISIONING_REPLICAS` says, after `kubectl scale` or an autoscaler, its
+suspension checks and stopped-project sweep act as from two replicas up; when
+that lasts 5 minutes it logs `ERROR: replica count`, because function and import
+limits still follow the configured count. Set `PROVISIONING_REPLICAS` to the real
+count.
+
 Still per pod, and harmless twice: two table imports at once per pod (its memory),
 the function cold-start replay above, the banner (15 seconds), the db- id lookup
 (30 seconds), and the token-signing keys functions trust (30 seconds, five minutes
