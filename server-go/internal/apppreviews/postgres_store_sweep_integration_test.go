@@ -161,7 +161,7 @@ func TestStore_ListProjectIsScopedToTheProject(t *testing.T) {
 	}
 }
 
-func TestStore_PreviewIDsAreTheProjectsOwnIncludingARemovalStillToFinish(t *testing.T) {
+func TestStore_PreviewIDsAreTheProjectsOwnLivePreviewsAndNeverARemoval(t *testing.T) {
 	h := sitebuildstest.New(t, sitebuildstest.Options{AppsOn: true})
 	app, other := h.AddApp(h.Project), h.AddApp("proj-neighbour")
 	store := apppreviews.NewPostgresStore(h.SQL())
@@ -176,14 +176,18 @@ func TestStore_PreviewIDsAreTheProjectsOwnIncludingARemovalStillToFinish(t *test
 			want[opened.ID] = true
 		}
 	}
-	if err := store.MarkRemoving(ctx, h.Project, firstKey(want)); err != nil {
+	removing := firstKey(want)
+	if err := store.MarkRemoving(ctx, h.Project, removing); err != nil {
 		t.Fatal(err)
 	}
 	ids, err := store.PreviewIDs(ctx, h.Project)
-	if err != nil || len(ids) != 2 {
+	if err != nil || len(ids) != 1 {
 		t.Fatalf("ids %v, %v", ids, err)
 	}
 	for _, id := range ids {
+		if id == removing {
+			t.Errorf("a preview being removed keeps its login: %s", id)
+		}
 		if !want[id] {
 			t.Errorf("an id that is not this project's: %s", id)
 		}

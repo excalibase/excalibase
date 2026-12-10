@@ -78,6 +78,10 @@ func (s *ProvisioningService) AnnounceDatabaseReplaced(ctx context.Context, proj
 	})
 }
 
+// ErrPreviewLoginPurge is a restore that set the passwords back but could not drop the preview logins it brought
+// back; they are locked.
+var ErrPreviewLoginPurge = errors.New("drop the preview logins a restore brought back")
+
 // ReapplyCredentials sets every password-authenticated role the project has
 // on file back to its filed password, in one batch on the primary. Roles that
 // sign in with a client certificate are left alone: the kept CA still signs
@@ -129,7 +133,7 @@ func (s *ProvisioningService) ReapplyCredentials(ctx context.Context, inst *doma
 	}
 	// After the passwords: a login that cannot be dropped is already closed, and must not keep the project from them.
 	if err := s.runPreviewRoleSQL(ctx, inst, purge); err != nil {
-		return fmt.Errorf("drop the preview logins a restore brought back (they are locked, the next restore retries): %w", err)
+		return fmt.Errorf("%w (they are locked, the next restore retries): %v", ErrPreviewLoginPurge, err)
 	}
 	return nil
 }

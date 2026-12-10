@@ -155,6 +155,26 @@ func TestSweep_ALoginWaitingOnAStoppedDatabaseIsNotAFailureAndIsDroppedWhenItRun
 	}
 }
 
+// A login that waited on a stopped database is locked by the first pass after the database runs, not after the grace.
+func TestSweep_ALoginOfAPreviewBeingRemovedIsDroppedAtOnceNotAfterTheGrace(t *testing.T) {
+	live := &Preview{ID: "live", AppID: testApp, ProjectID: testProject, Status: StatusReady}
+	gone := &Preview{ID: "gone", AppID: testApp, ProjectID: testProject, Status: StatusRemoving}
+	store := &fakeStore{projects: []string{testProject}, inProject: []*Preview{live, gone}}
+	database := &fakeDatabase{}
+	service := NewService(store, &fakeApps{}, &fakeTeardown{}, fakeLimits{perProject: 3},
+		Options{Route: apphost.Route{Domain: testDomain}, MaxInstall: 50, Database: database})
+	if report := service.Sweep(context.Background()); report.Failed != 0 {
+		t.Fatalf("report %+v", report)
+	}
+	if fmt.Sprint(database.revoked) != "[gone]" {
+		t.Fatalf("revoked %v, want only the preview being removed", database.revoked)
+	}
+	database.revokeErr = ErrDatabaseUnreachable
+	if report := service.Sweep(context.Background()); report.Failed != 0 {
+		t.Fatalf("a stopped database counted a failure: %+v", report)
+	}
+}
+
 // The app goes first, so no deploy can make the login again after it is dropped; the drop is tried even when the app stays.
 func TestRemoval_TheLoginIsDroppedAfterTheAppIsDeleted(t *testing.T) {
 	store := &fakeStore{held: readyPreview()}

@@ -12,6 +12,11 @@ import (
 // A preview that may read the project's database (EXC-660) has a read-only login of its own: made when the preview
 // deploys, dropped when the setting goes off or the preview is removed. The Admin's opt-in is the app's setting.
 
+const (
+	listProjectsFailure = "app previews: list the projects holding previews: %v"
+	listPreviewsFailure = "app previews: list the previews of project %s: %v"
+)
+
 // ErrDatabaseUnreachable is a project whose database is not running: a login cannot be made or dropped now, and one that is
 // to be dropped stays pending.
 var ErrDatabaseUnreachable = errors.New("the project's database is not running")
@@ -180,6 +185,56 @@ func (s *Service) withdrawDatabaseFrom(ctx context.Context, projectID, appID str
 	return s.revokeDatabase(ctx, preview)
 }
 
+// sweepLogins finishes the login work a stopped database or a turn-off left, the removals' logins first.
+func (s *Service) sweepLogins(ctx context.Context) SweepReport {
+	report := s.sweepRemovingLogins(ctx)
+	report.merge(s.sweepWithdrawnLogins(ctx))
+	return report
+}
+
+// sweepRemovingLogins drops the login of every preview being removed, without waiting out the removal's grace: a
+// login that waited on a stopped database must not sign in once the database runs. A database that is down waits.
+func (s *Service) sweepRemovingLogins(ctx context.Context) SweepReport {
+	var report SweepReport
+	if s.options.Database == nil {
+		return report
+	}
+	projects, err := s.store.Projects(ctx)
+	if err != nil {
+		log.Printf(listProjectsFailure, err)
+		report.Failed++
+		return report
+	}
+	for _, projectID := range projects {
+		if ctx.Err() != nil {
+			break
+		}
+		report.merge(s.dropRemovingLoginsIn(ctx, projectID))
+	}
+	return report
+}
+
+func (s *Service) dropRemovingLoginsIn(ctx context.Context, projectID string) SweepReport {
+	var report SweepReport
+	previews, err := s.store.ListProject(ctx, projectID)
+	if err != nil {
+		log.Printf(listPreviewsFailure, projectID, err)
+		report.Failed++
+		return report
+	}
+	for _, preview := range previews {
+		if preview.Status != StatusRemoving {
+			continue
+		}
+		err := s.options.Database.Revoke(ctx, projectID, preview.ID)
+		if err != nil && !errors.Is(err, ErrDatabaseUnreachable) {
+			log.Printf("app previews: drop the login of preview %s: %v", preview.ID, err)
+			report.Failed++
+		}
+	}
+	return report
+}
+
 // sweepWithdrawnLogins finishes what an Admin's turn-off began while the database was down: a preview that still
 // records a login while its app's setting is off loses its network and login now.
 func (s *Service) sweepWithdrawnLogins(ctx context.Context) SweepReport {
@@ -189,7 +244,7 @@ func (s *Service) sweepWithdrawnLogins(ctx context.Context) SweepReport {
 	}
 	projects, err := s.store.Projects(ctx)
 	if err != nil {
-		log.Printf("app previews: list the projects holding previews: %v", err)
+		log.Printf(listProjectsFailure, err)
 		report.Failed++
 		return report
 	}
@@ -206,7 +261,7 @@ func (s *Service) withdrawLoginsInProject(ctx context.Context, projectID string)
 	var report SweepReport
 	previews, err := s.store.ListProject(ctx, projectID)
 	if err != nil {
-		log.Printf("app previews: list the previews of project %s: %v", projectID, err)
+		log.Printf(listPreviewsFailure, projectID, err)
 		report.Failed++
 		return report
 	}

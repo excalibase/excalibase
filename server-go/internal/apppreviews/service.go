@@ -639,7 +639,7 @@ func (s *Service) Sweep(ctx context.Context) SweepReport {
 		return report
 	}
 	report.merge(s.sweepStoppedProjects(ctx))
-	report.merge(s.sweepWithdrawnLogins(ctx))
+	report.merge(s.sweepLogins(ctx))
 	report.merge(s.sweepOrphanOrigins(ctx))
 	for _, preview := range due {
 		if ctx.Err() != nil {

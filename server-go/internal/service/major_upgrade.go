@@ -376,7 +376,7 @@ func (s *MajorUpgradeService) finishConverted(ctx context.Context, engine MajorU
 	}
 	if err := s.cfg.Projects.ReapplyCredentials(ctx, inst); err != nil {
 		log.Printf("major upgrade %s: reapply credentials: %v", inst.ProjectID, err)
-		warnings = append(warnings, "the project's passwords could not be set again; rotate the credentials if sign-ins fail")
+		warnings = append(warnings, reapplyWarning(err))
 	}
 	if err := s.cfg.Probe.Probe(ctx, inst.ProjectID); err != nil {
 		log.Printf("major upgrade %s: probe: %v", inst.ProjectID, err)
@@ -394,6 +394,15 @@ func (s *MajorUpgradeService) finishConverted(ctx context.Context, engine MajorU
 	engine.Cleanup(ctx, inst, *run)
 	run.Warnings = warnings
 	s.end(ctx, run, domain.MajorUpgradeCompleted, "", domain.StatusActive, "")
+}
+
+// reapplyWarning words what ReapplyCredentials left undone. A purge that failed means the passwords are back and the
+// stray preview logins are locked, which a rotation would not help.
+func reapplyWarning(err error) string {
+	if errors.Is(err, ErrPreviewLoginPurge) {
+		return "the project's passwords are set again, but some preview database logins from before the upgrade are locked and not yet dropped; they are dropped by the next restore"
+	}
+	return "the project's passwords could not be set again; rotate the credentials if sign-ins fail"
 }
 
 func (s *MajorUpgradeService) postUpgradeBackup(ctx context.Context, engine MajorUpgrader, inst *domain.DatabaseInstance) bool {
