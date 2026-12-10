@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/pgroles"
 	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
@@ -71,7 +72,10 @@ func previewReaderSuite(t *testing.T, image string) {
 	t.Run("writes nothing and changes no schema even with read-only off", c.writesNothing)
 	t.Run("holds no privileged attribute and cannot become the reader", c.isPlainAndCannotBecomeTheReader)
 	t.Run("a second grant replaces the password", c.secondGrantReplacesThePassword)
+	t.Run("the fence probe says no until the group lines are loaded", c.fenceProbeBeforeTheLines)
 	t.Run("signs in to no other database and writes nowhere else", c.reachesNoOtherDatabase)
+	t.Run("the fence probe says yes once the server loaded the group lines", c.fenceProbeAfterTheLines)
+	t.Run("plain writes are refused with read-only turned off, a SECURITY DEFINER function is the limit", c.plainWritesRefusedDefinerFunctionIsTheLimit)
 	t.Run("a registration after the preview exists keeps it refused DDL", c.reRegistrationKeepsDDLRefused)
 	t.Run("revoking ends its sessions and drops it, and the reader stays", c.revokeDropsIt)
 }
@@ -200,5 +204,52 @@ func (c *previewReaderCase) revokeDropsIt(t *testing.T) {
 	reader := c.pg.connect(t, roleReader, readerPassword)
 	if got := scanString(t, reader, "SELECT name FROM public.teams"); got != "Leeds" {
 		t.Errorf("the reader read %q after the preview's revoke", got)
+	}
+}
+
+func (c *previewReaderCase) fenceProbe(t *testing.T) string {
+	t.Helper()
+	out, err := c.pg.execer()(context.Background(), readerFenceProbeCommand("app"), "")
+	if err != nil {
+		t.Fatalf("probe: %v", err)
+	}
+	return strings.TrimSpace(out)
+}
+
+func (c *previewReaderCase) fenceProbeBeforeTheLines(t *testing.T) {
+	if got := c.fenceProbe(t); got != "false" {
+		t.Fatalf("the probe answered %q on a server whose pg_hba does not name the reader's group", got)
+	}
+}
+
+// The reload that follows the file's rewrite is asynchronous: the probe answers yes only once the server loaded it.
+func (c *previewReaderCase) fenceProbeAfterTheLines(t *testing.T) {
+	deadline := time.Now().Add(15 * time.Second)
+	for c.fenceProbe(t) != "true" {
+		if time.Now().After(deadline) {
+			t.Fatal("the probe never saw the loaded group lines")
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+}
+
+// What read-only means for pull request code: grants refuse every plain write whatever the session sets, but a function
+// marked SECURITY DEFINER runs with its owner's rights, which the docs and the opt-in warning say.
+func (c *previewReaderCase) plainWritesRefusedDefinerFunctionIsTheLimit(t *testing.T) {
+	mustExec(t, c.owner, "CREATE TABLE public.ledger (id int)")
+	mustExec(t, c.owner, "CREATE FUNCTION public.add_ledger() RETURNS void LANGUAGE sql SECURITY DEFINER AS 'INSERT INTO public.ledger VALUES (1)'")
+	conn := readWriteConn(t, c.pg.connect(t, c.role, "Preview-Password-2"))
+	for _, statement := range []string{
+		"INSERT INTO public.ledger VALUES (2)", "UPDATE public.teams SET name = 'x'", "DELETE FROM public.teams",
+	} {
+		if _, err := conn.ExecContext(context.Background(), statement); err == nil || !strings.Contains(err.Error(), "permission denied") {
+			t.Errorf("%s with read-only off: %v", statement, err)
+		}
+	}
+	if _, err := conn.ExecContext(context.Background(), "SELECT public.add_ledger()"); err != nil {
+		t.Fatalf("the documented limit no longer holds, update the docs and the warning: %v", err)
+	}
+	if got := scanString(t, c.admin, "SELECT count(*)::text FROM public.ledger"); got != "1" {
+		t.Errorf("ledger rows %s", got)
 	}
 }

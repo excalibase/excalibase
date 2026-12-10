@@ -70,9 +70,19 @@ Admins (not Developers) can widen what a preview gets. Each change is audited.
   the app's. The login is made at each preview deploy with a new password, starts every session read-only, has a
   connection limit of 5 and is refused any schema change by the same DDL trigger as the reader. It is dropped, with its
   open sessions, when the preview is removed by any route (pull request closed, idle sweep, project stop or delete, app
-  delete, Remove in Studio or the API), and for every preview of the app when the option is turned off. A database that
-  is down when a preview is removed does not keep it from going; one that fails to drop the login keeps the removal
-  pending until a later pass drops it. Postgres only: a MySQL or DocumentDB project is refused with a message, and so is
+  delete, Remove in Studio or the API), and for every preview of the app when the option is turned off. A preview is
+  taken off the database's network first and whether or not the database answers. A database that is stopped when a
+  preview or its project is removed does not keep the removal from finishing: the sweep drops the login when the database
+  runs again, and also for a preview whose app has the option off but still holds a login. A login that fails to drop
+  keeps the removal pending until a later pass drops it. On Kubernetes no login is made until the database server
+  reports that it has loaded the access rules that keep the login to the project's database.
+  **What read-only means.** The login holds SELECT and nothing else, so an INSERT, UPDATE, DELETE, TRUNCATE or schema
+  change is refused even if the code turns the session's read-only setting off. The limit is functions: a function
+  marked `SECURITY DEFINER` runs with its owner's rights, and a preview may call any function it is allowed to run, so
+  pull request code can change data through every such function in the project. Where the database has a replica
+  (Kubernetes, two or more copies) the preview's `DATABASE_URL` points at the replica and no write is possible at all; on
+  one copy, and on a single host, it points at the primary and the limit holds. Turn the option on only when you accept
+  that. Postgres only: a MySQL or DocumentDB project is refused with a message, and so is
   a Postgres project with no read-only login yet (add it in the database settings first). A preview variable named
   `DATABASE_URL` is refused while this is on. On Kubernetes the preview's pods may reach the database pods on 5432 and no
   other pod of the project. On a single host the database joins the project's previews' network while any preview of the

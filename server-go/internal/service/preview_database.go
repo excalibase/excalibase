@@ -10,8 +10,10 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/apppreviews"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/pgroles"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
 // A preview that may read the project's database (EXC-660) gets a login of its own: a member of the project's
@@ -102,7 +104,32 @@ func (s *ProvisioningService) grantPreviewDatabaseRead(ctx context.Context, proj
 	if err := s.runPreviewRoleSQL(ctx, inst, pgroles.PreviewReaderRoleSQL(role, verifier)); err != nil {
 		return "", fmt.Errorf("make the preview's read-only login: %w", err)
 	}
-	return previewDatabaseURL(reader, role, password, inst.SSLMode), nil
+	host, err := s.previewReadHost(ctx, inst, reader["host"])
+	if err != nil {
+		return "", err
+	}
+	return previewDatabaseURL(host, reader["port"], reader["database"], role, password, inst.SSLMode), nil
+}
+
+// previewReadHost is where a preview reads. Code from a pull request can turn a session's read-only setting off, so
+// where the cluster has a standby the preview reads there and cannot write whatever it sets; with one copy it reads
+// the primary, and its grants are all that stop a write.
+func (s *ProvisioningService) previewReadHost(ctx context.Context, inst *domain.DatabaseInstance, primaryHost string) (string, error) {
+	if s.dockerClient != nil || inst.DeploymentMode == domain.ModeDocker || s.k8sClient == nil {
+		return primaryHost, nil
+	}
+	cluster, err := s.k8sClient.GetCRD(ctx, k8s.CNPGClusterGVR, inst.Namespace, inst.Infra.PostgresCluster())
+	if err != nil {
+		return "", fmt.Errorf(errReadClusterFmt, inst.Infra.PostgresCluster(), err)
+	}
+	copies, _, err := unstructured.NestedInt64(cluster.Object, "spec", cnpgInstancesField)
+	if err != nil {
+		return "", fmt.Errorf("read the project's copies: %w", err)
+	}
+	if domain.ReplicasOf(copies) == 0 {
+		return primaryHost, nil
+	}
+	return inst.Infra.PostgresService("ro") + "." + inst.Namespace + ".svc.cluster.local", nil
 }
 
 func (s *ProvisioningService) revokePreviewDatabaseRead(ctx context.Context, projectID, previewID string) error {
@@ -144,7 +171,10 @@ func (s *ProvisioningService) fenceReaderGroup(ctx context.Context, inst *domain
 	if s.k8sClient == nil {
 		return errors.New("the project's cluster cannot be reached")
 	}
-	return s.ensureReaderHBA(ctx, inst)
+	if err := s.ensureReaderHBA(ctx, inst); err != nil {
+		return err
+	}
+	return s.awaitReaderFenceLive(ctx, inst)
 }
 
 // runPreviewRoleSQL runs the script in the project's database as the server's own superuser, as the other role SQL does.
@@ -159,12 +189,12 @@ func (s *ProvisioningService) runPreviewRoleSQL(ctx context.Context, inst *domai
 }
 
 // previewDatabaseURL is the address the project's apps reach the database at, with the preview's own login.
-func previewDatabaseURL(reader map[string]string, role, password, sslMode string) string {
+func previewDatabaseURL(host, port, database, role, password, sslMode string) string {
 	address := url.URL{
 		Scheme:   engineNamePostgres,
 		User:     url.UserPassword(role, password),
-		Host:     net.JoinHostPort(reader["host"], reader["port"]),
-		Path:     "/" + reader["database"],
+		Host:     net.JoinHostPort(host, port),
+		Path:     "/" + database,
 		RawQuery: url.Values{sslModeParam: {sslMode}}.Encode(),
 	}
 	return address.String()

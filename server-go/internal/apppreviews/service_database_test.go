@@ -66,22 +66,61 @@ func TestRemoval_ALoginThatCannotBeDroppedKeepsTheRowButStillStopsThePreview(t *
 	}
 }
 
-// A database that is not running cannot drop the login, so the row stays for the sweep to retry: the login of a
-// removed preview must never outlive the row that remembers it.
-func TestRemoval_ADatabaseThatIsDownKeepsTheRowButStillStopsThePreview(t *testing.T) {
+// A database that is not running cannot drop the login: the preview and its app go, the row stays for the sweep to
+// finish, and the removal is not a failure, so deleting a project whose database is stopped still succeeds.
+func TestRemoval_ADatabaseThatIsDownLeavesTheLoginToTheSweepAndTheRemovalSucceeds(t *testing.T) {
 	store := &fakeStore{held: readyPreview()}
 	apps := &fakeApps{name: "web", siblings: map[string]*apphost.App{"pv-pv1": {ID: "pv-pv1", PreviewOf: testApp}}}
 	teardown := &fakeTeardown{}
 	database := &fakeDatabase{revokeErr: ErrDatabaseUnreachable}
-	err := serviceWithDatabase(store, apps, teardown, database, &fakeForgetter{}).Remove(context.Background(), testProject, testApp, "pv1")
-	if !errors.Is(err, ErrDatabaseUnreachable) {
-		t.Fatalf("err = %v: a login left behind was reported as gone", err)
+	if err := serviceWithDatabase(store, apps, teardown, database, &fakeForgetter{}).Remove(context.Background(), testProject, testApp, "pv1"); err != nil {
+		t.Fatalf("a removal blocked by a stopped database failed: %v", err)
 	}
 	if len(store.deleted) != 0 {
 		t.Fatalf("the row went while its login stayed: %v", store.deleted)
 	}
 	if fmt.Sprint(teardown.deleted) != "[pv-pv1]" {
 		t.Fatalf("the preview kept running: %v", teardown.deleted)
+	}
+}
+
+func TestRemoveAllInProject_WithTheDatabaseStoppedStillSucceedsForEveryPreview(t *testing.T) {
+	first, second := &Preview{ID: "a", AppID: testApp, ProjectID: testProject}, &Preview{ID: "b", AppID: testApp, ProjectID: testProject}
+	store := &fakeStore{inProject: []*Preview{first, second}, getByID: map[string]*Preview{"a": first, "b": second}}
+	apps := &fakeApps{name: "web", siblings: map[string]*apphost.App{
+		"pv-a": {ID: "pv-a", PreviewOf: testApp}, "pv-b": {ID: "pv-b", PreviewOf: testApp}}}
+	teardown := &fakeTeardown{}
+	service := serviceWithDatabase(store, apps, teardown, &fakeDatabase{revokeErr: ErrDatabaseUnreachable}, &fakeForgetter{})
+	if err := service.RemoveAllInProject(context.Background(), testProject); err != nil {
+		t.Fatalf("deleting the project failed on its stopped database: %v", err)
+	}
+	if len(teardown.deleted) != 2 {
+		t.Fatalf("apps deleted %v", teardown.deleted)
+	}
+}
+
+func TestRemoveAllOf_WithTheDatabaseStoppedStillRemovesTheApp(t *testing.T) {
+	held := readyPreview()
+	store := &fakeStore{held: held, listed: []*Preview{held}}
+	service := serviceWithDatabase(store, &fakeApps{name: "web"}, &fakeTeardown{}, &fakeDatabase{revokeErr: ErrDatabaseUnreachable}, &fakeForgetter{})
+	if err := service.RemoveAllOf(context.Background(), testProject, testApp); err != nil {
+		t.Fatalf("removing an app's previews failed on a stopped database: %v", err)
+	}
+}
+
+// The sweep takes a removal that waits on a stopped database again and again, without counting it a failure, and
+// finishes it when the database runs.
+func TestSweep_ALoginWaitingOnAStoppedDatabaseIsNotAFailureAndIsDroppedWhenItRuns(t *testing.T) {
+	store := &fakeStore{due: []*Preview{{ID: "pv1", AppID: testApp, ProjectID: testProject}}}
+	database := &fakeDatabase{revokeErr: ErrDatabaseUnreachable}
+	service := NewService(store, &fakeApps{siblings: siblingOf("pv1")}, &fakeTeardown{}, fakeLimits{perProject: 3},
+		Options{Route: apphost.Route{Domain: testDomain}, MaxInstall: 50, Database: database, Forget: &fakeForgetter{}})
+	if report := service.Sweep(context.Background()); report.Failed != 0 || report.Removed != 0 || len(store.deleted) != 0 {
+		t.Fatalf("report %+v, deleted %v", report, store.deleted)
+	}
+	database.revokeErr = nil
+	if report := service.Sweep(context.Background()); report.Removed != 1 || len(store.deleted) != 1 {
+		t.Fatalf("report %+v, deleted %v", report, store.deleted)
 	}
 }
 
@@ -146,4 +185,56 @@ func TestWithdrawDatabaseAccess_WithNoDatabaseWiredIsNothingToDo(t *testing.T) {
 	if err := service.WithdrawDatabaseAccess(context.Background(), testProject, testApp); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// The network goes whether or not the database answers: a stopped database must not leave the preview's reach open.
+func TestWithdrawDatabaseAccess_ADatabaseThatIsDownStillTakesTheNetworkAndTellsTheLoginRemains(t *testing.T) {
+	apps := &fakeApps{name: "web", siblings: map[string]*apphost.App{"pv-a": {ID: "pv-a", PreviewOf: testApp, PreviewDatabase: true}}}
+	forget := &fakeForgetter{err: ErrDatabaseUnreachable}
+	service := serviceWithDatabase(&fakeStore{listed: []*Preview{{ID: "a", ProjectID: testProject}}}, apps, &fakeTeardown{}, &fakeDatabase{revokeErr: ErrDatabaseUnreachable}, forget)
+	if err := service.WithdrawDatabaseAccess(context.Background(), testProject, testApp); !errors.Is(err, ErrDatabaseUnreachable) {
+		t.Fatalf("err = %v", err)
+	}
+	if fmt.Sprint(forget.forgotten) != "[pv-a]" {
+		t.Fatalf("the preview was not taken off the network: %v", forget.forgotten)
+	}
+}
+
+// The setting went off while the database was down: the sweep finishes the withdrawal of every preview that still has a login.
+func TestSweep_TakesTheLoginFromPreviewsWhoseAppSettingIsOff(t *testing.T) {
+	on, off := &Preview{ID: "a", AppID: "app-on", ProjectID: testProject, Status: StatusReady}, &Preview{ID: "b", AppID: "app-off", ProjectID: testProject, Status: StatusReady}
+	removing := &Preview{ID: "c", AppID: "app-off", ProjectID: testProject, Status: StatusRemoving}
+	apps := &fakeApps{name: "web", siblings: map[string]*apphost.App{
+		"pv-a": {ID: "pv-a", PreviewOf: "app-on", PreviewDatabase: true},
+		"pv-b": {ID: "pv-b", PreviewOf: "app-off", PreviewDatabase: true},
+		"pv-c": {ID: "pv-c", PreviewOf: "app-off", PreviewDatabase: true},
+	}}
+	store := &fakeStore{projects: []string{testProject}, inProject: []*Preview{on, off, removing}}
+	forget := &fakeForgetter{}
+	settings := settingByApp{"app-on": true}
+	service := NewService(store, apps, &fakeTeardown{}, fakeLimits{perProject: 3},
+		Options{Route: apphost.Route{Domain: testDomain}, MaxInstall: 50, Database: &fakeDatabase{}, Forget: forget, Setting: settings})
+	if report := service.Sweep(context.Background()); report.Failed != 0 {
+		t.Fatalf("report %+v", report)
+	}
+	if fmt.Sprint(forget.forgotten) != "[pv-b]" {
+		t.Fatalf("forgotten %v, want only the ready preview whose app turned it off", forget.forgotten)
+	}
+}
+
+func TestSweep_AnUnreadableSettingLeavesTheLoginAloneAndCountsAFailure(t *testing.T) {
+	off := &Preview{ID: "b", AppID: "app-off", ProjectID: testProject, Status: StatusReady}
+	apps := &fakeApps{name: "web", siblings: map[string]*apphost.App{"pv-b": {ID: "pv-b", PreviewOf: "app-off", PreviewDatabase: true}}}
+	forget := &fakeForgetter{}
+	service := NewService(&fakeStore{projects: []string{testProject}, inProject: []*Preview{off}}, apps, &fakeTeardown{}, fakeLimits{perProject: 3},
+		Options{Route: apphost.Route{Domain: testDomain}, MaxInstall: 50, Database: &fakeDatabase{}, Forget: forget, Setting: &fakeDatabase{settingErr: errors.New("db down")}})
+	if report := service.Sweep(context.Background()); report.Failed != 1 || len(forget.forgotten) != 0 {
+		t.Fatalf("report %+v, forgotten %v", report, forget.forgotten)
+	}
+}
+
+type settingByApp map[string]bool
+
+func (s settingByApp) PreviewDatabaseRead(_ context.Context, _, appID string) (bool, error) {
+	return s[appID], nil
 }

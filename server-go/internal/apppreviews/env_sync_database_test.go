@@ -263,3 +263,29 @@ func TestEnvSync_ANetworkThatCannotBeWithdrawnKeepsTheFlagForARetry(t *testing.T
 		t.Fatalf("err = %v, updates %d: a reach that stayed was recorded as gone", err, len(apps.updated))
 	}
 }
+
+// The network goes first and whatever the database does: a database that is down must not leave the reach open.
+func TestEnvSync_ForgetDatabaseWithTheDatabaseDownStillTakesTheNetworkAndKeepsTheFlag(t *testing.T) {
+	network := &fakeNetwork{}
+	syncer, _, apps := databaseSyncer(nil, &fakeDatabase{revokeErr: ErrDatabaseUnreachable})
+	syncer.WithNetwork(network)
+	preview := envPreview()
+	preview.PreviewDatabase = true
+	if err := syncer.ForgetDatabase(context.Background(), preview); !errors.Is(err, ErrDatabaseUnreachable) {
+		t.Fatalf("err = %v", err)
+	}
+	if fmt.Sprint(network.withdrawn) != "[pv-abc]" || len(apps.updated) != 0 {
+		t.Fatalf("withdrawn %v, updates %d: the flag must stay so the sweep retries the login", network.withdrawn, len(apps.updated))
+	}
+}
+
+func TestEnvSync_ForgetDatabaseWithTheNetworkDownStillDropsTheLogin(t *testing.T) {
+	database := &fakeDatabase{}
+	syncer, _, apps := databaseSyncer(nil, database)
+	syncer.WithNetwork(&fakeNetwork{err: errors.New("engine down")})
+	preview := envPreview()
+	preview.PreviewDatabase = true
+	if err := syncer.ForgetDatabase(context.Background(), preview); err == nil || fmt.Sprint(database.revoked) != "[abc]" || len(apps.updated) != 0 {
+		t.Fatalf("err = %v, revoked %v, updates %d", err, database.revoked, len(apps.updated))
+	}
+}

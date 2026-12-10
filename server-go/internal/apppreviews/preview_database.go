@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 )
@@ -98,19 +99,22 @@ func (s *EnvSyncer) revokeDatabase(ctx context.Context, preview *apphost.App) er
 	return s.dropLogin(ctx, preview)
 }
 
-// ForgetDatabase takes the login from a running preview now: the login is dropped, its URL leaves the preview's
-// record and vault, and the preview no longer counts as reading the database.
+// ForgetDatabase takes the login from a running preview now: the preview leaves the database's network first, and
+// whether or not the database answers, then the login is dropped, its URL leaves the preview's record and vault, and
+// the preview no longer counts as reading the database. A step that fails leaves the record saying the preview reads,
+// which is what lets the sweep finish it.
 func (s *EnvSyncer) ForgetDatabase(ctx context.Context, preview *apphost.App) error {
 	if s.database == nil || !preview.PreviewDatabase {
 		return nil
 	}
-	if err := s.revokeDatabase(ctx, preview); err != nil {
-		return err
-	}
+	var networkErr error
 	if s.network != nil {
 		if err := s.network.WithdrawPreviewDatabase(ctx, preview.ProjectID, preview); err != nil {
-			return fmt.Errorf("take the preview off the database's network: %w", err)
+			networkErr = fmt.Errorf("take the preview off the database's network: %w", err)
 		}
+	}
+	if err := errors.Join(networkErr, s.revokeDatabase(ctx, preview)); err != nil {
+		return err
 	}
 	next := *preview
 	next.PreviewDatabase = false
@@ -163,13 +167,70 @@ func (s *Service) WithdrawDatabaseAccess(ctx context.Context, projectID, appID s
 	return errors.Join(failures...)
 }
 
-// withdrawDatabaseFrom drops the login, then clears the preview's record of it when it has one.
+// withdrawDatabaseFrom takes the preview's network and login, and clears its record of them when it has one. A
+// preview with no record is still asked to drop a login by its id: the grant may have run before the record changed.
 func (s *Service) withdrawDatabaseFrom(ctx context.Context, projectID, appID string, preview *Preview) error {
-	if err := s.revokeDatabase(ctx, preview); err != nil {
+	sibling, err := s.apps.Get(projectID, preview.PreviewAppID())
+	if err != nil {
 		return err
 	}
-	sibling, err := s.apps.Get(projectID, preview.PreviewAppID())
-	if err != nil || sibling == nil || sibling.PreviewOf != appID || s.options.Forget == nil {
+	if sibling != nil && sibling.PreviewOf == appID && sibling.PreviewDatabase && s.options.Forget != nil {
+		return s.options.Forget.ForgetDatabase(ctx, sibling)
+	}
+	return s.revokeDatabase(ctx, preview)
+}
+
+// sweepWithdrawnLogins finishes what an Admin's turn-off began while the database was down: a preview that still
+// records a login while its app's setting is off loses its network and login now.
+func (s *Service) sweepWithdrawnLogins(ctx context.Context) SweepReport {
+	var report SweepReport
+	if s.options.Database == nil || s.options.Setting == nil || s.options.Forget == nil {
+		return report
+	}
+	projects, err := s.store.Projects(ctx)
+	if err != nil {
+		log.Printf("app previews: list the projects holding previews: %v", err)
+		report.Failed++
+		return report
+	}
+	for _, projectID := range projects {
+		if ctx.Err() != nil {
+			break
+		}
+		report.merge(s.withdrawLoginsInProject(ctx, projectID))
+	}
+	return report
+}
+
+func (s *Service) withdrawLoginsInProject(ctx context.Context, projectID string) SweepReport {
+	var report SweepReport
+	previews, err := s.store.ListProject(ctx, projectID)
+	if err != nil {
+		log.Printf("app previews: list the previews of project %s: %v", projectID, err)
+		report.Failed++
+		return report
+	}
+	for _, preview := range previews {
+		if preview.Status == StatusRemoving {
+			continue // its removal drops the login
+		}
+		if err := s.withdrawIfOff(ctx, preview); err != nil {
+			if !errors.Is(err, ErrDatabaseUnreachable) {
+				log.Printf("app previews: take the database login from preview %s: %v", preview.ID, err)
+				report.Failed++
+			}
+		}
+	}
+	return report
+}
+
+func (s *Service) withdrawIfOff(ctx context.Context, preview *Preview) error {
+	sibling, err := s.apps.Get(preview.ProjectID, preview.PreviewAppID())
+	if err != nil || sibling == nil || sibling.PreviewOf != preview.AppID || !sibling.PreviewDatabase {
+		return err
+	}
+	reads, err := s.options.Setting.PreviewDatabaseRead(ctx, preview.ProjectID, preview.AppID)
+	if err != nil || reads {
 		return err
 	}
 	return s.options.Forget.ForgetDatabase(ctx, sibling)

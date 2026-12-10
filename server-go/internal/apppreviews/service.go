@@ -217,6 +217,9 @@ type Options struct {
 	Database DatabaseAccess
 	// Forget takes the login from a running preview's record when the Admin turns database access off.
 	Forget DatabaseForgetter
+	// Setting is whether an app lets its previews read the database; the sweep finishes the withdrawal of a login that
+	// outlived the setting. Without it the sweep leaves such logins to the Admin's next change.
+	Setting DatabaseSetting
 	// Lifetime is how long a preview may go without a push; zero is DefaultLifetime.
 	Lifetime time.Duration
 	Now      func() time.Time
@@ -576,7 +579,7 @@ func (s *Service) RemoveOnRequest(ctx context.Context, projectID, appID, id stri
 	if err != nil {
 		return err
 	}
-	if err := s.finishRemoval(ctx, preview); err != nil {
+	if err := s.finishRemoval(ctx, preview); err != nil && !errors.Is(err, errLoginPending) {
 		s.settleFailedRemoval(ctx, projectID, id, claim, err)
 		return err
 	}
@@ -613,24 +616,7 @@ func (s *Service) Remove(ctx context.Context, projectID, appID, id string) error
 	if err := s.store.MarkRemoving(ctx, projectID, id); err != nil {
 		return err
 	}
-	return s.finishRemoval(ctx, preview)
-}
-
-// finishRemoval deletes the preview's app, then its row and builds. Each step is safe to repeat: an app that is
-// gone and a row another remover deleted are what this wanted. The app is deleted only if it is this preview's.
-func (s *Service) finishRemoval(ctx context.Context, preview *Preview) error {
-	appErr := s.removeApp(ctx, preview)
-	loginErr := s.revokeDatabase(ctx, preview) // after the app: a deploy cannot make the login again once the app is gone
-	if appErr != nil {
-		return errors.Join(appErr, loginErr)
-	}
-	if loginErr != nil {
-		return loginErr
-	}
-	if err := s.releaseOrigin(ctx, preview); err != nil {
-		return err
-	}
-	if err := s.store.Delete(ctx, preview.ProjectID, preview.ID); err != nil && !errors.Is(err, ErrNotFound) {
+	if err := s.finishRemoval(ctx, preview); !errors.Is(err, errLoginPending) {
 		return err
 	}
 	return nil
@@ -653,6 +639,7 @@ func (s *Service) Sweep(ctx context.Context) SweepReport {
 		return report
 	}
 	report.merge(s.sweepStoppedProjects(ctx))
+	report.merge(s.sweepWithdrawnLogins(ctx))
 	report.merge(s.sweepOrphanOrigins(ctx))
 	for _, preview := range due {
 		if ctx.Err() != nil {
@@ -667,6 +654,8 @@ func (s *Service) Sweep(ctx context.Context) SweepReport {
 			report.Removed++
 		case errors.Is(err, ErrNotFound):
 			// A push, or another remover, got to the preview first.
+		case errors.Is(err, errLoginPending):
+			// Only the login is left, and the database is stopped: the next pass tries again.
 		default:
 			log.Printf("app previews: remove preview %s: %v", preview.ID, err)
 			report.Failed++

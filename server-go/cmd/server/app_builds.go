@@ -175,6 +175,7 @@ func newAppPreviews(cfg config.AppConfig, args appBuildArgs) (*apppreviews.Servi
 	service := apppreviews.NewService(apppreviews.NewPostgresStore(args.platformDB), previews.apps, args.deploys, previews.limits,
 		apppreviews.Options{Route: previews.route, MaxInstall: cfg.AppBuild.MaxPreviews, Gate: previews.gate, Standing: previews.standing, Origins: previews.origins,
 			Database: previews.database, Forget: newPreviewEnvSyncer(args),
+			Setting:  sitebuilds.NewPreviewVariables(sitebuilds.NewPostgresStore(args.platformDB)),
 			Lifetime: time.Duration(cfg.AppBuild.PreviewTTLDays) * 24 * time.Hour})
 	// An app's previews refer to it, so deleting the app removes them first.
 	args.deploys.SetPreviewRemover(service)

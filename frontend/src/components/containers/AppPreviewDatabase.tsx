@@ -40,7 +40,10 @@ function Card({ projectId, appId, canAdmin }: Props) {
         <div className="space-y-2" data-testid="app-preview-database-warning">
           <p className="text-xs text-amber-400">
             Previews run code from pull requests. With this on, that code could read all data the
-            read-only login can read.
+            read-only login can read. It cannot write to tables, but a function marked SECURITY
+            DEFINER runs with its owner&apos;s rights, so the code can change data through any such
+            function in this project. When the database has a replica, previews read from the
+            replica and cannot write at all.
           </p>
           <div className="flex gap-2">
             <button

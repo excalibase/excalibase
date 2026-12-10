@@ -54,6 +54,10 @@ describe('AppPreviewDatabase', () => {
     const warning = await screen.findByTestId('app-preview-database-warning');
     expect(warning.textContent).toContain('run code from pull requests');
     expect(warning.textContent).toContain('could read all data the read-only login can read');
+    expect(warning.textContent).toContain('cannot write to tables');
+    expect(warning.textContent).toContain('SECURITY DEFINER');
+    expect(warning.textContent).toContain('runs with its owner');
+    expect(warning.textContent).toContain('replica');
     expect(api.put).not.toHaveBeenCalled();
   });
 

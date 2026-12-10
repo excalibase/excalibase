@@ -223,3 +223,42 @@ func TestPreviewDatabaseGrant_OnASingleHostPutsTheGroupLinesFirstInPgHba(t *test
 		t.Fatalf("the last script does not make the login:\n%s", roleSQL)
 	}
 }
+
+// A preview runs code from a pull request. With a standby the URL points at it, so no write can be made through it
+// whatever the session sets; without one the primary is read through grants alone.
+func setClusterCopies(t *testing.T, h *rotationHarness, copies int64) {
+	t.Helper()
+	cluster := h.kube.CRDs[rotNamespace+"/"+rotProject+postgresClusterSuffix]
+	if err := unstructured.SetNestedField(cluster.Object, copies, "spec", "instances"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPreviewDatabaseGrant_ReadsFromTheStandbyWhenTheClusterHasOne(t *testing.T) {
+	h, access := previewDatabaseHarness(t)
+	setClusterCopies(t, h, 2)
+	address, err := access.Grant(context.Background(), rotProject, testPreviewDatabaseID)
+	if err != nil {
+		t.Fatalf("Grant: %v", err)
+	}
+	parsed, _ := url.Parse(address)
+	inst, _ := h.store.FindByProjectID(rotProject)
+	want := inst.Infra.PostgresService("ro") + "." + inst.Namespace + ".svc.cluster.local:5432"
+	if parsed.Host != want {
+		t.Fatalf("host %s, want the standby service %s", parsed.Host, want)
+	}
+}
+
+func TestPreviewDatabaseGrant_ReadsFromThePrimaryWhenThereIsOneCopy(t *testing.T) {
+	for _, copies := range []int64{0, 1} {
+		h, access := previewDatabaseHarness(t)
+		setClusterCopies(t, h, copies)
+		address, err := access.Grant(context.Background(), rotProject, testPreviewDatabaseID)
+		if err != nil {
+			t.Fatalf("Grant: %v", err)
+		}
+		if parsed, _ := url.Parse(address); parsed.Host != "db.internal:5432" {
+			t.Errorf("%d copies: host %s", copies, parsed.Host)
+		}
+	}
+}
