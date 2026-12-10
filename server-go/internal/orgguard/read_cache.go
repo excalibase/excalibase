@@ -2,7 +2,6 @@ package orgguard
 
 import (
 	"context"
-	"fmt"
 	"sync"
 	"time"
 
@@ -98,6 +97,6 @@ func readShared[T any](ctx context.Context, cache *readCache[T], key string, fre
 		entry, _ := result.Val.(stamped[T])
 		return entry, nil
 	case <-ctx.Done():
-		return stamped[T]{}, fmt.Errorf("%w: %w", ErrCheckUnavailable, ctx.Err())
+		return stamped[T]{}, unavailable(ctx.Err())
 	}
 }

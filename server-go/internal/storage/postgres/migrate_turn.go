@@ -16,6 +16,12 @@ import (
 // A pod waits here instead, asking again between short statements.
 const migrateTurnLockID int64 = 0x6168_0acb_916d_0001
 
+// The session-level advisory lock statements every lock here uses.
+const (
+	tryAdvisoryLockSQL = `SELECT pg_try_advisory_lock($1)`
+	advisoryUnlockSQL  = `SELECT pg_advisory_unlock($1)`
+)
+
 const (
 	migrateTurnPoll = 250 * time.Millisecond
 	// migrateTurnWait bounds the wait for another pod's migrations.
@@ -29,13 +35,13 @@ func takeMigrateTurn(ctx context.Context, db *sql.DB) (func(), error) {
 	defer cancel()
 	conn, err := db.Conn(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("migration turn: %w", err)
+		return nil, turnError(err)
 	}
 	waited := false
 	for {
 		var got bool
-		if err := conn.QueryRowContext(ctx, `SELECT pg_try_advisory_lock($1)`, migrateTurnLockID).Scan(&got); err != nil {
-			return nil, errors.Join(fmt.Errorf("migration turn: %w", err), conn.Close())
+		if err := conn.QueryRowContext(ctx, tryAdvisoryLockSQL, migrateTurnLockID).Scan(&got); err != nil {
+			return nil, errors.Join(turnError(err), conn.Close())
 		}
 		if got {
 			return func() { endMigrateTurn(conn) }, nil
@@ -46,17 +52,19 @@ func takeMigrateTurn(ctx context.Context, db *sql.DB) (func(), error) {
 		}
 		select {
 		case <-ctx.Done():
-			return nil, errors.Join(fmt.Errorf("migration turn: %w", ctx.Err()), conn.Close())
+			return nil, errors.Join(turnError(ctx.Err()), conn.Close())
 		case <-time.After(migrateTurnPoll):
 		}
 	}
 }
 
+func turnError(err error) error { return fmt.Errorf("migration turn: %w", err) }
+
 // endMigrateTurn gives the lock back; closing the connection would too.
 func endMigrateTurn(conn *sql.Conn) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if _, err := conn.ExecContext(ctx, `SELECT pg_advisory_unlock($1)`, migrateTurnLockID); err != nil {
+	if _, err := conn.ExecContext(ctx, advisoryUnlockSQL, migrateTurnLockID); err != nil {
 		log.Printf("WARN: migration turn: unlock: %v", err)
 	}
 	if err := conn.Close(); err != nil {

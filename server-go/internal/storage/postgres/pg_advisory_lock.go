@@ -47,7 +47,7 @@ func (l *AdvisoryLock) Acquire(ctx context.Context) (storage.LeaderLease, bool, 
 		return nil, false, fmt.Errorf("%w: acquire conn: %v", storage.ErrPoolBusy, err)
 	}
 	var got bool
-	if err := conn.QueryRowContext(ctx, `SELECT pg_try_advisory_lock($1)`, l.key).Scan(&got); err != nil {
+	if err := conn.QueryRowContext(ctx, tryAdvisoryLockSQL, l.key).Scan(&got); err != nil {
 		discardConn(conn)
 		return nil, false, fmt.Errorf("pg_try_advisory_lock: %w", err)
 	}
@@ -86,7 +86,7 @@ func (l *AdvisoryLease) Release(ctx context.Context) error {
 		return nil
 	}
 
-	_, err := conn.ExecContext(ctx, `SELECT pg_advisory_unlock($1)`, l.key)
+	_, err := conn.ExecContext(ctx, advisoryUnlockSQL, l.key)
 	if err != nil {
 		// The lock may still be held: destroy the session, which frees it.
 		discardConn(conn)

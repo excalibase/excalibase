@@ -188,7 +188,7 @@ func (g *Guard) orgIsSuspended(ctx context.Context, orgID string, fresh bool) (b
 		defer cancel()
 		suspended, err := g.orgSuspended(lookupCtx, orgID)
 		if err != nil {
-			return false, fmt.Errorf("%w: %w", ErrCheckUnavailable, err)
+			return false, unavailable(err)
 		}
 		return suspended, nil
 	})
@@ -199,7 +199,7 @@ func (g *Guard) readList(ctx context.Context) (map[string]bool, error) {
 	defer cancel()
 	orgs, err := g.orgs(lookupCtx)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrCheckUnavailable, err)
+		return nil, unavailable(err)
 	}
 	return orgs, nil
 }

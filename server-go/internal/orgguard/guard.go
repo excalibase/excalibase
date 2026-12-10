@@ -22,6 +22,9 @@ var ErrOrgSuspended = errors.New(Message) //nolint:staticcheck // shown to the c
 // refused: a suspension must not lapse because a read failed.
 var ErrCheckUnavailable = errors.New("the organisation's standing could not be checked; try again")
 
+// unavailable is ErrCheckUnavailable with what made the read fail.
+func unavailable(err error) error { return fmt.Errorf("%w: %w", ErrCheckUnavailable, err) }
+
 // IsRefusal reports whether err is one of the guard's refusals.
 func IsRefusal(err error) bool {
 	return errors.Is(err, ErrOrgSuspended) || errors.Is(err, ErrCheckUnavailable)
@@ -136,7 +139,7 @@ func (g *Guard) CheckOrg(ctx context.Context, orgID string) error {
 	defer cancel()
 	orgs, err := g.orgs(lookupCtx)
 	if err != nil {
-		return fmt.Errorf("%w: %w", ErrCheckUnavailable, err)
+		return unavailable(err)
 	}
 	if orgs[orgID] {
 		return ErrOrgSuspended
@@ -161,7 +164,7 @@ func (g *Guard) checkCreator(ctx context.Context, ownerID string) error {
 	defer cancel()
 	users, err := g.users(lookupCtx)
 	if err != nil {
-		return fmt.Errorf("%w: %w", ErrCheckUnavailable, err)
+		return unavailable(err)
 	}
 	if users[ownerID] {
 		return ErrOrgSuspended
