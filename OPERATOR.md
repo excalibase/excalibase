@@ -1013,7 +1013,8 @@ While the `sshbastion` feature is on, each replica also holds one connection for
 `LISTEN` (the SSH tunnel push, EXC-966), and the boot check counts it: 42 per
 replica instead of 41. With the feature off nothing changes. Pushed closures are
 served in transaction order, so a write transaction left open on the platform
-database holds them back until it ends; the 30 s recheck still closes tunnels.
+database's Postgres cluster (any database on it) holds them back until it ends;
+the 30 s recheck still closes tunnels.
 
 Raise `max_connections` for a second replica rather than shrink the pool. The
 query pool has room to spare (200 open Studio pages were served as fast from 10

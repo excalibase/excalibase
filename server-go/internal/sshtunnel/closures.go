@@ -23,7 +23,8 @@ const (
 	// Below the snapshot's xmin every transaction has ended, so no row can still appear there: a cursor
 	// at xmin never passes a row, even one with a lower id whose transaction commits later.
 	closuresAfterSQL = `SELECT m.watermark::text, m.pruned::text, c.id, c.session_ids, COALESCE(c.resync, false) FROM (SELECT pg_snapshot_xmin(pg_current_snapshot()) AS watermark, COALESCE((SELECT pruned_through FROM ssh_tunnel_closure_horizon), '0'::xid8) AS pruned) AS m LEFT JOIN LATERAL (SELECT id, session_ids, resync FROM ssh_tunnel_closures WHERE created_xid >= $1::text::xid8 AND created_xid < m.watermark ORDER BY created_xid, id LIMIT $2) AS c ON true`
-	purgeClosuresSQL = `WITH gone AS (DELETE FROM ssh_tunnel_closures WHERE created_at < $1 RETURNING created_xid), horizon AS (UPDATE ssh_tunnel_closure_horizon SET pruned_through = GREATEST(pruned_through, (SELECT created_xid FROM gone ORDER BY created_xid DESC LIMIT 1)) WHERE EXISTS (SELECT 1 FROM gone)) SELECT count(*) FROM gone`
+	// Only rows already below the watermark go, so the horizon never passes a cursor still waiting behind an open transaction.
+	purgeClosuresSQL = `WITH gone AS (DELETE FROM ssh_tunnel_closures WHERE created_at < $1 AND created_xid < pg_snapshot_xmin(pg_current_snapshot()) RETURNING created_xid), horizon AS (UPDATE ssh_tunnel_closure_horizon SET pruned_through = GREATEST(pruned_through, (SELECT created_xid FROM gone ORDER BY created_xid DESC LIMIT 1)) WHERE EXISTS (SELECT 1 FROM gone)) SELECT count(*) FROM gone`
 )
 
 // CloseAndRecord closes the sessions still open and records those it closed,

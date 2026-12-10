@@ -178,3 +178,28 @@ func TestClosureLog_APushRecordsEachClosureOnceWithItsClose(t *testing.T) {
 		t.Fatalf("%d closure rows, want 1", rows)
 	}
 }
+
+// A transaction open past the retention holds the watermark: closures above it are not removed, so a
+// poll held behind it keeps waiting instead of being told to recheck on every turn.
+func TestClosureLog_APurgeLeavesClosuresAboveTheWatermarkAlone(t *testing.T) {
+	store, db := closureStore(t)
+	ctx := context.Background()
+	held := openTx(t, db)
+	cursor := readAfter(t, store, "").Cursor
+	recordNow(t, db, "sshs_above")
+	_, err := db.Exec(`UPDATE ssh_tunnel_closures SET created_at = now() - interval '2 hours'`)
+	must(t, err)
+	_, err = store.Purge(ctx, time.Now(), DefaultRetention())
+	must(t, err)
+	for turn := range 3 {
+		got := readAfter(t, store, cursor)
+		if got.Resync || len(got.Close) != 0 {
+			t.Fatalf("poll %d behind the open transaction: %+v", turn, got)
+		}
+		cursor = got.Cursor
+	}
+	must(t, held.Commit())
+	if got := readAfter(t, store, cursor); got.Resync || !slices.Equal(got.Close, []string{"sshs_above"}) {
+		t.Fatalf("after the transaction ended: %+v", got)
+	}
+}
