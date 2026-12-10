@@ -40,19 +40,9 @@ func (r *Runtime) networkOptionsFor(name string, labels map[string]string) netwo
 func (r *Runtime) ensureProjectNetwork(ctx context.Context, project, database string, public bool) error {
 	r.networkMu.Lock()
 	defer r.networkMu.Unlock()
-	name := r.networkName(project)
-	inspect, err := r.engine.NetworkInspect(ctx, name, network.InspectOptions{})
-	if errdefs.IsNotFound(err) {
-		if _, err := r.engine.NetworkCreate(ctx, name, r.networkOptions(project)); err != nil && !errdefs.IsConflict(err) {
-			return fmt.Errorf("create the project's network: %w", err)
-		}
-		inspect, err = r.engine.NetworkInspect(ctx, name, network.InspectOptions{})
-	}
+	inspect, err := r.projectNetwork(ctx, project)
 	if err != nil {
-		return fmt.Errorf("read the project's network: %w", err)
-	}
-	if inspect.Labels[labelProject] != project {
-		return fmt.Errorf("network %s does not belong to project %s", name, project)
+		return err
 	}
 	others, err := r.otherDatabases(ctx, project)
 	if err != nil {
@@ -80,6 +70,25 @@ func (r *Runtime) ensureProjectNetwork(ctx context.Context, project, database st
 		return fmt.Errorf("attach the edge to the project's network: %w", err)
 	}
 	return nil
+}
+
+// projectNetwork reads the project's network, making it when it is not there yet.
+func (r *Runtime) projectNetwork(ctx context.Context, project string) (network.Inspect, error) {
+	name := r.networkName(project)
+	inspect, err := r.engine.NetworkInspect(ctx, name, network.InspectOptions{})
+	if errdefs.IsNotFound(err) {
+		if _, err := r.engine.NetworkCreate(ctx, name, r.networkOptions(project)); err != nil && !errdefs.IsConflict(err) {
+			return inspect, fmt.Errorf("create the project's network: %w", err)
+		}
+		inspect, err = r.engine.NetworkInspect(ctx, name, network.InspectOptions{})
+	}
+	if err != nil {
+		return inspect, fmt.Errorf("read the project's network: %w", err)
+	}
+	if inspect.Labels[labelProject] != project {
+		return inspect, fmt.Errorf("network %s does not belong to project %s", name, project)
+	}
+	return inspect, nil
 }
 
 // otherDatabases are the scopes of the project container's other databases, which its apps reach too.

@@ -298,19 +298,24 @@ func (r *Runtime) removePreviewNetwork(ctx context.Context, project string, only
 	if inspect.Labels[labelProject] != project || inspect.Labels[labelPreview] != "true" {
 		return fmt.Errorf("network %s is not the previews' network of project %s", name, project)
 	}
+	if err := r.disconnectMembers(ctx, name, inspect); err != nil {
+		return err
+	}
+	if err := r.engine.NetworkRemove(ctx, name); err != nil && !errdefs.IsNotFound(err) {
+		return fmt.Errorf("remove the previews' network: %w", err)
+	}
+	return nil
+}
+
+// disconnectMembers takes every member off the network, joining the failures.
+func (r *Runtime) disconnectMembers(ctx context.Context, name string, inspect network.Inspect) error {
 	var errs []error
 	for _, member := range r.memberRefs(inspect) {
 		if err := r.engine.NetworkDisconnect(ctx, name, member, true); err != nil && !notMember(err) {
 			errs = append(errs, fmt.Errorf("take %s off the previews' network: %w", member, err))
 		}
 	}
-	if len(errs) > 0 {
-		return errors.Join(errs...)
-	}
-	if err := r.engine.NetworkRemove(ctx, name); err != nil && !errdefs.IsNotFound(err) {
-		return fmt.Errorf("remove the previews' network: %w", err)
-	}
-	return nil
+	return errors.Join(errs...)
 }
 
 // leavePreviewDatabaseUnlessRead takes the database network down once no preview reads the database.

@@ -127,7 +127,7 @@ func (c *previewReaderCase) writesNothing(t *testing.T) {
 			t.Errorf("the preview ran %s", statement)
 		}
 	}
-	if got := scanString(t, c.admin, "SELECT count(*)::text FROM pg_class WHERE relname = 'planted'"); got != "0" {
+	if scanString(t, c.admin, "SELECT count(*)::text FROM pg_class WHERE relname = 'planted'") != "0" {
 		t.Error("the preview left a relation behind")
 	}
 }
@@ -168,7 +168,7 @@ func (c *previewReaderCase) reachesNoOtherDatabase(t *testing.T) {
 		}
 	}
 	for _, database := range []string{"postgres", "template1"} {
-		if got := scanString(t, c.pg.connectDirect(t, customerOwner, customerOwnerPassword, database), "SELECT count(*)::text FROM pg_class WHERE relname = 'planted_elsewhere'"); got != "0" {
+		if scanString(t, c.pg.connectDirect(t, customerOwner, customerOwnerPassword, database), "SELECT count(*)::text FROM pg_class WHERE relname = 'planted_elsewhere'") != "0" {
 			t.Errorf("%s holds what the login planted", database)
 		}
 	}
@@ -189,14 +189,14 @@ func (c *previewReaderCase) reRegistrationKeepsDDLRefused(t *testing.T) {
 
 func (c *previewReaderCase) revokeDropsIt(t *testing.T) {
 	open := c.pg.connect(t, c.role, "Preview-Password-2")
-	if got := scanString(t, open, "SELECT 1::text"); got != "1" {
+	if scanString(t, open, "SELECT 1::text") != "1" {
 		t.Fatal("the session did not open")
 	}
 	c.revoke(t)
 	if _, err := open.Exec("SELECT 1"); err == nil {
 		t.Error("a session the preview opened before survived the revoke")
 	}
-	if got := scanString(t, c.admin, "SELECT count(*)::text FROM pg_roles WHERE rolname = '"+c.role+"'"); got != "0" {
+	if scanString(t, c.admin, "SELECT count(*)::text FROM pg_roles WHERE rolname = '"+c.role+"'") != "0" {
 		t.Fatal("the role is still there")
 	}
 	if err := c.pg.connect(t, c.role, "Preview-Password-2").Ping(); err == nil {
@@ -266,7 +266,7 @@ func (c *previewReaderCase) purgeKeepsOnlyLivePreviews(t *testing.T) {
 		(&previewReaderCase{pg: c.pg, role: role}).grant(t, "Preview-Password-3")
 	}
 	open := c.pg.connect(t, c.role, "Preview-Password-3")
-	if got := scanString(t, open, "SELECT 1::text"); got != "1" {
+	if scanString(t, open, "SELECT 1::text") != "1" {
 		t.Fatal("the session did not open")
 	}
 	purge, err := pgroles.PreviewReaderPurgeSQL([]string{keptID})
@@ -279,7 +279,7 @@ func (c *previewReaderCase) purgeKeepsOnlyLivePreviews(t *testing.T) {
 	if _, err := open.Exec("SELECT 1"); err == nil {
 		t.Error("a session of a purged login survived")
 	}
-	if got := scanString(t, c.admin, "SELECT count(*)::text FROM pg_roles WHERE rolname = '"+c.role+"'"); got != "0" {
+	if scanString(t, c.admin, "SELECT count(*)::text FROM pg_roles WHERE rolname = '"+c.role+"'") != "0" {
 		t.Error("the login with no preview is still there")
 	}
 	if got := scanString(t, c.pg.connect(t, keptRole, "Preview-Password-3"), "SELECT name FROM public.teams"); got != "Leeds" {
@@ -313,7 +313,7 @@ func (c *previewReaderCase) purgeOfARestoredDatabaseWithOwnedObjects(t *testing.
 	c.pg.mustRun(t, []string{"sh", "-c", "psql -U postgres -d postgres -c 'CREATE DATABASE restored' && pg_dump -U postgres -d app | psql -q -U postgres -d restored"}, "")
 	c.pg.psqlIn(t, "app", "DROP OWNED BY "+role) // the source database lets go, the backup's copy does not
 	open := c.pg.connect(t, role, "Preview-Password-4")
-	if got := scanString(t, open, "SELECT 1::text"); got != "1" {
+	if scanString(t, open, "SELECT 1::text") != "1" {
 		t.Fatal("the session did not open")
 	}
 	ctx := context.Background()
@@ -340,7 +340,7 @@ func (c *previewReaderCase) purgeOfARestoredDatabaseWithOwnedObjects(t *testing.
 	if err := runSuperuserRoleSQL(ctx, c.pg.execer(), "restored", purge); err != nil {
 		t.Fatalf("purge in the restored database: %v", err)
 	}
-	if got := scanString(t, c.admin, "SELECT count(*)::text FROM pg_roles WHERE rolname = '"+role+"'"); got != "0" {
+	if scanString(t, c.admin, "SELECT count(*)::text FROM pg_roles WHERE rolname = '"+role+"'") != "0" {
 		t.Error("the login that owned objects in the restored database is still there")
 	}
 }

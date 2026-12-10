@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
@@ -13,6 +14,7 @@ import (
 // the setting goes off.
 
 type fakeDatabase struct {
+	mu               sync.Mutex // removing every preview of a project runs the removals concurrently
 	granted, revoked []string
 	grantErr         error
 	revokeErr        error
@@ -28,12 +30,16 @@ func (f *fakeDatabase) Grant(_ context.Context, _, previewID string) (string, er
 	if f.grantErr != nil {
 		return "", f.grantErr
 	}
+	f.mu.Lock()
 	f.granted = append(f.granted, previewID)
+	f.mu.Unlock()
 	return "postgresql://login-of-" + previewID + ":pw@db:5432/app?sslmode=require", nil
 }
 
 func (f *fakeDatabase) Revoke(_ context.Context, _, previewID string) error {
+	f.mu.Lock()
 	f.revoked = append(f.revoked, previewID)
+	f.mu.Unlock()
 	if f.onRevoke != nil {
 		f.onRevoke()
 	}
@@ -50,12 +56,15 @@ func (f *fakeDatabase) PreviewDatabaseRead(context.Context, string, string) (boo
 }
 
 type fakeNetwork struct {
+	mu        sync.Mutex
 	withdrawn []string
 	err       error
 }
 
 func (f *fakeNetwork) WithdrawPreviewDatabase(_ context.Context, _ string, preview *apphost.App) error {
+	f.mu.Lock()
 	f.withdrawn = append(f.withdrawn, preview.ID)
+	f.mu.Unlock()
 	return f.err
 }
 

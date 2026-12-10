@@ -181,15 +181,20 @@ func TestTheReaderLogsInOnlyToTheProjectDatabase(t *testing.T) {
 	for _, opts := range []PostgreSQLClusterOpts{plainTLSOpts(), documentDBOpts("owner_doc")} {
 		lines := hbaLines(t, opts)
 		for _, login := range []string{"excalibase_reader", "excalibase_preview_0b7f2c1e9a4d4f6b8c3a1d2e3f4a5b6c"} {
-			if got := methodOf(firstRuleFor(lines, login, "appdb", true)); got != "scram-sha-256" {
-				t.Errorf("%s cannot reach its database: %q", login, got)
-			}
-			for _, database := range []string{"postgres", "template1", "template0"} {
-				for _, overTLS := range []bool{true, false} {
-					if got := methodOf(firstRuleFor(lines, login, database, overTLS)); got != "reject" {
-						t.Errorf("%s reaches %s (tls %v): %q", login, database, overTLS, got)
-					}
-				}
+			assertReachesOnlyItsDatabase(t, lines, login)
+		}
+	}
+}
+
+func assertReachesOnlyItsDatabase(t *testing.T, lines []string, login string) {
+	t.Helper()
+	if got := methodOf(firstRuleFor(lines, login, "appdb", true)); got != "scram-sha-256" {
+		t.Errorf("%s cannot reach its database: %q", login, got)
+	}
+	for _, database := range []string{"postgres", "template1", "template0"} {
+		for _, overTLS := range []bool{true, false} {
+			if got := methodOf(firstRuleFor(lines, login, database, overTLS)); got != "reject" {
+				t.Errorf("%s reaches %s (tls %v): %q", login, database, overTLS, got)
 			}
 		}
 	}
