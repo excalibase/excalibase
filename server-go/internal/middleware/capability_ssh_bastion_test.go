@@ -23,7 +23,19 @@ func TestRequiredCapability_SSHBastionCalls(t *testing.T) {
 			t.Errorf("GET %s granted %v", path, got)
 		}
 	}
-	// The long-poll is a GET and needs the recheck capability; nothing else reads it.
+	for want, got := range map[string]auth.Capability{
+		"sshbastion:authorize": SSHBastionAuthorizeCapability(),
+		"sshbastion:recheck":   SSHBastionRecheckCapability(),
+		"sshbastion:report":    SSHBastionReportCapability(),
+	} {
+		if got.String() != want {
+			t.Errorf("%s = %s", want, got)
+		}
+	}
+}
+
+// The long-poll is a GET and needs the recheck capability; nothing else reads it.
+func TestRequiredCapability_SSHBastionEventsIsAGetOnly(t *testing.T) {
 	if got, ok := RequiredCapability(http.MethodGet, "/internal/ssh/events"); !ok || got.String() != "sshbastion:recheck" {
 		t.Errorf("GET events: %v %v", got, ok)
 	}
@@ -35,15 +47,6 @@ func TestRequiredCapability_SSHBastionCalls(t *testing.T) {
 	for _, path := range []string{"/internal/ssh/other", "/internal/ssh", "/internal/ssh/authorize/x"} {
 		if got, ok := RequiredCapability(http.MethodPost, path); ok {
 			t.Errorf("%s granted %v", path, got)
-		}
-	}
-	for want, got := range map[string]auth.Capability{
-		"sshbastion:authorize": SSHBastionAuthorizeCapability(),
-		"sshbastion:recheck":   SSHBastionRecheckCapability(),
-		"sshbastion:report":    SSHBastionReportCapability(),
-	} {
-		if got.String() != want {
-			t.Errorf("%s = %s", want, got)
 		}
 	}
 }

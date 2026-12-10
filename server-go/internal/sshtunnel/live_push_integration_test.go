@@ -133,7 +133,7 @@ func (p *pushLive) wantPushed(t *testing.T, change func(t *testing.T)) {
 	if got := rep.closed(t); !slices.Equal(got, []string{opened.SessionID}) {
 		t.Fatalf("pushed %v, want [%s]", got, opened.SessionID)
 	}
-	if reason := p.sessionClosed(t, opened.SessionID); reason == "" {
+	if p.sessionClosed(t, opened.SessionID) == "" {
 		t.Fatal("the session row has no close reason")
 	}
 }

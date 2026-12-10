@@ -112,13 +112,18 @@ func startSSHTunnelSweeper(cfg config.AppConfig, sqlStore storage.PlatformStore,
 	}
 }
 
+// noop is the stop function of a pusher that was never started.
+func noop() {
+	// nothing was started, so there is nothing to stop
+}
+
 // startSSHTunnelPusher listens for changes a live tunnel depends on, from any
 // replica, and pushes the closures they cause to the bastion's long-poll. It
 // runs only while sshbastion is on and the bastion is wired; if the listener
 // cannot start, the periodic recheck still closes tunnels, only later.
 func startSSHTunnelPusher(cfg config.AppConfig, bastion sshBastionParts) func() {
 	if bastion.service == nil || bastion.events == nil || cfg.PlatformDBURL == "" || listenerConnections(cfg) == 0 {
-		return func() {}
+		return noop
 	}
 	listener := sshtunnel.NewListener(cfg.PlatformDBURL)
 	ctx, cancel := context.WithCancel(context.Background())
