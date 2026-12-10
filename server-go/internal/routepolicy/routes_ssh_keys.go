@@ -23,7 +23,7 @@ var sshTunnelRows = []Row{
 }
 
 // sshBastionNote is what the bastion's three calls share.
-const sshBastionNote = "the SSH bastion's call; its token holds one capability per call, so a token that may recheck or report cannot open a tunnel; 404 while sshbastion is off (EXC-966)"
+const sshBastionNote = "the SSH bastion's call, served on the in-cluster listener only, so the edge answers it as an unmounted route and a leaked token is no use from the internet; its token holds one capability per call, so a token that may recheck or report cannot open a tunnel; 404 while sshbastion is off (EXC-966)"
 
 // sshBastionRows are the SSH bastion's calls (EXC-966). Each answers for one
 // key's user from live state and judges no caller's own rights.

@@ -8,6 +8,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/handler"
+	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
 	"github.com/excalibase/provisioning-poc/internal/ratelimit"
 	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/sshtunnel"
@@ -56,13 +57,15 @@ func newSSHBastion(cfg config.AppConfig, sqlStore storage.PlatformStore, instanc
 }
 
 // mountSSHBastionRoutes serves the bastion's calls while sshbastion is on, to
-// its service token alone; off, they do not exist.
+// its service token alone and on the in-cluster listener only, so a leaked
+// token is no use from the internet; off, they do not exist.
 func mountSSHBastionRoutes(r chi.Router, d *handlerDeps) {
 	if d.sshBastion.handler == nil {
 		return
 	}
 	r.Group(func(r chi.Router) {
 		r.Use(features.Require(d.features, features.SSHBastion))
+		r.Use(custommw.RequireInternalListener)
 		d.sshBastion.handler.Routes(r)
 	})
 }

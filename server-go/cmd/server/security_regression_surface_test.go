@@ -59,6 +59,9 @@ var internalOnlyRoutes = map[string]string{
 	"POST /internal/registry/token":     "the registry's token service",
 	"POST /internal/log-forwarder/ack":  "the log shipper's own token",
 	"POST /internal/log-forwarder/pull": "the log shipper's own token",
+	"POST /internal/ssh/authorize":      "the SSH bastion's own capability token, from inside the cluster",
+	"POST /internal/ssh/recheck":        "the SSH bastion's own capability token, from inside the cluster",
+	"POST /internal/ssh/report":         "the SSH bastion's own capability token, from inside the cluster",
 	"GET /metrics":                      "Prometheus scrape",
 	"HEAD /metrics":                     "Prometheus scrape",
 }

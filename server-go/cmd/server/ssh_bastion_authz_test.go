@@ -12,6 +12,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/handler"
+	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
 	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/sshtunnel"
 	"github.com/excalibase/provisioning-poc/internal/testutil"
@@ -61,7 +62,12 @@ func bastionRouter(t *testing.T, on bool) (http.Handler, callers) {
 	return router, who
 }
 
+// postBastion calls from inside the cluster, where the bastion runs.
 func postBastion(router http.Handler, path, token string) int {
+	return postBastionVia(custommw.MarkInternalListener(router), path, token)
+}
+
+func postBastionVia(router http.Handler, path, token string) int {
 	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{}`))
 	req.Header.Set("Content-Type", "application/json")
 	if token != "" {
@@ -95,6 +101,17 @@ func TestSSHBastionCalls_ReachOnlyTheBastionToken(t *testing.T) {
 	}
 	if code := postBastion(router, handler.SSHBastionRecheckPath, who[bastionRecheckOnly]); code != http.StatusOK {
 		t.Errorf("a recheck-only token was refused its own call: %d", code)
+	}
+}
+
+// A leaked bastion token is no use from the internet: the edge answers the
+// bastion's calls as routes that do not exist.
+func TestSSHBastionCalls_AreUnmountedOnTheEdge(t *testing.T) {
+	router, who := bastionRouter(t, true)
+	for _, path := range bastionCalls {
+		if code := postBastionVia(router, path, who[bastionCaller]); code != http.StatusNotFound {
+			t.Errorf("the bastion token on the edge %s = %d, want 404", path, code)
+		}
 	}
 }
 
