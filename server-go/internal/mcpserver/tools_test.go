@@ -169,10 +169,9 @@ type routeCase struct {
 	// features are switched on for a dark tool's case.
 	features []features.Feature
 	// plane answers a tool that calls the project's data API.
-	plane  http.Handler
-	expect []string
-	check  func(t *testing.T, calls []recordedCall, out map[string]any)
-	// asksOnly stops at the first answer, which asks for a confirmation and changes nothing.
+	plane    http.Handler
+	expect   []string
+	check    func(t *testing.T, calls []recordedCall, out map[string]any)
 	asksOnly bool
 }
 
@@ -779,14 +778,7 @@ func TestEveryToolGoesThroughItsRoute(t *testing.T) {
 				t.Cleanup(plane.Close)
 				settings.DataPlaneURL = plane.URL
 			}
-			cs := sessionWith(t, routes, &recordingAudit{}, writeCaller(), settings)
-			call := callConfirmed
-			if tc.asksOnly {
-				call = func(t *testing.T, cs *mcp.ClientSession, _ *fakeRoutes, name string, args map[string]any) *mcp.CallToolResult {
-					return callTool(t, cs, name, args)
-				}
-			}
-			out := structured(t, call(t, cs, routes, tc.tool, tc.args))
+			out := structured(t, tc.run(t, sessionWith(t, routes, &recordingAudit{}, writeCaller(), settings), routes))
 			got := make([]string, 0, len(routes.calls))
 			for _, call := range routes.calls {
 				got = append(got, callKey(call))

@@ -51,3 +51,12 @@ func (f *fakeRoutes) fillMissing(tool string) {
 		}
 	}
 }
+
+// run makes the case's call: the confirmed one, or only the first, which asks and changes nothing, for asksOnly.
+func (tc routeCase) run(t *testing.T, cs *mcp.ClientSession, routes *fakeRoutes) *mcp.CallToolResult {
+	t.Helper()
+	if tc.asksOnly {
+		return callTool(t, cs, tc.tool, tc.args)
+	}
+	return callConfirmed(t, cs, routes, tc.tool, tc.args)
+}
