@@ -92,6 +92,12 @@ signingKey:
 # already issued for admin.excalibase.io.
 adminConsole:
   host: ""
+  # Google and GitHub sign-in on the admin host (EXC-987). Google reuses the Studio
+  # client, with the admin callback added as a second redirect URI. GitHub allows one
+  # callback per OAuth app, so the admin host needs its own app: a Secret with keys
+  # clientId and clientSecret. Without it GitHub sign-in is refused on the admin host.
+  githubOAuth:
+    existingSecret: ""
   ingress:
     enabled: true
     className: haproxy

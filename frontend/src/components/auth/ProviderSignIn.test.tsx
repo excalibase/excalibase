@@ -54,3 +54,10 @@ describe('provider sign-in refusals', () => {
     expect(screen.getByText(/busy right now/)).toBeInTheDocument();
   });
 });
+
+describe('admin host GitHub refusal', () => {
+  test('says GitHub is not set up on the admin host rather than a generic failure', () => {
+    render(<ProviderRefusal reason="admin_github_not_configured" />);
+    expect(screen.getByText(/GitHub sign-in is not set up for this admin host/)).toBeInTheDocument();
+  });
+});

@@ -70,7 +70,9 @@ func newSignupGuard(cfg config.AppConfig, counter ratelimit.Counter) *abuse.Sign
 func buildStudioOAuthHandlers(cfg config.AppConfig, vc vaultclient.VaultClient, sqlStore storage.PlatformStore, authHandler *handler.AuthHandler) (*handler.StudioOAuthHandler, *handler.TrustVerifyHandler) {
 	signIn := studiooauth.New(studioSignInProviders(), vc, sqlStore, cfg.StudioURL, &http.Client{Timeout: 15 * time.Second})
 	signIn.ActivityWindowDays = cfg.Trust.GitHubActivityWindowDays
+	configureAdminSignIn(cfg, signIn)
 	oauth := handler.NewStudioOAuthHandler(signIn, authHandler, sqlStore, cfg.StudioURL)
+	oauth.SetAdminHost(cfg.AdminHost)
 	holder, ok := sqlStore.(interface {
 		Verifications(cooldownDays int) trust.VerificationStore
 	})
@@ -83,6 +85,11 @@ func buildStudioOAuthHandlers(cfg config.AppConfig, vc vaultclient.VaultClient, 
 	verify := handler.NewTrustVerifyHandler(verifier, signIn, verifications, trustPolicy(cfg), wait, cfg.StudioURL)
 	oauth.SetVerifyCallback(verify.Callback)
 	return oauth, verify
+}
+
+// configureAdminSignIn lets provider sign-in finish on the admin host (EXC-987). With no ADMIN_HOST it stays off.
+func configureAdminSignIn(cfg config.AppConfig, signIn *studiooauth.Service) {
+	signIn.ConfigureAdmin(cfg.AdminOrigin(), cfg.AdminGitHub.ClientID, cfg.AdminGitHub.ClientSecret)
 }
 
 func studioSignInProviders() []studiooauth.Provider {

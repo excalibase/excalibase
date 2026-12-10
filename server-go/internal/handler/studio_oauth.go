@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -27,10 +28,18 @@ import (
 // top-level navigation, which a Strict cookie would not survive.
 const oauthStateCookie = "excali_oauth_state"
 
+const (
+	providerParam     = "provider"
+	providersKey      = "providers"
+	stateParam        = "state"
+	codeParam         = "code"
+	reasonUnavailable = "unavailable"
+)
+
 type studioSignIn interface {
-	Configured() []string
-	Start(ctx context.Context, provider, inviteHash string) (string, string, error)
-	Finish(ctx context.Context, provider, queryState, browserState, code string) (studiooauth.Identity, string, error)
+	ConfiguredOn(surface studiooauth.Surface) []string
+	Start(ctx context.Context, provider, inviteHash string, surface studiooauth.Surface) (string, string, error)
+	Finish(ctx context.Context, provider, queryState, browserState, code string) (studiooauth.Identity, string, studiooauth.Surface, error)
 }
 
 type studioIdentities interface {
@@ -53,6 +62,8 @@ type StudioOAuthHandler struct {
 	auth       *AuthHandler
 	identities studioIdentities
 	studioURL  string
+	// adminHost is the one other host a sign-in may start and finish on (EXC-987); empty when there is none.
+	adminHost string
 	// verifyCallback finishes a GitHub verification (EXC-899): GitHub has one
 	// registered callback, so it hands such a round trip over; nil when off.
 	verifyCallback http.HandlerFunc
@@ -60,6 +71,36 @@ type StudioOAuthHandler struct {
 
 // SetVerifyCallback routes the callbacks of GitHub verifications to fn.
 func (h *StudioOAuthHandler) SetVerifyCallback(fn http.HandlerFunc) { h.verifyCallback = fn }
+
+// SetAdminHost lets sign-in start and finish on the admin host as well as on Studio's.
+func (h *StudioOAuthHandler) SetAdminHost(host string) {
+	h.adminHost = strings.ToLower(strings.TrimSpace(host))
+}
+
+// surfaceOf is the finish host a request belongs to: the admin host when it
+// arrived on it, Studio otherwise. The choice only picks one of two configured
+// origins; no part of the request becomes a redirect target.
+func (h *StudioOAuthHandler) surfaceOf(r *http.Request) studiooauth.Surface {
+	if h.adminHost != "" && requestHostname(r) == h.adminHost {
+		return studiooauth.SurfaceAdmin
+	}
+	return studiooauth.SurfaceStudio
+}
+
+func (h *StudioOAuthHandler) originOf(surface studiooauth.Surface) string {
+	if surface == studiooauth.SurfaceAdmin {
+		return "https://" + h.adminHost
+	}
+	return h.studioURL
+}
+
+func requestHostname(r *http.Request) string {
+	host := strings.ToLower(strings.TrimSpace(r.Host))
+	if name, _, err := net.SplitHostPort(host); err == nil {
+		return name
+	}
+	return host
+}
 
 func NewStudioOAuthHandler(signIn studioSignIn, authHandler *AuthHandler, identities studioIdentities, studioURL string) *StudioOAuthHandler {
 	return &StudioOAuthHandler{signIn: signIn, auth: authHandler, identities: identities, studioURL: strings.TrimRight(studioURL, "/")}
@@ -73,8 +114,8 @@ func (h *StudioOAuthHandler) Routes(r chi.Router, limits ...func(http.Handler) h
 
 // Providers lists the sign-in providers this platform has credentials for;
 // Studio shows a button for each and none when the list is empty.
-func (h *StudioOAuthHandler) Providers(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, map[string][]string{"providers": h.signIn.Configured()})
+func (h *StudioOAuthHandler) Providers(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, map[string][]string{providersKey: h.signIn.ConfiguredOn(h.surfaceOf(r))})
 }
 
 func (h *StudioOAuthHandler) Start(w http.ResponseWriter, r *http.Request) {
@@ -82,10 +123,11 @@ func (h *StudioOAuthHandler) Start(w http.ResponseWriter, r *http.Request) {
 	if invite := r.URL.Query().Get("invite"); invite != "" {
 		inviteHash = hashToken(invite)
 	}
-	target, state, err := h.signIn.Start(r.Context(), chi.URLParam(r, "provider"), inviteHash)
+	surface := h.surfaceOf(r)
+	target, state, err := h.signIn.Start(r.Context(), chi.URLParam(r, providerParam), inviteHash, surface)
 	if err != nil {
 		log.Printf("WARN: studio sign-in start: %v", err)
-		h.refuse(w, r, "unavailable")
+		h.refuse(w, r, h.originOf(surface), startRefusal(err))
 		return
 	}
 	http.SetCookie(w, auth.NewCookie(oauthStateCookie, state, 600, http.SameSiteLaxMode))
@@ -93,35 +135,52 @@ func (h *StudioOAuthHandler) Start(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, target, http.StatusFound)
 }
 
+// startRefusal names the reason a sign-in could not start; only the missing admin GitHub app
+// gets its own, because the operator can fix it.
+func startRefusal(err error) string {
+	if errors.Is(err, studiooauth.ErrAdminGitHubNotConfigured) {
+		return "admin_github_not_configured"
+	}
+	return reasonUnavailable
+}
+
 func (h *StudioOAuthHandler) Callback(w http.ResponseWriter, r *http.Request) {
-	if h.verifyCallback != nil && chi.URLParam(r, "provider") == "github" && studiooauth.IsVerifyState(r.URL.Query().Get("state")) {
+	if h.verifyCallback != nil && chi.URLParam(r, providerParam) == "github" && studiooauth.IsVerifyState(r.URL.Query().Get(stateParam)) {
 		h.verifyCallback(w, r)
 		return
 	}
 	http.SetCookie(w, auth.NewCookie(oauthStateCookie, "", -1, http.SameSiteLaxMode))
 	query := r.URL.Query()
+	arrivedOn := h.surfaceOf(r)
+	origin := h.originOf(arrivedOn)
 	if query.Get("error") != "" {
-		h.refuse(w, r, "cancelled")
+		h.refuse(w, r, origin, "cancelled")
 		return
 	}
 	creditTerms := takeCreditTerms(w, r)
 	browserState, _ := auth.ReadCookie(r, oauthStateCookie)
-	provider := chi.URLParam(r, "provider")
-	identity, inviteHash, err := h.signIn.Finish(r.Context(), provider, query.Get("state"), browserState, query.Get("code"))
+	provider := chi.URLParam(r, providerParam)
+	identity, inviteHash, surface, err := h.signIn.Finish(r.Context(), provider, query.Get(stateParam), browserState, query.Get(codeParam))
 	if err != nil {
-		h.refuse(w, r, finishRefusal(err))
+		h.refuse(w, r, origin, finishRefusal(err))
+		return
+	}
+	// The state fixed where this sign-in may finish; a callback on any other host opens no session.
+	if surface != arrivedOn {
+		log.Printf("WARN: studio sign-in callback on the %s host for a %q sign-in", arrivedOn, surface)
+		h.refuse(w, r, origin, finishRefusal(studiooauth.ErrStateInvalid))
 		return
 	}
 	user, created, err := h.accountFor(withClientAddr(r.Context(), clientaddr.FromRequest(r)), identity, inviteHash)
 	if err != nil {
-		h.refuse(w, r, accountRefusal(err))
+		h.refuse(w, r, origin, accountRefusal(err))
 		return
 	}
 	if created {
 		h.auth.recordCreditTerms(r.Context(), user.ID, creditTerms)
 	}
 	// An account with the second step on waits for its code before anything else is done for it.
-	if h.askSecondStep(w, r, user, inviteHash) {
+	if h.askSecondStep(w, r, origin, user, inviteHash) {
 		return
 	}
 	if h.auth.creditSignup != nil {
@@ -135,25 +194,25 @@ func (h *StudioOAuthHandler) Callback(w http.ResponseWriter, r *http.Request) {
 	}
 	if _, _, err := h.auth.startSession(r.Context(), w, user, "oauth-"+provider); err != nil {
 		log.Printf("ERROR: studio sign-in session for %s: %v", user.ID, err)
-		h.refuse(w, r, "failed")
+		h.refuse(w, r, origin, reasonFailed)
 		return
 	}
 	h.auth.recordLogin(r, user)
-	h.finish(w, r, outcome)
+	h.finish(w, r, origin, outcome)
 }
 
 // askSecondStep stops a provider sign-in at the second step for an account
 // that has it on: no session is opened, the interim token (and the invite, if
 // one came along) is set as a cookie, and Studio is sent on to ask for the code.
 // True once the response is written.
-func (h *StudioOAuthHandler) askSecondStep(w http.ResponseWriter, r *http.Request, user *domain.User, inviteHash string) bool {
+func (h *StudioOAuthHandler) askSecondStep(w http.ResponseWriter, r *http.Request, origin string, user *domain.User, inviteHash string) bool {
 	if h.auth.studioMFA == nil {
 		return false
 	}
 	_, required, err := h.auth.studioMFA.Challenge(r.Context(), w, user.ID)
 	if err != nil {
 		log.Printf("ERROR: studio sign-in second step for %s: %v", user.ID, err)
-		h.refuse(w, r, "failed")
+		h.refuse(w, r, origin, reasonFailed)
 		return true
 	}
 	if !required {
@@ -162,7 +221,7 @@ func (h *StudioOAuthHandler) askSecondStep(w http.ResponseWriter, r *http.Reques
 	if inviteHash != "" {
 		http.SetCookie(w, auth.NewCookie(studioMFAInviteCookie, inviteHash, int(studioMFAChallengeTTL.Seconds()), http.SameSiteStrictMode))
 	}
-	h.finish(w, r, url.Values{"mfa": {"required"}})
+	h.finish(w, r, origin, url.Values{"mfa": {"required"}})
 	return true
 }
 
@@ -186,8 +245,8 @@ func (h *StudioOAuthHandler) AfterSecondStep(w http.ResponseWriter, r *http.Requ
 	return result
 }
 
-func (h *StudioOAuthHandler) finish(w http.ResponseWriter, r *http.Request, outcome url.Values) {
-	next := h.studioURL + "/oauth/complete"
+func (h *StudioOAuthHandler) finish(w http.ResponseWriter, r *http.Request, origin string, outcome url.Values) {
+	next := origin + "/oauth/complete"
 	if len(outcome) > 0 {
 		next += "?" + outcome.Encode()
 	}
@@ -251,11 +310,11 @@ func accountRefusal(err error) string {
 // response says when to try again.
 const refusalBusy = "busy"
 
-func (h *StudioOAuthHandler) refuse(w http.ResponseWriter, r *http.Request, reason string) {
+func (h *StudioOAuthHandler) refuse(w http.ResponseWriter, r *http.Request, origin, reason string) {
 	if reason == refusalBusy {
 		w.Header().Set(headerRetryAfter, strconv.Itoa(passwordBusyRetrySeconds))
 	}
-	http.Redirect(w, r, h.studioURL+"/login?"+url.Values{"oauth_error": {reason}}.Encode(), http.StatusFound)
+	http.Redirect(w, r, origin+"/login?"+url.Values{"oauth_error": {reason}}.Encode(), http.StatusFound)
 }
 
 // accountFor returns the Studio account for a provider identity: the one
