@@ -33,20 +33,24 @@ const maxListAge = time.Minute
 // maxCachedProjects bounds the per-project cache; past it the cache starts over.
 const maxCachedProjects = 50000
 
-type servingLists struct {
-	orgs       map[string]bool
-	at         time.Time
-	generation uint64
-	loaded     bool
-}
+// replicaServingTTL is how long one read answers from two replicas up: another
+// pod's suspension lands within it, and a burst of checks shares one read.
+const replicaServingTTL = time.Second
 
 type projectOwner struct {
 	orgID, ownerID string
 	status         string
 	known          bool
-	at             time.Time
-	generation     uint64
 }
+
+// liveReplicas is how many pods the heartbeats last showed alive (EXC-916).
+var liveReplicas atomic.Int64
+
+// SetLiveReplicas records how many pods are alive. More than one makes every
+// guard in the process check as one told of two replicas does, whatever it was
+// configured with: a pod scaled up by hand must not keep a cache another pod's
+// suspension cannot clear.
+func SetLiveReplicas(replicas int) { liveReplicas.Store(int64(replicas)) }
 
 // WithClock replaces the guard's clock, for tests of the cache expiry.
 func (g *Guard) WithClock(now func() time.Time) *Guard {
@@ -60,12 +64,20 @@ func (g *Guard) WithServingTTL(ttl time.Duration) *Guard {
 	return g
 }
 
-// WithReplicas says how many pods share the platform database. From two up every
-// check reads it: another pod's suspension or teardown never reaches this
-// pod's Invalidate (EXC-916). What was read only answers when a read fails.
+// WithReplicas says how many pods share the platform database. From two up a
+// read answers for replicaServingTTL only: another pod's suspension or teardown
+// never reaches this pod's Invalidate (EXC-916).
 func (g *Guard) WithReplicas(replicas int) *Guard {
-	g.everyCheck = replicas > 1
+	g.manyReplicas = replicas > 1
 	return g
+}
+
+// freshFor is how long a read answers before the next check reads again.
+func (g *Guard) freshFor() time.Duration {
+	if g.manyReplicas || liveReplicas.Load() > 1 {
+		return min(g.servingTTL, replicaServingTTL)
+	}
+	return g.servingTTL
 }
 
 // CheckRunning is CheckServingUnlessAdmin that also says whether the project is
@@ -74,7 +86,7 @@ func (g *Guard) CheckRunning(ctx context.Context, projectID string) (bool, error
 	if g == nil {
 		return true, nil
 	}
-	owner, err := g.projectOwnerOf(projectID, false)
+	owner, err := g.projectOwnerOf(ctx, projectID, false)
 	if err != nil {
 		return false, err
 	}
@@ -135,7 +147,7 @@ func (g *Guard) checkServing(ctx context.Context, projectID string, fresh bool) 
 	if g == nil {
 		return nil
 	}
-	owner, err := g.projectOwnerOf(projectID, fresh)
+	owner, err := g.projectOwnerOf(ctx, projectID, fresh)
 	if err != nil || !owner.known {
 		return err
 	}
@@ -143,77 +155,53 @@ func (g *Guard) checkServing(ctx context.Context, projectID string, fresh bool) 
 }
 
 func (g *Guard) refuseSuspended(ctx context.Context, owner projectOwner, fresh bool) error {
-	lists, err := g.servingLists(ctx, fresh)
+	suspended, err := g.orgIsSuspended(ctx, owner.orgID, fresh)
 	if err != nil {
 		return err
 	}
-	if lists.orgs[owner.orgID] {
+	if suspended {
 		return ErrOrgSuspended
 	}
 	return nil
 }
 
-func (g *Guard) projectOwnerOf(projectID string, fresh bool) (projectOwner, error) {
-	g.mu.Lock()
-	cached, ok := g.projects[projectID]
-	g.mu.Unlock()
-	trusted := ok && !fresh && cached.generation == generation.Load() && g.now().Sub(cached.at) < g.servingTTL
-	if trusted && !g.everyCheck {
-		return cached, nil
-	}
-	gen := generation.Load()
-	owner, err := g.lookupOwner(context.Background(), projectID)
-	if err != nil {
-		if trusted && cached.generation == generation.Load() {
-			return cached, nil
-		}
-		return projectOwner{}, err
-	}
-	owner.at, owner.generation = g.now(), gen
-	g.mu.Lock()
-	if len(g.projects) >= maxCachedProjects {
-		g.projects = map[string]projectOwner{}
-	}
-	g.projects[projectID] = owner
-	g.mu.Unlock()
-	return owner, nil
+// projectOwnerOf answers the project's owner, from the last read for 5 s when
+// the platform database cannot be read.
+func (g *Guard) projectOwnerOf(ctx context.Context, projectID string, fresh bool) (projectOwner, error) {
+	return cachedRead(ctx, g, g.owners, projectID, fresh, g.servingTTL, func(ctx context.Context) (projectOwner, error) {
+		return g.lookupOwner(ctx, projectID)
+	})
 }
 
-func (g *Guard) servingLists(ctx context.Context, fresh bool) (servingLists, error) {
-	g.mu.Lock()
-	cached := g.lists
-	g.mu.Unlock()
-	trusted := func(age time.Duration) bool {
-		return cached.loaded && !fresh && cached.generation == generation.Load() && g.now().Sub(cached.at) < age
+// orgIsSuspended reads the one org when the guard can, else the whole list. A
+// last good answer stands for maxListAge when it cannot be read.
+func (g *Guard) orgIsSuspended(ctx context.Context, orgID string, fresh bool) (bool, error) {
+	if g.orgSuspended == nil {
+		orgs, err := cachedRead(ctx, g, g.lists, "", fresh, maxListAge, g.readList)
+		return orgs[orgID], err
 	}
-	if !g.everyCheck && trusted(g.servingTTL) {
-		return cached, nil
+	if orgID == "" {
+		return false, nil
 	}
-	read, err := g.readLists(ctx)
-	if err != nil {
-		// A fresh check is asked because the last answer is not good enough, and
-		// a copy older than the last Invalidate predates the change it announced.
-		if trusted(maxListAge) {
-			return cached, nil
+	return cachedRead(ctx, g, g.orgStanding, orgID, fresh, maxListAge, func(ctx context.Context) (bool, error) {
+		lookupCtx, cancel := context.WithTimeout(ctx, g.timeout)
+		defer cancel()
+		suspended, err := g.orgSuspended(lookupCtx, orgID)
+		if err != nil {
+			return false, fmt.Errorf("%w: %w", ErrCheckUnavailable, err)
 		}
-		return servingLists{}, fmt.Errorf("%w: %w", ErrCheckUnavailable, err)
-	}
-	g.mu.Lock()
-	g.lists = read
-	g.mu.Unlock()
-	return read, nil
+		return suspended, nil
+	})
 }
 
-func (g *Guard) readLists(ctx context.Context) (servingLists, error) {
-	// Taken before the read: an Invalidate during it leaves this copy stale.
-	gen := generation.Load()
+func (g *Guard) readList(ctx context.Context) (map[string]bool, error) {
 	lookupCtx, cancel := context.WithTimeout(ctx, g.timeout)
 	defer cancel()
 	orgs, err := g.orgs(lookupCtx)
 	if err != nil {
-		return servingLists{}, err
+		return nil, fmt.Errorf("%w: %w", ErrCheckUnavailable, err)
 	}
-	return servingLists{orgs: orgs, at: g.now(), generation: gen, loaded: true}, nil
+	return orgs, nil
 }
 
 // lookupOwner reads the org and creator behind a database id or a container id.

@@ -16,6 +16,8 @@ import (
 func newOrgGuard(replicas int, instances storage.InstanceStore, sqlStore storage.PlatformStore) *orgguard.Guard {
 	return orgguard.New(instances, func(ctx context.Context) (map[string]bool, error) {
 		return pgstore.NewAdminConsole(sqlStore.DB()).OwnerSuspendedOrgs(ctx)
+	}).WithSuspendedOrg(func(ctx context.Context, orgID string) (bool, error) {
+		return pgstore.NewAdminConsole(sqlStore.DB()).OrgOwnerSuspended(ctx, orgID)
 	}).WithSuspendedUsers(func(ctx context.Context) (map[string]bool, error) {
 		return pgstore.NewAdminConsole(sqlStore.DB()).SuspendedUsers(ctx)
 	}).WithContainers(containerFinderOf(sqlStore)).WithReplicas(replicas)

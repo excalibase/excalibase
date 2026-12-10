@@ -52,19 +52,22 @@ func newReplicaRig(replicas int) *replicaRig {
 
 func (r *replicaRig) check() error { return r.guard.CheckServing(context.Background(), "p1") }
 
-// EXC-916: a suspension made on another pod never reaches this pod's Invalidate.
-func TestReplicasSeeAnotherPodsSuspensionAtOnce(t *testing.T) {
+// EXC-916: a suspension made on another pod never reaches this pod's Invalidate,
+// so from two replicas up a read answers for a second only.
+func TestReplicasSeeAnotherPodsSuspensionWithinASecond(t *testing.T) {
 	rig := newReplicaRig(2)
 	if err := rig.check(); err != nil {
 		t.Fatal(err)
 	}
 	rig.suspended["o1"] = true
+	rig.now = rig.now.Add(time.Second)
 	if err := rig.check(); !errors.Is(err, orgguard.ErrOrgSuspended) {
-		t.Fatalf("right after another pod's suspension: %v, want refused", err)
+		t.Fatalf("a second after another pod's suspension: %v, want refused", err)
 	}
 	delete(rig.suspended, "o1")
+	rig.now = rig.now.Add(time.Second)
 	if err := rig.check(); err != nil {
-		t.Fatalf("right after another pod's unsuspend: %v, want served", err)
+		t.Fatalf("a second after another pod's unsuspend: %v, want served", err)
 	}
 }
 
@@ -160,7 +163,7 @@ func TestTheSuspensionListCopyHasAnAgeLimit(t *testing.T) {
 	}
 }
 
-// A project another pod tore down is gone here on the next call, from the read
+// A project another pod tore down is gone here within a second, from the read
 // the suspension check already makes.
 func TestCheckRunningSaysWhetherTheProjectIsStillThere(t *testing.T) {
 	ctx := context.Background()
@@ -170,12 +173,14 @@ func TestCheckRunningSaysWhetherTheProjectIsStillThere(t *testing.T) {
 		t.Fatalf("active project: %v %v", running, err)
 	}
 	rig.instances.Items["p1"].Status = string(domain.StatusDeleting)
+	rig.now = rig.now.Add(time.Second)
 	for name, callCtx := range map[string]context.Context{"caller": ctx, "admin": orgguard.WithPlatformOverride(ctx)} {
 		if running, err = rig.guard.CheckRunning(callCtx, "p1"); err != nil || running {
 			t.Fatalf("%s on a project being deleted: %v %v", name, running, err)
 		}
 	}
 	delete(rig.instances.Items, "p1")
+	rig.now = rig.now.Add(time.Second)
 	if running, err = rig.guard.CheckRunning(ctx, "p1"); err != nil || running {
 		t.Fatalf("deleted project: %v %v", running, err)
 	}

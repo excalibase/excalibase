@@ -224,6 +224,14 @@ func (a *AdminConsole) OwnerSuspendedOrgs(ctx context.Context) (map[string]bool,
 	return out, rows.Err()
 }
 
+// OrgOwnerSuspended says whether one org's owner is suspended: a serving check
+// reads the org it needs, not the whole list (EXC-916).
+func (a *AdminConsole) OrgOwnerSuspended(ctx context.Context, orgID string) (bool, error) {
+	var suspended bool
+	err := a.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM orgs o JOIN abuse_suspensions s ON s.user_id = o.owner_id WHERE o.id = $1)`, orgID).Scan(&suspended)
+	return suspended, err
+}
+
 // SuspendedUsers returns the ids of every abuse-suspended account.
 func (a *AdminConsole) SuspendedUsers(ctx context.Context) (map[string]bool, error) {
 	rows, err := a.db.QueryContext(ctx, `SELECT user_id FROM abuse_suspensions`)
