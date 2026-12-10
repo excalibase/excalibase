@@ -43,7 +43,7 @@ func TestVerifyAndSignInStatesAreNotInterchangeable(t *testing.T) {
 		t.Errorf("a sign-in state finished a verification: %v", err)
 	}
 	_, verifyState, _ := svc.StartVerify(context.Background(), "user-7")
-	if _, _, err := svc.Finish(context.Background(), "github", verifyState, verifyState, "the-code"); !errors.Is(err, ErrStateInvalid) {
+	if _, _, _, err := svc.Finish(context.Background(), "github", verifyState, verifyState, "the-code"); !errors.Is(err, ErrStateInvalid) {
 		t.Errorf("a verification state signed someone in: %v", err)
 	}
 }

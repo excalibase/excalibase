@@ -84,6 +84,21 @@ spec:
             {{- fail "adminAccess needs adminConsole.host: there is no admin host to put behind Access" }}
             {{- end }}
             {{- end }}
+            {{- if .Values.adminConsole.githubOAuth.existingSecret }}
+            {{- if not .Values.adminConsole.host }}
+            {{- fail "adminConsole.githubOAuth needs adminConsole.host: there is no admin host to sign in on" }}
+            {{- end }}
+            - name: ADMIN_GITHUB_CLIENT_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.adminConsole.githubOAuth.existingSecret }}
+                  key: clientId
+            - name: ADMIN_GITHUB_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.adminConsole.githubOAuth.existingSecret }}
+                  key: clientSecret
+            {{- end }}
             - name: STUDIO_URL
               value: {{ required "studioUrl is required: the Studio origin emailed links open, e.g. https://studio.example.com" .Values.studioUrl | quote }}
             - name: SETUP_TOKEN

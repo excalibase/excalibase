@@ -22,23 +22,41 @@ type fakeSignIn struct {
 	inviteHash string
 	finishErr  error
 	started    []string
+	// startSurfaces records the surface each Start was asked for; startErr fails them;
+	// finishSurface is the surface the stored state reports, Studio when empty.
+	startSurfaces []studiooauth.Surface
+	startErr      error
+	finishSurface studiooauth.Surface
 }
 
-func (f *fakeSignIn) Configured() []string { return []string{"google", "github"} }
+func (f *fakeSignIn) ConfiguredOn(surface studiooauth.Surface) []string {
+	if surface == studiooauth.SurfaceAdmin {
+		return []string{"google"}
+	}
+	return []string{"google", "github"}
+}
 
-func (f *fakeSignIn) Start(_ context.Context, provider, inviteHash string) (string, string, error) {
+func (f *fakeSignIn) Start(_ context.Context, provider, inviteHash string, surface studiooauth.Surface) (string, string, error) {
 	if provider == "gitlab" {
 		return "", "", studiooauth.ErrUnknownProvider
 	}
+	if f.startErr != nil {
+		return "", "", f.startErr
+	}
 	f.started = append(f.started, provider+":"+inviteHash)
+	f.startSurfaces = append(f.startSurfaces, surface)
 	return "https://provider.example/authorize?state=st4te", "st4te", nil
 }
 
-func (f *fakeSignIn) Finish(_ context.Context, _, queryState, browserState, _ string) (studiooauth.Identity, string, error) {
+func (f *fakeSignIn) Finish(_ context.Context, _, queryState, browserState, _ string) (studiooauth.Identity, string, studiooauth.Surface, error) {
 	if queryState != browserState {
-		return studiooauth.Identity{}, "", studiooauth.ErrStateInvalid
+		return studiooauth.Identity{}, "", "", studiooauth.ErrStateInvalid
 	}
-	return f.identity, f.inviteHash, f.finishErr
+	surface := f.finishSurface
+	if surface == "" {
+		surface = studiooauth.SurfaceStudio
+	}
+	return f.identity, f.inviteHash, surface, f.finishErr
 }
 
 type memIdentities struct {

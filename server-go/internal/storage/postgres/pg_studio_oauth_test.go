@@ -36,6 +36,19 @@ func TestOAuthStateIsReturnedOnceAndExpires(t *testing.T) {
 	}
 }
 
+func TestOAuthStateKeepsTheSurfaceItFinishesOn(t *testing.T) {
+	store := testStore(t)
+	ctx := context.Background()
+	state := domain.OAuthState{Provider: "google", CodeVerifier: "verifier", Surface: "admin"}
+	if err := store.SaveOAuthState(ctx, "admin-state", state, time.Now().Add(time.Minute)); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+	got, err := store.ConsumeOAuthState(ctx, "admin-state", time.Now())
+	if err != nil || got.Surface != "admin" {
+		t.Fatalf("consume: %+v %v", got, err)
+	}
+}
+
 func TestStudioIdentityLinksToOneAccount(t *testing.T) {
 	store := testStore(t)
 	ctx := context.Background()

@@ -64,4 +64,18 @@ fi
 helm template t "$CHART" $BASE --set env.DEPLOYMENT_MODE=cloud --set adminConsole.host=admin.example.test --set adminAccess.teamDomain=team.cloudflareaccess.com --set adminAccess.audience=aud-tag >/dev/null \
   || { echo "a cloud install with the whole fence was refused" >&2; exit 1; }
 
+# The admin host's own GitHub OAuth app (EXC-987): off unless a Secret is named, and it needs the host.
+out=$(helm template t "$CHART" $BASE --set adminConsole.host=admin.example.test)
+if echo "$out" | grep -q 'ADMIN_GITHUB_CLIENT'; then
+  echo "the admin GitHub app renders without being set" >&2
+  exit 1
+fi
+out=$(helm template t "$CHART" $BASE --set adminConsole.host=admin.example.test --set adminConsole.githubOAuth.existingSecret=admin-github)
+echo "$out" | grep -A4 'name: ADMIN_GITHUB_CLIENT_ID' | grep -q 'name: admin-github' || { echo "ADMIN_GITHUB_CLIENT_ID does not come from the Secret" >&2; exit 1; }
+echo "$out" | grep -A4 'name: ADMIN_GITHUB_CLIENT_SECRET' | grep -q 'key: clientSecret' || { echo "ADMIN_GITHUB_CLIENT_SECRET does not come from the Secret" >&2; exit 1; }
+if helm template t "$CHART" $BASE --set adminConsole.githubOAuth.existingSecret=admin-github >/dev/null 2>&1; then
+  echo "rendered an admin GitHub app without an admin host" >&2
+  exit 1
+fi
+
 echo "admin console cases passed"

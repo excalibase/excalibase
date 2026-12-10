@@ -1,6 +1,7 @@
 package studiooauth
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -68,7 +69,9 @@ type fakeProvider struct {
 	googleUser map[string]any
 	githubMail []map[string]any
 	failToken  bool
-	failPath   string
+	// clientID and clientSecret are what the token endpoint accepts; empty means cid and csecret.
+	clientID, clientSecret string
+	failPath               string
 }
 
 func newFakeProvider(t *testing.T) *fakeProvider {
@@ -112,7 +115,7 @@ func (f *fakeProvider) token(w http.ResponseWriter, r *http.Request) {
 	if !basic {
 		clientID, secret = r.Form.Get("client_id"), r.Form.Get("client_secret")
 	}
-	if f.failToken || !pkceOK || r.Form.Get("code") != "the-code" || clientID != "cid" || secret != "csecret" {
+	if f.failToken || !pkceOK || r.Form.Get("code") != "the-code" || clientID != f.acceptedClient() || secret != f.acceptedSecret() {
 		w.WriteHeader(http.StatusBadRequest)
 		_ = json.NewEncoder(w).Encode(map[string]string{"error": "invalid_grant"})
 		return
@@ -120,6 +123,10 @@ func (f *fakeProvider) token(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "provider-access-token", "token_type": "bearer"})
 }
+
+func (f *fakeProvider) acceptedClient() string { return cmp.Or(f.clientID, "cid") }
+
+func (f *fakeProvider) acceptedSecret() string { return cmp.Or(f.clientSecret, "csecret") }
 
 func (f *fakeProvider) endpoints() Endpoints {
 	return Endpoints{AuthURL: f.server.URL + "/authorize", TokenURL: f.server.URL + "/token", APIBase: f.server.URL}
@@ -144,7 +151,7 @@ func configured() mapSecrets {
 // start runs Start and records the challenge the fake provider must see.
 func start(t *testing.T, svc *Service, fake *fakeProvider, provider, inviteHash string) string {
 	t.Helper()
-	redirect, state, err := svc.Start(context.Background(), provider, inviteHash)
+	redirect, state, err := svc.Start(context.Background(), provider, inviteHash, SurfaceStudio)
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
@@ -168,7 +175,7 @@ func TestGoogleSignInReturnsTheVerifiedIdentity(t *testing.T) {
 	svc, _ := newService(t, fake, configured())
 	state := start(t, svc, fake, "google", "invite-hash")
 
-	identity, inviteHash, err := svc.Finish(context.Background(), "google", state, state, "the-code")
+	identity, inviteHash, _, err := svc.Finish(context.Background(), "google", state, state, "the-code")
 	if err != nil {
 		t.Fatalf("Finish: %v", err)
 	}
@@ -186,7 +193,7 @@ func TestGitHubSignInUsesThePrimaryVerifiedEmail(t *testing.T) {
 	svc, _ := newService(t, fake, configured())
 	state := start(t, svc, fake, "github", "")
 
-	identity, _, err := svc.Finish(context.Background(), "github", state, state, "the-code")
+	identity, _, _, err := svc.Finish(context.Background(), "github", state, state, "the-code")
 	if err != nil || identity != (Identity{Provider: "github", Subject: "4242", Email: "dev@example.com"}) {
 		t.Fatalf("identity %+v err %v", identity, err)
 	}
@@ -199,7 +206,7 @@ func TestAnUnverifiedProviderEmailIsRefused(t *testing.T) {
 	svc, _ := newService(t, fake, configured())
 	for _, provider := range []string{"google", "github"} {
 		state := start(t, svc, fake, provider, "")
-		if _, _, err := svc.Finish(context.Background(), provider, state, state, "the-code"); !errors.Is(err, ErrEmailNotVerified) {
+		if _, _, _, err := svc.Finish(context.Background(), provider, state, state, "the-code"); !errors.Is(err, ErrEmailNotVerified) {
 			t.Errorf("%s: got %v, want ErrEmailNotVerified", provider, err)
 		}
 	}
@@ -212,18 +219,18 @@ func TestTheCallbackStateMustMatchAndIsSpentOnce(t *testing.T) {
 	svc, _ := newService(t, fake, configured())
 	state := start(t, svc, fake, "google", "")
 
-	if _, _, err := svc.Finish(context.Background(), "google", state, "another-browser", "the-code"); !errors.Is(err, ErrStateInvalid) {
+	if _, _, _, err := svc.Finish(context.Background(), "google", state, "another-browser", "the-code"); !errors.Is(err, ErrStateInvalid) {
 		t.Fatalf("mismatched cookie: %v", err)
 	}
 	state = start(t, svc, fake, "google", "")
-	if _, _, err := svc.Finish(context.Background(), "github", state, state, "the-code"); !errors.Is(err, ErrStateInvalid) {
+	if _, _, _, err := svc.Finish(context.Background(), "github", state, state, "the-code"); !errors.Is(err, ErrStateInvalid) {
 		t.Fatalf("state for another provider: %v", err)
 	}
 	state = start(t, svc, fake, "google", "")
-	if _, _, err := svc.Finish(context.Background(), "google", state, state, "the-code"); err != nil {
+	if _, _, _, err := svc.Finish(context.Background(), "google", state, state, "the-code"); err != nil {
 		t.Fatalf("first use: %v", err)
 	}
-	if _, _, err := svc.Finish(context.Background(), "google", state, state, "the-code"); !errors.Is(err, ErrStateInvalid) {
+	if _, _, _, err := svc.Finish(context.Background(), "google", state, state, "the-code"); !errors.Is(err, ErrStateInvalid) {
 		t.Fatalf("replayed state: %v", err)
 	}
 }
@@ -235,7 +242,7 @@ func TestAnExpiredStateIsRefused(t *testing.T) {
 	svc.now = func() time.Time { return issued }
 	state := start(t, svc, fake, "google", "")
 	svc.now = func() time.Time { return issued.Add(stateTTL + time.Second) }
-	if _, _, err := svc.Finish(context.Background(), "google", state, state, "the-code"); !errors.Is(err, ErrStateInvalid) {
+	if _, _, _, err := svc.Finish(context.Background(), "google", state, state, "the-code"); !errors.Is(err, ErrStateInvalid) {
 		t.Fatalf("got %v", err)
 	}
 }
@@ -247,7 +254,7 @@ func TestAWrongVerifierFailsTheExchange(t *testing.T) {
 	svc, _ := newService(t, fake, configured())
 	state := start(t, svc, fake, "google", "")
 	fake.challenge = "tampered"
-	if _, _, err := svc.Finish(context.Background(), "google", state, state, "the-code"); err == nil {
+	if _, _, _, err := svc.Finish(context.Background(), "google", state, state, "the-code"); err == nil {
 		t.Fatal("the exchange succeeded without PKCE")
 	}
 }
@@ -261,10 +268,10 @@ func TestOnlyConfiguredProvidersAreOffered(t *testing.T) {
 	if got := svc.Configured(); !slices.Equal(got, []string{"github"}) {
 		t.Fatalf("configured = %v", got)
 	}
-	if _, _, err := svc.Start(context.Background(), "google", ""); !errors.Is(err, ErrProviderNotConfigured) {
+	if _, _, err := svc.Start(context.Background(), "google", "", SurfaceStudio); !errors.Is(err, ErrProviderNotConfigured) {
 		t.Fatalf("unconfigured start: %v", err)
 	}
-	if _, _, err := svc.Start(context.Background(), "gitlab", ""); !errors.Is(err, ErrUnknownProvider) {
+	if _, _, err := svc.Start(context.Background(), "gitlab", "", SurfaceStudio); !errors.Is(err, ErrUnknownProvider) {
 		t.Fatalf("unknown start: %v", err)
 	}
 	noVault := New([]Provider{Google(fake.endpoints())}, nil, &memStates{records: map[string]memState{}}, callbackBase, fake.server.Client())
@@ -297,7 +304,7 @@ func TestAFailedIdentityCallFailsTheSignIn(t *testing.T) {
 		fake.failPath = path
 		svc, _ := newService(t, fake, configured())
 		state := start(t, svc, fake, provider, "")
-		_, _, err := svc.Finish(context.Background(), provider, state, state, "the-code")
+		_, _, _, err := svc.Finish(context.Background(), provider, state, state, "the-code")
 		if err == nil || !strings.Contains(err.Error(), "status 502") {
 			t.Errorf("%s: got %v", provider, err)
 		}
@@ -306,7 +313,7 @@ func TestAFailedIdentityCallFailsTheSignIn(t *testing.T) {
 	fake.failPath = "/user/emails"
 	svc, _ := newService(t, fake, configured())
 	state := start(t, svc, fake, "github", "")
-	if _, _, err := svc.Finish(context.Background(), "github", state, state, "the-code"); err == nil || errors.Is(err, ErrEmailNotVerified) {
+	if _, _, _, err := svc.Finish(context.Background(), "github", state, state, "the-code"); err == nil || errors.Is(err, ErrEmailNotVerified) {
 		t.Fatalf("emails call failed: got %v", err)
 	}
 }
@@ -326,7 +333,7 @@ func TestStartFailsWhenTheStateCannotBeSaved(t *testing.T) {
 	fake := newFakeProvider(t)
 	svc, states := newService(t, fake, configured())
 	states.saveErr = errors.New("db down")
-	if _, _, err := svc.Start(context.Background(), "google", ""); err == nil {
+	if _, _, err := svc.Start(context.Background(), "google", "", SurfaceStudio); err == nil {
 		t.Fatal("a sign-in started without a saved state")
 	}
 }
@@ -338,7 +345,7 @@ func TestAProviderDisabledMidSignInRefusesTheCallback(t *testing.T) {
 	svc, _ := newService(t, fake, secrets)
 	state := start(t, svc, fake, "google", "")
 	secrets["oauth/studio/google"]["enabled"] = "false"
-	if _, _, err := svc.Finish(context.Background(), "google", state, state, "the-code"); !errors.Is(err, ErrProviderNotConfigured) {
+	if _, _, _, err := svc.Finish(context.Background(), "google", state, state, "the-code"); !errors.Is(err, ErrProviderNotConfigured) {
 		t.Fatalf("got %v", err)
 	}
 }

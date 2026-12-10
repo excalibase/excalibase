@@ -28,6 +28,21 @@ var (
 	ErrProviderNotConfigured = errors.New("sign-in provider is not configured")
 	ErrStateInvalid          = errors.New("sign-in state is invalid or has expired")
 	ErrEmailNotVerified      = errors.New("the provider has not verified this email address")
+	// ErrSurfaceNotConfigured is a sign-in for a host that is not an allowed finish host.
+	ErrSurfaceNotConfigured = errors.New("sign-in is not available on this host")
+	// ErrAdminGitHubNotConfigured is GitHub sign-in on the admin host without its own OAuth app:
+	// GitHub allows one callback per app, so the Studio app cannot serve it.
+	ErrAdminGitHubNotConfigured = errors.New("GitHub sign-in on the admin host needs its own GitHub OAuth app")
+)
+
+// Surface is the host a sign-in finishes on. It is one of the two constants
+// below, chosen by the server from the host the sign-in started on and kept in
+// the stored state; nothing the browser sends names it.
+type Surface string
+
+const (
+	SurfaceStudio Surface = "studio"
+	SurfaceAdmin  Surface = "admin"
 )
 
 // Identity is a provider account with a provider-verified email.
@@ -55,10 +70,23 @@ type Service struct {
 	secrets      secretReader
 	states       StateStore
 	callbackBase string
-	http         *http.Client
-	now          func() time.Time
+	// adminBase and adminGitHub serve sign-in on the admin host (EXC-987); empty when it has none.
+	adminBase   string
+	adminGitHub oauthClient
+	http        *http.Client
+	now         func() time.Time
 	// ActivityWindowDays is how far back public events count as activity (EXC-899).
 	ActivityWindowDays int
+}
+
+type oauthClient struct{ id, secret string }
+
+// ConfigureAdmin lets sign-in finish on the admin host. Google reuses the vault
+// client with a second redirect URI; GitHub needs the admin host's own OAuth app.
+// An empty base turns the admin host off again.
+func (s *Service) ConfigureAdmin(base, githubClientID, githubClientSecret string) {
+	s.adminBase = strings.TrimRight(base, "/")
+	s.adminGitHub = oauthClient{id: githubClientID, secret: githubClientSecret}
 }
 
 // New builds the sign-in service. Client ids and secrets are read from the
@@ -75,14 +103,17 @@ func New(providers []Provider, secrets secretReader, states StateStore, callback
 	return s
 }
 
-// Configured lists the providers that have credentials, in offer order.
-func (s *Service) Configured() []string {
+// Configured lists the providers that can sign in on Studio's own host, in offer order.
+func (s *Service) Configured() []string { return s.ConfiguredOn(SurfaceStudio) }
+
+// ConfiguredOn lists the providers that can sign in on a surface, in offer order.
+func (s *Service) ConfiguredOn(surface Surface) []string {
 	if s == nil {
 		return []string{}
 	}
 	names := []string{}
 	for _, name := range s.order {
-		if _, err := s.config(name); err == nil {
+		if _, err := s.config(name, surface); err == nil {
 			names = append(names, name)
 		}
 	}
@@ -91,8 +122,8 @@ func (s *Service) Configured() []string {
 
 // Start records a fresh state and PKCE verifier and returns the provider URL
 // to send the browser to, and the state to bind to the browser.
-func (s *Service) Start(ctx context.Context, provider, inviteHash string) (string, string, error) {
-	cfg, err := s.config(provider)
+func (s *Service) Start(ctx context.Context, provider, inviteHash string, surface Surface) (string, string, error) {
+	cfg, err := s.config(provider, surface)
 	if err != nil {
 		return "", "", err
 	}
@@ -101,7 +132,7 @@ func (s *Service) Start(ctx context.Context, provider, inviteHash string) (strin
 		return "", "", err
 	}
 	verifier := oauth2.GenerateVerifier()
-	record := domain.OAuthState{Provider: provider, CodeVerifier: verifier, InviteHash: inviteHash}
+	record := domain.OAuthState{Provider: provider, CodeVerifier: verifier, InviteHash: inviteHash, Surface: string(surface)}
 	if err := s.states.SaveOAuthState(ctx, hashState(state), record, s.now().Add(stateTTL)); err != nil {
 		return "", "", fmt.Errorf("save sign-in state: %w", err)
 	}
@@ -110,53 +141,99 @@ func (s *Service) Start(ctx context.Context, provider, inviteHash string) (strin
 
 // Finish checks the callback's state against the browser's, exchanges the
 // code with the recorded verifier and returns the provider-verified identity
-// plus the invite the sign-in started from.
-func (s *Service) Finish(ctx context.Context, provider, queryState, browserState, code string) (Identity, string, error) {
+// plus the invite the sign-in started from and the surface it finishes on.
+func (s *Service) Finish(ctx context.Context, provider, queryState, browserState, code string) (Identity, string, Surface, error) {
 	if queryState == "" || subtle.ConstantTimeCompare([]byte(queryState), []byte(browserState)) != 1 {
-		return Identity{}, "", ErrStateInvalid
+		return Identity{}, "", "", ErrStateInvalid
 	}
 	record, err := s.states.ConsumeOAuthState(ctx, hashState(queryState), s.now())
 	if err != nil {
-		return Identity{}, "", ErrStateInvalid
+		return Identity{}, "", "", ErrStateInvalid
 	}
 	if record.Provider != provider || record.Purpose != "" {
-		return Identity{}, "", ErrStateInvalid
+		return Identity{}, "", "", ErrStateInvalid
 	}
-	cfg, err := s.config(provider)
+	surface := Surface(record.Surface)
+	if surface != SurfaceStudio && surface != SurfaceAdmin {
+		return Identity{}, "", "", ErrStateInvalid
+	}
+	cfg, err := s.config(provider, surface)
 	if err != nil {
-		return Identity{}, "", err
+		return Identity{}, "", "", err
 	}
 	token, err := cfg.Exchange(context.WithValue(ctx, oauth2.HTTPClient, s.http), code, oauth2.VerifierOption(record.CodeVerifier))
 	if err != nil {
-		return Identity{}, "", fmt.Errorf("exchange the authorization code: %w", err)
+		return Identity{}, "", "", fmt.Errorf("exchange the authorization code: %w", err)
 	}
 	p := s.providers[provider]
 	identity, err := p.identify(ctx, s.http, p.Endpoints.APIBase, token.AccessToken)
 	if err != nil {
-		return Identity{}, "", err
+		return Identity{}, "", "", err
 	}
-	return identity, record.InviteHash, nil
+	return identity, record.InviteHash, surface, nil
 }
 
-func (s *Service) config(provider string) (*oauth2.Config, error) {
+func (s *Service) config(provider string, surface Surface) (*oauth2.Config, error) {
 	p, ok := s.providers[provider]
 	if !ok {
 		return nil, ErrUnknownProvider
 	}
+	base, err := s.baseFor(surface)
+	if err != nil {
+		return nil, err
+	}
+	client, err := s.clientFor(provider, surface)
+	if err != nil {
+		return nil, err
+	}
+	return &oauth2.Config{
+		ClientID:     client.id,
+		ClientSecret: client.secret,
+		Endpoint:     oauth2.Endpoint{AuthURL: p.Endpoints.AuthURL, TokenURL: p.Endpoints.TokenURL},
+		RedirectURL:  CallbackURL(base, provider),
+		Scopes:       p.Scopes,
+	}, nil
+}
+
+func (s *Service) baseFor(surface Surface) (string, error) {
+	switch {
+	case surface == SurfaceStudio:
+		return s.callbackBase, nil
+	case surface == SurfaceAdmin && s.adminBase != "":
+		return s.adminBase, nil
+	default:
+		return "", ErrSurfaceNotConfigured
+	}
+}
+
+// clientFor is the OAuth client a provider uses on a surface: the vault's, except GitHub on the admin host.
+func (s *Service) clientFor(provider string, surface Surface) (oauthClient, error) {
+	if surface == SurfaceAdmin && provider == githubProvider {
+		if !s.enabledInVault(provider) {
+			return oauthClient{}, ErrProviderNotConfigured
+		}
+		if s.adminGitHub.id == "" || s.adminGitHub.secret == "" {
+			return oauthClient{}, ErrAdminGitHubNotConfigured
+		}
+		return s.adminGitHub, nil
+	}
 	if s.secrets == nil {
-		return nil, ErrProviderNotConfigured
+		return oauthClient{}, ErrProviderNotConfigured
 	}
 	creds, err := s.secrets.Get(SecretPath(provider))
 	if err != nil || creds[FieldEnabled] != "true" || creds[FieldClientID] == "" || creds[FieldClientSecret] == "" {
-		return nil, ErrProviderNotConfigured
+		return oauthClient{}, ErrProviderNotConfigured
 	}
-	return &oauth2.Config{
-		ClientID:     creds[FieldClientID],
-		ClientSecret: creds[FieldClientSecret],
-		Endpoint:     oauth2.Endpoint{AuthURL: p.Endpoints.AuthURL, TokenURL: p.Endpoints.TokenURL},
-		RedirectURL:  CallbackURL(s.callbackBase, provider),
-		Scopes:       p.Scopes,
-	}, nil
+	return oauthClient{id: creds[FieldClientID], secret: creds[FieldClientSecret]}, nil
+}
+
+// enabledInVault is the platform admins' on/off switch for a provider, which holds on every surface.
+func (s *Service) enabledInVault(provider string) bool {
+	if s.secrets == nil {
+		return false
+	}
+	creds, err := s.secrets.Get(SecretPath(provider))
+	return err == nil && creds[FieldEnabled] == "true"
 }
 
 // Vault layout of a provider's settings, read on every sign-in so a change

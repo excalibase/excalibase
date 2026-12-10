@@ -90,3 +90,40 @@ func TestAdminOriginIsDerivedFromTheHost(t *testing.T) {
 		t.Fatalf("no host must trust no origin, got %q", got)
 	}
 }
+
+// EXC-987: GitHub allows one callback per OAuth app, so the admin host's GitHub sign-in is its own app.
+func TestCheckAdminHost_AdminGitHubApp(t *testing.T) {
+	host := AppConfig{AppTmpPercent: 25, AdminHost: "admin.excalibase.io"}
+	for name, tc := range map[string]struct {
+		id, secret string
+		withHost   bool
+		ok         bool
+	}{
+		"none":                {withHost: true, ok: true},
+		"none, no host":       {ok: true},
+		"both with a host":    {id: "id", secret: "secret", withHost: true, ok: true},
+		"id without secret":   {id: "id", withHost: true},
+		"secret without id":   {secret: "secret", withHost: true},
+		"both without a host": {id: "id", secret: "secret"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := AppConfig{AppTmpPercent: 25}
+			if tc.withHost {
+				cfg = host
+			}
+			cfg.AdminGitHub = AdminGitHubApp{ClientID: tc.id, ClientSecret: tc.secret}
+			if err := cfg.CheckAdminHost(); (err == nil) != tc.ok {
+				t.Fatalf("err = %v, want ok=%v", err, tc.ok)
+			}
+		})
+	}
+}
+
+func TestLoadReadsTheAdminGitHubApp(t *testing.T) {
+	t.Setenv("ADMIN_GITHUB_CLIENT_ID", " admin-id ")
+	t.Setenv("ADMIN_GITHUB_CLIENT_SECRET", " admin-secret ")
+	cfg := Load()
+	if cfg.AdminGitHub != (AdminGitHubApp{ClientID: "admin-id", ClientSecret: "admin-secret"}) {
+		t.Fatalf("got %q / secret set %v", cfg.AdminGitHub.ClientID, cfg.AdminGitHub.ClientSecret != "")
+	}
+}

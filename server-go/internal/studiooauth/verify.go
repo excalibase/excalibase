@@ -31,7 +31,7 @@ func IsVerifyState(state string) bool { return strings.HasPrefix(state, verifySt
 // StartVerify sends a signed-in account to GitHub to prove its GitHub account.
 // It returns the URL to send the browser to and the state to bind to it.
 func (s *Service) StartVerify(ctx context.Context, userID string) (string, string, error) {
-	cfg, err := s.config(githubProvider)
+	cfg, err := s.config(githubProvider, SurfaceStudio)
 	if err != nil {
 		return "", "", err
 	}
@@ -41,7 +41,7 @@ func (s *Service) StartVerify(ctx context.Context, userID string) (string, strin
 	}
 	state := verifyStatePrefix + token
 	verifier := oauth2.GenerateVerifier()
-	record := domain.OAuthState{Provider: githubProvider, CodeVerifier: verifier, Purpose: PurposeVerify, UserID: userID}
+	record := domain.OAuthState{Provider: githubProvider, CodeVerifier: verifier, Purpose: PurposeVerify, UserID: userID, Surface: string(SurfaceStudio)}
 	if err := s.states.SaveOAuthState(ctx, hashState(state), record, s.now().Add(stateTTL)); err != nil {
 		return "", "", fmt.Errorf("save verification state: %w", err)
 	}
@@ -65,7 +65,7 @@ func (s *Service) FinishVerify(ctx context.Context, queryState, browserState, co
 	if err != nil || record.Provider != githubProvider || record.Purpose != PurposeVerify || record.UserID == "" {
 		return Verification{}, ErrStateInvalid
 	}
-	cfg, err := s.config(githubProvider)
+	cfg, err := s.config(githubProvider, SurfaceStudio)
 	if err != nil {
 		return Verification{}, err
 	}

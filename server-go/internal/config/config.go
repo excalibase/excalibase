@@ -72,16 +72,15 @@ type AppConfig struct {
 	DeploymentMode              string // "selfhosted" (default) or "cloud"
 	PublicBaseURL               string // base URL for function invoke + SDK snippets, e.g. https://api.excalibase.io
 	MCPDataPlaneURL             string // where test_api_request reaches the data plane; empty turns it off
-	// AdminHost is the hostname the operator console is served at (EXC-757):
-	// /api/admin answers there and nowhere else. When the Access team and AUD
-	// are set too, every request on that host must carry a valid Cloudflare
-	// Access assertion, so a forged Host header sent straight to the origin
-	// gets nothing.
+	// AdminHost is the hostname the operator console is served at (EXC-757): /api/admin answers there
+	// and nowhere else. With the Access team and AUD set too, every request on that host must carry a
+	// valid Cloudflare Access assertion, so a forged Host header sent straight to the origin gets nothing.
 	AdminHost string
 	// TriageOwnerRefKey keys the owner reference the abuse triage agent reads (EXC-756); required while behaviour review is on.
 	TriageOwnerRefKey     string
 	AdminAccessTeamDomain string
 	AdminAccessAud        string
+	AdminGitHub           AdminGitHubApp
 	StudioURL             string // Studio origin that emailed verification and reset links open
 	// InsecureCookies (STUDIO_INSECURE_COOKIES=true) drops the __Host- prefix and Secure flag
 	// from Studio's cookies so a plain-http install on a LAN address can sign in. Never on https.
@@ -702,6 +701,7 @@ func load() AppConfig {
 		TriageOwnerRefKey:              strings.TrimSpace(os.Getenv("TRIAGE_OWNER_REF_KEY")),
 		AdminAccessTeamDomain:          strings.ToLower(strings.TrimSpace(os.Getenv("ADMIN_ACCESS_TEAM_DOMAIN"))),
 		AdminAccessAud:                 strings.TrimSpace(os.Getenv("ADMIN_ACCESS_AUD")),
+		AdminGitHub:                    loadAdminGitHub(),
 		InsecureCookies:                os.Getenv("STUDIO_INSECURE_COOKIES") == "true",
 		StudioURL:                      strings.TrimRight(strings.TrimSpace(os.Getenv("STUDIO_URL")), "/"),
 		SigningKeyAccessTTL:            time.Duration(max(60, envInt("SIGNING_KEY_ACCESS_TTL_SECONDS", 3600))) * time.Second,
@@ -987,7 +987,7 @@ func (c AppConfig) CheckAdminHost() error {
 	if c.AdminAccessTeamDomain != "" && c.AdminHost == "" {
 		return errors.New("ADMIN_ACCESS_TEAM_DOMAIN needs ADMIN_HOST: there is no admin host to put behind Access")
 	}
-	return nil
+	return c.AdminGitHub.check(c.AdminHost)
 }
 
 // AdminConsoleDisabled is whether the operator console is off: a cloud install

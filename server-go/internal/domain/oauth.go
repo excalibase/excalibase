@@ -11,4 +11,6 @@ type OAuthState struct {
 	Purpose string
 	// UserID is the signed-in account a verification started from.
 	UserID string
+	// Surface is the host the sign-in finishes on, fixed when it starts: "studio" or "admin".
+	Surface string
 }
