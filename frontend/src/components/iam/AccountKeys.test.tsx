@@ -11,9 +11,13 @@ const KEYS_URL = '/orgs/o1/iam/service-accounts/sa1/keys/';
 const SECRET = 'fake-secret-0000';
 const key = { keyId: 'key-one', serviceAccountId: 'sa1', name: 'deploy', status: 'active', expiresAt: '2027-01-01T00:00:00Z', createdAt: '2026-12-01T00:00:00Z' };
 
+const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+const cacheHoldsSecret = () => client.getMutationCache().getAll().some((m) => JSON.stringify(m.state.data ?? null).includes(SECRET));
+
 function renderKeys() {
+  client.clear();
   return render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })}>
+    <QueryClientProvider client={client}>
       <AccountKeys orgId="o1" accountId="sa1" />
     </QueryClientProvider>,
   );
@@ -53,11 +57,13 @@ describe('AccountKeys', () => {
     expect(notice).toHaveTextContent(SECRET);
     expect(notice).toHaveTextContent('key-two');
     expect(notice).toHaveTextContent(/will not be shown again/i);
+    expect(cacheHoldsSecret()).toBe(false);
     // The list refreshed behind it and holds no secret.
     await waitFor(() => expect(screen.getAllByTestId('account-key')).toHaveLength(2));
     expect(within(screen.getAllByTestId('account-key')[1]).queryByText(SECRET)).not.toBeInTheDocument();
     await u.click(within(notice).getByRole('button', { name: /i have saved it/i }));
     expect(screen.queryByTestId('new-service-key')).not.toBeInTheDocument();
+    expect(cacheHoldsSecret()).toBe(false);
     expect(document.body.textContent).not.toContain(SECRET);
   });
 

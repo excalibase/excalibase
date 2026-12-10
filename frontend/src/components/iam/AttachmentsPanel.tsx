@@ -6,6 +6,7 @@ import type { Attachment, AttachmentChange, Policy } from '../../api/iam';
 
 const FIELD = 'px-2 py-1.5 bg-bg-secondary border border-border-primary rounded text-xs text-text-primary';
 const ALL_SCOPE = '*';
+const PROJECT_PREFIX = 'project/';
 
 interface Props {
   readonly queryKey: readonly unknown[];
@@ -13,6 +14,12 @@ interface Props {
   readonly load: () => Promise<Attachment[]>;
   readonly attach: (change: AttachmentChange) => Promise<void>;
   readonly detach: (change: AttachmentChange) => Promise<void>;
+}
+
+// The server takes a scope as "*" or "project/{id}"; a bare id is refused.
+function projectScope(id: string): string {
+  const bare = id.trim();
+  return bare.startsWith(PROJECT_PREFIX) ? bare : `${PROJECT_PREFIX}${bare}`;
 }
 
 function scopeText(scope: string): string {
@@ -41,7 +48,7 @@ export function AttachmentsPanel({ queryKey, policies, load, attach, detach }: P
 
   const nameOf = (id: string) => policies.find((p) => p.id === id)?.name ?? id;
   const chosen = policy || policies[0]?.id || '';
-  const scope = wholeOrg ? ALL_SCOPE : projectId.trim();
+  const scope = wholeOrg ? ALL_SCOPE : projectId.trim() && projectScope(projectId);
 
   return (
     <div className="space-y-3" data-testid="attachments">

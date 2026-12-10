@@ -12,7 +12,7 @@ function day(iso: string): string {
   return new Date(iso).toLocaleDateString();
 }
 
-// One account's keys. A created key's secret is kept in this component's state until it is closed.
+// One account's keys. A created key's secret is kept in this component's state until it is closed, and never in a cache.
 export function AccountKeys({ orgId, accountId }: Readonly<{ orgId: string; accountId: string }>) {
   const client = useQueryClient();
   const key = ['iam-account-keys', orgId, accountId];
@@ -24,9 +24,11 @@ export function AccountKeys({ orgId, accountId }: Readonly<{ orgId: string; acco
 
   const refresh = () => client.invalidateQueries({ queryKey: key });
   const mint = useMutation({
-    mutationFn: () => createAccountKey(orgId, accountId, { name: name.trim() || undefined, expiresInDays: days }),
-    onSuccess: (made) => {
-      setCreated(made);
+    // The secret goes to component state here and the mutation returns nothing, so the mutation cache never holds it.
+    mutationFn: async () => {
+      setCreated(await createAccountKey(orgId, accountId, { name: name.trim() || undefined, expiresInDays: days }));
+    },
+    onSuccess: () => {
       setName('');
       return refresh();
     },

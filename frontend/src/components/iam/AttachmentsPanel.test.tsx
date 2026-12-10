@@ -9,6 +9,9 @@ const policies = [
   { id: 'Viewer', name: 'Viewer', managed: true },
   { id: 'pol-1', name: 'deployers', managed: false },
 ] as Policy[];
+// The scope grammar the server enforces (normaliseScope in server-go/internal/handler/iam_resources.go): "*", or
+// "project/" and one project id. A bare id is a 400.
+const serverTakesScope = (scope: string) => scope === '*' || /^project\/[^/]+$/.test(scope);
 const held: Attachment[] = [{ policy: 'Viewer', managed: true, scope: '*', denyBearing: false }];
 
 function setup(overrides: Partial<Parameters<typeof AttachmentsPanel>[0]> = {}) {
@@ -53,7 +56,18 @@ describe('AttachmentsPanel', () => {
     await u.selectOptions(screen.getByLabelText('Scope'), 'project');
     await u.type(screen.getByLabelText('Project id'), 'prj-abc');
     await u.click(screen.getByRole('button', { name: 'Attach' }));
-    await waitFor(() => expect(attach).toHaveBeenCalledWith({ policy: 'Viewer', scope: 'prj-abc' }));
+    await waitFor(() => expect(attach).toHaveBeenCalledWith({ policy: 'Viewer', scope: 'project/prj-abc' }));
+    expect(serverTakesScope(attach.mock.calls[0][0].scope)).toBe(true);
+  });
+
+  test('a project id typed with its project/ prefix is not prefixed twice', async () => {
+    const u = userEvent.setup();
+    const { attach } = setup();
+    await screen.findByTestId('held-row');
+    await u.selectOptions(screen.getByLabelText('Scope'), 'project');
+    await u.type(screen.getByLabelText('Project id'), ' project/prj-abc ');
+    await u.click(screen.getByRole('button', { name: 'Attach' }));
+    await waitFor(() => expect(attach).toHaveBeenCalledWith({ policy: 'Viewer', scope: 'project/prj-abc' }));
   });
 
   test('a project scope with no id is not sent', async () => {
