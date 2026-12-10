@@ -72,6 +72,9 @@ func (s *Store) editPolicyOnce(ctx context.Context, change storage.PolicyChange,
 		if err := updateJudgedPolicy(ctx, tx, change, encoded); err != nil {
 			return err
 		}
+		if err := revokeKeysBeyondMakers(ctx, tx, change.OrgID, seen.people); err != nil {
+			return err
+		}
 		edited, err = scanPolicy(tx.QueryRowContext(ctx, getPolicySQL, change.PolicyID, change.OrgID))
 		return err
 	})

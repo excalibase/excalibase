@@ -192,6 +192,9 @@ func (s *Store) changeOrgMember(ctx context.Context, member storage.MemberChange
 	if err := change(tx); err != nil {
 		return err
 	}
+	if err := revokeKeysBeyondMakers(ctx, tx, member.OrgID, []string{member.UserID}); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 

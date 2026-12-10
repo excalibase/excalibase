@@ -141,7 +141,10 @@ func (s *Store) changePrincipal(ctx context.Context, change principalChange) err
 		if err := refuseGrant(locked.actor, change, have, attaching); err != nil {
 			return err
 		}
-		return writeAccess(ctx, tx, change.who, have, want)
+		if err := writeAccess(ctx, tx, change.who, have, want); err != nil {
+			return err
+		}
+		return revokeKeysBeyondMakers(ctx, tx, change.who.OrgID, []string{change.who.UserID})
 	})
 }
 

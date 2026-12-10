@@ -60,7 +60,7 @@ func newIsolationFixture(t *testing.T, customerName string) *isolationFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.CreateServiceAccountKey(ctx, storage.ServiceAccountKeyDraft{OrgID: isolationOrg, ServiceAccountID: account.ID,
+	if _, err := store.CreateServiceAccountKey(ctx, storage.ServiceAccountKeyDraft{OrgID: isolationOrg, ServiceAccountID: account.ID, CreatedBy: owner.ID,
 		KeyID: key.KeyID, SecretHash: auth.HashAccessKeySecret(key.Secret), ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
 		t.Fatal(err)
 	}

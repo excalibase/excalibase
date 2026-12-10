@@ -40,7 +40,7 @@ func (s *Store) CreateServiceAccountKey(ctx context.Context, draft storage.Servi
 // createKeyIn checks the draft and stores the key inside tx, which holds the key lock of its account.
 func (s *Store) createKeyIn(ctx context.Context, tx *sql.Tx, draft storage.ServiceAccountKeyDraft) (*domain.ServiceAccountKey, error) {
 	now := time.Now().UTC()
-	if !auth.ValidServiceAccountKeyID(draft.KeyID) || draft.SecretHash == "" {
+	if !auth.ValidServiceAccountKeyID(draft.KeyID) || draft.SecretHash == "" || draft.CreatedBy == "" {
 		return nil, storage.ErrServiceAccountKeyShape
 	}
 	if err := storage.CheckServiceAccountKeyExpiry(now, draft.ExpiresAt); err != nil {

@@ -26,6 +26,17 @@ func seedServiceAccount(t *testing.T, store *Store, orgID, name string) string {
 	return account.ID
 }
 
+// ownerOfAccount is the owner of the account's org, who makes the keys these tests store.
+func ownerOfAccount(t *testing.T, store *Store, accountID string) string {
+	t.Helper()
+	var owner string
+	err := store.db.QueryRow(`SELECT o.owner_id FROM service_accounts a JOIN orgs o ON o.id = a.org_id WHERE a.id = $1`, accountID).Scan(&owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return owner
+}
+
 // seedKey stores a key for the account and returns what a caller would present.
 func seedKey(t *testing.T, store *Store, orgID, accountID string, expires time.Time) (auth.ServiceAccountKey, error) {
 	t.Helper()
@@ -34,7 +45,7 @@ func seedKey(t *testing.T, store *Store, orgID, accountID string, expires time.T
 		t.Fatal(err)
 	}
 	_, err = store.CreateServiceAccountKey(context.Background(), storage.ServiceAccountKeyDraft{
-		OrgID: orgID, ServiceAccountID: accountID, KeyID: key.KeyID,
+		OrgID: orgID, ServiceAccountID: accountID, KeyID: key.KeyID, CreatedBy: ownerOfAccount(t, store, accountID),
 		SecretHash: auth.HashAccessKeySecret(key.Secret), ExpiresAt: expires,
 	})
 	return key, err
@@ -104,7 +115,7 @@ func TestServiceAccountKeyLifecycle(t *testing.T) {
 		t.Fatalf("a key that is already expired: %v", err)
 	}
 	if _, err := store.CreateServiceAccountKey(ctx, storage.ServiceAccountKeyDraft{OrgID: "org-k", ServiceAccountID: accountID,
-		KeyID: auth.AccessKeyPrefix + "AAAAAAAAAAAAAAAA", SecretHash: "x", ExpiresAt: inOneHour()}); !errors.Is(err, storage.ErrServiceAccountKeyShape) {
+		CreatedBy: ownerOfAccount(t, store, accountID), KeyID: auth.AccessKeyPrefix + "AAAAAAAAAAAAAAAA", SecretHash: "x", ExpiresAt: inOneHour()}); !errors.Is(err, storage.ErrServiceAccountKeyShape) {
 		t.Fatalf("an access key id in the service account table: %v", err)
 	}
 
