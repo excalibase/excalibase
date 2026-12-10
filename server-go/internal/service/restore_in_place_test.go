@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -379,5 +380,18 @@ func TestInPlaceRestore_AFailedCheckAfterTheSwapIsRolledBack(t *testing.T) {
 				t.Errorf("targets %v", w.targets)
 			}
 		})
+	}
+}
+
+// A purge that fails after the passwords are set back leaves the preview logins locked; the restore still finishes.
+func TestInPlaceRestore_AFailedPreviewLoginPurgeDoesNotRollTheRestoreBack(t *testing.T) {
+	w, restorer := newInPlaceWorld(t, inPlaceProject())
+	w.failOnce = map[string]error{"reapply-credentials": fmt.Errorf("%w: boom", ErrPreviewLoginPurge)}
+	if err := restorer.Restore(context.Background(), w, "proj-a", restoreAt()); err != nil {
+		t.Fatalf("Restore: %v", err)
+	}
+	want := []string{"replace", "reapply-credentials", "probe", "restart-replication", "announce", "observed:ACTIVE"}
+	if got := strings.Join(w.calls, ","); !strings.HasSuffix(got, strings.Join(want, ",")) {
+		t.Fatalf("calls: %v, want them to end with %v", w.calls, want)
 	}
 }
