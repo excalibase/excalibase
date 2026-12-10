@@ -259,7 +259,8 @@ func TestEveryActionNamedInTheDocExists(t *testing.T) {
 	}
 }
 
-func TestActionTablesEqualTheRegistry(t *testing.T) {
+// registryPolicies is the lowest policy that holds each action, from the registry and the route table.
+func registryPolicies() map[string]string {
 	names := map[string]string{"viewer": "ViewerAccess", "developer": "DeveloperAccess", "admin": "AdminAccess", "owner": "OwnerAccess"}
 	want := map[string]string{}
 	for _, action := range authz.All() {
@@ -269,6 +270,12 @@ func TestActionTablesEqualTheRegistry(t *testing.T) {
 		role, held := routepolicy.RoleFor(action)
 		want[string(action)] = map[bool]string{true: names[role], false: "none"}[held]
 	}
+	return want
+}
+
+// docPolicies is the lowest policy the page's action tables give each action.
+func docPolicies(t *testing.T) map[string]string {
+	t.Helper()
 	got := map[string]string{}
 	actions := section(t, readText(t, iamDocPath), "## Actions")
 	for _, part := range strings.Split(actions, "\n### ")[1:] {
@@ -282,6 +289,11 @@ func TestActionTablesEqualTheRegistry(t *testing.T) {
 			}
 		}
 	}
+	return got
+}
+
+func TestActionTablesEqualTheRegistry(t *testing.T) {
+	want, got := registryPolicies(), docPolicies(t)
 	for action, policy := range want {
 		if got[action] != policy {
 			t.Errorf("%s: docs say %q, the registry says %q", action, got[action], policy)
@@ -474,8 +486,9 @@ func docRoute(cell string) string {
 	return strings.NewReplacer("{orgId}", "org-a", "{accountId}", "sa-a", "{policyId}", "pol-a", "{keyId}", "EXSKkey").Replace(cell)
 }
 
-func TestDocToolTableEqualsTheIAMTools(t *testing.T) {
-	golden := goldenRoutes(t)
+// iamTools is what a connection is offered with FEATURE_IAM on, as the tool advertises it, and the catalogue's entry.
+func iamTools(t *testing.T) (map[string]*mcp.Tool, map[string]entry) {
+	t.Helper()
 	cs := sessionWith(t, newFakeRoutes(), &recordingAudit{}, writeCaller(), docIAMSettings())
 	offered, err := cs.ListTools(context.Background(), nil)
 	if err != nil {
@@ -485,33 +498,44 @@ func TestDocToolTableEqualsTheIAMTools(t *testing.T) {
 	for _, one := range offered.Tools {
 		advertised[one.Name] = one
 	}
-	tools := map[string]entry{}
+	entries := map[string]entry{}
 	for _, tool := range catalogue() {
 		if tool.feature == features.IAM {
-			tools[tool.name] = tool
+			entries[tool.name] = tool
 		}
 	}
+	return advertised, entries
+}
+
+// checkToolRow holds one row of the page's tool table to the route table and to the tool itself.
+func checkToolRow(t *testing.T, row []string, golden map[string]string, tool *mcp.Tool) {
+	t.Helper()
+	if golden[row[1]] != row[2] {
+		t.Errorf("%s: route %s has action %q in the route table, docs say %s", row[0], row[1], golden[row[1]], row[2])
+	}
+	asked, request := driveTool(t, tool)
+	if want := docRoute(row[1]); request != want {
+		t.Errorf("%s: docs say it calls %s, it called %s", row[0], want, request)
+	}
+	if asked != (row[3] == "yes") {
+		t.Errorf("%s: docs say asks first=%s, the tool asked=%v", row[0], row[3], asked)
+	}
+}
+
+func TestDocToolTableEqualsTheIAMTools(t *testing.T) {
+	golden := goldenRoutes(t)
+	advertised, tools := iamTools(t)
 	listed := map[string]bool{}
 	for _, row := range tableRows(section(t, readText(t, iamDocPath), "## MCP tools")) {
 		if row[0] == "Tool" || len(row) != 4 {
 			continue
 		}
 		listed[row[0]] = true
-		tool, known := tools[row[0]]
-		if !known {
+		if _, known := tools[row[0]]; !known {
 			t.Errorf("docs list the tool %s, which is not offered with FEATURE_IAM", row[0])
 			continue
 		}
-		if golden[row[1]] != row[2] {
-			t.Errorf("%s: route %s has action %q in the route table, docs say %s", row[0], row[1], golden[row[1]], row[2])
-		}
-		asked, request := driveTool(t, advertised[tool.name])
-		if want := docRoute(row[1]); request != want {
-			t.Errorf("%s: docs say it calls %s, it called %s", row[0], want, request)
-		}
-		if asked != (row[3] == "yes") {
-			t.Errorf("%s: docs say asks first=%s, the tool asked=%v", row[0], row[3], asked)
-		}
+		checkToolRow(t, row, golden, advertised[row[0]])
 	}
 	for name := range tools {
 		if !listed[name] {
