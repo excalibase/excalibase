@@ -8,6 +8,8 @@ export interface MaintenanceWindow {
   durationMinutes: number;
   // The shortest window the server accepts: a roll and its rollback must fit.
   minDurationMinutes?: number;
+  // True when the stored window is under the minimum, so no update can run in it.
+  windowTooShort?: boolean;
   autoMinorVersionUpgrade: boolean;
   // When the window next opens; absent while the updates are off.
   nextRunAt?: string;

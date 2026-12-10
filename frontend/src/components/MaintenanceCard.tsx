@@ -31,6 +31,7 @@ function NextRun({ at }: { readonly at: string }) {
 
 function Summary({ settings }: { readonly settings: MaintenanceWindow }) {
   const { day, time } = splitWindow(settings.window);
+  const tooShortToRun = !!settings.windowTooShort && settings.autoMinorVersionUpgrade;
   return (
     <div className="space-y-1 text-xs text-text-secondary">
       <p>
@@ -40,9 +41,14 @@ function Summary({ settings }: { readonly settings: MaintenanceWindow }) {
       <p>
         Window: <span className="text-text-primary font-medium">{capitalised(day)} {time} UTC for {settings.durationMinutes} minutes</span>
       </p>
+      {tooShortToRun && (
+        <p data-testid="maintenance-too-short" className="text-amber-500">
+          This window is too short to run an update. Lengthen it to at least {settings.minDurationMinutes ?? 1} minutes.
+        </p>
+      )}
       {settings.nextRunAt && settings.autoMinorVersionUpgrade
         ? <NextRun at={settings.nextRunAt} />
-        : <p>{noRunReason(settings.autoMinorVersionUpgrade)}</p>}
+        : !tooShortToRun && <p>{noRunReason(settings.autoMinorVersionUpgrade)}</p>}
       {settings.lastSkip && (
         <p>
           Last left alone: {settings.lastSkip.reason} ({new Date(settings.lastSkip.at).toLocaleDateString()}).

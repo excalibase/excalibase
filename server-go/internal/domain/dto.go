@@ -108,6 +108,8 @@ type MaintenanceWindowConfig struct {
 	NextRunAt *time.Time `json:"nextRunAt,omitempty"`
 	// MinDurationMinutes is the shortest window the server accepts; read only.
 	MinDurationMinutes int `json:"minDurationMinutes,omitempty"`
+	// WindowTooShort is set when the stored window is under the minimum; read only.
+	WindowTooShort bool `json:"windowTooShort,omitempty"`
 }
 
 type ProvisioningResponse struct {

@@ -1940,7 +1940,7 @@ compatibility floor (7.1), and refuses to start otherwise.
 - **Every Kubernetes install starts the maintenance updater.** Every existing Postgres database is opted in (a one-shot backfill, except databases whose owner chose), so each is rolled onto the newest patch image, with a rolling restart, in the next Sunday 02:00 UTC window unless its owner moved or switched off the window first.
 - **The crash guard starts.** An app that keeps crash-looping is scaled to zero.
 - **Setting either variable to `false` no longer does anything.** The server logs a WARN at boot for each one still set to `false`. To keep a database out of the updates, use `autoMinorVersionUpgrade: false` on its maintenance window.
-- A window must be at least 50 minutes long (a 30 minute roll, a 15 minute rollback and one 5 minute tick); shorter ones are refused with a 400. Windows already stored below that never ran and still do not.
+- A window must be at least 50 minutes long (a 30 minute roll, a 15 minute rollback and one 5 minute tick); shorter ones are refused with a 400. Windows already stored below that are kept as they are, and Studio tells the admin to lengthen them: one under 45 minutes never runs, one of 45 to 49 runs only when a tick lands in its first minutes, and neither shows a guaranteed next run. A save that keeps the old length gets a 400, so an owner who only wants to opt out must send a valid length too.
 
 Watcher image tag is hard-coded in the provisioner (because it's deployed lazily per project) — bump `excalibase-provisioning/server-go/internal/provisioner/postgresql.go` when releasing a new watcher.
 

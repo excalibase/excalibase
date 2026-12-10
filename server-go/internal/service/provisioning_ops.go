@@ -411,8 +411,10 @@ func (s *ProvisioningService) GetMaintenanceWindow(projectID string) (*domain.Ma
 	if slotErr == nil {
 		cfg.Window = fmt.Sprintf("%s %02d:%02d", strings.ToLower(slot.Weekday.String()), slot.Hour, slot.Minute)
 		cfg.DurationMinutes = int(slot.Duration / time.Minute)
-		if domain.UpdatesRun(inst) {
-			next := slot.NextStart(time.Now(), maintenanceBudget)
+		cfg.WindowTooShort = cfg.DurationMinutes < MinMaintenanceWindowMinutes
+		// A window shorter than a roll and its rollback never runs: no next run to promise.
+		if domain.UpdatesRun(inst) && slot.Duration >= maintenanceBudget {
+			next := s.nextMaintenanceRun(projectID, slot, time.Now())
 			cfg.NextRunAt = &next
 		}
 	}
@@ -424,6 +426,24 @@ func (s *ProvisioningService) GetMaintenanceWindow(projectID string) (*domain.Ma
 		cfg.LastSkip = skip
 	}
 	return cfg, nil
+}
+
+// nextMaintenanceRun is when the updates next act: the open window's start while
+// it is unserved, else the opening a week on once its run is done.
+func (s *ProvisioningService) nextMaintenanceRun(projectID string, slot domain.MaintenanceSlot, now time.Time) time.Time {
+	next := slot.NextStart(now, maintenanceBudget)
+	if s.maintenanceHistory == nil {
+		return next
+	}
+	latest, err := s.maintenanceHistory.MaintenanceUpdates(context.Background(), projectID, 1)
+	if err != nil {
+		log.Printf("maintenance %s: read history: %v", projectID, err)
+		return next
+	}
+	if len(latest) == 1 && latest[0].Window.Equal(next) {
+		return next.AddDate(0, 0, 7)
+	}
+	return next
 }
 
 // ErrProjectNotActive refuses a cluster change on a project that is not

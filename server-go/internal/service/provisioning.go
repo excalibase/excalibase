@@ -33,6 +33,8 @@ const warnPersistFmt = "WARN: failed to persist instance state: %v"
 type ProvisioningService struct {
 	// maintenanceSkips says why the weekly updates last left a database alone; nil shows nothing (EXC-751).
 	maintenanceSkips MaintenanceSkipReader
+	// maintenanceHistory tells which window was last served; nil treats none as served.
+	maintenanceHistory MaintenanceHistoryReader
 	// maintenanceChoices records that an owner chose whether to take part; nil records nothing (EXC-751).
 	maintenanceChoices MaintenanceChoiceRecorder
 	// projectCap is the plan budget's project count per plan (EXC-901); nil leaves the tier row's.
@@ -50,7 +52,7 @@ type ProvisioningService struct {
 	// gateway plugin; off unless the installation says so (EXC-394).
 	documentDBEnabled bool
 	// schemaAlerts records a platform schema the reconcile left for an operator (EXC-821); nil only logs.
-	schemaAlerts *AlertingService
+	schemaAlerts        *AlertingService
 	mysqlCreationClosed bool // no MySQL operator: new MySQL projects are refused, existing ones still looked after
 	// queryStats is the slowqueries feature: new MySQL projects are granted
 	// their digests at creation (EXC-654).

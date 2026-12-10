@@ -90,6 +90,15 @@ describe('MaintenanceCard', () => {
     );
   });
 
+  test('tells the admin to lengthen a stored window that is too short to run', async () => {
+    renderCard({ window: 'sunday 02:00', durationMinutes: 30, minDurationMinutes: 50, windowTooShort: true, autoMinorVersionUpgrade: true }, 'admin');
+    const card = await screen.findByTestId('maintenance-card');
+    await waitFor(() => expect(card).toHaveTextContent('Automatic minor updates are on'));
+    expect(card).toHaveTextContent('too short to run an update');
+    expect(card).toHaveTextContent('at least 50 minutes');
+    expect(card).not.toHaveTextContent('Next run');
+  });
+
   test('the length input takes its minimum from the server and blocks a shorter window', async () => {
     const user = userEvent.setup();
     renderCard({ ...windowAnswer, minDurationMinutes: 50 }, 'admin');
