@@ -397,8 +397,7 @@ func runServer(cfg config.AppConfig) {
 	}
 	replicas := startReplicaWatch(cfg.ProvisioningReplicas, sqlStore)
 	defer startStoppedProjectSweep(cfg, replicas.many, store, projectDB, deps.schemaHandler)()
-	stopDeletionSweep := startDeletionSweeper(cfg, sqlStore, provSvc, deps.backupHandler.Service())
-	defer stopDeletionSweep()
+	defer startDeletionSweeper(cfg, sqlStore, provSvc, deps.backupHandler.Service())()
 	defer startSSHKeySweeper(cfg, sqlStore, deps.emailSender)()
 	defer startSSHTunnelSweeper(cfg, sqlStore, deps.sshBastion.service)()
 	// A retry that keeps failing is handed to the platform admins (EXC-873).
