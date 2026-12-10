@@ -42,6 +42,8 @@ type ProvisioningHandler struct {
 	orgStore  storage.OrgStore
 	pauseSvc  *service.PauseService // optional; nil → /pause + /resume return 503
 	instances storage.InstanceStore
+	// homes says which container holds each database, for a list the policies filter; nil refuses such a list.
+	homes DatabaseHomes
 	// activity supplies lastSeenAt for GET / list; nil → field omitted.
 	activity storage.ProjectActivityStore
 	// suspendedOrgs names the orgs whose owner is suspended (EXC-757); nil → no marker.
@@ -68,7 +70,8 @@ type ProvisioningHandler struct {
 }
 
 func NewProvisioningHandler(svc *service.ProvisioningService, orgStore storage.OrgStore) *ProvisioningHandler {
-	return &ProvisioningHandler{svc: svc, orgStore: orgStore}
+	homes, _ := orgStore.(DatabaseHomes) // the platform store is also the read of where each database lives
+	return &ProvisioningHandler{svc: svc, orgStore: orgStore, homes: homes}
 }
 
 // SetPauseService wires the pause/resume backend. Wired post-construction
@@ -290,13 +293,10 @@ func (h *ProvisioningHandler) ListInstances(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	orgIDs := orgIDsOf(r.Context(), h.orgStore, user.ID)
-
-	var filtered []*domain.DatabaseInstance
-	for _, inst := range allInstances {
-		if orgIDs[inst.OrgID] {
-			filtered = append(filtered, inst)
-		}
+	filtered, err := h.visibleInstances(r.Context(), user.ID, allInstances)
+	if err != nil {
+		writeListError(w, err, http.StatusInternalServerError, "failed to list projects")
+		return
 	}
 	if filtered == nil {
 		filtered = []*domain.DatabaseInstance{}

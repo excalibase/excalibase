@@ -24,6 +24,13 @@ type CrashStopMail struct {
 	from      string
 	fromName  string
 	studioURL string
+	owners    *membership.OwnerPolicy
+}
+
+// WithOwnerPolicy makes the mail go to the holders of the owner-level policy while the policies decide.
+func (m *CrashStopMail) WithOwnerPolicy(policy *membership.OwnerPolicy) *CrashStopMail {
+	m.owners = policy
+	return m
 }
 
 func NewCrashStopMail(members OrgMemberLister, sender email.Sender, from, fromName, studioURL string) *CrashStopMail {
@@ -33,12 +40,11 @@ func NewCrashStopMail(members OrgMemberLister, sender email.Sender, from, fromNa
 func (m *CrashStopMail) AppStopped(ctx context.Context, inst *domain.DatabaseInstance, app *apphost.App, suspension *apphost.Suspension) {
 	ctx, cancel := context.WithTimeout(ctx, adminMailTimeout)
 	defer cancel()
-	members, err := membership.Members(ctx, m.members, inst.OrgID)
+	owners, err := membership.OwnerRecipients(ctx, m.members, inst.OrgID, m.owners)
 	if err != nil {
 		log.Printf("crash stop mail: list owners of org %s: %v", inst.OrgID, err)
 		return
 	}
-	owners := membership.OwnerAddresses(members)
 	if len(owners) == 0 {
 		log.Printf("crash stop mail: org %s has no owner with an address", inst.OrgID)
 		return

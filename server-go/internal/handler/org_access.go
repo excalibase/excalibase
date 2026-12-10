@@ -21,17 +21,6 @@ func mayInOrg(ctx context.Context, members orgMemberLookup, orgID, userID string
 	return true, found.Holds(action)
 }
 
-// orgIDsOf is the set of orgs the user belongs to. A failed lookup is an empty
-// set, so a list filtered by it shows nothing rather than everything.
-func orgIDsOf(ctx context.Context, src membership.OrgLister, userID string) map[string]bool {
-	orgs, _ := membership.OrgsOf(ctx, src, userID)
-	ids := make(map[string]bool, len(orgs))
-	for _, org := range orgs {
-		ids[org.ID] = true
-	}
-	return ids
-}
-
 // mayCreateInOrg answers and returns false unless the person may do the creating action in the org: 503 when the
 // policies decide and cannot be read, 403 when they may not.
 func mayCreateInOrg(w http.ResponseWriter, r *http.Request, members orgMemberLookup, orgID, userID string, action authz.Action) bool {

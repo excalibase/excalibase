@@ -29,6 +29,13 @@ type CodeLoadStopMail struct {
 	studioURL string
 	enabled   func(context.Context) bool
 	contact   *SuspensionMail
+	policy    *membership.OwnerPolicy
+}
+
+// WithOwnerPolicy makes the mail go to the holders of the owner-level policy while the policies decide.
+func (m *CodeLoadStopMail) WithOwnerPolicy(policy *membership.OwnerPolicy) *CodeLoadStopMail {
+	m.policy = policy
+	return m
 }
 
 func NewCodeLoadStopMail(members OrgMemberLister, orgs ProjectOrgs, sender email.Sender, cfg SuspensionMailConfig, studioURL string, enabled func(context.Context) bool) *CodeLoadStopMail {
@@ -67,12 +74,12 @@ func (m *CodeLoadStopMail) AppStoppedForCode(ctx context.Context, app *apphost.A
 }
 
 func (m *CodeLoadStopMail) owners(ctx context.Context, orgID string) []string {
-	members, err := membership.Members(ctx, m.members, orgID)
+	owners, err := membership.OwnerRecipients(ctx, m.members, orgID, m.policy)
 	if err != nil {
 		log.Printf("code-load stop mail: list owners of org %s: %v", orgID, err)
 		return nil
 	}
-	return membership.OwnerAddresses(members)
+	return owners
 }
 
 func (m *CodeLoadStopMail) body(app *apphost.App, project string, variables []string) string {

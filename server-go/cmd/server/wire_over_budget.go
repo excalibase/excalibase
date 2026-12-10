@@ -39,7 +39,7 @@ func wireOverBudgetMail(cfg config.AppConfig, sqlStore storage.PlatformStore, ga
 	if !ok || gate == nil {
 		return
 	}
-	if hook := overBudgetHook(cfg, creditAudience{store: pgstore.NewCreditNoticeStore(pg)}, pgstore.NewOverBudgetMailStore(pg), mail); hook != nil {
+	if hook := overBudgetHook(cfg, creditAudience{store: pgstore.NewCreditNoticeStore(pg).WithPolicyAudience(policiesDecide(cfg))}, pgstore.NewOverBudgetMailStore(pg), mail); hook != nil {
 		gate.SetRefusalHook(hook)
 	}
 }

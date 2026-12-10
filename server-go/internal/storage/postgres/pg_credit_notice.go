@@ -17,7 +17,8 @@ import (
 // CreditNoticeStore is the sent-log behind the mails about credit running out (EXC-866 C.6).
 // It satisfies creditnotice.Store.
 type CreditNoticeStore struct {
-	db *sql.DB
+	db        *sql.DB
+	enforcing func(context.Context) bool
 }
 
 var _ creditnotice.Store = (*CreditNoticeStore)(nil)
@@ -31,6 +32,18 @@ func (n *CreditNoticeStore) Now(ctx context.Context) (time.Time, error) {
 	return now.UTC(), err
 }
 
+// WithPolicyAudience makes the audience follow the policies while enforcing says they decide: the people who
+// hold the owner or admin managed policy org-wide, instead of the owner and admin rows. enforcing is read on
+// each use, since a notice is sent with no request to say so.
+func (n *CreditNoticeStore) WithPolicyAudience(enforcing func(context.Context) bool) *CreditNoticeStore {
+	n.enforcing = enforcing
+	return n
+}
+
+func (n *CreditNoticeStore) byPolicy(ctx context.Context) bool {
+	return n.enforcing != nil && n.enforcing(ctx)
+}
+
 // Audience is the org's name and the addresses of its owner and admins: only people whose email is
 // verified and whose account is active. A developer or viewer is never told, nor is anyone of another org.
 func (n *CreditNoticeStore) Audience(ctx context.Context, orgID string) (creditnotice.Audience, error) {
@@ -38,13 +51,7 @@ func (n *CreditNoticeStore) Audience(ctx context.Context, orgID string) (creditn
 	if err := n.db.QueryRowContext(ctx, `SELECT name FROM orgs WHERE id = $1`, orgID).Scan(&audience.OrgName); err != nil {
 		return audience, err
 	}
-	rows, err := n.db.QueryContext(ctx, `
-		SELECT DISTINCT u.email
-		FROM orgs o
-		JOIN users u ON u.id = o.owner_id
-		          OR u.id IN (SELECT m.user_id FROM org_members m WHERE m.org_id = o.id AND m.role = ANY($2))
-		WHERE o.id = $1 AND u.active AND u.email_verified_at IS NOT NULL AND position('@' in u.email) > 1
-		ORDER BY u.email`, orgID, pq.Array(audienceRoles))
+	rows, err := n.audienceRows(ctx, orgID)
 	if err != nil {
 		return audience, err
 	}
@@ -59,12 +66,43 @@ func (n *CreditNoticeStore) Audience(ctx context.Context, orgID string) (creditn
 	return audience, rows.Err()
 }
 
+func (n *CreditNoticeStore) audienceRows(ctx context.Context, orgID string) (*sql.Rows, error) {
+	if n.byPolicy(ctx) {
+		return n.db.QueryContext(ctx, `
+		SELECT DISTINCT u.email
+		FROM users u
+		WHERE u.id IN (SELECT a.user_id FROM iam_attachments a WHERE a.org_id = $1 AND a.scope = '*' AND a.managed_policy = ANY($2))
+		  AND u.active AND u.email_verified_at IS NOT NULL AND position('@' in u.email) > 1
+		ORDER BY u.email`, orgID, pq.Array(audiencePolicies))
+	}
+	return n.db.QueryContext(ctx, `
+		SELECT DISTINCT u.email
+		FROM orgs o
+		JOIN users u ON u.id = o.owner_id
+		          OR u.id IN (SELECT m.user_id FROM org_members m WHERE m.org_id = o.id AND m.role = ANY($2))
+		WHERE o.id = $1 AND u.active AND u.email_verified_at IS NOT NULL AND position('@' in u.email) > 1
+		ORDER BY u.email`, orgID, pq.Array(audienceRoles))
+}
+
 var audienceRoles = []string{domain.OrgRoleOwner, domain.OrgRoleAdmin}
+
+// audiencePolicies are the managed policies of the owner and admin roles.
+var audiencePolicies = []string{"OwnerAccess", "AdminAccess"}
 
 // CanReceive re-checks one recipient at send time: a person demoted, removed or deactivated since the
 // event was recorded is no longer mailed.
 func (n *CreditNoticeStore) CanReceive(ctx context.Context, orgID, recipient string) (bool, error) {
 	var can bool
+	if n.byPolicy(ctx) {
+		err := n.db.QueryRowContext(ctx, `
+		SELECT EXISTS (
+			SELECT 1
+			FROM users u
+			WHERE u.id IN (SELECT a.user_id FROM iam_attachments a WHERE a.org_id = $1 AND a.scope = '*' AND a.managed_policy = ANY($2))
+			  AND u.active AND u.email_verified_at IS NOT NULL AND position('@' in u.email) > 1
+			  AND u.email = $3)`, orgID, pq.Array(audiencePolicies), recipient).Scan(&can)
+		return can, err
+	}
 	err := n.db.QueryRowContext(ctx, `
 		SELECT EXISTS (
 			SELECT 1

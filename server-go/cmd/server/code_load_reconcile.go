@@ -71,5 +71,5 @@ func codeLoadStopNotifier(cfg config.AppConfig, deps codeLoadReconcileDeps) serv
 		From: cfg.EmailFromAddress, FromName: cfg.EmailFromName, SupportEmail: cfg.SupportEmail,
 	}, cfg.StudioURL, func(ctx context.Context) bool {
 		return features.Enabled(ctx, cfg.Features(), features.SuspensionEmails)
-	})
+	}).WithOwnerPolicy(ownerPolicyOf(cfg, deps.sqlStore))
 }

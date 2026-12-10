@@ -58,6 +58,19 @@ func (c Checker) ForProject(_ context.Context, userID, _ string) policyctx.Stand
 // ForOrg implements policyctx.Checker.
 func (c Checker) ForOrg(_ context.Context, userID, _ string) policyctx.Standing { return c[userID] }
 
+// standingList answers a list by one person's fixed standing, for any org.
+type standingList struct{ standing Standing }
+
+func (l standingList) Allows(_, _, _ string, action authz.Action) bool { return l.standing.May(action) }
+
+// ForList implements policyctx.ListChecker: the person's standing answers for every org and project.
+func (c Checker) ForList(_ context.Context, userID string, _ []string) (policyctx.ProjectList, error) {
+	if standing := c[userID]; standing.Err != nil {
+		return nil, standing.Err
+	}
+	return standingList{c[userID]}, nil
+}
+
 // On returns ctx carrying the checker, as the gate does while the flag is on, and marked decided
 // as it does for a request it allowed.
 func (c Checker) On(ctx context.Context) context.Context {

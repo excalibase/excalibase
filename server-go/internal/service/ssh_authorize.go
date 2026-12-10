@@ -9,6 +9,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/authz"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/iam/membership"
 )
 
@@ -76,6 +77,30 @@ type SSHAuthorizer struct {
 	bans     ProjectBans
 	dbSuffix string
 	now      func() time.Time
+	policy   SSHPolicy
+	flags    features.Flags
+}
+
+// SSHPolicy is the person's policies, for a decision made with no request to carry them.
+type SSHPolicy interface {
+	// Enforcing is whether the policies decide instead of the role.
+	Enforcing(ctx context.Context) bool
+	// ProjectAllows is whether the person's policies allow the action on the project, in either spelling of
+	// its id. A read that failed is an error, never a no.
+	ProjectAllows(ctx context.Context, userID, projectID string, action authz.Action) (bool, error)
+}
+
+// WithPolicy makes an open follow the person's policies while they decide. A nil policy leaves the role alone.
+func (a *SSHAuthorizer) WithPolicy(policy SSHPolicy) *SSHAuthorizer {
+	a.policy = policy
+	return a
+}
+
+// WithFlags tells the authorizer whether FEATURE_IAMENFORCE is on. With it on and no policy set, every open is
+// refused, so a wiring that forgot WithPolicy never falls back to the role.
+func (a *SSHAuthorizer) WithFlags(flags features.Flags) *SSHAuthorizer {
+	a.flags = flags
+	return a
 }
 
 // NewSSHAuthorizer refuses to be built without a way to read state or bans:
@@ -86,6 +111,8 @@ func NewSSHAuthorizer(facts SSHTunnelFacts, bans ProjectBans, dbSuffix string) (
 	}
 	return &SSHAuthorizer{facts: facts, bans: bans, dbSuffix: dbSuffix, now: time.Now}, nil
 }
+
+var errNoSSHPolicy = errors.New("policies decide but the authorizer has no policy source")
 
 // sshRefusal is a reason on its way out of a check; "" means the check passed.
 type sshRefusal = domain.SSHDenyReason
@@ -154,12 +181,8 @@ func (a *SSHAuthorizer) memberTarget(ctx context.Context, userID string, req SSH
 	if inst == nil || inst.ProjectID != selector.ProjectID {
 		return nil, domain.SSHDenyNoSuchTarget
 	}
-	role, err := a.facts.MemberRole(ctx, userID, inst)
-	if err != nil {
-		return nil, unreadable("role", err)
-	}
-	if !mayOpenSSHTunnel(role) {
-		return nil, domain.SSHDenyForbidden
+	if refusal := a.mayOpen(ctx, userID, inst); refusal != sshPassed {
+		return nil, refusal
 	}
 	suspended, err := a.facts.OrgSuspended(ctx, inst.OrgID)
 	if err != nil {
@@ -169,6 +192,33 @@ func (a *SSHAuthorizer) memberTarget(ctx context.Context, userID string, req SSH
 		return nil, domain.SSHDenyForbidden
 	}
 	return inst, sshPassed
+}
+
+// mayOpen is whether the user may open a tunnel to the database: by their policies while those decide, and by
+// the role they hold in its org otherwise.
+func (a *SSHAuthorizer) mayOpen(ctx context.Context, userID string, inst *domain.DatabaseInstance) sshRefusal {
+	flagOn := a.flags != nil && features.Enabled(ctx, a.flags, features.IAMEnforce)
+	if flagOn && a.policy == nil {
+		return unreadable("policy", errNoSSHPolicy)
+	}
+	if a.policy != nil && a.policy.Enforcing(ctx) {
+		allowed, err := a.policy.ProjectAllows(ctx, userID, inst.ProjectID, authz.DatabaseOpenSSHTunnel)
+		switch {
+		case err != nil:
+			return unreadable("policy", err)
+		case !allowed:
+			return domain.SSHDenyForbidden
+		}
+		return sshPassed
+	}
+	role, err := a.facts.MemberRole(ctx, userID, inst)
+	if err != nil {
+		return unreadable("role", err)
+	}
+	if !mayOpenSSHTunnel(role) {
+		return domain.SSHDenyForbidden
+	}
+	return sshPassed
 }
 
 // mayOpenSSHTunnel answers the tunnel action for the role the user holds in

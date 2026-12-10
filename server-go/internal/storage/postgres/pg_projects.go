@@ -80,6 +80,26 @@ func (s *Store) ProjectsOfOrg(ctx context.Context, orgID string) ([]domain.Proje
 	return projects, rows.Err()
 }
 
+// DatabaseHomes maps every database to the container that holds it and the org it is in, in one read, for a list
+// decided by the container of each item.
+func (s *Store) DatabaseHomes(ctx context.Context) (map[string]storage.DatabaseHome, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT project_id, container_id, org_id FROM database_instances WHERE container_id IS NOT NULL`)
+	if err != nil {
+		return nil, fmt.Errorf("read the containers of the databases: %w", err)
+	}
+	defer rows.Close()
+	homes := map[string]storage.DatabaseHome{}
+	for rows.Next() {
+		var databaseID string
+		var home storage.DatabaseHome
+		if err := rows.Scan(&databaseID, &home.ContainerID, &home.OrgID); err != nil {
+			return nil, fmt.Errorf("read the containers of the databases: %w", err)
+		}
+		homes[databaseID] = home
+	}
+	return homes, rows.Err()
+}
+
 // DatabasesInProject counts the database rows that point at a container.
 func (s *Store) DatabasesInProject(ctx context.Context, projectID string) (int, error) {
 	var count int
@@ -424,3 +444,5 @@ func (s *Store) ContainerHoldsReplica(ctx context.Context, containerID string) (
 }
 
 var _ storage.ContainerReplicaChecker = (*Store)(nil)
+
+var _ storage.DatabaseHomeReader = (*Store)(nil)
