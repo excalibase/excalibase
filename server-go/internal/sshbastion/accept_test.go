@@ -111,7 +111,8 @@ func TestConnectionsBeyondThePendingHandshakeCapAreClosed(t *testing.T) {
 	_ = pending.Close()
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		if err := h.handshakeWithin(t, h.clientConfig()); err != nil && strings.Contains(err.Error(), "unable to authenticate") {
+		err := h.handshakeWithin(t, h.clientConfig())
+		if err != nil && strings.Contains(err.Error(), "unable to authenticate") {
 			return
 		}
 		time.Sleep(20 * time.Millisecond)
