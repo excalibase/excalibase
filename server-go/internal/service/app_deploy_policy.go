@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -114,10 +115,13 @@ func (s *AppDeployService) describePreDeploy(run *apphost.PreDeployRun, result k
 
 // secretValues are the values that live in the env Secret: what a command must not echo into a report.
 func secretValues(workload *k8s.AppWorkload) []string {
-	if workload == nil || workload.EnvSecret == nil {
+	if workload == nil {
 		return nil
 	}
-	values := make([]string, 0, len(workload.EnvSecret.Data))
+	values := slices.Clone(workload.SharedValues)
+	if workload.EnvSecret == nil {
+		return values
+	}
 	for _, value := range workload.EnvSecret.Data {
 		values = append(values, string(value))
 	}

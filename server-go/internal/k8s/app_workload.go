@@ -77,6 +77,9 @@ type AppWorkload struct {
 	// EnvSecret holds every secret and credential value the container reads,
 	// referenced from the Deployment by key; nil when the app has none.
 	EnvSecret *corev1.Secret
+	// SharedValues are the project's shared values the env expanded, each once: what a report must scrub
+	// even where a command prints one alone, not inside the longer variable it was part of.
+	SharedValues []string
 	// PullSecret authenticates the image pull; nil for a public image.
 	PullSecret   *corev1.Secret
 	EgressPolicy *unstructured.Unstructured
@@ -245,7 +248,7 @@ func RenderAppWorkload(namespace string, app *apphost.App, resolver Resolver, op
 		Deployment: deployment, EnvSecret: envSecret, PullSecret: pullSecret, EgressPolicy: policy, FencePolicy: fence,
 		Service: route.service, Ingress: route.ingress, IngressPolicy: route.policy, Internal: app.Internal, Disk: disk,
 		HostCertificate: route.certificate, AcmeSolverPolicy: route.solverPolicy, dropHostCertificate: route.dropCertificate,
-		Limits: opts.Limits,
+		Limits: opts.Limits, SharedValues: envRenderer.sharedValues,
 	}, nil
 }
 
@@ -349,6 +352,8 @@ type envRenderer struct {
 	resolver   Resolver
 	secretName string
 	secretData map[string][]byte
+	// sharedValues are the distinct shared values expanded so far.
+	sharedValues []string
 }
 
 func newEnvRenderer(app *apphost.App, resolver Resolver) *envRenderer {
@@ -448,7 +453,11 @@ func (r *envRenderer) expandShared(name, value string) (string, error) {
 		return "", fmt.Errorf("%w: %q uses a shared variable and no resolver was given", ErrRenderApp, name)
 	}
 	expanded, err := apphost.ExpandShared(value, func(shared string) (string, error) {
-		return r.resolver.ResolveShared(r.app.ProjectID, shared)
+		resolved, err := r.resolver.ResolveShared(r.app.ProjectID, shared)
+		if err == nil && resolved != "" && !slices.Contains(r.sharedValues, resolved) {
+			r.sharedValues = append(r.sharedValues, resolved)
+		}
+		return resolved, err
 	})
 	if err != nil {
 		return "", fmt.Errorf("%w: variable %q: %w", ErrRenderApp, name, err)

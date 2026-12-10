@@ -2,6 +2,7 @@ package k8s
 
 import (
 	"errors"
+	"sort"
 	"strings"
 	"testing"
 
@@ -150,5 +151,19 @@ func TestRenderAppWorkloadNeverGivesAPreviewAProductionSharedValue(t *testing.T)
 		if len(resolver.asked) != 0 {
 			t.Errorf("%s: a preview read shared variables: %v", name, resolver.asked)
 		}
+	}
+}
+
+func TestRenderAppWorkloadListsEachResolvedSharedValueForScrubbing(t *testing.T) {
+	resolver := newSharedResolver(map[string]string{"DB_PASS": "p4ss", "REGION": "eu"})
+	app := sharedApp(
+		apphost.EnvVar{Name: "URL", Kind: apphost.KindLiteral, Value: literal("postgres://u:${{shared.DB_PASS}}@h/${{shared.REGION}}")},
+		apphost.EnvVar{Name: "PASS", Kind: apphost.KindLiteral, Value: literal("${{shared.DB_PASS}}")},
+	)
+	workload := mustRender(t, app, resolver)
+	got := append([]string(nil), workload.SharedValues...)
+	sort.Strings(got)
+	if strings.Join(got, ",") != "eu,p4ss" {
+		t.Errorf("SharedValues = %v, want each distinct resolved value once", got)
 	}
 }
