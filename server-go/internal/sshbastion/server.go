@@ -17,7 +17,12 @@ const (
 	defaultHandshakeTimeout = 10 * time.Second
 	defaultAuthorizeTimeout = 5 * time.Second
 	defaultDialTimeout      = 10 * time.Second
-	maxLogFieldRunes        = 64
+	// Each pending handshake holds a file descriptor for up to the handshake
+	// timeout; the cap keeps unauthenticated clients from exhausting them.
+	defaultMaxPendingHandshakes = 1024
+	minAcceptBackoff            = 5 * time.Millisecond
+	maxAcceptBackoff            = time.Second
+	maxLogFieldRunes            = 64
 
 	logKeyID     = "key_id"
 	logSessionID = "session_id"
@@ -43,6 +48,8 @@ type Config struct {
 	AuthorizeTimeout time.Duration
 	DialTimeout      time.Duration
 	Logger           *slog.Logger
+	// MaxPendingHandshakes caps connections that have not finished logging in.
+	MaxPendingHandshakes int
 }
 
 // Server is the bastion: public-key login, direct-tcpip forwards, nothing else.
@@ -55,6 +62,7 @@ type Server struct {
 	handshakeTimeout time.Duration
 	authorizeTimeout time.Duration
 	dialTimeout      time.Duration
+	pending          chan struct{}
 
 	refusedChannels atomic.Int64
 	refusedRequests atomic.Int64
@@ -84,6 +92,7 @@ func New(cfg Config) (*Server, error) {
 		handshakeTimeout: orDefault(cfg.HandshakeTimeout, defaultHandshakeTimeout),
 		authorizeTimeout: orDefault(cfg.AuthorizeTimeout, defaultAuthorizeTimeout),
 		dialTimeout:      orDefault(cfg.DialTimeout, defaultDialTimeout),
+		pending:          make(chan struct{}, orDefaultCount(cfg.MaxPendingHandshakes, defaultMaxPendingHandshakes)),
 	}
 	if s.logger == nil {
 		s.logger = slog.New(slog.DiscardHandler)
@@ -99,27 +108,76 @@ func orDefault(value, fallback time.Duration) time.Duration {
 	return value
 }
 
+func orDefaultCount(value, fallback int) int {
+	if value <= 0 {
+		return fallback
+	}
+	return value
+}
+
 // Stats reads the refusal counts.
 func (s *Server) Stats() Stats {
 	return Stats{RefusedChannels: s.refusedChannels.Load(), RefusedRequests: s.refusedRequests.Load()}
 }
 
 // Serve accepts on ln until ctx ends (then it returns nil after every
-// connection has closed) or ln fails.
+// connection has closed) or ln is closed. Any other accept error, such as
+// running out of file descriptors, is retried after a growing pause.
 func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 	stop := context.AfterFunc(ctx, func() { _ = ln.Close() })
 	defer stop()
 	var conns sync.WaitGroup
 	defer conns.Wait()
+	backoff := time.Duration(0)
 	for {
 		conn, err := ln.Accept()
-		if err != nil {
-			if ctx.Err() != nil {
-				return nil
-			}
+		if err == nil {
+			backoff = 0
+			s.admit(ctx, &conns, conn)
+			continue
+		}
+		if ctx.Err() != nil {
+			return nil
+		}
+		if errors.Is(err, net.ErrClosed) {
 			return err
 		}
+		backoff = nextBackoff(backoff)
+		s.logger.Warn("accept failed, retrying", "error", err.Error(), "backoff", backoff.String())
+		if !sleepCtx(ctx, backoff) {
+			return nil
+		}
+	}
+}
+
+// admit serves conn when a pending-handshake slot is free and drops it
+// otherwise.
+func (s *Server) admit(ctx context.Context, conns *sync.WaitGroup, conn net.Conn) {
+	select {
+	case s.pending <- struct{}{}:
 		conns.Go(func() { s.serveConn(ctx, conn) })
+	default:
+		s.logger.Warn("too many pending handshakes, connection dropped", "client_ip", clientIP(conn.RemoteAddr()))
+		_ = conn.Close()
+	}
+}
+
+func nextBackoff(previous time.Duration) time.Duration {
+	if previous == 0 {
+		return minAcceptBackoff
+	}
+	return min(previous*2, maxAcceptBackoff)
+}
+
+// sleepCtx waits d and reports false when ctx ended first.
+func sleepCtx(ctx context.Context, d time.Duration) bool {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return true
+	case <-ctx.Done():
+		return false
 	}
 }
 
@@ -130,6 +188,7 @@ func (s *Server) serveConn(ctx context.Context, conn net.Conn) {
 
 	_ = conn.SetDeadline(time.Now().Add(s.handshakeTimeout))
 	sconn, chans, reqs, err := ssh.NewServerConn(conn, s.config)
+	<-s.pending
 	if err != nil {
 		s.logger.Debug("handshake failed", "client_ip", clientIP(conn.RemoteAddr()))
 		return
