@@ -14,6 +14,9 @@ import (
 // project another pod paused or is deleting.
 const stoppedProjectSweepInterval = 10 * time.Second
 
+// stoppedProjectReadTimeout bounds one project's status read.
+var stoppedProjectReadTimeout = 3 * time.Second
+
 // connectionHolder is what keeps connections to project databases.
 type connectionHolder interface {
 	HeldProjects() []string
@@ -38,7 +41,7 @@ func startStoppedProjectSweep(cfg config.AppConfig, instances storage.InstanceSt
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				dropStoppedProjects(instances, holders)
+				dropStoppedProjects(ctx, instances, holders)
 			}
 		}
 	}()
@@ -46,14 +49,16 @@ func startStoppedProjectSweep(cfg config.AppConfig, instances storage.InstanceSt
 }
 
 // dropStoppedProjects passes each held project's current status to its holder,
-// which closes what it holds for one that is paused or going away.
-func dropStoppedProjects(instances storage.InstanceStore, holders []connectionHolder) {
+// which closes what it holds for one that is paused or going away. A project
+// whose status cannot be read keeps its connections until the next sweep, and
+// never holds up the projects after it.
+func dropStoppedProjects(ctx context.Context, instances storage.InstanceStore, holders []connectionHolder) {
 	for _, holder := range holders {
 		for _, projectID := range holder.HeldProjects() {
-			inst, err := instances.FindByProjectID(projectID)
+			inst, err := readProjectStatus(ctx, instances, projectID)
 			if err != nil {
 				log.Printf("WARN: stopped-project sweep: read %s: %v", projectID, err)
-				return
+				continue
 			}
 			status := string(domain.StatusDeleting)
 			if inst != nil {
@@ -62,4 +67,18 @@ func dropStoppedProjects(instances storage.InstanceStore, holders []connectionHo
 			holder.ProjectStatusChanged(projectID, status)
 		}
 	}
+}
+
+// readProjectStatus reads the project's row, bounded so a connection that stops
+// answering cannot stall the sweep.
+func readProjectStatus(ctx context.Context, instances storage.InstanceStore, projectID string) (*domain.DatabaseInstance, error) {
+	finder, ok := instances.(interface {
+		FindByProjectIDContext(ctx context.Context, projectID string) (*domain.DatabaseInstance, error)
+	})
+	if !ok {
+		return instances.FindByProjectID(projectID)
+	}
+	readCtx, cancel := context.WithTimeout(ctx, stoppedProjectReadTimeout)
+	defer cancel()
+	return finder.FindByProjectIDContext(readCtx, projectID)
 }

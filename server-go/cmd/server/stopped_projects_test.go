@@ -1,9 +1,11 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -24,7 +26,7 @@ func TestDropStoppedProjectsTellsEveryHolderTheStoredStatus(t *testing.T) {
 	instances.Items["paused"] = &domain.DatabaseInstance{ProjectID: "paused", Status: string(domain.StatusPaused)}
 	pools := &fakeHolder{held: []string{"paused", "gone"}, told: map[string]string{}}
 	browser := &fakeHolder{held: []string{"paused"}, told: map[string]string{}}
-	dropStoppedProjects(instances, []connectionHolder{pools, browser})
+	dropStoppedProjects(context.Background(), instances, []connectionHolder{pools, browser})
 	if pools.told["paused"] != string(domain.StatusPaused) || pools.told["gone"] != string(domain.StatusDeleting) {
 		t.Errorf("pools told %v", pools.told)
 	}
@@ -41,9 +43,47 @@ func (unreadableInstances) FindByProjectID(string) (*domain.DatabaseInstance, er
 
 func TestDropStoppedProjectsKeepsConnectionsWhenTheStatusCannotBeRead(t *testing.T) {
 	holder := &fakeHolder{held: []string{"p1"}, told: map[string]string{}}
-	dropStoppedProjects(unreadableInstances{fakestore.NewInstances()}, []connectionHolder{holder})
+	dropStoppedProjects(context.Background(), unreadableInstances{fakestore.NewInstances()}, []connectionHolder{holder})
 	if len(holder.told) != 0 {
 		t.Fatalf("told %v on an unreadable status", holder.told)
+	}
+}
+
+// stuckInstances never answers for "stuck" and fails for "broken".
+type stuckInstances struct{ *fakestore.Instances }
+
+func (s stuckInstances) FindByProjectIDContext(ctx context.Context, id string) (*domain.DatabaseInstance, error) {
+	switch id {
+	case "stuck":
+		<-ctx.Done()
+		return nil, ctx.Err()
+	case "broken":
+		return nil, errors.New("db down")
+	}
+	return s.FindByProjectID(id)
+}
+
+// EXC-916 review: a read that hangs or fails holds up neither the sweep nor the
+// projects after it.
+func TestDropStoppedProjectsGoesOnPastAReadThatHangsOrFails(t *testing.T) {
+	restore := stoppedProjectReadTimeout
+	stoppedProjectReadTimeout = 20 * time.Millisecond
+	t.Cleanup(func() { stoppedProjectReadTimeout = restore })
+	instances := stuckInstances{fakestore.NewInstances()}
+	instances.Items["paused"] = &domain.DatabaseInstance{ProjectID: "paused", Status: string(domain.StatusPaused)}
+	holder := &fakeHolder{held: []string{"stuck", "broken", "paused"}, told: map[string]string{}}
+	done := make(chan struct{})
+	go func() {
+		dropStoppedProjects(context.Background(), instances, []connectionHolder{holder})
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the sweep hung on a read that never answers")
+	}
+	if len(holder.told) != 1 || holder.told["paused"] != string(domain.StatusPaused) {
+		t.Fatalf("told %v, want only the paused project", holder.told)
 	}
 }
 
