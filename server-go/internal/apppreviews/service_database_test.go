@@ -99,12 +99,25 @@ func TestRemoveAllInProject_WithTheDatabaseStoppedStillSucceedsForEveryPreview(t
 	}
 }
 
-func TestRemoveAllOf_WithTheDatabaseStoppedStillRemovesTheApp(t *testing.T) {
+// An app delete keeps the database, so a login that cannot be dropped now has no later chance if its row goes with the
+// app: the delete is refused, the row stays, and the login is dropped once the database runs.
+func TestRemoveAllOf_WithTheDatabaseStoppedRefusesTheDeleteAndKeepsTheRow(t *testing.T) {
 	held := readyPreview()
 	store := &fakeStore{held: held, listed: []*Preview{held}}
-	service := serviceWithDatabase(store, &fakeApps{name: "web"}, &fakeTeardown{}, &fakeDatabase{revokeErr: ErrDatabaseUnreachable}, &fakeForgetter{})
+	database := &fakeDatabase{revokeErr: ErrDatabaseUnreachable}
+	service := serviceWithDatabase(store, &fakeApps{name: "web"}, &fakeTeardown{}, database, &fakeForgetter{})
+	if err := service.RemoveAllOf(context.Background(), testProject, testApp); !errors.Is(err, errLoginPending) {
+		t.Fatalf("an app delete with a login still to drop went on: %v", err)
+	}
+	if len(store.deleted) != 0 {
+		t.Fatalf("the row that remembers the login was deleted: %v", store.deleted)
+	}
+	database.revokeErr = nil
 	if err := service.RemoveAllOf(context.Background(), testProject, testApp); err != nil {
-		t.Fatalf("removing an app's previews failed on a stopped database: %v", err)
+		t.Fatalf("the delete after the database ran: %v", err)
+	}
+	if len(store.deleted) != 1 || fmt.Sprint(database.revoked) != "[pv1 pv1]" {
+		t.Fatalf("deleted %v, revoked %v", store.deleted, database.revoked)
 	}
 }
 

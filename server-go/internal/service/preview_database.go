@@ -34,8 +34,10 @@ type PreviewDatabase struct{ provisioning *ProvisioningService }
 
 var _ apppreviews.DatabaseAccess = (*PreviewDatabase)(nil)
 
-// NewPreviewDatabase serves previews' read-only logins from the provisioning service.
-func NewPreviewDatabase(provisioning *ProvisioningService) *PreviewDatabase {
+// NewPreviewDatabase serves previews' read-only logins from the provisioning service, which learns from the source
+// which previews are on record: a restore drops every other login.
+func NewPreviewDatabase(provisioning *ProvisioningService, source PreviewLoginSource) *PreviewDatabase {
+	provisioning.SetPreviewLogins(source)
 	return &PreviewDatabase{provisioning: provisioning}
 }
 

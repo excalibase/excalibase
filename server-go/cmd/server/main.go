@@ -996,7 +996,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		apps: appBuildArgs{internal: internalRegistry, registry: appRegistry, deploys: appDeploySvc,
 			apps: apphost.NewPostgresAppStore(sqlStore.DB()), limits: service.NewAppBuildLimits(service.NewOrgPlanTiers(store, sqlStore), provSvc),
 			platformDB: sqlStore.DB(), locks: innerLockOf(sqlStore), vault: vc, previews: appPreviewArgs{apps: apphost.NewPostgresAppStore(sqlStore.DB()),
-				limits: service.NewAppPreviewLimits(service.NewOrgPlanTiers(store, sqlStore), provSvc), database: service.NewPreviewDatabase(provSvc),
+				limits: service.NewAppPreviewLimits(service.NewOrgPlanTiers(store, sqlStore), provSvc), database: service.NewPreviewDatabase(provSvc, apppreviews.NewPostgresStore(sqlStore.DB())),
 				gate: newTrustGate(cfg, store, sqlStore), route: appPublicRoute(cfg), origins: projectCorsList(sqlStore),
 				leadership: service.NewLeadership(leaderLock(sqlStore, appPreviewSweepLockID)),
 				standing:   apppreviews.NewProjectStanding(newOrgGuard(store, sqlStore), store, containerFinderOf(sqlStore))}}})

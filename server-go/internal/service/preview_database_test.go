@@ -26,7 +26,7 @@ func previewDatabaseHarness(t *testing.T) (*rotationHarness, *PreviewDatabase) {
 		"host": "db.internal", "port": "5432", "database": "app",
 		"username": roleReader, "password": testutil.FixturePassword(roleReader),
 	}
-	return h, NewPreviewDatabase(h.svc)
+	return h, NewPreviewDatabase(h.svc, nil)
 }
 
 func TestPreviewDatabaseGrant_MakesALoginOfItsOwnAndReturnsItsURL(t *testing.T) {

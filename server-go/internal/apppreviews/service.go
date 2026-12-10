@@ -796,7 +796,7 @@ func (s *Service) RemoveAllOf(ctx context.Context, projectID, appID string) erro
 		return err
 	}
 	for _, preview := range previews {
-		if err := s.Remove(ctx, projectID, appID, preview.ID); err != nil && !errors.Is(err, ErrNotFound) {
+		if err := s.removeKeepingLogin(ctx, projectID, appID, preview.ID); err != nil && !errors.Is(err, ErrNotFound) {
 			return fmt.Errorf("remove the preview of pull request #%d: %w", preview.Number, err)
 		}
 	}

@@ -162,3 +162,60 @@ func TestReapplyCredentialsOnASingleHostRunsInTheProjectsContainer(t *testing.T)
 		assertSetsVerifierOf(t, engine.stdin[0], want, testutil.FixturePassword(want))
 	}
 }
+
+type fakePreviewLogins struct {
+	ids []string
+	err error
+}
+
+func (f fakePreviewLogins) PreviewIDs(context.Context, string) ([]string, error) { return f.ids, f.err }
+
+const (
+	livePreviewID = "0b7f2c1e-9a4d-4f6b-8c3a-1d2e3f4a5b6c"
+	liveRole      = "excalibase_preview_0b7f2c1e9a4d4f6b8c3a1d2e3f4a5b6c"
+)
+
+// EXC-660: a restore brings back the preview logins of its time; one with no live preview record is dropped before
+// the database is served, one with a record is kept.
+func TestReapplyCredentialsDropsPreviewLoginsWithNoLivePreview(t *testing.T) {
+	for name, tc := range map[string]struct {
+		source   PreviewLoginSource
+		wantKept bool
+	}{
+		"a live preview keeps its login": {fakePreviewLogins{ids: []string{livePreviewID}}, true},
+		"no previews keeps none":         {fakePreviewLogins{}, false},
+		"no source keeps none":           {nil, false},
+		"a failed read keeps none":       {fakePreviewLogins{err: errors.New("platform db down")}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newRotationHarness(t)
+			h.svc.SetPreviewLogins(tc.source)
+			inst, _ := h.store.FindByProjectID(rotProject)
+			if err := h.svc.ReapplyCredentials(context.Background(), inst); err != nil {
+				t.Fatalf("ReapplyCredentials: %v", err)
+			}
+			if len(h.kube.ExecStdin) != 1 {
+				t.Fatalf("one statement batch, got %d", len(h.kube.ExecStdin))
+			}
+			sql := h.kube.ExecStdin[0]
+			if !strings.Contains(sql, "excalibase_preview_purge") {
+				t.Fatal("the restore left preview logins alone")
+			}
+			if got := strings.Contains(sql, "'"+liveRole+"'"); got != tc.wantKept {
+				t.Errorf("live login named as kept = %v, want %v", got, tc.wantKept)
+			}
+		})
+	}
+}
+
+func TestProjectRoleSQL_DropsEveryPreviewLoginOfARestoredCopyOnly(t *testing.T) {
+	creds := projectRoleCredentials{authPassword: "a", appPassword: "b", watcherPassword: "c"}
+	restored := mustProjectRoleSQL(t, projectRoleSpec{databaseName: "app", adminUsername: "owner", restored: true}, creds, "pub")
+	if !strings.Contains(restored, "excalibase_preview_purge") {
+		t.Error("a copy restored from a backup keeps the source's preview logins")
+	}
+	fresh := mustProjectRoleSQL(t, projectRoleSpec{databaseName: "app", adminUsername: "owner"}, creds, "pub")
+	if strings.Contains(fresh, "excalibase_preview_purge") {
+		t.Error("a new project runs the purge")
+	}
+}

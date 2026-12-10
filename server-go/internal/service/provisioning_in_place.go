@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
+	"slices"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/pgroles"
@@ -88,14 +90,22 @@ func (s *ProvisioningService) ReapplyCredentials(ctx context.Context, inst *doma
 		return ErrCredentialRotationUnavailable
 	}
 	roles, err := s.filedPasswordRoles(inst.ProjectID)
-	if err != nil || len(roles) == 0 {
+	if err != nil {
 		return err
 	}
 	verifiers, err := roleVerifiers(roles)
 	if err != nil {
 		return err
 	}
-	statement := pgroles.PinnedSearchPath + pgroles.QuietSessionSQL() + BuildProjectRoleResetSQL(verifiers) + "\n"
+	purge, err := s.previewLoginPurgeSQL(ctx, inst.ProjectID)
+	if err != nil {
+		return err
+	}
+	statement := pgroles.PinnedSearchPath + pgroles.QuietSessionSQL() + purge
+	if len(roles) > 0 {
+		statement += BuildProjectRoleResetSQL(verifiers)
+	}
+	statement += "\n"
 	psql := []string{"psql", "-U", "postgres", "-q", "-v", "ON_ERROR_STOP=1", "-f", "-"}
 	switch {
 	case inst.DeploymentMode == domain.ModeDocker && s.dockerClient != nil:
@@ -154,4 +164,32 @@ func (s *ProvisioningService) HoldForMajorUpgrade(ctx context.Context, projectID
 		return nil, nil, fmt.Errorf("%w: %s", domain.ErrNoDatabase, projectID)
 	}
 	return inst, release, nil
+}
+
+// PreviewLoginSource answers the ids of the previews of a project that are on record (apppreviews.PostgresStore).
+type PreviewLoginSource interface {
+	PreviewIDs(ctx context.Context, projectID string) ([]string, error)
+}
+
+// SetPreviewLogins wires where a restore learns which preview logins have a preview behind them (EXC-660).
+func (s *ProvisioningService) SetPreviewLogins(source PreviewLoginSource) { s.previewLogins = source }
+
+// previewLoginPurgeSQL drops the preview logins a restored database brought back that no preview on record holds: a
+// login dropped when its preview went returns with a backup, and its password was in a pull request's code. A
+// preview that cannot be listed keeps nothing, so the next deploy of a live one makes its login again.
+func (s *ProvisioningService) previewLoginPurgeSQL(ctx context.Context, projectID string) (string, error) {
+	var keep []string
+	if s.previewLogins != nil {
+		ids, err := s.previewLogins.PreviewIDs(ctx, projectID)
+		if err != nil {
+			log.Printf("restore %s: list the previews that keep a database login: %v", projectID, err)
+		} else {
+			keep = ids
+		}
+		keep = slices.DeleteFunc(slices.Clone(keep), func(id string) bool {
+			_, err := pgroles.PreviewReaderRole(id)
+			return err != nil // no login was ever made under it
+		})
+	}
+	return pgroles.PreviewReaderPurgeSQL(keep)
 }

@@ -75,3 +75,31 @@ func TestReaderRoleSQLRefusesPreviewLoginsDDLToo(t *testing.T) {
 		t.Error("the DDL trigger does not cover preview logins, or a placeholder was left")
 	}
 }
+
+func TestPreviewReaderPurgeSQLDropsEveryPreviewLoginButTheKept(t *testing.T) {
+	sql, err := PreviewReaderPurgeSQL([]string{testPreviewID})
+	if err != nil {
+		t.Fatalf("PreviewReaderPurgeSQL: %v", err)
+	}
+	for _, want := range []string{"LIKE 'excalibase\\_preview\\_%'", "NOLOGIN", "pg_terminate_backend", "DROP OWNED BY", "DROP ROLE", "<> ALL"} {
+		if !strings.Contains(sql, want) {
+			t.Errorf("the purge SQL lacks %q", want)
+		}
+	}
+	if !strings.Contains(sql, "'excalibase_preview_0b7f2c1e9a4d4f6b8c3a1d2e3f4a5b6c'") {
+		t.Error("the kept login is not named")
+	}
+}
+
+func TestPreviewReaderPurgeSQLWithNoneKeptKeepsNothing(t *testing.T) {
+	sql, err := PreviewReaderPurgeSQL(nil)
+	if err != nil || !strings.Contains(sql, "ARRAY[]::text[]") {
+		t.Fatalf("sql %q, err %v", sql, err)
+	}
+}
+
+func TestPreviewReaderPurgeSQLRefusesAKeptIDThatIsNotAUUID(t *testing.T) {
+	if _, err := PreviewReaderPurgeSQL([]string{"x'; DROP ROLE postgres; --"}); err == nil {
+		t.Fatal("a bad id reached the SQL")
+	}
+}

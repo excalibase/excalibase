@@ -104,7 +104,6 @@ type ProvisioningService struct {
 	// backupCreds mints each Kubernetes project's temporary object-store
 	// credentials; the platform key itself never reaches a namespace.
 	backupCreds *BackupCredentialIssuer
-
 	// storageClasses decides which StorageClass a project's database runs
 	// on. Its zero value offers only the cluster's own default.
 	storageClasses config.StorageClassPolicy
@@ -120,7 +119,8 @@ type ProvisioningService struct {
 	// s3KeyPurger revokes a deleted project's S3 access keys (EXC-630).
 	s3KeyPurger ProjectS3KeyPurger
 	// siteRouter takes the project's sites offline while its deletion is pending.
-	siteRouter ProjectSiteRouter
+	siteRouter    ProjectSiteRouter
+	previewLogins PreviewLoginSource // the previews whose database login a restore keeps
 	// workloads stops a deleted project's apps and function runtime (EXC-567).
 	workloads ProjectWorkloadStopper
 	// workloadTeardown removes app workloads no namespace deletion takes (single host).

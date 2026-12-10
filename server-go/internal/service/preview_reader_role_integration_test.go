@@ -78,6 +78,7 @@ func previewReaderSuite(t *testing.T, image string) {
 	t.Run("plain writes are refused with read-only turned off, a SECURITY DEFINER function is the limit", c.plainWritesRefusedDefinerFunctionIsTheLimit)
 	t.Run("a registration after the preview exists keeps it refused DDL", c.reRegistrationKeepsDDLRefused)
 	t.Run("revoking ends its sessions and drops it, and the reader stays", c.revokeDropsIt)
+	t.Run("a purge after a restore drops the logins with no preview and keeps the rest", c.purgeKeepsOnlyLivePreviews)
 }
 
 const previewPassword = "Preview-Password-1"
@@ -251,5 +252,47 @@ func (c *previewReaderCase) plainWritesRefusedDefinerFunctionIsTheLimit(t *testi
 	}
 	if got := scanString(t, c.admin, "SELECT count(*)::text FROM public.ledger"); got != "1" {
 		t.Errorf("ledger rows %s", got)
+	}
+}
+
+func (c *previewReaderCase) purgeKeepsOnlyLivePreviews(t *testing.T) {
+	const keptID = "11111111-2222-4333-8444-555555555555"
+	keptRole, err := pgroles.PreviewReaderRole(keptID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, role := range []string{c.role, keptRole} {
+		(&previewReaderCase{pg: c.pg, role: role}).grant(t, "Preview-Password-3")
+	}
+	open := c.pg.connect(t, c.role, "Preview-Password-3")
+	if got := scanString(t, open, "SELECT 1::text"); got != "1" {
+		t.Fatal("the session did not open")
+	}
+	purge, err := pgroles.PreviewReaderPurgeSQL([]string{keptID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := runSuperuserRoleSQL(context.Background(), c.pg.execer(), "app", purge); err != nil {
+		t.Fatalf("purge: %v", err)
+	}
+	if _, err := open.Exec("SELECT 1"); err == nil {
+		t.Error("a session of a purged login survived")
+	}
+	if got := scanString(t, c.admin, "SELECT count(*)::text FROM pg_roles WHERE rolname = '"+c.role+"'"); got != "0" {
+		t.Error("the login with no preview is still there")
+	}
+	if got := scanString(t, c.pg.connect(t, keptRole, "Preview-Password-3"), "SELECT name FROM public.teams"); got != "Leeds" {
+		t.Errorf("the kept login read %q", got)
+	}
+	reader := c.pg.connect(t, roleReader, readerPassword)
+	if got := scanString(t, reader, "SELECT name FROM public.teams"); got != "Leeds" {
+		t.Errorf("the reader read %q after the purge", got)
+	}
+	none, _ := pgroles.PreviewReaderPurgeSQL(nil)
+	if err := runSuperuserRoleSQL(context.Background(), c.pg.execer(), "app", none); err != nil {
+		t.Fatalf("purge all: %v", err)
+	}
+	if got := scanString(t, c.admin, "SELECT count(*)::text FROM pg_roles WHERE rolname LIKE 'excalibase\\_preview\\_%'"); got != "0" {
+		t.Errorf("%s preview logins left after a purge that keeps none", got)
 	}
 }

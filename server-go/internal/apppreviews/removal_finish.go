@@ -3,6 +3,7 @@ package apppreviews
 import (
 	"context"
 	"errors"
+	"fmt"
 )
 
 // errLoginPending is a removal done but for the preview's database login, which a stopped database cannot drop: the
@@ -35,4 +36,24 @@ func (s *Service) finishRemoval(ctx context.Context, preview *Preview) error {
 		return err
 	}
 	return nil
+}
+
+// removeKeepingLogin is Remove for an app's delete: a login that a stopped database cannot drop is an error, not a
+// wait, because the app's row (and the preview's with it) goes next and the database stays.
+func (s *Service) removeKeepingLogin(ctx context.Context, projectID, appID, id string) error {
+	preview, err := s.store.Get(ctx, projectID, appID, id)
+	if err != nil {
+		return err
+	}
+	if preview == nil {
+		return ErrNotFound
+	}
+	if err := s.store.MarkRemoving(ctx, projectID, id); err != nil {
+		return err
+	}
+	err = s.finishRemoval(ctx, preview)
+	if errors.Is(err, errLoginPending) {
+		return fmt.Errorf("%w: start the project's database, then delete the app again", err)
+	}
+	return err
 }

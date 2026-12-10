@@ -160,3 +160,39 @@ func TestStore_ListProjectIsScopedToTheProject(t *testing.T) {
 		}
 	}
 }
+
+func TestStore_PreviewIDsAreTheProjectsOwnIncludingARemovalStillToFinish(t *testing.T) {
+	h := sitebuildstest.New(t, sitebuildstest.Options{AppsOn: true})
+	app, other := h.AddApp(h.Project), h.AddApp("proj-neighbour")
+	store := apppreviews.NewPostgresStore(h.SQL())
+	ctx := context.Background()
+	want := map[string]bool{}
+	for _, preview := range []*apppreviews.Preview{candidate(h.Project, app, 1), candidate(h.Project, app, 2), candidate("proj-neighbour", other, 1)} {
+		opened, err := store.Open(ctx, preview, 10, 100_000)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if preview.ProjectID == h.Project {
+			want[opened.ID] = true
+		}
+	}
+	if err := store.MarkRemoving(ctx, h.Project, firstKey(want)); err != nil {
+		t.Fatal(err)
+	}
+	ids, err := store.PreviewIDs(ctx, h.Project)
+	if err != nil || len(ids) != 2 {
+		t.Fatalf("ids %v, %v", ids, err)
+	}
+	for _, id := range ids {
+		if !want[id] {
+			t.Errorf("an id that is not this project's: %s", id)
+		}
+	}
+}
+
+func firstKey(set map[string]bool) string {
+	for key := range set {
+		return key
+	}
+	return ""
+}

@@ -67,6 +67,41 @@ $excalibase_preview_revoke$;
 `, "{{ROLE}}", textLiteral(role))
 }
 
+// PreviewReaderPurgeSQL ends every preview login except those of the previews with the kept ids: a database brought
+// back from a backup holds the logins that existed then, and a password a preview's code saw must not outlive the
+// preview that held it. Sessions are cut and the roles dropped, as in the revoke.
+func PreviewReaderPurgeSQL(keepIDs []string) (string, error) {
+	kept := make([]string, 0, len(keepIDs))
+	for _, id := range keepIDs {
+		role, err := PreviewReaderRole(id)
+		if err != nil {
+			return "", err
+		}
+		kept = append(kept, role)
+	}
+	return strings.NewReplacer("{{KEPT}}", textArray(kept), "{{PREFIX}}", quoteLiteral(`excalibase\_preview\_%`)).Replace(`
+DO $excalibase_preview_purge$
+DECLARE
+  preview_role text;
+BEGIN
+  FOR preview_role IN SELECT rolname FROM pg_roles WHERE rolname LIKE {{PREFIX}} AND rolname <> ALL ({{KEPT}}) LOOP
+    EXECUTE format('ALTER ROLE %I NOLOGIN', preview_role);
+    PERFORM pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = preview_role;
+    EXECUTE format('DROP OWNED BY %I', preview_role);
+    EXECUTE format('DROP ROLE %I', preview_role);
+  END LOOP;
+END
+$excalibase_preview_purge$;
+`), nil
+}
+
+// PreviewReaderPurgeAllSQL ends every preview login: a project restored from another's backup has no previews, so the
+// logins it brought have no owner.
+func PreviewReaderPurgeAllSQL() string {
+	sql, _ := PreviewReaderPurgeSQL(nil) // no id to refuse
+	return sql
+}
+
 const previewReaderTemplate = `
 DO $excalibase_preview_role$
 DECLARE
