@@ -3,7 +3,7 @@ package main
 import (
 	"context"
 	"log"
-	"time"
+	"os"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/email"
@@ -16,15 +16,12 @@ import (
 // on; distinct from every other lock id the platform takes.
 const maintenanceUpdateLockID int64 = 0x6168_0acb_6d75_0751
 
-// maintenanceUpdateInterval is how often the leader looks for databases whose
-// maintenance window is open.
-const maintenanceUpdateInterval = 5 * time.Minute
-
 // startMaintenanceUpdates runs EXC-751: opted-in Postgres databases on
 // Kubernetes are rolled onto the catalogue's newest image of their own major
 // in their weekly window. A single host never runs it. Returns the stop.
 func startMaintenanceUpdates(cfg config.AppConfig, sqlStore storage.PlatformStore, instances storage.InstanceStore,
 	provSvc *service.ProvisioningService, kube k8s.KubeClient, sender email.Sender) func() {
+	logRetiredFlagWarnings(os.Getenv)
 	noop := func() { /* nothing was started */ }
 	if !cfg.MaintenanceUpdatesAvailable() {
 		return noop
@@ -49,8 +46,8 @@ func startMaintenanceUpdates(cfg config.AppConfig, sqlStore storage.PlatformStor
 		Allowed: provSvc.CheckMaintenanceAllowed,
 		Busy:    service.MaintenanceBusyOnMajorUpgrade(upgrades),
 	})
-	log.Printf("Maintenance updates started (every %s; leader only)", maintenanceUpdateInterval)
-	return updater.Start(context.Background(), maintenanceUpdateInterval)
+	log.Printf("Maintenance updates started (every %s; leader only)", service.MaintenanceTick)
+	return updater.Start(context.Background(), service.MaintenanceTick)
 }
 
 // runMaintenanceBackfill moves, once per install, the databases an older release

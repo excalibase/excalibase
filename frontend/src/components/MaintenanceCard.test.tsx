@@ -90,6 +90,19 @@ describe('MaintenanceCard', () => {
     );
   });
 
+  test('the length input takes its minimum from the server and blocks a shorter window', async () => {
+    const user = userEvent.setup();
+    renderCard({ ...windowAnswer, minDurationMinutes: 50 }, 'admin');
+    const length = await screen.findByLabelText('Length (minutes)');
+    expect(length).toHaveAttribute('min', '50');
+    await user.clear(length);
+    await user.type(length, '49');
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    await user.clear(length);
+    await user.type(length, '50');
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+  });
+
   test('shows why a save was refused', async () => {
     const user = userEvent.setup();
     renderCard(windowAnswer, 'owner');

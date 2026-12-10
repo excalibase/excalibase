@@ -109,9 +109,22 @@ func (s MaintenanceSlot) Occurrence(now time.Time) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-// NextStart is the first opening of the window after now, in UTC: a window
-// that is open at now has its next opening a week on.
-func (s MaintenanceSlot) NextStart(now time.Time) time.Time {
+// RunnableOccurrence is the start of the window now falls in when at least
+// budget of it is left for a roll and its rollback; false otherwise.
+func (s MaintenanceSlot) RunnableOccurrence(now time.Time, budget time.Duration) (time.Time, bool) {
+	start, open := s.Occurrence(now)
+	if !open || start.Add(s.Duration).Sub(now.UTC()) < budget {
+		return time.Time{}, false
+	}
+	return start, true
+}
+
+// NextStart is when the next update may run, in UTC: the open window's own
+// start while at least budget of it is left, else the first opening after now.
+func (s MaintenanceSlot) NextStart(now time.Time, budget time.Duration) time.Time {
+	if start, runnable := s.RunnableOccurrence(now, budget); runnable {
+		return start
+	}
 	now = now.UTC()
 	start := time.Date(now.Year(), now.Month(), now.Day(), s.Hour, s.Minute, 0, 0, time.UTC)
 	start = start.AddDate(0, 0, (int(s.Weekday)-int(start.Weekday())+7)%7)

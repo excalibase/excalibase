@@ -200,11 +200,7 @@ func maintenanceDue(inst *domain.DatabaseInstance, now time.Time, budget time.Du
 		log.Printf("maintenance %s: %v", inst.ProjectID, err)
 		return time.Time{}, false
 	}
-	start, open := slot.Occurrence(now)
-	if !open || start.Add(slot.Duration).Sub(now) < budget {
-		return time.Time{}, false
-	}
-	return start, true
+	return slot.RunnableOccurrence(now, budget)
 }
 
 func (u *MaintenanceUpdater) updateOne(ctx context.Context, projectID string, window time.Time) {

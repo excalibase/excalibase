@@ -106,6 +106,8 @@ type MaintenanceWindowConfig struct {
 	// NextRunAt is when the window next opens (UTC); read only, absent while
 	// the database is opted out of the updates.
 	NextRunAt *time.Time `json:"nextRunAt,omitempty"`
+	// MinDurationMinutes is the shortest window the server accepts; read only.
+	MinDurationMinutes int `json:"minDurationMinutes,omitempty"`
 }
 
 type ProvisioningResponse struct {

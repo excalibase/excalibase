@@ -6,6 +6,8 @@ export interface MaintenanceWindow {
   // "<weekday> HH:MM", for example "sunday 02:00".
   window: string;
   durationMinutes: number;
+  // The shortest window the server accepts: a roll and its rollback must fit.
+  minDurationMinutes?: number;
   autoMinorVersionUpgrade: boolean;
   // When the window next opens; absent while the updates are off.
   nextRunAt?: string;

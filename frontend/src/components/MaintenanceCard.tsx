@@ -60,7 +60,8 @@ function Editor({ projectId, settings }: { readonly projectId: string; readonly 
   const [minutes, setMinutes] = useState(String(settings.durationMinutes));
   const [on, setOn] = useState(settings.autoMinorVersionUpgrade);
   const length = Number(minutes);
-  const valid = /^\d{2}:\d{2}$/.test(time) && Number.isInteger(length) && length >= 1 && length <= MAX_MINUTES;
+  const minMinutes = settings.minDurationMinutes ?? 1;
+  const valid = /^\d{2}:\d{2}$/.test(time) && Number.isInteger(length) && length >= minMinutes && length <= MAX_MINUTES;
 
   return (
     <form
@@ -86,7 +87,7 @@ function Editor({ projectId, settings }: { readonly projectId: string; readonly 
       </label>
       <label className="flex flex-col gap-1">
         Length (minutes)
-        <input type="number" min={1} max={MAX_MINUTES} value={minutes} onChange={(event) => setMinutes(event.target.value)} className={`${inputClass} w-24`} />
+        <input type="number" min={minMinutes} max={MAX_MINUTES} value={minutes} onChange={(event) => setMinutes(event.target.value)} className={`${inputClass} w-24`} />
       </label>
       <button
         type="submit"

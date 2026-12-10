@@ -1933,6 +1933,15 @@ compatibility floor (7.1), and refuses to start otherwise.
   `aborted`. Nothing in 1.9.0 ends a live canary, its Studio crashes on an app page with a `canary`
   or `aborted` deploy, and `helm rollback` runs no down migration.
 
+### Upgrade note: maintenance updates and the crash guard are always on (EXC-902)
+
+`FEATURE_MAINTENANCEUPDATES` and `FEATURE_CRASHLOOPGUARD` are retired. On the first start of this release:
+
+- **Every Kubernetes install starts the maintenance updater.** Every existing Postgres database is opted in (a one-shot backfill, except databases whose owner chose), so each is rolled onto the newest patch image, with a rolling restart, in the next Sunday 02:00 UTC window unless its owner moved or switched off the window first.
+- **The crash guard starts.** An app that keeps crash-looping is scaled to zero.
+- **Setting either variable to `false` no longer does anything.** The server logs a WARN at boot for each one still set to `false`. To keep a database out of the updates, use `autoMinorVersionUpgrade: false` on its maintenance window.
+- A window must be at least 50 minutes long (a 30 minute roll, a 15 minute rollback and one 5 minute tick); shorter ones are refused with a 400. Windows already stored below that never ran and still do not.
+
 Watcher image tag is hard-coded in the provisioner (because it's deployed lazily per project) — bump `excalibase-provisioning/server-go/internal/provisioner/postgresql.go` when releasing a new watcher.
 
 ## 7.1. Migrations: expand, then contract (EXC-906)
@@ -2286,7 +2295,7 @@ With `FEATURE_CREDITBURN` on, before that date: the meter bills nothing and does
 
 Always on, on Kubernetes only: a single host runs the official image under a floating tag with no operator to roll replicas or switch over a primary, so patch updates there stay the manual `POST /api/provision/{id}/upgrade`. MySQL (MOCO) and DocumentDB projects are not updated automatically yet.
 
-Every database takes part unless an org Admin opts it out with `autoMinorVersionUpgrade: false` in `PUT /api/provision/{id}/maintenance-window` (a call that leaves the field out keeps the current choice, and migration 000137 moved every existing database to taking part); the same call sets the weekly window (`"sunday 02:00"`, UTC) and its length. A database with no window of its own uses Sunday 02:00 UTC for two hours. The leader looks every 5 minutes. For each Postgres database that has not opted out and whose window is open it:
+Every database takes part unless an org Admin opts it out with `autoMinorVersionUpgrade: false` in `PUT /api/provision/{id}/maintenance-window` (a call that leaves the field out keeps the current choice, and migration 000137 moved every existing database to taking part); the same call sets the weekly window (`"sunday 02:00"`, UTC) and its length (at least 50 minutes, so a roll and its rollback fit; `minDurationMinutes` in the GET answer). A database with no window of its own uses Sunday 02:00 UTC for two hours. The leader looks every 5 minutes. For each Postgres database that has not opted out and whose window is open it:
 
 - leaves the database alone when a major upgrade or another cluster operation is running, when the cluster is not fully healthy, when backups are off or WAL archiving fails, when a backup is running, or when no backup has completed;
 - starts only when the rest of the window can hold a roll (30 minutes at most) and its rollback (15 minutes): a window shorter than 45 minutes never updates anything;
