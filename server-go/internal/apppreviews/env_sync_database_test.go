@@ -17,7 +17,9 @@ type fakeDatabase struct {
 	grantErr         error
 	revokeErr        error
 	read             bool
+	readSeq          []bool
 	settingErr       error
+	onRevoke         func()
 }
 
 func (f *fakeDatabase) Supported(context.Context, string) error { return nil }
@@ -32,11 +34,29 @@ func (f *fakeDatabase) Grant(_ context.Context, _, previewID string) (string, er
 
 func (f *fakeDatabase) Revoke(_ context.Context, _, previewID string) error {
 	f.revoked = append(f.revoked, previewID)
+	if f.onRevoke != nil {
+		f.onRevoke()
+	}
 	return f.revokeErr
 }
 
 func (f *fakeDatabase) PreviewDatabaseRead(context.Context, string, string) (bool, error) {
+	if len(f.readSeq) > 0 {
+		next := f.readSeq[0]
+		f.readSeq = f.readSeq[1:]
+		return next, f.settingErr
+	}
 	return f.read, f.settingErr
+}
+
+type fakeNetwork struct {
+	withdrawn []string
+	err       error
+}
+
+func (f *fakeNetwork) WithdrawPreviewDatabase(_ context.Context, _ string, preview *apphost.App) error {
+	f.withdrawn = append(f.withdrawn, preview.ID)
+	return f.err
 }
 
 func databaseSyncer(vars []apphost.PreviewVariable, database *fakeDatabase) (*EnvSyncer, *fakeEnvVault, *fakeEnvApps) {
@@ -133,18 +153,63 @@ func TestEnvSync_TurningTheSettingOffTakesTheLoginBack(t *testing.T) {
 	}
 }
 
-func TestEnvSync_TheDatabaseBeingDownDoesNotKeepALoginBackFromGoing(t *testing.T) {
-	database := &fakeDatabase{revokeErr: ErrDatabaseUnreachable}
-	syncer, _, apps := databaseSyncer(nil, database)
-	preview := envPreview()
-	preview.PreviewDatabase = true
-	if err := syncer.Sync(context.Background(), envParent(), preview); err != nil || len(apps.updated) != 1 {
-		t.Fatalf("err = %v, updates %d", err, len(apps.updated))
+func TestEnvSync_ADatabaseThatIsDownNeverReportsALoginAsGone(t *testing.T) {
+	for name, revokeErr := range map[string]error{"down": ErrDatabaseUnreachable, "failed": errors.New("boom")} {
+		syncer, _, apps := databaseSyncer(nil, &fakeDatabase{revokeErr: revokeErr})
+		preview := envPreview()
+		preview.PreviewDatabase = true
+		if err := syncer.Sync(context.Background(), envParent(), preview); err == nil || len(apps.updated) != 0 {
+			t.Fatalf("%s: a login that could not be dropped was said to be gone: %v", name, err)
+		}
+		if err := syncer.ForgetDatabase(context.Background(), preview); err == nil || len(apps.updated) != 0 {
+			t.Fatalf("%s: forget cleared a login that stayed: %v", name, err)
+		}
 	}
-	database = &fakeDatabase{revokeErr: errors.New("boom")}
-	syncer, _, apps = databaseSyncer(nil, database)
-	if err := syncer.Sync(context.Background(), envParent(), preview); err == nil || len(apps.updated) != 0 {
-		t.Fatalf("a login that could not be dropped was said to be gone: %v", err)
+}
+
+// The setting went off between the read and the grant: the login is taken back and the preview gets none.
+func TestEnvSync_ASettingTurnedOffDuringTheDeployTakesTheNewLoginBack(t *testing.T) {
+	database := &fakeDatabase{readSeq: []bool{true, false}}
+	syncer, vault, apps := databaseSyncer(nil, database)
+	if err := syncer.Sync(context.Background(), envParent(), envPreview()); err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(database.granted) != "[abc]" || fmt.Sprint(database.revoked) != "[abc]" {
+		t.Fatalf("granted %v, revoked %v", database.granted, database.revoked)
+	}
+	for _, update := range apps.updated {
+		if update.PreviewDatabase {
+			t.Fatalf("the preview was marked as reading the database: %+v", update)
+		}
+	}
+	if _, kept := vault.data[previewDatabaseSecret.Path]; kept {
+		t.Fatal("the URL stayed in the vault")
+	}
+}
+
+// The preview was removed between the read and the grant: nothing may keep the login the grant made.
+func TestEnvSync_APreviewRemovedDuringTheDeployTakesTheNewLoginBack(t *testing.T) {
+	database := &fakeDatabase{read: true}
+	syncer, _, apps := databaseSyncer(nil, database)
+	apps.gone = true
+	if err := syncer.Sync(context.Background(), envParent(), envPreview()); err == nil {
+		t.Fatal("a deploy of a removed preview went on")
+	}
+	if fmt.Sprint(database.revoked) != "[abc]" || len(apps.updated) != 0 {
+		t.Fatalf("revoked %v, updates %d", database.revoked, len(apps.updated))
+	}
+}
+
+// The setting went off after the record was saved: the saved record is cleaned at once.
+func TestEnvSync_ASettingTurnedOffAfterTheSaveIsForgotten(t *testing.T) {
+	database := &fakeDatabase{readSeq: []bool{true, true, false}}
+	syncer, _, apps := databaseSyncer(nil, database)
+	if err := syncer.Sync(context.Background(), envParent(), envPreview()); err != nil {
+		t.Fatal(err)
+	}
+	last := apps.updated[len(apps.updated)-1]
+	if last.PreviewDatabase || fmt.Sprint(database.revoked) != "[abc]" {
+		t.Fatalf("last update %+v, revoked %v", last, database.revoked)
 	}
 }
 
@@ -171,5 +236,30 @@ func TestEnvSync_ForgetDatabaseOfAPreviewThatNeverHadOneDoesNothing(t *testing.T
 	syncer, _, apps := databaseSyncer(nil, database)
 	if err := syncer.ForgetDatabase(context.Background(), envPreview()); err != nil || len(apps.updated) != 0 || len(database.revoked) != 0 {
 		t.Fatalf("err = %v, revoked %v", err, database.revoked)
+	}
+}
+
+// The login is dropped and the preview's reach with it: the running preview is taken off the database's network now.
+func TestEnvSync_ForgetDatabaseTakesTheRunningPreviewOffTheNetworkToo(t *testing.T) {
+	database, network := &fakeDatabase{}, &fakeNetwork{}
+	syncer, _, apps := databaseSyncer(nil, database)
+	syncer.WithNetwork(network)
+	preview := envPreview()
+	preview.PreviewDatabase = true
+	if err := syncer.ForgetDatabase(context.Background(), preview); err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(network.withdrawn) != "[pv-abc]" || len(apps.updated) != 1 || apps.updated[0].PreviewDatabase {
+		t.Fatalf("withdrawn %v, updates %+v", network.withdrawn, apps.updated)
+	}
+}
+
+func TestEnvSync_ANetworkThatCannotBeWithdrawnKeepsTheFlagForARetry(t *testing.T) {
+	syncer, _, apps := databaseSyncer(nil, &fakeDatabase{})
+	syncer.WithNetwork(&fakeNetwork{err: errors.New("engine down")})
+	preview := envPreview()
+	preview.PreviewDatabase = true
+	if err := syncer.ForgetDatabase(context.Background(), preview); err == nil || len(apps.updated) != 0 {
+		t.Fatalf("err = %v, updates %d: a reach that stayed was recorded as gone", err, len(apps.updated))
 	}
 }

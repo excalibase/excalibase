@@ -172,6 +172,8 @@ type KubeClient interface {
 	WaitForAppPodsGone(ctx context.Context, namespace, appID string, timeout time.Duration) error
 	DeleteAppWorkload(ctx context.Context, namespace, appID string, timeout time.Duration) error
 	PruneAppWorkload(ctx context.Context, namespace, appID, keepName string, timeout time.Duration) error
+	// WithdrawPreviewDatabase takes the project's database from a running preview now, not at its next deploy (EXC-660).
+	WithdrawPreviewDatabase(ctx context.Context, namespace, appID, appName string) error
 	// WithdrawProjectWorkloads takes every app route away and scales the apps and the function runtime to zero.
 	WithdrawProjectWorkloads(ctx context.Context, namespace string, opts WithdrawOptions) error
 	// RestartFunctionRuntime brings back a function runtime WithdrawProjectWorkloads stopped.

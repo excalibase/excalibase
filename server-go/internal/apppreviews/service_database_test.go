@@ -66,14 +66,37 @@ func TestRemoval_ALoginThatCannotBeDroppedKeepsTheRowButStillStopsThePreview(t *
 	}
 }
 
-func TestRemoval_ADatabaseThatIsDownDoesNotKeepAPreviewFromGoing(t *testing.T) {
+// A database that is not running cannot drop the login, so the row stays for the sweep to retry: the login of a
+// removed preview must never outlive the row that remembers it.
+func TestRemoval_ADatabaseThatIsDownKeepsTheRowButStillStopsThePreview(t *testing.T) {
 	store := &fakeStore{held: readyPreview()}
+	apps := &fakeApps{name: "web", siblings: map[string]*apphost.App{"pv-pv1": {ID: "pv-pv1", PreviewOf: testApp}}}
+	teardown := &fakeTeardown{}
 	database := &fakeDatabase{revokeErr: ErrDatabaseUnreachable}
-	if err := serviceWithDatabase(store, &fakeApps{name: "web"}, &fakeTeardown{}, database, &fakeForgetter{}).Remove(context.Background(), testProject, testApp, "pv1"); err != nil {
+	err := serviceWithDatabase(store, apps, teardown, database, &fakeForgetter{}).Remove(context.Background(), testProject, testApp, "pv1")
+	if !errors.Is(err, ErrDatabaseUnreachable) {
+		t.Fatalf("err = %v: a login left behind was reported as gone", err)
+	}
+	if len(store.deleted) != 0 {
+		t.Fatalf("the row went while its login stayed: %v", store.deleted)
+	}
+	if fmt.Sprint(teardown.deleted) != "[pv-pv1]" {
+		t.Fatalf("the preview kept running: %v", teardown.deleted)
+	}
+}
+
+// The app goes first, so no deploy can make the login again after it is dropped; the drop is tried even when the app stays.
+func TestRemoval_TheLoginIsDroppedAfterTheAppIsDeleted(t *testing.T) {
+	store := &fakeStore{held: readyPreview()}
+	apps := &fakeApps{name: "web", siblings: map[string]*apphost.App{"pv-pv1": {ID: "pv-pv1", PreviewOf: testApp}}}
+	order := []string{}
+	database := &fakeDatabase{onRevoke: func() { order = append(order, "revoke") }}
+	teardown := &fakeTeardown{onDelete: func() { order = append(order, "app") }}
+	if err := serviceWithDatabase(store, apps, teardown, database, &fakeForgetter{}).Remove(context.Background(), testProject, testApp, "pv1"); err != nil {
 		t.Fatal(err)
 	}
-	if len(store.deleted) != 1 {
-		t.Fatalf("deleted %v", store.deleted)
+	if fmt.Sprint(order) != "[app revoke]" {
+		t.Fatalf("order %v", order)
 	}
 }
 

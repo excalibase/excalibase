@@ -52,6 +52,20 @@ func (f *fakeEnvVault) Delete(path string) error {
 type fakeEnvApps struct {
 	updated []*apphost.App
 	err     error
+	gone    bool
+}
+
+func (f *fakeEnvApps) Get(_, id string) (*apphost.App, error) {
+	if f.gone {
+		return nil, nil
+	}
+	if n := len(f.updated); n > 0 {
+		copied := *f.updated[n-1]
+		return &copied, nil
+	}
+	preview := envPreview()
+	preview.ID = id
+	return preview, nil
 }
 
 func (f *fakeEnvApps) Update(app *apphost.App, _ int) error {

@@ -21,8 +21,8 @@ func TestEnsureReaderLoginAdmitsTheReaderWithTheAppLinesConnectionType(t *testin
 		cluster := clusterWithReaderHBA(t, "hostssl all x all cert", connType+" all app all scram-sha-256", "hostssl all all all reject")
 		changed, err := EnsureReaderLogin(cluster, "app")
 		got := hbaOf(t, cluster)
-		if err != nil || !changed || len(got) != 5 || got[2] != connType+" app excalibase_reader all scram-sha-256" ||
-			got[3] != "host all excalibase_reader all reject" || got[4] != "hostssl all all all reject" {
+		if err != nil || !changed || len(got) != 5 || got[2] != connType+" app +excalibase_reader all scram-sha-256" ||
+			got[3] != "host all +excalibase_reader all reject" || got[4] != "hostssl all all all reject" {
 			t.Errorf("%s: changed %v err %v lines %v", connType, changed, err, got)
 		}
 		if again, err := EnsureReaderLogin(cluster, "app"); again || err != nil || len(hbaOf(t, cluster)) != 5 {
@@ -48,5 +48,20 @@ func TestEnsureReaderLoginRefusesADatabaseNameItCannotWrite(t *testing.T) {
 	cluster := clusterWithReaderHBA(t, "hostssl all app all scram-sha-256")
 	if changed, err := EnsureReaderLogin(cluster, "bad name;"); changed || !errors.Is(err, ErrReaderDatabaseName) {
 		t.Errorf("changed %v err %v; want the name refused", changed, err)
+	}
+}
+
+// A cluster rendered before previews read the database names the reader alone, which the preview logins (members of
+// it) slip past into postgres and template1: its lines are rewritten to the group form.
+func TestEnsureReaderLoginRewritesTheReadersOwnLinesToTheGroupForm(t *testing.T) {
+	cluster := clusterWithReaderHBA(t, "hostssl all x all cert", "hostssl all app all scram-sha-256",
+		"hostssl app excalibase_reader all scram-sha-256", "host all excalibase_reader all reject", "hostssl all all all reject")
+	changed, err := EnsureReaderLogin(cluster, "app")
+	got := hbaOf(t, cluster)
+	if err != nil || !changed || len(got) != 5 || got[2] != "hostssl app +excalibase_reader all scram-sha-256" || got[3] != "host all +excalibase_reader all reject" {
+		t.Fatalf("changed %v err %v lines %v", changed, err, got)
+	}
+	if again, err := EnsureReaderLogin(cluster, "app"); again || err != nil {
+		t.Fatalf("a second call changed %v err %v", again, err)
 	}
 }

@@ -618,11 +618,11 @@ func (s *Service) Remove(ctx context.Context, projectID, appID, id string) error
 
 // finishRemoval deletes the preview's app, then its row and builds. Each step is safe to repeat: an app that is
 // gone and a row another remover deleted are what this wanted. The app is deleted only if it is this preview's.
-// The preview's database login is dropped first and never keeps the app running; see removeApp.
 func (s *Service) finishRemoval(ctx context.Context, preview *Preview) error {
-	loginErr := s.revokeDatabase(ctx, preview)
-	if err := s.removeApp(ctx, preview); err != nil {
-		return errors.Join(err, loginErr)
+	appErr := s.removeApp(ctx, preview)
+	loginErr := s.revokeDatabase(ctx, preview) // after the app: a deploy cannot make the login again once the app is gone
+	if appErr != nil {
+		return errors.Join(appErr, loginErr)
 	}
 	if loginErr != nil {
 		return loginErr

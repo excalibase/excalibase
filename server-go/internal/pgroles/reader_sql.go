@@ -20,16 +20,20 @@ const (
 // hbaDatabaseName is a database name pg_hba reads as written, unquoted.
 var hbaDatabaseName = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,62}$`)
 
-// ReaderHBA keeps the reader to the project's database: the DDL trigger and
+// readerGroup is the reader as pg_hba names a role and every role that is a member of it: the preview logins
+// (EXC-660) are members, so the lines that keep the reader to the project's database keep them there too.
+const readerGroup = "+" + ReaderRole
+
+// ReaderHBA keeps the reader and every login built on it to the project's database: the DDL trigger and
 // the large-object revoke live only there. connType is the line type the
 // server's other password logins use. A name pg_hba cannot take as written
-// leaves the reader rejected everywhere.
+// leaves them rejected everywhere.
 func ReaderHBA(connType, database string) []string {
-	reject := "host all " + ReaderRole + " all reject"
+	reject := "host all " + readerGroup + " all reject"
 	if !hbaDatabaseName.MatchString(database) {
 		return []string{reject}
 	}
-	return []string{connType + " " + database + " " + ReaderRole + " all scram-sha-256", reject}
+	return []string{connType + " " + database + " " + readerGroup + " all scram-sha-256", reject}
 }
 
 // largeObjectCreators write a large object whatever the transaction mode.

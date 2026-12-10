@@ -71,6 +71,7 @@ func previewReaderSuite(t *testing.T, image string) {
 	t.Run("writes nothing and changes no schema even with read-only off", c.writesNothing)
 	t.Run("holds no privileged attribute and cannot become the reader", c.isPlainAndCannotBecomeTheReader)
 	t.Run("a second grant replaces the password", c.secondGrantReplacesThePassword)
+	t.Run("signs in to no other database and writes nowhere else", c.reachesNoOtherDatabase)
 	t.Run("a registration after the preview exists keeps it refused DDL", c.reRegistrationKeepsDDLRefused)
 	t.Run("revoking ends its sessions and drops it, and the reader stays", c.revokeDropsIt)
 }
@@ -141,6 +142,29 @@ func (c *previewReaderCase) secondGrantReplacesThePassword(t *testing.T) {
 	c.pg.assertLogin(t, c.role, "Preview-Password-2")
 	if err := c.pg.connect(t, c.role, previewPassword).Ping(); err == nil || !strings.Contains(err.Error(), "password authentication failed") {
 		t.Fatalf("the earlier password still signs in: %v", err)
+	}
+}
+
+// Without the group lines in pg_hba the login, a member of the reader, signs in to postgres and template1 where no
+// DDL trigger refuses it and, on Postgres 14, PUBLIC may create in public: the server's own catch-all admits it.
+func (c *previewReaderCase) reachesNoOtherDatabase(t *testing.T) {
+	if err := c.pg.connectDirect(t, c.role, "Preview-Password-2", "postgres").Ping(); err != nil {
+		t.Fatalf("precondition: the image's own pg_hba should admit the login anywhere: %v", err)
+	}
+	c.pg.prependHBA(t, pgroles.ReaderHBA("host", "app"))
+	if err := c.pg.connectDirect(t, c.role, "Preview-Password-2", "app").Ping(); err != nil {
+		t.Fatalf("the login lost the project's database: %v", err)
+	}
+	for _, database := range []string{"postgres", "template1", "template0"} {
+		_, err := c.pg.connectDirect(t, c.role, "Preview-Password-2", database).Exec("CREATE TABLE public.planted_elsewhere (id int)")
+		if err == nil || !strings.Contains(err.Error(), "pg_hba.conf rejects") {
+			t.Errorf("the login reached %s: %v", database, err)
+		}
+	}
+	for _, database := range []string{"postgres", "template1"} {
+		if got := scanString(t, c.pg.connectDirect(t, customerOwner, customerOwnerPassword, database), "SELECT count(*)::text FROM pg_class WHERE relname = 'planted_elsewhere'"); got != "0" {
+			t.Errorf("%s holds what the login planted", database)
+		}
 	}
 }
 

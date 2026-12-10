@@ -11,7 +11,8 @@ import (
 // A preview that may read the project's database (EXC-660) has a read-only login of its own: made when the preview
 // deploys, dropped when the setting goes off or the preview is removed. The Admin's opt-in is the app's setting.
 
-// ErrDatabaseUnreachable is a project whose database is not running: a login cannot be made or dropped now.
+// ErrDatabaseUnreachable is a project whose database is not running: a login cannot be made or dropped now, and one that is
+// to be dropped stays pending.
 var ErrDatabaseUnreachable = errors.New("the project's database is not running")
 
 // DatabaseRefusal is a reason a project's database cannot give a preview a login that the person can act on.
@@ -35,6 +36,17 @@ type DatabaseAccess interface {
 // DatabaseSetting answers whether an app's Admin let its previews read the project's database.
 type DatabaseSetting interface {
 	PreviewDatabaseRead(ctx context.Context, projectID, appID string) (bool, error)
+}
+
+// DatabaseNetwork takes a running preview off the network that reaches the project's database (service.AppDeployService).
+type DatabaseNetwork interface {
+	WithdrawPreviewDatabase(ctx context.Context, projectID string, preview *apphost.App) error
+}
+
+// WithNetwork has the syncer take a running preview's network reach to the database when the login goes.
+func (s *EnvSyncer) WithNetwork(network DatabaseNetwork) *EnvSyncer {
+	s.network = network
+	return s
 }
 
 // WithDatabase lets the syncer give previews a read-only login by the app's setting.
@@ -77,17 +89,13 @@ func (s *EnvSyncer) grantDatabase(ctx context.Context, parent, preview *apphost.
 	return apphost.EnvVar{Name: apphost.PreviewDatabaseEnvName, Kind: apphost.KindSecret, Secret: &ref}, nil
 }
 
-// revokeDatabase drops the login of a preview that had one. A database that is down keeps nothing from anyone: the
-// URL leaves the preview's vault with its variable, and the login goes when the preview is removed or next granted.
+// revokeDatabase drops the login of a preview that had one. A database that is not running cannot drop it, and that
+// is a failure like any other: the login would outlive the record that remembers it.
 func (s *EnvSyncer) revokeDatabase(ctx context.Context, preview *apphost.App) error {
 	if s.database == nil || !preview.PreviewDatabase {
 		return nil
 	}
-	err := s.database.Revoke(ctx, preview.ProjectID, apphost.PreviewIDOf(preview.ID))
-	if err != nil && !errors.Is(err, ErrDatabaseUnreachable) {
-		return fmt.Errorf("take the preview's database login back: %w", err)
-	}
-	return nil
+	return s.dropLogin(ctx, preview)
 }
 
 // ForgetDatabase takes the login from a running preview now: the login is dropped, its URL leaves the preview's
@@ -98,6 +106,11 @@ func (s *EnvSyncer) ForgetDatabase(ctx context.Context, preview *apphost.App) er
 	}
 	if err := s.revokeDatabase(ctx, preview); err != nil {
 		return err
+	}
+	if s.network != nil {
+		if err := s.network.WithdrawPreviewDatabase(ctx, preview.ProjectID, preview); err != nil {
+			return fmt.Errorf("take the preview off the database's network: %w", err)
+		}
 	}
 	next := *preview
 	next.PreviewDatabase = false
@@ -121,14 +134,13 @@ type DatabaseForgetter interface {
 	ForgetDatabase(ctx context.Context, preview *apphost.App) error
 }
 
-// revokeDatabase drops the preview's login. A database that is down is no failure: nothing can use the login then,
-// and the URL goes with the preview's vault entries.
+// revokeDatabase drops the preview's login. A database that is not running is a failure, not a login gone: the
+// removal keeps its row, and the sweep drops the login once the database runs again.
 func (s *Service) revokeDatabase(ctx context.Context, preview *Preview) error {
 	if s.options.Database == nil {
 		return nil
 	}
-	err := s.options.Database.Revoke(ctx, preview.ProjectID, preview.ID)
-	if err != nil && !errors.Is(err, ErrDatabaseUnreachable) {
+	if err := s.options.Database.Revoke(ctx, preview.ProjectID, preview.ID); err != nil {
 		return fmt.Errorf("drop the preview's database login: %w", err)
 	}
 	return nil

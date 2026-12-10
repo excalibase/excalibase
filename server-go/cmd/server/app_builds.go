@@ -184,7 +184,7 @@ func newAppPreviews(cfg config.AppConfig, args appBuildArgs) (*apppreviews.Servi
 // newPreviewEnvSyncer gives a preview its variables and, when the app's Admin allowed it, a read-only database login.
 func newPreviewEnvSyncer(args appBuildArgs) *apppreviews.EnvSyncer {
 	settings := sitebuilds.NewPreviewVariables(sitebuilds.NewPostgresStore(args.platformDB))
-	return apppreviews.NewEnvSyncer(settings, args.vault, args.apps).WithDatabase(args.previews.database, settings)
+	return apppreviews.NewEnvSyncer(settings, args.vault, args.apps).WithDatabase(args.previews.database, settings).WithNetwork(args.deploys)
 }
 
 // appBuildOptions share the site builds' slots, priority class and helper images; only the namespace and builders are the apps' own.

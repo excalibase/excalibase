@@ -36,6 +36,8 @@ type AppRuntime interface {
 	WaitForAppPodsGone(ctx context.Context, namespace, appID string, timeout time.Duration) error
 	DeleteAppWorkload(ctx context.Context, namespace, appID string, timeout time.Duration) error
 	PruneAppWorkload(ctx context.Context, namespace, appID, keepName string, timeout time.Duration) error
+	// WithdrawPreviewDatabase takes the project's database from a running preview now, not at its next deploy (EXC-660).
+	WithdrawPreviewDatabase(ctx context.Context, namespace, appID, appName string) error
 	WithdrawProjectWorkloads(ctx context.Context, namespace string, opts k8s.WithdrawOptions) error
 	RestartFunctionRuntime(ctx context.Context, namespace string) error
 	RestoreAppRoute(ctx context.Context, namespace string, app *apphost.App, opts k8s.AppRouteOptions) error

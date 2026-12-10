@@ -37,7 +37,7 @@ const (
 	labelUserns = "excalibase.userns"
 	// labelPreview marks the containers and networks of a pull request's preview (EXC-660).
 	labelPreview = "excalibase.preview"
-	// labelPreviewDatabase marks a preview that may read the project's database; its database is on the preview network.
+	// labelPreviewDatabase marks a preview that may read the project's database; it is on the project's previews' database network, by its record.
 	labelPreviewDatabase = "excalibase.preview-database"
 	// labelSlot is the slot a blue-green deploy runs in (EXC-918); a container without it runs in blue.
 	labelSlot = "excalibase.slot"
@@ -60,9 +60,16 @@ func appContainerName(projectID, appID, deployID string, replica int) string {
 func (r *Runtime) networkName(projectID string) string { return r.opts.NetworkPrefix + projectID }
 
 // previewNetworkName is the one network the project's previews share: it holds neither the project's database nor its apps.
+// A preview that reads the database is also on previewDatabaseNetworkName, with the database and no other preview.
 func (r *Runtime) previewNetworkName(projectID string) string {
 	return r.opts.NetworkPrefix + previewNetworkSegment + projectID
 }
+
+func (r *Runtime) previewDatabaseNetworkName(projectID string) string {
+	return r.opts.NetworkPrefix + previewDatabaseNetworkSegment + projectID
+}
+
+const previewDatabaseNetworkSegment = "pd-"
 
 // previewNetworkSegment follows the network prefix in the name of every preview network.
 const previewNetworkSegment = "pv-"

@@ -9,7 +9,9 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/apppreviews"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/pgroles"
 	"github.com/excalibase/provisioning-poc/internal/testutil"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
 // EXC-660: a preview that may read the project's database gets a login of its own, never the owner's or the app's.
@@ -154,5 +156,70 @@ func TestPreviewDatabaseRevoke_AProjectWithNoPostgresDatabaseHoldsNoLogin(t *tes
 	}
 	if err := access.Revoke(context.Background(), rotProject, testPreviewDatabaseID); err != nil || len(h.kube.ExecStdin) != 0 {
 		t.Fatalf("Revoke = %v, SQL ran: %d", err, len(h.kube.ExecStdin))
+	}
+}
+
+// A project read that failed says nothing about the login: it stays pending, never reported as gone.
+func TestPreviewDatabaseRevoke_AFailedProjectReadKeepsTheLoginPending(t *testing.T) {
+	h, access := previewDatabaseHarness(t)
+	h.svc.store = &replicaStoreSpy{InstanceStore: h.store, failFind: rotProject, findErr: errors.New("store timeout")}
+	if err := access.Revoke(context.Background(), rotProject, testPreviewDatabaseID); err == nil {
+		t.Fatal("a login that could not be looked for was said to be gone")
+	}
+	if len(h.kube.ExecStdin) != 0 {
+		t.Fatal("SQL ran")
+	}
+}
+
+// A project that is gone took its database and every login in it.
+func TestPreviewDatabaseRevoke_AProjectThatIsGoneHoldsNoLogin(t *testing.T) {
+	h, access := previewDatabaseHarness(t)
+	h.svc.store = &replicaStoreSpy{InstanceStore: h.store, hide: rotProject}
+	if err := access.Revoke(context.Background(), rotProject, testPreviewDatabaseID); err != nil {
+		t.Fatalf("Revoke = %v", err)
+	}
+}
+
+// Previews' logins are members of the reader, so the cluster must keep the reader's group to the project's database
+// before any login exists: the lines are put right, in the group form, ahead of the role SQL.
+func TestPreviewDatabaseGrant_KeepsTheReadersGroupToTheProjectDatabaseFirst(t *testing.T) {
+	h, access := previewDatabaseHarness(t)
+	if _, err := access.Grant(context.Background(), rotProject, testPreviewDatabaseID); err != nil {
+		t.Fatalf("Grant: %v", err)
+	}
+	hba := strings.Join(h.clusterHBA(t), "\n")
+	if !strings.Contains(hba, "app +excalibase_reader all scram-sha-256") || !strings.Contains(hba, "host all +excalibase_reader all reject") {
+		t.Fatalf("the cluster does not fence the reader's group:\n%s", hba)
+	}
+}
+
+func TestPreviewDatabaseGrant_ARefusalToFenceTheClusterMakesNoLogin(t *testing.T) {
+	h, access := previewDatabaseHarness(t)
+	h.kube.CRDs[rotNamespace+"/"+rotProject+postgresClusterSuffix] = &unstructured.Unstructured{Object: map[string]interface{}{}}
+	if _, err := access.Grant(context.Background(), rotProject, testPreviewDatabaseID); err == nil {
+		t.Fatal("a login was made on a cluster whose pg_hba could not be fenced")
+	}
+	if len(h.kube.ExecStdin) != 0 {
+		t.Fatal("the role SQL ran")
+	}
+}
+
+func TestPreviewDatabaseGrant_OnASingleHostPutsTheGroupLinesFirstInPgHba(t *testing.T) {
+	h, access := previewDatabaseHarness(t)
+	docker := newRecordingDocker()
+	docker.answer = func(string, []string) (string, error) { return pgroles.RoleSQLDoneMarker, nil }
+	h.svc.dockerClient = docker
+	if _, err := access.Grant(context.Background(), rotProject, testPreviewDatabaseID); err != nil {
+		t.Fatalf("Grant: %v", err)
+	}
+	if len(docker.stdin) < 2 {
+		t.Fatalf("scripts run: %d", len(docker.stdin))
+	}
+	fence, roleSQL := string(docker.stdin[0].body), string(docker.stdin[len(docker.stdin)-1].body)
+	if !strings.Contains(fence, "app +excalibase_reader all scram-sha-256") || !strings.Contains(fence, "host all +excalibase_reader all reject") || strings.Contains(fence, "CREATE ROLE") {
+		t.Fatalf("the first script does not fence the group:\n%s", fence)
+	}
+	if !strings.Contains(roleSQL, "CREATE ROLE") {
+		t.Fatalf("the last script does not make the login:\n%s", roleSQL)
 	}
 }

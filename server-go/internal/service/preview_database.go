@@ -11,6 +11,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/apppreviews"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/pgroles"
+	"github.com/excalibase/provisioning-poc/internal/provisioner"
 )
 
 // A preview that may read the project's database (EXC-660) gets a login of its own: a member of the project's
@@ -90,6 +91,9 @@ func (s *ProvisioningService) grantPreviewDatabaseRead(ctx context.Context, proj
 	if err != nil || reader["host"] == "" || reader["port"] == "" || reader["database"] == "" {
 		return "", errors.New("read the project's read-only login")
 	}
+	if err := s.fenceReaderGroup(ctx, inst); err != nil {
+		return "", fmt.Errorf("keep the reader's logins to the project's database: %w", err)
+	}
 	password := generatePassword(32)
 	verifier, err := newScramVerifier(password)
 	if err != nil {
@@ -107,7 +111,13 @@ func (s *ProvisioningService) revokePreviewDatabaseRead(ctx context.Context, pro
 		return err
 	}
 	inst, err := s.getInstanceBounded(ctx, projectID)
-	if err != nil || inst == nil || inst.NoDatabase || inst.DBType != domain.PostgreSQL || inst.DocumentDB {
+	if errors.Is(err, ErrProjectNotFound) {
+		return nil // the project went with its database and every login in it
+	}
+	if err != nil {
+		return fmt.Errorf("read the project's database: %w", err) // a read that failed says nothing about the login
+	}
+	if inst.NoDatabase || inst.DBType != domain.PostgreSQL || inst.DocumentDB {
 		return nil // no Postgres database holds a login of ours
 	}
 	if !domain.IsActive(inst.Status) {
@@ -117,6 +127,24 @@ func (s *ProvisioningService) revokePreviewDatabaseRead(ctx context.Context, pro
 		return fmt.Errorf("drop the preview's read-only login: %w", err)
 	}
 	return nil
+}
+
+// fenceReaderGroup keeps the reader and the logins built on it to the project's database in the server's pg_hba
+// before a login exists: a server made before previews read the database names the reader alone, and a preview's
+// login, a member of it, would sign in to postgres and template1 and write there.
+func (s *ProvisioningService) fenceReaderGroup(ctx context.Context, inst *domain.DatabaseInstance) error {
+	if s.dockerClient != nil || inst.DeploymentMode == domain.ModeDocker {
+		if s.dockerClient == nil {
+			return errors.New("the project's host cannot be reached")
+		}
+		exec := s.roleSQLExecer(reconcileSpec(inst).namespace, "")
+		_, err := exec(ctx, []string{"sh", "-s"}, provisioner.ReaderGroupFenceScript(inst.DatabaseName))
+		return err
+	}
+	if s.k8sClient == nil {
+		return errors.New("the project's cluster cannot be reached")
+	}
+	return s.ensureReaderHBA(ctx, inst)
 }
 
 // runPreviewRoleSQL runs the script in the project's database as the server's own superuser, as the other role SQL does.

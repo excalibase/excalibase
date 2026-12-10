@@ -1,6 +1,7 @@
 package k8s
 
 import (
+	"context"
 	"reflect"
 	"strconv"
 	"testing"
@@ -86,5 +87,42 @@ func TestPreviewDatabase_APreviewWithoutTheOptInStillGetsNoDatabaseAndTheWholeDe
 				t.Fatalf("the deny of a preview without the opt-in has an exception: %+v", selector)
 			}
 		}
+	}
+}
+
+// Turning the setting off takes the reach from the running preview now: its egress policy is the one a preview
+// without the opt-in gets, and its Deployment no longer carries the label the namespace fence lets past.
+func TestWithdrawPreviewDatabase_RunningPreviewLosesTheReachAtOnce(t *testing.T) {
+	c, _ := newLifecycleFakeClient()
+	app := previewApp()
+	app.PreviewDatabase = true
+	deployedApp(t, c, app)
+	if err := c.WithdrawPreviewDatabase(context.Background(), testNamespace, app.ID, app.Name); err != nil {
+		t.Fatal(err)
+	}
+	live, err := c.GetCRD(context.Background(), CiliumNetworkPolicyGVR, testNamespace, AppEgressPolicyName(app.Name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain := mustRender(t, previewApp(), newResolver())
+	if !reflect.DeepEqual(live.Object["spec"], plain.EgressPolicy.Object["spec"]) {
+		t.Fatalf("live spec %v\nwant   %v", live.Object["spec"], plain.EgressPolicy.Object["spec"])
+	}
+	deployment, err := c.clientset.AppsV1().Deployments(testNamespace).Get(context.Background(), AppObjectName(app.Name), metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, has := deployment.Labels[previewDatabaseLabelKey]; has {
+		t.Fatalf("the Deployment keeps the label: %v", deployment.Labels)
+	}
+	if _, has := deployment.Spec.Template.Labels[previewDatabaseLabelKey]; has {
+		t.Fatalf("the pods keep the label: %v", deployment.Spec.Template.Labels)
+	}
+}
+
+func TestWithdrawPreviewDatabase_APreviewThatIsGoneIsNothingToWithdraw(t *testing.T) {
+	c, _ := newLifecycleFakeClient()
+	if err := c.WithdrawPreviewDatabase(context.Background(), testNamespace, "gone", "pv-gone"); err != nil {
+		t.Fatal(err)
 	}
 }

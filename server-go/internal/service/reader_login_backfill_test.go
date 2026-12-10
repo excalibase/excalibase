@@ -37,7 +37,7 @@ func TestCreateReaderLogin_CreatesFilesAndAdmitsTheLoginOnce(t *testing.T) {
 	assertSetsVerifierOf(t, sql, roleReader, login.Password)
 	assertNoPassword(t, "the role SQL", sql, map[string]string{roleReader: login.Password})
 	hba := strings.Join(h.clusterHBA(t), "\n")
-	if !strings.Contains(hba, "excalibase_reader all scram-sha-256") || !strings.Contains(hba, "host all excalibase_reader all reject") {
+	if !strings.Contains(hba, "+excalibase_reader all scram-sha-256") || !strings.Contains(hba, "host all +excalibase_reader all reject") {
 		t.Errorf("the cluster does not admit the reader: %s", hba)
 	}
 	if _, err := h.svc.CreateReaderLogin(context.Background(), rotProject); !errors.Is(err, ErrReaderLoginExists) {

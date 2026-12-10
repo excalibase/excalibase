@@ -217,14 +217,17 @@ func EnsureReaderLogin(cluster *unstructured.Unstructured, database string) (boo
 	if !found || len(lines) == 0 {
 		return false, ErrClusterHasNoHBA
 	}
+	if rewritten, found := readerLinesAsGroup(lines); found {
+		if slices.Equal(rewritten, lines) {
+			return false, nil
+		}
+		return true, unstructured.SetNestedStringSlice(cluster.Object, rewritten, "spec", "postgresql", "pg_hba")
+	}
 	appAt, connType := -1, ""
 	for i, line := range lines {
 		fields := strings.Fields(line)
 		if len(fields) >= 5 && fields[2] == "app" && fields[len(fields)-1] == "scram-sha-256" && (fields[0] == hbaHost || fields[0] == hbaHostSSL) {
 			appAt, connType = i, fields[0]
-		}
-		if len(fields) >= 3 && fields[2] == pgroles.ReaderRole {
-			return false, nil
 		}
 	}
 	if appAt < 0 {
@@ -236,4 +239,27 @@ func EnsureReaderLogin(cluster *unstructured.Unstructured, database string) (boo
 	}
 	rewritten := append(append(append([]string{}, lines[:appAt+1]...), block...), lines[appAt+1:]...)
 	return true, unstructured.SetNestedStringSlice(cluster.Object, rewritten, "spec", "postgresql", "pg_hba")
+}
+
+// readerLinesAsGroup rewrites the lines that name the reader alone to name it and its members, and says whether the
+// reader had lines at all. Previews' logins are members of the reader; a line for the reader alone lets them past
+// the lines that keep it to the project's database.
+func readerLinesAsGroup(lines []string) ([]string, bool) {
+	rewritten, found := make([]string, len(lines)), false
+	for i, line := range lines {
+		rewritten[i] = line
+		fields := strings.Fields(line)
+		if len(fields) < 3 {
+			continue
+		}
+		switch fields[2] {
+		case pgroles.ReaderRole:
+			fields[2] = "+" + pgroles.ReaderRole
+			rewritten[i] = strings.Join(fields, " ")
+			found = true
+		case "+" + pgroles.ReaderRole:
+			found = true
+		}
+	}
+	return rewritten, found
 }

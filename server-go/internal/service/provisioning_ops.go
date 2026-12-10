@@ -708,7 +708,7 @@ func (s *ProvisioningService) getInstanceBounded(ctx context.Context, projectID 
 		return nil, err
 	}
 	if inst == nil {
-		return nil, fmt.Errorf("project not found: %s", projectID)
+		return nil, fmt.Errorf("%w: %s", ErrProjectNotFound, projectID)
 	}
 	return inst, nil
 }
