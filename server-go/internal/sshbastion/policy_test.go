@@ -57,7 +57,8 @@ func TestWeakTransportIsRefused(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			cfg := h.clientConfig(ssh.PublicKeys(signer))
 			cfg.Config = transport
-			if _, err := h.dial(t, cfg); err == nil {
+			_, err := h.dial(t, cfg)
+			if err == nil {
 				t.Fatalf("a client offering only %s connected", name)
 			}
 		})
@@ -75,7 +76,8 @@ func TestNewRefusesAnIncompleteConfig(t *testing.T) {
 	for name, drop := range cases {
 		cfg := full
 		drop(&cfg)
-		if _, err := New(cfg); err == nil {
+		_, err := New(cfg)
+		if err == nil {
 			t.Errorf("New accepted a config without a %s", name)
 		}
 	}

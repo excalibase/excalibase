@@ -19,6 +19,11 @@ const (
 	defaultDialTimeout      = 10 * time.Second
 	maxLogFieldRunes        = 64
 
+	logKeyID     = "key_id"
+	logSessionID = "session_id"
+	logProjectID = "project_id"
+	logReason    = "reason"
+
 	// The authenticated key travels only in ssh.Permissions, which x/crypto
 	// fills from the key that actually signed (never a key merely offered).
 	extKeyID       = "excalibase-key-id"

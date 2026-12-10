@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"sync"
 	"testing"
@@ -134,6 +135,7 @@ type harness struct {
 	keys    *fakeKeys
 	auth    *fakeAuthorizer
 	dialer  *fakeDialer
+	logs    *lockedBuffer
 }
 
 func newHostKey(t *testing.T) ssh.Signer {
@@ -158,9 +160,10 @@ func newEd25519Signer(t *testing.T) ssh.Signer {
 func startBastion(t *testing.T, auth *fakeAuthorizer) *harness {
 	t.Helper()
 	hostKey := newHostKey(t)
-	h := &harness{hostKey: hostKey.PublicKey(), keys: newFakeKeys(), auth: auth, dialer: &fakeDialer{}}
+	h := &harness{hostKey: hostKey.PublicKey(), keys: newFakeKeys(), auth: auth, dialer: &fakeDialer{}, logs: &lockedBuffer{}}
+	logger := slog.New(slog.NewJSONHandler(h.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	server, err := New(Config{HostKey: hostKey, Keys: h.keys, Authorizer: auth, Dialer: h.dialer,
-		HandshakeTimeout: 5 * time.Second, AuthorizeTimeout: 2 * time.Second})
+		HandshakeTimeout: 5 * time.Second, AuthorizeTimeout: 2 * time.Second, Logger: logger})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

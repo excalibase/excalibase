@@ -95,11 +95,8 @@ func FuzzChannelOpen(f *testing.F) {
 		server.handleChannel(context.Background(), identity{keyID: keyIDA}, "198.51.100.7", nc)
 		defer dialer.closeBackends()
 
-		if dialer.dialCount() > 0 && !allow {
-			t.Fatal("dialled after a refusal")
-		}
-		if dialer.dialCount() > 0 && chanType != channelDirectTCPIP {
-			t.Fatalf("dialled for channel type %q", chanType)
+		if dialer.dialCount() > 0 && (!allow || chanType != channelDirectTCPIP) {
+			t.Fatalf("dialled for type %q with allow=%v", chanType, allow)
 		}
 		if nc.accepted == nc.rejected {
 			t.Fatalf("accepted=%v rejected=%v: an open must get exactly one answer", nc.accepted, nc.rejected)

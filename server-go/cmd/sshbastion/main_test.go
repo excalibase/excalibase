@@ -46,6 +46,8 @@ func TestBinaryImportsNoExec(t *testing.T) {
 	}
 }
 
+var processCalls = []string{"StartProcess", "ForkExec", "syscall.Exec", "unix.Exec"}
+
 func TestBastionSourcesStartNoProcess(t *testing.T) {
 	for _, dir := range []string{".", "../../internal/sshbastion"} {
 		files, err := filepath.Glob(filepath.Join(dir, "*.go"))
@@ -53,18 +55,22 @@ func TestBastionSourcesStartNoProcess(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, file := range files {
-			if strings.HasSuffix(file, "_test.go") {
-				continue
+			if !strings.HasSuffix(file, "_test.go") {
+				assertStartsNoProcess(t, file)
 			}
-			src, err := os.ReadFile(file)
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, call := range []string{"StartProcess", "ForkExec", "syscall.Exec", "unix.Exec"} {
-				if strings.Contains(string(src), call) {
-					t.Errorf("%s mentions %s", file, call)
-				}
-			}
+		}
+	}
+}
+
+func assertStartsNoProcess(t *testing.T, file string) {
+	t.Helper()
+	src, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, call := range processCalls {
+		if strings.Contains(string(src), call) {
+			t.Errorf("%s mentions %s", file, call)
 		}
 	}
 }
@@ -107,7 +113,8 @@ func TestRunRefusesToStartWithoutAHostKey(t *testing.T) {
 		"too large":   {envHostKeyFile: writeFile(t, strings.Repeat("k", maxHostKeyBytes+1))},
 	}
 	for name, env := range cases {
-		if err := run(context.Background(), envOf(env), loopbackListen(t, &asked)); err == nil {
+		err := run(context.Background(), envOf(env), loopbackListen(t, &asked))
+		if err == nil {
 			t.Errorf("%s: run started", name)
 		}
 	}
@@ -128,16 +135,19 @@ func writeECDSAHostKey(t *testing.T) string {
 
 func TestRunRefusesWhenItCannotListen(t *testing.T) {
 	refused := func(string, string) (net.Listener, error) { return nil, errors.New("address in use") }
-	if err := run(context.Background(), envOf(map[string]string{envHostKeyFile: writeHostKey(t)}), refused); err == nil {
+	err := run(context.Background(), envOf(map[string]string{envHostKeyFile: writeHostKey(t)}), refused)
+	if err == nil {
 		t.Fatal("run started without a listener")
 	}
 }
 
 func TestUnwiredControlPlaneRefusesEverything(t *testing.T) {
-	if _, ok := (noKeys{}).KeyIDFor("SHA256:anything"); ok {
+	_, ok := (noKeys{}).KeyIDFor("SHA256:anything")
+	if ok {
 		t.Error("the empty key list knew a key")
 	}
-	if _, err := (refuseAll{}).Authorize(context.Background(), sshbastion.AuthorizeRequest{}); err == nil {
+	_, err := (refuseAll{}).Authorize(context.Background(), sshbastion.AuthorizeRequest{})
+	if err == nil {
 		t.Error("the unwired authorizer did not refuse")
 	}
 	if conn, err := (noDial{}).Dial(context.Background(), sshbastion.Grant{Allow: true}); err == nil {

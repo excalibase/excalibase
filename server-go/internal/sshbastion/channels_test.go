@@ -302,7 +302,8 @@ func TestClientCloseClosesTheBackend(t *testing.T) {
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		_ = backend.SetWriteDeadline(time.Now().Add(50 * time.Millisecond))
-		if _, err := backend.Write([]byte("y")); errors.Is(err, io.ErrClosedPipe) {
+		_, err := backend.Write([]byte("y"))
+		if errors.Is(err, io.ErrClosedPipe) {
 			return
 		}
 	}
