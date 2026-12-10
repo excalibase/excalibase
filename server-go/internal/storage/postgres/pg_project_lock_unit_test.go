@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -68,7 +69,7 @@ func TestLockProject_StopsWaitingWhenTheCallerGivesUp(t *testing.T) {
 	for i := 0; i < 100; i++ {
 		mock.ExpectQuery(tryLockSQL).WillReturnRows(granted(false))
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*projectLockPoll)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*projectLockPoll/2) // mid-sleep, never on a poll tick
 	defer cancel()
 	if _, err := store.LockProject(ctx, "proj-1"); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("err = %v, want the caller's deadline", err)
@@ -115,8 +116,9 @@ func TestLockProject_RefusesWithBusyWhenEverySlotIsTaken(t *testing.T) {
 	defer release()
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
-	if _, err := store.LockProject(ctx, "proj-2"); !errors.Is(err, storage.ErrPoolBusy) {
-		t.Fatalf("err = %v, want ErrPoolBusy", err)
+	_, err = store.LockProject(ctx, "proj-2")
+	if !errors.Is(err, storage.ErrPoolBusy) || !strings.Contains(err.Error(), "no free lock slot") {
+		t.Fatalf("err = %v, want ErrPoolBusy for no free lock slot", err)
 	}
 }
 
