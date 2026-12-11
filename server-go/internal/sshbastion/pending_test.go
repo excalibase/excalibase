@@ -64,10 +64,11 @@ func TestOneSourceCannotTakeEveryPendingHandshakeSlot(t *testing.T) {
 
 func TestTheGlobalPendingHandshakeCapHoldsAcrossSources(t *testing.T) {
 	h := startBastionWith(t, allowAll(), bastionSetup{maxPendingHandshakes: 2, maxPendingHandshakesPerSource: 2})
-	if h.openPending(t, "127.0.0.1", 1) != 1 || h.openPending(t, "127.0.0.2", 1) != 1 {
+	// Each source sits in its own /24, so only the global cap can refuse the third.
+	if h.openPending(t, "127.0.1.1", 1) != 1 || h.openPending(t, "127.0.2.1", 1) != 1 {
 		t.Fatal("connections under both caps were not served")
 	}
-	if h.openPending(t, "127.0.0.3", 1) != 0 {
+	if h.openPending(t, "127.0.3.1", 1) != 0 {
 		t.Fatal("a third source was served past the global cap")
 	}
 }
@@ -147,7 +148,10 @@ func TestPendingLimiterCapsANetworkAcrossItsHosts(t *testing.T) {
 	if !limiter.acquire(source{"other", "2001:db8:2::/48"}) {
 		t.Fatal("a different network was refused while the global cap has room")
 	}
-	limiter.release(inNet("h1"))
+	limiter.release(inNet("h2"))
+	if limiter.acquire(inNet("h1")) {
+		t.Fatal("a host past its own cap was admitted while its network had room")
+	}
 	if !limiter.acquire(inNet("h3")) {
 		t.Fatal("the network stayed full after one of its handshakes ended")
 	}
@@ -177,9 +181,10 @@ func TestSourceNetworkIsAnIPv6Slash48OrAnIPv4Slash24(t *testing.T) {
 		addr net.Addr
 		want string
 	}{
-		"ipv4":         {&net.TCPAddr{IP: net.ParseIP("198.51.100.7"), Port: 5}, "198.51.100.0/24"},
-		"ipv4 in ipv6": {&net.TCPAddr{IP: net.ParseIP("::ffff:198.51.100.7"), Port: 5}, "198.51.100.0/24"},
-		"ipv6":         {&net.TCPAddr{IP: net.ParseIP("2001:db8:1:2:aaaa::1"), Port: 5}, "2001:db8:1::/48"},
+		"ipv4":          {&net.TCPAddr{IP: net.ParseIP("198.51.100.7"), Port: 5}, "net:198.51.100.0/24"},
+		"ipv4 in ipv6":  {&net.TCPAddr{IP: net.ParseIP("::ffff:198.51.100.7"), Port: 5}, "net:198.51.100.0/24"},
+		"ipv6":          {&net.TCPAddr{IP: net.ParseIP("2001:db8:1:2:aaaa::1"), Port: 5}, "net:2001:db8:1::/48"},
+		"other network": {&net.UDPAddr{IP: net.ParseIP("203.0.113.9"), Port: 5}, "net:203.0.113.9"},
 	}
 	for name, tc := range cases {
 		if got := sourceOf(tc.addr).network; got != tc.want {

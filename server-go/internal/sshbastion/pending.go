@@ -19,6 +19,8 @@ const (
 	networkShareOfTotal                  = 4
 	dropLogInterval                      = 10 * time.Second
 	dropLogMessage                       = "pending handshake cap reached, connections dropped"
+	// A network key never equals a host key, so one address is not counted twice against one key.
+	networkKeyPrefix = "net:"
 )
 
 // source is where a connection comes from: the host one client usually owns
@@ -82,13 +84,13 @@ func sourceOf(addr net.Addr) source {
 	tcp, ok := addr.(*net.TCPAddr)
 	if !ok {
 		ip := clientIP(addr)
-		return source{host: ip, network: ip}
+		return source{host: ip, network: networkKeyPrefix + ip}
 	}
 	ip := tcp.AddrPort().Addr().Unmap().WithZone("")
 	if !ip.Is6() {
-		return source{host: ip.String(), network: masked(ip, ipv4NetworkPrefixBits)}
+		return source{host: ip.String(), network: networkKeyPrefix + masked(ip, ipv4NetworkPrefixBits)}
 	}
-	return source{host: masked(ip, ipv6HostPrefixBits), network: masked(ip, ipv6NetworkPrefixBits)}
+	return source{host: masked(ip, ipv6HostPrefixBits), network: networkKeyPrefix + masked(ip, ipv6NetworkPrefixBits)}
 }
 
 func masked(ip netip.Addr, bits int) string {
