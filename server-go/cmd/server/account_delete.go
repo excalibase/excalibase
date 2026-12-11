@@ -1,0 +1,118 @@
+package main
+
+import (
+	"context"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+
+	"github.com/excalibase/provisioning-poc/internal/accountdelete"
+	"github.com/excalibase/provisioning-poc/internal/auth"
+	"github.com/excalibase/provisioning-poc/internal/authz"
+	"github.com/excalibase/provisioning-poc/internal/config"
+	"github.com/excalibase/provisioning-poc/internal/email"
+	"github.com/excalibase/provisioning-poc/internal/features"
+	"github.com/excalibase/provisioning-poc/internal/handler"
+	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
+	"github.com/excalibase/provisioning-poc/internal/ratelimit"
+	"github.com/excalibase/provisioning-poc/internal/s3keys"
+	"github.com/excalibase/provisioning-poc/internal/service"
+	"github.com/excalibase/provisioning-poc/internal/storage"
+	"github.com/excalibase/provisioning-poc/internal/vaultclient"
+)
+
+// accountDeleteTokensPerMinute is how many mailed tokens one address or account may try a minute.
+const accountDeleteTokensPerMinute = 10
+
+// accountDeleteParts are the account-deletion service (EXC-989), which the
+// admin delete and the deletion sweep use whatever the flag, and the handler
+// of the self-service routes, which only accountdelete mounts.
+type accountDeleteParts struct {
+	service *accountdelete.Service
+	handler *handler.AccountDeleteHandler
+}
+
+// accountDeleteArgs are what the deletion reaches beyond the platform database.
+type accountDeleteArgs struct {
+	cfg      config.AppConfig
+	sqlStore storage.PlatformStore
+	store    storage.InstanceStore
+	provSvc  *service.ProvisioningService
+	mail     email.Sender
+	mfa      *handler.StudioMFAHandler
+	vault    vaultclient.VaultClient
+	counter  ratelimit.Counter
+	admin    *handler.AuthHandler
+}
+
+func newAccountDelete(a accountDeleteArgs) accountDeleteParts {
+	pg := accountdelete.NewPostgresStore(a.sqlStore.DB())
+	mailer := handler.NewAccountDeletionMailer(a.mail, a.cfg.StudioURL, a.cfg.EmailProductName)
+	deps := accountdelete.Deps{Store: pg, Projects: projectLifecycle{prov: a.provSvc, store: a.store}, Notifier: mailer,
+		Auditor: accountdelete.NewAuditLog(a.sqlStore)}
+	if a.mfa != nil {
+		deps.ForgetMFA = a.mfa.Forget
+	}
+	if a.vault != nil {
+		deps.ForgetS3Secret = s3keys.NewVaultSecrets(a.vault).Delete
+	}
+	svc := accountdelete.NewService(deps)
+	a.admin.SetAccountDeleter(svc)
+	h := handler.NewAccountDeleteHandler(svc)
+	if a.mfa != nil {
+		a.mfa.SetPasswordless(a.sqlStore)
+		h.SetFreshAuth(a.mfa)
+	}
+	h.SetOwnership(pg, mailer)
+	h.SetAuditLog(a.sqlStore)
+	h.SetTokenLimit(sharedLimit(a.counter, "account-delete-token", custommw.PerIP, accountDeleteTokensPerMinute, time.Minute))
+	return accountDeleteParts{service: svc, handler: h}
+}
+
+// mountAccountDeleteRoutes mounts the caller's own deletion under /api/auth/account. It ends every
+// credential, so only a signed-in session may ask; the cancel is public, the account being switched off.
+func mountAccountDeleteRoutes(r chi.Router, d *handlerDeps) {
+	h := d.accountDelete.handler
+	if h == nil {
+		return
+	}
+	r.With(features.Require(d.features, features.AccountDelete)).Route("/account", func(r chi.Router) {
+		r.With(d.rlUnauth, custommw.LimitBody(custommw.AuthBodyLimit)).Group(h.CancelRoute)
+		r.With(auth.RequireAuth, auth.RequireSessionCredential, d.rlAuthed).Group(h.SelfRoutes)
+	})
+}
+
+// mountOwnershipTransfer adds the transfer under /api/orgs. The flag goes first, so while it is off the
+// route answers as never mounted, before the org's suspension guard reads anything.
+func mountOwnershipTransfer(r chi.Router, d *handlerDeps) {
+	h := d.accountDelete.handler
+	if h == nil || d.orgHandler == nil {
+		return
+	}
+	r.With(features.Require(d.features, features.AccountDelete), auth.RequireSessionCredential, d.rlAuthed, d.orgHandler.SuspendedWriteGuard(),
+		d.orgHandler.RequireOrgAction(authz.OrgTransferOwnership)).
+		Post("/{orgId}/transfer-ownership", h.TransferOwnership)
+}
+
+// projectLifecycle gives a project of an org being deleted the project grace period.
+type projectLifecycle struct {
+	prov  *service.ProvisioningService
+	store storage.InstanceStore
+}
+
+func (p projectLifecycle) ScheduleProjectDeletion(ctx context.Context, projectID string) error {
+	_, err := p.prov.ScheduleDeletion(ctx, projectID, service.DeprovisionOptions{})
+	return err
+}
+
+func (p projectLifecycle) CancelProjectDeletion(ctx context.Context, projectID string) error {
+	return p.prov.CancelDeletion(ctx, projectID)
+}
+
+func (p projectLifecycle) ProjectStatus(_ context.Context, projectID string) (string, error) {
+	inst, err := p.store.FindByProjectID(projectID)
+	if err != nil || inst == nil {
+		return "", err
+	}
+	return inst.Status, nil
+}

@@ -57,6 +57,9 @@ PUT	/api/admin/tiers/{tier}	platform:ManageSetup	platform:manage_setup
 GET	/api/alerts/	monitoring:ListAlerts	any
 GET	/api/alerts/history	monitoring:ListAlerts	any
 GET	/api/alerts/project/{projectId}/	monitoring:GetAlerts	viewer
+POST	/api/auth/account/delete	self:DeleteAccount	any
+POST	/api/auth/account/delete/confirm	self:DeleteAccount	any
+GET	/api/auth/account/deletion-preview	self:DeleteAccount	any
 GET	/api/auth/me	self:Get	any
 GET	/api/auth/mfa/	self:ManageMFA	any
 POST	/api/auth/mfa/disable	self:ManageMFA	any
@@ -123,6 +126,7 @@ DELETE	/api/orgs/{orgId}/projects/{projectId}/members/{userId}	iam:ManageProject
 PATCH	/api/orgs/{orgId}/projects/{projectId}/members/{userId}	iam:ManageProjectMembers	admin
 GET	/api/orgs/{orgId}/retained-backups	backup:ListRetained	admin
 GET	/api/orgs/{orgId}/retained-backups/{backupId}	backup:ListRetained	admin
+POST	/api/orgs/{orgId}/transfer-ownership	org:TransferOwnership	owner
 GET	/api/parameter-groups/	platform:ReadOperations	platform:view_any
 POST	/api/parameter-groups/	platform:ManageSetup	platform:manage_setup
 DELETE	/api/parameter-groups/{name}	platform:ManageSetup	platform:manage_setup

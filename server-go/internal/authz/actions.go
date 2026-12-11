@@ -2,9 +2,10 @@ package authz
 
 // The organisation itself.
 const (
-	OrgDelete Action = "org:Delete"
-	OrgGet    Action = "org:Get"
-	OrgUpdate Action = "org:Update"
+	OrgDelete            Action = "org:Delete"
+	OrgGet               Action = "org:Get"
+	OrgTransferOwnership Action = "org:TransferOwnership"
+	OrgUpdate            Action = "org:Update"
 )
 
 // Who is a member, and of what.
@@ -259,6 +260,7 @@ const (
 	SelfConfirmSSHKey   Action = "self:ConfirmSSHKey"
 	SelfCreateKey       Action = "self:CreateKey"
 	SelfCreateOrg       Action = "self:CreateOrg"
+	SelfDeleteAccount   Action = "self:DeleteAccount"
 	SelfGet             Action = "self:Get"
 	SelfListKeys        Action = "self:ListKeys"
 	SelfListOrgs        Action = "self:ListOrgs"

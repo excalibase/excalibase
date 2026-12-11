@@ -112,6 +112,13 @@ var darkRoutes = map[features.Feature][]darkProbe{
 		{http.MethodGet, "/api/projects/" + matrixProjectA + "/db-endpoint/allowed-sources"},
 		{http.MethodPut, "/api/projects/" + matrixProjectA + "/db-endpoint/allowed-sources"},
 	},
+	features.AccountDelete: {
+		{http.MethodGet, "/api/auth/account/deletion-preview"},
+		{http.MethodPost, "/api/auth/account/delete"},
+		{http.MethodPost, "/api/auth/account/delete/confirm"},
+		{http.MethodPost, "/api/auth/account/delete/cancel"},
+		{http.MethodPost, "/api/orgs/" + matrixOrgA + "/transfer-ownership"},
+	},
 	features.SSHBastion: {
 		{http.MethodGet, "/api/auth/ssh-keys/"},
 		{http.MethodPost, "/api/auth/ssh-keys/"},

@@ -379,12 +379,10 @@ func runServer(cfg config.AppConfig) {
 			// The same per-project lease deletion takes, so one project is
 			// only ever under one lifecycle operation at a time (EXC-403).
 			Claimer: lifecycleClaimer,
-			// A paused project has no public Service and refuses
-			// connections; a resume brings it back on the same port.
+			// A paused project has no public Service and refuses connections; a resume brings it back on the same port.
 			Endpoints: dbEndpoints,
 		})
-		// A paused project's database is down for as long as it stays paused;
-		// its pool must not keep connections open against it.
+		// A paused project's database is down while it stays paused; its pool must not keep connections open against it.
 		if k8sClient != nil {
 			pauseSvc.SetPodSlots(k8sClient)
 		}
@@ -397,7 +395,7 @@ func runServer(cfg config.AppConfig) {
 		// DELETE stops a project with the same pause before its grace period.
 		provSvc.SetDeletionPauser(pauseSvc)
 	}
-	defer startDeletionSweeper(cfg, sqlStore, provSvc, deps.backupHandler.Service())()
+	defer startDeletionSweeper(cfg, sqlStore, provSvc, deps.backupHandler.Service(), deps.accountDelete.service)()
 	defer startSSHKeySweeper(cfg, sqlStore, deps.emailSender)()
 	defer startSSHTunnelSweeper(cfg, sqlStore, deps.sshBastion.service)()
 	// A retry that keeps failing is handed to the platform admins (EXC-873).
@@ -547,6 +545,7 @@ type handlerDeps struct {
 	s3KeysHandler    *handler.S3KeysHandler
 	s3GatewayHandler *handler.S3GatewayHandler
 	sshKeysHandler   *handler.SSHKeysHandler
+	accountDelete    accountDeleteParts
 	sshBastion       sshBastionParts
 	// documentsHandler is Studio's DocumentDB document browser; nil without
 	// Kubernetes, which is where DocumentDB projects run.
@@ -1047,6 +1046,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		s3KeysHandler:         wireS3Keys(cfg, s3KeyService, sqlStore, provSvc),
 		s3GatewayHandler:      newS3GatewayHandler(s3KeyService, storageSvc, storageHandler),
 		sshKeysHandler:        newSSHKeysHandler(cfg, sqlStore, studioMFAHandler, emailSender, rateCounter),
+		accountDelete:         newAccountDelete(accountDeleteArgs{cfg, sqlStore, store, provSvc, emailSender, studioMFAHandler, vc, rateCounter, authHandler}),
 		sshBastion:            newSSHBastion(cfg, sqlStore, store, rateCounter),
 		documentsHandler:      buildDocumentBrowser(k8sClient, a.dockerClient, vc, store),
 		adminHandler:          adminHandler,

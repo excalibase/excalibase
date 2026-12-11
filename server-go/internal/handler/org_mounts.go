@@ -8,6 +8,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
+	"github.com/excalibase/provisioning-poc/internal/authz"
 	"github.com/excalibase/provisioning-poc/internal/iam/membership"
 	"github.com/excalibase/provisioning-poc/internal/orgguard"
 )
@@ -27,6 +28,39 @@ func (h *OrgHandler) SetPlanBudget(planBudget *PlanBudgetHandler, gate func(http
 func (h *OrgHandler) mountCreditRoutes(r chi.Router) {
 	if h != nil && h.credits != nil {
 		h.credits.OrgRoutes(r, h.creditsGate)
+	}
+}
+
+// mountOrgSubroutes mounts what other handlers serve under each org.
+func (h *OrgHandler) mountOrgSubroutes(r chi.Router) {
+	h.mountCreditRoutes(r)
+	h.mountPlanBudgetRoutes(r)
+	h.mountRetainedBackupRoutes(r)
+	h.mountIAMRoutes(r)
+}
+
+// SuspendedWriteGuard is the refusal of writes to an org whose owner is suspended, for routes other handlers serve.
+func (h *OrgHandler) SuspendedWriteGuard() func(http.Handler) http.Handler {
+	return h.refuseSuspendedMemberWrites
+}
+
+// RequireOrgAction refuses a caller whose org role lacks the action before the handler reads the body:
+// someone outside the org gets 404, a member without the role 403.
+func (h *OrgHandler) RequireOrgAction(action authz.Action) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			user := auth.GetUser(r.Context())
+			orgID := chi.URLParam(r, iamOrgParam)
+			if user == nil || !h.hasOrgPermission(r, orgID, user.ID, action) {
+				userID := ""
+				if user != nil {
+					userID = user.ID
+				}
+				h.denyOrgAction(w, r, orgID, userID, errInsufficientPerms)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
 	}
 }
 
