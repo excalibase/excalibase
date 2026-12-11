@@ -118,17 +118,18 @@ func TestService_CancelLeavesAProjectTheUserWasDeletingDeleted(t *testing.T) {
 	sw := newServiceWorld(t, projBeingGone, projSolo)
 	sw.exec(`UPDATE database_instances SET status = 'PAUSING', pause_reason = 'deletion' WHERE project_id = $1`, projBeingGone)
 	sw.projects.onSchedule = func(projectID string) error {
-		if projectID != projBeingGone {
-			return nil
+		if projectID == projBeingGone {
+			// The user's own stop holds the project.
+			return errors.New("an operation is already running on the project")
 		}
-		// The user's own stop holds the project, then marks it pending deletion itself.
-		sw.exec(`UPDATE database_instances SET status = 'PENDING_DELETION' WHERE project_id = $1`, projBeingGone)
-		return errors.New("an operation is already running on the project")
+		return nil
 	}
 	ctx := context.Background()
 	if _, err := sw.svc.Request(ctx, alice); err != nil {
 		t.Fatal(err)
 	}
+	// The user's own stop finishes and marks the project pending deletion itself.
+	sw.exec(`UPDATE database_instances SET status = 'PENDING_DELETION' WHERE project_id = $1`, projBeingGone)
 	if _, err := sw.svc.Cancel(ctx, sw.mail.cancelToken); err != nil {
 		t.Fatal(err)
 	}
@@ -193,11 +194,17 @@ func TestService_RequestDuringACancelsRestoreLeavesNoProjectBehind(t *testing.T)
 		t.Fatalf("a request once the cancel is done: %v", err)
 	}
 	// The project sweep removes what is pending deletion once its own grace ends.
-	sw.exec(`DELETE FROM database_instances WHERE status = 'PENDING_DELETION'`)
+	for _, projectID := range []string{projOne, projTwo} {
+		if sw.status(projectID) == pendingDeletion {
+			if err := sw.pg.Delete(projectID); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
 	sw.svc.SetClock(func() time.Time { return baseTime.Add(accountdelete.GracePeriod) })
 	if report := sw.svc.RunDue(ctx); report.Purged != 1 {
 		t.Fatalf("sweep %+v, projects left %d: the purge waits for a project nothing will delete", report,
-			sw.count(`SELECT count(*) FROM database_instances`))
+			sw.count(`SELECT count(*) FROM projects`))
 	}
 }
 

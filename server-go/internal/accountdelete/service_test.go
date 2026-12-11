@@ -673,3 +673,17 @@ func TestRunDue_FinishesAnUnfinishedRestore(t *testing.T) {
 		t.Fatalf("restored %v restoring %v finished %d", h.projects.restored, h.store.restoring, h.store.finished)
 	}
 }
+
+// A project an earlier stop left part way stays queued when a later retry fails for another reason.
+func TestSchedule_RetryFailureKeepsAnEarlierQueuedProject(t *testing.T) {
+	h := newHarness(soloHoldings())
+	h.projects.scheduleErr = ErrProjectStopFailed
+	if _, err := h.svc.Request(context.Background(), testUser); err != nil {
+		t.Fatal(err)
+	}
+	h.projects.scheduleErr = errors.New("an operation is already running on the project")
+	h.svc.RunDue(context.Background())
+	if len(h.projects.scheduled) != 2 || !slices.Contains(h.store.queued, testProj) {
+		t.Fatalf("scheduled %v queued %v", h.projects.scheduled, h.store.queued)
+	}
+}

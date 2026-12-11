@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -254,6 +255,10 @@ func (s *Service) queue(ctx context.Context, claim *SchedulingClaim, projectID s
 		return true
 	}
 	log.Printf("account deletion: schedule project %s: %v", projectID, err)
+	if slices.Contains(claim.Queued, projectID) {
+		// An earlier stop of this deletion left it part way: still this deletion's.
+		return true
+	}
 	if err := s.deps.Store.SetQueued(ctx, claim, projectID, false); err != nil {
 		log.Printf("account deletion: take project %s back off the queued list: %v", projectID, err)
 		return true
@@ -375,7 +380,8 @@ func (s *Service) finishStaleRestores(ctx context.Context, report *Report) {
 		return
 	}
 	for i := range stale {
-		if notRestored := s.restoreAll(ctx, &stale[i]); len(notRestored) > 0 {
+		notRestored := s.restoreAll(ctx, &stale[i])
+		if len(notRestored) > 0 {
 			log.Printf("account deletion sweep: %s: projects not restored: %v", stale[i].UserID, notRestored)
 		}
 	}
