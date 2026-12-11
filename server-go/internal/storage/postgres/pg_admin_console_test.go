@@ -351,3 +351,37 @@ func TestOwnedAppsLeavesOutPreviewApps(t *testing.T) {
 		t.Fatalf("listed %v: the normal app must be, the preview app must not", listed)
 	}
 }
+
+// An unsuspend during a deletion's grace period lifts the suspension but leaves the account switched off:
+// it is still queued for deletion (EXC-989). A confirmation not yet given queues nothing.
+func TestAdminConsoleUnsuspendKeepsAPendingDeletionOff(t *testing.T) {
+	cases := []struct {
+		status     string
+		wantActive bool
+	}{{"pending", false}, {"confirming", true}}
+	for _, c := range cases {
+		t.Run(c.status, func(t *testing.T) { checkUnsuspendWithDeletion(t, c.status, c.wantActive) })
+	}
+}
+
+func checkUnsuspendWithDeletion(t *testing.T, status string, wantActive bool) {
+	store, console := consoleFixture(t)
+	ctx := context.Background()
+	if err := console.Suspend(ctx, adminconsole.Suspension{UserID: "u-cust", Reason: "x", At: time.Now()}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.seed().ExecContext(ctx, `INSERT INTO account_deletions (user_id, status, requested_by, due_at)
+		VALUES ('u-cust', $1, 'self', NOW() + interval '7 days')`, status); err != nil {
+		t.Fatal(err)
+	}
+	if err := console.Unsuspend(ctx, "u-cust"); err != nil {
+		t.Fatal(err)
+	}
+	user, _ := store.FindUserByID(ctx, "u-cust")
+	if user.Active != wantActive {
+		t.Fatalf("active = %v with a %s deletion, want %v", user.Active, status, wantActive)
+	}
+	if ref, _ := console.FindUser(ctx, "u-cust"); ref.Suspended {
+		t.Fatal("suspension row must be gone")
+	}
+}

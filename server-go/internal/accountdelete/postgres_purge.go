@@ -11,14 +11,18 @@ import (
 )
 
 const (
-	cancelClaimSQL  = `SELECT d.user_id, d.scheduled_projects, EXISTS (SELECT 1 FROM abuse_suspensions s WHERE s.user_id = d.user_id) FROM account_deletions d WHERE d.cancel_hash = $1 AND d.status = 'pending' AND d.due_at > $2 FOR UPDATE OF d`
-	switchOnSQL     = `UPDATE users SET active = true, updated_at = $2 WHERE id = $1 RETURNING email`
-	dropDeletionSQL = `DELETE FROM account_deletions WHERE user_id = $1`
-	pendingListSQL  = `SELECT user_id, requested_by, due_at, scheduled_projects FROM account_deletions WHERE status = 'pending' ORDER BY due_at, user_id`
-	purgeClaimSQL   = `SELECT d.due_at, u.email FROM account_deletions d JOIN users u ON u.id = d.user_id WHERE d.user_id = $1 AND d.status = 'pending' FOR UPDATE`
+	// A cancel waits this long for a project being scheduled, then answers busy with its token unspent.
+	cancelLockTimeoutSQL = `SET LOCAL lock_timeout = '5s'`
+	holdPendingSQL       = `SELECT 1 FROM account_deletions WHERE user_id = $1 AND status = 'pending' FOR SHARE`
+	cancelClaimSQL       = `SELECT d.user_id, d.scheduled_projects, EXISTS (SELECT 1 FROM abuse_suspensions s WHERE s.user_id = d.user_id) FROM account_deletions d WHERE d.cancel_hash = $1 AND d.status = 'pending' AND d.due_at > $2 FOR UPDATE OF d`
+	switchOnSQL          = `UPDATE users SET active = true, updated_at = $2 WHERE id = $1 RETURNING email`
+	dropDeletionSQL      = `DELETE FROM account_deletions WHERE user_id = $1`
+	pendingListSQL       = `SELECT user_id, requested_by, due_at, scheduled_projects FROM account_deletions WHERE status = 'pending' ORDER BY due_at, user_id`
+	purgeClaimSQL        = `SELECT d.due_at, u.email FROM account_deletions d JOIN users u ON u.id = d.user_id WHERE d.user_id = $1 AND d.status = 'pending' FOR UPDATE`
 	// The lock project creation and the org delete take (pg_orgs.go), so no project lands in an org being deleted.
-	orgSlotLockSQL     = `SELECT pg_advisory_xact_lock(421, hashtext($1))`
-	orgsHoldProjectSQL = `SELECT EXISTS (SELECT 1 FROM database_instances WHERE org_id = ANY($1))`
+	orgSlotLockSQL = `SELECT pg_advisory_xact_lock(421, hashtext($1))`
+	// Containers too, as the org delete trigger counts them (000141), so the wait is read here, not from its refusal.
+	orgsHoldProjectSQL = `SELECT EXISTS (SELECT 1 FROM database_instances WHERE org_id = ANY($1)) OR EXISTS (SELECT 1 FROM projects WHERE org_id = ANY($1))`
 	deleteOrgsSQL      = `DELETE FROM orgs WHERE id = ANY($1)`
 	dropGitGrantsSQL   = `DELETE FROM site_git_grants WHERE user_id = $1`
 	deleteUserSQL      = `DELETE FROM users WHERE id = $1`
@@ -31,12 +35,17 @@ func (s *PostgresStore) CancelDeletion(ctx context.Context, cancelHash string, n
 		return nil, fmt.Errorf("begin cancel: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, cancelLockTimeoutSQL); err != nil {
+		return nil, fmt.Errorf("bound the cancel's wait: %w", err)
+	}
 	cancelled := &Cancelled{}
 	var suspended bool
 	err = tx.QueryRowContext(ctx, cancelClaimSQL, cancelHash, now).Scan(&cancelled.UserID, pq.Array(&cancelled.Scheduled), &suspended)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return nil, ErrTokenInvalid
+	case isLockNotAvailable(err):
+		return nil, ErrBusy
 	case err != nil:
 		return nil, fmt.Errorf("read deletion: %w", err)
 	case suspended:
@@ -148,4 +157,23 @@ func removeAccount(ctx context.Context, tx *sql.Tx, userID string, orgIDs []stri
 		return fmt.Errorf("delete account: %w", err)
 	}
 	return nil
+}
+
+// HoldPending share-locks the pending deletion's row in a transaction the release ends. The cancel's
+// claim locks the row for update, so it waits for the hold, and a hold taken after a cancel finds no row.
+func (s *PostgresStore) HoldPending(ctx context.Context, userID string) (bool, func(), error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, nil, fmt.Errorf("begin hold: %w", err)
+	}
+	var found int
+	err = tx.QueryRowContext(ctx, holdPendingSQL, userID).Scan(&found)
+	if err != nil {
+		_ = tx.Rollback()
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil, nil
+		}
+		return false, nil, fmt.Errorf("hold the deletion: %w", err)
+	}
+	return true, func() { _ = tx.Rollback() }, nil
 }

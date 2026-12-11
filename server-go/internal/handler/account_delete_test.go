@@ -131,9 +131,10 @@ func (h *accountDeleteHarness) do(method, path, body string) *httptest.ResponseR
 func TestAccountDelete_PreviewListsWhatGoesAndWhatBlocks(t *testing.T) {
 	h := newAccountDeleteHarness()
 	h.svc.holdings = &accountdelete.Holdings{
-		Orgs:     []accountdelete.Org{{ID: "org-solo", Name: "Mine"}, {ID: "org-team", Name: "Team", OtherMembers: 2}},
-		Projects: []accountdelete.Project{{ID: "proj-1", OrgID: "org-solo"}},
-		Keys:     []accountdelete.Key{{Kind: accountdelete.KeyS3, ID: "s3-1", OrgID: "org-team", AccessKeyID: "EXS3SECRETNAME"}},
+		Orgs:        []accountdelete.Org{{ID: "org-solo", Name: "Mine"}, {ID: "org-team", Name: "Team", OtherMembers: 2}},
+		Projects:    []accountdelete.Project{{ID: "proj-1", OrgID: "org-solo"}},
+		Unscheduled: []accountdelete.Project{{ID: "prj-empty", OrgID: "org-solo"}},
+		Keys:        []accountdelete.Key{{Kind: accountdelete.KeyS3, ID: "s3-1", OrgID: "org-team", AccessKeyID: "EXS3SECRETNAME"}},
 	}
 	rec := h.do(http.MethodGet, "/api/auth/account/deletion-preview", "")
 	if rec.Code != http.StatusOK {
@@ -155,6 +156,9 @@ func TestAccountDelete_PreviewListsWhatGoesAndWhatBlocks(t *testing.T) {
 	}
 	if strings.Contains(rec.Body.String(), "EXS3SECRETNAME") {
 		t.Fatal("the preview named an S3 key's vault id")
+	}
+	if !strings.Contains(rec.Body.String(), `"unscheduledProjects":[{"id":"prj-empty"`) {
+		t.Fatalf("the preview does not name the project that blocks the deletion: %s", rec.Body)
 	}
 }
 
@@ -218,6 +222,7 @@ func TestAccountDelete_RefusalsAnswerWithTheirReason(t *testing.T) {
 	}{
 		{"shared org", &accountdelete.SharedOrgsError{Orgs: []accountdelete.Org{{ID: "org-team", Name: "Team", OtherMembers: 1}}}, http.StatusConflict, "org-team"},
 		{"protected project", &accountdelete.ProtectedProjectsError{Projects: []accountdelete.Project{{ID: "proj-9"}}}, http.StatusConflict, "proj-9"},
+		{"project it cannot schedule", &accountdelete.UnscheduledProjectsError{Projects: []accountdelete.Project{{ID: "prj-empty"}}}, http.StatusConflict, "prj-empty"},
 		{"suspended", accountdelete.ErrSuspended, http.StatusForbidden, "contact support"},
 		{"last admin", accountdelete.ErrLastAdmin, http.StatusConflict, "last platform admin"},
 		{"already pending", accountdelete.ErrAlreadyPending, http.StatusConflict, "already scheduled"},
@@ -251,6 +256,10 @@ func TestAccountDelete_CancelIsPublicAndUniformOnRefusal(t *testing.T) {
 		if rec.Code != http.StatusBadRequest && !(errors.Is(err, accountdelete.ErrSuspended) && rec.Code == http.StatusForbidden) {
 			t.Fatalf("%v: status %d", err, rec.Code)
 		}
+	}
+	h.svc.cancelErr = accountdelete.ErrBusy
+	if rec := h.do(http.MethodPost, deletePath+"/cancel", `{"token":"tok-c"}`); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "again in a minute") {
+		t.Fatalf("busy cancel: status %d body %s", rec.Code, rec.Body)
 	}
 	if rec := h.do(http.MethodPost, deletePath+"/cancel", `{"token":"x","extra":1}`); rec.Code != http.StatusBadRequest {
 		t.Fatalf("unknown field: %d", rec.Code)

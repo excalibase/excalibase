@@ -40,6 +40,8 @@ var (
 	ErrOrgShared = errors.New("an org the account owned alone has other members now")
 	// ErrNotDue means the purge found nothing due for the account.
 	ErrNotDue = errors.New("the account's deletion is not due")
+	// ErrBusy answers a cancel while a project of the deletion is being stopped; the link stays good.
+	ErrBusy = errors.New("the deletion is stopping a project right now; open the link again in a minute")
 )
 
 // SharedOrgsError refuses a deletion while the account is the accountable
@@ -55,6 +57,14 @@ type ProtectedProjectsError struct{ Projects []Project }
 
 func (e *ProtectedProjectsError) Error() string {
 	return "turn deletion protection off on these projects first"
+}
+
+// UnscheduledProjectsError refuses a deletion while an org it would delete holds a project the
+// deletion cannot schedule: one with no database of its own, or one that outlives its databases.
+type UnscheduledProjectsError struct{ Projects []Project }
+
+func (e *UnscheduledProjectsError) Error() string {
+	return "delete these projects first"
 }
 
 // Org is an org the account is the accountable owner of.
@@ -95,11 +105,13 @@ type Key struct {
 // Holdings is what the account owns and made, read in one place for the
 // preview and, under locks, for the request.
 type Holdings struct {
-	Orgs      []Org
-	Projects  []Project
-	Keys      []Key
-	Suspended bool
-	LastAdmin bool
+	Orgs     []Org
+	Projects []Project
+	// Unscheduled are the projects of solo orgs the deletion cannot schedule; they block it.
+	Unscheduled []Project
+	Keys        []Key
+	Suspended   bool
+	LastAdmin   bool
 	// PendingDue is set while a deletion is pending.
 	PendingDue *time.Time
 }
@@ -210,6 +222,9 @@ type Store interface {
 	// switches the account off, revokes its credentials and keys and records the deletion.
 	RequestDeletion(ctx context.Context, req Request) (*Revoked, error)
 	CancelDeletion(ctx context.Context, cancelHash string, now time.Time) (*Cancelled, error)
+	// HoldPending holds the account's pending deletion so a cancel waits until release; pending is
+	// false, with nothing to release, once it was cancelled or purged.
+	HoldPending(ctx context.Context, userID string) (pending bool, release func(), err error)
 	PendingDeletions(ctx context.Context) ([]Due, error)
 	// PurgeAccount removes a due account and the orgs it owned alone, once their projects are gone.
 	PurgeAccount(ctx context.Context, userID string, now time.Time) (*Purged, error)

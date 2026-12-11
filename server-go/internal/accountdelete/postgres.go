@@ -23,9 +23,12 @@ const (
 	ownedOrgsSQL     = `SELECT o.id, o.name, (SELECT count(*) FROM (SELECT m.user_id FROM org_members m WHERE m.org_id = o.id UNION SELECT p.user_id FROM project_members p WHERE p.org_id = o.id) other WHERE other.user_id <> $1) FROM orgs o WHERE o.owner_id = $1 ORDER BY o.created_at, o.id`
 	lockOwnedOrgsSQL = `SELECT id FROM orgs WHERE owner_id = $1 ORDER BY id FOR UPDATE`
 	ownedProjectsSQL = `SELECT d.project_id, COALESCE(d.project_name, ''), d.org_id, d.status, COALESCE(d.deletion_protection, false) FROM database_instances d JOIN orgs o ON o.id = d.org_id WHERE o.owner_id = $1 ORDER BY d.org_id, d.project_id`
-	s3KeysSQL        = `SELECT k.id, k.name, k.project_id, COALESCE(d.org_id, p.org_id, ''), k.access_key_id FROM storage_s3_keys k LEFT JOIN database_instances d ON d.project_id = k.project_id LEFT JOIN projects p ON p.id = k.project_id WHERE k.created_by = $1 ORDER BY k.created_at, k.id`
-	deployTokensSQL  = `SELECT t.id, t.name, t.project_id, COALESCE(d.org_id, p.org_id, ''), '' FROM site_deploy_tokens t LEFT JOIN database_instances d ON d.project_id = t.project_id LEFT JOIN projects p ON p.id = t.project_id WHERE t.created_by = $1 ORDER BY t.created_at, t.id`
-	serviceKeysSQL   = `SELECT k.key_id, k.name, '', a.org_id, '' FROM service_account_keys k JOIN service_accounts a ON a.id = k.service_account_id WHERE k.created_by = $1 AND k.status = 'active' ORDER BY k.created_at, k.key_id`
+	// Containers the database deletes never remove: a native one outlives its databases, and one with no database
+	// is empty or was kept for its apps and sites. Each keeps the org, so the deletion refuses them up front.
+	unscheduledProjectsSQL = `SELECT p.id, p.name, p.org_id, p.status, false FROM projects p JOIN orgs o ON o.id = p.org_id WHERE o.owner_id = $1 AND (p.native OR NOT EXISTS (SELECT 1 FROM database_instances d WHERE d.container_id = p.id)) ORDER BY p.org_id, p.id`
+	s3KeysSQL              = `SELECT k.id, k.name, k.project_id, COALESCE(d.org_id, p.org_id, ''), k.access_key_id FROM storage_s3_keys k LEFT JOIN database_instances d ON d.project_id = k.project_id LEFT JOIN projects p ON p.id = k.project_id WHERE k.created_by = $1 ORDER BY k.created_at, k.id`
+	deployTokensSQL        = `SELECT t.id, t.name, t.project_id, COALESCE(d.org_id, p.org_id, ''), '' FROM site_deploy_tokens t LEFT JOIN database_instances d ON d.project_id = t.project_id LEFT JOIN projects p ON p.id = t.project_id WHERE t.created_by = $1 ORDER BY t.created_at, t.id`
+	serviceKeysSQL         = `SELECT k.key_id, k.name, '', a.org_id, '' FROM service_account_keys k JOIN service_accounts a ON a.id = k.service_account_id WHERE k.created_by = $1 AND k.status = 'active' ORDER BY k.created_at, k.key_id`
 )
 
 const (
@@ -33,6 +36,7 @@ const (
 	statusConfirming    = "confirming"
 	platformAdminRole   = "platform_admin"
 	foreignKeyViolation = "23503"
+	lockNotAvailable    = "55P03"
 )
 
 // querier is what a read needs from the pool or a transaction.
@@ -89,7 +93,10 @@ func readHoldings(ctx context.Context, q querier, userID string, locked bool) (*
 	if holdings.Orgs, err = ownedOrgs(ctx, q, userID); err != nil {
 		return nil, nil, err
 	}
-	if holdings.Projects, err = soloProjects(ctx, q, userID, holdings.SoloOrgs()); err != nil {
+	if holdings.Projects, err = soloProjects(ctx, q, ownedProjectsSQL, userID, holdings.SoloOrgs()); err != nil {
+		return nil, nil, err
+	}
+	if holdings.Unscheduled, err = soloProjects(ctx, q, unscheduledProjectsSQL, userID, holdings.SoloOrgs()); err != nil {
 		return nil, nil, err
 	}
 	for _, list := range []struct{ kind, query string }{{KeyS3, s3KeysSQL}, {KeySiteDeploy, deployTokensSQL}, {KeyServiceAccount, serviceKeysSQL}} {
@@ -162,12 +169,12 @@ func ownedOrgs(ctx context.Context, q querier, userID string) ([]Org, error) {
 	return orgs, rows.Err()
 }
 
-func soloProjects(ctx context.Context, q querier, userID string, solo []Org) ([]Project, error) {
+func soloProjects(ctx context.Context, q querier, query, userID string, solo []Org) ([]Project, error) {
 	soloIDs := map[string]bool{}
 	for _, org := range solo {
 		soloIDs[org.ID] = true
 	}
-	rows, err := q.QueryContext(ctx, ownedProjectsSQL, userID)
+	rows, err := q.QueryContext(ctx, query, userID)
 	if err != nil {
 		return nil, fmt.Errorf("read owned projects: %w", err)
 	}
@@ -202,7 +209,11 @@ func scanKeys(ctx context.Context, q querier, kind, query string, args ...any) (
 	return keys, rows.Err()
 }
 
-func isForeignKeyViolation(err error) bool {
+func isForeignKeyViolation(err error) bool { return hasCode(err, foreignKeyViolation) }
+
+func isLockNotAvailable(err error) bool { return hasCode(err, lockNotAvailable) }
+
+func hasCode(err error, code string) bool {
 	var pqErr *pq.Error
-	return errors.As(err, &pqErr) && string(pqErr.Code) == foreignKeyViolation
+	return errors.As(err, &pqErr) && string(pqErr.Code) == code
 }
