@@ -73,6 +73,8 @@ const ConnectAiToolPage = lazy(() => import('./pages/ConnectAiToolPage').then(m 
 const SdkKeysPage = lazy(() => import('./pages/SdkKeysPage').then(m => ({ default: m.SdkKeysPage })));
 const AccessKeysPage = lazy(() => import('./pages/AccessKeysPage').then(m => ({ default: m.AccessKeysPage })));
 const AccountSecurityPage = lazy(() => import('./pages/AccountSecurityPage').then(m => ({ default: m.AccountSecurityPage })));
+const EmailChangeConfirmPage = lazy(() => import('./pages/EmailChangeConfirmPage').then(m => ({ default: m.EmailChangeConfirmPage })));
+const EmailChangeRevertPage = lazy(() => import('./pages/EmailChangeRevertPage').then(m => ({ default: m.EmailChangeRevertPage })));
 const AccountPage = lazy(() => import('./pages/AccountPage').then(m => ({ default: m.AccountPage })));
 const ProjectVariablesPage = lazy(() => import('./pages/ProjectVariablesPage').then(m => ({ default: m.ProjectVariablesPage })));
 const UsagePage = lazy(() => import('./pages/UsagePage').then(m => ({ default: m.UsagePage })));
@@ -103,6 +105,7 @@ export default function App() {
             <Route path="/verify-email" element={<VerifyEmailPage />} />
             <Route path="/forgot-password" element={<ForgotPasswordPage />} />
             <Route path="/reset-password" element={<ResetPasswordPage />} />
+            <Route path="/email-change/revert" element={<EmailChangeRevertPage />} />
             <Route path="/oauth/complete" element={<OAuthCompletePage />} />
           </Route>
 
@@ -122,6 +125,7 @@ export default function App() {
             <Route path="/account" element={<FeatureGate feature="studio_v2"><AccountPage /></FeatureGate>} />
             <Route path="/account/tokens" element={<AccessKeysPage />} />
             <Route path="/account/security" element={<AccountSecurityPage />} />
+            <Route path="/account/email-change/confirm" element={<EmailChangeConfirmPage />} />
           </Route>
 
           {/* Project-scoped pages */}
