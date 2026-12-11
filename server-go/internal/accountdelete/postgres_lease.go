@@ -24,9 +24,9 @@ const (
 	endLeaseSQL = `UPDATE account_deletions SET busy_token = NULL, busy_since = NULL, busy_until = CASE WHEN status = 'pending' THEN NULL ELSE busy_until END WHERE user_id = $1`
 	// A project stopped once its deletion is no longer pending joins whatever the account's row is now: the
 	// restore, which the sweep retries until it is back, or a later pending deletion, whose cancel restores it.
-	handOnSQL = `UPDATE account_deletions SET queued_projects = array_append(array_remove(queued_projects, $2), $2) WHERE user_id = $1 AND status IN ('restoring', 'pending')`
+	handOnSQL = `UPDATE account_deletions SET queued_projects = array_append(array_remove(queued_projects, $2), $2), restore_due = restore_due - $2::text WHERE user_id = $1 AND status IN ('restoring', 'pending')`
 	// With no row, or only an unfinished confirmation, a restore is opened for the project.
-	openRestoreSQL = `INSERT INTO account_deletions (user_id, status, requested_by, requested_at, due_at, queued_projects, busy_until) VALUES ($1, 'restoring', 'self', $2, now(), ARRAY[$3], now()) ON CONFLICT (user_id) DO UPDATE SET status = 'restoring', confirm_hash = NULL, queued_projects = EXCLUDED.queued_projects, busy_until = now() WHERE account_deletions.status = 'confirming'`
+	openRestoreSQL = `INSERT INTO account_deletions (user_id, status, requested_by, requested_at, due_at, queued_projects, busy_until) VALUES ($1, 'restoring', 'self', $2, now(), ARRAY[$3], now()) ON CONFLICT (user_id) DO UPDATE SET status = 'restoring', confirm_hash = NULL, queued_projects = EXCLUDED.queued_projects, restore_due = '{}', busy_until = now() WHERE account_deletions.status = 'confirming'`
 )
 
 // SetLease replaces DefaultLease.

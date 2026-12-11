@@ -3,7 +3,8 @@
 -- found live and the ones the deletion queued, so a cancel restores only those. busy_until is the lease of a
 -- project being scheduled, which a cancel waits out, or of a cancel restoring, which a new request waits out;
 -- busy_token and busy_since name the schedule holding it, so only that schedule ends it, and a restore stays
--- open (refusing a new request) while a schedule of the cancelled deletion may still run.
+-- open (refusing a new request) while a schedule of the cancelled deletion may still run. restore_due keeps,
+-- per project, the due date of the deletion the restore set out to cancel, so a retry never cancels a later one.
 -- The row goes with the account.
 -- old-binary-safe: a transaction-local timeout for this file only; fails fast instead of queueing behind a write on users
 SET LOCAL lock_timeout = '10s';
@@ -20,7 +21,8 @@ CREATE TABLE IF NOT EXISTS account_deletions (
     queued_projects    TEXT[] NOT NULL DEFAULT '{}',
     busy_until         TIMESTAMPTZ,
     busy_token         TEXT,
-    busy_since         TIMESTAMPTZ
+    busy_since         TIMESTAMPTZ,
+    restore_due        JSONB NOT NULL DEFAULT '{}'
 );
 
 CREATE INDEX IF NOT EXISTS idx_account_deletions_due ON account_deletions (due_at) WHERE status = 'pending';
