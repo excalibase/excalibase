@@ -72,8 +72,10 @@ export function AccountPage() {
   useDocumentTitle('Account');
   const stored = useAuthStore((s) => s.user);
   const me = useMe();
-  const twoStep = useQuery({ queryKey: ['studio-mfa'], queryFn: getTwoStepStatus });
+  // Read afresh on every visit: a status cached before two-step was turned on or off would show the wrong field.
+  const twoStep = useQuery({ queryKey: ['studio-mfa'], queryFn: getTwoStepStatus, staleTime: 0, refetchOnMount: 'always' });
   const twoStepOn = twoStep.data === true;
+  const twoStepRead = twoStep.isSuccess && twoStep.isFetchedAfterMount && !twoStep.isFetching;
   const profile = me.data ?? stored;
   const status = verification(me.data?.emailVerifiedAt, me.data !== undefined);
   return (
@@ -90,13 +92,13 @@ export function AccountPage() {
       )}
       {profile && (
         <Section title="Password">
-          {twoStep.isSuccess && <ChangePasswordForm twoStepOn={twoStepOn} />}
+          {twoStepRead && <ChangePasswordForm twoStepOn={twoStepOn} />}
           {twoStep.isError && <p role="alert" className="text-red-400">Could not load your sign-in settings, so the password and address cannot be changed here right now.</p>}
           <p className="text-text-secondary">Forgot it, or never set one? We email a link to {profile.email}.</p>
           <MailButton label="Email me a reset link" action={resetAction(profile.email)} />
         </Section>
       )}
-      {profile && twoStep.isSuccess && (
+      {profile && twoStepRead && (
         <Section title="Email address">
           <ChangeEmailForm twoStepOn={twoStepOn} />
         </Section>

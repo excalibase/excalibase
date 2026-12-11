@@ -32,7 +32,8 @@ function answerFor(url: string, me: Record<string, unknown> | null, setup: Setup
   return undefined;
 }
 
-function renderPage(me: Record<string, unknown> | null = { emailVerifiedAt: '2026-11-01T00:00:00Z' }, setup: Setup = {}) {
+function renderPage(me: Record<string, unknown> | null = { emailVerifiedAt: '2026-11-01T00:00:00Z' }, setup: Setup = {},
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
   answers.length = 0;
   useAuthStore.setState({ user: { id: 'u1', username: 'dev', email: 'dev@example.test', role: 'user' }, isAuthenticated: true });
   vi.mocked(api.get).mockImplementation((url: string) => {
@@ -42,7 +43,7 @@ function renderPage(me: Record<string, unknown> | null = { emailVerifiedAt: '202
     return answer as never;
   });
   return render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <QueryClientProvider client={client}>
       <MemoryRouter><AccountPage /></MemoryRouter>
     </QueryClientProvider>,
   );
@@ -187,5 +188,16 @@ describe('AccountPage', () => {
   test('access keys are one link away', async () => {
     renderPage();
     expect(await screen.findByRole('link', { name: /manage access keys/i })).toHaveAttribute('href', '/account/tokens');
+  });
+
+  test('reads two-step afresh, so a status cached before it was turned on cannot hide the code field', async () => {
+    // As in the app: answers stay fresh for a minute, and this one was read before two-step went on.
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 60_000 } } });
+    client.setQueryData(['studio-mfa'], false);
+    renderPage(undefined, { twoStep: true }, client);
+    expect(screen.queryByRole('form', { name: /change password/i })).not.toBeInTheDocument();
+    const form = await screen.findByRole('form', { name: /change password/i });
+    expect(within(form).getByLabelText(/authenticator/i)).toBeInTheDocument();
+    expect(api.get).toHaveBeenCalledWith('/auth/mfa/');
   });
 });

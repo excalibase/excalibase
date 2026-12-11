@@ -9,6 +9,7 @@ import { ProviderButtons, ProviderRefusal } from '../components/auth/ProviderSig
 import { SecondStepForm } from '../components/auth/SecondStepForm';
 import { isMfaChallenge, type MfaChallenge } from '../api/studioMfa';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
+import { confirmTokenHeld, EMAIL_CHANGE_CONFIRM_PATH } from '../api/account';
 
 interface LoginResponse {
   user: AuthUser;
@@ -36,7 +37,7 @@ export function LoginPage() {
     // profile is kept here.
     setAuth(user);
     if (!inviteToken) {
-      navigate('/', { replace: true });
+      navigate(confirmTokenHeld() ? EMAIL_CHANGE_CONFIRM_PATH : '/', { replace: true });
       return;
     }
     try {
@@ -94,6 +95,12 @@ export function LoginPage() {
       </div>
 
       <ProviderRefusal reason={oauthError} />
+
+      {confirmTokenHeld() && (
+        <output className="block px-4 py-3 rounded-lg bg-purple-500/10 border border-purple-500/30 text-sm text-text-secondary">
+          Sign in as the account that asked for the change of address, and the new address will be confirmed.
+        </output>
+      )}
 
       {unverified && (
         <div data-testid="email-not-verified" className="space-y-3 px-4 py-3 rounded-lg bg-amber-500/10 border border-amber-500/30 text-sm text-amber-300">

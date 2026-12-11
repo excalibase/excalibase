@@ -70,3 +70,12 @@ export const revertEmailChange = async (token: string): Promise<void> => {
 
 // The links carry their token in the fragment, which never reaches a server log.
 export const tokenFromFragment = (hash: string): string => new URLSearchParams(hash.replace(/^#/, '')).get('token') ?? '';
+
+export const EMAIL_CHANGE_CONFIRM_PATH = '/account/email-change/confirm';
+const HELD_CONFIRM_KEY = 'email-change-confirm';
+
+// A confirm link opened signed out keeps its token in this tab for one sign-in, never longer.
+export const holdConfirmToken = (token: string): void => sessionStorage.setItem(HELD_CONFIRM_KEY, token);
+export const heldConfirmToken = (): string => sessionStorage.getItem(HELD_CONFIRM_KEY) ?? '';
+export const confirmTokenHeld = (): boolean => heldConfirmToken() !== '';
+export const forgetHeldConfirmToken = (): void => sessionStorage.removeItem(HELD_CONFIRM_KEY);

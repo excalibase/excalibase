@@ -64,3 +64,26 @@ describe('provider sign-in with the second step', () => {
     expect(screen.queryByTestId('second-step')).not.toBeInTheDocument();
   });
 });
+
+describe('provider sign-in to finish a change of address', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    sessionStorage.clear();
+    useAuthStore.getState().clearAuth();
+  });
+
+  test('goes back to the confirm page instead of home', async () => {
+    sessionStorage.setItem('email-change-confirm', 'abc123');
+    vi.mocked(api.get).mockResolvedValue({ data: user } as never);
+    render(
+      <MemoryRouter initialEntries={['/oauth/complete']}>
+        <Routes>
+          <Route path="/oauth/complete" element={<OAuthCompletePage />} />
+          <Route path="/" element={<div data-testid="home">HOME</div>} />
+          <Route path="/account/email-change/confirm" element={<div data-testid="confirm">CONFIRM</div>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByTestId('confirm')).toBeInTheDocument();
+  });
+});

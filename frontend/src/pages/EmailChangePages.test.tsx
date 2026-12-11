@@ -1,41 +1,108 @@
 import { describe, test, expect, vi, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter } from 'react-router-dom';
-import type { ReactElement } from 'react';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { StrictMode, type ReactElement } from 'react';
 import { EmailChangeConfirmPage } from './EmailChangeConfirmPage';
 import { EmailChangeRevertPage } from './EmailChangeRevertPage';
 import { api } from '../api/client';
+import { useAuthStore } from '../stores/auth-store';
 
 vi.mock('../api/client', () => ({ api: { post: vi.fn() } }));
 
-function renderAt(path: string, page: ReactElement) {
-  return render(
-    <QueryClientProvider client={new QueryClient()}>
-      <MemoryRouter initialEntries={[path]}>{page}</MemoryRouter>
-    </QueryClientProvider>,
-  );
+const CONFIRM = '/account/email-change/confirm';
+const REVERT = '/email-change/revert';
+
+// Shows where the router is, fragment included, so a test can see the token leave the address.
+function Where() {
+  const { pathname, hash } = useLocation();
+  return <span data-testid="where">{pathname + hash}</span>;
 }
 
-beforeEach(() => { vi.clearAllMocks(); });
+function renderAt(path: string, page: ReactElement, { strict = false } = {}) {
+  const tree = (
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter initialEntries={[path]}>
+        <Where />
+        <Routes>
+          <Route path={CONFIRM} element={page} />
+          <Route path={REVERT} element={page} />
+          <Route path="/login" element={<p>login page</p>} />
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>
+  );
+  return render(strict ? <StrictMode>{tree}</StrictMode> : tree);
+}
+
+function signedIn(on: boolean) {
+  useAuthStore.setState(on
+    ? { user: { id: 'u1', username: 'dev', email: 'dev@example.test', role: 'user' }, isAuthenticated: true }
+    : { user: null, isAuthenticated: false });
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  sessionStorage.clear();
+  signedIn(true);
+});
 
 describe('EmailChangeConfirmPage', () => {
   test('posts the token from the fragment and names the new address', async () => {
     vi.mocked(api.post).mockResolvedValue({ data: { email: 'new@example.test' } });
-    renderAt('/account/email-change/confirm#token=abc123', <EmailChangeConfirmPage />);
+    renderAt(`${CONFIRM}#token=abc123`, <EmailChangeConfirmPage />);
     expect(await screen.findByText(/now uses new@example.test/)).toBeInTheDocument();
     expect(api.post).toHaveBeenCalledWith('/auth/email-change/confirm', { token: 'abc123' });
   });
 
+  test('takes the token out of the address before anything else', async () => {
+    vi.mocked(api.post).mockResolvedValue({ data: { email: 'new@example.test' } });
+    renderAt(`${CONFIRM}#token=abc123`, <EmailChangeConfirmPage />);
+    expect(screen.getByTestId('where')).toHaveTextContent(new RegExp(`^${CONFIRM}$`));
+    await screen.findByText(/now uses new@example.test/);
+    expect(api.post).toHaveBeenCalledWith('/auth/email-change/confirm', { token: 'abc123' });
+  });
+
+  test('posts once under StrictMode, whose effects run twice', async () => {
+    vi.mocked(api.post).mockResolvedValue({ data: { email: 'new@example.test' } });
+    renderAt(`${CONFIRM}#token=abc123`, <EmailChangeConfirmPage />, { strict: true });
+    expect(await screen.findByText(/now uses new@example.test/)).toBeInTheDocument();
+    expect(api.post).toHaveBeenCalledTimes(1);
+  });
+
+  test('signed out, it keeps the token for one sign-in and sends the person to log in', async () => {
+    signedIn(false);
+    renderAt(`${CONFIRM}#token=abc123`, <EmailChangeConfirmPage />);
+    expect(await screen.findByText('login page')).toBeInTheDocument();
+    expect(api.post).not.toHaveBeenCalled();
+    expect(screen.getByTestId('where')).not.toHaveTextContent(/abc123/);
+    expect(JSON.stringify(sessionStorage)).toContain('abc123');
+    expect(localStorage.getItem('email-change-confirm')).toBeNull();
+  });
+
+  test('back from signing in, it posts the kept token once and forgets it', async () => {
+    vi.mocked(api.post).mockResolvedValue({ data: { email: 'new@example.test' } });
+    signedIn(false);
+    const first = renderAt(`${CONFIRM}#token=abc123`, <EmailChangeConfirmPage />);
+    await screen.findByText('login page');
+    first.unmount();
+    signedIn(true);
+    renderAt(CONFIRM, <EmailChangeConfirmPage />, { strict: true });
+    expect(await screen.findByText(/now uses new@example.test/)).toBeInTheDocument();
+    expect(api.post).toHaveBeenCalledWith('/auth/email-change/confirm', { token: 'abc123' });
+    expect(api.post).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(sessionStorage)).not.toContain('abc123');
+  });
+
   test('a refused link says it works only for the account that asked', async () => {
     vi.mocked(api.post).mockRejectedValue({ response: { status: 400, data: { error: 'the link is invalid or has expired' } } });
-    renderAt('/account/email-change/confirm#token=abc123', <EmailChangeConfirmPage />);
+    renderAt(`${CONFIRM}#token=abc123`, <EmailChangeConfirmPage />);
     expect(await screen.findByRole('alert')).toHaveTextContent(/signed in as the account that asked/);
   });
 
   test('a link without a token posts nothing', async () => {
-    renderAt('/account/email-change/confirm', <EmailChangeConfirmPage />);
+    renderAt(CONFIRM, <EmailChangeConfirmPage />);
     expect(await screen.findByRole('alert')).toHaveTextContent(/incomplete/);
     expect(api.post).not.toHaveBeenCalled();
   });
@@ -44,7 +111,7 @@ describe('EmailChangeConfirmPage', () => {
 describe('EmailChangeRevertPage', () => {
   test('undoes only on a click, then sends the person to choose a password', async () => {
     vi.mocked(api.post).mockResolvedValue({ data: { status: 'reverted' } });
-    renderAt('/email-change/revert#token=def456', <EmailChangeRevertPage />);
+    renderAt(`${REVERT}#token=def456`, <EmailChangeRevertPage />);
     const button = await screen.findByRole('button', { name: /undo the change/i });
     expect(api.post).not.toHaveBeenCalled();
     await userEvent.click(button);
@@ -52,9 +119,17 @@ describe('EmailChangeRevertPage', () => {
     expect(await screen.findByRole('link', { name: /choose a new password/i })).toHaveAttribute('href', '/forgot-password');
   });
 
+  test('takes the token out of the address, and still undoes with it', async () => {
+    vi.mocked(api.post).mockResolvedValue({ data: { status: 'reverted' } });
+    renderAt(`${REVERT}#token=def456`, <EmailChangeRevertPage />);
+    await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent(new RegExp(`^${REVERT}$`)));
+    await userEvent.click(await screen.findByRole('button', { name: /undo the change/i }));
+    expect(api.post).toHaveBeenCalledWith('/auth/email-change/revert', { token: 'def456' });
+  });
+
   test('a spent or late link says so', async () => {
     vi.mocked(api.post).mockRejectedValue({ response: { status: 400, data: { error: 'the link is invalid or has expired' } } });
-    renderAt('/email-change/revert#token=def456', <EmailChangeRevertPage />);
+    renderAt(`${REVERT}#token=def456`, <EmailChangeRevertPage />);
     await userEvent.click(await screen.findByRole('button', { name: /undo the change/i }));
     expect(await screen.findByRole('alert')).toHaveTextContent(/invalid or has expired/);
   });

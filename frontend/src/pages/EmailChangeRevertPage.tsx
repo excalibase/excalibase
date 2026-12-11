@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Loader2 } from 'lucide-react';
 import { revertEmailChange, tokenFromFragment } from '../api/account';
 import { Button } from '../components/Button';
@@ -8,8 +8,13 @@ import { serverErrorMessage } from '../utils/serverError';
 // Opened from the notice mailed to the old address. Undoing is a click, not a page load, so a mail
 // scanner that opens links cannot undo a change by itself.
 export function EmailChangeRevertPage() {
-  const { hash } = useLocation();
-  const token = tokenFromFragment(hash);
+  const { hash, pathname } = useLocation();
+  const navigate = useNavigate();
+  // Read once, then taken out of the address so history and the address bar never keep it.
+  const [token] = useState(() => tokenFromFragment(hash));
+  useEffect(() => {
+    if (hash) navigate(pathname, { replace: true });
+  }, [hash, pathname, navigate]);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
   const [error, setError] = useState<string | null>(token ? null : 'This link is incomplete.');
