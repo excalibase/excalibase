@@ -80,7 +80,7 @@ func TestManagedPoliciesAreTheFourRungsAndReadOnly(t *testing.T) {
 	}
 }
 
-func TestOwnerIsAdminPlusThreeActions(t *testing.T) {
+func TestOwnerIsAdminPlusTheOwnerOnlyActions(t *testing.T) {
 	admin, _ := ManagedForRole(domain.OrgRoleAdmin)
 	owner, _ := ManagedForRole(domain.OrgRoleOwner)
 	var extra []string
@@ -95,7 +95,7 @@ func TestOwnerIsAdminPlusThreeActions(t *testing.T) {
 		}
 	}
 	sort.Strings(extra)
-	want := []string{"org:Delete", "project:CancelDeletion", "project:SetDeletionProtection"}
+	want := []string{"org:Delete", "org:TransferOwnership", "project:CancelDeletion", "project:SetDeletionProtection"}
 	if len(extra) != len(want) {
 		t.Fatalf("owner extras %v, want %v", extra, want)
 	}

@@ -325,7 +325,7 @@ func TestOwnerAccessRowNamesTheOwnerOnlyActions(t *testing.T) {
 			t.Errorf("the OwnerAccess row does not name %s", action)
 		}
 	}
-	if len(owner) != 3 || strings.Count(row, ":") != len(owner) {
+	if len(owner) != 4 || strings.Count(row, ":") != len(owner) {
 		t.Errorf("owner-only actions are %v; the row says %q", owner, row)
 	}
 	prose := strings.Replace(readText(t, iamDocPath), section(t, readText(t, iamDocPath), "## Actions"), "", 1)

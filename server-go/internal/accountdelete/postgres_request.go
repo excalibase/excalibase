@@ -13,7 +13,7 @@ import (
 const (
 	saveConfirmSQL = `INSERT INTO account_deletions (user_id, status, requested_by, due_at, confirm_hash) VALUES ($1, 'confirming', 'self', $3, $2) ON CONFLICT (user_id) DO UPDATE SET confirm_hash = EXCLUDED.confirm_hash, due_at = EXCLUDED.due_at, requested_at = now() WHERE account_deletions.status = 'confirming'`
 	switchOffSQL   = `UPDATE users SET active = false, updated_at = $2 WHERE id = $1`
-	recordSQL      = `INSERT INTO account_deletions (user_id, status, requested_by, requested_at, due_at, cancel_hash, confirm_hash, scheduled_projects) VALUES ($1, 'pending', $2, $3, $4, NULLIF($5, ''), NULL, $6) ON CONFLICT (user_id) DO UPDATE SET status = 'pending', requested_by = EXCLUDED.requested_by, requested_at = EXCLUDED.requested_at, due_at = EXCLUDED.due_at, cancel_hash = EXCLUDED.cancel_hash, confirm_hash = NULL, scheduled_projects = EXCLUDED.scheduled_projects`
+	recordSQL      = `INSERT INTO account_deletions (user_id, status, requested_by, requested_at, due_at, cancel_hash, confirm_hash, scheduled_projects) VALUES ($1, 'pending', $2, $3, $4, NULLIF($5, ''), NULL, $6) ON CONFLICT (user_id) DO UPDATE SET status = 'pending', requested_by = EXCLUDED.requested_by, requested_at = EXCLUDED.requested_at, due_at = EXCLUDED.due_at, cancel_hash = EXCLUDED.cancel_hash, confirm_hash = NULL, scheduled_projects = EXCLUDED.scheduled_projects, queued_projects = '{}', busy_until = NULL`
 	endTokensSQL   = `DELETE FROM access_tokens WHERE user_id = $1`
 	revokeSSHSQL   = `UPDATE ssh_keys SET revoked_at = $2 WHERE user_id = $1 AND revoked_at IS NULL`
 	dropSSHWaitSQL = `DELETE FROM ssh_key_pending WHERE user_id = $1`
@@ -84,7 +84,7 @@ func revokeAll(ctx context.Context, tx *sql.Tx, req Request, holdings *Holdings)
 	revoked := &Revoked{OrgOwners: map[string][]string{}, OrgNames: map[string]string{}}
 	// A project already going was the holder's own delete: not this request's to schedule or a cancel's to restore.
 	for _, project := range holdings.Projects {
-		if !deletionUnderway(project.Status) {
+		if !ownDeletionUnderway(project) {
 			revoked.Scheduled = append(revoked.Scheduled, project.ID)
 		}
 	}

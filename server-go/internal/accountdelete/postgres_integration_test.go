@@ -425,11 +425,14 @@ func TestPostgres_CancelInsideGraceRestores(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cancelled.UserID != alice || len(cancelled.Scheduled) != 1 || cancelled.Scheduled[0] != projSolo {
-		t.Fatalf("cancelled %+v", cancelled)
+	if cancelled.UserID != alice || len(cancelled.Queued) != 0 {
+		t.Fatalf("cancelled %+v, want nothing queued before any schedule", cancelled)
 	}
-	if w.count(`SELECT count(*) FROM users WHERE id = 'u-alice' AND active`) != 1 || w.count(`SELECT count(*) FROM account_deletions`) != 0 {
-		t.Fatal("the cancel did not restore the account")
+	if w.count(`SELECT count(*) FROM users WHERE id = 'u-alice' AND active`) != 1 || w.count(`SELECT count(*) FROM account_deletions WHERE status = 'restoring'`) != 1 {
+		t.Fatal("the cancel did not switch the account on and keep the deletion restoring")
+	}
+	if err := w.store.FinishCancel(ctx, alice); err != nil || w.count(`SELECT count(*) FROM account_deletions`) != 0 {
+		t.Fatalf("finish the cancel: %v", err)
 	}
 	if w.count(`SELECT count(*) FROM access_tokens WHERE user_id = 'u-alice'`) != 0 {
 		t.Fatal("a cancel brought a revoked credential back")
@@ -555,7 +558,7 @@ func checkRefusesUnscheduled(t *testing.T, insert string) {
 	}
 }
 
-// A project the user had already deleted is not the request's to schedule, nor the cancel's to bring back.
+// A project the user had already deleted, or whose delete is still stopping it, is not the request's to schedule.
 func TestPostgres_RequestSchedulesOnlyProjectsNotAlreadyGoing(t *testing.T) {
 	w := newWorld(t)
 	w.user(alice, "user")
@@ -563,55 +566,23 @@ func TestPostgres_RequestSchedulesOnlyProjectsNotAlreadyGoing(t *testing.T) {
 	w.project(projSolo, orgSolo)
 	w.project("proj-gone", orgSolo)
 	w.project("proj-dying", orgSolo)
+	w.project("proj-stopping", orgSolo)
+	w.project("proj-idle", orgSolo)
 	w.exec(`UPDATE database_instances SET status = 'PENDING_DELETION' WHERE project_id = 'proj-gone'`)
 	w.exec(`UPDATE database_instances SET status = 'DELETING' WHERE project_id = 'proj-dying'`)
-	ctx := context.Background()
-	revoked, err := w.store.RequestDeletion(ctx, selfRequest(baseTime))
+	w.exec(`UPDATE database_instances SET status = 'PAUSING', pause_reason = 'deletion' WHERE project_id = 'proj-stopping'`)
+	w.exec(`UPDATE database_instances SET status = 'PAUSED', pause_reason = 'idle_7d' WHERE project_id = 'proj-idle'`)
+	revoked, err := w.store.RequestDeletion(context.Background(), selfRequest(baseTime))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(revoked.Scheduled) != 1 || revoked.Scheduled[0] != projSolo {
-		t.Fatalf("scheduled %v, want only the live project", revoked.Scheduled)
-	}
-	cancelled, err := w.store.CancelDeletion(ctx, accountdelete.HashToken("cancel-token"), baseTime)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(cancelled.Scheduled) != 1 || cancelled.Scheduled[0] != projSolo {
-		t.Fatalf("a cancel would restore %v, want only the live project", cancelled.Scheduled)
+	if len(revoked.Scheduled) != 2 || revoked.Scheduled[0] != "proj-idle" || revoked.Scheduled[1] != projSolo {
+		t.Fatalf("scheduled %v, want only the live and the idle-paused project", revoked.Scheduled)
 	}
 }
 
-// Scheduling holds the pending deletion: a cancel waits for it and, past the wait, answers busy with its
-// token unspent; once the cancel is through the hold sees nothing pending and schedules nothing more.
-func TestPostgres_HoldPendingMakesACancelWait(t *testing.T) {
-	w := newWorld(t)
-	w.user(alice, "user")
-	ctx := context.Background()
-	if pending, _, err := w.store.HoldPending(ctx, alice); err != nil || pending {
-		t.Fatalf("hold with no deletion: pending %v err %v", pending, err)
-	}
-	if _, err := w.store.RequestDeletion(ctx, selfRequest(baseTime)); err != nil {
-		t.Fatal(err)
-	}
-	pending, release, err := w.store.HoldPending(ctx, alice)
-	if err != nil || !pending {
-		t.Fatalf("hold: pending %v err %v", pending, err)
-	}
-	if _, err := w.store.CancelDeletion(ctx, accountdelete.HashToken("cancel-token"), baseTime); !errors.Is(err, accountdelete.ErrBusy) {
-		release()
-		t.Fatalf("cancel while held: %v", err)
-	}
-	release()
-	if _, err := w.store.CancelDeletion(ctx, accountdelete.HashToken("cancel-token"), baseTime); err != nil {
-		t.Fatalf("cancel after the hold: %v", err)
-	}
-	if pending, _, err := w.store.HoldPending(ctx, alice); err != nil || pending {
-		t.Fatalf("hold after the cancel: pending %v err %v", pending, err)
-	}
-}
-
-// A container left in a solo org after the request holds the purge, read before the org delete is tried.
+// A container left in a solo org after the request holds the purge, read before the org delete is tried:
+// the org trigger's refusal is left for a restore into the org, and says so.
 func TestPostgres_PurgeWaitsForAContainer(t *testing.T) {
 	w := newWorld(t)
 	w.user(alice, "user")
@@ -621,10 +592,29 @@ func TestPostgres_PurgeWaitsForAContainer(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.exec(`INSERT INTO projects (id, org_id, owner_id, name) VALUES ('prj-bbbbbbbbbbbb', $1, $2, 'late')`, orgSolo, alice)
-	if _, err := w.store.PurgeAccount(ctx, alice, baseTime.Add(accountdelete.GracePeriod)); !errors.Is(err, accountdelete.ErrProjectsRemain) {
-		t.Fatalf("got %v", err)
+	_, err := w.store.PurgeAccount(ctx, alice, baseTime.Add(accountdelete.GracePeriod))
+	if !errors.Is(err, accountdelete.ErrProjectsRemain) || errors.Is(err, accountdelete.ErrRestoreRunning) {
+		t.Fatalf("got %v, want the projects-remain wait read up front", err)
 	}
 	if w.count(`SELECT count(*) FROM users WHERE id = 'u-alice'`) != 1 {
 		t.Fatal("the account went while a container remained")
+	}
+}
+
+// A restore into a new project of the org holds the purge too; only the org trigger sees it.
+func TestPostgres_PurgeWaitsForARestoreIntoTheOrg(t *testing.T) {
+	w := newWorld(t)
+	w.user(alice, "user")
+	w.org(orgSolo, alice, nil)
+	ctx := context.Background()
+	if _, err := w.store.RequestDeletion(ctx, selfRequest(baseTime)); err != nil {
+		t.Fatal(err)
+	}
+	w.exec(`INSERT INTO restore_jobs (id, source_project_id, new_project_id, status, mode, org_id) VALUES ('rj-1', 'proj-old', 'proj-new', 'RUNNING', 'new_project', $1)`, orgSolo)
+	if _, err := w.store.PurgeAccount(ctx, alice, baseTime.Add(accountdelete.GracePeriod)); !errors.Is(err, accountdelete.ErrRestoreRunning) {
+		t.Fatalf("got %v", err)
+	}
+	if w.count(`SELECT count(*) FROM users WHERE id = 'u-alice'`) != 1 {
+		t.Fatal("the account went while a restore into its org ran")
 	}
 }

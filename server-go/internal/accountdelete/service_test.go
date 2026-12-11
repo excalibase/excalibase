@@ -3,6 +3,7 @@ package accountdelete
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -33,6 +34,14 @@ type fakeStore struct {
 	purgeErr error
 	// cancelAfterList cancels the deletion right after the sweep listed it.
 	cancelAfterList bool
+	// restoring is a cancel's restore not yet finished; busy is a schedule's lease.
+	restoring bool
+	busy      bool
+	queued    []string
+	finished  int
+	// stale are the unfinished restores the sweep claims.
+	stale    []Cancelled
+	queueErr error
 }
 
 func (f *fakeStore) DeletionHoldings(context.Context, string) (*Holdings, error) {
@@ -43,6 +52,7 @@ func (f *fakeStore) DeletionHoldings(context.Context, string) (*Holdings, error)
 		due := f.pending.DueAt
 		h.PendingDue = &due
 	}
+	h.Restoring = f.restoring
 	return &h, nil
 }
 
@@ -61,6 +71,7 @@ func (f *fakeStore) RequestDeletion(_ context.Context, req Request) (*Revoked, e
 	}
 	f.requests = append(f.requests, req)
 	f.pending = &req
+	f.queued = nil
 	f.confirm = ""
 	var scheduled []string
 	for _, p := range f.holdings.Projects {
@@ -74,16 +85,58 @@ func (f *fakeStore) CancelDeletion(_ context.Context, hash string, now time.Time
 	if f.pending == nil || f.pending.CancelHash != hash || !f.pending.DueAt.After(now) {
 		return nil, ErrTokenInvalid
 	}
+	if f.busy {
+		return nil, ErrBusy
+	}
 	if f.holdings.Suspended {
 		return nil, ErrSuspended
 	}
 	f.cancelled = true
-	scheduled := []string{}
-	for _, p := range f.holdings.Projects {
-		scheduled = append(scheduled, p.ID)
-	}
 	f.pending = nil
-	return &Cancelled{UserID: testUser, Email: testEmail, Scheduled: scheduled}, nil
+	f.restoring = true
+	return &Cancelled{UserID: testUser, Email: testEmail, Queued: append([]string{}, f.queued...)}, nil
+}
+
+func (f *fakeStore) FinishCancel(context.Context, string) error {
+	f.restoring = false
+	f.finished++
+	return nil
+}
+
+func (f *fakeStore) StaleRestores(context.Context) ([]Cancelled, error) {
+	stale := f.stale
+	f.stale = nil
+	return stale, nil
+}
+
+func (f *fakeStore) ClaimScheduling(_ context.Context, userID string) (*SchedulingClaim, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.pending == nil || f.busy {
+		return nil, nil
+	}
+	f.busy = true
+	return &SchedulingClaim{UserID: userID, RequestedAt: f.pending.Now, Queued: append([]string{}, f.queued...)}, nil
+}
+
+func (f *fakeStore) SetQueued(_ context.Context, _ *SchedulingClaim, projectID string, queued bool) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.queueErr != nil {
+		return f.queueErr
+	}
+	f.queued = slices.DeleteFunc(f.queued, func(id string) bool { return id == projectID })
+	if queued {
+		f.queued = append(f.queued, projectID)
+	}
+	return nil
+}
+
+func (f *fakeStore) ReleaseScheduling(context.Context, *SchedulingClaim) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.busy = false
+	return f.pending != nil, nil
 }
 
 func (f *fakeStore) PendingDeletions(context.Context) ([]Due, error) {
@@ -99,12 +152,6 @@ func (f *fakeStore) PendingDeletions(context.Context) ([]Due, error) {
 		f.pending = nil
 	}
 	return due, nil
-}
-
-func (f *fakeStore) HoldPending(context.Context, string) (bool, func(), error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.pending != nil, func() {}, nil
 }
 
 func (f *fakeStore) PurgeAccount(_ context.Context, _ string, now time.Time) (*Purged, error) {
@@ -127,10 +174,17 @@ type fakeProjects struct {
 	restored  []string
 	// afterSchedule runs once a project is scheduled.
 	afterSchedule func()
+	// afterRestore runs once a project's deletion is cancelled.
+	afterRestore func()
+	// scheduleErr, when set, is what a schedule answers, leaving the status as it was.
+	scheduleErr error
 }
 
 func (p *fakeProjects) ScheduleProjectDeletion(_ context.Context, id string) error {
 	p.scheduled = append(p.scheduled, id)
+	if p.scheduleErr != nil {
+		return p.scheduleErr
+	}
 	p.status[id] = string(domain.StatusPendingDeletion)
 	if p.afterSchedule != nil {
 		p.afterSchedule()
@@ -141,6 +195,9 @@ func (p *fakeProjects) ScheduleProjectDeletion(_ context.Context, id string) err
 func (p *fakeProjects) CancelProjectDeletion(_ context.Context, id string) error {
 	p.restored = append(p.restored, id)
 	p.status[id] = string(domain.StatusPaused)
+	if p.afterRestore != nil {
+		p.afterRestore()
+	}
 	return nil
 }
 
@@ -434,11 +491,11 @@ func threeProjects() Holdings {
 	return holdings
 }
 
-// A cancel that lands while the projects are being scheduled stops the rest: none is scheduled after it.
+// A cancel that lands, its wait for the lease run out, while a project is being scheduled stops the rest,
+// and the schedule takes back the project it had queued.
 func TestRequest_CancelDuringSchedulingStopsTheRest(t *testing.T) {
 	h := newHarness(threeProjects())
 	h.projects.afterSchedule = func() {
-		// The cancel commits while the first project is being scheduled.
 		h.store.mu.Lock()
 		h.store.pending = nil
 		h.store.mu.Unlock()
@@ -448,6 +505,26 @@ func TestRequest_CancelDuringSchedulingStopsTheRest(t *testing.T) {
 	}
 	if len(h.projects.scheduled) != 1 {
 		t.Fatalf("scheduled %v after the cancel, want only the one before it", h.projects.scheduled)
+	}
+	if len(h.projects.restored) != 1 || h.projects.restored[0] != "proj-1" {
+		t.Fatalf("restored %v, want the project queued when the cancel went through", h.projects.restored)
+	}
+}
+
+// A cancel while a project is being scheduled answers busy and restores nothing; the link stays good.
+func TestCancel_WhileSchedulingAnswersBusy(t *testing.T) {
+	h := newHarness(soloHoldings())
+	ctx := context.Background()
+	var busyErr error
+	h.projects.afterSchedule = func() { _, busyErr = h.store.CancelDeletion(ctx, h.store.pending.CancelHash, testNow) }
+	if _, err := h.svc.Request(ctx, testUser); err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(busyErr, ErrBusy) || h.store.cancelled {
+		t.Fatalf("cancel during the schedule: %v", busyErr)
+	}
+	if _, err := h.svc.Cancel(ctx, h.mail.cancelToken); err != nil {
+		t.Fatalf("the same link afterwards: %v", err)
 	}
 }
 
@@ -488,11 +565,12 @@ func TestCancel_ReportsProjectsItCouldNotRestore(t *testing.T) {
 	}
 }
 
-// A live project needs nothing back and still counts as restored.
+// A live project needs nothing back and still counts as restored: here the deletion's stop failed part
+// way and put it back, so it stayed queued.
 func TestCancel_LiveProjectCountsAsRestored(t *testing.T) {
 	h := newHarness(soloHoldings())
 	ctx := context.Background()
-	h.svc.SetBackground(func(func()) {})
+	h.projects.scheduleErr = ErrProjectStopFailed
 	if _, err := h.svc.Request(ctx, testUser); err != nil {
 		t.Fatal(err)
 	}
@@ -520,5 +598,78 @@ func TestAdminDelete_PurgeThatMustWaitAnswersPending(t *testing.T) {
 				t.Fatal("reported deleted while the purge waits")
 			}
 		})
+	}
+}
+
+// A schedule that did not act on the project (another operation holds it) takes it back off the queued
+// list: a cancel restores nothing the deletion did not move.
+func TestSchedule_FailureLeavesTheProjectUnqueued(t *testing.T) {
+	h := newHarness(soloHoldings())
+	h.projects.scheduleErr = errors.New("an operation is already running on the project")
+	if _, err := h.svc.Request(context.Background(), testUser); err != nil {
+		t.Fatal(err)
+	}
+	if len(h.store.queued) != 0 || h.store.busy {
+		t.Fatalf("queued %v busy %v after a schedule that did nothing", h.store.queued, h.store.busy)
+	}
+}
+
+// A project the deletion cannot record as queued is not scheduled: a cancel would not know to restore it.
+func TestSchedule_UnrecordedProjectIsNotScheduled(t *testing.T) {
+	h := newHarness(soloHoldings())
+	h.store.queueErr = errors.New("connection refused")
+	if _, err := h.svc.Request(context.Background(), testUser); err != nil {
+		t.Fatal(err)
+	}
+	if len(h.projects.scheduled) != 0 || h.store.busy {
+		t.Fatalf("scheduled %v busy %v", h.projects.scheduled, h.store.busy)
+	}
+}
+
+// Another schedule holding the lease stops this one; the sweep's next pass schedules the rest.
+func TestSchedule_LeasedElsewhereSchedulesNothing(t *testing.T) {
+	h := newHarness(threeProjects())
+	h.svc.SetBackground(func(func()) {})
+	if _, err := h.svc.Request(context.Background(), testUser); err != nil {
+		t.Fatal(err)
+	}
+	h.store.busy = true
+	h.svc.RunDue(context.Background())
+	if len(h.projects.scheduled) != 0 {
+		t.Fatalf("scheduled %v under another schedule's lease", h.projects.scheduled)
+	}
+}
+
+// A cancel ends its restore, so a new request is taken; until then a request is refused.
+func TestCancel_RequestWaitsForTheRestore(t *testing.T) {
+	h := newHarness(soloHoldings())
+	ctx := context.Background()
+	if _, err := h.svc.Request(ctx, testUser); err != nil {
+		t.Fatal(err)
+	}
+	var during error
+	h.projects.afterRestore = func() { _, during = h.svc.Request(ctx, testUser) }
+	if _, err := h.svc.Cancel(ctx, h.mail.cancelToken); err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(during, ErrRestoring) || h.store.finished != 1 {
+		t.Fatalf("request during the restore: %v, restores finished %d", during, h.store.finished)
+	}
+	h.projects.afterRestore = nil
+	if _, err := h.svc.Request(ctx, testUser); err != nil {
+		t.Fatalf("request after the restore: %v", err)
+	}
+}
+
+// The sweep finishes a restore whose cancel stopped part way: the queued projects come back and the
+// account takes a request again.
+func TestRunDue_FinishesAnUnfinishedRestore(t *testing.T) {
+	h := newHarness(soloHoldings())
+	h.projects.status[testProj] = string(domain.StatusPendingDeletion)
+	h.store.restoring = true
+	h.store.stale = []Cancelled{{UserID: testUser, Queued: []string{testProj}}}
+	h.svc.RunDue(context.Background())
+	if len(h.projects.restored) != 1 || h.store.restoring || h.store.finished != 1 {
+		t.Fatalf("restored %v restoring %v finished %d", h.projects.restored, h.store.restoring, h.store.finished)
 	}
 }

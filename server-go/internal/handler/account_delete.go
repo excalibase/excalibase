@@ -243,7 +243,8 @@ func writeAccountDeletionError(w http.ResponseWriter, op string, err error) {
 		writeJSONStatus(w, http.StatusConflict, map[string]any{outcomeError: unscheduled.Error(), "projects": unscheduled.Projects})
 	case errors.Is(err, accountdelete.ErrSuspended):
 		httpError(w, err.Error(), http.StatusForbidden)
-	case errors.Is(err, accountdelete.ErrLastAdmin), errors.Is(err, accountdelete.ErrAlreadyPending), errors.Is(err, accountdelete.ErrBusy):
+	case errors.Is(err, accountdelete.ErrLastAdmin), errors.Is(err, accountdelete.ErrAlreadyPending), errors.Is(err, accountdelete.ErrBusy),
+		errors.Is(err, accountdelete.ErrRestoring):
 		httpError(w, err.Error(), http.StatusConflict)
 	case errors.Is(err, accountdelete.ErrTokenInvalid):
 		httpError(w, err.Error(), http.StatusBadRequest)

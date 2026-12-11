@@ -196,7 +196,7 @@ everything the lower ones do.
 |---|---|
 | ViewerAccess | `Get` |
 | AdminAccess | `Update` |
-| OwnerAccess | `Delete` |
+| OwnerAccess | `Delete`, `TransferOwnership` |
 
 ### iam
 
@@ -301,7 +301,7 @@ everything the lower ones do.
 
 | Lowest policy | Actions |
 |---|---|
-| none | `AcceptInvite`, `AcceptTerms`, `AddSSHKey`, `ChallengeSSHKey`, `ConfirmSSHKey`, `CreateKey`, `CreateOrg`, `Get`, `ListKeys`, `ListOrgs`, `ListSSHKeys`, `ManageMFA`, `RevokeKey`, `RevokeSSHKey`, `RotateKey`, `VerifyEmail` |
+| none | `AcceptInvite`, `AcceptTerms`, `AddSSHKey`, `ChallengeSSHKey`, `ConfirmSSHKey`, `CreateKey`, `CreateOrg`, `DeleteAccount`, `Get`, `ListKeys`, `ListOrgs`, `ListSSHKeys`, `ManageMFA`, `RevokeKey`, `RevokeSSHKey`, `RotateKey`, `VerifyEmail` |
 
 ### catalog
 
@@ -329,7 +329,7 @@ they are generated from the route table, so they hold exactly what each role hel
 | `ViewerAccess` | Viewer | Every action in the ViewerAccess rows of the tables above |
 | `DeveloperAccess` | Developer | Viewer, plus the DeveloperAccess rows |
 | `AdminAccess` | Admin | Developer, plus the AdminAccess rows |
-| `OwnerAccess` | Owner | Admin, plus `org:Delete`, `project:CancelDeletion` and `project:SetDeletionProtection` |
+| `OwnerAccess` | Owner | Admin, plus `org:Delete`, `org:TransferOwnership`, `project:CancelDeletion` and `project:SetDeletionProtection` |
 
 Each holds its actions on `*`. List them with `GET /api/orgs/{orgId}/iam/policies/`; they come back with
 `managed: true` and a `document` like any other policy.
@@ -402,8 +402,8 @@ A caller cannot hand out more than they hold.
 - To write a policy, edit one or attach one, the caller needs the `iam:` action and must hold everything the
   policy allows, on the same resources. The rule is strict: one statement of the caller's must cover
   each allow, and a deny of the caller's that might overlap refuses it (403).
-- A policy that allows an Owner-only action (`org:Delete`, `project:CancelDeletion`,
-  `project:SetDeletionProtection`, also through `*`, `org:*` or `project:*`) is for an Owner to write or attach.
+- A policy that allows an Owner-only action (`org:Delete`, `org:TransferOwnership`,
+  `project:CancelDeletion`, `project:SetDeletionProtection`, also through `*`, `org:*` or `project:*`) is for an Owner to write or attach.
 - Editing a policy that has a deny and is held by someone is for an Owner.
 - A caller cannot detach a deny that applies to themselves.
 - Only an Owner changes or removes an Owner.

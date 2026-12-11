@@ -226,6 +226,7 @@ func TestAccountDelete_RefusalsAnswerWithTheirReason(t *testing.T) {
 		{"suspended", accountdelete.ErrSuspended, http.StatusForbidden, "contact support"},
 		{"last admin", accountdelete.ErrLastAdmin, http.StatusConflict, "last platform admin"},
 		{"already pending", accountdelete.ErrAlreadyPending, http.StatusConflict, "already scheduled"},
+		{"a cancel still restoring", accountdelete.ErrRestoring, http.StatusConflict, "still restoring"},
 		{"no mail", accountdelete.ErrMailUnavailable, http.StatusServiceUnavailable, "outgoing mail"},
 		{"store down", errors.New("pq: connection refused"), http.StatusInternalServerError, "account deletion failed"},
 	}
