@@ -129,6 +129,9 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 	defer stop()
 	var conns sync.WaitGroup
 	defer conns.Wait()
+	flushCtx, endFlush := context.WithCancel(ctx)
+	defer endFlush()
+	conns.Go(func() { s.flushDrops(flushCtx) })
 	backoff := time.Duration(0)
 	for {
 		conn, err := ln.Accept()
@@ -154,14 +157,28 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 // admit serves conn when a pending-handshake slot is free, both in total and
 // for its source, and drops it otherwise.
 func (s *Server) admit(ctx context.Context, conns *sync.WaitGroup, conn net.Conn) {
-	source := sourceKey(conn.RemoteAddr())
-	if !s.pending.acquire(source) {
+	from := sourceOf(conn.RemoteAddr())
+	if !s.pending.acquire(from) {
 		s.droppedConnections.Add(1)
 		s.drops.record(time.Now())
 		_ = conn.Close()
 		return
 	}
-	conns.Go(func() { s.serveConn(ctx, conn, source) })
+	conns.Go(func() { s.serveConn(ctx, conn, from) })
+}
+
+// flushDrops reports the tail of a drop burst until ctx ends.
+func (s *Server) flushDrops(ctx context.Context) {
+	ticker := time.NewTicker(dropLogInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case now := <-ticker.C:
+			s.drops.flush(now)
+		case <-ctx.Done():
+			return
+		}
+	}
 }
 
 func nextBackoff(previous time.Duration) time.Duration {
@@ -183,14 +200,14 @@ func sleepCtx(ctx context.Context, d time.Duration) bool {
 	}
 }
 
-func (s *Server) serveConn(ctx context.Context, conn net.Conn, source string) {
+func (s *Server) serveConn(ctx context.Context, conn net.Conn, from source) {
 	defer conn.Close()
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
 
 	_ = conn.SetDeadline(time.Now().Add(s.handshakeTimeout))
 	sconn, chans, reqs, err := ssh.NewServerConn(conn, s.config)
-	s.pending.release(source)
+	s.pending.release(from)
 	if err != nil {
 		s.logger.Debug("handshake failed", "client_ip", clientIP(conn.RemoteAddr()))
 		return
