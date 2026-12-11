@@ -75,7 +75,7 @@ func (l *sessionLock) Acquire(ctx context.Context) (storage.LeaderLease, bool, e
 	opCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sessionOpTimeout)
 	defer cancel()
 	var got bool
-	if err := s.conn.QueryRowContext(opCtx, `SELECT pg_try_advisory_lock($1)`, l.key).Scan(&got); err != nil {
+	if err := s.conn.QueryRowContext(opCtx, tryAdvisoryLockSQL, l.key).Scan(&got); err != nil {
 		s.dropLocked()
 		return nil, false, fmt.Errorf("pg_try_advisory_lock: %w", err)
 	}
@@ -156,7 +156,7 @@ func (l *sessionLease) Release(ctx context.Context) error {
 	delete(s.held, l.key)
 	unlockCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sessionOpTimeout)
 	defer cancel()
-	if _, err := s.conn.ExecContext(unlockCtx, `SELECT pg_advisory_unlock($1)`, l.key); err != nil {
+	if _, err := s.conn.ExecContext(unlockCtx, advisoryUnlockSQL, l.key); err != nil {
 		s.dropLocked() // unknown whether the key was freed; ending the session frees it
 		return fmt.Errorf("pg_advisory_unlock: %w", err)
 	}

@@ -22,8 +22,20 @@ func newTableImportHandler(cfg config.AppConfig, schemaHandler *handler.SchemaHa
 		StatementTimeout: cfg.ProjectDBStatementTimeout,
 		LockTimeout:      cfg.ProjectDBLockTimeout,
 	}
-	return handler.NewTableImportHandler(schemaHandler.NewImportTarget(loader),
+	imports := handler.NewTableImportHandler(schemaHandler.NewImportTarget(loader),
 		importLimits(cfg, service.NewOrgPlanTiers(store, sqlStore)), tableimport.NewSheetsFetcher(), sqlStore)
+	imports.SetProjectLock(importLockOf(cfg.ProvisioningReplicas, sqlStore))
+	return imports
+}
+
+// importLockOf is the one-import-per-project claim shared across replicas: none
+// with one replica, whose in-process claim is the whole claim. A load may take
+// minutes, so it waits beside the long operations, never in the inner pool.
+func importLockOf(replicas int, store any) func(int64) storage.LeaderLock {
+	if replicas < 2 {
+		return nil
+	}
+	return lifecycleLockOf(store)
 }
 
 // importLimits follows the org's plan in cloud mode; a self-hosted platform

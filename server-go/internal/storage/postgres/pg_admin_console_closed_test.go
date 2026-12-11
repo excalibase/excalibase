@@ -45,6 +45,7 @@ func TestAdminConsoleSurfacesAnUnreachableDatabase(t *testing.T) {
 		"SuspendedApps":      func() error { _, e := console.SuspendedApps(ctx, "u1"); return e },
 		"ForgetSuspended":    func() error { return console.ForgetSuspendedApp(ctx, "u1", "p", "a") },
 		"OwnerSuspendedOrgs": func() error { _, e := console.OwnerSuspendedOrgs(ctx); return e },
+		"OrgOwnerSuspended":  func() error { _, e := console.OrgOwnerSuspended(ctx, "o1"); return e },
 		"RecordUserLogin":    func() error { return (&Store{db: db}).RecordUserLogin(ctx, "u1", "1.2.3.4", time.Now()) },
 	}
 	for name, call := range calls {

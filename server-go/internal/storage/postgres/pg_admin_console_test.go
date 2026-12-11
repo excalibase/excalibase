@@ -247,6 +247,21 @@ func TestOwnerSuspendedOrgsNamesOrgsOfSuspendedOwners(t *testing.T) {
 	}
 }
 
+// EXC-916: a serving check reads the one org it needs, not the whole list.
+func TestOrgOwnerSuspendedReadsOneOrg(t *testing.T) {
+	_, console := consoleFixture(t)
+	ctx := context.Background()
+	if err := console.Suspend(ctx, adminconsole.Suspension{UserID: "u-cust", Reason: "x", At: time.Now()}, nil); err != nil {
+		t.Fatal(err)
+	}
+	for orgID, want := range map[string]bool{"o-cust": true, "o-other": false, "o-missing": false} {
+		got, err := console.OrgOwnerSuspended(ctx, orgID)
+		if err != nil || got != want {
+			t.Fatalf("%s: %v, %v; want %v", orgID, got, err, want)
+		}
+	}
+}
+
 func TestSuspensionTakesDownOnlyWhatTheAccountsOrgsHold(t *testing.T) {
 	store, console := consoleFixture(t)
 	ctx := context.Background()

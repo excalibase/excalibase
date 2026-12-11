@@ -89,10 +89,10 @@ func (w *pgWorld) deps() *handlerDeps {
 	provSvc.SetSelfHostedMode(true)
 	provSvc.SetOrgStore(store)
 	deps.provHandler = handler.NewProvisioningHandler(provSvc, store)
-	deps.orgHandler = newOrgHandler(store, store, nil, nil)
+	deps.orgHandler = newOrgHandler(1, store, store, nil, nil)
 	deps.containerFinder = store
 	deps.containerProjects = buildContainerProjects(store, provSvc)
-	deps.orgGuard = newOrgGuard(store, store)
+	deps.orgGuard = newOrgGuard(1, store, store)
 	deps.authHandler = handler.NewAuthHandler(store, store)
 	deps.authHandler.SetOrgStore(store)
 	deps.authHandler.SetInstanceStore(store)

@@ -59,6 +59,7 @@ func onPlanChange(sweeps planSweeps) func() {
 
 // appTemplateArgs is everything a template deploy is checked against and drives (EXC-526).
 type appTemplateArgs struct {
+	replicas int
 	sqlStore storage.PlatformStore
 	projects storage.InstanceStore
 	deployer *service.AppDeployService
@@ -82,7 +83,7 @@ func newAppTemplateHandler(a appTemplateArgs) *handler.AppTemplateHandler {
 	deps := service.AppTemplateDeps{
 		Apps: apphost.NewPostgresAppStore(a.sqlStore.DB()), Deployer: a.deployer, Projects: a.projects,
 		Plans: plans, Limits: service.NewAppLimits(plans, a.tiers), Disks: a.disks, Budget: a.budget,
-		Claimer: a.claimer, Flags: a.flags, Guard: newOrgGuard(a.projects, a.sqlStore), ContainerGate: a.gate,
+		Claimer: a.claimer, Flags: a.flags, Guard: newOrgGuard(a.replicas, a.projects, a.sqlStore), ContainerGate: a.gate,
 	}
 	// Left nil, not a typed nil, so the service sees "no network" and "no vault".
 	if a.network != nil {

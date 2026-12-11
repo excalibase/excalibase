@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
@@ -19,7 +20,9 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/excalibase/provisioning-poc/internal/tableimport"
+	"github.com/excalibase/provisioning-poc/internal/testutil/locktest"
 )
 
 const importProject = "proj_import"
@@ -474,6 +477,104 @@ func TestImport_OneImportPerProjectAtATime(t *testing.T) {
 		t.Fatalf("status %d", rec.Code)
 	}
 	f.handler.releaseProject(importProject)
+}
+
+// EXC-916: two pods share one platform database; the claim is the project's, not the pod's.
+func TestImport_OneImportPerProjectAcrossReplicas(t *testing.T) {
+	locks := locktest.NewSource()
+	podA, podB := newImportFixture(t), newImportFixture(t)
+	podA.handler.SetProjectLock(locks.Lock)
+	podB.handler.SetProjectLock(locks.Lock)
+	lease, got, err := locks.Lock(importLockKey(importProject)).Acquire(context.Background())
+	if err != nil || !got {
+		t.Fatal(got, err)
+	}
+	send := func(f *importFixture) int {
+		return f.do(multipartRequest(t, importPath(), formPart{name: "options", body: validImportOptions},
+			formPart{name: "file", filename: "a.csv", body: "Name,Age\nann,31\n"})).Code
+	}
+	if code := send(podB); code != http.StatusTooManyRequests {
+		t.Fatalf("while another pod imports: %d, want 429", code)
+	}
+	_ = lease.Release(context.Background())
+	for _, pod := range []*importFixture{podB, podA} {
+		if code := send(pod); code != http.StatusCreated {
+			t.Fatalf("after it finished: %d, want 201", code)
+		}
+	}
+	if locks.Holders() != 0 {
+		t.Fatalf("%d import locks left held", locks.Holders())
+	}
+}
+
+type brokenLock struct{}
+
+func (brokenLock) Acquire(context.Context) (storage.LeaderLease, bool, error) {
+	return nil, false, errors.New("db down")
+}
+
+func TestImport_UnreadableLockRefusesAndFreesTheSlot(t *testing.T) {
+	f := newImportFixture(t)
+	f.handler.SetProjectLock(func(int64) storage.LeaderLock { return brokenLock{} })
+	for range importSlots + 1 {
+		rec := f.do(multipartRequest(t, importPath(), formPart{name: "options", body: validImportOptions}, formPart{name: "file", filename: "a.csv", body: "a\n"}))
+		if rec.Code != http.StatusServiceUnavailable {
+			t.Fatalf("status %d, want 503", rec.Code)
+		}
+	}
+}
+
+// countingBody counts what the handler has read of the request body.
+type countingBody struct {
+	io.ReadCloser
+	read atomic.Int64
+}
+
+func (b *countingBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	b.read.Add(int64(n))
+	return n, err
+}
+
+// recordingLock notes how much of the body had arrived when it was taken.
+type recordingLock struct {
+	*locktest.Source
+	body   *countingBody
+	readAt atomic.Int64
+}
+
+func (l *recordingLock) lock(key int64) storage.LeaderLock {
+	l.readAt.Store(l.body.read.Load())
+	return l.Lock(key)
+}
+
+// EXC-916 review: a slow upload must not hold the shared lock, and the
+// connection under it, while it trickles in; the claim covers the load only.
+func TestImport_SharedLockIsTakenAfterTheUploadArrived(t *testing.T) {
+	f := newImportFixture(t)
+	file := "Name,Age\n" + strings.Repeat("ann,31\n", 50)
+	req := multipartRequest(t, importPath(), formPart{name: "options", body: validImportOptions}, formPart{name: "file", filename: "a.csv", body: file})
+	body := &countingBody{ReadCloser: req.Body}
+	req.Body = body
+	locks := &recordingLock{Source: locktest.NewSource(), body: body}
+	locks.readAt.Store(-1)
+	f.handler.SetProjectLock(locks.lock)
+	if code := f.do(req).Code; code != http.StatusCreated {
+		t.Fatalf("status %d, want 201", code)
+	}
+	if got := locks.readAt.Load(); got < int64(len(file)) {
+		t.Fatalf("the lock was taken with %d bytes of the body read, want the whole file (%d) first", got, len(file))
+	}
+}
+
+// A preview writes nothing to the project, so it takes no lock shared with the other pods.
+func TestPreview_TakesNoSharedLock(t *testing.T) {
+	f := newImportFixture(t)
+	f.handler.SetProjectLock(func(int64) storage.LeaderLock { return brokenLock{} })
+	rec := f.do(multipartRequest(t, previewPath(), formPart{name: "file", filename: "a.csv", body: "a,b\n1,2\n"}))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("preview with the shared lock unreadable: %d, want 200", rec.Code)
+	}
 }
 
 func TestSweepSpoolFiles_RemovesLeftovers(t *testing.T) {

@@ -69,3 +69,17 @@ func TestRequireServableProjectWithoutAStoreIsAPassThrough(t *testing.T) {
 		t.Errorf("got %d, want 200", w.Code)
 	}
 }
+
+// A browser or CDN may keep a 404 as "gone": a project that could not be read is not a missing one.
+func TestRequireServableProjectAnswers503WhenTheProjectCannotBeRead(t *testing.T) {
+	r := chi.NewRouter()
+	r.With(RequireServableProject(blockingInstances{fakestore.NewInstances()})).Get("/storage/v1/object/public/{projectId}/{bucket}/*",
+		func(http.ResponseWriter, *http.Request) { t.Error("handler must not run") })
+
+	req := httptest.NewRequest(http.MethodGet, "/storage/v1/object/public/proj-s/pub/x.png", nil)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusServiceUnavailable || w.Header().Get("Retry-After") == "" {
+		t.Errorf("got %d, Retry-After %q, want 503 with one", w.Code, w.Header().Get("Retry-After"))
+	}
+}
