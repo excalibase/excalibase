@@ -419,7 +419,7 @@ func (s *Store) BeginDeletion(projectID string, deleteBackups *bool) (bool, erro
 	if err := storage.CheckNotBuilding(projectID, status, replica, lastMoved, time.Now()); err != nil {
 		return false, err
 	}
-	if err := refuseDeletionWhileOthersDepend(tx, projectID); err != nil {
+	if err := refuseDeletionClaim(tx, projectID); err != nil {
 		return false, err
 	}
 
