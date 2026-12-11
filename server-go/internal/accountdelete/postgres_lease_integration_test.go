@@ -91,7 +91,7 @@ func TestPostgres_SetQueuedTakesAProjectBack(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if got := w.count(`SELECT count(*) FROM account_deletions WHERE queued_projects = ARRAY['proj-two']`); got != 1 {
+	if w.count(`SELECT count(*) FROM account_deletions WHERE queued_projects = ARRAY['proj-two']`) != 1 {
 		t.Fatal("queued list is not exactly the project left queued")
 	}
 }
