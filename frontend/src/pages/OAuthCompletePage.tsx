@@ -4,6 +4,7 @@ import { Loader2 } from 'lucide-react';
 import { api } from '../api/client';
 import { useAuthStore, type AuthUser } from '../stores/auth-store';
 import { SecondStepForm } from '../components/auth/SecondStepForm';
+import { confirmTokenHeld, EMAIL_CHANGE_CONFIRM_PATH } from '../api/account';
 
 // The provider sign-in ends here with the session cookie already set; the
 // account is read back through it.
@@ -14,7 +15,8 @@ export function OAuthCompletePage() {
   const toOrgs = searchParams.has('joined') || searchParams.has('invite_error');
   // The provider vouched for who this is, but the account asks for a code: no session exists yet.
   const needsSecondStep = searchParams.get('mfa') === 'required';
-  const destination = toOrgs ? '/orgs' : '/';
+  const home = confirmTokenHeld() ? EMAIL_CHANGE_CONFIRM_PATH : '/';
+  const destination = toOrgs ? '/orgs' : home;
 
   useEffect(() => {
     if (needsSecondStep) return;

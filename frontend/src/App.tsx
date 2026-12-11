@@ -106,6 +106,8 @@ export default function App() {
             <Route path="/forgot-password" element={<ForgotPasswordPage />} />
             <Route path="/reset-password" element={<ResetPasswordPage />} />
             <Route path="/email-change/revert" element={<EmailChangeRevertPage />} />
+            {/* Outside the guard: signed out, the page keeps its token for the sign-in and comes back. */}
+            <Route path="/account/email-change/confirm" element={<EmailChangeConfirmPage />} />
             <Route path="/oauth/complete" element={<OAuthCompletePage />} />
           </Route>
 
@@ -125,7 +127,6 @@ export default function App() {
             <Route path="/account" element={<FeatureGate feature="studio_v2"><AccountPage /></FeatureGate>} />
             <Route path="/account/tokens" element={<AccessKeysPage />} />
             <Route path="/account/security" element={<AccountSecurityPage />} />
-            <Route path="/account/email-change/confirm" element={<EmailChangeConfirmPage />} />
           </Route>
 
           {/* Project-scoped pages */}

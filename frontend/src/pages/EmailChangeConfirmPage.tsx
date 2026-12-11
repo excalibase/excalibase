@@ -1,33 +1,48 @@
-import { useEffect, useState } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { useEffect, useRef, useState } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { Loader2 } from 'lucide-react';
-import { confirmEmailChange, tokenFromFragment } from '../api/account';
+import { confirmEmailChange, forgetHeldConfirmToken, heldConfirmToken, holdConfirmToken, tokenFromFragment } from '../api/account';
+import { useAuthStore } from '../stores/auth-store';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { serverErrorMessage } from '../utils/serverError';
 
 type ConfirmState = { kind: 'checking' } | { kind: 'done'; email: string } | { kind: 'failed'; message: string };
 
-// Opened from the link mailed to the new address. It works only signed in as the account that asked.
+// Opened from the link mailed to the new address. It works only signed in as the account that asked;
+// signed out, the token waits in this tab for one sign-in, which comes back here.
 export function EmailChangeConfirmPage() {
   useDocumentTitle('Confirm your new address');
-  const { hash } = useLocation();
+  const { hash, pathname } = useLocation();
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const token = tokenFromFragment(hash);
+  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
+  // Read once: the address loses the token right after the first render.
+  const [token] = useState(() => tokenFromFragment(hash) || (isAuthenticated ? heldConfirmToken() : ''));
+  // StrictMode runs effects twice; the link is spent by the first post.
+  const sent = useRef(false);
   const [state, setState] = useState<ConfirmState>(token ? { kind: 'checking' } : { kind: 'failed', message: 'This link is incomplete.' });
 
   useEffect(() => {
-    if (!token) return;
-    let cancelled = false;
+    if (hash) navigate(pathname, { replace: true });
+  }, [hash, pathname, navigate]);
+
+  useEffect(() => {
+    if (!token || sent.current) return;
+    sent.current = true;
+    if (!isAuthenticated) {
+      holdConfirmToken(token);
+      navigate('/login', { replace: true });
+      return;
+    }
+    forgetHeldConfirmToken();
     confirmEmailChange(token)
       .then(({ email }) => {
-        if (cancelled) return;
         setState({ kind: 'done', email });
         void queryClient.invalidateQueries({ queryKey: ['me'] });
       })
-      .catch((err: unknown) => { if (!cancelled) setState({ kind: 'failed', message: serverErrorMessage(err, 'Could not confirm the new address') }); });
-    return () => { cancelled = true; };
-  }, [token, queryClient]);
+      .catch((err: unknown) => setState({ kind: 'failed', message: serverErrorMessage(err, 'Could not confirm the new address') }));
+  }, [token, isAuthenticated, navigate, queryClient]);
 
   return (
     <div className="mx-auto max-w-xl space-y-4" data-testid="email-change-confirm">
