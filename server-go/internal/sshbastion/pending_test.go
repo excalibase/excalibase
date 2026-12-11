@@ -57,7 +57,7 @@ func TestOneSourceCannotTakeEveryPendingHandshakeSlot(t *testing.T) {
 	}
 	signer := newEd25519Signer(t)
 	h.keys.register(t, signer.PublicKey(), keyIDA)
-	if err := h.loginFrom(t, "127.0.0.2", signer); err != nil {
+	if err := h.loginFrom(t, "127.0.1.2", signer); err != nil {
 		t.Fatalf("a second source could not log in while the first held its slots: %v", err)
 	}
 }
@@ -100,7 +100,7 @@ func TestAFloodOfDroppedConnectionsLogsABoundedNumberOfLines(t *testing.T) {
 	if served := h.openPending(t, "127.0.0.1", flood); served != 0 {
 		t.Fatalf("%d connections over the cap were served", served)
 	}
-	if lines := strings.Count(h.logs.String(), "dropped"); lines == 0 || lines > 2 {
+	if lines := strings.Count(h.logs.String(), dropLogMessage); lines == 0 || lines > 2 {
 		t.Fatalf("%d drops wrote %d log lines, want 1 or 2", flood, lines)
 	}
 	if got := h.server.Stats().DroppedConnections; got != flood {
@@ -110,27 +110,50 @@ func TestAFloodOfDroppedConnectionsLogsABoundedNumberOfLines(t *testing.T) {
 
 func TestPendingLimiterForgetsASourceOnceItHasNoHandshakes(t *testing.T) {
 	limiter := newPendingLimiter(3, 2)
+	a, b, c := source{"a", "n1"}, source{"b", "n2"}, source{"c", "n3"}
 	steps := []struct {
-		source string
+		source source
 		want   bool
-	}{{"a", true}, {"a", true}, {"a", false}, {"b", true}, {"c", false}}
+	}{{a, true}, {a, true}, {a, false}, {b, true}, {c, false}}
 	for i, step := range steps {
 		if got := limiter.acquire(step.source); got != step.want {
-			t.Fatalf("step %d: acquire(%q) = %v, want %v (per-source cap 2, total cap 3)", i, step.source, got, step.want)
+			t.Fatalf("step %d: acquire(%v) = %v, want %v (per-source cap 2, total cap 3)", i, step.source, got, step.want)
 		}
 	}
-	limiter.release("a")
-	if limiter.bySource["a"] != 1 || limiter.total != 2 {
-		t.Fatalf("after one release: a=%d total=%d, want 1 and 2", limiter.bySource["a"], limiter.total)
+	limiter.release(a)
+	if limiter.held["a"] != 1 || limiter.total != 2 {
+		t.Fatalf("after one release: a=%d total=%d, want 1 and 2", limiter.held["a"], limiter.total)
 	}
-	limiter.release("a")
-	limiter.release("b")
-	if len(limiter.bySource) != 0 || limiter.total != 0 {
-		t.Fatalf("entries left after every release: %v total=%d", limiter.bySource, limiter.total)
+	limiter.release(a)
+	limiter.release(b)
+	if len(limiter.held) != 0 || limiter.total != 0 {
+		t.Fatalf("entries left after every release: %v total=%d", limiter.held, limiter.total)
 	}
 }
 
-func TestSourceKeyGroupsAnIPv6Slash64(t *testing.T) {
+// One customer usually holds a whole IPv6 /48 (or a run of IPv4 /24): spreading
+// handshakes over its /64s must not fill the global cap.
+func TestPendingLimiterCapsANetworkAcrossItsHosts(t *testing.T) {
+	limiter := newPendingLimiter(16, 2) // network cap: a quarter of 16 = 4
+	inNet := func(host string) source { return source{host, "2001:db8:1::/48"} }
+	for i, host := range []string{"h1", "h1", "h2", "h2"} {
+		if !limiter.acquire(inNet(host)) {
+			t.Fatalf("acquire %d from the network refused below its cap", i)
+		}
+	}
+	if limiter.acquire(inNet("h3")) {
+		t.Fatal("a fresh host in a full network was admitted")
+	}
+	if !limiter.acquire(source{"other", "2001:db8:2::/48"}) {
+		t.Fatal("a different network was refused while the global cap has room")
+	}
+	limiter.release(inNet("h1"))
+	if !limiter.acquire(inNet("h3")) {
+		t.Fatal("the network stayed full after one of its handshakes ended")
+	}
+}
+
+func TestSourceHostIsAnIPv6Slash64(t *testing.T) {
 	cases := map[string]struct {
 		addr net.Addr
 		want string
@@ -143,8 +166,24 @@ func TestSourceKeyGroupsAnIPv6Slash64(t *testing.T) {
 		"other network": {&net.UDPAddr{IP: net.ParseIP("203.0.113.9"), Port: 5}, "203.0.113.9"},
 	}
 	for name, tc := range cases {
-		if got := sourceKey(tc.addr); got != tc.want {
-			t.Errorf("%s: sourceKey = %q, want %q", name, got, tc.want)
+		if got := sourceOf(tc.addr).host; got != tc.want {
+			t.Errorf("%s: host = %q, want %q", name, got, tc.want)
+		}
+	}
+}
+
+func TestSourceNetworkIsAnIPv6Slash48OrAnIPv4Slash24(t *testing.T) {
+	cases := map[string]struct {
+		addr net.Addr
+		want string
+	}{
+		"ipv4":         {&net.TCPAddr{IP: net.ParseIP("198.51.100.7"), Port: 5}, "198.51.100.0/24"},
+		"ipv4 in ipv6": {&net.TCPAddr{IP: net.ParseIP("::ffff:198.51.100.7"), Port: 5}, "198.51.100.0/24"},
+		"ipv6":         {&net.TCPAddr{IP: net.ParseIP("2001:db8:1:2:aaaa::1"), Port: 5}, "2001:db8:1::/48"},
+	}
+	for name, tc := range cases {
+		if got := sourceOf(tc.addr).network; got != tc.want {
+			t.Errorf("%s: network = %q, want %q", name, got, tc.want)
 		}
 	}
 }
@@ -164,5 +203,26 @@ func TestDropReporterLogsOncePerIntervalWithTheCount(t *testing.T) {
 	}
 	if !strings.Contains(lines[0], "dropped=1") || !strings.Contains(lines[1], "dropped=6") {
 		t.Fatalf("counts not carried into the lines: %s", out.String())
+	}
+}
+
+// A burst that ends inside the interval is still reported once the interval passes.
+func TestDropReporterFlushReportsTheLastBurst(t *testing.T) {
+	var out bytes.Buffer
+	reporter := &dropReporter{logger: slog.New(slog.NewTextHandler(&out, nil)), interval: time.Minute}
+	start := time.Unix(1_000_000, 0)
+	reporter.record(start)
+	for i := range 5 {
+		reporter.record(start.Add(time.Duration(i+1) * time.Second))
+	}
+	reporter.flush(start.Add(30 * time.Second))
+	if strings.Count(out.String(), dropLogMessage) != 1 {
+		t.Fatalf("flush inside the interval wrote a line: %s", out.String())
+	}
+	reporter.flush(start.Add(time.Minute))
+	reporter.flush(start.Add(2 * time.Minute))
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != 2 || !strings.Contains(lines[1], "dropped=5") {
+		t.Fatalf("the last burst was not flushed exactly once: %s", out.String())
 	}
 }
