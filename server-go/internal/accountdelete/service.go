@@ -288,7 +288,7 @@ func (s *Service) Cancel(ctx context.Context, token string) (*Cancelled, error) 
 func (s *Service) restoreAll(ctx context.Context, cancelled *Cancelled) []string {
 	var notRestored, settled []string
 	for _, projectID := range cancelled.Queued {
-		err := s.restore(ctx, projectID)
+		err := s.restore(ctx, cancelled, projectID)
 		if err != nil {
 			log.Printf("account deletion: cancel the deletion of project %s: %v", projectID, err)
 			notRestored = append(notRestored, projectID)
@@ -306,13 +306,13 @@ func (s *Service) restoreAll(ctx context.Context, cancelled *Cancelled) []string
 // restore cancels a project's scheduled deletion. A live project needs nothing; one that is gone,
 // being deleted or still being stopped is an error, so the cancel never counts it as restored. Only gone
 // and being deleted are final: a stop still running, or a failed cancel, is retried.
-func (s *Service) restore(ctx context.Context, projectID string) error {
+func (s *Service) restore(ctx context.Context, cancelled *Cancelled, projectID string) error {
 	status, err := s.deps.Projects.ProjectStatus(ctx, projectID)
 	switch {
 	case err != nil:
 		return err
 	case status == string(domain.StatusPendingDeletion):
-		return s.deps.Projects.CancelProjectDeletion(ctx, projectID)
+		return s.cancelProjectDeletion(ctx, cancelled, projectID)
 	case status == "":
 		return fmt.Errorf("%w: it is gone", errNotRestorable)
 	case domain.IsDeletionStatus(status):
@@ -321,6 +321,29 @@ func (s *Service) restore(ctx context.Context, projectID string) error {
 		return fmt.Errorf("project is %s", status)
 	}
 	return nil
+}
+
+// cancelProjectDeletion cancels only the deletion the restore set out to cancel. Its due date is kept before
+// the first try; a later due date is a deletion the user asked for after the project came back, and stays.
+func (s *Service) cancelProjectDeletion(ctx context.Context, cancelled *Cancelled, projectID string) error {
+	due, err := s.deps.Projects.ProjectDeletionDue(ctx, projectID)
+	if err != nil {
+		return err
+	}
+	current := time.Time{}
+	if due != nil {
+		current = *due
+	}
+	want, recorded := cancelled.RestoreDue[projectID]
+	if recorded && !want.Equal(current) {
+		return fmt.Errorf("%w: it was deleted again after it came back", errNotRestorable)
+	}
+	if !recorded {
+		if err := s.deps.Store.RecordRestoreDue(ctx, cancelled.UserID, projectID, current); err != nil {
+			return err
+		}
+	}
+	return s.deps.Projects.CancelProjectDeletion(ctx, projectID)
 }
 
 // errNotRestorable is a project no retry can bring back.

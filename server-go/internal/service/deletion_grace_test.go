@@ -494,7 +494,7 @@ func TestRunDueDeletionsLeavesAProjectBeingRestored(t *testing.T) {
 	}
 	h.now = h.now.Add(DeletionGracePeriod + time.Minute)
 	h.svc.store = &failingStore{InstanceStore: h.store,
-		beginErr: fmt.Errorf("%w: %w: %s", storage.ErrProjectBeingRestored, storage.ErrProjectBusy, graceProject)}
+		beginErr: fmt.Errorf("%w: %w: %s", storage.ErrProjectHeldByAccountDeletion, storage.ErrProjectBusy, graceProject)}
 	report := h.svc.RunDueDeletions(ctx)
 	if len(report.Deleted) != 0 || len(report.Failed) != 0 {
 		t.Fatalf("report %+v, want the project left to its restore", report)

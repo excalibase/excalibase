@@ -624,7 +624,7 @@ func (s *ProvisioningService) RunDueDeletions(ctx context.Context) DeletionSweep
 		case err == nil:
 			report.Deleted = append(report.Deleted, inst.ProjectID)
 		case errors.Is(err, ErrProjectOperationRunning), errors.Is(err, ErrProjectNotFound),
-			errors.Is(err, ErrDeletionNotDue), errors.Is(err, storage.ErrProjectBeingRestored):
+			errors.Is(err, ErrDeletionNotDue), errors.Is(err, storage.ErrProjectHeldByAccountDeletion):
 			// Another replica or a caller holds it, it is already gone, it
 			// was cancelled or rescheduled since the list was read, or a
 			// cancelled account deletion is still bringing it back.

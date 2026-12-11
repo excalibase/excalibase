@@ -207,6 +207,8 @@ type Cancelled struct {
 	UserID string
 	Email  string
 	Queued []string
+	// RestoreDue is, per project, the due date of the deletion the restore first set out to cancel.
+	RestoreDue map[string]time.Time
 }
 
 // SchedulingClaim is the lease on a pending deletion while one of its projects is scheduled.
@@ -248,6 +250,8 @@ type Store interface {
 	// EndRestore takes the settled projects off the restore; ended is true once nothing is left to bring back
 	// and no schedule of the cancelled deletion may still run. Until then the sweep retries it.
 	EndRestore(ctx context.Context, userID string, settled []string) (ended bool, err error)
+	// RecordRestoreDue keeps the due date of the deletion the restore is about to cancel, once per project.
+	RecordRestoreDue(ctx context.Context, userID, projectID string, due time.Time) error
 	// StaleRestores claims the restores still open, for the sweep to retry.
 	StaleRestores(ctx context.Context) ([]Cancelled, error)
 	// ClaimScheduling leases the pending deletion for one project's schedule; nil when it is no longer
@@ -269,4 +273,6 @@ type ProjectLifecycle interface {
 	CancelProjectDeletion(ctx context.Context, projectID string) error
 	// ProjectStatus is "" for a project that is gone.
 	ProjectStatus(ctx context.Context, projectID string) (string, error)
+	// ProjectDeletionDue is the due date of the project's scheduled deletion; nil when none is scheduled.
+	ProjectDeletionDue(ctx context.Context, projectID string) (*time.Time, error)
 }

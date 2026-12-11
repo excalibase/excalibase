@@ -265,3 +265,21 @@ func TestPostgres_OlderScheduleOutlivingANewerOneHandsItsProjectOn(t *testing.T)
 		t.Fatal("the project the older schedule stopped belongs to no deletion: no cancel would bring it back")
 	}
 }
+
+// A project handed to a later pending deletion waits for that deletion's schedule: the project sweep does not
+// delete it on its own earlier date while the later deletion can still be cancelled.
+func TestPostgres_ProjectOnALaterDeletionWaitsForItsSchedule(t *testing.T) {
+	w := newWorld(t)
+	w.user(alice, "user")
+	w.org(orgSolo, alice, nil)
+	w.project(projOne, orgSolo)
+	w.exec(`UPDATE database_instances SET status = 'PENDING_DELETION', deletion_due_at = now() - interval '1 minute' WHERE project_id = $1`, projOne)
+	w.exec(`INSERT INTO account_deletions (user_id, status, requested_by, due_at, queued_projects) VALUES ($1, 'pending', 'self', now() + interval '1 hour', ARRAY['proj-one'])`, alice)
+	if _, err := w.pg.BeginDeletion(projOne, nil); err == nil {
+		t.Fatal("the project sweep claimed a project a deletion that can still be cancelled holds")
+	}
+	w.exec(`UPDATE account_deletions SET due_at = now() - interval '1 minute' WHERE user_id = $1`, alice)
+	if _, err := w.pg.BeginDeletion(projOne, nil); err != nil {
+		t.Fatalf("the claim once the deletion is due: %v", err)
+	}
+}

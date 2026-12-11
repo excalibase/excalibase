@@ -41,7 +41,7 @@ func (p *dbProjects) ScheduleProjectDeletion(ctx context.Context, projectID stri
 			return err
 		}
 	}
-	_, err := p.db.ExecContext(ctx, `UPDATE database_instances SET status = 'PENDING_DELETION' WHERE project_id = $1`, projectID)
+	_, err := p.db.ExecContext(ctx, `UPDATE database_instances SET status = 'PENDING_DELETION', deletion_due_at = now() + interval '7 days' WHERE project_id = $1`, projectID)
 	return err
 }
 
@@ -57,8 +57,20 @@ func (p *dbProjects) CancelProjectDeletion(ctx context.Context, projectID string
 	p.mu.Lock()
 	p.restored = append(p.restored, projectID)
 	p.mu.Unlock()
-	_, err := p.db.ExecContext(ctx, `UPDATE database_instances SET status = 'ACTIVE' WHERE project_id = $1 AND status = 'PENDING_DELETION'`, projectID)
+	_, err := p.db.ExecContext(ctx, `UPDATE database_instances SET status = 'ACTIVE', deletion_due_at = NULL WHERE project_id = $1 AND status = 'PENDING_DELETION'`, projectID)
 	return err
+}
+
+func (p *dbProjects) ProjectDeletionDue(ctx context.Context, projectID string) (*time.Time, error) {
+	var due sql.NullTime
+	err := p.db.QueryRowContext(ctx, `SELECT deletion_due_at FROM database_instances WHERE project_id = $1`, projectID).Scan(&due)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && !due.Valid {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &due.Time, nil
 }
 
 func (p *dbProjects) ProjectStatus(ctx context.Context, projectID string) (string, error) {
@@ -367,7 +379,7 @@ func TestService_ProjectInAnOpenRestoreOutlivesItsGrace(t *testing.T) {
 	if _, err := sw.svc.Cancel(ctx, sw.mail.cancelToken); err != nil {
 		t.Fatal(err)
 	}
-	sw.exec(`UPDATE database_instances SET deletion_due_at = now() - interval '1 minute' WHERE project_id = $1`, projOne)
+	// The project sweep's claim, once the project's own grace is over: the claim does not read the date itself.
 	if _, err := sw.pg.BeginDeletion(projOne, nil); err == nil {
 		t.Fatal("the project sweep claimed a project an open restore still lists")
 	}
@@ -378,5 +390,48 @@ func TestService_ProjectInAnOpenRestoreOutlivesItsGrace(t *testing.T) {
 	sw.svc.RunDue(ctx)
 	if sw.status(projOne) != "ACTIVE" {
 		t.Fatalf("project %s once the restore succeeds", sw.status(projOne))
+	}
+}
+
+// endFailsOnce is the store whose first end of a restore fails, as a lost connection would.
+type endFailsOnce struct {
+	*accountdelete.PostgresStore
+	failed bool
+}
+
+func (e *endFailsOnce) EndRestore(ctx context.Context, userID string, settled []string) (bool, error) {
+	if !e.failed {
+		e.failed = true
+		return false, errors.New("connection reset")
+	}
+	return e.PostgresStore.EndRestore(ctx, userID, settled)
+}
+
+// A restore brought the project back but could not record it; the user then deleted the project again. The
+// retry must leave that deletion alone: it is not the one the restore was for.
+func TestService_RetryLeavesAProjectTheUserDeletedAgain(t *testing.T) {
+	sw := newServiceWorld(t, projOne)
+	sw.svc = accountdelete.NewService(accountdelete.Deps{Store: &endFailsOnce{PostgresStore: sw.store}, Projects: sw.projects, Notifier: sw.mail})
+	sw.svc.SetClock(func() time.Time { return baseTime })
+	sw.svc.SetBackground(func(work func()) { work() })
+	ctx := context.Background()
+	if _, err := sw.svc.Request(ctx, alice); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sw.svc.Cancel(ctx, sw.mail.cancelToken); err != nil {
+		t.Fatal(err)
+	}
+	if sw.status(projOne) != "ACTIVE" {
+		t.Fatalf("project %s after the cancel", sw.status(projOne))
+	}
+	// The user deletes the project again.
+	sw.exec(`UPDATE database_instances SET status = 'PENDING_DELETION', deletion_due_at = now() + interval '7 days 1 hour' WHERE project_id = $1`, projOne)
+	sw.exec(`UPDATE account_deletions SET busy_until = now() - interval '1 second' WHERE status = 'restoring'`)
+	sw.svc.RunDue(ctx)
+	if sw.status(projOne) != pendingDeletion {
+		t.Fatalf("project %s after the retry: the user's own deletion was undone", sw.status(projOne))
+	}
+	if sw.count(`SELECT count(*) FROM account_deletions`) != 0 {
+		t.Fatal("the restore did not end")
 	}
 }
