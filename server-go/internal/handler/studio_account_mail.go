@@ -4,6 +4,7 @@ import (
 	"context"
 	"log"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -74,8 +75,9 @@ func (m *StudioAccountMailer) AddressChanged(userID, oldEmail, newEmail, revertT
 }
 
 // Reverted tells the restored address the change was undone and a new password is needed.
-func (m *StudioAccountMailer) Reverted(userID, oldEmail, newEmail string, secondStepRemoved bool) {
-	data := email.StudioAccountMailData{UserEmail: oldEmail, NewEmail: newEmail, LinkURL: m.studioURL + studioForgotPath, SecondStepRemoved: secondStepRemoved}
+func (m *StudioAccountMailer) Reverted(userID string, undone *domain.StudioEmailRevert) {
+	data := email.StudioAccountMailData{UserEmail: undone.Change.OldEmail, NewEmail: undone.Change.NewEmail, LinkURL: m.studioURL + studioForgotPath,
+		SecondStepRemoved: undone.SecondStepRemoved, Revoked: revokedCounts(undone)}
 	m.send("studio_email_reverted", userID, data, email.BuildStudioEmailRevertedEmail)
 }
 
@@ -103,4 +105,28 @@ func (m *StudioAccountMailer) send(kind, userID string, data email.StudioAccount
 		}
 		logEmailSent(kind, data.UserEmail, messageID, userID)
 	})
+}
+
+// revokedCounts names each kind of credential or invite the undo took any of,
+// beyond the sessions, access keys and SSH keys the mail always names.
+func revokedCounts(undone *domain.StudioEmailRevert) []string {
+	kinds := []struct {
+		count            int
+		singular, plural string
+	}{
+		{undone.ServiceAccountKeysRevoked, "service account key", "service account keys"},
+		{undone.StorageKeysRevoked, "storage key", "storage keys"},
+		{undone.DeployTokensRevoked, "site deploy token", "site deploy tokens"},
+		{undone.InvitesDropped, "invite sent since the change was asked for", "invites sent since the change was asked for"},
+	}
+	var named []string
+	for _, kind := range kinds {
+		switch {
+		case kind.count == 1:
+			named = append(named, "1 "+kind.singular)
+		case kind.count > 1:
+			named = append(named, strconv.Itoa(kind.count)+" "+kind.plural)
+		}
+	}
+	return named
 }

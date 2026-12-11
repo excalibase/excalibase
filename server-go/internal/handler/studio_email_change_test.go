@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/abuse"
+	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
@@ -29,10 +30,10 @@ type memEmailChanges struct {
 	mu      sync.Mutex
 	users   *mockUserStore
 	changes []*memEmailChange
-	// What the store reports an undo took: SSH keys revoked, and whether a
-	// second step set up since the request was removed.
-	sshKeys         int
-	secondStepSince bool
+	// What the store reports an undo took besides the change itself.
+	took domain.StudioEmailRevert
+	// tokens is where the store ends sessions and access tokens in its commit.
+	tokens auth.CredentialTokens
 }
 
 type memEmailChange struct {
@@ -42,8 +43,8 @@ type memEmailChange struct {
 	reverted   bool
 }
 
-func newMemEmailChanges(users *mockUserStore) *memEmailChanges {
-	return &memEmailChanges{users: users}
+func newMemEmailChanges(users *mockUserStore, tokens auth.CredentialTokens) *memEmailChanges {
+	return &memEmailChanges{users: users, tokens: tokens}
 }
 
 func (m *memEmailChanges) undoOpen(userID string, now time.Time) bool {
@@ -129,6 +130,9 @@ func (m *memEmailChanges) ConfirmStudioEmailChange(_ context.Context, userID, to
 		}
 		until := now.Add(domain.StudioEmailRevertTTL)
 		c.change.ConfirmedAt, c.change.RevertExpiresAt, c.revertHash = &now, &until, revertHash
+		if _, err := auth.EndCredentials(context.Background(), m.tokens, userID, auth.CredentialSweep{}); err != nil {
+			return nil, err
+		}
 		found := c.change
 		return &found, nil
 	}
@@ -147,7 +151,12 @@ func (m *memEmailChanges) RevertStudioEmailChange(_ context.Context, revertHash,
 			return nil, err
 		}
 		user.PasswordHash, c.reverted = passwordHash, true
-		return &domain.StudioEmailRevert{Change: c.change, SSHKeysRevoked: m.sshKeys, SecondStepRemoved: m.secondStepSince}, nil
+		if _, err := auth.EndCredentials(context.Background(), m.tokens, c.change.UserID, auth.CredentialSweep{AccessKeys: true}); err != nil {
+			return nil, err
+		}
+		undone := m.took
+		undone.Change = c.change
+		return &undone, nil
 	}
 	return nil, storage.ErrStudioEmailChangeInvalid
 }
@@ -416,7 +425,7 @@ func TestEmailChange_RevertAfterTheWindowDoesNothing(t *testing.T) {
 func TestEmailChange_RevertForgetsTheMoversSecondStep(t *testing.T) {
 	f := newAccountFixture(t)
 	_, revert := f.confirmed(t)
-	f.changes.sshKeys, f.changes.secondStepSince = 1, true
+	f.changes.took = domain.StudioEmailRevert{SSHKeysRevoked: 1, SecondStepRemoved: true}
 	f.vault.data[studioMFAVaultPath(mfaUserID)] = map[string]string{"secret": "the-movers"}
 	if w := f.call(http.MethodPost, accountRevertPath, "", `{"token":"`+revert+`"}`); w.Code != http.StatusOK {
 		t.Fatalf("revert: %d %s", w.Code, w.Body.String())
@@ -443,5 +452,42 @@ func TestEmailChange_RevertKeepsAnOlderSecondStep(t *testing.T) {
 	}
 	if _, kept := f.vault.data[studioMFAVaultPath(mfaUserID)]; !kept {
 		t.Fatal("the owner's own second step lost its secret")
+	}
+}
+
+// The undo's mail and audit row count every kind of key, token and invite it
+// took, and name nothing it did not take.
+func TestEmailChange_RevertCountsWhatItTook(t *testing.T) {
+	f := newAccountFixture(t)
+	_, revert := f.confirmed(t)
+	f.changes.took = domain.StudioEmailRevert{TokensEnded: 3, SSHKeysRevoked: 1, ServiceAccountKeysRevoked: 2, StorageKeysRevoked: 1, DeployTokensRevoked: 4, InvitesDropped: 2}
+	if w := f.call(http.MethodPost, accountRevertPath, "", `{"token":"`+revert+`"}`); w.Code != http.StatusOK {
+		t.Fatalf("revert: %d %s", w.Code, w.Body.String())
+	}
+	last := f.mail.sent[len(f.mail.sent)-1]
+	for _, want := range []string{"2 service account keys", "1 storage key,", "4 site deploy tokens", "2 invites"} {
+		if !strings.Contains(last.TextBody, want) || !strings.Contains(last.HTMLBody, want) {
+			t.Fatalf("undo notice lacks %q:\n%s", want, last.TextBody)
+		}
+	}
+	entry := f.audit.entries[len(f.audit.entries)-1]
+	for _, want := range []string{`"tokensEnded":3`, `"serviceAccountKeysRevoked":2`, `"storageKeysRevoked":1`, `"deployTokensRevoked":4`, `"invitesDropped":2`} {
+		if !strings.Contains(entry.Details, want) {
+			t.Fatalf("audit details %q lack %s", entry.Details, want)
+		}
+	}
+}
+
+func TestEmailChange_RevertNamesNothingItDidNotTake(t *testing.T) {
+	f := newAccountFixture(t)
+	_, revert := f.confirmed(t)
+	if w := f.call(http.MethodPost, accountRevertPath, "", `{"token":"`+revert+`"}`); w.Code != http.StatusOK {
+		t.Fatalf("revert: %d %s", w.Code, w.Body.String())
+	}
+	last := f.mail.sent[len(f.mail.sent)-1]
+	for _, absent := range []string{"service account key", "storage key", "deploy token", "invite"} {
+		if strings.Contains(last.TextBody, absent) {
+			t.Fatalf("undo notice names %q though nothing went:\n%s", absent, last.TextBody)
+		}
 	}
 }

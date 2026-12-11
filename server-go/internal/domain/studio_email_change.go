@@ -22,10 +22,16 @@ type StudioEmailChange struct {
 	RevertExpiresAt *time.Time
 }
 
-// StudioEmailRevert is an undone change and what the undo took from the account
-// besides its sessions: every SSH key, and a second step set up since the request.
+// StudioEmailRevert is an undone change and every way back in the undo took
+// from the account: its sessions and access tokens, every key and token it made,
+// and the invites and second step it set up since the request.
 type StudioEmailRevert struct {
-	Change            StudioEmailChange
-	SSHKeysRevoked    int
-	SecondStepRemoved bool
+	Change                    StudioEmailChange
+	TokensEnded               int
+	SSHKeysRevoked            int
+	ServiceAccountKeysRevoked int
+	StorageKeysRevoked        int
+	DeployTokensRevoked       int
+	InvitesDropped            int
+	SecondStepRemoved         bool
 }
