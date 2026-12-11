@@ -19,6 +19,8 @@ const (
 	// The token is spent and the row kept, restoring, under a lease, until the projects are back.
 	startRestoreSQL  = `UPDATE account_deletions SET status = 'restoring', cancel_hash = NULL, busy_until = now() + make_interval(secs => $2) WHERE user_id = $1`
 	finishRestoreSQL = `DELETE FROM account_deletions WHERE user_id = $1 AND status = 'restoring'`
+	// The lease ends now, so the sweep's next pass retries what did not come back.
+	keepRestoringSQL = `UPDATE account_deletions SET queued_projects = $2, busy_until = now() WHERE user_id = $1 AND status = 'restoring'`
 	staleRestoresSQL = `UPDATE account_deletions SET busy_until = now() + make_interval(secs => $1) WHERE status = 'restoring' AND (busy_until IS NULL OR busy_until <= now()) RETURNING user_id, queued_projects`
 	pendingListSQL   = `SELECT user_id, requested_by, due_at, scheduled_projects FROM account_deletions WHERE status = 'pending' ORDER BY due_at, user_id`
 	purgeClaimSQL    = `SELECT d.due_at, u.email FROM account_deletions d JOIN users u ON u.id = d.user_id WHERE d.user_id = $1 AND d.status = 'pending' FOR UPDATE`
@@ -70,6 +72,14 @@ func (s *PostgresStore) CancelDeletion(ctx context.Context, cancelHash string, n
 func (s *PostgresStore) FinishCancel(ctx context.Context, userID string) error {
 	if _, err := s.db.ExecContext(ctx, finishRestoreSQL, userID); err != nil {
 		return fmt.Errorf("finish the restore: %w", err)
+	}
+	return nil
+}
+
+// KeepRestoring leaves the restore open with the projects still to bring back.
+func (s *PostgresStore) KeepRestoring(ctx context.Context, userID string, projects []string) error {
+	if _, err := s.db.ExecContext(ctx, keepRestoringSQL, userID, pq.Array(projects)); err != nil {
+		return fmt.Errorf("keep the restore open: %w", err)
 	}
 	return nil
 }
