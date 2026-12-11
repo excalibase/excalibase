@@ -39,6 +39,10 @@ var ErrProjectDeleting = errors.New("project is being deleted")
 // teardown would not see, so the two must not overlap.
 var ErrProjectBusy = errors.New("project is busy")
 
+// ErrProjectBeingRestored refuses the teardown of a project a cancelled account deletion is still bringing back
+// (EXC-989): the restore retries until it is back, whatever the project's own grace period says.
+var ErrProjectBeingRestored = errors.New("project is being restored by a cancelled account deletion")
+
 // StaleBuildAfter is how long a PROVISIONING row keeps counting as a live
 // build. The pipeline stamps updated_at on every stage, so a running
 // provision never reaches it; a row that has not moved for this long belongs

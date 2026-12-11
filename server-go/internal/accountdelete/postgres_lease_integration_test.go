@@ -220,3 +220,48 @@ func TestPostgres_ReleaseAfterTheRestoreEndedOpensItAgain(t *testing.T) {
 		t.Fatalf("restores for the sweep: %+v %v", restores, err)
 	}
 }
+
+// An older schedule outlives a newer one: the newer release frees the restore, which ends while the older one
+// still stops its project, and the account asks again. The project the older schedule stopped goes to the new
+// deletion, so a cancel of that one brings it back.
+func TestPostgres_OlderScheduleOutlivingANewerOneHandsItsProjectOn(t *testing.T) {
+	w := newWorld(t)
+	w.user(alice, "user")
+	ctx := context.Background()
+	if _, err := w.store.RequestDeletion(ctx, selfRequest(baseTime)); err != nil {
+		t.Fatal(err)
+	}
+	older, err := w.store.ClaimScheduling(ctx, alice)
+	if err != nil || older == nil {
+		t.Fatalf("claim: %+v %v", older, err)
+	}
+	if err := w.store.SetQueued(ctx, older, projOne, true); err != nil {
+		t.Fatal(err)
+	}
+	w.exec(expireLeaseSQL, alice)
+	newer, err := w.store.ClaimScheduling(ctx, alice)
+	if err != nil || newer == nil {
+		t.Fatalf("claim of the expired lease: %+v %v", newer, err)
+	}
+	if _, err := w.store.ReleaseScheduling(ctx, newer, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.store.CancelDeletion(ctx, accountdelete.HashToken("cancel-token"), baseTime); err != nil {
+		t.Fatal(err)
+	}
+	// The cancel found the project still live, so it settled it.
+	if _, err := w.store.EndRestore(ctx, alice, []string{projOne}); err != nil {
+		t.Fatal(err)
+	}
+	later := selfRequest(baseTime.Add(time.Hour))
+	later.CancelHash = accountdelete.HashToken("later-token")
+	if _, err := w.store.RequestDeletion(ctx, later); err != nil && !errors.Is(err, accountdelete.ErrRestoring) {
+		t.Fatal(err)
+	}
+	if _, err := w.store.ReleaseScheduling(ctx, older, projOne); err != nil {
+		t.Fatal(err)
+	}
+	if w.count(`SELECT count(*) FROM account_deletions WHERE 'proj-one' = ANY(queued_projects)`) != 1 {
+		t.Fatal("the project the older schedule stopped belongs to no deletion: no cancel would bring it back")
+	}
+}

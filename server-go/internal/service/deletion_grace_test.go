@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -481,5 +482,24 @@ func TestCancelDeletionNeedsTheOrgPlan(t *testing.T) {
 	}
 	if h.row(t).Status != string(domain.StatusPendingDeletion) {
 		t.Fatal("the grace period must stand")
+	}
+}
+
+// A project a cancelled account deletion is still restoring is left to it, not counted as a failed deletion.
+func TestRunDueDeletionsLeavesAProjectBeingRestored(t *testing.T) {
+	h := newGraceHarness(t)
+	ctx := context.Background()
+	if _, err := h.svc.ScheduleDeletion(ctx, graceProject, DeprovisionOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	h.now = h.now.Add(DeletionGracePeriod + time.Minute)
+	h.svc.store = &failingStore{InstanceStore: h.store,
+		beginErr: fmt.Errorf("%w: %w: %s", storage.ErrProjectBeingRestored, storage.ErrProjectBusy, graceProject)}
+	report := h.svc.RunDueDeletions(ctx)
+	if len(report.Deleted) != 0 || len(report.Failed) != 0 {
+		t.Fatalf("report %+v, want the project left to its restore", report)
+	}
+	if row := h.row(t); row == nil || row.Status != string(domain.StatusPendingDeletion) {
+		t.Fatalf("row %+v", row)
 	}
 }

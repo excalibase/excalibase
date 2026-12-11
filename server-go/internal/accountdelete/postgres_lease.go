@@ -22,9 +22,11 @@ const (
 	lockReleaseSQL = `SELECT status, requested_at = $2, COALESCE(busy_token = $3, false) FROM account_deletions WHERE user_id = $1 FOR UPDATE`
 	// Only the lease's own token ends it; a restoring row keeps its restore lease.
 	endLeaseSQL = `UPDATE account_deletions SET busy_token = NULL, busy_since = NULL, busy_until = CASE WHEN status = 'pending' THEN NULL ELSE busy_until END WHERE user_id = $1`
-	// A project stopped after the cancel goes to the restore, which the sweep retries until it is back.
-	handToRestoreSQL = `UPDATE account_deletions SET queued_projects = array_append(array_remove(queued_projects, $2), $2) WHERE user_id = $1 AND status = 'restoring'`
-	openRestoreSQL   = `INSERT INTO account_deletions (user_id, status, requested_by, requested_at, due_at, queued_projects, busy_until) VALUES ($1, 'restoring', 'self', $2, now(), ARRAY[$3], now()) ON CONFLICT (user_id) DO NOTHING`
+	// A project stopped once its deletion is no longer pending joins whatever the account's row is now: the
+	// restore, which the sweep retries until it is back, or a later pending deletion, whose cancel restores it.
+	handOnSQL = `UPDATE account_deletions SET queued_projects = array_append(array_remove(queued_projects, $2), $2) WHERE user_id = $1 AND status IN ('restoring', 'pending')`
+	// With no row, or only an unfinished confirmation, a restore is opened for the project.
+	openRestoreSQL = `INSERT INTO account_deletions (user_id, status, requested_by, requested_at, due_at, queued_projects, busy_until) VALUES ($1, 'restoring', 'self', $2, now(), ARRAY[$3], now()) ON CONFLICT (user_id) DO UPDATE SET status = 'restoring', confirm_hash = NULL, queued_projects = EXCLUDED.queued_projects, busy_until = now() WHERE account_deletions.status = 'confirming'`
 )
 
 // SetLease replaces DefaultLease.
@@ -67,8 +69,8 @@ func (s *PostgresStore) SetQueued(ctx context.Context, claim *SchedulingClaim, p
 }
 
 // ReleaseScheduling ends the claim's own lease and reports whether its deletion is still pending. When it is
-// not, the project the schedule queued (if any) goes to the cancel's restore, opened again if it ended, so
-// every project a cancel must bring back is retried by the sweep in one place.
+// not, the project the schedule queued (if any) joins the account's row as it is now, read under its lock: the
+// restore, a later pending deletion, or a restore opened for it. No project a cancel must bring back is dropped.
 func (s *PostgresStore) ReleaseScheduling(ctx context.Context, claim *SchedulingClaim, queuedProject string) (bool, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -94,19 +96,20 @@ func releaseLocked(ctx context.Context, tx *sql.Tx, claim *SchedulingClaim, queu
 		return false, handOff(ctx, tx, queuedProject, openRestoreSQL, claim.UserID, claim.RequestedAt, queuedProject)
 	case err != nil:
 		return false, fmt.Errorf("lock the deletion: %w", err)
-	case !same:
-		// Not this schedule's deletion: it ended long past the lease, so the stale schedule stops here.
-		return false, nil
 	}
 	if mine {
 		if _, err := tx.ExecContext(ctx, endLeaseSQL, claim.UserID); err != nil {
 			return false, fmt.Errorf("end the lease: %w", err)
 		}
 	}
-	if status == statusPending {
+	// The claim's own deletion is still pending: what it queued is already on it.
+	if same && status == statusPending {
 		return true, nil
 	}
-	return false, handOff(ctx, tx, queuedProject, handToRestoreSQL, claim.UserID, queuedProject)
+	if status == statusConfirming {
+		return false, handOff(ctx, tx, queuedProject, openRestoreSQL, claim.UserID, claim.RequestedAt, queuedProject)
+	}
+	return false, handOff(ctx, tx, queuedProject, handOnSQL, claim.UserID, queuedProject)
 }
 
 // handOff gives the restore a project the schedule queued; there is nothing to give when it queued none.

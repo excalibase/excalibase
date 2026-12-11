@@ -256,7 +256,7 @@ type Store interface {
 	// SetQueued records, or takes back, that the deletion moved the project toward deletion.
 	SetQueued(ctx context.Context, claim *SchedulingClaim, projectID string, queued bool) error
 	// ReleaseScheduling ends the claim's own lease; pending is false when its deletion is no longer pending,
-	// and then queuedProject (if any) goes to the cancel's restore for the sweep to bring back.
+	// and then queuedProject (if any) goes to the restore, or to a later pending deletion of the account.
 	ReleaseScheduling(ctx context.Context, claim *SchedulingClaim, queuedProject string) (pending bool, err error)
 	PendingDeletions(ctx context.Context) ([]Due, error)
 	// PurgeAccount removes a due account and the orgs it owned alone, once their projects are gone.

@@ -354,3 +354,29 @@ func TestService_RequestRefusedWhileACancelledDeletionsScheduleRuns(t *testing.T
 		t.Fatalf("a request once everything settled: %v", err)
 	}
 }
+
+// A restore that keeps failing past the project's own grace: the project sweep's claim leaves the project to
+// the restore, which brings it back once it succeeds.
+func TestService_ProjectInAnOpenRestoreOutlivesItsGrace(t *testing.T) {
+	sw := newServiceWorld(t, projOne)
+	ctx := context.Background()
+	if _, err := sw.svc.Request(ctx, alice); err != nil {
+		t.Fatal(err)
+	}
+	sw.projects.failRestore = func(string) error { return errors.New("the project limit is reached") }
+	if _, err := sw.svc.Cancel(ctx, sw.mail.cancelToken); err != nil {
+		t.Fatal(err)
+	}
+	sw.exec(`UPDATE database_instances SET deletion_due_at = now() - interval '1 minute' WHERE project_id = $1`, projOne)
+	if _, err := sw.pg.BeginDeletion(projOne, nil); err == nil {
+		t.Fatal("the project sweep claimed a project an open restore still lists")
+	}
+	if sw.status(projOne) != pendingDeletion {
+		t.Fatalf("project %s after the sweep's claim", sw.status(projOne))
+	}
+	sw.projects.failRestore = nil
+	sw.svc.RunDue(ctx)
+	if sw.status(projOne) != "ACTIVE" {
+		t.Fatalf("project %s once the restore succeeds", sw.status(projOne))
+	}
+}
