@@ -34,6 +34,12 @@ const (
 	// A provider account links to an existing one only by the address it holds,
 	// so every link made to the moved-to address goes with the undo.
 	unlinkMovedIdentitiesSQL = `DELETE FROM studio_identities WHERE user_id = $1 AND lower(email) = lower($2)`
+	// An SSH key opens database tunnels without a session, and any key may be the mover's.
+	revokeAccountSSHKeysSQL = `UPDATE ssh_keys SET revoked_at = $2 WHERE user_id = $1 AND revoked_at IS NULL`
+	// A second step set up since the request may be the mover's; one set up before stays the owner's.
+	dropRecentSecondStepSQL = `DELETE FROM studio_mfa WHERE user_id = $1 AND (created_at >= $2 OR enrolled_at >= $2)`
+	dropRecoveryCodesSQL    = `DELETE FROM studio_mfa_recovery_codes WHERE user_id = $1`
+	dropMFAChallengesSQL    = `DELETE FROM studio_mfa_challenges WHERE user_id = $1`
 )
 
 func (s *Store) CreateStudioEmailChange(ctx context.Context, change *domain.StudioEmailChange, tokenHash string) error {
@@ -101,7 +107,7 @@ func (s *Store) ConfirmStudioEmailChange(ctx context.Context, userID, tokenHash,
 	return change, tx.Commit()
 }
 
-func (s *Store) RevertStudioEmailChange(ctx context.Context, revertHash, passwordHash string, now time.Time) (*domain.StudioEmailChange, error) {
+func (s *Store) RevertStudioEmailChange(ctx context.Context, revertHash, passwordHash string, now time.Time) (*domain.StudioEmailRevert, error) {
 	now = now.UTC()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -127,7 +133,37 @@ func (s *Store) RevertStudioEmailChange(ctx context.Context, revertHash, passwor
 	if _, err := tx.ExecContext(ctx, dropOpenEmailChangesSQL, change.UserID); err != nil {
 		return nil, err
 	}
-	return change, tx.Commit()
+	undone := &domain.StudioEmailRevert{Change: *change}
+	if undone.SSHKeysRevoked, err = execCount(ctx, tx, revokeAccountSSHKeysSQL, change.UserID, now); err != nil {
+		return nil, err
+	}
+	if undone.SecondStepRemoved, err = dropRecentSecondStep(ctx, tx, change.UserID, change.RequestedAt); err != nil {
+		return nil, err
+	}
+	return undone, tx.Commit()
+}
+
+func execCount(ctx context.Context, tx *sql.Tx, query string, args ...any) (int, error) {
+	res, err := tx.ExecContext(ctx, query, args...)
+	if err != nil {
+		return 0, err
+	}
+	affected, err := res.RowsAffected()
+	return int(affected), err
+}
+
+// dropRecentSecondStep removes a second step set up since the request, with its codes and open challenges.
+func dropRecentSecondStep(ctx context.Context, tx *sql.Tx, userID string, requestedAt time.Time) (bool, error) {
+	dropped, err := execCount(ctx, tx, dropRecentSecondStepSQL, userID, requestedAt.UTC())
+	if err != nil || dropped == 0 {
+		return false, err
+	}
+	for _, query := range []string{dropRecoveryCodesSQL, dropMFAChallengesSQL} {
+		if _, err := tx.ExecContext(ctx, query, userID); err != nil {
+			return false, err
+		}
+	}
+	return true, nil
 }
 
 // addressMove is one of the two address updates and the account it moves from one address to another.

@@ -21,3 +21,11 @@ type StudioEmailChange struct {
 	ConfirmedAt     *time.Time
 	RevertExpiresAt *time.Time
 }
+
+// StudioEmailRevert is an undone change and what the undo took from the account
+// besides its sessions: every SSH key, and a second step set up since the request.
+type StudioEmailRevert struct {
+	Change            StudioEmailChange
+	SSHKeysRevoked    int
+	SecondStepRemoved bool
+}

@@ -29,6 +29,10 @@ type memEmailChanges struct {
 	mu      sync.Mutex
 	users   *mockUserStore
 	changes []*memEmailChange
+	// What the store reports an undo took: SSH keys revoked, and whether a
+	// second step set up since the request was removed.
+	sshKeys         int
+	secondStepSince bool
 }
 
 type memEmailChange struct {
@@ -131,7 +135,7 @@ func (m *memEmailChanges) ConfirmStudioEmailChange(_ context.Context, userID, to
 	return nil, storage.ErrStudioEmailChangeInvalid
 }
 
-func (m *memEmailChanges) RevertStudioEmailChange(_ context.Context, revertHash, passwordHash string, now time.Time) (*domain.StudioEmailChange, error) {
+func (m *memEmailChanges) RevertStudioEmailChange(_ context.Context, revertHash, passwordHash string, now time.Time) (*domain.StudioEmailRevert, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, c := range m.changes {
@@ -143,8 +147,7 @@ func (m *memEmailChanges) RevertStudioEmailChange(_ context.Context, revertHash,
 			return nil, err
 		}
 		user.PasswordHash, c.reverted = passwordHash, true
-		found := c.change
-		return &found, nil
+		return &domain.StudioEmailRevert{Change: c.change, SSHKeysRevoked: m.sshKeys, SecondStepRemoved: m.secondStepSince}, nil
 	}
 	return nil, storage.ErrStudioEmailChangeInvalid
 }
@@ -405,5 +408,40 @@ func TestEmailChange_RevertAfterTheWindowDoesNothing(t *testing.T) {
 	}
 	if f.address(mfaUserID) != accountMovedTo {
 		t.Fatal("a late undo moved the account")
+	}
+}
+
+// The undo's mail says what it took, and a second step it removed loses its
+// sealed secret too, so the owner enrols afresh after "Forgot password".
+func TestEmailChange_RevertForgetsTheMoversSecondStep(t *testing.T) {
+	f := newAccountFixture(t)
+	_, revert := f.confirmed(t)
+	f.changes.sshKeys, f.changes.secondStepSince = 1, true
+	f.vault.data[studioMFAVaultPath(mfaUserID)] = map[string]string{"secret": "the-movers"}
+	if w := f.call(http.MethodPost, accountRevertPath, "", `{"token":"`+revert+`"}`); w.Code != http.StatusOK {
+		t.Fatalf("revert: %d %s", w.Code, w.Body.String())
+	}
+	if _, kept := f.vault.data[studioMFAVaultPath(mfaUserID)]; kept {
+		t.Fatal("the removed second step's secret is still sealed")
+	}
+	last := f.mail.sent[len(f.mail.sent)-1]
+	if !strings.Contains(last.TextBody, "every SSH key was revoked") || !strings.Contains(last.TextBody, "two-step sign-in set up since the change was removed") {
+		t.Fatalf("undo notice:\n%s", last.TextBody)
+	}
+	entry := f.audit.entries[len(f.audit.entries)-1]
+	if !strings.Contains(entry.Details, `"sshKeysRevoked":1`) || !strings.Contains(entry.Details, `"secondStepRemoved":true`) {
+		t.Fatalf("audit details %q", entry.Details)
+	}
+}
+
+func TestEmailChange_RevertKeepsAnOlderSecondStep(t *testing.T) {
+	f := newAccountFixture(t)
+	_, revert := f.confirmed(t)
+	f.vault.data[studioMFAVaultPath(mfaUserID)] = map[string]string{"secret": "the-owners"}
+	if w := f.call(http.MethodPost, accountRevertPath, "", `{"token":"`+revert+`"}`); w.Code != http.StatusOK {
+		t.Fatalf("revert: %d %s", w.Code, w.Body.String())
+	}
+	if _, kept := f.vault.data[studioMFAVaultPath(mfaUserID)]; !kept {
+		t.Fatal("the owner's own second step lost its secret")
 	}
 }

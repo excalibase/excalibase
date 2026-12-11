@@ -69,7 +69,13 @@ func TestBuildStudioEmailChangedEmail_CarriesTheRevertLink(t *testing.T) {
 	if msg.Tags["template"] != "studio_email_changed" {
 		t.Fatalf("tags %v", msg.Tags)
 	}
-	bodiesContain(t, msg, studioOld, studioNew, studioRevert, "72 hours")
+	bodiesContain(t, msg, studioOld, studioNew, studioRevert, "72 hours", "every SSH key",
+		"Google or GitHub sign-ins linked through "+studioNew+" are removed", "two-step sign-in set up since the change was asked for")
+	for _, body := range []string{msg.HTMLBody, msg.TextBody} {
+		if strings.Contains(body, "stay linked") {
+			t.Fatalf("the mail says linked sign-ins survive the undo:\n%s", body)
+		}
+	}
 }
 
 func TestBuildStudioEmailRevertedEmail_SaysToSetANewPassword(t *testing.T) {
@@ -80,7 +86,18 @@ func TestBuildStudioEmailRevertedEmail_SaysToSetANewPassword(t *testing.T) {
 	if msg.Tags["template"] != "studio_email_reverted" {
 		t.Fatalf("tags %v", msg.Tags)
 	}
-	bodiesContain(t, msg, studioOld, studioNew, "new password", "https://studio.example.test/forgot-password")
+	bodiesContain(t, msg, studioOld, studioNew, "new password", "https://studio.example.test/forgot-password", "every SSH key was revoked")
+	for _, body := range []string{msg.HTMLBody, msg.TextBody} {
+		if strings.Contains(body, "two-step") {
+			t.Fatalf("no second step was removed, yet the mail says one was:\n%s", body)
+		}
+	}
+	removed, err := BuildStudioEmailRevertedEmail(StudioAccountMailData{UserEmail: studioOld, NewEmail: studioNew, LinkURL: "https://studio.example.test/forgot-password",
+		ProductName: studioProduct, SecondStepRemoved: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bodiesContain(t, removed, "two-step sign-in set up since the change was removed")
 }
 
 func TestStudioAccountMail_RefusesABadAddressOrLink(t *testing.T) {

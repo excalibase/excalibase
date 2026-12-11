@@ -33,6 +33,6 @@ type StudioEmailChangeStore interface {
 	ConfirmStudioEmailChange(ctx context.Context, userID, tokenHash, revertHash string, now time.Time) (*domain.StudioEmailChange, error)
 	// RevertStudioEmailChange spends an undo link and moves the account back, setting passwordHash,
 	// while the account still holds the address the change set. Provider sign-ins linked to that
-	// address are unlinked.
-	RevertStudioEmailChange(ctx context.Context, revertHash, passwordHash string, now time.Time) (*domain.StudioEmailChange, error)
+	// address are unlinked, every SSH key is revoked, and a second step set up since the request is removed.
+	RevertStudioEmailChange(ctx context.Context, revertHash, passwordHash string, now time.Time) (*domain.StudioEmailRevert, error)
 }

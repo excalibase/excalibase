@@ -480,6 +480,11 @@ func (h *StudioMFAHandler) AdminReset(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]string{"status": "reset", "userId": targetID})
 }
 
+// ForgetSecret drops the sealed secret of a second step whose factor is already gone.
+func (h *StudioMFAHandler) ForgetSecret(userID string) error {
+	return h.vault.Delete(studioMFAVaultPath(userID))
+}
+
 // Forget removes an account's second step: the factor, its codes and the sealed secret.
 func (h *StudioMFAHandler) Forget(ctx context.Context, userID string) error {
 	if err := h.store.RemoveStudioMFA(ctx, userID); err != nil {

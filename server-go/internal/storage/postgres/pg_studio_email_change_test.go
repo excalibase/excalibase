@@ -153,7 +153,7 @@ func TestStudioEmailChange_RevertMovesBackOnceWithinTheWindow(t *testing.T) {
 	reverted, err := p.store.RevertStudioEmailChange(context.Background(), "revert-a", "unusable", p.now.Add(time.Hour))
 	p.must(err)
 	user, _ := p.store.FindUserByID(context.Background(), "mail-a")
-	if reverted.UserID != "mail-a" || user.Email != "mail-a@example.test" || user.PasswordHash != "unusable" {
+	if reverted.Change.UserID != "mail-a" || user.Email != "mail-a@example.test" || user.PasswordHash != "unusable" {
 		t.Fatalf("after undo: %+v %+v", reverted, user)
 	}
 	if _, err := p.store.RevertStudioEmailChange(context.Background(), "revert-a", "unusable-2", p.now.Add(time.Hour)); !errors.Is(err, storage.ErrStudioEmailChangeInvalid) {
@@ -276,5 +276,84 @@ func TestStudioEmailChange_RevertUnlinksIdentitiesAddedSinceTheChange(t *testing
 	}
 	if owner, err := p.store.FindUserByIdentity(context.Background(), "google", "sub-owner"); err != nil || owner == nil || owner.ID != "mail-a" {
 		t.Fatalf("the owner's own link was removed: %+v (%v)", owner, err)
+	}
+}
+
+// sshKey files an active SSH key for userID, made at.
+func (p emailChangeProbe) sshKey(id, userID string, at time.Time) {
+	p.t.Helper()
+	_, err := p.store.db.ExecContext(context.Background(), `INSERT INTO ssh_keys (id, user_id, name, algorithm, public_key, fingerprint_sha256, created_at)
+		VALUES ($1, $2, 'k', 'ssh-ed25519', 'AAAA', $1, $3)`, id, userID, at)
+	p.must(err)
+}
+
+func (p emailChangeProbe) sshKeyRevoked(id string) bool {
+	p.t.Helper()
+	var revoked bool
+	p.must(p.store.db.QueryRowContext(context.Background(), `SELECT revoked_at IS NOT NULL FROM ssh_keys WHERE id = $1`, id).Scan(&revoked))
+	return revoked
+}
+
+// The undo revokes every SSH key of the account: one added by whoever moved
+// it opens database tunnels without a session, and keys made before the
+// request may be theirs too.
+func TestStudioEmailChange_RevertRevokesEverySSHKey(t *testing.T) {
+	p := newEmailChangeProbe(t)
+	p.sshKey("key-before", "mail-a", p.now.Add(-time.Hour))
+	p.ask("mail-a", "thief@example.test", "hash-a")
+	_, err := p.store.ConfirmStudioEmailChange(context.Background(), "mail-a", "hash-a", "revert-a", p.now)
+	p.must(err)
+	p.sshKey("key-after", "mail-a", p.now.Add(time.Minute))
+	p.sshKey("key-stranger", "mail-b", p.now.Add(time.Minute))
+
+	undone, err := p.store.RevertStudioEmailChange(context.Background(), "revert-a", "unusable", p.now.Add(time.Hour))
+	p.must(err)
+	if !p.sshKeyRevoked("key-before") || !p.sshKeyRevoked("key-after") || undone.SSHKeysRevoked != 2 {
+		t.Fatalf("keys left working after the undo: %+v", undone)
+	}
+	if p.sshKeyRevoked("key-stranger") {
+		t.Fatal("another account's key was revoked")
+	}
+}
+
+// enrol turns on two-step sign-in for userID as if it had been set up at.
+func (p emailChangeProbe) enrol(userID string, at time.Time) {
+	p.t.Helper()
+	ctx := context.Background()
+	p.must(p.store.BeginStudioMFA(ctx, userID))
+	p.must(p.store.ConfirmStudioMFA(ctx, userID, 1, []string{"code-" + userID}, at))
+	_, err := p.store.db.ExecContext(ctx, `UPDATE studio_mfa SET created_at = $2, enrolled_at = $2 WHERE user_id = $1`, userID, at)
+	p.must(err)
+}
+
+func (p emailChangeProbe) secondStepRows(userID string) int {
+	p.t.Helper()
+	var rows int
+	p.must(p.store.db.QueryRowContext(context.Background(), `SELECT (SELECT count(*) FROM studio_mfa WHERE user_id = $1) + (SELECT count(*) FROM studio_mfa_recovery_codes WHERE user_id = $1)`, userID).Scan(&rows))
+	return rows
+}
+
+func (p emailChangeProbe) confirmAndUndo(userID string) *domain.StudioEmailRevert {
+	p.t.Helper()
+	p.ask(userID, userID+"-moved@example.test", "hash-"+userID)
+	_, err := p.store.ConfirmStudioEmailChange(context.Background(), userID, "hash-"+userID, "revert-"+userID, p.now)
+	p.must(err)
+	undone, err := p.store.RevertStudioEmailChange(context.Background(), "revert-"+userID, "unusable", p.now.Add(time.Hour))
+	p.must(err)
+	return undone
+}
+
+// A second step set up since the change was asked for may be the mover's, and
+// would lock the owner out after "Forgot password"; one from before stays.
+func TestStudioEmailChange_RevertDropsASecondStepSetUpSinceTheRequest(t *testing.T) {
+	p := newEmailChangeProbe(t)
+	p.enrol("mail-a", p.now.Add(30*time.Second))
+	p.enrol("mail-b", p.now.Add(-time.Hour))
+
+	if undone := p.confirmAndUndo("mail-a"); !undone.SecondStepRemoved || p.secondStepRows("mail-a") != 0 {
+		t.Fatalf("the mover's second step survived the undo: %+v, %d rows", undone, p.secondStepRows("mail-a"))
+	}
+	if undone := p.confirmAndUndo("mail-b"); undone.SecondStepRemoved || p.secondStepRows("mail-b") != 2 {
+		t.Fatalf("the owner's own second step was removed: %+v, %d rows", undone, p.secondStepRows("mail-b"))
 	}
 }
