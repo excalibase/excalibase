@@ -518,3 +518,113 @@ func TestPostgres_UserDeleteRemovesSSHKeys(t *testing.T) {
 		t.Fatal("the ssh keys did not go with exactly their account")
 	}
 }
+
+// A project the deletion cannot schedule would hold the purge for good: an empty container, and one a
+// database delete left behind. The request refuses it up front and the preview names it.
+func TestPostgres_RequestRefusesAProjectItCannotSchedule(t *testing.T) {
+	cases := []struct{ name, insert string }{
+		{"empty container", `INSERT INTO projects (id, org_id, owner_id, name) VALUES ('prj-aaaaaaaaaaaa', $1, $2, 'empty')`},
+		{"container its databases left", `INSERT INTO projects (id, org_id, owner_id, name, status, native, deleted_at) VALUES ('prj-aaaaaaaaaaaa', $1, $2, 'kept', 'DELETED', FALSE, now())`},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) { checkRefusesUnscheduled(t, c.insert) })
+	}
+}
+
+func checkRefusesUnscheduled(t *testing.T, insert string) {
+	w := newWorld(t)
+	w.user(alice, "user")
+	w.org(orgSolo, alice, nil)
+	w.project(projSolo, orgSolo)
+	w.exec(insert, orgSolo, alice)
+	ctx := context.Background()
+	preview, err := w.store.DeletionHoldings(ctx, alice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(preview.Unscheduled) != 1 || preview.Unscheduled[0].ID != "prj-aaaaaaaaaaaa" {
+		t.Fatalf("preview unscheduled %+v", preview.Unscheduled)
+	}
+	_, err = w.store.RequestDeletion(ctx, selfRequest(baseTime))
+	var blocked *accountdelete.UnscheduledProjectsError
+	if !errors.As(err, &blocked) || len(blocked.Projects) != 1 || blocked.Projects[0].ID != "prj-aaaaaaaaaaaa" {
+		t.Fatalf("got %v", err)
+	}
+	if w.count(`SELECT count(*) FROM account_deletions`) != 0 || w.count(`SELECT count(*) FROM users WHERE id = 'u-alice' AND active`) != 1 {
+		t.Fatal("a refused request changed the account")
+	}
+}
+
+// A project the user had already deleted is not the request's to schedule, nor the cancel's to bring back.
+func TestPostgres_RequestSchedulesOnlyProjectsNotAlreadyGoing(t *testing.T) {
+	w := newWorld(t)
+	w.user(alice, "user")
+	w.org(orgSolo, alice, nil)
+	w.project(projSolo, orgSolo)
+	w.project("proj-gone", orgSolo)
+	w.project("proj-dying", orgSolo)
+	w.exec(`UPDATE database_instances SET status = 'PENDING_DELETION' WHERE project_id = 'proj-gone'`)
+	w.exec(`UPDATE database_instances SET status = 'DELETING' WHERE project_id = 'proj-dying'`)
+	ctx := context.Background()
+	revoked, err := w.store.RequestDeletion(ctx, selfRequest(baseTime))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(revoked.Scheduled) != 1 || revoked.Scheduled[0] != projSolo {
+		t.Fatalf("scheduled %v, want only the live project", revoked.Scheduled)
+	}
+	cancelled, err := w.store.CancelDeletion(ctx, accountdelete.HashToken("cancel-token"), baseTime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cancelled.Scheduled) != 1 || cancelled.Scheduled[0] != projSolo {
+		t.Fatalf("a cancel would restore %v, want only the live project", cancelled.Scheduled)
+	}
+}
+
+// Scheduling holds the pending deletion: a cancel waits for it and, past the wait, answers busy with its
+// token unspent; once the cancel is through the hold sees nothing pending and schedules nothing more.
+func TestPostgres_HoldPendingMakesACancelWait(t *testing.T) {
+	w := newWorld(t)
+	w.user(alice, "user")
+	ctx := context.Background()
+	if pending, _, err := w.store.HoldPending(ctx, alice); err != nil || pending {
+		t.Fatalf("hold with no deletion: pending %v err %v", pending, err)
+	}
+	if _, err := w.store.RequestDeletion(ctx, selfRequest(baseTime)); err != nil {
+		t.Fatal(err)
+	}
+	pending, release, err := w.store.HoldPending(ctx, alice)
+	if err != nil || !pending {
+		t.Fatalf("hold: pending %v err %v", pending, err)
+	}
+	if _, err := w.store.CancelDeletion(ctx, accountdelete.HashToken("cancel-token"), baseTime); !errors.Is(err, accountdelete.ErrBusy) {
+		release()
+		t.Fatalf("cancel while held: %v", err)
+	}
+	release()
+	if _, err := w.store.CancelDeletion(ctx, accountdelete.HashToken("cancel-token"), baseTime); err != nil {
+		t.Fatalf("cancel after the hold: %v", err)
+	}
+	if pending, _, err := w.store.HoldPending(ctx, alice); err != nil || pending {
+		t.Fatalf("hold after the cancel: pending %v err %v", pending, err)
+	}
+}
+
+// A container left in a solo org after the request holds the purge, read before the org delete is tried.
+func TestPostgres_PurgeWaitsForAContainer(t *testing.T) {
+	w := newWorld(t)
+	w.user(alice, "user")
+	w.org(orgSolo, alice, nil)
+	ctx := context.Background()
+	if _, err := w.store.RequestDeletion(ctx, selfRequest(baseTime)); err != nil {
+		t.Fatal(err)
+	}
+	w.exec(`INSERT INTO projects (id, org_id, owner_id, name) VALUES ('prj-bbbbbbbbbbbb', $1, $2, 'late')`, orgSolo, alice)
+	if _, err := w.store.PurgeAccount(ctx, alice, baseTime.Add(accountdelete.GracePeriod)); !errors.Is(err, accountdelete.ErrProjectsRemain) {
+		t.Fatalf("got %v", err)
+	}
+	if w.count(`SELECT count(*) FROM users WHERE id = 'u-alice'`) != 1 {
+		t.Fatal("the account went while a container remained")
+	}
+}

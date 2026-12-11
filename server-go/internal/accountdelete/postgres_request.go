@@ -82,8 +82,11 @@ func checkConfirmation(ctx context.Context, tx *sql.Tx, req Request) error {
 
 func revokeAll(ctx context.Context, tx *sql.Tx, req Request, holdings *Holdings) (*Revoked, error) {
 	revoked := &Revoked{OrgOwners: map[string][]string{}, OrgNames: map[string]string{}}
+	// A project already going was the holder's own delete: not this request's to schedule or a cancel's to restore.
 	for _, project := range holdings.Projects {
-		revoked.Scheduled = append(revoked.Scheduled, project.ID)
+		if !deletionUnderway(project.Status) {
+			revoked.Scheduled = append(revoked.Scheduled, project.ID)
+		}
 	}
 	steps := []struct {
 		what  string

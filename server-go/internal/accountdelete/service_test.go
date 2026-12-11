@@ -29,6 +29,10 @@ type fakeStore struct {
 	purged    bool
 	projectsN int
 	cancelled bool
+	// purgeErr, when set, is what the purge answers.
+	purgeErr error
+	// cancelAfterList cancels the deletion right after the sweep listed it.
+	cancelAfterList bool
 }
 
 func (f *fakeStore) DeletionHoldings(context.Context, string) (*Holdings, error) {
@@ -90,12 +94,25 @@ func (f *fakeStore) PendingDeletions(context.Context) ([]Due, error) {
 	for _, p := range f.holdings.Projects {
 		scheduled = append(scheduled, p.ID)
 	}
-	return []Due{{UserID: f.pending.UserID, RequestedBy: f.pending.RequestedBy, DueAt: f.pending.DueAt, Scheduled: scheduled}}, nil
+	due := []Due{{UserID: f.pending.UserID, RequestedBy: f.pending.RequestedBy, DueAt: f.pending.DueAt, Scheduled: scheduled}}
+	if f.cancelAfterList {
+		f.pending = nil
+	}
+	return due, nil
+}
+
+func (f *fakeStore) HoldPending(context.Context, string) (bool, func(), error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.pending != nil, func() {}, nil
 }
 
 func (f *fakeStore) PurgeAccount(_ context.Context, _ string, now time.Time) (*Purged, error) {
 	if f.pending == nil || f.pending.DueAt.After(now) {
 		return nil, ErrNotDue
+	}
+	if f.purgeErr != nil {
+		return nil, f.purgeErr
 	}
 	if f.projectsN > 0 {
 		return nil, ErrProjectsRemain
@@ -108,11 +125,16 @@ type fakeProjects struct {
 	status    map[string]string
 	scheduled []string
 	restored  []string
+	// afterSchedule runs once a project is scheduled.
+	afterSchedule func()
 }
 
 func (p *fakeProjects) ScheduleProjectDeletion(_ context.Context, id string) error {
 	p.scheduled = append(p.scheduled, id)
 	p.status[id] = string(domain.StatusPendingDeletion)
+	if p.afterSchedule != nil {
+		p.afterSchedule()
+	}
 	return nil
 }
 
@@ -149,10 +171,14 @@ func (n *fakeNotifier) TeamKeysRevoked(_ context.Context, owners []string, orgNa
 	n.teams = append(n.teams, orgName+":"+owners[0])
 }
 
-type fakeAuditor struct{ actions []string }
+type fakeAuditor struct {
+	actions []string
+	details []map[string]any
+}
 
-func (a *fakeAuditor) Audit(_ context.Context, action, _, _ string, _ map[string]any) {
+func (a *fakeAuditor) Audit(_ context.Context, action, _, _ string, details map[string]any) {
 	a.actions = append(a.actions, action)
+	a.details = append(a.details, details)
 }
 
 type harness struct {
@@ -221,6 +247,8 @@ func TestRequest_RefusesWhatBlocksIt(t *testing.T) {
 	suspended.Suspended = true
 	lastAdmin := soloHoldings()
 	lastAdmin.LastAdmin = true
+	unscheduled := soloHoldings()
+	unscheduled.Unscheduled = []Project{{ID: "prj-empty", OrgID: "org-solo"}}
 	cases := []struct {
 		name     string
 		holdings Holdings
@@ -231,6 +259,10 @@ func TestRequest_RefusesWhatBlocksIt(t *testing.T) {
 			return errors.As(err, &e) && len(e.Orgs) == 1 && e.Orgs[0].ID == "org-team"
 		}},
 		{"protected project", protected, func(err error) bool { var e *ProtectedProjectsError; return errors.As(err, &e) }},
+		{"project it cannot schedule", unscheduled, func(err error) bool {
+			var e *UnscheduledProjectsError
+			return errors.As(err, &e) && len(e.Projects) == 1 && e.Projects[0].ID == "prj-empty"
+		}},
 		{"suspended", suspended, func(err error) bool { return errors.Is(err, ErrSuspended) }},
 		{"last admin", lastAdmin, func(err error) bool { return errors.Is(err, ErrLastAdmin) }},
 	}
@@ -393,5 +425,100 @@ func TestTeamKeys_ExcludesSoloOrgKeys(t *testing.T) {
 	got := h.TeamKeys()
 	if len(got) != 2 || got[0].ID != "k-team" || got[1].ID != "k-other" {
 		t.Fatalf("team keys %v", got)
+	}
+}
+
+func threeProjects() Holdings {
+	holdings := soloHoldings()
+	holdings.Projects = []Project{{ID: "proj-1", OrgID: "org-solo"}, {ID: "proj-2", OrgID: "org-solo"}, {ID: "proj-3", OrgID: "org-solo"}}
+	return holdings
+}
+
+// A cancel that lands while the projects are being scheduled stops the rest: none is scheduled after it.
+func TestRequest_CancelDuringSchedulingStopsTheRest(t *testing.T) {
+	h := newHarness(threeProjects())
+	h.projects.afterSchedule = func() {
+		// The cancel commits while the first project is being scheduled.
+		h.store.mu.Lock()
+		h.store.pending = nil
+		h.store.mu.Unlock()
+	}
+	if _, err := h.svc.Request(context.Background(), testUser); err != nil {
+		t.Fatal(err)
+	}
+	if len(h.projects.scheduled) != 1 {
+		t.Fatalf("scheduled %v after the cancel, want only the one before it", h.projects.scheduled)
+	}
+}
+
+// The sweep lists a deletion, then a cancel commits before it schedules: it schedules nothing.
+func TestRunDue_DoesNotScheduleACancelledDeletion(t *testing.T) {
+	h := newHarness(threeProjects())
+	h.svc.SetBackground(func(func()) {})
+	if _, err := h.svc.Request(context.Background(), testUser); err != nil {
+		t.Fatal(err)
+	}
+	h.store.cancelAfterList = true
+	h.svc.RunDue(context.Background())
+	if len(h.projects.scheduled) != 0 {
+		t.Fatalf("the sweep scheduled %v for a cancelled deletion", h.projects.scheduled)
+	}
+}
+
+// A project the cancel finds anywhere but pending deletion or live is not reported as restored.
+func TestCancel_ReportsProjectsItCouldNotRestore(t *testing.T) {
+	cases := []string{string(domain.StatusPausing), string(domain.StatusDeleting), ""}
+	for _, status := range cases {
+		t.Run("status "+status, func(t *testing.T) {
+			h := newHarness(soloHoldings())
+			ctx := context.Background()
+			if _, err := h.svc.Request(ctx, testUser); err != nil {
+				t.Fatal(err)
+			}
+			h.projects.status[testProj] = status
+			if _, err := h.svc.Cancel(ctx, h.mail.cancelToken); err != nil {
+				t.Fatal(err)
+			}
+			details := h.audit.details[len(h.audit.details)-1]
+			notRestored, _ := details["projectsNotRestored"].([]string)
+			if details["projectsRestored"] != 0 || len(notRestored) != 1 {
+				t.Fatalf("audit %v, want the %q project reported as not restored", details, status)
+			}
+		})
+	}
+}
+
+// A live project needs nothing back and still counts as restored.
+func TestCancel_LiveProjectCountsAsRestored(t *testing.T) {
+	h := newHarness(soloHoldings())
+	ctx := context.Background()
+	h.svc.SetBackground(func(func()) {})
+	if _, err := h.svc.Request(ctx, testUser); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.svc.Cancel(ctx, h.mail.cancelToken); err != nil {
+		t.Fatal(err)
+	}
+	if details := h.audit.details[len(h.audit.details)-1]; details["projectsRestored"] != 1 || len(h.projects.restored) != 0 {
+		t.Fatalf("audit %v restored %v", details, h.projects.restored)
+	}
+}
+
+// The admin delete has acted once the request is recorded; a purge that must wait answers pending, not an error.
+func TestAdminDelete_PurgeThatMustWaitAnswersPending(t *testing.T) {
+	for _, waitErr := range []error{ErrProjectsRemain, ErrOrgShared, ErrNotDue} {
+		t.Run(waitErr.Error(), func(t *testing.T) {
+			holdings := soloHoldings()
+			holdings.Projects = nil
+			h := newHarness(holdings)
+			h.store.purgeErr = waitErr
+			out, err := h.svc.AdminDelete(context.Background(), testUser, testAdmin)
+			if err != nil {
+				t.Fatalf("got %v, want a pending answer", err)
+			}
+			if out.Deleted {
+				t.Fatal("reported deleted while the purge waits")
+			}
+		})
 	}
 }

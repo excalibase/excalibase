@@ -103,13 +103,15 @@ type deletionPreview struct {
 	SharedOrgs        []accountdelete.Org     `json:"sharedOrgs"`
 	Projects          []accountdelete.Project `json:"projects"`
 	ProtectedProjects []accountdelete.Project `json:"protectedProjects"`
-	TeamKeys          []accountdelete.Key     `json:"teamKeys"`
-	Keys              []accountdelete.Key     `json:"keys"`
-	Suspended         bool                    `json:"suspended"`
-	LastAdmin         bool                    `json:"lastAdmin"`
-	PendingDueAt      *time.Time              `json:"pendingDueAt,omitempty"`
-	CanDelete         bool                    `json:"canDelete"`
-	GraceDays         int                     `json:"graceDays"`
+	// UnscheduledProjects must be deleted first: the deletion cannot schedule them.
+	UnscheduledProjects []accountdelete.Project `json:"unscheduledProjects"`
+	TeamKeys            []accountdelete.Key     `json:"teamKeys"`
+	Keys                []accountdelete.Key     `json:"keys"`
+	Suspended           bool                    `json:"suspended"`
+	LastAdmin           bool                    `json:"lastAdmin"`
+	PendingDueAt        *time.Time              `json:"pendingDueAt,omitempty"`
+	CanDelete           bool                    `json:"canDelete"`
+	GraceDays           int                     `json:"graceDays"`
 }
 
 func (h *AccountDeleteHandler) preview(w http.ResponseWriter, r *http.Request) {
@@ -124,7 +126,7 @@ func (h *AccountDeleteHandler) preview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, deletionPreview{SoloOrgs: holdings.SoloOrgs(), SharedOrgs: holdings.SharedOrgs(), Projects: nonNilSlice(holdings.Projects),
-		ProtectedProjects: holdings.ProtectedProjects(), TeamKeys: holdings.TeamKeys(), Keys: nonNilSlice(holdings.Keys),
+		ProtectedProjects: holdings.ProtectedProjects(), UnscheduledProjects: nonNilSlice(holdings.Unscheduled), TeamKeys: holdings.TeamKeys(), Keys: nonNilSlice(holdings.Keys),
 		Suspended: holdings.Suspended, LastAdmin: holdings.LastAdmin, PendingDueAt: holdings.PendingDue,
 		CanDelete: accountdelete.Refuse(holdings, true) == nil, GraceDays: int(accountdelete.GracePeriod / (24 * time.Hour))})
 }
@@ -231,14 +233,17 @@ func (h *AccountDeleteHandler) cancel(w http.ResponseWriter, r *http.Request) {
 func writeAccountDeletionError(w http.ResponseWriter, op string, err error) {
 	var shared *accountdelete.SharedOrgsError
 	var protected *accountdelete.ProtectedProjectsError
+	var unscheduled *accountdelete.UnscheduledProjectsError
 	switch {
 	case errors.As(err, &shared):
 		writeJSONStatus(w, http.StatusConflict, map[string]any{outcomeError: shared.Error(), "orgs": shared.Orgs})
 	case errors.As(err, &protected):
 		writeJSONStatus(w, http.StatusConflict, map[string]any{outcomeError: protected.Error(), "projects": protected.Projects})
+	case errors.As(err, &unscheduled):
+		writeJSONStatus(w, http.StatusConflict, map[string]any{outcomeError: unscheduled.Error(), "projects": unscheduled.Projects})
 	case errors.Is(err, accountdelete.ErrSuspended):
 		httpError(w, err.Error(), http.StatusForbidden)
-	case errors.Is(err, accountdelete.ErrLastAdmin), errors.Is(err, accountdelete.ErrAlreadyPending):
+	case errors.Is(err, accountdelete.ErrLastAdmin), errors.Is(err, accountdelete.ErrAlreadyPending), errors.Is(err, accountdelete.ErrBusy):
 		httpError(w, err.Error(), http.StatusConflict)
 	case errors.Is(err, accountdelete.ErrTokenInvalid):
 		httpError(w, err.Error(), http.StatusBadRequest)
