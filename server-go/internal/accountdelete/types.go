@@ -1,0 +1,224 @@
+// Package accountdelete deletes a Studio account (EXC-989). One service serves
+// the account holder's own request and the platform admin's delete: the
+// account is switched off and every credential it holds or made is revoked at
+// once, the projects of orgs it owns alone get the project grace period, and
+// once the grace ends a sweep removes the account. Audit rows, abuse records
+// and the credit-grant claim are kept, so a re-sign-up gets no second grant.
+package accountdelete
+
+import (
+	"context"
+	"errors"
+	"time"
+)
+
+// GracePeriod is how long a self-requested deletion can be cancelled, the
+// same as a project's deletion grace (owner decision 2026-12-11).
+const GracePeriod = 7 * 24 * time.Hour
+
+// ConfirmWindow is how long the link mailed to an account with no password stays good.
+const ConfirmWindow = 30 * time.Minute
+
+// RequestedBySelf marks a deletion the account holder asked for; an admin's
+// deletion records the admin's id instead.
+const RequestedBySelf = "self"
+
+var (
+	// ErrSuspended refuses a suspended account's own deletion and its cancel.
+	ErrSuspended = errors.New("a suspended account cannot be deleted or restored by its holder; contact support")
+	// ErrLastAdmin refuses deleting the install's last platform admin.
+	ErrLastAdmin = errors.New("this is the last platform admin; make another admin first")
+	// ErrAlreadyPending answers a second request while one is pending.
+	ErrAlreadyPending = errors.New("the account is already scheduled for deletion")
+	// ErrNotFound means the account does not exist.
+	ErrNotFound = errors.New("account not found")
+	// ErrTokenInvalid is every refused cancel or confirm token: unknown, used, expired or another account's.
+	ErrTokenInvalid = errors.New("the link is invalid or has expired")
+	// ErrProjectsRemain holds a due purge until the projects of the orgs it owned alone are gone.
+	ErrProjectsRemain = errors.New("the account's projects are still being deleted")
+	// ErrOrgShared holds a due purge whose org gained a member during the grace period.
+	ErrOrgShared = errors.New("an org the account owned alone has other members now")
+	// ErrNotDue means the purge found nothing due for the account.
+	ErrNotDue = errors.New("the account's deletion is not due")
+)
+
+// SharedOrgsError refuses a deletion while the account is the accountable
+// owner of an org with other members: ownership must be transferred first.
+type SharedOrgsError struct{ Orgs []Org }
+
+func (e *SharedOrgsError) Error() string {
+	return "transfer ownership of your shared organizations first"
+}
+
+// ProtectedProjectsError refuses a deletion while a project it would delete has deletion protection on.
+type ProtectedProjectsError struct{ Projects []Project }
+
+func (e *ProtectedProjectsError) Error() string {
+	return "turn deletion protection off on these projects first"
+}
+
+// Org is an org the account is the accountable owner of.
+type Org struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// OtherMembers counts the members besides the account; zero makes the org solo.
+	OtherMembers int `json:"otherMembers"`
+}
+
+// Project is a project of an org the account owns alone.
+type Project struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	OrgID     string `json:"orgId"`
+	Status    string `json:"status"`
+	Protected bool   `json:"deletionProtection"`
+}
+
+// Key kinds a deletion revokes that teammates may depend on.
+const (
+	KeyS3             = "s3"
+	KeySiteDeploy     = "site_deploy"
+	KeyServiceAccount = "service_account"
+)
+
+// Key is a key the account made that acts in an org.
+type Key struct {
+	Kind      string `json:"kind"`
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	ProjectID string `json:"projectId,omitempty"`
+	OrgID     string `json:"orgId,omitempty"`
+	// AccessKeyID names an S3 key's secret in the vault; never shown.
+	AccessKeyID string `json:"-"`
+}
+
+// Holdings is what the account owns and made, read in one place for the
+// preview and, under locks, for the request.
+type Holdings struct {
+	Orgs      []Org
+	Projects  []Project
+	Keys      []Key
+	Suspended bool
+	LastAdmin bool
+	// PendingDue is set while a deletion is pending.
+	PendingDue *time.Time
+}
+
+// SoloOrgs are the orgs deleted with the account.
+func (h Holdings) SoloOrgs() []Org {
+	return h.orgsWhere(func(o Org) bool { return o.OtherMembers == 0 })
+}
+
+// SharedOrgs are the orgs that block the deletion until ownership moves.
+func (h Holdings) SharedOrgs() []Org {
+	return h.orgsWhere(func(o Org) bool { return o.OtherMembers > 0 })
+}
+
+func (h Holdings) orgsWhere(keep func(Org) bool) []Org {
+	out := []Org{}
+	for _, org := range h.Orgs {
+		if keep(org) {
+			out = append(out, org)
+		}
+	}
+	return out
+}
+
+// ProtectedProjects are the projects whose deletion protection blocks the request.
+func (h Holdings) ProtectedProjects() []Project {
+	out := []Project{}
+	for _, project := range h.Projects {
+		if project.Protected {
+			out = append(out, project)
+		}
+	}
+	return out
+}
+
+// TeamKeys are the keys that act in orgs the account does not own alone:
+// revoking them can break a teammate's work, so the preview names them.
+func (h Holdings) TeamKeys() []Key {
+	solo := map[string]bool{}
+	for _, org := range h.SoloOrgs() {
+		solo[org.ID] = true
+	}
+	out := []Key{}
+	for _, key := range h.Keys {
+		if key.OrgID == "" || !solo[key.OrgID] {
+			out = append(out, key)
+		}
+	}
+	return out
+}
+
+// Request is one deletion to record.
+type Request struct {
+	UserID string
+	// RequestedBy is RequestedBySelf or the admin's id.
+	RequestedBy string
+	Now         time.Time
+	DueAt       time.Time
+	// CancelHash is the digest of the mailed cancel token; empty for an admin's deletion.
+	CancelHash string
+	// ConfirmHash, when set, must match the account's open confirmation, which the request spends.
+	ConfirmHash string
+	// RefuseSuspended refuses a suspended account (the holder's own request).
+	RefuseSuspended bool
+}
+
+// Revoked is what a request switched off at once.
+type Revoked struct {
+	Email    string
+	Sessions int
+	SSHKeys  int
+	Keys     []Key
+	// Scheduled are the projects of the orgs owned alone, to be given the project grace period.
+	Scheduled []string
+	// OrgOwners maps an org one of the revoked keys acted in to its other owners' addresses.
+	OrgOwners map[string][]string
+	OrgNames  map[string]string
+}
+
+// Cancelled is what a cancel gave back.
+type Cancelled struct {
+	UserID    string
+	Email     string
+	Scheduled []string
+}
+
+// Due is a pending deletion the sweep looks at.
+type Due struct {
+	UserID      string
+	RequestedBy string
+	DueAt       time.Time
+	Scheduled   []string
+}
+
+// Purged is an account the sweep removed.
+type Purged struct {
+	UserID string
+	Email  string
+	Orgs   []string
+}
+
+// Store keeps the deletions. Every write is one transaction.
+type Store interface {
+	DeletionHoldings(ctx context.Context, userID string) (*Holdings, error)
+	// SaveDeletionConfirm opens the mailed confirmation of an account with no password.
+	SaveDeletionConfirm(ctx context.Context, userID, confirmHash string, confirmBy time.Time) error
+	// RequestDeletion re-reads the holdings under locks, refuses as the errors above say, and otherwise
+	// switches the account off, revokes its credentials and keys and records the deletion.
+	RequestDeletion(ctx context.Context, req Request) (*Revoked, error)
+	CancelDeletion(ctx context.Context, cancelHash string, now time.Time) (*Cancelled, error)
+	PendingDeletions(ctx context.Context) ([]Due, error)
+	// PurgeAccount removes a due account and the orgs it owned alone, once their projects are gone.
+	PurgeAccount(ctx context.Context, userID string, now time.Time) (*Purged, error)
+}
+
+// ProjectLifecycle gives a project the deletion grace period and takes it back.
+type ProjectLifecycle interface {
+	ScheduleProjectDeletion(ctx context.Context, projectID string) error
+	CancelProjectDeletion(ctx context.Context, projectID string) error
+	// ProjectStatus is "" for a project that is gone.
+	ProjectStatus(ctx context.Context, projectID string) (string, error)
+}

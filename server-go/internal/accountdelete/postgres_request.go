@@ -1,0 +1,161 @@
+package accountdelete
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/lib/pq"
+)
+
+const (
+	saveConfirmSQL = `INSERT INTO account_deletions (user_id, status, requested_by, due_at, confirm_hash) VALUES ($1, 'confirming', 'self', $3, $2) ON CONFLICT (user_id) DO UPDATE SET confirm_hash = EXCLUDED.confirm_hash, due_at = EXCLUDED.due_at, requested_at = now() WHERE account_deletions.status = 'confirming'`
+	switchOffSQL   = `UPDATE users SET active = false, updated_at = $2 WHERE id = $1`
+	recordSQL      = `INSERT INTO account_deletions (user_id, status, requested_by, requested_at, due_at, cancel_hash, confirm_hash, scheduled_projects) VALUES ($1, 'pending', $2, $3, $4, NULLIF($5, ''), NULL, $6) ON CONFLICT (user_id) DO UPDATE SET status = 'pending', requested_by = EXCLUDED.requested_by, requested_at = EXCLUDED.requested_at, due_at = EXCLUDED.due_at, cancel_hash = EXCLUDED.cancel_hash, confirm_hash = NULL, scheduled_projects = EXCLUDED.scheduled_projects`
+	endTokensSQL   = `DELETE FROM access_tokens WHERE user_id = $1`
+	revokeSSHSQL   = `UPDATE ssh_keys SET revoked_at = $2 WHERE user_id = $1 AND revoked_at IS NULL`
+	dropSSHWaitSQL = `DELETE FROM ssh_key_pending WHERE user_id = $1`
+	dropInvitesSQL = `DELETE FROM pending_invites WHERE invited_by = $1`
+	// Each revoke returns what it revoked, with the org it acted in, so the list is exactly what went.
+	revokeS3SQL      = `WITH gone AS (DELETE FROM storage_s3_keys WHERE created_by = $1 RETURNING id, name, project_id, access_key_id, created_at) SELECT g.id, g.name, g.project_id, COALESCE(d.org_id, p.org_id, ''), g.access_key_id FROM gone g LEFT JOIN database_instances d ON d.project_id = g.project_id LEFT JOIN projects p ON p.id = g.project_id ORDER BY g.created_at, g.id`
+	revokeDeploySQL  = `WITH gone AS (DELETE FROM site_deploy_tokens WHERE created_by = $1 RETURNING id, name, project_id, created_at) SELECT g.id, g.name, g.project_id, COALESCE(d.org_id, p.org_id, ''), '' FROM gone g LEFT JOIN database_instances d ON d.project_id = g.project_id LEFT JOIN projects p ON p.id = g.project_id ORDER BY g.created_at, g.id`
+	revokeServiceSQL = `WITH gone AS (UPDATE service_account_keys SET status = 'revoked', revoked_at = $2 WHERE created_by = $1 AND status = 'active' RETURNING key_id, name, service_account_id, created_at) SELECT g.key_id, g.name, '', a.org_id, '' FROM gone g JOIN service_accounts a ON a.id = g.service_account_id ORDER BY g.created_at, g.key_id`
+	teamOwnersSQL    = `SELECT o.id, o.name, u.email FROM orgs o JOIN org_members m ON m.org_id = o.id AND m.role = 'owner' JOIN users u ON u.id = m.user_id WHERE o.id = ANY($1) AND m.user_id <> $2 AND u.active ORDER BY o.id, u.email`
+)
+
+// SaveDeletionConfirm opens the confirmation an account with no password needs; a pending deletion refuses it.
+func (s *PostgresStore) SaveDeletionConfirm(ctx context.Context, userID, confirmHash string, confirmBy time.Time) error {
+	result, err := s.db.ExecContext(ctx, saveConfirmSQL, userID, confirmHash, confirmBy)
+	if err != nil {
+		return fmt.Errorf("save deletion confirmation: %w", err)
+	}
+	if n, err := result.RowsAffected(); err != nil || n == 0 {
+		return ErrAlreadyPending
+	}
+	return nil
+}
+
+// RequestDeletion refuses or records the deletion in one transaction: the
+// account is switched off and every credential it holds or made is revoked.
+func (s *PostgresStore) RequestDeletion(ctx context.Context, req Request) (*Revoked, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("begin deletion: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	holdings, user, err := readHoldings(ctx, tx, req.UserID, true)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkConfirmation(ctx, tx, req); err != nil {
+		return nil, err
+	}
+	if err := Refuse(holdings, req.RefuseSuspended); err != nil {
+		return nil, err
+	}
+	revoked, err := revokeAll(ctx, tx, req, holdings)
+	if err != nil {
+		return nil, err
+	}
+	revoked.Email = user.email
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit deletion: %w", err)
+	}
+	return revoked, nil
+}
+
+// checkConfirmation spends nothing itself: the record that follows clears the confirmation.
+func checkConfirmation(ctx context.Context, tx *sql.Tx, req Request) error {
+	if req.ConfirmHash == "" {
+		return nil
+	}
+	var status, confirmHash string
+	var confirmBy time.Time
+	err := tx.QueryRowContext(ctx, lockPendingSQL, req.UserID).Scan(&status, &confirmHash, &confirmBy)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && (status != statusConfirming || confirmHash != req.ConfirmHash || !confirmBy.After(req.Now)) {
+		return ErrTokenInvalid
+	}
+	return err
+}
+
+func revokeAll(ctx context.Context, tx *sql.Tx, req Request, holdings *Holdings) (*Revoked, error) {
+	revoked := &Revoked{OrgOwners: map[string][]string{}, OrgNames: map[string]string{}}
+	for _, project := range holdings.Projects {
+		revoked.Scheduled = append(revoked.Scheduled, project.ID)
+	}
+	steps := []struct {
+		what  string
+		query string
+		args  []any
+		count *int
+	}{
+		{"switch the account off", switchOffSQL, []any{req.UserID, req.Now}, nil},
+		{"record the deletion", recordSQL, []any{req.UserID, req.RequestedBy, req.Now, req.DueAt, req.CancelHash, pq.Array(nonNil(revoked.Scheduled))}, nil},
+		{"end sessions and access tokens", endTokensSQL, []any{req.UserID}, &revoked.Sessions},
+		{"revoke ssh keys", revokeSSHSQL, []any{req.UserID, req.Now}, &revoked.SSHKeys},
+		{"drop ssh keys waiting for confirmation", dropSSHWaitSQL, []any{req.UserID}, nil},
+		{"drop the invites the account sent", dropInvitesSQL, []any{req.UserID}, nil},
+	}
+	for _, step := range steps {
+		result, err := tx.ExecContext(ctx, step.query, step.args...)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", step.what, err)
+		}
+		if step.count != nil {
+			n, err := result.RowsAffected()
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", step.what, err)
+			}
+			*step.count = int(n)
+		}
+	}
+	for _, list := range []struct {
+		kind, query string
+		args        []any
+	}{{KeyS3, revokeS3SQL, []any{req.UserID}}, {KeySiteDeploy, revokeDeploySQL, []any{req.UserID}}, {KeyServiceAccount, revokeServiceSQL, []any{req.UserID, req.Now}}} {
+		keys, err := scanKeys(ctx, tx, list.kind, list.query, list.args...)
+		if err != nil {
+			return nil, err
+		}
+		revoked.Keys = append(revoked.Keys, keys...)
+	}
+	return revoked, teamOwners(ctx, tx, req.UserID, revoked)
+}
+
+// teamOwners names, for each org a revoked key acted in, the org's other owners to mail.
+func teamOwners(ctx context.Context, tx *sql.Tx, userID string, revoked *Revoked) error {
+	var orgIDs []string
+	seen := map[string]bool{}
+	for _, key := range revoked.Keys {
+		if key.OrgID != "" && !seen[key.OrgID] {
+			seen[key.OrgID] = true
+			orgIDs = append(orgIDs, key.OrgID)
+		}
+	}
+	if len(orgIDs) == 0 {
+		return nil
+	}
+	rows, err := tx.QueryContext(ctx, teamOwnersSQL, pq.Array(orgIDs), userID)
+	if err != nil {
+		return fmt.Errorf("read team owners: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var orgID, name, email string
+		if err := rows.Scan(&orgID, &name, &email); err != nil {
+			return err
+		}
+		revoked.OrgNames[orgID] = name
+		revoked.OrgOwners[orgID] = append(revoked.OrgOwners[orgID], email)
+	}
+	return rows.Err()
+}
+
+func nonNil(values []string) []string {
+	if values == nil {
+		return []string{}
+	}
+	return values
+}

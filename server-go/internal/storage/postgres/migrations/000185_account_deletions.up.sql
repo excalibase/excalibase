@@ -1,0 +1,45 @@
+-- EXC-989: a Studio account's own deletion. The account is switched off and its credentials revoked when it is
+-- asked for; the row keeps the grace period, the digest of the mailed cancel token and the projects the request
+-- scheduled, so a cancel restores only those. The row goes with the account.
+-- old-binary-safe: a transaction-local timeout for this file only; fails fast instead of queueing behind a write on users
+SET LOCAL lock_timeout = '10s';
+
+CREATE TABLE IF NOT EXISTS account_deletions (
+    user_id            TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    status             TEXT NOT NULL CHECK (status IN ('confirming', 'pending')),
+    requested_by       TEXT NOT NULL,
+    requested_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    due_at             TIMESTAMPTZ NOT NULL,
+    cancel_hash        TEXT UNIQUE,
+    confirm_hash       TEXT UNIQUE,
+    scheduled_projects TEXT[] NOT NULL DEFAULT '{}'
+);
+
+CREATE INDEX IF NOT EXISTS idx_account_deletions_due ON account_deletions (due_at) WHERE status = 'pending';
+
+-- ssh_keys has no foreign key to users, so a deleted account's keys outlived it. The tunnel audit copies the
+-- fingerprint and address it needs, so the keys can go with the account. A trigger rather than a foreign key:
+-- a new constraint would raise the compatibility floor, and the previous binary runs fine with this.
+-- old-binary-safe: a new function only the trigger below calls
+CREATE OR REPLACE FUNCTION delete_ssh_keys_of_deleted_user() RETURNS TRIGGER AS $$
+BEGIN
+    DELETE FROM ssh_keys WHERE user_id = OLD.id;
+    DELETE FROM ssh_key_pending WHERE user_id = OLD.id;
+    RETURN OLD;
+END;
+$$ LANGUAGE plpgsql;
+
+-- old-binary-safe: drops only the trigger this file creates again just below
+DROP TRIGGER IF EXISTS users_delete_ssh_keys ON users;
+-- old-binary-safe: fires only on a user delete, which the previous binary's admin delete wants to clean up too
+CREATE TRIGGER users_delete_ssh_keys AFTER DELETE ON users
+    FOR EACH ROW EXECUTE FUNCTION delete_ssh_keys_of_deleted_user();
+
+-- The keys of accounts deleted before this migration: already revoked by the key sweep, now removed.
+-- old-binary-safe: a backfill that removes only rows whose account is gone; the previous binary never reads them
+DO $$
+BEGIN
+    DELETE FROM ssh_keys k WHERE NOT EXISTS (SELECT 1 FROM users u WHERE u.id = k.user_id);
+    DELETE FROM ssh_key_pending p WHERE NOT EXISTS (SELECT 1 FROM users u WHERE u.id = p.user_id);
+END;
+$$;
