@@ -243,20 +243,20 @@ type Store interface {
 	// switches the account off, revokes its credentials and keys and records the deletion.
 	RequestDeletion(ctx context.Context, req Request) (*Revoked, error)
 	// CancelDeletion switches the account on and leaves the deletion restoring, which refuses a new request
-	// until FinishCancel; a project being scheduled refuses it with ErrBusy.
+	// until EndRestore ends it; a project being scheduled refuses it with ErrBusy.
 	CancelDeletion(ctx context.Context, cancelHash string, now time.Time) (*Cancelled, error)
-	FinishCancel(ctx context.Context, userID string) error
-	// KeepRestoring leaves the deletion restoring with the projects still to bring back, for the sweep's next pass.
-	KeepRestoring(ctx context.Context, userID string, projects []string) error
-	// StaleRestores claims the restores whose cancel stopped before FinishCancel, for the sweep to finish.
+	// EndRestore takes the settled projects off the restore; ended is true once nothing is left to bring back
+	// and no schedule of the cancelled deletion may still run. Until then the sweep retries it.
+	EndRestore(ctx context.Context, userID string, settled []string) (ended bool, err error)
+	// StaleRestores claims the restores still open, for the sweep to retry.
 	StaleRestores(ctx context.Context) ([]Cancelled, error)
 	// ClaimScheduling leases the pending deletion for one project's schedule; nil when it is no longer
 	// pending or another schedule holds it. Each step is a short transaction: no connection is kept.
 	ClaimScheduling(ctx context.Context, userID string) (*SchedulingClaim, error)
 	// SetQueued records, or takes back, that the deletion moved the project toward deletion.
 	SetQueued(ctx context.Context, claim *SchedulingClaim, projectID string, queued bool) error
-	// ReleaseScheduling ends the claim's own lease. When a later deletion of the account is pending, it takes
-	// queuedProject (if any) as its own; pending is false when no deletion of the account is pending.
+	// ReleaseScheduling ends the claim's own lease; pending is false when its deletion is no longer pending,
+	// and then queuedProject (if any) goes to the cancel's restore for the sweep to bring back.
 	ReleaseScheduling(ctx context.Context, claim *SchedulingClaim, queuedProject string) (pending bool, err error)
 	PendingDeletions(ctx context.Context) ([]Due, error)
 	// PurgeAccount removes a due account and the orgs it owned alone, once their projects are gone.

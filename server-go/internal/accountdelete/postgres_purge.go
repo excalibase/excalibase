@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/lib/pq"
@@ -17,7 +18,10 @@ const (
 	cancelClaimSQL = `SELECT d.user_id, d.queued_projects, EXISTS (SELECT 1 FROM abuse_suspensions s WHERE s.user_id = d.user_id), COALESCE(d.busy_until > now(), false) FROM account_deletions d WHERE d.cancel_hash = $1 AND d.status = 'pending' AND d.due_at > $2 FOR UPDATE OF d`
 	switchOnSQL    = `UPDATE users SET active = true, updated_at = $2 WHERE id = $1 RETURNING email`
 	// The token is spent and the row kept, restoring, under a lease, until the projects are back.
-	startRestoreSQL  = `UPDATE account_deletions SET status = 'restoring', cancel_hash = NULL, busy_until = now() + make_interval(secs => $2) WHERE user_id = $1`
+	startRestoreSQL = `UPDATE account_deletions SET status = 'restoring', cancel_hash = NULL, busy_until = now() + make_interval(secs => $2) WHERE user_id = $1`
+	// free is false while a schedule of the cancelled deletion may still run: its lease token is set and it
+	// was taken less than two leases ago.
+	lockRestoreSQL   = `SELECT queued_projects, busy_token IS NULL OR busy_since < now() - make_interval(secs => 2 * $2) FROM account_deletions WHERE user_id = $1 AND status = 'restoring' FOR UPDATE`
 	finishRestoreSQL = `DELETE FROM account_deletions WHERE user_id = $1 AND status = 'restoring'`
 	// The lease ends now, so the sweep's next pass retries what did not come back.
 	keepRestoringSQL = `UPDATE account_deletions SET queued_projects = $2, busy_until = now() WHERE user_id = $1 AND status = 'restoring'`
@@ -68,20 +72,36 @@ func (s *PostgresStore) CancelDeletion(ctx context.Context, cancelHash string, n
 	return cancelled, nil
 }
 
-// FinishCancel ends a cancel's restore, so the account takes a new request.
-func (s *PostgresStore) FinishCancel(ctx context.Context, userID string) error {
-	if _, err := s.db.ExecContext(ctx, finishRestoreSQL, userID); err != nil {
-		return fmt.Errorf("finish the restore: %w", err)
+// EndRestore takes the settled projects off the restore and ends it once nothing is left and no schedule of the
+// cancelled deletion may still run; otherwise the restore stays open and the sweep's next pass retries it.
+func (s *PostgresStore) EndRestore(ctx context.Context, userID string, settled []string) (bool, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, fmt.Errorf("begin end of restore: %w", err)
 	}
-	return nil
-}
-
-// KeepRestoring leaves the restore open with the projects still to bring back.
-func (s *PostgresStore) KeepRestoring(ctx context.Context, userID string, projects []string) error {
-	if _, err := s.db.ExecContext(ctx, keepRestoringSQL, userID, pq.Array(projects)); err != nil {
-		return fmt.Errorf("keep the restore open: %w", err)
+	defer func() { _ = tx.Rollback() }()
+	var queued []string
+	var free bool
+	err = tx.QueryRowContext(ctx, lockRestoreSQL, userID, s.leaseSeconds()).Scan(pq.Array(&queued), &free)
+	if errors.Is(err, sql.ErrNoRows) {
+		return true, nil
 	}
-	return nil
+	if err != nil {
+		return false, fmt.Errorf("lock the restore: %w", err)
+	}
+	remaining := slices.DeleteFunc(queued, func(id string) bool { return slices.Contains(settled, id) })
+	ended := len(remaining) == 0 && free
+	query, args := keepRestoringSQL, []any{userID, pq.Array(nonNil(remaining))}
+	if ended {
+		query, args = finishRestoreSQL, []any{userID}
+	}
+	if _, err := tx.ExecContext(ctx, query, args...); err != nil {
+		return false, fmt.Errorf("end the restore: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return false, fmt.Errorf("commit end of restore: %w", err)
+	}
+	return ended, nil
 }
 
 // StaleRestores claims, under a new lease, every restore whose cancel stopped before it finished.

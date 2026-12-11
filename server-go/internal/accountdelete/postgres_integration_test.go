@@ -431,7 +431,7 @@ func TestPostgres_CancelInsideGraceRestores(t *testing.T) {
 	if w.count(`SELECT count(*) FROM users WHERE id = 'u-alice' AND active`) != 1 || w.count(`SELECT count(*) FROM account_deletions WHERE status = 'restoring'`) != 1 {
 		t.Fatal("the cancel did not switch the account on and keep the deletion restoring")
 	}
-	if err := w.store.FinishCancel(ctx, alice); err != nil || w.count(`SELECT count(*) FROM account_deletions`) != 0 {
+	if ended, err := w.store.EndRestore(ctx, alice, nil); err != nil || !ended || w.count(`SELECT count(*) FROM account_deletions`) != 0 {
 		t.Fatalf("finish the cancel: %v", err)
 	}
 	if w.count(`SELECT count(*) FROM access_tokens WHERE user_id = 'u-alice'`) != 0 {
