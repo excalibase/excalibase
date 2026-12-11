@@ -215,6 +215,8 @@ type SchedulingClaim struct {
 	// RequestedAt names the deletion the claim is for, so a later request's row is never taken for it.
 	RequestedAt time.Time
 	Queued      []string
+	// Token names this claim's lease, so a schedule that outlived it never ends a later one.
+	Token string
 }
 
 // Due is a pending deletion the sweep looks at.
@@ -244,6 +246,8 @@ type Store interface {
 	// until FinishCancel; a project being scheduled refuses it with ErrBusy.
 	CancelDeletion(ctx context.Context, cancelHash string, now time.Time) (*Cancelled, error)
 	FinishCancel(ctx context.Context, userID string) error
+	// KeepRestoring leaves the deletion restoring with the projects still to bring back, for the sweep's next pass.
+	KeepRestoring(ctx context.Context, userID string, projects []string) error
 	// StaleRestores claims the restores whose cancel stopped before FinishCancel, for the sweep to finish.
 	StaleRestores(ctx context.Context) ([]Cancelled, error)
 	// ClaimScheduling leases the pending deletion for one project's schedule; nil when it is no longer
@@ -251,8 +255,9 @@ type Store interface {
 	ClaimScheduling(ctx context.Context, userID string) (*SchedulingClaim, error)
 	// SetQueued records, or takes back, that the deletion moved the project toward deletion.
 	SetQueued(ctx context.Context, claim *SchedulingClaim, projectID string, queued bool) error
-	// ReleaseScheduling ends the lease; pending is false when the deletion was cancelled meanwhile.
-	ReleaseScheduling(ctx context.Context, claim *SchedulingClaim) (pending bool, err error)
+	// ReleaseScheduling ends the claim's own lease. When a later deletion of the account is pending, it takes
+	// queuedProject (if any) as its own; pending is false when no deletion of the account is pending.
+	ReleaseScheduling(ctx context.Context, claim *SchedulingClaim, queuedProject string) (pending bool, err error)
 	PendingDeletions(ctx context.Context) ([]Due, error)
 	// PurgeAccount removes a due account and the orgs it owned alone, once their projects are gone.
 	PurgeAccount(ctx context.Context, userID string, now time.Time) (*Purged, error)

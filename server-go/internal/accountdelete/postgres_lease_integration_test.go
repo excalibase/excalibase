@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/accountdelete"
 )
@@ -37,7 +38,7 @@ func TestPostgres_SchedulingLeaseMakesACancelWait(t *testing.T) {
 	if _, err := w.store.CancelDeletion(ctx, accountdelete.HashToken("cancel-token"), baseTime); !errors.Is(err, accountdelete.ErrBusy) {
 		t.Fatalf("cancel under the lease: %v", err)
 	}
-	if pending, err := w.store.ReleaseScheduling(ctx, claim); err != nil || !pending {
+	if pending, err := w.store.ReleaseScheduling(ctx, claim, ""); err != nil || !pending {
 		t.Fatalf("release: pending %v err %v", pending, err)
 	}
 	cancelled, err := w.store.CancelDeletion(ctx, accountdelete.HashToken("cancel-token"), baseTime)
@@ -66,7 +67,7 @@ func TestPostgres_ExpiredLeaseLetsTheCancelThrough(t *testing.T) {
 	if _, err := w.store.CancelDeletion(ctx, accountdelete.HashToken("cancel-token"), baseTime); err != nil {
 		t.Fatalf("cancel past the lease: %v", err)
 	}
-	if pending, err := w.store.ReleaseScheduling(ctx, claim); err != nil || pending {
+	if pending, err := w.store.ReleaseScheduling(ctx, claim, ""); err != nil || pending {
 		t.Fatalf("release after the cancel: pending %v err %v", pending, err)
 	}
 }
@@ -130,5 +131,64 @@ func TestPostgres_RestoreRefusesARequestUntilFinished(t *testing.T) {
 	}
 	if _, err := w.store.RequestDeletion(ctx, selfRequest(baseTime)); err != nil {
 		t.Fatalf("request after the restore: %v", err)
+	}
+}
+
+// A schedule that outlived its lease must not end the lease another schedule took since.
+func TestPostgres_StaleReleaseKeepsTheNewLease(t *testing.T) {
+	w := newWorld(t)
+	w.user(alice, "user")
+	ctx := context.Background()
+	if _, err := w.store.RequestDeletion(ctx, selfRequest(baseTime)); err != nil {
+		t.Fatal(err)
+	}
+	stale, err := w.store.ClaimScheduling(ctx, alice)
+	if err != nil || stale == nil {
+		t.Fatalf("claim: %+v %v", stale, err)
+	}
+	w.exec(expireLeaseSQL, alice)
+	live, err := w.store.ClaimScheduling(ctx, alice)
+	if err != nil || live == nil {
+		t.Fatalf("claim of the expired lease: %+v %v", live, err)
+	}
+	if _, err := w.store.ReleaseScheduling(ctx, stale, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.store.CancelDeletion(ctx, accountdelete.HashToken("cancel-token"), baseTime); !errors.Is(err, accountdelete.ErrBusy) {
+		t.Fatalf("cancel under the live lease after a stale release: %v", err)
+	}
+}
+
+// A schedule that outlived its deletion, cancelled and asked for again meanwhile, hands what it queued to the
+// new deletion: that one read the project as already going, so it would neither delete nor restore it.
+func TestPostgres_ReleaseHandsTheQueuedProjectToALaterDeletion(t *testing.T) {
+	w := newWorld(t)
+	w.user(alice, "user")
+	ctx := context.Background()
+	if _, err := w.store.RequestDeletion(ctx, selfRequest(baseTime)); err != nil {
+		t.Fatal(err)
+	}
+	stale, err := w.store.ClaimScheduling(ctx, alice)
+	if err != nil || stale == nil {
+		t.Fatalf("claim: %+v %v", stale, err)
+	}
+	w.exec(expireLeaseSQL, alice)
+	if _, err := w.store.CancelDeletion(ctx, accountdelete.HashToken("cancel-token"), baseTime); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.store.FinishCancel(ctx, alice); err != nil {
+		t.Fatal(err)
+	}
+	later := selfRequest(baseTime.Add(time.Hour))
+	later.CancelHash = accountdelete.HashToken("later-token")
+	if _, err := w.store.RequestDeletion(ctx, later); err != nil {
+		t.Fatal(err)
+	}
+	pending, err := w.store.ReleaseScheduling(ctx, stale, projOne)
+	if err != nil || !pending {
+		t.Fatalf("release under a later deletion: pending %v err %v", pending, err)
+	}
+	if w.count(`SELECT count(*) FROM account_deletions WHERE 'proj-one' = ANY(queued_projects) AND 'proj-one' = ANY(scheduled_projects)`) != 1 {
+		t.Fatal("the later deletion did not take the queued project")
 	}
 }

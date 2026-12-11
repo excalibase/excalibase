@@ -103,6 +103,12 @@ func (f *fakeStore) FinishCancel(context.Context, string) error {
 	return nil
 }
 
+func (f *fakeStore) KeepRestoring(_ context.Context, userID string, projects []string) error {
+	f.queued = append([]string{}, projects...)
+	f.stale = []Cancelled{{UserID: userID, Queued: append([]string{}, projects...)}}
+	return nil
+}
+
 func (f *fakeStore) StaleRestores(context.Context) ([]Cancelled, error) {
 	stale := f.stale
 	f.stale = nil
@@ -132,7 +138,7 @@ func (f *fakeStore) SetQueued(_ context.Context, _ *SchedulingClaim, projectID s
 	return nil
 }
 
-func (f *fakeStore) ReleaseScheduling(context.Context, *SchedulingClaim) (bool, error) {
+func (f *fakeStore) ReleaseScheduling(context.Context, *SchedulingClaim, string) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.busy = false
@@ -174,6 +180,8 @@ type fakeProjects struct {
 	restored  []string
 	// afterSchedule runs once a project is scheduled.
 	afterSchedule func()
+	// restoreErr, when set, fails the next cancel of a project's deletion once.
+	restoreErr error
 	// afterRestore runs once a project's deletion is cancelled.
 	afterRestore func()
 	// scheduleErr, when set, is what a schedule answers, leaving the status as it was.
@@ -193,6 +201,11 @@ func (p *fakeProjects) ScheduleProjectDeletion(_ context.Context, id string) err
 }
 
 func (p *fakeProjects) CancelProjectDeletion(_ context.Context, id string) error {
+	if p.restoreErr != nil {
+		err := p.restoreErr
+		p.restoreErr = nil
+		return err
+	}
 	p.restored = append(p.restored, id)
 	p.status[id] = string(domain.StatusPaused)
 	if p.afterRestore != nil {
@@ -685,5 +698,45 @@ func TestSchedule_RetryFailureKeepsAnEarlierQueuedProject(t *testing.T) {
 	h.svc.RunDue(context.Background())
 	if len(h.projects.scheduled) != 2 || !slices.Contains(h.store.queued, testProj) {
 		t.Fatalf("scheduled %v queued %v", h.projects.scheduled, h.store.queued)
+	}
+}
+
+// A restore that failed keeps the deletion restoring and the sweep retries it until the project is back.
+func TestCancel_FailedRestoreStaysOpenUntilTheSweepRetries(t *testing.T) {
+	h := newHarness(soloHoldings())
+	ctx := context.Background()
+	if _, err := h.svc.Request(ctx, testUser); err != nil {
+		t.Fatal(err)
+	}
+	h.projects.restoreErr = errors.New("project limit reached")
+	if _, err := h.svc.Cancel(ctx, h.mail.cancelToken); err != nil {
+		t.Fatal(err)
+	}
+	if !h.store.restoring || h.store.finished != 0 || len(h.projects.restored) != 0 {
+		t.Fatalf("restoring %v finished %d restored %v after a failed restore", h.store.restoring, h.store.finished, h.projects.restored)
+	}
+	h.svc.RunDue(ctx)
+	if len(h.projects.restored) != 1 || h.store.restoring || h.store.finished != 1 {
+		t.Fatalf("restored %v restoring %v finished %d after the sweep", h.projects.restored, h.store.restoring, h.store.finished)
+	}
+}
+
+// A project that is gone or being deleted cannot come back: the restore ends rather than stay open for good.
+func TestCancel_GoneProjectEndsTheRestore(t *testing.T) {
+	for _, status := range []string{"", string(domain.StatusDeleting)} {
+		t.Run("status "+status, func(t *testing.T) {
+			h := newHarness(soloHoldings())
+			ctx := context.Background()
+			if _, err := h.svc.Request(ctx, testUser); err != nil {
+				t.Fatal(err)
+			}
+			h.projects.status[testProj] = status
+			if _, err := h.svc.Cancel(ctx, h.mail.cancelToken); err != nil {
+				t.Fatal(err)
+			}
+			if h.store.restoring || h.store.finished != 1 {
+				t.Fatalf("restoring %v finished %d", h.store.restoring, h.store.finished)
+			}
+		})
 	}
 }

@@ -30,7 +30,9 @@ type dbProjects struct {
 	onSchedule func(projectID string) error
 	// onRestore runs before a project's deletion is cancelled.
 	onRestore func(projectID string)
-	restored  []string
+	// failRestore, when it answers an error, fails the cancel of the project's deletion.
+	failRestore func(projectID string) error
+	restored    []string
 }
 
 func (p *dbProjects) ScheduleProjectDeletion(ctx context.Context, projectID string) error {
@@ -46,6 +48,11 @@ func (p *dbProjects) ScheduleProjectDeletion(ctx context.Context, projectID stri
 func (p *dbProjects) CancelProjectDeletion(ctx context.Context, projectID string) error {
 	if p.onRestore != nil {
 		p.onRestore(projectID)
+	}
+	if p.failRestore != nil {
+		if err := p.failRestore(projectID); err != nil {
+			return err
+		}
 	}
 	p.mu.Lock()
 	p.restored = append(p.restored, projectID)
@@ -238,5 +245,36 @@ func TestService_SchedulingHoldsNoConnectionAcrossThePause(t *testing.T) {
 	}
 	if sw.status(projOne) != "ACTIVE" {
 		t.Fatalf("project %s after the cancel", sw.status(projOne))
+	}
+}
+
+// A restore that fails is kept and retried by the sweep until the project is back: the project sweep would
+// otherwise delete a project whose account deletion was cancelled.
+func TestService_FailedRestoreIsRetriedBySweep(t *testing.T) {
+	sw := newServiceWorld(t, projOne)
+	ctx := context.Background()
+	if _, err := sw.svc.Request(ctx, alice); err != nil {
+		t.Fatal(err)
+	}
+	failures := 1
+	sw.projects.failRestore = func(string) error {
+		if failures > 0 {
+			failures--
+			return errors.New("the project limit is reached")
+		}
+		return nil
+	}
+	if _, err := sw.svc.Cancel(ctx, sw.mail.cancelToken); err != nil {
+		t.Fatal(err)
+	}
+	if sw.status(projOne) != pendingDeletion {
+		t.Fatalf("project %s after the failed restore", sw.status(projOne))
+	}
+	sw.svc.RunDue(ctx)
+	if sw.status(projOne) != "ACTIVE" {
+		t.Fatalf("project %s after the sweep, want it restored", sw.status(projOne))
+	}
+	if sw.count(`SELECT count(*) FROM account_deletions`) != 0 {
+		t.Fatal("the restore was not finished once the project came back")
 	}
 }

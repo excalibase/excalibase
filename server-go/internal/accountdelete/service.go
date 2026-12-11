@@ -217,7 +217,11 @@ func (s *Service) scheduleOne(ctx context.Context, userID, projectID string) boo
 		return false
 	}
 	queued := s.queue(ctx, claim, projectID)
-	pending, err := s.deps.Store.ReleaseScheduling(ctx, claim)
+	queuedProject := ""
+	if queued {
+		queuedProject = projectID
+	}
+	pending, err := s.deps.Store.ReleaseScheduling(ctx, claim, queuedProject)
 	if err != nil {
 		log.Printf("account deletion: end the lease on the deletion of %s: %v", userID, err)
 		return false
@@ -285,14 +289,26 @@ func (s *Service) Cancel(ctx context.Context, token string) (*Cancelled, error) 
 }
 
 // restoreAll restores what the deletion queued, then ends the restore so a new request is taken again. A
-// restore left unfinished keeps refusing a request until the sweep finishes it.
+// project that did not come back, and still can, keeps the restore open for the sweep to retry; until it
+// ends, the account takes no new request.
 func (s *Service) restoreAll(ctx context.Context, cancelled *Cancelled) []string {
-	var notRestored []string
+	var notRestored, retry []string
 	for _, projectID := range cancelled.Queued {
-		if err := s.restore(ctx, projectID); err != nil {
-			log.Printf("account deletion: cancel the deletion of project %s: %v", projectID, err)
-			notRestored = append(notRestored, projectID)
+		err := s.restore(ctx, projectID)
+		if err == nil {
+			continue
 		}
+		log.Printf("account deletion: cancel the deletion of project %s: %v", projectID, err)
+		notRestored = append(notRestored, projectID)
+		if !errors.Is(err, errNotRestorable) {
+			retry = append(retry, projectID)
+		}
+	}
+	if len(retry) > 0 {
+		if err := s.deps.Store.KeepRestoring(ctx, cancelled.UserID, retry); err != nil {
+			log.Printf("account deletion: keep the restore of %s open: %v", cancelled.UserID, err)
+		}
+		return notRestored
 	}
 	if err := s.deps.Store.FinishCancel(ctx, cancelled.UserID); err != nil {
 		log.Printf("account deletion: end the restore of %s, the sweep finishes it: %v", cancelled.UserID, err)
@@ -301,7 +317,8 @@ func (s *Service) restoreAll(ctx context.Context, cancelled *Cancelled) []string
 }
 
 // restore cancels a project's scheduled deletion. A live project needs nothing; one that is gone,
-// being deleted or still being stopped is an error, so the cancel never counts it as restored.
+// being deleted or still being stopped is an error, so the cancel never counts it as restored. Only gone
+// and being deleted are final: a stop still running, or a failed cancel, is retried.
 func (s *Service) restore(ctx context.Context, projectID string) error {
 	status, err := s.deps.Projects.ProjectStatus(ctx, projectID)
 	switch {
@@ -310,14 +327,17 @@ func (s *Service) restore(ctx context.Context, projectID string) error {
 	case status == string(domain.StatusPendingDeletion):
 		return s.deps.Projects.CancelProjectDeletion(ctx, projectID)
 	case status == "":
-		return errProjectGone
-	case status == string(domain.StatusPausing) || domain.IsDeletionStatus(status):
+		return fmt.Errorf("%w: it is gone", errNotRestorable)
+	case domain.IsDeletionStatus(status):
+		return fmt.Errorf("%w: it is %s", errNotRestorable, status)
+	case status == string(domain.StatusPausing):
 		return fmt.Errorf("project is %s", status)
 	}
 	return nil
 }
 
-var errProjectGone = errors.New("project is gone")
+// errNotRestorable is a project no retry can bring back.
+var errNotRestorable = errors.New("project cannot be restored")
 
 // PauseReasonDeletion is the pause reason a project's own delete records while it stops the project.
 const PauseReasonDeletion = "deletion"
