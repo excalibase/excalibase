@@ -76,6 +76,8 @@ const AccountSecurityPage = lazy(() => import('./pages/AccountSecurityPage').the
 const CancelDeletionPage = lazy(() => import('./pages/AccountDeletionPages').then(m => ({ default: m.CancelDeletionPage })));
 const ConfirmDeletionPage = lazy(() => import('./pages/AccountDeletionPages').then(m => ({ default: m.ConfirmDeletionPage })));
 const DeletionScheduledPage = lazy(() => import('./pages/AccountDeletionPages').then(m => ({ default: m.DeletionScheduledPage })));
+const EmailChangeConfirmPage = lazy(() => import('./pages/EmailChangeConfirmPage').then(m => ({ default: m.EmailChangeConfirmPage })));
+const EmailChangeRevertPage = lazy(() => import('./pages/EmailChangeRevertPage').then(m => ({ default: m.EmailChangeRevertPage })));
 const AccountPage = lazy(() => import('./pages/AccountPage').then(m => ({ default: m.AccountPage })));
 const ProjectVariablesPage = lazy(() => import('./pages/ProjectVariablesPage').then(m => ({ default: m.ProjectVariablesPage })));
 const UsagePage = lazy(() => import('./pages/UsagePage').then(m => ({ default: m.UsagePage })));
@@ -106,6 +108,7 @@ export default function App() {
             <Route path="/verify-email" element={<VerifyEmailPage />} />
             <Route path="/forgot-password" element={<ForgotPasswordPage />} />
             <Route path="/reset-password" element={<ResetPasswordPage />} />
+            <Route path="/email-change/revert" element={<EmailChangeRevertPage />} />
             <Route path="/oauth/complete" element={<OAuthCompletePage />} />
             {/* Account deletion (EXC-989): public, since a pending deletion has ended every session. */}
             <Route path="/account/delete/cancel" element={<FeatureGate feature="accountdelete"><CancelDeletionPage /></FeatureGate>} />
@@ -129,6 +132,7 @@ export default function App() {
             <Route path="/account" element={<FeatureGate feature="studio_v2"><AccountPage /></FeatureGate>} />
             <Route path="/account/tokens" element={<AccessKeysPage />} />
             <Route path="/account/security" element={<AccountSecurityPage />} />
+            <Route path="/account/email-change/confirm" element={<EmailChangeConfirmPage />} />
           </Route>
 
           {/* Project-scoped pages */}

@@ -29,3 +29,44 @@ export function mailFailure(err: unknown, fallback: string): string {
   const status = (err as { response?: { status?: number } }).response?.status;
   return status === 429 ? 'Too many requests. Wait a while and try again.' : fallback;
 }
+
+// In-app password and address changes (EXC-988). Both ask for the password again and, with
+// two-step sign-in on, a code; the server then ends the other sessions and sets a fresh cookie.
+export interface PasswordChange {
+  currentPassword: string;
+  newPassword: string;
+  code?: string;
+  revokeAccessKeys: boolean;
+}
+
+export const changePassword = async (change: PasswordChange): Promise<{ accessTokensRevoked: number }> =>
+  (await api.post<{ accessTokensRevoked: number }>('/auth/password', change)).data;
+
+export interface PendingEmailChange {
+  newEmail: string;
+  expiresAt: string;
+}
+
+export const useEmailChange = () =>
+  useQuery({
+    queryKey: ['email-change'],
+    queryFn: async () => (await api.get<{ pending: PendingEmailChange | null }>('/auth/email-change')).data.pending,
+  });
+
+export const requestEmailChange = async (newEmail: string, password: string, code?: string): Promise<void> => {
+  await api.post('/auth/email-change', { newEmail, password, ...(code ? { code } : {}) });
+};
+
+export const cancelEmailChange = async (): Promise<void> => {
+  await api.delete('/auth/email-change');
+};
+
+export const confirmEmailChange = async (token: string): Promise<{ email: string }> =>
+  (await api.post<{ email: string }>('/auth/email-change/confirm', { token })).data;
+
+export const revertEmailChange = async (token: string): Promise<void> => {
+  await api.post('/auth/email-change/revert', { token });
+};
+
+// The links carry their token in the fragment, which never reaches a server log.
+export const tokenFromFragment = (hash: string): string => new URLSearchParams(hash.replace(/^#/, '')).get('token') ?? '';
