@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/accountdelete"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
@@ -24,15 +25,22 @@ type DeletionSweepWork interface {
 	PurgeDueRetainedBackups(ctx context.Context) RetainedBackupSweepReport
 }
 
+// AccountDeletionWork removes the accounts whose deletion is due, once their orgs' projects are gone.
+type AccountDeletionWork interface {
+	RunDue(ctx context.Context) accountdelete.Report
+}
+
 // DeletionSweeperConfig wires the sweeper. Work and Lock are required.
 type DeletionSweeperConfig struct {
 	Work DeletionSweepWork
 	// Retention, when set, deletes backups past retention for engines that
 	// never delete their own (MySQL on MOCO).
 	Retention BackupRetentionWork
-	Lock      storage.LeaderLock
-	Interval  time.Duration
-	Logger    *log.Logger
+	// Accounts, when set, removes Studio accounts whose deletion grace has ended (EXC-989).
+	Accounts AccountDeletionWork
+	Lock     storage.LeaderLock
+	Interval time.Duration
+	Logger   *log.Logger
 }
 
 // DeletionSweeper hard-deletes projects whose grace period has ended and
@@ -40,6 +48,7 @@ type DeletionSweeperConfig struct {
 type DeletionSweeper struct {
 	work       DeletionSweepWork
 	retention  BackupRetentionWork
+	accounts   AccountDeletionWork
 	leadership *Leadership
 	interval   time.Duration
 	logger     *log.Logger
@@ -52,7 +61,7 @@ type DeletionSweeper struct {
 
 // NewDeletionSweeper builds the sweeper; it does nothing until Start.
 func NewDeletionSweeper(c DeletionSweeperConfig) *DeletionSweeper {
-	s := &DeletionSweeper{work: c.Work, retention: c.Retention, leadership: NewLeadership(c.Lock), interval: c.Interval, logger: c.Logger}
+	s := &DeletionSweeper{work: c.Work, retention: c.Retention, accounts: c.Accounts, leadership: NewLeadership(c.Lock), interval: c.Interval, logger: c.Logger}
 	if s.interval <= 0 {
 		s.interval = DefaultDeletionSweepInterval
 	}
@@ -126,5 +135,16 @@ func (s *DeletionSweeper) tick(parent context.Context) {
 		if report := s.retention.PurgeExpiredBackups(ctx); report.Objects > 0 || len(report.Failed) > 0 {
 			s.logger.Printf("deletion-sweep: backup retention %s", report)
 		}
+	}
+	s.sweepAccounts(ctx)
+}
+
+// sweepAccounts runs after the project deletions, so an account whose last project just went goes in this tick.
+func (s *DeletionSweeper) sweepAccounts(ctx context.Context) {
+	if s.accounts == nil {
+		return
+	}
+	if report := s.accounts.RunDue(ctx); report.Purged+report.Failed > 0 {
+		s.logger.Printf("deletion-sweep: accounts purged=%d waiting=%d failed=%d", report.Purged, report.Waiting, report.Failed)
 	}
 }

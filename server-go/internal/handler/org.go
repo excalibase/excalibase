@@ -125,10 +125,7 @@ func (h *OrgHandler) Routes(r chi.Router, isCloud bool, createLimits ...func(htt
 
 		r.Get("/invites", h.ListPendingInvites)
 
-		h.mountCreditRoutes(r)
-		h.mountPlanBudgetRoutes(r)
-		h.mountRetainedBackupRoutes(r)
-		h.mountIAMRoutes(r)
+		h.mountOrgSubroutes(r)
 
 		r.Route("/projects/{projectId}/members", func(r chi.Router) {
 			r.Get("/", h.ListProjectMembers)

@@ -12,7 +12,7 @@
 1104 server-go/internal/service/provisioning_test.go
 1095 server-go/internal/mcpserver/tools_test.go
 1006 server-go/internal/provisioner/postgresql.go
-1002 server-go/internal/handler/auth.go
+990 server-go/internal/handler/auth.go
 982 server-go/internal/handler/org_test.go
 989 server-go/internal/storage/postgres/pg_test.go
 951 server-go/internal/apphost/postgres_deploy_store_integration_test.go
@@ -23,7 +23,7 @@
 890 server-go/internal/dockerapps/fake_engine_test.go
 887 server-go/internal/apppreviews/service_test.go
 874 server-go/internal/handler/all_handlers_test.go
-822 server-go/internal/handler/org.go
+819 server-go/internal/handler/org.go
 871 server-go/internal/dockerbuilds/runner_test.go
 868 server-go/internal/service/backup_adapter_docker_test.go
 867 server-go/internal/k8s/client.go

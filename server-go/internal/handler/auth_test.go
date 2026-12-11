@@ -503,13 +503,14 @@ func TestAuthDeleteUser(t *testing.T) {
 	now := time.Now()
 	us.users["u1"] = &domain.User{ID: "u1", Username: testutil.FixtureToken("todelete"), Active: true, CreatedAt: &now}
 
+	// Without the account-deletion service the delete is refused rather than run as a bare row delete (EXC-989).
 	r := setupAuthRouter(t, us, newMockTokenStore())
 	w := doRequest(r, "DELETE", "/api/auth/users/u1", "")
-	if w.Code != http.StatusOK {
+	if w.Code != http.StatusServiceUnavailable {
 		t.Fatalf("delete user: got %d", w.Code)
 	}
-	if us.users["u1"] != nil {
-		t.Error("user should be deleted from store")
+	if us.users["u1"] == nil {
+		t.Error("user should not be deleted without the deletion service")
 	}
 }
 
