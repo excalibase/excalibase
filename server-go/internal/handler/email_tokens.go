@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log"
 	"net/http"
 	"net/url"
@@ -82,45 +81,6 @@ type sessionTokens interface {
 // SetSessionStore wires where a reset ends the account's sessions and access
 // tokens. A reset is refused without it.
 func (h *EmailTokensHandler) SetSessionStore(s sessionTokens) { h.sessions = s }
-
-var (
-	errSessionsNotEnded     = errors.New("sessions not ended")
-	errAccessTokensNotEnded = errors.New("access tokens not revoked")
-)
-
-// revokeCredentials ends every session, then revokes every access token, and
-// returns how many access tokens it revoked.
-func (h *EmailTokensHandler) revokeCredentials(ctx context.Context, userID string) (int, error) {
-	tokens, err := h.sessions.ListTokensByUser(ctx, userID)
-	if err != nil {
-		return 0, fmt.Errorf("%w: %v", errSessionsNotEnded, err)
-	}
-	var accessTokens []*domain.AccessToken
-	for _, t := range tokens {
-		if !isSessionToken(t) {
-			accessTokens = append(accessTokens, t)
-			continue
-		}
-		if err := h.sessions.DeleteToken(ctx, t.TokenHash); err != nil {
-			return 0, fmt.Errorf("%w: %v", errSessionsNotEnded, err)
-		}
-	}
-	for i, t := range accessTokens {
-		if err := h.sessions.DeleteToken(ctx, t.TokenHash); err != nil {
-			return i, fmt.Errorf("%w: %v", errAccessTokensNotEnded, err)
-		}
-	}
-	return len(accessTokens), nil
-}
-
-func isSessionToken(t *domain.AccessToken) bool {
-	for _, scope := range strings.Split(t.Scopes, ",") {
-		if strings.TrimSpace(scope) == "session" {
-			return true
-		}
-	}
-	return false
-}
 
 // SetVerifier wires the Studio email verification the verify routes use.
 func (h *EmailTokensHandler) SetVerifier(v *EmailVerifier) { h.verifier = v }
@@ -430,11 +390,11 @@ func (h *EmailTokensHandler) ConfirmReset(w http.ResponseWriter, r *http.Request
 	}
 	// After the update, so a sign-in with the old password in between is
 	// ended too.
-	revoked, err := h.revokeCredentials(r.Context(), user.ID)
+	revoked, err := auth.EndCredentials(r.Context(), h.sessions, user.ID, auth.CredentialSweep{AccessKeys: true})
 	if err != nil {
 		log.Printf("ERROR: revoke credentials for %s after reset: %v", user.ID, err)
 		msg := "password changed, but existing sessions could not be signed out; reset again"
-		if errors.Is(err, errAccessTokensNotEnded) {
+		if errors.Is(err, auth.ErrAccessTokensNotEnded) {
 			msg = "password changed and sessions signed out, but some access tokens could not be revoked; reset again"
 		}
 		httpError(w, msg, http.StatusInternalServerError)

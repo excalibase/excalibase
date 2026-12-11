@@ -59,6 +59,11 @@ var ownerlessSessionRoutes = map[string]string{
 	"GET /api/auth/account/deletion-preview": "previews the caller's own deletion; the store scopes it to the caller (EXC-989)",
 	"POST /api/auth/account/delete":          "deletes the caller's own account after a fresh password and second step (EXC-989)",
 	"POST /api/auth/account/delete/confirm":  "the caller confirms their own deletion with the token mailed to them (EXC-989)",
+	"POST /api/auth/password":                "the caller changes their own password after proving it again (EXC-988)",
+	"GET /api/auth/email-change":             "the caller's own open change of address (EXC-988)",
+	"POST /api/auth/email-change":            "the caller asks to move their own account after proving the password again (EXC-988)",
+	"DELETE /api/auth/email-change":          "drops the caller's own open change (EXC-988)",
+	"POST /api/auth/email-change/confirm":    "confirms the caller's own change; the store binds the token to the caller (EXC-988)",
 
 	"GET /api/admin/triage/queue":                "refused to anyone but the triage agent's token (triage:read) by RequireCapability",
 	"GET /api/admin/triage/reviews/{id}/context": "refused to anyone but the triage agent's token (triage:read) by RequireCapability",

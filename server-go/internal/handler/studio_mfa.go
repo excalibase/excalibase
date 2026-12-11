@@ -247,19 +247,8 @@ func (h *StudioMFAHandler) matchCode(ctx context.Context, factor *domain.StudioM
 // revokeTokens ends every session and access token of the account except keepHash. A second step that
 // older credentials could skip would protect nothing.
 func (h *StudioMFAHandler) revokeTokens(ctx context.Context, userID, keepHash string) error {
-	tokens, err := h.auth.tokenStore.ListTokensByUser(ctx, userID)
-	if err != nil {
-		return err
-	}
-	for _, t := range tokens {
-		if t.TokenHash == keepHash {
-			continue
-		}
-		if err := h.auth.tokenStore.DeleteToken(ctx, t.TokenHash); err != nil {
-			return err
-		}
-	}
-	return nil
+	_, err := auth.EndCredentials(ctx, h.auth.tokenStore, userID, auth.CredentialSweep{Keep: keepHash, AccessKeys: true})
+	return err
 }
 
 // refuse answers a failed second factor. The wrong-code answer never says
