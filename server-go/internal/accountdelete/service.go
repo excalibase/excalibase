@@ -226,12 +226,6 @@ func (s *Service) scheduleOne(ctx context.Context, userID, projectID string) boo
 		log.Printf("account deletion: end the lease on the deletion of %s: %v", userID, err)
 		return false
 	}
-	if !pending && queued {
-		// The lease ran out and a cancel went through meanwhile: what this schedule queued goes back too.
-		if err := s.restore(ctx, projectID); err != nil {
-			log.Printf("account deletion: cancelled while scheduling project %s, not restored: %v", projectID, err)
-		}
-	}
 	return pending
 }
 
@@ -288,30 +282,23 @@ func (s *Service) Cancel(ctx context.Context, token string) (*Cancelled, error) 
 	return cancelled, nil
 }
 
-// restoreAll restores what the deletion queued, then ends the restore so a new request is taken again. A
-// project that did not come back, and still can, keeps the restore open for the sweep to retry; until it
-// ends, the account takes no new request.
+// restoreAll is the one path every project a cancel must bring back goes through: the cancel's own pass and
+// each sweep retry. What came back, or never can, is settled; the rest keeps the restore open for the next
+// pass, and until it ends the account takes no new request.
 func (s *Service) restoreAll(ctx context.Context, cancelled *Cancelled) []string {
-	var notRestored, retry []string
+	var notRestored, settled []string
 	for _, projectID := range cancelled.Queued {
 		err := s.restore(ctx, projectID)
-		if err == nil {
-			continue
+		if err != nil {
+			log.Printf("account deletion: cancel the deletion of project %s: %v", projectID, err)
+			notRestored = append(notRestored, projectID)
 		}
-		log.Printf("account deletion: cancel the deletion of project %s: %v", projectID, err)
-		notRestored = append(notRestored, projectID)
-		if !errors.Is(err, errNotRestorable) {
-			retry = append(retry, projectID)
+		if err == nil || errors.Is(err, errNotRestorable) {
+			settled = append(settled, projectID)
 		}
 	}
-	if len(retry) > 0 {
-		if err := s.deps.Store.KeepRestoring(ctx, cancelled.UserID, retry); err != nil {
-			log.Printf("account deletion: keep the restore of %s open: %v", cancelled.UserID, err)
-		}
-		return notRestored
-	}
-	if err := s.deps.Store.FinishCancel(ctx, cancelled.UserID); err != nil {
-		log.Printf("account deletion: end the restore of %s, the sweep finishes it: %v", cancelled.UserID, err)
+	if _, err := s.deps.Store.EndRestore(ctx, cancelled.UserID, settled); err != nil {
+		log.Printf("account deletion: end the restore of %s, the sweep retries it: %v", cancelled.UserID, err)
 	}
 	return notRestored
 }

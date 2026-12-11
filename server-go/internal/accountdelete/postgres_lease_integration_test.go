@@ -126,8 +126,8 @@ func TestPostgres_RestoreRefusesARequestUntilFinished(t *testing.T) {
 	if again, err := w.store.StaleRestores(ctx); err != nil || len(again) != 0 {
 		t.Fatalf("a claimed restore was claimed again: %+v %v", again, err)
 	}
-	if err := w.store.FinishCancel(ctx, alice); err != nil {
-		t.Fatal(err)
+	if ended, err := w.store.EndRestore(ctx, alice, nil); err != nil || !ended {
+		t.Fatalf("end the restore: %v %v", ended, err)
 	}
 	if _, err := w.store.RequestDeletion(ctx, selfRequest(baseTime)); err != nil {
 		t.Fatalf("request after the restore: %v", err)
@@ -159,9 +159,9 @@ func TestPostgres_StaleReleaseKeepsTheNewLease(t *testing.T) {
 	}
 }
 
-// A schedule that outlived its deletion, cancelled and asked for again meanwhile, hands what it queued to the
-// new deletion: that one read the project as already going, so it would neither delete nor restore it.
-func TestPostgres_ReleaseHandsTheQueuedProjectToALaterDeletion(t *testing.T) {
+// A schedule that outlived its lease keeps the cancelled deletion's restore open: the account takes no new
+// request, and the project it queued goes to the restore, until its release.
+func TestPostgres_RestoreStaysOpenUntilTheStaleScheduleReleases(t *testing.T) {
 	w := newWorld(t)
 	w.user(alice, "user")
 	ctx := context.Background()
@@ -176,19 +176,47 @@ func TestPostgres_ReleaseHandsTheQueuedProjectToALaterDeletion(t *testing.T) {
 	if _, err := w.store.CancelDeletion(ctx, accountdelete.HashToken("cancel-token"), baseTime); err != nil {
 		t.Fatal(err)
 	}
-	if err := w.store.FinishCancel(ctx, alice); err != nil {
-		t.Fatal(err)
+	if ended, err := w.store.EndRestore(ctx, alice, nil); err != nil || ended {
+		t.Fatalf("the restore ended while the schedule may still run: %v %v", ended, err)
 	}
 	later := selfRequest(baseTime.Add(time.Hour))
 	later.CancelHash = accountdelete.HashToken("later-token")
+	if _, err := w.store.RequestDeletion(ctx, later); !errors.Is(err, accountdelete.ErrRestoring) {
+		t.Fatalf("a request while the schedule may still run: %v", err)
+	}
+	if pending, err := w.store.ReleaseScheduling(ctx, stale, projOne); err != nil || pending {
+		t.Fatalf("release: pending %v err %v", pending, err)
+	}
+	if w.count(`SELECT count(*) FROM account_deletions WHERE status = 'restoring' AND queued_projects = ARRAY['proj-one'] AND busy_token IS NULL`) != 1 {
+		t.Fatal("the project the schedule queued did not go to the restore")
+	}
+	if ended, err := w.store.EndRestore(ctx, alice, []string{projOne}); err != nil || !ended {
+		t.Fatalf("end once the project is back: %v %v", ended, err)
+	}
 	if _, err := w.store.RequestDeletion(ctx, later); err != nil {
+		t.Fatalf("a request once the restore ended: %v", err)
+	}
+}
+
+// A schedule whose deletion's restore already ended opens it again with the project it queued, so the sweep
+// brings it back like any other.
+func TestPostgres_ReleaseAfterTheRestoreEndedOpensItAgain(t *testing.T) {
+	w := newWorld(t)
+	w.user(alice, "user")
+	ctx := context.Background()
+	if _, err := w.store.RequestDeletion(ctx, selfRequest(baseTime)); err != nil {
 		t.Fatal(err)
 	}
-	pending, err := w.store.ReleaseScheduling(ctx, stale, projOne)
-	if err != nil || !pending {
-		t.Fatalf("release under a later deletion: pending %v err %v", pending, err)
+	stale, err := w.store.ClaimScheduling(ctx, alice)
+	if err != nil || stale == nil {
+		t.Fatalf("claim: %+v %v", stale, err)
 	}
-	if w.count(`SELECT count(*) FROM account_deletions WHERE 'proj-one' = ANY(queued_projects) AND 'proj-one' = ANY(scheduled_projects)`) != 1 {
-		t.Fatal("the later deletion did not take the queued project")
+	w.exec(`DELETE FROM account_deletions WHERE user_id = $1`, alice)
+	if pending, err := w.store.ReleaseScheduling(ctx, stale, projOne); err != nil || pending {
+		t.Fatalf("release: pending %v err %v", pending, err)
+	}
+	restores, err := w.store.StaleRestores(ctx)
+	if err != nil || len(restores) != 1 || len(restores[0].Queued) != 1 || restores[0].Queued[0] != projOne {
+		t.Fatalf("restores for the sweep: %+v %v", restores, err)
 	}
 }

@@ -97,16 +97,17 @@ func (f *fakeStore) CancelDeletion(_ context.Context, hash string, now time.Time
 	return &Cancelled{UserID: testUser, Email: testEmail, Queued: append([]string{}, f.queued...)}, nil
 }
 
-func (f *fakeStore) FinishCancel(context.Context, string) error {
+func (f *fakeStore) EndRestore(_ context.Context, userID string, settled []string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.queued = slices.DeleteFunc(f.queued, func(id string) bool { return slices.Contains(settled, id) })
+	if len(f.queued) > 0 {
+		f.stale = []Cancelled{{UserID: userID, Queued: append([]string{}, f.queued...)}}
+		return false, nil
+	}
 	f.restoring = false
 	f.finished++
-	return nil
-}
-
-func (f *fakeStore) KeepRestoring(_ context.Context, userID string, projects []string) error {
-	f.queued = append([]string{}, projects...)
-	f.stale = []Cancelled{{UserID: userID, Queued: append([]string{}, projects...)}}
-	return nil
+	return true, nil
 }
 
 func (f *fakeStore) StaleRestores(context.Context) ([]Cancelled, error) {
@@ -138,11 +139,19 @@ func (f *fakeStore) SetQueued(_ context.Context, _ *SchedulingClaim, projectID s
 	return nil
 }
 
-func (f *fakeStore) ReleaseScheduling(context.Context, *SchedulingClaim, string) (bool, error) {
+func (f *fakeStore) ReleaseScheduling(_ context.Context, claim *SchedulingClaim, queuedProject string) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.busy = false
-	return f.pending != nil, nil
+	if f.pending != nil {
+		return true, nil
+	}
+	if queuedProject != "" {
+		f.restoring = true
+		f.queued = append(slices.DeleteFunc(f.queued, func(id string) bool { return id == queuedProject }), queuedProject)
+		f.stale = []Cancelled{{UserID: claim.UserID, Queued: append([]string{}, f.queued...)}}
+	}
+	return false, nil
 }
 
 func (f *fakeStore) PendingDeletions(context.Context) ([]Due, error) {
@@ -519,8 +528,12 @@ func TestRequest_CancelDuringSchedulingStopsTheRest(t *testing.T) {
 	if len(h.projects.scheduled) != 1 {
 		t.Fatalf("scheduled %v after the cancel, want only the one before it", h.projects.scheduled)
 	}
-	if len(h.projects.restored) != 1 || h.projects.restored[0] != "proj-1" {
-		t.Fatalf("restored %v, want the project queued when the cancel went through", h.projects.restored)
+	if len(h.projects.restored) != 0 || !h.store.restoring || !slices.Contains(h.store.queued, "proj-1") {
+		t.Fatalf("restored %v queued %v: the queued project goes to the restore, not restored on the side", h.projects.restored, h.store.queued)
+	}
+	h.svc.RunDue(context.Background())
+	if len(h.projects.restored) != 1 || h.projects.restored[0] != "proj-1" || h.store.restoring {
+		t.Fatalf("restored %v restoring %v, want the sweep to bring the queued project back", h.projects.restored, h.store.restoring)
 	}
 }
 

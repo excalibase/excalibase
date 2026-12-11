@@ -15,12 +15,16 @@ import (
 const DefaultLease = time.Hour
 
 const (
-	claimSchedulingSQL = `UPDATE account_deletions SET busy_until = now() + make_interval(secs => $2), busy_token = $3 WHERE user_id = $1 AND status = 'pending' AND (busy_until IS NULL OR busy_until <= now()) RETURNING requested_at, queued_projects`
+	claimSchedulingSQL = `UPDATE account_deletions SET busy_until = now() + make_interval(secs => $2), busy_token = $3, busy_since = now() WHERE user_id = $1 AND status = 'pending' AND (busy_until IS NULL OR busy_until <= now()) RETURNING requested_at, queued_projects`
 	queueProjectSQL    = `UPDATE account_deletions SET queued_projects = array_append(array_remove(queued_projects, $3), $3) WHERE user_id = $1 AND requested_at = $2 AND status = 'pending'`
 	unqueueProjectSQL  = `UPDATE account_deletions SET queued_projects = array_remove(queued_projects, $3) WHERE user_id = $1 AND requested_at = $2 AND status = 'pending'`
-	// Only the lease's own token ends it. A later request's deletion adopts what this schedule queued: that
-	// deletion read the project as already going, so it neither schedules it nor would a cancel restore it.
-	releaseSchedulingSQL = `WITH released AS (UPDATE account_deletions SET busy_until = NULL, busy_token = NULL WHERE user_id = $1 AND requested_at = $2 AND status = 'pending' AND busy_token = $3 RETURNING 1), adopted AS (UPDATE account_deletions SET queued_projects = array_append(array_remove(queued_projects, $4), $4), scheduled_projects = array_append(array_remove(scheduled_projects, $4), $4) WHERE user_id = $1 AND requested_at <> $2 AND status = 'pending' AND $4 <> '' RETURNING 1) SELECT EXISTS (SELECT 1 FROM account_deletions WHERE user_id = $1 AND status = 'pending')`
+	// The release locks the account's row, so it orders with a cancel, a restore's end and a request.
+	lockReleaseSQL = `SELECT status, requested_at = $2, COALESCE(busy_token = $3, false) FROM account_deletions WHERE user_id = $1 FOR UPDATE`
+	// Only the lease's own token ends it; a restoring row keeps its restore lease.
+	endLeaseSQL = `UPDATE account_deletions SET busy_token = NULL, busy_since = NULL, busy_until = CASE WHEN status = 'pending' THEN NULL ELSE busy_until END WHERE user_id = $1`
+	// A project stopped after the cancel goes to the restore, which the sweep retries until it is back.
+	handToRestoreSQL = `UPDATE account_deletions SET queued_projects = array_append(array_remove(queued_projects, $2), $2) WHERE user_id = $1 AND status = 'restoring'`
+	openRestoreSQL   = `INSERT INTO account_deletions (user_id, status, requested_by, requested_at, due_at, queued_projects, busy_until) VALUES ($1, 'restoring', 'self', $2, now(), ARRAY[$3], now()) ON CONFLICT (user_id) DO NOTHING`
 )
 
 // SetLease replaces DefaultLease.
@@ -62,11 +66,56 @@ func (s *PostgresStore) SetQueued(ctx context.Context, claim *SchedulingClaim, p
 	return nil
 }
 
-// ReleaseScheduling ends the claim's own lease; pending is false when no deletion of the account is pending now.
+// ReleaseScheduling ends the claim's own lease and reports whether its deletion is still pending. When it is
+// not, the project the schedule queued (if any) goes to the cancel's restore, opened again if it ended, so
+// every project a cancel must bring back is retried by the sweep in one place.
 func (s *PostgresStore) ReleaseScheduling(ctx context.Context, claim *SchedulingClaim, queuedProject string) (bool, error) {
-	var pending bool
-	if err := s.db.QueryRowContext(ctx, releaseSchedulingSQL, claim.UserID, claim.RequestedAt, claim.Token, queuedProject).Scan(&pending); err != nil {
-		return false, fmt.Errorf("end the lease: %w", err)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, fmt.Errorf("begin release: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	pending, err := releaseLocked(ctx, tx, claim, queuedProject)
+	if err != nil {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, fmt.Errorf("commit release: %w", err)
 	}
 	return pending, nil
+}
+
+func releaseLocked(ctx context.Context, tx *sql.Tx, claim *SchedulingClaim, queuedProject string) (bool, error) {
+	var status string
+	var same, mine bool
+	err := tx.QueryRowContext(ctx, lockReleaseSQL, claim.UserID, claim.RequestedAt, claim.Token).Scan(&status, &same, &mine)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return false, handOff(ctx, tx, queuedProject, openRestoreSQL, claim.UserID, claim.RequestedAt, queuedProject)
+	case err != nil:
+		return false, fmt.Errorf("lock the deletion: %w", err)
+	case !same:
+		// Not this schedule's deletion: it ended long past the lease, so the stale schedule stops here.
+		return false, nil
+	}
+	if mine {
+		if _, err := tx.ExecContext(ctx, endLeaseSQL, claim.UserID); err != nil {
+			return false, fmt.Errorf("end the lease: %w", err)
+		}
+	}
+	if status == statusPending {
+		return true, nil
+	}
+	return false, handOff(ctx, tx, queuedProject, handToRestoreSQL, claim.UserID, queuedProject)
+}
+
+// handOff gives the restore a project the schedule queued; there is nothing to give when it queued none.
+func handOff(ctx context.Context, tx *sql.Tx, projectID, query string, args ...any) error {
+	if projectID == "" {
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx, query, args...); err != nil {
+		return fmt.Errorf("hand the project to the restore: %w", err)
+	}
+	return nil
 }

@@ -13,7 +13,7 @@ import (
 const (
 	saveConfirmSQL = `INSERT INTO account_deletions (user_id, status, requested_by, due_at, confirm_hash) VALUES ($1, 'confirming', 'self', $3, $2) ON CONFLICT (user_id) DO UPDATE SET confirm_hash = EXCLUDED.confirm_hash, due_at = EXCLUDED.due_at, requested_at = now() WHERE account_deletions.status = 'confirming'`
 	switchOffSQL   = `UPDATE users SET active = false, updated_at = $2 WHERE id = $1`
-	recordSQL      = `INSERT INTO account_deletions (user_id, status, requested_by, requested_at, due_at, cancel_hash, confirm_hash, scheduled_projects) VALUES ($1, 'pending', $2, $3, $4, NULLIF($5, ''), NULL, $6) ON CONFLICT (user_id) DO UPDATE SET status = 'pending', requested_by = EXCLUDED.requested_by, requested_at = EXCLUDED.requested_at, due_at = EXCLUDED.due_at, cancel_hash = EXCLUDED.cancel_hash, confirm_hash = NULL, scheduled_projects = EXCLUDED.scheduled_projects, queued_projects = '{}', busy_until = NULL`
+	recordSQL      = `INSERT INTO account_deletions (user_id, status, requested_by, requested_at, due_at, cancel_hash, confirm_hash, scheduled_projects) VALUES ($1, 'pending', $2, $3, $4, NULLIF($5, ''), NULL, $6) ON CONFLICT (user_id) DO UPDATE SET status = 'pending', requested_by = EXCLUDED.requested_by, requested_at = EXCLUDED.requested_at, due_at = EXCLUDED.due_at, cancel_hash = EXCLUDED.cancel_hash, confirm_hash = NULL, scheduled_projects = EXCLUDED.scheduled_projects, queued_projects = '{}', busy_until = NULL, busy_token = NULL, busy_since = NULL WHERE account_deletions.status = 'confirming'`
 	endTokensSQL   = `DELETE FROM access_tokens WHERE user_id = $1`
 	revokeSSHSQL   = `UPDATE ssh_keys SET revoked_at = $2 WHERE user_id = $1 AND revoked_at IS NULL`
 	dropSSHWaitSQL = `DELETE FROM ssh_key_pending WHERE user_id = $1`
@@ -82,37 +82,27 @@ func checkConfirmation(ctx context.Context, tx *sql.Tx, req Request) error {
 
 func revokeAll(ctx context.Context, tx *sql.Tx, req Request, holdings *Holdings) (*Revoked, error) {
 	revoked := &Revoked{OrgOwners: map[string][]string{}, OrgNames: map[string]string{}}
+	recorded := 0
 	// A project already going was the holder's own delete: not this request's to schedule or a cancel's to restore.
 	for _, project := range holdings.Projects {
 		if !ownDeletionUnderway(project) {
 			revoked.Scheduled = append(revoked.Scheduled, project.ID)
 		}
 	}
-	steps := []struct {
-		what  string
-		query string
-		args  []any
-		count *int
-	}{
+	steps := []step{
 		{"switch the account off", switchOffSQL, []any{req.UserID, req.Now}, nil},
-		{"record the deletion", recordSQL, []any{req.UserID, req.RequestedBy, req.Now, req.DueAt, req.CancelHash, pq.Array(nonNil(revoked.Scheduled))}, nil},
+		{"record the deletion", recordSQL, []any{req.UserID, req.RequestedBy, req.Now, req.DueAt, req.CancelHash, pq.Array(nonNil(revoked.Scheduled))}, &recorded},
 		{"end sessions and access tokens", endTokensSQL, []any{req.UserID}, &revoked.Sessions},
 		{"revoke ssh keys", revokeSSHSQL, []any{req.UserID, req.Now}, &revoked.SSHKeys},
 		{"drop ssh keys waiting for confirmation", dropSSHWaitSQL, []any{req.UserID}, nil},
 		{"drop the invites the account sent", dropInvitesSQL, []any{req.UserID}, nil},
 	}
-	for _, step := range steps {
-		result, err := tx.ExecContext(ctx, step.query, step.args...)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", step.what, err)
-		}
-		if step.count != nil {
-			n, err := result.RowsAffected()
-			if err != nil {
-				return nil, fmt.Errorf("%s: %w", step.what, err)
-			}
-			*step.count = int(n)
-		}
+	if err := runSteps(ctx, tx, steps); err != nil {
+		return nil, err
+	}
+	if recorded != 1 {
+		// The row is held by another deletion of the account, pending or restoring: one at a time.
+		return nil, ErrRestoring
 	}
 	for _, list := range []struct {
 		kind, query string
@@ -125,6 +115,32 @@ func revokeAll(ctx context.Context, tx *sql.Tx, req Request, holdings *Holdings)
 		revoked.Keys = append(revoked.Keys, keys...)
 	}
 	return revoked, teamOwners(ctx, tx, req.UserID, revoked)
+}
+
+// step is one write of a request; count, when set, receives the rows it touched.
+type step struct {
+	what  string
+	query string
+	args  []any
+	count *int
+}
+
+func runSteps(ctx context.Context, tx *sql.Tx, steps []step) error {
+	for _, st := range steps {
+		result, err := tx.ExecContext(ctx, st.query, st.args...)
+		if err != nil {
+			return fmt.Errorf("%s: %w", st.what, err)
+		}
+		if st.count == nil {
+			continue
+		}
+		n, err := result.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("%s: %w", st.what, err)
+		}
+		*st.count = int(n)
+	}
+	return nil
 }
 
 // teamOwners names, for each org a revoked key acted in, the org's other owners to mail.

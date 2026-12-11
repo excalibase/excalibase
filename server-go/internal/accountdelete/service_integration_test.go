@@ -278,3 +278,79 @@ func TestService_FailedRestoreIsRetriedBySweep(t *testing.T) {
 		t.Fatal("the restore was not finished once the project came back")
 	}
 }
+
+// cancelMidSchedule makes the lease of the schedule of projOne run out while it stops the project and lets
+// the cancel through, as a stalled schedule on one replica would.
+func cancelMidSchedule(sw *serviceWorld, ctx context.Context, during func()) {
+	sw.projects.onSchedule = func(projectID string) error {
+		if projectID != projOne {
+			return nil
+		}
+		sw.exec(expireLeaseSQL, alice)
+		if _, err := sw.svc.Cancel(ctx, sw.mail.cancelToken); err != nil {
+			sw.t.Errorf("cancel past the lease: %v", err)
+		}
+		if during != nil {
+			during()
+		}
+		return nil
+	}
+}
+
+// The schedule outlives its lease and a cancel goes through; the project it then stops comes back through the
+// cancel's restore and its sweep retries, even when the first try fails.
+func TestService_ProjectStoppedAfterACancelIsRestoredBySweep(t *testing.T) {
+	sw := newServiceWorld(t)
+	sw.project(projOne, orgSolo)
+	ctx := context.Background()
+	sw.svc.SetBackground(func(func()) {})
+	if _, err := sw.svc.Request(ctx, alice); err != nil {
+		t.Fatal(err)
+	}
+	cancelMidSchedule(sw, ctx, nil)
+	failures := 1
+	sw.projects.failRestore = func(string) error {
+		if failures > 0 {
+			failures--
+			return errors.New("the project limit is reached")
+		}
+		return nil
+	}
+	sw.svc.RunDue(ctx)
+	for range 3 {
+		sw.exec(`UPDATE account_deletions SET busy_until = now() - interval '1 second' WHERE status = 'restoring'`)
+		sw.svc.RunDue(ctx)
+	}
+	if sw.status(projOne) != "ACTIVE" {
+		t.Fatalf("project %s after the cancel and the sweep, want it restored", sw.status(projOne))
+	}
+}
+
+// While a schedule of the cancelled deletion may still run, the account takes no new request: the new
+// deletion would read the project as already going and leave it to nobody.
+func TestService_RequestRefusedWhileACancelledDeletionsScheduleRuns(t *testing.T) {
+	sw := newServiceWorld(t)
+	sw.project(projOne, orgSolo)
+	ctx := context.Background()
+	sw.svc.SetBackground(func(func()) {})
+	if _, err := sw.svc.Request(ctx, alice); err != nil {
+		t.Fatal(err)
+	}
+	var during error
+	cancelMidSchedule(sw, ctx, func() { _, during = sw.svc.Request(ctx, alice) })
+	sw.svc.RunDue(ctx)
+	if during == nil {
+		t.Fatal("a new request was taken while the cancelled deletion's schedule still ran")
+	}
+	sw.projects.onSchedule = nil
+	for range 2 {
+		sw.exec(`UPDATE account_deletions SET busy_until = now() - interval '1 second' WHERE status = 'restoring'`)
+		sw.svc.RunDue(ctx)
+	}
+	if sw.status(projOne) != "ACTIVE" || sw.count(`SELECT count(*) FROM account_deletions`) != 0 {
+		t.Fatalf("project %s, deletion rows %d once the schedule ended", sw.status(projOne), sw.count(`SELECT count(*) FROM account_deletions`))
+	}
+	if _, err := sw.svc.Request(ctx, alice); err != nil {
+		t.Fatalf("a request once everything settled: %v", err)
+	}
+}
