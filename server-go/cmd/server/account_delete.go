@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -47,6 +49,7 @@ type accountDeleteArgs struct {
 
 func newAccountDelete(a accountDeleteArgs) accountDeleteParts {
 	pg := accountdelete.NewPostgresStore(a.sqlStore.DB())
+	pg.SetLease(accountDeleteLease(a.cfg.PauseTimeout))
 	mailer := handler.NewAccountDeletionMailer(a.mail, a.cfg.StudioURL, a.cfg.EmailProductName)
 	deps := accountdelete.Deps{Store: pg, Projects: projectLifecycle{prov: a.provSvc, store: a.store}, Notifier: mailer,
 		Auditor: accountdelete.NewAuditLog(a.sqlStore)}
@@ -102,7 +105,21 @@ type projectLifecycle struct {
 
 func (p projectLifecycle) ScheduleProjectDeletion(ctx context.Context, projectID string) error {
 	_, err := p.prov.ScheduleDeletion(ctx, projectID, service.DeprovisionOptions{})
+	return scheduleError(err)
+}
+
+// scheduleError tells the deletion which failure may have left the project part way through its own stop.
+func scheduleError(err error) error {
+	if errors.Is(err, service.ErrDeletionStopFailed) {
+		return fmt.Errorf("%w: %w", accountdelete.ErrProjectStopFailed, err)
+	}
 	return err
+}
+
+// accountDeleteLease outlasts a deletion's stop: the pause bounds each of its waits (backup, then the
+// database stopping) by pauseTimeout.
+func accountDeleteLease(pauseTimeout time.Duration) time.Duration {
+	return max(accountdelete.DefaultLease, 4*pauseTimeout)
 }
 
 func (p projectLifecycle) CancelProjectDeletion(ctx context.Context, projectID string) error {

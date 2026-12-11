@@ -1,0 +1,235 @@
+//go:build integration
+
+package accountdelete_test
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/excalibase/provisioning-poc/internal/accountdelete"
+)
+
+const (
+	projOne         = "proj-one"
+	projTwo         = "proj-two"
+	projBeingGone   = "proj-mine"
+	pendingDeletion = "PENDING_DELETION"
+	statusOfSQL     = `SELECT status FROM database_instances WHERE project_id = $1`
+)
+
+// dbProjects is the project lifecycle over the test database's rows, so the store's reads see what it did.
+type dbProjects struct {
+	db *sql.DB
+	mu sync.Mutex
+	// onSchedule runs first; an error it returns is the schedule's, and nothing is written.
+	onSchedule func(projectID string) error
+	// onRestore runs before a project's deletion is cancelled.
+	onRestore func(projectID string)
+	restored  []string
+}
+
+func (p *dbProjects) ScheduleProjectDeletion(ctx context.Context, projectID string) error {
+	if p.onSchedule != nil {
+		if err := p.onSchedule(projectID); err != nil {
+			return err
+		}
+	}
+	_, err := p.db.ExecContext(ctx, `UPDATE database_instances SET status = 'PENDING_DELETION' WHERE project_id = $1`, projectID)
+	return err
+}
+
+func (p *dbProjects) CancelProjectDeletion(ctx context.Context, projectID string) error {
+	if p.onRestore != nil {
+		p.onRestore(projectID)
+	}
+	p.mu.Lock()
+	p.restored = append(p.restored, projectID)
+	p.mu.Unlock()
+	_, err := p.db.ExecContext(ctx, `UPDATE database_instances SET status = 'ACTIVE' WHERE project_id = $1 AND status = 'PENDING_DELETION'`, projectID)
+	return err
+}
+
+func (p *dbProjects) ProjectStatus(ctx context.Context, projectID string) (string, error) {
+	var status string
+	err := p.db.QueryRowContext(ctx, statusOfSQL, projectID).Scan(&status)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return status, err
+}
+
+func (p *dbProjects) wasRestored(projectID string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.Contains(p.restored, projectID)
+}
+
+type tokenMail struct{ cancelToken string }
+
+func (m *tokenMail) CanMail() bool { return true }
+func (m *tokenMail) DeletionRequested(_ context.Context, _ string, _ time.Time, token string) {
+	m.cancelToken = token
+}
+func (m *tokenMail) DeletionConfirm(context.Context, string, string) error { return nil }
+func (m *tokenMail) AccountDeleted(context.Context, string)                {}
+func (m *tokenMail) TeamKeysRevoked(context.Context, []string, string, string, []accountdelete.Key) {
+}
+
+type serviceWorld struct {
+	*world
+	svc      *accountdelete.Service
+	projects *dbProjects
+	mail     *tokenMail
+}
+
+// newServiceWorld is alice owning a solo org with the given projects, all live, and the service over the real store.
+// Follow-up scheduling runs in the call, so each step below is ordered.
+func newServiceWorld(t *testing.T, projectIDs ...string) *serviceWorld {
+	w := newWorld(t)
+	w.user(alice, "user")
+	w.org(orgSolo, alice, nil)
+	for _, id := range projectIDs {
+		w.project(id, orgSolo)
+	}
+	sw := &serviceWorld{world: w, projects: &dbProjects{db: w.db}, mail: &tokenMail{}}
+	sw.svc = accountdelete.NewService(accountdelete.Deps{Store: w.store, Projects: sw.projects, Notifier: sw.mail})
+	sw.svc.SetClock(func() time.Time { return baseTime })
+	sw.svc.SetBackground(func(work func()) { work() })
+	return sw
+}
+
+func (sw *serviceWorld) status(projectID string) string {
+	sw.t.Helper()
+	var status string
+	if err := sw.db.QueryRow(statusOfSQL, projectID).Scan(&status); err != nil {
+		sw.t.Fatalf("status of %s: %v", projectID, err)
+	}
+	return status
+}
+
+// The user deleted a project, and its stop was still running when they asked to delete the account. Their
+// own delete finishes later; a cancel of the account deletion must leave that project deleted.
+func TestService_CancelLeavesAProjectTheUserWasDeletingDeleted(t *testing.T) {
+	sw := newServiceWorld(t, projBeingGone, projSolo)
+	sw.exec(`UPDATE database_instances SET status = 'PAUSING', pause_reason = 'deletion' WHERE project_id = $1`, projBeingGone)
+	sw.projects.onSchedule = func(projectID string) error {
+		if projectID != projBeingGone {
+			return nil
+		}
+		// The user's own stop holds the project, then marks it pending deletion itself.
+		sw.exec(`UPDATE database_instances SET status = 'PENDING_DELETION' WHERE project_id = $1`, projBeingGone)
+		return errors.New("an operation is already running on the project")
+	}
+	ctx := context.Background()
+	if _, err := sw.svc.Request(ctx, alice); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sw.svc.Cancel(ctx, sw.mail.cancelToken); err != nil {
+		t.Fatal(err)
+	}
+	if sw.projects.wasRestored(projBeingGone) || sw.status(projBeingGone) != pendingDeletion {
+		t.Fatalf("the cancel brought back a project the user deleted: status %s", sw.status(projBeingGone))
+	}
+	if sw.status(projSolo) != "ACTIVE" {
+		t.Fatalf("the project the deletion scheduled was not restored: %s", sw.status(projSolo))
+	}
+}
+
+// A cancel restores only what the deletion queued, read from its record, not from the project's status: a
+// project live at the request whose schedule failed while someone else deleted it stays deleted.
+func TestService_CancelRestoresOnlyWhatTheDeletionQueued(t *testing.T) {
+	sw := newServiceWorld(t, projOne, projTwo)
+	sw.projects.onSchedule = func(projectID string) error {
+		if projectID != projOne {
+			return nil
+		}
+		sw.exec(`UPDATE database_instances SET status = 'PENDING_DELETION' WHERE project_id = $1`, projOne)
+		return errors.New("an operation is already running on the project")
+	}
+	ctx := context.Background()
+	if _, err := sw.svc.Request(ctx, alice); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sw.svc.Cancel(ctx, sw.mail.cancelToken); err != nil {
+		t.Fatal(err)
+	}
+	if sw.projects.wasRestored(projOne) || sw.status(projOne) != pendingDeletion {
+		t.Fatalf("the cancel restored a project the deletion did not queue: status %s", sw.status(projOne))
+	}
+	if sw.status(projTwo) != "ACTIVE" {
+		t.Fatalf("the queued project was not restored: %s", sw.status(projTwo))
+	}
+}
+
+// A request while a cancel is still restoring would see a project pending deletion, leave it out, and the
+// restore would then bring it back: the purge would wait for it forever. The request waits for the restore.
+func TestService_RequestDuringACancelsRestoreLeavesNoProjectBehind(t *testing.T) {
+	sw := newServiceWorld(t, projOne, projTwo)
+	ctx := context.Background()
+	if _, err := sw.svc.Request(ctx, alice); err != nil {
+		t.Fatal(err)
+	}
+	var duringRestore error
+	asked := false
+	sw.projects.onRestore = func(string) {
+		if !asked {
+			asked = true
+			_, duringRestore = sw.svc.Request(ctx, alice)
+		}
+	}
+	if _, err := sw.svc.Cancel(ctx, sw.mail.cancelToken); err != nil {
+		t.Fatal(err)
+	}
+	sw.projects.onRestore = nil
+	if !errors.Is(duringRestore, accountdelete.ErrRestoring) {
+		t.Fatalf("a request while the cancel was still restoring the projects: %v", duringRestore)
+	}
+	if _, err := sw.svc.Request(ctx, alice); err != nil {
+		t.Fatalf("a request once the cancel is done: %v", err)
+	}
+	// The project sweep removes what is pending deletion once its own grace ends.
+	sw.exec(`DELETE FROM database_instances WHERE status = 'PENDING_DELETION'`)
+	sw.svc.SetClock(func() time.Time { return baseTime.Add(accountdelete.GracePeriod) })
+	if report := sw.svc.RunDue(ctx); report.Purged != 1 {
+		t.Fatalf("sweep %+v, projects left %d: the purge waits for a project nothing will delete", report,
+			sw.count(`SELECT count(*) FROM database_instances`))
+	}
+}
+
+// Scheduling a project waits for its stop and backup; no platform-pool connection may stay open meanwhile,
+// and a cancel in that time answers busy with its token unspent.
+func TestService_SchedulingHoldsNoConnectionAcrossThePause(t *testing.T) {
+	sw := newServiceWorld(t, projOne)
+	ctx := context.Background()
+	inUse := -1
+	var cancelErr error
+	sw.projects.onSchedule = func(string) error {
+		inUse = sw.db.Stats().InUse
+		var cancelHash string
+		if err := sw.db.QueryRow(`SELECT cancel_hash FROM account_deletions WHERE user_id = $1`, alice).Scan(&cancelHash); err != nil {
+			return err
+		}
+		_, cancelErr = sw.store.CancelDeletion(ctx, cancelHash, baseTime)
+		return nil
+	}
+	if _, err := sw.svc.Request(ctx, alice); err != nil {
+		t.Fatal(err)
+	}
+	if inUse != 0 {
+		t.Fatalf("%d platform connections in use during the pause, want 0", inUse)
+	}
+	if !errors.Is(cancelErr, accountdelete.ErrBusy) {
+		t.Fatalf("a cancel while a project was being scheduled: %v, want busy", cancelErr)
+	}
+	if _, err := sw.svc.Cancel(ctx, sw.mail.cancelToken); err != nil {
+		t.Fatalf("the cancel once scheduling is done: %v", err)
+	}
+	if sw.status(projOne) != "ACTIVE" {
+		t.Fatalf("project %s after the cancel", sw.status(projOne))
+	}
+}

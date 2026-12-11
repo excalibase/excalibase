@@ -22,10 +22,10 @@ const (
 	// Members of an org besides the account, counting project-only members.
 	ownedOrgsSQL     = `SELECT o.id, o.name, (SELECT count(*) FROM (SELECT m.user_id FROM org_members m WHERE m.org_id = o.id UNION SELECT p.user_id FROM project_members p WHERE p.org_id = o.id) other WHERE other.user_id <> $1) FROM orgs o WHERE o.owner_id = $1 ORDER BY o.created_at, o.id`
 	lockOwnedOrgsSQL = `SELECT id FROM orgs WHERE owner_id = $1 ORDER BY id FOR UPDATE`
-	ownedProjectsSQL = `SELECT d.project_id, COALESCE(d.project_name, ''), d.org_id, d.status, COALESCE(d.deletion_protection, false) FROM database_instances d JOIN orgs o ON o.id = d.org_id WHERE o.owner_id = $1 ORDER BY d.org_id, d.project_id`
+	ownedProjectsSQL = `SELECT d.project_id, COALESCE(d.project_name, ''), d.org_id, d.status, COALESCE(d.deletion_protection, false), d.pause_reason FROM database_instances d JOIN orgs o ON o.id = d.org_id WHERE o.owner_id = $1 ORDER BY d.org_id, d.project_id`
 	// Containers the database deletes never remove: a native one outlives its databases, and one with no database
 	// is empty or was kept for its apps and sites. Each keeps the org, so the deletion refuses them up front.
-	unscheduledProjectsSQL = `SELECT p.id, p.name, p.org_id, p.status, false FROM projects p JOIN orgs o ON o.id = p.org_id WHERE o.owner_id = $1 AND (p.native OR NOT EXISTS (SELECT 1 FROM database_instances d WHERE d.container_id = p.id)) ORDER BY p.org_id, p.id`
+	unscheduledProjectsSQL = `SELECT p.id, p.name, p.org_id, p.status, false, '' FROM projects p JOIN orgs o ON o.id = p.org_id WHERE o.owner_id = $1 AND (p.native OR NOT EXISTS (SELECT 1 FROM database_instances d WHERE d.container_id = p.id)) ORDER BY p.org_id, p.id`
 	s3KeysSQL              = `SELECT k.id, k.name, k.project_id, COALESCE(d.org_id, p.org_id, ''), k.access_key_id FROM storage_s3_keys k LEFT JOIN database_instances d ON d.project_id = k.project_id LEFT JOIN projects p ON p.id = k.project_id WHERE k.created_by = $1 ORDER BY k.created_at, k.id`
 	deployTokensSQL        = `SELECT t.id, t.name, t.project_id, COALESCE(d.org_id, p.org_id, ''), '' FROM site_deploy_tokens t LEFT JOIN database_instances d ON d.project_id = t.project_id LEFT JOIN projects p ON p.id = t.project_id WHERE t.created_by = $1 ORDER BY t.created_at, t.id`
 	serviceKeysSQL         = `SELECT k.key_id, k.name, '', a.org_id, '' FROM service_account_keys k JOIN service_accounts a ON a.id = k.service_account_id WHERE k.created_by = $1 AND k.status = 'active' ORDER BY k.created_at, k.key_id`
@@ -34,6 +34,7 @@ const (
 const (
 	statusPending       = "pending"
 	statusConfirming    = "confirming"
+	statusRestoring     = "restoring"
 	platformAdminRole   = "platform_admin"
 	foreignKeyViolation = "23503"
 	lockNotAvailable    = "55P03"
@@ -47,7 +48,10 @@ type querier interface {
 }
 
 // PostgresStore keeps account deletions in the platform database.
-type PostgresStore struct{ db *sql.DB }
+type PostgresStore struct {
+	db    *sql.DB
+	lease time.Duration
+}
 
 // NewPostgresStore returns the store over the platform database.
 func NewPostgresStore(db *sql.DB) *PostgresStore { return &PostgresStore{db: db} }
@@ -87,7 +91,7 @@ func readHoldings(ctx context.Context, q querier, userID string, locked bool) (*
 	if holdings.LastAdmin, err = lastAdmin(ctx, q, userID, user.role); err != nil {
 		return nil, nil, err
 	}
-	if holdings.PendingDue, err = pendingDue(ctx, q, pendSQL, userID); err != nil {
+	if holdings.PendingDue, holdings.Restoring, err = pendingDue(ctx, q, pendSQL, userID); err != nil {
 		return nil, nil, err
 	}
 	if holdings.Orgs, err = ownedOrgs(ctx, q, userID); err != nil {
@@ -137,19 +141,20 @@ func lastAdmin(ctx context.Context, q querier, userID, role string) (bool, error
 	return others == 0, rows.Err()
 }
 
-func pendingDue(ctx context.Context, q querier, query, userID string) (*time.Time, error) {
+// pendingDue reads the account's deletion: its due time while pending, and whether a cancel is still restoring.
+func pendingDue(ctx context.Context, q querier, query, userID string) (*time.Time, bool, error) {
 	var status, confirmHash string
 	var due time.Time
 	err := q.QueryRowContext(ctx, query, userID).Scan(&status, &confirmHash, &due)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		return nil, nil
+		return nil, false, nil
 	case err != nil:
-		return nil, fmt.Errorf("read pending deletion: %w", err)
+		return nil, false, fmt.Errorf("read pending deletion: %w", err)
 	case status != statusPending:
-		return nil, nil
+		return nil, status == statusRestoring, nil
 	}
-	return &due, nil
+	return &due, false, nil
 }
 
 func ownedOrgs(ctx context.Context, q querier, userID string) ([]Org, error) {
@@ -182,7 +187,7 @@ func soloProjects(ctx context.Context, q querier, query, userID string, solo []O
 	projects := []Project{}
 	for rows.Next() {
 		var project Project
-		if err := rows.Scan(&project.ID, &project.Name, &project.OrgID, &project.Status, &project.Protected); err != nil {
+		if err := rows.Scan(&project.ID, &project.Name, &project.OrgID, &project.Status, &project.Protected, &project.PauseReason); err != nil {
 			return nil, err
 		}
 		if soloIDs[project.OrgID] {

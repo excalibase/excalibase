@@ -194,8 +194,8 @@ func (s *Service) mailTeams(ctx context.Context, revoked *Revoked) {
 
 // schedule gives each project the deletion grace period; one that is already
 // going is left as it is, and a failure is retried by the sweep. Each project
-// is scheduled under a hold on the pending deletion, which a cancel waits for:
-// once a cancel is through, nothing more is scheduled.
+// is scheduled under a lease on the pending deletion, which a cancel waits
+// out: once a cancel is through, nothing more is scheduled.
 func (s *Service) schedule(ctx context.Context, userID string, projects []string) {
 	for _, projectID := range projects {
 		if !s.scheduleOne(ctx, userID, projectID) {
@@ -204,29 +204,61 @@ func (s *Service) schedule(ctx context.Context, userID string, projects []string
 	}
 }
 
-// scheduleOne reports false when the deletion is no longer pending, or cannot be read, so the rest stop.
+// scheduleOne reports false when the deletion is no longer pending, is leased by another schedule, or
+// cannot be read, so the rest stop until the sweep's next pass.
 func (s *Service) scheduleOne(ctx context.Context, userID, projectID string) bool {
-	pending, release, err := s.deps.Store.HoldPending(ctx, userID)
+	claim, err := s.deps.Store.ClaimScheduling(ctx, userID)
 	if err != nil {
-		log.Printf("account deletion: hold the deletion of %s: %v", userID, err)
+		log.Printf("account deletion: lease the deletion of %s: %v", userID, err)
 		return false
 	}
-	if !pending {
+	if claim == nil {
 		return false
 	}
-	defer release()
+	queued := s.queue(ctx, claim, projectID)
+	pending, err := s.deps.Store.ReleaseScheduling(ctx, claim)
+	if err != nil {
+		log.Printf("account deletion: end the lease on the deletion of %s: %v", userID, err)
+		return false
+	}
+	if !pending && queued {
+		// The lease ran out and a cancel went through meanwhile: what this schedule queued goes back too.
+		if err := s.restore(ctx, projectID); err != nil {
+			log.Printf("account deletion: cancelled while scheduling project %s, not restored: %v", projectID, err)
+		}
+	}
+	return pending
+}
+
+// queue schedules one project under the claim and reports whether the deletion moved it toward deletion. The
+// project is recorded as queued before the schedule, so a stop that dies part way is still a cancel's to look
+// at, and taken back when the schedule did not act on it: a project someone else is deleting stays theirs.
+func (s *Service) queue(ctx context.Context, claim *SchedulingClaim, projectID string) bool {
 	status, err := s.deps.Projects.ProjectStatus(ctx, projectID)
 	if err != nil {
 		log.Printf("account deletion: read project %s: %v", projectID, err)
-		return true
+		return false
 	}
 	if status == "" || deletionUnderway(status) {
+		return false
+	}
+	if err := s.deps.Store.SetQueued(ctx, claim, projectID, true); err != nil {
+		log.Printf("account deletion: record project %s as queued: %v", projectID, err)
+		return false
+	}
+	err = s.deps.Projects.ScheduleProjectDeletion(ctx, projectID)
+	if err == nil || errors.Is(err, ErrProjectStopFailed) {
+		if err != nil {
+			log.Printf("account deletion: schedule project %s: %v", projectID, err)
+		}
 		return true
 	}
-	if err := s.deps.Projects.ScheduleProjectDeletion(ctx, projectID); err != nil {
-		log.Printf("account deletion: schedule project %s: %v", projectID, err)
+	log.Printf("account deletion: schedule project %s: %v", projectID, err)
+	if err := s.deps.Store.SetQueued(ctx, claim, projectID, false); err != nil {
+		log.Printf("account deletion: take project %s back off the queued list: %v", projectID, err)
+		return true
 	}
-	return true
+	return false
 }
 
 // Cancel takes a deletion back inside its grace period with the mailed token.
@@ -240,17 +272,27 @@ func (s *Service) Cancel(ctx context.Context, token string) (*Cancelled, error) 
 	if err != nil {
 		return nil, err
 	}
+	notRestored := s.restoreAll(ctx, cancelled)
+	s.audit(ctx, AuditCancelled, cancelled.UserID, cancelled.UserID, map[string]any{
+		"projectsRestored": len(cancelled.Queued) - len(notRestored), "projectsNotRestored": notRestored,
+	})
+	return cancelled, nil
+}
+
+// restoreAll restores what the deletion queued, then ends the restore so a new request is taken again. A
+// restore left unfinished keeps refusing a request until the sweep finishes it.
+func (s *Service) restoreAll(ctx context.Context, cancelled *Cancelled) []string {
 	var notRestored []string
-	for _, projectID := range cancelled.Scheduled {
+	for _, projectID := range cancelled.Queued {
 		if err := s.restore(ctx, projectID); err != nil {
 			log.Printf("account deletion: cancel the deletion of project %s: %v", projectID, err)
 			notRestored = append(notRestored, projectID)
 		}
 	}
-	s.audit(ctx, AuditCancelled, cancelled.UserID, cancelled.UserID, map[string]any{
-		"projectsRestored": len(cancelled.Scheduled) - len(notRestored), "projectsNotRestored": notRestored,
-	})
-	return cancelled, nil
+	if err := s.deps.Store.FinishCancel(ctx, cancelled.UserID); err != nil {
+		log.Printf("account deletion: end the restore of %s, the sweep finishes it: %v", cancelled.UserID, err)
+	}
+	return notRestored
 }
 
 // restore cancels a project's scheduled deletion. A live project needs nothing; one that is gone,
@@ -272,9 +314,18 @@ func (s *Service) restore(ctx context.Context, projectID string) error {
 
 var errProjectGone = errors.New("project is gone")
 
+// PauseReasonDeletion is the pause reason a project's own delete records while it stops the project.
+const PauseReasonDeletion = "deletion"
+
 // deletionUnderway says a project is already scheduled for deletion or being deleted.
 func deletionUnderway(status string) bool {
 	return status == string(domain.StatusPendingDeletion) || domain.IsDeletionStatus(status)
+}
+
+// ownDeletionUnderway says, at the request, that the project is already going by a delete the user asked for,
+// including one still stopping it: not the request's to schedule nor a cancel's to bring back.
+func ownDeletionUnderway(project Project) bool {
+	return deletionUnderway(project.Status) || project.PauseReason == PauseReasonDeletion
 }
 
 // Report is what one pass of RunDue did.
@@ -288,6 +339,7 @@ type Report struct {
 // account whose grace period is over and whose projects are gone.
 func (s *Service) RunDue(ctx context.Context) Report {
 	var report Report
+	s.finishStaleRestores(ctx, &report)
 	pending, err := s.deps.Store.PendingDeletions(ctx)
 	if err != nil {
 		log.Printf("account deletion sweep: list: %v", err)
@@ -314,9 +366,25 @@ func (s *Service) RunDue(ctx context.Context) Report {
 	return report
 }
 
+// finishStaleRestores ends the restores a cancel left unfinished, so the accounts take a request again.
+func (s *Service) finishStaleRestores(ctx context.Context, report *Report) {
+	stale, err := s.deps.Store.StaleRestores(ctx)
+	if err != nil {
+		log.Printf("account deletion sweep: list unfinished restores: %v", err)
+		report.Failed++
+		return
+	}
+	for i := range stale {
+		if notRestored := s.restoreAll(ctx, &stale[i]); len(notRestored) > 0 {
+			log.Printf("account deletion sweep: %s: projects not restored: %v", stale[i].UserID, notRestored)
+		}
+	}
+}
+
 // purgeWaits says the purge refused for now and the sweep tries again.
 func purgeWaits(err error) bool {
-	return errors.Is(err, ErrProjectsRemain) || errors.Is(err, ErrOrgShared) || errors.Is(err, ErrNotDue)
+	return errors.Is(err, ErrProjectsRemain) || errors.Is(err, ErrRestoreRunning) || errors.Is(err, ErrOrgShared) ||
+		errors.Is(err, ErrNotDue)
 }
 
 func (s *Service) purge(ctx context.Context, userID string, now time.Time) error {
@@ -348,6 +416,8 @@ func refuseHoldings(h *Holdings, self bool) error {
 	switch {
 	case h == nil:
 		return ErrNotFound
+	case h.Restoring:
+		return ErrRestoring
 	case self && h.Suspended:
 		return ErrSuspended
 	case h.PendingDue != nil:

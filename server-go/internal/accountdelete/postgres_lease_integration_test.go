@@ -1,0 +1,134 @@
+//go:build integration
+
+package accountdelete_test
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/excalibase/provisioning-poc/internal/accountdelete"
+)
+
+const expireLeaseSQL = `UPDATE account_deletions SET busy_until = now() - interval '1 second' WHERE user_id = $1`
+
+// A schedule leases the pending deletion: a second schedule and a cancel wait it out, the cancel answering busy
+// with its token unspent; once the cancel is through, no schedule is leased.
+func TestPostgres_SchedulingLeaseMakesACancelWait(t *testing.T) {
+	w := newWorld(t)
+	w.user(alice, "user")
+	ctx := context.Background()
+	if claim, err := w.store.ClaimScheduling(ctx, alice); err != nil || claim != nil {
+		t.Fatalf("claim with no deletion: %+v %v", claim, err)
+	}
+	if _, err := w.store.RequestDeletion(ctx, selfRequest(baseTime)); err != nil {
+		t.Fatal(err)
+	}
+	claim, err := w.store.ClaimScheduling(ctx, alice)
+	if err != nil || claim == nil {
+		t.Fatalf("claim: %+v %v", claim, err)
+	}
+	if other, err := w.store.ClaimScheduling(ctx, alice); err != nil || other != nil {
+		t.Fatalf("a second schedule under the lease: %+v %v", other, err)
+	}
+	if err := w.store.SetQueued(ctx, claim, projSolo, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.store.CancelDeletion(ctx, accountdelete.HashToken("cancel-token"), baseTime); !errors.Is(err, accountdelete.ErrBusy) {
+		t.Fatalf("cancel under the lease: %v", err)
+	}
+	if pending, err := w.store.ReleaseScheduling(ctx, claim); err != nil || !pending {
+		t.Fatalf("release: pending %v err %v", pending, err)
+	}
+	cancelled, err := w.store.CancelDeletion(ctx, accountdelete.HashToken("cancel-token"), baseTime)
+	if err != nil || len(cancelled.Queued) != 1 || cancelled.Queued[0] != projSolo {
+		t.Fatalf("cancel after the lease: %+v %v", cancelled, err)
+	}
+	if again, err := w.store.ClaimScheduling(ctx, alice); err != nil || again != nil {
+		t.Fatalf("claim after the cancel: %+v %v", again, err)
+	}
+}
+
+// A lease that ran out lets the cancel through; the schedule's release then reports nothing pending, so the
+// schedule takes back what it queued.
+func TestPostgres_ExpiredLeaseLetsTheCancelThrough(t *testing.T) {
+	w := newWorld(t)
+	w.user(alice, "user")
+	ctx := context.Background()
+	if _, err := w.store.RequestDeletion(ctx, selfRequest(baseTime)); err != nil {
+		t.Fatal(err)
+	}
+	claim, err := w.store.ClaimScheduling(ctx, alice)
+	if err != nil || claim == nil {
+		t.Fatalf("claim: %+v %v", claim, err)
+	}
+	w.exec(expireLeaseSQL, alice)
+	if _, err := w.store.CancelDeletion(ctx, accountdelete.HashToken("cancel-token"), baseTime); err != nil {
+		t.Fatalf("cancel past the lease: %v", err)
+	}
+	if pending, err := w.store.ReleaseScheduling(ctx, claim); err != nil || pending {
+		t.Fatalf("release after the cancel: pending %v err %v", pending, err)
+	}
+}
+
+// A schedule that did not act takes the project back off the queued list.
+func TestPostgres_SetQueuedTakesAProjectBack(t *testing.T) {
+	w := newWorld(t)
+	w.user(alice, "user")
+	ctx := context.Background()
+	if _, err := w.store.RequestDeletion(ctx, selfRequest(baseTime)); err != nil {
+		t.Fatal(err)
+	}
+	claim, err := w.store.ClaimScheduling(ctx, alice)
+	if err != nil || claim == nil {
+		t.Fatalf("claim: %+v %v", claim, err)
+	}
+	for _, step := range []struct {
+		project string
+		queued  bool
+	}{{projOne, true}, {projTwo, true}, {projOne, true}, {projOne, false}} {
+		if err := w.store.SetQueued(ctx, claim, step.project, step.queued); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := w.count(`SELECT count(*) FROM account_deletions WHERE queued_projects = ARRAY['proj-two']`); got != 1 {
+		t.Fatal("queued list is not exactly the project left queued")
+	}
+}
+
+// A cancel keeps the deletion restoring: a request is refused until the restore ends. A restore whose cancel
+// stopped part way is claimed by the sweep once its lease runs out, and not before.
+func TestPostgres_RestoreRefusesARequestUntilFinished(t *testing.T) {
+	w := newWorld(t)
+	w.user(alice, "user")
+	ctx := context.Background()
+	if _, err := w.store.RequestDeletion(ctx, selfRequest(baseTime)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.store.CancelDeletion(ctx, accountdelete.HashToken("cancel-token"), baseTime); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.store.RequestDeletion(ctx, selfRequest(baseTime)); !errors.Is(err, accountdelete.ErrRestoring) {
+		t.Fatalf("request during the restore: %v", err)
+	}
+	if preview, err := w.store.DeletionHoldings(ctx, alice); err != nil || !preview.Restoring {
+		t.Fatalf("preview during the restore: %+v %v", preview, err)
+	}
+	if stale, err := w.store.StaleRestores(ctx); err != nil || len(stale) != 0 {
+		t.Fatalf("a restore under its lease was claimed: %+v %v", stale, err)
+	}
+	w.exec(expireLeaseSQL, alice)
+	stale, err := w.store.StaleRestores(ctx)
+	if err != nil || len(stale) != 1 || stale[0].UserID != alice {
+		t.Fatalf("stale restores: %+v %v", stale, err)
+	}
+	if again, err := w.store.StaleRestores(ctx); err != nil || len(again) != 0 {
+		t.Fatalf("a claimed restore was claimed again: %+v %v", again, err)
+	}
+	if err := w.store.FinishCancel(ctx, alice); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.store.RequestDeletion(ctx, selfRequest(baseTime)); err != nil {
+		t.Fatalf("request after the restore: %v", err)
+	}
+}

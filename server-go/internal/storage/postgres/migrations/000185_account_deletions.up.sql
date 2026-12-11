@@ -1,18 +1,22 @@
 -- EXC-989: a Studio account's own deletion. The account is switched off and its credentials revoked when it is
--- asked for; the row keeps the grace period, the digest of the mailed cancel token and the projects the request
--- scheduled, so a cancel restores only those. The row goes with the account.
+-- asked for; the row keeps the grace period, the digest of the mailed cancel token, the projects the request
+-- found live and the ones the deletion queued, so a cancel restores only those. busy_until is the lease of a
+-- project being scheduled, which a cancel waits out, or of a cancel restoring, which a new request waits out.
+-- The row goes with the account.
 -- old-binary-safe: a transaction-local timeout for this file only; fails fast instead of queueing behind a write on users
 SET LOCAL lock_timeout = '10s';
 
 CREATE TABLE IF NOT EXISTS account_deletions (
     user_id            TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-    status             TEXT NOT NULL CHECK (status IN ('confirming', 'pending')),
+    status             TEXT NOT NULL CHECK (status IN ('confirming', 'pending', 'restoring')),
     requested_by       TEXT NOT NULL,
     requested_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     due_at             TIMESTAMPTZ NOT NULL,
     cancel_hash        TEXT UNIQUE,
     confirm_hash       TEXT UNIQUE,
-    scheduled_projects TEXT[] NOT NULL DEFAULT '{}'
+    scheduled_projects TEXT[] NOT NULL DEFAULT '{}',
+    queued_projects    TEXT[] NOT NULL DEFAULT '{}',
+    busy_until         TIMESTAMPTZ
 );
 
 CREATE INDEX IF NOT EXISTS idx_account_deletions_due ON account_deletions (due_at) WHERE status = 'pending';

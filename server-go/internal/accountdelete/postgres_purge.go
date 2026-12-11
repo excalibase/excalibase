@@ -11,14 +11,17 @@ import (
 )
 
 const (
-	// A cancel waits this long for a project being scheduled, then answers busy with its token unspent.
+	// The claims below are short; a cancel waits this long for one, then answers busy with its token unspent.
 	cancelLockTimeoutSQL = `SET LOCAL lock_timeout = '5s'`
-	holdPendingSQL       = `SELECT 1 FROM account_deletions WHERE user_id = $1 AND status = 'pending' FOR SHARE`
-	cancelClaimSQL       = `SELECT d.user_id, d.scheduled_projects, EXISTS (SELECT 1 FROM abuse_suspensions s WHERE s.user_id = d.user_id) FROM account_deletions d WHERE d.cancel_hash = $1 AND d.status = 'pending' AND d.due_at > $2 FOR UPDATE OF d`
-	switchOnSQL          = `UPDATE users SET active = true, updated_at = $2 WHERE id = $1 RETURNING email`
-	dropDeletionSQL      = `DELETE FROM account_deletions WHERE user_id = $1`
-	pendingListSQL       = `SELECT user_id, requested_by, due_at, scheduled_projects FROM account_deletions WHERE status = 'pending' ORDER BY due_at, user_id`
-	purgeClaimSQL        = `SELECT d.due_at, u.email FROM account_deletions d JOIN users u ON u.id = d.user_id WHERE d.user_id = $1 AND d.status = 'pending' FOR UPDATE`
+	// busy is whether a project of the deletion is being scheduled under an unexpired lease.
+	cancelClaimSQL = `SELECT d.user_id, d.queued_projects, EXISTS (SELECT 1 FROM abuse_suspensions s WHERE s.user_id = d.user_id), COALESCE(d.busy_until > now(), false) FROM account_deletions d WHERE d.cancel_hash = $1 AND d.status = 'pending' AND d.due_at > $2 FOR UPDATE OF d`
+	switchOnSQL    = `UPDATE users SET active = true, updated_at = $2 WHERE id = $1 RETURNING email`
+	// The token is spent and the row kept, restoring, under a lease, until the projects are back.
+	startRestoreSQL  = `UPDATE account_deletions SET status = 'restoring', cancel_hash = NULL, busy_until = now() + make_interval(secs => $2) WHERE user_id = $1`
+	finishRestoreSQL = `DELETE FROM account_deletions WHERE user_id = $1 AND status = 'restoring'`
+	staleRestoresSQL = `UPDATE account_deletions SET busy_until = now() + make_interval(secs => $1) WHERE status = 'restoring' AND (busy_until IS NULL OR busy_until <= now()) RETURNING user_id, queued_projects`
+	pendingListSQL   = `SELECT user_id, requested_by, due_at, scheduled_projects FROM account_deletions WHERE status = 'pending' ORDER BY due_at, user_id`
+	purgeClaimSQL    = `SELECT d.due_at, u.email FROM account_deletions d JOIN users u ON u.id = d.user_id WHERE d.user_id = $1 AND d.status = 'pending' FOR UPDATE`
 	// The lock project creation and the org delete take (pg_orgs.go), so no project lands in an org being deleted.
 	orgSlotLockSQL = `SELECT pg_advisory_xact_lock(421, hashtext($1))`
 	// Containers too, as the org delete trigger counts them (000141), so the wait is read here, not from its refusal.
@@ -39,12 +42,12 @@ func (s *PostgresStore) CancelDeletion(ctx context.Context, cancelHash string, n
 		return nil, fmt.Errorf("bound the cancel's wait: %w", err)
 	}
 	cancelled := &Cancelled{}
-	var suspended bool
-	err = tx.QueryRowContext(ctx, cancelClaimSQL, cancelHash, now).Scan(&cancelled.UserID, pq.Array(&cancelled.Scheduled), &suspended)
+	var suspended, busy bool
+	err = tx.QueryRowContext(ctx, cancelClaimSQL, cancelHash, now).Scan(&cancelled.UserID, pq.Array(&cancelled.Queued), &suspended, &busy)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return nil, ErrTokenInvalid
-	case isLockNotAvailable(err):
+	case isLockNotAvailable(err), err == nil && busy:
 		return nil, ErrBusy
 	case err != nil:
 		return nil, fmt.Errorf("read deletion: %w", err)
@@ -54,13 +57,39 @@ func (s *PostgresStore) CancelDeletion(ctx context.Context, cancelHash string, n
 	if err := tx.QueryRowContext(ctx, switchOnSQL, cancelled.UserID, now).Scan(&cancelled.Email); err != nil {
 		return nil, fmt.Errorf("switch the account on: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx, dropDeletionSQL, cancelled.UserID); err != nil {
-		return nil, fmt.Errorf("drop the deletion: %w", err)
+	if _, err := tx.ExecContext(ctx, startRestoreSQL, cancelled.UserID, s.leaseSeconds()); err != nil {
+		return nil, fmt.Errorf("start the restore: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("commit cancel: %w", err)
 	}
 	return cancelled, nil
+}
+
+// FinishCancel ends a cancel's restore, so the account takes a new request.
+func (s *PostgresStore) FinishCancel(ctx context.Context, userID string) error {
+	if _, err := s.db.ExecContext(ctx, finishRestoreSQL, userID); err != nil {
+		return fmt.Errorf("finish the restore: %w", err)
+	}
+	return nil
+}
+
+// StaleRestores claims, under a new lease, every restore whose cancel stopped before it finished.
+func (s *PostgresStore) StaleRestores(ctx context.Context) ([]Cancelled, error) {
+	rows, err := s.db.QueryContext(ctx, staleRestoresSQL, s.leaseSeconds())
+	if err != nil {
+		return nil, fmt.Errorf("claim unfinished restores: %w", err)
+	}
+	defer rows.Close()
+	var stale []Cancelled
+	for rows.Next() {
+		var cancelled Cancelled
+		if err := rows.Scan(&cancelled.UserID, pq.Array(&cancelled.Queued)); err != nil {
+			return nil, err
+		}
+		stale = append(stale, cancelled)
+	}
+	return stale, rows.Err()
 }
 
 // PendingDeletions lists every pending deletion, due or not.
@@ -145,8 +174,8 @@ func removeAccount(ctx context.Context, tx *sql.Tx, userID string, orgIDs []stri
 	}
 	if _, err := tx.ExecContext(ctx, deleteOrgsSQL, pq.Array(orgIDs)); err != nil {
 		if isForeignKeyViolation(err) {
-			// A restore into a new project of the org is still running.
-			return ErrProjectsRemain
+			// The org trigger's refusal past the check above: a restore into a new project of the org is running.
+			return ErrRestoreRunning
 		}
 		return fmt.Errorf("delete orgs: %w", err)
 	}
@@ -157,23 +186,4 @@ func removeAccount(ctx context.Context, tx *sql.Tx, userID string, orgIDs []stri
 		return fmt.Errorf("delete account: %w", err)
 	}
 	return nil
-}
-
-// HoldPending share-locks the pending deletion's row in a transaction the release ends. The cancel's
-// claim locks the row for update, so it waits for the hold, and a hold taken after a cancel finds no row.
-func (s *PostgresStore) HoldPending(ctx context.Context, userID string) (bool, func(), error) {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return false, nil, fmt.Errorf("begin hold: %w", err)
-	}
-	var found int
-	err = tx.QueryRowContext(ctx, holdPendingSQL, userID).Scan(&found)
-	if err != nil {
-		_ = tx.Rollback()
-		if errors.Is(err, sql.ErrNoRows) {
-			return false, nil, nil
-		}
-		return false, nil, fmt.Errorf("hold the deletion: %w", err)
-	}
-	return true, func() { _ = tx.Rollback() }, nil
 }
