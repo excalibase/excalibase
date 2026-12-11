@@ -457,6 +457,8 @@ services:
       FEATURE_IAMSHADOW: ${FEATURE_IAMSHADOW:-false}
       # The IAM policy decision answers every request before its handler runs, beside the existing gates (EXC-979); off until chosen, after the shadow check is clean.
       FEATURE_IAMENFORCE: ${FEATURE_IAMENFORCE:-false}
+      # A Studio account's own deletion with a 7-day grace, and org ownership transfer (EXC-989); off until chosen.
+      FEATURE_ACCOUNTDELETE: ${FEATURE_ACCOUNTDELETE:-false}
       # Switches the server reads that this file once left out, so a single host sets them like a cluster does.
       FEATURE_METRICSENDPOINT: ${FEATURE_METRICSENDPOINT:-false}
       FEATURE_S3: ${FEATURE_S3:-false}
