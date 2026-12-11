@@ -1,0 +1,109 @@
+package email
+
+import (
+	"errors"
+	"strings"
+	"testing"
+)
+
+const (
+	studioOld     = "old@example.test"
+	studioNew     = "new@example.test"
+	studioLink    = "https://studio.example.test/account/email-change/confirm?token=abc"
+	studioRevert  = "https://studio.example.test/account/email-change/revert?token=def"
+	studioProduct = "Excalibase"
+)
+
+func bodiesContain(t *testing.T, msg Message, wants ...string) {
+	t.Helper()
+	for _, body := range []string{msg.HTMLBody, msg.TextBody} {
+		for _, want := range wants {
+			if !strings.Contains(body, want) {
+				t.Errorf("body lacks %q:\n%s", want, body)
+			}
+		}
+	}
+	if len(msg.To) != 0 || msg.Tags["category"] != "transactional" {
+		t.Fatalf("To must be left to the caller; tags %v", msg.Tags)
+	}
+}
+
+func TestBuildStudioPasswordChangedEmail_NamesTheAccountAndWhatToDo(t *testing.T) {
+	msg, err := BuildStudioPasswordChangedEmail(StudioAccountMailData{UserEmail: studioOld, ProductName: studioProduct, IPAddress: "203.0.113.9"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if msg.Subject != "Your Excalibase password was changed" || msg.Tags["template"] != "studio_password_changed" {
+		t.Fatalf("subject %q tags %v", msg.Subject, msg.Tags)
+	}
+	bodiesContain(t, msg, studioOld, "203.0.113.9", "reset")
+}
+
+func TestBuildStudioEmailChangeConfirmEmail_SaysOnlyTheAskingAccountCanUseIt(t *testing.T) {
+	msg, err := BuildStudioEmailChangeConfirmEmail(StudioAccountMailData{UserEmail: studioNew, LinkURL: studioLink, ExpiresMin: 60, ProductName: studioProduct})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if msg.Tags["template"] != "studio_email_change_confirm" {
+		t.Fatalf("tags %v", msg.Tags)
+	}
+	bodiesContain(t, msg, studioLink, "60 minutes", "signed in as the account that asked")
+}
+
+func TestBuildStudioEmailTakenEmail_SaysNothingChanged(t *testing.T) {
+	msg, err := BuildStudioEmailTakenEmail(StudioAccountMailData{UserEmail: studioNew, ProductName: studioProduct})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if msg.Tags["template"] != "studio_email_change_taken" {
+		t.Fatalf("tags %v", msg.Tags)
+	}
+	bodiesContain(t, msg, studioNew, "already has", "Nothing changed")
+}
+
+func TestBuildStudioEmailChangedEmail_CarriesTheRevertLink(t *testing.T) {
+	msg, err := BuildStudioEmailChangedEmail(StudioAccountMailData{UserEmail: studioOld, NewEmail: studioNew, LinkURL: studioRevert, ExpiresHours: 72, ProductName: studioProduct})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if msg.Tags["template"] != "studio_email_changed" {
+		t.Fatalf("tags %v", msg.Tags)
+	}
+	bodiesContain(t, msg, studioOld, studioNew, studioRevert, "72 hours")
+}
+
+func TestBuildStudioEmailRevertedEmail_SaysToSetANewPassword(t *testing.T) {
+	msg, err := BuildStudioEmailRevertedEmail(StudioAccountMailData{UserEmail: studioOld, NewEmail: studioNew, LinkURL: "https://studio.example.test/forgot-password", ProductName: studioProduct})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if msg.Tags["template"] != "studio_email_reverted" {
+		t.Fatalf("tags %v", msg.Tags)
+	}
+	bodiesContain(t, msg, studioOld, studioNew, "new password", "https://studio.example.test/forgot-password")
+}
+
+func TestStudioAccountMail_RefusesABadAddressOrLink(t *testing.T) {
+	cases := map[string]func() (Message, error){
+		"display name": func() (Message, error) {
+			return BuildStudioPasswordChangedEmail(StudioAccountMailData{UserEmail: "Eve <eve@example.test>"})
+		},
+		"confirm with no link": func() (Message, error) {
+			return BuildStudioEmailChangeConfirmEmail(StudioAccountMailData{UserEmail: studioNew})
+		},
+		"confirm with a script link": func() (Message, error) {
+			return BuildStudioEmailChangeConfirmEmail(StudioAccountMailData{UserEmail: studioNew, LinkURL: "javascript:alert(1)"})
+		},
+		"changed with no revert link": func() (Message, error) {
+			return BuildStudioEmailChangedEmail(StudioAccountMailData{UserEmail: studioOld, NewEmail: studioNew})
+		},
+		"changed with a bad new address": func() (Message, error) {
+			return BuildStudioEmailChangedEmail(StudioAccountMailData{UserEmail: studioOld, NewEmail: "x\r\nBcc: y@example.test", LinkURL: studioRevert})
+		},
+	}
+	for name, build := range cases {
+		if _, err := build(); !errors.Is(err, errStudioAccountMail) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}

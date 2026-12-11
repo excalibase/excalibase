@@ -68,6 +68,7 @@ func mountAuthRoutes(r *chi.Mux, d *handlerDeps) {
 		r.With(d.rlAuthed).Post("/logout", d.authHandler.Logout)
 		r.With(auth.RequireAuth, d.rlAuthed).Get("/me", d.authHandler.WhoAmI)
 		mountSSHKeyRoutes(r, d)
+		mountStudioAccountRoutes(r, d)
 		r.With(auth.RequireAuth, auth.RequireSessionCredential, d.rlAuthed).Route("/mfa", func(r chi.Router) {
 			r.Get("/", d.studioMFAHandler.Status)
 			r.Post("/enroll", d.studioMFAHandler.Enroll)

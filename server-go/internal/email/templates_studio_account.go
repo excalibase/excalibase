@@ -1,0 +1,145 @@
+package email
+
+import (
+	"errors"
+	"net/url"
+)
+
+// StudioAccountMailData fills the mails about a Studio account's own password
+// and address (EXC-988). UserEmail is the recipient; NewEmail is the address an
+// account moved to; LinkURL is the confirm, revert or forgot-password link.
+type StudioAccountMailData struct {
+	UserEmail    string
+	NewEmail     string
+	LinkURL      string
+	ExpiresMin   int
+	ExpiresHours int
+	ProductName  string
+	IPAddress    string
+}
+
+var errStudioAccountMail = errors.New("studio account mail needs plain addresses and an http(s) link")
+
+const studioAccountHTMLOpen = `<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>{{.ProductName}} account</title></head>
+<body style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;color:#111827;">
+<div style="max-width:560px;margin:24px auto;padding:0 16px;">
+<div style="font-weight:700;font-size:20px;color:#7c3aed;">{{.ProductName}}</div>
+`
+
+const studioAccountHTMLClose = `</div></body></html>`
+
+const studioPasswordChangedHTML = studioAccountHTMLOpen + `<p>The password of your {{.ProductName}} account ({{.UserEmail}}) was changed{{if .IPAddress}} from {{.IPAddress}}{{end}}. Every other session was signed out.</p>
+<p>If this was not you, reset your password now with "Forgot password" on the sign-in page, and turn on two-step sign-in.</p>
+` + studioAccountHTMLClose
+
+const studioPasswordChangedText = `The password of your {{.ProductName}} account ({{.UserEmail}}) was changed{{if .IPAddress}} from {{.IPAddress}}{{end}}. Every other session was signed out.
+
+If this was not you, reset your password now with "Forgot password" on the sign-in page, and turn on two-step sign-in.
+`
+
+const studioEmailConfirmHTML = studioAccountHTMLOpen + `<p>Someone asked to move a {{.ProductName}} account to this address ({{.UserEmail}}).</p>
+<p><a href="{{.LinkURL}}">Confirm the new address</a> within {{.ExpiresMin}} minutes. The link works only while you are signed in as the account that asked.</p>
+<p style="font-size:12px;word-break:break-all;">{{.LinkURL}}</p>
+<p>If you did not ask for this, ignore this message. Do not open the link while signed in to an account of your own.</p>
+` + studioAccountHTMLClose
+
+const studioEmailConfirmText = `Someone asked to move a {{.ProductName}} account to this address ({{.UserEmail}}).
+
+Confirm the new address within {{.ExpiresMin}} minutes. The link works only while you are signed in as the account that asked:
+{{.LinkURL}}
+
+If you did not ask for this, ignore this message. Do not open the link while signed in to an account of your own.
+`
+
+const studioEmailTakenHTML = studioAccountHTMLOpen + `<p>Someone signed in to a {{.ProductName}} account asked to move it to {{.UserEmail}}, which already has an account.</p>
+<p>Nothing changed. If this was not you, ignore this message.</p>
+` + studioAccountHTMLClose
+
+const studioEmailTakenText = `Someone signed in to a {{.ProductName}} account asked to move it to {{.UserEmail}}, which already has an account.
+
+Nothing changed. If this was not you, ignore this message.
+`
+
+const studioEmailChangedHTML = studioAccountHTMLOpen + `<p>The address of your {{.ProductName}} account was changed from {{.UserEmail}} to {{.NewEmail}}. Mail about the account now goes there.</p>
+<p>If this was not you, <a href="{{.LinkURL}}">undo the change</a> within {{.ExpiresHours}} hours. Undoing it moves the account back to this address, signs out every session and access key, and asks for a new password.</p>
+<p style="font-size:12px;word-break:break-all;">{{.LinkURL}}</p>
+<p>Google or GitHub sign-ins linked to the account stay linked.</p>
+` + studioAccountHTMLClose
+
+const studioEmailChangedText = `The address of your {{.ProductName}} account was changed from {{.UserEmail}} to {{.NewEmail}}. Mail about the account now goes there.
+
+If this was not you, undo the change within {{.ExpiresHours}} hours. Undoing it moves the account back to this address, signs out every session and access key, and asks for a new password:
+{{.LinkURL}}
+
+Google or GitHub sign-ins linked to the account stay linked.
+`
+
+const studioEmailRevertedHTML = studioAccountHTMLOpen + `<p>Your {{.ProductName}} account is back on {{.UserEmail}}; the change to {{.NewEmail}} was undone. Every session and access key was signed out.</p>
+<p>Choose a new password at <a href="{{.LinkURL}}">{{.LinkURL}}</a> before you sign in again.</p>
+` + studioAccountHTMLClose
+
+const studioEmailRevertedText = `Your {{.ProductName}} account is back on {{.UserEmail}}; the change to {{.NewEmail}} was undone. Every session and access key was signed out.
+
+Choose a new password at {{.LinkURL}} before you sign in again.
+`
+
+// prepareStudioAccountMail checks the recipient, the other address when one is
+// named, and the link when one is needed, and fills the product name.
+func prepareStudioAccountMail(d StudioAccountMailData, needsLink bool) (StudioAccountMailData, error) {
+	if !plainAddress(d.UserEmail) || (d.NewEmail != "" && !plainAddress(d.NewEmail)) {
+		return d, errStudioAccountMail
+	}
+	if needsLink && !httpLink(d.LinkURL) {
+		return d, errStudioAccountMail
+	}
+	d.ProductName, d.ExpiresMin = signInDefaults(d.ProductName, d.ExpiresMin)
+	return d, nil
+}
+
+func httpLink(link string) bool {
+	parsed, err := url.Parse(link)
+	return err == nil && (parsed.Scheme == "https" || parsed.Scheme == "http") && parsed.Host != ""
+}
+
+// buildStudioAccountMail renders one of the mails; subject gets the product name.
+func buildStudioAccountMail(d StudioAccountMailData, needsLink bool, html, text string, subject func(product string) string, template string) (Message, error) {
+	d, err := prepareStudioAccountMail(d, needsLink)
+	if err != nil {
+		return Message{}, err
+	}
+	return renderSignIn(html, text, subject(d.ProductName), template, d.ProductName, d)
+}
+
+func accountSubject(prefix string) func(string) string {
+	return func(product string) string { return prefix + product + accountSuffix }
+}
+
+// BuildStudioPasswordChangedEmail tells the account its password was changed.
+func BuildStudioPasswordChangedEmail(d StudioAccountMailData) (Message, error) {
+	subject := func(product string) string { return "Your " + product + " password was changed" }
+	return buildStudioAccountMail(d, false, studioPasswordChangedHTML, studioPasswordChangedText, subject, "studio_password_changed")
+}
+
+// BuildStudioEmailChangeConfirmEmail mails the new address the link that confirms it.
+func BuildStudioEmailChangeConfirmEmail(d StudioAccountMailData) (Message, error) {
+	return buildStudioAccountMail(d, true, studioEmailConfirmHTML, studioEmailConfirmText, accountSubject("Confirm the new address of your "), "studio_email_change_confirm")
+}
+
+// BuildStudioEmailTakenEmail tells an address that already has an account that a move to it was asked for.
+func BuildStudioEmailTakenEmail(d StudioAccountMailData) (Message, error) {
+	return buildStudioAccountMail(d, false, studioEmailTakenHTML, studioEmailTakenText, func(product string) string { return "Someone tried to move a " + product + " account to this address" }, "studio_email_change_taken")
+}
+
+// BuildStudioEmailChangedEmail tells the old address the account moved, with the link that undoes it.
+func BuildStudioEmailChangedEmail(d StudioAccountMailData) (Message, error) {
+	if d.NewEmail == "" {
+		return Message{}, errStudioAccountMail
+	}
+	return buildStudioAccountMail(d, true, studioEmailChangedHTML, studioEmailChangedText, func(product string) string { return "The address of your " + product + " account was changed" }, "studio_email_changed")
+}
+
+// BuildStudioEmailRevertedEmail tells the restored address the change was undone and a new password is needed.
+func BuildStudioEmailRevertedEmail(d StudioAccountMailData) (Message, error) {
+	return buildStudioAccountMail(d, true, studioEmailRevertedHTML, studioEmailRevertedText, accountSubject("A change of address was undone on your "), "studio_email_reverted")
+}

@@ -253,3 +253,30 @@ func TestSSHKeyRowsNameTheirActions(t *testing.T) {
 		}
 	}
 }
+
+func TestStudioAccountRowsNameTheirActions(t *testing.T) {
+	want := map[string]authz.Action{
+		post[0] + " /api/auth/password":             authz.SelfChangePassword,
+		get[0] + " /api/auth/email-change":          authz.SelfChangeEmail,
+		post[0] + " /api/auth/email-change":         authz.SelfChangeEmail,
+		del[0] + " /api/auth/email-change":          authz.SelfChangeEmail,
+		post[0] + " /api/auth/email-change/confirm": authz.SelfChangeEmail,
+		post[0] + " /api/auth/email-change/revert":  "",
+	}
+	seen := map[string]bool{}
+	for _, row := range studioAccountRows {
+		key := row.Methods[0] + " " + row.Pattern
+		seen[key] = true
+		if want[key] != row.Action {
+			t.Errorf("%s: action %q, want %q", key, row.Action, want[key])
+		}
+		if (row.Auth == AuthSession) != row.SessionOnly {
+			t.Errorf("%s: every signed-in account route is session-only", key)
+		}
+	}
+	for key := range want {
+		if !seen[key] {
+			t.Errorf("no row for %s", key)
+		}
+	}
+}

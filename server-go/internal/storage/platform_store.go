@@ -23,6 +23,7 @@ type PlatformStore interface {
 	EmailVerificationStore
 	StudioIdentityStore
 	StudioMFAStore
+	StudioEmailChangeStore
 	io.Closer
 
 	// Audit log writes — both concrete stores (sqlite, postgres) expose

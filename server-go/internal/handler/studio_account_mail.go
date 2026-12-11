@@ -1,0 +1,106 @@
+package handler
+
+import (
+	"context"
+	"log"
+	"net/url"
+	"strings"
+
+	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/email"
+)
+
+// Studio pages the account mails link to (EXC-988). Tokens ride in the
+// fragment, which browsers send to no server and keep out of Referer headers
+// and access logs; the page reads it and posts it.
+const (
+	studioEmailConfirmPath = "/account/email-change/confirm"
+	studioEmailRevertPath  = "/email-change/revert"
+	studioForgotPath       = "/forgot-password"
+)
+
+// StudioAccountMailer sends the mails about a Studio account's own password
+// and address. Every send runs after the answer is written, so the answer
+// never depends on what was mailed.
+type StudioAccountMailer struct {
+	sender      email.Sender
+	studioURL   string
+	productName string
+	run         func(func())
+}
+
+func NewStudioAccountMailer(sender email.Sender, studioURL, productName string) *StudioAccountMailer {
+	return &StudioAccountMailer{sender: sender, studioURL: strings.TrimRight(studioURL, "/"), productName: productName,
+		run: func(send func()) { go send() }}
+}
+
+// Available says whether links can be mailed: a real sender and a Studio origin to link to.
+func (m *StudioAccountMailer) Available() bool {
+	return m != nil && email.Configured(m.sender) && httpOrigin(m.studioURL)
+}
+
+func httpOrigin(origin string) bool {
+	parsed, err := url.Parse(origin)
+	return err == nil && (parsed.Scheme == "https" || parsed.Scheme == "http") && parsed.Host != ""
+}
+
+func (m *StudioAccountMailer) link(path, token string) string {
+	return m.studioURL + path + "#" + url.Values{sshKeyTokenParam: {token}}.Encode()
+}
+
+// PasswordChanged tells the account its password was changed.
+func (m *StudioAccountMailer) PasswordChanged(user *domain.User, ip string) {
+	data := email.StudioAccountMailData{UserEmail: user.Email, IPAddress: ip}
+	m.send("studio_password_changed", user.ID, data, email.BuildStudioPasswordChangedEmail)
+}
+
+// ConfirmNewAddress mails the new address the link that confirms it.
+func (m *StudioAccountMailer) ConfirmNewAddress(userID, newEmail, token string) {
+	data := email.StudioAccountMailData{UserEmail: newEmail, LinkURL: m.link(studioEmailConfirmPath, token),
+		ExpiresMin: int(domain.StudioEmailChangeTTL.Minutes())}
+	m.send("studio_email_change_confirm", userID, data, email.BuildStudioEmailChangeConfirmEmail)
+}
+
+// AddressTaken tells an address that already has an account that a move to it was asked for.
+func (m *StudioAccountMailer) AddressTaken(userID, newEmail string) {
+	m.send("studio_email_change_taken", userID, email.StudioAccountMailData{UserEmail: newEmail}, email.BuildStudioEmailTakenEmail)
+}
+
+// AddressChanged tells the old address the account moved, with the link that undoes it.
+func (m *StudioAccountMailer) AddressChanged(userID, oldEmail, newEmail, revertToken string) {
+	data := email.StudioAccountMailData{UserEmail: oldEmail, NewEmail: newEmail, LinkURL: m.link(studioEmailRevertPath, revertToken),
+		ExpiresHours: int(domain.StudioEmailRevertTTL.Hours())}
+	m.send("studio_email_changed", userID, data, email.BuildStudioEmailChangedEmail)
+}
+
+// Reverted tells the restored address the change was undone and a new password is needed.
+func (m *StudioAccountMailer) Reverted(userID, oldEmail, newEmail string) {
+	data := email.StudioAccountMailData{UserEmail: oldEmail, NewEmail: newEmail, LinkURL: m.studioURL + studioForgotPath}
+	m.send("studio_email_reverted", userID, data, email.BuildStudioEmailRevertedEmail)
+}
+
+// send builds and sends one mail in the background. Failures are logged by
+// kind and account only: never the link, which carries a token.
+func (m *StudioAccountMailer) send(kind, userID string, data email.StudioAccountMailData, build func(email.StudioAccountMailData) (email.Message, error)) {
+	if !m.Available() {
+		log.Printf("ERROR: %s for %s not sent: no mail sender", kind, safeLog(userID))
+		return
+	}
+	data.ProductName = m.productName
+	m.run(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), backgroundMailDeadline)
+		defer cancel()
+		msg, err := build(data)
+		if err != nil {
+			log.Printf("ERROR: build %s for %s: %v", kind, safeLog(userID), err)
+			return
+		}
+		msg.To = []string{data.UserEmail}
+		messageID, err := m.sender.Send(ctx, msg)
+		if err != nil {
+			log.Printf("ERROR: send %s for %s: %v", kind, safeLog(userID), err)
+			return
+		}
+		logEmailSent(kind, data.UserEmail, messageID, userID)
+	})
+}
