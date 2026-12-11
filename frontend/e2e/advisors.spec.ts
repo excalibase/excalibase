@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { loginAs, mockProject } from './helpers';
+import { loginAs, mockProject, mockProjectRole } from './helpers';
 
 const report = {
   engine: 'postgres',
@@ -14,6 +14,7 @@ test.describe('Advisors Page', () => {
   test.beforeEach(async ({ page }) => {
     await loginAs(page);
     await mockProject(page);
+    await mockProjectRole(page, 'developer');
     await page.route('**/api/provision/test-project/advisors', (route) =>
       route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(report) }),
     );
@@ -28,5 +29,16 @@ test.describe('Advisors Page', () => {
     await expect(page.getByTestId('advisor-finding-rls_disabled')).toContainText('public.users');
     await page.getByTestId('tab-performance').click();
     await expect(page.getByTestId('advisor-finding-fk_without_index')).toContainText('public.orders');
+  });
+});
+
+test.describe('Advisors Page for a Viewer', () => {
+  test('explains that advisors need the Developer role', async ({ page }) => {
+    await loginAs(page);
+    await mockProject(page);
+    await mockProjectRole(page, 'viewer');
+    await page.goto('/project/test-project/database/advisors');
+    await expect(page.getByText('Advisors are for Developers and above.')).toBeVisible();
+    await expect(page.getByTestId('advisors-page')).toHaveCount(0);
   });
 });
