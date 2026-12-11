@@ -37,7 +37,7 @@ func (p *fakeEmailPolicy) CheckEmail(_ context.Context, address string) error {
 func newAccountFixture(t *testing.T) *accountFixture {
 	t.Helper()
 	f := &accountFixture{mfaFixture: newMFAFixture(t), mail: &recordingSender{}, policy: &fakeEmailPolicy{refuse: map[string]error{}}}
-	f.changes = newMemEmailChanges(f.us)
+	f.changes = newMemEmailChanges(f.us, f.ts)
 	mailer := NewStudioAccountMailer(f.mail, accountStudioURL, "Excalibase")
 	mailer.run = func(send func()) { send() }
 	f.account = NewStudioAccountHandler(f.h.auth, f.h, f.changes, mailer)

@@ -18,6 +18,8 @@ type StudioAccountMailData struct {
 	IPAddress    string
 	// SecondStepRemoved says an undo removed a two-step sign-in set up since the change.
 	SecondStepRemoved bool
+	// Revoked counts what else an undo took, one "<count> <kind>" per kind it took any of.
+	Revoked []string
 }
 
 var errStudioAccountMail = errors.New("studio account mail needs plain addresses and an http(s) link")
@@ -64,26 +66,29 @@ Nothing changed. If this was not you, ignore this message.
 `
 
 const studioEmailChangedHTML = studioAccountHTMLOpen + `<p>The address of your {{.ProductName}} account was changed from {{.UserEmail}} to {{.NewEmail}}. Mail about the account now goes there.</p>
-<p>If this was not you, <a href="{{.LinkURL}}">undo the change</a> within {{.ExpiresHours}} hours. Undoing it moves the account back to this address, signs out every session and access key, revokes every SSH key, removes any two-step sign-in set up since the change was asked for, and asks for a new password.</p>
+<p>If this was not you, <a href="{{.LinkURL}}">undo the change</a> within {{.ExpiresHours}} hours. Undoing it moves the account back to this address, signs out every session and access key, revokes every SSH key and every key and deploy token the account made, drops invites sent since the change was asked for, removes any two-step sign-in set up since then, and asks for a new password.</p>
 <p style="font-size:12px;word-break:break-all;">{{.LinkURL}}</p>
 <p>Google or GitHub sign-ins linked through {{.NewEmail}} are removed by the undo; ones linked before the change stay.</p>
 ` + studioAccountHTMLClose
 
 const studioEmailChangedText = `The address of your {{.ProductName}} account was changed from {{.UserEmail}} to {{.NewEmail}}. Mail about the account now goes there.
 
-If this was not you, undo the change within {{.ExpiresHours}} hours. Undoing it moves the account back to this address, signs out every session and access key, revokes every SSH key, removes any two-step sign-in set up since the change was asked for, and asks for a new password:
+If this was not you, undo the change within {{.ExpiresHours}} hours. Undoing it moves the account back to this address, signs out every session and access key, revokes every SSH key and every key and deploy token the account made, drops invites sent since the change was asked for, removes any two-step sign-in set up since then, and asks for a new password:
 {{.LinkURL}}
 
 Google or GitHub sign-ins linked through {{.NewEmail}} are removed by the undo; ones linked before the change stay.
 `
 
-const studioEmailRevertedHTML = studioAccountHTMLOpen + `<p>Your {{.ProductName}} account is back on {{.UserEmail}}; the change to {{.NewEmail}} was undone. Every session and access key was signed out, every SSH key was revoked, and Google or GitHub sign-ins linked through {{.NewEmail}} were removed.{{if .SecondStepRemoved}} The two-step sign-in set up since the change was removed; turn it on again after you sign in.{{end}}</p>
+const studioEmailRevertedHTML = studioAccountHTMLOpen + `<p>Your {{.ProductName}} account is back on {{.UserEmail}}; the change to {{.NewEmail}} was undone. Every session and access key was signed out, every SSH key was revoked, and Google or GitHub sign-ins linked through {{.NewEmail}} were removed.{{if .SecondStepRemoved}} The two-step sign-in set up since the change was removed; turn it on again after you sign in.{{end}}{{if .Revoked}} Also revoked: {{range $i, $item := .Revoked}}{{if $i}}, {{end}}{{$item}}{{end}}.{{end}}</p>
 <p>Choose a new password at <a href="{{.LinkURL}}">{{.LinkURL}}</a> before you sign in again.</p>
+<p>If a two-step sign-in you do not recognise asks for a code when you sign in, contact support to have it removed.</p>
 ` + studioAccountHTMLClose
 
-const studioEmailRevertedText = `Your {{.ProductName}} account is back on {{.UserEmail}}; the change to {{.NewEmail}} was undone. Every session and access key was signed out, every SSH key was revoked, and Google or GitHub sign-ins linked through {{.NewEmail}} were removed.{{if .SecondStepRemoved}} The two-step sign-in set up since the change was removed; turn it on again after you sign in.{{end}}
+const studioEmailRevertedText = `Your {{.ProductName}} account is back on {{.UserEmail}}; the change to {{.NewEmail}} was undone. Every session and access key was signed out, every SSH key was revoked, and Google or GitHub sign-ins linked through {{.NewEmail}} were removed.{{if .SecondStepRemoved}} The two-step sign-in set up since the change was removed; turn it on again after you sign in.{{end}}{{if .Revoked}} Also revoked: {{range $i, $item := .Revoked}}{{if $i}}, {{end}}{{$item}}{{end}}.{{end}}
 
 Choose a new password at {{.LinkURL}} before you sign in again.
+
+If a two-step sign-in you do not recognise asks for a code when you sign in, contact support to have it removed.
 `
 
 // prepareStudioAccountMail checks the recipient, the other address when one is

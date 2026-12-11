@@ -189,10 +189,6 @@ func (h *StudioAccountHandler) ConfirmEmailChange(w http.ResponseWriter, r *http
 	}
 	h.audit(r, user.ID, auditActionEmailChange, addressDetails(change))
 	h.mailer.AddressChanged(user.ID, change.OldEmail, change.NewEmail, revertToken)
-	if _, err := auth.EndCredentials(r.Context(), h.auth.tokenStore, user.ID, auth.CredentialSweep{}); err != nil {
-		writeSweepFailure(w, "address changed", user.ID, err)
-		return
-	}
 	h.startFreshSession(w, r, user, map[string]any{statusKey: "changed", "email": change.NewEmail})
 }
 
@@ -226,18 +222,16 @@ func (h *StudioAccountHandler) RevertEmailChange(w http.ResponseWriter, r *http.
 		}
 	}
 	h.audit(r, change.UserID, auditActionEmailRevert, revertDetails(undone))
-	h.mailer.Reverted(change.UserID, change.OldEmail, change.NewEmail, undone.SecondStepRemoved)
-	if _, err := auth.EndCredentials(r.Context(), h.auth.tokenStore, change.UserID, auth.CredentialSweep{AccessKeys: true}); err != nil {
-		writeSweepFailure(w, "address restored", change.UserID, err)
-		return
-	}
+	h.mailer.Reverted(change.UserID, undone)
 	writeJSON(w, map[string]string{statusKey: "reverted"})
 }
 
 // revertDetails names both addresses and what the undo took, for the audit row only.
 func revertDetails(undone *domain.StudioEmailRevert) string {
 	details, err := json.Marshal(map[string]any{"oldEmail": undone.Change.OldEmail, jsonNewEmail: undone.Change.NewEmail,
-		"sshKeysRevoked": undone.SSHKeysRevoked, "secondStepRemoved": undone.SecondStepRemoved})
+		"tokensEnded": undone.TokensEnded, "sshKeysRevoked": undone.SSHKeysRevoked, "serviceAccountKeysRevoked": undone.ServiceAccountKeysRevoked,
+		"storageKeysRevoked": undone.StorageKeysRevoked, "deployTokensRevoked": undone.DeployTokensRevoked,
+		"invitesDropped": undone.InvitesDropped, "secondStepRemoved": undone.SecondStepRemoved})
 	if err != nil {
 		return ""
 	}

@@ -357,3 +357,129 @@ func TestStudioEmailChange_RevertDropsASecondStepSetUpSinceTheRequest(t *testing
 		t.Fatalf("the owner's own second step was removed: %+v, %d rows", undone, p.secondStepRows("mail-b"))
 	}
 }
+
+// file inserts a row as is, foreign keys unchecked: these tests are about
+// which rows the undo takes, not about the parents those rows hang from.
+func (p emailChangeProbe) file(query string, args ...any) {
+	p.t.Helper()
+	ctx := context.Background()
+	tx, err := p.store.db.BeginTx(ctx, nil)
+	p.must(err)
+	defer func() { _ = tx.Rollback() }()
+	_, err = tx.ExecContext(ctx, `SET LOCAL session_replication_role = replica`)
+	p.must(err)
+	_, err = tx.ExecContext(ctx, query, args...)
+	p.must(err)
+	p.must(tx.Commit())
+}
+
+func (p emailChangeProbe) count(query string, args ...any) int {
+	p.t.Helper()
+	var n int
+	p.must(p.store.db.QueryRowContext(context.Background(), query, args...).Scan(&n))
+	return n
+}
+
+// keysMadeBy files one of each key and token userID can make for others to use.
+func (p emailChangeProbe) keysMadeBy(userID string, at time.Time) {
+	p.t.Helper()
+	p.file(`INSERT INTO service_account_keys (key_id, service_account_id, secret_hash, hash_alg, expires_at, created_by, created_at)
+		VALUES ($1, 'sa-x', 'h', 'argon2id', $3, $2, $4)`, "EXSK-"+userID, userID, at.Add(24*time.Hour), at)
+	p.file(`INSERT INTO storage_s3_keys (id, project_id, name, access_key_id, can_read, can_write, can_delete, created_by, created_at)
+		VALUES ($1, 'proj-x', 'k', $1, true, true, true, $2, $3)`, "s3-"+userID, userID, at)
+	p.file(`INSERT INTO site_deploy_tokens (id, site_id, project_id, name, token_hash, token_prefix, created_by, created_at, expires_at, container_id)
+		VALUES ($1, 'site-x', 'proj-x', 't', $1, 'p', $2, $3, $4, 'proj-x')`, "deploy-"+userID, userID, at, at.Add(24*time.Hour))
+}
+
+func (p emailChangeProbe) liveKeysMadeBy(userID string) int {
+	return p.count(`SELECT (SELECT count(*) FROM service_account_keys WHERE created_by = $1 AND status = 'active')
+		+ (SELECT count(*) FROM storage_s3_keys WHERE created_by = $1)
+		+ (SELECT count(*) FROM site_deploy_tokens WHERE created_by = $1)`, userID)
+}
+
+// Keys and tokens the account made act without a session, so the undo takes
+// every one of them, older ones included: the mover may have made them before
+// asking for the change.
+func TestStudioEmailChange_RevertRevokesEveryKeyTheAccountMade(t *testing.T) {
+	p := newEmailChangeProbe(t)
+	p.keysMadeBy("mail-a", p.now.Add(-time.Hour))
+	p.keysMadeBy("mail-b", p.now.Add(-time.Hour))
+	undone := p.confirmAndUndo("mail-a")
+	if p.liveKeysMadeBy("mail-a") != 0 || undone.ServiceAccountKeysRevoked != 1 || undone.StorageKeysRevoked != 1 || undone.DeployTokensRevoked != 1 {
+		t.Fatalf("keys left working after the undo: %d live, %+v", p.liveKeysMadeBy("mail-a"), undone)
+	}
+	if p.liveKeysMadeBy("mail-b") != 3 {
+		t.Fatal("another account's keys were taken")
+	}
+}
+
+func (p emailChangeProbe) invite(userID, invitee string, at time.Time) {
+	p.t.Helper()
+	p.file(`INSERT INTO pending_invites (org_id, email, role, invited_by, token_hash, expires_at, created_at) VALUES ('org-x', $2, 'admin', $1, $2, $3, $4)`,
+		userID, invitee, at.Add(24*time.Hour), at)
+	p.file(`INSERT INTO email_invites (org_id, inviter_user_id, invitee_email, role, token_hash, expires_at, created_at) VALUES ('org-x', $1, $2, 'admin', $2, $3, $4)`,
+		userID, invitee, at.Add(24*time.Hour), at)
+}
+
+func (p emailChangeProbe) openInvites(invitee string) int {
+	return p.count(`SELECT (SELECT count(*) FROM pending_invites WHERE email = $1) + (SELECT count(*) FROM email_invites WHERE invitee_email = $1 AND consumed_at IS NULL)`, invitee)
+}
+
+// An invite sent since the request may bring the mover back as a member of its
+// own; the owner's earlier invites stay.
+func TestStudioEmailChange_RevertDropsInvitesSentSinceTheRequest(t *testing.T) {
+	p := newEmailChangeProbe(t)
+	p.invite("mail-a", "colleague@example.test", p.now.Add(-time.Hour))
+	p.invite("mail-a", "thief-again@example.test", p.now.Add(time.Minute))
+	p.invite("mail-b", "friend@example.test", p.now.Add(time.Minute))
+	undone := p.confirmAndUndo("mail-a")
+	if p.openInvites("thief-again@example.test") != 0 || undone.InvitesDropped != 2 {
+		t.Fatalf("the mover's invite survived the undo: %d open, %+v", p.openInvites("thief-again@example.test"), undone)
+	}
+	if p.openInvites("colleague@example.test") != 2 || p.openInvites("friend@example.test") != 2 {
+		t.Fatal("an older or another account's invite was dropped")
+	}
+}
+
+// Every session and access token goes in the same transaction that moves the
+// address back, so no request authenticates with one once the undo is committed.
+func TestStudioEmailChange_RevertEndsEveryTokenInTheSameCommit(t *testing.T) {
+	p := newEmailChangeProbe(t)
+	ctx := context.Background()
+	p.ask("mail-a", "mail-a-moved@example.test", "hash-a")
+	_, err := p.store.ConfirmStudioEmailChange(ctx, "mail-a", "hash-a", "revert-a", p.now)
+	p.must(err)
+	// What the mover signs in with and mints once the address is theirs.
+	for _, token := range []struct{ hash, user, scopes string }{{"sess-a", "mail-a", "session"}, {"pat-a", "mail-a", "read,write"}, {"sess-b", "mail-b", "session"}} {
+		p.must(p.store.CreateToken(ctx, &domain.AccessToken{TokenHash: token.hash, TokenPrefix: "x", UserID: token.user, Name: "t", Scopes: token.scopes}))
+	}
+	undone, err := p.store.RevertStudioEmailChange(ctx, "revert-a", "unusable", p.now.Add(time.Hour))
+	p.must(err)
+	left := p.count(`SELECT count(*) FROM access_tokens WHERE user_id = 'mail-a'`)
+	if left != 0 || undone.TokensEnded != 2 {
+		t.Fatalf("%d tokens left after the undo committed, %+v", left, undone)
+	}
+	if p.count(`SELECT count(*) FROM access_tokens WHERE user_id = 'mail-b'`) != 1 {
+		t.Fatal("another account's session ended")
+	}
+}
+
+// Confirming ends every session of the account in the commit that moves the
+// address; access tokens stay, as they did not sign in with the address.
+func TestStudioEmailChange_ConfirmEndsEverySessionInTheSameCommit(t *testing.T) {
+	p := newEmailChangeProbe(t)
+	ctx := context.Background()
+	for _, token := range []struct{ hash, user, scopes string }{{"sess-a", "mail-a", "session"}, {"sess-a2", "mail-a", "read, session"}, {"pat-a", "mail-a", "read,write"}, {"sess-b", "mail-b", "session"}} {
+		p.must(p.store.CreateToken(ctx, &domain.AccessToken{TokenHash: token.hash, TokenPrefix: "x", UserID: token.user, Name: "t", Scopes: token.scopes}))
+	}
+	p.ask("mail-a", "mail-a-moved@example.test", "hash-a")
+	_, err := p.store.ConfirmStudioEmailChange(ctx, "mail-a", "hash-a", "revert-a", p.now)
+	p.must(err)
+	left := p.count(`SELECT count(*) FROM access_tokens WHERE user_id = 'mail-a'`)
+	if left != 1 {
+		t.Fatalf("want only the access token left after the confirm committed, have %d tokens", left)
+	}
+	if p.count(`SELECT count(*) FROM access_tokens WHERE token_hash = 'pat-a'`) != 1 || p.count(`SELECT count(*) FROM access_tokens WHERE user_id = 'mail-b'`) != 1 {
+		t.Fatal("the confirm ended an access token or another account's session")
+	}
+}

@@ -70,7 +70,7 @@ func TestBuildStudioEmailChangedEmail_CarriesTheRevertLink(t *testing.T) {
 		t.Fatalf("tags %v", msg.Tags)
 	}
 	bodiesContain(t, msg, studioOld, studioNew, studioRevert, "72 hours", "every SSH key",
-		"Google or GitHub sign-ins linked through "+studioNew+" are removed", "two-step sign-in set up since the change was asked for")
+		"Google or GitHub sign-ins linked through "+studioNew+" are removed", "two-step sign-in set up since then")
 	for _, body := range []string{msg.HTMLBody, msg.TextBody} {
 		if strings.Contains(body, "stay linked") {
 			t.Fatalf("the mail says linked sign-ins survive the undo:\n%s", body)
@@ -88,7 +88,7 @@ func TestBuildStudioEmailRevertedEmail_SaysToSetANewPassword(t *testing.T) {
 	}
 	bodiesContain(t, msg, studioOld, studioNew, "new password", "https://studio.example.test/forgot-password", "every SSH key was revoked")
 	for _, body := range []string{msg.HTMLBody, msg.TextBody} {
-		if strings.Contains(body, "two-step") {
+		if strings.Contains(body, "two-step sign-in set up since the change was removed") {
 			t.Fatalf("no second step was removed, yet the mail says one was:\n%s", body)
 		}
 	}
@@ -123,4 +123,29 @@ func TestStudioAccountMail_RefusesABadAddressOrLink(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
+}
+
+func TestBuildStudioEmailRevertedEmail_ListsWhatWasRevokedAndWhereToTurn(t *testing.T) {
+	msg, err := BuildStudioEmailRevertedEmail(StudioAccountMailData{UserEmail: studioOld, NewEmail: studioNew, LinkURL: "https://studio.example.test/forgot-password",
+		ProductName: studioProduct, Revoked: []string{"2 service account keys", "1 storage key"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bodiesContain(t, msg, "Also revoked: 2 service account keys, 1 storage key.", "contact support")
+	plain, err := BuildStudioEmailRevertedEmail(StudioAccountMailData{UserEmail: studioOld, NewEmail: studioNew, LinkURL: "https://studio.example.test/forgot-password", ProductName: studioProduct})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bodiesContain(t, plain, "contact support")
+	if strings.Contains(plain.TextBody, "Also revoked") {
+		t.Fatalf("nothing else was revoked, yet the mail lists some:\n%s", plain.TextBody)
+	}
+}
+
+func TestBuildStudioEmailChangedEmail_SaysTheUndoTakesKeysAndInvites(t *testing.T) {
+	msg, err := BuildStudioEmailChangedEmail(StudioAccountMailData{UserEmail: studioOld, NewEmail: studioNew, LinkURL: studioRevert, ProductName: studioProduct, ExpiresHours: 72})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bodiesContain(t, msg, "every key and deploy token the account made", "invites sent since")
 }
