@@ -16,6 +16,8 @@ type StudioAccountMailData struct {
 	ExpiresHours int
 	ProductName  string
 	IPAddress    string
+	// SecondStepRemoved says an undo removed a two-step sign-in set up since the change.
+	SecondStepRemoved bool
 }
 
 var errStudioAccountMail = errors.New("studio account mail needs plain addresses and an http(s) link")
@@ -62,24 +64,24 @@ Nothing changed. If this was not you, ignore this message.
 `
 
 const studioEmailChangedHTML = studioAccountHTMLOpen + `<p>The address of your {{.ProductName}} account was changed from {{.UserEmail}} to {{.NewEmail}}. Mail about the account now goes there.</p>
-<p>If this was not you, <a href="{{.LinkURL}}">undo the change</a> within {{.ExpiresHours}} hours. Undoing it moves the account back to this address, signs out every session and access key, and asks for a new password.</p>
+<p>If this was not you, <a href="{{.LinkURL}}">undo the change</a> within {{.ExpiresHours}} hours. Undoing it moves the account back to this address, signs out every session and access key, revokes every SSH key, removes any two-step sign-in set up since the change was asked for, and asks for a new password.</p>
 <p style="font-size:12px;word-break:break-all;">{{.LinkURL}}</p>
-<p>Google or GitHub sign-ins linked to the account stay linked.</p>
+<p>Google or GitHub sign-ins linked through {{.NewEmail}} are removed by the undo; ones linked before the change stay.</p>
 ` + studioAccountHTMLClose
 
 const studioEmailChangedText = `The address of your {{.ProductName}} account was changed from {{.UserEmail}} to {{.NewEmail}}. Mail about the account now goes there.
 
-If this was not you, undo the change within {{.ExpiresHours}} hours. Undoing it moves the account back to this address, signs out every session and access key, and asks for a new password:
+If this was not you, undo the change within {{.ExpiresHours}} hours. Undoing it moves the account back to this address, signs out every session and access key, revokes every SSH key, removes any two-step sign-in set up since the change was asked for, and asks for a new password:
 {{.LinkURL}}
 
-Google or GitHub sign-ins linked to the account stay linked.
+Google or GitHub sign-ins linked through {{.NewEmail}} are removed by the undo; ones linked before the change stay.
 `
 
-const studioEmailRevertedHTML = studioAccountHTMLOpen + `<p>Your {{.ProductName}} account is back on {{.UserEmail}}; the change to {{.NewEmail}} was undone. Every session and access key was signed out.</p>
+const studioEmailRevertedHTML = studioAccountHTMLOpen + `<p>Your {{.ProductName}} account is back on {{.UserEmail}}; the change to {{.NewEmail}} was undone. Every session and access key was signed out, every SSH key was revoked, and Google or GitHub sign-ins linked through {{.NewEmail}} were removed.{{if .SecondStepRemoved}} The two-step sign-in set up since the change was removed; turn it on again after you sign in.{{end}}</p>
 <p>Choose a new password at <a href="{{.LinkURL}}">{{.LinkURL}}</a> before you sign in again.</p>
 ` + studioAccountHTMLClose
 
-const studioEmailRevertedText = `Your {{.ProductName}} account is back on {{.UserEmail}}; the change to {{.NewEmail}} was undone. Every session and access key was signed out.
+const studioEmailRevertedText = `Your {{.ProductName}} account is back on {{.UserEmail}}; the change to {{.NewEmail}} was undone. Every session and access key was signed out, every SSH key was revoked, and Google or GitHub sign-ins linked through {{.NewEmail}} were removed.{{if .SecondStepRemoved}} The two-step sign-in set up since the change was removed; turn it on again after you sign in.{{end}}
 
 Choose a new password at {{.LinkURL}} before you sign in again.
 `

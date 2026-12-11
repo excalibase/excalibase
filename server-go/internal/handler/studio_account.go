@@ -38,10 +38,17 @@ type emailPolicy interface {
 	CheckEmail(ctx context.Context, address string) error
 }
 
+// accountFreshAuth proves the person again, and forgets the sealed secret of a
+// second step an undo removed.
+type accountFreshAuth interface {
+	freshAuth
+	ForgetSecret(userID string) error
+}
+
 // StudioAccountHandler serves a signed-in person's own password and address changes.
 type StudioAccountHandler struct {
 	auth    *AuthHandler
-	fresh   freshAuth
+	fresh   accountFreshAuth
 	changes storage.StudioEmailChangeStore
 	mailer  *StudioAccountMailer
 	policy  emailPolicy
@@ -65,7 +72,7 @@ func orPass(limit func(http.Handler) http.Handler) func(http.Handler) http.Handl
 	return limit
 }
 
-func NewStudioAccountHandler(authH *AuthHandler, fresh freshAuth, changes storage.StudioEmailChangeStore, mailer *StudioAccountMailer) *StudioAccountHandler {
+func NewStudioAccountHandler(authH *AuthHandler, fresh accountFreshAuth, changes storage.StudioEmailChangeStore, mailer *StudioAccountMailer) *StudioAccountHandler {
 	return &StudioAccountHandler{auth: authH, fresh: fresh, changes: changes, mailer: mailer, now: time.Now}
 }
 

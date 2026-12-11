@@ -3,6 +3,7 @@ package handler
 import (
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"strings"
 
@@ -213,18 +214,34 @@ func (h *StudioAccountHandler) RevertEmailChange(w http.ResponseWriter, r *http.
 		studioAccountFailure(w, stepHashPassword, "", err)
 		return
 	}
-	change, err := h.changes.RevertStudioEmailChange(r.Context(), hashToken(token), unusable, h.now())
+	undone, err := h.changes.RevertStudioEmailChange(r.Context(), hashToken(token), unusable, h.now())
 	if err != nil {
 		writeEmailChangeError(w, "", err)
 		return
 	}
-	h.audit(r, change.UserID, auditActionEmailRevert, addressDetails(change))
-	h.mailer.Reverted(change.UserID, change.OldEmail, change.NewEmail)
+	change := &undone.Change
+	if undone.SecondStepRemoved {
+		if err := h.fresh.ForgetSecret(change.UserID); err != nil {
+			log.Printf("ERROR: forget the removed second step's secret for %s: %v", safeLog(change.UserID), err)
+		}
+	}
+	h.audit(r, change.UserID, auditActionEmailRevert, revertDetails(undone))
+	h.mailer.Reverted(change.UserID, change.OldEmail, change.NewEmail, undone.SecondStepRemoved)
 	if _, err := auth.EndCredentials(r.Context(), h.auth.tokenStore, change.UserID, auth.CredentialSweep{AccessKeys: true}); err != nil {
 		writeSweepFailure(w, "address restored", change.UserID, err)
 		return
 	}
 	writeJSON(w, map[string]string{statusKey: "reverted"})
+}
+
+// revertDetails names both addresses and what the undo took, for the audit row only.
+func revertDetails(undone *domain.StudioEmailRevert) string {
+	details, err := json.Marshal(map[string]any{"oldEmail": undone.Change.OldEmail, jsonNewEmail: undone.Change.NewEmail,
+		"sshKeysRevoked": undone.SSHKeysRevoked, "secondStepRemoved": undone.SecondStepRemoved})
+	if err != nil {
+		return ""
+	}
+	return string(details)
 }
 
 // addressDetails names both addresses for the audit row, and nowhere else.
