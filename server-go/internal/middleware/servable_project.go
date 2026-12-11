@@ -34,21 +34,27 @@ func RequireServableProject(instances storage.InstanceStore, owners ...*orgguard
 				next.ServeHTTP(w, r)
 				return
 			}
-			inst, err := findProject(r.Context(), instances, projectID)
-			if err != nil {
-				refuseUnread(w)
-				return
-			}
-			if inst == nil || domain.IsNotServable(inst.Status) {
-				http.Error(w, errBodyProjectNotFound, http.StatusNotFound)
-				return
-			}
-			if refuseSuspendedServing(w, r, projectID, owners) {
+			if refuseUnservable(w, r, instances, projectID) || refuseSuspendedServing(w, r, projectID, owners) {
 				return
 			}
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+// refuseUnservable answers for a project that is absent or not servable (404),
+// or that could not be read (retryable 503).
+func refuseUnservable(w http.ResponseWriter, r *http.Request, instances storage.InstanceStore, projectID string) bool {
+	inst, err := findProject(r.Context(), instances, projectID)
+	if err != nil {
+		refuseUnread(w)
+		return true
+	}
+	if inst == nil || domain.IsNotServable(inst.Status) {
+		http.Error(w, errBodyProjectNotFound, http.StatusNotFound)
+		return true
+	}
+	return false
 }
 
 // refuseSuspendedServing answers for a project whose owner is suspended, so its
