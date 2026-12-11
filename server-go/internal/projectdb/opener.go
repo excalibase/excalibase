@@ -12,7 +12,9 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -418,6 +420,18 @@ func (o *Opener) CachedPools() int {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	return len(o.pools)
+}
+
+// HeldProjects lists the projects this process holds a pool for.
+func (o *Opener) HeldProjects() []string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	held := map[string]bool{}
+	for key := range o.pools {
+		projectID, _, _ := strings.Cut(key, "#")
+		held[projectID] = true
+	}
+	return slices.Sorted(maps.Keys(held))
 }
 
 // Evict closes and drops a project's pool. Called when the project stops

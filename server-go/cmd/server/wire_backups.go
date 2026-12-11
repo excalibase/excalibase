@@ -47,9 +47,9 @@ func wireRestoreOrchestrator(cfg config.AppConfig, sqlStore storage.PlatformStor
 		// A copy takes its organisation's slot when it is submitted.
 		Slots: slots,
 	})
-	orchestrator.SetOrgGuard(newOrgGuard(store, sqlStore))
+	orchestrator.SetOrgGuard(newOrgGuard(cfg.ProvisioningReplicas, store, sqlStore))
 	backupSvc := deps.backupHandler.Service()
-	backupSvc.SetOrgGuard(newOrgGuard(store, sqlStore))
+	backupSvc.SetOrgGuard(newOrgGuard(cfg.ProvisioningReplicas, store, sqlStore))
 	// Wrap the existing synchronous adapter.Restore as a single
 	// orchestrator step. K8s mode keeps its CNPG flow untouched
 	// (BackupService dispatches to K8sBackupAdapter); Docker mode

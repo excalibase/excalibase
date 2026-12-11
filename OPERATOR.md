@@ -370,17 +370,10 @@ its way out.
 
 ### Function invocation while a project is being deleted
 
-Invoking a function of a project under teardown answers `409`. The check sits
-where the handler already resolves the project (the per-project runtime
-lookup), so a warm project is still served without reading the platform
-database, and an unknown project id on the public route is answered by the
-function lookup without reaching the database at all.
-
-Claiming a project for deletion drops its cached runtime client on the
-replica that ran the `DELETE`, so that replica refuses the next invocation
-immediately. **Another replica keeps serving until its own cached runtime
-client is dropped** — in practice until the namespace goes, which the
-teardown waits for, so the window closes before the project's resources do.
+Invoking a function of a project under teardown answers `409`. Claiming a
+project for deletion drops its cached runtime client on the replica that ran
+the `DELETE`; with two or more replicas every invocation also reads the
+project's row, so the others refuse the next one too.
 On a single shared runtime (docker / self-hosted), where clients are not
 per-project, invocation is not refused this way; the project's functions stop
 resolving when its record is removed at the end of the teardown.
@@ -908,12 +901,57 @@ unauthenticated routes, the per-user mail sends, the vault lifecycle calls and
 the token and organization creates. One statement per hit. When the database
 cannot be read these refuse (503 with `Retry-After`) rather than let requests
 through; sign-in, which needs the database anyway, fails the same way. The
-leading replica deletes ended windows every five minutes. A refusal says in `Retry-After` how many seconds are left of the window. The anonymous status reads (`/api/auth/setup-status`, `/api/setup/status`) have a bucket of their own, 120 a minute per network, so Studio loading a page never spends the 30 a minute that login, register and sign-in share. Cost limits stay per
+leading replica deletes ended windows every five minutes. A refusal says in `Retry-After` how many seconds are left of the window. The anonymous status reads (`/api/auth/setup-status`, `/api/setup/status`) have a bucket of their own, 120 a minute per network, so Studio loading a page never spends the 30 a minute that login, register and sign-in share. Limits that protect the platform's capacity or other customers are divided
+between the replicas (`PROVISIONING_REPLICAS`, set by the chart): function calls
+per project (100 a second), and scheduled functions running at once, per project
+and in all. A limit smaller than the replica count stays 1 on each, and a rolling
+upgrade adds one pod's share while it runs. Cost limits stay per
 replica, so two replicas allow twice their number: the authenticated per-user
 limit, the data-plane limit, the trust-card and metrics-scrape limits, the
 registry token calls, the site webhook and domain limits, and the email
 provider send rate (halve `SendsPerSecond` per replica to stay under a
 provider quota).
+
+With one replica a suspension check is cached for 5 seconds, and the suspending
+call clears it. With two or more a check of a public file, end-user storage call,
+function call or project write trusts a read for one second only, because another
+pod's suspension clears nothing here: the checks of one project in that second, and
+those that arrive while its read is under way, share one read of the project row
+and one of its org (by id, not the whole suspension list). A check stops waiting
+when its request ends. When the database cannot be read, both
+answer from the project's last check for 5 seconds and then refuse (503); the
+suspension list alone, if only it fails, is trusted for one minute. A public file or
+end-user storage call whose project cannot be read at all answers 503 with
+`Retry-After`, never a 404 a browser or CDN could keep. A pod also
+closes its connections to a project another pod paused or is deleting within 10
+seconds, and one table import per project loads at a time across replicas (the
+lock is taken once the upload is on disk; one replica takes none).
+
+Each pod also counts the pods alive from `replica_heartbeats` every 30 seconds
+(alive: checked in within 90 seconds). While more are alive than
+`PROVISIONING_REPLICAS` says, after `kubectl scale` or an autoscaler, its
+suspension checks and stopped-project sweep act as from two replicas up; when
+that lasts 5 minutes it logs `ERROR: replica count`, because function and import
+limits still follow the configured count. Set `PROVISIONING_REPLICAS` to the real
+count.
+
+Still per pod, and harmless twice: two table imports at once per pod (its memory),
+the function cold-start replay above, the banner (15 seconds), the db- id lookup
+(30 seconds), and the token-signing keys functions trust (30 seconds, five minutes
+while the vault cannot be read; the same with one replica).
+
+From two replicas up a stop takes at most 65 seconds: 5 draining, up to 30
+(`SHUTDOWN_TIMEOUT`) for requests under way, up to 30 for background work, then
+the process ends whatever is left. The AIO chart's grace period is 75 seconds
+from two replicas up; raise it with `SHUTDOWN_TIMEOUT`. One replica, and so every
+single host, waits for its background work as before.
+
+The last 30 seconds end scheduled backups too. A scheduled window is tried once:
+one cut is not retried, and the next window runs as usual. Provisioning on
+Kubernetes only starts a backup (a CloudNativePG `Backup`, or a Job for MySQL),
+so one that has started runs on and is listed with its own result; only a window
+whose backup was not started yet is skipped. A single host writes the backup
+itself, and is never cut.
 
 Each replica keeps its own pool-pressure alert (`platform.db_pool/<pod>`) and
 checks in every 30 seconds through the readiness connection, a pool of one
@@ -923,6 +961,38 @@ restarts after exhausting its pool does not leave the alert open, while a pod
 whose pool stays full keeps its alert. The alert of the releases before this
 one (`platform.db_pool`, no pod) is resolved once it is 10 minutes old; an old
 pod still running during a rollout may raise it again until it is replaced.
+
+### Before two replicas: take provisioning off the `/data` volume
+
+Two replicas need `provisioning.persistence.enabled=false`. Do it as a change of its
+own, at one replica. What `/data` (`STORAGE_PATH`) may hold on a Kubernetes install:
+
+| On `/data` | Written by | Once persistence is off | Lost with the volume |
+|---|---|---|---|
+| `projects/<id>/migrations/` | releases before 1.9 | table `migration_history_records`, imported at every boot since 1.9 | nothing |
+| `quarantine/migrations/` | 1.9 and later, at boot | nowhere | migration files that held no readable record; this is their only copy |
+| `parameter-groups/` | releases before 1.9 | table `parameter_groups`, **not imported** | every group not recreated since 1.9 |
+| `functions/` | `deploymentMode` other than `cloud`; on `cloud`, only releases before functions moved to Postgres | `cloud`: the platform database. Otherwise **still `/data`** | not `cloud`: **all function source**. The chart refuses two replicas there |
+| `snapshots/` | releases before 1.9 | nowhere; exports stream to the caller | old exports, which no route serves any more. They are customers' data |
+| `projects/<id>/backups/` | early releases | the object store and the operators | nothing that is read |
+| `alerts-history.json`, `projects/<id>/metrics-history.json` | early releases | tables of the platform database, not imported | old alerts and charts nothing shows |
+| `unseal.key`, `vault.bolt` | only the Docker provisioner; `vault.bolt` early releases | Secret `platform-bootstrap` or KMS, and the platform database | nothing on Kubernetes, but keep a copy if either is there |
+
+The DocumentDB export spool is a volume of its own, and the app build spool becomes
+one volume per pod at two replicas: the claim `provisioning-app-build-spool` goes, and
+holds only images waiting to be pushed, so let running publishes finish first.
+
+1. Deploy the chart release that keeps the claim, and see that it does:
+   `kubectl -n <namespace> get pvc provisioning-data -o jsonpath='{.metadata.annotations.helm\.sh/resource-policy}'`
+   must print `keep`. Helm reads it from the cluster, so on an older chart
+   `kubectl -n <namespace> annotate pvc provisioning-data helm.sh/resource-policy=keep` does the same.
+   **Without it the next step deletes the claim, and on a `Delete` reclaim policy the volume.**
+2. List what is there: `kubectl -n <namespace> exec deploy/provisioning -- find /data -type f`.
+   Anything in `quarantine/`, `parameter-groups/` or `functions/`, or not in the table: decide about it first.
+3. Set `provisioning.persistence.enabled=false` and deploy. The claim stays, unused.
+   To go back, set it to `true`: Helm takes the same claim up again.
+4. Once somebody has checked that nothing on it is needed, delete the claim by hand:
+   `kubectl -n <namespace> delete pvc provisioning-data`. Only this step cannot be undone.
 
 ### Platform database pool sizing
 

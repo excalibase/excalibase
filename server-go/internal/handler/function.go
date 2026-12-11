@@ -332,11 +332,16 @@ func (h *FunctionHandler) runtimeClientFor(ctx context.Context, projectID string
 	}
 	// Serving, not only starting: a client cached before the suspension, and
 	// the shared runtime of a single host, would otherwise keep running a
-	// suspended owner's functions (EXC-845). The guard answers from a short cache.
-	if err := h.orgGuard.CheckServingUnlessAdmin(ctx, projectID); err != nil {
+	// suspended owner's functions (EXC-845).
+	running, err := h.orgGuard.CheckRunning(ctx, projectID)
+	if err != nil {
 		return nil, err
 	}
 	h.clientMu.Lock()
+	if !running {
+		// Torn down by another pod (EXC-916): the cold path below reads the row and refuses.
+		delete(h.clients, projectID)
+	}
 	if c, ok := h.clients[projectID]; ok {
 		h.clientMu.Unlock()
 		return c, nil
@@ -399,18 +404,6 @@ func (h *FunctionHandler) newProjectClient(projectID, namespace string) *edgefn.
 	client := edgefn.NewRuntimeClient(h.runtimeURL(namespace), edgefn.DeriveRuntimeSecret(h.runtimeSecret, projectID))
 	client.SetRetryBudget(h.runtimeWait.retry)
 	return client
-}
-
-// ProjectDeleting is how the provisioning service tells this replica a
-// project has been claimed for teardown. It drops the project's cached
-// runtime client, so the next invocation takes the cold path — which reads
-// the project's row and refuses it. Nothing is added to the invoke path for
-// the common case: a warm project is served with no platform-database read
-// at all, exactly as before.
-func (h *FunctionHandler) ProjectDeleting(projectID string) {
-	h.clientMu.Lock()
-	defer h.clientMu.Unlock()
-	delete(h.clients, projectID)
 }
 
 // tierFor looks up the project's tier from the instance store. Falls back to

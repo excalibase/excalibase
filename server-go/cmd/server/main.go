@@ -247,9 +247,7 @@ func runServer(cfg config.AppConfig) {
 		cfg: cfg, store: store, sqlStore: sqlStore, factory: factory, k8sClient: k8sClient, vc: vc,
 		dockerClientRef: dockerClientRef, migrationHistory: migrationHistory,
 	})
-	// Function invocation caches "is this project live" for a few seconds so
-	// it does not read the platform database per request; this tells it the
-	// moment a project is claimed for teardown.
+	// Function invocation keeps a runtime client per project; a teardown drops it at once.
 	provSvc.AddDeletionObserver(fnHandler)
 	provSvc.SetStorageBudget(storageBudget)
 	wireReplicaBuilder(cfg, provSvc, k8sClient)
@@ -309,7 +307,7 @@ func runServer(cfg config.AppConfig) {
 		provSvc.SetPublicEndpointReconciler(withReadAddress)
 		wireDBIsolation(cfg, deps, sqlStore, dbEndpointSvc, withReadAddress)
 		wireDBIPv6(cfg, sqlStore, dbEndpointSvc)
-		deps.suspensions.AddServingSteps(service.NewSuspendedEndpoints(store, withReadAddress, newOrgGuard(store, sqlStore), lifecycleClaimer))
+		deps.suspensions.AddServingSteps(service.NewSuspendedEndpoints(store, withReadAddress, newOrgGuard(cfg.ProvisioningReplicas, store, sqlStore), lifecycleClaimer))
 	}
 	if singleHostEndpoints := buildSingleHostEndpoints(cfg, store, dockerClientRef); singleHostEndpoints != nil {
 		deps.provHandler.SetDBEndpointService(singleHostEndpoints)
@@ -318,7 +316,7 @@ func runServer(cfg config.AppConfig) {
 		deps.dbReadAddressHandler.SetAPI(singleHostEndpoints)
 		// The host publishes the port when it creates the container, so a
 		// suspension stops the container to close it, as it withdraws the Service on Kubernetes.
-		deps.suspensions.AddServingSteps(service.NewSuspendedEndpoints(store, singleHostEndpoints, newOrgGuard(store, sqlStore), lifecycleClaimer))
+		deps.suspensions.AddServingSteps(service.NewSuspendedEndpoints(store, singleHostEndpoints, newOrgGuard(cfg.ProvisioningReplicas, store, sqlStore), lifecycleClaimer))
 	}
 
 	suspensionCatchUp := newSuspensionCatchUp(deps.suspensions)
@@ -388,13 +386,15 @@ func runServer(cfg config.AppConfig) {
 		}
 		pauseSvc.AddStatusObserver(projectDB)
 		pauseSvc.AddStatusObserver(deps.schemaHandler)
-		pauseSvc.SetOrgGuard(newOrgGuard(store, sqlStore))
+		pauseSvc.SetOrgGuard(newOrgGuard(cfg.ProvisioningReplicas, store, sqlStore))
 		pauseSvc.SetFeatures(cfg.Features())
 		deps.provHandler.SetPauseService(pauseSvc)
 		deps.provHandler.SetInstanceStore(store)
 		// DELETE stops a project with the same pause before its grace period.
 		provSvc.SetDeletionPauser(pauseSvc)
 	}
+	replicas := startReplicaWatch(cfg.ProvisioningReplicas, sqlStore)
+	defer startStoppedProjectSweep(cfg, replicas.many, store, projectDB, deps.schemaHandler)()
 	defer startDeletionSweeper(cfg, sqlStore, provSvc, deps.backupHandler.Service(), deps.accountDelete.service)()
 	defer startSSHKeySweeper(cfg, sqlStore, deps.emailSender)()
 	defer startSSHTunnelSweeper(cfg, sqlStore, deps.sshBastion.service)()
@@ -785,7 +785,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	appDeploySvc.SetAppDatabases(appDatabases)
 	wireAppLifecycle(appDeploySvc, a.claimer, vc)
 	appDeploySvc.SetProxyGuard(newProxyGuard(cfg, sqlStore))
-	appDeploySvc.SetOrgGuard(newOrgGuard(store, sqlStore))
+	appDeploySvc.SetOrgGuard(newOrgGuard(cfg.ProvisioningReplicas, store, sqlStore))
 	appDeploySvc.SetContainerGate(newTrustGate(cfg, store, sqlStore))
 	wireAppFreeLimits(cfg, appDeploySvc, store, sqlStore, egressCapsOf(cfg, sqlStore))
 	appDeploySvc.SetPlanTiers(service.NewOrgPlanTiers(store, sqlStore))
@@ -892,7 +892,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	authHandler := handler.NewAuthHandler(sqlStore, sqlStore)
 	authHandler.SetAccountFailureCap(cfg.LoginAccountFailureCap)
 	authHandler.SetOrgStore(sqlStore)
-	authHandler.SetOrgGuard(newOrgGuard(store, sqlStore))
+	authHandler.SetOrgGuard(newOrgGuard(cfg.ProvisioningReplicas, store, sqlStore))
 	authHandler.SetAuditLog(sqlStore)
 	studioMFAHandler := handler.NewStudioMFAHandler(sqlStore, vc, authHandler)
 	authHandler.SetStudioMFA(studioMFAHandler)
@@ -925,7 +925,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		// project the platform must not serve must not answer (EXC-401).
 		vaultHandler.SetInstanceStore(store)
 		vaultHandler.SetFeatures(cfg.Features())
-		vaultHandler.SetServingGuard(newOrgGuard(store, sqlStore))
+		vaultHandler.SetServingGuard(newOrgGuard(cfg.ProvisioningReplicas, store, sqlStore))
 		// A human caller's read is bound to the project the path names, which
 		// needs the membership lookup as well as the project row (EXC-418).
 		vaultHandler.SetOrgStore(sqlStore)
@@ -947,7 +947,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	provHandler.SetActivityStore(sqlStore)
 	suspendedOwners := pgstore.NewAdminConsole(sqlStore.DB()).OwnerSuspendedOrgs
 	provHandler.SetSuspendedOrgs(suspendedOwners)
-	provHandler.SetServingGuard(newOrgGuard(store, sqlStore))
+	provHandler.SetServingGuard(newOrgGuard(cfg.ProvisioningReplicas, store, sqlStore))
 	provHandler.SetAuthHookDeny(cfg.ExtraDenyPrefixes())
 	wireProjectCors(sqlStore, provHandler)
 	wireProjectAuthSettings(sqlStore, provHandler)
@@ -997,7 +997,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 				limits: service.NewAppPreviewLimits(service.NewOrgPlanTiers(store, sqlStore), provSvc), database: service.NewPreviewDatabase(provSvc, apppreviews.NewPostgresStore(sqlStore.DB())),
 				gate: newTrustGate(cfg, store, sqlStore), route: appPublicRoute(cfg), origins: projectCorsList(sqlStore),
 				leadership: service.NewLeadership(leaderLock(sqlStore, appPreviewSweepLockID)),
-				standing:   apppreviews.NewProjectStanding(newOrgGuard(store, sqlStore), store, containerFinderOf(sqlStore))}}})
+				standing:   apppreviews.NewProjectStanding(newOrgGuard(cfg.ProvisioningReplicas, store, sqlStore), store, containerFinderOf(sqlStore))}}})
 	adminConsole, suspensions := buildAdminConsole(cfg, sqlStore, appRuntime, appDeploySvc, emailSender, a.provSvc)
 	notices := wireNotices(sqlStore)
 	adminConsole.SetNotices(notices)
@@ -1008,13 +1008,13 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	}
 	// A suspension also takes the account's sites, functions and public database
 	// ports offline (EXC-845); the database endpoint step joins in runServer.
-	servingGuard := newOrgGuard(store, sqlStore)
+	servingGuard := newOrgGuard(cfg.ProvisioningReplicas, store, sqlStore)
 	suspensions.AddServingSteps(service.NewSuspendedSites(sitesSvc, store, servingGuard), service.NewSuspendedWorkloads(appDeploySvc, store, servingGuard))
 	oauthHandler, trustVerify := buildStudioOAuthHandlers(cfg, vc, sqlStore, authHandler)
 	studioMFAHandler.SetAfterSignIn(oauthHandler.AfterSecondStep)
 	return &handlerDeps{
 		stopMetricsHistory:    stopMetricsHistory,
-		orgGuard:              newOrgGuard(store, sqlStore),
+		orgGuard:              newOrgGuard(cfg.ProvisioningReplicas, store, sqlStore),
 		containerFinder:       containerFinderOf(sqlStore),
 		containerReplicas:     containerReplicasOf(sqlStore),
 		containerProjects:     buildContainerProjects(sqlStore, a.provSvc),
@@ -1067,7 +1067,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		trustVerifyHandler:    trustVerify,
 		ssoHandler:            buildSSOProvidersHandler(cfg, vc, sqlStore),
 		svcAcctHandler:        handler.NewServiceAccountHandler(sqlStore, sqlStore, sqlStore),
-		orgHandler:            newOrgHandler(sqlStore, store, provSvc, planChanged),
+		orgHandler:            newOrgHandler(cfg.ProvisioningReplicas, sqlStore, store, provSvc, planChanged),
 		credits:               creditsService,
 		creditsHandler:        newCreditsHandler(cfg, creditsService, sqlStore),
 		planBudgetHandler:     newPlanBudgetHandler(sqlStore),
@@ -1096,7 +1096,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		appDomainHandler:  newAppDomainHandler(appDomainSvc),
 		appNetworkHandler: newAppNetworkHandler(appNetworkSvc),
 		appTemplateHandler: newAppTemplateHandler(appTemplateArgs{
-			sqlStore: sqlStore, projects: store, deployer: appDeploySvc, tiers: provSvc, disks: appDiskLimits,
+			replicas: cfg.ProvisioningReplicas, sqlStore: sqlStore, projects: store, deployer: appDeploySvc, tiers: provSvc, disks: appDiskLimits,
 			budget: a.budget, network: appNetworkSvc, vault: vc, claimer: a.claimer, flags: cfg.Features(),
 			gate: newTrustGate(cfg, store, sqlStore),
 		}),
@@ -1173,7 +1173,7 @@ func startServer(cfg config.AppConfig, r *chi.Mux, deps *handlerDeps) {
 		log.Fatalf("Server failed: %v", err)
 	}
 	log.Printf("Excalibase Go server starting: public (edge) on %s, internal on %s", public.Addr, internal.Addr)
-	plan := shutdownPlan{Grace: cfg.ShutdownTimeout, DrainDelay: cfg.ShutdownDrainDelay, Drain: shutdownDrain(deps.ready, deps.iamShadow), EndStreams: deps.streams.End, Release: releaseDeployClaims(deps.appDeploySvc)}
+	plan := shutdownPlan{Grace: cfg.ShutdownTimeout, DrainDelay: cfg.ShutdownDrainDelay, Drain: shutdownDrain(deps.ready, deps.iamShadow), EndStreams: deps.streams.End, Release: boundedRelease(cfg.ProvisioningReplicas, backgroundStopLimit, os.Exit, releaseDeployClaims(deps.appDeploySvc))}
 	if err := serveUntilStopped(ctx, servers, plan); err != nil {
 		log.Fatalf("Server failed: %v", err)
 	}

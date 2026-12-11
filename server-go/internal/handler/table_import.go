@@ -21,6 +21,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/projectdb"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/excalibase/provisioning-poc/internal/tableimport"
 )
 
@@ -38,7 +39,9 @@ const (
 	importDeadline = 15 * time.Minute
 	// uploadDeadline is how long the whole request body may take to arrive.
 	uploadDeadline = 10 * time.Minute
-	spoolPattern   = "excalibase-import-"
+	// importLockTimeout bounds taking or giving back the project's shared lock.
+	importLockTimeout = 10 * time.Second
+	spoolPattern      = "excalibase-import-"
 	// multipartSlack covers the form's boundaries and the options part.
 	multipartSlack   = 1 << 20
 	maxOptionsBytes  = 256 << 10
@@ -71,7 +74,17 @@ type TableImportHandler struct {
 	// project cannot hold every slot of the replica.
 	mu   sync.Mutex
 	busy map[string]bool
+	// lock is the same claim across replicas; nil with one replica, where the in-process claim is the whole claim.
+	lock func(key int64) storage.LeaderLock
 }
+
+// SetProjectLock makes the one-import-per-project claim hold on every replica.
+func (h *TableImportHandler) SetProjectLock(lock func(key int64) storage.LeaderLock) { h.lock = lock }
+
+func importLockKey(projectID string) int64 { return storage.LockKey("table-import:", projectID) }
+
+// importRunning is the refusal a second import of a project gets.
+const importRunning = "an import into this project is already running; try again when it finishes"
 
 func NewTableImportHandler(target TableLoader, limits ImportLimits, sheets SheetFetcher, audit auditWriter) *TableImportHandler {
 	return &TableImportHandler{target: target, limits: limits, sheets: sheets, audit: audit,
@@ -143,28 +156,57 @@ type previewResponse struct {
 }
 
 // acquire takes a replica slot and the project's own claim, and bounds how
-// long the upload may take to arrive, so a trickled body cannot hold them.
-func (h *TableImportHandler) acquire(w http.ResponseWriter, r *http.Request) bool {
+// long the upload may take to arrive, so a trickled body cannot hold them. It
+// returns what gives them back, nil when the request was refused.
+func (h *TableImportHandler) acquire(w http.ResponseWriter, r *http.Request) func() {
 	projectID := chi.URLParam(r, "projectId")
 	if !h.claimProject(projectID) {
-		httpError(w, "an import into this project is already running; try again when it finishes", http.StatusTooManyRequests)
-		return false
+		httpError(w, importRunning, http.StatusTooManyRequests)
+		return nil
 	}
 	select {
 	case h.slots <- struct{}{}:
 	default:
 		h.releaseProject(projectID)
 		httpError(w, "another import is running; try again in a moment", http.StatusTooManyRequests)
-		return false
+		return nil
 	}
 	// Not every writer supports deadlines (tests' recorders); the edge's own timeout still applies then.
 	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(uploadDeadline))
-	return true
+	return func() {
+		<-h.slots
+		h.releaseProject(projectID)
+	}
 }
 
-func (h *TableImportHandler) release(r *http.Request) {
-	<-h.slots
-	h.releaseProject(chi.URLParam(r, "projectId"))
+// lockAcrossReplicas returns what releases the project's shared lock, nil after
+// answering the request when it is held or cannot be read. It is taken once the
+// file is on disk, so a slow upload never holds the lock or its connection.
+func (h *TableImportHandler) lockAcrossReplicas(w http.ResponseWriter, r *http.Request, projectID string) func() {
+	if h.lock == nil {
+		return func() {
+			// one replica: the in-process claim is the whole claim.
+		}
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), importLockTimeout)
+	defer cancel()
+	lease, got, err := h.lock(importLockKey(projectID)).Acquire(ctx)
+	if err != nil {
+		log.Printf("ERROR: import lock for %s: %v", safeLog(projectID), err)
+		httpError(w, "the import could not start; try again", http.StatusServiceUnavailable)
+		return nil
+	}
+	if !got {
+		httpError(w, importRunning, http.StatusTooManyRequests)
+		return nil
+	}
+	return func() {
+		releaseCtx, stop := context.WithTimeout(context.WithoutCancel(r.Context()), importLockTimeout)
+		defer stop()
+		if err := lease.Release(releaseCtx); err != nil {
+			log.Printf("ERROR: release import lock for %s: %v", safeLog(projectID), err)
+		}
+	}
 }
 
 func (h *TableImportHandler) projectLimits(w http.ResponseWriter, r *http.Request) (tableimport.Limits, bool) {
@@ -180,10 +222,14 @@ func (h *TableImportHandler) projectLimits(w http.ResponseWriter, r *http.Reques
 // Preview answers the first rows with suggested names and types.
 func (h *TableImportHandler) Preview(w http.ResponseWriter, r *http.Request) {
 	lim, ok := h.projectLimits(w, r)
-	if !ok || !h.acquire(w, r) {
+	if !ok {
 		return
 	}
-	defer h.release(r)
+	release := h.acquire(w, r)
+	if release == nil {
+		return
+	}
+	defer release()
 	r.Body = http.MaxBytesReader(w, r.Body, lim.MaxBytes+multipartSlack)
 	opened, settings, _, err := h.openRequest(r, lim, false)
 	if err != nil {
@@ -205,10 +251,14 @@ func (h *TableImportHandler) Preview(w http.ResponseWriter, r *http.Request) {
 // Import validates the chosen options and loads the whole file.
 func (h *TableImportHandler) Import(w http.ResponseWriter, r *http.Request) {
 	lim, ok := h.projectLimits(w, r)
-	if !ok || !h.acquire(w, r) {
+	if !ok {
 		return
 	}
-	defer h.release(r)
+	release := h.acquire(w, r)
+	if release == nil {
+		return
+	}
+	defer release()
 	r.Body = http.MaxBytesReader(w, r.Body, lim.MaxBytes+multipartSlack)
 	opened, _, opts, err := h.openRequest(r, lim, true)
 	if err != nil {
@@ -216,6 +266,11 @@ func (h *TableImportHandler) Import(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer opened.close()
+	unlock := h.lockAcrossReplicas(w, r, chi.URLParam(r, "projectId"))
+	if unlock == nil {
+		return
+	}
+	defer unlock()
 	ctx, cancel := context.WithTimeout(r.Context(), importDeadline)
 	defer cancel()
 	result, err := h.target.Load(ctx, chi.URLParam(r, "projectId"), *opts, opened.src, opened.size)

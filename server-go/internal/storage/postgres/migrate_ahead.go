@@ -201,6 +201,11 @@ func migrateURL(databaseURL string) error {
 
 // migrateDatabase applies the migrations and returns the version left behind.
 func migrateDatabase(databaseURL string, db *sql.DB) (uint, error) {
+	endTurn, err := takeMigrateTurn(context.Background(), db)
+	if err != nil {
+		return 0, err
+	}
+	defer endTurn()
 	m, err := newMigrator(databaseURL)
 	if err != nil {
 		return 0, err

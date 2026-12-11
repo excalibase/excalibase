@@ -37,3 +37,12 @@ func mcpConfirmStoreOf(store any) storage.MCPConfirmStore {
 	}
 	return nil
 }
+
+// functionCallsPerSecond is the platform's own ceiling on one project's function calls.
+const functionCallsPerSecond = 100
+
+// shareOfLimit is one replica's part of a limit that protects the platform or
+// other customers, so two replicas together allow what one did (EXC-916).
+func shareOfLimit(limit, replicas int) int {
+	return max(1, limit/max(1, replicas))
+}

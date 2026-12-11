@@ -110,7 +110,7 @@ func newSiteBuilds(args siteBuildArgs) siteBuilds {
 	service := sitebuilds.NewService(sitebuilds.NewPostgresStore(args.sqlStore.DB()), provider, args.sites, args.limits,
 		sitebuilds.NewVaultSecrets(args.vault), sitebuilds.Options{
 			Mode: mode, NodeImage: cfg.SiteGit.NodeImage, Members: args.members,
-			CallbackURL: siteGitCallbackURL(cfg), Previews: previewSites(args.sites), OrgGuard: newOrgGuard(args.sqlStore, args.sqlStore),
+			CallbackURL: siteGitCallbackURL(cfg), Previews: previewSites(args.sites), OrgGuard: newOrgGuard(cfg.ProvisioningReplicas, args.sqlStore, args.sqlStore),
 			ContainerGate: newTrustGate(cfg, args.sqlStore, args.sqlStore),
 		})
 	dispatcher := sitebuilds.NewDispatcher(service, runner, siteBuildDispatcherOptions(cfg))

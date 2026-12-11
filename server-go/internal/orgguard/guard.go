@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sync"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/storage"
@@ -22,6 +21,9 @@ var ErrOrgSuspended = errors.New(Message) //nolint:staticcheck // shown to the c
 // ErrCheckUnavailable means the suspension could not be read. The action is
 // refused: a suspension must not lapse because a read failed.
 var ErrCheckUnavailable = errors.New("the organisation's standing could not be checked; try again")
+
+// unavailable is ErrCheckUnavailable with what made the read fail.
+func unavailable(err error) error { return fmt.Errorf("%w: %w", ErrCheckUnavailable, err) }
 
 // IsRefusal reports whether err is one of the guard's refusals.
 func IsRefusal(err error) bool {
@@ -59,20 +61,25 @@ type Guard struct {
 	containers storage.ContainerFinder
 	orgs       SuspendedOrgs
 	users      SuspendedUsers
-	timeout    time.Duration
+	// orgSuspended reads one org's standing; nil reads the whole list.
+	orgSuspended SuspendedOrg
+	timeout      time.Duration
 
 	// serving state: CheckServing sits on request paths, so it reads the
-	// suspension lists and each project's owner at most once per servingTTL.
+	// suspension state and each project's owner at most once per freshFor.
 	servingTTL time.Duration
-	now        func() time.Time
-	mu         sync.Mutex
-	lists      servingLists
-	projects   map[string]projectOwner
+	// manyReplicas trusts a read for a second only: other pods change what this one cached.
+	manyReplicas bool
+	now          func() time.Time
+	owners       *readCache[projectOwner]
+	orgStanding  *readCache[bool]
+	lists        *readCache[map[string]bool]
 }
 
 func New(instances storage.InstanceStore, orgs SuspendedOrgs) *Guard {
 	return &Guard{instances: instances, orgs: orgs, timeout: defaultLookupTimeout,
-		servingTTL: defaultServingTTL, now: time.Now, projects: map[string]projectOwner{}}
+		servingTTL: defaultServingTTL, now: time.Now,
+		owners: newReadCache[projectOwner](), orgStanding: newReadCache[bool](), lists: newReadCache[map[string]bool]()}
 }
 
 // WithSuspendedUsers also refuses projects an abuse-suspended account created
@@ -87,6 +94,16 @@ func (g *Guard) WithSuspendedUsers(users SuspendedUsers) *Guard {
 // passed as an unknown project.
 func (g *Guard) WithContainers(containers storage.ContainerFinder) *Guard {
 	g.containers = containers
+	return g
+}
+
+// SuspendedOrg says whether one org's owner is abuse-suspended.
+type SuspendedOrg func(ctx context.Context, orgID string) (bool, error)
+
+// WithSuspendedOrg lets a serving check read the one org it needs instead of
+// the whole suspension list.
+func (g *Guard) WithSuspendedOrg(org SuspendedOrg) *Guard {
+	g.orgSuspended = org
 	return g
 }
 
@@ -122,7 +139,7 @@ func (g *Guard) CheckOrg(ctx context.Context, orgID string) error {
 	defer cancel()
 	orgs, err := g.orgs(lookupCtx)
 	if err != nil {
-		return fmt.Errorf("%w: %w", ErrCheckUnavailable, err)
+		return unavailable(err)
 	}
 	if orgs[orgID] {
 		return ErrOrgSuspended
@@ -147,7 +164,7 @@ func (g *Guard) checkCreator(ctx context.Context, ownerID string) error {
 	defer cancel()
 	users, err := g.users(lookupCtx)
 	if err != nil {
-		return fmt.Errorf("%w: %w", ErrCheckUnavailable, err)
+		return unavailable(err)
 	}
 	if users[ownerID] {
 		return ErrOrgSuspended

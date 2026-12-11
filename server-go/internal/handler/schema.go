@@ -151,6 +151,14 @@ func (h *SchemaHandler) ProjectStatusChanged(projectID, status string) {
 	h.pools.ProjectStatusChanged(projectID, status)
 }
 
+// HeldProjects lists the projects this handler holds sessions on.
+func (h *SchemaHandler) HeldProjects() []string {
+	if holder, ok := h.pools.(interface{ HeldProjects() []string }); ok {
+		return holder.HeldProjects()
+	}
+	return nil
+}
+
 // stopBackfills ends the project's batched backfills at once; each keeps its
 // place and can be resumed.
 func (h *SchemaHandler) stopBackfills(projectID string) {

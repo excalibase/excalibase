@@ -2,7 +2,9 @@ package projectdb
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -291,6 +293,17 @@ func TestOpen_CachedPoolsAreBounded(t *testing.T) {
 
 // A project that stops being servable must not keep a live pool on a
 // database that is being torn down or hibernated.
+func TestHeldProjects_NamesEachProjectOnce(t *testing.T) {
+	o := NewOpener(testStore(t, &domain.DatabaseInstance{ProjectID: "proj_a", Status: "ACTIVE"}), fakeVault{data: appCreds()}, Overrides{}, PoolLimits{})
+	defer o.Close()
+	for _, key := range []string{"proj_a", schedulerKey("proj_a"), ownerKey("proj_b")} {
+		o.pools[key] = &pool{db: sql.OpenDB(nil)}
+	}
+	if got := o.HeldProjects(); !slices.Equal(got, []string{"proj_a", "proj_b"}) {
+		t.Fatalf("held %v", got)
+	}
+}
+
 func TestProjectDeleting_EvictsThePool(t *testing.T) {
 	store := testStore(t, &domain.DatabaseInstance{ProjectID: "proj_a", Status: "ACTIVE"})
 	o := NewOpener(store, fakeVault{data: appCreds()}, Overrides{}, PoolLimits{})
