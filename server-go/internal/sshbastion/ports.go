@@ -47,3 +47,9 @@ type Authorizer interface {
 type Dialer interface {
 	Dial(ctx context.Context, grant Grant) (net.Conn, error)
 }
+
+// Rechecker asks the control plane about live sessions again and returns the
+// ids to close.
+type Rechecker interface {
+	Recheck(ctx context.Context, sessionIDs []string) ([]string, error)
+}

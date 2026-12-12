@@ -37,11 +37,16 @@ var errKeyRefused = errors.New("key refused")
 // Config is everything one server needs. HostKey, Keys, Authorizer and Dialer
 // are required; zero timeouts and caps take the defaults.
 type Config struct {
-	HostKey          ssh.Signer
-	Keys             KeyDirectory
-	Authorizer       Authorizer
-	Dialer           Dialer
-	Reports          ReportSink
+	HostKey    ssh.Signer
+	Keys       KeyDirectory
+	Authorizer Authorizer
+	Dialer     Dialer
+	Reports    ReportSink
+	Rechecker  Rechecker
+	// RecheckInterval is how often live sessions are rechecked;
+	// RecheckMaxMissed failed rechecks in a row close every forward.
+	RecheckInterval  time.Duration
+	RecheckMaxMissed int
 	HandshakeTimeout time.Duration
 	AuthorizeTimeout time.Duration
 	DialTimeout      time.Duration
@@ -89,6 +94,13 @@ type Server struct {
 	auth             Authorizer
 	dialer           Dialer
 	reports          *reportQueue
+	rechecker        Rechecker
+	live             *liveForwards
+	recheckMaxMissed int
+	recheckBatch     int
+	recheckInterval  time.Duration
+	// missedRechecks is touched only by the recheck loop.
+	missedRechecks   int
 	logger           *slog.Logger
 	handshakeTimeout time.Duration
 	authorizeTimeout time.Duration
@@ -139,14 +151,19 @@ type identity struct {
 
 // New builds a server, refusing an incomplete config.
 func New(cfg Config) (*Server, error) {
-	if cfg.HostKey == nil || cfg.Keys == nil || cfg.Authorizer == nil || cfg.Dialer == nil || cfg.Reports == nil {
-		return nil, errors.New("sshbastion: host key, key directory, authorizer, dialer and report sink are required")
+	if cfg.HostKey == nil || cfg.Keys == nil || cfg.Authorizer == nil || cfg.Dialer == nil || cfg.Reports == nil || cfg.Rechecker == nil {
+		return nil, errors.New("sshbastion: host key, key directory, authorizer, dialer, report sink and rechecker are required")
 	}
 	s := &Server{
 		keys:             cfg.Keys,
 		auth:             cfg.Authorizer,
 		dialer:           cfg.Dialer,
 		reports:          newReportQueue(cfg.Reports, orDefault(cfg.ReportQueueSize, defaultReportQueueSize), orDefault(cfg.ReportInterval, defaultReportInterval)),
+		rechecker:        cfg.Rechecker,
+		live:             newLiveForwards(),
+		recheckMaxMissed: orDefault(cfg.RecheckMaxMissed, defaultRecheckMaxMissed),
+		recheckBatch:     maxRecheckBatch,
+		recheckInterval:  orDefault(cfg.RecheckInterval, defaultRecheckInterval),
 		logger:           cfg.Logger,
 		handshakeTimeout: orDefault(cfg.HandshakeTimeout, defaultHandshakeTimeout),
 		authorizeTimeout: orDefault(cfg.AuthorizeTimeout, defaultAuthorizeTimeout),
@@ -202,6 +219,7 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 	flushCtx, endFlush := context.WithCancel(ctx)
 	defer endFlush()
 	conns.Go(func() { s.flushDrops(flushCtx) })
+	conns.Go(func() { s.runRecheck(flushCtx, s.recheckInterval) })
 	backoff := time.Duration(0)
 	for {
 		conn, err := ln.Accept()

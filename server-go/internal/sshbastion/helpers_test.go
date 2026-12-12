@@ -195,7 +195,7 @@ func startBastionWith(t *testing.T, auth *fakeAuthorizer, setup bastionSetup) *h
 		dialer = setup.dialer
 	}
 	logger := slog.New(slog.NewJSONHandler(h.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	cfg := Config{HostKey: hostKey, Keys: h.keys, Authorizer: auth, Dialer: dialer, Reports: h.reports, ReportInterval: 10 * time.Millisecond,
+	cfg := Config{HostKey: hostKey, Keys: h.keys, Authorizer: auth, Dialer: dialer, Reports: h.reports, Rechecker: &fakeRechecker{}, ReportInterval: 10 * time.Millisecond,
 		HandshakeTimeout: 5 * time.Second, AuthorizeTimeout: 2 * time.Second, Logger: logger,
 		MaxPendingHandshakes: setup.maxPendingHandshakes, MaxPendingHandshakesPerSource: setup.maxPendingHandshakesPerSource}
 	if setup.configure != nil {

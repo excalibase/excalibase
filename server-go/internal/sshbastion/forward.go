@@ -104,9 +104,16 @@ func (s *Server) forward(ctx context.Context, id identity, grant Grant, nc ssh.N
 	}
 	s.logger.Info("forward opened", logKeyID, logField(id.keyID), "fingerprint", logField(id.fingerprint),
 		logSessionID, logField(grant.SessionID), logProjectID, logField(grant.ProjectID), "engine", logField(grant.Engine))
+	live := s.live.add(grant.SessionID, func() {
+		_ = ch.Close()
+		_ = backend.Close()
+	})
 	result := pipe(ch, reqs, backend, s.serveChannelRequests, s.limits.forwardIdle)
+	s.live.remove(live)
 	reason := reasonClosed
-	if result.idled {
+	if cut := live.closedFor(); cut != "" {
+		reason = cut
+	} else if result.idled {
 		s.idleClosed.Add(1)
 		reason = reasonIdle
 	}
