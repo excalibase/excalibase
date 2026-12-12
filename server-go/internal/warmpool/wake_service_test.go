@@ -148,10 +148,15 @@ func (p podIPs) GetPod(_ context.Context, namespace, name string) (*corev1.Pod, 
 type wakeRecorder struct {
 	woke []string
 	err  error
+	// during runs while the wake is under way.
+	during func()
 }
 
 func (w *wakeRecorder) Wake(_ context.Context, db Database) error {
 	w.woke = append(w.woke, db.ProjectID)
+	if w.during != nil {
+		w.during()
+	}
 	return w.err
 }
 
@@ -292,5 +297,24 @@ func TestWakeService_RefusesARouteWhoseClusterIsAnotherProjects(t *testing.T) {
 	}
 	if len(f.pool.woke) != 0 {
 		t.Fatal("woke another project's database")
+	}
+}
+
+// The leader's pass can drop the route while a wake runs; the client that
+// started the wake is still answered, not closed.
+func TestWakeService_AnswersWhenTheRouteWasDroppedDuringTheWake(t *testing.T) {
+	f := newWakeFixture(t, asleepRoute("a", 30001), sourceCluster("a", true, asleepAnnotations("a")))
+	f.pool.during = func() { delete(f.routes.routes, "a") }
+	address, err := f.service.Wake(context.Background(), "node-1", 30001)
+	if err != nil || address != "10.42.1.5:5432" {
+		t.Fatalf("address %q, %v", address, err)
+	}
+}
+
+// Control: a route that was never there is still refused.
+func TestWakeService_StillRefusesARouteThatWasNeverThere(t *testing.T) {
+	f := newWakeFixture(t, asleepRoute("a", 30001), sourceCluster("a", true, asleepAnnotations("a")))
+	if _, err := f.service.Wake(context.Background(), "node-1", 30009); !errors.Is(err, storage.ErrNoWakerRoute) {
+		t.Fatalf("err %v", err)
 	}
 }

@@ -69,14 +69,25 @@ type SleepLoopConfig struct {
 	// ListenWait bounds the wait for the waker to listen on a port.
 	ListenWait time.Duration
 	ListenPoll time.Duration
-	Now        func() time.Time
+	// WakeGrace is how long a database found awake behind a route that says
+	// asleep is left to its wake before the port is given back; zero means
+	// defaultWakeGrace. A wake lifts the fence early and then waits for Postgres
+	// and the watchers, so the pass must not drop the route under it.
+	WakeGrace time.Duration
+	Now       func() time.Time
 }
+
+// defaultWakeGrace outlasts the waker's 90 s hold and a wake's own waits.
+const defaultWakeGrace = 5 * time.Minute
 
 // SleepLoop puts idle serverless databases to sleep behind the waker (EXC-995),
 // and keeps each one's public port where its state says: on the waker while it
 // sleeps, on the database while it is awake.
 type SleepLoop struct {
 	cfg SleepLoopConfig
+	// wakingSince is when the pass first found a database awake behind a route
+	// that says asleep. Only the pass reads and writes it.
+	wakingSince map[string]time.Time
 }
 
 // SleepReport is what one pass did.
@@ -98,7 +109,10 @@ func NewSleepLoop(cfg SleepLoopConfig) (*SleepLoop, error) {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	return &SleepLoop{cfg: cfg}, nil
+	if cfg.WakeGrace <= 0 {
+		cfg.WakeGrace = defaultWakeGrace
+	}
+	return &SleepLoop{cfg: cfg, wakingSince: map[string]time.Time{}}, nil
 }
 
 // Start runs a pass now and then every interval, and returns the stop function.
@@ -189,22 +203,50 @@ func (l *SleepLoop) dropUnlisted(ctx context.Context, list ServerlessList) error
 	return errors.Join(errs...)
 }
 
+// look reads the database's Cluster again before it acts: the pass's snapshot
+// can be minutes old by the time it reaches a database, and a wake may have
+// finished since. A Cluster that cannot be read moves nothing.
 func (l *SleepLoop) look(ctx context.Context, db ServerlessDB) (bool, error) {
+	cluster, err := l.cfg.Clusters.GetCRD(ctx, k8s.CNPGClusterGVR, db.DB.Namespace, db.DB.Cluster)
+	if err != nil {
+		return false, fmt.Errorf("read its cluster: %w", err)
+	}
+	db.Asleep = k8s.ClusterWarmFenced(cluster)
 	route, err := l.cfg.Routes.WakerRouteOf(ctx, db.DB.ProjectID)
 	routed := err == nil
 	if err != nil && !errors.Is(err, storage.ErrNoWakerRoute) {
 		return false, err
 	}
 	if db.Asleep {
+		delete(l.wakingSince, db.DB.ProjectID)
 		return false, l.keepOnWaker(ctx, db, route, routed)
 	}
 	if routed {
-		return false, l.giveBack(ctx, db)
+		return false, l.settleAwake(ctx, db, route)
 	}
+	delete(l.wakingSince, db.DB.ProjectID)
 	if !l.idle(ctx, db) {
 		return false, nil
 	}
-	return true, l.sleep(ctx, db)
+	return l.sleep(ctx, db)
+}
+
+// settleAwake gives the port back of an awake database that still has a route,
+// unless its wake is still running: the route says asleep until the waker
+// records the wake, and dropping it would fail the client that started it.
+func (l *SleepLoop) settleAwake(ctx context.Context, db ServerlessDB, route storage.WakerRoute) error {
+	if route.State == storage.WakerRouteAsleep {
+		since, waking := l.wakingSince[db.DB.ProjectID]
+		if !waking {
+			l.wakingSince[db.DB.ProjectID] = l.cfg.Now()
+			return nil
+		}
+		if l.cfg.Now().Sub(since) < l.cfg.WakeGrace {
+			return nil
+		}
+	}
+	delete(l.wakingSince, db.DB.ProjectID)
+	return l.giveBack(ctx, db)
 }
 
 func (l *SleepLoop) idle(ctx context.Context, db ServerlessDB) bool {
@@ -218,21 +260,27 @@ func (l *SleepLoop) idle(ctx context.Context, db ServerlessDB) bool {
 	return l.cfg.Tracker.Observe(db.DB.ProjectID, sample, now) >= l.cfg.IdleAfter
 }
 
-// sleep routes the port to the waker, then sleeps the database; a sleep that
-// left it awake gives the port straight back.
-func (l *SleepLoop) sleep(ctx context.Context, db ServerlessDB) error {
+// sleep routes the port to the waker, takes a second reading of the database's
+// activity, then sleeps it; a database that worked in between, or a sleep that
+// left it awake, gets the port straight back. It reports whether it slept.
+func (l *SleepLoop) sleep(ctx context.Context, db ServerlessDB) (bool, error) {
 	node, err := l.cfg.Disks.DiskNode(ctx, db.DB.Disk())
 	if err != nil {
-		return err
+		return false, err
 	}
 	if err := l.routeToWaker(ctx, db, node, storage.WakerRoute{}, false); err != nil {
-		return err
+		return false, err
+	}
+	// Until the Service pointed at the waker clients kept connecting straight to
+	// the database, so what the first reading saw can be out of date.
+	if !l.idle(ctx, db) {
+		return false, l.giveBack(ctx, db)
 	}
 	sleepErr := l.cfg.Pool.SleepWarm(ctx, db.DB)
 	if sleepErr != nil && !l.fenced(ctx, db) {
-		return errors.Join(sleepErr, l.giveBack(ctx, db))
+		return false, errors.Join(sleepErr, l.giveBack(ctx, db))
 	}
-	return errors.Join(sleepErr, l.cfg.Routes.MarkWakerRouteAsleep(ctx, db.DB.ProjectID))
+	return true, errors.Join(sleepErr, l.cfg.Routes.MarkWakerRouteAsleep(ctx, db.DB.ProjectID))
 }
 
 func (l *SleepLoop) keepOnWaker(ctx context.Context, db ServerlessDB, route storage.WakerRoute, routed bool) error {

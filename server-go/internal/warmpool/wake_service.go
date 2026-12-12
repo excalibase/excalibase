@@ -93,7 +93,13 @@ func (s *WakeService) Wake(ctx context.Context, node string, port int) (string, 
 	if err != nil {
 		return "", err
 	}
-	if err := s.routes.MarkWakerRouteAwake(ctx, route.ProjectID, address); err != nil {
+	err = s.routes.MarkWakerRouteAwake(ctx, route.ProjectID, address)
+	if errors.Is(err, storage.ErrNoWakerRoute) {
+		// The leader's pass dropped the route and gave the port back while the
+		// wake ran: the database serves, so the client is answered.
+		return address, nil
+	}
+	if err != nil {
 		return "", fmt.Errorf("record the wake of %s: %w", route.ProjectID, err)
 	}
 	// The leader's pass gives the port back if this does not.

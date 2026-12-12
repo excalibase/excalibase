@@ -47,11 +47,16 @@ type sleepRecorder struct {
 	err   error
 	// fenceOnError leaves the database asleep although the sleep errs.
 	fenceOnError bool
-	clusters     clusterMap
+	// unreadable makes the Cluster unreadable once the sleep has run.
+	unreadable bool
+	clusters   clusterMap
 }
 
 func (s *sleepRecorder) SleepWarm(_ context.Context, db Database) error {
 	s.slept = append(s.slept, db.ProjectID)
+	if s.unreadable {
+		delete(s.clusters, db.Namespace+"/"+db.Cluster)
+	}
 	if s.err != nil && !s.fenceOnError {
 		return s.err
 	}
@@ -61,7 +66,7 @@ func (s *sleepRecorder) SleepWarm(_ context.Context, db Database) error {
 
 type fixedDiskNode string
 
-func (n fixedDiskNode) DiskNode(context.Context, DiskID) (string, error) { return string(n), nil }
+func (n fixedDiskNode) DiskNode(context.Context, DiskID) (string, error)   { return string(n), nil }
 func (n fixedDiskNode) DiskPods(context.Context, DiskID) ([]string, error) { return nil, nil }
 
 // listeningRoutes is a route table whose waker listens on every port put on it.
@@ -129,7 +134,6 @@ func newSleepFixture(t *testing.T, dbs ...ServerlessDB) *sleepFixture {
 	return f
 }
 
-
 // pass runs a pass with the clock moved on by step.
 func (f *sleepFixture) pass(step time.Duration) SleepReport {
 	f.clock = f.clock.Add(step)
@@ -168,10 +172,10 @@ func TestSleepLoop_ClientWorkKeepsADatabaseAwake(t *testing.T) {
 	}
 	f.pass(0)
 	f.pass(20 * time.Minute)
-	if f.pass(10*time.Minute); len(f.pool.slept) != 0 {
+	if f.pass(10 * time.Minute); len(f.pool.slept) != 0 {
 		t.Fatal("slept 10 minutes after the last work")
 	}
-	if f.pass(20*time.Minute); len(f.pool.slept) != 1 {
+	if f.pass(20 * time.Minute); len(f.pool.slept) != 1 {
 		t.Fatal("not slept 30 minutes after the last work")
 	}
 }
@@ -183,7 +187,7 @@ func TestSleepLoop_AnUnreadableDatabaseStaysAwake(t *testing.T) {
 	f.activity.samples["ns-a"] = []ActivitySample{still(start), {Tuples: -1}, still(start.Add(31 * time.Minute))}
 	f.pass(0)
 	f.pass(20 * time.Minute)
-	if f.pass(11*time.Minute); len(f.pool.slept) != 0 {
+	if f.pass(11 * time.Minute); len(f.pool.slept) != 0 {
 		t.Fatal("slept although it could not be read 11 minutes ago")
 	}
 }
@@ -342,8 +346,7 @@ func TestSleepLoop_MovesARouteToWhereTheDiskIs(t *testing.T) {
 // next pass reads it again.
 func TestSleepLoop_AFailedSleepOnAnUnreadableClusterKeepsTheWaker(t *testing.T) {
 	f := newSleepFixture(t, awakeDB("a"))
-	f.pool.err = errors.New("stop timed out")
-	delete(f.pool.clusters, "ns-a/a-postgres")
+	f.pool.err, f.pool.unreadable = errors.New("stop timed out"), true
 	f.activity.samples["ns-a"] = []ActivitySample{still(f.clock)}
 	f.pass(0)
 	f.pass(time.Hour)
