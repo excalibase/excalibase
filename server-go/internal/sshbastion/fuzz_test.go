@@ -87,7 +87,7 @@ func FuzzChannelOpen(f *testing.F) {
 			auth.grant = Grant{Reason: "forbidden"}
 		}
 		dialer := &fakeDialer{}
-		server, err := New(Config{HostKey: newHostKey(t), Keys: newFakeKeys(), Authorizer: auth, Dialer: dialer, Reports: &fakeSink{}})
+		server, err := New(Config{HostKey: newHostKey(t), Keys: newFakeKeys(), Authorizer: auth, Dialer: dialer, Reports: &fakeSink{}, Rechecker: &fakeRechecker{}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -118,7 +118,7 @@ func feedRequest(serve func(<-chan *ssh.Request), name string, payload []byte) {
 
 func newFuzzServer(t *testing.T) *Server {
 	t.Helper()
-	server, err := New(Config{HostKey: newHostKey(t), Keys: newFakeKeys(), Authorizer: allowAll(), Dialer: &fakeDialer{}, Reports: &fakeSink{}})
+	server, err := New(Config{HostKey: newHostKey(t), Keys: newFakeKeys(), Authorizer: allowAll(), Dialer: &fakeDialer{}, Reports: &fakeSink{}, Rechecker: &fakeRechecker{}})
 	if err != nil {
 		t.Fatal(err)
 	}
