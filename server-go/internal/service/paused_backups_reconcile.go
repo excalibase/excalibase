@@ -62,11 +62,12 @@ func (s *ProvisioningService) reconcileBackupsOf(ctx context.Context, listed *do
 			return err
 		}
 	case string(domain.StatusActive):
-		hibernated, err := k8s.ClusterHibernated(ctx, s.k8sClient, inst.Namespace, inst.Infra)
+		// Hibernated or fenced in the warm pool (EXC-994): no Postgres to back up.
+		asleep, err := k8s.ClusterAsleepNamed(ctx, s.k8sClient, inst.Namespace, inst.Infra)
 		if err != nil {
 			return err
 		}
-		if !hibernated {
+		if !asleep {
 			if err := s.setBackupsSuspended(ctx, inst, false, &report.Resumed); err != nil {
 				return err
 			}

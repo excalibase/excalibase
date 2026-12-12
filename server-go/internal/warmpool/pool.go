@@ -1,0 +1,369 @@
+package warmpool
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+)
+
+// The pool's actions, as audit and metrics name them.
+const (
+	ActionSleepWarm = "sleep-warm"
+	ActionSleepCold = "sleep-cold"
+	ActionWarm      = "warm"
+	ActionCool      = "cool"
+	ActionWake      = "wake"
+)
+
+var (
+	// ErrStepTimeout is a wait that ran out: Postgres did not stop, the pod did
+	// not appear, the kubelet did not apply a size, or Postgres did not serve.
+	ErrStepTimeout = errors.New("warmpool: timed out")
+	// ErrResizeInfeasible is a size the node cannot give the pod. A wake stops
+	// there, fenced: serving at the warm size would oversell.
+	ErrResizeInfeasible = errors.New("warmpool: the node cannot give the pod its size")
+	// ErrNotPoolDatabase refuses a database in a state the step does not start from.
+	ErrNotPoolDatabase = errors.New("warmpool: the database is not in the state this step starts from")
+)
+
+// Database is a serverless database as the pool acts on it: its CNPG Cluster,
+// its single instance pod (whose claim has the pod's name) and its sold size.
+type Database struct {
+	ProjectID string
+	Namespace string
+	Cluster   string
+	Pod       string
+	Sold      Size
+}
+
+// Disk is the database's data disk.
+func (d Database) Disk() DiskID { return DiskID{Namespace: d.Namespace, PVC: d.Pod} }
+
+func (d Database) validate() error {
+	if d.ProjectID == "" || d.Cluster == "" || d.Pod == "" {
+		return fmt.Errorf("%w: a database needs a project, a cluster and a pod", ErrInvalidDisk)
+	}
+	if d.Sold.CPUMilli <= 0 || d.Sold.MemBytes <= 0 {
+		return fmt.Errorf("%w: %s has no sold size", ErrInvalidDisk, d.Cluster)
+	}
+	return d.Disk().Validate()
+}
+
+// Leases takes, renews and releases disk leases (Fence).
+type Leases interface {
+	Take(ctx context.Context, disk DiskID, holder string) (Lease, error)
+	Renew(ctx context.Context, lease Lease) error
+	Release(ctx context.Context, lease Lease) error
+}
+
+// Timeouts bound each wait of a sequence.
+type Timeouts struct {
+	Poll   time.Duration
+	Stop   time.Duration
+	Start  time.Duration
+	Resize time.Duration
+	Ready  time.Duration
+}
+
+// PoolConfig is what a Pool acts through.
+type PoolConfig struct {
+	Leases   Leases
+	Attacher Attacher
+	Steps    Steps
+	Record   Recorder
+	// Holder names this replica in the lease table.
+	Holder string
+	// Warm is the size a warm pod shrinks to.
+	Warm     Size
+	Timeouts Timeouts
+	Now      func() time.Time
+	// AfterWake runs once a woken database serves: the control plane restarts
+	// its watchers there (part C). Optional.
+	AfterWake func(ctx context.Context, db Database) error
+}
+
+// Pool puts serverless databases to sleep and wakes them (EXC-994). Each action
+// holds the database's disk lease from start to end and renews it while it waits.
+type Pool struct {
+	cfg PoolConfig
+}
+
+// NewPool returns a Pool.
+func NewPool(cfg PoolConfig) (*Pool, error) {
+	switch {
+	case cfg.Leases == nil || cfg.Attacher == nil || cfg.Steps == nil || cfg.Record == nil:
+		return nil, errors.New("warmpool: a pool needs leases, an attacher, steps and a recorder")
+	case cfg.Holder == "":
+		return nil, errors.New("warmpool: a pool needs a lease holder name")
+	case cfg.Warm.CPUMilli <= 0 || cfg.Warm.MemBytes <= 0:
+		return nil, errors.New("warmpool: a pool needs a warm size")
+	case cfg.Timeouts.Poll <= 0 || cfg.Timeouts.Stop <= 0 || cfg.Timeouts.Start <= 0 || cfg.Timeouts.Resize <= 0 || cfg.Timeouts.Ready <= 0:
+		return nil, errors.New("warmpool: every wait needs a poll interval and a timeout")
+	}
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
+	return &Pool{cfg: cfg}, nil
+}
+
+// SleepWarm puts an awake database to sleep and keeps its pod, fenced and shrunk.
+func (p *Pool) SleepWarm(ctx context.Context, db Database) error {
+	return p.run(ctx, ActionSleepWarm, db, p.sleepWarm)
+}
+
+// SleepCold puts an awake database to sleep without a pod (hibernated, fenced).
+func (p *Pool) SleepCold(ctx context.Context, db Database) error {
+	return p.run(ctx, ActionSleepCold, db, p.sleepCold)
+}
+
+// Warm gives a cold sleeping database its pod back, fenced and shrunk.
+func (p *Pool) Warm(ctx context.Context, db Database) error {
+	return p.run(ctx, ActionWarm, db, p.warm)
+}
+
+// Cool takes a warm sleeping database's pod away; its disk stays.
+func (p *Pool) Cool(ctx context.Context, db Database) error {
+	return p.run(ctx, ActionCool, db, p.cool)
+}
+
+// Wake brings a sleeping database back at its full sold size, then serves it.
+func (p *Pool) Wake(ctx context.Context, db Database) error {
+	return p.run(ctx, ActionWake, db, p.wake)
+}
+
+func (p *Pool) run(ctx context.Context, action string, db Database, step func(context.Context, Database, Lease) error) error {
+	if err := db.validate(); err != nil {
+		return err
+	}
+	started := p.cfg.Now()
+	lease, err := p.cfg.Leases.Take(ctx, db.Disk(), p.cfg.Holder)
+	if err == nil {
+		err = step(ctx, db, lease)
+		if releaseErr := p.cfg.Leases.Release(context.WithoutCancel(ctx), lease); releaseErr != nil && err == nil {
+			err = fmt.Errorf("release the lease after %s: %w", action, releaseErr)
+		}
+	}
+	p.cfg.Record.Step(ctx, StepRecord{Action: action, DB: db, Token: lease.Token, Took: p.cfg.Now().Sub(started), Err: err})
+	return err
+}
+
+func (p *Pool) sleepWarm(ctx context.Context, db Database, lease Lease) error {
+	if err := p.stopServing(ctx, db, lease); err != nil {
+		return err
+	}
+	if err := p.wait(ctx, lease, "postgres to stop", p.cfg.Timeouts.Stop, p.stopped(db)); err != nil {
+		return err
+	}
+	return p.shrink(ctx, db, lease)
+}
+
+func (p *Pool) sleepCold(ctx context.Context, db Database, lease Lease) error {
+	if err := p.stopServing(ctx, db, lease); err != nil {
+		return err
+	}
+	return p.removePod(ctx, db, lease)
+}
+
+// stopServing suspends the backup, stops the watchers and fences the database.
+// A fence that was not set hands the backup back: the database still serves.
+func (p *Pool) stopServing(ctx context.Context, db Database, lease Lease) error {
+	if err := p.cfg.Steps.SetBackupsSuspended(ctx, db.Namespace, db.ProjectID, true); err != nil {
+		return err
+	}
+	if err := p.cfg.Steps.StopReplication(ctx, db.Namespace, db.ProjectID); err != nil {
+		return p.undoBackupSuspend(ctx, db, err)
+	}
+	if err := p.cfg.Steps.SetFence(ctx, lease, db, true, p.cfg.Now()); err != nil {
+		return p.undoBackupSuspend(ctx, db, err)
+	}
+	return nil
+}
+
+func (p *Pool) undoBackupSuspend(ctx context.Context, db Database, cause error) error {
+	if err := p.cfg.Steps.SetBackupsSuspended(context.WithoutCancel(ctx), db.Namespace, db.ProjectID, false); err != nil {
+		return errors.Join(cause, fmt.Errorf("restore nightly backup: %w", err))
+	}
+	return cause
+}
+
+func (p *Pool) warm(ctx context.Context, db Database, lease Lease) error {
+	state, err := p.cfg.Steps.Cluster(ctx, db.Namespace, db.Cluster)
+	if err != nil {
+		return err
+	}
+	if !state.Hibernated || !state.Fenced {
+		return fmt.Errorf("%w: warm needs a cold database, %s is %+v", ErrNotPoolDatabase, db.Cluster, state)
+	}
+	if err := p.startFencedPod(ctx, db, lease); err != nil {
+		return err
+	}
+	if err := p.wait(ctx, lease, "the fenced pod to keep postgres stopped", p.cfg.Timeouts.Stop, p.stopped(db)); err != nil {
+		return err
+	}
+	return p.shrink(ctx, db, lease)
+}
+
+func (p *Pool) cool(ctx context.Context, db Database, lease Lease) error {
+	state, err := p.cfg.Steps.Cluster(ctx, db.Namespace, db.Cluster)
+	if err != nil {
+		return err
+	}
+	if !state.Fenced {
+		return fmt.Errorf("%w: cool needs a fenced database, %s is %+v", ErrNotPoolDatabase, db.Cluster, state)
+	}
+	return p.removePod(ctx, db, lease)
+}
+
+// removePod hibernates the fenced database and waits for its pod to go.
+func (p *Pool) removePod(ctx context.Context, db Database, lease Lease) error {
+	if err := p.cfg.Steps.SetHibernation(ctx, lease, db.Cluster, true); err != nil {
+		return err
+	}
+	return p.wait(ctx, lease, "the pod to go", p.cfg.Timeouts.Stop, func(ctx context.Context) (bool, error) {
+		pod, err := p.cfg.Steps.Pod(ctx, db.Namespace, db.Pod)
+		return !pod.Exists, err
+	})
+}
+
+// startFencedPod lifts hibernation on a fenced database: CNPG creates its pod
+// at the Cluster's (sold) size, and the pod starts fenced.
+func (p *Pool) startFencedPod(ctx context.Context, db Database, lease Lease) error {
+	if err := p.cfg.Steps.SetHibernation(ctx, lease, db.Cluster, false); err != nil {
+		return err
+	}
+	return p.wait(ctx, lease, "the pod to start", p.cfg.Timeouts.Start, func(ctx context.Context) (bool, error) {
+		pod, err := p.cfg.Steps.Pod(ctx, db.Namespace, db.Pod)
+		return pod.Running, err
+	})
+}
+
+func (p *Pool) shrink(ctx context.Context, db Database, lease Lease) error {
+	warm := Size{CPUMilli: min(p.cfg.Warm.CPUMilli, db.Sold.CPUMilli), MemBytes: min(p.cfg.Warm.MemBytes, db.Sold.MemBytes)}
+	return p.resizeTo(ctx, db, lease, warm)
+}
+
+// resizeTo resizes the pod in place and waits until the kubelet applied the size.
+func (p *Pool) resizeTo(ctx context.Context, db Database, lease Lease, size Size) error {
+	if err := p.cfg.Steps.Resize(ctx, lease, db.Pod, size); err != nil {
+		return err
+	}
+	return p.wait(ctx, lease, "the kubelet to apply the size", p.cfg.Timeouts.Resize, func(ctx context.Context) (bool, error) {
+		pod, err := p.cfg.Steps.Pod(ctx, db.Namespace, db.Pod)
+		if err != nil {
+			return false, err
+		}
+		if pod.Infeasible {
+			return false, fmt.Errorf("%w: %s at %+v", ErrResizeInfeasible, db.Pod, size)
+		}
+		return pod.Holds(size), nil
+	})
+}
+
+// stopped: Postgres is gone and the kubelet has noticed. Its readiness lags by
+// up to a probe period, and a wake must not trust a Ready left from before.
+func (p *Pool) stopped(db Database) func(context.Context) (bool, error) {
+	return func(ctx context.Context) (bool, error) {
+		down, err := p.cfg.Steps.PostgresStopped(ctx, db.Namespace, db.Pod)
+		if err != nil || !down {
+			return false, err
+		}
+		pod, err := p.cfg.Steps.Pod(ctx, db.Namespace, db.Pod)
+		return !pod.Ready, err
+	}
+}
+
+// wake: a cold database gets its pod back (fenced, at full size), then the pod
+// is grown to its sold size and the kubelet must report that size applied
+// before the fence lifts. The disk is checked again right before the fence
+// lifts, and the pod stamped, so no other pod holds it and no stale holder can
+// shrink the pod that now serves.
+func (p *Pool) wake(ctx context.Context, db Database, lease Lease) error {
+	state, err := p.cfg.Steps.Cluster(ctx, db.Namespace, db.Cluster)
+	if err != nil {
+		return err
+	}
+	if !state.Fenced {
+		return fmt.Errorf("%w: wake needs a sleeping serverless database, %s is %+v", ErrNotPoolDatabase, db.Cluster, state)
+	}
+	if state.Hibernated {
+		if err := p.startFencedPod(ctx, db, lease); err != nil {
+			return err
+		}
+	}
+	target, err := p.target(ctx, db)
+	if err != nil {
+		return err
+	}
+	if err := p.cfg.Attacher.Attach(ctx, lease, target); err != nil {
+		return err
+	}
+	if err := p.resizeTo(ctx, db, lease, db.Sold); err != nil {
+		return err
+	}
+	if err := p.cfg.Attacher.Attach(ctx, lease, target); err != nil {
+		return err
+	}
+	if err := p.cfg.Steps.StampPod(ctx, lease, db.Pod); err != nil {
+		return err
+	}
+	if err := p.cfg.Steps.SetFence(ctx, lease, db, false, p.cfg.Now()); err != nil {
+		return err
+	}
+	return p.serve(ctx, db, lease)
+}
+
+// serve waits for Postgres on the pod, then hands back the backup and the watchers.
+func (p *Pool) serve(ctx context.Context, db Database, lease Lease) error {
+	err := p.wait(ctx, lease, "postgres to serve", p.cfg.Timeouts.Ready, func(ctx context.Context) (bool, error) {
+		pod, err := p.cfg.Steps.Pod(ctx, db.Namespace, db.Pod)
+		return pod.Ready, err
+	})
+	if err != nil {
+		return err
+	}
+	if err := p.cfg.Steps.SetBackupsSuspended(ctx, db.Namespace, db.ProjectID, false); err != nil {
+		return err
+	}
+	if p.cfg.AfterWake != nil {
+		return p.cfg.AfterWake(ctx, db)
+	}
+	return nil
+}
+
+func (p *Pool) target(ctx context.Context, db Database) (Target, error) {
+	pod, err := p.cfg.Steps.Pod(ctx, db.Namespace, db.Pod)
+	if err != nil {
+		return Target{}, err
+	}
+	if !pod.Exists || pod.Node == "" {
+		return Target{}, fmt.Errorf("%w: %s has no scheduled pod", ErrNotMounted, db.Pod)
+	}
+	return Target{Node: pod.Node, Namespace: db.Namespace, Pod: db.Pod}, nil
+}
+
+// wait polls check until it holds, renewing the lease between polls. A lease
+// that cannot be renewed stops the sequence: someone else may hold the disk.
+func (p *Pool) wait(ctx context.Context, lease Lease, what string, timeout time.Duration, check func(context.Context) (bool, error)) error {
+	deadline := p.cfg.Now().Add(timeout)
+	for {
+		done, err := check(ctx)
+		if err != nil {
+			return fmt.Errorf("wait for %s: %w", what, err)
+		}
+		if done {
+			return nil
+		}
+		if !p.cfg.Now().Before(deadline) {
+			return fmt.Errorf("%w: %s after %v", ErrStepTimeout, what, timeout)
+		}
+		if err := p.cfg.Leases.Renew(ctx, lease); err != nil {
+			return fmt.Errorf("wait for %s: %w", what, err)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(p.cfg.Timeouts.Poll):
+		}
+	}
+}

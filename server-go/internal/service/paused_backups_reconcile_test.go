@@ -235,3 +235,20 @@ func TestLogPausedBackups_ReportsWhatItDid(t *testing.T) {
 	h := newRotationHarness(t)
 	h.svc.logPausedBackups(PausedBackupsReport{Suspended: 1, Resumed: 2, Cleared: 3, Failed: []error{errors.New("x")}})
 }
+
+// EXC-994: a serverless database asleep in the warm pool stays ACTIVE but its
+// Postgres is stopped by the fence; turning its backups on would only fail.
+func TestReconcilePausedBackups_KeepsTheScheduleOffWhileTheClusterIsFenced(t *testing.T) {
+	h := newRotationHarness(t)
+	h.seedSchedule(t, "ACTIVE")
+	h.seedCluster(false)
+	h.kube.CRDs[rotNamespace+"/"+rotProject+"-postgres"].SetAnnotations(map[string]string{k8s.FencedInstancesAnnotation: `["*"]`})
+	if err := k8s.SetScheduledBackupSuspended(context.Background(), h.kube, rotNamespace, rotProject, true); err != nil {
+		t.Fatal(err)
+	}
+
+	h.svc.ReconcilePausedBackups(context.Background())
+	if !h.scheduleSuspended() {
+		t.Fatal("backups were turned on against a fenced cluster")
+	}
+}

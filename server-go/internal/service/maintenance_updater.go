@@ -23,6 +23,9 @@ var (
 	ErrMaintenanceNothingToDo = errors.New("the database already runs the current image")
 	// ErrMaintenanceBackupUnhealthy: no verified way back, so no update.
 	ErrMaintenanceBackupUnhealthy = errors.New("the database's backups are not healthy")
+	// ErrMaintenanceAsleep: the database runs no Postgres on purpose (EXC-994);
+	// it is left alone, and that is not a reason its owner needs to read.
+	ErrMaintenanceAsleep = errors.New("the database is asleep")
 	// ErrMaintenanceUnhealthy: the new image did not serve in time.
 	ErrMaintenanceUnhealthy = errors.New("the database did not become healthy on the new image")
 )
@@ -51,7 +54,7 @@ type MaintenancePlan struct {
 // the patcher only changes the image it is told to run and watches the result.
 type MaintenancePatcher interface {
 	// Prepare reads the live database and returns the plan, or an error
-	// wrapping ErrMaintenanceNothingToDo or ErrMaintenanceBackupUnhealthy.
+	// wrapping ErrMaintenanceNothingToDo, ErrMaintenanceAsleep or ErrMaintenanceBackupUnhealthy.
 	Prepare(ctx context.Context, inst *domain.DatabaseInstance) (MaintenancePlan, error)
 	// Roll points the database at plan.ToImage and returns once every
 	// instance serves on it; ErrMaintenanceUnhealthy when it did not.

@@ -326,3 +326,14 @@ func TestMaintenanceK8s_AlreadyBackNeedsTheOldImageAndAKnownMajor(t *testing.T) 
 		t.Fatal("back while the cluster names the update's image")
 	}
 }
+
+// EXC-994: a database asleep in the warm pool is not unhealthy; it is left
+// alone this window without a skip reason for its owner.
+func TestMaintenanceK8s_LeavesAnAsleepDatabaseAlone(t *testing.T) {
+	w := newMaintenanceK8sWorld(t)
+	w.cluster().SetAnnotations(map[string]string{k8s.FencedInstancesAnnotation: `["*"]`})
+	_ = unstructured.SetNestedField(w.cluster().Object, int64(0), "status", "readyInstances")
+	if _, err := w.patcher.Prepare(context.Background(), w.inst); !errors.Is(err, ErrMaintenanceAsleep) {
+		t.Fatalf("err = %v, want asleep", err)
+	}
+}

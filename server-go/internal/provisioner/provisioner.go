@@ -2,6 +2,7 @@ package provisioner
 
 import (
 	"context"
+	"errors"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -71,10 +72,24 @@ type ProvisioningResult struct {
 }
 
 type ProvisioningStatus struct {
-	Phase   string // Running, Pending, Failed
+	Phase   string // Running, Pending, Failed, Asleep
 	Ready   bool
 	Message string
 }
+
+// PhaseAsleep is a database that runs no Postgres on purpose: hibernated, or
+// fenced in the serverless warm pool (EXC-994). It is not unhealthy.
+const PhaseAsleep = "Asleep"
+
+// PhaseRunning and PhasePending are the other phases a provisioner reports.
+const (
+	PhaseRunning = "Running"
+	PhasePending = "Pending"
+)
+
+// ErrClusterFenced refuses to wait on a cluster the warm pool holds fenced:
+// only the pool lifts the fence, under the disk's lease (EXC-994).
+var ErrClusterFenced = errors.New("the database is asleep in the serverless warm pool; only the pool wakes it")
 
 // Factory selects the appropriate provisioner for a database type.
 type Factory struct {

@@ -31,6 +31,12 @@ rules:
   - apiGroups: [""]
     resources: ["persistentvolumeclaims"]
     verbs: ["get"]
+{{- if eq (toString .Values.env.FEATURE_SERVERLESSWARMPOOL) "true" }}
+  # The serverless warm pool (EXC-994) reads which server a database's volume is pinned to.
+  - apiGroups: [""]
+    resources: ["persistentvolumes"]
+    verbs: ["get"]
+{{- end }}
   - apiGroups: ["storage.k8s.io"]
     resources: ["storageclasses"]
     verbs: ["get"]
