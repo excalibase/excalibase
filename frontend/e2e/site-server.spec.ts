@@ -23,7 +23,8 @@ async function mockConfig(page: Page, serverSites: boolean) {
 const settings = { branch: 'main', rootDir: '', installCommand: '', buildCommand: '', outputDir: '', nodeVersion: '22', framework: 'nextjs', env: {} };
 
 async function mockSites(page: Page) {
-  const recorded = { created: [] as unknown[], connected: [] as unknown[] };
+  const recorded = { created: [] as unknown[], connected: [] as unknown[], envCalls: [] as string[] };
+  const vars: Record<string, string> = { MODE: 'a' };
   let connected = false;
   const site = {
     id: 'site-1', projectId: 'test-project', name: 'shop', hostname: 'shop.example.app',
@@ -45,6 +46,19 @@ async function mockSites(page: Page) {
     }
     if (path === '/' && method === 'GET') return json(route, []);
     if (path === '/site-1' && method === 'GET') return json(route, site);
+    if (path === '/site-1/env' && method === 'GET') return json(route, { vars });
+    const one = /^\/site-1\/env\/([A-Za-z0-9_]+)$/.exec(path);
+    if (one && method === 'PUT') {
+      recorded.envCalls.push(`PUT ${one[1]} ${JSON.stringify(request.postDataJSON())}`);
+      vars[one[1]] = request.postDataJSON().value;
+      return json(route, { name: one[1] });
+    }
+    if (one && method === 'DELETE') {
+      recorded.envCalls.push(`DELETE ${one[1]}`);
+      delete vars[one[1]];
+      return route.fulfill({ status: 204 });
+    }
+    if (path === '/server-secrets') return json(route, []);
     if (path === '/site-1/builds') return json(route, connected ? [refused] : []);
     if (['/site-1/deploys', '/site-1/tokens', '/site-1/domains', '/build-secrets'].includes(path)) return json(route, []);
     if (path === '/site-1/git/repositories')
@@ -92,6 +106,25 @@ test.describe('Server-rendered sites', () => {
     await expect(page.getByTestId('site-build-reason-b1')).toContainText('cannot run as a server-rendered site');
     await page.getByTestId('site-build-container-b1').click();
     await expect(page).toHaveURL(/\/project\/test-project\/containers$/);
+  });
+
+  test('a developer sets and removes one variable at a time and can pick a shared variable', async ({ page }) => {
+    await mockConfig(page, true);
+    const recorded = await mockSites(page);
+    await page.route('**/api/projects/test-project/shared-variables/', (route) =>
+      json(route, { projectId: 'test-project', valuesVisible: true, canChange: true, max: 100, variables: [{ name: 'STRIPE_KEY' }] }),
+    );
+
+    await openSite(page, 'test-project', 'site-1', 'deploys');
+    await expect(page.getByTestId('env-value-MODE')).toHaveValue('a');
+    await page.getByTestId('env-new-name').fill('PAYMENTS');
+    await page.getByTestId('env-shared-picker').selectOption('STRIPE_KEY');
+    await expect(page.getByTestId('env-shared-warning')).toBeVisible();
+    await page.getByTestId('env-add').click();
+    await expect(page.getByTestId('env-value-PAYMENTS')).toHaveValue('${{ shared.STRIPE_KEY }}');
+    await page.getByTestId('env-remove-MODE').click();
+    await expect(page.getByTestId('env-value-MODE')).toHaveCount(0);
+    expect(recorded.envCalls).toEqual(['PUT PAYMENTS {"value":"${{ shared.STRIPE_KEY }}"}', 'DELETE MODE']);
   });
 
   test('with the feature off the form offers only static sites', async ({ page }) => {

@@ -33,10 +33,29 @@ const API_APP = app({
 });
 const WORKER = app({ id: 'a2', name: 'worker', env: [] });
 
-function renderPage(apps: unknown[] | Error = [API_APP, WORKER], orgRole = 'developer', appHosting = true) {
+const site = (over: Record<string, unknown>) => ({
+  id: 's1', projectId: 'p1', name: 'storefront', hostname: 'storefront.example.app', spaFallback: true, kind: 'server', createdBy: 'u', createdAt: '', updatedAt: '', url: 'https://storefront.example.app', ...over,
+});
+const SERVER_SITE = site({});
+const STATIC_SITE = site({ id: 's2', name: 'docs', kind: 'static' });
+const EMPTY_SERVER_SITE = site({ id: 's3', name: 'blank' });
+const SITE_VARS: Record<string, Record<string, string>> = {
+  s2: { STATIC_ONLY: 'x' },
+  s1: { MODE: 'edge', PAYMENTS: '${{ shared.STRIPE }}' },
+  s3: {},
+};
+
+function renderPage(apps: unknown[] | Error = [API_APP, WORKER], orgRole = 'developer', appHosting = true, sites: unknown[] = [], sitesOn = true, serverSitesFeature = sitesOn) {
   answers.length = 0;
   vi.mocked(api.get).mockImplementation((url: string) => {
-    if (url === '/config') return Promise.resolve({ data: { deploymentMode: 'cloud', appHosting } }) as never;
+    if (url === '/config') return Promise.resolve({ data: { deploymentMode: 'cloud', appHosting, sites: sitesOn, features: { sitesserver: serverSitesFeature } } }) as never;
+    if (url === '/projects/p1/sites/') return Promise.resolve({ data: sites }) as never;
+    const siteEnv = /^\/projects\/p1\/sites\/([^/]+)\/env$/.exec(url);
+    if (siteEnv) {
+      const answer = Promise.resolve({ data: { vars: SITE_VARS[siteEnv[1]] ?? {} } });
+      answers.push(answer);
+      return answer as never;
+    }
     if (url === '/provision/p1') return Promise.resolve({ data: { projectId: 'p1', orgId: 'org-1' } }) as never;
     if (url === '/orgs') return Promise.resolve({ data: [{ id: 'org-1', name: 'Acme', slug: 'a', tier: 'FREE', ownerId: 'x', role: orgRole }] }) as never;
     if (url !== '/projects/p1/apps/') return Promise.reject(new Error(`unexpected GET ${url}`));
@@ -161,10 +180,44 @@ describe('ProjectVariablesPage', () => {
   });
 
   test('an install without app hosting says it is not offered, and never asks for the apps', async () => {
-    renderPage([], 'developer', false);
+    renderPage([], 'developer', false, [], false);
     expect(await screen.findByTestId('variables-not-offered')).toHaveTextContent(/app hosting is not offered/i);
     await settle();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(vi.mocked(api.get).mock.calls.some(([url]) => url === '/projects/p1/apps/')).toBe(false);
+  });
+
+  test('server sites with variables are listed read-only, with a link to the site panel', async () => {
+    renderPage([], 'developer', true, [SERVER_SITE, STATIC_SITE, EMPTY_SERVER_SITE]);
+    expect(await screen.findByRole('heading', { name: 'storefront' })).toBeInTheDocument();
+    expect(await screen.findByTestId('variable-MODE')).toHaveTextContent('edge');
+    expect(rowOf('PAYMENTS')).toHaveTextContent('${{ shared.STRIPE }}');
+    expect(screen.getByRole('link', { name: /edit variables of storefront/i })).toHaveAttribute('href', '/project/p1?service=site%3As1&tab=variables');
+    await settle();
+    expect(screen.queryByRole('heading', { name: 'docs' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'blank' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/no services with variables yet/i)).not.toBeInTheDocument();
+  });
+
+  test('a Viewer never asks for a site variables, the route being Developer only', async () => {
+    renderPage([], 'viewer', true, [SERVER_SITE]);
+    expect(await screen.findByText(/no services with variables yet/i)).toBeInTheDocument();
+    await settle();
+    expect(vi.mocked(api.get).mock.calls.some(([url]) => String(url).includes('/env'))).toBe(false);
+    expect(screen.queryByRole('heading', { name: 'storefront' })).not.toBeInTheDocument();
+  });
+
+  test('sites offered but server sites switched off never ask for them either', async () => {
+    renderPage([API_APP], 'developer', true, [SERVER_SITE], true, false);
+    await screen.findByRole('heading', { name: 'api' });
+    await settle();
+    expect(vi.mocked(api.get).mock.calls.some(([url]) => String(url).startsWith('/projects/p1/sites'))).toBe(false);
+  });
+
+  test('an install without sites never asks for them', async () => {
+    renderPage([API_APP], 'developer', true, [SERVER_SITE], false, true);
+    await screen.findByRole('heading', { name: 'api' });
+    await settle();
+    expect(vi.mocked(api.get).mock.calls.some(([url]) => String(url).startsWith('/projects/p1/sites'))).toBe(false);
   });
 });

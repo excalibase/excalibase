@@ -12,22 +12,38 @@ const secretsKey = (projectId: string) => ['site-server-secrets', projectId] as 
 const envUrl = (projectId: string, siteId: string) => `/projects/${projectId}/sites/${siteId}/env`;
 const secretsUrl = (projectId: string) => `/projects/${projectId}/sites/server-secrets`;
 
-export const useSiteEnv = (projectId: string, siteId: string) =>
-  useQuery({
-    queryKey: envKey(projectId, siteId),
-    queryFn: async () =>
-      (await api.get<{ vars: Record<string, string> }>(envUrl(projectId, siteId))).data.vars,
-    enabled: !!projectId && !!siteId,
-    retry: false,
-  });
+export const siteEnvQuery = (projectId: string, siteId: string) => ({
+  queryKey: envKey(projectId, siteId),
+  queryFn: async () =>
+    (await api.get<{ vars: Record<string, string> }>(envUrl(projectId, siteId))).data.vars,
+  enabled: !!projectId && !!siteId,
+  retry: false,
+});
 
-export const useSetSiteEnv = (projectId: string, siteId: string) => {
+export const useSiteEnv = (projectId: string, siteId: string) =>
+  useQuery(siteEnvQuery(projectId, siteId));
+
+const varUrl = (projectId: string, siteId: string, name: string) =>
+  `${envUrl(projectId, siteId)}/${encodeURIComponent(name)}`;
+
+// One variable at a time: the server keeps the others, so two editors never overwrite each other.
+export const useSetSiteEnvVar = (projectId: string, siteId: string) => {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (vars: Record<string, string>) =>
-      (await api.put<{ vars: Record<string, string> }>(envUrl(projectId, siteId), { vars })).data
-        .vars ?? vars,
-    onSuccess: (_saved, vars) => qc.setQueryData(envKey(projectId, siteId), vars),
+    mutationFn: async ({ name, value }: { name: string; value: string }) => {
+      await api.put(varUrl(projectId, siteId, name), { value });
+    },
+    onSettled: () => qc.invalidateQueries({ queryKey: envKey(projectId, siteId) }),
+  });
+};
+
+export const useDeleteSiteEnvVar = (projectId: string, siteId: string) => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (name: string) => {
+      await api.delete(varUrl(projectId, siteId, name));
+    },
+    onSettled: () => qc.invalidateQueries({ queryKey: envKey(projectId, siteId) }),
   });
 };
 
