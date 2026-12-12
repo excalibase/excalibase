@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/handler"
+	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
 	"github.com/excalibase/provisioning-poc/internal/s3keys"
 	"github.com/excalibase/provisioning-poc/internal/storagesvc"
 	"github.com/go-chi/chi/v5"
@@ -18,13 +19,15 @@ func newS3GatewayHandler(keys *s3keys.Service, storageSvc *storagesvc.Service, s
 }
 
 // mountS3GatewayRoutes serves the gateway's calls while the s3 flag is on, to
-// its service token alone; off, the routes do not exist.
+// its service token alone and on the in-cluster listener only, so a leaked
+// token is no use from the internet; off, the routes do not exist.
 func mountS3GatewayRoutes(r chi.Router, d *handlerDeps) {
 	if d.s3GatewayHandler == nil {
 		return
 	}
 	r.Group(func(r chi.Router) {
 		r.Use(features.Require(d.features, features.S3))
+		r.Use(custommw.RequireInternalListener)
 		r.Use(handler.S3GatewayGate())
 		d.s3GatewayHandler.Routes(r)
 	})
