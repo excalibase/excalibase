@@ -132,7 +132,7 @@ func TestAKeyMintOrRotationRacingALeaveNeverLeavesAnActiveKey(t *testing.T) {
 	}
 }
 
-// oldBinaryRotate is the rotation of a binary before 000189: it retires the old key, then inserts the new one
+// oldBinaryRotate is the rotation of a binary before 000188: it retires the old key, then inserts the new one
 // without policy_org_id and without the policy, in one transaction.
 func (e *iamEnv) oldBinaryRotate(old *domain.AccessToken, retire string) error {
 	e.t.Helper()

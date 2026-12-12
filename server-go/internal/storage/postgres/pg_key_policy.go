@@ -14,11 +14,11 @@ import (
 )
 
 const (
-	// accessTokensPolicyFK is the foreign key that ties a key to its policy (migration 000189).
+	// accessTokensPolicyFK is the foreign key that ties a key to its policy (migration 000188).
 	accessTokensPolicyFK = "access_tokens_policy_fk"
-	// accessTokensPolicyMember refuses a key with a policy whose owner is not in that org (migration 000189).
+	// accessTokensPolicyMember refuses a key with a policy whose owner is not in that org (migration 000188).
 	accessTokensPolicyMember = "access_tokens_policy_member"
-	// memberLockSpace is the per-(org, user) advisory lock every membership write takes (migrations 000178, 000189).
+	// memberLockSpace is the per-(org, user) advisory lock every membership write takes (migrations 000178, 000188).
 	memberLockSpace = 1767992688
 )
 
