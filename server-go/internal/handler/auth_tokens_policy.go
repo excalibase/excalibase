@@ -104,3 +104,18 @@ func restrictToCallerPolicy(caller *domain.AccessToken, subjectPolicy string) *r
 	}
 	return nil
 }
+
+// keysOfCallerPolicy keeps, for a key that carries a policy, the keys of that same policy: the only ones it may
+// rotate or revoke. Any other caller sees every token.
+func keysOfCallerPolicy(caller *domain.AccessToken, tokens []*domain.AccessToken) []*domain.AccessToken {
+	if !caller.HasKeyPolicy() {
+		return tokens
+	}
+	kept := make([]*domain.AccessToken, 0, len(tokens))
+	for _, t := range tokens {
+		if t.PolicyRef == caller.PolicyRef {
+			kept = append(kept, t)
+		}
+	}
+	return kept
+}

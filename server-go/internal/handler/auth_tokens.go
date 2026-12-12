@@ -67,7 +67,7 @@ func (h *AuthHandler) ListTokens(w http.ResponseWriter, r *http.Request) {
 		httpError(w, "failed to list tokens", http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, personalTokenViews(tokens))
+	writeJSON(w, personalTokenViews(keysOfCallerPolicy(auth.GetToken(r.Context()), tokens)))
 }
 
 // personalTokenView is one personal access token as Studio lists it (EXC-536).
