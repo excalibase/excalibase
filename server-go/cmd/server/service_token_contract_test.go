@@ -12,6 +12,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/handler"
+	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
 	"github.com/excalibase/provisioning-poc/internal/testutil"
 	"github.com/excalibase/provisioning-poc/internal/testutil/fakestore"
 	"github.com/excalibase/provisioning-poc/pkg/vault"
@@ -219,7 +220,8 @@ func contractRequest(router http.Handler, call serviceCall, token string) *httpt
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+token)
 	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
+	// Auth and graphql reach provisioning on its internal listener (PROVISIONING_URL, port 24005).
+	custommw.MarkInternalListener(router).ServeHTTP(w, req)
 	return w
 }
 

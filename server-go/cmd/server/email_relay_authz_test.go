@@ -12,6 +12,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/email"
 	"github.com/excalibase/provisioning-poc/internal/handler"
+	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
 	"github.com/excalibase/provisioning-poc/internal/testutil"
 	"github.com/excalibase/provisioning-poc/internal/testutil/fakestore"
 )
@@ -77,7 +78,8 @@ func relayRouter(t *testing.T, sender email.Sender) (http.Handler, callers) {
 	deps := matrixDeps(t, instances)
 	deps.internalEmail = handler.NewInternalEmailHandler(sender)
 	cfg := config.AppConfig{DeploymentMode: "selfhosted"}
-	return buildRouter(cfg, platform, instances, deps), who
+	// The auth service calls the relay on the internal listener.
+	return custommw.MarkInternalListener(buildRouter(cfg, platform, instances, deps)), who
 }
 
 func postRelay(router http.Handler, token string) *httptest.ResponseRecorder {
