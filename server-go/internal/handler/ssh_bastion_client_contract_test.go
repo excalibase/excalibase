@@ -25,17 +25,23 @@ const (
 // holding every one of its capabilities, as the bastion's token does.
 func contractServer(t *testing.T, bastion *fakeBastion, keys *fakeKeyList) *cpclient.Client {
 	t.Helper()
+	return contractServerWith(t, bastion, keys, &fakeDenyList{})
+}
+
+func contractServerWith(t *testing.T, bastion *fakeBastion, keys *fakeKeyList, deny *fakeDenyList) *cpclient.Client {
+	t.Helper()
 	r := chi.NewRouter()
 	r.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 			ctx := auth.SetUser(req.Context(), &domain.User{ID: "svc-bastion", Username: domain.SSHBastionPrincipal, Active: true, Kind: domain.UserKindService})
 			ctx = auth.SetToken(ctx, &domain.AccessToken{Name: domain.SSHBastionPrincipal,
-				Permissions: []string{bastionCapAuthorize, bastionCapRecheck, bastionCapReport, "sshbastion:keys:read"}})
+				Permissions: []string{bastionCapAuthorize, bastionCapRecheck, bastionCapReport, "sshbastion:keys:read", "sshbastion:denylist:read"}})
 			next.ServeHTTP(w, req.WithContext(ctx))
 		})
 	})
 	NewSSHBastionHandler(bastion).Routes(r)
 	NewSSHBastionKeysHandler(keys).Routes(r)
+	NewSSHBastionDenyListHandler(deny).Routes(r)
 	srv := httptest.NewServer(r)
 	t.Cleanup(srv.Close)
 	client, err := cpclient.New(cpclient.Config{BaseURL: srv.URL, Token: func() (string, error) { return "token", nil }})
@@ -111,5 +117,43 @@ func TestSSHBastionClientContract_KeyList(t *testing.T) {
 	}
 	if _, ok := cache.KeyIDFor(contractFingerprint); ok {
 		t.Fatal("a revoked key still resolves")
+	}
+}
+
+func TestSSHBastionClientContract_DenyList(t *testing.T) {
+	until := time.Date(2026, 12, 12, 11, 0, 0, 0, time.UTC)
+	deny := &fakeDenyList{list: sshtunnel.DenyList{Cursor: "77", Snapshot: true, Entries: []sshtunnel.DenyEntry{
+		{CIDR: "203.0.113.7/32", ExpiresAt: until}, {CIDR: "2001:db8:1:2::/64", ExpiresAt: until},
+	}}}
+	client := contractServerWith(t, &fakeBastion{}, &fakeKeyList{}, deny)
+	page, err := client.DenyAfter(context.Background(), "70")
+	if err != nil {
+		t.Fatalf("DenyAfter: %v", err)
+	}
+	if deny.after != "70" {
+		t.Fatalf("the control plane read after=%q", deny.after)
+	}
+	if page.Cursor != "77" || !page.Snapshot || len(page.Entries) != 2 || page.Entries[1].CIDR != "2001:db8:1:2::/64" || !page.Entries[0].ExpiresAt.Equal(until) {
+		t.Fatalf("page = %+v", page)
+	}
+	deny.list = sshtunnel.DenyList{Cursor: "78"}
+	if page, err = client.DenyAfter(context.Background(), "77"); err != nil || page.Snapshot || len(page.Entries) != 0 {
+		t.Fatalf("an empty change page = %+v, %v", page, err)
+	}
+}
+
+func TestSSHBastionClientContract_Events(t *testing.T) {
+	bastion := &fakeBastion{}
+	client := contractServer(t, bastion, &fakeKeyList{})
+	at := time.Now().UTC().Truncate(time.Minute)
+	event := sshbastion.EventReport{At: at, Outcome: "key_churn", Reason: "churn", KeyID: contractKeyID, Fingerprint: contractFingerprint, ClientIP: "203.0.113.7", Count: 2}
+	if err := client.SendEvents(context.Background(), []sshbastion.EventReport{event}); err != nil {
+		t.Fatalf("SendEvents: %v", err)
+	}
+	got := bastion.report.Events
+	want := sshtunnel.AuthEvent{At: at, Outcome: "key_churn", Reason: "churn", KeyID: contractKeyID, Fingerprint: contractFingerprint, ClientIP: "203.0.113.7", Count: 2}
+	if len(got) != 1 || !got[0].At.Equal(want.At) || got[0].Outcome != want.Outcome || got[0].Reason != want.Reason || got[0].KeyID != want.KeyID ||
+		got[0].Fingerprint != want.Fingerprint || got[0].ClientIP != want.ClientIP || got[0].Count != want.Count || len(bastion.report.Closes) != 0 {
+		t.Fatalf("the control plane read %+v", bastion.report)
 	}
 }

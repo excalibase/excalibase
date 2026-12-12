@@ -1,6 +1,6 @@
 // Package cpclient is the SSH bastion's side of the control plane (EXC-966):
-// the authorize, recheck and report calls, the key list pull and the host key
-// fetch, all with the bastion's one service token. Every failure is an error
+// the authorize, recheck and report calls, the key list and deny-list pulls
+// and the host key fetch, all with the bastion's one service token. Every failure is an error
 // the bastion treats as a refusal: a timeout, a status other than 200, a
 // redirect, an oversized or unreadable body. The token is never logged.
 package cpclient
@@ -26,6 +26,7 @@ const (
 	pathRecheck   = "/internal/ssh/recheck"
 	pathReport    = "/internal/ssh/report"
 	pathKeys      = "/internal/ssh/keys"
+	pathDenyList  = "/internal/ssh/denylist"
 	pathHostKey   = "/api/vault/secrets/ssh-bastion/host-key"
 )
 
@@ -35,6 +36,7 @@ const (
 	maxRecheckReply   = 1 << 20
 	maxReportReply    = 16 << 10
 	maxKeysReply      = 32 << 20
+	maxDenyReply      = 32 << 20
 	maxHostKeyReply   = 64 << 10
 	maxTokenBytes     = 4 << 10
 )
