@@ -5,6 +5,7 @@ package k8s
 import (
 	"context"
 	"os"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -95,6 +96,9 @@ func (g *gvisorCluster) renderPrepared(t *testing.T, namespace string, app *apph
 	return workload
 }
 
+// flagGatedRules matches one feature-gated block of the chart template, directives included.
+var flagGatedRules = regexp.MustCompile(`(?s)\{\{-? if [^}]*\}\}.*?\{\{-? end \}\}\n?`)
+
 // platformClient is a client that holds only the platform's project-namespace role, taken from the chart.
 // The chart's role does not name the ingress of an app's route, which the platform's own release grants, so
 // that one rule is added.
@@ -106,7 +110,9 @@ func (g *gvisorCluster) platformClient(t *testing.T, namespace string) *Client {
 		t.Fatalf("read the chart's tenant role: %v", err)
 	}
 	var cluster rbacv1.ClusterRole
-	if err := yaml.Unmarshal([]byte(strings.SplitN(string(raw), "\n---\n", 2)[0]), &cluster); err != nil || len(cluster.Rules) == 0 {
+	// The role as Helm renders it by default: a feature's rules inside {{- if }} ... {{- end }} stay out.
+	rendered := flagGatedRules.ReplaceAllString(strings.SplitN(string(raw), "\n---\n", 2)[0], "")
+	if err := yaml.Unmarshal([]byte(rendered), &cluster); err != nil || len(cluster.Rules) == 0 {
 		t.Fatalf("parse the chart's tenant role: %v (%d rules)", err, len(cluster.Rules))
 	}
 	rules := append(cluster.Rules, rbacv1.PolicyRule{APIGroups: []string{"networking.k8s.io"}, Resources: []string{"ingresses"},
