@@ -30,8 +30,18 @@ export interface SignedIn {
 export const completeSignIn = async (mfaToken: string, factor: SecondFactor): Promise<SignedIn> =>
   (await api.post<SignedIn>('/auth/login/mfa', { ...(mfaToken ? { mfaToken } : {}), ...factor })).data;
 
-export const getTwoStepStatus = async (): Promise<boolean> =>
-  (await api.get<{ enabled: boolean }>('/auth/mfa/')).data.enabled;
+// recoveryCodesLeft is there only while two-step sign-in is on.
+export interface TwoStepStatus {
+  enabled: boolean;
+  recoveryCodesLeft?: number;
+}
+
+export const getTwoStepStatus = async (): Promise<TwoStepStatus> =>
+  (await api.get<TwoStepStatus>('/auth/mfa/')).data;
+
+// The password and a code from the app (never a recovery code) replace every recovery code; the new ones show once.
+export const regenerateRecoveryCodes = async (password: string, code: string): Promise<string[]> =>
+  (await api.post<{ recoveryCodes: string[] }>('/auth/mfa/recovery-codes', { password, code })).data.recoveryCodes;
 
 // Both steps of set-up ask for the account password again, so a stolen session cannot switch it on.
 export const startEnrollment = async (password: string): Promise<Enrollment> =>

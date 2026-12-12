@@ -14,14 +14,17 @@ const PASSWORD = ['Acct', '9', 'pass'].join('');
 const CODE_FIELD = 'Code from your authenticator app';
 const ENROLLMENT = { secret: 'JBSWY3DPEHPK3PXP', otpauthUri: 'otpauth://totp/Excalibase:dev?secret=JBSWY3DPEHPK3PXP' };
 
+const SESSIONS = { sessions: [{ id: 'aaaaaaaa-0000-4000-8000-000000000001', method: 'login', createdAt: '2026-12-12T08:00:00Z', current: true }] };
+
 function renderPage(enabled: boolean | 'fail', features: Record<string, boolean> = {}) {
   vi.mocked(api.get).mockImplementation(async (url: string) => {
     if (url === '/config') return { data: { deploymentMode: 'cloud', features } } as never;
     if (url === '/auth/account/deletion-preview') return { data: OPEN_PREVIEW } as never;
     if (url === '/auth/email-change') return { data: { pending: null } } as never;
+    if (url === '/auth/sessions/') return { data: SESSIONS } as never;
     if (url === '/auth/email-change/undone') return { data: { undone: null } } as never;
     if (enabled === 'fail') throw new Error('down');
-    return { data: { enabled } } as never;
+    return { data: enabled ? { enabled, recoveryCodesLeft: 8 } : { enabled } } as never;
   });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const view = render(<QueryClientProvider client={client}><MemoryRouter><AccountSecurityPage /></MemoryRouter></QueryClientProvider>);
@@ -171,5 +174,19 @@ describe('AccountSecurityPage', () => {
     expect(await screen.findByText('Could not read your two-step sign-in status.')).toBeInTheDocument();
     expect(screen.queryByRole('form', { name: 'Change password' })).not.toBeInTheDocument();
     expect(screen.queryByRole('form', { name: 'Change email' })).not.toBeInTheDocument();
+  });
+
+  test('with two-step on, the recovery-code count and the session list show beside it', async () => {
+    renderPage(true);
+    expect(await screen.findByTestId('recovery-codes-left')).toHaveTextContent('8 recovery codes left');
+    expect(await screen.findByTestId('session-aaaaaaaa-0000-4000-8000-000000000001')).toHaveTextContent('This browser');
+    expect(api.get).toHaveBeenCalledWith('/auth/sessions/');
+  });
+
+  test('with two-step off there is no recovery-code section, and sessions still show', async () => {
+    renderPage(false);
+    expect(await screen.findByTestId('session-aaaaaaaa-0000-4000-8000-000000000001')).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Set up two-step sign-in' })).toBeInTheDocument();
+    expect(screen.queryByTestId('recovery-codes-left')).not.toBeInTheDocument();
   });
 });
