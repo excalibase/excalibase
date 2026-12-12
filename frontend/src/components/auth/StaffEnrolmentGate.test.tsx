@@ -129,6 +129,45 @@ describe('platform staff two-step gate', () => {
     expect(screen.queryByTestId('admin-console')).not.toBeInTheDocument();
   });
 
+  test('a re-check answered while the confirm call is in flight never closes the gate before the codes show', async () => {
+    const u = userEvent.setup();
+    useAuthStore.getState().setAuth(ADMIN);
+    vi.mocked(api.get).mockResolvedValue({ data: { ...ADMIN, mfaEnrollmentRequired: true } } as never);
+    let answerConfirm: (value: unknown) => void = () => undefined;
+    vi.mocked(api.post)
+      .mockResolvedValueOnce({ data: { secret: 'JBSWY3DPEHPK3PXP', otpauthUri: 'otpauth://totp/x?secret=JBSWY3DPEHPK3PXP' } } as never)
+      .mockImplementationOnce(() => new Promise((resolve) => { answerConfirm = resolve; }) as never);
+    renderGuarded();
+    await u.type(await screen.findByLabelText('Your password'), PASSWORD);
+    await u.click(screen.getByRole('button', { name: 'Set up two-step sign-in' }));
+    await u.type(await screen.findByLabelText('Code from the app'), '123456');
+    await u.click(screen.getByRole('button', { name: 'Turn on' }));
+    vi.mocked(api.get).mockResolvedValue({ data: { ...ADMIN, mfaEnrollmentRequired: false } } as never);
+    window.dispatchEvent(new Event('focus'));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(screen.queryByTestId('admin-console')).not.toBeInTheDocument();
+    answerConfirm({ data: { recoveryCodes: ['AAAAA-BBBBB'] } });
+    expect(await screen.findByTestId('recovery-codes')).toHaveTextContent('AAAAA-BBBBB');
+  });
+
+  test('a failed confirm lets the re-check work again', async () => {
+    const u = userEvent.setup();
+    useAuthStore.getState().setAuth(ADMIN);
+    vi.mocked(api.get).mockResolvedValue({ data: { ...ADMIN, mfaEnrollmentRequired: true } } as never);
+    vi.mocked(api.post)
+      .mockResolvedValueOnce({ data: { secret: 'JBSWY3DPEHPK3PXP', otpauthUri: 'otpauth://totp/x?secret=JBSWY3DPEHPK3PXP' } } as never)
+      .mockRejectedValueOnce(Object.assign(new Error('bad code'), { response: { status: 400, data: { error: 'That code was not accepted' } } }) as never);
+    renderGuarded();
+    await u.type(await screen.findByLabelText('Your password'), PASSWORD);
+    await u.click(screen.getByRole('button', { name: 'Set up two-step sign-in' }));
+    await u.type(await screen.findByLabelText('Code from the app'), '123456');
+    await u.click(screen.getByRole('button', { name: 'Turn on' }));
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    vi.mocked(api.get).mockResolvedValue({ data: { ...ADMIN, mfaEnrollmentRequired: false } } as never);
+    window.dispatchEvent(new Event('focus'));
+    expect(await screen.findByTestId('admin-console')).toBeInTheDocument();
+  });
+
   test('a staff page waits for the check instead of showing before the gate', async () => {
     useAuthStore.getState().setAuth(ADMIN);
     let answer: (value: unknown) => void = () => undefined;

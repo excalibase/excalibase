@@ -42,7 +42,7 @@ export function RecoveryCodes({ codes, onDone, intro = NEW_CODES_INTRO }: { read
 }
 
 // Set-up: the password, then the QR code and a first code from the app.
-export function Enroll({ onConfirmed }: { readonly onConfirmed: (codes: string[]) => void }) {
+export function Enroll({ onConfirmed, onConfirming }: { readonly onConfirmed: (codes: string[]) => void; readonly onConfirming?: (inFlight: boolean) => void }) {
   const [enrollment, setEnrollment] = useState<Enrollment | null>(null);
   const [password, setPassword] = useState('');
   const [code, setCode] = useState('');
@@ -83,7 +83,18 @@ export function Enroll({ onConfirmed }: { readonly onConfirmed: (codes: string[]
   return (
     <form
       className="space-y-3"
-      onSubmit={(event) => { event.preventDefault(); void run(async () => onConfirmed(await confirmEnrollment(password, code.trim())), 'That code was not accepted'); }}
+      onSubmit={(event) => {
+        event.preventDefault();
+        onConfirming?.(true);
+        void run(async () => {
+          try {
+            onConfirmed(await confirmEnrollment(password, code.trim()));
+          } catch (err) {
+            onConfirming?.(false);
+            throw err;
+          }
+        }, 'That code was not accepted');
+      }}
     >
       <p className="text-text-secondary">Scan the QR code with your authenticator app, or type the key in by hand. Then enter the code it shows.</p>
       <QrCode uri={enrollment.otpauthUri} />

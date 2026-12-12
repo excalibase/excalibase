@@ -16,6 +16,8 @@ export function StaffEnrolmentGate() {
   const [codes, setCodes] = useState<readonly string[] | null>(null);
   // Read when a re-check answers, so codes shown in this tab are never closed before they are saved.
   const showingCodes = useRef(false);
+  // From submit until the codes show: the server already counts the account as enrolled.
+  const confirming = useRef(false);
   const setRequired = useSecondStepGate((s) => s.setRequired);
   const logout = useAuthStore((s) => s.logout);
   const navigate = useNavigate();
@@ -23,10 +25,10 @@ export function StaffEnrolmentGate() {
   useEffect(() => {
     let cancelled = false;
     const recheck = () => {
-      if (showingCodes.current) return;
+      if (showingCodes.current || confirming.current) return;
       api.get<{ mfaEnrollmentRequired?: boolean }>('/auth/me')
         .then((response) => {
-          if (!cancelled && !showingCodes.current && response.data?.mfaEnrollmentRequired !== true) setRequired(false);
+          if (!cancelled && !showingCodes.current && !confirming.current && response.data?.mfaEnrollmentRequired !== true) setRequired(false);
         })
         .catch(() => undefined);
     };
@@ -60,7 +62,7 @@ export function StaffEnrolmentGate() {
       </p>
       {codes
         ? <RecoveryCodes codes={codes} onDone={() => setRequired(false)} />
-        : <Enroll onConfirmed={showCodes} />}
+        : <Enroll onConfirmed={showCodes} onConfirming={(inFlight) => { confirming.current = inFlight; }} />}
       <Button type="button" variant="secondary" onClick={() => void signOut()}>Sign out</Button>
     </div>
   );
