@@ -1,10 +1,13 @@
 package sshbastion
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"net/netip"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -126,6 +129,29 @@ func TestMalformedDenyEntriesAreSkippedAndTheRestApplied(t *testing.T) {
 	}
 	if got := s.Stats().MalformedDenyEntries; got != 2 {
 		t.Fatalf("malformed entries = %d, want 2", got)
+	}
+}
+
+// A skipped entry is logged with what it held, so a bad row can be found and
+// fixed; its pull still moves the cursor on (review of PR 1002, item 1).
+func TestAMalformedDenyEntryIsLoggedAndThePullMovesOn(t *testing.T) {
+	clock := newLockedClock()
+	var logs bytes.Buffer
+	deny := &fakeDeny{}
+	s := newBareServer(t, func(c *Config) {
+		c.now = clock.now
+		c.DenyList = deny
+		c.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+	})
+	deny.serve(denyPage("9", true, DenyEntry{CIDR: "10.0.0.1/8", ExpiresAt: clock.now().Add(time.Hour)}), nil)
+	if err := s.pullDenyList(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := logs.String(); !strings.Contains(got, "deny-list entry skipped") || !strings.Contains(got, "10.0.0.1/8") {
+		t.Fatalf("logs = %q", got)
+	}
+	if s.nextDenyCursor() != "9" || s.Stats().FailedDenyPulls != 0 {
+		t.Fatalf("cursor %q, failed pulls %d", s.nextDenyCursor(), s.Stats().FailedDenyPulls)
 	}
 }
 
