@@ -175,6 +175,9 @@ env:
   # a request must pass both (EXC-979, EXC-444). A refusal is final, a store that is down is a 503. Off until "true",
   # and only after the shadow check has shown no mismatch for seven days; turning it off takes a restart and then restores today's answers.
   FEATURE_IAMENFORCE: "false"
+  # Dump a Postgres database removed with its backups kept into a held backup in the platform backup store before it
+  # goes, held 14 days and listed for the org (EXC-944). Off until "true": a removal takes no dump, as before.
+  FEATURE_HELDBACKUPWRITER: "false"
   # POST /api/provision/{id}/retry: a failed, fully rolled-back project builds its database again under
   # its own id and namespace (EXC-762); off until "true", and the route answers 404 while off.
   FEATURE_FAILEDRETRY: "false"

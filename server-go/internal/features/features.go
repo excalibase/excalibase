@@ -236,6 +236,10 @@ const (
 	// IAMEnforce lets the policy decision answer every request before its handler (EXC-979). Off: nothing
 	// is read and every answer is as before. Separate from IAM, which only lets service account keys in.
 	IAMEnforce Feature = "iamenforce"
+	// HeldBackupWriter takes a held backup of a Postgres database being removed from its project container
+	// (EXC-944): a custom-format dump in the platform backup store, held for the retention period and listed for
+	// the org. Off: a removal takes no dump and writes no record, as before.
+	HeldBackupWriter Feature = "heldbackupwriter"
 	// StudioV2 is the cloud-console layout of Studio: new top bar, navigation
 	// and shared tables. Frontend only; the server just reports it (EXC-762).
 	StudioV2 Feature = "studio_v2"
@@ -243,7 +247,7 @@ const (
 
 // All is every declared feature; Studio is told the state of each.
 func All() []Feature {
-	return []Feature{MySQLPITR, Backfill, AuthOAuth, AuthOTP, AuthUser, AuthGuest, SitesServer, AuthHooks, AuthMFA, DBAllowList, DBGuard, DBReadAddress, DBReadRole, DBHA, DBCopy, MajorUpgrade, SingleHostBuilds, AppGitBuilds, LogDeletion, S3, SitePreviews, AppPreviews, FunctionInvoke, StudioV2, AppImagePin, SuspensionEmails, SelfHeal, NetMeter, LimitedTrial, BehaviourReview, AdminAnalytics, Credits, PlanBudget, CreditBurn, FreeLimits, AccessKeys, ProjectStoreShadow, AttackView, FailedRetry, ProjectContainers, AppDiskRWOP, TunnelTemplate, DocumentDBEngine, FunctionRuntimeDocker, AppDiskPreparedSwitch, DocumentDBRealtime, DBIsolate, DBIPv6, ReadReplicas, DBGuardAuto, AppBlueGreen, AppSurgeBilling, AppCanary, MultiDatabase, SSHBastion, QueryActivity, IAMShadow, IAM, IAMEnforce}
+	return []Feature{MySQLPITR, Backfill, AuthOAuth, AuthOTP, AuthUser, AuthGuest, SitesServer, AuthHooks, AuthMFA, DBAllowList, DBGuard, DBReadAddress, DBReadRole, DBHA, DBCopy, MajorUpgrade, SingleHostBuilds, AppGitBuilds, LogDeletion, S3, SitePreviews, AppPreviews, FunctionInvoke, StudioV2, AppImagePin, SuspensionEmails, SelfHeal, NetMeter, LimitedTrial, BehaviourReview, AdminAnalytics, Credits, PlanBudget, CreditBurn, FreeLimits, AccessKeys, ProjectStoreShadow, AttackView, FailedRetry, ProjectContainers, AppDiskRWOP, TunnelTemplate, DocumentDBEngine, FunctionRuntimeDocker, AppDiskPreparedSwitch, DocumentDBRealtime, DBIsolate, DBIPv6, ReadReplicas, DBGuardAuto, AppBlueGreen, AppSurgeBilling, AppCanary, MultiDatabase, SSHBastion, QueryActivity, IAMShadow, IAM, IAMEnforce, HeldBackupWriter}
 }
 
 // Retired are the names of flags that were removed once their feature was on

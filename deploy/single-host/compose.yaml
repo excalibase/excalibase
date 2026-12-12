@@ -448,6 +448,8 @@ services:
       FEATURE_IAMSHADOW: ${FEATURE_IAMSHADOW:-false}
       # The IAM policy decision answers every request before its handler runs, beside the existing gates (EXC-979); off until chosen, after the shadow check is clean.
       FEATURE_IAMENFORCE: ${FEATURE_IAMENFORCE:-false}
+      # A Postgres database removed with its backups kept is dumped into a held backup first (EXC-944); off until chosen.
+      FEATURE_HELDBACKUPWRITER: ${FEATURE_HELDBACKUPWRITER:-false}
       # Switches the server reads that this file once left out, so a single host sets them like a cluster does.
       FEATURE_S3: ${FEATURE_S3:-false}
       FEATURE_APPIMAGEPIN: ${FEATURE_APPIMAGEPIN:-false}
