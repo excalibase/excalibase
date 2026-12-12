@@ -102,6 +102,23 @@ describe('admin user delete', () => {
     await waitFor(() => expect(reads()).toBe(2));
   });
 
+  test('a purged account keeps the deleted notice when the page reads it again and gets 404', async () => {
+    mockGets(true);
+    let purged = false;
+    const base = vi.mocked(api.get).getMockImplementation()!;
+    vi.mocked(api.get).mockImplementation(async (url: string, ...rest: unknown[]) => {
+      if (url === '/admin/accounts/u-1' && purged) throw Object.assign(new Error('not found'), { response: { status: 404 } });
+      return base(url, ...(rest as []));
+    });
+    vi.mocked(api.delete).mockImplementationOnce(async () => { purged = true; return { status: 200, data: { status: 'deleted' } } as never; });
+    renderUi(<AdminUserDetailPage />, '/admin/users/u-1');
+    await userEvent.click(await screen.findByRole('button', { name: 'Delete account' }));
+    await typeAndDelete(CUSTOMER.email);
+    await waitFor(() => expect(vi.mocked(api.get).mock.calls.filter(([url]) => url === '/admin/accounts/u-1').length).toBe(2));
+    expect(await screen.findByTestId('admin-delete-outcome')).toBeInTheDocument();
+    expect(screen.queryByText('That account was not found.')).not.toBeInTheDocument();
+  });
+
   test('the account page offers no delete while accountdelete is off', async () => {
     mockGets(false);
     const { client } = renderUi(<AdminUserDetailPage />, '/admin/users/u-1');
