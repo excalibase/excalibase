@@ -88,6 +88,7 @@ var internalOnlyRoutes = map[string]string{
 	"POST /internal/s3gateway/putdone":                       "the S3 gateway's own capability token, from inside the cluster",
 	"GET /metrics":                                           "Prometheus scrape",
 	"HEAD /metrics":                                          "Prometheus scrape",
+	"GET /internal/ssh/keys":                                 "the SSH bastion's own capability token, from inside the cluster",
 }
 
 // answerOn sends one request to the listener the edge or the cluster reaches.
