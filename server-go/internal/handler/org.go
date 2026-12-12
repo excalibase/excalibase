@@ -662,7 +662,7 @@ func (h *OrgHandler) AddProjectMember(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.orgStore.AddProjectMember(r.Context(), &domain.ProjectMember{
-		ProjectID: projectID, OrgID: orgID, UserID: req.UserID, Role: req.Role,
+		ProjectID: projectID, OrgID: orgID, UserID: req.UserID, Role: req.Role, AddedBy: auth.GetUser(r.Context()).ID,
 	}); err != nil {
 		writeProjectMemberAddError(w, err)
 		return
@@ -692,7 +692,7 @@ func (h *OrgHandler) UpdateProjectMemberRole(w http.ResponseWriter, r *http.Requ
 	}
 
 	userID := chi.URLParam(r, "userId")
-	if err := h.orgStore.UpdateProjectMemberRole(r.Context(), projectID, userID, req.Role); err != nil {
+	if err := h.orgStore.UpdateProjectMemberRole(r.Context(), projectID, userID, req.Role, auth.GetUser(r.Context()).ID); err != nil {
 		httpError(w, "failed to update role", http.StatusInternalServerError)
 		return
 	}

@@ -760,8 +760,8 @@ func TestFindOrgsByUser(t *testing.T) {
 
 	store.CreateOrg(ctx, &domain.Org{ID: "org-a", Name: "Org A", Slug: "org-a", Tier: domain.Free, OwnerID: userID})
 	store.CreateOrg(ctx, &domain.Org{ID: "org-b", Name: "Org B", Slug: "org-b", Tier: domain.Free, OwnerID: userID})
-	store.AddOrgMember(ctx, &domain.OrgMember{OrgID: "org-a", UserID: userID, Role: domain.OrgRoleOwner})
-	store.AddOrgMember(ctx, &domain.OrgMember{OrgID: "org-b", UserID: userID, Role: domain.OrgRoleDeveloper})
+	store.AddOrgMember(ctx, &domain.OrgMember{OrgID: "org-a", UserID: userID, Role: domain.OrgRoleOwner, AddedBy: userID})
+	store.AddOrgMember(ctx, &domain.OrgMember{OrgID: "org-b", UserID: userID, Role: domain.OrgRoleDeveloper, AddedBy: userID})
 
 	orgs, err := store.FindOrgsByUser(ctx, userID)
 	if err != nil {
@@ -792,9 +792,9 @@ func TestOrgMemberCRUD(t *testing.T) {
 	})
 
 	store.CreateOrg(ctx, &domain.Org{ID: "org-m", Name: "Members", Slug: "members", Tier: domain.Free, OwnerID: userID})
-	store.AddOrgMember(ctx, &domain.OrgMember{OrgID: "org-m", UserID: userID, Role: domain.OrgRoleOwner})
+	store.AddOrgMember(ctx, &domain.OrgMember{OrgID: "org-m", UserID: userID, Role: domain.OrgRoleOwner, AddedBy: userID})
 
-	if err := store.AddOrgMember(ctx, &domain.OrgMember{OrgID: "org-m", UserID: bobID, Role: domain.OrgRoleDeveloper}); err != nil {
+	if err := store.AddOrgMember(ctx, &domain.OrgMember{OrgID: "org-m", UserID: bobID, Role: domain.OrgRoleDeveloper, AddedBy: bobID}); err != nil {
 		t.Fatalf("AddOrgMember: %v", err)
 	}
 
@@ -847,7 +847,7 @@ func TestProjectMemberCRUD(t *testing.T) {
 		t.Fatalf("create the project the member joins: %v", err)
 	}
 	if err := store.AddProjectMember(ctx, &domain.ProjectMember{
-		ProjectID: testMyProject, OrgID: "org-p", UserID: charlieID, Role: domain.ProjectRoleEditor,
+		ProjectID: testMyProject, OrgID: "org-p", UserID: charlieID, Role: domain.ProjectRoleEditor, AddedBy: charlieID,
 	}); err != nil {
 		t.Fatalf("AddProjectMember: %v", err)
 	}
@@ -868,7 +868,7 @@ func TestProjectMemberCRUD(t *testing.T) {
 		t.Errorf("username: got %q", m.Username)
 	}
 
-	store.UpdateProjectMemberRole(ctx, testMyProject, charlieID, domain.ProjectRoleViewer)
+	store.UpdateProjectMemberRole(ctx, testMyProject, charlieID, domain.ProjectRoleViewer, userID)
 	m2, _ := store.GetProjectMember(ctx, testMyProject, charlieID)
 	if m2.Role != domain.ProjectRoleViewer {
 		t.Errorf("updated role: got %q", m2.Role)

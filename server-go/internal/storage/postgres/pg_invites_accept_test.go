@@ -77,7 +77,7 @@ func TestAcceptPendingInviteLeavesTheInviteForAnExistingMember(t *testing.T) {
 	store, inviter := setupOrgTest(t)
 	ctx := credgen.Unchecked(context.Background())
 	store.CreateOrg(ctx, &domain.Org{ID: testOrgInv, Name: "Invites", Slug: "invites", Tier: domain.Free, OwnerID: inviter})
-	store.AddOrgMember(ctx, &domain.OrgMember{OrgID: testOrgInv, UserID: inviter, Role: "owner"})
+	store.AddOrgMember(ctx, &domain.OrgMember{OrgID: testOrgInv, UserID: inviter, Role: "owner", AddedBy: inviter})
 	seedAcceptableInvite(t, store, inviter, "hash-m", time.Now().Add(time.Hour))
 
 	if _, err := store.AcceptPendingInvite(ctx, "hash-m", inviter, time.Now()); !errors.Is(err, storage.ErrAlreadyOrgMember) {

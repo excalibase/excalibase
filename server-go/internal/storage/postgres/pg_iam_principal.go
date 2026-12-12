@@ -151,7 +151,13 @@ func applyPrincipalChange(ctx context.Context, tx *sql.Tx, change principalChang
 	if err := refuseGrant(locked.actor, change, have, attaching); err != nil {
 		return err
 	}
-	return writeAccess(ctx, tx, change.who, have, want)
+	if err := writeAccess(ctx, tx, change.who, have, want); err != nil {
+		return err
+	}
+	if !want.holdsAnything() {
+		return nil
+	}
+	return recordAccessChange(ctx, tx, change.who, have.access)
 }
 
 // refuseGrant is the rule on the policy a change names. Taking away a deny that applies to the actor is refused,

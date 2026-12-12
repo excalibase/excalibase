@@ -32,7 +32,7 @@ func newLiveRig(t *testing.T, cfg Config) *liveRig {
 	must(t, platform.CreateUser(ctx, &domain.User{ID: userX, Username: userX, Email: "x@example.test", PasswordHash: "x",
 		Role: "user", Active: true, EmailVerifiedAt: &verified}))
 	must(t, platform.CreateOrg(ctx, &domain.Org{ID: liveOrg, Name: "Live", Slug: "live", Tier: domain.Free, OwnerID: userX}))
-	must(t, platform.AddOrgMember(ctx, &domain.OrgMember{OrgID: liveOrg, UserID: userX, Role: domain.OrgRoleDeveloper}))
+	must(t, platform.AddOrgMember(ctx, &domain.OrgMember{OrgID: liveOrg, UserID: userX, Role: domain.OrgRoleDeveloper, AddedBy: userX}))
 	must(t, platform.Create(&domain.DatabaseInstance{ProjectID: projectP, OrgID: liveOrg, Status: "ACTIVE", DBType: domain.PostgreSQL,
 		Namespace: "ns-" + projectP, Infra: domain.NewInfraNames(projectP)}))
 	if _, _, err := platform.SetSSHTunnelSwitch(ctx, projectP, domain.SSHTunnelSwitch{Enabled: true}, userX); err != nil {

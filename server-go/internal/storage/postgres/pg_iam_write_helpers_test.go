@@ -40,7 +40,7 @@ func newIAMEnv(t *testing.T) *iamEnv {
 func (e *iamEnv) member(id, role string) string {
 	e.t.Helper()
 	addInvitee(e.t, e.store, id)
-	if err := e.store.AddOrgMember(e.ctx(), &domain.OrgMember{OrgID: writeOrgID, UserID: id, Role: role}); err != nil {
+	if err := e.store.AddOrgMember(e.ctx(), &domain.OrgMember{OrgID: writeOrgID, UserID: id, Role: role, AddedBy: id}); err != nil {
 		e.t.Fatal(err)
 	}
 	return id

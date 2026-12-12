@@ -44,7 +44,7 @@ func newOwnerlessOrg(t *testing.T, store *Store, owner string) *ownerlessOrg {
 	org := &ownerlessOrg{t: t, store: store, id: fmt.Sprintf("org-ol-%d", ownerlessSerial.Add(1)), policies: map[string]string{}}
 	seedOrgWithOwner(t, store, org.id, owner)
 	for user, role := range map[string]string{"a1": domain.OrgRoleAdmin, "b1": domain.OrgRoleAdmin, "t1": domain.OrgRoleAdmin, "d1": domain.OrgRoleDeveloper, "v1": domain.OrgRoleViewer} {
-		if err := store.AddOrgMember(context.Background(), &domain.OrgMember{OrgID: org.id, UserID: user, Role: role}); err != nil {
+		if err := store.AddOrgMember(context.Background(), &domain.OrgMember{OrgID: org.id, UserID: user, Role: role, AddedBy: user}); err != nil {
 			t.Fatal(err)
 		}
 	}

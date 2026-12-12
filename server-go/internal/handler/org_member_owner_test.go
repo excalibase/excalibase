@@ -36,7 +36,7 @@ func orgWithTwoOwnersAndAnAdmin(t *testing.T) (chi.Router, *pgstore.Store, strin
 	}); err != nil {
 		t.Fatalf("create carol: %v", err)
 	}
-	second := &domain.OrgMember{OrgID: org.ID, UserID: testCarolID, Role: domain.OrgRoleOwner}
+	second := &domain.OrgMember{OrgID: org.ID, UserID: testCarolID, Role: domain.OrgRoleOwner, AddedBy: testAliceID}
 	if err := store.AddOrgMember(t.Context(), second); err != nil {
 		t.Fatalf("second owner: %v", err)
 	}

@@ -43,4 +43,15 @@ type SDKKeyLedgerStore interface {
 	// RecordSDKKeyMade files the maker of a key, refused once the maker's credential generation
 	// moved on since the request read it.
 	RecordSDKKeyMade(ctx context.Context, made domain.SDKKeyMade) error
+	SDKKeyRevokeLedger
+}
+
+// SDKKeyRevokeLedger keeps the SDK keys an undo took until excalibase-auth revokes them.
+type SDKKeyRevokeLedger interface {
+	// ClaimSDKKeyRevokes leases up to limit keys whose revoke is due at now to the caller.
+	ClaimSDKKeyRevokes(ctx context.Context, now time.Time, limit int) ([]domain.SDKKeyMade, error)
+	// DelaySDKKeyRevoke puts off the next try of a revoke that failed at now, with a bounded backoff.
+	DelaySDKKeyRevoke(ctx context.Context, made domain.SDKKeyMade, now time.Time) error
+	// ForgetRevokedSDKKey drops the record of a key excalibase-auth has revoked.
+	ForgetRevokedSDKKey(ctx context.Context, made domain.SDKKeyMade) error
 }

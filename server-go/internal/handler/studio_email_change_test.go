@@ -498,9 +498,10 @@ func TestEmailChange_RevertNamesNothingItDidNotTake(t *testing.T) {
 func TestEmailChange_RevertRevokesTheSDKKeysTheAccountMade(t *testing.T) {
 	f := newAccountFixture(t)
 	keys := &fakeSDKKeys{}
-	f.account.SetSDKKeys(keys)
+	ledger := &fakeRevokeLedger{}
+	f.account.SetSDKKeys(NewSDKKeyRevokes(keys, ledger))
 	_, revert := f.confirmed(t)
-	f.changes.took = domain.StudioEmailRevert{MembersRemoved: 1, SDKKeys: []domain.SDKKeyMade{
+	f.changes.took = domain.StudioEmailRevert{MembersRemoved: 1, LogDrainsRemoved: 1, SDKKeys: []domain.SDKKeyMade{
 		{ProjectID: "proj-a", OrgSlug: "acme", KeyID: 7, CreatedBy: "u"}, {ProjectID: "proj-b", OrgSlug: "acme", KeyID: 9, CreatedBy: "u"},
 	}}
 	if w := f.call(http.MethodPost, accountRevertPath, "", `{"token":"`+revert+`"}`); w.Code != http.StatusOK {
@@ -509,14 +510,17 @@ func TestEmailChange_RevertRevokesTheSDKKeysTheAccountMade(t *testing.T) {
 	if len(keys.revoked) != 2 || keys.revoked[0] != 7 || keys.revoked[1] != 9 || keys.calls[0] != "revoke acme/proj-a" {
 		t.Fatalf("revoked %v via %v", keys.revoked, keys.calls)
 	}
+	if len(ledger.forgotten) != 2 || len(ledger.delayed) != 0 {
+		t.Fatalf("the ledger kept revoked keys: forgotten %v, delayed %v", ledger.forgotten, ledger.delayed)
+	}
 	last := f.mail.sent[len(f.mail.sent)-1]
-	for _, want := range []string{"2 SDK keys", "1 member who joined"} {
+	for _, want := range []string{"2 SDK keys", "1 member your account added recently", "1 log drain set up recently"} {
 		if !strings.Contains(last.TextBody, want) || !strings.Contains(last.HTMLBody, want) {
 			t.Fatalf("undo notice lacks %q:\n%s", want, last.TextBody)
 		}
 	}
 	entry := f.audit.entries[len(f.audit.entries)-1]
-	for _, want := range []string{`"sdkKeysRevoked":2`, `"sdkKeysNotRevoked":0`, `"membersRemoved":1`} {
+	for _, want := range []string{`"sdkKeysRevoked":2`, `"sdkKeysNotRevoked":0`, `"membersRemoved":1`, `"sdkKeyIds":["proj-a/7","proj-b/9"]`} {
 		if !strings.Contains(entry.Details, want) {
 			t.Fatalf("audit details %q lack %s", entry.Details, want)
 		}
@@ -524,25 +528,36 @@ func TestEmailChange_RevertRevokesTheSDKKeysTheAccountMade(t *testing.T) {
 }
 
 // A key the auth service would not revoke is not called revoked: the mail tells
-// the owner to revoke it, and the audit row counts it.
+// the owner, the audit row counts and names it, and it stays on the ledger for
+// the sweep to retry.
 func TestEmailChange_RevertNamesSDKKeysItCouldNotRevoke(t *testing.T) {
-	for name, keys := range map[string]SDKKeyManager{"auth refused": &fakeSDKKeys{revokeErr: errors.New("auth down")}, "no auth service": nil} {
+	for name, keys := range map[string]SDKKeyRevoker{"auth refused": &fakeSDKKeys{revokeErr: errors.New("auth down")}, "no auth service": nil} {
 		t.Run(name, func(t *testing.T) {
 			f := newAccountFixture(t)
-			f.account.SetSDKKeys(keys)
+			ledger := &fakeRevokeLedger{}
+			f.account.SetSDKKeys(NewSDKKeyRevokes(keys, ledger))
 			_, revert := f.confirmed(t)
 			f.changes.took = domain.StudioEmailRevert{SDKKeys: []domain.SDKKeyMade{{ProjectID: "proj-a", OrgSlug: "acme", KeyID: 7, CreatedBy: "u"}}}
 			if w := f.call(http.MethodPost, accountRevertPath, "", `{"token":"`+revert+`"}`); w.Code != http.StatusOK {
 				t.Fatalf("revert: %d %s", w.Code, w.Body.String())
 			}
-			last := f.mail.sent[len(f.mail.sent)-1]
-			if strings.Contains(last.TextBody, "1 SDK key,") || strings.Contains(last.TextBody, "1 SDK key.") ||
-				!strings.Contains(last.TextBody, "1 SDK key could not be revoked") {
-				t.Fatalf("undo notice misstates the SDK key:\n%s", last.TextBody)
-			}
-			if entry := f.audit.entries[len(f.audit.entries)-1]; !strings.Contains(entry.Details, `"sdkKeysNotRevoked":1`) {
-				t.Fatalf("audit details %q", entry.Details)
-			}
+			f.mustNameOneUnrevokedKey(t, ledger)
 		})
+	}
+}
+
+// mustNameOneUnrevokedKey checks the mail, the audit row and the ledger after an undo whose one SDK key auth did not revoke.
+func (f *accountFixture) mustNameOneUnrevokedKey(t *testing.T, ledger *fakeRevokeLedger) {
+	t.Helper()
+	last := f.mail.sent[len(f.mail.sent)-1]
+	if strings.Contains(last.TextBody, "1 SDK key,") || strings.Contains(last.TextBody, "1 SDK key.") ||
+		!strings.Contains(last.TextBody, "1 SDK key could not be revoked yet; that is retried until it succeeds") {
+		t.Fatalf("undo notice misstates the SDK key:\n%s", last.TextBody)
+	}
+	if entry := f.audit.entries[len(f.audit.entries)-1]; !strings.Contains(entry.Details, `"sdkKeysNotRevoked":1`) || !strings.Contains(entry.Details, `"sdkKeyIds":["proj-a/7"]`) {
+		t.Fatalf("audit details %q", entry.Details)
+	}
+	if len(ledger.forgotten) != 0 || len(ledger.delayed) != 1 {
+		t.Fatalf("a key auth did not revoke left the ledger: forgotten %v, delayed %v", ledger.forgotten, ledger.delayed)
 	}
 }

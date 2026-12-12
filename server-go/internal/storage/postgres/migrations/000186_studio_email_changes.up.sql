@@ -10,6 +10,8 @@ CREATE TABLE IF NOT EXISTS studio_email_changes (
     requested_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     expires_at TIMESTAMPTZ NOT NULL,
     confirmed_at TIMESTAMPTZ,
+    -- Set at confirm: the request, or the oldest session or token the account held then when earlier.
+    cut_off TIMESTAMPTZ,
     revert_expires_at TIMESTAMPTZ,
     reverted_at TIMESTAMPTZ
 );
@@ -20,18 +22,24 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_studio_email_changes_open ON studio_email_
 -- old-binary-safe: a new column with a constant default; the old release neither reads nor writes it
 ALTER TABLE users ADD COLUMN IF NOT EXISTS credential_generation BIGINT NOT NULL DEFAULT 0;
 
--- old-binary-safe: a new table only this release writes; an undo removes the memberships these invites made
-CREATE TABLE IF NOT EXISTS org_invite_acceptances (
+-- old-binary-safe: a new table only this release writes; an undo of an address change takes back what the mover granted
+CREATE TABLE IF NOT EXISTS member_grants (
     id BIGSERIAL PRIMARY KEY,
     org_id TEXT NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    invited_by TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    invited_at TIMESTAMPTZ NOT NULL,
-    accepted_at TIMESTAMPTZ NOT NULL
+    kind TEXT NOT NULL CHECK (kind IN ('org_member', 'org_access', 'project_member', 'project_role')),
+    project_id TEXT,
+    -- What the person held before: org_access keeps their role and attachments, project_role their project role.
+    previous JSONB,
+    -- A user id, or a service account's actor name, as sdk_keys_made.created_by.
+    granted_by TEXT NOT NULL,
+    granted_at TIMESTAMPTZ NOT NULL,
+    CHECK ((kind IN ('project_member', 'project_role')) = (project_id IS NOT NULL)),
+    CHECK ((kind IN ('org_access', 'project_role')) = (previous IS NOT NULL))
 );
 
--- old-binary-safe: an index on the new table, for the undo's lookup by inviter
-CREATE INDEX IF NOT EXISTS idx_org_invite_acceptances_inviter ON org_invite_acceptances (invited_by, invited_at);
+-- old-binary-safe: an index on the new table, for the undo's lookup by granter
+CREATE INDEX IF NOT EXISTS idx_member_grants_granter ON member_grants (granted_by, granted_at);
 
 -- old-binary-safe: a new table only this release writes; the auth service keeps the keys, this keeps who made them
 CREATE TABLE IF NOT EXISTS sdk_keys_made (
@@ -41,8 +49,16 @@ CREATE TABLE IF NOT EXISTS sdk_keys_made (
     -- A user id, or a service account's actor name: an undo follows keys made by accounts the mover keyed.
     created_by TEXT NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    PRIMARY KEY (project_id, key_id)
+    -- Set by an undo: the key is revoked in excalibase-auth and the row goes once that succeeds.
+    revoke_pending_at TIMESTAMPTZ,
+    revoke_attempts INT NOT NULL DEFAULT 0,
+    revoke_next_at TIMESTAMPTZ,
+    PRIMARY KEY (project_id, key_id),
+    CHECK ((revoke_pending_at IS NULL) = (revoke_next_at IS NULL))
 );
 
 -- old-binary-safe: an index on the new table, for the undo's lookup by maker
 CREATE INDEX IF NOT EXISTS idx_sdk_keys_made_creator ON sdk_keys_made (created_by);
+
+-- old-binary-safe: an index on the new table, for the sweep that retries revokes auth did not take
+CREATE INDEX IF NOT EXISTS idx_sdk_keys_made_revoke_due ON sdk_keys_made (revoke_next_at) WHERE revoke_pending_at IS NOT NULL;

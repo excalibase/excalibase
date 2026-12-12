@@ -675,7 +675,7 @@ type OrgStore interface {
 
 	AddProjectMember(ctx context.Context, m *domain.ProjectMember) error
 	RemoveProjectMember(ctx context.Context, projectID, userID string) error
-	UpdateProjectMemberRole(ctx context.Context, projectID, userID, role string) error
+	UpdateProjectMemberRole(ctx context.Context, projectID, userID, role, actorID string) error
 	ListProjectMembers(ctx context.Context, projectID string) ([]*domain.ProjectMember, error)
 	GetProjectMember(ctx context.Context, projectID, userID string) (*domain.ProjectMember, error)
 

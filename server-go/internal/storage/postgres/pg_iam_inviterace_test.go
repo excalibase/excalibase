@@ -29,7 +29,7 @@ func (e *iamEnv) rowTwoPerson(id string) string {
 func (e *iamEnv) inviteWriters() map[string]func(person string) error {
 	return map[string]func(string) error{
 		"AddOrgMember": func(person string) error {
-			return e.store.AddOrgMember(e.ctx(), &domain.OrgMember{OrgID: writeOrgID, UserID: person, Role: domain.OrgRoleAdmin})
+			return e.store.AddOrgMember(e.ctx(), &domain.OrgMember{OrgID: writeOrgID, UserID: person, Role: domain.OrgRoleAdmin, AddedBy: person})
 		},
 		"AcceptPendingInvite": func(person string) error {
 			hash := "hash-" + person

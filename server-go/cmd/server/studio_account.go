@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"net/http"
 	"time"
 
@@ -21,6 +22,7 @@ const (
 	studioAccountChangesPerHour    = 10
 	studioAccountConfirmsPerMinute = 10
 	studioAccountUndosPerMinute    = 10
+	sdkKeyRevokeSweepInterval      = time.Minute
 )
 
 // studioAccountMount is the handler with the limits its routes are mounted behind.
@@ -33,8 +35,12 @@ func newStudioAccount(cfg config.AppConfig, sqlStore storage.PlatformStore, auth
 	fresh.SetPasswordless(sqlStore)
 	h := handler.NewStudioAccountHandler(authH, fresh, sqlStore, handler.NewStudioAccountMailer(mail, cfg.StudioURL, cfg.EmailProductName))
 	h.SetEmailPolicy(newSignupGuard(cfg, counter))
-	// An undo of a change of address revokes the SDK keys the account made there.
-	h.SetSDKKeys(sdkKeys)
+	// An undo of a change of address revokes the SDK keys it took there; the sweep retries a failed revoke.
+	revokes := handler.NewSDKKeyRevokes(sdkKeys, sqlStore)
+	h.SetSDKKeys(revokes)
+	if sdkKeys != nil {
+		go revokes.Run(context.Background(), sdkKeyRevokeSweepInterval)
+	}
 	return studioAccountMount{
 		handler: h,
 		change:  sharedLimit(counter, "studio-account-change", custommw.PerUser, studioAccountChangesPerHour, time.Hour),

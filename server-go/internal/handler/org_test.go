@@ -134,7 +134,7 @@ func TestOrgRoutes_SelfHostedGatesCloudOnlyRoutes(t *testing.T) {
 	if err := store.CreateOrg(t.Context(), org); err != nil {
 		t.Fatalf("seed org: %v", err)
 	}
-	store.AddOrgMember(t.Context(), &domain.OrgMember{OrgID: "o1", UserID: testAliceID, Role: "owner"})
+	store.AddOrgMember(t.Context(), &domain.OrgMember{OrgID: "o1", UserID: testAliceID, Role: "owner", AddedBy: testAliceID})
 
 	// DELETE /api/orgs/{orgId} — cloud only, 404 in self-hosted
 	w = orgRequest(r, "DELETE", "/api/orgs/o1", "", testAliceID)
@@ -201,7 +201,7 @@ func TestListMyOrgs(t *testing.T) {
 	// Alice creates one org and is a member of Bob's (one free org each).
 	createOrgAs(t, r, "org1", testAliceID)
 	bobs := createOrgAs(t, r, "org2", testBobID)
-	if err := store.AddOrgMember(t.Context(), &domain.OrgMember{OrgID: bobs.ID, UserID: testAliceID, Role: domain.OrgRoleDeveloper}); err != nil {
+	if err := store.AddOrgMember(t.Context(), &domain.OrgMember{OrgID: bobs.ID, UserID: testAliceID, Role: domain.OrgRoleDeveloper, AddedBy: testAliceID}); err != nil {
 		t.Fatalf("AddOrgMember: %v", err)
 	}
 
@@ -289,7 +289,7 @@ func TestDeleteOrg_OwnerOnly(t *testing.T) {
 	}
 
 	// An admin holds org:Update, not org:Delete
-	if err := store.AddOrgMember(t.Context(), &domain.OrgMember{OrgID: org.ID, UserID: testBobID, Role: domain.OrgRoleAdmin}); err != nil {
+	if err := store.AddOrgMember(t.Context(), &domain.OrgMember{OrgID: org.ID, UserID: testBobID, Role: domain.OrgRoleAdmin, AddedBy: testBobID}); err != nil {
 		t.Fatalf("AddOrgMember: %v", err)
 	}
 	if w := orgRequest(r, "DELETE", testOrgsSlash+org.ID, "", testBobID); w.Code != http.StatusForbidden {
