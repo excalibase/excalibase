@@ -10,8 +10,11 @@ import (
 // memory; none needs the control plane, so a flood is refused before it costs
 // a control-plane call.
 const (
-	defaultAcceptPerSecond       = 10
-	defaultAcceptBurst           = 20
+	defaultAcceptPerSecond = 10
+	defaultAcceptBurst     = 20
+	// An address block (an IPv4 /24, an IPv6 /48) gets this many hosts' worth
+	// of the accept rate, so rotating through its addresses is bounded too.
+	networkAcceptShare           = 8
 	defaultPendingDropStart      = 100
 	defaultMaxConnections        = 2000
 	defaultConnectionsPerSource  = 20

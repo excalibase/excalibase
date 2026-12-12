@@ -6,6 +6,8 @@ import (
 	"net/netip"
 	"sync"
 	"time"
+
+	"github.com/excalibase/provisioning-poc/internal/clientaddr"
 )
 
 const (
@@ -13,7 +15,6 @@ const (
 	// timeout; the caps keep unauthenticated clients from exhausting them.
 	defaultMaxPendingHandshakes          = 500
 	defaultMaxPendingHandshakesPerSource = 5
-	ipv6HostPrefixBits                   = 64
 	ipv6NetworkPrefixBits                = 48
 	ipv4NetworkPrefixBits                = 24
 	networkShareOfTotal                  = 4
@@ -97,7 +98,7 @@ func sourceOf(addr net.Addr) source {
 	if !ip.Is6() {
 		return source{host: ip.String(), network: networkKeyPrefix + masked(ip, ipv4NetworkPrefixBits)}
 	}
-	return source{host: masked(ip, ipv6HostPrefixBits), network: networkKeyPrefix + masked(ip, ipv6NetworkPrefixBits)}
+	return source{host: clientaddr.Network(ip.String()), network: networkKeyPrefix + masked(ip, ipv6NetworkPrefixBits)}
 }
 
 func masked(ip netip.Addr, bits int) string {
