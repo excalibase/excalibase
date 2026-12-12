@@ -64,7 +64,9 @@ export type Feature =
   // Read replicas of a database: their lag and a by-hand promotion (EXC-956).
   | 'readreplicas'
   // Personal tokens become access keys: a key ID and a secret, two active at most (EXC-763, EXC-981).
-  | 'accesskeys';
+  | 'accesskeys'
+  // A Studio account's own deletion with a 7-day grace, and the org ownership transfer that unblocks it (EXC-989).
+  | 'accountdelete';
 
 interface ConfigResponse {
   deploymentMode: DeploymentMode;

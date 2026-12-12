@@ -1,7 +1,9 @@
 import { describe, test, expect, beforeEach, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { OPEN_PREVIEW } from '../components/account/deletionFixtures';
 import { AccountSecurityPage } from './AccountSecurityPage';
 import { api } from '../api/client';
 
@@ -11,10 +13,16 @@ vi.mock('qrcode', () => ({ toDataURL: vi.fn().mockResolvedValue('data:image/png;
 const PASSWORD = ['Acct', '9', 'pass'].join('');
 const ENROLLMENT = { secret: 'JBSWY3DPEHPK3PXP', otpauthUri: 'otpauth://totp/Excalibase:dev?secret=JBSWY3DPEHPK3PXP' };
 
-function renderPage(enabled: boolean | 'fail') {
-  if (enabled === 'fail') vi.mocked(api.get).mockRejectedValue(new Error('down'));
-  else vi.mocked(api.get).mockResolvedValue({ data: { enabled } } as never);
-  return render(<MemoryRouter><AccountSecurityPage /></MemoryRouter>);
+function renderPage(enabled: boolean | 'fail', features: Record<string, boolean> = {}) {
+  vi.mocked(api.get).mockImplementation(async (url: string) => {
+    if (url === '/config') return { data: { deploymentMode: 'cloud', features } } as never;
+    if (url === '/auth/account/deletion-preview') return { data: OPEN_PREVIEW } as never;
+    if (enabled === 'fail') throw new Error('down');
+    return { data: { enabled } } as never;
+  });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const view = render(<QueryClientProvider client={client}><MemoryRouter><AccountSecurityPage /></MemoryRouter></QueryClientProvider>);
+  return { ...view, client };
 }
 
 describe('AccountSecurityPage', () => {
@@ -103,5 +111,20 @@ describe('AccountSecurityPage', () => {
     renderPage('fail');
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Could not read'));
     expect(screen.queryByRole('button', { name: 'Set up two-step sign-in' })).not.toBeInTheDocument();
+  });
+
+  test('the delete danger zone is absent while accountdelete is off', async () => {
+    const { client } = renderPage(false, { accountdelete: false });
+    await screen.findByRole('button', { name: 'Set up two-step sign-in' });
+    await waitFor(() => expect(client.getQueryState(['config'])?.status).toBe('success'));
+    expect(screen.queryByTestId('delete-account')).not.toBeInTheDocument();
+    expect(api.get).not.toHaveBeenCalledWith('/auth/account/deletion-preview');
+  });
+
+  test('with accountdelete on, the danger zone asks for the code when two-step is on', async () => {
+    renderPage(true, { accountdelete: true });
+    const zone = await screen.findByTestId('delete-account');
+    await within(zone).findByRole('button', { name: 'Delete my account' });
+    expect(within(zone).getByLabelText('Code from the app')).toBeInTheDocument();
   });
 });
