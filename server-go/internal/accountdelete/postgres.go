@@ -49,8 +49,9 @@ type querier interface {
 
 // PostgresStore keeps account deletions in the platform database.
 type PostgresStore struct {
-	db    *sql.DB
-	lease time.Duration
+	db         *sql.DB
+	lease      time.Duration
+	grantOwner OwnerGrant
 }
 
 // NewPostgresStore returns the store over the platform database.

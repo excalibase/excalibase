@@ -45,7 +45,9 @@ type world struct {
 func newWorld(t *testing.T) *world {
 	t.Helper()
 	pg := pgstore.New(t)
-	return &world{t: t, pg: pg, db: pg.DB(), store: accountdelete.NewPostgresStore(pg.DB())}
+	store := accountdelete.NewPostgresStore(pg.DB())
+	store.SetOwnerGrant(postgres.GrantOrgOwnerInTx)
+	return &world{t: t, pg: pg, db: pg.DB(), store: store}
 }
 
 func (w *world) exec(query string, args ...any) {

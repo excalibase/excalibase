@@ -280,7 +280,7 @@ func TestTransferOwnership(t *testing.T) {
 		t.Fatalf("an account with no password: %d", rec.Code)
 	}
 	h.fresh.byEmail = false
-	for err, code := range map[error]int{accountdelete.ErrNotAccountableOwner: http.StatusForbidden, accountdelete.ErrTargetNotOwner: http.StatusConflict,
+	for err, code := range map[error]int{accountdelete.ErrNotAccountableOwner: http.StatusForbidden, accountdelete.ErrTargetNotEligible: http.StatusConflict,
 		accountdelete.ErrOrgNotFound: http.StatusNotFound} {
 		h.ownership.err = err
 		if rec := h.do(http.MethodPost, transferTestPath, body); rec.Code != code {

@@ -21,6 +21,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/s3keys"
 	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/storage"
+	pgstore "github.com/excalibase/provisioning-poc/internal/storage/postgres"
 	"github.com/excalibase/provisioning-poc/internal/vaultclient"
 )
 
@@ -50,6 +51,7 @@ type accountDeleteArgs struct {
 
 func newAccountDelete(a accountDeleteArgs) accountDeleteParts {
 	pg := accountdelete.NewPostgresStore(a.sqlStore.DB())
+	pg.SetOwnerGrant(pgstore.GrantOrgOwnerInTx)
 	pg.SetLease(accountDeleteLease(a.cfg.PauseTimeout))
 	mailer := handler.NewAccountDeletionMailer(a.mail, a.cfg.StudioURL, a.cfg.EmailProductName)
 	deps := accountdelete.Deps{Store: pg, Projects: projectLifecycle{prov: a.provSvc, store: a.store}, Notifier: mailer,

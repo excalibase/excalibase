@@ -20,7 +20,7 @@ type transferBody struct {
 	RecoveryCode string `json:"recoveryCode"`
 }
 
-// TransferOwnership makes another Owner of the org its accountable owner. Only
+// TransferOwnership makes another active member of the org its accountable owner, and an Owner. Only
 // the accountable owner may, with the password again (and the second step);
 // an account with no password sets one first. Audited, and both people are mailed.
 func (h *AccountDeleteHandler) TransferOwnership(w http.ResponseWriter, r *http.Request) {
@@ -34,7 +34,7 @@ func (h *AccountDeleteHandler) TransferOwnership(w http.ResponseWriter, r *http.
 		return
 	}
 	if body.UserID == "" {
-		httpError(w, "name the Owner to hand the organization to", http.StatusBadRequest)
+		httpError(w, "name the member to hand the organization to", http.StatusBadRequest)
 		return
 	}
 	if h.fresh == nil || h.ownership == nil {
@@ -67,7 +67,7 @@ func writeTransferError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, accountdelete.ErrNotAccountableOwner):
 		httpError(w, err.Error(), http.StatusForbidden)
-	case errors.Is(err, accountdelete.ErrTargetNotOwner):
+	case errors.Is(err, accountdelete.ErrTargetNotEligible):
 		httpError(w, err.Error(), http.StatusConflict)
 	case errors.Is(err, accountdelete.ErrOrgNotFound):
 		httpError(w, err.Error(), http.StatusNotFound)
