@@ -11,7 +11,7 @@
 1143 server-go/internal/handler/app_test.go
 1104 server-go/internal/service/provisioning_test.go
 1095 server-go/internal/mcpserver/tools_test.go
-1006 server-go/internal/provisioner/postgresql.go
+963 server-go/internal/provisioner/postgresql.go
 1002 server-go/internal/handler/auth.go
 982 server-go/internal/handler/org_test.go
 989 server-go/internal/storage/postgres/pg_test.go

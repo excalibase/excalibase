@@ -392,6 +392,7 @@ func buildClusterSpec(opts PostgreSQLClusterOpts) map[string]interface{} {
 		"monitoring": monitoring,
 	}
 	applyTierSizing(spec, opts.Tier, opts.StorageClass, opts.Tier.Instances)
+	applyFastWakeProbes(spec)
 
 	// The gateway sidecar is opt-in per cluster (EXC-409). A cluster that
 	// names no plugin is never handed to the injector, so an ordinary
