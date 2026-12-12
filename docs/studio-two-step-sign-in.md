@@ -26,7 +26,7 @@ Scripts and CI should use access tokens, not the login call: for an account with
 
 ## Required for platform staff (EXC-990)
 
-On cloud, a platform staff account without two-step sign-in is held at its enrolment after it signs in. Every call it makes is refused with `403` and `"code": "mfa_enrollment_required"`, with any credential, access tokens included, except: `GET /api/auth/me` (which answers `"mfaEnrollmentRequired": true`), `GET /api/config`, `POST /api/auth/logout`, `GET /api/auth/mfa/`, `POST /api/auth/mfa/enroll` and `/enroll/confirm`, and the sign-in calls. Studio shows only the set-up page until the first code is confirmed; the next call goes through.
+On cloud, a platform staff account without two-step sign-in is held at its enrolment after it signs in. Every call it makes is refused with `403` and `"code": "mfa_enrollment_required"`, with any credential, access tokens included, except: `GET /api/auth/me` (which answers `"mfaEnrollmentRequired": true`), `GET /api/config`, `POST /api/auth/logout`, `GET /api/auth/mfa/`, `POST /api/auth/mfa/enroll` and `/enroll/confirm`, the sign-in calls, and `POST /api/vault/init` and `/api/vault/unseal`. Set-up stores its secret in the vault, so a vault that starts sealed (manual unseal) must stay openable; both calls do nothing on an open vault, and seal, rekey and secrets stay refused. Public routes (vault and set-up status, provider list, health) take no credential and answer as for anyone, cookie or not. Studio shows only the set-up page until the first code is confirmed; the next call goes through.
 
 A self-hosted install keeps two-step optional for everyone unless it sets `STUDIO_STAFF_REQUIRE_TWO_STEP` to `true` (or `1`). Only unset or an explicit false (`false`, `0`) leaves it off; any other value, a typo included, turns the rule on. On cloud the variable is ignored. If the enrolment lookup fails, staff calls answer `503`; the rule never fails open.
 
@@ -43,7 +43,7 @@ Account security lists the account's browser sessions (`GET /api/auth/sessions/`
 - **Sign out** one session: `DELETE /api/auth/sessions/{id}`. Another account's id answers `404`; your current session answers `409` (use Sign out).
 - **Sign out everywhere else**: `POST /api/auth/sessions/revoke-others` ends every session but yours. Access tokens stay.
 
-All three accept a signed-in session only, and revocations are audited (`studio_session.revoke`, `studio_session.revoke_others`). Sessions opened before this list existed are listed by how they signed in, without a network or browser.
+All three accept a signed-in session only, and revocations are audited (`studio_session.revoke`, `studio_session.revoke_others`). Sessions opened before this list existed, or by a pod still on the previous release during an upgrade, are listed by how they signed in, without a network or browser ("Unknown browser"), under an id of their own.
 
 ## Turning it off, and lost devices
 

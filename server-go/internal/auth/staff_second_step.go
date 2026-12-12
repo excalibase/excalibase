@@ -11,7 +11,8 @@ import (
 
 // Platform staff must have two-step sign-in on before they act (EXC-990). On cloud it is always
 // required; a self-hosted install opts in. A staff account without it is held at the enrolment step:
-// only the calls that set the second step up, read who is signed in, or sign out are served.
+// only the calls that set the second step up, read who is signed in, sign out, or open the vault are
+// served, and public routes, which take no credential, answer as they would anyone.
 
 // ErrCodeSecondStepEnrolmentRequired is the refusal Studio turns into the enrolment page.
 const ErrCodeSecondStepEnrolmentRequired = "mfa_enrollment_required"
@@ -39,6 +40,10 @@ var enrolmentPaths = map[enrolmentPath]bool{
 	// Signing in again with a stale cookie still present acts with no one's authority.
 	{http.MethodPost, "/api/auth/login"}:     true,
 	{http.MethodPost, "/api/auth/login/mfa"}: true,
+	// Enrolment writes its secret to the vault, so a vault that starts sealed must stay openable or no
+	// staff account could ever enrol. Both are no-ops on an open vault; seal, rekey and secrets stay held.
+	{http.MethodPost, "/api/vault/init"}:   true,
+	{http.MethodPost, "/api/vault/unseal"}: true,
 }
 
 // signInPrefix is the provider sign-in, which likewise acts with no signed-in authority.
@@ -57,24 +62,26 @@ func SecondStepEnrolmentPending(ctx context.Context) bool {
 
 // RequireStaffSecondStep holds platform staff without the second step at enrolment, whatever credential
 // they call with. Off, it changes nothing. A lookup that fails, or no reader, refuses: the rule never fails open.
-func RequireStaffSecondStep(required bool, enrolment SecondStepEnrolment) func(http.Handler) http.Handler {
+// isPublic names the routes that take no credential; nil treats none as public.
+func RequireStaffSecondStep(required bool, enrolment SecondStepEnrolment, isPublic func(*http.Request) bool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		if !required {
 			return next
 		}
-		gate := staffGate{enrolment: enrolment, next: next}
+		gate := staffGate{enrolment: enrolment, isPublic: isPublic, next: next}
 		return http.HandlerFunc(gate.serve)
 	}
 }
 
 type staffGate struct {
 	enrolment SecondStepEnrolment
+	isPublic  func(*http.Request) bool
 	next      http.Handler
 }
 
 func (g staffGate) serve(w http.ResponseWriter, r *http.Request) {
 	user := GetUser(r.Context())
-	if user == nil || user.IsService() || !IsPlatformStaff(user.Role) {
+	if user == nil || user.IsService() || !IsPlatformStaff(user.Role) || g.public(r) {
 		g.next.ServeHTTP(w, r)
 		return
 	}
@@ -92,6 +99,10 @@ func (g staffGate) serve(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeEnrolmentRequired(w)
 	}
+}
+
+func (g staffGate) public(r *http.Request) bool {
+	return g.isPublic != nil && g.isPublic(r)
 }
 
 func (g staffGate) enrolled(ctx context.Context, userID string) (bool, error) {

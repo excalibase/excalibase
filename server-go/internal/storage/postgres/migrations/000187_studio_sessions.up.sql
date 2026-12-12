@@ -15,7 +15,7 @@ CREATE TABLE IF NOT EXISTS studio_sessions (
 -- old-binary-safe: an index on the new table
 CREATE INDEX IF NOT EXISTS idx_studio_sessions_user ON studio_sessions (user_id);
 
--- old-binary-safe: a backfill into the new table so sessions opened before this release can be listed and ended one by one
+-- old-binary-safe: a backfill into the new table so sessions opened before this release can be listed and ended one by one; ones an old pod opens later are adopted when listed
 INSERT INTO studio_sessions (token_hash, user_id, method, created_at)
     SELECT token_hash, user_id, COALESCE(NULLIF(name, ''), 'session'), COALESCE(created_at, now()) FROM access_tokens WHERE scopes = 'session'
     ON CONFLICT (token_hash) DO NOTHING;

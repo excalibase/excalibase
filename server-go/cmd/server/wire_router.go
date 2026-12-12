@@ -183,7 +183,7 @@ func buildRouter(cfg config.AppConfig, sqlStore routerStores, store storage.Inst
 	// added later. Human PATs and sessions pass straight through.
 	r.Use(custommw.CapabilityGate)
 	// Platform staff without two-step sign-in are held at its enrolment (EXC-990): always on cloud, opt-in on self-host.
-	r.Use(auth.RequireStaffSecondStep(cfg.StaffSecondStepRequired(), staffSecondStepReader(sqlStore)))
+	r.Use(auth.RequireStaffSecondStep(cfg.StaffSecondStepRequired(), staffSecondStepReader(sqlStore), publicRoute))
 	// With FEATURE_IAM on, the policy decision answers every request before its handler runs, beside the
 	// gates below it, which stay: a request must pass both (EXC-979). Off, it is next and nothing more.
 	if d.iamEnforce != nil {

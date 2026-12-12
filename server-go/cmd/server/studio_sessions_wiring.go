@@ -3,10 +3,12 @@ package main
 import (
 	"context"
 	"log"
+	"net/http"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/handler"
+	"github.com/excalibase/provisioning-poc/internal/routepolicy"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
@@ -41,4 +43,11 @@ func staffSecondStepReader(platform routerStores) auth.SecondStepEnrolment {
 		return nil
 	}
 	return storeSecondStep{store: store}
+}
+
+// publicRoute reports whether the route a request reaches takes no credential, read from the route table
+// the router is pinned to. An unknown route is not public, so the staff rule still holds it.
+func publicRoute(r *http.Request) bool {
+	row, found := routepolicy.Lookup(r.Method, r.URL.Path)
+	return found && row.Auth == routepolicy.AuthPublic
 }

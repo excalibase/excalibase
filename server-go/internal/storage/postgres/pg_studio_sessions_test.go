@@ -155,6 +155,62 @@ func TestStudioSessionTokenIsNotStoredWithoutItsRow(t *testing.T) {
 	}
 }
 
+// During a rolling upgrade an old pod opens sessions with plain CreateToken, after the migration's
+// one-time backfill ran: they must still be listed, under a stable id that is never the token hash, and
+// be revocable one by one.
+func TestStudioSessionsListSessionsOpenedByAnOldBinary(t *testing.T) {
+	store := testStore(t)
+	ctx := context.Background()
+	sessionUser(t, store, "u-a")
+	sessionUser(t, store, "u-b")
+	later := time.Now().Add(time.Hour)
+	openSession(t, store, "u-a", "hash-a1", "login", later)
+	for _, old := range []*domain.AccessToken{
+		{TokenHash: "hash-a-oldpod", TokenPrefix: "exc_", UserID: "u-a", Name: "login", Scopes: "session", ExpiresAt: &later},
+		{TokenHash: "hash-a-oldpod-gone", TokenPrefix: "exc_", UserID: "u-a", Scopes: "session", ExpiresAt: ptrTime(time.Now().Add(-time.Minute))},
+		{TokenHash: "hash-b-oldpod", TokenPrefix: "exc_", UserID: "u-b", Name: "login", Scopes: "session", ExpiresAt: &later},
+	} {
+		if err := store.CreateToken(ctx, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	first := oldPodSession(t, store, "u-a", "hash-a-oldpod", 2)
+	if first.ID == "" || first.ID == "hash-a-oldpod" || first.Agent != "" || first.Method != "login" {
+		t.Fatalf("an old pod's session lists as an unknown device under its own id: %+v", first)
+	}
+	if again := oldPodSession(t, store, "u-a", "hash-a-oldpod", 2); again.ID != first.ID {
+		t.Fatalf("the id must stay the same between listings: %s then %s", first.ID, again.ID)
+	}
+	if ended, err := store.RevokeStudioSession(ctx, "u-a", first.ID, "hash-a1"); err != nil || !ended {
+		t.Fatalf("an old pod's session is revocable by its id: %v %v", ended, err)
+	}
+	if tok, _ := store.FindByTokenHash(ctx, "hash-a-oldpod"); tok != nil {
+		t.Fatal("revoking it ends its token")
+	}
+	if tok, _ := store.FindByTokenHash(ctx, "hash-b-oldpod"); tok == nil {
+		t.Fatal("another account's session is untouched")
+	}
+}
+
+// oldPodSession lists the account's sessions, expects want of them, and returns the one of hash.
+func oldPodSession(t *testing.T, store *Store, userID, hash string, want int) domain.StudioSession {
+	t.Helper()
+	sessions, err := store.ListStudioSessions(context.Background(), userID, time.Now())
+	if err != nil || len(sessions) != want {
+		t.Fatalf("want %d live sessions of %s, got %+v %v", want, userID, sessions, err)
+	}
+	for _, session := range sessions {
+		if session.TokenHash == hash {
+			return session
+		}
+	}
+	t.Fatalf("%s is not listed: %+v", hash, sessions)
+	return domain.StudioSession{}
+}
+
+func ptrTime(at time.Time) *time.Time { return &at }
+
 func TestStudioRecoveryCodesAreReplacedAndCounted(t *testing.T) {
 	store, id := mfaStore(t)
 	ctx := context.Background()

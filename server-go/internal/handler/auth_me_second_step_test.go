@@ -17,7 +17,7 @@ func (noSecondStep) SecondStepEnrolled(context.Context, string) (bool, error) { 
 
 func TestWhoAmISaysWhenStaffMustEnrolFirst(t *testing.T) {
 	h := NewAuthHandler(newMockUserStore(), newMockTokenStore())
-	gated := auth.RequireStaffSecondStep(true, noSecondStep{})(http.HandlerFunc(h.WhoAmI))
+	gated := auth.RequireStaffSecondStep(true, noSecondStep{}, nil)(http.HandlerFunc(h.WhoAmI))
 	for role, want := range map[string]bool{"platform_admin": true, "user": false} {
 		req := httptest.NewRequest(http.MethodGet, "/api/auth/me", nil)
 		req = req.WithContext(auth.SetUser(req.Context(), &domain.User{ID: "u1", Username: "u1", Role: role, Active: true}))

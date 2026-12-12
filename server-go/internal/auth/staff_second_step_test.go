@@ -43,7 +43,7 @@ func staffCall(gate func(http.Handler) http.Handler, user *domain.User, method, 
 
 func TestStaffSecondStepHoldsAnUnenrolledAdminAtEnrolment(t *testing.T) {
 	reader := &fakeEnrolment{enrolled: map[string]bool{}}
-	gate := RequireStaffSecondStep(true, reader)
+	gate := RequireStaffSecondStep(true, reader, nil)
 	for _, role := range []string{"platform_admin", "platform_operator", "platform_viewer"} {
 		staff := &domain.User{ID: "u-" + role, Role: role, Active: true}
 		for _, path := range []string{staffAdminsPath, "/api/auth/users", "/api/orgs", "/api/projects/p1/backups", "/api/capacity"} {
@@ -61,7 +61,7 @@ func TestStaffSecondStepHoldsAnUnenrolledAdminAtEnrolment(t *testing.T) {
 }
 
 func TestStaffSecondStepLeavesTheEnrolmentPathOpen(t *testing.T) {
-	gate := RequireStaffSecondStep(true, &fakeEnrolment{enrolled: map[string]bool{}})
+	gate := RequireStaffSecondStep(true, &fakeEnrolment{enrolled: map[string]bool{}}, nil)
 	admin := &domain.User{ID: "u-admin", Role: "platform_admin", Active: true}
 	open := [][2]string{
 		{http.MethodGet, "/api/config"}, {http.MethodGet, "/api/auth/me"}, {http.MethodPost, "/api/auth/logout"},
@@ -82,7 +82,7 @@ func TestStaffSecondStepLeavesTheEnrolmentPathOpen(t *testing.T) {
 }
 
 func TestStaffSecondStepLetsAnEnrolledAdminThrough(t *testing.T) {
-	gate := RequireStaffSecondStep(true, &fakeEnrolment{enrolled: map[string]bool{"u-admin": true}})
+	gate := RequireStaffSecondStep(true, &fakeEnrolment{enrolled: map[string]bool{"u-admin": true}}, nil)
 	w, ran, pending := staffCall(gate, &domain.User{ID: "u-admin", Role: "platform_admin", Active: true}, http.MethodGet, staffAdminsPath)
 	if !ran || w.Code != http.StatusOK || pending {
 		t.Fatalf("an enrolled admin passes: %d ran=%v pending=%v", w.Code, ran, pending)
@@ -91,7 +91,7 @@ func TestStaffSecondStepLetsAnEnrolledAdminThrough(t *testing.T) {
 
 func TestStaffSecondStepIgnoresCustomersServicesAndAnonymousCalls(t *testing.T) {
 	reader := &fakeEnrolment{enrolled: map[string]bool{}}
-	gate := RequireStaffSecondStep(true, reader)
+	gate := RequireStaffSecondStep(true, reader, nil)
 	for _, user := range []*domain.User{
 		nil,
 		{ID: "u-dev", Role: "user", Active: true},
@@ -107,7 +107,7 @@ func TestStaffSecondStepIgnoresCustomersServicesAndAnonymousCalls(t *testing.T) 
 }
 
 func TestStaffSecondStepOffChangesNothing(t *testing.T) {
-	gate := RequireStaffSecondStep(false, &fakeEnrolment{enrolled: map[string]bool{}})
+	gate := RequireStaffSecondStep(false, &fakeEnrolment{enrolled: map[string]bool{}}, nil)
 	if _, ran, pending := staffCall(gate, &domain.User{ID: "u-admin", Role: "platform_admin", Active: true}, http.MethodGet, staffAdminsPath); !ran || pending {
 		t.Fatal("self-host without the switch keeps today's behaviour")
 	}
@@ -115,10 +115,47 @@ func TestStaffSecondStepOffChangesNothing(t *testing.T) {
 
 func TestStaffSecondStepFailsClosed(t *testing.T) {
 	admin := &domain.User{ID: "u-admin", Role: "platform_admin", Active: true}
-	if w, ran, _ := staffCall(RequireStaffSecondStep(true, &fakeEnrolment{err: errors.New("db down")}), admin, http.MethodGet, staffAdminsPath); ran || w.Code != http.StatusServiceUnavailable {
+	if w, ran, _ := staffCall(RequireStaffSecondStep(true, &fakeEnrolment{err: errors.New("db down")}, nil), admin, http.MethodGet, staffAdminsPath); ran || w.Code != http.StatusServiceUnavailable {
 		t.Fatalf("a lookup that fails must not let the admin through: %d ran=%v", w.Code, ran)
 	}
-	if w, ran, _ := staffCall(RequireStaffSecondStep(true, nil), admin, http.MethodGet, staffAdminsPath); ran || w.Code != http.StatusServiceUnavailable {
+	if w, ran, _ := staffCall(RequireStaffSecondStep(true, nil, nil), admin, http.MethodGet, staffAdminsPath); ran || w.Code != http.StatusServiceUnavailable {
 		t.Fatalf("no reader wired must not let the admin through: %d ran=%v", w.Code, ran)
+	}
+}
+
+// A vault that starts sealed (manual unseal) must not lock out staff who have not enrolled yet: enrolment
+// writes its secret to the vault, so the only way out is unsealing (or initialising) it first.
+func TestStaffSecondStepLetsAHeldAdminOpenTheVault(t *testing.T) {
+	gate := RequireStaffSecondStep(true, &fakeEnrolment{enrolled: map[string]bool{}}, nil)
+	admin := &domain.User{ID: "u-admin", Role: "platform_admin", Active: true}
+	for _, path := range []string{"/api/vault/unseal", "/api/vault/init"} {
+		if w, ran, _ := staffCall(gate, admin, http.MethodPost, path); !ran || w.Code != http.StatusOK {
+			t.Fatalf("POST %s must reach the vault for a held admin: %d ran=%v", path, w.Code, ran)
+		}
+	}
+	held := [][2]string{
+		{http.MethodPost, "/api/vault/seal"}, {http.MethodPost, "/api/vault/rekey"}, {http.MethodGet, "/api/vault/secrets-list"},
+		{http.MethodGet, "/api/vault/unseal"}, {http.MethodPost, "/api/vault/unseal/"}, {http.MethodPut, "/api/vault/secrets/projects/p1/x"},
+	}
+	for _, call := range held {
+		if _, ran, _ := staffCall(gate, admin, call[0], call[1]); ran {
+			t.Fatalf("%s %s is not opening the vault and stays held", call[0], call[1])
+		}
+	}
+}
+
+// A public route takes no credential, so a held account's leftover cookie must not break it.
+func TestStaffSecondStepServesPublicRoutesToAHeldAdmin(t *testing.T) {
+	public := map[string]bool{"/api/vault/status": true, "/api/setup/status": true, "/readyz": true}
+	isPublic := func(r *http.Request) bool { return r.Method == http.MethodGet && public[r.URL.Path] }
+	gate := RequireStaffSecondStep(true, &fakeEnrolment{enrolled: map[string]bool{}}, isPublic)
+	admin := &domain.User{ID: "u-admin", Role: "platform_admin", Active: true}
+	for path := range public {
+		if w, ran, _ := staffCall(gate, admin, http.MethodGet, path); !ran || w.Code != http.StatusOK {
+			t.Fatalf("public %s must answer a held admin: %d ran=%v", path, w.Code, ran)
+		}
+	}
+	if _, ran, _ := staffCall(gate, admin, http.MethodGet, staffAdminsPath); ran {
+		t.Fatal("a route that is not public stays held")
 	}
 }

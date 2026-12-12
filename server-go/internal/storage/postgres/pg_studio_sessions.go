@@ -12,6 +12,9 @@ import (
 
 const (
 	insertStudioSessionSQL = `INSERT INTO studio_sessions (token_hash, user_id, method, network, agent, created_at) VALUES ($1, $2, $3, $4, $5, $6)`
+	// A session opened by the previous binary during a rolling upgrade has no listing row; adopting it
+	// here, as the migration's backfill did, gives it a stable random id so it can be seen and ended.
+	adoptStudioSessionsSQL = `INSERT INTO studio_sessions (token_hash, user_id, method, created_at) SELECT t.token_hash, t.user_id, COALESCE(NULLIF(t.name, ''), 'session'), COALESCE(t.created_at, now()) FROM access_tokens t WHERE t.user_id = $1 AND t.scopes = 'session' AND (t.expires_at IS NULL OR t.expires_at > $2) AND NOT EXISTS (SELECT 1 FROM studio_sessions s WHERE s.token_hash = t.token_hash) ON CONFLICT (token_hash) DO NOTHING`
 	listStudioSessionsSQL  = `SELECT s.id, s.token_hash, s.method, s.network, s.agent, s.created_at, t.last_used, t.expires_at FROM studio_sessions s JOIN access_tokens t ON t.token_hash = s.token_hash WHERE s.user_id = $1 AND t.user_id = $1 AND t.scopes = 'session' AND (t.expires_at IS NULL OR t.expires_at > $2) ORDER BY s.created_at DESC, s.id`
 	revokeStudioSessionSQL = `DELETE FROM access_tokens t USING studio_sessions s WHERE s.id = $1 AND s.user_id = $2 AND t.token_hash = s.token_hash AND t.user_id = $2 AND t.scopes = 'session' AND t.token_hash <> $3`
 	revokeOtherSessionsSQL = `DELETE FROM access_tokens WHERE user_id = $1 AND scopes = 'session' AND token_hash <> $2`
@@ -38,6 +41,9 @@ func (s *Store) CreateSessionToken(ctx context.Context, t *domain.AccessToken, o
 }
 
 func (s *Store) ListStudioSessions(ctx context.Context, userID string, now time.Time) ([]domain.StudioSession, error) {
+	if _, err := s.db.ExecContext(ctx, adoptStudioSessionsSQL, userID, now.UTC()); err != nil {
+		return nil, fmt.Errorf("adopt sessions with no listing row: %w", err)
+	}
 	rows, err := s.db.QueryContext(ctx, listStudioSessionsSQL, userID, now.UTC())
 	if err != nil {
 		return nil, err
