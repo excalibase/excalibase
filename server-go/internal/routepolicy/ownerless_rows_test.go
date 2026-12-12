@@ -50,6 +50,7 @@ var ownerlessSessionRoutes = map[string]string{
 	"POST /internal/ssh/authorize":        "refused to anyone but the SSH bastion's token (sshbastion:authorize) by RequireCapability",
 	"POST /internal/ssh/recheck":          "refused to anyone but the SSH bastion's token (sshbastion:recheck) by RequireCapability",
 	"POST /internal/ssh/report":           "refused to anyone but the SSH bastion's token (sshbastion:report) by RequireCapability",
+	"GET /internal/ssh/keys":              "refused to anyone but the SSH bastion's token (sshbastion:keys:read) by RequireCapability",
 
 	"GET /api/admin/triage/queue":                "refused to anyone but the triage agent's token (triage:read) by RequireCapability",
 	"GET /api/admin/triage/reviews/{id}/context": "refused to anyone but the triage agent's token (triage:read) by RequireCapability",
