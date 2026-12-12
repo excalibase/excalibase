@@ -218,6 +218,20 @@ func (s *ProvisioningService) deprovisionDetached(ctx context.Context, projectID
 	return s.store.FindByProjectID(projectID)
 }
 
+// refuseGrace refuses a grace period the project or this install cannot give.
+func (s *ProvisioningService) refuseGrace(inst *domain.DatabaseInstance, opts DeprovisionOptions) error {
+	if isProtected(inst) {
+		return fmt.Errorf("%w for %s", ErrDeletionProtected, inst.ProjectID)
+	}
+	if opts.DeleteBackups != nil && *opts.DeleteBackups && s.backupPurger == nil {
+		return ErrBackupPurgeNotConfigured
+	}
+	if !inst.NoDatabase && s.deletionPauser == nil {
+		return ErrDeletionGraceUnavailable
+	}
+	return nil
+}
+
 // admitDeletion answers what needs no stop: a repeated DELETE, a project
 // deleted at once by deprovision, one without a database, or a refusal.
 // answered is false when the project must be stopped before it is scheduled.
@@ -242,14 +256,8 @@ func (s *ProvisioningService) admitDeletion(ctx context.Context, projectID strin
 		deleting, err := deprovision(ctx, projectID, opts)
 		return true, deleting, err
 	}
-	if isProtected(inst) {
-		return true, nil, fmt.Errorf("%w for %s", ErrDeletionProtected, projectID)
-	}
-	if opts.DeleteBackups != nil && *opts.DeleteBackups && s.backupPurger == nil {
-		return true, nil, ErrBackupPurgeNotConfigured
-	}
-	if !inst.NoDatabase && s.deletionPauser == nil {
-		return true, nil, ErrDeletionGraceUnavailable
+	if err := s.refuseGrace(inst, opts); err != nil {
+		return true, nil, err
 	}
 	if inst.NoDatabase {
 		// No database to stop: the grace period keeps the project's files,
