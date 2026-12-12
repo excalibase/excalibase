@@ -64,10 +64,10 @@ export function AccountKeys({ orgId, accountId }: Readonly<{ orgId: string; acco
       </ul>
       {refusal && <p role="alert" className="text-xs text-red-400">{refusal}</p>}
       <div className="flex flex-wrap items-end gap-2">
-        <label className="text-xs text-text-secondary">Key name
+        <label className="text-xs text-text-secondary"><span>Key name</span>
           <input aria-label="Key name" value={name} maxLength={128} onChange={(e) => setName(e.target.value)} className={`${FIELD} block`} />
         </label>
-        <label className="text-xs text-text-secondary">Days until it expires
+        <label className="text-xs text-text-secondary"><span>Days until it expires</span>
           <input aria-label="Days until it expires" type="number" min={1} max={365} value={days} onChange={(e) => setDays(Number(e.target.value))} className={`${FIELD} block w-24`} />
         </label>
         <Button type="button" disabled={mint.isPending} onClick={() => { setRefusal(null); mint.mutate(); }}>Create key</Button>

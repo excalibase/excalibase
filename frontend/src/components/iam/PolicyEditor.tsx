@@ -40,10 +40,10 @@ export function PolicyEditor({ orgId, policy, onClose }: Readonly<{ orgId: strin
   return (
     <div className="p-4 bg-surface-card border border-border-primary rounded-lg space-y-3" data-testid="policy-editor">
       <h3 className="font-semibold text-text-primary text-sm">{policy ? `Edit ${policy.name}` : 'New policy'}</h3>
-      <label className="block text-xs text-text-secondary">Policy name
+      <label className="block text-xs text-text-secondary"><span>Policy name</span>
         <input aria-label="Policy name" value={name} disabled={Boolean(policy)} onChange={(e) => setName(e.target.value)} className={FIELD} />
       </label>
-      <label className="block text-xs text-text-secondary">Policy document
+      <label className="block text-xs text-text-secondary"><span>Policy document</span>
         <textarea aria-label="Policy document" value={text} onChange={(e) => setText(e.target.value)} rows={12} spellCheck={false} className={`${FIELD} font-mono`} />
       </label>
       {problem && <p role="alert" className="text-sm text-red-400">{problem}</p>}

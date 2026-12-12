@@ -67,19 +67,19 @@ export function AttachmentsPanel({ queryKey, policies, load, attach, detach }: P
       </ul>
       {refusal && <p role="alert" className="text-xs text-red-400">{refusal}</p>}
       <div className="flex flex-wrap items-end gap-2">
-        <label className="text-xs text-text-secondary">Policy
+        <label className="text-xs text-text-secondary"><span>Policy</span>
           <select aria-label="Policy" value={chosen} onChange={(e) => setPolicy(e.target.value)} className={`${FIELD} block`}>
             {policies.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
           </select>
         </label>
-        <label className="text-xs text-text-secondary">Scope
+        <label className="text-xs text-text-secondary"><span>Scope</span>
           <select aria-label="Scope" value={wholeOrg ? 'org' : 'project'} onChange={(e) => setWholeOrg(e.target.value === 'org')} className={`${FIELD} block`}>
             <option value="org">Whole organization</option>
             <option value="project">One project</option>
           </select>
         </label>
         {!wholeOrg && (
-          <label className="text-xs text-text-secondary">Project id
+          <label className="text-xs text-text-secondary"><span>Project id</span>
             <input aria-label="Project id" value={projectId} onChange={(e) => setProjectId(e.target.value)} placeholder="prj-…" className={`${FIELD} block`} />
           </label>
         )}

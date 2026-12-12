@@ -88,7 +88,7 @@ export function ServiceAccountsSection({ orgId }: Readonly<{ orgId: string }>) {
   return (
     <div className="space-y-4" data-testid="service-accounts-section">
       <div className="flex flex-wrap items-end gap-2">
-        <label className="text-xs text-text-secondary">Account name
+        <label className="text-xs text-text-secondary"><span>Account name</span>
           <input aria-label="Account name" value={name} onChange={(e) => setName(e.target.value)} className={`${FIELD} block`} />
         </label>
         <Button type="button" disabled={!name.trim() || change.isPending} onClick={create}>Create account</Button>
