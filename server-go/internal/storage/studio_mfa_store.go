@@ -13,6 +13,8 @@ var (
 	ErrStudioMFAEnrolled = errors.New("two-step sign-in is already on")
 	// ErrStudioMFANotPending is returned when there is no half-finished enrolment to confirm.
 	ErrStudioMFANotPending = errors.New("no two-step enrolment is waiting to be confirmed")
+	// ErrStudioMFANotEnrolled is returned when a change needs the second step on and the account has it off.
+	ErrStudioMFANotEnrolled = errors.New("two-step sign-in is not on")
 	// ErrStudioMFAChallengeInvalid is returned for an interim token that is unknown, spent, expired or out of attempts.
 	ErrStudioMFAChallengeInvalid = errors.New("sign-in step is invalid or has expired")
 	// ErrStudioMFALocked is returned when too many wrong codes have the factor shut; the code is not checked.
@@ -29,6 +31,11 @@ type StudioMFAStore interface {
 	// ConfirmStudioMFA turns a pending enrolment on, remembering the step of the confirming code and
 	// replacing the recovery codes with the given hashes. No pending row gives ErrStudioMFANotPending.
 	ConfirmStudioMFA(ctx context.Context, userID string, step int64, recoveryHashes []string, now time.Time) error
+	// ReplaceStudioRecoveryCodes swaps all of an enrolled account's recovery codes for the given hashes in
+	// one transaction (EXC-990). An account without the second step on gets ErrStudioMFANotEnrolled.
+	ReplaceStudioRecoveryCodes(ctx context.Context, userID string, recoveryHashes []string) error
+	// StudioRecoveryCodesLeft counts the account's unused recovery codes.
+	StudioRecoveryCodesLeft(ctx context.Context, userID string) (int, error)
 	// RemoveStudioMFA deletes the factor, its recovery codes and open challenges; absent is not an error.
 	RemoveStudioMFA(ctx context.Context, userID string) error
 	// UseStudioMFAStep records a matched step; false when it is not later than the last one used.
