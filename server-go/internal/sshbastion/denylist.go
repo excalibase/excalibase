@@ -68,8 +68,9 @@ func inForce(table map[netip.Prefix]time.Time, prefix netip.Prefix, now time.Tim
 
 // applyDenyPage applies one pull: a snapshot replaces the copy, changes are
 // applied in order, and lapsed entries are dropped last, so a change that
-// carries a past expiry lifts its ban. A malformed entry is skipped and counted.
-func (s *Server) applyDenyPage(page DenyPage) {
+// carries a past expiry lifts its ban. A malformed entry is skipped, counted
+// and returned, so it is logged once the copy is unlocked.
+func (s *Server) applyDenyPage(page DenyPage) (skipped []string) {
 	now := s.now()
 	s.deny.mu.Lock()
 	defer s.deny.mu.Unlock()
@@ -81,6 +82,7 @@ func (s *Server) applyDenyPage(page DenyPage) {
 		prefix, err := netip.ParsePrefix(entry.CIDR)
 		if err != nil || prefix.Masked() != prefix || prefix.Addr().Zone() != "" {
 			s.malformedDeny.Add(1)
+			skipped = append(skipped, entry.CIDR)
 			continue
 		}
 		table := s.deny.ranges
@@ -92,6 +94,7 @@ func (s *Server) applyDenyPage(page DenyPage) {
 	dropLapsed(s.deny.hosts, now)
 	dropLapsed(s.deny.ranges, now)
 	s.deny.cursor = page.Cursor
+	return skipped
 }
 
 func dropLapsed(table map[netip.Prefix]time.Time, now time.Time) {
@@ -123,7 +126,9 @@ func (s *Server) pullDenyList(ctx context.Context) error {
 		s.failedDenyPulls.Add(1)
 		return err
 	}
-	s.applyDenyPage(page)
+	if skipped := s.applyDenyPage(page); len(skipped) > 0 {
+		s.logger.Warn("deny-list entry skipped: not a masked network", "count", len(skipped), "first", logField(skipped[0]))
+	}
 	return nil
 }
 

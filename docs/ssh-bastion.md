@@ -45,7 +45,7 @@ can hold them:
 |---|---|---|
 | Start | `GET /api/vault/secrets/ssh-bastion/host-key` | The bastion does not start. The key must be Ed25519 and match the stored public key and fingerprint. |
 | Every pull interval | `GET /internal/ssh/keys?after=<cursor>` | Nothing changes. After the max staleness with no good pull, every login is refused and an error is logged on each failed pull until one succeeds. |
-| Every 10 s, a snapshot every 5 min | `GET /internal/ssh/denylist?after=<cursor>` | Nothing changes; the copy keeps the bans it has. A page with an entry missing its network or expiry is refused whole. |
+| Every 10 s, a snapshot every 5 min | `GET /internal/ssh/denylist?after=<cursor>` | Nothing changes; the copy keeps the bans it has. A page with an entry missing its network or expiry is refused whole. A network that does not parse or is not masked is skipped, counted and logged, and the rest of the page applies. |
 | Each channel open | `POST /internal/ssh/authorize` | The open is refused. Nothing is cached between opens. A key one replica suspended for churn is refused here by every replica. |
 | Every recheck interval | `POST /internal/ssh/recheck` (at most 4096 ids per call) | A missed recheck. The tunnels it names are closed; after the max missed rechecks in a row every tunnel is closed. No tunnel outlives 12 hours, control plane or not. |
 | Every 5 s | `POST /internal/ssh/report` (closes) | The closes are counted as failed and not retried; the control plane's recheck and sweeper close rows a lost report leaves open. |
