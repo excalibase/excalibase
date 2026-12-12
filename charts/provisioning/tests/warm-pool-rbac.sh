@@ -43,5 +43,5 @@ if failures: sys.exit("%s: %s" % (check, "; ".join(failures)))
 }
 
 render off
-render on --set env.FEATURE_SERVERLESSWARMPOOL=true
+render on --set env.FEATURE_SERVERLESSWARMPOOL=true --api-versions cilium.io/v2
 echo "warm pool RBAC chart cases passed"

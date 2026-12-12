@@ -27,3 +27,14 @@ func TestDarkFeatures_ServerlessWarmPoolIsKubernetesOnlyAndOffByDefault(t *testi
 		t.Fatal("on for a single host, which runs no CNPG pods to keep warm")
 	}
 }
+
+func TestServerlessWakerIngressReadsItsEnv(t *testing.T) {
+	t.Setenv("SERVERLESS_WAKER_INGRESS", "")
+	if got := ServerlessWakerIngress(); got != "" {
+		t.Fatalf("unset reads %q", got)
+	}
+	t.Setenv("SERVERLESS_WAKER_INGRESS", "cidrs")
+	if got := ServerlessWakerIngress(); got != "cidrs" {
+		t.Fatalf("set reads %q", got)
+	}
+}

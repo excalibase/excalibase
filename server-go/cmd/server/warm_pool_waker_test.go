@@ -115,3 +115,30 @@ func TestServerlessProjects_HoldsOnlyTheStatusesAProjectPassesThrough(t *testing
 		}
 	}
 }
+
+// A database is put to sleep only where a waker can be reached: the chart tells
+// provisioning how clients reach it (SERVERLESS_WAKER_INGRESS). Without that the
+// sleep loop stays off, the waker's handler is not served and nothing is routed
+// to a waker no client can reach (review of PR 1012, second round).
+func TestServerless_StaysOffWithoutAWayToReachTheWaker(t *testing.T) {
+	kube := k8s.NewClientFromInterfaces(fake.NewClientset(), nil)
+	good := warmPoolConfig("k8s", features.ServerlessWarmPool)
+	good.ServerlessIdleMinutes, good.PodNamespace = 30, "excalibase"
+	parts, err := buildWarmPool(good, (*pgstore.Store)(nil), kube, standingLeader{}, noAfterWake)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, unset := range []string{"", "nginx", "all"} {
+		// A nil client would be refused by buildServerless: only the check can return nil, nil.
+		waker, err := serverlessIfReachable(good, unset, (*pgstore.Store)(nil), nil, parts, standingLeader{})
+		if waker != nil || err != nil {
+			t.Errorf("ingress %q: waker %+v, %v: the sleep must stay off without a way to reach the waker", unset, waker, err)
+		}
+	}
+	for _, how := range []string{"cilium", "cidrs"} {
+		waker, err := serverlessIfReachable(good, how, (*pgstore.Store)(nil), kube, parts, standingLeader{})
+		if err != nil || waker == nil || waker.loop == nil || waker.handler == nil {
+			t.Errorf("ingress %q: waker %+v, %v: a way in is named, the sleep must be built", how, waker, err)
+		}
+	}
+}

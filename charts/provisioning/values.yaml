@@ -244,12 +244,15 @@ operatorCheck:
 requestMetrics:
   targets: []
 
-# The serverless waker (EXC-995, FEATURE_SERVERLESSWARMPOOL). On Cilium its ingress is
-# admitted from outside the cluster by entity. On another CNI list the pod and
-# Service CIDRs here: ingress is then 0.0.0.0/0 except those. With neither,
-# nothing reaches the waker and a sleeping database cannot be woken.
+# The serverless waker (EXC-995, FEATURE_SERVERLESSWARMPOOL). Clients reach it from outside the cluster only.
+# On Cilium that is by entity (rendered when the cluster has the Cilium API; set ciliumPolicy: true when the chart
+# is rendered without the cluster's API list, as helm template or GitOps does). On any other CNI list the external
+# source ranges to admit in allowedSourceCIDRs, exactly: never 0.0.0.0/0 or ::/0, and nothing that holds pod,
+# Service or node addresses. With the flag on and neither, the chart refuses to render, and provisioning keeps
+# every database awake when it is not told a way in.
 waker:
-  clusterCIDRs: []
+  ciliumPolicy: false
+  allowedSourceCIDRs: []
 
 netmeter:
   enabled: false

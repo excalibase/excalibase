@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"time"
 
 	"k8s.io/client-go/kubernetes"
@@ -27,6 +28,9 @@ const (
 	wakerTokenKeep = 30 * time.Second
 	// wakerServiceAccount is the chart's account for the waker DaemonSet.
 	wakerServiceAccount = "excalibase-waker"
+	// How the chart lets clients reach the waker (SERVERLESS_WAKER_INGRESS).
+	wakerIngressCilium = "cilium"
+	wakerIngressCIDRs  = "cidrs"
 )
 
 // wakerKube is what the sleep and the wake need of the Kubernetes client.
@@ -40,6 +44,18 @@ type wakerKube interface {
 type serverlessWaker struct {
 	loop    *warmpool.SleepLoop
 	handler *handler.WakerHandler
+}
+
+// serverlessIfReachable builds the idle sleep and the waker's handler only when
+// the chart named a way for clients to reach the waker; otherwise it logs why and
+// returns nil, so no database is routed to a waker nobody can reach.
+func serverlessIfReachable(cfg config.AppConfig, ingress string, store warmPoolStore, kube k8s.KubeClient, parts *warmPoolParts, leader warmpool.Leader) (*serverlessWaker, error) {
+	switch ingress {
+	case wakerIngressCilium, wakerIngressCIDRs:
+		return buildServerless(cfg, store, kube, parts, leader)
+	}
+	log.Printf("serverless warm pool: no database is put to sleep, SERVERLESS_WAKER_INGRESS is %q: the chart names no way for clients to reach the waker (Cilium, or waker.allowedSourceCIDRs)", ingress)
+	return nil, nil
 }
 
 func buildServerless(cfg config.AppConfig, store warmPoolStore, kube k8s.KubeClient, parts *warmPoolParts, leader warmpool.Leader) (*serverlessWaker, error) {

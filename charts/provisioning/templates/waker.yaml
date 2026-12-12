@@ -1,4 +1,16 @@
 {{- if eq (toString .Values.env.FEATURE_SERVERLESSWARMPOOL) "true" }}
+{{- /* Nothing reaches the waker unless a way in is named, and a database routed to a waker nobody can reach cannot be woken: refuse to render. */ -}}
+{{- if not (include "provisioning.wakerIngress" .) }}
+{{- fail "FEATURE_SERVERLESSWARMPOOL needs a way for clients to reach the waker: run Cilium (or set waker.ciliumPolicy=true when the chart is rendered without the cluster's API list), or list the external source ranges to admit in waker.allowedSourceCIDRs" }}
+{{- end }}
+{{- range .Values.waker.allowedSourceCIDRs }}
+{{- if not (regexMatch "^[0-9a-fA-F:.]+/[0-9]+$" .) }}
+{{- fail (printf "waker.allowedSourceCIDRs: %q is not a CIDR such as 203.0.113.0/24" .) }}
+{{- end }}
+{{- if hasSuffix "/0" . }}
+{{- fail (printf "waker.allowedSourceCIDRs: %q admits every address, node and pod addresses included; list the exact external ranges" .) }}
+{{- end }}
+{{- end }}
 # The serverless waker (EXC-995): on every server, it answers the public ports of
 # that server's sleeping databases, has provisioning wake one when a client
 # arrives, and hands the client over. Its account has no RBAC: its token is only
@@ -83,9 +95,10 @@ spec:
 # may reach it: through the waker a pod of one tenant could wake and connect to
 # another tenant's database from the platform namespace, past that tenant's
 # namespace isolation and source ranges. So ingress is admitted from outside the
-# cluster only: by entity on Cilium (as for the databases themselves), or by
-# address where waker.clusterCIDRs names the pod and Service ranges. With
-# neither, nothing is admitted.
+# cluster only: by entity on Cilium (as for the databases themselves), or from
+# exactly the ranges in waker.allowedSourceCIDRs. The chart never derives "everything
+# but the pods": traffic a node masquerades arrives from a node address, which
+# that rule would let in. The ranges must not contain pod, Service or node addresses.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -98,14 +111,12 @@ spec:
   policyTypes:
     - Ingress
     - Egress
-{{- if .Values.waker.clusterCIDRs }}
+{{- if .Values.waker.allowedSourceCIDRs }}
   ingress:
     - from:
+{{- range .Values.waker.allowedSourceCIDRs }}
         - ipBlock:
-            cidr: 0.0.0.0/0
-            except:
-{{- range .Values.waker.clusterCIDRs }}
-              - {{ . | quote }}
+            cidr: {{ . | quote }}
 {{- end }}
       ports:
         - protocol: TCP
@@ -136,7 +147,7 @@ spec:
       ports:
         - protocol: TCP
           port: 5432
-{{- if .Capabilities.APIVersions.Has "cilium.io/v2" }}
+{{- if or .Values.waker.ciliumPolicy (.Capabilities.APIVersions.Has "cilium.io/v2") }}
 ---
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
