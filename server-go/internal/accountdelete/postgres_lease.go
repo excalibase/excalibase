@@ -24,9 +24,12 @@ const (
 	endLeaseSQL = `UPDATE account_deletions SET busy_token = NULL, busy_since = NULL, busy_until = CASE WHEN status = 'pending' THEN NULL ELSE busy_until END WHERE user_id = $1`
 	// A project stopped once its deletion is no longer pending joins whatever the account's row is now: the
 	// restore, which the sweep retries until it is back, or a later pending deletion, whose cancel restores it.
-	handOnSQL = `UPDATE account_deletions SET queued_projects = array_append(array_remove(queued_projects, $2), $2), restore_due = restore_due - $2::text WHERE user_id = $1 AND status IN ('restoring', 'pending')`
+	// The due date the schedule set goes with it ($3, NULL when it set none), so a restore cancels that date only.
+	handOnSQL = `UPDATE account_deletions SET queued_projects = array_append(array_remove(queued_projects, $2), $2), restore_due = CASE WHEN $3::timestamptz IS NULL THEN restore_due - $2::text ELSE restore_due || jsonb_build_object($2::text, $3::timestamptz) END WHERE user_id = $1 AND status IN ('restoring', 'pending')`
+	// The schedule's own deletion keeps the due date it set, for a cancel's restore to match.
+	recordQueuedDueSQL = `UPDATE account_deletions SET restore_due = CASE WHEN $3::timestamptz IS NULL THEN restore_due - $2::text ELSE restore_due || jsonb_build_object($2::text, $3::timestamptz) END WHERE user_id = $1`
 	// With no row, or only an unfinished confirmation, a restore is opened for the project.
-	openRestoreSQL = `INSERT INTO account_deletions (user_id, status, requested_by, requested_at, due_at, queued_projects, busy_until) VALUES ($1, 'restoring', 'self', $2, now(), ARRAY[$3], now()) ON CONFLICT (user_id) DO UPDATE SET status = 'restoring', confirm_hash = NULL, queued_projects = EXCLUDED.queued_projects, restore_due = '{}', busy_until = now() WHERE account_deletions.status = 'confirming'`
+	openRestoreSQL = `INSERT INTO account_deletions (user_id, status, requested_by, requested_at, due_at, queued_projects, restore_due, busy_until) VALUES ($1, 'restoring', 'self', $2, now(), ARRAY[$3], CASE WHEN $4::timestamptz IS NULL THEN '{}'::jsonb ELSE jsonb_build_object($3::text, $4::timestamptz) END, now()) ON CONFLICT (user_id) DO UPDATE SET status = 'restoring', confirm_hash = NULL, queued_projects = EXCLUDED.queued_projects, restore_due = EXCLUDED.restore_due, busy_until = now() WHERE account_deletions.status = 'confirming'`
 )
 
 // SetLease replaces DefaultLease.
@@ -71,13 +74,14 @@ func (s *PostgresStore) SetQueued(ctx context.Context, claim *SchedulingClaim, p
 // ReleaseScheduling ends the claim's own lease and reports whether its deletion is still pending. When it is
 // not, the project the schedule queued (if any) joins the account's row as it is now, read under its lock: the
 // restore, a later pending deletion, or a restore opened for it. No project a cancel must bring back is dropped.
-func (s *PostgresStore) ReleaseScheduling(ctx context.Context, claim *SchedulingClaim, queuedProject string) (bool, error) {
+// The due date the schedule set goes with the project wherever it lands.
+func (s *PostgresStore) ReleaseScheduling(ctx context.Context, claim *SchedulingClaim, queued Queued) (bool, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return false, fmt.Errorf("begin release: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	pending, err := releaseLocked(ctx, tx, claim, queuedProject)
+	pending, err := releaseLocked(ctx, tx, claim, queued)
 	if err != nil {
 		return false, err
 	}
@@ -87,13 +91,14 @@ func (s *PostgresStore) ReleaseScheduling(ctx context.Context, claim *Scheduling
 	return pending, nil
 }
 
-func releaseLocked(ctx context.Context, tx *sql.Tx, claim *SchedulingClaim, queuedProject string) (bool, error) {
+func releaseLocked(ctx context.Context, tx *sql.Tx, claim *SchedulingClaim, queued Queued) (bool, error) {
 	var status string
 	var same, mine bool
+	due := dueArg(queued.DueAt)
 	err := tx.QueryRowContext(ctx, lockReleaseSQL, claim.UserID, claim.RequestedAt, claim.Token).Scan(&status, &same, &mine)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		return false, handOff(ctx, tx, queuedProject, openRestoreSQL, claim.UserID, claim.RequestedAt, queuedProject)
+		return false, handOff(ctx, tx, queued.ProjectID, openRestoreSQL, claim.UserID, claim.RequestedAt, queued.ProjectID, due)
 	case err != nil:
 		return false, fmt.Errorf("lock the deletion: %w", err)
 	}
@@ -102,14 +107,22 @@ func releaseLocked(ctx context.Context, tx *sql.Tx, claim *SchedulingClaim, queu
 			return false, fmt.Errorf("end the lease: %w", err)
 		}
 	}
-	// The claim's own deletion is still pending: what it queued is already on it.
+	// The claim's own deletion is still pending: what it queued is already on it, the due date not yet.
 	if same && status == statusPending {
-		return true, nil
+		return true, handOff(ctx, tx, queued.ProjectID, recordQueuedDueSQL, claim.UserID, queued.ProjectID, due)
 	}
 	if status == statusConfirming {
-		return false, handOff(ctx, tx, queuedProject, openRestoreSQL, claim.UserID, claim.RequestedAt, queuedProject)
+		return false, handOff(ctx, tx, queued.ProjectID, openRestoreSQL, claim.UserID, claim.RequestedAt, queued.ProjectID, due)
 	}
-	return false, handOff(ctx, tx, queuedProject, handOnSQL, claim.UserID, queuedProject)
+	return false, handOff(ctx, tx, queued.ProjectID, handOnSQL, claim.UserID, queued.ProjectID, due)
+}
+
+// dueArg is the due date as a query argument: NULL when the schedule set none.
+func dueArg(due *time.Time) any {
+	if due == nil {
+		return nil
+	}
+	return due.UTC()
 }
 
 // handOff gives the restore a project the schedule queued; there is nothing to give when it queued none.

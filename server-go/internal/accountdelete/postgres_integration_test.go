@@ -18,7 +18,8 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/testutil/pgstore"
 )
 
-var baseTime = time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)
+// baseTime is the app's clock; the grace a cancel checks runs on the database's, so it starts from today.
+var baseTime = time.Now().UTC().Truncate(time.Second)
 
 const (
 	alice     = "u-alice"
@@ -417,11 +418,15 @@ func TestPostgres_CancelInsideGraceRestores(t *testing.T) {
 	if _, err := w.store.CancelDeletion(ctx, accountdelete.HashToken("wrong"), baseTime); !errors.Is(err, accountdelete.ErrTokenInvalid) {
 		t.Fatalf("wrong token: %v", err)
 	}
-	due := baseTime.Add(accountdelete.GracePeriod)
-	if _, err := w.store.CancelDeletion(ctx, accountdelete.HashToken("cancel-token"), due); !errors.Is(err, accountdelete.ErrTokenInvalid) {
-		t.Fatalf("cancel at the due time: %v", err)
+	// The database's clock ends the grace, as it does for the project sweep's claim: an app clock behind it
+	// does not let a cancel through once the deletion is due.
+	appClockBehind := time.Now().Add(-time.Hour)
+	w.exec(`UPDATE account_deletions SET due_at = now() - interval '1 second' WHERE user_id = $1`, alice)
+	if _, err := w.store.CancelDeletion(ctx, accountdelete.HashToken("cancel-token"), appClockBehind); !errors.Is(err, accountdelete.ErrTokenInvalid) {
+		t.Fatalf("cancel past the due time by the database's clock: %v", err)
 	}
-	cancelled, err := w.store.CancelDeletion(ctx, accountdelete.HashToken("cancel-token"), due.Add(-time.Minute))
+	w.exec(`UPDATE account_deletions SET due_at = now() + interval '1 minute' WHERE user_id = $1`, alice)
+	cancelled, err := w.store.CancelDeletion(ctx, accountdelete.HashToken("cancel-token"), appClockBehind)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -38,7 +38,7 @@ func TestPostgres_SchedulingLeaseMakesACancelWait(t *testing.T) {
 	if _, err := w.store.CancelDeletion(ctx, accountdelete.HashToken("cancel-token"), baseTime); !errors.Is(err, accountdelete.ErrBusy) {
 		t.Fatalf("cancel under the lease: %v", err)
 	}
-	if pending, err := w.store.ReleaseScheduling(ctx, claim, ""); err != nil || !pending {
+	if pending, err := w.store.ReleaseScheduling(ctx, claim, accountdelete.Queued{}); err != nil || !pending {
 		t.Fatalf("release: pending %v err %v", pending, err)
 	}
 	cancelled, err := w.store.CancelDeletion(ctx, accountdelete.HashToken("cancel-token"), baseTime)
@@ -67,7 +67,7 @@ func TestPostgres_ExpiredLeaseLetsTheCancelThrough(t *testing.T) {
 	if _, err := w.store.CancelDeletion(ctx, accountdelete.HashToken("cancel-token"), baseTime); err != nil {
 		t.Fatalf("cancel past the lease: %v", err)
 	}
-	if pending, err := w.store.ReleaseScheduling(ctx, claim, ""); err != nil || pending {
+	if pending, err := w.store.ReleaseScheduling(ctx, claim, accountdelete.Queued{}); err != nil || pending {
 		t.Fatalf("release after the cancel: pending %v err %v", pending, err)
 	}
 }
@@ -151,7 +151,7 @@ func TestPostgres_StaleReleaseKeepsTheNewLease(t *testing.T) {
 	if err != nil || live == nil {
 		t.Fatalf("claim of the expired lease: %+v %v", live, err)
 	}
-	if _, err := w.store.ReleaseScheduling(ctx, stale, ""); err != nil {
+	if _, err := w.store.ReleaseScheduling(ctx, stale, accountdelete.Queued{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := w.store.CancelDeletion(ctx, accountdelete.HashToken("cancel-token"), baseTime); !errors.Is(err, accountdelete.ErrBusy) {
@@ -184,7 +184,7 @@ func TestPostgres_RestoreStaysOpenUntilTheStaleScheduleReleases(t *testing.T) {
 	if _, err := w.store.RequestDeletion(ctx, later); !errors.Is(err, accountdelete.ErrRestoring) {
 		t.Fatalf("a request while the schedule may still run: %v", err)
 	}
-	if pending, err := w.store.ReleaseScheduling(ctx, stale, projOne); err != nil || pending {
+	if pending, err := w.store.ReleaseScheduling(ctx, stale, accountdelete.Queued{ProjectID: projOne}); err != nil || pending {
 		t.Fatalf("release: pending %v err %v", pending, err)
 	}
 	if w.count(`SELECT count(*) FROM account_deletions WHERE status = 'restoring' AND queued_projects = ARRAY['proj-one'] AND busy_token IS NULL`) != 1 {
@@ -212,12 +212,16 @@ func TestPostgres_ReleaseAfterTheRestoreEndedOpensItAgain(t *testing.T) {
 		t.Fatalf("claim: %+v %v", stale, err)
 	}
 	w.exec(`DELETE FROM account_deletions WHERE user_id = $1`, alice)
-	if pending, err := w.store.ReleaseScheduling(ctx, stale, projOne); err != nil || pending {
+	due := time.Now().Add(accountdelete.GracePeriod).UTC().Truncate(time.Microsecond)
+	if pending, err := w.store.ReleaseScheduling(ctx, stale, accountdelete.Queued{ProjectID: projOne, DueAt: &due}); err != nil || pending {
 		t.Fatalf("release: pending %v err %v", pending, err)
 	}
 	restores, err := w.store.StaleRestores(ctx)
 	if err != nil || len(restores) != 1 || len(restores[0].Queued) != 1 || restores[0].Queued[0] != projOne {
 		t.Fatalf("restores for the sweep: %+v %v", restores, err)
+	}
+	if got := restores[0].RestoreDue[projOne]; !got.Equal(due) {
+		t.Fatalf("due %v, want the schedule's %v: the retry would cancel no date", got, due)
 	}
 }
 
@@ -243,7 +247,7 @@ func TestPostgres_OlderScheduleOutlivingANewerOneHandsItsProjectOn(t *testing.T)
 	if err != nil || newer == nil {
 		t.Fatalf("claim of the expired lease: %+v %v", newer, err)
 	}
-	if _, err := w.store.ReleaseScheduling(ctx, newer, ""); err != nil {
+	if _, err := w.store.ReleaseScheduling(ctx, newer, accountdelete.Queued{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := w.store.CancelDeletion(ctx, accountdelete.HashToken("cancel-token"), baseTime); err != nil {
@@ -258,7 +262,7 @@ func TestPostgres_OlderScheduleOutlivingANewerOneHandsItsProjectOn(t *testing.T)
 	if _, err := w.store.RequestDeletion(ctx, later); err != nil && !errors.Is(err, accountdelete.ErrRestoring) {
 		t.Fatal(err)
 	}
-	if _, err := w.store.ReleaseScheduling(ctx, older, projOne); err != nil {
+	if _, err := w.store.ReleaseScheduling(ctx, older, accountdelete.Queued{ProjectID: projOne}); err != nil {
 		t.Fatal(err)
 	}
 	if w.count(`SELECT count(*) FROM account_deletions WHERE 'proj-one' = ANY(queued_projects)`) != 1 {
@@ -281,5 +285,55 @@ func TestPostgres_ProjectOnALaterDeletionWaitsForItsSchedule(t *testing.T) {
 	w.exec(`UPDATE account_deletions SET due_at = now() - interval '1 minute' WHERE user_id = $1`, alice)
 	if _, err := w.pg.BeginDeletion(projOne, nil); err != nil {
 		t.Fatalf("the claim once the deletion is due: %v", err)
+	}
+}
+
+// The schedule records the due date it set on its own deletion, and a cancel restores that date only. A queued
+// project pending deletion with no recorded date (its schedule died before its release) keeps the date it has at
+// the cancel, when the account was still off.
+func TestPostgres_CancelCarriesTheDueDatesTheDeletionSet(t *testing.T) {
+	w := newWorld(t)
+	w.user(alice, "user")
+	w.org(orgSolo, alice, nil)
+	w.project(projOne, orgSolo)
+	w.project(projTwo, orgSolo)
+	ctx := context.Background()
+	if _, err := w.store.RequestDeletion(ctx, selfRequest(baseTime)); err != nil {
+		t.Fatal(err)
+	}
+	claim, err := w.store.ClaimScheduling(ctx, alice)
+	if err != nil || claim == nil {
+		t.Fatalf("claim: %+v %v", claim, err)
+	}
+	scheduledDue := time.Now().Add(accountdelete.GracePeriod).UTC().Truncate(time.Microsecond)
+	if err := w.store.SetQueued(ctx, claim, projOne, true); err != nil {
+		t.Fatal(err)
+	}
+	if pending, err := w.store.ReleaseScheduling(ctx, claim, accountdelete.Queued{ProjectID: projOne, DueAt: &scheduledDue}); err != nil || !pending {
+		t.Fatalf("release: %v %v", pending, err)
+	}
+	// projTwo's schedule stopped it and died before its release.
+	died, err := w.store.ClaimScheduling(ctx, alice)
+	if err != nil || died == nil {
+		t.Fatalf("claim: %+v %v", died, err)
+	}
+	if err := w.store.SetQueued(ctx, died, projTwo, true); err != nil {
+		t.Fatal(err)
+	}
+	w.exec(`UPDATE database_instances SET status = 'PENDING_DELETION', deletion_due_at = now() + interval '7 days' WHERE project_id = $1`, projTwo)
+	w.exec(expireLeaseSQL, alice)
+	cancelled, err := w.store.CancelDeletion(ctx, accountdelete.HashToken("cancel-token"), baseTime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := cancelled.RestoreDue[projOne]; !ok || !got.Equal(scheduledDue) {
+		t.Fatalf("due of %s: %v %v, want the schedule's %v", projOne, got, ok, scheduledDue)
+	}
+	var atCancel time.Time
+	if err := w.db.QueryRow(`SELECT deletion_due_at FROM database_instances WHERE project_id = $1`, projTwo).Scan(&atCancel); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := cancelled.RestoreDue[projTwo]; !ok || !got.Equal(atCancel) {
+		t.Fatalf("due of %s: %v %v, want its date at the cancel %v", projTwo, got, ok, atCancel)
 	}
 }
