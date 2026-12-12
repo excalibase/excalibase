@@ -79,20 +79,20 @@ function Editor({ projectId, settings }: { readonly projectId: string; readonly 
     >
       <label className="flex items-center gap-2">
         <input type="checkbox" checked={on} onChange={(event) => setOn(event.target.checked)} />
-        Automatic minor updates
+        <span>Automatic minor updates</span>
       </label>
       <label className="flex flex-col gap-1">
-        Day
+        <span>Day</span>
         <select value={day} onChange={(event) => setDay(event.target.value)} className={inputClass}>
           {DAYS.map((name) => <option key={name} value={name}>{capitalised(name)}</option>)}
         </select>
       </label>
       <label className="flex flex-col gap-1">
-        Start time (UTC)
+        <span>Start time (UTC)</span>
         <input type="time" value={time} onChange={(event) => setTime(event.target.value)} className={inputClass} />
       </label>
       <label className="flex flex-col gap-1">
-        Length (minutes)
+        <span>Length (minutes)</span>
         <input type="number" min={minMinutes} max={MAX_MINUTES} value={minutes} onChange={(event) => setMinutes(event.target.value)} className={`${inputClass} w-24`} />
       </label>
       <button
