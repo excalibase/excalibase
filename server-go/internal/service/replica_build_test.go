@@ -76,12 +76,8 @@ func TestKubernetesReplicaBuild_StreamsFromTheSourceWithItsOwnReplicationLoginAn
 func TestKubernetesReplicaBuild_CopiesOnlyTheCertificateOfTheSourcesCA(t *testing.T) {
 	svc, kube, _ := builtReplicaSetup(t)
 	replica := createReplica(t, svc)
-	var copied map[string][]byte
-	for key, data := range kube.Secrets {
-		if strings.HasPrefix(key, replica.Namespace+"/") && strings.Contains(key, "ca") {
-			copied = data
-		}
-	}
+	// Look the copy up by its exact name: a random project id can itself contain "ca".
+	copied := kube.Secrets[replica.Namespace+"/"+replica.Infra.PostgresCluster()+"-source-ca"]
 	if copied == nil || len(copied["ca.crt"]) == 0 {
 		t.Fatalf("no CA reached the replica namespace: %v", kube.Secrets)
 	}
