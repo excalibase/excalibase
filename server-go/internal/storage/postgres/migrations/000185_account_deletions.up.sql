@@ -49,7 +49,7 @@ CREATE TRIGGER users_delete_ssh_keys AFTER DELETE ON users
 -- old-binary-safe: a backfill that removes only rows whose account is gone; the previous binary never reads them
 DO $$
 BEGIN
-    DELETE FROM ssh_keys k WHERE NOT EXISTS (SELECT 1 FROM users u WHERE u.id = k.user_id);
-    DELETE FROM ssh_key_pending p WHERE NOT EXISTS (SELECT 1 FROM users u WHERE u.id = p.user_id);
+    DELETE FROM ssh_keys WHERE user_id NOT IN (SELECT id FROM users);
+    DELETE FROM ssh_key_pending WHERE user_id NOT IN (SELECT id FROM users);
 END;
 $$;
