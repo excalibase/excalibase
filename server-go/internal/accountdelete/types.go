@@ -209,6 +209,9 @@ type Cancelled struct {
 	Queued []string
 	// RestoreDue is, per project, the due date the account deletion set: the only deletion a restore cancels.
 	RestoreDue map[string]time.Time
+	// UnrecordedBefore bounds a project with no recorded date, whose schedule died before its release: a deletion
+	// scheduled by then is the account deletion's. It is the cancel's time, or later while a schedule could still run.
+	UnrecordedBefore time.Time
 }
 
 // Queued is the project a schedule moved toward deletion, if any, and the due date it set.
@@ -268,8 +271,9 @@ type Store interface {
 	// later pending deletion of the account.
 	ReleaseScheduling(ctx context.Context, claim *SchedulingClaim, queued Queued) (pending bool, err error)
 	PendingDeletions(ctx context.Context) ([]Due, error)
-	// PurgeAccount removes a due account and the orgs it owned alone, once their projects are gone.
-	PurgeAccount(ctx context.Context, userID string, now time.Time) (*Purged, error)
+	// PurgeAccount removes an account due by the database's clock and the orgs it owned alone, once their
+	// projects are gone.
+	PurgeAccount(ctx context.Context, userID string) (*Purged, error)
 }
 
 // ProjectLifecycle gives a project the deletion grace period and takes it back.
@@ -279,6 +283,6 @@ type ProjectLifecycle interface {
 	CancelProjectDeletion(ctx context.Context, projectID string) error
 	// ProjectStatus is "" for a project that is gone.
 	ProjectStatus(ctx context.Context, projectID string) (string, error)
-	// ProjectDeletionDue is the due date of the project's scheduled deletion; nil when none is scheduled.
-	ProjectDeletionDue(ctx context.Context, projectID string) (*time.Time, error)
+	// ProjectDeletion is when the project's deletion was scheduled and its due date; nil when none is scheduled.
+	ProjectDeletion(ctx context.Context, projectID string) (scheduledAt, dueAt *time.Time, err error)
 }

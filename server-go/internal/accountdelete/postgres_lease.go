@@ -20,8 +20,9 @@ const (
 	unqueueProjectSQL  = `UPDATE account_deletions SET queued_projects = array_remove(queued_projects, $3) WHERE user_id = $1 AND requested_at = $2 AND status = 'pending'`
 	// The release locks the account's row, so it orders with a cancel, a restore's end and a request.
 	lockReleaseSQL = `SELECT status, requested_at = $2, COALESCE(busy_token = $3, false) FROM account_deletions WHERE user_id = $1 FOR UPDATE`
-	// Only the lease's own token ends it; a restoring row keeps its restore lease.
-	endLeaseSQL = `UPDATE account_deletions SET busy_token = NULL, busy_since = NULL, busy_until = CASE WHEN status = 'pending' THEN NULL ELSE busy_until END WHERE user_id = $1`
+	// Only the lease's own token ends it; a restoring row keeps its restore lease. busy_since stays: the last
+	// claim bounds the deletions a schedule of this deletion may still set, which a restore reads.
+	endLeaseSQL = `UPDATE account_deletions SET busy_token = NULL, busy_until = CASE WHEN status = 'pending' THEN NULL ELSE busy_until END WHERE user_id = $1`
 	// A project stopped once its deletion is no longer pending joins whatever the account's row is now: the
 	// restore, which the sweep retries until it is back, or a later pending deletion, whose cancel restores it.
 	// The due date the schedule set goes with it ($3, NULL when it set none), so a restore cancels that date only.

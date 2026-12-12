@@ -42,7 +42,7 @@ func (p *dbProjects) ScheduleProjectDeletion(ctx context.Context, projectID stri
 		}
 	}
 	var due time.Time
-	err := p.db.QueryRowContext(ctx, `UPDATE database_instances SET status = 'PENDING_DELETION', deletion_due_at = now() + interval '7 days' WHERE project_id = $1 RETURNING deletion_due_at`, projectID).Scan(&due)
+	err := p.db.QueryRowContext(ctx, `UPDATE database_instances SET status = 'PENDING_DELETION', deletion_scheduled_at = now(), deletion_due_at = now() + interval '7 days' WHERE project_id = $1 RETURNING deletion_due_at`, projectID).Scan(&due)
 	if err != nil {
 		return nil, err
 	}
@@ -65,16 +65,23 @@ func (p *dbProjects) CancelProjectDeletion(ctx context.Context, projectID string
 	return err
 }
 
-func (p *dbProjects) ProjectDeletionDue(ctx context.Context, projectID string) (*time.Time, error) {
-	var due sql.NullTime
-	err := p.db.QueryRowContext(ctx, `SELECT deletion_due_at FROM database_instances WHERE project_id = $1`, projectID).Scan(&due)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && !due.Valid {
-		return nil, nil
+func (p *dbProjects) ProjectDeletion(ctx context.Context, projectID string) (*time.Time, *time.Time, error) {
+	var scheduledAt, due sql.NullTime
+	err := p.db.QueryRowContext(ctx, `SELECT deletion_scheduled_at, deletion_due_at FROM database_instances WHERE project_id = $1`, projectID).Scan(&scheduledAt, &due)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return &due.Time, nil
+	return nullTime(scheduledAt), nullTime(due), nil
+}
+
+func nullTime(value sql.NullTime) *time.Time {
+	if !value.Valid {
+		return nil
+	}
+	return &value.Time
 }
 
 func (p *dbProjects) ProjectStatus(ctx context.Context, projectID string) (string, error) {
@@ -224,6 +231,7 @@ func TestService_RequestDuringACancelsRestoreLeavesNoProjectBehind(t *testing.T)
 			}
 		}
 	}
+	sw.exec(dueNowSQL, alice)
 	sw.svc.SetClock(func() time.Time { return baseTime.Add(accountdelete.GracePeriod) })
 	if report := sw.svc.RunDue(ctx); report.Purged != 1 {
 		t.Fatalf("sweep %+v, projects left %d: the purge waits for a project nothing will delete", report,
@@ -472,5 +480,46 @@ func TestService_RetryLeavesADeletionMadeAfterAStopTheCancelOutran(t *testing.T)
 	}
 	if sw.count(`SELECT count(*) FROM account_deletions`) != 0 {
 		t.Fatal("the restore did not end")
+	}
+}
+
+// releaseDies is the store whose schedule releases never land, as when the schedule's process dies after the stop.
+type releaseDies struct {
+	*accountdelete.PostgresStore
+}
+
+func (releaseDies) ReleaseScheduling(context.Context, *accountdelete.SchedulingClaim, accountdelete.Queued) (bool, error) {
+	return false, errors.New("connection reset")
+}
+
+// The cancel outran the schedule's stop, the stop then marked the project pending deletion, and the schedule
+// died before its release: no due date was recorded. The sweep's restore still cancels that deletion.
+func TestService_RestoreCancelsTheDeletionOfAScheduleThatNeverReleased(t *testing.T) {
+	sw := newServiceWorld(t, projOne)
+	sw.svc = accountdelete.NewService(accountdelete.Deps{Store: releaseDies{PostgresStore: sw.store}, Projects: sw.projects, Notifier: sw.mail})
+	sw.svc.SetClock(func() time.Time { return baseTime })
+	sw.svc.SetBackground(func(func()) {})
+	sw.svc.SetRetryWait(0)
+	ctx := context.Background()
+	if _, err := sw.svc.Request(ctx, alice); err != nil {
+		t.Fatal(err)
+	}
+	sw.projects.onSchedule = func(projectID string) error {
+		sw.exec(`UPDATE database_instances SET status = 'PAUSING' WHERE project_id = $1`, projectID)
+		sw.exec(expireLeaseSQL, alice)
+		if _, err := sw.svc.Cancel(ctx, sw.mail.cancelToken); err != nil {
+			sw.t.Errorf("cancel past the lease: %v", err)
+		}
+		return nil
+	}
+	sw.svc.RunDue(ctx)
+	sw.projects.onSchedule = nil
+	if sw.status(projOne) != pendingDeletion {
+		t.Fatalf("project %s: the stop must mark it once the cancel went through", sw.status(projOne))
+	}
+	sw.exec(`UPDATE account_deletions SET busy_until = now() - interval '1 second' WHERE status = 'restoring'`)
+	sw.svc.RunDue(ctx)
+	if sw.status(projOne) != "ACTIVE" {
+		t.Fatalf("project %s after the sweep: the deletion of a schedule that never released was left", sw.status(projOne))
 	}
 }
