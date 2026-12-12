@@ -19,6 +19,7 @@ function renderPage(enabled: boolean | 'fail', features: Record<string, boolean>
     if (url === '/config') return { data: { deploymentMode: 'cloud', features } } as never;
     if (url === '/auth/account/deletion-preview') return { data: OPEN_PREVIEW } as never;
     if (url === '/auth/email-change') return { data: { pending: null } } as never;
+    if (url === '/auth/email-change/undone') return { data: { undone: null } } as never;
     if (enabled === 'fail') throw new Error('down');
     return { data: { enabled } } as never;
   });
