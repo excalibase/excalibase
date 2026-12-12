@@ -17,6 +17,11 @@ import (
 // behind its cursor gets a full snapshot instead.
 const DenyListPage = 5000
 
+// edgeFactsScanLimit bounds the sessions one address's judgement reads. An
+// address with more in a day is judged on a part of them, which can only
+// find fewer aged users, so it errs toward a ban.
+const edgeFactsScanLimit = 10000
+
 // edgeBanActor is who an automatic edge ban names as its author.
 const edgeBanActor = "system:sshbastion"
 
@@ -24,7 +29,9 @@ const edgeBanActor = "system:sshbastion"
 const (
 	addFailuresSQL  = `INSERT INTO ssh_edge_failures (network, minute, failures) SELECT f.network, date_trunc('minute', $3::timestamptz), f.failures FROM unnest($1::text[], $2::bigint[]) AS f(network, failures) ON CONFLICT (network, minute) DO UPDATE SET failures = ssh_edge_failures.failures + EXCLUDED.failures`
 	sumFailuresSQL  = `SELECT network, sum(failures)::bigint FROM ssh_edge_failures WHERE network = ANY($1) AND minute > date_trunc('minute', $2::timestamptz) - $3::interval GROUP BY network`
-	loginFactsSQL   = `SELECT COALESCE(bool_or(s.client_ip::inet <<= $1::cidr AND k.created_at <= s.opened_at - $4::interval), false), count(*) FILTER (WHERE s.client_ip::inet <<= $1::cidr), count(DISTINCT s.user_id) FILTER (WHERE s.client_ip::inet <<= $1::cidr), count(*) FROM ssh_tunnel_sessions AS s LEFT JOIN ssh_keys AS k ON k.id = s.key_id WHERE s.opened_at > $2::timestamptz - $3::interval AND s.opened_at <= $2::timestamptz`
+	agedUsersSQL    = `SELECT count(DISTINCT s.user_id) FROM (SELECT user_id, key_id, opened_at FROM ssh_tunnel_sessions WHERE (client_ip::inet) <<= $1::cidr AND opened_at > $2::timestamptz - $3::interval AND opened_at <= $2::timestamptz LIMIT $5) AS s JOIN ssh_keys AS k ON k.id = s.key_id WHERE k.created_at <= s.opened_at - $4::interval`
+	activeUsersSQL  = `SELECT count(DISTINCT user_id) FROM ssh_keys WHERE last_used_at > $1::timestamptz - $2::interval AND last_used_at <= $1::timestamptz`
+	banInForceSQL   = `SELECT EXISTS (SELECT 1 FROM ssh_edge_bans WHERE cidr = $1 AND expires_at > $2)`
 	lockEdgeBanSQL  = `SELECT ban_seconds, expires_at FROM ssh_edge_bans WHERE cidr = $1 FOR UPDATE`
 	upsertEdgeBan   = `INSERT INTO ssh_edge_bans (cidr, reason, origin, note, created_by, created_at, expires_at, ban_seconds) VALUES ($1, 'failed_logins', 'auto', $2, $3, $4, $5, $6) ON CONFLICT (cidr) DO UPDATE SET reason = EXCLUDED.reason, origin = EXCLUDED.origin, note = EXCLUDED.note, created_by = EXCLUDED.created_by, created_at = EXCLUDED.created_at, expires_at = EXCLUDED.expires_at, ban_seconds = EXCLUDED.ban_seconds, hits = ssh_edge_bans.hits + 1`
 	denyChangesSQL  = `SELECT m.watermark::text, b.cidr, b.expires_at FROM (SELECT pg_snapshot_xmin(pg_current_snapshot()) AS watermark) AS m LEFT JOIN LATERAL (SELECT cidr, expires_at FROM ssh_edge_bans WHERE change_xid >= $1::text::xid8 ORDER BY change_xid, cidr LIMIT $2) AS b ON true`
@@ -99,17 +106,36 @@ func sumFailures(ctx context.Context, tx *sql.Tx, networks []string, at time.Tim
 // interval writes a duration as a Postgres interval in whole seconds.
 func interval(d time.Duration) string { return fmt.Sprintf("%d seconds", int64(d/time.Second)) }
 
-// LoginFacts reads the logins within the exemption window: whether one from
-// network used a key old enough, how many came from it and from how many
-// users, and how many came in all.
-func (s *PostgresEdgeStore) LoginFacts(ctx context.Context, network netip.Prefix, now time.Time, rules domain.SSHEdgeBanRules) (domain.SSHEdgeFacts, error) {
-	var facts domain.SSHEdgeFacts
-	err := s.db.QueryRowContext(ctx, loginFactsSQL, network.String(), now, interval(rules.ExemptWithin), interval(rules.ExemptKeyAge)).
-		Scan(&facts.QualifyingLogin, &facts.NetworkLogins, &facts.NetworkUsers, &facts.TotalLogins)
+// AgedUsers counts the distinct users who logged in from network within the
+// rules' ExemptWithin with a key at least ExemptKeyAge old at the time. It is
+// a range over the address index, bounded by edgeFactsScanLimit.
+func (s *PostgresEdgeStore) AgedUsers(ctx context.Context, network netip.Prefix, now time.Time, rules domain.SSHEdgeBanRules) (int64, error) {
+	var users int64
+	err := s.db.QueryRowContext(ctx, agedUsersSQL, network.String(), now, interval(rules.ExemptWithin), interval(rules.ExemptKeyAge), edgeFactsScanLimit).Scan(&users)
 	if err != nil {
-		return domain.SSHEdgeFacts{}, fmt.Errorf("read ssh login facts: %w", err)
+		return 0, fmt.Errorf("read ssh aged users: %w", err)
 	}
-	return facts, nil
+	return users, nil
+}
+
+// ActiveUsers counts the distinct users with a key used within the last
+// within. It reads the keys' last use, so its cost follows the number of
+// keys, not of sessions.
+func (s *PostgresEdgeStore) ActiveUsers(ctx context.Context, now time.Time, within time.Duration) (int64, error) {
+	var users int64
+	if err := s.db.QueryRowContext(ctx, activeUsersSQL, now, interval(within)).Scan(&users); err != nil {
+		return 0, fmt.Errorf("read ssh active users: %w", err)
+	}
+	return users, nil
+}
+
+// BanInForce reports a ban on network that has not ended at now.
+func (s *PostgresEdgeStore) BanInForce(ctx context.Context, network netip.Prefix, now time.Time) (bool, error) {
+	var banned bool
+	if err := s.db.QueryRowContext(ctx, banInForceSQL, network.String(), now).Scan(&banned); err != nil {
+		return false, fmt.Errorf("read ssh edge ban: %w", err)
+	}
+	return banned, nil
 }
 
 // PlaceEdgeBan bans network for the rules' next length, under a row lock, so

@@ -15,8 +15,13 @@ type EdgeStore interface {
 	// AddFailures adds each network's failures to the current minute and
 	// returns each one's sum over the window, every replica's reports included.
 	AddFailures(ctx context.Context, failures map[netip.Prefix]int64, at time.Time, window time.Duration) (map[netip.Prefix]int64, error)
-	// LoginFacts reads the recent logins a network is judged on; Failures is left zero.
-	LoginFacts(ctx context.Context, network netip.Prefix, now time.Time, rules domain.SSHEdgeBanRules) (domain.SSHEdgeFacts, error)
+	// BanInForce reports a ban on network that has not ended at now.
+	BanInForce(ctx context.Context, network netip.Prefix, now time.Time) (bool, error)
+	// AgedUsers counts the distinct users who logged in from network within
+	// the rules' ExemptWithin with a key at least ExemptKeyAge old.
+	AgedUsers(ctx context.Context, network netip.Prefix, now time.Time, rules domain.SSHEdgeBanRules) (int64, error)
+	// ActiveUsers counts the distinct users who logged in within the last within.
+	ActiveUsers(ctx context.Context, now time.Time, within time.Duration) (int64, error)
 	// PlaceEdgeBan bans network unless a ban is already in force, doubling the
 	// last one while it is kept; it reports whether a ban was placed.
 	PlaceEdgeBan(ctx context.Context, network netip.Prefix, note string, now time.Time, rules domain.SSHEdgeBanRules) (bool, error)
@@ -69,36 +74,79 @@ func (g *EdgeGuard) Observe(ctx context.Context, events []AuthEvent) (EdgeResult
 	if err != nil {
 		return result, fmt.Errorf("ssh edge guard: count failures: %w", err)
 	}
+	judging := &observation{now: now, result: &result}
 	for network, sum := range sums {
 		if sum < int64(g.rules.Threshold) {
 			continue
 		}
-		if err := g.judge(ctx, network, sum, now, &result); err != nil {
+		if err := g.judge(ctx, network, sum, judging); err != nil {
 			return result, err
 		}
 	}
 	return result, nil
 }
 
-func (g *EdgeGuard) judge(ctx context.Context, network netip.Prefix, failures int64, now time.Time, result *EdgeResult) error {
-	facts, err := g.store.LoginFacts(ctx, network, now, g.rules)
-	if err != nil {
-		return fmt.Errorf("ssh edge guard: login facts: %w", err)
+// observation is one Observe's shared state: the platform-wide user count is
+// read at most once, and only when some address could be guarded.
+type observation struct {
+	now         time.Time
+	result      *EdgeResult
+	activeUsers *int64
+}
+
+// judge reads only what the decision needs, cheapest first: the never-ban
+// list costs nothing, a ban already in force one key lookup, and the
+// network's own logins an index range.
+func (g *EdgeGuard) judge(ctx context.Context, network netip.Prefix, failures int64, judging *observation) error {
+	if g.rules.NeverBans(network) {
+		judging.result.Skipped[domain.SSHEdgeSkipNeverBan]++
+		return nil
 	}
-	facts.Failures = failures
+	banned, err := g.store.BanInForce(ctx, network, judging.now)
+	if err != nil {
+		return fmt.Errorf("ssh edge guard: read ban: %w", err)
+	}
+	if banned {
+		judging.result.Skipped[domain.SSHEdgeSkipInForce]++
+		return nil
+	}
+	facts, err := g.facts(ctx, network, failures, judging)
+	if err != nil {
+		return err
+	}
 	if skip := g.rules.Judge(network, facts); skip != domain.SSHEdgeBan {
-		result.Skipped[skip]++
+		judging.result.Skipped[skip]++
 		return nil
 	}
 	note := fmt.Sprintf("%d failed logins in %s", failures, g.rules.Window)
-	placed, err := g.store.PlaceEdgeBan(ctx, network, note, now, g.rules)
+	placed, err := g.store.PlaceEdgeBan(ctx, network, note, judging.now, g.rules)
 	if err != nil {
 		return fmt.Errorf("ssh edge guard: place ban: %w", err)
 	}
 	if placed {
-		result.Placed++
+		judging.result.Placed++
 	}
 	return nil
+}
+
+func (g *EdgeGuard) facts(ctx context.Context, network netip.Prefix, failures int64, judging *observation) (domain.SSHEdgeFacts, error) {
+	aged, err := g.store.AgedUsers(ctx, network, judging.now, g.rules)
+	if err != nil {
+		return domain.SSHEdgeFacts{}, fmt.Errorf("ssh edge guard: login facts: %w", err)
+	}
+	facts := domain.SSHEdgeFacts{Failures: failures, AgedUsers: aged}
+	if !g.rules.GuardNeedsActiveUsers(aged) {
+		return facts, nil
+	}
+	if judging.activeUsers == nil {
+		active, err := g.store.ActiveUsers(ctx, judging.now, g.rules.ExemptWithin)
+		if err != nil {
+			return domain.SSHEdgeFacts{}, fmt.Errorf("ssh edge guard: active users: %w", err)
+		}
+		judging.activeUsers = &active
+	}
+	facts.ActiveUsers = *judging.activeUsers
+	return facts, nil
 }
 
 // failuresByNetwork sums the failed logins per network; an address that does

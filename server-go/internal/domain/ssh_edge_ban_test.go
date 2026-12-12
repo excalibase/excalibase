@@ -74,7 +74,7 @@ func TestJudgeNeverBansTheOperatorsListOrOurOwnRanges(t *testing.T) {
 
 func TestJudgeExemptsAQualifyingLoginUntilTenTimesTheThreshold(t *testing.T) {
 	rules := edgeRules()
-	exempt := SSHEdgeFacts{Failures: 100, QualifyingLogin: true, NetworkLogins: 1, NetworkUsers: 1, TotalLogins: 100}
+	exempt := SSHEdgeFacts{Failures: 100, AgedUsers: 1, ActiveUsers: 100}
 	if got := judge(rules, "203.0.113.7/32", exempt); got != SSHEdgeSkipExempt {
 		t.Fatalf("100 failures with a qualifying login: %q, want exempt", got)
 	}
@@ -82,29 +82,50 @@ func TestJudgeExemptsAQualifyingLoginUntilTenTimesTheThreshold(t *testing.T) {
 	if got := judge(rules, "203.0.113.7/32", exempt); got != SSHEdgeBan {
 		t.Fatalf("101 failures with a qualifying login: %q, want a ban past the 10x ceiling", got)
 	}
-	exempt.Failures, exempt.QualifyingLogin = 11, false
+	exempt.Failures, exempt.AgedUsers = 11, 0
 	if got := judge(rules, "203.0.113.7/32", exempt); got != SSHEdgeBan {
 		t.Fatalf("no qualifying login: %q, want a ban", got)
 	}
 }
 
-func TestJudgeGuardSparesAnAddressCarryingAQuarterOfLoginsFromSeveralUsers(t *testing.T) {
+func TestJudgeGuardSparesAnAddressCarryingAQuarterOfAgedUsers(t *testing.T) {
 	rules := edgeRules()
-	shared := SSHEdgeFacts{Failures: 5000, NetworkLogins: 26, NetworkUsers: 3, TotalLogins: 100}
+	shared := SSHEdgeFacts{Failures: 300, AgedUsers: 3, ActiveUsers: 11}
 	if got := judge(rules, "203.0.113.7/32", shared); got != SSHEdgeSkipGuard {
-		t.Fatalf("26%% of logins from 3 users: %q, want the guard", got)
+		t.Fatalf("3 of 11 active users: %q, want the guard", got)
 	}
-	shared.NetworkLogins = 25
+	shared.ActiveUsers = 12
 	if got := judge(rules, "203.0.113.7/32", shared); got != SSHEdgeBan {
-		t.Fatalf("exactly 25%% is not more than a quarter: %q, want a ban", got)
+		t.Fatalf("exactly a quarter is not more than a quarter: %q, want a ban past the exemption", got)
 	}
-	shared.NetworkLogins, shared.NetworkUsers = 26, 2
+	shared.ActiveUsers, shared.AgedUsers, shared.Failures = 7, 2, 200
 	if got := judge(rules, "203.0.113.7/32", shared); got != SSHEdgeBan {
-		t.Fatalf("one or two users buy no guard: %q, want a ban", got)
+		t.Fatalf("two aged users buy no guard: %q, want a ban", got)
 	}
-	shared.NetworkUsers, shared.TotalLogins = 3, 0
+	shared.AgedUsers, shared.ActiveUsers = 3, 0
 	if got := judge(rules, "203.0.113.7/32", shared); got != SSHEdgeBan {
-		t.Fatalf("no logins at all: %q, want a ban", got)
+		t.Fatalf("no active users at all: %q, want a ban", got)
+	}
+}
+
+// The guard spares each aged user's own exemption and no more: its ceiling
+// grows with the users behind the address, so it is never unlimited.
+func TestJudgeGuardHasACeilingOfOneExemptionPerAgedUser(t *testing.T) {
+	rules := edgeRules()
+	proxy := SSHEdgeFacts{Failures: 1000, AgedUsers: 10, ActiveUsers: 20}
+	if got := judge(rules, "203.0.113.7/32", proxy); got != SSHEdgeSkipGuard {
+		t.Fatalf("10 aged users, 1000 failures: %q, want the guard", got)
+	}
+	proxy.Failures = 1001
+	if got := judge(rules, "203.0.113.7/32", proxy); got != SSHEdgeBan {
+		t.Fatalf("10 aged users, 1001 failures: %q, want a ban past the guard's ceiling", got)
+	}
+}
+
+func TestGuardNeedsActiveUsersOnlyWithEnoughAgedUsers(t *testing.T) {
+	rules := edgeRules()
+	if rules.GuardNeedsActiveUsers(2) || !rules.GuardNeedsActiveUsers(3) {
+		t.Fatal("the platform-wide count is read only once the address has the guard's minimum of aged users")
 	}
 }
 
@@ -163,5 +184,22 @@ func TestInternalSourceRangesAreThePrivateAndCarrierRanges(t *testing.T) {
 	got[0] = netip.MustParsePrefix("1.2.3.0/24")
 	if InternalSourceRanges()[0].String() == "1.2.3.0/24" {
 		t.Fatal("the ranges are returned as a copy")
+	}
+}
+
+// The review's attack on PR 1003: three throwaway accounts open short
+// forwards from X until X carries most of the day's sessions, then guess
+// without limit. No guard may make X unbannable.
+func TestJudgeThreeAccountsCannotBuyAnUnbannableAddress(t *testing.T) {
+	rules := edgeRules()
+	// Fresh keys: forwards count for nothing, however many.
+	attack := SSHEdgeFacts{Failures: 100_000, AgedUsers: 0, ActiveUsers: 3}
+	if got := judge(rules, "203.0.113.7/32", attack); got != SSHEdgeBan {
+		t.Fatalf("three fresh accounts flooding sessions: %q, want a ban", got)
+	}
+	// Aged keys and the whole day's users: still capped at their exemptions.
+	attack.AgedUsers = 3
+	if got := judge(rules, "203.0.113.7/32", attack); got != SSHEdgeBan {
+		t.Fatalf("three aged accounts with 100000 failures: %q, want a ban", got)
 	}
 }

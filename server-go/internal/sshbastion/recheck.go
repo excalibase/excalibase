@@ -2,6 +2,7 @@ package sshbastion
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"time"
 )
@@ -11,6 +12,8 @@ const (
 	defaultRecheckMaxMissed = 3
 	defaultTunnelLifetime   = 12 * time.Hour
 	recheckTimeout          = 10 * time.Second
+	// maxRecheckBatch is the most session ids the control plane takes at once.
+	maxRecheckBatch = 4096
 
 	// Close reasons of a tunnel the bastion ended on its own.
 	reasonRecheck       = "recheck"
@@ -111,26 +114,45 @@ func (s *Server) closeExpired() {
 }
 
 // recheckOnce ends tunnels past their lifetime, then asks the control plane
-// about the rest and ends the ones it names. A recheck that fails is missed;
-// the third missed in a row ends every tunnel, so none runs unchecked for
-// longer than three intervals.
+// about the rest, in batches it takes, and ends the ones it names. A round
+// where any batch fails is missed; the third missed in a row ends every
+// tunnel, so none runs unchecked for longer than three intervals. A round
+// with no tunnels is not missed and clears the count.
 func (s *Server) recheckOnce(ctx context.Context) {
 	s.closeExpired()
 	ids := s.liveSessionIDs()
 	if len(ids) == 0 {
+		s.setMissed(0)
 		return
 	}
-	checkCtx, cancel := context.WithTimeout(ctx, recheckTimeout)
-	defer cancel()
-	closeIDs, err := s.rechecker.Recheck(checkCtx, ids)
-	if err != nil {
+	missed := false
+	var closeIDs []string
+	for batch := range slices.Chunk(ids, s.recheckBatch) {
+		named, err := s.recheckBatchOnce(ctx, batch)
+		if err != nil {
+			missed = true
+			continue
+		}
+		closeIDs = append(closeIDs, named...)
+	}
+	s.closeLive(closeIDs, reasonRecheck)
+	if missed {
 		s.missedRecheck()
 		return
 	}
+	s.setMissed(0)
+}
+
+func (s *Server) recheckBatchOnce(ctx context.Context, batch []string) ([]string, error) {
+	checkCtx, cancel := context.WithTimeout(ctx, recheckTimeout)
+	defer cancel()
+	return s.rechecker.Recheck(checkCtx, batch)
+}
+
+func (s *Server) setMissed(missed int) {
 	s.live.mu.Lock()
-	s.live.missed = 0
+	s.live.missed = missed
 	s.live.mu.Unlock()
-	s.closeLive(closeIDs, reasonRecheck)
 }
 
 func (s *Server) missedRecheck() {

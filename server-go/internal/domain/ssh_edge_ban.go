@@ -58,9 +58,12 @@ type SSHEdgeBanRules struct {
 	ExemptKeyAge     time.Duration
 	ExemptWithin     time.Duration
 	ExemptMultiplier int
-	// An address carrying more than GuardPercent of the logins within
-	// ExemptWithin, from at least GuardMinUsers users, is never banned: it is a
-	// shared proxy or a node, and banning it would cut everyone behind it.
+	// An address that at least GuardMinUsers aged-key users logged in from
+	// within ExemptWithin, more than GuardPercent of every user who logged in
+	// then, is a shared proxy or a node. It is spared one exemption per aged
+	// user: failures up to Threshold*ExemptMultiplier times those users. Only
+	// aged keys count and the ceiling holds, so accounts cannot buy an
+	// unbannable address; each buys only the exemption it already had.
 	GuardPercent  int
 	GuardMinUsers int
 	// NeverBan are the operator's ranges (SSH_BASTION_NEVER_BAN).
@@ -93,13 +96,12 @@ func (r SSHEdgeBanRules) Validate() error {
 type SSHEdgeFacts struct {
 	// Failures within the window.
 	Failures int64
-	// QualifyingLogin: a login within ExemptWithin with a key at least ExemptKeyAge old.
-	QualifyingLogin bool
-	// NetworkLogins and NetworkUsers are the logins from this address within
-	// ExemptWithin and their distinct users; TotalLogins are all logins then.
-	NetworkLogins int64
-	NetworkUsers  int
-	TotalLogins   int64
+	// AgedUsers are the distinct users who logged in from this address within
+	// ExemptWithin with a key at least ExemptKeyAge old at the time.
+	AgedUsers int64
+	// ActiveUsers are the distinct users who logged in from anywhere within
+	// ExemptWithin. It is read only when the guard could apply.
+	ActiveUsers int64
 }
 
 // SSHEdgeSkip says why an address is not banned; SSHEdgeBan means it is.
@@ -111,26 +113,32 @@ const (
 	SSHEdgeSkipNeverBan       SSHEdgeSkip = "never_ban"
 	SSHEdgeSkipGuard          SSHEdgeSkip = "guard"
 	SSHEdgeSkipExempt         SSHEdgeSkip = "exempt"
+	// SSHEdgeSkipInForce is an address already banned, so not judged again.
+	SSHEdgeSkipInForce SSHEdgeSkip = "in_force"
 )
 
-// Judge decides one address. The order matters: the never-ban list and the
-// guard spare an address whatever its failures; the exemption only up to its
-// ceiling.
+// Judge decides one address. The never-ban list spares an address whatever
+// its failures; the guard and the exemption only up to their ceilings.
 func (r SSHEdgeBanRules) Judge(network netip.Prefix, facts SSHEdgeFacts) SSHEdgeSkip {
 	switch {
 	case facts.Failures < int64(r.Threshold):
 		return SSHEdgeSkipBelowThreshold
-	case r.neverBans(network):
+	case r.NeverBans(network):
 		return SSHEdgeSkipNeverBan
 	case r.guards(facts):
 		return SSHEdgeSkipGuard
-	case facts.QualifyingLogin && facts.Failures <= int64(r.Threshold)*int64(r.ExemptMultiplier):
+	case facts.AgedUsers > 0 && facts.Failures <= r.exemption():
 		return SSHEdgeSkipExempt
 	}
 	return SSHEdgeBan
 }
 
-func (r SSHEdgeBanRules) neverBans(network netip.Prefix) bool {
+// exemption is the failures one aged user's login spares its address.
+func (r SSHEdgeBanRules) exemption() int64 { return int64(r.Threshold) * int64(r.ExemptMultiplier) }
+
+// NeverBans reports a network no failure count bans: an internal range or
+// one of the operator's.
+func (r SSHEdgeBanRules) NeverBans(network netip.Prefix) bool {
 	addr := network.Addr()
 	if IsInternalSource(addr) {
 		return true
@@ -139,8 +147,15 @@ func (r SSHEdgeBanRules) neverBans(network netip.Prefix) bool {
 }
 
 func (r SSHEdgeBanRules) guards(facts SSHEdgeFacts) bool {
-	return facts.TotalLogins > 0 && facts.NetworkUsers >= r.GuardMinUsers &&
-		facts.NetworkLogins*100 > facts.TotalLogins*int64(r.GuardPercent)
+	return r.GuardNeedsActiveUsers(facts.AgedUsers) && facts.ActiveUsers > 0 &&
+		facts.AgedUsers*100 > facts.ActiveUsers*int64(r.GuardPercent) &&
+		facts.Failures <= r.exemption()*facts.AgedUsers
+}
+
+// GuardNeedsActiveUsers reports whether an address with agedUsers could be
+// guarded, and so whether the platform-wide count is worth reading.
+func (r SSHEdgeBanRules) GuardNeedsActiveUsers(agedUsers int64) bool {
+	return agedUsers >= int64(r.GuardMinUsers)
 }
 
 // QualifyingKeyAge reports a key old enough at login to exempt its address.

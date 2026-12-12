@@ -141,6 +141,7 @@ type Server struct {
 	eventSink        EventSink
 	rechecker        Rechecker
 	live             *liveSet
+	recheckBatch     int
 	churn            *churnTracker
 	watch            *sourceWatch
 
@@ -259,7 +260,7 @@ func (s *Server) setUpBans(cfg Config) {
 	s.bans = banSettingsFrom(cfg)
 	s.deny, s.denySource = newDenyCopy(), cfg.DenyList
 	s.events, s.eventSink = newEventTally(s.bans.maxPendingEvents), cfg.Events
-	s.rechecker, s.live = cfg.Rechecker, newLiveSet()
+	s.rechecker, s.live, s.recheckBatch = cfg.Rechecker, newLiveSet(), maxRecheckBatch
 	s.churn = newChurnTracker(s.bans.churn, s.now)
 	s.watch = newSourceWatch(cfg.NodeCIDRs, s.bans.watchWindow, s.bans.watchMinimum, s.now)
 }

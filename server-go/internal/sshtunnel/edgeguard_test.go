@@ -12,23 +12,34 @@ import (
 )
 
 // memEdgeStore sums failures per network and records the bans it is asked to
-// place; facts are what the test sets per network.
+// place; aged users are what the test sets per network.
 type memEdgeStore struct {
-	mu        sync.Mutex
-	failures  map[string]int64
-	facts     map[string]domain.SSHEdgeFacts
-	placed    []string
-	active    map[string]bool
-	failFacts bool
-	failAdd   bool
-	factReads int
+	mu          sync.Mutex
+	failures    map[string]int64
+	aged        map[string]int64
+	activeUsers int64
+	placed      []string
+	active      map[string]bool
+	failFacts   bool
+	failAdd     bool
+	block       bool
+	factReads   int
+	activeReads int
+	inForceRead int
 }
 
 func newMemEdgeStore() *memEdgeStore {
-	return &memEdgeStore{failures: map[string]int64{}, facts: map[string]domain.SSHEdgeFacts{}, active: map[string]bool{}}
+	return &memEdgeStore{failures: map[string]int64{}, aged: map[string]int64{}, active: map[string]bool{}}
 }
 
-func (m *memEdgeStore) AddFailures(_ context.Context, failures map[netip.Prefix]int64, _ time.Time, _ time.Duration) (map[netip.Prefix]int64, error) {
+func (m *memEdgeStore) AddFailures(ctx context.Context, failures map[netip.Prefix]int64, _ time.Time, _ time.Duration) (map[netip.Prefix]int64, error) {
+	m.mu.Lock()
+	block := m.block
+	m.mu.Unlock()
+	if block {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.failAdd {
@@ -42,14 +53,31 @@ func (m *memEdgeStore) AddFailures(_ context.Context, failures map[netip.Prefix]
 	return sums, nil
 }
 
-func (m *memEdgeStore) LoginFacts(_ context.Context, network netip.Prefix, _ time.Time, _ domain.SSHEdgeBanRules) (domain.SSHEdgeFacts, error) {
+func (m *memEdgeStore) BanInForce(_ context.Context, network netip.Prefix, _ time.Time) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.inForceRead++
+	if m.failFacts {
+		return false, errStoreDown
+	}
+	return m.active[network.String()], nil
+}
+
+func (m *memEdgeStore) AgedUsers(_ context.Context, network netip.Prefix, _ time.Time, _ domain.SSHEdgeBanRules) (int64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.factReads++
 	if m.failFacts {
-		return domain.SSHEdgeFacts{}, errStoreDown
+		return 0, errStoreDown
 	}
-	return m.facts[network.String()], nil
+	return m.aged[network.String()], nil
+}
+
+func (m *memEdgeStore) ActiveUsers(context.Context, time.Time, time.Duration) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.activeReads++
+	return m.activeUsers, nil
 }
 
 func (m *memEdgeStore) PlaceEdgeBan(_ context.Context, network netip.Prefix, _ string, _ time.Time, _ domain.SSHEdgeBanRules) (bool, error) {
@@ -134,8 +162,9 @@ func TestEdgeGuard_CountsOnlyFailedLogins(t *testing.T) {
 
 func TestEdgeGuard_SkipsWhatTheRulesSpare(t *testing.T) {
 	store := newMemEdgeStore()
-	store.facts["203.0.113.8/32"] = domain.SSHEdgeFacts{QualifyingLogin: true}
-	store.facts["203.0.113.9/32"] = domain.SSHEdgeFacts{NetworkLogins: 50, NetworkUsers: 5, TotalLogins: 100}
+	store.aged["203.0.113.8/32"] = 1
+	store.aged["203.0.113.9/32"] = 5
+	store.activeUsers = 10
 	guard := newGuard(t, store)
 	result, err := guard.Observe(context.Background(), []AuthEvent{
 		failedEvent("198.51.100.4", 500), failedEvent("10.42.0.9", 500), failedEvent("203.0.113.8", 50), failedEvent("203.0.113.9", 500)})
@@ -153,7 +182,7 @@ func TestEdgeGuard_SkipsWhatTheRulesSpare(t *testing.T) {
 	}
 }
 
-func TestEdgeGuard_AnActiveBanIsNotPlacedAgain(t *testing.T) {
+func TestEdgeGuard_AnActiveBanIsNotPlacedAgainNorJudged(t *testing.T) {
 	store := newMemEdgeStore()
 	guard := newGuard(t, store)
 	ctx := context.Background()
@@ -164,6 +193,51 @@ func TestEdgeGuard_AnActiveBanIsNotPlacedAgain(t *testing.T) {
 	}
 	if got := store.bans(); len(got) != 1 {
 		t.Fatalf("bans %v, want one", got)
+	}
+	if store.factReads != 1 {
+		t.Fatalf("an address already banned cost %d login reads, want only the first", store.factReads)
+	}
+}
+
+// The review's attack on PR 1003, end to end through the guard: accounts whose
+// keys are new buy nothing, and aged ones buy only their exemptions.
+func TestEdgeGuard_AccountsCannotBuyAnUnbannableAddress(t *testing.T) {
+	for name, aged := range map[string]int64{"fresh keys": 0, "aged keys": 3} {
+		store := newMemEdgeStore()
+		store.aged["203.0.113.7/32"], store.activeUsers = aged, 3
+		guard := newGuard(t, store)
+		result, err := guard.Observe(context.Background(), []AuthEvent{failedEvent("203.0.113.7", 100_000)})
+		if err != nil || result.Placed != 1 {
+			t.Errorf("%s: 100000 failures from the attackers' address: %+v, %v; want a ban", name, result, err)
+		}
+	}
+}
+
+// Never-banned addresses cost no read; the platform-wide count is read at most
+// once per observation, and only for an address the guard could spare.
+func TestEdgeGuard_ReadsOnlyWhatTheJudgementNeeds(t *testing.T) {
+	store := newMemEdgeStore()
+	store.aged["203.0.113.7/32"], store.aged["203.0.113.8/32"], store.aged["203.0.113.9/32"] = 3, 4, 1
+	store.activeUsers = 100
+	guard := newGuard(t, store)
+	_, err := guard.Observe(context.Background(), []AuthEvent{failedEvent("198.51.100.4", 50), failedEvent("10.0.0.1", 50),
+		failedEvent("203.0.113.7", 50), failedEvent("203.0.113.8", 50), failedEvent("203.0.113.9", 50)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if store.inForceRead != 3 || store.factReads != 3 {
+		t.Fatalf("never-banned addresses were read: %d ban reads, %d login reads, want 3 each", store.inForceRead, store.factReads)
+	}
+	if store.activeReads != 1 {
+		t.Fatalf("active users read %d times, want once", store.activeReads)
+	}
+	quiet := newMemEdgeStore()
+	quiet.aged["203.0.113.7/32"] = 2
+	if _, err := newGuard(t, quiet).Observe(context.Background(), []AuthEvent{failedEvent("203.0.113.7", 50)}); err != nil {
+		t.Fatal(err)
+	}
+	if quiet.activeReads != 0 {
+		t.Fatal("active users were read for an address with too few aged users to be guarded")
 	}
 }
 
@@ -229,5 +303,32 @@ func TestReport_TakesAChurnSuspensionThatNamesItsKey(t *testing.T) {
 	churn.KeyID = ""
 	if _, err := r.svc.Report(context.Background(), Report{Events: []AuthEvent{churn}}); !errors.Is(err, ErrBadReport) {
 		t.Fatalf("a churn suspension with no key: %v", err)
+	}
+}
+
+// Judging runs inside the report, so it is bounded: a slow database costs the
+// report at most the guard's budget and the events are still stored.
+func TestReport_AStuckGuardIsCutOffAndTheReportStored(t *testing.T) {
+	cfg := roomy()
+	cfg.EdgeObserveTimeout = 50 * time.Millisecond
+	r := newRig(t, cfg)
+	r.edge.block = true
+	event := goodEvent()
+	event.Count = 10
+	started := time.Now()
+	if _, err := r.svc.Report(context.Background(), Report{Events: []AuthEvent{event}}); err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(started); took > 2*time.Second {
+		t.Fatalf("the report waited %s on a stuck guard", took)
+	}
+	if len(r.store.eventList()) != 1 {
+		t.Fatal("the events were not stored")
+	}
+}
+
+func TestDefaultConfigBoundsTheGuard(t *testing.T) {
+	if got := DefaultConfig().EdgeObserveTimeout; got <= 0 || got > 5*time.Second {
+		t.Fatalf("edge observe timeout = %s, want a bound well inside the bastion's 10s send", got)
 	}
 }

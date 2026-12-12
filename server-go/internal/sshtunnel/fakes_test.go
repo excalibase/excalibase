@@ -88,10 +88,41 @@ type memStore struct {
 	failOpen  bool
 	failRead  bool
 	capCalled int
+	suspended map[string]time.Time
+	failSusp  bool
 }
 
 func newMemStore() *memStore {
-	return &memStore{sessions: map[string]*SessionState{}, closes: map[string]Close{}}
+	return &memStore{sessions: map[string]*SessionState{}, closes: map[string]Close{}, suspended: map[string]time.Time{}}
+}
+
+func (m *memStore) SuspendKeys(_ context.Context, keyIDs []string, until time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.failSusp {
+		return errStoreDown
+	}
+	for _, keyID := range keyIDs {
+		if until.After(m.suspended[keyID]) {
+			m.suspended[keyID] = until
+		}
+	}
+	return nil
+}
+
+func (m *memStore) KeySuspended(_ context.Context, keyID string, now time.Time) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.failSusp {
+		return false, errStoreDown
+	}
+	return now.Before(m.suspended[keyID]), nil
+}
+
+func (m *memStore) suspendedUntil(keyID string) time.Time {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.suspended[keyID]
 }
 
 func (m *memStore) OpenSession(_ context.Context, session Session) error {
