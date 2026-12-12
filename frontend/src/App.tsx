@@ -73,6 +73,9 @@ const ConnectAiToolPage = lazy(() => import('./pages/ConnectAiToolPage').then(m 
 const SdkKeysPage = lazy(() => import('./pages/SdkKeysPage').then(m => ({ default: m.SdkKeysPage })));
 const AccessKeysPage = lazy(() => import('./pages/AccessKeysPage').then(m => ({ default: m.AccessKeysPage })));
 const AccountSecurityPage = lazy(() => import('./pages/AccountSecurityPage').then(m => ({ default: m.AccountSecurityPage })));
+const CancelDeletionPage = lazy(() => import('./pages/AccountDeletionPages').then(m => ({ default: m.CancelDeletionPage })));
+const ConfirmDeletionPage = lazy(() => import('./pages/AccountDeletionPages').then(m => ({ default: m.ConfirmDeletionPage })));
+const DeletionScheduledPage = lazy(() => import('./pages/AccountDeletionPages').then(m => ({ default: m.DeletionScheduledPage })));
 const AccountPage = lazy(() => import('./pages/AccountPage').then(m => ({ default: m.AccountPage })));
 const ProjectVariablesPage = lazy(() => import('./pages/ProjectVariablesPage').then(m => ({ default: m.ProjectVariablesPage })));
 const UsagePage = lazy(() => import('./pages/UsagePage').then(m => ({ default: m.UsagePage })));
@@ -104,6 +107,10 @@ export default function App() {
             <Route path="/forgot-password" element={<ForgotPasswordPage />} />
             <Route path="/reset-password" element={<ResetPasswordPage />} />
             <Route path="/oauth/complete" element={<OAuthCompletePage />} />
+            {/* Account deletion (EXC-989): public, since a pending deletion has ended every session. */}
+            <Route path="/account/delete/cancel" element={<FeatureGate feature="accountdelete"><CancelDeletionPage /></FeatureGate>} />
+            <Route path="/account/delete/confirm" element={<FeatureGate feature="accountdelete"><ConfirmDeletionPage /></FeatureGate>} />
+            <Route path="/account/delete/scheduled" element={<FeatureGate feature="accountdelete"><DeletionScheduledPage /></FeatureGate>} />
           </Route>
 
           {/* Platform pages */}

@@ -6,6 +6,7 @@ import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { confirmEnrollment, disableTwoStep, getTwoStepStatus, startEnrollment, type Enrollment, type SecondFactor } from '../api/studioMfa';
 import { serverErrorMessage } from '../utils/serverError';
 import { Section } from './usage/UsageParts';
+import { DeleteAccountSection } from '../components/account/DeleteAccountSection';
 
 const FIELD_CLASS = 'w-full max-w-xs px-3 py-2 bg-bg-secondary border border-border-primary rounded-lg text-text-primary focus:outline-none focus:ring-2 focus:ring-purple-500';
 
@@ -164,6 +165,7 @@ export function AccountSecurityPage() {
         {view.kind === 'codes' && <RecoveryCodes codes={view.codes} onDone={() => setView({ kind: 'on' })} />}
         {view.kind === 'on' && <Disable onDisabled={() => setView({ kind: 'off' })} />}
       </Section>
+      <DeleteAccountSection twoStepOn={view.kind === 'on' || view.kind === 'codes'} />
     </div>
   );
 }
