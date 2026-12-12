@@ -50,7 +50,9 @@ func parseDirectTCPIP(payload []byte) (forwardTarget, error) {
 }
 
 // openForward authorizes this one open, dials the granted address and copies
-// bytes. Any refusal, error or malformed payload refuses the open.
+// bytes. Any refusal, error or malformed payload refuses the open; an open
+// refused after the control plane allowed it is released at once, so its
+// session row does not stay open.
 func (s *Server) openForward(ctx context.Context, id identity, clientIP string, nc ssh.NewChannel) {
 	target, err := parseDirectTCPIP(nc.ExtraData())
 	if err != nil {
@@ -74,28 +76,48 @@ func (s *Server) openForward(ctx context.Context, id identity, clientIP string, 
 		{key: slotProjectPrefix + grant.ProjectID, max: s.limits.channelsPerProject}}
 	if !s.slots.acquire(owners...) {
 		s.refuseChannelCap(nc, id)
+		s.release(grant, reasonChannelCap)
 		return
 	}
 	defer s.slots.release(owners...)
+	s.forward(ctx, id, grant, nc)
+}
+
+// forward dials the grant, accepts the channel and copies until either side
+// ends, then reports the close with its byte counts.
+func (s *Server) forward(ctx context.Context, id identity, grant Grant, nc ssh.NewChannel) {
 	dialCtx, cancel := context.WithTimeout(ctx, s.dialTimeout)
 	backend, err := s.dialer.Dial(dialCtx, grant)
 	cancel()
 	if err != nil {
-		s.logger.Warn("forward dial failed", logKeyID, id.keyID, logSessionID, grant.SessionID, logProjectID, grant.ProjectID)
+		s.logger.Warn("forward dial failed", logKeyID, logField(id.keyID), logSessionID, logField(grant.SessionID),
+			logProjectID, logField(grant.ProjectID), logReason, reasonDialFailed)
 		_ = nc.Reject(ssh.ConnectionFailed, msgConnectFailed)
+		s.release(grant, reasonDialFailed)
 		return
 	}
 	ch, reqs, err := nc.Accept()
 	if err != nil {
 		_ = backend.Close()
+		s.release(grant, reasonAcceptError)
 		return
 	}
-	s.logger.Info("forward opened", logKeyID, id.keyID, "fingerprint", id.fingerprint, logSessionID, grant.SessionID,
-		logProjectID, grant.ProjectID, "engine", logField(grant.Engine))
-	if pipe(ch, reqs, backend, s.serveChannelRequests, s.limits.forwardIdle) {
+	s.logger.Info("forward opened", logKeyID, logField(id.keyID), "fingerprint", logField(id.fingerprint),
+		logSessionID, logField(grant.SessionID), logProjectID, logField(grant.ProjectID), "engine", logField(grant.Engine))
+	result := pipe(ch, reqs, backend, s.serveChannelRequests, s.limits.forwardIdle)
+	reason := reasonClosed
+	if result.idled {
 		s.idleClosed.Add(1)
+		reason = reasonIdle
 	}
-	s.logger.Info("forward closed", logKeyID, id.keyID, logSessionID, grant.SessionID)
+	s.reports.enqueue(CloseReport{SessionID: grant.SessionID, BytesIn: result.bytesIn, BytesOut: result.bytesOut, Reason: reason})
+	s.logger.Info("forward closed", logKeyID, logField(id.keyID), logSessionID, logField(grant.SessionID), logReason, reason,
+		"bytes_in", result.bytesIn, "bytes_out", result.bytesOut)
+}
+
+// release reports a granted session closed before it carried a byte.
+func (s *Server) release(grant Grant, reason string) {
+	s.reports.enqueue(CloseReport{SessionID: grant.SessionID, Reason: reason})
 }
 
 // holdChannel takes a slot of this connection's channel cap and of the global
@@ -120,12 +142,13 @@ func (s *Server) holdChannel(id identity) (func(), bool) {
 // which clients report as a temporary failure.
 func (s *Server) refuseChannelCap(nc ssh.NewChannel, id identity) {
 	s.refusedChannels.Add(1)
-	s.logger.Info("forward refused", logKeyID, id.keyID, logReason, "channel_cap")
+	s.logger.Info("forward refused", logKeyID, logField(id.keyID), logReason, reasonChannelCap)
 	_ = nc.Reject(ssh.ResourceShortage, msgChannelCap)
 }
 
-// authorize asks the control plane; an error or an allow without an address
-// or an owner is a refusal (fail closed). Nothing is cached or shared between opens.
+// authorize asks the control plane; an error or an allow without an address,
+// an owner or a well-formed session id is a refusal (fail closed). Nothing is
+// cached or shared between opens.
 func (s *Server) authorize(ctx context.Context, req AuthorizeRequest) (Grant, bool) {
 	authCtx, cancel := context.WithTimeout(ctx, s.authorizeTimeout)
 	defer cancel()
@@ -134,31 +157,44 @@ func (s *Server) authorize(ctx context.Context, req AuthorizeRequest) (Grant, bo
 		return Grant{Reason: "unavailable"}, false
 	}
 	if !usableGrant(grant) {
+		if grant.Allow {
+			// The control plane wrote a session row for this allow.
+			s.release(grant, reasonBadGrant)
+		}
 		return Grant{Reason: grant.Reason}, false
 	}
 	return grant, true
 }
 
-// usableGrant reports an allow that names its address and its owners: the
-// per-user and per-project caps key on the owners, so an allow without them
-// would share one cap with every other such allow.
+// usableGrant reports an allow that names its session, its address and its
+// owners: the per-user and per-project caps key on the owners, so an allow
+// without them would share one cap with every other such allow, and a forward
+// without a session id the control plane made could never be reported.
 func usableGrant(grant Grant) bool {
-	return grant.Allow && grant.UserID != "" && grant.ProjectID != "" &&
+	return grant.Allow && sessionIDShape.MatchString(grant.SessionID) && grant.UserID != "" && grant.ProjectID != "" &&
 		grant.InternalHost != "" && grant.InternalPort >= 1 && grant.InternalPort <= maxPort
 }
 
 func (s *Server) refuseForward(nc ssh.NewChannel, id identity, reason string) {
 	s.refusedChannels.Add(1)
-	s.logger.Info("forward refused", logKeyID, id.keyID, logReason, logField(reason))
+	s.logger.Info("forward refused", logKeyID, logField(id.keyID), logReason, logField(reason))
 	_ = nc.Reject(ssh.Prohibited, msgProhibited)
+}
+
+// pipeResult is how a forward ended: the bytes from the client to the
+// database (in) and back (out), and whether it was closed for idling.
+type pipeResult struct {
+	bytesIn  int64
+	bytesOut int64
+	idled    bool
 }
 
 // pipe copies both ways with bounded buffers. A clean EOF on one side is
 // passed on as a half-close, so a reply sent after the client's EOF still
 // arrives; an error on either side closes both. Both close once both
 // directions are done, when the client closes the channel (reqs ends), or
-// when no byte moved either way for idle; it reports that last case.
-func pipe(ch ssh.Channel, reqs <-chan *ssh.Request, backend net.Conn, serveRequests func(<-chan *ssh.Request), idle time.Duration) bool {
+// when no byte moved either way for idle.
+func pipe(ch ssh.Channel, reqs <-chan *ssh.Request, backend net.Conn, serveRequests func(<-chan *ssh.Request), idle time.Duration) pipeResult {
 	var once sync.Once
 	closeBoth := func() {
 		_ = ch.Close()
@@ -174,20 +210,23 @@ func pipe(ch ssh.Channel, reqs <-chan *ssh.Request, backend net.Conn, serveReque
 	idled := make(chan bool, 1)
 	go func() { idled <- activity.closeWhenIdle(idle, idleDone, func() { once.Do(closeBoth) }) }()
 	var wg sync.WaitGroup
-	copyHalf := func(dst io.Writer, src io.Reader, closeWrite func()) {
-		_, err := io.CopyBuffer(dst, src, make([]byte, copyBufferBytes))
+	var result pipeResult
+	copyHalf := func(dst io.Writer, src io.Reader, closeWrite func()) int64 {
+		n, err := io.CopyBuffer(dst, src, make([]byte, copyBufferBytes))
 		if err != nil {
 			once.Do(closeBoth)
-			return
+			return n
 		}
 		closeWrite()
+		return n
 	}
-	wg.Go(func() { copyHalf(backend, activity.reader(ch), func() { closeWriteOrClose(backend) }) })
-	wg.Go(func() { copyHalf(ch, activity.reader(backend), func() { _ = ch.CloseWrite() }) })
+	wg.Go(func() { result.bytesIn = copyHalf(backend, activity.reader(ch), func() { closeWriteOrClose(backend) }) })
+	wg.Go(func() { result.bytesOut = copyHalf(ch, activity.reader(backend), func() { _ = ch.CloseWrite() }) })
 	wg.Wait()
 	once.Do(closeBoth)
 	close(idleDone)
-	return <-idled
+	result.idled = <-idled
+	return result
 }
 
 // closeWriteOrClose half-closes conn when it can, and closes it otherwise.

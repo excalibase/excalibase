@@ -161,7 +161,7 @@ func TestUnwiredControlPlaneRefusesEverything(t *testing.T) {
 	if err == nil {
 		t.Error("the unwired authorizer did not refuse")
 	}
-	if err := (unsentReports{}).SendCloses(context.Background(), []sshbastion.CloseReport{{}}); err == nil {
+	if (unsentReports{}).SendCloses(context.Background(), []sshbastion.CloseReport{{}}) == nil {
 		t.Error("the unwired report sink claimed a send")
 	}
 }
