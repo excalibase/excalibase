@@ -40,7 +40,7 @@ type HeldServiceBackupWriter interface {
 }
 
 // HeldFilesWriter records that a removed database's stored files are kept, not purged (EXC-944). The record sits in the
-// retained table beside the held backups, with Kind HeldFilesKind, no location (the files are named by the database
+// retained table beside the held backups, with Kind HeldFilesKind, a location that is not an object (the files are named by the database
 // id) and the same retention, so the retained purge that dates a held backup out also clears the files.
 type HeldFilesWriter interface {
 	// HoldServiceFiles records the files of start.ServiceID as held, COMPLETED at once. Idempotent: a database whose

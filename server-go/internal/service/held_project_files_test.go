@@ -26,12 +26,33 @@ func (f *fakeFilesRecords) HoldServiceFiles(_ context.Context, start storage.Hel
 	return nil
 }
 
+// fakePublicPurger records the databases whose public buckets were purged, and the order against the hold record.
+type fakePublicPurger struct {
+	calls   []string
+	err     error
+	records *fakeFilesRecords
+	// recordsAtPurge is how many hold records existed when the purge ran: the purge must come first.
+	recordsAtPurge int
+}
+
+func (f *fakePublicPurger) PurgePublicBucketObjects(_ context.Context, projectID string) (int, error) {
+	f.calls = append(f.calls, projectID)
+	if f.records != nil {
+		f.recordsAtPurge = len(f.records.started)
+	}
+	return 0, f.err
+}
+
 func newHeldFiles(on bool, container string, records *fakeFilesRecords) *HeldProjectFiles {
+	return newHeldFilesWith(on, container, records, &fakePublicPurger{records: records})
+}
+
+func newHeldFilesWith(on bool, container string, records *fakeFilesRecords, public projectPublicFilesPurger) *HeldProjectFiles {
 	flags := features.NewStatic()
 	if on {
 		flags = features.NewStatic(features.HeldBackupWriter)
 	}
-	return NewHeldProjectFiles(records, fakeHomes{container: container}, flags)
+	return NewHeldProjectFiles(records, fakeHomes{container: container}, flags, public)
 }
 
 func TestHoldingFilesRecordsThemUnderTheContainerAsFilesOfTheDatabase(t *testing.T) {
@@ -45,7 +66,7 @@ func TestHoldingFilesRecordsThemUnderTheContainerAsFilesOfTheDatabase(t *testing
 	}
 	got := records.started[0]
 	if got.Kind != HeldBackupKindFiles || got.Type != HeldBackupTypeFiles || got.ContainerID != heldTestContainer ||
-		got.ServiceID != heldTestDatabase || got.Location != "" || got.ID == "" {
+		got.ServiceID != heldTestDatabase || got.Location != "files://projects/"+heldTestDatabase+"/" || got.ID == "" {
 		t.Fatalf("the record names the database's files: %+v", got)
 	}
 }
@@ -197,5 +218,55 @@ func TestAFilesRecordWithoutADatabaseIdPurgesNothing(t *testing.T) {
 	err := NewHeldFilesRemover(purger, &fakeBackupRemover{}).RemoveObject(context.Background(), storage.RetainedServiceBackup{Kind: HeldBackupKindFiles})
 	if err == nil || len(purger.purgedProjects()) != 0 {
 		t.Fatalf("refused, never a purge of an empty id: %v", err)
+	}
+}
+
+// Finding 2: the record's location is never empty, so a binary that does not know the kind refuses it instead of
+// treating "no location" as "nothing to delete".
+func TestTheFilesRecordLocationIsASentinelTheBackupRemoverRefuses(t *testing.T) {
+	_, _, err := splitBackupLocation(heldFilesLocation(heldTestDatabase))
+	if err == nil || !errors.Is(err, ErrBackupLocationUnsafe) {
+		t.Fatalf("an older remover must refuse the files location, got %v", err)
+	}
+}
+
+// Finding 1: the public buckets' files go at removal, before anything is recorded as held.
+func TestHoldingPurgesThePublicBucketsFirstAndRecordsAfter(t *testing.T) {
+	records := &fakeFilesRecords{}
+	public := &fakePublicPurger{records: records}
+	held, err := newHeldFilesWith(true, heldTestContainer, records, public).Hold(context.Background(), heldTestInstance(domain.ModeK8s))
+	if err != nil || !held {
+		t.Fatalf("held=%v err=%v", held, err)
+	}
+	if len(public.calls) != 1 || public.calls[0] != heldTestDatabase || public.recordsAtPurge != 0 || len(records.started) != 1 {
+		t.Fatalf("public purge %v before the record (records then: %d)", public.calls, public.recordsAtPurge)
+	}
+}
+
+func TestAPublicPurgeThatFailsHoldsNothingAndStopsTheStep(t *testing.T) {
+	records := &fakeFilesRecords{}
+	public := &fakePublicPurger{err: errors.New("store down"), records: records}
+	held, err := newHeldFilesWith(true, heldTestContainer, records, public).Hold(context.Background(), heldTestInstance(domain.ModeK8s))
+	if err == nil || held || len(records.started) != 0 {
+		t.Fatalf("a failed purge is an error and records nothing: held=%v err=%v records=%d", held, err, len(records.started))
+	}
+}
+
+func TestHoldingWithoutFileStorageIsAnErrorNotAHold(t *testing.T) {
+	records := &fakeFilesRecords{}
+	held, err := newHeldFilesWith(true, heldTestContainer, records, nil).Hold(context.Background(), heldTestInstance(domain.ModeK8s))
+	if err == nil || held || len(records.started) != 0 {
+		t.Fatalf("no file storage: held=%v err=%v", held, err)
+	}
+}
+
+func TestADueFilesRecordWithNoFileStorageIsRefusedAndNeverPassedOn(t *testing.T) {
+	next := &fakeBackupRemover{}
+	err := NewHeldFilesRemover(nil, next).RemoveObject(context.Background(), storage.RetainedServiceBackup{Kind: HeldBackupKindFiles, ServiceID: heldTestDatabase})
+	if !errors.Is(err, errHeldFilesNotWired) || len(next.removed) != 0 {
+		t.Fatalf("the row stays for a server with file storage: err=%v passed on=%d", err, len(next.removed))
+	}
+	if err := NewHeldFilesRemover(nil, next).RemoveObject(context.Background(), storage.RetainedServiceBackup{Kind: HeldBackupKindDatabase}); err != nil || len(next.removed) != 1 {
+		t.Fatalf("a backup record is unaffected: %v", err)
 	}
 }

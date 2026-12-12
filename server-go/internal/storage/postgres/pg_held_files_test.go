@@ -11,10 +11,10 @@ import (
 )
 
 func filesStart(id, container, database string) storage.HeldServiceBackupStart {
-	return storage.HeldServiceBackupStart{ID: id, ContainerID: container, ServiceID: database, Kind: "storage", Type: "bucket_files"}
+	return storage.HeldServiceBackupStart{ID: id, ContainerID: container, ServiceID: database, Kind: "storage", Type: "bucket_files", Location: "files://projects/" + database + "/"}
 }
 
-func TestHeldFilesAreRecordedCompletedForTheRetentionPeriodWithNoLocation(t *testing.T) {
+func TestHeldFilesAreRecordedCompletedForTheRetentionPeriodWithANonObjectLocation(t *testing.T) {
 	store := strictStore(t)
 	oldInsert(t, store, "proj-files", "org-1")
 	container := containerIDOf(t, store, "proj-files")
@@ -22,7 +22,7 @@ func TestHeldFilesAreRecordedCompletedForTheRetentionPeriodWithNoLocation(t *tes
 		t.Fatal(err)
 	}
 	got := retainedRowOf(t, store, "hf-1")
-	if got.kind != "storage" || got.kindOfBackup != "bucket_files" || got.status != "COMPLETED" || got.location != "" ||
+	if got.kind != "storage" || got.kindOfBackup != "bucket_files" || got.status != "COMPLETED" || got.location != "files://projects/proj-files/" ||
 		got.serviceID != "proj-files" || got.containerID != container || got.orgID != "org-1" {
 		t.Fatalf("the record names the database's files: %+v", got)
 	}

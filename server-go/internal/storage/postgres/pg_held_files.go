@@ -7,10 +7,10 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
-// The held files of a removed database are a COMPLETED record with no location: the files are named by the database
-// id. The insert skips a database whose files are already held, so a retried removal leaves one record.
+// The held files of a removed database are a COMPLETED record whose location is not an object (the files are named by the database
+// id). The insert skips a database whose files are already held, so a retried removal leaves one record.
 const holdFilesSQL = `INSERT INTO retained_service_backups (id, container_id, org_id, container_name, kind, service_id, type, status, size_bytes, location, taken_at, deleted_at, retained_until)
-		SELECT $1, p.id, p.org_id, p.name, $4, d.project_id, $5, 'COMPLETED', 0, '', now(), now(), now() + $6 * interval '1 second'
+		SELECT $1, p.id, p.org_id, p.name, $4, d.project_id, $5, 'COMPLETED', 0, $7, now(), now(), now() + $6 * interval '1 second'
 		FROM database_instances d JOIN projects p ON p.id = d.container_id WHERE d.project_id = $3 AND p.id = $2
 		AND NOT EXISTS (SELECT 1 FROM retained_service_backups r WHERE r.kind = $4 AND r.service_id = $3 AND r.retained_until > now())`
 
@@ -19,7 +19,7 @@ const heldFilesExistSQL = `SELECT EXISTS (SELECT 1 FROM retained_service_backups
 // HoldServiceFiles records the files of a database still in its container as held.
 func (s *Store) HoldServiceFiles(ctx context.Context, start storage.HeldServiceBackupStart) error {
 	res, err := s.db.ExecContext(ctx, holdFilesSQL, start.ID, start.ContainerID, start.ServiceID, start.Kind, start.Type,
-		storage.RetainedServiceBackupPeriod.Seconds())
+		storage.RetainedServiceBackupPeriod.Seconds(), start.Location)
 	if err != nil {
 		return fmt.Errorf("hold the files of %s: %w", start.ServiceID, err)
 	}

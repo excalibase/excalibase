@@ -21,6 +21,19 @@ const (
 // errHeldFilesNoDatabase is a files record that names no database: purging "nothing" must never become a purge of everything.
 var errHeldFilesNoDatabase = errors.New("a held files record names no database")
 
+// errHeldFilesNotWired is a files record on a server with no file storage: it cannot purge, so it must not drop the row.
+var errHeldFilesNotWired = errors.New("a held files record needs file storage, which is not configured")
+
+// heldFilesLocation is the location of a files record. It is not an s3:// object, so a binary that does not know the
+// kind refuses it (splitBackupLocation) and raises the stuck alert, where an empty location would be "nothing to
+// delete" and the row would be dropped with the files left behind.
+func heldFilesLocation(projectID string) string { return "files://projects/" + projectID + "/" }
+
+// projectPublicFilesPurger deletes the objects of a database's public buckets.
+type projectPublicFilesPurger interface {
+	PurgePublicBucketObjects(ctx context.Context, projectID string) (int, error)
+}
+
 // projectFilesHolder keeps a removed database's files instead of purging them, and says whether it did.
 type projectFilesHolder interface {
 	Hold(ctx context.Context, inst *domain.DatabaseInstance) (bool, error)
@@ -34,13 +47,15 @@ type HeldProjectFiles struct {
 	records storage.HeldFilesWriter
 	homes   databaseHomes
 	flags   features.Flags
+	public  projectPublicFilesPurger
 }
 
-func NewHeldProjectFiles(records storage.HeldFilesWriter, homes databaseHomes, flags features.Flags) *HeldProjectFiles {
-	return &HeldProjectFiles{records: records, homes: homes, flags: flags}
+func NewHeldProjectFiles(records storage.HeldFilesWriter, homes databaseHomes, flags features.Flags, public projectPublicFilesPurger) *HeldProjectFiles {
+	return &HeldProjectFiles{records: records, homes: homes, flags: flags, public: public}
 }
 
-// Hold says whether the files are now held; false means nothing was recorded and the caller purges as it always did.
+// Hold says whether the files are now held; the objects of public buckets are not held but deleted first, because the
+// public origin serves them by key with no catalogue check. False means nothing was recorded and the caller purges as it always did.
 // A record that cannot be written is an error, never a fallback to the purge: the removal retries, the files stay.
 func (h *HeldProjectFiles) Hold(ctx context.Context, inst *domain.DatabaseInstance) (bool, error) {
 	if !features.Enabled(ctx, h.flags, features.HeldBackupWriter) {
@@ -53,12 +68,18 @@ func (h *HeldProjectFiles) Hold(ctx context.Context, inst *domain.DatabaseInstan
 	if err != nil {
 		return false, fmt.Errorf("find the container of %s: %w", inst.ProjectID, err)
 	}
+	if h.public == nil {
+		return false, fmt.Errorf("hold the files of %s: %w", inst.ProjectID, errHeldFilesNotWired)
+	}
+	if _, err := h.public.PurgePublicBucketObjects(ctx, inst.ProjectID); err != nil {
+		return false, fmt.Errorf("purge the public buckets of %s: %w", inst.ProjectID, err)
+	}
 	id, err := newHeldBackupID()
 	if err != nil {
 		return false, err
 	}
 	err = h.records.HoldServiceFiles(ctx, storage.HeldServiceBackupStart{ID: id, ContainerID: container.ID, ServiceID: inst.ProjectID,
-		Kind: HeldBackupKindFiles, Type: HeldBackupTypeFiles})
+		Kind: HeldBackupKindFiles, Type: HeldBackupTypeFiles, Location: heldFilesLocation(inst.ProjectID)})
 	if errors.Is(err, storage.ErrHeldBackupServiceGone) {
 		return false, nil
 	}
@@ -84,6 +105,9 @@ func (r *HeldFilesRemover) RemoveObject(ctx context.Context, backup storage.Reta
 	}
 	if backup.ServiceID == "" {
 		return errHeldFilesNoDatabase
+	}
+	if r.files == nil {
+		return errHeldFilesNotWired
 	}
 	deleted, err := r.files.PurgeProjectObjects(ctx, backup.ServiceID)
 	if err != nil {

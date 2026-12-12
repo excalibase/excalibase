@@ -849,7 +849,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	if storageSvc != nil {
 		// A deleted project's files are cleared by the teardown itself: afterwards no row,
 		// bucket or endpoint names them. Unwired without R2, so the teardown has no purge step.
-		provSvc.SetObjectPurger(storageSvc)
+		wireTeardownFiles(sqlStore, provSvc, cfg.Features(), storageSvc)
 		storageHandler = handler.NewStorageHandler(storageSvc, store)
 		// Phase 10: ctx.storage internal routes share the Deno runtime secret; empty disables them.
 		storageHandler.SetRuntimeSecret(cfg.DenoRuntimeSecret)

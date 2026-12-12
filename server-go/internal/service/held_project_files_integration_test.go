@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -31,6 +32,8 @@ type heldFilesWorld struct {
 	holder  *HeldProjectFiles
 	purger  *ServiceBackupPurger
 	bucket  string
+	// siteBucket is a public bucket: its objects are served by key from the public origin.
+	siteBucket string
 }
 
 func newHeldFilesWorld(t *testing.T, flagOn bool) *heldFilesWorld {
@@ -63,13 +66,19 @@ func newHeldFilesWorld(t *testing.T, flagOn bool) *heldFilesWorld {
 	if flagOn {
 		flags = features.NewStatic(features.HeldBackupWriter)
 	}
-	w.holder = NewHeldProjectFiles(store, store, flags)
+	w.holder = NewHeldProjectFiles(store, store, flags, w.storage)
 	w.purger = NewServiceBackupPurger(store, NewHeldFilesRemover(w.storage, &fakeBackupRemover{}))
 	bucket, err := w.storage.CreateBucket(context.Background(), heldFilesProject, storagesvc.CreateBucketRequest{Name: "files"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	w.bucket = bucket.ID
+	site, err := w.storage.CreateBucket(context.Background(), heldFilesProject, storagesvc.CreateBucketRequest{Name: "site", Public: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.siteBucket = site.ID
+	w.blobs.put("projects/" + heldFilesProject + "/buckets/" + site.ID + "/logo.png")
 	w.blobs.put("projects/" + heldFilesProject + "/buckets/" + bucket.ID + "/a.txt")
 	w.blobs.put("projects/" + heldFilesProject + "/buckets/" + bucket.ID + "/b.txt")
 	w.blobs.put("projects/" + heldFilesProject + "tra/buckets/bkt_9/theirs.bin")
@@ -190,4 +199,75 @@ func TestWithTheFlagOffTheFilesAreDeletedAtRemoval(t *testing.T) {
 	if records != 0 {
 		t.Fatal("no record with the flag off")
 	}
+}
+
+// publicURLServes says whether the public origin would serve the object: it serves the store key in the URL path as
+// it stands in the object store, with no catalogue check, so this asks the object store, not the storage API.
+func (w *heldFilesWorld) publicURLServes(t *testing.T, bucketID, key string) bool {
+	t.Helper()
+	url, err := w.blobs.PublicURL(heldFilesProject, bucketID, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return len(w.blobs.keysUnder(strings.TrimPrefix(url, "https://blob/"))) > 0
+}
+
+func TestAPublicBucketsFilesAreNotReadableByTheirPublicURLAfterRemovalWhilePrivateOnesAreHeld(t *testing.T) {
+	w := newHeldFilesWorld(t, true)
+	if !w.publicURLServes(t, w.siteBucket, "logo.png") {
+		t.Fatal("control: before removal the public URL serves the file")
+	}
+	if !w.remove(t) {
+		t.Fatal("the files are held")
+	}
+	if w.publicURLServes(t, w.siteBucket, "logo.png") {
+		t.Fatal("a public bucket's file must not be served after removal")
+	}
+	if n := len(w.blobs.keysUnder("projects/" + heldFilesProject + "/buckets/" + w.siteBucket + "/")); n != 0 {
+		t.Fatalf("nothing of the public bucket is left: %d", n)
+	}
+	if w.filesLeft() != 2 {
+		t.Fatalf("the private bucket's files are still held, got %d", w.filesLeft())
+	}
+}
+
+// An older binary (after a rollback) reaches a due files record through the plain backup remover.
+func TestARolledBackBinaryKeepsTheFilesRecordAndPurgesNothing(t *testing.T) {
+	w := newHeldFilesWorld(t, true)
+	w.remove(t)
+	w.makeDue(t)
+	old := NewServiceBackupPurger(w.store, NewBackupLocationRemover(StaticBackupStorage(&domain.S3Credentials{Bucket: "bk"}), AWSObjectDeleterFactory(true)))
+	if _, err := old.PurgeDue(context.Background()); err == nil {
+		t.Fatal("an older remover refuses the files record")
+	}
+	if w.filesLeft() != 2 || w.recordCount() != 1 {
+		t.Fatalf("the files and the record stay: left=%d records=%d", w.filesLeft(), w.recordCount())
+	}
+}
+
+// A server with no file storage (files == nil) must not drop the record either.
+func TestAServerWithoutFileStorageKeepsADueFilesRecord(t *testing.T) {
+	w := newHeldFilesWorld(t, true)
+	w.remove(t)
+	w.makeDue(t)
+	noFiles := NewServiceBackupPurger(w.store, NewHeldFilesRemover(nil, &fakeBackupRemover{}))
+	if _, err := noFiles.PurgeDue(context.Background()); err == nil {
+		t.Fatal("without file storage the record is refused")
+	}
+	if w.filesLeft() != 2 || w.recordCount() != 1 {
+		t.Fatalf("the files and the record stay: left=%d records=%d", w.filesLeft(), w.recordCount())
+	}
+	// Control: with file storage wired the same record purges.
+	if _, err := w.raw.Exec(`UPDATE retained_service_backups SET next_attempt_at = NULL`); err != nil {
+		t.Fatal(err)
+	}
+	if purged, err := w.purger.PurgeDue(context.Background()); err != nil || purged != 1 || w.filesLeft() != 0 || w.recordCount() != 0 {
+		t.Fatalf("control: purged=%d err=%v", purged, err)
+	}
+}
+
+func (w *heldFilesWorld) recordCount() int {
+	var n int
+	_ = w.raw.QueryRow(`SELECT count(*) FROM retained_service_backups WHERE kind = 'storage'`).Scan(&n)
+	return n
 }

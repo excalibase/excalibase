@@ -249,3 +249,40 @@ func TestService_PurgeProjectObjects_DeleteIsGuardedByThePrefix(t *testing.T) {
 		t.Error("the refused delete must not have happened")
 	}
 }
+
+// EXC-944: a removed database's files are held, but a public bucket's objects are served by their store key with no
+// catalogue check, so they must not outlive the removal. Only the public buckets' prefixes go.
+func TestService_PurgePublicBucketObjects_ClearsPublicBucketsOnly(t *testing.T) {
+	svc, _, blobs := purgeableService(t)
+	ctx := context.Background()
+	public, err := svc.CreateBucket(ctx, testProjX, CreateBucketRequest{Name: "site", Public: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	private, err := svc.CreateBucket(ctx, testProjX, CreateBucketRequest{Name: "files"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	neighbour, _ := svc.CreateBucket(ctx, testProjX+"tra", CreateBucketRequest{Name: "site", Public: true})
+	blobs.put(testProjX, public.ID, "logo.png", 10, "image/png")
+	blobs.put(testProjX, public.ID, stagingObjectKey("upl_x"), 10, "image/png")
+	blobs.put(testProjX, private.ID, "secret.txt", 10, "text/plain")
+	blobs.put(testProjX+"tra", neighbour.ID, "theirs.png", 10, "image/png")
+
+	deleted, err := svc.PurgePublicBucketObjects(ctx, testProjX)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if deleted != 2 || blobs.has(testProjX, public.ID, "logo.png") || blobs.has(testProjX, public.ID, stagingObjectKey("upl_x")) {
+		t.Errorf("a public bucket's objects went: deleted=%d", deleted)
+	}
+	if !blobs.has(testProjX, private.ID, "secret.txt") {
+		t.Error("a private bucket's object is held, not purged")
+	}
+	if !blobs.has(testProjX+"tra", neighbour.ID, "theirs.png") {
+		t.Error("a neighbouring project is untouched")
+	}
+	if again, err := svc.PurgePublicBucketObjects(ctx, testProjX); err != nil || again != 0 {
+		t.Errorf("idempotent: %d %v", again, err)
+	}
+}

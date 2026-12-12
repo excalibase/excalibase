@@ -66,12 +66,18 @@ type heldFilesStore interface {
 	ProjectForDatabase(ctx context.Context, databaseID string) (*domain.Project, error)
 }
 
+// wireTeardownFiles gives a removal its files step: the purge, and where backups are held the keep-the-files decision.
+func wireTeardownFiles(sqlStore storage.PlatformStore, provSvc *service.ProvisioningService, flags features.Flags, storageSvc *storagesvc.Service) {
+	provSvc.SetObjectPurger(storageSvc)
+	wireHeldFiles(sqlStore, provSvc, flags, storageSvc)
+}
+
 // wireHeldFiles keeps a removed database's stored files while its backups are held (EXC-944), only where the retained
 // purge that later clears them runs: a store that holds retained backups, and file storage on. Behind FEATURE_HELDBACKUPWRITER.
-func wireHeldFiles(sqlStore storage.PlatformStore, provSvc *service.ProvisioningService, flags features.Flags) {
+func wireHeldFiles(sqlStore storage.PlatformStore, provSvc *service.ProvisioningService, flags features.Flags, storageSvc *storagesvc.Service) {
 	store, ok := sqlStore.(heldFilesStore)
-	if !ok {
+	if !ok || storageSvc == nil {
 		return
 	}
-	provSvc.SetHeldFiles(service.NewHeldProjectFiles(store, store, flags))
+	provSvc.SetHeldFiles(service.NewHeldProjectFiles(store, store, flags, storageSvc))
 }

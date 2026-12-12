@@ -249,7 +249,6 @@ func buildProvisioningService(a provisioningServiceArgs) (*service.ProvisioningS
 	provSvc.SetBackupPurger(purger)
 	// A database removed with its backups kept is dumped into a held backup first (EXC-944).
 	wireHeldBackupWriter(sqlStore, provSvc, k8sClient, dockerClientRef, cfg.Features())
-	wireHeldFiles(sqlStore, provSvc, cfg.Features())
 	startRecovery(provSvc)
 	if name := os.Getenv("REALTIME_PUBLICATION_NAME"); name != "" {
 		provSvc.SetPublicationName(name)
