@@ -11,6 +11,7 @@ import (
 
 // memLeases follows the store's contract closely enough to test the Fence's own logic.
 type memLeases struct {
+	left    time.Duration
 	holder  string
 	token   int64
 	live    bool
@@ -42,11 +43,14 @@ func (m *memLeases) ReleaseWarmDiskLease(_ context.Context, _, holder string, to
 	return nil
 }
 
-func (m *memLeases) CheckWarmDiskLease(_ context.Context, _ string, token int64) error {
+func (m *memLeases) CheckWarmDiskLease(_ context.Context, _ string, token int64) (time.Duration, error) {
 	if !m.live || token != m.token {
-		return storage.ErrWarmDiskLeaseLost
+		return 0, storage.ErrWarmDiskLeaseLost
 	}
-	return nil
+	if m.left == 0 {
+		return 30 * time.Second, nil
+	}
+	return m.left, nil
 }
 
 func newTestFence(t *testing.T, store storage.WarmDiskLeaseStore) *Fence {
@@ -74,7 +78,7 @@ func TestFenceGivesOneHolderAtATime(t *testing.T) {
 	if _, err := fence.Take(ctx, testDisk, "waker-2"); !errors.Is(err, storage.ErrWarmDiskLeased) {
 		t.Fatalf("second holder: %v", err)
 	}
-	if err := fence.Guard(ctx, first); err != nil {
+	if _, err := fence.Guard(ctx, first); err != nil {
 		t.Fatalf("guard: %v", err)
 	}
 	if err := fence.Renew(ctx, first); err != nil {
@@ -83,7 +87,7 @@ func TestFenceGivesOneHolderAtATime(t *testing.T) {
 	if err := fence.Release(ctx, first); err != nil {
 		t.Fatalf("release: %v", err)
 	}
-	if err := fence.Guard(ctx, first); !errors.Is(err, storage.ErrWarmDiskLeaseLost) {
+	if _, err := fence.Guard(ctx, first); !errors.Is(err, storage.ErrWarmDiskLeaseLost) {
 		t.Fatalf("a released lease still guards: %v", err)
 	}
 	second, err := fence.Take(ctx, testDisk, "waker-2")
@@ -100,7 +104,7 @@ func TestFenceGivesOneHolderAtATime(t *testing.T) {
 
 func TestFenceGuardRefusesAZeroToken(t *testing.T) {
 	store := &memLeases{live: true}
-	if err := newTestFence(t, store).Guard(context.Background(), Lease{Disk: testDisk}); !errors.Is(err, storage.ErrWarmDiskLeaseLost) {
+	if _, err := newTestFence(t, store).Guard(context.Background(), Lease{Disk: testDisk}); !errors.Is(err, storage.ErrWarmDiskLeaseLost) {
 		t.Fatalf("got %v", err)
 	}
 }
@@ -130,5 +134,27 @@ func TestNewFenceNeedsAStoreAndASaneTTL(t *testing.T) {
 func TestDiskKeyJoinsNamespaceAndClaim(t *testing.T) {
 	if got := testDisk.Key(); got != testNamespace+"/"+testClaim {
 		t.Fatalf("got %q", got)
+	}
+}
+
+// Guard hands back how long a write may take: the lease's time left less a margin.
+// A lease about to lapse is treated as lost, so no write starts that could land
+// after another holder took the disk.
+func TestFenceGuardBoundsTheWriteByTheLeaseLeft(t *testing.T) {
+	store := &memLeases{}
+	fence := newTestFence(t, store)
+	ctx := context.Background()
+	lease, err := fence.Take(ctx, testDisk, "waker-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.left = 10 * time.Second
+	budget, err := fence.Guard(ctx, lease)
+	if err != nil || budget != 10*time.Second-leaseMargin {
+		t.Fatalf("budget %v, %v", budget, err)
+	}
+	store.left = leaseMargin
+	if _, err := fence.Guard(ctx, lease); !errors.Is(err, storage.ErrWarmDiskLeaseLost) {
+		t.Fatalf("a lease at its margin still guards: %v", err)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
@@ -34,7 +35,7 @@ func (f *fakeInspector) DiskPods(context.Context, DiskID) ([]string, error) {
 
 type fakeGuard struct{ err error }
 
-func (g fakeGuard) Guard(context.Context, Lease) error { return g.err }
+func (g fakeGuard) Guard(context.Context, Lease) (time.Duration, error) { return time.Minute, g.err }
 
 func testLease() Lease {
 	return Lease{Disk: DiskID{Namespace: testNamespace, PVC: testClaim}, Holder: "waker", Token: 7}

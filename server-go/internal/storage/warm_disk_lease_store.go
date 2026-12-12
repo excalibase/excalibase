@@ -25,6 +25,7 @@ type WarmDiskLeaseStore interface {
 	RenewWarmDiskLease(ctx context.Context, disk, holder string, token int64, ttl time.Duration) error
 	// ReleaseWarmDiskLease ends a live lease that holder holds with token.
 	ReleaseWarmDiskLease(ctx context.Context, disk, holder string, token int64) error
-	// CheckWarmDiskLease reports whether token is the disk's live lease.
-	CheckWarmDiskLease(ctx context.Context, disk string, token int64) error
+	// CheckWarmDiskLease returns how long token stays the disk's live lease, by the
+	// database's clock, or ErrWarmDiskLeaseLost.
+	CheckWarmDiskLease(ctx context.Context, disk string, token int64) (time.Duration, error)
 }

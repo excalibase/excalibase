@@ -47,7 +47,9 @@ type DiskInspector interface {
 // LocalDisk is the Attacher for a disk on the server's own storage. Kubernetes
 // mounts it into the CNPG instance pod when that pod starts, so attaching moves
 // nothing: it proves the disk is on the target's server and mounted in the target
-// pod and nowhere else, which is what makes lifting the fence safe.
+// pod and nowhere else, at the moment it reads. A pod can still mount the claim
+// right after, so a wake attaches again just before it lifts the fence, and new
+// serverless claims are ReadWriteOncePod, which the scheduler enforces.
 type LocalDisk struct {
 	inspector DiskInspector
 	guard     LeaseGuard
@@ -69,7 +71,7 @@ func (l *LocalDisk) Attach(ctx context.Context, lease Lease, target Target) erro
 	if err := validTarget(lease.Disk, target); err != nil {
 		return err
 	}
-	if err := l.guard.Guard(ctx, lease); err != nil {
+	if _, err := l.guard.Guard(ctx, lease); err != nil {
 		return err
 	}
 	node, err := l.inspector.DiskNode(ctx, lease.Disk)
@@ -92,7 +94,8 @@ func (l *LocalDisk) Detach(ctx context.Context, lease Lease, target Target) erro
 	if err := validTarget(lease.Disk, target); err != nil {
 		return err
 	}
-	return l.guard.Guard(ctx, lease)
+	_, err := l.guard.Guard(ctx, lease)
+	return err
 }
 
 func onlyPodOnDisk(disk DiskID, want string, pods []string) error {

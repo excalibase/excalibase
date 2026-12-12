@@ -84,9 +84,9 @@ func TestPlanNeverTakesCapacityAwakeDatabasesHold(t *testing.T) {
 
 // Room for one wake to grow back to its sold size is always kept.
 func TestPlanKeepsRoomForAWakeToGrow(t *testing.T) {
-	// 999m free: a new warm pod needs 500m to be created, plus 480m for a wake to grow;
-	// a second one would need 1000m.
-	plan, err := PlanNode(node(999, 8*gib, 0, 0), []Sleeper{sleeper(1, false, at(1)), sleeper(2, false, at(2))}, testPolicy)
+	// 1000m free: a new warm pod needs 500m while CNPG creates it, and the cold
+	// one left behind needs its full 500m to wake; a second warm pod would need 1500m.
+	plan, err := PlanNode(node(1000, 8*gib, 0, 0), []Sleeper{sleeper(1, false, at(1)), sleeper(2, false, at(2))}, testPolicy)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,8 +139,12 @@ func TestPlanCoolsTheLeastRecentWhenRoomShrinks(t *testing.T) {
 	if len(plan.Keep) != 2 {
 		t.Fatalf("keep %v cool %v", keys(plan.Keep), keys(plan.Cool))
 	}
-	smaller := node(999, 8*gib, 40, 256*mib)
-	plan, err = PlanNode(smaller, []Sleeper{sleeper(1, true, at(1)), sleeper(2, true, at(2))}, Policy{WarmCPUMilli: 20, WarmMemBytes: 128 * mib, WakeSlots: 2})
+	// With one wake slot, both warm need 40m + 480m. A smaller proj-1 left cold needs only
+	// its 300m to wake, so on 510m the plan keeps proj-2 and cools the least recent.
+	small := sleeper(1, true, at(1))
+	small.CPUMilli = 300
+	smaller := node(510, 8*gib, 40, 256*mib)
+	plan, err = PlanNode(smaller, []Sleeper{small, sleeper(2, true, at(2))}, testPolicy)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,8 +168,8 @@ func TestPlanIgnoresDatabasesOnOtherServers(t *testing.T) {
 func TestPlanAppliesTheHeadroomBuffer(t *testing.T) {
 	policy := testPolicy
 	policy.HeadroomPercent = 50
-	// 1998m is 999m after the 50% buffer: one new pod (500m) plus one growth (480m).
-	plan, err := PlanNode(node(1998, 64*gib, 0, 0), []Sleeper{sleeper(1, false, at(1)), sleeper(2, false, at(2))}, policy)
+	// 2000m is 1000m after the 50% buffer: one new pod (500m) plus the other's cold wake (500m).
+	plan, err := PlanNode(node(2000, 64*gib, 0, 0), []Sleeper{sleeper(1, false, at(1)), sleeper(2, false, at(2))}, policy)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,7 +180,7 @@ func TestPlanAppliesTheHeadroomBuffer(t *testing.T) {
 
 func TestPlanBreaksTiesByDisk(t *testing.T) {
 	sleepers := []Sleeper{sleeper(2, false, at(1)), sleeper(1, false, at(1))}
-	plan, err := PlanNode(node(999, 8*gib, 0, 0), sleepers, testPolicy)
+	plan, err := PlanNode(node(1000, 8*gib, 0, 0), sleepers, testPolicy)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -244,5 +248,41 @@ func TestPlanNeverCountsAWarmPodAboveItsSoldSize(t *testing.T) {
 	}
 	if len(plan.Warm) != 2 {
 		t.Fatalf("warm %v", keys(plan.Warm))
+	}
+}
+
+// Every pod still to be made is created at its sold size, all at once: their
+// creation costs add up, they are not checked one at a time (review of PR 1001).
+func TestPlanAddsUpTheCreationOfEveryNewWarmPod(t *testing.T) {
+	sleepers := []Sleeper{sleeper(1, false, at(1)), sleeper(2, false, at(2)), sleeper(3, false, at(3))}
+	plan, err := PlanNode(node(1200, 8*gib, 0, 0), sleepers, testPolicy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := keys(plan.Warm); !slices.Equal(got, []string{"proj-3-postgres-1"}) {
+		t.Fatalf("warm %v: three pods created at 500m each do not fit in 1200m", got)
+	}
+}
+
+// A database that stays cold wakes at its full sold size and only on this
+// server, so the room for that is kept before any warm pod is placed.
+func TestPlanKeepsRoomForAColdDatabaseToWake(t *testing.T) {
+	big := sleeper(99, false, at(0))
+	big.CPUMilli, big.MemBytes = 4000, 4*gib
+	sleepers := []Sleeper{big}
+	for n := 1; n <= 20; n++ {
+		sleepers = append(sleepers, sleeper(n, false, at(n)))
+	}
+	plan, err := PlanNode(node(6000, 64*gib, 0, 0), sleepers, testPolicy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	warmed := int64(len(plan.Warm))
+	if slices.Contains(plan.Warm, big.Disk) {
+		t.Fatalf("the big database was warmed ahead of more recent ones: %+v", plan.Warm)
+	}
+	// While they are created each new pod holds 500m; the big one still needs 4000m to wake.
+	if warmed == 0 || warmed*500+4000 > 6000 {
+		t.Fatalf("warmed %d: the 4-CPU sleeper cannot wake beside them", warmed)
 	}
 }

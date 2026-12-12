@@ -73,10 +73,17 @@ func (p Policy) footprint(s Sleeper) resources {
 
 // PlanNode decides which sleeping databases on node stay or become warm. It plans
 // only into what awake databases leave free: the warm pods already there are
-// taken out of the node's requests first, then candidates are added, most
-// recently active first, while every warm pod's shrunk size, room for WakeSlots
-// wakes to grow back to their sold size, and (for a pod still to be made) its
-// full size during creation all fit.
+// taken out of the node's requests first. Candidates are then added, most
+// recently active first, while all of these fit at once:
+//   - every warm pod's shrunk size;
+//   - the creation of every pod still to be made, at its full sold size, because
+//     CNPG creates them together and each shrinks only once fenced;
+//   - room for WakeSlots wakes: a warm database grows by its growth, and a
+//     database left cold (or cooled) needs its full sold size, on this server only.
+//
+// A database turned away later can need more room to wake than the ones already
+// accepted left, so the least recently active warm ones are cooled until the
+// whole plan fits.
 func PlanNode(node k8s.NodeCapacity, sleepers []Sleeper, policy Policy) (NodePlan, error) {
 	if err := policy.validate(); err != nil {
 		return NodePlan{}, err
@@ -86,30 +93,54 @@ func PlanNode(node k8s.NodeCapacity, sleepers []Sleeper, policy Policy) (NodePla
 		return NodePlan{}, err
 	}
 	budget, podBudget := poolBudget(node, local, policy)
-	plan := NodePlan{Node: node.Name}
-	var used, grow resources
+	fits := func(warm, cold []Sleeper) bool {
+		return int64(len(warm)) <= podBudget && policy.cost(warm, cold).fits(budget)
+	}
+	var warm, cold []Sleeper
 	for _, candidate := range local {
-		fp := policy.footprint(candidate)
-		growth := resources{cpu: candidate.CPUMilli - fp.cpu, mem: candidate.MemBytes - fp.mem}
-		nextGrow := resources{cpu: max(grow.cpu, growth.cpu), mem: max(grow.mem, growth.mem)}
-		need := resources{
-			cpu: used.cpu + fp.cpu + int64(policy.WakeSlots)*nextGrow.cpu,
-			mem: used.mem + fp.mem + int64(policy.WakeSlots)*nextGrow.mem,
-		}
-		if !candidate.Warm {
-			// CNPG creates the pod at its sold size; it shrinks only once fenced.
-			need = resources{cpu: need.cpu + growth.cpu, mem: need.mem + growth.mem}
-		}
-		if podBudget < 1 || !need.fits(budget) {
-			plan.addCold(candidate)
+		if fits(append(slices.Clip(warm), candidate), cold) {
+			warm = append(warm, candidate)
 			continue
 		}
-		podBudget--
-		used = resources{cpu: used.cpu + fp.cpu, mem: used.mem + fp.mem}
-		grow = nextGrow
-		plan.addWarm(candidate)
+		cold = append(cold, candidate)
+	}
+	for len(warm) > 0 && !fits(warm, cold) {
+		cold = append(cold, warm[len(warm)-1])
+		warm = warm[:len(warm)-1]
+	}
+	plan := NodePlan{Node: node.Name}
+	for _, s := range warm {
+		plan.addWarm(s)
+	}
+	for _, s := range cold {
+		plan.addCold(s)
 	}
 	return plan, nil
+}
+
+// cost is what the pool needs with warm kept warm and cold left to wake at full size.
+func (p Policy) cost(warm, cold []Sleeper) resources {
+	var need, wake resources
+	for _, s := range warm {
+		fp := p.footprint(s)
+		growth := resources{cpu: s.CPUMilli - fp.cpu, mem: s.MemBytes - fp.mem}
+		need = need.plus(fp)
+		if !s.Warm {
+			need = need.plus(growth)
+		}
+		wake = larger(wake, growth)
+	}
+	for _, s := range cold {
+		wake = larger(wake, resources{cpu: s.CPUMilli, mem: s.MemBytes})
+	}
+	slots := int64(p.WakeSlots)
+	return need.plus(resources{cpu: slots * wake.cpu, mem: slots * wake.mem})
+}
+
+func (r resources) plus(o resources) resources { return resources{cpu: r.cpu + o.cpu, mem: r.mem + o.mem} }
+
+func larger(a, b resources) resources {
+	return resources{cpu: max(a.cpu, b.cpu), mem: max(a.mem, b.mem)}
 }
 
 func (n *NodePlan) addWarm(s Sleeper) {

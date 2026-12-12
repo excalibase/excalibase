@@ -12,14 +12,14 @@ Sources:
 
 - **The warm pod is the database's own CNPG instance pod, kept fenced.** CNPG's fencing (`cnpg.io/fencedInstances`) stops Postgres and leaves the pod, the instance manager and the mounted disk in place. A wake removes the fence, and the instance manager starts Postgres with CNPG's own configuration. CNPG owns the pod the whole time, so failover, backups and WAL archiving stay CNPG's.
 - **A shared pool of generic pods cannot be a CNPG instance.** A CNPG instance pod's identity is fixed when the pod is created, and Kubernetes does not let those fields change. So "pre-start a pod, then decide which database it serves" is impossible with upstream CNPG. It is also impossible in our layout, because each project has its own namespace. Details below.
-- **The disk is never "attached late" on local storage.** Kubernetes mounts the claim when CNPG creates the pod, and it stays mounted while the pod is fenced. The local-disk `Attacher` therefore moves nothing. It proves that the disk is on the target's server and mounted in the target pod and in no other pod. A network disk (EXC-997) implements the same interface and does real work there.
+- **The disk is never "attached late" on local storage.** Kubernetes mounts the claim when CNPG creates the pod, and it stays mounted while the pod is fenced. The local-disk `Attacher` therefore moves nothing. It proves, at the moment it reads, that the disk is on the target's server and mounted in the target pod and in no other pod; a wake runs it again right before lifting the fence. A network disk (EXC-997) implements the same interface and does real work there.
 - **Capacity.** While fenced, the pod is shrunk in place to a small size: 20m CPU and 128 MiB in the proof. On a wake it grows back to its sold size *before* the fence lifts. Each server keeps free room for that growth, so an awake database always holds its full sold CPU and RAM.
 - **Measured wake** (k3d, from the moment the fence is lifted to the first `INSERT` on the pod's address):
   - at full size: median **275 ms** (227-565 ms, 7 runs);
   - with the grow step included: median **467 ms** (290-805 ms, 7 runs).
 
   For comparison, CNPG's cold path takes 12.5 s by default and 4.1 s with 1 s probes (EXC-986). The grow time includes `kubectl` polling for the allocated size.
-- **Never two pods on one disk.** Kubernetes does *not* prevent it: in the proof, a second pod mounted the fenced database's ReadWriteOnce claim and read `PG_VERSION`. Three things guard against it: a lease with a fencing token in the platform database, the `Attacher`'s live check of which pods mount the claim, and ReadWriteOncePod for new serverless claims (recommended; prod's OpenEBS driver already serves 4 RWOP volumes).
+- **Never two pods on one disk.** Kubernetes does *not* prevent it: in the proof, a second pod mounted the fenced database's ReadWriteOnce claim and read `PG_VERSION`. Three things guard against it: a lease whose fencing token is stamped on the Cluster and pod, so Kubernetes refuses a stale holder's write, the `Attacher`'s live check of which pods mount the claim, and ReadWriteOncePod for new serverless claims (recommended; prod's OpenEBS driver already serves 4 RWOP volumes).
 
 ## The question: how does CNPG keep owning a pre-started pod?
 
@@ -91,13 +91,18 @@ The proof shows Kubernetes allows it: a second pod mounted `fdb-1`'s ReadWriteOn
 1. **Lease with a fencing token (this PR).**
    - Table `warm_disk_leases` (migration 000191): `disk` = `<namespace>/<claim>`, `holder`, `token`, `expires_at`.
    - One SQL statement grants a lease only when none is live. Each grant gets `token + 1`, and the row is kept after release, so a token is never reused.
-   - Every disk step holds the lease and calls `Guard` right before its write: fence, unfence, resize, hibernate, attach. A holder that stalled past its TTL fails `Guard`, `Renew` and `Release` once someone else holds the disk.
-   - Times come from the database's clock only.
+   - A check in the table alone is check-then-act: a holder can pass `Guard`, stall, and write after its lease lapsed and another holder took the disk. So the token is also stored on the objects themselves, and Kubernetes refuses the stale write:
+     - Every write to the Cluster or the pod goes through `warmpool.Writer`. It reads the object, refuses when the object's `excalibase.io/warm-lease-token` annotation is higher than its own token, stamps its own token in the same update, and sends the `resourceVersion` it read. A write that loses the race conflicts, and the re-read sees the newer token.
+     - A resize stamps the pod first, then sends the resize with the `resourceVersion` the stamp returned. A wake stamps the pod before it lifts the fence, so a stale holder's later shrink of that pod is refused.
+     - `Guard` returns the lease's time left, by the database's clock, less a 2 s margin, and refuses a lease inside that margin. Each write runs under a context deadline of that budget.
+   - A stalled holder also fails `Guard`, `Renew` and `Release` once someone else holds the disk.
+   - Lease times come from the database's clock only.
 2. **Live check in the `Attacher` (this PR).** Before a wake, `LocalDisk.Attach` refuses in three cases:
    - the disk's volume is pinned to another server (`ErrWrongNode`);
    - any other pod that has not finished mounts the claim, Terminating ones included (`ErrDiskInUse`);
    - the target pod does not mount it (`ErrNotMounted`).
    The server comes from the volume's node affinity (`openebs.io/nodename` in prod, or `kubernetes.io/hostname`). An unpinned, unbound or ambiguous volume is refused, never guessed.
+   The check holds only at the moment it reads: a pod could mount the claim during the grow that follows. So a wake runs `Attach` again right before it lifts the fence, and layer 3 closes the window on new claims.
 3. **ReadWriteOncePod for new serverless claims (PR B).** With RWOP, the scheduler itself refuses a second pod on the claim. Prod's `local.csi.openebs.io` already serves 4 RWOP volumes. CNPG sets it through `spec.storage.pvcTemplate.accessModes`. Existing claims cannot change mode, so layers 1 and 2 stay.
 
 Fencing tests:
@@ -106,7 +111,9 @@ Fencing tests:
   - 16 concurrent acquirers, one winner;
   - a lapsed holder fenced off from check, renew and release after a new grant, and its old token dead even under the new holder's name;
   - tokens keep rising after a release;
-  - `Fence.Guard` over the real store.
+  - `Fence.Guard` over the real store;
+  - the check returns the lease's time left.
+- `internal/warmpool/writer_test.go`, over fakes that enforce `resourceVersion` like the API server: a later holder's token on the Cluster or the pod refuses the write; a later holder writing between our read and our write makes ours conflict and then refuse; an ordinary conflict is retried; the write's deadline is the lease budget; a lost lease stops before reading.
 - `internal/warmpool/attacher_test.go`: a second pod on the disk, only another pod on it, wrong server, target not mounting it, a lost lease (stops before reading anything).
 - Each guarding branch was mutation-checked: broken once to confirm a test went red, then restored.
 
@@ -115,23 +122,24 @@ Fencing tests:
 `warmpool.PlanNode` decides, per server, which sleepers stay or become warm and which warm ones go cold:
 
 - It starts from the server's allocatable, minus the admission headroom, minus every request *except* the pool's own warm pods. That is what awake databases and everything else leave free. Awake databases are never planned away. If they fill the server, every warm pod is cooled.
-- Candidates go most recently active first, with ties broken by disk. A candidate is accepted only if all of these fit:
+- Candidates go most recently active first, with ties broken by disk. A candidate is accepted only if the whole plan with it still fits:
   - the shrunk size of every warm pod;
-  - room for `WakeSlots` wakes to grow back to their sold size at once;
-  - for a pod still to be made, its full sold size, because CNPG creates it at the Cluster's size and it shrinks only once fenced;
+  - the creation of every pod still to be made, added up, at its full sold size: CNPG creates them together, at the Cluster's size, and each shrinks only once fenced;
+  - room for `WakeSlots` wakes at once. A warm database grows by its growth. A database left cold, or cooled, needs its full sold size, and it can wake only on this server;
   - and a free pod slot after `ReservePods`.
+- A database turned away later can need more room to wake than the ones already accepted left. So after the pass, the least recently active warm ones are cooled until the whole plan fits.
 - A database wakes only on the server holding its disk (owner, 12-12), so the plan is per server.
 
 The wake itself must also hold the "full size" rule: grow, wait until the kubelet reports the allocated resources at the sold size, and only then lift the fence (risk 4).
 
 ## Wake and sleep sequences (PR B)
 
-Each step below runs under the disk's lease, with `Guard` called right before each write.
+Each step below runs under the disk's lease, and every write goes through `warmpool.Writer` (token on the object, `resourceVersion` precondition, deadline from the lease).
 
 - **Sleep, warm** (idle trigger): suspend the ScheduledBackup → stop the watcher (EXC-363) → set the fence → wait until Postgres is down → shrink in place.
 - **Sleep, cold** (planner says no slot): as today's `Pause` (hibernation on). The fence annotation may stay, so a later warm start comes up fenced.
 - **Cold → warm** (planner): set the fence, then hibernation off. CNPG creates the pod at full size, and it starts fenced (`instance_controller.go:554`). Shrink once it is Running.
-- **Wake from warm:** `Attacher.Attach` → grow to the sold size → wait until it is allocated → lift the fence → wait for Postgres on the pod address → resume the ScheduledBackup → restart the watcher.
+- **Wake from warm:** `Attacher.Attach` → grow to the sold size → wait until it is allocated → `Attacher.Attach` again and stamp the pod → lift the fence → wait for Postgres on the pod address → resume the ScheduledBackup → restart the watcher.
 - **Wake from cold:** today's `Resume`, with fast probes (EXC-993).
 
 ## What this PR contains (part A)
@@ -141,6 +149,7 @@ Each step below runs under the disk's lease, with `Guard` called right before ea
   - `Attacher`, `DiskInspector`, and `LocalDisk` (the local-disk Attacher);
   - `KubeDiskInspector` (claim → volume → pinned server; the pods that mount a claim);
   - `Fence` and `Lease`;
+  - `Writer`, the only way the pool writes to a Cluster or pod (token stamp, `resourceVersion` precondition, lease deadline);
   - `PlanNode` (pool sizing).
 - Migration `000191_warm_disk_leases` and the Postgres lease store.
 - Flag `serverlesswarmpool` (`FEATURE_SERVERLESSWARMPOOL`), off by default and Kubernetes only. With it on, the boot builds the fence and the local attacher and refuses to start without them. Nothing else runs yet.

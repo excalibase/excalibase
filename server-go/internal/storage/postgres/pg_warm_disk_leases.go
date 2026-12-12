@@ -27,7 +27,8 @@ WHERE disk = $1 AND holder = $2 AND token = $3 AND expires_at > NOW()`
 const releaseWarmDiskLeaseSQL = `UPDATE warm_disk_leases SET expires_at = NOW(), updated_at = NOW()
 WHERE disk = $1 AND holder = $2 AND token = $3 AND expires_at > NOW()`
 
-const checkWarmDiskLeaseSQL = `SELECT EXISTS (SELECT 1 FROM warm_disk_leases WHERE disk = $1 AND token = $2 AND expires_at > NOW())`
+const checkWarmDiskLeaseSQL = `SELECT CEIL(EXTRACT(EPOCH FROM (expires_at - NOW())) * 1000)::bigint
+FROM warm_disk_leases WHERE disk = $1 AND token = $2 AND expires_at > NOW()`
 
 // AcquireWarmDiskLease grants the disk when no live lease is on it (EXC-994).
 func (s *Store) AcquireWarmDiskLease(ctx context.Context, disk, holder string, ttl time.Duration) (int64, error) {
@@ -61,16 +62,17 @@ func (s *Store) ReleaseWarmDiskLease(ctx context.Context, disk, holder string, t
 	return s.changeWarmDiskLease(ctx, "release", releaseWarmDiskLeaseSQL, disk, holder, token)
 }
 
-// CheckWarmDiskLease reports ErrWarmDiskLeaseLost unless token is the disk's live lease.
-func (s *Store) CheckWarmDiskLease(ctx context.Context, disk string, token int64) error {
-	var live bool
-	if err := s.db.QueryRowContext(ctx, checkWarmDiskLeaseSQL, disk, token).Scan(&live); err != nil {
-		return fmt.Errorf("check warm disk lease: %w", err)
+// CheckWarmDiskLease returns the time token's lease has left, or ErrWarmDiskLeaseLost.
+func (s *Store) CheckWarmDiskLease(ctx context.Context, disk string, token int64) (time.Duration, error) {
+	var leftMillis int64
+	err := s.db.QueryRowContext(ctx, checkWarmDiskLeaseSQL, disk, token).Scan(&leftMillis)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, storage.ErrWarmDiskLeaseLost
 	}
-	if !live {
-		return storage.ErrWarmDiskLeaseLost
+	if err != nil {
+		return 0, fmt.Errorf("check warm disk lease: %w", err)
 	}
-	return nil
+	return time.Duration(leftMillis) * time.Millisecond, nil
 }
 
 func (s *Store) changeWarmDiskLease(ctx context.Context, verb, query string, args ...any) error {
