@@ -1,0 +1,464 @@
+---
+create /namespaces
+metadata:
+  labels:
+    excalibase.io/container: prj-aaaaaaaaaaaa
+    excalibase.io/org: org1
+    excalibase.io/type: project
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/audit-version: latest
+    pod-security.kubernetes.io/enforce: baseline
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/warn-version: latest
+  name: org1-apps
+spec: {}
+status: {}
+---
+create /namespaces
+metadata:
+  labels:
+    excalibase.io/container: prj-aaaaaaaaaaaa
+    excalibase.io/org: org1
+    excalibase.io/type: project
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/audit-version: latest
+    pod-security.kubernetes.io/enforce: baseline
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/warn-version: latest
+  name: org1-db
+spec: {}
+status: {}
+---
+create /namespaces
+metadata:
+  labels:
+    excalibase.io/org: org
+    excalibase.io/type: project
+  name: org-proj-000
+spec: {}
+status: {}
+---
+create /namespaces
+metadata:
+  labels:
+    excalibase.io/org: org
+    excalibase.io/type: project
+  name: org-proj-001
+spec: {}
+status: {}
+---
+create /namespaces
+metadata:
+  labels:
+    excalibase.io/org: org1
+    excalibase.io/type: project
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/audit-version: latest
+    pod-security.kubernetes.io/enforce: baseline
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/warn-version: latest
+  name: org1-proj
+spec: {}
+status: {}
+---
+create org-proj-000/rolebindings
+metadata:
+  labels:
+    excalibase.io/component: provisioning-access
+  name: excalibase-provisioning
+  namespace: org-proj-000
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: excalibase-provisioning-project
+subjects:
+- kind: ServiceAccount
+  name: provisioning-sa
+  namespace: excalibase-platform
+---
+create org-proj-000/rolebindings
+metadata:
+  labels:
+    excalibase.io/component: provisioning-access
+  name: excalibase-provisioning
+  namespace: org-proj-000
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: excalibase-provisioning-project
+subjects:
+- kind: ServiceAccount
+  name: provisioning-sa
+  namespace: excalibase-platform
+---
+create org-proj-001/rolebindings
+metadata:
+  labels:
+    excalibase.io/component: provisioning-access
+  name: excalibase-provisioning
+  namespace: org-proj-001
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: excalibase-provisioning-project
+subjects:
+- kind: ServiceAccount
+  name: provisioning-sa
+  namespace: excalibase-platform
+---
+create org1-apps/limitranges
+metadata:
+  labels:
+    excalibase.io/component: quota
+  name: namespace-disk-limits
+  namespace: org1-apps
+spec:
+  limits:
+  - default:
+      ephemeral-storage: 4Gi
+    defaultRequest:
+      ephemeral-storage: 64Mi
+    type: Container
+---
+create org1-apps/networkpolicies
+metadata:
+  labels:
+    excalibase.io/component: isolation
+  name: namespace-default-deny
+  namespace: org1-apps
+spec:
+  podSelector: {}
+  policyTypes:
+  - Ingress
+---
+create org1-apps/networkpolicies
+metadata:
+  labels:
+    excalibase.io/component: isolation
+  name: namespace-isolation
+  namespace: org1-apps
+spec:
+  ingress:
+  - from:
+    - podSelector: {}
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: excalibase-platform
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: cnpg-system
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: moco-system
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: monitoring
+  podSelector:
+    matchExpressions:
+    - key: excalibase.io/component
+      operator: NotIn
+      values:
+      - app
+  policyTypes:
+  - Ingress
+---
+create org1-apps/resourcequotas
+metadata:
+  labels:
+    excalibase.io/component: quota
+  name: namespace-quota
+  namespace: org1-apps
+spec:
+  hard:
+    persistentvolumeclaims: "7"
+    pods: "20"
+    services: "15"
+status: {}
+---
+create org1-apps/rolebindings
+metadata:
+  labels:
+    excalibase.io/component: provisioning-access
+  name: excalibase-provisioning
+  namespace: org1-apps
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: excalibase-provisioning-project
+subjects:
+- kind: ServiceAccount
+  name: provisioning-sa
+  namespace: excalibase-platform
+---
+create org1-apps/rolebindings
+metadata:
+  labels:
+    excalibase.io/component: provisioning-access
+  name: excalibase-provisioning
+  namespace: org1-apps
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: excalibase-provisioning-project
+subjects:
+- kind: ServiceAccount
+  name: provisioning-sa
+  namespace: excalibase-platform
+---
+create org1-db/limitranges
+metadata:
+  labels:
+    excalibase.io/component: quota
+  name: namespace-disk-limits
+  namespace: org1-db
+spec:
+  limits:
+  - default:
+      ephemeral-storage: 4Gi
+    defaultRequest:
+      ephemeral-storage: 64Mi
+    type: Container
+---
+create org1-db/networkpolicies
+metadata:
+  labels:
+    excalibase.io/component: isolation
+  name: database-mysql-from-own-apps
+  namespace: org1-db
+spec:
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          excalibase.io/container: prj-aaaaaaaaaaaa
+      podSelector:
+        matchExpressions:
+        - key: excalibase.io/preview
+          operator: DoesNotExist
+        matchLabels:
+          excalibase.io/component: app
+    ports:
+    - port: 3306
+      protocol: TCP
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/created-by: moco
+      app.kubernetes.io/name: mysql
+  policyTypes:
+  - Ingress
+---
+create org1-db/networkpolicies
+metadata:
+  labels:
+    excalibase.io/component: isolation
+  name: database-postgres-from-own-apps
+  namespace: org1-db
+spec:
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          excalibase.io/container: prj-aaaaaaaaaaaa
+      podSelector:
+        matchExpressions:
+        - key: excalibase.io/preview
+          operator: DoesNotExist
+        matchLabels:
+          excalibase.io/component: app
+    ports:
+    - port: 5432
+      protocol: TCP
+    - port: 10260
+      protocol: TCP
+  podSelector:
+    matchLabels:
+      cnpg.io/podRole: instance
+  policyTypes:
+  - Ingress
+---
+create org1-db/networkpolicies
+metadata:
+  labels:
+    excalibase.io/component: isolation
+  name: namespace-default-deny
+  namespace: org1-db
+spec:
+  podSelector: {}
+  policyTypes:
+  - Ingress
+---
+create org1-db/networkpolicies
+metadata:
+  labels:
+    excalibase.io/component: isolation
+  name: namespace-isolation
+  namespace: org1-db
+spec:
+  ingress:
+  - from:
+    - podSelector: {}
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: excalibase-platform
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: cnpg-system
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: moco-system
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: monitoring
+  podSelector:
+    matchExpressions:
+    - key: excalibase.io/component
+      operator: NotIn
+      values:
+      - app
+  policyTypes:
+  - Ingress
+---
+create org1-db/resourcequotas
+metadata:
+  labels:
+    excalibase.io/component: quota
+  name: namespace-quota
+  namespace: org1-db
+spec:
+  hard:
+    persistentvolumeclaims: "7"
+    pods: "20"
+    services: "15"
+status: {}
+---
+create org1-db/rolebindings
+metadata:
+  labels:
+    excalibase.io/component: provisioning-access
+  name: excalibase-provisioning
+  namespace: org1-db
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: excalibase-provisioning-project
+subjects:
+- kind: ServiceAccount
+  name: provisioning-sa
+  namespace: excalibase-platform
+---
+create org1-db/rolebindings
+metadata:
+  labels:
+    excalibase.io/component: provisioning-access
+  name: excalibase-provisioning
+  namespace: org1-db
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: excalibase-provisioning-project
+subjects:
+- kind: ServiceAccount
+  name: provisioning-sa
+  namespace: excalibase-platform
+---
+create org1-proj/limitranges
+metadata:
+  labels:
+    excalibase.io/component: quota
+  name: namespace-disk-limits
+  namespace: org1-proj
+spec:
+  limits:
+  - default:
+      ephemeral-storage: 4Gi
+    defaultRequest:
+      ephemeral-storage: 64Mi
+    type: Container
+---
+create org1-proj/networkpolicies
+metadata:
+  labels:
+    excalibase.io/component: isolation
+  name: namespace-default-deny
+  namespace: org1-proj
+spec:
+  podSelector: {}
+  policyTypes:
+  - Ingress
+---
+create org1-proj/networkpolicies
+metadata:
+  labels:
+    excalibase.io/component: isolation
+  name: namespace-isolation
+  namespace: org1-proj
+spec:
+  ingress:
+  - from:
+    - podSelector: {}
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: excalibase-platform
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: cnpg-system
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: moco-system
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: monitoring
+  podSelector:
+    matchExpressions:
+    - key: excalibase.io/component
+      operator: NotIn
+      values:
+      - app
+  policyTypes:
+  - Ingress
+---
+create org1-proj/resourcequotas
+metadata:
+  labels:
+    excalibase.io/component: quota
+  name: namespace-quota
+  namespace: org1-proj
+spec:
+  hard:
+    persistentvolumeclaims: "7"
+    pods: "20"
+    services: "15"
+status: {}
+---
+create org1-proj/rolebindings
+metadata:
+  labels:
+    excalibase.io/component: provisioning-access
+  name: excalibase-provisioning
+  namespace: org1-proj
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: excalibase-provisioning-project
+subjects:
+- kind: ServiceAccount
+  name: provisioning-sa
+  namespace: excalibase-platform
+---
+create org1-proj/rolebindings
+metadata:
+  labels:
+    excalibase.io/component: provisioning-access
+  name: excalibase-provisioning
+  namespace: org1-proj
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: excalibase-provisioning-project
+subjects:
+- kind: ServiceAccount
+  name: provisioning-sa
+  namespace: excalibase-platform
