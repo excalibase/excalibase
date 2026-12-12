@@ -2,12 +2,15 @@ package k8s
 
 import (
 	"context"
+	"slices"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/runtime"
+	k8stesting "k8s.io/client-go/testing"
 	"sigs.k8s.io/yaml"
 )
 
@@ -255,5 +258,32 @@ func TestWithSSHBastion_LeavesTheOriginalUnchanged(t *testing.T) {
 	original := newFakeClient()
 	if on := original.WithSSHBastion(true); !on.sshBastion || original.sshBastion {
 		t.Errorf("WithSSHBastion: copy %v, original %v", on.sshBastion, original.sshBastion)
+	}
+}
+
+// The bastion's allows land before the isolation policy drops it from the
+// platform allow, so a live tunnel into an existing namespace is never cut.
+func TestSSHBastionOn_AllowsAreWrittenBeforeTheIsolationNarrows(t *testing.T) {
+	client, _, _ := newAccessClient(t, 1)
+	t.Setenv("POD_NAMESPACE", bastionTestPlatform)
+	client = client.WithSSHBastion(true)
+	seedFencedNamespace(t, client, "org-fenced")
+	var order []string
+	client.clientset.(interface {
+		PrependReactor(verb, resource string, reaction k8stesting.ReactionFunc)
+	}).PrependReactor("*", "networkpolicies", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		if write, ok := action.(interface{ GetObject() runtime.Object }); ok {
+			order = append(order, write.GetObject().(*networkingv1.NetworkPolicy).Name)
+		}
+		return false, nil, nil
+	})
+	if err := client.fenceForSSHBastion(context.Background(), "org-fenced"); err != nil {
+		t.Fatal(err)
+	}
+	isolation := slices.Index(order, namespaceIsolationPolicy)
+	for _, allow := range []string{sshBastionPostgresPolicy, sshBastionMySQLPolicy} {
+		if at := slices.Index(order, allow); at < 0 || at > isolation {
+			t.Errorf("%s written at %d, isolation at %d: %v", allow, at, isolation, order)
+		}
 	}
 }

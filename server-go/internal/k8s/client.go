@@ -44,7 +44,7 @@ type Client struct {
 	storage      StorageReserver
 	canaryStatus CanaryStatus
 	// mysql says the MOCO operator is installed and its clusters count (EXC-631).
-	mysql bool
+	mysql      bool
 	sshBastion bool
 	// diskExec runs df in a running app; nil is ExecInPod (tests replace it).
 	diskExec func(ctx context.Context, namespace, pod, container string, cmd []string) (string, error)
@@ -264,16 +264,15 @@ const (
 //     the mysqld admin port, ADR 0041)
 //   - monitoring (Prometheus scraping, when observability is enabled)
 //
+// With sshbastion on the platform peer leaves out the bastion (ssh_bastion_ingress.go).
+//
 // Apps are left out because allow policies add together: an app's only allow
 // is its own edge-only fence, so anything it should accept is added there.
 // Kubelet health probes are node-local and bypass NetworkPolicy. Requires a
 // policy-enforcing CNI (Calico/Cilium); a CNI that ignores policies creates the
 // objects without enforcing them.
 func (c *Client) ensureNamespaceIsolationPolicy(ctx context.Context, namespace string) error {
-	for _, policy := range []*networkingv1.NetworkPolicy{
-		buildNamespaceDefaultDenyPolicy(namespace),
-		buildNamespaceIsolationPolicy(namespace),
-	} {
+	for _, policy := range namespaceFencePolicies(namespace, c.sshBastion) {
 		if err := c.applyNetworkPolicy(ctx, policy); err != nil {
 			return fmt.Errorf("apply namespace policy %s: %w", policy.Name, err)
 		}
