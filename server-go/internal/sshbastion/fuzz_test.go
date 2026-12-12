@@ -92,7 +92,7 @@ func FuzzChannelOpen(f *testing.F) {
 			t.Fatal(err)
 		}
 		nc := &fakeNewChannel{chanType: chanType, extra: payload}
-		server.handleChannel(context.Background(), identity{keyID: keyIDA}, "198.51.100.7", nc)
+		server.handleChannel(context.Background(), identity{keyID: keyIDA, channels: newSlots()}, "198.51.100.7", nc)
 		defer dialer.closeBackends()
 
 		if dialer.dialCount() > 0 && (!allow || chanType != channelDirectTCPIP) {
