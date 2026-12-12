@@ -201,6 +201,9 @@ func (s *Store) changeOrgMember(ctx context.Context, member storage.MemberChange
 	if err := holdActor(ctx, tx, member.ActorID); err != nil {
 		return err
 	}
+	if err := lockPeople(ctx, tx, member.OrgID, distinctPeople(member.ActorID, member.UserID)); err != nil {
+		return err
+	}
 	roles, err := lockOwnersAndMember(ctx, tx, member)
 	if err != nil {
 		return err
