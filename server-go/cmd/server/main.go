@@ -838,12 +838,12 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	stopMetricsHistory := wireMetricsHistory(cfg, sqlStore, k8sClient, metricsSvc, alertSvc, requestMetricsSvc, emailSender)
 	watchInfraNames(sqlStore, newInfraNamesAlerts(alertSvc, adminAlertNotifier(cfg, sqlStore, emailSender, alertSvc)))
 	startPoolPressureMonitor(cfg, sqlStore, alertSvc, emailSender)
-	startContainerParity(sqlStore, alertSvc, adminAlertNotifier(cfg, sqlStore, emailSender, alertSvc), provSvc)
 	startHostPostgresWAL(backupSvc.DockerPostgres(), store, hostWALAlertsOf(cfg, sqlStore, alertSvc, emailSender), leaderLock(sqlStore, hostPostgresWALLockID))
 	setupSvc := service.NewOperatorSetupService(k8sClient)
 	logDrainSvc := newLogDrainService(cfg, sqlStore, vc, provSvc)
 
 	storageSvc := buildStorageService(cfg, sqlStore)
+	startContainerParity(sqlStore, alertSvc, adminAlertNotifier(cfg, sqlStore, emailSender, alertSvc), provSvc, filesPurgerOf(storageSvc))
 	s3KeyService := newS3Keys(tokenStanding, sqlStore, vc, storageSvc)
 	var storageHandler *handler.StorageHandler
 	if storageSvc != nil {

@@ -11,6 +11,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
 	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/storage"
+	"github.com/excalibase/provisioning-poc/internal/storagesvc"
 )
 
 // heldBackupStore records held backups and finds the container of a database.
@@ -48,4 +49,29 @@ func wireHeldBackupWriter(sqlStore storage.PlatformStore, provSvc *service.Provi
 		writer.SetDumpStreamer(domain.ModeDocker, service.NewContainerDumpStreamer(service.NewDockerStreamer(raw.RawClient())))
 	}
 	provSvc.SetHeldBackupWriter(writer)
+}
+
+// filesPurgerOf is the storage service as the purge of held files, or a nil interface when file storage is off.
+func filesPurgerOf(storageSvc *storagesvc.Service) service.ProjectObjectPurger {
+	if storageSvc == nil {
+		return nil
+	}
+	return storageSvc
+}
+
+// heldFilesStore records held files and finds the container of a database.
+type heldFilesStore interface {
+	storage.HeldFilesWriter
+	storage.RetainedServiceBackupStore
+	ProjectForDatabase(ctx context.Context, databaseID string) (*domain.Project, error)
+}
+
+// wireHeldFiles keeps a removed database's stored files while its backups are held (EXC-944), only where the retained
+// purge that later clears them runs: a store that holds retained backups, and file storage on. Behind FEATURE_HELDBACKUPWRITER.
+func wireHeldFiles(sqlStore storage.PlatformStore, provSvc *service.ProvisioningService, flags features.Flags) {
+	store, ok := sqlStore.(heldFilesStore)
+	if !ok {
+		return
+	}
+	provSvc.SetHeldFiles(service.NewHeldProjectFiles(store, store, flags))
 }
