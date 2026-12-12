@@ -397,3 +397,17 @@ func TestPostgres_PurgeWaitsForTheDatabaseClock(t *testing.T) {
 		t.Fatalf("purge once due: %v", err)
 	}
 }
+
+func TestPostgres_AdminPurgeDoesNotWaitForAClockAhead(t *testing.T) {
+	w := newWorld(t)
+	w.user(alice, "user")
+	ctx := context.Background()
+	aheadOfTheDatabase := time.Now().Add(time.Minute)
+	admin := accountdelete.Request{UserID: alice, RequestedBy: "admin-1", Now: aheadOfTheDatabase, DueAt: aheadOfTheDatabase}
+	if _, err := w.store.RequestDeletion(ctx, admin); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.store.PurgeAccount(ctx, alice); err != nil {
+		t.Fatalf("an admin delete waited for its app-clock due date: %v", err)
+	}
+}
