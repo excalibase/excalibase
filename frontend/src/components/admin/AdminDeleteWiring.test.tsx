@@ -90,6 +90,18 @@ describe('admin user delete', () => {
     expect(notice).toHaveTextContent(/another Owner/);
   });
 
+  test('the account page is read again after a delete, so it stops showing the old status', async () => {
+    mockGets(true);
+    vi.mocked(api.delete).mockResolvedValueOnce({ status: 200, data: { status: 'deleted' } } as never);
+    renderUi(<AdminUserDetailPage />, '/admin/users/u-1');
+    const reads = () => vi.mocked(api.get).mock.calls.filter(([url]) => url === '/admin/accounts/u-1').length;
+    await userEvent.click(await screen.findByRole('button', { name: 'Delete account' }));
+    expect(reads()).toBe(1);
+    await typeAndDelete(CUSTOMER.email);
+    await screen.findByTestId('admin-delete-outcome');
+    await waitFor(() => expect(reads()).toBe(2));
+  });
+
   test('the account page offers no delete while accountdelete is off', async () => {
     mockGets(false);
     const { client } = renderUi(<AdminUserDetailPage />, '/admin/users/u-1');

@@ -39,18 +39,31 @@ describe('TransferOwnership', () => {
     useAuthStore.setState({ user: { id: 'me', username: 'dev', email: ME.email, role: 'user' }, isAuthenticated: true });
   });
 
-  test('only another Owner can be picked; the members who are not Owners are named as such', async () => {
+  test('every other member can be picked, whatever their role', async () => {
     renderTransfer([ME, BO, CY]);
     const select = await screen.findByLabelText('New owner');
     const options = Array.from((select as HTMLSelectElement).options).map((option) => option.value).filter(Boolean);
-    expect(options).toEqual(['u-2']);
-    expect(screen.getByTestId('transfer-not-owners')).toHaveTextContent('cy@test.com');
+    expect(options).toEqual(['u-2', 'u-3']);
+    expect(screen.getByRole('option', { name: 'Choose a member' })).toBeInTheDocument();
+    expect(screen.queryByTestId('transfer-not-owners')).not.toBeInTheDocument();
   });
 
-  test('with no other Owner there is nothing to pick and the way forward is shown', async () => {
+  test('a member who is not an Owner is offered and the transfer goes to them', async () => {
+    const u = userEvent.setup();
+    vi.mocked(api.post).mockResolvedValueOnce({ data: { status: 'transferred' } } as never);
+    const onTransferred = renderTransfer([ME, CY]);
+    expect(screen.queryByTestId('transfer-no-owner')).not.toBeInTheDocument();
+    await u.selectOptions(await screen.findByLabelText('New owner'), 'u-3');
+    await u.type(screen.getByLabelText('Your password'), PASSWORD);
+    await u.click(screen.getByRole('button', { name: TRANSFER }));
+    expect(api.post).toHaveBeenCalledWith(`/orgs/${SHARED_ORG.id}/transfer-ownership`, { userId: 'u-3', password: PASSWORD });
+    expect(onTransferred).toHaveBeenCalledTimes(1);
+  });
+
+  test('an owner with no password is told to set one through the reset link first', async () => {
     renderTransfer([ME, CY]);
-    expect(await screen.findByTestId('transfer-no-owner')).toHaveTextContent(/no other owner/i);
-    expect(screen.queryByRole('button', { name: TRANSFER })).not.toBeInTheDocument();
+    await screen.findByLabelText('New owner');
+    expect(screen.getByText(/never set a password/i)).toHaveTextContent(/reset link/i);
   });
 
   test('a transfer sends the new owner, the password and the code, then reports back', async () => {
@@ -69,12 +82,12 @@ describe('TransferOwnership', () => {
 
   test('a refused transfer shows the reason and does not report back', async () => {
     const u = userEvent.setup();
-    vi.mocked(api.post).mockRejectedValueOnce({ response: { status: 409, data: { error: 'ownership can only go to another Owner of the organization' } } });
+    vi.mocked(api.post).mockRejectedValueOnce({ response: { status: 409, data: { error: 'that member is no longer active in the organization' } } });
     const onTransferred = renderTransfer([ME, BO]);
     await u.selectOptions(await screen.findByLabelText('New owner'), 'u-2');
     await u.type(screen.getByLabelText('Your password'), PASSWORD);
     await u.click(screen.getByRole('button', { name: TRANSFER }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('another Owner');
+    expect(await screen.findByRole('alert')).toHaveTextContent('no longer active');
     expect(onTransferred).not.toHaveBeenCalled();
   });
 
