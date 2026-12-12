@@ -43,12 +43,15 @@ type lockedChange struct {
 }
 
 // lockForChange takes the locks of every IAM write in one fixed order, so none waits in a cycle: the
-// org, the users (key share, so a delete of any waits for this), the service account being changed (key
+// actor's credential generation (holdActor), the org, the users (key share, so a delete of any waits for this), the service account being changed (key
 // share, so its delete waits too), the advisory locks of the actor and the
 // target in key order, then every owner row and the actor's and target's rows in user id order. A writer
 // of a member row takes the same advisory lock in a trigger, before it inserts.
 func lockForChange(ctx context.Context, tx *sql.Tx, scope changeScope) (lockedChange, error) {
 	var locked lockedChange
+	if err := holdActor(ctx, tx, scope.actorID); err != nil {
+		return locked, err
+	}
 	if err := tx.QueryRowContext(ctx, scope.orgLockSQL, scope.orgID).Scan(&locked.accountableID); err != nil {
 		return locked, notFoundAs(err, storage.ErrOrgNotFound)
 	}

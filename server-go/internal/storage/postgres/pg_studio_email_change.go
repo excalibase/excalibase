@@ -18,10 +18,10 @@ const (
 	pendingEmailChangeSQL   = `SELECT id, user_id, old_email, new_email, requested_at, expires_at FROM studio_email_changes
 		WHERE user_id = $1 AND confirmed_at IS NULL AND expires_at > $2`
 	// The link is spent only by the account that asked for it, and not while an earlier change can still be undone.
-	// The cut-off is read before the confirm ends the account's sessions: a session the mover stole
-	// before asking is gone by the undo, but what they did with it is not.
+	// The cut-off is the request less the longest a session lives ($6 seconds): a session the mover stole
+	// before asking was made no earlier. Never the oldest access key, which may be years old.
 	claimEmailChangeSQL = `UPDATE studio_email_changes SET confirmed_at = $3, revert_hash = $4, revert_expires_at = $5,
-		cut_off = LEAST(requested_at, (SELECT min(created_at) FROM access_tokens WHERE user_id = $2))
+		cut_off = requested_at - make_interval(secs => $6)
 		WHERE token_hash = $1 AND user_id = $2 AND confirmed_at IS NULL AND expires_at > $3
 		AND NOT EXISTS (SELECT 1 FROM studio_email_changes done WHERE done.user_id = $2 AND done.confirmed_at IS NOT NULL AND done.reverted_at IS NULL AND done.revert_expires_at > $3)
 		RETURNING id, user_id, old_email, new_email, requested_at, expires_at`
@@ -42,8 +42,11 @@ const (
 	// A second step set up since the cut-off may be the mover's; one set up before stays the owner's.
 	dropRecentSecondStepSQL = `DELETE FROM studio_mfa WHERE user_id = $1 AND (created_at >= $2 OR enrolled_at >= $2)`
 	dropRecoveryCodesSQL    = `DELETE FROM studio_mfa_recovery_codes WHERE user_id = $1`
-	// The cut-off of an undo: the confirm's, or the oldest token the undo ends when that is earlier.
-	undoCutOffSQL = `SELECT LEAST(COALESCE(c.cut_off, c.requested_at), (SELECT min(t.created_at) FROM access_tokens t WHERE t.user_id = c.user_id)) FROM studio_email_changes c WHERE c.id = $1`
+	// The cut-off of an undo, set at confirm.
+	undoCutOffSQL = `SELECT cut_off FROM studio_email_changes WHERE id = $1`
+	// The account's last undo within the review window: its cut-off and when it ran.
+	lastUndoSQL = `SELECT cut_off, reverted_at FROM studio_email_changes
+		WHERE user_id = $1 AND reverted_at IS NOT NULL AND reverted_at > $2 ORDER BY reverted_at DESC LIMIT 1`
 	// Sessions end in the commit that moves the address, so no request signs in with one after it.
 	endSessionsSQL = `DELETE FROM access_tokens WHERE user_id = $1 AND 'session' = ANY (SELECT btrim(scope) FROM unnest(string_to_array(scopes, ',')) AS scope)`
 )
@@ -96,7 +99,8 @@ func (s *Store) ConfirmStudioEmailChange(ctx context.Context, userID, tokenHash,
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	change, err := scanEmailChange(tx.QueryRowContext(ctx, claimEmailChangeSQL, tokenHash, userID, now, revertHash, revertUntil))
+	change, err := scanEmailChange(tx.QueryRowContext(ctx, claimEmailChangeSQL, tokenHash, userID, now, revertHash, revertUntil,
+		domain.StudioSessionTTL.Seconds()))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, storage.ErrStudioEmailChangeInvalid
 	}
@@ -145,7 +149,24 @@ func (s *Store) RevertStudioEmailChange(ctx context.Context, revertHash, passwor
 	if err := revokeUserCredentials(ctx, tx, scope, undone); err != nil {
 		return nil, err
 	}
+	if undone.Listed, err = listAccessChanges(ctx, tx, scope.userID, scope.since, now); err != nil {
+		return nil, err
+	}
 	return undone, tx.Commit()
+}
+
+func (s *Store) UndoneStudioEmailChange(ctx context.Context, userID string, now time.Time) (*domain.StudioEmailUndoReview, error) {
+	review := &domain.StudioEmailUndoReview{}
+	err := s.db.QueryRowContext(ctx, lastUndoSQL, userID, now.UTC().Add(-domain.StudioUndoReviewTTL)).Scan(&review.Since, &review.RevertedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	review.Since, review.RevertedAt = review.Since.UTC(), review.RevertedAt.UTC()
+	review.Changes, err = listAccessChanges(ctx, s.db, userID, review.Since, review.RevertedAt)
+	return review, err
 }
 
 func execCount(ctx context.Context, tx *sql.Tx, query string, args ...any) (int, error) {

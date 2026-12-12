@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/authz"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
@@ -34,10 +35,14 @@ func (s *Store) setAccountDisabledAt(ctx context.Context, orgID, accountID, acto
 			return err
 		}
 		args := []any{accountID, orgID}
+		kind := domain.AccessChangeServiceAccountEnabled
 		if at != nil {
-			args = append(args, at)
+			args, kind = append(args, at), domain.AccessChangeServiceAccountDisabled
 		}
 		result, err := tx.ExecContext(ctx, query, args...)
-		return requireOneServiceAccount(result, err)
+		if err := requireOneServiceAccount(result, err); err != nil {
+			return err
+		}
+		return recordChangeMade(ctx, tx, changeMade{orgID: orgID, kind: kind, subjectID: accountID, by: actorID})
 	})
 }

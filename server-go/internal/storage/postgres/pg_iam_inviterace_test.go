@@ -3,7 +3,6 @@
 package postgres
 
 import (
-	"context"
 	"database/sql"
 	"errors"
 	"testing"
@@ -46,7 +45,7 @@ func (e *iamEnv) inviteWriters() map[string]func(person string) error {
 
 func (e *iamEnv) mustBegin() *sql.Tx {
 	e.t.Helper()
-	tx, err := e.store.db.BeginTx(credgen.Unchecked(context.Background()), nil)
+	tx, err := e.store.db.BeginTx(credgen.Unchecked(uncheckedCtx()), nil)
 	if err != nil {
 		e.t.Fatal(err)
 	}

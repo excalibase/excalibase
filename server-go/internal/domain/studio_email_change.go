@@ -8,7 +8,41 @@ import "time"
 const (
 	StudioEmailChangeTTL = time.Hour
 	StudioEmailRevertTTL = 72 * time.Hour
+	// StudioSessionTTL is how long a Studio sign-in session lives. An undo's cut-off is the request
+	// minus this: a session the mover stole before asking was made no earlier.
+	StudioSessionTTL = 12 * time.Hour
+	// StudioUndoReviewTTL is how long Studio shows the access changes an undo listed.
+	StudioUndoReviewTTL = 30 * 24 * time.Hour
 )
+
+// The access changes an undo lists for review instead of rolling back.
+const (
+	// AccessChangeMemberKept is a member the account added that the undo kept: the org's last owner.
+	AccessChangeMemberKept             = "member_kept"
+	AccessChangeOrgAccess              = "org_access"
+	AccessChangeProjectMember          = "project_member"
+	AccessChangeProjectRole            = "project_role"
+	AccessChangePolicyEdit             = "policy_edit"
+	AccessChangeServiceAccountEnabled  = "service_account_enabled"
+	AccessChangeServiceAccountDisabled = "service_account_disabled"
+)
+
+// AccessChangeListed is one access change the account, or a service account it keyed, made since the cut-off.
+type AccessChangeListed struct {
+	Kind    string `json:"kind"`
+	OrgID   string `json:"orgId"`
+	OrgName string `json:"orgName"`
+	// Subject is the person's address, or the policy's or service account's name.
+	Subject string    `json:"subject"`
+	At      time.Time `json:"at"`
+}
+
+// StudioEmailUndoReview is the access changes the account's last undo listed, for the owner to review.
+type StudioEmailUndoReview struct {
+	RevertedAt time.Time            `json:"revertedAt"`
+	Since      time.Time            `json:"since"`
+	Changes    []AccessChangeListed `json:"changes"`
+}
 
 // An undo hands its SDK keys to excalibase-auth to revoke. Each stays on the
 // ledger until auth revokes it; the sweep leaves a key alone for
@@ -51,6 +85,8 @@ type StudioEmailRevert struct {
 	SDKKeys []SDKKeyMade
 	// SDKKeysNotRevoked counts the SDK keys the auth service did not revoke.
 	SDKKeysNotRevoked int
+	// Listed are the access changes the undo did not roll back, for the owner to review.
+	Listed []AccessChangeListed
 }
 
 // SDKKeyMade is an SDK key a Studio account made; excalibase-auth mints and keeps the key.

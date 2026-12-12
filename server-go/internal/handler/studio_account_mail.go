@@ -18,6 +18,7 @@ const (
 	studioEmailConfirmPath = "/account/email-change/confirm"
 	studioEmailRevertPath  = "/email-change/revert"
 	studioForgotPath       = "/forgot-password"
+	studioSecurityPath     = "/account/security"
 )
 
 // StudioAccountMailer sends the mails about a Studio account's own password
@@ -70,14 +71,15 @@ func (m *StudioAccountMailer) AddressTaken(userID, newEmail string) {
 // AddressChanged tells the old address the account moved, with the link that undoes it.
 func (m *StudioAccountMailer) AddressChanged(userID, oldEmail, newEmail, revertToken string) {
 	data := email.StudioAccountMailData{UserEmail: oldEmail, NewEmail: newEmail, LinkURL: m.link(studioEmailRevertPath, revertToken),
-		ExpiresHours: int(domain.StudioEmailRevertTTL.Hours())}
+		ExpiresHours: int(domain.StudioEmailRevertTTL.Hours()), CutOffHours: int(domain.StudioSessionTTL.Hours())}
 	m.send("studio_email_changed", userID, data, email.BuildStudioEmailChangedEmail)
 }
 
 // Reverted tells the restored address the change was undone and a new password is needed.
 func (m *StudioAccountMailer) Reverted(userID string, undone *domain.StudioEmailRevert) {
 	data := email.StudioAccountMailData{UserEmail: undone.Change.OldEmail, NewEmail: undone.Change.NewEmail, LinkURL: m.studioURL + studioForgotPath,
-		SecondStepRemoved: undone.SecondStepRemoved, Revoked: revokedCounts(undone), NotRevoked: notRevokedCount(undone)}
+		SecondStepRemoved: undone.SecondStepRemoved, Revoked: revokedCounts(undone), NotRevoked: notRevokedCount(undone),
+		Listed: listedCounts(undone.Listed), ReviewURL: m.studioURL + studioSecurityPath}
 	m.send("studio_email_reverted", userID, data, email.BuildStudioEmailRevertedEmail)
 }
 
@@ -132,6 +134,41 @@ func revokedCounts(undone *domain.StudioEmailRevert) []string {
 		}
 	}
 	return named
+}
+
+// listedKinds names each kind of access change an undo lists, in the order the mail names them.
+var listedKinds = []struct{ kind, singular, plural string }{
+	{domain.AccessChangeMemberKept, "member kept as the only owner of their org", "members kept as the only owner of their org"},
+	{domain.AccessChangeOrgAccess, "role or access change", "role or access changes"},
+	{domain.AccessChangeProjectMember, "project member added", "project members added"},
+	{domain.AccessChangeProjectRole, "project role change", "project role changes"},
+	{domain.AccessChangePolicyEdit, "policy edit", "policy edits"},
+	{domain.AccessChangeServiceAccountEnabled, "service account turned on", "service accounts turned on"},
+	{domain.AccessChangeServiceAccountDisabled, "service account turned off", "service accounts turned off"},
+}
+
+// listedCounts names each kind of access change the undo listed instead of rolling back, with its count.
+func listedCounts(listed []domain.AccessChangeListed) []string {
+	counts := listedByKind(listed)
+	var named []string
+	for _, kind := range listedKinds {
+		count := counts[kind.kind]
+		switch {
+		case count == 1:
+			named = append(named, "1 "+kind.singular)
+		case count > 1:
+			named = append(named, strconv.Itoa(count)+" "+kind.plural)
+		}
+	}
+	return named
+}
+
+func listedByKind(listed []domain.AccessChangeListed) map[string]int {
+	counts := map[string]int{}
+	for _, change := range listed {
+		counts[change.Kind]++
+	}
+	return counts
 }
 
 // notRevokedCount names the SDK keys the auth service did not revoke, empty when it revoked every one.

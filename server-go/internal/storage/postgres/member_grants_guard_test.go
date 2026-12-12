@@ -12,25 +12,30 @@ import (
 	"testing"
 )
 
-// grantWritePattern is SQL that gives someone a membership, a role or an attachment.
-var grantWritePattern = regexp.MustCompile(`(?is)\b(INSERT\s+INTO|UPDATE)\s+(org_members|project_members|iam_attachments)\b`)
+// grantWritePattern is SQL that gives someone a membership, a role or an attachment, or changes what a
+// policy allows or whether a service account's keys work.
+var grantWritePattern = regexp.MustCompile(`(?is)\b(INSERT\s+INTO|UPDATE)\s+(org_members|project_members|iam_attachments|iam_policies|service_accounts)\b`)
 
-// grantWriters names every declaration whose SQL writes a membership, a role or an attachment, and how
-// the write lands in member_grants, so an undo of a change of address takes it back (EXC-988). A new
-// one fails TestEveryGrantWriteIsRecorded until it records the grant and is named here.
+// grantWriters names every declaration whose SQL writes a membership, a role, an attachment, a policy or a
+// service account's state, and how the write is recorded, so an undo of a change of address removes or
+// lists it (EXC-988). A new one fails TestEveryGrantWriteIsRecorded until it records and is named here.
 var grantWriters = map[string]string{
-	"insertRowSQL":           "writeAccess runs inside changePrincipal, which records the person's access before it",
-	"updateRoleSQL":          "writeAccess runs inside changePrincipal, which records the person's access before it",
-	"insertGrantSQL":         "writeAccess runs inside changePrincipal, which records the person's access before it",
-	"AddOrgMember":           "records an org_member grant by AddedBy",
-	"UpdateOrgMemberRole":    "records the member's access before the change by the actor",
-	"AcceptPendingInvite":    "records an org_member grant by the inviter, at the time of the invite",
-	"AddProjectMember":       "records a project_member grant by AddedBy",
-	"setProjectRoleSQL":      "UpdateProjectMemberRole records the project role before the change by the actor",
-	"insertOwnedOrg":         "not a grant: the account joins the org it creates and nobody else gains anything",
-	"missingMirrorSQL":       "not a grant: a mirror row restates a member row, whose writes are recorded",
-	"refileMembersToSibling": "not a grant: project members move to a sibling database of their container and keep their roles",
-	"restoreProjectRoleSQL":  "the undo itself, putting back a role the mover changed",
+	"insertRowSQL":             "writeAccess runs inside changePrincipal, which records the person's access before it",
+	"updateRoleSQL":            "writeAccess runs inside changePrincipal, which records the person's access before it",
+	"insertGrantSQL":           "writeAccess runs inside changePrincipal, which records the person's access before it",
+	"AddOrgMember":             "records an org_member grant by AddedBy",
+	"UpdateOrgMemberRole":      "records the member's access before the change by the actor",
+	"AcceptPendingInvite":      "records an org_member grant by the inviter, at the time of the invite",
+	"AddProjectMember":         "records a project_member grant by AddedBy",
+	"setProjectRoleSQL":        "UpdateProjectMemberRole records the project role before the change by the actor",
+	"insertOwnedOrg":           "not a grant: the account joins the org it creates and nobody else gains anything",
+	"missingMirrorSQL":         "not a grant: a mirror row restates a member row, whose writes are recorded",
+	"refileMembersToSibling":   "not a grant: project members move to a sibling database of their container and keep their roles",
+	"insertPolicySQL":          "not a grant: a new policy gives nothing until it is attached, and an attach is recorded",
+	"updatePolicySQL":          "editPolicyOnce records a policy_edit in access_changes_made",
+	"insertServiceAccountSQL":  "not a grant: a new account holds nothing until it is attached, and its keys are credentials an undo revokes",
+	"disableServiceAccountSQL": "setAccountDisabledAt records a service_account_disabled in access_changes_made",
+	"enableServiceAccountSQL":  "setAccountDisabledAt records a service_account_enabled in access_changes_made",
 }
 
 // grantWriteDeclarations lists the declaration (const, var or function name) around each grant write

@@ -3,7 +3,6 @@
 package postgres
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -182,7 +181,7 @@ func TestDenyOnAccountableOrLastOwnerIsRefused(t *testing.T) {
 
 func TestEveryOrgKeepsARowOneOwner(t *testing.T) {
 	store, _ := setupOrgTest(t)
-	ctx := context.Background()
+	ctx := uncheckedCtx()
 	addInvitee(t, store, "u-acc")
 	denier := ""
 	for round := range 20 {

@@ -22,6 +22,12 @@ type StudioAccountMailData struct {
 	Revoked []string
 	// NotRevoked names the SDK keys an undo could not revoke, empty when there are none.
 	NotRevoked string
+	// CutOffHours is how far before the request an undo reaches back.
+	CutOffHours int
+	// Listed counts the access changes an undo listed instead of rolling back, one "<count> <kind>" per kind;
+	// ReviewURL is the Studio page that lists them.
+	Listed    []string
+	ReviewURL string
 }
 
 var errStudioAccountMail = errors.New("studio account mail needs plain addresses and an http(s) link")
@@ -68,25 +74,25 @@ Nothing changed. If this was not you, ignore this message.
 `
 
 const studioEmailChangedHTML = studioAccountHTMLOpen + `<p>The address of your {{.ProductName}} account was changed from {{.UserEmail}} to {{.NewEmail}}. Mail about the account now goes there.</p>
-<p>If this was not you, <a href="{{.LinkURL}}">undo the change</a> within {{.ExpiresHours}} hours. Undoing it moves the account back to this address, signs out every session and access key, revokes every SSH key and every key and deploy token the account made, drops invites sent since the change was asked for, removes any two-step sign-in set up since then, and asks for a new password.</p>
+<p>If this was not you, <a href="{{.LinkURL}}">undo the change</a> within {{.ExpiresHours}} hours. Undoing it moves the account back to this address, signs out every session and access key, revokes every SSH key and every key and deploy token the account made, drops invites sent since {{.CutOffHours}} hours before the change was asked for, removes members the account added and any two-step sign-in set up since then, and asks for a new password. Role, policy and service-account changes made since then are listed for you to review, not undone.</p>
 <p style="font-size:12px;word-break:break-all;">{{.LinkURL}}</p>
 <p>Google or GitHub sign-ins linked through {{.NewEmail}} are removed by the undo; ones linked before the change stay.</p>
 ` + studioAccountHTMLClose
 
 const studioEmailChangedText = `The address of your {{.ProductName}} account was changed from {{.UserEmail}} to {{.NewEmail}}. Mail about the account now goes there.
 
-If this was not you, undo the change within {{.ExpiresHours}} hours. Undoing it moves the account back to this address, signs out every session and access key, revokes every SSH key and every key and deploy token the account made, drops invites sent since the change was asked for, removes any two-step sign-in set up since then, and asks for a new password:
+If this was not you, undo the change within {{.ExpiresHours}} hours. Undoing it moves the account back to this address, signs out every session and access key, revokes every SSH key and every key and deploy token the account made, drops invites sent since {{.CutOffHours}} hours before the change was asked for, removes members the account added and any two-step sign-in set up since then, and asks for a new password. Role, policy and service-account changes made since then are listed for you to review, not undone:
 {{.LinkURL}}
 
 Google or GitHub sign-ins linked through {{.NewEmail}} are removed by the undo; ones linked before the change stay.
 `
 
-const studioEmailRevertedHTML = studioAccountHTMLOpen + `<p>Your {{.ProductName}} account is back on {{.UserEmail}}; the change to {{.NewEmail}} was undone. Every session and access key was signed out, every SSH key was revoked, and Google or GitHub sign-ins linked through {{.NewEmail}} were removed.{{if .SecondStepRemoved}} The two-step sign-in set up since the change was removed; turn it on again after you sign in.{{end}}{{if .Revoked}} Also revoked: {{range $i, $item := .Revoked}}{{if $i}}, {{end}}{{$item}}{{end}}.{{end}}{{if .NotRevoked}} {{.NotRevoked}}; that is retried until it succeeds, and you can also do it on the project's SDK keys page.{{end}}</p>
+const studioEmailRevertedHTML = studioAccountHTMLOpen + `<p>Your {{.ProductName}} account is back on {{.UserEmail}}; the change to {{.NewEmail}} was undone. Every session and access key was signed out, every SSH key was revoked, and Google or GitHub sign-ins linked through {{.NewEmail}} were removed.{{if .SecondStepRemoved}} The two-step sign-in set up since the change was removed; turn it on again after you sign in.{{end}}{{if .Revoked}} Also revoked: {{range $i, $item := .Revoked}}{{if $i}}, {{end}}{{$item}}{{end}}.{{end}}{{if .NotRevoked}} {{.NotRevoked}}; that is retried until it succeeds, and you can also do it on the project's SDK keys page.{{end}}{{if .Listed}} These access changes were not undone; review them on <a href="{{.ReviewURL}}">{{.ReviewURL}}</a>: {{range $i, $item := .Listed}}{{if $i}}, {{end}}{{$item}}{{end}}.{{end}}</p>
 <p>Choose a new password at <a href="{{.LinkURL}}">{{.LinkURL}}</a> before you sign in again.</p>
 <p>If a two-step sign-in you do not recognise asks for a code when you sign in, contact support to have it removed.</p>
 ` + studioAccountHTMLClose
 
-const studioEmailRevertedText = `Your {{.ProductName}} account is back on {{.UserEmail}}; the change to {{.NewEmail}} was undone. Every session and access key was signed out, every SSH key was revoked, and Google or GitHub sign-ins linked through {{.NewEmail}} were removed.{{if .SecondStepRemoved}} The two-step sign-in set up since the change was removed; turn it on again after you sign in.{{end}}{{if .Revoked}} Also revoked: {{range $i, $item := .Revoked}}{{if $i}}, {{end}}{{$item}}{{end}}.{{end}}{{if .NotRevoked}} {{.NotRevoked}}; that is retried until it succeeds, and you can also do it on the project's SDK keys page.{{end}}
+const studioEmailRevertedText = `Your {{.ProductName}} account is back on {{.UserEmail}}; the change to {{.NewEmail}} was undone. Every session and access key was signed out, every SSH key was revoked, and Google or GitHub sign-ins linked through {{.NewEmail}} were removed.{{if .SecondStepRemoved}} The two-step sign-in set up since the change was removed; turn it on again after you sign in.{{end}}{{if .Revoked}} Also revoked: {{range $i, $item := .Revoked}}{{if $i}}, {{end}}{{$item}}{{end}}.{{end}}{{if .NotRevoked}} {{.NotRevoked}}; that is retried until it succeeds, and you can also do it on the project's SDK keys page.{{end}}{{if .Listed}} These access changes were not undone; review them on {{.ReviewURL}}: {{range $i, $item := .Listed}}{{if $i}}, {{end}}{{$item}}{{end}}.{{end}}
 
 Choose a new password at {{.LinkURL}} before you sign in again.
 

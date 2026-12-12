@@ -3,7 +3,6 @@
 package postgres
 
 import (
-	"context"
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/credgen"
@@ -14,7 +13,7 @@ import (
 // member, not the holder of a token, not a sign-in.
 func TestServiceAccountCannotBeAccountableOwner(t *testing.T) {
 	store, owner := setupOrgTest(t)
-	ctx := credgen.Unchecked(context.Background())
+	ctx := credgen.Unchecked(uncheckedCtx())
 	seedOrgWithOwner(t, store, "org-sa-owner", owner)
 	accountID := seedServiceAccount(t, store, "org-sa-owner", "deploy-bot")
 

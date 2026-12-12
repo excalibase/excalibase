@@ -3,7 +3,6 @@
 package postgres
 
 import (
-	"context"
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -24,7 +23,7 @@ func iamObjectsExist(t *testing.T, store *Store) (tables, triggers int) {
 // The down file restores the previous behaviour: no tables, no triggers, membership writes as before.
 func TestIAMMigrationUpDownUp(t *testing.T) {
 	store, owner := setupOrgTest(t)
-	ctx := context.Background()
+	ctx := uncheckedCtx()
 	seedOrgWithOwner(t, store, "org-cycle", owner)
 	if tables, triggers := iamObjectsExist(t, store); tables != 2 || triggers != 3 {
 		t.Fatalf("after up: %d tables, %d triggers", tables, triggers)

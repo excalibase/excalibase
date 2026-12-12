@@ -39,7 +39,7 @@ func TestReconcileLeavesNoGrantForAMemberBeingRemoved(t *testing.T) {
 	if _, err := removal.Exec(`DELETE FROM org_members WHERE org_id = 'org-rev' AND user_id = 'u-rev'`); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), reconcileTimeout)
+	ctx, cancel := context.WithTimeout(uncheckedCtx(), reconcileTimeout)
 	defer cancel()
 	if _, err := store.ReconcileIAMMirror(ctx); !errors.Is(err, ErrIAMMirrorIncomplete) {
 		t.Fatalf("reconcile beside an uncommitted removal = %v, want it to skip the row and run out the time", err)
@@ -65,7 +65,7 @@ func TestReconcileLeavesTheNewRoleOfAMemberBeingDemoted(t *testing.T) {
 	if _, err := demotion.Exec(`UPDATE org_members SET role = 'viewer' WHERE org_id = 'org-dem' AND user_id = 'u-dem'`); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), reconcileTimeout)
+	ctx, cancel := context.WithTimeout(uncheckedCtx(), reconcileTimeout)
 	defer cancel()
 	if _, err := store.ReconcileIAMMirror(ctx); !errors.Is(err, ErrIAMMirrorIncomplete) {
 		t.Fatalf("reconcile beside an uncommitted demotion = %v, want it to skip the row and run out the time", err)
@@ -102,7 +102,7 @@ func TestReconcileIsSafeBesideMembershipWrites(t *testing.T) {
 			case <-stop:
 				return
 			default:
-				if _, err := store.ReconcileIAMMirror(context.Background()); err != nil {
+				if _, err := store.ReconcileIAMMirror(uncheckedCtx()); err != nil {
 					t.Errorf("reconcile: %v", err)
 					return
 				}
@@ -138,7 +138,7 @@ func TestReconcileIsSafeBesideMembershipWrites(t *testing.T) {
 }
 
 func churnMembership(t *testing.T, store *Store, owner, user string) {
-	ctx := context.Background()
+	ctx := uncheckedCtx()
 	roles := []string{domain.OrgRoleViewer, domain.OrgRoleDeveloper, domain.OrgRoleAdmin}
 	change := storage.MemberChange{OrgID: "org-stress", ActorID: owner, UserID: user}
 	member := false
@@ -162,7 +162,7 @@ func churnMembership(t *testing.T, store *Store, owner, user string) {
 }
 
 func churnUsers(t *testing.T, store *Store, restored *atomic.Int64) {
-	ctx := context.Background()
+	ctx := uncheckedCtx()
 	for round := range stressRounds {
 		id := fmt.Sprintf("u-cascade-%d", round)
 		addInvitee(t, store, id)

@@ -3,7 +3,6 @@
 package postgres
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"sync"
@@ -21,7 +20,7 @@ func ownedOrg(id, slug, owner string, tier domain.TierType) *domain.Org {
 // never be left behind.
 func TestCreateOrgWithOwnerAddsTheOwnerMembership(t *testing.T) {
 	store, userID := setupOrgTest(t)
-	ctx := context.Background()
+	ctx := uncheckedCtx()
 
 	if err := store.CreateOrgWithOwner(ctx, ownedOrg("org-a", "org-a", userID, domain.Free), 1); err != nil {
 		t.Fatalf("CreateOrgWithOwner: %v", err)
@@ -34,7 +33,7 @@ func TestCreateOrgWithOwnerAddsTheOwnerMembership(t *testing.T) {
 
 func TestCreateOrgWithOwnerRefusesASecondFreeOrg(t *testing.T) {
 	store, userID := setupOrgTest(t)
-	ctx := context.Background()
+	ctx := uncheckedCtx()
 
 	if err := store.CreateOrgWithOwner(ctx, ownedOrg("org-a", "org-a", userID, domain.Free), 1); err != nil {
 		t.Fatalf("first: %v", err)
@@ -52,7 +51,7 @@ func TestCreateOrgWithOwnerRefusesASecondFreeOrg(t *testing.T) {
 // upgraded gives it back.
 func TestCreateOrgWithOwnerCountsOnlyFreeOrgs(t *testing.T) {
 	store, userID := setupOrgTest(t)
-	ctx := context.Background()
+	ctx := uncheckedCtx()
 
 	if err := store.CreateOrgWithOwner(ctx, ownedOrg("org-a", "org-a", userID, domain.Free), 1); err != nil {
 		t.Fatalf("first: %v", err)
@@ -71,7 +70,7 @@ func TestCreateOrgWithOwnerCountsOnlyFreeOrgs(t *testing.T) {
 // someone else and leaving does not free it.
 func TestCreateOrgWithOwnerCountsOrgsTheUserCreatedAndLeft(t *testing.T) {
 	store, userID := setupOrgTest(t)
-	ctx := context.Background()
+	ctx := uncheckedCtx()
 
 	if err := store.CreateOrgWithOwner(ctx, ownedOrg("org-a", "org-a", userID, domain.Free), 1); err != nil {
 		t.Fatalf("first: %v", err)
@@ -92,7 +91,7 @@ func TestCreateOrgWithOwnerCountsOrgsTheUserCreatedAndLeft(t *testing.T) {
 
 func TestCreateOrgWithOwnerReportsATakenSlug(t *testing.T) {
 	store, userID := setupOrgTest(t)
-	ctx := context.Background()
+	ctx := uncheckedCtx()
 	addInvitee(t, store, "other-user")
 
 	if err := store.CreateOrgWithOwner(ctx, ownedOrg("org-a", "taken", userID, domain.Free), 1); err != nil {
@@ -107,7 +106,7 @@ func TestCreateOrgWithOwnerReportsATakenSlug(t *testing.T) {
 // Concurrent creates by one user are serialized: exactly one free org lands.
 func TestCreateOrgWithOwnerHoldsTheCapUnderConcurrency(t *testing.T) {
 	store, userID := setupOrgTest(t)
-	ctx := context.Background()
+	ctx := uncheckedCtx()
 
 	const attempts = 8
 	var wg sync.WaitGroup
@@ -138,7 +137,7 @@ func TestCreateOrgWithOwnerHoldsTheCapUnderConcurrency(t *testing.T) {
 
 func TestEnsurePersonalOrgCreatesOneOwnedOrg(t *testing.T) {
 	store, userID := setupOrgTest(t)
-	ctx := context.Background()
+	ctx := uncheckedCtx()
 
 	created, err := store.EnsurePersonalOrg(ctx, ownedOrg("personal", "alice", userID, domain.Free))
 	if err != nil || !created {
@@ -161,7 +160,7 @@ func TestEnsurePersonalOrgCreatesOneOwnedOrg(t *testing.T) {
 // A user who already created an org, of any plan, gets no extra one.
 func TestEnsurePersonalOrgLeavesAUserWhoCreatedAnOrg(t *testing.T) {
 	store, userID := setupOrgTest(t)
-	ctx := context.Background()
+	ctx := uncheckedCtx()
 
 	if err := store.CreateOrgWithOwner(ctx, ownedOrg("team", "team", userID, domain.Standard), 1); err != nil {
 		t.Fatalf("CreateOrgWithOwner: %v", err)
@@ -175,7 +174,7 @@ func TestEnsurePersonalOrgLeavesAUserWhoCreatedAnOrg(t *testing.T) {
 // A user who is only a member of someone else's org still gets their own.
 func TestEnsurePersonalOrgCreatesOneForAMemberOfAnotherOrg(t *testing.T) {
 	store, userID := setupOrgTest(t)
-	ctx := context.Background()
+	ctx := uncheckedCtx()
 	addInvitee(t, store, "member-user")
 	if err := store.CreateOrgWithOwner(ctx, ownedOrg("team", "team", userID, domain.Free), 1); err != nil {
 		t.Fatalf("CreateOrgWithOwner: %v", err)
@@ -191,7 +190,7 @@ func TestEnsurePersonalOrgCreatesOneForAMemberOfAnotherOrg(t *testing.T) {
 
 func TestEnsurePersonalOrgCreatesExactlyOneUnderConcurrency(t *testing.T) {
 	store, userID := setupOrgTest(t)
-	ctx := context.Background()
+	ctx := uncheckedCtx()
 
 	const attempts = 8
 	var wg sync.WaitGroup
@@ -214,7 +213,7 @@ func TestEnsurePersonalOrgCreatesExactlyOneUnderConcurrency(t *testing.T) {
 
 func TestEnsurePersonalOrgReportsATakenSlug(t *testing.T) {
 	store, userID := setupOrgTest(t)
-	ctx := context.Background()
+	ctx := uncheckedCtx()
 	addInvitee(t, store, "other-user")
 	if err := store.CreateOrgWithOwner(ctx, ownedOrg("team", "alice", "other-user", domain.Free), 1); err != nil {
 		t.Fatalf("CreateOrgWithOwner: %v", err)
@@ -229,7 +228,7 @@ func TestEnsurePersonalOrgReportsATakenSlug(t *testing.T) {
 // sign-in a new personal org, nor a manual create a new free one.
 func TestDeletingTheOrgDoesNotResetTheFreeAllowance(t *testing.T) {
 	store, userID := setupOrgTest(t)
-	ctx := context.Background()
+	ctx := uncheckedCtx()
 
 	if created, err := store.EnsurePersonalOrg(ctx, ownedOrg("personal", "alice", userID, domain.Free)); err != nil || !created {
 		t.Fatalf("first personal org = %v, %v", created, err)
@@ -251,7 +250,7 @@ func TestDeletingTheOrgDoesNotResetTheFreeAllowance(t *testing.T) {
 // An org whose projects still exist cannot be deleted, so none is orphaned.
 func TestDeleteOrgRefusesWhileProjectsExist(t *testing.T) {
 	store, userID := setupOrgTest(t)
-	ctx := context.Background()
+	ctx := uncheckedCtx()
 	if err := store.CreateOrgWithOwner(ctx, ownedOrg("org-busy", "org-busy", userID, domain.Free), 1); err != nil {
 		t.Fatalf("CreateOrgWithOwner: %v", err)
 	}

@@ -3,7 +3,6 @@
 package postgres
 
 import (
-	"context"
 	"testing"
 	"time"
 
@@ -18,7 +17,7 @@ type writerCase struct {
 }
 
 func writerCases() []writerCase {
-	ctx := context.Background()
+	ctx := uncheckedCtx()
 	return []writerCase{
 		{"AddOrgMember", func(t *testing.T, store *Store, owner string) (string, string, []string) {
 			seedOrgWithOwner(t, store, "org-add", owner)
@@ -143,7 +142,7 @@ func TestUserDeleteCascadeRemovesAttachments(t *testing.T) {
 		mustExec(t, store, insertMemberSQL, org, "u-gone", domain.OrgRoleAdmin)
 		mustExec(t, store, insertManagedSQL, org, "u-gone", viewerPolicy, "project/prj-a", iamSource)
 	}
-	if err := store.DeleteUser(context.Background(), "u-gone"); err != nil {
+	if err := store.DeleteUser(uncheckedCtx(), "u-gone"); err != nil {
 		t.Fatal(err)
 	}
 	var left int
@@ -159,7 +158,7 @@ func TestOrgDeleteCascadeRemovesAttachmentsAndPolicies(t *testing.T) {
 	seedOrgWithOwner(t, store, "org-keep", owner)
 	mustExec(t, store, `INSERT INTO iam_policies (id, org_id, name, document, has_deny) VALUES ('pol-del', 'org-del', 'p', '{"version":1,"statements":[]}', false)`)
 	mustExec(t, store, `INSERT INTO iam_attachments (org_id, user_id, custom_policy_id, source) VALUES ('org-del', $1, 'pol-del', 'iam')`, owner)
-	if err := store.DeleteOrg(context.Background(), "org-del"); err != nil {
+	if err := store.DeleteOrg(uncheckedCtx(), "org-del"); err != nil {
 		t.Fatal(err)
 	}
 	var left int
