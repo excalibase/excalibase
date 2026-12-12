@@ -54,7 +54,8 @@ func clusterHibernated(cluster *unstructured.Unstructured) bool {
 }
 
 func (p *PostgreSQLProvisioner) GetStatus(ctx context.Context, namespace, projectID string) (*ProvisioningStatus, error) {
-	ready, err := p.client.IsPodReady(ctx, namespace, domain.NewInfraNames(projectID).PostgresPrimaryPod())
+	names := domain.NewInfraNames(projectID)
+	ready, err := p.client.IsPodReady(ctx, namespace, names.PostgresPrimaryPod())
 	if err != nil {
 		return &ProvisioningStatus{Phase: "Unknown", Message: err.Error()}, nil
 	}
@@ -62,7 +63,7 @@ func (p *PostgreSQLProvisioner) GetStatus(ctx context.Context, namespace, projec
 		return &ProvisioningStatus{Phase: PhaseRunning, Ready: true}, nil
 	}
 	// No ready primary on purpose is asleep, not pending (EXC-994).
-	cluster, err := p.client.GetCRD(ctx, k8s.CNPGClusterGVR, namespace, domain.NewInfraNames(projectID).PostgresCluster())
+	cluster, err := p.client.GetCRD(ctx, k8s.CNPGClusterGVR, namespace, names.PostgresCluster())
 	if err == nil && k8s.ClusterAsleep(cluster) {
 		return &ProvisioningStatus{Phase: PhaseAsleep, Ready: false}, nil
 	}

@@ -711,13 +711,14 @@ func namespaceRemnants(ctx context.Context, client k8s.KubeClient, namespace str
 }
 
 func (p *PostgreSQLProvisioner) ConfigureBackup(ctx context.Context, namespace, projectID, schedule string, retention int) error {
-	backup, err := k8s.BuildScheduledBackup(domain.NewInfraNames(projectID), namespace, schedule)
+	names := domain.NewInfraNames(projectID)
+	backup, err := k8s.BuildScheduledBackup(names, namespace, schedule)
 	if err != nil {
 		return err
 	}
 	// A schedule on an asleep cluster (hibernated, or fenced in the warm pool)
 	// starts suspended, whether or not one existed before.
-	suspended, err := k8s.ClusterAsleepNamed(ctx, p.client, namespace, domain.NewInfraNames(projectID))
+	suspended, err := k8s.ClusterAsleepNamed(ctx, p.client, namespace, names)
 	if err != nil {
 		return err
 	}

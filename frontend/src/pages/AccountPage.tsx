@@ -74,7 +74,7 @@ export function AccountPage() {
   const me = useMe();
   // Read afresh on every visit: a status cached before two-step was turned on or off would show the wrong field.
   const twoStep = useQuery({ queryKey: ['studio-mfa'], queryFn: getTwoStepStatus, staleTime: 0, refetchOnMount: 'always' });
-  const twoStepOn = twoStep.data === true;
+  const twoStepOn = twoStep.data?.enabled === true;
   const twoStepRead = twoStep.isSuccess && twoStep.isFetchedAfterMount && !twoStep.isFetching;
   const profile = me.data ?? stored;
   const status = verification(me.data?.emailVerifiedAt, me.data !== undefined);

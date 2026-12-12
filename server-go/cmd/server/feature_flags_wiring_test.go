@@ -265,6 +265,8 @@ var darkWork = map[features.Feature]string{
 	features.MultiDatabase: "TestBootTakesMultiDatabaseOnEveryHost",
 	// No route: off, nothing is built and no disk lease is taken (cmd/server).
 	features.ServerlessWarmPool: "TestWarmPool_FlagOffBuildsNothing",
+	// No route: off, a removal takes no dump and writes no record (internal/service).
+	features.HeldBackupWriter: "TestNoHeldBackupIsTakenWithTheFlagOff",
 	// The tunnel connector template answers as an unknown id while it is off (internal/service).
 	features.TunnelTemplate: "TestTunnelTemplate_HiddenAndRefusedWhileItsFlagIsOff",
 }

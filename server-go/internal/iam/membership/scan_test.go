@@ -78,6 +78,8 @@ var stillOutside = []reader{
 	{"internal/storage/postgres", "staleMirrorSQL", "org_members", whyMirror},
 	{"internal/storage/postgres", "userOrgsSQL", "org_members", "SQL join for the admin console's user detail; moves with the tables"},
 	{"internal/storage/postgres", "userProjectsSQL", "org_members", "SQL join for the admin console's user detail; moves with the tables"},
+	{"internal/storage/postgres", "grantOrgMember", "org_members", "the member_grants kind label for an org membership (EXC-988); names the table, reads no row"},
+	{"internal/storage/postgres", "userCredentialKinds", "org_members", "the undo of a change of address lists the tables it takes, in lock order (EXC-988); the removal itself goes through the grants it recorded"},
 	{"internal/sshtunnel", "PostgresFacts.MemberRole", tokenMemberRole, "reads the key user's grants through membership.Of and hands the role to the SSH authorizer's action check; goes when the authorizer asks the policies"},
 }
 
