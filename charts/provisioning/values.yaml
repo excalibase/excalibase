@@ -244,6 +244,13 @@ operatorCheck:
 requestMetrics:
   targets: []
 
+# The serverless waker (EXC-995, FEATURE_SERVERLESSWARMPOOL). On Cilium its ingress is
+# admitted from outside the cluster by entity. On another CNI list the pod and
+# Service CIDRs here: ingress is then 0.0.0.0/0 except those. With neither,
+# nothing reaches the waker and a sleeping database cannot be woken.
+waker:
+  clusterCIDRs: []
+
 netmeter:
   enabled: false
   kubeletCAConfigMap: kube-root-ca.crt

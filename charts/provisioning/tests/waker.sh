@@ -40,10 +40,31 @@ bound = [d for d in docs if d["kind"] in ("RoleBinding", "ClusterRoleBinding") a
 if bound: failures.append("a role is bound to the waker")
 egress_ports = sorted(p["port"] for rule in policy["spec"]["egress"] for p in rule.get("ports", []) if p["protocol"] == "TCP")
 if egress_ports != [53, 5432, 24005]: failures.append("egress ports %s" % egress_ports)
-if failures: sys.exit("on: " + "; ".join(failures))
+# Ingress (review of PR 1012): only traffic from outside the cluster reaches the
+# waker. A rule with no "from" admits every pod of every namespace, and through
+# the waker a sleeping database of another tenant.
+open_rules = [r for r in policy["spec"].get("ingress", []) if not r.get("from")]
+if open_rules: failures.append("an ingress rule admits every pod: %s" % open_rules)
+cilium = [d for d in docs if d["kind"] == "CiliumNetworkPolicy" and d["metadata"]["name"] == "excalibase-waker"]
+if check == "cilium":
+    if len(cilium) != 1: failures.append("no Cilium policy for the waker")
+    else:
+        rules = cilium[0]["spec"]["ingress"]
+        if [r.get("fromEntities") for r in rules] != [["world"]]: failures.append("cilium ingress %s" % rules)
+        if rules[0]["toPorts"] != [{"ports": [{"port": "1024", "endPort": 65535, "protocol": "TCP"}]}]: failures.append("cilium ports %s" % rules[0].get("toPorts"))
+        if cilium[0]["spec"]["endpointSelector"]["matchLabels"] != {"app": "excalibase-waker"}: failures.append("cilium selector")
+        if policy["spec"].get("ingress"): failures.append("the K8s policy also admits ingress: %s" % policy["spec"]["ingress"])
+elif cilium: failures.append("a Cilium policy rendered without the Cilium API")
+if check == "cidrs":
+    blocks = [f["ipBlock"] for r in policy["spec"].get("ingress", []) for f in r.get("from", [])]
+    if blocks != [{"cidr": "0.0.0.0/0", "except": ["10.42.0.0/16", "10.43.0.0/16"]}]: failures.append("ipBlock %s" % blocks)
+if check == "on" and policy["spec"].get("ingress"): failures.append("without Cilium or CIDRs the waker admits %s" % policy["spec"]["ingress"])
+if failures: sys.exit("%s: " % check + "; ".join(failures))
 ' "$check"
 }
 
 render off
 render on --set env.FEATURE_SERVERLESSWARMPOOL=true
+render cilium --set env.FEATURE_SERVERLESSWARMPOOL=true --api-versions cilium.io/v2
+render cidrs --set env.FEATURE_SERVERLESSWARMPOOL=true --set 'waker.clusterCIDRs={10.42.0.0/16,10.43.0.0/16}'
 echo "waker chart cases passed"

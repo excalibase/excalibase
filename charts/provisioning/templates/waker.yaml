@@ -79,7 +79,13 @@ spec:
 ---
 # Clients reach the waker on any database port, through the same public
 # Service (and its source ranges) as the database; it reaches provisioning's
-# in-cluster listener and the woken databases only.
+# in-cluster listener and the woken databases only. Nothing inside the cluster
+# may reach it: through the waker a pod of one tenant could wake and connect to
+# another tenant's database from the platform namespace, past that tenant's
+# namespace isolation and source ranges. So ingress is admitted from outside the
+# cluster only: by entity on Cilium (as for the databases themselves), or by
+# address where waker.clusterCIDRs names the pod and Service ranges. With
+# neither, nothing is admitted.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -92,11 +98,20 @@ spec:
   policyTypes:
     - Ingress
     - Egress
+{{- if .Values.waker.clusterCIDRs }}
   ingress:
-    - ports:
+    - from:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+{{- range .Values.waker.clusterCIDRs }}
+              - {{ . | quote }}
+{{- end }}
+      ports:
         - protocol: TCP
           port: 1024
           endPort: 65535
+{{- end }}
   egress:
     - to: []
       ports:
@@ -121,4 +136,24 @@ spec:
       ports:
         - protocol: TCP
           port: 5432
+{{- if .Capabilities.APIVersions.Has "cilium.io/v2" }}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: excalibase-waker
+  namespace: {{ .Values.namespace }}
+spec:
+  endpointSelector:
+    matchLabels:
+      app: excalibase-waker
+  ingress:
+    - fromEntities:
+        - world
+      toPorts:
+        - ports:
+            - port: "1024"
+              endPort: 65535
+              protocol: TCP
+{{- end }}
 {{- end }}
