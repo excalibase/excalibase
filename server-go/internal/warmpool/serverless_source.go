@@ -20,6 +20,15 @@ type ServerlessProject struct {
 	PublicService string
 }
 
+// ServerlessProjects is what the control plane knows of its projects: those
+// ACTIVE, and the ids of those it holds in a status that will change (upgrading,
+// restoring, resuming, failed, ...). A held project keeps its route; only a
+// project that is gone or paused loses it.
+type ServerlessProjects struct {
+	Active []ServerlessProject
+	Held   []string
+}
+
 // PublicServiceReader reads where a public Service points.
 type PublicServiceReader interface {
 	PublicDBServiceRoute(ctx context.Context, namespace, service string) (k8s.PublicDBRoute, error)
@@ -28,7 +37,7 @@ type PublicServiceReader interface {
 // KubeServerless lists the serverless databases of ACTIVE projects from their
 // Clusters and public Services.
 type KubeServerless struct {
-	projects func(ctx context.Context) ([]ServerlessProject, error)
+	projects func(ctx context.Context) (ServerlessProjects, error)
 	clusters ClusterReader
 	services PublicServiceReader
 }
@@ -36,7 +45,7 @@ type KubeServerless struct {
 var _ ServerlessSource = (*KubeServerless)(nil)
 
 // NewKubeServerless returns the source.
-func NewKubeServerless(projects func(ctx context.Context) ([]ServerlessProject, error), clusters ClusterReader, services PublicServiceReader) (*KubeServerless, error) {
+func NewKubeServerless(projects func(ctx context.Context) (ServerlessProjects, error), clusters ClusterReader, services PublicServiceReader) (*KubeServerless, error) {
 	if projects == nil || clusters == nil || services == nil {
 		return nil, errors.New("warmpool: the serverless source needs the projects, clusters and Services")
 	}
@@ -50,7 +59,10 @@ func (k *KubeServerless) Serverless(ctx context.Context) (ServerlessList, error)
 		return ServerlessList{}, fmt.Errorf("list active projects: %w", err)
 	}
 	list := ServerlessList{Skipped: map[string]bool{}}
-	for _, project := range projects {
+	for _, id := range projects.Held {
+		list.Skipped[id] = true
+	}
+	for _, project := range projects.Active {
 		db, serverless, err := k.read(ctx, project)
 		if err != nil {
 			log.Printf("serverless sleep: skip %s: %v", logsafe.Value(project.ProjectID), err)

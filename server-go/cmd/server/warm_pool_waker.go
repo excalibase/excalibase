@@ -72,26 +72,36 @@ func buildServerless(cfg config.AppConfig, store warmPoolStore, kube k8s.KubeCli
 	return &serverlessWaker{loop: loop, handler: wakerHandler}, nil
 }
 
-// serverlessProjects names the databases of ACTIVE Kubernetes Postgres projects;
-// whether one is serverless is its Cluster's to say.
-func serverlessProjects(findAll func() ([]*domain.DatabaseInstance, error)) func(context.Context) ([]warmpool.ServerlessProject, error) {
-	return func(context.Context) ([]warmpool.ServerlessProject, error) {
+// serverlessProjects names the databases of ACTIVE Kubernetes Postgres projects,
+// whether one is serverless is its Cluster's to say, and holds every project in
+// a status that will change: only a deleted or paused project loses its route.
+func serverlessProjects(findAll func() ([]*domain.DatabaseInstance, error)) func(context.Context) (warmpool.ServerlessProjects, error) {
+	return func(context.Context) (warmpool.ServerlessProjects, error) {
 		instances, err := findAll()
 		if err != nil {
-			return nil, fmt.Errorf("list projects: %w", err)
+			return warmpool.ServerlessProjects{}, fmt.Errorf("list projects: %w", err)
 		}
-		var projects []warmpool.ServerlessProject
+		var projects warmpool.ServerlessProjects
 		for _, inst := range instances {
+			if inst != nil && heldStatus(inst.Status) {
+				projects.Held = append(projects.Held, inst.ProjectID)
+				continue
+			}
 			if !serverlessCandidate(inst) {
 				continue
 			}
-			projects = append(projects, warmpool.ServerlessProject{
+			projects.Active = append(projects.Active, warmpool.ServerlessProject{
 				ProjectID: inst.ProjectID, Namespace: inst.Namespace,
 				Cluster: inst.Infra.PostgresCluster(), PublicService: inst.Infra.PostgresPublicService(),
 			})
 		}
 		return projects, nil
 	}
+}
+
+// heldStatus is a status a project passes through: its route is kept.
+func heldStatus(status string) bool {
+	return status != string(domain.StatusActive) && status != string(domain.StatusPaused)
 }
 
 func serverlessCandidate(inst *domain.DatabaseInstance) bool {

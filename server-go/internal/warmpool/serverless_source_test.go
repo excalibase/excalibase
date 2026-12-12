@@ -22,7 +22,7 @@ func project(id string) ServerlessProject {
 
 func newServerlessSource(t *testing.T, clusters clusterMap, services publicServices, projects ...ServerlessProject) *KubeServerless {
 	t.Helper()
-	source, err := NewKubeServerless(func(context.Context) ([]ServerlessProject, error) { return projects, nil }, clusters, services)
+	source, err := NewKubeServerless(func(context.Context) (ServerlessProjects, error) { return ServerlessProjects{Active: projects}, nil }, clusters, services)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,8 +75,23 @@ func TestKubeServerless_LeavesOutWhatCannotBeRead(t *testing.T) {
 }
 
 func TestKubeServerless_FailsWhenTheProjectsCannotBeListed(t *testing.T) {
-	source, _ := NewKubeServerless(func(context.Context) ([]ServerlessProject, error) { return nil, errors.New("db down") }, clusterMap{}, publicServices{})
+	source, _ := NewKubeServerless(func(context.Context) (ServerlessProjects, error) { return ServerlessProjects{}, errors.New("db down") }, clusterMap{}, publicServices{})
 	if _, err := source.Serverless(context.Background()); err == nil {
 		t.Fatal("no error")
+	}
+}
+
+// A project the control plane holds in a status that will change is skipped,
+// never listed and never dropped.
+func TestKubeServerless_ANotActiveProjectIsSkippedNotDropped(t *testing.T) {
+	source, err := NewKubeServerless(func(context.Context) (ServerlessProjects, error) {
+		return ServerlessProjects{Held: []string{"u"}}, nil
+	}, clusterMap{}, publicServices{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := source.Serverless(context.Background())
+	if err != nil || len(list.DBs) != 0 || !list.Skipped["u"] {
+		t.Fatalf("list %+v, %v", list, err)
 	}
 }

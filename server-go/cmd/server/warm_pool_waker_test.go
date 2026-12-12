@@ -30,13 +30,17 @@ func TestServerlessProjects_AreTheActiveKubernetesPostgresDatabases(t *testing.T
 	instances := []*domain.DatabaseInstance{
 		instanceOf("a", active, domain.PostgreSQL), instanceOf("b", "PAUSED", domain.PostgreSQL),
 		instanceOf("c", active, domain.MySQL), nil, noDatabase, docker, unnamed,
+		instanceOf("u", "UPGRADING", domain.PostgreSQL), instanceOf("r", "RESTORING", domain.PostgreSQL),
 	}
 	projects, err := serverlessProjects(func() ([]*domain.DatabaseInstance, error) { return instances, nil })(context.Background())
-	if err != nil || len(projects) != 1 {
+	if err != nil || len(projects.Active) != 1 {
 		t.Fatalf("projects %+v, %v", projects, err)
 	}
-	if got := projects[0]; got.ProjectID != "a" || got.Namespace != "ns-a" || got.Cluster != "a-postgres" || got.PublicService != "a-postgres-public" {
+	if got := projects.Active[0]; got.ProjectID != "a" || got.Namespace != "ns-a" || got.Cluster != "a-postgres" || got.PublicService != "a-postgres-public" {
 		t.Fatalf("project %+v", got)
+	}
+	if len(projects.Held) != 2 || projects.Held[0] != "u" || projects.Held[1] != "r" {
+		t.Fatalf("held %v: a project passing through a status loses its route, a paused one keeps none", projects.Held)
 	}
 	failing := serverlessProjects(func() ([]*domain.DatabaseInstance, error) { return nil, errors.New("db down") })
 	if _, err := failing(context.Background()); err == nil {
