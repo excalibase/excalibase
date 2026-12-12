@@ -10,6 +10,16 @@ const (
 	StudioEmailRevertTTL = 72 * time.Hour
 )
 
+// An undo hands its SDK keys to excalibase-auth to revoke. Each stays on the
+// ledger until auth revokes it; the sweep leaves a key alone for
+// SDKKeyRevokeLease while the undo or another sweep tries it, and after a
+// failure waits SDKKeyRevokeFirstBackoff, doubling up to SDKKeyRevokeMaxBackoff.
+const (
+	SDKKeyRevokeLease        = 2 * time.Minute
+	SDKKeyRevokeFirstBackoff = 30 * time.Second
+	SDKKeyRevokeMaxBackoff   = time.Hour
+)
+
 // StudioEmailChange is one asked-for change of a Studio account's address.
 type StudioEmailChange struct {
 	ID              int64
@@ -34,8 +44,10 @@ type StudioEmailRevert struct {
 	DeployTokensRevoked       int
 	InvitesDropped            int
 	MembersRemoved            int
+	LogDrainsRemoved          int
 	SecondStepRemoved         bool
-	// SDKKeys are the account's SDK keys; the auth service holds them, so they are revoked there after the commit.
+	// SDKKeys are the account's SDK keys and those of the members it removed; the auth service holds them,
+	// so they are revoked there after the commit. Each stays on the ledger, pending, until auth revokes it.
 	SDKKeys []SDKKeyMade
 	// SDKKeysNotRevoked counts the SDK keys the auth service did not revoke.
 	SDKKeysNotRevoked int

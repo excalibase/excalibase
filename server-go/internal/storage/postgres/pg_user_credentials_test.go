@@ -51,7 +51,7 @@ func TestUndo_RemovesMembersWhoJoinedThroughInvitesSentSinceTheRequest(t *testin
 		p.must(p.store.CreateUser(ctx, &domain.User{ID: id, Username: id, Email: id + "@example.test", PasswordHash: "x", Role: "user", Active: true}))
 	}
 	p.orgOwnedBy("org-a", "mail-a")
-	p.must(p.store.AddOrgMember(ctx, &domain.OrgMember{OrgID: "org-a", UserID: "partner", Role: domain.OrgRoleDeveloper}))
+	p.must(p.store.AddOrgMember(ctx, &domain.OrgMember{OrgID: "org-a", UserID: "partner", Role: domain.OrgRoleDeveloper, AddedBy: "partner"}))
 	p.file(`INSERT INTO pending_invites (org_id, email, role, invited_by, token_hash, expires_at, created_at) VALUES ('org-a', 'colleague@example.test', 'developer', 'mail-a', 'inv-old', $1, $2)`,
 		p.now.Add(24*time.Hour), p.now.Add(-time.Hour))
 	_, err := p.store.AcceptPendingInvite(ctx, "inv-old", "colleague", p.now)

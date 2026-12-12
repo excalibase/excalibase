@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
@@ -228,23 +229,16 @@ func (h *StudioAccountHandler) RevertEmailChange(w http.ResponseWriter, r *http.
 	writeJSON(w, map[string]string{statusKey: "reverted"})
 }
 
-// revokeSDKKeys revokes in excalibase-auth the SDK keys the undo took from the
-// ledger, counting each the auth service did not revoke.
+// revokeSDKKeys revokes in excalibase-auth the SDK keys the undo took, counting
+// each the auth service did not revoke; those stay pending for the sweep.
 func (h *StudioAccountHandler) revokeSDKKeys(ctx context.Context, undone *domain.StudioEmailRevert) {
 	ctx = context.WithoutCancel(ctx)
 	for _, key := range undone.SDKKeys {
-		err := errNoSDKKeyService
-		if h.sdkKeys != nil {
-			err = h.sdkKeys.Revoke(ctx, key.OrgSlug, key.ProjectID, key.KeyID)
-		}
-		if err != nil {
+		if h.sdkKeys == nil || !h.sdkKeys.Revoke(ctx, key) {
 			undone.SDKKeysNotRevoked++
-			log.Printf("ERROR: undo of a change of address could not revoke sdk key %d of %s: %v", key.KeyID, safeLog(key.ProjectID), err)
 		}
 	}
 }
-
-var errNoSDKKeyService = errors.New("the auth service is not configured")
 
 // revertDetails names both addresses and what the undo took, for the audit row only.
 func revertDetails(undone *domain.StudioEmailRevert) string {
@@ -252,11 +246,21 @@ func revertDetails(undone *domain.StudioEmailRevert) string {
 		"tokensEnded": undone.TokensEnded, "sshKeysRevoked": undone.SSHKeysRevoked, "serviceAccountKeysRevoked": undone.ServiceAccountKeysRevoked,
 		"storageKeysRevoked": undone.StorageKeysRevoked, "deployTokensRevoked": undone.DeployTokensRevoked,
 		"invitesDropped": undone.InvitesDropped, "secondStepRemoved": undone.SecondStepRemoved, "membersRemoved": undone.MembersRemoved,
-		"sdkKeysRevoked": len(undone.SDKKeys) - undone.SDKKeysNotRevoked, "sdkKeysNotRevoked": undone.SDKKeysNotRevoked})
+		"sdkKeysRevoked": len(undone.SDKKeys) - undone.SDKKeysNotRevoked, "sdkKeysNotRevoked": undone.SDKKeysNotRevoked,
+		"sdkKeyIds": sdkKeyIDs(undone.SDKKeys), "logDrainsRemoved": undone.LogDrainsRemoved})
 	if err != nil {
 		return ""
 	}
 	return string(details)
+}
+
+// sdkKeyIDs names each SDK key the undo took as project/key id; never the key itself.
+func sdkKeyIDs(keys []domain.SDKKeyMade) []string {
+	ids := make([]string, 0, len(keys))
+	for _, key := range keys {
+		ids = append(ids, key.ProjectID+"/"+strconv.FormatInt(key.KeyID, 10))
+	}
+	return ids
 }
 
 // addressDetails names both addresses for the audit row, and nowhere else.

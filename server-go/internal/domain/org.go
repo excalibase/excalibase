@@ -42,6 +42,8 @@ type OrgMember struct {
 	Email     string    `json:"email,omitempty"`
 	Username  string    `json:"username,omitempty"`
 	CreatedAt *FlexTime `json:"createdAt,omitempty"`
+	// AddedBy is who adds the member, recorded so an undo of their change of address takes it back (EXC-988).
+	AddedBy string `json:"-"`
 }
 
 // ProjectMember represents a user's membership in a project.
@@ -53,6 +55,8 @@ type ProjectMember struct {
 	Email     string    `json:"email,omitempty"`
 	Username  string    `json:"username,omitempty"`
 	CreatedAt *FlexTime `json:"createdAt,omitempty"`
+	// AddedBy is who adds the member, recorded so an undo of their change of address takes it back (EXC-988).
+	AddedBy string `json:"-"`
 }
 
 // PendingInvite represents an invitation for a user who hasn't registered yet.

@@ -247,7 +247,7 @@ func TestInviteAcceptedWithFlagOffClearsLeftovers(t *testing.T) {
 	env := newIAMEnv(t)
 	person := env.member("u-back", domain.OrgRoleAdmin)
 	env.mustAttach(person, customOf(env.policy("denier", true)), iam.ScopeAll)
-	if err := env.store.AddOrgMember(env.ctx(), &domain.OrgMember{OrgID: writeOrgID, UserID: person, Role: domain.OrgRoleViewer}); err != nil {
+	if err := env.store.AddOrgMember(env.ctx(), &domain.OrgMember{OrgID: writeOrgID, UserID: person, Role: domain.OrgRoleViewer, AddedBy: person}); err != nil {
 		t.Fatal(err)
 	}
 	wantAttachments(t, env.store, writeOrgID, person, mirrorOf(viewerPolicy))

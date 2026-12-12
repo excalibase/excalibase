@@ -34,7 +34,7 @@ func TestProjectMembersAreSharedByTheDatabasesOfAContainer(t *testing.T) {
 	store := testStore(t)
 	ctx := context.Background()
 	first, second, user := twoDatabases(t, store, "org-pm")
-	if err := store.AddProjectMember(ctx, &domain.ProjectMember{ProjectID: first, OrgID: "org-pm", UserID: user, Role: domain.ProjectRoleViewer}); err != nil {
+	if err := store.AddProjectMember(ctx, &domain.ProjectMember{ProjectID: first, OrgID: "org-pm", UserID: user, Role: domain.ProjectRoleViewer, AddedBy: user}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -47,10 +47,10 @@ func TestProjectMembersAreSharedByTheDatabasesOfAContainer(t *testing.T) {
 			t.Fatalf("get from %s: %v", database, err)
 		}
 	}
-	if err := store.AddProjectMember(ctx, &domain.ProjectMember{ProjectID: second, OrgID: "org-pm", UserID: user, Role: domain.ProjectRoleViewer}); !errors.Is(err, storage.ErrProjectMemberExists) {
+	if err := store.AddProjectMember(ctx, &domain.ProjectMember{ProjectID: second, OrgID: "org-pm", UserID: user, Role: domain.ProjectRoleViewer, AddedBy: user}); !errors.Is(err, storage.ErrProjectMemberExists) {
 		t.Fatalf("the same user cannot be added again through the other database: %v", err)
 	}
-	if err := store.UpdateProjectMemberRole(ctx, second, user, domain.ProjectRoleEditor); err != nil {
+	if err := store.UpdateProjectMemberRole(ctx, second, user, domain.ProjectRoleEditor, "owner-org-pm"); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := store.GetProjectMember(ctx, first, user); got == nil || got.Role != domain.ProjectRoleEditor {
@@ -69,7 +69,7 @@ func TestProjectMemberOfOneContainerIsNotSeenFromAnother(t *testing.T) {
 	ctx := context.Background()
 	first, _, user := twoDatabases(t, store, "org-pa")
 	otherFirst, _, _ := twoDatabases(t, store, "org-pb")
-	if err := store.AddProjectMember(ctx, &domain.ProjectMember{ProjectID: first, OrgID: "org-pa", UserID: user, Role: domain.ProjectRoleViewer}); err != nil {
+	if err := store.AddProjectMember(ctx, &domain.ProjectMember{ProjectID: first, OrgID: "org-pa", UserID: user, Role: domain.ProjectRoleViewer, AddedBy: user}); err != nil {
 		t.Fatal(err)
 	}
 	if members, _ := store.ListProjectMembers(ctx, otherFirst); len(members) != 0 {
@@ -83,7 +83,7 @@ func TestProjectMemberOfOneContainerIsNotSeenFromAnother(t *testing.T) {
 func TestProjectMemberRowCarriesItsContainerId(t *testing.T) {
 	store := testStore(t)
 	first, _, user := twoDatabases(t, store, "org-pc")
-	if err := store.AddProjectMember(context.Background(), &domain.ProjectMember{ProjectID: first, OrgID: "org-pc", UserID: user, Role: domain.ProjectRoleViewer}); err != nil {
+	if err := store.AddProjectMember(context.Background(), &domain.ProjectMember{ProjectID: first, OrgID: "org-pc", UserID: user, Role: domain.ProjectRoleViewer, AddedBy: user}); err != nil {
 		t.Fatal(err)
 	}
 	want := containerIDOf(t, store, first)
@@ -96,7 +96,7 @@ func TestDeleteDatabaseKeepsAppsSitesMembers(t *testing.T) {
 	store := testStore(t)
 	ctx := context.Background()
 	first, second, user := twoDatabases(t, store, "org-pe")
-	if err := store.AddProjectMember(ctx, &domain.ProjectMember{ProjectID: first, OrgID: "org-pe", UserID: user, Role: domain.ProjectRoleViewer}); err != nil {
+	if err := store.AddProjectMember(ctx, &domain.ProjectMember{ProjectID: first, OrgID: "org-pe", UserID: user, Role: domain.ProjectRoleViewer, AddedBy: user}); err != nil {
 		t.Fatal(err)
 	}
 	mustExec(t, store, `INSERT INTO apps (project_id, id, name, status, doc) VALUES ($1, 'a1', 'app', 'RUNNING', '{}')`, first)
@@ -116,7 +116,7 @@ func TestDeleteLastDatabaseStillRemovesItsMembers(t *testing.T) {
 	store := testStore(t)
 	ctx := context.Background()
 	first, second, user := twoDatabases(t, store, "org-pf")
-	if err := store.AddProjectMember(ctx, &domain.ProjectMember{ProjectID: first, OrgID: "org-pf", UserID: user, Role: domain.ProjectRoleViewer}); err != nil {
+	if err := store.AddProjectMember(ctx, &domain.ProjectMember{ProjectID: first, OrgID: "org-pf", UserID: user, Role: domain.ProjectRoleViewer, AddedBy: user}); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.Delete(first); err != nil {
@@ -133,7 +133,7 @@ func TestDeleteLastDatabaseStillRemovesItsMembers(t *testing.T) {
 // A member write that cannot complete says so and changes nothing.
 func TestProjectMemberWritesReportAStoreThatCannotAnswer(t *testing.T) {
 	member := func(project string) *domain.ProjectMember {
-		return &domain.ProjectMember{ProjectID: project, OrgID: "org-pg", UserID: "member-org-pg", Role: domain.ProjectRoleViewer}
+		return &domain.ProjectMember{ProjectID: project, OrgID: "org-pg", UserID: "member-org-pg", Role: domain.ProjectRoleViewer, AddedBy: "member-org-pg"}
 	}
 	cases := map[string]string{
 		"no database table":    `DROP TABLE database_instances CASCADE`,
@@ -207,7 +207,7 @@ func TestAddProjectMemberWaitsForTheContainerLock(t *testing.T) {
 	first, _, user := twoDatabases(t, store, "org-pi")
 	release := holdContainer(t, store, first)
 	if !blockedWhileHeld(t, release, func() error {
-		return store.AddProjectMember(context.Background(), &domain.ProjectMember{ProjectID: first, OrgID: "org-pi", UserID: user, Role: domain.ProjectRoleViewer})
+		return store.AddProjectMember(context.Background(), &domain.ProjectMember{ProjectID: first, OrgID: "org-pi", UserID: user, Role: domain.ProjectRoleViewer, AddedBy: user})
 	}) {
 		t.Fatal("adding a member must wait for the container lock, or two databases can add the same user")
 	}
@@ -225,7 +225,7 @@ func TestDeleteWaitsForTheContainerLock(t *testing.T) {
 func TestAddProjectMemberToAMissingDatabaseIsNotFound(t *testing.T) {
 	store := testStore(t)
 	seedOrg(t, store, "org-pk")
-	err := store.AddProjectMember(context.Background(), &domain.ProjectMember{ProjectID: "db-gone", OrgID: "org-pk", UserID: "owner-org-pk", Role: domain.ProjectRoleViewer})
+	err := store.AddProjectMember(context.Background(), &domain.ProjectMember{ProjectID: "db-gone", OrgID: "org-pk", UserID: "owner-org-pk", Role: domain.ProjectRoleViewer, AddedBy: "owner-org-pk"})
 	if !errors.Is(err, storage.ErrProjectNotFound) {
 		t.Fatalf("got %v", err)
 	}
@@ -248,7 +248,7 @@ func TestDeleteLastDatabaseAndAddMemberLeaveNoOrphanRows(t *testing.T) {
 		go func() { defer wg.Done(); _ = store.Delete(second) }()
 		go func() {
 			defer wg.Done()
-			_ = store.AddProjectMember(context.Background(), &domain.ProjectMember{ProjectID: second, OrgID: org, UserID: user, Role: domain.ProjectRoleViewer})
+			_ = store.AddProjectMember(context.Background(), &domain.ProjectMember{ProjectID: second, OrgID: org, UserID: user, Role: domain.ProjectRoleViewer, AddedBy: user})
 		}()
 		wg.Wait()
 		if got := syncInt(t, store, `SELECT count(*) FROM project_members WHERE org_id = $1`, org); got != 0 {
@@ -263,7 +263,7 @@ func TestTwoSiblingDeletesRemoveTheMembers(t *testing.T) {
 	for round := 0; round < 25; round++ {
 		org := fmt.Sprintf("org-s%d", round)
 		first, second, user := twoDatabases(t, store, org)
-		if err := store.AddProjectMember(context.Background(), &domain.ProjectMember{ProjectID: first, OrgID: org, UserID: user, Role: domain.ProjectRoleViewer}); err != nil {
+		if err := store.AddProjectMember(context.Background(), &domain.ProjectMember{ProjectID: first, OrgID: org, UserID: user, Role: domain.ProjectRoleViewer, AddedBy: user}); err != nil {
 			t.Fatal(err)
 		}
 		var wg sync.WaitGroup
@@ -282,7 +282,7 @@ func TestDeleteDatabaseRefilesMembersToASibling(t *testing.T) {
 	store := testStore(t)
 	ctx := context.Background()
 	first, second, user := twoDatabases(t, store, "org-pr")
-	if err := store.AddProjectMember(ctx, &domain.ProjectMember{ProjectID: first, OrgID: "org-pr", UserID: user, Role: domain.ProjectRoleViewer}); err != nil {
+	if err := store.AddProjectMember(ctx, &domain.ProjectMember{ProjectID: first, OrgID: "org-pr", UserID: user, Role: domain.ProjectRoleViewer, AddedBy: user}); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.Delete(first); err != nil {

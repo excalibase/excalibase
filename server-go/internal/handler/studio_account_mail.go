@@ -118,8 +118,9 @@ func revokedCounts(undone *domain.StudioEmailRevert) []string {
 		{undone.StorageKeysRevoked, "storage key", "storage keys"},
 		{undone.DeployTokensRevoked, "site deploy token", "site deploy tokens"},
 		{len(undone.SDKKeys) - undone.SDKKeysNotRevoked, "SDK key", "SDK keys"},
-		{undone.InvitesDropped, "invite sent since the change was asked for", "invites sent since the change was asked for"},
-		{undone.MembersRemoved, "member who joined through such an invite", "members who joined through such invites"},
+		{undone.InvitesDropped, "invite sent from your account recently", "invites sent from your account recently"},
+		{undone.MembersRemoved, "member your account added recently", "members your account added recently"},
+		{undone.LogDrainsRemoved, "log drain set up recently", "log drains set up recently"},
 	}
 	var named []string
 	for _, kind := range kinds {
@@ -139,8 +140,8 @@ func notRevokedCount(undone *domain.StudioEmailRevert) string {
 	case 0:
 		return ""
 	case 1:
-		return "1 SDK key could not be revoked"
+		return "1 SDK key could not be revoked yet"
 	default:
-		return strconv.Itoa(undone.SDKKeysNotRevoked) + " SDK keys could not be revoked"
+		return strconv.Itoa(undone.SDKKeysNotRevoked) + " SDK keys could not be revoked yet"
 	}
 }

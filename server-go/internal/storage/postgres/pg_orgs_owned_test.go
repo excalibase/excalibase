@@ -78,7 +78,7 @@ func TestCreateOrgWithOwnerCountsOrgsTheUserCreatedAndLeft(t *testing.T) {
 	}
 	// The last owner cannot leave (EXC-555), so a second owner takes over first.
 	addInvitee(t, store, "next-owner")
-	if err := store.AddOrgMember(ctx, &domain.OrgMember{OrgID: "org-a", UserID: "next-owner", Role: domain.OrgRoleOwner}); err != nil {
+	if err := store.AddOrgMember(ctx, &domain.OrgMember{OrgID: "org-a", UserID: "next-owner", Role: domain.OrgRoleOwner, AddedBy: "next-owner"}); err != nil {
 		t.Fatalf("second owner: %v", err)
 	}
 	if err := store.RemoveOrgMember(ctx, storage.MemberChange{OrgID: "org-a", ActorID: userID, UserID: userID}); err != nil {
@@ -180,7 +180,7 @@ func TestEnsurePersonalOrgCreatesOneForAMemberOfAnotherOrg(t *testing.T) {
 	if err := store.CreateOrgWithOwner(ctx, ownedOrg("team", "team", userID, domain.Free), 1); err != nil {
 		t.Fatalf("CreateOrgWithOwner: %v", err)
 	}
-	if err := store.AddOrgMember(ctx, &domain.OrgMember{OrgID: "team", UserID: "member-user", Role: "developer"}); err != nil {
+	if err := store.AddOrgMember(ctx, &domain.OrgMember{OrgID: "team", UserID: "member-user", Role: "developer", AddedBy: "member-user"}); err != nil {
 		t.Fatalf("AddOrgMember: %v", err)
 	}
 	created, err := store.EnsurePersonalOrg(ctx, ownedOrg("personal", "member", "member-user", domain.Free))

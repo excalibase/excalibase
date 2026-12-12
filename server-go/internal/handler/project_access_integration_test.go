@@ -67,7 +67,7 @@ func e2eSeed(t *testing.T, store *pgstore.Store) {
 		if err := store.CreateOrg(ctx, &domain.Org{ID: o.id, Name: o.id, Slug: o.id, Tier: domain.Free, OwnerID: o.owner}); err != nil {
 			t.Fatalf("CreateOrg: %v", err)
 		}
-		if err := store.AddOrgMember(ctx, &domain.OrgMember{OrgID: o.id, UserID: o.member, Role: o.role}); err != nil {
+		if err := store.AddOrgMember(ctx, &domain.OrgMember{OrgID: o.id, UserID: o.member, Role: o.role, AddedBy: o.member}); err != nil {
 			t.Fatalf("AddOrgMember: %v", err)
 		}
 		if err := store.Create(&domain.DatabaseInstance{ProjectID: o.project, OrgID: o.id, OwnerID: o.owner, DBType: domain.PostgreSQL, Tier: domain.Free, Status: "ACTIVE"}); err != nil {

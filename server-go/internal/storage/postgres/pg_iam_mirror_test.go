@@ -23,7 +23,7 @@ func writerCases() []writerCase {
 		{"AddOrgMember", func(t *testing.T, store *Store, owner string) (string, string, []string) {
 			seedOrgWithOwner(t, store, "org-add", owner)
 			addInvitee(t, store, "u-add")
-			if err := store.AddOrgMember(ctx, &domain.OrgMember{OrgID: "org-add", UserID: "u-add", Role: domain.OrgRoleAdmin}); err != nil {
+			if err := store.AddOrgMember(ctx, &domain.OrgMember{OrgID: "org-add", UserID: "u-add", Role: domain.OrgRoleAdmin, AddedBy: "u-add"}); err != nil {
 				t.Fatal(err)
 			}
 			return "org-add", "u-add", []string{mirrorOf(adminPolicy)}
