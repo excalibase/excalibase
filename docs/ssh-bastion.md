@@ -63,6 +63,24 @@ that two active ids share is refused until a pull settles it. A snapshot
 replaces the whole list. Expired keys are refused at login even before the
 next pull.
 
+## Network
+
+With the flag on, provisioning fences every project namespace for the bastion
+(pods labelled `app=ssh-bastion` in the platform namespace):
+
+- `database-postgres-from-ssh-bastion` admits them to CNPG instance pods on 5432
+  and 10260 (the DocumentDB gateway);
+- `database-mysql-from-ssh-bastion` admits them to MOCO's mysqld pods on 3306;
+- `namespace-isolation` keeps admitting the rest of the platform namespace, but
+  not the bastion's pods, so the bastion reaches no other pod or port there.
+
+App pods are never selected. Namespaces made before the flag was turned on are
+narrowed by the boot backfill (allows first, then the isolation policy); a
+namespace with no isolation policy is left alone. With the flag off nothing
+changes. Turning it off later leaves those policies in place: with no bastion
+running they admit no pod, and they admit less than the flag-off fence does.
+The bastion's own egress policy (the chart) is the second layer.
+
 ## Known gaps
 
 - The control plane's internal listener is plain HTTP, so the host key and the

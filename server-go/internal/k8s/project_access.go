@@ -191,7 +191,7 @@ func (c *Client) BackfillProjectAccess(ctx context.Context) (BackfillReport, err
 		return BackfillReport{ListFailed: true}, err
 	}
 	c.gate.expect(names)
-	failures := bindAll(ctx, names, c.backfillBinder().bindProjectAccess, c.gate)
+	failures := bindAll(ctx, names, c.backfillBinder().prepareProjectNamespace, c.gate)
 	report := BackfillReport{Bound: len(names) - len(failures), Failed: len(failures), Duration: time.Since(started)}
 	errs := make([]error, 0, len(failures))
 	for _, name := range slices.Sorted(maps.Keys(failures)) {
@@ -388,7 +388,7 @@ func (c *Client) retryOne(ctx context.Context, namespace string) (retryOutcome, 
 	if !bindable {
 		return retryDone, nil
 	}
-	switch err := c.bindProjectAccess(ctx, namespace); {
+	switch err := c.prepareProjectNamespace(ctx, namespace); {
 	case err == nil:
 		return retryDone, nil
 	case errors.Is(err, ErrForeignProjectBinding):

@@ -1284,11 +1284,7 @@ func buildK8sClient(cfg config.AppConfig) k8s.KubeClient {
 		}
 		log.Fatalf("Failed to init K8s client: %v", err)
 	}
-	configured := k8sClient.WithProjectAccess(k8s.ProjectAccess{
-		ClusterRole:    cfg.ProjectNamespaceRole,
-		ServiceAccount: cfg.ProvisioningServiceAccount,
-		Namespace:      cfg.PodNamespace,
-	}).WithMySQL(cfg.MySQLInstalled())
+	configured := configureK8sClient(k8sClient, cfg)
 	startProjectAccessBackfill(configured, cfg.ProjectNamespaceRole, log.Printf)
 	return configured
 }
