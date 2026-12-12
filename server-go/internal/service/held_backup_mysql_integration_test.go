@@ -89,6 +89,11 @@ SELECT COUNT(*) FROM information_schema.events WHERE event_schema = 'restored';`
 	t.Run("a missing database stores nothing", func(t *testing.T) {
 		write(t, "no_such_database", DefaultHeldBackupMaxBytes).failedWithNoObject(t, "mysqldump")
 	})
+	t.Run("a server that is not writable stores nothing", func(t *testing.T) {
+		rootSQL(t, "", "SET GLOBAL super_read_only=ON")
+		defer rootSQL(t, "", "SET GLOBAL super_read_only=OFF")
+		write(t, "shop", DefaultHeldBackupMaxBytes).failedWithNoObject(t, "mysqldump")
+	})
 	t.Run("a dump over the cap stores nothing", func(t *testing.T) {
 		write(t, "shop", 4096).failedWithNoObject(t, "size cap")
 	})

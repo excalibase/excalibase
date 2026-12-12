@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -139,5 +142,51 @@ func TestAMySQLPodDumpWithNoClusterFails(t *testing.T) {
 	pods := &recordingPods{MockClient: k8s.NewMockClient()}
 	if err := NewPodDumpStreamer(pods).StreamDump(context.Background(), inst, []string{"x"}, io.Discard); err == nil || pods.pod != "" {
 		t.Fatalf("no cluster, no dump: %v in %q", err, pods.pod)
+	}
+}
+
+func TestAMySQLPodDumpWhereMOCOReportsNoPrimaryFails(t *testing.T) {
+	inst := heldMySQLInstance(domain.ModeK8s)
+	inst.Infra = domain.NewInfraNames(heldTestDatabase)
+	pods := &recordingPods{MockClient: k8s.NewMockClient()}
+	cluster := &unstructured.Unstructured{Object: map[string]interface{}{}}
+	cluster.SetName(k8s.MySQLClusterName(inst.Infra))
+	pods.CRDs[inst.Namespace+"/"+cluster.GetName()] = cluster
+	if err := NewPodDumpStreamer(pods).StreamDump(context.Background(), inst, []string{"x"}, io.Discard); err == nil || pods.pod != "" {
+		t.Fatalf("no reported primary, no dump: %v in %q", err, pods.pod)
+	}
+}
+
+// runHeldMySQLScript runs the real script with a fake mysql that answers the writable check with `readOnly`.
+func runHeldMySQLScript(t *testing.T, readOnly string) (stdout string, dumped bool, err error) {
+	t.Helper()
+	bin := t.TempDir()
+	marker := filepath.Join(bin, "dumped")
+	fakes := map[string]string{
+		"mysql":     "#!/bin/sh\necho \"" + readOnly + "\"\n",
+		"mysqldump": "#!/bin/sh\ntouch " + marker + "\necho dump\n",
+	}
+	for name, body := range fakes {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := exec.Command("bash", "-c", heldMySQLDumpScript, "bash", "MARK", "2", "--socket=/s", "-uroot", "--", "appdb")
+	cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"))
+	out, err := cmd.Output()
+	_, statErr := os.Stat(marker)
+	return string(out), statErr == nil, err
+}
+
+func TestTheHeldMySQLDumpScriptRefusesAServerThatIsNotWritable(t *testing.T) {
+	out, dumped, err := runHeldMySQLScript(t, "0")
+	if err != nil || !dumped || !strings.HasSuffix(out, "MARK") {
+		t.Fatalf("a writable primary dumps and prints the mark: %q dumped=%v %v", out, dumped, err)
+	}
+	for _, readOnly := range []string{"1", ""} {
+		out, dumped, err = runHeldMySQLScript(t, readOnly)
+		if err == nil || dumped || strings.Contains(out, "MARK") {
+			t.Fatalf("super_read_only %q must refuse before the dump and print no mark: %q dumped=%v %v", readOnly, out, dumped, err)
+		}
 	}
 }

@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"strconv"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
@@ -15,9 +16,13 @@ import (
 // pg_dump leaves out roles.
 const (
 	heldMySQLExtension = ".sql.gz"
-	// heldMySQLDumpScript prints the mark ($1) only after mysqldump and gzip both exit 0. bash, which the MOCO image
-	// both modes run carries, gives pipefail, so a mysqldump that fails is never hidden by a gzip that succeeds.
-	heldMySQLDumpScript = `set -o pipefail; mark=$1; shift; mysqldump "$@" | gzip -1 && printf '%s' "$mark"`
+	// heldMySQLDumpScript takes the mark ($1), the number of login arguments ($2), those login arguments and then the
+	// dump arguments. It refuses a server that is not writable (a replica is super_read_only) before dumping, and prints
+	// the mark only after mysqldump and gzip both exit 0. bash, which the MOCO image both modes run carries, gives
+	// pipefail, so a mysqldump that fails is never hidden by a gzip that succeeds.
+	heldMySQLDumpScript = `set -o pipefail; mark=$1; logins=$2; shift 2; ` +
+		`[ "$(mysql "${@:1:logins}" -NBe 'SELECT @@super_read_only')" = 0 ] || exit 1; ` +
+		`mysqldump "$@" | gzip -1 && printf '%s' "$mark"`
 )
 
 // heldFormat is how a database of one engine is dumped into its held backup.
@@ -54,7 +59,8 @@ func heldFormatOf(inst *domain.DatabaseInstance) (heldFormat, bool) {
 // heldMySQLDumpCommand dumps one database in one consistent read. The name comes after "--", so no name reads as an
 // option, and without --databases the dump names no database and restores into any.
 func heldMySQLDumpCommand(inst *domain.DatabaseInstance, mark string) []string {
-	cmd := append([]string{"bash", "-c", heldMySQLDumpScript, "bash", mark}, heldMySQLLogin(modeOf(inst))...)
+	login := heldMySQLLogin(modeOf(inst))
+	cmd := append([]string{"bash", "-c", heldMySQLDumpScript, "bash", mark, strconv.Itoa(len(login))}, login...)
 	return append(cmd, "--single-transaction", "--routines", "--triggers", "--events", "--hex-blob", "--no-tablespaces",
 		"--set-gtid-purged=OFF", "--max-allowed-packet=1073741824", "--", inst.DatabaseName)
 }
@@ -77,5 +83,9 @@ func (p *PodDumpStreamer) dumpHome(ctx context.Context, inst *domain.DatabaseIns
 	if err != nil {
 		return "", "", fmt.Errorf("read the MySQL cluster of %s: %w", inst.ProjectID, err)
 	}
-	return k8s.MySQLPrimaryPod(cluster), provisioner.MOCOMySQLContainer, nil
+	primary, err := k8s.MySQLPrimaryPodStrict(cluster)
+	if err != nil {
+		return "", "", fmt.Errorf("find the MySQL primary of %s: %w", inst.ProjectID, err)
+	}
+	return primary, provisioner.MOCOMySQLContainer, nil
 }
