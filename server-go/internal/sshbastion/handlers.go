@@ -14,6 +14,7 @@ const (
 	// and someone else's project look the same.
 	msgProhibited    = "administratively prohibited"
 	msgConnectFailed = "connect failed"
+	msgChannelCap    = "too many open channels"
 )
 
 type channelHandler func(s *Server, ctx context.Context, id identity, clientIP string, nc ssh.NewChannel)
