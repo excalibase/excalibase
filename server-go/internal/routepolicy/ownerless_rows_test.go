@@ -65,6 +65,10 @@ var ownerlessSessionRoutes = map[string]string{
 	"DELETE /api/auth/email-change":          "drops the caller's own open change (EXC-988)",
 	"POST /api/auth/email-change/confirm":    "confirms the caller's own change; the store binds the token to the caller (EXC-988)",
 	"GET /api/auth/email-change/undone":      "the access changes the caller's own last undo listed (EXC-988)",
+	"POST /api/auth/mfa/recovery-codes":      "the caller replaces their own recovery codes with the password and an app code (EXC-990)",
+	"GET /api/auth/sessions/":                "lists the caller's own browser sessions; the store scopes it to the caller (EXC-990)",
+	"DELETE /api/auth/sessions/{sessionId}":  "ends one of the caller's own sessions; the statement is scoped to the caller (EXC-990)",
+	"POST /api/auth/sessions/revoke-others":  "ends the caller's own other sessions; the statement is scoped to the caller (EXC-990)",
 
 	"GET /api/admin/triage/queue":                "refused to anyone but the triage agent's token (triage:read) by RequireCapability",
 	"GET /api/admin/triage/reviews/{id}/context": "refused to anyone but the triage agent's token (triage:read) by RequireCapability",

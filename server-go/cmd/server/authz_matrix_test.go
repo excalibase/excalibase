@@ -67,6 +67,8 @@ type fakePlatform struct {
 	*fakestore.Tokens
 	serviceKeys map[string]*domain.ServiceAccountKey
 	accounts    fakeAccounts
+	// noSecondStep names the accounts without two-step sign-in on; every other account has it (EXC-990).
+	noSecondStep map[string]bool
 }
 
 // FindServiceAccountKeyByID makes the fake platform an auth.ServiceAccountKeyLookup.

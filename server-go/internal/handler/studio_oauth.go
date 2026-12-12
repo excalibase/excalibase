@@ -192,7 +192,7 @@ func (h *StudioOAuthHandler) Callback(w http.ResponseWriter, r *http.Request) {
 	} else if inviteHash != "" {
 		h.joinExisting(r.Context(), user, inviteHash, outcome)
 	}
-	if _, _, err := h.auth.startSession(r.Context(), w, user, "oauth-"+provider); err != nil {
+	if _, _, err := h.auth.startSession(r, w, user, "oauth-"+provider); err != nil {
 		log.Printf("ERROR: studio sign-in session for %s: %v", user.ID, err)
 		h.refuse(w, r, origin, reasonFailed)
 		return

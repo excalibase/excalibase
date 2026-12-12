@@ -202,7 +202,7 @@ func (h *StudioAccountHandler) ChangePassword(w http.ResponseWriter, r *http.Req
 // startFreshSession gives this browser a new session after every old one was
 // ended, so a copy of the cookie the change was made from is worth nothing.
 func (h *StudioAccountHandler) startFreshSession(w http.ResponseWriter, r *http.Request, user *domain.User, answer map[string]any) {
-	raw, expiry, err := h.auth.startSession(r.Context(), w, user, sessionNameLogin)
+	raw, expiry, err := h.auth.startSession(r, w, user, sessionNameLogin)
 	if err != nil {
 		log.Printf("ERROR: new session for %s after an account change: %v", safeLog(user.ID), err)
 		clearSessionCookie(w)
