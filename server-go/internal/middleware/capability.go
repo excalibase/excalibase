@@ -96,6 +96,9 @@ func RequiredCapability(method, rawPath string) (auth.Capability, bool) {
 	if cleaned == sshKeysRoute {
 		return SSHBastionKeysReadCapability(), true
 	}
+	if cleaned == sshDenyListRoute {
+		return SSHBastionDenyListReadCapability(), true
+	}
 	if secret, ok := strings.CutPrefix(cleaned, vaultSecretPrefix); ok {
 		if secret == "" {
 			return auth.Capability{}, false

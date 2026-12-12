@@ -171,16 +171,17 @@ type rig struct {
 	svc     *Service
 	decider *decider
 	store   *memStore
+	edge    *memEdgeStore
 }
 
 func newRig(t *testing.T, cfg Config) *rig {
 	t.Helper()
-	d, store := newDecider(), newMemStore()
-	svc, err := NewService(d, d, ratelimit.NewMemory(), store, cfg)
+	d, store, edge := newDecider(), newMemStore(), newMemEdgeStore()
+	svc, err := NewService(d, d, ratelimit.NewMemory(), store, newGuard(t, edge), cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &rig{svc: svc, decider: d, store: store}
+	return &rig{svc: svc, decider: d, store: store, edge: edge}
 }
 
 func openReq(keyID, projectID string) service.SSHAuthorizeRequest {

@@ -114,7 +114,7 @@ func TestEarlyDropProbabilityGrowsFromStartToCap(t *testing.T) {
 
 // The defaults are the plan's (EXC-966 section 3.7).
 func TestLimitDefaultsAreThePlans(t *testing.T) {
-	s, err := New(Config{HostKey: newHostKey(t), Keys: newFakeKeys(), Authorizer: allowAll(), Dialer: &fakeDialer{}, Reports: &fakeSink{}})
+	s, err := New(Config{HostKey: newHostKey(t), Keys: newFakeKeys(), Authorizer: allowAll(), Dialer: &fakeDialer{}, Reports: &fakeSink{}, DenyList: &fakeDeny{}, Events: &fakeEvents{}, Rechecker: &fakeRecheck{}})
 	if err != nil {
 		t.Fatal(err)
 	}

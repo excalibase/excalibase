@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"log"
+	"os"
 	"sync"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
@@ -29,9 +30,10 @@ type sshBastionStores interface {
 // sshBastionParts is the bastion's handler and the service behind it, whose
 // counted refusals a background loop writes.
 type sshBastionParts struct {
-	handler *handler.SSHBastionHandler
-	keys    *handler.SSHBastionKeysHandler
-	service *sshtunnel.Service
+	handler  *handler.SSHBastionHandler
+	keys     *handler.SSHBastionKeysHandler
+	denyList *handler.SSHBastionDenyListHandler
+	service  *sshtunnel.Service
 }
 
 // newSSHBastion answers the SSH bastion (EXC-966) from the platform database:
@@ -51,13 +53,31 @@ func newSSHBastion(cfg config.AppConfig, sqlStore storage.PlatformStore, instanc
 		log.Printf("ERROR: ssh bastion: %v", err)
 		return sshBastionParts{}
 	}
-	svc, err := sshtunnel.NewService(authorizer, facts, counter, sshtunnel.NewPostgresStore(stores.DB()), sshtunnel.DefaultConfig())
+	edge := sshtunnel.NewPostgresEdgeStore(stores.DB())
+	guard, err := newSSHEdgeGuard(edge)
+	if err != nil {
+		log.Printf("ERROR: ssh bastion: %v", err)
+		return sshBastionParts{}
+	}
+	svc, err := sshtunnel.NewService(authorizer, facts, counter, sshtunnel.NewPostgresStore(stores.DB()), guard, sshtunnel.DefaultConfig())
 	if err != nil {
 		log.Printf("ERROR: ssh bastion: %v", err)
 		return sshBastionParts{}
 	}
 	keys := handler.NewSSHBastionKeysHandler(sshkeys.NewPostgresStore(stores.DB(), domain.DefaultSSHKeyLimits()))
-	return sshBastionParts{handler: handler.NewSSHBastionHandler(svc), keys: keys, service: svc}
+	return sshBastionParts{handler: handler.NewSSHBastionHandler(svc), keys: keys,
+		denyList: handler.NewSSHBastionDenyListHandler(edge), service: svc}
+}
+
+// newSSHEdgeGuard bans source addresses from the bastion's port after failed
+// logins, sparing SSH_BASTION_NEVER_BAN; a list it cannot read leaves the
+// bastion unwired rather than banning without it.
+func newSSHEdgeGuard(edge sshtunnel.EdgeStore) (*sshtunnel.EdgeGuard, error) {
+	rules, err := config.SSHBastionEdgeBanRules(os.Getenv)
+	if err != nil {
+		return nil, err
+	}
+	return sshtunnel.NewEdgeGuard(edge, rules)
 }
 
 // mountSSHBastionRoutes serves the bastion's calls while sshbastion is on, to
@@ -73,6 +93,9 @@ func mountSSHBastionRoutes(r chi.Router, d *handlerDeps) {
 		d.sshBastion.handler.Routes(r)
 		if d.sshBastion.keys != nil {
 			d.sshBastion.keys.Routes(r)
+		}
+		if d.sshBastion.denyList != nil {
+			d.sshBastion.denyList.Routes(r)
 		}
 	})
 }

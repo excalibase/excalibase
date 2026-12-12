@@ -65,6 +65,9 @@ const (
 	// OutcomePreAuthRefused is a connection the bastion dropped before any
 	// key was tried: over a per-address or global cap, or too slow.
 	OutcomePreAuthRefused = "preauth_refused"
+	// OutcomeKeyChurn is a key the bastion suspended for opening and closing
+	// forwards too fast: that key only, never its user.
+	OutcomeKeyChurn = "key_churn"
 )
 
 // AuthEvent is a count of one outcome from one address in one minute. The key

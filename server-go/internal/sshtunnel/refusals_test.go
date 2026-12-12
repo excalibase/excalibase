@@ -28,7 +28,7 @@ func TestOpen_ARefusalIsAnsweredWithoutWaitingOnTheStore(t *testing.T) {
 	d := newDecider()
 	store := stuckStore{memStore: newMemStore(), release: make(chan struct{})}
 	defer close(store.release)
-	svc, err := NewService(d, d, ratelimit.NewMemory(), store, roomy())
+	svc, err := NewService(d, d, ratelimit.NewMemory(), store, newGuard(t, newMemEdgeStore()), roomy())
 	if err != nil {
 		t.Fatal(err)
 	}
