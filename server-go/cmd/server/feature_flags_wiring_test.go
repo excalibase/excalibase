@@ -254,6 +254,8 @@ var darkWork = map[features.Feature]string{
 	features.StudioV2: "TestConfig_ReportsEveryFeature",
 	// A flag with no route of its own: it decides whether a container may hold a second database (EXC-946).
 	features.MultiDatabase: "TestBootTakesMultiDatabaseOnEveryHost",
+	// No route: off, nothing is built and no disk lease is taken (cmd/server).
+	features.ServerlessWarmPool: "TestWarmPool_FlagOffBuildsNothing",
 	// The tunnel connector template answers as an unknown id while it is off (internal/service).
 	features.TunnelTemplate: "TestTunnelTemplate_HiddenAndRefusedWhileItsFlagIsOff",
 }

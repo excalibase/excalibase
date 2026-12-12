@@ -175,6 +175,9 @@ env:
   # a request must pass both (EXC-979, EXC-444). A refusal is final, a store that is down is a 503. Off until "true",
   # and only after the shadow check has shown no mismatch for seven days; turning it off takes a restart and then restores today's answers.
   FEATURE_IAMENFORCE: "false"
+  # Keep sleeping serverless databases warm: their own CNPG pod fenced on the server holding the disk, so a wake
+  # starts Postgres in about 0.3 s instead of creating a pod (EXC-994). Kubernetes only. Off until "true".
+  FEATURE_SERVERLESSWARMPOOL: "false"
   # POST /api/provision/{id}/retry: a failed, fully rolled-back project builds its database again under
   # its own id and namespace (EXC-762); off until "true", and the route answers 404 while off.
   FEATURE_FAILEDRETRY: "false"
