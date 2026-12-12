@@ -124,6 +124,7 @@ func studioOnly(studioURL, projectID string) map[string]string {
 		"personalAccessTokens": "Studio → Access tokens: " + base + "/account/tokens",
 		"secretKeys":           "Studio → API keys: " + project + "/api-keys (only publishable keys are made through MCP)",
 		"functionSecrets":      "Studio → Edge Functions → Secrets: " + project + "/edge-functions (keeps the value out of the conversation)",
+		"sharedVariables":      "Studio → Settings → Shared variables: " + project + "/settings (keeps the value out of the conversation)",
 		"endUsers":             "Studio → Auth Users: " + project + "/auth/users",
 		"signInSettings":       "Sign-in providers and email verification are set by the project's admins, never through MCP.",
 		"projectLifecycle":     "Creating or deleting projects, members, plans, backups and credentials: Studio → Settings: " + project + "/settings",

@@ -13,12 +13,12 @@ import (
 // list on purpose: the endpoint is built for coding, and every addition is a
 // decision about what an AI tool may do with a person's credential.
 var offeredTools = []string{
-	"abort_deploy", "add_app_domain", "add_cors_origin", "add_site_domain", "apply_migration", "check_schema_change", "check_site_domain", "connect_site_repo", "create_app", "create_publishable_key", "create_storage_bucket", "create_site", "delete_app", "delete_function", "delete_function_secret",
+	"abort_deploy", "add_app_domain", "add_cors_origin", "add_site_domain", "apply_migration", "check_schema_change", "check_site_domain", "connect_site_repo", "create_app", "create_publishable_key", "create_storage_bucket", "create_site", "delete_app", "delete_function", "delete_function_secret", "delete_shared_variable",
 	"delete_site", "deploy_app", "deploy_function", "deploy_site", "describe_table", "disconnect_app_repo", "disconnect_site_repo", "execute_sql", "generate_typescript_types", "get_auth_settings", "get_ci_snippet",
 	"get_database_info", "get_db_endpoint", "get_deploy_status", "get_dockerfile_template", "get_graphql_schema", "get_logs", "get_metrics", "get_project_info",
 	"list_alerts", "list_app_domains", "list_apps", "list_cors_origins", "list_function_secrets", "list_functions", "list_migrations", "list_permissions", "list_projects",
-	"list_site_build_secrets", "list_site_builds", "list_site_deploys", "list_site_domains", "list_sites", "list_templates", "list_storage_buckets", "list_storage_objects", "list_tables", "rebuild_site", "redeploy_app", "remove_app_domain", "remove_cors_origin", "remove_site_domain", "revoke_publishable_key", "rollback_site", "set_app_secret", "set_db_function_permission", "set_function_outbound_hosts",
-	"get_advisors", "get_request_metrics", "get_slow_queries", "set_bucket_access", "set_function_secret", "set_permission", "set_realtime", "test_api_request", "test_auth_flow", "track_db_function", "update_app", "verify_app_domain",
+	"list_shared_variables", "list_site_build_secrets", "list_site_builds", "list_site_deploys", "list_site_domains", "list_sites", "list_templates", "list_storage_buckets", "list_storage_objects", "list_tables", "rebuild_site", "redeploy_app", "remove_app_domain", "remove_cors_origin", "remove_site_domain", "revoke_publishable_key", "rollback_site", "set_app_secret", "set_db_function_permission", "set_function_outbound_hosts",
+	"get_advisors", "get_request_metrics", "get_slow_queries", "set_bucket_access", "set_function_secret", "set_permission", "set_shared_variable", "set_realtime", "test_api_request", "test_auth_flow", "track_db_function", "update_app", "verify_app_domain",
 }
 
 // allowedRoutes is every route a tool may call. Anything else is refused by
@@ -121,6 +121,9 @@ var allowedRoutes = []*regexp.Regexp{
 	// The allowlist is read whole and edited one origin at a time; the
 	// wildcard is never set through MCP.
 	regexp.MustCompile(`^GET /api/projects/[^/]+/cors/$`),
+	// Shared variables: names are read (the tool drops any value); a value is written and never read back (EXC-868).
+	regexp.MustCompile(`^GET /api/projects/[^/]+/shared-variables/$`),
+	regexp.MustCompile(`^(PUT|DELETE) /api/projects/[^/]+/shared-variables/[^/]+$`),
 	regexp.MustCompile(`^(POST|DELETE) /api/projects/[^/]+/cors/origins(\?.*)?$`),
 	regexp.MustCompile(`^(GET|PUT) /api/projects/[^/]+/db-endpoint/allowed-sources/$`),
 	// Blocked addresses are read here; placing and lifting one stays in Studio (EXC-923).

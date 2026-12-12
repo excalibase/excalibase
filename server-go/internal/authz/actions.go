@@ -30,17 +30,20 @@ const (
 
 // A project as a whole.
 const (
-	ProjectCancelDeletion        Action = "project:CancelDeletion"
-	ProjectCreate                Action = "project:Create"
-	ProjectDelete                Action = "project:Delete"
-	ProjectEstimate              Action = "project:Estimate"
-	ProjectGet                   Action = "project:Get"
-	ProjectGetAccess             Action = "project:GetAccess"
-	ProjectList                  Action = "project:List"
-	ProjectListAiActivity        Action = "project:ListAiActivity"
-	ProjectRevokeAiToken         Action = "project:RevokeAiToken"
-	ProjectRevokeMemberAiToken   Action = "project:RevokeMemberAiToken"
-	ProjectSetDeletionProtection Action = "project:SetDeletionProtection"
+	ProjectCancelDeletion           Action = "project:CancelDeletion"
+	ProjectCreate                   Action = "project:Create"
+	ProjectDelete                   Action = "project:Delete"
+	ProjectEstimate                 Action = "project:Estimate"
+	ProjectGet                      Action = "project:Get"
+	ProjectGetAccess                Action = "project:GetAccess"
+	ProjectList                     Action = "project:List"
+	ProjectGetSharedVariables       Action = "project:GetSharedVariables"
+	ProjectListAiActivity           Action = "project:ListAiActivity"
+	ProjectReadSharedVariableValues Action = "project:ReadSharedVariableValues"
+	ProjectRevokeAiToken            Action = "project:RevokeAiToken"
+	ProjectRevokeMemberAiToken      Action = "project:RevokeMemberAiToken"
+	ProjectSetDeletionProtection    Action = "project:SetDeletionProtection"
+	ProjectUpdateSharedVariables    Action = "project:UpdateSharedVariables"
 )
 
 // A project's database: its lifecycle, credentials, endpoint and API settings.

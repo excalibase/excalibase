@@ -25,6 +25,10 @@ func (stubResolver) ResolveSecret(string, apphost.SecretRef) (string, error) {
 	return "sk_live_secret", nil
 }
 
+func (stubResolver) ResolveShared(string, string) (string, error) {
+	return "", apphost.ErrSharedVariableUnknown
+}
+
 func literal(value string) *string { return &value }
 
 func testApp() *apphost.App {

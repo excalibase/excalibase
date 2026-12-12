@@ -214,3 +214,27 @@ func TestIAMEnforcement_RefusalBodiesNameNothing(t *testing.T) {
 		t.Errorf("%d %q", code, body)
 	}
 }
+
+// A custom deny of project:UpdateSharedVariables refuses a Developer's write to the shared variables of that
+// project, whatever the role allows, and leaves an admin through to the same route.
+func TestIAMEnforcement_ADenyOfUpdateSharedVariablesRefusesADeveloper(t *testing.T) {
+	silenceRecovererStacks(t)
+	source := newEnforceSource()
+	source.extra = func(orgID, userID string) []iam.Attachment {
+		if orgID != matrixOrgA || userID != matrixDevID {
+			return nil
+		}
+		return []iam.Attachment{{CustomID: "no-shared-writes", Version: 1, DenyBearing: true, Scope: iam.ScopeAll}}
+	}
+	source.documents = map[string][]byte{"no-shared-writes": enforceDenyDocument(t, authz.ProjectUpdateSharedVariables, "project/"+matrixContainerA+"/*")}
+	enforced, principals, _ := enforcedMatrix(t, source, iamOn())
+	path := concreteRequestPath("/api/projects/{projectId}/shared-variables/{name}")
+	for _, method := range []string{http.MethodPut, http.MethodDelete} {
+		if code, body := enforced.request(method, path, principalNamed(t, principals, "orgDeveloper").token); code != http.StatusForbidden {
+			t.Errorf("%s as the denied developer: %d %q, want 403", method, code, body)
+		}
+		if code, _ := enforced.request(method, path, principalNamed(t, principals, "orgAdmin").token); code == http.StatusForbidden {
+			t.Errorf("%s as the admin: a deny held by the developer refused them", method)
+		}
+	}
+}

@@ -29,6 +29,10 @@ func (staticResolver) ResolveSecret(string, apphost.SecretRef) (string, error) {
 	return liveSecretValue, nil
 }
 
+func (staticResolver) ResolveShared(string, string) (string, error) {
+	return "", apphost.ErrSharedVariableUnknown
+}
+
 // Run with: go test ./internal/k8s/ -tags=live -run TestK3sAppEnvSecret -v -timeout 30m
 func TestK3sAppEnvSecret(t *testing.T) {
 	g := startGVisorK3s(t, gvisorPlatformSystrap)

@@ -13,6 +13,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
+	"github.com/excalibase/provisioning-poc/internal/sharedvars"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/excalibase/provisioning-poc/internal/vaultclient"
 	"github.com/excalibase/provisioning-poc/pkg/vault"
@@ -208,4 +209,23 @@ func (r *AppEnvResolver) ResolveSecret(projectID string, ref apphost.SecretRef) 
 		return "", errors.New("no value is stored")
 	}
 	return record[ref.Key], nil
+}
+
+// ResolveShared reads one of the project's shared variables, for a ${{ shared.NAME }} in an app's
+// variable. The vault path is built from the project id alone, so an app reaches only its own
+// project's variables. A name with no variable is apphost.ErrSharedVariableUnknown; a vault that
+// fails is a different error, so a deploy says which.
+func (r *AppEnvResolver) ResolveShared(projectID, name string) (string, error) {
+	if r.vault == nil {
+		return "", errNoVault
+	}
+	value, err := sharedvars.NewReader(r.vault).Get(projectID, name)
+	switch {
+	case errors.Is(err, sharedvars.ErrNotFound):
+		return "", apphost.ErrSharedVariableUnknown
+	case err != nil:
+		log.Printf("app env: read shared variable %q of project %s: %v", name, projectID, err)
+		return "", errors.New("could not read the project's shared variables")
+	}
+	return value, nil
 }

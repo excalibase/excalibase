@@ -155,6 +155,18 @@ func mountProjectScopedRoutes(r *chi.Mux, cfg config.AppConfig, sqlStore storage
 				d.appNetworkHandler.Routes(r)
 			})
 		}
+		// Shared variables (EXC-868): any member lists the names; a value is read and written by a
+		// Developer or above, which the handler and the route table's rows enforce.
+		if d.sharedVariablesHandler != nil {
+			r.Route("/api/projects/{projectId}/shared-variables", func(r chi.Router) {
+				r.Use(custommw.TenantContext)
+				r.Use(auth.RequireAuth)
+				r.Use(projectAccess(store, sqlStore, d)...)
+				r.Use(custommw.RequireProjectRoleForWrites(domain.OrgRoleDeveloper, store, sqlStore))
+				r.Use(d.activity)
+				d.sharedVariablesHandler.Routes(r)
+			})
+		}
 		// Templates (EXC-526): any member reads them; deploy is Developer+, and
 		// the handler asks for Admin+ when the deploy opens the private network.
 		r.Route("/api/projects/{projectId}/app-templates", func(r chi.Router) {

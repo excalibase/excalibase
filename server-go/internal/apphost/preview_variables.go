@@ -23,7 +23,7 @@ const (
 var (
 	// ErrPreviewVariableNotShareable is a parent variable that must not reach a preview: a reference, which
 	// points at the project's own database.
-	ErrPreviewVariableNotShareable = errors.New("that variable points at the project's database and is never shared with a preview")
+	ErrPreviewVariableNotShareable = errors.New("that variable points at the project's database or its shared variables and is never shared with a preview")
 	// ErrPreviewParentVariableMissing is a shared name the parent no longer has.
 	ErrPreviewParentVariableMissing = errors.New("the app has no such variable to share")
 )
@@ -77,6 +77,9 @@ func validateOwnPreviewVariable(variable PreviewVariable) error {
 	case KindLiteral:
 		if variable.Value == nil || len(*variable.Value) > MaxPreviewValueBytes {
 			return fmt.Errorf("preview variable %q needs a value of at most %d bytes", variable.Name, MaxPreviewValueBytes)
+		}
+		if HasSharedRef(*variable.Value) {
+			return notShareable(variable.Name)
 		}
 	case KindSecret:
 		if variable.Value != nil {
@@ -146,6 +149,9 @@ func previewEntry(parent *App, variable PreviewVariable) (EnvVar, SecretRef, err
 		value := ""
 		if held.Value != nil {
 			value = *held.Value
+		}
+		if HasSharedRef(value) {
+			return EnvVar{}, SecretRef{}, notShareable(variable.Name)
 		}
 		return EnvVar{Name: held.Name, Kind: KindLiteral, Value: str(value)}, SecretRef{}, nil
 	case KindSecret:

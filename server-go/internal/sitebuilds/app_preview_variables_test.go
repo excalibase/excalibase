@@ -233,3 +233,20 @@ func TestSetAppPreviewVariables_OnlyAnOwnSecretLeavesTheVaultWhenItGoes(t *testi
 		t.Fatalf("a literal or shared variable led to vault deletes: %v", vault.deleted)
 	}
 }
+
+func TestSetAppPreviewVariables_RefusesAValueThatNamesASharedVariable(t *testing.T) {
+	bed, vault := variablesBed(t)
+	for name, input := range map[string]PreviewVariableInput{
+		"literal": {Name: "DB", From: apphost.PreviewFromOwn, Kind: apphost.KindLiteral, Value: text("p=${{ shared.DB_PASS }}")},
+		"secret":  {Name: "KEY", From: apphost.PreviewFromOwn, Kind: apphost.KindSecret, Value: text("${{shared.STRIPE_KEY}}")},
+	} {
+		_, err := bed.service.SetAppPreviewVariables(context.Background(), testProject, testApp, []PreviewVariableInput{input})
+		var invalid *InputError
+		if !errors.As(err, &invalid) {
+			t.Errorf("%s: err = %v, want an input error", name, err)
+		}
+	}
+	if len(vault.values) != 0 {
+		t.Errorf("a refused set left values in the vault: %v", vault.values)
+	}
+}

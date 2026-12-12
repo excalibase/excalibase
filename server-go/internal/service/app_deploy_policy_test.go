@@ -3,9 +3,12 @@ package service
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	corev1 "k8s.io/api/core/v1"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
@@ -175,6 +178,10 @@ func (secretResolver) ResolveReference(string, apphost.ResolvedReference) (strin
 }
 func (secretResolver) ResolveSecret(string, apphost.SecretRef) (string, error) {
 	return "one-off-marker", nil
+}
+
+func (secretResolver) ResolveShared(string, string) (string, error) {
+	return "", apphost.ErrSharedVariableUnknown
 }
 
 func ptr[T any](value T) *T { return &value }
@@ -446,5 +453,19 @@ func TestResume_APreDeployRunPastItsLimitIsFailedAsInterrupted(t *testing.T) {
 	}
 	if callIndex(kube.Calls, "ApplyAppWorkload:") >= 0 {
 		t.Error("nothing is switched")
+	}
+}
+
+func TestSecretValuesIncludeEachResolvedSharedValue(t *testing.T) {
+	workload := &k8s.AppWorkload{
+		EnvSecret:    &corev1.Secret{Data: map[string][]byte{"URL": []byte("postgres://u:p4ss@h/db")}},
+		SharedValues: []string{"p4ss"},
+	}
+	got := secretValues(workload)
+	if !slices.Contains(got, "p4ss") || !slices.Contains(got, "postgres://u:p4ss@h/db") {
+		t.Fatalf("secretValues = %v, want the whole value and the bare shared one", got)
+	}
+	if got := secretValues(&k8s.AppWorkload{SharedValues: []string{"p4ss"}}); !slices.Contains(got, "p4ss") {
+		t.Fatalf("shared values are scrubbed even when the workload carries no env Secret: %v", got)
 	}
 }
