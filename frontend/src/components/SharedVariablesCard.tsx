@@ -11,7 +11,7 @@ import { serverErrorMessage } from '../utils/serverError';
 import { Button } from './Button';
 
 const REFERENCE = '${{ shared.NAME }}';
-const VALID_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const VALID_NAME = /^[A-Za-z_]\w*$/;
 const MASK = '••••••••';
 
 interface VariableRowProps {
