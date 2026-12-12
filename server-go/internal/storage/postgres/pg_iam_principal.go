@@ -154,9 +154,6 @@ func applyPrincipalChange(ctx context.Context, tx *sql.Tx, change principalChang
 	if err := writeAccess(ctx, tx, change.who, have, want); err != nil {
 		return err
 	}
-	if !want.holdsAnything() {
-		return nil
-	}
 	return recordAccessChange(ctx, tx, change.who, have.access)
 }
 

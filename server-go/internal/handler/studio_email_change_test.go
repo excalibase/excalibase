@@ -35,6 +35,8 @@ type memEmailChanges struct {
 	took domain.StudioEmailRevert
 	// tokens is where the store ends sessions and access tokens in its commit.
 	tokens auth.CredentialTokens
+	// reviews are the undo reviews the store holds, by account.
+	reviews map[string]*domain.StudioEmailUndoReview
 }
 
 type memEmailChange struct {
@@ -160,6 +162,12 @@ func (m *memEmailChanges) RevertStudioEmailChange(_ context.Context, revertHash,
 		return &undone, nil
 	}
 	return nil, storage.ErrStudioEmailChangeInvalid
+}
+
+func (m *memEmailChanges) UndoneStudioEmailChange(_ context.Context, userID string, _ time.Time) (*domain.StudioEmailUndoReview, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.reviews[userID], nil
 }
 
 func (f *accountFixture) emailChangeBody(newEmail, code string) string {

@@ -3,7 +3,6 @@
 package postgres
 
 import (
-	"context"
 	"errors"
 	"testing"
 	"time"
@@ -18,13 +17,13 @@ const grantsOrg = "org-a"
 func (p emailChangeProbe) people(ids ...string) {
 	p.t.Helper()
 	for _, id := range ids {
-		p.must(p.store.CreateUser(credgen.Unchecked(context.Background()), &domain.User{ID: id, Username: id, Email: id + "@example.test", PasswordHash: "x", Role: "user", Active: true}))
+		p.must(p.store.CreateUser(credgen.Unchecked(uncheckedCtx()), &domain.User{ID: id, Username: id, Email: id + "@example.test", PasswordHash: "x", Role: "user", Active: true}))
 	}
 }
 
 func (p emailChangeProbe) addMember(orgID, userID, role, by string) {
 	p.t.Helper()
-	p.must(p.store.AddOrgMember(credgen.Unchecked(context.Background()), &domain.OrgMember{OrgID: orgID, UserID: userID, Role: role, AddedBy: by}))
+	p.must(p.store.AddOrgMember(credgen.Unchecked(uncheckedCtx()), &domain.OrgMember{OrgID: orgID, UserID: userID, Role: role, AddedBy: by}))
 }
 
 func (p emailChangeProbe) roleIn(orgID, userID string) string {
@@ -53,23 +52,34 @@ func (p emailChangeProbe) backdate(userID string, at time.Time) {
 func (p emailChangeProbe) moveAddress(userID string) {
 	p.t.Helper()
 	p.ask(userID, userID+"-moved@example.test", "hash-"+userID)
-	_, err := p.store.ConfirmStudioEmailChange(credgen.Unchecked(context.Background()), userID, "hash-"+userID, "revert-"+userID, p.now)
+	_, err := p.store.ConfirmStudioEmailChange(credgen.Unchecked(uncheckedCtx()), userID, "hash-"+userID, "revert-"+userID, p.now)
 	p.must(err)
 }
 
 func (p emailChangeProbe) undo(userID string) *domain.StudioEmailRevert {
 	p.t.Helper()
-	undone, err := p.store.RevertStudioEmailChange(credgen.Unchecked(context.Background()), "revert-"+userID, "unusable", p.now.Add(time.Hour))
+	undone, err := p.store.RevertStudioEmailChange(credgen.Unchecked(uncheckedCtx()), "revert-"+userID, "unusable", p.now.Add(time.Hour))
 	p.must(err)
 	return undone
 }
 
-// Every way the mover can give someone a membership or more access, without an
-// invite, is taken back by the undo; what others granted, and what the account
-// granted before the cut-off, stays.
-func TestUndo_TakesBackMembersAndGrantsTheMoverGaveDirectly(t *testing.T) {
+// listed counts the undo's listed changes of kind whose subject is subject.
+func listed(undone []domain.AccessChangeListed, kind, subject string) int {
+	found := 0
+	for _, change := range undone {
+		if change.Kind == kind && change.Subject == subject {
+			found++
+		}
+	}
+	return found
+}
+
+// The undo removes the members the mover added directly; every other access change the
+// mover made stays as it is and is listed for the owner. What others granted, and what
+// the account granted before the cut-off, is neither touched nor listed.
+func TestUndo_RemovesMembersTheMoverAddedAndListsTheRest(t *testing.T) {
 	p := newEmailChangeProbe(t)
-	ctx := credgen.Unchecked(context.Background())
+	ctx := credgen.Unchecked(uncheckedCtx())
 	p.people("partner", "added", "promoted", "attached", "earlier", "by-other")
 	seedOrgWithOwner(t, p.store, grantsOrg, "mail-a")
 	p.addMember(grantsOrg, "mail-b", domain.OrgRoleAdmin, "mail-a")
@@ -78,7 +88,7 @@ func TestUndo_TakesBackMembersAndGrantsTheMoverGaveDirectly(t *testing.T) {
 	p.addMember(grantsOrg, "attached", domain.OrgRoleViewer, "mail-a")
 	p.addMember(grantsOrg, "earlier", domain.OrgRoleViewer, "mail-a")
 	for _, id := range []string{"mail-b", "partner", "promoted", "attached", "earlier"} {
-		p.backdate(id, p.now.Add(-time.Hour))
+		p.backdate(id, p.now.Add(-time.Hour-domain.StudioSessionTTL))
 	}
 
 	p.moveAddress("mail-a")
@@ -91,79 +101,111 @@ func TestUndo_TakesBackMembersAndGrantsTheMoverGaveDirectly(t *testing.T) {
 	p.must(p.store.UpdateOrgMemberRole(ctx, storage.MemberChange{OrgID: grantsOrg, ActorID: "mail-b", UserID: "earlier"}, domain.OrgRoleDeveloper))
 
 	undone := p.undo("mail-a")
-	if p.member(grantsOrg, "added") {
-		t.Fatal("a member the mover added directly stayed in after the undo")
+	if p.member(grantsOrg, "added") || undone.MembersRemoved != 1 {
+		t.Fatalf("a member the mover added directly stayed in after the undo: removed %d", undone.MembersRemoved)
 	}
-	if role := p.roleIn(grantsOrg, "promoted"); role != domain.OrgRoleViewer {
-		t.Fatalf("a member the mover promoted through IAM kept role %q", role)
+	if p.roleIn(grantsOrg, "promoted") != domain.OrgRoleAdmin || p.roleIn(grantsOrg, "partner") != domain.OrgRoleAdmin || p.attachments(grantsOrg, "attached") != 1 {
+		t.Fatal("the undo rolled back a role or attachment change; those are listed, not rolled back")
 	}
-	if role := p.roleIn(grantsOrg, "partner"); role != domain.OrgRoleViewer {
-		t.Fatalf("a member the mover promoted kept role %q", role)
+	for _, person := range []string{"promoted", "partner", "attached"} {
+		if listed(undone.Listed, domain.AccessChangeOrgAccess, person+"@example.test") != 1 {
+			t.Fatalf("the mover's change to %s is not listed once: %+v", person, undone.Listed)
+		}
 	}
-	if n := p.attachments(grantsOrg, "attached"); n != 0 {
-		t.Fatalf("%d attachments the mover gave stayed", n)
+	if len(undone.Listed) != 3 {
+		t.Fatalf("the undo listed what others did or what was done before the cut-off: %+v", undone.Listed)
 	}
-	if undone.MembersRemoved != 1 {
-		t.Fatalf("members removed = %d", undone.MembersRemoved)
+	if undone.Listed[0].OrgName != grantsOrg || undone.Listed[0].OrgID != grantsOrg {
+		t.Fatalf("a listed change does not name its org: %+v", undone.Listed[0])
 	}
-	if !p.member(grantsOrg, "by-other") || p.roleIn(grantsOrg, "earlier") != domain.OrgRoleDeveloper || p.roleIn(grantsOrg, "mail-b") != domain.OrgRoleAdmin {
-		t.Fatal("the undo took back what another member granted, or what the account granted before the cut-off")
-	}
-	if p.roleIn(grantsOrg, "mail-a") != domain.OrgRoleOwner {
-		t.Fatal("the undo took the account's own membership")
+	if !p.member(grantsOrg, "by-other") || p.roleIn(grantsOrg, "earlier") != domain.OrgRoleDeveloper || p.roleIn(grantsOrg, "mail-a") != domain.OrgRoleOwner {
+		t.Fatal("the undo took what another member granted, or the account's own membership")
 	}
 }
 
-// Project members the mover added, and project roles the mover raised, go back too.
-func TestUndo_TakesBackProjectMembersAndRolesTheMoverGave(t *testing.T) {
+// Project members the mover added and project roles it raised stay, and are listed.
+func TestUndo_ListsProjectMembersAndRolesTheMoverGave(t *testing.T) {
 	p := newEmailChangeProbe(t)
-	ctx := credgen.Unchecked(context.Background())
+	ctx := credgen.Unchecked(uncheckedCtx())
 	first, _, added := twoDatabases(t, p.store, "org-p")
 	p.people("raised")
 	for _, id := range []string{added, "raised"} {
 		p.addMember("org-p", id, domain.OrgRoleViewer, "owner-org-p")
 	}
 	p.must(p.store.AddProjectMember(ctx, &domain.ProjectMember{ProjectID: first, OrgID: "org-p", UserID: "raised", Role: domain.ProjectRoleViewer, AddedBy: "owner-org-p"}))
-	p.backdate("raised", p.now.Add(-time.Hour))
 
 	p.moveAddress("mail-a")
 	p.must(p.store.AddProjectMember(ctx, &domain.ProjectMember{ProjectID: first, OrgID: "org-p", UserID: added, Role: domain.ProjectRoleAdmin, AddedBy: "mail-a"}))
 	p.must(p.store.UpdateProjectMemberRole(ctx, first, "raised", domain.ProjectRoleAdmin, "mail-a"))
 
-	p.undo("mail-a")
-	if role := p.projectRole(first, added); role != "" {
-		t.Fatalf("a project member the mover added kept role %q", role)
+	undone := p.undo("mail-a")
+	if p.projectRole(first, added) != domain.ProjectRoleAdmin || p.projectRole(first, "raised") != domain.ProjectRoleAdmin {
+		t.Fatal("the undo rolled back a project membership or role; those are listed, not rolled back")
 	}
-	if role := p.projectRole(first, "raised"); role != domain.ProjectRoleViewer {
-		t.Fatalf("a project member the mover raised kept role %q", role)
-	}
-	if !p.member("org-p", added) {
-		t.Fatal("the undo removed an org membership someone else granted")
+	if listed(undone.Listed, domain.AccessChangeProjectMember, p.email(added)) != 1 || listed(undone.Listed, domain.AccessChangeProjectRole, "raised@example.test") != 1 {
+		t.Fatalf("the project changes are not listed: %+v", undone.Listed)
 	}
 }
 
-// The mover may have stolen a session long before asking for the change: the
-// cut-off is the oldest session or token the undo ends, when that is earlier.
-func TestUndo_CutOffIsTheOldestTokenItEnds(t *testing.T) {
+// The cut-off is the request less the longest a session lives, never the oldest access key:
+// what the owner set up before that, a second step above all, survives an undo even when the
+// account holds a key older than all of it.
+func TestUndo_CutOffIsTheRequestLessASessionLifetime(t *testing.T) {
 	p := newEmailChangeProbe(t)
-	p.people("thief", "old-friend")
+	p.people("old-friend", "thief")
 	seedOrgWithOwner(t, p.store, grantsOrg, "mail-a")
-	p.file(`INSERT INTO access_tokens (token_hash, token_prefix, user_id, name, scopes, created_at) VALUES ('stolen', 'x', 'mail-a', 's', 'session', $1)`, p.now.Add(-2*time.Hour))
+	beforeCutOff := p.now.Add(-domain.StudioSessionTTL - time.Hour)
+	withinSession := p.now.Add(-domain.StudioSessionTTL + time.Hour)
+	p.file(`INSERT INTO access_tokens (token_hash, token_prefix, user_id, name, scopes, created_at) VALUES ('ci-key', 'x', 'mail-a', 'ci', 'api', $1)`, p.now.Add(-400*24*time.Hour))
+	p.enrol("mail-a", beforeCutOff)
 	p.addMember(grantsOrg, "old-friend", domain.OrgRoleDeveloper, "mail-a")
-	p.backdate("old-friend", p.now.Add(-3*time.Hour))
+	p.backdate("old-friend", beforeCutOff)
 	p.addMember(grantsOrg, "thief", domain.OrgRoleAdmin, "mail-a")
-	p.backdate("thief", p.now.Add(-time.Hour))
-	p.enrol("mail-a", p.now.Add(-time.Hour))
-	p.invite("mail-a", "early@example.test", p.now.Add(-time.Hour))
-	p.drain("drain-early", "mail-a", p.now.Add(-time.Hour))
+	p.backdate("thief", withinSession)
+	p.invite("mail-a", "early@example.test", beforeCutOff)
+	p.invite("mail-a", "late@example.test", withinSession)
+	p.drain("drain-early", "mail-a", beforeCutOff)
+	p.drain("drain-late", "mail-a", withinSession)
 
 	p.moveAddress("mail-a")
 	undone := p.undo("mail-a")
-	if p.member(grantsOrg, "thief") || !undone.SecondStepRemoved || p.openInvites("early@example.test") != 0 || p.drains("drain-early") != 0 {
-		t.Fatalf("what the mover did with the stolen session before asking survived: member=%v %+v", p.member(grantsOrg, "thief"), undone)
+	if undone.SecondStepRemoved || p.secondStepRows("mail-a") != 2 {
+		t.Fatalf("an owner's second step from before the cut-off was removed: %+v", undone)
 	}
-	if !p.member(grantsOrg, "old-friend") {
-		t.Fatal("a member added before the oldest token was removed")
+	if !p.member(grantsOrg, "old-friend") || p.openInvites("early@example.test") != 2 || p.drains("drain-early") != 1 {
+		t.Fatalf("the undo reached back past the cut-off to the oldest access key: friend=%v invites=%d drains=%d",
+			p.member(grantsOrg, "old-friend"), p.openInvites("early@example.test"), p.drains("drain-early"))
+	}
+	if p.member(grantsOrg, "thief") || p.openInvites("late@example.test") != 0 || p.drains("drain-late") != 0 {
+		t.Fatal("what a session stolen before the request did survived the undo")
+	}
+}
+
+// Removing a member the mover added never leaves an org without an owner: the mover makes
+// an accomplice owner, then leaves, and the undo keeps the accomplice and lists them.
+func TestUndo_NeverRemovesAnOrgsLastOwner(t *testing.T) {
+	p := newEmailChangeProbe(t)
+	ctx := credgen.Unchecked(uncheckedCtx())
+	p.people("accomplice", "second")
+	seedOrgWithOwner(t, p.store, grantsOrg, "mail-a")
+	seedOrgWithOwner(t, p.store, "org-two-owners", "mail-a")
+	p.addMember("org-two-owners", "mail-b", domain.OrgRoleOwner, "mail-a")
+	p.backdate("mail-b", p.now.Add(-2*domain.StudioSessionTTL))
+
+	p.moveAddress("mail-a")
+	p.addMember(grantsOrg, "accomplice", domain.OrgRoleOwner, "mail-a")
+	p.addMember("org-two-owners", "second", domain.OrgRoleOwner, "mail-a")
+	p.must(p.store.RemoveOrgMember(ctx, storage.MemberChange{OrgID: grantsOrg, ActorID: "mail-a", UserID: "mail-a"}))
+
+	undone := p.undo("mail-a")
+	if p.roleIn(grantsOrg, "accomplice") != domain.OrgRoleOwner {
+		t.Fatal("the undo removed the last owner of an org")
+	}
+	if listed(undone.Listed, domain.AccessChangeMemberKept, "accomplice@example.test") != 1 {
+		t.Fatalf("the kept owner is not listed: %+v", undone.Listed)
+	}
+	if p.member("org-two-owners", "second") || undone.MembersRemoved != 1 {
+		t.Fatalf("an added owner was kept in an org that has another owner: removed %d", undone.MembersRemoved)
 	}
 }
 
@@ -176,7 +218,7 @@ func TestUndo_RevokesTheSDKKeysOfMembersItRemoves(t *testing.T) {
 	p.moveAddress("mail-a")
 	p.addMember(grantsOrg, "accomplice", domain.OrgRoleAdmin, "mail-a")
 	for keyID, org := range map[int64]string{11: grantsOrg, 12: "org-elsewhere"} {
-		p.must(p.store.RecordSDKKeyMade(credgen.Unchecked(context.Background()), domain.SDKKeyMade{ProjectID: "proj-" + org, OrgSlug: org, KeyID: keyID, CreatedBy: "accomplice"}))
+		p.must(p.store.RecordSDKKeyMade(credgen.Unchecked(uncheckedCtx()), domain.SDKKeyMade{ProjectID: "proj-" + org, OrgSlug: org, KeyID: keyID, CreatedBy: "accomplice"}))
 	}
 
 	undone := p.undo("mail-a")
@@ -193,7 +235,7 @@ func TestUndo_RevokesTheSDKKeysOfMembersItRemoves(t *testing.T) {
 // until a revoke succeeds, and retries back off up to a bound.
 func TestUndo_KeepsSDKKeysPendingUntilTheyAreRevoked(t *testing.T) {
 	p := newEmailChangeProbe(t)
-	ctx := credgen.Unchecked(context.Background())
+	ctx := credgen.Unchecked(uncheckedCtx())
 	made := domain.SDKKeyMade{ProjectID: "proj-1", OrgSlug: "acme", KeyID: 7, CreatedBy: "mail-a"}
 	p.must(p.store.RecordSDKKeyMade(ctx, made))
 	p.moveAddress("mail-a")
@@ -242,7 +284,7 @@ func (p emailChangeProbe) drains(id string) int {
 // chose; the undo removes it. Older drains, and other people's, stay.
 func TestUndo_RemovesLogDrainsMadeSinceTheCutOff(t *testing.T) {
 	p := newEmailChangeProbe(t)
-	p.drain("drain-before", "mail-a", p.now.Add(-time.Hour))
+	p.drain("drain-before", "mail-a", p.now.Add(-domain.StudioSessionTTL-time.Hour))
 	p.moveAddress("mail-a")
 	p.drain("drain-movers", "mail-a", p.now.Add(time.Minute))
 	p.drain("drain-other", "mail-b", p.now.Add(time.Minute))
@@ -264,7 +306,7 @@ func TestAcceptWaitsForAnUndoOfTheInvitersChange(t *testing.T) {
 	p.file(`INSERT INTO pending_invites (org_id, email, role, invited_by, token_hash, expires_at, created_at) VALUES ($1, 'joiner@example.test', 'admin', 'mail-a', 'inv-race', $2, $3)`,
 		grantsOrg, p.now.Add(time.Hour), p.now)
 
-	undo, err := p.store.db.BeginTx(context.Background(), nil)
+	undo, err := p.store.db.BeginTx(uncheckedCtx(), nil)
 	p.must(err)
 	defer func() { _ = undo.Rollback() }()
 	_, err = undo.Exec(`UPDATE users SET credential_generation = credential_generation + 1, email = 'undo-' || email WHERE id = 'mail-a'`)
@@ -272,7 +314,7 @@ func TestAcceptWaitsForAnUndoOfTheInvitersChange(t *testing.T) {
 
 	accepted := make(chan error, 1)
 	go func() {
-		_, err := p.store.AcceptPendingInvite(credgen.Unchecked(context.Background()), "inv-race", "joiner", p.now)
+		_, err := p.store.AcceptPendingInvite(credgen.Unchecked(uncheckedCtx()), "inv-race", "joiner", p.now)
 		accepted <- err
 	}()
 	p.waitForLockWait()
@@ -307,7 +349,7 @@ func (p emailChangeProbe) waitForLockWait() {
 // an unrecorded grant would survive the giver's undo.
 func TestAGrantWithNoGiverIsRefused(t *testing.T) {
 	p := newEmailChangeProbe(t)
-	ctx := credgen.Unchecked(context.Background())
+	ctx := credgen.Unchecked(uncheckedCtx())
 	p.people("nobodys")
 	seedOrgWithOwner(t, p.store, grantsOrg, "mail-a")
 	if err := p.store.AddOrgMember(ctx, &domain.OrgMember{OrgID: grantsOrg, UserID: "nobodys", Role: domain.OrgRoleAdmin}); err == nil {

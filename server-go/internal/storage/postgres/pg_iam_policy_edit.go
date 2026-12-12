@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/iam"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
@@ -76,6 +77,9 @@ func (s *Store) editPolicyOnce(ctx context.Context, change storage.PolicyChange,
 			return err
 		}
 		if err := updateJudgedPolicy(ctx, tx, change, encoded); err != nil {
+			return err
+		}
+		if err := recordChangeMade(ctx, tx, changeMade{orgID: change.OrgID, kind: domain.AccessChangePolicyEdit, subjectID: change.PolicyID, by: change.ActorID}); err != nil {
 			return err
 		}
 		if err := revokeKeysBeyondMakers(ctx, tx, change.OrgID, seen.people); err != nil {

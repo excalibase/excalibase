@@ -11,6 +11,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/auth"
+	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
@@ -78,7 +79,7 @@ func suspendedSeed(t *testing.T, store *pgstore.Store) {
 			t.Fatalf("CreateUser: %v", err)
 		}
 	}
-	if err := store.AddOrgMember(ctx, &domain.OrgMember{OrgID: e2eOrgA, UserID: carolID, Role: domain.OrgRoleDeveloper, AddedBy: carolID}); err != nil {
+	if err := store.AddOrgMember(credgen.Unchecked(ctx), &domain.OrgMember{OrgID: e2eOrgA, UserID: carolID, Role: domain.OrgRoleDeveloper, AddedBy: carolID}); err != nil {
 		t.Fatalf("AddOrgMember: %v", err)
 	}
 	if err := store.Create(&domain.DatabaseInstance{ProjectID: suspendedProject, OrgID: e2eOrgA, OwnerID: testAliceID,

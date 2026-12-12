@@ -10,7 +10,7 @@ CREATE TABLE IF NOT EXISTS studio_email_changes (
     requested_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     expires_at TIMESTAMPTZ NOT NULL,
     confirmed_at TIMESTAMPTZ,
-    -- Set at confirm: the request, or the oldest session or token the account held then when earlier.
+    -- Set at confirm: the request less the longest a session lives; an undo reaches back no further.
     cut_off TIMESTAMPTZ,
     revert_expires_at TIMESTAMPTZ,
     reverted_at TIMESTAMPTZ
@@ -22,7 +22,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_studio_email_changes_open ON studio_email_
 -- old-binary-safe: a new column with a constant default; the old release neither reads nor writes it
 ALTER TABLE users ADD COLUMN IF NOT EXISTS credential_generation BIGINT NOT NULL DEFAULT 0;
 
--- old-binary-safe: a new table only this release writes; an undo of an address change takes back what the mover granted
+-- old-binary-safe: a new table only this release writes; who gave which membership or access, and when
 CREATE TABLE IF NOT EXISTS member_grants (
     id BIGSERIAL PRIMARY KEY,
     org_id TEXT NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
@@ -40,6 +40,21 @@ CREATE TABLE IF NOT EXISTS member_grants (
 
 -- old-binary-safe: an index on the new table, for the undo's lookup by granter
 CREATE INDEX IF NOT EXISTS idx_member_grants_granter ON member_grants (granted_by, granted_at);
+
+-- old-binary-safe: a new table only this release writes; policy edits and service-account switches, listed by an undo
+CREATE TABLE IF NOT EXISTS access_changes_made (
+    id BIGSERIAL PRIMARY KEY,
+    org_id TEXT NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN ('policy_edit', 'service_account_enabled', 'service_account_disabled')),
+    -- The policy or service account changed.
+    subject_id TEXT NOT NULL,
+    -- A user id, or a service account's actor name, as member_grants.granted_by.
+    changed_by TEXT NOT NULL,
+    changed_at TIMESTAMPTZ NOT NULL
+);
+
+-- old-binary-safe: an index on the new table, for the undo's lookup by who changed it
+CREATE INDEX IF NOT EXISTS idx_access_changes_made_by ON access_changes_made (changed_by, changed_at);
 
 -- old-binary-safe: a new table only this release writes; the auth service keeps the keys, this keeps who made them
 CREATE TABLE IF NOT EXISTS sdk_keys_made (

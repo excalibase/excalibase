@@ -3,7 +3,6 @@
 package postgres
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"sort"
@@ -44,12 +43,12 @@ func newOwnerlessOrg(t *testing.T, store *Store, owner string) *ownerlessOrg {
 	org := &ownerlessOrg{t: t, store: store, id: fmt.Sprintf("org-ol-%d", ownerlessSerial.Add(1)), policies: map[string]string{}}
 	seedOrgWithOwner(t, store, org.id, owner)
 	for user, role := range map[string]string{"a1": domain.OrgRoleAdmin, "b1": domain.OrgRoleAdmin, "t1": domain.OrgRoleAdmin, "d1": domain.OrgRoleDeveloper, "v1": domain.OrgRoleViewer} {
-		if err := store.AddOrgMember(context.Background(), &domain.OrgMember{OrgID: org.id, UserID: user, Role: role, AddedBy: user}); err != nil {
+		if err := store.AddOrgMember(uncheckedCtx(), &domain.OrgMember{OrgID: org.id, UserID: user, Role: role, AddedBy: user}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	for _, name := range []string{"allow", "deny"} {
-		policy, err := store.CreatePolicy(context.Background(), storage.PolicyDraft{OrgID: org.id, Name: name, Document: []byte(ownerlessPolicyDocuments[name]), CreatedBy: owner})
+		policy, err := store.CreatePolicy(uncheckedCtx(), storage.PolicyDraft{OrgID: org.id, Name: name, Document: []byte(ownerlessPolicyDocuments[name]), CreatedBy: owner})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -63,7 +62,7 @@ func newOwnerlessOrg(t *testing.T, store *Store, owner string) *ownerlessOrg {
 func (o *ownerlessOrg) attach(actor, user string, ref storage.PolicyRef, scope string) {
 	o.t.Helper()
 	change := storage.AttachmentChange{MemberChange: storage.MemberChange{OrgID: o.id, ActorID: actor, UserID: user}, Policy: ref, Scope: scope}
-	if err := o.store.AttachPolicy(context.Background(), change); err != nil {
+	if err := o.store.AttachPolicy(uncheckedCtx(), change); err != nil {
 		o.t.Fatalf("attach: %v", err)
 	}
 }
@@ -135,45 +134,45 @@ func attachment(o *ownerlessOrg, actor, user string, ref storage.PolicyRef, scop
 
 var ownerlessOps = []ownerlessOp{
 	{"demote the target", func(o *ownerlessOrg, actor, _ string) error {
-		return o.store.ChangePrincipalRole(context.Background(), memberChange(o, actor, "t1"), domain.OrgRoleViewer)
+		return o.store.ChangePrincipalRole(uncheckedCtx(), memberChange(o, actor, "t1"), domain.OrgRoleViewer)
 	}},
 	{"remove the target", func(o *ownerlessOrg, actor, _ string) error {
-		return o.store.RemovePrincipal(context.Background(), memberChange(o, actor, "t1"))
+		return o.store.RemovePrincipal(uncheckedCtx(), memberChange(o, actor, "t1"))
 	}},
 	{"give the target a deny", func(o *ownerlessOrg, actor, _ string) error {
-		return o.store.AttachPolicy(context.Background(), attachment(o, actor, "t1", storage.PolicyRef{CustomID: o.policies["deny"]}, iam.ScopeAll))
+		return o.store.AttachPolicy(uncheckedCtx(), attachment(o, actor, "t1", storage.PolicyRef{CustomID: o.policies["deny"]}, iam.ScopeAll))
 	}},
 	{"demote the other admin", func(o *ownerlessOrg, actor, other string) error {
-		return o.store.ChangePrincipalRole(context.Background(), memberChange(o, actor, other), domain.OrgRoleViewer)
+		return o.store.ChangePrincipalRole(uncheckedCtx(), memberChange(o, actor, other), domain.OrgRoleViewer)
 	}},
 	{"remove the other admin", func(o *ownerlessOrg, actor, other string) error {
-		return o.store.RemovePrincipal(context.Background(), memberChange(o, actor, other))
+		return o.store.RemovePrincipal(uncheckedCtx(), memberChange(o, actor, other))
 	}},
 	{"give the other admin a deny", func(o *ownerlessOrg, actor, other string) error {
-		return o.store.AttachPolicy(context.Background(), attachment(o, actor, other, storage.PolicyRef{CustomID: o.policies["deny"]}, iam.ScopeAll))
+		return o.store.AttachPolicy(uncheckedCtx(), attachment(o, actor, other, storage.PolicyRef{CustomID: o.policies["deny"]}, iam.ScopeAll))
 	}},
 	{"grant the developer a project", func(o *ownerlessOrg, actor, _ string) error {
-		return o.store.AttachPolicy(context.Background(), attachment(o, actor, "d1", storage.PolicyRef{Managed: "AdminAccess"}, iam.ProjectScope("prj-a")))
+		return o.store.AttachPolicy(uncheckedCtx(), attachment(o, actor, "d1", storage.PolicyRef{Managed: "AdminAccess"}, iam.ProjectScope("prj-a")))
 	}},
 	{"detach the allow policy", func(o *ownerlessOrg, actor, _ string) error {
-		return o.store.DetachPolicy(context.Background(), attachment(o, actor, "d1", storage.PolicyRef{CustomID: o.policies["allow"]}, iam.ScopeAll))
+		return o.store.DetachPolicy(uncheckedCtx(), attachment(o, actor, "d1", storage.PolicyRef{CustomID: o.policies["allow"]}, iam.ScopeAll))
 	}},
 	{"edit the allow policy", func(o *ownerlessOrg, actor, _ string) error {
-		_, err := o.store.EditPolicy(context.Background(), storage.PolicyChange{OrgID: o.id, ActorID: actor, PolicyID: o.policies["allow"]}, []byte(ownerlessPolicyDocuments["wider"]))
+		_, err := o.store.EditPolicy(uncheckedCtx(), storage.PolicyChange{OrgID: o.id, ActorID: actor, PolicyID: o.policies["allow"]}, []byte(ownerlessPolicyDocuments["wider"]))
 		return err
 	}},
 	{"delete the allow policy", func(o *ownerlessOrg, actor, _ string) error {
-		return o.store.DeletePolicy(context.Background(), storage.PolicyChange{OrgID: o.id, ActorID: actor, PolicyID: o.policies["allow"]})
+		return o.store.DeletePolicy(uncheckedCtx(), storage.PolicyChange{OrgID: o.id, ActorID: actor, PolicyID: o.policies["allow"]})
 	}},
 	{"create a policy", func(o *ownerlessOrg, actor, _ string) error {
-		_, err := o.store.CreatePolicy(context.Background(), storage.PolicyDraft{OrgID: o.id, Name: "by-" + actor, Document: []byte(ownerlessPolicyDocuments["allow"]), CreatedBy: actor})
+		_, err := o.store.CreatePolicy(uncheckedCtx(), storage.PolicyDraft{OrgID: o.id, Name: "by-" + actor, Document: []byte(ownerlessPolicyDocuments["allow"]), CreatedBy: actor})
 		return err
 	}},
 	{"demote the target the old way", func(o *ownerlessOrg, actor, _ string) error {
-		return o.store.UpdateOrgMemberRole(context.Background(), memberChange(o, actor, "t1"), domain.OrgRoleViewer)
+		return o.store.UpdateOrgMemberRole(uncheckedCtx(), memberChange(o, actor, "t1"), domain.OrgRoleViewer)
 	}},
 	{"remove the target the old way", func(o *ownerlessOrg, actor, _ string) error {
-		return o.store.RemoveOrgMember(context.Background(), memberChange(o, actor, "t1"))
+		return o.store.RemoveOrgMember(uncheckedCtx(), memberChange(o, actor, "t1"))
 	}},
 }
 

@@ -61,6 +61,7 @@ DELETE	/api/auth/email-change	self:ChangeEmail	any
 GET	/api/auth/email-change	self:ChangeEmail	any
 POST	/api/auth/email-change	self:ChangeEmail	any
 POST	/api/auth/email-change/confirm	self:ChangeEmail	any
+GET	/api/auth/email-change/undone	self:ChangeEmail	any
 GET	/api/auth/me	self:Get	any
 GET	/api/auth/mfa/	self:ManageMFA	any
 POST	/api/auth/mfa/disable	self:ManageMFA	any

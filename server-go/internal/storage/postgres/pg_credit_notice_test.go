@@ -20,7 +20,7 @@ import (
 // member adds a person to an org with a role; verified false leaves the address unconfirmed.
 func member(t *testing.T, store *Store, org, id, role string, verified bool) string {
 	t.Helper()
-	ctx := context.Background()
+	ctx := uncheckedCtx()
 	if err := store.CreateUser(ctx, userNamed(id, id)); err != nil {
 		t.Fatalf("seed user %s: %v", id, err)
 	}
@@ -56,7 +56,7 @@ func sorted(values []string) []string {
 func TestAudienceIsTheVerifiedActiveOwnersAndAdminsOfThatOrgOnly(t *testing.T) {
 	store, org := zeroStore(t, "na")
 	other := creditPerson(t, store, "nb")
-	ctx := context.Background()
+	ctx := uncheckedCtx()
 	owner := "na@x.example.com" // verified by creditPerson
 	admin := member(t, store, org, "na-admin", domain.OrgRoleAdmin, true)
 	member(t, store, org, "na-admin-unverified", domain.OrgRoleAdmin, false)
@@ -92,7 +92,7 @@ func notice(org string, event creditnotice.Event, since time.Time) creditnotice.
 func TestAnEventIsRecordedOncePerOrgEventAndGraceStartWithItsRecipientsFixed(t *testing.T) {
 	store, org := zeroStore(t, "nc")
 	notices := NewCreditNoticeStore(store)
-	ctx := context.Background()
+	ctx := uncheckedCtx()
 	since := databaseNow(t, store).Add(-time.Hour).Truncate(time.Microsecond)
 
 	created, err := notices.Create(ctx, notice(org, creditnotice.EventGraceStarted, since), []string{"a@x.test", "b@x.test"})
@@ -121,7 +121,7 @@ func claimAll(t *testing.T, notices *CreditNoticeStore) []creditnotice.Delivery 
 	t.Helper()
 	var claimed []creditnotice.Delivery
 	for {
-		d, ok, err := notices.ClaimNext(context.Background())
+		d, ok, err := notices.ClaimNext(uncheckedCtx())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -151,7 +151,7 @@ func deliveryStatus(t *testing.T, store *Store, recipient string) string {
 // expectAbandoned says how many unknown sends went back to the queue and how many were given up.
 func expectAbandoned(t *testing.T, notices *CreditNoticeStore, requeued, lost int, why string) {
 	t.Helper()
-	gotRequeued, gotLost, err := notices.AbandonUnknown(context.Background(), time.Hour)
+	gotRequeued, gotLost, err := notices.AbandonUnknown(uncheckedCtx(), time.Hour)
 	if err != nil || gotRequeued != requeued || gotLost != lost {
 		t.Fatalf("%s: %d %d %v", why, gotRequeued, gotLost, err)
 	}
@@ -159,7 +159,7 @@ func expectAbandoned(t *testing.T, notices *CreditNoticeStore, requeued, lost in
 
 func TestAWarningThatCrashedMidSendIsSentOnceMoreAndAPausedMailIsNeverSentAgain(t *testing.T) {
 	store, org := zeroStore(t, "nd")
-	ctx := context.Background()
+	ctx := uncheckedCtx()
 	since := databaseNow(t, store).Add(-time.Hour).Truncate(time.Microsecond)
 	notices := NewCreditNoticeStore(store)
 	if _, err := notices.Create(ctx, notice(org, creditnotice.EventGraceStarted, since), []string{"warn@x.test"}); err != nil {
@@ -199,7 +199,7 @@ func TestAWarningThatCrashedMidSendIsSentOnceMoreAndAPausedMailIsNeverSentAgain(
 
 func TestAFailedDeliveryWaitsOutItsBackoffAndIsNotClaimedTwice(t *testing.T) {
 	store, org := zeroStore(t, "ni")
-	ctx := context.Background()
+	ctx := uncheckedCtx()
 	since := databaseNow(t, store).Add(-time.Hour).Truncate(time.Microsecond)
 	notices := NewCreditNoticeStore(store)
 	if _, err := notices.Create(ctx, notice(org, creditnotice.EventGraceStarted, since), []string{"fail@x.test"}); err != nil {
@@ -227,7 +227,7 @@ func TestCanReceiveIsTrueOnlyWhileThePersonIsAVerifiedActiveOwnerOrAdminOfThatOr
 	store, org := zeroStore(t, "nj")
 	other := creditPerson(t, store, "nk")
 	notices := NewCreditNoticeStore(store)
-	ctx := context.Background()
+	ctx := uncheckedCtx()
 	admin := member(t, store, org, "nj-admin", domain.OrgRoleAdmin, true)
 	dev := member(t, store, org, "nj-dev", domain.OrgRoleDeveloper, true)
 	unverified := member(t, store, org, "nj-unv", domain.OrgRoleAdmin, false)
@@ -251,7 +251,7 @@ func TestCanReceiveIsTrueOnlyWhileThePersonIsAVerifiedActiveOwnerOrAdminOfThatOr
 func TestAnEventRecordedWithNobodyToTellGetsItsDeliveriesLater(t *testing.T) {
 	store, org := zeroStore(t, "nl")
 	notices := NewCreditNoticeStore(store)
-	ctx := context.Background()
+	ctx := uncheckedCtx()
 	since := databaseNow(t, store).Add(-time.Hour).Truncate(time.Microsecond)
 	if _, err := notices.Create(ctx, notice(org, creditnotice.EventGraceStarted, since), nil); err != nil {
 		t.Fatal(err)
@@ -277,7 +277,7 @@ func TestAnEventRecordedWithNobodyToTellGetsItsDeliveriesLater(t *testing.T) {
 func TestGraceOnIsTrueOnlyForTheGraceThatIsStillRunning(t *testing.T) {
 	store, org := zeroStore(t, "ne")
 	zero := NewCreditZeroStore(store)
-	ctx := context.Background()
+	ctx := uncheckedCtx()
 	if err := zero.MarkZero(ctx, org); err != nil {
 		t.Fatal(err)
 	}
@@ -303,7 +303,7 @@ func TestGraceOnIsTrueOnlyForTheGraceThatIsStillRunning(t *testing.T) {
 func TestOpenPausesListsPausedEventsWithNoResumedEventAndPurgeDropsDeletedOrgs(t *testing.T) {
 	store, org := zeroStore(t, "nf")
 	notices := NewCreditNoticeStore(store)
-	ctx := context.Background()
+	ctx := uncheckedCtx()
 	since := databaseNow(t, store).Add(-time.Hour).Truncate(time.Microsecond)
 	for _, event := range []creditnotice.Event{creditnotice.EventPaused} {
 		if _, err := notices.Create(ctx, notice(org, event, since), nil); err != nil {
@@ -387,7 +387,7 @@ func TestEndToEndAFailingMailerNeverStopsAPauseAndEveryMailGoesOnce(t *testing.T
 	newDatabase(t, store, "proj-ng", org)
 	addApp(t, store, "proj-ng", "app-big", "ACTIVE", 4, time.Hour)
 	drain(t, store, org)
-	ctx := context.Background()
+	ctx := uncheckedCtx()
 
 	work := &pauseApplying{store: store}
 	enforcer := zeroEnforcer(store, work, zeroGate())
@@ -461,7 +461,7 @@ func TestEndToEndNothingPausesWithoutARecordedWarningAndAFullGraceAfterIt(t *tes
 	newDatabase(t, store, "proj-nm", org)
 	addApp(t, store, "proj-nm", "app-big", "ACTIVE", 4, time.Hour)
 	drain(t, store, org)
-	ctx := context.Background()
+	ctx := uncheckedCtx()
 	work := &pauseApplying{store: store}
 	enforcer := zeroEnforcer(store, work, zeroGate())
 	box := &outbox{}
@@ -519,7 +519,7 @@ func TestEndToEndNothingPausesWithoutARecordedWarningAndAFullGraceAfterIt(t *tes
 func TestANewDeliveryIsPendingAndTheDueIndexIsPartial(t *testing.T) {
 	store, org := zeroStore(t, "np")
 	notices := NewCreditNoticeStore(store)
-	ctx := context.Background()
+	ctx := uncheckedCtx()
 	since := databaseNow(t, store).Add(-time.Hour).Truncate(time.Microsecond)
 	if _, err := notices.Create(ctx, notice(org, creditnotice.EventGraceStarted, since), []string{"a@x.test"}); err != nil {
 		t.Fatal(err)

@@ -36,9 +36,8 @@ const (
 )
 
 // revokeScope is the account an undo clears and its cut-off: what the account set up
-// since then may be the mover's. The cut-off is when the change was asked for, or the
-// oldest session or token the undo ends when that is earlier, since the mover may have
-// held one long before asking.
+// since then may be the mover's. The cut-off is the request less the longest a session
+// lives, since a session the mover stole before asking was made no earlier.
 type revokeScope struct {
 	userID   string
 	newEmail string

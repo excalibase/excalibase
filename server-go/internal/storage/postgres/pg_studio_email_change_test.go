@@ -344,12 +344,12 @@ func (p emailChangeProbe) confirmAndUndo(userID string) *domain.StudioEmailRever
 	return undone
 }
 
-// A second step set up since the change was asked for may be the mover's, and
-// would lock the owner out after "Forgot password"; one from before stays.
+// A second step set up since the cut-off may be the mover's, and would lock the
+// owner out after "Forgot password"; one from before stays.
 func TestStudioEmailChange_RevertDropsASecondStepSetUpSinceTheRequest(t *testing.T) {
 	p := newEmailChangeProbe(t)
 	p.enrol("mail-a", p.now.Add(30*time.Second))
-	p.enrol("mail-b", p.now.Add(-time.Hour))
+	p.enrol("mail-b", p.now.Add(-domain.StudioSessionTTL-time.Hour))
 
 	if undone := p.confirmAndUndo("mail-a"); !undone.SecondStepRemoved || p.secondStepRows("mail-a") != 0 {
 		t.Fatalf("the mover's second step survived the undo: %+v, %d rows", undone, p.secondStepRows("mail-a"))
@@ -426,11 +426,11 @@ func (p emailChangeProbe) openInvites(invitee string) int {
 	return p.count(`SELECT (SELECT count(*) FROM pending_invites WHERE email = $1) + (SELECT count(*) FROM email_invites WHERE invitee_email = $1 AND consumed_at IS NULL)`, invitee)
 }
 
-// An invite sent since the request may bring the mover back as a member of its
+// An invite sent since the cut-off may bring the mover back as a member of its
 // own; the owner's earlier invites stay.
 func TestStudioEmailChange_RevertDropsInvitesSentSinceTheRequest(t *testing.T) {
 	p := newEmailChangeProbe(t)
-	p.invite("mail-a", "colleague@example.test", p.now.Add(-time.Hour))
+	p.invite("mail-a", "colleague@example.test", p.now.Add(-domain.StudioSessionTTL-time.Hour))
 	p.invite("mail-a", "thief-again@example.test", p.now.Add(time.Minute))
 	p.invite("mail-b", "friend@example.test", p.now.Add(time.Minute))
 	undone := p.confirmAndUndo("mail-a")

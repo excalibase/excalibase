@@ -27,7 +27,7 @@ type iamEnv struct {
 	owner string
 }
 
-func (e *iamEnv) ctx() context.Context { return credgen.Unchecked(context.Background()) }
+func (e *iamEnv) ctx() context.Context { return credgen.Unchecked(uncheckedCtx()) }
 
 func newIAMEnv(t *testing.T) *iamEnv {
 	t.Helper()

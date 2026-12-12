@@ -147,6 +147,9 @@ func (s *Store) DeleteOrg(ctx context.Context, id string) error {
 func (s *Store) AddOrgMember(ctx context.Context, m *domain.OrgMember) error {
 	now := time.Now().UTC()
 	return s.inTx(ctx, func(tx *sql.Tx) error {
+		if err := holdActor(ctx, tx, m.AddedBy); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO org_members (org_id, user_id, role, created_at) VALUES ($1, $2, $3, $4)`,
 			m.OrgID, m.UserID, m.Role, now); err != nil {
@@ -176,11 +179,8 @@ func (s *Store) UpdateOrgMemberRole(ctx context.Context, member storage.MemberCh
 	})
 }
 
-// recordRoleChange keeps what the member held before a role change; a removal grants nothing.
-func recordRoleChange(ctx context.Context, tx *sql.Tx, member storage.MemberChange, rowRole, newRole string) error {
-	if newRole == "" {
-		return nil
-	}
+// recordRoleChange keeps what the member held before a role change or removal, for an undo's list.
+func recordRoleChange(ctx context.Context, tx *sql.Tx, member storage.MemberChange, rowRole string) error {
 	before, err := loadHeld(ctx, tx, member, rowRole)
 	if err != nil {
 		return err
@@ -198,7 +198,9 @@ func (s *Store) changeOrgMember(ctx context.Context, member storage.MemberChange
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-
+	if err := holdActor(ctx, tx, member.ActorID); err != nil {
+		return err
+	}
 	roles, err := lockOwnersAndMember(ctx, tx, member)
 	if err != nil {
 		return err
@@ -208,7 +210,7 @@ func (s *Store) changeOrgMember(ctx context.Context, member storage.MemberChange
 	if err := storage.MemberChangeRefusal(roles, member, newRole); err != nil {
 		return err
 	}
-	if err := recordRoleChange(ctx, tx, member, roles[member.UserID], newRole); err != nil {
+	if err := recordRoleChange(ctx, tx, member, roles[member.UserID]); err != nil {
 		return err
 	}
 	if err := change(tx); err != nil {
@@ -304,6 +306,9 @@ func (s *Store) AddProjectMember(ctx context.Context, m *domain.ProjectMember) e
 		return fmt.Errorf("begin add project member: %w", err)
 	}
 	defer tx.Rollback() //nolint:errcheck // rollback after a commit is a no-op
+	if err := holdActor(ctx, tx, m.AddedBy); err != nil {
+		return err
+	}
 	var containerID sql.NullString
 	// The database row is shared-locked, so it cannot be deleted under the add; then the
 	// container row, the lock order a delete takes too.
@@ -373,6 +378,9 @@ const (
 // UpdateProjectMemberRole sets the member's project role and records the role before, by actorID.
 func (s *Store) UpdateProjectMemberRole(ctx context.Context, projectID, userID, role, actorID string) error {
 	return s.inTx(ctx, func(tx *sql.Tx) error {
+		if err := holdActor(ctx, tx, actorID); err != nil {
+			return err
+		}
 		var orgID, project, before string
 		err := tx.QueryRowContext(ctx,
 			lockProjectMemberSQL,

@@ -6,6 +6,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"github.com/excalibase/provisioning-poc/internal/iam"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
@@ -63,7 +64,7 @@ func (w *sliceWorld) addProjectMember(person *pgPerson, project pgProject, role 
 func (w *sliceWorld) grantIAMOnly() {
 	w.t.Helper()
 	ctx := context.Background()
-	policy, err := w.store.CreatePolicy(ctx, storage.PolicyDraft{OrgID: w.orgA, Name: "no-credentials", Document: []byte(credentialsDeny), CreatedBy: w.owner.id})
+	policy, err := w.store.CreatePolicy(credgen.Unchecked(ctx), storage.PolicyDraft{OrgID: w.orgA, Name: "no-credentials", Document: []byte(credentialsDeny), CreatedBy: w.owner.id})
 	if err != nil {
 		w.t.Fatalf("create the deny policy: %v", err)
 	}
@@ -79,11 +80,11 @@ func (w *sliceWorld) grantIAMOnly() {
 		change(w.scoped, managed("developer"), iam.ProjectScope(w.alpha.container)),
 	}
 	for _, step := range steps {
-		if err := w.store.AttachPolicy(ctx, step); err != nil {
+		if err := w.store.AttachPolicy(credgen.Unchecked(ctx), step); err != nil {
 			w.t.Fatalf("attach %+v: %v", step, err)
 		}
 	}
-	if err := w.store.DetachPolicy(ctx, change(w.scoped, managed("viewer"), iam.ScopeAll)); err != nil {
+	if err := w.store.DetachPolicy(credgen.Unchecked(ctx), change(w.scoped, managed("viewer"), iam.ScopeAll)); err != nil {
 		w.t.Fatalf("detach the org-wide role of the scoped person: %v", err)
 	}
 }

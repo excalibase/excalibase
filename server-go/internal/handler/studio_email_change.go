@@ -229,6 +229,21 @@ func (h *StudioAccountHandler) RevertEmailChange(w http.ResponseWriter, r *http.
 	writeJSON(w, map[string]string{statusKey: "reverted"})
 }
 
+// UndoneEmailChange serves GET /api/auth/email-change/undone: the access changes the caller's last undo
+// listed instead of rolling back, for the owner to review; null when there was none lately.
+func (h *StudioAccountHandler) UndoneEmailChange(w http.ResponseWriter, r *http.Request) {
+	user := signedInHuman(w, r)
+	if user == nil {
+		return
+	}
+	review, err := h.changes.UndoneStudioEmailChange(r.Context(), user.ID, h.now())
+	if err != nil {
+		studioAccountFailure(w, "read the undo review", user.ID, err)
+		return
+	}
+	writeJSON(w, map[string]any{"undone": review})
+}
+
 // revokeSDKKeys revokes in excalibase-auth the SDK keys the undo took, counting
 // each the auth service did not revoke; those stay pending for the sweep.
 func (h *StudioAccountHandler) revokeSDKKeys(ctx context.Context, undone *domain.StudioEmailRevert) {
@@ -247,7 +262,7 @@ func revertDetails(undone *domain.StudioEmailRevert) string {
 		"storageKeysRevoked": undone.StorageKeysRevoked, "deployTokensRevoked": undone.DeployTokensRevoked,
 		"invitesDropped": undone.InvitesDropped, "secondStepRemoved": undone.SecondStepRemoved, "membersRemoved": undone.MembersRemoved,
 		"sdkKeysRevoked": len(undone.SDKKeys) - undone.SDKKeysNotRevoked, "sdkKeysNotRevoked": undone.SDKKeysNotRevoked,
-		"sdkKeyIds": sdkKeyIDs(undone.SDKKeys), "logDrainsRemoved": undone.LogDrainsRemoved})
+		"sdkKeyIds": sdkKeyIDs(undone.SDKKeys), "logDrainsRemoved": undone.LogDrainsRemoved, "listed": listedByKind(undone.Listed)})
 	if err != nil {
 		return ""
 	}

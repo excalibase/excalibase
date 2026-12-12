@@ -3,11 +3,13 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"testing"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	pgstore "github.com/excalibase/provisioning-poc/internal/storage/postgres"
 	"github.com/excalibase/provisioning-poc/internal/testutil"
@@ -37,7 +39,7 @@ func orgWithTwoOwnersAndAnAdmin(t *testing.T) (chi.Router, *pgstore.Store, strin
 		t.Fatalf("create carol: %v", err)
 	}
 	second := &domain.OrgMember{OrgID: org.ID, UserID: testCarolID, Role: domain.OrgRoleOwner, AddedBy: testAliceID}
-	if err := store.AddOrgMember(t.Context(), second); err != nil {
+	if err := store.AddOrgMember(storeCtx(t), second); err != nil {
 		t.Fatalf("second owner: %v", err)
 	}
 	return r, store, org.ID
@@ -134,3 +136,6 @@ func TestOrgMember_AdminRemovesThemself(t *testing.T) {
 		t.Fatalf("bob is still a member: %+v", member)
 	}
 }
+
+// storeCtx is a context for setting up rows straight through the store, outside any request.
+func storeCtx(t *testing.T) context.Context { return credgen.Unchecked(t.Context()) }

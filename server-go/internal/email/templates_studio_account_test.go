@@ -149,3 +149,20 @@ func TestBuildStudioEmailChangedEmail_SaysTheUndoTakesKeysAndInvites(t *testing.
 	}
 	bodiesContain(t, msg, "every key and deploy token the account made", "invites sent since")
 }
+
+func TestBuildStudioEmailChangedEmail_SaysWhatTheUndoListsInsteadOfUndoing(t *testing.T) {
+	msg, err := BuildStudioEmailChangedEmail(StudioAccountMailData{UserEmail: studioOld, NewEmail: studioNew, LinkURL: studioRevert, ProductName: studioProduct, ExpiresHours: 72, CutOffHours: 12})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bodiesContain(t, msg, "invites sent since 12 hours before", "removes members the account added", "listed for you to review, not undone")
+}
+
+func TestBuildStudioEmailRevertedEmail_ListsWhatWasNotUndone(t *testing.T) {
+	msg, err := BuildStudioEmailRevertedEmail(StudioAccountMailData{UserEmail: studioOld, NewEmail: studioNew, LinkURL: "https://studio.example.test/forgot-password",
+		ProductName: studioProduct, Listed: []string{"2 role or access changes", "1 policy edit"}, ReviewURL: "https://studio.example.test/account/security"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bodiesContain(t, msg, "not undone; review them on", "https://studio.example.test/account/security", "2 role or access changes, 1 policy edit.")
+}

@@ -3,7 +3,6 @@
 package postgres
 
 import (
-	"context"
 	"errors"
 	"sync"
 	"sync/atomic"
@@ -20,7 +19,7 @@ const noAddr = "203.0.113.0/24"
 
 func seedServiceAccount(t *testing.T, store *Store, orgID, name string) string {
 	t.Helper()
-	account, err := store.CreateServiceAccount(credgen.Unchecked(context.Background()), storage.ServiceAccountDraft{OrgID: orgID, Name: name})
+	account, err := store.CreateServiceAccount(credgen.Unchecked(uncheckedCtx()), storage.ServiceAccountDraft{OrgID: orgID, Name: name})
 	if err != nil {
 		t.Fatalf("create service account %s: %v", name, err)
 	}
@@ -45,7 +44,7 @@ func seedKey(t *testing.T, store *Store, orgID, accountID string, expires time.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = store.CreateServiceAccountKey(credgen.Unchecked(context.Background()), storage.ServiceAccountKeyDraft{
+	_, err = store.CreateServiceAccountKey(credgen.Unchecked(uncheckedCtx()), storage.ServiceAccountKeyDraft{
 		OrgID: orgID, ServiceAccountID: accountID, KeyID: key.KeyID, CreatedBy: ownerOfAccount(t, store, accountID),
 		SecretHash: auth.HashAccessKeySecret(key.Secret), ExpiresAt: expires,
 	})
@@ -56,7 +55,7 @@ func inOneHour() time.Time { return time.Now().Add(time.Hour) }
 
 func TestServiceAccountCreateListDisableDelete(t *testing.T) {
 	store, owner := setupOrgTest(t)
-	ctx := credgen.Unchecked(context.Background())
+	ctx := credgen.Unchecked(uncheckedCtx())
 	seedOrgWithOwner(t, store, "org-sa", owner)
 	seedOrgWithOwner(t, store, "org-other", owner)
 
@@ -100,7 +99,7 @@ func TestServiceAccountCreateListDisableDelete(t *testing.T) {
 
 func TestServiceAccountKeyLifecycle(t *testing.T) {
 	store, owner := setupOrgTest(t)
-	ctx := credgen.Unchecked(context.Background())
+	ctx := credgen.Unchecked(uncheckedCtx())
 	seedOrgWithOwner(t, store, "org-k", owner)
 	seedOrgWithOwner(t, store, "org-k2", owner)
 	accountID := seedServiceAccount(t, store, "org-k", "ci")
@@ -146,7 +145,7 @@ func TestServiceAccountKeyLifecycle(t *testing.T) {
 
 func TestServiceAccountKeySlotsFreeWhenRevokedOrDisabled(t *testing.T) {
 	store, owner := setupOrgTest(t)
-	ctx := credgen.Unchecked(context.Background())
+	ctx := credgen.Unchecked(uncheckedCtx())
 	seedOrgWithOwner(t, store, "org-slots", owner)
 	accountID := seedServiceAccount(t, store, "org-slots", "ci")
 
@@ -173,7 +172,7 @@ func TestServiceAccountKeySlotsFreeWhenRevokedOrDisabled(t *testing.T) {
 
 func TestServiceAccountCapsPerAccountAndPerOrg(t *testing.T) {
 	store, owner := setupOrgTest(t)
-	ctx := credgen.Unchecked(context.Background())
+	ctx := credgen.Unchecked(uncheckedCtx())
 	seedOrgWithOwner(t, store, "org-caps", owner)
 
 	var created, refused atomic.Int32
@@ -232,11 +231,11 @@ func TestServiceAccountCapsPerAccountAndPerOrg(t *testing.T) {
 // seedAccountIn frees one slot of a full org by deleting an account, then makes a new one.
 func seedAccountIn(t *testing.T, store *Store, orgID string) string {
 	t.Helper()
-	accounts, err := store.ListServiceAccounts(credgen.Unchecked(context.Background()), orgID)
+	accounts, err := store.ListServiceAccounts(credgen.Unchecked(uncheckedCtx()), orgID)
 	if err != nil || len(accounts) == 0 {
 		t.Fatalf("list: %v", err)
 	}
-	if err := store.DeleteServiceAccount(credgen.Unchecked(context.Background()), orgID, accounts[0].ID); err != nil {
+	if err := store.DeleteServiceAccount(credgen.Unchecked(uncheckedCtx()), orgID, accounts[0].ID); err != nil {
 		t.Fatal(err)
 	}
 	return seedServiceAccount(t, store, orgID, "keyed")
@@ -244,7 +243,7 @@ func seedAccountIn(t *testing.T, store *Store, orgID string) string {
 
 func TestOrgDeleteRemovesServiceAccountsAndKeys(t *testing.T) {
 	store, owner := setupOrgTest(t)
-	ctx := credgen.Unchecked(context.Background())
+	ctx := credgen.Unchecked(uncheckedCtx())
 	seedOrgWithOwner(t, store, "org-gone", owner)
 	seedOrgWithOwner(t, store, "org-stays", owner)
 	goneID := seedServiceAccount(t, store, "org-gone", "ci")
@@ -270,7 +269,7 @@ func TestOrgDeleteRemovesServiceAccountsAndKeys(t *testing.T) {
 
 func TestDeletingTheCreatorKeepsTheAccountAndItsKeys(t *testing.T) {
 	store, owner := setupOrgTest(t)
-	ctx := credgen.Unchecked(context.Background())
+	ctx := credgen.Unchecked(uncheckedCtx())
 	seedOrgWithOwner(t, store, "org-creator", owner)
 	addInvitee(t, store, "u-creator")
 	account, err := store.CreateServiceAccount(ctx, storage.ServiceAccountDraft{OrgID: "org-creator", Name: "ci", CreatedBy: "u-creator"})
@@ -286,7 +285,7 @@ func TestDeletingTheCreatorKeepsTheAccountAndItsKeys(t *testing.T) {
 
 func TestSuspendedOrgDisablesItsServiceAccounts(t *testing.T) {
 	store, owner := setupOrgTest(t)
-	ctx := credgen.Unchecked(context.Background())
+	ctx := credgen.Unchecked(uncheckedCtx())
 	seedOrgWithOwner(t, store, "org-susp", owner)
 	accountID := seedServiceAccount(t, store, "org-susp", "ci")
 	key, err := seedKey(t, store, "org-susp", accountID, inOneHour())
@@ -331,7 +330,7 @@ func TestSuspendedOrgDisablesItsServiceAccounts(t *testing.T) {
 // keys are untouched meanwhile, and the listing says why the key is refused.
 func TestSuspendedMakerStopsTheirKeysUntilReactivated(t *testing.T) {
 	store, owner := setupOrgTest(t)
-	ctx := credgen.Unchecked(context.Background())
+	ctx := credgen.Unchecked(uncheckedCtx())
 	seedOrgWithOwner(t, store, "org-maker", owner)
 	addInvitee(t, store, "u-maker")
 	accountID := seedServiceAccount(t, store, "org-maker", "ci")
@@ -369,7 +368,7 @@ func TestSuspendedMakerStopsTheirKeysUntilReactivated(t *testing.T) {
 // requireOnlyMakerFlagged checks the listing: every key is still active, and only the suspended maker's carries the flag.
 func requireOnlyMakerFlagged(t *testing.T, store *Store, accountID, flaggedKeyID, step string) {
 	t.Helper()
-	keys, err := store.ListServiceAccountKeys(credgen.Unchecked(context.Background()), "org-maker", accountID)
+	keys, err := store.ListServiceAccountKeys(credgen.Unchecked(uncheckedCtx()), "org-maker", accountID)
 	if err != nil || len(keys) != 2 {
 		t.Fatalf("%s: list = %+v, %v", step, keys, err)
 	}
@@ -386,7 +385,7 @@ func seedKeyBy(t *testing.T, store *Store, orgID, accountID, maker string) auth.
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = store.CreateServiceAccountKey(credgen.Unchecked(context.Background()), storage.ServiceAccountKeyDraft{
+	_, err = store.CreateServiceAccountKey(credgen.Unchecked(uncheckedCtx()), storage.ServiceAccountKeyDraft{
 		OrgID: orgID, ServiceAccountID: accountID, KeyID: key.KeyID, CreatedBy: maker,
 		SecretHash: auth.HashAccessKeySecret(key.Secret), ExpiresAt: inOneHour(),
 	})
@@ -398,7 +397,7 @@ func seedKeyBy(t *testing.T, store *Store, orgID, accountID, maker string) auth.
 
 func TestDisabledServiceAccountKeyIsRefused(t *testing.T) {
 	store, owner := setupOrgTest(t)
-	ctx := credgen.Unchecked(context.Background())
+	ctx := credgen.Unchecked(uncheckedCtx())
 	seedOrgWithOwner(t, store, "org-dis", owner)
 	accountID := seedServiceAccount(t, store, "org-dis", "ci")
 	key, _ := seedKey(t, store, "org-dis", accountID, inOneHour())
@@ -421,7 +420,7 @@ func TestServiceAccountMigrationUpDownUp(t *testing.T) {
 	if err := store.db.QueryRow(`SELECT count(*) FROM pg_class WHERE relname IN ('service_accounts', 'service_account_keys')`).Scan(&tables); err != nil || tables != 0 {
 		t.Fatalf("after down: %d tables, %v", tables, err)
 	}
-	if err := store.DeleteOrg(credgen.Unchecked(context.Background()), "org-mig"); err != nil {
+	if err := store.DeleteOrg(credgen.Unchecked(uncheckedCtx()), "org-mig"); err != nil {
 		t.Fatalf("an org delete on the previous schema: %v", err)
 	}
 	if err := store.migrateTo(serviceAccountMigration); err != nil {

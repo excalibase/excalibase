@@ -435,8 +435,8 @@ func sessionBody(r *http.Request, raw string, expiry time.Time, user *domain.Use
 // sessionTokenTTL is how long the studio's auto-issued login PAT lives.
 // Long enough to avoid daily re-login, short enough that a stolen cookie
 // has bounded value. Long-lived CI tokens go through the explicit
-// "Create token" UI which sets ExpiresAt=nil.
-const sessionTokenTTL = 12 * time.Hour
+// "Create token" UI which sets ExpiresAt=nil. An undo of a change of address dates its cut-off from it.
+const sessionTokenTTL = domain.StudioSessionTTL
 
 // verifyPassword is swapped in tests to count password checks.
 var verifyPassword = auth.VerifyPassword

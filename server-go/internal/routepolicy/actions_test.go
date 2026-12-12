@@ -260,6 +260,7 @@ func TestStudioAccountRowsNameTheirActions(t *testing.T) {
 		get[0] + " /api/auth/email-change":          authz.SelfChangeEmail,
 		post[0] + " /api/auth/email-change":         authz.SelfChangeEmail,
 		del[0] + " /api/auth/email-change":          authz.SelfChangeEmail,
+		get[0] + " /api/auth/email-change/undone":   authz.SelfChangeEmail,
 		post[0] + " /api/auth/email-change/confirm": authz.SelfChangeEmail,
 		post[0] + " /api/auth/email-change/revert":  "",
 	}
