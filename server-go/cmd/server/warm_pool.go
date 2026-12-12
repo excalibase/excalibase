@@ -10,6 +10,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/features"
+	"github.com/excalibase/provisioning-poc/internal/handler"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/metrics"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
@@ -75,12 +76,14 @@ type warmPoolParts struct {
 	loop        *warmpool.Loop
 	hibernation *warmpool.Hibernation
 	room        *warmpool.Room
+	inspector   warmpool.DiskInspector
 }
 
 // warmPoolStore is what the pool needs of the platform store.
 type warmPoolStore interface {
 	storage.WarmDiskLeaseStore
 	storage.InstanceStore
+	storage.WakerRouteStore
 	warmpool.AuditLog
 }
 
@@ -134,7 +137,7 @@ func buildWarmPool(cfg config.AppConfig, store warmPoolStore, kube k8s.KubeClien
 	if err != nil {
 		return nil, err
 	}
-	return &warmPoolParts{fence: fence, attacher: attacher, pool: pool, loop: loop, hibernation: hibernation, room: room}, nil
+	return &warmPoolParts{fence: fence, attacher: attacher, pool: pool, loop: loop, hibernation: hibernation, room: room, inspector: inspector}, nil
 }
 
 // gateHibernation hands the Postgres provisioner the leased hibernation switch,
@@ -193,10 +196,10 @@ func buildPoolLoop(cfg config.AppConfig, store warmPoolStore, kube k8s.KubeClien
 	})
 }
 
-// wireWarmPool builds the warm pool when it is wanted and starts its loop on the
-// leading replica; a missing part stops the boot. The pool's sleep and wake are
-// called by the API, Studio, MCP and the waker in part C; nothing does yet.
-func wireWarmPool(cfg config.AppConfig, sqlStore storage.PlatformStore, kube k8s.KubeClient, factory *provisioner.Factory, provSvc *service.ProvisioningService) *warmpool.Pool {
+// wireWarmPool builds the warm pool when it is wanted, starts its planner and
+// the idle sleep on the leading replica, and returns the waker's handler; a
+// missing part stops the boot. Off, it builds nothing and returns nil.
+func wireWarmPool(cfg config.AppConfig, sqlStore storage.PlatformStore, kube k8s.KubeClient, factory *provisioner.Factory, provSvc *service.ProvisioningService) *handler.WakerHandler {
 	if !warmPoolWanted(cfg) {
 		return nil
 	}
@@ -209,7 +212,12 @@ func wireWarmPool(cfg config.AppConfig, sqlStore storage.PlatformStore, kube k8s
 	if err := gateHibernation(factory, parts.hibernation); err != nil {
 		log.Fatal(err)
 	}
+	waker, err := buildServerless(cfg, store, kube, parts, leader)
+	if err != nil {
+		log.Fatal(err)
+	}
 	parts.loop.Start(context.Background(), warmPoolInterval)
-	log.Print("serverless warm pool: on; the planner runs on the leading replica")
-	return parts.pool
+	waker.loop.Start(context.Background(), sleepPassInterval)
+	log.Printf("serverless warm pool: on; the planner and the idle sleep (%d minutes) run on the leading replica", cfg.ServerlessIdleMinutes)
+	return waker.handler
 }

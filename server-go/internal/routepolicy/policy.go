@@ -73,6 +73,9 @@ const (
 	// AuthRegistryPull is a project's internal-registry pull credential, which
 	// containerd on a node presents to the token realm (EXC-540); no studio caller holds one.
 	AuthRegistryPull AuthClass = "registry-pull-credential"
+	// AuthWakerToken is the waker's projected service account token, checked
+	// by a TokenReview; its pod's server is the only server it reaches (EXC-995).
+	AuthWakerToken AuthClass = "waker-token"
 )
 
 // Owner names what resolves the caller's right to the resource in the path.
@@ -100,6 +103,8 @@ const (
 	OwnerForwarderToken Owner = "log-forwarder token"
 	// OwnerPullCredential is the credential's own project: the token grants pull on that project's repositories only.
 	OwnerPullCredential Owner = "pull credential's project"
+	// OwnerWakerServer is the server the waker's token names: it reaches only that server's ports.
+	OwnerWakerServer Owner = "waker token's server"
 	// OwnerFunctionAudience is the JWT audience claim naming the project.
 	OwnerFunctionAudience Owner = "JWT aud names the project"
 	// OwnerBucketVisibility is the bucket's own public flag.

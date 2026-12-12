@@ -183,12 +183,11 @@ type AppConfig struct {
 	// Optional — when empty, admin/projects responses omit usage fields.
 	PromURL string
 
-	// CapacityHeadroomPercent is the % of node Allocatable held back as a
-	// safety buffer when computing usable capacity. Allocatable already
-	// excludes kube-reserved + system-reserved (kubelet does that), so this
-	// is purely OUR cushion for burst, monitoring agent growth, and brief
-	// pod-restart spikes. Default 15. Set 0 to plan against full Allocatable.
+	// CapacityHeadroomPercent is the % of node Allocatable held back as OUR cushion for burst, monitoring
+	// agent growth and pod restarts (Allocatable already excludes kube- and system-reserved). Default 15;
+	// 0 plans against full Allocatable.
 	CapacityHeadroomPercent int
+	ServerlessIdleMinutes   int // a serverless database sleeps after this many minutes without client work (EXC-995)
 
 	// Provisioner selection — "k8s" (default) or "docker". When "docker",
 	// databases are provisioned as containers on the Docker daemon instead
@@ -733,6 +732,7 @@ func load() AppConfig {
 		PromURL:                        envOr("PROM_URL", ""),
 		FnEgressDefaultHosts:           envOr("EXCALIBASE_FN_EGRESS_DEFAULT_HOSTS", ""),
 		CapacityHeadroomPercent:        envInt("CAPACITY_HEADROOM_PERCENT", 15),
+		ServerlessIdleMinutes:          envInt("SERVERLESS_IDLE_MINUTES", 30),
 		ProvisionerMode:                envOr("PROVISIONER_MODE", "k8s"),
 		DockerDBPublic:                 envOr("DOCKER_DB_PUBLIC", "") == "true",
 		DockerNetwork:                  envOr("DOCKER_NETWORK", ""),

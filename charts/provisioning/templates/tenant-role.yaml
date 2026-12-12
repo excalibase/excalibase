@@ -39,6 +39,10 @@ rules:
   - apiGroups: [""]
     resources: ["pods/resize"]
     verbs: ["update", "patch"]
+  # A sleeping database's public port is routed to the waker by an EndpointSlice (EXC-995).
+  - apiGroups: ["discovery.k8s.io"]
+    resources: ["endpointslices"]
+    verbs: ["get", "create", "update", "delete"]
 {{- end }}
   # The kubelet's probe events: an app whose health check path answers 4xx
   # fails its deploy with that answer instead of after the deadline (EXC-651).

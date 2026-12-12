@@ -1,0 +1,98 @@
+package warmpool
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+
+	"github.com/excalibase/provisioning-poc/internal/k8s"
+	"github.com/excalibase/provisioning-poc/internal/logsafe"
+)
+
+// ServerlessProject is an ACTIVE project's database names.
+type ServerlessProject struct {
+	ProjectID     string
+	Namespace     string
+	Cluster       string
+	PublicService string
+}
+
+// PublicServiceReader reads where a public Service points.
+type PublicServiceReader interface {
+	PublicDBServiceRoute(ctx context.Context, namespace, service string) (k8s.PublicDBRoute, error)
+}
+
+// KubeServerless lists the serverless databases of ACTIVE projects from their
+// Clusters and public Services.
+type KubeServerless struct {
+	projects func(ctx context.Context) ([]ServerlessProject, error)
+	clusters ClusterReader
+	services PublicServiceReader
+}
+
+var _ ServerlessSource = (*KubeServerless)(nil)
+
+// NewKubeServerless returns the source.
+func NewKubeServerless(projects func(ctx context.Context) ([]ServerlessProject, error), clusters ClusterReader, services PublicServiceReader) (*KubeServerless, error) {
+	if projects == nil || clusters == nil || services == nil {
+		return nil, errors.New("warmpool: the serverless source needs the projects, clusters and Services")
+	}
+	return &KubeServerless{projects: projects, clusters: clusters, services: services}, nil
+}
+
+// Serverless lists them; one that cannot be read is logged and left out.
+func (k *KubeServerless) Serverless(ctx context.Context) ([]ServerlessDB, error) {
+	projects, err := k.projects(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list active projects: %w", err)
+	}
+	var dbs []ServerlessDB
+	for _, project := range projects {
+		db, serverless, err := k.read(ctx, project)
+		if err != nil {
+			log.Printf("serverless sleep: skip %s: %v", logsafe.Value(project.ProjectID), err)
+			continue
+		}
+		if serverless {
+			dbs = append(dbs, db)
+		}
+	}
+	return dbs, nil
+}
+
+func (k *KubeServerless) read(ctx context.Context, project ServerlessProject) (ServerlessDB, bool, error) {
+	cluster, err := k.clusters.GetCRD(ctx, k8s.CNPGClusterGVR, project.Namespace, project.Cluster)
+	if err != nil {
+		return ServerlessDB{}, false, err
+	}
+	if cluster.GetLabels()[k8s.ServerlessLabel] != "true" {
+		return ServerlessDB{}, false, nil
+	}
+	db, err := serverlessDatabase(project, cluster)
+	if err != nil {
+		return ServerlessDB{}, false, err
+	}
+	public, err := k.services.PublicDBServiceRoute(ctx, project.Namespace, project.PublicService)
+	if err != nil || !public.Exists {
+		return ServerlessDB{}, false, err
+	}
+	return ServerlessDB{
+		DB: db, Asleep: k8s.ClusterWarmFenced(cluster), Service: project.PublicService, Port: public.Port, WakerNode: public.WakerNode,
+	}, true, nil
+}
+
+func serverlessDatabase(project ServerlessProject, cluster *unstructured.Unstructured) (Database, error) {
+	instances, _, _ := unstructured.NestedInt64(cluster.Object, "spec", "instances")
+	if instances != 1 {
+		return Database{}, fmt.Errorf("the pool keeps one-instance databases only, this one has %d", instances)
+	}
+	sold, err := soldSizeOf(cluster)
+	if err != nil {
+		return Database{}, err
+	}
+	db := Database{ProjectID: project.ProjectID, Namespace: project.Namespace, Cluster: project.Cluster, Pod: ClusterDisk(cluster).PVC, Sold: sold}
+	return db, db.validate()
+}

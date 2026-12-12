@@ -99,22 +99,9 @@ func (k *KubeSource) candidateOf(ctx context.Context, cluster *unstructured.Unst
 // databaseOf is the one-instance database a pooled Cluster describes: its
 // project (ProjectAnnotation), its primary's pod and disk, and its sold size.
 func databaseOf(cluster *unstructured.Unstructured) (Database, error) {
-	instances, _, _ := unstructured.NestedInt64(cluster.Object, "spec", "instances")
-	if instances != 1 {
-		return Database{}, fmt.Errorf("the pool keeps one-instance databases only, this one has %d", instances)
-	}
-	sold, err := soldSizeOf(cluster)
-	if err != nil {
-		return Database{}, err
-	}
-	db := Database{
-		ProjectID: cluster.GetAnnotations()[ProjectAnnotation], Namespace: cluster.GetNamespace(),
-		Cluster: cluster.GetName(), Pod: ClusterDisk(cluster).PVC, Sold: sold,
-	}
-	if err := db.validate(); err != nil {
-		return Database{}, err
-	}
-	return db, nil
+	return serverlessDatabase(ServerlessProject{
+		ProjectID: cluster.GetAnnotations()[ProjectAnnotation], Namespace: cluster.GetNamespace(), Cluster: cluster.GetName(),
+	}, cluster)
 }
 
 // soldSizeOf is the Cluster's resource limits: what every pod CNPG creates for
