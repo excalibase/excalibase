@@ -4,6 +4,7 @@ package authz
 var catalogue = []Action{
 	OrgDelete,
 	OrgGet,
+	OrgTransferOwnership,
 	OrgUpdate,
 	IAMCreateServiceAccount,
 	IAMCreateServiceAccountKey,
@@ -206,6 +207,7 @@ var catalogue = []Action{
 	SelfConfirmSSHKey,
 	SelfCreateKey,
 	SelfCreateOrg,
+	SelfDeleteAccount,
 	SelfGet,
 	SelfListKeys,
 	SelfListOrgs,

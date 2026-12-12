@@ -111,20 +111,22 @@ func (s *Store) RemovePrincipal(ctx context.Context, change storage.MemberChange
 // holds now (new statements, after the locks, so a writer that held them first is seen), refuses an actor
 // without the right, derives the new state, checks the owner rules and writes, in one transaction.
 func (s *Store) changePrincipal(ctx context.Context, change principalChange) error {
-	return s.inTx(ctx, func(tx *sql.Tx) error {
-		locked, err := lockForChange(ctx, tx, changeScope{orgID: change.who.OrgID, actorID: change.who.ActorID,
-			targetID: change.who.UserID, orgLockSQL: lockOrgSQL})
-		if err != nil {
-			return err
-		}
-		if !locked.actor.may(change.needs) {
-			return storage.ErrActorNotAllowed
-		}
-		if err := applyPrincipalChange(ctx, tx, change, locked); err != nil {
-			return err
-		}
-		return revokeKeysBeyondMakers(ctx, tx, change.who.OrgID, []string{change.who.UserID})
-	})
+	return s.inTx(ctx, func(tx *sql.Tx) error { return changePrincipalInTx(ctx, tx, change) })
+}
+
+func changePrincipalInTx(ctx context.Context, tx *sql.Tx, change principalChange) error {
+	locked, err := lockForChange(ctx, tx, changeScope{orgID: change.who.OrgID, actorID: change.who.ActorID,
+		targetID: change.who.UserID, orgLockSQL: lockOrgSQL})
+	if err != nil {
+		return err
+	}
+	if !locked.actor.may(change.needs) {
+		return storage.ErrActorNotAllowed
+	}
+	if err := applyPrincipalChange(ctx, tx, change, locked); err != nil {
+		return err
+	}
+	return revokeKeysBeyondMakers(ctx, tx, change.who.OrgID, []string{change.who.UserID})
 }
 
 // applyPrincipalChange reads what the person holds under the locks, derives the new state, refuses what the owner

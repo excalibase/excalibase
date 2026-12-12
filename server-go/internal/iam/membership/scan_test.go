@@ -46,6 +46,9 @@ var homeDirs = []string{"internal/iam/membership", "internal/testutil"}
 // stillOutside is every reader left, pinned: a new one fails the test, and so
 // does an entry that no longer matches code.
 var stillOutside = []reader{
+	{"internal/accountdelete", "lockOrgOwnerSQL", tokenTable, "the ownership transfer checks the new owner's member row under the org's row lock, in its own transaction; moves with the tables"},
+	{"internal/accountdelete", "saveConfirmSQL", tokenTable, "the account deletion's mail list of a team's other owners, read in the request's transaction; moves with the tables"},
+	{"internal/accountdelete", "userStateSQL", tokenTable, "counts an owned org's other members under the deletion's locks to tell a solo org from a shared one; moves with the tables"},
 	{"internal/handler", "rightsOf", "RoleAtLeast", "asks the ProjectAccess the gate resolved, which asks membership; no store read"},
 	{"internal/handler", "OrgHandler.Routes", "ListOrgMembers", "names the route's own handler method, not a store read"},
 	{"internal/iam", "managedDocument", "RoleHolds", "builds the managed policy from the role table; reads no row"},

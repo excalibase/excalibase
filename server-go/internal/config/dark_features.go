@@ -70,6 +70,7 @@ var featureEnv = map[features.Feature]string{
 	features.IAMShadow:             "FEATURE_IAMSHADOW",
 	features.IAM:                   "FEATURE_IAM",
 	features.IAMEnforce:            "FEATURE_IAMENFORCE",
+	features.AccountDelete:         "FEATURE_ACCOUNTDELETE",
 }
 
 // defaultOn are the features that are on until their variable says "false". None is today: a feature

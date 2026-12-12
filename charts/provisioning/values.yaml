@@ -175,6 +175,9 @@ env:
   # a request must pass both (EXC-979, EXC-444). A refusal is final, a store that is down is a 503. Off until "true",
   # and only after the shadow check has shown no mismatch for seven days; turning it off takes a restart and then restores today's answers.
   FEATURE_IAMENFORCE: "false"
+  # A Studio account's own deletion: switched off with every credential revoked at once, purged after a 7-day grace
+  # unless the mailed link cancels it; plus org ownership transfer (EXC-989). Off until "true"; the routes answer 404 while off.
+  FEATURE_ACCOUNTDELETE: "false"
   # POST /api/provision/{id}/retry: a failed, fully rolled-back project builds its database again under
   # its own id and namespace (EXC-762); off until "true", and the route answers 404 while off.
   FEATURE_FAILEDRETRY: "false"

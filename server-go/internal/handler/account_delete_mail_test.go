@@ -1,0 +1,52 @@
+package handler
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/excalibase/provisioning-poc/internal/accountdelete"
+)
+
+func newTestDeletionMailer(sender *recordingSender, studioURL string) *AccountDeletionMailer {
+	mailer := NewAccountDeletionMailer(sender, studioURL, "Excalibase")
+	mailer.run = func(send func()) { send() }
+	return mailer
+}
+
+func TestAccountDeletionMailer_CancelLinkCarriesTheTokenInTheFragment(t *testing.T) {
+	sender := &recordingSender{}
+	mailer := newTestDeletionMailer(sender, "https://studio.example.test/")
+	mailer.DeletionRequested(context.Background(), "dev@example.test", time.Date(2026, 12, 18, 0, 0, 0, 0, time.UTC), "tok-123")
+	if len(sender.sent) != 1 || sender.sent[0].To[0] != "dev@example.test" {
+		t.Fatalf("sent %+v", sender.sent)
+	}
+	if !strings.Contains(sender.sent[0].TextBody, "https://studio.example.test/account/delete/cancel#token=tok-123") {
+		t.Fatalf("body %s", sender.sent[0].TextBody)
+	}
+}
+
+func TestAccountDeletionMailer_NoStudioURLMeansNoMail(t *testing.T) {
+	mailer := newTestDeletionMailer(&recordingSender{}, "")
+	if mailer.CanMail() {
+		t.Fatal("a mailer with no Studio address claimed it can mail links")
+	}
+	if err := mailer.DeletionConfirm(context.Background(), "dev@example.test", "tok"); err == nil {
+		t.Fatal("a confirmation was sent without a link")
+	}
+}
+
+func TestAccountDeletionMailer_TeamOwnersAndTransferSides(t *testing.T) {
+	sender := &recordingSender{}
+	mailer := newTestDeletionMailer(sender, "https://studio.example.test")
+	mailer.TeamKeysRevoked(context.Background(), []string{"o1@example.test", "o2@example.test"}, "Team", "dev@example.test",
+		[]accountdelete.Key{{Kind: accountdelete.KeyS3, Name: "backup"}, {Kind: accountdelete.KeySiteDeploy, Name: "ci"}})
+	if len(sender.sent) != 2 || !strings.Contains(sender.sent[0].TextBody, `S3 key "backup"`) || !strings.Contains(sender.sent[1].TextBody, `site deploy token "ci"`) {
+		t.Fatalf("team mails %+v", sender.sent)
+	}
+	mailer.OwnershipTransferred(&accountdelete.Transfer{OrgName: "Team", FromEmail: "old@example.test", ToEmail: "new@example.test"})
+	if len(sender.sent) != 4 || sender.sent[2].To[0] != "old@example.test" || sender.sent[3].To[0] != "new@example.test" {
+		t.Fatalf("transfer mails %+v", sender.sent[2:])
+	}
+}

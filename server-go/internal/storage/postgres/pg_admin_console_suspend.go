@@ -166,10 +166,15 @@ func (a *AdminConsole) ReleaseClosureMail(ctx context.Context, userID, orgID str
 }
 
 // Unsuspend reactivates the account and removes the suspension. The app
-// records stay until each app is resumed.
+// records stay until each app is resumed. An account still queued for
+// deletion stays switched off (EXC-989); the row lock comes first, so a
+// deletion request that commits meanwhile is seen.
 func (a *AdminConsole) Unsuspend(ctx context.Context, userID string) error {
 	return a.inTx(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `UPDATE users SET active = TRUE, updated_at = NOW() WHERE id = $1`, userID); err != nil {
+		if _, err := tx.ExecContext(ctx, `SELECT id FROM users WHERE id = $1 FOR UPDATE`, userID); err != nil {
+			return fmt.Errorf("lock account: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE users SET active = NOT EXISTS (SELECT 1 FROM account_deletions d WHERE d.user_id = users.id AND d.status = 'pending'), updated_at = NOW() WHERE id = $1`, userID); err != nil {
 			return fmt.Errorf("reactivate: %w", err)
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM abuse_suspensions WHERE user_id = $1`, userID); err != nil {

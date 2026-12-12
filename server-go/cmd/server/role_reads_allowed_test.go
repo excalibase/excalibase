@@ -76,6 +76,7 @@ var roleReadsAllowed = map[string]string{
 	"internal/sshtunnel:PostgresFacts.MemberRole": "hands the key user's stored role to mayOpenSSHTunnel, which asks it for the tunnel action",
 
 	"internal/storage/postgres:var audienceRoles":          "the roles a credit notice is mailed to",
+	"internal/storage/postgres:GrantOrgOwnerInTx":          whyStore,
 	"internal/storage/postgres:Store.AddOrgMember":         whyStore,
 	"internal/storage/postgres:Store.FindOrgsByUser":       whyStore,
 	"internal/storage/postgres:Store.GetOrgMember":         whyStore,
