@@ -1,10 +1,10 @@
 {{- /*
-How clients reach the serverless waker, "cilium" or "cidrs"; empty when no way is named.
-Provisioning is told the same (SERVERLESS_WAKER_INGRESS), so it never puts a database to sleep
-behind a waker nobody can reach.
+Whether clients can reach the serverless waker: "cilium" when waker.ciliumPolicy is true, else empty.
+It is never inferred from the cluster's API list: the CRDs can outlive the CNI, and then nothing
+enforces the policy. waker.ciliumPolicy must match the running CNI. Provisioning is told the same
+(SERVERLESS_WAKER_INGRESS), so it never puts a database to sleep behind a waker nobody can reach.
 */ -}}
 {{- define "provisioning.wakerIngress" -}}
-{{- if or .Values.waker.ciliumPolicy (.Capabilities.APIVersions.Has "cilium.io/v2") -}}cilium
-{{- else if .Values.waker.allowedSourceCIDRs -}}cidrs
+{{- if eq (toString .Values.waker.ciliumPolicy) "true" -}}cilium
 {{- end -}}
 {{- end -}}

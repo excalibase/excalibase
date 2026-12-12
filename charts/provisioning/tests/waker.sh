@@ -22,6 +22,8 @@ named = lambda kind: [d for d in docs if d["kind"] == kind and d["metadata"]["na
 if check == "off":
     found = [d["kind"] for d in docs if d["metadata"].get("name") == "excalibase-waker"]
     if found: sys.exit("off: rendered %s" % found)
+    off_env = [e["name"] for d in docs if d["kind"] == "Deployment" for c in d["spec"]["template"]["spec"]["containers"] for e in c.get("env", [])]
+    if "SERVERLESS_WAKER_INGRESS" in off_env: sys.exit("off: SERVERLESS_WAKER_INGRESS is set")
     sys.exit(0)
 failures = []
 (ds,), (sa,), (policy,) = named("DaemonSet"), named("ServiceAccount"), named("NetworkPolicy")
@@ -46,7 +48,7 @@ if egress_ports != [53, 5432, 24005]: failures.append("egress ports %s" % egress
 open_rules = [r for r in policy["spec"].get("ingress", []) if not r.get("from")]
 if open_rules: failures.append("an ingress rule admits every pod: %s" % open_rules)
 cilium = [d for d in docs if d["kind"] == "CiliumNetworkPolicy" and d["metadata"]["name"] == "excalibase-waker"]
-if check in ("cilium", "policy"):
+if check == "cilium":
     if len(cilium) != 1: failures.append("no Cilium policy for the waker")
     else:
         rules = cilium[0]["spec"]["ingress"]
@@ -54,20 +56,15 @@ if check in ("cilium", "policy"):
         if rules[0]["toPorts"] != [{"ports": [{"port": "1024", "endPort": 65535, "protocol": "TCP"}]}]: failures.append("cilium ports %s" % rules[0].get("toPorts"))
         if cilium[0]["spec"]["endpointSelector"]["matchLabels"] != {"app": "excalibase-waker"}: failures.append("cilium selector")
         if policy["spec"].get("ingress"): failures.append("the K8s policy also admits ingress: %s" % policy["spec"]["ingress"])
-elif cilium: failures.append("a Cilium policy rendered without the Cilium API or waker.ciliumPolicy")
+elif cilium: failures.append("a Cilium policy rendered without waker.ciliumPolicy")
 deployment = next(d for d in docs if d["kind"] == "Deployment" and "provisioning" in d["metadata"]["name"])
 envs = deployment["spec"]["template"]["spec"]["containers"][0]["env"]
 names = [e["name"] for e in envs]
 dupes = sorted({n for n in names if names.count(n) > 1})
 if dupes: failures.append("duplicate env keys %s" % dupes)
 ingress_env = [e.get("value") for e in envs if e["name"] == "SERVERLESS_WAKER_INGRESS"]
-want_env = {"cilium": ["cilium"], "policy": ["cilium"], "cidrs": ["cidrs"]}.get(check, [])
+want_env = {"cilium": ["cilium"]}.get(check, [])
 if ingress_env != want_env: failures.append("SERVERLESS_WAKER_INGRESS %s, want %s" % (ingress_env, want_env))
-if check == "cidrs":
-    blocks = [f["ipBlock"] for r in policy["spec"].get("ingress", []) for f in r.get("from", [])]
-    if blocks != [{"cidr": "203.0.113.0/24"}, {"cidr": "2001:db8::/32"}]: failures.append("ipBlock %s" % blocks)
-    if any("0.0.0.0/0" in str(b) or "::/0" in str(b) or "except" in b for b in blocks): failures.append("ipBlock admits more than the listed ranges: %s" % blocks)
-if check == "policy" and len(cilium) != 1: failures.append("waker.ciliumPolicy did not render the Cilium policy")
 if failures: sys.exit("%s: " % check + "; ".join(failures))
 ' "$check"
 }
@@ -82,16 +79,17 @@ refuses() { # refuses <what> <message part> [helm args...]: the render must fail
 }
 
 ON="--set env.FEATURE_SERVERLESSWARMPOOL=true"
-CIDRS='--set waker.allowedSourceCIDRs={203.0.113.0/24,2001:db8::/32}'
+# Flag off: nothing is rendered or demanded, whatever else is set.
 render off
-# Off, nothing is rendered or demanded, and a listed range changes nothing.
-render off --set 'waker.allowedSourceCIDRs={203.0.113.0/24}'
-render cilium $ON --api-versions cilium.io/v2
-render policy $ON --set waker.ciliumPolicy=true
-render cidrs $ON $CIDRS
-# A control for each refusal: the same flag renders once a way in is named.
-refuses "no Cilium and no source ranges" waker.allowedSourceCIDRs $ON
-refuses "a range that admits everything" "0.0.0.0/0" $ON --set 'waker.allowedSourceCIDRs={0.0.0.0/0}'
-refuses "an IPv6 range that admits everything" "::/0" $ON --set 'waker.allowedSourceCIDRs={::/0}'
-refuses "a bare address" "203.0.113.7" $ON --set 'waker.allowedSourceCIDRs={203.0.113.7}'
+render off --set waker.ciliumPolicy=true
+render off --api-versions cilium.io/v2
+# Flag on and the operator states the CNI is Cilium: the policy and the env render.
+render cilium $ON --set waker.ciliumPolicy=true
+# The same flag without that statement is refused, naming the value to set. The
+# Cilium API alone is not taken as proof that Cilium enforces policy, and a
+# CIDR list is no way in (kube-proxy masquerades clients, so it cannot be told apart from pods).
+refuses "flag on, no ciliumPolicy" waker.ciliumPolicy $ON
+refuses "flag on, only the Cilium API present" waker.ciliumPolicy $ON --api-versions cilium.io/v2
+refuses "flag on, ciliumPolicy false" waker.ciliumPolicy $ON --set waker.ciliumPolicy=false
+refuses "flag on, source ranges listed" waker.ciliumPolicy $ON --set 'waker.allowedSourceCIDRs={203.0.113.0/24}'
 echo "waker chart cases passed"

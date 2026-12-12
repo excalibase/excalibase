@@ -128,14 +128,16 @@ func TestServerless_StaysOffWithoutAWayToReachTheWaker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, unset := range []string{"", "nginx", "all"} {
+	for _, unset := range []string{"", "nginx", "all", "cidrs"} {
 		// A nil client would be refused by buildServerless: only the check can return nil, nil.
 		waker, err := serverlessIfReachable(good, unset, (*pgstore.Store)(nil), nil, parts, standingLeader{})
 		if waker != nil || err != nil {
 			t.Errorf("ingress %q: waker %+v, %v: the sleep must stay off without a way to reach the waker", unset, waker, err)
 		}
 	}
-	for _, how := range []string{"cilium", "cidrs"} {
+	// Only Cilium enables the sleep: a CIDR list cannot tell clients from pods
+	// behind kube-proxy's masquerading, so "cidrs" names no way in (review of PR 1012, third round).
+	for _, how := range []string{"cilium"} {
 		waker, err := serverlessIfReachable(good, how, (*pgstore.Store)(nil), kube, parts, standingLeader{})
 		if err != nil || waker == nil || waker.loop == nil || waker.handler == nil {
 			t.Errorf("ingress %q: waker %+v, %v: a way in is named, the sleep must be built", how, waker, err)

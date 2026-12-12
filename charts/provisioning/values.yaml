@@ -244,15 +244,12 @@ operatorCheck:
 requestMetrics:
   targets: []
 
-# The serverless waker (EXC-995, FEATURE_SERVERLESSWARMPOOL). Clients reach it from outside the cluster only.
-# On Cilium that is by entity (rendered when the cluster has the Cilium API; set ciliumPolicy: true when the chart
-# is rendered without the cluster's API list, as helm template or GitOps does). On any other CNI list the external
-# source ranges to admit in allowedSourceCIDRs, exactly: never 0.0.0.0/0 or ::/0, and nothing that holds pod,
-# Service or node addresses. With the flag on and neither, the chart refuses to render, and provisioning keeps
-# every database awake when it is not told a way in.
+# The serverless waker (EXC-995, FEATURE_SERVERLESSWARMPOOL). Clients reach it from outside the cluster only,
+# admitted by a Cilium policy. With the flag on, ciliumPolicy must be true and must match the running CNI (it is
+# never inferred from the cluster's API list); otherwise the chart refuses to render and provisioning keeps every
+# database awake. A source-range way in for other CNIs is not offered: kube-proxy masquerades clients.
 waker:
   ciliumPolicy: false
-  allowedSourceCIDRs: []
 
 netmeter:
   enabled: false

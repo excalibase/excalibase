@@ -33,8 +33,8 @@ func TestServerlessWakerIngressReadsItsEnv(t *testing.T) {
 	if got := ServerlessWakerIngress(); got != "" {
 		t.Fatalf("unset reads %q", got)
 	}
-	t.Setenv("SERVERLESS_WAKER_INGRESS", "cidrs")
-	if got := ServerlessWakerIngress(); got != "cidrs" {
+	t.Setenv("SERVERLESS_WAKER_INGRESS", "cilium")
+	if got := ServerlessWakerIngress(); got != "cilium" {
 		t.Fatalf("set reads %q", got)
 	}
 }
