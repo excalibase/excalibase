@@ -72,7 +72,7 @@ type fakeAuthorizer struct {
 }
 
 func allowAll() *fakeAuthorizer {
-	return &fakeAuthorizer{grant: Grant{Allow: true, SessionID: "sess-1", ProjectID: "proj-abcdefghij",
+	return &fakeAuthorizer{grant: Grant{Allow: true, SessionID: "sess-1", UserID: "user-1", ProjectID: "proj-abcdefghij",
 		Engine: "postgres", InternalHost: "proj-abcdefghij-rw.proj-abcdefghij.svc", InternalPort: testProjectPort}}
 }
 

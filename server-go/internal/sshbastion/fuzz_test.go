@@ -82,7 +82,7 @@ func FuzzChannelOpen(f *testing.F) {
 		f.Add(chanType, []byte{0, 0, 0, 1}, false)
 	}
 	f.Fuzz(func(t *testing.T, chanType string, payload []byte, allow bool) {
-		auth := &fakeAuthorizer{grant: Grant{Allow: allow, InternalHost: "h", InternalPort: 5432}}
+		auth := &fakeAuthorizer{grant: Grant{Allow: allow, UserID: "u", ProjectID: "p", InternalHost: "h", InternalPort: 5432}}
 		if !allow {
 			auth.grant = Grant{Reason: "forbidden"}
 		}

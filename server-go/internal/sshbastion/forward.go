@@ -125,7 +125,7 @@ func (s *Server) refuseChannelCap(nc ssh.NewChannel, id identity) {
 }
 
 // authorize asks the control plane; an error or an allow without an address
-// is a refusal (fail closed). Nothing is cached or shared between opens.
+// or an owner is a refusal (fail closed). Nothing is cached or shared between opens.
 func (s *Server) authorize(ctx context.Context, req AuthorizeRequest) (Grant, bool) {
 	authCtx, cancel := context.WithTimeout(ctx, s.authorizeTimeout)
 	defer cancel()
@@ -133,10 +133,18 @@ func (s *Server) authorize(ctx context.Context, req AuthorizeRequest) (Grant, bo
 	if err != nil {
 		return Grant{Reason: "unavailable"}, false
 	}
-	if !grant.Allow || grant.InternalHost == "" || grant.InternalPort < 1 || grant.InternalPort > maxPort {
+	if !usableGrant(grant) {
 		return Grant{Reason: grant.Reason}, false
 	}
 	return grant, true
+}
+
+// usableGrant reports an allow that names its address and its owners: the
+// per-user and per-project caps key on the owners, so an allow without them
+// would share one cap with every other such allow.
+func usableGrant(grant Grant) bool {
+	return grant.Allow && grant.UserID != "" && grant.ProjectID != "" &&
+		grant.InternalHost != "" && grant.InternalPort >= 1 && grant.InternalPort <= maxPort
 }
 
 func (s *Server) refuseForward(nc ssh.NewChannel, id identity, reason string) {

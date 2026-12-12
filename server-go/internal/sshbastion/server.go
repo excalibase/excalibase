@@ -91,6 +91,7 @@ type Server struct {
 	drops            *dropReporter
 	limits           limits
 	rate             *acceptRate
+	networkRate      *acceptRate
 	slots            *slots
 	draw             func() float64
 
@@ -147,6 +148,7 @@ func New(cfg Config) (*Server, error) {
 	}
 	s.pending = newPendingLimiter(s.limits.pendingTotal, s.limits.pendingPerSource)
 	s.rate = newAcceptRate(s.limits.acceptPerSecond, s.limits.acceptBurst, time.Now)
+	s.networkRate = newAcceptRate(s.limits.acceptPerSecond*networkAcceptShare, s.limits.acceptBurst*networkAcceptShare, time.Now)
 	if s.logger == nil {
 		s.logger = slog.New(slog.DiscardHandler)
 	}
@@ -202,13 +204,13 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 	}
 }
 
-// admit serves conn when its source is within the accept rate, the
+// admit serves conn when its host and its network are within the accept rate, the
 // connection cap has room, the early drop spares it and a pending-handshake
 // slot is free, both in total and for its source; it drops it otherwise.
 func (s *Server) admit(ctx context.Context, conns *sync.WaitGroup, conn net.Conn) {
 	from := sourceOf(conn.RemoteAddr())
 	all := slotLimit{key: slotAllConnections, max: s.limits.connections}
-	if !s.rate.allow(from.host) || !s.slots.acquire(all) {
+	if !s.rate.allow(from.host) || !s.networkRate.allow(from.network) || !s.slots.acquire(all) {
 		s.drop(conn)
 		return
 	}
