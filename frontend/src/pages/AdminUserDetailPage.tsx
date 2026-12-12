@@ -77,7 +77,10 @@ function AccountDetail() {
     return (
       <div className="mx-auto max-w-5xl space-y-3">
         <BackLink />
-        <p role="alert" className="text-sm text-red-400">{missing ? 'That account was not found.' : serverErrorMessage(error, 'The account could not be read')}</p>
+        {/* An admin delete purges at once, so the refetch after it answers 404: keep the outcome, not "not found". */}
+        {deleted
+          ? <AdminDeleteOutcomeNotice outcome={deleted} onDismiss={() => setDeleted(null)} />
+          : <p role="alert" className="text-sm text-red-400">{missing ? 'That account was not found.' : serverErrorMessage(error, 'The account could not be read')}</p>}
       </div>
     );
   }
