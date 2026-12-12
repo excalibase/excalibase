@@ -75,21 +75,22 @@ func buildSSHBastionIngressPolicy(namespace, name string, databasePods map[strin
 }
 
 func platformNamespaceSelector() *metav1.LabelSelector {
-	return &metav1.LabelSelector{MatchLabels: map[string]string{"kubernetes.io/metadata.name": platformNamespace()}}
+	return &metav1.LabelSelector{MatchLabels: map[string]string{namespaceNameLabel: platformNamespace()}}
 }
 
 // withoutSSHBastion narrows the isolation policy's platform peer to every pod
 // there but the bastion's, so the bastion reaches a project only through its own allows.
 func withoutSSHBastion(policy *networkingv1.NetworkPolicy) *networkingv1.NetworkPolicy {
+	narrowed := policy.DeepCopy()
 	platform := platformNamespace()
-	for i, peer := range policy.Spec.Ingress[0].From {
-		if peer.NamespaceSelector != nil && peer.NamespaceSelector.MatchLabels["kubernetes.io/metadata.name"] == platform {
-			policy.Spec.Ingress[0].From[i].PodSelector = &metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{{
+	for i, peer := range narrowed.Spec.Ingress[0].From {
+		if peer.NamespaceSelector != nil && peer.NamespaceSelector.MatchLabels[namespaceNameLabel] == platform {
+			narrowed.Spec.Ingress[0].From[i].PodSelector = &metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{{
 				Key: sshBastionPodLabelKey, Operator: metav1.LabelSelectorOpNotIn, Values: []string{sshBastionPodLabelValue},
 			}}}
 		}
 	}
-	return policy
+	return narrowed
 }
 
 // prepareProjectNamespace is the boot backfill's step for one namespace: bind

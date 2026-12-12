@@ -23,13 +23,13 @@ type endpoint struct {
 }
 
 func platformPod(podLabels map[string]string) endpoint {
-	return endpoint{namespace: map[string]string{"kubernetes.io/metadata.name": bastionTestPlatform}, pod: podLabels}
+	return endpoint{namespace: map[string]string{namespaceNameLabel: bastionTestPlatform}, pod: podLabels}
 }
 
 func bastionPod() endpoint { return platformPod(map[string]string{"app": "ssh-bastion"}) }
 
 func tenantPod(name string, podLabels map[string]string) endpoint {
-	return endpoint{namespace: map[string]string{"kubernetes.io/metadata.name": name}, pod: podLabels}
+	return endpoint{namespace: map[string]string{namespaceNameLabel: name}, pod: podLabels}
 }
 
 var (
@@ -54,7 +54,7 @@ func peerAdmits(t *testing.T, peer networkingv1.NetworkPolicyPeer, policyNamespa
 		return false
 	}
 	if peer.NamespaceSelector == nil {
-		if from.namespace["kubernetes.io/metadata.name"] != policyNamespace {
+		if from.namespace[namespaceNameLabel] != policyNamespace {
 			return false
 		}
 	} else if !selectorMatches(t, peer.NamespaceSelector, from.namespace) {
@@ -80,7 +80,7 @@ func portAdmits(ports []networkingv1.NetworkPolicyPort, port int) bool {
 // policy allows.
 func ingressAdmits(t *testing.T, policies []networkingv1.NetworkPolicy, from, to endpoint, port int) bool {
 	t.Helper()
-	toNamespace := to.namespace["kubernetes.io/metadata.name"]
+	toNamespace := to.namespace[namespaceNameLabel]
 	isolated := false
 	for _, policy := range policies {
 		if !selectorMatches(t, &policy.Spec.PodSelector, to.pod) {
