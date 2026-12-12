@@ -35,14 +35,18 @@ type dbProjects struct {
 	restored    []string
 }
 
-func (p *dbProjects) ScheduleProjectDeletion(ctx context.Context, projectID string) error {
+func (p *dbProjects) ScheduleProjectDeletion(ctx context.Context, projectID string) (*time.Time, error) {
 	if p.onSchedule != nil {
 		if err := p.onSchedule(projectID); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	_, err := p.db.ExecContext(ctx, `UPDATE database_instances SET status = 'PENDING_DELETION', deletion_due_at = now() + interval '7 days' WHERE project_id = $1`, projectID)
-	return err
+	var due time.Time
+	err := p.db.QueryRowContext(ctx, `UPDATE database_instances SET status = 'PENDING_DELETION', deletion_due_at = now() + interval '7 days' WHERE project_id = $1 RETURNING deletion_due_at`, projectID).Scan(&due)
+	if err != nil {
+		return nil, err
+	}
+	return &due, nil
 }
 
 func (p *dbProjects) CancelProjectDeletion(ctx context.Context, projectID string) error {
@@ -430,6 +434,41 @@ func TestService_RetryLeavesAProjectTheUserDeletedAgain(t *testing.T) {
 	sw.svc.RunDue(ctx)
 	if sw.status(projOne) != pendingDeletion {
 		t.Fatalf("project %s after the retry: the user's own deletion was undone", sw.status(projOne))
+	}
+	if sw.count(`SELECT count(*) FROM account_deletions`) != 0 {
+		t.Fatal("the restore did not end")
+	}
+}
+
+// The cancel outran the deletion's stop: its first pass found the project still stopping and cancelled nothing.
+// The stop then finished, and the user, whose account is on again, cancelled that deletion and deleted the
+// project again. The sweep's retry cancels only the date the account deletion set, not the user's own.
+func TestService_RetryLeavesADeletionMadeAfterAStopTheCancelOutran(t *testing.T) {
+	sw := newServiceWorld(t, projOne)
+	ctx := context.Background()
+	sw.svc.SetBackground(func(func()) {})
+	if _, err := sw.svc.Request(ctx, alice); err != nil {
+		t.Fatal(err)
+	}
+	sw.projects.onSchedule = func(projectID string) error {
+		sw.exec(`UPDATE database_instances SET status = 'PAUSING' WHERE project_id = $1`, projectID)
+		sw.exec(expireLeaseSQL, alice)
+		if _, err := sw.svc.Cancel(ctx, sw.mail.cancelToken); err != nil {
+			sw.t.Errorf("cancel past the lease: %v", err)
+		}
+		return nil
+	}
+	sw.svc.RunDue(ctx)
+	sw.projects.onSchedule = nil
+	if sw.status(projOne) != pendingDeletion || sw.projects.wasRestored(projOne) {
+		t.Fatalf("project %s: the cancel's first pass must find the project still stopping", sw.status(projOne))
+	}
+	// The user cancels that deletion and deletes the project again: a later due date.
+	sw.exec(`UPDATE database_instances SET deletion_due_at = deletion_due_at + interval '1 hour' WHERE project_id = $1`, projOne)
+	sw.exec(`UPDATE account_deletions SET busy_until = now() - interval '1 second' WHERE status = 'restoring'`)
+	sw.svc.RunDue(ctx)
+	if sw.status(projOne) != pendingDeletion || sw.projects.wasRestored(projOne) {
+		t.Fatalf("project %s after the retry: the user's own later deletion was undone", sw.status(projOne))
 	}
 	if sw.count(`SELECT count(*) FROM account_deletions`) != 0 {
 		t.Fatal("the restore did not end")

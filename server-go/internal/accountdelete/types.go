@@ -207,8 +207,14 @@ type Cancelled struct {
 	UserID string
 	Email  string
 	Queued []string
-	// RestoreDue is, per project, the due date of the deletion the restore first set out to cancel.
+	// RestoreDue is, per project, the due date the account deletion set: the only deletion a restore cancels.
 	RestoreDue map[string]time.Time
+}
+
+// Queued is the project a schedule moved toward deletion, if any, and the due date it set.
+type Queued struct {
+	ProjectID string
+	DueAt     *time.Time
 }
 
 // SchedulingClaim is the lease on a pending deletion while one of its projects is scheduled.
@@ -250,8 +256,6 @@ type Store interface {
 	// EndRestore takes the settled projects off the restore; ended is true once nothing is left to bring back
 	// and no schedule of the cancelled deletion may still run. Until then the sweep retries it.
 	EndRestore(ctx context.Context, userID string, settled []string) (ended bool, err error)
-	// RecordRestoreDue keeps the due date of the deletion the restore is about to cancel, once per project.
-	RecordRestoreDue(ctx context.Context, userID, projectID string, due time.Time) error
 	// StaleRestores claims the restores still open, for the sweep to retry.
 	StaleRestores(ctx context.Context) ([]Cancelled, error)
 	// ClaimScheduling leases the pending deletion for one project's schedule; nil when it is no longer
@@ -259,9 +263,10 @@ type Store interface {
 	ClaimScheduling(ctx context.Context, userID string) (*SchedulingClaim, error)
 	// SetQueued records, or takes back, that the deletion moved the project toward deletion.
 	SetQueued(ctx context.Context, claim *SchedulingClaim, projectID string, queued bool) error
-	// ReleaseScheduling ends the claim's own lease; pending is false when its deletion is no longer pending,
-	// and then queuedProject (if any) goes to the restore, or to a later pending deletion of the account.
-	ReleaseScheduling(ctx context.Context, claim *SchedulingClaim, queuedProject string) (pending bool, err error)
+	// ReleaseScheduling ends the claim's own lease and records the due date the schedule set; pending is false
+	// when its deletion is no longer pending, and then the queued project (if any) goes to the restore, or to a
+	// later pending deletion of the account.
+	ReleaseScheduling(ctx context.Context, claim *SchedulingClaim, queued Queued) (pending bool, err error)
 	PendingDeletions(ctx context.Context) ([]Due, error)
 	// PurgeAccount removes a due account and the orgs it owned alone, once their projects are gone.
 	PurgeAccount(ctx context.Context, userID string, now time.Time) (*Purged, error)
@@ -269,7 +274,8 @@ type Store interface {
 
 // ProjectLifecycle gives a project the deletion grace period and takes it back.
 type ProjectLifecycle interface {
-	ScheduleProjectDeletion(ctx context.Context, projectID string) error
+	// ScheduleProjectDeletion answers the due date the schedule set; nil when it set none.
+	ScheduleProjectDeletion(ctx context.Context, projectID string) (*time.Time, error)
 	CancelProjectDeletion(ctx context.Context, projectID string) error
 	// ProjectStatus is "" for a project that is gone.
 	ProjectStatus(ctx context.Context, projectID string) (string, error)

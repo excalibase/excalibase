@@ -3,6 +3,7 @@ package accountdelete
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"sync"
 	"testing"
@@ -95,7 +96,7 @@ func (f *fakeStore) CancelDeletion(_ context.Context, hash string, now time.Time
 	f.cancelled = true
 	f.pending = nil
 	f.restoring = true
-	return &Cancelled{UserID: testUser, Email: testEmail, Queued: append([]string{}, f.queued...)}, nil
+	return &Cancelled{UserID: testUser, Email: testEmail, Queued: append([]string{}, f.queued...), RestoreDue: maps.Clone(f.restoreDue)}, nil
 }
 
 func (f *fakeStore) EndRestore(_ context.Context, userID string, settled []string) (bool, error) {
@@ -111,21 +112,16 @@ func (f *fakeStore) EndRestore(_ context.Context, userID string, settled []strin
 	return true, nil
 }
 
-func (f *fakeStore) RecordRestoreDue(_ context.Context, _, projectID string, due time.Time) error {
+func (f *fakeStore) StaleRestores(context.Context) ([]Cancelled, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.restoreDue == nil {
-		f.restoreDue = map[string]time.Time{}
-	}
-	if _, ok := f.restoreDue[projectID]; !ok {
-		f.restoreDue[projectID] = due
-	}
-	return nil
-}
-
-func (f *fakeStore) StaleRestores(context.Context) ([]Cancelled, error) {
 	stale := f.stale
 	f.stale = nil
+	for i := range stale {
+		if stale[i].RestoreDue == nil {
+			stale[i].RestoreDue = maps.Clone(f.restoreDue)
+		}
+	}
 	return stale, nil
 }
 
@@ -152,10 +148,17 @@ func (f *fakeStore) SetQueued(_ context.Context, _ *SchedulingClaim, projectID s
 	return nil
 }
 
-func (f *fakeStore) ReleaseScheduling(_ context.Context, claim *SchedulingClaim, queuedProject string) (bool, error) {
+func (f *fakeStore) ReleaseScheduling(_ context.Context, claim *SchedulingClaim, queued Queued) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.busy = false
+	queuedProject := queued.ProjectID
+	if queued.DueAt != nil {
+		if f.restoreDue == nil {
+			f.restoreDue = map[string]time.Time{}
+		}
+		f.restoreDue[queuedProject] = *queued.DueAt
+	}
 	if f.pending != nil {
 		return true, nil
 	}
@@ -200,6 +203,8 @@ type fakeProjects struct {
 	status    map[string]string
 	scheduled []string
 	restored  []string
+	// duringSchedule runs while a project's stop is still running, before it is marked scheduled.
+	duringSchedule func()
 	// afterSchedule runs once a project is scheduled.
 	afterSchedule func()
 	// due is the due date of every project's scheduled deletion.
@@ -212,16 +217,19 @@ type fakeProjects struct {
 	scheduleErr error
 }
 
-func (p *fakeProjects) ScheduleProjectDeletion(_ context.Context, id string) error {
+func (p *fakeProjects) ScheduleProjectDeletion(_ context.Context, id string) (*time.Time, error) {
 	p.scheduled = append(p.scheduled, id)
 	if p.scheduleErr != nil {
-		return p.scheduleErr
+		return nil, p.scheduleErr
+	}
+	if p.duringSchedule != nil {
+		p.duringSchedule()
 	}
 	p.status[id] = string(domain.StatusPendingDeletion)
 	if p.afterSchedule != nil {
 		p.afterSchedule()
 	}
-	return nil
+	return p.due, nil
 }
 
 func (p *fakeProjects) CancelProjectDeletion(_ context.Context, id string) error {
@@ -289,7 +297,8 @@ type harness struct {
 }
 
 func newHarness(h Holdings) *harness {
-	hs := &harness{store: &fakeStore{holdings: h}, projects: &fakeProjects{status: map[string]string{}},
+	due := testNow.Add(GracePeriod)
+	hs := &harness{store: &fakeStore{holdings: h}, projects: &fakeProjects{status: map[string]string{}, due: &due},
 		mail: &fakeNotifier{canMail: true}, audit: &fakeAuditor{}}
 	for _, p := range h.Projects {
 		hs.projects.status[p.ID] = string(domain.StatusActive)
@@ -710,9 +719,11 @@ func TestCancel_RequestWaitsForTheRestore(t *testing.T) {
 // account takes a request again.
 func TestRunDue_FinishesAnUnfinishedRestore(t *testing.T) {
 	h := newHarness(soloHoldings())
+	due := testNow.Add(GracePeriod)
+	h.projects.due = &due
 	h.projects.status[testProj] = string(domain.StatusPendingDeletion)
 	h.store.restoring = true
-	h.store.stale = []Cancelled{{UserID: testUser, Queued: []string{testProj}}}
+	h.store.stale = []Cancelled{{UserID: testUser, Queued: []string{testProj}, RestoreDue: map[string]time.Time{testProj: due}}}
 	h.svc.RunDue(context.Background())
 	if len(h.projects.restored) != 1 || h.store.restoring || h.store.finished != 1 {
 		t.Fatalf("restored %v restoring %v finished %d", h.projects.restored, h.store.restoring, h.store.finished)
@@ -770,27 +781,5 @@ func TestCancel_GoneProjectEndsTheRestore(t *testing.T) {
 				t.Fatalf("restoring %v finished %d", h.store.restoring, h.store.finished)
 			}
 		})
-	}
-}
-
-// A retry cancels only the deletion the restore set out to cancel: one with another due date is the user's own.
-func TestCancel_RetryLeavesALaterDeletion(t *testing.T) {
-	h := newHarness(soloHoldings())
-	ctx := context.Background()
-	first := testNow.Add(GracePeriod)
-	h.projects.due = &first
-	if _, err := h.svc.Request(ctx, testUser); err != nil {
-		t.Fatal(err)
-	}
-	h.projects.restoreErr = errors.New("project limit reached")
-	if _, err := h.svc.Cancel(ctx, h.mail.cancelToken); err != nil {
-		t.Fatal(err)
-	}
-	h.store.stale[0].RestoreDue = h.store.restoreDue
-	later := first.Add(time.Hour)
-	h.projects.due = &later
-	h.svc.RunDue(ctx)
-	if len(h.projects.restored) != 0 || h.store.restoring {
-		t.Fatalf("restored %v restoring %v: a later deletion was cancelled", h.projects.restored, h.store.restoring)
 	}
 }

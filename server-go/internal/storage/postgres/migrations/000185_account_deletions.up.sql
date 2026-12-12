@@ -4,7 +4,7 @@
 -- project being scheduled, which a cancel waits out, or of a cancel restoring, which a new request waits out;
 -- busy_token and busy_since name the schedule holding it, so only that schedule ends it, and a restore stays
 -- open (refusing a new request) while a schedule of the cancelled deletion may still run. restore_due keeps,
--- per project, the due date of the deletion the restore set out to cancel, so a retry never cancels a later one.
+-- per project, the due date the account deletion set, so a restore never cancels one the user asked for later.
 -- The row goes with the account.
 -- old-binary-safe: a transaction-local timeout for this file only; fails fast instead of queueing behind a write on users
 SET LOCAL lock_timeout = '10s';

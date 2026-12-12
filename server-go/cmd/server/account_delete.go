@@ -12,6 +12,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/authz"
 	"github.com/excalibase/provisioning-poc/internal/config"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/email"
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/handler"
@@ -103,9 +104,16 @@ type projectLifecycle struct {
 	store storage.InstanceStore
 }
 
-func (p projectLifecycle) ScheduleProjectDeletion(ctx context.Context, projectID string) error {
-	_, err := p.prov.ScheduleDeletion(ctx, projectID, service.DeprovisionOptions{})
-	return scheduleError(err)
+func (p projectLifecycle) ScheduleProjectDeletion(ctx context.Context, projectID string) (*time.Time, error) {
+	return scheduledDue(p.prov.ScheduleDeletion(ctx, projectID, service.DeprovisionOptions{}))
+}
+
+// scheduledDue is the due date a schedule set; none for a project deleted at once or not scheduled.
+func scheduledDue(scheduled *domain.DatabaseInstance, err error) (*time.Time, error) {
+	if scheduled == nil {
+		return nil, scheduleError(err)
+	}
+	return scheduled.DeletionDueAt, scheduleError(err)
 }
 
 // scheduleError tells the deletion which failure may have left the project part way through its own stop.

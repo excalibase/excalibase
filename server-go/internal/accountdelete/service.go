@@ -217,11 +217,7 @@ func (s *Service) scheduleOne(ctx context.Context, userID, projectID string) boo
 		return false
 	}
 	queued := s.queue(ctx, claim, projectID)
-	queuedProject := ""
-	if queued {
-		queuedProject = projectID
-	}
-	pending, err := s.deps.Store.ReleaseScheduling(ctx, claim, queuedProject)
+	pending, err := s.deps.Store.ReleaseScheduling(ctx, claim, queued)
 	if err != nil {
 		log.Printf("account deletion: end the lease on the deletion of %s: %v", userID, err)
 		return false
@@ -229,39 +225,40 @@ func (s *Service) scheduleOne(ctx context.Context, userID, projectID string) boo
 	return pending
 }
 
-// queue schedules one project under the claim and reports whether the deletion moved it toward deletion. The
-// project is recorded as queued before the schedule, so a stop that dies part way is still a cancel's to look
-// at, and taken back when the schedule did not act on it: a project someone else is deleting stays theirs.
-func (s *Service) queue(ctx context.Context, claim *SchedulingClaim, projectID string) bool {
+// queue schedules one project under the claim and answers it, with the due date the schedule set, when the
+// deletion moved it toward deletion. The project is recorded as queued before the schedule, so a stop that
+// dies part way is still a cancel's to look at, and taken back when the schedule did not act on it: a project
+// someone else is deleting stays theirs.
+func (s *Service) queue(ctx context.Context, claim *SchedulingClaim, projectID string) Queued {
 	status, err := s.deps.Projects.ProjectStatus(ctx, projectID)
 	if err != nil {
 		log.Printf("account deletion: read project %s: %v", projectID, err)
-		return false
+		return Queued{}
 	}
 	if status == "" || deletionUnderway(status) {
-		return false
+		return Queued{}
 	}
 	if err := s.deps.Store.SetQueued(ctx, claim, projectID, true); err != nil {
 		log.Printf("account deletion: record project %s as queued: %v", projectID, err)
-		return false
+		return Queued{}
 	}
-	err = s.deps.Projects.ScheduleProjectDeletion(ctx, projectID)
+	due, err := s.deps.Projects.ScheduleProjectDeletion(ctx, projectID)
 	if err == nil || errors.Is(err, ErrProjectStopFailed) {
 		if err != nil {
 			log.Printf("account deletion: schedule project %s: %v", projectID, err)
 		}
-		return true
+		return Queued{ProjectID: projectID, DueAt: due}
 	}
 	log.Printf("account deletion: schedule project %s: %v", projectID, err)
 	if slices.Contains(claim.Queued, projectID) {
 		// An earlier stop of this deletion left it part way: still this deletion's.
-		return true
+		return Queued{ProjectID: projectID}
 	}
 	if err := s.deps.Store.SetQueued(ctx, claim, projectID, false); err != nil {
 		log.Printf("account deletion: take project %s back off the queued list: %v", projectID, err)
-		return true
+		return Queued{ProjectID: projectID}
 	}
-	return false
+	return Queued{}
 }
 
 // Cancel takes a deletion back inside its grace period with the mailed token.
@@ -323,25 +320,16 @@ func (s *Service) restore(ctx context.Context, cancelled *Cancelled, projectID s
 	return nil
 }
 
-// cancelProjectDeletion cancels only the deletion the restore set out to cancel. Its due date is kept before
-// the first try; a later due date is a deletion the user asked for after the project came back, and stays.
+// cancelProjectDeletion cancels only the deletion the account deletion set, by the due date its schedule or
+// the cancel recorded. Any other date, or none, is a deletion the user asked for once the account was back on.
 func (s *Service) cancelProjectDeletion(ctx context.Context, cancelled *Cancelled, projectID string) error {
 	due, err := s.deps.Projects.ProjectDeletionDue(ctx, projectID)
 	if err != nil {
 		return err
 	}
-	current := time.Time{}
-	if due != nil {
-		current = *due
-	}
 	want, recorded := cancelled.RestoreDue[projectID]
-	if recorded && !want.Equal(current) {
-		return fmt.Errorf("%w: it was deleted again after it came back", errNotRestorable)
-	}
-	if !recorded {
-		if err := s.deps.Store.RecordRestoreDue(ctx, cancelled.UserID, projectID, current); err != nil {
-			return err
-		}
+	if !recorded || due == nil || !want.Equal(*due) {
+		return fmt.Errorf("%w: it was deleted again after the account came back", errNotRestorable)
 	}
 	return s.deps.Projects.CancelProjectDeletion(ctx, projectID)
 }

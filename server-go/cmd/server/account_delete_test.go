@@ -69,3 +69,19 @@ func TestPauseReasonDeletion_MatchesTheProjectDelete(t *testing.T) {
 		t.Fatalf("%q vs %q", accountdelete.PauseReasonDeletion, service.PauseReasonDeletion)
 	}
 }
+
+// The account deletion records the due date the project's schedule set, so a cancel restores that date only.
+func TestScheduledDue_IsTheDateTheScheduleSet(t *testing.T) {
+	due := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
+	got, err := scheduledDue(&domain.DatabaseInstance{DeletionDueAt: &due}, nil)
+	if err != nil || got == nil || !got.Equal(due) {
+		t.Fatalf("due %v err %v, want %v", got, err, due)
+	}
+	stopFailed := fmt.Errorf("%w: backup timed out", service.ErrDeletionStopFailed)
+	if got, err := scheduledDue(nil, stopFailed); got != nil || !errors.Is(err, accountdelete.ErrProjectStopFailed) {
+		t.Fatalf("a failed stop: due %v err %v", got, err)
+	}
+	if got, err := scheduledDue(nil, nil); got != nil || err != nil {
+		t.Fatalf("a project deleted at once: due %v err %v", got, err)
+	}
+}
