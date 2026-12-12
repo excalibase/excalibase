@@ -23,10 +23,16 @@ const (
 	Delete    = "delete"
 	// DeleteMany is DeleteObjects.
 	DeleteMany = "deletemany"
+	// The multipart calls.
+	MultipartCreate   = "mpcreate"
+	MultipartPart     = "mppart"
+	MultipartComplete = "mpcomplete"
+	MultipartAbort    = "mpabort"
+	MultipartParts    = "mpparts"
 )
 
 // Names lists every call, for mounting and policy.
-var Names = []string{Authorize, Buckets, Bucket, Objects, Object, Put, PutDone, Delete, DeleteMany}
+var Names = []string{Authorize, Buckets, Bucket, Objects, Object, Put, PutDone, Delete, DeleteMany, MultipartCreate, MultipartPart, MultipartComplete, MultipartAbort, MultipartParts}
 
 // AuthorizeResponse is a signature accepted for an operation the key may do.
 // Grant proves it to the later calls; see GrantClaims.
@@ -163,4 +169,69 @@ type DeleteResult struct {
 
 type DeleteManyResponse struct {
 	Results []DeleteResult `json:"results"`
+}
+
+// MultipartCreateRequest starts a multipart upload; the reply's UploadID is
+// what the client carries on every later call.
+type MultipartCreateRequest struct {
+	AccessKeyID string `json:"accessKeyId"`
+	Grant       string `json:"grant"`
+	Bucket      string `json:"bucket"`
+	Key         string `json:"key"`
+	ContentType string `json:"contentType,omitempty"`
+}
+
+type MultipartCreateResponse struct {
+	UploadID string `json:"uploadId"`
+}
+
+// MultipartUpload names an upload on a later call: the grant of that call and
+// the upload id the start gave.
+type MultipartUpload struct {
+	AccessKeyID string `json:"accessKeyId"`
+	Grant       string `json:"grant"`
+	Bucket      string `json:"bucket"`
+	Key         string `json:"key"`
+	UploadID    string `json:"uploadId"`
+}
+
+type MultipartPartRequest struct {
+	MultipartUpload
+	PartNumber int32 `json:"partNumber"`
+	Size       int64 `json:"size"`
+}
+
+// MultipartPartResponse is the staging link for one part and the headers it pins.
+type MultipartPartResponse struct {
+	URL     string            `json:"url"`
+	Headers map[string]string `json:"headers"`
+}
+
+type PartRef struct {
+	Number int32  `json:"number"`
+	ETag   string `json:"etag"`
+}
+
+type MultipartCompleteRequest struct {
+	MultipartUpload
+	Parts []PartRef `json:"parts"`
+}
+
+type MultipartListRequest struct {
+	MultipartUpload
+	After    int32 `json:"after,omitempty"`
+	MaxParts int32 `json:"maxParts,omitempty"`
+}
+
+type PartInfo struct {
+	Number       int32     `json:"number"`
+	ETag         string    `json:"etag"`
+	Size         int64     `json:"size"`
+	LastModified time.Time `json:"lastModified"`
+}
+
+type MultipartListResponse struct {
+	Parts     []PartInfo `json:"parts"`
+	Truncated bool       `json:"truncated"`
+	NextAfter int32      `json:"nextAfter,omitempty"`
 }

@@ -51,6 +51,10 @@ func (s *Service) PurgeProjectObjects(ctx context.Context, projectID string) (in
 		return 0, errObjectStoreUnset
 	}
 
+	// Open multipart uploads are not keys under the prefix; nothing else would end them.
+	if err := s.abortBucketUploads(ctx, projectID, ""); err != nil {
+		return 0, err
+	}
 	deleted := 0
 	previousHead := ""
 	for {

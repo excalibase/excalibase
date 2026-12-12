@@ -17,6 +17,9 @@ var (
 	// catalogue rows may already outlive their objects, so it accepts no
 	// new uploads until the delete finishes.
 	ErrBucketDeleting = errors.New("bucket is being deleted")
+	// ErrTooManyPartLinks is a retryable refusal: the project has as many
+	// multipart part links out as one process remembers for it.
+	ErrTooManyPartLinks = errors.New("too many multipart part links are out; retry shortly")
 	// errObjectStoreUnset is a wiring fault, never a caller mistake.
 	errObjectStoreUnset = errors.New("object store not configured")
 )

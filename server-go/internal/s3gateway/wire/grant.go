@@ -17,15 +17,23 @@ const GrantTTL = 30 * time.Second
 // Operation names a grant covers; the gateway and the control plane agree on
 // them through these.
 const (
-	OpListBuckets    = "ListBuckets"
-	OpHeadBucket     = "HeadBucket"
-	OpBucketLocation = "BucketLocation"
-	OpListObjects    = "ListObjects"
-	OpGetObject      = "GetObject"
-	OpHeadObject     = "HeadObject"
-	OpPutObject      = "PutObject"
-	OpDeleteObject   = "DeleteObject"
-	OpDeleteObjects  = "DeleteObjects"
+	OpListBuckets       = "ListBuckets"
+	OpHeadBucket        = "HeadBucket"
+	OpBucketLocation    = "BucketLocation"
+	OpListObjects       = "ListObjects"
+	OpGetObject         = "GetObject"
+	OpHeadObject        = "HeadObject"
+	OpPutObject         = "PutObject"
+	OpDeleteObject      = "DeleteObject"
+	OpDeleteObjects     = "DeleteObjects"
+	OpCreateMultipart   = "CreateMultipart"
+	OpUploadPart        = "UploadPart"
+	OpCompleteMultipart = "CompleteMultipart"
+	OpAbortMultipart    = "AbortMultipart"
+	OpListParts         = "ListParts"
+	// OpMultipart is the upload id a multipart upload's start gives: it names
+	// the upload for the later calls, and only its own key opens it.
+	OpMultipart = "Multipart"
 	// OpPutDone is the ticket a put's start gives, good to finish that upload.
 	OpPutDone = "PutDone"
 )
@@ -33,6 +41,9 @@ const (
 // TicketTTL is how long a put may take from its start to its confirmation; the
 // store's own window for an unconfirmed upload is about as long.
 const TicketTTL = time.Hour
+
+// MultipartTTL is how long a multipart upload may stay open from its start.
+const MultipartTTL = 24 * time.Hour
 
 // ErrGrant is every reason a grant is not good: missing, forged, for another
 // call, or expired. Callers get one answer for all of them.
@@ -63,23 +74,39 @@ func SealGrant(key []byte, claims GrantClaims) string {
 // OpenGrant accepts token only when its MAC is right under key, it has not
 // expired at now, and it names exactly want (want.Expires is not compared).
 func OpenGrant(key []byte, token string, want GrantClaims, now time.Time) error {
+	_, err := openGrant(key, token, want, now, false)
+	return err
+}
+
+// OpenGrantRef is OpenGrant for a token whose Ref the caller does not know
+// beforehand (a multipart upload id): every other claim must match want, and
+// the Ref it carries comes back.
+func OpenGrantRef(key []byte, token string, want GrantClaims, now time.Time) (string, error) {
+	return openGrant(key, token, want, now, true)
+}
+
+func openGrant(key []byte, token string, want GrantClaims, now time.Time, anyRef bool) (string, error) {
 	encoded, mac, ok := strings.Cut(token, ".")
 	if !ok || len(key) == 0 || !hmac.Equal([]byte(mac), []byte(grantMAC(key, encoded))) {
-		return ErrGrant
+		return "", ErrGrant
 	}
 	payload, err := base64.RawURLEncoding.DecodeString(encoded)
 	if err != nil {
-		return ErrGrant
+		return "", ErrGrant
 	}
 	var got GrantClaims
 	if json.Unmarshal(payload, &got) != nil || now.Unix() >= got.Expires {
-		return ErrGrant
+		return "", ErrGrant
 	}
+	ref := got.Ref
 	want.Expires = got.Expires
-	if got != want {
-		return ErrGrant
+	if anyRef {
+		want.Ref = ref
 	}
-	return nil
+	if got != want {
+		return "", ErrGrant
+	}
+	return ref, nil
 }
 
 func grantMAC(key []byte, encoded string) string {

@@ -62,7 +62,7 @@ func (s *Server) putObject(w http.ResponseWriter, r *http.Request, c caller, req
 		return
 	}
 	done := wire.PutDoneRequest{AccessKeyID: c.keyID, Ticket: ticket.Ticket, Bucket: request.Bucket, Key: request.Key, UploadID: ticket.UploadID}
-	if err := s.stage(ctx, w, ticket, body); err != nil {
+	if _, err := s.stage(ctx, w, ticket.URL, ticket.Headers, body); err != nil {
 		done.Discard = true
 		if _, discardErr := s.cfg.Control.FinishPut(context.WithoutCancel(ctx), done); discardErr != nil {
 			log.Printf("s3 gateway: staged bytes of a refused put were not discarded: %v", discardErr)
@@ -79,9 +79,10 @@ func (s *Server) putObject(w http.ResponseWriter, r *http.Request, c caller, req
 	w.WriteHeader(http.StatusOK)
 }
 
-// stage streams body to the store link. It returns nil only when the whole
-// body was read to its end, every digest matched, and the store said yes.
-func (s *Server) stage(ctx context.Context, w http.ResponseWriter, ticket *wire.PutResponse, body *sigv4.Body) error {
+// stage streams body to the store link. It returns the store's ETag only when
+// the whole body was read to its end, every digest matched, and the store said
+// yes.
+func (s *Server) stage(ctx context.Context, w http.ResponseWriter, link string, headers map[string]string, body *sigv4.Body) (string, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	conn := http.NewResponseController(w)
@@ -94,28 +95,28 @@ func (s *Server) stage(ctx context.Context, w http.ResponseWriter, ticket *wire.
 		cancel()
 	})
 	defer deadline.Stop()
-	upstream, err := http.NewRequestWithContext(ctx, http.MethodPut, ticket.URL, guarded)
+	upstream, err := http.NewRequestWithContext(ctx, http.MethodPut, link, guarded)
 	if err != nil {
-		return unavailable()
+		return "", unavailable()
 	}
 	upstream.ContentLength = body.Length()
-	for name, value := range ticket.Headers {
+	for name, value := range headers {
 		upstream.Header.Set(name, value)
 	}
 	resp, err := s.cfg.Store.Do(upstream)
 	if err != nil {
-		return guarded.failure(withoutLink(err))
+		return "", guarded.failure(withoutLink(err))
 	}
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxControlReply))
 	if resp.StatusCode != http.StatusOK {
 		log.Printf("s3 gateway: the object store answered %d to a staged upload", resp.StatusCode)
-		return unavailable()
+		return "", unavailable()
 	}
 	if !guarded.finished() {
-		return guarded.failure(errors.New("the body was not read to its end"))
+		return "", guarded.failure(errors.New("the body was not read to its end"))
 	}
-	return nil
+	return resp.Header.Get("ETag"), nil
 }
 
 // stallReader reads a request body and cuts the transfer when it makes no
@@ -232,7 +233,28 @@ type deleteErrXML struct {
 }
 
 func malformedDelete() *sigv4.Error {
-	return &sigv4.Error{Status: http.StatusBadRequest, Code: "MalformedXML", Message: "the delete request is not valid: name 1 to 1000 keys"}
+	return &sigv4.Error{Status: http.StatusBadRequest, Code: codeMalformedXML, Message: "the delete request is not valid: name 1 to 1000 keys"}
+}
+
+// readStalling reads a small request body whole. It cuts the transfer when the client stops sending for the
+// stall time, and when the whole body takes longer than DeleteBodyDeadline: the grant was issued before the body
+// started and lasts shorter than that, so a slower body would be read in full and then refused.
+func (s *Server) readStalling(w http.ResponseWriter, body *sigv4.Body) ([]byte, error) {
+	conn := http.NewResponseController(w)
+	guarded := newStallReader(body, s.cfg.WriteStall, conn, func() {
+		// A small body has no upload to release when it stalls.
+	})
+	defer guarded.stop()
+	deadline := time.AfterFunc(s.cfg.DeleteBodyDeadline, func() {
+		guarded.expire()
+		_ = conn.SetReadDeadline(time.Now())
+	})
+	defer deadline.Stop()
+	raw, err := io.ReadAll(guarded)
+	if err != nil {
+		return nil, guarded.failure(err)
+	}
+	return raw, nil
 }
 
 // readDeleteBody reads and parses the keys through the signature's own checks.
@@ -245,22 +267,9 @@ func (s *Server) readDeleteBody(w http.ResponseWriter, r *http.Request, c caller
 	if body.Length() > maxDeleteBody {
 		return nil, malformedDelete()
 	}
-	_, cancel := context.WithCancel(r.Context())
-	defer cancel()
-	conn := http.NewResponseController(w)
-	guarded := newStallReader(body, s.cfg.WriteStall, conn, cancel)
-	defer guarded.stop()
-	// The grant was issued before the body started; a body that outlasts it
-	// would be read in full and then refused, so it is cut first.
-	deadline := time.AfterFunc(s.cfg.DeleteBodyDeadline, func() {
-		guarded.expire()
-		_ = conn.SetReadDeadline(time.Now())
-		cancel()
-	})
-	defer deadline.Stop()
-	raw, err := io.ReadAll(guarded)
+	raw, err := s.readStalling(w, body)
 	if err != nil {
-		return nil, guarded.failure(err)
+		return nil, err
 	}
 	var parsed deleteBody
 	if xml.Unmarshal(raw, &parsed) != nil || len(parsed.Objects) == 0 || len(parsed.Objects) > wire.MaxDeleteKeys {

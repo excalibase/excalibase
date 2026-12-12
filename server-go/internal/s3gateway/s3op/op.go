@@ -47,6 +47,8 @@ var kindNames = map[Kind]string{
 	ListBuckets: "ListBuckets", HeadBucket: "HeadBucket", BucketLocation: "BucketLocation",
 	ListObjects: "ListObjects", GetObject: "GetObject", HeadObject: "HeadObject",
 	PutObject: "PutObject", DeleteObject: "DeleteObject", DeleteObjects: "DeleteObjects",
+	CreateMultipart: "CreateMultipart", UploadPart: "UploadPart", CompleteMultipart: "CompleteMultipart",
+	AbortMultipart: "AbortMultipart", ListParts: "ListParts",
 }
 
 // Access is what a request needs of a key.

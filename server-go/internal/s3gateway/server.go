@@ -51,7 +51,7 @@ type Config struct {
 	// PutDeadline bounds how long one put may take in all, however steadily its
 	// bytes move; 0 takes the default, which sits inside the put's ticket.
 	PutDeadline time.Duration
-	// DeleteBodyDeadline bounds how long a DeleteObjects body may take to arrive
+	// DeleteBodyDeadline bounds how long a DeleteObjects or CompleteMultipartUpload body may take to arrive
 	// in all; 0 takes the default, which sits inside the request's grant.
 	DeleteBodyDeadline time.Duration
 	Now                func() time.Time
@@ -240,6 +240,8 @@ func (s *Server) dispatch(w http.ResponseWriter, r *http.Request, request s3op.R
 		s.deleteObject(w, r, c, request)
 	case s3op.DeleteObjects:
 		s.deleteObjects(w, r, c, request.Bucket)
+	case s3op.CreateMultipart, s3op.UploadPart, s3op.CompleteMultipart, s3op.AbortMultipart, s3op.ListParts:
+		s.multipart(w, r, c, request)
 	default:
 		writeError(w, r, &sigv4.Error{Status: http.StatusNotImplemented, Code: "NotImplemented", Message: "this operation is not supported"})
 	}

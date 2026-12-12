@@ -77,7 +77,11 @@ func (s *Service) S3BeginPut(ctx context.Context, projectID, bucketName, tier st
 // read back, checked against the bucket's limits and the quota, copied onto
 // the key and recorded in a single charging write.
 func (s *Service) S3ConfirmPut(ctx context.Context, projectID, bucketName, tier, ownerID, key, uploadID string) (*S3Object, error) {
-	object, err := s.ConfirmUpload(ctx, projectID, bucketName, tier, ownerID, ConfirmUploadRequest{Key: key, UploadID: uploadID})
+	return s.s3Confirm(ctx, projectID, bucketName, tier, ownerID, ConfirmUploadRequest{Key: key, UploadID: uploadID})
+}
+
+func (s *Service) s3Confirm(ctx context.Context, projectID, bucketName, tier, ownerID string, req ConfirmUploadRequest) (*S3Object, error) {
+	object, err := s.ConfirmUpload(ctx, projectID, bucketName, tier, ownerID, req)
 	if err != nil {
 		return nil, err
 	}
