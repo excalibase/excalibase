@@ -70,11 +70,12 @@ function mockWorld(world: World = {}) {
 
 function renderPage() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
+  const view = render(
     <QueryClientProvider client={client}>
       <MemoryRouter><AccessKeysPage /></MemoryRouter>
     </QueryClientProvider>,
   );
+  return { ...view, client };
 }
 
 const optionTexts = (select: HTMLElement) => within(select).getAllByRole('option').map((o) => o.textContent);
@@ -110,6 +111,22 @@ describe('Access keys page: key policies', () => {
       name: 'narrow', scopes: ['read'], expiresIn: '90d', policyId: 'pol-deploy',
     }));
     expect(await screen.findByTestId('new-access-key')).toHaveTextContent(SECRET);
+  });
+
+  test('a chosen policy that is no longer offered is not sent', async () => {
+    const u = userEvent.setup();
+    vi.mocked(api.post).mockResolvedValue({ data: { token: 'EXCKA.s', accessKeyId: 'EXCKA', secretAccessKey: 's', prefix: 'EXCKA', name: 'n' } } as never);
+    const { client } = renderPage();
+    const picker = await screen.findByLabelText('Policy');
+    await waitFor(() => expect(optionTexts(picker)).toContain('Deploy only (Mine)'));
+    await u.selectOptions(picker, 'pol-deploy');
+    mockWorld({ mine: { policies: [{ id: 'AdminAccess', name: 'AdminAccess', managed: true }] } });
+    await client.invalidateQueries();
+    await waitFor(() => expect(optionTexts(screen.getByLabelText('Policy'))).not.toContain('Deploy only (Mine)'));
+    await u.type(screen.getByLabelText('Key name'), 'n');
+    await u.click(screen.getByRole('button', { name: /create access key/i }));
+    await waitFor(() => expect(api.post).toHaveBeenCalled());
+    expect(vi.mocked(api.post).mock.calls[0][1]).not.toHaveProperty('policyId');
   });
 
   test('no policy chosen sends no policyId', async () => {
