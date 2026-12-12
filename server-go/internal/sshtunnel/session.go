@@ -97,8 +97,8 @@ type Store interface {
 	// RecordAuthEvents stores events while the current minute has fewer than
 	// perMinute rows, and adds the attempts the rest count to the overflow.
 	RecordAuthEvents(ctx context.Context, events []AuthEvent, perMinute int) (dropped int, err error)
-	// SuspendKeys refuses the keys until until; a longer suspension in force is kept.
-	SuspendKeys(ctx context.Context, keyIDs []string, until time.Time) error
+	// SuspendKeys refuses each key until its time; a longer suspension in force is kept.
+	SuspendKeys(ctx context.Context, untils map[string]time.Time) error
 	// KeySuspended reports a suspension of keyID that has not ended at now.
 	KeySuspended(ctx context.Context, keyID string, now time.Time) (bool, error)
 }

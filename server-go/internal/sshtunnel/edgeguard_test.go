@@ -23,6 +23,8 @@ type memEdgeStore struct {
 	failFacts   bool
 	failAdd     bool
 	block       bool
+	blockJudge  bool
+	slowAdd     time.Duration
 	factReads   int
 	activeReads int
 	inForceRead int
@@ -34,11 +36,14 @@ func newMemEdgeStore() *memEdgeStore {
 
 func (m *memEdgeStore) AddFailures(ctx context.Context, failures map[netip.Prefix]int64, _ time.Time, _ time.Duration) (map[netip.Prefix]int64, error) {
 	m.mu.Lock()
-	block := m.block
+	block, slow := m.block, m.slowAdd
 	m.mu.Unlock()
 	if block {
 		<-ctx.Done()
 		return nil, ctx.Err()
+	}
+	if err := waitOrCancel(ctx, slow); err != nil {
+		return nil, err
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -53,7 +58,14 @@ func (m *memEdgeStore) AddFailures(ctx context.Context, failures map[netip.Prefi
 	return sums, nil
 }
 
-func (m *memEdgeStore) BanInForce(_ context.Context, network netip.Prefix, _ time.Time) (bool, error) {
+func (m *memEdgeStore) BanInForce(ctx context.Context, network netip.Prefix, _ time.Time) (bool, error) {
+	m.mu.Lock()
+	blockJudge := m.blockJudge
+	m.mu.Unlock()
+	if blockJudge {
+		<-ctx.Done()
+		return false, ctx.Err()
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.inForceRead++
@@ -91,11 +103,36 @@ func (m *memEdgeStore) PlaceEdgeBan(_ context.Context, network netip.Prefix, _ s
 	return true, nil
 }
 
+func (m *memEdgeStore) failureCount(network string) int64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.failures[network]
+}
+
+// waitOrCancel takes d like a slow database write, failing as the driver does
+// when ctx ends first.
+func waitOrCancel(ctx context.Context, d time.Duration) error {
+	if d <= 0 {
+		return nil
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
 func (m *memEdgeStore) bans() []string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return append([]string(nil), m.placed...)
 }
+
+// testJudgeWithin bounds judging well past any test's work.
+const testJudgeWithin = time.Minute
 
 func failedEvent(ip string, count int) AuthEvent {
 	return AuthEvent{At: time.Now().Truncate(time.Minute), Outcome: OutcomeAuthFailed, Reason: "no_login", ClientIP: ip, Count: count}
@@ -116,14 +153,14 @@ func TestEdgeGuard_BansAnAddressAtTheThreshold(t *testing.T) {
 	store := newMemEdgeStore()
 	guard := newGuard(t, store)
 	ctx := context.Background()
-	result, err := guard.Observe(ctx, []AuthEvent{failedEvent("203.0.113.7", 9)})
+	result, err := guard.Observe(ctx, []AuthEvent{failedEvent("203.0.113.7", 9)}, testJudgeWithin)
 	if err != nil || result.Placed != 0 || len(store.bans()) != 0 {
 		t.Fatalf("9 failures: %+v, %v, bans %v", result, err, store.bans())
 	}
 	if store.factReads != 0 {
 		t.Fatalf("an address below the threshold cost %d login reads", store.factReads)
 	}
-	result, err = guard.Observe(ctx, []AuthEvent{failedEvent("203.0.113.7", 1)})
+	result, err = guard.Observe(ctx, []AuthEvent{failedEvent("203.0.113.7", 1)}, testJudgeWithin)
 	if err != nil || result.Placed != 1 {
 		t.Fatalf("10th failure: %+v, %v", result, err)
 	}
@@ -136,7 +173,7 @@ func TestEdgeGuard_BansAnAddressAtTheThreshold(t *testing.T) {
 func TestEdgeGuard_SumsAndBansIPv6ByItsSlash64(t *testing.T) {
 	store := newMemEdgeStore()
 	guard := newGuard(t, store)
-	_, err := guard.Observe(context.Background(), []AuthEvent{failedEvent("2001:db8:1:2::1", 6), failedEvent("2001:db8:1:2::ff", 4)})
+	_, err := guard.Observe(context.Background(), []AuthEvent{failedEvent("2001:db8:1:2::1", 6), failedEvent("2001:db8:1:2::ff", 4)}, testJudgeWithin)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,7 +189,7 @@ func TestEdgeGuard_CountsOnlyFailedLogins(t *testing.T) {
 	pre.Outcome = OutcomePreAuthRefused
 	churn := failedEvent("203.0.113.7", 50)
 	churn.Outcome, churn.KeyID = OutcomeKeyChurn, keyX
-	if _, err := guard.Observe(context.Background(), []AuthEvent{pre, churn}); err != nil {
+	if _, err := guard.Observe(context.Background(), []AuthEvent{pre, churn}, testJudgeWithin); err != nil {
 		t.Fatal(err)
 	}
 	if got := store.bans(); len(got) != 0 {
@@ -167,7 +204,7 @@ func TestEdgeGuard_SkipsWhatTheRulesSpare(t *testing.T) {
 	store.activeUsers = 10
 	guard := newGuard(t, store)
 	result, err := guard.Observe(context.Background(), []AuthEvent{
-		failedEvent("198.51.100.4", 500), failedEvent("10.42.0.9", 500), failedEvent("203.0.113.8", 50), failedEvent("203.0.113.9", 500)})
+		failedEvent("198.51.100.4", 500), failedEvent("10.42.0.9", 500), failedEvent("203.0.113.8", 50), failedEvent("203.0.113.9", 500)}, testJudgeWithin)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,7 +224,7 @@ func TestEdgeGuard_AnActiveBanIsNotPlacedAgainNorJudged(t *testing.T) {
 	guard := newGuard(t, store)
 	ctx := context.Background()
 	for range 3 {
-		if _, err := guard.Observe(ctx, []AuthEvent{failedEvent("203.0.113.7", 20)}); err != nil {
+		if _, err := guard.Observe(ctx, []AuthEvent{failedEvent("203.0.113.7", 20)}, testJudgeWithin); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -206,7 +243,7 @@ func TestEdgeGuard_AccountsCannotBuyAnUnbannableAddress(t *testing.T) {
 		store := newMemEdgeStore()
 		store.aged["203.0.113.7/32"], store.activeUsers = aged, 3
 		guard := newGuard(t, store)
-		result, err := guard.Observe(context.Background(), []AuthEvent{failedEvent("203.0.113.7", 100_000)})
+		result, err := guard.Observe(context.Background(), []AuthEvent{failedEvent("203.0.113.7", 100_000)}, testJudgeWithin)
 		if err != nil || result.Placed != 1 {
 			t.Errorf("%s: 100000 failures from the attackers' address: %+v, %v; want a ban", name, result, err)
 		}
@@ -221,7 +258,7 @@ func TestEdgeGuard_ReadsOnlyWhatTheJudgementNeeds(t *testing.T) {
 	store.activeUsers = 100
 	guard := newGuard(t, store)
 	_, err := guard.Observe(context.Background(), []AuthEvent{failedEvent("198.51.100.4", 50), failedEvent("10.0.0.1", 50),
-		failedEvent("203.0.113.7", 50), failedEvent("203.0.113.8", 50), failedEvent("203.0.113.9", 50)})
+		failedEvent("203.0.113.7", 50), failedEvent("203.0.113.8", 50), failedEvent("203.0.113.9", 50)}, testJudgeWithin)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,7 +270,7 @@ func TestEdgeGuard_ReadsOnlyWhatTheJudgementNeeds(t *testing.T) {
 	}
 	quiet := newMemEdgeStore()
 	quiet.aged["203.0.113.7/32"] = 2
-	if _, err := newGuard(t, quiet).Observe(context.Background(), []AuthEvent{failedEvent("203.0.113.7", 50)}); err != nil {
+	if _, err := newGuard(t, quiet).Observe(context.Background(), []AuthEvent{failedEvent("203.0.113.7", 50)}, testJudgeWithin); err != nil {
 		t.Fatal(err)
 	}
 	if quiet.activeReads != 0 {
@@ -249,7 +286,7 @@ func TestEdgeGuard_AStoreErrorIsReturnedAndBansNothing(t *testing.T) {
 		store := newMemEdgeStore()
 		spoil(store)
 		guard := newGuard(t, store)
-		_, err := guard.Observe(context.Background(), []AuthEvent{failedEvent("203.0.113.7", 50)})
+		_, err := guard.Observe(context.Background(), []AuthEvent{failedEvent("203.0.113.7", 50)}, testJudgeWithin)
 		if !errors.Is(err, errStoreDown) {
 			t.Errorf("%s: error %v, want the store's", name, err)
 		}
@@ -312,7 +349,7 @@ func TestReport_AStuckGuardIsCutOffAndTheReportStored(t *testing.T) {
 	cfg := roomy()
 	cfg.EdgeObserveTimeout = 50 * time.Millisecond
 	r := newRig(t, cfg)
-	r.edge.block = true
+	r.edge.blockJudge = true
 	event := goodEvent()
 	event.Count = 10
 	started := time.Now()
@@ -324,6 +361,26 @@ func TestReport_AStuckGuardIsCutOffAndTheReportStored(t *testing.T) {
 	}
 	if len(r.store.eventList()) != 1 {
 		t.Fatal("the events were not stored")
+	}
+	if got := r.edge.failureCount(clientAddr + "/32"); got != 10 {
+		t.Fatalf("counted %d failed logins, want 10", got)
+	}
+}
+
+// The bound is on judging only: a count slower than it is still written, so
+// the next report can judge the address (review of PR 1003, Low 3).
+func TestReport_ASlowCountIsNotCutOffByTheJudgingBound(t *testing.T) {
+	cfg := roomy()
+	cfg.EdgeObserveTimeout = 20 * time.Millisecond
+	r := newRig(t, cfg)
+	r.edge.slowAdd = 100 * time.Millisecond
+	event := goodEvent()
+	event.Count = 4
+	if _, err := r.svc.Report(context.Background(), Report{Events: []AuthEvent{event}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.edge.failureCount(clientAddr + "/32"); got != 4 {
+		t.Fatalf("counted %d failed logins, want 4", got)
 	}
 }
 
