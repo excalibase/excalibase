@@ -60,7 +60,7 @@ func insertToken(ctx context.Context, tx *sql.Tx, t *domain.AccessToken) error {
 	if (t.KeyID == "") != (t.SecretHash == "") {
 		return errHalfAccessKey
 	}
-	if err := credgen.Hold(ctx, tx, t.UserID); err != nil {
+	if err := credgen.HoldMakers(ctx, tx, t.UserID); err != nil {
 		return err
 	}
 	createdAt := time.Now().UTC()
@@ -159,7 +159,7 @@ func holdKeyOwner(ctx context.Context, tx *sql.Tx, userID string) error {
 	if gone {
 		return storage.ErrAccessKeyNotRotatable
 	}
-	return credgen.Hold(ctx, tx, userID)
+	return credgen.HoldMakers(ctx, tx, userID)
 }
 
 // retireInTx ends the old key now, or after the grace window when the owner

@@ -127,3 +127,33 @@ func holdRow(ctx context.Context, tx *sql.Tx, query string, args ...any) error {
 	}
 	return nil
 }
+
+// HoldMakers holds the owner of a new credential, then every other account stamped on the request
+// (the admin or service key that makes it for someone else), always owner first and then in stamp
+// order. A credential made for a service account is refused once the request's own maker was reset.
+func HoldMakers(ctx context.Context, tx *sql.Tx, ownerID string) error {
+	if err := Hold(ctx, tx, ownerID); err != nil {
+		return err
+	}
+	if ctx.Value(uncheckedKey{}) != nil {
+		return nil
+	}
+	seen := map[string]bool{ownerID: true}
+	for s, _ := ctx.Value(stampKey{}).(*stamp); s != nil; s = s.next {
+		if seen[s.userID] {
+			continue
+		}
+		seen[s.userID] = true
+		if err := holdStamp(ctx, tx, s); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func holdStamp(ctx context.Context, tx *sql.Tx, s *stamp) error {
+	if s.keyID != "" {
+		return holdRow(ctx, tx, holdKeySQL, s.keyID)
+	}
+	return HoldAt(ctx, tx, s.userID, s.generation)
+}

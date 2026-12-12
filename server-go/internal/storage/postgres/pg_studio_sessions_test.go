@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/excalibase/provisioning-poc/internal/testutil"
@@ -16,7 +17,7 @@ import (
 func sessionUser(t *testing.T, store *Store, id string) {
 	t.Helper()
 	user := &domain.User{ID: id, Username: id, Email: id + "@example.test", PasswordHash: testutil.FixturePasswordHash(), Role: "user", Active: true}
-	if err := store.CreateUser(context.Background(), user); err != nil {
+	if err := store.CreateUser(credgen.Unchecked(context.Background()), user); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -26,14 +27,14 @@ func openSession(t *testing.T, store *Store, userID, hash, method string, expire
 	now := time.Now()
 	token := &domain.AccessToken{TokenHash: hash, TokenPrefix: "exc_", UserID: userID, Name: method, Scopes: "session", CreatedAt: &now, ExpiresAt: &expires}
 	origin := domain.StudioSessionOrigin{Method: method, Network: "203.0.113.0/24", Agent: "Firefox on Linux"}
-	if err := store.CreateSessionToken(context.Background(), token, origin); err != nil {
+	if err := store.CreateSessionToken(credgen.Unchecked(context.Background()), token, origin); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestStudioSessionsListOnlyTheAccountsLiveSessions(t *testing.T) {
 	store := testStore(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	sessionUser(t, store, "u-a")
 	sessionUser(t, store, "u-b")
 	later := time.Now().Add(time.Hour)
@@ -65,7 +66,7 @@ func TestStudioSessionsListOnlyTheAccountsLiveSessions(t *testing.T) {
 
 func TestStudioSessionRevokeIsScopedToTheAccount(t *testing.T) {
 	store := testStore(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	sessionUser(t, store, "u-a")
 	sessionUser(t, store, "u-b")
 	later := time.Now().Add(time.Hour)
@@ -98,7 +99,7 @@ func TestStudioSessionRevokeIsScopedToTheAccount(t *testing.T) {
 
 func TestStudioSessionsRevokeOthersKeepsTheCurrentAndAccessKeys(t *testing.T) {
 	store := testStore(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	sessionUser(t, store, "u-a")
 	sessionUser(t, store, "u-b")
 	later := time.Now().Add(time.Hour)
@@ -128,7 +129,7 @@ func TestStudioSessionsRevokeOthersKeepsTheCurrentAndAccessKeys(t *testing.T) {
 
 func TestStudioSessionRowGoesWithItsToken(t *testing.T) {
 	store := testStore(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	sessionUser(t, store, "u-a")
 	openSession(t, store, "u-a", "hash-a1", "login", time.Now().Add(time.Hour))
 	if err := store.DeleteToken(ctx, "hash-a1"); err != nil {
@@ -142,7 +143,7 @@ func TestStudioSessionRowGoesWithItsToken(t *testing.T) {
 
 func TestStudioSessionTokenIsNotStoredWithoutItsRow(t *testing.T) {
 	store := testStore(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	sessionUser(t, store, "u-a")
 	now := time.Now()
 	token := &domain.AccessToken{TokenHash: "hash-a1", TokenPrefix: "exc_", UserID: "u-a", Name: "login", Scopes: "session", CreatedAt: &now}
@@ -160,7 +161,7 @@ func TestStudioSessionTokenIsNotStoredWithoutItsRow(t *testing.T) {
 // be revocable one by one.
 func TestStudioSessionsListSessionsOpenedByAnOldBinary(t *testing.T) {
 	store := testStore(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	sessionUser(t, store, "u-a")
 	sessionUser(t, store, "u-b")
 	later := time.Now().Add(time.Hour)
@@ -196,7 +197,7 @@ func TestStudioSessionsListSessionsOpenedByAnOldBinary(t *testing.T) {
 // oldPodSession lists the account's sessions, expects want of them, and returns the one of hash.
 func oldPodSession(t *testing.T, store *Store, userID, hash string, want int) domain.StudioSession {
 	t.Helper()
-	sessions, err := store.ListStudioSessions(context.Background(), userID, time.Now())
+	sessions, err := store.ListStudioSessions(credgen.Unchecked(context.Background()), userID, time.Now())
 	if err != nil || len(sessions) != want {
 		t.Fatalf("want %d live sessions of %s, got %+v %v", want, userID, sessions, err)
 	}
@@ -213,7 +214,7 @@ func ptrTime(at time.Time) *time.Time { return &at }
 
 func TestStudioRecoveryCodesAreReplacedAndCounted(t *testing.T) {
 	store, id := mfaStore(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	now := time.Now()
 	if err := store.ReplaceStudioRecoveryCodes(ctx, id, []string{"n1"}); !errors.Is(err, storage.ErrStudioMFANotEnrolled) {
 		t.Fatalf("no factor yet: %v", err)
