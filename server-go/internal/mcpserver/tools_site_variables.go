@@ -19,6 +19,8 @@ type siteVariableBody struct {
 	Value string `json:"value"`
 }
 
+const siteVariablesKey = "variables"
+
 const siteVariableUse = "Variables belong to a server-rendered site (kind server) and reach its code with the site's next deploy or rollback. " +
 	"They are plain values, visible to anyone who can read the site; a static site has none. Build variables are different: connect_site_repo's build_env, public in the built files."
 
@@ -59,7 +61,7 @@ func listSiteVariables(ctx context.Context, c *call, in siteArgs) (any, error) {
 	if current.Vars == nil {
 		current.Vars = map[string]string{}
 	}
-	return map[string]any{"variables": current.Vars, "note": siteVariableUse}, nil
+	return map[string]any{siteVariablesKey: current.Vars, "note": siteVariableUse}, nil
 }
 
 func setSiteVariable(ctx context.Context, c *call, in siteVariableSetArgs) (any, error) {
@@ -81,5 +83,5 @@ func deleteSiteVariable(ctx context.Context, c *call, in siteVariableArgs) (any,
 	if err := c.send(ctx, http.MethodDelete, path, nil, nil, nil); err != nil {
 		return nil, siteFailure(err)
 	}
-	return map[string]any{"name": in.Name, "deleted": true, "note": "The site's code stops seeing it with its next deploy."}, nil
+	return map[string]any{"name": in.Name, keyDeleted: true, "note": "The site's code stops seeing it with its next deploy."}, nil
 }
