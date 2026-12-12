@@ -137,7 +137,9 @@ func (p Policy) cost(warm, cold []Sleeper) resources {
 	return need.plus(resources{cpu: slots * wake.cpu, mem: slots * wake.mem})
 }
 
-func (r resources) plus(o resources) resources { return resources{cpu: r.cpu + o.cpu, mem: r.mem + o.mem} }
+func (r resources) plus(o resources) resources {
+	return resources{cpu: r.cpu + o.cpu, mem: r.mem + o.mem}
+}
 
 func larger(a, b resources) resources {
 	return resources{cpu: max(a.cpu, b.cpu), mem: max(a.mem, b.mem)}
