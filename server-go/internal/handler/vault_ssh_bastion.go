@@ -23,14 +23,15 @@ func coversSSHBastionHostKey(prefix string) bool {
 }
 
 // refuseSSHBastionSecretRead answers 404 unless the caller's token is granted
-// exactly this secret: not a wildcard, not a human of any role. The answer is
+// exactly this secret and held by the bastion's own principal: not a wildcard,
+// not a human of any role, not a grant that reached another account. The answer is
 // the same as for a missing secret.
 func refuseSSHBastionSecretRead(w http.ResponseWriter, r *http.Request, path string) bool {
 	if !isSSHBastionSecret(path) {
 		return false
 	}
 	token := auth.GetToken(r.Context())
-	if token != nil && slices.Contains(token.Permissions, capVaultReadPrefix+strings.TrimLeft(path, "/")) {
+	if token != nil && auth.IsSSHBastionPrincipal(auth.GetUser(r.Context())) && slices.Contains(token.Permissions, capVaultReadPrefix+strings.TrimLeft(path, "/")) {
 		return false
 	}
 	httpError(w, errSecretNotFound, http.StatusNotFound)

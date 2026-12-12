@@ -48,7 +48,7 @@ func bastionRouter(t *testing.T, on bool) (http.Handler, callers) {
 			deps.features = features.NewStatic()
 		}
 	})
-	platform.Users[bastionServiceUserID] = &domain.User{ID: bastionServiceUserID, Role: "platform_admin", Active: true, Kind: domain.UserKindService}
+	platform.Users[bastionServiceUserID] = &domain.User{ID: bastionServiceUserID, Username: domain.SSHBastionPrincipal, Role: "platform_admin", Active: true, Kind: domain.UserKindService}
 	issue := func(name string, perms []string) {
 		raw := testutil.FixtureToken(name)
 		platform.ByHash[auth.HashToken(raw)] = &domain.AccessToken{TokenHash: auth.HashToken(raw), UserID: bastionServiceUserID, Name: "svc-ssh-bastion", Permissions: perms}

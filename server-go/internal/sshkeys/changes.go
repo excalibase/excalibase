@@ -15,9 +15,13 @@ const KeyChangesPage = 5000
 // Whole literal statements, not built from parts. Both read the watermark and
 // the rows in one statement, so they come from one snapshot. Below the
 // snapshot's xmin every transaction has ended, so no stamped row can still
-// appear there: a cursor at xmin never passes a row that commits late.
+// appear there: a cursor at xmin never passes a row that commits late. A
+// change pull serves every committed row from the cursor up, not only those
+// below xmin, so a transaction left open does not delay a revoke; the rows at
+// or above xmin come again on the next pull, which is harmless because each
+// row is the key's whole current state, and they are bounded by one page.
 const (
-	keyChangesSQL  = `SELECT m.watermark::text, k.id, k.fingerprint_sha256, k.expires_at, k.revoked FROM (SELECT pg_snapshot_xmin(pg_current_snapshot()) AS watermark) AS m LEFT JOIN LATERAL (SELECT id, fingerprint_sha256, expires_at, revoked_at IS NOT NULL AS revoked FROM ssh_keys WHERE change_xid >= $1::text::xid8 AND change_xid < m.watermark ORDER BY change_xid, id LIMIT $2) AS k ON true`
+	keyChangesSQL  = `SELECT m.watermark::text, k.id, k.fingerprint_sha256, k.expires_at, k.revoked FROM (SELECT pg_snapshot_xmin(pg_current_snapshot()) AS watermark) AS m LEFT JOIN LATERAL (SELECT id, fingerprint_sha256, expires_at, revoked_at IS NOT NULL AS revoked FROM ssh_keys WHERE change_xid >= $1::text::xid8 ORDER BY change_xid, id LIMIT $2) AS k ON true`
 	keySnapshotSQL = `SELECT m.watermark::text, k.id, k.fingerprint_sha256, k.expires_at, false FROM (SELECT pg_snapshot_xmin(pg_current_snapshot()) AS watermark) AS m LEFT JOIN LATERAL (SELECT id, fingerprint_sha256, expires_at FROM ssh_keys WHERE revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now()) ORDER BY id) AS k ON true`
 )
 
