@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	stdslices "slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -303,11 +304,33 @@ func (r *liveRig) sleepWhenIdle(t *testing.T, ctx context.Context) {
 				t.Fatalf("asleep without its route: %+v, %v", route, err)
 			}
 			t.Logf("PROOF idle %v, then asleep behind the waker at %s", time.Since(started).Round(time.Second), route.WakerAddress)
+			r.expectOnWaker(t, ctx, route.WakerAddress)
 			return
 		}
 		time.Sleep(5 * time.Second)
 	}
 	t.Fatal("the idle database never slept")
+}
+
+// expectOnWaker: the public Service answers through the waker's endpoint only;
+// a database endpoint left beside it would take a share of the clients.
+func (r *liveRig) expectOnWaker(t *testing.T, ctx context.Context, wakerAddress string) {
+	t.Helper()
+	svc, err := r.admin.Clientset().CoreV1().Services(liveNS).Get(ctx, liveService, metav1.GetOptions{})
+	must(t, err)
+	slices, err := r.admin.Clientset().DiscoveryV1().EndpointSlices(liveNS).List(ctx, metav1.ListOptions{LabelSelector: "kubernetes.io/service-name=" + liveService})
+	must(t, err)
+	var endpoints []string
+	for _, slice := range slices.Items {
+		for _, endpoint := range slice.Endpoints {
+			endpoints = append(endpoints, slice.Name+"="+strings.Join(endpoint.Addresses, ","))
+		}
+	}
+	onWaker := []string{k8s.WakerSliceName(liveService) + "=" + wakerAddress}
+	if len(svc.Spec.Selector) != 0 || svc.Annotations[k8s.WakerRoutedAnnotation] == "" || !stdslices.Equal(endpoints, onWaker) {
+		t.Fatalf("the Service is not on the waker alone: selector %v, annotations %v, endpoints %v", svc.Spec.Selector, svc.Annotations, endpoints)
+	}
+	t.Logf("PROOF the public Service has no selector and answers from %v", endpoints)
 }
 
 // afterWake: the port is the database's again, and the next pass drops the route.
@@ -428,6 +451,16 @@ func (m *memRoutes) PutWakerRoute(_ context.Context, route storage.WakerRoute) e
 	route.State, route.StateAt = storage.WakerRouteSleeping, time.Now()
 	m.routes[route.ProjectID] = route
 	return nil
+}
+
+func (m *memRoutes) WakerRoutes(_ context.Context) ([]storage.WakerRoute, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	routes := make([]storage.WakerRoute, 0, len(m.routes))
+	for _, route := range m.routes {
+		routes = append(routes, route)
+	}
+	return routes, nil
 }
 
 func (m *memRoutes) WakerRoutesOn(_ context.Context, node string) ([]storage.WakerRoute, error) {

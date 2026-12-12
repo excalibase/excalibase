@@ -54,13 +54,21 @@ func TestWakerTokens_NameTheServerOfTheWakersToken(t *testing.T) {
 
 func TestWakerTokens_RefuseAnyOtherToken(t *testing.T) {
 	for name, status := range map[string]authenticationv1.TokenReviewStatus{
-		"unauthenticated":       {},
-		"not authenticated":     func() authenticationv1.TokenReviewStatus { s := wakerStatus(wakerUser, "node-1", "excalibase-waker"); s.Authenticated = false; return s }(),
-		"another account":       wakerStatus("system:serviceaccount:excalibase:excalibase-provisioning", "node-1", "excalibase-waker"),
-		"another namespace":     wakerStatus("system:serviceaccount:org-a:excalibase-waker", "node-1", "excalibase-waker"),
-		"another audience":      wakerStatus(wakerUser, "node-1", "https://kubernetes.default.svc"),
-		"no server":             wakerStatus(wakerUser, "", "excalibase-waker"),
-		"authenticated, failed": func() authenticationv1.TokenReviewStatus { s := wakerStatus(wakerUser, "node-1", "excalibase-waker"); s.Error = "x"; return s }(),
+		"unauthenticated": {},
+		"not authenticated": func() authenticationv1.TokenReviewStatus {
+			s := wakerStatus(wakerUser, "node-1", "excalibase-waker")
+			s.Authenticated = false
+			return s
+		}(),
+		"another account":   wakerStatus("system:serviceaccount:excalibase:excalibase-provisioning", "node-1", "excalibase-waker"),
+		"another namespace": wakerStatus("system:serviceaccount:org-a:excalibase-waker", "node-1", "excalibase-waker"),
+		"another audience":  wakerStatus(wakerUser, "node-1", "https://kubernetes.default.svc"),
+		"no server":         wakerStatus(wakerUser, "", "excalibase-waker"),
+		"authenticated, failed": func() authenticationv1.TokenReviewStatus {
+			s := wakerStatus(wakerUser, "node-1", "excalibase-waker")
+			s.Error = "x"
+			return s
+		}(),
 	} {
 		clientset, _ := reviewing(func(authenticationv1.TokenReviewSpec) authenticationv1.TokenReviewStatus { return status })
 		tokens := NewWakerTokens(clientset, "excalibase", "excalibase-waker", "excalibase-waker", time.Minute)
@@ -71,7 +79,9 @@ func TestWakerTokens_RefuseAnyOtherToken(t *testing.T) {
 }
 
 func TestWakerTokens_RefusedTokensAreAskedAgain(t *testing.T) {
-	clientset, calls := reviewing(func(authenticationv1.TokenReviewSpec) authenticationv1.TokenReviewStatus { return authenticationv1.TokenReviewStatus{} })
+	clientset, calls := reviewing(func(authenticationv1.TokenReviewSpec) authenticationv1.TokenReviewStatus {
+		return authenticationv1.TokenReviewStatus{}
+	})
 	tokens := NewWakerTokens(clientset, "excalibase", "excalibase-waker", "excalibase-waker", time.Minute)
 	_, _ = tokens.WakerNode(context.Background(), "t")
 	_, _ = tokens.WakerNode(context.Background(), "t")

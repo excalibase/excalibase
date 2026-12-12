@@ -2,6 +2,7 @@ package k8s
 
 import (
 	"context"
+	"slices"
 	"testing"
 
 	discoveryv1 "k8s.io/api/discovery/v1"
@@ -142,5 +143,50 @@ func TestRouteToDatabase_AServiceAlreadyGoneIsNotAnError(t *testing.T) {
 	}
 	if _, err := storedWakerSlice(t, c); !apierrors.IsNotFound(err) {
 		t.Fatalf("the waker's endpoint stayed: %v", err)
+	}
+}
+
+func controllerSlice(name, service string) *discoveryv1.EndpointSlice {
+	return &discoveryv1.EndpointSlice{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: dbEndpointNS, Labels: map[string]string{
+			discoveryv1.LabelServiceName: service, discoveryv1.LabelManagedBy: endpointSliceControllerName,
+		}},
+		AddressType: discoveryv1.AddressTypeIPv4,
+		Endpoints:   []discoveryv1.Endpoint{{Addresses: []string{"10.42.0.8"}}},
+	}
+}
+
+// The EndpointSlice controller leaves a selectorless Service alone, slices
+// included: the database pod's endpoint would stay beside the waker's and
+// take a share of the clients while the database sleeps (seen on k3s 1.35).
+func TestRouteToWaker_DropsTheControllersEndpointsOfTheDatabase(t *testing.T) {
+	c := newFakeClient(cnpgReadWriteService())
+	ctx := context.Background()
+	if err := c.EnsurePublicDBService(ctx, dbEndpointNS, dbEndpointSpec()); err != nil {
+		t.Fatal(err)
+	}
+	store := c.clientset.DiscoveryV1().EndpointSlices(dbEndpointNS)
+	for _, slice := range []*discoveryv1.EndpointSlice{
+		controllerSlice(dbEndpointSvcName+"-abcde", dbEndpointSvcName),
+		controllerSlice(dbEndpointSvcName+"-fghij", dbEndpointSvcName),
+		controllerSlice("other-xyz", "other"),
+	} {
+		if _, err := store.Create(ctx, slice, metav1.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := c.RoutePublicDBServiceToWaker(ctx, dbEndpointNS, dbEndpointSvcName, "node-1", wakerAddress); err != nil {
+		t.Fatal(err)
+	}
+	left, err := store.List(ctx, metav1.ListOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, slice := range left.Items {
+		names = append(names, slice.Name)
+	}
+	if len(names) != 2 || !slices.Contains(names, WakerSliceName(dbEndpointSvcName)) || !slices.Contains(names, "other-xyz") {
+		t.Fatalf("slices left %v, want the waker's and the other Service's", names)
 	}
 }
