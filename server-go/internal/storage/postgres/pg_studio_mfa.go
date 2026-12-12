@@ -176,3 +176,37 @@ func challengeResult(err error) error {
 	}
 	return err
 }
+
+func (s *Store) ReplaceStudioRecoveryCodes(ctx context.Context, userID string, recoveryHashes []string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	// The factor row is locked so a disable racing the swap cannot leave codes behind on an account without it.
+	var enrolled bool
+	err = tx.QueryRowContext(ctx, `SELECT enrolled_at IS NOT NULL FROM studio_mfa WHERE user_id = $1 FOR UPDATE`, userID).Scan(&enrolled)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && !enrolled) {
+		return storage.ErrStudioMFANotEnrolled
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM studio_mfa_recovery_codes WHERE user_id = $1`, userID); err != nil {
+		return err
+	}
+	for _, hash := range recoveryHashes {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO studio_mfa_recovery_codes (user_id, code_hash) VALUES ($1, $2)`, userID, hash); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func (s *Store) StudioRecoveryCodesLeft(ctx context.Context, userID string) (int, error) {
+	var left int
+	err := s.db.QueryRowContext(ctx,
+		`SELECT count(*) FROM studio_mfa_recovery_codes WHERE user_id = $1 AND used_at IS NULL`, userID).Scan(&left)
+	return left, err
+}

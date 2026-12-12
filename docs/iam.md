@@ -301,7 +301,7 @@ everything the lower ones do.
 
 | Lowest policy | Actions |
 |---|---|
-| none | `AcceptInvite`, `AcceptTerms`, `AddSSHKey`, `ChallengeSSHKey`, `ConfirmSSHKey`, `CreateKey`, `CreateOrg`, `Get`, `ListKeys`, `ListOrgs`, `ListSSHKeys`, `ManageMFA`, `RevokeKey`, `RevokeSSHKey`, `RotateKey`, `VerifyEmail` |
+| none | `AcceptInvite`, `AcceptTerms`, `AddSSHKey`, `ChallengeSSHKey`, `ConfirmSSHKey`, `CreateKey`, `CreateOrg`, `Get`, `ListKeys`, `ListOrgs`, `ListSSHKeys`, `ListSessions`, `ManageMFA`, `RevokeKey`, `RevokeSession`, `RevokeSSHKey`, `RotateKey`, `VerifyEmail` |
 
 ### catalog
 

@@ -1,6 +1,6 @@
 # Two-step sign-in for Studio accounts (EXC-14)
 
-Developers and admins can protect their Studio account with a time-based one-time code (TOTP, RFC 6238: any authenticator app). It is **off by default**; no account is forced to turn it on.
+Developers and admins can protect their Studio account with a time-based one-time code (TOTP, RFC 6238: any authenticator app). It is **off by default** for customers. Platform staff (`platform_admin`, `platform_operator`, `platform_viewer`) must turn it on: always on cloud, and on a self-hosted install that sets `STUDIO_STAFF_REQUIRE_TWO_STEP=true` (see below).
 
 ## Turning it on
 
@@ -24,6 +24,27 @@ Scripts and CI should use access tokens, not the login call: for an account with
 - The route is also rate-limited per address. Trade-off: someone who knows the password can lock the second step for 15 minutes at a time; they still cannot sign in.
 - Wrong codes on the account security page answer `400`, so a typo never signs the person out.
 
+## Required for platform staff (EXC-990)
+
+On cloud, a platform staff account without two-step sign-in is held at its enrolment after it signs in. Every call it makes is refused with `403` and `"code": "mfa_enrollment_required"`, with any credential, access tokens included, except: `GET /api/auth/me` (which answers `"mfaEnrollmentRequired": true`), `GET /api/config`, `POST /api/auth/logout`, `GET /api/auth/mfa/`, `POST /api/auth/mfa/enroll` and `/enroll/confirm`, and the sign-in calls. Studio shows only the set-up page until the first code is confirmed; the next call goes through.
+
+A self-hosted install keeps two-step optional for everyone unless it sets `STUDIO_STAFF_REQUIRE_TWO_STEP` to `true` (or `1`). Only unset or an explicit false (`false`, `0`) leaves it off; any other value, a typo included, turns the rule on. On cloud the variable is ignored. If the enrolment lookup fails, staff calls answer `503`; the rule never fails open.
+
+Before you upgrade a cloud install, make sure every staff account has a password (set-up asks for it), or use the emailed reset link first.
+
+## Recovery codes
+
+Account security shows how many recovery codes are left (`GET /api/auth/mfa/` answers `recoveryCodesLeft`). **Regenerate recovery codes** (`POST /api/auth/mfa/recovery-codes`, body `{"password": "...", "code": "123456"}`) needs the password and a code from the app; a recovery code is not accepted as the proof. Every old code stops working at once, the ten new ones are shown once, and the change is audited as `studio_mfa.recovery_regenerate`. A wrong code counts toward the same lock as sign-in.
+
+## Signed-in sessions (EXC-990)
+
+Account security lists the account's browser sessions (`GET /api/auth/sessions/`): how each one signed in (`login`, `two-step`, `oauth-google`, `oauth-github`, `registration`), a coarse network (the IPv4 /24 or IPv6 /48, never the full address), a browser-and-system label (never the raw user agent), when it started and was last used, and which one is yours. Each session has a random id; the token and its hash are never shown. Access tokens are not sessions and are not listed; manage them on the Access tokens page.
+
+- **Sign out** one session: `DELETE /api/auth/sessions/{id}`. Another account's id answers `404`; your current session answers `409` (use Sign out).
+- **Sign out everywhere else**: `POST /api/auth/sessions/revoke-others` ends every session but yours. Access tokens stay.
+
+All three accept a signed-in session only, and revocations are audited (`studio_session.revoke`, `studio_session.revoke_others`). Sessions opened before this list existed are listed by how they signed in, without a network or browser.
+
 ## Turning it off, and lost devices
 
 - **You:** Account security, **Turn off**, with a current code or a recovery code (`POST /api/auth/mfa/disable`).
@@ -36,4 +57,4 @@ A sealed vault cannot decrypt secrets, so TOTP codes are refused (`503`, "use a 
 
 ## Audit
 
-`studio_mfa.enable`, `studio_mfa.disable`, `studio_mfa.admin_reset` and `studio_mfa.locked` are written to the audit log.
+`studio_mfa.enable`, `studio_mfa.disable`, `studio_mfa.admin_reset`, `studio_mfa.locked`, `studio_mfa.recovery_regenerate`, `studio_session.revoke` and `studio_session.revoke_others` are written to the audit log.

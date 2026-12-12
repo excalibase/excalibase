@@ -405,7 +405,7 @@ func (h *AuthHandler) createSubsequentUser(w http.ResponseWriter, r *http.Reques
 // issueRegistrationToken signs the new user in with the same session token
 // and cookie Login issues.
 func (h *AuthHandler) issueRegistrationToken(w http.ResponseWriter, r *http.Request, user *domain.User) {
-	raw, expiry, err := h.startSession(r.Context(), w, user, "registration")
+	raw, expiry, err := h.startSession(r, w, user, "registration")
 	if err != nil {
 		// Don't 201 with a token the user can never use again — that would
 		// trap them in a loop where every subsequent request 401s.
@@ -618,7 +618,7 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 	if h.askSecondStep(w, r, user) {
 		return
 	}
-	raw, expiry, err := h.startSession(r.Context(), w, user, "login")
+	raw, expiry, err := h.startSession(r, w, user, "login")
 	if err != nil {
 		httpError(w, "token creation failed", http.StatusInternalServerError)
 		return
@@ -688,39 +688,6 @@ func (h *AuthHandler) findLoginUser(ctx context.Context, identifier string) (*do
 		return byEmail, nil
 	}
 	return byName, nil
-}
-
-// startSession issues a session-scope PAT and sets it as the session cookie.
-// The 12h TTL bounds the blast radius of a leaked cookie; "session" scope
-// tells it apart from long-lived CI tokens in the token list.
-//
-// Every sign-in path ends here, so this is where an account first becomes
-// usable and gets its personal org. Without one no session is issued: the
-// step is idempotent, and the next sign-in retries it.
-func (h *AuthHandler) startSession(ctx context.Context, w http.ResponseWriter, user *domain.User, name string) (string, time.Time, error) {
-	if h.personalOrgs != nil {
-		if err := auth.EnsurePersonalOrg(ctx, h.personalOrgs, user); err != nil {
-			log.Printf("ERROR: personal organization for %s: %v", user.ID, err)
-			return "", time.Time{}, err
-		}
-	}
-	raw := auth.GenerateToken()
-	now := time.Now()
-	expiry := now.Add(sessionTokenTTL)
-	token := &domain.AccessToken{
-		TokenHash:   auth.HashToken(raw),
-		TokenPrefix: auth.TokenPrefix(raw),
-		UserID:      user.ID,
-		Name:        name,
-		Scopes:      "session",
-		CreatedAt:   &now,
-		ExpiresAt:   &expiry,
-	}
-	if err := h.tokenStore.CreateToken(ctx, token); err != nil {
-		return "", time.Time{}, err
-	}
-	writeSessionCookie(w, raw, expiry)
-	return raw, expiry, nil
 }
 
 // writeEmailNotVerified refuses a sign-in whose password was right but whose

@@ -57,7 +57,7 @@ func mountSimpleAuthRoutes(r *chi.Mux, sqlStore storage.OrgStore, store storage.
 }
 
 // mountAuthRoutes mounts /api/auth (mixed public + authed).
-func mountAuthRoutes(r *chi.Mux, d *handlerDeps) {
+func mountAuthRoutes(r *chi.Mux, d *handlerDeps, sessions *handler.StudioSessionsHandler) {
 	r.Route("/api/auth", func(r chi.Router) {
 		authBody := custommw.LimitBody(custommw.AuthBodyLimit)
 		r.With(d.rlUnauth, authBody).Post("/register", d.authHandler.Register)
@@ -73,7 +73,11 @@ func mountAuthRoutes(r *chi.Mux, d *handlerDeps) {
 			r.Post("/enroll", d.studioMFAHandler.Enroll)
 			r.Post("/enroll/confirm", d.studioMFAHandler.ConfirmEnrollment)
 			r.Post("/disable", d.studioMFAHandler.Disable)
+			r.Post("/recovery-codes", d.studioMFAHandler.RegenerateRecoveryCodes)
 		})
+		if sessions != nil {
+			r.With(auth.RequireAuth, auth.RequireSessionCredential, d.rlAuthed).Route("/sessions", sessions.Routes)
+		}
 		r.With(auth.RequireAuth, d.rlAuthed, auth.RequireUnrestrictedCredentialForWrites).Route("/users", func(r chi.Router) {
 			r.With(auth.RequirePermission(auth.PermManageUsers)).Get("/", d.authHandler.ListUsers)
 			r.With(auth.RequirePermission(auth.PermManageUsers)).Post("/", d.authHandler.CreateUser)

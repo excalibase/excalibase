@@ -38,6 +38,8 @@ const (
 	auditActionStudioMFADisable = "studio_mfa.disable"
 	auditActionStudioMFAReset   = "studio_mfa.admin_reset"
 	auditActionStudioMFALocked  = "studio_mfa.locked"
+	// auditActionStudioMFARegenerate is a fresh set of recovery codes replacing the old ones (EXC-990).
+	auditActionStudioMFARegenerate = "studio_mfa.recovery_regenerate"
 
 	msgMFAInvalidCode   = "invalid code"
 	msgMFAInvalidSignIn = "invalid or expired sign-in"
@@ -163,7 +165,7 @@ func (h *StudioMFAHandler) CompleteLogin(w http.ResponseWriter, r *http.Request)
 		httpError(w, msgMFAInvalidSignIn, http.StatusUnauthorized)
 		return
 	}
-	raw, expiry, err := h.auth.startSession(ctx, w, user, "login")
+	raw, expiry, err := h.auth.startSession(r, w, user, sessionMethodTwoStep)
 	if err != nil {
 		httpError(w, "token creation failed", http.StatusInternalServerError)
 		return
@@ -300,7 +302,8 @@ func (h *StudioMFAHandler) refuseInSession(w http.ResponseWriter, err error) {
 	h.refuse(w, err)
 }
 
-// Status serves GET /api/auth/mfa: whether the signed-in account has the second step on.
+// Status serves GET /api/auth/mfa: whether the signed-in account has the second step on, and how many
+// recovery codes it has left when it does.
 func (h *StudioMFAHandler) Status(w http.ResponseWriter, r *http.Request) {
 	user := auth.GetUser(r.Context())
 	factor, err := h.store.StudioMFA(r.Context(), user.ID)
@@ -308,7 +311,16 @@ func (h *StudioMFAHandler) Status(w http.ResponseWriter, r *http.Request) {
 		h.refuse(w, err)
 		return
 	}
-	writeJSON(w, map[string]bool{"enabled": factor.Enrolled()})
+	if !factor.Enrolled() {
+		writeJSON(w, twoStepStatus{})
+		return
+	}
+	left, err := h.store.StudioRecoveryCodesLeft(r.Context(), user.ID)
+	if err != nil {
+		h.refuse(w, err)
+		return
+	}
+	writeJSON(w, twoStepStatus{Enabled: true, RecoveryCodesLeft: &left})
 }
 
 // Enroll serves POST /api/auth/mfa/enroll: a fresh secret, sealed in the vault, for the QR code.
@@ -379,10 +391,7 @@ func (h *StudioMFAHandler) ConfirmEnrollment(w http.ResponseWriter, r *http.Requ
 		h.refuse(w, err)
 		return
 	}
-	hashes := make([]string, len(codes))
-	for i, code := range codes {
-		hashes[i] = totp.HashRecovery(user.ID, code)
-	}
+	hashes := hashRecoveryCodes(user.ID, codes)
 	// Old credentials go first: if they cannot be ended the second step stays off.
 	if err := h.revokeTokens(ctx, user.ID, currentTokenHash(r)); err != nil {
 		h.refuse(w, err)
@@ -438,7 +447,7 @@ func (h *StudioMFAHandler) Disable(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !factor.Enrolled() {
-		httpError(w, "two-step sign-in is not on", http.StatusConflict)
+		httpError(w, msgMFANotOn, http.StatusConflict)
 		return
 	}
 	secret, err := h.secretFor(user.ID, body)

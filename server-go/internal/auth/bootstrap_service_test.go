@@ -39,6 +39,10 @@ func (s *memTokens) DeleteToken(_ context.Context, hash string) error {
 	return nil
 }
 func (s *memTokens) UpdateTokenExpiry(context.Context, string, *time.Time) error { return nil }
+func (s *memTokens) CreateSessionToken(_ context.Context, t *domain.AccessToken, _ domain.StudioSessionOrigin) error {
+	s.byHash[t.TokenHash] = t
+	return nil
+}
 func (s *memTokens) TouchTokenLastUsed(context.Context, string, time.Time) error { return nil }
 
 const testBootstrapToken = "bootstrap-token-0123456789abcdef0123456789abcdef"

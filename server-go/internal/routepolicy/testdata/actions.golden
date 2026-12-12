@@ -62,6 +62,10 @@ GET	/api/auth/mfa/	self:ManageMFA	any
 POST	/api/auth/mfa/disable	self:ManageMFA	any
 POST	/api/auth/mfa/enroll	self:ManageMFA	any
 POST	/api/auth/mfa/enroll/confirm	self:ManageMFA	any
+POST	/api/auth/mfa/recovery-codes	self:ManageMFA	any
+GET	/api/auth/sessions/	self:ListSessions	any
+POST	/api/auth/sessions/revoke-others	self:RevokeSession	any
+DELETE	/api/auth/sessions/{sessionId}	self:RevokeSession	any
 GET	/api/auth/ssh-keys/	self:ListSSHKeys	any
 POST	/api/auth/ssh-keys/	self:AddSSHKey	any
 POST	/api/auth/ssh-keys/challenge	self:ChallengeSSHKey	any
