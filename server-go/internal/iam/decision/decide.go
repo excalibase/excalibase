@@ -42,6 +42,7 @@ const (
 	ReasonNoAllow            Reason = "no-allow"
 	ReasonInvalidPolicyInput Reason = "invalid-policy-input"
 	ReasonPlatformOutsider   Reason = "platform-admin-is-not-a-member"
+	ReasonOutsideKeyOrg      Reason = "outside-key-policy-org"
 )
 
 // Input is everything one decision needs. The row is the matched route; the
@@ -56,6 +57,9 @@ type Input struct {
 	// GrantsOrgID is the org the grants were read for. A decision on a
 	// resource of any other org is refused.
 	GrantsOrgID string
+	// KeyGrants is the policy of an access key that carries one (Caller.KeyPolicyOrgID). An action is allowed only
+	// when the grants and the key's policy both allow it; a key whose policy was not read is allowed nothing.
+	KeyGrants []iam.Grant
 }
 
 // Decision is the answer. Status is the response a refusal would carry and is

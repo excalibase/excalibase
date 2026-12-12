@@ -13,7 +13,7 @@ import (
 
 func listOf(t *testing.T, w *world, orgIDs ...string) policyctx.ProjectList {
 	t.Helper()
-	list, err := policyctx.ListPolicy(policyctx.With(context.Background(), newRequestReads(gateOver(w))), testUser, orgIDs)
+	list, err := policyctx.ListPolicy(policyctx.With(context.Background(), newRequestReads(gateOver(w), keyPolicy{})), testUser, orgIDs)
 	if err != nil || list == nil {
 		t.Fatalf("list %v err %v", list, err)
 	}
@@ -34,7 +34,7 @@ func TestList_ReadsTheGrantsOncePerOrgWhateverTheNumberOfProjects(t *testing.T) 
 
 func TestList_ADeciderForTheSameRequestReusesTheReadOfTheStanding(t *testing.T) {
 	w := &world{attachments: viewer()}
-	reads := newRequestReads(gateOver(w))
+	reads := newRequestReads(gateOver(w), keyPolicy{})
 	if _, err := reads.ForList(context.Background(), testUser, []string{testOrg}); err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +62,7 @@ func TestList_AnOrgNotReadIsNoAndAFailedReadIsAnError(t *testing.T) {
 		t.Error("an org the list did not read allowed")
 	}
 	down := &world{attachments: viewer(), failGrants: errors.New("platform database down")}
-	list, err := policyctx.ListPolicy(policyctx.With(context.Background(), newRequestReads(gateOver(down))), testUser, []string{testOrg})
+	list, err := policyctx.ListPolicy(policyctx.With(context.Background(), newRequestReads(gateOver(down), keyPolicy{})), testUser, []string{testOrg})
 	if !errors.Is(err, policyctx.ErrUnreadable) || list != nil {
 		t.Errorf("list %v err %v, want ErrUnreadable and no list", list, err)
 	}

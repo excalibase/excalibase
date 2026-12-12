@@ -25,6 +25,7 @@ const (
 	auditResourceToken      = "access_token"
 	maxRotationGraceSeconds = int(domain.MaxRotationGrace / time.Second)
 	errTokenNotFound        = "token not found"
+	auditPolicyID           = "policyId"
 )
 
 // createTokenRequest is the body of POST /api/auth/tokens. ProjectID and
@@ -45,6 +46,8 @@ type createTokenRequest struct {
 	// Permissions turns the token into a capability token (EXC-365). Platform
 	// admins only, and required when minting for a service principal.
 	Permissions []string `json:"permissions"`
+	// PolicyID narrows the new access key by a custom policy of one org (EXC-981).
+	PolicyID string `json:"policyId"`
 }
 
 type rotateTokenRequest struct {
@@ -81,6 +84,7 @@ type personalTokenView struct {
 	CreatedAt   *time.Time `json:"createdAt,omitempty"`
 	ExpiresAt   *time.Time `json:"expiresAt,omitempty"`
 	LastUsed    *time.Time `json:"lastUsed,omitempty"`
+	PolicyID    string     `json:"policyId,omitempty"`
 }
 
 // personalTokenViews drops browser sessions and capability tokens: the first
@@ -94,7 +98,7 @@ func personalTokenViews(tokens []*domain.AccessToken) []personalTokenView {
 		}
 		views = append(views, personalTokenView{
 			ID: t.TokenHash, AccessKeyID: t.KeyID, TokenPrefix: t.TokenPrefix, Name: t.Name, Scopes: t.Scopes,
-			ProjectID: t.ProjectID, CreatedAt: t.CreatedAt, ExpiresAt: t.ExpiresAt, LastUsed: t.LastUsed,
+			ProjectID: t.ProjectID, CreatedAt: t.CreatedAt, ExpiresAt: t.ExpiresAt, LastUsed: t.LastUsed, PolicyID: t.PolicyRef,
 		})
 	}
 	return views
@@ -118,6 +122,7 @@ func (h *AuthHandler) CreateToken(w http.ResponseWriter, r *http.Request) {
 	h.auditToken(r, auditActionTokenCreate, token, map[string]interface{}{
 		"name": token.Name, "scopes": token.Scopes, "projectId": token.ProjectID,
 		"permissions": token.Permissions, "expiresAt": token.ExpiresAt, "createdBy": user.ID,
+		auditPolicyID: token.PolicyRef,
 	})
 	w.WriteHeader(http.StatusCreated)
 	writeJSON(w, issuedTokenResponse(raw, token))
@@ -131,6 +136,8 @@ func writeIssueError(w http.ResponseWriter, err error) {
 		httpError(w, fmt.Sprintf("you already hold %d active access keys: revoke one, then create another", domain.MaxActiveAccessKeys), http.StatusConflict)
 	case errors.Is(err, errKeyCapUnavailable):
 		httpError(w, "access keys are unavailable on this platform", http.StatusServiceUnavailable)
+	case errors.Is(err, storage.ErrPolicyNotFound):
+		httpError(w, errPolicyNotFound, http.StatusNotFound)
 	default:
 		httpError(w, safeError(err), http.StatusInternalServerError)
 	}
@@ -148,6 +155,8 @@ type tokenSpec struct {
 	accessKey bool
 	// replacesKey marks a rotation: the new key takes the slot of the old one.
 	replacesKey bool
+	// policyRef and policyOrgID are the key's own policy and its org; empty for a full key.
+	policyRef, policyOrgID string
 }
 
 // decodeCreateToken parses and validates a token-creation body. On refusal
@@ -178,7 +187,7 @@ func (h *AuthHandler) decodeCreateToken(w http.ResponseWriter, r *http.Request, 
 		return tokenSpec{}, false
 	}
 	caller := auth.GetToken(r.Context())
-	if err := restrictToCallerToken(caller, req.ProjectID, scopes); err != nil {
+	if err := restrictToCallerToken(caller, req.ProjectID, scopes, wantedKeyPolicy(caller, req.PolicyID)); err != nil {
 		httpError(w, err.message, err.status)
 		return tokenSpec{}, false
 	}
@@ -191,7 +200,7 @@ func (h *AuthHandler) decodeCreateToken(w http.ResponseWriter, r *http.Request, 
 		return tokenSpec{}, false
 	}
 	spec := tokenSpec{userID: user.ID, name: req.Name, scopes: scopes, projectID: req.ProjectID, lifetime: lifetime}
-	if err := h.resolveTokenSubject(r, user, req, &spec); err != nil {
+	if err := h.resolveSubjectAndPolicy(r, user, caller, req, &spec); err != nil {
 		httpError(w, err.message, err.status)
 		return tokenSpec{}, false
 	}
@@ -272,15 +281,15 @@ func (e *refusal) Error() string { return e.message }
 // unrestricted; so is a legacy all-purpose PAT, which carries no restriction
 // to preserve. A request with no resolvable token is refused rather than
 // waved through.
-func restrictToCallerToken(caller *domain.AccessToken, projectID, scopes string) *refusal {
+func restrictToCallerToken(caller *domain.AccessToken, projectID, scopes, subjectPolicy string) *refusal {
 	if caller == nil {
 		return &refusal{http.StatusForbidden, "the authenticating token could not be resolved"}
 	}
 	if auth.IsSessionToken(caller) {
 		return nil
 	}
-	if caller.PolicyRef != "" {
-		return &refusal{http.StatusForbidden, "a key narrowed by a policy may not mint, rotate or revoke keys"}
+	if refused := restrictToCallerPolicy(caller, subjectPolicy); refused != nil {
+		return refused
 	}
 	if !auth.ProjectBindingWithin(projectID, caller.ProjectID) {
 		return &refusal{http.StatusForbidden, "a project-bound token may only mint tokens bound to the same project"}
@@ -461,7 +470,7 @@ func (h *AuthHandler) issueToken(ctx context.Context, spec tokenSpec) (string, *
 
 // newIssuedToken mints the credential and its row, without storing it.
 func newIssuedToken(spec tokenSpec) (string, *domain.AccessToken, error) {
-	raw, identity, err := newCredential(spec.accessKey)
+	raw, identity, err := newCredential(spec.accessKey, spec.policyRef != "")
 	if err != nil {
 		return "", nil, err
 	}
@@ -478,6 +487,8 @@ func newIssuedToken(spec tokenSpec) (string, *domain.AccessToken, error) {
 		Permissions: spec.permissions,
 		CreatedAt:   &now,
 		ExpiresAt:   spec.lifetime.ExpiryFrom(now),
+		PolicyRef:   spec.policyRef,
+		PolicyOrgID: spec.policyOrgID,
 	}, nil
 }
 
@@ -500,7 +511,7 @@ type credentialIdentity struct{ TokenHash, TokenPrefix, KeyID, SecretHash string
 
 // newCredential mints a legacy bearer token, or an access key whose row is
 // keyed by its public ID. It returns the raw bearer string to show once.
-func newCredential(accessKey bool) (string, credentialIdentity, error) {
+func newCredential(accessKey, withPolicy bool) (string, credentialIdentity, error) {
 	if !accessKey {
 		raw := auth.GenerateToken()
 		return raw, credentialIdentity{TokenHash: auth.HashToken(raw), TokenPrefix: auth.TokenPrefix(raw)}, nil
@@ -510,7 +521,7 @@ func newCredential(accessKey bool) (string, credentialIdentity, error) {
 		return "", credentialIdentity{}, err
 	}
 	return key.Raw, credentialIdentity{
-		TokenHash: key.KeyID, TokenPrefix: key.KeyID, KeyID: key.KeyID, SecretHash: auth.HashAccessKeySecret(key.Secret),
+		TokenHash: key.KeyID, TokenPrefix: key.KeyID, KeyID: key.KeyID, SecretHash: auth.HashKeySecret(key.Secret, withPolicy),
 	}, nil
 }
 
@@ -533,6 +544,7 @@ func issuedTokenFields(raw string, token *domain.AccessToken) map[string]interfa
 		"projectId":   token.ProjectID,
 		"permissions": token.Permissions,
 		"expiresAt":   token.ExpiresAt,
+		auditPolicyID: token.PolicyRef,
 	}
 }
 
@@ -544,7 +556,7 @@ func (h *AuthHandler) RevokeToken(w http.ResponseWriter, r *http.Request) {
 	// A narrowed PAT may not revoke a broader sibling: a leaked CI token
 	// would otherwise be able to cut off its owner's other credentials.
 	if caller := auth.GetToken(r.Context()); !auth.IsCapabilityToken(caller) {
-		if err := restrictToCallerToken(caller, tok.ProjectID, tok.Scopes); err != nil {
+		if err := restrictToCallerToken(caller, tok.ProjectID, tok.Scopes, tok.PolicyRef); err != nil {
 			httpError(w, "a token may not revoke a token broader than itself", err.status)
 			return
 		}
@@ -577,7 +589,7 @@ func (h *AuthHandler) RotateToken(w http.ResponseWriter, r *http.Request) {
 	// Rotation returns a fresh secret for tok, so the same rules that govern
 	// creation govern this door too.
 	caller := auth.GetToken(r.Context())
-	if err := restrictToCallerToken(caller, tok.ProjectID, tok.Scopes); err != nil {
+	if err := restrictToCallerToken(caller, tok.ProjectID, tok.Scopes, tok.PolicyRef); err != nil {
 		httpError(w, err.message, err.status)
 		return
 	}
@@ -608,6 +620,7 @@ func rotationSpec(tok *domain.AccessToken, accessKey bool) tokenSpec {
 	return tokenSpec{
 		userID: tok.UserID, name: tok.Name, scopes: tok.Scopes, projectID: tok.ProjectID,
 		permissions: tok.Permissions, lifetime: auth.LifetimeOf(tok), accessKey: accessKey, replacesKey: true,
+		policyRef: tok.PolicyRef, policyOrgID: tok.PolicyOrgID,
 	}
 }
 
@@ -649,7 +662,7 @@ func (h *AuthHandler) rotateAccessKey(ctx context.Context, rotator storage.Rotat
 
 func (h *AuthHandler) writeRotationFailure(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, storage.ErrAccessKeyNotRotatable):
+	case errors.Is(err, storage.ErrAccessKeyNotRotatable), errors.Is(err, storage.ErrPolicyNotFound):
 		httpError(w, errTokenNotFound, http.StatusNotFound)
 	case errors.Is(err, storage.ErrAccessKeyLimit):
 		httpError(w, "you hold too many access keys to keep the old key during a grace period: rotate with no grace, or wait for the grace period of an earlier rotation to end", http.StatusConflict)

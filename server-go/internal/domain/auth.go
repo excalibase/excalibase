@@ -73,10 +73,16 @@ type AccessToken struct {
 	SecretHash string `json:"-"`
 	// Status is "active" or "revoked"; empty reads as active (legacy rows).
 	Status string `json:"status,omitempty"`
-	// PolicyRef points at the policy that narrows this key (EXC-444). Empty
-	// means the creator's access narrowed by scopes and project binding.
+	// PolicyRef points at the custom policy that narrows this key (EXC-444). Empty
+	// means the creator's access narrowed by scopes and project binding. It is set
+	// when the key is minted, kept on rotation and never cleared.
 	PolicyRef string `json:"policyRef,omitempty"`
+	// PolicyOrgID is the org of PolicyRef. A key with a policy works in that org only.
+	PolicyOrgID string `json:"policyOrgId,omitempty"`
 }
+
+// HasKeyPolicy reports whether the key is narrowed by a policy of its own.
+func (t *AccessToken) HasKeyPolicy() bool { return t != nil && t.PolicyRef != "" }
 
 // Access key statuses.
 const (

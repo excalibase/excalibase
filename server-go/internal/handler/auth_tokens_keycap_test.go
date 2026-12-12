@@ -131,28 +131,15 @@ func TestRotationWithGraceNeedsNoFreeSlot(t *testing.T) {
 	}
 }
 
-func TestPolicyKeyCannotMintRotateOrRevoke(t *testing.T) {
-	f := newKeyFixture(t, true)
-	narrowed, victim := f.create(t, bodyCreateCI), f.create(t, bodyCreateCI)
-	f.ts.tokens[narrowed[fieldAccessKeyID].(string)].PolicyRef = "policy-1"
-	bearer, victimID := narrowed[fieldToken].(string), victim[fieldAccessKeyID].(string)
-	for name, call := range map[string]func() int{
-		"mint": func() int { return doAuthRequest(f.r, "POST", routeTokens+"/", bearer, bodyCreateCI).Code },
-		"rotate": func() int {
-			return doAuthRequest(f.r, "POST", routeTokens+"/"+victimID+rotateSuffix, bearer, bodyEmpty).Code
-		},
-		"revoke": func() int { return doAuthRequest(f.r, "DELETE", routeTokens+"/"+victimID, bearer, bodyEmpty).Code },
-	} {
-		if code := call(); code != http.StatusForbidden {
-			t.Errorf("%s by a policy key answered %d, want 403", name, code)
-		}
-	}
-}
-
 func TestRestrictToCallerTokenRefusesAPolicyKey(t *testing.T) {
 	caller := &domain.AccessToken{KeyID: "EXCKA", PolicyRef: "policy-1"}
-	if refused := restrictToCallerToken(caller, "", ""); refused == nil || refused.status != http.StatusForbidden {
-		t.Fatalf("refusal = %+v, want 403", refused)
+	for _, subject := range []string{"", "policy-2"} {
+		if refused := restrictToCallerToken(caller, "", "", subject); refused == nil || refused.status != http.StatusForbidden {
+			t.Fatalf("policy key acting on a key with policy %q: refusal = %+v, want 403", subject, refused)
+		}
+	}
+	if refused := restrictToCallerToken(caller, "", "", "policy-1"); refused != nil {
+		t.Fatalf("policy key acting on a key of its own policy: %+v", refused)
 	}
 }
 
