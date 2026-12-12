@@ -86,7 +86,10 @@ func New(cfg Config) (*Client, error) {
 	}
 	httpClient := cfg.HTTPClient
 	if httpClient == nil {
-		httpClient = &http.Client{Timeout: defaultCallTimeout}
+		// No proxy from the environment: the token and the host key go straight to the control plane.
+		transport := http.DefaultTransport.(*http.Transport).Clone()
+		transport.Proxy = nil
+		httpClient = &http.Client{Timeout: defaultCallTimeout, Transport: transport}
 	}
 	// A redirect could carry the token elsewhere; the control plane never sends one.
 	refusing := *httpClient
