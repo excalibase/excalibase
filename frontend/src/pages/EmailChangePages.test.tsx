@@ -8,7 +8,7 @@ import { EmailChangeConfirmPage } from './EmailChangeConfirmPage';
 import { EmailChangeRevertPage } from './EmailChangeRevertPage';
 import { api } from '../api/client';
 import { useAuthStore } from '../stores/auth-store';
-import { heldConfirmToken } from '../api/account';
+import { heldConfirmToken, holdConfirmToken } from '../api/account';
 
 vi.mock('../api/client', () => ({ api: { post: vi.fn() } }));
 
@@ -102,6 +102,23 @@ describe('EmailChangeConfirmPage', () => {
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/auth/email-change/confirm', { token: 'abc123' }));
     await screen.findByRole('alert');
     expect(heldConfirmToken()).toBe('abc123');
+  });
+
+  test('a second 401 keeps the hour from when the link was first held', async () => {
+    const start = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(start);
+    try {
+      holdConfirmToken('abc123');
+      clock.mockReturnValue(start + 55 * 60 * 1000);
+      vi.mocked(api.post).mockRejectedValue({ response: { status: 401, data: { error: 'authentication required' } } });
+      renderAt(CONFIRM, <EmailChangeConfirmPage />);
+      await waitFor(() => expect(api.post).toHaveBeenCalledWith('/auth/email-change/confirm', { token: 'abc123' }));
+      await screen.findByRole('alert');
+      clock.mockReturnValue(start + 61 * 60 * 1000);
+      expect(heldConfirmToken()).toBe('');
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   test('a link the server refused or took is not kept', async () => {
