@@ -45,9 +45,14 @@ CREATE TRIGGER access_tokens_policy_fixed BEFORE UPDATE OF policy_ref, policy_or
 -- are revoked in the same transaction. The check runs at commit, so a change that swaps one attachment for another,
 -- or moves a person between a member row and attachments only, revokes nothing. The advisory lock is the one every
 -- membership write takes per (org, user), so two removals that each leave the other's attachment cannot both pass.
+-- A person deleted in the transaction takes no lock: their keys go with them, and a mint or rotation of theirs that
+-- holds the lock while it waits on their row would otherwise deadlock with the delete.
 -- old-binary-safe: a new function only the trigger below calls; it writes only rows that carry a key policy
 CREATE OR REPLACE FUNCTION access_key_policy_member_gone() RETURNS TRIGGER AS $$
 BEGIN
+    IF NOT EXISTS (SELECT 1 FROM users WHERE id = OLD.user_id) THEN
+        RETURN NULL;
+    END IF;
     PERFORM pg_advisory_xact_lock(1767992688, hashtext(OLD.org_id || '/' || OLD.user_id));
     IF EXISTS (SELECT 1 FROM iam_attachments WHERE org_id = OLD.org_id AND user_id = OLD.user_id)
        OR EXISTS (SELECT 1 FROM org_members WHERE org_id = OLD.org_id AND user_id = OLD.user_id) THEN
