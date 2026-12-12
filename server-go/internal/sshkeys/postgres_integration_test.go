@@ -204,7 +204,9 @@ func TestStore_AddsPerHourWindow(t *testing.T) {
 	}
 }
 
-func TestStore_DeletedUsersKeysSurviveAndAreSwept(t *testing.T) {
+// A deleted account's keys go with it (migration 000185); the sweep still revokes a key left with no account,
+// such as one whose account went before that migration's trigger.
+func TestStore_DeletedUsersKeysGoWithTheAccountAndOrphansAreSwept(t *testing.T) {
 	platform := pgstore.New(t)
 	ctx := context.Background()
 	seedUser(t, platform, "ssh-gone")
@@ -212,7 +214,8 @@ func TestStore_DeletedUsersKeysSurviveAndAreSwept(t *testing.T) {
 	store := sshkeys.NewPostgresStore(platform.DB(), domain.DefaultSSHKeyLimits())
 	gone := newKey(t, "ssh-gone", fingerprint(400))
 	stays := newKey(t, "ssh-stays", fingerprint(401))
-	for _, key := range []*sshkeys.Key{gone, stays} {
+	orphan := newKey(t, "ssh-never-existed", fingerprint(402))
+	for _, key := range []*sshkeys.Key{gone, stays, orphan} {
 		if err := store.Create(ctx, key, baseTime); err != nil {
 			t.Fatal(err)
 		}
@@ -220,15 +223,15 @@ func TestStore_DeletedUsersKeysSurviveAndAreSwept(t *testing.T) {
 	if err := platform.DeleteUser(ctx, "ssh-gone"); err != nil {
 		t.Fatal(err)
 	}
-	if rows, _ := store.ListByUser(ctx, "ssh-gone"); len(rows) != 1 {
-		t.Fatalf("deleting the user must not cascade into the key row: %+v", rows)
+	if rows, _ := store.ListByUser(ctx, "ssh-gone"); len(rows) != 0 {
+		t.Fatalf("a deleted user's key outlived the account: %+v", rows)
 	}
 	revoked, err := store.RevokeForDeletedUsers(ctx, baseTime.Add(time.Minute))
 	if err != nil || revoked != 1 {
-		t.Fatalf("swept %d, %v", revoked, err)
+		t.Fatalf("swept %d, %v; want only the key with no account", revoked, err)
 	}
-	if rows, _ := store.ListByUser(ctx, "ssh-gone"); len(rows) != 0 {
-		t.Fatalf("a deleted user's key is still active: %+v", rows)
+	if rows, _ := store.ListByUser(ctx, "ssh-never-existed"); len(rows) != 0 {
+		t.Fatalf("a key with no account is still active: %+v", rows)
 	}
 	if rows, _ := store.ListByUser(ctx, "ssh-stays"); len(rows) != 1 {
 		t.Fatalf("a live user's key was touched: %+v", rows)
