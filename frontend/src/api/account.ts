@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { api } from './client';
 
 // The signed-in person, as GET /api/auth/me reports them.
@@ -87,18 +87,28 @@ export interface AccessChangeListed {
   at: string;
 }
 
+// One page of the list, newest first; total and counts cover the whole list the undo recorded.
 export interface UndoReview {
   revertedAt: string;
   since: string;
+  total: number;
+  counts: Partial<Record<AccessChangeKind, number>>;
+  offset: number;
+  limit: number;
   changes: AccessChangeListed[];
 }
 
-export const UNDO_REVIEW_QUERY_KEY = ['email-change-undone'] as const;
+export const UNDO_REVIEW_PAGE_SIZE = 50;
 
-export const useUndoReview = () =>
+export const undoReviewQueryKey = (offset: number) => ['email-change-undone', offset] as const;
+
+export const useUndoReview = (offset: number) =>
   useQuery({
-    queryKey: UNDO_REVIEW_QUERY_KEY,
-    queryFn: async () => (await api.get<{ undone?: UndoReview | null }>('/auth/email-change/undone')).data.undone ?? null,
+    queryKey: undoReviewQueryKey(offset),
+    queryFn: async () =>
+      (await api.get<{ undone?: UndoReview | null }>('/auth/email-change/undone', { params: { offset, limit: UNDO_REVIEW_PAGE_SIZE } })).data
+        .undone ?? null,
+    placeholderData: keepPreviousData,
   });
 
 // The links carry their token in the fragment, which never reaches a server log.
