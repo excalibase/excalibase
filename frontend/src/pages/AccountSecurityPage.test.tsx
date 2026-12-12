@@ -16,6 +16,7 @@ const ENROLLMENT = { secret: 'JBSWY3DPEHPK3PXP', otpauthUri: 'otpauth://totp/Exc
 function renderPage(enabled: boolean | 'fail') {
   vi.mocked(api.get).mockImplementation(async (url: string) => {
     if (url === '/auth/email-change') return { data: { pending: null } } as never;
+    if (url === '/auth/email-change/undone') return { data: { undone: null } } as never;
     if (enabled === 'fail') throw new Error('down');
     return { data: { enabled } } as never;
   });

@@ -68,6 +68,39 @@ export const revertEmailChange = async (token: string): Promise<void> => {
   await api.post('/auth/email-change/revert', { token });
 };
 
+// After an undo of a change of address, the access changes the account made since shortly before the
+// change and the undo did not roll back, listed for the owner to review.
+export type AccessChangeKind =
+  | 'member_kept'
+  | 'org_access'
+  | 'project_member'
+  | 'project_role'
+  | 'policy_edit'
+  | 'service_account_enabled'
+  | 'service_account_disabled';
+
+export interface AccessChangeListed {
+  kind: AccessChangeKind;
+  orgId: string;
+  orgName: string;
+  subject: string;
+  at: string;
+}
+
+export interface UndoReview {
+  revertedAt: string;
+  since: string;
+  changes: AccessChangeListed[];
+}
+
+export const UNDO_REVIEW_QUERY_KEY = ['email-change-undone'] as const;
+
+export const useUndoReview = () =>
+  useQuery({
+    queryKey: UNDO_REVIEW_QUERY_KEY,
+    queryFn: async () => (await api.get<{ undone?: UndoReview | null }>('/auth/email-change/undone')).data.undone ?? null,
+  });
+
 // The links carry their token in the fragment, which never reaches a server log.
 export const tokenFromFragment = (hash: string): string => new URLSearchParams(hash.replace(/^#/, '')).get('token') ?? '';
 

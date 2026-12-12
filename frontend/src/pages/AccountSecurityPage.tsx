@@ -8,6 +8,7 @@ import { serverErrorMessage } from '../utils/serverError';
 import { Section } from './usage/UsageParts';
 import { ChangeEmailForm } from './account/ChangeEmailForm';
 import { ChangePasswordForm } from './account/ChangePasswordForm';
+import { UndoReview } from './account/UndoReview';
 
 const FIELD_CLASS = 'w-full max-w-xs px-3 py-2 bg-bg-secondary border border-border-primary rounded-lg text-text-primary focus:outline-none focus:ring-2 focus:ring-purple-500';
 
@@ -185,6 +186,7 @@ export function AccountSecurityPage() {
         <ChevronLeft className="h-4 w-4" aria-hidden="true" />Back
       </Link>
       <h1 className="flex items-center gap-2 text-xl font-semibold text-text-primary"><ShieldCheck className="w-5 h-5" aria-hidden="true" /> Account security</h1>
+      <UndoReview />
       {twoStepOn !== null && <Credentials twoStepOn={twoStepOn} />}
       <Section title="Two-step sign-in">
         {view.kind === 'loading' && <Loader2 className="w-4 h-4 animate-spin" aria-label="Loading" />}
