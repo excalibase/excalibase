@@ -27,9 +27,10 @@ type EdgeStore interface {
 	PlaceEdgeBan(ctx context.Context, network netip.Prefix, note string, now time.Time, rules domain.SSHEdgeBanRules) (bool, error)
 }
 
-// FailureGuard turns reported failed logins into bans.
+// FailureGuard turns reported failed logins into bans. judgeWithin bounds the
+// judging, never the counting.
 type FailureGuard interface {
-	Observe(ctx context.Context, events []AuthEvent) (EdgeResult, error)
+	Observe(ctx context.Context, events []AuthEvent, judgeWithin time.Duration) (EdgeResult, error)
 }
 
 // EdgeResult says what one observation did.
@@ -60,10 +61,11 @@ func NewEdgeGuard(store EdgeStore, rules domain.SSHEdgeBanRules) (*EdgeGuard, er
 	return &EdgeGuard{store: store, rules: rules, now: time.Now}, nil
 }
 
-// Observe counts the failed logins in events and judges every network whose
-// window sum reached the threshold. Any other outcome counts nothing. A read
-// that fails stops the observation and bans nothing more.
-func (g *EdgeGuard) Observe(ctx context.Context, events []AuthEvent) (EdgeResult, error) {
+// Observe counts the failed logins in events under ctx, then judges, within
+// judgeWithin, every network whose window sum reached the threshold. Any other
+// outcome counts nothing. A read that fails stops the observation and bans
+// nothing more.
+func (g *EdgeGuard) Observe(ctx context.Context, events []AuthEvent, judgeWithin time.Duration) (EdgeResult, error) {
 	result := EdgeResult{Skipped: map[domain.SSHEdgeSkip]int{}}
 	failures := failuresByNetwork(events)
 	if len(failures) == 0 {
@@ -74,12 +76,14 @@ func (g *EdgeGuard) Observe(ctx context.Context, events []AuthEvent) (EdgeResult
 	if err != nil {
 		return result, fmt.Errorf("ssh edge guard: count failures: %w", err)
 	}
+	judgeCtx, cancel := context.WithTimeout(ctx, judgeWithin)
+	defer cancel()
 	judging := &observation{now: now, result: &result}
 	for network, sum := range sums {
 		if sum < int64(g.rules.Threshold) {
 			continue
 		}
-		if err := g.judge(ctx, network, sum, judging); err != nil {
+		if err := g.judge(judgeCtx, network, sum, judging); err != nil {
 			return result, err
 		}
 	}

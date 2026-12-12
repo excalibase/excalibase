@@ -29,7 +29,7 @@ const (
 	lockEventsSQL    = `SELECT pg_advisory_xact_lock($1, $2)`
 	countEventsSQL   = `SELECT count(*) FROM ssh_auth_events WHERE recorded_at >= date_trunc('minute', clock_timestamp())`
 	insertEventsSQL  = `INSERT INTO ssh_auth_events (ts, recorded_at, outcome, reason, key_id, user_id, fingerprint, client_ip, count) SELECT e.ts, clock_timestamp(), e.outcome, e.reason, NULLIF(e.key_id, ''), NULLIF(e.user_id, ''), NULLIF(e.fingerprint, ''), e.client_ip, e.count FROM unnest($1::timestamptz[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[], $8::int[]) AS e(ts, outcome, reason, key_id, user_id, fingerprint, client_ip, count)`
-	suspendKeysSQL   = `INSERT INTO ssh_key_suspensions (key_id, suspended_until) SELECT k.key_id, $2 FROM unnest($1::text[]) AS k(key_id) ON CONFLICT (key_id) DO UPDATE SET suspended_until = GREATEST(ssh_key_suspensions.suspended_until, EXCLUDED.suspended_until)`
+	suspendKeysSQL   = `INSERT INTO ssh_key_suspensions (key_id, suspended_until) SELECT k.key_id, k.until FROM unnest($1::text[], $2::timestamptz[]) AS k(key_id, until) ON CONFLICT (key_id) DO UPDATE SET suspended_until = GREATEST(ssh_key_suspensions.suspended_until, EXCLUDED.suspended_until)`
 	keySuspendedSQL  = `SELECT EXISTS (SELECT 1 FROM ssh_key_suspensions WHERE key_id = $1 AND suspended_until > $2)`
 	overflowSQL      = `INSERT INTO ssh_auth_event_overflow (minute, dropped) VALUES (date_trunc('minute', clock_timestamp()), $1) ON CONFLICT (minute) DO UPDATE SET dropped = ssh_auth_event_overflow.dropped + EXCLUDED.dropped`
 )
@@ -290,9 +290,16 @@ func (s *PostgresStore) exec(ctx context.Context, statement string, args ...any)
 	return result.RowsAffected()
 }
 
-// SuspendKeys refuses the keys until until, keeping a longer suspension.
-func (s *PostgresStore) SuspendKeys(ctx context.Context, keyIDs []string, until time.Time) error {
-	if _, err := s.db.ExecContext(ctx, suspendKeysSQL, pq.Array(keyIDs), until); err != nil {
+// SuspendKeys refuses each key until its time, keeping a longer suspension.
+// A map names each key once, which the upsert needs.
+func (s *PostgresStore) SuspendKeys(ctx context.Context, untils map[string]time.Time) error {
+	keyIDs := make([]string, 0, len(untils))
+	ends := make([]time.Time, 0, len(untils))
+	for keyID, until := range untils {
+		keyIDs = append(keyIDs, keyID)
+		ends = append(ends, until)
+	}
+	if _, err := s.db.ExecContext(ctx, suspendKeysSQL, pq.Array(keyIDs), pq.Array(ends)); err != nil {
 		return fmt.Errorf("suspend ssh keys: %w", err)
 	}
 	return nil

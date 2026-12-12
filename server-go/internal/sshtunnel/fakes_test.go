@@ -98,6 +98,7 @@ type memStore struct {
 	// recorded is the reason of every closure recorded for the long-poll.
 	recorded  []string
 	suspended map[string]time.Time
+	susWrites []map[string]time.Time
 	failSusp  bool
 }
 
@@ -105,18 +106,25 @@ func newMemStore() *memStore {
 	return &memStore{sessions: map[string]*SessionState{}, closes: map[string]Close{}, suspended: map[string]time.Time{}}
 }
 
-func (m *memStore) SuspendKeys(_ context.Context, keyIDs []string, until time.Time) error {
+func (m *memStore) SuspendKeys(_ context.Context, untils map[string]time.Time) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.failSusp {
 		return errStoreDown
 	}
-	for _, keyID := range keyIDs {
+	m.susWrites = append(m.susWrites, untils)
+	for keyID, until := range untils {
 		if until.After(m.suspended[keyID]) {
 			m.suspended[keyID] = until
 		}
 	}
 	return nil
+}
+
+func (m *memStore) suspendWrites() []map[string]time.Time {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]map[string]time.Time(nil), m.susWrites...)
 }
 
 func (m *memStore) KeySuspended(_ context.Context, keyID string, now time.Time) (bool, error) {

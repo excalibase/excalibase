@@ -77,3 +77,77 @@ func TestReport_OnlyChurnEventsSuspendKeys(t *testing.T) {
 		t.Fatalf("a failed login suspended its key until %s", got)
 	}
 }
+
+// A suspension runs from the churn event's minute, not from its delivery: the
+// bastion resends one the control plane already took when the reply is lost,
+// and the resend must not start the 15 minutes over (review of PR 1003, Low 1).
+func TestReport_AResentChurnSuspensionIsNotExtended(t *testing.T) {
+	r := newRig(t, roomy())
+	minute := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
+	now := minute.Add(30 * time.Second)
+	r.svc.now = func() time.Time { return now }
+	event := churnEvent(keyX)
+	event.At = minute
+	want := minute.Add(DefaultConfig().ChurnSuspension)
+	for _, delivered := range []time.Duration{30 * time.Second, 10 * time.Minute} {
+		now = minute.Add(delivered)
+		if _, err := r.svc.Report(context.Background(), Report{Events: []AuthEvent{event}}); err != nil {
+			t.Fatal(err)
+		}
+		if got := r.store.suspendedUntil(keyX); !got.Equal(want) {
+			t.Fatalf("delivered at +%s: suspended until %s, want %s", delivered, got, want)
+		}
+	}
+}
+
+// An event stamped ahead of the clock (within the allowed skew) is suspended
+// from now, so a skewed bastion cannot lengthen a suspension.
+func TestReport_AChurnSuspensionAheadOfTheClockRunsFromNow(t *testing.T) {
+	r := newRig(t, roomy())
+	now := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
+	r.svc.now = func() time.Time { return now }
+	event := churnEvent(keyX)
+	event.At = now.Add(time.Minute)
+	if _, err := r.svc.Report(context.Background(), Report{Events: []AuthEvent{event}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.store.suspendedUntil(keyX); !got.Equal(now.Add(DefaultConfig().ChurnSuspension)) {
+		t.Fatalf("suspended until %s, want 15 minutes from now", got)
+	}
+}
+
+// One key can churn in two minutes or from two addresses in one batch; it is
+// written once, until the later end.
+func TestReport_AKeyChurningTwiceInABatchIsSuspendedOnceUntilTheLaterEnd(t *testing.T) {
+	r := newRig(t, roomy())
+	now := time.Date(2026, 12, 12, 10, 5, 0, 0, time.UTC)
+	r.svc.now = func() time.Time { return now }
+	early, late := churnEvent(keyX), churnEvent(keyX)
+	early.At, late.At = now.Add(-3*time.Minute), now.Add(-time.Minute)
+	late.ClientIP = "203.0.113.9"
+	if _, err := r.svc.Report(context.Background(), Report{Events: []AuthEvent{late, early}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.store.suspendedUntil(keyX); !got.Equal(late.At.Add(DefaultConfig().ChurnSuspension)) {
+		t.Fatalf("suspended until %s, want the later event's end", got)
+	}
+	if got := r.store.suspendWrites(); len(got) != 1 || len(got[0]) != 1 {
+		t.Fatalf("suspension writes %v, want one write naming the key once", got)
+	}
+}
+
+// A suspension that cannot be written fails the report, but the batch's
+// failed logins are counted first: the bastion resends only the churn events,
+// so a failure not counted now is never counted (review of PR 1003, Low 2).
+func TestReport_AFailedSuspensionWriteStillCountsTheFailedLogins(t *testing.T) {
+	r := newRig(t, roomy())
+	r.store.failSusp = true
+	failed := goodEvent()
+	failed.Outcome, failed.Count = OutcomeAuthFailed, 4
+	if _, err := r.svc.Report(context.Background(), Report{Events: []AuthEvent{failed, churnEvent(keyX)}}); !errors.Is(err, errStoreDown) {
+		t.Fatalf("report with the suspension unwritable: %v, want the store's error", err)
+	}
+	if got := r.edge.failureCount(clientAddr + "/32"); got != 4 {
+		t.Fatalf("counted %d failed logins, want 4", got)
+	}
+}

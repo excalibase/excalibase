@@ -285,10 +285,10 @@ func TestPostgresStore_KeySuspensionsHoldAcrossReplicasAndArePurged(t *testing.T
 	replicaA, replicaB := NewPostgresStore(db), NewPostgresStore(db)
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)
-	if err := replicaA.SuspendKeys(ctx, []string{"sshk_a", "sshk_b"}, now.Add(15*time.Minute)); err != nil {
+	if err := replicaA.SuspendKeys(ctx, map[string]time.Time{"sshk_a": now.Add(15 * time.Minute), "sshk_b": now.Add(5 * time.Minute)}); err != nil {
 		t.Fatal(err)
 	}
-	if err := replicaA.SuspendKeys(ctx, []string{"sshk_a"}, now.Add(time.Minute)); err != nil {
+	if err := replicaA.SuspendKeys(ctx, map[string]time.Time{"sshk_a": now.Add(time.Minute)}); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
@@ -298,6 +298,7 @@ func TestPostgresStore_KeySuspensionsHoldAcrossReplicasAndArePurged(t *testing.T
 	}{
 		{"sshk_a", now.Add(10 * time.Minute), true},
 		{"sshk_b", now, true},
+		{"sshk_b", now.Add(5 * time.Minute), false},
 		{"sshk_c", now, false},
 		{"sshk_a", now.Add(15 * time.Minute), false},
 	} {

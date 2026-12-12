@@ -55,10 +55,10 @@ func (s *Service) Report(ctx context.Context, report Report) (int, error) {
 	if len(report.Events) == 0 {
 		return 0, nil
 	}
+	s.observeFailures(ctx, report.Events)
 	if err := s.suspendChurning(ctx, report.Events); err != nil {
 		return 0, err
 	}
-	s.observeFailures(ctx, report.Events)
 	events := make([]AuthEvent, len(report.Events))
 	for i, event := range report.Events {
 		event.At = event.At.UTC().Truncate(time.Minute)
@@ -91,18 +91,30 @@ func (s *Service) checkReport(report Report) error {
 
 // suspendChurning holds each key a bastion suspended for churn, so every
 // replica refuses it until the suspension ends, not only the one that saw it.
-// A write that fails fails the report: the suspension is a limit, not a hint.
+// It runs from the event's minute, capped at now, so a resent event writes
+// the same end and never starts the suspension over. A write that fails fails
+// the report: the suspension is a limit, not a hint. It runs after the
+// failures are counted, as the bastion resends only the churn events.
 func (s *Service) suspendChurning(ctx context.Context, events []AuthEvent) error {
-	var keyIDs []string
+	now := s.now()
+	untils := map[string]time.Time{}
 	for _, event := range events {
-		if event.Outcome == OutcomeKeyChurn {
-			keyIDs = append(keyIDs, event.KeyID)
+		if event.Outcome != OutcomeKeyChurn {
+			continue
+		}
+		from := event.At
+		if from.After(now) {
+			from = now
+		}
+		until := from.Add(s.cfg.ChurnSuspension)
+		if until.After(untils[event.KeyID]) {
+			untils[event.KeyID] = until
 		}
 	}
-	if len(keyIDs) == 0 {
+	if len(untils) == 0 {
 		return nil
 	}
-	if err := s.store.SuspendKeys(ctx, keyIDs, s.now().Add(s.cfg.ChurnSuspension)); err != nil {
+	if err := s.store.SuspendKeys(ctx, untils); err != nil {
 		return fmt.Errorf("ssh report: suspend churning keys: %w", err)
 	}
 	return nil
@@ -111,13 +123,11 @@ func (s *Service) suspendChurning(ctx context.Context, events []AuthEvent) error
 // observeFailures hands the failed logins to the guard before the events are
 // stored, so the per-minute cap on stored rows never hides a flood from it. A
 // guard that fails is logged and the report still stored: bans are a layer on
-// top, and the accept limits hold without them. Judging is cut off after
-// EdgeObserveTimeout; the failures are counted first, so the next report
-// judges an address this one did not reach.
+// top, and the accept limits hold without them. Only judging is cut off after
+// EdgeObserveTimeout; the count runs under the report's own context, so the
+// next report judges an address this one did not reach.
 func (s *Service) observeFailures(ctx context.Context, events []AuthEvent) {
-	observeCtx, cancel := context.WithTimeout(ctx, s.cfg.EdgeObserveTimeout)
-	defer cancel()
-	result, err := s.guard.Observe(observeCtx, events)
+	result, err := s.guard.Observe(ctx, events, s.cfg.EdgeObserveTimeout)
 	if err != nil {
 		log.Printf("ERROR: ssh report: edge bans: %v", err)
 		return
