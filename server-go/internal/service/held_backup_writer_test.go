@@ -5,8 +5,10 @@ import (
 	"context"
 	"errors"
 	"io"
+	"slices"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/features"
@@ -79,28 +81,53 @@ func (f fakeHomes) ProjectForDatabase(_ context.Context, _ string) (*domain.Proj
 	return &domain.Project{ID: f.container}, nil
 }
 
+// fakeDumpStreamer plays the dump command and the transport: the shell prints its completion mark only after
+// pg_dump exits 0, cut bytes of the stream are lost on the way, and err is what the transport reports.
 type fakeDumpStreamer struct {
 	out      string
 	err      error
-	commands [][]string
-	inst     *domain.DatabaseInstance
+	exitCode int
+	cut      int
+	// swallowWriteErrors is client-go's SPDY stdout copy: a dst write error is logged and the rest discarded.
+	swallowWriteErrors bool
+	commands           [][]string
+	inst               *domain.DatabaseInstance
 }
 
 func (f *fakeDumpStreamer) StreamDump(_ context.Context, inst *domain.DatabaseInstance, cmd []string, dst io.Writer) error {
 	f.commands = append(f.commands, cmd)
 	f.inst = inst
-	if _, err := io.WriteString(dst, f.out); err != nil {
+	stream := f.out
+	if f.exitCode == 0 {
+		stream += heldShellMark(cmd)
+	}
+	stream = stream[:max(len(stream)-f.cut, 0)]
+	if _, err := io.Copy(dst, iotest.OneByteReader(strings.NewReader(stream))); err != nil && !f.swallowWriteErrors {
 		return err
 	}
 	return f.err
 }
 
+// heldShellMark is what `sh -c <script> sh <mark> <pg_dump args>` prints after a dump that exits 0.
+func heldShellMark(cmd []string) string {
+	if len(cmd) > 4 && cmd[0] == "sh" && cmd[1] == "-c" {
+		return cmd[4]
+	}
+	return ""
+}
+
+// fakeUploader stores the object only when its body reads to EOF, the way an upload aborts on a body error.
 type fakeUploader struct {
 	bucket, key string
 	body        []byte
+	failAfter   int
 }
 
 func (f *fakeUploader) Upload(_ context.Context, bucket, key string, body io.Reader) (int64, error) {
+	if f.failAfter > 0 {
+		_, _ = io.CopyN(io.Discard, body, int64(f.failAfter))
+		return 0, errors.New("bucket went away")
+	}
 	data, err := io.ReadAll(body)
 	if err != nil {
 		return 0, err
@@ -334,5 +361,104 @@ func TestADeleteThatKeepsBackupsUploadsTheHeldDump(t *testing.T) {
 	}
 	if record := f.records.only(t); record.status != "COMPLETED" || !bytes.Equal(f.uploader.body, []byte(heldTestDump)) {
 		t.Fatalf("the removal took a held backup: %+v", record)
+	}
+}
+
+// failedWithNoObject says the held backup is recorded FAILED with the reason and no object was stored.
+func (f *heldFixture) failedWithNoObject(t *testing.T, reason string) {
+	t.Helper()
+	record := f.records.only(t)
+	if record.status != "FAILED" || !strings.Contains(record.reason, reason) {
+		t.Fatalf("want FAILED for %q: %+v", reason, record)
+	}
+	if f.uploader.key != "" {
+		t.Fatalf("a failed dump leaves no object: %s holds %d bytes", f.uploader.key, len(f.uploader.body))
+	}
+}
+
+func (f *heldFixture) streamer(mode domain.DeploymentMode) *fakeDumpStreamer {
+	if mode == domain.ModeK8s {
+		return f.k8s
+	}
+	return f.docker
+}
+
+var heldModes = []domain.DeploymentMode{domain.ModeK8s, domain.ModeDocker}
+
+// client-go's SPDY copy drops the cap's write error and the exec still exits 0: the cap must hold on its own.
+func TestADumpOverTheSizeCapFailsWhenTheStreamDropsTheWriteError(t *testing.T) {
+	for _, mode := range heldModes {
+		t.Run(string(mode), func(t *testing.T) {
+			f := newHeldFixture(t, true)
+			f.streamer(mode).swallowWriteErrors = true
+			f.writer.SetMaxBytes(int64(len(heldTestDump)) - 1)
+			if err := f.writer.Write(context.Background(), heldTestInstance(mode)); err != nil {
+				t.Fatal(err)
+			}
+			f.failedWithNoObject(t, "size cap")
+		})
+	}
+}
+
+func TestAnUploadThatFailsMidStreamFailsWhenTheStreamDropsTheWriteError(t *testing.T) {
+	f := newHeldFixture(t, true)
+	f.k8s.swallowWriteErrors = true
+	f.uploader.failAfter = 4
+	if err := f.writer.Write(context.Background(), heldTestInstance(domain.ModeK8s)); err != nil {
+		t.Fatal(err)
+	}
+	f.failedWithNoObject(t, "bucket went away")
+}
+
+// A dropped exec connection reads as success in client-go: its error stream ends empty. Only the mark proves the end.
+func TestAStreamCutShortIsNeverCompleted(t *testing.T) {
+	for _, mode := range heldModes {
+		for name, cut := range map[string]int{"last byte of the mark": 1, "whole mark": heldMarkBytes, "into the dump": heldMarkBytes + 3} {
+			t.Run(string(mode)+" "+name, func(t *testing.T) {
+				f := newHeldFixture(t, true)
+				f.streamer(mode).cut = cut
+				if err := f.writer.Write(context.Background(), heldTestInstance(mode)); err != nil {
+					t.Fatal(err)
+				}
+				f.failedWithNoObject(t, "incomplete")
+			})
+		}
+	}
+}
+
+func TestAPgDumpThatExitsNonZeroFails(t *testing.T) {
+	for _, mode := range heldModes {
+		for name, reported := range map[string]error{"exit reported": errors.New("command terminated with exit code 1"), "exit lost": nil} {
+			t.Run(string(mode)+" "+name, func(t *testing.T) {
+				f := newHeldFixture(t, true)
+				f.streamer(mode).exitCode, f.streamer(mode).err = 1, reported
+				if err := f.writer.Write(context.Background(), heldTestInstance(mode)); err != nil {
+					t.Fatal(err)
+				}
+				f.failedWithNoObject(t, "pg_dump")
+			})
+		}
+	}
+}
+
+// The script is a constant: the database name and the mark reach the shell as arguments, never as script text.
+func TestTheDumpCommandPassesItsValuesAsArgumentsWithAFreshMarkEachTime(t *testing.T) {
+	f := newHeldFixture(t, true)
+	inst := heldTestInstance(domain.ModeK8s)
+	inst.DatabaseName = "app'; rm -rf / #"
+	for range 2 {
+		if err := f.writer.Write(context.Background(), inst); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first, second := f.k8s.commands[0], f.k8s.commands[1]
+	if first[2] != second[2] || strings.Contains(first[2], "rm -rf") {
+		t.Fatalf("the script never changes: %q", first[2])
+	}
+	if heldShellMark(first) == heldShellMark(second) || len(heldShellMark(first)) != heldMarkBytes {
+		t.Fatalf("each dump has its own mark: %q %q", heldShellMark(first), heldShellMark(second))
+	}
+	if !slices.Contains(first[5:], inst.DatabaseName) {
+		t.Fatalf("the database name is one argument: %q", first)
 	}
 }

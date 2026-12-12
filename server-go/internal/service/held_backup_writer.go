@@ -1,6 +1,7 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -25,10 +26,17 @@ const (
 	// DefaultHeldBackupMaxBytes bounds one dump; a bigger one fails and the database's own backups are what is kept.
 	DefaultHeldBackupMaxBytes int64 = 20 << 30
 	heldBackupTimeout               = 2 * time.Hour
+	heldMarkBytes                   = 32
+	// heldDumpScript prints the mark ($1) only after pg_dump exits 0. Its values arrive as arguments, never as script text.
+	heldDumpScript = `mark=$1; shift; pg_dump "$@" && printf '%s' "$mark"`
 )
 
-// errHeldBackupTooBig is a dump that grew past the size cap.
-var errHeldBackupTooBig = errors.New("the dump is over the held backup size cap")
+var (
+	// errHeldBackupTooBig is a dump that grew past the size cap.
+	errHeldBackupTooBig = errors.New("the dump is over the held backup size cap")
+	// errHeldBackupIncomplete is a stream that ended without the mark: pg_dump failed or the stream was cut short.
+	errHeldBackupIncomplete = errors.New("the dump stream is incomplete: it ended without its completion mark")
+)
 
 // DumpStreamer runs a command beside a database and streams its stdout into dst.
 type DumpStreamer interface {
@@ -156,11 +164,20 @@ func (w *HeldBackupWriter) upload(ctx context.Context, inst *domain.DatabaseInst
 	if err != nil {
 		return 0, fmt.Errorf("open the backup store for a held backup: %w", err)
 	}
+	mark, err := newHeldMark()
+	if err != nil {
+		return 0, err
+	}
 	key := start.Location[len("s3://"+target.creds.Bucket+"/"):]
 	reader, writer := io.Pipe()
+	sink := &heldDumpSink{dst: writer, left: w.maxBytes, mark: []byte(mark)}
 	dumped := make(chan error, 1)
 	go func() {
-		err := target.streamer.StreamDump(ctx, inst, heldDumpCommand(inst.DatabaseName), &cappedWriter{dst: writer, left: w.maxBytes})
+		// The upload sees EOF only for a whole dump; any other end aborts it, so no partial object is stored.
+		err := target.streamer.StreamDump(ctx, inst, heldDumpCommand(inst.DatabaseName, mark), sink)
+		if err == nil {
+			err = sink.finish()
+		}
 		writer.CloseWithError(err)
 		dumped <- err
 	}()
@@ -173,22 +190,61 @@ func (w *HeldBackupWriter) upload(ctx context.Context, inst *domain.DatabaseInst
 }
 
 // heldDumpCommand dumps the whole database, end users included: the platform keeps it to restore, it is never a download.
-func heldDumpCommand(database string) []string {
-	return []string{"pg_dump", "-U", defaultPostgresSuperuser, "-d", database, "--format=custom"}
+// The exec transport alone cannot prove the end: a dropped exec connection reads as success in client-go.
+func heldDumpCommand(database, mark string) []string {
+	return []string{"sh", "-c", heldDumpScript, "sh", mark, "-U", defaultPostgresSuperuser, "-d", database, "--format=custom"}
 }
 
-// cappedWriter fails once more than left bytes are written, so a dump cannot outgrow the cap.
-type cappedWriter struct {
+// heldDumpSink passes the dump on under the size cap and holds back the last len(mark) bytes, which must be the
+// mark and never reach the object. Its first error sticks: client-go's exec copy drops write errors and returns nil.
+type heldDumpSink struct {
 	dst  io.Writer
 	left int64
+	mark []byte
+	tail []byte
+	err  error
 }
 
-func (c *cappedWriter) Write(p []byte) (int, error) {
-	if int64(len(p)) > c.left {
-		return 0, errHeldBackupTooBig
+func (s *heldDumpSink) Write(p []byte) (int, error) {
+	if s.err != nil {
+		return 0, s.err
 	}
-	c.left -= int64(len(p))
-	return c.dst.Write(p)
+	held := append(bytes.Clone(s.tail), p...)
+	pass := len(held) - len(s.mark)
+	if pass <= 0 {
+		s.tail = held
+		return len(p), nil
+	}
+	if int64(pass) > s.left {
+		s.err = errHeldBackupTooBig
+		return 0, s.err
+	}
+	if _, err := s.dst.Write(held[:pass]); err != nil {
+		s.err = err
+		return 0, err
+	}
+	s.left -= int64(pass)
+	s.tail = held[pass:]
+	return len(p), nil
+}
+
+// finish says whether the stream that ended carried the whole dump.
+func (s *heldDumpSink) finish() error {
+	if s.err != nil {
+		return s.err
+	}
+	if !bytes.Equal(s.tail, s.mark) {
+		return errHeldBackupIncomplete
+	}
+	return nil
+}
+
+func newHeldMark() (string, error) {
+	raw := make([]byte, heldMarkBytes/2)
+	if _, err := rand.Read(raw); err != nil {
+		return "", fmt.Errorf("make a held backup mark: %w", err)
+	}
+	return hex.EncodeToString(raw), nil
 }
 
 func newHeldBackupID() (string, error) {
