@@ -11,14 +11,14 @@ import (
 const (
 	// Each pending handshake holds a file descriptor for up to the handshake
 	// timeout; the caps keep unauthenticated clients from exhausting them.
-	defaultMaxPendingHandshakes          = 1024
-	defaultMaxPendingHandshakesPerSource = 16
+	defaultMaxPendingHandshakes          = 500
+	defaultMaxPendingHandshakesPerSource = 5
 	ipv6HostPrefixBits                   = 64
 	ipv6NetworkPrefixBits                = 48
 	ipv4NetworkPrefixBits                = 24
 	networkShareOfTotal                  = 4
 	dropLogInterval                      = 10 * time.Second
-	dropLogMessage                       = "pending handshake cap reached, connections dropped"
+	dropLogMessage                       = "connections dropped before the handshake by a rate or connection cap"
 	// A network key never equals a host key, so one address is not counted twice against one key.
 	networkKeyPrefix = "net:"
 )
@@ -60,6 +60,13 @@ func (l *pendingLimiter) acquire(from source) bool {
 	l.held[from.host]++
 	l.held[from.network]++
 	return true
+}
+
+// size is the number of handshakes in progress.
+func (l *pendingLimiter) size() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.total
 }
 
 // release gives back a slot taken by acquire.
