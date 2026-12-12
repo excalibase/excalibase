@@ -21,6 +21,10 @@ var envReadAllowList = map[string]string{
 	// they grow, and a new file there is the intended shape, not an escape.
 	"internal/config/": "the one place settings are loaded",
 
+	// The serverless waker (EXC-995) is its own small binary that links no configuration: it reads the
+	// control plane's URL and its token file, nothing that selects a provider or turns a subsystem on.
+	"cmd/waker/main.go": "the waker's control-plane URL and token file",
+
 	// Test-only helpers (EXC-881): they read the testcontainers mirror variables CI sets, to start
 	// images and k3s clusters from the GHCR mirror. Nothing in a running service uses them.
 	"internal/testutil/k3smirror/k3smirror.go": "TESTCONTAINERS_* and mirror login settings for test clusters",

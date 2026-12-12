@@ -9,8 +9,6 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
-
-	"github.com/excalibase/provisioning-poc/internal/domain"
 )
 
 const wakerAddress = "10.42.0.17"
@@ -164,7 +162,7 @@ func TestRouteToWaker_TheServiceKeepsASelectorNoPodCarries(t *testing.T) {
 	if len(svc.Spec.Selector) == 0 {
 		t.Fatal("a Service with no selector leaves the controller's slices as they are")
 	}
-	pod := labels.Set(PostgresInstanceSelector(domain.NewInfraNames("proj-abc")))
+	pod := labels.Set{"cnpg.io/cluster": "proj-abc-postgres", "cnpg.io/podRole": "instance"}
 	if labels.SelectorFromSet(svc.Spec.Selector).Matches(pod) {
 		t.Fatalf("the selector %v still matches the database pod %v", svc.Spec.Selector, pod)
 	}
