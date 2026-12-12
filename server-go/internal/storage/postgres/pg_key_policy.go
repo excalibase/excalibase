@@ -8,17 +8,25 @@ import (
 
 	"github.com/lib/pq"
 
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/iam"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
-// accessTokensPolicyFK is the foreign key that ties a key to its policy (migration 000189).
-const accessTokensPolicyFK = "access_tokens_policy_fk"
+const (
+	// accessTokensPolicyFK is the foreign key that ties a key to its policy (migration 000189).
+	accessTokensPolicyFK = "access_tokens_policy_fk"
+	// accessTokensPolicyMember refuses a key with a policy whose owner is not in that org (migration 000189).
+	accessTokensPolicyMember = "access_tokens_policy_member"
+	// memberLockSpace is the per-(org, user) advisory lock every membership write takes (migrations 000178, 000189).
+	memberLockSpace = 1767992688
+)
 
 const (
 	// A person is in the org when they hold an attachment there (EXC-444 Option A).
 	keyPolicyOrgSQL = `SELECT p.org_id FROM iam_policies p
 		WHERE p.id = $1 AND EXISTS (SELECT 1 FROM iam_attachments a WHERE a.org_id = p.org_id AND a.user_id = $2)`
+	lockMemberSQL      = `SELECT pg_advisory_xact_lock($1, hashtext($2))`
 	keyPolicySQL       = `SELECT version, has_deny FROM iam_policies WHERE id = $1 AND org_id = $2`
 	keysUsingPolicySQL = `SELECT key_id FROM access_tokens
 		WHERE policy_ref = $1 AND policy_org_id = $2 AND status = 'active' AND (expires_at IS NULL OR expires_at > now())
@@ -81,8 +89,22 @@ func refuseKeyPolicyInUse(ctx context.Context, tx *sql.Tx, policyID, orgID strin
 
 func errReadingKeys(err error) error { return fmt.Errorf("read keys using the policy: %w", err) }
 
-// isKeyPolicyViolation is an insert whose policy is not a row of its org: unknown, managed, or deleted meanwhile.
+// isKeyPolicyViolation is an insert whose policy is not a row of its org (unknown, managed, or deleted meanwhile), or
+// whose owner is no longer in that org.
 func isKeyPolicyViolation(err error) bool {
 	var violated *pq.Error
-	return errors.As(err, &violated) && violated.Code == foreignKeyViolation && violated.Constraint == accessTokensPolicyFK
+	return errors.As(err, &violated) && violated.Code == foreignKeyViolation &&
+		(violated.Constraint == accessTokensPolicyFK || violated.Constraint == accessTokensPolicyMember)
+}
+
+// lockKeyPolicyMember takes the lock a leave of the key's org takes, before any row lock, so a rotation and a leave
+// queue on it in one order. The insert's own check takes it again; a key with no policy takes nothing.
+func lockKeyPolicyMember(ctx context.Context, tx *sql.Tx, key *domain.AccessToken) error {
+	if key.PolicyOrgID == "" {
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx, lockMemberSQL, memberLockSpace, key.PolicyOrgID+"/"+key.UserID); err != nil {
+		return fmt.Errorf("lock the key owner's membership: %w", err)
+	}
+	return nil
 }

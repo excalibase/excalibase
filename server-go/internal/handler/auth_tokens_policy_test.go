@@ -15,6 +15,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/excalibase/provisioning-poc/internal/testutil"
+	"github.com/excalibase/provisioning-poc/internal/testutil/fakestore"
 )
 
 const (
@@ -39,7 +40,8 @@ func (p keyPolicies) KeyPolicyOrg(_ context.Context, policyID, _ string) (string
 
 type policyKeyFixture struct {
 	*keyFixture
-	store keyStore
+	store   keyStore
+	handler *AuthHandler
 }
 
 func newPolicyKeyFixture(t *testing.T, flags ...features.Feature) *policyKeyFixture {
@@ -67,7 +69,7 @@ func newPolicyKeyFixture(t *testing.T, flags ...features.Feature) *policyKeyFixt
 		r.Delete("/{tokenHash}", h.RevokeToken)
 		r.Post("/{tokenHash}"+rotateSuffix, h.RotateToken)
 	})
-	return &policyKeyFixture{keyFixture: &keyFixture{r: r, ts: base, audit: audit, session: session}, store: store}
+	return &policyKeyFixture{keyFixture: &keyFixture{r: r, ts: base, audit: audit, session: session}, store: store, handler: h}
 }
 
 // mint creates a key with the session and returns its ID and the bearer string.
@@ -209,5 +211,26 @@ func TestPolicyKeyCannotMintForAServicePrincipal(t *testing.T) {
 	w := doAuthRequest(f.r, "POST", routeTokens+"/", f.session, `{"name":"k","policyId":"`+keyPolicyA+`","userId":"svc-x","permissions":["vault:read"]}`)
 	if w.Code < http.StatusBadRequest || w.Code == http.StatusCreated {
 		t.Fatalf("a service token with a key policy: "+statusFmt, w.Code, w.Body.String())
+	}
+}
+
+func TestKeyPolicyAndProjectMustBeOfOneOrg(t *testing.T) {
+	f := newPolicyKeyFixture(t)
+	instances, orgs := fakestore.NewInstances(), fakestore.NewOrgs()
+	for project, org := range map[string]string{"proj-home": keyPolicyOrg, "proj-elsewhere": "org-elsewhere"} {
+		instances.Items[project] = &domain.DatabaseInstance{ProjectID: project, OrgID: org, Status: "ACTIVE"}
+		orgs.AddMember(org, tokenUser, domain.OrgRoleOwner)
+	}
+	f.handler.SetInstanceStore(instances)
+	f.handler.SetOrgStore(orgs)
+	bound := func(project string) string {
+		return `{"name":"deploy","scopes":["write"],"policyId":"` + keyPolicyA + `","projectId":"` + project + `"}`
+	}
+	w := doAuthRequest(f.r, "POST", routeTokens+"/", f.session, bound("proj-elsewhere"))
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("a key with a policy of one org bound to a project of another: "+statusFmt+", want 400", w.Code, w.Body.String())
+	}
+	if w := doAuthRequest(f.r, "POST", routeTokens+"/", f.session, bound("proj-home")); w.Code != http.StatusCreated {
+		t.Fatalf("a key with a policy bound to a project of the same org: "+statusFmt, w.Code, w.Body.String())
 	}
 }

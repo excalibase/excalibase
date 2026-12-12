@@ -558,10 +558,14 @@ curl -sS -X POST "$API/auth/tokens" -H "$AUTH" -H "Content-Type: application/jso
 It needs `FEATURE_ACCESSKEYS` and `FEATURE_IAMENFORCE` on (400 while either is off). The rules:
 
 - **One org.** The key works only in the org its policy belongs to. Anywhere else it is an outsider (404),
-  even where its owner is a member. Routes that name no org or project (`/api/auth/me`) still answer.
+  even where its owner is a member. Routes that name no org or project (`/api/auth/me`) still answer, and
+  lists (`GET /api/projects`, `GET /api/provision/`, `GET /api/alerts/`) show only what both policies reach in
+  that org. A key bound to a project (`projectId`) must name a project of the policy's org (400 otherwise).
 - **Custom policies only.** A built-in policy cannot be a key policy (400). Copy it into a custom policy and
   use that. A policy of an org you are not in is answered like one that does not exist (404).
-- **Kept on rotation.** `POST /api/auth/tokens/{keyId}/rotate` gives the new key the same policy.
+- **Kept on rotation.** `POST /api/auth/tokens/{keyId}/rotate` gives the new key the same policy. During a
+  rolling upgrade, a pod of an earlier release cannot rotate a key with a policy: the database refuses it,
+  rather than let it write the new key without one.
 - **Never wider.** A key with a policy may mint, rotate and revoke only keys with that same policy. A mint
   that names no policy gets the caller's own. It cannot touch a key without a policy or with another one
   (403), and like any narrowed credential it cannot change IAM.
@@ -569,7 +573,8 @@ It needs `FEATURE_ACCESSKEYS` and `FEATURE_IAMENFORCE` on (400 while either is o
   `keyIds`; revoke them first. The database deletes any key whose policy is deleted another way, so a key
   never outlives its policy as a full key.
 - **Leaving the org revokes it.** When the owner no longer holds anything in the org, their keys with that
-  org's policies are revoked in the same change.
+  org's policies are revoked in the same change. A mint or rotation racing the leave either lands first and
+  is revoked by it, or lands after and is refused.
 - **Off means refused.** While `FEATURE_IAMENFORCE` is off, a key with a policy is refused on every route
   (403), because only the policies can honour it. A release without key policies refuses it too (401).
 

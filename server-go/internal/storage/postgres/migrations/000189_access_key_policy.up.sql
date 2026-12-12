@@ -63,3 +63,55 @@ $$ LANGUAGE plpgsql;
 CREATE CONSTRAINT TRIGGER iam_attachments_key_policy_member_gone AFTER DELETE ON iam_attachments
     DEFERRABLE INITIALLY DEFERRED
     FOR EACH ROW EXECUTE FUNCTION access_key_policy_member_gone();
+
+-- A key with a policy is written only for a person still in that org. The lock is the one the leave above takes,
+-- so a leave that commits first is seen here, and a key written first is seen by the leave's revoke.
+-- old-binary-safe: a new function only the trigger below calls; it reads membership and writes nothing
+CREATE OR REPLACE FUNCTION access_key_policy_member_check() RETURNS TRIGGER AS $$
+BEGIN
+    PERFORM pg_advisory_xact_lock(1767992688, hashtext(NEW.policy_org_id || '/' || NEW.user_id));
+    IF NOT EXISTS (SELECT 1 FROM iam_attachments WHERE org_id = NEW.policy_org_id AND user_id = NEW.user_id)
+       AND NOT EXISTS (SELECT 1 FROM org_members WHERE org_id = NEW.policy_org_id AND user_id = NEW.user_id) THEN
+        RAISE EXCEPTION 'the owner of the key is not in the org of its policy'
+            USING ERRCODE = 'foreign_key_violation', CONSTRAINT = 'access_tokens_policy_member';
+    END IF;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+-- old-binary-safe: fires only for a key with a policy, which no earlier binary writes
+CREATE TRIGGER access_tokens_policy_member BEFORE INSERT ON access_tokens
+    FOR EACH ROW WHEN (NEW.policy_org_id IS NOT NULL)
+    EXECUTE FUNCTION access_key_policy_member_check();
+
+-- A binary before this one rotates a key by retiring it and then writing a new key with no policy, in one
+-- transaction. Retiring a key with a policy marks the transaction, and a key with no policy for the same person in
+-- it is refused, so such a rotation fails instead of turning a narrowed key into its owner's full credential.
+-- old-binary-safe: a new function only the trigger below calls; it sets a transaction-local mark and writes no row
+CREATE OR REPLACE FUNCTION access_key_policy_retiring() RETURNS TRIGGER AS $$
+BEGIN
+    PERFORM set_config('excalibase.retiring_policy_key_of', OLD.user_id, true);
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+-- old-binary-safe: fires only when a key with a policy is retired, and only marks the transaction
+CREATE TRIGGER access_tokens_policy_retiring BEFORE UPDATE OF status, expires_at, revoked_at ON access_tokens
+    FOR EACH ROW WHEN (OLD.policy_ref IS NOT NULL)
+    EXECUTE FUNCTION access_key_policy_retiring();
+
+-- old-binary-safe: a new function only the trigger below calls; it reads the mark and writes nothing
+CREATE OR REPLACE FUNCTION access_key_policy_kept_on_rotation() RETURNS TRIGGER AS $$
+BEGIN
+    IF current_setting('excalibase.retiring_policy_key_of', true) = NEW.user_id THEN
+        RAISE EXCEPTION 'a key with a policy is rotated only into a key with the same policy'
+            USING ERRCODE = 'check_violation', CONSTRAINT = 'access_tokens_policy_kept';
+    END IF;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+-- old-binary-safe: fails only the old rotation of a key with a policy; every other write passes untouched
+CREATE TRIGGER access_tokens_policy_kept BEFORE INSERT ON access_tokens
+    FOR EACH ROW WHEN (NEW.policy_ref IS NULL AND NEW.key_id IS NOT NULL)
+    EXECUTE FUNCTION access_key_policy_kept_on_rotation();

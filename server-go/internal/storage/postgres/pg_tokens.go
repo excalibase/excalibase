@@ -106,6 +106,9 @@ func (s *Store) RotateAccessKey(ctx context.Context, oldKeyID string, fresh *dom
 	if _, err := tx.ExecContext(ctx, lockAccessKeysSQL, accessKeyLockSpace, fresh.UserID); err != nil {
 		return nil, fmt.Errorf("lock the owner's access key count: %w", err)
 	}
+	if err := lockKeyPolicyMember(ctx, tx, fresh); err != nil {
+		return nil, err
+	}
 	if err := lockKeyOwnerRow(ctx, tx, fresh.UserID); err != nil {
 		return nil, err
 	}

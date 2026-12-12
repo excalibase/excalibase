@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/storage"
@@ -55,5 +56,35 @@ func TestDeployOnlyKeyCannotDeleteTheProject(t *testing.T) {
 	w.enforce.on.Store(false)
 	if code, _ := w.call(key, http.MethodGet, "/api/projects/"+w.mine.container+"/services", ""); code != http.StatusForbidden {
 		t.Fatalf("a policy key while the policies do not decide: %d, want 403", code)
+	}
+}
+
+func TestAKeyListsOnlyWhatItsPolicyReachesInItsOwnOrg(t *testing.T) {
+	w := newKeyPolicyWorld(t)
+	hidden := w.project(w.owner, w.org, "keyhidden")
+	document := `{"version":1,"statements":[{"effect":"allow","actions":["project:Get","database:Get"],"resources":["project/` +
+		w.mine.container + `","project/` + w.mine.container + `/*"]}]}`
+	reader, err := w.store.CreatePolicy(context.Background(), storage.PolicyDraft{OrgID: w.org, Name: "read-one", Document: []byte(document), CreatedBy: w.owner.id})
+	if err != nil {
+		t.Fatalf("create the key policy: %v", err)
+	}
+	w.enforce.on.Store(true)
+	key := w.token(w.owner, map[string]any{"policyId": reader.ID}, true)
+
+	for path, want := range map[string]string{"/api/projects": w.mine.container, "/api/provision/": w.mine.key} {
+		code, body := w.call(key, http.MethodGet, path, "")
+		if code != http.StatusOK || !strings.Contains(body, want) {
+			t.Fatalf("GET %s with the key: %d, want the project its policy names (%s): %s", path, code, want, body)
+		}
+		for _, leaked := range []string{hidden.container, hidden.key, w.elsewhere.container, w.elsewhere.key} {
+			if strings.Contains(body, leaked) {
+				t.Fatalf("GET %s with the key names %s, which its policy or its org does not reach: %s", path, leaked, body)
+			}
+		}
+		code, body = w.call(w.owner.session, http.MethodGet, path, "")
+		seen := strings.Contains(body, hidden.key) || strings.Contains(body, hidden.container)
+		if code != http.StatusOK || !seen {
+			t.Fatalf("GET %s with the owner's session: %d %s, want every project", path, code, body)
+		}
 	}
 }

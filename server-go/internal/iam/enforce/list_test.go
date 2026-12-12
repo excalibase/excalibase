@@ -104,3 +104,50 @@ func TestEnforcingIsFalseWithTheFlagOff(t *testing.T) {
 		t.Error("enforcing with the flag off")
 	}
 }
+
+const otherOrg = "org-2"
+
+func keyListOf(w *world, orgIDs ...string) (policyctx.ProjectList, error) {
+	reads := newRequestReads(gateOver(w), keyPolicy{id: testKeyPolicy, orgID: testOrg})
+	return policyctx.ListPolicy(policyctx.With(context.Background(), reads), testUser, orgIDs)
+}
+
+func TestList_AKeyListsOnlyItsOwnOrgAndWhatBothPoliciesAllow(t *testing.T) {
+	list, err := keyListOf(&world{attachments: owner(), keyDocument: []byte(deployOnly)}, testOrg, otherOrg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !list.Allows(testOrg, testContainer, "", authz.ProjectGet) {
+		t.Error("the key may not list the project its policy names")
+	}
+	if list.Allows(otherOrg, testContainer, "", authz.ProjectGet) {
+		t.Error("the key lists a project of an org it does not work in")
+	}
+	if list.Allows(testOrg, "prj-bbbbbbbbbbbb", "", authz.ProjectGet) {
+		t.Error("the key lists a project its policy does not name")
+	}
+	if list.Allows(testOrg, testContainer, "", authz.ProjectDelete) {
+		t.Error("the key's list allows an action its policy does not")
+	}
+	viewerKey, err := keyListOf(&world{attachments: viewer(), keyDocument: []byte(deployOnly)}, testOrg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if viewerKey.Allows(testOrg, testContainer, "", authz.AppDeploy) {
+		t.Error("the key's policy widened its owner's: a viewer's key may deploy")
+	}
+}
+
+func TestList_AKeyPolicyThatCannotBeReadIsAnErrorAndAnotherOrgsListReadsNoPolicy(t *testing.T) {
+	if list, err := keyListOf(&world{attachments: owner()}, testOrg); !errors.Is(err, policyctx.ErrUnreadable) || list != nil {
+		t.Errorf("list %v err %v, want ErrUnreadable and no list", list, err)
+	}
+	w := &world{attachments: owner()}
+	list, err := keyListOf(w, otherOrg)
+	if err != nil || list.Allows(otherOrg, testContainer, "", authz.ProjectGet) {
+		t.Errorf("a list of only another org: err %v, want an empty answer and no read", err)
+	}
+	if reads := w.reads.Load(); reads != 0 {
+		t.Errorf("%d reads for an org the key does not work in, want none", reads)
+	}
+}

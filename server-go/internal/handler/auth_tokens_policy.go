@@ -5,9 +5,11 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/iam"
+	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
@@ -18,6 +20,7 @@ const (
 	errKeyPolicyNarrowed = "a key narrowed by a policy may only mint, rotate or revoke keys with that same policy"
 	errKeyPolicyUnread   = "key policies cannot be read right now"
 	errPolicyNotFound    = "policy not found"
+	errKeyPolicyProject  = "a key's project must be in the org of its policy"
 )
 
 // SetKeyPolicies wires the lookup of a key policy's org. Unset, every key policy is refused.
@@ -69,8 +72,28 @@ func (h *AuthHandler) resolveKeyPolicy(ctx context.Context, user *domain.User, c
 	case err != nil:
 		return &refusal{http.StatusServiceUnavailable, errKeyPolicyUnread}
 	}
+	if req.ProjectID != "" && h.projectOrg(ctx, user, req.ProjectID) != orgID {
+		return &refusal{http.StatusBadRequest, errKeyPolicyProject}
+	}
 	spec.policyRef, spec.policyOrgID = policyID, orgID
 	return nil
+}
+
+// projectOrg is the org of a project the caller can reach, or "" for one they cannot or whose org is not known.
+func (h *AuthHandler) projectOrg(ctx context.Context, user *domain.User, projectID string) string {
+	if h.instanceStore == nil || h.orgStore == nil {
+		return ""
+	}
+	access := custommw.ResolveProjectAccess(ctx, user, auth.GetToken(ctx), projectID, h.instanceStore, h.orgStore)
+	switch {
+	case access == nil:
+		return ""
+	case access.Instance != nil:
+		return access.Instance.OrgID
+	case access.Container != nil:
+		return access.Container.OrgID
+	}
+	return ""
 }
 
 // restrictToCallerPolicy keeps a key with a policy to keys of that same policy: anything else it could mint, rotate
