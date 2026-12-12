@@ -62,7 +62,9 @@ export type Feature =
   // Read replicas of a database: their lag and a by-hand promotion (EXC-956).
   | 'readreplicas'
   // Personal tokens become access keys: a key ID and a secret, two active at most (EXC-763, EXC-981).
-  | 'accesskeys';
+  | 'accesskeys'
+  // Policies and service accounts replace the org roles (EXC-444, EXC-980, EXC-982).
+  | 'iam';
 
 interface ConfigResponse {
   deploymentMode: DeploymentMode;
