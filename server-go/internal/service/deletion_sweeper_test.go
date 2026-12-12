@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/excalibase/provisioning-poc/internal/accountdelete"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
@@ -49,4 +50,25 @@ func TestDeletionSweeperStartStop(t *testing.T) {
 	sweeper.Start(context.Background())
 	sweeper.Stop()
 	sweeper.Stop()
+}
+
+type countingAccounts struct{ runs int }
+
+func (c *countingAccounts) RunDue(context.Context) accountdelete.Report {
+	c.runs++
+	return accountdelete.Report{Purged: 1}
+}
+
+// EXC-989: a deleted account goes once its grace period is over, after its orgs' projects, in the same sweep.
+func TestDeletionSweeperPurgesDueAccountsAfterProjects(t *testing.T) {
+	accounts := &countingAccounts{}
+	sweeper := NewDeletionSweeper(DeletionSweeperConfig{Work: &countingSweep{}, Accounts: accounts, Lock: AlwaysLeader{}})
+	sweeper.tick(context.Background())
+	if accounts.runs != 1 {
+		t.Fatalf("account sweep ran %d times", accounts.runs)
+	}
+	NewDeletionSweeper(DeletionSweeperConfig{Work: &countingSweep{}, Accounts: accounts, Lock: neverLeader{}}).tick(context.Background())
+	if accounts.runs != 1 {
+		t.Fatal("a replica that does not lead swept accounts")
+	}
 }

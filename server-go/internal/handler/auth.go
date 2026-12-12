@@ -60,6 +60,8 @@ type AuthHandler struct {
 	personalOrgs auth.PersonalOrgStore
 	// studioMFA is the second sign-in step (EXC-14); nil until wired.
 	studioMFA studioSecondStep
+	// accountDeleter is the account-deletion service an admin delete goes through (EXC-989).
+	accountDeleter adminAccountDeleter
 	// background runs the work a sign-up does off its request, so a taken and a
 	// new account cost the same: the default is a goroutine.
 	background func(func())
@@ -960,20 +962,6 @@ func (h *AuthHandler) MarkEmailVerified(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	writeJSON(w, map[string]string{"status": "verified", "userId": userID})
-}
-
-func (h *AuthHandler) DeleteUser(w http.ResponseWriter, r *http.Request) {
-	userID := chi.URLParam(r, "userId")
-	if err := h.userStore.DeleteUser(r.Context(), userID); err != nil {
-		httpError(w, "delete failed", http.StatusInternalServerError)
-		return
-	}
-	if h.studioMFA != nil {
-		if err := h.studioMFA.Forget(r.Context(), userID); err != nil {
-			log.Printf("WARN: sealed two-step secret of deleted %s not removed: %v", userID, err)
-		}
-	}
-	writeJSON(w, map[string]string{"status": "deleted"})
 }
 
 // GetSetupStatus reports whether the platform has at least one admin user.

@@ -1,0 +1,259 @@
+package handler
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/excalibase/provisioning-poc/internal/accountdelete"
+	"github.com/excalibase/provisioning-poc/internal/auth"
+	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/go-chi/chi/v5"
+)
+
+// A Studio account's own deletion (EXC-989): a preview, the request (the
+// password again, the second step when on, and the account's address typed
+// out), the mailed confirmation for an account with no password, and the
+// public cancel with the mailed token. Ownership transfer lives here too: it
+// is what unblocks the owner of a shared org.
+
+const (
+	accountDeleteBodyLimit    = 8 * 1024
+	accountDeleteInvalidBody  = "invalid request"
+	accountDeleteFailed       = "account deletion failed"
+	auditActionTransfer       = "org.ownership_transferred"
+	auditResourceOrg          = "org"
+	statusPendingDeletion     = "pending"
+	transferNeedsPassword     = "set a password first (use the reset link), then transfer the organization"
+	accountDeleteConfirmTyped = "type your account's email address to confirm"
+)
+
+type accountDeleter interface {
+	Preview(ctx context.Context, userID string) (*accountdelete.Holdings, error)
+	Request(ctx context.Context, userID string) (*accountdelete.Outcome, error)
+	StartConfirm(ctx context.Context, user *domain.User) error
+	Confirm(ctx context.Context, userID, token string) (*accountdelete.Outcome, error)
+	Cancel(ctx context.Context, token string) (*accountdelete.Cancelled, error)
+}
+
+type ownershipStore interface {
+	TransferOwnership(ctx context.Context, orgID, fromUserID, toUserID string) (*accountdelete.Transfer, error)
+}
+
+type ownershipNotifier interface {
+	OwnershipTransferred(transfer *accountdelete.Transfer)
+}
+
+// AccountDeleteHandler serves the account's own deletion and the org ownership transfer.
+type AccountDeleteHandler struct {
+	svc       accountDeleter
+	fresh     freshAuth
+	ownership ownershipStore
+	notifier  ownershipNotifier
+	audit     auditWriter
+	// tokenLimit bounds guesses at a mailed token; nil adds none.
+	tokenLimit func(http.Handler) http.Handler
+}
+
+func NewAccountDeleteHandler(svc accountDeleter) *AccountDeleteHandler {
+	return &AccountDeleteHandler{svc: svc}
+}
+
+// SetFreshAuth wires the password (and second step) check; without one every request is refused.
+func (h *AccountDeleteHandler) SetFreshAuth(fresh freshAuth) { h.fresh = fresh }
+
+// SetOwnership wires the transfer and its mail; without a store every transfer is refused.
+func (h *AccountDeleteHandler) SetOwnership(store ownershipStore, notifier ownershipNotifier) {
+	h.ownership, h.notifier = store, notifier
+}
+
+// SetAuditLog records transfers; the deletion service audits the deletion itself.
+func (h *AccountDeleteHandler) SetAuditLog(audit auditWriter) { h.audit = audit }
+
+// SetTokenLimit puts a limiter in front of the two routes that take a mailed token.
+func (h *AccountDeleteHandler) SetTokenLimit(limit func(http.Handler) http.Handler) {
+	h.tokenLimit = limit
+}
+
+// SelfRoutes mounts under /api/auth/account behind a signed-in session.
+func (h *AccountDeleteHandler) SelfRoutes(r chi.Router) {
+	r.Get("/deletion-preview", h.preview)
+	r.Post("/delete", h.request)
+	h.limited(r).Post("/delete/confirm", h.confirm)
+}
+
+// CancelRoute mounts the public cancel under /api/auth/account: the account is switched off, so no session exists.
+func (h *AccountDeleteHandler) CancelRoute(r chi.Router) {
+	h.limited(r).Post("/delete/cancel", h.cancel)
+}
+
+func (h *AccountDeleteHandler) limited(r chi.Router) chi.Router {
+	if h.tokenLimit == nil {
+		return r
+	}
+	return r.With(h.tokenLimit)
+}
+
+type deletionPreview struct {
+	SoloOrgs          []accountdelete.Org     `json:"soloOrgs"`
+	SharedOrgs        []accountdelete.Org     `json:"sharedOrgs"`
+	Projects          []accountdelete.Project `json:"projects"`
+	ProtectedProjects []accountdelete.Project `json:"protectedProjects"`
+	// UnscheduledProjects must be deleted first: the deletion cannot schedule them.
+	UnscheduledProjects []accountdelete.Project `json:"unscheduledProjects"`
+	TeamKeys            []accountdelete.Key     `json:"teamKeys"`
+	Keys                []accountdelete.Key     `json:"keys"`
+	Suspended           bool                    `json:"suspended"`
+	LastAdmin           bool                    `json:"lastAdmin"`
+	PendingDueAt        *time.Time              `json:"pendingDueAt,omitempty"`
+	CanDelete           bool                    `json:"canDelete"`
+	GraceDays           int                     `json:"graceDays"`
+}
+
+func (h *AccountDeleteHandler) preview(w http.ResponseWriter, r *http.Request) {
+	user := auth.GetUser(r.Context())
+	if user == nil {
+		httpError(w, sshKeyNoUser, http.StatusUnauthorized)
+		return
+	}
+	holdings, err := h.svc.Preview(r.Context(), user.ID)
+	if err != nil {
+		writeAccountDeletionError(w, "preview", err)
+		return
+	}
+	writeJSON(w, deletionPreview{SoloOrgs: holdings.SoloOrgs(), SharedOrgs: holdings.SharedOrgs(), Projects: nonNilSlice(holdings.Projects),
+		ProtectedProjects: holdings.ProtectedProjects(), UnscheduledProjects: nonNilSlice(holdings.Unscheduled), TeamKeys: holdings.TeamKeys(), Keys: nonNilSlice(holdings.Keys),
+		Suspended: holdings.Suspended, LastAdmin: holdings.LastAdmin, PendingDueAt: holdings.PendingDue,
+		CanDelete: accountdelete.Refuse(holdings, true) == nil, GraceDays: int(accountdelete.GracePeriod / (24 * time.Hour))})
+}
+
+func nonNilSlice[T any](values []T) []T {
+	if values == nil {
+		return []T{}
+	}
+	return values
+}
+
+type accountDeleteBody struct {
+	Password     string `json:"password"`
+	Code         string `json:"code"`
+	RecoveryCode string `json:"recoveryCode"`
+	Confirm      string `json:"confirm"`
+}
+
+type deletionTokenBody struct {
+	Token string `json:"token"`
+}
+
+func decodeAccountDeleteBody(w http.ResponseWriter, r *http.Request, into any) bool {
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, accountDeleteBodyLimit))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(into); err != nil {
+		httpError(w, accountDeleteInvalidBody, http.StatusBadRequest)
+		return false
+	}
+	return true
+}
+
+func (h *AccountDeleteHandler) request(w http.ResponseWriter, r *http.Request) {
+	user := auth.GetUser(r.Context())
+	if user == nil {
+		httpError(w, sshKeyNoUser, http.StatusUnauthorized)
+		return
+	}
+	var body accountDeleteBody
+	if !decodeAccountDeleteBody(w, r, &body) {
+		return
+	}
+	// Before the password and the code: a typo must not spend a one-time code.
+	if !strings.EqualFold(strings.TrimSpace(body.Confirm), user.Email) {
+		httpError(w, accountDeleteConfirmTyped, http.StatusBadRequest)
+		return
+	}
+	if h.fresh == nil {
+		httpError(w, "account deletion is unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	byEmail, err := h.fresh.Reauthenticate(r, user, FreshAuthProof{Password: body.Password, Code: body.Code, RecoveryCode: body.RecoveryCode})
+	if err != nil {
+		h.fresh.RefuseReauth(w, err)
+		return
+	}
+	if byEmail {
+		if err := h.svc.StartConfirm(r.Context(), user); err != nil {
+			writeAccountDeletionError(w, "start confirm", err)
+			return
+		}
+		writeJSONStatus(w, http.StatusAccepted, map[string]string{statusKey: "confirm_by_email"})
+		return
+	}
+	outcome, err := h.svc.Request(r.Context(), user.ID)
+	if err != nil {
+		writeAccountDeletionError(w, "request", err)
+		return
+	}
+	writeJSONStatus(w, http.StatusAccepted, map[string]any{statusKey: statusPendingDeletion, "dueAt": outcome.DueAt})
+}
+
+func (h *AccountDeleteHandler) confirm(w http.ResponseWriter, r *http.Request) {
+	user := auth.GetUser(r.Context())
+	if user == nil {
+		httpError(w, sshKeyNoUser, http.StatusUnauthorized)
+		return
+	}
+	var body deletionTokenBody
+	if !decodeAccountDeleteBody(w, r, &body) {
+		return
+	}
+	outcome, err := h.svc.Confirm(r.Context(), user.ID, body.Token)
+	if err != nil {
+		writeAccountDeletionError(w, "confirm", err)
+		return
+	}
+	writeJSONStatus(w, http.StatusAccepted, map[string]any{statusKey: statusPendingDeletion, "dueAt": outcome.DueAt})
+}
+
+func (h *AccountDeleteHandler) cancel(w http.ResponseWriter, r *http.Request) {
+	var body deletionTokenBody
+	if !decodeAccountDeleteBody(w, r, &body) {
+		return
+	}
+	if _, err := h.svc.Cancel(r.Context(), body.Token); err != nil {
+		writeAccountDeletionError(w, cancelVerb, err)
+		return
+	}
+	writeJSON(w, map[string]string{statusKey: "restored"})
+}
+
+// writeAccountDeletionError answers a refusal with its reason and anything else with a fixed line.
+func writeAccountDeletionError(w http.ResponseWriter, op string, err error) {
+	var shared *accountdelete.SharedOrgsError
+	var protected *accountdelete.ProtectedProjectsError
+	var unscheduled *accountdelete.UnscheduledProjectsError
+	switch {
+	case errors.As(err, &shared):
+		writeJSONStatus(w, http.StatusConflict, map[string]any{outcomeError: shared.Error(), "orgs": shared.Orgs})
+	case errors.As(err, &protected):
+		writeJSONStatus(w, http.StatusConflict, map[string]any{outcomeError: protected.Error(), "projects": protected.Projects})
+	case errors.As(err, &unscheduled):
+		writeJSONStatus(w, http.StatusConflict, map[string]any{outcomeError: unscheduled.Error(), "projects": unscheduled.Projects})
+	case errors.Is(err, accountdelete.ErrSuspended):
+		httpError(w, err.Error(), http.StatusForbidden)
+	case errors.Is(err, accountdelete.ErrLastAdmin), errors.Is(err, accountdelete.ErrAlreadyPending), errors.Is(err, accountdelete.ErrBusy),
+		errors.Is(err, accountdelete.ErrRestoring):
+		httpError(w, err.Error(), http.StatusConflict)
+	case errors.Is(err, accountdelete.ErrTokenInvalid):
+		httpError(w, err.Error(), http.StatusBadRequest)
+	case errors.Is(err, accountdelete.ErrNotFound):
+		httpError(w, err.Error(), http.StatusNotFound)
+	case errors.Is(err, accountdelete.ErrMailUnavailable):
+		httpError(w, err.Error(), http.StatusServiceUnavailable)
+	default:
+		log.Printf("ERROR: account deletion %s: %v", op, err)
+		httpError(w, accountDeleteFailed, http.StatusInternalServerError)
+	}
+}

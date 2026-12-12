@@ -68,6 +68,7 @@ func mountAuthRoutes(r *chi.Mux, d *handlerDeps) {
 		r.With(d.rlAuthed).Post("/logout", d.authHandler.Logout)
 		r.With(auth.RequireAuth, d.rlAuthed).Get("/me", d.authHandler.WhoAmI)
 		mountSSHKeyRoutes(r, d)
+		mountAccountDeleteRoutes(r, d)
 		r.With(auth.RequireAuth, auth.RequireSessionCredential, d.rlAuthed).Route("/mfa", func(r chi.Router) {
 			r.Get("/", d.studioMFAHandler.Status)
 			r.Post("/enroll", d.studioMFAHandler.Enroll)
@@ -109,6 +110,7 @@ func mountOrgAndAdminRoutes(r *chi.Mux, cfg config.AppConfig, d *handlerDeps) {
 		// narrowed PAT (project-bound or scope-limited) may only read here.
 		r.Use(auth.RequireUnrestrictedCredentialForWrites)
 		r.Use(custommw.LimitBody(custommw.DefaultBodyLimit))
+		mountOwnershipTransfer(r, d)
 		d.orgHandler.Routes(r, cfg.IsCloud(), d.rlOrgCreate)
 	})
 	mountNotices(r, d)

@@ -1,0 +1,288 @@
+// Package accountdelete deletes a Studio account (EXC-989). One service serves
+// the account holder's own request and the platform admin's delete: the
+// account is switched off and every credential it holds or made is revoked at
+// once, the projects of orgs it owns alone get the project grace period, and
+// once the grace ends a sweep removes the account. Audit rows, abuse records
+// and the credit-grant claim are kept, so a re-sign-up gets no second grant.
+package accountdelete
+
+import (
+	"context"
+	"errors"
+	"time"
+)
+
+// GracePeriod is how long a self-requested deletion can be cancelled, the
+// same as a project's deletion grace (owner decision 2026-12-11).
+const GracePeriod = 7 * 24 * time.Hour
+
+// ConfirmWindow is how long the link mailed to an account with no password stays good.
+const ConfirmWindow = 30 * time.Minute
+
+// RequestedBySelf marks a deletion the account holder asked for; an admin's
+// deletion records the admin's id instead.
+const RequestedBySelf = "self"
+
+var (
+	// ErrSuspended refuses a suspended account's own deletion and its cancel.
+	ErrSuspended = errors.New("a suspended account cannot be deleted or restored by its holder; contact support")
+	// ErrLastAdmin refuses deleting the install's last platform admin.
+	ErrLastAdmin = errors.New("this is the last platform admin; make another admin first")
+	// ErrAlreadyPending answers a second request while one is pending.
+	ErrAlreadyPending = errors.New("the account is already scheduled for deletion")
+	// ErrNotFound means the account does not exist.
+	ErrNotFound = errors.New("account not found")
+	// ErrTokenInvalid is every refused cancel or confirm token: unknown, used, expired or another account's.
+	ErrTokenInvalid = errors.New("the link is invalid or has expired")
+	// ErrProjectsRemain holds a due purge until the projects of the orgs it owned alone are gone.
+	ErrProjectsRemain = errors.New("the account's projects are still being deleted")
+	// ErrOrgShared holds a due purge whose org gained a member during the grace period.
+	ErrOrgShared = errors.New("an org the account owned alone has other members now")
+	// ErrNotDue means the purge found nothing due for the account.
+	ErrNotDue = errors.New("the account's deletion is not due")
+	// ErrBusy answers a cancel while a project of the deletion is being stopped; the link stays good.
+	ErrBusy = errors.New("the deletion is stopping a project right now; open the link again in a minute")
+	// ErrRestoring refuses a request while a cancel is still bringing the projects back.
+	ErrRestoring = errors.New("a cancelled deletion is still restoring your projects; try again in a minute")
+	// ErrRestoreRunning holds a due purge while a restore into a new project of an org it would delete runs.
+	ErrRestoreRunning = errors.New("a restore into one of the account's organizations is still running")
+	// ErrProjectStopFailed marks a schedule whose own stop began and failed part way: the project may be left
+	// stopping, so the deletion keeps it as queued and a cancel looks at it.
+	ErrProjectStopFailed = errors.New("the project's stop for deletion failed part way")
+)
+
+// SharedOrgsError refuses a deletion while the account is the accountable
+// owner of an org with other members: ownership must be transferred first.
+type SharedOrgsError struct{ Orgs []Org }
+
+func (e *SharedOrgsError) Error() string {
+	return "transfer ownership of your shared organizations first"
+}
+
+// ProtectedProjectsError refuses a deletion while a project it would delete has deletion protection on.
+type ProtectedProjectsError struct{ Projects []Project }
+
+func (e *ProtectedProjectsError) Error() string {
+	return "turn deletion protection off on these projects first"
+}
+
+// UnscheduledProjectsError refuses a deletion while an org it would delete holds a project the
+// deletion cannot schedule: one with no database of its own, or one that outlives its databases.
+type UnscheduledProjectsError struct{ Projects []Project }
+
+func (e *UnscheduledProjectsError) Error() string {
+	return "delete these projects first"
+}
+
+// Org is an org the account is the accountable owner of.
+type Org struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// OtherMembers counts the members besides the account; zero makes the org solo.
+	OtherMembers int `json:"otherMembers"`
+}
+
+// Project is a project of an org the account owns alone.
+type Project struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	OrgID     string `json:"orgId"`
+	Status    string `json:"status"`
+	Protected bool   `json:"deletionProtection"`
+	// PauseReason is "deletion" while a delete the user asked for is stopping the project.
+	PauseReason string `json:"-"`
+}
+
+// Key kinds a deletion revokes that teammates may depend on.
+const (
+	KeyS3             = "s3"
+	KeySiteDeploy     = "site_deploy"
+	KeyServiceAccount = "service_account"
+)
+
+// Key is a key the account made that acts in an org.
+type Key struct {
+	Kind      string `json:"kind"`
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	ProjectID string `json:"projectId,omitempty"`
+	OrgID     string `json:"orgId,omitempty"`
+	// AccessKeyID names an S3 key's secret in the vault; never shown.
+	AccessKeyID string `json:"-"`
+}
+
+// Holdings is what the account owns and made, read in one place for the
+// preview and, under locks, for the request.
+type Holdings struct {
+	Orgs     []Org
+	Projects []Project
+	// Unscheduled are the projects of solo orgs the deletion cannot schedule; they block it.
+	Unscheduled []Project
+	Keys        []Key
+	Suspended   bool
+	LastAdmin   bool
+	// PendingDue is set while a deletion is pending.
+	PendingDue *time.Time
+	// Restoring is set while a cancelled deletion is still restoring its projects.
+	Restoring bool
+}
+
+// SoloOrgs are the orgs deleted with the account.
+func (h Holdings) SoloOrgs() []Org {
+	return h.orgsWhere(func(o Org) bool { return o.OtherMembers == 0 })
+}
+
+// SharedOrgs are the orgs that block the deletion until ownership moves.
+func (h Holdings) SharedOrgs() []Org {
+	return h.orgsWhere(func(o Org) bool { return o.OtherMembers > 0 })
+}
+
+func (h Holdings) orgsWhere(keep func(Org) bool) []Org {
+	out := []Org{}
+	for _, org := range h.Orgs {
+		if keep(org) {
+			out = append(out, org)
+		}
+	}
+	return out
+}
+
+// ProtectedProjects are the projects whose deletion protection blocks the request.
+func (h Holdings) ProtectedProjects() []Project {
+	out := []Project{}
+	for _, project := range h.Projects {
+		if project.Protected {
+			out = append(out, project)
+		}
+	}
+	return out
+}
+
+// TeamKeys are the keys that act in orgs the account does not own alone:
+// revoking them can break a teammate's work, so the preview names them.
+func (h Holdings) TeamKeys() []Key {
+	solo := map[string]bool{}
+	for _, org := range h.SoloOrgs() {
+		solo[org.ID] = true
+	}
+	out := []Key{}
+	for _, key := range h.Keys {
+		if key.OrgID == "" || !solo[key.OrgID] {
+			out = append(out, key)
+		}
+	}
+	return out
+}
+
+// Request is one deletion to record.
+type Request struct {
+	UserID string
+	// RequestedBy is RequestedBySelf or the admin's id.
+	RequestedBy string
+	Now         time.Time
+	DueAt       time.Time
+	// CancelHash is the digest of the mailed cancel token; empty for an admin's deletion.
+	CancelHash string
+	// ConfirmHash, when set, must match the account's open confirmation, which the request spends.
+	ConfirmHash string
+	// RefuseSuspended refuses a suspended account (the holder's own request).
+	RefuseSuspended bool
+}
+
+// Revoked is what a request switched off at once.
+type Revoked struct {
+	Email    string
+	Sessions int
+	SSHKeys  int
+	Keys     []Key
+	// Scheduled are the projects of the orgs owned alone, to be given the project grace period.
+	Scheduled []string
+	// OrgOwners maps an org one of the revoked keys acted in to its other owners' addresses.
+	OrgOwners map[string][]string
+	OrgNames  map[string]string
+}
+
+// Cancelled is what a cancel gives back: Queued are the projects the deletion moved toward deletion.
+type Cancelled struct {
+	UserID string
+	Email  string
+	Queued []string
+	// RestoreDue is, per project, the due date the account deletion set: the only deletion a restore cancels.
+	RestoreDue map[string]time.Time
+	// UnrecordedBefore bounds a project with no recorded date, whose schedule died before its release: a deletion
+	// scheduled by then is the account deletion's. It is the cancel's time, or later while a schedule could still run.
+	UnrecordedBefore time.Time
+}
+
+// Queued is the project a schedule moved toward deletion, if any, and the due date it set.
+type Queued struct {
+	ProjectID string
+	DueAt     *time.Time
+}
+
+// SchedulingClaim is the lease on a pending deletion while one of its projects is scheduled.
+type SchedulingClaim struct {
+	UserID string
+	// RequestedAt names the deletion the claim is for, so a later request's row is never taken for it.
+	RequestedAt time.Time
+	Queued      []string
+	// Token names this claim's lease, so a schedule that outlived it never ends a later one.
+	Token string
+}
+
+// Due is a pending deletion the sweep looks at.
+type Due struct {
+	UserID      string
+	RequestedBy string
+	DueAt       time.Time
+	Scheduled   []string
+}
+
+// Purged is an account the sweep removed.
+type Purged struct {
+	UserID string
+	Email  string
+	Orgs   []string
+}
+
+// Store keeps the deletions. Every write is one transaction.
+type Store interface {
+	DeletionHoldings(ctx context.Context, userID string) (*Holdings, error)
+	// SaveDeletionConfirm opens the mailed confirmation of an account with no password.
+	SaveDeletionConfirm(ctx context.Context, userID, confirmHash string, confirmBy time.Time) error
+	// RequestDeletion re-reads the holdings under locks, refuses as the errors above say, and otherwise
+	// switches the account off, revokes its credentials and keys and records the deletion.
+	RequestDeletion(ctx context.Context, req Request) (*Revoked, error)
+	// CancelDeletion switches the account on and leaves the deletion restoring, which refuses a new request
+	// until EndRestore ends it; a project being scheduled refuses it with ErrBusy.
+	CancelDeletion(ctx context.Context, cancelHash string, now time.Time) (*Cancelled, error)
+	// EndRestore takes the settled projects off the restore; ended is true once nothing is left to bring back
+	// and no schedule of the cancelled deletion may still run. Until then the sweep retries it.
+	EndRestore(ctx context.Context, userID string, settled []string) (ended bool, err error)
+	// StaleRestores claims the restores still open, for the sweep to retry.
+	StaleRestores(ctx context.Context) ([]Cancelled, error)
+	// ClaimScheduling leases the pending deletion for one project's schedule; nil when it is no longer
+	// pending or another schedule holds it. Each step is a short transaction: no connection is kept.
+	ClaimScheduling(ctx context.Context, userID string) (*SchedulingClaim, error)
+	// SetQueued records, or takes back, that the deletion moved the project toward deletion.
+	SetQueued(ctx context.Context, claim *SchedulingClaim, projectID string, queued bool) error
+	// ReleaseScheduling ends the claim's own lease and records the due date the schedule set; pending is false
+	// when its deletion is no longer pending, and then the queued project (if any) goes to the restore, or to a
+	// later pending deletion of the account.
+	ReleaseScheduling(ctx context.Context, claim *SchedulingClaim, queued Queued) (pending bool, err error)
+	PendingDeletions(ctx context.Context) ([]Due, error)
+	// PurgeAccount removes an account due by the database's clock and the orgs it owned alone, once their
+	// projects are gone.
+	PurgeAccount(ctx context.Context, userID string) (*Purged, error)
+}
+
+// ProjectLifecycle gives a project the deletion grace period and takes it back.
+type ProjectLifecycle interface {
+	// ScheduleProjectDeletion answers the due date the schedule set; nil when it set none.
+	ScheduleProjectDeletion(ctx context.Context, projectID string) (*time.Time, error)
+	CancelProjectDeletion(ctx context.Context, projectID string) error
+	// ProjectStatus is "" for a project that is gone.
+	ProjectStatus(ctx context.Context, projectID string) (string, error)
+	// ProjectDeletion is when the project's deletion was scheduled and its due date; nil when none is scheduled.
+	ProjectDeletion(ctx context.Context, projectID string) (scheduledAt, dueAt *time.Time, err error)
+}
