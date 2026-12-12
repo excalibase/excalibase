@@ -1,6 +1,7 @@
 // Command sshbastion is the EXC-966 SSH bastion: public-key login and
 // direct-tcpip forwards only. The control-plane key list, authorize call and
-// dialer are not wired yet, so this build logs nobody in and opens nothing.
+// report sink are not wired yet, so this build logs nobody in and opens
+// nothing; the dialer is the real one.
 package main
 
 import (
@@ -9,8 +10,10 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/netip"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 
 	"github.com/excalibase/provisioning-poc/internal/sshbastion"
@@ -18,8 +21,11 @@ import (
 )
 
 const (
-	envHostKeyFile    = "SSH_BASTION_HOST_KEY_FILE"
-	envListenAddr     = "SSH_BASTION_LISTEN_ADDR"
+	envHostKeyFile = "SSH_BASTION_HOST_KEY_FILE"
+	envListenAddr  = "SSH_BASTION_LISTEN_ADDR"
+	// envServiceCIDRs is the cluster's Service range, comma separated (one
+	// per IP family); a granted address must resolve inside it.
+	envServiceCIDRs   = "SSH_BASTION_SERVICE_CIDRS"
 	defaultListenAddr = ":2222"
 	maxHostKeyBytes   = 16 << 10
 )
@@ -38,9 +44,17 @@ func run(ctx context.Context, getenv func(string) string, listen func(network, a
 	if err != nil {
 		return err
 	}
+	cidrs, err := parseServiceCIDRs(getenv(envServiceCIDRs))
+	if err != nil {
+		return err
+	}
+	dialer, err := sshbastion.NewServiceDialer(sshbastion.ServiceDialerConfig{ServiceCIDRs: cidrs})
+	if err != nil {
+		return err
+	}
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	server, err := sshbastion.New(sshbastion.Config{
-		HostKey: hostKey, Keys: noKeys{}, Authorizer: refuseAll{}, Dialer: noDial{}, Logger: logger,
+		HostKey: hostKey, Keys: noKeys{}, Authorizer: refuseAll{}, Dialer: dialer, Reports: unsentReports{}, Logger: logger,
 	})
 	if err != nil {
 		return err
@@ -97,9 +111,29 @@ func (refuseAll) Authorize(context.Context, sshbastion.AuthorizeRequest) (sshbas
 	return sshbastion.Grant{}, errNotWired
 }
 
-// noDial dials nothing.
-type noDial struct{}
+// unsentReports sends nothing; with no authorizer wired there is no session to report.
+type unsentReports struct{}
 
-func (noDial) Dial(context.Context, sshbastion.Grant) (net.Conn, error) {
-	return nil, errNotWired
+func (unsentReports) SendCloses(context.Context, []sshbastion.CloseReport) error {
+	return errNotWired
+}
+
+// parseServiceCIDRs reads a comma-separated list of prefixes, at least one.
+func parseServiceCIDRs(value string) ([]netip.Prefix, error) {
+	var cidrs []netip.Prefix
+	for _, field := range strings.Split(value, ",") {
+		field = strings.TrimSpace(field)
+		if field == "" {
+			continue
+		}
+		prefix, err := netip.ParsePrefix(field)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %q is not a CIDR", envServiceCIDRs, field)
+		}
+		cidrs = append(cidrs, prefix)
+	}
+	if len(cidrs) == 0 {
+		return nil, fmt.Errorf("%s is not set", envServiceCIDRs)
+	}
+	return cidrs, nil
 }

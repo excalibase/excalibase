@@ -32,7 +32,7 @@ func admitFrom(t *testing.T, s *Server, ip string) bool {
 
 func rateLimitedServer(t *testing.T) *Server {
 	t.Helper()
-	s, err := New(Config{HostKey: newHostKey(t), Keys: newFakeKeys(), Authorizer: allowAll(), Dialer: &fakeDialer{},
+	s, err := New(Config{HostKey: newHostKey(t), Keys: newFakeKeys(), Authorizer: allowAll(), Dialer: &fakeDialer{}, Reports: &fakeSink{},
 		AcceptPerSecond: 0.001, AcceptBurst: 1})
 	if err != nil {
 		t.Fatal(err)
