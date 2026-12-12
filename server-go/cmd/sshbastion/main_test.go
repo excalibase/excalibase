@@ -9,6 +9,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -164,6 +165,17 @@ func TestUnwiredControlPlaneRefusesEverything(t *testing.T) {
 	if (unsentReports{}).SendCloses(context.Background(), []sshbastion.CloseReport{{}}) == nil {
 		t.Error("the unwired report sink claimed a send")
 	}
+	_, pullErr := (unpulledDenyList{}).DenyAfter(context.Background(), "")
+	if pullErr == nil {
+		t.Error("the unwired deny-list claimed a pull")
+	}
+	if (unsentReports{}).SendEvents(context.Background(), []sshbastion.EventReport{{}}) == nil {
+		t.Error("the unwired event sink claimed a send")
+	}
+	_, recheckErr := (unansweredRecheck{}).Recheck(context.Background(), []string{"sshs_x"})
+	if recheckErr == nil {
+		t.Error("the unwired recheck answered, so no missed recheck would ever close a tunnel")
+	}
 }
 
 // The dialer needs the cluster's Service range: without it, or with one that
@@ -268,5 +280,61 @@ func TestRunUsesTheConfiguredAddress(t *testing.T) {
 	}
 	if asked != "0.0.0.0:2201" {
 		t.Fatalf("listened on %q", asked)
+	}
+}
+
+func TestRunRefusesABadNodeRange(t *testing.T) {
+	var asked string
+	env := envOf(map[string]string{envHostKeyFile: writeHostKey(t), envNodeCIDRs: "not-a-cidr"})
+	err := run(context.Background(), env, loopbackListen(t, &asked))
+	if err == nil {
+		t.Fatal("run started with a node range it cannot read")
+	}
+}
+
+// With a health address set, the readiness of the server is served there.
+func TestRunServesHealthWhenAsked(t *testing.T) {
+	addrs := make(chan net.Addr, 2)
+	asked := make(chan string, 2)
+	listen := func(network, address string) (net.Listener, error) {
+		ln, err := net.Listen(network, "127.0.0.1:0")
+		if err == nil {
+			asked <- address
+			addrs <- ln.Addr()
+		}
+		return ln, err
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	env := envOf(map[string]string{envHostKeyFile: writeHostKey(t), envHealthAddr: "127.0.0.1:9466"})
+	go func() { done <- run(ctx, env, listen) }()
+	defer func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Errorf("run after cancel: %v", err)
+		}
+	}()
+	var health net.Addr
+	for range 2 {
+		select {
+		case address := <-asked:
+			addr := <-addrs
+			if address == "127.0.0.1:9466" {
+				health = addr
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("run did not open both listeners")
+		}
+	}
+	if health == nil {
+		t.Fatal("the health address was never listened on")
+	}
+	resp, err := http.Get("http://" + health.String() + "/healthz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("/healthz = %d", resp.StatusCode)
 	}
 }

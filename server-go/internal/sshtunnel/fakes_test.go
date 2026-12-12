@@ -94,13 +94,52 @@ type memStore struct {
 	// owners maps a project to the user who owns its org.
 	owners map[string]string
 	// scopes records every scope asked for.
-	scopes   []Scope
+	scopes []Scope
 	// recorded is the reason of every closure recorded for the long-poll.
-	recorded []string
+	recorded  []string
+	suspended map[string]time.Time
+	susWrites []map[string]time.Time
+	failSusp  bool
 }
 
 func newMemStore() *memStore {
-	return &memStore{sessions: map[string]*SessionState{}, closes: map[string]Close{}}
+	return &memStore{sessions: map[string]*SessionState{}, closes: map[string]Close{}, suspended: map[string]time.Time{}}
+}
+
+func (m *memStore) SuspendKeys(_ context.Context, untils map[string]time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.failSusp {
+		return errStoreDown
+	}
+	m.susWrites = append(m.susWrites, untils)
+	for keyID, until := range untils {
+		if until.After(m.suspended[keyID]) {
+			m.suspended[keyID] = until
+		}
+	}
+	return nil
+}
+
+func (m *memStore) suspendWrites() []map[string]time.Time {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]map[string]time.Time(nil), m.susWrites...)
+}
+
+func (m *memStore) KeySuspended(_ context.Context, keyID string, now time.Time) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.failSusp {
+		return false, errStoreDown
+	}
+	return now.Before(m.suspended[keyID]), nil
+}
+
+func (m *memStore) suspendedUntil(keyID string) time.Time {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.suspended[keyID]
 }
 
 func (m *memStore) OpenSession(_ context.Context, session Session) error {
@@ -227,16 +266,17 @@ type rig struct {
 	svc     *Service
 	decider *decider
 	store   *memStore
+	edge    *memEdgeStore
 }
 
 func newRig(t *testing.T, cfg Config) *rig {
 	t.Helper()
-	d, store := newDecider(), newMemStore()
-	svc, err := NewService(d, d, ratelimit.NewMemory(), store, cfg)
+	d, store, edge := newDecider(), newMemStore(), newMemEdgeStore()
+	svc, err := NewService(d, d, ratelimit.NewMemory(), store, newGuard(t, edge), cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &rig{svc: svc, decider: d, store: store}
+	return &rig{svc: svc, decider: d, store: store, edge: edge}
 }
 
 func openReq(keyID, projectID string) service.SSHAuthorizeRequest {

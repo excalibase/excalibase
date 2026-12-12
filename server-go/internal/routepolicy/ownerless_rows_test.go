@@ -70,6 +70,7 @@ var ownerlessSessionRoutes = map[string]string{
 	"DELETE /api/auth/sessions/{sessionId}":  "ends one of the caller's own sessions; the statement is scoped to the caller (EXC-990)",
 	"POST /api/auth/sessions/revoke-others":  "ends the caller's own other sessions; the statement is scoped to the caller (EXC-990)",
 	"GET /internal/ssh/keys":                 "refused to anyone but the SSH bastion's token (sshbastion:keys:read) by RequireCapability",
+	"GET /internal/ssh/denylist":             "refused to anyone but the SSH bastion's token (sshbastion:denylist:read) by RequireCapability",
 
 	"GET /api/admin/triage/queue":                "refused to anyone but the triage agent's token (triage:read) by RequireCapability",
 	"GET /api/admin/triage/reviews/{id}/context": "refused to anyone but the triage agent's token (triage:read) by RequireCapability",

@@ -65,6 +65,9 @@ const (
 	// OutcomePreAuthRefused is a connection the bastion dropped before any
 	// key was tried: over a per-address or global cap, or too slow.
 	OutcomePreAuthRefused = "preauth_refused"
+	// OutcomeKeyChurn is a key the bastion suspended for opening and closing
+	// forwards too fast: that key only, never its user.
+	OutcomeKeyChurn = "key_churn"
 )
 
 // AuthEvent is a count of one outcome from one address in one minute. The key
@@ -102,4 +105,8 @@ type Store interface {
 	// RecordAuthEvents stores events while the current minute has fewer than
 	// perMinute rows, and adds the attempts the rest count to the overflow.
 	RecordAuthEvents(ctx context.Context, events []AuthEvent, perMinute int) (dropped int, err error)
+	// SuspendKeys refuses each key until its time; a longer suspension in force is kept.
+	SuspendKeys(ctx context.Context, untils map[string]time.Time) error
+	// KeySuspended reports a suspension of keyID that has not ended at now.
+	KeySuspended(ctx context.Context, keyID string, now time.Time) (bool, error)
 }

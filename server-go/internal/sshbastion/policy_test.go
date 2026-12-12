@@ -66,13 +66,16 @@ func TestWeakTransportIsRefused(t *testing.T) {
 }
 
 func TestNewRefusesAnIncompleteConfig(t *testing.T) {
-	full := Config{HostKey: newHostKey(t), Keys: newFakeKeys(), Authorizer: allowAll(), Dialer: &fakeDialer{}, Reports: &fakeSink{}}
+	full := Config{HostKey: newHostKey(t), Keys: newFakeKeys(), Authorizer: allowAll(), Dialer: &fakeDialer{}, Reports: &fakeSink{}, DenyList: &fakeDeny{}, Events: &fakeEvents{}, Rechecker: &fakeRecheck{}}
 	cases := map[string]func(*Config){
 		"host key":   func(c *Config) { c.HostKey = nil },
 		"keys":       func(c *Config) { c.Keys = nil },
 		"authorizer": func(c *Config) { c.Authorizer = nil },
 		"dialer":     func(c *Config) { c.Dialer = nil },
 		"reports":    func(c *Config) { c.Reports = nil },
+		"deny list":  func(c *Config) { c.DenyList = nil },
+		"events":     func(c *Config) { c.Events = nil },
+		"rechecker":  func(c *Config) { c.Rechecker = nil },
 	}
 	for name, drop := range cases {
 		cfg := full

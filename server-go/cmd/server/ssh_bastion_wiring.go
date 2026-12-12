@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"log"
+	"os"
 	"sync"
 	"time"
 
@@ -32,6 +33,7 @@ type sshBastionStores interface {
 type sshBastionParts struct {
 	handler  *handler.SSHBastionHandler
 	keys     *handler.SSHBastionKeysHandler
+	denyList *handler.SSHBastionDenyListHandler
 	service  *sshtunnel.Service
 	events   *sshtunnel.Events
 	closures *sshtunnel.PostgresStore
@@ -71,14 +73,32 @@ func newSSHBastion(cfg config.AppConfig, sqlStore storage.PlatformStore, instanc
 		return sshBastionParts{}
 	}
 	store := sshtunnel.NewPostgresStore(stores.DB())
-	svc, err := sshtunnel.NewService(authorizer, facts, counter, store, sshtunnel.DefaultConfig())
+	edge := sshtunnel.NewPostgresEdgeStore(stores.DB())
+	guard, err := newSSHEdgeGuard(edge)
+	if err != nil {
+		log.Printf("ERROR: ssh bastion: %v", err)
+		return sshBastionParts{}
+	}
+	svc, err := sshtunnel.NewService(authorizer, facts, counter, store, guard, sshtunnel.DefaultConfig())
 	if err != nil {
 		log.Printf("ERROR: ssh bastion: %v", err)
 		return sshBastionParts{}
 	}
 	events := sshtunnel.NewEvents(store, sshEventsRequery)
 	keys := handler.NewSSHBastionKeysHandler(sshkeys.NewPostgresStore(stores.DB(), domain.DefaultSSHKeyLimits()))
-	return sshBastionParts{handler: handler.NewSSHBastionHandler(svc).WithEvents(events, sshEventsMaxWait), keys: keys, service: svc, events: events, closures: store}
+	return sshBastionParts{handler: handler.NewSSHBastionHandler(svc).WithEvents(events, sshEventsMaxWait), keys: keys,
+		denyList: handler.NewSSHBastionDenyListHandler(edge), service: svc, events: events, closures: store}
+}
+
+// newSSHEdgeGuard bans source addresses from the bastion's port after failed
+// logins, sparing SSH_BASTION_NEVER_BAN; a list it cannot read leaves the
+// bastion unwired rather than banning without it.
+func newSSHEdgeGuard(edge sshtunnel.EdgeStore) (*sshtunnel.EdgeGuard, error) {
+	rules, err := config.SSHBastionEdgeBanRules(os.Getenv)
+	if err != nil {
+		return nil, err
+	}
+	return sshtunnel.NewEdgeGuard(edge, rules)
 }
 
 // mountSSHBastionRoutes serves the bastion's calls while sshbastion is on, to
@@ -94,6 +114,9 @@ func mountSSHBastionRoutes(r chi.Router, d *handlerDeps) {
 		d.sshBastion.handler.Routes(r)
 		if d.sshBastion.keys != nil {
 			d.sshBastion.keys.Routes(r)
+		}
+		if d.sshBastion.denyList != nil {
+			d.sshBastion.denyList.Routes(r)
 		}
 	})
 }
