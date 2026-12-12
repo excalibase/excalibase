@@ -40,12 +40,12 @@ type standingLeader struct{}
 func (standingLeader) IsLeader(context.Context) (bool, error) { return false, nil }
 
 func TestWarmPool_FlagOffBuildsNothing(t *testing.T) {
-	parts, err := buildWarmPool(warmPoolConfig("k8s"), nil, nil, nil)
+	parts, err := buildWarmPool(warmPoolConfig("k8s"), nil, nil, nil, nil)
 	if err != nil || parts != nil {
 		t.Fatalf("built %+v, %v with the flag off", parts, err)
 	}
 	off := &gatedPostgres{}
-	if pool := wireWarmPool(warmPoolConfig("k8s"), nil, nil, provisioner.NewFactory(off)); pool != nil {
+	if pool := wireWarmPool(warmPoolConfig("k8s"), nil, nil, provisioner.NewFactory(off), nil); pool != nil {
 		t.Fatal("wired a pool with the flag off")
 	}
 	if off.gate != nil {
@@ -56,21 +56,38 @@ func TestWarmPool_FlagOffBuildsNothing(t *testing.T) {
 func TestWarmPool_RefusesTheBootWithoutAStoreAClientOrALeader(t *testing.T) {
 	on := warmPoolConfig("k8s", features.ServerlessWarmPool)
 	kube := k8s.NewClientFromInterfaces(fake.NewClientset(), nil)
-	if _, err := buildWarmPool(on, nil, kube, standingLeader{}); !errors.Is(err, errWarmPoolNeeds) {
+	if _, err := buildWarmPool(on, nil, kube, standingLeader{}, noAfterWake); !errors.Is(err, errWarmPoolNeeds) {
 		t.Errorf("no store: %v", err)
 	}
-	if _, err := buildWarmPool(on, (*pgstore.Store)(nil), nil, standingLeader{}); !errors.Is(err, errWarmPoolNeeds) {
+	if _, err := buildWarmPool(on, (*pgstore.Store)(nil), nil, standingLeader{}, noAfterWake); !errors.Is(err, errWarmPoolNeeds) {
 		t.Errorf("no Kubernetes client: %v", err)
 	}
-	if _, err := buildWarmPool(on, (*pgstore.Store)(nil), kube, nil); !errors.Is(err, errWarmPoolNeeds) {
+	if _, err := buildWarmPool(on, (*pgstore.Store)(nil), kube, nil, noAfterWake); !errors.Is(err, errWarmPoolNeeds) {
 		t.Errorf("no leader: %v", err)
+	}
+	if _, err := buildWarmPool(on, (*pgstore.Store)(nil), kube, standingLeader{}, nil); !errors.Is(err, errWarmPoolNeeds) {
+		t.Errorf("nothing restarts the watchers after a wake: %v", err)
+	}
+}
+
+func noAfterWake(context.Context, warmpool.Database) error { return nil }
+
+// A wake hands the project to the watcher restart by its id.
+func TestWarmPool_AfterWakeRestartsThatProjectsWatchers(t *testing.T) {
+	var asked []string
+	afterWake := afterWakeRestart(func(_ context.Context, projectID string) error {
+		asked = append(asked, projectID)
+		return nil
+	})
+	if err := afterWake(context.Background(), warmpool.Database{ProjectID: "p1"}); err != nil || len(asked) != 1 || asked[0] != "p1" {
+		t.Fatalf("asked %v, %v", asked, err)
 	}
 }
 
 func TestWarmPool_BuildsThePoolAndItsLoopWhenOn(t *testing.T) {
 	kube := k8s.NewClientFromInterfaces(fake.NewClientset(), nil)
-	parts, err := buildWarmPool(warmPoolConfig("k8s", features.ServerlessWarmPool), (*pgstore.Store)(nil), kube, standingLeader{})
-	if err != nil || parts == nil || parts.fence == nil || parts.attacher == nil || parts.pool == nil || parts.loop == nil || parts.hibernation == nil {
+	parts, err := buildWarmPool(warmPoolConfig("k8s", features.ServerlessWarmPool), (*pgstore.Store)(nil), kube, standingLeader{}, noAfterWake)
+	if err != nil || parts == nil || parts.fence == nil || parts.attacher == nil || parts.pool == nil || parts.loop == nil || parts.hibernation == nil || parts.room == nil {
 		t.Fatalf("parts %+v, %v", parts, err)
 	}
 }

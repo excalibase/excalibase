@@ -280,7 +280,7 @@ func runServer(cfg config.AppConfig) {
 	provSvc.AddCredentialObserver(deps.schemaHandler)
 	wireDocumentDBInstalled(cfg, provSvc, deps.backupHandler)
 	wireDocumentPermissions(provSvc, deps.permissionHandler, sqlStore.Permissions())
-	_ = wireWarmPool(cfg, sqlStore, k8sClient, factory) // part C hands the pool to the API, Studio, MCP and the waker
+	_ = wireWarmPool(cfg, sqlStore, k8sClient, factory, provSvc) // part C hands the pool to the API, Studio, MCP and the waker
 	// How a customer reaches their database from outside the cluster
 	// (EXC-410). Nil when the platform offers no public endpoints, and
 	// every caller then carries no endpoint step at all.

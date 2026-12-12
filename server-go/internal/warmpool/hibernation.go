@@ -32,9 +32,10 @@ type Hibernation struct {
 	waker  Waker
 }
 
-// Waker wakes a database asleep in the pool (Pool).
+// Waker wakes a database asleep in the pool for a user's resume (Pool), which
+// restarts the watchers itself.
 type Waker interface {
-	Wake(ctx context.Context, db Database) error
+	WakeOnResume(ctx context.Context, db Database) error
 }
 
 // NewHibernation returns the leased hibernation switch; a resume of a database
@@ -60,7 +61,7 @@ func (h *Hibernation) Wake(ctx context.Context, cluster *unstructured.Unstructur
 	if err != nil {
 		return fmt.Errorf("wake %s: %w", cluster.GetName(), err)
 	}
-	return h.waker.Wake(ctx, db)
+	return h.waker.WakeOnResume(ctx, db)
 }
 
 // SetHibernation sets the Cluster's hibernation to value ("on" or "off") under
@@ -112,4 +113,10 @@ func withAnnotation(annotations map[string]string, key, value string) map[string
 	maps.Copy(out, annotations)
 	out[key] = value
 	return out
+}
+
+// PoolAnnotations are the annotations the pool keeps on a Cluster it manages. A
+// re-apply of the Cluster carries them over (EXC-995).
+func (h *Hibernation) PoolAnnotations() []string {
+	return []string{k8s.FencedInstancesAnnotation, hibernationAnnotation, LeaseTokenAnnotation, ProjectAnnotation, AsleepSinceAnnotation}
 }

@@ -42,7 +42,28 @@ var warmPoolTimeouts = warmpool.Timeouts{
 }
 
 // errWarmPoolNeeds is what the boot says when the warm pool's collaborators are missing.
-var errWarmPoolNeeds = errors.New("serverless warm pool: the platform store must keep disk leases and audit, and the Kubernetes client must read claims and pods")
+var errWarmPoolNeeds = errors.New("serverless warm pool: the platform store must keep disk leases and audit, the Kubernetes client must read claims and pods, and the watchers must restart after a wake")
+
+const (
+	// afterWakeProjectWait is how long a wake's watcher restart waits out another
+	// operation on the project before it reports the watchers stopped.
+	afterWakeProjectWait = 30 * time.Second
+	afterWakeProjectPoll = time.Second
+)
+
+// afterWakeRestart restarts the woken project's watchers by its id.
+func afterWakeRestart(restart func(ctx context.Context, projectID string) error) func(context.Context, warmpool.Database) error {
+	return func(ctx context.Context, db warmpool.Database) error { return restart(ctx, db.ProjectID) }
+}
+
+// watcherRestartAfterWake restarts the watchers the way a resume does, under the
+// project's lease for a watcher restart (EXC-995).
+func watcherRestartAfterWake(provSvc *service.ProvisioningService) func(context.Context, warmpool.Database) error {
+	if provSvc == nil {
+		return nil
+	}
+	return afterWakeRestart(service.WatcherRestartAfterWake(provSvc.HoldForWatcherRestart, provSvc.RestartReplication, afterWakeProjectWait, afterWakeProjectPoll))
+}
 
 // warmPoolParts are the warm pool (EXC-994): its disk fence, the attacher, the
 // pool that sleeps and wakes databases, the loop that keeps the pool sized, and
@@ -53,6 +74,7 @@ type warmPoolParts struct {
 	pool        *warmpool.Pool
 	loop        *warmpool.Loop
 	hibernation *warmpool.Hibernation
+	room        *warmpool.Room
 }
 
 // warmPoolStore is what the pool needs of the platform store.
@@ -70,12 +92,12 @@ func warmPoolWanted(cfg config.AppConfig) bool {
 
 // buildWarmPool returns nil while the pool is not wanted. Wanted, a missing
 // collaborator refuses the boot rather than run a pool without its fence.
-func buildWarmPool(cfg config.AppConfig, store warmPoolStore, kube k8s.KubeClient, leader warmpool.Leader) (*warmPoolParts, error) {
+func buildWarmPool(cfg config.AppConfig, store warmPoolStore, kube k8s.KubeClient, leader warmpool.Leader, afterWake func(context.Context, warmpool.Database) error) (*warmPoolParts, error) {
 	if !warmPoolWanted(cfg) {
 		return nil, nil
 	}
 	reader, reads := kube.(interface{ Clientset() kubernetes.Interface })
-	if store == nil || !reads || leader == nil {
+	if store == nil || !reads || leader == nil || afterWake == nil {
 		return nil, errWarmPoolNeeds
 	}
 	fence, err := warmpool.NewFence(store, warmDiskLeaseTTL)
@@ -96,7 +118,11 @@ func buildWarmPool(cfg config.AppConfig, store warmPoolStore, kube k8s.KubeClien
 	if err != nil || holder == "" {
 		return nil, errors.New("serverless warm pool: this replica has no hostname to hold disk leases under")
 	}
-	pool, err := buildPool(store, kube, pods, writer, fence, attacher, holder)
+	room, err := warmpool.NewRoom(kube, inspector, cfg.CapacityHeadroomPercent)
+	if err != nil {
+		return nil, err
+	}
+	pool, err := buildPool(store, kube, pods, writer, fence, attacher, holder, afterWake, room)
 	if err != nil {
 		return nil, err
 	}
@@ -108,7 +134,7 @@ func buildWarmPool(cfg config.AppConfig, store warmPoolStore, kube k8s.KubeClien
 	if err != nil {
 		return nil, err
 	}
-	return &warmPoolParts{fence: fence, attacher: attacher, pool: pool, loop: loop, hibernation: hibernation}, nil
+	return &warmPoolParts{fence: fence, attacher: attacher, pool: pool, loop: loop, hibernation: hibernation, room: room}, nil
 }
 
 // gateHibernation hands the Postgres provisioner the leased hibernation switch,
@@ -125,7 +151,7 @@ func gateHibernation(factory *provisioner.Factory, gate provisioner.WarmPoolGate
 	return nil
 }
 
-func buildPool(store warmPoolStore, kube k8s.KubeClient, pods warmpool.PodAPI, writer *warmpool.Writer, fence *warmpool.Fence, attacher warmpool.Attacher, holder string) (*warmpool.Pool, error) {
+func buildPool(store warmPoolStore, kube k8s.KubeClient, pods warmpool.PodAPI, writer *warmpool.Writer, fence *warmpool.Fence, attacher warmpool.Attacher, holder string, afterWake func(context.Context, warmpool.Database) error, room *warmpool.Room) (*warmpool.Pool, error) {
 	// Stopping the watchers needs only the Kubernetes client, not a chart.
 	steps, err := warmpool.NewKubeSteps(writer, kube, pods, provisioner.NewPostgreSQLProvisioner(kube, ""))
 	if err != nil {
@@ -135,7 +161,7 @@ func buildPool(store warmPoolStore, kube k8s.KubeClient, pods warmpool.PodAPI, w
 		Leases: fence, Attacher: attacher, Steps: steps,
 		Record: warmpool.NewAuditRecorder(store, metrics.WarmPool{}, time.Now),
 		Holder: holder, Warm: warmPodSize, Timeouts: warmPoolTimeouts,
-		Active: service.ProjectActive(store),
+		Active: service.ProjectActive(store), AfterWake: afterWake, Room: room,
 	})
 }
 
@@ -157,13 +183,13 @@ func buildPoolLoop(cfg config.AppConfig, store warmPoolStore, kube k8s.KubeClien
 // wireWarmPool builds the warm pool when it is wanted and starts its loop on the
 // leading replica; a missing part stops the boot. The pool's sleep and wake are
 // called by the API, Studio, MCP and the waker in part C; nothing does yet.
-func wireWarmPool(cfg config.AppConfig, sqlStore storage.PlatformStore, kube k8s.KubeClient, factory *provisioner.Factory) *warmpool.Pool {
+func wireWarmPool(cfg config.AppConfig, sqlStore storage.PlatformStore, kube k8s.KubeClient, factory *provisioner.Factory, provSvc *service.ProvisioningService) *warmpool.Pool {
 	if !warmPoolWanted(cfg) {
 		return nil
 	}
 	store, _ := sqlStore.(warmPoolStore)
 	leader := service.NewLeadership(leaderLock(sqlStore, warmPoolLockID))
-	parts, err := buildWarmPool(cfg, store, kube, leader)
+	parts, err := buildWarmPool(cfg, store, kube, leader, watcherRestartAfterWake(provSvc))
 	if err != nil {
 		log.Fatal(err)
 	}
