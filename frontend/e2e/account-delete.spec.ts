@@ -36,7 +36,7 @@ async function mockAccount(page: Page) {
   });
   await page.route(`**/api/orgs/${ORG.id}/members`, (route) => route.fulfill(json([
     { orgId: ORG.id, userId: 'me', role: 'owner', email: USER.email, username: 'dev' },
-    { orgId: ORG.id, userId: 'u-2', role: 'owner', email: 'bo@test.com', username: 'bo' },
+    { orgId: ORG.id, userId: 'u-2', role: 'admin', email: 'bo@test.com', username: 'bo' },
   ])));
   await page.route(`**/api/orgs/${ORG.id}/transfer-ownership`, (route) => {
     calls.push(`transfer ${route.request().postData()}`);
@@ -55,8 +55,12 @@ test.describe('Account deletion', () => {
     await loginAs(page, USER);
     await mockConfig(page, false);
     const calls = await mockAccount(page);
+    const config = page.waitForResponse('**/api/config');
     await page.goto('/account/security');
+    await config;
     await expect(page.getByRole('button', { name: 'Set up two-step sign-in' })).toBeVisible();
+    // Let the gate act on the answered config before asserting that nothing appeared.
+    await page.waitForLoadState('networkidle');
     await expect(page.getByTestId('delete-account')).toHaveCount(0);
     expect(calls).toEqual([]);
   });

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { Link, Navigate, useParams } from 'react-router-dom';
 import { ChevronLeft, Loader2 } from 'lucide-react';
 import { Button } from '../components/Button';
@@ -12,6 +13,7 @@ import { useAccountAction, useUserDetail } from '../hooks/useAdminConsole';
 import { useRetrySuspension } from '../hooks/useRetrySuspension';
 import type { SuspendResult } from '../api/adminConsole';
 import { serverErrorMessage } from '../utils/serverError';
+import { refreshAdmin } from '../components/admin/v2/adminRows';
 import { useAuthStore } from '../stores/auth-store';
 import { useFeatureEnabled } from '../hooks/useDeploymentMode';
 import { AdminDeleteAccount, AdminDeleteOutcomeNotice, type AdminDeleteOutcome } from '../components/admin/AdminDeleteAccount';
@@ -66,6 +68,7 @@ function AccountDetail() {
   const rerun = useRetrySuspension(setResult);
   const { enabled: canDelete } = useFeatureEnabled('accountdelete');
   const [deleting, setDeleting] = useState(false);
+  const client = useQueryClient();
   const [deleted, setDeleted] = useState<AdminDeleteOutcome | null>(null);
 
   if (isLoading) return <div className="flex justify-center p-12"><Loader2 className="h-5 w-5 animate-spin text-accent-primary" aria-label="Loading" /></div>;
@@ -115,7 +118,7 @@ function AccountDetail() {
       </div>
       {deleting && (
         <AdminDeleteAccount target={profile} onCancel={() => setDeleting(false)}
-          onFinished={(outcome) => { setDeleting(false); setDeleted(outcome); }} />
+          onFinished={(outcome) => { setDeleting(false); setDeleted(outcome); refreshAdmin(client); }} />
       )}
       {confirming && (
         <ReasonDialog
