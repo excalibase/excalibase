@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"testing"
 	"time"
 
@@ -95,7 +96,7 @@ func (w *world) project(id, org string) {
 
 func (w *world) token(hash, user, scopes string) {
 	w.t.Helper()
-	if err := w.pg.CreateToken(context.Background(), &domain.AccessToken{TokenHash: hash, TokenPrefix: "exc_", UserID: user, Name: hash, Scopes: scopes}); err != nil {
+	if err := w.pg.CreateToken(credgen.Unchecked(context.Background()), &domain.AccessToken{TokenHash: hash, TokenPrefix: "exc_", UserID: user, Name: hash, Scopes: scopes}); err != nil {
 		w.t.Fatalf("create token: %v", err)
 	}
 }
@@ -109,7 +110,7 @@ func (w *world) sshKey(user, fingerprint string) string {
 	store := sshkeys.NewPostgresStore(w.db, domain.DefaultSSHKeyLimits())
 	key := &sshkeys.Key{ID: id, UserID: user, Name: "laptop", Algorithm: "ssh-ed25519", PublicKey: "AAAA" + fingerprint,
 		Fingerprint: fingerprint, CreatedAt: baseTime}
-	if err := store.Create(context.Background(), key, baseTime); err != nil {
+	if err := store.Create(credgen.Unchecked(context.Background()), key, baseTime); err != nil {
 		w.t.Fatalf("create ssh key: %v", err)
 	}
 	return id
@@ -120,14 +121,14 @@ func (w *world) s3Key(id, project, accessKeyID, maker string) {
 	store := s3keys.NewPostgresStore(w.db)
 	key := &s3keys.Key{ID: id, ProjectID: project, Name: id, AccessKeyID: accessKeyID, CreatedBy: maker, CreatedAt: baseTime,
 		Buckets: []string{}, Permissions: s3keys.Permissions{Read: true}}
-	if err := store.Create(context.Background(), key, 10); err != nil {
+	if err := store.Create(credgen.Unchecked(context.Background()), key, 10); err != nil {
 		w.t.Fatalf("create s3 key: %v", err)
 	}
 }
 
 func (w *world) deployToken(siteID, project, tokenID, maker string) {
 	w.t.Helper()
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	store := sites.NewPostgresStore(w.db)
 	if w.count(`SELECT count(*) FROM sites WHERE id = $1`, siteID) == 0 {
 		site := &sites.Site{ID: siteID, ProjectID: project, Name: siteID, Hostname: siteID + ".example.app", Kind: "static",
@@ -629,5 +630,39 @@ func TestPostgres_PurgeWaitsForARestoreIntoTheOrg(t *testing.T) {
 	}
 	if w.count(`SELECT count(*) FROM users WHERE id = 'u-alice'`) != 1 {
 		t.Fatal("the account went while a restore into its org ran")
+	}
+}
+
+// An undo of a change of address could not stop a deletion the mover asked for: the cancel link went to the new address (EXC-988).
+func TestPostgres_SelfDeletionWaitsForAnOpenEmailUndo(t *testing.T) {
+	w := newWorld(t)
+	w.user(alice, "user")
+	w.exec(`INSERT INTO studio_email_changes (user_id, old_email, new_email, token_hash, revert_hash, requested_at, expires_at, confirmed_at, revert_expires_at)
+		VALUES ($1, 'old@example.test', $2, 'confirm-hash', 'revert-hash', $3, $4, $3, $5)`,
+		alice, alice+"@example.test", baseTime.Add(-time.Hour), baseTime, baseTime.Add(72*time.Hour))
+	ctx := context.Background()
+	if _, err := w.store.RequestDeletion(ctx, selfRequest(baseTime)); !errors.Is(err, accountdelete.ErrEmailUndoOpen) {
+		t.Fatalf("self request while the undo is open: %v", err)
+	}
+	if err := w.store.SaveDeletionConfirm(ctx, alice, accountdelete.HashToken("confirm"), baseTime.Add(accountdelete.ConfirmWindow)); !errors.Is(err, accountdelete.ErrEmailUndoOpen) {
+		t.Fatalf("confirmation while the undo is open: %v", err)
+	}
+	if w.count(`SELECT count(*) FROM users WHERE id = 'u-alice' AND active`) != 1 {
+		t.Fatal("the refused request switched the account off")
+	}
+	if _, err := w.store.RequestDeletion(ctx, selfRequest(baseTime.Add(73*time.Hour))); err != nil {
+		t.Fatalf("self request after the undo window: %v", err)
+	}
+}
+
+func TestPostgres_AdminDeletionDoesNotWaitForAnEmailUndo(t *testing.T) {
+	w := newWorld(t)
+	w.user(alice, "user")
+	w.exec(`INSERT INTO studio_email_changes (user_id, old_email, new_email, token_hash, revert_hash, requested_at, expires_at, confirmed_at, revert_expires_at)
+		VALUES ($1, 'old@example.test', $2, 'confirm-hash', 'revert-hash', $3, $4, $3, $5)`,
+		alice, alice+"@example.test", baseTime.Add(-time.Hour), baseTime, baseTime.Add(72*time.Hour))
+	admin := accountdelete.Request{UserID: alice, RequestedBy: "admin-1", Now: baseTime, DueAt: baseTime}
+	if _, err := w.store.RequestDeletion(context.Background(), admin); err != nil {
+		t.Fatalf("admin delete during an open undo: %v", err)
 	}
 }

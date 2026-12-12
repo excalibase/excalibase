@@ -30,6 +30,9 @@ var (
 	ErrLastAdmin = errors.New("this is the last platform admin; make another admin first")
 	// ErrAlreadyPending answers a second request while one is pending.
 	ErrAlreadyPending = errors.New("the account is already scheduled for deletion")
+	// ErrEmailUndoOpen refuses the holder's own deletion while a change of address can still be undone:
+	// the cancel link would go to the moved-to address.
+	ErrEmailUndoOpen = errors.New("your sign-in email changed recently and the change can still be undone; delete the account after the undo window ends")
 	// ErrNotFound means the account does not exist.
 	ErrNotFound = errors.New("account not found")
 	// ErrTokenInvalid is every refused cancel or confirm token: unknown, used, expired or another account's.
