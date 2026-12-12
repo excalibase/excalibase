@@ -50,7 +50,7 @@ type keyListAnswer struct {
 // list answers ?after=<cursor> with the changes since it, or a snapshot of
 // every active key when after is empty or not a cursor the store can use.
 func (h *SSHBastionKeysHandler) list(w http.ResponseWriter, r *http.Request) {
-	after := r.URL.Query().Get("after")
+	after := r.URL.Query().Get(sshCursorParam)
 	if len(after) > maxKeyCursorBytes {
 		writeRawJSON(w, http.StatusBadRequest, errBodyBastionCall)
 		return

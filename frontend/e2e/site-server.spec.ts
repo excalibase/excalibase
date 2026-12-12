@@ -115,7 +115,11 @@ test.describe('Server-rendered sites', () => {
       json(route, { projectId: 'test-project', valuesVisible: true, canChange: true, max: 100, variables: [{ name: 'STRIPE_KEY' }] }),
     );
 
-    await openSite(page, 'test-project', 'site-1', 'deploys');
+    // The new layout picks the site from the project's list, so the list has to say it is a server site.
+    await page.route('**/api/projects/test-project/sites/', (route) => json(route, [
+      { id: 'site-1', projectId: 'test-project', name: 'shop', hostname: 'shop.example.app', url: 'https://shop.example.app', spaFallback: false, kind: 'server' },
+    ]));
+    await openSite(page, 'test-project', 'site-1', 'variables', { ownList: true });
     await expect(page.getByTestId('env-value-MODE')).toHaveValue('a');
     await page.getByTestId('env-new-name').fill('PAYMENTS');
     await page.getByTestId('env-shared-picker').selectOption('STRIPE_KEY');

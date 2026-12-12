@@ -277,6 +277,9 @@ if [ "$up_rc" -ne 0 ]; then
   cat "$W/up.log"
   echo "== docker compose ps -a"
   $COMPOSE $P ps -a 2>&1
+  # A one-shot that exited non-zero says why only in its own log.
+  echo "== bootstrap and provisioning logs"
+  $COMPOSE $P logs --no-color --tail 80 bootstrap provisioning 2>&1
   [ -n "${KEEP:-}" ] || { smoke_teardown; drains_teardown; }
   exit 1
 fi

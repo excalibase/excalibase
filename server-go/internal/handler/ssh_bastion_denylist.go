@@ -46,7 +46,7 @@ type denyListAnswer struct {
 // of every ban in force when after is empty or not a cursor the store can use.
 // Only the address and its expiry are sent: never why, who or how often.
 func (h *SSHBastionDenyListHandler) list(w http.ResponseWriter, r *http.Request) {
-	after := r.URL.Query().Get("after")
+	after := r.URL.Query().Get(sshCursorParam)
 	if len(after) > maxKeyCursorBytes {
 		writeRawJSON(w, http.StatusBadRequest, errBodyBastionCall)
 		return

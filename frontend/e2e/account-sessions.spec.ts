@@ -43,7 +43,7 @@ test('sign out everywhere else ends the other browser and keeps this one', async
   await expect(laptop.getByTestId(`session-${LAPTOP.id}`)).toContainText('This browser');
   await expect(laptop.getByTestId(`session-${PHONE.id}`)).toContainText('Safari on iOS');
   await laptop.getByRole('button', { name: 'Sign out everywhere else' }).click();
-  await expect(laptop.getByRole('status')).toContainText('Signed out 1 other session');
+  await expect(laptop.getByRole('status').filter({ hasText: 'Signed out' })).toContainText('Signed out 1 other session');
   await expect(laptop.getByTestId(`session-${PHONE.id}`)).toHaveCount(0);
   await expect(laptop.getByTestId(`session-${LAPTOP.id}`)).toBeVisible();
 

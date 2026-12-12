@@ -19,7 +19,7 @@ func decodeGrace(w http.ResponseWriter, r *http.Request) (time.Duration, bool) {
 	var req rotateTokenRequest
 	if r.Body != nil && r.ContentLength != 0 {
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			httpError(w, "invalid request body", http.StatusBadRequest)
+			httpError(w, backfillBodyInvalid, http.StatusBadRequest)
 			return 0, false
 		}
 	}
