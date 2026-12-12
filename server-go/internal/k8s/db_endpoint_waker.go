@@ -24,6 +24,11 @@ const (
 	wakerSliceManagedBy   = "waker.excalibase.io"
 )
 
+const (
+	errRouteToWaker = "route %s to the waker: %w"
+	errReadService  = "read %s: %w"
+)
+
 // WakerSliceName is the EndpointSlice that routes a Service to the waker.
 func WakerSliceName(service string) string { return service + "-waker" }
 
@@ -37,7 +42,7 @@ func (c *Client) RoutePublicDBServiceToWaker(ctx context.Context, namespace, ser
 	services := c.clientset.CoreV1().Services(namespace)
 	svc, err := services.Get(ctx, service, metav1.GetOptions{})
 	if err != nil {
-		return fmt.Errorf("route %s to the waker: %w", service, err)
+		return fmt.Errorf(errRouteToWaker, service, err)
 	}
 	if len(svc.Spec.Ports) == 0 {
 		return fmt.Errorf("route %s to the waker: the Service has no port", service)
@@ -53,7 +58,7 @@ func (c *Client) RoutePublicDBServiceToWaker(ctx context.Context, namespace, ser
 	}
 	routed.Annotations[WakerRoutedAnnotation] = node
 	if _, err := services.Update(ctx, routed, metav1.UpdateOptions{}); err != nil {
-		return fmt.Errorf("route %s to the waker: %w", service, err)
+		return fmt.Errorf(errRouteToWaker, service, err)
 	}
 	return nil
 }
@@ -98,7 +103,7 @@ func (c *Client) putWakerSlice(ctx context.Context, namespace string, svc *corev
 		_, err = slices.Update(ctx, desired, metav1.UpdateOptions{})
 	}
 	if err != nil {
-		return fmt.Errorf("route %s to the waker: %w", svc.Name, err)
+		return fmt.Errorf(errRouteToWaker, svc.Name, err)
 	}
 	return nil
 }
@@ -151,7 +156,7 @@ func (c *Client) PublicDBServiceRoute(ctx context.Context, namespace, service st
 		return PublicDBRoute{}, nil
 	}
 	if err != nil {
-		return PublicDBRoute{}, fmt.Errorf("read %s: %w", service, err)
+		return PublicDBRoute{}, fmt.Errorf(errReadService, service, err)
 	}
 	if len(svc.Spec.Ports) == 0 {
 		return PublicDBRoute{}, fmt.Errorf("read %s: the Service has no port", service)
