@@ -207,11 +207,11 @@ export const useRevokeDeployToken = (projectId: string, siteId: string) => {
   });
 };
 
-export const useSites = (projectId: string) =>
+export const useSites = (projectId: string, enabled = true) =>
   useQuery({
     queryKey: sitesKey(projectId),
     queryFn: () => listSites(projectId),
-    enabled: !!projectId,
+    enabled: !!projectId && enabled,
   });
 
 export const useSite = (projectId: string, siteId: string) =>

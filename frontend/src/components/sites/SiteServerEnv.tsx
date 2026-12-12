@@ -1,13 +1,46 @@
 import { useState } from 'react';
 import { apiErrorMessage } from '../../api/apps';
 import {
+  useDeleteSiteEnvVar,
   useServerSecrets,
   useSetServerSecrets,
-  useSetSiteEnv,
+  useSetSiteEnvVar,
   useSiteEnv,
 } from '../../api/siteServer';
+import { useSharedVariables } from '../../api/sharedVariables';
 import { SecretChecklist } from './SecretChecklist';
 import { primaryButton, secondaryButton, Spinner } from '../containers/ContainerBits';
+
+const SHARED_REFERENCE = /\$\{\{\s*shared\./;
+
+// Fills the value with ${{ shared.NAME }}: the site then takes the project's shared variable at its next publish.
+function SharedPicker({
+  projectId,
+  onPick,
+}: {
+  readonly projectId: string;
+  readonly onPick: (reference: string) => void;
+}) {
+  const { data } = useSharedVariables(projectId);
+  const names = data?.variables.map((variable) => variable.name) ?? [];
+  if (names.length === 0) return null;
+  return (
+    <select
+      aria-label="Use a shared variable"
+      data-testid="env-shared-picker"
+      value=""
+      onChange={(event) => event.target.value && onPick(`\${{ shared.${event.target.value} }}`)}
+      className="rounded border border-border bg-surface px-2 py-1 text-sm text-text-primary"
+    >
+      <option value="">Shared variable…</option>
+      {names.map((name) => (
+        <option key={name} value={name}>
+          {name}
+        </option>
+      ))}
+    </select>
+  );
+}
 
 function ServerSecrets({ projectId }: { readonly projectId: string }) {
   const { data: secrets } = useServerSecrets(projectId);
@@ -44,7 +77,10 @@ export function SiteServerEnv({
   readonly siteId: string;
 }) {
   const { data: vars, error } = useSiteEnv(projectId, siteId);
-  const save = useSetSiteEnv(projectId, siteId);
+  const setVar = useSetSiteEnvVar(projectId, siteId);
+  const deleteVar = useDeleteSiteEnvVar(projectId, siteId);
+  const pending = setVar.isPending || deleteVar.isPending;
+  const failure = setVar.error ?? deleteVar.error;
   const [name, setName] = useState('');
   const [value, setValue] = useState('');
   if (error)
@@ -56,14 +92,11 @@ export function SiteServerEnv({
   if (!vars) return <Spinner />;
   const add = () => {
     if (name.trim() === '') return;
-    save.mutate(
-      { ...vars, [name.trim()]: value },
+    deleteVar.reset();
+    setVar.mutate(
+      { name: name.trim(), value },
       { onSuccess: () => (setName(''), setValue('')) },
     );
-  };
-  const remove = (key: string) => {
-    const rest = Object.fromEntries(Object.entries(vars).filter(([existing]) => existing !== key));
-    save.mutate(rest);
   };
   return (
     <div className="space-y-3" data-testid="site-server-env">
@@ -88,8 +121,8 @@ export function SiteServerEnv({
               <button
                 type="button"
                 className={secondaryButton}
-                disabled={save.isPending}
-                onClick={() => remove(key)}
+                disabled={pending}
+                onClick={() => (setVar.reset(), deleteVar.mutate(key))}
                 data-testid={`env-remove-${key}`}
               >
                 Remove
@@ -117,21 +150,29 @@ export function SiteServerEnv({
         <button
           type="button"
           className={primaryButton}
-          disabled={save.isPending}
+          disabled={pending}
           onClick={add}
           data-testid="env-add"
         >
           Add
         </button>
       </div>
-      {save.isSuccess && (
+      <SharedPicker projectId={projectId} onPick={setValue} />
+      {SHARED_REFERENCE.test(value) && (
+        <p className="text-xs text-amber-400" data-testid="env-shared-warning">
+          A shared variable is handed to this site&apos;s Worker as a secret, and the code you
+          deploy reads it: it runs in that Worker. A rollback uses its current value. It is never
+          allowed in build variables.
+        </p>
+      )}
+      {(setVar.isSuccess || deleteVar.isSuccess) && !failure && (
         <p className="text-xs text-text-tertiary" data-testid="env-saved">
           Saved. The code sees the change after the next deploy.
         </p>
       )}
-      {save.error && (
+      {failure && (
         <p role="alert" className="text-xs text-red-400">
-          {apiErrorMessage(save.error, 'The change could not be saved')}
+          {apiErrorMessage(failure, 'The change could not be saved')}
         </p>
       )}
       <ServerSecrets projectId={projectId} />
