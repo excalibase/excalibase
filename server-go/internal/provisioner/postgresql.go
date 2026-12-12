@@ -68,6 +68,9 @@ type PostgreSQLProvisioner struct {
 	// away. CNPG shuts postgres down cleanly, so this is a wait on a real
 	// shutdown, not on an API call.
 	pausePoller Poller
+	// warmPool flips hibernation on a database the serverless warm pool
+	// manages, under its disk lease (EXC-994). Nil while the pool's flag is off.
+	warmPool WarmPoolGate
 	// publicDomainSuffix is the suffix public endpoint names hang off; empty
 	// when the platform offers no public endpoints.
 	publicDomainSuffix string

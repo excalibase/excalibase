@@ -181,6 +181,9 @@ env:
   # Dump a Postgres database removed with its backups kept into a held backup in the platform backup store before it
   # goes, held 14 days and listed for the org (EXC-944). Off until "true": a removal takes no dump, as before.
   FEATURE_HELDBACKUPWRITER: "false"
+  # Keep sleeping serverless databases warm: their own CNPG pod fenced on the server holding the disk, so a wake
+  # starts Postgres in about 0.3 s instead of creating a pod (EXC-994). Kubernetes only. Off until "true".
+  FEATURE_SERVERLESSWARMPOOL: "false"
   # POST /api/provision/{id}/retry: a failed, fully rolled-back project builds its database again under
   # its own id and namespace (EXC-762); off until "true", and the route answers 404 while off.
   FEATURE_FAILEDRETRY: "false"
