@@ -7,11 +7,13 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/handler"
 	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
 	"github.com/excalibase/provisioning-poc/internal/ratelimit"
 	"github.com/excalibase/provisioning-poc/internal/service"
+	"github.com/excalibase/provisioning-poc/internal/sshkeys"
 	"github.com/excalibase/provisioning-poc/internal/sshtunnel"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/go-chi/chi/v5"
@@ -28,7 +30,8 @@ type sshBastionStores interface {
 // sshBastionParts is the bastion's handler and the service behind it, whose
 // counted refusals a background loop writes.
 type sshBastionParts struct {
-	handler *handler.SSHBastionHandler
+	handler  *handler.SSHBastionHandler
+	keys     *handler.SSHBastionKeysHandler
 	service  *sshtunnel.Service
 	events   *sshtunnel.Events
 	closures *sshtunnel.PostgresStore
@@ -74,7 +77,8 @@ func newSSHBastion(cfg config.AppConfig, sqlStore storage.PlatformStore, instanc
 		return sshBastionParts{}
 	}
 	events := sshtunnel.NewEvents(store, sshEventsRequery)
-	return sshBastionParts{handler: handler.NewSSHBastionHandler(svc).WithEvents(events, sshEventsMaxWait), service: svc, events: events, closures: store}
+	keys := handler.NewSSHBastionKeysHandler(sshkeys.NewPostgresStore(stores.DB(), domain.DefaultSSHKeyLimits()))
+	return sshBastionParts{handler: handler.NewSSHBastionHandler(svc).WithEvents(events, sshEventsMaxWait), keys: keys, service: svc, events: events, closures: store}
 }
 
 // mountSSHBastionRoutes serves the bastion's calls while sshbastion is on, to
@@ -88,6 +92,9 @@ func mountSSHBastionRoutes(r chi.Router, d *handlerDeps) {
 		r.Use(features.Require(d.features, features.SSHBastion))
 		r.Use(custommw.RequireInternalListener)
 		d.sshBastion.handler.Routes(r)
+		if d.sshBastion.keys != nil {
+			d.sshBastion.keys.Routes(r)
+		}
 	})
 }
 
