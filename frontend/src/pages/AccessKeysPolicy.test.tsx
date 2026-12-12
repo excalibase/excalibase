@@ -113,7 +113,7 @@ describe('Access keys page: key policies', () => {
     expect(await screen.findByTestId('new-access-key')).toHaveTextContent(SECRET);
   });
 
-  test('a chosen policy that is no longer offered is not sent', async () => {
+  test('a chosen policy that is no longer offered stops the create instead of minting a broader key', async () => {
     const u = userEvent.setup();
     vi.mocked(api.post).mockResolvedValue({ data: { token: 'EXCKA.s', accessKeyId: 'EXCKA', secretAccessKey: 's', prefix: 'EXCKA', name: 'n' } } as never);
     const { client } = renderPage();
@@ -125,8 +125,8 @@ describe('Access keys page: key policies', () => {
     await waitFor(() => expect(optionTexts(screen.getByLabelText('Policy'))).not.toContain('Deploy only (Mine)'));
     await u.type(screen.getByLabelText('Key name'), 'n');
     await u.click(screen.getByRole('button', { name: /create access key/i }));
-    await waitFor(() => expect(api.post).toHaveBeenCalled());
-    expect(vi.mocked(api.post).mock.calls[0][1]).not.toHaveProperty('policyId');
+    expect(await screen.findByText(/policy you chose is no longer available/i)).toBeInTheDocument();
+    expect(api.post).not.toHaveBeenCalled();
   });
 
   test('no policy chosen sends no policyId', async () => {

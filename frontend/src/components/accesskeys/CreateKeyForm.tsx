@@ -51,10 +51,15 @@ export function CreateKeyForm({ nameRef, onCreated, onError }: {
       onError('Give the key a name so you can recognise it later.');
       return;
     }
+    // A chosen policy that left the offered list stops the create: dropping it would mint a broader key.
+    if (policyId && !policy) {
+      setPolicyId('');
+      onError('The policy you chose is no longer available. Pick a policy again or choose No policy.');
+      return;
+    }
     onError(null);
     try {
-      // A policy that left the offered list (role or org change on refetch) is never sent.
-      const created = await createKey.mutateAsync({ name: trimmed, access, expiresIn, projectId, policyId: policy ? policyId : '' });
+      const created = await createKey.mutateAsync({ name: trimmed, access, expiresIn, projectId, policyId });
       const issued = toIssuedKey(created);
       createKey.reset();
       onCreated(issued);
