@@ -8,12 +8,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/iam"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
-const snapshotOrg = "org-snap"
+const (
+	snapshotOrg  = "org-snap"
+	lockOrderKey = "EXSKLOCK01"
+)
 
 // undoErr runs the undo of userID's change and returns its error, for a test that runs it beside another transaction.
 func (p emailChangeProbe) undoErr(userID string) error {
@@ -77,12 +81,23 @@ func lockOrderCases() []lockOrderCase {
 				_, err := tx.Exec(revokeMakerKeysSQL, accountID, "mail-a")
 				return err
 			}},
+		// Keys after owners in the undo, owners after the key here: Postgres aborts the undo, which then runs again.
+		{"a write by a service account the mover keyed",
+			func(tx *sql.Tx, accountID string) error {
+				actor := domain.ServiceAccountActor(accountID)
+				return credgen.Hold(credgen.WithServiceKey(ctx, actor, lockOrderKey), tx, actor)
+			},
+			func(tx *sql.Tx, accountID string) error {
+				_, err := lockOwnersAndMember(ctx, tx, storage.MemberChange{OrgID: snapshotOrg, ActorID: domain.ServiceAccountActor(accountID), UserID: "mail-b"})
+				return err
+			}},
 	}
 }
 
 // The undo takes its locks in the write paths' order: the account first, then the owners' and the added
 // members' rows of an org in one go, and the account's keys after them. A membership write in flight then
-// only waits for the undo, or the undo for it; neither is aborted as a deadlock.
+// only waits for the undo, or the undo for it; the other write is never aborted, and an undo aborted as a
+// deadlock runs again.
 func TestUndo_TakesLocksInTheWritePathsOrder(t *testing.T) {
 	for _, write := range lockOrderCases() {
 		t.Run(write.name, func(t *testing.T) {
@@ -92,7 +107,7 @@ func TestUndo_TakesLocksInTheWritePathsOrder(t *testing.T) {
 			p.addMember(snapshotOrg, "mail-b", domain.OrgRoleOwner, "mail-a")
 			p.backdate("mail-b", p.now.Add(-2*domain.StudioSessionTTL))
 			accountID := seedServiceAccount(t, p.store, snapshotOrg, "ci")
-			p.keyServiceAccount("EXSKLOCK01", accountID, "mail-a")
+			p.keyServiceAccount(lockOrderKey, accountID, "mail-a")
 			p.moveAddress("mail-a")
 			p.addMember(snapshotOrg, "aa-first", domain.OrgRoleViewer, "mail-a")
 			p.addMember(snapshotOrg, "ab-second", domain.OrgRoleViewer, "mail-a")
