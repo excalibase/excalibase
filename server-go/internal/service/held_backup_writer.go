@@ -19,10 +19,12 @@ import (
 // A held backup of a Postgres database (EXC-944) is one pg_dump custom-format object at
 // <kind>/<container id>/<database id>/<backup id>.dump in the platform backup bucket: the layout the
 // service backup purge removes, and a format pg_restore loads into any new database of the same or a newer major.
+// A MySQL database's is a gzipped mysqldump (held_backup_formats.go).
 const (
-	HeldBackupKindDatabase = "database"
-	HeldBackupTypePgDump   = "pg_dump"
-	heldBackupExtension    = ".dump"
+	HeldBackupKindDatabase  = "database"
+	HeldBackupTypePgDump    = "pg_dump"
+	HeldBackupTypeMySQLDump = "mysqldump"
+	heldBackupExtension     = ".dump"
 	// DefaultHeldBackupMaxBytes bounds one dump; a bigger one fails and the database's own backups are what is kept.
 	DefaultHeldBackupMaxBytes int64 = 20 << 30
 	heldBackupTimeout               = 2 * time.Hour
@@ -84,6 +86,7 @@ func (w *HeldBackupWriter) SetMaxBytes(limit int64) { w.maxBytes = limit }
 type heldTarget struct {
 	streamer DumpStreamer
 	creds    *domain.S3Credentials
+	format   heldFormat
 }
 
 // Write takes the held backup. A dump or upload that fails is recorded FAILED and the removal goes on, since
@@ -105,7 +108,7 @@ func (w *HeldBackupWriter) Write(ctx context.Context, inst *domain.DatabaseInsta
 	if err != nil || completed {
 		return err
 	}
-	start, err := w.begin(ctx, container.ID, inst.ProjectID, target.creds.Bucket)
+	start, err := w.begin(ctx, container.ID, inst.ProjectID, target)
 	if errors.Is(err, storage.ErrHeldBackupServiceGone) {
 		return nil
 	}
@@ -120,8 +123,8 @@ func (w *HeldBackupWriter) targetOf(ctx context.Context, inst *domain.DatabaseIn
 	if !features.Enabled(ctx, w.flags, features.HeldBackupWriter) {
 		return heldTarget{}, false
 	}
-	// MySQL and DocumentDB have no held backup format yet; their own backups are what is kept.
-	if engineOf(inst) != domain.PostgreSQL || inst.DocumentDB || inst.DatabaseName == "" {
+	format, ok := heldFormatOf(inst)
+	if !ok {
 		return heldTarget{}, false
 	}
 	streamer, ok := w.streamers[modeOf(inst)]
@@ -133,17 +136,17 @@ func (w *HeldBackupWriter) targetOf(ctx context.Context, inst *domain.DatabaseIn
 		log.Printf("held backup of %s skipped: no platform backup store", inst.ProjectID)
 		return heldTarget{}, false
 	}
-	return heldTarget{streamer: streamer, creds: creds}, true
+	return heldTarget{streamer: streamer, creds: creds, format: format}, true
 }
 
-func (w *HeldBackupWriter) begin(ctx context.Context, containerID, databaseID, bucket string) (storage.HeldServiceBackupStart, error) {
+func (w *HeldBackupWriter) begin(ctx context.Context, containerID, databaseID string, target heldTarget) (storage.HeldServiceBackupStart, error) {
 	id, err := newHeldBackupID()
 	if err != nil {
 		return storage.HeldServiceBackupStart{}, err
 	}
-	key := HeldBackupKindDatabase + "/" + containerID + "/" + databaseID + "/" + id + heldBackupExtension
+	key := HeldBackupKindDatabase + "/" + containerID + "/" + databaseID + "/" + id + target.format.extension
 	start := storage.HeldServiceBackupStart{ID: id, ContainerID: containerID, ServiceID: databaseID, Kind: HeldBackupKindDatabase,
-		Type: HeldBackupTypePgDump, Location: "s3://" + bucket + "/" + key}
+		Type: target.format.recordType, Location: "s3://" + target.creds.Bucket + "/" + key}
 	return start, w.records.BeginHeldServiceBackup(ctx, start)
 }
 
@@ -174,7 +177,7 @@ func (w *HeldBackupWriter) upload(ctx context.Context, inst *domain.DatabaseInst
 	dumped := make(chan error, 1)
 	go func() {
 		// The upload sees EOF only for a whole dump; any other end aborts it, so no partial object is stored.
-		err := target.streamer.StreamDump(ctx, inst, heldDumpCommand(inst.DatabaseName, mark), sink)
+		err := target.streamer.StreamDump(ctx, inst, target.format.command(inst, mark), sink)
 		if err == nil {
 			err = sink.finish()
 		}
@@ -184,7 +187,7 @@ func (w *HeldBackupWriter) upload(ctx context.Context, inst *domain.DatabaseInst
 	size, uploadErr := uploader.Upload(ctx, target.creds.Bucket, key, reader)
 	reader.CloseWithError(uploadErr)
 	if dumpErr := <-dumped; dumpErr != nil {
-		return 0, fmt.Errorf("pg_dump: %w", dumpErr)
+		return 0, fmt.Errorf("%s: %w", target.format.tool, dumpErr)
 	}
 	return size, uploadErr
 }

@@ -108,9 +108,9 @@ func (f *fakeDumpStreamer) StreamDump(_ context.Context, inst *domain.DatabaseIn
 	return f.err
 }
 
-// heldShellMark is what `sh -c <script> sh <mark> <pg_dump args>` prints after a dump that exits 0.
+// heldShellMark is what `sh -c <script> sh <mark> <dump args>` (or bash) prints after a dump that exits 0.
 func heldShellMark(cmd []string) string {
-	if len(cmd) > 4 && cmd[0] == "sh" && cmd[1] == "-c" {
+	if len(cmd) > 4 && (cmd[0] == "sh" || cmd[0] == "bash") && cmd[1] == "-c" {
 		return cmd[4]
 	}
 	return ""
@@ -212,22 +212,16 @@ func TestNoHeldBackupIsTakenWithTheFlagOff(t *testing.T) {
 	}
 }
 
-func TestOnlyPostgresDatabasesGetAHeldBackupForNow(t *testing.T) {
-	for name, change := range map[string]func(*domain.DatabaseInstance){
-		"mysql":      func(inst *domain.DatabaseInstance) { inst.DBType = domain.MySQL },
-		"documentdb": func(inst *domain.DatabaseInstance) { inst.DocumentDB = true },
-	} {
-		t.Run(name, func(t *testing.T) {
-			f := newHeldFixture(t, true)
-			inst := heldTestInstance(domain.ModeK8s)
-			change(inst)
-			if err := f.writer.Write(context.Background(), inst); err != nil {
-				t.Fatal(err)
-			}
-			if len(f.records.records) != 0 || len(f.k8s.commands) != 0 {
-				t.Fatal("no held backup is taken of a kind with no format yet")
-			}
-		})
+// A pg_dump of a DocumentDB database leaves out the extension's collection catalog, so its documents would not come back.
+func TestADocumentDBDatabaseGetsNoHeldBackupYet(t *testing.T) {
+	f := newHeldFixture(t, true)
+	inst := heldTestInstance(domain.ModeK8s)
+	inst.DocumentDB = true
+	if err := f.writer.Write(context.Background(), inst); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.records.records) != 0 || len(f.k8s.commands) != 0 {
+		t.Fatal("no held backup is taken of a kind with no format yet")
 	}
 }
 
