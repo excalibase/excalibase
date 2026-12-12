@@ -219,21 +219,21 @@ func (p *Pool) stopServing(ctx context.Context, db Database, lease Lease) error 
 		return err
 	}
 	if err := p.cfg.Steps.StopReplication(ctx, db.Namespace, db.ProjectID); err != nil {
-		return p.undoBackupSuspend(ctx, db, p.restartWatchers(ctx, db, err))
+		return p.undoBackupSuspend(ctx, db, p.restartWatchers(ctx, db, lease, err))
 	}
 	if err := p.cfg.Steps.SetFence(ctx, lease, db, true, p.cfg.Now()); err != nil {
-		return p.undoBackupSuspend(ctx, db, p.restartWatchers(ctx, db, err))
+		return p.undoBackupSuspend(ctx, db, p.restartWatchers(ctx, db, lease, err))
 	}
 	return nil
 }
 
 // restartWatchers starts the watchers of a database that still serves after a
 // failed sleep; a stop that failed part-way may have removed some of them.
-func (p *Pool) restartWatchers(ctx context.Context, db Database, cause error) error {
+func (p *Pool) restartWatchers(ctx context.Context, db Database, lease Lease, cause error) error {
 	if p.cfg.AfterWake == nil {
 		return errors.Join(cause, fmt.Errorf("%w: %s", ErrWatchersStopped, db.ProjectID))
 	}
-	if err := p.cfg.AfterWake(context.WithoutCancel(ctx), db); err != nil {
+	if err := p.afterWake(context.WithoutCancel(ctx), db, lease); err != nil {
 		return errors.Join(cause, fmt.Errorf("%w: %s: %w", ErrWatchersStopped, db.ProjectID, err))
 	}
 	return cause
@@ -434,10 +434,47 @@ func (p *Pool) serve(ctx context.Context, db Database, lease Lease, watchers boo
 	if !watchers || p.cfg.AfterWake == nil {
 		return nil
 	}
-	if err := p.cfg.AfterWake(ctx, db); err != nil {
+	if err := p.afterWake(ctx, db, lease); err != nil {
 		return fmt.Errorf("%w: %s: %w", ErrWatchersStopped, db.ProjectID, err)
 	}
 	return nil
+}
+
+// afterWake runs AfterWake while the disk lease is kept: the restart waits for a
+// busy project for as long as the lease's TTL, so the lease is renewed every poll
+// until it is done. A lease that cannot be renewed cancels the restart, as in
+// wait: someone else may hold the disk.
+func (p *Pool) afterWake(ctx context.Context, db Database, lease Lease) error {
+	running, cancel := context.WithCancel(ctx)
+	defer cancel()
+	lost := make(chan error, 1)
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		ticker := time.NewTicker(p.cfg.Timeouts.Poll)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-running.Done():
+				return
+			case <-ticker.C:
+				if err := p.cfg.Leases.Renew(running, lease); err != nil {
+					lost <- err
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+	err := p.cfg.AfterWake(running, db)
+	cancel()
+	<-finished
+	select {
+	case renewErr := <-lost:
+		return errors.Join(err, fmt.Errorf("renew the lease during the watcher restart: %w", renewErr))
+	default:
+		return err
+	}
 }
 
 func (p *Pool) target(ctx context.Context, db Database) (Target, error) {
