@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { Link, Navigate, useParams } from 'react-router-dom';
 import { ChevronLeft, Loader2 } from 'lucide-react';
 import { Button } from '../components/Button';
@@ -12,7 +13,10 @@ import { useAccountAction, useUserDetail } from '../hooks/useAdminConsole';
 import { useRetrySuspension } from '../hooks/useRetrySuspension';
 import type { SuspendResult } from '../api/adminConsole';
 import { serverErrorMessage } from '../utils/serverError';
+import { refreshAdmin } from '../components/admin/v2/adminRows';
 import { useAuthStore } from '../stores/auth-store';
+import { useFeatureEnabled } from '../hooks/useDeploymentMode';
+import { AdminDeleteAccount, AdminDeleteOutcomeNotice, type AdminDeleteOutcome } from '../components/admin/AdminDeleteAccount';
 
 const BACK = '/admin?tab=users';
 
@@ -24,9 +28,20 @@ function BackLink() {
   );
 }
 
-function AccountAction({ suspended, onOpen }: { readonly suspended: boolean; readonly onOpen: (action: 'suspend' | 'unsuspend') => void }) {
-  if (suspended) return <Button size="sm" variant="secondary" onClick={() => onOpen('unsuspend')}>Unsuspend account</Button>;
-  return <Button size="sm" variant="danger" onClick={() => onOpen('suspend')}>Suspend account</Button>;
+function AccountAction({ suspended, onOpen, onDelete }: {
+  readonly suspended: boolean;
+  readonly onOpen: (action: 'suspend' | 'unsuspend') => void;
+  // Set only while accountdelete is on (EXC-989).
+  readonly onDelete?: () => void;
+}) {
+  return (
+    <div className="flex gap-2">
+      {suspended
+        ? <Button size="sm" variant="secondary" onClick={() => onOpen('unsuspend')}>Unsuspend account</Button>
+        : <Button size="sm" variant="danger" onClick={() => onOpen('suspend')}>Suspend account</Button>}
+      {onDelete && <Button size="sm" variant="danger" onClick={onDelete}>Delete account</Button>}
+    </div>
+  );
 }
 
 // One account for the platform admin: who they are, how far they are trusted,
@@ -51,6 +66,10 @@ function AccountDetail() {
   const [result, setResult] = useState<SuspendResult | null>(null);
   const mutation = confirming === 'unsuspend' ? unsuspend : suspend;
   const rerun = useRetrySuspension(setResult);
+  const { enabled: canDelete } = useFeatureEnabled('accountdelete');
+  const [deleting, setDeleting] = useState(false);
+  const client = useQueryClient();
+  const [deleted, setDeleted] = useState<AdminDeleteOutcome | null>(null);
 
   if (isLoading) return <div className="flex justify-center p-12"><Loader2 className="h-5 w-5 animate-spin text-accent-primary" aria-label="Loading" /></div>;
   if (error || !data) {
@@ -58,7 +77,10 @@ function AccountDetail() {
     return (
       <div className="mx-auto max-w-5xl space-y-3">
         <BackLink />
-        <p role="alert" className="text-sm text-red-400">{missing ? 'That account was not found.' : serverErrorMessage(error, 'The account could not be read')}</p>
+        {/* An admin delete purges at once, so the refetch after it answers 404: keep the outcome, not "not found". */}
+        {deleted
+          ? <AdminDeleteOutcomeNotice outcome={deleted} onDismiss={() => setDeleted(null)} />
+          : <p role="alert" className="text-sm text-red-400">{missing ? 'That account was not found.' : serverErrorMessage(error, 'The account could not be read')}</p>}
       </div>
     );
   }
@@ -75,7 +97,7 @@ function AccountDetail() {
       setConfirming(null);
     }
   };
-  const actions = isStaff ? null : <AccountAction suspended={suspension.suspended} onOpen={open} />;
+  const actions = isStaff ? null : <AccountAction suspended={suspension.suspended} onOpen={open} onDelete={canDelete ? () => setDeleting(true) : undefined} />;
   const word = confirming === 'unsuspend' ? 'Unsuspend' : 'Suspend';
 
   return (
@@ -85,6 +107,7 @@ function AccountDetail() {
         <h1 className="min-w-0 break-words text-xl font-semibold text-text-primary">{profile.email}</h1>
         <AccountStatusBadge status={profile.status} />
       </div>
+      {deleted && <AdminDeleteOutcomeNotice outcome={deleted} onDismiss={() => setDeleted(null)} />}
       {result && <SuspendResultNotice result={result} onDismiss={() => setResult(null)} onRetry={rerun.retry} retrying={rerun.retrying} retryError={rerun.error} />}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <ProfileCard profile={profile} />
@@ -96,6 +119,10 @@ function AccountDetail() {
         {profile.id !== ownId && <ResetTwoStepCard userId={profile.id} />}
         <RecentAuditCard rows={data.audit} userId={profile.id} />
       </div>
+      {deleting && (
+        <AdminDeleteAccount target={profile} onCancel={() => setDeleting(false)}
+          onFinished={(outcome) => { setDeleting(false); setDeleted(outcome); refreshAdmin(client); }} />
+      )}
       {confirming && (
         <ReasonDialog
           title={`${word} ${profile.email}`}

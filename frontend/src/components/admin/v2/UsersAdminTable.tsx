@@ -6,7 +6,8 @@ import { Button } from '../../Button';
 import { serverErrorMessage } from '../../../utils/serverError';
 import { useAccountAction, useConsoleUsers } from '../../../hooks/useAdminConsole';
 import { useRetrySuspension } from '../../../hooks/useRetrySuspension';
-import { useStudioV2 } from '../../../hooks/useDeploymentMode';
+import { useFeatureEnabled, useStudioV2 } from '../../../hooks/useDeploymentMode';
+import { AdminDeleteAccount, AdminDeleteOutcomeNotice, type AdminDeleteOutcome } from '../AdminDeleteAccount';
 import { SuspendResultNotice } from '../SuspendResultNotice';
 import { suspendUser, unsuspendUser, type ConsoleUser, type SuspendResult } from '../../../api/adminConsole';
 import { AccountStatusBadge } from '../AccountStatusBadge';
@@ -100,6 +101,9 @@ export function UsersAdminTable() {
   const [reasonCode, setReasonCode] = useState<SuspendReasonCodeValue>('other');
   const mutation = pending?.action === 'unsuspend' ? unsuspend : suspend;
   const rerun = useRetrySuspension(setResult);
+  const { enabled: canDelete } = useFeatureEnabled('accountdelete');
+  const [deleting, setDeleting] = useState<ConsoleUser | null>(null);
+  const [deleted, setDeleted] = useState<AdminDeleteOutcome | null>(null);
 
   const confirm = async (reason: string) => {
     if (!pending) return;
@@ -136,6 +140,7 @@ export function UsersAdminTable() {
     <div data-testid="users-table" className="space-y-3">
       <p className="text-xs text-text-tertiary">Suspending blocks the account and stops its apps. Every action asks for a reason that goes to the audit log.</p>
       {outcome && <BulkOutcomeNotice outcome={outcome} onDismiss={() => setOutcome(null)} />}
+      {deleted && <AdminDeleteOutcomeNotice outcome={deleted} onDismiss={() => setDeleted(null)} />}
       {result && <SuspendResultNotice result={result} onDismiss={() => setResult(null)} onRetry={rerun.retry} retrying={rerun.retrying} retryError={rerun.error} />}
       <DataTable
         label="Users"
@@ -150,7 +155,7 @@ export function UsersAdminTable() {
         storageKey="admin-users"
         selectable
         bulkActions={userBulkActions(offerBulk)}
-        rowActions={userRowActions((user, action) => { mutation.reset(); setPending({ user, action }); })}
+        rowActions={userRowActions((user, action) => { mutation.reset(); setPending({ user, action }); }, canDelete ? setDeleting : undefined)}
         emptyState="No users yet."
       />
       {pending && (
@@ -167,6 +172,10 @@ export function UsersAdminTable() {
           {pending.action === 'suspend' && <SuspendReasonCode value={reasonCode} onChange={setReasonCode} />}
         </ReasonDialog>
       )}
+      {deleting && (
+        <AdminDeleteAccount target={deleting} onCancel={() => setDeleting(null)}
+          onFinished={(finished) => { setDeleting(null); setDeleted(finished); refreshAdmin(client); }} />
+      )}
       {bulk && <BulkDialog request={bulk} onFinished={(done) => { setBulk(null); setOutcome(done); }} onCancel={() => setBulk(null)} />}
     </div>
   );
@@ -182,14 +191,18 @@ function userBulkActions(offer: (action: UserAction, selected: ConsoleUser[], cl
   );
 }
 
-function userRowActions(act: (user: ConsoleUser, action: UserAction) => void) {
+// onDelete is set only while accountdelete is on (EXC-989).
+function userRowActions(act: (user: ConsoleUser, action: UserAction) => void, onDelete?: (user: ConsoleUser) => void) {
   return (user: ConsoleUser) => {
     if (user.role.startsWith('platform_')) return null;
     const suspended = user.status === 'suspended';
     return (
-      <Button size="sm" variant={suspended ? 'secondary' : 'danger'} onClick={() => act(user, suspended ? 'unsuspend' : 'suspend')}>
-        {suspended ? 'Unsuspend' : 'Suspend'}
-      </Button>
+      <div className="flex gap-2">
+        <Button size="sm" variant={suspended ? 'secondary' : 'danger'} onClick={() => act(user, suspended ? 'unsuspend' : 'suspend')}>
+          {suspended ? 'Unsuspend' : 'Suspend'}
+        </Button>
+        {onDelete && <Button size="sm" variant="danger" onClick={() => onDelete(user)}>Delete</Button>}
+      </div>
     );
   };
 }

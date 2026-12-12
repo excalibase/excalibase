@@ -15,6 +15,8 @@ export const api = axios.create({
   },
 });
 
+const ACCOUNT_DELETION_PAGES = ['/account/delete/scheduled', '/account/delete/cancel', '/account/delete/confirm'];
+
 // 401 → drop the cached profile and send the user to sign in. Clearing the
 // cookie is the server's job (logout, or the cookie's own expiry).
 api.interceptors.response.use(
@@ -28,7 +30,8 @@ api.interceptors.response.use(
       clearSqlEditorState();
       // /setup signs a sealed vault's admin in itself (EXC-579); /login would
       // bounce straight back there while the vault is sealed.
-      const signsInItself = ['/login', '/setup', '/oauth/complete'].includes(globalThis.location.pathname);
+      // The account-deletion pages (EXC-989) say themselves what to do next: a deletion has just ended the session.
+      const signsInItself = ['/login', '/setup', '/oauth/complete', ...ACCOUNT_DELETION_PAGES].includes(globalThis.location.pathname);
       if (!signsInItself) {
         globalThis.location.href = '/login';
       }

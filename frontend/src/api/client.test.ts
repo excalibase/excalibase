@@ -51,7 +51,7 @@ describe('Studio API client', () => {
 
   // EXC-14: a wrong second-step code after a provider sign-in answers 401 on /oauth/complete;
   // sending the person to /login would throw away the interim cookie and the page they are typing on.
-  test.each(['/login', '/setup', '/oauth/complete'])('a 401 on %s does not send the person to /login', async (page) => {
+  test.each(['/login', '/setup', '/oauth/complete', '/account/delete/scheduled', '/account/delete/cancel', '/account/delete/confirm'])('a 401 on %s does not send the person to /login', async (page) => {
     const real = window.location;
     const fake = { pathname: page, href: page };
     Object.defineProperty(window, 'location', { value: fake, writable: true, configurable: true });
