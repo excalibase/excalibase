@@ -47,6 +47,13 @@ type lockedChange struct {
 // share, so its delete waits too), the advisory locks of the actor and the
 // target in key order, then every owner row and the actor's and target's rows in user id order. A writer
 // of a member row takes the same advisory lock in a trigger, before it inserts.
+//
+// changeOrgMember (a role change or removal) takes the same advisory locks before its owner and member rows,
+// because the commit-time key check of 000188 takes the person's advisory lock again after the row is deleted.
+// A write that reaches org_members or iam_attachments outside the store takes the member row first, so
+// nothing it does at commit may take the advisory lock afterwards: a trigger that did would wait on a store
+// write holding the lock and waiting on that row. The mirror trigger therefore rewrites a person's mirror row
+// in place on a role change (000193), so the commit-time key check of 000188 does not run for it.
 func lockForChange(ctx context.Context, tx *sql.Tx, scope changeScope) (lockedChange, error) {
 	var locked lockedChange
 	if err := holdActor(ctx, tx, scope.actorID); err != nil {
