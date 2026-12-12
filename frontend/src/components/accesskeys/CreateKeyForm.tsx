@@ -53,7 +53,8 @@ export function CreateKeyForm({ nameRef, onCreated, onError }: {
     }
     onError(null);
     try {
-      const created = await createKey.mutateAsync({ name: trimmed, access, expiresIn, projectId, policyId });
+      // A policy that left the offered list (role or org change on refetch) is never sent.
+      const created = await createKey.mutateAsync({ name: trimmed, access, expiresIn, projectId, policyId: policy ? policyId : '' });
       const issued = toIssuedKey(created);
       createKey.reset();
       onCreated(issued);
