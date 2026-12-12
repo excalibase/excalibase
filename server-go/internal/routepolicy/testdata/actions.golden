@@ -57,11 +57,16 @@ PUT	/api/admin/tiers/{tier}	platform:ManageSetup	platform:manage_setup
 GET	/api/alerts/	monitoring:ListAlerts	any
 GET	/api/alerts/history	monitoring:ListAlerts	any
 GET	/api/alerts/project/{projectId}/	monitoring:GetAlerts	viewer
+DELETE	/api/auth/email-change	self:ChangeEmail	any
+GET	/api/auth/email-change	self:ChangeEmail	any
+POST	/api/auth/email-change	self:ChangeEmail	any
+POST	/api/auth/email-change/confirm	self:ChangeEmail	any
 GET	/api/auth/me	self:Get	any
 GET	/api/auth/mfa/	self:ManageMFA	any
 POST	/api/auth/mfa/disable	self:ManageMFA	any
 POST	/api/auth/mfa/enroll	self:ManageMFA	any
 POST	/api/auth/mfa/enroll/confirm	self:ManageMFA	any
+POST	/api/auth/password	self:ChangePassword	any
 GET	/api/auth/ssh-keys/	self:ListSSHKeys	any
 POST	/api/auth/ssh-keys/	self:AddSSHKey	any
 POST	/api/auth/ssh-keys/challenge	self:ChallengeSSHKey	any

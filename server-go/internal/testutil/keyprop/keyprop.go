@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
+	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
@@ -52,7 +53,7 @@ func Run(t *testing.T, w World, seed int64, steps int) {
 				ids = append(ids, id)
 			}
 		case op == 2 && len(ids) > 0:
-			if err := w.Store.RevokeAccessKey(context.Background(), ids[random.Intn(len(ids))], time.Now()); err != nil {
+			if err := w.Store.RevokeAccessKey(credgen.Unchecked(context.Background()), ids[random.Intn(len(ids))], time.Now()); err != nil {
 				t.Fatal(err)
 			}
 		default:
@@ -82,7 +83,7 @@ func newKey(t *testing.T, owner string, random *rand.Rand) *domain.AccessToken {
 func create(t *testing.T, w World, random *rand.Rand) string {
 	t.Helper()
 	row := newKey(t, w.Owner, random)
-	if err := w.Store.CreateAccessKeyCapped(context.Background(), row, domain.MaxActiveAccessKeys); err != nil {
+	if err := w.Store.CreateAccessKeyCapped(credgen.Unchecked(context.Background()), row, domain.MaxActiveAccessKeys); err != nil {
 		if !errors.Is(err, storage.ErrAccessKeyLimit) {
 			t.Fatalf("create: %v", err)
 		}
@@ -95,7 +96,7 @@ func rotate(t *testing.T, w World, random *rand.Rand, ids []string) string {
 	t.Helper()
 	fresh := newKey(t, w.Owner, random)
 	grace := graces[random.Intn(len(graces))]
-	_, err := w.Store.RotateAccessKey(context.Background(), ids[random.Intn(len(ids))], fresh, grace, domain.MaxActiveAccessKeys)
+	_, err := w.Store.RotateAccessKey(credgen.Unchecked(context.Background()), ids[random.Intn(len(ids))], fresh, grace, domain.MaxActiveAccessKeys)
 	switch {
 	case err == nil:
 		return fresh.KeyID

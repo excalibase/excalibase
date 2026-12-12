@@ -3,11 +3,13 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/iam/membership"
 	"github.com/excalibase/provisioning-poc/internal/storage"
@@ -141,12 +143,17 @@ func (s *Store) DeleteOrg(ctx context.Context, id string) error {
 
 // --- Org Members ---
 
+// AddOrgMember adds the member and records who added them, in one transaction.
 func (s *Store) AddOrgMember(ctx context.Context, m *domain.OrgMember) error {
 	now := time.Now().UTC()
-	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO org_members (org_id, user_id, role, created_at) VALUES ($1, $2, $3, $4)`,
-		m.OrgID, m.UserID, m.Role, now)
-	return err
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO org_members (org_id, user_id, role, created_at) VALUES ($1, $2, $3, $4)`,
+			m.OrgID, m.UserID, m.Role, now); err != nil {
+			return err
+		}
+		return recordGrant(ctx, tx, grantRecord{orgID: m.OrgID, userID: m.UserID, kind: grantOrgMember, by: m.AddedBy, at: now})
+	})
 }
 
 // RemoveOrgMember removes the membership. It refuses to remove the last
@@ -169,6 +176,18 @@ func (s *Store) UpdateOrgMemberRole(ctx context.Context, member storage.MemberCh
 	})
 }
 
+// recordRoleChange keeps what the member held before a role change; a removal grants nothing.
+func recordRoleChange(ctx context.Context, tx *sql.Tx, member storage.MemberChange, rowRole, newRole string) error {
+	if newRole == "" {
+		return nil
+	}
+	before, err := loadHeld(ctx, tx, member, rowRole)
+	if err != nil {
+		return err
+	}
+	return recordAccessChange(ctx, tx, member, before.access)
+}
+
 // changeOrgMember applies change to one membership with the org's owners and
 // the member locked in a fixed order, so two concurrent demotions cannot each
 // see the other owner and leave the org with none, and an owner demoted
@@ -187,6 +206,9 @@ func (s *Store) changeOrgMember(ctx context.Context, member storage.MemberChange
 	// The caller's row is not selected by id: only an owner may act on an
 	// owner, and every owner is already locked and read here.
 	if err := storage.MemberChangeRefusal(roles, member, newRole); err != nil {
+		return err
+	}
+	if err := recordRoleChange(ctx, tx, member, roles[member.UserID], newRole); err != nil {
 		return err
 	}
 	if err := change(tx); err != nil {
@@ -306,9 +328,10 @@ func (s *Store) AddProjectMember(ctx context.Context, m *domain.ProjectMember) e
 			return storage.ErrProjectMemberExists
 		}
 	}
+	now := time.Now().UTC()
 	_, err = tx.ExecContext(ctx,
 		`INSERT INTO project_members (project_id, org_id, user_id, role, created_at, container_id) VALUES ($1, $2, $3, $4, $5, $6)`,
-		m.ProjectID, m.OrgID, m.UserID, m.Role, time.Now().UTC(), containerID)
+		m.ProjectID, m.OrgID, m.UserID, m.Role, now, containerID)
 	var pqErr *pq.Error
 	if errors.As(err, &pqErr) {
 		switch string(pqErr.Code) {
@@ -321,6 +344,13 @@ func (s *Store) AddProjectMember(ctx context.Context, m *domain.ProjectMember) e
 	if err != nil {
 		return err
 	}
+	grant := grantRecord{orgID: m.OrgID, userID: m.UserID, kind: grantProjectMember, projectID: m.ProjectID, by: m.AddedBy, at: now}
+	if containerID.Valid {
+		grant.projectID = containerID.String
+	}
+	if err := recordGrant(ctx, tx, grant); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 
@@ -330,10 +360,37 @@ func (s *Store) RemoveProjectMember(ctx context.Context, projectID, userID strin
 	return err
 }
 
-func (s *Store) UpdateProjectMemberRole(ctx context.Context, projectID, userID, role string) error {
-	_, err := s.db.ExecContext(ctx,
-		`UPDATE project_members m SET role = $3 WHERE `+memberOfProject+` AND m.user_id = $2`, projectID, userID, role)
-	return err
+// The member's row of a project, its container's when the database has one; memberOfProject spelled out.
+const (
+	lockProjectMemberSQL = `SELECT m.org_id, COALESCE(m.container_id, m.project_id), m.role FROM project_members m
+		WHERE (m.container_id = (SELECT container_id FROM database_instances WHERE project_id = $1) OR (m.container_id IS NULL AND m.project_id = $1))
+		AND m.user_id = $2 FOR UPDATE`
+	setProjectRoleSQL = `UPDATE project_members m SET role = $3
+		WHERE (m.container_id = (SELECT container_id FROM database_instances WHERE project_id = $1) OR (m.container_id IS NULL AND m.project_id = $1))
+		AND m.user_id = $2`
+)
+
+// UpdateProjectMemberRole sets the member's project role and records the role before, by actorID.
+func (s *Store) UpdateProjectMemberRole(ctx context.Context, projectID, userID, role, actorID string) error {
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		var orgID, project, before string
+		err := tx.QueryRowContext(ctx,
+			lockProjectMemberSQL,
+			projectID, userID).Scan(&orgID, &project, &before)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx,
+			setProjectRoleSQL, projectID, userID, role); err != nil {
+			return err
+		}
+		previous, _ := json.Marshal(before) // a string always encodes
+		return recordGrant(ctx, tx, grantRecord{orgID: orgID, userID: userID, kind: grantProjectRole, projectID: project,
+			previous: previous, by: actorID, at: time.Now()})
+	})
 }
 
 func (s *Store) ListProjectMembers(ctx context.Context, projectID string) ([]*domain.ProjectMember, error) {
@@ -382,16 +439,23 @@ func (s *Store) GetProjectMember(ctx context.Context, projectID, userID string) 
 
 // RestorePendingInvite files a spent invite again, but never over one that
 // exists for the address: an admin's newer invite wins.
+// It keeps the time the invite was first sent, and is refused once the
+// inviter's credential generation moved on since the invite was accepted.
 func (s *Store) RestorePendingInvite(ctx context.Context, invite *domain.PendingInvite) error {
 	if invite.TokenHash == "" || invite.ExpiresAt == nil {
 		return errors.New("pending invite needs a token hash and an expiry")
 	}
-	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO pending_invites (org_id, email, role, invited_by, token_hash, expires_at)
-		 VALUES ($1, $2, $3, $4, $5, $6)
-		 ON CONFLICT (org_id, lower(email)) DO NOTHING`,
-		invite.OrgID, invite.Email, invite.Role, invite.InvitedBy, invite.TokenHash, invite.ExpiresAt.Time)
-	return err
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		if err := credgen.HoldAt(ctx, tx, invite.InvitedBy, invite.InviterGeneration); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx,
+			`INSERT INTO pending_invites (org_id, email, role, invited_by, token_hash, expires_at, created_at)
+			 VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7, NOW()))
+			 ON CONFLICT (org_id, lower(email)) DO NOTHING`,
+			invite.OrgID, invite.Email, invite.Role, invite.InvitedBy, invite.TokenHash, invite.ExpiresAt.Time, flexTimeOrNil(invite.CreatedAt))
+		return err
+	})
 }
 
 // CreatePendingInvite files the invite, replacing any earlier one for the same
@@ -400,15 +464,27 @@ func (s *Store) CreatePendingInvite(ctx context.Context, invite *domain.PendingI
 	if invite.TokenHash == "" || invite.ExpiresAt == nil {
 		return errors.New("pending invite needs a token hash and an expiry")
 	}
-	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO pending_invites (org_id, email, role, invited_by, token_hash, expires_at)
-		 VALUES ($1, $2, $3, $4, $5, $6)
-		 ON CONFLICT (org_id, lower(email)) DO UPDATE SET
-		   email = EXCLUDED.email, role = EXCLUDED.role, invited_by = EXCLUDED.invited_by,
-		   token_hash = EXCLUDED.token_hash, expires_at = EXCLUDED.expires_at,
-		   created_at = NOW()`,
-		invite.OrgID, invite.Email, invite.Role, invite.InvitedBy, invite.TokenHash, invite.ExpiresAt.Time)
-	return err
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		if err := credgen.Hold(ctx, tx, invite.InvitedBy); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx,
+			`INSERT INTO pending_invites (org_id, email, role, invited_by, token_hash, expires_at)
+			 VALUES ($1, $2, $3, $4, $5, $6)
+			 ON CONFLICT (org_id, lower(email)) DO UPDATE SET
+			   email = EXCLUDED.email, role = EXCLUDED.role, invited_by = EXCLUDED.invited_by,
+			   token_hash = EXCLUDED.token_hash, expires_at = EXCLUDED.expires_at,
+			   created_at = NOW()`,
+			invite.OrgID, invite.Email, invite.Role, invite.InvitedBy, invite.TokenHash, invite.ExpiresAt.Time)
+		return err
+	})
+}
+
+func flexTimeOrNil(at *domain.FlexTime) any {
+	if at == nil {
+		return nil
+	}
+	return at.Time.UTC()
 }
 
 // pendingInviteColumns is the select list its scanner reads, in order.
@@ -458,6 +534,9 @@ func (s *Store) AcceptPendingInvite(ctx context.Context, tokenHash, userID strin
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	if err := holdInviter(ctx, tx, tokenHash, now); err != nil {
+		return nil, err
+	}
 	inv, err := scanPendingInvite(tx.QueryRowContext(ctx,
 		acceptPendingInviteSQL,
 		tokenHash, now))
@@ -480,7 +559,42 @@ func (s *Store) AcceptPendingInvite(ctx context.Context, tokenHash, userID strin
 	if added, err := res.RowsAffected(); err != nil || added == 0 {
 		return nil, errors.Join(storage.ErrAlreadyOrgMember, err)
 	}
+	if err := recordInviteAcceptance(ctx, tx, inv, userID, now); err != nil {
+		return nil, err
+	}
 	return inv, tx.Commit()
+}
+
+// holdInviter share-locks the inviter's row before the invite is spent. An undo of the inviter's change of
+// address updates that row and then drops the invite, so the accept waits for the undo instead of holding
+// the invite the undo waits for; once the undo commits the invite is gone.
+func holdInviter(ctx context.Context, tx *sql.Tx, tokenHash string, now time.Time) error {
+	var inviter string
+	err := tx.QueryRowContext(ctx, `SELECT invited_by FROM pending_invites WHERE token_hash = $1 AND expires_at > $2`, tokenHash, now).Scan(&inviter)
+	if errors.Is(err, sql.ErrNoRows) {
+		return storage.ErrInviteInvalid
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `SELECT 1 FROM users WHERE id = $1 FOR SHARE`, inviter); err != nil {
+		return fmt.Errorf("hold the inviter: %w", err)
+	}
+	return nil
+}
+
+// recordInviteAcceptance records the membership as the inviter's grant at the time of the invite, so an
+// undo of the inviter's change of address removes it again, and reads the inviter's credential generation
+// for a restore.
+func recordInviteAcceptance(ctx context.Context, tx *sql.Tx, inv *domain.PendingInvite, userID string, now time.Time) error {
+	if err := tx.QueryRowContext(ctx, `SELECT credential_generation FROM users WHERE id = $1`, inv.InvitedBy).Scan(&inv.InviterGeneration); err != nil {
+		return fmt.Errorf("read the inviter: %w", err)
+	}
+	invitedAt := now
+	if inv.CreatedAt != nil {
+		invitedAt = inv.CreatedAt.Time
+	}
+	return recordGrant(ctx, tx, grantRecord{orgID: inv.OrgID, userID: userID, kind: grantOrgMember, by: inv.InvitedBy, at: invitedAt})
 }
 
 // refuseHolderOfAttachments stops an invite from turning someone who already holds attachments in the org into a

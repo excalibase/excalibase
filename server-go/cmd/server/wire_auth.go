@@ -59,6 +59,25 @@ func wireAuthOAuth(cfg config.AppConfig, sqlStore storage.PlatformStore, vc vaul
 }
 
 // newSignupGuard refuses throwaway mail and floods of sign-ups from one network (EXC-755).
+// newStudioAuthHandlers builds Studio sign-in and its second step, which need each other.
+func newStudioAuthHandlers(cfg config.AppConfig, store storage.InstanceStore, sqlStore storage.PlatformStore, vc vaultclient.VaultClient,
+	rateCounter ratelimit.Counter, emailVerifier *handler.EmailVerifier) (*handler.AuthHandler, *handler.StudioMFAHandler) {
+	authHandler := handler.NewAuthHandler(sqlStore, sqlStore)
+	authHandler.SetAccountFailureCap(cfg.LoginAccountFailureCap)
+	authHandler.SetOrgStore(sqlStore)
+	authHandler.SetOrgGuard(newOrgGuard(cfg.ProvisioningReplicas, store, sqlStore))
+	authHandler.SetAuditLog(sqlStore)
+	studioMFAHandler := handler.NewStudioMFAHandler(sqlStore, vc, authHandler)
+	authHandler.SetStudioMFA(studioMFAHandler)
+	authHandler.SetRateCounter(rateCounter)
+	authHandler.SetSignupGuard(newSignupGuard(cfg, rateCounter))
+	authHandler.SetInstanceStore(store)
+	authHandler.SetInviteOnly(cfg.RegistrationMode == "invite")
+	authHandler.SetSetupTokenStore(sqlStore)
+	authHandler.SetEmailVerifier(emailVerifier)
+	return authHandler, studioMFAHandler
+}
+
 func newSignupGuard(cfg config.AppConfig, counter ratelimit.Counter) *abuse.SignupGuard {
 	return abuse.NewSignupGuard(abuse.NewEmailPolicy(nil), counter, cfg.SignupsPerHour)
 }

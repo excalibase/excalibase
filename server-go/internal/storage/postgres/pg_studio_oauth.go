@@ -6,6 +6,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
@@ -37,7 +38,7 @@ func (s *Store) ConsumeOAuthState(ctx context.Context, stateHash string, now tim
 	return &state, nil
 }
 
-const findUserByIdentitySQL = `SELECT u.id, u.username, u.email, u.password_hash, u.role, u.active, u.kind, u.email_verified_at, u.created_at, u.updated_at FROM users u JOIN studio_identities i ON i.user_id = u.id
+const findUserByIdentitySQL = `SELECT u.id, u.username, u.email, u.password_hash, u.role, u.active, u.kind, u.email_verified_at, u.created_at, u.updated_at, u.credential_generation FROM users u JOIN studio_identities i ON i.user_id = u.id
 		 WHERE i.provider = $1 AND i.subject = $2`
 
 func (s *Store) FindUserByIdentity(ctx context.Context, provider, subject string) (*domain.User, error) {
@@ -54,6 +55,9 @@ func (s *Store) LinkStudioIdentity(ctx context.Context, provider, subject, userI
 	// reads them, and is claimed by it, or after the grant, and claims itself below.
 	// It is taken even with credits off: a link is rare and brief, and a flag check here would race the flag.
 	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1, 0)`, creditGrantLockSpace); err != nil {
+		return err
+	}
+	if err := credgen.Hold(ctx, tx, userID); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx,

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/excalibase/provisioning-poc/internal/testutil"
@@ -15,7 +16,7 @@ import (
 
 func seedAcceptableInvite(t *testing.T, store *Store, inviter, hash string, expires time.Time) {
 	t.Helper()
-	if err := store.CreatePendingInvite(context.Background(), &domain.PendingInvite{
+	if err := store.CreatePendingInvite(credgen.Unchecked(context.Background()), &domain.PendingInvite{
 		OrgID: testOrgInv, Email: testNewGuyEmail, Role: "developer", InvitedBy: inviter,
 		TokenHash: hash, ExpiresAt: &domain.FlexTime{Time: expires},
 	}); err != nil {
@@ -25,7 +26,7 @@ func seedAcceptableInvite(t *testing.T, store *Store, inviter, hash string, expi
 
 func addInvitee(t *testing.T, store *Store, id string) {
 	t.Helper()
-	if err := store.CreateUser(context.Background(), &domain.User{
+	if err := store.CreateUser(credgen.Unchecked(context.Background()), &domain.User{
 		ID: id, Username: testutil.FixtureToken(id), Email: id + "@test.com",
 		PasswordHash: testutil.FixturePasswordHash(), Role: "user", Active: true,
 	}); err != nil {
@@ -35,7 +36,7 @@ func addInvitee(t *testing.T, store *Store, id string) {
 
 func TestAcceptPendingInviteJoinsOnce(t *testing.T) {
 	store, inviter := setupOrgTest(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	store.CreateOrg(ctx, &domain.Org{ID: testOrgInv, Name: "Invites", Slug: "invites", Tier: domain.Free, OwnerID: inviter})
 	addInvitee(t, store, "invitee-1")
 	addInvitee(t, store, "invitee-2")
@@ -59,7 +60,7 @@ func TestAcceptPendingInviteJoinsOnce(t *testing.T) {
 
 func TestAcceptPendingInviteRefusesAnExpiredInvite(t *testing.T) {
 	store, inviter := setupOrgTest(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	store.CreateOrg(ctx, &domain.Org{ID: testOrgInv, Name: "Invites", Slug: "invites", Tier: domain.Free, OwnerID: inviter})
 	addInvitee(t, store, "invitee-1")
 	seedAcceptableInvite(t, store, inviter, "hash-old", time.Now().Add(-time.Minute))
@@ -74,9 +75,9 @@ func TestAcceptPendingInviteRefusesAnExpiredInvite(t *testing.T) {
 
 func TestAcceptPendingInviteLeavesTheInviteForAnExistingMember(t *testing.T) {
 	store, inviter := setupOrgTest(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	store.CreateOrg(ctx, &domain.Org{ID: testOrgInv, Name: "Invites", Slug: "invites", Tier: domain.Free, OwnerID: inviter})
-	store.AddOrgMember(ctx, &domain.OrgMember{OrgID: testOrgInv, UserID: inviter, Role: "owner"})
+	store.AddOrgMember(ctx, &domain.OrgMember{OrgID: testOrgInv, UserID: inviter, Role: "owner", AddedBy: inviter})
 	seedAcceptableInvite(t, store, inviter, "hash-m", time.Now().Add(time.Hour))
 
 	if _, err := store.AcceptPendingInvite(ctx, "hash-m", inviter, time.Now()); !errors.Is(err, storage.ErrAlreadyOrgMember) {
@@ -93,7 +94,7 @@ func TestAcceptPendingInviteLeavesTheInviteForAnExistingMember(t *testing.T) {
 func TestAcceptPendingInviteFailsOnAClosedStore(t *testing.T) {
 	store, _ := setupOrgTest(t)
 	store.DB().Close()
-	if _, err := store.AcceptPendingInvite(context.Background(), "h", "u", time.Now()); err == nil || errors.Is(err, storage.ErrInviteInvalid) {
+	if _, err := store.AcceptPendingInvite(credgen.Unchecked(context.Background()), "h", "u", time.Now()); err == nil || errors.Is(err, storage.ErrInviteInvalid) {
 		t.Fatalf("a store that cannot answer must fail, not read as an invalid invite: %v", err)
 	}
 }
@@ -112,7 +113,7 @@ func TestPendingInviteTokenIsRequired(t *testing.T) {
 
 func TestRestorePendingInviteBringsBackASpentInvite(t *testing.T) {
 	store, inviter := setupOrgTest(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	store.CreateOrg(ctx, &domain.Org{ID: testOrgInv, Name: "Invites", Slug: "invites", Tier: domain.Free, OwnerID: inviter})
 	addInvitee(t, store, "invitee-1")
 	seedAcceptableInvite(t, store, inviter, "hash-r", time.Now().Add(time.Hour))
@@ -132,7 +133,7 @@ func TestRestorePendingInviteBringsBackASpentInvite(t *testing.T) {
 // An admin who invited the address again while the sign-up was in flight keeps their invite.
 func TestRestorePendingInviteNeverOverwritesANewerInvite(t *testing.T) {
 	store, inviter := setupOrgTest(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	store.CreateOrg(ctx, &domain.Org{ID: testOrgInv, Name: "Invites", Slug: "invites", Tier: domain.Free, OwnerID: inviter})
 	addInvitee(t, store, "invitee-1")
 	seedAcceptableInvite(t, store, inviter, "hash-old", time.Now().Add(time.Hour))

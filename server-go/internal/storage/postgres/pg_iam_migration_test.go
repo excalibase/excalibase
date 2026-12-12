@@ -36,12 +36,11 @@ func TestIAMMigrationUpDownUp(t *testing.T) {
 		t.Fatalf("after down: %d tables, %d triggers left", tables, triggers)
 	}
 	addInvitee(t, store, "u-cycle")
-	if err := store.AddOrgMember(ctx, &domain.OrgMember{OrgID: "org-cycle", UserID: "u-cycle", Role: domain.OrgRoleAdmin}); err != nil {
-		t.Fatalf("a member write after down: %v", err)
-	}
+	// The down walked past the service account and member grant tables too, so the add and the role change are
+	// the statements the previous release ran; this release's writes also record grants and revoke service
+	// account keys, and need those tables.
+	mustExec(t, store, insertMemberSQL, "org-cycle", "u-cycle", domain.OrgRoleAdmin)
 	change := storage.MemberChange{OrgID: "org-cycle", ActorID: owner, UserID: "u-cycle"}
-	// The down walked past the service account tables too, so the role change is the statement the previous
-	// release ran; this release's UpdateOrgMemberRole also revokes service account keys and needs those tables.
 	mustExec(t, store, `UPDATE org_members SET role = $1 WHERE org_id = $2 AND user_id = $3`, domain.OrgRoleViewer, "org-cycle", "u-cycle")
 	if err := store.migrateTo(iamMigration); err != nil {
 		t.Fatalf("up again: %v", err)

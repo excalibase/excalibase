@@ -21,7 +21,7 @@ func TestConcurrentOwnerDemotionsKeepAnOwner(t *testing.T) {
 		t.Fatalf("create: %v", err)
 	}
 	addInvitee(t, store, "bob")
-	if err := store.AddOrgMember(ctx, &domain.OrgMember{OrgID: "org-a", UserID: "bob", Role: domain.OrgRoleOwner}); err != nil {
+	if err := store.AddOrgMember(ctx, &domain.OrgMember{OrgID: "org-a", UserID: "bob", Role: domain.OrgRoleOwner, AddedBy: "bob"}); err != nil {
 		t.Fatalf("second owner: %v", err)
 	}
 
@@ -60,7 +60,7 @@ func TestChangeOrgMemberRefusesANonOwnerActingOnAnOwner(t *testing.T) {
 	}
 	for id, role := range map[string]string{"bob": domain.OrgRoleOwner, "carol": domain.OrgRoleAdmin} {
 		addInvitee(t, store, id)
-		if err := store.AddOrgMember(ctx, &domain.OrgMember{OrgID: "org-a", UserID: id, Role: role}); err != nil {
+		if err := store.AddOrgMember(ctx, &domain.OrgMember{OrgID: "org-a", UserID: id, Role: role, AddedBy: id}); err != nil {
 			t.Fatalf("add %s: %v", id, err)
 		}
 	}
@@ -97,7 +97,7 @@ func TestOwnerBeingDemotedWaitsAndIsThenRefusedOnAnotherOwner(t *testing.T) {
 	}
 	for _, id := range []string{"bob", "carol"} {
 		addInvitee(t, store, id)
-		if err := store.AddOrgMember(ctx, &domain.OrgMember{OrgID: "org-a", UserID: id, Role: domain.OrgRoleOwner}); err != nil {
+		if err := store.AddOrgMember(ctx, &domain.OrgMember{OrgID: "org-a", UserID: id, Role: domain.OrgRoleOwner, AddedBy: id}); err != nil {
 			t.Fatalf("add %s: %v", id, err)
 		}
 	}
@@ -175,7 +175,7 @@ func TestAddProjectMemberReportsDuplicatesAndUnknownUsers(t *testing.T) {
 	if err := store.Create(instanceRow("p1", "org-a")); err != nil {
 		t.Fatalf("create project: %v", err)
 	}
-	member := &domain.ProjectMember{ProjectID: "p1", OrgID: "org-a", UserID: alice, Role: domain.ProjectRoleViewer}
+	member := &domain.ProjectMember{ProjectID: "p1", OrgID: "org-a", UserID: alice, Role: domain.ProjectRoleViewer, AddedBy: alice}
 	if err := store.AddProjectMember(ctx, member); err != nil {
 		t.Fatalf("first: %v", err)
 	}

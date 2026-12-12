@@ -3,7 +3,6 @@
 package postgres
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
@@ -33,7 +32,7 @@ const (
 
 func testStore(t *testing.T) *Store {
 	t.Helper()
-	ctx := context.Background()
+	ctx := uncheckedCtx()
 
 	containerPwd := testutil.FixturePassword("pg-container")
 	if err := imagepull.EnsureLocal(ctx, testimages.Postgres16Alpine); err != nil {
@@ -262,7 +261,7 @@ func TestInstancePersistsDisplayNameAndRollbackFields(t *testing.T) {
 
 func TestUserCreateAndFind(t *testing.T) {
 	store := testStore(t)
-	ctx := context.Background()
+	ctx := uncheckedCtx()
 
 	user := &domain.User{
 		ID: "u1", Username: "admin", Email: "admin@test.com",
@@ -297,7 +296,7 @@ func TestUserCreateAndFind(t *testing.T) {
 
 func TestUserFindAll(t *testing.T) {
 	store := testStore(t)
-	ctx := context.Background()
+	ctx := uncheckedCtx()
 
 	store.CreateUser(ctx, &domain.User{ID: "u1", Username: "a", Email: "a@t.com", Role: "admin", Active: true})
 	store.CreateUser(ctx, &domain.User{ID: "u2", Username: "b", Email: "b@t.com", Role: "viewer", Active: true})
@@ -310,7 +309,7 @@ func TestUserFindAll(t *testing.T) {
 
 func TestHasHumanUserIgnoresServicePrincipals(t *testing.T) {
 	store := testStore(t)
-	ctx := context.Background()
+	ctx := uncheckedCtx()
 	has := func() bool {
 		t.Helper()
 		got, err := store.HasHumanUser(ctx)
@@ -338,7 +337,7 @@ func TestHasHumanUserIgnoresServicePrincipals(t *testing.T) {
 
 func TestUserDelete(t *testing.T) {
 	store := testStore(t)
-	ctx := context.Background()
+	ctx := uncheckedCtx()
 
 	store.CreateUser(ctx, &domain.User{ID: "del", Username: "del", Email: "d@t.com", Role: "viewer", Active: true})
 	store.DeleteUser(ctx, "del")
@@ -351,7 +350,7 @@ func TestUserDelete(t *testing.T) {
 
 func TestUpdateUserPassword(t *testing.T) {
 	store := testStore(t)
-	ctx := context.Background()
+	ctx := uncheckedCtx()
 
 	pwUser := testutil.FixtureToken("pwuser")
 	user := &domain.User{
@@ -378,7 +377,7 @@ func TestUpdateUserPassword(t *testing.T) {
 
 func TestFindUserByIDNotFound(t *testing.T) {
 	store := testStore(t)
-	ctx := context.Background()
+	ctx := uncheckedCtx()
 
 	got, err := store.FindUserByID(ctx, "nonexistent-id")
 	if err != nil {
@@ -393,7 +392,7 @@ func TestFindUserByIDNotFound(t *testing.T) {
 
 func TestTokenCreateAndFind(t *testing.T) {
 	store := testStore(t)
-	ctx := context.Background()
+	ctx := uncheckedCtx()
 
 	store.CreateUser(ctx, &domain.User{ID: "tu1", Username: testutil.FixtureToken("tokenuser"), Email: "t@t.com", Role: "admin", Active: true})
 
@@ -421,7 +420,7 @@ func TestTokenCreateAndFind(t *testing.T) {
 
 func TestTokenListByUser(t *testing.T) {
 	store := testStore(t)
-	ctx := context.Background()
+	ctx := uncheckedCtx()
 
 	store.CreateUser(ctx, &domain.User{ID: "lu1", Username: testutil.FixtureToken("listuser"), Email: "l@t.com", Role: "admin", Active: true})
 	store.CreateToken(ctx, &domain.AccessToken{TokenHash: "h1", TokenPrefix: "p1__________", UserID: "lu1", Name: "T1"})
@@ -438,7 +437,7 @@ func TestTokenListByUser(t *testing.T) {
 
 func TestTokenDelete(t *testing.T) {
 	store := testStore(t)
-	ctx := context.Background()
+	ctx := uncheckedCtx()
 
 	store.CreateUser(ctx, &domain.User{ID: "du1", Username: testutil.FixtureToken("deluser"), Email: "d@t.com", Role: "admin", Active: true})
 	store.CreateToken(ctx, &domain.AccessToken{TokenHash: testDelHash, TokenPrefix: "delhash12345", UserID: "du1", Name: "Del"})
@@ -455,7 +454,7 @@ func TestTokenDelete(t *testing.T) {
 
 func TestTokenExpiryRoundTrip(t *testing.T) {
 	store := testStore(t)
-	ctx := context.Background()
+	ctx := uncheckedCtx()
 	store.CreateUser(ctx, &domain.User{ID: "eu1", Username: testutil.FixtureToken("expuser"), Email: "e@t.com", Role: "admin", Active: true})
 
 	expires := time.Now().Add(24 * time.Hour).UTC().Truncate(time.Microsecond)
@@ -474,7 +473,7 @@ func TestTokenExpiryRoundTrip(t *testing.T) {
 
 func TestTokenUpdateExpiry(t *testing.T) {
 	store := testStore(t)
-	ctx := context.Background()
+	ctx := uncheckedCtx()
 	store.CreateUser(ctx, &domain.User{ID: "ue1", Username: testutil.FixtureToken("updexp"), Email: "u@t.com", Role: "admin", Active: true})
 	store.CreateToken(ctx, &domain.AccessToken{TokenHash: "upd-h", TokenPrefix: "upd_________", UserID: "ue1", Name: "U"})
 
@@ -496,7 +495,7 @@ func TestTokenUpdateExpiry(t *testing.T) {
 
 func TestTokenTouchLastUsed(t *testing.T) {
 	store := testStore(t)
-	ctx := context.Background()
+	ctx := uncheckedCtx()
 	store.CreateUser(ctx, &domain.User{ID: "lu2", Username: testutil.FixtureToken("lastused"), Email: "lu@t.com", Role: "admin", Active: true})
 	store.CreateToken(ctx, &domain.AccessToken{TokenHash: "touch-h", TokenPrefix: "tch_________", UserID: "lu2", Name: "T"})
 
@@ -514,7 +513,7 @@ func TestTokenTouchLastUsed(t *testing.T) {
 // insert the replacement, then shorten the old token to the grace window.
 func TestTokenRotationFlow(t *testing.T) {
 	store := testStore(t)
-	ctx := context.Background()
+	ctx := uncheckedCtx()
 	store.CreateUser(ctx, &domain.User{ID: "ru1", Username: testutil.FixtureToken("rotuser"), Email: "r@t.com", Role: "admin", Active: true})
 	created := time.Now().UTC().Truncate(time.Microsecond)
 	oldExpiry := created.Add(30 * 24 * time.Hour)
@@ -548,7 +547,7 @@ func TestTokenRotationFlow(t *testing.T) {
 
 func TestMetricsAppendAndHistory(t *testing.T) {
 	store := testStore(t)
-	ctx := context.Background()
+	ctx := uncheckedCtx()
 
 	store.Create(&domain.DatabaseInstance{ProjectID: "m-db", Status: "ACTIVE"})
 
@@ -572,7 +571,7 @@ func TestMetricsAppendAndHistory(t *testing.T) {
 // A week of samples a minute apart is kept whole; only rows past the cutoff go.
 func TestMetricsKeepEverySampleUntilPruned(t *testing.T) {
 	store := testStore(t)
-	ctx := context.Background()
+	ctx := uncheckedCtx()
 	start := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
 	cpu, memoryMB := 12.5, int64(205)
 	for minute := 0; minute < 150; minute++ {
@@ -606,7 +605,7 @@ func TestMetricsKeepEverySampleUntilPruned(t *testing.T) {
 
 func TestAlertSaveAndQuery(t *testing.T) {
 	store := testStore(t)
-	ctx := context.Background()
+	ctx := uncheckedCtx()
 
 	now := &domain.FlexTime{Time: time.Now()}
 	store.SaveAlert(ctx, &domain.Alert{
@@ -634,7 +633,7 @@ func TestAlertSaveAndQuery(t *testing.T) {
 
 func TestAuditLog(t *testing.T) {
 	store := testStore(t)
-	ctx := context.Background()
+	ctx := uncheckedCtx()
 
 	now := time.Now()
 	store.LogAudit(ctx, &domain.AuditEntry{
@@ -653,7 +652,7 @@ func TestAuditLog(t *testing.T) {
 
 func TestAuditLogKeepsProjectTokenAndDoor(t *testing.T) {
 	store := testStore(t)
-	ctx := context.Background()
+	ctx := uncheckedCtx()
 
 	if err := store.LogAudit(ctx, &domain.AuditEntry{
 		UserID: "u1", Action: "mcp.tool_call", Resource: "mcp_tool", ResourceID: "list_tables",
@@ -674,7 +673,7 @@ func TestAuditLogKeepsProjectTokenAndDoor(t *testing.T) {
 
 func TestQueryProjectAuditListsOneProjectsCallsThroughOneDoor(t *testing.T) {
 	store := testStore(t)
-	ctx := context.Background()
+	ctx := uncheckedCtx()
 	base := time.Now().Add(-time.Hour)
 	for i, entry := range []domain.AuditEntry{
 		{ResourceID: "list_tables", ProjectID: "proj-a", TokenHash: "hash-1", Via: domain.AuditViaMCP},
@@ -714,7 +713,7 @@ func TestQueryProjectAuditListsOneProjectsCallsThroughOneDoor(t *testing.T) {
 func setupOrgTest(t *testing.T) (*Store, string) {
 	t.Helper()
 	store := testStore(t)
-	ctx := context.Background()
+	ctx := uncheckedCtx()
 
 	store.CreateUser(ctx, &domain.User{
 		ID: testUser1, Username: testutil.FixtureToken("alice"), Email: "alice@test.com",
@@ -725,7 +724,7 @@ func setupOrgTest(t *testing.T) (*Store, string) {
 
 func TestCreateAndFindOrg(t *testing.T) {
 	store, userID := setupOrgTest(t)
-	ctx := context.Background()
+	ctx := uncheckedCtx()
 
 	org := &domain.Org{
 		ID: "org-1", Name: "Alice Corp", Slug: testAliceCorp,
@@ -757,12 +756,12 @@ func TestCreateAndFindOrg(t *testing.T) {
 
 func TestFindOrgsByUser(t *testing.T) {
 	store, userID := setupOrgTest(t)
-	ctx := context.Background()
+	ctx := uncheckedCtx()
 
 	store.CreateOrg(ctx, &domain.Org{ID: "org-a", Name: "Org A", Slug: "org-a", Tier: domain.Free, OwnerID: userID})
 	store.CreateOrg(ctx, &domain.Org{ID: "org-b", Name: "Org B", Slug: "org-b", Tier: domain.Free, OwnerID: userID})
-	store.AddOrgMember(ctx, &domain.OrgMember{OrgID: "org-a", UserID: userID, Role: domain.OrgRoleOwner})
-	store.AddOrgMember(ctx, &domain.OrgMember{OrgID: "org-b", UserID: userID, Role: domain.OrgRoleDeveloper})
+	store.AddOrgMember(ctx, &domain.OrgMember{OrgID: "org-a", UserID: userID, Role: domain.OrgRoleOwner, AddedBy: userID})
+	store.AddOrgMember(ctx, &domain.OrgMember{OrgID: "org-b", UserID: userID, Role: domain.OrgRoleDeveloper, AddedBy: userID})
 
 	orgs, err := store.FindOrgsByUser(ctx, userID)
 	if err != nil {
@@ -784,7 +783,7 @@ func TestFindOrgsByUser(t *testing.T) {
 
 func TestOrgMemberCRUD(t *testing.T) {
 	store, userID := setupOrgTest(t)
-	ctx := context.Background()
+	ctx := uncheckedCtx()
 
 	bobID := testutil.FixtureToken("bob-id")
 	store.CreateUser(ctx, &domain.User{
@@ -793,9 +792,9 @@ func TestOrgMemberCRUD(t *testing.T) {
 	})
 
 	store.CreateOrg(ctx, &domain.Org{ID: "org-m", Name: "Members", Slug: "members", Tier: domain.Free, OwnerID: userID})
-	store.AddOrgMember(ctx, &domain.OrgMember{OrgID: "org-m", UserID: userID, Role: domain.OrgRoleOwner})
+	store.AddOrgMember(ctx, &domain.OrgMember{OrgID: "org-m", UserID: userID, Role: domain.OrgRoleOwner, AddedBy: userID})
 
-	if err := store.AddOrgMember(ctx, &domain.OrgMember{OrgID: "org-m", UserID: bobID, Role: domain.OrgRoleDeveloper}); err != nil {
+	if err := store.AddOrgMember(ctx, &domain.OrgMember{OrgID: "org-m", UserID: bobID, Role: domain.OrgRoleDeveloper, AddedBy: bobID}); err != nil {
 		t.Fatalf("AddOrgMember: %v", err)
 	}
 
@@ -833,7 +832,7 @@ func TestOrgMemberCRUD(t *testing.T) {
 
 func TestProjectMemberCRUD(t *testing.T) {
 	store, userID := setupOrgTest(t)
-	ctx := context.Background()
+	ctx := uncheckedCtx()
 
 	charlieID := testutil.FixtureToken("charlie-id")
 	charlieUser := testutil.FixtureToken("charlie")
@@ -848,7 +847,7 @@ func TestProjectMemberCRUD(t *testing.T) {
 		t.Fatalf("create the project the member joins: %v", err)
 	}
 	if err := store.AddProjectMember(ctx, &domain.ProjectMember{
-		ProjectID: testMyProject, OrgID: "org-p", UserID: charlieID, Role: domain.ProjectRoleEditor,
+		ProjectID: testMyProject, OrgID: "org-p", UserID: charlieID, Role: domain.ProjectRoleEditor, AddedBy: charlieID,
 	}); err != nil {
 		t.Fatalf("AddProjectMember: %v", err)
 	}
@@ -869,7 +868,7 @@ func TestProjectMemberCRUD(t *testing.T) {
 		t.Errorf("username: got %q", m.Username)
 	}
 
-	store.UpdateProjectMemberRole(ctx, testMyProject, charlieID, domain.ProjectRoleViewer)
+	store.UpdateProjectMemberRole(ctx, testMyProject, charlieID, domain.ProjectRoleViewer, userID)
 	m2, _ := store.GetProjectMember(ctx, testMyProject, charlieID)
 	if m2.Role != domain.ProjectRoleViewer {
 		t.Errorf("updated role: got %q", m2.Role)
@@ -884,7 +883,7 @@ func TestProjectMemberCRUD(t *testing.T) {
 
 func TestPendingInvites(t *testing.T) {
 	store, userID := setupOrgTest(t)
-	ctx := context.Background()
+	ctx := uncheckedCtx()
 
 	store.CreateOrg(ctx, &domain.Org{ID: testOrgInv, Name: "Invites", Slug: "invites", Tier: domain.Free, OwnerID: userID})
 
@@ -925,7 +924,7 @@ func TestPendingInvites(t *testing.T) {
 
 func TestDuplicateOrgSlug(t *testing.T) {
 	store, userID := setupOrgTest(t)
-	ctx := context.Background()
+	ctx := uncheckedCtx()
 
 	store.CreateOrg(ctx, &domain.Org{ID: "org-1", Name: "First", Slug: "same-slug", Tier: domain.Free, OwnerID: userID})
 	err := store.CreateOrg(ctx, &domain.Org{ID: "org-2", Name: "Second", Slug: "same-slug", Tier: domain.Free, OwnerID: userID})
@@ -965,7 +964,7 @@ func TestFindByOwnerEmpty(t *testing.T) {
 // survive the store, otherwise RequireProjectAccess cannot enforce them.
 func TestTokenProjectBindingRoundTrip(t *testing.T) {
 	store := testStore(t)
-	ctx := context.Background()
+	ctx := uncheckedCtx()
 
 	store.CreateUser(ctx, &domain.User{ID: "bu1", Username: testutil.FixtureToken("bounduser"), Email: "b@t.com", Role: "user", Active: true})
 	tok := &domain.AccessToken{

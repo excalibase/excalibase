@@ -547,6 +547,7 @@ type handlerDeps struct {
 	s3KeysHandler    *handler.S3KeysHandler
 	s3GatewayHandler *handler.S3GatewayHandler
 	sshKeysHandler   *handler.SSHKeysHandler
+	studioAccount    studioAccountMount
 	sshBastion       sshBastionParts
 	// documentsHandler is Studio's DocumentDB document browser; nil without
 	// Kubernetes, which is where DocumentDB projects run.
@@ -890,19 +891,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	planChanged := onPlanChange(appDeploySvc)
 	tierHandler.SetPlanChangeHook(planChanged)
 
-	authHandler := handler.NewAuthHandler(sqlStore, sqlStore)
-	authHandler.SetAccountFailureCap(cfg.LoginAccountFailureCap)
-	authHandler.SetOrgStore(sqlStore)
-	authHandler.SetOrgGuard(newOrgGuard(cfg.ProvisioningReplicas, store, sqlStore))
-	authHandler.SetAuditLog(sqlStore)
-	studioMFAHandler := handler.NewStudioMFAHandler(sqlStore, vc, authHandler)
-	authHandler.SetStudioMFA(studioMFAHandler)
-	authHandler.SetRateCounter(rateCounter)
-	authHandler.SetSignupGuard(newSignupGuard(cfg, rateCounter))
-	authHandler.SetInstanceStore(store)
-	authHandler.SetInviteOnly(cfg.RegistrationMode == "invite")
-	authHandler.SetSetupTokenStore(sqlStore)
-	authHandler.SetEmailVerifier(emailVerifier)
+	authHandler, studioMFAHandler := newStudioAuthHandlers(cfg, store, sqlStore, vc, rateCounter, emailVerifier)
 	creditsService := buildCreditsService(cfg, sqlStore)
 	wireCreditSignup(cfg, creditsService, authHandler, emailVerifier)
 	if cfg.IsCloud() {
@@ -1027,7 +1016,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		replicaHandler:        handler.NewReplicaHandler(a.provSvc, sqlStore),
 		dbAllowListHandler:    newDBAllowListHandler(sqlStore),
 		dbBansHandler:         newDBBansHandler(sqlStore),
-		sdkKeysHandler:        handler.NewSDKKeysHandler(buildSDKKeyManager(cfg, vc), store, sqlStore, sqlStore),
+		sdkKeysHandler:        handler.NewSDKKeysHandler(buildSDKKeyManager(cfg, vc), store, sqlStore, sqlStore, sqlStore),
 		aiActivityHandler:     newAIActivityHandler(sqlStore),
 		endUsersHandler:       handler.NewEndUsersHandler(buildEndUserManager(cfg, vc), store, sqlStore, sqlStore),
 		metricsHandler:        handler.NewMetricsHandler(metricsSvc),
@@ -1047,6 +1036,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		s3KeysHandler:         wireS3Keys(cfg, s3KeyService, sqlStore, provSvc),
 		s3GatewayHandler:      newS3GatewayHandler(s3KeyService, storageSvc, storageHandler),
 		sshKeysHandler:        newSSHKeysHandler(cfg, sqlStore, studioMFAHandler, emailSender, rateCounter),
+		studioAccount:         newStudioAccount(cfg, sqlStore, authHandler, studioMFAHandler, emailSender, rateCounter, buildSDKKeyManager(cfg, vc)),
 		sshBastion:            newSSHBastion(cfg, sqlStore, store, rateCounter),
 		documentsHandler:      buildDocumentBrowser(k8sClient, a.dockerClient, vc, store),
 		adminHandler:          adminHandler,

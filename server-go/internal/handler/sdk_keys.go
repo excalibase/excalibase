@@ -14,6 +14,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/authz"
+	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/sdkkeys"
 )
@@ -32,6 +33,12 @@ type SDKKeyManager interface {
 	Revoke(ctx context.Context, orgSlug, projectID string, keyID int64) error
 }
 
+// SDKKeyLedger keeps who made each SDK key, which excalibase-auth does not, so an
+// undo of a change of address can revoke the keys the account made (EXC-988).
+type SDKKeyLedger interface {
+	RecordSDKKeyMade(ctx context.Context, made domain.SDKKeyMade) error
+}
+
 // OrgFinder resolves an organisation row by id.
 type OrgFinder interface {
 	FindOrgByID(ctx context.Context, id string) (*domain.Org, error)
@@ -45,10 +52,11 @@ type SDKKeysHandler struct {
 	instances ProjectFinder
 	orgs      OrgFinder
 	audit     auditWriter
+	ledger    SDKKeyLedger
 }
 
-func NewSDKKeysHandler(keys SDKKeyManager, instances ProjectFinder, orgs OrgFinder, audit auditWriter) *SDKKeysHandler {
-	return &SDKKeysHandler{keys: keys, instances: instances, orgs: orgs, audit: audit}
+func NewSDKKeysHandler(keys SDKKeyManager, instances ProjectFinder, orgs OrgFinder, audit auditWriter, ledger SDKKeyLedger) *SDKKeysHandler {
+	return &SDKKeysHandler{keys: keys, instances: instances, orgs: orgs, audit: audit, ledger: ledger}
 }
 
 func (h *SDKKeysHandler) Routes(r chi.Router) {
@@ -97,6 +105,9 @@ func (h *SDKKeysHandler) Create(w http.ResponseWriter, r *http.Request) {
 		writeSDKKeyError(w, err)
 		return
 	}
+	if !h.recordMaker(w, r, orgSlug, projectID, created.ID) {
+		return
+	}
 	h.record(r, auditActionSDKKeyCreate, projectID, map[string]any{
 		"keyId": created.ID, "keyType": created.KeyType, "keyPrefix": created.KeyPrefix,
 	})
@@ -104,6 +115,29 @@ func (h *SDKKeysHandler) Create(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
 	_ = json.NewEncoder(w).Encode(created)
+}
+
+// recordMaker files who made the key. A key that cannot be filed is revoked and
+// never shown: an undo of the maker's change of address could not find it.
+func (h *SDKKeysHandler) recordMaker(w http.ResponseWriter, r *http.Request, orgSlug, projectID string, keyID int64) bool {
+	made := domain.SDKKeyMade{ProjectID: projectID, OrgSlug: orgSlug, KeyID: keyID, CreatedBy: actorID(r)}
+	err := errors.New("no SDK key ledger")
+	if h.ledger != nil {
+		err = h.ledger.RecordSDKKeyMade(r.Context(), made)
+	}
+	if err == nil {
+		return true
+	}
+	if revokeErr := h.keys.Revoke(context.WithoutCancel(r.Context()), orgSlug, projectID, keyID); revokeErr != nil {
+		log.Printf("ERROR: sdk key %d of %s made but neither recorded (%v) nor revoked: %v", keyID, safeLog(projectID), err, revokeErr)
+	}
+	if errors.Is(err, credgen.ErrStale) {
+		httpError(w, "your sign-in ended; sign in again", http.StatusUnauthorized)
+		return false
+	}
+	log.Printf("ERROR: record the maker of sdk key %d of %s: %v", keyID, safeLog(projectID), err)
+	httpError(w, "the key could not be created; try again", http.StatusInternalServerError)
+	return false
 }
 
 func (h *SDKKeysHandler) Revoke(w http.ResponseWriter, r *http.Request) {

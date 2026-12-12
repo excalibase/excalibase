@@ -134,6 +134,7 @@ var anonymousMayReach = map[string]string{
 	"POST /api/auth/logout":                                "ends the caller's own session",
 	"POST /api/auth/register":                              "sign-up",
 	"POST /api/email/reset/confirm":                        "token-bearing reset",
+	"POST /api/auth/email-change/revert":                   "token-bearing undo of a change of address (EXC-988)",
 	"POST /api/email/reset/send":                           "reset mail, rate limited",
 	"POST /api/email/verify/confirm":                       "token-bearing verification",
 	"POST /api/email/verify/resend":                        "verification mail, rate limited",

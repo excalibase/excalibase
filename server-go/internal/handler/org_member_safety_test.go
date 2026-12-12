@@ -78,7 +78,7 @@ func TestOrgMember_OneOfTwoOwnersCanBeDemoted(t *testing.T) {
 	w := orgRequest(r, "POST", testOrgsPath, `{"name":"Two","slug":"two-owners"}`, testAliceID)
 	var org domain.Org
 	_ = json.NewDecoder(w.Body).Decode(&org)
-	if err := store.AddOrgMember(t.Context(), &domain.OrgMember{OrgID: org.ID, UserID: testBobID, Role: domain.OrgRoleOwner}); err != nil {
+	if err := store.AddOrgMember(t.Context(), &domain.OrgMember{OrgID: org.ID, UserID: testBobID, Role: domain.OrgRoleOwner, AddedBy: testBobID}); err != nil {
 		t.Fatalf("seed second owner: %v", err)
 	}
 	if w := orgRequest(r, "PATCH", testOrgsSlash+org.ID+testMembersSlash+testBobID, `{"role":"admin"}`, testAliceID); w.Code != http.StatusOK {

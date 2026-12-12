@@ -8,6 +8,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
@@ -26,7 +27,7 @@ type iamEnv struct {
 	owner string
 }
 
-func (e *iamEnv) ctx() context.Context { return context.Background() }
+func (e *iamEnv) ctx() context.Context { return credgen.Unchecked(context.Background()) }
 
 func newIAMEnv(t *testing.T) *iamEnv {
 	t.Helper()
@@ -39,7 +40,7 @@ func newIAMEnv(t *testing.T) *iamEnv {
 func (e *iamEnv) member(id, role string) string {
 	e.t.Helper()
 	addInvitee(e.t, e.store, id)
-	if err := e.store.AddOrgMember(e.ctx(), &domain.OrgMember{OrgID: writeOrgID, UserID: id, Role: role}); err != nil {
+	if err := e.store.AddOrgMember(e.ctx(), &domain.OrgMember{OrgID: writeOrgID, UserID: id, Role: role, AddedBy: id}); err != nil {
 		e.t.Fatal(err)
 	}
 	return id

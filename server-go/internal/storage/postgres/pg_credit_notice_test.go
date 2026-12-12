@@ -29,7 +29,7 @@ func member(t *testing.T, store *Store, org, id, role string, verified bool) str
 			t.Fatal(err)
 		}
 	}
-	if err := store.AddOrgMember(ctx, &domain.OrgMember{OrgID: org, UserID: id, Role: role}); err != nil {
+	if err := store.AddOrgMember(ctx, &domain.OrgMember{OrgID: org, UserID: id, Role: role, AddedBy: id}); err != nil {
 		t.Fatalf("add %s: %v", id, err)
 	}
 	return id + "@x.example.com"

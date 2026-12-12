@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
+	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
@@ -37,7 +38,7 @@ func e2eIssueToken(t *testing.T, store *pgstore.Store, name, userID string, tok 
 	tok.TokenPrefix = auth.TokenPrefix(raw)
 	tok.UserID = userID
 	tok.Name = name
-	if err := store.CreateToken(context.Background(), &tok); err != nil {
+	if err := store.CreateToken(credgen.Unchecked(context.Background()), &tok); err != nil {
 		t.Fatalf("CreateToken %s: %v", name, err)
 	}
 	return raw
@@ -47,7 +48,7 @@ func e2eIssueToken(t *testing.T, store *pgstore.Store, name, userID string, tok 
 // project per org, all in Postgres.
 func e2eSeed(t *testing.T, store *pgstore.Store) {
 	t.Helper()
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	users := []*domain.User{
 		{ID: testAliceID, Username: testutil.FixtureToken("e2e-alice"), Email: "e2e-alice@test.com"},
 		{ID: testBobID, Username: testutil.FixtureToken("e2e-bob"), Email: "e2e-bob@test.com"},
@@ -66,7 +67,7 @@ func e2eSeed(t *testing.T, store *pgstore.Store) {
 		if err := store.CreateOrg(ctx, &domain.Org{ID: o.id, Name: o.id, Slug: o.id, Tier: domain.Free, OwnerID: o.owner}); err != nil {
 			t.Fatalf("CreateOrg: %v", err)
 		}
-		if err := store.AddOrgMember(ctx, &domain.OrgMember{OrgID: o.id, UserID: o.member, Role: o.role}); err != nil {
+		if err := store.AddOrgMember(ctx, &domain.OrgMember{OrgID: o.id, UserID: o.member, Role: o.role, AddedBy: o.member}); err != nil {
 			t.Fatalf("AddOrgMember: %v", err)
 		}
 		if err := store.Create(&domain.DatabaseInstance{ProjectID: o.project, OrgID: o.id, OwnerID: o.owner, DBType: domain.PostgreSQL, Tier: domain.Free, Status: "ACTIVE"}); err != nil {

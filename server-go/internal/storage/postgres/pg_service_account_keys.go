@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
+	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
@@ -42,6 +43,9 @@ func (s *Store) createKeyIn(ctx context.Context, tx *sql.Tx, draft storage.Servi
 	now := time.Now().UTC()
 	if !auth.ValidServiceAccountKeyID(draft.KeyID) || draft.SecretHash == "" || draft.CreatedBy == "" {
 		return nil, storage.ErrServiceAccountKeyShape
+	}
+	if err := credgen.Hold(ctx, tx, draft.CreatedBy); err != nil {
+		return nil, err
 	}
 	if err := storage.CheckServiceAccountKeyExpiry(now, draft.ExpiresAt); err != nil {
 		return nil, err

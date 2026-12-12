@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
+	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/excalibase/provisioning-poc/internal/storage/postgres"
@@ -39,7 +40,7 @@ type isolationFixture struct {
 func newIsolationFixture(t *testing.T, customerName string) *isolationFixture {
 	t.Helper()
 	store := pgstore.New(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	admin := &domain.User{ID: "admin-iso", Username: testutil.FixtureToken("iso-admin"), Email: "admin-iso@test.com",
 		PasswordHash: testutil.FixturePasswordHash(), Role: "platform_admin", Active: true, Kind: domain.UserKindHuman}
 	owner := &domain.User{ID: "owner-iso", Username: testutil.FixtureToken("iso-owner"), Email: "owner-iso@test.com",
@@ -87,11 +88,11 @@ func (f *isolationFixture) do(method, path, body string) *httptest.ResponseRecor
 
 func (f *isolationFixture) customerStillHasItsKey(t *testing.T) {
 	t.Helper()
-	accounts, err := f.store.ListServiceAccounts(context.Background(), isolationOrg)
+	accounts, err := f.store.ListServiceAccounts(credgen.Unchecked(context.Background()), isolationOrg)
 	if err != nil || len(accounts) != 1 || accounts[0].ID != f.customer.ID {
 		t.Fatalf("the customer's account changed: %+v, %v", accounts, err)
 	}
-	if keys, err := f.store.ListServiceAccountKeys(context.Background(), isolationOrg, f.customer.ID); err != nil || len(keys) != 1 || keys[0].KeyID != f.keyID || keys[0].IsRevoked() {
+	if keys, err := f.store.ListServiceAccountKeys(credgen.Unchecked(context.Background()), isolationOrg, f.customer.ID); err != nil || len(keys) != 1 || keys[0].KeyID != f.keyID || keys[0].IsRevoked() {
 		t.Fatalf("the customer's key changed: %+v, %v", keys, err)
 	}
 }
@@ -127,7 +128,7 @@ func TestPlatformServiceAccountListOmitsCustomerAccounts(t *testing.T) {
 
 func TestCustomerServiceAccountNamedSvcBootstrapIsNotAdopted(t *testing.T) {
 	f := newIsolationFixture(t, auth.BootstrapServiceName)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 
 	if err := auth.AdoptBootstrapServiceToken(ctx, f.store, f.store, bootstrapSetupID, []string{"service-tokens:manage:svc-auth", "vault:init"}); err != nil {
 		t.Fatalf("adopt the bootstrap token: %v", err)

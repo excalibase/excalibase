@@ -146,7 +146,7 @@ func churnMembership(t *testing.T, store *Store, owner, user string) {
 		var err error
 		switch {
 		case !member:
-			err = store.AddOrgMember(ctx, &domain.OrgMember{OrgID: "org-stress", UserID: user, Role: roles[rand.IntN(len(roles))]})
+			err = store.AddOrgMember(ctx, &domain.OrgMember{OrgID: "org-stress", UserID: user, Role: roles[rand.IntN(len(roles))], AddedBy: user})
 			member = err == nil
 		case rand.IntN(2) == 0:
 			err = store.UpdateOrgMemberRole(ctx, change, roles[rand.IntN(len(roles))])
@@ -167,7 +167,7 @@ func churnUsers(t *testing.T, store *Store, restored *atomic.Int64) {
 		id := fmt.Sprintf("u-cascade-%d", round)
 		addInvitee(t, store, id)
 		for _, org := range []string{"org-stress", "org-stress-2"} {
-			if err := store.AddOrgMember(ctx, &domain.OrgMember{OrgID: org, UserID: id, Role: domain.OrgRoleDeveloper}); err != nil {
+			if err := store.AddOrgMember(ctx, &domain.OrgMember{OrgID: org, UserID: id, Role: domain.OrgRoleDeveloper, AddedBy: id}); err != nil {
 				t.Errorf("add %s: %v", id, err)
 				return
 			}

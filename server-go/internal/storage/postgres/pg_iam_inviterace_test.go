@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/iam"
 	"github.com/excalibase/provisioning-poc/internal/storage"
@@ -28,7 +29,7 @@ func (e *iamEnv) rowTwoPerson(id string) string {
 func (e *iamEnv) inviteWriters() map[string]func(person string) error {
 	return map[string]func(string) error{
 		"AddOrgMember": func(person string) error {
-			return e.store.AddOrgMember(e.ctx(), &domain.OrgMember{OrgID: writeOrgID, UserID: person, Role: domain.OrgRoleAdmin})
+			return e.store.AddOrgMember(e.ctx(), &domain.OrgMember{OrgID: writeOrgID, UserID: person, Role: domain.OrgRoleAdmin, AddedBy: person})
 		},
 		"AcceptPendingInvite": func(person string) error {
 			hash := "hash-" + person
@@ -45,7 +46,7 @@ func (e *iamEnv) inviteWriters() map[string]func(person string) error {
 
 func (e *iamEnv) mustBegin() *sql.Tx {
 	e.t.Helper()
-	tx, err := e.store.db.BeginTx(context.Background(), nil)
+	tx, err := e.store.db.BeginTx(credgen.Unchecked(context.Background()), nil)
 	if err != nil {
 		e.t.Fatal(err)
 	}

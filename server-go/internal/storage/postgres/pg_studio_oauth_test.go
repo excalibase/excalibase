@@ -8,13 +8,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
 func TestOAuthStateIsReturnedOnceAndExpires(t *testing.T) {
 	store := testStore(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	now := time.Now()
 	state := domain.OAuthState{Provider: "google", CodeVerifier: "verifier", InviteHash: "invite"}
 	if err := store.SaveOAuthState(ctx, "live", state, now.Add(time.Minute)); err != nil {
@@ -38,7 +39,7 @@ func TestOAuthStateIsReturnedOnceAndExpires(t *testing.T) {
 
 func TestOAuthStateKeepsTheSurfaceItFinishesOn(t *testing.T) {
 	store := testStore(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	state := domain.OAuthState{Provider: "google", CodeVerifier: "verifier", Surface: "admin"}
 	if err := store.SaveOAuthState(ctx, "admin-state", state, time.Now().Add(time.Minute)); err != nil {
 		t.Fatalf("save: %v", err)
@@ -51,7 +52,7 @@ func TestOAuthStateKeepsTheSurfaceItFinishesOn(t *testing.T) {
 
 func TestStudioIdentityLinksToOneAccount(t *testing.T) {
 	store := testStore(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	user := seedUnverifiedUser(t, store, "linked")
 
 	if found, err := store.FindUserByIdentity(ctx, "github", "4242"); err != nil || found != nil {

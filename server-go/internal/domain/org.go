@@ -42,6 +42,8 @@ type OrgMember struct {
 	Email     string    `json:"email,omitempty"`
 	Username  string    `json:"username,omitempty"`
 	CreatedAt *FlexTime `json:"createdAt,omitempty"`
+	// AddedBy is who adds the member, recorded so an undo of their change of address takes it back (EXC-988).
+	AddedBy string `json:"-"`
 }
 
 // ProjectMember represents a user's membership in a project.
@@ -53,6 +55,8 @@ type ProjectMember struct {
 	Email     string    `json:"email,omitempty"`
 	Username  string    `json:"username,omitempty"`
 	CreatedAt *FlexTime `json:"createdAt,omitempty"`
+	// AddedBy is who adds the member, recorded so an undo of their change of address takes it back (EXC-988).
+	AddedBy string `json:"-"`
 }
 
 // PendingInvite represents an invitation for a user who hasn't registered yet.
@@ -65,6 +69,9 @@ type PendingInvite struct {
 	TokenHash string    `json:"-"`
 	ExpiresAt *FlexTime `json:"expiresAt,omitempty"`
 	CreatedAt *FlexTime `json:"createdAt,omitempty"`
+	// InviterGeneration is the inviter's credential generation when the invite was accepted;
+	// an invite filed again after a failed sign-up is refused once it moved on.
+	InviterGeneration int64 `json:"-"`
 }
 
 // Org role constants

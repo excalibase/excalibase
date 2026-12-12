@@ -138,6 +138,13 @@ func (h *StudioMFAHandler) CompleteLogin(w http.ResponseWriter, r *http.Request)
 		httpError(w, msgMFAInvalidSignIn, http.StatusUnauthorized)
 		return
 	}
+	// Read before the challenge is spent: an undo of a change of address after
+	// this read ends the challenge or refuses the session made below.
+	user, err := h.auth.userStore.FindUserByID(ctx, userID)
+	if err != nil || user == nil || !user.Active || user.EmailVerifiedAt == nil {
+		httpError(w, msgMFAInvalidSignIn, http.StatusUnauthorized)
+		return
+	}
 	// Read before anything is counted: a vault that cannot answer is no wrong guess.
 	secret, err := h.secretFor(userID, body)
 	if err != nil {
@@ -155,11 +162,6 @@ func (h *StudioMFAHandler) CompleteLogin(w http.ResponseWriter, r *http.Request)
 	}
 	// Spent only once the code is right, and by one request only.
 	if _, err := h.store.ConsumeStudioMFAChallenge(ctx, tokenHash, now); err != nil {
-		httpError(w, msgMFAInvalidSignIn, http.StatusUnauthorized)
-		return
-	}
-	user, err := h.auth.userStore.FindUserByID(ctx, userID)
-	if err != nil || user == nil || !user.Active || user.EmailVerifiedAt == nil {
 		httpError(w, msgMFAInvalidSignIn, http.StatusUnauthorized)
 		return
 	}
@@ -247,19 +249,8 @@ func (h *StudioMFAHandler) matchCode(ctx context.Context, factor *domain.StudioM
 // revokeTokens ends every session and access token of the account except keepHash. A second step that
 // older credentials could skip would protect nothing.
 func (h *StudioMFAHandler) revokeTokens(ctx context.Context, userID, keepHash string) error {
-	tokens, err := h.auth.tokenStore.ListTokensByUser(ctx, userID)
-	if err != nil {
-		return err
-	}
-	for _, t := range tokens {
-		if t.TokenHash == keepHash {
-			continue
-		}
-		if err := h.auth.tokenStore.DeleteToken(ctx, t.TokenHash); err != nil {
-			return err
-		}
-	}
-	return nil
+	_, err := auth.EndCredentials(ctx, h.auth.tokenStore, userID, auth.CredentialSweep{Keep: keepHash, AccessKeys: true})
+	return err
 }
 
 // refuse answers a failed second factor. The wrong-code answer never says
@@ -489,6 +480,11 @@ func (h *StudioMFAHandler) AdminReset(w http.ResponseWriter, r *http.Request) {
 	}
 	h.auditEntry(r, admin.ID, auditActionStudioMFAReset, targetID)
 	writeJSON(w, map[string]string{"status": "reset", "userId": targetID})
+}
+
+// ForgetSecret drops the sealed secret of a second step whose factor is already gone.
+func (h *StudioMFAHandler) ForgetSecret(userID string) error {
+	return h.vault.Delete(studioMFAVaultPath(userID))
 }
 
 // Forget removes an account's second step: the factor, its codes and the sealed secret.

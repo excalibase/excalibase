@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
+	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/iam"
@@ -43,7 +44,7 @@ type pgAccountWorld struct {
 func newPgAccountWorld(t *testing.T) *pgAccountWorld {
 	t.Helper()
 	w := &pgAccountWorld{t: t, store: pgstore.New(t), projects: map[string]*domain.Project{}, databases: map[string]string{}}
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	for _, org := range []string{pgOrgA, pgOrgB} {
 		w.seedOrg(ctx, org)
 	}
@@ -115,11 +116,11 @@ func (w *pgAccountWorld) attach(effect string, actions ...string) {
 		prj := w.projects[pgOrgA].ID
 		document = `{"version":1,"statements":[{"effect":"allow","actions":["` + strings.Join(actions, `","`) + `"],"resources":["project/` + prj + `","project/` + prj + `/*"]}]}`
 	}
-	policy, err := w.store.CreatePolicy(context.Background(), storage.PolicyDraft{OrgID: pgOrgA, Name: effect + "-" + actions[0], Document: []byte(document), CreatedBy: w.owner})
+	policy, err := w.store.CreatePolicy(credgen.Unchecked(context.Background()), storage.PolicyDraft{OrgID: pgOrgA, Name: effect + "-" + actions[0], Document: []byte(document), CreatedBy: w.owner})
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	err = w.store.AttachServiceAccountPolicy(context.Background(), storage.ServiceAccountPolicyChange{OrgID: pgOrgA, ActorID: w.owner,
+	err = w.store.AttachServiceAccountPolicy(credgen.Unchecked(context.Background()), storage.ServiceAccountPolicyChange{OrgID: pgOrgA, ActorID: w.owner,
 		ServiceAccountID: w.accountID, Policy: storage.PolicyRef{CustomID: policy.ID}, Scope: iam.ScopeAll})
 	if err != nil {
 		w.t.Fatal(err)
@@ -181,7 +182,7 @@ func TestServiceAccountDenyAndDisableThroughTheRealStore(t *testing.T) {
 	if code, _ := w.get("/api/projects/" + projectA + "/services"); code != http.StatusNotFound {
 		t.Fatalf("a deny beside an allow: %d, want 404", code)
 	}
-	if err := w.store.DisableServiceAccount(context.Background(), pgOrgA, w.accountID, w.owner, time.Now()); err != nil {
+	if err := w.store.DisableServiceAccount(credgen.Unchecked(context.Background()), pgOrgA, w.accountID, w.owner, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if code, _ := w.get("/api/projects/" + projectA + "/services"); code != http.StatusUnauthorized {

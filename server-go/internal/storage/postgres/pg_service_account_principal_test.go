@@ -6,6 +6,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 )
 
@@ -13,7 +14,7 @@ import (
 // member, not the holder of a token, not a sign-in.
 func TestServiceAccountCannotBeAccountableOwner(t *testing.T) {
 	store, owner := setupOrgTest(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	seedOrgWithOwner(t, store, "org-sa-owner", owner)
 	accountID := seedServiceAccount(t, store, "org-sa-owner", "deploy-bot")
 
@@ -23,7 +24,7 @@ func TestServiceAccountCannotBeAccountableOwner(t *testing.T) {
 	if org, _ := store.FindOrgByID(ctx, "org-sa-owned"); org != nil {
 		t.Fatal("the refused org was left behind")
 	}
-	if err := store.AddOrgMember(ctx, &domain.OrgMember{OrgID: "org-sa-owner", UserID: accountID, Role: domain.OrgRoleOwner}); err == nil {
+	if err := store.AddOrgMember(ctx, &domain.OrgMember{OrgID: "org-sa-owner", UserID: accountID, Role: domain.OrgRoleOwner, AddedBy: accountID}); err == nil {
 		t.Fatal("a service account became an org member")
 	}
 	if member, _ := store.GetOrgMember(ctx, "org-sa-owner", accountID); member != nil {

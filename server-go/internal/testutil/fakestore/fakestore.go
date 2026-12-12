@@ -388,7 +388,7 @@ func (s *Orgs) ListOrgMembers(context.Context, string) ([]*domain.OrgMember, err
 }
 func (s *Orgs) AddProjectMember(context.Context, *domain.ProjectMember) error { return nil }
 func (s *Orgs) RemoveProjectMember(context.Context, string, string) error     { return nil }
-func (s *Orgs) UpdateProjectMemberRole(context.Context, string, string, string) error {
+func (s *Orgs) UpdateProjectMemberRole(context.Context, string, string, string, string) error {
 	return nil
 }
 func (s *Orgs) ListProjectMembers(context.Context, string) ([]*domain.ProjectMember, error) {
