@@ -71,6 +71,8 @@ type Options struct {
 	APIBaseURL string
 	// Secrets reads the project's secrets, the ones marked server-visible reach server code; nil offers none.
 	Secrets SecretReader
+	// Shared reads the project's shared variables for ${{ shared.NAME }} in a server site's variable; nil offers none.
+	Shared SharedReader
 	// Previews keeps branch and pull request previews (EXC-660); nil means previews are not offered.
 	Previews PreviewStore
 	// PreviewsDark refuses new previews (the flag is off) while the held ones are still removed

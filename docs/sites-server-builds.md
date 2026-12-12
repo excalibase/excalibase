@@ -66,6 +66,22 @@ the code with the next deploy; each deploy keeps its own copy, so a rollback run
 under the variables of the deploy it restores. `EXCALIBASE_PUBLISHABLE_KEY` is the
 one `EXCALIBASE_` name a site sets itself.
 
+`PUT /sites/{id}/env` replaces the whole set. To change one variable without
+overwriting a teammate's edit, use `PUT /sites/{id}/env/{name}` with `{"value": "..."}`
+and `DELETE /sites/{id}/env/{name}`; the other variables are kept. Each change is
+audited by variable name (`site.env.set`, `site.env.delete`, `site.env.replace`),
+never by value. MCP has `list_site_variables`, `set_site_variable` and
+`delete_site_variable`; Studio edits them one at a time in the site's Environment section (the Variables tab
+in the new layout) and lists them read-only on the project's Variables page.
+
+A value may use a project's shared variable, `${{ shared.NAME }}` (see
+[shared-variables.md](shared-variables.md)). It is resolved when the site is
+published and bound to the Worker as a secret, so the Worker, which runs the
+repository's code, can read it: the same exposure as a server-visible secret. The deploy
+keeps the reference text, not the value, so a rollback reads the shared variable
+again. A name the project does not have fails the publish, naming the variable and the
+shared name. Build variables never accept one: they end up in the built files, which are public.
+
 Project secrets reach server code only when marked server-visible
 (`PUT /sites/server-secrets`, a third marking beside build-visible). They are bound
 as secret text by name, read at every publish, so a rollback uses the secret's

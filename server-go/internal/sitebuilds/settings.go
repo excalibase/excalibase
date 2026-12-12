@@ -13,6 +13,8 @@ import (
 	"sort"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/excalibase/provisioning-poc/internal/apphost"
 )
 
 const (
@@ -169,6 +171,16 @@ func validCommand(what, command string) error {
 }
 
 func validEnv(env map[string]string) error {
+	names := make([]string, 0, len(env))
+	for name := range env {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		if apphost.HasSharedRef(env[name]) {
+			return fmt.Errorf("build variable %s cannot use a shared variable: build variables end up in the built files, which are public", name)
+		}
+	}
 	return validVariables("build variable", env, reservedEnvName)
 }
 
