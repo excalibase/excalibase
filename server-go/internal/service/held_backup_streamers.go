@@ -35,7 +35,11 @@ func NewPodDumpStreamer(client k8s.KubeClient) *PodDumpStreamer {
 }
 
 func (p *PodDumpStreamer) StreamDump(ctx context.Context, inst *domain.DatabaseInstance, cmd []string, dst io.Writer) error {
-	return p.client.StreamExecInPod(ctx, inst.Namespace, inst.Infra.PostgresPrimaryPod(), defaultPostgresSuperuser, cmd, nil, dst)
+	pod, container, err := p.dumpHome(ctx, inst)
+	if err != nil {
+		return err
+	}
+	return p.client.StreamExecInPod(ctx, inst.Namespace, pod, container, cmd, nil, dst)
 }
 
 // ContainerDumpStreamer runs the dump in a single host's database container, whose id the row keeps as its namespace.
