@@ -53,7 +53,7 @@ type lockedChange struct {
 // A write that reaches org_members or iam_attachments outside the store takes the member row first, so
 // nothing it does at commit may take the advisory lock afterwards: a trigger that did would wait on a store
 // write holding the lock and waiting on that row. The mirror trigger therefore rewrites a person's mirror row
-// in place on a role change (000193), so the commit-time key check of 000188 does not run for it.
+// in place on a role change (000192), so the commit-time key check of 000188 does not run for it.
 func lockForChange(ctx context.Context, tx *sql.Tx, scope changeScope) (lockedChange, error) {
 	var locked lockedChange
 	if err := holdActor(ctx, tx, scope.actorID); err != nil {

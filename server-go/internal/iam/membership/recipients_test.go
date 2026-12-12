@@ -21,7 +21,9 @@ func (p *policyOwners) PolicyOwnerAddresses(context.Context, string) ([]string, 
 
 type rowMembers []*domain.OrgMember
 
-func (r rowMembers) ListOrgMembers(context.Context, string) ([]*domain.OrgMember, error) { return r, nil }
+func (r rowMembers) ListOrgMembers(context.Context, string) ([]*domain.OrgMember, error) {
+	return r, nil
+}
 
 func enforcing(on bool) func(context.Context) bool { return func(context.Context) bool { return on } }
 
