@@ -21,6 +21,9 @@ import (
 // baseTime is the app's clock; the grace a cancel checks runs on the database's, so it starts from today.
 var baseTime = time.Now().UTC().Truncate(time.Second)
 
+// dueNowSQL ends a deletion's grace by the database's clock, which the purge reads.
+const dueNowSQL = `UPDATE account_deletions SET due_at = now() - interval '1 second' WHERE user_id = $1`
+
 const (
 	alice     = "u-alice"
 	bob       = "u-bob"
@@ -302,17 +305,17 @@ func TestPostgres_RequestRevokesNowAndPurgeRemovesWhatThePreviewListed(t *testin
 	if _, err := w.store.RequestDeletion(ctx, selfRequest(baseTime)); !errors.Is(err, accountdelete.ErrAlreadyPending) {
 		t.Fatalf("second request: %v", err)
 	}
-	due := baseTime.Add(accountdelete.GracePeriod)
-	if _, err := w.store.PurgeAccount(ctx, alice, due.Add(-time.Minute)); !errors.Is(err, accountdelete.ErrNotDue) {
+	if _, err := w.store.PurgeAccount(ctx, alice); !errors.Is(err, accountdelete.ErrNotDue) {
 		t.Fatalf("purge inside the grace period: %v", err)
 	}
-	if _, err := w.store.PurgeAccount(ctx, alice, due); !errors.Is(err, accountdelete.ErrProjectsRemain) {
+	w.exec(dueNowSQL, alice)
+	if _, err := w.store.PurgeAccount(ctx, alice); !errors.Is(err, accountdelete.ErrProjectsRemain) {
 		t.Fatalf("purge while a project remains: %v", err)
 	}
 	if err := w.pg.Delete(projSolo); err != nil {
 		t.Fatal(err)
 	}
-	purged, err := w.store.PurgeAccount(ctx, alice, due)
+	purged, err := w.store.PurgeAccount(ctx, alice)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -320,7 +323,7 @@ func TestPostgres_RequestRevokesNowAndPurgeRemovesWhatThePreviewListed(t *testin
 		t.Fatalf("purged %+v, want exactly the solo org the preview listed", purged)
 	}
 	w.expect("after the purge", afterPurge)
-	if _, err := w.store.PurgeAccount(ctx, alice, due); !errors.Is(err, accountdelete.ErrNotDue) {
+	if _, err := w.store.PurgeAccount(ctx, alice); !errors.Is(err, accountdelete.ErrNotDue) {
 		t.Fatalf("a second purge: %v", err)
 	}
 }
@@ -367,7 +370,7 @@ func TestPostgres_SuspendedRefusedForSelfButNotAdmin(t *testing.T) {
 	if _, err := w.store.RequestDeletion(ctx, admin); err != nil {
 		t.Fatalf("admin delete of a suspended account: %v", err)
 	}
-	if _, err := w.store.PurgeAccount(ctx, alice, baseTime); err != nil {
+	if _, err := w.store.PurgeAccount(ctx, alice); err != nil {
 		t.Fatalf("admin purge: %v", err)
 	}
 	if w.count(`SELECT count(*) FROM abuse_suspensions WHERE user_id = 'u-alice'`) != 1 {
@@ -387,7 +390,7 @@ func TestPostgres_AdminDeleteOfAnOrgOwnerSucceeds(t *testing.T) {
 	if _, err := w.store.RequestDeletion(ctx, accountdelete.Request{UserID: alice, RequestedBy: "admin-1", Now: baseTime, DueAt: baseTime}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := w.store.PurgeAccount(ctx, alice, baseTime); err != nil {
+	if _, err := w.store.PurgeAccount(ctx, alice); err != nil {
 		t.Fatal(err)
 	}
 	if w.count(`SELECT count(*) FROM users WHERE id = 'u-alice'`) != 0 || w.count(`SELECT count(*) FROM orgs WHERE id = 'org-team'`) != 1 {
@@ -503,7 +506,8 @@ func TestPostgres_PurgeWaitsWhenASoloOrgGainedAMember(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.exec(`INSERT INTO org_members (org_id, user_id, role) VALUES ($1, $2, 'developer')`, orgSolo, bob)
-	if _, err := w.store.PurgeAccount(ctx, alice, baseTime.Add(accountdelete.GracePeriod)); !errors.Is(err, accountdelete.ErrOrgShared) {
+	w.exec(dueNowSQL, alice)
+	if _, err := w.store.PurgeAccount(ctx, alice); !errors.Is(err, accountdelete.ErrOrgShared) {
 		t.Fatalf("got %v", err)
 	}
 	pending, err := w.store.PendingDeletions(ctx)
@@ -597,7 +601,8 @@ func TestPostgres_PurgeWaitsForAContainer(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.exec(`INSERT INTO projects (id, org_id, owner_id, name) VALUES ('prj-bbbbbbbbbbbb', $1, $2, 'late')`, orgSolo, alice)
-	_, err := w.store.PurgeAccount(ctx, alice, baseTime.Add(accountdelete.GracePeriod))
+	w.exec(dueNowSQL, alice)
+	_, err := w.store.PurgeAccount(ctx, alice)
 	if !errors.Is(err, accountdelete.ErrProjectsRemain) || errors.Is(err, accountdelete.ErrRestoreRunning) {
 		t.Fatalf("got %v, want the projects-remain wait read up front", err)
 	}
@@ -616,7 +621,8 @@ func TestPostgres_PurgeWaitsForARestoreIntoTheOrg(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.exec(`INSERT INTO restore_jobs (id, source_project_id, new_project_id, status, mode, org_id) VALUES ('rj-1', 'proj-old', 'proj-new', 'RUNNING', 'new_project', $1)`, orgSolo)
-	if _, err := w.store.PurgeAccount(ctx, alice, baseTime.Add(accountdelete.GracePeriod)); !errors.Is(err, accountdelete.ErrRestoreRunning) {
+	w.exec(dueNowSQL, alice)
+	if _, err := w.store.PurgeAccount(ctx, alice); !errors.Is(err, accountdelete.ErrRestoreRunning) {
 		t.Fatalf("got %v", err)
 	}
 	if w.count(`SELECT count(*) FROM users WHERE id = 'u-alice'`) != 1 {

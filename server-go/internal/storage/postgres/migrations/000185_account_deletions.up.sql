@@ -5,6 +5,8 @@
 -- busy_token and busy_since name the schedule holding it, so only that schedule ends it, and a restore stays
 -- open (refusing a new request) while a schedule of the cancelled deletion may still run. restore_due keeps,
 -- per project, the due date the account deletion set, so a restore never cancels one the user asked for later.
+-- restored_at is when a cancel switched the account back on; with busy_since, the last schedule's claim, it bounds
+-- the deletions a restore takes as the account deletion's when their schedule died before recording a date.
 -- The row goes with the account.
 -- old-binary-safe: a transaction-local timeout for this file only; fails fast instead of queueing behind a write on users
 SET LOCAL lock_timeout = '10s';
@@ -22,7 +24,8 @@ CREATE TABLE IF NOT EXISTS account_deletions (
     busy_until         TIMESTAMPTZ,
     busy_token         TEXT,
     busy_since         TIMESTAMPTZ,
-    restore_due        JSONB NOT NULL DEFAULT '{}'
+    restore_due        JSONB NOT NULL DEFAULT '{}',
+    restored_at        TIMESTAMPTZ
 );
 
 CREATE INDEX IF NOT EXISTS idx_account_deletions_due ON account_deletions (due_at) WHERE status = 'pending';

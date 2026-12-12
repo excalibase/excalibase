@@ -21,17 +21,18 @@ const (
 	switchOnSQL    = `UPDATE users SET active = true, updated_at = $2 WHERE id = $1 RETURNING email`
 	// The token is spent and the row kept, restoring, under a lease, until the projects are back. A queued project
 	// pending deletion now, with no date its schedule recorded, keeps today's date: the account was off since the
-	// request, so only the deletion set it.
-	startRestoreSQL = `UPDATE account_deletions d SET status = 'restoring', cancel_hash = NULL, busy_until = now() + make_interval(secs => $2), restore_due = COALESCE((SELECT jsonb_object_agg(i.project_id, i.deletion_due_at) FROM database_instances i WHERE i.project_id = ANY(d.queued_projects) AND i.status = 'PENDING_DELETION' AND i.deletion_due_at IS NOT NULL), '{}'::jsonb) || d.restore_due WHERE d.user_id = $1 RETURNING d.restore_due`
+	// request, so only the deletion set it. The last value bounds the deletions a schedule that died could have set.
+	startRestoreSQL = `UPDATE account_deletions d SET status = 'restoring', cancel_hash = NULL, restored_at = now(), busy_until = now() + make_interval(secs => $2), restore_due = COALESCE((SELECT jsonb_object_agg(i.project_id, i.deletion_due_at) FROM database_instances i WHERE i.project_id = ANY(d.queued_projects) AND i.status = 'PENDING_DELETION' AND i.deletion_due_at IS NOT NULL), '{}'::jsonb) || d.restore_due WHERE d.user_id = $1 RETURNING d.restore_due, GREATEST(d.restored_at, d.busy_since + make_interval(secs => 2 * $2))`
 	// free is false while a schedule of the cancelled deletion may still run: its lease token is set and it
 	// was taken less than two leases ago.
 	lockRestoreSQL   = `SELECT queued_projects, busy_token IS NULL OR busy_since < now() - make_interval(secs => 2 * $2) FROM account_deletions WHERE user_id = $1 AND status = 'restoring' FOR UPDATE`
 	finishRestoreSQL = `DELETE FROM account_deletions WHERE user_id = $1 AND status = 'restoring'`
 	// The lease ends now, so the sweep's next pass retries what did not come back.
 	keepRestoringSQL = `UPDATE account_deletions SET queued_projects = $2, restore_due = restore_due - $3::text[], busy_until = now() WHERE user_id = $1 AND status = 'restoring'`
-	staleRestoresSQL = `UPDATE account_deletions SET busy_until = now() + make_interval(secs => $1) WHERE status = 'restoring' AND (busy_until IS NULL OR busy_until <= now()) RETURNING user_id, queued_projects, restore_due`
+	staleRestoresSQL = `UPDATE account_deletions SET busy_until = now() + make_interval(secs => $1) WHERE status = 'restoring' AND (busy_until IS NULL OR busy_until <= now()) RETURNING user_id, queued_projects, restore_due, GREATEST(restored_at, busy_since + make_interval(secs => 2 * $1))`
 	pendingListSQL   = `SELECT user_id, requested_by, due_at, scheduled_projects FROM account_deletions WHERE status = 'pending' ORDER BY due_at, user_id`
-	purgeClaimSQL    = `SELECT d.due_at, u.email FROM account_deletions d JOIN users u ON u.id = d.user_id WHERE d.user_id = $1 AND d.status = 'pending' FOR UPDATE`
+	// The database's clock ends the grace, as it does for the cancel.
+	purgeClaimSQL = `SELECT u.email FROM account_deletions d JOIN users u ON u.id = d.user_id WHERE d.user_id = $1 AND d.status = 'pending' AND d.due_at <= now() FOR UPDATE`
 	// The lock project creation and the org delete take (pg_orgs.go), so no project lands in an org being deleted.
 	orgSlotLockSQL = `SELECT pg_advisory_xact_lock(421, hashtext($1))`
 	// Containers too, as the org delete trigger counts them (000141), so the wait is read here, not from its refusal.
@@ -68,9 +69,11 @@ func (s *PostgresStore) CancelDeletion(ctx context.Context, cancelHash string, n
 		return nil, fmt.Errorf("switch the account on: %w", err)
 	}
 	var restoreDue []byte
-	if err := tx.QueryRowContext(ctx, startRestoreSQL, cancelled.UserID, s.leaseSeconds()).Scan(&restoreDue); err != nil {
+	var unrecordedBefore sql.NullTime
+	if err := tx.QueryRowContext(ctx, startRestoreSQL, cancelled.UserID, s.leaseSeconds()).Scan(&restoreDue, &unrecordedBefore); err != nil {
 		return nil, fmt.Errorf("start the restore: %w", err)
 	}
+	cancelled.UnrecordedBefore = unrecordedBefore.Time
 	if cancelled.RestoreDue, err = decodeRestoreDue(restoreDue); err != nil {
 		return nil, err
 	}
@@ -141,9 +144,11 @@ func (s *PostgresStore) StaleRestores(ctx context.Context) ([]Cancelled, error) 
 	for rows.Next() {
 		var cancelled Cancelled
 		var restoreDue []byte
-		if err := rows.Scan(&cancelled.UserID, pq.Array(&cancelled.Queued), &restoreDue); err != nil {
+		var unrecordedBefore sql.NullTime
+		if err := rows.Scan(&cancelled.UserID, pq.Array(&cancelled.Queued), &restoreDue, &unrecordedBefore); err != nil {
 			return nil, err
 		}
+		cancelled.UnrecordedBefore = unrecordedBefore.Time
 		if cancelled.RestoreDue, err = decodeRestoreDue(restoreDue); err != nil {
 			return nil, err
 		}
@@ -172,7 +177,7 @@ func (s *PostgresStore) PendingDeletions(ctx context.Context) ([]Due, error) {
 
 // PurgeAccount removes a due account and the orgs it owned alone, once no project is left in them.
 // Audit rows, abuse records and credit-grant claims carry no foreign key to the account and stay.
-func (s *PostgresStore) PurgeAccount(ctx context.Context, userID string, now time.Time) (*Purged, error) {
+func (s *PostgresStore) PurgeAccount(ctx context.Context, userID string) (*Purged, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, fmt.Errorf("begin purge: %w", err)
@@ -182,9 +187,8 @@ func (s *PostgresStore) PurgeAccount(ctx context.Context, userID string, now tim
 		return nil, err
 	}
 	purged := &Purged{UserID: userID}
-	var due time.Time
-	err = tx.QueryRowContext(ctx, purgeClaimSQL, userID).Scan(&due, &purged.Email)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && due.After(now) {
+	err = tx.QueryRowContext(ctx, purgeClaimSQL, userID).Scan(&purged.Email)
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotDue
 	}
 	if err != nil {

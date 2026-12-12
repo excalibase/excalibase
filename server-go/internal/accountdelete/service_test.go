@@ -44,6 +44,13 @@ type fakeStore struct {
 	stale      []Cancelled
 	queueErr   error
 	restoreDue map[string]time.Time
+	// releaseFailures fails that many releases before they act; negative fails every one, as a crash would.
+	releaseFailures int
+	releaseCalls    int
+	// dbNow is the database's clock; claimedAt the last schedule's claim and unrecordedBefore what the cancel set.
+	dbNow            time.Time
+	claimedAt        time.Time
+	unrecordedBefore time.Time
 }
 
 func (f *fakeStore) DeletionHoldings(context.Context, string) (*Holdings, error) {
@@ -96,7 +103,12 @@ func (f *fakeStore) CancelDeletion(_ context.Context, hash string, now time.Time
 	f.cancelled = true
 	f.pending = nil
 	f.restoring = true
-	return &Cancelled{UserID: testUser, Email: testEmail, Queued: append([]string{}, f.queued...), RestoreDue: maps.Clone(f.restoreDue)}, nil
+	f.unrecordedBefore = f.dbNow
+	if !f.claimedAt.IsZero() {
+		f.unrecordedBefore = latest(f.dbNow, f.claimedAt.Add(2*DefaultLease))
+	}
+	return &Cancelled{UserID: testUser, Email: testEmail, Queued: append([]string{}, f.queued...), RestoreDue: maps.Clone(f.restoreDue),
+		UnrecordedBefore: f.unrecordedBefore}, nil
 }
 
 func (f *fakeStore) EndRestore(_ context.Context, userID string, settled []string) (bool, error) {
@@ -121,6 +133,7 @@ func (f *fakeStore) StaleRestores(context.Context) ([]Cancelled, error) {
 		if stale[i].RestoreDue == nil {
 			stale[i].RestoreDue = maps.Clone(f.restoreDue)
 		}
+		stale[i].UnrecordedBefore = f.unrecordedBefore
 	}
 	return stale, nil
 }
@@ -132,6 +145,7 @@ func (f *fakeStore) ClaimScheduling(_ context.Context, userID string) (*Scheduli
 		return nil, nil
 	}
 	f.busy = true
+	f.claimedAt = f.dbNow
 	return &SchedulingClaim{UserID: userID, RequestedAt: f.pending.Now, Queued: append([]string{}, f.queued...)}, nil
 }
 
@@ -151,6 +165,11 @@ func (f *fakeStore) SetQueued(_ context.Context, _ *SchedulingClaim, projectID s
 func (f *fakeStore) ReleaseScheduling(_ context.Context, claim *SchedulingClaim, queued Queued) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.releaseCalls++
+	if f.releaseFailures != 0 {
+		f.releaseFailures--
+		return false, errors.New("connection reset")
+	}
 	f.busy = false
 	queuedProject := queued.ProjectID
 	if queued.DueAt != nil {
@@ -185,8 +204,8 @@ func (f *fakeStore) PendingDeletions(context.Context) ([]Due, error) {
 	return due, nil
 }
 
-func (f *fakeStore) PurgeAccount(_ context.Context, _ string, now time.Time) (*Purged, error) {
-	if f.pending == nil || f.pending.DueAt.After(now) {
+func (f *fakeStore) PurgeAccount(context.Context, string) (*Purged, error) {
+	if f.pending == nil || f.pending.DueAt.After(f.dbNow) {
 		return nil, ErrNotDue
 	}
 	if f.purgeErr != nil {
@@ -207,8 +226,9 @@ type fakeProjects struct {
 	duringSchedule func()
 	// afterSchedule runs once a project is scheduled.
 	afterSchedule func()
-	// due is the due date of every project's scheduled deletion.
-	due *time.Time
+	// due is the due date of every project's scheduled deletion, and scheduledAt when it was scheduled.
+	due         *time.Time
+	scheduledAt *time.Time
 	// restoreErr, when set, fails the next cancel of a project's deletion once.
 	restoreErr error
 	// afterRestore runs once a project's deletion is cancelled.
@@ -246,8 +266,8 @@ func (p *fakeProjects) CancelProjectDeletion(_ context.Context, id string) error
 	return nil
 }
 
-func (p *fakeProjects) ProjectDeletionDue(context.Context, string) (*time.Time, error) {
-	return p.due, nil
+func (p *fakeProjects) ProjectDeletion(context.Context, string) (*time.Time, *time.Time, error) {
+	return p.scheduledAt, p.due, nil
 }
 
 func (p *fakeProjects) ProjectStatus(_ context.Context, id string) (string, error) {
@@ -277,16 +297,6 @@ func (n *fakeNotifier) TeamKeysRevoked(_ context.Context, owners []string, orgNa
 	n.teams = append(n.teams, orgName+":"+owners[0])
 }
 
-type fakeAuditor struct {
-	actions []string
-	details []map[string]any
-}
-
-func (a *fakeAuditor) Audit(_ context.Context, action, _, _ string, details map[string]any) {
-	a.actions = append(a.actions, action)
-	a.details = append(a.details, details)
-}
-
 type harness struct {
 	svc      *Service
 	store    *fakeStore
@@ -298,7 +308,8 @@ type harness struct {
 
 func newHarness(h Holdings) *harness {
 	due := testNow.Add(GracePeriod)
-	hs := &harness{store: &fakeStore{holdings: h}, projects: &fakeProjects{status: map[string]string{}, due: &due},
+	scheduledAt := testNow
+	hs := &harness{store: &fakeStore{holdings: h, dbNow: testNow}, projects: &fakeProjects{status: map[string]string{}, due: &due, scheduledAt: &scheduledAt},
 		mail: &fakeNotifier{canMail: true}, audit: &fakeAuditor{}}
 	for _, p := range h.Projects {
 		hs.projects.status[p.ID] = string(domain.StatusActive)
@@ -463,6 +474,7 @@ func TestRunDue_WaitsForProjectsThenPurges(t *testing.T) {
 		t.Fatalf("purged inside the grace period: %+v", r)
 	}
 	h.svc.SetClock(func() time.Time { return testNow.Add(GracePeriod) })
+	h.store.dbNow = testNow.Add(GracePeriod)
 	h.store.projectsN = 1
 	if r := h.svc.RunDue(ctx); r.Waiting != 1 || h.store.purged {
 		t.Fatalf("purged while a project remains: %+v", r)

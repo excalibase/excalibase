@@ -134,12 +134,12 @@ func (p projectLifecycle) CancelProjectDeletion(ctx context.Context, projectID s
 	return p.prov.CancelDeletion(ctx, projectID)
 }
 
-func (p projectLifecycle) ProjectDeletionDue(_ context.Context, projectID string) (*time.Time, error) {
+func (p projectLifecycle) ProjectDeletion(_ context.Context, projectID string) (scheduledAt, dueAt *time.Time, err error) {
 	inst, err := p.store.FindByProjectID(projectID)
 	if err != nil || inst == nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return inst.DeletionDueAt, nil
+	return inst.DeletionScheduledAt, inst.DeletionDueAt, nil
 }
 
 func (p projectLifecycle) ProjectStatus(_ context.Context, projectID string) (string, error) {

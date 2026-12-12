@@ -56,12 +56,16 @@ type Service struct {
 	deps       Deps
 	now        func() time.Time
 	background func(func())
+	retryWait  time.Duration
 }
 
 // NewService builds the service; follow-up work runs in a goroutine.
 func NewService(deps Deps) *Service {
-	return &Service{deps: deps, now: time.Now, background: func(work func()) { go work() }}
+	return &Service{deps: deps, now: time.Now, background: func(work func()) { go work() }, retryWait: defaultRetryWait}
 }
+
+// SetRetryWait replaces defaultRetryWait, the first wait before a failed release is tried again.
+func (s *Service) SetRetryWait(wait time.Duration) { s.retryWait = wait }
 
 // SetClock replaces time.Now.
 func (s *Service) SetClock(now func() time.Time) { s.now = now }
@@ -151,7 +155,7 @@ func (s *Service) AdminDelete(ctx context.Context, userID, adminID string) (*Out
 		return &Outcome{DueAt: now}, nil
 	}
 	// The request has acted by now: a purge that must wait is left to the sweep, not answered as a failure.
-	err = s.purge(ctx, userID, now)
+	err = s.purge(ctx, userID)
 	switch {
 	case err == nil:
 		return &Outcome{DueAt: now, Deleted: true}, nil
@@ -217,12 +221,34 @@ func (s *Service) scheduleOne(ctx context.Context, userID, projectID string) boo
 		return false
 	}
 	queued := s.queue(ctx, claim, projectID)
-	pending, err := s.deps.Store.ReleaseScheduling(ctx, claim, queued)
+	pending, err := s.release(context.WithoutCancel(ctx), claim, queued)
 	if err != nil {
 		log.Printf("account deletion: end the lease on the deletion of %s: %v", userID, err)
 		return false
 	}
 	return pending
+}
+
+// releaseAttempts bounds the retries of a failed release; the claim's token keeps a late one from ending a
+// later lease. One that never lands leaves no due date, which the restore bounds by the claim's time instead.
+const releaseAttempts = 5
+
+// defaultRetryWait is the first wait before a failed release is tried again; each wait doubles it.
+const defaultRetryWait = time.Second
+
+// release records what the schedule did, trying again when it fails: the due date it carries is what lets a
+// cancel's restore tell the account deletion's own from a deletion the user asked for.
+func (s *Service) release(ctx context.Context, claim *SchedulingClaim, queued Queued) (bool, error) {
+	wait := s.retryWait
+	for attempt := 1; ; attempt++ {
+		pending, err := s.deps.Store.ReleaseScheduling(ctx, claim, queued)
+		if err == nil || attempt == releaseAttempts {
+			return pending, err
+		}
+		log.Printf("account deletion: end the lease on the deletion of %s, trying again: %v", claim.UserID, err)
+		time.Sleep(wait)
+		wait *= 2
+	}
 }
 
 // queue schedules one project under the claim and answers it, with the due date the schedule set, when the
@@ -320,18 +346,27 @@ func (s *Service) restore(ctx context.Context, cancelled *Cancelled, projectID s
 	return nil
 }
 
-// cancelProjectDeletion cancels only the deletion the account deletion set, by the due date its schedule or
-// the cancel recorded. Any other date, or none, is a deletion the user asked for once the account was back on.
+// cancelProjectDeletion cancels only the deletion the account deletion set. Any other is a deletion the user
+// asked for once the account was back on.
 func (s *Service) cancelProjectDeletion(ctx context.Context, cancelled *Cancelled, projectID string) error {
-	due, err := s.deps.Projects.ProjectDeletionDue(ctx, projectID)
+	scheduledAt, due, err := s.deps.Projects.ProjectDeletion(ctx, projectID)
 	if err != nil {
 		return err
 	}
-	want, recorded := cancelled.RestoreDue[projectID]
-	if !recorded || due == nil || !want.Equal(*due) {
+	if !cancelled.setByTheDeletion(projectID, scheduledAt, due) {
 		return fmt.Errorf("%w: it was deleted again after the account came back", errNotRestorable)
 	}
 	return s.deps.Projects.CancelProjectDeletion(ctx, projectID)
+}
+
+// setByTheDeletion matches the due date the schedule or the cancel recorded. With none recorded, the schedule
+// died before its release, and a deletion scheduled by UnrecordedBefore is taken as its: when unsure, the
+// project is kept, never lost.
+func (c *Cancelled) setByTheDeletion(projectID string, scheduledAt, due *time.Time) bool {
+	if want, recorded := c.RestoreDue[projectID]; recorded {
+		return due != nil && want.Equal(*due)
+	}
+	return scheduledAt != nil && !scheduledAt.After(c.UnrecordedBefore)
 }
 
 // errNotRestorable is a project no retry can bring back.
@@ -375,7 +410,7 @@ func (s *Service) RunDue(ctx context.Context) Report {
 		if due.DueAt.After(now) {
 			continue
 		}
-		err := s.purge(ctx, due.UserID, now)
+		err := s.purge(ctx, due.UserID)
 		switch {
 		case err == nil:
 			report.Purged++
@@ -411,8 +446,8 @@ func purgeWaits(err error) bool {
 		errors.Is(err, ErrNotDue)
 }
 
-func (s *Service) purge(ctx context.Context, userID string, now time.Time) error {
-	purged, err := s.deps.Store.PurgeAccount(ctx, userID, now)
+func (s *Service) purge(ctx context.Context, userID string) error {
+	purged, err := s.deps.Store.PurgeAccount(ctx, userID)
 	if err != nil {
 		return err
 	}

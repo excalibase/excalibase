@@ -337,3 +337,63 @@ func TestPostgres_CancelCarriesTheDueDatesTheDeletionSet(t *testing.T) {
 		t.Fatalf("due of %s: %v %v, want its date at the cancel %v", projTwo, got, ok, atCancel)
 	}
 }
+
+// A cancel answers, for a project with no recorded date, until when a deletion is the account deletion's: when
+// its last schedule could still mark one, two leases after it was claimed, or the cancel itself if later. A
+// released schedule keeps that claim time.
+func TestPostgres_CancelAnswersWhenTheSchedulesEnd(t *testing.T) {
+	w := newWorld(t)
+	w.user(alice, "user")
+	ctx := context.Background()
+	if _, err := w.store.RequestDeletion(ctx, selfRequest(baseTime)); err != nil {
+		t.Fatal(err)
+	}
+	claim, err := w.store.ClaimScheduling(ctx, alice)
+	if err != nil || claim == nil {
+		t.Fatalf("claim: %+v %v", claim, err)
+	}
+	if _, err := w.store.ReleaseScheduling(ctx, claim, accountdelete.Queued{}); err != nil {
+		t.Fatal(err)
+	}
+	var claimedAt time.Time
+	if err := w.db.QueryRow(`SELECT busy_since FROM account_deletions WHERE user_id = $1`, alice).Scan(&claimedAt); err != nil {
+		t.Fatalf("the release dropped the claim time: %v", err)
+	}
+	cancelled, err := w.store.CancelDeletion(ctx, accountdelete.HashToken("cancel-token"), baseTime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cancelled.UnrecordedBefore.Equal(claimedAt.Add(2 * accountdelete.DefaultLease)) {
+		t.Fatalf("unrecorded deletions before %v, want two leases after the claim %v", cancelled.UnrecordedBefore, claimedAt)
+	}
+	w.exec(`UPDATE account_deletions SET busy_since = now() - interval '3 hours', busy_until = now() - interval '1 second' WHERE user_id = $1`, alice)
+	stale, err := w.store.StaleRestores(ctx)
+	if err != nil || len(stale) != 1 {
+		t.Fatalf("stale %+v %v", stale, err)
+	}
+	var restoredAt time.Time
+	if err := w.db.QueryRow(`SELECT restored_at FROM account_deletions WHERE user_id = $1`, alice).Scan(&restoredAt); err != nil {
+		t.Fatal(err)
+	}
+	if !stale[0].UnrecordedBefore.Equal(restoredAt) {
+		t.Fatalf("unrecorded deletions before %v, want the cancel's time %v once the schedules ended before it", stale[0].UnrecordedBefore, restoredAt)
+	}
+}
+
+// The purge reads the database's clock, the one the cancel and the project sweep read: an app clock past the
+// due date does not end the grace early.
+func TestPostgres_PurgeWaitsForTheDatabaseClock(t *testing.T) {
+	w := newWorld(t)
+	w.user(alice, "user")
+	ctx := context.Background()
+	if _, err := w.store.RequestDeletion(ctx, selfRequest(baseTime)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.store.PurgeAccount(ctx, alice); !errors.Is(err, accountdelete.ErrNotDue) {
+		t.Fatalf("purge before the database's due date: %v", err)
+	}
+	w.exec(dueNowSQL, alice)
+	if _, err := w.store.PurgeAccount(ctx, alice); err != nil {
+		t.Fatalf("purge once due: %v", err)
+	}
+}
