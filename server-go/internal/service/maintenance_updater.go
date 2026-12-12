@@ -23,6 +23,9 @@ var (
 	ErrMaintenanceNothingToDo = errors.New("the database already runs the current image")
 	// ErrMaintenanceBackupUnhealthy: no verified way back, so no update.
 	ErrMaintenanceBackupUnhealthy = errors.New("the database's backups are not healthy")
+	// ErrMaintenanceAsleep: the database is asleep in the serverless warm pool
+	// (EXC-994); it is left alone this window, and its owner is told why.
+	ErrMaintenanceAsleep = errors.New("the database is asleep")
 	// ErrMaintenanceUnhealthy: the new image did not serve in time.
 	ErrMaintenanceUnhealthy = errors.New("the database did not become healthy on the new image")
 )
@@ -51,7 +54,7 @@ type MaintenancePlan struct {
 // the patcher only changes the image it is told to run and watches the result.
 type MaintenancePatcher interface {
 	// Prepare reads the live database and returns the plan, or an error
-	// wrapping ErrMaintenanceNothingToDo or ErrMaintenanceBackupUnhealthy.
+	// wrapping ErrMaintenanceNothingToDo, ErrMaintenanceAsleep or ErrMaintenanceBackupUnhealthy.
 	Prepare(ctx context.Context, inst *domain.DatabaseInstance) (MaintenancePlan, error)
 	// Roll points the database at plan.ToImage and returns once every
 	// instance serves on it; ErrMaintenanceUnhealthy when it did not.
@@ -450,8 +453,15 @@ func (u *MaintenanceUpdater) settleSkip(ctx context.Context, projectID string, c
 		u.clearSkip(ctx, projectID)
 	case errors.Is(cause, ErrMaintenanceBackupUnhealthy):
 		u.recordSkip(ctx, projectID, ownerSkipReason(cause))
+	case errors.Is(cause, ErrMaintenanceAsleep):
+		// A database asleep at every window would otherwise keep an old image,
+		// security fixes included, with no signal to anyone (review of PR 1004).
+		u.recordSkip(ctx, projectID, maintenanceAsleepReason)
 	}
 }
+
+// maintenanceAsleepReason is what the owner reads when a window found the database asleep.
+const maintenanceAsleepReason = "the database was asleep during its maintenance window, so it still runs its previous image; it is updated in a window when it is awake"
 
 // ownerSkipReason is what an owner may read of a backup refusal: the plain
 // cause, never an error from a driver or the cluster.

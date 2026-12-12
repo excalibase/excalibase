@@ -17,8 +17,6 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
-var warmSize = Size{CPUMilli: 20, MemBytes: 128 * mib}
-
 func laterLease() Lease {
 	lease := testLease()
 	lease.Holder = "pause"

@@ -1,17 +1,17 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"testing"
 
-	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/provisioner"
-
 	"github.com/excalibase/provisioning-poc/internal/config"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
-	"github.com/excalibase/provisioning-poc/internal/storage"
+	"github.com/excalibase/provisioning-poc/internal/provisioner"
 	pgstore "github.com/excalibase/provisioning-poc/internal/storage/postgres"
+	"github.com/excalibase/provisioning-poc/internal/warmpool"
 	"k8s.io/client-go/kubernetes/fake"
 )
 
@@ -35,32 +35,48 @@ func TestWarmPool_WantedOnlyOnKubernetesWithItsFlag(t *testing.T) {
 	}
 }
 
+type standingLeader struct{}
+
+func (standingLeader) IsLeader(context.Context) (bool, error) { return false, nil }
+
 func TestWarmPool_FlagOffBuildsNothing(t *testing.T) {
-	parts, err := buildWarmPool(warmPoolConfig("k8s"), nil, nil)
+	parts, err := buildWarmPool(warmPoolConfig("k8s"), nil, nil, nil)
 	if err != nil || parts != nil {
 		t.Fatalf("built %+v, %v with the flag off", parts, err)
 	}
+	off := &gatedPostgres{}
+	if pool := wireWarmPool(warmPoolConfig("k8s"), nil, nil, provisioner.NewFactory(off)); pool != nil {
+		t.Fatal("wired a pool with the flag off")
+	}
+	if off.gate != nil {
+		t.Fatal("the flag is off, yet hibernation is gated")
+	}
 }
 
-func TestWarmPool_RefusesTheBootWithoutALeaseStoreOrAKubernetesClient(t *testing.T) {
+func TestWarmPool_RefusesTheBootWithoutAStoreAClientOrALeader(t *testing.T) {
 	on := warmPoolConfig("k8s", features.ServerlessWarmPool)
 	kube := k8s.NewClientFromInterfaces(fake.NewClientset(), nil)
-	if _, err := buildWarmPool(on, nil, kube); !errors.Is(err, errWarmPoolNeeds) {
-		t.Errorf("no lease store: %v", err)
+	if _, err := buildWarmPool(on, nil, kube, standingLeader{}); !errors.Is(err, errWarmPoolNeeds) {
+		t.Errorf("no store: %v", err)
 	}
-	var leases storage.WarmDiskLeaseStore = (*pgstore.Store)(nil)
-	if _, err := buildWarmPool(on, leases, nil); !errors.Is(err, errWarmPoolNeeds) {
+	if _, err := buildWarmPool(on, (*pgstore.Store)(nil), nil, standingLeader{}); !errors.Is(err, errWarmPoolNeeds) {
 		t.Errorf("no Kubernetes client: %v", err)
+	}
+	if _, err := buildWarmPool(on, (*pgstore.Store)(nil), kube, nil); !errors.Is(err, errWarmPoolNeeds) {
+		t.Errorf("no leader: %v", err)
 	}
 }
 
-func TestWarmPool_BuildsTheFenceAndTheLocalAttacherWhenOn(t *testing.T) {
+func TestWarmPool_BuildsThePoolAndItsLoopWhenOn(t *testing.T) {
 	kube := k8s.NewClientFromInterfaces(fake.NewClientset(), nil)
-	parts, err := buildWarmPool(warmPoolConfig("k8s", features.ServerlessWarmPool), (*pgstore.Store)(nil), kube)
-	if err != nil || parts == nil || parts.fence == nil || parts.attacher == nil || parts.hibernation == nil {
+	parts, err := buildWarmPool(warmPoolConfig("k8s", features.ServerlessWarmPool), (*pgstore.Store)(nil), kube, standingLeader{})
+	if err != nil || parts == nil || parts.fence == nil || parts.attacher == nil || parts.pool == nil || parts.loop == nil || parts.hibernation == nil {
 		t.Fatalf("parts %+v, %v", parts, err)
 	}
 }
+
+// The platform store keeps leases, projects and audit, so the boot's assertion holds.
+var _ warmPoolStore = (*pgstore.Store)(nil)
 
 // gatedPostgres is the Postgres provisioner as the wiring sees it.
 type gatedPostgres struct {
@@ -72,24 +88,12 @@ func (g *gatedPostgres) SupportedType() domain.DatabaseType { return domain.Post
 
 func (g *gatedPostgres) SetWarmPoolGate(gate provisioner.WarmPoolGate) { g.gate = gate }
 
-// With the flag off nothing is wired, so pause and resume run exactly as before.
-// On, hibernation of a pooled database goes through the pool's lease (review of PR 1001).
-func TestWarmPool_WiringGatesHibernationOnlyWhenOn(t *testing.T) {
-	off := &gatedPostgres{}
-	wireWarmPool(warmPoolConfig("k8s"), nil, nil, provisioner.NewFactory(off))
-	if off.gate != nil {
-		t.Fatal("the flag is off, yet hibernation is gated")
-	}
-	on := &gatedPostgres{}
-	kube := k8s.NewClientFromInterfaces(fake.NewClientset(), nil)
-	wireWarmPool(warmPoolConfig("k8s", features.ServerlessWarmPool), (*pgstore.Store)(nil), kube, provisioner.NewFactory(on))
-	if on.gate == nil {
-		t.Fatal("the flag is on, yet pause and resume bypass the pool's lease")
-	}
-}
-
 func TestWarmPool_GatingRefusesAFactoryWithoutAGateablePostgres(t *testing.T) {
 	if err := gateHibernation(provisioner.NewFactory(), nil); err == nil {
 		t.Fatal("no Postgres provisioner to gate was accepted")
+	}
+	gated := &gatedPostgres{}
+	if err := gateHibernation(provisioner.NewFactory(gated), &warmpool.Hibernation{}); err != nil || gated.gate == nil {
+		t.Fatalf("a gateable Postgres was not gated: %v", err)
 	}
 }

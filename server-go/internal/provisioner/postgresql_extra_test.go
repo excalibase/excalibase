@@ -228,3 +228,71 @@ func assertRefusedBeforeCreation(t *testing.T, mock *k8s.MockClient, err error) 
 		t.Errorf("nothing may be created for an unschedulable backup: ns=%v crds=%v", mock.Namespaces, mock.CRDs)
 	}
 }
+
+// EXC-994: a fenced database is asleep, not pending.
+func TestGetStatusFencedClusterIsAsleep(t *testing.T) {
+	mock := k8s.NewMockClient()
+	mock.PodReady["ns/test-postgres-1"] = false
+	cluster := newHibernationTestCluster(1)
+	cluster.SetName("test-postgres")
+	cluster.SetNamespace("ns")
+	cluster.SetAnnotations(map[string]string{k8s.FencedInstancesAnnotation: `["*"]`})
+	mock.CRDs["ns/test-postgres"] = cluster
+	prov := NewPostgreSQLProvisioner(mock, "")
+	// Not the pool's: an operator's fence on an always-on database reads as before.
+	if status, err := prov.GetStatus(context.Background(), "ns", "test"); err != nil || status.Phase != PhasePending {
+		t.Fatalf("always-on fenced: status = %+v, %v", status, err)
+	}
+	cluster.SetLabels(map[string]string{k8s.ServerlessLabel: "true"})
+	status, err := prov.GetStatus(context.Background(), "ns", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.Ready || status.Phase != PhaseAsleep {
+		t.Fatalf("status = %+v", status)
+	}
+}
+
+// A resume that meets a cluster asleep in the warm pool says so at once, and
+// before it turns hibernation off: lifting the fence is the pool's, under its
+// disk lease, and a cold pod started outside it escapes the pool's budget
+// (review of PR 1004).
+func TestPostgreSQLResume_RefusesAFencedClusterAtOnce(t *testing.T) {
+	mock := k8s.NewMockClient()
+	cluster := newHibernationTestCluster(1)
+	cluster.SetLabels(map[string]string{k8s.ServerlessLabel: "true"})
+	cluster.SetAnnotations(map[string]string{k8s.FencedInstancesAnnotation: `["*"]`, hibernationAnnotation: hibernationOn})
+	mock.CRDs[pauseTestClusterKey] = cluster
+	t.Cleanup(func() {
+		assertAnnotation(t, storedCluster(t, mock), hibernationAnnotation, hibernationOn)
+	})
+	prov := NewPostgreSQLProvisioner(mock, "")
+	prov.resumeTimeout = time.Hour
+	prov.resumePoll = time.Millisecond
+	done := make(chan error, 1)
+	go func() { done <- prov.Resume(context.Background(), pauseTestNS, pauseTestProject) }()
+	select {
+	case err := <-done:
+		if !errors.Is(err, ErrClusterFenced) {
+			t.Fatalf("err = %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("resume waited on a fenced cluster")
+	}
+}
+
+// The serverless choice reaches the cluster the provisioner applies (EXC-994).
+func TestProvisionCRD_PassesServerlessToTheCluster(t *testing.T) {
+	config.PublishPostgresCatalogForTest()
+	mock := k8s.NewMockClient()
+	prov := NewPostgreSQLProvisioner(mock, "")
+	req := domain.ProvisioningRequest{Serverless: true, PostgresVersion: "17"}
+	tier := config.TierConfig{Instances: 1, StorageSize: "5Gi", CPU: "0.5", Memory: "512Mi"}
+	if err := prov.provisionCRD(context.Background(), req, tier, "p", "ns"); err != nil {
+		t.Fatal(err)
+	}
+	cluster := mock.CRDs["ns/p-postgres"]
+	if cluster == nil || cluster.GetLabels()[k8s.ServerlessLabel] != "true" {
+		t.Fatalf("cluster %v", cluster)
+	}
+}

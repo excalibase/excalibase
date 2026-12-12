@@ -6,6 +6,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
@@ -14,6 +15,8 @@ const (
 	cnpgGroup      = "postgresql.cnpg.io"
 	cnpgAPIVersion = "postgresql.cnpg.io/v1"
 	postgresSuffix = "-postgres"
+	// pvcAccessModesKey is a claim template's access modes field.
+	pvcAccessModesKey = "accessModes"
 )
 
 // GVRs for CloudNativePG CRDs.
@@ -80,7 +83,13 @@ type PostgreSQLClusterOpts struct {
 	// AuditLog is the pgaudit.log setting a cluster that has audit on keeps, so a
 	// restored database whose extension exists still has the library preloaded.
 	AuditLog string
+	// Serverless hands the database to the warm pool (EXC-994): the Cluster is
+	// labelled ServerlessLabel and its new claims are ReadWriteOncePod.
+	Serverless bool
 }
+
+// ServerlessLabel marks a Cluster the serverless warm pool may put to sleep (EXC-994).
+const ServerlessLabel = "excalibase.io/serverless"
 
 // BackupOpts turns a cluster's backups on. The cluster only names its
 // ObjectStore; the store itself is BuildBackupObjectStore's, from the same
@@ -139,6 +148,10 @@ func applyTierSizing(spec map[string]interface{}, tier config.TierConfig, storag
 	storage := map[string]interface{}{"size": tier.StorageSize}
 	if storageClass != "" {
 		storage["storageClass"] = storageClass
+	}
+	// A claim template (a serverless cluster's ReadWriteOncePod) outlives a resize.
+	if previous, _ := spec["storage"].(map[string]interface{}); previous != nil && previous["pvcTemplate"] != nil {
+		storage["pvcTemplate"] = previous["pvcTemplate"]
 	}
 	spec["instances"] = int64(tier.Instances)
 	spec["storage"] = storage
@@ -245,6 +258,11 @@ func buildClusterMetadata(opts PostgreSQLClusterOpts) map[string]interface{} {
 	labels := map[string]interface{}{}
 	for k, v := range opts.Tags {
 		labels[k] = v
+	}
+	// The label hands the database to the warm pool; only the platform sets it.
+	delete(labels, ServerlessLabel)
+	if opts.Serverless {
+		labels[ServerlessLabel] = "true"
 	}
 
 	metadata := map[string]interface{}{
@@ -393,6 +411,9 @@ func buildClusterSpec(opts PostgreSQLClusterOpts) map[string]interface{} {
 	}
 	applyTierSizing(spec, opts.Tier, opts.StorageClass, opts.Tier.Instances)
 	applyFastWakeProbes(spec)
+	if opts.Serverless {
+		onePodClaims(spec)
+	}
 
 	// The gateway sidecar is opt-in per cluster (EXC-409). A cluster that
 	// names no plugin is never handed to the injector, so an ordinary
@@ -639,4 +660,16 @@ func scheduledBackupSpec(names domain.InfraNames, schedule string, immediate boo
 	spec["backupOwnerReference"] = "self"
 	spec["immediate"] = immediate
 	return spec
+}
+
+// onePodClaims makes the claims CNPG creates from now on ReadWriteOncePod.
+// ReadWriteOnce means one node: two pods there can mount the same data
+// directory, which the warm pool must never allow (EXC-994). CNPG reads the
+// template only when it creates a claim, so existing claims keep their mode.
+func onePodClaims(spec map[string]interface{}) {
+	storage, _ := spec["storage"].(map[string]interface{})
+	if storage == nil {
+		return
+	}
+	storage["pvcTemplate"] = map[string]interface{}{pvcAccessModesKey: []interface{}{string(corev1.ReadWriteOncePod)}}
 }

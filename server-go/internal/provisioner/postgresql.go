@@ -215,6 +215,7 @@ func (p *PostgreSQLProvisioner) provisionCRD(ctx context.Context, req domain.Pro
 		ServerAltDNSNames:      altNames,
 		QueryStats:             p.queryStats,
 		DocumentDBRealtime:     p.documentDBRealtime,
+		Serverless:             req.Serverless,
 	}
 	opts.Backup = clusterBackupOpts(req)
 	cluster := k8s.BuildPostgreSQLCluster(opts)
@@ -547,11 +548,7 @@ func (p *PostgreSQLProvisioner) Pause(ctx context.Context, namespace, projectID 
 		return err
 	}
 	if err := p.setHibernation(ctx, namespace, projectID, hibernationOn); err != nil {
-		// Still running: hand the nightly backup back rather than leave it off.
-		if undoErr := k8s.SetScheduledBackupSuspended(context.WithoutCancel(ctx), p.client, namespace, projectID, false); undoErr != nil {
-			return errors.Join(err, fmt.Errorf("restore nightly backup: %w", undoErr))
-		}
-		return err
+		return p.undoPauseBackupSuspend(ctx, namespace, projectID, err)
 	}
 	return p.pausePoller.WaitUntilClear(ctx, "database pods in "+namespace,
 		func(ctx context.Context) ([]string, error) { return p.runningDatabasePods(ctx, namespace) })
@@ -598,45 +595,6 @@ func (p *PostgreSQLProvisioner) Resume(ctx context.Context, namespace, projectID
 	// Only once the primary serves: a backup fired at a cluster still coming
 	// back would fail like one fired at a hibernated cluster.
 	return k8s.SetScheduledBackupSuspended(ctx, p.client, namespace, projectID, false)
-}
-
-// waitForClusterReady polls the Cluster status until the primary is
-// ready. CNPG leaves status.phase at "Cluster in healthy state" while
-// hibernated, so the phase is not a usable signal: readiness is
-// status.readyInstances >= 1 with the hibernation condition cleared.
-func (p *PostgreSQLProvisioner) waitForClusterReady(ctx context.Context, namespace, clusterName string) error {
-	deadline := time.Now().Add(p.resumeTimeout)
-	for time.Now().Before(deadline) {
-		cluster, err := p.client.GetCRD(ctx, k8s.CNPGClusterGVR, namespace, clusterName)
-		if err == nil && clusterPrimaryReady(cluster) {
-			return nil
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(p.resumePoll):
-		}
-	}
-	return fmt.Errorf("cluster %s did not become ready within %v after resume", clusterName, p.resumeTimeout)
-}
-
-func clusterPrimaryReady(cluster *unstructured.Unstructured) bool {
-	ready, _, _ := unstructured.NestedInt64(cluster.Object, "status", "readyInstances")
-	return ready >= 1 && !clusterHibernated(cluster)
-}
-
-func clusterHibernated(cluster *unstructured.Unstructured) bool {
-	conditions, _, _ := unstructured.NestedSlice(cluster.Object, "status", "conditions")
-	for _, raw := range conditions {
-		condition, ok := raw.(map[string]interface{})
-		if !ok {
-			continue
-		}
-		if condition["type"] == hibernationCondition && condition["status"] == "True" {
-			return true
-		}
-	}
-	return false
 }
 
 // Deprovision tears the project's Kubernetes resources down and returns only
@@ -752,25 +710,14 @@ func namespaceRemnants(ctx context.Context, client k8s.KubeClient, namespace str
 	return left, nil
 }
 
-func (p *PostgreSQLProvisioner) GetStatus(ctx context.Context, namespace, projectID string) (*ProvisioningStatus, error) {
-	ready, err := p.client.IsPodReady(ctx, namespace, domain.NewInfraNames(projectID).PostgresPrimaryPod())
-	if err != nil {
-		return &ProvisioningStatus{Phase: "Unknown", Message: err.Error()}, nil
-	}
-	if ready {
-		return &ProvisioningStatus{Phase: "Running", Ready: true}, nil
-	}
-	return &ProvisioningStatus{Phase: "Pending", Ready: false}, nil
-}
-
 func (p *PostgreSQLProvisioner) ConfigureBackup(ctx context.Context, namespace, projectID, schedule string, retention int) error {
 	backup, err := k8s.BuildScheduledBackup(domain.NewInfraNames(projectID), namespace, schedule)
 	if err != nil {
 		return err
 	}
-	// A schedule on a hibernated cluster starts suspended, whether or not
-	// one existed before.
-	suspended, err := k8s.ClusterHibernated(ctx, p.client, namespace, domain.NewInfraNames(projectID))
+	// A schedule on an asleep cluster (hibernated, or fenced in the warm pool)
+	// starts suspended, whether or not one existed before.
+	suspended, err := k8s.ClusterAsleepNamed(ctx, p.client, namespace, domain.NewInfraNames(projectID))
 	if err != nil {
 		return err
 	}

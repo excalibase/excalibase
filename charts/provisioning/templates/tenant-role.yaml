@@ -30,6 +30,16 @@ rules:
   - apiGroups: [""]
     resources: ["pods/exec"]
     verbs: ["create"]
+{{- if eq (toString .Values.env.FEATURE_SERVERLESSWARMPOOL) "true" }}
+  # The serverless warm pool (EXC-994) stamps its lease token on a database's
+  # instance pod and resizes the pod in place while it sleeps.
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["update"]
+  - apiGroups: [""]
+    resources: ["pods/resize"]
+    verbs: ["update", "patch"]
+{{- end }}
   # The kubelet's probe events: an app whose health check path answers 4xx
   # fails its deploy with that answer instead of after the deadline (EXC-651).
   - apiGroups: [""]

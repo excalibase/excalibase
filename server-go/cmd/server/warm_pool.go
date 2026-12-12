@@ -11,25 +11,55 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
+	"github.com/excalibase/provisioning-poc/internal/metrics"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
+	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/excalibase/provisioning-poc/internal/warmpool"
 	"k8s.io/client-go/kubernetes"
 )
 
-// warmDiskLeaseTTL bounds how long a stalled holder keeps a disk: long enough
-// for one wake or sleep step, short enough that a crash frees the disk soon.
-const warmDiskLeaseTTL = 30 * time.Second
+const (
+	// warmDiskLeaseTTL bounds how long a stalled holder keeps a disk: long enough
+	// for one write, short enough that a crash frees the disk soon. Waits renew it.
+	warmDiskLeaseTTL = 30 * time.Second
+	// warmPoolLockID makes one replica run the pool's planner.
+	warmPoolLockID int64 = 0x7761_726d_706f_0994
+	// warmPoolInterval is how often the planner looks at every server.
+	warmPoolInterval = time.Minute
+	// warmPoolReservePods are pod slots per server the pool never takes.
+	warmPoolReservePods = 10
+)
+
+// warmPodSize is what a warm pod shrinks to: above the idle instance manager's
+// use (41 MB measured, EXC-994), so the shrink never OOM-kills it.
+var warmPodSize = warmpool.Size{CPUMilli: 20, MemBytes: 128 << 20}
+
+// warmPoolTimeouts bound the waits of a sleep or a wake. A fence set right after
+// a wake waits out CNPG's ~20 s restart sleep, so stopping gets a minute.
+var warmPoolTimeouts = warmpool.Timeouts{
+	Poll: 500 * time.Millisecond, Stop: time.Minute, Start: 3 * time.Minute, Resize: time.Minute, Ready: time.Minute,
+}
 
 // errWarmPoolNeeds is what the boot says when the warm pool's collaborators are missing.
-var errWarmPoolNeeds = errors.New("serverless warm pool: the platform store must keep disk leases and the Kubernetes client must read claims and pods")
+var errWarmPoolNeeds = errors.New("serverless warm pool: the platform store must keep disk leases and audit, and the Kubernetes client must read claims and pods")
 
-// warmPoolParts are the disk-safety pieces the warm pool acts through (EXC-994),
-// and the leased hibernation switch a pause or resume of a pooled database uses.
+// warmPoolParts are the warm pool (EXC-994): its disk fence, the attacher, the
+// pool that sleeps and wakes databases, the loop that keeps the pool sized, and
+// the leased hibernation switch a pause or resume of a pooled database uses.
 type warmPoolParts struct {
 	fence       *warmpool.Fence
 	attacher    warmpool.Attacher
+	pool        *warmpool.Pool
+	loop        *warmpool.Loop
 	hibernation *warmpool.Hibernation
+}
+
+// warmPoolStore is what the pool needs of the platform store.
+type warmPoolStore interface {
+	storage.WarmDiskLeaseStore
+	storage.InstanceStore
+	warmpool.AuditLog
 }
 
 // warmPoolWanted: only a Kubernetes install with the flag on.
@@ -40,23 +70,25 @@ func warmPoolWanted(cfg config.AppConfig) bool {
 
 // buildWarmPool returns nil while the pool is not wanted. Wanted, a missing
 // collaborator refuses the boot rather than run a pool without its fence.
-func buildWarmPool(cfg config.AppConfig, leases storage.WarmDiskLeaseStore, kube k8s.KubeClient) (*warmPoolParts, error) {
+func buildWarmPool(cfg config.AppConfig, store warmPoolStore, kube k8s.KubeClient, leader warmpool.Leader) (*warmPoolParts, error) {
 	if !warmPoolWanted(cfg) {
 		return nil, nil
 	}
 	reader, reads := kube.(interface{ Clientset() kubernetes.Interface })
-	if leases == nil || !reads {
+	if store == nil || !reads || leader == nil {
 		return nil, errWarmPoolNeeds
 	}
-	fence, err := warmpool.NewFence(leases, warmDiskLeaseTTL)
+	fence, err := warmpool.NewFence(store, warmDiskLeaseTTL)
 	if err != nil {
 		return nil, err
 	}
-	attacher, err := warmpool.NewLocalDisk(warmpool.NewKubeDiskInspector(reader.Clientset()), fence)
+	inspector := warmpool.NewKubeDiskInspector(reader.Clientset())
+	attacher, err := warmpool.NewLocalDisk(inspector, fence)
 	if err != nil {
 		return nil, err
 	}
-	writer, err := warmpool.NewWriter(fence, kube, warmpool.NewKubePods(reader.Clientset()))
+	pods := warmpool.NewKubePods(reader.Clientset())
+	writer, err := warmpool.NewWriter(fence, kube, pods)
 	if err != nil {
 		return nil, err
 	}
@@ -64,11 +96,19 @@ func buildWarmPool(cfg config.AppConfig, leases storage.WarmDiskLeaseStore, kube
 	if err != nil || holder == "" {
 		return nil, errors.New("serverless warm pool: this replica has no hostname to hold disk leases under")
 	}
-	hibernation, err := warmpool.NewHibernation(fence, writer, holder)
+	pool, err := buildPool(store, kube, pods, writer, fence, attacher, holder)
 	if err != nil {
 		return nil, err
 	}
-	return &warmPoolParts{fence: fence, attacher: attacher, hibernation: hibernation}, nil
+	loop, err := buildPoolLoop(cfg, store, kube, inspector, pool, leader)
+	if err != nil {
+		return nil, err
+	}
+	hibernation, err := warmpool.NewHibernation(fence, writer, holder, pool)
+	if err != nil {
+		return nil, err
+	}
+	return &warmPoolParts{fence: fence, attacher: attacher, pool: pool, loop: loop, hibernation: hibernation}, nil
 }
 
 // gateHibernation hands the Postgres provisioner the leased hibernation switch,
@@ -85,19 +125,52 @@ func gateHibernation(factory *provisioner.Factory, gate provisioner.WarmPoolGate
 	return nil
 }
 
-// wireWarmPool builds the warm pool's parts when it is wanted; a missing part stops the boot.
-// The pool itself lands next (EXC-994 part B): on, the boot only proves its fence can be built.
-func wireWarmPool(cfg config.AppConfig, sqlStore storage.PlatformStore, kube k8s.KubeClient, factory *provisioner.Factory) {
-	leases, _ := sqlStore.(storage.WarmDiskLeaseStore)
-	parts, err := buildWarmPool(cfg, leases, kube)
+func buildPool(store warmPoolStore, kube k8s.KubeClient, pods warmpool.PodAPI, writer *warmpool.Writer, fence *warmpool.Fence, attacher warmpool.Attacher, holder string) (*warmpool.Pool, error) {
+	// Stopping the watchers needs only the Kubernetes client, not a chart.
+	steps, err := warmpool.NewKubeSteps(writer, kube, pods, provisioner.NewPostgreSQLProvisioner(kube, ""))
+	if err != nil {
+		return nil, err
+	}
+	return warmpool.NewPool(warmpool.PoolConfig{
+		Leases: fence, Attacher: attacher, Steps: steps,
+		Record: warmpool.NewAuditRecorder(store, metrics.WarmPool{}, time.Now),
+		Holder: holder, Warm: warmPodSize, Timeouts: warmPoolTimeouts,
+		Active: service.ProjectActive(store),
+	})
+}
+
+func buildPoolLoop(cfg config.AppConfig, store warmPoolStore, kube k8s.KubeClient, inspector warmpool.DiskInspector, pool *warmpool.Pool, leader warmpool.Leader) (*warmpool.Loop, error) {
+	source, err := warmpool.NewKubeSource(kube, service.ProjectNamespaces(store), service.ActiveProjectIDs(store), inspector)
+	if err != nil {
+		return nil, err
+	}
+	return warmpool.NewLoop(warmpool.LoopConfig{
+		Pool: pool, Source: source, Capacity: kube, Leader: leader, Metrics: metrics.WarmPool{},
+		Policy: warmpool.Policy{
+			WarmCPUMilli: warmPodSize.CPUMilli, WarmMemBytes: warmPodSize.MemBytes, WakeSlots: 1,
+			HeadroomPercent: cfg.CapacityHeadroomPercent, ReservePods: warmPoolReservePods,
+		},
+		Backoff: warmpool.Backoff{Base: 30 * time.Second, Max: 30 * time.Minute},
+	})
+}
+
+// wireWarmPool builds the warm pool when it is wanted and starts its loop on the
+// leading replica; a missing part stops the boot. The pool's sleep and wake are
+// called by the API, Studio, MCP and the waker in part C; nothing does yet.
+func wireWarmPool(cfg config.AppConfig, sqlStore storage.PlatformStore, kube k8s.KubeClient, factory *provisioner.Factory) *warmpool.Pool {
+	if !warmPoolWanted(cfg) {
+		return nil
+	}
+	store, _ := sqlStore.(warmPoolStore)
+	leader := service.NewLeadership(leaderLock(sqlStore, warmPoolLockID))
+	parts, err := buildWarmPool(cfg, store, kube, leader)
 	if err != nil {
 		log.Fatal(err)
-	}
-	if parts == nil {
-		return
 	}
 	if err := gateHibernation(factory, parts.hibernation); err != nil {
 		log.Fatal(err)
 	}
-	log.Print("serverless warm pool: disk fence, local-disk attacher and leased pause/resume ready, no pool runs yet")
+	parts.loop.Start(context.Background(), warmPoolInterval)
+	log.Print("serverless warm pool: on; the planner runs on the leading replica")
+	return parts.pool
 }

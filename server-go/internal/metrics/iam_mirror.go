@@ -13,12 +13,17 @@ const (
 
 // IAM mirror reconcile outcomes; incomplete means rows were still wrong at the deadline.
 const (
-	IAMMirrorOK         = "ok"
-	IAMMirrorFailed     = "failed"
+	IAMMirrorOK         = outcomeOK
+	IAMMirrorFailed     = outcomeFailed
 	IAMMirrorIncomplete = "incomplete"
 )
 
-const iamMirrorOutcomeLabel = "outcome"
+// The label and values every outcome-counting metric shares.
+const (
+	outcomeLabel  = "outcome"
+	outcomeOK     = "ok"
+	outcomeFailed = "failed"
+)
 
 var iamMirrorDrift = promauto.NewCounterVec(
 	prometheus.CounterOpts{
@@ -33,7 +38,7 @@ var iamMirrorReconciles = promauto.NewCounterVec(
 		Name: "excalibase_iam_mirror_reconcile_total",
 		Help: "Start-up IAM mirror reconciles, by outcome: ok, failed, or incomplete (rows still wrong at the deadline).",
 	},
-	[]string{iamMirrorOutcomeLabel},
+	[]string{outcomeLabel},
 )
 
 // IAMMirrorDrift records the drift one reconcile found before it repaired.

@@ -17,13 +17,17 @@ type ArchivingFailure struct {
 	Message string
 }
 
-// ArchivingFailures picks the clusters that are failing to archive. A
-// hibernated cluster is skipped: it runs nothing, so nothing is left unarchived
-// (EXC-758 leaves a paused project's last backup valid).
+// ArchivingFailures picks the clusters that are failing to archive. A paused
+// (hibernated) cluster is skipped: it runs nothing, so nothing is left
+// unarchived (EXC-758 leaves a paused project's last backup valid). A database
+// asleep in the warm pool is not: it sleeps most of the time, and its condition
+// is the last one its instance wrote, so a failure from before the sleep or from
+// its shutdown stays visible (EXC-994); the caller leaves out one whose owner
+// paused it (WALArchiveMonitor.SetPausedNamespaces).
 func ArchivingFailures(clusters []*unstructured.Unstructured) []ArchivingFailure {
 	var failures []ArchivingFailure
 	for _, cluster := range clusters {
-		if cluster == nil || cluster.GetAnnotations()["cnpg.io/hibernation"] == "on" {
+		if cluster == nil || (ClusterHibernated(cluster) && !ClusterWarmFenced(cluster)) {
 			continue
 		}
 		if failure, failing := archivingFailureOf(cluster); failing {

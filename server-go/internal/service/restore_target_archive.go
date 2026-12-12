@@ -36,7 +36,6 @@ const (
 	defaultArchiveTimeout = 2 * time.Minute
 	// walSegmentNameLength is a WAL segment's file name: timeline, log, segment.
 	walSegmentNameLength = 24
-	hibernationOn        = "on"
 	recoveryLogTailLines = 200
 )
 
@@ -86,7 +85,7 @@ func (g *ArchivedWALGuard) EnsureRecoverable(ctx context.Context, src *domain.Da
 }
 
 // servingPrimary is the source's primary pod when it is serving, "" when the
-// source is hibernated, has no primary or the primary is not ready.
+// source is asleep (hibernated or fenced), has no primary or the primary is not ready.
 func (g *ArchivedWALGuard) servingPrimary(ctx context.Context, src *domain.DatabaseInstance) (string, error) {
 	cluster, err := g.k8sClient.GetCRD(ctx, k8s.CNPGClusterGVR, src.Namespace, src.Infra.PostgresCluster())
 	if apierrors.IsNotFound(err) {
@@ -95,7 +94,7 @@ func (g *ArchivedWALGuard) servingPrimary(ctx context.Context, src *domain.Datab
 	if err != nil {
 		return "", fmt.Errorf("restore %s: read source cluster: %w", src.ProjectID, err)
 	}
-	if cluster.GetAnnotations()["cnpg.io/hibernation"] == hibernationOn {
+	if k8s.ClusterAsleep(cluster) {
 		return "", nil
 	}
 	primary, _, _ := unstructured.NestedString(cluster.Object, "status", "currentPrimary")

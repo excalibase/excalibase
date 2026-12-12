@@ -147,3 +147,21 @@ func TestNewHostWALSweep_BuildsWithAndWithoutAlerts(t *testing.T) {
 func TestWireBackupScheduler_NilSchedulerTouchesNothing(t *testing.T) {
 	wireBackupScheduler(nil, nil, nil)
 }
+
+// EXC-994: a database asleep in the warm pool whose owner paused the project
+// is quiet, as an always-on paused cluster is; the sampler reads who paused.
+func TestWALArchiveSampler_QuietForAPausedPooledDatabase(t *testing.T) {
+	cluster := failingArchiveCluster(time.Now().Add(-2 * time.Hour))
+	cluster.SetLabels(map[string]string{k8s.ServerlessLabel: "true"})
+	cluster.SetAnnotations(map[string]string{"cnpg.io/hibernation": "on", k8s.FencedInstancesAnnotation: `["*"]`})
+	kube := k8s.NewMockClient()
+	kube.CRDs["ns-p1/p1-postgres"] = cluster
+	instances := fakestore.NewInstances()
+	_ = instances.Create(&domain.DatabaseInstance{ProjectID: "p1", OrgID: "org", Namespace: "ns-p1", DBType: domain.PostgreSQL, DeploymentMode: domain.ModeK8s, Status: string(domain.StatusPaused)})
+	alerts := service.NewAlertingService(t.TempDir())
+	sampler := walArchiveSampler(config.AppConfig{WALArchiveAlertAfter: 30 * time.Minute}, kube, instances, alerts, nil)
+	sampler.Sample(context.Background())
+	if got := alerts.GetActiveAlerts(); len(got) != 0 {
+		t.Fatalf("a paused project raised %+v", got)
+	}
+}

@@ -56,7 +56,7 @@ func (p *pushLive) startReplicaWith(t *testing.T, wrap func(pushService) pushSer
 	authorizer, err := service.NewSSHAuthorizer(facts, NewBanList(p.platform), "db.example.test")
 	must(t, err)
 	store := NewPostgresStore(p.platform.DB())
-	svc, err := NewService(authorizer, facts, ratelimit.NewPostgres(p.platform.DB()), store, roomy())
+	svc, err := NewService(authorizer, facts, ratelimit.NewPostgres(p.platform.DB()), store, newGuard(t, NewPostgresEdgeStore(p.platform.DB())), roomy())
 	must(t, err)
 	listener := NewListener(p.dsn)
 	events := NewEvents(store, testRequery)

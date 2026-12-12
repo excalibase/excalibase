@@ -162,13 +162,53 @@ Each step below runs under the disk's lease, and every write goes through `warmp
 - `Hibernation`: a pause or resume of a pooled database, under the disk's lease and through the `Writer`.
 - Flag `serverlesswarmpool` (`FEATURE_SERVERLESSWARMPOOL`), off by default and Kubernetes only. With it on, the boot builds the fence, the local attacher and the leased pause/resume, and refuses to start without them. Nothing else runs yet.
 
-## Not in this PR
+## Part B: the pool
 
-- **Part B, the pool itself:**
-  - a k8s actuator for fence, unfence, resize and hibernate, with the sequences above;
-  - the reconcile loop that runs `PlanNode` on the leading replica;
-  - ReadWriteOncePod on new serverless claims;
-  - health checks that treat a fenced database as asleep.
+Everything stays behind `serverlesswarmpool`, which is off.
+
+- **`warmpool.KubeSteps`** is every Kubernetes action: fence and unfence (`cnpg.io/fencedInstances=["*"]`, plus `excalibase.io/warm-project` and `excalibase.io/asleep-since`), hibernate, in-place resize through the `resize` subresource, stamping the pod, reading the pod (what the kubelet *applied*, from `status.containerStatuses[].resources`, and `PodResizePending`/`PodResizeInProgress`), and asking the pod whether `postmaster.pid` is gone. Every write goes through `Writer`.
+- **`warmpool.Pool`** runs the sequences, each under one disk lease that it renews while it waits:
+  - `SleepWarm`: suspend the backup → stop the watchers → fence → Postgres stopped → shrink → size applied. A stop or fence that fails hands the backup back and restarts the watchers through `AfterWake`: the database still serves. Until part C wires `AfterWake`, that failure returns `ErrWatchersStopped`, so it is never silent.
+  - `SleepCold`: the same, then hibernate and wait for the pod to go. The fence stays on.
+  - `Warm` (planner, cold → warm): hibernation off with the fence on; the pod starts fenced at full size; shrink. A warm that fails after the pod came back hibernates the database again, so no full-size pod is left that the planner counts as warm and nothing would shrink.
+  - `Cool` (planner, warm → cold): hibernate a fenced database.
+  - `Wake`: (cold: hibernation off, pod starts fenced) → `Attach` → grow to the sold size → the kubelet reports it applied → `Attach` again → stamp the pod → unfence → pod Ready → resume the backup → `AfterWake` (part C restarts the watchers). A resize the node calls `Infeasible`, or one that is never applied, stops the wake with the fence still on.
+  - Every action is audited (`database.<action>`, actor `system:warm-pool`, with the disk, the lease token, the duration and the outcome) and counted (`excalibase_warm_pool_steps_total`, `excalibase_warm_pool_step_seconds`).
+  - These are internal Go functions. Part C calls them from the API, Studio, MCP and the waker; no route exists.
+- **`warmpool.Loop`** runs `PlanNode` for every server on the leading replica, once a minute. It cools first, then warms. A disk whose action failed waits 30 s, doubling to 30 min. `excalibase_warm_pool_plan` exports each pass.
+- **`warmpool.KubeSource`** lists the sleepers: Clusters labelled `excalibase.io/serverless=true` that the pool fenced, read per project namespace, of projects whose stored status is `ACTIVE`. A paused project is its owner's, and the planner never warms it. The list is read once per pass, and a pass can run for minutes, so a warm also asks again for the project's status once it holds the disk's lease (`PoolConfig.Active`). A pause records `PAUSING` before it takes that lease, so either the warm reads `PAUSING` and leaves the database alone, or the pause meets the warm's lease, stays `PAUSING`, and is retried after it. The sold size is the Cluster's limits and the server comes from the disk's volume. One it cannot read fully is left out and logged.
+- **ReadWriteOncePod.** `PostgreSQLClusterOpts.Serverless` (from `ProvisioningRequest.Serverless`, never read from a caller) labels the Cluster and sets `spec.storage.pvcTemplate.accessModes: [ReadWriteOncePod]`. CNPG reads the template only when it creates a claim, so existing claims keep their mode. A plan change keeps the template. A caller's tag cannot set the label.
+- **Asleep, not unhealthy.** `k8s.ClusterWarmFenced` is the pool's own fence only: a Cluster labelled `excalibase.io/serverless=true` whose fence lists `"*"`. Any other fence, such as an operator's `kubectl cnpg fencing on` on one instance of an always-on database, reads exactly as before the pool existed. `k8s.ClusterAsleep` (hibernated, or warm-fenced) is used wherever the platform reads CNPG readiness:
+  - the paused-backup sweeper keeps an asleep database's backup off, and `ConfigureBackup` creates it suspended;
+  - the WAL-archive alert still skips a paused (hibernated) always-on cluster, but reports a database asleep in the pool: it sleeps most of the time, and its `ContinuousArchiving` condition is the last its instance wrote, so a failure from before the sleep or from its shutdown stays visible. A pooled database that is hibernated in a project its owner paused or is pausing is quiet, the same as a paused always-on cluster (`WALArchiveMonitor.SetPausedNamespaces`); if the paused list cannot be read, nothing is hidden;
+  - maintenance leaves a database asleep in the pool alone (`ErrMaintenanceAsleep`) and records why for its owner each window it sleeps through, so one left on an old image is never silent;
+  - the restore guard treats an asleep source as not serving;
+  - the provisioner's status reads `Asleep`.
+- **Pause and resume of a pooled database.** A pause flips hibernation under the disk's lease, through the `Writer` (part A), and keeps the fence. A resume of a database asleep in the pool is the pool's own `Wake` (hibernation off, grow, unfence, Ready, backup back), under the lease; with the flag off it is refused with `ErrClusterFenced` before anything is written, rather than starting a fenced pod outside the pool's lease and budget.
+  - Checked and unchanged: the copies reconciler only raises a rule on ready copies; the CLI discovery and major upgrade read `status.phase`, which stays healthy; the Studio and the admin console read the stored project status, not live readiness.
+- **RBAC**, only while the flag is on: `get` on PersistentVolumes (cluster role), `update` on pods and `update`/`patch` on `pods/resize` (tenant role). `charts/provisioning/tests/warm-pool-rbac.sh` checks both ways.
+
+Measured on k3d (k3s v1.35, CNPG 1.30.1), through the pool's Go code as provisioning's service account with the chart's roles (`internal/warmpool/pool_live_test.go`, tag `live`). The claim came out `ReadWriteOncePod`, and a stale holder's shrink and Cluster write were refused by the stamped token. The pod kept its UID across every cycle, and no rows were lost:
+
+| Action | Took |
+|---|---|
+| Wake from warm (5 runs) | 13.0 to 13.8 s |
+| Wake from cold | 12.6 s |
+| Sleep warm, 25 s after a wake | 26 to 27 s (CNPG's ~20 s restart sleep) |
+| Cool | 16 s |
+| Warm, cold to warm | 7 s |
+
+A wake takes 13 s, not part A's 0.3 to 0.8 s, because the pool waits for the pod's Ready. The kubelet checks it at the readiness probe's period: CNPG's default is 10 s, and part A's proof cluster set 1 s. The first k3d run caught the reverse case. Postgres was gone, yet the pod still read Ready, so a sleep now ends only once the pod reads not Ready. A shorter readiness period for serverless clusters belongs with the wake latency work (EXC-993).
+
+Left for part C or later:
+- Multi-copy (paid) databases: the source skips a Cluster with more than one instance. Fencing every instance is designed above but the pool acts on one pod.
+- Restarting the watchers after a wake: the `AfterWake` hook exists; the control plane, which holds their credentials, wires it in part C.
+- Falling back to a cold wake when a grow stays pending: the wake returns the error with the fence on; the waker (EXC-995) decides.
+- The readiness probe period on serverless clusters, which sets the wake time (see above).
+- The stored status of an asleep database (part C), and setting `ProvisioningRequest.Serverless`.
+
+## Not in part A or B
+
 - **Part C, the per-database option:**
   - "serverless" beside "always-on" in the API, Studio and MCP;
   - wiring the idle trigger and the waker (EXC-995) to the warm path.

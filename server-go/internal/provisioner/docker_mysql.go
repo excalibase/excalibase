@@ -190,13 +190,13 @@ func (p *DockerMySQLProvisioner) serving(ctx context.Context, container string) 
 // GetStatus is the observed state: the container and a real query.
 func (p *DockerMySQLProvisioner) GetStatus(ctx context.Context, namespace, _ string) (*ProvisioningStatus, error) {
 	if p.serving(ctx, namespace) {
-		return &ProvisioningStatus{Phase: "Running", Ready: true, Message: containerRunning}, nil
+		return &ProvisioningStatus{Phase: PhaseRunning, Ready: true, Message: containerRunning}, nil
 	}
 	status, err := p.docker.ContainerStatus(ctx, namespace)
 	if err != nil {
 		return nil, err
 	}
-	return &ProvisioningStatus{Phase: "Pending", Message: status}, nil
+	return &ProvisioningStatus{Phase: PhasePending, Message: status}, nil
 }
 
 // ConfigureBackup has nothing to do: the platform takes a single host's
