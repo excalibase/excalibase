@@ -218,10 +218,13 @@ func (s *ProvisioningService) deprovisionDetached(ctx context.Context, projectID
 	return s.store.FindByProjectID(projectID)
 }
 
+// errForProjectFmt names the project an error is about.
+const errForProjectFmt = "%w for %s"
+
 // refuseGrace refuses a grace period the project or this install cannot give.
 func (s *ProvisioningService) refuseGrace(inst *domain.DatabaseInstance, opts DeprovisionOptions) error {
 	if isProtected(inst) {
-		return fmt.Errorf("%w for %s", ErrDeletionProtected, inst.ProjectID)
+		return fmt.Errorf(errForProjectFmt, ErrDeletionProtected, inst.ProjectID)
 	}
 	if opts.DeleteBackups != nil && *opts.DeleteBackups && s.backupPurger == nil {
 		return ErrBackupPurgeNotConfigured
