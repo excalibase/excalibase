@@ -42,11 +42,12 @@ var (
 		command: heldMySQLDumpCommand}
 )
 
-// heldFormatOf is the format of the database's held backup. A DocumentDB database has none: pg_dump leaves out the
-// extension's collection catalog, so its documents would not come back, and its own backups are what is kept.
+// heldFormatOf is the format of the database's held backup. A DocumentDB database is copied whole (held_backup_documentdb.go).
 func heldFormatOf(inst *domain.DatabaseInstance) (heldFormat, bool) {
 	switch {
-	case inst.DatabaseName == "" || inst.DocumentDB:
+	case inst.DocumentDB:
+		return heldBaseBackupFormat, true
+	case inst.DatabaseName == "":
 		return heldFormat{}, false
 	case engineOf(inst) == domain.MySQL:
 		return heldMySQLDumpFormat, true

@@ -212,19 +212,6 @@ func TestNoHeldBackupIsTakenWithTheFlagOff(t *testing.T) {
 	}
 }
 
-// A pg_dump of a DocumentDB database leaves out the extension's collection catalog, so its documents would not come back.
-func TestADocumentDBDatabaseGetsNoHeldBackupYet(t *testing.T) {
-	f := newHeldFixture(t, true)
-	inst := heldTestInstance(domain.ModeK8s)
-	inst.DocumentDB = true
-	if err := f.writer.Write(context.Background(), inst); err != nil {
-		t.Fatal(err)
-	}
-	if len(f.records.records) != 0 || len(f.k8s.commands) != 0 {
-		t.Fatal("no held backup is taken of a kind with no format yet")
-	}
-}
-
 func TestADatabaseOutsideAnyContainerGetsNoHeldBackup(t *testing.T) {
 	f := newHeldFixture(t, true)
 	f.writer.homes = fakeHomes{}
