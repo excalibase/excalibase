@@ -219,6 +219,9 @@ func (p *PostgreSQLProvisioner) provisionCRD(ctx context.Context, req domain.Pro
 	}
 	opts.Backup = clusterBackupOpts(req)
 	cluster := k8s.BuildPostgreSQLCluster(opts)
+	if err := p.keepPoolState(ctx, namespace, cluster); err != nil {
+		return err
+	}
 	if err := p.client.ApplyCRD(ctx, k8s.CNPGClusterGVR, namespace, cluster); err != nil {
 		return fmt.Errorf("deploy cluster CRD: %w", err)
 	}
