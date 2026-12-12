@@ -215,8 +215,8 @@ everything the lower ones do.
 
 | Lowest policy | Actions |
 |---|---|
-| ViewerAccess | `Get`, `GetAccess` |
-| DeveloperAccess | `ListAiActivity`, `RevokeAiToken` |
+| ViewerAccess | `Get`, `GetAccess`, `GetSharedVariables` |
+| DeveloperAccess | `ListAiActivity`, `ReadSharedVariableValues`, `RevokeAiToken`, `UpdateSharedVariables` |
 | AdminAccess | `Create`, `Delete`, `RevokeMemberAiToken` |
 | OwnerAccess | `CancelDeletion`, `SetDeletionProtection` |
 | none | `Estimate`, `List` |
