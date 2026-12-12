@@ -9,6 +9,7 @@ import { useInstance } from '../../../hooks/useProvisioning';
 import { useProjectIsDocumentDB } from '../../../hooks/useDocuments';
 import { isMySQLProject } from '../../../utils/engine';
 import { useAuthStore } from '../../../stores/auth-store';
+import { useProjectRole } from '../../../hooks/useProjectRole';
 import type { Feature } from '../../../hooks/useDeploymentMode';
 import { DOCS_LINKS, shellNav } from './navV2';
 
@@ -23,12 +24,13 @@ export function projectPages(
   capabilities: NavCapabilities,
   documentDb: boolean,
   features: Partial<Record<Feature, boolean>>,
+  canDevelop = true,
 ): Destination[] {
   if (!projectId) return [];
   const postgres = capabilities.postgres !== false;
   return visibleProjectNav(capabilities).flatMap((section) => {
     const pages = section.children
-      ? visibleNavItems(section.children, documentDb, postgres, features)
+      ? visibleNavItems(section.children, documentDb, postgres, features, canDevelop)
       : [{ label: sectionLabel(section, true), to: section.to ?? '' }];
     return pages.map((page) => ({
       key: `${section.key}:${page.to}`,
@@ -49,10 +51,11 @@ export function CommandPalette({ open, onOpenChange }: { readonly open: boolean;
   const { data: project } = useInstance(projectId ?? '');
   const { data: documentDb = false } = useProjectIsDocumentDB(projectId ?? '');
   const features = useFeatures();
+  const { canDevelop } = useProjectRole(projectId ?? '');
   const platformStaff = useAuthStore((s) => s.user?.role === 'platform_admin' || s.user?.role === 'platform_operator');
   const pages = useMemo(
-    () => projectPages(projectId, { appHosting, sites, postgres: !isMySQLProject(project), platformStaff }, documentDb, features),
-    [projectId, appHosting, sites, project, platformStaff, documentDb, features],
+    () => projectPages(projectId, { appHosting, sites, postgres: !isMySQLProject(project), platformStaff }, documentDb, features, canDevelop),
+    [projectId, appHosting, sites, project, platformStaff, documentDb, features, canDevelop],
   );
 
   useEffect(() => {

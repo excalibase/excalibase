@@ -204,42 +204,30 @@ func TestMCPNarrowingOverTheRealRouter(t *testing.T) {
 	}
 }
 
-// EXC-655: the hosted endpoint offers get_advisors only with its feature on,
-// and the tool meets the route's role gate.
-func TestMCPOffersTheAdvisorsToolOnlyWithItsFeature(t *testing.T) {
-	for _, tc := range []struct {
-		flags features.Flags
-		want  bool
-	}{
-		{features.NewStatic(), false},
-		{features.NewStatic(features.Advisors), true},
-	} {
-		server, _ := mcpServerWith(t, tc.flags)
-		dev, err := mcpConnect(t, server.URL+"/mcp", mcpDevPAT)
-		if err != nil {
-			t.Fatalf("connect: %v", err)
-		}
-		listed, err := dev.ListTools(context.Background(), nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		offered := false
-		for _, tool := range listed.Tools {
-			offered = offered || tool.Name == "get_advisors"
-		}
-		if offered != tc.want {
-			t.Fatalf("flags %v: get_advisors offered=%v", tc.flags, offered)
-		}
-		if !tc.want {
-			continue
-		}
-		viewer, err := mcpConnect(t, server.URL+"/mcp", mcpViewPAT)
-		if err != nil {
-			t.Fatalf("connect viewer: %v", err)
-		}
-		res := mcpCall(t, viewer, "get_advisors", map[string]any{"project_id": matrixProjectA})
-		if !res.IsError || !strings.Contains(mcpText(res), "insufficient project role") {
-			t.Fatalf("a viewer must be refused the advisors by the role gate: %s", mcpText(res))
-		}
+// EXC-655: the hosted endpoint offers get_advisors, and the tool meets the route's role gate.
+func TestMCPOffersTheAdvisorsTool(t *testing.T) {
+	server, _ := mcpServerWith(t, features.NewStatic())
+	dev, err := mcpConnect(t, server.URL+"/mcp", mcpDevPAT)
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	listed, err := dev.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	offered := false
+	for _, tool := range listed.Tools {
+		offered = offered || tool.Name == "get_advisors"
+	}
+	if !offered {
+		t.Fatal("get_advisors is not offered")
+	}
+	viewer, err := mcpConnect(t, server.URL+"/mcp", mcpViewPAT)
+	if err != nil {
+		t.Fatalf("connect viewer: %v", err)
+	}
+	res := mcpCall(t, viewer, "get_advisors", map[string]any{"project_id": matrixProjectA})
+	if !res.IsError || !strings.Contains(mcpText(res), "insufficient project role") {
+		t.Fatalf("a viewer must be refused the advisors by the role gate: %s", mcpText(res))
 	}
 }

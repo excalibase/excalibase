@@ -118,7 +118,7 @@ type AppTemplateDeps struct {
 	Guard *orgguard.Guard
 	// ContainerGate refuses a limited owner (EXC-899); nil allows all.
 	ContainerGate *trust.Gate
-	// Flags show the catalog (EXC-669) beside the starters; nil keeps it hidden.
+	// Flags decide which templates that name a flag are shown.
 	Flags features.Flags
 }
 
@@ -184,11 +184,8 @@ func (s *AppTemplateService) template(ctx context.Context, templateID string) (*
 	return tpl, nil
 }
 
-// visible: a catalog template needs the catalog's flag, and a template naming its own flag needs that too.
+// visible: a template naming its own flag needs that flag.
 func (s *AppTemplateService) visible(ctx context.Context, tpl *apptemplate.Template) bool {
-	if tpl.Catalog && !features.Enabled(ctx, s.deps.Flags, features.TemplateCatalog) {
-		return false
-	}
 	return tpl.Feature == "" || features.Enabled(ctx, s.deps.Flags, features.Feature(tpl.Feature))
 }
 

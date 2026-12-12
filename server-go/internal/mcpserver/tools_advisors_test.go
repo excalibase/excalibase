@@ -12,10 +12,7 @@ import (
 
 // darkTools is every tool offered only while its feature is on.
 var darkTools = map[string]features.Feature{
-	"get_advisors":               features.Advisors,
-	"get_request_metrics":        features.RequestMetrics,
 	"get_db_read_address":        features.DBReadAddress,
-	"get_slow_queries":           features.SlowQueries,
 	"get_running_queries":        features.QueryActivity,
 	"start_backfill":             features.Backfill,
 	"list_backfills":             features.Backfill,
@@ -61,7 +58,6 @@ func init() {
 func advisorRouteCases() []routeCase {
 	return []routeCase{{
 		name: "get_advisors", tool: "get_advisors", args: map[string]any{"project_id": testProjectA},
-		features: []features.Feature{features.Advisors},
 		setup: func(f *fakeRoutes) {
 			f.on(http.MethodGet, provisionA+"/advisors", 200, `{"engine":"postgres","findings":[{"check":"fk_without_index","category":"performance","level":"warning","object":"public.orders","message":"m","fixHint":"h","fixSql":"CREATE INDEX CONCURRENTLY ON \"public\".\"orders\" (\"customer_id\");"}],"checks":[{"id":"fk_without_index","category":"performance","status":"ran"}]}`)
 		},
@@ -119,9 +115,7 @@ func TestDarkToolsFollowTheirFeature(t *testing.T) {
 }
 
 func TestAdvisorsToolIsReadOnly(t *testing.T) {
-	settings := testSettings
-	settings.Features = features.NewStatic(features.Advisors)
-	cs := sessionWith(t, newFakeRoutes(), &recordingAudit{}, readOnlyCaller(), settings)
+	cs := sessionWith(t, newFakeRoutes(), &recordingAudit{}, readOnlyCaller(), testSettings)
 	listed, err := cs.ListTools(context.Background(), nil)
 	if err != nil {
 		t.Fatal(err)

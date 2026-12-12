@@ -13,7 +13,6 @@ import {
 } from './useSchemaObjects';
 import { useExecuteQuery } from './useSchemaQuery';
 import { useRows, useInsertRow, useUpdateRow, useDeleteRow } from './useSchemaData';
-import { usePerformanceAdvisor, useSecurityAdvisor } from './useSchemaAdvisors';
 import { api } from '../api/client';
 
 vi.mock('../api/client', () => ({
@@ -277,23 +276,5 @@ describe('useSchemaObjects — extra', () => {
     const { result } = renderHook(() => useIndexes('p1', 'posts'), { wrapper: Wrapper });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(api.get).toHaveBeenCalledWith('/schema/p1/tables/posts/indexes', { params: { schema: 'public' } });
-  });
-});
-
-describe('useSchemaAdvisors', () => {
-  test('usePerformanceAdvisor', async () => {
-    vi.mocked(api.get).mockResolvedValueOnce({ data: [] } as never);
-    const { Wrapper } = makeWrapper();
-    const { result } = renderHook(() => usePerformanceAdvisor('p1'), { wrapper: Wrapper });
-    await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(api.get).toHaveBeenCalledWith('/schema/p1/advisors/performance', { params: { schema: 'public' } });
-  });
-
-  test('useSecurityAdvisor', async () => {
-    vi.mocked(api.get).mockResolvedValueOnce({ data: [] } as never);
-    const { Wrapper } = makeWrapper();
-    const { result } = renderHook(() => useSecurityAdvisor('p1'), { wrapper: Wrapper });
-    await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(api.get).toHaveBeenCalledWith('/schema/p1/advisors/security', { params: { schema: 'public' } });
   });
 });

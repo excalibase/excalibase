@@ -18,7 +18,6 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/enginestats"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/hostmonitor"
 	"github.com/excalibase/provisioning-poc/internal/logdrain"
 )
@@ -95,8 +94,7 @@ type Deps struct {
 	Budgets BudgetStore
 	// Disk pauses every project's shipping while the host disk is nearly full; nil never pauses.
 	Disk DiskState
-	// Flags turns the plan label on with features.LogRetention.
-	Flags     features.Flags
+	// Retention is how long each plan's logs are kept; the plan label follows it.
 	Retention config.LogRetention
 	// DailyBytes is each project's stored log text per UTC day, unless
 	// DailyBytesByPlan names the project's plan.
@@ -322,7 +320,6 @@ func (s *Shipper) targets(ctx context.Context) ([]Target, []string, error) {
 	for _, inst := range instances {
 		tiers[inst.ProjectID] = inst.Tier
 	}
-	perPlan := features.Enabled(ctx, s.deps.Flags, features.LogRetention)
 	attribute := hostmonitor.Attribution(instances)
 	var targets []Target
 	seen := make([]string, 0, len(containers))
@@ -336,7 +333,7 @@ func (s *Shipper) targets(ctx context.Context) ([]Target, []string, error) {
 		target := Target{ID: container.ID, Labels: Labels{ProjectID: projectID, Component: component, Container: container.Name}}
 		target.Retention = s.deps.Retention.Default
 		target.DailyBytes = s.dailyBytes(tiers[projectID])
-		if tier, ok := tiers[projectID]; ok && perPlan && domain.IsValidTier(tier) {
+		if tier, ok := tiers[projectID]; ok && domain.IsValidTier(tier) {
 			target.Labels.Tier = strings.ToLower(string(tier))
 			target.Retention = s.deps.Retention.For(tier)
 		}

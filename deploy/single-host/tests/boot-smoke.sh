@@ -211,7 +211,6 @@ sed -i '/^EDGE_HTTP_PORT=\|^EDGE_HTTPS_PORT=/d; s|^FILES_PUBLIC_URL=.*|FILES_PUB
 echo "FEATURE_DBREADADDRESS=true" >> "$W/.env"
 # The read-only login and rotation ending old sessions (EXC-675, rotation-journey.sh).
 echo "FEATURE_DBREADROLE=true" >> "$W/.env"
-[ -n "${REQUEST_METRICS:-}" ] && printf 'FEATURE_REQUESTMETRICS=true\nFEATURE_SLOWQUERIES=true\n' >> "$W/.env"
 # Stored logs go with a deleted project (EXC-678, log-search-journey.sh).
 [ -n "${HOST_LOGS:-}" ] && echo "FEATURE_LOGDELETION=true" >> "$W/.env"
 # Each project's function runtime as a gVisor container (EXC-965, functions-journey.sh).
@@ -221,7 +220,6 @@ if [ -n "${FUNCTIONS:-}" ]; then
     "$(mirror_ref docker.io/excalibase/deno-runtime:main-a5d6148@sha256:6fef932ecda5e78ecd2fbff79d9ffa5c40061506baaae8ca8d14955b1a6f62c4)" "$DENO_RUNTIME_SECRET" >> "$W/.env"
 fi
 # The apps journey deploys a catalog template, reached by its siblings by name (EXC-669).
-[ -n "${APPS:-}" ] && echo "FEATURE_TEMPLATECATALOG=true" >> "$W/.env"
 # and the Cloudflare Tunnel connector, deployed with a made-up token (EXC-926).
 [ -n "${APPS:-}" ] && echo "FEATURE_TUNNELTEMPLATE=true" >> "$W/.env"
 # and a blue-green deploy with a switch back, behind a request loop through the edge (EXC-918).
@@ -449,13 +447,13 @@ if [ -n "${REQUEST_METRICS:-}" ]; then
 else
   rq=$(c -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $T" "https://studio.localhost:$PORT/api/provision/$PID/requests?range=1h")
   sq=$(c -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $T" "https://studio.localhost:$PORT/api/provision/$PID/slow-queries/")
-  [ "$rq" = 200 ] && [ "$sq" = 404 ] && ok "request charts are on by default (200) and slow queries are off (404)" || ko "by default: requests $rq (want 200), slow queries $sq (want 404)"
+  [ "$rq" = 200 ] && [ "$sq" = 200 ] && ok "request charts and slow queries are on by default (200)" || ko "by default: requests $rq, slow queries $sq (want 200)"
 fi
 if [ -n "${HOST_METRICS:-}" ]; then
   . "$TESTS/monitoring-journey.sh"
 else
   hm=$(c -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $T" https://studio.localhost:$PORT/api/admin/monitoring/host)
-  [ "$hm" = 404 ] && ok "host monitoring is off by default (404)" || ko "host monitoring answers $hm with the flag off"
+  [ "$hm" = 200 ] && ok "host monitoring is on by default (200)" || ko "host monitoring answers $hm, want 200"
 fi
 
 if [ -n "${LOG_DRAINS:-}" ]; then
@@ -463,7 +461,7 @@ if [ -n "${LOG_DRAINS:-}" ]; then
 else
   $DOCKER inspect excalibase-log-forwarder >/dev/null 2>&1 && ko "a log forwarder runs without --log-drains" || ok "no log forwarder without --log-drains"
   ld=$(c -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $T" "https://studio.localhost:$PORT/api/projects/$PID/log-drains/")
-  [ "$ld" = 404 ] && ok "log drains are off by default (404)" || ko "log drains answer $ld with the flag off"
+  [ "$ld" = 404 ] && ok "log drains are not offered without --log-drains (404)" || ko "log drains answer $ld without --log-drains"
 fi
 
 # Before the log search journey, which removes the project database container.

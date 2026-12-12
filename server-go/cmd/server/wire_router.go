@@ -328,7 +328,7 @@ func mountProvisioningRoutes(r *chi.Mux, sqlStore storage.OrgStore, store storag
 			r.With(db).Route("/performance", func(r chi.Router) { d.perfHandler.Routes(r) })
 			// Slow queries (EXC-654): reads any member, reset Developer+, and
 			// Admin+ turns statistics on, which restarts a Postgres database.
-			r.With(features.Require(d.features, features.SlowQueries), db).Route("/slow-queries", func(r chi.Router) {
+			r.With(db).Route("/slow-queries", func(r chi.Router) {
 				r.Get("/", d.queryStatsHandler.List)
 				r.With(dev).Post("/reset", d.queryStatsHandler.Reset)
 				r.With(admin).Post("/enable", d.queryStatsHandler.Enable)
@@ -343,7 +343,7 @@ func mountProvisioningRoutes(r *chi.Mux, sqlStore storage.OrgStore, store storag
 
 			// Request charts (EXC-656): any member reads them.
 			if d.requestMetricsHandler != nil {
-				r.With(features.Require(d.features, features.RequestMetrics), db).Get("/requests", d.requestMetricsHandler.Charts)
+				r.With(db).Get("/requests", d.requestMetricsHandler.Charts)
 			}
 
 			// Developer+ subtrees — schema/data-plane authoring.
@@ -355,7 +355,7 @@ func mountProvisioningRoutes(r *chi.Mux, sqlStore storage.OrgStore, store storag
 				r.Route("/permissions", d.permissionHandler.PermissionRoutes)
 				r.Route("/tracked-functions", d.permissionHandler.TrackedFunctionRoutes)
 				r.Route("/function-permissions", d.permissionHandler.FunctionPermissionRoutes)
-				r.With(features.Require(d.features, features.Advisors)).Get("/advisors", d.advisorsHandler.Get)
+				r.Get("/advisors", d.advisorsHandler.Get)
 			})
 
 			// Admin+ — copying the database into a new project (EXC-667). The

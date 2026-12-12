@@ -109,10 +109,44 @@ func (s MaintenanceSlot) Occurrence(now time.Time) (time.Time, bool) {
 	return time.Time{}, false
 }
 
+// RunnableOccurrence is the start of the window now falls in when at least
+// budget of it is left for a roll and its rollback; false otherwise.
+func (s MaintenanceSlot) RunnableOccurrence(now time.Time, budget time.Duration) (time.Time, bool) {
+	start, open := s.Occurrence(now)
+	if !open || start.Add(s.Duration).Sub(now.UTC()) < budget {
+		return time.Time{}, false
+	}
+	return start, true
+}
+
+// NextStart is when the next update may run, in UTC: the open window's own
+// start while at least budget of it is left, else the first opening after now.
+func (s MaintenanceSlot) NextStart(now time.Time, budget time.Duration) time.Time {
+	if start, runnable := s.RunnableOccurrence(now, budget); runnable {
+		return start
+	}
+	now = now.UTC()
+	start := time.Date(now.Year(), now.Month(), now.Day(), s.Hour, s.Minute, 0, 0, time.UTC)
+	start = start.AddDate(0, 0, (int(s.Weekday)-int(start.Weekday())+7)%7)
+	if !start.After(now) {
+		start = start.AddDate(0, 0, 7)
+	}
+	return start
+}
+
 // TakesPartInMaintenance: every database takes part in the automatic patch
 // updates unless its owner opted out. A database with no setting takes part.
 func TakesPartInMaintenance(inst *DatabaseInstance) bool {
 	return inst.AutoMinorVersionUpgrade == nil || *inst.AutoMinorVersionUpgrade
+}
+
+// UpdatesRun: the automatic updates act on this database. It takes part, is
+// active Postgres on Kubernetes, and is not MySQL (MOCO), DocumentDB or
+// single-host, which are left to their own paths.
+func UpdatesRun(inst *DatabaseInstance) bool {
+	onKubernetes := inst.DeploymentMode == "" || inst.DeploymentMode == ModeK8s
+	return TakesPartInMaintenance(inst) && onKubernetes && inst.DBType == PostgreSQL && !inst.DocumentDB && !inst.NoDatabase &&
+		inst.PostgresVersion != "" && inst.Status == string(StatusActive)
 }
 
 // MaintenanceSkip is why the automatic updates last left a database alone, so

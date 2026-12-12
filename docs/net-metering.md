@@ -70,7 +70,7 @@ baseline-only round).
 ## Single host (Docker or Podman)
 
 The same readings come from the engine's container stats through the engine
-proxy; no other flag is needed (`FEATURE_HOSTMETRICS` is separate). A container
+proxy; no flag is needed. A container
 whose engine reports no network counters, or zero in both directions, is
 recorded as not measured, never as zero: a rootless Podman network may report
 nothing, and a running container that has really moved no byte at all is not a

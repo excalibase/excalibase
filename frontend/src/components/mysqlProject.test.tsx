@@ -83,14 +83,14 @@ describe('MySQL projects in Studio', () => {
     }
     const monitoring = PROJECT_NAV.find((section) => section.key === 'monitoring');
     // EXC-653: a MySQL project's logs and CPU/memory are read as Postgres's are.
-    expect(visibleNavItems(monitoring?.children ?? [], false, false).map((item) => item.label)).toEqual(['Metrics', 'Alerts', 'Logs']);
+    expect(visibleNavItems(monitoring?.children ?? [], false, false).map((item) => item.label)).toEqual(['Metrics', 'Alerts', 'Logs', 'Slow queries', 'Requests']);
   });
 
   // ADR 0041 decision 9: the database pages that read MySQL stay, the rest say why not.
   test('Databases lists the pages that work on MySQL', () => {
     const database = PROJECT_NAV.find((section) => section.key === 'database');
     expect(visibleNavItems(database?.children ?? [], false, false).map((item) => item.label)).toEqual([
-      'Tables', 'Functions', 'Indexes',
+      'Tables', 'Functions', 'Indexes', 'Advisors',
     ]);
     expect(visibleNavItems(database?.children ?? [], false, true).map((item) => item.label)).toEqual([
       'Overview', 'Tables', 'Functions', 'Extensions', 'Roles', 'RLS Policies', 'Triggers', 'Indexes', 'Types', 'Advisors',
@@ -107,7 +107,7 @@ describe('MySQL projects in Studio', () => {
     expect(mysqlUnavailableReason('database/extensions')).toMatch(/MySQL has no extensions/);
     expect(mysqlUnavailableReason('database/rls')).toMatch(/CREATE POLICY is Postgres row-level security/);
     expect(mysqlUnavailableReason('database/types')).toMatch(/MySQL has no user-defined types/);
-    expect(mysqlUnavailableReason('database/advisors')).toMatch(/Postgres statistics catalogs/);
+    expect(mysqlUnavailableReason('database/advisors')).toBeUndefined();
     expect(mysqlUnavailableReason('database/documents')).toMatch(/DocumentDB runs on Postgres/);
     expect(mysqlUnavailableReason('database/mongo-users')).toMatch(/DocumentDB runs on Postgres/);
     expect(mysqlUnavailableReason('database/roles')).toMatch(/created and rotated by the platform/);

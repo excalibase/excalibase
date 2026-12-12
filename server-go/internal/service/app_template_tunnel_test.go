@@ -27,12 +27,10 @@ func withFlags(rig *tplRig, on ...features.Feature) *tplRig {
 // A developer, not an admin: the connector opens no private network, so it needs no admin.
 var developerWithToken = TemplateDeployOptions{Inputs: map[string]string{"TUNNEL_TOKEN": tunnelToken}}
 
-// EXC-926: off, the template answers as if it did not exist, even with the catalog on.
+// EXC-926: off, the template answers as if it did not exist.
 func TestTunnelTemplate_HiddenAndRefusedWhileItsFlagIsOff(t *testing.T) {
 	for name, flags := range map[string][]features.Feature{
-		"catalog on, tunnel off": {features.TemplateCatalog},
-		"tunnel on, catalog off": {features.TunnelTemplate},
-		"both off":               {},
+		"tunnel off": {},
 	} {
 		t.Run(name, func(t *testing.T) {
 			rig := withFlags(newTemplateRig(t), flags...)
@@ -51,7 +49,7 @@ func TestTunnelTemplate_HiddenAndRefusedWhileItsFlagIsOff(t *testing.T) {
 }
 
 func TestTunnelTemplate_OnShowsItsInputWithoutAnyValue(t *testing.T) {
-	rig := withFlags(newTemplateRig(t), features.TemplateCatalog, features.TunnelTemplate)
+	rig := withFlags(newTemplateRig(t), features.TunnelTemplate)
 	if !slices.Contains(listedIDs(t, rig), tunnelID) {
 		t.Fatal("not listed while on")
 	}
@@ -69,7 +67,7 @@ func TestTunnelTemplate_OnShowsItsInputWithoutAnyValue(t *testing.T) {
 
 // On the Free plan a developer deploys it: one internal app, fenced, its token in the vault only.
 func TestTunnelTemplate_DeploysOnFreeAsAFencedAppWithTheTokenInTheVault(t *testing.T) {
-	rig := withFlags(newTemplateRig(t), features.TemplateCatalog, features.TunnelTemplate)
+	rig := withFlags(newTemplateRig(t), features.TunnelTemplate)
 	result, err := rig.svc.Deploy(context.Background(), tplProject, tunnelID, "dev", developerWithToken)
 	if err != nil {
 		t.Fatalf("deploy: %v", err)
@@ -91,7 +89,7 @@ func TestTunnelTemplate_DeploysOnFreeAsAFencedAppWithTheTokenInTheVault(t *testi
 }
 
 func TestTunnelTemplate_ADeployWithoutItsTokenChangesNothing(t *testing.T) {
-	rig := withFlags(newTemplateRig(t), features.TemplateCatalog, features.TunnelTemplate)
+	rig := withFlags(newTemplateRig(t), features.TunnelTemplate)
 	_, err := rig.svc.Deploy(context.Background(), tplProject, tunnelID, "dev", TemplateDeployOptions{})
 	if !errors.Is(err, apptemplate.ErrBadInput) || !strings.Contains(err.Error(), "TUNNEL_TOKEN is required") {
 		t.Fatalf("want a missing-input refusal, got %v", err)
@@ -101,7 +99,7 @@ func TestTunnelTemplate_ADeployWithoutItsTokenChangesNothing(t *testing.T) {
 
 // A bad token is the caller's mistake and is answered as one even when the project has no room either.
 func TestTunnelTemplate_ABadTokenIsRefusedBeforeTheRoomCheck(t *testing.T) {
-	rig := withFlags(newTemplateRig(t), features.TemplateCatalog, features.TunnelTemplate)
+	rig := withFlags(newTemplateRig(t), features.TunnelTemplate)
 	rig.deployer.admitErr = ErrAppCapacity
 	_, err := rig.svc.Deploy(context.Background(), tplProject, tunnelID, "dev", TemplateDeployOptions{})
 	if !errors.Is(err, apptemplate.ErrBadInput) {
@@ -112,7 +110,7 @@ func TestTunnelTemplate_ABadTokenIsRefusedBeforeTheRoomCheck(t *testing.T) {
 
 // Without a vault the token has nowhere to go: refused before anything is made.
 func TestTunnelTemplate_NoVaultIsRefused(t *testing.T) {
-	rig := withFlags(newTemplateRig(t), features.TemplateCatalog, features.TunnelTemplate)
+	rig := withFlags(newTemplateRig(t), features.TunnelTemplate)
 	rig.svc.deps.Secrets = nil
 	_, err := rig.svc.Deploy(context.Background(), tplProject, tunnelID, "dev", developerWithToken)
 	refusedWith(t, err, "no vault")
@@ -121,7 +119,7 @@ func TestTunnelTemplate_NoVaultIsRefused(t *testing.T) {
 
 // On a single host the same template deploys as an app with no route of its own.
 func TestTunnelTemplate_SingleHostDeploysTheSameApp(t *testing.T) {
-	rig := withFlags(newTemplateRig(t), features.TemplateCatalog, features.TunnelTemplate)
+	rig := withFlags(newTemplateRig(t), features.TunnelTemplate)
 	rig.project.DeploymentMode = domain.ModeDocker
 	rig.svc.deps.Network = nil
 	if _, err := rig.svc.Deploy(context.Background(), tplProject, tunnelID, "dev", developerWithToken); err != nil {

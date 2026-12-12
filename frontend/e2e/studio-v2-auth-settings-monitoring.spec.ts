@@ -19,7 +19,7 @@ async function mockWorld(page: Page, world: World) {
   await page.route(/^https?:\/\/[^/]+\/api\//, (route) => route.fulfill(json({ error: 'not mocked' }, 404)));
   await loginAs(page);
   const at = (pattern: string, body: unknown) => page.route(pattern, (route) => route.fulfill(json(body)));
-  await at('**/api/config', { deploymentMode: 'cloud', features: { studio_v2: true, slowqueries: true, advisors: true } });
+  await at('**/api/config', { deploymentMode: 'cloud', features: { studio_v2: true } });
   await at('**/api/orgs', [{ id: 'org-1', name: 'Acme', slug: 'acme', tier: 'FREE', ownerId: '1', role: 'owner' }]);
   await at('**/api/provision', [PROJECT]);
   await at('**/api/provision/p1', PROJECT);

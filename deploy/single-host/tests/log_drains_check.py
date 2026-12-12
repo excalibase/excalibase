@@ -19,13 +19,13 @@ def joined(network):
 if mode == "off":
     if "log-forwarder" in services:
         failures.append("the log forwarder runs without the logdrains profile")
-    if penv.get("FEATURE_LOGDRAINS") != "false":
-        failures.append(f"FEATURE_LOGDRAINS={penv.get('FEATURE_LOGDRAINS')!r} by default, want false")
+    if penv.get("LOG_FORWARDER_TOKEN"):
+        failures.append("a forwarder token is set by default, which would offer drains with nothing to forward them")
 else:
     fwd = services.get("log-forwarder") or sys.exit("no log-forwarder with the logdrains profile")
     fenv = fwd.get("environment") or {}
-    if penv.get("FEATURE_LOGDRAINS") != "true" or penv.get("HOST_LOGS_LOKI_URL") != "http://loki:3100":
-        failures.append("FEATURE_LOGDRAINS and HOST_LOGS_LOKI_URL do not both reach provisioning")
+    if penv.get("HOST_LOGS_LOKI_URL") != "http://loki:3100":
+        failures.append("HOST_LOGS_LOKI_URL does not reach provisioning")
     if not penv.get("LOG_FORWARDER_TOKEN") or penv.get("LOG_FORWARDER_TOKEN") != fenv.get("LOG_FORWARDER_TOKEN"):
         failures.append("provisioning and the forwarder do not share the forwarder token")
     if fenv.get("PROVISIONING_URL") != "http://provisioning:24005":

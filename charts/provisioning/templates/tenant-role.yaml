@@ -136,6 +136,9 @@ spec:
 # namespace made before containers existed, so the database namespaces of its container admit its apps.
 # Every other label, every annotation, the owners and the finalizers stay as they were, and once set the label never moves to another
 # container or goes away; the rolebinding policy above trusts excalibase.io/type because of this.
+# This policy refuses the excalibase.io/tier label the per-plan log retention writes (EXC-659). That sweep
+# runs only when LOG_RETENTION or LOG_RETENTION_BY_PLAN is set on provisioning, which this chart never does; allow
+# the tier label here, and key Loki's retention on it, before setting either.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:

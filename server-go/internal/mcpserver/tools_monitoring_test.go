@@ -17,7 +17,6 @@ func monitoringRouteCases() []routeCase {
 	return []routeCase{
 		{
 			name: "get_request_metrics", tool: "get_request_metrics", args: map[string]any{"project_id": testProjectA, "range": "24h"},
-			features: []features.Feature{features.RequestMetrics},
 			setup: func(f *fakeRoutes) {
 				f.on(http.MethodGet, provisionA+"/requests", 200, `{"projectId":"proj-a","range":"24h","from":"2026-11-05T00:00:00Z","to":"2026-11-06T00:00:00Z","stepSeconds":300,`+
 					`"points":[{"timestamp":"2026-11-05T00:00:00Z","family":"graphql","requests":10,"clientErrors":1,"serverErrors":0,"p50Ms":4.5,"p95Ms":20,"connections":0,"connectionsOpened":0,"messages":0}],`+

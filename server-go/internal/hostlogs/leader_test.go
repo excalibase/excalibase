@@ -7,7 +7,6 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/enginestats"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
 )
 
@@ -18,7 +17,7 @@ func (l *switchLeader) IsLeader(context.Context) (bool, error) { return l.leads,
 func leaderShipper(leader Leader) (*Shipper, *endlessEngine) {
 	engine := &endlessEngine{&fakeEngine{containers: []enginestats.Container{
 		{ID: "db-a", Name: provisioner.DatabaseContainerName("proj-a"), State: "running"}}}}
-	return New(Deps{Engine: engine, Cursors: &fakeCursors{}, Pusher: &fakePusher{}, Flags: features.NewStatic(), Leader: leader,
+	return New(Deps{Engine: engine, Cursors: &fakeCursors{}, Pusher: &fakePusher{}, Leader: leader,
 		Instances: instances{dockerProject("proj-a", domain.Free, "db-a")}, DailyBytes: 1 << 30,
 		Now: func() time.Time { return now }, RetryDelay: time.Millisecond}), engine
 }

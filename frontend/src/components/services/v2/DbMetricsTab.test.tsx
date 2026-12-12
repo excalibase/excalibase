@@ -40,6 +40,7 @@ function open(current: unknown = CURRENT, history: unknown = HISTORY) {
   plane.routes['/provision/p1/metrics/current'] = current;
   plane.routes['/provision/p1/metrics/history*'] = history;
   plane.routes['/provision/p1'] = database();
+  plane.routes['/projects/p1/metrics-keys'] = [];
   return renderTab(<DbMetricsTab project={database()} />);
 }
 
@@ -112,17 +113,16 @@ describe('metrics tab', () => {
     expect(await screen.findByText('No metrics yet.')).toBeInTheDocument();
   });
 
-  test('the container section and the endpoint card stay off without their features', async () => {
+  test('the container section stays off off a single host, and the endpoint card is there', async () => {
     open();
     await screen.findByText('0.25 cores');
     await settle();
     expect(calledWith('/containers/metrics')).toBe(false);
-    expect(calledWith('/metrics-keys')).toBe(false);
+    expect(calledWith('/metrics-keys')).toBe(true);
   });
 
-  test('the container section and the endpoint card appear with their features', async () => {
-    plane.features = { hostmetrics: true, metricsendpoint: true };
-    plane.routes['/projects/p1/metrics-keys'] = [];
+  test('the container section appears on a single host', async () => {
+    plane.features = { hostmetrics: true };
     open();
     await screen.findByText('0.25 cores');
     await settle();

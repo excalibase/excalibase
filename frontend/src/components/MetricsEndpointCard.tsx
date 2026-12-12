@@ -12,7 +12,6 @@ import {
   type IssuedMetricsKey,
   type MetricsKey,
 } from '../api/metricsKeys';
-import { useFeatureEnabled } from '../hooks/useDeploymentMode';
 import { useProjectRole } from '../hooks/useProjectRole';
 import { ConfirmModal } from './ui/ConfirmModal';
 import { formatWhen } from './containers/appCopy';
@@ -261,9 +260,7 @@ function AdminsOnly({ projectId }: ProjectRef) {
   return canAdmin ? <MetricsKeys projectId={projectId} /> : null;
 }
 
-// Shown to project Admins while the metricsendpoint feature is on (EXC-657);
-// while it is off nothing beyond the Studio config is read.
+// Shown to project Admins (EXC-657).
 export function MetricsEndpointCard({ projectId }: ProjectRef) {
-  const { enabled } = useFeatureEnabled('metricsendpoint');
-  return enabled ? <AdminsOnly projectId={projectId} /> : null;
+  return <AdminsOnly projectId={projectId} />;
 }

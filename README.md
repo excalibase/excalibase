@@ -258,7 +258,7 @@ Under `/api/orgs/{orgId}/iam/`, Admin on the org, and only while `FEATURE_IAM` i
 | PATCH | `/api/provision/{id}/deletion-protection` | Yes | Toggle deletion protection |
 | GET | `/api/provision/{id}/credentials` | Yes | Connection details, no password (shown once at create and reset) |
 | POST | `/api/provision/{id}/credentials/rotate` | Yes | Reset the password; the new one is shown once |
-| GET | `/api/provision/{id}/logs` | Yes | Database logs; with `FEATURE_LOGRETENTION`, no further back than the plan keeps them, and `retentionHours` says how long |
+| GET | `/api/provision/{id}/logs` | Yes | Database logs, no further back than the plan keeps them; `retentionHours` says how long |
 | GET | `/api/provision/{id}/maintenance-window` | Yes | Get maintenance window |
 | PUT | `/api/provision/{id}/maintenance-window` | Yes | Set maintenance window |
 | GET | `/api/provision/{id}/metrics/current` | Yes | Real-time metrics |
@@ -276,13 +276,13 @@ Under `/api/orgs/{orgId}/iam/`, Admin on the org, and only while `FEATURE_IAM` i
 | GET | `/api/provision/{id}/backup/wal-lag` | Yes | Docker mode only — seconds since last successful WAL push. K8s returns 501. |
 | GET | `/api/provision/{id}/performance/summary` | Yes | pg_stat_statements summary |
 | GET | `/api/provision/{id}/performance/top-queries` | Yes | Top queries by time |
-| GET | `/api/provision/{id}/slow-queries/?sort=total\|mean&limit=N` | Yes | The project's own normalized statements, Postgres or MySQL (`FEATURE_SLOWQUERIES`) |
+| GET | `/api/provision/{id}/slow-queries/?sort=total\|mean&limit=N` | Yes | The project's own normalized statements, Postgres or MySQL |
 | POST | `/api/provision/{id}/slow-queries/reset` | Yes | Developer+: clear the project's statement statistics |
 | POST | `/api/provision/{id}/slow-queries/enable` | Yes | Admin+: turn statistics on for a database created before the feature; restarts Postgres once |
-| GET | `/api/provision/{id}/requests?range=1h\|24h\|7d` | Yes | The project's GraphQL, REST, auth and realtime request counts, error counts and p50/p95 latency, sampled every minute on Kubernetes (`FEATURE_REQUESTMETRICS`, scraping `REQUEST_METRICS_TARGETS`) |
-| GET | `/api/projects/{id}/metrics` | Metrics key or session | The project's stored metrics in Prometheus text format for its own Grafana or Datadog, on Kubernetes (`FEATURE_METRICSENDPOINT`) |
-| GET/POST/DELETE | `/api/projects/{id}/metrics-keys` | Yes, Admin | Metrics keys: PATs holding only `metrics:read`, bound to the project, shown once (`FEATURE_METRICSENDPOINT`) |
-| GET/POST/PATCH/DELETE | `/api/projects/{id}/log-drains` | Yes, Admin | Up to 3 drains forwarding the project's database logs to Datadog or a public HTTPS endpoint; the key is write-only, in the vault (`FEATURE_LOGDRAINS`) |
+| GET | `/api/provision/{id}/requests?range=1h\|24h\|7d` | Yes | The project's GraphQL, REST, auth and realtime request counts, error counts and p50/p95 latency, sampled every minute, scraping `REQUEST_METRICS_TARGETS` |
+| GET | `/api/projects/{id}/metrics` | Metrics key or session | The project's stored metrics in Prometheus text format for its own Grafana or Datadog |
+| GET/POST/DELETE | `/api/projects/{id}/metrics-keys` | Yes, Admin | Metrics keys: PATs holding only `metrics:read`, bound to the project, shown once |
+| GET/POST/PATCH/DELETE | `/api/projects/{id}/log-drains` | Yes, Admin | Up to 3 drains forwarding the project's database logs to Datadog or a public HTTPS endpoint; the key is write-only, in the vault; offered once `LOG_FORWARDER_TOKEN` is set |
 | POST | `/internal/log-forwarder/pull`, `/ack` | `X-Excalibase-Forwarder-Token` | The log-forwarder pod (`excalibase-log-forwarder`, `LOG_FORWARDER_TOKEN`) takes due batches and reports each outcome |
 | GET | `/api/provision/{id}/audit` | Yes | Per-project audit log |
 | POST | `/api/provision/{id}/migrations` | Yes | Apply SQL migration |

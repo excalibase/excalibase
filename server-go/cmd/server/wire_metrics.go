@@ -11,7 +11,6 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/email"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/handler"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
@@ -34,8 +33,8 @@ const (
 )
 
 // wireMetricsHistory keeps alerts in the platform DB and, on Kubernetes or a
-// single host with hostmetrics on, samples every running database, and with
-// requestmetrics on every graphql and auth pod, into it once a minute on the
+// single host, samples every running database, and with
+// request targets every graphql and auth pod, into it once a minute on the
 // leading replica. The returned stop ends the sampler; with no loop it does nothing.
 func wireMetricsHistory(cfg config.AppConfig, sqlStore storage.PlatformStore, k8sClient k8s.KubeClient, metrics *service.MetricsService, alerts *service.AlertingService, requests *service.RequestMetricsService, mail email.Sender) (stop func()) {
 	table, ok := sqlStore.(metricsTable)
@@ -49,7 +48,7 @@ func wireMetricsHistory(cfg config.AppConfig, sqlStore storage.PlatformStore, k8
 	}
 	alerts.SetStore(table)
 	sampler := requestSampling(cfg, requests)
-	if !metricsLoopRuns(cfg, k8sClient, sampler) {
+	if !metricsLoopRuns(cfg, k8sClient) {
 		return func() {
 			// no sampler was started, so there is nothing to stop
 		}
@@ -93,13 +92,10 @@ func wireMetricsHistory(cfg config.AppConfig, sqlStore storage.PlatformStore, k8
 	}
 }
 
-// metricsLoopRuns is Kubernetes, or a single host with host monitoring or
-// request charts on (EXC-673): request charts must not need host monitoring.
-func metricsLoopRuns(cfg config.AppConfig, k8sClient k8s.KubeClient, requests service.RequestSampler) bool {
-	if k8sClient != nil && cfg.ProvisionerMode != singleHostMode {
-		return true
-	}
-	return hostMonitoringOn(cfg) || netMeterOn(cfg) || behaviourReviewOn(cfg) || (cfg.ProvisionerMode == singleHostMode && requests != nil)
+// metricsLoopRuns is a single host, where host monitoring and the request charts run, or Kubernetes (EXC-673),
+// or a measurement that needs the loop.
+func metricsLoopRuns(cfg config.AppConfig, k8sClient k8s.KubeClient) bool {
+	return cfg.HostMetricsAvailable() || k8sClient != nil || netMeterOn(cfg) || behaviourReviewOn(cfg)
 }
 
 // newRequestMetricsService reads the request_metrics table and scrapes the
@@ -113,24 +109,20 @@ func newRequestMetricsService(cfg config.AppConfig, sqlStore storage.PlatformSto
 }
 
 // requestSampling is the request sample the metrics loop takes: none while
-// the requestmetrics feature is off or no target is configured.
+// no target is configured.
 func requestSampling(cfg config.AppConfig, requests *service.RequestMetricsService) service.RequestSampler {
-	if requests == nil || !features.Enabled(context.Background(), cfg.Features(), features.RequestMetrics) {
+	if requests == nil {
 		return nil
 	}
 	if len(cfg.RequestMetricsTargets) == 0 {
-		log.Printf("request metrics: the feature is on but REQUEST_METRICS_TARGETS is empty; nothing is scraped")
+		log.Printf("request metrics: REQUEST_METRICS_TARGETS is empty; nothing is scraped")
 		return nil
 	}
 	return requests
 }
 
-// metricsEndpointTotals is the running totals table, kept only while the
-// metrics endpoint is on so turning it off writes nothing new (EXC-657).
-func metricsEndpointTotals(cfg config.AppConfig, sqlStore any) service.RequestTotalsStore {
-	if !features.Enabled(context.Background(), cfg.Features(), features.MetricsEndpoint) {
-		return nil
-	}
+// metricsEndpointTotals is the running totals table the metrics endpoint reads (EXC-657).
+func metricsEndpointTotals(sqlStore any) service.RequestTotalsStore {
 	totals, _ := sqlStore.(service.RequestTotalsStore)
 	return totals
 }
@@ -168,11 +160,6 @@ func newQueryStatsHandler(cfg config.AppConfig, store storage.InstanceStore, pro
 	return handler.NewQueryStatsHandler(stats).WithActivity(service.NewActivityService(stats, cfg.Features()), audit)
 }
 
-// queryStatsOn is the slowqueries feature: whether new clusters carry statement statistics.
-func queryStatsOn(cfg config.AppConfig) bool {
-	return features.Enabled(context.Background(), cfg.Features(), features.SlowQueries)
-}
-
 func newMetricsScrapeLimiter() func(http.Handler) http.Handler {
 	return custommw.RateLimit(custommw.PerProjectAndUser, metricsScrapesPerMinute, time.Minute)
 }
@@ -187,7 +174,6 @@ const metricsScrapesPerMinute = 60
 func mountMetricsEndpoint(r *chi.Mux, sqlStore storage.OrgStore, store storage.InstanceStore, d *handlerDeps) {
 	if d.metricsEndpointHandler != nil {
 		r.Route("/api/projects/{projectId}/metrics", func(r chi.Router) {
-			r.Use(features.Require(d.features, features.MetricsEndpoint))
 			r.Use(custommw.TenantContext)
 			r.Use(auth.RequireAuth)
 			r.Use(projectAccess(store, sqlStore, d)...)
@@ -197,7 +183,6 @@ func mountMetricsEndpoint(r *chi.Mux, sqlStore storage.OrgStore, store storage.I
 	}
 	if d.metricsKeysHandler != nil {
 		r.Route("/api/projects/{projectId}/metrics-keys", func(r chi.Router) {
-			r.Use(features.Require(d.features, features.MetricsEndpoint))
 			r.Use(custommw.TenantContext)
 			r.Use(auth.RequireAuth)
 			r.Use(projectAccess(store, sqlStore, d)...)

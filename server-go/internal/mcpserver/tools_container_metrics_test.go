@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/handler"
 	"github.com/excalibase/provisioning-poc/internal/hostmetrics"
 	"github.com/go-chi/chi/v5"
@@ -58,7 +57,7 @@ func containerMetricsRouter() http.Handler {
 // The tool reads what the real handler writes, and only the project's own containers (EXC-670).
 func TestGetMetricsFoldsInContainerMetricsOnAHostThatReportsThem(t *testing.T) {
 	settings := testSettings
-	settings.Features = features.NewStatic(features.HostMetrics)
+	settings.HostMetrics = true
 	cs := sessionWith(t, containerMetricsRouter(), &recordingAudit{}, writeCaller(), settings)
 	out := structured(t, callTool(t, cs, "get_metrics", map[string]any{"project_id": testProjectA}))
 	containers, _ := out["containers"].([]any)
@@ -80,7 +79,7 @@ func TestGetMetricsFoldsInContainerMetricsOnAHostThatReportsThem(t *testing.T) {
 
 func TestGetMetricsReturnsContainerPointsForARange(t *testing.T) {
 	settings := testSettings
-	settings.Features = features.NewStatic(features.HostMetrics)
+	settings.HostMetrics = true
 	cs := sessionWith(t, containerMetricsRouter(), &recordingAudit{}, writeCaller(), settings)
 	out := structured(t, callTool(t, cs, "get_metrics", map[string]any{"project_id": testProjectA, "container_range": "6h"}))
 	containers, _ := out["containers"].([]any)
@@ -108,7 +107,7 @@ func TestGetMetricsKeepsTheDatabaseAnswerWhenContainersAreNotReported(t *testing
 	routes := newFakeRoutes()
 	routes.on(http.MethodGet, provisionA+"/metrics/current", 200, `{"metricsAvailable":true}`)
 	settings := testSettings
-	settings.Features = features.NewStatic(features.HostMetrics)
+	settings.HostMetrics = true
 	cs := sessionWith(t, routes, &recordingAudit{}, writeCaller(), settings)
 	out := structured(t, callTool(t, cs, "get_metrics", map[string]any{"project_id": testProjectA}))
 	if out["current"] == nil || out["containers"] != nil || out["containersNote"] == nil {
@@ -125,7 +124,7 @@ func TestGetMetricsOfAnAppOnlyProjectStillShowsItsContainers(t *testing.T) {
 		})
 		router.Get("/api/projects/{projectId}/containers/metrics", handler.NewHostMonitoringHandler(&fakeContainerReads{}, nil, nil).ProjectContainers)
 		settings := testSettings
-		settings.Features = features.NewStatic(features.HostMetrics)
+		settings.HostMetrics = true
 		cs := sessionWith(t, router, &recordingAudit{}, writeCaller(), settings)
 		res := callTool(t, cs, "get_metrics", map[string]any{"project_id": testProjectA})
 		if res.IsError {
@@ -163,7 +162,7 @@ func TestGetMetricsOfAnAbsentProjectStaysAnError(t *testing.T) {
 	router.Get("/api/provision/{projectId}/metrics/current", absent)
 	router.Get("/api/projects/{projectId}/containers/metrics", absent)
 	settings := testSettings
-	settings.Features = features.NewStatic(features.HostMetrics)
+	settings.HostMetrics = true
 	cs := sessionWith(t, router, &recordingAudit{}, writeCaller(), settings)
 	if res := callTool(t, cs, "get_metrics", map[string]any{"project_id": testProjectA}); !res.IsError {
 		t.Fatal("an absent project must stay an error")

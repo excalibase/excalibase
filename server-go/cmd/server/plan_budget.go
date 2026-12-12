@@ -152,10 +152,15 @@ func reportOverBudget(ctx context.Context, pg *pgstore.Store) {
 	}
 }
 
-// reportedFeatures is the feature snapshot Studio reads: the plan budget shows as on only where it charges.
+// reportedFeatures is the feature snapshot Studio reads: the plan budget shows as on only where it charges, and the
+// features of one platform show as on only there (EXC-902).
 func reportedFeatures(cfg config.AppConfig, snapshot map[string]bool) map[string]bool {
 	reported := make(map[string]bool, len(snapshot))
 	maps.Copy(reported, snapshot)
+	reported["hostmetrics"] = cfg.HostMetricsAvailable()
+	reported["logdrains"] = cfg.LogDrainsAvailable()
+	reported["crashloopguard"] = cfg.CrashLoopGuardAvailable()
+	reported["maintenanceupdates"] = cfg.MaintenanceUpdatesAvailable()
 	if !cfg.IsCloud() {
 		reported[string(features.PlanBudget)] = false
 	}

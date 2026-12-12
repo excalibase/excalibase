@@ -7,14 +7,13 @@ import (
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/logdrain"
 )
 
 // EXC-658: the forwarder's routes answer only on the internal listener, so
 // the edge cannot reach them whatever token it is handed.
 func TestLogForwarderRoutesAnswerOnTheInternalListenerOnly(t *testing.T) {
-	router, _ := darkFeatureRouter(t, features.LogDrains)
+	router, _ := darkFeatureRouter(t)
 	public, internal := newListeners(config.AppConfig{}, router)
 	pull := func(handler http.Handler, token string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, logdrain.PullPath, strings.NewReader(`{"max":1}`))
@@ -38,7 +37,7 @@ func TestLogForwarderRoutesAnswerOnTheInternalListenerOnly(t *testing.T) {
 // shipper's labels; Kubernetes keeps reading the chart's Loki.
 func TestDrainLogStore(t *testing.T) {
 	singleHost := config.AppConfig{ProvisionerMode: "docker", LokiURL: "http://ignored:3100",
-		DarkFeatures: []features.Feature{features.LogDrains}, HostLogs: config.HostLogs{LokiURL: "http://loki:3100"}}
+		HostLogs: config.HostLogs{LokiURL: "http://loki:3100"}}
 	if url, onHost := drainLogStore(singleHost); url != "http://loki:3100" || !onHost {
 		t.Errorf("single host: %q %v", url, onHost)
 	}
@@ -47,7 +46,7 @@ func TestDrainLogStore(t *testing.T) {
 	if url, onHost := drainLogStore(unset); url != "" || onHost {
 		t.Errorf("single host without a Loki URL: %q %v", url, onHost)
 	}
-	k8s := config.AppConfig{LokiURL: "http://loki.platform:3100", DarkFeatures: []features.Feature{features.LogDrains}}
+	k8s := config.AppConfig{LokiURL: "http://loki.platform:3100"}
 	if url, onHost := drainLogStore(k8s); url != "http://loki.platform:3100" || onHost {
 		t.Errorf("kubernetes: %q %v", url, onHost)
 	}

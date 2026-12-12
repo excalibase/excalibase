@@ -1,4 +1,3 @@
-import { useFeatureEnabled } from '../../../hooks/useDeploymentMode';
 import { useTrafficAnalytics } from '../../../hooks/useAdminAnalytics';
 import { formatBytes } from '../../../utils/formatBytes';
 import { BarChart } from './BarChart';
@@ -7,13 +6,13 @@ import type { TrafficAnalytics } from '../../../api/adminAnalytics';
 
 const ACCENT = 'fill-accent-primary';
 
-function Gaps({ data, requestMetricsOn }: { readonly data: TrafficAnalytics; readonly requestMetricsOn: boolean }) {
+function Gaps({ data }: { readonly data: TrafficAnalytics }) {
   if (data.requestsCollected && data.egressCollected) return null;
   return (
     <Notice title="Some traffic numbers are not collected here.">
       {!data.requestsCollected && (
         <p>
-          Request counts come from <code>FEATURE_REQUESTMETRICS</code>{requestMetricsOn ? ' (on here, but no request was sampled in the window; check that REQUEST_METRICS_TARGETS names the graphql and auth pods)' : ' (off on this install)'}.
+          No request was sampled in the window; check that <code>REQUEST_METRICS_TARGETS</code> names the graphql and auth pods.
         </p>
       )}
       {!data.egressCollected && <p>App egress comes from the network meter (<code>FEATURE_NETMETER</code>), which has sampled nothing in the window.</p>}
@@ -24,14 +23,13 @@ function Gaps({ data, requestMetricsOn }: { readonly data: TrafficAnalytics; rea
 
 export function TrafficAnalyticsTab() {
   const query = useTrafficAnalytics(true);
-  const { enabled: requestMetricsOn } = useFeatureEnabled('requestmetrics');
   return (
     <div className="space-y-4">
       <Lede title="Traffic">Requests, bandwidth and database load.</Lede>
       <Loaded query={query}>
         {(data) => (
           <>
-            <Gaps data={data} requestMetricsOn={requestMetricsOn} />
+            <Gaps data={data} />
             <KpiRow items={[
               { label: 'API requests', value: data.requestsCollected ? data.requests : null, note: data.requestsCollected ? `last ${data.windowDays} days` : 'not collected yet' },
               { label: 'Egress', value: data.egressCollected ? data.egressBytes : null, display: formatBytes(data.egressBytes), note: data.egressCollected ? `apps, last ${data.windowDays} days` : 'not collected yet' },

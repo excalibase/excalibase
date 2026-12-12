@@ -1,11 +1,23 @@
 import { test, expect } from '@playwright/test';
-import { loginAs, mockProject, mockSchemaEndpoints } from './helpers';
+import { loginAs, mockProject, mockProjectRole } from './helpers';
+
+const report = {
+  engine: 'postgres',
+  findings: [
+    { check: 'fk_without_index', category: 'performance', level: 'warning', object: 'public.orders', message: 'Foreign key orders.customer_id has no index.', fixHint: 'Add an index.' },
+    { check: 'rls_disabled', category: 'security', level: 'error', object: 'public.users', message: 'Row level security is off on public.users.', fixHint: 'Enable it.' },
+  ],
+  checks: [],
+};
 
 test.describe('Advisors Page', () => {
   test.beforeEach(async ({ page }) => {
     await loginAs(page);
     await mockProject(page);
-    await mockSchemaEndpoints(page);
+    await mockProjectRole(page, 'developer');
+    await page.route('**/api/provision/test-project/advisors', (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(report) }),
+    );
     await page.goto('/project/test-project/database/advisors');
   });
 
@@ -13,17 +25,20 @@ test.describe('Advisors Page', () => {
     await expect(page.getByTestId('advisors-page')).toBeVisible();
   });
 
-  test('shows performance tab with findings', async ({ page }) => {
-    await expect(page.getByTestId('advisors-page')).toBeVisible();
-    // Performance tab should be active by default
-    await expect(page.getByText('Unindexed Foreign Key')).toBeVisible();
-    await expect(page.getByText('orders', { exact: true })).toBeVisible();
+  test('shows security findings first and the performance tab after', async ({ page }) => {
+    await expect(page.getByTestId('advisor-finding-rls_disabled')).toContainText('public.users');
+    await page.getByTestId('tab-performance').click();
+    await expect(page.getByTestId('advisor-finding-fk_without_index')).toContainText('public.orders');
   });
+});
 
-  test('shows security tab with findings', async ({ page }) => {
-    await expect(page.getByTestId('advisors-page')).toBeVisible();
-    await page.getByTestId('tab-security').click();
-    await expect(page.getByText('RLS Disabled')).toBeVisible();
-    await expect(page.getByText('users')).toBeVisible();
+test.describe('Advisors Page for a Viewer', () => {
+  test('explains that advisors need the Developer role', async ({ page }) => {
+    await loginAs(page);
+    await mockProject(page);
+    await mockProjectRole(page, 'viewer');
+    await page.goto('/project/test-project/database/advisors');
+    await expect(page.getByText('Advisors are for Developers and above.')).toBeVisible();
+    await expect(page.getByTestId('advisors-page')).toHaveCount(0);
   });
 });

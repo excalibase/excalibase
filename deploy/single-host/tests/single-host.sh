@@ -105,10 +105,8 @@ echo "$documentdb" | grep -q 'DOCUMENTDB_ENABLED: "true"' \
   || { echo "DOCUMENTDB_ENABLED=true does not reach provisioning" >&2; exit 1; }
 echo "$documentdb" | grep -q "PROXY_NETNS_JOIN_IMAGES: $gateway\$" \
   || { echo "the proxy does not admit the catalogue's gateway $gateway" >&2; exit 1; }
-# Host monitoring (EXC-670): the flag and the one read-only host file reach provisioning.
-hostmetrics=$(render FEATURE_HOSTMETRICS=true HOST_METRICS_NET_DEV_SOURCE=/proc/1/net/dev)
-echo "$hostmetrics" | grep -q 'FEATURE_HOSTMETRICS: "true"' \
-  || { echo "FEATURE_HOSTMETRICS=true does not reach provisioning" >&2; exit 1; }
+# Host monitoring (EXC-670): the one read-only host file reaches provisioning.
+hostmetrics=$(render HOST_METRICS_NET_DEV_SOURCE=/proc/1/net/dev)
 echo "$hostmetrics" | grep -q 'source: /proc/1/net/dev' \
   || { echo "the host's network counters are not mounted with --host-metrics" >&2; exit 1; }
 # EXC-683: no network sets driver options (a changed option makes compose
@@ -354,7 +352,7 @@ if rest != {k: v for k, v in fs["compactor"].items() if k != "delete_request_sto
 PY
 # Log drains (EXC-658): the forwarder only with the profile; it reaches provisioning and the internet only.
 render | python3 "$DIR/log_drains_check.py" off
-render COMPOSE_PROFILES=hostlogs,logdrains HOST_LOGS_LOKI_URL=http://loki:3100 FEATURE_LOGDRAINS=true LOG_FORWARDER_TOKEN=$hex \
+render COMPOSE_PROFILES=hostlogs,logdrains HOST_LOGS_LOKI_URL=http://loki:3100 LOG_FORWARDER_TOKEN=$hex \
   | python3 "$DIR/log_drains_check.py" on
 # Previews (EXC-660): the flag reaches provisioning.
 render FEATURE_SITEPREVIEWS=true | grep -q 'FEATURE_SITEPREVIEWS: "true"' \

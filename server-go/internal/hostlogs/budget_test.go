@@ -10,7 +10,6 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/enginestats"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
 )
 
@@ -161,7 +160,7 @@ func TestTargetsCarryTheirPlansDailyBudget(t *testing.T) {
 		{ID: "db-b", Name: provisioner.DatabaseContainerName("proj-b"), State: "running"},
 		{ID: "db-c", Name: provisioner.DatabaseContainerName("proj-c"), State: "running"},
 	}}
-	shipper := newTestShipper(engine, &fakeCursors{}, &fakePusher{}, features.NewStatic(),
+	shipper := newTestShipper(engine, &fakeCursors{}, &fakePusher{},
 		dockerProject("proj-a", domain.Free, "db-a"), dockerProject("proj-b", domain.Standard, "db-b"),
 		dockerProject("proj-c", domain.Enterprise, "db-c"))
 	shipper.deps.DailyBytesByPlan = map[domain.TierType]int64{domain.Free: 64 << 20, domain.Standard: 256 << 20}
@@ -182,7 +181,7 @@ func TestTargetsCarryTheirPlansDailyBudget(t *testing.T) {
 func TestShipStreamPersistsTheDaysUse(t *testing.T) {
 	engine := &fakeEngine{logs: map[string][]enginestats.LogLine{"db-a": {line(1, "12345"), line(2, "678"), line(3, "this one is over")}}}
 	store := &memBudgets{}
-	shipper := newTestShipper(engine, &fakeCursors{}, &fakePusher{}, features.NewStatic())
+	shipper := newTestShipper(engine, &fakeCursors{}, &fakePusher{})
 	shipper.budget = newBudget(store)
 	target := Target{ID: "db-a", Labels: Labels{ProjectID: "proj-a", Component: "database", Container: "c"}, Retention: time.Hour, DailyBytes: 10}
 	if _, err := shipper.shipStream(context.Background(), target, 0); err != nil {
@@ -201,7 +200,7 @@ func TestBudgetNoticeNamesThePlansFigure(t *testing.T) {
 	}
 	engine := &fakeEngine{logs: map[string][]enginestats.LogLine{"db-a": lines}}
 	pusher := &fakePusher{}
-	shipper := newTestShipper(engine, &fakeCursors{}, pusher, features.NewStatic())
+	shipper := newTestShipper(engine, &fakeCursors{}, pusher)
 	target := Target{ID: "db-a", Labels: Labels{ProjectID: "proj-a", Component: "database", Container: "c"}, Retention: time.Hour, DailyBytes: 1 << 20}
 	if _, err := shipper.shipStream(context.Background(), target, 0); err != nil {
 		t.Fatal(err)
@@ -215,7 +214,7 @@ func TestBudgetNoticeNamesThePlansFigure(t *testing.T) {
 func TestScanPrunesOldBudgetDays(t *testing.T) {
 	engine := &fakeEngine{containers: []enginestats.Container{{ID: "db-a", Name: provisioner.DatabaseContainerName("proj-a"), State: "exited"}}}
 	store := &memBudgets{}
-	shipper := newTestShipper(engine, &fakeCursors{}, &fakePusher{}, features.NewStatic(), dockerProject("proj-a", domain.Free, "db-a"))
+	shipper := newTestShipper(engine, &fakeCursors{}, &fakePusher{}, dockerProject("proj-a", domain.Free, "db-a"))
 	shipper.deps.Budgets = store
 	if err := shipper.Scan(context.Background(), true); err != nil {
 		t.Fatal(err)
@@ -276,7 +275,7 @@ func TestShipStreamWhilePausedChargesNothing(t *testing.T) {
 	clock := newTestClock(now)
 	disk := &fakeDisk{free: 50 * gib, total: 100 * gib}
 	engine := &fakeEngine{logs: map[string][]enginestats.LogLine{"db-a": {line(1, "12345678")}}}
-	shipper := newTestShipper(engine, &fakeCursors{}, &fakePusher{}, features.NewStatic())
+	shipper := newTestShipper(engine, &fakeCursors{}, &fakePusher{})
 	shipper.deps.Disk = newTestGuard(disk, clock)
 	target := Target{ID: "db-a", Labels: Labels{ProjectID: "proj-a", Component: "database", Container: "c"}, Retention: time.Hour, DailyBytes: 10}
 	b := newBatch(target, 0, 0)

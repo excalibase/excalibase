@@ -12,7 +12,6 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/enginestats"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
 )
 
@@ -135,9 +134,9 @@ func line(sec int, text string) enginestats.LogLine {
 	return enginestats.LogLine{At: now.Add(time.Duration(sec) * time.Second), Text: text}
 }
 
-func newTestShipper(engine *fakeEngine, cursors *fakeCursors, pusher *fakePusher, flags features.Flags, projects ...*domain.DatabaseInstance) *Shipper {
+func newTestShipper(engine *fakeEngine, cursors *fakeCursors, pusher *fakePusher, projects ...*domain.DatabaseInstance) *Shipper {
 	return New(Deps{Leader: leadsAlways{},
-		Engine: engine, Cursors: cursors, Pusher: pusher, Instances: instances(projects), Flags: flags,
+		Engine: engine, Cursors: cursors, Pusher: pusher, Instances: instances(projects),
 		Retention:  config.LogRetention{Default: 168 * time.Hour, ByPlan: map[domain.TierType]time.Duration{domain.Free: 24 * time.Hour}},
 		DailyBytes: 1 << 20, Now: func() time.Time { return now }, RetryDelay: time.Millisecond,
 	})
@@ -153,14 +152,14 @@ func TestTargetsAreTheRunningProjectContainersOnly(t *testing.T) {
 		{ID: "stray", Name: "excalibase-stray", State: "running"},
 		{ID: "evil", Name: "excalibase-app-y", State: "running", Labels: map[string]string{"excalibase.project": `proj-a",x="`, "excalibase.component": "app"}},
 	}}
-	shipper := newTestShipper(engine, &fakeCursors{}, &fakePusher{}, features.NewStatic(),
+	shipper := newTestShipper(engine, &fakeCursors{}, &fakePusher{},
 		dockerProject("proj-a", domain.Free, "db-a"), dockerProject("proj-c", domain.Free, "db-c"))
 	targets, seen, err := shipper.targets(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
 	// Only what the project log search reads: the database, not app-b.
-	if len(targets) != 1 || targets[0].Labels != (Labels{ProjectID: "proj-a", Component: "database", Container: "excalibase-proj-a-postgres"}) {
+	if len(targets) != 1 || targets[0].Labels != (Labels{ProjectID: "proj-a", Component: "database", Container: "excalibase-proj-a-postgres", Tier: "free"}) {
 		t.Errorf("targets = %+v", targets)
 	}
 	if len(seen) != 5 {
@@ -168,26 +167,20 @@ func TestTargetsAreTheRunningProjectContainersOnly(t *testing.T) {
 	}
 }
 
-// The plan label rides only with per-plan retention on, as on Kubernetes.
-func TestTierLabelFollowsTheLogRetentionFlag(t *testing.T) {
+// Each project's lines carry its plan label and are kept for its plan, as on Kubernetes.
+func TestTierLabelFollowsThePlanRetention(t *testing.T) {
 	engine := &fakeEngine{containers: []enginestats.Container{{ID: "db-a", Name: provisioner.DatabaseContainerName("proj-a"), State: "running"}}}
-	project := dockerProject("proj-a", domain.Free, "db-a")
-	off := newTestShipper(engine, &fakeCursors{}, &fakePusher{}, features.NewStatic(), project)
-	targets, _, _ := off.targets(context.Background())
-	if targets[0].Labels.Tier != "" || targets[0].Retention != 168*time.Hour {
-		t.Errorf("off: %+v", targets[0])
-	}
-	on := newTestShipper(engine, &fakeCursors{}, &fakePusher{}, features.NewStatic(features.LogRetention), project)
-	targets, _, _ = on.targets(context.Background())
+	shipper := newTestShipper(engine, &fakeCursors{}, &fakePusher{}, dockerProject("proj-a", domain.Free, "db-a"))
+	targets, _, _ := shipper.targets(context.Background())
 	if targets[0].Labels.Tier != "free" || targets[0].Retention != 24*time.Hour {
-		t.Errorf("on: %+v", targets[0])
+		t.Errorf("%+v", targets[0])
 	}
 }
 
 func TestShipStreamSkipsLinesUpToTheCursorAndSavesTheNewOne(t *testing.T) {
 	engine := &fakeEngine{logs: map[string][]enginestats.LogLine{"db-a": {line(1, "one"), line(2, "two"), line(3, "three"), line(4, "four")}}}
 	cursors, pusher := &fakeCursors{}, &fakePusher{}
-	shipper := newTestShipper(engine, cursors, pusher, features.NewStatic())
+	shipper := newTestShipper(engine, cursors, pusher)
 	target := Target{ID: "db-a", Labels: Labels{ProjectID: "proj-a", Component: "database", Container: "c"}, Retention: 168 * time.Hour}
 
 	cursor, err := shipper.shipStream(context.Background(), target, now.Add(2*time.Second).UnixNano())
@@ -212,7 +205,7 @@ func TestShipStreamSkipsLinesUpToTheCursorAndSavesTheNewOne(t *testing.T) {
 func TestShipStreamBackfillsNoFurtherThanTheRetention(t *testing.T) {
 	engine := &fakeEngine{logs: map[string][]enginestats.LogLine{"db-a": {line(-25*3600, "too old"), line(-3600, "kept")}}}
 	pusher := &fakePusher{}
-	shipper := newTestShipper(engine, &fakeCursors{}, pusher, features.NewStatic())
+	shipper := newTestShipper(engine, &fakeCursors{}, pusher)
 	target := Target{ID: "db-a", Labels: Labels{ProjectID: "proj-a", Component: "database", Container: "c"}, Retention: 24 * time.Hour}
 	if _, err := shipper.shipStream(context.Background(), target, 0); err != nil {
 		t.Fatal(err)
@@ -229,7 +222,7 @@ func TestShipStreamBackfillsNoFurtherThanTheRetention(t *testing.T) {
 func TestShipStreamRetriesAPushBeforeMovingTheCursor(t *testing.T) {
 	engine := &fakeEngine{logs: map[string][]enginestats.LogLine{"db-a": {line(1, "one")}}}
 	cursors, pusher := &fakeCursors{}, &fakePusher{failFor: 2}
-	shipper := newTestShipper(engine, cursors, pusher, features.NewStatic())
+	shipper := newTestShipper(engine, cursors, pusher)
 	target := Target{ID: "db-a", Labels: Labels{ProjectID: "proj-a", Component: "database", Container: "c"}, Retention: time.Hour}
 	if _, err := shipper.shipStream(context.Background(), target, 0); err != nil {
 		t.Fatal(err)
@@ -242,7 +235,7 @@ func TestShipStreamRetriesAPushBeforeMovingTheCursor(t *testing.T) {
 func TestShipStreamGivesUpTheBatchWhenStopped(t *testing.T) {
 	engine := &fakeEngine{logs: map[string][]enginestats.LogLine{"db-a": {line(1, "one")}}}
 	cursors, pusher := &fakeCursors{}, &fakePusher{failFor: 1 << 30}
-	shipper := newTestShipper(engine, cursors, pusher, features.NewStatic())
+	shipper := newTestShipper(engine, cursors, pusher)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
 	target := Target{ID: "db-a", Labels: Labels{ProjectID: "proj-a", Component: "database", Container: "c"}, Retention: time.Hour}
@@ -259,7 +252,7 @@ func TestShipStreamStopsAtTheDailyBudget(t *testing.T) {
 	big := strings.Repeat("x", 600<<10)
 	engine := &fakeEngine{logs: map[string][]enginestats.LogLine{"db-a": {line(1, big), line(2, big), line(3, big)}}}
 	cursors, pusher := &fakeCursors{}, &fakePusher{}
-	shipper := newTestShipper(engine, cursors, pusher, features.NewStatic())
+	shipper := newTestShipper(engine, cursors, pusher)
 	target := Target{ID: "db-a", Labels: Labels{ProjectID: "proj-a", Component: "database", Container: "c"}, Retention: time.Hour, DailyBytes: 20 << 10}
 	if _, err := shipper.shipStream(context.Background(), target, 0); err != nil {
 		t.Fatal(err)
@@ -277,7 +270,7 @@ func TestShipStreamStopsAtTheDailyBudget(t *testing.T) {
 func TestShipStreamCutsLongLines(t *testing.T) {
 	engine := &fakeEngine{logs: map[string][]enginestats.LogLine{"db-a": {line(1, strings.Repeat("é", 20<<10))}}}
 	pusher := &fakePusher{}
-	shipper := newTestShipper(engine, &fakeCursors{}, pusher, features.NewStatic())
+	shipper := newTestShipper(engine, &fakeCursors{}, pusher)
 	target := Target{ID: "db-a", Labels: Labels{ProjectID: "proj-a", Component: "database", Container: "c"}, Retention: time.Hour}
 	if _, err := shipper.shipStream(context.Background(), target, 0); err != nil {
 		t.Fatal(err)
@@ -291,7 +284,7 @@ func TestShipStreamCutsLongLines(t *testing.T) {
 func TestScanStartsAndStopsFollowers(t *testing.T) {
 	engine := &endlessEngine{&fakeEngine{containers: []enginestats.Container{{ID: "db-a", Name: provisioner.DatabaseContainerName("proj-a"), State: "running"}}}}
 	cursors := &fakeCursors{}
-	shipper := New(Deps{Leader: leadsAlways{}, Engine: engine, Cursors: cursors, Pusher: &fakePusher{}, Flags: features.NewStatic(),
+	shipper := New(Deps{Leader: leadsAlways{}, Engine: engine, Cursors: cursors, Pusher: &fakePusher{},
 		Instances: instances{dockerProject("proj-a", domain.Free, "db-a")}, DailyBytes: 1 << 30, Now: func() time.Time { return now }, RetryDelay: time.Millisecond})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -333,7 +326,7 @@ func TestValidLabels(t *testing.T) {
 func TestShipStreamKeepsLinesOfTheSameInstant(t *testing.T) {
 	engine := &fakeEngine{logs: map[string][]enginestats.LogLine{"db-a": {line(1, "one"), line(1, "two"), line(2, "three")}}}
 	pusher := &fakePusher{}
-	shipper := newTestShipper(engine, &fakeCursors{}, pusher, features.NewStatic())
+	shipper := newTestShipper(engine, &fakeCursors{}, pusher)
 	target := Target{ID: "db-a", Labels: Labels{ProjectID: "proj-a", Component: "database", Container: "c"}, Retention: time.Hour}
 	if _, err := shipper.shipStream(context.Background(), target, 0); err != nil {
 		t.Fatal(err)
@@ -346,7 +339,7 @@ func TestShipStreamKeepsLinesOfTheSameInstant(t *testing.T) {
 // An engine answering no containers at all does not wipe every cursor.
 func TestScanKeepsCursorsWhenTheEngineListsNothing(t *testing.T) {
 	cursors := &fakeCursors{kept: []string{"untouched"}}
-	shipper := newTestShipper(&fakeEngine{}, cursors, &fakePusher{}, features.NewStatic())
+	shipper := newTestShipper(&fakeEngine{}, cursors, &fakePusher{})
 	if err := shipper.Scan(context.Background(), true); err != nil {
 		t.Fatal(err)
 	}
@@ -357,7 +350,7 @@ func TestScanKeepsCursorsWhenTheEngineListsNothing(t *testing.T) {
 
 // A container back before its old follow has stopped waits for it.
 func TestScanWaitsForAStoppingFollow(t *testing.T) {
-	shipper := newTestShipper(&fakeEngine{}, &fakeCursors{}, &fakePusher{}, features.NewStatic())
+	shipper := newTestShipper(&fakeEngine{}, &fakeCursors{}, &fakePusher{})
 	// A follow that ends on its own would leave following() before it is read.
 	shipper.deps.Engine = &blockingEngine{fakeEngine: &fakeEngine{}}
 	old := &follower{cancel: func() {}, done: make(chan struct{})}
@@ -388,7 +381,7 @@ func TestShipStreamBoundsEachPushByBytes(t *testing.T) {
 		lines = append(lines, line(i-300, strings.Repeat("y", 16<<10)))
 	}
 	pusher := &fakePusher{}
-	shipper := newTestShipper(&fakeEngine{logs: map[string][]enginestats.LogLine{"db-a": lines}}, &fakeCursors{}, pusher, features.NewStatic())
+	shipper := newTestShipper(&fakeEngine{logs: map[string][]enginestats.LogLine{"db-a": lines}}, &fakeCursors{}, pusher)
 	target := Target{ID: "db-a", Labels: Labels{ProjectID: "proj-a", Component: "database", Container: "c"}, Retention: time.Hour, DailyBytes: 1 << 30}
 	if _, err := shipper.shipStream(context.Background(), target, 0); err != nil {
 		t.Fatal(err)
@@ -413,7 +406,7 @@ func TestShipStreamBoundsEachPushByBytes(t *testing.T) {
 func TestShipStreamHoldsAFutureStampToNow(t *testing.T) {
 	engine := &fakeEngine{logs: map[string][]enginestats.LogLine{"db-a": {{At: now.Add(100 * 365 * 24 * time.Hour), Text: "from 2126"}}}}
 	cursors := &fakeCursors{}
-	shipper := newTestShipper(engine, cursors, &fakePusher{}, features.NewStatic())
+	shipper := newTestShipper(engine, cursors, &fakePusher{})
 	target := Target{ID: "db-a", Labels: Labels{ProjectID: "proj-a", Component: "database", Container: "c"}, Retention: time.Hour}
 	if _, err := shipper.shipStream(context.Background(), target, 0); err != nil {
 		t.Fatal(err)
@@ -426,7 +419,7 @@ func TestShipStreamHoldsAFutureStampToNow(t *testing.T) {
 // A container that stopped keeps its follow until the engine ends the stream,
 // so its last lines (often the crash) are stored; one that went is let go.
 func TestScanLeavesAStoppedContainersFollowToFinish(t *testing.T) {
-	shipper := newTestShipper(&fakeEngine{}, &fakeCursors{}, &fakePusher{}, features.NewStatic())
+	shipper := newTestShipper(&fakeEngine{}, &fakeCursors{}, &fakePusher{})
 	run := &follower{cancel: func() { t.Error("a stopped container's follow was cancelled") }, done: make(chan struct{})}
 	shipper.followers["db-a"] = run
 	shipper.reconcile(context.Background(), nil, []string{"db-a"}, nil)
@@ -445,7 +438,7 @@ func TestScanLeavesAStoppedContainersFollowToFinish(t *testing.T) {
 func TestShipStreamStoresWhatItReadWhenStopped(t *testing.T) {
 	pusher := &fakePusher{}
 	shipper := New(Deps{Leader: leadsAlways{}, Engine: endlessEngine{&fakeEngine{}}, Cursors: &fakeCursors{}, Pusher: pusher, Instances: instances{},
-		Flags: features.NewStatic(), DailyBytes: 1 << 30, Now: func() time.Time { return now }, FlushEvery: time.Hour})
+		DailyBytes: 1 << 30, Now: func() time.Time { return now }, FlushEvery: time.Hour})
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
 	target := Target{ID: "db-a", Labels: Labels{ProjectID: "proj-a", Component: "database", Container: "c"}, Retention: time.Hour}

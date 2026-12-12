@@ -185,18 +185,10 @@ func (u *MaintenanceUpdater) Tick(ctx context.Context) {
 	}
 }
 
-// maintenanceEligible: not opted out, running Postgres on Kubernetes. MySQL (MOCO),
-// DocumentDB and single-host databases are left to their own paths.
-func maintenanceEligible(inst *domain.DatabaseInstance) bool {
-	onKubernetes := inst.DeploymentMode == "" || inst.DeploymentMode == domain.ModeK8s
-	return domain.TakesPartInMaintenance(inst) && onKubernetes && inst.DBType == domain.PostgreSQL && !inst.DocumentDB && !inst.NoDatabase &&
-		inst.PostgresVersion != "" && inst.Status == string(domain.StatusActive)
-}
-
 // maintenanceDue returns the open window's start when the project is eligible
 // and enough of the window is left for a roll and its rollback.
 func maintenanceDue(inst *domain.DatabaseInstance, now time.Time, budget time.Duration) (time.Time, bool) {
-	if !maintenanceEligible(inst) {
+	if !domain.UpdatesRun(inst) {
 		return time.Time{}, false
 	}
 	minutes := 0
@@ -208,11 +200,7 @@ func maintenanceDue(inst *domain.DatabaseInstance, now time.Time, budget time.Du
 		log.Printf("maintenance %s: %v", inst.ProjectID, err)
 		return time.Time{}, false
 	}
-	start, open := slot.Occurrence(now)
-	if !open || start.Add(slot.Duration).Sub(now) < budget {
-		return time.Time{}, false
-	}
-	return start, true
+	return slot.RunnableOccurrence(now, budget)
 }
 
 func (u *MaintenanceUpdater) updateOne(ctx context.Context, projectID string, window time.Time) {

@@ -5,29 +5,22 @@ import (
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
-	"github.com/excalibase/provisioning-poc/internal/features"
 )
 
-// EXC-673: a single host's new Postgres projects carry statistics while slowqueries is on.
-func TestSingleHostPostgresCarriesQueryStatsWithTheFeature(t *testing.T) {
-	for _, on := range []bool{false, true} {
-		cfg := config.AppConfig{ProvisionerMode: "docker"}
-		if on {
-			cfg.DarkFeatures = []features.Feature{features.SlowQueries}
-		}
-		if got := newDockerPostgres(cfg, nil).QueryStatsOn(); got != on {
-			t.Errorf("slowqueries %v: query stats = %v", on, got)
-		}
+// EXC-673: a single host's new Postgres projects carry statistics.
+func TestSingleHostPostgresCarriesQueryStats(t *testing.T) {
+	if !newDockerPostgres(config.AppConfig{ProvisionerMode: "docker"}, nil).QueryStatsOn() {
+		t.Error("a new single-host Postgres project carries no query stats")
 	}
 }
 
-// A copy restored on a single host while slowqueries is on carries statistics too.
-func TestSingleHostRestoresCarryQueryStatsWithTheFeature(t *testing.T) {
+// A copy restored on a single host carries statistics too.
+func TestSingleHostRestoresCarryQueryStats(t *testing.T) {
 	body, err := readWiringSource()
 	if err != nil {
 		t.Fatalf("read the wiring source: %v", err)
 	}
-	if !strings.Contains(string(body), "dockerAdapter.SetQueryStats(queryStatsOn(cfg))") {
-		t.Error("the single-host backup adapter never learns the slowqueries feature")
+	if !strings.Contains(string(body), "dockerAdapter.SetQueryStats(true)") {
+		t.Error("the single-host backup adapter never turns query stats on")
 	}
 }

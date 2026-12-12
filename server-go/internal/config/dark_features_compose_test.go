@@ -14,7 +14,7 @@ import (
 const singleHostCompose = "../../../deploy/single-host/compose.yaml"
 
 // k8sOnlyFeatures are the switches a single host cannot use; availableHere refuses them there.
-var k8sOnlyFeatures = map[features.Feature]bool{features.MaintenanceUpdates: true, features.CrashLoopGuard: true, features.SSHBastion: true}
+var k8sOnlyFeatures = map[features.Feature]bool{features.SSHBastion: true}
 
 // Every flag the server reads must be settable from the single-host env file, and a security
 // guard that is on by default must default to on there too, so Docker and Podman installs

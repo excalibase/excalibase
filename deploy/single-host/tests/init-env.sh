@@ -31,10 +31,10 @@ sh "$DIR/../init.sh" --env-file "$WORK/manual.env" --domain example.com --admin-
   --engine docker --engine-socket "$WORK/docker.sock" --engine-socket-gid 998 --manual-unseal >/dev/null
 grep -q '^VAULT_UNSEAL_PROVIDER=manual$' "$WORK/manual.env" || fail "--manual-unseal not written"
 ! grep -q '^BACKUP_DEFAULT_' "$WORK/.env" || fail "init.sh wrote a backup target"
-! grep -q '^FEATURE_HOSTMETRICS' "$WORK/.env" || fail "host monitoring on without --host-metrics"
+! grep -q '^HOST_METRICS_NET_DEV_SOURCE' "$WORK/.env" || fail "host network counters mounted without --host-metrics"
 sh "$DIR/../init.sh" --env-file "$WORK/metrics.env" --domain example.com --admin-email me@example.com \
   --engine docker --engine-socket "$WORK/docker.sock" --engine-socket-gid 998 --host-metrics >/dev/null
-grep -q '^FEATURE_HOSTMETRICS=true$' "$WORK/metrics.env" && grep -q '^HOST_METRICS_NET_DEV_SOURCE=/proc/1/net/dev$' "$WORK/metrics.env" \
+grep -q '^HOST_METRICS_NET_DEV_SOURCE=/proc/1/net/dev$' "$WORK/metrics.env" \
   || fail "--host-metrics not written"
 ! grep -q '^HOST_LOGS_LOKI_URL' "$WORK/.env" || fail "stored logs on without --host-logs"
 # EXC-683: Docker installs guard the host from the platform's bridges unless told not to.
@@ -62,7 +62,7 @@ sh "$DIR/../init.sh" --env-file "$WORK/logs.env" --domain example.com --admin-em
   --engine docker --engine-socket "$WORK/docker.sock" --engine-socket-gid 998 --host-logs >/dev/null
 grep -q '^HOST_LOGS_LOKI_URL=http://loki:3100$' "$WORK/logs.env" && grep -q '^COMPOSE_PROFILES=hostlogs$' "$WORK/logs.env" \
   || fail "--host-logs not written"
-! grep -q '^FEATURE_LOGDRAINS\|^LOG_FORWARDER' "$WORK/.env" "$WORK/logs.env" || fail "log drains on without --log-drains"
+! grep -q '^LOG_FORWARDER' "$WORK/.env" "$WORK/logs.env" || fail "log drains on without --log-drains"
 # EXC-905: --host-logs-s3 stores logs in S3-compatible storage; the values to fill come blank.
 sh "$DIR/../init.sh" --env-file "$WORK/logs-s3.env" --domain example.com --admin-email me@example.com \
   --engine docker --engine-socket "$WORK/docker.sock" --engine-socket-gid 998 --host-logs-s3 >/dev/null
@@ -80,7 +80,7 @@ fi
 printf '#!/bin/sh\ncase $1 in api.*) echo "203.0.113.7 STREAM $1"; echo "2001:db8::7 STREAM $1" ;; esac\n' > "$WORK/resolve"; chmod +x "$WORK/resolve"
 RESOLVE_HOSTS="$WORK/resolve" HOST_IF_INET6="$WORK/no-ipv6" sh "$DIR/../init.sh" --env-file "$WORK/drains.env" --domain example.com --admin-email me@example.com \
   --engine docker --engine-socket "$WORK/docker.sock" --engine-socket-gid 998 --log-drains >/dev/null
-for line in FEATURE_LOGDRAINS=true HOST_LOGS_LOKI_URL=http://loki:3100 COMPOSE_PROFILES=hostlogs,logdrains HOST_IF_INET6_SOURCE=/dev/null; do
+for line in HOST_LOGS_LOKI_URL=http://loki:3100 COMPOSE_PROFILES=hostlogs,logdrains HOST_IF_INET6_SOURCE=/dev/null; do
   grep -qx "$line" "$WORK/drains.env" || fail "--log-drains did not write $line"
 done
 grep -qx 'LOG_FORWARDER_EXTRA_DENY_CIDRS=2001:db8::7/128,203.0.113.7/32' "$WORK/drains.env" || fail "--log-drains did not refuse the addresses the install's names resolve to"

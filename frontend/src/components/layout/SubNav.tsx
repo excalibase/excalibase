@@ -5,6 +5,7 @@ import { cn } from '../../utils/cn';
 import { useInstance } from '../../hooks/useProvisioning';
 import { isMySQLProject } from '../../utils/engine';
 import { useFeatures } from '../../hooks/useDeploymentMode';
+import { useProjectRole } from '../../hooks/useProjectRole';
 
 interface SubNavProps {
   readonly sectionKey: string;
@@ -19,6 +20,7 @@ export function SubNav({ sectionKey, drawer = false, v2Names = false }: SubNavPr
   const { data: documentDb = false } = useProjectIsDocumentDB(projectId ?? '');
   const { data: project } = useInstance(projectId ?? '');
   const features = useFeatures();
+  const { canDevelop } = useProjectRole(projectId ?? '');
 
   if (!section?.children) return null;
 
@@ -30,7 +32,7 @@ export function SubNav({ sectionKey, drawer = false, v2Names = false }: SubNavPr
         </h2>
       </div>
       <nav className="flex-1 py-2 px-2 space-y-0.5 overflow-y-auto">
-        {visibleNavItems(section.children, documentDb, !isMySQLProject(project), features).map((item) => {
+        {visibleNavItems(section.children, documentDb, !isMySQLProject(project), features, canDevelop).map((item) => {
           const Icon = item.icon;
           return (
             <NavLink

@@ -1933,6 +1933,15 @@ compatibility floor (7.1), and refuses to start otherwise.
   `aborted`. Nothing in 1.9.0 ends a live canary, its Studio crashes on an app page with a `canary`
   or `aborted` deploy, and `helm rollback` runs no down migration.
 
+### Upgrade note: maintenance updates and the crash guard are always on (EXC-902)
+
+`FEATURE_MAINTENANCEUPDATES` and `FEATURE_CRASHLOOPGUARD` are retired. On the first start of this release:
+
+- **Every Kubernetes install starts the maintenance updater.** Every existing Postgres database is opted in (a one-shot backfill, except databases whose owner chose), so each is rolled onto the newest patch image, with a rolling restart, in the next Sunday 02:00 UTC window unless its owner moved or switched off the window first.
+- **The crash guard starts.** An app that keeps crash-looping is scaled to zero.
+- **Setting either variable to `false` no longer does anything.** The server logs a WARN at boot for each one still set to `false`. To keep a database out of the updates, use `autoMinorVersionUpgrade: false` on its maintenance window.
+- A window must be at least 50 minutes long (a 30 minute roll, a 15 minute rollback and one 5 minute tick); shorter ones are refused with a 400. Windows already stored below that are kept as they are, and Studio tells the admin to lengthen them: one under 45 minutes never runs, one of 45 to 49 runs only when a tick lands in its first minutes, and neither shows a guaranteed next run. A save that keeps the old length gets a 400, so an owner who only wants to opt out must send a valid length too.
+
 Watcher image tag is hard-coded in the provisioner (because it's deployed lazily per project) — bump `excalibase-provisioning/server-go/internal/provisioner/postgresql.go` when releasing a new watcher.
 
 ## 7.1. Migrations: expand, then contract (EXC-906)
@@ -2284,9 +2293,9 @@ With `FEATURE_CREDITBURN` on, before that date: the meter bills nothing and does
 
 ## Automatic patch updates in the maintenance window (EXC-751)
 
-Off until `FEATURE_MAINTENANCEUPDATES=true` (Helm `env.FEATURE_MAINTENANCEUPDATES`). Kubernetes only: a single host runs the official image under a floating tag with no operator to roll replicas or switch over a primary, so the flag is unavailable there and patch updates stay the manual `POST /api/provision/{id}/upgrade`. MySQL (MOCO) and DocumentDB projects are not updated automatically yet.
+Always on, on Kubernetes only: a single host runs the official image under a floating tag with no operator to roll replicas or switch over a primary, so patch updates there stay the manual `POST /api/provision/{id}/upgrade`. MySQL (MOCO) and DocumentDB projects are not updated automatically yet.
 
-Every database takes part unless an org Admin opts it out with `autoMinorVersionUpgrade: false` in `PUT /api/provision/{id}/maintenance-window` (a call that leaves the field out keeps the current choice, and migration 000137 moved every existing database to taking part); the same call sets the weekly window (`"sunday 02:00"`, UTC) and its length. A database with no window of its own uses Sunday 02:00 UTC for two hours. The leader looks every 5 minutes. For each Postgres database that has not opted out and whose window is open it:
+Every database takes part unless an org Admin opts it out with `autoMinorVersionUpgrade: false` in `PUT /api/provision/{id}/maintenance-window` (a call that leaves the field out keeps the current choice, and migration 000137 moved every existing database to taking part); the same call sets the weekly window (`"sunday 02:00"`, UTC) and its length (at least 50 minutes, so a roll and its rollback fit; `minDurationMinutes` in the GET answer). A database with no window of its own uses Sunday 02:00 UTC for two hours. The leader looks every 5 minutes. For each Postgres database that has not opted out and whose window is open it:
 
 - leaves the database alone when a major upgrade or another cluster operation is running, when the cluster is not fully healthy, when backups are off or WAL archiving fails, when a backup is running, or when no backup has completed;
 - starts only when the rest of the window can hold a roll (30 minutes at most) and its rollback (15 minutes): a window shorter than 45 minutes never updates anything;
@@ -2297,7 +2306,7 @@ Every database takes part unless an org Admin opts it out with `autoMinorVersion
 - records why it left a database alone when backups are off or unhealthy, WAL archiving fails, no backup has completed or a major upgrade is running, and shows it as `lastSkip` (`reason`, `at`) in `GET /api/provision/{id}/maintenance-window`; the reason is cleared once an update starts or the database is up to date;
 - writes one `maintenance_updates` row per run (from and to image, status, window) and mails the project owner the result. A project is served at most once per window occurrence, so a rolled-back update is not retried until the next week.
 
-**Switching the flag on.** Switch it on in its own rollout, after this release has fully rolled out: the backfill runs on the first pod started with the flag on, so no pod of the previous release may still be running then, or it would keep writing `FALSE` for new databases. A pod of the previous release writes `FALSE` for a database created while both releases run, so such a database reads as opted out. The first start with `FEATURE_MAINTENANCEUPDATES=true` therefore runs a one-shot backfill (marker table `maintenance_default_backfill`; later starts change nothing) that moves every database reading as opted out to taking part, except those whose owner chose: a `PUT /api/provision/{id}/maintenance-window` that names `autoMinorVersionUpgrade` records the choice in `maintenance_choices`, and the backfill never touches such a database. The record is written whether or not the flag is on. A PUT served by a pod of the previous release records nothing, so an opt-out made that way during the rollout is moved too.
+**First start.** The first pod started on a release that has this runs a one-shot backfill (marker table `maintenance_default_backfill`; later starts change nothing) that moves every database reading as opted out to taking part, except those whose owner chose: a `PUT /api/provision/{id}/maintenance-window` that names `autoMinorVersionUpgrade` records the choice in `maintenance_choices`, and the backfill never touches such a database. A pod of the previous release writes `FALSE` for a database created while both releases run, so such a database reads as opted out; roll the release out fully before its first window opens, and let no pod of the previous release run when the backfill does.
 
 A database with a single instance restarts during the update and drops connections for a short time; a replicated one loses only the switchover. A run that was left open by a leader that died is settled three hours later, under the project lock and only on an active project: serving on the new image is `COMPLETED`; otherwise the old image is put back only while the cluster still names the update's image and major, and the record alone is settled as `FAILED` when someone changed it since. Organisations the abuse guard has cut off are skipped.
 

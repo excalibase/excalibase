@@ -8,13 +8,12 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/email"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/testutil/fakestore"
 )
 
-// EXC-839: the guard and the digest pin are wired at boot, and only the flags start them.
+// EXC-839: the guard and the digest pin are wired at boot, and the guard starts only where it can run (config.TestPlatformCapabilities).
 func TestCrashGuard_StartedAtBootAndPinFlagsHandedToDeploys(t *testing.T) {
 	body, err := readWiringSource()
 	if err != nil {
@@ -27,31 +26,11 @@ func TestCrashGuard_StartedAtBootAndPinFlagsHandedToDeploys(t *testing.T) {
 	}
 }
 
-func TestCrashGuard_WantedOnlyWithHostingAndTheFlag(t *testing.T) {
-	hosting := config.AppConfig{AppHostingEnabled: true}
-	cases := []struct {
-		cfg   config.AppConfig
-		flags features.Flags
-		want  bool
-	}{
-		{hosting, features.NewStatic(), false},
-		{hosting, nil, false},
-		{hosting, features.NewStatic(), false},
-		{hosting, features.NewStatic(features.CrashLoopGuard), true},
-		{config.AppConfig{}, features.NewStatic(features.CrashLoopGuard), false},
-	}
-	for _, tc := range cases {
-		if got := crashGuardWanted(t.Context(), tc.cfg, tc.flags); got != tc.want {
-			t.Errorf("hosting=%v flags=%v: wanted=%v, want %v", tc.cfg.AppHostingEnabled, tc.flags, got, tc.want)
-		}
-	}
-}
-
 func TestCrashGuard_NoGuardWithoutAKubernetesClient(t *testing.T) {
 	cfg := config.AppConfig{AppHostingEnabled: true}
 	deploys := service.NewAppDeployService(nil, nil, k8s.NewMockClient(), fakestore.NewInstances(), nil, k8s.AppRenderOptions{})
 	// A mock client reads no pods, so nothing is started and a stop function still comes back.
-	stop := newCrashGuardStarter(cfg, crashGuardDeps{flags: features.NewStatic(features.CrashLoopGuard), kube: k8s.NewMockClient(), deploys: deploys})
+	stop := newCrashGuardStarter(cfg, crashGuardDeps{kube: k8s.NewMockClient(), deploys: deploys})
 	if stop == nil {
 		t.Fatal("a stop function is always returned")
 	}

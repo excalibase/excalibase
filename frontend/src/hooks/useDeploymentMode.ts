@@ -5,14 +5,10 @@ export type DeploymentMode = 'selfhosted' | 'cloud';
 
 // Features that ship dark and are turned on per installation (EXC-554).
 export type Feature =
-  | 'slowqueries'
   // Running queries, plans and cancel (EXC-739).
   | 'queryactivity'
   // Batched backfills of a table in the SQL editor (EXC-935).
   | 'backfill'
-  | 'requestmetrics'
-  | 'advisors'
-  | 'metricsendpoint'
   | 'logdrains'
   | 'authoauth'
   | 'authotp'
@@ -27,6 +23,8 @@ export type Feature =
   | 'app_surge_billing'
   // On only on a single-host Docker/Podman install (EXC-670).
   | 'hostmetrics'
+  // Weekly automatic minor updates of a database: Kubernetes only (EXC-751).
+  | 'maintenanceupdates'
   | 'sitesserver'
   | 'authhooks'
   | 'authmfa'

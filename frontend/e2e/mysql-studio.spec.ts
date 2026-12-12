@@ -33,10 +33,10 @@ test.describe('Studio on a MySQL project', () => {
     await page.getByTestId('nav-database').click({ timeout: FIRST_RENDER });
     await expect(page).toHaveURL(new RegExp(`/project/${PROJECT_ID}/database/tables$`));
     const subNav = page.getByTestId('sub-nav');
-    for (const shown of ['Tables', 'Functions', 'Indexes']) {
+    for (const shown of ['Tables', 'Functions', 'Indexes', 'Advisors']) {
       await expect(subNav.getByRole('link', { name: shown })).toBeVisible({ timeout: FIRST_RENDER });
     }
-    for (const hidden of ['Extensions', 'RLS Policies', 'Types', 'Advisors', 'Roles', 'Triggers']) {
+    for (const hidden of ['Extensions', 'RLS Policies', 'Types', 'Roles', 'Triggers']) {
       await expect(subNav.getByRole('link', { name: hidden })).toHaveCount(0);
     }
     await page.goto(`/project/${PROJECT_ID}/database/rls`);

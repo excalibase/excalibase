@@ -1,4 +1,6 @@
 import { lazy } from 'react';
+import { useParams } from 'react-router-dom';
+import { useProjectRole } from '../hooks/useProjectRole';
 import { flagged } from './flagged';
 import { AuthSettingsPage } from './AuthSettingsPage';
 import { MetricsPage } from './MetricsPage';
@@ -19,4 +21,15 @@ export const MetricsRoute = flagged(MetricsPage, MetricsV2);
 export const LogsRoute = flagged(LogExplorerPage, LogsV2);
 export const SlowQueriesRoute = flagged(SlowQueriesPage, SlowQueriesV2);
 export const QueryActivityRoute = flagged(QueryActivityPage, QueryActivityV2);
-export const AdvisorsRoute = flagged(AdvisorsPage, AdvisorsV2);
+const FlaggedAdvisors = flagged(AdvisorsPage, AdvisorsV2);
+
+// The advisors name permission rules, so the server reads them for a Developer and above (EXC-902).
+export function AdvisorsRoute() {
+  const { projectId } = useParams<{ projectId: string }>();
+  const { canDevelop, isLoading } = useProjectRole(projectId ?? '');
+  if (isLoading) return null;
+  if (!canDevelop) {
+    return <p className="p-6 text-sm text-text-secondary">Advisors are for Developers and above. Ask an Admin for the Developer role.</p>;
+  }
+  return <FlaggedAdvisors />;
+}

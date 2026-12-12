@@ -48,3 +48,9 @@ type MaintenanceChoiceRecorder interface {
 func (s *ProvisioningService) SetMaintenanceChoices(recorder MaintenanceChoiceRecorder) {
 	s.maintenanceChoices = recorder
 }
+
+// MaintenanceHistoryReader lists a database's past weekly updates, newest first.
+// A skip reader that also does this lets GetMaintenanceWindow skip a window already served.
+type MaintenanceHistoryReader interface {
+	MaintenanceUpdates(ctx context.Context, projectID string, limit int) ([]domain.MaintenanceUpdate, error)
+}

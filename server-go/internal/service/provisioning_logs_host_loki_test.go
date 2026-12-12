@@ -12,7 +12,6 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
 )
 
 // hostLoki answers query_range with lines and records what was asked.
@@ -81,7 +80,7 @@ func TestHostLogSearchClampsToThePlansRetention(t *testing.T) {
 	svc := singleHostLogService(t, domain.PostgreSQL)
 	loki := &hostLoki{lines: []string{"LOG: ready"}}
 	svc.SetHostLogStore(loki.server(t).URL)
-	svc.SetLogRetention(features.NewStatic(features.LogRetention),
+	svc.SetLogRetention(
 		config.LogRetention{Default: 168 * time.Hour, ByPlan: map[domain.TierType]time.Duration{domain.Free: 24 * time.Hour}}, nil)
 
 	page, err := svc.SearchProjectLogs(context.Background(), "host-a", LogSearch{Lines: 10, Since: 7 * 24 * time.Hour})

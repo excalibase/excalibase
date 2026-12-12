@@ -39,6 +39,8 @@ type Settings struct {
 	Edge *EdgeRoute
 	// FunctionsUnavailable: the install runs no function runtime, so no functions URL is offered (EXC-965).
 	FunctionsUnavailable bool
+	// HostMetrics: the host reports container metrics, which only a single host does.
+	HostMetrics bool
 	// Features decides which dark tools are offered; nil offers none.
 	Features features.Flags
 	// Confirmations keeps the destructive tools' confirmation tokens where every

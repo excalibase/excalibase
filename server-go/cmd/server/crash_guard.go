@@ -8,7 +8,6 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/email"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
@@ -18,11 +17,6 @@ const (
 	crashGuardLockID   int64 = 0x6168_0acb_c4a5_8d39
 	crashGuardInterval       = time.Minute
 )
-
-// crashGuardWanted: the guard is dark until its flag is on (EXC-839).
-func crashGuardWanted(ctx context.Context, cfg config.AppConfig, flags features.Flags) bool {
-	return cfg.AppHostingEnabled && features.Enabled(ctx, flags, features.CrashLoopGuard)
-}
 
 // crashGuardProtectedNamespaces are never read, whatever the project list says.
 func crashGuardProtectedNamespaces(cfg config.AppConfig) []string {
@@ -37,7 +31,6 @@ func crashGuardProtectedNamespaces(cfg config.AppConfig) []string {
 
 // crashGuardDeps is what the guard is built from; fields left nil keep it off.
 type crashGuardDeps struct {
-	flags    features.Flags
 	sqlStore storage.PlatformStore
 	store    storage.InstanceStore
 	kube     any
@@ -48,10 +41,10 @@ type crashGuardDeps struct {
 }
 
 // startCrashGuard stops customer apps that keep crashing, and alerts on
-// databases that do, while FEATURE_CRASHLOOPGUARD is on (EXC-839).
+// databases that do (EXC-839).
 func startCrashGuard(cfg config.AppConfig, sqlStore storage.PlatformStore, store storage.InstanceStore, kube any, deps *handlerDeps) func() {
 	return newCrashGuardStarter(cfg, crashGuardDeps{
-		flags: cfg.Features(), sqlStore: sqlStore, store: store, kube: kube,
+		sqlStore: sqlStore, store: store, kube: kube,
 		deploys: deps.appDeploySvc, alerts: deps.alerts, mail: deps.emailSender, members: sqlStore,
 	})
 }
@@ -59,10 +52,10 @@ func startCrashGuard(cfg config.AppConfig, sqlStore storage.PlatformStore, store
 // newCrashGuardStarter holds the decisions startCrashGuard makes, apart from the dependencies it is handed.
 func newCrashGuardStarter(cfg config.AppConfig, deps crashGuardDeps) func() {
 	idle := func() {
-		// guard off, or nothing here to read pods with
+		// not where it runs, or nothing here to read pods with
 	}
 	pods, canRead := deps.kube.(service.ContainerCrashSource)
-	if !crashGuardWanted(context.Background(), cfg, deps.flags) || deps.sqlStore == nil || deps.store == nil ||
+	if !cfg.CrashLoopGuardAvailable() || deps.sqlStore == nil || deps.store == nil ||
 		deps.deploys == nil || deps.alerts == nil || !canRead {
 		return idle
 	}
