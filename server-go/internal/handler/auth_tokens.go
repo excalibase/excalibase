@@ -473,6 +473,7 @@ func (h *AuthHandler) callerCanSeeProject(r *http.Request, user *domain.User, pr
 // is set, confined to that project). The raw secret is returned exactly once
 // and never stored.
 func (h *AuthHandler) issueToken(ctx context.Context, spec tokenSpec) (string, *domain.AccessToken, error) {
+	ctx = h.stampServiceOwner(ctx, spec.userID)
 	raw, token, err := newIssuedToken(spec)
 	if err != nil {
 		return "", nil, err
@@ -643,6 +644,7 @@ func rotationSpec(tok *domain.AccessToken, accessKey bool) tokenSpec {
 // rotated as one store step under the per-owner lock, whatever the flag says;
 // a store that cannot do that refuses. Anything else is created, then retired.
 func (h *AuthHandler) reissueToken(ctx context.Context, tok *domain.AccessToken, grace time.Duration) (string, *domain.AccessToken, *time.Time, error) {
+	ctx = h.stampServiceOwner(ctx, tok.UserID)
 	if tok.IsAccessKey() {
 		rotator, ok := h.tokenStore.(storage.RotatingAccessKeyStore)
 		if !ok {

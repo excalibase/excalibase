@@ -8,11 +8,12 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
+	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 )
 
-// Ending an old credential when a token or key is rotated: the grace window,
-// the retirement itself and its audit record.
+// Ending an old credential when a token or key is rotated (the grace window, the retirement itself
+// and its audit record), and whose credential generation a new one is held at.
 
 // decodeGrace reads an optional JSON body; an empty body means no grace.
 func decodeGrace(w http.ResponseWriter, r *http.Request) (time.Duration, bool) {
@@ -61,4 +62,22 @@ func (h *AuthHandler) auditRotation(r *http.Request, old, fresh *domain.AccessTo
 		"graceSeconds":   int(grace / time.Second),
 		"rotatedBy":      auth.GetUser(r.Context()).ID,
 	})
+}
+
+// stampServiceOwner lets an admin or a managing service token make a credential owned by a
+// service account: the store holds the owner's credential generation, and the request carries
+// only the caller's. The generation is the one just read, so a reset racing this write still
+// refuses it. A human owner is never stamped here: only that person's own request may.
+func (h *AuthHandler) stampServiceOwner(ctx context.Context, ownerID string) context.Context {
+	if _, ok := credgen.Of(ctx, ownerID); ok {
+		return ctx
+	}
+	if _, ok := credgen.KeyOf(ctx, ownerID); ok || h.userStore == nil {
+		return ctx
+	}
+	owner, err := h.userStore.FindUserByID(ctx, ownerID)
+	if err != nil || owner == nil || !owner.IsService() {
+		return ctx
+	}
+	return credgen.With(ctx, owner.ID, owner.CredentialGeneration)
 }
