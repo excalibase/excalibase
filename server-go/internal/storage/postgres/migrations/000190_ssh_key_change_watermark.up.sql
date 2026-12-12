@@ -1,8 +1,8 @@
 -- EXC-966: the SSH bastion keeps a copy of the active keys and pulls what changed with an xid8
 -- watermark. Every insert and every change of a key row stamps it with the writing transaction's id;
--- a pull serves the rows stamped from its cursor up to the snapshot's xmin, below which every
--- transaction has ended, so a key whose transaction took its id early but committed late is still
--- served on a later pull. A revoked row stays and is the tombstone. The trigger sets the column on
+-- a pull serves the committed rows stamped from its cursor on, but moves the cursor only to the
+-- snapshot's xmin, below which every transaction has ended, so a key whose transaction took its id
+-- early but committed late is still served on a later pull. A revoked row stays and is the tombstone. The trigger sets the column on
 -- every write, so an older binary that never names it still stamps its rows.
 -- old-binary-safe: a transaction-local timeout for this file only; fails fast instead of queueing behind a long write
 SET LOCAL lock_timeout = '10s';

@@ -25,7 +25,7 @@ func hostKeyVault(t *testing.T) *VaultHandler {
 }
 
 func bastionService() *domain.User {
-	return &domain.User{ID: "svc-ssh-bastion", Role: "platform_admin", Active: true, Kind: domain.UserKindService}
+	return &domain.User{ID: "svc-ssh-bastion", Username: domain.SSHBastionPrincipal, Role: "platform_admin", Active: true, Kind: domain.UserKindService}
 }
 
 // EXC-966: the bastion's host key is served to the token granted exactly that

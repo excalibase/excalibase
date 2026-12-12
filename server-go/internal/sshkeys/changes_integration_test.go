@@ -42,6 +42,7 @@ func TestKeysAfter(t *testing.T) {
 		"too many changes become a snapshot":                 tooManyChangesBecomeASnapshot,
 		"a late commit is served, late took its id first":    func(t *testing.T, f changesFixture) { lateCommitIsServed(t, f, true) },
 		"a late commit is served, early took its id first":   func(t *testing.T, f changesFixture) { lateCommitIsServed(t, f, false) },
+		"a long transaction does not delay a revoke":         longTransactionDoesNotDelayARevoke,
 	}
 	for name, run := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -264,5 +265,41 @@ func takeXID(t *testing.T, tx *sql.Tx) {
 	var xid string
 	if err := tx.QueryRow(`SELECT pg_current_xact_id()::text`).Scan(&xid); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A transaction that holds an id and stays open pins the snapshot's xmin. A
+// revoke that commits behind it is still served on the very next pull, and
+// again on every pull until the holder ends, never only after it ends.
+func longTransactionDoesNotDelayARevoke(t *testing.T, f changesFixture) {
+	ctx := context.Background()
+	key := f.add(t, 1)
+	cursor := f.pull(t, "").Cursor
+	holder, err := f.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = holder.Rollback() }()
+	takeXID(t, holder)
+	if _, err := f.store.Revoke(ctx, "ssh-a", key.ID, baseTime); err != nil {
+		t.Fatal(err)
+	}
+	held := f.pull(t, cursor)
+	if held.Snapshot || !byID(held)[key.ID].Revoked {
+		t.Fatalf("the revoke waited for the open transaction: %+v", held)
+	}
+	again := f.pull(t, held.Cursor)
+	if again.Snapshot || len(again.Keys) != 1 || !again.Keys[0].Revoked {
+		t.Fatalf("the cursor passed a range an open transaction may still write: %+v", again)
+	}
+	if err := holder.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	after := f.pull(t, again.Cursor)
+	if after.Snapshot || len(after.Keys) != 1 || !after.Keys[0].Revoked {
+		t.Fatalf("after the holder ended: %+v", after)
+	}
+	if quiet := f.pull(t, after.Cursor); len(quiet.Keys) != 0 {
+		t.Fatalf("a served change came again once nothing was open: %+v", quiet)
 	}
 }
