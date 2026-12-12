@@ -52,7 +52,13 @@ type StudioAccountHandler struct {
 	changes storage.StudioEmailChangeStore
 	mailer  *StudioAccountMailer
 	policy  emailPolicy
+	sdkKeys SDKKeyRevoker
 	now     func() time.Time
+}
+
+// SDKKeyRevoker revokes an SDK key in excalibase-auth, which keeps them.
+type SDKKeyRevoker interface {
+	Revoke(ctx context.Context, orgSlug, projectID string, keyID int64) error
 }
 
 // StudioAccountLimits are the gates the mount puts in front of the routes:
@@ -78,6 +84,10 @@ func NewStudioAccountHandler(authH *AuthHandler, fresh accountFreshAuth, changes
 
 // SetEmailPolicy wires the sign-up address rules a new address must pass; nil checks none.
 func (h *StudioAccountHandler) SetEmailPolicy(policy emailPolicy) { h.policy = policy }
+
+// SetSDKKeys wires the auth service an undo revokes the account's SDK keys in; nil revokes none
+// and the undo's mail names those keys as not revoked.
+func (h *StudioAccountHandler) SetSDKKeys(keys SDKKeyRevoker) { h.sdkKeys = keys }
 
 // Routes mounts under /api/auth.
 func (h *StudioAccountHandler) Routes(r chi.Router, limits StudioAccountLimits) {

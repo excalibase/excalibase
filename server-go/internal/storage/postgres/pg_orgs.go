@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/iam/membership"
 	"github.com/excalibase/provisioning-poc/internal/storage"
@@ -382,16 +383,23 @@ func (s *Store) GetProjectMember(ctx context.Context, projectID, userID string) 
 
 // RestorePendingInvite files a spent invite again, but never over one that
 // exists for the address: an admin's newer invite wins.
+// It keeps the time the invite was first sent, and is refused once the
+// inviter's credential generation moved on since the invite was accepted.
 func (s *Store) RestorePendingInvite(ctx context.Context, invite *domain.PendingInvite) error {
 	if invite.TokenHash == "" || invite.ExpiresAt == nil {
 		return errors.New("pending invite needs a token hash and an expiry")
 	}
-	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO pending_invites (org_id, email, role, invited_by, token_hash, expires_at)
-		 VALUES ($1, $2, $3, $4, $5, $6)
-		 ON CONFLICT (org_id, lower(email)) DO NOTHING`,
-		invite.OrgID, invite.Email, invite.Role, invite.InvitedBy, invite.TokenHash, invite.ExpiresAt.Time)
-	return err
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		if err := credgen.HoldAt(ctx, tx, invite.InvitedBy, invite.InviterGeneration); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx,
+			`INSERT INTO pending_invites (org_id, email, role, invited_by, token_hash, expires_at, created_at)
+			 VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7, NOW()))
+			 ON CONFLICT (org_id, lower(email)) DO NOTHING`,
+			invite.OrgID, invite.Email, invite.Role, invite.InvitedBy, invite.TokenHash, invite.ExpiresAt.Time, flexTimeOrNil(invite.CreatedAt))
+		return err
+	})
 }
 
 // CreatePendingInvite files the invite, replacing any earlier one for the same
@@ -400,15 +408,27 @@ func (s *Store) CreatePendingInvite(ctx context.Context, invite *domain.PendingI
 	if invite.TokenHash == "" || invite.ExpiresAt == nil {
 		return errors.New("pending invite needs a token hash and an expiry")
 	}
-	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO pending_invites (org_id, email, role, invited_by, token_hash, expires_at)
-		 VALUES ($1, $2, $3, $4, $5, $6)
-		 ON CONFLICT (org_id, lower(email)) DO UPDATE SET
-		   email = EXCLUDED.email, role = EXCLUDED.role, invited_by = EXCLUDED.invited_by,
-		   token_hash = EXCLUDED.token_hash, expires_at = EXCLUDED.expires_at,
-		   created_at = NOW()`,
-		invite.OrgID, invite.Email, invite.Role, invite.InvitedBy, invite.TokenHash, invite.ExpiresAt.Time)
-	return err
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		if err := credgen.Hold(ctx, tx, invite.InvitedBy); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx,
+			`INSERT INTO pending_invites (org_id, email, role, invited_by, token_hash, expires_at)
+			 VALUES ($1, $2, $3, $4, $5, $6)
+			 ON CONFLICT (org_id, lower(email)) DO UPDATE SET
+			   email = EXCLUDED.email, role = EXCLUDED.role, invited_by = EXCLUDED.invited_by,
+			   token_hash = EXCLUDED.token_hash, expires_at = EXCLUDED.expires_at,
+			   created_at = NOW()`,
+			invite.OrgID, invite.Email, invite.Role, invite.InvitedBy, invite.TokenHash, invite.ExpiresAt.Time)
+		return err
+	})
+}
+
+func flexTimeOrNil(at *domain.FlexTime) any {
+	if at == nil {
+		return nil
+	}
+	return at.Time.UTC()
 }
 
 // pendingInviteColumns is the select list its scanner reads, in order.
@@ -480,7 +500,22 @@ func (s *Store) AcceptPendingInvite(ctx context.Context, tokenHash, userID strin
 	if added, err := res.RowsAffected(); err != nil || added == 0 {
 		return nil, errors.Join(storage.ErrAlreadyOrgMember, err)
 	}
+	if err := recordInviteAcceptance(ctx, tx, inv, userID, now); err != nil {
+		return nil, err
+	}
 	return inv, tx.Commit()
+}
+
+// recordInviteAcceptance keeps who brought the member in, so an undo of the inviter's change of
+// address removes them again, and reads the inviter's credential generation for a restore.
+func recordInviteAcceptance(ctx context.Context, tx *sql.Tx, inv *domain.PendingInvite, userID string, now time.Time) error {
+	if err := tx.QueryRowContext(ctx, `SELECT credential_generation FROM users WHERE id = $1`, inv.InvitedBy).Scan(&inv.InviterGeneration); err != nil {
+		return fmt.Errorf("read the inviter: %w", err)
+	}
+	_, err := tx.ExecContext(ctx,
+		`INSERT INTO org_invite_acceptances (org_id, user_id, invited_by, invited_at, accepted_at) VALUES ($1, $2, $3, COALESCE($4::timestamptz, $5::timestamptz), $5)`,
+		inv.OrgID, userID, inv.InvitedBy, flexTimeOrNil(inv.CreatedAt), now.UTC())
+	return err
 }
 
 // refuseHolderOfAttachments stops an invite from turning someone who already holds attachments in the org into a

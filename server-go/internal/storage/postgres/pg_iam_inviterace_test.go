@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/iam"
 	"github.com/excalibase/provisioning-poc/internal/storage"
@@ -45,7 +46,7 @@ func (e *iamEnv) inviteWriters() map[string]func(person string) error {
 
 func (e *iamEnv) mustBegin() *sql.Tx {
 	e.t.Helper()
-	tx, err := e.store.db.BeginTx(context.Background(), nil)
+	tx, err := e.store.db.BeginTx(credgen.Unchecked(context.Background()), nil)
 	if err != nil {
 		e.t.Fatal(err)
 	}

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
@@ -22,7 +23,7 @@ func newEmailChangeProbe(t *testing.T) emailChangeProbe {
 	t.Helper()
 	p := emailChangeProbe{t: t, store: testStore(t), now: time.Now().UTC().Truncate(time.Second)}
 	for _, id := range []string{"mail-a", "mail-b"} {
-		p.must(p.store.CreateUser(context.Background(), &domain.User{ID: id, Username: id, Email: id + "@example.test", PasswordHash: "x", Role: "user", Active: true}))
+		p.must(p.store.CreateUser(credgen.Unchecked(context.Background()), &domain.User{ID: id, Username: id, Email: id + "@example.test", PasswordHash: "x", Role: "user", Active: true}))
 	}
 	return p
 }
@@ -36,14 +37,14 @@ func (p emailChangeProbe) must(err error) {
 
 func (p emailChangeProbe) ask(userID, newEmail, tokenHash string) {
 	p.t.Helper()
-	p.must(p.store.CreateStudioEmailChange(context.Background(), &domain.StudioEmailChange{
+	p.must(p.store.CreateStudioEmailChange(credgen.Unchecked(context.Background()), &domain.StudioEmailChange{
 		UserID: userID, OldEmail: userID + "@example.test", NewEmail: newEmail, RequestedAt: p.now, ExpiresAt: p.now.Add(domain.StudioEmailChangeTTL),
 	}, tokenHash))
 }
 
 func (p emailChangeProbe) email(userID string) string {
 	p.t.Helper()
-	user, err := p.store.FindUserByID(context.Background(), userID)
+	user, err := p.store.FindUserByID(credgen.Unchecked(context.Background()), userID)
 	p.must(err)
 	return user.Email
 }
@@ -52,25 +53,25 @@ func TestStudioEmailChange_OneOpenChangePerAccountAndCancel(t *testing.T) {
 	p := newEmailChangeProbe(t)
 	p.ask("mail-a", "first@example.test", "hash-1")
 	p.ask("mail-a", "second@example.test", "hash-2")
-	pending, err := p.store.PendingStudioEmailChange(context.Background(), "mail-a", p.now)
+	pending, err := p.store.PendingStudioEmailChange(credgen.Unchecked(context.Background()), "mail-a", p.now)
 	p.must(err)
 	if pending == nil || pending.NewEmail != "second@example.test" {
 		t.Fatalf("pending = %+v", pending)
 	}
-	if _, err := p.store.ConfirmStudioEmailChange(context.Background(), "mail-a", "hash-1", "revert-1", p.now); !errors.Is(err, storage.ErrStudioEmailChangeInvalid) {
+	if _, err := p.store.ConfirmStudioEmailChange(credgen.Unchecked(context.Background()), "mail-a", "hash-1", "revert-1", p.now); !errors.Is(err, storage.ErrStudioEmailChangeInvalid) {
 		t.Fatalf("a replaced link still works: %v", err)
 	}
-	if expired, err := p.store.PendingStudioEmailChange(context.Background(), "mail-a", p.now.Add(2*time.Hour)); err != nil || expired != nil {
+	if expired, err := p.store.PendingStudioEmailChange(credgen.Unchecked(context.Background()), "mail-a", p.now.Add(2*time.Hour)); err != nil || expired != nil {
 		t.Fatalf("an expired change is pending: %+v %v", expired, err)
 	}
-	cancelled, err := p.store.CancelStudioEmailChange(context.Background(), "mail-a")
+	cancelled, err := p.store.CancelStudioEmailChange(credgen.Unchecked(context.Background()), "mail-a")
 	if err != nil || !cancelled {
 		t.Fatalf("cancel = %v %v", cancelled, err)
 	}
-	if again, err := p.store.CancelStudioEmailChange(context.Background(), "mail-a"); err != nil || again {
+	if again, err := p.store.CancelStudioEmailChange(credgen.Unchecked(context.Background()), "mail-a"); err != nil || again {
 		t.Fatalf("second cancel = %v %v", again, err)
 	}
-	if _, err := p.store.ConfirmStudioEmailChange(context.Background(), "mail-a", "hash-2", "revert-2", p.now); !errors.Is(err, storage.ErrStudioEmailChangeInvalid) {
+	if _, err := p.store.ConfirmStudioEmailChange(credgen.Unchecked(context.Background()), "mail-a", "hash-2", "revert-2", p.now); !errors.Is(err, storage.ErrStudioEmailChangeInvalid) {
 		t.Fatalf("a cancelled link still works: %v", err)
 	}
 }
@@ -80,16 +81,16 @@ func TestStudioEmailChange_OneOpenChangePerAccountAndCancel(t *testing.T) {
 func TestStudioEmailChange_ConfirmIsBoundToTheAskingAccount(t *testing.T) {
 	p := newEmailChangeProbe(t)
 	p.ask("mail-a", "victim@example.test", "hash-a")
-	if _, err := p.store.ConfirmStudioEmailChange(context.Background(), "mail-b", "hash-a", "revert-x", p.now); !errors.Is(err, storage.ErrStudioEmailChangeInvalid) {
+	if _, err := p.store.ConfirmStudioEmailChange(credgen.Unchecked(context.Background()), "mail-b", "hash-a", "revert-x", p.now); !errors.Is(err, storage.ErrStudioEmailChangeInvalid) {
 		t.Fatalf("another account confirmed: %v", err)
 	}
 	if p.email("mail-a") != "mail-a@example.test" || p.email("mail-b") != "mail-b@example.test" {
 		t.Fatal("an address moved")
 	}
-	if found, err := p.store.FindUserByEmail(context.Background(), "victim@example.test"); err != nil || found != nil {
+	if found, err := p.store.FindUserByEmail(credgen.Unchecked(context.Background()), "victim@example.test"); err != nil || found != nil {
 		t.Fatalf("the asked-for address is held by %+v (%v)", found, err)
 	}
-	changed, err := p.store.ConfirmStudioEmailChange(context.Background(), "mail-a", "hash-a", "revert-a", p.now)
+	changed, err := p.store.ConfirmStudioEmailChange(credgen.Unchecked(context.Background()), "mail-a", "hash-a", "revert-a", p.now)
 	if err != nil || changed.NewEmail != "victim@example.test" || changed.OldEmail != "mail-a@example.test" {
 		t.Fatalf("own confirm = %+v %v", changed, err)
 	}
@@ -97,29 +98,29 @@ func TestStudioEmailChange_ConfirmIsBoundToTheAskingAccount(t *testing.T) {
 
 func TestStudioEmailChange_ConfirmMovesTheAddressOnceAndKillsOldLinks(t *testing.T) {
 	p := newEmailChangeProbe(t)
-	_, err := p.store.db.ExecContext(context.Background(), `INSERT INTO password_resets (user_id, token_hash, expires_at) VALUES ($1, $2, $3)`, "mail-a", "reset-a", p.now.Add(time.Hour))
+	_, err := p.store.db.ExecContext(credgen.Unchecked(context.Background()), `INSERT INTO password_resets (user_id, token_hash, expires_at) VALUES ($1, $2, $3)`, "mail-a", "reset-a", p.now.Add(time.Hour))
 	p.must(err)
-	p.must(p.store.CreateEmailVerification(context.Background(), "mail-a", "mail-a@example.test", "verify-a", p.now.Add(time.Hour)))
+	p.must(p.store.CreateEmailVerification(credgen.Unchecked(context.Background()), "mail-a", "mail-a@example.test", "verify-a", p.now.Add(time.Hour)))
 	p.ask("mail-a", "New@Example.test", "hash-a")
 
-	changed, err := p.store.ConfirmStudioEmailChange(context.Background(), "mail-a", "hash-a", "revert-a", p.now)
+	changed, err := p.store.ConfirmStudioEmailChange(credgen.Unchecked(context.Background()), "mail-a", "hash-a", "revert-a", p.now)
 	p.must(err)
 	if p.email("mail-a") != "New@Example.test" || changed.RevertExpiresAt == nil || !changed.RevertExpiresAt.Equal(p.now.Add(domain.StudioEmailRevertTTL)) {
 		t.Fatalf("after confirm: %s %+v", p.email("mail-a"), changed)
 	}
-	user, _ := p.store.FindUserByID(context.Background(), "mail-a")
+	user, _ := p.store.FindUserByID(credgen.Unchecked(context.Background()), "mail-a")
 	if user.EmailVerifiedAt == nil {
 		t.Fatal("the confirmed address is not marked verified")
 	}
-	if _, err := p.store.ConfirmStudioEmailChange(context.Background(), "mail-a", "hash-a", "revert-z", p.now); !errors.Is(err, storage.ErrStudioEmailChangeInvalid) {
+	if _, err := p.store.ConfirmStudioEmailChange(credgen.Unchecked(context.Background()), "mail-a", "hash-a", "revert-z", p.now); !errors.Is(err, storage.ErrStudioEmailChangeInvalid) {
 		t.Fatalf("a spent link worked again: %v", err)
 	}
 	var openResets int
-	p.must(p.store.db.QueryRowContext(context.Background(), `SELECT count(*) FROM password_resets WHERE user_id = 'mail-a' AND consumed_at IS NULL`).Scan(&openResets))
+	p.must(p.store.db.QueryRowContext(credgen.Unchecked(context.Background()), `SELECT count(*) FROM password_resets WHERE user_id = 'mail-a' AND consumed_at IS NULL`).Scan(&openResets))
 	if openResets != 0 {
 		t.Fatal("a reset link mailed to the old address still works")
 	}
-	if _, err := p.store.ConsumeEmailVerification(context.Background(), "verify-a", p.now); !errors.Is(err, storage.ErrEmailVerificationInvalid) {
+	if _, err := p.store.ConsumeEmailVerification(credgen.Unchecked(context.Background()), "verify-a", p.now); !errors.Is(err, storage.ErrEmailVerificationInvalid) {
 		t.Fatalf("a verification link for the old address still works: %v", err)
 	}
 }
@@ -127,11 +128,11 @@ func TestStudioEmailChange_ConfirmMovesTheAddressOnceAndKillsOldLinks(t *testing
 func TestStudioEmailChange_ConfirmRefusesExpiredAndTakenAddresses(t *testing.T) {
 	p := newEmailChangeProbe(t)
 	p.ask("mail-a", "late@example.test", "hash-late")
-	if _, err := p.store.ConfirmStudioEmailChange(context.Background(), "mail-a", "hash-late", "revert-late", p.now.Add(2*time.Hour)); !errors.Is(err, storage.ErrStudioEmailChangeInvalid) {
+	if _, err := p.store.ConfirmStudioEmailChange(credgen.Unchecked(context.Background()), "mail-a", "hash-late", "revert-late", p.now.Add(2*time.Hour)); !errors.Is(err, storage.ErrStudioEmailChangeInvalid) {
 		t.Fatalf("an expired link worked: %v", err)
 	}
 	p.ask("mail-a", "MAIL-B@example.test", "hash-taken")
-	if _, err := p.store.ConfirmStudioEmailChange(context.Background(), "mail-a", "hash-taken", "revert-taken", p.now); !errors.Is(err, storage.ErrStudioEmailTaken) {
+	if _, err := p.store.ConfirmStudioEmailChange(credgen.Unchecked(context.Background()), "mail-a", "hash-taken", "revert-taken", p.now); !errors.Is(err, storage.ErrStudioEmailTaken) {
 		t.Fatalf("a taken address: %v", err)
 	}
 	if p.email("mail-a") != "mail-a@example.test" {
@@ -142,25 +143,25 @@ func TestStudioEmailChange_ConfirmRefusesExpiredAndTakenAddresses(t *testing.T) 
 func TestStudioEmailChange_RevertMovesBackOnceWithinTheWindow(t *testing.T) {
 	p := newEmailChangeProbe(t)
 	p.ask("mail-a", "moved@example.test", "hash-a")
-	_, err := p.store.ConfirmStudioEmailChange(context.Background(), "mail-a", "hash-a", "revert-a", p.now)
+	_, err := p.store.ConfirmStudioEmailChange(credgen.Unchecked(context.Background()), "mail-a", "hash-a", "revert-a", p.now)
 	p.must(err)
-	_, err = p.store.db.ExecContext(context.Background(), `INSERT INTO password_resets (user_id, token_hash, expires_at) VALUES ($1, $2, $3)`, "mail-a", "reset-new", p.now.Add(time.Hour))
+	_, err = p.store.db.ExecContext(credgen.Unchecked(context.Background()), `INSERT INTO password_resets (user_id, token_hash, expires_at) VALUES ($1, $2, $3)`, "mail-a", "reset-new", p.now.Add(time.Hour))
 	p.must(err)
 
-	if _, err := p.store.RevertStudioEmailChange(context.Background(), "revert-a", "unusable", p.now.Add(domain.StudioEmailRevertTTL+time.Minute)); !errors.Is(err, storage.ErrStudioEmailChangeInvalid) {
+	if _, err := p.store.RevertStudioEmailChange(credgen.Unchecked(context.Background()), "revert-a", "unusable", p.now.Add(domain.StudioEmailRevertTTL+time.Minute)); !errors.Is(err, storage.ErrStudioEmailChangeInvalid) {
 		t.Fatalf("an undo after 72 h worked: %v", err)
 	}
-	reverted, err := p.store.RevertStudioEmailChange(context.Background(), "revert-a", "unusable", p.now.Add(time.Hour))
+	reverted, err := p.store.RevertStudioEmailChange(credgen.Unchecked(context.Background()), "revert-a", "unusable", p.now.Add(time.Hour))
 	p.must(err)
-	user, _ := p.store.FindUserByID(context.Background(), "mail-a")
+	user, _ := p.store.FindUserByID(credgen.Unchecked(context.Background()), "mail-a")
 	if reverted.Change.UserID != "mail-a" || user.Email != "mail-a@example.test" || user.PasswordHash != "unusable" {
 		t.Fatalf("after undo: %+v %+v", reverted, user)
 	}
-	if _, err := p.store.RevertStudioEmailChange(context.Background(), "revert-a", "unusable-2", p.now.Add(time.Hour)); !errors.Is(err, storage.ErrStudioEmailChangeInvalid) {
+	if _, err := p.store.RevertStudioEmailChange(credgen.Unchecked(context.Background()), "revert-a", "unusable-2", p.now.Add(time.Hour)); !errors.Is(err, storage.ErrStudioEmailChangeInvalid) {
 		t.Fatalf("an undo link worked twice: %v", err)
 	}
 	var openResets int
-	p.must(p.store.db.QueryRowContext(context.Background(), `SELECT count(*) FROM password_resets WHERE user_id = 'mail-a' AND consumed_at IS NULL`).Scan(&openResets))
+	p.must(p.store.db.QueryRowContext(credgen.Unchecked(context.Background()), `SELECT count(*) FROM password_resets WHERE user_id = 'mail-a' AND consumed_at IS NULL`).Scan(&openResets))
 	if openResets != 0 {
 		t.Fatal("a reset link mailed to the new address survives the undo")
 	}
@@ -172,28 +173,28 @@ func TestStudioEmailChange_RevertMovesBackOnceWithinTheWindow(t *testing.T) {
 func TestStudioEmailChange_NoNewChangeWhileAnUndoIsOpen(t *testing.T) {
 	p := newEmailChangeProbe(t)
 	p.ask("mail-a", "second@example.test", "hash-1")
-	_, err := p.store.ConfirmStudioEmailChange(context.Background(), "mail-a", "hash-1", "revert-1", p.now)
+	_, err := p.store.ConfirmStudioEmailChange(credgen.Unchecked(context.Background()), "mail-a", "hash-1", "revert-1", p.now)
 	p.must(err)
 	again := func(at time.Time, hash string) error {
-		return p.store.CreateStudioEmailChange(context.Background(), &domain.StudioEmailChange{UserID: "mail-a", OldEmail: "second@example.test", NewEmail: "third@example.test",
+		return p.store.CreateStudioEmailChange(credgen.Unchecked(context.Background()), &domain.StudioEmailChange{UserID: "mail-a", OldEmail: "second@example.test", NewEmail: "third@example.test",
 			RequestedAt: at, ExpiresAt: at.Add(time.Hour)}, hash)
 	}
 	if err := again(p.now.Add(time.Hour), "hash-2"); !errors.Is(err, storage.ErrStudioEmailChangeTooSoon) {
 		t.Fatalf("a second change inside the undo window: %v", err)
 	}
-	if pending, err := p.store.PendingStudioEmailChange(context.Background(), "mail-a", p.now.Add(time.Hour)); err != nil || pending != nil {
+	if pending, err := p.store.PendingStudioEmailChange(credgen.Unchecked(context.Background()), "mail-a", p.now.Add(time.Hour)); err != nil || pending != nil {
 		t.Fatalf("the refused change is pending: %+v %v", pending, err)
 	}
 	// A change filed in a race with the confirm still cannot be confirmed inside the window.
-	_, err = p.store.db.ExecContext(context.Background(), `INSERT INTO studio_email_changes (user_id, old_email, new_email, token_hash, expires_at) VALUES ($1, $2, $3, $4, $5)`,
+	_, err = p.store.db.ExecContext(credgen.Unchecked(context.Background()), `INSERT INTO studio_email_changes (user_id, old_email, new_email, token_hash, expires_at) VALUES ($1, $2, $3, $4, $5)`,
 		"mail-a", "second@example.test", "raced@example.test", "hash-race", p.now.Add(2*time.Hour))
 	p.must(err)
-	if _, err := p.store.ConfirmStudioEmailChange(context.Background(), "mail-a", "hash-race", "revert-race", p.now.Add(time.Hour)); !errors.Is(err, storage.ErrStudioEmailChangeInvalid) {
+	if _, err := p.store.ConfirmStudioEmailChange(credgen.Unchecked(context.Background()), "mail-a", "hash-race", "revert-race", p.now.Add(time.Hour)); !errors.Is(err, storage.ErrStudioEmailChangeInvalid) {
 		t.Fatalf("a raced change confirmed inside the undo window: %v", err)
 	}
 	later := p.now.Add(domain.StudioEmailRevertTTL + time.Minute)
 	p.must(again(later, "hash-3"))
-	_, err = p.store.ConfirmStudioEmailChange(context.Background(), "mail-a", "hash-3", "revert-3", later)
+	_, err = p.store.ConfirmStudioEmailChange(credgen.Unchecked(context.Background()), "mail-a", "hash-3", "revert-3", later)
 	p.must(err)
 	if p.email("mail-a") != "third@example.test" {
 		t.Fatalf("address = %s", p.email("mail-a"))
@@ -204,9 +205,9 @@ func TestStudioEmailChange_NoNewChangeWhileAnUndoIsOpen(t *testing.T) {
 func TestStudioEmailChange_AnUndoneChangeDoesNotBlockTheNext(t *testing.T) {
 	p := newEmailChangeProbe(t)
 	p.ask("mail-a", "moved@example.test", "hash-1")
-	_, err := p.store.ConfirmStudioEmailChange(context.Background(), "mail-a", "hash-1", "revert-1", p.now)
+	_, err := p.store.ConfirmStudioEmailChange(credgen.Unchecked(context.Background()), "mail-a", "hash-1", "revert-1", p.now)
 	p.must(err)
-	_, err = p.store.RevertStudioEmailChange(context.Background(), "revert-1", "unusable", p.now)
+	_, err = p.store.RevertStudioEmailChange(credgen.Unchecked(context.Background()), "revert-1", "unusable", p.now)
 	p.must(err)
 	p.ask("mail-a", "again@example.test", "hash-2")
 }
@@ -214,10 +215,10 @@ func TestStudioEmailChange_AnUndoneChangeDoesNotBlockTheNext(t *testing.T) {
 func TestStudioEmailChange_RevertRefusesAnOldAddressSomeoneElseTook(t *testing.T) {
 	p := newEmailChangeProbe(t)
 	p.ask("mail-a", "moved@example.test", "hash-a")
-	_, err := p.store.ConfirmStudioEmailChange(context.Background(), "mail-a", "hash-a", "revert-a", p.now)
+	_, err := p.store.ConfirmStudioEmailChange(credgen.Unchecked(context.Background()), "mail-a", "hash-a", "revert-a", p.now)
 	p.must(err)
-	p.must(p.store.CreateUser(context.Background(), &domain.User{ID: "mail-c", Username: "mail-c", Email: "mail-a@example.test", PasswordHash: "x", Role: "user", Active: true}))
-	if _, err := p.store.RevertStudioEmailChange(context.Background(), "revert-a", "unusable", p.now); !errors.Is(err, storage.ErrStudioEmailTaken) {
+	p.must(p.store.CreateUser(credgen.Unchecked(context.Background()), &domain.User{ID: "mail-c", Username: "mail-c", Email: "mail-a@example.test", PasswordHash: "x", Role: "user", Active: true}))
+	if _, err := p.store.RevertStudioEmailChange(credgen.Unchecked(context.Background()), "revert-a", "unusable", p.now); !errors.Is(err, storage.ErrStudioEmailTaken) {
 		t.Fatalf("undo onto a taken address: %v", err)
 	}
 	if p.email("mail-a") != "moved@example.test" {
@@ -231,10 +232,10 @@ func TestStudioEmailChange_RevertRefusesAnOldAddressSomeoneElseTook(t *testing.T
 func TestStudioEmailChange_OAuthByAddressNeverReachesTheAsker(t *testing.T) {
 	p := newEmailChangeProbe(t)
 	p.ask("mail-a", "mail-b@example.test", "hash-attack")
-	if _, err := p.store.ConfirmStudioEmailChange(context.Background(), "mail-b", "hash-attack", "revert-attack", p.now); !errors.Is(err, storage.ErrStudioEmailChangeInvalid) {
+	if _, err := p.store.ConfirmStudioEmailChange(credgen.Unchecked(context.Background()), "mail-b", "hash-attack", "revert-attack", p.now); !errors.Is(err, storage.ErrStudioEmailChangeInvalid) {
 		t.Fatalf("the victim's click confirmed the attacker's change: %v", err)
 	}
-	found, err := p.store.FindUserByEmail(context.Background(), "mail-b@example.test")
+	found, err := p.store.FindUserByEmail(credgen.Unchecked(context.Background()), "mail-b@example.test")
 	if err != nil || found == nil || found.ID != "mail-b" {
 		t.Fatalf("a sign-in by the victim's address reaches %+v (%v)", found, err)
 	}
@@ -244,14 +245,14 @@ func TestStudioEmailChange_OAuthByAddressNeverReachesTheAsker(t *testing.T) {
 // new provider account on the old address does not, it is a stranger.
 func TestStudioEmailChange_OldIdentityKeepsItsSubjectLinkOnly(t *testing.T) {
 	p := newEmailChangeProbe(t)
-	p.must(p.store.LinkStudioIdentity(context.Background(), "google", "sub-a", "mail-a", "mail-a@example.test"))
+	p.must(p.store.LinkStudioIdentity(credgen.Unchecked(context.Background()), "google", "sub-a", "mail-a", "mail-a@example.test"))
 	p.ask("mail-a", "moved@example.test", "hash-a")
-	_, err := p.store.ConfirmStudioEmailChange(context.Background(), "mail-a", "hash-a", "revert-a", p.now)
+	_, err := p.store.ConfirmStudioEmailChange(credgen.Unchecked(context.Background()), "mail-a", "hash-a", "revert-a", p.now)
 	p.must(err)
-	if byLink, err := p.store.FindUserByIdentity(context.Background(), "google", "sub-a"); err != nil || byLink == nil || byLink.ID != "mail-a" {
+	if byLink, err := p.store.FindUserByIdentity(credgen.Unchecked(context.Background()), "google", "sub-a"); err != nil || byLink == nil || byLink.ID != "mail-a" {
 		t.Fatalf("the linked identity reaches %+v (%v)", byLink, err)
 	}
-	if byOldAddress, err := p.store.FindUserByEmail(context.Background(), "mail-a@example.test"); err != nil || byOldAddress != nil {
+	if byOldAddress, err := p.store.FindUserByEmail(credgen.Unchecked(context.Background()), "mail-a@example.test"); err != nil || byOldAddress != nil {
 		t.Fatalf("the old address still finds %+v (%v)", byOldAddress, err)
 	}
 }
@@ -260,21 +261,21 @@ func TestStudioEmailChange_OldIdentityKeepsItsSubjectLinkOnly(t *testing.T) {
 // new address; the undo removes every link made since the change.
 func TestStudioEmailChange_RevertUnlinksIdentitiesAddedSinceTheChange(t *testing.T) {
 	p := newEmailChangeProbe(t)
-	p.must(p.store.LinkStudioIdentity(context.Background(), "google", "sub-owner", "mail-a", "mail-a@example.test"))
+	p.must(p.store.LinkStudioIdentity(credgen.Unchecked(context.Background()), "google", "sub-owner", "mail-a", "mail-a@example.test"))
 	p.ask("mail-a", "thief@example.test", "hash-a")
-	_, err := p.store.ConfirmStudioEmailChange(context.Background(), "mail-a", "hash-a", "revert-a", p.now)
+	_, err := p.store.ConfirmStudioEmailChange(credgen.Unchecked(context.Background()), "mail-a", "hash-a", "revert-a", p.now)
 	p.must(err)
-	p.must(p.store.LinkStudioIdentity(context.Background(), "github", "sub-thief", "mail-a", "thief@example.test"))
-	p.must(p.store.LinkStudioIdentity(context.Background(), "google", "sub-thief", "mail-a", "Thief@Example.test"))
+	p.must(p.store.LinkStudioIdentity(credgen.Unchecked(context.Background()), "github", "sub-thief", "mail-a", "thief@example.test"))
+	p.must(p.store.LinkStudioIdentity(credgen.Unchecked(context.Background()), "google", "sub-thief", "mail-a", "Thief@Example.test"))
 
-	_, err = p.store.RevertStudioEmailChange(context.Background(), "revert-a", "unusable", p.now)
+	_, err = p.store.RevertStudioEmailChange(credgen.Unchecked(context.Background()), "revert-a", "unusable", p.now)
 	p.must(err)
 	for _, subject := range []struct{ provider, subject string }{{"github", "sub-thief"}, {"google", "sub-thief"}} {
-		if user, err := p.store.FindUserByIdentity(context.Background(), subject.provider, subject.subject); err != nil || user != nil {
+		if user, err := p.store.FindUserByIdentity(credgen.Unchecked(context.Background()), subject.provider, subject.subject); err != nil || user != nil {
 			t.Fatalf("%s/%s still reaches %+v (%v)", subject.provider, subject.subject, user, err)
 		}
 	}
-	if owner, err := p.store.FindUserByIdentity(context.Background(), "google", "sub-owner"); err != nil || owner == nil || owner.ID != "mail-a" {
+	if owner, err := p.store.FindUserByIdentity(credgen.Unchecked(context.Background()), "google", "sub-owner"); err != nil || owner == nil || owner.ID != "mail-a" {
 		t.Fatalf("the owner's own link was removed: %+v (%v)", owner, err)
 	}
 }
@@ -282,7 +283,7 @@ func TestStudioEmailChange_RevertUnlinksIdentitiesAddedSinceTheChange(t *testing
 // sshKey files an active SSH key for userID, made at.
 func (p emailChangeProbe) sshKey(id, userID string, at time.Time) {
 	p.t.Helper()
-	_, err := p.store.db.ExecContext(context.Background(), `INSERT INTO ssh_keys (id, user_id, name, algorithm, public_key, fingerprint_sha256, created_at)
+	_, err := p.store.db.ExecContext(credgen.Unchecked(context.Background()), `INSERT INTO ssh_keys (id, user_id, name, algorithm, public_key, fingerprint_sha256, created_at)
 		VALUES ($1, $2, 'k', 'ssh-ed25519', 'AAAA', $1, $3)`, id, userID, at)
 	p.must(err)
 }
@@ -290,7 +291,7 @@ func (p emailChangeProbe) sshKey(id, userID string, at time.Time) {
 func (p emailChangeProbe) sshKeyRevoked(id string) bool {
 	p.t.Helper()
 	var revoked bool
-	p.must(p.store.db.QueryRowContext(context.Background(), `SELECT revoked_at IS NOT NULL FROM ssh_keys WHERE id = $1`, id).Scan(&revoked))
+	p.must(p.store.db.QueryRowContext(credgen.Unchecked(context.Background()), `SELECT revoked_at IS NOT NULL FROM ssh_keys WHERE id = $1`, id).Scan(&revoked))
 	return revoked
 }
 
@@ -301,12 +302,12 @@ func TestStudioEmailChange_RevertRevokesEverySSHKey(t *testing.T) {
 	p := newEmailChangeProbe(t)
 	p.sshKey("key-before", "mail-a", p.now.Add(-time.Hour))
 	p.ask("mail-a", "thief@example.test", "hash-a")
-	_, err := p.store.ConfirmStudioEmailChange(context.Background(), "mail-a", "hash-a", "revert-a", p.now)
+	_, err := p.store.ConfirmStudioEmailChange(credgen.Unchecked(context.Background()), "mail-a", "hash-a", "revert-a", p.now)
 	p.must(err)
 	p.sshKey("key-after", "mail-a", p.now.Add(time.Minute))
 	p.sshKey("key-stranger", "mail-b", p.now.Add(time.Minute))
 
-	undone, err := p.store.RevertStudioEmailChange(context.Background(), "revert-a", "unusable", p.now.Add(time.Hour))
+	undone, err := p.store.RevertStudioEmailChange(credgen.Unchecked(context.Background()), "revert-a", "unusable", p.now.Add(time.Hour))
 	p.must(err)
 	if !p.sshKeyRevoked("key-before") || !p.sshKeyRevoked("key-after") || undone.SSHKeysRevoked != 2 {
 		t.Fatalf("keys left working after the undo: %+v", undone)
@@ -319,7 +320,7 @@ func TestStudioEmailChange_RevertRevokesEverySSHKey(t *testing.T) {
 // enrol turns on two-step sign-in for userID as if it had been set up at.
 func (p emailChangeProbe) enrol(userID string, at time.Time) {
 	p.t.Helper()
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	p.must(p.store.BeginStudioMFA(ctx, userID))
 	p.must(p.store.ConfirmStudioMFA(ctx, userID, 1, []string{"code-" + userID}, at))
 	_, err := p.store.db.ExecContext(ctx, `UPDATE studio_mfa SET created_at = $2, enrolled_at = $2 WHERE user_id = $1`, userID, at)
@@ -329,16 +330,16 @@ func (p emailChangeProbe) enrol(userID string, at time.Time) {
 func (p emailChangeProbe) secondStepRows(userID string) int {
 	p.t.Helper()
 	var rows int
-	p.must(p.store.db.QueryRowContext(context.Background(), `SELECT (SELECT count(*) FROM studio_mfa WHERE user_id = $1) + (SELECT count(*) FROM studio_mfa_recovery_codes WHERE user_id = $1)`, userID).Scan(&rows))
+	p.must(p.store.db.QueryRowContext(credgen.Unchecked(context.Background()), `SELECT (SELECT count(*) FROM studio_mfa WHERE user_id = $1) + (SELECT count(*) FROM studio_mfa_recovery_codes WHERE user_id = $1)`, userID).Scan(&rows))
 	return rows
 }
 
 func (p emailChangeProbe) confirmAndUndo(userID string) *domain.StudioEmailRevert {
 	p.t.Helper()
 	p.ask(userID, userID+"-moved@example.test", "hash-"+userID)
-	_, err := p.store.ConfirmStudioEmailChange(context.Background(), userID, "hash-"+userID, "revert-"+userID, p.now)
+	_, err := p.store.ConfirmStudioEmailChange(credgen.Unchecked(context.Background()), userID, "hash-"+userID, "revert-"+userID, p.now)
 	p.must(err)
-	undone, err := p.store.RevertStudioEmailChange(context.Background(), "revert-"+userID, "unusable", p.now.Add(time.Hour))
+	undone, err := p.store.RevertStudioEmailChange(credgen.Unchecked(context.Background()), "revert-"+userID, "unusable", p.now.Add(time.Hour))
 	p.must(err)
 	return undone
 }
@@ -362,7 +363,7 @@ func TestStudioEmailChange_RevertDropsASecondStepSetUpSinceTheRequest(t *testing
 // which rows the undo takes, not about the parents those rows hang from.
 func (p emailChangeProbe) file(query string, args ...any) {
 	p.t.Helper()
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	tx, err := p.store.db.BeginTx(ctx, nil)
 	p.must(err)
 	defer func() { _ = tx.Rollback() }()
@@ -376,7 +377,7 @@ func (p emailChangeProbe) file(query string, args ...any) {
 func (p emailChangeProbe) count(query string, args ...any) int {
 	p.t.Helper()
 	var n int
-	p.must(p.store.db.QueryRowContext(context.Background(), query, args...).Scan(&n))
+	p.must(p.store.db.QueryRowContext(credgen.Unchecked(context.Background()), query, args...).Scan(&n))
 	return n
 }
 
@@ -445,7 +446,7 @@ func TestStudioEmailChange_RevertDropsInvitesSentSinceTheRequest(t *testing.T) {
 // address back, so no request authenticates with one once the undo is committed.
 func TestStudioEmailChange_RevertEndsEveryTokenInTheSameCommit(t *testing.T) {
 	p := newEmailChangeProbe(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	p.ask("mail-a", "mail-a-moved@example.test", "hash-a")
 	_, err := p.store.ConfirmStudioEmailChange(ctx, "mail-a", "hash-a", "revert-a", p.now)
 	p.must(err)
@@ -468,7 +469,7 @@ func TestStudioEmailChange_RevertEndsEveryTokenInTheSameCommit(t *testing.T) {
 // address; access tokens stay, as they did not sign in with the address.
 func TestStudioEmailChange_ConfirmEndsEverySessionInTheSameCommit(t *testing.T) {
 	p := newEmailChangeProbe(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	for _, token := range []struct{ hash, user, scopes string }{{"sess-a", "mail-a", "session"}, {"sess-a2", "mail-a", "read, session"}, {"pat-a", "mail-a", "read,write"}, {"sess-b", "mail-b", "session"}} {
 		p.must(p.store.CreateToken(ctx, &domain.AccessToken{TokenHash: token.hash, TokenPrefix: "x", UserID: token.user, Name: "t", Scopes: token.scopes}))
 	}

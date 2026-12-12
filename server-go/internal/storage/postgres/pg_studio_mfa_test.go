@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/excalibase/provisioning-poc/internal/testutil"
@@ -19,7 +20,7 @@ func mfaStore(t *testing.T) (*Store, string) {
 	t.Helper()
 	store := testStore(t)
 	user := &domain.User{ID: "u-mfa", Username: "mfa", Email: "mfa@example.test", PasswordHash: testutil.FixturePasswordHash(), Role: "user", Active: true}
-	if err := store.CreateUser(context.Background(), user); err != nil {
+	if err := store.CreateUser(credgen.Unchecked(context.Background()), user); err != nil {
 		t.Fatal(err)
 	}
 	return store, user.ID
@@ -27,7 +28,7 @@ func mfaStore(t *testing.T) (*Store, string) {
 
 func TestStudioMFAEnrolmentIsPendingUntilConfirmed(t *testing.T) {
 	store, id := mfaStore(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	now := time.Now()
 
 	if m, err := store.StudioMFA(ctx, id); err != nil || m != nil {
@@ -62,7 +63,7 @@ func TestStudioMFAEnrolmentIsPendingUntilConfirmed(t *testing.T) {
 
 func TestStudioMFAStepAndRecoveryCodesAreSingleUse(t *testing.T) {
 	store, id := mfaStore(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	now := time.Now()
 	_ = store.BeginStudioMFA(ctx, id)
 	if err := store.ConfirmStudioMFA(ctx, id, 10, []string{"h1", "h2"}, now); err != nil {
@@ -90,7 +91,7 @@ func TestStudioMFAStepAndRecoveryCodesAreSingleUse(t *testing.T) {
 
 func TestStudioMFAReservesGuessesAtomicallyAndLocksAtTheLimit(t *testing.T) {
 	store, id := mfaStore(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	now := time.Now()
 	_ = store.BeginStudioMFA(ctx, id)
 	_ = store.ConfirmStudioMFA(ctx, id, 1, nil, now)
@@ -124,7 +125,7 @@ func TestStudioMFAReservesGuessesAtomicallyAndLocksAtTheLimit(t *testing.T) {
 
 func TestStudioMFAParallelGuessesNeverExceedTheLimit(t *testing.T) {
 	store, id := mfaStore(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	now := time.Now()
 	_ = store.BeginStudioMFA(ctx, id)
 	_ = store.ConfirmStudioMFA(ctx, id, 1, nil, now)
@@ -153,7 +154,7 @@ func TestStudioMFAParallelGuessesNeverExceedTheLimit(t *testing.T) {
 
 func TestStudioMFAChallengeIsSingleUseShortLivedAndBurnsOnFailures(t *testing.T) {
 	store, id := mfaStore(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	now := time.Now()
 
 	if err := store.CreateStudioMFAChallenge(ctx, "c1", id, now.Add(time.Minute)); err != nil {
@@ -191,7 +192,7 @@ func TestStudioMFAChallengeIsSingleUseShortLivedAndBurnsOnFailures(t *testing.T)
 
 func TestStudioMFARemoveDropsEverythingAndIsIdempotent(t *testing.T) {
 	store, id := mfaStore(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	now := time.Now()
 	_ = store.BeginStudioMFA(ctx, id)
 	_ = store.ConfirmStudioMFA(ctx, id, 1, []string{"h1"}, now)
@@ -215,7 +216,7 @@ func TestStudioMFARemoveDropsEverythingAndIsIdempotent(t *testing.T) {
 
 func TestStudioMFADeletingTheUserDeletesTheFactor(t *testing.T) {
 	store, id := mfaStore(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	_ = store.BeginStudioMFA(ctx, id)
 	if err := store.DeleteUser(ctx, id); err != nil {
 		t.Fatal(err)

@@ -49,7 +49,7 @@ func AdoptBootstrapServiceToken(ctx context.Context, users storage.UserStore, to
 	if err != nil {
 		return err
 	}
-	return adoptToken(ctx, tokens, principal.ID, HashToken(raw), TokenPrefix(raw), normalized)
+	return adoptToken(Stamp(ctx, principal), tokens, principal.ID, HashToken(raw), TokenPrefix(raw), normalized)
 }
 
 func ensureBootstrapPrincipal(ctx context.Context, users storage.UserStore) (*domain.User, error) {

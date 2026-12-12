@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/excalibase/provisioning-poc/internal/credgen"
 )
 
 // siteTokenLockSpace keeps the per-site token count apart from other advisory locks.
@@ -42,6 +44,9 @@ func (s *PostgresStore) CreateDeployToken(ctx context.Context, token *DeployToke
 		return fmt.Errorf("begin deploy token create: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := credgen.Hold(ctx, tx, token.CreatedBy); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1, hashtext($2))`, siteTokenLockSpace, token.SiteID); err != nil {
 		return fmt.Errorf("lock site token count: %w", err)
 	}

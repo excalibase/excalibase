@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/sshkeys"
 	"github.com/excalibase/provisioning-poc/internal/testutil/pgstore"
@@ -26,7 +27,7 @@ func pendingRecord(t *testing.T, userID string, n int) sshkeys.PendingRecord {
 
 func TestPending_BurnsOnceForItsUserAndNeverCountsAsAKey(t *testing.T) {
 	platform := pgstore.New(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	seedUser(t, platform, "pend-a")
 	store := sshkeys.NewPostgresStore(platform.DB(), domain.DefaultSSHKeyLimits())
 	record := pendingRecord(t, "pend-a", 1)
@@ -72,7 +73,7 @@ func TestPending_BurnsOnceForItsUserAndNeverCountsAsAKey(t *testing.T) {
 
 func TestPending_KeepsNoExpiryAndPurgesOldRows(t *testing.T) {
 	platform := pgstore.New(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	store := sshkeys.NewPostgresStore(platform.DB(), domain.DefaultSSHKeyLimits())
 	forever := pendingRecord(t, "pend-c", 2)
 	forever.Key.ExpiresAt = nil
@@ -100,7 +101,7 @@ func remindable(t *testing.T, store *sshkeys.PostgresStore, userID string, n int
 	t.Helper()
 	key := newKey(t, userID, fingerprint(n))
 	key.CreatedAt, key.ExpiresAt = created, &expires
-	if err := store.Create(context.Background(), key, created); err != nil {
+	if err := store.Create(credgen.Unchecked(context.Background()), key, created); err != nil {
 		t.Fatal(err)
 	}
 	return key
@@ -110,7 +111,7 @@ func createWithoutExpiry(t *testing.T, store *sshkeys.PostgresStore, userID stri
 	t.Helper()
 	key := newKey(t, userID, fingerprint(n))
 	key.CreatedAt = created
-	if err := store.Create(context.Background(), key, created); err != nil {
+	if err := store.Create(credgen.Unchecked(context.Background()), key, created); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -137,7 +138,7 @@ func claimedIDs(reminders []sshkeys.ExpiryReminder) []string {
 // a live key of a live account that has existed longer than the notice.
 func TestExpiryReminders_ClaimEachStageOnce(t *testing.T) {
 	platform := pgstore.New(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	for _, id := range []string{"rem-a", "rem-gone"} {
 		seedUser(t, platform, id)
 	}
@@ -189,7 +190,7 @@ func TestExpiryReminders_ClaimEachStageOnce(t *testing.T) {
 
 func TestExpiryReminders_ParallelSweepsClaimAKeyOnce(t *testing.T) {
 	platform := pgstore.New(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	seedUser(t, platform, "rem-race")
 	store := sshkeys.NewPostgresStore(platform.DB(), domain.DefaultSSHKeyLimits())
 	remindable(t, store, "rem-race", 1, baseTime.Add(-300*24*time.Hour), baseTime.Add(10*24*time.Hour))
@@ -225,7 +226,7 @@ func TestP2cMigration_DownRemovesWhatUpAdded(t *testing.T) {
 		t.Fatal(err)
 	}
 	platform := pgstore.New(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	state := func() (pending, marker, column bool) {
 		if err := platform.DB().QueryRowContext(ctx, `SELECT to_regclass('ssh_key_pending') IS NOT NULL, to_regclass('studio_passwordless_users') IS NOT NULL,
 			EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'ssh_keys' AND column_name = 'expiry_reminder_stage')`).Scan(&pending, &marker, &column); err != nil {

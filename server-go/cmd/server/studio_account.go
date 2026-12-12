@@ -29,10 +29,12 @@ type studioAccountMount struct {
 	change, confirm, undos func(http.Handler) http.Handler
 }
 
-func newStudioAccount(cfg config.AppConfig, sqlStore storage.PlatformStore, authH *handler.AuthHandler, fresh *handler.StudioMFAHandler, mail email.Sender, counter ratelimit.Counter) studioAccountMount {
+func newStudioAccount(cfg config.AppConfig, sqlStore storage.PlatformStore, authH *handler.AuthHandler, fresh *handler.StudioMFAHandler, mail email.Sender, counter ratelimit.Counter, sdkKeys handler.SDKKeyManager) studioAccountMount {
 	fresh.SetPasswordless(sqlStore)
 	h := handler.NewStudioAccountHandler(authH, fresh, sqlStore, handler.NewStudioAccountMailer(mail, cfg.StudioURL, cfg.EmailProductName))
 	h.SetEmailPolicy(newSignupGuard(cfg, counter))
+	// An undo of a change of address revokes the SDK keys the account made there.
+	h.SetSDKKeys(sdkKeys)
 	return studioAccountMount{
 		handler: h,
 		change:  sharedLimit(counter, "studio-account-change", custommw.PerUser, studioAccountChangesPerHour, time.Hour),

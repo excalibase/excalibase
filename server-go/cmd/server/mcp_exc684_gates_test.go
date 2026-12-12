@@ -99,7 +99,7 @@ func exc684Server(t *testing.T) (*httptest.Server, *keyManager) {
 	server, _ := mcpServerTweaked(t, features.NewStatic(features.All()...), func(deps *handlerDeps, instances *fakestore.Instances, orgs *fakestore.Orgs) {
 		orgs.AddOrg(matrixOrgA, domain.Free)
 		deps.appHandler = handler.NewAppHandler(appReads{}, handler.NewProjectSourceLookup(instances, service.NewOrgPlanTiers(instances, orgs)), apphost.Route{})
-		deps.sdkKeysHandler = handler.NewSDKKeysHandler(keys, instances, orgs, nil)
+		deps.sdkKeysHandler = handler.NewSDKKeysHandler(keys, instances, orgs, nil, nil)
 	})
 	return server, keys
 }

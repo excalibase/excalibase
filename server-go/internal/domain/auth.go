@@ -23,6 +23,9 @@ type User struct {
 	EmailVerifiedAt *time.Time `json:"emailVerifiedAt,omitempty"`
 	CreatedAt       *time.Time `json:"createdAt,omitempty"`
 	UpdatedAt       *time.Time `json:"updatedAt,omitempty"`
+	// CredentialGeneration moves on when an undo of a change of address revokes
+	// the account's credentials; a request that read an older one makes none.
+	CredentialGeneration int64 `json:"-"`
 }
 
 // HumanUsers returns the users that are people, dropping service principals.

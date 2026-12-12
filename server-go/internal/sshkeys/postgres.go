@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/lib/pq"
 )
@@ -72,6 +73,9 @@ func (s *PostgresStore) Create(ctx context.Context, key *Key, now time.Time) err
 		return fmt.Errorf("begin ssh key create: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := credgen.Hold(ctx, tx, key.UserID); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, lockUserSQL, keyLockSpace, key.UserID); err != nil {
 		return fmt.Errorf("lock the user's ssh key count: %w", err)
 	}

@@ -32,7 +32,15 @@ type StudioEmailChangeStore interface {
 	// new address in one transaction, spending the account's open reset and verification links.
 	ConfirmStudioEmailChange(ctx context.Context, userID, tokenHash, revertHash string, now time.Time) (*domain.StudioEmailChange, error)
 	// RevertStudioEmailChange spends an undo link and moves the account back, setting passwordHash,
-	// while the account still holds the address the change set. Provider sign-ins linked to that
-	// address are unlinked, every SSH key is revoked, and a second step set up since the request is removed.
+	// while the account still holds the address the change set. In the same commit it moves the account's
+	// credential generation on and takes every credential in the registry (pg_user_credentials.go); the SDK
+	// keys it returns are revoked in excalibase-auth by the caller.
 	RevertStudioEmailChange(ctx context.Context, revertHash, passwordHash string, now time.Time) (*domain.StudioEmailRevert, error)
+}
+
+// SDKKeyLedgerStore keeps who made each SDK key; excalibase-auth mints the keys and keeps no maker.
+type SDKKeyLedgerStore interface {
+	// RecordSDKKeyMade files the maker of a key, refused once the maker's credential generation
+	// moved on since the request read it.
+	RecordSDKKeyMade(ctx context.Context, made domain.SDKKeyMade) error
 }

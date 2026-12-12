@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
+	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/lib/pq"
@@ -39,17 +40,28 @@ const (
 var errHalfAccessKey = errors.New("an access key row needs both its key id and its secret hash")
 
 func (s *Store) CreateToken(ctx context.Context, t *domain.AccessToken) error {
-	return insertToken(ctx, s.db, t)
-}
-
-// tokenExecer is the part of *sql.DB and *sql.Tx an insert needs.
-type tokenExecer interface {
-	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
-}
-
-func insertToken(ctx context.Context, db tokenExecer, t *domain.AccessToken) error {
 	if (t.KeyID == "") != (t.SecretHash == "") {
 		return errHalfAccessKey
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin token create: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := insertToken(ctx, tx, t); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// insertToken stores t in tx once its owner's credential generation is still
+// the one the request read.
+func insertToken(ctx context.Context, tx *sql.Tx, t *domain.AccessToken) error {
+	if (t.KeyID == "") != (t.SecretHash == "") {
+		return errHalfAccessKey
+	}
+	if err := credgen.Hold(ctx, tx, t.UserID); err != nil {
+		return err
 	}
 	createdAt := time.Now().UTC()
 	if t.CreatedAt != nil {
@@ -59,7 +71,7 @@ func insertToken(ctx context.Context, db tokenExecer, t *domain.AccessToken) err
 	if t.ExpiresAt != nil {
 		expiresAt = sql.NullTime{Valid: true, Time: t.ExpiresAt.UTC()}
 	}
-	_, err := db.ExecContext(ctx,
+	_, err := tx.ExecContext(ctx,
 		`INSERT INTO access_tokens (token_hash, token_prefix, user_id, name, created_at, expires_at, scopes, project_id, permissions, key_id, secret_hash, hash_alg, policy_ref)
 		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
 		t.TokenHash, t.TokenPrefix, t.UserID, t.Name, createdAt, expiresAt, nullString(t.Scopes), nullString(t.ProjectID), pq.Array(t.Permissions),
@@ -103,7 +115,7 @@ func (s *Store) RotateAccessKey(ctx context.Context, oldKeyID string, fresh *dom
 	if _, err := tx.ExecContext(ctx, lockAccessKeysSQL, accessKeyLockSpace, fresh.UserID); err != nil {
 		return nil, fmt.Errorf("lock the owner's access key count: %w", err)
 	}
-	if err := lockKeyOwnerRow(ctx, tx, fresh.UserID); err != nil {
+	if err := holdKeyOwner(ctx, tx, fresh.UserID); err != nil {
 		return nil, err
 	}
 	now := time.Now().UTC()
@@ -130,19 +142,18 @@ func (s *Store) RotateAccessKey(ctx context.Context, oldKeyID string, fresh *dom
 	return until, nil
 }
 
-// lockKeyOwnerRow takes the user row FOR KEY SHARE before any key row is locked.
-// A user delete locks the user row and then its keys; taking the same order
-// here keeps the two from waiting on each other. A user who is gone owns no key.
-func lockKeyOwnerRow(ctx context.Context, tx *sql.Tx, userID string) error {
-	var locked int
-	err := tx.QueryRowContext(ctx, `SELECT 1 FROM users WHERE id = $1 FOR KEY SHARE`, userID).Scan(&locked)
-	if errors.Is(err, sql.ErrNoRows) {
+// holdKeyOwner takes the user row before any key row is locked. A user delete
+// and an undo of a change of address lock the user row and then its keys;
+// taking the same order here keeps them from waiting on each other.
+func holdKeyOwner(ctx context.Context, tx *sql.Tx, userID string) error {
+	var gone bool
+	if err := tx.QueryRowContext(ctx, `SELECT NOT EXISTS (SELECT 1 FROM users WHERE id = $1)`, userID).Scan(&gone); err != nil {
+		return fmt.Errorf("find the key owner: %w", err)
+	}
+	if gone {
 		return storage.ErrAccessKeyNotRotatable
 	}
-	if err != nil {
-		return fmt.Errorf("lock the key owner: %w", err)
-	}
-	return nil
+	return credgen.Hold(ctx, tx, userID)
 }
 
 // retireInTx ends the old key now, or after the grace window when the owner

@@ -138,6 +138,13 @@ func (h *StudioMFAHandler) CompleteLogin(w http.ResponseWriter, r *http.Request)
 		httpError(w, msgMFAInvalidSignIn, http.StatusUnauthorized)
 		return
 	}
+	// Read before the challenge is spent: an undo of a change of address after
+	// this read ends the challenge or refuses the session made below.
+	user, err := h.auth.userStore.FindUserByID(ctx, userID)
+	if err != nil || user == nil || !user.Active || user.EmailVerifiedAt == nil {
+		httpError(w, msgMFAInvalidSignIn, http.StatusUnauthorized)
+		return
+	}
 	// Read before anything is counted: a vault that cannot answer is no wrong guess.
 	secret, err := h.secretFor(userID, body)
 	if err != nil {
@@ -155,11 +162,6 @@ func (h *StudioMFAHandler) CompleteLogin(w http.ResponseWriter, r *http.Request)
 	}
 	// Spent only once the code is right, and by one request only.
 	if _, err := h.store.ConsumeStudioMFAChallenge(ctx, tokenHash, now); err != nil {
-		httpError(w, msgMFAInvalidSignIn, http.StatusUnauthorized)
-		return
-	}
-	user, err := h.auth.userStore.FindUserByID(ctx, userID)
-	if err != nil || user == nil || !user.Active || user.EmailVerifiedAt == nil {
 		httpError(w, msgMFAInvalidSignIn, http.StatusUnauthorized)
 		return
 	}

@@ -11,6 +11,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
+	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/sdkkeys"
 )
@@ -79,7 +80,7 @@ func newSDKKeysRouterAs(keys SDKKeyManager, role string) (chi.Router, *sdkKeyAud
 		"proj-orphan": {ProjectID: "proj-orphan", OrgID: "org-gone"},
 	}}
 	audit := &sdkKeyAudit{}
-	h := NewSDKKeysHandler(keys, instances, sdkKeyOrgs{orgs: map[string]*domain.Org{"org-1": {ID: "org-1", Slug: "acme"}}}, audit)
+	h := NewSDKKeysHandler(keys, instances, sdkKeyOrgs{orgs: map[string]*domain.Org{"org-1": {ID: "org-1", Slug: "acme"}}}, audit, &fakeSDKLedger{})
 	r := chi.NewRouter()
 	r.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -249,7 +250,7 @@ func TestSDKKeysWithoutAnAuditWriterOrSignedInUser(t *testing.T) {
 	audit := &sdkKeyAudit{}
 	for _, writer := range []auditWriter{nil, audit} {
 		r := chi.NewRouter()
-		r.Route("/api/projects/{projectId}/sdk-keys", NewSDKKeysHandler(&fakeSDKKeys{}, instances, orgs, writer).Routes)
+		r.Route("/api/projects/{projectId}/sdk-keys", NewSDKKeysHandler(&fakeSDKKeys{}, instances, orgs, writer, &fakeSDKLedger{}).Routes)
 		if w := doRequest(r, "DELETE", "/api/projects/proj-a/sdk-keys/7", ""); w.Code != http.StatusNoContent {
 			t.Fatalf("got %d, want 204", w.Code)
 		}
@@ -316,5 +317,70 @@ func TestSDKKeysRevokeFailsClosedWhenTheKeyTypeIsUnknown(t *testing.T) {
 	}
 	if len(keys.revoked) != 0 {
 		t.Fatal("the revoke reached auth")
+	}
+}
+
+type fakeSDKLedger struct {
+	made []domain.SDKKeyMade
+	err  error
+}
+
+func (l *fakeSDKLedger) RecordSDKKeyMade(_ context.Context, made domain.SDKKeyMade) error {
+	if l.err != nil {
+		return l.err
+	}
+	l.made = append(l.made, made)
+	return nil
+}
+
+// newSDKKeysRouterWithLedger is newSDKKeysRouter with the ledger the create writes to.
+func newSDKKeysRouterWithLedger(keys SDKKeyManager, ledger SDKKeyLedger) chi.Router {
+	instances := &inMemoryInstanceStore{insts: map[string]*domain.DatabaseInstance{"proj-a": {ProjectID: "proj-a", OrgID: "org-1"}}}
+	h := NewSDKKeysHandler(keys, instances, sdkKeyOrgs{orgs: map[string]*domain.Org{"org-1": {ID: "org-1", Slug: "acme"}}}, &sdkKeyAudit{}, ledger)
+	r := chi.NewRouter()
+	r.Use(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			next.ServeHTTP(w, r.WithContext(auth.SetUser(r.Context(), &domain.User{ID: "dev-1"})))
+		})
+	})
+	r.Use(callerWithProjectRole(domain.OrgRoleAdmin))
+	r.Route("/api/projects/{projectId}/sdk-keys", h.Routes)
+	return r
+}
+
+// excalibase-auth keeps no maker, so the create keeps one here for an undo of a change of address (EXC-988).
+func TestSDKKeysCreateRecordsWhoMadeTheKey(t *testing.T) {
+	ledger := &fakeSDKLedger{}
+	r := newSDKKeysRouterWithLedger(&fakeSDKKeys{}, ledger)
+	if w := doRequest(r, "POST", "/api/projects/proj-a/sdk-keys/", `{"name":"server","keyType":"secret"}`); w.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", w.Code, w.Body.String())
+	}
+	want := domain.SDKKeyMade{ProjectID: "proj-a", OrgSlug: "acme", KeyID: 8, CreatedBy: "dev-1"}
+	if len(ledger.made) != 1 || ledger.made[0] != want {
+		t.Fatalf("ledger = %+v, want %+v", ledger.made, want)
+	}
+}
+
+// A key whose maker cannot be recorded is revoked at once and never shown: an undo could not find it.
+func TestSDKKeysCreateRevokesAKeyItCouldNotRecord(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		code int
+	}{
+		{"undone since the request signed in", credgen.ErrStale, http.StatusUnauthorized},
+		{"ledger down", errors.New("db down"), http.StatusInternalServerError},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			keys := &fakeSDKKeys{}
+			r := newSDKKeysRouterWithLedger(keys, &fakeSDKLedger{err: tc.err})
+			w := doRequest(r, "POST", "/api/projects/proj-a/sdk-keys/", `{"name":"server","keyType":"secret"}`)
+			if w.Code != tc.code || strings.Contains(w.Body.String(), "esk_") {
+				t.Fatalf("got %d %s, want %d without the key", w.Code, w.Body.String(), tc.code)
+			}
+			if len(keys.revoked) != 1 || keys.revoked[0] != 8 {
+				t.Fatalf("the unrecorded key was not revoked: %v", keys.revoked)
+			}
+		})
 	}
 }

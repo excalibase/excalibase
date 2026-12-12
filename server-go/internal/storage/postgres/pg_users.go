@@ -12,18 +12,18 @@ import (
 
 // userColumns is the select list every user read shares, in scanUserRow order.
 // The queries spell it out as one literal; query_text_test pins them to it.
-const userColumns = `id, username, email, password_hash, role, active, kind, email_verified_at, created_at, updated_at`
+const userColumns = `id, username, email, password_hash, role, active, kind, email_verified_at, created_at, updated_at, credential_generation`
 
 // prefixedUserColumns is userColumns for a query that joins users as u.
-const prefixedUserColumns = `u.id, u.username, u.email, u.password_hash, u.role, u.active, u.kind, u.email_verified_at, u.created_at, u.updated_at`
+const prefixedUserColumns = `u.id, u.username, u.email, u.password_hash, u.role, u.active, u.kind, u.email_verified_at, u.created_at, u.updated_at, u.credential_generation`
 
 const (
-	findUserByIDSQL       = `SELECT id, username, email, password_hash, role, active, kind, email_verified_at, created_at, updated_at FROM users WHERE id = $1`
-	findUserByUsernameSQL = `SELECT id, username, email, password_hash, role, active, kind, email_verified_at, created_at, updated_at FROM users WHERE lower(username) = lower($1)`
-	findUserByEmailSQL    = `SELECT id, username, email, password_hash, role, active, kind, email_verified_at, created_at, updated_at FROM users WHERE lower(email) = lower($1)
+	findUserByIDSQL       = `SELECT id, username, email, password_hash, role, active, kind, email_verified_at, created_at, updated_at, credential_generation FROM users WHERE id = $1`
+	findUserByUsernameSQL = `SELECT id, username, email, password_hash, role, active, kind, email_verified_at, created_at, updated_at, credential_generation FROM users WHERE lower(username) = lower($1)`
+	findUserByEmailSQL    = `SELECT id, username, email, password_hash, role, active, kind, email_verified_at, created_at, updated_at, credential_generation FROM users WHERE lower(email) = lower($1)
 		 ORDER BY kind = 'human' DESC LIMIT 1`
 	hasHumanUserSQL = `SELECT EXISTS (SELECT 1 FROM users WHERE kind <> 'service')`
-	findAllUsersSQL = `SELECT id, username, email, password_hash, role, active, kind, email_verified_at, created_at, updated_at FROM users`
+	findAllUsersSQL = `SELECT id, username, email, password_hash, role, active, kind, email_verified_at, created_at, updated_at, credential_generation FROM users`
 )
 
 func (s *Store) CreateUser(ctx context.Context, u *domain.User) error {
@@ -135,7 +135,7 @@ func scanUserRow(r pgRowScanner) (*domain.User, error) {
 	var u domain.User
 	var kind sql.NullString
 	var verifiedAt, createdAt, updatedAt sql.NullTime
-	if err := r.Scan(&u.ID, &u.Username, &u.Email, &u.PasswordHash, &u.Role, &u.Active, &kind, &verifiedAt, &createdAt, &updatedAt); err != nil {
+	if err := r.Scan(&u.ID, &u.Username, &u.Email, &u.PasswordHash, &u.Role, &u.Active, &kind, &verifiedAt, &createdAt, &updatedAt, &u.CredentialGeneration); err != nil {
 		return nil, err
 	}
 	u.Kind = kind.String

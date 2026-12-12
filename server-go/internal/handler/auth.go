@@ -635,7 +635,7 @@ func (h *AuthHandler) askSecondStep(w http.ResponseWriter, r *http.Request, user
 	if h.studioMFA == nil {
 		return false
 	}
-	token, required, err := h.studioMFA.Challenge(r.Context(), w, user.ID)
+	token, required, err := h.studioMFA.Challenge(auth.Stamp(r.Context(), user), w, user.ID)
 	if err != nil {
 		log.Printf("ERROR: sign-in second step for %s: %v", user.ID, err)
 		httpError(w, "sign-in failed", http.StatusInternalServerError)
@@ -716,7 +716,7 @@ func (h *AuthHandler) startSession(ctx context.Context, w http.ResponseWriter, u
 		CreatedAt:   &now,
 		ExpiresAt:   &expiry,
 	}
-	if err := h.tokenStore.CreateToken(ctx, token); err != nil {
+	if err := h.tokenStore.CreateToken(auth.Stamp(ctx, user), token); err != nil {
 		return "", time.Time{}, err
 	}
 	writeSessionCookie(w, raw, expiry)

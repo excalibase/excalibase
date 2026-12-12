@@ -14,7 +14,7 @@
 1006 server-go/internal/provisioner/postgresql.go
 1002 server-go/internal/handler/auth.go
 982 server-go/internal/handler/org_test.go
-989 server-go/internal/storage/postgres/pg_test.go
+988 server-go/internal/storage/postgres/pg_test.go
 951 server-go/internal/apphost/postgres_deploy_store_integration_test.go
 918 server-go/internal/handler/schema_handler_test.go
 841 server-go/internal/handler/provisioning.go

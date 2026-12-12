@@ -33,5 +33,18 @@ type StudioEmailRevert struct {
 	StorageKeysRevoked        int
 	DeployTokensRevoked       int
 	InvitesDropped            int
+	MembersRemoved            int
 	SecondStepRemoved         bool
+	// SDKKeys are the account's SDK keys; the auth service holds them, so they are revoked there after the commit.
+	SDKKeys []SDKKeyMade
+	// SDKKeysNotRevoked counts the SDK keys the auth service did not revoke.
+	SDKKeysNotRevoked int
+}
+
+// SDKKeyMade is an SDK key a Studio account made; excalibase-auth mints and keeps the key.
+type SDKKeyMade struct {
+	ProjectID string
+	OrgSlug   string
+	KeyID     int64
+	CreatedBy string
 }

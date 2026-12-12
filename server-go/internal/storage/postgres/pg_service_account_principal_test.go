@@ -6,6 +6,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 )
 
@@ -13,7 +14,7 @@ import (
 // member, not the holder of a token, not a sign-in.
 func TestServiceAccountCannotBeAccountableOwner(t *testing.T) {
 	store, owner := setupOrgTest(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	seedOrgWithOwner(t, store, "org-sa-owner", owner)
 	accountID := seedServiceAccount(t, store, "org-sa-owner", "deploy-bot")
 
