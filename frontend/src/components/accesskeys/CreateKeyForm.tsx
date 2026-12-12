@@ -6,6 +6,7 @@ import { listMyOrgs } from '../../api/orgs';
 import { useInstances } from '../../hooks/useProvisioning';
 import { useCreateAccessToken, type TokenAccess } from '../../api/accessTokens';
 import { keyErrorText, toIssuedKey, type IssuedKey } from '../../api/accessKeys';
+import { useKeyPolicies } from '../../api/keyPolicies';
 
 // An access key must expire, so there is no "never" here.
 const EXPIRY_OPTIONS = [
@@ -24,12 +25,24 @@ export function CreateKeyForm({ nameRef, onCreated, onError }: {
 }) {
   const createKey = useCreateAccessToken();
   const projects = useInstances();
-  const memberOrgs = useQuery({ queryKey: ['member-orgs'], queryFn: listMyOrgs, staleTime: 60_000 });
-  const offered = (projects.data ?? []).filter((p) => memberOrgs.data?.some((org) => org.id === p.orgId));
+  const memberOrgs = useQuery({ queryKey: ['my-orgs'], queryFn: listMyOrgs, staleTime: 60_000 });
+  const keyPolicies = useKeyPolicies();
   const [name, setName] = useState('');
   const [access, setAccess] = useState<TokenAccess>('read');
   const [projectId, setProjectId] = useState('');
   const [expiresIn, setExpiresIn] = useState('90d');
+  const [policyId, setPolicyId] = useState('');
+  const policy = keyPolicies.options.find((option) => option.id === policyId);
+  // A key with a policy works in that policy's org only, so no other org's project can be bound to it.
+  const offered = (projects.data ?? [])
+    .filter((p) => memberOrgs.data?.some((org) => org.id === p.orgId))
+    .filter((p) => !policy || p.orgId === policy.orgId);
+
+  const choosePolicy = (id: string) => {
+    setPolicyId(id);
+    const chosen = keyPolicies.options.find((option) => option.id === id);
+    if (chosen && projects.data?.find((p) => p.projectId === projectId)?.orgId !== chosen.orgId) setProjectId('');
+  };
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -40,11 +53,12 @@ export function CreateKeyForm({ nameRef, onCreated, onError }: {
     }
     onError(null);
     try {
-      const created = await createKey.mutateAsync({ name: trimmed, access, expiresIn, projectId });
+      const created = await createKey.mutateAsync({ name: trimmed, access, expiresIn, projectId, policyId });
       const issued = toIssuedKey(created);
       createKey.reset();
       onCreated(issued);
       setName('');
+      setPolicyId('');
     } catch (err) {
       onError(keyErrorText(err, 'Could not create the key'));
     }
@@ -64,10 +78,20 @@ export function CreateKeyForm({ nameRef, onCreated, onError }: {
           <option value="write">Read and write</option>
         </select>
       </div>
+      {keyPolicies.offered && (
+        <div className="w-full sm:w-auto">
+          <label htmlFor="key-policy" className="block text-sm text-text-secondary mb-1">Policy</label>
+          <select id="key-policy" value={policyId} disabled={keyPolicies.loading} onChange={(e) => choosePolicy(e.target.value)} className={FIELD}>
+            {keyPolicies.loading ? <option value="">Loading policies...</option> : <option value="">No policy: your own access</option>}
+            {keyPolicies.options.map((o) => <option key={o.id} value={o.id}>{o.name} ({o.orgName})</option>)}
+          </select>
+          {keyPolicies.failed && <p className="mt-1 text-xs text-red-400">Could not load your policies. You can still create a key without one.</p>}
+        </div>
+      )}
       <div className="w-full sm:w-auto">
         <label htmlFor="key-project" className="block text-sm text-text-secondary mb-1">Project</label>
         <select id="key-project" value={projectId} onChange={(e) => setProjectId(e.target.value)} className={FIELD}>
-          <option value="">All your projects</option>
+          <option value="">{policy ? `All projects in ${policy.orgName}` : 'All your projects'}</option>
           {offered.map((p) => <option key={p.projectId} value={p.projectId}>{p.projectName || p.projectId}</option>)}
         </select>
       </div>
