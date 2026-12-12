@@ -6,19 +6,20 @@ import (
 	"net/netip"
 	"sync"
 	"time"
+
+	"github.com/excalibase/provisioning-poc/internal/clientaddr"
 )
 
 const (
 	// Each pending handshake holds a file descriptor for up to the handshake
 	// timeout; the caps keep unauthenticated clients from exhausting them.
-	defaultMaxPendingHandshakes          = 1024
-	defaultMaxPendingHandshakesPerSource = 16
-	ipv6HostPrefixBits                   = 64
+	defaultMaxPendingHandshakes          = 500
+	defaultMaxPendingHandshakesPerSource = 5
 	ipv6NetworkPrefixBits                = 48
 	ipv4NetworkPrefixBits                = 24
 	networkShareOfTotal                  = 4
 	dropLogInterval                      = 10 * time.Second
-	dropLogMessage                       = "pending handshake cap reached, connections dropped"
+	dropLogMessage                       = "connections dropped before the handshake by a rate or connection cap"
 	// A network key never equals a host key, so one address is not counted twice against one key.
 	networkKeyPrefix = "net:"
 )
@@ -62,6 +63,13 @@ func (l *pendingLimiter) acquire(from source) bool {
 	return true
 }
 
+// size is the number of handshakes in progress.
+func (l *pendingLimiter) size() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.total
+}
+
 // release gives back a slot taken by acquire.
 func (l *pendingLimiter) release(from source) {
 	l.mu.Lock()
@@ -90,7 +98,7 @@ func sourceOf(addr net.Addr) source {
 	if !ip.Is6() {
 		return source{host: ip.String(), network: networkKeyPrefix + masked(ip, ipv4NetworkPrefixBits)}
 	}
-	return source{host: masked(ip, ipv6HostPrefixBits), network: networkKeyPrefix + masked(ip, ipv6NetworkPrefixBits)}
+	return source{host: clientaddr.Network(ip.String()), network: networkKeyPrefix + masked(ip, ipv6NetworkPrefixBits)}
 }
 
 func masked(ip netip.Addr, bits int) string {

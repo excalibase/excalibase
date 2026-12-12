@@ -30,6 +30,7 @@ type Grant struct {
 	Allow        bool
 	Reason       string
 	SessionID    string
+	UserID       string
 	ProjectID    string
 	Engine       string
 	InternalHost string
