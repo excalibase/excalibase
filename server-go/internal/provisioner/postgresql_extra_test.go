@@ -238,7 +238,13 @@ func TestGetStatusFencedClusterIsAsleep(t *testing.T) {
 	cluster.SetNamespace("ns")
 	cluster.SetAnnotations(map[string]string{k8s.FencedInstancesAnnotation: `["*"]`})
 	mock.CRDs["ns/test-postgres"] = cluster
-	status, err := NewPostgreSQLProvisioner(mock, "").GetStatus(context.Background(), "ns", "test")
+	prov := NewPostgreSQLProvisioner(mock, "")
+	// Not the pool's: an operator's fence on an always-on database reads as before.
+	if status, err := prov.GetStatus(context.Background(), "ns", "test"); err != nil || status.Phase != PhasePending {
+		t.Fatalf("always-on fenced: status = %+v, %v", status, err)
+	}
+	cluster.SetLabels(map[string]string{k8s.ServerlessLabel: "true"})
+	status, err := prov.GetStatus(context.Background(), "ns", "test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,13 +253,19 @@ func TestGetStatusFencedClusterIsAsleep(t *testing.T) {
 	}
 }
 
-// A resume that meets a fenced cluster says so at once: lifting the fence is the
-// warm pool's, under its disk lease, and waiting would only time out.
+// A resume that meets a cluster asleep in the warm pool says so at once, and
+// before it turns hibernation off: lifting the fence is the pool's, under its
+// disk lease, and a cold pod started outside it escapes the pool's budget
+// (review of PR 1004).
 func TestPostgreSQLResume_RefusesAFencedClusterAtOnce(t *testing.T) {
 	mock := k8s.NewMockClient()
 	cluster := newHibernationTestCluster(1)
-	cluster.SetAnnotations(map[string]string{k8s.FencedInstancesAnnotation: `["*"]`})
+	cluster.SetLabels(map[string]string{k8s.ServerlessLabel: "true"})
+	cluster.SetAnnotations(map[string]string{k8s.FencedInstancesAnnotation: `["*"]`, hibernationAnnotation: hibernationOn})
 	mock.CRDs[pauseTestClusterKey] = cluster
+	t.Cleanup(func() {
+		assertAnnotation(t, storedCluster(t, mock), hibernationAnnotation, hibernationOn)
+	})
 	prov := NewPostgreSQLProvisioner(mock, "")
 	prov.resumeTimeout = time.Hour
 	prov.resumePoll = time.Millisecond

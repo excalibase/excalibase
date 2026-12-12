@@ -95,7 +95,7 @@ func NewKubeSteps(writer *Writer, kube k8s.KubeClient, pods PodAPI, replication 
 func (k *KubeSteps) Cluster(ctx context.Context, namespace, cluster string) (ClusterState, error) {
 	obj, err := k.kube.GetCRD(ctx, k8s.CNPGClusterGVR, namespace, cluster)
 	if err != nil {
-		return ClusterState{}, fmt.Errorf("read cluster %s: %w", cluster, err)
+		return ClusterState{}, fmt.Errorf(readClusterError, cluster, err)
 	}
 	return ClusterState{Fenced: k8s.ClusterFenced(obj), Hibernated: obj.GetAnnotations()[hibernationAnnotation] == "on"}, nil
 }

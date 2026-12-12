@@ -33,6 +33,7 @@ type fakeSteps struct {
 	neverApply bool
 	infeasible bool
 	failFence  error
+	failStop   error
 	// readyLag is how many pod reads still say Ready after the fence: the
 	// kubelet notices at its next readiness probe.
 	readyLag int
@@ -131,7 +132,7 @@ func (f *fakeSteps) SetBackupsSuspended(_ context.Context, _, _ string, suspende
 
 func (f *fakeSteps) StopReplication(context.Context, string, string) error {
 	f.note("stop replication")
-	return nil
+	return f.failStop
 }
 
 func sizeName(size Size) string {
@@ -486,6 +487,61 @@ func TestNewPoolNeedsItsParts(t *testing.T) {
 		mutate(&cfg)
 		if _, err := NewPool(cfg); err == nil || !strings.Contains(err.Error(), "warmpool") {
 			t.Errorf("%s: got %v", name, err)
+		}
+	}
+}
+
+// The watchers were stopped and the fence did not land: the database still
+// serves, so its watchers must come back, or change events are lost to realtime
+// and CDC (review of PR 1004, finding 2).
+func TestSleepRestartsTheWatchersWhenTheFenceFails(t *testing.T) {
+	for name, steps := range map[string]*fakeSteps{
+		"fence fails": {running: true, failFence: storage.ErrWarmDiskLeaseLost, pod: awakeSteps().pod},
+		"stop fails":  {running: true, failStop: errors.New("watcher delete refused"), pod: awakeSteps().pod},
+	} {
+		w := newPoolWorld(t, steps)
+		if err := w.pool.SleepWarm(context.Background(), testDatabase()); err == nil {
+			t.Fatalf("%s: the sleep passed", name)
+		}
+		if len(w.woken) != 1 || w.woken[0] != "abc" {
+			t.Fatalf("%s: watchers restarted for %v", name, w.woken)
+		}
+		if steps.suspended {
+			t.Fatalf("%s: the backup stayed off", name)
+		}
+	}
+}
+
+// With nothing wired to restart the watchers, a failed sleep says so loudly
+// rather than leave a serving database silently without them.
+func TestSleepFailsLoudlyWhenNothingRestartsTheWatchers(t *testing.T) {
+	steps := awakeSteps()
+	steps.failFence = storage.ErrWarmDiskLeaseLost
+	w := newPoolWorld(t, steps)
+	w.pool.cfg.AfterWake = nil
+	err := w.pool.SleepWarm(context.Background(), testDatabase())
+	if !errors.Is(err, ErrWatchersStopped) || !errors.Is(err, storage.ErrWarmDiskLeaseLost) {
+		t.Fatalf("got %v", err)
+	}
+}
+
+// A warm that fails after the pod came back hibernates the database again, so
+// no full-size pod is left that the planner counts as warm and nothing shrinks
+// (review of PR 1004, finding 6).
+func TestWarmHibernatesAgainWhenThePodIsNotShrunk(t *testing.T) {
+	for name, steps := range map[string]*fakeSteps{
+		"resize never applied": {fenced: true, hibernated: true, neverApply: true},
+		"resize infeasible":    {fenced: true, hibernated: true, infeasible: true},
+	} {
+		w := newPoolWorld(t, steps)
+		if err := w.pool.Warm(context.Background(), testDatabase()); err == nil {
+			t.Fatalf("%s: the warm passed", name)
+		}
+		if !steps.hibernated || steps.pod.Exists {
+			t.Fatalf("%s: hibernated %v, pod %+v", name, steps.hibernated, steps.pod)
+		}
+		if got := w.actions(); got[len(got)-1] != "hibernate" {
+			t.Fatalf("%s: steps %v", name, got)
 		}
 	}
 }

@@ -178,7 +178,7 @@ func mysqlJobConfig(opts MySQLBackupOpts, credentialsSecret string) (map[string]
 // disk, released with the job's pod.
 func mysqlWorkVolume(disk, storageClass string) map[string]interface{} {
 	claim := map[string]interface{}{
-		pvcAccessModesKey: []interface{}{"ReadWriteOnce"},
+		"accessModes": []interface{}{"ReadWriteOnce"},
 		"resources":   map[string]interface{}{"requests": map[string]interface{}{"storage": disk}},
 	}
 	if storageClass != "" {

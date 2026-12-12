@@ -356,3 +356,22 @@ func (hangingLister) ListCRDs(ctx context.Context, _ schema.GroupVersionResource
 	<-ctx.Done()
 	return nil, ctx.Err()
 }
+
+// EXC-994: the warm pool acts only on ACTIVE projects; a paused one is its owner's.
+func TestActiveProjectIDs_OnlyActiveProjects(t *testing.T) {
+	store, err := storage.NewFileSystemStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, status := range map[string]string{"live": "ACTIVE", "paused": string(domain.StatusPaused), "resuming": "RESUMING", "deleting": "DELETING"} {
+		_ = store.Create(&domain.DatabaseInstance{ProjectID: id, OrgID: "org", Namespace: "ns-" + id, DBType: domain.PostgreSQL,
+			DeploymentMode: domain.ModeK8s, Status: status})
+	}
+	got, err := ActiveProjectIDs(store)(context.Background())
+	if err != nil || len(got) != 1 || !got["live"] {
+		t.Fatalf("active = %v, err %v", got, err)
+	}
+	if _, err := ActiveProjectIDs(failingListStore{store})(context.Background()); err == nil {
+		t.Fatal("a failing project list was not reported")
+	}
+}

@@ -28,6 +28,9 @@ const LeaseTokenAnnotation = "excalibase.io/warm-lease-token"
 // postgresContainer is the CNPG instance pod's database container.
 const postgresContainer = "postgres"
 
+// readClusterError wraps a failed read of a Cluster.
+const readClusterError = "read cluster %s: %w"
+
 // clusterLabel names the Cluster a CNPG instance pod belongs to.
 const clusterLabel = "cnpg.io/cluster"
 
@@ -97,7 +100,7 @@ func (w *Writer) UpdateCluster(ctx context.Context, lease Lease, cluster string,
 	return w.write(ctx, lease, func(ctx context.Context) error {
 		obj, err := w.clusters.GetCRD(ctx, k8s.CNPGClusterGVR, lease.Disk.Namespace, cluster)
 		if err != nil {
-			return fmt.Errorf("read cluster %s: %w", cluster, err)
+			return fmt.Errorf(readClusterError, cluster, err)
 		}
 		if err := checkToken(obj.GetAnnotations(), lease); err != nil {
 			return err
@@ -198,7 +201,7 @@ func (w *Writer) stampPod(ctx context.Context, lease Lease, name string) (*corev
 func (w *Writer) claimCluster(ctx context.Context, lease Lease, name string) error {
 	obj, err := w.clusters.GetCRD(ctx, k8s.CNPGClusterGVR, lease.Disk.Namespace, name)
 	if err != nil {
-		return fmt.Errorf("read cluster %s: %w", name, err)
+		return fmt.Errorf(readClusterError, name, err)
 	}
 	if err := checkToken(obj.GetAnnotations(), lease); err != nil {
 		return err

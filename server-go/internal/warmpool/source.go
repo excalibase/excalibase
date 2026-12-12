@@ -26,17 +26,20 @@ type ClusterLister interface {
 type KubeSource struct {
 	clusters   ClusterLister
 	namespaces func(ctx context.Context) ([]string, error)
+	active     func(ctx context.Context) (map[string]bool, error)
 	inspector  DiskInspector
 }
 
 var _ SleeperSource = (*KubeSource)(nil)
 
-// NewKubeSource returns the sleeper source.
-func NewKubeSource(clusters ClusterLister, namespaces func(ctx context.Context) ([]string, error), inspector DiskInspector) (*KubeSource, error) {
-	if clusters == nil || namespaces == nil || inspector == nil {
-		return nil, errors.New("warmpool: the source needs a cluster lister, the project namespaces and a disk inspector")
+// NewKubeSource returns the sleeper source. active names the projects whose
+// stored status is ACTIVE: any other (a pause, a deletion) belongs to its owner,
+// and the pool leaves it alone.
+func NewKubeSource(clusters ClusterLister, namespaces func(ctx context.Context) ([]string, error), active func(ctx context.Context) (map[string]bool, error), inspector DiskInspector) (*KubeSource, error) {
+	if clusters == nil || namespaces == nil || active == nil || inspector == nil {
+		return nil, errors.New("warmpool: the source needs a cluster lister, the project namespaces, the active projects and a disk inspector")
 	}
-	return &KubeSource{clusters: clusters, namespaces: namespaces, inspector: inspector}, nil
+	return &KubeSource{clusters: clusters, namespaces: namespaces, active: active, inspector: inspector}, nil
 }
 
 // Sleepers lists every sleeping serverless database with the server holding its
@@ -46,6 +49,10 @@ func (k *KubeSource) Sleepers(ctx context.Context) ([]Candidate, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list project namespaces: %w", err)
 	}
+	active, err := k.active(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list active projects: %w", err)
+	}
 	var candidates []Candidate
 	for _, namespace := range namespaces {
 		clusters, err := k.clusters.ListCRDs(ctx, k8s.CNPGClusterGVR, namespace)
@@ -53,7 +60,7 @@ func (k *KubeSource) Sleepers(ctx context.Context) ([]Candidate, error) {
 			return nil, fmt.Errorf("list clusters in %s: %w", namespace, err)
 		}
 		for _, cluster := range clusters {
-			if !pooled(cluster) {
+			if !pooled(cluster) || !active[cluster.GetAnnotations()[ProjectAnnotation]] {
 				continue
 			}
 			candidate, err := k.candidateOf(ctx, cluster)
@@ -69,27 +76,13 @@ func (k *KubeSource) Sleepers(ctx context.Context) ([]Candidate, error) {
 
 // pooled: a serverless Cluster the pool put to sleep.
 func pooled(cluster *unstructured.Unstructured) bool {
-	return cluster.GetLabels()[k8s.ServerlessLabel] == "true" && k8s.ClusterFenced(cluster) &&
+	return k8s.ClusterWarmFenced(cluster) &&
 		cluster.GetAnnotations()[ProjectAnnotation] != ""
 }
 
 func (k *KubeSource) candidateOf(ctx context.Context, cluster *unstructured.Unstructured) (Candidate, error) {
-	instances, _, _ := unstructured.NestedInt64(cluster.Object, "spec", "instances")
-	if instances != 1 {
-		return Candidate{}, fmt.Errorf("the pool keeps one-instance databases only, this one has %d", instances)
-	}
-	sold, err := soldSizeOf(cluster)
+	db, err := databaseOf(cluster)
 	if err != nil {
-		return Candidate{}, err
-	}
-	db := Database{
-		ProjectID: cluster.GetAnnotations()[ProjectAnnotation], Namespace: cluster.GetNamespace(),
-		Cluster: cluster.GetName(), Pod: cluster.GetName() + "-1", Sold: sold,
-	}
-	if primary, _, _ := unstructured.NestedString(cluster.Object, "status", "currentPrimary"); primary != "" {
-		db.Pod = primary
-	}
-	if err := db.validate(); err != nil {
 		return Candidate{}, err
 	}
 	node, err := k.inspector.DiskNode(ctx, db.Disk())
@@ -98,9 +91,30 @@ func (k *KubeSource) candidateOf(ctx context.Context, cluster *unstructured.Unst
 	}
 	idle, _ := time.Parse(time.RFC3339, cluster.GetAnnotations()[AsleepSinceAnnotation])
 	return Candidate{DB: db, Sleeper: Sleeper{
-		Disk: db.Disk(), Node: node, CPUMilli: sold.CPUMilli, MemBytes: sold.MemBytes,
+		Disk: db.Disk(), Node: node, CPUMilli: db.Sold.CPUMilli, MemBytes: db.Sold.MemBytes,
 		Warm: cluster.GetAnnotations()[hibernationAnnotation] != "on", IdleSince: idle,
 	}}, nil
+}
+
+// databaseOf is the one-instance database a pooled Cluster describes: its
+// project (ProjectAnnotation), its primary's pod and disk, and its sold size.
+func databaseOf(cluster *unstructured.Unstructured) (Database, error) {
+	instances, _, _ := unstructured.NestedInt64(cluster.Object, "spec", "instances")
+	if instances != 1 {
+		return Database{}, fmt.Errorf("the pool keeps one-instance databases only, this one has %d", instances)
+	}
+	sold, err := soldSizeOf(cluster)
+	if err != nil {
+		return Database{}, err
+	}
+	db := Database{
+		ProjectID: cluster.GetAnnotations()[ProjectAnnotation], Namespace: cluster.GetNamespace(),
+		Cluster: cluster.GetName(), Pod: ClusterDisk(cluster).PVC, Sold: sold,
+	}
+	if err := db.validate(); err != nil {
+		return Database{}, err
+	}
+	return db, nil
 }
 
 // soldSizeOf is the Cluster's resource limits: what every pod CNPG creates for

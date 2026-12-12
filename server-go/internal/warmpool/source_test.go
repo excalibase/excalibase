@@ -27,9 +27,19 @@ func asleepAnnotations(project string) map[string]string {
 	}
 }
 
+// allActive reads every project as ACTIVE.
+func allActive(context.Context) (map[string]bool, error) {
+	return map[string]bool{"a": true, "b": true, "c": true}, nil
+}
+
 func newTestSource(t *testing.T, kube *k8s.MockClient, inspector DiskInspector, namespaces ...string) *KubeSource {
 	t.Helper()
-	source, err := NewKubeSource(kube, func(context.Context) ([]string, error) { return namespaces, nil }, inspector)
+	return newTestSourceWith(t, kube, inspector, allActive, namespaces...)
+}
+
+func newTestSourceWith(t *testing.T, kube *k8s.MockClient, inspector DiskInspector, active func(context.Context) (map[string]bool, error), namespaces ...string) *KubeSource {
+	t.Helper()
+	source, err := NewKubeSource(kube, func(context.Context) ([]string, error) { return namespaces, nil }, active, inspector)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,14 +106,39 @@ func TestSourceLeavesOutAMultiCopyDatabase(t *testing.T) {
 }
 
 func TestSourceReportsNamespacesItCannotList(t *testing.T) {
-	source, err := NewKubeSource(k8s.NewMockClient(), func(context.Context) ([]string, error) { return nil, errors.New("store down") }, &fakeInspector{})
+	source, err := NewKubeSource(k8s.NewMockClient(), func(context.Context) ([]string, error) { return nil, errors.New("store down") }, allActive, &fakeInspector{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := source.Sleepers(context.Background()); err == nil {
 		t.Fatal("an unreadable project list read as no sleepers")
 	}
-	if _, err := NewKubeSource(nil, nil, nil); err == nil {
+	if _, err := NewKubeSource(nil, nil, nil, nil); err == nil {
 		t.Fatal("no parts accepted")
+	}
+}
+
+// A paused (or otherwise not ACTIVE) project is the owner's, not the pool's: the
+// planner must not warm it and so start a pod for a database its owner paused
+// (review of PR 1004, finding 1).
+func TestSourceLeavesOutAProjectThatIsNotActive(t *testing.T) {
+	kube := k8s.NewMockClient()
+	paused := asleepAnnotations("a")
+	paused["cnpg.io/hibernation"] = "on"
+	kube.CRDs["ns-a/a-postgres"] = sourceCluster("a", true, paused)
+	kube.CRDs["ns-b/b-postgres"] = sourceCluster("b", true, asleepAnnotations("b"))
+	onlyB := func(context.Context) (map[string]bool, error) { return map[string]bool{"b": true}, nil }
+	candidates, err := newTestSourceWith(t, kube, &fakeInspector{node: testNode}, onlyB, "ns-a", "ns-b").Sleepers(context.Background())
+	if err != nil || len(candidates) != 1 || candidates[0].DB.ProjectID != "b" {
+		t.Fatalf("candidates %+v %v", candidates, err)
+	}
+}
+
+func TestSourceReportsProjectStatusesItCannotRead(t *testing.T) {
+	kube := k8s.NewMockClient()
+	kube.CRDs["ns-a/a-postgres"] = sourceCluster("a", true, asleepAnnotations("a"))
+	down := func(context.Context) (map[string]bool, error) { return nil, errors.New("store down") }
+	if _, err := newTestSourceWith(t, kube, &fakeInspector{node: testNode}, down, "ns-a").Sleepers(context.Background()); err == nil {
+		t.Fatal("unreadable project statuses read as all active")
 	}
 }

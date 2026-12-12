@@ -19,7 +19,7 @@ func (p *PostgreSQLProvisioner) waitForClusterReady(ctx context.Context, namespa
 	deadline := time.Now().Add(p.resumeTimeout)
 	for time.Now().Before(deadline) {
 		cluster, err := p.client.GetCRD(ctx, k8s.CNPGClusterGVR, namespace, clusterName)
-		if err == nil && k8s.ClusterFenced(cluster) {
+		if err == nil && k8s.ClusterWarmFenced(cluster) {
 			return fmt.Errorf("cluster %s: %w", clusterName, ErrClusterFenced)
 		}
 		if err == nil && clusterPrimaryReady(cluster) {

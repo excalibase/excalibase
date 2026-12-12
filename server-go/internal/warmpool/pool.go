@@ -25,6 +25,9 @@ var (
 	ErrResizeInfeasible = errors.New("warmpool: the node cannot give the pod its size")
 	// ErrNotPoolDatabase refuses a database in a state the step does not start from.
 	ErrNotPoolDatabase = errors.New("warmpool: the database is not in the state this step starts from")
+	// ErrWatchersStopped is a sleep that stopped a database's watchers, failed,
+	// and had nothing to start them again: the database serves without them.
+	ErrWatchersStopped = errors.New("warmpool: the watchers were stopped and nothing restarted them")
 )
 
 // Database is a serverless database as the pool acts on it: its CNPG Cluster,
@@ -78,8 +81,10 @@ type PoolConfig struct {
 	Warm     Size
 	Timeouts Timeouts
 	Now      func() time.Time
-	// AfterWake runs once a woken database serves: the control plane restarts
-	// its watchers there (part C). Optional.
+	// AfterWake runs whenever a database serves again after its watchers were
+	// stopped: once a wake is done, and when a sleep fails after stopping them.
+	// The control plane restarts the watchers there (part C). Optional: without
+	// it, a sleep that fails after stopping the watchers returns ErrWatchersStopped.
 	AfterWake func(ctx context.Context, db Database) error
 }
 
@@ -166,18 +171,31 @@ func (p *Pool) sleepCold(ctx context.Context, db Database, lease Lease) error {
 }
 
 // stopServing suspends the backup, stops the watchers and fences the database.
-// A fence that was not set hands the backup back: the database still serves.
+// A fence that was not set hands the backup and the watchers back: the database
+// still serves (review of PR 1004).
 func (p *Pool) stopServing(ctx context.Context, db Database, lease Lease) error {
 	if err := p.cfg.Steps.SetBackupsSuspended(ctx, db.Namespace, db.ProjectID, true); err != nil {
 		return err
 	}
 	if err := p.cfg.Steps.StopReplication(ctx, db.Namespace, db.ProjectID); err != nil {
-		return p.undoBackupSuspend(ctx, db, err)
+		return p.undoBackupSuspend(ctx, db, p.restartWatchers(ctx, db, err))
 	}
 	if err := p.cfg.Steps.SetFence(ctx, lease, db, true, p.cfg.Now()); err != nil {
-		return p.undoBackupSuspend(ctx, db, err)
+		return p.undoBackupSuspend(ctx, db, p.restartWatchers(ctx, db, err))
 	}
 	return nil
+}
+
+// restartWatchers starts the watchers of a database that still serves after a
+// failed sleep; a stop that failed part-way may have removed some of them.
+func (p *Pool) restartWatchers(ctx context.Context, db Database, cause error) error {
+	if p.cfg.AfterWake == nil {
+		return errors.Join(cause, fmt.Errorf("%w: %s", ErrWatchersStopped, db.ProjectID))
+	}
+	if err := p.cfg.AfterWake(context.WithoutCancel(ctx), db); err != nil {
+		return errors.Join(cause, fmt.Errorf("%w: %s: %w", ErrWatchersStopped, db.ProjectID, err))
+	}
+	return cause
 }
 
 func (p *Pool) undoBackupSuspend(ctx context.Context, db Database, cause error) error {
@@ -195,13 +213,28 @@ func (p *Pool) warm(ctx context.Context, db Database, lease Lease) error {
 	if !state.Hibernated || !state.Fenced {
 		return fmt.Errorf("%w: warm needs a cold database, %s is %+v", ErrNotPoolDatabase, db.Cluster, state)
 	}
-	if err := p.startFencedPod(ctx, db, lease); err != nil {
-		return err
+	err = p.startFencedPod(ctx, db, lease)
+	if err == nil {
+		err = p.wait(ctx, lease, "the fenced pod to keep postgres stopped", p.cfg.Timeouts.Stop, p.stopped(db))
 	}
-	if err := p.wait(ctx, lease, "the fenced pod to keep postgres stopped", p.cfg.Timeouts.Stop, p.stopped(db)); err != nil {
-		return err
+	if err == nil {
+		err = p.shrink(ctx, db, lease)
 	}
-	return p.shrink(ctx, db, lease)
+	if err != nil {
+		return p.rehibernate(ctx, db, lease, err)
+	}
+	return nil
+}
+
+// rehibernate takes back the pod of a warm that failed part-way. Left, it would
+// hold its full sold size while the planner counts it warm, and the next pass
+// would not shrink it: warm starts only from a hibernated database. Under a
+// lost lease the Writer refuses this too, and the later holder owns the disk.
+func (p *Pool) rehibernate(ctx context.Context, db Database, lease Lease, cause error) error {
+	if err := p.cfg.Steps.SetHibernation(context.WithoutCancel(ctx), lease, db.Cluster, true); err != nil {
+		return errors.Join(cause, fmt.Errorf("hibernate %s again: %w", db.Cluster, err))
+	}
+	return cause
 }
 
 func (p *Pool) cool(ctx context.Context, db Database, lease Lease) error {

@@ -104,7 +104,7 @@ func buildWarmPool(cfg config.AppConfig, store warmPoolStore, kube k8s.KubeClien
 	if err != nil {
 		return nil, err
 	}
-	hibernation, err := warmpool.NewHibernation(fence, writer, holder)
+	hibernation, err := warmpool.NewHibernation(fence, writer, holder, pool)
 	if err != nil {
 		return nil, err
 	}
@@ -139,7 +139,7 @@ func buildPool(store warmPoolStore, kube k8s.KubeClient, pods warmpool.PodAPI, w
 }
 
 func buildPoolLoop(cfg config.AppConfig, store warmPoolStore, kube k8s.KubeClient, inspector warmpool.DiskInspector, pool *warmpool.Pool, leader warmpool.Leader) (*warmpool.Loop, error) {
-	source, err := warmpool.NewKubeSource(kube, service.ProjectNamespaces(store), inspector)
+	source, err := warmpool.NewKubeSource(kube, service.ProjectNamespaces(store), service.ActiveProjectIDs(store), inspector)
 	if err != nil {
 		return nil, err
 	}

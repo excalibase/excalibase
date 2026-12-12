@@ -198,3 +198,21 @@ func (m *WALArchiveMonitor) notify(ctx context.Context, change AlertChange) {
 		m.notifier.Notify(ctx, change)
 	}
 }
+
+// ActiveProjectIDs lists the projects whose stored status is ACTIVE. The warm
+// pool acts on no other: a paused or deleted project is its owner's (EXC-994).
+func ActiveProjectIDs(store storage.InstanceStore) func(context.Context) (map[string]bool, error) {
+	return func(context.Context) (map[string]bool, error) {
+		instances, err := store.FindAll()
+		if err != nil {
+			return nil, fmt.Errorf("list projects: %w", err)
+		}
+		active := map[string]bool{}
+		for _, inst := range instances {
+			if inst.Status == string(domain.StatusActive) {
+				active[inst.ProjectID] = true
+			}
+		}
+		return active, nil
+	}
+}

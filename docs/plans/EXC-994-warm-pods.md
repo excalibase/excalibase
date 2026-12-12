@@ -168,22 +168,23 @@ Everything stays behind `serverlesswarmpool`, which is off.
 
 - **`warmpool.KubeSteps`** is every Kubernetes action: fence and unfence (`cnpg.io/fencedInstances=["*"]`, plus `excalibase.io/warm-project` and `excalibase.io/asleep-since`), hibernate, in-place resize through the `resize` subresource, stamping the pod, reading the pod (what the kubelet *applied*, from `status.containerStatuses[].resources`, and `PodResizePending`/`PodResizeInProgress`), and asking the pod whether `postmaster.pid` is gone. Every write goes through `Writer`.
 - **`warmpool.Pool`** runs the sequences, each under one disk lease that it renews while it waits:
-  - `SleepWarm`: suspend the backup → stop the watchers → fence → Postgres stopped → shrink → size applied. A fence that fails hands the backup back.
+  - `SleepWarm`: suspend the backup → stop the watchers → fence → Postgres stopped → shrink → size applied. A stop or fence that fails hands the backup back and restarts the watchers through `AfterWake`: the database still serves. Until part C wires `AfterWake`, that failure returns `ErrWatchersStopped`, so it is never silent.
   - `SleepCold`: the same, then hibernate and wait for the pod to go. The fence stays on.
-  - `Warm` (planner, cold → warm): hibernation off with the fence on; the pod starts fenced at full size; shrink.
+  - `Warm` (planner, cold → warm): hibernation off with the fence on; the pod starts fenced at full size; shrink. A warm that fails after the pod came back hibernates the database again, so no full-size pod is left that the planner counts as warm and nothing would shrink.
   - `Cool` (planner, warm → cold): hibernate a fenced database.
   - `Wake`: (cold: hibernation off, pod starts fenced) → `Attach` → grow to the sold size → the kubelet reports it applied → `Attach` again → stamp the pod → unfence → pod Ready → resume the backup → `AfterWake` (part C restarts the watchers). A resize the node calls `Infeasible`, or one that is never applied, stops the wake with the fence still on.
   - Every action is audited (`database.<action>`, actor `system:warm-pool`, with the disk, the lease token, the duration and the outcome) and counted (`excalibase_warm_pool_steps_total`, `excalibase_warm_pool_step_seconds`).
   - These are internal Go functions. Part C calls them from the API, Studio, MCP and the waker; no route exists.
 - **`warmpool.Loop`** runs `PlanNode` for every server on the leading replica, once a minute. It cools first, then warms. A disk whose action failed waits 30 s, doubling to 30 min. `excalibase_warm_pool_plan` exports each pass.
-- **`warmpool.KubeSource`** lists the sleepers: Clusters labelled `excalibase.io/serverless=true` that the pool fenced, read per project namespace. The sold size is the Cluster's limits and the server comes from the disk's volume. One it cannot read fully is left out and logged.
+- **`warmpool.KubeSource`** lists the sleepers: Clusters labelled `excalibase.io/serverless=true` that the pool fenced, read per project namespace, of projects whose stored status is `ACTIVE`. A paused project is its owner's, and the planner never warms it. The sold size is the Cluster's limits and the server comes from the disk's volume. One it cannot read fully is left out and logged.
 - **ReadWriteOncePod.** `PostgreSQLClusterOpts.Serverless` (from `ProvisioningRequest.Serverless`, never read from a caller) labels the Cluster and sets `spec.storage.pvcTemplate.accessModes: [ReadWriteOncePod]`. CNPG reads the template only when it creates a claim, so existing claims keep their mode. A plan change keeps the template. A caller's tag cannot set the label.
-- **Asleep, not unhealthy.** `k8s.ClusterAsleep` (hibernated or fenced) is used wherever the platform reads CNPG readiness:
+- **Asleep, not unhealthy.** `k8s.ClusterWarmFenced` is the pool's own fence only: a Cluster labelled `excalibase.io/serverless=true` whose fence lists `"*"`. Any other fence, such as an operator's `kubectl cnpg fencing on` on one instance of an always-on database, reads exactly as before the pool existed. `k8s.ClusterAsleep` (hibernated, or warm-fenced) is used wherever the platform reads CNPG readiness:
   - the paused-backup sweeper keeps an asleep database's backup off, and `ConfigureBackup` creates it suspended;
-  - the WAL-archive alert skips an asleep cluster;
-  - maintenance leaves an asleep database alone (`ErrMaintenanceAsleep`, no owner skip reason);
+  - the WAL-archive alert still skips a paused (hibernated) always-on cluster, but reports a database asleep in the pool: it sleeps most of the time, and its `ContinuousArchiving` condition is the last its instance wrote, so a failure from before the sleep or from its shutdown stays visible;
+  - maintenance leaves a database asleep in the pool alone (`ErrMaintenanceAsleep`) and records why for its owner each window it sleeps through, so one left on an old image is never silent;
   - the restore guard treats an asleep source as not serving;
-  - the provisioner's status reads `Asleep`, and `Resume` refuses a fenced cluster at once (`ErrClusterFenced`) instead of waiting out its 5 min timeout.
+  - the provisioner's status reads `Asleep`.
+- **Pause and resume of a pooled database.** A pause flips hibernation under the disk's lease, through the `Writer` (part A), and keeps the fence. A resume of a database asleep in the pool is the pool's own `Wake` (hibernation off, grow, unfence, Ready, backup back), under the lease; with the flag off it is refused with `ErrClusterFenced` before anything is written, rather than starting a fenced pod outside the pool's lease and budget.
   - Checked and unchanged: the copies reconciler only raises a rule on ready copies; the CLI discovery and major upgrade read `status.phase`, which stays healthy; the Studio and the admin console read the stored project status, not live readiness.
 - **RBAC**, only while the flag is on: `get` on PersistentVolumes (cluster role), `update` on pods and `update`/`patch` on `pods/resize` (tenant role). `charts/provisioning/tests/warm-pool-rbac.sh` checks both ways.
 

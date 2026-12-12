@@ -8,6 +8,8 @@ import (
 	"maps"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+
+	"github.com/excalibase/provisioning-poc/internal/k8s"
 )
 
 // hibernationAnnotation is CNPG's hibernation switch: "on" removes the pods and keeps the disks.
@@ -27,20 +29,38 @@ type Hibernation struct {
 	leases LeaseTaker
 	writer *Writer
 	holder string
+	waker  Waker
 }
 
-// NewHibernation returns the leased hibernation switch.
-func NewHibernation(leases LeaseTaker, writer *Writer, holder string) (*Hibernation, error) {
-	if leases == nil || writer == nil || holder == "" {
-		return nil, errors.New("warmpool: leased hibernation needs leases, a writer and a holder name")
+// Waker wakes a database asleep in the pool (Pool).
+type Waker interface {
+	Wake(ctx context.Context, db Database) error
+}
+
+// NewHibernation returns the leased hibernation switch; a resume of a database
+// asleep in the pool goes to waker.
+func NewHibernation(leases LeaseTaker, writer *Writer, holder string, waker Waker) (*Hibernation, error) {
+	if leases == nil || writer == nil || holder == "" || waker == nil {
+		return nil, errors.New("warmpool: leased hibernation needs leases, a writer, a holder name and a waker")
 	}
-	return &Hibernation{leases: leases, writer: writer, holder: holder}, nil
+	return &Hibernation{leases: leases, writer: writer, holder: holder, waker: waker}, nil
 }
 
-// Manages reports whether the pool has written the Cluster: it carries a lease token.
+// Manages reports whether the Cluster is the pool's: it is serverless, or the
+// pool has written it (it carries a lease token).
 func (h *Hibernation) Manages(cluster *unstructured.Unstructured) bool {
 	_, written := cluster.GetAnnotations()[LeaseTokenAnnotation]
-	return written
+	return written || cluster.GetLabels()[k8s.ServerlessLabel] == "true"
+}
+
+// Wake brings a database asleep in the pool back through the pool's own wake.
+// A Cluster that does not describe the database fully is refused, never guessed.
+func (h *Hibernation) Wake(ctx context.Context, cluster *unstructured.Unstructured) error {
+	db, err := databaseOf(cluster)
+	if err != nil {
+		return fmt.Errorf("wake %s: %w", cluster.GetName(), err)
+	}
+	return h.waker.Wake(ctx, db)
 }
 
 // SetHibernation sets the Cluster's hibernation to value ("on" or "off") under

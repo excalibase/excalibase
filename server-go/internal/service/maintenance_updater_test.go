@@ -706,3 +706,21 @@ func TestMaintenance_NothingToDoClearsAnOldReason(t *testing.T) {
 		t.Fatalf("a database that is up to date still shows a skip: %+v", skip)
 	}
 }
+
+// A serverless database can be asleep at every window and never take an image
+// update. Each window it sleeps through is recorded where its owner reads why,
+// so a database left on an old image is never silent (review of PR 1004).
+func TestMaintenance_AnAsleepDatabaseRecordsWhyItWasNotUpdated(t *testing.T) {
+	w := newMaintenanceWorld(true, eligibleInstance("p1"))
+	w.patcher.prepareErr = fmt.Errorf("%w: fenced in the warm pool", ErrMaintenanceAsleep)
+	w.tick(context.Background())
+	skip, _ := w.store.MaintenanceSkip(context.Background(), "p1")
+	if skip == nil || skip.Reason != maintenanceAsleepReason || !skip.At.Equal(sundayInWindow) {
+		t.Fatalf("skip = %+v", skip)
+	}
+	for _, call := range w.patcher.calls {
+		if call == "roll:p1" {
+			t.Fatal("rolled an asleep database")
+		}
+	}
+}

@@ -243,6 +243,7 @@ func TestReconcilePausedBackups_KeepsTheScheduleOffWhileTheClusterIsFenced(t *te
 	h.seedSchedule(t, "ACTIVE")
 	h.seedCluster(false)
 	h.kube.CRDs[rotNamespace+"/"+rotProject+"-postgres"].SetAnnotations(map[string]string{k8s.FencedInstancesAnnotation: `["*"]`})
+	h.kube.CRDs[rotNamespace+"/"+rotProject+"-postgres"].SetLabels(map[string]string{k8s.ServerlessLabel: "true"})
 	if err := k8s.SetScheduledBackupSuspended(context.Background(), h.kube, rotNamespace, rotProject, true); err != nil {
 		t.Fatal(err)
 	}

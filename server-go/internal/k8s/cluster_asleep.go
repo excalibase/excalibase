@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
@@ -30,11 +31,34 @@ func ClusterFenced(cluster *unstructured.Unstructured) bool {
 	return len(instances) > 0
 }
 
+// ClusterWarmFenced reports whether the serverless warm pool put the cluster to
+// sleep: a cluster labelled ServerlessLabel with every instance fenced. Any other
+// fence (an operator's `kubectl cnpg fencing on`, one instance of an always-on
+// database) is not a sleep, so the platform reads it exactly as it did before the
+// pool existed. Only the provisioner sets the label, never a caller's tag.
+func ClusterWarmFenced(cluster *unstructured.Unstructured) bool {
+	if cluster.GetLabels()[ServerlessLabel] != "true" {
+		return false
+	}
+	var instances []string
+	if err := json.Unmarshal([]byte(cluster.GetAnnotations()[FencedInstancesAnnotation]), &instances); err != nil {
+		return false
+	}
+	return slices.Contains(instances, fenceEveryInstance)
+}
+
+// fenceEveryInstance is CNPG's fence entry for all of a Cluster's instances.
+const fenceEveryInstance = "*"
+
 // ClusterAsleep reports whether the cluster runs no Postgres on purpose: it is
-// hibernated (a paused or cold project) or fenced (a warm one). An asleep cluster
-// reports no ready instance while its phase stays healthy; it is not unhealthy.
+// hibernated (a paused or cold project) or asleep in the warm pool. An asleep
+// cluster reports no ready instance while its phase stays healthy; it is not unhealthy.
 func ClusterAsleep(cluster *unstructured.Unstructured) bool {
-	return cluster.GetAnnotations()["cnpg.io/hibernation"] == "on" || ClusterFenced(cluster)
+	return clusterHibernated(cluster) || ClusterWarmFenced(cluster)
+}
+
+func clusterHibernated(cluster *unstructured.Unstructured) bool {
+	return cluster.GetAnnotations()["cnpg.io/hibernation"] == "on"
 }
 
 // ClusterAsleepNamed reads the project's cluster and reports whether it is

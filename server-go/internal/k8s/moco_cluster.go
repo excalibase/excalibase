@@ -182,7 +182,7 @@ func applyMySQLPlan(cluster *unstructured.Unstructured, plan config.TierConfig, 
 		storageClass, _ = mysqlStorageClass(out)
 	}
 	claimSpec := map[string]interface{}{
-		pvcAccessModesKey: []interface{}{"ReadWriteOnce"},
+		"accessModes": []interface{}{"ReadWriteOnce"},
 		"resources":   map[string]interface{}{"requests": map[string]interface{}{"storage": disk}},
 	}
 	if storageClass != "" {
