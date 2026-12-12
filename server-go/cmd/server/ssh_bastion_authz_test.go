@@ -31,7 +31,7 @@ func (matrixBastion) Report(context.Context, sshtunnel.Report) (int, error) { re
 
 // bastionPermissions is what the bastion's service principal is minted with.
 // It holds no PermManageUsers-backed route and nothing outside its own calls.
-var bastionPermissions = []string{"sshbastion:authorize", "sshbastion:recheck", "sshbastion:report"}
+var bastionPermissions = []string{"sshbastion:authorize", "sshbastion:recheck", "sshbastion:report", "sshbastion:keys:read"}
 
 const (
 	bastionCaller        = "svcSSHBastion"
@@ -65,6 +65,8 @@ func bastionRouter(t *testing.T, on bool) (http.Handler, callers) {
 	issue(bastionCaller, bastionPermissions)
 	issue(bastionRecheckOnly, []string{"sshbastion:recheck"})
 	issue("svcS3", []string{"s3gateway:serve"})
+	issue(bastionCallsOnly, []string{"sshbastion:authorize", "sshbastion:recheck", "sshbastion:report"})
+	issue(bastionKeyReader, []string{"sshbastion:keys:read"})
 	who[callerAdminSession] = admins[callerAdminSession]
 	who[callerAdminWrite] = admins[callerAdminWrite]
 	return router, who
@@ -137,7 +139,7 @@ func TestSSHBastionCalls_AreUnmountedWhileTheFlagIsOff(t *testing.T) {
 func TestSSHBastionPermissionsNameOnlyItsOwnCalls(t *testing.T) {
 	for _, perm := range bastionPermissions {
 		capability, err := auth.ParseCapability(perm)
-		if err != nil || capability.Resource != "sshbastion" || capability.Selector != "" {
+		if err != nil || capability.Resource != "sshbastion" || (capability.Selector != "" && capability.String() != "sshbastion:keys:read") {
 			t.Errorf("%s: %+v %v", perm, capability, err)
 		}
 	}
