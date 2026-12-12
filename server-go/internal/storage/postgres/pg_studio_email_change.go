@@ -120,8 +120,16 @@ func (s *Store) ConfirmStudioEmailChange(ctx context.Context, userID, tokenHash,
 	return change, tx.Commit()
 }
 
+// RevertStudioEmailChange runs the undo again when Postgres aborts it as a deadlock: a write by a service account
+// the mover keyed holds its key, then waits on the owners' rows the undo holds, and could otherwise keep the undo
+// from ever finishing. Mail, audit and notices come from the caller, after the commit.
 func (s *Store) RevertStudioEmailChange(ctx context.Context, revertHash, passwordHash string, now time.Time) (*domain.StudioEmailRevert, error) {
-	now = now.UTC()
+	return retryConflicts(ctx, undoRetry, func() (*domain.StudioEmailRevert, error) {
+		return s.revertStudioEmailChange(ctx, revertHash, passwordHash, now.UTC())
+	})
+}
+
+func (s *Store) revertStudioEmailChange(ctx context.Context, revertHash, passwordHash string, now time.Time) (*domain.StudioEmailRevert, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
