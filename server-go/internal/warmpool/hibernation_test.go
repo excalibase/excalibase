@@ -13,10 +13,11 @@ import (
 
 // takeLeases hands out one lease at a time, like the Fence.
 type takeLeases struct {
-	token    int64
-	held     bool
-	taken    []DiskID
-	released int
+	token      int64
+	held       bool
+	taken      []DiskID
+	released   int
+	releaseErr error
 }
 
 func (l *takeLeases) Take(_ context.Context, disk DiskID, holder string) (Lease, error) {
@@ -31,7 +32,7 @@ func (l *takeLeases) Take(_ context.Context, disk DiskID, holder string) (Lease,
 func (l *takeLeases) Release(_ context.Context, _ Lease) error {
 	l.held = false
 	l.released++
-	return nil
+	return l.releaseErr
 }
 
 func newTestHibernation(t *testing.T, leases *takeLeases, clusters *rvClusters) *Hibernation {
@@ -118,5 +119,31 @@ func TestNewHibernationNeedsAllParts(t *testing.T) {
 	}
 	if _, err := NewHibernation(&takeLeases{}, writer, ""); err == nil {
 		t.Error("no holder accepted")
+	}
+}
+
+// A flip that landed is reported as landed even when the release fails after
+// it: the lease lapses on its own, and a reported failure would make Pause undo
+// the backup suspension of a database that is hibernated (review of PR 1001, round 3).
+func TestHibernationReportsALandedFlipWhenOnlyTheReleaseFails(t *testing.T) {
+	leases := &takeLeases{token: 4, releaseErr: storage.ErrWarmDiskLeaseLost}
+	clusters := newRVClusters(3)
+	gate := newTestHibernation(t, leases, clusters)
+	if err := gate.SetHibernation(context.Background(), clusters.obj.DeepCopy(), "on"); err != nil {
+		t.Fatalf("a landed flip was reported as failed: %v", err)
+	}
+	if clusters.obj.GetAnnotations()["cnpg.io/hibernation"] != "on" || leases.released != 1 {
+		t.Fatalf("annotations %v, %d releases", clusters.obj.GetAnnotations(), leases.released)
+	}
+}
+
+func TestHibernationReportsBothErrorsWhenTheWriteAndTheReleaseFail(t *testing.T) {
+	releaseErr := errors.New("platform database down")
+	leases := &takeLeases{token: 4, releaseErr: releaseErr}
+	clusters := newRVClusters(5)
+	gate := newTestHibernation(t, leases, clusters)
+	err := gate.SetHibernation(context.Background(), clusters.obj.DeepCopy(), "on")
+	if !errors.Is(err, storage.ErrWarmDiskLeaseLost) || !errors.Is(err, releaseErr) {
+		t.Fatalf("got %v", err)
 	}
 }

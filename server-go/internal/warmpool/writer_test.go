@@ -29,6 +29,9 @@ type rvClusters struct {
 	// beforeUpdate runs once, just before the next update is judged: another
 	// holder's write landing between our read and our write.
 	beforeUpdate func(*rvClusters)
+	// afterGet runs once, right after the next read: another holder's work
+	// landing between our check of the Cluster and our next write.
+	afterGet func()
 }
 
 func newRVClusters(token int64) *rvClusters {
@@ -44,7 +47,12 @@ func newRVClusters(token int64) *rvClusters {
 }
 
 func (c *rvClusters) GetCRD(_ context.Context, _ schema.GroupVersionResource, _, _ string) (*unstructured.Unstructured, error) {
-	return c.obj.DeepCopy(), nil
+	read := c.obj.DeepCopy()
+	if hook := c.afterGet; hook != nil {
+		c.afterGet = nil
+		hook()
+	}
+	return read, nil
 }
 
 func (c *rvClusters) UpdateCRD(ctx context.Context, _ schema.GroupVersionResource, _ string, obj *unstructured.Unstructured) error {
@@ -85,6 +93,12 @@ type rvPods struct {
 	resizes      int
 	beforeWrite  func(*rvPods)
 	resizeFailed error
+	updateFailed error
+	gone         bool
+	// afterList runs once, right after the next list.
+	afterList func()
+	// tokens is the lease token of every accepted write, in order.
+	tokens []string
 }
 
 func newRVPods(token int64) *rvPods {
@@ -99,8 +113,23 @@ func newRVPods(token int64) *rvPods {
 	return &rvPods{pod: pod, rv: 1}
 }
 
-func (p *rvPods) GetPod(context.Context, string, string) (*corev1.Pod, error) {
+func (p *rvPods) GetPod(_ context.Context, _, name string) (*corev1.Pod, error) {
+	if p.gone {
+		return nil, apierrors.NewNotFound(schema.GroupResource{Resource: "pods"}, name)
+	}
 	return p.pod.DeepCopy(), nil
+}
+
+func (p *rvPods) ListPods(_ context.Context, _, selector string) ([]corev1.Pod, error) {
+	listed := []corev1.Pod{*p.pod.DeepCopy()}
+	if selector != "cnpg.io/cluster="+p.pod.Labels["cnpg.io/cluster"] {
+		listed = nil
+	}
+	if hook := p.afterList; hook != nil {
+		p.afterList = nil
+		hook()
+	}
+	return listed, nil
 }
 
 func (p *rvPods) write(pod *corev1.Pod) (*corev1.Pod, error) {
@@ -114,10 +143,14 @@ func (p *rvPods) write(pod *corev1.Pod) (*corev1.Pod, error) {
 	p.rv++
 	p.pod = pod.DeepCopy()
 	p.pod.ResourceVersion = strconv.Itoa(p.rv)
+	p.tokens = append(p.tokens, pod.Annotations[LeaseTokenAnnotation])
 	return p.pod.DeepCopy(), nil
 }
 
 func (p *rvPods) UpdatePod(_ context.Context, _ string, pod *corev1.Pod) (*corev1.Pod, error) {
+	if p.updateFailed != nil {
+		return nil, p.updateFailed
+	}
 	written, err := p.write(pod)
 	if err == nil {
 		p.updates++
@@ -195,8 +228,15 @@ func TestWriterStampsItsTokenInTheSameClusterUpdate(t *testing.T) {
 	if annotations["cnpg.io/fencedInstances"] != `["*"]` || storedToken(t, annotations) != testLease().Token {
 		t.Fatalf("annotations %v", annotations)
 	}
-	if clusters.updates != 1 {
+	// The claim is one write, the change another; a Cluster already ours is changed in one.
+	if clusters.updates != 2 {
 		t.Fatalf("%d updates", clusters.updates)
+	}
+	if err := writer.UpdateCluster(context.Background(), testLease(), testCluster, setFenceAnnotation); err != nil {
+		t.Fatal(err)
+	}
+	if clusters.updates != 3 {
+		t.Fatalf("%d updates on a Cluster already ours", clusters.updates)
 	}
 }
 
@@ -238,8 +278,8 @@ func TestWriterRetriesAnOrdinaryConflict(t *testing.T) {
 	if err := writer.UpdateCluster(context.Background(), testLease(), testCluster, setFenceAnnotation); err != nil {
 		t.Fatal(err)
 	}
-	if clusters.updates != 1 {
-		t.Fatalf("%d updates", clusters.updates)
+	if clusters.updates != 2 || clusters.obj.GetAnnotations()["cnpg.io/fencedInstances"] != `["*"]` {
+		t.Fatalf("%d updates, annotations %v", clusters.updates, clusters.obj.GetAnnotations())
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"maps"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -51,15 +52,28 @@ func (h *Hibernation) SetHibernation(ctx context.Context, cluster *unstructured.
 	if err != nil {
 		return fmt.Errorf("hibernation=%s on %s: %w", value, cluster.GetName(), err)
 	}
-	defer func() {
-		if releaseErr := h.leases.Release(context.WithoutCancel(ctx), lease); releaseErr != nil {
-			err = errors.Join(err, fmt.Errorf("release the lease on %s: %w", disk.Key(), releaseErr))
-		}
-	}()
+	defer func() { err = h.release(ctx, lease, err) }()
 	return h.writer.UpdateCluster(ctx, lease, cluster.GetName(), func(obj *unstructured.Unstructured) error {
 		obj.SetAnnotations(withAnnotation(obj.GetAnnotations(), hibernationAnnotation, value))
 		return nil
 	})
+}
+
+// release gives the lease back after a flip whose outcome is written. A flip
+// that landed stays reported as landed when only the release fails: the lease
+// lapses on its own, and a reported failure would make Pause hand the nightly
+// backup back to a hibernated database (review of PR 1001, round 3).
+func (h *Hibernation) release(ctx context.Context, lease Lease, written error) error {
+	releaseErr := h.leases.Release(context.WithoutCancel(ctx), lease)
+	if releaseErr == nil {
+		return written
+	}
+	releaseErr = fmt.Errorf("release the lease on %s: %w", lease.Disk.Key(), releaseErr)
+	if written != nil {
+		return errors.Join(written, releaseErr)
+	}
+	log.Printf("WARN: serverless warm pool: hibernation flip landed, the lease lapses on its own: %v", releaseErr)
+	return nil
 }
 
 // ClusterDisk is the data disk of the Cluster's primary: its claim has the

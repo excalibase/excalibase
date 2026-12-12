@@ -49,9 +49,10 @@ type ClusterAPI interface {
 	UpdateCRD(ctx context.Context, gvr schema.GroupVersionResource, namespace string, obj *unstructured.Unstructured) error
 }
 
-// PodAPI reads a pod, updates it and resizes it in place, each write checked
-// against the resourceVersion it carries.
+// PodAPI lists and reads pods, updates them and resizes them in place, each
+// write checked against the resourceVersion it carries.
 type PodAPI interface {
+	ListPods(ctx context.Context, namespace, labelSelector string) ([]corev1.Pod, error)
 	GetPod(ctx context.Context, namespace, name string) (*corev1.Pod, error)
 	UpdatePod(ctx context.Context, namespace string, pod *corev1.Pod) (*corev1.Pod, error)
 	ResizePod(ctx context.Context, namespace string, pod *corev1.Pod) (*corev1.Pod, error)
@@ -79,7 +80,20 @@ func NewWriter(guard LeaseGuard, clusters ClusterAPI, pods PodAPI) (*Writer, err
 }
 
 // UpdateCluster applies mutate to the Cluster under lease.
+//
+// The Cluster is claimed, then each of its pods is stamped, and only then is the
+// change written. A stale holder that checked the Cluster before our claim
+// still has to write a pod it read before our stamp, so its write conflicts and
+// its re-read sees our token; a pod created after our claim meets our token on
+// the Cluster. So once a Cluster change lands, no stale pod write can (review of
+// PR 1001, round 3). A failed claim or stamp leaves the Cluster unchanged.
 func (w *Writer) UpdateCluster(ctx context.Context, lease Lease, cluster string, mutate func(*unstructured.Unstructured) error) error {
+	if err := w.write(ctx, lease, func(ctx context.Context) error { return w.claimCluster(ctx, lease, cluster) }); err != nil {
+		return err
+	}
+	if err := w.stampClusterPods(ctx, lease, cluster); err != nil {
+		return err
+	}
 	return w.write(ctx, lease, func(ctx context.Context) error {
 		obj, err := w.clusters.GetCRD(ctx, k8s.CNPGClusterGVR, lease.Disk.Namespace, cluster)
 		if err != nil {
@@ -94,6 +108,21 @@ func (w *Writer) UpdateCluster(ctx context.Context, lease Lease, cluster string,
 		obj.SetAnnotations(withToken(obj.GetAnnotations(), lease))
 		return w.clusters.UpdateCRD(ctx, k8s.CNPGClusterGVR, lease.Disk.Namespace, obj)
 	})
+}
+
+// stampClusterPods stamps lease's token on every pod of the Cluster. A pod
+// deleted since the list has nothing left to protect.
+func (w *Writer) stampClusterPods(ctx context.Context, lease Lease, cluster string) error {
+	pods, err := w.pods.ListPods(ctx, lease.Disk.Namespace, clusterLabel+"="+cluster)
+	if err != nil {
+		return fmt.Errorf("list the pods of cluster %s: %w", cluster, err)
+	}
+	for i := range pods {
+		if _, err := w.StampPod(ctx, lease, pods[i].Name); err != nil && !apierrors.IsNotFound(err) {
+			return err
+		}
+	}
+	return nil
 }
 
 // StampPod puts the lease's token on the pod. A wake stamps the pod before it
@@ -136,7 +165,8 @@ func (w *Writer) ResizePod(ctx context.Context, lease Lease, pod string, size Si
 // first pod write, and a stale holder meets the later token on the Cluster even
 // on a pod nobody has stamped yet (review of PR 1001). The pod is read before the
 // Cluster and written with the resourceVersion read then: a later holder's pod
-// write in between makes ours conflict, and the re-read sees its token.
+// write in between, its own or the stamp every Cluster change makes first,
+// makes ours conflict, and the re-read sees its token.
 func (w *Writer) stampPod(ctx context.Context, lease Lease, name string) (*corev1.Pod, error) {
 	pod, err := w.pods.GetPod(ctx, lease.Disk.Namespace, name)
 	if err != nil {
@@ -254,6 +284,15 @@ var _ PodAPI = KubePods{}
 
 // NewKubePods returns PodAPI over client.
 func NewKubePods(client kubernetes.Interface) KubePods { return KubePods{client: client} }
+
+// ListPods lists the pods labelSelector matches.
+func (k KubePods) ListPods(ctx context.Context, namespace, labelSelector string) ([]corev1.Pod, error) {
+	list, err := k.client.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{LabelSelector: labelSelector})
+	if err != nil {
+		return nil, err
+	}
+	return list.Items, nil
+}
 
 // GetPod reads a pod.
 func (k KubePods) GetPod(ctx context.Context, namespace, name string) (*corev1.Pod, error) {
