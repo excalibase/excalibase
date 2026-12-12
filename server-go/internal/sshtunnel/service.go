@@ -62,20 +62,21 @@ type Service struct {
 	store      Store
 	gate       *FairGate
 	refusals   *refusalTally
+	guard      FailureGuard
 	cfg        Config
 	newID      func() (string, error)
 	now        func() time.Time
 }
 
-var errMissingPart = errors.New("ssh tunnel service: the authorizer, key owners, counter and store are all required")
+var errMissingPart = errors.New("ssh tunnel service: the authorizer, key owners, counter, store and failure guard are all required")
 
 // NewService refuses to be built without any of its parts: a missing check
 // must stop the server, not pass silently.
-func NewService(authorizer Authorizer, owners KeyOwners, counter ratelimit.Counter, store Store, cfg Config) (*Service, error) {
-	if authorizer == nil || owners == nil || counter == nil || store == nil {
+func NewService(authorizer Authorizer, owners KeyOwners, counter ratelimit.Counter, store Store, guard FailureGuard, cfg Config) (*Service, error) {
+	if authorizer == nil || owners == nil || counter == nil || store == nil || guard == nil {
 		return nil, errMissingPart
 	}
-	return &Service{authorizer: authorizer, owners: owners, counter: counter, store: store,
+	return &Service{authorizer: authorizer, owners: owners, counter: counter, store: store, guard: guard,
 		gate: NewFairGate(cfg.PerUserInFlight, cfg.TotalInFlight), refusals: newRefusalTally(max(cfg.AuthEventsPerMinute, 1)), cfg: cfg, newID: NewSessionID, now: time.Now}, nil
 }
 

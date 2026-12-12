@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net"
+	"net/netip"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -78,8 +79,40 @@ type Config struct {
 	// is how often they are sent.
 	ReportQueueSize int
 	ReportInterval  time.Duration
+	// DenyList, Events and Rechecker are the control plane's deny-list, its
+	// report of failed logins and churn suspensions, and its recheck of live
+	// tunnels. All three are required.
+	DenyList  DenySource
+	Events    EventSink
+	Rechecker Rechecker
+	// The deny-list is pulled every DenyPullInterval, as a full snapshot every
+	// DenySnapshotInterval, so a missed entry is bounded.
+	DenyPullInterval     time.Duration
+	DenySnapshotInterval time.Duration
+	// Live tunnels are rechecked every RecheckInterval; RecheckMaxMissed
+	// missed in a row close them all. No tunnel outlives MaxTunnelLifetime.
+	RecheckInterval   time.Duration
+	RecheckMaxMissed  int
+	MaxTunnelLifetime time.Duration
+	// A key with more than ChurnLimit forwards shorter than ChurnShortOpen
+	// within ChurnWindow is suspended for ChurnSuspension: that key only.
+	ChurnShortOpen  time.Duration
+	ChurnLimit      int
+	ChurnWindow     time.Duration
+	ChurnSuspension time.Duration
+	// MaxPendingEvents bounds the events waiting to be sent.
+	MaxPendingEvents int
+	// NodeCIDRs are our nodes' addresses. When SourceWatchMinimum or more
+	// connections within SourceWatchWindow all come from them or from
+	// internal ranges, the client address is being lost and Ready fails.
+	NodeCIDRs          []netip.Prefix
+	SourceWatchWindow  time.Duration
+	SourceWatchMinimum int
 	// draw replaces the early drop's random draw in tests.
 	draw func() float64
+	// now replaces the clock of the bans, the recheck, the churn count and the
+	// readiness watch in tests.
+	now func() time.Time
 }
 
 // Server is the bastion: public-key login, direct-tcpip forwards, nothing else.
@@ -100,6 +133,16 @@ type Server struct {
 	networkRate      *acceptRate
 	slots            *slots
 	draw             func() float64
+	now              func() time.Time
+	bans             banSettings
+	deny             *denyCopy
+	denySource       DenySource
+	events           *eventTally
+	eventSink        EventSink
+	rechecker        Rechecker
+	live             *liveSet
+	churn            *churnTracker
+	watch            *sourceWatch
 
 	refusedChannels    atomic.Int64
 	refusedRequests    atomic.Int64
@@ -107,6 +150,12 @@ type Server struct {
 	refusedConnections atomic.Int64
 	keepaliveClosed    atomic.Int64
 	idleClosed         atomic.Int64
+	bannedConnections  atomic.Int64
+	failedDenyPulls    atomic.Int64
+	malformedDeny      atomic.Int64
+	failedEvents       atomic.Int64
+	missedRechecks     atomic.Int64
+	churnSuspensions   atomic.Int64
 }
 
 // Stats are the server's refusal counts since start.
@@ -128,6 +177,17 @@ type Stats struct {
 	// their send failed. The recheck closes the rows either leaves open.
 	DroppedReports int64
 	FailedReports  int64
+	// BannedConnections were closed at accept for a banned address.
+	BannedConnections int64
+	// FailedDenyPulls kept the last copy; MalformedDenyEntries were skipped.
+	FailedDenyPulls      int64
+	MalformedDenyEntries int64
+	// DroppedEvents found the tally full; FailedEvents were sent and failed.
+	DroppedEvents int64
+	FailedEvents  int64
+	// MissedRechecks failed; ChurnSuspensions suspended a key.
+	MissedRechecks   int64
+	ChurnSuspensions int64
 }
 
 type identity struct {
@@ -139,8 +199,9 @@ type identity struct {
 
 // New builds a server, refusing an incomplete config.
 func New(cfg Config) (*Server, error) {
-	if cfg.HostKey == nil || cfg.Keys == nil || cfg.Authorizer == nil || cfg.Dialer == nil || cfg.Reports == nil {
-		return nil, errors.New("sshbastion: host key, key directory, authorizer, dialer and report sink are required")
+	if cfg.HostKey == nil || cfg.Keys == nil || cfg.Authorizer == nil || cfg.Dialer == nil || cfg.Reports == nil ||
+		cfg.DenyList == nil || cfg.Events == nil || cfg.Rechecker == nil {
+		return nil, errors.New("sshbastion: host key, key directory, authorizer, dialer, report sink, deny-list, event sink and rechecker are required")
 	}
 	s := &Server{
 		keys:             cfg.Keys,
@@ -158,6 +219,7 @@ func New(cfg Config) (*Server, error) {
 	if cfg.draw != nil {
 		s.draw = cfg.draw
 	}
+	s.setUpBans(cfg)
 	s.pending = newPendingLimiter(s.limits.pendingTotal, s.limits.pendingPerSource)
 	s.rate = newAcceptRate(s.limits.acceptPerSecond, s.limits.acceptBurst, time.Now)
 	s.networkRate = newAcceptRate(s.limits.acceptPerSecond*networkAcceptShare, s.limits.acceptBurst*networkAcceptShare, time.Now)
@@ -181,7 +243,25 @@ func (s *Server) Stats() Stats {
 	return Stats{RefusedChannels: s.refusedChannels.Load(), RefusedRequests: s.refusedRequests.Load(),
 		DroppedConnections: s.droppedConnections.Load(), RefusedConnections: s.refusedConnections.Load(),
 		KeepaliveClosed: s.keepaliveClosed.Load(), IdleClosed: s.idleClosed.Load(),
-		DroppedReports: s.reports.dropped.Load(), FailedReports: s.reports.failed.Load()}
+		DroppedReports: s.reports.dropped.Load(), FailedReports: s.reports.failed.Load(),
+		BannedConnections: s.bannedConnections.Load(), FailedDenyPulls: s.failedDenyPulls.Load(), MalformedDenyEntries: s.malformedDeny.Load(),
+		DroppedEvents: s.events.dropped.Load(), FailedEvents: s.failedEvents.Load(),
+		MissedRechecks: s.missedRechecks.Load(), ChurnSuspensions: s.churnSuspensions.Load()}
+}
+
+// setUpBans builds the deny-list copy, the event tally, the live set, the
+// churn count and the readiness watch.
+func (s *Server) setUpBans(cfg Config) {
+	s.now = time.Now
+	if cfg.now != nil {
+		s.now = cfg.now
+	}
+	s.bans = banSettingsFrom(cfg)
+	s.deny, s.denySource = newDenyCopy(), cfg.DenyList
+	s.events, s.eventSink = newEventTally(s.bans.maxPendingEvents), cfg.Events
+	s.rechecker, s.live = cfg.Rechecker, newLiveSet()
+	s.churn = newChurnTracker(s.bans.churn, s.now)
+	s.watch = newSourceWatch(cfg.NodeCIDRs, s.bans.watchWindow, s.bans.watchMinimum, s.now)
 }
 
 // Serve accepts on ln until ctx ends (then it returns nil after every
@@ -195,6 +275,7 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 	reportCtx, endReports := context.WithCancel(context.WithoutCancel(ctx))
 	var reporting sync.WaitGroup
 	reporting.Go(func() { s.reports.run(reportCtx) })
+	reporting.Go(func() { s.runEvents(reportCtx) })
 	defer reporting.Wait()
 	defer endReports()
 	var conns sync.WaitGroup
@@ -202,6 +283,8 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 	flushCtx, endFlush := context.WithCancel(ctx)
 	defer endFlush()
 	conns.Go(func() { s.flushDrops(flushCtx) })
+	conns.Go(func() { s.runDenyPull(flushCtx) })
+	conns.Go(func() { s.runRecheck(flushCtx) })
 	backoff := time.Duration(0)
 	for {
 		conn, err := ln.Accept()
@@ -228,6 +311,12 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 // connection cap has room, the early drop spares it and a pending-handshake
 // slot is free, both in total and for its source; it drops it otherwise.
 func (s *Server) admit(ctx context.Context, conns *sync.WaitGroup, conn net.Conn) {
+	s.watchSource(conn.RemoteAddr())
+	if ip, ok := addrOf(conn.RemoteAddr()); ok && s.denied(ip) {
+		s.bannedConnections.Add(1)
+		_ = conn.Close()
+		return
+	}
 	from := sourceOf(conn.RemoteAddr())
 	all := slotLimit{key: slotAllConnections, max: s.limits.connections}
 	if !s.rate.allow(from.host) || !s.networkRate.allow(from.network) || !s.slots.acquire(all) {
@@ -293,7 +382,9 @@ func (s *Server) serveConn(ctx context.Context, conn net.Conn, from source) {
 	sconn, chans, reqs, err := ssh.NewServerConn(conn, s.config)
 	s.pending.release(from)
 	if err != nil {
-		s.logger.Debug("handshake failed", "client_ip", logField(clientIP(conn.RemoteAddr())))
+		client := clientIP(conn.RemoteAddr())
+		s.logger.Debug("handshake failed", "client_ip", logField(client))
+		s.events.add(eventKey{outcome: outcomeAuthFailed, reason: reasonNoLogin, clientIP: client}, s.now())
 		return
 	}
 	defer sconn.Close()

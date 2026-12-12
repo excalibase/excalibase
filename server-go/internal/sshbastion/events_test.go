@@ -29,15 +29,31 @@ func TestAFailedLoginIsOneEventPerConnectionNotPerKeyTried(t *testing.T) {
 	failLogin(t, h, newEd25519Signer(t), newEd25519Signer(t), newEd25519Signer(t))
 	failLogin(t, h, newEd25519Signer(t))
 	failed := waitForFailures(t, h, 2)
-	if len(failed) != 1 {
-		t.Fatalf("events = %+v, want one folded event", failed)
+	total := 0
+	for _, event := range failed {
+		total += event.Count
+		if event.ClientIP != "127.0.0.1" || event.Reason != reasonNoLogin || event.KeyID != "" || event.Fingerprint != "" {
+			t.Fatalf("event = %+v", event)
+		}
+		if !event.At.Equal(clock.now().Truncate(time.Minute)) {
+			t.Fatalf("event minute = %s, want %s", event.At, clock.now().Truncate(time.Minute))
+		}
 	}
-	event := failed[0]
-	if event.ClientIP != "127.0.0.1" || event.Count != 2 || event.Reason != reasonNoLogin || event.KeyID != "" {
-		t.Fatalf("event = %+v", event)
+	if total != 2 {
+		t.Fatalf("failures = %d over %+v, want one per connection", total, failed)
 	}
-	if !event.At.Equal(clock.now().Truncate(time.Minute)) {
-		t.Fatalf("event minute = %s, want %s", event.At, clock.now().Truncate(time.Minute))
+}
+
+// Events of one address in one minute fold into one count until sent.
+func TestEventsOfOneAddressAndMinuteFold(t *testing.T) {
+	clock := newLockedClock()
+	s := newBareServer(t, withClock(clock))
+	for range 3 {
+		s.events.add(eventKey{outcome: outcomeAuthFailed, reason: reasonNoLogin, clientIP: "203.0.113.7"}, clock.now())
+	}
+	events := s.events.take()
+	if len(events) != 1 || events[0].Count != 3 {
+		t.Fatalf("events = %+v, want one count of 3", events)
 	}
 }
 

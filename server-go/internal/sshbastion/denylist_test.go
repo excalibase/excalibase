@@ -70,13 +70,13 @@ func TestDeniedMatchesAnIPv6EntryOverItsWholeSlash64(t *testing.T) {
 		DenyEntry{CIDR: "203.0.113.7/32", ExpiresAt: until},
 		DenyEntry{CIDR: "198.51.100.0/24", ExpiresAt: until}))
 	cases := map[string]bool{
-		"2001:db8:1:2::99":   true,
+		"2001:db8:1:2::99":    true,
 		"2001:db8:1:2:ffff::": true,
-		"2001:db8:1:3::1":    false,
-		"203.0.113.7":        true,
-		"::ffff:203.0.113.7": true,
-		"203.0.113.8":        false,
-		"198.51.100.200":     true,
+		"2001:db8:1:3::1":     false,
+		"203.0.113.7":         true,
+		"::ffff:203.0.113.7":  true,
+		"203.0.113.8":         false,
+		"198.51.100.200":      true,
 	}
 	for raw, want := range cases {
 		if got := s.denied(netip.MustParseAddr(raw)); got != want {

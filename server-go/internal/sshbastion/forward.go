@@ -59,6 +59,12 @@ func (s *Server) openForward(ctx context.Context, id identity, clientIP string, 
 		s.refuseForward(nc, id, "malformed")
 		return
 	}
+	// A key suspended for churn is refused here, before any cap or the
+	// control plane is spent on it.
+	if s.churn.suspended(id.keyID) {
+		s.refuseForward(nc, id, reasonChurn)
+		return
+	}
 	// The connection and global caps are checked before the control plane
 	// is asked, so a flood of opens costs it nothing.
 	releaseChannel, ok := s.holdChannel(id)
@@ -80,12 +86,13 @@ func (s *Server) openForward(ctx context.Context, id identity, clientIP string, 
 		return
 	}
 	defer s.slots.release(owners...)
-	s.forward(ctx, id, grant, nc)
+	s.forward(ctx, id, clientIP, grant, nc)
 }
 
 // forward dials the grant, accepts the channel and copies until either side
-// ends, then reports the close with its byte counts.
-func (s *Server) forward(ctx context.Context, id identity, grant Grant, nc ssh.NewChannel) {
+// ends, then reports the close with its byte counts. While it copies it is
+// live: a recheck, a run of missed rechecks or the hard lifetime can end it.
+func (s *Server) forward(ctx context.Context, id identity, clientIP string, grant Grant, nc ssh.NewChannel) {
 	dialCtx, cancel := context.WithTimeout(ctx, s.dialTimeout)
 	backend, err := s.dialer.Dial(dialCtx, grant)
 	cancel()
@@ -104,11 +111,21 @@ func (s *Server) forward(ctx context.Context, id identity, grant Grant, nc ssh.N
 	}
 	s.logger.Info("forward opened", logKeyID, logField(id.keyID), "fingerprint", logField(id.fingerprint),
 		logSessionID, logField(grant.SessionID), logProjectID, logField(grant.ProjectID), "engine", logField(grant.Engine))
+	tunnel, untrack := s.track(grant.SessionID, func() {
+		_ = ch.Close()
+		_ = backend.Close()
+	})
 	result := pipe(ch, reqs, backend, s.serveChannelRequests, s.limits.forwardIdle)
+	untrack()
 	reason := reasonClosed
-	if result.idled {
+	switch {
+	case tunnel.closedFor() != "":
+		reason = tunnel.closedFor()
+	case result.idled:
 		s.idleClosed.Add(1)
 		reason = reasonIdle
+	default:
+		s.noteChurn(id, clientIP, tunnel.opened)
 	}
 	s.reports.enqueue(CloseReport{SessionID: grant.SessionID, BytesIn: result.bytesIn, BytesOut: result.bytesOut, Reason: reason})
 	s.logger.Info("forward closed", logKeyID, logField(id.keyID), logSessionID, logField(grant.SessionID), logReason, reason,
@@ -236,4 +253,17 @@ func closeWriteOrClose(conn net.Conn) {
 		return
 	}
 	_ = conn.Close()
+}
+
+// noteChurn counts a forward the client or the database ended; one that ends a
+// key's run of short forwards suspends that key and is reported.
+func (s *Server) noteChurn(id identity, clientIP string, opened time.Time) {
+	now := s.now()
+	if !s.churn.record(id.keyID, opened, now) {
+		return
+	}
+	s.churnSuspensions.Add(1)
+	s.events.add(eventKey{outcome: outcomeKeyChurn, reason: reasonChurn, keyID: id.keyID, fingerprint: id.fingerprint, clientIP: clientIP}, now)
+	s.logger.Warn("key suspended for churn", logKeyID, logField(id.keyID), logReason, reasonChurn,
+		"for", s.bans.churn.suspension.String())
 }

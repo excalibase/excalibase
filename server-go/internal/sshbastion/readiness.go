@@ -1,0 +1,144 @@
+package sshbastion
+
+import (
+	"errors"
+	"net"
+	"net/http"
+	"net/netip"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/excalibase/provisioning-poc/internal/domain"
+)
+
+const (
+	defaultSourceWatchWindow  = 5 * time.Minute
+	defaultSourceWatchMinimum = 20
+
+	// msgNoClientAddress is the alert when every connection comes from a node,
+	// proxy or internal address: per-address limits and bans would then key on
+	// that one address and cut everyone behind it.
+	msgNoClientAddress = "bastion sees no client address: every recent connection came from a node, proxy or internal address; the Service must keep the client address (externalTrafficPolicy: Local)"
+)
+
+var errNoClientAddress = errors.New("no client address seen: the bastion would limit and ban by a node or proxy address")
+
+// sourceWatch tells whether the bastion sees real client addresses. Counts are
+// kept per minute over the window, so memory is bounded by its length.
+type sourceWatch struct {
+	mu      sync.Mutex
+	nodes   []netip.Prefix
+	window  time.Duration
+	minimum int
+	now     func() time.Time
+	buckets map[time.Time]*watchBucket
+	unready bool
+}
+
+type watchBucket struct{ clients, others int }
+
+func newSourceWatch(nodes []netip.Prefix, window time.Duration, minimum int, now func() time.Time) *sourceWatch {
+	return &sourceWatch{nodes: slices.Clone(nodes), window: window, minimum: minimum, now: now, buckets: map[time.Time]*watchBucket{}}
+}
+
+// isClient is an address a real client can connect from: not internal and
+// not one of our nodes.
+func (w *sourceWatch) isClient(addr netip.Addr) bool {
+	addr = addr.Unmap()
+	if domain.IsInternalSource(addr) {
+		return false
+	}
+	return !slices.ContainsFunc(w.nodes, func(prefix netip.Prefix) bool { return prefix.Contains(addr) })
+}
+
+// observe counts one connection and reports whether the bastion just turned
+// unready, so the alert is raised once per episode.
+func (w *sourceWatch) observe(addr netip.Addr) bool {
+	minute := w.now().Truncate(time.Minute)
+	client := w.isClient(addr)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	bucket, ok := w.buckets[minute]
+	if !ok {
+		bucket = &watchBucket{}
+		w.buckets[minute] = bucket
+	}
+	if client {
+		bucket.clients++
+	} else {
+		bucket.others++
+	}
+	was := w.unready
+	w.unready = w.judge() != nil
+	return w.unready && !was
+}
+
+// ready is nil unless the window holds at least minimum connections and not
+// one from a client address.
+func (w *sourceWatch) ready() error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	err := w.judge()
+	w.unready = err != nil
+	return err
+}
+
+func (w *sourceWatch) judge() error {
+	cutoff := w.now().Add(-w.window)
+	clients, others := 0, 0
+	for minute, bucket := range w.buckets {
+		if !minute.After(cutoff) {
+			delete(w.buckets, minute)
+			continue
+		}
+		clients, others = clients+bucket.clients, others+bucket.others
+	}
+	if clients == 0 && others >= w.minimum {
+		return errNoClientAddress
+	}
+	return nil
+}
+
+// watchSource counts a new connection and raises the alert when the bastion
+// turns unready.
+func (s *Server) watchSource(addr net.Addr) {
+	ip, ok := addrOf(addr)
+	if !ok {
+		return
+	}
+	if s.watch.observe(ip) {
+		s.logger.Error(msgNoClientAddress)
+	}
+}
+
+// addrOf is the client's address without its port or zone.
+func addrOf(addr net.Addr) (netip.Addr, bool) {
+	ip, err := netip.ParseAddr(clientIP(addr))
+	if err != nil {
+		return netip.Addr{}, false
+	}
+	return ip.Unmap().WithZone(""), true
+}
+
+// Ready is nil while the bastion can tell its clients apart. It fails when
+// every recent connection came from a node, proxy or internal address: the
+// client address is being lost before the pod, and per-address limits would
+// fall on everyone at once.
+func (s *Server) Ready() error { return s.watch.ready() }
+
+// HealthHandler serves /healthz (the process is up) and /readyz (Ready).
+func HealthHandler(s *Server) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("ok\n"))
+	})
+	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, _ *http.Request) {
+		if s.Ready() != nil {
+			http.Error(w, "not ready: no client address seen", http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = w.Write([]byte("ok\n"))
+	})
+	return mux
+}
