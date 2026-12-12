@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"sync"
 	"testing"
 	"time"
@@ -44,7 +45,7 @@ func fingerprint(n int) string { return fmt.Sprintf("SHA256:fp%04d", n) }
 
 func TestStore_RoundTripAndOwnership(t *testing.T) {
 	platform := pgstore.New(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	seedUser(t, platform, "ssh-a")
 	seedUser(t, platform, "ssh-b")
 	store := sshkeys.NewPostgresStore(platform.DB(), domain.DefaultSSHKeyLimits())
@@ -85,7 +86,7 @@ func TestStore_RoundTripAndOwnership(t *testing.T) {
 
 func TestStore_ExpiredKeysStayListed(t *testing.T) {
 	platform := pgstore.New(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	seedUser(t, platform, "ssh-exp")
 	store := sshkeys.NewPostgresStore(platform.DB(), domain.DefaultSSHKeyLimits())
 	past := baseTime.Add(-time.Hour)
@@ -101,7 +102,7 @@ func TestStore_ExpiredKeysStayListed(t *testing.T) {
 
 func TestStore_ActiveFingerprintIsUniqueAcrossUsers(t *testing.T) {
 	platform := pgstore.New(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	seedUser(t, platform, "ssh-u1")
 	seedUser(t, platform, "ssh-u2")
 	store := sshkeys.NewPostgresStore(platform.DB(), domain.DefaultSSHKeyLimits())
@@ -125,7 +126,7 @@ func TestStore_ActiveFingerprintIsUniqueAcrossUsers(t *testing.T) {
 
 func TestStore_LimitsCountRevokedKeysAndHoldAgainstRaces(t *testing.T) {
 	platform := pgstore.New(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	seedUser(t, platform, "ssh-lim")
 	limits := domain.SSHKeyLimits{MaxActive: 3, AddsPerHour: 100, MaxLifetime: 5}
 	store := sshkeys.NewPostgresStore(platform.DB(), limits)
@@ -182,7 +183,7 @@ func TestStore_LimitsCountRevokedKeysAndHoldAgainstRaces(t *testing.T) {
 
 func TestStore_AddsPerHourWindow(t *testing.T) {
 	platform := pgstore.New(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	seedUser(t, platform, "ssh-hour")
 	store := sshkeys.NewPostgresStore(platform.DB(), domain.SSHKeyLimits{MaxActive: 50, AddsPerHour: 2, MaxLifetime: 50})
 	for n := 0; n < 2; n++ {
@@ -208,7 +209,7 @@ func TestStore_AddsPerHourWindow(t *testing.T) {
 // such as one whose account went before that migration's trigger.
 func TestStore_DeletedUsersKeysGoWithTheAccountAndOrphansAreSwept(t *testing.T) {
 	platform := pgstore.New(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	seedUser(t, platform, "ssh-gone")
 	seedUser(t, platform, "ssh-stays")
 	store := sshkeys.NewPostgresStore(platform.DB(), domain.DefaultSSHKeyLimits())

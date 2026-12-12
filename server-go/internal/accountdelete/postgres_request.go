@@ -22,11 +22,16 @@ const (
 	revokeS3SQL      = `WITH gone AS (DELETE FROM storage_s3_keys WHERE created_by = $1 RETURNING id, name, project_id, access_key_id, created_at) SELECT g.id, g.name, g.project_id, COALESCE(d.org_id, p.org_id, ''), g.access_key_id FROM gone g LEFT JOIN database_instances d ON d.project_id = g.project_id LEFT JOIN projects p ON p.id = g.project_id ORDER BY g.created_at, g.id`
 	revokeDeploySQL  = `WITH gone AS (DELETE FROM site_deploy_tokens WHERE created_by = $1 RETURNING id, name, project_id, created_at) SELECT g.id, g.name, g.project_id, COALESCE(d.org_id, p.org_id, ''), '' FROM gone g LEFT JOIN database_instances d ON d.project_id = g.project_id LEFT JOIN projects p ON p.id = g.project_id ORDER BY g.created_at, g.id`
 	revokeServiceSQL = `WITH gone AS (UPDATE service_account_keys SET status = 'revoked', revoked_at = $2 WHERE created_by = $1 AND status = 'active' RETURNING key_id, name, service_account_id, created_at) SELECT g.key_id, g.name, '', a.org_id, '' FROM gone g JOIN service_accounts a ON a.id = g.service_account_id ORDER BY g.created_at, g.key_id`
+	// Same test as the change-of-address undo: a confirmed change whose undo link still works.
+	emailUndoOpenSQL = `SELECT EXISTS (SELECT 1 FROM studio_email_changes WHERE user_id = $1 AND confirmed_at IS NOT NULL AND reverted_at IS NULL AND revert_expires_at > $2)`
 	teamOwnersSQL    = `SELECT o.id, o.name, u.email FROM orgs o JOIN org_members m ON m.org_id = o.id AND m.role = 'owner' JOIN users u ON u.id = m.user_id WHERE o.id = ANY($1) AND m.user_id <> $2 AND u.active ORDER BY o.id, u.email`
 )
 
 // SaveDeletionConfirm opens the confirmation an account with no password needs; a pending deletion refuses it.
 func (s *PostgresStore) SaveDeletionConfirm(ctx context.Context, userID, confirmHash string, confirmBy time.Time) error {
+	if err := refuseOpenEmailUndo(ctx, s.db, userID, time.Now()); err != nil {
+		return err
+	}
 	result, err := s.db.ExecContext(ctx, saveConfirmSQL, userID, confirmHash, confirmBy)
 	if err != nil {
 		return fmt.Errorf("save deletion confirmation: %w", err)
@@ -52,6 +57,11 @@ func (s *PostgresStore) RequestDeletion(ctx context.Context, req Request) (*Revo
 	if err := checkConfirmation(ctx, tx, req); err != nil {
 		return nil, err
 	}
+	if req.RequestedBy == RequestedBySelf {
+		if err := refuseOpenEmailUndo(ctx, tx, req.UserID, req.Now); err != nil {
+			return nil, err
+		}
+	}
 	if err := Refuse(holdings, req.RefuseSuspended); err != nil {
 		return nil, err
 	}
@@ -64,6 +74,19 @@ func (s *PostgresStore) RequestDeletion(ctx context.Context, req Request) (*Revo
 		return nil, fmt.Errorf("commit deletion: %w", err)
 	}
 	return revoked, nil
+}
+
+// refuseOpenEmailUndo keeps the holder's own deletion out while an undo of a change of address
+// could still give the account back: its cancel link would go to the moved-to address.
+func refuseOpenEmailUndo(ctx context.Context, q querier, userID string, now time.Time) error {
+	var open bool
+	if err := q.QueryRowContext(ctx, emailUndoOpenSQL, userID, now).Scan(&open); err != nil {
+		return fmt.Errorf("check for an open change of address: %w", err)
+	}
+	if open {
+		return ErrEmailUndoOpen
+	}
+	return nil
 }
 
 // checkConfirmation spends nothing itself: the record that follows clears the confirmation.

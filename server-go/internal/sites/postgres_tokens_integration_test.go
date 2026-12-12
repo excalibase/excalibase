@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
+	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/sites"
 	"github.com/excalibase/provisioning-poc/internal/testutil/sitestest"
@@ -18,7 +19,7 @@ import (
 
 func seedUser(t *testing.T, id string) {
 	t.Helper()
-	if err := platformDB(t).CreateUser(context.Background(), &domain.User{ID: id, Username: id, Email: id + "@example.test",
+	if err := platformDB(t).CreateUser(credgen.Unchecked(context.Background()), &domain.User{ID: id, Username: id, Email: id + "@example.test",
 		PasswordHash: "x", Role: "user", Active: true}); err != nil {
 		t.Fatalf("create user %s: %v", id, err)
 	}
@@ -39,7 +40,7 @@ func postgresService(t *testing.T) (*sites.Service, *sites.PostgresStore) {
 func TestPostgresDeployTokenIsKeptAsItsHash(t *testing.T) {
 	ensureProjects(t, "proj-other", "proj-token")
 	service, store := postgresService(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	seedUser(t, "token-u1")
 	seedSite(t, store, newSite("token-1", "proj-token", "token-shop"))
 	raw, token, err := service.CreateDeployToken(ctx, sites.DeployTokenRequest{ProjectID: "proj-token", SiteID: "token-1", Name: "ci", Actor: "token-u1"})
@@ -89,7 +90,7 @@ func TestPostgresDeployTokenIsKeptAsItsHash(t *testing.T) {
 func TestPostgresDeployTokenNeedsTheProjectsSiteAndHoldsTheCap(t *testing.T) {
 	ensureProjects(t, "proj-elsewhere", "proj-token-cap")
 	_, store := postgresService(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	seedUser(t, "token-u2")
 	seedSite(t, store, newSite("token-2", "proj-token-cap", "token-cap"))
 	token := func(id, project string) *sites.DeployToken {
@@ -111,7 +112,7 @@ func TestPostgresDeployTokenNeedsTheProjectsSiteAndHoldsTheCap(t *testing.T) {
 func TestPostgresDeployTokenGoesWithItsSiteAndItsCreator(t *testing.T) {
 	ensureProjects(t, "proj-token-del", "proj-token-user")
 	service, store := postgresService(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	seedUser(t, "token-u3")
 	seedSite(t, store, newSite("token-3", "proj-token-del", "token-del"))
 	seedSite(t, store, newSite("token-4", "proj-token-del", "token-del-two"))
@@ -143,7 +144,7 @@ func TestPostgresDeployTokenGoesWithItsSiteAndItsCreator(t *testing.T) {
 func TestPostgresTakeDeploySlotHoldsTheProjectsRate(t *testing.T) {
 	ensureProjects(t, "proj-rate", "proj-rate-other", "proj-rate-race")
 	_, store := postgresService(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	base := time.Now().UTC().Truncate(time.Microsecond)
 	for i := range 2 {
 		wait, err := store.TakeDeploySlot(ctx, "proj-rate", base.Add(time.Duration(i)*10*time.Minute), time.Hour, 2)
@@ -184,7 +185,7 @@ func TestPostgresTakeDeploySlotHoldsTheProjectsRate(t *testing.T) {
 func TestPostgresReturnDeploySlotFreesOneAttempt(t *testing.T) {
 	ensureProjects(t, "proj-return")
 	_, store := postgresService(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	at := time.Now().UTC()
 	for range 2 {
 		if wait, err := store.TakeDeploySlot(ctx, "proj-return", at, time.Hour, 2); err != nil || wait != 0 {
@@ -207,7 +208,7 @@ func TestPostgresPreviewDeployAttemptTakesItsProjectsContainer(t *testing.T) {
 	ensureProjects(t, "proj-pvslot")
 	db := platformDB(t).DB()
 	store := sites.NewPostgresStore(db)
-	if _, err := store.TakeDeploySlot(context.Background(), "proj-pvslot/previews", time.Now(), time.Hour, 5); err != nil {
+	if _, err := store.TakeDeploySlot(credgen.Unchecked(context.Background()), "proj-pvslot/previews", time.Now(), time.Hour, 5); err != nil {
 		t.Fatalf("take a preview slot: %v", err)
 	}
 	var same bool

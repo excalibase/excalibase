@@ -60,7 +60,7 @@ func (e *iamEnv) seedRaceRound(kind string, round int) (orgID, person, denier st
 		seedOrgWithOwner(e.t, e.store, orgID, e.owner)
 	}
 	addInvitee(e.t, e.store, person)
-	if err := e.store.AddOrgMember(e.ctx(), &domain.OrgMember{OrgID: orgID, UserID: person, Role: domain.OrgRoleAdmin}); err != nil {
+	if err := e.store.AddOrgMember(e.ctx(), &domain.OrgMember{OrgID: orgID, UserID: person, Role: domain.OrgRoleAdmin, AddedBy: person}); err != nil {
 		e.t.Fatal(err)
 	}
 	created, err := e.store.CreatePolicy(e.ctx(), storage.PolicyDraft{OrgID: orgID, Name: "denier-" + person, Document: []byte(denyDocument), CreatedBy: e.owner})

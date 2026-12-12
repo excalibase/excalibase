@@ -437,8 +437,8 @@ func sessionBody(r *http.Request, raw string, expiry time.Time, user *domain.Use
 // sessionTokenTTL is how long the studio's auto-issued login PAT lives.
 // Long enough to avoid daily re-login, short enough that a stolen cookie
 // has bounded value. Long-lived CI tokens go through the explicit
-// "Create token" UI which sets ExpiresAt=nil.
-const sessionTokenTTL = 12 * time.Hour
+// "Create token" UI which sets ExpiresAt=nil. An undo of a change of address dates its cut-off from it.
+const sessionTokenTTL = domain.StudioSessionTTL
 
 // verifyPassword is swapped in tests to count password checks.
 var verifyPassword = auth.VerifyPassword
@@ -637,7 +637,7 @@ func (h *AuthHandler) askSecondStep(w http.ResponseWriter, r *http.Request, user
 	if h.studioMFA == nil {
 		return false
 	}
-	token, required, err := h.studioMFA.Challenge(r.Context(), w, user.ID)
+	token, required, err := h.studioMFA.Challenge(auth.Stamp(r.Context(), user), w, user.ID)
 	if err != nil {
 		log.Printf("ERROR: sign-in second step for %s: %v", user.ID, err)
 		httpError(w, "sign-in failed", http.StatusInternalServerError)
@@ -718,7 +718,7 @@ func (h *AuthHandler) startSession(ctx context.Context, w http.ResponseWriter, u
 		CreatedAt:   &now,
 		ExpiresAt:   &expiry,
 	}
-	if err := h.tokenStore.CreateToken(ctx, token); err != nil {
+	if err := h.tokenStore.CreateToken(auth.Stamp(ctx, user), token); err != nil {
 		return "", time.Time{}, err
 	}
 	writeSessionCookie(w, raw, expiry)

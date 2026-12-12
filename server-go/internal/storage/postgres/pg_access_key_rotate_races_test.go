@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/excalibase/provisioning-poc/internal/testutil/keyprop"
@@ -20,7 +21,7 @@ func TestReRotatingTheOldKeyInItsGraceWindowIsRefused(t *testing.T) {
 	store := testStore(t)
 	seedKeyOwner(t, store)
 	keys := seedKeys(t, store, domain.MaxActiveAccessKeys, time.Now().Add(24*time.Hour))
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	if _, err := store.RotateAccessKey(ctx, keys[0].KeyID, newKeyRow(t, keyOwnerID, time.Now().Add(24*time.Hour)), rotationGrace, domain.MaxActiveAccessKeys); err != nil {
 		t.Fatal(err)
 	}
@@ -40,17 +41,17 @@ func TestKeyWithNoExpiryStaysRotatable(t *testing.T) {
 	seedKeyOwner(t, store)
 	forever := newKeyRow(t, keyOwnerID, time.Now())
 	forever.ExpiresAt = nil
-	if err := store.CreateToken(context.Background(), forever); err != nil {
+	if err := store.CreateToken(credgen.Unchecked(context.Background()), forever); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.RotateAccessKey(context.Background(), forever.KeyID, newKeyRow(t, keyOwnerID, time.Now().Add(24*time.Hour)), rotationGrace, domain.MaxActiveAccessKeys); err != nil {
+	if _, err := store.RotateAccessKey(credgen.Unchecked(context.Background()), forever.KeyID, newKeyRow(t, keyOwnerID, time.Now().Add(24*time.Hour)), rotationGrace, domain.MaxActiveAccessKeys); err != nil {
 		t.Fatalf("a key that never expires: %v", err)
 	}
 }
 
 func TestKeyCapHoldsUnderRandomSequences(t *testing.T) {
 	store := testStore(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	for seed := int64(1); seed <= 40; seed++ {
 		owner := fmt.Sprintf("prop-owner-%d", seed)
 		user := &domain.User{ID: owner, Username: owner, Email: owner + "@test.example", Role: "user", Active: true}
@@ -77,7 +78,7 @@ func TestKeyCapHoldsUnderRandomSequences(t *testing.T) {
 
 func TestRotationAndUserDeleteDoNotDeadlock(t *testing.T) {
 	store := testStore(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	const rounds = 150
 	for round := 0; round < rounds; round++ {
 		owner := fmt.Sprintf("racer-%d", round)

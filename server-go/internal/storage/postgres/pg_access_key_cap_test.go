@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
+	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
@@ -45,7 +46,7 @@ func TestKeyCapHoldsUnderConcurrentCreates(t *testing.T) {
 	for i := 0; i < attempts; i++ {
 		go func() {
 			start.Wait()
-			results <- store.CreateAccessKeyCapped(context.Background(), newKeyRow(t, keyOwnerID, time.Now().Add(time.Hour)), domain.MaxActiveAccessKeys)
+			results <- store.CreateAccessKeyCapped(credgen.Unchecked(context.Background()), newKeyRow(t, keyOwnerID, time.Now().Add(time.Hour)), domain.MaxActiveAccessKeys)
 		}()
 	}
 	start.Done()
@@ -71,7 +72,7 @@ func TestKeyCapHoldsUnderConcurrentCreates(t *testing.T) {
 func TestRevokedExpiredAndLegacyDoNotHoldSlots(t *testing.T) {
 	store := testStore(t)
 	seedKeyOwner(t, store)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	live := newKeyRow(t, keyOwnerID, time.Now().Add(time.Hour))
 	if err := store.CreateAccessKeyCapped(ctx, live, 2); err != nil {
 		t.Fatal(err)
@@ -101,7 +102,7 @@ func TestRevokedExpiredAndLegacyDoNotHoldSlots(t *testing.T) {
 func TestExpiredKeyDoesNotHoldASlot(t *testing.T) {
 	store := testStore(t)
 	seedKeyOwner(t, store)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	for i := 0; i < 2; i++ {
 		if err := store.CreateToken(ctx, newKeyRow(t, keyOwnerID, time.Now().Add(-time.Hour))); err != nil {
 			t.Fatal(err)
@@ -115,7 +116,7 @@ func TestExpiredKeyDoesNotHoldASlot(t *testing.T) {
 func TestHolderOverTheCapKeepsKeysAndIsRefusedMore(t *testing.T) {
 	store := testStore(t)
 	seedKeyOwner(t, store)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	for i := 0; i < 4; i++ {
 		if err := store.CreateToken(ctx, newKeyRow(t, keyOwnerID, time.Now().Add(time.Hour))); err != nil {
 			t.Fatal(err)

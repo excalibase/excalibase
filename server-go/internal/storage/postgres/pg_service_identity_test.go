@@ -6,6 +6,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/testutil"
 )
@@ -16,7 +17,7 @@ import (
 
 func TestServiceUserRoundTrip(t *testing.T) {
 	store := testStore(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 
 	service := &domain.User{
 		ID: "svc-1", Username: testutil.FixtureToken("svc-auth"), Email: "svc-auth@svc.test",
@@ -36,7 +37,7 @@ func TestServiceUserRoundTrip(t *testing.T) {
 
 func TestUserKindDefaultsToHuman(t *testing.T) {
 	store := testStore(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 
 	// A caller that predates the column leaves Kind empty; the row must still
 	// come back as a human, never as a service principal.
@@ -56,7 +57,7 @@ func TestUserKindDefaultsToHuman(t *testing.T) {
 
 func TestTokenPermissionsRoundTrip(t *testing.T) {
 	store := testStore(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 
 	store.CreateUser(ctx, &domain.User{
 		ID: "svc-2", Username: testutil.FixtureToken("svc-graphql"), Email: "svc-graphql@svc.test",
@@ -94,7 +95,7 @@ func TestTokenPermissionsRoundTrip(t *testing.T) {
 
 func TestTokenWithoutPermissionsStaysEmpty(t *testing.T) {
 	store := testStore(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 
 	store.CreateUser(ctx, &domain.User{
 		ID: "hum-2", Username: testutil.FixtureToken("humantok"), Email: "h2@test", Role: "user", Active: true,
@@ -112,7 +113,7 @@ func TestTokenWithoutPermissionsStaysEmpty(t *testing.T) {
 
 func TestUserKindRejectsAnUnknownValue(t *testing.T) {
 	store := testStore(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 
 	err := store.CreateUser(ctx, &domain.User{
 		ID: "bad-1", Username: testutil.FixtureToken("badkind"), Email: "bad@test",

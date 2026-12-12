@@ -3,7 +3,6 @@
 package postgres
 
 import (
-	"context"
 	"sort"
 	"strings"
 	"testing"
@@ -27,7 +26,7 @@ const (
 // seedOrgWithOwner makes an org whose owner is the test's first user, through the real create path.
 func seedOrgWithOwner(t *testing.T, store *Store, orgID, owner string) {
 	t.Helper()
-	if err := store.CreateOrgWithOwner(context.Background(), ownedOrg(orgID, orgID, owner, domain.Free), 0); err != nil {
+	if err := store.CreateOrgWithOwner(uncheckedCtx(), ownedOrg(orgID, orgID, owner, domain.Free), 0); err != nil {
 		t.Fatalf("create org %s: %v", orgID, err)
 	}
 }

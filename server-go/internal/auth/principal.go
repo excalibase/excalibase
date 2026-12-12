@@ -1,6 +1,11 @@
 package auth
 
-import "context"
+import (
+	"context"
+
+	"github.com/excalibase/provisioning-poc/internal/credgen"
+	"github.com/excalibase/provisioning-poc/internal/domain"
+)
 
 // PrincipalKind says what kind of caller a request carries.
 type PrincipalKind string
@@ -21,7 +26,9 @@ type Principal struct {
 const principalKey contextKey = "auth_principal"
 
 // WithServiceAccountPrincipal returns ctx carrying a service account as the caller.
+// What the account makes in the request is tied to the key it signed in with.
 func WithServiceAccountPrincipal(ctx context.Context, id ServiceAccountIdentity) context.Context {
+	ctx = credgen.WithServiceKey(ctx, domain.ServiceAccountActor(id.AccountID), id.KeyID)
 	return context.WithValue(ctx, principalKey, Principal{Kind: PrincipalServiceAccount, ID: id.AccountID, OrgID: id.OrgID})
 }
 

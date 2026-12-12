@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/s3keys"
 	"github.com/excalibase/provisioning-poc/internal/testutil/pgstore"
@@ -26,7 +27,7 @@ func seedUser(t *testing.T, ctx context.Context, store interface {
 
 func TestPostgresStore_RoundTrip(t *testing.T) {
 	platform := pgstore.New(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	seedUser(t, ctx, platform, "s3-dev")
 	store := s3keys.NewPostgresStore(platform.DB())
 
@@ -76,7 +77,7 @@ func TestPostgresStore_RoundTrip(t *testing.T) {
 
 func TestPostgresStore_AllBucketsIsAnEmptyList(t *testing.T) {
 	platform := pgstore.New(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	seedUser(t, ctx, platform, "s3-dev")
 	store := s3keys.NewPostgresStore(platform.DB())
 	key := &s3keys.Key{ID: "s3k_all", ProjectID: "proj-a", Name: "all", AccessKeyID: "EXS3CCCCCCCCCCCCCCCC",
@@ -92,7 +93,7 @@ func TestPostgresStore_AllBucketsIsAnEmptyList(t *testing.T) {
 
 func TestPostgresStore_LimitHoldsUnderConcurrentCreates(t *testing.T) {
 	platform := pgstore.New(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	seedUser(t, ctx, platform, "s3-dev")
 	store := s3keys.NewPostgresStore(platform.DB())
 	const limit = 3
@@ -128,7 +129,7 @@ func TestPostgresStore_LimitHoldsUnderConcurrentCreates(t *testing.T) {
 
 func TestPostgresStore_DeletingTheCreatorRemovesTheirKeys(t *testing.T) {
 	platform := pgstore.New(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	seedUser(t, ctx, platform, "s3-gone")
 	store := s3keys.NewPostgresStore(platform.DB())
 	key := &s3keys.Key{ID: "s3k_gone", ProjectID: "proj-a", Name: "k", AccessKeyID: "EXS3EEEEEEEEEEEEEEEE",

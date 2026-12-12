@@ -3,7 +3,6 @@
 package postgres
 
 import (
-	"context"
 	"errors"
 	"sync"
 	"testing"
@@ -16,12 +15,12 @@ import (
 // EXC-555: two owners demoting each other at once leave exactly one owner.
 func TestConcurrentOwnerDemotionsKeepAnOwner(t *testing.T) {
 	store, alice := setupOrgTest(t)
-	ctx := context.Background()
+	ctx := uncheckedCtx()
 	if err := store.CreateOrgWithOwner(ctx, ownedOrg("org-a", "org-a", alice, domain.Free), 0); err != nil {
 		t.Fatalf("create: %v", err)
 	}
 	addInvitee(t, store, "bob")
-	if err := store.AddOrgMember(ctx, &domain.OrgMember{OrgID: "org-a", UserID: "bob", Role: domain.OrgRoleOwner}); err != nil {
+	if err := store.AddOrgMember(ctx, &domain.OrgMember{OrgID: "org-a", UserID: "bob", Role: domain.OrgRoleOwner, AddedBy: "bob"}); err != nil {
 		t.Fatalf("second owner: %v", err)
 	}
 
@@ -54,13 +53,13 @@ func TestConcurrentOwnerDemotionsKeepAnOwner(t *testing.T) {
 // EXC-444: an owner's membership is changed only by an owner.
 func TestChangeOrgMemberRefusesANonOwnerActingOnAnOwner(t *testing.T) {
 	store, alice := setupOrgTest(t)
-	ctx := context.Background()
+	ctx := uncheckedCtx()
 	if err := store.CreateOrgWithOwner(ctx, ownedOrg("org-a", "org-a", alice, domain.Free), 0); err != nil {
 		t.Fatalf("create: %v", err)
 	}
 	for id, role := range map[string]string{"bob": domain.OrgRoleOwner, "carol": domain.OrgRoleAdmin} {
 		addInvitee(t, store, id)
-		if err := store.AddOrgMember(ctx, &domain.OrgMember{OrgID: "org-a", UserID: id, Role: role}); err != nil {
+		if err := store.AddOrgMember(ctx, &domain.OrgMember{OrgID: "org-a", UserID: id, Role: role, AddedBy: id}); err != nil {
 			t.Fatalf("add %s: %v", id, err)
 		}
 	}
@@ -91,13 +90,13 @@ func TestChangeOrgMemberRefusesANonOwnerActingOnAnOwner(t *testing.T) {
 // read under the same row locks the demotion holds.
 func TestOwnerBeingDemotedWaitsAndIsThenRefusedOnAnotherOwner(t *testing.T) {
 	store, alice := setupOrgTest(t)
-	ctx := context.Background()
+	ctx := uncheckedCtx()
 	if err := store.CreateOrgWithOwner(ctx, ownedOrg("org-a", "org-a", alice, domain.Free), 0); err != nil {
 		t.Fatalf("create: %v", err)
 	}
 	for _, id := range []string{"bob", "carol"} {
 		addInvitee(t, store, id)
-		if err := store.AddOrgMember(ctx, &domain.OrgMember{OrgID: "org-a", UserID: id, Role: domain.OrgRoleOwner}); err != nil {
+		if err := store.AddOrgMember(ctx, &domain.OrgMember{OrgID: "org-a", UserID: id, Role: domain.OrgRoleOwner, AddedBy: id}); err != nil {
 			t.Fatalf("add %s: %v", id, err)
 		}
 	}
@@ -134,7 +133,7 @@ func waitForALockWaiter(t *testing.T, store *Store, done <-chan error) {
 	deadline := time.Now().Add(20 * time.Second)
 	for time.Now().Before(deadline) {
 		var waiting int
-		if err := store.db.QueryRowContext(context.Background(), `SELECT count(*) FROM pg_locks WHERE NOT granted`).Scan(&waiting); err != nil {
+		if err := store.db.QueryRowContext(uncheckedCtx(), `SELECT count(*) FROM pg_locks WHERE NOT granted`).Scan(&waiting); err != nil {
 			t.Fatal(err)
 		}
 		if waiting > 0 {
@@ -151,7 +150,7 @@ func waitForALockWaiter(t *testing.T, store *Store, done <-chan error) {
 
 func TestOrgMemberChangesNameAMissingMember(t *testing.T) {
 	store, alice := setupOrgTest(t)
-	ctx := context.Background()
+	ctx := uncheckedCtx()
 	if err := store.CreateOrgWithOwner(ctx, ownedOrg("org-a", "org-a", alice, domain.Free), 0); err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -168,14 +167,14 @@ func TestOrgMemberChangesNameAMissingMember(t *testing.T) {
 
 func TestAddProjectMemberReportsDuplicatesAndUnknownUsers(t *testing.T) {
 	store, alice := setupOrgTest(t)
-	ctx := context.Background()
+	ctx := uncheckedCtx()
 	if err := store.CreateOrgWithOwner(ctx, ownedOrg("org-a", "org-a", alice, domain.Free), 0); err != nil {
 		t.Fatalf("create: %v", err)
 	}
 	if err := store.Create(instanceRow("p1", "org-a")); err != nil {
 		t.Fatalf("create project: %v", err)
 	}
-	member := &domain.ProjectMember{ProjectID: "p1", OrgID: "org-a", UserID: alice, Role: domain.ProjectRoleViewer}
+	member := &domain.ProjectMember{ProjectID: "p1", OrgID: "org-a", UserID: alice, Role: domain.ProjectRoleViewer, AddedBy: alice}
 	if err := store.AddProjectMember(ctx, member); err != nil {
 		t.Fatalf("first: %v", err)
 	}

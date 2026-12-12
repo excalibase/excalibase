@@ -8,13 +8,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/testutil"
 )
 
 func totalsByFamily(t *testing.T, store *Store, projectID string) map[string]domain.RequestTotalsRow {
 	t.Helper()
-	rows, err := store.RequestTotals(context.Background(), projectID)
+	rows, err := store.RequestTotals(credgen.Unchecked(context.Background()), projectID)
 	if err != nil {
 		t.Fatalf("RequestTotals: %v", err)
 	}
@@ -31,7 +32,7 @@ func totalsByFamily(t *testing.T, store *Store, projectID string) map[string]dom
 // EXC-657: running totals only grow, so they export as counters.
 func TestRequestTotals_AddAcrossSamples(t *testing.T) {
 	store := testStore(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	first := time.Date(2026, 10, 25, 10, 0, 0, 0, time.UTC)
 	if err := store.AddRequestTotals(ctx, []domain.RequestMetricsRow{
 		{ProjectID: "p1", Timestamp: first, Family: "graphql", Requests: 10, ClientErrors: 2, ServerErrors: 1,
@@ -72,7 +73,7 @@ func TestRequestTotals_AddAcrossSamples(t *testing.T) {
 
 func TestRequestTotals_BucketsOfDifferentLengthsStillAdd(t *testing.T) {
 	store := testStore(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	at := time.Date(2026, 10, 25, 10, 0, 0, 0, time.UTC)
 	if err := store.AddRequestTotals(ctx, []domain.RequestMetricsRow{{ProjectID: "p1", Timestamp: at, Family: "auth", Requests: 1}}); err != nil {
 		t.Fatalf("AddRequestTotals: %v", err)
@@ -88,7 +89,7 @@ func TestRequestTotals_BucketsOfDifferentLengthsStillAdd(t *testing.T) {
 
 func TestRequestTotals_AnotherBucketLayoutRestartsTheHistogram(t *testing.T) {
 	store := testStore(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	at := time.Date(2026, 10, 25, 10, 0, 0, 0, time.UTC)
 	for _, buckets := range [][]int64{{1, 2, 3}, {5, 0, 0, 0}} {
 		if err := store.AddRequestTotals(ctx, []domain.RequestMetricsRow{{ProjectID: "p1", Timestamp: at, Family: "rest", Requests: 1, LatencyBuckets: buckets}}); err != nil {
@@ -102,7 +103,7 @@ func TestRequestTotals_AnotherBucketLayoutRestartsTheHistogram(t *testing.T) {
 
 func TestRequestTotals_PruneDropsIdleTotals(t *testing.T) {
 	store := testStore(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	at := time.Date(2026, 10, 25, 10, 0, 0, 0, time.UTC)
 	if err := store.AddRequestTotals(ctx, []domain.RequestMetricsRow{
 		{ProjectID: "p1", Timestamp: at.Add(-8 * 24 * time.Hour), Family: "rest", Requests: 1},
@@ -121,7 +122,7 @@ func TestRequestTotals_PruneDropsIdleTotals(t *testing.T) {
 
 func TestListTokensByProject_OnlyThatProjectsBoundTokens(t *testing.T) {
 	store := testStore(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	for _, id := range []string{"u1", "u2"} {
 		if err := store.CreateUser(ctx, &domain.User{ID: id, Username: id, Email: id + "@e.com",
 			PasswordHash: testutil.FixturePasswordHash(), Role: "user", Active: true}); err != nil {

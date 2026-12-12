@@ -209,7 +209,7 @@ func (h *StudioOAuthHandler) askSecondStep(w http.ResponseWriter, r *http.Reques
 	if h.auth.studioMFA == nil {
 		return false
 	}
-	_, required, err := h.auth.studioMFA.Challenge(r.Context(), w, user.ID)
+	_, required, err := h.auth.studioMFA.Challenge(auth.Stamp(r.Context(), user), w, user.ID)
 	if err != nil {
 		log.Printf("ERROR: studio sign-in second step for %s: %v", user.ID, err)
 		h.refuse(w, r, origin, reasonFailed)
@@ -351,7 +351,7 @@ func (h *StudioOAuthHandler) linkExisting(ctx context.Context, user *domain.User
 			return nil, false, err
 		}
 	}
-	if err := h.identities.LinkStudioIdentity(ctx, identity.Provider, identity.Subject, user.ID, identity.Email); err != nil {
+	if err := h.identities.LinkStudioIdentity(auth.Stamp(ctx, user), identity.Provider, identity.Subject, user.ID, identity.Email); err != nil {
 		return nil, false, err
 	}
 	if user.EmailVerifiedAt == nil {
@@ -418,7 +418,7 @@ func (h *StudioOAuthHandler) createFromIdentity(ctx context.Context, identity st
 	if err := h.auth.userStore.CreateUser(ctx, user); err != nil {
 		return nil, false, err
 	}
-	if err := h.identities.LinkStudioIdentity(ctx, identity.Provider, identity.Subject, user.ID, identity.Email); err != nil {
+	if err := h.identities.LinkStudioIdentity(auth.Stamp(ctx, user), identity.Provider, identity.Subject, user.ID, identity.Email); err != nil {
 		_ = h.auth.userStore.DeleteUser(ctx, user.ID)
 		return nil, false, err
 	}

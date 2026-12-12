@@ -3,7 +3,6 @@
 package postgres
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -182,7 +181,7 @@ func TestDenyOnAccountableOrLastOwnerIsRefused(t *testing.T) {
 
 func TestEveryOrgKeepsARowOneOwner(t *testing.T) {
 	store, _ := setupOrgTest(t)
-	ctx := context.Background()
+	ctx := uncheckedCtx()
 	addInvitee(t, store, "u-acc")
 	denier := ""
 	for round := range 20 {
@@ -191,7 +190,7 @@ func TestEveryOrgKeepsARowOneOwner(t *testing.T) {
 		addInvitee(t, store, second)
 		seedOrgWithOwner(t, store, orgID, first)
 		mustExec(t, store, `UPDATE orgs SET owner_id = 'u-acc' WHERE id = $1`, orgID)
-		if err := store.AddOrgMember(ctx, &domain.OrgMember{OrgID: orgID, UserID: second, Role: domain.OrgRoleOwner}); err != nil {
+		if err := store.AddOrgMember(ctx, &domain.OrgMember{OrgID: orgID, UserID: second, Role: domain.OrgRoleOwner, AddedBy: second}); err != nil {
 			t.Fatal(err)
 		}
 		created, err := store.CreatePolicy(ctx, storage.PolicyDraft{OrgID: orgID, Name: "denier", Document: []byte(denyDocument), CreatedBy: first})

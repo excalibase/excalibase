@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
+	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/email"
 	"github.com/excalibase/provisioning-poc/internal/testutil"
@@ -69,7 +70,7 @@ func TestEmailTokens_VerifyFlow(t *testing.T) {
 
 	user := &domain.User{ID: "user-verify", Username: testutil.FixturePassword("vuser"), Email: "v@example.com",
 		PasswordHash: testutil.FixturePasswordHash(), Role: "user", Active: true}
-	if err := store.CreateUser(context.Background(), user); err != nil {
+	if err := store.CreateUser(credgen.Unchecked(context.Background()), user); err != nil {
 		t.Fatalf("CreateUser: %v", err)
 	}
 
@@ -99,7 +100,7 @@ func TestEmailTokens_VerifyFlow(t *testing.T) {
 	if resp["status"] != "verified" || resp["userId"] != user.ID {
 		t.Errorf("unexpected confirm response: %+v", resp)
 	}
-	if stored, _ := store.FindUserByID(context.Background(), user.ID); stored == nil || stored.EmailVerifiedAt == nil {
+	if stored, _ := store.FindUserByID(credgen.Unchecked(context.Background()), user.ID); stored == nil || stored.EmailVerifiedAt == nil {
 		t.Error("confirming the link did not verify the account")
 	}
 
@@ -123,7 +124,7 @@ func TestEmailTokens_ResetFlow(t *testing.T) {
 	// Seed a user with a known password.
 	origHash := testutil.FixtureVerifiableHash(testutil.FixturePassword("old"))
 	user := &domain.User{ID: "user-reset", Username: testutil.FixturePassword("ruser"), Email: "r@example.com", PasswordHash: origHash, Role: "user", Active: true}
-	if err := store.CreateUser(context.Background(), user); err != nil {
+	if err := store.CreateUser(credgen.Unchecked(context.Background()), user); err != nil {
 		t.Fatalf("CreateUser: %v", err)
 	}
 
@@ -155,7 +156,7 @@ func TestEmailTokens_ResetFlow(t *testing.T) {
 	}
 
 	// The stored password hash should now verify the new password.
-	updated, _ := store.FindUserByID(context.Background(), user.ID)
+	updated, _ := store.FindUserByID(credgen.Unchecked(context.Background()), user.ID)
 	if updated == nil || !auth.CheckPassword("Brand-new-pass9", updated.PasswordHash) {
 		t.Errorf("password not updated to new value")
 	}
@@ -176,7 +177,7 @@ func TestEmailTokens_ResetIgnoresAddressCaseAndNamesTheUsername(t *testing.T) {
 	h.SetSessionStore(store)
 	user := &domain.User{ID: "user-fold", Username: "dev-3fa9c1", Email: "Dev@Fold.example.com",
 		PasswordHash: testutil.FixturePasswordHash(), Role: "user", Active: true}
-	if err := store.CreateUser(context.Background(), user); err != nil {
+	if err := store.CreateUser(credgen.Unchecked(context.Background()), user); err != nil {
 		t.Fatalf("CreateUser: %v", err)
 	}
 
@@ -214,7 +215,7 @@ func TestEmailTokens_ResendVerifyIgnoresAddressCase(t *testing.T) {
 	h.runInBackground = func(f func()) { f() }
 	user := &domain.User{ID: "user-resend-fold", Username: "resend-fold", Email: "Pat@Fold.example.com",
 		PasswordHash: testutil.FixturePasswordHash(), Role: "user", Active: true}
-	if err := store.CreateUser(context.Background(), user); err != nil {
+	if err := store.CreateUser(credgen.Unchecked(context.Background()), user); err != nil {
 		t.Fatalf("CreateUser: %v", err)
 	}
 	w := httptest.NewRecorder()
@@ -252,17 +253,17 @@ func TestEmailTokens_ResetLinkIsClaimedOnce(t *testing.T) {
 	h.runInBackground = func(f func()) { f() }
 	user := &domain.User{ID: "user-claim", Username: testutil.FixturePassword("cuser"), Email: "c@example.com",
 		PasswordHash: testutil.FixturePasswordHash(), Role: "user", Active: true}
-	if err := store.CreateUser(context.Background(), user); err != nil {
+	if err := store.CreateUser(credgen.Unchecked(context.Background()), user); err != nil {
 		t.Fatalf("CreateUser: %v", err)
 	}
 	h.SendReset(httptest.NewRecorder(), httptest.NewRequest("POST", "/reset/send", strings.NewReader(`{"email":"c@example.com"}`)))
 	hash := hashToken(tokenFromURL(sender.message().HTMLBody))
 
-	ok, err := h.claimReset(context.Background(), hash)
+	ok, err := h.claimReset(credgen.Unchecked(context.Background()), hash)
 	if err != nil || !ok {
 		t.Fatalf("first claim: ok=%v err=%v", ok, err)
 	}
-	if ok, err := h.claimReset(context.Background(), hash); ok || err != nil {
+	if ok, err := h.claimReset(credgen.Unchecked(context.Background()), hash); ok || err != nil {
 		t.Fatalf("second claim: ok=%v err=%v, want a plain refusal", ok, err)
 	}
 }
@@ -281,7 +282,7 @@ func TestEmailTokens_ResetVoidsTheAccountsOtherLinks(t *testing.T) {
 	other := &domain.User{ID: "user-keep", Username: testutil.FixturePassword("kduser"), Email: "keep@example.com",
 		PasswordHash: testutil.FixturePasswordHash(), Role: "user", Active: true}
 	for _, u := range []*domain.User{user, other} {
-		if err := store.CreateUser(context.Background(), u); err != nil {
+		if err := store.CreateUser(credgen.Unchecked(context.Background()), u); err != nil {
 			t.Fatalf("CreateUser: %v", err)
 		}
 	}
@@ -319,7 +320,7 @@ func TestEmailTokens_ResetSendAnswersAlikeForEveryAddress(t *testing.T) {
 	h.runInBackground = func(f func()) { f() }
 	user := &domain.User{ID: "user-alike", Username: testutil.FixturePassword("auser"), Email: "a@example.com",
 		PasswordHash: testutil.FixturePasswordHash(), Role: "user", Active: true}
-	if err := store.CreateUser(context.Background(), user); err != nil {
+	if err := store.CreateUser(credgen.Unchecked(context.Background()), user); err != nil {
 		t.Fatalf("CreateUser: %v", err)
 	}
 	send := func(address string) (int, string) {
@@ -346,7 +347,7 @@ func TestEmailTokens_ResetSendHidesAProviderFailure(t *testing.T) {
 	h.runInBackground = func(f func()) { f() }
 	user := &domain.User{ID: "user-down", Username: testutil.FixturePassword("duser"), Email: "d@example.com",
 		PasswordHash: testutil.FixturePasswordHash(), Role: "user", Active: true}
-	if err := store.CreateUser(context.Background(), user); err != nil {
+	if err := store.CreateUser(credgen.Unchecked(context.Background()), user); err != nil {
 		t.Fatalf("CreateUser: %v", err)
 	}
 	w := httptest.NewRecorder()
@@ -362,7 +363,7 @@ func seedToken(t *testing.T, store interface {
 	t.Helper()
 	now := time.Now()
 	later := now.Add(time.Hour)
-	if err := store.CreateToken(context.Background(), &domain.AccessToken{
+	if err := store.CreateToken(credgen.Unchecked(context.Background()), &domain.AccessToken{
 		TokenHash: hash, TokenPrefix: hash[:8], UserID: userID, Name: scopes,
 		Scopes: scopes, CreatedAt: &now, ExpiresAt: &later,
 	}); err != nil {
@@ -385,7 +386,7 @@ func TestEmailTokens_ResetEndsEverySessionAndRevokesEveryAccessToken(t *testing.
 	other := &domain.User{ID: "user-other", Username: testutil.FixturePassword("other"), Email: "other@example.com",
 		PasswordHash: testutil.FixturePasswordHash(), Role: "user", Active: true}
 	for _, u := range []*domain.User{victim, other} {
-		if err := store.CreateUser(context.Background(), u); err != nil {
+		if err := store.CreateUser(credgen.Unchecked(context.Background()), u); err != nil {
 			t.Fatalf("CreateUser: %v", err)
 		}
 	}
@@ -416,12 +417,12 @@ func TestEmailTokens_ResetEndsEverySessionAndRevokesEveryAccessToken(t *testing.
 	}
 
 	for _, hash := range []string{"hash-victim-session-a", "hash-victim-session-b", "hash-victim-ci-token", "hash-victim-legacy-token"} {
-		if tok, _ := store.FindByTokenHash(context.Background(), hash); tok != nil {
+		if tok, _ := store.FindByTokenHash(credgen.Unchecked(context.Background()), hash); tok != nil {
 			t.Errorf("token %s survived the reset", hash)
 		}
 	}
 	for _, hash := range []string{"hash-other-session-1", "hash-other-ci-token"} {
-		if tok, _ := store.FindByTokenHash(context.Background(), hash); tok == nil {
+		if tok, _ := store.FindByTokenHash(credgen.Unchecked(context.Background()), hash); tok == nil {
 			t.Errorf("another account's token %s was revoked", hash)
 		}
 	}
@@ -436,7 +437,7 @@ func TestEmailTokens_ResetRefusesWithoutASessionStore(t *testing.T) {
 	h.runInBackground = func(f func()) { f() }
 	user := &domain.User{ID: "user-nostore", Username: testutil.FixturePassword("nostore"), Email: "n@example.com",
 		PasswordHash: testutil.FixturePasswordHash(), Role: "user", Active: true}
-	if err := store.CreateUser(context.Background(), user); err != nil {
+	if err := store.CreateUser(credgen.Unchecked(context.Background()), user); err != nil {
 		t.Fatalf("CreateUser: %v", err)
 	}
 	h.SendReset(httptest.NewRecorder(), httptest.NewRequest("POST", "/reset/send", strings.NewReader(`{"email":"n@example.com"}`)))
@@ -446,7 +447,7 @@ func TestEmailTokens_ResetRefusesWithoutASessionStore(t *testing.T) {
 	if w.Code != http.StatusInternalServerError {
 		t.Fatalf("got %d, want 500", w.Code)
 	}
-	if updated, _ := store.FindUserByID(context.Background(), user.ID); updated.PasswordHash != user.PasswordHash {
+	if updated, _ := store.FindUserByID(credgen.Unchecked(context.Background()), user.ID); updated.PasswordHash != user.PasswordHash {
 		t.Error("the password changed although sessions could not be ended")
 	}
 }
@@ -484,7 +485,7 @@ func TestEmailTokens_ResetReportsSessionsThatCouldNotBeEnded(t *testing.T) {
 			h.runInBackground = func(f func()) { f() }
 			user := &domain.User{ID: "user-stuck", Username: testutil.FixturePassword("stuck"), Email: "s@example.com",
 				PasswordHash: testutil.FixturePasswordHash(), Role: "user", Active: true}
-			if err := store.CreateUser(context.Background(), user); err != nil {
+			if err := store.CreateUser(credgen.Unchecked(context.Background()), user); err != nil {
 				t.Fatalf("CreateUser: %v", err)
 			}
 			seedToken(t, store, user.ID, "hash-stuck-session", "session")
@@ -527,7 +528,7 @@ func resetWithTokens(t *testing.T, failOn string) (*httptest.ResponseRecorder, [
 	h.runInBackground = func(f func()) { f() }
 	user := &domain.User{ID: "user-order", Username: testutil.FixturePassword("order"), Email: "o@example.com",
 		PasswordHash: testutil.FixturePasswordHash(), Role: "user", Active: true}
-	if err := store.CreateUser(context.Background(), user); err != nil {
+	if err := store.CreateUser(credgen.Unchecked(context.Background()), user); err != nil {
 		t.Fatalf("CreateUser: %v", err)
 	}
 	seedToken(t, store, user.ID, "hash-order-ci-token", "read")
@@ -578,7 +579,7 @@ func TestEmailTokens_ResetThatCannotSaveThePasswordSaysTryAgain(t *testing.T) {
 	h.runInBackground = func(f func()) { f() }
 	user := &domain.User{ID: "user-stall", Username: testutil.FixturePassword("stall"), Email: "stall@example.com",
 		PasswordHash: testutil.FixturePasswordHash(), Role: "user", Active: true}
-	if err := store.CreateUser(context.Background(), user); err != nil {
+	if err := store.CreateUser(credgen.Unchecked(context.Background()), user); err != nil {
 		t.Fatalf("CreateUser: %v", err)
 	}
 
@@ -607,7 +608,7 @@ func TestEmailTokens_ResetRefusedForLoadKeepsTheLink(t *testing.T) {
 	h.runInBackground = func(f func()) { f() }
 	user := &domain.User{ID: "user-busy", Username: testutil.FixturePassword("busy"), Email: "b@example.com",
 		PasswordHash: testutil.FixturePasswordHash(), Role: "user", Active: true}
-	if err := store.CreateUser(context.Background(), user); err != nil {
+	if err := store.CreateUser(credgen.Unchecked(context.Background()), user); err != nil {
 		t.Fatalf("CreateUser: %v", err)
 	}
 	h.SendReset(httptest.NewRecorder(), httptest.NewRequest("POST", "/reset/send", strings.NewReader(`{"email":"b@example.com"}`)))
