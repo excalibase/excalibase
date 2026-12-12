@@ -64,11 +64,12 @@ func (c *Client) RoutePublicDBServiceToWaker(ctx context.Context, namespace, ser
 }
 
 // RoutePublicDBServiceToDatabase puts the CNPG selector back, then drops the
-// waker's slice. A Service already routed to the database is left as it is.
+// waker's slice. A Service already routed to the database is left as it is,
+// and one already gone leaves only the slice to drop.
 func (c *Client) RoutePublicDBServiceToDatabase(ctx context.Context, namespace, service, readWriteService string) error {
 	services := c.clientset.CoreV1().Services(namespace)
 	svc, err := services.Get(ctx, service, metav1.GetOptions{})
-	if err != nil {
+	if err != nil && !apierrors.IsNotFound(err) {
 		return fmt.Errorf("route %s to the database: %w", service, err)
 	}
 	if _, routed := svc.Annotations[WakerRoutedAnnotation]; routed {

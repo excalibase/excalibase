@@ -132,3 +132,15 @@ func TestPublicDBServiceRoute_ReadsThePortAndTheWaker(t *testing.T) {
 		t.Fatalf("to the waker: %+v, %v", route, err)
 	}
 }
+
+// A Service already gone (its project deleted) leaves only the waker's endpoint to drop.
+func TestRouteToDatabase_AServiceAlreadyGoneIsNotAnError(t *testing.T) {
+	c := routedToWaker(t)
+	_ = c.clientset.CoreV1().Services(dbEndpointNS).Delete(context.Background(), dbEndpointSvcName, metav1.DeleteOptions{})
+	if err := c.RoutePublicDBServiceToDatabase(context.Background(), dbEndpointNS, dbEndpointSvcName, dbEndpointRWName); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := storedWakerSlice(t, c); !apierrors.IsNotFound(err) {
+		t.Fatalf("the waker's endpoint stayed: %v", err)
+	}
+}

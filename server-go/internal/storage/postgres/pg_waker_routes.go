@@ -23,6 +23,9 @@ ON CONFLICT (project_id) DO UPDATE SET node = EXCLUDED.node, port = EXCLUDED.por
 const wakerRoutesOnSQL = `SELECT project_id, node, port, namespace, cluster, service, waker_address, listening_at, state, database_address, state_at
 FROM serverless_waker_routes WHERE node = $1 ORDER BY port`
 
+const wakerRoutesSQL = `SELECT project_id, node, port, namespace, cluster, service, waker_address, listening_at, state, database_address, state_at
+FROM serverless_waker_routes ORDER BY project_id`
+
 const wakerRouteAtSQL = `SELECT project_id, node, port, namespace, cluster, service, waker_address, listening_at, state, database_address, state_at
 FROM serverless_waker_routes WHERE node = $1 AND port = $2`
 
@@ -79,9 +82,18 @@ func (s *Store) markWakerRoute(ctx context.Context, statement string, args ...an
 	return nil
 }
 
+// WakerRoutes lists every route.
+func (s *Store) WakerRoutes(ctx context.Context) ([]storage.WakerRoute, error) {
+	return s.listWakerRoutes(ctx, wakerRoutesSQL)
+}
+
 // WakerRoutesOn lists one server's routes.
 func (s *Store) WakerRoutesOn(ctx context.Context, node string) ([]storage.WakerRoute, error) {
-	rows, err := s.db.QueryContext(ctx, wakerRoutesOnSQL, node)
+	return s.listWakerRoutes(ctx, wakerRoutesOnSQL, node)
+}
+
+func (s *Store) listWakerRoutes(ctx context.Context, query string, args ...any) ([]storage.WakerRoute, error) {
+	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list waker routes: %w", err)
 	}

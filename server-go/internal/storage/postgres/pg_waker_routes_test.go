@@ -124,3 +124,14 @@ func TestWakerRoutes_StepThroughSleepAndWake(t *testing.T) {
 		t.Fatalf("a missing route: %v", err)
 	}
 }
+
+func TestWakerRoutes_ListsEveryServersRoutes(t *testing.T) {
+	store := testStore(t)
+	ctx := context.Background()
+	_ = store.PutWakerRoute(ctx, wakerRoute("a", "node-1", 30001))
+	_ = store.PutWakerRoute(ctx, wakerRoute("b", "node-2", 30002))
+	routes, err := store.WakerRoutes(ctx)
+	if err != nil || len(routes) != 2 || routes[0].ProjectID != "a" || routes[1].ProjectID != "b" {
+		t.Fatalf("routes %+v, %v", routes, err)
+	}
+}

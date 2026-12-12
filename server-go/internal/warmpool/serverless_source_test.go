@@ -34,16 +34,21 @@ func TestKubeServerless_ListsAwakeAndAsleepServerlessDatabasesWithAPublicPort(t 
 		"ns-a/a-postgres": sourceCluster("a", true, nil),
 		"ns-b/b-postgres": sourceCluster("b", true, asleepAnnotations("b")),
 		"ns-c/c-postgres": sourceCluster("c", false, nil),
-		"ns-d/d-postgres": sourceCluster("d", true, nil),
+		"ns-e/e-postgres": sourceCluster("e", true, nil),
 	}
 	services := publicServices{
 		"ns-a/a-postgres-public": {Exists: true, Port: 30001},
 		"ns-b/b-postgres-public": {Exists: true, Port: 30002, WakerNode: "node-1"},
 		"ns-c/c-postgres-public": {Exists: true, Port: 30003},
 	}
-	dbs, err := newServerlessSource(t, clusters, services, project("a"), project("b"), project("c"), project("d")).Serverless(context.Background())
+	list, err := newServerlessSource(t, clusters, services, project("a"), project("b"), project("c"), project("d"), project("e")).Serverless(context.Background())
 	if err != nil {
 		t.Fatal(err)
+	}
+	dbs := list.DBs
+	// d's Cluster cannot be read: skipped, not dropped. e has no public port: neither.
+	if len(list.Skipped) != 1 || !list.Skipped["d"] {
+		t.Fatalf("skipped %v", list.Skipped)
 	}
 	if len(dbs) != 2 {
 		t.Fatalf("dbs %+v", dbs)
@@ -63,9 +68,9 @@ func TestKubeServerless_LeavesOutWhatCannotBeRead(t *testing.T) {
 	_ = unstructured.SetNestedField(twoInstances.Object, int64(2), "spec", "instances")
 	clusters := clusterMap{"ns-b/b-postgres": twoInstances}
 	services := publicServices{"ns-a/a-postgres-public": {Exists: true, Port: 30001}, "ns-b/b-postgres-public": {Exists: true, Port: 30002}}
-	dbs, err := newServerlessSource(t, clusters, services, project("a"), project("b")).Serverless(context.Background())
-	if err != nil || len(dbs) != 0 {
-		t.Fatalf("dbs %+v, %v", dbs, err)
+	list, err := newServerlessSource(t, clusters, services, project("a"), project("b")).Serverless(context.Background())
+	if err != nil || len(list.DBs) != 0 || !list.Skipped["a"] || !list.Skipped["b"] {
+		t.Fatalf("list %+v, %v", list, err)
 	}
 }
 

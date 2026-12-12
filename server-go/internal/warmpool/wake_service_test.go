@@ -36,6 +36,14 @@ func (m *memRoutes) PutWakerRoute(_ context.Context, route storage.WakerRoute) e
 	return nil
 }
 
+func (m *memRoutes) WakerRoutes(context.Context) ([]storage.WakerRoute, error) {
+	routes := make([]storage.WakerRoute, 0, len(m.routes))
+	for _, route := range m.routes {
+		routes = append(routes, route)
+	}
+	return routes, nil
+}
+
 func (m *memRoutes) WakerRouteAt(_ context.Context, node string, port int) (storage.WakerRoute, error) {
 	for _, route := range m.routes {
 		if route.Node == node && route.Port == port {

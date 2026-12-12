@@ -43,24 +43,25 @@ func NewKubeServerless(projects func(ctx context.Context) ([]ServerlessProject, 
 	return &KubeServerless{projects: projects, clusters: clusters, services: services}, nil
 }
 
-// Serverless lists them; one that cannot be read is logged and left out.
-func (k *KubeServerless) Serverless(ctx context.Context) ([]ServerlessDB, error) {
+// Serverless lists them; one that cannot be read is logged and named skipped.
+func (k *KubeServerless) Serverless(ctx context.Context) (ServerlessList, error) {
 	projects, err := k.projects(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("list active projects: %w", err)
+		return ServerlessList{}, fmt.Errorf("list active projects: %w", err)
 	}
-	var dbs []ServerlessDB
+	list := ServerlessList{Skipped: map[string]bool{}}
 	for _, project := range projects {
 		db, serverless, err := k.read(ctx, project)
 		if err != nil {
 			log.Printf("serverless sleep: skip %s: %v", logsafe.Value(project.ProjectID), err)
+			list.Skipped[project.ProjectID] = true
 			continue
 		}
 		if serverless {
-			dbs = append(dbs, db)
+			list.DBs = append(list.DBs, db)
 		}
 	}
-	return dbs, nil
+	return list, nil
 }
 
 func (k *KubeServerless) read(ctx context.Context, project ServerlessProject) (ServerlessDB, bool, error) {

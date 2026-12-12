@@ -9,9 +9,14 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
-type fixedServerless []ServerlessDB
+type fixedServerless struct {
+	dbs     []ServerlessDB
+	skipped map[string]bool
+}
 
-func (f fixedServerless) Serverless(context.Context) ([]ServerlessDB, error) { return f, nil }
+func (f *fixedServerless) Serverless(context.Context) (ServerlessList, error) {
+	return ServerlessList{DBs: f.dbs, Skipped: f.skipped}, nil
+}
 
 // scriptedActivity answers each database's samples in turn; a sample with
 // Tuples < 0 is unreadable.
@@ -112,7 +117,7 @@ func newSleepFixture(t *testing.T, dbs ...ServerlessDB) *sleepFixture {
 	}
 	f.pool = &sleepRecorder{clusters: clusters}
 	loop, err := NewSleepLoop(SleepLoopConfig{
-		Source: fixedServerless(dbs), Activity: f.activity, Tracker: NewIdleTracker(), Pool: f.pool,
+		Source: &fixedServerless{dbs: dbs}, Activity: f.activity, Tracker: NewIdleTracker(), Pool: f.pool,
 		Routes: f.routes, Public: f.public, Clusters: clusters, Disks: fixedDiskNode("node-1"), Leader: fixedLeader{leading: true},
 		IdleAfter: 30 * time.Minute, ListenWait: 50 * time.Millisecond, ListenPoll: time.Millisecond,
 		Now: func() time.Time { return f.clock },
@@ -360,5 +365,31 @@ func TestSleepLoop_RoutesAfreshAnAsleepDatabaseWhoseRouteSaysAwake(t *testing.T)
 	f.pass(0)
 	if got := f.routes.routes["a"]; got.State != storage.WakerRouteAsleep || got.DatabaseAddress != "" {
 		t.Fatalf("route %+v", got)
+	}
+}
+
+// A route whose project is no longer a serverless database of an ACTIVE
+// project (deleted, paused, made always-on) is dropped and its port given back.
+func TestSleepLoop_DropsTheRouteOfADatabaseNoLongerListed(t *testing.T) {
+	f := newSleepFixture(t)
+	f.routes.routes["gone"] = asleepRoute("gone", 30005)
+	f.public.toWaker["ns-gone/gone-postgres-public"] = "node-1@10.42.0.17"
+	if report := f.pass(0); len(report.Failed) != 0 {
+		t.Fatalf("report %+v", report)
+	}
+	if _, routed := f.routes.routes["gone"]; routed || len(f.public.toWaker) != 0 {
+		t.Fatalf("routes %+v, public %+v", f.routes.routes, f.public)
+	}
+}
+
+// A database that could not be read this pass keeps its route: it may well be asleep.
+func TestSleepLoop_KeepsTheRouteOfADatabaseNotReadThisPass(t *testing.T) {
+	f := newSleepFixture(t)
+	f.loop.cfg.Source = &fixedServerless{skipped: map[string]bool{"a": true}}
+	f.routes.routes["a"] = asleepRoute("a", 30001)
+	f.public.toWaker["ns-a/a-postgres-public"] = "node-1@10.42.0.17"
+	f.pass(0)
+	if _, routed := f.routes.routes["a"]; !routed || len(f.public.toWaker) != 1 {
+		t.Fatalf("routes %+v, public %+v", f.routes.routes, f.public)
 	}
 }

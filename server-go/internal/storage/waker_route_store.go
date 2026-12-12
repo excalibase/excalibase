@@ -51,6 +51,8 @@ type WakerRouteStore interface {
 	// MarkWakerRouteAwake records that the database woke and answers at address;
 	// ErrNoWakerRoute when the project has no asleep or awake route.
 	MarkWakerRouteAwake(ctx context.Context, projectID, address string) error
+	// WakerRoutes lists every route.
+	WakerRoutes(ctx context.Context) ([]WakerRoute, error)
 	// WakerRoutesOn lists the routes of one server.
 	WakerRoutesOn(ctx context.Context, node string) ([]WakerRoute, error)
 	// MarkWakerListening records that the server's waker, at address, listens on ports.

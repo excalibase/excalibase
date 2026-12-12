@@ -22,9 +22,16 @@ type ServerlessDB struct {
 	WakerNode string
 }
 
+// ServerlessList is the serverless databases the sleep loop looks after, and
+// the projects that could not be read this pass.
+type ServerlessList struct {
+	DBs     []ServerlessDB
+	Skipped map[string]bool
+}
+
 // ServerlessSource lists the serverless databases the sleep loop looks after.
 type ServerlessSource interface {
-	Serverless(ctx context.Context) ([]ServerlessDB, error)
+	Serverless(ctx context.Context) (ServerlessList, error)
 }
 
 // ActivitySampler reads a database's activity.
@@ -40,6 +47,7 @@ type SleepActions interface {
 // SleepRoutes is the route table the sleep loop writes.
 type SleepRoutes interface {
 	PutWakerRoute(ctx context.Context, route storage.WakerRoute) error
+	WakerRoutes(ctx context.Context) ([]storage.WakerRoute, error)
 	WakerRouteOf(ctx context.Context, projectID string) (storage.WakerRoute, error)
 	MarkWakerRouteAsleep(ctx context.Context, projectID string) error
 	DeleteWakerRoute(ctx context.Context, projectID string) error
@@ -128,13 +136,16 @@ func (l *SleepLoop) Pass(ctx context.Context) SleepReport {
 		return report
 	}
 	report.Led = true
-	dbs, err := l.cfg.Source.Serverless(ctx)
+	list, err := l.cfg.Source.Serverless(ctx)
 	if err != nil {
 		report.Failed = append(report.Failed, err)
 		return report
 	}
+	if err := l.dropUnlisted(ctx, list); err != nil {
+		report.Failed = append(report.Failed, err)
+	}
 	awake := map[string]bool{}
-	for _, db := range dbs {
+	for _, db := range list.DBs {
 		if !db.Asleep {
 			awake[db.DB.ProjectID] = true
 		}
@@ -148,6 +159,34 @@ func (l *SleepLoop) Pass(ctx context.Context) SleepReport {
 	}
 	l.cfg.Tracker.Retain(awake)
 	return report
+}
+
+// dropUnlisted gives back the port of a route whose project is no longer a
+// listed serverless database (deleted, paused, made always-on) and drops the
+// route. A project not read this pass keeps its route.
+func (l *SleepLoop) dropUnlisted(ctx context.Context, list ServerlessList) error {
+	routes, err := l.cfg.Routes.WakerRoutes(ctx)
+	if err != nil {
+		return err
+	}
+	listed := map[string]bool{}
+	for _, db := range list.DBs {
+		listed[db.DB.ProjectID] = true
+	}
+	var errs []error
+	for _, route := range routes {
+		if listed[route.ProjectID] || list.Skipped[route.ProjectID] {
+			continue
+		}
+		err := l.cfg.Public.RoutePublicDBServiceToDatabase(ctx, route.Namespace, route.Service, readWriteService(route.Cluster))
+		if err == nil {
+			err = l.cfg.Routes.DeleteWakerRoute(ctx, route.ProjectID)
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: drop its route: %w", route.ProjectID, err))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 func (l *SleepLoop) look(ctx context.Context, db ServerlessDB) (bool, error) {
