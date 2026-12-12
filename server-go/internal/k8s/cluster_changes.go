@@ -123,6 +123,9 @@ func WithTierReady(cluster *unstructured.Unstructured, tier config.TierConfig, d
 	delete(spec, "affinity")
 	applyTierSizing(spec, tier, storageClass, ready)
 	holdRequiredRule(cluster, spec, tier.Instances)
+	// A plan change rolls the pods anyway, so a cluster made before the fast
+	// probes picks them up here at no extra restart.
+	applyFastWakeProbes(spec)
 	_ = unstructured.SetNestedField(spec, disk, "storage", "size")
 	params := postgresParameters(spec)
 	// The plan owns the upload interval: one that names none gets the operator's, not the last plan's.
