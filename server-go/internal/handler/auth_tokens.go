@@ -738,55 +738,6 @@ func (h *AuthHandler) ownedByService(ctx context.Context, tok *domain.AccessToke
 	return owner.IsService()
 }
 
-// decodeGrace reads an optional JSON body; an empty body means no grace.
-func decodeGrace(w http.ResponseWriter, r *http.Request) (time.Duration, bool) {
-	var req rotateTokenRequest
-	if r.Body != nil && r.ContentLength != 0 {
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			httpError(w, "invalid request body", http.StatusBadRequest)
-			return 0, false
-		}
-	}
-	if req.GraceSeconds < 0 || req.GraceSeconds > maxRotationGraceSeconds {
-		httpError(w, fmt.Sprintf("graceSeconds must be between 0 and %d", maxRotationGraceSeconds), http.StatusBadRequest)
-		return 0, false
-	}
-	return time.Duration(req.GraceSeconds) * time.Second, true
-}
-
-// retireNow ends a credential at once. An access key is marked revoked and its
-// row kept, for audit and last_used; a legacy token is deleted as before.
-func (h *AuthHandler) retireNow(ctx context.Context, tok *domain.AccessToken) error {
-	if keys := h.accessKeyStore(); tok.IsAccessKey() && keys != nil {
-		return keys.RevokeAccessKey(ctx, tok.KeyID, time.Now())
-	}
-	return h.tokenStore.DeleteToken(ctx, tok.TokenHash)
-}
-
-// retireToken deletes the old token, or shortens it to the grace window.
-// The window never extends an expiry that was already sooner.
-func (h *AuthHandler) retireToken(ctx context.Context, old *domain.AccessToken, grace time.Duration) (*time.Time, error) {
-	if grace == 0 {
-		return nil, h.retireNow(ctx, old)
-	}
-	until := time.Now().Add(grace)
-	if old.ExpiresAt != nil && old.ExpiresAt.Before(until) {
-		until = *old.ExpiresAt
-	}
-	return &until, h.tokenStore.UpdateTokenExpiry(ctx, old.TokenHash, &until)
-}
-
-// auditRotation records the rotation best-effort. Only display prefixes are
-// written — never a hash or raw secret.
-func (h *AuthHandler) auditRotation(r *http.Request, old, fresh *domain.AccessToken, grace time.Duration) {
-	h.auditToken(r, auditActionTokenRotate, old, map[string]interface{}{
-		"previousPrefix": old.TokenPrefix,
-		"newPrefix":      fresh.TokenPrefix,
-		"graceSeconds":   int(grace / time.Second),
-		"rotatedBy":      auth.GetUser(r.Context()).ID,
-	})
-}
-
 // auditToken records a token event best-effort against the token's owner,
 // keyed by its display prefix — never a hash or raw secret.
 func (h *AuthHandler) auditToken(r *http.Request, action string, tok *domain.AccessToken, details map[string]interface{}) {
