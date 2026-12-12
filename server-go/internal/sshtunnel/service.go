@@ -48,6 +48,9 @@ type Config struct {
 	MaxRecheck          int
 	// EdgeObserveTimeout bounds judging failed logins inside a report.
 	EdgeObserveTimeout time.Duration
+	// EdgeCountTimeout bounds the whole failed-login observation, count
+	// included, so a slow count cannot hold back the churn suspension.
+	EdgeCountTimeout time.Duration
 	// ChurnSuspension is how long a key a bastion reported for churn is
 	// refused, by every replica.
 	ChurnSuspension time.Duration
@@ -56,13 +59,15 @@ type Config struct {
 // defaultEdgeObserveTimeout leaves the report most of the bastion's 10 s send.
 const defaultEdgeObserveTimeout = 3 * time.Second
 
+const defaultEdgeCountTimeout = 3 * time.Second
+
 // defaultChurnSuspension is the plan's (EXC-966 section 3.7).
 const defaultChurnSuspension = 15 * time.Minute
 
 // DefaultConfig is the default tuning.
 func DefaultConfig() Config {
 	return Config{Limits: DefaultLimits(), PerUserInFlight: 8, TotalInFlight: 64, AuthEventsPerMinute: 10000, MaxRecheck: 4096,
-		EdgeObserveTimeout: defaultEdgeObserveTimeout, ChurnSuspension: defaultChurnSuspension}
+		EdgeObserveTimeout: defaultEdgeObserveTimeout, EdgeCountTimeout: defaultEdgeCountTimeout, ChurnSuspension: defaultChurnSuspension}
 }
 
 // Service answers the bastion. Nothing it decides is cached or shared between
@@ -90,6 +95,9 @@ func NewService(authorizer Authorizer, owners KeyOwners, counter ratelimit.Count
 	}
 	if cfg.EdgeObserveTimeout <= 0 {
 		cfg.EdgeObserveTimeout = defaultEdgeObserveTimeout
+	}
+	if cfg.EdgeCountTimeout <= 0 {
+		cfg.EdgeCountTimeout = defaultEdgeCountTimeout
 	}
 	if cfg.ChurnSuspension <= 0 {
 		cfg.ChurnSuspension = defaultChurnSuspension
