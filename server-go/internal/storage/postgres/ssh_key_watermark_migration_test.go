@@ -12,7 +12,7 @@ import (
 	"github.com/golang-migrate/migrate/v4"
 )
 
-const sshKeyWatermarkMigration = 190
+const sshKeyWatermarkMigration = 189
 
 const sshKeyWatermarkObjectsSQL = `SELECT (SELECT count(*) FROM information_schema.columns WHERE table_name = 'ssh_keys' AND column_name = 'change_xid')
 	+ (SELECT count(*) FROM pg_class WHERE relname = 'idx_ssh_keys_change_xid')
