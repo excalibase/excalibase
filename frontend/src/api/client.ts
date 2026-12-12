@@ -2,6 +2,7 @@ import axios from 'axios';
 import { API_BASE } from './base';
 import { clearVisits } from '../utils/visitStorage';
 import { clearSqlEditorState } from '../utils/sqlEditorStorage';
+import { SECOND_STEP_ENROLMENT_REQUIRED, useSecondStepGate } from '../stores/second-step-gate';
 
 // The httpOnly `__Host-excali_session` cookie set on /api/auth/login is Studio's only
 // credential; no script can read it. withCredentials lets the browser send it
@@ -22,6 +23,9 @@ api.interceptors.response.use(
   (error) => {
     // A user function's own 401, relayed by invoke, is its answer, not ours.
     const fromFunction = error.response?.headers?.['x-excalibase-function-response'] === '1';
+    if (error.response?.status === 403 && !fromFunction && error.response.data?.code === SECOND_STEP_ENROLMENT_REQUIRED) {
+      useSecondStepGate.getState().setRequired(true);
+    }
     if (error.response?.status === 401 && !fromFunction) {
       localStorage.removeItem('auth_user');
       clearVisits();

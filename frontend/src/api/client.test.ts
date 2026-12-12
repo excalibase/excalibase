@@ -77,4 +77,24 @@ describe('Studio API client', () => {
     await import('../stores/auth-store');
     expect(localStorage.getItem('auth_token')).toBeNull();
   });
+
+  // EXC-990: platform staff without two-step sign-in are held at enrolment; any refusal that says so turns the gate on.
+  test.each([
+    [{ code: 'mfa_enrollment_required' }, true],
+    [{ error: 'insufficient permissions' }, false],
+  ])('a 403 with %o sets the enrolment gate to %s', async (data, held) => {
+    const { api } = await import('./client');
+    const { useSecondStepGate } = await import('../stores/second-step-gate');
+    useSecondStepGate.getState().setRequired(false);
+    await api
+      .get('/orgs', {
+        adapter: async (config) =>
+          Promise.reject(Object.assign(new Error('403'), {
+            config,
+            response: { data, status: 403, statusText: '', headers: {}, config },
+          })),
+      })
+      .catch(() => undefined);
+    expect(useSecondStepGate.getState().required).toBe(held);
+  });
 });

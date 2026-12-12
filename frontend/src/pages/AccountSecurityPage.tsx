@@ -3,101 +3,12 @@ import { Link } from 'react-router-dom';
 import { ChevronLeft, Loader2, ShieldCheck } from 'lucide-react';
 import { Button } from '../components/Button';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
-import { confirmEnrollment, disableTwoStep, getTwoStepStatus, startEnrollment, type Enrollment, type SecondFactor } from '../api/studioMfa';
+import { disableTwoStep, getTwoStepStatus, type SecondFactor } from '../api/studioMfa';
 import { serverErrorMessage } from '../utils/serverError';
 import { Section } from './usage/UsageParts';
-
-const FIELD_CLASS = 'w-full max-w-xs px-3 py-2 bg-bg-secondary border border-border-primary rounded-lg text-text-primary focus:outline-none focus:ring-2 focus:ring-purple-500';
-
-// The enrolment's QR code. The library loads only when someone sets two-step up.
-function QrCode({ uri }: { readonly uri: string }) {
-  const [image, setImage] = useState<string | null>(null);
-  useEffect(() => {
-    let cancelled = false;
-    import('qrcode')
-      .then((qr) => qr.toDataURL(uri, { margin: 1, width: 192 }))
-      .then((url) => { if (!cancelled) setImage(url); })
-      .catch(() => { if (!cancelled) setImage(null); });
-    return () => { cancelled = true; };
-  }, [uri]);
-  if (!image) return null;
-  return <img src={image} alt="QR code for your authenticator app" width={192} height={192} className="rounded bg-white p-1" />;
-}
-
-function RecoveryCodes({ codes, onDone }: { readonly codes: readonly string[]; readonly onDone: () => void }) {
-  return (
-    <div className="space-y-3" data-testid="recovery-codes">
-      <p className="text-text-secondary">
-        Two-step sign-in is on. Keep these recovery codes somewhere safe: each works once if you lose your device, and they are not shown again.
-      </p>
-      <ul className="grid grid-cols-2 gap-1 font-mono text-sm max-w-xs">
-        {codes.map((code) => <li key={code}>{code}</li>)}
-      </ul>
-      <div className="flex gap-2">
-        <Button type="button" variant="secondary" onClick={() => void navigator.clipboard?.writeText(codes.join('\n'))}>Copy codes</Button>
-        <Button type="button" onClick={onDone}>I saved them</Button>
-      </div>
-    </div>
-  );
-}
-
-function Enroll({ onConfirmed }: { readonly onConfirmed: (codes: string[]) => void }) {
-  const [enrollment, setEnrollment] = useState<Enrollment | null>(null);
-  const [password, setPassword] = useState('');
-  const [code, setCode] = useState('');
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  const run = async (action: () => Promise<void>, fallback: string) => {
-    setBusy(true);
-    setError(null);
-    try {
-      await action();
-    } catch (err) {
-      setError(serverErrorMessage(err, fallback));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  if (!enrollment) {
-    return (
-      <form
-        className="space-y-2"
-        onSubmit={(event) => { event.preventDefault(); void run(async () => setEnrollment(await startEnrollment(password)), 'Could not start set-up'); }}
-      >
-        <p className="text-text-secondary">Ask for a code from an authenticator app each time you sign in with your password or a provider.</p>
-        <label className="block text-sm text-text-secondary">
-          <span>Your password</span>
-          <input type="password" autoComplete="current-password" className={`mt-1 block ${FIELD_CLASS}`} value={password} onChange={(event) => setPassword(event.target.value)} />
-        </label>
-        <p className="text-xs text-text-tertiary">Signed up with Google or GitHub and never set a password? Use "Email me a reset link" on the Account page first.</p>
-        <Button type="submit" disabled={busy || password === ''}>
-          Set up two-step sign-in
-        </Button>
-        {error && <p role="alert" className="text-red-400">{error}</p>}
-      </form>
-    );
-  }
-  return (
-    <form
-      className="space-y-3"
-      onSubmit={(event) => { event.preventDefault(); void run(async () => onConfirmed(await confirmEnrollment(password, code.trim())), 'That code was not accepted'); }}
-    >
-      <p className="text-text-secondary">Scan the QR code with your authenticator app, or type the key in by hand. Then enter the code it shows.</p>
-      <QrCode uri={enrollment.otpauthUri} />
-      <p>Key: <code data-testid="enroll-secret" className="font-mono break-all">{enrollment.secret}</code></p>
-      <label className="block text-sm text-text-secondary">
-        <span>Code from the app</span>
-        <input className={`mt-1 block ${FIELD_CLASS}`} inputMode="numeric" autoComplete="one-time-code" value={code} onChange={(event) => setCode(event.target.value)} />
-      </label>
-      <Button type="submit" disabled={busy || code.trim() === ''}>
-        {busy && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />} Turn on
-      </Button>
-      {error && <p role="alert" className="text-red-400">{error}</p>}
-    </form>
-  );
-}
+import { Enroll, FIELD_CLASS, RecoveryCodes } from '../components/account/TwoStepSetup';
+import { RecoveryCodesSection } from '../components/account/RecoveryCodesSection';
+import { SessionsSection } from '../components/account/SessionsSection';
 
 function Disable({ onDisabled }: { readonly onDisabled: () => void }) {
   const [useRecovery, setUseRecovery] = useState(false);
@@ -137,16 +48,22 @@ function Disable({ onDisabled }: { readonly onDisabled: () => void }) {
   );
 }
 
-type View = { readonly kind: 'loading' } | { readonly kind: 'failed' } | { readonly kind: 'off' } | { readonly kind: 'on' } | { readonly kind: 'codes'; readonly codes: readonly string[] };
+type View =
+  | { readonly kind: 'loading' }
+  | { readonly kind: 'failed' }
+  | { readonly kind: 'off' }
+  | { readonly kind: 'on'; readonly codesLeft: number }
+  | { readonly kind: 'codes'; readonly codes: readonly string[] };
 
-// The person's own sign-in security. Off by default; nothing forces anyone to turn it on.
+// The person's own sign-in security: two-step sign-in (off by default for customers; platform staff
+// are held at its set-up), recovery codes and the browser sessions signed in to the account.
 export function AccountSecurityPage() {
   useDocumentTitle('Account security');
   const [view, setView] = useState<View>({ kind: 'loading' });
   useEffect(() => {
     let cancelled = false;
     getTwoStepStatus()
-      .then((enabled) => { if (!cancelled) setView({ kind: enabled ? 'on' : 'off' }); })
+      .then((status) => { if (!cancelled) setView(status.enabled ? { kind: 'on', codesLeft: status.recoveryCodesLeft ?? 0 } : { kind: 'off' }); })
       .catch(() => { if (!cancelled) setView({ kind: 'failed' }); });
     return () => { cancelled = true; };
   }, []);
@@ -161,8 +78,16 @@ export function AccountSecurityPage() {
         {view.kind === 'loading' && <Loader2 className="w-4 h-4 animate-spin" aria-label="Loading" />}
         {view.kind === 'failed' && <p role="alert" className="text-red-400">Could not read your two-step sign-in status.</p>}
         {view.kind === 'off' && <Enroll onConfirmed={(codes) => setView({ kind: 'codes', codes })} />}
-        {view.kind === 'codes' && <RecoveryCodes codes={view.codes} onDone={() => setView({ kind: 'on' })} />}
+        {view.kind === 'codes' && <RecoveryCodes codes={view.codes} onDone={() => setView({ kind: 'on', codesLeft: view.codes.length })} />}
         {view.kind === 'on' && <Disable onDisabled={() => setView({ kind: 'off' })} />}
+      </Section>
+      {view.kind === 'on' && (
+        <Section title="Recovery codes">
+          <RecoveryCodesSection left={view.codesLeft} />
+        </Section>
+      )}
+      <Section title="Where you're signed in">
+        <SessionsSection />
       </Section>
     </div>
   );
