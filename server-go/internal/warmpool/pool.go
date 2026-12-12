@@ -451,23 +451,7 @@ func (p *Pool) afterWake(ctx context.Context, db Database, lease Lease) error {
 	finished := make(chan struct{})
 	go func() {
 		defer close(finished)
-		ticker := time.NewTicker(p.cfg.Timeouts.Poll)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-running.Done():
-				return
-			case <-ticker.C:
-				if err := p.cfg.Leases.Renew(running, lease); err != nil {
-					// A renewal cut short by the restart ending lost nothing.
-					if running.Err() == nil {
-						lost <- err
-						cancel()
-					}
-					return
-				}
-			}
-		}
+		p.renewUntilDone(running, cancel, lease, lost)
 	}()
 	err := p.cfg.AfterWake(running, db)
 	cancel()
@@ -477,6 +461,30 @@ func (p *Pool) afterWake(ctx context.Context, db Database, lease Lease) error {
 		return errors.Join(err, fmt.Errorf("renew the lease during the watcher restart: %w", renewErr))
 	default:
 		return err
+	}
+}
+
+// renewUntilDone renews the lease every poll until running ends. A real renewal
+// failure is sent to lost and cancels the restart; only a cancellation caused by
+// the restart ending lost nothing, so it is not reported.
+func (p *Pool) renewUntilDone(running context.Context, cancel context.CancelFunc, lease Lease, lost chan<- error) {
+	ticker := time.NewTicker(p.cfg.Timeouts.Poll)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-running.Done():
+			return
+		case <-ticker.C:
+			err := p.cfg.Leases.Renew(running, lease)
+			if err == nil {
+				continue
+			}
+			if !(errors.Is(err, context.Canceled) && running.Err() != nil) {
+				lost <- err
+				cancel()
+			}
+			return
+		}
 	}
 }
 
