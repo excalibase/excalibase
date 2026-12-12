@@ -105,7 +105,7 @@ func TestServiceDialerDialsTheOneAddressItResolved(t *testing.T) {
 			if got := rec.dialled(); len(got) != 1 || got[0] != tc.want {
 				t.Fatalf("dialled %v, want [%s]", got, tc.want)
 			}
-			if got := resolver.lookups(); len(got) != 1 || got[0] != tc.grant.InternalHost {
+			if got := resolver.lookups(); len(got) != 1 || got[0] != tc.grant.InternalHost+"." {
 				t.Fatalf("looked up %v, want exactly the granted name once", got)
 			}
 		})
@@ -239,15 +239,18 @@ func TestServiceDialerAcceptsTheSameAddressTwice(t *testing.T) {
 // wider than Kubernetes allows (/12 for IPv4, /108 for IPv6).
 func TestNewServiceDialerRefusesAMissingOrImplausibleServiceRange(t *testing.T) {
 	cases := map[string][]netip.Prefix{
-		"none":             nil,
-		"public":           {netip.MustParsePrefix("203.0.113.0/24")},
-		"loopback":         {netip.MustParsePrefix("127.0.0.0/16")},
-		"link local":       {netip.MustParsePrefix("169.254.0.0/16")},
-		"too wide v4":      {netip.MustParsePrefix("10.0.0.0/8")},
-		"too wide v6":      {netip.MustParsePrefix("fd00::/64")},
-		"everything":       {netip.MustParsePrefix("0.0.0.0/0")},
-		"one good one bad": {netip.MustParsePrefix("10.43.0.0/16"), netip.MustParsePrefix("0.0.0.0/0")},
-		"invalid":          {{}},
+		"none":                        nil,
+		"public":                      {netip.MustParsePrefix("203.0.113.0/24")},
+		"loopback":                    {netip.MustParsePrefix("127.0.0.0/16")},
+		"link local":                  {netip.MustParsePrefix("169.254.0.0/16")},
+		"too wide v4":                 {netip.MustParsePrefix("10.0.0.0/8")},
+		"too wide v6":                 {netip.MustParsePrefix("fd00::/64")},
+		"everything":                  {netip.MustParsePrefix("0.0.0.0/0")},
+		"one good one bad":            {netip.MustParsePrefix("10.43.0.0/16"), netip.MustParsePrefix("0.0.0.0/0")},
+		"invalid":                     {{}},
+		"private start, public block": {netip.MustParsePrefix("192.168.0.0/12")},
+		"private start, /13":          {netip.MustParsePrefix("192.168.0.0/13")},
+		"public start, private end":   {netip.MustParsePrefix("172.0.0.0/11")},
 	}
 	for name, cidrs := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -283,4 +286,73 @@ func FuzzServiceDialerTarget(f *testing.F) {
 			t.Fatalf("accepted an address literal %q", host)
 		}
 	})
+}
+
+// The name is looked up fully qualified, so no search domain applies.
+func TestServiceDialerLooksTheNameUpFullyQualified(t *testing.T) {
+	resolver := servedAt(dialServedIP)
+	d, _ := newTestServiceDialer(t, resolver)
+	conn, err := d.Dial(context.Background(), dialGrant("postgres", dialPGHost, 5432))
+	if err != nil {
+		t.Fatalf("Dial: %v", err)
+	}
+	_ = conn.Close()
+	if got := resolver.lookups(); len(got) != 1 || got[0] != dialPGHost+"." {
+		t.Fatalf("looked up %v", got)
+	}
+}
+
+// A dual-stack Service answers with both families: one family is picked,
+// the family of the first configured range, and one address of it is dialled.
+func TestServiceDialerPicksOneFamilyOnADualStackService(t *testing.T) {
+	v4, v6 := netip.MustParseAddr(dialServedIP), netip.MustParseAddr("fd00:10:96::5")
+	cases := map[string]struct {
+		cidrs []netip.Prefix
+		addrs []netip.Addr
+		want  string
+	}{
+		"v4 range first":             {testServiceCIDRs, []netip.Addr{v4, v6}, "tcp 10.43.0.10:5432"},
+		"v4 range first, aaaa first": {testServiceCIDRs, []netip.Addr{v6, v4}, "tcp 10.43.0.10:5432"},
+		"v6 range first":             {[]netip.Prefix{testServiceCIDRs[1], testServiceCIDRs[0]}, []netip.Addr{v4, v6}, "tcp [fd00:10:96::5]:5432"},
+		"only the other family":      {testServiceCIDRs, []netip.Addr{v6}, "tcp [fd00:10:96::5]:5432"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			rec := &recordingDial{}
+			d, err := NewServiceDialer(ServiceDialerConfig{ServiceCIDRs: tc.cidrs, Resolver: &fakeResolver{addrs: tc.addrs}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			d.dial = rec.dial
+			conn, err := d.Dial(context.Background(), dialGrant("postgres", dialPGHost, 5432))
+			if err != nil {
+				t.Fatalf("Dial: %v", err)
+			}
+			_ = conn.Close()
+			if got := rec.dialled(); len(got) != 1 || got[0] != tc.want {
+				t.Fatalf("dialled %v, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
+// The chosen family still needs exactly one address, inside the range.
+func TestServiceDialerRefusesADualStackAnswerWhoseChosenFamilyIsBad(t *testing.T) {
+	v6 := netip.MustParseAddr("fd00:10:96::5")
+	cases := map[string][]netip.Addr{
+		"two v4":            {netip.MustParseAddr(dialServedIP), netip.MustParseAddr("10.43.0.11"), v6},
+		"v4 outside, v6 in": {netip.MustParseAddr("10.42.0.7"), v6},
+	}
+	for name, addrs := range cases {
+		t.Run(name, func(t *testing.T) {
+			d, rec := newTestServiceDialer(t, &fakeResolver{addrs: addrs})
+			if conn, err := d.Dial(context.Background(), dialGrant("postgres", dialPGHost, 5432)); err == nil {
+				_ = conn.Close()
+				t.Fatal("dialled")
+			}
+			if got := rec.dialled(); len(got) != 0 {
+				t.Fatalf("dialled %v", got)
+			}
+		})
+	}
 }

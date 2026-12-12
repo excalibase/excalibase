@@ -92,13 +92,29 @@ func NewServiceDialer(cfg ServiceDialerConfig) (*ServiceDialer, error) {
 }
 
 func plausibleServiceRange(prefix netip.Prefix) bool {
-	if !prefix.IsValid() || !prefix.Addr().IsPrivate() {
+	if !prefix.IsValid() {
+		return false
+	}
+	// Judge the range as it will be stored: its first and last address, so a
+	// private-looking address with host bits cannot widen into a public block.
+	masked := prefix.Masked()
+	if !masked.Addr().IsPrivate() || !lastAddr(masked).IsPrivate() {
 		return false
 	}
 	if prefix.Addr().Is4() {
 		return prefix.Bits() >= minServicePrefixV4
 	}
 	return prefix.Bits() >= minServicePrefixV6
+}
+
+// lastAddr is the highest address of an already masked prefix.
+func lastAddr(prefix netip.Prefix) netip.Addr {
+	bytes := prefix.Addr().AsSlice()
+	for bit := prefix.Bits(); bit < len(bytes)*8; bit++ {
+		bytes[bit/8] |= 0x80 >> (bit % 8)
+	}
+	last, _ := netip.AddrFromSlice(bytes)
+	return last
 }
 
 // Dial checks the grant's address, resolves it once and dials the single
@@ -109,7 +125,7 @@ func (d *ServiceDialer) Dial(ctx context.Context, grant Grant) (net.Conn, error)
 	if !ok {
 		return nil, errNotAServiceTarget
 	}
-	addrs, err := d.resolver.LookupNetIP(ctx, "ip", target.host)
+	addrs, err := d.resolver.LookupNetIP(ctx, "ip", target.host+".")
 	if err != nil {
 		return nil, errServiceAddress
 	}
@@ -143,12 +159,27 @@ func checkServiceTarget(grant Grant) (serviceTarget, bool) {
 	return serviceTarget{host: host, port: grant.InternalPort}, true
 }
 
-// oneServiceAddress is the single distinct address of a lookup, when it lies
-// in the Service range. No address at all is in no range.
+// oneServiceAddress picks one address family, the family of the first
+// configured range when the answer has it (a dual-stack Service answers both),
+// and returns that family's single distinct address when it lies in the
+// Service range. No address at all is in no range.
 func (d *ServiceDialer) oneServiceAddress(addrs []netip.Addr) (netip.Addr, bool) {
-	var found netip.Addr
+	preferV4 := d.ranges[0].Addr().Is4()
+	var same, other []netip.Addr
 	for _, addr := range addrs {
 		addr = addr.Unmap()
+		if addr.Is4() == preferV4 {
+			same = append(same, addr)
+		} else {
+			other = append(other, addr)
+		}
+	}
+	chosen := same
+	if len(chosen) == 0 {
+		chosen = other
+	}
+	var found netip.Addr
+	for _, addr := range chosen {
 		if found.IsValid() && addr != found {
 			return netip.Addr{}, false
 		}
