@@ -2,6 +2,8 @@ package sshbastion
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"io"
 	"net"
@@ -175,8 +177,14 @@ func (a *userAuthorizer) Authorize(_ context.Context, req AuthorizeRequest) (Gra
 }
 
 func grantFor(user, project string) Grant {
-	return Grant{Allow: true, SessionID: "sess-" + user, UserID: user, ProjectID: project, Engine: "postgres",
+	return Grant{Allow: true, SessionID: sessionIDFor(user), UserID: user, ProjectID: project, Engine: "postgres",
 		InternalHost: project + "-rw." + project + ".svc", InternalPort: testProjectPort}
+}
+
+// sessionIDFor is a well-formed session id of its own for each user.
+func sessionIDFor(user string) string {
+	sum := sha256.Sum256([]byte(user))
+	return "sshs_" + hex.EncodeToString(sum[:16])
 }
 
 func startUserBastion(t *testing.T, grants map[string]Grant, configure func(*Config)) *harness {
