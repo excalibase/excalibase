@@ -167,13 +167,15 @@ const (
 	DeletionStepStopBackupSchedule = "STOP_BACKUP_SCHEDULE"
 	// DeletionStepDeleteAppWorkloads removes a single host's app containers, disks and network (EXC-575).
 	DeletionStepDeleteAppWorkloads = "DELETE_APP_WORKLOADS"
-	DeletionStepDeleteResources    = "DELETE_DATABASE_RESOURCES"
-	DeletionStepDeleteBackups      = "DELETE_BACKUPS"
-	DeletionStepDeleteObjects      = "DELETE_PROJECT_OBJECTS"
-	DeletionStepDeleteApps         = "DELETE_APPS"
-	DeletionStepDeleteVault        = "DELETE_VAULT_CREDENTIALS"
-	DeletionStepRetainBackups      = "RECORD_RETAINED_BACKUPS"
-	DeletionStepDeleteRecord       = "DELETE_PROJECT_RECORD"
+	// DeletionStepWriteHeldBackup dumps a Postgres database into a held backup while it still stands (EXC-944).
+	DeletionStepWriteHeldBackup = "WRITE_HELD_BACKUP"
+	DeletionStepDeleteResources = "DELETE_DATABASE_RESOURCES"
+	DeletionStepDeleteBackups   = "DELETE_BACKUPS"
+	DeletionStepDeleteObjects   = "DELETE_PROJECT_OBJECTS"
+	DeletionStepDeleteApps      = "DELETE_APPS"
+	DeletionStepDeleteVault     = "DELETE_VAULT_CREDENTIALS"
+	DeletionStepRetainBackups   = "RECORD_RETAINED_BACKUPS"
+	DeletionStepDeleteRecord    = "DELETE_PROJECT_RECORD"
 
 	// DeletionStepQueueLogDeletion queues the removal of the project's stored log lines (EXC-678).
 	DeletionStepQueueLogDeletion = "QUEUE_LOG_DELETION"

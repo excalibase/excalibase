@@ -1,0 +1,53 @@
+package service
+
+import (
+	"context"
+	"fmt"
+	"io"
+
+	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/k8s"
+)
+
+// heldBackupTaker takes a held backup of a database its removal is about to tear down.
+type heldBackupTaker interface {
+	Write(ctx context.Context, inst *domain.DatabaseInstance) error
+}
+
+// SetHeldBackupWriter adds the held backup step to a removal that keeps backups (EXC-944).
+func (s *ProvisioningService) SetHeldBackupWriter(writer heldBackupTaker) {
+	s.heldBackups = writer
+}
+
+// heldBackupSteps dumps the database while it stands and its apps are already gone, only when its backups are kept.
+func (s *ProvisioningService) heldBackupSteps(deleteBackups bool) []deletionStep {
+	if deleteBackups || s.heldBackups == nil {
+		return nil
+	}
+	return []deletionStep{{domain.DeletionStepWriteHeldBackup, s.heldBackups.Write}}
+}
+
+// PodDumpStreamer runs the dump in the database's primary pod.
+type PodDumpStreamer struct{ client k8s.KubeClient }
+
+func NewPodDumpStreamer(client k8s.KubeClient) *PodDumpStreamer {
+	return &PodDumpStreamer{client: client}
+}
+
+func (p *PodDumpStreamer) StreamDump(ctx context.Context, inst *domain.DatabaseInstance, cmd []string, dst io.Writer) error {
+	return p.client.StreamExecInPod(ctx, inst.Namespace, inst.Infra.PostgresPrimaryPod(), defaultPostgresSuperuser, cmd, nil, dst)
+}
+
+// ContainerDumpStreamer runs the dump in a single host's database container, whose id the row keeps as its namespace.
+type ContainerDumpStreamer struct{ streamer ContainerStreamer }
+
+func NewContainerDumpStreamer(streamer ContainerStreamer) *ContainerDumpStreamer {
+	return &ContainerDumpStreamer{streamer: streamer}
+}
+
+func (c *ContainerDumpStreamer) StreamDump(ctx context.Context, inst *domain.DatabaseInstance, cmd []string, dst io.Writer) error {
+	if inst.Namespace == "" {
+		return fmt.Errorf("database %s records no container", inst.ProjectID)
+	}
+	return c.streamer.StreamExec(ctx, inst.Namespace, cmd, dst)
+}

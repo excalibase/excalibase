@@ -178,6 +178,9 @@ env:
   # A Studio account's own deletion: switched off with every credential revoked at once, purged after a 7-day grace
   # unless the mailed link cancels it; plus org ownership transfer (EXC-989). Off until "true"; the routes answer 404 while off.
   FEATURE_ACCOUNTDELETE: "false"
+  # Dump a Postgres database removed with its backups kept into a held backup in the platform backup store before it
+  # goes, held 14 days and listed for the org (EXC-944). Off until "true": a removal takes no dump, as before.
+  FEATURE_HELDBACKUPWRITER: "false"
   # POST /api/provision/{id}/retry: a failed, fully rolled-back project builds its database again under
   # its own id and namespace (EXC-762); off until "true", and the route answers 404 while off.
   FEATURE_FAILEDRETRY: "false"

@@ -743,3 +743,9 @@ func (s *ProvisioningService) purgeRetained(ctx context.Context, kept storage.Re
 	log.Printf("action=purge_retained_backups project=%s deleted=%d", kept.ProjectID, deleted)
 	return s.retainedBackups.DeleteRetainedBackups(kept.ProjectID)
 }
+
+// deleteProjectRecord removes the row. It runs last: until it does, the
+// project remains visible as DELETING with everything needed to retry.
+func (s *ProvisioningService) deleteProjectRecord(_ context.Context, inst *domain.DatabaseInstance) error {
+	return s.store.Delete(inst.ProjectID)
+}

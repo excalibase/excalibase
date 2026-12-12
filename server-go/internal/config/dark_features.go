@@ -71,6 +71,7 @@ var featureEnv = map[features.Feature]string{
 	features.IAM:                   "FEATURE_IAM",
 	features.IAMEnforce:            "FEATURE_IAMENFORCE",
 	features.AccountDelete:         "FEATURE_ACCOUNTDELETE",
+	features.HeldBackupWriter:      "FEATURE_HELDBACKUPWRITER",
 }
 
 // defaultOn are the features that are on until their variable says "false". None is today: a feature
