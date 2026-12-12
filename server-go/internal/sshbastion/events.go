@@ -55,6 +55,28 @@ func (t *eventTally) add(key eventKey, at time.Time) {
 	t.counts[key]++
 }
 
+// putBack holds a churn suspension again after a send failed: it is what makes
+// every replica refuse the key, so it is sent until delivered or until it
+// would have ended (since). Past the limit it is dropped and counted like any
+// new event.
+func (t *eventTally) putBack(events []EventReport, since time.Time) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for _, event := range events {
+		if event.Outcome != outcomeKeyChurn || !event.At.After(since) {
+			continue
+		}
+		key := eventKey{minute: event.At, outcome: event.Outcome, reason: event.Reason, keyID: event.KeyID,
+			fingerprint: event.Fingerprint, clientIP: event.ClientIP}
+		_, held := t.counts[key]
+		if !held && len(t.counts) >= t.limit {
+			t.dropped.Add(1)
+			continue
+		}
+		t.counts[key] += event.Count
+	}
+}
+
 // take returns what is held and empties the tally.
 func (t *eventTally) take() []EventReport {
 	t.mu.Lock()
@@ -70,8 +92,9 @@ func (t *eventTally) take() []EventReport {
 }
 
 // flushEvents sends what the tally holds, in batches the control plane
-// takes. A failed send is counted per event and not retried: bans are a layer
-// above the accept limits, which hold without them.
+// takes. A failed send is counted per event and not retried, bans being a
+// layer above the accept limits, which hold without them; a churn suspension
+// alone is held for the next flush.
 func (s *Server) flushEvents(ctx context.Context) {
 	events := s.events.take()
 	for start := 0; start < len(events); start += maxReportBatch {
@@ -81,6 +104,7 @@ func (s *Server) flushEvents(ctx context.Context) {
 		cancel()
 		if err != nil {
 			s.failedEvents.Add(int64(len(batch)))
+			s.events.putBack(batch, s.now().Add(-s.bans.churn.suspension))
 		}
 	}
 }

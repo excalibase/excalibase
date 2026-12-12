@@ -25,6 +25,8 @@ const (
 	// SSHDenyRateLimited is an open over a per-key, per-user, per-project or
 	// platform-wide budget; it refuses that key, user or project only.
 	SSHDenyRateLimited SSHDenyReason = "rate_limited"
+	// SSHDenyKeySuspended is a key a bastion suspended for churn; only that key.
+	SSHDenyKeySuspended SSHDenyReason = "key_suspended"
 )
 
 // SSHEngine is what answers on a forwarded port.

@@ -166,3 +166,46 @@ func TestAClosedTunnelLeavesTheLiveSet(t *testing.T) {
 		t.Fatalf("a closed tunnel stayed live: %v", r.h.server.liveSessionIDs())
 	}
 }
+
+// Misses count only while tunnels are live: a round with none resets the
+// count, so a later tunnel is not closed by one miss (review of PR 1003, item 4).
+func TestARoundWithNoTunnelsResetsTheMissCount(t *testing.T) {
+	r := newRecheckRig(t, nil)
+	client := r.h.login(t, newEd25519Signer(t), "sshk_quiet")
+	first := r.openLive(t, client, 1)
+	r.h.recheck.answer(nil, errTestDown)
+	ctx := context.Background()
+	r.h.server.recheckOnce(ctx)
+	r.h.server.recheckOnce(ctx)
+	_ = first.Close()
+	if !eventually(func() bool { return len(r.h.server.liveSessionIDs()) == 0 }) {
+		t.Fatal("the closed tunnel stayed live")
+	}
+	r.h.server.recheckOnce(ctx)
+	second := r.openLive(t, client, 1)
+	r.h.server.recheckOnce(ctx)
+	echoRoundTrip(t, second, "one miss after a quiet round")
+}
+
+// The control plane takes at most maxRecheckBatch ids a call, so more live
+// tunnels are rechecked in batches; a batch that fails is a miss, and the
+// others' answers still close their tunnels.
+func TestARecheckSendsBatchesTheControlPlaneTakes(t *testing.T) {
+	r := newRecheckRig(t, nil)
+	r.h.server.recheckBatch = 2
+	client := r.h.login(t, newEd25519Signer(t), "sshk_batches")
+	var chans []ssh.Channel
+	for n := 1; n <= 3; n++ {
+		chans = append(chans, r.openLive(t, client, n))
+	}
+	r.h.recheck.answer([]string{sessionID(3)}, nil)
+	r.h.server.recheckOnce(context.Background())
+	calls := r.h.recheck.calls()
+	if len(calls) != 2 || len(calls[0])+len(calls[1]) != 3 || len(calls[0]) > 2 || len(calls[1]) > 2 {
+		t.Fatalf("recheck calls %v, want 3 ids in batches of at most 2", calls)
+	}
+	if !channelClosed(chans[2]) {
+		t.Fatal("the named tunnel is still open")
+	}
+	echoRoundTrip(t, chans[0], "not named")
+}

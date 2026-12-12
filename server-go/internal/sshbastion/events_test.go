@@ -133,3 +133,44 @@ func TestAFailedEventSendIsCounted(t *testing.T) {
 		t.Fatalf("failed events = %d, want 1", got)
 	}
 }
+
+// A churn suspension is what makes every replica refuse the key, so a send
+// that fails keeps it for the next flush; failed logins are not kept.
+func TestAChurnSuspensionSurvivesAFailedSend(t *testing.T) {
+	clock := newLockedClock()
+	events := &fakeEvents{fail: errTestDown}
+	s := newBareServer(t, func(c *Config) {
+		withClock(clock)(c)
+		c.Events = events
+	})
+	s.events.add(eventKey{outcome: outcomeKeyChurn, reason: reasonChurn, keyID: "sshk_churny", clientIP: "203.0.113.7"}, clock.now())
+	s.events.add(eventKey{outcome: outcomeAuthFailed, reason: reasonNoLogin, clientIP: "203.0.113.8"}, clock.now())
+	s.flushEvents(context.Background())
+	events.mu.Lock()
+	events.fail = nil
+	events.mu.Unlock()
+	s.flushEvents(context.Background())
+	if got := events.withOutcome(outcomeKeyChurn); len(got) != 1 || got[0].KeyID != "sshk_churny" {
+		t.Fatalf("churn events after a failed send = %+v, want the suspension sent again", got)
+	}
+	if got := events.withOutcome(outcomeAuthFailed); len(got) != 0 {
+		t.Fatalf("failed logins were kept past a failed send: %+v", got)
+	}
+}
+
+// A suspension that would have ended is not sent again: it would only be
+// refused as stale, with the whole batch it rides in.
+func TestAChurnSuspensionIsNotHeldPastItsLength(t *testing.T) {
+	clock := newLockedClock()
+	events := &fakeEvents{fail: errTestDown}
+	s := newBareServer(t, func(c *Config) {
+		withClock(clock)(c)
+		c.Events = events
+	})
+	s.events.add(eventKey{outcome: outcomeKeyChurn, reason: reasonChurn, keyID: "sshk_churny", clientIP: "203.0.113.7"}, clock.now())
+	clock.advance(s.bans.churn.suspension + time.Minute)
+	s.flushEvents(context.Background())
+	if held := s.events.take(); len(held) != 0 {
+		t.Fatalf("an ended suspension is still held: %+v", held)
+	}
+}

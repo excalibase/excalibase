@@ -58,7 +58,20 @@ CREATE TABLE IF NOT EXISTS ssh_edge_failures (
 -- old-binary-safe: a new index on the new table, used by the purge
 CREATE INDEX IF NOT EXISTS idx_ssh_edge_failures_minute ON ssh_edge_failures (minute);
 
--- The exemption and the guard read recent logins by source address. Plain, not CONCURRENTLY:
--- ssh_tunnel_sessions came with the sshbastion flag off and holds few rows.
+-- Keys a bastion replica suspended for churn, so every replica refuses them until the suspension ends.
+-- Read on each tunnel open only while sshbastion is on; ended rows are purged.
+-- old-binary-safe: a new table the old binary never names
+CREATE TABLE IF NOT EXISTS ssh_key_suspensions (
+    key_id          TEXT PRIMARY KEY,
+    suspended_until TIMESTAMPTZ NOT NULL
+);
+
+-- old-binary-safe: a new index on the new table, used by the purge
+CREATE INDEX IF NOT EXISTS idx_ssh_key_suspensions_until ON ssh_key_suspensions (suspended_until);
+
+-- The exemption and the guard read recent logins by source network. The index is on the address as
+-- inet, so a range like 2001:db8::/64 is an index range (<<= on a btree). Every client_ip is written
+-- only after it parsed as an address. Plain, not CONCURRENTLY: ssh_tunnel_sessions came with the
+-- sshbastion flag off and holds few rows.
 -- old-binary-safe: a new index the old binary never uses, built on a small table
-CREATE INDEX IF NOT EXISTS idx_ssh_tunnel_sessions_client_opened ON ssh_tunnel_sessions (client_ip, opened_at);
+CREATE INDEX IF NOT EXISTS idx_ssh_tunnel_sessions_client_opened ON ssh_tunnel_sessions ((client_ip::inet), opened_at);

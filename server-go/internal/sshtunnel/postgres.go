@@ -29,11 +29,15 @@ const (
 	lockEventsSQL    = `SELECT pg_advisory_xact_lock($1, $2)`
 	countEventsSQL   = `SELECT count(*) FROM ssh_auth_events WHERE recorded_at >= date_trunc('minute', clock_timestamp())`
 	insertEventsSQL  = `INSERT INTO ssh_auth_events (ts, recorded_at, outcome, reason, key_id, user_id, fingerprint, client_ip, count) SELECT e.ts, clock_timestamp(), e.outcome, e.reason, NULLIF(e.key_id, ''), NULLIF(e.user_id, ''), NULLIF(e.fingerprint, ''), e.client_ip, e.count FROM unnest($1::timestamptz[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[], $8::int[]) AS e(ts, outcome, reason, key_id, user_id, fingerprint, client_ip, count)`
+	suspendKeysSQL   = `INSERT INTO ssh_key_suspensions (key_id, suspended_until) SELECT k.key_id, $2 FROM unnest($1::text[]) AS k(key_id) ON CONFLICT (key_id) DO UPDATE SET suspended_until = GREATEST(ssh_key_suspensions.suspended_until, EXCLUDED.suspended_until)`
+	keySuspendedSQL  = `SELECT EXISTS (SELECT 1 FROM ssh_key_suspensions WHERE key_id = $1 AND suspended_until > $2)`
 	overflowSQL      = `INSERT INTO ssh_auth_event_overflow (minute, dropped) VALUES (date_trunc('minute', clock_timestamp()), $1) ON CONFLICT (minute) DO UPDATE SET dropped = ssh_auth_event_overflow.dropped + EXCLUDED.dropped`
 )
 
 // PostgresStore keeps sessions and auth events in the platform database.
 type PostgresStore struct{ db *sql.DB }
+
+var _ Store = (*PostgresStore)(nil)
 
 // NewPostgresStore stores in db.
 func NewPostgresStore(db *sql.DB) *PostgresStore { return &PostgresStore{db: db} }
@@ -209,12 +213,13 @@ func DefaultRetention() Retention {
 
 // Purged counts what one purge removed or closed.
 type Purged struct {
-	Sessions     int64
-	Events       int64
-	Closures     int64
-	Lost         int64
-	EdgeBans     int64
-	EdgeFailures int64
+	Sessions       int64
+	Events         int64
+	Closures       int64
+	Lost           int64
+	EdgeBans       int64
+	EdgeFailures   int64
+	KeySuspensions int64
 }
 
 const (
@@ -223,6 +228,7 @@ const (
 	purgeOverflowSQL = `DELETE FROM ssh_auth_event_overflow WHERE minute < $1`
 	closeLostSQL     = `UPDATE ssh_tunnel_sessions SET closed_at = $2, close_reason = 'lost' WHERE closed_at IS NULL AND checked_at < $1`
 	purgeEdgeBansSQL = `DELETE FROM ssh_edge_bans WHERE cidr IN (SELECT cidr FROM ssh_edge_bans WHERE expires_at < $1 ORDER BY expires_at LIMIT $2)`
+	purgeSuspendSQL  = `DELETE FROM ssh_key_suspensions WHERE key_id IN (SELECT key_id FROM ssh_key_suspensions WHERE suspended_until < $1 ORDER BY suspended_until LIMIT $2)`
 	purgeFailureSQL  = `DELETE FROM ssh_edge_failures WHERE (network, minute) IN (SELECT network, minute FROM ssh_edge_failures WHERE minute < $1 ORDER BY minute LIMIT $2)`
 
 	purgeBatch      = 1000
@@ -255,6 +261,9 @@ func (s *PostgresStore) Purge(ctx context.Context, now time.Time, keep Retention
 	if purged.EdgeFailures, err = s.deleteInBatches(ctx, purgeFailureSQL, now.Add(-keep.EdgeFailures)); err != nil {
 		return purged, fmt.Errorf("purge ssh edge failures: %w", err)
 	}
+	if purged.KeySuspensions, err = s.deleteInBatches(ctx, purgeSuspendSQL, now); err != nil {
+		return purged, fmt.Errorf("purge ssh key suspensions: %w", err)
+	}
 	return purged, nil
 }
 
@@ -279,4 +288,21 @@ func (s *PostgresStore) exec(ctx context.Context, statement string, args ...any)
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+// SuspendKeys refuses the keys until until, keeping a longer suspension.
+func (s *PostgresStore) SuspendKeys(ctx context.Context, keyIDs []string, until time.Time) error {
+	if _, err := s.db.ExecContext(ctx, suspendKeysSQL, pq.Array(keyIDs), until); err != nil {
+		return fmt.Errorf("suspend ssh keys: %w", err)
+	}
+	return nil
+}
+
+// KeySuspended reports a suspension of keyID in force at now.
+func (s *PostgresStore) KeySuspended(ctx context.Context, keyID string, now time.Time) (bool, error) {
+	var suspended bool
+	if err := s.db.QueryRowContext(ctx, keySuspendedSQL, keyID, now).Scan(&suspended); err != nil {
+		return false, fmt.Errorf("read ssh key suspension: %w", err)
+	}
+	return suspended, nil
 }

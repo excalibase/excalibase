@@ -46,11 +46,23 @@ type Config struct {
 	TotalInFlight       int
 	AuthEventsPerMinute int
 	MaxRecheck          int
+	// EdgeObserveTimeout bounds judging failed logins inside a report.
+	EdgeObserveTimeout time.Duration
+	// ChurnSuspension is how long a key a bastion reported for churn is
+	// refused, by every replica.
+	ChurnSuspension time.Duration
 }
+
+// defaultEdgeObserveTimeout leaves the report most of the bastion's 10 s send.
+const defaultEdgeObserveTimeout = 3 * time.Second
+
+// defaultChurnSuspension is the plan's (EXC-966 section 3.7).
+const defaultChurnSuspension = 15 * time.Minute
 
 // DefaultConfig is the default tuning.
 func DefaultConfig() Config {
-	return Config{Limits: DefaultLimits(), PerUserInFlight: 8, TotalInFlight: 64, AuthEventsPerMinute: 10000, MaxRecheck: 4096}
+	return Config{Limits: DefaultLimits(), PerUserInFlight: 8, TotalInFlight: 64, AuthEventsPerMinute: 10000, MaxRecheck: 4096,
+		EdgeObserveTimeout: defaultEdgeObserveTimeout, ChurnSuspension: defaultChurnSuspension}
 }
 
 // Service answers the bastion. Nothing it decides is cached or shared between
@@ -76,6 +88,12 @@ func NewService(authorizer Authorizer, owners KeyOwners, counter ratelimit.Count
 	if authorizer == nil || owners == nil || counter == nil || store == nil || guard == nil {
 		return nil, errMissingPart
 	}
+	if cfg.EdgeObserveTimeout <= 0 {
+		cfg.EdgeObserveTimeout = defaultEdgeObserveTimeout
+	}
+	if cfg.ChurnSuspension <= 0 {
+		cfg.ChurnSuspension = defaultChurnSuspension
+	}
 	return &Service{authorizer: authorizer, owners: owners, counter: counter, store: store, guard: guard,
 		gate: NewFairGate(cfg.PerUserInFlight, cfg.TotalInFlight), refusals: newRefusalTally(max(cfg.AuthEventsPerMinute, 1)), cfg: cfg, newID: NewSessionID, now: time.Now}, nil
 }
@@ -92,6 +110,15 @@ type Opened struct {
 func (s *Service) Open(ctx context.Context, req service.SSHAuthorizeRequest) Opened {
 	if !sshkeys.ValidID(req.KeyID) || !validAddress(req.ClientIP) {
 		return s.refuse(service.SSHAuthorizeRequest{}, "", domain.SSHDenyForbidden)
+	}
+	// A key one replica suspended for churn is refused by all of them.
+	suspended, err := s.store.KeySuspended(ctx, req.KeyID, s.now())
+	if err != nil {
+		log.Printf("ERROR: ssh open: read the key's suspension: %v", err)
+		return s.refuse(req, "", domain.SSHDenyUnavailable)
+	}
+	if suspended {
+		return s.refuse(req, "", domain.SSHDenyKeySuspended)
 	}
 	owner, err := s.owners.KeyOwner(ctx, req.KeyID)
 	if err != nil {
