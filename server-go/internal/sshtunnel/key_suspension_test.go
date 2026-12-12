@@ -151,3 +151,29 @@ func TestReport_AFailedSuspensionWriteStillCountsTheFailedLogins(t *testing.T) {
 		t.Fatalf("counted %d failed logins, want 4", got)
 	}
 }
+
+// A stuck failure count must not hold back the suspension write: the count
+// has its own bound, and the failed logins it could not take are the guard's
+// best-effort layer (review of PR 1003, Low 2).
+func TestReport_AStuckCountDoesNotBlockAChurnSuspension(t *testing.T) {
+	cfg := roomy()
+	cfg.EdgeCountTimeout = 50 * time.Millisecond
+	r := newRig(t, cfg)
+	r.edge.block = true
+	now := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
+	r.svc.now = func() time.Time { return now }
+	churn := churnEvent(keyX)
+	churn.At = now
+	failed := goodEvent()
+	failed.At = now
+	started := time.Now()
+	if _, err := r.svc.Report(context.Background(), Report{Events: []AuthEvent{failed, churn}}); err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(started); took > 2*time.Second {
+		t.Fatalf("the report waited %s on a stuck count", took)
+	}
+	if got := r.store.suspendedUntil(keyX); !got.Equal(now.Add(cfg.ChurnSuspension)) {
+		t.Fatalf("suspended until %s, want the full suspension", got)
+	}
+}

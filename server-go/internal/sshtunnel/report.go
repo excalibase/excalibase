@@ -123,10 +123,14 @@ func (s *Service) suspendChurning(ctx context.Context, events []AuthEvent) error
 // observeFailures hands the failed logins to the guard before the events are
 // stored, so the per-minute cap on stored rows never hides a flood from it. A
 // guard that fails is logged and the report still stored: bans are a layer on
-// top, and the accept limits hold without them. Only judging is cut off after
-// EdgeObserveTimeout; the count runs under the report's own context, so the
-// next report judges an address this one did not reach.
+// top, and the accept limits hold without them. The whole observation ends
+// after EdgeCountTimeout, so a stuck count never holds back the suspension
+// write that follows; judging alone is cut off sooner, after
+// EdgeObserveTimeout, and a count that finished lets the next report judge an
+// address this one did not reach.
 func (s *Service) observeFailures(ctx context.Context, events []AuthEvent) {
+	ctx, cancel := context.WithTimeout(ctx, s.cfg.EdgeCountTimeout)
+	defer cancel()
 	result, err := s.guard.Observe(ctx, events, s.cfg.EdgeObserveTimeout)
 	if err != nil {
 		log.Printf("ERROR: ssh report: edge bans: %v", err)
