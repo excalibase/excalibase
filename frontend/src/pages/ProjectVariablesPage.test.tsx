@@ -10,7 +10,7 @@ vi.mock('../api/client', () => ({ api: { get: vi.fn(), post: vi.fn(), put: vi.fn
 
 const answers: Promise<unknown>[] = [];
 // Per-test switches for the site calls: ids whose env read fails, a failing list, a list that never answers.
-const siteFaults = { envFails: new Set<string>(), listFails: false, listHangs: false, envHangs: false };
+const siteFaults = { envFails: new Set<string>(), listFails: false, listHangs: false, envHangs: false, orgsHang: false, orgsFail: false };
 
 // Waits for every answer the mocked API has given and for the screen to take them in, so an
 // assertion that something is absent cannot pass just because nothing has loaded yet.
@@ -65,6 +65,8 @@ function renderPage(apps: unknown[] | Error = [API_APP, WORKER], orgRole = 'deve
       return answer as never;
     }
     if (url === '/provision/p1') return Promise.resolve({ data: { projectId: 'p1', orgId: 'org-1' } }) as never;
+    if (url === '/orgs' && siteFaults.orgsHang) return new Promise(() => undefined) as never;
+    if (url === '/orgs' && siteFaults.orgsFail) return Promise.reject(new Error('orgs down')) as never;
     if (url === '/orgs') return Promise.resolve({ data: [{ id: 'org-1', name: 'Acme', slug: 'a', tier: 'FREE', ownerId: 'x', role: orgRole }] }) as never;
     if (url !== '/projects/p1/apps/') return Promise.reject(new Error(`unexpected GET ${url}`));
     const answer = apps instanceof Error ? Promise.reject(apps) : Promise.resolve({ data: apps });
@@ -88,6 +90,8 @@ beforeEach(() => {
   siteFaults.listFails = false;
   siteFaults.listHangs = false;
   siteFaults.envHangs = false;
+  siteFaults.orgsHang = false;
+  siteFaults.orgsFail = false;
   Object.assign(navigator, { clipboard: { writeText: vi.fn().mockResolvedValue(undefined) } });
 });
 
@@ -269,6 +273,21 @@ describe('ProjectVariablesPage', () => {
     await waitFor(() => expect(vi.mocked(api.get).mock.calls.some(([url]) => String(url).endsWith('/s1/env'))).toBe(true));
     await settle();
     expect(screen.getByLabelText('Loading')).toBeInTheDocument();
+    expect(screen.queryByText(/no services with variables yet/i)).not.toBeInTheDocument();
+  });
+  test('while the role is still loading it shows a loading state, not that there are no variables', async () => {
+    siteFaults.orgsHang = true;
+    renderPage([], 'developer', false, [SERVER_SITE]);
+    await waitFor(() => expect(vi.mocked(api.get).mock.calls.some(([url]) => url === '/orgs')).toBe(true));
+    await settle();
+    expect(screen.getByLabelText('Loading')).toBeInTheDocument();
+    expect(screen.queryByText(/no services with variables yet/i)).not.toBeInTheDocument();
+  });
+
+  test('a failed role lookup is shown as an error, not as an empty project', async () => {
+    siteFaults.orgsFail = true;
+    renderPage([], 'developer', false, [SERVER_SITE]);
+    expect(await screen.findByRole('alert')).toHaveTextContent(/could not check your role/i);
     expect(screen.queryByText(/no services with variables yet/i)).not.toBeInTheDocument();
   });
 });

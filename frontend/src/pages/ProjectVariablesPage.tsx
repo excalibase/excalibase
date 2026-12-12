@@ -78,13 +78,17 @@ export function ProjectVariablesPage() {
   const { enabled: appHosting, isLoading: configLoading } = useAppHostingEnabled();
   const apps = useApps(projectId, appHosting);
   const { data, error } = apps;
-  const { canDevelop } = useProjectRole(projectId);
+  const role = useProjectRole(projectId);
+  const { canDevelop } = role;
   const { enabled: sitesOffered } = useSitesEnabled();
   const { enabled: serverSitesOn } = useFeatureEnabled('sitesserver');
-  const sitesState = useSiteServices(projectId, sitesOffered && serverSitesOn && canDevelop);
-  const isLoading = configLoading || apps.isLoading || sitesState.isLoading;
+  const sitesWanted = sitesOffered && serverSitesOn;
+  const sitesState = useSiteServices(projectId, sitesWanted && canDevelop);
+  // Site variables wait on the caller's role, so its lookup counts as loading and its failure as an error.
+  const roleFailed = sitesWanted && role.failed;
+  const isLoading = configLoading || apps.isLoading || sitesState.isLoading || (sitesWanted && role.isLoading);
   const loadError = error ?? sitesState.listError;
-  const hasProblem = !!loadError || sitesState.failed.length > 0;
+  const hasProblem = !!loadError || roleFailed || sitesState.failed.length > 0;
   const appServices: Service[] = (data ?? [])
     .filter((app) => app.env.length > 0)
     .map((app) => ({ id: app.id, name: app.name, variables: app.env, editLink: canDevelop ? editLink(projectId, app) : undefined }));
@@ -96,7 +100,8 @@ export function ProjectVariablesPage() {
         <p className="text-sm text-text-tertiary">What each service in this project runs with. Secrets stay hidden; plain values show to Developers and above.</p>
       </div>
       {isLoading && <Loader2 className="w-5 h-5 animate-spin text-text-tertiary" aria-label="Loading" />}
-      {loadError && <p role="alert" className="text-sm text-red-400">{apiErrorMessage(loadError, 'Could not load the variables')}</p>}
+      {loadError ? <p role="alert" className="text-sm text-red-400">{apiErrorMessage(loadError, 'Could not load the variables')}</p> : null}
+      {roleFailed && <p role="alert" className="text-sm text-red-400">Could not check your role in this project, so site variables are not shown.</p>}
       {sitesState.failed.map(({ site, error: siteError, retry }) => (
         <p key={site.id} role="alert" className="flex items-center gap-3 text-sm text-red-400">
           <span>{apiErrorMessage(siteError, `Could not load the variables of ${site.name}`)} ({site.name})</span>
