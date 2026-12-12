@@ -41,7 +41,8 @@ func TestSSHEdgeNetworkKeysIPv4ByAddressAndIPv6ByItsSlash64(t *testing.T) {
 		}
 	}
 	for _, bad := range []string{"", "not-an-ip", "203.0.113.0/24", "fe80::1%eth0"} {
-		if _, err := SSHEdgeNetwork(bad); err == nil {
+		_, err := SSHEdgeNetwork(bad)
+		if err == nil {
 			t.Errorf("SSHEdgeNetwork(%q) should refuse", bad)
 		}
 	}

@@ -165,13 +165,15 @@ func TestUnwiredControlPlaneRefusesEverything(t *testing.T) {
 	if (unsentReports{}).SendCloses(context.Background(), []sshbastion.CloseReport{{}}) == nil {
 		t.Error("the unwired report sink claimed a send")
 	}
-	if _, err := (unpulledDenyList{}).DenyAfter(context.Background(), ""); err == nil {
+	_, pullErr := (unpulledDenyList{}).DenyAfter(context.Background(), "")
+	if pullErr == nil {
 		t.Error("the unwired deny-list claimed a pull")
 	}
 	if (unsentReports{}).SendEvents(context.Background(), []sshbastion.EventReport{{}}) == nil {
 		t.Error("the unwired event sink claimed a send")
 	}
-	if _, err := (unansweredRecheck{}).Recheck(context.Background(), []string{"sshs_x"}); err == nil {
+	_, recheckErr := (unansweredRecheck{}).Recheck(context.Background(), []string{"sshs_x"})
+	if recheckErr == nil {
 		t.Error("the unwired recheck answered, so no missed recheck would ever close a tunnel")
 	}
 }
@@ -284,7 +286,8 @@ func TestRunUsesTheConfiguredAddress(t *testing.T) {
 func TestRunRefusesABadNodeRange(t *testing.T) {
 	var asked string
 	env := envOf(map[string]string{envHostKeyFile: writeHostKey(t), envNodeCIDRs: "not-a-cidr"})
-	if err := run(context.Background(), env, loopbackListen(t, &asked)); err == nil {
+	err := run(context.Background(), env, loopbackListen(t, &asked))
+	if err == nil {
 		t.Fatal("run started with a node range it cannot read")
 	}
 }

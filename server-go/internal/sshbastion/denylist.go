@@ -39,18 +39,13 @@ func isHostEntry(prefix netip.Prefix) bool {
 func (s *Server) denied(addr netip.Addr) bool {
 	addr = addr.Unmap()
 	now := s.now()
-	active := func(until time.Time, found bool) bool { return found && now.Before(until) }
 	s.deny.mu.RLock()
 	defer s.deny.mu.RUnlock()
-	if until, found := s.deny.hosts[netip.PrefixFrom(addr, addr.BitLen())]; active(until, found) {
+	if inForce(s.deny.hosts, netip.PrefixFrom(addr, addr.BitLen()), now) {
 		return true
 	}
-	if addr.Is6() {
-		if network, err := addr.Prefix(ipv6HostBits); err == nil {
-			if until, found := s.deny.hosts[network]; active(until, found) {
-				return true
-			}
-		}
+	if addr.Is6() && inForce(s.deny.hosts, ipv6Network(addr), now) {
+		return true
 	}
 	for prefix, until := range s.deny.ranges {
 		if prefix.Contains(addr) && now.Before(until) {
@@ -58,6 +53,17 @@ func (s *Server) denied(addr netip.Addr) bool {
 		}
 	}
 	return false
+}
+
+// ipv6Network is the /64 one IPv6 host holds.
+func ipv6Network(addr netip.Addr) netip.Prefix {
+	return netip.PrefixFrom(addr, ipv6HostBits).Masked()
+}
+
+// inForce reports a ban on prefix that has not lapsed.
+func inForce(table map[netip.Prefix]time.Time, prefix netip.Prefix, now time.Time) bool {
+	until, found := table[prefix]
+	return found && now.Before(until)
 }
 
 // applyDenyPage applies one pull: a snapshot replaces the copy, changes are

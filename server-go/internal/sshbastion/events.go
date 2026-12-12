@@ -47,7 +47,8 @@ func (t *eventTally) add(key eventKey, at time.Time) {
 	key.minute = at.UTC().Truncate(time.Minute)
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if _, held := t.counts[key]; !held && len(t.counts) >= t.limit {
+	_, held := t.counts[key]
+	if !held && len(t.counts) >= t.limit {
 		t.dropped.Add(1)
 		return
 	}
@@ -76,10 +77,11 @@ func (s *Server) flushEvents(ctx context.Context) {
 	for start := 0; start < len(events); start += maxReportBatch {
 		batch := events[start:min(start+maxReportBatch, len(events))]
 		sendCtx, cancel := context.WithTimeout(ctx, reportSendTimeout)
-		if err := s.eventSink.SendEvents(sendCtx, batch); err != nil {
+		err := s.eventSink.SendEvents(sendCtx, batch)
+		cancel()
+		if err != nil {
 			s.failedEvents.Add(int64(len(batch)))
 		}
-		cancel()
 	}
 }
 
