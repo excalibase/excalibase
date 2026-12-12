@@ -229,19 +229,51 @@ func (h *StudioAccountHandler) RevertEmailChange(w http.ResponseWriter, r *http.
 	writeJSON(w, map[string]string{statusKey: "reverted"})
 }
 
-// UndoneEmailChange serves GET /api/auth/email-change/undone: the access changes the caller's last undo
-// listed instead of rolling back, for the owner to review; null when there was none lately.
+// UndoneEmailChange serves GET /api/auth/email-change/undone?offset=&limit=: a page, newest first, of the access
+// changes the caller's last undo listed instead of rolling back, with their total; null when there was none lately.
 func (h *StudioAccountHandler) UndoneEmailChange(w http.ResponseWriter, r *http.Request) {
 	user := signedInHuman(w, r)
 	if user == nil {
 		return
 	}
-	review, err := h.changes.UndoneStudioEmailChange(r.Context(), user.ID, h.now())
+	page, ok := undoReviewPage(r)
+	if !ok {
+		httpError(w, "offset must be 0 or more and limit 1 to "+strconv.Itoa(domain.UndoReviewMaxPageSize), http.StatusBadRequest)
+		return
+	}
+	review, err := h.changes.UndoneStudioEmailChange(r.Context(), user.ID, h.now(), page)
 	if err != nil {
 		studioAccountFailure(w, "read the undo review", user.ID, err)
 		return
 	}
 	writeJSON(w, map[string]any{"undone": review})
+}
+
+// The query parameters of a page of the undo review.
+const (
+	paramOffset = "offset"
+	paramLimit  = "limit"
+)
+
+// undoReviewPage reads the page of the undo review asked for; none asked for is the first.
+func undoReviewPage(r *http.Request) (domain.UndoReviewPage, bool) {
+	page := domain.UndoReviewPage{Limit: domain.UndoReviewPageSize}
+	query := r.URL.Query()
+	if raw := query.Get(paramOffset); raw != "" {
+		offset, err := strconv.Atoi(raw)
+		if err != nil || offset < 0 {
+			return page, false
+		}
+		page.Offset = offset
+	}
+	if raw := query.Get(paramLimit); raw != "" {
+		limit, err := strconv.Atoi(raw)
+		if err != nil || limit < 1 || limit > domain.UndoReviewMaxPageSize {
+			return page, false
+		}
+		page.Limit = limit
+	}
+	return page, true
 }
 
 // revokeSDKKeys revokes in excalibase-auth the SDK keys the undo took, counting
@@ -262,7 +294,7 @@ func revertDetails(undone *domain.StudioEmailRevert) string {
 		"storageKeysRevoked": undone.StorageKeysRevoked, "deployTokensRevoked": undone.DeployTokensRevoked,
 		"invitesDropped": undone.InvitesDropped, "secondStepRemoved": undone.SecondStepRemoved, "membersRemoved": undone.MembersRemoved,
 		"sdkKeysRevoked": len(undone.SDKKeys) - undone.SDKKeysNotRevoked, "sdkKeysNotRevoked": undone.SDKKeysNotRevoked,
-		"sdkKeyIds": sdkKeyIDs(undone.SDKKeys), "logDrainsRemoved": undone.LogDrainsRemoved, "listed": listedByKind(undone.Listed)})
+		"sdkKeyIds": sdkKeyIDs(undone.SDKKeys), "logDrainsRemoved": undone.LogDrainsRemoved, "listed": undone.Listed})
 	if err != nil {
 		return ""
 	}

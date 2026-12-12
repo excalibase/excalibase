@@ -17,7 +17,7 @@ const (
 
 // The access changes an undo lists for review instead of rolling back.
 const (
-	// AccessChangeMemberKept is a member the account added that the undo kept: the org's last owner.
+	// AccessChangeMemberKept is a member the account added that the undo kept because they were the org's last owner.
 	AccessChangeMemberKept             = "member_kept"
 	AccessChangeOrgAccess              = "org_access"
 	AccessChangeProjectMember          = "project_member"
@@ -37,11 +37,28 @@ type AccessChangeListed struct {
 	At      time.Time `json:"at"`
 }
 
-// StudioEmailUndoReview is the access changes the account's last undo listed, for the owner to review.
+// StudioEmailUndoReview is one page of the access changes the account's last undo listed, for the owner to
+// review. The undo records the list when it runs, so it stays as it was whatever changes afterwards.
 type StudioEmailUndoReview struct {
-	RevertedAt time.Time            `json:"revertedAt"`
-	Since      time.Time            `json:"since"`
-	Changes    []AccessChangeListed `json:"changes"`
+	RevertedAt time.Time `json:"revertedAt"`
+	Since      time.Time `json:"since"`
+	// Total and Counts, by kind, cover every change the undo listed; Changes is the page asked for, newest first.
+	Total   int                  `json:"total"`
+	Counts  map[string]int       `json:"counts"`
+	Offset  int                  `json:"offset"`
+	Limit   int                  `json:"limit"`
+	Changes []AccessChangeListed `json:"changes"`
+}
+
+// The undo review is read a page at a time.
+const (
+	UndoReviewPageSize    = 50
+	UndoReviewMaxPageSize = 200
+)
+
+// UndoReviewPage is the part of an undo review asked for: Limit changes from Offset, newest first.
+type UndoReviewPage struct {
+	Offset, Limit int
 }
 
 // An undo hands its SDK keys to excalibase-auth to revoke. Each stays on the
@@ -85,8 +102,8 @@ type StudioEmailRevert struct {
 	SDKKeys []SDKKeyMade
 	// SDKKeysNotRevoked counts the SDK keys the auth service did not revoke.
 	SDKKeysNotRevoked int
-	// Listed are the access changes the undo did not roll back, for the owner to review.
-	Listed []AccessChangeListed
+	// Listed counts, by kind, the access changes the undo recorded for review instead of rolling back.
+	Listed map[string]int
 }
 
 // SDKKeyMade is an SDK key a Studio account made; excalibase-auth mints and keeps the key.

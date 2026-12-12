@@ -77,3 +77,18 @@ CREATE INDEX IF NOT EXISTS idx_sdk_keys_made_creator ON sdk_keys_made (created_b
 
 -- old-binary-safe: an index on the new table, for the sweep that retries revokes auth did not take
 CREATE INDEX IF NOT EXISTS idx_sdk_keys_made_revoke_due ON sdk_keys_made (revoke_next_at) WHERE revoke_pending_at IS NOT NULL;
+
+-- old-binary-safe: a new table only this release writes; what an undo listed for review, fixed when it ran
+CREATE TABLE IF NOT EXISTS undo_listed_changes (
+    id BIGSERIAL PRIMARY KEY,
+    email_change_id BIGINT NOT NULL REFERENCES studio_email_changes(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN ('member_kept', 'org_access', 'project_member', 'project_role', 'policy_edit', 'service_account_enabled', 'service_account_disabled')),
+    -- Copied when the undo ran, so the list stays as it was whatever is renamed or deleted afterwards.
+    org_id TEXT NOT NULL,
+    org_name TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    changed_at TIMESTAMPTZ NOT NULL
+);
+
+-- old-binary-safe: an index on the new table, for the review's pages, newest first
+CREATE INDEX IF NOT EXISTS idx_undo_listed_changes_page ON undo_listed_changes (email_change_id, changed_at DESC, id DESC);

@@ -1,3 +1,4 @@
+DROP TABLE IF EXISTS undo_listed_changes;
 DROP TABLE IF EXISTS access_changes_made;
 DROP TABLE IF EXISTS sdk_keys_made;
 DROP TABLE IF EXISTS member_grants;

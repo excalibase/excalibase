@@ -36,9 +36,9 @@ type StudioEmailChangeStore interface {
 	// credential generation on and takes every credential in the registry (pg_user_credentials.go); the SDK
 	// keys it returns are revoked in excalibase-auth by the caller.
 	RevertStudioEmailChange(ctx context.Context, revertHash, passwordHash string, now time.Time) (*domain.StudioEmailRevert, error)
-	// UndoneStudioEmailChange returns the access changes the account's last undo listed instead of rolling
-	// back, nil when no undo ended within domain.StudioUndoReviewTTL before now.
-	UndoneStudioEmailChange(ctx context.Context, userID string, now time.Time) (*domain.StudioEmailUndoReview, error)
+	// UndoneStudioEmailChange returns a page of the access changes the account's last undo recorded instead of
+	// rolling back, with their total and count by kind; nil when no undo ended within domain.StudioUndoReviewTTL before now.
+	UndoneStudioEmailChange(ctx context.Context, userID string, now time.Time, page domain.UndoReviewPage) (*domain.StudioEmailUndoReview, error)
 }
 
 // SDKKeyLedgerStore keeps who made each SDK key; excalibase-auth mints the keys and keeps no maker.

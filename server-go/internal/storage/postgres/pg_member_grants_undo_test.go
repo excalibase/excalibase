@@ -63,6 +63,23 @@ func (p emailChangeProbe) undo(userID string) *domain.StudioEmailRevert {
 	return undone
 }
 
+// reviewed reads, page by page, every change the last undo of userID recorded for review.
+func (p emailChangeProbe) reviewed(userID string) []domain.AccessChangeListed {
+	p.t.Helper()
+	var changes []domain.AccessChangeListed
+	for offset := 0; ; offset += domain.UndoReviewMaxPageSize {
+		review, err := p.store.UndoneStudioEmailChange(uncheckedCtx(), userID, p.now.Add(2*time.Hour), domain.UndoReviewPage{Offset: offset, Limit: domain.UndoReviewMaxPageSize})
+		p.must(err)
+		if review == nil {
+			p.t.Fatal("no undo review")
+		}
+		changes = append(changes, review.Changes...)
+		if len(review.Changes) < domain.UndoReviewMaxPageSize {
+			return changes
+		}
+	}
+}
+
 // listed counts the undo's listed changes of kind whose subject is subject.
 func listed(undone []domain.AccessChangeListed, kind, subject string) int {
 	found := 0
@@ -101,6 +118,7 @@ func TestUndo_RemovesMembersTheMoverAddedAndListsTheRest(t *testing.T) {
 	p.must(p.store.UpdateOrgMemberRole(ctx, storage.MemberChange{OrgID: grantsOrg, ActorID: "mail-b", UserID: "earlier"}, domain.OrgRoleDeveloper))
 
 	undone := p.undo("mail-a")
+	review := p.reviewed("mail-a")
 	if p.member(grantsOrg, "added") || undone.MembersRemoved != 1 {
 		t.Fatalf("a member the mover added directly stayed in after the undo: removed %d", undone.MembersRemoved)
 	}
@@ -108,15 +126,15 @@ func TestUndo_RemovesMembersTheMoverAddedAndListsTheRest(t *testing.T) {
 		t.Fatal("the undo rolled back a role or attachment change; those are listed, not rolled back")
 	}
 	for _, person := range []string{"promoted", "partner", "attached"} {
-		if listed(undone.Listed, domain.AccessChangeOrgAccess, person+"@example.test") != 1 {
-			t.Fatalf("the mover's change to %s is not listed once: %+v", person, undone.Listed)
+		if listed(review, domain.AccessChangeOrgAccess, person+"@example.test") != 1 {
+			t.Fatalf("the mover's change to %s is not listed once: %+v", person, review)
 		}
 	}
-	if len(undone.Listed) != 3 {
-		t.Fatalf("the undo listed what others did or what was done before the cut-off: %+v", undone.Listed)
+	if len(review) != 3 || undone.Listed[domain.AccessChangeOrgAccess] != 3 || len(undone.Listed) != 1 {
+		t.Fatalf("the undo listed what others did or what was done before the cut-off: %+v %v", review, undone.Listed)
 	}
-	if undone.Listed[0].OrgName != grantsOrg || undone.Listed[0].OrgID != grantsOrg {
-		t.Fatalf("a listed change does not name its org: %+v", undone.Listed[0])
+	if review[0].OrgName != grantsOrg || review[0].OrgID != grantsOrg {
+		t.Fatalf("a listed change does not name its org: %+v", review[0])
 	}
 	if !p.member(grantsOrg, "by-other") || p.roleIn(grantsOrg, "earlier") != domain.OrgRoleDeveloper || p.roleIn(grantsOrg, "mail-a") != domain.OrgRoleOwner {
 		t.Fatal("the undo took what another member granted, or the account's own membership")
@@ -138,12 +156,13 @@ func TestUndo_ListsProjectMembersAndRolesTheMoverGave(t *testing.T) {
 	p.must(p.store.AddProjectMember(ctx, &domain.ProjectMember{ProjectID: first, OrgID: "org-p", UserID: added, Role: domain.ProjectRoleAdmin, AddedBy: "mail-a"}))
 	p.must(p.store.UpdateProjectMemberRole(ctx, first, "raised", domain.ProjectRoleAdmin, "mail-a"))
 
-	undone := p.undo("mail-a")
+	p.undo("mail-a")
+	review := p.reviewed("mail-a")
 	if p.projectRole(first, added) != domain.ProjectRoleAdmin || p.projectRole(first, "raised") != domain.ProjectRoleAdmin {
 		t.Fatal("the undo rolled back a project membership or role; those are listed, not rolled back")
 	}
-	if listed(undone.Listed, domain.AccessChangeProjectMember, p.email(added)) != 1 || listed(undone.Listed, domain.AccessChangeProjectRole, "raised@example.test") != 1 {
-		t.Fatalf("the project changes are not listed: %+v", undone.Listed)
+	if listed(review, domain.AccessChangeProjectMember, p.email(added)) != 1 || listed(review, domain.AccessChangeProjectRole, "raised@example.test") != 1 {
+		t.Fatalf("the project changes are not listed: %+v", review)
 	}
 }
 
@@ -201,8 +220,8 @@ func TestUndo_NeverRemovesAnOrgsLastOwner(t *testing.T) {
 	if p.roleIn(grantsOrg, "accomplice") != domain.OrgRoleOwner {
 		t.Fatal("the undo removed the last owner of an org")
 	}
-	if listed(undone.Listed, domain.AccessChangeMemberKept, "accomplice@example.test") != 1 {
-		t.Fatalf("the kept owner is not listed: %+v", undone.Listed)
+	if review := p.reviewed("mail-a"); listed(review, domain.AccessChangeMemberKept, "accomplice@example.test") != 1 || undone.Listed[domain.AccessChangeMemberKept] != 1 {
+		t.Fatalf("the kept owner is not listed: %+v", review)
 	}
 	if p.member("org-two-owners", "second") || undone.MembersRemoved != 1 {
 		t.Fatalf("an added owner was kept in an org that has another owner: removed %d", undone.MembersRemoved)

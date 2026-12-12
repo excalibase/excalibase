@@ -21,9 +21,8 @@ func listedChange(kind, subject string) domain.AccessChangeListed {
 func TestEmailChange_RevertListsWhatItDidNotRollBack(t *testing.T) {
 	f := newAccountFixture(t)
 	_, revert := f.confirmed(t)
-	f.changes.took = domain.StudioEmailRevert{Listed: []domain.AccessChangeListed{
-		listedChange(domain.AccessChangeOrgAccess, "a@example.test"), listedChange(domain.AccessChangeOrgAccess, "b@example.test"),
-		listedChange(domain.AccessChangePolicyEdit, "readers"), listedChange(domain.AccessChangeMemberKept, "c@example.test"),
+	f.changes.took = domain.StudioEmailRevert{Listed: map[string]int{
+		domain.AccessChangeOrgAccess: 2, domain.AccessChangePolicyEdit: 1, domain.AccessChangeMemberKept: 1,
 	}}
 	if w := f.call(http.MethodPost, accountRevertPath, "", `{"token":"`+revert+`"}`); w.Code != http.StatusOK {
 		t.Fatalf("revert: %d %s", w.Code, w.Body.String())
@@ -76,5 +75,31 @@ func TestEmailChange_UndoneShowsTheCallersLastReview(t *testing.T) {
 	}
 	if w := f.call(http.MethodGet, accountUndonePath, "", ""); w.Code != http.StatusUnauthorized {
 		t.Fatalf("an anonymous caller read a review: %d", w.Code)
+	}
+}
+
+// The review is read a page at a time: no page asked for is the first, and a page outside the bounds is refused.
+func TestEmailChange_UndonePagesTheReview(t *testing.T) {
+	f := newAccountFixture(t)
+	f.changes.reviews = map[string]*domain.StudioEmailUndoReview{mfaUserID: {Total: 600, Counts: map[string]int{domain.AccessChangePolicyEdit: 600},
+		Offset: 50, Limit: 20, Changes: []domain.AccessChangeListed{listedChange(domain.AccessChangePolicyEdit, "readers")}}}
+	if w := f.call(http.MethodGet, accountUndonePath, f.session, ""); w.Code != http.StatusOK {
+		t.Fatalf("first page: %d %s", w.Code, w.Body.String())
+	}
+	w := f.call(http.MethodGet, accountUndonePath+"?offset=50&limit=20", f.session, "")
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"total":600`) || !strings.Contains(w.Body.String(), `"counts":{"policy_edit":600}`) {
+		t.Fatalf("a later page: %d %s", w.Code, w.Body.String())
+	}
+	want := []domain.UndoReviewPage{{Offset: 0, Limit: domain.UndoReviewPageSize}, {Offset: 50, Limit: 20}}
+	if len(f.changes.pages) != 2 || f.changes.pages[0] != want[0] || f.changes.pages[1] != want[1] {
+		t.Fatalf("pages asked of the store = %+v, want %+v", f.changes.pages, want)
+	}
+	for _, query := range []string{"?offset=-1", "?offset=x", "?limit=0", "?limit=201", "?limit=x"} {
+		if w := f.call(http.MethodGet, accountUndonePath+query, f.session, ""); w.Code != http.StatusBadRequest {
+			t.Fatalf("%s: %d, want 400", query, w.Code)
+		}
+	}
+	if len(f.changes.pages) != 2 {
+		t.Fatal("a refused page reached the store")
 	}
 }

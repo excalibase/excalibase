@@ -14,7 +14,7 @@ func TestTheMakersChainNamesServiceAccountsAsActorsDo(t *testing.T) {
 	for name, query := range map[string]string{
 		"service account keys": revokeMadeServiceAccountKeys, "storage keys": dropMadeStorageKeysSQL,
 		"deploy tokens": dropMadeDeployTokensSQL, "sdk keys": pendMadeSDKKeysSQL, "log drains": dropRecentLogDrainsSQL,
-		"added members": addedMembersSQL, "listed changes": listAccessChangesSQL, "members' sdk keys": pendMemberSDKKeysSQL,
+		"added members": addedMembersSQL, "listed changes": recordListedSQL, "members' sdk keys": pendMemberSDKKeysSQL,
 	} {
 		if !strings.Contains(query, chain) {
 			t.Errorf("the %s query does not follow keys made by service accounts", name)

@@ -45,7 +45,7 @@ const (
 	// The cut-off of an undo, set at confirm.
 	undoCutOffSQL = `SELECT cut_off FROM studio_email_changes WHERE id = $1`
 	// The account's last undo within the review window: its cut-off and when it ran.
-	lastUndoSQL = `SELECT cut_off, reverted_at FROM studio_email_changes
+	lastUndoSQL = `SELECT id, cut_off, reverted_at FROM studio_email_changes
 		WHERE user_id = $1 AND reverted_at IS NOT NULL AND reverted_at > $2 ORDER BY reverted_at DESC LIMIT 1`
 	// Sessions end in the commit that moves the address, so no request signs in with one after it.
 	endSessionsSQL = `DELETE FROM access_tokens WHERE user_id = $1 AND 'session' = ANY (SELECT btrim(scope) FROM unnest(string_to_array(scopes, ',')) AS scope)`
@@ -145,19 +145,26 @@ func (s *Store) RevertStudioEmailChange(ctx context.Context, revertHash, passwor
 	if err := tx.QueryRowContext(ctx, undoCutOffSQL, change.ID).Scan(&since); err != nil {
 		return nil, err
 	}
-	scope := revokeScope{userID: change.UserID, newEmail: change.NewEmail, since: since.UTC(), now: now}
+	scope := revokeScope{changeID: change.ID, userID: change.UserID, newEmail: change.NewEmail, since: since.UTC(), now: now}
+	if scope.held, err = lockAddedMembers(ctx, tx, scope); err != nil {
+		return nil, err
+	}
 	if err := revokeUserCredentials(ctx, tx, scope, undone); err != nil {
 		return nil, err
 	}
-	if undone.Listed, err = listAccessChanges(ctx, tx, scope.userID, scope.since, now); err != nil {
+	if err := recordListed(ctx, tx, scope); err != nil {
+		return nil, err
+	}
+	if undone.Listed, err = listedCounts(ctx, tx, change.ID); err != nil {
 		return nil, err
 	}
 	return undone, tx.Commit()
 }
 
-func (s *Store) UndoneStudioEmailChange(ctx context.Context, userID string, now time.Time) (*domain.StudioEmailUndoReview, error) {
-	review := &domain.StudioEmailUndoReview{}
-	err := s.db.QueryRowContext(ctx, lastUndoSQL, userID, now.UTC().Add(-domain.StudioUndoReviewTTL)).Scan(&review.Since, &review.RevertedAt)
+func (s *Store) UndoneStudioEmailChange(ctx context.Context, userID string, now time.Time, page domain.UndoReviewPage) (*domain.StudioEmailUndoReview, error) {
+	review := &domain.StudioEmailUndoReview{Offset: page.Offset, Limit: page.Limit}
+	var changeID int64
+	err := s.db.QueryRowContext(ctx, lastUndoSQL, userID, now.UTC().Add(-domain.StudioUndoReviewTTL)).Scan(&changeID, &review.Since, &review.RevertedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -165,7 +172,11 @@ func (s *Store) UndoneStudioEmailChange(ctx context.Context, userID string, now 
 		return nil, err
 	}
 	review.Since, review.RevertedAt = review.Since.UTC(), review.RevertedAt.UTC()
-	review.Changes, err = listAccessChanges(ctx, s.db, userID, review.Since, review.RevertedAt)
+	if review.Counts, err = listedCounts(ctx, s.db, changeID); err != nil {
+		return nil, err
+	}
+	review.Total = total(review.Counts)
+	review.Changes, err = listedPage(ctx, s.db, changeID, page)
 	return review, err
 }
 

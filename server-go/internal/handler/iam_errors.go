@@ -4,8 +4,12 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
+
+// staleSignIn is said to a write refused because an undo reset the caller's credentials since it signed in.
+const staleSignIn = "your sign-in ended; sign in again"
 
 // iamRefusals are the store's refusals and what each is told: a missing thing is 404, a clash 409, a change the
 // caller may not make 403, an input that is wrong 400.
@@ -49,6 +53,9 @@ var iamRefusals = []struct {
 
 // refusalOf is the status and the words for an error from the IAM store. An error it does not know is a plain 500.
 func refusalOf(err error) (int, string) {
+	if errors.Is(err, credgen.ErrStale) {
+		return http.StatusUnauthorized, staleSignIn
+	}
 	for _, known := range iamRefusals {
 		if errors.Is(err, known.err) {
 			return known.status, err.Error()
