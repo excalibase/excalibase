@@ -1,5 +1,5 @@
 import { describe, test, expect, vi, beforeEach } from 'vitest';
-import { act, render, screen } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
@@ -7,7 +7,7 @@ import { AccountPage } from './AccountPage';
 import { api } from '../api/client';
 import { useAuthStore } from '../stores/auth-store';
 
-vi.mock('../api/client', () => ({ api: { get: vi.fn(), post: vi.fn() } }));
+vi.mock('../api/client', () => ({ api: { get: vi.fn(), post: vi.fn(), delete: vi.fn() } }));
 
 const answers: Promise<unknown>[] = [];
 
@@ -20,17 +20,30 @@ async function settle() {
   });
 }
 
-function renderPage(me: Record<string, unknown> | null = { emailVerifiedAt: '2026-11-01T00:00:00Z' }) {
+interface Setup {
+  readonly twoStep?: boolean | null;
+  readonly pending?: { newEmail: string; expiresAt: string } | null;
+}
+
+function answerFor(url: string, me: Record<string, unknown> | null, setup: Setup): unknown {
+  if (url === '/auth/me' && me !== null) return { id: 'u1', username: 'dev', email: 'dev@example.test', role: 'user', ...me };
+  if (url === '/auth/mfa/' && setup.twoStep !== null) return { enabled: setup.twoStep ?? false };
+  if (url === '/auth/email-change') return { pending: setup.pending ?? null };
+  return undefined;
+}
+
+function renderPage(me: Record<string, unknown> | null = { emailVerifiedAt: '2026-11-01T00:00:00Z' }, setup: Setup = {},
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
   answers.length = 0;
   useAuthStore.setState({ user: { id: 'u1', username: 'dev', email: 'dev@example.test', role: 'user' }, isAuthenticated: true });
   vi.mocked(api.get).mockImplementation((url: string) => {
-    if (url !== '/auth/me' || me === null) return Promise.reject(new Error(`unexpected GET ${url}`));
-    const answer = Promise.resolve({ data: { id: 'u1', username: 'dev', email: 'dev@example.test', role: 'user', ...me } });
+    const data = answerFor(url, me, setup);
+    const answer = data === undefined ? Promise.reject(new Error(`unexpected GET ${url}`)) : Promise.resolve({ data });
     answers.push(answer);
     return answer as never;
   });
   return render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <QueryClientProvider client={client}>
       <MemoryRouter><AccountPage /></MemoryRouter>
     </QueryClientProvider>,
   );
@@ -73,14 +86,91 @@ describe('AccountPage', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(/too many/i);
   });
 
-  test('the password changes through the existing reset link, with no password typed here', async () => {
+  test('a forgotten password still goes through the emailed reset link', async () => {
     vi.mocked(api.post).mockResolvedValue({ data: { expiresInMinutes: 30 } });
     renderPage();
     await screen.findByText('Verified');
-    expect(document.querySelector('input[type="password"]')).toBeNull();
     await userEvent.click(screen.getByRole('button', { name: /email me a reset link/i }));
     expect(api.post).toHaveBeenCalledWith('/email/reset/send', { email: 'dev@example.test' });
     expect(await screen.findByText(/expires in 30 minutes/i)).toBeInTheDocument();
+  });
+
+  test('changes the password with the current one, and asks for no code while two-step is off', async () => {
+    vi.mocked(api.post).mockResolvedValue({ data: { accessTokensRevoked: 2 } });
+    renderPage();
+    const form = await screen.findByRole('form', { name: /change password/i });
+    await settle();
+    expect(screen.queryByLabelText(/authenticator/i)).not.toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText('Current password'), 'Old-pass-1');
+    await userEvent.type(screen.getByLabelText('New password'), 'New-pass-12');
+    await userEvent.type(screen.getByLabelText('New password again'), 'New-pass-12');
+    await userEvent.click(within(form).getByRole('button', { name: /change password/i }));
+    expect(api.post).toHaveBeenCalledWith('/auth/password', { currentPassword: 'Old-pass-1', newPassword: 'New-pass-12', revokeAccessKeys: true });
+    expect(await screen.findByText(/2 access key\(s\) were revoked/i)).toBeInTheDocument();
+  });
+
+  test('with two-step on, the code goes with the password change', async () => {
+    vi.mocked(api.post).mockResolvedValue({ data: { accessTokensRevoked: 0 } });
+    renderPage(undefined, { twoStep: true });
+    const form = await screen.findByRole('form', { name: /change password/i });
+    await userEvent.type(screen.getByLabelText('Current password'), 'Old-pass-1');
+    await userEvent.type(screen.getByLabelText('New password'), 'New-pass-12');
+    await userEvent.type(screen.getByLabelText('New password again'), 'New-pass-12');
+    await userEvent.type(within(form).getByLabelText(/authenticator/i), '123456');
+    await userEvent.click(screen.getByRole('checkbox', { name: /revoke my access keys/i }));
+    await userEvent.click(within(form).getByRole('button', { name: /change password/i }));
+    expect(api.post).toHaveBeenCalledWith('/auth/password', { currentPassword: 'Old-pass-1', newPassword: 'New-pass-12', revokeAccessKeys: false, code: '123456' });
+  });
+
+  test('mismatched new passwords are never sent', async () => {
+    renderPage();
+    const form = await screen.findByRole('form', { name: /change password/i });
+    await userEvent.type(screen.getByLabelText('Current password'), 'Old-pass-1');
+    await userEvent.type(screen.getByLabelText('New password'), 'New-pass-12');
+    await userEvent.type(screen.getByLabelText('New password again'), 'New-pass-13');
+    await userEvent.click(within(form).getByRole('button', { name: /change password/i }));
+    expect(await within(form).findByRole('alert')).toHaveTextContent(/do not match/i);
+    expect(api.post).not.toHaveBeenCalled();
+  });
+
+  test('an account with no password is pointed at the reset link', async () => {
+    vi.mocked(api.post).mockRejectedValue({ response: { status: 409, data: { error: 'no password', code: 'use_reset_link' } } });
+    renderPage();
+    const form = await screen.findByRole('form', { name: /change password/i });
+    await userEvent.type(screen.getByLabelText('Current password'), 'x');
+    await userEvent.type(screen.getByLabelText('New password'), 'New-pass-12');
+    await userEvent.type(screen.getByLabelText('New password again'), 'New-pass-12');
+    await userEvent.click(within(form).getByRole('button', { name: /change password/i }));
+    expect(await within(form).findByRole('alert')).toHaveTextContent(/no password yet/i);
+  });
+
+  test('asks to move to a new address, then shows the change as pending', async () => {
+    vi.mocked(api.post).mockResolvedValue({ data: { status: 'pending' } });
+    const view = renderPage();
+    const form = await screen.findByRole('form', { name: /change email/i });
+    await userEvent.type(within(form).getByLabelText('New email address'), 'new@example.test');
+    await userEvent.type(within(form).getByLabelText('Password'), 'Old-pass-1');
+    vi.mocked(api.get).mockImplementation((url: string) =>
+      Promise.resolve({ data: answerFor(url, {}, { pending: { newEmail: 'new@example.test', expiresAt: '2026-12-11T10:00:00Z' } }) }) as never);
+    await userEvent.click(within(form).getByRole('button', { name: /change email/i }));
+    expect(api.post).toHaveBeenCalledWith('/auth/email-change', { newEmail: 'new@example.test', password: 'Old-pass-1' });
+    expect(await screen.findByTestId('email-change-pending')).toHaveTextContent('new@example.test');
+    view.unmount();
+  });
+
+  test('a pending change can be cancelled', async () => {
+    vi.mocked(api.delete).mockResolvedValue({ data: { cancelled: true } });
+    renderPage(undefined, { pending: { newEmail: 'new@example.test', expiresAt: '2026-12-11T10:00:00Z' } });
+    await userEvent.click(await screen.findByRole('button', { name: /cancel the change/i }));
+    expect(api.delete).toHaveBeenCalledWith('/auth/email-change');
+  });
+
+  test('without the two-step status the change forms stay hidden and say why', async () => {
+    renderPage(undefined, { twoStep: null });
+    expect(await screen.findByText(/could not load your sign-in settings/i)).toBeInTheDocument();
+    await settle();
+    expect(screen.queryByRole('form', { name: /change password/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('form', { name: /change email/i })).not.toBeInTheDocument();
   });
 
   test('a rate-limited reset request says to wait', async () => {
@@ -98,5 +188,16 @@ describe('AccountPage', () => {
   test('access keys are one link away', async () => {
     renderPage();
     expect(await screen.findByRole('link', { name: /manage access keys/i })).toHaveAttribute('href', '/account/tokens');
+  });
+
+  test('reads two-step afresh, so a status cached before it was turned on cannot hide the code field', async () => {
+    // As in the app: answers stay fresh for a minute, and this one was read before two-step went on.
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 60_000 } } });
+    client.setQueryData(['studio-mfa'], false);
+    renderPage(undefined, { twoStep: true }, client);
+    expect(screen.queryByRole('form', { name: /change password/i })).not.toBeInTheDocument();
+    const form = await screen.findByRole('form', { name: /change password/i });
+    expect(within(form).getByLabelText(/authenticator/i)).toBeInTheDocument();
+    expect(api.get).toHaveBeenCalledWith('/auth/mfa/');
   });
 });

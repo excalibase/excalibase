@@ -1,20 +1,27 @@
 import { describe, test, expect, beforeEach, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AccountSecurityPage } from './AccountSecurityPage';
 import { api } from '../api/client';
 
-vi.mock('../api/client', () => ({ api: { get: vi.fn(), post: vi.fn() } }));
+vi.mock('../api/client', () => ({ api: { get: vi.fn(), post: vi.fn(), delete: vi.fn() } }));
 vi.mock('qrcode', () => ({ toDataURL: vi.fn().mockResolvedValue('data:image/png;base64,AAAA') }));
 
 const PASSWORD = ['Acct', '9', 'pass'].join('');
+const CODE_FIELD = 'Code from your authenticator app';
 const ENROLLMENT = { secret: 'JBSWY3DPEHPK3PXP', otpauthUri: 'otpauth://totp/Excalibase:dev?secret=JBSWY3DPEHPK3PXP' };
 
 function renderPage(enabled: boolean | 'fail') {
-  if (enabled === 'fail') vi.mocked(api.get).mockRejectedValue(new Error('down'));
-  else vi.mocked(api.get).mockResolvedValue({ data: { enabled } } as never);
-  return render(<MemoryRouter><AccountSecurityPage /></MemoryRouter>);
+  vi.mocked(api.get).mockImplementation(async (url: string) => {
+    if (url === '/auth/email-change') return { data: { pending: null } } as never;
+    if (url === '/auth/email-change/undone') return { data: { undone: null } } as never;
+    if (enabled === 'fail') throw new Error('down');
+    return { data: { enabled } } as never;
+  });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(<QueryClientProvider client={client}><MemoryRouter><AccountSecurityPage /></MemoryRouter></QueryClientProvider>);
 }
 
 describe('AccountSecurityPage', () => {
@@ -103,5 +110,47 @@ describe('AccountSecurityPage', () => {
     renderPage('fail');
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Could not read'));
     expect(screen.queryByRole('button', { name: 'Set up two-step sign-in' })).not.toBeInTheDocument();
+  });
+
+  // /account sits behind studio_v2; this page is in every Studio, so the forms are here too (EXC-988).
+  test('the password and the address change here, with no code field while two-step is off', async () => {
+    renderPage(false);
+    expect(await screen.findByRole('form', { name: 'Change password' })).toBeInTheDocument();
+    expect(await screen.findByRole('form', { name: 'Change email' })).toBeInTheDocument();
+    expect(screen.queryByLabelText(CODE_FIELD)).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /reset link/i })).toHaveAttribute('href', '/forgot-password');
+  });
+
+  test('with two-step on, both forms ask for a code and send it', async () => {
+    const u = userEvent.setup();
+    vi.mocked(api.post).mockResolvedValue({ data: { status: 'pending' } } as never);
+    renderPage(true);
+    const email = await screen.findByRole('form', { name: 'Change email' });
+    const password = screen.getByRole('form', { name: 'Change password' });
+    expect(within(password).getByLabelText(CODE_FIELD)).toBeInTheDocument();
+    await u.type(within(email).getByLabelText('New email address'), 'new@example.test');
+    await u.type(within(email).getByLabelText('Password'), PASSWORD);
+    await u.type(within(email).getByLabelText(CODE_FIELD), '123456');
+    await u.click(within(email).getByRole('button', { name: /change email/i }));
+    expect(api.post).toHaveBeenCalledWith('/auth/email-change', { newEmail: 'new@example.test', password: PASSWORD, code: '123456' });
+  });
+
+  test('turning two-step off takes the code field off the forms', async () => {
+    const u = userEvent.setup();
+    vi.mocked(api.post).mockResolvedValue({ data: {} } as never);
+    renderPage(true);
+    const password = await screen.findByRole('form', { name: 'Change password' });
+    expect(within(password).getByLabelText(CODE_FIELD)).toBeInTheDocument();
+    await u.type(screen.getByLabelText('Code from the app'), '123456');
+    await u.click(screen.getByRole('button', { name: 'Turn off' }));
+    await screen.findByRole('button', { name: 'Set up two-step sign-in' });
+    expect(within(screen.getByRole('form', { name: 'Change password' })).queryByLabelText(CODE_FIELD)).not.toBeInTheDocument();
+  });
+
+  test('without the two-step status it offers neither form, which could not ask for the right proof', async () => {
+    renderPage('fail');
+    expect(await screen.findByText('Could not read your two-step sign-in status.')).toBeInTheDocument();
+    expect(screen.queryByRole('form', { name: 'Change password' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('form', { name: 'Change email' })).not.toBeInTheDocument();
   });
 });

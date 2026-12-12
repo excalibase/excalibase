@@ -1,11 +1,15 @@
 import { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { KeyRound, Loader2, ShieldCheck } from 'lucide-react';
 import { mailFailure, sendPasswordReset, sendVerificationEmail, useMe } from '../api/account';
+import { getTwoStepStatus } from '../api/studioMfa';
 import { Button } from '../components/Button';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { useAuthStore } from '../stores/auth-store';
 import { Line, Section } from './usage/UsageParts';
+import { ChangeEmailForm } from './account/ChangeEmailForm';
+import { ChangePasswordForm } from './account/ChangePasswordForm';
 
 interface MailAction {
   readonly run: () => Promise<string>;
@@ -62,12 +66,16 @@ function verification(verifiedAt: string | undefined, known: boolean): string | 
   return verifiedAt ? 'Verified' : 'Not verified';
 }
 
-// The person's own account (studio_v2). Passwords are never typed here: changing one goes through the
-// emailed reset link, the same flow as "Forgot password", so no password reaches this page.
+// The person's own account (studio_v2). The password and the address change here after the password
+// is typed again (EXC-988); the emailed reset link stays for a forgotten password or an account with none.
 export function AccountPage() {
   useDocumentTitle('Account');
   const stored = useAuthStore((s) => s.user);
   const me = useMe();
+  // Read afresh on every visit: a status cached before two-step was turned on or off would show the wrong field.
+  const twoStep = useQuery({ queryKey: ['studio-mfa'], queryFn: getTwoStepStatus, staleTime: 0, refetchOnMount: 'always' });
+  const twoStepOn = twoStep.data === true;
+  const twoStepRead = twoStep.isSuccess && twoStep.isFetchedAfterMount && !twoStep.isFetching;
   const profile = me.data ?? stored;
   const status = verification(me.data?.emailVerifiedAt, me.data !== undefined);
   return (
@@ -84,8 +92,15 @@ export function AccountPage() {
       )}
       {profile && (
         <Section title="Password">
-          <p className="text-text-secondary">We email a link to {profile.email}. Open it to choose a new password.</p>
+          {twoStepRead && <ChangePasswordForm twoStepOn={twoStepOn} />}
+          {twoStep.isError && <p role="alert" className="text-red-400">Could not load your sign-in settings, so the password and address cannot be changed here right now.</p>}
+          <p className="text-text-secondary">Forgot it, or never set one? We email a link to {profile.email}.</p>
           <MailButton label="Email me a reset link" action={resetAction(profile.email)} />
+        </Section>
+      )}
+      {profile && twoStepRead && (
+        <Section title="Email address">
+          <ChangeEmailForm twoStepOn={twoStepOn} />
         </Section>
       )}
       <Section title="Two-step sign-in">

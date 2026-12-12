@@ -5,6 +5,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { LoginPage } from './LoginPage';
 import { api } from '../api/client';
 import { useAuthStore } from '../stores/auth-store';
+import { heldConfirmToken, holdConfirmToken } from '../api/account';
 
 const PASSWORD = ['Login', '7', 'pass'].join('');
 
@@ -92,5 +93,58 @@ describe('sign-in identifier', () => {
     await u.click(screen.getByRole('button', { name: /sign in/i }));
     expect(screen.getByText('Username or e-mail and password are required')).toBeInTheDocument();
     expect(api.post).not.toHaveBeenCalled();
+  });
+});
+
+describe('signing in to finish a change of address', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    sessionStorage.clear();
+    useAuthStore.getState().clearAuth();
+    vi.mocked(api.get).mockResolvedValue({ data: { providers: [] } } as never);
+  });
+
+  test('says why, then goes back to the confirm page instead of home', async () => {
+    const u = userEvent.setup();
+    holdConfirmToken('abc123');
+    vi.mocked(api.post).mockResolvedValue({ data: { user: { id: 'u1', username: 'dev', email: 'dev@x.test', role: 'user' } } } as never);
+    render(
+      <MemoryRouter initialEntries={['/login']}>
+        <Routes>
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="/" element={<div data-testid="home">HOME</div>} />
+          <Route path="/account/email-change/confirm" element={<div data-testid="confirm">CONFIRM</div>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole('status')).toHaveTextContent(/sign in as the account that asked/i);
+    await u.type(screen.getByLabelText('Username or e-mail'), 'dev');
+    await u.type(screen.getByLabelText('Password'), PASSWORD);
+    await u.click(screen.getByRole('button', { name: /sign in/i }));
+    expect(await screen.findByTestId('confirm')).toBeInTheDocument();
+  });
+
+  test('a sign-in that accepts an invite instead lets the kept link go', async () => {
+    const u = userEvent.setup();
+    holdConfirmToken('abc123');
+    vi.mocked(api.post).mockResolvedValue({ data: { user: { id: 'u1', username: 'dev', email: 'dev@x.test', role: 'user' } } } as never);
+    render(
+      <MemoryRouter initialEntries={['/login?invite=inv1']}>
+        <Routes>
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="/orgs" element={<div data-testid="orgs">ORGS</div>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    await u.type(screen.getByLabelText('Username or e-mail'), 'dev');
+    await u.type(screen.getByLabelText('Password'), PASSWORD);
+    await u.click(screen.getByRole('button', { name: /sign in/i }));
+    expect(await screen.findByTestId('orgs')).toBeInTheDocument();
+    expect(heldConfirmToken()).toBe('');
+  });
+
+  test('without a kept link it says nothing about one', () => {
+    renderLogin();
+    expect(screen.queryByText(/sign in as the account that asked/i)).not.toBeInTheDocument();
   });
 });

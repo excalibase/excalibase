@@ -6,6 +6,9 @@ import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { confirmEnrollment, disableTwoStep, getTwoStepStatus, startEnrollment, type Enrollment, type SecondFactor } from '../api/studioMfa';
 import { serverErrorMessage } from '../utils/serverError';
 import { Section } from './usage/UsageParts';
+import { ChangeEmailForm } from './account/ChangeEmailForm';
+import { ChangePasswordForm } from './account/ChangePasswordForm';
+import { UndoReview } from './account/UndoReview';
 
 const FIELD_CLASS = 'w-full max-w-xs px-3 py-2 bg-bg-secondary border border-border-primary rounded-lg text-text-primary focus:outline-none focus:ring-2 focus:ring-purple-500';
 
@@ -71,7 +74,7 @@ function Enroll({ onConfirmed }: { readonly onConfirmed: (codes: string[]) => vo
           <span>Your password</span>
           <input type="password" autoComplete="current-password" className={`mt-1 block ${FIELD_CLASS}`} value={password} onChange={(event) => setPassword(event.target.value)} />
         </label>
-        <p className="text-xs text-text-tertiary">Signed up with Google or GitHub and never set a password? Use "Email me a reset link" on the Account page first.</p>
+        <p className="text-xs text-text-tertiary">Signed up with Google or GitHub and never set a password? Get one with the reset link under Password first.</p>
         <Button type="submit" disabled={busy || password === ''}>
           Set up two-step sign-in
         </Button>
@@ -139,10 +142,36 @@ function Disable({ onDisabled }: { readonly onDisabled: () => void }) {
 
 type View = { readonly kind: 'loading' } | { readonly kind: 'failed' } | { readonly kind: 'off' } | { readonly kind: 'on' } | { readonly kind: 'codes'; readonly codes: readonly string[] };
 
-// The person's own sign-in security. Off by default; nothing forces anyone to turn it on.
+// Whether two-step is on, once known: the password and address forms ask for a code only then.
+function twoStepKnown(view: View): boolean | null {
+  if (view.kind === 'off') return false;
+  if (view.kind === 'on' || view.kind === 'codes') return true;
+  return null;
+}
+
+// The password and the address, changed with the same forms as the Account page (EXC-988), which
+// sits behind studio_v2; this page is in every Studio.
+function Credentials({ twoStepOn }: { readonly twoStepOn: boolean }) {
+  return (
+    <>
+      <Section title="Password">
+        <ChangePasswordForm twoStepOn={twoStepOn} />
+        <p className="text-text-secondary">
+          Forgot it, or never set one? <Link to="/forgot-password" className="text-purple-400 hover:underline">Get a reset link</Link> by email.
+        </p>
+      </Section>
+      <Section title="Email address">
+        <ChangeEmailForm twoStepOn={twoStepOn} />
+      </Section>
+    </>
+  );
+}
+
+// The person's own sign-in security. Two-step is off by default; nothing forces anyone to turn it on.
 export function AccountSecurityPage() {
   useDocumentTitle('Account security');
   const [view, setView] = useState<View>({ kind: 'loading' });
+  const twoStepOn = twoStepKnown(view);
   useEffect(() => {
     let cancelled = false;
     getTwoStepStatus()
@@ -157,6 +186,8 @@ export function AccountSecurityPage() {
         <ChevronLeft className="h-4 w-4" aria-hidden="true" />Back
       </Link>
       <h1 className="flex items-center gap-2 text-xl font-semibold text-text-primary"><ShieldCheck className="w-5 h-5" aria-hidden="true" /> Account security</h1>
+      <UndoReview />
+      {twoStepOn !== null && <Credentials twoStepOn={twoStepOn} />}
       <Section title="Two-step sign-in">
         {view.kind === 'loading' && <Loader2 className="w-4 h-4 animate-spin" aria-label="Loading" />}
         {view.kind === 'failed' && <p role="alert" className="text-red-400">Could not read your two-step sign-in status.</p>}
