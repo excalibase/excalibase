@@ -4,7 +4,7 @@ import { Loader2 } from 'lucide-react';
 import { api } from '../api/client';
 import { useAuthStore, type AuthUser } from '../stores/auth-store';
 import { SecondStepForm } from '../components/auth/SecondStepForm';
-import { confirmTokenHeld, EMAIL_CHANGE_CONFIRM_PATH } from '../api/account';
+import { confirmTokenHeld, EMAIL_CHANGE_CONFIRM_PATH, forgetHeldConfirmToken } from '../api/account';
 
 // The provider sign-in ends here with the session cookie already set; the
 // account is read back through it.
@@ -25,11 +25,13 @@ export function OAuthCompletePage() {
       .then((res) => {
         if (cancelled) return;
         setAuth(res.data);
+        // A sign-in that joined an org was for the invite, not the change of address.
+        if (toOrgs) forgetHeldConfirmToken();
         navigate(destination, { replace: true });
       })
       .catch(() => { if (!cancelled) navigate('/login?oauth_error=failed', { replace: true }); });
     return () => { cancelled = true; };
-  }, [navigate, setAuth, destination, needsSecondStep]);
+  }, [navigate, setAuth, destination, needsSecondStep, toOrgs]);
 
   if (needsSecondStep) {
     return (
@@ -37,7 +39,9 @@ export function OAuthCompletePage() {
         mfaToken=""
         onSignedIn={({ user, outcome }) => {
           setAuth(user);
-          navigate(outcome?.joined || outcome?.invite_error ? '/orgs' : destination, { replace: true });
+          const joined = Boolean(outcome?.joined || outcome?.invite_error);
+          if (joined) forgetHeldConfirmToken();
+          navigate(joined ? '/orgs' : destination, { replace: true });
         }}
       />
     );

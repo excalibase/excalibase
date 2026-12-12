@@ -8,6 +8,7 @@ import { EmailChangeConfirmPage } from './EmailChangeConfirmPage';
 import { EmailChangeRevertPage } from './EmailChangeRevertPage';
 import { api } from '../api/client';
 import { useAuthStore } from '../stores/auth-store';
+import { heldConfirmToken } from '../api/account';
 
 vi.mock('../api/client', () => ({ api: { post: vi.fn() } }));
 
@@ -93,6 +94,33 @@ describe('EmailChangeConfirmPage', () => {
     expect(api.post).toHaveBeenCalledWith('/auth/email-change/confirm', { token: 'abc123' });
     expect(api.post).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(sessionStorage)).not.toContain('abc123');
+  });
+
+  test('an expired session keeps the token through the sign-in its 401 sends the person to', async () => {
+    vi.mocked(api.post).mockRejectedValue({ response: { status: 401, data: { error: 'authentication required' } } });
+    renderAt(`${CONFIRM}#token=abc123`, <EmailChangeConfirmPage />);
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/auth/email-change/confirm', { token: 'abc123' }));
+    await screen.findByRole('alert');
+    expect(heldConfirmToken()).toBe('abc123');
+  });
+
+  test('a link the server refused or took is not kept', async () => {
+    for (const outcome of ['refused', 'taken'] as const) {
+      sessionStorage.clear();
+      if (outcome === 'refused') vi.mocked(api.post).mockRejectedValueOnce({ response: { status: 400, data: { error: 'the link is invalid or has expired' } } });
+      else vi.mocked(api.post).mockResolvedValueOnce({ data: { email: 'new@example.test' } });
+      const page = renderAt(`${CONFIRM}#token=abc123`, <EmailChangeConfirmPage />);
+      await screen.findByText(outcome === 'refused' ? /signed in as the account that asked/ : /now uses new@example.test/);
+      expect(heldConfirmToken()).toBe('');
+      page.unmount();
+    }
+  });
+
+  test('the way back goes to the account security page, which every Studio has', async () => {
+    vi.mocked(api.post).mockResolvedValue({ data: { email: 'new@example.test' } });
+    renderAt(`${CONFIRM}#token=abc123`, <EmailChangeConfirmPage />);
+    await screen.findByText(/now uses new@example.test/);
+    expect(screen.getByRole('link', { name: /back to your account/i })).toHaveAttribute('href', '/account/security');
   });
 
   test('a refused link says it works only for the account that asked', async () => {
