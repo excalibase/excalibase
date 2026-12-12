@@ -114,7 +114,7 @@ describe('admin user delete', () => {
     renderUi(<AdminUserDetailPage />, '/admin/users/u-1');
     await userEvent.click(await screen.findByRole('button', { name: 'Delete account' }));
     await typeAndDelete(CUSTOMER.email);
-    await waitFor(() => expect(vi.mocked(api.get).mock.calls.filter(([url]) => url === '/admin/accounts/u-1').length).toBe(2));
+    await waitFor(() => expect(vi.mocked(api.get).mock.calls.filter(([url]) => url === '/admin/accounts/u-1')).toHaveLength(2));
     expect(await screen.findByTestId('admin-delete-outcome')).toBeInTheDocument();
     expect(screen.queryByText('That account was not found.')).not.toBeInTheDocument();
   });
