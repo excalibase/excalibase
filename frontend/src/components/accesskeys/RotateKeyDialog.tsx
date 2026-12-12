@@ -17,7 +17,7 @@ export function RotateKeyDialog({ token, loading, onClose, onConfirm }: {
       onClose={close}
       onConfirm={() => { onConfirm(grace); setGrace(0); }}
       title="Rotate access key"
-      message={`Rotate "${token?.name ?? ''}" (${token?.accessKeyId ?? ''})? You get a new key ID and secret with the same name, access and project.`}
+      message={`Rotate "${token?.name ?? ''}" (${token?.accessKeyId ?? ''})? You get a new key ID and secret with the same name, access and project${token?.policyId ? '. It keeps its policy' : ''}.`}
       confirmLabel="Rotate"
       loading={loading}
     >

@@ -62,7 +62,10 @@ export type Feature =
   // Read replicas of a database: their lag and a by-hand promotion (EXC-956).
   | 'readreplicas'
   // Personal tokens become access keys: a key ID and a secret, two active at most (EXC-763, EXC-981).
-  | 'accesskeys';
+  | 'accesskeys'
+  // Access policies, and the policies deciding requests; a key may carry a custom policy only with both on (EXC-444, EXC-981).
+  | 'iam'
+  | 'iamenforce';
 
 interface ConfigResponse {
   deploymentMode: DeploymentMode;
