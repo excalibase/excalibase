@@ -137,6 +137,7 @@ var catalogue = []Action{
 	SiteBuild,
 	SiteCreate,
 	SiteDelete,
+	SiteDeleteEnv,
 	SiteDeploy,
 	SiteGet,
 	SiteGetBuild,

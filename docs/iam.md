@@ -263,7 +263,7 @@ everything the lower ones do.
 | Lowest policy | Actions |
 |---|---|
 | ViewerAccess | `Get`, `GetGit`, `GetLimits`, `List`, `ListBuilds`, `ListDeploys`, `ListDomains`, `ListPreviews` |
-| DeveloperAccess | `Build`, `Create`, `Delete`, `Deploy`, `GetBuild`, `GetEnv`, `ListDeployTokens`, `ListSecrets`, `ManageDeployTokens`, `ManageDomains`, `ManageGit`, `ManagePreviews`, `Rollback`, `SetEnv`, `SetSecrets`, `Update` |
+| DeveloperAccess | `Build`, `Create`, `Delete`, `DeleteEnv`, `Deploy`, `GetBuild`, `GetEnv`, `ListDeployTokens`, `ListSecrets`, `ManageDeployTokens`, `ManageDomains`, `ManageGit`, `ManagePreviews`, `Rollback`, `SetEnv`, `SetSecrets`, `Update` |
 | AdminAccess | `SetPreviewAccess` |
 
 ### function

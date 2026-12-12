@@ -173,6 +173,7 @@ const (
 	SiteBuild              Action = "site:Build"
 	SiteCreate             Action = "site:Create"
 	SiteDelete             Action = "site:Delete"
+	SiteDeleteEnv          Action = "site:DeleteEnv"
 	SiteDeploy             Action = "site:Deploy"
 	SiteGet                Action = "site:Get"
 	SiteGetBuild           Action = "site:GetBuild"

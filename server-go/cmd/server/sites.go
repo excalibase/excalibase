@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log"
 	"net"
 	"net/http"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/cfworkers"
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -16,6 +18,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/handler"
 	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
 	"github.com/excalibase/provisioning-poc/internal/service"
+	"github.com/excalibase/provisioning-poc/internal/sharedvars"
 	"github.com/excalibase/provisioning-poc/internal/sitebuilds"
 	"github.com/excalibase/provisioning-poc/internal/sites"
 	"github.com/excalibase/provisioning-poc/internal/storage"
@@ -30,7 +33,7 @@ const hostnameSweepInterval = 2 * time.Minute
 // and project deletion still refuses to forget sites it cannot remove. Limits
 // follow each project's plan (EXC-620).
 func newSitesService(cfg config.AppConfig, sqlStore storage.PlatformStore, limits sites.DeployLimiter,
-	claimer service.ProjectOperationClaimer, secrets sites.SecretReader) *sites.Service {
+	claimer service.ProjectOperationClaimer, secrets sites.SecretReader, shared sites.SharedReader) *sites.Service {
 	origins, ok := sqlStore.(storage.ProjectCorsEditor)
 	if !ok {
 		log.Fatal("sites: the platform store cannot edit a project's CORS list")
@@ -55,7 +58,7 @@ func newSitesService(cfg config.AppConfig, sqlStore storage.PlatformStore, limit
 		Projects: projectGate{instances: sqlStore, claimer: claimer}, Previews: previewStore(cfg, store), MaxPreviews: cfg.Sites.MaxPreviews,
 		PreviewsDark: previewsDark(cfg), OrgGuard: newOrgGuard(cfg.ProvisioningReplicas, sqlStore, sqlStore), ContainerGate: newTrustGate(cfg, sqlStore, sqlStore),
 		// Server sites keep their code beside the deploy records (EXC-661).
-		Flags: cfg.Features(), Code: store, OutboundWorker: cfg.Sites.OutboundWorker, Outbound: outbound, APIBaseURL: siteAPIBaseURL(cfg), Secrets: secrets,
+		Flags: cfg.Features(), Code: store, OutboundWorker: cfg.Sites.OutboundWorker, Outbound: outbound, APIBaseURL: siteAPIBaseURL(cfg), Secrets: secrets, Shared: shared,
 	})
 	if err != nil {
 		log.Fatalf("sites: %v", err)
@@ -278,6 +281,28 @@ func startHostnameSweep(ctx context.Context, sitesSvc *sites.Service, leadership
 }
 
 // siteSecretReader reads the project secrets server sites are bound with; with no vault, none are offered.
+// siteSharedReader reads shared variables for server sites. Without a vault it is nil, so a reference fails the publish.
+func siteSharedReader(vc vaultclient.VaultClient) sites.SharedReader {
+	if vc == nil {
+		return nil
+	}
+	return sharedSiteReader{store: sharedvars.NewReader(vc)}
+}
+
+type sharedSiteReader struct{ store *sharedvars.Store }
+
+func (r sharedSiteReader) ResolveShared(projectID, name string) (string, error) {
+	value, err := r.store.Get(projectID, name)
+	switch {
+	case errors.Is(err, sharedvars.ErrNotFound):
+		return "", apphost.ErrSharedVariableUnknown
+	case err != nil:
+		log.Printf("sites: read shared variable %q of project %s: %v", name, projectID, err)
+		return "", errors.New("could not read the project's shared variables")
+	}
+	return value, nil
+}
+
 func siteSecretReader(vc vaultclient.VaultClient) sites.SecretReader {
 	if vc == nil {
 		return nil

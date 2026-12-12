@@ -182,6 +182,35 @@ func (m *MemoryStore) SetRuntimeVars(_ context.Context, projectID, id string, va
 	return nil
 }
 
+func (m *MemoryStore) SetRuntimeVar(_ context.Context, projectID, id, name, value string, limit int) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if site, ok := m.Sites[id]; !ok || site.ProjectID != projectID {
+		return sites.ErrSiteNotFound
+	}
+	if _, held := m.Vars[id][name]; !held && len(m.Vars[id]) >= limit {
+		return sites.ErrRuntimeVarLimit
+	}
+	if m.Vars == nil {
+		m.Vars = map[string]map[string]string{}
+	}
+	if m.Vars[id] == nil {
+		m.Vars[id] = map[string]string{}
+	}
+	m.Vars[id][name] = value
+	return nil
+}
+
+func (m *MemoryStore) DeleteRuntimeVar(_ context.Context, projectID, id, name string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if site, ok := m.Sites[id]; !ok || site.ProjectID != projectID {
+		return sites.ErrSiteNotFound
+	}
+	delete(m.Vars[id], name)
+	return nil
+}
+
 func (m *MemoryStore) ServerVisibleSecrets(_ context.Context, projectID string) ([]string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

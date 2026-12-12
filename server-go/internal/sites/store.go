@@ -22,6 +22,10 @@ type Store interface {
 	// RuntimeVars and SetRuntimeVars keep a server site's plain variables; the whole set is replaced.
 	RuntimeVars(ctx context.Context, projectID, id string) (map[string]string, error)
 	SetRuntimeVars(ctx context.Context, projectID, id string, vars map[string]string) error
+	// SetRuntimeVar and DeleteRuntimeVar change one variable in a single statement, so two editors on
+	// different names both keep their change. A new name past limit answers ErrRuntimeVarLimit.
+	SetRuntimeVar(ctx context.Context, projectID, id, name, value string, limit int) error
+	DeleteRuntimeVar(ctx context.Context, projectID, id, name string) error
 	// ServerVisibleSecrets is the project's list of secrets its server sites are bound with; the whole list is replaced.
 	ServerVisibleSecrets(ctx context.Context, projectID string) ([]string, error)
 	SetServerVisibleSecrets(ctx context.Context, projectID string, names []string, actor string) error

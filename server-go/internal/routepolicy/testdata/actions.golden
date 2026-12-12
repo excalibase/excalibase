@@ -286,6 +286,8 @@ DELETE	/api/projects/{projectId}/sites/{siteId}/domains/{domainId}	site:ManageDo
 POST	/api/projects/{projectId}/sites/{siteId}/domains/{domainId}/refresh	site:ManageDomains	developer
 GET	/api/projects/{projectId}/sites/{siteId}/env	site:GetEnv	developer
 PUT	/api/projects/{projectId}/sites/{siteId}/env	site:SetEnv	developer
+DELETE	/api/projects/{projectId}/sites/{siteId}/env/{name}	site:DeleteEnv	developer
+PUT	/api/projects/{projectId}/sites/{siteId}/env/{name}	site:SetEnv	developer
 DELETE	/api/projects/{projectId}/sites/{siteId}/git	site:ManageGit	developer
 GET	/api/projects/{projectId}/sites/{siteId}/git	site:GetGit	viewer
 PUT	/api/projects/{projectId}/sites/{siteId}/git	site:ManageGit	developer

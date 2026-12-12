@@ -29,6 +29,8 @@ func TestSiteRowsSitOnTheAuthoringRung(t *testing.T) {
 		{Method: http.MethodPut, Pattern: "/api/projects/{projectId}/sites/server-secrets"}:                        domain.OrgRoleDeveloper,
 		{Method: http.MethodGet, Pattern: "/api/projects/{projectId}/sites/{siteId}/env"}:                          domain.OrgRoleDeveloper,
 		{Method: http.MethodPut, Pattern: "/api/projects/{projectId}/sites/{siteId}/env"}:                          domain.OrgRoleDeveloper,
+		{Method: http.MethodPut, Pattern: "/api/projects/{projectId}/sites/{siteId}/env/{name}"}:                   domain.OrgRoleDeveloper,
+		{Method: http.MethodDelete, Pattern: "/api/projects/{projectId}/sites/{siteId}/env/{name}"}:                domain.OrgRoleDeveloper,
 		{Method: http.MethodGet, Pattern: "/api/projects/{projectId}/sites/{siteId}/tokens"}:                       domain.OrgRoleDeveloper,
 		{Method: http.MethodPost, Pattern: "/api/projects/{projectId}/sites/{siteId}/tokens"}:                      domain.OrgRoleDeveloper,
 		{Method: http.MethodDelete, Pattern: "/api/projects/{projectId}/sites/{siteId}/tokens/{tokenId}"}:          domain.OrgRoleDeveloper,
