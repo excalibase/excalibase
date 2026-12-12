@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/sshbastion"
 )
@@ -86,11 +87,21 @@ type closeCall struct {
 	Reason    string `json:"reason"`
 }
 
-// reportCall carries an empty events list: failed-login aggregates are not
-// sent yet.
+type eventCall struct {
+	At          time.Time `json:"at"`
+	Outcome     string    `json:"outcome"`
+	Reason      string    `json:"reason"`
+	KeyID       string    `json:"keyId"`
+	Fingerprint string    `json:"fingerprint"`
+	ClientIP    string    `json:"clientIp"`
+	Count       int       `json:"count"`
+}
+
+// reportCall is one report: closes and events travel the same route, each
+// call carrying one kind and an empty list of the other.
 type reportCall struct {
 	Closes []closeCall `json:"closes"`
-	Events []struct{}  `json:"events"`
+	Events []eventCall `json:"events"`
 }
 
 type reportAnswer struct {
@@ -99,10 +110,25 @@ type reportAnswer struct {
 
 // SendCloses reports closed sessions with their byte counts.
 func (c *Client) SendCloses(ctx context.Context, closes []sshbastion.CloseReport) error {
-	call := reportCall{Closes: make([]closeCall, len(closes)), Events: []struct{}{}}
+	call := reportCall{Closes: make([]closeCall, len(closes)), Events: []eventCall{}}
 	for i, closed := range closes {
 		call.Closes[i] = closeCall{SessionID: closed.SessionID, BytesIn: closed.BytesIn, BytesOut: closed.BytesOut, Reason: closed.Reason}
 	}
+	return c.report(ctx, call)
+}
+
+// SendEvents reports failed logins and churn suspensions.
+func (c *Client) SendEvents(ctx context.Context, events []sshbastion.EventReport) error {
+	call := reportCall{Closes: []closeCall{}, Events: make([]eventCall, len(events))}
+	for i, event := range events {
+		call.Events[i] = eventCall{At: event.At.UTC(), Outcome: event.Outcome, Reason: event.Reason, KeyID: event.KeyID,
+			Fingerprint: event.Fingerprint, ClientIP: event.ClientIP, Count: event.Count}
+	}
+	return c.report(ctx, call)
+}
+
+// report sends one report; an answer without its dropped count is an error.
+func (c *Client) report(ctx context.Context, call reportCall) error {
 	var answer reportAnswer
 	if err := c.call(ctx, http.MethodPost, pathReport, nil, call, maxReportReply, &answer); err != nil {
 		return err

@@ -1,16 +1,16 @@
 // Command sshbastion is the EXC-966 SSH bastion: public-key login and
 // direct-tcpip forwards only. Everything it knows comes from the control
-// plane with its one service token: the host key at start, the key list by
-// pull, and each open, recheck and close by call. Any of those failing
-// refuses (see docs/ssh-bastion.md for the settings).
+// plane with its one service token: the host key at start, the key list and
+// the deny-list by pull, and each open, recheck, close and event by call. Any
+// of those failing refuses (see docs/ssh-bastion.md for the settings).
 package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net"
+	"net/http"
 	"net/netip"
 	"os"
 	"os/signal"
@@ -39,6 +39,11 @@ const (
 	envKeyMaxStaleSeconds = "SSH_BASTION_KEY_MAX_STALE_SECONDS"
 	envRecheckSeconds     = "SSH_BASTION_RECHECK_SECONDS"
 	envRecheckMaxMissed   = "SSH_BASTION_RECHECK_MAX_MISSED"
+	// envNodeCIDRs are the cluster's node addresses, comma separated: a
+	// connection from one means the client address was lost on the way.
+	envNodeCIDRs = "SSH_BASTION_NODE_CIDRS"
+	// envHealthAddr, when set, serves /healthz and /readyz there.
+	envHealthAddr = "SSH_BASTION_HEALTH_ADDR"
 
 	defaultListenAddr      = ":2222"
 	defaultKeyPull         = 10 * time.Second
@@ -46,6 +51,7 @@ const (
 	defaultRecheck         = 30 * time.Second
 	defaultRecheckMissed   = 3
 	hostKeyFetchTimeout    = 15 * time.Second
+	healthReadTimeout      = 5 * time.Second
 	maxSettingSeconds      = 24 * 60 * 60
 	maxSettingMissedChecks = 100
 )
@@ -65,6 +71,8 @@ type settings struct {
 	controlPlaneURL string
 	token           func() (string, error)
 	serviceCIDRs    []netip.Prefix
+	nodeCIDRs       []netip.Prefix
+	healthAddr      string
 	keyPull         time.Duration
 	keyMaxStale     time.Duration
 	recheck         time.Duration
@@ -100,6 +108,12 @@ func run(ctx context.Context, getenv func(string) string, listen func(network, a
 	if err != nil {
 		return err
 	}
+	if cfg.healthAddr != "" {
+		if err := serveHealth(ctx, listen, cfg.healthAddr, server); err != nil {
+			_ = ln.Close()
+			return err
+		}
+	}
 	pullCtx, stopPulls := context.WithCancel(ctx)
 	defer stopPulls()
 	go keys.Run(pullCtx, cfg.keyPull)
@@ -107,16 +121,30 @@ func run(ctx context.Context, getenv func(string) string, listen func(network, a
 	return server.Serve(ctx, ln)
 }
 
+// serveHealth answers /healthz and /readyz on addr until ctx ends.
+func serveHealth(ctx context.Context, listen func(network, address string) (net.Listener, error), addr string, server *sshbastion.Server) error {
+	ln, err := listen("tcp", addr)
+	if err != nil {
+		return fmt.Errorf("health listener: %w", err)
+	}
+	health := &http.Server{Handler: sshbastion.HealthHandler(server), ReadHeaderTimeout: healthReadTimeout}
+	go func() { _ = health.Serve(ln) }()
+	context.AfterFunc(ctx, func() { _ = health.Close() })
+	return nil
+}
+
 // bastionConfig is the server over the control plane: control answers
-// opens, rechecks and reports; keys answers logins.
+// opens, rechecks, reports, events and the deny-list; keys answers logins.
 func bastionConfig(cfg settings, hostKey ssh.Signer, keys sshbastion.KeyDirectory, control *cpclient.Client,
 	dialer sshbastion.Dialer, logger *slog.Logger) sshbastion.Config {
 	return sshbastion.Config{HostKey: hostKey, Keys: keys, Authorizer: control, Dialer: dialer, Reports: control, Rechecker: control,
+		DenyList: control, Events: control, NodeCIDRs: cfg.nodeCIDRs,
 		RecheckInterval: cfg.recheck, RecheckMaxMissed: cfg.recheckMissed, Logger: logger}
 }
 
 func loadSettings(getenv func(string) string) (settings, error) {
-	cfg := settings{listenAddr: getenv(envListenAddr), controlPlaneURL: strings.TrimSpace(getenv(envControlPlaneURL))}
+	cfg := settings{listenAddr: getenv(envListenAddr), controlPlaneURL: strings.TrimSpace(getenv(envControlPlaneURL)),
+		healthAddr: strings.TrimSpace(getenv(envHealthAddr))}
 	if cfg.listenAddr == "" {
 		cfg.listenAddr = defaultListenAddr
 	}
@@ -126,6 +154,9 @@ func loadSettings(getenv func(string) string) (settings, error) {
 	}
 	cfg.token = token
 	if cfg.serviceCIDRs, err = parseServiceCIDRs(getenv(envServiceCIDRs)); err != nil {
+		return settings{}, err
+	}
+	if cfg.nodeCIDRs, err = parseCIDRs(envNodeCIDRs, getenv(envNodeCIDRs), false); err != nil {
 		return settings{}, err
 	}
 	if err := cfg.readTimings(getenv); err != nil {
@@ -185,8 +216,15 @@ func positiveSetting(getenv func(string) string, name string, fallback, most int
 	return value, nil
 }
 
-// parseServiceCIDRs reads a comma-separated list of prefixes, at least one.
+// parseServiceCIDRs reads the cluster's Service range: a comma-separated list
+// of prefixes, at least one.
 func parseServiceCIDRs(value string) ([]netip.Prefix, error) {
+	return parseCIDRs(envServiceCIDRs, value, true)
+}
+
+// parseCIDRs reads a comma-separated list of prefixes named by env; required
+// refuses an empty list.
+func parseCIDRs(env, value string, required bool) ([]netip.Prefix, error) {
 	var cidrs []netip.Prefix
 	for _, field := range strings.Split(value, ",") {
 		field = strings.TrimSpace(field)
@@ -195,12 +233,12 @@ func parseServiceCIDRs(value string) ([]netip.Prefix, error) {
 		}
 		prefix, err := netip.ParsePrefix(field)
 		if err != nil {
-			return nil, fmt.Errorf("%s: %q is not a CIDR", envServiceCIDRs, field)
+			return nil, fmt.Errorf("%s: %q is not a CIDR", env, field)
 		}
 		cidrs = append(cidrs, prefix)
 	}
-	if len(cidrs) == 0 {
-		return nil, errors.New(envServiceCIDRs + " is not set")
+	if len(cidrs) == 0 && required {
+		return nil, fmt.Errorf("%s is not set", env)
 	}
 	return cidrs, nil
 }
