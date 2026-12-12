@@ -1,5 +1,5 @@
 import { describe, test, expect, vi, beforeEach } from 'vitest';
-import { act, render, screen, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
@@ -9,6 +9,8 @@ import { api } from '../api/client';
 vi.mock('../api/client', () => ({ api: { get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), delete: vi.fn() } }));
 
 const answers: Promise<unknown>[] = [];
+// Per-test switches for the site calls: ids whose env read fails, a failing list, a list that never answers.
+const siteFaults = { envFails: new Set<string>(), listFails: false, listHangs: false, envHangs: false };
 
 // Waits for every answer the mocked API has given and for the screen to take them in, so an
 // assertion that something is absent cannot pass just because nothing has loaded yet.
@@ -49,10 +51,16 @@ function renderPage(apps: unknown[] | Error = [API_APP, WORKER], orgRole = 'deve
   answers.length = 0;
   vi.mocked(api.get).mockImplementation((url: string) => {
     if (url === '/config') return Promise.resolve({ data: { deploymentMode: 'cloud', appHosting, sites: sitesOn, features: { sitesserver: serverSitesFeature } } }) as never;
-    if (url === '/projects/p1/sites/') return Promise.resolve({ data: sites }) as never;
+    if (url === '/projects/p1/sites/') {
+      if (siteFaults.listHangs) return new Promise(() => undefined) as never;
+      return (siteFaults.listFails ? Promise.reject(new Error('sites down')) : Promise.resolve({ data: sites })) as never;
+    }
     const siteEnv = /^\/projects\/p1\/sites\/([^/]+)\/env$/.exec(url);
     if (siteEnv) {
-      const answer = Promise.resolve({ data: { vars: SITE_VARS[siteEnv[1]] ?? {} } });
+      if (siteFaults.envHangs) return new Promise(() => undefined) as never;
+      const answer = siteFaults.envFails.has(siteEnv[1])
+        ? Promise.reject(new Error('env down'))
+        : Promise.resolve({ data: { vars: SITE_VARS[siteEnv[1]] ?? {} } });
       answers.push(answer);
       return answer as never;
     }
@@ -76,6 +84,10 @@ const rowOf = (name: string) => screen.getByTestId(`variable-${name}`);
 
 beforeEach(() => {
   vi.clearAllMocks();
+  siteFaults.envFails.clear();
+  siteFaults.listFails = false;
+  siteFaults.listHangs = false;
+  siteFaults.envHangs = false;
   Object.assign(navigator, { clipboard: { writeText: vi.fn().mockResolvedValue(undefined) } });
 });
 
@@ -219,5 +231,44 @@ describe('ProjectVariablesPage', () => {
     await screen.findByRole('heading', { name: 'api' });
     await settle();
     expect(vi.mocked(api.get).mock.calls.some(([url]) => String(url).startsWith('/projects/p1/sites'))).toBe(false);
+  });
+
+  test('a site whose variables fail to load stays listed with an error and a retry', async () => {
+    siteFaults.envFails.add('s1');
+    renderPage([], 'developer', false, [SERVER_SITE]);
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(/storefront/);
+    expect(alert).toHaveTextContent(/could not load/i);
+    expect(screen.queryByText(/no services with variables yet/i)).not.toBeInTheDocument();
+    siteFaults.envFails.clear();
+    await userEvent.click(screen.getByRole('button', { name: /retry/i }));
+    expect(await screen.findByTestId('variable-MODE')).toHaveTextContent('edge');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  test('a failed sites list is shown as an error, not as an empty project', async () => {
+    siteFaults.listFails = true;
+    renderPage([], 'developer', false, [SERVER_SITE]);
+    expect(await screen.findByRole('alert')).toHaveTextContent(/could not load/i);
+    await settle();
+    expect(screen.queryByText(/no services with variables yet/i)).not.toBeInTheDocument();
+  });
+
+  test('while the sites are still loading it shows a loading state, not that there are no variables', async () => {
+    siteFaults.listHangs = true;
+    renderPage([], 'developer', false, [SERVER_SITE]);
+    await screen.findByLabelText('Loading');
+    await settle();
+    expect(screen.getByLabelText('Loading')).toBeInTheDocument();
+    expect(screen.queryByText(/no services with variables yet/i)).not.toBeInTheDocument();
+  });
+
+  test('while a site variables are still loading it shows a loading state, not that there are none', async () => {
+    siteFaults.envHangs = true;
+    renderPage([], 'developer', false, [SERVER_SITE]);
+    await waitFor(() => expect(vi.mocked(api.get).mock.calls.some(([url]) => String(url).endsWith('/s1/env'))).toBe(true));
+    await settle();
+    expect(screen.getByLabelText('Loading')).toBeInTheDocument();
+    expect(screen.queryByText(/no services with variables yet/i)).not.toBeInTheDocument();
   });
 });

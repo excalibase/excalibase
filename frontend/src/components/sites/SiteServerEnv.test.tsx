@@ -104,4 +104,28 @@ describe('SiteServerEnv', () => {
     await userEvent.click(screen.getByTestId('server-secret-STRIPE_KEY'));
     await waitFor(() => expect(api.put).toHaveBeenCalledWith(SECRETS_URL, { serverVisible: [] }));
   });
+
+  test('an old error goes away once a later change is saved', async () => {
+    renderEnv({ MODE: 'edge' });
+    vi.mocked(api.put).mockRejectedValue({ response: { data: { error: 'EXCALIBASE_URL is reserved by the platform' } } });
+    vi.mocked(api.delete).mockResolvedValue({ data: undefined } as never);
+    await userEvent.type(await screen.findByTestId('env-new-name'), 'EXCALIBASE_URL');
+    await userEvent.click(screen.getByTestId('env-add'));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/reserved by the platform/);
+    await userEvent.click(screen.getByTestId('env-remove-MODE'));
+    await waitFor(() => expect(api.delete).toHaveBeenCalled());
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
+  });
+
+  test('an old remove error goes away once a later add is saved', async () => {
+    renderEnv({ MODE: 'edge' });
+    vi.mocked(api.delete).mockRejectedValue({ response: { data: { error: 'could not remove' } } });
+    vi.mocked(api.put).mockResolvedValue({ data: undefined } as never);
+    await userEvent.click(await screen.findByTestId('env-remove-MODE'));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/could not remove/);
+    await userEvent.type(screen.getByTestId('env-new-name'), 'OK_NAME');
+    await userEvent.click(screen.getByTestId('env-add'));
+    await waitFor(() => expect(api.put).toHaveBeenCalled());
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
+  });
 });

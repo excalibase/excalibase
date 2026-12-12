@@ -92,6 +92,7 @@ export function SiteServerEnv({
   if (!vars) return <Spinner />;
   const add = () => {
     if (name.trim() === '') return;
+    deleteVar.reset();
     setVar.mutate(
       { name: name.trim(), value },
       { onSuccess: () => (setName(''), setValue('')) },
@@ -121,7 +122,7 @@ export function SiteServerEnv({
                 type="button"
                 className={secondaryButton}
                 disabled={pending}
-                onClick={() => deleteVar.mutate(key)}
+                onClick={() => (setVar.reset(), deleteVar.mutate(key))}
                 data-testid={`env-remove-${key}`}
               >
                 Remove
