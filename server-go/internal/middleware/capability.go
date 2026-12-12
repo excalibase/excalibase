@@ -93,6 +93,9 @@ func RequiredCapability(method, rawPath string) (auth.Capability, bool) {
 	if method != http.MethodGet && method != http.MethodHead {
 		return auth.Capability{}, false
 	}
+	if cleaned == sshKeysRoute {
+		return SSHBastionKeysReadCapability(), true
+	}
 	if secret, ok := strings.CutPrefix(cleaned, vaultSecretPrefix); ok {
 		if secret == "" {
 			return auth.Capability{}, false
