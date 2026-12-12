@@ -45,7 +45,7 @@ func TestWarmPool_FlagOffBuildsNothing(t *testing.T) {
 		t.Fatalf("built %+v, %v with the flag off", parts, err)
 	}
 	off := &gatedPostgres{}
-	if pool := wireWarmPool(warmPoolConfig("k8s"), nil, nil, provisioner.NewFactory(off), nil); pool != nil {
+	if wireWarmPool(warmPoolConfig("k8s"), nil, nil, provisioner.NewFactory(off), nil) != nil {
 		t.Fatal("wired a pool with the flag off")
 	}
 	if off.gate != nil {
