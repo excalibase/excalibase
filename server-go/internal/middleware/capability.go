@@ -37,7 +37,7 @@ const (
 	capResourceTriage   = "triage"
 	capResourceS3       = "s3gateway"
 	// capResourceSSHBastion is the SSH bastion's three calls (EXC-966).
-	capResourceSSHBastion = "sshbastion"
+	capResourceSSHBastion = auth.ResourceSSHBastion
 	capActionAuthorize    = "authorize"
 	capActionRecheck      = "recheck"
 	capActionReport       = "report"
@@ -92,6 +92,9 @@ func RequiredCapability(method, rawPath string) (auth.Capability, bool) {
 	}
 	if method != http.MethodGet && method != http.MethodHead {
 		return auth.Capability{}, false
+	}
+	if cleaned == sshKeysRoute {
+		return SSHBastionKeysReadCapability(), true
 	}
 	if secret, ok := strings.CutPrefix(cleaned, vaultSecretPrefix); ok {
 		if secret == "" {
@@ -258,7 +261,8 @@ func CapabilityGate(next http.Handler) http.Handler {
 func RequireCapability(want auth.Capability) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if !auth.TokenGrants(auth.GetToken(r.Context()), want) {
+			ctx := r.Context()
+			if !auth.TokenGrants(auth.GetToken(ctx), want) || !auth.MayExercise(auth.GetUser(ctx), want) {
 				http.Error(w, errBodyCapability, http.StatusForbidden)
 				return
 			}

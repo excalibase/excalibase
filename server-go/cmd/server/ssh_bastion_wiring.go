@@ -6,11 +6,13 @@ import (
 	"sync"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/handler"
 	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
 	"github.com/excalibase/provisioning-poc/internal/ratelimit"
 	"github.com/excalibase/provisioning-poc/internal/service"
+	"github.com/excalibase/provisioning-poc/internal/sshkeys"
 	"github.com/excalibase/provisioning-poc/internal/sshtunnel"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/go-chi/chi/v5"
@@ -28,6 +30,7 @@ type sshBastionStores interface {
 // counted refusals a background loop writes.
 type sshBastionParts struct {
 	handler *handler.SSHBastionHandler
+	keys    *handler.SSHBastionKeysHandler
 	service *sshtunnel.Service
 }
 
@@ -53,7 +56,8 @@ func newSSHBastion(cfg config.AppConfig, sqlStore storage.PlatformStore, instanc
 		log.Printf("ERROR: ssh bastion: %v", err)
 		return sshBastionParts{}
 	}
-	return sshBastionParts{handler: handler.NewSSHBastionHandler(svc), service: svc}
+	keys := handler.NewSSHBastionKeysHandler(sshkeys.NewPostgresStore(stores.DB(), domain.DefaultSSHKeyLimits()))
+	return sshBastionParts{handler: handler.NewSSHBastionHandler(svc), keys: keys, service: svc}
 }
 
 // mountSSHBastionRoutes serves the bastion's calls while sshbastion is on, to
@@ -67,6 +71,9 @@ func mountSSHBastionRoutes(r chi.Router, d *handlerDeps) {
 		r.Use(features.Require(d.features, features.SSHBastion))
 		r.Use(custommw.RequireInternalListener)
 		d.sshBastion.handler.Routes(r)
+		if d.sshBastion.keys != nil {
+			d.sshBastion.keys.Routes(r)
+		}
 	})
 }
 

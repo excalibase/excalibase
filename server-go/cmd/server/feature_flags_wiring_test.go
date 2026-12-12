@@ -123,6 +123,7 @@ var darkRoutes = map[features.Feature][]darkProbe{
 		{http.MethodPost, "/internal/ssh/authorize"},
 		{http.MethodPost, "/internal/ssh/recheck"},
 		{http.MethodPost, "/internal/ssh/report"},
+		{http.MethodGet, "/internal/ssh/keys"},
 	},
 	features.QueryActivity: {
 		{http.MethodGet, "/api/provision/" + matrixProjectA + "/activity/"},

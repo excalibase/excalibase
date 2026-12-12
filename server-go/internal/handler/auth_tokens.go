@@ -311,6 +311,10 @@ func restrictCapabilityMint(caller *domain.AccessToken, req createTokenRequest) 
 	return &refusal{http.StatusForbidden, "a restricted token may not mint a service account token"}
 }
 
+// errSSHBastionGrant refuses a human mint or rotation of the bastion's grants:
+// only the bootstrap principal issues them, and only to the bastion (EXC-966).
+var errSSHBastionGrant = &refusal{http.StatusForbidden, "the SSH bastion's permissions are issued to its own service account by the bootstrap job only"}
+
 // SetServiceTokenCeilings sets, per service principal, the widest permission
 // list a service token that manages it may mint or rotate (EXC-485).
 func (h *AuthHandler) SetServiceTokenCeilings(ceilings map[string][]string) {
@@ -324,6 +328,9 @@ func (h *AuthHandler) withinCeiling(principal string, permissions []string) bool
 	for _, raw := range permissions {
 		wanted, err := auth.ParseCapability(raw)
 		if err != nil || !auth.Delegable(wanted) || !auth.TokenGrants(ceiling, wanted) {
+			return false
+		}
+		if auth.ReservedForSSHBastion(wanted) && principal != domain.SSHBastionPrincipal {
 			return false
 		}
 	}
@@ -391,6 +398,9 @@ func restrictCapabilityRotation(caller, subject *domain.AccessToken, managed boo
 	if managed {
 		return nil
 	}
+	if subject != nil && auth.AnyReservedForSSHBastion(subject.Permissions) {
+		return errSSHBastionGrant
+	}
 	if auth.IsCapabilityToken(caller) {
 		return &refusal{http.StatusForbidden, "a capability token may only rotate itself"}
 	}
@@ -428,6 +438,11 @@ func (h *AuthHandler) resolveTokenSubject(r *http.Request, caller *domain.User, 
 	}
 	if len(permissions) == 0 {
 		return &refusal{http.StatusBadRequest, "a service account token requires at least one permission"}
+	}
+	// A capability caller got here through bindDelegatedMint, whose ceiling
+	// gives the bastion's grants to the bastion alone; a human never mints them.
+	if auth.AnyReservedForSSHBastion(permissions) && !auth.IsCapabilityToken(auth.GetToken(r.Context())) {
+		return errSSHBastionGrant
 	}
 	spec.userID = subject.ID
 	spec.permissions = permissions

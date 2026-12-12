@@ -174,7 +174,7 @@ func matrixDeps(t *testing.T, instances *fakestore.Instances) *handlerDeps {
 		dbIsolationHandler:    handler.NewAdminDBIsolationHandler(service.NewSingleHostIsolation(), nil, features.NewStatic(features.All()...)),
 		adminAudit:            handler.NewAdminAuditHandler(adminconsole.NewAuditLog(matrixAudit{}), adminconsole.NewUserDetails(matrixAudit{}, nil)),
 		sshKeysHandler:        handler.NewSSHKeysHandler(emptySSHKeys{}),
-		sshBastion:            sshBastionParts{handler: handler.NewSSHBastionHandler(matrixBastion{})},
+		sshBastion:            sshBastionParts{handler: handler.NewSSHBastionHandler(matrixBastion{}), keys: handler.NewSSHBastionKeysHandler(matrixKeyList{})},
 		metricsHandler:        handler.NewMetricsHandler(service.NewMetricsService(instances, mock, dir)),
 		backupHandler:         handler.NewBackupHandler(service.NewBackupService(instances, mock, dir, nil)),
 		perfHandler:           handler.NewPerformanceHandler(service.NewPerformanceService(instances, mock)),
