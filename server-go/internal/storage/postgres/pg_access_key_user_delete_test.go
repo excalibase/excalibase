@@ -51,11 +51,30 @@ func backendsWaitingOnLock(store *Store) bool {
 // membership lock a mint, rotation or attach of theirs holds while it waits on the person's row. Any deadlock fails.
 func TestDeletingAUserBesideTheirKeyWriteNeverDeadlocks(t *testing.T) {
 	for _, race := range userDeleteRaces() {
-		t.Run(race.name, func(t *testing.T) { runUserDeleteRace(t, race) })
+		t.Run(race.name, func(t *testing.T) { runDeleteRace(t, race, deletedUser) })
 	}
 }
 
-func runUserDeleteRace(t *testing.T, race userDeleteRace) {
+// EXC-981: deleting an org takes its policies, attachments and policy keys with it, so it never waits on the
+// membership lock a mint, rotation or attach in that org holds while it waits on the org's rows. Any deadlock fails.
+func TestDeletingAnOrgBesideAKeyWriteNeverDeadlocks(t *testing.T) {
+	for _, race := range userDeleteRaces() {
+		t.Run(race.name, func(t *testing.T) { runDeleteRace(t, race, deletedOrg) })
+	}
+}
+
+// deleteTarget is what the racing transaction deletes, and the keys that must be gone after it commits.
+type deleteTarget struct {
+	sql, keysLeftSQL string
+	id               func(dev string) string
+}
+
+var (
+	deletedUser = deleteTarget{`DELETE FROM users WHERE id = $1`, `SELECT count(*) FROM access_tokens WHERE user_id = $1`, func(dev string) string { return dev }}
+	deletedOrg  = deleteTarget{`DELETE FROM orgs WHERE id = $1`, `SELECT count(*) FROM access_tokens WHERE policy_org_id = $1`, func(string) string { return writeOrgID }}
+)
+
+func runDeleteRace(t *testing.T, race userDeleteRace, target deleteTarget) {
 	env := newIAMEnv(t)
 	dev := env.member("dev-del", domain.OrgRoleDeveloper)
 	policyID := env.policy("deploy-only", false)
@@ -69,7 +88,7 @@ func runUserDeleteRace(t *testing.T, race userDeleteRace) {
 		t.Fatal(err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.Exec(`DELETE FROM users WHERE id = $1`, dev); err != nil {
+	if _, err := tx.Exec(target.sql, target.id(dev)); err != nil {
 		t.Fatal(err)
 	}
 	written := make(chan error, 1)
@@ -78,16 +97,16 @@ func runUserDeleteRace(t *testing.T, race userDeleteRace) {
 		return backendsWaitingOnLock(env.store) || len(written) > 0
 	})
 
-	requireClean(t, "the user delete", tx.Commit())
+	requireClean(t, "the delete", tx.Commit())
 	err = <-written
 	if isDeadlock(err) {
 		t.Fatalf("the %s was a deadlock victim: %v", race.name, err)
 	}
-	if err != nil && !race.gone(err) {
+	if err != nil && target.sql == deletedUser.sql && !race.gone(err) {
 		t.Fatalf("the %s failed for another reason than the person being gone: %v", race.name, err)
 	}
-	if left := env.countOf(`SELECT count(*) FROM access_tokens WHERE user_id = $1`, dev); left != 0 {
-		t.Fatalf("%d keys of the deleted person are left", left)
+	if left := env.countOf(target.keysLeftSQL, target.id(dev)); left != 0 {
+		t.Fatalf("%d keys of what was deleted are left", left)
 	}
 }
 
