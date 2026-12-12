@@ -1,8 +1,11 @@
-import { describe, test, expect, beforeEach } from 'vitest';
+import { describe, test, expect, beforeEach, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { AuthGuard } from './AuthGuard';
 import { useAuthStore } from '../../stores/auth-store';
+import { api } from '../../api/client';
+
+vi.mock('../../api/client', () => ({ api: { get: vi.fn() } }));
 
 function renderWithRoutes(initialEntries: string[]) {
   return render(
@@ -29,7 +32,8 @@ describe('AuthGuard', () => {
     expect(screen.queryByTestId('protected')).not.toBeInTheDocument();
   });
 
-  test('lets authenticated users through to protected routes', () => {
+  test('lets authenticated users through to protected routes', async () => {
+    vi.mocked(api.get).mockResolvedValue({ data: {} } as never);
     useAuthStore.getState().setAuth({
       id: '1',
       username: 'admin',
@@ -37,6 +41,6 @@ describe('AuthGuard', () => {
       role: 'platform_admin',
     });
     renderWithRoutes(['/']);
-    expect(screen.getByTestId('protected')).toBeInTheDocument();
+    expect(await screen.findByTestId('protected')).toBeInTheDocument();
   });
 });
