@@ -78,8 +78,11 @@ const HELD_CONFIRM_KEY = 'email-change-confirm';
 // in this tab for one sign-in, and never past the hour the link works.
 const CONFIRM_LINK_LIFETIME_MS = 60 * 60 * 1000;
 
-export const holdConfirmToken = (token: string): void =>
+// Holding the token already held keeps its first time, so a second 401 cannot stretch its hour.
+export const holdConfirmToken = (token: string): void => {
+  if (readHeld()?.token === token) return;
   sessionStorage.setItem(HELD_CONFIRM_KEY, JSON.stringify({ token, at: Date.now() }));
+};
 
 export const forgetHeldConfirmToken = (): void => sessionStorage.removeItem(HELD_CONFIRM_KEY);
 
