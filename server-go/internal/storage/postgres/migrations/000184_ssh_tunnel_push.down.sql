@@ -1,0 +1,18 @@
+DROP TRIGGER IF EXISTS ssh_tunnel_key_changed ON ssh_keys;
+DROP TRIGGER IF EXISTS ssh_tunnel_key_deleted ON ssh_keys;
+DROP TRIGGER IF EXISTS ssh_tunnel_member_removed ON org_members;
+DROP TRIGGER IF EXISTS ssh_tunnel_member_role ON org_members;
+DROP TRIGGER IF EXISTS ssh_tunnel_user_suspended ON abuse_suspensions;
+DROP TRIGGER IF EXISTS ssh_tunnel_org_suspended ON abuse_suspensions;
+DROP TRIGGER IF EXISTS ssh_tunnel_user_deactivated ON users;
+DROP TRIGGER IF EXISTS ssh_tunnel_user_deleted ON users;
+DROP TRIGGER IF EXISTS ssh_tunnel_switch_changed ON project_ssh_tunnel;
+DROP TRIGGER IF EXISTS ssh_tunnel_allow_list_changed ON database_endpoint_allowed_sources;
+DROP TRIGGER IF EXISTS ssh_tunnel_project_status ON database_instances;
+DROP TRIGGER IF EXISTS ssh_tunnel_project_deleted ON database_instances;
+DROP TRIGGER IF EXISTS ssh_tunnel_ban_added ON database_endpoint_bans;
+DROP TRIGGER IF EXISTS ssh_tunnel_ban_renewed ON database_endpoint_bans;
+DROP TABLE IF EXISTS ssh_tunnel_closure_horizon;
+DROP TABLE IF EXISTS ssh_tunnel_closures;
+DROP FUNCTION IF EXISTS ssh_tunnel_notify();
+DROP INDEX IF EXISTS idx_ssh_tunnel_sessions_closed;

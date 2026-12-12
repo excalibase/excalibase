@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -87,7 +88,15 @@ type memStore struct {
 	events    []AuthEvent
 	failOpen  bool
 	failRead  bool
+	failClose bool
+	failMark  bool
 	capCalled int
+	// owners maps a project to the user who owns its org.
+	owners map[string]string
+	// scopes records every scope asked for.
+	scopes   []Scope
+	// recorded is the reason of every closure recorded for the long-poll.
+	recorded []string
 }
 
 func newMemStore() *memStore {
@@ -119,9 +128,29 @@ func (m *memStore) Sessions(_ context.Context, ids []string) ([]SessionState, er
 	return out, nil
 }
 
+func (m *memStore) OpenSessionsIn(_ context.Context, scope Scope) ([]SessionState, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.scopes = append(m.scopes, scope)
+	if m.failRead {
+		return nil, errStoreDown
+	}
+	var out []SessionState
+	for _, s := range m.sessions {
+		if (!s.Closed || strings.HasPrefix(m.closes[s.ID].Reason, recheckCloseReason)) && (scope.All || scope.KeyID != "" && s.KeyID == scope.KeyID || scope.UserID != "" && s.UserID == scope.UserID ||
+			scope.ProjectID != "" && s.ProjectID == scope.ProjectID || scope.OwnerID != "" && m.owners[s.ProjectID] == scope.OwnerID) {
+			out = append(out, *s)
+		}
+	}
+	return out, nil
+}
+
 func (m *memStore) MarkChecked(_ context.Context, ids []string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.failMark {
+		return errStoreDown
+	}
 	m.checked = append(m.checked, ids...)
 	return nil
 }
@@ -129,13 +158,40 @@ func (m *memStore) MarkChecked(_ context.Context, ids []string) error {
 func (m *memStore) CloseSessions(_ context.Context, closes []Close) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.failClose {
+		return errStoreDown
+	}
 	for _, c := range closes {
 		if s, ok := m.sessions[c.SessionID]; ok {
 			s.Closed = true
 		}
-		m.closes[c.SessionID] = c
+		if _, closed := m.closes[c.SessionID]; !closed {
+			m.closes[c.SessionID] = c
+		}
 	}
 	return nil
+}
+
+func (m *memStore) CloseAndRecord(_ context.Context, closes []Close, reason string) ([]string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.failClose {
+		return nil, errStoreDown
+	}
+	var closed []string
+	for _, c := range closes {
+		s, ok := m.sessions[c.SessionID]
+		if !ok || s.Closed {
+			continue
+		}
+		s.Closed = true
+		m.closes[c.SessionID] = c
+		closed = append(closed, c.SessionID)
+	}
+	if len(closed) > 0 {
+		m.recorded = append(m.recorded, reason)
+	}
+	return closed, nil
 }
 
 func (m *memStore) RecordAuthEvents(_ context.Context, events []AuthEvent, perMinute int) (int, error) {

@@ -29,6 +29,7 @@ const (
 	sshAuthorizeRoute = "/internal/ssh/authorize"
 	sshRecheckRoute   = "/internal/ssh/recheck"
 	sshReportRoute    = "/internal/ssh/report"
+	sshEventsRoute    = "/internal/ssh/events"
 
 	capResourceVault    = "vault"
 	capResourcePolicies = "policies"
@@ -92,6 +93,9 @@ func RequiredCapability(method, rawPath string) (auth.Capability, bool) {
 	}
 	if method != http.MethodGet && method != http.MethodHead {
 		return auth.Capability{}, false
+	}
+	if cleaned == sshEventsRoute && method == http.MethodGet {
+		return SSHBastionRecheckCapability(), true
 	}
 	if secret, ok := strings.CutPrefix(cleaned, vaultSecretPrefix); ok {
 		if secret == "" {

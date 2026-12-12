@@ -5,6 +5,7 @@ package sshtunnel
 import (
 	"context"
 	"database/sql"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -200,5 +201,42 @@ func mustExec(t *testing.T, db *sql.DB, statement string, args ...any) {
 	t.Helper()
 	if _, err := db.Exec(statement, args...); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A push runs this query on every replica for every notification, so it must
+// not read the sessions kept for 90 days: only the open rows and the minute of
+// rechecked closes.
+func TestPostgresStore_TheScopeQueryDoesNotScanTheSessionHistory(t *testing.T) {
+	platform := pgstore.New(t)
+	db := platform.DB()
+	mustExec(t, db, `INSERT INTO ssh_tunnel_sessions (id, key_id, key_fingerprint, user_id, project_id, engine, port, client_ip, opened_at, closed_at, close_reason)
+		SELECT 'sshs_h' || g, 'sshk_h' || (g % 500), 'fp', 'user-h' || (g % 500), 'proj-h' || (g % 200), 'postgres', 5432, '198.51.100.7',
+		now() - interval '30 days' + g * interval '1 second', now() - interval '29 days' + g * interval '1 second', 'client closed'
+		FROM generate_series(1, 200000) g`)
+	mustExec(t, db, `INSERT INTO ssh_tunnel_sessions (id, key_id, key_fingerprint, user_id, project_id, engine, port, client_ip)
+		SELECT 'sshs_o' || g, 'sshk_o' || g, 'fp', 'user-o' || g, 'proj-o' || (g % 10), 'postgres', 5432, '198.51.100.8' FROM generate_series(1, 50) g`)
+	mustExec(t, db, `ANALYZE ssh_tunnel_sessions`)
+	for name, args := range map[string][]any{
+		"key":     {false, "sshk_o1", "", "", ""},
+		"user":    {false, "", "user-o1", "", ""},
+		"project": {false, "", "", "proj-o1", ""},
+	} {
+		rows, err := db.Query(`EXPLAIN `+openInScopeSQL, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var plan string
+		for rows.Next() {
+			var line string
+			if err := rows.Scan(&line); err != nil {
+				t.Fatal(err)
+			}
+			plan += line + "\n"
+		}
+		rows.Close()
+		if strings.Contains(plan, "Seq Scan on ssh_tunnel_sessions") {
+			t.Errorf("%s scope scans the whole table:\n%s", name, plan)
+		}
 	}
 }

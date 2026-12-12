@@ -395,7 +395,7 @@ func runServer(cfg config.AppConfig) {
 	defer startStoppedProjectSweep(cfg, replicas.many, store, projectDB, deps.schemaHandler)()
 	defer startDeletionSweeper(cfg, sqlStore, provSvc, deps.backupHandler.Service())()
 	defer startSSHKeySweeper(cfg, sqlStore, deps.emailSender)()
-	defer startSSHTunnelSweeper(cfg, sqlStore, deps.sshBastion.service)()
+	defer startSSHTunnelSweeper(cfg, sqlStore, deps.sshBastion)()
 	// A retry that keeps failing is handed to the platform admins (EXC-873).
 	retryEscalator := newRetryEscalator(cfg, cfg.Features(), deps.alerts, adminAlertNotifier(cfg, sqlStore, deps.emailSender, deps.alerts))
 	provSvc.SetRetryEscalator(retryEscalator)
@@ -1190,7 +1190,7 @@ func buildPlatformStore(cfg config.AppConfig) storage.PlatformStore {
 	if err != nil {
 		log.Fatalf("Failed to init Postgres platform store: %v", err)
 	}
-	if err := checkConnectionBudget(context.Background(), pgStore.DB(), cfg.PlatformDBMaxConns, cfg.ProvisioningReplicas); err != nil {
+	if err := checkConnectionBudget(context.Background(), pgStore.DB(), cfg.PlatformDBMaxConns, cfg.ProvisioningReplicas, listenerConnections(cfg)); err != nil {
 		_ = pgStore.Close()
 		log.Fatalf("Platform database connections: %v", err)
 	}

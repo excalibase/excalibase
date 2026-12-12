@@ -54,6 +54,7 @@ var notOrgScoped = map[string]string{
 	"POST /internal/registry/token":                    "service identity, internal listener",
 	"POST /internal/ssh/authorize":                     "SSH bastion's service identity, internal listener; the open is refused for a suspended org inside the authorizer (orgSuspended)",
 	"POST /internal/ssh/recheck":                       "SSH bastion's service identity, internal listener; a suspended org's tunnels are closed by the same authorizer",
+	"GET /internal/ssh/events":                         "SSH bastion's service identity, internal listener; a read of closures already decided, starts nothing",
 	"POST /internal/ssh/report":                        "SSH bastion's service identity, internal listener; records closes and failed logins, starts nothing",
 	"POST /internal/runtime/functions/{fnId}/metadata": "function runtime callback",
 	"POST /mcp":                           "dispatches into this router as the caller; every tool meets these gates",

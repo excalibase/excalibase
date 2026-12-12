@@ -15,6 +15,7 @@ var platformPools = map[string]int{
 	"internal/storage/postgres/store.go":                  5, // main, lifecycle locks, inner locks, readiness; and the migrator's, closed after boot
 	"internal/storage/postgres/migrate_ahead.go":          1, // the migrate command
 	"internal/storage/postgres/container_test_support.go": 1, // tests only
+	"internal/sshtunnel/listen.go":                        1, // the SSH tunnel push listener, only while sshbastion is on; cmd/server's listenerConnections adds it to the budget
 	"internal/projectdb/mysql.go":                         1, // customer database
 	"internal/projectdb/io_deadline.go":                   2, // customer database
 	"internal/service/mysql_credentials.go":               1, // customer database
