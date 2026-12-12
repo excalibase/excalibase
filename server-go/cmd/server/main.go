@@ -280,7 +280,7 @@ func runServer(cfg config.AppConfig) {
 	provSvc.AddCredentialObserver(deps.schemaHandler)
 	wireDocumentDBInstalled(cfg, provSvc, deps.backupHandler)
 	wireDocumentPermissions(provSvc, deps.permissionHandler, sqlStore.Permissions())
-
+	wireWarmPool(cfg, sqlStore, k8sClient)
 	// How a customer reaches their database from outside the cluster
 	// (EXC-410). Nil when the platform offers no public endpoints, and
 	// every caller then carries no endpoint step at all.
