@@ -423,7 +423,7 @@ describe('Rotate', () => {
   test.each([['in its last hour', 30 * 60_000, 0], ['expired', -60_000, 0], ['active', 24 * 3_600_000, 1]])(
     'a key that is %s', (_name, left, buttons) => {
       const token = { id: 'k', accessKeyId: 'EXCKX', tokenPrefix: 'EXCKX', name: 'ci', scopes: '', createdAt: '2026-08-01T01:00:00Z', expiresAt: new Date(Date.now() + left).toISOString() };
-      render(<KeyTable tokens={[token as AccessToken]} projectName={(id) => id} onRotate={() => {}} onRevoke={() => {}} />);
+      render(<KeyTable tokens={[token as AccessToken]} policyName={() => undefined} projectName={(id) => id} onRotate={() => {}} onRevoke={() => {}} />);
       expect(screen.queryAllByRole('button', { name: /rotate/i })).toHaveLength(buttons);
     });
 });

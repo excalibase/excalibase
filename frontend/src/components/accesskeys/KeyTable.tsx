@@ -14,18 +14,20 @@ function formatDate(value?: string | null): string {
   return value && !Number.isNaN(parseInstant(value)) ? formatInstant(value) : 'Never';
 }
 
-export function KeyTable({ tokens, projectName, onRotate, onRevoke }: {
+export function KeyTable({ tokens, projectName, policyName, onRotate, onRevoke }: {
   readonly tokens: AccessToken[];
   readonly projectName: (id: string) => string;
+  // The name of a key policy, when the caller may read it.
+  readonly policyName: (id: string) => string | undefined;
   readonly onRotate: (token: AccessToken) => void;
   readonly onRevoke: (token: AccessToken) => void;
 }) {
   return (
     <div className="relative overflow-x-auto max-w-full" data-testid="access-keys-scroll">
-      <table className="w-full text-sm min-w-[44rem]">
+      <table className="w-full text-sm min-w-[52rem]">
         <thead className="text-left text-text-secondary">
           <tr>
-            <th className="py-2 pr-3">Key ID</th><th className="pr-3">Name</th><th className="pr-3">Created</th>
+            <th className="py-2 pr-3">Key ID</th><th className="pr-3">Name</th><th className="pr-3">Policy</th><th className="pr-3">Created</th>
             <th className="pr-3">Last used</th><th className="pr-3">Expires</th><th className="pr-3">Status</th>
             <th><span className="sr-only">Actions</span></th>
           </tr>
@@ -46,6 +48,9 @@ export function KeyTable({ tokens, projectName, onRotate, onRevoke }: {
                   <div className="text-xs text-text-tertiary">
                     {scopeLabel(token.scopes)} · {token.projectId ? projectName(token.projectId) : 'All your projects'}
                   </div>
+                </td>
+                <td className="pr-3" data-testid="key-policy">
+                  {token.policyId ? (policyName(token.policyId) ?? <code className="text-xs break-all">{token.policyId}</code>) : 'Your own access'}
                 </td>
                 <td className="pr-3" data-testid="key-created">{formatDate(token.createdAt)}</td>
                 <td className="pr-3" data-testid="key-last-used">{formatDate(token.lastUsed)}</td>
