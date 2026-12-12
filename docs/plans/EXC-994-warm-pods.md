@@ -207,6 +207,66 @@ Left for part C or later:
 - The readiness probe period on serverless clusters, which sets the wake time (see above).
 - The stored status of an asleep database (part C), and setting `ProvisioningRequest.Serverless`.
 
+## Part C, step 3 (EXC-995): idle sleep, the waker and the room check
+
+Written 2026-12-12. Everything stays behind `serverlesswarmpool`, which is off. With it off nothing below is built, and the platform behaves as before.
+
+### Idle: when does an awake serverless database sleep?
+
+A database cannot be judged by its connection count. The engine's tenant pool keeps `minimumIdle(1)`, replaces that connection every 15 min (`maxLifetime`), runs a `SET` on each new one and pings idle ones with an empty query (`TenantDataSourceFactory`, `ConnectionBounds`). The CDC watcher holds a logical replication session for as long as it runs.
+
+So the leader samples each awake serverless database once a minute, as `postgres` over the pod's own socket (an exec, as `PostgresStopped` does; nothing it runs touches the app databases), and keeps the previous sample in memory. A sample counts as **activity** when any of these holds:
+
+1. A client session that is not the platform's own (`postgres`, `streaming_replica`, `cdc_watcher`) is not idle and is running more than housekeeping. Housekeeping is an empty query, `SELECT 1`, `SET`, `RESET`, `SHOW` and `DISCARD`. A session left `idle in transaction` always counts.
+2. Such a session finished a statement that is not housekeeping since the previous sample.
+3. The app databases' `pg_stat_database.sessions` grew by more than the sessions still open that started since the previous sample: a client connected, worked and left between two samples.
+4. The app databases' tuple counters (`tup_returned`, `tup_fetched`, `tup_inserted`, `tup_updated`, `tup_deleted`) moved while no session started. A ping or a `SET` reads no table; a new session reads catalogs, which rule 3 covers instead.
+
+Anything the detector cannot read, a first sample, a counter that went back (Postgres restarted) or a database's stats reset all count as activity: a wrong "idle" cuts a live user, a wrong "busy" only delays a sleep. The idle time is `SERVERLESS_IDLE_MINUTES`, default 30.
+
+Known gaps, said here so they are not lost:
+- A statement that reads no table and is followed by a ping before the next sample (rule 2 sees the ping) is missed; rule 4 covers every statement that reads a table.
+- An autovacuum or autoanalyze run, or a metrics exporter reading the app database, counts as activity. That keeps a database awake longer, never shorter.
+
+### The sleep trigger
+
+`warmpool.SleepLoop` runs on the leading replica once a minute. It looks at Clusters labelled `excalibase.io/serverless=true` that are awake, have one instance, belong to an `ACTIVE` project and have a public endpoint Service. For each one idle long enough:
+
+1. Route its public port to the waker on the server holding its disk, and wait until that waker says it listens on the port. No waker there, or no answer, means no sleep.
+2. `Pool.SleepWarm`. The planner may cool it later.
+3. A sleep that failed before the fence leaves the database serving, so the route goes back to the database. One that failed after the fence keeps the route: the next connection wakes it.
+
+A database with no public endpoint is not put to sleep: nothing could wake it on a connection yet.
+
+### The waker
+
+One per server: a DaemonSet in the platform namespace, running `excalibase-waker` from the provisioning image. It holds no credentials of its own beyond its Kubernetes service account token.
+
+- **Routing.** The public endpoint stays one LoadBalancer Service on its port (EXC-410), so MetalLB, Cilium and `loadBalancerSourceRanges` are untouched. While the database sleeps, the Service has no selector, and an EndpointSlice of ours (`endpointslice.kubernetes.io/managed-by: waker.excalibase.io`) points the port at the waker pod's address on the same port number. Waking puts the CNPG selector back and deletes the slice. A re-render of the Service while it is routed (an allow-list change) keeps the route.
+- **Routes.** The table `serverless_waker_routes` (migration 000192) holds the routed ports per server. Each waker polls `GET /internal/waker/routes` every second, opens a listener per port and reports the ports it listens on in the same call; the control plane records that, which is the "it listens" step above.
+- **Waking.** On a connection the waker reads nothing from the client. It calls `POST /internal/waker/wake` with the port, once per port however many clients wait. The control plane maps the server and port to the database, runs the room check and `Pool.Wake`, routes the port back to the database and answers with the pod's address. The waker dials it and copies bytes both ways, so TLS stays end to end. That connection stays on the waker until it closes; new ones go straight to the database. For 30 s after a wake the waker still sends a late connection to the address it was given.
+- **Waiting.** An answer of "no room" or "busy" (another replica holds the disk's lease) is retried every second. A client waits up to 60 s, then the waker closes the connection.
+- **Auth.** Both routes take only the waker's projected service account token (audience `excalibase-waker`). The control plane checks it with a TokenReview, requires the waker's service account, and takes the server from the token's `authentication.kubernetes.io/node-name`. A waker reads and wakes only its own server's routes.
+- **Abuse.** A port scan would wake every sleeping database. The waker caps held connections per port (32) and in total (1024), and the control plane runs one wake per database at a time. There is no limit per client address: the LoadBalancer may SNAT, so the waker can see the server's address for every client. A scan costs wakes, never data: the database still asks for its password and certificate.
+
+### The room check: no overselling
+
+Before a wake grows anything, the database's server must have room for what the wake adds: the sold size minus what the pod holds now (a warm pod) or the whole sold size (a cold one). Free room is the server's allocatable less every request less the admission headroom, as `PlanNode` counts it. Without room the wake does not start and answers "no room": the waker holds the client and asks again. An awake database therefore always holds its full sold size; a wake never takes from it.
+
+Wakes on one server run one at a time in a replica, so two wakes cannot both pass one check. Across replicas the kubelet's own resize admission is the last guard: it never allocates past the server's allocatable, and the pool lifts the fence only once the kubelet reports the sold size applied.
+
+### Left over from part B
+
+- **`AfterWake`** restarts the watchers: it takes the project's lease for a watcher restart (an `ACTIVE` project only) and runs `RestartReplication`, retrying for up to 30 s while another operation holds the project. A user's resume wakes through `Pool.WakeOnResume`, which skips it: the resume restarts the watchers itself. A wake whose database serves but whose watchers did not restart returns `ErrWatchersStopped`; the waker still serves the client.
+- **`ApplyCRD` in the provision path** replaced the whole Cluster, which would drop the fence, hibernation and lease token annotations of a database the pool manages. With the flag on, a re-apply onto an existing Cluster now carries those annotations over and sends the `resourceVersion` it read, so a pool write in between makes it conflict instead of being overwritten.
+- **Fast probes.** A serverless Cluster sets `probes.readiness.periodSeconds: 1` and `probes.startup.periodSeconds: 1` with `failureThreshold: 3600`, so the start budget stays one hour (EXC-986: 12.5 s wake to 4.1 s). It also makes CNPG's sleep after lifting a fence 2 s instead of 20 s.
+
+### Not in this step
+
+- Clients inside the cluster: the engine and hosted apps connect to the `-rw` Service, which has no waker. A database they alone use sleeps after the idle time and they fail until something wakes it. EXC-986 proposes that the engine calls the wake on a connect failure; that is not built.
+- Only the main IPv4 public Service is routed. The IPv6, DocumentDB and read-address Services keep pointing at the pod and refuse while it sleeps.
+- Studio, the API and MCP (EXC-996), and setting `ProvisioningRequest.Serverless`.
+
 ## Not in part A or B
 
 - **Part C, the per-database option:**
