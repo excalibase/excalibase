@@ -187,7 +187,7 @@ func TestAViewerCannotWriteAnywhereInATenant(t *testing.T) {
 			continue
 		}
 		checked++
-		code, body := h.send(key.Method, concreteRequestPath(key.Pattern), viewer.token, nil)
+		code, body := h.answerOn(internalOnlyRoutes[key.String()] != "", key.Method, concreteRequestPath(key.Pattern), viewer.token)
 		// Routes with their own credential (end-user JWT, runtime secret) do not
 		// know a studio viewer at all: 401, not 403.
 		want := http.StatusForbidden

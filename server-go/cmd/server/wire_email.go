@@ -37,11 +37,12 @@ func mountEmailRoutes(r *chi.Mux, d *handlerDeps) {
 	if d.internalEmail == nil {
 		return
 	}
-	// The relay is a service-only route: RequireAuth answers 401 without a
-	// valid token, and RequireCapability refuses everything that is not a
-	// service token granting email:send — a studio session or an ordinary
-	// PAT included, since neither carries a permission list.
+	// The relay is a service-only route on the internal listener: RequireAuth
+	// answers 401 without a valid token, and RequireCapability refuses
+	// everything that is not a service token granting email:send — a studio
+	// session or an ordinary PAT included, since neither carries a permission list.
 	r.Group(func(r chi.Router) {
+		r.Use(custommw.RequireInternalListener)
 		r.Use(auth.RequireAuth)
 		r.Use(custommw.RequireCapability(custommw.EmailRelayCapability()))
 		d.internalEmail.Routes(r)

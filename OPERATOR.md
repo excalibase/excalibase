@@ -1476,6 +1476,9 @@ and incident response, but a project-bound PAT still confines them.
 Public paths that carry a project id but authenticate differently:
 `/functions/v1/{id}/*` (end-user invoke: anon/JWT), `/internal/*` and
 `/internal/storage/{id}/*` (runtime shared secret), `/storage/v1/object/public/{id}/*`.
+Every `/internal/*` route answers on provisioning's internal port (`PORT`, 24005)
+only; on the edge's `PUBLIC_PORT` it is a 404, so a leaked service token or
+runtime secret is no use from the internet.
 
 A project-bound, read-only CI token:
 
