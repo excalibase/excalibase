@@ -124,6 +124,18 @@ func (p *PostgreSQLProvisioner) warmPoolOwnsBackups(ctx context.Context, namespa
 	return err == nil && k8s.ClusterWarmFenced(cluster)
 }
 
+// applyCluster creates or re-applies the database's Cluster, keeping the pool's
+// state on one it manages.
+func (p *PostgreSQLProvisioner) applyCluster(ctx context.Context, namespace string, cluster *unstructured.Unstructured) error {
+	if err := p.keepPoolState(ctx, namespace, cluster); err != nil {
+		return err
+	}
+	if err := p.client.ApplyCRD(ctx, k8s.CNPGClusterGVR, namespace, cluster); err != nil {
+		return fmt.Errorf("deploy cluster CRD: %w", err)
+	}
+	return nil
+}
+
 // keepPoolState carries the pool's annotations from a live Cluster the pool
 // manages onto the one about to be applied, with the version it read: a
 // re-apply then neither lifts a sleeping database's fence nor drops its lease

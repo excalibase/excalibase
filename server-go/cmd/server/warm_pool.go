@@ -122,7 +122,7 @@ func buildWarmPool(cfg config.AppConfig, store warmPoolStore, kube k8s.KubeClien
 	if err != nil {
 		return nil, err
 	}
-	pool, err := buildPool(store, kube, pods, writer, fence, attacher, holder, afterWake, room)
+	pool, err := buildPool(poolDeps{store: store, kube: kube, pods: pods, writer: writer, fence: fence, attacher: attacher, room: room, holder: holder, afterWake: afterWake})
 	if err != nil {
 		return nil, err
 	}
@@ -151,17 +151,30 @@ func gateHibernation(factory *provisioner.Factory, gate provisioner.WarmPoolGate
 	return nil
 }
 
-func buildPool(store warmPoolStore, kube k8s.KubeClient, pods warmpool.PodAPI, writer *warmpool.Writer, fence *warmpool.Fence, attacher warmpool.Attacher, holder string, afterWake func(context.Context, warmpool.Database) error, room *warmpool.Room) (*warmpool.Pool, error) {
+// poolDeps are what the pool is built from.
+type poolDeps struct {
+	store     warmPoolStore
+	kube      k8s.KubeClient
+	pods      warmpool.PodAPI
+	writer    *warmpool.Writer
+	fence     *warmpool.Fence
+	attacher  warmpool.Attacher
+	room      *warmpool.Room
+	holder    string
+	afterWake func(context.Context, warmpool.Database) error
+}
+
+func buildPool(deps poolDeps) (*warmpool.Pool, error) {
 	// Stopping the watchers needs only the Kubernetes client, not a chart.
-	steps, err := warmpool.NewKubeSteps(writer, kube, pods, provisioner.NewPostgreSQLProvisioner(kube, ""))
+	steps, err := warmpool.NewKubeSteps(deps.writer, deps.kube, deps.pods, provisioner.NewPostgreSQLProvisioner(deps.kube, ""))
 	if err != nil {
 		return nil, err
 	}
 	return warmpool.NewPool(warmpool.PoolConfig{
-		Leases: fence, Attacher: attacher, Steps: steps,
-		Record: warmpool.NewAuditRecorder(store, metrics.WarmPool{}, time.Now),
-		Holder: holder, Warm: warmPodSize, Timeouts: warmPoolTimeouts,
-		Active: service.ProjectActive(store), AfterWake: afterWake, Room: room,
+		Leases: deps.fence, Attacher: deps.attacher, Steps: steps,
+		Record: warmpool.NewAuditRecorder(deps.store, metrics.WarmPool{}, time.Now),
+		Holder: deps.holder, Warm: warmPodSize, Timeouts: warmPoolTimeouts,
+		Active: service.ProjectActive(deps.store), AfterWake: deps.afterWake, Room: deps.room,
 	})
 }
 
