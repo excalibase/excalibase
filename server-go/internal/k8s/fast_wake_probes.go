@@ -9,7 +9,8 @@ import (
 // CNPG 1.30 checks startup and readiness every 10 s, so a woken cluster is
 // first seen Ready about 11 s in; at 1 s the first query lands in about 4 s
 // (EXC-986 spike). The startup failureThreshold stays unset: the operator then
-// derives it from the start delay (3600 checks at 1 s, the same hour). The
+// derives it from the start delay after applying our period (pkg/specs/pods.go in
+// v1.30.1), so 3600 checks at 1 s, the same hour. The
 // readiness threshold keeps the 30 s an unready pod was tolerated before.
 const (
 	fastProbePeriodSeconds        = 1

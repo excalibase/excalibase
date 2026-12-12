@@ -46,11 +46,12 @@ func (p *PostgreSQLProvisioner) flipHibernation(ctx context.Context, namespace, 
 	if annotations == nil {
 		annotations = map[string]string{}
 	}
+	wasHibernated := annotations[hibernationAnnotation] == hibernationOn
 	annotations[hibernationAnnotation] = value
 	cluster.SetAnnotations(annotations)
-	if value == hibernationOff {
-		// The woken pods are created afresh, so a cluster made before the
-		// fast probes takes them now without an extra restart.
+	if value == hibernationOff && wasHibernated {
+		// Only a hibernated cluster's pods are created afresh on wake; a retried
+		// Resume on a running cluster must not change its spec and roll it.
 		cluster, _ = k8s.WithFastWakeProbes(cluster)
 	}
 	if err := p.client.UpdateCRD(ctx, k8s.CNPGClusterGVR, namespace, cluster); err != nil {

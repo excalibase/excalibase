@@ -63,3 +63,21 @@ func TestPostgreSQLPause_LeavesTheProbesAlone(t *testing.T) {
 		t.Error("pause must not change the probes")
 	}
 }
+
+// A Resume retried on a cluster that is already awake (a stuck RESUMING row)
+// must not change its spec: that would roll the running pods.
+func TestPostgreSQLResume_LeavesARunningClusterSpecAlone(t *testing.T) {
+	mock := k8s.NewMockClient()
+	cluster := newHibernationTestCluster(1)
+	cluster.SetAnnotations(map[string]string{hibernationAnnotation: hibernationOff})
+	mock.CRDs[pauseTestClusterKey] = cluster
+	prov := NewPostgreSQLProvisioner(&readyAfterClient{MockClient: mock, readyAfter: 1}, "")
+	prov.resumeTimeout, prov.resumePoll = time.Second, time.Millisecond
+
+	if err := prov.Resume(context.Background(), pauseTestNS, pauseTestProject); err != nil {
+		t.Fatalf("Resume: %v", err)
+	}
+	if _, found, _ := unstructured.NestedMap(storedCluster(t, mock).Object, "spec", "probes"); found {
+		t.Error("resume of an awake cluster added probes, which would roll its pods")
+	}
+}
