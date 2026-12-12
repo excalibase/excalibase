@@ -22,7 +22,7 @@ func rolloutPods(replicas int) int { return 2 * replicas }
 // during a rollout, could together open more platform-database connections than the
 // database allows (EXC-914). Failing closed here is a clear message at boot;
 // the alternative is a rollout that starves the pods already serving.
-func checkConnectionBudget(ctx context.Context, db *sql.DB, mainPool, replicas int) error {
+func checkConnectionBudget(ctx context.Context, db *sql.DB, mainPool, replicas, listeners int) error {
 	var raw string
 	if err := db.QueryRowContext(ctx, `SHOW max_connections`).Scan(&raw); err != nil {
 		return fmt.Errorf("read max_connections: %w", err)
@@ -31,12 +31,13 @@ func checkConnectionBudget(ctx context.Context, db *sql.DB, mainPool, replicas i
 	if err != nil {
 		return fmt.Errorf("max_connections %q is not a number: %w", raw, err)
 	}
-	return connectionBudget(limit, mainPool, replicas)
+	return connectionBudget(limit, mainPool, replicas, listeners)
 }
 
 // connectionBudget is the arithmetic of checkConnectionBudget.
-func connectionBudget(maxConnections, mainPool, replicas int) error {
-	perPod := pgstore.ConnectionsPerReplica(mainPool)
+// listeners are the connections a pod holds on top of its pools, for LISTEN.
+func connectionBudget(maxConnections, mainPool, replicas, listeners int) error {
+	perPod := pgstore.ConnectionsPerReplica(mainPool) + listeners
 	pods := rolloutPods(replicas)
 	need, usable := pods*perPod, maxConnections-reservedConnections
 	if need <= usable {

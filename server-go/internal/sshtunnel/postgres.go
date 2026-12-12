@@ -23,6 +23,7 @@ const (
 	insertSessionSQL = `INSERT INTO ssh_tunnel_sessions (id, key_id, key_fingerprint, user_id, user_email_copy, project_id, engine, port, client_ip) VALUES ($1, $2, $3, $4, COALESCE((SELECT email FROM users WHERE id = $4), ''), $5, $6, $7, $8)`
 	keyUsedSQL       = `UPDATE ssh_keys SET last_used_at = now(), last_used_ip = $2 WHERE id = $1`
 	sessionsSQL      = `SELECT id, key_id, key_fingerprint, user_id, project_id, engine, port, client_ip, closed_at IS NOT NULL FROM ssh_tunnel_sessions WHERE id = ANY($1)`
+	openInScopeSQL   = `SELECT id, key_id, key_fingerprint, user_id, project_id, engine, port, client_ip, closed FROM (SELECT id, key_id, key_fingerprint, user_id, project_id, engine, port, client_ip, closed_at IS NOT NULL AS closed, opened_at FROM ssh_tunnel_sessions WHERE closed_at IS NULL AND ($1 OR ($2 <> '' AND key_id = $2) OR ($3 <> '' AND user_id = $3) OR ($4 <> '' AND project_id = $4) OR ($5 <> '' AND project_id IN (SELECT i.project_id FROM database_instances i JOIN orgs o ON o.id = i.org_id WHERE o.owner_id = $5))) UNION ALL SELECT id, key_id, key_fingerprint, user_id, project_id, engine, port, client_ip, closed_at IS NOT NULL AS closed, opened_at FROM ssh_tunnel_sessions WHERE closed_at > now() - interval '1 minute' AND close_reason LIKE 'recheck:%' AND ($1 OR ($2 <> '' AND key_id = $2) OR ($3 <> '' AND user_id = $3) OR ($4 <> '' AND project_id = $4) OR ($5 <> '' AND project_id IN (SELECT i.project_id FROM database_instances i JOIN orgs o ON o.id = i.org_id WHERE o.owner_id = $5)))) AS in_scope ORDER BY opened_at LIMIT 5000`
 	markCheckedSQL   = `UPDATE ssh_tunnel_sessions SET checked_at = now() WHERE id = ANY($1) AND closed_at IS NULL`
 	closeSessionsSQL = `UPDATE ssh_tunnel_sessions AS s SET closed_at = COALESCE(s.closed_at, now()), close_reason = CASE WHEN s.closed_at IS NULL THEN c.reason ELSE s.close_reason END, bytes_in = GREATEST(s.bytes_in, c.bytes_in), bytes_out = GREATEST(s.bytes_out, c.bytes_out) FROM unnest($1::text[], $2::bigint[], $3::bigint[], $4::text[]) AS c(id, bytes_in, bytes_out, reason) WHERE s.id = c.id`
 	lockEventsSQL    = `SELECT pg_advisory_xact_lock($1, $2)`
@@ -60,6 +61,11 @@ func (s *PostgresStore) Sessions(ctx context.Context, ids []string) ([]SessionSt
 	if err != nil {
 		return nil, fmt.Errorf("read ssh sessions: %w", err)
 	}
+	return scanSessions(rows)
+}
+
+// scanSessions reads session rows and closes them.
+func scanSessions(rows *sql.Rows) ([]SessionState, error) {
 	defer rows.Close()
 	var out []SessionState
 	for rows.Next() {
@@ -73,6 +79,18 @@ func (s *PostgresStore) Sessions(ctx context.Context, ids []string) ([]SessionSt
 		out = append(out, state)
 	}
 	return out, rows.Err()
+}
+
+// OpenSessionsIn reads the open sessions the scope reaches, and those a recheck
+// closed in the last minute (another replica heard the same change first and
+// this one's bastion still has to be told), oldest first and at most 5000: what
+// is left waits for the periodic recheck.
+func (s *PostgresStore) OpenSessionsIn(ctx context.Context, scope Scope) ([]SessionState, error) {
+	rows, err := s.db.QueryContext(ctx, openInScopeSQL, scope.All, scope.KeyID, scope.UserID, scope.ProjectID, scope.OwnerID)
+	if err != nil {
+		return nil, fmt.Errorf("read open ssh sessions: %w", err)
+	}
+	return scanSessions(rows)
 }
 
 // MarkChecked records that a recheck found these open sessions still allowed.
@@ -171,20 +189,23 @@ func insertEvents(ctx context.Context, tx *sql.Tx, events []AuthEvent) error {
 type Retention struct {
 	Sessions  time.Duration
 	Events    time.Duration
+	Closures  time.Duration
 	LostAfter time.Duration
 }
 
-// DefaultRetention keeps sessions 90 days and auth events 14 days, and closes
+// DefaultRetention keeps sessions 90 days, auth events 14 days and pushed
+// closures an hour (a poll further behind is told to recheck), and closes
 // a session no recheck has seen for 5 minutes (the bastion rechecks every 30
 // seconds and drops its tunnels after three misses).
 func DefaultRetention() Retention {
-	return Retention{Sessions: 90 * 24 * time.Hour, Events: 14 * 24 * time.Hour, LostAfter: 5 * time.Minute}
+	return Retention{Sessions: 90 * 24 * time.Hour, Events: 14 * 24 * time.Hour, Closures: time.Hour, LostAfter: 5 * time.Minute}
 }
 
 // Purged counts what one purge removed or closed.
 type Purged struct {
 	Sessions int64
 	Events   int64
+	Closures int64
 	Lost     int64
 }
 
@@ -214,6 +235,9 @@ func (s *PostgresStore) Purge(ctx context.Context, now time.Time, keep Retention
 	}
 	if _, err = s.exec(ctx, purgeOverflowSQL, now.Add(-keep.Events)); err != nil {
 		return purged, fmt.Errorf("purge ssh auth event overflow: %w", err)
+	}
+	if purged.Closures, err = s.purgeClosures(ctx, now.Add(-keep.Closures)); err != nil {
+		return purged, fmt.Errorf("purge ssh closures: %w", err)
 	}
 	return purged, nil
 }

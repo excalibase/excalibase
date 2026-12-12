@@ -26,7 +26,17 @@ type liveRig struct {
 
 func newLiveRig(t *testing.T, cfg Config) *liveRig {
 	t.Helper()
-	platform := pgstore.New(t)
+	return seedLiveWith(t, pgstore.New(t), cfg)
+}
+
+// seedLive is a live rig over platform with the default roomy limits.
+func seedLive(t *testing.T, platform *postgres.Store) *liveRig {
+	t.Helper()
+	return seedLiveWith(t, platform, roomy())
+}
+
+func seedLiveWith(t *testing.T, platform *postgres.Store, cfg Config) *liveRig {
+	t.Helper()
 	ctx := context.Background()
 	verified := time.Now()
 	must(t, platform.CreateUser(ctx, &domain.User{ID: userX, Username: userX, Email: "x@example.test", PasswordHash: "x",

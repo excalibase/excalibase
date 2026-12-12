@@ -29,6 +29,14 @@ import (
 // helper so handler tests can share one Postgres harness.
 func New(t *testing.T) *postgres.Store {
 	t.Helper()
+	store, _ := NewWithURL(t)
+	return store
+}
+
+// NewWithURL is New and the connection string of the database, for a test that
+// needs a second connection or a second store on it (a LISTEN, another replica).
+func NewWithURL(t *testing.T) (*postgres.Store, string) {
+	t.Helper()
 	ctx := context.Background()
 
 	containerPwd := testutil.FixturePassword("pg-container")
@@ -62,7 +70,7 @@ func New(t *testing.T) *postgres.Store {
 	if err := store.RelaxOrgGuardForTests(); err != nil {
 		t.Fatal(err)
 	}
-	return store
+	return store, dsn
 }
 
 // terminatePostgres removes what a failed start left behind.
