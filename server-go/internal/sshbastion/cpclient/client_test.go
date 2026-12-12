@@ -317,3 +317,19 @@ func writeTokenFile(t *testing.T, path, content string) {
 		t.Fatal(err)
 	}
 }
+
+// Go's default transport takes HTTP_PROXY from the environment; the token and the host key must only
+// ever go straight to the control plane, so the built-in client carries no proxy at all.
+func TestTheBuiltInClientNeverUsesAProxy(t *testing.T) {
+	client, err := New(Config{BaseURL: "http://cp:8081", Token: staticToken(testToken)})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	transport, ok := client.http.Transport.(*http.Transport)
+	if !ok {
+		t.Fatalf("transport = %T, want *http.Transport with no proxy", client.http.Transport)
+	}
+	if transport.Proxy != nil {
+		t.Fatal("the control-plane transport has a proxy function")
+	}
+}
