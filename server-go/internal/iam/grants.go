@@ -97,3 +97,27 @@ func managedByID(id string) (*Policy, error) {
 	}
 	return nil, fmt.Errorf("managed policy %s does not exist", quote(id))
 }
+
+// KeyPolicySource reads the custom policy an access key carries.
+type KeyPolicySource interface {
+	// KeyPolicy is the current version of the org's custom policy, as an org-wide attachment. A policy that is not
+	// there is an error.
+	KeyPolicy(ctx context.Context, orgID, policyID string) (Attachment, error)
+	PolicyDocument(ctx context.Context, orgID, policyID string, version int) ([]byte, error)
+}
+
+// LoadKeyPolicy is the grant of a key's own policy. Like LoadGrants it is read on every decision, and a policy that
+// cannot be read is an error, never a missing limit.
+func LoadKeyPolicy(ctx context.Context, source KeyPolicySource, cache *Cache, orgID, policyID string) ([]Grant, error) {
+	if source == nil || orgID == "" || policyID == "" {
+		return nil, errUnusableAttachment
+	}
+	attachment, err := source.KeyPolicy(ctx, orgID, policyID)
+	if err != nil {
+		return nil, fmt.Errorf("read key policy: %w", err)
+	}
+	if attachment.CustomID != policyID || attachment.Managed != "" {
+		return nil, errUnusableAttachment
+	}
+	return grantsOf(ctx, source, cache, orgID, []Attachment{attachment})
+}

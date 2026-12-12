@@ -915,7 +915,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		log.Fatalf("service token ceilings: %v", err)
 	}
 	authHandler.SetServiceTokenCeilings(ceilings)
-	authHandler.SetAccessKeyFlags(cfg.Features())
+	wireAccessKeys(authHandler, sqlStore, cfg.Features())
 
 	var vaultHandler *handler.VaultHandler
 	if localVault != nil {

@@ -29,7 +29,7 @@ func mintStoredKey(t *testing.T, store *Store, name string) auth.AccessKey {
 	}
 	row := &domain.AccessToken{
 		TokenHash: key.KeyID, TokenPrefix: key.KeyID, KeyID: key.KeyID, UserID: keyOwnerID, Name: name,
-		SecretHash: auth.HashAccessKeySecret(key.Secret), Scopes: "read", PolicyRef: "policy-x",
+		SecretHash: auth.HashAccessKeySecret(key.Secret), Scopes: "read",
 	}
 	if err := store.CreateToken(context.Background(), row); err != nil {
 		t.Fatalf("CreateToken: %v", err)
@@ -45,7 +45,7 @@ func TestAccessKeyRoundTripByKeyID(t *testing.T) {
 	if err != nil || got == nil {
 		t.Fatalf("FindByAccessKeyID: %v %v", got, err)
 	}
-	if got.KeyID != key.KeyID || got.Status != domain.TokenStatusActive || got.PolicyRef != "policy-x" || got.Scopes != "read" {
+	if got.KeyID != key.KeyID || got.Status != domain.TokenStatusActive || got.Scopes != "read" {
 		t.Fatalf("row came back as %+v", got)
 	}
 	if !auth.VerifyAccessKeySecret(key.Secret, got.SecretHash) {

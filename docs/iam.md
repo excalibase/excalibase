@@ -543,6 +543,38 @@ How to read the answers: 401 means the key is refused (revoked, expired, account
 gone). 403 means the key is good and its policies do not allow the call. 404 means the project is not in the
 key's org, or its policies do not let it see the project.
 
+## Access keys with a policy
+
+A person's access key (`EXCK...`, from `POST /api/auth/tokens`) can carry one custom policy of one org. The
+key then acts as its owner, narrowed by that policy: a call is allowed only when the owner's policies **and**
+the key's policy both allow it. A key never does more than its owner, whatever its policy says.
+
+```sh
+curl -sS -X POST "$API/auth/tokens" -H "$AUTH" -H "Content-Type: application/json" \
+  -d '{"name": "deploy-web", "scopes": ["write"], "expiresIn": "30d", "policyId": "pol-abc123"}'
+# -> {"accessKeyId": "EXCK...", "secretAccessKey": "...", "token": "EXCK....", "policyId": "pol-abc123", ...}
+```
+
+It needs `FEATURE_ACCESSKEYS` and `FEATURE_IAMENFORCE` on (400 while either is off). The rules:
+
+- **One org.** The key works only in the org its policy belongs to. Anywhere else it is an outsider (404),
+  even where its owner is a member. Routes that name no org or project (`/api/auth/me`) still answer.
+- **Custom policies only.** A built-in policy cannot be a key policy (400). Copy it into a custom policy and
+  use that. A policy of an org you are not in is answered like one that does not exist (404).
+- **Kept on rotation.** `POST /api/auth/tokens/{keyId}/rotate` gives the new key the same policy.
+- **Never wider.** A key with a policy may mint, rotate and revoke only keys with that same policy. A mint
+  that names no policy gets the caller's own. It cannot touch a key without a policy or with another one
+  (403), and like any narrowed credential it cannot change IAM.
+- **Dies with its policy.** Deleting a policy that active keys carry is refused with 409 and their IDs in
+  `keyIds`; revoke them first. The database deletes any key whose policy is deleted another way, so a key
+  never outlives its policy as a full key.
+- **Leaving the org revokes it.** When the owner no longer holds anything in the org, their keys with that
+  org's policies are revoked in the same change.
+- **Off means refused.** While `FEATURE_IAMENFORCE` is off, a key with a policy is refused on every route
+  (403), because only the policies can honour it. A release without key policies refuses it too (401).
+
+`GET /api/auth/tokens` shows `policyId` for each key that has one.
+
 ## API routes
 
 All of these are under `/api/orgs/{orgId}/iam/`, need `FEATURE_IAM` on (404 while off) and need Admin on the
@@ -577,8 +609,9 @@ The member routes (`/api/orgs/{orgId}/members/...`) are unchanged and have their
 
 Answers: 400 for a bad document, name, scope or body; 401 without a credential; 403 for a change the
 caller may not make (more than they hold, owner-level power, a deny on themselves); 404 for an org the
-caller is not in or a thing that is not there; 409 for a name in use, a policy that is still held, a limit
-reached, an attachment that already exists or a disabled account.
+caller is not in or a thing that is not there; 409 for a name in use, a policy that is still held or that
+active access keys carry (with their `keyIds`), a limit reached, an attachment that already exists or a
+disabled account.
 
 ## MCP tools
 

@@ -15,13 +15,13 @@ import (
 
 // tokenColumns is the select list its scanner reads, in order.
 // The queries spell it out as one literal; query_text_test pins them to it.
-const tokenColumns = `token_hash, token_prefix, user_id, name, created_at, expires_at, last_used, scopes, project_id, permissions, key_id, secret_hash, status, policy_ref`
+const tokenColumns = `token_hash, token_prefix, user_id, name, created_at, expires_at, last_used, scopes, project_id, permissions, key_id, secret_hash, status, policy_ref, policy_org_id`
 
 const (
-	findTokenByHashSQL     = `SELECT token_hash, token_prefix, user_id, name, created_at, expires_at, last_used, scopes, project_id, permissions, key_id, secret_hash, status, policy_ref FROM access_tokens WHERE token_hash = $1`
-	listTokensByUserSQL    = `SELECT token_hash, token_prefix, user_id, name, created_at, expires_at, last_used, scopes, project_id, permissions, key_id, secret_hash, status, policy_ref FROM access_tokens WHERE user_id = $1 AND status = 'active'`
-	findTokenByKeyIDSQL    = `SELECT token_hash, token_prefix, user_id, name, created_at, expires_at, last_used, scopes, project_id, permissions, key_id, secret_hash, status, policy_ref FROM access_tokens WHERE key_id = $1`
-	listTokensByProjectSQL = `SELECT token_hash, token_prefix, user_id, name, created_at, expires_at, last_used, scopes, project_id, permissions, key_id, secret_hash, status, policy_ref FROM access_tokens WHERE project_id = $1 ORDER BY created_at, token_hash`
+	findTokenByHashSQL     = `SELECT token_hash, token_prefix, user_id, name, created_at, expires_at, last_used, scopes, project_id, permissions, key_id, secret_hash, status, policy_ref, policy_org_id FROM access_tokens WHERE token_hash = $1`
+	listTokensByUserSQL    = `SELECT token_hash, token_prefix, user_id, name, created_at, expires_at, last_used, scopes, project_id, permissions, key_id, secret_hash, status, policy_ref, policy_org_id FROM access_tokens WHERE user_id = $1 AND status = 'active'`
+	findTokenByKeyIDSQL    = `SELECT token_hash, token_prefix, user_id, name, created_at, expires_at, last_used, scopes, project_id, permissions, key_id, secret_hash, status, policy_ref, policy_org_id FROM access_tokens WHERE key_id = $1`
+	listTokensByProjectSQL = `SELECT token_hash, token_prefix, user_id, name, created_at, expires_at, last_used, scopes, project_id, permissions, key_id, secret_hash, status, policy_ref, policy_org_id FROM access_tokens WHERE project_id = $1 ORDER BY created_at, token_hash`
 )
 
 // accessKeyLockSpace keeps the per-owner key count apart from other advisory locks.
@@ -29,7 +29,7 @@ const accessKeyLockSpace = 981
 
 const (
 	lockAccessKeysSQL        = `SELECT pg_advisory_xact_lock($1, hashtext($2))`
-	lockTokenByKeyIDSQL      = `SELECT token_hash, token_prefix, user_id, name, created_at, expires_at, last_used, scopes, project_id, permissions, key_id, secret_hash, status, policy_ref FROM access_tokens WHERE key_id = $1 FOR UPDATE`
+	lockTokenByKeyIDSQL      = `SELECT token_hash, token_prefix, user_id, name, created_at, expires_at, last_used, scopes, project_id, permissions, key_id, secret_hash, status, policy_ref, policy_org_id FROM access_tokens WHERE key_id = $1 FOR UPDATE`
 	revokeAccessKeySQL       = `UPDATE access_tokens SET status = 'revoked', revoked_at = COALESCE(revoked_at, $2) WHERE key_id = $1`
 	countActiveAccessKeysSQL = `SELECT count(*) FROM access_tokens WHERE user_id = $1 AND key_id IS NOT NULL AND status = 'active' AND (expires_at IS NULL OR expires_at > $2)`
 )
@@ -60,10 +60,13 @@ func insertToken(ctx context.Context, db tokenExecer, t *domain.AccessToken) err
 		expiresAt = sql.NullTime{Valid: true, Time: t.ExpiresAt.UTC()}
 	}
 	_, err := db.ExecContext(ctx,
-		`INSERT INTO access_tokens (token_hash, token_prefix, user_id, name, created_at, expires_at, scopes, project_id, permissions, key_id, secret_hash, hash_alg, policy_ref)
-		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+		`INSERT INTO access_tokens (token_hash, token_prefix, user_id, name, created_at, expires_at, scopes, project_id, permissions, key_id, secret_hash, hash_alg, policy_ref, policy_org_id)
+		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
 		t.TokenHash, t.TokenPrefix, t.UserID, t.Name, createdAt, expiresAt, nullString(t.Scopes), nullString(t.ProjectID), pq.Array(t.Permissions),
-		nullString(t.KeyID), nullString(t.SecretHash), nullString(hashAlgOf(t)), nullString(t.PolicyRef))
+		nullString(t.KeyID), nullString(t.SecretHash), nullString(hashAlgOf(t)), nullString(t.PolicyRef), nullString(t.PolicyOrgID))
+	if isKeyPolicyViolation(err) {
+		return storage.ErrPolicyNotFound
+	}
 	return err
 }
 
@@ -268,9 +271,9 @@ func nullString(v string) sql.NullString {
 func scanPgToken(r pgRowScanner) (*domain.AccessToken, error) {
 	var t domain.AccessToken
 	var createdAt, expiresAt, lastUsed sql.NullTime
-	var scopes, projectID, keyID, secretHash, status, policyRef sql.NullString
+	var scopes, projectID, keyID, secretHash, status, policyRef, policyOrgID sql.NullString
 	var permissions pq.StringArray
-	if err := r.Scan(&t.TokenHash, &t.TokenPrefix, &t.UserID, &t.Name, &createdAt, &expiresAt, &lastUsed, &scopes, &projectID, &permissions, &keyID, &secretHash, &status, &policyRef); err != nil {
+	if err := r.Scan(&t.TokenHash, &t.TokenPrefix, &t.UserID, &t.Name, &createdAt, &expiresAt, &lastUsed, &scopes, &projectID, &permissions, &keyID, &secretHash, &status, &policyRef, &policyOrgID); err != nil {
 		return nil, err
 	}
 	if createdAt.Valid {
@@ -287,7 +290,7 @@ func scanPgToken(r pgRowScanner) (*domain.AccessToken, error) {
 	}
 	t.Scopes = scopes.String
 	t.ProjectID = projectID.String
-	t.KeyID, t.SecretHash, t.Status, t.PolicyRef = keyID.String, secretHash.String, status.String, policyRef.String
+	t.KeyID, t.SecretHash, t.Status, t.PolicyRef, t.PolicyOrgID = keyID.String, secretHash.String, status.String, policyRef.String, policyOrgID.String
 	if len(permissions) > 0 {
 		t.Permissions = []string(permissions)
 	}

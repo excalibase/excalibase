@@ -125,6 +125,9 @@ func (s *Store) DeletePolicy(ctx context.Context, change storage.PolicyChange) e
 		if attached {
 			return storage.ErrPolicyAttached
 		}
+		if err := refuseKeyPolicyInUse(ctx, tx, policyID, orgID); err != nil {
+			return err
+		}
 		_, err = tx.ExecContext(ctx, deletePolicySQL, policyID, orgID)
 		return err
 	})

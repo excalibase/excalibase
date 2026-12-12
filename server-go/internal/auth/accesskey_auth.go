@@ -66,11 +66,11 @@ func resolveAccessKey(ctx context.Context, lookup TokenLookup, raw string) (toke
 	if storage.IsUnavailable(err) {
 		return nil, false, err
 	}
-	stored := dummySecretHash
+	stored, withPolicy := dummySecretHash, false
 	if token != nil && err == nil {
-		stored = token.SecretHash
+		stored, withPolicy = token.SecretHash, token.HasKeyPolicy()
 	}
-	verified := VerifyAccessKeySecret(secret, stored)
+	verified := verifyKeySecret(secret, stored, withPolicy)
 	if token == nil || err != nil || !verified || token.IsRevoked() {
 		return nil, token != nil && err == nil, nil
 	}
