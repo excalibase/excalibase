@@ -74,7 +74,7 @@ func buildServerless(cfg config.AppConfig, store warmPoolStore, kube k8s.KubeCli
 
 // serverlessProjects names the databases of ACTIVE Kubernetes Postgres projects,
 // whether one is serverless is its Cluster's to say, and holds every project in
-// a status that will change: only a deleted or paused project loses its route.
+// a status that will pass: any other status than ACTIVE loses its route.
 func serverlessProjects(findAll func() ([]*domain.DatabaseInstance, error)) func(context.Context) (warmpool.ServerlessProjects, error) {
 	return func(context.Context) (warmpool.ServerlessProjects, error) {
 		instances, err := findAll()
@@ -99,9 +99,16 @@ func serverlessProjects(findAll func() ([]*domain.DatabaseInstance, error)) func
 	}
 }
 
-// heldStatus is a status a project passes through: its route is kept.
+// heldStatus is a status a project passes through and leaves by itself: its route
+// is kept. A settled status (failed, deleting, waiting out a deletion, backups
+// pending delete) is not held: its route is dropped and its port given back.
 func heldStatus(status string) bool {
-	return status != string(domain.StatusActive) && status != string(domain.StatusPaused)
+	switch status {
+	case domain.StatusProvisioning, string(domain.StatusPausing), string(domain.StatusResuming),
+		string(domain.StatusRestoring), string(domain.StatusUpgrading):
+		return true
+	}
+	return false
 }
 
 func serverlessCandidate(inst *domain.DatabaseInstance) bool {

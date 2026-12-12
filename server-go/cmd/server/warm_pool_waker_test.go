@@ -84,3 +84,34 @@ func TestServerless_RefusesWhatItCannotRunOn(t *testing.T) {
 		t.Error("a client that cannot route a Service was accepted")
 	}
 }
+
+// A route is held only for a status the project leaves by itself. A settled one
+// (failed, deleting, waiting out a deletion, backups pending delete) would hold
+// its NodePort for good, and the next project given that port could never sleep
+// (review of PR 1011, second round).
+func TestServerlessProjects_HoldsOnlyTheStatusesAProjectPassesThrough(t *testing.T) {
+	passing := []string{"PROVISIONING", "PAUSING", "RESUMING", "RESTORING", "UPGRADING"}
+	settled := []string{"FAILED", "DELETING", "PENDING_DELETION", "BACKUPS_PENDING_DELETE", "DELETED", "SUSPENDED"}
+	var instances []*domain.DatabaseInstance
+	for _, status := range append(append([]string{}, passing...), settled...) {
+		instances = append(instances, instanceOf("p-"+status, status, domain.PostgreSQL))
+	}
+	projects, err := serverlessProjects(func() ([]*domain.DatabaseInstance, error) { return instances, nil })(context.Background())
+	if err != nil || len(projects.Active) != 0 {
+		t.Fatalf("projects %+v, %v", projects, err)
+	}
+	held := map[string]bool{}
+	for _, id := range projects.Held {
+		held[id] = true
+	}
+	for _, status := range passing {
+		if !held["p-"+status] {
+			t.Errorf("%s passes through: its route must be held", status)
+		}
+	}
+	for _, status := range settled {
+		if held["p-"+status] {
+			t.Errorf("%s is settled: its route must be dropped, not held", status)
+		}
+	}
+}
