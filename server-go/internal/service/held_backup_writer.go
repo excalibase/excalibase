@@ -187,7 +187,7 @@ func (w *HeldBackupWriter) upload(ctx context.Context, inst *domain.DatabaseInst
 	size, uploadErr := uploader.Upload(ctx, target.creds.Bucket, key, reader)
 	reader.CloseWithError(uploadErr)
 	if dumpErr := <-dumped; dumpErr != nil {
-		return 0, fmt.Errorf("%s: %w", target.format.tool, dumpErr)
+		return 0, fmt.Errorf(whatFailedFormat, target.format.tool, dumpErr)
 	}
 	return size, uploadErr
 }
