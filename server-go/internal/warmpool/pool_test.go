@@ -149,6 +149,7 @@ type fakeLeases struct {
 	taken, released int
 	renewErr        error
 	takeErr         error
+	releaseErr      error
 }
 
 func (l *fakeLeases) Take(_ context.Context, disk DiskID, holder string) (Lease, error) {
@@ -163,7 +164,7 @@ func (l *fakeLeases) Renew(context.Context, Lease) error { return l.renewErr }
 
 func (l *fakeLeases) Release(context.Context, Lease) error {
 	l.released++
-	return nil
+	return l.releaseErr
 }
 
 // fakeAttacher fails the call numbered failOn (1-based).
@@ -557,5 +558,35 @@ func TestWarmHibernatesAgainWhenThePodIsNotShrunk(t *testing.T) {
 		if got := w.actions(); got[len(got)-1] != "hibernate" {
 			t.Fatalf("%s: steps %v", name, got)
 		}
+	}
+}
+
+// A step that landed stays reported as landed when only the release fails: the
+// lease lapses on its own, and a reported failure would stop Resume before it
+// publishes the woken database (review of PR 1004, round 3).
+func TestPoolReportsALandedStepWhenOnlyTheReleaseFails(t *testing.T) {
+	w := newPoolWorld(t, warmSteps())
+	w.leases.releaseErr = storage.ErrWarmDiskLeaseLost
+	if err := w.pool.Wake(context.Background(), testDatabase()); err != nil {
+		t.Fatalf("a landed wake reported %v", err)
+	}
+	if w.leases.released != 1 {
+		t.Fatalf("released %d times", w.leases.released)
+	}
+	if len(w.record.records) != 1 || w.record.records[0].Err != nil {
+		t.Fatalf("records %+v", w.record.records)
+	}
+}
+
+func TestPoolReportsBothErrorsWhenTheStepAndTheReleaseFail(t *testing.T) {
+	w := newPoolWorld(t, awakeSteps())
+	releaseErr := errors.New("platform database down")
+	w.leases.releaseErr = releaseErr
+	err := w.pool.Wake(context.Background(), testDatabase())
+	if !errors.Is(err, ErrNotPoolDatabase) || !errors.Is(err, releaseErr) {
+		t.Fatalf("got %v", err)
+	}
+	if len(w.record.records) != 1 || !errors.Is(w.record.records[0].Err, releaseErr) {
+		t.Fatalf("records %+v", w.record.records)
 	}
 }

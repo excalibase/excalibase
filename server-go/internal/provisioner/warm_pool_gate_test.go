@@ -8,6 +8,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/excalibase/provisioning-poc/internal/k8s"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
 // recordingGate stands in for the warm pool's leased hibernation switch.
@@ -15,6 +16,7 @@ type recordingGate struct {
 	manages bool
 	flips   []string
 	wakes   int
+	flipErr error
 }
 
 func (g *recordingGate) Wake(context.Context, *unstructured.Unstructured) error {
@@ -26,7 +28,7 @@ func (g *recordingGate) Manages(*unstructured.Unstructured) bool { return g.mana
 
 func (g *recordingGate) SetHibernation(_ context.Context, _ *unstructured.Unstructured, value string) error {
 	g.flips = append(g.flips, value)
-	return nil
+	return g.flipErr
 }
 
 // A pause of a database the warm pool manages goes through the pool's lease and
@@ -110,4 +112,50 @@ func TestPostgreSQLResume_TreatsAnOperatorsFenceAsBefore(t *testing.T) {
 		t.Fatalf("err = %v, want the usual wait to time out", err)
 	}
 	assertAnnotation(t, storedCluster(t, mock), hibernationAnnotation, hibernationOff)
+}
+
+// A pause refused because the pool holds the disk's lease leaves the nightly
+// backup to the pool: the step in flight ends with the database asleep (backup
+// suspended) or awake (backup resumed by the wake). Handing it back here would
+// run nightly backups against a stopped Postgres (review of PR 1004, round 3).
+func TestPostgreSQLPause_LeavesTheBackupToThePoolWhenTheDiskIsLeased(t *testing.T) {
+	mock, prov := setupHibernationTest(t)
+	seedPauseSchedule(t, mock)
+	prov.SetWarmPoolGate(&recordingGate{manages: true, flipErr: storage.ErrWarmDiskLeased})
+	if err := prov.Pause(context.Background(), pauseTestNS, pauseTestProject); !errors.Is(err, storage.ErrWarmDiskLeased) {
+		t.Fatalf("err = %v", err)
+	}
+	if !pauseScheduleSuspended(mock) {
+		t.Fatal("the nightly backup was handed back while the pool held the disk")
+	}
+}
+
+// A database asleep in the pool runs no Postgres, so a failed pause of it keeps
+// the nightly backup off whatever the failure was.
+func TestPostgreSQLPause_KeepsTheBackupOffOnADatabaseAsleepInThePool(t *testing.T) {
+	mock, prov := setupHibernationTest(t)
+	seedPauseSchedule(t, mock)
+	cluster := storedCluster(t, mock)
+	cluster.SetLabels(map[string]string{k8s.ServerlessLabel: "true"})
+	cluster.SetAnnotations(map[string]string{k8s.FencedInstancesAnnotation: `["*"]`})
+	prov.SetWarmPoolGate(&recordingGate{manages: true, flipErr: errors.New("lease store down")})
+	if err := prov.Pause(context.Background(), pauseTestNS, pauseTestProject); err == nil {
+		t.Fatal("Pause succeeded")
+	}
+	if !pauseScheduleSuspended(mock) {
+		t.Fatal("the nightly backup was handed back to a database asleep in the pool")
+	}
+}
+
+// A pooled database that still serves gets its nightly backup back, as before.
+func TestPostgreSQLPause_HandsTheBackupBackToAPooledDatabaseThatServes(t *testing.T) {
+	mock, prov := setupHibernationTest(t)
+	seedPauseSchedule(t, mock)
+	prov.SetWarmPoolGate(&recordingGate{manages: true, flipErr: errors.New("lease store down")})
+	if err := prov.Pause(context.Background(), pauseTestNS, pauseTestProject); err == nil {
+		t.Fatal("Pause succeeded")
+	}
+	if pauseScheduleSuspended(mock) {
+		t.Fatal("a pause that never hibernated left the nightly backup off")
+	}
 }

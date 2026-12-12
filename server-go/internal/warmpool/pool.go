@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"time"
 )
 
@@ -150,13 +151,27 @@ func (p *Pool) run(ctx context.Context, action string, db Database, step func(co
 	started := p.cfg.Now()
 	lease, err := p.cfg.Leases.Take(ctx, db.Disk(), p.cfg.Holder)
 	if err == nil {
-		err = step(ctx, db, lease)
-		if releaseErr := p.cfg.Leases.Release(context.WithoutCancel(ctx), lease); releaseErr != nil && err == nil {
-			err = fmt.Errorf("release the lease after %s: %w", action, releaseErr)
-		}
+		err = p.release(ctx, action, lease, step(ctx, db, lease))
 	}
 	p.cfg.Record.Step(ctx, StepRecord{Action: action, DB: db, Token: lease.Token, Took: p.cfg.Now().Sub(started), Err: err})
 	return err
+}
+
+// release gives the lease back after a step. A step that landed stays reported
+// as landed when only the release fails: the lease lapses on its own, and a
+// reported failure would stop Resume before it publishes the woken database
+// (review of PR 1004, as Hibernation.release for PR 1001).
+func (p *Pool) release(ctx context.Context, action string, lease Lease, stepErr error) error {
+	releaseErr := p.cfg.Leases.Release(context.WithoutCancel(ctx), lease)
+	if releaseErr == nil {
+		return stepErr
+	}
+	releaseErr = fmt.Errorf("release the lease after %s on %s: %w", action, lease.Disk.Key(), releaseErr)
+	if stepErr != nil {
+		return errors.Join(stepErr, releaseErr)
+	}
+	log.Printf("WARN: serverless warm pool: %s landed, the lease lapses on its own: %v", action, releaseErr)
+	return nil
 }
 
 func (p *Pool) sleepWarm(ctx context.Context, db Database, lease Lease) error {

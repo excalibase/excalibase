@@ -547,11 +547,7 @@ func (p *PostgreSQLProvisioner) Pause(ctx context.Context, namespace, projectID 
 		return err
 	}
 	if err := p.setHibernation(ctx, namespace, projectID, hibernationOn); err != nil {
-		// Still running: hand the nightly backup back rather than leave it off.
-		if undoErr := k8s.SetScheduledBackupSuspended(context.WithoutCancel(ctx), p.client, namespace, projectID, false); undoErr != nil {
-			return errors.Join(err, fmt.Errorf("restore nightly backup: %w", undoErr))
-		}
-		return err
+		return p.undoPauseBackupSuspend(ctx, namespace, projectID, err)
 	}
 	return p.pausePoller.WaitUntilClear(ctx, "database pods in "+namespace,
 		func(ctx context.Context) ([]string, error) { return p.runningDatabasePods(ctx, namespace) })

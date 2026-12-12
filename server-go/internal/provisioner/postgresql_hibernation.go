@@ -2,11 +2,14 @@ package provisioner
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
 // WarmPoolGate flips hibernation on a database the serverless warm pool manages
@@ -55,4 +58,29 @@ func (p *PostgreSQLProvisioner) flipHibernation(ctx context.Context, namespace, 
 		return fmt.Errorf("update cluster hibernation=%s: %w", value, err)
 	}
 	return nil
+}
+
+// undoPauseBackupSuspend hands the nightly backup back after a pause that did
+// not hibernate: the database still serves. A database the warm pool owns keeps
+// it off: the pool holds the disk's lease, so its step in flight decides the
+// schedule, or the database is asleep in the pool and runs no Postgres (review
+// of PR 1004, round 3).
+func (p *PostgreSQLProvisioner) undoPauseBackupSuspend(ctx context.Context, namespace, projectID string, pauseErr error) error {
+	if p.warmPoolOwnsBackups(ctx, namespace, projectID, pauseErr) {
+		return pauseErr
+	}
+	if undoErr := k8s.SetScheduledBackupSuspended(context.WithoutCancel(ctx), p.client, namespace, projectID, false); undoErr != nil {
+		return errors.Join(pauseErr, fmt.Errorf("restore nightly backup: %w", undoErr))
+	}
+	return pauseErr
+}
+
+// warmPoolOwnsBackups reports whether the warm pool decides the nightly backup.
+// A cluster it cannot read is treated as serving, as before the pool existed.
+func (p *PostgreSQLProvisioner) warmPoolOwnsBackups(ctx context.Context, namespace, projectID string, pauseErr error) bool {
+	if errors.Is(pauseErr, storage.ErrWarmDiskLeased) {
+		return true
+	}
+	cluster, err := p.client.GetCRD(context.WithoutCancel(ctx), k8s.CNPGClusterGVR, namespace, domain.NewInfraNames(projectID).PostgresCluster())
+	return err == nil && k8s.ClusterWarmFenced(cluster)
 }
