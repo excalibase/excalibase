@@ -1,6 +1,7 @@
 package sitebuilds
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
@@ -59,6 +60,24 @@ func TestSettings_TooManyVariables(t *testing.T) {
 	}
 	if _, err := settings.Normalise(); err == nil {
 		t.Fatal("more variables than allowed must be refused")
+	}
+}
+
+// Build output is public, so a shared variable never goes into a build variable.
+func TestSettings_BuildVariablesRefuseSharedReferences(t *testing.T) {
+	for _, value := range []string{"${{ shared.STRIPE }}", "x-${{shared.A}}", "${{ shared.broken"} {
+		settings := validSettings()
+		settings.Env = map[string]string{"VITE_KEY": value}
+		_, err := settings.Normalise()
+		var input *InputError
+		if !errors.As(err, &input) || !strings.Contains(err.Error(), "VITE_KEY") || !strings.Contains(err.Error(), "public") {
+			t.Errorf("%q: error = %v, want an input error naming VITE_KEY and why", value, err)
+		}
+	}
+	settings := validSettings()
+	settings.Env = map[string]string{"VITE_KEY": "${{ other.X }}"}
+	if _, err := settings.Normalise(); err != nil {
+		t.Errorf("other template text is kept: %v", err)
 	}
 }
 
