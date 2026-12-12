@@ -80,28 +80,40 @@ func portAdmits(ports []networkingv1.NetworkPolicyPort, port int) bool {
 // policy allows.
 func ingressAdmits(t *testing.T, policies []networkingv1.NetworkPolicy, from, to endpoint, port int) bool {
 	t.Helper()
-	toNamespace := to.namespace[namespaceNameLabel]
 	isolated := false
 	for _, policy := range policies {
 		if !selectorMatches(t, &policy.Spec.PodSelector, to.pod) {
 			continue
 		}
 		isolated = true
-		for _, rule := range policy.Spec.Ingress {
-			if !portAdmits(rule.Ports, port) {
-				continue
-			}
-			if len(rule.From) == 0 {
-				return true
-			}
-			for _, peer := range rule.From {
-				if peerAdmits(t, peer, toNamespace, from) {
-					return true
-				}
-			}
+		if policyAdmits(t, policy, from, to.namespace[namespaceNameLabel], port) {
+			return true
 		}
 	}
 	return !isolated
+}
+
+func policyAdmits(t *testing.T, policy networkingv1.NetworkPolicy, from endpoint, toNamespace string, port int) bool {
+	t.Helper()
+	for _, rule := range policy.Spec.Ingress {
+		if portAdmits(rule.Ports, port) && ruleAdmits(t, rule, from, toNamespace) {
+			return true
+		}
+	}
+	return false
+}
+
+func ruleAdmits(t *testing.T, rule networkingv1.NetworkPolicyIngressRule, from endpoint, toNamespace string) bool {
+	t.Helper()
+	if len(rule.From) == 0 {
+		return true
+	}
+	for _, peer := range rule.From {
+		if peerAdmits(t, peer, toNamespace, from) {
+			return true
+		}
+	}
+	return false
 }
 
 func namespacePolicies(t *testing.T, c *Client, namespace string) []networkingv1.NetworkPolicy {
