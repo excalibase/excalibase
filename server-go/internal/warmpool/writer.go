@@ -28,6 +28,9 @@ const LeaseTokenAnnotation = "excalibase.io/warm-lease-token"
 // postgresContainer is the CNPG instance pod's database container.
 const postgresContainer = "postgres"
 
+// clusterLabel names the Cluster a CNPG instance pod belongs to.
+const clusterLabel = "cnpg.io/cluster"
+
 // writeAttempts bounds the retries on an ordinary conflict, the operator writing
 // status between our read and our write.
 const writeAttempts = 5
@@ -59,7 +62,8 @@ type PodAPI interface {
 // on it, stamps its own token in the same update, and sends the resourceVersion
 // it read. A holder that stalled past its lease therefore loses: either it reads
 // the later token, or its write conflicts and the re-read does. Each write is
-// also bounded by the lease's time left.
+// also sent only within the lease's time left (Fence.Guard); that keeps a stale
+// write rare, and the token refuses the rest.
 type Writer struct {
 	guard    LeaseGuard
 	clusters ClusterAPI
@@ -125,12 +129,27 @@ func (w *Writer) ResizePod(ctx context.Context, lease Lease, pod string, size Si
 }
 
 // stampPod returns the pod carrying lease's token, writing the stamp when it is not there yet.
+//
+// CNPG recreates the pod without our annotation, so the pod's own token is not
+// enough: the pod's Cluster must carry ours as well, and is claimed (stamped)
+// first when it does not. Every holder therefore writes the Cluster before its
+// first pod write, and a stale holder meets the later token on the Cluster even
+// on a pod nobody has stamped yet (review of PR 1001). The pod is read before the
+// Cluster and written with the resourceVersion read then: a later holder's pod
+// write in between makes ours conflict, and the re-read sees its token.
 func (w *Writer) stampPod(ctx context.Context, lease Lease, name string) (*corev1.Pod, error) {
 	pod, err := w.pods.GetPod(ctx, lease.Disk.Namespace, name)
 	if err != nil {
 		return nil, fmt.Errorf("read pod %s: %w", name, err)
 	}
 	if err := checkToken(pod.Annotations, lease); err != nil {
+		return nil, err
+	}
+	cluster := pod.Labels[clusterLabel]
+	if cluster == "" {
+		return nil, fmt.Errorf("warmpool: pod %s names no cluster, so its lease cannot be checked", name)
+	}
+	if err := w.claimCluster(ctx, lease, cluster); err != nil {
 		return nil, err
 	}
 	if pod.Annotations[LeaseTokenAnnotation] == strconv.FormatInt(lease.Token, 10) {
@@ -142,6 +161,26 @@ func (w *Writer) stampPod(ctx context.Context, lease Lease, name string) (*corev
 		return nil, fmt.Errorf("stamp pod %s: %w", name, err)
 	}
 	return written, nil
+}
+
+// claimCluster puts lease's token on the Cluster unless it is there already,
+// refusing a Cluster a later lease wrote.
+func (w *Writer) claimCluster(ctx context.Context, lease Lease, name string) error {
+	obj, err := w.clusters.GetCRD(ctx, k8s.CNPGClusterGVR, lease.Disk.Namespace, name)
+	if err != nil {
+		return fmt.Errorf("read cluster %s: %w", name, err)
+	}
+	if err := checkToken(obj.GetAnnotations(), lease); err != nil {
+		return err
+	}
+	if obj.GetAnnotations()[LeaseTokenAnnotation] == strconv.FormatInt(lease.Token, 10) {
+		return nil
+	}
+	obj.SetAnnotations(withToken(obj.GetAnnotations(), lease))
+	if err := w.clusters.UpdateCRD(ctx, k8s.CNPGClusterGVR, lease.Disk.Namespace, obj); err != nil {
+		return fmt.Errorf("claim cluster %s: %w", name, err)
+	}
+	return nil
 }
 
 // write runs one guarded write, again on an ordinary conflict, each time bounded

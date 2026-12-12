@@ -16,6 +16,8 @@ type memLeases struct {
 	token   int64
 	live    bool
 	lastTTL time.Duration
+	// onCheck runs inside CheckWarmDiskLease: the query's round trip.
+	onCheck func()
 }
 
 func (m *memLeases) AcquireWarmDiskLease(_ context.Context, _, holder string, ttl time.Duration) (int64, error) {
@@ -44,6 +46,9 @@ func (m *memLeases) ReleaseWarmDiskLease(_ context.Context, _, holder string, to
 }
 
 func (m *memLeases) CheckWarmDiskLease(_ context.Context, _ string, token int64) (time.Duration, error) {
+	if m.onCheck != nil {
+		m.onCheck()
+	}
 	if !m.live || token != m.token {
 		return 0, storage.ErrWarmDiskLeaseLost
 	}
@@ -143,6 +148,7 @@ func TestDiskKeyJoinsNamespaceAndClaim(t *testing.T) {
 func TestFenceGuardBoundsTheWriteByTheLeaseLeft(t *testing.T) {
 	store := &memLeases{}
 	fence := newTestFence(t, store)
+	fence.now = (&stepClock{at: time.Unix(1_700_000_000, 0)}).Now
 	ctx := context.Background()
 	lease, err := fence.Take(ctx, testDisk, "waker-1")
 	if err != nil {
@@ -156,5 +162,34 @@ func TestFenceGuardBoundsTheWriteByTheLeaseLeft(t *testing.T) {
 	store.left = leaseMargin
 	if _, err := fence.Guard(ctx, lease); !errors.Is(err, storage.ErrWarmDiskLeaseLost) {
 		t.Fatalf("a lease at its margin still guards: %v", err)
+	}
+}
+
+// stepClock is a clock the test moves by hand.
+type stepClock struct{ at time.Time }
+
+func (c *stepClock) Now() time.Time { return c.at }
+
+// The time left is measured at the database's NOW(), so the round trip of the
+// check itself is already spent when the reply arrives (review of PR 1001).
+func TestFenceGuardTakesTheCheckRoundTripOffTheBudget(t *testing.T) {
+	store := &memLeases{}
+	fence := newTestFence(t, store)
+	clock := &stepClock{at: time.Unix(1_700_000_000, 0)}
+	fence.now = clock.Now
+	ctx := context.Background()
+	lease, err := fence.Take(ctx, testDisk, "waker-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.left = 10 * time.Second
+	store.onCheck = func() { clock.at = clock.at.Add(3 * time.Second) }
+	budget, err := fence.Guard(ctx, lease)
+	if err != nil || budget != 10*time.Second-leaseMargin-3*time.Second {
+		t.Fatalf("budget %v, %v", budget, err)
+	}
+	store.onCheck = func() { clock.at = clock.at.Add(9 * time.Second) }
+	if _, err := fence.Guard(ctx, lease); !errors.Is(err, storage.ErrWarmDiskLeaseLost) {
+		t.Fatalf("a check slower than the lease left still guards: %v", err)
 	}
 }

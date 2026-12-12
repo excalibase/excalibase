@@ -18,22 +18,23 @@ type Lease struct {
 }
 
 // LeaseGuard confirms a lease is still the disk's live one and returns how long a
-// write may take: the lease's time left less leaseMargin. On its own this is a
-// check before the act, so it cannot stop a write that stalls past the lease;
-// the Writer makes Kubernetes refuse that write through the token it stamps on
-// the objects (writer.go).
+// write may take. That budget only bounds when a write is sent: a request the API
+// server already accepted is not undone by cancelling it. The fence is the token
+// the Writer stamps on the objects, which makes Kubernetes refuse a stale
+// holder's write (writer.go); the budget only keeps that case rare.
 type LeaseGuard interface {
 	Guard(ctx context.Context, lease Lease) (time.Duration, error)
 }
 
-// leaseMargin is the part of a lease no write may use, so a write bounded by the
-// lease's time left ends before another holder can be granted the disk.
+// leaseMargin is the part of a lease no write may start in: the slack for the
+// write's own trip to the API server before another holder can be granted the disk.
 const leaseMargin = 2 * time.Second
 
 // Fence hands out disk leases from the platform database (EXC-994).
 type Fence struct {
 	store storage.WarmDiskLeaseStore
 	ttl   time.Duration
+	now   func() time.Time
 }
 
 var _ LeaseGuard = (*Fence)(nil)
@@ -46,7 +47,7 @@ func NewFence(store storage.WarmDiskLeaseStore, ttl time.Duration) (*Fence, erro
 	if ttl < 3*leaseMargin {
 		return nil, fmt.Errorf("warmpool: a disk lease must last at least %v", 3*leaseMargin)
 	}
-	return &Fence{store: store, ttl: ttl}, nil
+	return &Fence{store: store, ttl: ttl, now: time.Now}, nil
 }
 
 // Take leases the disk to holder, or returns storage.ErrWarmDiskLeased.
@@ -66,18 +67,23 @@ func (f *Fence) Take(ctx context.Context, disk DiskID, holder string) (Lease, er
 
 // Guard returns how long a write under lease may take, or
 // storage.ErrWarmDiskLeaseLost when the lease is gone or within leaseMargin of lapsing.
+// The time left is the database's, measured somewhere inside the check's round
+// trip, so the budget is counted from before the check was sent: it ends no
+// later than the lease, less the margin, however slow the check was.
 func (f *Fence) Guard(ctx context.Context, lease Lease) (time.Duration, error) {
 	if lease.Token <= 0 {
 		return 0, fmt.Errorf("guard %s: %w", lease.Disk.Key(), storage.ErrWarmDiskLeaseLost)
 	}
+	sent := f.now()
 	left, err := f.store.CheckWarmDiskLease(ctx, lease.Disk.Key(), lease.Token)
 	if err != nil {
 		return 0, fmt.Errorf("guard %s: %w", lease.Disk.Key(), err)
 	}
-	if left <= leaseMargin {
+	budget := left - leaseMargin - f.now().Sub(sent)
+	if budget <= 0 {
 		return 0, fmt.Errorf("guard %s: %w: %v left", lease.Disk.Key(), storage.ErrWarmDiskLeaseLost, left)
 	}
-	return left - leaseMargin, nil
+	return budget, nil
 }
 
 // Renew extends a live lease by the fence's ttl.

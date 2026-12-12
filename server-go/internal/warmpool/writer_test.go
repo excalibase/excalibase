@@ -88,7 +88,10 @@ type rvPods struct {
 }
 
 func newRVPods(token int64) *rvPods {
-	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: testPod, Namespace: testNamespace, ResourceVersion: "1"}}
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{
+		Name: testPod, Namespace: testNamespace, ResourceVersion: "1",
+		Labels: map[string]string{"cnpg.io/cluster": testCluster},
+	}}
 	pod.Spec.Containers = []corev1.Container{{Name: "postgres", Resources: sizedResources(Size{CPUMilli: 500, MemBytes: 512 * mib})}}
 	if token > 0 {
 		pod.Annotations = map[string]string{LeaseTokenAnnotation: strconv.FormatInt(token, 10)}
@@ -349,5 +352,58 @@ func TestSizedResourcesSetRequestsEqualToLimits(t *testing.T) {
 	if !got.Requests.Cpu().Equal(resource.MustParse("20m")) || !got.Limits.Cpu().Equal(*got.Requests.Cpu()) ||
 		!got.Limits.Memory().Equal(*got.Requests.Memory()) {
 		t.Fatalf("got %+v: a Guaranteed pod must stay Guaranteed through a resize", got)
+	}
+}
+
+// CNPG recreates the pod without our annotation (a cool and a warm, a roll, a
+// drain). The new pod's missing token must not read as "no one": the Cluster's
+// token stands for it, so a stale holder cannot resize the new pod (review of
+// PR 1001, finding 1).
+func TestWriterRefusesARecreatedPodWhoseClusterALaterHolderClaimed(t *testing.T) {
+	pods := newRVPods(0)
+	clusters := newRVClusters(testLease().Token + 1)
+	writer := newTestWriter(t, &budgetGuard{budget: 5 * time.Second}, clusters, pods)
+	_, err := writer.ResizePod(context.Background(), testLease(), testPod, Size{CPUMilli: 20, MemBytes: 128 * mib})
+	if !errors.Is(err, storage.ErrWarmDiskLeaseLost) {
+		t.Fatalf("got %v", err)
+	}
+	if pods.resizes != 0 || pods.updates != 0 || clusters.updates != 0 {
+		t.Fatalf("a stale holder wrote: %d resizes, %d pod updates, %d cluster updates", pods.resizes, pods.updates, clusters.updates)
+	}
+	if _, err := writer.StampPod(context.Background(), testLease(), testPod); !errors.Is(err, storage.ErrWarmDiskLeaseLost) {
+		t.Fatalf("stamp: got %v", err)
+	}
+}
+
+// A holder claims the Cluster before its first pod write, so every later holder
+// meets its token there even when the pod it wrote is gone.
+func TestWriterClaimsTheClusterBeforeItsFirstPodWrite(t *testing.T) {
+	pods := newRVPods(0)
+	clusters := newRVClusters(testLease().Token - 1)
+	writer := newTestWriter(t, &budgetGuard{budget: 5 * time.Second}, clusters, pods)
+	if _, err := writer.ResizePod(context.Background(), testLease(), testPod, Size{CPUMilli: 20, MemBytes: 128 * mib}); err != nil {
+		t.Fatal(err)
+	}
+	if storedToken(t, clusters.obj.GetAnnotations()) != testLease().Token || clusters.updates != 1 {
+		t.Fatalf("cluster annotations %v after %d updates", clusters.obj.GetAnnotations(), clusters.updates)
+	}
+	if _, err := writer.ResizePod(context.Background(), testLease(), testPod, Size{CPUMilli: 500, MemBytes: 512 * mib}); err != nil {
+		t.Fatal(err)
+	}
+	if clusters.updates != 1 {
+		t.Fatalf("a cluster already ours was written again: %d updates", clusters.updates)
+	}
+}
+
+// A pod that names no Cluster cannot have its lease checked, so it is not written.
+func TestWriterRefusesAPodThatNamesNoCluster(t *testing.T) {
+	pods := newRVPods(0)
+	delete(pods.pod.Labels, "cnpg.io/cluster")
+	writer := newTestWriter(t, &budgetGuard{budget: 5 * time.Second}, newRVClusters(0), pods)
+	if _, err := writer.ResizePod(context.Background(), testLease(), testPod, Size{CPUMilli: 20, MemBytes: 128 * mib}); err == nil {
+		t.Fatal("a pod with no cluster was resized")
+	}
+	if pods.resizes != 0 || pods.updates != 0 {
+		t.Fatal("a pod with no cluster was written")
 	}
 }

@@ -67,6 +67,9 @@ type PostgreSQLProvisioner struct {
 	// away. CNPG shuts postgres down cleanly, so this is a wait on a real
 	// shutdown, not on an API call.
 	pausePoller Poller
+	// warmPool flips hibernation on a database the serverless warm pool
+	// manages, under its disk lease (EXC-994). Nil while the pool's flag is off.
+	warmPool WarmPoolGate
 	// publicDomainSuffix is the suffix public endpoint names hang off; empty
 	// when the platform offers no public endpoints.
 	publicDomainSuffix string
@@ -622,23 +625,6 @@ func (p *PostgreSQLProvisioner) setHibernation(ctx context.Context, namespace, p
 // writing faster than we can submit; a handful of tries separates that from
 // the ordinary single lost race.
 const hibernationFlipAttempts = 5
-
-func (p *PostgreSQLProvisioner) flipHibernation(ctx context.Context, namespace, clusterName, value string) error {
-	cluster, err := p.client.GetCRD(ctx, k8s.CNPGClusterGVR, namespace, clusterName)
-	if err != nil {
-		return fmt.Errorf("get cluster for hibernation=%s: %w", value, err)
-	}
-	annotations := cluster.GetAnnotations()
-	if annotations == nil {
-		annotations = map[string]string{}
-	}
-	annotations[hibernationAnnotation] = value
-	cluster.SetAnnotations(annotations)
-	if err := p.client.UpdateCRD(ctx, k8s.CNPGClusterGVR, namespace, cluster); err != nil {
-		return fmt.Errorf("update cluster hibernation=%s: %w", value, err)
-	}
-	return nil
-}
 
 // waitForClusterReady polls the Cluster status until the primary is
 // ready. CNPG leaves status.phase at "Cluster in healthy state" while

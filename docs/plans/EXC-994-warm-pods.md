@@ -89,12 +89,15 @@ So a pool of pre-started pods shared by many databases cannot run the CNPG insta
 The proof shows Kubernetes allows it: a second pod mounted `fdb-1`'s ReadWriteOnce claim on the same node while CNPG's pod held it. ReadWriteOnce means one *node*, not one pod. So the rule is enforced in three layers:
 
 1. **Lease with a fencing token (this PR).**
-   - Table `warm_disk_leases` (migration 000191): `disk` = `<namespace>/<claim>`, `holder`, `token`, `expires_at`.
+   - Table `warm_disk_leases` (migration 000190): `disk` = `<namespace>/<claim>`, `holder`, `token`, `expires_at`.
    - One SQL statement grants a lease only when none is live. Each grant gets `token + 1`, and the row is kept after release, so a token is never reused.
    - A check in the table alone is check-then-act: a holder can pass `Guard`, stall, and write after its lease lapsed and another holder took the disk. So the token is also stored on the objects themselves, and Kubernetes refuses the stale write:
      - Every write to the Cluster or the pod goes through `warmpool.Writer`. It reads the object, refuses when the object's `excalibase.io/warm-lease-token` annotation is higher than its own token, stamps its own token in the same update, and sends the `resourceVersion` it read. A write that loses the race conflicts, and the re-read sees the newer token.
      - A resize stamps the pod first, then sends the resize with the `resourceVersion` the stamp returned. A wake stamps the pod before it lifts the fence, so a stale holder's later shrink of that pod is refused.
-     - `Guard` returns the lease's time left, by the database's clock, less a 2 s margin, and refuses a lease inside that margin. Each write runs under a context deadline of that budget.
+     - CNPG recreates a pod without our annotation (a cool then a warm, a roll, a drain), so a pod's missing token cannot mean "no one". Before any pod write the Writer reads the pod's Cluster (its `cnpg.io/cluster` label) and refuses when the Cluster's token is higher than its own; when the Cluster does not carry its token yet, it stamps it there first. Every holder therefore writes the Cluster before its first pod write, and a stale holder meets the later token on the Cluster even on a pod nobody has stamped. A pod that names no Cluster is not written.
+     - A user's pause or resume of a database the pool has written (its Cluster carries a token) takes the disk's lease and flips hibernation through the Writer (`warmpool.Hibernation`, given to the Postgres provisioner only while the flag is on). With the flag off, `Pause` and `Resume` run exactly as before. While the pool holds the disk, the pause or resume is refused with `ErrWarmDiskLeased` and can be tried again.
+     - `Guard` returns the lease's time left less a 2 s margin, counted from before its check was sent, so a slow check cannot push the budget past the lease. Each write is sent under a context deadline of that budget. The deadline only bounds when a write is *sent*: one the API server already accepted is not undone by the cancel. It keeps a stale write rare; the token refuses it.
+     - What the token cannot cover: a Cluster that is deleted and created again (an in-place restore) starts with no token, and its first writer is then trusted on `Guard` and the deadline alone.
    - A stalled holder also fails `Guard`, `Renew` and `Release` once someone else holds the disk.
    - Lease times come from the database's clock only.
 2. **Live check in the `Attacher` (this PR).** Before a wake, `LocalDisk.Attach` refuses in three cases:
@@ -113,7 +116,9 @@ Fencing tests:
   - tokens keep rising after a release;
   - `Fence.Guard` over the real store;
   - the check returns the lease's time left.
-- `internal/warmpool/writer_test.go`, over fakes that enforce `resourceVersion` like the API server: a later holder's token on the Cluster or the pod refuses the write; a later holder writing between our read and our write makes ours conflict and then refuse; an ordinary conflict is retried; the write's deadline is the lease budget; a lost lease stops before reading.
+- `internal/warmpool/writer_test.go`, over fakes that enforce `resourceVersion` like the API server: a later holder's token on the Cluster or the pod refuses the write; a recreated pod with no token is refused when a later holder claimed its Cluster; the Cluster is claimed before the first pod write; a pod naming no Cluster is refused; a later holder writing between our read and our write makes ours conflict and then refuse; an ordinary conflict is retried; the write's deadline is the lease budget; a lost lease stops before reading.
+- `internal/warmpool/fence_test.go`: the check's round trip comes off the budget, and a check slower than the time left refuses.
+- `internal/warmpool/hibernation_test.go` and `internal/provisioner/warm_pool_gate_test.go`: a pause or resume of a pooled database takes the primary's disk lease and writes through the Writer, is refused while the pool holds the disk, and an unpooled database is flipped as before.
 - `internal/warmpool/attacher_test.go`: a second pod on the disk, only another pod on it, wrong server, target not mounting it, a lost lease (stops before reading anything).
 - Each guarding branch was mutation-checked: broken once to confirm a test went red, then restored.
 
@@ -151,8 +156,9 @@ Each step below runs under the disk's lease, and every write goes through `warmp
   - `Fence` and `Lease`;
   - `Writer`, the only way the pool writes to a Cluster or pod (token stamp, `resourceVersion` precondition, lease deadline);
   - `PlanNode` (pool sizing).
-- Migration `000191_warm_disk_leases` and the Postgres lease store.
-- Flag `serverlesswarmpool` (`FEATURE_SERVERLESSWARMPOOL`), off by default and Kubernetes only. With it on, the boot builds the fence and the local attacher and refuses to start without them. Nothing else runs yet.
+- Migration `000190_warm_disk_leases` and the Postgres lease store.
+- `Hibernation`: a pause or resume of a pooled database, under the disk's lease and through the `Writer`.
+- Flag `serverlesswarmpool` (`FEATURE_SERVERLESSWARMPOOL`), off by default and Kubernetes only. With it on, the boot builds the fence, the local attacher and the leased pause/resume, and refuses to start without them. Nothing else runs yet.
 
 ## Not in this PR
 
