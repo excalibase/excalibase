@@ -24,6 +24,8 @@ principal.
 | `SSH_BASTION_KEY_MAX_STALE_SECONDS` | no | `120` | How long the key list is trusted after the last good pull. Must be longer than the pull interval. |
 | `SSH_BASTION_RECHECK_SECONDS` | no | `30` | How often live tunnels are rechecked. |
 | `SSH_BASTION_RECHECK_MAX_MISSED` | no | `3` | Failed rechecks in a row after which every tunnel is closed. |
+| `SSH_BASTION_NODE_CIDRS` | no | | The cluster's node addresses, comma separated. When 20 or more connections in 5 minutes all come from them or from internal ranges, the client address is being lost and readiness fails. |
+| `SSH_BASTION_HEALTH_ADDR` | no | | Where `/healthz` and `/readyz` are served. Unset serves neither. |
 
 Timings are whole numbers from 1 to 86400 (the missed count: 1 to 100). Any
 other value stops the bastion at start.
@@ -34,7 +36,7 @@ The token must hold exactly these, and only the `svc-ssh-bastion` principal
 can hold them:
 
 - `sshbastion:authorize`, `sshbastion:recheck`, `sshbastion:report`
-- `sshbastion:keys:read`
+- `sshbastion:keys:read`, `sshbastion:denylist:read`
 - `vault:read:ssh-bastion/host-key`
 
 ## What it calls
@@ -43,9 +45,11 @@ can hold them:
 |---|---|---|
 | Start | `GET /api/vault/secrets/ssh-bastion/host-key` | The bastion does not start. The key must be Ed25519 and match the stored public key and fingerprint. |
 | Every pull interval | `GET /internal/ssh/keys?after=<cursor>` | Nothing changes. After the max staleness with no good pull, every login is refused and an error is logged on each failed pull until one succeeds. |
-| Each channel open | `POST /internal/ssh/authorize` | The open is refused. Nothing is cached between opens. |
-| Every recheck interval | `POST /internal/ssh/recheck` (at most 4096 ids per call) | A missed recheck. The tunnels it names are closed; after the max missed rechecks in a row every tunnel is closed. |
-| Every 5 s | `POST /internal/ssh/report` | The closes are counted as failed and not retried; the control plane's recheck and sweeper close rows a lost report leaves open. |
+| Every 10 s, a snapshot every 5 min | `GET /internal/ssh/denylist?after=<cursor>` | Nothing changes; the copy keeps the bans it has. A page with an entry missing its network or expiry is refused whole. |
+| Each channel open | `POST /internal/ssh/authorize` | The open is refused. Nothing is cached between opens. A key one replica suspended for churn is refused here by every replica. |
+| Every recheck interval | `POST /internal/ssh/recheck` (at most 4096 ids per call) | A missed recheck. The tunnels it names are closed; after the max missed rechecks in a row every tunnel is closed. No tunnel outlives 12 hours, control plane or not. |
+| Every 5 s | `POST /internal/ssh/report` (closes) | The closes are counted as failed and not retried; the control plane's recheck and sweeper close rows a lost report leaves open. |
+| Every 5 s | `POST /internal/ssh/report` (events: failed logins, churn suspensions) | The events are counted as failed. A churn suspension is sent again on the next flush until it is delivered or would have ended; failed logins are not. |
 
 A failure is any of: no usable token, a transport error or timeout, a status
 other than 200 (redirects are not followed), a body over the call's bound, a
@@ -67,5 +71,3 @@ next pull.
 - There is no push to live tunnels yet (the plan's `/internal/ssh/events`
   long-poll). A revoke, role drop or suspension reaches a live tunnel at the
   next recheck, within `SSH_BASTION_RECHECK_SECONDS`.
-- Failed-login aggregates are not reported yet; every report carries an empty
-  `events` list.

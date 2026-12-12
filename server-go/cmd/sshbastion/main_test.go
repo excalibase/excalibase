@@ -127,8 +127,9 @@ func newFakeControlPlane(t *testing.T, known ssh.PublicKey) *fakeControlPlane {
 		"/internal/ssh/keys":                      keys,
 		"/internal/ssh/authorize": `{"allow":true,"sessionId":"` + testSessionID + `","projectId":"proj-abcdefghij","engine":"postgres",` +
 			`"internalHost":"proj-abcdefghij-rw.proj-abcdefghij.svc","internalPort":5432,"keyId":"` + testKeyID + `","userId":"user-1"}`,
-		"/internal/ssh/recheck": `{"close":[]}`,
-		"/internal/ssh/report":  `{"dropped":0}`,
+		"/internal/ssh/recheck":  `{"close":[]}`,
+		"/internal/ssh/report":   `{"dropped":0}`,
+		"/internal/ssh/denylist": `{"cursor":"7","snapshot":true,"entries":[]}`,
 	}
 	cp.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
@@ -404,12 +405,78 @@ func TestRunServesWithTheControlPlane(t *testing.T) {
 	if !cp.called("/internal/ssh/authorize") {
 		t.Fatal("the open was never authorized")
 	}
-	deadline = time.Now().Add(15 * time.Second)
-	for !strings.Contains(strings.Join(cp.reported(), ""), testSessionID) {
+	if !cp.called("/internal/ssh/denylist") {
+		t.Fatal("the deny-list was never pulled")
+	}
+	cp.waitReported(t, testSessionID, "the released session")
+	cp.waitReported(t, `"outcome":"auth_failed"`, "the failed login")
+}
+
+// waitReported waits for a report carrying want.
+func (cp *fakeControlPlane) waitReported(t *testing.T, want, what string) {
+	t.Helper()
+	deadline := time.Now().Add(15 * time.Second)
+	for !strings.Contains(strings.Join(cp.reported(), ""), want) {
 		if time.Now().After(deadline) {
-			t.Fatal("the released session was never reported")
+			t.Fatalf("%s was never reported", what)
 		}
 		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+func TestRunRefusesABadNodeRange(t *testing.T) {
+	cp := newFakeControlPlane(t, nil)
+	var asked string
+	err := run(context.Background(), envOf(cp, map[string]string{envNodeCIDRs: "not-a-cidr"}), loopbackListen(t, &asked))
+	if err == nil {
+		t.Fatal("run started with a node range it cannot read")
+	}
+}
+
+// With a health address set, the readiness of the server is served there.
+func TestRunServesHealthWhenAsked(t *testing.T) {
+	cp := newFakeControlPlane(t, nil)
+	addrs := make(chan net.Addr, 2)
+	asked := make(chan string, 2)
+	listen := func(network, address string) (net.Listener, error) {
+		ln, err := net.Listen(network, "127.0.0.1:0")
+		if err == nil {
+			asked <- address
+			addrs <- ln.Addr()
+		}
+		return ln, err
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- run(ctx, envOf(cp, map[string]string{envHealthAddr: "127.0.0.1:9466"}), listen) }()
+	defer func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Errorf("run after cancel: %v", err)
+		}
+	}()
+	var health net.Addr
+	for range 2 {
+		select {
+		case address := <-asked:
+			addr := <-addrs
+			if address == "127.0.0.1:9466" {
+				health = addr
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("run did not open both listeners")
+		}
+	}
+	if health == nil {
+		t.Fatal("the health address was never listened on")
+	}
+	resp, err := http.Get("http://" + health.String() + "/healthz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("/healthz = %d", resp.StatusCode)
 	}
 }
 
@@ -432,7 +499,7 @@ func TestRunReadsTheTokenFromAFile(t *testing.T) {
 func TestSettingsReachTheServer(t *testing.T) {
 	cp := newFakeControlPlane(t, nil)
 	cfg, err := loadSettings(envOf(cp, map[string]string{envRecheckSeconds: "7", envRecheckMaxMissed: "5",
-		envKeyPullSeconds: "4", envKeyMaxStaleSeconds: "40"}))
+		envKeyPullSeconds: "4", envKeyMaxStaleSeconds: "40", envNodeCIDRs: "192.0.2.0/24"}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -447,8 +514,12 @@ func TestSettingsReachTheServer(t *testing.T) {
 	if got.RecheckInterval != 7*time.Second || got.RecheckMaxMissed != 5 {
 		t.Fatalf("recheck every %v after %d misses", got.RecheckInterval, got.RecheckMaxMissed)
 	}
-	if got.Authorizer != control || got.Rechecker != control || got.Reports != control || got.HostKey != cp.hostKey {
+	if got.Authorizer != control || got.Rechecker != control || got.Reports != control || got.HostKey != cp.hostKey ||
+		got.DenyList != control || got.Events != control {
 		t.Fatal("the server is not wired to the control plane")
+	}
+	if len(got.NodeCIDRs) != 1 || got.NodeCIDRs[0].String() != "192.0.2.0/24" {
+		t.Fatalf("node ranges %v", got.NodeCIDRs)
 	}
 	defaults, err := loadSettings(envOf(cp, nil))
 	if err != nil {
