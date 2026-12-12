@@ -64,7 +64,9 @@ export type Feature =
   // Personal tokens become access keys: a key ID and a secret, two active at most (EXC-763, EXC-981).
   | 'accesskeys'
   // Policies and service accounts replace the org roles (EXC-444, EXC-980, EXC-982).
-  | 'iam';
+  | 'iam'
+  // A Studio account's own deletion with a 7-day grace, and the org ownership transfer that unblocks it (EXC-989).
+  | 'accountdelete';
 
 interface ConfigResponse {
   deploymentMode: DeploymentMode;

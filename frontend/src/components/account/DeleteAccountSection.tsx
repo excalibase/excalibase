@@ -1,0 +1,165 @@
+import { useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
+import { Loader2, Trash2 } from 'lucide-react';
+import { Button } from '../Button';
+import { useFeatureEnabled } from '../../hooks/useDeploymentMode';
+import { useAuthStore } from '../../stores/auth-store';
+import { getDeletionPreview, refusedOrgs, requestAccountDeletion, type DeletionPreview, type DeletionProject } from '../../api/accountDelete';
+import { serverErrorMessage } from '../../utils/serverError';
+import { formatInstant } from '../../utils/instant';
+import { EMPTY_REAUTH, FIELD_CLASS, ReauthFields, toProof } from './ReauthFields';
+import { TransferOwnership } from './TransferOwnership';
+
+export const DELETION_PREVIEW_KEY = ['account-deletion-preview'];
+export const SCHEDULED_PATH = '/account/delete/scheduled';
+
+const names = (items: ReadonlyArray<{ readonly name: string }>) => items.map((item) => item.name).join(', ');
+
+function WhatHappens({ preview }: { readonly preview: DeletionPreview }) {
+  return (
+    <div className="space-y-2 text-text-secondary">
+      <p>
+        Your account is switched off at once: you are signed out everywhere, and your tokens, access keys and SSH keys stop working.
+        We email you a cancel link that works for {preview.graceDays} days. After that the account is deleted for good.
+      </p>
+      <p>
+        Deleted with it: the organizations you own alone
+        {preview.soloOrgs.length > 0 ? ` (${names(preview.soloOrgs)})` : ' (none)'} and their projects
+        {preview.projects.length > 0 ? ` (${names(preview.projects)})` : ''}, which get the usual project deletion grace.
+      </p>
+      <p>Kept: the audit log, abuse records, and the record that this address already claimed the sign-up credit.</p>
+      {preview.teamKeys.length > 0 && (
+        <p data-testid="delete-team-keys" className="text-amber-400">
+          Keys you made that act in organizations you share stop working too: {names(preview.teamKeys)}.
+        </p>
+      )}
+    </div>
+  );
+}
+
+function ProjectLinks({ projects }: { readonly projects: readonly DeletionProject[] }) {
+  return (
+    <ul className="list-disc pl-5">
+      {projects.map((project) => (
+        <li key={project.id}><Link to={`/project/${encodeURIComponent(project.id)}/settings`} className="text-purple-400 hover:underline">{project.name}</Link></li>
+      ))}
+    </ul>
+  );
+}
+
+function Blockers({ preview, twoStepOn, onChanged }: { readonly preview: DeletionPreview; readonly twoStepOn: boolean; readonly onChanged: () => void }) {
+  return (
+    <div data-testid="delete-blocked" className="space-y-3">
+      <p className="font-medium text-text-primary">Your account cannot be deleted yet:</p>
+      {preview.lastAdmin && <p>You are the last platform admin. Make another account an admin first.</p>}
+      {preview.sharedOrgs.length > 0 && (
+        <div className="space-y-2">
+          <p>You own organizations other people use. Hand each one to another of its Owners first:</p>
+          {preview.sharedOrgs.map((org) => <TransferOwnership key={org.id} org={org} twoStepOn={twoStepOn} onTransferred={onChanged} />)}
+        </div>
+      )}
+      {preview.protectedProjects.length > 0 && (
+        <div>
+          <p>Turn deletion protection off on these projects first:</p>
+          <ProjectLinks projects={preview.protectedProjects} />
+        </div>
+      )}
+      {preview.unscheduledProjects.length > 0 && (
+        <div>
+          <p>Delete these projects first; they cannot be scheduled for deletion with the account:</p>
+          <ProjectLinks projects={preview.unscheduledProjects} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function DeleteForm({ twoStepOn, onRefused }: { readonly twoStepOn: boolean; readonly onRefused: () => void }) {
+  const email = useAuthStore((state) => state.user?.email ?? '');
+  const navigate = useNavigate();
+  const [reauth, setReauth] = useState(EMPTY_REAUTH);
+  const [typed, setTyped] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [mailed, setMailed] = useState(false);
+  const confirmed = email !== '' && typed.trim().toLowerCase() === email.toLowerCase();
+
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      const outcome = await requestAccountDeletion({ ...toProof(reauth), confirm: typed.trim() });
+      if (outcome.status === 'confirm_by_email') {
+        setMailed(true);
+        return;
+      }
+      // Every session ended with the request: the public page drops the signed-in state once it is shown.
+      navigate(SCHEDULED_PATH, { replace: true, state: { dueAt: outcome.dueAt, sessionEnded: true } });
+    } catch (err) {
+      setError(serverErrorMessage(err, 'Could not delete your account'));
+      if (refusedOrgs(err).length > 0) onRefused();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (mailed) {
+    return (
+      <p data-testid="delete-confirm-mailed" className="text-text-secondary">
+        We emailed {email} a link to confirm the deletion. It works for 30 minutes, in this browser while you are signed in.
+      </p>
+    );
+  }
+  return (
+    <form className="space-y-3" onSubmit={(event) => void submit(event)}>
+      <ReauthFields value={reauth} onChange={setReauth} twoStepOn={twoStepOn}
+        passwordHint="Signed up with Google or GitHub and never set a password? Leave it empty: we email you a link to confirm." />
+      <label className="block text-sm text-text-secondary">
+        <span>Type your email address, <span className="font-mono text-text-primary">{email}</span>, to confirm</span>
+        <input className={`mt-1 block ${FIELD_CLASS}`} autoComplete="off" value={typed} onChange={(event) => setTyped(event.target.value)} />
+      </label>
+      <Button type="submit" variant="danger" disabled={busy || !confirmed}>
+        {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Trash2 className="h-4 w-4" aria-hidden="true" />} Delete my account
+      </Button>
+      {error && <p role="alert" className="text-red-400">{error}</p>}
+    </form>
+  );
+}
+
+function DeletionBody({ preview, twoStepOn, refresh }: { readonly preview: DeletionPreview; readonly twoStepOn: boolean; readonly refresh: () => void }) {
+  if (preview.pendingDueAt) {
+    return (
+      <p data-testid="delete-pending" className="text-text-secondary">
+        Your account is scheduled for deletion on {formatInstant(preview.pendingDueAt)}. To keep it, open the cancel link we emailed you before then.
+      </p>
+    );
+  }
+  if (preview.suspended) {
+    return <p data-testid="delete-suspended" className="text-text-secondary">A suspended account cannot be deleted by its holder. Contact support.</p>;
+  }
+  return (
+    <>
+      <WhatHappens preview={preview} />
+      {preview.canDelete
+        ? <DeleteForm twoStepOn={twoStepOn} onRefused={refresh} />
+        : <Blockers preview={preview} twoStepOn={twoStepOn} onChanged={refresh} />}
+    </>
+  );
+}
+
+// The danger zone of the account security page (EXC-989). Hidden, and the preview never read, while accountdelete is off.
+export function DeleteAccountSection({ twoStepOn }: { readonly twoStepOn: boolean }) {
+  const { enabled } = useFeatureEnabled('accountdelete');
+  const preview = useQuery({ queryKey: DELETION_PREVIEW_KEY, queryFn: getDeletionPreview, enabled });
+  if (!enabled) return null;
+  return (
+    <section aria-label="Delete account" data-testid="delete-account" className="space-y-3 rounded-xl border border-red-500/40 bg-surface-card p-4 text-sm">
+      <h2 className="text-[15px] font-semibold text-red-400">Delete account</h2>
+      {preview.isLoading && <Loader2 className="h-4 w-4 animate-spin" aria-label="Loading" />}
+      {preview.isError && <p role="alert" className="text-red-400">Could not read what deleting your account would remove.</p>}
+      {preview.data && <DeletionBody preview={preview.data} twoStepOn={twoStepOn} refresh={() => void preview.refetch()} />}
+    </section>
+  );
+}
