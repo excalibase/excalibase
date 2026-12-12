@@ -16,13 +16,13 @@ import (
 
 // tokenColumns is the select list its scanner reads, in order.
 // The queries spell it out as one literal; query_text_test pins them to it.
-const tokenColumns = `token_hash, token_prefix, user_id, name, created_at, expires_at, last_used, scopes, project_id, permissions, key_id, secret_hash, status, policy_ref, policy_org_id`
+const tokenColumns = `token_hash, token_prefix, user_id, name, created_at, expires_at, last_used, scopes, project_id, permissions, key_id, secret_hash, status, policy_ref, policy_org_id, created_by`
 
 const (
-	findTokenByHashSQL     = `SELECT token_hash, token_prefix, user_id, name, created_at, expires_at, last_used, scopes, project_id, permissions, key_id, secret_hash, status, policy_ref, policy_org_id FROM access_tokens WHERE token_hash = $1`
-	listTokensByUserSQL    = `SELECT token_hash, token_prefix, user_id, name, created_at, expires_at, last_used, scopes, project_id, permissions, key_id, secret_hash, status, policy_ref, policy_org_id FROM access_tokens WHERE user_id = $1 AND status = 'active'`
-	findTokenByKeyIDSQL    = `SELECT token_hash, token_prefix, user_id, name, created_at, expires_at, last_used, scopes, project_id, permissions, key_id, secret_hash, status, policy_ref, policy_org_id FROM access_tokens WHERE key_id = $1`
-	listTokensByProjectSQL = `SELECT token_hash, token_prefix, user_id, name, created_at, expires_at, last_used, scopes, project_id, permissions, key_id, secret_hash, status, policy_ref, policy_org_id FROM access_tokens WHERE project_id = $1 ORDER BY created_at, token_hash`
+	findTokenByHashSQL     = `SELECT token_hash, token_prefix, user_id, name, created_at, expires_at, last_used, scopes, project_id, permissions, key_id, secret_hash, status, policy_ref, policy_org_id, created_by FROM access_tokens WHERE token_hash = $1`
+	listTokensByUserSQL    = `SELECT token_hash, token_prefix, user_id, name, created_at, expires_at, last_used, scopes, project_id, permissions, key_id, secret_hash, status, policy_ref, policy_org_id, created_by FROM access_tokens WHERE user_id = $1 AND status = 'active'`
+	findTokenByKeyIDSQL    = `SELECT token_hash, token_prefix, user_id, name, created_at, expires_at, last_used, scopes, project_id, permissions, key_id, secret_hash, status, policy_ref, policy_org_id, created_by FROM access_tokens WHERE key_id = $1`
+	listTokensByProjectSQL = `SELECT token_hash, token_prefix, user_id, name, created_at, expires_at, last_used, scopes, project_id, permissions, key_id, secret_hash, status, policy_ref, policy_org_id, created_by FROM access_tokens WHERE project_id = $1 ORDER BY created_at, token_hash`
 )
 
 // accessKeyLockSpace keeps the per-owner key count apart from other advisory locks.
@@ -30,7 +30,7 @@ const accessKeyLockSpace = 981
 
 const (
 	lockAccessKeysSQL        = `SELECT pg_advisory_xact_lock($1, hashtext($2))`
-	lockTokenByKeyIDSQL      = `SELECT token_hash, token_prefix, user_id, name, created_at, expires_at, last_used, scopes, project_id, permissions, key_id, secret_hash, status, policy_ref, policy_org_id FROM access_tokens WHERE key_id = $1 FOR UPDATE`
+	lockTokenByKeyIDSQL      = `SELECT token_hash, token_prefix, user_id, name, created_at, expires_at, last_used, scopes, project_id, permissions, key_id, secret_hash, status, policy_ref, policy_org_id, created_by FROM access_tokens WHERE key_id = $1 FOR UPDATE`
 	revokeAccessKeySQL       = `UPDATE access_tokens SET status = 'revoked', revoked_at = COALESCE(revoked_at, $2) WHERE key_id = $1`
 	countActiveAccessKeysSQL = `SELECT count(*) FROM access_tokens WHERE user_id = $1 AND key_id IS NOT NULL AND status = 'active' AND (expires_at IS NULL OR expires_at > $2)`
 )
@@ -72,10 +72,10 @@ func insertToken(ctx context.Context, tx *sql.Tx, t *domain.AccessToken) error {
 		expiresAt = sql.NullTime{Valid: true, Time: t.ExpiresAt.UTC()}
 	}
 	_, err := tx.ExecContext(ctx,
-		`INSERT INTO access_tokens (token_hash, token_prefix, user_id, name, created_at, expires_at, scopes, project_id, permissions, key_id, secret_hash, hash_alg, policy_ref, policy_org_id)
-		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+		`INSERT INTO access_tokens (token_hash, token_prefix, user_id, name, created_at, expires_at, scopes, project_id, permissions, key_id, secret_hash, hash_alg, policy_ref, policy_org_id, created_by)
+		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
 		t.TokenHash, t.TokenPrefix, t.UserID, t.Name, createdAt, expiresAt, nullString(t.Scopes), nullString(t.ProjectID), pq.Array(t.Permissions),
-		nullString(t.KeyID), nullString(t.SecretHash), nullString(hashAlgOf(t)), nullString(t.PolicyRef), nullString(t.PolicyOrgID))
+		nullString(t.KeyID), nullString(t.SecretHash), nullString(hashAlgOf(t)), nullString(t.PolicyRef), nullString(t.PolicyOrgID), nullString(credgen.MakerOf(ctx, t.UserID)))
 	if isKeyPolicyViolation(err) {
 		return storage.ErrPolicyNotFound
 	}
@@ -118,6 +118,11 @@ func (s *Store) RotateAccessKey(ctx context.Context, oldKeyID string, fresh *dom
 	if _, err := tx.ExecContext(ctx, lockAccessKeysSQL, accessKeyLockSpace, fresh.UserID); err != nil {
 		return nil, fmt.Errorf("lock the owner's access key count: %w", err)
 	}
+	// The accounts that act for the owner are held before the membership lock, as the undo of one of them
+	// write-locks its row and then takes that lock; the owner's row follows it, as a member leaving does.
+	if err := credgen.HoldCallers(ctx, tx, fresh.UserID); err != nil {
+		return nil, err
+	}
 	if err := lockKeyPolicyMember(ctx, tx, fresh); err != nil {
 		return nil, err
 	}
@@ -139,7 +144,8 @@ func (s *Store) RotateAccessKey(ctx context.Context, oldKeyID string, fresh *dom
 	if err != nil {
 		return nil, err
 	}
-	if err := insertToken(ctx, tx, fresh); err != nil {
+	// The new key answers to whoever made the old one, unless someone else rotated it.
+	if err := insertToken(credgen.WithMadeBy(ctx, old.CreatedBy), tx, fresh); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -148,9 +154,10 @@ func (s *Store) RotateAccessKey(ctx context.Context, oldKeyID string, fresh *dom
 	return until, nil
 }
 
-// holdKeyOwner takes the user row before any key row is locked. A user delete
+// holdKeyOwner takes the owner's user row before any key row is locked. A user delete
 // and an undo of a change of address lock the user row and then its keys;
-// taking the same order here keeps them from waiting on each other.
+// taking the same order here keeps them from waiting on each other. The accounts
+// that act for the owner are held by the caller, before the membership lock.
 func holdKeyOwner(ctx context.Context, tx *sql.Tx, userID string) error {
 	var gone bool
 	if err := tx.QueryRowContext(ctx, `SELECT NOT EXISTS (SELECT 1 FROM users WHERE id = $1)`, userID).Scan(&gone); err != nil {
@@ -159,7 +166,7 @@ func holdKeyOwner(ctx context.Context, tx *sql.Tx, userID string) error {
 	if gone {
 		return storage.ErrAccessKeyNotRotatable
 	}
-	return credgen.HoldMakers(ctx, tx, userID)
+	return credgen.Hold(ctx, tx, userID)
 }
 
 // retireInTx ends the old key now, or after the grace window when the owner
@@ -285,9 +292,9 @@ func nullString(v string) sql.NullString {
 func scanPgToken(r pgRowScanner) (*domain.AccessToken, error) {
 	var t domain.AccessToken
 	var createdAt, expiresAt, lastUsed sql.NullTime
-	var scopes, projectID, keyID, secretHash, status, policyRef, policyOrgID sql.NullString
+	var scopes, projectID, keyID, secretHash, status, policyRef, policyOrgID, createdBy sql.NullString
 	var permissions pq.StringArray
-	if err := r.Scan(&t.TokenHash, &t.TokenPrefix, &t.UserID, &t.Name, &createdAt, &expiresAt, &lastUsed, &scopes, &projectID, &permissions, &keyID, &secretHash, &status, &policyRef, &policyOrgID); err != nil {
+	if err := r.Scan(&t.TokenHash, &t.TokenPrefix, &t.UserID, &t.Name, &createdAt, &expiresAt, &lastUsed, &scopes, &projectID, &permissions, &keyID, &secretHash, &status, &policyRef, &policyOrgID, &createdBy); err != nil {
 		return nil, err
 	}
 	if createdAt.Valid {
@@ -304,7 +311,7 @@ func scanPgToken(r pgRowScanner) (*domain.AccessToken, error) {
 	}
 	t.Scopes = scopes.String
 	t.ProjectID = projectID.String
-	t.KeyID, t.SecretHash, t.Status, t.PolicyRef, t.PolicyOrgID = keyID.String, secretHash.String, status.String, policyRef.String, policyOrgID.String
+	t.KeyID, t.SecretHash, t.Status, t.PolicyRef, t.PolicyOrgID, t.CreatedBy = keyID.String, secretHash.String, status.String, policyRef.String, policyOrgID.String, createdBy.String
 	if len(permissions) > 0 {
 		t.Permissions = []string(permissions)
 	}

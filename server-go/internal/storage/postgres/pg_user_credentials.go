@@ -14,7 +14,8 @@ import (
 // A key the account made for a service account lets that account make keys of
 // its own, for itself or another account; the makers chain follows them all.
 const (
-	endAllTokensSQL              = `DELETE FROM access_tokens WHERE user_id = $1`
+	// A token made for another account is taken with the person who made it, and so are the tokens it made in turn: an account signed in with a token the person made counts as a maker.
+	endAllTokensSQL              = `WITH RECURSIVE makers(actor) AS (SELECT $1::text UNION SELECT e.actor FROM makers m JOIN (SELECT created_by AS maker, 'service-account:' || service_account_id AS actor FROM service_account_keys UNION ALL SELECT created_by, user_id FROM access_tokens) e ON e.maker = m.actor) DELETE FROM access_tokens WHERE user_id = $1 OR created_by IN (SELECT actor FROM makers)`
 	revokeAccountSSHKeysSQL      = `UPDATE ssh_keys SET revoked_at = $2 WHERE user_id = $1 AND revoked_at IS NULL`
 	dropPendingSSHKeysSQL        = `DELETE FROM ssh_key_pending WHERE user_id = $1`
 	dropSSHKeyChallengesSQL      = `DELETE FROM ssh_key_challenges WHERE user_id = $1`

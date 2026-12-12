@@ -5,6 +5,7 @@ package handler
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -79,5 +80,81 @@ func TestCreateToken_AStaleAdminCannotMintAServiceAccountToken(t *testing.T) {
 	}
 	if count != 0 {
 		t.Fatalf("%d tokens stored for the service account", count)
+	}
+}
+
+func tokenMakerOf(t *testing.T, store interface {
+	DB() *sql.DB
+}, hash string) string {
+	t.Helper()
+	var maker sql.NullString
+	if err := store.DB().QueryRowContext(context.Background(), `SELECT created_by FROM access_tokens WHERE token_hash = $1`, hash).Scan(&maker); err != nil {
+		t.Fatal(err)
+	}
+	return maker.String
+}
+
+// The token an admin mints for a service account records the admin, so the undo of the admin's change of
+// address takes it; one the account mints for itself records nobody.
+func TestCreateToken_ATokenMintedForAServiceAccountRecordsItsMaker(t *testing.T) {
+	store := pgtest.New(t)
+	ctx := credgen.Unchecked(context.Background())
+	admin := &domain.User{ID: "user-admin", Username: "admin", Email: "admin@example.com", Role: "platform_admin", Active: true}
+	service := &domain.User{ID: "user-svc-auth", Username: "svc-auth", Role: "platform_admin", Active: true, Kind: domain.UserKindService}
+	for _, u := range []*domain.User{admin, service} {
+		if err := store.CreateUser(ctx, u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	signedIn, err := store.FindUserByID(context.Background(), admin.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := NewAuthHandler(store, store)
+	req := httptest.NewRequest(http.MethodPost, "/api/auth/tokens", bytes.NewBufferString(`{"name":"svc-auth","expiresIn":"never","userId":"user-svc-auth","permissions":["projects:info:read"]}`))
+	session := &domain.AccessToken{TokenHash: "session-admin", UserID: admin.ID, Name: "session", Scopes: auth.ScopeSession}
+	req = req.WithContext(auth.Stamp(auth.SetToken(auth.SetUser(req.Context(), signedIn), session), signedIn))
+	rec := httptest.NewRecorder()
+	h.CreateToken(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("admin minting a service account token: %d %s", rec.Code, rec.Body)
+	}
+	var made int
+	if err := store.DB().QueryRowContext(context.Background(), `SELECT count(*) FROM access_tokens WHERE user_id = $1 AND created_by = $2`, service.ID, admin.ID).Scan(&made); err != nil {
+		t.Fatal(err)
+	}
+	if made != 1 {
+		t.Fatalf("%d tokens of the service account record the admin as their maker, want 1", made)
+	}
+}
+
+// A legacy token is rotated by creating its replacement and retiring it: the replacement answers to whoever
+// made the old one, so rotating does not wash a token clean of its maker.
+func TestRotateToken_AReplacementAnswersToTheMakerOfTheTokenItReplaces(t *testing.T) {
+	store := pgtest.New(t)
+	ctx := credgen.Unchecked(context.Background())
+	service := &domain.User{ID: "user-svc-auth", Username: "svc-auth", Role: "platform_admin", Active: true, Kind: domain.UserKindService}
+	if err := store.CreateUser(ctx, service); err != nil {
+		t.Fatal(err)
+	}
+	old := &domain.AccessToken{TokenHash: "old-legacy", TokenPrefix: "x", UserID: service.ID, Name: "t", Scopes: auth.ScopeRead}
+	if err := store.CreateToken(credgen.WithMadeBy(ctx, "user-admin"), old); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := store.FindByTokenHash(context.Background(), "old-legacy")
+	if err != nil || stored == nil {
+		t.Fatalf("read the old token: %v", err)
+	}
+	signedIn, err := store.FindUserByID(context.Background(), service.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := NewAuthHandler(store, store)
+	_, fresh, _, err := h.reissueToken(auth.Stamp(context.Background(), signedIn), stored, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := tokenMakerOf(t, store, fresh.TokenHash); got != "user-admin" {
+		t.Fatalf("the replacement records maker %q, want user-admin", got)
 	}
 }

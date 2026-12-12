@@ -132,7 +132,7 @@ func authorizeToken(ctx, lookupCtx context.Context, lookup TokenLookup, token *d
 		return ctx, nil
 	}
 	recordLastUsed(ctx, lookup, token, now)
-	ctx = SetUser(ctx, user)
+	ctx = credgen.WithMadeBy(SetUser(ctx, user), token.CreatedBy)
 	return context.WithValue(ctx, tokenKey, token), nil
 }
 

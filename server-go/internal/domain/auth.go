@@ -51,7 +51,10 @@ type AccessToken struct {
 	TokenHash   string `json:"-"`
 	TokenPrefix string `json:"tokenPrefix"`
 	UserID      string `json:"userId"`
-	Name        string `json:"name"`
+	// CreatedBy is who made the token for another account: the person, or the service account actor. Empty when
+	// the owner made it or it predates the column.
+	CreatedBy string `json:"-"`
+	Name      string `json:"name"`
 	// Scopes is a comma-separated list of capability tags ("session",
 	// "read", "admin"). Empty = legacy all-purpose token (predates this
 	// column). New tokens always carry at least one scope.

@@ -135,6 +135,12 @@ func HoldMakers(ctx context.Context, tx *sql.Tx, ownerID string) error {
 	if err := Hold(ctx, tx, ownerID); err != nil {
 		return err
 	}
+	return HoldCallers(ctx, tx, ownerID)
+}
+
+// HoldCallers is HoldMakers without the owner: every other account stamped on the request, in stamp
+// order. A path that must take other locks before the owner's row takes these first.
+func HoldCallers(ctx context.Context, tx *sql.Tx, ownerID string) error {
 	if ctx.Value(uncheckedKey{}) != nil {
 		return nil
 	}
@@ -156,4 +162,28 @@ func holdStamp(ctx context.Context, tx *sql.Tx, s *stamp) error {
 		return holdRow(ctx, tx, holdKeySQL, s.keyID)
 	}
 	return HoldAt(ctx, tx, s.userID, s.generation)
+}
+
+type madeByKey struct{}
+
+// WithMadeBy records who made the credential the request authenticated with, so a credential
+// the request makes for its own account carries the same maker. An empty maker changes nothing.
+func WithMadeBy(ctx context.Context, maker string) context.Context {
+	if maker == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, madeByKey{}, maker)
+}
+
+// MakerOf names who a credential made for ownerID in this request answers to: the newest account
+// stamped on the request other than the owner (the admin or service account acting for it), else
+// the maker of the credential the request authenticated with, else nobody.
+func MakerOf(ctx context.Context, ownerID string) string {
+	for s, _ := ctx.Value(stampKey{}).(*stamp); s != nil; s = s.next {
+		if s.userID != ownerID {
+			return s.userID
+		}
+	}
+	maker, _ := ctx.Value(madeByKey{}).(string)
+	return maker
 }
