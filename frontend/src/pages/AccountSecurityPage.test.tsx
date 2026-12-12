@@ -5,15 +5,20 @@ import { MemoryRouter } from 'react-router-dom';
 import { AccountSecurityPage } from './AccountSecurityPage';
 import { api } from '../api/client';
 
-vi.mock('../api/client', () => ({ api: { get: vi.fn(), post: vi.fn() } }));
+vi.mock('../api/client', () => ({ api: { get: vi.fn(), post: vi.fn(), delete: vi.fn() } }));
 vi.mock('qrcode', () => ({ toDataURL: vi.fn().mockResolvedValue('data:image/png;base64,AAAA') }));
 
 const PASSWORD = ['Acct', '9', 'pass'].join('');
 const ENROLLMENT = { secret: 'JBSWY3DPEHPK3PXP', otpauthUri: 'otpauth://totp/Excalibase:dev?secret=JBSWY3DPEHPK3PXP' };
 
+const SESSIONS = { sessions: [{ id: 'aaaaaaaa-0000-4000-8000-000000000001', method: 'login', createdAt: '2026-12-12T08:00:00Z', current: true }] };
+
 function renderPage(enabled: boolean | 'fail') {
-  if (enabled === 'fail') vi.mocked(api.get).mockRejectedValue(new Error('down'));
-  else vi.mocked(api.get).mockResolvedValue({ data: { enabled } } as never);
+  vi.mocked(api.get).mockImplementation(async (url: string) => {
+    if (url === '/auth/sessions/') return { data: SESSIONS };
+    if (enabled === 'fail') throw new Error('down');
+    return { data: enabled ? { enabled, recoveryCodesLeft: 8 } : { enabled } };
+  });
   return render(<MemoryRouter><AccountSecurityPage /></MemoryRouter>);
 }
 
@@ -103,5 +108,19 @@ describe('AccountSecurityPage', () => {
     renderPage('fail');
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Could not read'));
     expect(screen.queryByRole('button', { name: 'Set up two-step sign-in' })).not.toBeInTheDocument();
+  });
+
+  test('with two-step on, the recovery-code count and the session list show beside it', async () => {
+    renderPage(true);
+    expect(await screen.findByTestId('recovery-codes-left')).toHaveTextContent('8 recovery codes left');
+    expect(await screen.findByTestId('session-aaaaaaaa-0000-4000-8000-000000000001')).toHaveTextContent('This browser');
+    expect(api.get).toHaveBeenCalledWith('/auth/sessions/');
+  });
+
+  test('with two-step off there is no recovery-code section, and sessions still show', async () => {
+    renderPage(false);
+    expect(await screen.findByTestId('session-aaaaaaaa-0000-4000-8000-000000000001')).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Set up two-step sign-in' })).toBeInTheDocument();
+    expect(screen.queryByTestId('recovery-codes-left')).not.toBeInTheDocument();
   });
 });
