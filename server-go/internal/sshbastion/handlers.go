@@ -41,7 +41,7 @@ func (s *Server) handleChannel(ctx context.Context, id identity, clientIP string
 	handler, known := channelHandlers[nc.ChannelType()]
 	if !known {
 		s.refusedChannels.Add(1)
-		s.logger.Info("channel refused", logReason, "channel_type", logKeyID, id.keyID)
+		s.logger.Info("channel refused", logReason, "channel_type", logKeyID, logField(id.keyID))
 		_ = nc.Reject(ssh.UnknownChannelType, msgUnknownChannel)
 		return
 	}

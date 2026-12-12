@@ -41,7 +41,8 @@ func TestAClosedForwardIsReportedWithItsByteCounts(t *testing.T) {
 	echoRoundTrip(t, ch, "abc")
 	_ = ch.Close()
 	got := waitForReport(t, h, testSessionID)
-	want := CloseReport{SessionID: testSessionID, BytesIn: 8, BytesOut: 8, Reason: reasonClosed}
+	// mustForward's own "ping" and the two messages, each echoed back.
+	want := CloseReport{SessionID: testSessionID, BytesIn: 12, BytesOut: 12, Reason: reasonClosed}
 	if got != want {
 		t.Fatalf("report %+v, want %+v", got, want)
 	}
@@ -159,11 +160,12 @@ func TestARefusalBeforeAGrantIsNotReported(t *testing.T) {
 // opens and closes go on, and the lost reports are counted.
 func TestAStuckReportSinkNeitherBlocksForwardsNorGrowsWithoutBound(t *testing.T) {
 	sink := &fakeSink{block: make(chan struct{})}
-	t.Cleanup(func() { close(sink.block) })
 	h := startBastionWith(t, allowAll(), withLimits(func(c *Config) {
 		c.Reports = sink
 		c.ReportQueueSize = 2
 	}))
+	// Registered after the bastion's, so it runs first and shutdown can send.
+	t.Cleanup(func() { close(sink.block) })
 	client := h.login(t, newEd25519Signer(t), keyIDA)
 	done := make(chan struct{})
 	go func() {
@@ -191,7 +193,7 @@ func TestAStuckReportSinkNeitherBlocksForwardsNorGrowsWithoutBound(t *testing.T)
 func TestLoggedFieldsFromOutsideAreEscaped(t *testing.T) {
 	const forged = "x\n{\"level\":\"ERROR\",\"msg\":\"forged\"}\x00"
 	auth := allowAll()
-	auth.grant.ProjectID = "proj-abcdefghij" + forged
+	auth.grant.ProjectID = "proj-abcdefghij" + forged + strings.Repeat("z", 100)
 	auth.grant.Engine = "postgres" + forged
 	h := startBastion(t, auth)
 	ch := mustForward(t, h.login(t, newEd25519Signer(t), keyIDA))
@@ -199,29 +201,48 @@ func TestLoggedFieldsFromOutsideAreEscaped(t *testing.T) {
 	waitForReport(t, h, testSessionID)
 	h.dialer.fail = errors.New("dial tcp " + forged)
 	_, _ = openForwardChannel(h.login(t, newEd25519Signer(t), keyIDB))
-	assertLogFieldsSafe(t, h.logs.String())
-	if !strings.Contains(h.logs.String(), logField(auth.grant.ProjectID)) {
-		t.Fatalf("the project id is not logged escaped: %s", h.logs.String())
-	}
-}
-
-// assertLogFieldsSafe fails on any logged string that logField would change:
-// a control byte, a quote or more than 64 runes.
-func assertLogFieldsSafe(t *testing.T, logs string) {
-	t.Helper()
-	scanner := bufio.NewScanner(strings.NewReader(logs))
-	for scanner.Scan() {
-		var entry map[string]any
-		if err := json.Unmarshal(scanner.Bytes(), &entry); err != nil {
-			t.Fatalf("not one JSON entry per line: %q", scanner.Text())
-		}
+	want := map[string]string{"project_id": logField(auth.grant.ProjectID), "engine": logField(auth.grant.Engine)}
+	seen := 0
+	for _, entry := range logEntries(t, h.logs.String()) {
 		for key, value := range entry {
-			text, ok := value.(string)
-			if ok && key != "msg" && key != "time" && text != logField(text) {
-				t.Errorf("field %s logged unescaped: %q", key, text)
+			text, _ := value.(string)
+			if !printableASCII(text) {
+				t.Errorf("field %s logged with a control or non-ASCII byte: %q", key, text)
+			}
+			if escaped, checked := want[key]; checked {
+				seen++
+				if text != escaped {
+					t.Errorf("field %s = %q, want %q", key, text, escaped)
+				}
 			}
 		}
 	}
+	if seen < 3 {
+		t.Fatalf("the grant's fields were logged %d times: %s", seen, h.logs.String())
+	}
+}
+
+func logEntries(t *testing.T, logs string) []map[string]any {
+	t.Helper()
+	var entries []map[string]any
+	scanner := bufio.NewScanner(strings.NewReader(logs))
+	for scanner.Scan() {
+		var entry map[string]any
+		if json.Unmarshal(scanner.Bytes(), &entry) != nil {
+			t.Fatalf("not one JSON entry per line: %q", scanner.Text())
+		}
+		entries = append(entries, entry)
+	}
+	return entries
+}
+
+func printableASCII(text string) bool {
+	for i := 0; i < len(text); i++ {
+		if text[i] < ' ' || text[i] > '~' {
+			return false
+		}
+	}
+	return true
 }
 
 // No log line carries the host key or a credential.

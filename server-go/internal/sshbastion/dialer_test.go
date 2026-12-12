@@ -144,6 +144,8 @@ func TestServiceDialerRefusesAnAddressThatIsNotTheProjectsService(t *testing.T) 
 		"project id inside ns":     pg(svc("proj-abcdefghij-postgres-rw", dialNS+"-x")),
 		"platform namespace":       pg(svc("excalibase-postgres-rw", "excalibase")),
 		"extra label":              pg("a." + dialPGHost),
+		"no cluster suffix":        pg("proj-abcdefghij-postgres-rw." + dialNS),
+		"dotted namespace":         pg("proj-abcdefghij-postgres-rw.evil." + dialNS + ".svc.cluster.local"),
 		"suffix then more":         pg(dialPGHost + ".evil.example"),
 		"trailing dot":             pg(dialPGHost + "."),
 		"uppercase":                pg(strings.ToUpper(dialPGHost)),
