@@ -22,7 +22,7 @@ var sshTunnelRows = []Row{
 	{Methods: put, Pattern: sshTunnelSwitchPattern, Action: authz.DatabaseSetSSHTunnel, Trust: trustExempt, TrustWhy: whyDatabasePort, Auth: AuthSession, SessionOnly: true, Unrestricted: true, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleAdmin, Note: "turning SSH tunnels on, or letting them ignore the allow-list, is an admin decision; it opens a network path to the database, so a signed-in session only: no access token or key; both settings are named on every change; off by default; audited", Database: true, MySQL: true},
 }
 
-// sshBastionNote is what the bastion's three calls share.
+// sshBastionNote is what the bastion's calls share.
 const sshBastionNote = "the SSH bastion's call, served on the in-cluster listener only, so the edge answers it as an unmounted route and a leaked token is no use from the internet; its token holds one capability per call, so a token that may recheck or report cannot open a tunnel; 404 while sshbastion is off (EXC-966)"
 
 // sshBastionRows are the SSH bastion's calls (EXC-966). Each answers for one
@@ -32,4 +32,5 @@ var sshBastionRows = []Row{
 	{Methods: post, Pattern: "/internal/ssh/recheck", Trust: trustNone, Auth: AuthSession, Owner: OwnerNone, Capability: "sshbastion:recheck", ServiceOnly: true, Note: "decides each live tunnel again from live state, key expiry included, and names the ones to close; " + sshBastionNote},
 	{Methods: post, Pattern: "/internal/ssh/report", Trust: trustNone, Auth: AuthSession, Owner: OwnerNone, Capability: "sshbastion:report", ServiceOnly: true, Note: "records tunnel closes, byte counts and failed logins, the latter capped per minute; " + sshBastionNote},
 	{Methods: get, Pattern: "/internal/ssh/keys", Trust: trustNone, Auth: AuthSession, Owner: OwnerNone, Discloses: NoSecret, Capability: "sshbastion:keys:read", ServiceOnly: true, Note: "the bastion's copy of the active keys: id, fingerprint, expiry and a revoked mark, never a user, name or key blob; ?after= is an xid8 watermark and an empty or unknown one gets a full snapshot; " + sshBastionNote},
+	{Methods: get, Pattern: "/internal/ssh/denylist", Trust: trustNone, Auth: AuthSession, Owner: OwnerNone, Discloses: NoSecret, Capability: "sshbastion:denylist:read", ServiceOnly: true, Note: "the bastion's copy of the source addresses banned from its port after failed logins: address and expiry only, never a reason, note or count; ?after= is an xid8 watermark and an empty or unknown one gets a full snapshot; " + sshBastionNote},
 }

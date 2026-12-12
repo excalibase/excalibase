@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"regexp"
 	"time"
 
@@ -54,6 +55,7 @@ func (s *Service) Report(ctx context.Context, report Report) (int, error) {
 	if len(report.Events) == 0 {
 		return 0, nil
 	}
+	s.observeFailures(ctx, report.Events)
 	events := make([]AuthEvent, len(report.Events))
 	for i, event := range report.Events {
 		event.At = event.At.UTC().Truncate(time.Minute)
@@ -84,11 +86,28 @@ func (s *Service) checkReport(report Report) error {
 	return nil
 }
 
+// observeFailures hands the failed logins to the guard before the events are
+// stored, so the per-minute cap on stored rows never hides a flood from it. A
+// guard that fails is logged and the report still stored: bans are a layer on
+// top, and the accept limits hold without them.
+func (s *Service) observeFailures(ctx context.Context, events []AuthEvent) {
+	result, err := s.guard.Observe(ctx, events)
+	if err != nil {
+		log.Printf("ERROR: ssh report: edge bans: %v", err)
+		return
+	}
+	if result.Placed > 0 {
+		log.Printf("ssh report: banned %d source addresses from the bastion after failed logins", result.Placed)
+	}
+}
+
 // validReportedEvent is an event the bastion may report: a failed or dropped
-// connection, never a refused open, which only the control plane records, and
-// never a user, which the bastion does not know.
+// connection, or a key it suspended for churn, which names that key; never a
+// refused open, which only the control plane records, and never a user, which
+// the bastion does not know.
 func validReportedEvent(event AuthEvent, now time.Time) bool {
-	outcome := event.Outcome == OutcomeAuthFailed || event.Outcome == OutcomePreAuthRefused
+	outcome := event.Outcome == OutcomeAuthFailed || event.Outcome == OutcomePreAuthRefused ||
+		(event.Outcome == OutcomeKeyChurn && event.KeyID != "")
 	return outcome && reportReason.MatchString(event.Reason) && event.UserID == "" &&
 		validAddress(event.ClientIP) && event.Count >= 1 && event.Count <= maxEventCount &&
 		!event.At.Before(now.Add(-eventMaxAge)) && !event.At.After(now.Add(eventMaxSkew)) &&

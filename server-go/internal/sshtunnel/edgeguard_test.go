@@ -21,6 +21,7 @@ type memEdgeStore struct {
 	active    map[string]bool
 	failFacts bool
 	failAdd   bool
+	factReads int
 }
 
 func newMemEdgeStore() *memEdgeStore {
@@ -44,6 +45,7 @@ func (m *memEdgeStore) AddFailures(_ context.Context, failures map[netip.Prefix]
 func (m *memEdgeStore) LoginFacts(_ context.Context, network netip.Prefix, _ time.Time, _ domain.SSHEdgeBanRules) (domain.SSHEdgeFacts, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.factReads++
 	if m.failFacts {
 		return domain.SSHEdgeFacts{}, errStoreDown
 	}
@@ -89,6 +91,9 @@ func TestEdgeGuard_BansAnAddressAtTheThreshold(t *testing.T) {
 	result, err := guard.Observe(ctx, []AuthEvent{failedEvent("203.0.113.7", 9)})
 	if err != nil || result.Placed != 0 || len(store.bans()) != 0 {
 		t.Fatalf("9 failures: %+v, %v, bans %v", result, err, store.bans())
+	}
+	if store.factReads != 0 {
+		t.Fatalf("an address below the threshold cost %d login reads", store.factReads)
 	}
 	result, err = guard.Observe(ctx, []AuthEvent{failedEvent("203.0.113.7", 1)})
 	if err != nil || result.Placed != 1 {

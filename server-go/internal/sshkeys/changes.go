@@ -4,8 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"strconv"
 	"time"
+
+	"github.com/excalibase/provisioning-poc/internal/xidcursor"
 )
 
 // KeyChangesPage is the most changed rows one pull serves; a pull with more
@@ -45,26 +46,15 @@ type KeyList struct {
 // KeysAfter serves the keys changed since the after watermark, or every active
 // key when after is empty, not ours, ahead of the database, or too far behind.
 func (s *PostgresStore) KeysAfter(ctx context.Context, after string) (KeyList, error) {
-	from, err := strconv.ParseUint(after, 10, 64)
-	if err != nil || from == 0 {
-		return s.keySnapshot(ctx)
-	}
-	watermark, keys, err := s.readKeys(ctx, keyChangesSQL, strconv.FormatUint(from, 10), KeyChangesPage+1)
+	page, err := xidcursor.Pull(ctx, after, KeyChangesPage,
+		func(ctx context.Context, from string, limit int) (uint64, []KeyChange, error) {
+			return s.readKeys(ctx, keyChangesSQL, from, limit)
+		},
+		func(ctx context.Context) (uint64, []KeyChange, error) { return s.readKeys(ctx, keySnapshotSQL) })
 	if err != nil {
 		return KeyList{}, err
 	}
-	if from > watermark || len(keys) > KeyChangesPage {
-		return s.keySnapshot(ctx)
-	}
-	return KeyList{Cursor: strconv.FormatUint(watermark, 10), Keys: keys}, nil
-}
-
-func (s *PostgresStore) keySnapshot(ctx context.Context) (KeyList, error) {
-	watermark, keys, err := s.readKeys(ctx, keySnapshotSQL)
-	if err != nil {
-		return KeyList{}, err
-	}
-	return KeyList{Cursor: strconv.FormatUint(watermark, 10), Snapshot: true, Keys: keys}, nil
+	return KeyList{Cursor: page.Cursor, Snapshot: page.Snapshot, Keys: page.Rows}, nil
 }
 
 func (s *PostgresStore) readKeys(ctx context.Context, query string, args ...any) (uint64, []KeyChange, error) {

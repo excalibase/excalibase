@@ -3,12 +3,14 @@ package dbguard
 import (
 	"net/netip"
 	"slices"
+
+	"github.com/excalibase/provisioning-poc/internal/domain"
 )
 
 // builtinProtected are ranges no ban may name beside what the operator adds:
 // the addresses of our own pods, nodes and services, which reach a database as
-// private or carrier-grade NAT addresses.
-var builtinProtected = mustPrefixes([]string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7"}) //NOSONAR protected range, fixed by design
+// private or carrier-grade NAT addresses. The SSH bastion's bans spare the same.
+var builtinProtected = domain.InternalSourceRanges()
 
 // Skip says why a candidate was not banned.
 type Skip string

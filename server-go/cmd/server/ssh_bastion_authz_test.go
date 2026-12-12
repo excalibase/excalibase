@@ -132,7 +132,8 @@ func TestSSHBastionCalls_AreUnmountedWhileTheFlagIsOff(t *testing.T) {
 func TestSSHBastionPermissionsNameOnlyItsOwnCalls(t *testing.T) {
 	for _, perm := range bastionPermissions {
 		capability, err := auth.ParseCapability(perm)
-		if err != nil || capability.Resource != "sshbastion" || (capability.Selector != "" && capability.String() != "sshbastion:keys:read") {
+		pull := capability.String() == "sshbastion:keys:read" || capability.String() == "sshbastion:denylist:read"
+		if err != nil || capability.Resource != "sshbastion" || (capability.Selector != "" && !pull) {
 			t.Errorf("%s: %+v %v", perm, capability, err)
 		}
 	}

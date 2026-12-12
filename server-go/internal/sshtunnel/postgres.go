@@ -172,20 +172,28 @@ type Retention struct {
 	Sessions  time.Duration
 	Events    time.Duration
 	LostAfter time.Duration
+	// EdgeBans are kept this long after they end, for doubling a repeat;
+	// EdgeFailures this long after their minute, well past any ban window.
+	EdgeBans     time.Duration
+	EdgeFailures time.Duration
 }
 
 // DefaultRetention keeps sessions 90 days and auth events 14 days, and closes
 // a session no recheck has seen for 5 minutes (the bastion rechecks every 30
-// seconds and drops its tunnels after three misses).
+// seconds and drops its tunnels after three misses). An ended edge ban is
+// kept 14 days, failure counts one hour.
 func DefaultRetention() Retention {
-	return Retention{Sessions: 90 * 24 * time.Hour, Events: 14 * 24 * time.Hour, LostAfter: 5 * time.Minute}
+	return Retention{Sessions: 90 * 24 * time.Hour, Events: 14 * 24 * time.Hour, LostAfter: 5 * time.Minute,
+		EdgeBans: domain.DefaultSSHEdgeBanRules().Keep, EdgeFailures: time.Hour}
 }
 
 // Purged counts what one purge removed or closed.
 type Purged struct {
-	Sessions int64
-	Events   int64
-	Lost     int64
+	Sessions     int64
+	Events       int64
+	Lost         int64
+	EdgeBans     int64
+	EdgeFailures int64
 }
 
 const (
@@ -193,6 +201,8 @@ const (
 	purgeEventsSQL   = `DELETE FROM ssh_auth_events WHERE id IN (SELECT id FROM ssh_auth_events WHERE recorded_at < $1 ORDER BY recorded_at LIMIT $2)`
 	purgeOverflowSQL = `DELETE FROM ssh_auth_event_overflow WHERE minute < $1`
 	closeLostSQL     = `UPDATE ssh_tunnel_sessions SET closed_at = $2, close_reason = 'lost' WHERE closed_at IS NULL AND checked_at < $1`
+	purgeEdgeBansSQL = `DELETE FROM ssh_edge_bans WHERE cidr IN (SELECT cidr FROM ssh_edge_bans WHERE expires_at < $1 ORDER BY expires_at LIMIT $2)`
+	purgeFailureSQL  = `DELETE FROM ssh_edge_failures WHERE (network, minute) IN (SELECT network, minute FROM ssh_edge_failures WHERE minute < $1 ORDER BY minute LIMIT $2)`
 
 	purgeBatch      = 1000
 	purgeMaxBatches = 100
@@ -214,6 +224,12 @@ func (s *PostgresStore) Purge(ctx context.Context, now time.Time, keep Retention
 	}
 	if _, err = s.exec(ctx, purgeOverflowSQL, now.Add(-keep.Events)); err != nil {
 		return purged, fmt.Errorf("purge ssh auth event overflow: %w", err)
+	}
+	if purged.EdgeBans, err = s.deleteInBatches(ctx, purgeEdgeBansSQL, now.Add(-keep.EdgeBans)); err != nil {
+		return purged, fmt.Errorf("purge ssh edge bans: %w", err)
+	}
+	if purged.EdgeFailures, err = s.deleteInBatches(ctx, purgeFailureSQL, now.Add(-keep.EdgeFailures)); err != nil {
+		return purged, fmt.Errorf("purge ssh edge failures: %w", err)
 	}
 	return purged, nil
 }
