@@ -28,7 +28,7 @@ cluster, tenant = role("excalibase-provisioning"), role("excalibase-provisioning
 failures = []
 want = {
     "on": {"pv": {"get"}, "pods": {"get", "list", "watch", "delete", "update"}, "resize": {"update", "patch"},
-           "slices": {"get", "list", "create", "update", "delete"}, "reviews": {"create"}},
+           "slices": {"get", "create", "update", "delete"}, "reviews": {"create"}},
     "off": {"pv": set(), "pods": {"get", "list", "watch", "delete"}, "resize": set(), "slices": set(), "reviews": set()},
 }[check]
 if verbs(tenant, "endpointslices", "discovery.k8s.io") != want["slices"]: failures.append("tenant endpointslices %s, want %s" % (sorted(verbs(tenant, "endpointslices", "discovery.k8s.io")), sorted(want["slices"])))

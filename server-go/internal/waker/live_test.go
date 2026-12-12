@@ -153,8 +153,9 @@ func (r *liveRig) buildControlPlane(t *testing.T, ctx context.Context) {
 		AfterWake: func(context.Context, warmpool.Database) error { return nil },
 	})
 	must(t, err)
-	source, err := warmpool.NewKubeServerless(func(context.Context) ([]warmpool.ServerlessProject, error) {
-		return []warmpool.ServerlessProject{{ProjectID: liveProject, Namespace: liveNS, Cluster: liveCluster, PublicService: liveService}}, nil
+	source, err := warmpool.NewKubeServerless(func(context.Context) (warmpool.ServerlessProjects, error) {
+		active := []warmpool.ServerlessProject{{ProjectID: liveProject, Namespace: liveNS, Cluster: liveCluster, PublicService: liveService}}
+		return warmpool.ServerlessProjects{Active: active}, nil
 	}, r.pool, r.pool)
 	must(t, err)
 	r.sleep, err = warmpool.NewSleepLoop(warmpool.SleepLoopConfig{
@@ -327,10 +328,10 @@ func (r *liveRig) expectOnWaker(t *testing.T, ctx context.Context, wakerAddress 
 		}
 	}
 	onWaker := []string{k8s.WakerSliceName(liveService) + "=" + wakerAddress}
-	if len(svc.Spec.Selector) != 0 || svc.Annotations[k8s.WakerRoutedAnnotation] == "" || !stdslices.Equal(endpoints, onWaker) {
+	if svc.Spec.Selector["excalibase.io/waker-hold"] != "true" || len(svc.Spec.Selector) != 1 || svc.Annotations[k8s.WakerRoutedAnnotation] == "" || !stdslices.Equal(endpoints, onWaker) {
 		t.Fatalf("the Service is not on the waker alone: selector %v, annotations %v, endpoints %v", svc.Spec.Selector, svc.Annotations, endpoints)
 	}
-	t.Logf("PROOF the public Service has no selector and answers from %v", endpoints)
+	t.Logf("PROOF the public Service has a selector no pod carries and answers from %v", endpoints)
 }
 
 // afterWake: the port is the database's again, and the next pass drops the route.

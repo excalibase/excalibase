@@ -10,11 +10,10 @@ import (
 	discoveryv1 "k8s.io/api/discovery/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/labels"
 )
 
 // While a serverless database sleeps, its public Service keeps its address,
-// port and source ranges but has no selector, and an EndpointSlice of ours
+// port and source ranges but a selector no pod carries, and an EndpointSlice of ours
 // sends the port to the waker on the server holding the disk, on the same port
 // number (EXC-995). Waking puts the CNPG selector back and drops the slice.
 
@@ -23,9 +22,12 @@ const (
 	// value is the server whose waker answers.
 	WakerRoutedAnnotation = "excalibase.io/waker-node"
 	wakerSliceManagedBy   = "waker.excalibase.io"
-	// endpointSliceControllerName manages the slices of a Service with a selector.
-	endpointSliceControllerName = "endpointslice-controller.k8s.io"
 )
+
+// wakerHoldSelector is the selector of a Service routed to the waker: no pod
+// carries it, so the EndpointSlice controller keeps no endpoint of the database
+// on it, however late it syncs.
+var wakerHoldSelector = map[string]string{"excalibase.io/waker-hold": "true"}
 
 const (
 	errRouteToWaker = "route %s to the waker: %w"
@@ -54,7 +56,7 @@ func (c *Client) RoutePublicDBServiceToWaker(ctx context.Context, namespace, ser
 		return err
 	}
 	routed := svc.DeepCopy()
-	routed.Spec.Selector = nil
+	routed.Spec.Selector = maps.Clone(wakerHoldSelector)
 	routed.Annotations = maps.Clone(svc.Annotations)
 	if routed.Annotations == nil {
 		routed.Annotations = map[string]string{}
@@ -62,24 +64,6 @@ func (c *Client) RoutePublicDBServiceToWaker(ctx context.Context, namespace, ser
 	routed.Annotations[WakerRoutedAnnotation] = node
 	if _, err := services.Update(ctx, routed, metav1.UpdateOptions{}); err != nil {
 		return fmt.Errorf(errRouteToWaker, service, err)
-	}
-	return c.dropControllerSlices(ctx, namespace, service)
-}
-
-// dropControllerSlices deletes the database pod's endpoints, which the
-// EndpointSlice controller leaves behind once the Service has no selector.
-// Putting the selector back makes the controller write them again.
-func (c *Client) dropControllerSlices(ctx context.Context, namespace, service string) error {
-	slices := c.clientset.DiscoveryV1().EndpointSlices(namespace)
-	owned := labels.Set{discoveryv1.LabelServiceName: service, discoveryv1.LabelManagedBy: endpointSliceControllerName}
-	list, err := slices.List(ctx, metav1.ListOptions{LabelSelector: owned.String()})
-	if err != nil {
-		return fmt.Errorf(errRouteToWaker, service, err)
-	}
-	for _, slice := range list.Items {
-		if err := slices.Delete(ctx, slice.Name, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
-			return fmt.Errorf(errRouteToWaker, service, err)
-		}
 	}
 	return nil
 }
@@ -156,7 +140,7 @@ func keepWakerRoute(existing, updated *corev1.Service) {
 	if !routed {
 		return
 	}
-	updated.Spec.Selector = nil
+	updated.Spec.Selector = maps.Clone(wakerHoldSelector)
 	if updated.Annotations == nil {
 		updated.Annotations = map[string]string{}
 	}
