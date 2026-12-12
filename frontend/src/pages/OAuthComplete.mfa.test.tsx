@@ -5,6 +5,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { OAuthCompletePage } from './OAuthCompletePage';
 import { api } from '../api/client';
 import { useAuthStore } from '../stores/auth-store';
+import { heldConfirmToken, holdConfirmToken } from '../api/account';
 
 vi.mock('../api/client', () => ({ api: { get: vi.fn(), post: vi.fn() } }));
 
@@ -50,11 +51,14 @@ describe('provider sign-in with the second step', () => {
 
   test('what the provider sign-in held back is reported by the code step: a joined org opens the org list', async () => {
     const u = userEvent.setup();
+    holdConfirmToken('abc123');
     vi.mocked(api.post).mockResolvedValue({ data: { user, outcome: { joined: '1' } } } as never);
     renderAt('/oauth/complete?mfa=required');
     await u.type(await screen.findByLabelText('Code'), '123456');
     await u.click(screen.getByRole('button', { name: 'Verify' }));
     expect(await screen.findByTestId('orgs')).toBeInTheDocument();
+    // The sign-in was for the invite, not a change of address.
+    expect(heldConfirmToken()).toBe('');
   });
 
   test('without the flag the page reads the account as before', async () => {
@@ -73,7 +77,7 @@ describe('provider sign-in to finish a change of address', () => {
   });
 
   test('goes back to the confirm page instead of home', async () => {
-    sessionStorage.setItem('email-change-confirm', 'abc123');
+    holdConfirmToken('abc123');
     vi.mocked(api.get).mockResolvedValue({ data: user } as never);
     render(
       <MemoryRouter initialEntries={['/oauth/complete']}>
@@ -85,5 +89,20 @@ describe('provider sign-in to finish a change of address', () => {
       </MemoryRouter>,
     );
     expect(await screen.findByTestId('confirm')).toBeInTheDocument();
+  });
+
+  test('a provider sign-in that joined an org lets the kept link go', async () => {
+    holdConfirmToken('abc123');
+    vi.mocked(api.get).mockResolvedValue({ data: user } as never);
+    render(
+      <MemoryRouter initialEntries={['/oauth/complete?joined=1']}>
+        <Routes>
+          <Route path="/oauth/complete" element={<OAuthCompletePage />} />
+          <Route path="/orgs" element={<div data-testid="orgs">ORGS</div>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByTestId('orgs')).toBeInTheDocument();
+    expect(heldConfirmToken()).toBe('');
   });
 });

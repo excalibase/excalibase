@@ -74,8 +74,31 @@ export const tokenFromFragment = (hash: string): string => new URLSearchParams(h
 export const EMAIL_CHANGE_CONFIRM_PATH = '/account/email-change/confirm';
 const HELD_CONFIRM_KEY = 'email-change-confirm';
 
-// A confirm link opened signed out keeps its token in this tab for one sign-in, never longer.
-export const holdConfirmToken = (token: string): void => sessionStorage.setItem(HELD_CONFIRM_KEY, token);
-export const heldConfirmToken = (): string => sessionStorage.getItem(HELD_CONFIRM_KEY) ?? '';
-export const confirmTokenHeld = (): boolean => heldConfirmToken() !== '';
+// A confirm link opened signed out, or with a session that turns out to have expired, keeps its token
+// in this tab for one sign-in, and never past the hour the link works.
+const CONFIRM_LINK_LIFETIME_MS = 60 * 60 * 1000;
+
+export const holdConfirmToken = (token: string): void =>
+  sessionStorage.setItem(HELD_CONFIRM_KEY, JSON.stringify({ token, at: Date.now() }));
+
 export const forgetHeldConfirmToken = (): void => sessionStorage.removeItem(HELD_CONFIRM_KEY);
+
+function readHeld(): { token: string; at: number } | null {
+  try {
+    const held: unknown = JSON.parse(sessionStorage.getItem(HELD_CONFIRM_KEY) ?? 'null');
+    if (typeof held !== 'object' || held === null) return null;
+    const { token, at } = held as { token?: unknown; at?: unknown };
+    return typeof token === 'string' && token !== '' && typeof at === 'number' ? { token, at } : null;
+  } catch {
+    return null;
+  }
+}
+
+export const heldConfirmToken = (): string => {
+  const held = readHeld();
+  if (held && Date.now() - held.at < CONFIRM_LINK_LIFETIME_MS) return held.token;
+  forgetHeldConfirmToken();
+  return '';
+};
+
+export const confirmTokenHeld = (): boolean => heldConfirmToken() !== '';

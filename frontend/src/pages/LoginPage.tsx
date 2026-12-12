@@ -9,7 +9,7 @@ import { ProviderButtons, ProviderRefusal } from '../components/auth/ProviderSig
 import { SecondStepForm } from '../components/auth/SecondStepForm';
 import { isMfaChallenge, type MfaChallenge } from '../api/studioMfa';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
-import { confirmTokenHeld, EMAIL_CHANGE_CONFIRM_PATH } from '../api/account';
+import { confirmTokenHeld, EMAIL_CHANGE_CONFIRM_PATH, forgetHeldConfirmToken } from '../api/account';
 
 interface LoginResponse {
   user: AuthUser;
@@ -40,6 +40,8 @@ export function LoginPage() {
       navigate(confirmTokenHeld() ? EMAIL_CHANGE_CONFIRM_PATH : '/', { replace: true });
       return;
     }
+    // This sign-in is for the invite, not the change of address.
+    forgetHeldConfirmToken();
     try {
       await api.post('/orgs/invites/accept', { token: inviteToken });
       navigate('/orgs', { replace: true });

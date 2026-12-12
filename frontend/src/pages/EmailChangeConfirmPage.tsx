@@ -7,6 +7,8 @@ import { useAuthStore } from '../stores/auth-store';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { serverErrorMessage } from '../utils/serverError';
 
+const signedOut = (err: unknown): boolean => (err as { response?: { status?: number } }).response?.status === 401;
+
 type ConfirmState = { kind: 'checking' } | { kind: 'done'; email: string } | { kind: 'failed'; message: string };
 
 // Opened from the link mailed to the new address. It works only signed in as the account that asked;
@@ -35,13 +37,18 @@ export function EmailChangeConfirmPage() {
       navigate('/login', { replace: true });
       return;
     }
-    forgetHeldConfirmToken();
+    // Kept until the server answers: a session that expired is a 401, which sends the person to sign in.
+    holdConfirmToken(token);
     confirmEmailChange(token)
       .then(({ email }) => {
+        forgetHeldConfirmToken();
         setState({ kind: 'done', email });
         void queryClient.invalidateQueries({ queryKey: ['me'] });
       })
-      .catch((err: unknown) => setState({ kind: 'failed', message: serverErrorMessage(err, 'Could not confirm the new address') }));
+      .catch((err: unknown) => {
+        if (!signedOut(err)) forgetHeldConfirmToken();
+        setState({ kind: 'failed', message: serverErrorMessage(err, 'Could not confirm the new address') });
+      });
   }, [token, isAuthenticated, navigate, queryClient]);
 
   return (
@@ -52,7 +59,7 @@ export function EmailChangeConfirmPage() {
       {state.kind === 'failed' && (
         <p role="alert" className="text-red-400">{state.message}. The link works once, for an hour, and only while you are signed in as the account that asked.</p>
       )}
-      <Link to="/account" className="text-purple-400 hover:underline">Back to your account</Link>
+      <Link to="/account/security" className="text-purple-400 hover:underline">Back to your account</Link>
     </div>
   );
 }
