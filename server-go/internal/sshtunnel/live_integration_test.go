@@ -45,7 +45,7 @@ func newLiveRig(t *testing.T, cfg Config) *liveRig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc, err := NewService(authorizer, facts, ratelimit.NewPostgres(platform.DB()), NewPostgresStore(platform.DB()), cfg)
+	svc, err := NewService(authorizer, facts, ratelimit.NewPostgres(platform.DB()), NewPostgresStore(platform.DB()), newGuard(t, NewPostgresEdgeStore(platform.DB())), cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,7 +150,7 @@ func TestLive_ThePerUserLimitIsSharedAcrossReplicas(t *testing.T) {
 	facts := NewPostgresFacts(r.platform.DB(), r.platform, r.platform, r.platform, r.platform)
 	authorizer, err := service.NewSSHAuthorizer(facts, NewBanList(r.platform), "db.example.test")
 	must(t, err)
-	other, err := NewService(authorizer, facts, ratelimit.NewPostgres(r.platform.DB()), NewPostgresStore(r.platform.DB()), cfg)
+	other, err := NewService(authorizer, facts, ratelimit.NewPostgres(r.platform.DB()), NewPostgresStore(r.platform.DB()), newGuard(t, NewPostgresEdgeStore(r.platform.DB())), cfg)
 	must(t, err)
 	r.open()
 	r.open()

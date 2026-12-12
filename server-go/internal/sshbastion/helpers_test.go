@@ -136,6 +136,9 @@ type harness struct {
 	auth    *fakeAuthorizer
 	dialer  *fakeDialer
 	reports *fakeSink
+	deny    *fakeDeny
+	events  *fakeEvents
+	recheck *fakeRecheck
 	logs    *lockedBuffer
 	// hostPrivate is the host key, for the tests that look for it in logs.
 	hostPrivate ed25519.PrivateKey
@@ -175,6 +178,8 @@ type bastionSetup struct {
 	dialer                        Dialer
 	maxPendingHandshakes          int
 	maxPendingHandshakesPerSource int
+	// authorizer replaces the fake authorizer when set.
+	authorizer Authorizer
 	// configure changes the server config last, for the limit tests.
 	configure func(*Config)
 }
@@ -189,13 +194,18 @@ func startBastionWith(t *testing.T, auth *fakeAuthorizer, setup bastionSetup) *h
 	t.Helper()
 	hostKey, hostPrivate := newHostKeyPair(t)
 	h := &harness{hostKey: hostKey.PublicKey(), keys: newFakeKeys(), auth: auth, dialer: &fakeDialer{}, reports: &fakeSink{},
-		logs: &lockedBuffer{}, hostPrivate: hostPrivate}
+		deny: &fakeDeny{}, events: &fakeEvents{}, recheck: &fakeRecheck{}, logs: &lockedBuffer{}, hostPrivate: hostPrivate}
 	var dialer Dialer = h.dialer
 	if setup.dialer != nil {
 		dialer = setup.dialer
 	}
 	logger := slog.New(slog.NewJSONHandler(h.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	cfg := Config{HostKey: hostKey, Keys: h.keys, Authorizer: auth, Dialer: dialer, Reports: h.reports, ReportInterval: 10 * time.Millisecond,
+	var authorizer Authorizer = auth
+	if setup.authorizer != nil {
+		authorizer = setup.authorizer
+	}
+	cfg := Config{HostKey: hostKey, Keys: h.keys, Authorizer: authorizer, Dialer: dialer, Reports: h.reports, ReportInterval: 10 * time.Millisecond,
+		DenyList: h.deny, Events: h.events, Rechecker: h.recheck,
 		HandshakeTimeout: 5 * time.Second, AuthorizeTimeout: 2 * time.Second, Logger: logger,
 		MaxPendingHandshakes: setup.maxPendingHandshakes, MaxPendingHandshakesPerSource: setup.maxPendingHandshakesPerSource}
 	if setup.configure != nil {

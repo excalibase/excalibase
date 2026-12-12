@@ -30,7 +30,7 @@ func (matrixBastion) Report(context.Context, sshtunnel.Report) (int, error) { re
 
 // bastionPermissions is what the bastion's service principal is minted with.
 // It holds no PermManageUsers-backed route and nothing outside its own calls.
-var bastionPermissions = []string{"sshbastion:authorize", "sshbastion:recheck", "sshbastion:report", "sshbastion:keys:read"}
+var bastionPermissions = []string{"sshbastion:authorize", "sshbastion:recheck", "sshbastion:report", "sshbastion:keys:read", "sshbastion:denylist:read"}
 
 const (
 	bastionCaller        = "svcSSHBastion"
@@ -59,6 +59,7 @@ func bastionRouter(t *testing.T, on bool) (http.Handler, callers) {
 	issue("svcS3", []string{"s3gateway:serve"})
 	issue(bastionCallsOnly, []string{"sshbastion:authorize", "sshbastion:recheck", "sshbastion:report"})
 	issue(bastionKeyReader, []string{"sshbastion:keys:read"})
+	issue(bastionDenyReader, []string{"sshbastion:denylist:read"})
 	who[callerAdminSession] = admins[callerAdminSession]
 	who[callerAdminWrite] = admins[callerAdminWrite]
 	return router, who
