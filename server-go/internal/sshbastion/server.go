@@ -41,6 +41,7 @@ type Config struct {
 	Keys             KeyDirectory
 	Authorizer       Authorizer
 	Dialer           Dialer
+	Reports          ReportSink
 	HandshakeTimeout time.Duration
 	AuthorizeTimeout time.Duration
 	DialTimeout      time.Duration
@@ -73,6 +74,10 @@ type Config struct {
 	KeepaliveMaxMissed int
 	// ForwardIdleTimeout closes a forward with no bytes either way for that long.
 	ForwardIdleTimeout time.Duration
+	// ReportQueueSize bounds the closes waiting to be sent; ReportInterval
+	// is how often they are sent.
+	ReportQueueSize int
+	ReportInterval  time.Duration
 	// draw replaces the early drop's random draw in tests.
 	draw func() float64
 }
@@ -83,6 +88,7 @@ type Server struct {
 	keys             KeyDirectory
 	auth             Authorizer
 	dialer           Dialer
+	reports          *reportQueue
 	logger           *slog.Logger
 	handshakeTimeout time.Duration
 	authorizeTimeout time.Duration
@@ -117,6 +123,11 @@ type Stats struct {
 	// closed for carrying no bytes.
 	KeepaliveClosed int64
 	IdleClosed      int64
+	// DroppedReports are closes never queued for the control plane (the
+	// queue was full or the close malformed); FailedReports were queued but
+	// their send failed. The recheck closes the rows either leaves open.
+	DroppedReports int64
+	FailedReports  int64
 }
 
 type identity struct {
@@ -128,13 +139,14 @@ type identity struct {
 
 // New builds a server, refusing an incomplete config.
 func New(cfg Config) (*Server, error) {
-	if cfg.HostKey == nil || cfg.Keys == nil || cfg.Authorizer == nil || cfg.Dialer == nil {
-		return nil, errors.New("sshbastion: host key, key directory, authorizer and dialer are required")
+	if cfg.HostKey == nil || cfg.Keys == nil || cfg.Authorizer == nil || cfg.Dialer == nil || cfg.Reports == nil {
+		return nil, errors.New("sshbastion: host key, key directory, authorizer, dialer and report sink are required")
 	}
 	s := &Server{
 		keys:             cfg.Keys,
 		auth:             cfg.Authorizer,
 		dialer:           cfg.Dialer,
+		reports:          newReportQueue(cfg.Reports, orDefault(cfg.ReportQueueSize, defaultReportQueueSize), orDefault(cfg.ReportInterval, defaultReportInterval)),
 		logger:           cfg.Logger,
 		handshakeTimeout: orDefault(cfg.HandshakeTimeout, defaultHandshakeTimeout),
 		authorizeTimeout: orDefault(cfg.AuthorizeTimeout, defaultAuthorizeTimeout),
@@ -168,7 +180,8 @@ func orDefault[T time.Duration | int](value, fallback T) T {
 func (s *Server) Stats() Stats {
 	return Stats{RefusedChannels: s.refusedChannels.Load(), RefusedRequests: s.refusedRequests.Load(),
 		DroppedConnections: s.droppedConnections.Load(), RefusedConnections: s.refusedConnections.Load(),
-		KeepaliveClosed: s.keepaliveClosed.Load(), IdleClosed: s.idleClosed.Load()}
+		KeepaliveClosed: s.keepaliveClosed.Load(), IdleClosed: s.idleClosed.Load(),
+		DroppedReports: s.reports.dropped.Load(), FailedReports: s.reports.failed.Load()}
 }
 
 // Serve accepts on ln until ctx ends (then it returns nil after every
@@ -177,6 +190,13 @@ func (s *Server) Stats() Stats {
 func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 	stop := context.AfterFunc(ctx, func() { _ = ln.Close() })
 	defer stop()
+	// Reports outlive the connections: the last closes are sent after every
+	// connection has ended.
+	reportCtx, endReports := context.WithCancel(context.WithoutCancel(ctx))
+	var reporting sync.WaitGroup
+	reporting.Go(func() { s.reports.run(reportCtx) })
+	defer reporting.Wait()
+	defer endReports()
 	var conns sync.WaitGroup
 	defer conns.Wait()
 	flushCtx, endFlush := context.WithCancel(ctx)
@@ -197,7 +217,7 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 			return err
 		}
 		backoff = nextBackoff(backoff)
-		s.logger.Warn("accept failed, retrying", "error", err.Error(), "backoff", backoff.String())
+		s.logger.Warn("accept failed, retrying", "error", logField(err.Error()), "backoff", backoff.String())
 		if !sleepCtx(ctx, backoff) {
 			return nil
 		}
@@ -273,7 +293,7 @@ func (s *Server) serveConn(ctx context.Context, conn net.Conn, from source) {
 	sconn, chans, reqs, err := ssh.NewServerConn(conn, s.config)
 	s.pending.release(from)
 	if err != nil {
-		s.logger.Debug("handshake failed", "client_ip", clientIP(conn.RemoteAddr()))
+		s.logger.Debug("handshake failed", "client_ip", logField(clientIP(conn.RemoteAddr())))
 		return
 	}
 	defer sconn.Close()
@@ -287,7 +307,7 @@ func (s *Server) serveConn(ctx context.Context, conn net.Conn, from source) {
 		{key: slotKeyPrefix + id.keyID, max: s.limits.connectionsPerKey}}
 	if !s.slots.acquire(held...) {
 		s.refusedConnections.Add(1)
-		s.logger.Info("connection refused", logKeyID, id.keyID, logReason, "connection_cap")
+		s.logger.Info("connection refused", logKeyID, logField(id.keyID), logReason, "connection_cap")
 		return
 	}
 	defer s.slots.release(held...)

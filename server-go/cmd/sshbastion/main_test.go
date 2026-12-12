@@ -92,8 +92,19 @@ func writeHostKey(t *testing.T) string {
 	return path
 }
 
+const testServiceCIDRs = "10.43.0.0/16, fd00:10:96::/108"
+
+// envOf is a full environment with values laid over it; an empty value unsets.
 func envOf(values map[string]string) func(string) string {
-	return func(key string) string { return values[key] }
+	return func(key string) string {
+		if value, ok := values[key]; ok {
+			return value
+		}
+		if key == envServiceCIDRs {
+			return testServiceCIDRs
+		}
+		return ""
+	}
 }
 
 func loopbackListen(t *testing.T, got *string) func(string, string) (net.Listener, error) {
@@ -150,9 +161,38 @@ func TestUnwiredControlPlaneRefusesEverything(t *testing.T) {
 	if err == nil {
 		t.Error("the unwired authorizer did not refuse")
 	}
-	if conn, err := (noDial{}).Dial(context.Background(), sshbastion.Grant{Allow: true}); err == nil {
-		_ = conn.Close()
-		t.Error("the unwired dialer dialled")
+	if (unsentReports{}).SendCloses(context.Background(), []sshbastion.CloseReport{{}}) == nil {
+		t.Error("the unwired report sink claimed a send")
+	}
+}
+
+// The dialer needs the cluster's Service range: without it, or with one that
+// is not a private Service range, the bastion does not start.
+func TestRunRefusesToStartWithoutAServiceRange(t *testing.T) {
+	var asked string
+	cases := map[string]string{
+		"unset":    "",
+		"garbage":  "not-a-cidr",
+		"public":   "203.0.113.0/24",
+		"too wide": "10.0.0.0/8",
+		"one bad":  "10.43.0.0/16,0.0.0.0/0",
+		"empty":    " , ",
+	}
+	for name, cidrs := range cases {
+		err := run(context.Background(), envOf(map[string]string{envHostKeyFile: writeHostKey(t), envServiceCIDRs: cidrs}), loopbackListen(t, &asked))
+		if err == nil {
+			t.Errorf("%s: run started", name)
+		}
+	}
+}
+
+func TestParseServiceCIDRs(t *testing.T) {
+	got, err := parseServiceCIDRs(testServiceCIDRs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].String() != "10.43.0.0/16" || got[1].String() != "fd00:10:96::/108" {
+		t.Fatalf("parsed %v", got)
 	}
 }
 
