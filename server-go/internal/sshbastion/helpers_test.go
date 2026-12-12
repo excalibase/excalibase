@@ -72,7 +72,7 @@ type fakeAuthorizer struct {
 }
 
 func allowAll() *fakeAuthorizer {
-	return &fakeAuthorizer{grant: Grant{Allow: true, SessionID: "sess-1", ProjectID: "proj-abcdefghij",
+	return &fakeAuthorizer{grant: Grant{Allow: true, SessionID: "sess-1", UserID: "user-1", ProjectID: "proj-abcdefghij",
 		Engine: "postgres", InternalHost: "proj-abcdefghij-rw.proj-abcdefghij.svc", InternalPort: testProjectPort}}
 }
 
@@ -166,6 +166,8 @@ type bastionSetup struct {
 	dialer                        Dialer
 	maxPendingHandshakes          int
 	maxPendingHandshakesPerSource int
+	// configure changes the server config last, for the limit tests.
+	configure func(*Config)
 }
 
 // startBastion serves a bastion on 127.0.0.1:0 until the test ends.
@@ -183,9 +185,13 @@ func startBastionWith(t *testing.T, auth *fakeAuthorizer, setup bastionSetup) *h
 		dialer = setup.dialer
 	}
 	logger := slog.New(slog.NewJSONHandler(h.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	server, err := New(Config{HostKey: hostKey, Keys: h.keys, Authorizer: auth, Dialer: dialer,
+	cfg := Config{HostKey: hostKey, Keys: h.keys, Authorizer: auth, Dialer: dialer,
 		HandshakeTimeout: 5 * time.Second, AuthorizeTimeout: 2 * time.Second, Logger: logger,
-		MaxPendingHandshakes: setup.maxPendingHandshakes, MaxPendingHandshakesPerSource: setup.maxPendingHandshakesPerSource})
+		MaxPendingHandshakes: setup.maxPendingHandshakes, MaxPendingHandshakesPerSource: setup.maxPendingHandshakesPerSource}
+	if setup.configure != nil {
+		setup.configure(&cfg)
+	}
+	server, err := New(cfg)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

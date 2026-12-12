@@ -50,6 +50,31 @@ type Config struct {
 	// MaxPendingHandshakesPerSource caps them per client address (per /64
 	// for IPv6), so one source cannot take every slot.
 	MaxPendingHandshakesPerSource int
+	// PendingDropStart is where pending handshakes start being dropped at
+	// random, with a chance that grows to one at MaxPendingHandshakes.
+	PendingDropStart int
+	// AcceptPerSecond and AcceptBurst bound new connections per source.
+	AcceptPerSecond float64
+	AcceptBurst     int
+	// MaxConnections caps open connections, logged in or not.
+	MaxConnections int
+	// MaxConnectionsPerSource and MaxConnectionsPerKey cap logged-in
+	// connections per client address and per key.
+	MaxConnectionsPerSource int
+	MaxConnectionsPerKey    int
+	// The channel caps: per connection, in total, per user and per project.
+	MaxChannelsPerConnection int
+	MaxChannels              int
+	MaxChannelsPerUser       int
+	MaxChannelsPerProject    int
+	// A connection that misses KeepaliveMaxMissed keepalives in a row, sent
+	// every KeepaliveInterval, is closed.
+	KeepaliveInterval  time.Duration
+	KeepaliveMaxMissed int
+	// ForwardIdleTimeout closes a forward with no bytes either way for that long.
+	ForwardIdleTimeout time.Duration
+	// draw replaces the early drop's random draw in tests.
+	draw func() float64
 }
 
 // Server is the bastion: public-key login, direct-tcpip forwards, nothing else.
@@ -64,24 +89,41 @@ type Server struct {
 	dialTimeout      time.Duration
 	pending          *pendingLimiter
 	drops            *dropReporter
+	limits           limits
+	rate             *acceptRate
+	networkRate      *acceptRate
+	slots            *slots
+	draw             func() float64
 
 	refusedChannels    atomic.Int64
 	refusedRequests    atomic.Int64
 	droppedConnections atomic.Int64
+	refusedConnections atomic.Int64
+	keepaliveClosed    atomic.Int64
+	idleClosed         atomic.Int64
 }
 
 // Stats are the server's refusal counts since start.
 type Stats struct {
 	RefusedChannels int64
 	RefusedRequests int64
-	// DroppedConnections were closed unserved because a pending-handshake
-	// cap was full.
+	// DroppedConnections were closed unserved, before the handshake, by the
+	// accept rate, the connection cap or a pending-handshake cap.
 	DroppedConnections int64
+	// RefusedConnections logged in but were closed by a per-source or
+	// per-key cap.
+	RefusedConnections int64
+	// KeepaliveClosed stopped answering keepalives; IdleClosed are forwards
+	// closed for carrying no bytes.
+	KeepaliveClosed int64
+	IdleClosed      int64
 }
 
 type identity struct {
 	keyID       string
 	fingerprint string
+	// channels counts this connection's open channels.
+	channels *slots
 }
 
 // New builds a server, refusing an incomplete config.
@@ -97,9 +139,16 @@ func New(cfg Config) (*Server, error) {
 		handshakeTimeout: orDefault(cfg.HandshakeTimeout, defaultHandshakeTimeout),
 		authorizeTimeout: orDefault(cfg.AuthorizeTimeout, defaultAuthorizeTimeout),
 		dialTimeout:      orDefault(cfg.DialTimeout, defaultDialTimeout),
-		pending: newPendingLimiter(orDefault(cfg.MaxPendingHandshakes, defaultMaxPendingHandshakes),
-			orDefault(cfg.MaxPendingHandshakesPerSource, defaultMaxPendingHandshakesPerSource)),
+		limits:           limitsFrom(cfg),
+		slots:            newSlots(),
+		draw:             randomFraction,
 	}
+	if cfg.draw != nil {
+		s.draw = cfg.draw
+	}
+	s.pending = newPendingLimiter(s.limits.pendingTotal, s.limits.pendingPerSource)
+	s.rate = newAcceptRate(s.limits.acceptPerSecond, s.limits.acceptBurst, time.Now)
+	s.networkRate = newAcceptRate(s.limits.acceptPerSecond*networkAcceptShare, s.limits.acceptBurst*networkAcceptShare, time.Now)
 	if s.logger == nil {
 		s.logger = slog.New(slog.DiscardHandler)
 	}
@@ -118,7 +167,8 @@ func orDefault[T time.Duration | int](value, fallback T) T {
 // Stats reads the refusal counts.
 func (s *Server) Stats() Stats {
 	return Stats{RefusedChannels: s.refusedChannels.Load(), RefusedRequests: s.refusedRequests.Load(),
-		DroppedConnections: s.droppedConnections.Load()}
+		DroppedConnections: s.droppedConnections.Load(), RefusedConnections: s.refusedConnections.Load(),
+		KeepaliveClosed: s.keepaliveClosed.Load(), IdleClosed: s.idleClosed.Load()}
 }
 
 // Serve accepts on ln until ctx ends (then it returns nil after every
@@ -154,17 +204,31 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 	}
 }
 
-// admit serves conn when a pending-handshake slot is free, both in total and
-// for its source, and drops it otherwise.
+// admit serves conn when its host and its network are within the accept rate, the
+// connection cap has room, the early drop spares it and a pending-handshake
+// slot is free, both in total and for its source; it drops it otherwise.
 func (s *Server) admit(ctx context.Context, conns *sync.WaitGroup, conn net.Conn) {
 	from := sourceOf(conn.RemoteAddr())
-	if !s.pending.acquire(from) {
-		s.droppedConnections.Add(1)
-		s.drops.record(time.Now())
-		_ = conn.Close()
+	all := slotLimit{key: slotAllConnections, max: s.limits.connections}
+	if !s.rate.allow(from.host) || !s.networkRate.allow(from.network) || !s.slots.acquire(all) {
+		s.drop(conn)
 		return
 	}
-	conns.Go(func() { s.serveConn(ctx, conn, from) })
+	if earlyDrop(s.pending.size(), s.limits.pendingDropStart, s.limits.pendingTotal, s.draw()) || !s.pending.acquire(from) {
+		s.slots.release(all)
+		s.drop(conn)
+		return
+	}
+	conns.Go(func() {
+		defer s.slots.release(all)
+		s.serveConn(ctx, conn, from)
+	})
+}
+
+func (s *Server) drop(conn net.Conn) {
+	s.droppedConnections.Add(1)
+	s.drops.record(time.Now())
+	_ = conn.Close()
 }
 
 // flushDrops reports the tail of a drop burst until ctx ends.
@@ -219,6 +283,17 @@ func (s *Server) serveConn(ctx context.Context, conn net.Conn, from source) {
 	if !ok {
 		return
 	}
+	held := []slotLimit{{key: slotSourcePrefix + from.host, max: s.limits.connectionsPerSource},
+		{key: slotKeyPrefix + id.keyID, max: s.limits.connectionsPerKey}}
+	if !s.slots.acquire(held...) {
+		s.refusedConnections.Add(1)
+		s.logger.Info("connection refused", logKeyID, id.keyID, logReason, "connection_cap")
+		return
+	}
+	defer s.slots.release(held...)
+	done := make(chan struct{})
+	defer close(done)
+	go s.keepalive(sconn, done)
 	go s.serveGlobalRequests(reqs)
 	client := clientIP(conn.RemoteAddr())
 	var channels sync.WaitGroup
@@ -247,7 +322,7 @@ func identityFrom(perms *ssh.Permissions) (identity, bool) {
 	if perms == nil || perms.Extensions[extKeyID] == "" {
 		return identity{}, false
 	}
-	return identity{keyID: perms.Extensions[extKeyID], fingerprint: perms.Extensions[extFingerprint]}, true
+	return identity{keyID: perms.Extensions[extKeyID], fingerprint: perms.Extensions[extFingerprint], channels: newSlots()}, true
 }
 
 func clientIP(addr net.Addr) string {
