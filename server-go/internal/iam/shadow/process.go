@@ -85,8 +85,14 @@ func (s *Shadow) decide(ctx context.Context, base Result, match routepolicy.Matc
 		s.emit(withKind(base, unansweredKind(ctx, err)))
 		return
 	}
+	keyGrants, err := s.keyGrantsFor(ctx, queued.credential, caller, resource)
+	if err != nil || ctx.Err() != nil {
+		s.emit(withKind(base, unansweredKind(ctx, err)))
+		return
+	}
 	answer := decision.Decide(decision.Input{
 		Row: match.Row, Method: queued.method, Caller: caller, Resource: resource, Grants: grants, GrantsOrgID: resource.OrgID,
+		KeyGrants: keyGrants,
 	})
 	if namesNoOrg(match.Row, queued) && answer.Reason == decision.ReasonUnresolved {
 		s.emit(withKind(base, KindSkippedBodyOrg))
@@ -118,6 +124,20 @@ func (s *Shadow) grantsFor(ctx context.Context, caller decision.Caller, resource
 	}
 	return iam.LoadGrants(ctx, s.grants, s.cache, resource.OrgID, caller.UserID)
 }
+
+// keyGrantsFor reads the policy of a key that carries one, for a resource of the key's own org.
+func (s *Shadow) keyGrantsFor(ctx context.Context, credential Credential, caller decision.Caller, resource decision.Resource) ([]iam.Grant, error) {
+	if caller.KeyPolicyOrgID == "" || caller.KeyPolicyOrgID != resource.OrgID {
+		return nil, nil
+	}
+	source, ok := s.grants.(iam.KeyPolicySource)
+	if !ok {
+		return nil, errNoKeyPolicySource
+	}
+	return iam.LoadKeyPolicy(ctx, source, s.cache, caller.KeyPolicyOrgID, credential.token.PolicyRef)
+}
+
+var errNoKeyPolicySource = errors.New("the store cannot read key policies")
 
 func unansweredKind(ctx context.Context, err error) Kind {
 	if ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) {

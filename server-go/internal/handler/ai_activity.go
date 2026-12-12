@@ -166,7 +166,7 @@ func (h *AIActivityHandler) Revoke(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if caller := auth.GetToken(r.Context()); !auth.IsCapabilityToken(caller) {
-		if refused := restrictToCallerToken(caller, token.ProjectID, token.Scopes); refused != nil {
+		if refused := restrictToCallerToken(caller, token.ProjectID, token.Scopes, token.PolicyRef); refused != nil {
 			httpError(w, "a token may not revoke a token broader than itself", refused.status)
 			return
 		}

@@ -30,13 +30,13 @@ const errNotAuthenticated = "not authenticated"
 
 type AuthHandler struct {
 	// creditSignup tells the credit ledger about sign-ups and verified addresses (EXC-866); nil when not wired.
-	creditSignup CreditSignup
-	userStore    storage.UserStore
-	tokenStore   storage.TokenStore
-	// accessKeyFlags gates minting access keys; nil keeps every new token a legacy one.
-	accessKeyFlags features.Flags
-	orgStore       storage.OrgStore      // optional — joins an org through an invite token at registration
-	instanceStore  storage.InstanceStore // optional — lets CreateToken bind a PAT to a project the caller can see
+	creditSignup   CreditSignup
+	userStore      storage.UserStore
+	tokenStore     storage.TokenStore
+	accessKeyFlags features.Flags            // gates minting access keys; nil keeps every new token a legacy one
+	keyPolicies    storage.KeyPolicyResolver // finds a key policy's org; nil refuses every key policy
+	orgStore       storage.OrgStore          // optional — joins an org through an invite token at registration
+	instanceStore  storage.InstanceStore     // optional — lets CreateToken bind a PAT to a project the caller can see
 	orgGuard       *orgguard.Guard
 	auditLog       auditWriter        // optional — records PAT rotations
 	signupGuard    *abuse.SignupGuard // optional — EXC-755

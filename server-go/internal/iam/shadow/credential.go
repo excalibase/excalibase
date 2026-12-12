@@ -63,7 +63,8 @@ func (c Credential) CallerFor(row routepolicy.Row) decision.Caller {
 	caller.ReadOnly = !auth.TokenAllowsMethod(token, http.MethodPost)
 	caller.MetricsKey = auth.IsMetricsKey(token)
 	caller.BoundProjectID = token.ProjectID
-	narrowed := token.Scopes != "" || token.ProjectID != ""
+	caller.KeyPolicyOrgID = token.PolicyOrgID
+	narrowed := token.Scopes != "" || token.ProjectID != "" || token.HasKeyPolicy()
 	caller.Restricted = !auth.IsSessionToken(token) && narrowed
 	caller.NonSession = !auth.IsSessionToken(token) && !caller.Restricted
 	if c.deployToken {
