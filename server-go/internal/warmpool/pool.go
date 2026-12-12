@@ -459,8 +459,11 @@ func (p *Pool) afterWake(ctx context.Context, db Database, lease Lease) error {
 				return
 			case <-ticker.C:
 				if err := p.cfg.Leases.Renew(running, lease); err != nil {
-					lost <- err
-					cancel()
+					// A renewal cut short by the restart ending lost nothing.
+					if running.Err() == nil {
+						lost <- err
+						cancel()
+					}
 					return
 				}
 			}

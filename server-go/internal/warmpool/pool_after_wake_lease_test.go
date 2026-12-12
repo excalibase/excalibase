@@ -65,3 +65,39 @@ func TestWakeStopsTheWatcherRestartWhenTheLeaseIsLost(t *testing.T) {
 		t.Fatalf("restart stopped=%v err=%v", stopped, err)
 	}
 }
+
+// blockingRenew holds a renewal in flight until its context ends, like a database
+// round trip, and fails with that context's error.
+type blockingRenew struct {
+	fakeLeases
+	started chan struct{}
+	once    atomic.Bool
+}
+
+func (l *blockingRenew) Renew(ctx context.Context, _ Lease) error {
+	if l.once.CompareAndSwap(false, true) {
+		close(l.started)
+	}
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+// A restart that worked is not a lost lease: a renewal still in flight when the
+// restart ends fails with "context canceled", and that is not reported
+// (review of PR 1008, second round).
+func TestWakeDoesNotReportALostLeaseWhenTheRestartWorked(t *testing.T) {
+	w := newPoolWorld(t, warmSteps())
+	leases := &blockingRenew{started: make(chan struct{})}
+	w.pool.cfg.Leases = leases
+	w.pool.cfg.AfterWake = func(ctx context.Context, _ Database) error {
+		select {
+		case <-leases.started:
+			return nil
+		case <-time.After(2 * time.Second):
+			return errors.New("no renewal was in flight")
+		}
+	}
+	if err := w.pool.Wake(context.Background(), testDatabase()); err != nil {
+		t.Fatalf("a restart that worked was reported as failed: %v", err)
+	}
+}
