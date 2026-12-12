@@ -26,11 +26,8 @@ const (
 	recordGrantSQL  = `INSERT INTO member_grants (org_id, user_id, kind, project_id, previous, granted_by, granted_at) VALUES ($1, $2, $3, NULLIF($4, ''), $5::jsonb, $6, $7)`
 	recordChangeSQL = `INSERT INTO access_changes_made (org_id, kind, subject_id, changed_by, changed_at) VALUES ($1, $2, $3, $4, $5)`
 	// The members the account, or a service account it keyed, added since the cut-off, unless someone
-	// else added them again since; what it gave itself stays.
-	addedMembersSQL = `WITH RECURSIVE makers(actor) AS (SELECT $1::text UNION SELECT 'service-account:' || k.service_account_id FROM service_account_keys k JOIN makers m ON k.created_by = m.actor) SELECT DISTINCT g.org_id, g.user_id FROM member_grants g WHERE g.kind = 'org_member' AND g.granted_by IN (SELECT actor FROM makers) AND g.granted_at >= $2 AND g.user_id <> $1 AND NOT EXISTS (SELECT 1 FROM member_grants later WHERE later.org_id = g.org_id AND later.user_id = g.user_id AND later.kind = 'org_member' AND later.granted_at > g.granted_at AND later.granted_by NOT IN (SELECT actor FROM makers)) ORDER BY g.org_id, g.user_id`
-	// Every access change the account, or a service account it keyed, made between $2 and $3 that is still
-	// in place: members it added that the undo kept, other grants, policy edits and service-account switches.
-	listAccessChangesSQL      = `WITH RECURSIVE makers(actor) AS (SELECT $1::text UNION SELECT 'service-account:' || k.service_account_id FROM service_account_keys k JOIN makers m ON k.created_by = m.actor), changes AS (SELECT CASE g.kind WHEN 'org_member' THEN 'member_kept' ELSE g.kind END AS kind, g.org_id, COALESCE(NULLIF(u.email, ''), u.username, g.user_id) AS subject, g.granted_at AS at, g.id FROM member_grants g LEFT JOIN users u ON u.id = g.user_id WHERE g.granted_by IN (SELECT actor FROM makers) AND g.granted_at >= $2 AND g.granted_at <= $3 AND (g.kind <> 'org_member' OR (g.user_id <> $1 AND EXISTS (SELECT 1 FROM org_members om WHERE om.org_id = g.org_id AND om.user_id = g.user_id))) UNION ALL SELECT c.kind, c.org_id, COALESCE(p.name, s.name, c.subject_id), c.changed_at, c.id FROM access_changes_made c LEFT JOIN iam_policies p ON c.kind = 'policy_edit' AND p.id = c.subject_id LEFT JOIN service_accounts s ON c.kind <> 'policy_edit' AND s.id = c.subject_id WHERE c.changed_by IN (SELECT actor FROM makers) AND c.changed_at >= $2 AND c.changed_at <= $3) SELECT c.kind, c.org_id, COALESCE(o.name, ''), c.subject, c.at FROM changes c LEFT JOIN orgs o ON o.id = c.org_id ORDER BY c.at, c.kind, c.id LIMIT 500`
+	// else added them again since; what it gave itself stays. Each comes once, with the last time it was added.
+	addedMembersSQL           = `WITH RECURSIVE makers(actor) AS (SELECT $1::text UNION SELECT 'service-account:' || k.service_account_id FROM service_account_keys k JOIN makers m ON k.created_by = m.actor) SELECT g.org_id, g.user_id, max(g.granted_at) FROM member_grants g WHERE g.kind = 'org_member' AND g.granted_by IN (SELECT actor FROM makers) AND g.granted_at >= $2 AND g.user_id <> $1 AND NOT EXISTS (SELECT 1 FROM member_grants later WHERE later.org_id = g.org_id AND later.user_id = g.user_id AND later.kind = 'org_member' AND later.granted_at > g.granted_at AND later.granted_by NOT IN (SELECT actor FROM makers)) GROUP BY g.org_id, g.user_id ORDER BY g.org_id, g.user_id`
 	dropGrantedMemberSQL      = `DELETE FROM org_members WHERE org_id = $1 AND user_id = $2`
 	dropGrantedAttachmentsSQL = `DELETE FROM iam_attachments WHERE org_id = $1 AND user_id = $2`
 	dropGrantedProjectsSQL    = `DELETE FROM project_members WHERE org_id = $1 AND user_id = $2`
@@ -112,12 +109,116 @@ func recordChangeMade(ctx context.Context, tx *sql.Tx, change changeMade) error 
 	return err
 }
 
-// takeGrants removes the members the account added since the cut-off, with what they hold in that org and
-// the SDK keys they made there; it rolls back no other change. A member who is the org's last owner stays,
-// and the undo's list names them.
-func takeGrants(ctx context.Context, tx *sql.Tx, scope revokeScope, undone *domain.StudioEmailRevert) error {
+// addedMember is a member the account added since the cut-off, and when it last added them.
+type addedMember struct {
+	orgID, userID string
+	at            time.Time
+}
+
+func addedMembers(ctx context.Context, tx *sql.Tx, scope revokeScope) ([]addedMember, error) {
+	rows, err := tx.QueryContext(ctx, addedMembersSQL, scope.userID, scope.since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var added []addedMember
+	for rows.Next() {
+		var member addedMember
+		if err := rows.Scan(&member.orgID, &member.userID, &member.at); err != nil {
+			return nil, err
+		}
+		added = append(added, member)
+	}
+	return added, rows.Err()
+}
+
+// heldOrg is an org whose owners' and added members' rows the undo holds: their roles as locked, and each
+// added person whose locks it holds, with a member row or without one.
+type heldOrg struct {
+	roles  map[string]string
+	locked map[string]bool
+}
+
+// heldMembers is what the undo holds of each org it removes members from, by org id.
+type heldMembers map[string]*heldOrg
+
+// lockAddedMembers takes the locks of every member the account added before the undo takes any credential, in
+// the order of every membership write: org by org, in id order, each person's advisory lock, then the owners'
+// and the added members' rows in one statement. Keys come after, as in a write that revokes them.
+func lockAddedMembers(ctx context.Context, tx *sql.Tx, scope revokeScope) (heldMembers, error) {
 	added, err := addedMembers(ctx, tx, scope)
 	if err != nil {
+		return nil, err
+	}
+	held := heldMembers{}
+	return held, held.lock(ctx, tx, added)
+}
+
+// lock takes the locks of the added members it does not hold yet, an org at a time.
+func (held heldMembers) lock(ctx context.Context, tx *sql.Tx, added []addedMember) error {
+	for _, run := range byOrg(added) {
+		if err := held.lockOrg(ctx, tx, run); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (held heldMembers) lockOrg(ctx context.Context, tx *sql.Tx, members []addedMember) error {
+	orgID := members[0].orgID
+	org := held[orgID]
+	if org == nil {
+		org = &heldOrg{roles: map[string]string{}, locked: map[string]bool{}}
+		held[orgID] = org
+	}
+	var people []string
+	for _, member := range members {
+		if !org.locked[member.userID] {
+			people = append(people, member.userID)
+		}
+	}
+	if len(people) == 0 {
+		return nil
+	}
+	if err := lockPeople(ctx, tx, orgID, people); err != nil {
+		return err
+	}
+	roles, err := lockOwnersAndMember(ctx, tx, storage.MemberChange{OrgID: orgID, UserID: people[0]}, people[1:]...)
+	if err != nil {
+		return err
+	}
+	for id, role := range roles {
+		org.roles[id] = role
+	}
+	for _, id := range people {
+		org.locked[id] = true
+	}
+	return nil
+}
+
+// byOrg splits members, ordered by org, into one run per org.
+func byOrg(members []addedMember) [][]addedMember {
+	var runs [][]addedMember
+	for i, member := range members {
+		if i == 0 || member.orgID != members[i-1].orgID {
+			runs = append(runs, nil)
+		}
+		runs[len(runs)-1] = append(runs[len(runs)-1], member)
+	}
+	return runs
+}
+
+// takeGrants removes the members the account added since the cut-off, with what they hold in that org and
+// the SDK keys they made there, whether they hold a member row or attachments only; it rolls back no other
+// change. A member who is the org's last owner stays, and the undo lists them as kept.
+func takeGrants(ctx context.Context, tx *sql.Tx, scope revokeScope, undone *domain.StudioEmailRevert) error {
+	// Read again now the keys are revoked, so a service account's write that was in flight has committed;
+	// a member it added, if any, is locked here, after the keys.
+	added, err := addedMembers(ctx, tx, scope)
+	if err != nil {
+		return err
+	}
+	if err := scope.held.lock(ctx, tx, added); err != nil {
 		return err
 	}
 	for _, member := range added {
@@ -128,72 +229,45 @@ func takeGrants(ctx context.Context, tx *sql.Tx, scope revokeScope, undone *doma
 	return nil
 }
 
-func addedMembers(ctx context.Context, tx *sql.Tx, scope revokeScope) ([]domain.OrgMember, error) {
-	rows, err := tx.QueryContext(ctx, addedMembersSQL, scope.userID, scope.since)
-	if err != nil {
-		return nil, err
+func removeGrantedMember(ctx context.Context, tx *sql.Tx, member addedMember, scope revokeScope, undone *domain.StudioEmailRevert) error {
+	org := scope.held[member.orgID]
+	// Judged as the member leaving the org: its last owner stays.
+	leaving := storage.MemberChange{OrgID: member.orgID, ActorID: member.userID, UserID: member.userID}
+	refused := storage.MemberChangeRefusal(org.roles, leaving, "")
+	if errors.Is(refused, storage.ErrLastOwner) {
+		return recordKeptMember(ctx, tx, scope.changeID, member)
 	}
-	defer rows.Close()
-	var added []domain.OrgMember
-	for rows.Next() {
-		var member domain.OrgMember
-		if err := rows.Scan(&member.OrgID, &member.UserID); err != nil {
-			return nil, err
-		}
-		added = append(added, member)
-	}
-	return added, rows.Err()
-}
-
-func removeGrantedMember(ctx context.Context, tx *sql.Tx, member domain.OrgMember, scope revokeScope, undone *domain.StudioEmailRevert) error {
-	// Judged as the member leaving the org: gone already, or its last owner, it stays.
-	leaving := storage.MemberChange{OrgID: member.OrgID, ActorID: member.UserID, UserID: member.UserID}
-	roles, err := lockOwnersAndMember(ctx, tx, leaving)
-	if err != nil {
-		return err
-	}
-	if refused := storage.MemberChangeRefusal(roles, leaving, ""); refused != nil {
-		if errors.Is(refused, storage.ErrOrgMemberNotFound) || errors.Is(refused, storage.ErrLastOwner) {
-			return nil
-		}
+	if refused != nil && !errors.Is(refused, storage.ErrOrgMemberNotFound) {
 		return refused
 	}
-	removed, err := execCount(ctx, tx, dropGrantedMemberSQL, member.OrgID, member.UserID)
-	if err != nil {
-		return err
-	}
-	for _, query := range []string{dropGrantedAttachmentsSQL, dropGrantedProjectsSQL} {
-		if _, err := tx.ExecContext(ctx, query, member.OrgID, member.UserID); err != nil {
+	took := 0
+	for _, query := range []string{dropGrantedMemberSQL, dropGrantedAttachmentsSQL, dropGrantedProjectsSQL} {
+		dropped, err := execCount(ctx, tx, query, member.orgID, member.userID)
+		if err != nil {
 			return err
 		}
+		took += dropped
 	}
-	if err := revokeKeysBeyondMakers(ctx, tx, member.OrgID, []string{member.UserID}); err != nil {
+	org.roles = withoutPerson(org.roles, member.userID)
+	if err := revokeKeysBeyondMakers(ctx, tx, member.orgID, []string{member.userID}); err != nil {
 		return err
 	}
-	undone.MembersRemoved += removed
-	keys, err := pendSDKKeys(ctx, tx, scope.now, pendMemberSDKKeysSQL, member.UserID, member.OrgID)
+	if took > 0 {
+		undone.MembersRemoved++
+	}
+	keys, err := pendSDKKeys(ctx, tx, scope.now, pendMemberSDKKeysSQL, member.userID, member.orgID)
 	undone.SDKKeys = append(undone.SDKKeys, keys...)
 	return err
 }
 
-// listAccessChanges lists, oldest first, the access changes the account made between since and until
-// that are still in place.
-func listAccessChanges(ctx context.Context, db querier, userID string, since, until time.Time) ([]domain.AccessChangeListed, error) {
-	rows, err := db.QueryContext(ctx, listAccessChangesSQL, userID, since.UTC(), until.UTC())
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	changes := []domain.AccessChangeListed{}
-	for rows.Next() {
-		var change domain.AccessChangeListed
-		if err := rows.Scan(&change.Kind, &change.OrgID, &change.OrgName, &change.Subject, &change.At); err != nil {
-			return nil, err
+func withoutPerson(roles map[string]string, userID string) map[string]string {
+	left := make(map[string]string, len(roles))
+	for id, role := range roles {
+		if id != userID {
+			left[id] = role
 		}
-		change.At = change.At.UTC()
-		changes = append(changes, change)
 	}
-	return changes, rows.Err()
+	return left
 }
 
 // pendSDKKeys marks SDK keys pending revoke, leased to the undo for SDKKeyRevokeLease, and returns them.

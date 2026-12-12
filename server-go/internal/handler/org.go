@@ -573,20 +573,6 @@ func (h *OrgHandler) requireOrgMember(w http.ResponseWriter, r *http.Request, or
 	return true
 }
 
-func writeProjectMemberAddError(w http.ResponseWriter, err error) {
-	switch {
-	case errors.Is(err, storage.ErrProjectMemberExists):
-		httpError(w, "that person is already a member of this project; change their role in the list instead", http.StatusConflict)
-	case errors.Is(err, storage.ErrUserNotFound):
-		httpError(w, errNotOrgMember, http.StatusNotFound)
-	case errors.Is(err, storage.ErrProjectNotFound):
-		httpError(w, errMemberProjectGone, http.StatusNotFound)
-	default:
-		log.Printf("add project member: %v", err)
-		httpError(w, errAddMemberFailed, http.StatusInternalServerError)
-	}
-}
-
 func (h *OrgHandler) ListProjectMembers(w http.ResponseWriter, r *http.Request) {
 	user := auth.GetUser(r.Context())
 	orgID := chi.URLParam(r, "orgId")
@@ -693,7 +679,7 @@ func (h *OrgHandler) UpdateProjectMemberRole(w http.ResponseWriter, r *http.Requ
 
 	userID := chi.URLParam(r, "userId")
 	if err := h.orgStore.UpdateProjectMemberRole(r.Context(), projectID, userID, req.Role, auth.GetUser(r.Context()).ID); err != nil {
-		httpError(w, "failed to update role", http.StatusInternalServerError)
+		writeProjectRoleError(w, err)
 		return
 	}
 	writeJSON(w, map[string]string{"status": "updated"})

@@ -148,8 +148,7 @@ var listedKinds = []struct{ kind, singular, plural string }{
 }
 
 // listedCounts names each kind of access change the undo listed instead of rolling back, with its count.
-func listedCounts(listed []domain.AccessChangeListed) []string {
-	counts := listedByKind(listed)
+func listedCounts(counts map[string]int) []string {
 	var named []string
 	for _, kind := range listedKinds {
 		count := counts[kind.kind]
@@ -161,14 +160,6 @@ func listedCounts(listed []domain.AccessChangeListed) []string {
 		}
 	}
 	return named
-}
-
-func listedByKind(listed []domain.AccessChangeListed) map[string]int {
-	counts := map[string]int{}
-	for _, change := range listed {
-		counts[change.Kind]++
-	}
-	return counts
 }
 
 // notRevokedCount names the SDK keys the auth service did not revoke, empty when it revoked every one.

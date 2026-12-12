@@ -132,7 +132,7 @@ func (h *SDKKeysHandler) recordMaker(w http.ResponseWriter, r *http.Request, org
 		log.Printf("ERROR: sdk key %d of %s made but neither recorded (%v) nor revoked: %v", keyID, safeLog(projectID), err, revokeErr)
 	}
 	if errors.Is(err, credgen.ErrStale) {
-		httpError(w, "your sign-in ended; sign in again", http.StatusUnauthorized)
+		httpError(w, staleSignIn, http.StatusUnauthorized)
 		return false
 	}
 	log.Printf("ERROR: record the maker of sdk key %d of %s: %v", keyID, safeLog(projectID), err)

@@ -39,10 +39,14 @@ const (
 // since then may be the mover's. The cut-off is the request less the longest a session
 // lives, since a session the mover stole before asking was made no earlier.
 type revokeScope struct {
+	// changeID is the change of address the undo reverts.
+	changeID int64
 	userID   string
 	newEmail string
 	since    time.Time
 	now      time.Time
+	// held is what the undo locked of the orgs it removes members from, before any credential.
+	held heldMembers
 }
 
 // credentialKind is one kind of credential an account holds or made, and how the undo takes it.

@@ -15,6 +15,8 @@ import (
 
 const reviewOrg = "org-review"
 
+var firstPage = domain.UndoReviewPage{Limit: domain.UndoReviewPageSize}
+
 // customPolicyBy makes a custom policy in orgID as its owner and returns its id.
 func (p emailChangeProbe) customPolicyBy(orgID, owner, name string) string {
 	p.t.Helper()
@@ -51,15 +53,16 @@ func TestUndo_ListsPolicyEditsAndServiceAccountSwitches(t *testing.T) {
 	p.must(p.store.DisableServiceAccount(ctx, reviewOrg, disabled, "mail-a", p.now))
 	p.editPolicy(policyID, "mail-b", appGetAndSelfDocument)
 
-	undone := p.undo("mail-a")
-	if listed(undone.Listed, domain.AccessChangePolicyEdit, "readers") != 1 {
-		t.Fatalf("the mover's policy edit is not listed once: %+v", undone.Listed)
+	p.undo("mail-a")
+	review := p.reviewed("mail-a")
+	if listed(review, domain.AccessChangePolicyEdit, "readers") != 1 {
+		t.Fatalf("the mover's policy edit is not listed once: %+v", review)
 	}
-	if listed(undone.Listed, domain.AccessChangeServiceAccountEnabled, "ci-enabled") != 1 || listed(undone.Listed, domain.AccessChangeServiceAccountDisabled, "ci-disabled") != 1 {
-		t.Fatalf("the mover's service-account switches are not listed: %+v", undone.Listed)
+	if listed(review, domain.AccessChangeServiceAccountEnabled, "ci-enabled") != 1 || listed(review, domain.AccessChangeServiceAccountDisabled, "ci-disabled") != 1 {
+		t.Fatalf("the mover's service-account switches are not listed: %+v", review)
 	}
-	if len(undone.Listed) != 3 {
-		t.Fatalf("the undo listed changes from before the cut-off or by someone else: %+v", undone.Listed)
+	if len(review) != 3 {
+		t.Fatalf("the undo listed changes from before the cut-off or by someone else: %+v", review)
 	}
 	if p.count(`SELECT count(*) FROM service_accounts WHERE id = $1 AND disabled_at IS NULL`, enabled) != 1 {
 		t.Fatal("the undo rolled back a service-account switch; it is listed, not rolled back")
@@ -75,7 +78,7 @@ func TestUndoReview_ShowsTheLastUndosListToTheAccountOnly(t *testing.T) {
 	seedOrgWithOwner(t, p.store, reviewOrg, "mail-a")
 	p.addMember(reviewOrg, "promoted", domain.OrgRoleViewer, "mail-a")
 	p.backdate("promoted", p.now.Add(-2*domain.StudioSessionTTL))
-	if review, err := p.store.UndoneStudioEmailChange(ctx, "mail-a", p.now); err != nil || review != nil {
+	if review, err := p.store.UndoneStudioEmailChange(ctx, "mail-a", p.now, firstPage); err != nil || review != nil {
 		t.Fatalf("an account with no undo has a review: %+v %v", review, err)
 	}
 
@@ -84,7 +87,7 @@ func TestUndoReview_ShowsTheLastUndosListToTheAccountOnly(t *testing.T) {
 	p.undo("mail-a")
 
 	undoneAt := p.now.Add(time.Hour)
-	review, err := p.store.UndoneStudioEmailChange(ctx, "mail-a", undoneAt.Add(time.Minute))
+	review, err := p.store.UndoneStudioEmailChange(ctx, "mail-a", undoneAt.Add(time.Minute), firstPage)
 	p.must(err)
 	if review == nil || len(review.Changes) != 1 || review.Changes[0].Subject != "promoted@example.test" || review.Changes[0].Kind != domain.AccessChangeOrgAccess {
 		t.Fatalf("the review does not list the mover's change: %+v", review)
@@ -92,10 +95,10 @@ func TestUndoReview_ShowsTheLastUndosListToTheAccountOnly(t *testing.T) {
 	if !review.RevertedAt.Equal(undoneAt) || !review.Since.Equal(p.now.Add(-domain.StudioSessionTTL)) {
 		t.Fatalf("the review names the wrong window: %+v", review)
 	}
-	if other, err := p.store.UndoneStudioEmailChange(ctx, "mail-b", undoneAt); err != nil || other != nil {
+	if other, err := p.store.UndoneStudioEmailChange(ctx, "mail-b", undoneAt, firstPage); err != nil || other != nil {
 		t.Fatalf("another account sees the review: %+v %v", other, err)
 	}
-	if late, err := p.store.UndoneStudioEmailChange(ctx, "mail-a", undoneAt.Add(domain.StudioUndoReviewTTL+time.Minute)); err != nil || late != nil {
+	if late, err := p.store.UndoneStudioEmailChange(ctx, "mail-a", undoneAt.Add(domain.StudioUndoReviewTTL+time.Minute), firstPage); err != nil || late != nil {
 		t.Fatalf("the review outlived its window: %+v %v", late, err)
 	}
 }

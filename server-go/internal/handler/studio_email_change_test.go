@@ -37,6 +37,8 @@ type memEmailChanges struct {
 	tokens auth.CredentialTokens
 	// reviews are the undo reviews the store holds, by account.
 	reviews map[string]*domain.StudioEmailUndoReview
+	// pages are the review pages asked for, in order.
+	pages []domain.UndoReviewPage
 }
 
 type memEmailChange struct {
@@ -164,9 +166,10 @@ func (m *memEmailChanges) RevertStudioEmailChange(_ context.Context, revertHash,
 	return nil, storage.ErrStudioEmailChangeInvalid
 }
 
-func (m *memEmailChanges) UndoneStudioEmailChange(_ context.Context, userID string, _ time.Time) (*domain.StudioEmailUndoReview, error) {
+func (m *memEmailChanges) UndoneStudioEmailChange(_ context.Context, userID string, _ time.Time, page domain.UndoReviewPage) (*domain.StudioEmailUndoReview, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.pages = append(m.pages, page)
 	return m.reviews[userID], nil
 }
 
