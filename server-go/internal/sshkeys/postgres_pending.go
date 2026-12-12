@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 )
 
@@ -26,11 +27,19 @@ const (
 
 func (s *PostgresStore) StorePending(ctx context.Context, record PendingRecord) error {
 	key := record.Key
-	if _, err := s.db.ExecContext(ctx, storePendingSQL, record.Hash, key.ID, key.UserID, key.Name, key.Algorithm, key.PublicKey,
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin pending ssh key: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := credgen.Hold(ctx, tx, key.UserID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, storePendingSQL, record.Hash, key.ID, key.UserID, key.Name, key.Algorithm, key.PublicKey,
 		key.Fingerprint, key.ExpiresAt, record.CreatedAt, record.ConfirmBy); err != nil {
 		return fmt.Errorf("store pending ssh key: %w", err)
 	}
-	return nil
+	return tx.Commit()
 }
 
 // BurnPending spends the user's own unspent link in one statement, so of any

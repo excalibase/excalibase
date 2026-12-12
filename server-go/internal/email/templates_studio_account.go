@@ -20,6 +20,8 @@ type StudioAccountMailData struct {
 	SecondStepRemoved bool
 	// Revoked counts what else an undo took, one "<count> <kind>" per kind it took any of.
 	Revoked []string
+	// NotRevoked names the SDK keys an undo could not revoke, empty when there are none.
+	NotRevoked string
 }
 
 var errStudioAccountMail = errors.New("studio account mail needs plain addresses and an http(s) link")
@@ -79,12 +81,12 @@ If this was not you, undo the change within {{.ExpiresHours}} hours. Undoing it 
 Google or GitHub sign-ins linked through {{.NewEmail}} are removed by the undo; ones linked before the change stay.
 `
 
-const studioEmailRevertedHTML = studioAccountHTMLOpen + `<p>Your {{.ProductName}} account is back on {{.UserEmail}}; the change to {{.NewEmail}} was undone. Every session and access key was signed out, every SSH key was revoked, and Google or GitHub sign-ins linked through {{.NewEmail}} were removed.{{if .SecondStepRemoved}} The two-step sign-in set up since the change was removed; turn it on again after you sign in.{{end}}{{if .Revoked}} Also revoked: {{range $i, $item := .Revoked}}{{if $i}}, {{end}}{{$item}}{{end}}.{{end}}</p>
+const studioEmailRevertedHTML = studioAccountHTMLOpen + `<p>Your {{.ProductName}} account is back on {{.UserEmail}}; the change to {{.NewEmail}} was undone. Every session and access key was signed out, every SSH key was revoked, and Google or GitHub sign-ins linked through {{.NewEmail}} were removed.{{if .SecondStepRemoved}} The two-step sign-in set up since the change was removed; turn it on again after you sign in.{{end}}{{if .Revoked}} Also revoked: {{range $i, $item := .Revoked}}{{if $i}}, {{end}}{{$item}}{{end}}.{{end}}{{if .NotRevoked}} {{.NotRevoked}}: revoke them on the project's SDK keys page.{{end}}</p>
 <p>Choose a new password at <a href="{{.LinkURL}}">{{.LinkURL}}</a> before you sign in again.</p>
 <p>If a two-step sign-in you do not recognise asks for a code when you sign in, contact support to have it removed.</p>
 ` + studioAccountHTMLClose
 
-const studioEmailRevertedText = `Your {{.ProductName}} account is back on {{.UserEmail}}; the change to {{.NewEmail}} was undone. Every session and access key was signed out, every SSH key was revoked, and Google or GitHub sign-ins linked through {{.NewEmail}} were removed.{{if .SecondStepRemoved}} The two-step sign-in set up since the change was removed; turn it on again after you sign in.{{end}}{{if .Revoked}} Also revoked: {{range $i, $item := .Revoked}}{{if $i}}, {{end}}{{$item}}{{end}}.{{end}}
+const studioEmailRevertedText = `Your {{.ProductName}} account is back on {{.UserEmail}}; the change to {{.NewEmail}} was undone. Every session and access key was signed out, every SSH key was revoked, and Google or GitHub sign-ins linked through {{.NewEmail}} were removed.{{if .SecondStepRemoved}} The two-step sign-in set up since the change was removed; turn it on again after you sign in.{{end}}{{if .Revoked}} Also revoked: {{range $i, $item := .Revoked}}{{if $i}}, {{end}}{{$item}}{{end}}.{{end}}{{if .NotRevoked}} {{.NotRevoked}}: revoke them on the project's SDK keys page.{{end}}
 
 Choose a new password at {{.LinkURL}} before you sign in again.
 

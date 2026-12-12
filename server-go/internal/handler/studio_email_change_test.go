@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -489,5 +490,59 @@ func TestEmailChange_RevertNamesNothingItDidNotTake(t *testing.T) {
 		if strings.Contains(last.TextBody, absent) {
 			t.Fatalf("undo notice names %q though nothing went:\n%s", absent, last.TextBody)
 		}
+	}
+}
+
+// The SDK keys the account made live in excalibase-auth, so the undo revokes
+// each there once its commit is in, and the mail names them.
+func TestEmailChange_RevertRevokesTheSDKKeysTheAccountMade(t *testing.T) {
+	f := newAccountFixture(t)
+	keys := &fakeSDKKeys{}
+	f.account.SetSDKKeys(keys)
+	_, revert := f.confirmed(t)
+	f.changes.took = domain.StudioEmailRevert{MembersRemoved: 1, SDKKeys: []domain.SDKKeyMade{
+		{ProjectID: "proj-a", OrgSlug: "acme", KeyID: 7, CreatedBy: "u"}, {ProjectID: "proj-b", OrgSlug: "acme", KeyID: 9, CreatedBy: "u"},
+	}}
+	if w := f.call(http.MethodPost, accountRevertPath, "", `{"token":"`+revert+`"}`); w.Code != http.StatusOK {
+		t.Fatalf("revert: %d %s", w.Code, w.Body.String())
+	}
+	if len(keys.revoked) != 2 || keys.revoked[0] != 7 || keys.revoked[1] != 9 || keys.calls[0] != "revoke acme/proj-a" {
+		t.Fatalf("revoked %v via %v", keys.revoked, keys.calls)
+	}
+	last := f.mail.sent[len(f.mail.sent)-1]
+	for _, want := range []string{"2 SDK keys", "1 member who joined"} {
+		if !strings.Contains(last.TextBody, want) || !strings.Contains(last.HTMLBody, want) {
+			t.Fatalf("undo notice lacks %q:\n%s", want, last.TextBody)
+		}
+	}
+	entry := f.audit.entries[len(f.audit.entries)-1]
+	for _, want := range []string{`"sdkKeysRevoked":2`, `"sdkKeysNotRevoked":0`, `"membersRemoved":1`} {
+		if !strings.Contains(entry.Details, want) {
+			t.Fatalf("audit details %q lack %s", entry.Details, want)
+		}
+	}
+}
+
+// A key the auth service would not revoke is not called revoked: the mail tells
+// the owner to revoke it, and the audit row counts it.
+func TestEmailChange_RevertNamesSDKKeysItCouldNotRevoke(t *testing.T) {
+	for name, keys := range map[string]SDKKeyManager{"auth refused": &fakeSDKKeys{revokeErr: errors.New("auth down")}, "no auth service": nil} {
+		t.Run(name, func(t *testing.T) {
+			f := newAccountFixture(t)
+			f.account.SetSDKKeys(keys)
+			_, revert := f.confirmed(t)
+			f.changes.took = domain.StudioEmailRevert{SDKKeys: []domain.SDKKeyMade{{ProjectID: "proj-a", OrgSlug: "acme", KeyID: 7, CreatedBy: "u"}}}
+			if w := f.call(http.MethodPost, accountRevertPath, "", `{"token":"`+revert+`"}`); w.Code != http.StatusOK {
+				t.Fatalf("revert: %d %s", w.Code, w.Body.String())
+			}
+			last := f.mail.sent[len(f.mail.sent)-1]
+			if strings.Contains(last.TextBody, "1 SDK key,") || strings.Contains(last.TextBody, "1 SDK key.") ||
+				!strings.Contains(last.TextBody, "1 SDK key could not be revoked") {
+				t.Fatalf("undo notice misstates the SDK key:\n%s", last.TextBody)
+			}
+			if entry := f.audit.entries[len(f.audit.entries)-1]; !strings.Contains(entry.Details, `"sdkKeysNotRevoked":1`) {
+				t.Fatalf("audit details %q", entry.Details)
+			}
+		})
 	}
 }

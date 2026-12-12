@@ -65,6 +65,9 @@ type PendingInvite struct {
 	TokenHash string    `json:"-"`
 	ExpiresAt *FlexTime `json:"expiresAt,omitempty"`
 	CreatedAt *FlexTime `json:"createdAt,omitempty"`
+	// InviterGeneration is the inviter's credential generation when the invite was accepted;
+	// an invite filed again after a failed sign-up is refused once it moved on.
+	InviterGeneration int64 `json:"-"`
 }
 
 // Org role constants

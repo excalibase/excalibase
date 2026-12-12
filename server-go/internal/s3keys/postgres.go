@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/lib/pq"
+
+	"github.com/excalibase/provisioning-poc/internal/credgen"
 )
 
 // keyLockSpace keeps the per-project key count apart from other advisory locks.
@@ -60,6 +62,9 @@ func (s *PostgresStore) Create(ctx context.Context, key *Key, maxPerProject int)
 		return fmt.Errorf("begin S3 key create: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := credgen.Hold(ctx, tx, key.CreatedBy); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1, hashtext($2))`, keyLockSpace, key.ProjectID); err != nil {
 		return fmt.Errorf("lock project S3 key count: %w", err)
 	}

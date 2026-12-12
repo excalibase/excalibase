@@ -29,26 +29,18 @@ const (
 	claimEmailRevertSQL        = `UPDATE studio_email_changes SET reverted_at = $2
 		WHERE revert_hash = $1 AND reverted_at IS NULL AND confirmed_at IS NOT NULL AND revert_expires_at > $2
 		RETURNING id, user_id, old_email, new_email, requested_at, expires_at`
-	revertUserEmailSQL = `UPDATE users SET email = $3, email_verified_at = $4, password_hash = $5, updated_at = $4
+	// The generation moves on in the statement that first locks the user row, so a credential
+	// made by a request that read the old one is refused, or lands before the revokes below run.
+	revertUserEmailSQL = `UPDATE users SET email = $3, email_verified_at = $4, password_hash = $5, updated_at = $4, credential_generation = credential_generation + 1
 		WHERE id = $1 AND lower(email) = lower($2) AND kind = 'human'`
 	// A provider account links to an existing one only by the address it holds,
 	// so every link made to the moved-to address goes with the undo.
 	unlinkMovedIdentitiesSQL = `DELETE FROM studio_identities WHERE user_id = $1 AND lower(email) = lower($2)`
-	// An SSH key opens database tunnels without a session, and any key may be the mover's.
-	revokeAccountSSHKeysSQL = `UPDATE ssh_keys SET revoked_at = $2 WHERE user_id = $1 AND revoked_at IS NULL`
 	// A second step set up since the request may be the mover's; one set up before stays the owner's.
 	dropRecentSecondStepSQL = `DELETE FROM studio_mfa WHERE user_id = $1 AND (created_at >= $2 OR enrolled_at >= $2)`
 	dropRecoveryCodesSQL    = `DELETE FROM studio_mfa_recovery_codes WHERE user_id = $1`
-	dropMFAChallengesSQL    = `DELETE FROM studio_mfa_challenges WHERE user_id = $1`
 	// Sessions end in the commit that moves the address, so no request signs in with one after it.
-	endSessionsSQL  = `DELETE FROM access_tokens WHERE user_id = $1 AND 'session' = ANY (SELECT btrim(scope) FROM unnest(string_to_array(scopes, ',')) AS scope)`
-	endAllTokensSQL = `DELETE FROM access_tokens WHERE user_id = $1`
-	// Keys and tokens the account made work without its sessions; the undo takes every one.
-	revokeMadeServiceAccountKeysSQL = `UPDATE service_account_keys SET status = 'revoked', revoked_at = $2 WHERE created_by = $1 AND status = 'active'`
-	dropMadeStorageKeysSQL          = `DELETE FROM storage_s3_keys WHERE created_by = $1`
-	dropMadeDeployTokensSQL         = `DELETE FROM site_deploy_tokens WHERE created_by = $1`
-	dropRecentPendingInvitesSQL     = `DELETE FROM pending_invites WHERE invited_by = $1 AND created_at >= $2`
-	dropRecentEmailInvitesSQL       = `DELETE FROM email_invites WHERE inviter_user_id = $1 AND created_at >= $2 AND consumed_at IS NULL`
+	endSessionsSQL = `DELETE FROM access_tokens WHERE user_id = $1 AND 'session' = ANY (SELECT btrim(scope) FROM unnest(string_to_array(scopes, ',')) AS scope)`
 )
 
 func (s *Store) CreateStudioEmailChange(ctx context.Context, change *domain.StudioEmailChange, tokenHash string) error {
@@ -136,56 +128,15 @@ func (s *Store) RevertStudioEmailChange(ctx context.Context, revertHash, passwor
 	if err := moveEmail(ctx, tx, addressMove{query: revertUserEmailSQL, userID: change.UserID, from: change.NewEmail, to: change.OldEmail}, now, passwordHash); err != nil {
 		return nil, err
 	}
-	if err := spendAccountLinks(ctx, tx, change.UserID, now); err != nil {
-		return nil, err
-	}
-	if _, err := tx.ExecContext(ctx, unlinkMovedIdentitiesSQL, change.UserID, change.NewEmail); err != nil {
-		return nil, err
-	}
 	if _, err := tx.ExecContext(ctx, dropOpenEmailChangesSQL, change.UserID); err != nil {
 		return nil, err
 	}
-	undone, err := closeWaysBackIn(ctx, tx, change, now)
-	if err != nil {
+	undone := &domain.StudioEmailRevert{Change: *change}
+	scope := revokeScope{userID: change.UserID, newEmail: change.NewEmail, since: change.RequestedAt.UTC(), now: now}
+	if err := revokeUserCredentials(ctx, tx, scope, undone); err != nil {
 		return nil, err
 	}
 	return undone, tx.Commit()
-}
-
-// closeWaysBackIn takes from the account everything that could reach it without
-// the address: tokens, every key it made, and invites and a second step set up
-// since the request.
-func closeWaysBackIn(ctx context.Context, tx *sql.Tx, change *domain.StudioEmailChange, now time.Time) (*domain.StudioEmailRevert, error) {
-	undone := &domain.StudioEmailRevert{Change: *change}
-	userID, since := change.UserID, change.RequestedAt.UTC()
-	var pending, emailed int
-	steps := []struct {
-		count *int
-		query string
-		args  []any
-	}{
-		{&undone.TokensEnded, endAllTokensSQL, []any{userID}},
-		{&undone.SSHKeysRevoked, revokeAccountSSHKeysSQL, []any{userID, now}},
-		{&undone.ServiceAccountKeysRevoked, revokeMadeServiceAccountKeysSQL, []any{userID, now}},
-		{&undone.StorageKeysRevoked, dropMadeStorageKeysSQL, []any{userID}},
-		{&undone.DeployTokensRevoked, dropMadeDeployTokensSQL, []any{userID}},
-		{&pending, dropRecentPendingInvitesSQL, []any{userID, since}},
-		{&emailed, dropRecentEmailInvitesSQL, []any{userID, since}},
-	}
-	for _, step := range steps {
-		counted, err := execCount(ctx, tx, step.query, step.args...)
-		if err != nil {
-			return nil, err
-		}
-		*step.count = counted
-	}
-	undone.InvitesDropped = pending + emailed
-	removed, err := dropRecentSecondStep(ctx, tx, userID, since)
-	if err != nil {
-		return nil, err
-	}
-	undone.SecondStepRemoved = removed
-	return undone, nil
 }
 
 func execCount(ctx context.Context, tx *sql.Tx, query string, args ...any) (int, error) {
@@ -197,16 +148,14 @@ func execCount(ctx context.Context, tx *sql.Tx, query string, args ...any) (int,
 	return int(affected), err
 }
 
-// dropRecentSecondStep removes a second step set up since the request, with its codes and open challenges.
+// dropRecentSecondStep removes a second step set up since the request, with its recovery codes.
 func dropRecentSecondStep(ctx context.Context, tx *sql.Tx, userID string, requestedAt time.Time) (bool, error) {
 	dropped, err := execCount(ctx, tx, dropRecentSecondStepSQL, userID, requestedAt.UTC())
 	if err != nil || dropped == 0 {
 		return false, err
 	}
-	for _, query := range []string{dropRecoveryCodesSQL, dropMFAChallengesSQL} {
-		if _, err := tx.ExecContext(ctx, query, userID); err != nil {
-			return false, err
-		}
+	if _, err := tx.ExecContext(ctx, dropRecoveryCodesSQL, userID); err != nil {
+		return false, err
 	}
 	return true, nil
 }

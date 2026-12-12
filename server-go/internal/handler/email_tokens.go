@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
+	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/email"
 	"github.com/excalibase/provisioning-poc/internal/middleware"
@@ -295,9 +296,7 @@ func (h *EmailTokensHandler) sendResetLink(ctx context.Context, address, ip stri
 		return
 	}
 	expires := time.Now().Add(passwordResetLifetime)
-	if _, err := h.db.ExecContext(ctx,
-		insertPasswordResetSQL,
-		user.ID, hash, expires.Format(time.RFC3339), ip); err != nil {
+	if err := h.storeReset(ctx, user, hash, expires, ip); err != nil {
 		log.Printf("ERROR: reset store token for %s: %v", user.ID, err)
 		return
 	}
@@ -320,6 +319,23 @@ func (h *EmailTokensHandler) sendResetLink(ctx context.Context, address, ip stri
 		return
 	}
 	logEmailSent("reset", user.Email, msgID, user.ID)
+}
+
+// storeReset files the link only while the account's credential generation is
+// the one the lookup read: an undo of a change of address in between refuses it.
+func (h *EmailTokensHandler) storeReset(ctx context.Context, user *domain.User, hash string, expires time.Time, ip string) error {
+	tx, err := h.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := credgen.HoldAt(ctx, tx, user.ID, user.CredentialGeneration); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, insertPasswordResetSQL, user.ID, hash, expires.Format(time.RFC3339), ip); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (h *EmailTokensHandler) ConfirmReset(w http.ResponseWriter, r *http.Request) {

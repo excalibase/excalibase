@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
@@ -26,7 +27,15 @@ func (s *Store) StudioMFA(ctx context.Context, userID string) (*domain.StudioMFA
 }
 
 func (s *Store) BeginStudioMFA(ctx context.Context, userID string) error {
-	res, err := s.db.ExecContext(ctx,
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := credgen.Hold(ctx, tx, userID); err != nil {
+		return err
+	}
+	res, err := tx.ExecContext(ctx,
 		`INSERT INTO studio_mfa (user_id) VALUES ($1)
 		 ON CONFLICT (user_id) DO UPDATE SET created_at = now() WHERE studio_mfa.enrolled_at IS NULL`, userID)
 	if err != nil {
@@ -35,7 +44,7 @@ func (s *Store) BeginStudioMFA(ctx context.Context, userID string) error {
 	if n, err := res.RowsAffected(); err != nil || n == 0 {
 		return errors.Join(storage.ErrStudioMFAEnrolled, err)
 	}
-	return nil
+	return tx.Commit()
 }
 
 func (s *Store) ConfirmStudioMFA(ctx context.Context, userID string, step int64, recoveryHashes []string, now time.Time) error {
@@ -44,6 +53,9 @@ func (s *Store) ConfirmStudioMFA(ctx context.Context, userID string, step int64,
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := credgen.Hold(ctx, tx, userID); err != nil {
+		return err
+	}
 	res, err := tx.ExecContext(ctx,
 		`UPDATE studio_mfa SET enrolled_at = $2, last_step = $3, failures = 0, locked_until = NULL
 		 WHERE user_id = $1 AND enrolled_at IS NULL`, userID, now.UTC(), step)
@@ -138,10 +150,20 @@ func (s *Store) CreateStudioMFAChallenge(ctx context.Context, tokenHash, userID 
 		`DELETE FROM studio_mfa_challenges WHERE expires_at < now() - interval '1 hour'`); err != nil {
 		return err
 	}
-	_, err := s.db.ExecContext(ctx,
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := credgen.Hold(ctx, tx, userID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO studio_mfa_challenges (token_hash, user_id, expires_at) VALUES ($1, $2, $3)`,
-		tokenHash, userID, expiresAt.UTC())
-	return err
+		tokenHash, userID, expiresAt.UTC()); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *Store) StudioMFAChallengeUser(ctx context.Context, tokenHash string, now time.Time) (string, error) {

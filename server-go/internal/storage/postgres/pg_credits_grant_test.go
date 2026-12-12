@@ -11,13 +11,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"github.com/excalibase/provisioning-poc/internal/credits"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 )
 
 func grant(t *testing.T, store *Store, userID string, trialCap int) credits.GrantResult {
 	t.Helper()
-	result, err := store.GrantCreditTrial(context.Background(), userID, trialRules(trialCap), creditsNow)
+	result, err := store.GrantCreditTrial(credgen.Unchecked(context.Background()), userID, trialRules(trialCap), creditsNow)
 	if err != nil {
 		t.Fatalf("grant %s: %v", userID, err)
 	}
@@ -31,7 +32,7 @@ func TestTrialGrantLandsOnTheFreeOrgForNinetyDays(t *testing.T) {
 	if result.Outcome != credits.OutcomeGranted || result.OrgID != orgID {
 		t.Fatalf("%+v", result)
 	}
-	account, _ := store.CreditAccount(context.Background(), orgID)
+	account, _ := store.CreditAccount(credgen.Unchecked(context.Background()), orgID)
 	if account.Balance != credits.FromDollars(300) || len(account.Lots) != 1 {
 		t.Fatalf("%+v", account)
 	}
@@ -54,7 +55,7 @@ func TestTenConcurrentGrantsForOnePersonGiveOneEntry(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if _, err := store.GrantCreditTrial(context.Background(), "bob", trialRules(40), creditsNow); err != nil {
+			if _, err := store.GrantCreditTrial(credgen.Unchecked(context.Background()), "bob", trialRules(40), creditsNow); err != nil {
 				t.Error(err)
 			}
 		}()
@@ -72,7 +73,7 @@ func TestTenConcurrentGrantsForOnePersonGiveOneEntry(t *testing.T) {
 
 func TestGrantNeedsVerifiedTermsActiveAndAFreeOrg(t *testing.T) {
 	store := testStore(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	creditPerson(t, store, "cat")
 
 	if err := store.CreateUser(ctx, userNamed("dan", "dan")); err != nil {
@@ -111,7 +112,7 @@ func TestGrantNeedsVerifiedTermsActiveAndAFreeOrg(t *testing.T) {
 
 func TestAnIdentityLinkedAfterAGrantBlocksASecondAccount(t *testing.T) {
 	store := testStore(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	creditPerson(t, store, "eve")
 	creditPerson(t, store, "fay")
 	grant(t, store, "eve", 40)
@@ -137,7 +138,7 @@ func TestAnIdentityLinkedAfterAGrantBlocksASecondAccount(t *testing.T) {
 
 func TestASubjectClaimedByAnotherPersonGivesNoGrantAndDoesNotBlockTheLink(t *testing.T) {
 	store := testStore(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	creditPerson(t, store, "gil")
 	creditPerson(t, store, "hal")
 	if err := store.LinkStudioIdentity(ctx, "github", "gh-9", "gil", "gil@x.example.com"); err != nil {
@@ -172,7 +173,7 @@ func expectOutcome(t *testing.T, store *Store, userID string, want credits.Grant
 
 func expectQueue(t *testing.T, store *Store, want ...string) {
 	t.Helper()
-	queue, err := store.CreditWaitlist(context.Background(), 10)
+	queue, err := store.CreditWaitlist(credgen.Unchecked(context.Background()), 10)
 	if err != nil || !slices.Equal(queue, want) {
 		t.Fatalf("queue %v (%v), want %v", queue, err, want)
 	}
@@ -180,7 +181,7 @@ func expectQueue(t *testing.T, store *Store, want ...string) {
 
 func TestTrialCapWaitlistsAndGrantsFirstComeWhenATrialEnds(t *testing.T) {
 	store := testStore(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	for _, id := range []string{"k1", "k2", "k3", "k4"} {
 		creditPerson(t, store, id)
 	}
@@ -204,7 +205,7 @@ func TestTrialCapWaitlistsAndGrantsFirstComeWhenATrialEnds(t *testing.T) {
 
 func TestPendingTrialUsersAreVerifiedAcceptedAndNotYetClaimed(t *testing.T) {
 	store := testStore(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	creditPerson(t, store, "p1")
 	creditPerson(t, store, "p2")
 	creditPerson(t, store, "p3")
@@ -224,7 +225,7 @@ func TestPendingTrialUsersAreVerifiedAcceptedAndNotYetClaimed(t *testing.T) {
 
 func TestANewcomerCannotJumpTheQueueWhenAPlaceOpens(t *testing.T) {
 	store := testStore(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	for _, id := range []string{"q1", "q2", "q3", "q4"} {
 		creditPerson(t, store, id)
 	}
@@ -256,7 +257,7 @@ func TestANewcomerCannotJumpTheQueueWhenAPlaceOpens(t *testing.T) {
 // Two queued people who became ineligible must not hold the places of a trial that ended.
 func TestIneligibleQueuedPeopleDoNotFreezeTheQueue(t *testing.T) {
 	store := testStore(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	for _, id := range []string{"f1", "f2", "f3", "f4", "f5"} {
 		creditPerson(t, store, id)
 	}
@@ -290,7 +291,7 @@ func TestIneligibleQueuedPeopleDoNotFreezeTheQueue(t *testing.T) {
 
 func TestAPersonFoundIneligibleLeavesTheQueue(t *testing.T) {
 	store := testStore(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	for _, id := range []string{"g1", "g2"} {
 		creditPerson(t, store, id)
 	}
@@ -310,7 +311,7 @@ func TestAPersonFoundIneligibleLeavesTheQueue(t *testing.T) {
 
 func TestADeletedAccountsAddressCannotEarnASecondGrant(t *testing.T) {
 	store := testStore(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	creditPerson(t, store, "h1")
 	grant(t, store, "h1", 40)
 	for _, statement := range []string{`DELETE FROM org_members WHERE user_id = 'h1'`, `DELETE FROM orgs WHERE id = 'org-h1'`, `DELETE FROM users WHERE id = 'h1'`} {
@@ -335,7 +336,7 @@ func TestADeletedAccountsAddressCannotEarnASecondGrant(t *testing.T) {
 // A link that starts while a grant is deciding waits for it, so its claim is never missed.
 func TestLinkingAnIdentityWaitsForARunningGrant(t *testing.T) {
 	store := testStore(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	creditPerson(t, store, "i1")
 	tx, err := store.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -370,7 +371,7 @@ func TestEveryKindOfIneligibleQueuedPersonIsPassedOver(t *testing.T) {
 		"already held": `INSERT INTO credit_grant_claims (claim_kind, claim_value, user_id, org_id) VALUES ('user', 'w2', 'w2', 'org-w2')`,
 	}
 	store := testStore(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	n := 0
 	for name, statement := range cases {
 		n++
@@ -408,7 +409,7 @@ func replaceID(statement, id string) string {
 
 func TestTheAcceptedTermsVersionIsReadBackAndEmptyForSomeoneWhoNeverAccepted(t *testing.T) {
 	store := testStore(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	if version, err := store.CreditTermsVersion(ctx, "nobody"); err != nil || version != "" {
 		t.Fatalf("never accepted: %q %v", version, err)
 	}

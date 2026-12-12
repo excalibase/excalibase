@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log"
@@ -221,17 +222,37 @@ func (h *StudioAccountHandler) RevertEmailChange(w http.ResponseWriter, r *http.
 			log.Printf("ERROR: forget the removed second step's secret for %s: %v", safeLog(change.UserID), err)
 		}
 	}
+	h.revokeSDKKeys(r.Context(), undone)
 	h.audit(r, change.UserID, auditActionEmailRevert, revertDetails(undone))
 	h.mailer.Reverted(change.UserID, undone)
 	writeJSON(w, map[string]string{statusKey: "reverted"})
 }
+
+// revokeSDKKeys revokes in excalibase-auth the SDK keys the undo took from the
+// ledger, counting each the auth service did not revoke.
+func (h *StudioAccountHandler) revokeSDKKeys(ctx context.Context, undone *domain.StudioEmailRevert) {
+	ctx = context.WithoutCancel(ctx)
+	for _, key := range undone.SDKKeys {
+		err := errNoSDKKeyService
+		if h.sdkKeys != nil {
+			err = h.sdkKeys.Revoke(ctx, key.OrgSlug, key.ProjectID, key.KeyID)
+		}
+		if err != nil {
+			undone.SDKKeysNotRevoked++
+			log.Printf("ERROR: undo of a change of address could not revoke sdk key %d of %s: %v", key.KeyID, safeLog(key.ProjectID), err)
+		}
+	}
+}
+
+var errNoSDKKeyService = errors.New("the auth service is not configured")
 
 // revertDetails names both addresses and what the undo took, for the audit row only.
 func revertDetails(undone *domain.StudioEmailRevert) string {
 	details, err := json.Marshal(map[string]any{"oldEmail": undone.Change.OldEmail, jsonNewEmail: undone.Change.NewEmail,
 		"tokensEnded": undone.TokensEnded, "sshKeysRevoked": undone.SSHKeysRevoked, "serviceAccountKeysRevoked": undone.ServiceAccountKeysRevoked,
 		"storageKeysRevoked": undone.StorageKeysRevoked, "deployTokensRevoked": undone.DeployTokensRevoked,
-		"invitesDropped": undone.InvitesDropped, "secondStepRemoved": undone.SecondStepRemoved})
+		"invitesDropped": undone.InvitesDropped, "secondStepRemoved": undone.SecondStepRemoved, "membersRemoved": undone.MembersRemoved,
+		"sdkKeysRevoked": len(undone.SDKKeys) - undone.SDKKeysNotRevoked, "sdkKeysNotRevoked": undone.SDKKeysNotRevoked})
 	if err != nil {
 		return ""
 	}
