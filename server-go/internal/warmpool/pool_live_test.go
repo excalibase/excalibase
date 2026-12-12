@@ -132,6 +132,7 @@ func newLiveWorld(t *testing.T) *liveWorld {
 	w.pool, err = NewPool(PoolConfig{
 		Leases: fence, Attacher: attacher, Steps: steps, Record: w.record, Holder: "proof", Warm: Size{CPUMilli: 20, MemBytes: 128 << 20},
 		Timeouts: Timeouts{Poll: 100 * time.Millisecond, Stop: 2 * time.Minute, Start: 5 * time.Minute, Resize: 2 * time.Minute, Ready: 2 * time.Minute},
+		Active:   func(context.Context, string) (bool, error) { return true, nil },
 	})
 	if err != nil {
 		t.Fatal(err)

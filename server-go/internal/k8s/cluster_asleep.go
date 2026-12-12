@@ -54,10 +54,11 @@ const fenceEveryInstance = "*"
 // hibernated (a paused or cold project) or asleep in the warm pool. An asleep
 // cluster reports no ready instance while its phase stays healthy; it is not unhealthy.
 func ClusterAsleep(cluster *unstructured.Unstructured) bool {
-	return clusterHibernated(cluster) || ClusterWarmFenced(cluster)
+	return ClusterHibernated(cluster) || ClusterWarmFenced(cluster)
 }
 
-func clusterHibernated(cluster *unstructured.Unstructured) bool {
+// ClusterHibernated reports whether CNPG hibernation is on: the cluster has no pod.
+func ClusterHibernated(cluster *unstructured.Unstructured) bool {
 	return cluster.GetAnnotations()["cnpg.io/hibernation"] == "on"
 }
 

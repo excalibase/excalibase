@@ -197,6 +197,11 @@ type poolWorld struct {
 	record   *memRecorder
 	pool     *Pool
 	woken    []string
+	// paused makes Active answer that the owner paused the project.
+	paused bool
+	// activeAsked counts Active's calls; activeUnleased those made without the lease.
+	activeAsked, activeUnleased int
+	activeErr                   error
 }
 
 func newPoolWorld(t *testing.T, steps *fakeSteps) *poolWorld {
@@ -213,6 +218,13 @@ func newPoolWorld(t *testing.T, steps *fakeSteps) *poolWorld {
 		AfterWake: func(_ context.Context, db Database) error {
 			w.woken = append(w.woken, db.ProjectID)
 			return nil
+		},
+		Active: func(context.Context, string) (bool, error) {
+			w.activeAsked++
+			if w.leases.taken == w.leases.released {
+				w.activeUnleased++
+			}
+			return !w.paused, w.activeErr
 		},
 	})
 	if err != nil {
@@ -472,7 +484,8 @@ func TestPoolRefusesABadDatabase(t *testing.T) {
 func TestNewPoolNeedsItsParts(t *testing.T) {
 	steps := warmSteps()
 	good := PoolConfig{Leases: &fakeLeases{}, Attacher: &fakeAttacher{steps: steps}, Steps: steps, Record: &memRecorder{}, Holder: "h", Warm: warmSize,
-		Timeouts: Timeouts{Poll: 1, Stop: 1, Start: 1, Resize: 1, Ready: 1}}
+		Timeouts: Timeouts{Poll: 1, Stop: 1, Start: 1, Resize: 1, Ready: 1},
+		Active:   func(context.Context, string) (bool, error) { return true, nil }}
 	if _, err := NewPool(good); err != nil {
 		t.Fatal(err)
 	}
@@ -481,6 +494,7 @@ func TestNewPoolNeedsItsParts(t *testing.T) {
 		"holder":  func(c *PoolConfig) { c.Holder = "" },
 		"warm":    func(c *PoolConfig) { c.Warm = Size{} },
 		"timeout": func(c *PoolConfig) { c.Timeouts.Ready = 0 },
+		"active":  func(c *PoolConfig) { c.Active = nil },
 	}
 	for name, mutate := range breaks {
 		cfg := good

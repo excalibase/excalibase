@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 	"time"
 
@@ -75,6 +76,8 @@ type WALArchiveMonitor struct {
 	listTimeout time.Duration
 	// firstSeen ages a condition whose own time cannot be read.
 	firstSeen map[string]time.Time
+	// paused names the namespaces of projects their owner paused; nil reads none.
+	paused func(ctx context.Context) (map[string]bool, error)
 }
 
 func NewWALArchiveMonitor(clusters ClusterLister, namespaces ClusterNamespaces, alerts *AlertingService, after time.Duration, now func() time.Time) *WALArchiveMonitor {
@@ -92,6 +95,13 @@ func (m *WALArchiveMonitor) SetNotifier(notifier AlertNotifier) {
 func describeMonitorFailure(_ string, failing time.Duration, cause error) string {
 	return fmt.Sprintf("The WAL archive check cannot read the database clusters (%v) and has not for %s, so a database that cannot archive would go unnoticed. Check provisioning's access to the clusters resource in the project namespaces",
 		cause, failing)
+}
+
+// SetPausedNamespaces names the namespaces of paused projects. A hibernated
+// database asleep in the warm pool there is quiet, the same as an always-on
+// paused cluster; one asleep in an active project still reports (EXC-994).
+func (m *WALArchiveMonitor) SetPausedNamespaces(paused func(ctx context.Context) (map[string]bool, error)) {
+	m.paused = paused
 }
 
 // Sample checks once. A namespace that cannot be read raises and resolves
@@ -125,7 +135,7 @@ func (m *WALArchiveMonitor) Sample(ctx context.Context) {
 		m.self.track(ctx, now, nil, []string{walMonitorProject})
 	}
 	failing := map[string]bool{}
-	for _, failure := range k8s.ArchivingFailures(clusters) {
+	for _, failure := range k8s.ArchivingFailures(m.withoutOwnerPaused(ctx, clusters)) {
 		metric := walArchiveMetricPrefix + failure.Namespace + "/" + failure.Cluster
 		failing[metric] = true
 		since := m.since(metric, failure, now)
@@ -214,5 +224,55 @@ func ActiveProjectIDs(store storage.InstanceStore) func(context.Context) (map[st
 			}
 		}
 		return active, nil
+	}
+}
+
+// ProjectActive reports whether one project's stored status is ACTIVE; a
+// project not found is not. The warm pool asks it under the disk's lease, so a
+// pause recorded after its pass listed the project still wins (EXC-994).
+func ProjectActive(store storage.InstanceStore) func(context.Context, string) (bool, error) {
+	return func(_ context.Context, projectID string) (bool, error) {
+		inst, err := store.FindByProjectID(projectID)
+		if err != nil {
+			return false, fmt.Errorf(readProjectFailed, projectID, err)
+		}
+		return inst != nil && inst.Status == string(domain.StatusActive), nil
+	}
+}
+
+// withoutOwnerPaused leaves out the hibernated pool databases of paused projects.
+// The paused list is read only when such a database is there; a list that
+// cannot be read leaves every cluster in, so nothing is hidden.
+func (m *WALArchiveMonitor) withoutOwnerPaused(ctx context.Context, clusters []*unstructured.Unstructured) []*unstructured.Unstructured {
+	pooledCold := func(cluster *unstructured.Unstructured) bool {
+		return cluster != nil && k8s.ClusterHibernated(cluster) && k8s.ClusterWarmFenced(cluster)
+	}
+	if m.paused == nil || !slices.ContainsFunc(clusters, pooledCold) {
+		return clusters
+	}
+	paused, err := m.paused(ctx)
+	if err != nil {
+		log.Printf("ERROR: wal archive monitor: list paused projects: %v", err)
+		return clusters
+	}
+	return slices.DeleteFunc(slices.Clone(clusters), func(cluster *unstructured.Unstructured) bool {
+		return pooledCold(cluster) && paused[cluster.GetNamespace()]
+	})
+}
+
+// PausedNamespaces lists the namespaces of projects their owner paused or is pausing.
+func PausedNamespaces(store storage.InstanceStore) func(context.Context) (map[string]bool, error) {
+	return func(context.Context) (map[string]bool, error) {
+		instances, err := store.FindAll()
+		if err != nil {
+			return nil, fmt.Errorf("list projects: %w", err)
+		}
+		paused := map[string]bool{}
+		for _, inst := range instances {
+			if inst.Status == string(domain.StatusPausing) || inst.Status == string(domain.StatusPaused) {
+				paused[inst.Namespace] = true
+			}
+		}
+		return paused, nil
 	}
 }

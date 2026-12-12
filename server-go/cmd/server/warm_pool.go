@@ -135,6 +135,7 @@ func buildPool(store warmPoolStore, kube k8s.KubeClient, pods warmpool.PodAPI, w
 		Leases: fence, Attacher: attacher, Steps: steps,
 		Record: warmpool.NewAuditRecorder(store, metrics.WarmPool{}, time.Now),
 		Holder: holder, Warm: warmPodSize, Timeouts: warmPoolTimeouts,
+		Active: service.ProjectActive(store),
 	})
 }
 

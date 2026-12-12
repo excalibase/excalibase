@@ -81,6 +81,10 @@ type PoolConfig struct {
 	Warm     Size
 	Timeouts Timeouts
 	Now      func() time.Time
+	// Active reports whether the project's stored status is still ACTIVE. A warm
+	// asks it under the disk's lease: a pause records PAUSING before it takes
+	// that lease, so a database its owner paused is never warmed.
+	Active func(ctx context.Context, projectID string) (bool, error)
 	// AfterWake runs whenever a database serves again after its watchers were
 	// stopped: once a wake is done, and when a sleep fails after stopping them.
 	// The control plane restarts the watchers there (part C). Optional: without
@@ -101,6 +105,8 @@ func NewPool(cfg PoolConfig) (*Pool, error) {
 		return nil, errors.New("warmpool: a pool needs leases, an attacher, steps and a recorder")
 	case cfg.Holder == "":
 		return nil, errors.New("warmpool: a pool needs a lease holder name")
+	case cfg.Active == nil:
+		return nil, errors.New("warmpool: a pool needs the projects' status")
 	case cfg.Warm.CPUMilli <= 0 || cfg.Warm.MemBytes <= 0:
 		return nil, errors.New("warmpool: a pool needs a warm size")
 	case cfg.Timeouts.Poll <= 0 || cfg.Timeouts.Stop <= 0 || cfg.Timeouts.Start <= 0 || cfg.Timeouts.Resize <= 0 || cfg.Timeouts.Ready <= 0:
@@ -206,6 +212,13 @@ func (p *Pool) undoBackupSuspend(ctx context.Context, db Database, cause error) 
 }
 
 func (p *Pool) warm(ctx context.Context, db Database, lease Lease) error {
+	active, err := p.cfg.Active(ctx, db.ProjectID)
+	if err != nil {
+		return fmt.Errorf("read the status of project %s: %w", db.ProjectID, err)
+	}
+	if !active {
+		return fmt.Errorf("%w: project %s is not active, its owner paused or is deleting it", ErrNotPoolDatabase, db.ProjectID)
+	}
 	state, err := p.cfg.Steps.Cluster(ctx, db.Namespace, db.Cluster)
 	if err != nil {
 		return err
