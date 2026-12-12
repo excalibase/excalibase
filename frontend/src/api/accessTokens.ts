@@ -17,6 +17,8 @@ export interface AccessToken {
   createdAt?: string;
   expiresAt?: string | null;
   lastUsed?: string;
+  // The custom policy that narrows this key for life (EXC-981); absent for a key that follows its owner.
+  policyId?: string;
 }
 
 export interface CreatedAccessToken {
@@ -29,6 +31,7 @@ export interface CreatedAccessToken {
   scopes: string;
   projectId?: string;
   expiresAt?: string | null;
+  policyId?: string;
 }
 
 // What the page lets a person ask for. A token acts with its owner's own
@@ -40,6 +43,8 @@ export interface CreateAccessTokenInput {
   access: TokenAccess;
   expiresIn: string;
   projectId: string;
+  // A custom policy of one org; empty for a key that follows its owner.
+  policyId?: string;
 }
 
 const TOKENS_PATH = '/auth/tokens';
@@ -71,6 +76,7 @@ export function useCreateAccessToken() {
         expiresIn: input.expiresIn,
       };
       if (input.projectId) body.projectId = input.projectId;
+      if (input.policyId) body.policyId = input.policyId;
       return (await api.post<CreatedAccessToken>(TOKENS_PATH, body)).data;
     },
     onSuccess: () => client.invalidateQueries({ queryKey: TOKENS_KEY }),

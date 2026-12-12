@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { KeyRound, Loader2 } from 'lucide-react';
+import { Button } from '../components/Button';
 import { ConfirmModal } from '../components/ui/ConfirmModal';
 import { CreateKeyForm } from '../components/accesskeys/CreateKeyForm';
 import { KeyTable } from '../components/accesskeys/KeyTable';
@@ -8,6 +9,7 @@ import { NewKeyNotice } from '../components/accesskeys/NewKeyNotice';
 import { RotateKeyDialog } from '../components/accesskeys/RotateKeyDialog';
 import { useFeatureEnabled } from '../hooks/useDeploymentMode';
 import { useInstances } from '../hooks/useProvisioning';
+import { useKeyPolicies } from '../api/keyPolicies';
 import { AccessTokensPage } from './AccessTokensPage';
 import { useAccessTokens, useRevokeAccessToken, type AccessToken } from '../api/accessTokens';
 import {
@@ -17,6 +19,7 @@ import {
 function AccessKeysView() {
   const tokens = useAccessTokens();
   const projects = useInstances();
+  const keyPolicies = useKeyPolicies();
   const revokeKey = useRevokeAccessToken();
   const rotateKey = useRotateAccessKey();
   const nameRef = useRef<HTMLInputElement>(null);
@@ -26,6 +29,8 @@ function AccessKeysView() {
   const [rotating, setRotating] = useState<AccessToken | null>(null);
 
   const projectName = (id: string) => projects.data?.find((p) => p.projectId === id)?.projectName || id;
+
+  const policyName = (id: string) => keyPolicies.options.find((option) => option.id === id)?.name;
 
   const closeNotice = () => {
     setIssued(null);
@@ -79,12 +84,17 @@ function AccessKeysView() {
       <CreateKeyForm nameRef={nameRef} onCreated={setIssued} onError={setError} />
 
       {tokens.isLoading && <Loader2 className="w-5 h-5 animate-spin text-text-secondary" aria-label="Loading keys" />}
-      {tokens.isError && <p className="text-sm text-red-400">{keyErrorText(tokens.error, 'Could not load your keys')}</p>}
+      {tokens.isError && (
+        <div role="alert" className="flex flex-wrap items-center gap-3 text-sm text-red-400">
+          <span>{keyErrorText(tokens.error, 'Could not load your keys')}</span>
+          <Button type="button" variant="secondary" onClick={() => { void tokens.refetch(); }}>Try again</Button>
+        </div>
+      )}
       {tokens.data && (
         <p className="text-sm text-text-secondary">You hold {activeKeyCount(tokens.data)} of {MAX_ACTIVE_KEYS} active access keys.</p>
       )}
       {tokens.data?.length === 0 && <p className="text-sm text-text-secondary">No access keys yet.</p>}
-      {!!tokens.data?.length && <KeyTable tokens={tokens.data} projectName={projectName} onRotate={setRotating} onRevoke={setRevoking} />}
+      {!!tokens.data?.length && <KeyTable tokens={tokens.data} projectName={projectName} policyName={policyName} onRotate={setRotating} onRevoke={setRevoking} />}
 
       <RotateKeyDialog token={rotating} loading={rotateKey.isPending} onClose={() => setRotating(null)}
         onConfirm={(grace) => { void confirmRotate(grace); }} />
