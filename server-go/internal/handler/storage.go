@@ -119,6 +119,24 @@ func (h *StorageHandler) Routes(r chi.Router) {
 // would otherwise reject anonymous access.
 func (h *StorageHandler) PublicRoutes(r chi.Router) {
 	r.Get("/storage/v1/object/public/{projectId}/{bucket}/*", h.PublicGetObject)
+	r.Get("/projects/{projectId}/buckets/{bucketId}/*", h.PublicOriginGetObject)
+}
+
+// PublicOriginGetObject is the public origin (STORAGE_PUBLIC_URL): public links are that origin plus the store key
+// projects/<project>/buckets/<bucketID>/<key>. It serves only objects of public buckets and answers 404 to everything
+// else, a private bucket's files included, so a known store key reads nothing it should not.
+func (h *StorageHandler) PublicOriginGetObject(w http.ResponseWriter, r *http.Request) {
+	key := strings.TrimPrefix(chi.URLParam(r, "*"), "/")
+	target, err := h.svc.PublicOriginURL(r.Context(), chi.URLParam(r, "projectId"), chi.URLParam(r, "bucketId"), key)
+	if errors.Is(err, storagesvc.ErrObjectNotFound) {
+		httpError(w, "not found", http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		storageError(w, "public origin object", err)
+		return
+	}
+	http.Redirect(w, r, target, http.StatusFound)
 }
 
 func (h *StorageHandler) ListBuckets(w http.ResponseWriter, r *http.Request) {

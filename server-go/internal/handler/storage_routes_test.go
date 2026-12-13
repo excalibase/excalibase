@@ -2,6 +2,7 @@ package handler
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -232,5 +233,40 @@ func TestStorageRoutes_BucketAccessRules(t *testing.T) {
 	r.ServeHTTP(rec, bad)
 	if rec.Code != http.StatusBadRequest {
 		t.Errorf("bad json: %d", rec.Code)
+	}
+}
+
+func TestStorageRoutes_PublicOrigin_ServesOnlyPublicBucketObjects(t *testing.T) {
+	r, store := newStorageRouter(t)
+	ctx := context.Background()
+	for _, b := range []*storagesvc.Bucket{
+		{ID: "pub-id", ProjectID: "proj-s", Name: "pub", Public: true, Status: storagesvc.BucketStatusActive},
+		{ID: "priv-id", ProjectID: "proj-s", Name: "priv", Status: storagesvc.BucketStatusActive},
+	} {
+		if err := store.CreateBucket(ctx, b); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.CreateObject(ctx, &storagesvc.Object{BucketID: b.ID, Key: "logo.png", MimeType: "image/png"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	get := func(path string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		return w
+	}
+	if w := get("/projects/proj-s/buckets/pub-id/logo.png"); w.Code != http.StatusFound || w.Header().Get("Location") == "" {
+		t.Fatalf("a public bucket's object is served: %d", w.Code)
+	}
+	private := get("/projects/proj-s/buckets/priv-id/logo.png")
+	unknown := get("/projects/proj-s/buckets/ghost-id/logo.png")
+	missing := get("/projects/proj-s/buckets/pub-id/ghost.png")
+	for name, w := range map[string]*httptest.ResponseRecorder{"private": private, "unknown bucket": unknown, "unknown key": missing} {
+		if w.Code != http.StatusNotFound || w.Header().Get("Location") != "" {
+			t.Errorf("%s: want 404 and no redirect, got %d", name, w.Code)
+		}
+	}
+	if private.Body.String() != unknown.Body.String() {
+		t.Errorf("a private object must be indistinguishable from an unknown one: %q vs %q", private.Body.String(), unknown.Body.String())
 	}
 }

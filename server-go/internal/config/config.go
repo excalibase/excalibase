@@ -132,6 +132,8 @@ type AppConfig struct {
 	AcceptableUseURL string
 	EmailProductName string
 	EmailReplyTo     string
+	// StoragePublicURL is the origin of public-bucket links. It must be the platform's own address (it serves public
+	// buckets only); an origin that reads the store bucket directly would serve private files by key.
 	StoragePublicURL string
 	// S3PublicURL is where S3 clients reach the S3 gateway (EXC-630), e.g.
 	// https://s3.example.com; Studio shows it with every key.
