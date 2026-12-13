@@ -28,6 +28,9 @@ const (
 	diskReadStartTimeout = 5 * time.Minute
 )
 
+// diskReadCleanupWait bounds waiting for the reader pod to go; the Job's deadline and TTL cover what is late. A var for tests.
+var diskReadCleanupWait = 3 * time.Minute
+
 // heldDiskIdleWait is how long the app's own pods are waited for to let go of the claim; a var for tests.
 var heldDiskIdleWait = 2 * time.Minute
 
@@ -61,21 +64,21 @@ func (c *Client) StreamAppDiskExec(ctx context.Context, namespace, appID string,
 		&corev1.SecurityContext{RunAsUser: &root, Capabilities: &corev1.Capabilities{
 			Drop: []corev1.Capability{"ALL"}, Add: []corev1.Capability{"DAC_READ_SEARCH"},
 		}})
-	return c.execInDiskJob(ctx, namespace, job, opts.Timeout, cmd, dst)
+	return c.execInDiskJob(ctx, namespace, job, cmd, dst)
 }
 
-func (c *Client) execInDiskJob(ctx context.Context, namespace string, job *batchv1.Job, timeout time.Duration, cmd []string, dst io.Writer) (err error) {
+func (c *Client) execInDiskJob(ctx context.Context, namespace string, job *batchv1.Job, cmd []string, dst io.Writer) (err error) {
 	if problems := validation.IsDNS1123Label(job.Name); len(problems) > 0 {
 		return fmt.Errorf("%w: cannot name the job %q: %s", ErrAppDiskJob, job.Name, strings.Join(problems, "; "))
 	}
-	if err := c.deleteDiskJob(ctx, namespace, job.Name, timeout); err != nil {
+	if err := c.deleteDiskJob(ctx, namespace, job.Name, diskReadCleanupWait); err != nil {
 		return err
 	}
 	if _, err := c.clientset.BatchV1().Jobs(namespace).Create(ctx, job, metav1.CreateOptions{}); err != nil {
 		return fmt.Errorf("start %s: %w", job.Name, err)
 	}
 	defer func() {
-		if cleanErr := c.deleteDiskJob(context.WithoutCancel(ctx), namespace, job.Name, timeout); cleanErr != nil {
+		if cleanErr := c.deleteDiskJob(context.WithoutCancel(ctx), namespace, job.Name, diskReadCleanupWait); cleanErr != nil {
 			err = errors.Join(err, cleanErr)
 		}
 	}()

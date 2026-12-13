@@ -6,6 +6,7 @@ import (
 	"compress/gzip"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -14,6 +15,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/features"
+	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
@@ -180,16 +182,15 @@ func TestAnAppWhoseVolumeWasNeverMadeIsRecordedAsHavingNoDisk(t *testing.T) {
 	}
 }
 
-// The same disk whose existence cannot be read is a failed backup, not "no disk": a blip never reads as nothing to keep.
-func TestAVolumeThatCannotBeFoundOutAboutFailsTheBackup(t *testing.T) {
+// A disk whose existence cannot be read is not "no disk" and not a final failure: the step fails and the removal retries.
+func TestAVolumeThatCannotBeFoundOutAboutStopsTheStepWithNoFailedRecord(t *testing.T) {
 	f := newAppDiskFixture(t, true, appWithDisk(heldTestApp))
 	f.k8s.existsErr = errors.New("api server down")
-	if err := f.writer.Write(context.Background(), heldTestInstance(domain.ModeK8s)); err != nil {
-		t.Fatal(err)
+	if err := f.writer.Write(context.Background(), heldTestInstance(domain.ModeK8s)); err == nil || !strings.Contains(err.Error(), "api server down") {
+		t.Fatalf("the step fails: %v", err)
 	}
-	record := f.records.only(t)
-	if record.status != "FAILED" || !strings.Contains(record.reason, "api server down") || record.start.Type != HeldBackupTypeAppDisk {
-		t.Fatalf("%+v", record)
+	if len(f.records.records) != 0 || f.k8s.streamed != 0 {
+		t.Fatalf("nothing is recorded as final: %d records", len(f.records.records))
 	}
 }
 
@@ -210,15 +211,45 @@ func TestEveryAppOfTheProjectIsHeldItsOwnWay(t *testing.T) {
 	}
 }
 
-func TestADiskThatCannotBeReadIsRecordedFailedAndNoObjectIsStored(t *testing.T) {
-	f := newAppDiskFixture(t, true, appWithDisk(heldTestApp))
-	f.k8s.err = errors.New("tar exited 1: permission denied")
-	if err := f.writer.Write(context.Background(), heldTestInstance(domain.ModeK8s)); err != nil {
-		t.Fatalf("a failed disk does not stop the removal: %v", err)
+// The app's data has no other copy, so what may pass is retried by the removal (its step fails, no final record) and
+// only what cannot is recorded FAILED, with the removal going on. Each transient case has its definitive pair below.
+func TestATransientFailureFailsTheStepAndLeavesNoFailedRecord(t *testing.T) {
+	for name, cause := range map[string]error{
+		"claim still held":  k8s.ErrAppDiskBusy,
+		"pod or exec":       fmt.Errorf("%w: read the disk: connection reset", k8s.ErrAppDiskJob),
+		"deadline":          context.DeadlineExceeded,
+		"wrapped by docker": fmt.Errorf("%w: copy the disk: %w", k8s.ErrAppDiskJob, errors.New("engine gone")),
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newAppDiskFixture(t, true, appWithDisk(heldTestApp))
+			f.k8s.err = cause
+			err := f.writer.Write(context.Background(), heldTestInstance(domain.ModeK8s))
+			if err == nil || !errors.Is(err, errHeldTransient) {
+				t.Fatalf("the step fails so the removal retries: %v", err)
+			}
+			if record := f.records.only(t); record.status != "RUNNING" || f.uploader.key != "" {
+				t.Fatalf("no final record, no object: %+v", record)
+			}
+		})
 	}
-	record := f.records.only(t)
-	if record.status != "FAILED" || !strings.Contains(record.reason, "permission denied") || f.uploader.key != "" {
-		t.Fatalf("%+v, stored %q", record, f.uploader.key)
+}
+
+func TestADefiniteFailureIsRecordedFailedAndTheRemovalGoesOn(t *testing.T) {
+	for name, cause := range map[string]error{
+		"unreadable files": errors.New("tar exited 1: permission denied"),
+		"over the cap":     fmt.Errorf("%w: copy the disk: %w", k8s.ErrAppDiskJob, errHeldBackupTooBig),
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newAppDiskFixture(t, true, appWithDisk(heldTestApp))
+			f.k8s.err = cause
+			if err := f.writer.Write(context.Background(), heldTestInstance(domain.ModeK8s)); err != nil {
+				t.Fatalf("a final failure does not stop the removal: %v", err)
+			}
+			record := f.records.only(t)
+			if record.status != "FAILED" || f.uploader.key != "" {
+				t.Fatalf("%+v, stored %q", record, f.uploader.key)
+			}
+		})
 	}
 }
 
@@ -257,14 +288,26 @@ func TestADiskOverTheSizeCapFailsAndOneAtTheCapCompletes(t *testing.T) {
 	}
 }
 
-func TestAStoreThatRefusesTheObjectFailsTheBackup(t *testing.T) {
+func TestAStoreThatRefusesTheObjectFailsTheStepForARetry(t *testing.T) {
 	f := newAppDiskFixture(t, true, appWithDisk(heldTestApp))
 	f.uploader.failAfter = 10
-	if err := f.writer.Write(context.Background(), heldTestInstance(domain.ModeK8s)); err != nil {
-		t.Fatal(err)
+	err := f.writer.Write(context.Background(), heldTestInstance(domain.ModeK8s))
+	if !errors.Is(err, errHeldTransient) || !strings.Contains(err.Error(), "bucket went away") {
+		t.Fatalf("%v", err)
 	}
-	if record := f.records.only(t); record.status != "FAILED" || !strings.Contains(record.reason, "bucket went away") {
-		t.Fatalf("%+v", record)
+	if record := f.records.only(t); record.status != "RUNNING" {
+		t.Fatalf("not final: %+v", record)
+	}
+}
+
+func TestAStoreThatCannotBeOpenedFailsTheStepForARetry(t *testing.T) {
+	f := newAppDiskFixture(t, true, appWithDisk(heldTestApp))
+	f.writer.open = func(context.Context, *domain.S3Credentials) (ObjectUploader, error) { return nil, errors.New("dns") }
+	if err := f.writer.Write(context.Background(), heldTestInstance(domain.ModeK8s)); !errors.Is(err, errHeldTransient) {
+		t.Fatalf("%v", err)
+	}
+	if f.records.only(t).status != "RUNNING" {
+		t.Fatal("not final")
 	}
 }
 
@@ -373,5 +416,16 @@ func TestOneAppsFailureDoesNotStopTheOthers(t *testing.T) {
 	}
 	if len(f.records.records) != 1 || f.k8s.streamed != 1 {
 		t.Fatalf("app-b is held: %d records, %d reads", len(f.records.records), f.k8s.streamed)
+	}
+}
+
+func TestAStoreThatRefusesTheObjectAfterTheWholeDiskWasSentFailsTheStepForARetry(t *testing.T) {
+	f := newAppDiskFixture(t, true, appWithDisk(heldTestApp))
+	f.uploader.failAtEnd = errors.New("commit refused")
+	if err := f.writer.Write(context.Background(), heldTestInstance(domain.ModeK8s)); !errors.Is(err, errHeldTransient) {
+		t.Fatalf("%v", err)
+	}
+	if f.records.only(t).status != "RUNNING" {
+		t.Fatal("not final")
 	}
 }

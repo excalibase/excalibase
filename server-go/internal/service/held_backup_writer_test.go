@@ -133,6 +133,8 @@ type fakeUploader struct {
 	bucket, key string
 	body        []byte
 	failAfter   int
+	// failAtEnd reads the whole body and then refuses the object, as a store that fails its final commit.
+	failAtEnd error
 }
 
 func (f *fakeUploader) Upload(_ context.Context, bucket, key string, body io.Reader) (int64, error) {
@@ -143,6 +145,9 @@ func (f *fakeUploader) Upload(_ context.Context, bucket, key string, body io.Rea
 	data, err := io.ReadAll(body)
 	if err != nil {
 		return 0, err
+	}
+	if f.failAtEnd != nil {
+		return 0, f.failAtEnd
 	}
 	f.bucket, f.key, f.body = bucket, key, data
 	return int64(len(data)), nil

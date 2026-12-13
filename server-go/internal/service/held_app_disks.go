@@ -11,6 +11,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/features"
+	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
@@ -25,7 +26,7 @@ const (
 	HeldBackupTypeAppNoDisk  = "app_no_disk"
 	heldAppDiskExtension     = ".tar.gz"
 	heldNoBackupStoreReason  = "no platform backup store is configured"
-	heldNoDiskStreamerReason = "no way to read an app disk on this host"
+	heldNoDiskStreamerReason = "no way to read an app disk is wired for this deployment mode"
 )
 
 // AppDiskStreamer reads an app's disk where it lives.
@@ -103,6 +104,9 @@ func (w *HeldAppDiskWriter) holdApp(ctx context.Context, inst *domain.DatabaseIn
 	if probeErr == nil && !hasDisk {
 		return w.recordNoDisk(ctx, inst, containerID, app)
 	}
+	if probeErr != nil {
+		return probeErr
+	}
 	creds, ok := w.storage.BackupStorage()
 	start, err := w.begin(ctx, inst, containerID, app, creds)
 	if errors.Is(err, storage.ErrHeldBackupServiceGone) {
@@ -112,8 +116,6 @@ func (w *HeldAppDiskWriter) holdApp(ctx context.Context, inst *domain.DatabaseIn
 		return err
 	}
 	switch {
-	case probeErr != nil:
-		err = probeErr
 	case !ok || creds == nil || creds.Bucket == "":
 		err = errors.New(heldNoBackupStoreReason)
 	case streamer == nil:
@@ -174,6 +176,12 @@ func heldAppDiskKey(containerID, appID, id string) string {
 
 func (w *HeldAppDiskWriter) streamAndRecord(ctx context.Context, inst *domain.DatabaseInstance, app *apphost.App, streamer AppDiskStreamer, creds *domain.S3Credentials, start storage.HeldServiceBackupStart) error {
 	size, err := w.upload(ctx, inst, app, streamer, creds, start)
+	if errors.Is(err, errHeldTransient) {
+		// The app's data has no other copy: a failure that may pass is retried by the removal, never recorded as final.
+		// The retry's settle step marks this RUNNING record FAILED.
+		log.Printf("held backup %s of app %s of %s will be retried: %v", start.ID, app.ID, inst.ProjectID, err)
+		return err
+	}
 	if err != nil {
 		return w.failRecord(ctx, inst, app, start, err)
 	}
@@ -191,7 +199,7 @@ func (w *HeldAppDiskWriter) upload(ctx context.Context, inst *domain.DatabaseIns
 	defer cancel()
 	uploader, err := w.open(ctx, creds)
 	if err != nil {
-		return 0, fmt.Errorf("open the backup store for a held backup: %w", err)
+		return 0, fmt.Errorf("%w: open the backup store for a held backup: %w", errHeldTransient, err)
 	}
 	reader, writer := io.Pipe()
 	produced := make(chan error, 1)
@@ -201,11 +209,46 @@ func (w *HeldAppDiskWriter) upload(ctx context.Context, inst *domain.DatabaseIns
 		produced <- err
 	}()
 	size, uploadErr := uploader.Upload(ctx, creds.Bucket, start.Location[len("s3://"+creds.Bucket+"/"):], reader)
-	reader.CloseWithError(uploadErr)
-	if err := <-produced; err != nil {
-		return 0, fmt.Errorf("read the disk of app %s: %w", app.ID, err)
+	if uploadErr != nil {
+		// The reader's own failure is told apart from the store's by this mark on the error the producer's writes get.
+		reader.CloseWithError(&heldUploadError{uploadErr})
+	} else {
+		reader.Close()
 	}
-	return size, uploadErr
+	return size, classifyAppDiskRead(<-produced, uploadErr, app.ID)
+}
+
+// errHeldTransient marks a failure that may pass: the removal retries the step instead of recording a final failure.
+var errHeldTransient = errors.New("a failure that may pass")
+
+// heldUploadError is what the producer's writes fail with once the store has refused the object.
+type heldUploadError struct{ err error }
+
+func (e *heldUploadError) Error() string { return e.err.Error() }
+func (e *heldUploadError) Unwrap() error { return e.err }
+
+// classifyAppDiskRead says how a disk's read and upload ended. A failed upload, a busy claim, a pod or exec that failed
+// and a deadline are transient; the size cap and a tar that is not whole are final.
+func classifyAppDiskRead(readErr, uploadErr error, appID string) error {
+	var refused *heldUploadError
+	switch {
+	case errors.As(readErr, &refused):
+		return fmt.Errorf("%w: store the disk of app %s: %w", errHeldTransient, appID, refused.err)
+	case errors.Is(readErr, errHeldBackupTooBig):
+		return fmt.Errorf("read the disk of app %s: %w", appID, errHeldBackupTooBig)
+	case isTransientDiskRead(readErr):
+		return fmt.Errorf("%w: read the disk of app %s: %w", errHeldTransient, appID, readErr)
+	case readErr != nil:
+		return fmt.Errorf("read the disk of app %s: %w", appID, readErr)
+	case uploadErr != nil:
+		return fmt.Errorf("%w: store the disk of app %s: %w", errHeldTransient, appID, uploadErr)
+	}
+	return nil
+}
+
+func isTransientDiskRead(err error) bool {
+	return errors.Is(err, k8s.ErrAppDiskBusy) || errors.Is(err, k8s.ErrAppDiskJob) ||
+		errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)
 }
 
 func (w *HeldAppDiskWriter) produce(ctx context.Context, inst *domain.DatabaseInstance, app *apphost.App, streamer AppDiskStreamer, dst io.Writer) error {

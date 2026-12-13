@@ -184,3 +184,23 @@ func TestAppDiskExists(t *testing.T) {
 		t.Fatalf("a claim that cannot be read is an error, never 'no disk': %v %v", ok, err)
 	}
 }
+
+// A reader pod that lingers is waited for a few minutes, never for the disk read's own two hours.
+func TestStreamAppDiskExec_TheCleanupWaitIsShortWhateverTheReadsTimeout(t *testing.T) {
+	prior := diskReadCleanupWait
+	diskReadCleanupWait = 50 * time.Millisecond
+	t.Cleanup(func() { diskReadCleanupWait = prior })
+	c, clientset := newLifecycleFakeClient()
+	app := diskApp()
+	deployedApp(t, c, app)
+	jobPodsRunAs(clientset, corev1.PodRunning)
+	clientset.PrependReactor("delete", "jobs", func(k8stesting.Action) (bool, runtime.Object, error) { return true, nil, nil })
+	recordExec(c, "x", nil)
+	long := testDiskJobs
+	long.Timeout = 2 * time.Hour
+	started := time.Now()
+	err := c.StreamAppDiskExec(context.Background(), testNamespace, app.ID, *app.Disk, long, []string{"sh"}, io.Discard)
+	if err == nil || time.Since(started) > 30*time.Second {
+		t.Fatalf("the lingering pod is reported after the short wait: %v after %s", err, time.Since(started))
+	}
+}

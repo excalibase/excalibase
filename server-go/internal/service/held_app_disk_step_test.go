@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/features"
 )
 
 type orderedAppStopper struct {
@@ -73,6 +74,7 @@ func appDiskStep(t *testing.T, svc *ProvisioningService) deletionStep {
 
 func TestTheAppsAreStoppedBeforeTheirDisksAreRead(t *testing.T) {
 	svc, _, _ := setupDeletionTest(t)
+	svc.SetFeatures(features.NewStatic(features.HeldBackupWriter))
 	events := []string{}
 	svc.SetProjectWorkloadStopper(orderedAppStopper{events: &events})
 	svc.SetHeldAppDiskWriter(orderedWriter{&events})
@@ -87,6 +89,7 @@ func TestTheAppsAreStoppedBeforeTheirDisksAreRead(t *testing.T) {
 // The control of the test above: only the stop differs, and with it failing the disks are not read.
 func TestAStopThatFailsFailsTheStepAndNoDiskIsRead(t *testing.T) {
 	svc, _, _ := setupDeletionTest(t)
+	svc.SetFeatures(features.NewStatic(features.HeldBackupWriter))
 	events := []string{}
 	svc.SetProjectWorkloadStopper(orderedAppStopper{events: &events, err: errors.New("cannot stop")})
 	svc.SetHeldAppDiskWriter(orderedWriter{&events})
@@ -94,6 +97,20 @@ func TestAStopThatFailsFailsTheStepAndNoDiskIsRead(t *testing.T) {
 		t.Fatal("a disk with a writer on it is not read")
 	}
 	if strings.Join(events, ",") != "stop" {
+		t.Fatalf("events %v", events)
+	}
+}
+
+// The control of the two tests above: only the flag differs, and with it off the apps are not stopped early and no disk is read.
+func TestWithTheFlagOffTheStepStopsNothingAndReadsNothing(t *testing.T) {
+	svc, _, _ := setupDeletionTest(t)
+	events := []string{}
+	svc.SetProjectWorkloadStopper(orderedAppStopper{events: &events})
+	svc.SetHeldAppDiskWriter(orderedWriter{&events})
+	if err := appDiskStep(t, svc).run(context.Background(), &domain.DatabaseInstance{ProjectID: testDeletingProj}); err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 0 {
 		t.Fatalf("events %v", events)
 	}
 }
