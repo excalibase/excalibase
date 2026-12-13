@@ -13,6 +13,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/handler"
 	"github.com/excalibase/provisioning-poc/internal/planbudget"
+	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
@@ -268,6 +269,24 @@ func (matrixHeldBackups) ListRetainedServiceBackups(context.Context, string) ([]
 
 func (matrixHeldBackups) GetRetainedServiceBackup(context.Context, string, string) (*storage.RetainedServiceBackup, error) {
 	return nil, storage.ErrRetainedBackupNotFound
+}
+
+// matrixHeldActions restores and downloads nothing: the matrix tests who may reach the routes, not what they do.
+type matrixHeldActions struct{}
+
+func (matrixHeldActions) Restore(context.Context, service.HeldRestoreRequest) (*service.HeldRestoreStarted, error) {
+	return nil, storage.ErrRetainedBackupNotFound
+}
+
+func (matrixHeldActions) DownloadLink(context.Context, service.HeldDownloadRequest) (*service.HeldDownloadLink, error) {
+	return nil, storage.ErrRetainedBackupNotFound
+}
+
+// matrixRetainedBackups is the held-backups handler with its restore and download routes mounted.
+func matrixRetainedBackups(members *fakePlatform) *handler.RetainedBackupsHandler {
+	held := handler.NewRetainedBackupsHandler(matrixHeldBackups{}, members)
+	held.SetActions(matrixHeldActions{})
+	return held
 }
 
 func matrixPlanBudgetHandler(members *fakePlatform) *handler.PlanBudgetHandler {

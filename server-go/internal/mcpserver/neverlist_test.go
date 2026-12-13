@@ -21,6 +21,10 @@ var offeredTools = []string{
 	"get_advisors", "get_request_metrics", "get_slow_queries", "set_bucket_access", "set_function_secret", "set_permission", "set_shared_variable", "set_site_variable", "set_realtime", "test_api_request", "test_auth_flow", "track_db_function", "update_app", "verify_app_domain",
 }
 
+// heldBackupToolNames are the only tools whose names say backup or restore (EXC-944): they list what an org holds and load
+// it into a NEW database, never over an existing one, and no tool hands out a download link.
+var heldBackupToolNames = map[string]bool{"list_held_backups": true, "restore_held_backup": true}
+
 // allowedRoutes is every route a tool may call. Anything else is refused by
 // TestNoToolLeavesItsAllowedRoutes, so a new call is a visible decision.
 // test_api_request also calls the project's own data API, as anon (a
@@ -40,6 +44,9 @@ var allowedRoutes = []*regexp.Regexp{
 	regexp.MustCompile(`^GET /api/projects$`),
 	regexp.MustCompile(`^GET /api/projects/prj-[a-z2-7]{12}/services$`),
 	regexp.MustCompile(`^POST /api/projects/prj-[a-z2-7]{12}/databases$`),
+	// Held backups of an org's removed databases (EXC-944), behind projectcontainers: list them and restore one into a NEW database. The download link is never a tool.
+	regexp.MustCompile(`^GET /api/orgs/[^/]+/retained-backups$`),
+	regexp.MustCompile(`^POST /api/orgs/[^/]+/retained-backups/[^/]+/restore$`),
 	// How many copies a database runs, behind dbha; removing copies needs the caller's consent in the tool (EXC-952).
 	regexp.MustCompile(`^PUT /api/provision/[^/]+/copies$`),
 	regexp.MustCompile(`^PUT /api/provision/[^/]+/serverless$`),
@@ -172,6 +179,21 @@ var allowedRoutes = []*regexp.Regexp{
 // orgIAMRoute is the one part of /api/orgs a tool may reach (EXC-980): an organization's policies and service
 // accounts. It must still match allowedRoutes, which name no members route.
 var orgIAMRoute = regexp.MustCompile(`^[A-Z]+ /api/orgs/[^/]+/iam/(policies|service-accounts)/`)
+
+// heldBackupRoute is the one backup route a tool may reach (EXC-944, decided by the owner's brief against ADR 0037's rule): list what an
+// org holds, and load one into a NEW database. No download link, no overwrite, no purge, no in-place restore.
+var heldBackupRoute = regexp.MustCompile(`^(GET /api/orgs/[^/]+/retained-backups|POST /api/orgs/[^/]+/retained-backups/[^/]+/restore)$`)
+
+func TestNoToolMayReachAHeldBackupsDownloadOrAnyOtherBackupRoute(t *testing.T) {
+	for _, call := range []string{
+		"POST /api/orgs/o/retained-backups/hb-1/download-link", "GET /api/orgs/o/retained-backups/hb-1", "DELETE /api/orgs/o/retained-backups/hb-1",
+		"POST /api/provision/p/backup/restore", "POST /api/provision/p/backup/restore/in-place",
+	} {
+		if matchesAny(allowedRoutes, call) {
+			t.Errorf("%s is an allowed MCP route", call)
+		}
+	}
+}
 
 func TestNoToolMayReachAnOrganizationsMembersOrAttachments(t *testing.T) {
 	for _, call := range []string{
@@ -318,7 +340,7 @@ func TestEveryCatalogueEntryIsPinned(t *testing.T) {
 		listed[name] = true
 	}
 	for _, entry := range catalogue() {
-		if forbidden.MatchString(entry.name) {
+		if forbidden.MatchString(entry.name) && !heldBackupToolNames[entry.name] {
 			t.Errorf("%s names a capability MCP must never offer", entry.name)
 		}
 		if entry.feature == "" {
@@ -361,7 +383,7 @@ func TestToolCatalogueIsExactlyTheCodingSurface(t *testing.T) {
 	}
 	forbidden := regexp.MustCompile(`project_(create|delete)|create_project|delete_project|member|role_grant|tier|sso|sign_in|backup|restore|purge|credential|rotate|token|pause|resume`)
 	for _, name := range got {
-		if forbidden.MatchString(name) {
+		if forbidden.MatchString(name) && !heldBackupToolNames[name] {
 			t.Errorf("%s names a capability MCP must never offer", name)
 		}
 	}
@@ -388,7 +410,7 @@ func TestNoToolLeavesItsAllowedRoutes(t *testing.T) {
 	for _, tc := range routeCases() {
 		for _, call := range tc.expect {
 			for _, never := range neverReached {
-				if never.MatchString(call) && !orgIAMRoute.MatchString(call) {
+				if never.MatchString(call) && !orgIAMRoute.MatchString(call) && !heldBackupRoute.MatchString(call) {
 					t.Errorf("%s calls %s, which MCP must never reach", tc.tool, call)
 				}
 			}

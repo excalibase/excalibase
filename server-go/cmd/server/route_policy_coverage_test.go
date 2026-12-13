@@ -287,7 +287,7 @@ func policyDeps(t *testing.T, instances *fakestore.Instances, platform *fakePlat
 	deps.provHandler = matrixProvisioningHandler(instances, platform)
 	deps.creditsHandler = matrixCreditsHandler(platform)
 	deps.planBudgetHandler = matrixPlanBudgetHandler(platform)
-	deps.retainedBackups = handler.NewRetainedBackupsHandler(matrixHeldBackups{}, platform)
+	deps.retainedBackups = matrixRetainedBackups(platform)
 	withPlatformContainers(deps, platform)
 	deps.authHandler = handler.NewAuthHandler(users, tokens)
 	deps.svcAcctHandler = handler.NewServiceAccountHandler(users, tokens, nil)

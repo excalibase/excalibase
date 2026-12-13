@@ -137,6 +137,8 @@ DELETE	/api/orgs/{orgId}/projects/{projectId}/members/{userId}	iam:ManageProject
 PATCH	/api/orgs/{orgId}/projects/{projectId}/members/{userId}	iam:ManageProjectMembers	admin
 GET	/api/orgs/{orgId}/retained-backups	backup:ListRetained	admin
 GET	/api/orgs/{orgId}/retained-backups/{backupId}	backup:ListRetained	admin
+POST	/api/orgs/{orgId}/retained-backups/{backupId}/download-link	backup:DownloadRetained	admin
+POST	/api/orgs/{orgId}/retained-backups/{backupId}/restore	backup:RestoreRetained	admin
 POST	/api/orgs/{orgId}/transfer-ownership	org:TransferOwnership	owner
 GET	/api/parameter-groups/	platform:ReadOperations	platform:view_any
 POST	/api/parameter-groups/	platform:ManageSetup	platform:manage_setup

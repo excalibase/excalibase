@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 
@@ -65,4 +66,27 @@ func (c *ContainerDumpStreamer) StreamDump(ctx context.Context, inst *domain.Dat
 		return fmt.Errorf("database %s records no container", inst.ProjectID)
 	}
 	return c.streamer.StreamExec(ctx, inst.Namespace, cmd, dst)
+}
+
+// LoadDump runs a command in the database's primary pod with src on its stdin and its stdout in dst.
+func (p *PodDumpStreamer) LoadDump(ctx context.Context, inst *domain.DatabaseInstance, cmd []string, src io.Reader, dst io.Writer) error {
+	pod, container, err := p.dumpHome(ctx, inst)
+	if err != nil {
+		return err
+	}
+	return p.client.StreamExecInPod(ctx, inst.Namespace, pod, container, cmd, src, dst)
+}
+
+var errContainerTakesNoInput = errors.New("the container streamer cannot feed a command's stdin")
+
+// LoadDump runs a command in the database's container with src on its stdin and its stdout in dst.
+func (c *ContainerDumpStreamer) LoadDump(ctx context.Context, inst *domain.DatabaseInstance, cmd []string, src io.Reader, dst io.Writer) error {
+	if inst.Namespace == "" {
+		return fmt.Errorf("database %s records no container", inst.ProjectID)
+	}
+	withInput, ok := c.streamer.(ContainerInputStreamer)
+	if !ok {
+		return errContainerTakesNoInput
+	}
+	return withInput.StreamExecInput(ctx, inst.Namespace, cmd, src, dst)
 }
