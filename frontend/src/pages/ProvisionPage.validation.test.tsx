@@ -1,5 +1,5 @@
 import { describe, test, expect, beforeEach, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
@@ -19,9 +19,10 @@ vi.mock('react-router-dom', async () => {
 const CATALOG = { documentDbRef: 'v0.117-0', majors: [{ major: '16', available: true, documentDb: true }] };
 const ACME: Org = { id: 'org-1', name: 'Acme', slug: 'acme', tier: 'FREE', ownerId: 'u1' };
 
-function renderPage(orgs: Org[]) {
+function renderPage(orgs: Org[], deploymentMode: 'cloud' | 'selfhosted' = 'cloud') {
   vi.mocked(listMyOrgs).mockResolvedValue(orgs);
   vi.mocked(api.get).mockImplementation((url: string) => {
+    if (url === '/config') return Promise.resolve({ data: { deploymentMode } } as never);
     if (url === '/postgres/catalog') return Promise.resolve({ data: CATALOG } as never);
     if (url === '/tiers') return Promise.resolve({ data: [] } as never);
     return Promise.reject(new Error(`unexpected GET ${url}`));
@@ -95,13 +96,21 @@ describe('ProvisionPage — no organization yet', () => {
     renderPage([]);
     const notice = await screen.findByTestId('provision-no-orgs');
     expect(notice).toHaveTextContent(/organization/i);
-    expect(screen.getByRole('link', { name: /create an organization/i })).toHaveAttribute('href', '/orgs?new=1');
+    expect(await screen.findByRole('link', { name: /create an organization/i })).toHaveAttribute('href', '/orgs?new=1');
+  });
+
+  test('on a self-hosted install it says to ask the admin for an invite, with no create link', async () => {
+    renderPage([], 'selfhosted');
+    const notice = await screen.findByTestId('provision-no-orgs');
+    await waitFor(() => expect(notice).toHaveTextContent(/ask your admin to invite you/i));
+    expect(screen.queryByRole('link', { name: /create an organization/i })).not.toBeInTheDocument();
   });
 
   test('pressing create says the organization is required, with the same link', async () => {
     const user = userEvent.setup();
     renderPage([]);
     await screen.findByTestId('provision-no-orgs');
+    await screen.findByRole('link', { name: /create an organization/i });
     await user.type(screen.getByLabelText('Project Name'), 'shop');
     await user.click(screen.getByTestId('engine-NONE'));
     await user.click(screen.getByTestId('provision-submit'));
@@ -110,5 +119,17 @@ describe('ProvisionPage — no organization yet', () => {
     expect(error).toHaveTextContent(/organization is required/i);
     expect(error.querySelector('a')).toHaveAttribute('href', '/orgs?new=1');
     expect(api.post).not.toHaveBeenCalled();
+  });
+
+  test('on a self-hosted install pressing create says to ask the admin, with no link', async () => {
+    const user = userEvent.setup();
+    renderPage([], 'selfhosted');
+    await waitFor(() => expect(screen.getByTestId('provision-no-orgs')).toHaveTextContent(/ask your admin/i));
+    await user.type(screen.getByLabelText('Project Name'), 'shop');
+    await user.click(screen.getByTestId('engine-NONE'));
+    await user.click(screen.getByTestId('provision-submit'));
+    const error = screen.getByTestId('org-error');
+    expect(error).toHaveTextContent(/ask your admin to invite you/i);
+    expect(error.querySelector('a')).toBeNull();
   });
 });

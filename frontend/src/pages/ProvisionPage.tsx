@@ -10,7 +10,7 @@ import { usePostgresCatalog, findMajor, type PostgresMajor } from '../api/postgr
 import { PostgresVersionPicker } from '../components/PostgresVersionPicker';
 import { MySQLVersionPicker } from '../components/MySQLVersionPicker';
 import { useMySQLCatalog } from '../api/mysqlCatalog';
-import { useFeatureEnabled, useMySQLOffered, useServerlessOffered, useSingleHost } from '../hooks/useDeploymentMode';
+import { useFeatureEnabled, useMySQLOffered, useOrgLifecycle, useServerlessOffered, useSingleHost } from '../hooks/useDeploymentMode';
 import type { DatabaseSettings } from '../types';
 import { DOCUMENTDB_LABEL } from '../utils/engine';
 import { serverErrorMessage } from '../utils/serverError';
@@ -50,6 +50,17 @@ const ENGINES: readonly { engine: Engine; icon: string; label: string; desc: str
 // 100 characters once trimmed.
 const PROJECT_NAME_MAX = 100;
 const CREATE_ORG_PATH = '/orgs?new=1';
+
+// What a person with no organization does next: create one where that is offered, else wait for an invite.
+function NoOrgNextStep({ canCreate }: { readonly canCreate: boolean }) {
+  if (!canCreate) return <>Ask your admin to invite you to the organization of this install, then come back here.</>;
+  return <><Link to={CREATE_ORG_PATH} className={linkClass}>Create an organization</Link>, then come back here.</>;
+}
+
+function NoOrgRequired({ canCreate }: { readonly canCreate: boolean }) {
+  if (!canCreate) return <>An organization is required. Ask your admin to invite you to one.</>;
+  return <>An organization is required. <Link to={CREATE_ORG_PATH} className={linkClass}>Create an organization</Link> first.</>;
+}
 
 interface FormFields {
   projectName: string;
@@ -224,6 +235,8 @@ export function ProvisionPage() {
   const isPending = provision.isPending;
   const error = provision.error;
   const noOrgs = orgsLoaded && orgs.length === 0;
+  // Where organizations cannot be created, a person with none waits for an invite.
+  const { offered: canCreateOrg } = useOrgLifecycle();
   const fieldErrors = attempted
     ? validateFields({ projectName, orgId, postgresVersion: chosenVersion, needsVersion: !withoutDatabase, engineLabel: isMySQL ? 'MySQL' : 'PostgreSQL' })
     : {};
@@ -322,7 +335,7 @@ export function ProvisionPage() {
                   <p className="block text-sm font-medium text-text-primary mb-1.5">Organization</p>
                   <p className="text-sm text-text-secondary">
                     Every project belongs to an organization, and you are not in one yet.{' '}
-                    <Link to={CREATE_ORG_PATH} className={linkClass}>Create an organization</Link>, then come back here.
+                    <NoOrgNextStep canCreate={canCreateOrg} />
                   </p>
                 </div>
               ) : (
@@ -343,9 +356,7 @@ export function ProvisionPage() {
               )}
               {fieldErrors.orgId && (
                 <p data-testid="org-error" className={fieldErrorClass}>
-                  {noOrgs ? (
-                    <>An organization is required. <Link to={CREATE_ORG_PATH} className={linkClass}>Create an organization</Link> first.</>
-                  ) : fieldErrors.orgId}
+                  {noOrgs ? <NoOrgRequired canCreate={canCreateOrg} /> : fieldErrors.orgId}
                 </p>
               )}
               {orgsError && (

@@ -33,10 +33,10 @@ const accessOf = (role: string) => ({ actions: Object.fromEntries(ALL_ACTIONS.ma
 // The signed-in person's role, as the server's answer would reflect it.
 const roleOfSignedIn = () => members.find((m) => m.userId === useAuthStore.getState().user?.id)?.role ?? 'developer';
 
-function mockReads(features: Record<string, boolean> = {}) {
+function mockReads(features: Record<string, boolean> = {}, deploymentMode: 'cloud' | 'selfhosted' = 'cloud') {
   vi.mocked(api.get).mockImplementation((url: string) => {
     const bodies: Record<string, unknown> = {
-      '/config': { deploymentMode: 'cloud', features },
+      '/config': { deploymentMode, features },
       '/orgs/o1': org,
       '/orgs/o1/my-access': accessOf(roleOfSignedIn()),
       '/orgs/o1/members': members,
@@ -113,6 +113,17 @@ describe('OrgDetailPage', () => {
     expect(screen.queryByTestId('invite-link-notice')).not.toBeInTheDocument();
   });
 
+  // The server files a pending invite for every address and never looks an account up, so the form must not promise
+  // that an existing account is added at once.
+  test('the invite help says the person joins by accepting, not that an account is added at once', async () => {
+    const u = userEvent.setup();
+    await openMembers(u);
+    await u.click(screen.getByRole('button', { name: /invite/i }));
+    const help = await screen.findByText(/joins when they accept the invite/i);
+    expect(help).toHaveTextContent(/verified address/i);
+    expect(screen.queryByText(/added at once/i)).not.toBeInTheDocument();
+  });
+
   test('a refused invite is reported', async () => {
     const u = userEvent.setup();
     vi.mocked(api.post).mockRejectedValue({ response: { data: { error: 'failed to create invite' } } });
@@ -179,6 +190,25 @@ describe('OrgDetailPage', () => {
 
     await u.click(screen.getByRole('button', { name: /delete/i }));
     expect(await screen.findByTestId('orgs-list')).toBeInTheDocument();
+  });
+
+  // A self-hosted install has one permanent organization: its delete answers 405, so the button is not offered.
+  test('on a self-hosted install the owner is not offered Delete Organization', async () => {
+    const u = userEvent.setup();
+    mockReads({}, 'selfhosted');
+    renderPage();
+    await u.click(await screen.findByRole('button', { name: /settings/i }));
+    await screen.findByTestId('org-plan');
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/config'));
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(screen.queryByRole('button', { name: /delete organization/i })).not.toBeInTheDocument();
+  });
+
+  test('on a cloud install the owner is offered Delete Organization', async () => {
+    const u = userEvent.setup();
+    renderPage();
+    await u.click(await screen.findByRole('button', { name: /settings/i }));
+    expect(await screen.findByRole('button', { name: /delete organization/i })).toBeInTheDocument();
   });
 
   test('a platform admin changes the plan', async () => {

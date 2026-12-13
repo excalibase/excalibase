@@ -39,9 +39,9 @@ async function settle() {
   });
 }
 
-interface Setup { readonly orgs?: unknown[]; readonly credits?: object; readonly features?: Record<string, boolean>; readonly path?: string; readonly adminHost?: string; readonly orgsFail?: boolean; readonly orgsHang?: boolean; readonly noSupport?: boolean }
+interface Setup { readonly orgs?: unknown[]; readonly credits?: object; readonly features?: Record<string, boolean>; readonly path?: string; readonly adminHost?: string; readonly orgsFail?: boolean; readonly orgsHang?: boolean; readonly noSupport?: boolean; readonly selfHosted?: boolean }
 
-function renderShell(role = 'user', { orgs = ORGS, credits, features = {}, path = '/', adminHost, orgsFail, orgsHang, noSupport }: Setup = {}) {
+function renderShell(role = 'user', { orgs = ORGS, credits, features = {}, path = '/', adminHost, orgsFail, orgsHang, noSupport, selfHosted }: Setup = {}) {
   answers.length = 0;
   useAuthStore.setState({ user: { id: 'u1', username: 'dev', email: 'dev@example.test', role }, isAuthenticated: true });
   vi.mocked(api.get).mockImplementation((url: string) => {
@@ -51,7 +51,7 @@ function renderShell(role = 'user', { orgs = ORGS, credits, features = {}, path 
       answer = orgsFail ? Promise.reject(new Error('orgs down')) : Promise.resolve({ data: orgs });
     } else if (url === '/provision') answer = Promise.resolve({ data: PROJECTS });
     else if (url === '/orgs/org-1/credits/') answer = credits ? Promise.resolve({ data: credits }) : Promise.reject(new Error('credits down'));
-    else answer = Promise.resolve({ data: { deploymentMode: 'cloud', adminHost, supportEmail: noSupport ? undefined : 'help@example.test', features: { studio_v2: true, ...features } } });
+    else answer = Promise.resolve({ data: { deploymentMode: selfHosted ? 'selfhosted' : 'cloud', adminHost, supportEmail: noSupport ? undefined : 'help@example.test', features: { studio_v2: true, ...features } } });
     answers.push(answer);
     return answer as never;
   });
@@ -283,6 +283,29 @@ describe('StudioShell', () => {
     expect(await screen.findByTestId('where')).toHaveTextContent('/account/tokens');
     await settle();
     expect(screen.queryByRole('heading', { name: /join or create an organization/i })).not.toBeInTheDocument();
+  });
+
+  // A self-hosted install has the one organization it was set up with (creating another answers 405): a person
+  // with none is told to ask for an invite, and nothing offers to create one.
+  test('on a self-hosted install a person with no organization is told to ask for an invite', async () => {
+    renderShell('user', { orgs: [], selfHosted: true });
+    expect(await screen.findByRole('heading', { name: /ask your admin for an invite/i })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /create an organization/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /no organization/i })).not.toBeInTheDocument();
+    expect(screen.getByText(/no organization · ask your admin for an invite/i)).toBeInTheDocument();
+  });
+
+  test('on a self-hosted install the org menu has no create link', async () => {
+    renderShell('user', { selfHosted: true });
+    await userEvent.click(await screen.findByRole('button', { name: /organization: /i }));
+    expect(await screen.findByRole('link', { name: /all organizations/i })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /create organization/i })).not.toBeInTheDocument();
+  });
+
+  test('on a cloud install the org menu has the create link', async () => {
+    renderShell('user');
+    await userEvent.click(await screen.findByRole('button', { name: /organization: /i }));
+    expect(await screen.findByRole('link', { name: /create organization/i })).toHaveAttribute('href', '/orgs?new=1');
   });
 
   test('the org switcher of a person with no organization links to create one', async () => {

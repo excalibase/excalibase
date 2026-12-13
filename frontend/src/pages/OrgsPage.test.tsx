@@ -5,8 +5,15 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Link, MemoryRouter } from 'react-router-dom';
 import { OrgsPage } from './OrgsPage';
 import { listMyOrgs, createOrg } from '../api/orgs';
+import { api } from '../api/client';
 
 vi.mock('../api/orgs', () => ({ listMyOrgs: vi.fn(), createOrg: vi.fn() }));
+vi.mock('../api/client', () => ({ api: { get: vi.fn() } }));
+
+// A cloud install lets people create organizations; a self-hosted one has the one it was set up with.
+function serveConfig(deploymentMode: 'cloud' | 'selfhosted') {
+  vi.mocked(api.get).mockResolvedValue({ data: { deploymentMode } } as never);
+}
 
 const navigate = vi.fn();
 vi.mock('react-router-dom', async () => {
@@ -26,7 +33,24 @@ function renderAt(path: string) {
 }
 
 describe('OrgsPage — create', () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    serveConfig('cloud');
+  });
+
+  test('on a self-hosted install there is no way to create an organization, even by link', async () => {
+    serveConfig('selfhosted');
+    renderAt('/orgs?new=1');
+    expect(await screen.findByTestId('orgs-single-org')).toHaveTextContent(/ask its admin for an invite/i);
+    expect(screen.queryByRole('button', { name: /new organization/i })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Name')).not.toBeInTheDocument();
+  });
+
+  test('on a cloud install the new organization button is there', async () => {
+    renderAt('/orgs');
+    expect(await screen.findByRole('button', { name: /new organization/i })).toBeInTheDocument();
+    expect(screen.queryByTestId('orgs-single-org')).not.toBeInTheDocument();
+  });
 
   // The create-project form links here when the user has no organization.
   test('?new=1 opens the create form', async () => {
