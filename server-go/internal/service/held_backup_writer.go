@@ -29,8 +29,9 @@ const (
 	DefaultHeldBackupMaxBytes int64 = 20 << 30
 	heldBackupTimeout               = 2 * time.Hour
 	heldMarkBytes                   = 32
-	// heldDumpScript prints the mark ($1) only after pg_dump exits 0. Its values arrive as arguments, never as script text.
-	heldDumpScript = `mark=$1; shift; pg_dump "$@" && printf '%s' "$mark"`
+	// heldDumpBody prints the mark only after pg_dump exits 0. The mark and the dump arguments are set before it
+	// (heldShellCommand), each as one quoted word.
+	heldDumpBody = `pg_dump "$@" && printf '%s' "$mark"`
 )
 
 var (
@@ -195,7 +196,7 @@ func (w *HeldBackupWriter) upload(ctx context.Context, inst *domain.DatabaseInst
 // heldDumpCommand dumps the whole database, end users included: the platform keeps it to restore, it is never a download.
 // The exec transport alone cannot prove the end: a dropped exec connection reads as success in client-go.
 func heldDumpCommand(database, mark string) []string {
-	return []string{"sh", "-c", heldDumpScript, "sh", mark, "-U", defaultPostgresSuperuser, "-d", database, "--format=custom"}
+	return heldShellCommand("sh", "", mark, nil, []string{"-U", defaultPostgresSuperuser, "-d", database, "--format=custom"}, heldDumpBody)
 }
 
 // heldDumpSink passes the dump on under the size cap and holds back the last len(mark) bytes, which must be the

@@ -42,8 +42,9 @@ func TestAHeldBackupOfADocumentDBDatabaseIsOnePhysicalCopyOfTheServer(t *testing
 
 func requirePhysicalCopyCommand(t *testing.T, cmd []string) {
 	t.Helper()
+	words := heldScriptWords(t, cmd)
 	for _, option := range []string{"-Ft", "-z", "-Xfetch", "-D-", "-w"} {
-		if !slices.Contains(cmd, option) {
+		if !slices.Contains(words, option) {
 			t.Fatalf("pg_basebackup runs with %s: %q", option, cmd)
 		}
 	}
@@ -117,7 +118,7 @@ func TestADocumentDBCopyKeepsTheScriptConstantAndTakesNoNameFromTheDatabase(t *t
 		}
 	}
 	first, second := f.k8s.commands[0], f.k8s.commands[1]
-	if first[2] != second[2] || strings.Contains(strings.Join(first, " "), "rm -rf") || heldShellMark(first) == heldShellMark(second) {
+	if strings.ReplaceAll(first[2], heldShellMark(first), "M") != strings.ReplaceAll(second[2], heldShellMark(second), "M") || strings.Contains(strings.Join(first, " "), "rm -rf") || heldShellMark(first) == heldShellMark(second) {
 		t.Fatalf("a constant script with a fresh mark and no database name: %q %q", first, second)
 	}
 }
@@ -129,7 +130,8 @@ func runHeldBaseBackupScript(t *testing.T, exitCode string) (string, error) {
 	if err := os.WriteFile(filepath.Join(bin, "pg_basebackup"), []byte(fake), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command("sh", "-c", heldBaseBackupScript, "sh", "MARK", "-Ft")
+	argv := heldShellCommand("sh", "", "MARK", nil, []string{"-Ft"}, heldBaseBackupBody)
+	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"))
 	out, err := cmd.Output()
 	return string(out), err

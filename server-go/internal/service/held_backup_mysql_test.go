@@ -37,7 +37,7 @@ func TestAHeldBackupOfAMySQLDatabaseIsOneGzippedMysqldump(t *testing.T) {
 	if record.start.Type != HeldBackupTypeMySQLDump || record.start.Location != "s3://"+heldTestBucket+"/"+wantKey {
 		t.Fatalf("the record names a mysqldump object: %+v", record.start)
 	}
-	cmd := f.k8s.commands[0]
+	cmd := heldScriptWords(t, f.k8s.commands[0])
 	for _, option := range []string{"--single-transaction", "--routines", "--events", "--triggers", "--hex-blob", "--set-gtid-purged=OFF",
 		"--defaults-extra-file=" + provisioner.MOCOAdminDefaultsFile} {
 		if !slices.Contains(cmd, option) {
@@ -47,8 +47,9 @@ func TestAHeldBackupOfAMySQLDatabaseIsOneGzippedMysqldump(t *testing.T) {
 	if !slices.Equal(cmd[len(cmd)-2:], []string{"--", "appdb"}) || slices.Contains(cmd, "--databases") {
 		t.Fatalf("one database, named after the end of the options, restorable under any name: %q", cmd)
 	}
-	if !strings.Contains(cmd[2], "pipefail") || !strings.Contains(cmd[2], "gzip") {
-		t.Fatalf("a failed mysqldump fails the pipe into gzip: %q", cmd[2])
+	script := f.k8s.commands[0][2]
+	if !strings.Contains(script, "pipefail") || !strings.Contains(script, "gzip") {
+		t.Fatalf("a failed mysqldump fails the pipe into gzip: %q", script)
 	}
 }
 
@@ -57,7 +58,7 @@ func TestAHeldMySQLDumpOnASingleHostLogsInAsRootOverTheSocket(t *testing.T) {
 	if err := f.writer.Write(context.Background(), heldMySQLInstance(domain.ModeDocker)); err != nil {
 		t.Fatal(err)
 	}
-	cmd := f.docker.commands[0]
+	cmd := heldScriptWords(t, f.docker.commands[0])
 	if !slices.Contains(cmd, "--socket="+provisioner.MySQLSocket) || !slices.Contains(cmd, "-uroot") ||
 		slices.ContainsFunc(cmd, func(arg string) bool { return strings.HasPrefix(arg, "--defaults-extra-file") }) {
 		t.Fatalf("root over the socket, no login file: %q", cmd)
@@ -92,10 +93,12 @@ func TestAMySQLDumpCommandKeepsTheScriptConstant(t *testing.T) {
 		}
 	}
 	first, second := f.k8s.commands[0], f.k8s.commands[1]
-	if first[2] != second[2] || strings.Contains(first[2], "rm -rf") || heldShellMark(first) == heldShellMark(second) {
+	if strings.ReplaceAll(first[2], heldShellMark(first), "M") != strings.ReplaceAll(second[2], heldShellMark(second), "M") ||
+		heldShellMark(first) == "" || heldShellMark(first) == heldShellMark(second) {
 		t.Fatalf("a constant script with a fresh mark: %q %q", first, second)
 	}
-	if first[len(first)-1] != inst.DatabaseName || first[len(first)-2] != "--" {
+	words := heldScriptWords(t, first)
+	if words[len(words)-1] != inst.DatabaseName || words[len(words)-2] != "--" {
 		t.Fatalf("the name is one argument after the options end: %q", first)
 	}
 }
@@ -128,11 +131,34 @@ func TestAPodDumpRunsInTheMOCOPrimaryForMySQLAndThePostgresPrimaryOtherwise(t *t
 	}
 	pgInst := heldTestInstance(domain.ModeK8s)
 	pgInst.Infra = domain.NewInfraNames(heldTestDatabase)
+	pods.CRDs[pgInst.Namespace+"/"+pgInst.Infra.PostgresCluster()] = postgresClusterReporting(pgInst, "")
+	if err := streamer.StreamDump(context.Background(), pgInst, []string{"x"}, io.Discard); err == nil {
+		t.Fatal("a Postgres cluster that reports no primary is never guessed")
+	}
+	pods.CRDs[pgInst.Namespace+"/"+pgInst.Infra.PostgresCluster()] = postgresClusterReporting(pgInst, pgInst.Infra.PostgresPod(3))
 	if err := streamer.StreamDump(context.Background(), pgInst, []string{"x"}, io.Discard); err != nil {
 		t.Fatal(err)
 	}
-	if pods.pod != pgInst.Infra.PostgresPrimaryPod() || pods.container != defaultPostgresSuperuser {
-		t.Fatalf("Postgres dumps in %s/%s", pods.pod, pods.container)
+	if pods.pod != pgInst.Infra.PostgresPod(3) || pods.container != defaultPostgresSuperuser {
+		t.Fatalf("Postgres dumps in the reported primary, not the first pod: %s/%s", pods.pod, pods.container)
+	}
+}
+
+func postgresClusterReporting(inst *domain.DatabaseInstance, primary string) *unstructured.Unstructured {
+	cluster := &unstructured.Unstructured{Object: map[string]interface{}{"status": map[string]interface{}{"currentPrimary": primary}}}
+	cluster.SetName(inst.Infra.PostgresCluster())
+	return cluster
+}
+
+func TestAPostgresPodDumpWithNoClusterOrNoInfraNamesFailsWithoutRunning(t *testing.T) {
+	pods := &recordingPods{MockClient: k8s.NewMockClient()}
+	withNames := heldTestInstance(domain.ModeK8s)
+	withNames.Infra = domain.NewInfraNames(heldTestDatabase)
+	noNames := heldTestInstance(domain.ModeK8s)
+	for name, inst := range map[string]*domain.DatabaseInstance{"no cluster": withNames, "no infra names": noNames} {
+		if err := NewPodDumpStreamer(pods).StreamDump(context.Background(), inst, []string{"x"}, io.Discard); err == nil || pods.pod != "" {
+			t.Fatalf("%s: no dump: %v in %q", name, err, pods.pod)
+		}
 	}
 }
 
@@ -171,7 +197,8 @@ func runHeldMySQLScript(t *testing.T, readOnly string) (stdout string, dumped bo
 			t.Fatal(err)
 		}
 	}
-	cmd := exec.Command("bash", "-c", heldMySQLDumpScript, "bash", "MARK", "2", "--socket=/s", "-uroot", "--", "appdb")
+	argv := heldShellCommand("bash", "set -o pipefail; ", "MARK", []string{"logins=2"}, []string{"--socket=/s", "-uroot", "--", "appdb"}, heldMySQLDumpBody)
+	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"))
 	out, err := cmd.Output()
 	_, statErr := os.Stat(marker)

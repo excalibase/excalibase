@@ -91,16 +91,45 @@ func TestAHeldBackupOfARealDocumentDBDatabase(t *testing.T) {
 	t.Run("a copy over the cap stores nothing", func(t *testing.T) {
 		write(t, 4096).failedWithNoObject(t, "size cap")
 	})
-	t.Run("a server that refuses the copy stores nothing", func(t *testing.T) {
-		f := newHeldFixture(t, true)
-		f.writer.SetDumpStreamer(domain.ModeDocker, streamer)
+	t.Run("a server that refuses the copy stores nothing, and the same copy succeeds once it allows it", func(t *testing.T) {
+		// The container exists and is running; only its access rules turn replication away.
+		setReplicationAccess(ctx, t, docker, result.Namespace, false)
+		refused := newHeldFixture(t, true)
+		refused.writer.SetDumpStreamer(domain.ModeDocker, streamer)
 		inst := heldDocumentDBInstance(domain.ModeDocker)
-		inst.Namespace = "no-such-container"
-		if err := f.writer.Write(ctx, inst); err != nil {
+		inst.Namespace = result.Namespace
+		if err := refused.writer.Write(ctx, inst); err != nil {
 			t.Fatal(err)
 		}
-		f.failedWithNoObject(t, "pg_basebackup")
+		refused.failedWithNoObject(t, "pg_basebackup")
+
+		setReplicationAccess(ctx, t, docker, result.Namespace, true)
+		control := write(t, DefaultHeldBackupMaxBytes)
+		if record := control.records.only(t); record.status != "COMPLETED" || len(control.uploader.body) == 0 {
+			t.Fatalf("the same container and path succeed without the refusal: %+v", record)
+		}
 	})
+}
+
+// setReplicationAccess puts a `reject` for local replication logins at the top of pg_hba.conf, or takes it out again,
+// and reloads the server. The server keeps running either way.
+func setReplicationAccess(ctx context.Context, t *testing.T, docker *provisioner.RealDockerClient, containerID string, allowed bool) {
+	t.Helper()
+	script := `f=$(psql -U postgres -d postgres -tAc 'SHOW hba_file') || exit 1
+grep -v '^local replication all reject$' "$f" > "$f.held"
+`
+	if !allowed {
+		script += `{ echo 'local replication all reject'; cat "$f.held"; } > "$f.next" && mv "$f.next" "$f"
+`
+	} else {
+		script += `cat "$f.held" > "$f"
+`
+	}
+	script += `rm -f "$f.held"; psql -U postgres -d postgres -tAc 'SELECT pg_reload_conf()'
+`
+	if out, err := docker.ExecInContainerStdin(ctx, containerID, []string{"sh", "-s"}, script); err != nil {
+		t.Fatalf("set replication access (allowed=%v): %v: %s", allowed, err, out)
+	}
 }
 
 // restoreHeldBaseBackup unpacks the copy as the data directory of a new DocumentDB container and starts it.

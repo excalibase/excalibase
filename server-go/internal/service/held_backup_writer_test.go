@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -108,12 +109,18 @@ func (f *fakeDumpStreamer) StreamDump(_ context.Context, inst *domain.DatabaseIn
 	return f.err
 }
 
-// heldShellMark is what `sh -c <script> sh <mark> <dump args>` (or bash) prints after a dump that exits 0.
+var heldMarkInScript = regexp.MustCompile(`mark=([0-9a-zA-Z]+); `)
+
+// heldShellMark is what `sh -c <script>` (or bash), which carries its mark inside the script, prints after a dump that exits 0.
 func heldShellMark(cmd []string) string {
-	if len(cmd) > 4 && (cmd[0] == "sh" || cmd[0] == "bash") && cmd[1] == "-c" {
-		return cmd[4]
+	if len(cmd) != 3 || (cmd[0] != "sh" && cmd[0] != "bash") || cmd[1] != "-c" {
+		return ""
 	}
-	return ""
+	found := heldMarkInScript.FindStringSubmatch(cmd[2])
+	if found == nil {
+		return ""
+	}
+	return found[1]
 }
 
 // fakeUploader stores the object only when its body reads to EOF, the way an upload aborts on a body error.
@@ -422,8 +429,8 @@ func TestAPgDumpThatExitsNonZeroFails(t *testing.T) {
 	}
 }
 
-// The script is a constant: the database name and the mark reach the shell as arguments, never as script text.
-func TestTheDumpCommandPassesItsValuesAsArgumentsWithAFreshMarkEachTime(t *testing.T) {
+// The script body is a constant: the database name and the mark enter it only as single quoted words.
+func TestTheDumpCommandPassesItsValuesAsQuotedWordsWithAFreshMarkEachTime(t *testing.T) {
 	f := newHeldFixture(t, true)
 	inst := heldTestInstance(domain.ModeK8s)
 	inst.DatabaseName = "app'; rm -rf / #"
@@ -433,13 +440,14 @@ func TestTheDumpCommandPassesItsValuesAsArgumentsWithAFreshMarkEachTime(t *testi
 		}
 	}
 	first, second := f.k8s.commands[0], f.k8s.commands[1]
-	if first[2] != second[2] || strings.Contains(first[2], "rm -rf") {
-		t.Fatalf("the script never changes: %q", first[2])
+	if strings.ReplaceAll(first[2], heldShellMark(first), "M") != strings.ReplaceAll(second[2], heldShellMark(second), "M") ||
+		!strings.HasSuffix(first[2], heldDumpBody) {
+		t.Fatalf("the script body never changes: %q", first[2])
 	}
 	if heldShellMark(first) == heldShellMark(second) || len(heldShellMark(first)) != heldMarkBytes {
 		t.Fatalf("each dump has its own mark: %q %q", heldShellMark(first), heldShellMark(second))
 	}
-	if !slices.Contains(first[5:], inst.DatabaseName) {
+	if !slices.Contains(heldScriptWords(t, first), inst.DatabaseName) {
 		t.Fatalf("the database name is one argument: %q", first)
 	}
 }
