@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
+	"github.com/excalibase/provisioning-poc/internal/s3gateway/wire"
 )
 
 // Capability tokens (EXC-365) are the credentials the platform's own services
@@ -75,7 +76,8 @@ var (
 	permissionDocumentRoute = regexp.MustCompile(`^/api/provision/[^/]+/permissions$`)
 	// triageContextRoute and triageReportRoute are the abuse triage agent's per-review calls (EXC-756).
 	// s3GatewayRoute is one of the S3 gateway's calls (EXC-630).
-	s3GatewayRoute     = regexp.MustCompile(`^/internal/s3gateway/(authorize|buckets|bucket|objects|object)$`)
+	// Every call the gateway makes is listed in wire.Names, so a call added there cannot be left without its capability.
+	s3GatewayRoute     = regexp.MustCompile(`^` + regexp.QuoteMeta(wire.Path) + `(` + strings.Join(wire.Names, "|") + `)$`)
 	triageContextRoute = regexp.MustCompile(`^/api/admin/triage/reviews/[0-9]+/context$`)
 	triageReportRoute  = regexp.MustCompile(`^/api/admin/triage/reviews/[0-9]+/report$`)
 )
