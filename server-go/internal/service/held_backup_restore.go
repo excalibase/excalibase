@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"sync"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -203,7 +204,9 @@ func (r *HeldBackupRestorer) objectOf(backup storage.RetainedServiceBackup) (buc
 
 // afterBuild loads the backup once the new database is built, then activates it; any failure removes it.
 func (r *HeldBackupRestorer) afterBuild(req HeldRestoreRequest, backup storage.RetainedServiceBackup, format heldFormat) HeldDatabaseBuilt {
-	return func(ctx context.Context, databaseID string, ok bool) {
+	return func(ctx context.Context, databaseID string, ok bool, release func()) {
+		release = sync.OnceFunc(release)
+		defer release()
 		details := map[string]any{auditKeyProject: backup.ContainerID, "databaseId": databaseID}
 		if !ok {
 			r.record(ctx, req.ActorID, req.ClientIP, auditHeldRestoreFail, backup.ID, details)
@@ -213,6 +216,7 @@ func (r *HeldBackupRestorer) afterBuild(req HeldRestoreRequest, backup storage.R
 		defer cancel()
 		if err := r.load(ctx, backup, format, databaseID); err != nil {
 			log.Printf("held backup %s restore into %s failed: %v", backup.ID, databaseID, err)
+			release()
 			r.fail(ctx, req, backup, databaseID, details)
 			return
 		}
@@ -224,6 +228,7 @@ func (r *HeldBackupRestorer) afterBuild(req HeldRestoreRequest, backup storage.R
 		}
 		if err != nil {
 			log.Printf("held backup %s restore into %s could not activate it: %v", backup.ID, databaseID, err)
+			release()
 			r.fail(ctx, req, backup, databaseID, details)
 			return
 		}

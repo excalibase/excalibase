@@ -42,8 +42,6 @@ var darkTools = map[string]features.Feature{
 	"list_project_containers":    features.ProjectContainers,
 	"list_project_services":      features.ProjectContainers,
 	"add_project_database":       features.ProjectContainers,
-	"list_held_backups":          features.ProjectContainers,
-	"restore_held_backup":        features.ProjectContainers,
 	"list_project_databases":     features.MultiDatabase,
 	"get_app_databases":          features.MultiDatabase,
 	"bind_app_database":          features.MultiDatabase,

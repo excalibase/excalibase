@@ -96,7 +96,7 @@ func writeHeldActionError(w http.ResponseWriter, backupID string, err error) {
 
 func isHeldConflict(err error) bool {
 	for _, known := range []error{service.ErrHeldRestoreNotRestorable, service.ErrHeldBackupNotCompleted, service.ErrHeldBackupExpiring,
-		service.ErrHeldRestoreProjectGone, service.ErrHeldNotDownloadable} {
+		service.ErrHeldRestoreProjectGone, service.ErrHeldNotDownloadable, service.ErrHeldRestoreIntoStub} {
 		if errors.Is(err, known) {
 			return true
 		}

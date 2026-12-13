@@ -14,13 +14,14 @@ import (
 )
 
 type builtDatabase struct {
-	id     string
-	ok     bool
-	called bool
+	id      string
+	ok      bool
+	called  bool
+	release func()
 }
 
-func (b *builtDatabase) record(_ context.Context, id string, ok bool) {
-	b.id, b.ok, b.called = id, ok, true
+func (b *builtDatabase) record(_ context.Context, id string, ok bool, release func()) {
+	b.id, b.ok, b.called, b.release = id, ok, true, release
 }
 
 func TestARestoringAddLeavesTheBuiltDatabaseRestoringNotActive(t *testing.T) {
@@ -98,7 +99,7 @@ func TestARestoringAddNamesTheDatabaseOnlyWhenTheContainerHoldsAnother(t *testin
 	}
 }
 
-func TestARestoringAddIntoAStubIsNotRefusedForItsName(t *testing.T) {
+func TestARestoringAddIntoAStubIsRefusedAndTheStubSurvives(t *testing.T) {
 	svc, store, _, container := containerService(t, features.MultiDatabase)
 	stub := createWithoutDatabase(t, svc)
 	stubRow, _ := store.FindByProjectID(stub.ProjectID)
@@ -109,19 +110,29 @@ func TestARestoringAddIntoAStubIsNotRefusedForItsName(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc.SetBackgroundRunner(func(f func()) { f() })
+	built := &builtDatabase{}
+
+	_, err = svc.AddRestoringDatabase(context.Background(), container, testUser1, addPostgres(), built.record)
+	if !errors.Is(err, ErrHeldRestoreIntoStub) {
+		t.Fatalf("got %v, want ErrHeldRestoreIntoStub", err)
+	}
+	if built.called {
+		t.Fatal("a refused restore builds nothing, so nothing can later be removed as its own")
+	}
+	if row, _ := store.FindByProjectID(stub.ProjectID); row == nil || !row.NoDatabase || row.Status != string(domain.StatusActive) {
+		t.Fatalf("the project's own row must be left as it was: %+v", row)
+	}
+}
+
+// The control: a container that holds a real database takes the restore, so the refusal above is about the stub alone.
+func TestARestoringAddIntoAContainerWithADatabaseIsNotRefusedAsAStub(t *testing.T) {
+	svc, _, _, container := containerService(t, features.MultiDatabase)
+	addToContainer(t, svc, container)
+	svc.SetBackgroundRunner(func(f func()) { f() })
 	req := addPostgres()
 	req.ProjectName = "restored"
-
-	// The control: the plain add of a name into a stub is refused, which is why the restoring add drops it.
-	if _, err := svc.AddContainerDatabase(context.Background(), container, testUser1, req); !errors.Is(err, ErrAddDatabaseRequest) {
-		t.Fatalf("plain add: %v", err)
-	}
-	built := &builtDatabase{}
-	if _, err := svc.AddRestoringDatabase(context.Background(), container, testUser1, req, built.record); err != nil {
-		t.Fatalf("a restore into a stub must not trip on its own name: %v", err)
-	}
-	if !built.ok || built.id != stub.ProjectID {
-		t.Fatalf("built = %+v", built)
+	if _, err := svc.AddRestoringDatabase(context.Background(), container, testUser1, req, (&builtDatabase{}).record); errors.Is(err, ErrHeldRestoreIntoStub) {
+		t.Fatalf("a container with a database is not a stub: %v", err)
 	}
 }
 
@@ -228,5 +239,55 @@ func TestRemovingAFailedRestoredDatabaseRemovesOnlyItAndTellsTheProject(t *testi
 	}
 	if kept, _ := svc.containers.FindProject(context.Background(), container); kept == nil || !strings.Contains(kept.AddFailureReason, "could not be loaded") {
 		t.Fatalf("container %+v, want the reason on it", kept)
+	}
+}
+
+func restoringRowOf(t *testing.T, store *storage.FileSystemStore, id string) *domain.DatabaseInstance {
+	t.Helper()
+	row, err := store.FindByProjectID(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return row
+}
+
+func TestARecoveryPassRemovesAHeldRestoreNobodyIsLoadingAndOnlyThat(t *testing.T) {
+	svc, store, _, container := containerService(t, features.MultiDatabase)
+	kept := addToContainer(t, svc, container)
+	svc.SetBackgroundRunner(func(f func()) { f() })
+	built := &builtDatabase{}
+	req := addPostgres()
+	req.ProjectName = "restored"
+	accepted, err := svc.AddRestoringDatabase(context.Background(), container, testUser1, req, built.record)
+	if err != nil || !built.ok {
+		t.Fatalf("restoring add: %v %+v", err, built)
+	}
+	if row := restoringRowOf(t, store, accepted.ProjectID); row == nil || row.CurrentStep != domain.RestoreStepLoadingHeldBackup {
+		t.Fatalf("the load is filed on the row: %+v", row)
+	}
+
+	if got := svc.RecoverInterruptedHeldRestores(context.Background()); len(got) != 0 {
+		t.Fatalf("a load that holds its lease is alive and is left alone, removed %v", got)
+	}
+	built.release()
+	row := restoringRowOf(t, store, accepted.ProjectID)
+	row.CurrentStep = domain.RestoreStepRestoring
+	if err := store.Update(row); err != nil {
+		t.Fatal(err)
+	}
+	if got := svc.RecoverInterruptedHeldRestores(context.Background()); len(got) != 0 || restoringRowOf(t, store, accepted.ProjectID) == nil {
+		t.Fatalf("a restore of another kind (%s) is not this pass's to remove, removed %v", row.CurrentStep, got)
+	}
+	row.CurrentStep = domain.RestoreStepLoadingHeldBackup
+	if err := store.Update(row); err != nil {
+		t.Fatal(err)
+	}
+
+	got := svc.RecoverInterruptedHeldRestores(context.Background())
+	if len(got) != 1 || got[0] != accepted.ProjectID || restoringRowOf(t, store, accepted.ProjectID) != nil {
+		t.Fatalf("the database nobody is loading is removed: %v", got)
+	}
+	if restoringRowOf(t, store, kept.ProjectID) == nil {
+		t.Fatal("a database the restore did not create is never removed")
 	}
 }

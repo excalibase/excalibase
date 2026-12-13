@@ -4,6 +4,7 @@ package service
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"fmt"
 	"strings"
@@ -28,8 +29,10 @@ func TestAHeldPostgresBackupLoadsIntoANewDatabase(t *testing.T) {
 	}
 	pg := startRolePostgresImage(t, testimages.Postgres17)
 	pg.psql(t, "CREATE TABLE kept (id int PRIMARY KEY, note text); INSERT INTO kept SELECT g, md5(random()::text) FROM generate_series(1, 2000) g")
+	pg.psql(t, "CREATE TABLE marked (id int); COMMENT ON TABLE marked IS '"+heldInjectionSlot+"'")
 	pg.psql(t, "CREATE ROLE owner_restored LOGIN")
 	pg.psql(t, "CREATE DATABASE restored OWNER owner_restored")
+	pg.psql(t, "CREATE DATABASE restored_hostile OWNER owner_restored")
 	dumper := NewContainerDumpStreamer(NewDockerStreamer(docker.RawClient()))
 	f := newHeldFixture(t, true)
 	f.writer.SetDumpStreamer(domain.ModeDocker, dumper)
@@ -47,6 +50,39 @@ func TestAHeldPostgresBackupLoadsIntoANewDatabase(t *testing.T) {
 	t.Run("a garbage input fails and loads nothing", run.garbageLoadsNothing)
 	t.Run("the whole dump loads, owned by the new owner", run.wholeDumpLoads)
 	t.Run("the source database is untouched", run.sourceIsUntouched)
+	t.Run("the load leaves no login behind", run.leavesNoLoginBehind)
+	t.Run("an archive that runs RESET ROLE and asks for superuser gains nothing", run.hostileArchiveGainsNothing)
+}
+
+// heldInjectionSlot is a table comment the hostile archive below overwrites byte for byte, as a crafted object name
+// would put statements of its own into the archive (CVE-2025-8715).
+var heldInjectionSlot = strings.Repeat("Z", 200)
+
+func (r *pgRestoreRun) leavesNoLoginBehind(t *testing.T) {
+	if got := r.query(t, "postgres", "SELECT count(*) FROM pg_roles WHERE rolname LIKE 'held_restore_%'"); got != "0" {
+		t.Fatalf("%s throwaway logins left behind", got)
+	}
+}
+
+func (r *pgRestoreRun) hostileArchiveGainsNothing(t *testing.T) {
+	statements := "x'; RESET ROLE; ALTER ROLE owner_restored SUPERUSER; CREATE TABLE public.escaped_proof (a int); SELECT '"
+	injected := statements + strings.Repeat(" ", len(heldInjectionSlot)-len(statements))
+	hostile := bytes.Replace(r.dump, []byte(heldInjectionSlot), []byte(injected), 1)
+	if bytes.Equal(hostile, r.dump) {
+		t.Fatal("the archive did not carry the comment to overwrite")
+	}
+	target := *r.target
+	target.DatabaseName = "restored_hostile"
+	hostileRun := &pgRestoreRun{pg: r.pg, dumper: r.dumper, target: &target, dump: hostile}
+	if _, err := hostileRun.load(hostile, "m3"); err == nil {
+		t.Fatal("a load whose archive asks for superuser must fail")
+	}
+	if got := r.query(t, "postgres", "SELECT rolsuper FROM pg_roles WHERE rolname = 'owner_restored'"); got != "f" {
+		t.Fatalf("the archive made the owner superuser: rolsuper = %q", got)
+	}
+	if got := r.query(t, "restored_hostile", "SELECT count(*) FROM pg_tables WHERE tablename = 'escaped_proof'"); got != "0" {
+		t.Fatalf("a table made after RESET ROLE exists: %s", got)
+	}
 }
 
 // pgRestoreRun is one real Postgres with a held dump of its database "app" and a new, empty database to load it into.
@@ -134,6 +170,9 @@ func TestAHeldMySQLBackupLoadsIntoANewDatabase(t *testing.T) {
 		return out
 	}
 	rootSQL("shop", heldMySQLSeed)
+	rootSQL("", "CREATE USER 'olddef'@'%' IDENTIFIED BY 'x'; GRANT ALL ON shop.* TO 'olddef'@'%'")
+	rootSQL("shop", "CREATE TABLE defined (id INT); CREATE TABLE defined_log (id INT); "+
+		"CREATE DEFINER=`olddef`@`%` TRIGGER defined_t AFTER INSERT ON defined FOR EACH ROW INSERT INTO defined_log VALUES (NEW.id);")
 	streamer := NewContainerDumpStreamer(NewDockerStreamer(docker.RawClient()))
 	f := newHeldFixture(t, true)
 	f.writer.SetDumpStreamer(domain.ModeDocker, streamer)
@@ -142,7 +181,8 @@ func TestAHeldMySQLBackupLoadsIntoANewDatabase(t *testing.T) {
 	if err := f.writer.Write(ctx, source); err != nil {
 		t.Fatal(err)
 	}
-	rootSQL("", "CREATE DATABASE restored")
+	rootSQL("", "DROP USER 'olddef'@'%'")
+	rootSQL("", "CREATE DATABASE restored; CREATE DATABASE restored_hostile; CREATE USER IF NOT EXISTS 'excalibase_app'@'%' IDENTIFIED BY 'x'; GRANT ALL ON restored.* TO 'excalibase_app'@'%'")
 	target := heldMySQLInstance(domain.ModeDocker)
 	target.Namespace, target.DatabaseName = result.Namespace, "restored"
 	load := func(body []byte, mark string) (string, error) {
@@ -162,10 +202,28 @@ func TestAHeldMySQLBackupLoadsIntoANewDatabase(t *testing.T) {
 SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema = 'restored';
 SELECT COUNT(*) FROM information_schema.routines WHERE routine_schema = 'restored';
 SELECT COUNT(*) FROM information_schema.events WHERE event_schema = 'restored';`)
-	if strings.Fields(got)[0] != "2000" || strings.Join(strings.Fields(got)[1:], ",") != "1,1,1" {
+	if strings.Fields(got)[0] != "2000" || strings.Join(strings.Fields(got)[1:], ",") != "2,1,1" {
 		t.Fatalf("rows, trigger, routine and event come back: %q", got)
 	}
 	if shop := rootSQL("shop", "SELECT COUNT(*) FROM kept"); strings.Fields(shop)[0] != "2000" {
 		t.Fatalf("the source database is untouched: %q", shop)
+	}
+	// The old definer is gone from this server: the trigger it defined must still fire in the copy.
+	if got := rootSQL("restored", "INSERT INTO defined VALUES (7); SELECT COUNT(*) FROM defined_log"); strings.Fields(got)[0] != "1" {
+		t.Fatalf("a trigger whose old definer is missing must fire after the restore: %q", got)
+	}
+	for i, command := range []string{`\! touch /tmp/held_pwned_bang`, `system touch /tmp/held_pwned_system`} {
+		var gz bytes.Buffer
+		zw := gzip.NewWriter(&gz)
+		_, _ = zw.Write([]byte("SELECT 1;\n" + command + "\nSELECT 2;\n"))
+		_ = zw.Close()
+		hostile := *target
+		hostile.DatabaseName = "restored_hostile"
+		var sink bytes.Buffer
+		_ = streamer.LoadDump(ctx, &hostile, heldMySQLDumpFormat.restore(&hostile, fmt.Sprintf("h%d", i)), bytes.NewReader(gz.Bytes()), &sink)
+		shown, err := docker.ExecInContainerStdin(ctx, result.Namespace, []string{"sh", "-s"}, "ls /tmp | grep -c held_pwned || true\n")
+		if err != nil || strings.TrimSpace(shown) != "0" {
+			t.Fatalf("a client command in a dump ran a shell command (%q): %q %v", command, shown, err)
+		}
 	}
 }

@@ -97,6 +97,9 @@ func (s *ProvisioningService) RunContainerAddRecovery(ctx context.Context, inter
 		if ids := s.RecoverInterruptedContainerAdds(context.WithoutCancel(ctx)); len(ids) > 0 {
 			log.Printf("recovered interrupted database adds in project containers: %v", ids)
 		}
+		if ids := s.RecoverInterruptedHeldRestores(context.WithoutCancel(ctx)); len(ids) > 0 {
+			log.Printf("removed databases of held backup restores the process did not finish: %v", ids)
+		}
 		select {
 		case <-ctx.Done():
 			return

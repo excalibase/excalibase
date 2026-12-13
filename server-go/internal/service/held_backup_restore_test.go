@@ -52,6 +52,15 @@ type restoreDatabases struct {
 	removed    []string
 	removedWhy string
 	removeErr  error
+	// leaseHeld is true between a load's lease being handed out and given back; removedWhileHeld records a removal made inside it.
+	leaseHeld        bool
+	removedWhileHeld bool
+	settledWhileHeld bool
+}
+
+func (f *restoreDatabases) hand() func() {
+	f.leaseHeld = true
+	return func() { f.leaseHeld = false }
 }
 
 func (f *restoreDatabases) AddRestoringDatabase(_ context.Context, containerID, ownerID string, req domain.ProvisioningRequest, built HeldDatabaseBuilt) (*domain.ProvisioningResponse, error) {
@@ -63,12 +72,12 @@ func (f *restoreDatabases) AddRestoringDatabase(_ context.Context, containerID, 
 }
 
 func (f *restoreDatabases) SettleRestoredDatabase(id string) error {
-	f.settled = append(f.settled, id)
+	f.settled, f.settledWhileHeld = append(f.settled, id), f.leaseHeld
 	return f.settleErr
 }
 
 func (f *restoreDatabases) RemoveFailedRestoredDatabase(_ context.Context, _, id, reason string) error {
-	f.removed, f.removedWhy = append(f.removed, id), reason
+	f.removed, f.removedWhy, f.removedWhileHeld = append(f.removed, id), reason, f.leaseHeld
 	return f.removeErr
 }
 
@@ -201,7 +210,7 @@ func TestARestoreLoadsTheHeldBackupIntoANewDatabaseAndActivatesIt(t *testing.T) 
 	if f.loader.calls != 0 || len(f.databases.settled) != 0 {
 		t.Fatal("nothing loads before the new database is built")
 	}
-	f.databases.built(context.Background(), restoreNewDB, true)
+	f.databases.built(context.Background(), restoreNewDB, true, func() {})
 	assertLoadedIntoTheNewDatabase(t, f)
 	assertAuditNamesWhoWhatAndWhere(t, f, "held_backup.restore.start,held_backup.restore.finish")
 }
@@ -242,8 +251,8 @@ func TestAMySQLHeldBackupAddsAMySQLDatabase(t *testing.T) {
 		t.Fatalf("engine %v", got)
 	}
 	f.restorer.SetLoader(domain.ModeK8s, f.loader)
-	f.databases.built(context.Background(), restoreNewDB, true)
-	if !strings.Contains(f.loader.cmd[2], "gzip -dc | mysql") {
+	f.databases.built(context.Background(), restoreNewDB, true, func() {})
+	if !strings.Contains(f.loader.cmd[2], "| mysql --binary-mode") {
 		t.Fatalf("cmd %q", f.loader.cmd)
 	}
 }
@@ -356,7 +365,7 @@ func TestARestoreWhoseLoadFailsRemovesOnlyTheDatabaseItCreated(t *testing.T) {
 			if _, err := f.restore(t); err != nil {
 				t.Fatal(err)
 			}
-			f.databases.built(context.Background(), restoreNewDB, true)
+			f.databases.built(context.Background(), restoreNewDB, true, func() {})
 			assertOnlyTheNewDatabaseWasRemoved(t, f)
 		})
 	}
@@ -378,12 +387,35 @@ func assertOnlyTheNewDatabaseWasRemoved(t *testing.T, f *restoreFixture) {
 	}
 }
 
+// The lease of a load is what tells a recovery pass the load is alive: it covers the activation, and it is given back
+// before the removal of a failed load, which claims the database itself.
+func TestTheLoadsLeaseCoversTheActivationAndIsGivenBackBeforeARemoval(t *testing.T) {
+	ok := newRestoreFixture(t, heldBackupRecord())
+	if _, err := ok.restore(t); err != nil {
+		t.Fatal(err)
+	}
+	ok.databases.built(context.Background(), restoreNewDB, true, ok.databases.hand())
+	if !ok.databases.settledWhileHeld || ok.databases.leaseHeld {
+		t.Fatalf("activation under the lease: %v, lease given back at the end: %v", ok.databases.settledWhileHeld, !ok.databases.leaseHeld)
+	}
+
+	failed := newRestoreFixture(t, heldBackupRecord())
+	failed.restorer.instances = restoreInstances{}
+	if _, err := failed.restore(t); err != nil {
+		t.Fatal(err)
+	}
+	failed.databases.built(context.Background(), restoreNewDB, true, failed.databases.hand())
+	if len(failed.databases.removed) != 1 || failed.databases.removedWhileHeld || failed.databases.leaseHeld {
+		t.Fatalf("a removal must not run while the load holds the lease it would claim: %+v", failed.databases)
+	}
+}
+
 func TestARestoreWhoseBuildFailedLoadsAndRemovesNothing(t *testing.T) {
 	f := newRestoreFixture(t, heldBackupRecord())
 	if _, err := f.restore(t); err != nil {
 		t.Fatal(err)
 	}
-	f.databases.built(context.Background(), restoreNewDB, false)
+	f.databases.built(context.Background(), restoreNewDB, false, func() {})
 	if f.loader.calls != 0 || len(f.databases.removed) != 0 || len(f.databases.settled) != 0 {
 		t.Fatal("the failed build is already cleared away by its own path; nothing else is touched")
 	}
@@ -398,7 +430,7 @@ func TestADatabaseDeletedWhileItLoadsIsLeftToItsDeletion(t *testing.T) {
 	if _, err := f.restore(t); err != nil {
 		t.Fatal(err)
 	}
-	f.databases.built(context.Background(), restoreNewDB, true)
+	f.databases.built(context.Background(), restoreNewDB, true, func() {})
 	if len(f.databases.removed) != 0 {
 		t.Fatal("a database a delete already claimed is the delete's, not the restore's")
 	}

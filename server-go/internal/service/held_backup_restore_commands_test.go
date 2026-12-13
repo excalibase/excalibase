@@ -1,6 +1,7 @@
 package service
 
 import (
+	"os/exec"
 	"slices"
 	"strings"
 	"testing"
@@ -36,24 +37,63 @@ func TestEveryHeldRestoreCommandPassesTheRealEngineProxyCheck(t *testing.T) {
 	}
 }
 
-func TestAPostgresRestoreLoadsTheNewDatabaseAsItsOwnerWithoutTheOldOwners(t *testing.T) {
+func TestAPostgresRestoreLoadsTheNewDatabaseAsANonSuperuserMemberOfItsOwner(t *testing.T) {
 	cmd := heldPgDumpFormat.restore(heldRestoreTarget(domain.PostgreSQL, domain.ModeK8s), "m")
 	words := heldScriptWords(t, cmd)
-	for _, want := range []string{"-U", defaultPostgresSuperuser, "-d", "newdb", "--no-owner", "--role=owner_newdb"} {
+	for _, want := range []string{"-d", "newdb", "--no-owner", "--role=owner_newdb", "--exclude-schema=auth", "--exclude-schema=excalibase", "--exclude-schema=excalibase_*"} {
 		if !slices.Contains(words, want) {
 			t.Errorf("pg_restore lacks %q: %q", want, words)
 		}
 	}
-	if slices.Contains(words, "--create") || slices.Contains(words, "-C") {
+	if slices.Contains(words, "--create") || slices.Contains(words, "-C") || slices.Contains(words, "--clean") {
 		t.Errorf("a restore never creates or drops a database, it loads the new one: %q", words)
+	}
+	script := cmd[2]
+	if !strings.Contains(script, `pg_restore -h 127.0.0.1 -U "$login"`) || strings.Contains(script, "pg_restore -U postgres") {
+		t.Errorf("archive SQL must never run in the superuser's session: %q", script)
+	}
+	if !strings.Contains(script, "NOSUPERUSER") || !strings.Contains(script, "VALID UNTIL") || !strings.Contains(script, "DROP ROLE IF EXISTS $login") {
+		t.Errorf("the throwaway login is no superuser, expires, and is dropped: %q", script)
 	}
 }
 
 func TestAMySQLRestoreReadsTheGzippedDumpIntoTheNewDatabaseOnly(t *testing.T) {
 	cmd := heldMySQLDumpFormat.restore(heldRestoreTarget(domain.MySQL, domain.ModeDocker), "m")
 	words := heldScriptWords(t, cmd)
-	if !slices.Contains(words, "--database=newdb") || !strings.Contains(cmd[2], "gzip -dc | mysql") || cmd[0] != "bash" {
+	if !slices.Contains(words, "--database=newdb") || !strings.Contains(cmd[2], "gzip -dc | sed") || cmd[0] != "bash" {
 		t.Errorf("mysql restore: %q", cmd)
+	}
+	if !strings.Contains(cmd[2], "| mysql --binary-mode") {
+		t.Errorf("the client's own commands (\\! and system) must be off for the dump: %q", cmd[2])
+	}
+}
+
+func rewriteDefiners(t *testing.T, dump string) string {
+	t.Helper()
+	cmd := exec.Command("sed", "-E", heldMySQLDefinerSed)
+	cmd.Stdin = strings.NewReader(dump)
+	got, runErr := cmd.CombinedOutput()
+	if runErr != nil {
+		t.Fatalf("sed: %v: %s", runErr, got)
+	}
+	return string(got)
+}
+
+func TestTheMySQLRestoreRewritesEveryDefinerButNeverADataRow(t *testing.T) {
+	const app = "`excalibase_app`@`%`"
+	dump := "/*!50017 DEFINER=`olduser`@`10.0.%`*/ /*!50003 TRIGGER t BEFORE INSERT ON x FOR EACH ROW SET NEW.a=1 */;;\n" +
+		"/*!50013 DEFINER=`root`@`localhost` SQL SECURITY DEFINER */\n" +
+		"CREATE DEFINER=`we``ird`@`h` PROCEDURE p() BEGIN END;\n" +
+		"INSERT INTO `notes` VALUES (1,'DEFINER=`a`@`b` stays a customer's text');\n"
+	got := rewriteDefiners(t, dump)
+	lines := strings.Split(got, "\n")
+	for _, line := range lines[:3] {
+		if !strings.Contains(line, "DEFINER="+app) || strings.Contains(line, "olduser") || strings.Contains(line, "root") || strings.Contains(line, "we``ird") {
+			t.Errorf("definer not rewritten: %q", line)
+		}
+	}
+	if lines[3] != "INSERT INTO `notes` VALUES (1,'DEFINER=`a`@`b` stays a customer's text');" {
+		t.Errorf("a data row is customer data and is never rewritten: %q", lines[3])
 	}
 }
 
