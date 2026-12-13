@@ -153,4 +153,32 @@ describe('HeldBackupsSection', () => {
     expect(assign).not.toHaveBeenCalled();
     vi.unstubAllGlobals();
   });
+
+  test.each(['javascript:alert(1)', 'http://store.example/x', 'data:text/html,hi', 'not a url'])('a download link that is not https (%s) is never followed', async (url) => {
+    mockApi({ projectcontainers: true }, [backup]);
+    vi.mocked(api.post).mockResolvedValue({ data: { url, expiresAt: '2026-12-14T10:15:00Z', filename: 'shop.dump' } } as never);
+    const assign = vi.fn();
+    vi.stubGlobal('location', { ...window.location, assign });
+    renderSection();
+    await userEvent.click(await screen.findByRole('button', { name: 'Download' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('not a secure link');
+    expect(assign).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+
+  test('a restore error and a download error are shown apart, and a new action clears the other', async () => {
+    mockApi({ projectcontainers: true }, [backup]);
+    vi.mocked(api.post).mockRejectedValue({ response: { data: { error: 'your credit is used up' } } });
+    renderSection();
+    await userEvent.click(await screen.findByRole('button', { name: 'Restore' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Restore into a new database' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('your credit is used up');
+
+    vi.mocked(api.post).mockRejectedValue({ response: { data: { error: 'this held backup did not finish' } } });
+    await userEvent.click(screen.getByRole('button', { name: 'Download' }));
+    const alerts = await screen.findAllByRole('alert');
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]).toHaveTextContent('did not finish');
+    expect(screen.queryByText(/credit is used up/)).toBeNull();
+  });
 });

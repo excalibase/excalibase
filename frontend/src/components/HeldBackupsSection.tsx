@@ -20,15 +20,39 @@ function dayText(iso: string): string {
 
 const ACTION_CLASS = 'px-2 py-1 rounded border border-border-primary text-text-primary disabled:opacity-50 disabled:cursor-not-allowed';
 
+const UNSAFE_LINK_TEXT = 'The download link was not a secure link, so it was not opened.';
+
+// Only a secure link is followed: the link comes from the server, but a javascript: or data: URL would run in this page.
+function isSecureLink(url: string): boolean {
+  try {
+    return new URL(url).protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
 // Restore loads the backup into a new database of its project and never changes what exists; download hands over its file.
 function Row({ backup, orgId }: Readonly<{ backup: HeldBackup; orgId: string }>) {
   const [confirming, setConfirming] = useState(false);
   const [name, setName] = useState('');
   const restore = useRestoreHeldBackup(orgId);
   const download = useHeldBackupDownload(orgId);
-  const failure = restore.error ?? download.error;
-  const startRestore = () => restore.mutate({ backupId: backup.id, databaseName: name.trim() }, { onSuccess: () => setConfirming(false) });
-  const startDownload = () => download.mutate(backup.id, { onSuccess: (link) => window.location.assign(link.url) });
+  const [unsafeLink, setUnsafeLink] = useState(false);
+  const startRestore = () => {
+    download.reset();
+    setUnsafeLink(false);
+    restore.mutate({ backupId: backup.id, databaseName: name.trim() }, { onSuccess: () => setConfirming(false) });
+  };
+  const startDownload = () => {
+    restore.reset();
+    setUnsafeLink(false);
+    download.mutate(backup.id, {
+      onSuccess: (link) => {
+        if (isSecureLink(link.url)) window.location.assign(link.url);
+        else setUnsafeLink(true);
+      },
+    });
+  };
   return (
     <>
       <tr data-testid="held-backup" className="border-t border-border-primary">
@@ -41,7 +65,7 @@ function Row({ backup, orgId }: Readonly<{ backup: HeldBackup; orgId: string }>)
         <td className="py-2 pr-4">{dayText(backup.retainedUntil)}</td>
         <td className="py-2 space-x-2 whitespace-nowrap">
           <button type="button" className={ACTION_CLASS} disabled={!backup.restorable || restore.isPending}
-            title={backup.restorable ? undefined : 'Not restorable yet'} onClick={() => setConfirming(true)}>Restore</button>
+            title={backup.restorable ? undefined : 'Not restorable yet'} onClick={() => { download.reset(); setConfirming(true); }}>Restore</button>
           <button type="button" className={ACTION_CLASS} disabled={!backup.downloadable || download.isPending}
             title={backup.downloadable ? undefined : 'Nothing to download'} onClick={startDownload}>Download</button>
         </td>
@@ -69,8 +93,14 @@ function Row({ backup, orgId }: Readonly<{ backup: HeldBackup; orgId: string }>)
           Restoring into a new database ({restore.data.databaseId}). It shows as restoring in the project and becomes active when its data is in.
         </td></tr>
       )}
-      {failure && (
-        <tr><td colSpan={8} role="alert" className="pb-2 text-red-400">{heldBackupErrorText(failure, 'That did not work. Try again.')}</td></tr>
+      {restore.error && (
+        <tr><td colSpan={8} role="alert" className="pb-2 text-red-400">{heldBackupErrorText(restore.error, 'The restore did not start. Try again.')}</td></tr>
+      )}
+      {download.error && (
+        <tr><td colSpan={8} role="alert" className="pb-2 text-red-400">{heldBackupErrorText(download.error, 'The download did not start. Try again.')}</td></tr>
+      )}
+      {unsafeLink && (
+        <tr><td colSpan={8} role="alert" className="pb-2 text-red-400">{UNSAFE_LINK_TEXT}</td></tr>
       )}
     </>
   );
