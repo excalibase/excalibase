@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -139,14 +140,44 @@ func takeMailedLinks(ctx context.Context, tx *sql.Tx, scope revokeScope, _ *doma
 	return spendAccountLinks(ctx, tx, scope.userID, scope.now)
 }
 
+// maxLockRounds bounds the lock loop below; a chain deeper than this is refused, not left spinning.
+const maxLockRounds = 50
+
 // lockMadeCredentials locks the keys of the service accounts in the chain, then the tokens the chain made or holds,
-// before any is deleted. A write signed in with one of them is either finished by now, and its token is in the next
-// statement's snapshot, or waits for the undo and finds that key or token gone.
+// before any is deleted. Waiting on a token lets a write finish a key the first statement could not see, and a token
+// made through that key needs the key, which is in the chain only now, so both statements repeat until neither finds
+// a row it did not hold before. Every new row needs a key or token already held, so the chain is finite. A write
+// signed in with one of them is either finished by now, and its token is in the next statement's snapshot, or waits
+// for the undo and finds that key or token gone.
 func lockMadeCredentials(ctx context.Context, tx *sql.Tx, scope revokeScope, _ *domain.StudioEmailRevert) error {
-	for _, query := range []string{lockChainKeysSQL, lockMadeTokensSQL} {
-		if _, err := tx.ExecContext(ctx, query, scope.userID); err != nil {
+	keys, tokens := -1, -1
+	for range maxLockRounds {
+		lockedKeys, err := lockRows(ctx, tx, lockChainKeysSQL, scope.userID)
+		if err != nil {
 			return err
 		}
+		lockedTokens, err := lockRows(ctx, tx, lockMadeTokensSQL, scope.userID)
+		if err != nil {
+			return err
+		}
+		if lockedKeys == keys && lockedTokens == tokens {
+			return nil
+		}
+		keys, tokens = lockedKeys, lockedTokens
 	}
-	return nil
+	return errors.New("the credential chain did not settle while locking it")
+}
+
+// lockRows runs a locking select and returns how many rows it locked.
+func lockRows(ctx context.Context, tx *sql.Tx, query, userID string) (int, error) {
+	rows, err := tx.QueryContext(ctx, query, userID)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = rows.Close() }()
+	locked := 0
+	for rows.Next() {
+		locked++
+	}
+	return locked, rows.Err()
 }

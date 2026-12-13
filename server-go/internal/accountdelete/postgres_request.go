@@ -14,6 +14,7 @@ const (
 	saveConfirmSQL = `INSERT INTO account_deletions (user_id, status, requested_by, due_at, confirm_hash) VALUES ($1, 'confirming', 'self', $3, $2) ON CONFLICT (user_id) DO UPDATE SET confirm_hash = EXCLUDED.confirm_hash, due_at = EXCLUDED.due_at, requested_at = now() WHERE account_deletions.status = 'confirming'`
 	switchOffSQL   = `UPDATE users SET active = false, updated_at = $2 WHERE id = $1`
 	recordSQL      = `INSERT INTO account_deletions (user_id, status, requested_by, requested_at, due_at, cancel_hash, confirm_hash, scheduled_projects) VALUES ($1, 'pending', $2, $3, $4, NULLIF($5, ''), NULL, $6) ON CONFLICT (user_id) DO UPDATE SET status = 'pending', requested_by = EXCLUDED.requested_by, requested_at = EXCLUDED.requested_at, due_at = EXCLUDED.due_at, cancel_hash = EXCLUDED.cancel_hash, confirm_hash = NULL, scheduled_projects = EXCLUDED.scheduled_projects, queued_projects = '{}', busy_until = NULL, busy_token = NULL, busy_since = NULL WHERE account_deletions.status = 'confirming'`
+	lockKeysSQL    = `SELECT 1 FROM service_account_keys WHERE created_by = $1 FOR UPDATE`
 	endTokensSQL   = `DELETE FROM access_tokens WHERE user_id = $1`
 	revokeSSHSQL   = `UPDATE ssh_keys SET revoked_at = $2 WHERE user_id = $1 AND revoked_at IS NULL`
 	dropSSHWaitSQL = `DELETE FROM ssh_key_pending WHERE user_id = $1`
@@ -115,6 +116,8 @@ func revokeAll(ctx context.Context, tx *sql.Tx, req Request, holdings *Holdings)
 	steps := []step{
 		{"switch the account off", switchOffSQL, []any{req.UserID, req.Now}, nil},
 		{"record the deletion", recordSQL, []any{req.UserID, req.RequestedBy, req.Now, req.DueAt, req.CancelHash, pq.Array(nonNil(revoked.Scheduled))}, &recorded},
+		// Keys before tokens, the order the undo of an address change takes them in, so the two cannot deadlock.
+		{"lock the service account keys", lockKeysSQL, []any{req.UserID}, nil},
 		{"end sessions and access tokens", endTokensSQL, []any{req.UserID}, &revoked.Sessions},
 		{"revoke ssh keys", revokeSSHSQL, []any{req.UserID, req.Now}, &revoked.SSHKeys},
 		{"drop ssh keys waiting for confirmation", dropSSHWaitSQL, []any{req.UserID}, nil},

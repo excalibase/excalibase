@@ -13,6 +13,7 @@ import (
 )
 
 const keyedActor = "service-account:sa-x"
+const madeKeyActor = "service-account:sa-svc-maker"
 
 // startUndo runs the undo of mail-a's change in the background and returns what it will report.
 func (p emailChangeProbe) startUndo() <-chan error {
@@ -124,5 +125,57 @@ func TestRotation_AReplacementOfALiveTokenIsStored(t *testing.T) {
 	p.must(p.store.CreateToken(rotating, &domain.AccessToken{TokenHash: "replacement", TokenPrefix: "x", UserID: makerService, Name: "t", Scopes: "read"}))
 	if got := p.tokenMaker("replacement"); got != "mail-a" {
 		t.Fatalf("the replacement records maker %q, want mail-a", got)
+	}
+}
+
+// A write signed in with the mover's token T makes a key K while the undo starts: the undo's first key lock cannot see K.
+// A second write then signs in with K and holds it; the undo, held up on another token, must lock K and take the token
+// that write makes, not revoke K after the token delete has already looked.
+func TestUndo_AKeyMadeDuringTheUndoAndATokenMadeThroughItAreBothTaken(t *testing.T) {
+	p := newEmailChangeProbe(t)
+	p.serviceUser(makerService)
+	p.parentsFor(makerService)
+	p.tokenFor(p.asCaller("mail-a", makerService), "mover-token", makerService)
+	p.tokenFor(p.asCaller("mail-a", makerService), "other-mover-token", makerService)
+	p.moveAddress("mail-a")
+
+	blocker, err := p.store.db.BeginTx(uncheckedCtx(), nil)
+	p.must(err)
+	defer func() { _ = blocker.Rollback() }()
+	_, err = blocker.Exec(`SELECT 1 FROM access_tokens WHERE token_hash = 'other-mover-token' FOR UPDATE`)
+	p.must(err)
+
+	signedIn := credgen.WithMadeByToken(p.stamped(makerService), "mail-a", "mover-token")
+	maker, err := p.store.db.BeginTx(uncheckedCtx(), nil)
+	p.must(err)
+	defer func() { _ = maker.Rollback() }()
+	p.must(credgen.Hold(signedIn, maker, makerService))
+	_, err = maker.Exec(`INSERT INTO service_account_keys (key_id, service_account_id, secret_hash, hash_alg, expires_at, created_by, created_at, root_maker)
+		VALUES ('EXSKMADE01', 'sa-svc-maker', 'h', 'argon2id', now() + interval '1 day', $1, now(), 'mail-a')`, makerService)
+	p.must(err)
+
+	undone := p.startUndo()
+	waitForLockWaiters(t, p.store, 1)
+	p.must(maker.Commit())
+
+	owner, err := p.store.FindUserByID(uncheckedCtx(), makerService)
+	p.must(err)
+	keyed := credgen.With(credgen.WithServiceKey(context.Background(), madeKeyActor, "EXSKMADE01"), owner.ID, owner.CredentialGeneration)
+	writer, err := p.store.db.BeginTx(uncheckedCtx(), nil)
+	p.must(err)
+	defer func() { _ = writer.Rollback() }()
+	p.must(insertToken(keyed, writer, &domain.AccessToken{TokenHash: "made-by-new-key", TokenPrefix: "x", UserID: makerService, Name: "t", Scopes: "read"}))
+
+	p.must(blocker.Commit())
+	waitForLockWaiters(t, p.store, 1)
+	p.must(writer.Commit())
+	if err := <-undone; err != nil {
+		t.Fatalf("the undo failed: %v", err)
+	}
+	if got := p.madeBy(madeKeyActor); got != 0 {
+		t.Fatalf("%d tokens made through a key made during the undo survived it", got)
+	}
+	if got := p.count(`SELECT count(*) FROM service_account_keys WHERE key_id = 'EXSKMADE01' AND status = 'active'`); got != 0 {
+		t.Fatalf("the key made during the undo is still active")
 	}
 }
