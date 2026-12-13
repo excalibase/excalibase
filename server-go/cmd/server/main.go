@@ -387,7 +387,7 @@ func runServer(cfg config.AppConfig) {
 		deps.provHandler.SetPauseService(pauseSvc)
 		deps.provHandler.SetInstanceStore(store)
 		// DELETE stops a project with the same pause before its grace period.
-		provSvc.SetDeletionPauser(pauseSvc)
+		wireDeletionPause(provSvc, pauseSvc)
 	}
 	replicas := startReplicaWatch(cfg.ProvisioningReplicas, sqlStore)
 	defer startStoppedProjectSweep(cfg, replicas.many, store, projectDB, deps.schemaHandler)()

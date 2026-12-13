@@ -53,6 +53,17 @@ func (s *ProvisioningService) SetHeldBackupWaker(waker SleepingDatabaseWaker) bo
 	return true
 }
 
+// SetHeldBackupStarter lets the held backup writer start a database its project's deletion stopped before it dumps it
+// (EXC-944), and says whether there is a writer to give it to.
+func (s *ProvisioningService) SetHeldBackupStarter(starter StoppedDatabaseStarter) bool {
+	writer, ok := s.heldBackups.(*HeldBackupWriter)
+	if !ok || writer == nil {
+		return false
+	}
+	writer.SetStarter(starter)
+	return true
+}
+
 // heldBackupSteps dumps the database while it stands and its apps are already gone, only when its backups are kept.
 func (s *ProvisioningService) heldBackupSteps(deleteBackups bool) []deletionStep {
 	if deleteBackups || s.heldBackups == nil {
