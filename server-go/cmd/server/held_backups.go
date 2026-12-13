@@ -12,6 +12,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/excalibase/provisioning-poc/internal/storagesvc"
+	"github.com/excalibase/provisioning-poc/internal/warmpool"
 )
 
 // heldBackupStore records held backups and finds the container of a database.
@@ -49,6 +50,17 @@ func wireHeldBackupWriter(sqlStore storage.PlatformStore, provSvc *service.Provi
 		writer.SetDumpStreamer(domain.ModeDocker, service.NewContainerDumpStreamer(service.NewDockerStreamer(raw.RawClient())))
 	}
 	provSvc.SetHeldBackupWriter(writer)
+}
+
+// wireHeldBackupWaker lets a held backup wake a serverless database the warm pool put to sleep, through the pool's own
+// wake, which marks its route awake. Without a held backup writer there is nothing to give it to.
+func wireHeldBackupWaker(provSvc *service.ProvisioningService, clusters warmpool.ClusterReader, wake warmpool.ClusterWaker) error {
+	waker, err := warmpool.NewBackupWaker(clusters, wake, service.HeldBackupWakeTimeout)
+	if err != nil {
+		return err
+	}
+	provSvc.SetHeldBackupWaker(waker)
+	return nil
 }
 
 // filesPurgerOf is the storage service as the purge of held files, or a nil interface when file storage is off.

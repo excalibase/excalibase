@@ -28,7 +28,9 @@ const (
 	// DefaultHeldBackupMaxBytes bounds one dump; a bigger one fails and the database's own backups are what is kept.
 	DefaultHeldBackupMaxBytes int64 = 20 << 30
 	heldBackupTimeout               = 2 * time.Hour
-	heldMarkBytes                   = 32
+	// HeldBackupWakeTimeout bounds waking a sleeping serverless database before its backup, Postgres ready included.
+	HeldBackupWakeTimeout = 10 * time.Minute
+	heldMarkBytes         = 32
 	// heldDumpBody prints the mark only after pg_dump exits 0. The mark and the dump arguments are set before it
 	// (heldShellCommand), each as one quoted word.
 	heldDumpBody = `pg_dump "$@" && printf '%s' "$mark"`
@@ -54,6 +56,12 @@ type ObjectUploader interface {
 // ObjectUploaderFactory opens an uploader on the platform backup store.
 type ObjectUploaderFactory func(ctx context.Context, creds *domain.S3Credentials) (ObjectUploader, error)
 
+// SleepingDatabaseWaker wakes the Postgres cluster of a serverless database that is asleep, and returns once it
+// serves. An awake cluster, and one that is not asleep in the pool, is left as it is.
+type SleepingDatabaseWaker interface {
+	WakeCluster(ctx context.Context, namespace, cluster string) error
+}
+
 // databaseHomes finds the container that holds a database.
 type databaseHomes interface {
 	ProjectForDatabase(ctx context.Context, databaseID string) (*domain.Project, error)
@@ -68,17 +76,26 @@ type HeldBackupWriter struct {
 	flags     features.Flags
 	streamers map[domain.DeploymentMode]DumpStreamer
 	maxBytes  int64
+	waker     SleepingDatabaseWaker
+	wakeAfter time.Duration
 }
 
 func NewHeldBackupWriter(records storage.HeldServiceBackupWriter, homes databaseHomes, backups BackupStorageSource, open ObjectUploaderFactory, flags features.Flags) *HeldBackupWriter {
 	return &HeldBackupWriter{records: records, homes: homes, storage: backups, open: open, flags: flags,
-		streamers: map[domain.DeploymentMode]DumpStreamer{}, maxBytes: DefaultHeldBackupMaxBytes}
+		streamers: map[domain.DeploymentMode]DumpStreamer{}, maxBytes: DefaultHeldBackupMaxBytes, wakeAfter: HeldBackupWakeTimeout}
 }
 
 // SetDumpStreamer is how a database of the mode is reached; a mode with none takes no held backup.
 func (w *HeldBackupWriter) SetDumpStreamer(mode domain.DeploymentMode, streamer DumpStreamer) {
 	w.streamers[mode] = streamer
 }
+
+// SetWaker is how a serverless database asleep is woken before its dump (a Kubernetes cluster with the warm pool).
+// Without one, a sleeping database fails its dump, and the failure is recorded.
+func (w *HeldBackupWriter) SetWaker(waker SleepingDatabaseWaker) { w.waker = waker }
+
+// SetWakeTimeout replaces the bound of one wake.
+func (w *HeldBackupWriter) SetWakeTimeout(limit time.Duration) { w.wakeAfter = limit }
 
 // SetMaxBytes replaces the size cap of one dump.
 func (w *HeldBackupWriter) SetMaxBytes(limit int64) { w.maxBytes = limit }
@@ -164,6 +181,9 @@ func (w *HeldBackupWriter) dumpAndRecord(ctx context.Context, inst *domain.Datab
 func (w *HeldBackupWriter) upload(ctx context.Context, inst *domain.DatabaseInstance, target heldTarget, start storage.HeldServiceBackupStart) (int64, error) {
 	ctx, cancel := context.WithTimeout(ctx, heldBackupTimeout)
 	defer cancel()
+	if err := w.wakeForDump(ctx, inst); err != nil {
+		return 0, err
+	}
 	uploader, err := w.open(ctx, target.creds)
 	if err != nil {
 		return 0, fmt.Errorf("open the backup store for a held backup: %w", err)
@@ -191,6 +211,23 @@ func (w *HeldBackupWriter) upload(ctx context.Context, inst *domain.DatabaseInst
 		return 0, fmt.Errorf(whatFailedFormat, target.format.tool, dumpErr)
 	}
 	return size, uploadErr
+}
+
+// wakeForDump wakes the database when the pool put it to sleep: a sleeping one has no Postgres to dump. Only a
+// Kubernetes Postgres or DocumentDB database can sleep. A failed or overdue wake fails the backup, which is recorded.
+func (w *HeldBackupWriter) wakeForDump(ctx context.Context, inst *domain.DatabaseInstance) error {
+	if w.waker == nil || modeOf(inst) != domain.ModeK8s || engineOf(inst) == domain.MySQL {
+		return nil
+	}
+	if err := inst.Infra.Validate(); err != nil {
+		return fmt.Errorf("find the cluster of %s to wake it: %w", inst.ProjectID, err)
+	}
+	ctx, cancel := context.WithTimeout(ctx, w.wakeAfter)
+	defer cancel()
+	if err := w.waker.WakeCluster(ctx, inst.Namespace, inst.Infra.PostgresCluster()); err != nil {
+		return fmt.Errorf("wake the sleeping database before its backup: %w", err)
+	}
+	return nil
 }
 
 // heldDumpCommand dumps the whole database, end users included: the platform keeps it to restore, it is never a download.
