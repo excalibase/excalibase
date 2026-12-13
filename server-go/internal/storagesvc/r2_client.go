@@ -252,12 +252,22 @@ func (r *R2Client) PublicURL(projectID, bucketID, key string) (string, error) {
 		return "", err
 	}
 	if r.cfg.PublicURL != "" {
-		return strings.TrimRight(r.cfg.PublicURL, "/") + "/" + storeKey, nil
+		return strings.TrimRight(r.cfg.PublicURL, "/") + "/" + escapeKeyPath(storeKey), nil
 	}
 	// Fallback: R2's default pub-<hash>.r2.dev requires explicit per-bucket
 	// public access enable in the Cloudflare dashboard. Without that,
 	// callers SHOULD configure PublicURL or use signed URLs.
-	return fmt.Sprintf("%s/%s/%s", strings.TrimRight(r.cfg.Endpoint, "/"), url.PathEscape(r.cfg.Bucket), storeKey), nil
+	return fmt.Sprintf("%s/%s/%s", strings.TrimRight(r.cfg.Endpoint, "/"), url.PathEscape(r.cfg.Bucket), escapeKeyPath(storeKey)), nil
+}
+
+// escapeKeyPath escapes each /-separated segment once, so a key holding %, ? or # stays one path and is not read as
+// an escape, a query or a fragment.
+func escapeKeyPath(storeKey string) string {
+	segments := strings.Split(storeKey, "/")
+	for i, segment := range segments {
+		segments[i] = url.PathEscape(segment)
+	}
+	return strings.Join(segments, "/")
 }
 
 // DeleteKey removes one whole store key. The key must fall under prefix: a

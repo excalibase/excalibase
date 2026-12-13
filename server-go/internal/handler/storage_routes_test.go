@@ -270,3 +270,34 @@ func TestStorageRoutes_PublicOrigin_ServesOnlyPublicBucketObjects(t *testing.T) 
 		t.Errorf("a private object must be indistinguishable from an unknown one: %q vs %q", private.Body.String(), unknown.Body.String())
 	}
 }
+
+// A public link escapes its key once (PublicURL), so the origin must decode it exactly once: a key holding %, ? or #
+// reaches its own object, never another one of the same bucket.
+func TestStorageRoutes_PublicOrigin_DecodesTheKeyExactlyOnce(t *testing.T) {
+	r, store := newStorageRouter(t)
+	ctx := context.Background()
+	if err := store.CreateBucket(ctx, &storagesvc.Bucket{ID: "pub-id", ProjectID: "proj-s", Name: "pub", Public: true, Status: storagesvc.BucketStatusActive}); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"a%20b.png", "x?y", "100%.png", "dir/c#d.png"} {
+		if err := store.CreateObject(ctx, &storagesvc.Object{BucketID: "pub-id", Key: key, MimeType: "image/png"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	get := func(path string) int {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		return w.Code
+	}
+	base := "/storage/v1/public-origin/projects/proj-s/buckets/pub-id/"
+	// x%3fy is a valid but non-canonical escape: Go then keeps RawPath and chi hands over the raw segment.
+	for _, path := range []string{"a%2520b.png", "x%3Fy", "x%3fy", "100%25.png", "dir/c%23d.png"} {
+		if code := get(base + path); code != http.StatusFound {
+			t.Errorf("%s: want 302, got %d", path, code)
+		}
+	}
+	// "a b.png" does not exist: a single-escaped space must not be decoded twice onto "a%20b.png" or the reverse.
+	if code := get(base + "a%20b.png"); code != http.StatusNotFound {
+		t.Errorf("a%%20b.png names the key \"a b.png\", which does not exist: want 404, got %d", code)
+	}
+}

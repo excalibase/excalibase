@@ -128,3 +128,30 @@ func TestPublicURL_FallsBackWhenNoCustomDomain(t *testing.T) {
 		t.Errorf("fallback URL malformed: %s", got)
 	}
 }
+
+// TestPublicURL_EscapesEachKeySegment: a key may hold %, ? or #, which a raw URL would read as an escape, a query or
+// a fragment. Each segment is escaped once; the slashes between segments stay.
+func TestPublicURL_EscapesEachKeySegment(t *testing.T) {
+	c, err := NewR2Client(R2Config{
+		AccessKeyID: "k", SecretAccessKey: "s",
+		Endpoint:  "https://acct.r2.cloudflarestorage.com",
+		Bucket:    testPlatformBucket,
+		PublicURL: "https://files.excalibase.io",
+	})
+	if err != nil {
+		t.Fatalf("NewR2Client: %v", err)
+	}
+	for key, want := range map[string]string{
+		"a%20b.png":   "https://files.excalibase.io/projects/proj-abc/buckets/avatars/a%2520b.png",
+		"x?y":         "https://files.excalibase.io/projects/proj-abc/buckets/avatars/x%3Fy",
+		"dir/c#d.png": "https://files.excalibase.io/projects/proj-abc/buckets/avatars/dir/c%23d.png",
+	} {
+		got, err := c.PublicURL(testProjABC, "avatars", key)
+		if err != nil {
+			t.Fatalf("PublicURL(%q): %v", key, err)
+		}
+		if got != want {
+			t.Errorf("PublicURL(%q): got %q, want %q", key, got, want)
+		}
+	}
+}
