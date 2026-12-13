@@ -45,6 +45,10 @@ spec:
             - name: REQUEST_METRICS_TARGETS
               value: {{ join "," .Values.requestMetrics.targets | quote }}
             {{- end }}
+            {{- if and (eq (toString .Values.env.FEATURE_SERVERLESSWARMPOOL) "true") (include "provisioning.wakerIngress" .) }}
+            - name: SERVERLESS_WAKER_INGRESS
+              value: {{ include "provisioning.wakerIngress" . | quote }}
+            {{- end }}
             {{- if .Values.netmeter.enabled }}
             - name: FEATURE_NETMETER
               value: "true"

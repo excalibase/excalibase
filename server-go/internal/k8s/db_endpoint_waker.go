@@ -13,7 +13,7 @@ import (
 )
 
 // While a serverless database sleeps, its public Service keeps its address,
-// port and source ranges but has no selector, and an EndpointSlice of ours
+// port and source ranges but a selector no pod carries, and an EndpointSlice of ours
 // sends the port to the waker on the server holding the disk, on the same port
 // number (EXC-995). Waking puts the CNPG selector back and drops the slice.
 
@@ -23,6 +23,11 @@ const (
 	WakerRoutedAnnotation = "excalibase.io/waker-node"
 	wakerSliceManagedBy   = "waker.excalibase.io"
 )
+
+// wakerHoldSelector is the selector of a Service routed to the waker: no pod
+// carries it, so the EndpointSlice controller keeps no endpoint of the database
+// on it, however late it syncs.
+var wakerHoldSelector = map[string]string{"excalibase.io/waker-hold": "true"}
 
 const (
 	errRouteToWaker = "route %s to the waker: %w"
@@ -51,7 +56,7 @@ func (c *Client) RoutePublicDBServiceToWaker(ctx context.Context, namespace, ser
 		return err
 	}
 	routed := svc.DeepCopy()
-	routed.Spec.Selector = nil
+	routed.Spec.Selector = maps.Clone(wakerHoldSelector)
 	routed.Annotations = maps.Clone(svc.Annotations)
 	if routed.Annotations == nil {
 		routed.Annotations = map[string]string{}
@@ -135,7 +140,7 @@ func keepWakerRoute(existing, updated *corev1.Service) {
 	if !routed {
 		return
 	}
-	updated.Spec.Selector = nil
+	updated.Spec.Selector = maps.Clone(wakerHoldSelector)
 	if updated.Annotations == nil {
 		updated.Annotations = map[string]string{}
 	}

@@ -212,11 +212,15 @@ func wireWarmPool(cfg config.AppConfig, sqlStore storage.PlatformStore, kube k8s
 	if err := gateHibernation(factory, parts.hibernation); err != nil {
 		log.Fatal(err)
 	}
-	waker, err := buildServerless(cfg, store, kube, parts, leader)
+	waker, err := serverlessIfReachable(cfg, config.ServerlessWakerIngress(), store, kube, parts, leader)
 	if err != nil {
 		log.Fatal(err)
 	}
 	parts.loop.Start(context.Background(), warmPoolInterval)
+	if waker == nil {
+		log.Print("serverless warm pool: on; the planner runs on the leading replica, the idle sleep is off")
+		return nil
+	}
 	waker.loop.Start(context.Background(), sleepPassInterval)
 	log.Printf("serverless warm pool: on; the planner and the idle sleep (%d minutes) run on the leading replica", cfg.ServerlessIdleMinutes)
 	return waker.handler

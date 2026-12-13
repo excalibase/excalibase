@@ -1,0 +1,150 @@
+{{- if eq (toString .Values.env.FEATURE_SERVERLESSWARMPOOL) "true" }}
+{{- /* Nothing reaches the waker unless a way in is named, and a database routed to a waker nobody can reach cannot be woken: refuse to render. */ -}}
+{{- if not (include "provisioning.wakerIngress" .) }}
+{{- fail "FEATURE_SERVERLESSWARMPOOL needs waker.ciliumPolicy=true: the waker admits clients through a Cilium policy only, so set it when the cluster's CNI is Cilium. It must match the running CNI; with another CNI keep FEATURE_SERVERLESSWARMPOOL off" }}
+{{- end }}
+# The serverless waker (EXC-995): on every server, it answers the public ports of
+# that server's sleeping databases, has provisioning wake one when a client
+# arrives, and hands the client over. Its account has no RBAC: its token is only
+# shown to provisioning, which checks it with a TokenReview.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: excalibase-waker
+  namespace: {{ .Values.namespace }}
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: excalibase-waker
+  namespace: {{ .Values.namespace }}
+  labels:
+    app: excalibase-waker
+spec:
+  selector:
+    matchLabels:
+      app: excalibase-waker
+  template:
+    metadata:
+      labels:
+        app: excalibase-waker
+    spec:
+      serviceAccountName: excalibase-waker
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+      containers:
+        - name: waker
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["/bin/excalibase-waker"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          env:
+            - name: CONTROL_PLANE_URL
+              value: "http://provisioning.{{ .Values.namespace }}.svc:{{ .Values.service.port }}"
+            - name: WAKER_TOKEN_FILE
+              value: /var/run/secrets/excalibase-waker/token
+          ports:
+            - name: health
+              containerPort: 8090
+              protocol: TCP
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          volumeMounts:
+            - name: token
+              mountPath: /var/run/secrets/excalibase-waker
+              readOnly: true
+      volumes:
+        - name: token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: excalibase-waker
+                  expirationSeconds: 3600
+                  path: token
+---
+# Clients reach the waker on any database port, through the same public
+# Service (and its source ranges) as the database; it reaches provisioning's
+# in-cluster listener and the woken databases only. Nothing inside the cluster
+# may reach it: through the waker a pod of one tenant could wake and connect to
+# another tenant's database from the platform namespace, past that tenant's
+# namespace isolation and source ranges. So ingress is admitted from outside the
+# cluster only: by entity on Cilium (as for the databases themselves), and on
+# Cilium alone. This Kubernetes policy has no ingress rule; the Cilium policy below
+# adds the "world" entity. A source-range (ipBlock) way in is not offered: with
+# kube-proxy's default Cluster policy a client's address is masqueraded to a node
+# address, so no list of ranges lets clients in without also admitting pods whose
+# traffic a node masquerades.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: excalibase-waker
+  namespace: {{ .Values.namespace }}
+spec:
+  podSelector:
+    matchLabels:
+      app: excalibase-waker
+  policyTypes:
+    - Ingress
+    - Egress
+  egress:
+    - to: []
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              excalibase.io/type: platform
+          podSelector:
+            matchLabels:
+              app: provisioning
+      ports:
+        - protocol: TCP
+          port: {{ .Values.service.port }}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              excalibase.io/type: project
+      ports:
+        - protocol: TCP
+          port: 5432
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: excalibase-waker
+  namespace: {{ .Values.namespace }}
+spec:
+  endpointSelector:
+    matchLabels:
+      app: excalibase-waker
+  ingress:
+    - fromEntities:
+        - world
+      toPorts:
+        - ports:
+            - port: "1024"
+              endPort: 65535
+              protocol: TCP
+{{- end }}

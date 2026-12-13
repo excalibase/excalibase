@@ -244,6 +244,13 @@ operatorCheck:
 requestMetrics:
   targets: []
 
+# The serverless waker (EXC-995, FEATURE_SERVERLESSWARMPOOL). Clients reach it from outside the cluster only,
+# admitted by a Cilium policy. With the flag on, ciliumPolicy must be true and must match the running CNI (it is
+# never inferred from the cluster's API list); otherwise the chart refuses to render and provisioning keeps every
+# database awake. A source-range way in for other CNIs is not offered: kube-proxy masquerades clients.
+waker:
+  ciliumPolicy: false
+
 netmeter:
   enabled: false
   kubeletCAConfigMap: kube-root-ca.crt

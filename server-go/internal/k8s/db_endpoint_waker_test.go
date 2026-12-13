@@ -2,11 +2,13 @@ package k8s
 
 import (
 	"context"
+	"maps"
 	"testing"
 
 	discoveryv1 "k8s.io/api/discovery/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
 )
 
 const wakerAddress = "10.42.0.17"
@@ -30,7 +32,7 @@ func storedWakerSlice(t *testing.T, c *Client) (*discoveryv1.EndpointSlice, erro
 }
 
 // EXC-995: while the database sleeps, its public port reaches the waker: the
-// same Service (address, port, source ranges), no selector, and an endpoint of
+// same Service (address, port, source ranges), a selector no pod carries, and an endpoint of
 // ours at the waker's address on the same port number.
 func TestRouteToWaker_PointsThePublicPortAtTheWaker(t *testing.T) {
 	c := routedToWaker(t)
@@ -38,7 +40,7 @@ func TestRouteToWaker_PointsThePublicPortAtTheWaker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(svc.Spec.Selector) != 0 || svc.Annotations[WakerRoutedAnnotation] != "node-1" {
+	if !maps.Equal(svc.Spec.Selector, wakerHoldSelector) || svc.Annotations[WakerRoutedAnnotation] != "node-1" {
 		t.Fatalf("selector %v, annotations %v", svc.Spec.Selector, svc.Annotations)
 	}
 	if svc.Spec.Ports[0].Port != 30111 || svc.Annotations[metalLBSharedIPAnnotation] != "excalibase-db-edge" {
@@ -69,7 +71,7 @@ func TestEnsurePublicDBService_KeepsAWakerRoute(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc, _ := c.clientset.CoreV1().Services(dbEndpointNS).Get(context.Background(), dbEndpointSvcName, metav1.GetOptions{})
-	if len(svc.Spec.Selector) != 0 || svc.Annotations[WakerRoutedAnnotation] != "node-1" {
+	if !maps.Equal(svc.Spec.Selector, wakerHoldSelector) || svc.Annotations[WakerRoutedAnnotation] != "node-1" {
 		t.Fatalf("the re-render took the route away: selector %v, annotations %v", svc.Spec.Selector, svc.Annotations)
 	}
 	if len(svc.Spec.LoadBalancerSourceRanges) != 1 {
@@ -142,5 +144,26 @@ func TestRouteToDatabase_AServiceAlreadyGoneIsNotAnError(t *testing.T) {
 	}
 	if _, err := storedWakerSlice(t, c); !apierrors.IsNotFound(err) {
 		t.Fatalf("the waker's endpoint stayed: %v", err)
+	}
+}
+
+// The EndpointSlice controller writes a slice of the database pod for every
+// Service with a selector. A Service with none leaves slices it already wrote
+// untouched, and one it recreates in the instant between the selector going and
+// its slice being dropped is never emptied (review of PR 1012). So the sleeping
+// Service keeps a selector no pod carries: the controller then empties its own
+// slices itself, whenever they appear.
+func TestRouteToWaker_TheServiceKeepsASelectorNoPodCarries(t *testing.T) {
+	c := routedToWaker(t)
+	svc, err := c.clientset.CoreV1().Services(dbEndpointNS).Get(context.Background(), dbEndpointSvcName, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(svc.Spec.Selector) == 0 {
+		t.Fatal("a Service with no selector leaves the controller's slices as they are")
+	}
+	pod := labels.Set{"cnpg.io/cluster": "proj-abc-postgres", "cnpg.io/podRole": "instance"}
+	if labels.SelectorFromSet(svc.Spec.Selector).Matches(pod) {
+		t.Fatalf("the selector %v still matches the database pod %v", svc.Spec.Selector, pod)
 	}
 }
