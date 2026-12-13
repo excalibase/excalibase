@@ -193,6 +193,14 @@ for name in ("provisioning", "edge"):
     if (gate or {}).get("condition") != "service_healthy" or (gate or {}).get("required", True) is not True:
         sys.exit(f"{name} does not wait for a healthy host firewall: {gate}")
 '
+# Public bucket links go through the platform's public origin (api.<domain>), never the bundled store's own host.
+render | python3 -c '
+import sys, yaml
+env = yaml.safe_load(sys.stdin)["services"]["provisioning"]["environment"]
+want = "https://api.example.test/storage/v1/public-origin"
+if env.get("STORAGE_PUBLIC_URL") != want:
+    sys.exit("provisioning serves public links from %r, want %r" % (env.get("STORAGE_PUBLIC_URL"), want))
+'
 # EXC-630: the S3 gateway runs as a uid of its own and mounts only its own token's volume, so a gateway
 # compromise cannot read svc-auth's token (which reads the platform signing key) or svc-graphql's.
 render COMPOSE_PROFILES=s3 FEATURE_S3=true | python3 -c '
