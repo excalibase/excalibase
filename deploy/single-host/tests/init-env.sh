@@ -394,6 +394,9 @@ sh "$DIR/../init.sh" --env-file "$WORK/s3/.env" --domain example.com --admin-ema
 grep -q '^FEATURE_S3=true$' "$WORK/s3/.env" || fail "--s3 did not turn the flag on"
 grep -Eq '^COMPOSE_PROFILES=(.*,)?s3(,.*)?$' "$WORK/s3/.env" || fail "--s3 did not select the s3 profile"
 grep -q 'reverse_proxy s3gateway:8333' "$WORK/s3/edge/s3.d/s3.caddy" || fail "--s3 wrote no edge site for the gateway"
+# Studio shows S3 clients this address; blank, the key page showed an empty --endpoint-url.
+grep -qx 'S3_PUBLIC_URL=https://s3.example.com' "$WORK/s3/.env" || fail "--s3 did not tell the control plane where the gateway is: $(grep S3_ "$WORK/s3/.env")"
+! grep -q '^S3_PUBLIC_URL' "$WORK/.env" || fail "S3_PUBLIC_URL is set without --s3"
 rm -f "$WORK/s3/.env"
 sh "$DIR/../init.sh" --env-file "$WORK/s3/.env" --domain example.com --admin-email me@example.com \
   --engine docker --engine-socket "$WORK/docker.sock" --engine-socket-gid 998 >/dev/null 2>&1
