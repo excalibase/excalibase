@@ -33,8 +33,8 @@ type heldFormat struct {
 	extension  string
 	tool       string
 	command    func(inst *domain.DatabaseInstance, mark string) []string
-	// restore loads the object, on stdin, into the new database inst; nil for a format that cannot be loaded into a new database yet.
-	restore func(inst *domain.DatabaseInstance, mark string) []string
+	// restore loads the object of size bytes, on stdin, into the new database inst; nil for a format that cannot be loaded into a new database yet.
+	restore func(inst *domain.DatabaseInstance, mark string, size int64) []string
 }
 
 var (

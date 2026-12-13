@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"strings"
 	"sync"
 	"time"
 
@@ -33,6 +34,8 @@ const (
 	auditKeyProject         = "projectId"
 	openStoreFormat         = "open the backup store: %w"
 
+	// heldRestoreNoSpaceReason is the failure a customer can act on: the database's volume has no room for the backup.
+	heldRestoreNoSpaceReason = "the database volume has not enough free space to load this backup, so the new database was removed and nothing else was changed; free space or use a larger plan and try again"
 	// heldRestoreFailedReason is all the customer is told of a failed load; the cause is in the log.
 	heldRestoreFailedReason = "the held backup could not be loaded into the new database, so the new database was removed and nothing else was changed"
 )
@@ -217,7 +220,7 @@ func (r *HeldBackupRestorer) afterBuild(req HeldRestoreRequest, backup storage.R
 		if err := r.load(ctx, backup, format, databaseID); err != nil {
 			log.Printf("held backup %s restore into %s failed: %v", backup.ID, databaseID, err)
 			release()
-			r.fail(ctx, req, backup, databaseID, details)
+			r.fail(ctx, req, backup, databaseID, details, failureReasonOf(err))
 			return
 		}
 		err := r.databases.SettleRestoredDatabase(databaseID)
@@ -229,15 +232,24 @@ func (r *HeldBackupRestorer) afterBuild(req HeldRestoreRequest, backup storage.R
 		if err != nil {
 			log.Printf("held backup %s restore into %s could not activate it: %v", backup.ID, databaseID, err)
 			release()
-			r.fail(ctx, req, backup, databaseID, details)
+			r.fail(ctx, req, backup, databaseID, details, heldRestoreFailedReason)
 			return
 		}
 		r.record(ctx, req.ActorID, req.ClientIP, auditHeldRestoreFinish, backup.ID, details)
 	}
 }
 
-func (r *HeldBackupRestorer) fail(ctx context.Context, req HeldRestoreRequest, backup storage.RetainedServiceBackup, databaseID string, details map[string]any) {
-	if err := r.databases.RemoveFailedRestoredDatabase(ctx, backup.ContainerID, databaseID, heldRestoreFailedReason); err != nil {
+// failureReasonOf is what the customer is told of a failed load: the cause is in the log, except for a volume without room,
+// which they can act on.
+func failureReasonOf(err error) string {
+	if strings.Contains(err.Error(), heldNoSpaceText) {
+		return heldRestoreNoSpaceReason
+	}
+	return heldRestoreFailedReason
+}
+
+func (r *HeldBackupRestorer) fail(ctx context.Context, req HeldRestoreRequest, backup storage.RetainedServiceBackup, databaseID string, details map[string]any, reason string) {
+	if err := r.databases.RemoveFailedRestoredDatabase(ctx, backup.ContainerID, databaseID, reason); err != nil {
 		log.Printf("ERROR: remove the database %s of a failed held backup restore: %v", databaseID, err)
 		details["removeFailed"] = true
 	}
@@ -274,7 +286,7 @@ func (r *HeldBackupRestorer) load(ctx context.Context, backup storage.RetainedSe
 	}
 	sink := &heldMarkSink{}
 	source := &heldObjectReader{src: object}
-	if err := loader.LoadDump(ctx, inst, format.restore(inst, mark), source, sink); err != nil {
+	if err := loader.LoadDump(ctx, inst, format.restore(inst, mark, backup.SizeBytes), source, sink); err != nil {
 		return fmt.Errorf(whatFailedFormat, format.tool+" restore", err)
 	}
 	if err := source.complete(backup.SizeBytes); err != nil {
@@ -309,6 +321,7 @@ func (r *heldObjectReader) complete(size int64) error {
 	if r.err != nil {
 		return fmt.Errorf("read the held backup object: %w", r.err)
 	}
+	// A record with no size (an old one) skips the count; pg_restore and gzip catch a truncated archive on their own.
 	if size > 0 && r.n != size {
 		return fmt.Errorf("%w: read %d of %d bytes", errHeldBackupIncomplete, r.n, size)
 	}

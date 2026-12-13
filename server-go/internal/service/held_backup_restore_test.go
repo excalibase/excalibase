@@ -539,3 +539,20 @@ func TestWhatIsRestorableAndDownloadableIsStatedPerBackup(t *testing.T) {
 		}
 	}
 }
+
+func TestAVolumeWithoutRoomIsToldPlainlyAndAnyOtherFailureIsNot(t *testing.T) {
+	for cause, want := range map[string]string{
+		"exited 1: " + heldNoSpaceText: heldRestoreNoSpaceReason,
+		"exited 1: pg_restore: error":  heldRestoreFailedReason,
+	} {
+		f := newRestoreFixture(t, heldBackupRecord())
+		f.loader.err = errors.New(cause)
+		if _, err := f.restore(t); err != nil {
+			t.Fatal(err)
+		}
+		f.databases.built(context.Background(), restoreNewDB, true, func() {})
+		if f.databases.removedWhy != want {
+			t.Errorf("cause %q told %q, want %q", cause, f.databases.removedWhy, want)
+		}
+	}
+}

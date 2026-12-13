@@ -34,6 +34,7 @@ func TestAHeldPostgresBackupLoadsIntoANewDatabase(t *testing.T) {
 	pg.psql(t, "CREATE TABLE kept (id int PRIMARY KEY, note text); INSERT INTO kept SELECT g, md5(random()::text) FROM generate_series(1, 2000) g")
 	pg.psql(t, "CREATE TABLE marked (id int); COMMENT ON TABLE marked IS '"+heldInjectionSlot+"'")
 	pg.psql(t, "CREATE EXTENSION pg_trgm")
+	pg.psql(t, "CREATE EXTENSION pg_stat_statements")
 	pg.psql(t, "ALTER SYSTEM SET log_statement = 'all'")
 	pg.psql(t, "SELECT pg_reload_conf()")
 	pg.psql(t, "CREATE ROLE owner_restored LOGIN")
@@ -44,6 +45,7 @@ func TestAHeldPostgresBackupLoadsIntoANewDatabase(t *testing.T) {
 	for _, name := range []string{"restored", "restored_hostile", "restored_cut"} {
 		prepareLikeThePlatform(t, pg, name, "owner_restored")
 	}
+	pg.psqlIn(t, "app", heldAppMadeObjects)
 	dumper := NewContainerDumpStreamer(NewDockerStreamer(docker.RawClient()))
 	f := newHeldFixture(t, true)
 	f.writer.SetDumpStreamer(domain.ModeDocker, dumper)
@@ -61,6 +63,9 @@ func TestAHeldPostgresBackupLoadsIntoANewDatabase(t *testing.T) {
 	t.Run("a garbage input fails and loads nothing", run.garbageLoadsNothing)
 	t.Run("the whole dump loads, owned by the new owner", run.wholeDumpLoads)
 	t.Run("the source database is untouched", run.sourceIsUntouched)
+	t.Run("what the app role made still belongs to it and behaves as it did", run.appObjectsStayTheAppRoles)
+	t.Run("a schema named like a platform one, an extension the owner cannot install", run.lookalikesAndUntrustedExtensions)
+	t.Run("a volume without room refuses before anything is spooled", run.refusesWithoutRoom)
 	t.Run("a dump cut part way fails even when the only errors are tolerated ones", run.cutDumpFails)
 	t.Run("the load leaves no login and no file behind and never logs the login's password", run.leavesNothingBehind)
 	t.Run("an archive that runs RESET ROLE and asks for superuser gains nothing", run.hostileArchiveGainsNothing)
@@ -81,6 +86,7 @@ func prepareLikeThePlatform(t *testing.T, pg *rolePostgres, database, owner stri
 	}
 	pg.psqlIn(t, database, BuildProjectRoleSQL("aP", "eP", "wP", database, "cdc_watcher_pub"))
 	pg.psqlIn(t, database, pgroles.ReaderRoleSQL(owner, verifier))
+	pg.psqlIn(t, database, pgroles.OwnerAccessSQL(owner))
 }
 
 func (r *pgRestoreRun) cutDumpFails(t *testing.T) {
@@ -143,7 +149,7 @@ type pgRestoreRun struct {
 
 func (r *pgRestoreRun) load(body []byte, mark string) (string, error) {
 	var out bytes.Buffer
-	err := r.dumper.LoadDump(context.Background(), r.target, heldPgDumpFormat.restore(r.target, mark), bytes.NewReader(body), &out)
+	err := r.dumper.LoadDump(context.Background(), r.target, heldPgDumpFormat.restore(r.target, mark, 0), bytes.NewReader(body), &out)
 	return out.String(), err
 }
 
@@ -173,8 +179,8 @@ func (r *pgRestoreRun) wholeDumpLoads(t *testing.T) {
 	if got := r.query(t, "restored", "SELECT count(*) FROM kept"); got != "2000" {
 		t.Fatalf("rows = %s", got)
 	}
-	if got := r.query(t, "restored", "SELECT tableowner FROM pg_tables WHERE tablename = 'kept'"); got != "owner_restored" {
-		t.Fatalf("owner = %q", got)
+	if got := r.query(t, "restored", "SELECT tableowner FROM pg_tables WHERE tablename = 'kept'"); got != "excalibase_app" {
+		t.Fatalf("owner = %q: objects belong to the role that owns what Studio and migrations make", got)
 	}
 }
 
@@ -240,7 +246,7 @@ func TestAHeldMySQLBackupLoadsIntoANewDatabase(t *testing.T) {
 	target.Namespace, target.DatabaseName = result.Namespace, "restored"
 	load := func(body []byte, mark string) (string, error) {
 		var out bytes.Buffer
-		err := streamer.LoadDump(ctx, target, heldMySQLDumpFormat.restore(target, mark), bytes.NewReader(body), &out)
+		err := streamer.LoadDump(ctx, target, heldMySQLDumpFormat.restore(target, mark, 0), bytes.NewReader(body), &out)
 		return out.String(), err
 	}
 
@@ -280,7 +286,7 @@ func clientCommandsNeverRun(ctx context.Context, t *testing.T, docker *provision
 		hostile := *target
 		hostile.DatabaseName = "restored_hostile"
 		var sink bytes.Buffer
-		_ = streamer.LoadDump(ctx, &hostile, heldMySQLDumpFormat.restore(&hostile, fmt.Sprintf("h%d", i)), bytes.NewReader(gz.Bytes()), &sink)
+		_ = streamer.LoadDump(ctx, &hostile, heldMySQLDumpFormat.restore(&hostile, fmt.Sprintf("h%d", i), 0), bytes.NewReader(gz.Bytes()), &sink)
 		shown, err := docker.ExecInContainerStdin(ctx, container, []string{"sh", "-s"}, "ls /tmp | grep -c held_pwned || true\n")
 		if err != nil || strings.TrimSpace(shown) != "0" {
 			t.Fatalf("a client command in a dump ran a shell command (%q): %q %v", command, shown, err)

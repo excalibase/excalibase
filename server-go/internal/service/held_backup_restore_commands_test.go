@@ -26,7 +26,7 @@ func TestEveryHeldRestoreCommandPassesTheRealEngineProxyCheck(t *testing.T) {
 			if !ok || format.restore == nil {
 				t.Fatalf("%s %s has no restore command", engine, mode)
 			}
-			cmd := format.restore(inst, "ab12cd34")
+			cmd := format.restore(inst, "ab12cd34", 0)
 			if err := engineproxy.CheckExecCommand(execBody(t, cmd), false); err != nil {
 				t.Errorf("the proxy refuses the restore command %q: %v", cmd, err)
 			}
@@ -37,10 +37,10 @@ func TestEveryHeldRestoreCommandPassesTheRealEngineProxyCheck(t *testing.T) {
 	}
 }
 
-func TestAPostgresRestoreLoadsTheNewDatabaseAsANonSuperuserMemberOfItsOwner(t *testing.T) {
-	cmd := heldPgDumpFormat.restore(heldRestoreTarget(domain.PostgreSQL, domain.ModeK8s), "m")
+func TestAPostgresRestoreLoadsTheNewDatabaseAsANonSuperuserMemberOfTheAppRole(t *testing.T) {
+	cmd := heldPgDumpFormat.restore(heldRestoreTarget(domain.PostgreSQL, domain.ModeK8s), "m", 0)
 	words := heldScriptWords(t, cmd)
-	for _, want := range []string{"-d", "newdb", "--no-owner", "--role=owner_newdb", "--exclude-schema=auth", "--exclude-schema=excalibase", "--exclude-schema=excalibase_cdc"} {
+	for _, want := range []string{"-d", "newdb", "--no-owner", "--role=excalibase_app", "--exclude-schema=auth", "--exclude-schema=excalibase", "--exclude-schema=excalibase_cdc"} {
 		if !slices.Contains(words, want) {
 			t.Errorf("pg_restore lacks %q: %q", want, words)
 		}
@@ -55,13 +55,16 @@ func TestAPostgresRestoreLoadsTheNewDatabaseAsANonSuperuserMemberOfItsOwner(t *t
 	if strings.Contains(script, "-v pw=") || !strings.Contains(script, "SET log_statement = 'none'") {
 		t.Errorf("the login's password never goes on a command line, and the statement that sets it is not logged: %q", script)
 	}
+	if strings.Contains(script, "owner_newdb") || !strings.Contains(script, `GRANT :"app" TO :"login"`) {
+		t.Errorf("the login joins the app role, never the project's owner login: %q", script)
+	}
 	if !strings.Contains(script, "NOSUPERUSER") || !strings.Contains(script, "VALID UNTIL") || !strings.Contains(script, "DROP ROLE IF EXISTS") || !strings.Contains(script, "REASSIGN OWNED BY") || !strings.Contains(script, "DROP OWNED BY") {
 		t.Errorf("the throwaway login is no superuser, expires, and is dropped: %q", script)
 	}
 }
 
 func TestAMySQLRestoreReadsTheGzippedDumpIntoTheNewDatabaseOnly(t *testing.T) {
-	cmd := heldMySQLDumpFormat.restore(heldRestoreTarget(domain.MySQL, domain.ModeDocker), "m")
+	cmd := heldMySQLDumpFormat.restore(heldRestoreTarget(domain.MySQL, domain.ModeDocker), "m", 0)
 	words := heldScriptWords(t, cmd)
 	if !slices.Contains(words, "--database=newdb") || !strings.Contains(cmd[2], "gzip -dc | sed") || cmd[0] != "bash" {
 		t.Errorf("mysql restore: %q", cmd)
@@ -103,5 +106,13 @@ func TestTheMySQLRestoreRewritesEveryDefinerButNeverADataRow(t *testing.T) {
 func TestADocumentDBHeldBackupHasNoRestoreCommand(t *testing.T) {
 	if heldBaseBackupFormat.restore != nil {
 		t.Fatal("a whole-server copy is not restorable into a new database yet")
+	}
+}
+
+func TestAPostgresRestoreChecksTheVolumeForTheRecordedSizeBeforeSpooling(t *testing.T) {
+	cmd := heldPgDumpFormat.restore(heldRestoreTarget(domain.PostgreSQL, domain.ModeK8s), "m", 123456)
+	script := cmd[2]
+	if !strings.Contains(script, "size=123456;") || strings.Index(script, heldNoSpaceText) > strings.Index(script, `cat > "$spool"`) {
+		t.Errorf("the space check comes first and knows the size: %q", script)
 	}
 }
