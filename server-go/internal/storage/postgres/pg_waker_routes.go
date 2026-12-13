@@ -142,7 +142,6 @@ func (s *Store) DeleteWakerRoute(ctx context.Context, projectID string) error {
 	return nil
 }
 
-
 func scanWakerRoute(row rowScanner) (storage.WakerRoute, error) {
 	var route storage.WakerRoute
 	var address sql.NullString
