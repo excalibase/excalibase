@@ -79,7 +79,7 @@ func foreignEndUserTokens(t *testing.T) map[string]string {
 
 func endUserGated(pattern string) bool {
 	return (strings.HasPrefix(pattern, functionsPrefix) || strings.HasPrefix(pattern, storagePrefix)) &&
-		!strings.HasPrefix(pattern, storagePrefix+"object/public/")
+		!strings.HasPrefix(pattern, storagePrefix+"object/public/") && !strings.HasPrefix(pattern, storagePrefix+"public-origin/")
 }
 
 // TestAnEndUserTokenOfAnotherProjectOpensNothingOfThisOne: the routes that take

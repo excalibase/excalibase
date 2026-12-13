@@ -255,12 +255,12 @@ func TestStorageRoutes_PublicOrigin_ServesOnlyPublicBucketObjects(t *testing.T) 
 		r.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
 		return w
 	}
-	if w := get("/projects/proj-s/buckets/pub-id/logo.png"); w.Code != http.StatusFound || w.Header().Get("Location") == "" {
+	if w := get("/storage/v1/public-origin/projects/proj-s/buckets/pub-id/logo.png"); w.Code != http.StatusFound || w.Header().Get("Location") == "" {
 		t.Fatalf("a public bucket's object is served: %d", w.Code)
 	}
-	private := get("/projects/proj-s/buckets/priv-id/logo.png")
-	unknown := get("/projects/proj-s/buckets/ghost-id/logo.png")
-	missing := get("/projects/proj-s/buckets/pub-id/ghost.png")
+	private := get("/storage/v1/public-origin/projects/proj-s/buckets/priv-id/logo.png")
+	unknown := get("/storage/v1/public-origin/projects/proj-s/buckets/ghost-id/logo.png")
+	missing := get("/storage/v1/public-origin/projects/proj-s/buckets/pub-id/ghost.png")
 	for name, w := range map[string]*httptest.ResponseRecorder{"private": private, "unknown bucket": unknown, "unknown key": missing} {
 		if w.Code != http.StatusNotFound || w.Header().Get("Location") != "" {
 			t.Errorf("%s: want 404 and no redirect, got %d", name, w.Code)

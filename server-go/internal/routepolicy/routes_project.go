@@ -213,6 +213,7 @@ var projectRows = []Row{
 // invocation, the Deno runtime's callbacks, the public object fast-path and
 // the service-only mail relay.
 var runtimeRows = []Row{
+	{Methods: get, Pattern: "/storage/v1/public-origin/projects/{projectId}/buckets/{bucketId}/*", Auth: AuthPublic, Param: ParamProject, Owner: OwnerBucketVisibility, Discloses: NoSecret, Note: "the public origin: serves only objects of public buckets, 404 for the rest"},
 	{Methods: get, Pattern: "/storage/v1/object/public/{projectId}/{bucket}/*", Auth: AuthPublic, Param: ParamProject, Owner: OwnerBucketVisibility, Discloses: NoSecret, Note: "serves only buckets the tenant marked public"},
 	{Methods: anyVerb, Pattern: "/functions/v1/{projectId}/http/*", Trust: trustExempt, TrustWhy: whyInvokeDeployedFunction, Auth: AuthFunctionJWT, Param: ParamProject, Owner: OwnerFunctionAudience, Discloses: NoSecret},
 	{Methods: anyVerb, Pattern: "/functions/v1/{projectId}/{fnId}", Trust: trustExempt, TrustWhy: whyInvokeDeployedFunction, Auth: AuthFunctionJWT, Param: ParamProject, Owner: OwnerFunctionAudience, Discloses: NoSecret},

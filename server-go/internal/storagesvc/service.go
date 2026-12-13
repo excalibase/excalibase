@@ -636,7 +636,7 @@ func (s *Service) PublicOriginURL(ctx context.Context, projectID, bucketID, key 
 	}
 	buckets, err := s.store.ListBuckets(ctx, projectID)
 	if err != nil {
-		return "", fmt.Errorf("list buckets: %w", err)
+		return "", fmt.Errorf("list buckets for the public origin: %w", err)
 	}
 	for _, bucket := range buckets {
 		if bucket.ID != bucketID {
@@ -653,7 +653,7 @@ func (s *Service) PublicOriginURL(ctx context.Context, projectID, bucketID, key 
 func (s *Service) publicObjectLink(ctx context.Context, projectID, bucketID, key string) (string, error) {
 	obj, err := s.store.GetObject(ctx, bucketID, key)
 	if err != nil {
-		return "", fmt.Errorf("load object: %w", err)
+		return "", fmt.Errorf("load object for the public origin: %w", err)
 	}
 	if obj == nil {
 		return "", ErrObjectNotFound
