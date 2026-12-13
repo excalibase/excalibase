@@ -264,6 +264,7 @@ func TestRoutesThatAuthenticateBelowAreSkippedByFamily(t *testing.T) {
 	want := map[routepolicy.AuthClass]Kind{
 		routepolicy.AuthFunctionJWT: KindSkippedFunctionJWT, routepolicy.AuthRuntimeToken: KindSkippedRuntimeToken,
 		routepolicy.AuthForwarderToken: KindSkippedInternalToken, routepolicy.AuthRegistryPull: KindSkippedInternalToken,
+		routepolicy.AuthWakerToken: KindSkippedInternalToken,
 	}
 	index, err := routepolicy.Index()
 	if err != nil {

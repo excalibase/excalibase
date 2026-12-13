@@ -62,6 +62,8 @@ var notOrgScoped = map[string]string{
 	"POST /api/sites/github/webhook":                   "signed webhook; the builds it queues are guarded at queue and run time",
 	"POST /internal/log-forwarder/ack":                 "service identity, internal listener",
 	"POST /internal/log-forwarder/pull":                "service identity, internal listener",
+	"POST /internal/waker/routes":                      "the waker's service account, internal listener",
+	"POST /internal/waker/wake":                        "the waker's service account, internal listener; the pool wakes ACTIVE projects only",
 	"POST /internal/registry/token":                    "service identity, internal listener",
 	"POST /internal/ssh/authorize":                     "SSH bastion's service identity, internal listener; the open is refused for a suspended org inside the authorizer (orgSuspended)",
 	"POST /internal/ssh/recheck":                       "SSH bastion's service identity, internal listener; a suspended org's tunnels are closed by the same authorizer",

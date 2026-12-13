@@ -228,6 +228,7 @@ func matrixDeps(t *testing.T, instances *fakestore.Instances) *handlerDeps {
 		hostMonitoringHandler:  matrixHostMonitoring(),
 		majorUpgradeHandler:    handler.NewMajorUpgradeHandler(matrixMajorUpgrades{}, nil),
 		logForwarderHandler:    handler.NewLogForwarderHandler(matrixLogDrains(instances), "matrix-forwarder-token"),
+		wakerHandler:           matrixWaker(t),
 		registryToken:          matrixRegistryToken(t),
 		internalRegistryH:      handler.NewInternalRegistryHandler(service.NewPullRotationService(appregistry.NewGenerations(memVault{}), appregistrytest.New(t), instances, k8s.NewMockClient())),
 		// Past the gates the app git routes answer single-host's 503, never an unmounted 404.

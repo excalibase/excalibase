@@ -29,13 +29,14 @@ func (s *Shadow) process(ctx context.Context, queued job) {
 }
 
 // authenticatesBelow are the routes whose handler reads the credential itself (a function JWT, the
-// runtime token, the forwarder's or a registry pull credential), so the credential on the context is
+// runtime token, the forwarder's, the waker's or a registry pull credential), so the credential on the context is
 // nobody's and the decision would call every call anonymous. They are counted by family, never judged.
 var authenticatesBelow = map[routepolicy.AuthClass]Kind{
 	routepolicy.AuthFunctionJWT:    KindSkippedFunctionJWT,
 	routepolicy.AuthRuntimeToken:   KindSkippedRuntimeToken,
 	routepolicy.AuthForwarderToken: KindSkippedInternalToken,
 	routepolicy.AuthRegistryPull:   KindSkippedInternalToken,
+	routepolicy.AuthWakerToken:     KindSkippedInternalToken,
 }
 
 // reportReading counts where the table's reading of the request and the

@@ -36,6 +36,10 @@ rules:
   - apiGroups: [""]
     resources: ["persistentvolumes"]
     verbs: ["get"]
+  # The waker's calls carry its service account token, checked here (EXC-995).
+  - apiGroups: ["authentication.k8s.io"]
+    resources: ["tokenreviews"]
+    verbs: ["create"]
 {{- end }}
   - apiGroups: ["storage.k8s.io"]
     resources: ["storageclasses"]

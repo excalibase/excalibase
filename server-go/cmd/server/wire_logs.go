@@ -83,4 +83,8 @@ func mountLogDrains(r *chi.Mux, sqlStore storage.OrgStore, store storage.Instanc
 	if d.logForwarderHandler != nil {
 		d.logForwarderHandler.Mount(r, custommw.RequireInternalListener)
 	}
+	// The serverless waker on every server (EXC-995), from inside the cluster only.
+	if d.wakerHandler != nil {
+		d.wakerHandler.Mount(r, custommw.RequireInternalListener)
+	}
 }

@@ -130,6 +130,7 @@ func (c *Client) EnsurePublicDBService(ctx context.Context, namespace string, sp
 	if desired.Spec.IPFamilyPolicy != nil {
 		updated.Spec.IPFamilyPolicy, updated.Spec.IPFamilies = desired.Spec.IPFamilyPolicy, desired.Spec.IPFamilies
 	}
+	keepWakerRoute(existing, updated)
 	if _, err := services.Update(ctx, updated, metav1.UpdateOptions{}); err != nil {
 		return fmt.Errorf("update public database service: %w", err)
 	}

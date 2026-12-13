@@ -112,7 +112,7 @@ func Decide(in Input) Decision {
 		return allow(in, ReasonPublicRoute)
 	case routepolicy.AuthFunctionJWT, routepolicy.AuthRuntimeToken:
 		return deny(in, http.StatusUnauthorized, ReasonCredentialNotHeld)
-	case routepolicy.AuthForwarderToken, routepolicy.AuthRegistryPull:
+	case routepolicy.AuthForwarderToken, routepolicy.AuthRegistryPull, routepolicy.AuthWakerToken:
 		return deny(in, http.StatusNotFound, ReasonInternalOnly)
 	case routepolicy.AuthSession, routepolicy.AuthHandlerSession:
 		return decideSession(in)

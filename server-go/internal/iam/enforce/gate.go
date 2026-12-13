@@ -198,11 +198,12 @@ func unavailableDecision(reason decision.Reason) decision.Decision {
 }
 
 // authenticatesBelow is a route whose handler reads its own credential (a function JWT, the runtime
-// token, the forwarder's or a registry pull credential): the credential on the context is nobody's,
+// token, the forwarder's, the waker's or a registry pull credential): the credential on the context is nobody's,
 // so no decision about a person can be made for it here, and none of them is a Studio identity.
 func authenticatesBelow(row routepolicy.Row) bool {
 	switch row.Auth {
-	case routepolicy.AuthFunctionJWT, routepolicy.AuthRuntimeToken, routepolicy.AuthForwarderToken, routepolicy.AuthRegistryPull:
+	case routepolicy.AuthFunctionJWT, routepolicy.AuthRuntimeToken, routepolicy.AuthForwarderToken, routepolicy.AuthRegistryPull,
+		routepolicy.AuthWakerToken:
 		return true
 	}
 	return false

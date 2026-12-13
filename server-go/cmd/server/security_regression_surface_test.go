@@ -90,6 +90,8 @@ var internalOnlyRoutes = map[string]string{
 	"HEAD /metrics":                                          "Prometheus scrape",
 	"GET /internal/ssh/keys":                                 "the SSH bastion's own capability token, from inside the cluster",
 	"GET /internal/ssh/denylist":                             "the SSH bastion's own capability token, from inside the cluster",
+	"POST /internal/waker/routes":                            "the waker's own service account token, from inside the cluster",
+	"POST /internal/waker/wake":                              "the waker's own service account token, from inside the cluster",
 }
 
 // answerOn sends one request to the listener the edge or the cluster reaches.
