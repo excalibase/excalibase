@@ -8,7 +8,7 @@ import type { ImportPreview } from '../../api/tableImport';
 
 vi.mock('../../api/tableImport', async (original) => {
   const actual = await original<typeof import('../../api/tableImport')>();
-  return { ...actual, previewImport: vi.fn(), importTable: vi.fn(), grantSelect: vi.fn() };
+  return { ...actual, previewImport: vi.fn(), importTable: vi.fn(), grantSelect: vi.fn(), fetchImportLimits: vi.fn() };
 });
 vi.mock('../../hooks/useSchema', () => ({
   useTables: () => ({ data: [{ name: 'existing', schema: 'public', type: 'table' }] }),
@@ -54,6 +54,7 @@ describe('ImportTablePanel', () => {
     vi.mocked(importApi.previewImport).mockReset().mockResolvedValue(preview);
     vi.mocked(importApi.importTable).mockReset();
     vi.mocked(importApi.grantSelect).mockReset().mockResolvedValue();
+    vi.mocked(importApi.fetchImportLimits).mockReset().mockResolvedValue(preview.limits);
   });
 
   test('previews a file and imports it with the edited columns and no permission by default', async () => {
@@ -289,5 +290,73 @@ describe('ImportTablePanel', () => {
     expect(importApi.grantSelect).toHaveBeenCalledWith('p1', 'sales', 'my_people', 'anon');
     expect(screen.getByTestId('import-result')).toHaveTextContent(/anon/);
     await userEvent.click(screen.getByTestId('import-done'));
+  });
+
+  test('states the limits before a file is chosen', async () => {
+    renderPanel();
+    const note = await screen.findByTestId('import-limits');
+    expect(note).toHaveTextContent('50.0 MB');
+    expect(note).toHaveTextContent('1,000,000 rows');
+  });
+
+  test('refuses an over-limit file with a message and never uploads it', async () => {
+    renderPanel();
+    await screen.findByTestId('import-limits');
+    const file = new File(['x'], 'huge.csv', { type: 'text/csv' });
+    Object.defineProperty(file, 'size', { value: 60 << 20 });
+    await userEvent.upload(screen.getByTestId('import-file-input'), file);
+    expect(await screen.findByTestId('import-file-problem')).toHaveTextContent('huge.csv');
+    expect(screen.getByTestId('import-preview-btn')).toBeDisabled();
+    expect(importApi.previewImport).not.toHaveBeenCalled();
+  });
+
+  test('a file inside the limits is accepted', async () => {
+    renderPanel();
+    await screen.findByTestId('import-limits');
+    await uploadAndPreview();
+    expect(screen.queryByTestId('import-file-problem')).toBeNull();
+  });
+
+  test('shows a progress bar while importing and the row count when done', async () => {
+    let finish: (value: importApi.ImportResult) => void = () => undefined;
+    vi.mocked(importApi.importTable).mockImplementation(
+      (_p, _s, _o, onProgress) =>
+        new Promise((resolve) => {
+          onProgress?.(40);
+          finish = resolve;
+        }),
+    );
+    renderPanel();
+    await uploadAndPreview();
+    await userEvent.click(screen.getByTestId('import-submit'));
+    const bar = await screen.findByRole('progressbar');
+    expect(bar).toHaveAttribute('aria-valuenow', '40');
+    expect(screen.getByTestId('import-progress')).toHaveTextContent('40%');
+    finish({ schema: 'public', table: 'my_people', mode: 'create', rows: 2 });
+    expect(await screen.findByTestId('import-result')).toHaveTextContent('Imported 2 rows');
+    expect(screen.getByTestId('import-result')).toHaveTextContent('0 rows failed');
+  });
+
+  test('a finished upload says the rows are being loaded', async () => {
+    vi.mocked(importApi.importTable).mockImplementation(
+      (_p, _s, _o, onProgress) =>
+        new Promise(() => {
+          onProgress?.(100);
+        }),
+    );
+    renderPanel();
+    await uploadAndPreview();
+    await userEvent.click(screen.getByTestId('import-submit'));
+    expect(await screen.findByTestId('import-progress')).toHaveTextContent('Loading rows');
+  });
+
+  test('a refused import says no row was imported', async () => {
+    vi.mocked(importApi.importTable).mockRejectedValue({
+      response: { status: 422, data: { error: '1 row(s) could not be imported', rowErrors: [{ line: 3, message: 'bad' }] } },
+    });
+    renderPanel();
+    await uploadAndPreview();
+    await userEvent.click(screen.getByTestId('import-submit'));
+    expect(await screen.findByTestId('import-error')).toHaveTextContent('No rows were imported');
   });
 });

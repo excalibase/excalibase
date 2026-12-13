@@ -21,11 +21,20 @@ const policies = [
   { id: 'pol-1', name: 'deployers', managed: false, version: 1, denyBearing: false, document: { version: 1, statements: [] } },
 ];
 
+const roleOfSignedIn = () => members.find((m) => m.userId === useAuthStore.getState().user?.id)?.role ?? 'developer';
+const accessOf = () => {
+  const role = roleOfSignedIn();
+  const admin = role === 'owner' || role === 'admin';
+  const actions = ['org:Update', 'iam:InviteMember', 'iam:UpdateMember', 'iam:RemoveMember', 'iam:WritePolicy', 'project:Create'];
+  return { actions: { ...Object.fromEntries(actions.map((a) => [a, admin])), 'org:Delete': role === 'owner' } };
+};
+
 function mockReads(features: Record<string, boolean>) {
   vi.mocked(api.get).mockImplementation((url: string) => {
     const bodies: Record<string, unknown> = {
       '/config': { deploymentMode: 'cloud', features },
       '/orgs/o1': org,
+      '/orgs/o1/my-access': accessOf(),
       '/orgs/o1/members': members,
       '/orgs/o1/invites': [],
       '/provision': [],

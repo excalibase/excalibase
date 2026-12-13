@@ -22,11 +22,23 @@ const projects = [
   { projectId: 'p-other', orgId: 'o2', status: 'READY', tier: 'FREE' },
 ];
 
+const ALL_ACTIONS = ['org:Update', 'org:Delete', 'iam:InviteMember', 'iam:UpdateMember', 'iam:RemoveMember', 'iam:WritePolicy', 'project:Create'];
+const ROLE_ACTIONS: Record<string, string[]> = {
+  owner: ALL_ACTIONS,
+  admin: ALL_ACTIONS.filter((a) => a !== 'org:Delete'),
+  developer: [],
+};
+const accessOf = (role: string) => ({ actions: Object.fromEntries(ALL_ACTIONS.map((a) => [a, ROLE_ACTIONS[role].includes(a)])) });
+
+// The signed-in person's role, as the server's answer would reflect it.
+const roleOfSignedIn = () => members.find((m) => m.userId === useAuthStore.getState().user?.id)?.role ?? 'developer';
+
 function mockReads(features: Record<string, boolean> = {}) {
   vi.mocked(api.get).mockImplementation((url: string) => {
     const bodies: Record<string, unknown> = {
       '/config': { deploymentMode: 'cloud', features },
       '/orgs/o1': org,
+      '/orgs/o1/my-access': accessOf(roleOfSignedIn()),
       '/orgs/o1/members': members,
       '/orgs/o1/invites': invites,
       '/provision': projects,
@@ -280,5 +292,78 @@ describe('OrgDetailPage — refusals say why', () => {
       expect(await screen.findByText('p-mine')).toBeInTheDocument();
       expect(screen.queryByText('waiting@x.test')).not.toBeInTheDocument();
     });
+  });
+});
+
+describe('OrgDetailPage buttons follow the server\'s answers', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    useAuthStore.getState().setAuth({ id: 'u-owner', username: 'owner', email: 'owner@x.test', role: 'user' });
+  });
+
+  function answerWith(actions: Record<string, boolean>) {
+    mockReads();
+    const base = vi.mocked(api.get).getMockImplementation() as (url: string) => Promise<never>;
+    vi.mocked(api.get).mockImplementation((url: string) =>
+      url === '/orgs/o1/my-access' ? (Promise.resolve({ data: { actions } }) as never) : base(url),
+    );
+  }
+
+  test('a person who may not invite sees no invite button, once the answer is in', async () => {
+    const u = userEvent.setup();
+    answerWith({ 'iam:InviteMember': false, 'project:Create': true });
+    renderPage();
+    await screen.findByRole('button', { name: /new project/i });
+    await u.click(await screen.findByRole('button', { name: /members/i }));
+    await screen.findByText('dev@x.test');
+    expect(screen.queryByRole('button', { name: /invite member/i })).toBeNull();
+  });
+
+  test('a person who may invite sees the button', async () => {
+    const u = userEvent.setup();
+    answerWith({ 'iam:InviteMember': true });
+    renderPage();
+    await u.click(await screen.findByRole('button', { name: /members/i }));
+    expect(await screen.findByRole('button', { name: /invite member/i })).toBeInTheDocument();
+  });
+
+  test('an admin who may change the org but not delete it sees no delete button', async () => {
+    const u = userEvent.setup();
+    answerWith({ 'org:Update': true, 'org:Delete': false });
+    renderPage();
+    await u.click(await screen.findByRole('button', { name: /settings/i }));
+    await screen.findByTestId('org-plan');
+    expect(screen.queryByRole('button', { name: /delete organization/i })).toBeNull();
+  });
+
+  test('the owner sees the delete button', async () => {
+    const u = userEvent.setup();
+    answerWith({ 'org:Update': true, 'org:Delete': true });
+    renderPage();
+    await u.click(await screen.findByRole('button', { name: /settings/i }));
+    expect(await screen.findByRole('button', { name: /delete organization/i })).toBeInTheDocument();
+  });
+
+  test('role change and removal follow their own answers', async () => {
+    const u = userEvent.setup();
+    answerWith({ 'iam:UpdateMember': true, 'iam:RemoveMember': false });
+    renderPage();
+    await u.click(await screen.findByRole('button', { name: /members/i }));
+    await screen.findByLabelText('Role for dev');
+    expect(screen.queryByTitle('Remove member')).toBeNull();
+  });
+
+  test('nothing is offered when the answer cannot be read', async () => {
+    const u = userEvent.setup();
+    mockReads();
+    const base = vi.mocked(api.get).getMockImplementation() as (url: string) => Promise<never>;
+    vi.mocked(api.get).mockImplementation((url: string) =>
+      url === '/orgs/o1/my-access' ? (Promise.reject(new Error('down')) as never) : base(url),
+    );
+    renderPage();
+    await u.click(await screen.findByRole('button', { name: /members/i }));
+    await screen.findByText('dev@x.test');
+    expect(screen.queryByRole('button', { name: /invite member/i })).toBeNull();
+    expect(screen.queryByTitle('Remove member')).toBeNull();
   });
 });

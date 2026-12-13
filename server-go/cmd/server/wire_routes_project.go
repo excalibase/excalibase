@@ -46,6 +46,7 @@ func mountVaultAndSchemaRoutes(r *chi.Mux, sqlStore storage.OrgStore, store stor
 func mountSchemaRoutes(r chi.Router, sqlStore storage.OrgStore, store storage.InstanceStore, d *handlerDeps) {
 	// A preview writes nothing, so it announces no schema change.
 	r.Post("/import/preview", d.tableImportHandler.Preview)
+	r.Get("/import/limits", d.tableImportHandler.Limits)
 	// Read-only SQL is a GET, so a read-only token reaches it, but only on
 	// the rung that may run SQL at all.
 	// It serves MCP's run_sql.

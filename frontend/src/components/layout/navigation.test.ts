@@ -45,6 +45,15 @@ describe('project navigation', () => {
     expect(PROJECT_NAV.find((section) => section.key === 'sites')).toMatchObject({ label: 'Sites', to: 'sites' });
   });
 
+  // EXC-570: edge functions sit in the project navigation unless the install runs no function runtime.
+  test('Edge Functions is listed unless the server reports no function runtime', () => {
+    const keys = (functions?: boolean) => visibleProjectNav({ appHosting: true, functions }).map((section) => section.key);
+    expect(keys(undefined)).toContain('edge-functions');
+    expect(keys(true)).toContain('edge-functions');
+    expect(keys(false)).not.toContain('edge-functions');
+    expect(PROJECT_NAV.find((section) => section.key === 'edge-functions')).toMatchObject({ label: 'Edge Functions', to: 'edge-functions' });
+  });
+
   // EXC-654: Slow queries serves Postgres and MySQL alike.
   test('Slow queries is listed on either engine', () => {
     const monitoring = PROJECT_NAV.find((section) => section.key === 'monitoring');

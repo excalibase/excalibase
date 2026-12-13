@@ -42,8 +42,6 @@ func TestCookieIsolation_AllowsASiblingSubdomainButWarns(t *testing.T) {
 func TestCookieIsolation_QuietWhenTheDomainsAreSeparate(t *testing.T) {
 	cases := []AppConfig{
 		isolationConfig("https://app.excalibase.io", "https://api.excalibase.io", "apps.excalibase.app", "excalibase.app"),
-		isolationConfig("http://localhost:5173", "http://localhost:24005", "apps.localhost", ""),
-		isolationConfig("http://192.168.1.10:5173", "", "apps.example.com", ""),
 		isolationConfig("", "", "excalibase.io", ""),
 	}
 	for i, cfg := range cases {
@@ -122,5 +120,52 @@ func TestCookieIsolation_HostsAreNormalised(t *testing.T) {
 		if _, err := cfg.CheckCookieIsolation(); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
+	}
+}
+
+func TestCookiesInsecure_FollowsTheStudioScheme(t *testing.T) {
+	cases := []struct {
+		name     string
+		studio   string
+		explicit bool
+		want     bool
+	}{
+		{"http lan address", "http://192.168.1.10:5173", false, true},
+		{"http localhost", "http://localhost:5173", false, true},
+		{"upper-case http", "HTTP://studio.lan", false, true},
+		{"https stays secure", "https://app.excalibase.io", false, false},
+		{"upper-case https stays secure", "HTTPS://app.excalibase.io", false, false},
+		{"explicit flag on http", "http://studio.lan", true, true},
+		{"unparseable stays secure", "://bad", false, false},
+		{"empty stays secure", "", false, false},
+	}
+	for _, c := range cases {
+		cfg := AppConfig{StudioURL: c.studio, InsecureCookies: c.explicit}
+		if got := cfg.CookiesInsecure(); got != c.want {
+			t.Errorf("%s: CookiesInsecure() = %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+func TestCookieIsolation_PlainHTTPWarnsWithoutTheFlag(t *testing.T) {
+	cfg := AppConfig{AppTmpPercent: 25, StudioURL: "http://192.168.1.10:5173"}
+	warnings, err := cfg.CheckCookieIsolation()
+	if err != nil || len(warnings) != 1 || !strings.Contains(warnings[0], "plain http") {
+		t.Fatalf("plain http install: warnings %v err %v", warnings, err)
+	}
+	secure := AppConfig{AppTmpPercent: 25, StudioURL: "https://app.excalibase.io"}
+	if warnings, err := secure.CheckCookieIsolation(); err != nil || len(warnings) != 0 {
+		t.Fatalf("https install: warnings %v err %v", warnings, err)
+	}
+}
+
+func TestCookieIsolation_PlainHTTPSiblingDomainIsRefused(t *testing.T) {
+	cfg := isolationConfig("http://studio.lan.example", "http://api.lan.example", "apps.lan.example", "")
+	if _, err := cfg.CheckCookieIsolation(); err == nil {
+		t.Fatal("an http Studio next to an app domain on the same registrable domain was accepted")
+	}
+	secure := isolationConfig("https://studio.lan.example", "https://api.lan.example", "apps.lan.example", "")
+	if _, err := secure.CheckCookieIsolation(); err != nil {
+		t.Fatalf("the https control case was refused: %v", err)
 	}
 }

@@ -30,6 +30,8 @@ import { describeBackupSchedule } from '../utils/backupSchedule';
 import { projectOperationMessage } from '../hooks/projectFollow';
 import { PageHeader } from '../components/ui/v2/PageParts';
 import { formatInstant } from '../utils/instant';
+import { useOrgAccess } from '../hooks/useOrgAccess';
+import { useAuthStore } from '../stores/auth-store';
 
 interface RollbackResult {
   name: string;
@@ -340,6 +342,9 @@ function graceNote(ofSeveral: ReturnType<typeof useKnownSiblings>, project: Data
   return 'Deleting stops this project and takes its containers offline now, and permanently removes its data 7 days later. Until then an org owner can cancel. Kept backups are purged 14 days after that.';
 }
 
+// Why a control is off for someone whose role or policies do not allow it.
+const NOT_ALLOWED = 'Your role in this organization does not allow this.';
+
 interface DangerZoneProps {
   readonly project: DatabaseInstance;
   readonly protectedFromDeletion: boolean;
@@ -350,6 +355,11 @@ interface DangerZoneProps {
 
 // Deletion protection, deletion and its 7-day grace.
 export function DangerZone({ project, protectedFromDeletion, onDelete, deleting, deleteError }: DangerZoneProps) {
+  const { can } = useOrgAccess(project.orgId);
+  const platformAdmin = useAuthStore((s) => s.user?.role === 'platform_admin');
+  // The server's own answer for this person; the API still refuses what it refuses.
+  const mayDelete = platformAdmin || can('project:Delete');
+  const mayProtect = platformAdmin || can('project:SetDeletionProtection');
   const setProtection = useSetDeletionProtection();
   const cancelDeletion = useCancelDeletion();
   const siblings = useKnownSiblings(project.projectId);
@@ -388,7 +398,8 @@ export function DangerZone({ project, protectedFromDeletion, onDelete, deleting,
           <div className="flex gap-2">
             <button
               onClick={() => setProtection.mutate({ projectId: project.projectId, enabled: !protectedFromDeletion })}
-              disabled={setProtection.isPending}
+              disabled={setProtection.isPending || !mayProtect}
+              title={mayProtect ? undefined : NOT_ALLOWED}
               className="flex items-center gap-2 px-4 py-2 border border-red-500/40 text-red-400 hover:bg-red-500/10 text-sm font-medium rounded-lg transition-colors disabled:opacity-50"
               data-testid="deletion-protection-btn"
             >
@@ -397,7 +408,8 @@ export function DangerZone({ project, protectedFromDeletion, onDelete, deleting,
             </button>
             <button
               onClick={onDelete}
-              disabled={protectedFromDeletion}
+              disabled={protectedFromDeletion || !mayDelete}
+              title={mayDelete ? undefined : NOT_ALLOWED}
               className="flex items-center gap-2 px-4 py-2 bg-red-500 hover:bg-red-600 text-white text-sm font-medium rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
               data-testid="delete-project-btn"
             >

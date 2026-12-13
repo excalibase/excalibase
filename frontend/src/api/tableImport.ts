@@ -1,5 +1,6 @@
 import { api } from './client';
 import { serverErrorMessage } from '../utils/serverError';
+import { formatBytes } from '../utils/formatBytes';
 
 // Studio's table import (EXC-368). The server parses every file itself; this
 // module only carries the file, the user's choices and the answers.
@@ -39,6 +40,28 @@ export interface ImportLimits {
   maxXlsxBytes: number;
   maxRows: number;
   maxColumns: number;
+}
+
+export async function fetchImportLimits(projectId: string): Promise<ImportLimits> {
+  return (await api.get<ImportLimits>(`/schema/${projectId}/import/limits`)).data;
+}
+
+// The browser's own check, so a file the plan refuses never uploads. The
+// server enforces the same limits itself; this only saves the wait.
+export function fileLimitProblem(file: File, limits: ImportLimits | undefined): string | null {
+  if (!limits) return null;
+  const workbook = file.name.toLowerCase().endsWith('.xlsx');
+  const allowed = workbook ? limits.maxXlsxBytes : limits.maxBytes;
+  if (file.size <= allowed) return null;
+  const kind = workbook ? 'an Excel workbook' : 'a CSV file';
+  return `${file.name} is ${formatBytes(file.size)}. Your plan imports ${kind} up to ${formatBytes(allowed)}; split it into smaller files.`;
+}
+
+export function describeLimits(limits: ImportLimits): string {
+  return (
+    `Up to ${formatBytes(limits.maxBytes)} and ${limits.maxRows.toLocaleString('en-US')} rows per CSV file, ` +
+    `${limits.maxColumns.toLocaleString('en-US')} columns; Excel workbooks up to ${formatBytes(limits.maxXlsxBytes)}.`
+  );
 }
 
 export interface ImportPreview {

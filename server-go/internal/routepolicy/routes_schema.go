@@ -59,6 +59,8 @@ func schemaReadRows() []Row {
 		refusedOnMySQL(schemaRead(authz.SchemaGetAdvisors, "/advisors/performance"), mysqlNoAdvisors),
 		refusedOnMySQL(schemaRead(authz.SchemaGetAdvisors, "/advisors/security"), mysqlNoAdvisors),
 		mysqlCapable(schemaRead(authz.SchemaTestConnection, "/connection-test")),
+		// The plan's import allowance, shown before a file is chosen (EXC-570).
+		schemaRead(authz.SchemaRead, "/import/limits"),
 		refusedOnMySQL(schemaRead(authz.SchemaRead, "/extensions"), mysqlNoExtensions),
 		refusedOnMySQL(schemaRead(authz.SchemaRead, "/functions"), MySQLNoTrackedFunctions),
 		refusedOnMySQL(schemaRead(authz.SchemaRead, "/policies"), mysqlNoPolicies),

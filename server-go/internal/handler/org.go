@@ -52,6 +52,7 @@ type OrgHandler struct {
 	// iam serves the policy routes under each org (EXC-980); nil leaves them unmounted.
 	iam     *IAMHandler
 	iamGate func(http.Handler) http.Handler
+	invites inviteMailing
 }
 
 // SetOrgGuard makes inviting and accepting refuse an org whose owner is suspended.
@@ -118,13 +119,12 @@ func (h *OrgHandler) Routes(r chi.Router, isCloud bool, createLimits ...func(htt
 		// Team/member management — available in both modes.
 		r.Route("/members", func(r chi.Router) {
 			r.Get("/", h.ListOrgMembers)
-			r.Post("/", h.InviteOrgMember)
+			r.With(h.inviteLimits()...).Post("/", h.InviteOrgMember)
 			r.Patch(routeUserID, h.UpdateOrgMemberRole)
 			r.Delete(routeUserID, h.RemoveOrgMember)
 		})
 
 		r.Get("/invites", h.ListPendingInvites)
-
 		h.mountOrgSubroutes(r)
 
 		r.Route("/projects/{projectId}/members", func(r chi.Router) {

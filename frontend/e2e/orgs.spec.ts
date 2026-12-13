@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { loginAs, mockCloudMode, mockVaultGuardReady } from './helpers';
+import { loginAs, mockCloudMode, mockOrgAccess, mockVaultGuardReady } from './helpers';
 
 const mockOrgs = [
   { id: 'org-1', name: 'Alice Corp', slug: 'alice-corp', tier: 'FREE', ownerId: '1', createdAt: '2026-01-01T00:00:00Z' },
@@ -16,6 +16,7 @@ const mockPendingInvites = [
 ];
 
 async function mockOrgEndpoints(page: import('@playwright/test').Page) {
+  await mockOrgAccess(page);
   await page.route(/\/api\/orgs(\?.*)?$/, (route) => {
     if (route.request().method() === 'GET') {
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(mockOrgs) });
@@ -285,6 +286,7 @@ test.describe('Permission-based UI', () => {
     await page.route('**/api/provision', (route) => {
       return route.fulfill({ status: 200, contentType: 'application/json', body: '[]' });
     });
+    await mockOrgAccess(page, 'developer');
 
     await page.goto('/orgs/org-1');
     await page.getByRole('button', { name: 'Members' }).click();
@@ -314,6 +316,7 @@ test.describe('Org navigation', () => {
     await page.route('**/api/orgs/org-nav/members', (route) => {
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([{ orgId: 'org-nav', userId: '1', role: 'owner', email: 'admin@test.com', username: 'admin' }]) });
     });
+    await mockOrgAccess(page, 'owner', 'org-nav');
     await page.route('**/api/orgs/org-nav/invites', (route) => {
       return route.fulfill({ status: 200, contentType: 'application/json', body: '[]' });
     });

@@ -37,6 +37,7 @@ func (h *OrgHandler) mountOrgSubroutes(r chi.Router) {
 	h.mountPlanBudgetRoutes(r)
 	h.mountRetainedBackupRoutes(r)
 	h.mountIAMRoutes(r)
+	r.Get("/my-access", h.MyAccess)
 }
 
 // SuspendedWriteGuard is the refusal of writes to an org whose owner is suspended, for routes other handlers serve.

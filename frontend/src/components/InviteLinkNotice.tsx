@@ -4,10 +4,12 @@ import { Check, Copy } from 'lucide-react';
 interface Props {
   email: string;
   link: string;
+  // The server mailed the invite to the address.
+  emailed?: boolean;
 }
 
 // The server returns the link's path only; the host is wherever Studio runs.
-export function InviteLinkNotice({ email, link }: Readonly<Props>) {
+export function InviteLinkNotice({ email, link, emailed = false }: Readonly<Props>) {
   const url = `${window.location.origin}${link}`;
   const [copied, setCopied] = useState(false);
   const [copyError, setCopyError] = useState<string | null>(null);
@@ -25,8 +27,14 @@ export function InviteLinkNotice({ email, link }: Readonly<Props>) {
   return (
     <div className="p-4 bg-surface-card border border-purple-500/30 rounded-lg space-y-2" data-testid="invite-link-notice">
       <p className="text-sm text-text-primary">
-        Send this one-time link to <span className="font-medium">{email}</span>. It works once and expires in 7 days.
-        It cannot be shown again — invite the address again for a new link.
+        {emailed ? (
+          <>
+            We emailed an invite to <span className="font-medium">{email}</span>. You can also send them this one-time link yourself.
+          </>
+        ) : (
+          <>Send this one-time link to <span className="font-medium">{email}</span>.</>
+        )}{' '}
+        It works once and expires in 7 days. It cannot be shown again — invite the address again to send a new link and a new email.
       </p>
       <div className="flex gap-2">
         <input

@@ -19,6 +19,9 @@ func (c AppConfig) CheckCookieIsolation() (warnings []string, err error) {
 	if err := c.checkInsecureCookiesScheme(); err != nil {
 		return nil, err
 	}
+	if !c.InsecureCookies && c.CookiesInsecure() {
+		warnings = append(warnings, "cookies are not Secure because STUDIO_URL is http: Studio's session cookie is sent without Secure and the __Host- prefix so sign-in works over plain http. If TLS ends at a proxy, set STUDIO_URL to the https address users see.")
+	}
 	if c.InsecureCookies {
 		warnings = append(warnings, "STUDIO_INSECURE_COOKIES is on: Studio's session cookie is sent without Secure and the __Host- prefix, so a sibling subdomain can plant it. Use it only for plain-http installs.")
 	}
@@ -36,6 +39,18 @@ func (c AppConfig) CheckCookieIsolation() (warnings []string, err error) {
 		}
 	}
 	return warnings, nil
+}
+
+// CookiesInsecure is whether Studio's session cookie goes out without Secure
+// and the __Host- prefix. A browser keeps a Secure cookie only over https (or
+// on localhost), so a Studio served from a plain-http STUDIO_URL could not
+// sign anyone in otherwise. An https STUDIO_URL always keeps them secure.
+func (c AppConfig) CookiesInsecure() bool {
+	if c.InsecureCookies {
+		return true
+	}
+	parsed, err := url.Parse(strings.TrimSpace(c.StudioURL))
+	return err == nil && strings.EqualFold(parsed.Scheme, "http")
 }
 
 // checkInsecureCookiesScheme refuses the plain-http opt-out behind an https Studio.
@@ -66,8 +81,8 @@ func (c AppConfig) checkHostingDomain(env, domain string, hosts []string) (strin
 	if shared == "" {
 		return "", nil
 	}
-	if c.InsecureCookies {
-		return "", fmt.Errorf("STUDIO_INSECURE_COOKIES must not be set while %s %q shares the registrable domain %q with Studio, the API or the admin host: apps there could plant the session cookie", env, domain, shared)
+	if c.CookiesInsecure() {
+		return "", fmt.Errorf("Studio's session cookie is not Secure (STUDIO_URL is http or STUDIO_INSECURE_COOKIES is set), so it must not share a registrable domain with %s %q (%q): apps there could plant it. Serve Studio over https, or move %s to another domain", env, domain, shared, env)
 	}
 	return fmt.Sprintf("%s %q shares the registrable domain %q with Studio, the API or the admin host: Studio's cookies are __Host- prefixed, but keep customer content on a separate domain where you can", env, domain, shared), nil
 }

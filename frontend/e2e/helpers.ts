@@ -66,11 +66,30 @@ export async function mockInstances(page: Page, projectId = 'test-project') {
 
 export async function mockProject(page: Page, projectId = 'test-project') {
   await mockInstances(page, projectId);
+  await mockOrgAccess(page);
   await page.route(`**/api/provision/${projectId}`, (route) =>
     route.fulfill({
       status: 200, contentType: 'application/json',
-      body: JSON.stringify({ projectId, databaseType: 'POSTGRESQL', tier: 'FREE', namespace: 'excalibase-test', status: 'ACTIVE', currentStage: 'COMPLETED', host: 'localhost', port: '5432', databaseName: 'testdb', backupEnabled: false, backupSchedule: '', backupRetentionDays: 0, createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z' }),
+      body: JSON.stringify({ projectId, orgId: 'org-1', databaseType: 'POSTGRESQL', tier: 'FREE', namespace: 'excalibase-test', status: 'ACTIVE', currentStage: 'COMPLETED', host: 'localhost', port: '5432', databaseName: 'testdb', backupEnabled: false, backupSchedule: '', backupRetentionDays: 0, createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z' }),
     })
+  );
+}
+
+const ORG_ACTIONS = ['org:Update', 'org:Delete', 'iam:InviteMember', 'iam:UpdateMember', 'iam:RemoveMember', 'iam:WritePolicy', 'project:Create', 'project:Delete', 'project:SetDeletionProtection'];
+const ADMIN_ONLY_OFF = ['org:Delete'];
+
+/**
+ * Answers the server's "what may I do in this org" read the way its role checks
+ * would: an owner may do all, an admin all but deleting the org, anyone below
+ * none of it. Studio hides buttons by this answer.
+ */
+export async function mockOrgAccess(page: Page, role = 'owner', orgId = 'org-1') {
+  const allowed = (action: string) => role === 'owner' || (role === 'admin' && !ADMIN_ONLY_OFF.includes(action));
+  await page.route(`**/api/orgs/${orgId}/my-access`, (route) =>
+    route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({ actions: Object.fromEntries(ORG_ACTIONS.map((action) => [action, allowed(action)])) }),
+    }),
   );
 }
 
@@ -175,6 +194,7 @@ export async function mockSchemaEndpoints(page: Page, projectId = 'test-project'
  * Registered after mockProject, so it wins for the project read.
  */
 export async function mockProjectRole(page: Page, role: string, projectId = 'test-project') {
+  await mockOrgAccess(page, role);
   await page.route(/\/api\/orgs(\?.*)?$/, (route) =>
     route.fulfill({
       status: 200, contentType: 'application/json',

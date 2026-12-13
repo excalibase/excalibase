@@ -19,6 +19,7 @@ function renderSettings(
 ) {
   vi.mocked(api.get).mockImplementation((url: string) => {
     if (url in otherGets) return Promise.resolve({ data: otherGets[url] } as never);
+    if (url === '/orgs/o-1/my-access') return Promise.resolve({ data: { actions: { 'project:Delete': true, 'project:SetDeletionProtection': true } } } as never);
     if (url === '/provision/p-1') {
       return Promise.resolve({
         data: { projectId: 'p-1', orgId: 'o-1', databaseType: 'POSTGRESQL', tier: 'FREE', status: 'ACTIVE', deletionProtection, ...extra },

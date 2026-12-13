@@ -74,11 +74,13 @@ func (h *OrgHandler) createInviteLink(w http.ResponseWriter, r *http.Request, or
 		httpError(w, "failed to create invite", http.StatusInternalServerError)
 		return
 	}
+	emailed := h.mailInvite(r, orgID, email, inviter.Email, role, token)
 	w.WriteHeader(http.StatusCreated)
 	writeJSON(w, map[string]any{
 		"status":     "pending",
 		"inviteLink": inviteLink(token),
 		"expiresAt":  expires.UTC(),
+		"emailed":    emailed,
 	})
 }
 

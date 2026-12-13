@@ -22,6 +22,7 @@ let orgRole = 'owner';
 function route(url: string) {
   const ok = (data: unknown) => Promise.resolve({ data });
   if (url === '/orgs') return ok([{ id: 'org-1', name: 'Acme', role: orgRole }]);
+  if (url === '/orgs/org-1/my-access') return ok({ actions: { 'project:Delete': true, 'project:SetDeletionProtection': true } });
   if (url === '/config') return ok({ deploymentMode: 'cloud', appHosting: true, sites: true, features: { studio_v2: true }, supportEmail: 'help@example.test' });
   if (url === '/tiers') return ok([{ tier: 'FREE', cpu: '1', memory: '2Gi', autoPauseAfterDays: 7 }]);
   if (url === '/provision/p1') return ok(database());
