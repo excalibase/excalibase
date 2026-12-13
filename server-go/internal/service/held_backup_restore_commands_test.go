@@ -40,7 +40,7 @@ func TestEveryHeldRestoreCommandPassesTheRealEngineProxyCheck(t *testing.T) {
 func TestAPostgresRestoreLoadsTheNewDatabaseAsANonSuperuserMemberOfItsOwner(t *testing.T) {
 	cmd := heldPgDumpFormat.restore(heldRestoreTarget(domain.PostgreSQL, domain.ModeK8s), "m")
 	words := heldScriptWords(t, cmd)
-	for _, want := range []string{"-d", "newdb", "--no-owner", "--role=owner_newdb", "--exclude-schema=auth", "--exclude-schema=excalibase", "--exclude-schema=excalibase_*"} {
+	for _, want := range []string{"-d", "newdb", "--no-owner", "--role=owner_newdb", "--exclude-schema=auth", "--exclude-schema=excalibase", "--exclude-schema=excalibase_cdc"} {
 		if !slices.Contains(words, want) {
 			t.Errorf("pg_restore lacks %q: %q", want, words)
 		}
@@ -49,10 +49,13 @@ func TestAPostgresRestoreLoadsTheNewDatabaseAsANonSuperuserMemberOfItsOwner(t *t
 		t.Errorf("a restore never creates or drops a database, it loads the new one: %q", words)
 	}
 	script := cmd[2]
-	if !strings.Contains(script, `pg_restore -h 127.0.0.1 -U "$login"`) || strings.Contains(script, "pg_restore -U postgres") {
+	if !strings.Contains(script, `pg_restore -h 127.0.0.1 -U "$login" -L "$keep"`) || strings.Contains(script, "pg_restore -U postgres") {
 		t.Errorf("archive SQL must never run in the superuser's session: %q", script)
 	}
-	if !strings.Contains(script, "NOSUPERUSER") || !strings.Contains(script, "VALID UNTIL") || !strings.Contains(script, "DROP ROLE IF EXISTS $login") {
+	if strings.Contains(script, "-v pw=") || !strings.Contains(script, "SET log_statement = 'none'") {
+		t.Errorf("the login's password never goes on a command line, and the statement that sets it is not logged: %q", script)
+	}
+	if !strings.Contains(script, "NOSUPERUSER") || !strings.Contains(script, "VALID UNTIL") || !strings.Contains(script, "DROP ROLE IF EXISTS") || !strings.Contains(script, "REASSIGN OWNED BY") || !strings.Contains(script, "DROP OWNED BY") {
 		t.Errorf("the throwaway login is no superuser, expires, and is dropped: %q", script)
 	}
 }
@@ -80,7 +83,7 @@ func rewriteDefiners(t *testing.T, dump string) string {
 }
 
 func TestTheMySQLRestoreRewritesEveryDefinerButNeverADataRow(t *testing.T) {
-	const app = "`excalibase_app`@`%`"
+	const app = "`admin`@`%`"
 	dump := "/*!50017 DEFINER=`olduser`@`10.0.%`*/ /*!50003 TRIGGER t BEFORE INSERT ON x FOR EACH ROW SET NEW.a=1 */;;\n" +
 		"/*!50013 DEFINER=`root`@`localhost` SQL SECURITY DEFINER */\n" +
 		"CREATE DEFINER=`we``ird`@`h` PROCEDURE p() BEGIN END;\n" +

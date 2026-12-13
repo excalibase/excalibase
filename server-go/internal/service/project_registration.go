@@ -123,6 +123,9 @@ type RegistrationOptions struct {
 	// the credentials this registration filed, so a restore that recovered
 	// nothing never surfaces as a usable project (EXC-401).
 	Unverified bool
+	// LoadingHeldBackup files an Unverified database as being loaded from a held backup (EXC-944), in the same write
+	// that makes it RESTORING and under the build's lease, so a recovery pass can tell it from other restores.
+	LoadingHeldBackup bool
 	// AddingDatabase registers a database added to a project created without
 	// one: once the row is ACTIVE again the project is recorded as having its
 	// database, and a failure to record that fails the registration (EXC-426).
@@ -169,6 +172,9 @@ func (s *ProvisioningService) RegisterProject(ctx context.Context, inst *domain.
 	}
 	if opts.Unverified {
 		markProjectRestoring(inst)
+		if opts.LoadingHeldBackup {
+			inst.CurrentStep = domain.RestoreStepLoadingHeldBackup
+		}
 	} else {
 		markProjectActive(inst)
 	}

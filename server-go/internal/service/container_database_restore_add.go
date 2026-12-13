@@ -28,26 +28,16 @@ const HeldRestoreInterruptedReason = "the restore was interrupted before the bac
 // loaded. built is told when the build ends; the caller activates the database or removes it.
 func (s *ProvisioningService) AddRestoringDatabase(ctx context.Context, containerID, ownerID string, req domain.ProvisioningRequest, built HeldDatabaseBuilt) (*domain.ProvisioningResponse, error) {
 	ctx = context.WithoutCancel(ctx)
-	if err := s.refuseStub(ctx, containerID); err != nil {
-		return nil, err
-	}
-	add, err := s.admitContainerDatabase(ctx, containerID, ownerID, req)
+	add, err := s.admitContainerDatabaseFor(ctx, containerID, ownerID, req, true)
 	if err != nil {
 		return nil, err
 	}
-	add.admitted.opts.Unverified = true
+	add.admitted.opts.Unverified, add.admitted.opts.LoadingHeldBackup = true, true
 	accepted := projectResponse(add.admitted.inst)
 	s.startInBackground(func() {
-		resp, err := add.run(ctx)
+		resp, release, err := add.runHeld(ctx)
 		if err != nil || resp == nil || resp.Status != string(domain.StatusRestoring) {
-			built(ctx, accepted.ProjectID, false, func() {})
-			return
-		}
-		release, err := s.holdHeldLoad(ctx, accepted.ProjectID)
-		if err != nil {
-			log.Printf("held restore into %s: take the load's lease: %v", accepted.ProjectID, err)
-			s.removeUnloadedDatabase(ctx, containerID, accepted.ProjectID, HeldRestoreInterruptedReason)
-			built(ctx, accepted.ProjectID, false, func() {})
+			built(ctx, accepted.ProjectID, false, release)
 			return
 		}
 		built(ctx, accepted.ProjectID, true, release)
@@ -81,43 +71,11 @@ func (s *ProvisioningService) RemoveFailedRestoredDatabase(ctx context.Context, 
 	return s.DeprovisionWithOptions(ctx, databaseID, DeprovisionOptions{DeleteBackups: DeleteBackupsOption(true)})
 }
 
-// refuseStub refuses a restore into a project whose only database is the database-less stub. An add fills the stub
-// under its own id, so a failed load would have to remove the project's own row, and its backups with it: a restore
-// removes only what it created, so it never starts there (EXC-944).
-func (s *ProvisioningService) refuseStub(ctx context.Context, containerID string) error {
-	if s.containers == nil {
-		return nil
-	}
-	stub, _, err := s.databasesOf(ctx, containerID)
-	if err != nil {
-		return err
-	}
-	if stub != "" {
-		return ErrHeldRestoreIntoStub
-	}
-	return nil
-}
-
 // removeUnloadedDatabase removes a database a held restore created, logging a removal that did not work.
 func (s *ProvisioningService) removeUnloadedDatabase(ctx context.Context, containerID, databaseID, reason string) {
 	if err := s.RemoveFailedRestoredDatabase(ctx, containerID, databaseID, reason); err != nil {
 		log.Printf("ERROR: remove the database %s of a held backup restore: %v", databaseID, err)
 	}
-}
-
-// holdHeldLoad takes the lease of a held restore's load and files the database as being loaded, so a recovery pass
-// can tell a load that is alive (lease held) from one the process did not survive (lease free).
-func (s *ProvisioningService) holdHeldLoad(ctx context.Context, databaseID string) (func(), error) {
-	inst, release, err := s.holdProject(ctx, databaseID, OperationAddDatabase, requireRestoring)
-	if err != nil {
-		return nil, err
-	}
-	inst.CurrentStep = domain.RestoreStepLoadingHeldBackup
-	if err := s.store.UpdateIfStatus(inst, string(domain.StatusRestoring)); err != nil {
-		release()
-		return nil, err
-	}
-	return release, nil
 }
 
 // requireRestoring admits only a database that is RESTORING.

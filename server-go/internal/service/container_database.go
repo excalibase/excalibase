@@ -82,7 +82,28 @@ func (a containerAdd) run(ctx context.Context) (*domain.ProvisioningResponse, er
 	return resp, err
 }
 
+// runHeld is run for the database of a held restore. The build files it as loading (LoadingHeldBackup) under its own
+// lease, and the lease is handed to the caller instead of released, so there is no moment a database is filed as
+// loading while its lease is free for a recovery pass to take (EXC-944). release is a no-op when nothing is left to hold.
+func (a containerAdd) runHeld(ctx context.Context) (*domain.ProvisioningResponse, func(), error) {
+	resp, err := a.admitted.build(ctx)
+	if err == nil && resp != nil && resp.Status == string(domain.StatusRestoring) {
+		return resp, a.release, nil
+	}
+	a.release()
+	if err == nil && resp != nil && a.clearFrom != "" && resp.Status == string(domain.StageFailed) {
+		a.svc.settleFailedContainerAdd(ctx, a.admitted.inst.ProjectID, a.clearFrom)
+	}
+	return resp, func() {}, err
+}
+
 func (s *ProvisioningService) admitContainerDatabase(ctx context.Context, containerID, ownerID string, req domain.ProvisioningRequest) (containerAdd, error) {
+	return s.admitContainerDatabaseFor(ctx, containerID, ownerID, req, false)
+}
+
+// admitContainerDatabaseFor is the admission of every add. refuseStub is a restore's: it never fills the database-less
+// stub, because the stub's row is the project's own and a failed load must never have it to remove (EXC-944).
+func (s *ProvisioningService) admitContainerDatabaseFor(ctx context.Context, containerID, ownerID string, req domain.ProvisioningRequest, refuseStub bool) (containerAdd, error) {
 	if s.containers == nil {
 		return containerAdd{}, errStoreCannotAddDatabase
 	}
@@ -101,6 +122,9 @@ func (s *ProvisioningService) admitContainerDatabase(ctx context.Context, contai
 		return containerAdd{}, err
 	}
 	if stub != "" {
+		if refuseStub {
+			return containerAdd{}, ErrHeldRestoreIntoStub
+		}
 		if req.ProjectName != "" {
 			return containerAdd{}, fmt.Errorf("%w: the project's first database keeps the project's name", ErrAddDatabaseRequest)
 		}

@@ -273,11 +273,44 @@ func (r *HeldBackupRestorer) load(ctx context.Context, backup storage.RetainedSe
 		return err
 	}
 	sink := &heldMarkSink{}
-	if err := loader.LoadDump(ctx, inst, format.restore(inst, mark), object, sink); err != nil {
+	source := &heldObjectReader{src: object}
+	if err := loader.LoadDump(ctx, inst, format.restore(inst, mark), source, sink); err != nil {
 		return fmt.Errorf(whatFailedFormat, format.tool+" restore", err)
+	}
+	if err := source.complete(backup.SizeBytes); err != nil {
+		return err
 	}
 	if sink.text() != mark {
 		return errHeldBackupIncomplete
+	}
+	return nil
+}
+
+// heldObjectReader hands the object to the restore command and remembers what the stream did. A stream cut short on the
+// way in (the exec client of a pod swallows a read error on its stdin) must never look like a whole backup: a read error,
+// or fewer bytes than the backup's recorded size, fails the load whatever the command printed.
+type heldObjectReader struct {
+	src io.Reader
+	n   int64
+	err error
+}
+
+func (r *heldObjectReader) Read(p []byte) (int, error) {
+	n, err := r.src.Read(p)
+	r.n += int64(n)
+	if err != nil && !errors.Is(err, io.EOF) {
+		r.err = err
+	}
+	return n, err
+}
+
+// complete says whether the whole object went in.
+func (r *heldObjectReader) complete(size int64) error {
+	if r.err != nil {
+		return fmt.Errorf("read the held backup object: %w", r.err)
+	}
+	if size > 0 && r.n != size {
+		return fmt.Errorf("%w: read %d of %d bytes", errHeldBackupIncomplete, r.n, size)
 	}
 	return nil
 }

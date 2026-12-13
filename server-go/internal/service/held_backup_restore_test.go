@@ -89,18 +89,23 @@ func (f restoreInstances) FindByProjectID(string) (*domain.DatabaseInstance, err
 
 // restoreStore is the backup bucket: one object, or none, and what was signed.
 type restoreStore struct {
-	body       string
-	missing    bool
-	openedKeys []string
-	signedKey  string
-	signedTTL  time.Duration
-	signedName string
+	body    string
+	missing bool
+	// breaksAfter > 0 makes the stream fail after that many bytes.
+	breaksAfter int
+	openedKeys  []string
+	signedKey   string
+	signedTTL   time.Duration
+	signedName  string
 }
 
 func (s *restoreStore) Download(_ context.Context, bucket, key string) (io.ReadCloser, error) {
 	s.openedKeys = append(s.openedKeys, bucket+"/"+key)
 	if s.missing {
 		return nil, errors.New("NoSuchKey")
+	}
+	if s.breaksAfter > 0 {
+		return io.NopCloser(io.MultiReader(strings.NewReader(s.body[:s.breaksAfter]), brokenReader{})), nil
 	}
 	return io.NopCloser(strings.NewReader(s.body)), nil
 }
@@ -350,6 +355,9 @@ func TestARestoreWhoseLoadFailsRemovesOnlyTheDatabaseItCreated(t *testing.T) {
 		"the command fails":            func(f *restoreFixture) { f.loader.err = errors.New("exited 1: pg_restore: error") },
 		"the stream ends without mark": func(f *restoreFixture) { f.loader.answer = "not-the-mark" },
 		"the object cannot be read":    func(f *restoreFixture) { f.store.missing = true },
+		// The command is told it succeeded (the mark is printed) but the stream into it was cut: that is never a whole backup.
+		"the stream fails after every byte":     func(f *restoreFixture) { f.store.breaksAfter = len(restoreObject) },
+		"the stream is shorter than the backup": func(f *restoreFixture) { f.store.body = "PGDMP" },
 		"the object store cannot open": func(f *restoreFixture) {
 			f.restorer.open = func(context.Context, *domain.S3Credentials) (HeldObjectStore, error) { return nil, errors.New("down") }
 		},

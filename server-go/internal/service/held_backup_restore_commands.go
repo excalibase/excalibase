@@ -14,43 +14,67 @@ const (
 	// heldPgRestoreBody loads the archive as a throwaway login that is a member of the new database's owner and is no
 	// superuser, so SQL inside the archive (a crafted object name that ends a line and runs RESET ROLE, CVE-2025-8715) can
 	// never gain more than the owner has. The superuser only makes that login and drops it again: it never runs archive
-	// SQL. The login lives at most three hours even if this script is killed. The load tolerates what the new database
-	// already holds (a schema or extension the platform made, whose own comment the owner may not set) and a role the
-	// new server does not have (a role the customer made, which a dump never carries). Any other error, or a failure
-	// with no error line at all (not an archive), fails the load.
-	heldPgRestoreBody = `err=$(mktemp) || exit 1; ` +
+	// SQL. The login lives at most three hours even if this script is killed, its password is made inside the script and
+	// reaches the server on stdin with statement logging off, never on a command line, and what it ends up owning goes to
+	// the owner before it is dropped.
+	//
+	// The object is spooled to a file on the server's own volume first, so the archive's table of contents can be read and
+	// the entries the owner may not create (event triggers, publications) left out with -L; the file is removed at the end.
+	// The load tolerates what the new database already holds (a schema or extension the platform made, whose own comment
+	// the owner may not set) and a role the new server does not have (a role the customer made, which a dump never carries).
+	// A load that exits non-zero must say, as pg_restore does, how many errors it ignored, and may carry no fatal line of
+	// its own (anything but a statement that failed): a truncated archive or a dropped stream is never a finished load.
+	heldPgRestoreBody = `dir=$(dirname "${PGDATA:-/tmp/x}"); [ -w "$dir" ] || dir=/tmp; ` +
+		`spool=$(mktemp -p "$dir" held-restore.XXXXXX) || exit 1; err=$(mktemp -p "$dir" held-restore.XXXXXX) || exit 1; ` +
+		`list=$(mktemp -p "$dir" held-restore.XXXXXX) || exit 1; keep=$list.keep; ` +
 		`suffix=$(head -c 8 /dev/urandom | od -An -tx1 | tr -d ' \n'); login=held_restore_$suffix; ` +
 		`pw=$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n'); ` +
-		`trap 'psql -X -q -U postgres -d postgres -c "DROP ROLE IF EXISTS $login" >/dev/null 2>&1; rm -f "$err"' EXIT; ` +
-		"psql -X -q -v ON_ERROR_STOP=1 -v login=$login -v pw=$pw -v owner=$owner -U postgres -d postgres >/dev/null <<'SQL' || exit 1\n" +
+		`trap 'psql -X -q -U postgres -d "$db" -c "REASSIGN OWNED BY \"$login\" TO \"$owner\"; DROP OWNED BY \"$login\"" >/dev/null 2>&1; ` +
+		`psql -X -q -U postgres -d postgres -c "DROP ROLE IF EXISTS \"$login\"" >/dev/null 2>&1; rm -f "$spool" "$err" "$list" "$keep"' EXIT; ` +
+		`cat > "$spool" || exit 1; ` +
+		"psql -X -q -v ON_ERROR_STOP=1 -v login=$login -v owner=$owner -U postgres -d postgres >/dev/null <<SQL || exit 1\n" +
 		heldPgLoginSQL + "SQL\n" +
-		`PGPASSWORD=$pw pg_restore -h 127.0.0.1 -U "$login" "$@" 2>"$err"; rc=$?; ` +
+		`pg_restore -l "$spool" >"$list" 2>"$err" || { head -c 4000 "$err" >&2; exit 1; }; ` +
+		`grep -Ev '` + heldPgSkippedEntries + `' "$list" >"$keep"; [ -s "$keep" ] || exit 1; ` +
+		`PGPASSWORD=$pw pg_restore -h 127.0.0.1 -U "$login" -L "$keep" "$@" "$spool" 2>"$err"; rc=$?; ` +
 		`if [ "$rc" -ne 0 ]; then ` +
-		`if ! grep -qa 'ERROR:' "$err" || grep -a 'ERROR:' "$err" | grep -qaEv '` + heldPgTolerated + `'; then head -c 4000 "$err" >&2; exit 1; fi; fi; ` +
+		`if ! grep -qa 'errors ignored on restore:' "$err" || grep -a 'pg_restore: error:' "$err" | grep -qav 'could not execute query' ` +
+		`|| grep -a 'ERROR:' "$err" | grep -qaEv '` + heldPgTolerated + `'; then head -c 4000 "$err" >&2; exit 1; fi; fi; ` +
 		`printf '%s' "$mark"`
+	// heldPgSkippedEntries are the archive entries a restore leaves out: they need a superuser or the owner of something
+	// the platform made, and the new database has its own. They are the event triggers, the publications and what is in
+	// one, the platform schemas themselves with their comments and grants, and default privileges (which are set FOR a
+	// role, and only that role or a superuser may change them). The objects inside the platform schemas are left out by
+	// --exclude-schema, which names each schema exactly.
+	heldPgSkippedEntries = `^[0-9]+; [0-9]+ [0-9]+ (EVENT TRIGGER|PUBLICATION|DEFAULT ACL)|^[0-9]+; [0-9]+ [0-9]+ COMMENT - (EVENT TRIGGER|PUBLICATION)|` +
+		`^[0-9]+; [0-9]+ [0-9]+ (SCHEMA - |(ACL|COMMENT) - SCHEMA )(auth|excalibase|excalibase_cdc) `
 	// heldPgTolerated matches the error lines a load may carry and still be whole.
 	heldPgTolerated = `role ".*" does not exist|already exists|must be owner of (extension|schema public)`
 	// heldMySQLRestoreBody reads the dump in binary mode, which turns off the client's own commands (\! and system) for
 	// the batch, so no line in the file runs a shell command. Every DEFINER clause, which names the old database's login,
-	// is rewritten to the new database's app login (heldMySQLDefinerSed); a data row is never touched.
+	// is rewritten to the new database's admin login (heldMySQLDefinerSed); a data row is never touched.
 	heldMySQLRestoreBody = `gzip -dc | sed -E '` + heldMySQLDefinerSed + `' | mysql --binary-mode "$@" && printf '%s' "$mark"`
 )
 
-// heldMySQLDefinerSed rewrites every DEFINER=`user`@`host` outside a data row to the new database's own app login, an
-// account that exists in every database the platform builds and holds privileges in that database alone. A view,
-// trigger, routine or event dumped from a database whose owner login is not on the new server then still runs.
-const heldMySQLDefinerSed = "/^INSERT INTO /!s/DEFINER *= *`([^`]|``)*` *@ *`([^`]|``)*`/DEFINER=`" + provisioner.MySQLUserApp + "`@`%`/g"
+// heldMySQLDefinerSed rewrites every DEFINER=`user`@`host` outside a data row to the new database's admin login, the
+// customer's own login: it holds privileges in that database alone. (The app login also holds the platform database, so
+// a definer routine running as it could write what the customer must never write.) A view, trigger, routine or event
+// dumped from a database whose login is not on the new server then still runs, and with no more rights than its owner.
+const heldMySQLDefinerSed = "/^INSERT INTO /!s/DEFINER *= *`([^`]|``)*` *@ *`([^`]|``)*`/DEFINER=`" + provisioner.MySQLUserAdmin + "`@`%`/g"
 
 // heldPgLoginSQL makes the throwaway login, which is a member of the owner and nothing more.
-const heldPgLoginSQL = `CREATE ROLE :"login" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD :'pw';
+const heldPgLoginSQL = `SET log_statement = 'none';
+SET log_min_error_statement = 'panic';
+SET log_min_duration_statement = -1;
+CREATE ROLE :"login" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '$pw';
 GRANT :"owner" TO :"login";
-SELECT format('ALTER ROLE %I VALID UNTIL %L', :'login', (now() + interval '3 hours')::text) \gexec
+SELECT format('ALTER ROLE %I VALID UNTIL %L', :'login', (now() + interval '3 hours')::text) \\gexec
 `
 
 // heldPlatformSchemas are the schemas the platform builds in every database and owns itself, in the new database as in
 // the old. The owner may not write them, so the load leaves what the archive holds of them out: the new database
 // keeps its own (auth data and the platform's tables are not part of a restore).
-var heldPlatformSchemas = []string{"auth", "excalibase", "excalibase_*"}
+var heldPlatformSchemas = []string{"auth", "excalibase", "excalibase_cdc"}
 
 // heldPgRestoreCommand loads a custom-format dump into the new database, owned by its owner login.
 func heldPgRestoreCommand(inst *domain.DatabaseInstance, mark string) []string {
@@ -58,7 +82,7 @@ func heldPgRestoreCommand(inst *domain.DatabaseInstance, mark string) []string {
 	for _, schema := range heldPlatformSchemas {
 		args = append(args, "--exclude-schema="+schema)
 	}
-	return heldShellCommand("sh", "", mark, []string{"owner=" + heldShellWord(inst.Username)}, args, heldPgRestoreBody)
+	return heldShellCommand("sh", "", mark, []string{"owner=" + heldShellWord(inst.Username), "db=" + heldShellWord(inst.DatabaseName)}, args, heldPgRestoreBody)
 }
 
 // heldMySQLRestoreCommand pipes the gunzipped dump into the new database; bash gives pipefail, so a gzip that fails
