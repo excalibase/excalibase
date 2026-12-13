@@ -20,13 +20,15 @@ interface World {
   container: Record<string, unknown>;
   instances?: Record<string, unknown>[];
   apps?: Record<string, unknown>[];
+  // The install hosts apps unless a test says otherwise.
+  appHosting?: boolean;
 }
 
 let world: World;
 
 function install() {
   vi.mocked(api.get).mockImplementation((url: string) => {
-    if (url === '/config') return Promise.resolve({ data: { deploymentMode: 'cloud', singleHost: world.singleHost === true, features: world.features } } as never);
+    if (url === '/config') return Promise.resolve({ data: { deploymentMode: 'cloud', singleHost: world.singleHost === true, appHosting: world.appHosting !== false, features: world.features } } as never);
     if (url === '/projects') return Promise.resolve({ data: [world.container] } as never);
     if (url === '/provision') return Promise.resolve({ data: world.instances ?? [] } as never);
     if (url === '/projects/db-1/apps/') return Promise.resolve({ data: world.apps ?? [] } as never);
@@ -236,6 +238,15 @@ describe('ProjectContainerPage', () => {
       world.apps = [];
       renderPage();
       await waitFor(async () => expect(await screen.findByTestId('database-apps-db-2')).toHaveTextContent('No app reads it yet'));
+    });
+
+    // Where the install hosts no apps its apps route answers 404: no app reads a database, and the page never waits on one.
+    test('with app hosting off no app reads a database and none is asked for', async () => {
+      world.appHosting = false;
+      renderPage();
+      await waitFor(async () => expect(await screen.findByTestId('database-apps-db-2')).toHaveTextContent('No app reads it yet'));
+      expect(screen.queryByText('Reading apps...')).toBeNull();
+      expect(api.get).not.toHaveBeenCalledWith('/projects/db-1/apps/');
     });
 
     test('with the flag off the page shows no database names and asks for no apps', async () => {

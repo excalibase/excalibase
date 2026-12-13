@@ -45,12 +45,13 @@ interface Answers {
   capacity?: unknown;
   projects?: unknown[];
   features?: Record<string, boolean>;
+  singleHost?: boolean;
 }
 
 function renderPage(role: string, answers: Answers = {}, path = '/admin') {
   useAuthStore.getState().setAuth({ id: 'u1', username: 'op', email: 'op@example.com', role } as never);
   vi.mocked(api.get).mockImplementation((url: string) => {
-    if (url === '/config') return Promise.resolve({ data: { deploymentMode: 'cloud', features: answers.features ?? {} } } as never);
+    if (url === '/config') return Promise.resolve({ data: { deploymentMode: 'cloud', singleHost: answers.singleHost === true, features: answers.features ?? {} } } as never);
     if (url === '/capacity') return Promise.resolve({ data: answers.capacity ?? capacity } as never);
     if (url === '/admin/projects') {
       const items = answers.projects ?? projects;
@@ -102,6 +103,16 @@ describe('PlatformAdminPage', () => {
     expect(screen.getByText('5.0 / 8.0 GiB')).toBeInTheDocument();
     expect(screen.getByText(/limited by memory/)).toBeInTheDocument();
     expect(screen.getByTestId('sign-in-providers')).toBeInTheDocument();
+  });
+
+  // A single host has no cluster: its capacity answers 501, so the widget is not shown and nothing is asked.
+  test('a single host shows no cluster capacity and does not ask for it', async () => {
+    renderPage('platform_admin', { singleHost: true });
+    await userEvent.click(await screen.findByRole('tab', { name: 'Platform' }));
+    // The page is rendered and the config is in once the providers card is there.
+    expect(await screen.findByTestId('sign-in-providers')).toBeInTheDocument();
+    expect(screen.queryByText('Cluster capacity')).toBeNull();
+    expect(api.get).not.toHaveBeenCalledWith('/capacity');
   });
 
   test('an empty cluster reads as zero use', async () => {
