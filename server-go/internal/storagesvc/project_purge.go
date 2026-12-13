@@ -55,6 +55,47 @@ func (s *Service) PurgeProjectObjects(ctx context.Context, projectID string) (in
 	if err := s.abortBucketUploads(ctx, projectID, ""); err != nil {
 		return 0, err
 	}
+	return s.deleteUnderPrefix(ctx, prefix)
+}
+
+// PurgePublicBucketObjects deletes every object of the project's public buckets, uploads in flight included, and
+// reports how many went (EXC-944). A held database keeps its files, but a public bucket's objects are served by
+// their store key from the public origin with no catalogue check, so they cannot be held: they go at removal and
+// only the private buckets' files wait out the hold. Idempotent, so a retried removal resumes.
+func (s *Service) PurgePublicBucketObjects(ctx context.Context, projectID string) (int, error) {
+	if _, err := projectPrefix(projectID); err != nil {
+		return 0, err
+	}
+	if s.objects == nil {
+		return 0, errObjectStoreUnset
+	}
+	buckets, err := s.store.ListBuckets(ctx, projectID)
+	if err != nil {
+		return 0, err
+	}
+	deleted := 0
+	for _, bucket := range buckets {
+		if !bucket.Public {
+			continue
+		}
+		prefix, err := bucketPrefix(projectID, bucket.ID)
+		if err != nil {
+			return deleted, err
+		}
+		if err := s.abortBucketUploads(ctx, projectID, bucket.ID); err != nil {
+			return deleted, err
+		}
+		n, err := s.deleteUnderPrefix(ctx, prefix)
+		deleted += n
+		if err != nil {
+			return deleted, err
+		}
+	}
+	return deleted, nil
+}
+
+// deleteUnderPrefix lists and deletes page after page until the prefix is empty.
+func (s *Service) deleteUnderPrefix(ctx context.Context, prefix string) (int, error) {
 	deleted := 0
 	previousHead := ""
 	for {

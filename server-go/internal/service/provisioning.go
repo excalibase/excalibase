@@ -160,7 +160,8 @@ type ProvisioningService struct {
 	credVerifier RoleCredentialVerifier
 	// flags are the dark-feature switches; nil reads as all off.
 	flags       features.Flags
-	heldBackups heldBackupTaker // SetHeldBackupWriter
+	heldBackups heldBackupTaker    // SetHeldBackupWriter
+	heldFiles   projectFilesHolder // SetHeldFiles
 	// containers are the project containers a database is added to (EXC-946); nil without a container store.
 	containers storage.ProjectWriteStore
 	// documentPermissions are the saved permissions a DocumentDB declaration is judged against.
@@ -1512,12 +1513,10 @@ func (s *ProvisioningService) deletionSteps(deleteBackups bool) []deletionStep {
 	if deleteBackups {
 		steps = append(steps, deletionStep{domain.DeletionStepDeleteBackups, s.purgeBackups})
 	}
-	// The project's stored files go whatever the caller decided about
-	// backups: keeping backups is a choice about backups. With no object
-	// store wired there is nothing to clear, so the step is absent rather
-	// than present and failing.
+	// The project's stored files go whatever the caller decided about backups, unless held with them (EXC-944).
+	// With no object store wired there is nothing to clear, so the step is absent rather than present and failing.
 	if s.objectPurger != nil {
-		steps = append(steps, deletionStep{domain.DeletionStepDeleteObjects, s.purgeProjectObjects})
+		steps = append(steps, deletionStep{domain.DeletionStepDeleteObjects, s.keepOrPurgeProjectObjects(deleteBackups)})
 	}
 	// The app rows go once the namespace their workloads ran in is gone.
 	if s.appPurger != nil {

@@ -838,18 +838,18 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	stopMetricsHistory := wireMetricsHistory(cfg, sqlStore, k8sClient, metricsSvc, alertSvc, requestMetricsSvc, emailSender)
 	watchInfraNames(sqlStore, newInfraNamesAlerts(alertSvc, adminAlertNotifier(cfg, sqlStore, emailSender, alertSvc)))
 	startPoolPressureMonitor(cfg, sqlStore, alertSvc, emailSender)
-	startContainerParity(sqlStore, alertSvc, adminAlertNotifier(cfg, sqlStore, emailSender, alertSvc), provSvc)
 	startHostPostgresWAL(backupSvc.DockerPostgres(), store, hostWALAlertsOf(cfg, sqlStore, alertSvc, emailSender), leaderLock(sqlStore, hostPostgresWALLockID))
 	setupSvc := service.NewOperatorSetupService(k8sClient)
 	logDrainSvc := newLogDrainService(cfg, sqlStore, vc, provSvc)
 
 	storageSvc := buildStorageService(cfg, sqlStore)
+	startContainerParity(sqlStore, alertSvc, adminAlertNotifier(cfg, sqlStore, emailSender, alertSvc), provSvc, filesPurgerOf(storageSvc))
 	s3KeyService := newS3Keys(tokenStanding, sqlStore, vc, storageSvc)
 	var storageHandler *handler.StorageHandler
 	if storageSvc != nil {
 		// A deleted project's files are cleared by the teardown itself: afterwards no row,
 		// bucket or endpoint names them. Unwired without R2, so the teardown has no purge step.
-		provSvc.SetObjectPurger(storageSvc)
+		wireTeardownFiles(sqlStore, provSvc, cfg.Features(), storageSvc)
 		storageHandler = handler.NewStorageHandler(storageSvc, store)
 		// Phase 10: ctx.storage internal routes share the Deno runtime secret; empty disables them.
 		storageHandler.SetRuntimeSecret(cfg.DenoRuntimeSecret)

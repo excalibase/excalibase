@@ -20,11 +20,11 @@ func (parityStore) ContainerParity(context.Context) (domain.ContainerParity, err
 func TestContainerParityCheckIsScheduledOnlyWhereTheStoreCanRead(t *testing.T) {
 	alerts := service.NewAlertingService(t.TempDir())
 
-	if stop := startContainerParity(newPoolStore(t), alerts, nil, nil); stop != nil {
+	if stop := startContainerParity(newPoolStore(t), alerts, nil, nil, nil); stop != nil {
 		stop()
 		t.Fatal("a store that cannot read parity has nothing to check")
 	}
-	stop := startContainerParity(parityStore{newPoolStore(t)}, alerts, nil, nil)
+	stop := startContainerParity(parityStore{newPoolStore(t)}, alerts, nil, nil, nil)
 	if stop == nil {
 		t.Fatal("the parity check is not scheduled for a store that can read it")
 	}
@@ -51,13 +51,13 @@ func (retainedParityStore) DeleteRetainedServiceBackup(context.Context, string) 
 func TestTheRetainedBackupPurgeNeedsAStoreThatHoldsThemAndABackupStore(t *testing.T) {
 	configured := service.StaticBackupStorage(&domain.S3Credentials{Bucket: "bk"})
 	withRetained := retainedParityStore{parityStore{newPoolStore(t)}}
-	if serviceBackupPurgerOf(withRetained, configured) == nil {
+	if serviceBackupPurgerOf(withRetained, configured, nil) == nil {
 		t.Fatal("a store that holds retained backups, with a backup store, is purged")
 	}
-	if serviceBackupPurgerOf(withRetained, nil) != nil {
+	if serviceBackupPurgerOf(withRetained, nil, nil) != nil {
 		t.Fatal("with no backup store there is nothing to remove objects from")
 	}
-	if serviceBackupPurgerOf(newPoolStore(t), configured) != nil {
+	if serviceBackupPurgerOf(newPoolStore(t), configured, nil) != nil {
 		t.Fatal("a store without retained backups has nothing to purge")
 	}
 }
