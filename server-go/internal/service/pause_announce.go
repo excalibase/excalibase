@@ -71,7 +71,7 @@ func (s *PauseService) AnnounceRecent(ctx context.Context, window time.Duration)
 	}
 	instances, err := s.instances.FindAll()
 	if err != nil {
-		return fmt.Errorf("list projects: %w", err)
+		return fmt.Errorf(listProjectsFailed, err)
 	}
 	since := time.Now().Add(-window)
 	var failures []error
@@ -80,7 +80,7 @@ func (s *PauseService) AnnounceRecent(ctx context.Context, window time.Duration)
 			continue
 		}
 		if err := s.standing.AnnounceSuspensionChange(ctx, inst.ProjectID); err != nil {
-			failures = append(failures, fmt.Errorf("%s: %w", inst.ProjectID, err))
+			failures = append(failures, fmt.Errorf(whatFailedFormat, inst.ProjectID, err))
 		}
 	}
 	return errors.Join(failures...)
