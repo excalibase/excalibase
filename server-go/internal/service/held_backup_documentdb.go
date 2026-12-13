@@ -13,8 +13,8 @@ import (
 const (
 	HeldBackupTypeBaseBackup = "pg_basebackup"
 	heldBaseBackupExtension  = ".tar.gz"
-	// heldBaseBackupScript prints the mark ($1) only after pg_basebackup exits 0. Its values arrive as arguments.
-	heldBaseBackupScript = `mark=$1; shift; pg_basebackup "$@" && printf '%s' "$mark"`
+	// heldBaseBackupBody prints the mark only after pg_basebackup exits 0 (see heldShellCommand).
+	heldBaseBackupBody = `pg_basebackup "$@" && printf '%s' "$mark"`
 	// CloudNativePG's own replication login inside the pod: its client certificate and the CA of its server.
 	// pg_hba admits streaming_replica to replication by certificate from anywhere, so the copy needs no password.
 	heldPodCertificates = "/controller/certificates/"
@@ -29,8 +29,8 @@ var heldBaseBackupFormat = heldFormat{recordType: HeldBackupTypeBaseBackup, exte
 // heldBaseBackupCommand writes the tar to stdout with its WAL (-Xfetch, the only way to put the WAL in a tar on
 // stdout), gzipped, after a fast checkpoint so a removal does not wait on one.
 func heldBaseBackupCommand(inst *domain.DatabaseInstance, mark string) []string {
-	return []string{"sh", "-c", heldBaseBackupScript, "sh", mark,
-		"-Ft", "-z", "-Z1", "-Xfetch", "-cfast", "-D-", "-w", "-d", heldBaseBackupConninfo(modeOf(inst))}
+	return heldShellCommand("sh", "", mark, nil,
+		[]string{"-Ft", "-z", "-Z1", "-Xfetch", "-cfast", "-D-", "-w", "-d", heldBaseBackupConninfo(modeOf(inst))}, heldBaseBackupBody)
 }
 
 func heldBaseBackupConninfo(mode domain.DeploymentMode) string {

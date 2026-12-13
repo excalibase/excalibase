@@ -3,7 +3,10 @@ package service
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
+
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
@@ -16,12 +19,11 @@ import (
 // pg_dump leaves out roles.
 const (
 	heldMySQLExtension = ".sql.gz"
-	// heldMySQLDumpScript takes the mark ($1), the number of login arguments ($2), those login arguments and then the
-	// dump arguments. It refuses a server that is not writable (a replica is super_read_only) before dumping, and prints
+	// heldMySQLDumpBody runs over the mark, the number of login arguments (logins), and the arguments: the login
+	// arguments first, then the dump arguments (heldShellCommand). It refuses a server that is not writable (a replica is super_read_only) before dumping, and prints
 	// the mark only after mysqldump and gzip both exit 0. bash, which the MOCO image both modes run carries, gives
 	// pipefail, so a mysqldump that fails is never hidden by a gzip that succeeds.
-	heldMySQLDumpScript = `set -o pipefail; mark=$1; logins=$2; shift 2; ` +
-		`[ "$(mysql "${@:1:logins}" -NBe 'SELECT @@super_read_only')" = 0 ] || exit 1; ` +
+	heldMySQLDumpBody = `[ "$(mysql "${@:1:logins}" -NBe 'SELECT @@super_read_only')" = 0 ] || exit 1; ` +
 		`mysqldump "$@" | gzip -1 && printf '%s' "$mark"`
 )
 
@@ -61,9 +63,9 @@ func heldFormatOf(inst *domain.DatabaseInstance) (heldFormat, bool) {
 // option, and without --databases the dump names no database and restores into any.
 func heldMySQLDumpCommand(inst *domain.DatabaseInstance, mark string) []string {
 	login := heldMySQLLogin(modeOf(inst))
-	cmd := append([]string{"bash", "-c", heldMySQLDumpScript, "bash", mark, strconv.Itoa(len(login))}, login...)
-	return append(cmd, "--single-transaction", "--routines", "--triggers", "--events", "--hex-blob", "--no-tablespaces",
+	args := append(slices.Clone(login), "--single-transaction", "--routines", "--triggers", "--events", "--hex-blob", "--no-tablespaces",
 		"--set-gtid-purged=OFF", "--max-allowed-packet=1073741824", "--", inst.DatabaseName)
+	return heldShellCommand("bash", "set -o pipefail; ", mark, []string{"logins=" + strconv.Itoa(len(login))}, args, heldMySQLDumpBody)
 }
 
 // heldMySQLLogin logs in without a password ever passing through the platform: MOCO's admin login file inside its
@@ -78,7 +80,8 @@ func heldMySQLLogin(mode domain.DeploymentMode) []string {
 // dumpHome is the pod and container a database's dump runs in: the MOCO primary's mysqld, or the Postgres primary.
 func (p *PodDumpStreamer) dumpHome(ctx context.Context, inst *domain.DatabaseInstance) (pod, container string, err error) {
 	if engineOf(inst) != domain.MySQL {
-		return inst.Infra.PostgresPrimaryPod(), defaultPostgresSuperuser, nil
+		primary, err := p.postgresPrimary(ctx, inst)
+		return primary, defaultPostgresSuperuser, err
 	}
 	cluster, err := p.client.GetCRD(ctx, k8s.MOCOClusterGVR, inst.Namespace, k8s.MySQLClusterName(inst.Infra))
 	if err != nil {
@@ -89,4 +92,21 @@ func (p *PodDumpStreamer) dumpHome(ctx context.Context, inst *domain.DatabaseIns
 		return "", "", fmt.Errorf("find the MySQL primary of %s: %w", inst.ProjectID, err)
 	}
 	return primary, provisioner.MOCOMySQLContainer, nil
+}
+
+// postgresPrimary is the pod CloudNativePG reports as the cluster's primary right now, which after a failover is not
+// the first pod. A cluster that names none is an error: no pod is guessed.
+func (p *PodDumpStreamer) postgresPrimary(ctx context.Context, inst *domain.DatabaseInstance) (string, error) {
+	if err := inst.Infra.Validate(); err != nil {
+		return "", fmt.Errorf("find the Postgres primary of %s: %w", inst.ProjectID, err)
+	}
+	cluster, err := p.client.GetCRD(ctx, k8s.CNPGClusterGVR, inst.Namespace, inst.Infra.PostgresCluster())
+	if err != nil {
+		return "", fmt.Errorf("read the Postgres cluster of %s: %w", inst.ProjectID, err)
+	}
+	primary, _, _ := unstructured.NestedString(cluster.Object, "status", "currentPrimary")
+	if primary == "" {
+		return "", fmt.Errorf("find the Postgres primary of %s: the cluster reports none", inst.ProjectID)
+	}
+	return primary, nil
 }
