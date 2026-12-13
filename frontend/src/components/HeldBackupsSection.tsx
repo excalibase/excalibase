@@ -1,4 +1,5 @@
-import { useHeldBackups, type HeldBackup } from '../api/heldBackups';
+import { useState } from 'react';
+import { heldBackupErrorText, useHeldBackupDownload, useHeldBackups, useRestoreHeldBackup, type HeldBackup } from '../api/heldBackups';
 
 const KB = 1024;
 const SIZE_UNITS = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
@@ -17,21 +18,65 @@ function dayText(iso: string): string {
   return new Date(iso).toLocaleDateString();
 }
 
-function Row({ backup }: Readonly<{ backup: HeldBackup }>) {
+const ACTION_CLASS = 'px-2 py-1 rounded border border-border-primary text-text-primary disabled:opacity-50 disabled:cursor-not-allowed';
+
+// Restore loads the backup into a new database of its project and never changes what exists; download hands over its file.
+function Row({ backup, orgId }: Readonly<{ backup: HeldBackup; orgId: string }>) {
+  const [confirming, setConfirming] = useState(false);
+  const [name, setName] = useState('');
+  const restore = useRestoreHeldBackup(orgId);
+  const download = useHeldBackupDownload(orgId);
+  const failure = restore.error ?? download.error;
+  const startRestore = () => restore.mutate({ backupId: backup.id, databaseName: name.trim() }, { onSuccess: () => setConfirming(false) });
+  const startDownload = () => download.mutate(backup.id, { onSuccess: (link) => window.location.assign(link.url) });
   return (
-    <tr data-testid="held-backup" className="border-t border-border-primary">
-      <td className="py-2 pr-4 text-text-primary">{backup.projectName || backup.projectId}</td>
-      <td className="py-2 pr-4">{backup.kind} {backup.serviceId}</td>
-      <td className="py-2 pr-4">{backup.type}</td>
-      <td className="py-2 pr-4">{backup.status}</td>
-      <td className="py-2 pr-4">{sizeText(backup.sizeBytes)}</td>
-      <td className="py-2 pr-4">{dayText(backup.takenAt)}</td>
-      <td className="py-2">{dayText(backup.retainedUntil)}</td>
-    </tr>
+    <>
+      <tr data-testid="held-backup" className="border-t border-border-primary">
+        <td className="py-2 pr-4 text-text-primary">{backup.projectName || backup.projectId}</td>
+        <td className="py-2 pr-4">{backup.kind} {backup.serviceId}</td>
+        <td className="py-2 pr-4">{backup.type}</td>
+        <td className="py-2 pr-4">{backup.status}</td>
+        <td className="py-2 pr-4">{sizeText(backup.sizeBytes)}</td>
+        <td className="py-2 pr-4">{dayText(backup.takenAt)}</td>
+        <td className="py-2 pr-4">{dayText(backup.retainedUntil)}</td>
+        <td className="py-2 space-x-2 whitespace-nowrap">
+          <button type="button" className={ACTION_CLASS} disabled={!backup.restorable || restore.isPending}
+            title={backup.restorable ? undefined : 'Not restorable yet'} onClick={() => setConfirming(true)}>Restore</button>
+          <button type="button" className={ACTION_CLASS} disabled={!backup.downloadable || download.isPending}
+            title={backup.downloadable ? undefined : 'Nothing to download'} onClick={startDownload}>Download</button>
+        </td>
+      </tr>
+      {confirming && (
+        <tr data-testid="held-restore-confirm">
+          <td colSpan={8} className="pb-3">
+            <div className="p-3 rounded border border-border-primary space-y-2">
+              <p className="text-text-primary">Restore into a new database of {backup.projectName || backup.projectId}?</p>
+              <p>Nothing that exists is changed: the data is loaded into a new database, which counts against your plan and credit like any new database.</p>
+              <label className="block">Name for the new database (needed if the project already has one)
+                <input className="ml-2 px-2 py-1 rounded border border-border-primary bg-transparent" value={name} maxLength={63}
+                  onChange={(event) => setName(event.target.value)} />
+              </label>
+              <div className="space-x-2">
+                <button type="button" className={ACTION_CLASS} disabled={restore.isPending} onClick={startRestore}>Restore into a new database</button>
+                <button type="button" className={ACTION_CLASS} onClick={() => setConfirming(false)}>Cancel</button>
+              </div>
+            </div>
+          </td>
+        </tr>
+      )}
+      {restore.data && (
+        <tr><td colSpan={8} role="status" className="pb-2 text-text-primary">
+          Restoring into a new database ({restore.data.databaseId}). It shows as restoring in the project and becomes active when its data is in.
+        </td></tr>
+      )}
+      {failure && (
+        <tr><td colSpan={8} role="alert" className="pb-2 text-red-400">{heldBackupErrorText(failure, 'That did not work. Try again.')}</td></tr>
+      )}
+    </>
   );
 }
 
-// Backups kept after a project was deleted, until the day shown. Read-only: nothing restores them yet.
+// Backups kept after a database was removed, until the day shown. An admin restores one into a new database or downloads its file.
 export function HeldBackupsSection({ orgId }: Readonly<{ orgId: string }>) {
   const { data, isError, isLoading, featureOn } = useHeldBackups(orgId);
   const backups = data?.backups;
@@ -39,7 +84,7 @@ export function HeldBackupsSection({ orgId }: Readonly<{ orgId: string }>) {
   return (
     <div className="p-4 bg-surface-card border border-border-primary rounded-lg space-y-3" data-testid="held-backups">
       <h3 className="font-semibold text-text-primary">Backups kept from deleted projects</h3>
-      <p className="text-sm text-text-secondary">{data ? `Held for ${data.retentionDays} days after a project is deleted, then removed. ` : ''}Restoring one is not available yet.</p>
+      <p className="text-sm text-text-secondary">{data ? `Held for ${data.retentionDays} days after a project is deleted, then removed. ` : ''}A backup that is not restorable yet can still be downloaded.</p>
       {isLoading && <p className="text-sm text-text-secondary">Loading…</p>}
       {isError && <p role="alert" className="text-sm text-red-400">The held backups could not be loaded.</p>}
       {backups?.length === 0 && <p className="text-sm text-text-secondary">No backups are being kept.</p>}
@@ -53,10 +98,11 @@ export function HeldBackupsSection({ orgId }: Readonly<{ orgId: string }>) {
               <th className="pb-1 pr-4 font-medium">Status</th>
               <th className="pb-1 pr-4 font-medium">Size</th>
               <th className="pb-1 pr-4 font-medium">Taken</th>
-              <th className="pb-1 font-medium">Kept until</th>
+              <th className="pb-1 pr-4 font-medium">Kept until</th>
+              <th className="pb-1 font-medium">Actions</th>
             </tr>
           </thead>
-          <tbody>{backups.map((backup) => <Row key={backup.id} backup={backup} />)}</tbody>
+          <tbody>{backups.map((backup) => <Row key={backup.id} backup={backup} orgId={orgId} />)}</tbody>
         </table>
       )}
     </div>

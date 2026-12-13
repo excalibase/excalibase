@@ -1,15 +1,20 @@
 import { describe, test, expect, beforeEach, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { HeldBackupsSection } from './HeldBackupsSection';
 import { api } from '../api/client';
 
-vi.mock('../api/client', () => ({ api: { get: vi.fn() } }));
+vi.mock('../api/client', () => ({ api: { get: vi.fn(), post: vi.fn() } }));
 
 const backup = {
   id: 'bk-1', projectId: 'prj-1', projectName: 'shop', kind: 'valkey', serviceId: 'vk-1', type: 'full', status: 'COMPLETED',
   sizeBytes: 1536, takenAt: '2026-12-01T10:00:00Z', deletedAt: '2026-12-05T10:00:00Z', retainedUntil: '2026-12-19T10:00:00Z',
+  restorable: true, downloadable: true,
 };
+const notRestorable = { ...backup, id: 'bk-2', type: 'pg_basebackup', restorable: false, downloadable: true };
+const RESTORE_URL = '/orgs/o1/retained-backups/bk-1/restore';
+const LINK_URL = '/orgs/o1/retained-backups/bk-1/download-link';
 
 function mockApi(features: Record<string, boolean>, held: unknown, fail = false) {
   vi.mocked(api.get).mockImplementation((url: string) => {
@@ -27,7 +32,7 @@ function renderSection() {
 describe('HeldBackupsSection', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  test('lists what is held, read-only', async () => {
+  test('lists what is held', async () => {
     mockApi({ projectcontainers: true }, [backup]);
     renderSection();
     expect(await screen.findByText('shop')).toBeInTheDocument();
@@ -35,7 +40,6 @@ describe('HeldBackupsSection', () => {
     expect(screen.getByText('1.5 KiB')).toBeInTheDocument();
     expect(screen.getByText(new Date(backup.retainedUntil).toLocaleDateString())).toBeInTheDocument();
     expect(screen.getByText(/Held for 14 days/)).toBeInTheDocument();
-    expect(screen.queryByRole('button')).toBeNull();
   });
 
   test('says Loading until the list arrives, and takes the period from the server', async () => {
@@ -70,5 +74,83 @@ describe('HeldBackupsSection', () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(container).toBeEmptyDOMElement();
     expect(api.get).not.toHaveBeenCalledWith('/orgs/o1/retained-backups');
+  });
+
+  test('offers Restore and Download only where the server says they work, and says why not', async () => {
+    mockApi({ projectcontainers: true }, [backup, notRestorable]);
+    renderSection();
+    await screen.findAllByTestId('held-backup');
+    const [first, second] = screen.getAllByTestId('held-backup');
+    expect(within(first).getByRole('button', { name: 'Restore' })).toBeEnabled();
+    expect(within(first).getByRole('button', { name: 'Download' })).toBeEnabled();
+    expect(within(second).getByRole('button', { name: 'Restore' })).toBeDisabled();
+    expect(within(second).getByRole('button', { name: 'Restore' })).toHaveAttribute('title', 'Not restorable yet');
+    expect(within(second).getByRole('button', { name: 'Download' })).toBeEnabled();
+  });
+
+  test('a backup the server does not call restorable cannot be restored or downloaded', async () => {
+    mockApi({ projectcontainers: true }, [{ ...backup, restorable: undefined, downloadable: undefined }]);
+    renderSection();
+    await screen.findByTestId('held-backup');
+    expect(screen.getByRole('button', { name: 'Restore' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Download' })).toBeDisabled();
+  });
+
+  test('Restore asks first, then posts the name and says the new database is being loaded', async () => {
+    mockApi({ projectcontainers: true }, [backup]);
+    vi.mocked(api.post).mockResolvedValue({ data: { databaseId: 'newdb', projectId: 'prj-1', status: 'PROVISIONING' } } as never);
+    renderSection();
+    await userEvent.click(await screen.findByRole('button', { name: 'Restore' }));
+    expect(await screen.findByTestId('held-restore-confirm')).toHaveTextContent('Nothing that exists is changed');
+    expect(api.post).not.toHaveBeenCalled();
+    await userEvent.type(screen.getByLabelText(/Name for the new database/), ' restored ');
+    await userEvent.click(screen.getByRole('button', { name: 'Restore into a new database' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('Restoring into a new database (newdb)');
+    expect(api.post).toHaveBeenCalledWith(RESTORE_URL, { databaseName: 'restored' });
+    expect(screen.queryByTestId('held-restore-confirm')).toBeNull();
+  });
+
+  test('Cancel posts nothing', async () => {
+    mockApi({ projectcontainers: true }, [backup]);
+    renderSection();
+    await userEvent.click(await screen.findByRole('button', { name: 'Restore' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByTestId('held-restore-confirm')).toBeNull();
+    expect(api.post).not.toHaveBeenCalled();
+  });
+
+  test('a refused restore shows the server\'s own words and keeps the confirmation open', async () => {
+    mockApi({ projectcontainers: true }, [backup]);
+    vi.mocked(api.post).mockRejectedValue({ response: { data: { error: 'your credit is used up, so this cannot start or grow' } } });
+    renderSection();
+    await userEvent.click(await screen.findByRole('button', { name: 'Restore' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Restore into a new database' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('your credit is used up');
+    expect(screen.getByTestId('held-restore-confirm')).toBeInTheDocument();
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  test('Download asks for a link and goes to it', async () => {
+    mockApi({ projectcontainers: true }, [backup]);
+    vi.mocked(api.post).mockResolvedValue({ data: { url: 'https://store.example/x?sig=1', expiresAt: '2026-12-14T10:15:00Z', filename: 'shop.dump' } } as never);
+    const assign = vi.fn();
+    vi.stubGlobal('location', { ...window.location, assign });
+    renderSection();
+    await userEvent.click(await screen.findByRole('button', { name: 'Download' }));
+    await waitFor(() => expect(assign).toHaveBeenCalledWith('https://store.example/x?sig=1'));
+    expect(api.post).toHaveBeenCalledWith(LINK_URL);
+    vi.unstubAllGlobals();
+  });
+
+  test('a download that is refused says so and goes nowhere', async () => {
+    mockApi({ projectcontainers: true }, [backup]);
+    vi.mocked(api.post).mockRejectedValue({ response: { data: { error: 'this held backup did not finish' } } });
+    const assign = vi.fn();
+    vi.stubGlobal('location', { ...window.location, assign });
+    renderSection();
+    await userEvent.click(await screen.findByRole('button', { name: 'Download' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('did not finish');
+    expect(assign).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
   });
 });
