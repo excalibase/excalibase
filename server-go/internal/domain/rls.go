@@ -35,9 +35,15 @@ const CredentialChangeKind = "credential"
 // TTL runs out (EXC-437).
 const SchemaChangeKind = "schema"
 
-// SuspensionChangeKind is the Kind carried when a project's owner is suspended
-// or unsuspended. The engine and the auth service cache a project's database
-// credentials and info; on this event they forget everything held for the
-// project, so the next request asks the control plane again and is refused (or
-// served again) at once instead of when the cache runs out (EXC-845).
+// SuspensionChangeKind is the Kind carried when a project's standing changes:
+// its owner is suspended or unsuspended (EXC-845), or the project completes a
+// pause or a resume (EXC-293). The engine and the auth service cache a
+// project's database credentials and info; on this event they forget
+// everything held for the project, so the next request asks the control plane
+// again and is refused (or served again) at once instead of when the cache
+// runs out. The engine also closes the project's open realtime WebSockets with
+// close code 4503, reason project_unavailable, and refuses new ones with
+// project_paused while the project is paused (excalibase-graphql
+// PolicyChangeSubscriber.java:361-362 closeProjectUnavailable for any kind but
+// the routine ones and credential; reachOf at :372-385; closing in WsRuntime.java:255).
 const SuspensionChangeKind = "suspension"

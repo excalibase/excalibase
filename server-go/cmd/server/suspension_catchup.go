@@ -4,6 +4,7 @@ import (
 	"context"
 	"log"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/natsauth"
@@ -26,6 +27,8 @@ type recentAnnouncer interface {
 // subscriber was off the bus is gone, and this is what delivers it again.
 type suspensionCatchUp struct {
 	source recentAnnouncer
+	// pauses replays the projects paused within the window (EXC-293); wired once the pause service exists.
+	pauses atomic.Pointer[recentAnnouncer]
 
 	wired     chan struct{}
 	wiredOnce sync.Once
@@ -46,6 +49,9 @@ func (c *suspensionCatchUp) options(opts []nats.Option) []nats.Option {
 
 // ready lets the passes start: the announcer they use is wired.
 func (c *suspensionCatchUp) ready() { c.wiredOnce.Do(func() { close(c.wired) }) }
+
+// replayAlso adds a second source to every pass.
+func (c *suspensionCatchUp) replayAlso(source recentAnnouncer) { c.pauses.Store(&source) }
 
 func (c *suspensionCatchUp) stop() { c.stopOnce.Do(func() { close(c.stopped) }) }
 
@@ -73,5 +79,10 @@ func (c *suspensionCatchUp) run() {
 	}()
 	if err := c.source.AnnounceRecent(ctx, suspensionCatchUpWindow); err != nil {
 		log.Printf("ERROR: suspension catch-up: %v", err)
+	}
+	if pauses := c.pauses.Load(); pauses != nil {
+		if err := (*pauses).AnnounceRecent(ctx, suspensionCatchUpWindow); err != nil {
+			log.Printf("ERROR: pause catch-up: %v", err)
+		}
 	}
 }

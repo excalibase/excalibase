@@ -736,7 +736,7 @@ func (s *PauseService) admitResume(ctx context.Context, projectID string) (func(
 		inst.FailureReason = ""
 		clearPauseRetryBackoff(inst)
 		inst.LastActiveAt = &domain.FlexTime{Time: time.Now()}
-		return s.persistFrom(inst, string(domain.StatusResuming))
+		return s.finishResume(ctx, inst)
 	}, nil
 }
 

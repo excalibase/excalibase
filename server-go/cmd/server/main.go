@@ -383,7 +383,7 @@ func runServer(cfg config.AppConfig) {
 		}
 		pauseSvc.AddStatusObserver(projectDB)
 		pauseSvc.AddStatusObserver(deps.schemaHandler)
-		wirePauseService(pauseSvc, cfg, store, sqlStore, standingAnnouncer)
+		wirePauseService(pauseSvc, cfg, store, sqlStore, standingAnnouncer, suspensionCatchUp)
 		deps.provHandler.SetPauseService(pauseSvc)
 		deps.provHandler.SetInstanceStore(store)
 		// DELETE stops a project with the same pause before its grace period.

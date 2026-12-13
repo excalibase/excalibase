@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log"
 	"time"
 
@@ -45,4 +47,41 @@ func (s *PauseService) finishPause(ctx context.Context, inst *domain.DatabaseIns
 	}
 	s.announceStanding(ctx, inst.ProjectID)
 	return nil
+}
+
+// finishResume records ACTIVE and then tells the engine, which holds the
+// project as paused until it hears otherwise.
+func (s *PauseService) finishResume(ctx context.Context, inst *domain.DatabaseInstance) error {
+	if err := s.persistFrom(inst, string(domain.StatusResuming)); err != nil {
+		return err
+	}
+	s.announceStanding(ctx, inst.ProjectID)
+	return nil
+}
+
+// AnnounceRecent announces again every project recorded PAUSED within the
+// window, for the catch-up after the bus reconnects: a pause announced while
+// the engine was off the bus is otherwise never replayed. A resume is not
+// replayed: an ACTIVE row cannot tell a project resumed a moment ago from one
+// that has run for an hour, and the event would close the sockets of the latter.
+// Every project is tried; the failures are returned together.
+func (s *PauseService) AnnounceRecent(ctx context.Context, window time.Duration) error {
+	if s.standing == nil {
+		return nil
+	}
+	instances, err := s.instances.FindAll()
+	if err != nil {
+		return fmt.Errorf("list projects: %w", err)
+	}
+	since := time.Now().Add(-window)
+	var failures []error
+	for _, inst := range instances {
+		if inst.Status != string(domain.StatusPaused) || inst.UpdatedAt == nil || inst.UpdatedAt.Time.Before(since) {
+			continue
+		}
+		if err := s.standing.AnnounceSuspensionChange(ctx, inst.ProjectID); err != nil {
+			failures = append(failures, fmt.Errorf("%s: %w", inst.ProjectID, err))
+		}
+	}
+	return errors.Join(failures...)
 }
