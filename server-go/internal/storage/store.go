@@ -592,6 +592,9 @@ type SetupTokenStore interface {
 // TokenStore persists access tokens (PAT pattern).
 type TokenStore interface {
 	CreateToken(ctx context.Context, token *domain.AccessToken) error
+	// CreateSessionToken stores a Studio session token and its listing row in one transaction, so no
+	// session exists that the account page cannot show or end (EXC-990).
+	CreateSessionToken(ctx context.Context, token *domain.AccessToken, origin domain.StudioSessionOrigin) error
 	FindByTokenHash(ctx context.Context, hash string) (*domain.AccessToken, error)
 	ListTokensByUser(ctx context.Context, userID string) ([]*domain.AccessToken, error)
 	DeleteToken(ctx context.Context, tokenHash string) error
@@ -680,7 +683,7 @@ type OrgStore interface {
 
 	AddProjectMember(ctx context.Context, m *domain.ProjectMember) error
 	RemoveProjectMember(ctx context.Context, projectID, userID string) error
-	UpdateProjectMemberRole(ctx context.Context, projectID, userID, role string) error
+	UpdateProjectMemberRole(ctx context.Context, projectID, userID, role, actorID string) error
 	ListProjectMembers(ctx context.Context, projectID string) ([]*domain.ProjectMember, error)
 	GetProjectMember(ctx context.Context, projectID, userID string) (*domain.ProjectMember, error)
 

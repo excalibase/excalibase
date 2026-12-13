@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"os"
 	"strings"
 	"sync"
@@ -24,7 +25,7 @@ func challengeRecord(userID string, n int, at time.Time) sshkeys.ChallengeRecord
 
 func TestChallenge_BurnsOnceAndOnlyForItsUser(t *testing.T) {
 	platform := pgstore.New(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	store := sshkeys.NewPostgresStore(platform.DB(), domain.DefaultSSHKeyLimits())
 	record := challengeRecord("ch-a", 1, baseTime)
 	if err := store.IssueChallenge(ctx, record); err != nil {
@@ -67,7 +68,7 @@ func TestChallenge_BurnsOnceAndOnlyForItsUser(t *testing.T) {
 // the caller is told when it ran out.
 func TestChallenge_AnExpiredOneIsStillBurned(t *testing.T) {
 	platform := pgstore.New(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	store := sshkeys.NewPostgresStore(platform.DB(), domain.DefaultSSHKeyLimits())
 	record := challengeRecord("ch-exp", 1, baseTime)
 	if err := store.IssueChallenge(ctx, record); err != nil {
@@ -85,7 +86,7 @@ func TestChallenge_AnExpiredOneIsStillBurned(t *testing.T) {
 
 func TestChallenge_HourBudgetPerUserHoldsAgainstRaces(t *testing.T) {
 	platform := pgstore.New(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	limits := domain.SSHKeyLimits{MaxActive: 10, AddsPerHour: 3, MaxLifetime: 50}
 	store := sshkeys.NewPostgresStore(platform.DB(), limits)
 
@@ -140,7 +141,7 @@ func TestChallenge_HourBudgetPerUserHoldsAgainstRaces(t *testing.T) {
 // a key is registered.
 func TestChallenge_IsIssuedForAKeyThatIsAlreadyActive(t *testing.T) {
 	platform := pgstore.New(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	seedUser(t, platform, "ch-owner")
 	store := sshkeys.NewPostgresStore(platform.DB(), domain.DefaultSSHKeyLimits())
 	if err := store.Create(ctx, newKey(t, "ch-owner", fingerprint(900)), baseTime); err != nil {
@@ -154,7 +155,7 @@ func TestChallenge_IsIssuedForAKeyThatIsAlreadyActive(t *testing.T) {
 
 func TestChallenge_PurgeRemovesOnlyOldRows(t *testing.T) {
 	platform := pgstore.New(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	store := sshkeys.NewPostgresStore(platform.DB(), domain.DefaultSSHKeyLimits())
 	old := challengeRecord("ch-purge", 1, baseTime.Add(-3*time.Hour))
 	fresh := challengeRecord("ch-purge", 2, baseTime)
@@ -181,7 +182,7 @@ func TestChallengeMigration_DownDropsOnlyItsTable(t *testing.T) {
 		t.Fatal(err)
 	}
 	platform := pgstore.New(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	if _, err := platform.DB().ExecContext(ctx, string(down)); err != nil {
 		t.Fatalf("down: %v", err)
 	}

@@ -429,6 +429,16 @@ func MySQLPrimaryPod(cluster *unstructured.Unstructured) string {
 	return fmt.Sprintf("moco-%s-%d", cluster.GetName(), index)
 }
 
+// MySQLPrimaryPodStrict is MySQLPrimaryPod for a caller that must not guess: a cluster that reports no primary index
+// (no status yet, or MOCO not reconciled) is an error, not pod 0, which may be a replica.
+func MySQLPrimaryPodStrict(cluster *unstructured.Unstructured) (string, error) {
+	index, found, err := unstructured.NestedInt64(cluster.Object, "status", "currentPrimaryIndex")
+	if err != nil || !found {
+		return "", fmt.Errorf("MySQL cluster %s reports no primary", cluster.GetName())
+	}
+	return fmt.Sprintf("moco-%s-%d", cluster.GetName(), index), nil
+}
+
 // MySQLClusterResources is the CPU and memory each mysqld is limited to.
 func MySQLClusterResources(cluster *unstructured.Unstructured) (cpu, memory string) {
 	podSpec, _, _ := unstructured.NestedMap(cluster.Object, "spec", "podTemplate", "spec")

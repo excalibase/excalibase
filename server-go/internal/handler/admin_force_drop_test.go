@@ -62,7 +62,7 @@ func (a *adminOrgStore) GetOrgMember(context.Context, string, string) (*domain.O
 }
 func (a *adminOrgStore) AddProjectMember(context.Context, *domain.ProjectMember) error { return nil }
 func (a *adminOrgStore) RemoveProjectMember(context.Context, string, string) error     { return nil }
-func (a *adminOrgStore) UpdateProjectMemberRole(context.Context, string, string, string) error {
+func (a *adminOrgStore) UpdateProjectMemberRole(context.Context, string, string, string, string) error {
 	return nil
 }
 func (a *adminOrgStore) ListProjectMembers(context.Context, string) ([]*domain.ProjectMember, error) {

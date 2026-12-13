@@ -19,6 +19,9 @@ func decideTenant(in Input) Decision {
 	if refused, found := refuseUnusableResource(in); found {
 		return refused
 	}
+	if in.Caller.hasKeyPolicy() && in.Caller.KeyPolicyOrgID != in.Resource.OrgID {
+		return deny(in, outsiderStatus(row), ReasonOutsideKeyOrg)
+	}
 	if !isMember(in.Grants, in.Resource) {
 		return deny(in, outsiderStatus(row), ReasonNotAMember)
 	}
@@ -69,7 +72,7 @@ func isMember(grants []iam.Grant, resource Resource) bool {
 }
 
 func decideByPolicy(in Input) Decision {
-	verdict := iam.Decide(in.Grants, in.Row.Action, in.Resource.Name)
+	verdict := decideBoth(in, in.Row.Action, in.Resource.Name)
 	if verdict.Allowed {
 		allowed := allow(in, ReasonAllowed)
 		allowed.Policy = verdict
@@ -84,7 +87,7 @@ func decideByPolicy(in Input) Decision {
 // an id that is not there is told, so a refusal never confirms the project exists. The org's own routes
 // keep the 403, since a caller who is in the org is not hidden from it.
 func policyRefusalStatus(in Input) int {
-	if in.Resource.Kind == KindProject && !iam.Decide(in.Grants, authz.ProjectGet, "project/"+in.Resource.ProjectID).Allowed {
+	if in.Resource.Kind == KindProject && !decideBoth(in, authz.ProjectGet, "project/"+in.Resource.ProjectID).Allowed {
 		return http.StatusNotFound
 	}
 	return http.StatusForbidden
@@ -98,4 +101,14 @@ func policyReason(outcome iam.Outcome) Reason {
 		return ReasonNoAllow
 	}
 	return ReasonInvalidPolicyInput
+}
+
+// decideBoth is what the caller's grants say, narrowed by the policy of a key that carries one: the action is allowed
+// only when both allow it, and a refusal names the one that refused.
+func decideBoth(in Input, action authz.Action, resource string) iam.Decision {
+	verdict := iam.Decide(in.Grants, action, resource)
+	if !verdict.Allowed || !in.Caller.hasKeyPolicy() {
+		return verdict
+	}
+	return iam.Decide(in.KeyGrants, action, resource)
 }

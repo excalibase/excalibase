@@ -71,6 +71,8 @@ var featureEnv = map[features.Feature]string{
 	features.IAM:                   "FEATURE_IAM",
 	features.IAMEnforce:            "FEATURE_IAMENFORCE",
 	features.AccountDelete:         "FEATURE_ACCOUNTDELETE",
+	features.HeldBackupWriter:      "FEATURE_HELDBACKUPWRITER",
+	features.ServerlessWarmPool:    "FEATURE_SERVERLESSWARMPOOL",
 }
 
 // defaultOn are the features that are on until their variable says "false". None is today: a feature
@@ -106,6 +108,9 @@ func (c AppConfig) availableHere(feature features.Feature) bool {
 	switch feature {
 	case features.SSHBastion:
 		// v1 ships no bastion on a single host: the host's own sshd and loopback ports already give ssh -L (EXC-966).
+		return !singleHost
+	case features.ServerlessWarmPool:
+		// Warm databases are fenced CNPG instance pods; a single host runs no CNPG (EXC-994).
 		return !singleHost
 	case features.AppCanary:
 		// A canary is a blue-green deploy that stops half way. Its extra copies are billed as a surge, so

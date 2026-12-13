@@ -31,7 +31,7 @@ func (matrixBastion) Report(context.Context, sshtunnel.Report) (int, error) { re
 
 // bastionPermissions is what the bastion's service principal is minted with.
 // It holds no PermManageUsers-backed route and nothing outside its own calls.
-var bastionPermissions = []string{"sshbastion:authorize", "sshbastion:recheck", "sshbastion:report"}
+var bastionPermissions = []string{"sshbastion:authorize", "sshbastion:recheck", "sshbastion:report", "sshbastion:keys:read", "sshbastion:denylist:read"}
 
 const (
 	bastionCaller        = "svcSSHBastion"
@@ -56,7 +56,7 @@ func bastionRouter(t *testing.T, on bool) (http.Handler, callers) {
 			deps.features = features.NewStatic()
 		}
 	})
-	platform.Users[bastionServiceUserID] = &domain.User{ID: bastionServiceUserID, Role: "platform_admin", Active: true, Kind: domain.UserKindService}
+	platform.Users[bastionServiceUserID] = &domain.User{ID: bastionServiceUserID, Username: domain.SSHBastionPrincipal, Role: "platform_admin", Active: true, Kind: domain.UserKindService}
 	issue := func(name string, perms []string) {
 		raw := testutil.FixtureToken(name)
 		platform.ByHash[auth.HashToken(raw)] = &domain.AccessToken{TokenHash: auth.HashToken(raw), UserID: bastionServiceUserID, Name: "svc-ssh-bastion", Permissions: perms}
@@ -65,6 +65,9 @@ func bastionRouter(t *testing.T, on bool) (http.Handler, callers) {
 	issue(bastionCaller, bastionPermissions)
 	issue(bastionRecheckOnly, []string{"sshbastion:recheck"})
 	issue("svcS3", []string{"s3gateway:serve"})
+	issue(bastionCallsOnly, []string{"sshbastion:authorize", "sshbastion:recheck", "sshbastion:report"})
+	issue(bastionKeyReader, []string{"sshbastion:keys:read"})
+	issue(bastionDenyReader, []string{"sshbastion:denylist:read"})
 	who[callerAdminSession] = admins[callerAdminSession]
 	who[callerAdminWrite] = admins[callerAdminWrite]
 	return router, who
@@ -137,7 +140,8 @@ func TestSSHBastionCalls_AreUnmountedWhileTheFlagIsOff(t *testing.T) {
 func TestSSHBastionPermissionsNameOnlyItsOwnCalls(t *testing.T) {
 	for _, perm := range bastionPermissions {
 		capability, err := auth.ParseCapability(perm)
-		if err != nil || capability.Resource != "sshbastion" || capability.Selector != "" {
+		pull := capability.String() == "sshbastion:keys:read" || capability.String() == "sshbastion:denylist:read"
+		if err != nil || capability.Resource != "sshbastion" || (capability.Selector != "" && !pull) {
 			t.Errorf("%s: %+v %v", perm, capability, err)
 		}
 	}

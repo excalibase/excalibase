@@ -257,11 +257,24 @@ func (h *IAMHandler) DeletePolicy(w http.ResponseWriter, r *http.Request) {
 		httpError(w, errManagedLocked, http.StatusForbidden)
 		return
 	}
-	if err := h.store.DeletePolicy(r.Context(), storage.PolicyChange{OrgID: orgID, ActorID: user.ID, PolicyID: id}); err != nil {
+	err := h.store.DeletePolicy(r.Context(), storage.PolicyChange{OrgID: orgID, ActorID: user.ID, PolicyID: id})
+	var usedByKeys *storage.PolicyKeysError
+	if errors.As(err, &usedByKeys) {
+		writeJSONStatus(w, http.StatusConflict, keysInUseView{Error: storage.ErrPolicyUsedByKeys.Error(), Status: http.StatusConflict, KeyIDs: usedByKeys.KeyIDs})
+		return
+	}
+	if err != nil {
 		writeIAMError(w, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// keysInUseView is the 409 for a policy that active access keys carry: the error body plus their IDs.
+type keysInUseView struct {
+	Error  string   `json:"error"`
+	Status int      `json:"status"`
+	KeyIDs []string `json:"keyIds"`
 }
 
 type holderView struct {

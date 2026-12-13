@@ -356,9 +356,9 @@ func (p *MySQLProvisioner) GetStatus(ctx context.Context, namespace, projectID s
 	}
 	ready, err := p.serving(ctx, namespace, projectID, instances)
 	if err != nil || !ready {
-		return &ProvisioningStatus{Phase: "Pending"}, nil
+		return &ProvisioningStatus{Phase: PhasePending}, nil
 	}
-	return &ProvisioningStatus{Phase: "Running", Ready: true}, nil
+	return &ProvisioningStatus{Phase: PhaseRunning, Ready: true}, nil
 }
 
 // StopReplication has nothing to stop: no CDC watcher runs for MySQL yet.

@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log"
 	"net/http"
 	"net/url"
@@ -16,6 +15,7 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
+	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/email"
 	"github.com/excalibase/provisioning-poc/internal/middleware"
@@ -82,45 +82,6 @@ type sessionTokens interface {
 // SetSessionStore wires where a reset ends the account's sessions and access
 // tokens. A reset is refused without it.
 func (h *EmailTokensHandler) SetSessionStore(s sessionTokens) { h.sessions = s }
-
-var (
-	errSessionsNotEnded     = errors.New("sessions not ended")
-	errAccessTokensNotEnded = errors.New("access tokens not revoked")
-)
-
-// revokeCredentials ends every session, then revokes every access token, and
-// returns how many access tokens it revoked.
-func (h *EmailTokensHandler) revokeCredentials(ctx context.Context, userID string) (int, error) {
-	tokens, err := h.sessions.ListTokensByUser(ctx, userID)
-	if err != nil {
-		return 0, fmt.Errorf("%w: %v", errSessionsNotEnded, err)
-	}
-	var accessTokens []*domain.AccessToken
-	for _, t := range tokens {
-		if !isSessionToken(t) {
-			accessTokens = append(accessTokens, t)
-			continue
-		}
-		if err := h.sessions.DeleteToken(ctx, t.TokenHash); err != nil {
-			return 0, fmt.Errorf("%w: %v", errSessionsNotEnded, err)
-		}
-	}
-	for i, t := range accessTokens {
-		if err := h.sessions.DeleteToken(ctx, t.TokenHash); err != nil {
-			return i, fmt.Errorf("%w: %v", errAccessTokensNotEnded, err)
-		}
-	}
-	return len(accessTokens), nil
-}
-
-func isSessionToken(t *domain.AccessToken) bool {
-	for _, scope := range strings.Split(t.Scopes, ",") {
-		if strings.TrimSpace(scope) == "session" {
-			return true
-		}
-	}
-	return false
-}
 
 // SetVerifier wires the Studio email verification the verify routes use.
 func (h *EmailTokensHandler) SetVerifier(v *EmailVerifier) { h.verifier = v }
@@ -335,9 +296,7 @@ func (h *EmailTokensHandler) sendResetLink(ctx context.Context, address, ip stri
 		return
 	}
 	expires := time.Now().Add(passwordResetLifetime)
-	if _, err := h.db.ExecContext(ctx,
-		insertPasswordResetSQL,
-		user.ID, hash, expires.Format(time.RFC3339), ip); err != nil {
+	if err := h.storeReset(ctx, user, hash, expires, ip); err != nil {
 		log.Printf("ERROR: reset store token for %s: %v", user.ID, err)
 		return
 	}
@@ -360,6 +319,23 @@ func (h *EmailTokensHandler) sendResetLink(ctx context.Context, address, ip stri
 		return
 	}
 	logEmailSent("reset", user.Email, msgID, user.ID)
+}
+
+// storeReset files the link only while the account's credential generation is
+// the one the lookup read: an undo of a change of address in between refuses it.
+func (h *EmailTokensHandler) storeReset(ctx context.Context, user *domain.User, hash string, expires time.Time, ip string) error {
+	tx, err := h.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := credgen.HoldAt(ctx, tx, user.ID, user.CredentialGeneration); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, insertPasswordResetSQL, user.ID, hash, expires.Format(time.RFC3339), ip); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (h *EmailTokensHandler) ConfirmReset(w http.ResponseWriter, r *http.Request) {
@@ -430,11 +406,11 @@ func (h *EmailTokensHandler) ConfirmReset(w http.ResponseWriter, r *http.Request
 	}
 	// After the update, so a sign-in with the old password in between is
 	// ended too.
-	revoked, err := h.revokeCredentials(r.Context(), user.ID)
+	revoked, err := auth.EndCredentials(r.Context(), h.sessions, user.ID, auth.CredentialSweep{AccessKeys: true})
 	if err != nil {
 		log.Printf("ERROR: revoke credentials for %s after reset: %v", user.ID, err)
 		msg := "password changed, but existing sessions could not be signed out; reset again"
-		if errors.Is(err, errAccessTokensNotEnded) {
+		if errors.Is(err, auth.ErrAccessTokensNotEnded) {
 			msg = "password changed and sessions signed out, but some access tokens could not be revoked; reset again"
 		}
 		httpError(w, msg, http.StatusInternalServerError)

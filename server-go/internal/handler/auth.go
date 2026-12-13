@@ -30,13 +30,13 @@ const errNotAuthenticated = "not authenticated"
 
 type AuthHandler struct {
 	// creditSignup tells the credit ledger about sign-ups and verified addresses (EXC-866); nil when not wired.
-	creditSignup CreditSignup
-	userStore    storage.UserStore
-	tokenStore   storage.TokenStore
-	// accessKeyFlags gates minting access keys; nil keeps every new token a legacy one.
-	accessKeyFlags features.Flags
-	orgStore       storage.OrgStore      // optional — joins an org through an invite token at registration
-	instanceStore  storage.InstanceStore // optional — lets CreateToken bind a PAT to a project the caller can see
+	creditSignup   CreditSignup
+	userStore      storage.UserStore
+	tokenStore     storage.TokenStore
+	accessKeyFlags features.Flags            // gates minting access keys; nil keeps every new token a legacy one
+	keyPolicies    storage.KeyPolicyResolver // finds a key policy's org; nil refuses every key policy
+	orgStore       storage.OrgStore          // optional — joins an org through an invite token at registration
+	instanceStore  storage.InstanceStore     // optional — lets CreateToken bind a PAT to a project the caller can see
 	orgGuard       *orgguard.Guard
 	auditLog       auditWriter        // optional — records PAT rotations
 	signupGuard    *abuse.SignupGuard // optional — EXC-755
@@ -407,7 +407,7 @@ func (h *AuthHandler) createSubsequentUser(w http.ResponseWriter, r *http.Reques
 // issueRegistrationToken signs the new user in with the same session token
 // and cookie Login issues.
 func (h *AuthHandler) issueRegistrationToken(w http.ResponseWriter, r *http.Request, user *domain.User) {
-	raw, expiry, err := h.startSession(r.Context(), w, user, "registration")
+	raw, expiry, err := h.startSession(r, w, user, "registration")
 	if err != nil {
 		// Don't 201 with a token the user can never use again — that would
 		// trap them in a loop where every subsequent request 401s.
@@ -437,8 +437,8 @@ func sessionBody(r *http.Request, raw string, expiry time.Time, user *domain.Use
 // sessionTokenTTL is how long the studio's auto-issued login PAT lives.
 // Long enough to avoid daily re-login, short enough that a stolen cookie
 // has bounded value. Long-lived CI tokens go through the explicit
-// "Create token" UI which sets ExpiresAt=nil.
-const sessionTokenTTL = 12 * time.Hour
+// "Create token" UI which sets ExpiresAt=nil. An undo of a change of address dates its cut-off from it.
+const sessionTokenTTL = domain.StudioSessionTTL
 
 // verifyPassword is swapped in tests to count password checks.
 var verifyPassword = auth.VerifyPassword
@@ -620,7 +620,7 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 	if h.askSecondStep(w, r, user) {
 		return
 	}
-	raw, expiry, err := h.startSession(r.Context(), w, user, "login")
+	raw, expiry, err := h.startSession(r, w, user, "login")
 	if err != nil {
 		httpError(w, "token creation failed", http.StatusInternalServerError)
 		return
@@ -637,7 +637,7 @@ func (h *AuthHandler) askSecondStep(w http.ResponseWriter, r *http.Request, user
 	if h.studioMFA == nil {
 		return false
 	}
-	token, required, err := h.studioMFA.Challenge(r.Context(), w, user.ID)
+	token, required, err := h.studioMFA.Challenge(auth.Stamp(r.Context(), user), w, user.ID)
 	if err != nil {
 		log.Printf("ERROR: sign-in second step for %s: %v", user.ID, err)
 		httpError(w, "sign-in failed", http.StatusInternalServerError)
@@ -690,39 +690,6 @@ func (h *AuthHandler) findLoginUser(ctx context.Context, identifier string) (*do
 		return byEmail, nil
 	}
 	return byName, nil
-}
-
-// startSession issues a session-scope PAT and sets it as the session cookie.
-// The 12h TTL bounds the blast radius of a leaked cookie; "session" scope
-// tells it apart from long-lived CI tokens in the token list.
-//
-// Every sign-in path ends here, so this is where an account first becomes
-// usable and gets its personal org. Without one no session is issued: the
-// step is idempotent, and the next sign-in retries it.
-func (h *AuthHandler) startSession(ctx context.Context, w http.ResponseWriter, user *domain.User, name string) (string, time.Time, error) {
-	if h.personalOrgs != nil {
-		if err := auth.EnsurePersonalOrg(ctx, h.personalOrgs, user); err != nil {
-			log.Printf("ERROR: personal organization for %s: %v", user.ID, err)
-			return "", time.Time{}, err
-		}
-	}
-	raw := auth.GenerateToken()
-	now := time.Now()
-	expiry := now.Add(sessionTokenTTL)
-	token := &domain.AccessToken{
-		TokenHash:   auth.HashToken(raw),
-		TokenPrefix: auth.TokenPrefix(raw),
-		UserID:      user.ID,
-		Name:        name,
-		Scopes:      "session",
-		CreatedAt:   &now,
-		ExpiresAt:   &expiry,
-	}
-	if err := h.tokenStore.CreateToken(ctx, token); err != nil {
-		return "", time.Time{}, err
-	}
-	writeSessionCookie(w, raw, expiry)
-	return raw, expiry, nil
 }
 
 // writeEmailNotVerified refuses a sign-in whose password was right but whose

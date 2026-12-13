@@ -348,8 +348,14 @@ func (s *Service) publishInTime(ctx context.Context, site *Site, rel release) er
 
 // publish runs Cloudflare's upload session, the bucket uploads and the script upload.
 func (s *Service) publish(ctx context.Context, site *Site, rel release) error {
+	var plainBindings []cfworkers.Binding
 	if rel.deploy.Kind == KindServer {
 		if err := s.requireOutbound(ctx); err != nil {
+			return err
+		}
+		// Before anything is sent: an unresolved reference must name itself, not hide behind a CDN step.
+		var err error
+		if plainBindings, err = s.runtimeBindings(rel.deploy); err != nil {
 			return err
 		}
 	}
@@ -371,7 +377,7 @@ func (s *Service) publish(ctx context.Context, site *Site, rel release) error {
 		if err != nil {
 			return publishFailure(site, stepPublish, err)
 		}
-		version.Bindings = withSecrets(s.runtimeBindings(rel.deploy), secrets)
+		version.Bindings = withSecrets(plainBindings, secrets)
 	}
 	if err := s.publisher.PutScript(ctx, script, version); err != nil {
 		return publishFailure(site, stepPublish, err)

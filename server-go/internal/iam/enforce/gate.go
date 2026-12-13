@@ -76,6 +76,7 @@ type Gate struct {
 	flags     features.Flags
 	directory decision.Directory
 	grants    iam.GrantSource
+	keys      iam.KeyPolicySource
 	cache     *iam.Cache
 	timeout   time.Duration
 	observe   func(Outcome)
@@ -87,6 +88,7 @@ func New(options Options) *Gate {
 		flags: options.Flags, directory: options.Directory, grants: options.Grants,
 		cache: iam.NewCache(policyCacheEntries), timeout: options.Timeout, observe: options.Observe,
 	}
+	gate.keys, _ = options.Grants.(iam.KeyPolicySource)
 	if gate.timeout <= 0 {
 		gate.timeout = defaultTimeout
 	}
@@ -99,10 +101,15 @@ func New(options Options) *Gate {
 func (g *Gate) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !features.Enabled(r.Context(), g.flags, features.IAMEnforce) {
+			if keyPolicyOf(r.Context()).applies() {
+				// Only the policies can honour a key's own policy; the roles below would give it its owner's all.
+				refuse(w, http.StatusForbidden)
+				return
+			}
 			next.ServeHTTP(w, r)
 			return
 		}
-		reads := newRequestReads(g)
+		reads := newRequestReads(g, keyPolicyOf(r.Context()))
 		outcome := g.judge(r, reads)
 		g.report(outcome)
 		if outcome.Verdict == Refused {
@@ -180,6 +187,9 @@ func (g *Gate) decide(ctx context.Context, r *http.Request, match routepolicy.Ma
 		return unavailableDecision(decision.ReasonGrantsUnavailable)
 	}
 	input.Grants = grants
+	if input.KeyGrants, err = reads.loadKey(ctx, resource.OrgID); err != nil || ctx.Err() != nil {
+		return unavailableDecision(decision.ReasonGrantsUnavailable)
+	}
 	return decision.Decide(input)
 }
 

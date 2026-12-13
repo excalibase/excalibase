@@ -27,7 +27,12 @@ type Caller struct {
 	Capabilities    []string
 	SiteDeployToken bool
 	MetricsKey      bool
+	// KeyPolicyOrgID is the org of the policy an access key carries, "" for any other credential. Such a key works
+	// in that org only, and only where its own policy (Input.KeyGrants) allows too.
+	KeyPolicyOrgID string
 }
+
+func (c Caller) hasKeyPolicy() bool { return c.KeyPolicyOrgID != "" }
 
 // bootstrapCapabilityPrefix is held by the platform-bootstrap token alone.
 const bootstrapCapabilityPrefix = "service-tokens:manage:"

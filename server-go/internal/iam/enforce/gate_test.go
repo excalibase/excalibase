@@ -35,6 +35,7 @@ type world struct {
 	blockOnRead  bool
 	notAMember   bool
 	document     []byte
+	keyDocument  []byte
 	missing      bool
 	lastObserved []Outcome
 }
@@ -93,7 +94,10 @@ func (w *world) Attachments(context.Context, string, string) ([]iam.Attachment, 
 	return w.attachments, nil
 }
 
-func (w *world) PolicyDocument(context.Context, string, string, int) ([]byte, error) {
+func (w *world) PolicyDocument(_ context.Context, _, policyID string, _ int) ([]byte, error) {
+	if policyID == testKeyPolicy && w.keyDocument != nil {
+		return w.keyDocument, nil
+	}
 	if w.document != nil {
 		return w.document, nil
 	}

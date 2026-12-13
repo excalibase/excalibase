@@ -1,0 +1,105 @@
+---
+metadata:
+  labels:
+    excalibase.io/component: isolation
+  name: namespace-default-deny
+  namespace: org1-proj
+spec:
+  podSelector: {}
+  policyTypes:
+  - Ingress
+---
+metadata:
+  labels:
+    excalibase.io/component: isolation
+  name: database-postgres-from-ssh-bastion
+  namespace: org1-proj
+spec:
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: platform
+      podSelector:
+        matchLabels:
+          app: ssh-bastion
+    ports:
+    - port: 5432
+      protocol: TCP
+    - port: 10260
+      protocol: TCP
+  podSelector:
+    matchExpressions:
+    - key: excalibase.io/component
+      operator: NotIn
+      values:
+      - app
+    matchLabels:
+      cnpg.io/podRole: instance
+  policyTypes:
+  - Ingress
+---
+metadata:
+  labels:
+    excalibase.io/component: isolation
+  name: database-mysql-from-ssh-bastion
+  namespace: org1-proj
+spec:
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: platform
+      podSelector:
+        matchLabels:
+          app: ssh-bastion
+    ports:
+    - port: 3306
+      protocol: TCP
+  podSelector:
+    matchExpressions:
+    - key: excalibase.io/component
+      operator: NotIn
+      values:
+      - app
+    matchLabels:
+      app.kubernetes.io/created-by: moco
+      app.kubernetes.io/name: mysql
+  policyTypes:
+  - Ingress
+---
+metadata:
+  labels:
+    excalibase.io/component: isolation
+  name: namespace-isolation
+  namespace: org1-proj
+spec:
+  ingress:
+  - from:
+    - podSelector: {}
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: platform
+      podSelector:
+        matchExpressions:
+        - key: app
+          operator: NotIn
+          values:
+          - ssh-bastion
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: cnpg-system
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: moco-system
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: monitoring
+  podSelector:
+    matchExpressions:
+    - key: excalibase.io/component
+      operator: NotIn
+      values:
+      - app
+  policyTypes:
+  - Ingress

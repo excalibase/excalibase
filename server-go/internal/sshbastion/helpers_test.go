@@ -72,7 +72,7 @@ type fakeAuthorizer struct {
 }
 
 func allowAll() *fakeAuthorizer {
-	return &fakeAuthorizer{grant: Grant{Allow: true, SessionID: "sess-1", ProjectID: "proj-abcdefghij",
+	return &fakeAuthorizer{grant: Grant{Allow: true, SessionID: testSessionID, UserID: "user-1", ProjectID: "proj-abcdefghij",
 		Engine: "postgres", InternalHost: "proj-abcdefghij-rw.proj-abcdefghij.svc", InternalPort: testProjectPort}}
 }
 
@@ -135,13 +135,25 @@ type harness struct {
 	keys    *fakeKeys
 	auth    *fakeAuthorizer
 	dialer  *fakeDialer
+	reports *fakeSink
+	deny    *fakeDeny
+	events  *fakeEvents
+	recheck *fakeRecheck
 	logs    *lockedBuffer
+	// hostPrivate is the host key, for the tests that look for it in logs.
+	hostPrivate ed25519.PrivateKey
 	// served closes when Serve returns; serveErr is valid after that.
 	served   <-chan struct{}
 	serveErr error
 }
 
 func newHostKey(t *testing.T) ssh.Signer {
+	t.Helper()
+	signer, _ := newHostKeyPair(t)
+	return signer
+}
+
+func newHostKeyPair(t *testing.T) (ssh.Signer, ed25519.PrivateKey) {
 	t.Helper()
 	_, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -151,7 +163,7 @@ func newHostKey(t *testing.T) ssh.Signer {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return signer
+	return signer, priv
 }
 
 func newEd25519Signer(t *testing.T) ssh.Signer {
@@ -166,6 +178,10 @@ type bastionSetup struct {
 	dialer                        Dialer
 	maxPendingHandshakes          int
 	maxPendingHandshakesPerSource int
+	// authorizer replaces the fake authorizer when set.
+	authorizer Authorizer
+	// configure changes the server config last, for the limit tests.
+	configure func(*Config)
 }
 
 // startBastion serves a bastion on 127.0.0.1:0 until the test ends.
@@ -176,16 +192,26 @@ func startBastion(t *testing.T, auth *fakeAuthorizer) *harness {
 
 func startBastionWith(t *testing.T, auth *fakeAuthorizer, setup bastionSetup) *harness {
 	t.Helper()
-	hostKey := newHostKey(t)
-	h := &harness{hostKey: hostKey.PublicKey(), keys: newFakeKeys(), auth: auth, dialer: &fakeDialer{}, logs: &lockedBuffer{}}
+	hostKey, hostPrivate := newHostKeyPair(t)
+	h := &harness{hostKey: hostKey.PublicKey(), keys: newFakeKeys(), auth: auth, dialer: &fakeDialer{}, reports: &fakeSink{},
+		deny: &fakeDeny{}, events: &fakeEvents{}, recheck: &fakeRecheck{}, logs: &lockedBuffer{}, hostPrivate: hostPrivate}
 	var dialer Dialer = h.dialer
 	if setup.dialer != nil {
 		dialer = setup.dialer
 	}
 	logger := slog.New(slog.NewJSONHandler(h.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	server, err := New(Config{HostKey: hostKey, Keys: h.keys, Authorizer: auth, Dialer: dialer,
+	var authorizer Authorizer = auth
+	if setup.authorizer != nil {
+		authorizer = setup.authorizer
+	}
+	cfg := Config{HostKey: hostKey, Keys: h.keys, Authorizer: authorizer, Dialer: dialer, Reports: h.reports, ReportInterval: 10 * time.Millisecond,
+		DenyList: h.deny, Events: h.events, Rechecker: h.recheck,
 		HandshakeTimeout: 5 * time.Second, AuthorizeTimeout: 2 * time.Second, Logger: logger,
-		MaxPendingHandshakes: setup.maxPendingHandshakes, MaxPendingHandshakesPerSource: setup.maxPendingHandshakesPerSource})
+		MaxPendingHandshakes: setup.maxPendingHandshakes, MaxPendingHandshakesPerSource: setup.maxPendingHandshakesPerSource}
+	if setup.configure != nil {
+		setup.configure(&cfg)
+	}
+	server, err := New(cfg)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

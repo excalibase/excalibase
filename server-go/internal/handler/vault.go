@@ -533,7 +533,7 @@ func (h *VaultHandler) ListSecrets(w http.ResponseWriter, r *http.Request) {
 
 func (h *VaultHandler) GetSecret(w http.ResponseWriter, r *http.Request) {
 	path := extractSecretPath(r)
-	if !h.authorizeSecretRead(w, r, path) {
+	if refuseSSHBastionSecretRead(w, r, path) || !h.authorizeSecretRead(w, r, path) {
 		return
 	}
 	if h.refuseSecretOfUnservableProject(r.Context(), w, path) {
@@ -605,6 +605,9 @@ func (h *VaultHandler) PutSecret(w http.ResponseWriter, r *http.Request) {
 	if refuseSigningRing(w, vault.IsSigningRingPath(path)) {
 		return
 	}
+	if refuseSSHBastionHostKeyChange(w, isSSHBastionSecret(path)) {
+		return
+	}
 	var data map[string]string
 	if err := json.NewDecoder(r.Body).Decode(&data); err != nil {
 		httpError(w, errInvalidBody, http.StatusBadRequest)
@@ -638,6 +641,9 @@ func (h *VaultHandler) DeleteSecret(w http.ResponseWriter, r *http.Request) {
 	if refuseSigningRing(w, vault.IsSigningRingPath(path)) {
 		return
 	}
+	if refuseSSHBastionHostKeyChange(w, isSSHBastionSecret(path)) {
+		return
+	}
 	unlock, err := lockFunctionSecrets(r.Context(), path)
 	if err != nil {
 		answerSecretsLockFailure(w, err)
@@ -664,6 +670,9 @@ func (h *VaultHandler) DeletePrefix(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if refuseSigningRing(w, vault.CoversSigningRing(prefix)) {
+		return
+	}
+	if refuseSSHBastionHostKeyChange(w, coversSSHBastionHostKey(prefix)) {
 		return
 	}
 	deleted, err := h.v.DeletePrefix(prefix)

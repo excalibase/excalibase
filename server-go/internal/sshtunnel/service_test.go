@@ -13,11 +13,13 @@ import (
 
 func TestNewService_RefusesMissingParts(t *testing.T) {
 	d, store, counter := newDecider(), newMemStore(), ratelimit.NewMemory()
+	guard := newGuard(t, newMemEdgeStore())
 	cases := map[string]func() (*Service, error){
-		"authorizer": func() (*Service, error) { return NewService(nil, d, counter, store, DefaultConfig()) },
-		"owners":     func() (*Service, error) { return NewService(d, nil, counter, store, DefaultConfig()) },
-		"counter":    func() (*Service, error) { return NewService(d, d, nil, store, DefaultConfig()) },
-		"store":      func() (*Service, error) { return NewService(d, d, counter, nil, DefaultConfig()) },
+		"authorizer": func() (*Service, error) { return NewService(nil, d, counter, store, guard, DefaultConfig()) },
+		"owners":     func() (*Service, error) { return NewService(d, nil, counter, store, guard, DefaultConfig()) },
+		"counter":    func() (*Service, error) { return NewService(d, d, nil, store, guard, DefaultConfig()) },
+		"store":      func() (*Service, error) { return NewService(d, d, counter, nil, guard, DefaultConfig()) },
+		"guard":      func() (*Service, error) { return NewService(d, d, counter, store, nil, DefaultConfig()) },
 	}
 	for name, build := range cases {
 		if svc, err := build(); err == nil || svc != nil {
@@ -85,7 +87,7 @@ func TestOpen_AnUnknownKeyIsRefusedBeforeAnyDecision(t *testing.T) {
 
 func TestOpen_AKeyOwnerThatCannotBeReadFailsClosed(t *testing.T) {
 	d, store := newDecider(), newMemStore()
-	svc, err := NewService(d, brokenOwners{}, ratelimit.NewMemory(), store, roomy())
+	svc, err := NewService(d, brokenOwners{}, ratelimit.NewMemory(), store, newGuard(t, newMemEdgeStore()), roomy())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +191,7 @@ func TestOpen_ARefusedBudgetGivesBackTheOthers(t *testing.T) {
 
 func TestOpen_ACounterThatCannotCountFailsClosed(t *testing.T) {
 	d, store := newDecider(), newMemStore()
-	svc, err := NewService(d, d, failingCounter{}, store, roomy())
+	svc, err := NewService(d, d, failingCounter{}, store, newGuard(t, newMemEdgeStore()), roomy())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -321,14 +323,14 @@ func TestOpen_ACallTheBastionGaveUpOnGivesItsBudgetBack(t *testing.T) {
 	d, counter := newDecider(), strictCounter{ratelimit.NewMemory()}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	svc, err := NewService(d, d, counter, cancellingStore{memStore: newMemStore(), cancel: cancel}, cfg)
+	svc, err := NewService(d, d, counter, cancellingStore{memStore: newMemStore(), cancel: cancel}, newGuard(t, newMemEdgeStore()), cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := svc.Open(ctx, openReq(keyX, projectP)); got.Allow {
 		t.Fatalf("allowed with no session row: %+v", got)
 	}
-	after, err := NewService(d, d, counter, newMemStore(), cfg)
+	after, err := NewService(d, d, counter, newMemStore(), newGuard(t, newMemEdgeStore()), cfg)
 	if err != nil {
 		t.Fatal(err)
 	}

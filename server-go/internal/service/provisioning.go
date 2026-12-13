@@ -50,7 +50,7 @@ type ProvisioningService struct {
 	// gateway plugin; off unless the installation says so (EXC-394).
 	documentDBEnabled bool
 	// schemaAlerts records a platform schema the reconcile left for an operator (EXC-821); nil only logs.
-	schemaAlerts *AlertingService
+	schemaAlerts        *AlertingService
 	mysqlCreationClosed bool // no MySQL operator: new MySQL projects are refused, existing ones still looked after
 	// queryStats is the slowqueries feature: new MySQL projects are granted
 	// their digests at creation (EXC-654).
@@ -159,7 +159,8 @@ type ProvisioningService struct {
 	// is not evidence of anything.
 	credVerifier RoleCredentialVerifier
 	// flags are the dark-feature switches; nil reads as all off.
-	flags features.Flags
+	flags       features.Flags
+	heldBackups heldBackupTaker // SetHeldBackupWriter
 	// containers are the project containers a database is added to (EXC-946); nil without a container store.
 	containers storage.ProjectWriteStore
 	// documentPermissions are the saved permissions a DocumentDB declaration is judged against.
@@ -1501,6 +1502,7 @@ func (s *ProvisioningService) deletionSteps(deleteBackups bool) []deletionStep {
 	if s.workloadTeardown != nil {
 		steps = append(steps, deletionStep{domain.DeletionStepDeleteAppWorkloads, s.teardownAppWorkloads})
 	}
+	steps = append(steps, s.heldBackupSteps(deleteBackups)...)
 	steps = append(steps, deletionStep{domain.DeletionStepDeleteResources, s.deleteDatabaseResources})
 	// Nothing writes new lines once the resources are gone; queued before the
 	// backup purge, whose failure ends this teardown short of the record.
@@ -1618,12 +1620,6 @@ func (s *ProvisioningService) purgeProjectObjects(ctx context.Context, inst *dom
 	}
 	log.Printf("object purge for %s deleted %d objects", inst.ProjectID, deleted)
 	return nil
-}
-
-// deleteProjectRecord removes the row. It runs last: until it does, the
-// project remains visible as DELETING with everything needed to retry.
-func (s *ProvisioningService) deleteProjectRecord(_ context.Context, inst *domain.DatabaseInstance) error {
-	return s.store.Delete(inst.ProjectID)
 }
 
 // PurgeBackups retries the backup deletion for a row left in

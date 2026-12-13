@@ -118,8 +118,31 @@ type AttachedOrgLister interface {
 
 // OrgsOf lists the orgs the user is a member of. While the policies decide it is the orgs an attachment of
 // theirs reaches, each with the role of its managed policy; a read that fails is policyctx.ErrUnreadable and a
-// source that cannot list attachments refuses, never a list with orgs missing.
+// source that cannot list attachments refuses, never a list with orgs missing. A key that carries a policy works
+// in that policy's org only, so it lists that org alone.
 func OrgsOf(ctx context.Context, src OrgLister, userID string) ([]*domain.Org, error) {
+	orgs, err := personOrgs(ctx, src, userID)
+	if err != nil {
+		return nil, err
+	}
+	return keyOrgOnly(auth.GetToken(ctx), orgs), nil
+}
+
+// keyOrgOnly keeps the org of the key's policy when the request's key carries one, and every org otherwise.
+func keyOrgOnly(token *domain.AccessToken, orgs []*domain.Org) []*domain.Org {
+	if !token.HasKeyPolicy() {
+		return orgs
+	}
+	kept := []*domain.Org{}
+	for _, org := range orgs {
+		if org.ID == token.PolicyOrgID {
+			kept = append(kept, org)
+		}
+	}
+	return kept
+}
+
+func personOrgs(ctx context.Context, src OrgLister, userID string) ([]*domain.Org, error) {
 	if !policyctx.Enforcing(ctx) {
 		return src.FindOrgsByUser(ctx, userID)
 	}

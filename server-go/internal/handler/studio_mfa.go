@@ -38,6 +38,8 @@ const (
 	auditActionStudioMFADisable = "studio_mfa.disable"
 	auditActionStudioMFAReset   = "studio_mfa.admin_reset"
 	auditActionStudioMFALocked  = "studio_mfa.locked"
+	// auditActionStudioMFARegenerate is a fresh set of recovery codes replacing the old ones (EXC-990).
+	auditActionStudioMFARegenerate = "studio_mfa.recovery_regenerate"
 
 	msgMFAInvalidCode   = "invalid code"
 	msgMFAInvalidSignIn = "invalid or expired sign-in"
@@ -138,6 +140,13 @@ func (h *StudioMFAHandler) CompleteLogin(w http.ResponseWriter, r *http.Request)
 		httpError(w, msgMFAInvalidSignIn, http.StatusUnauthorized)
 		return
 	}
+	// Read before the challenge is spent: an undo of a change of address after
+	// this read ends the challenge or refuses the session made below.
+	user, err := h.auth.userStore.FindUserByID(ctx, userID)
+	if err != nil || user == nil || !user.Active || user.EmailVerifiedAt == nil {
+		httpError(w, msgMFAInvalidSignIn, http.StatusUnauthorized)
+		return
+	}
 	// Read before anything is counted: a vault that cannot answer is no wrong guess.
 	secret, err := h.secretFor(userID, body)
 	if err != nil {
@@ -158,12 +167,7 @@ func (h *StudioMFAHandler) CompleteLogin(w http.ResponseWriter, r *http.Request)
 		httpError(w, msgMFAInvalidSignIn, http.StatusUnauthorized)
 		return
 	}
-	user, err := h.auth.userStore.FindUserByID(ctx, userID)
-	if err != nil || user == nil || !user.Active || user.EmailVerifiedAt == nil {
-		httpError(w, msgMFAInvalidSignIn, http.StatusUnauthorized)
-		return
-	}
-	raw, expiry, err := h.auth.startSession(ctx, w, user, "login")
+	raw, expiry, err := h.auth.startSession(r, w, user, sessionMethodTwoStep)
 	if err != nil {
 		httpError(w, "token creation failed", http.StatusInternalServerError)
 		return
@@ -247,19 +251,8 @@ func (h *StudioMFAHandler) matchCode(ctx context.Context, factor *domain.StudioM
 // revokeTokens ends every session and access token of the account except keepHash. A second step that
 // older credentials could skip would protect nothing.
 func (h *StudioMFAHandler) revokeTokens(ctx context.Context, userID, keepHash string) error {
-	tokens, err := h.auth.tokenStore.ListTokensByUser(ctx, userID)
-	if err != nil {
-		return err
-	}
-	for _, t := range tokens {
-		if t.TokenHash == keepHash {
-			continue
-		}
-		if err := h.auth.tokenStore.DeleteToken(ctx, t.TokenHash); err != nil {
-			return err
-		}
-	}
-	return nil
+	_, err := auth.EndCredentials(ctx, h.auth.tokenStore, userID, auth.CredentialSweep{Keep: keepHash, AccessKeys: true})
+	return err
 }
 
 // refuse answers a failed second factor. The wrong-code answer never says
@@ -300,7 +293,8 @@ func (h *StudioMFAHandler) refuseInSession(w http.ResponseWriter, err error) {
 	h.refuse(w, err)
 }
 
-// Status serves GET /api/auth/mfa: whether the signed-in account has the second step on.
+// Status serves GET /api/auth/mfa: whether the signed-in account has the second step on, and how many
+// recovery codes it has left when it does.
 func (h *StudioMFAHandler) Status(w http.ResponseWriter, r *http.Request) {
 	user := auth.GetUser(r.Context())
 	factor, err := h.store.StudioMFA(r.Context(), user.ID)
@@ -308,7 +302,16 @@ func (h *StudioMFAHandler) Status(w http.ResponseWriter, r *http.Request) {
 		h.refuse(w, err)
 		return
 	}
-	writeJSON(w, map[string]bool{"enabled": factor.Enrolled()})
+	if !factor.Enrolled() {
+		writeJSON(w, twoStepStatus{})
+		return
+	}
+	left, err := h.store.StudioRecoveryCodesLeft(r.Context(), user.ID)
+	if err != nil {
+		h.refuse(w, err)
+		return
+	}
+	writeJSON(w, twoStepStatus{Enabled: true, RecoveryCodesLeft: &left})
 }
 
 // Enroll serves POST /api/auth/mfa/enroll: a fresh secret, sealed in the vault, for the QR code.
@@ -379,10 +382,7 @@ func (h *StudioMFAHandler) ConfirmEnrollment(w http.ResponseWriter, r *http.Requ
 		h.refuse(w, err)
 		return
 	}
-	hashes := make([]string, len(codes))
-	for i, code := range codes {
-		hashes[i] = totp.HashRecovery(user.ID, code)
-	}
+	hashes := hashRecoveryCodes(user.ID, codes)
 	// Old credentials go first: if they cannot be ended the second step stays off.
 	if err := h.revokeTokens(ctx, user.ID, currentTokenHash(r)); err != nil {
 		h.refuse(w, err)
@@ -438,7 +438,7 @@ func (h *StudioMFAHandler) Disable(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !factor.Enrolled() {
-		httpError(w, "two-step sign-in is not on", http.StatusConflict)
+		httpError(w, msgMFANotOn, http.StatusConflict)
 		return
 	}
 	secret, err := h.secretFor(user.ID, body)
@@ -489,6 +489,11 @@ func (h *StudioMFAHandler) AdminReset(w http.ResponseWriter, r *http.Request) {
 	}
 	h.auditEntry(r, admin.ID, auditActionStudioMFAReset, targetID)
 	writeJSON(w, map[string]string{"status": "reset", "userId": targetID})
+}
+
+// ForgetSecret drops the sealed secret of a second step whose factor is already gone.
+func (h *StudioMFAHandler) ForgetSecret(userID string) error {
+	return h.vault.Delete(studioMFAVaultPath(userID))
 }
 
 // Forget removes an account's second step: the factor, its codes and the sealed secret.

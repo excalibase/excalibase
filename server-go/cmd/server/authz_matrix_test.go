@@ -67,6 +67,8 @@ type fakePlatform struct {
 	*fakestore.Tokens
 	serviceKeys map[string]*domain.ServiceAccountKey
 	accounts    fakeAccounts
+	// noSecondStep names the accounts without two-step sign-in on; every other account has it (EXC-990).
+	noSecondStep map[string]bool
 }
 
 // FindServiceAccountKeyByID makes the fake platform an auth.ServiceAccountKeyLookup.
@@ -175,7 +177,7 @@ func matrixDeps(t *testing.T, instances *fakestore.Instances) *handlerDeps {
 		adminAudit:            handler.NewAdminAuditHandler(adminconsole.NewAuditLog(matrixAudit{}), adminconsole.NewUserDetails(matrixAudit{}, nil)),
 		sshKeysHandler:        handler.NewSSHKeysHandler(emptySSHKeys{}),
 		accountDelete:         matrixAccountDelete(),
-		sshBastion:            sshBastionParts{handler: handler.NewSSHBastionHandler(matrixBastion{}).WithEvents(matrixEvents{}, 0)},
+		sshBastion:            sshBastionParts{handler: handler.NewSSHBastionHandler(matrixBastion{}).WithEvents(matrixEvents{}, 0), keys: handler.NewSSHBastionKeysHandler(matrixKeyList{}), denyList: handler.NewSSHBastionDenyListHandler(matrixDenyList{})},
 		metricsHandler:        handler.NewMetricsHandler(service.NewMetricsService(instances, mock, dir)),
 		backupHandler:         handler.NewBackupHandler(service.NewBackupService(instances, mock, dir, nil)),
 		perfHandler:           handler.NewPerformanceHandler(service.NewPerformanceService(instances, mock)),

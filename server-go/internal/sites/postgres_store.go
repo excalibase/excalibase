@@ -264,6 +264,36 @@ func (s *PostgresStore) SetRuntimeVars(ctx context.Context, projectID, id string
 	return nil
 }
 
+func (s *PostgresStore) SetRuntimeVar(ctx context.Context, projectID, id, name, value string, limit int) error {
+	result, err := s.db.ExecContext(ctx, `INSERT INTO site_runtime_vars (site_id, vars, updated_at)
+		SELECT id, jsonb_build_object($3::text, $4::text), NOW() FROM sites WHERE project_id = $1 AND id = $2
+		ON CONFLICT (site_id) DO UPDATE SET vars = jsonb_set(site_runtime_vars.vars, ARRAY[$3::text], to_jsonb($4::text)), updated_at = NOW()
+		WHERE jsonb_exists(site_runtime_vars.vars, $3::text) OR (SELECT count(*) FROM jsonb_object_keys(site_runtime_vars.vars)) < $5`,
+		projectID, id, name, value, limit)
+	if err != nil {
+		return fmt.Errorf("save runtime variable: %w", err)
+	}
+	if n, _ := result.RowsAffected(); n > 0 {
+		return nil
+	}
+	var exists bool
+	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM sites WHERE project_id = $1 AND id = $2)`, projectID, id).Scan(&exists); err != nil {
+		return fmt.Errorf("read the site: %w", err)
+	}
+	if !exists {
+		return ErrSiteNotFound
+	}
+	return ErrRuntimeVarLimit
+}
+
+func (s *PostgresStore) DeleteRuntimeVar(ctx context.Context, projectID, id, name string) error {
+	if _, err := s.db.ExecContext(ctx, `UPDATE site_runtime_vars v SET vars = v.vars - $3::text, updated_at = NOW()
+		FROM sites s WHERE s.id = v.site_id AND s.project_id = $1 AND s.id = $2`, projectID, id, name); err != nil {
+		return fmt.Errorf("delete runtime variable: %w", err)
+	}
+	return nil
+}
+
 func (s *PostgresStore) ServerVisibleSecrets(ctx context.Context, projectID string) ([]string, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT name FROM site_server_visible_secrets WHERE project_id = $1 ORDER BY name`, projectID)
 	if err != nil {

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/testutil"
 )
@@ -26,7 +27,7 @@ func humanWithEmail(id, address string) *domain.User {
 
 func TestFindUserByEmailIgnoresCase(t *testing.T) {
 	store := testStore(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	if err := store.CreateUser(ctx, humanWithEmail("dev", "Dev@X.example.com")); err != nil {
 		t.Fatalf("CreateUser: %v", err)
 	}
@@ -41,7 +42,7 @@ func TestFindUserByEmailIgnoresCase(t *testing.T) {
 
 func TestAnAddressDifferingOnlyByCaseIsRefused(t *testing.T) {
 	store := testStore(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	if err := store.CreateUser(ctx, humanWithEmail("first", "Dev@X.example.com")); err != nil {
 		t.Fatalf("CreateUser: %v", err)
 	}
@@ -52,7 +53,7 @@ func TestAnAddressDifferingOnlyByCaseIsRefused(t *testing.T) {
 
 func TestEmailFoldMigrationRefusesExistingCaseDuplicates(t *testing.T) {
 	store := testStore(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	if err := store.migrateTo(migrationBeforeEmailFold); err != nil {
 		t.Fatalf("migrate down to %d: %v", migrationBeforeEmailFold, err)
 	}
@@ -72,7 +73,7 @@ func TestEmailFoldMigrationRefusesExistingCaseDuplicates(t *testing.T) {
 
 func TestEmailFoldMigrationDownAllowsCaseVariantsAgain(t *testing.T) {
 	store := testStore(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	if err := store.migrateTo(migrationBeforeEmailFold); err != nil {
 		t.Fatalf("migrate down to %d: %v", migrationBeforeEmailFold, err)
 	}
@@ -86,7 +87,7 @@ func TestEmailFoldMigrationDownAllowsCaseVariantsAgain(t *testing.T) {
 
 func TestReinvitingAnAddressInAnotherCaseReplacesTheInvite(t *testing.T) {
 	store, inviter := setupOrgTest(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	const org = "org-email-fold"
 	if err := store.CreateOrg(ctx, &domain.Org{ID: org, Name: "Fold", Slug: "fold", Tier: domain.Free, OwnerID: inviter}); err != nil {
 		t.Fatalf("CreateOrg: %v", err)

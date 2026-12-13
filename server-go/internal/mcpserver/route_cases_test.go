@@ -30,6 +30,7 @@ func routeCases() []routeCase {
 	cases = append(append(cases, projectContainerRouteCases()...), multiDatabaseRouteCases()...)
 	cases = append(append(cases, schemaImpactRouteCases()...), iamRouteCases()...)
 	cases = append(cases, sharedVariableRouteCases()...)
+	cases = append(cases, siteVariableRouteCases()...)
 	return append(cases, s3KeyRouteCases()...)
 }
 

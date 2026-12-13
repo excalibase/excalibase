@@ -417,11 +417,8 @@ func mountProjectScopedRoutes(r *chi.Mux, cfg config.AppConfig, sqlStore storage
 			r.Use(custommw.RequireServableProject(store, d.orgGuard))
 			d.storageHandler.PublicRoutes(r)
 		})
-		// Phase 10: ctx.storage runtime-to-provisioning routes. Auth via
-		// X-Excalibase-Runtime-Token shared secret — same secret the
-		// Deno runtime uses for /deploy and /internal/invoke. Mounted
-		// on the root router because internal callers don't have a
-		// user JWT and don't ride the project-access middleware.
-		d.storageHandler.InternalRoutes(r)
+		// ctx.storage from a project's runtime: its runtime token, no user
+		// JWT, and the internal listener only.
+		r.With(custommw.RequireInternalListener).Group(d.storageHandler.InternalRoutes)
 	}
 }

@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
@@ -40,7 +39,9 @@ const (
 	hibernationOff        = "off"
 
 	defaultResumeTimeout = 5 * time.Minute
-	defaultResumePoll    = 5 * time.Second
+	// CNPG brings a woken primary back in about 4 s with 1 s probes; a
+	// coarser poll would add most of its own period on top (EXC-993).
+	defaultResumePoll = time.Second
 
 	// Teardown budget. CNPG finalizers plus PVC release routinely take a
 	// couple of minutes on a busy node, so the wait is generous; it is
@@ -67,6 +68,9 @@ type PostgreSQLProvisioner struct {
 	// away. CNPG shuts postgres down cleanly, so this is a wait on a real
 	// shutdown, not on an API call.
 	pausePoller Poller
+	// warmPool flips hibernation on a database the serverless warm pool
+	// manages, under its disk lease (EXC-994). Nil while the pool's flag is off.
+	warmPool WarmPoolGate
 	// publicDomainSuffix is the suffix public endpoint names hang off; empty
 	// when the platform offers no public endpoints.
 	publicDomainSuffix string
@@ -211,6 +215,7 @@ func (p *PostgreSQLProvisioner) provisionCRD(ctx context.Context, req domain.Pro
 		ServerAltDNSNames:      altNames,
 		QueryStats:             p.queryStats,
 		DocumentDBRealtime:     p.documentDBRealtime,
+		Serverless:             req.Serverless,
 	}
 	opts.Backup = clusterBackupOpts(req)
 	cluster := k8s.BuildPostgreSQLCluster(opts)
@@ -543,11 +548,7 @@ func (p *PostgreSQLProvisioner) Pause(ctx context.Context, namespace, projectID 
 		return err
 	}
 	if err := p.setHibernation(ctx, namespace, projectID, hibernationOn); err != nil {
-		// Still running: hand the nightly backup back rather than leave it off.
-		if undoErr := k8s.SetScheduledBackupSuspended(context.WithoutCancel(ctx), p.client, namespace, projectID, false); undoErr != nil {
-			return errors.Join(err, fmt.Errorf("restore nightly backup: %w", undoErr))
-		}
-		return err
+		return p.undoPauseBackupSuspend(ctx, namespace, projectID, err)
 	}
 	return p.pausePoller.WaitUntilClear(ctx, "database pods in "+namespace,
 		func(ctx context.Context) ([]string, error) { return p.runningDatabasePods(ctx, namespace) })
@@ -594,89 +595,6 @@ func (p *PostgreSQLProvisioner) Resume(ctx context.Context, namespace, projectID
 	// Only once the primary serves: a backup fired at a cluster still coming
 	// back would fail like one fired at a hibernated cluster.
 	return k8s.SetScheduledBackupSuspended(ctx, p.client, namespace, projectID, false)
-}
-
-// setHibernation flips the hibernation annotation, re-reading the Cluster and
-// trying again when the API server refuses the write on a stale
-// resourceVersion. The operator writes the same object throughout a pause and
-// a resume, so losing that race is ordinary rather than exceptional — a
-// conflict says nothing about the cluster, only that our copy was old. A
-// conflict that never clears is still a failure: the annotation was not set,
-// so neither a pause nor a resume may be reported as started.
-func (p *PostgreSQLProvisioner) setHibernation(ctx context.Context, namespace, projectID, value string) error {
-	clusterName := domain.NewInfraNames(projectID).PostgresCluster()
-	var err error
-	for attempt := 0; attempt < hibernationFlipAttempts; attempt++ {
-		if err = p.flipHibernation(ctx, namespace, clusterName, value); err == nil {
-			return nil
-		}
-		if !apierrors.IsConflict(err) {
-			return err
-		}
-	}
-	return err
-}
-
-// hibernationFlipAttempts bounds the read-modify-write retries. Each attempt
-// reads the object afresh, so the only way to keep conflicting is an operator
-// writing faster than we can submit; a handful of tries separates that from
-// the ordinary single lost race.
-const hibernationFlipAttempts = 5
-
-func (p *PostgreSQLProvisioner) flipHibernation(ctx context.Context, namespace, clusterName, value string) error {
-	cluster, err := p.client.GetCRD(ctx, k8s.CNPGClusterGVR, namespace, clusterName)
-	if err != nil {
-		return fmt.Errorf("get cluster for hibernation=%s: %w", value, err)
-	}
-	annotations := cluster.GetAnnotations()
-	if annotations == nil {
-		annotations = map[string]string{}
-	}
-	annotations[hibernationAnnotation] = value
-	cluster.SetAnnotations(annotations)
-	if err := p.client.UpdateCRD(ctx, k8s.CNPGClusterGVR, namespace, cluster); err != nil {
-		return fmt.Errorf("update cluster hibernation=%s: %w", value, err)
-	}
-	return nil
-}
-
-// waitForClusterReady polls the Cluster status until the primary is
-// ready. CNPG leaves status.phase at "Cluster in healthy state" while
-// hibernated, so the phase is not a usable signal: readiness is
-// status.readyInstances >= 1 with the hibernation condition cleared.
-func (p *PostgreSQLProvisioner) waitForClusterReady(ctx context.Context, namespace, clusterName string) error {
-	deadline := time.Now().Add(p.resumeTimeout)
-	for time.Now().Before(deadline) {
-		cluster, err := p.client.GetCRD(ctx, k8s.CNPGClusterGVR, namespace, clusterName)
-		if err == nil && clusterPrimaryReady(cluster) {
-			return nil
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(p.resumePoll):
-		}
-	}
-	return fmt.Errorf("cluster %s did not become ready within %v after resume", clusterName, p.resumeTimeout)
-}
-
-func clusterPrimaryReady(cluster *unstructured.Unstructured) bool {
-	ready, _, _ := unstructured.NestedInt64(cluster.Object, "status", "readyInstances")
-	return ready >= 1 && !clusterHibernated(cluster)
-}
-
-func clusterHibernated(cluster *unstructured.Unstructured) bool {
-	conditions, _, _ := unstructured.NestedSlice(cluster.Object, "status", "conditions")
-	for _, raw := range conditions {
-		condition, ok := raw.(map[string]interface{})
-		if !ok {
-			continue
-		}
-		if condition["type"] == hibernationCondition && condition["status"] == "True" {
-			return true
-		}
-	}
-	return false
 }
 
 // Deprovision tears the project's Kubernetes resources down and returns only
@@ -792,25 +710,15 @@ func namespaceRemnants(ctx context.Context, client k8s.KubeClient, namespace str
 	return left, nil
 }
 
-func (p *PostgreSQLProvisioner) GetStatus(ctx context.Context, namespace, projectID string) (*ProvisioningStatus, error) {
-	ready, err := p.client.IsPodReady(ctx, namespace, domain.NewInfraNames(projectID).PostgresPrimaryPod())
-	if err != nil {
-		return &ProvisioningStatus{Phase: "Unknown", Message: err.Error()}, nil
-	}
-	if ready {
-		return &ProvisioningStatus{Phase: "Running", Ready: true}, nil
-	}
-	return &ProvisioningStatus{Phase: "Pending", Ready: false}, nil
-}
-
 func (p *PostgreSQLProvisioner) ConfigureBackup(ctx context.Context, namespace, projectID, schedule string, retention int) error {
-	backup, err := k8s.BuildScheduledBackup(domain.NewInfraNames(projectID), namespace, schedule)
+	names := domain.NewInfraNames(projectID)
+	backup, err := k8s.BuildScheduledBackup(names, namespace, schedule)
 	if err != nil {
 		return err
 	}
-	// A schedule on a hibernated cluster starts suspended, whether or not
-	// one existed before.
-	suspended, err := k8s.ClusterHibernated(ctx, p.client, namespace, domain.NewInfraNames(projectID))
+	// A schedule on an asleep cluster (hibernated, or fenced in the warm pool)
+	// starts suspended, whether or not one existed before.
+	suspended, err := k8s.ClusterAsleepNamed(ctx, p.client, namespace, names)
 	if err != nil {
 		return err
 	}

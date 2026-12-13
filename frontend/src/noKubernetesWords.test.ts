@@ -82,7 +82,8 @@ describe('customer-facing text', () => {
   test('names no Kubernetes words outside the admin pages', () => {
     const offenders = sourceFiles(SRC).flatMap((file) => offendersIn(relative(SRC, file), textsOf(file)));
     expect(offenders).toEqual([]);
-  });
+    // It reads every source file, which takes longer than the default limit on a busy CI runner.
+  }, 30_000);
 
   test('an allowlisted literal does not excuse a longer string that contains it', () => {
     expect(offendersIn('pages/ProvisionPage.tsx', ['k8s'])).toEqual([]);

@@ -82,17 +82,17 @@ func FuzzChannelOpen(f *testing.F) {
 		f.Add(chanType, []byte{0, 0, 0, 1}, false)
 	}
 	f.Fuzz(func(t *testing.T, chanType string, payload []byte, allow bool) {
-		auth := &fakeAuthorizer{grant: Grant{Allow: allow, InternalHost: "h", InternalPort: 5432}}
+		auth := &fakeAuthorizer{grant: Grant{Allow: allow, SessionID: testSessionID, UserID: "u", ProjectID: "p", InternalHost: "h", InternalPort: 5432}}
 		if !allow {
 			auth.grant = Grant{Reason: "forbidden"}
 		}
 		dialer := &fakeDialer{}
-		server, err := New(Config{HostKey: newHostKey(t), Keys: newFakeKeys(), Authorizer: auth, Dialer: dialer})
+		server, err := New(Config{HostKey: newHostKey(t), Keys: newFakeKeys(), Authorizer: auth, Dialer: dialer, Reports: &fakeSink{}, DenyList: &fakeDeny{}, Events: &fakeEvents{}, Rechecker: &fakeRecheck{}})
 		if err != nil {
 			t.Fatal(err)
 		}
 		nc := &fakeNewChannel{chanType: chanType, extra: payload}
-		server.handleChannel(context.Background(), identity{keyID: keyIDA}, "198.51.100.7", nc)
+		server.handleChannel(context.Background(), identity{keyID: keyIDA, channels: newSlots()}, "198.51.100.7", nc)
 		defer dialer.closeBackends()
 
 		if dialer.dialCount() > 0 && (!allow || chanType != channelDirectTCPIP) {
@@ -118,7 +118,7 @@ func feedRequest(serve func(<-chan *ssh.Request), name string, payload []byte) {
 
 func newFuzzServer(t *testing.T) *Server {
 	t.Helper()
-	server, err := New(Config{HostKey: newHostKey(t), Keys: newFakeKeys(), Authorizer: allowAll(), Dialer: &fakeDialer{}})
+	server, err := New(Config{HostKey: newHostKey(t), Keys: newFakeKeys(), Authorizer: allowAll(), Dialer: &fakeDialer{}, Reports: &fakeSink{}, DenyList: &fakeDeny{}, Events: &fakeEvents{}, Rechecker: &fakeRecheck{}})
 	if err != nil {
 		t.Fatal(err)
 	}

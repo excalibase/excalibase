@@ -58,6 +58,8 @@ func (h *SiteHandler) Routes(r chi.Router, developer func(http.Handler) http.Han
 		r.With(developer).Delete("/tokens/{tokenId}", h.available(h.revokeToken))
 		r.With(developer).Get("/env", h.available(h.getEnv))
 		r.With(developer).Put("/env", h.available(h.putEnv))
+		r.With(developer).Put("/env/{name}", h.available(h.putEnvVar))
+		r.With(developer).Delete("/env/{name}", h.available(h.deleteEnvVar))
 		h.domainRoutes(r, developer)
 	})
 }

@@ -3,10 +3,14 @@ package handler
 import (
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
+	"sort"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/sites"
 )
 
@@ -62,7 +66,75 @@ func (h *SiteHandler) putEnv(w http.ResponseWriter, r *http.Request) {
 		writeSiteError(w, err)
 		return
 	}
+	names := make([]string, 0, len(body.Vars))
+	for name := range body.Vars {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	h.auditEnv(r, "site.env.replace", siteID, names)
 	writeJSON(w, siteEnvBody{Vars: body.Vars})
+}
+
+type siteEnvValueBody struct {
+	Value *string `json:"value"`
+}
+
+func (h *SiteHandler) putEnvVar(w http.ResponseWriter, r *http.Request) {
+	siteID, ok := sitePathID(w, r, "siteId")
+	if !ok {
+		return
+	}
+	var body siteEnvValueBody
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, sites.MaxRuntimeVarBodyBytes)).Decode(&body); err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			httpError(w, "the value is larger than a site variable may be", http.StatusRequestEntityTooLarge)
+			return
+		}
+		httpError(w, errInvalidJSON, http.StatusBadRequest)
+		return
+	}
+	if body.Value == nil {
+		httpError(w, "send value: the variable's value", http.StatusBadRequest)
+		return
+	}
+	name := chi.URLParam(r, "name")
+	if err := h.sites.SetRuntimeVar(r.Context(), chi.URLParam(r, "projectId"), siteID, name, *body.Value); err != nil {
+		writeSiteError(w, err)
+		return
+	}
+	h.auditEnv(r, "site.env.set", siteID, []string{name})
+	writeJSON(w, map[string]string{"name": name})
+}
+
+func (h *SiteHandler) deleteEnvVar(w http.ResponseWriter, r *http.Request) {
+	siteID, ok := sitePathID(w, r, "siteId")
+	if !ok {
+		return
+	}
+	name := chi.URLParam(r, "name")
+	if err := h.sites.DeleteRuntimeVar(r.Context(), chi.URLParam(r, "projectId"), siteID, name); err != nil {
+		writeSiteError(w, err)
+		return
+	}
+	h.auditEnv(r, "site.env.delete", siteID, []string{name})
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// auditEnv records a change to a site's variables by name; a value is never logged.
+func (h *SiteHandler) auditEnv(r *http.Request, action, siteID string, names []string) {
+	if h.audit == nil {
+		return
+	}
+	details, _ := json.Marshal(map[string]any{"names": names})
+	now := time.Now()
+	entry := &domain.AuditEntry{
+		Action: action, Resource: "site", ResourceID: siteID, ProjectID: chi.URLParam(r, "projectId"),
+		Details: string(details), IPAddress: clientIP(r), Timestamp: &now, UserID: actorID(r),
+	}
+	if err := h.audit.LogAudit(r.Context(), entry); err != nil {
+		log.Printf("ERROR: audit %s on site %s: %v", action, siteID, err)
+	}
 }
 
 func (h *SiteHandler) listServerSecrets(w http.ResponseWriter, r *http.Request) {

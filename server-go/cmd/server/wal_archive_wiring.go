@@ -17,6 +17,7 @@ func walArchiveSampler(cfg config.AppConfig, kube any, instances storage.Instanc
 		return nil
 	}
 	monitor := service.NewWALArchiveMonitor(clusters, service.ProjectNamespaces(instances), alerts, cfg.WALArchiveAlertAfter, time.Now)
+	monitor.SetPausedNamespaces(service.PausedNamespaces(instances))
 	if notifier != nil {
 		monitor.SetNotifier(notifier)
 	}

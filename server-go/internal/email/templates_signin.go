@@ -136,8 +136,7 @@ func BuildMagicLinkEmail(d MagicLinkData) (Message, error) {
 }
 
 func buildLinkMail(d MagicLinkData, html, text, subject, template string) (Message, error) {
-	parsed, err := url.Parse(d.LinkURL)
-	if err != nil || (parsed.Scheme != "https" && parsed.Scheme != "http") || parsed.Host == "" {
+	if !httpLink(d.LinkURL) {
 		return Message{}, errSignInLink
 	}
 	d.ProductName, d.ExpiresMin = signInDefaults(d.ProductName, d.ExpiresMin)

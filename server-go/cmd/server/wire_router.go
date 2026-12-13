@@ -182,6 +182,8 @@ func buildRouter(cfg config.AppConfig, sqlStore routerStores, store storage.Inst
 	// default-deny: mounted here, the gate covers every route including ones
 	// added later. Human PATs and sessions pass straight through.
 	r.Use(custommw.CapabilityGate)
+	// Platform staff without two-step sign-in are held at its enrolment (EXC-990): always on cloud, opt-in on self-host.
+	r.Use(auth.RequireStaffSecondStep(cfg.StaffSecondStepRequired(), staffSecondStepReader(sqlStore), publicRoute))
 	// With FEATURE_IAM on, the policy decision answers every request before its handler runs, beside the
 	// gates below it, which stay: a request must pass both (EXC-979). Off, it is next and nothing more.
 	if d.iamEnforce != nil {
@@ -206,7 +208,7 @@ func buildRouter(cfg config.AppConfig, sqlStore routerStores, store storage.Inst
 
 	mountProvisioningRoutes(r, sqlStore, store, d)
 	mountSimpleAuthRoutes(r, sqlStore, store, d, cfg.MySQLCreationOn())
-	mountAuthRoutes(r, d)
+	mountAuthRoutes(r, d, studioSessionsHandler(sqlStore, d))
 	mountTrustRoutes(r, d)
 	mountOrgAndAdminRoutes(r, cfg, d)
 	mountVaultAndSchemaRoutes(r, sqlStore, store, d)
@@ -223,18 +225,24 @@ func buildRouter(cfg config.AppConfig, sqlStore routerStores, store storage.Inst
 	functionsOffered := d.fnHandler.PublicRequireFunctions(cfg.FunctionsAvailable())
 	r.With(functionsOffered, custommw.TenantContext, d.activity).HandleFunc("/functions/v1/{projectId}/http/*", d.fnHandler.PublicHttpInvoke)
 	r.With(functionsOffered, custommw.TenantContext, d.activity).HandleFunc("/functions/v1/{projectId}/{fnId}", d.fnHandler.PublicInvoke)
-	// Internal runtime → provisioning callback for export metadata capture.
-	// Authenticates via X-Excalibase-Runtime-Token (shared runtime secret),
-	// not JWT — this is server-to-server only.
-	r.Post("/internal/runtime/functions/{fnId}/metadata", d.fnHandler.ReceiveExportMetadata)
-	// ctx.scheduler from a project's runtime: recorded as the scheduler's
-	// login, which alone writes the platform's scheduler tables (EXC-623).
-	r.Post("/internal/runtime/projects/{projectId}/scheduler", d.fnHandler.InternalSchedule)
-	// Phase 7: server-to-server bridge used by ctx.runQuery/runMutation/
-	// runAction to invoke a sibling function. Same shared-secret auth as
-	// the metadata callback above.
-	r.With(d.activity).Post("/internal/invoke/{projectId}/{fnId}", d.fnHandler.InternalInvoke)
+	mountRuntimeCallbacks(r, d)
 	return r
+}
+
+// mountRuntimeCallbacks serves a project's function runtime, authenticated by
+// its runtime token and on the internal listener only, so a leaked token is
+// no use from the internet.
+func mountRuntimeCallbacks(r chi.Router, d *handlerDeps) {
+	r.Group(func(r chi.Router) {
+		r.Use(custommw.RequireInternalListener)
+		// Export metadata the runtime scanned at deploy.
+		r.Post("/internal/runtime/functions/{fnId}/metadata", d.fnHandler.ReceiveExportMetadata)
+		// ctx.scheduler: recorded as the scheduler's login, which alone writes
+		// the platform's scheduler tables (EXC-623).
+		r.Post("/internal/runtime/projects/{projectId}/scheduler", d.fnHandler.InternalSchedule)
+		// ctx.runQuery/runMutation/runAction invoking a sibling function.
+		r.With(d.activity).Post("/internal/invoke/{projectId}/{fnId}", d.fnHandler.InternalInvoke)
+	})
 }
 
 // mountMCP serves MCP for coding tools (ADR 0037). Each tool is an

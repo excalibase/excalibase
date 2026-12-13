@@ -52,6 +52,8 @@ func TestCallerIsBuiltFromTheCredentialTheAuthMiddlewareSet(t *testing.T) {
 			decision.Caller{UserID: "usr-1", ReadOnly: true, Restricted: true}},
 		{"an access key bound to a project", credentialIn(member, &domain.AccessToken{Scopes: "read,write", ProjectID: "proj-a", KeyID: "EXCKx"}), row,
 			decision.Caller{UserID: "usr-1", Restricted: true, BoundProjectID: "proj-a"}},
+		{"an access key that carries a policy", credentialIn(member, &domain.AccessToken{KeyID: "EXCKx", PolicyRef: "pol-1", PolicyOrgID: "org-a"}), row,
+			decision.Caller{UserID: "usr-1", Restricted: true, KeyPolicyOrgID: "org-a"}},
 		{"a legacy token bound to a project", credentialIn(member, &domain.AccessToken{ProjectID: "proj-a"}), row,
 			decision.Caller{UserID: "usr-1", Restricted: true, BoundProjectID: "proj-a"}},
 		{"a metrics key", credentialIn(member, &domain.AccessToken{Scopes: auth.ScopeMetricsRead, ProjectID: "proj-a"}), row,

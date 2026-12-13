@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
+	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/lib/pq"
@@ -15,13 +16,13 @@ import (
 
 // tokenColumns is the select list its scanner reads, in order.
 // The queries spell it out as one literal; query_text_test pins them to it.
-const tokenColumns = `token_hash, token_prefix, user_id, name, created_at, expires_at, last_used, scopes, project_id, permissions, key_id, secret_hash, status, policy_ref`
+const tokenColumns = `token_hash, token_prefix, user_id, name, created_at, expires_at, last_used, scopes, project_id, permissions, key_id, secret_hash, status, policy_ref, policy_org_id`
 
 const (
-	findTokenByHashSQL     = `SELECT token_hash, token_prefix, user_id, name, created_at, expires_at, last_used, scopes, project_id, permissions, key_id, secret_hash, status, policy_ref FROM access_tokens WHERE token_hash = $1`
-	listTokensByUserSQL    = `SELECT token_hash, token_prefix, user_id, name, created_at, expires_at, last_used, scopes, project_id, permissions, key_id, secret_hash, status, policy_ref FROM access_tokens WHERE user_id = $1 AND status = 'active'`
-	findTokenByKeyIDSQL    = `SELECT token_hash, token_prefix, user_id, name, created_at, expires_at, last_used, scopes, project_id, permissions, key_id, secret_hash, status, policy_ref FROM access_tokens WHERE key_id = $1`
-	listTokensByProjectSQL = `SELECT token_hash, token_prefix, user_id, name, created_at, expires_at, last_used, scopes, project_id, permissions, key_id, secret_hash, status, policy_ref FROM access_tokens WHERE project_id = $1 ORDER BY created_at, token_hash`
+	findTokenByHashSQL     = `SELECT token_hash, token_prefix, user_id, name, created_at, expires_at, last_used, scopes, project_id, permissions, key_id, secret_hash, status, policy_ref, policy_org_id FROM access_tokens WHERE token_hash = $1`
+	listTokensByUserSQL    = `SELECT token_hash, token_prefix, user_id, name, created_at, expires_at, last_used, scopes, project_id, permissions, key_id, secret_hash, status, policy_ref, policy_org_id FROM access_tokens WHERE user_id = $1 AND status = 'active'`
+	findTokenByKeyIDSQL    = `SELECT token_hash, token_prefix, user_id, name, created_at, expires_at, last_used, scopes, project_id, permissions, key_id, secret_hash, status, policy_ref, policy_org_id FROM access_tokens WHERE key_id = $1`
+	listTokensByProjectSQL = `SELECT token_hash, token_prefix, user_id, name, created_at, expires_at, last_used, scopes, project_id, permissions, key_id, secret_hash, status, policy_ref, policy_org_id FROM access_tokens WHERE project_id = $1 ORDER BY created_at, token_hash`
 )
 
 // accessKeyLockSpace keeps the per-owner key count apart from other advisory locks.
@@ -29,7 +30,7 @@ const accessKeyLockSpace = 981
 
 const (
 	lockAccessKeysSQL        = `SELECT pg_advisory_xact_lock($1, hashtext($2))`
-	lockTokenByKeyIDSQL      = `SELECT token_hash, token_prefix, user_id, name, created_at, expires_at, last_used, scopes, project_id, permissions, key_id, secret_hash, status, policy_ref FROM access_tokens WHERE key_id = $1 FOR UPDATE`
+	lockTokenByKeyIDSQL      = `SELECT token_hash, token_prefix, user_id, name, created_at, expires_at, last_used, scopes, project_id, permissions, key_id, secret_hash, status, policy_ref, policy_org_id FROM access_tokens WHERE key_id = $1 FOR UPDATE`
 	revokeAccessKeySQL       = `UPDATE access_tokens SET status = 'revoked', revoked_at = COALESCE(revoked_at, $2) WHERE key_id = $1`
 	countActiveAccessKeysSQL = `SELECT count(*) FROM access_tokens WHERE user_id = $1 AND key_id IS NOT NULL AND status = 'active' AND (expires_at IS NULL OR expires_at > $2)`
 )
@@ -39,17 +40,28 @@ const (
 var errHalfAccessKey = errors.New("an access key row needs both its key id and its secret hash")
 
 func (s *Store) CreateToken(ctx context.Context, t *domain.AccessToken) error {
-	return insertToken(ctx, s.db, t)
-}
-
-// tokenExecer is the part of *sql.DB and *sql.Tx an insert needs.
-type tokenExecer interface {
-	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
-}
-
-func insertToken(ctx context.Context, db tokenExecer, t *domain.AccessToken) error {
 	if (t.KeyID == "") != (t.SecretHash == "") {
 		return errHalfAccessKey
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin token create: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := insertToken(ctx, tx, t); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// insertToken stores t in tx once its owner's credential generation is still
+// the one the request read.
+func insertToken(ctx context.Context, tx *sql.Tx, t *domain.AccessToken) error {
+	if (t.KeyID == "") != (t.SecretHash == "") {
+		return errHalfAccessKey
+	}
+	if err := credgen.HoldMakers(ctx, tx, t.UserID); err != nil {
+		return err
 	}
 	createdAt := time.Now().UTC()
 	if t.CreatedAt != nil {
@@ -59,11 +71,14 @@ func insertToken(ctx context.Context, db tokenExecer, t *domain.AccessToken) err
 	if t.ExpiresAt != nil {
 		expiresAt = sql.NullTime{Valid: true, Time: t.ExpiresAt.UTC()}
 	}
-	_, err := db.ExecContext(ctx,
-		`INSERT INTO access_tokens (token_hash, token_prefix, user_id, name, created_at, expires_at, scopes, project_id, permissions, key_id, secret_hash, hash_alg, policy_ref)
-		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+	_, err := tx.ExecContext(ctx,
+		`INSERT INTO access_tokens (token_hash, token_prefix, user_id, name, created_at, expires_at, scopes, project_id, permissions, key_id, secret_hash, hash_alg, policy_ref, policy_org_id)
+		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
 		t.TokenHash, t.TokenPrefix, t.UserID, t.Name, createdAt, expiresAt, nullString(t.Scopes), nullString(t.ProjectID), pq.Array(t.Permissions),
-		nullString(t.KeyID), nullString(t.SecretHash), nullString(hashAlgOf(t)), nullString(t.PolicyRef))
+		nullString(t.KeyID), nullString(t.SecretHash), nullString(hashAlgOf(t)), nullString(t.PolicyRef), nullString(t.PolicyOrgID))
+	if isKeyPolicyViolation(err) {
+		return storage.ErrPolicyNotFound
+	}
 	return err
 }
 
@@ -103,7 +118,10 @@ func (s *Store) RotateAccessKey(ctx context.Context, oldKeyID string, fresh *dom
 	if _, err := tx.ExecContext(ctx, lockAccessKeysSQL, accessKeyLockSpace, fresh.UserID); err != nil {
 		return nil, fmt.Errorf("lock the owner's access key count: %w", err)
 	}
-	if err := lockKeyOwnerRow(ctx, tx, fresh.UserID); err != nil {
+	if err := lockKeyPolicyMember(ctx, tx, fresh); err != nil {
+		return nil, err
+	}
+	if err := holdKeyOwner(ctx, tx, fresh.UserID); err != nil {
 		return nil, err
 	}
 	now := time.Now().UTC()
@@ -130,19 +148,18 @@ func (s *Store) RotateAccessKey(ctx context.Context, oldKeyID string, fresh *dom
 	return until, nil
 }
 
-// lockKeyOwnerRow takes the user row FOR KEY SHARE before any key row is locked.
-// A user delete locks the user row and then its keys; taking the same order
-// here keeps the two from waiting on each other. A user who is gone owns no key.
-func lockKeyOwnerRow(ctx context.Context, tx *sql.Tx, userID string) error {
-	var locked int
-	err := tx.QueryRowContext(ctx, `SELECT 1 FROM users WHERE id = $1 FOR KEY SHARE`, userID).Scan(&locked)
-	if errors.Is(err, sql.ErrNoRows) {
+// holdKeyOwner takes the user row before any key row is locked. A user delete
+// and an undo of a change of address lock the user row and then its keys;
+// taking the same order here keeps them from waiting on each other.
+func holdKeyOwner(ctx context.Context, tx *sql.Tx, userID string) error {
+	var gone bool
+	if err := tx.QueryRowContext(ctx, `SELECT NOT EXISTS (SELECT 1 FROM users WHERE id = $1)`, userID).Scan(&gone); err != nil {
+		return fmt.Errorf("find the key owner: %w", err)
+	}
+	if gone {
 		return storage.ErrAccessKeyNotRotatable
 	}
-	if err != nil {
-		return fmt.Errorf("lock the key owner: %w", err)
-	}
-	return nil
+	return credgen.HoldMakers(ctx, tx, userID)
 }
 
 // retireInTx ends the old key now, or after the grace window when the owner
@@ -268,9 +285,9 @@ func nullString(v string) sql.NullString {
 func scanPgToken(r pgRowScanner) (*domain.AccessToken, error) {
 	var t domain.AccessToken
 	var createdAt, expiresAt, lastUsed sql.NullTime
-	var scopes, projectID, keyID, secretHash, status, policyRef sql.NullString
+	var scopes, projectID, keyID, secretHash, status, policyRef, policyOrgID sql.NullString
 	var permissions pq.StringArray
-	if err := r.Scan(&t.TokenHash, &t.TokenPrefix, &t.UserID, &t.Name, &createdAt, &expiresAt, &lastUsed, &scopes, &projectID, &permissions, &keyID, &secretHash, &status, &policyRef); err != nil {
+	if err := r.Scan(&t.TokenHash, &t.TokenPrefix, &t.UserID, &t.Name, &createdAt, &expiresAt, &lastUsed, &scopes, &projectID, &permissions, &keyID, &secretHash, &status, &policyRef, &policyOrgID); err != nil {
 		return nil, err
 	}
 	if createdAt.Valid {
@@ -287,7 +304,7 @@ func scanPgToken(r pgRowScanner) (*domain.AccessToken, error) {
 	}
 	t.Scopes = scopes.String
 	t.ProjectID = projectID.String
-	t.KeyID, t.SecretHash, t.Status, t.PolicyRef = keyID.String, secretHash.String, status.String, policyRef.String
+	t.KeyID, t.SecretHash, t.Status, t.PolicyRef, t.PolicyOrgID = keyID.String, secretHash.String, status.String, policyRef.String, policyOrgID.String
 	if len(permissions) > 0 {
 		t.Permissions = []string(permissions)
 	}

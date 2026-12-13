@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
@@ -27,9 +28,19 @@ type TokenLookup interface {
 	FindUserByID(ctx context.Context, id string) (*domain.User, error)
 }
 
-// SetUser returns a new context with the given user set (for testing).
+// SetUser returns a new context with the given user set, and the credential
+// generation the user was read with: credentials the request makes are tied to it.
 func SetUser(ctx context.Context, u *domain.User) context.Context {
+	if u != nil {
+		ctx = Stamp(ctx, u)
+	}
 	return context.WithValue(ctx, userKey, u)
+}
+
+// Stamp records the credential generation u was read with, for the credentials
+// a request makes for u before it authenticated as u (sign-in, links by mail).
+func Stamp(ctx context.Context, u *domain.User) context.Context {
+	return credgen.With(ctx, u.ID, u.CredentialGeneration)
 }
 
 // GetUser returns the authenticated user from context, or nil.
@@ -121,7 +132,7 @@ func authorizeToken(ctx, lookupCtx context.Context, lookup TokenLookup, token *d
 		return ctx, nil
 	}
 	recordLastUsed(ctx, lookup, token, now)
-	ctx = context.WithValue(ctx, userKey, user)
+	ctx = SetUser(ctx, user)
 	return context.WithValue(ctx, tokenKey, token), nil
 }
 

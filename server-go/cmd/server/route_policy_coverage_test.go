@@ -195,8 +195,8 @@ func (h *policyHarness) request(method, path, token string) (int, string) {
 	}
 	w := httptest.NewRecorder()
 	serve := h.router
-	if path == "/metrics" || strings.HasPrefix(path, "/internal/ssh/") {
-		// Scrapes and the SSH bastion's calls arrive on the in-cluster listener; the edge answers 404.
+	if path == "/metrics" || arrivesInCluster(path) {
+		// Scrapes and the platform's service-to-service calls arrive on the in-cluster listener; the edge answers 404.
 		serve = custommw.MarkInternalListener(h.router)
 	}
 	serve.ServeHTTP(w, req)

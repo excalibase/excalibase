@@ -79,6 +79,12 @@ spec:
     - pg_documentdb
   primaryUpdateMethod: restart
   primaryUpdateStrategy: unsupervised
+  probes:
+    readiness:
+      failureThreshold: 30
+      periodSeconds: 1
+    startup:
+      periodSeconds: 1
   resources:
     limits:
       cpu: "0.5"

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/ratelimit"
 	"github.com/excalibase/provisioning-poc/internal/service"
@@ -42,7 +43,7 @@ func seedLiveWith(t *testing.T, platform *postgres.Store, cfg Config) *liveRig {
 	must(t, platform.CreateUser(ctx, &domain.User{ID: userX, Username: userX, Email: "x@example.test", PasswordHash: "x",
 		Role: "user", Active: true, EmailVerifiedAt: &verified}))
 	must(t, platform.CreateOrg(ctx, &domain.Org{ID: liveOrg, Name: "Live", Slug: "live", Tier: domain.Free, OwnerID: userX}))
-	must(t, platform.AddOrgMember(ctx, &domain.OrgMember{OrgID: liveOrg, UserID: userX, Role: domain.OrgRoleDeveloper}))
+	must(t, platform.AddOrgMember(credgen.Unchecked(ctx), &domain.OrgMember{OrgID: liveOrg, UserID: userX, Role: domain.OrgRoleDeveloper, AddedBy: userX}))
 	must(t, platform.Create(&domain.DatabaseInstance{ProjectID: projectP, OrgID: liveOrg, Status: "ACTIVE", DBType: domain.PostgreSQL,
 		Namespace: "ns-" + projectP, Infra: domain.NewInfraNames(projectP)}))
 	if _, _, err := platform.SetSSHTunnelSwitch(ctx, projectP, domain.SSHTunnelSwitch{Enabled: true}, userX); err != nil {
@@ -55,7 +56,7 @@ func seedLiveWith(t *testing.T, platform *postgres.Store, cfg Config) *liveRig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc, err := NewService(authorizer, facts, ratelimit.NewPostgres(platform.DB()), NewPostgresStore(platform.DB()), cfg)
+	svc, err := NewService(authorizer, facts, ratelimit.NewPostgres(platform.DB()), NewPostgresStore(platform.DB()), newGuard(t, NewPostgresEdgeStore(platform.DB())), cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +161,7 @@ func TestLive_ThePerUserLimitIsSharedAcrossReplicas(t *testing.T) {
 	facts := NewPostgresFacts(r.platform.DB(), r.platform, r.platform, r.platform, r.platform)
 	authorizer, err := service.NewSSHAuthorizer(facts, NewBanList(r.platform), "db.example.test")
 	must(t, err)
-	other, err := NewService(authorizer, facts, ratelimit.NewPostgres(r.platform.DB()), NewPostgresStore(r.platform.DB()), cfg)
+	other, err := NewService(authorizer, facts, ratelimit.NewPostgres(r.platform.DB()), NewPostgresStore(r.platform.DB()), newGuard(t, NewPostgresEdgeStore(r.platform.DB())), cfg)
 	must(t, err)
 	r.open()
 	r.open()

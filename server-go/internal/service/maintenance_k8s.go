@@ -107,6 +107,9 @@ func (p *K8sMaintenancePatcher) Prepare(ctx context.Context, inst *domain.Databa
 	if current == target {
 		return MaintenancePlan{}, ErrMaintenanceNothingToDo
 	}
+	if k8s.ClusterWarmFenced(cluster) {
+		return MaintenancePlan{}, ErrMaintenanceAsleep
+	}
 	if !k8s.ClusterFullyServing(cluster) {
 		return MaintenancePlan{}, errors.New("the cluster is not healthy, so it is not changed")
 	}

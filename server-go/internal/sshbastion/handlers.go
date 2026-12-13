@@ -14,6 +14,7 @@ const (
 	// and someone else's project look the same.
 	msgProhibited    = "administratively prohibited"
 	msgConnectFailed = "connect failed"
+	msgChannelCap    = "too many open channels"
 )
 
 type channelHandler func(s *Server, ctx context.Context, id identity, clientIP string, nc ssh.NewChannel)
@@ -40,7 +41,7 @@ func (s *Server) handleChannel(ctx context.Context, id identity, clientIP string
 	handler, known := channelHandlers[nc.ChannelType()]
 	if !known {
 		s.refusedChannels.Add(1)
-		s.logger.Info("channel refused", logReason, "channel_type", logKeyID, id.keyID)
+		s.logger.Info("channel refused", logReason, "channel_type", logKeyID, logField(id.keyID))
 		_ = nc.Reject(ssh.UnknownChannelType, msgUnknownChannel)
 		return
 	}

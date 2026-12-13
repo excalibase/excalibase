@@ -141,6 +141,7 @@ func (s *mockUserStore) UpdateUserPassword(_ context.Context, username, hash str
 type mockTokenStore struct {
 	mu         sync.Mutex
 	tokens     map[string]*domain.AccessToken
+	sessions   map[string]mockSession // listing rows, written by CreateSessionToken (studio_sessions_fake_test.go)
 	failSave   bool
 	failList   bool
 	failDelete bool

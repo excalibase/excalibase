@@ -356,3 +356,50 @@ func (hangingLister) ListCRDs(ctx context.Context, _ schema.GroupVersionResource
 	<-ctx.Done()
 	return nil, ctx.Err()
 }
+
+// EXC-994: the warm pool acts only on ACTIVE projects; a paused one is its owner's.
+func TestActiveProjectIDs_OnlyActiveProjects(t *testing.T) {
+	store, err := storage.NewFileSystemStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, status := range map[string]string{"live": "ACTIVE", "paused": string(domain.StatusPaused), "resuming": "RESUMING", "deleting": "DELETING"} {
+		_ = store.Create(&domain.DatabaseInstance{ProjectID: id, OrgID: "org", Namespace: "ns-" + id, DBType: domain.PostgreSQL,
+			DeploymentMode: domain.ModeK8s, Status: status})
+	}
+	got, err := ActiveProjectIDs(store)(context.Background())
+	if err != nil || len(got) != 1 || !got["live"] {
+		t.Fatalf("active = %v, err %v", got, err)
+	}
+	if _, err := ActiveProjectIDs(failingListStore{store})(context.Background()); err == nil {
+		t.Fatal("a failing project list was not reported")
+	}
+}
+
+type failingFindStore struct{ storage.InstanceStore }
+
+func (failingFindStore) FindByProjectID(string) (*domain.DatabaseInstance, error) {
+	return nil, errors.New("db down")
+}
+
+// EXC-994: a warm asks about one project under its disk's lease, so a pause
+// recorded after the pass listed the project still wins.
+func TestProjectActive_OnlyAnActiveProject(t *testing.T) {
+	store, err := storage.NewFileSystemStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, status := range map[string]string{"live": "ACTIVE", "pausing": string(domain.StatusPausing), "paused": string(domain.StatusPaused)} {
+		_ = store.Create(&domain.DatabaseInstance{ProjectID: id, OrgID: "org", Namespace: "ns-" + id, DBType: domain.PostgreSQL,
+			DeploymentMode: domain.ModeK8s, Status: status})
+	}
+	active := ProjectActive(store)
+	for id, want := range map[string]bool{"live": true, "pausing": false, "paused": false, "gone": false} {
+		if got, err := active(context.Background(), id); err != nil || got != want {
+			t.Errorf("%s: active %v, err %v", id, got, err)
+		}
+	}
+	if _, err := ProjectActive(failingFindStore{store})(context.Background(), "live"); err == nil {
+		t.Fatal("a failing project read was not reported")
+	}
+}

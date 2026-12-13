@@ -213,6 +213,8 @@ jobs:
 
       - name: Chart grants network metering only while it is on
         run: sh charts/provisioning/tests/netmeter-rbac.sh
+      - name: Chart grants the serverless warm pool its pod and volume rights only while it is on
+        run: sh charts/provisioning/tests/warm-pool-rbac.sh
 
       - name: Chart passes the request metrics targets
         run: sh charts/provisioning/tests/request-metrics-targets.sh

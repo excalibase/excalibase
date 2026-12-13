@@ -100,6 +100,8 @@ var ProjectIDTables = map[string]ProjectIDScope{
 	"container_metrics":   ScopeOwner,
 	"egress_caps":         ScopeOwner,
 	"app_surge_windows":   ScopeOwner, // billed time with its org on the row; outlives the app so no time goes unbilled
+	"member_grants":       ScopeOwner, // who gave which membership or role (EXC-988): a record the undo lists, kept with the org's history; project_id is only a label
+	"sdk_keys_made":       ScopeOwner, // who made each SDK key (EXC-988): a pending revoke must outlive the project to be retried, and auth's 404 for a gone key clears it
 	"mcp_confirmations":   ScopeOwner, // a five-minute token naming the project it would delete from; never a container row
 	"ssh_tunnel_sessions": ScopeOwner, // tunnel audit history (EXC-966); outlives the project, kept 90 days
 	// Credential: a token bound to one id by string.

@@ -96,7 +96,7 @@ func (w *pgWorld) deps() *handlerDeps {
 	deps.authHandler = handler.NewAuthHandler(store, store)
 	deps.authHandler.SetOrgStore(store)
 	deps.authHandler.SetInstanceStore(store)
-	deps.authHandler.SetAccessKeyFlags(w.keys)
+	wireAccessKeys(deps.authHandler, store, w.keys)
 	deps.features = w.keys
 	deps.iamShadow = w.check
 	deps.iamEnforce = enforce.New(enforce.Options{Flags: w.enforce, Directory: store, Grants: store})

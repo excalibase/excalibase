@@ -106,6 +106,7 @@ var darkRoutes = map[features.Feature][]darkProbe{
 		{http.MethodPost, "/internal/ssh/recheck"},
 		{http.MethodPost, "/internal/ssh/report"},
 		{http.MethodGet, "/internal/ssh/events"},
+		{http.MethodGet, "/internal/ssh/keys"},
 	},
 	features.QueryActivity: {
 		{http.MethodGet, "/api/provision/" + matrixProjectA + "/activity/"},
@@ -262,6 +263,10 @@ var darkWork = map[features.Feature]string{
 	features.StudioV2: "TestConfig_ReportsEveryFeature",
 	// A flag with no route of its own: it decides whether a container may hold a second database (EXC-946).
 	features.MultiDatabase: "TestBootTakesMultiDatabaseOnEveryHost",
+	// No route: off, nothing is built and no disk lease is taken (cmd/server).
+	features.ServerlessWarmPool: "TestWarmPool_FlagOffBuildsNothing",
+	// No route: off, a removal takes no dump and writes no record (internal/service).
+	features.HeldBackupWriter: "TestNoHeldBackupIsTakenWithTheFlagOff",
 	// The tunnel connector template answers as an unknown id while it is off (internal/service).
 	features.TunnelTemplate: "TestTunnelTemplate_HiddenAndRefusedWhileItsFlagIsOff",
 }

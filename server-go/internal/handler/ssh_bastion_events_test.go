@@ -34,7 +34,7 @@ func getEvents(t *testing.T, events *fakeEvents, target string, user bool, perms
 		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 			ctx := req.Context()
 			if user {
-				ctx = auth.SetUser(ctx, &domain.User{ID: "svc-bastion", Role: "platform_admin", Active: true, Kind: domain.UserKindService})
+				ctx = auth.SetUser(ctx, &domain.User{ID: "svc-bastion", Username: domain.SSHBastionPrincipal, Role: "platform_admin", Active: true, Kind: domain.UserKindService})
 				ctx = auth.SetToken(ctx, &domain.AccessToken{Name: "svc-ssh-bastion", Permissions: perms})
 			}
 			next.ServeHTTP(w, req.WithContext(ctx))

@@ -52,6 +52,9 @@ type ProvisioningRequest struct {
 	// one by one and never the namespace holding the project's apps. Set by
 	// the add-database path only; never read from a caller.
 	IntoExistingNamespace bool `json:"-"`
+	// Serverless creates the database for the warm pool (EXC-994). Set by the
+	// platform once the serverless option is offered; never read from a caller.
+	Serverless bool `json:"-"`
 	// ContainerID is the project container a database is added to (EXC-946): the
 	// database is built in a namespace of its own, fenced to that container's
 	// apps. Set by the container add path only; never read from a caller.

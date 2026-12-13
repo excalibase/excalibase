@@ -62,6 +62,10 @@ type SSHBastionHandler struct {
 }
 
 // NewSSHBastionHandler answers from bastion.
+
+// sshCursorParam names the query parameter that carries a long-poll cursor.
+const sshCursorParam = "after"
+
 func NewSSHBastionHandler(bastion sshBastion) *SSHBastionHandler {
 	return &SSHBastionHandler{bastion: bastion}
 }
@@ -158,7 +162,7 @@ type eventsAnswer struct {
 // pollEvents holds the call until a closure is pushed. The bastion names the
 // wait it can afford; the server never holds longer than its own limit.
 func (h *SSHBastionHandler) pollEvents(w http.ResponseWriter, r *http.Request) {
-	after := r.URL.Query().Get("after")
+	after := r.URL.Query().Get(sshCursorParam)
 	if len(after) > maxCursorBytes {
 		writeRawJSON(w, http.StatusBadRequest, errBodyBastionCall)
 		return

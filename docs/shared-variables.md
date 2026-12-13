@@ -29,6 +29,17 @@ DATABASE_URL = postgres://app:${{ shared.DB_PASS }}@db.internal/app
   secret, never as a plain value of the workload.
 * Other `${{ ... }}` text in a value is left as written.
 
+## Use one in a server site
+
+A **server-rendered site** (kind `server`) may name one in a runtime variable the same
+way. Static sites have no runtime variables, and a site's **build variables**
+(`build_env`) refuse the reference, because build output is public. A value that
+names one is resolved at every publish, deploy or rollback, and bound to the Worker as
+a secret; the site's deploys keep the reference, never the value. The Worker runs the
+repository's code, so the value is as exposed as a server-visible secret. A name the
+project does not have fails the publish. Site previews are static only, so they never
+see one. See [sites-server-builds.md](sites-server-builds.md).
+
 The value is read when the app **deploys or restarts**. Changing a shared
 variable does not touch a running app; redeploy it to pick the change up.
 

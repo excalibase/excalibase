@@ -5,6 +5,7 @@ package accountdelete_test
 import (
 	"context"
 	"errors"
+	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/accountdelete"
@@ -36,7 +37,7 @@ func transferWorld(t *testing.T) *world {
 
 func TestPostgres_TransferOwnershipRefusals(t *testing.T) {
 	w := transferWorld(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 
 	refusals := []struct {
 		name     string
@@ -70,7 +71,7 @@ func TestPostgres_TransferOwnershipRefusals(t *testing.T) {
 // transfer takes any active member and makes them Owner itself.
 func TestPostgres_TransferOwnershipMakesAMemberOwner(t *testing.T) {
 	w := transferWorld(t)
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	w.exec(`UPDATE users SET active = false WHERE id = 'u-carol'`)
 	if _, err := w.store.TransferOwnership(ctx, orgTeam, alice, carol); !errors.Is(err, accountdelete.ErrTargetNotEligible) {
 		t.Fatalf("to a switched-off account: %v", err)
@@ -110,7 +111,7 @@ func TestPostgres_TransferOwnershipToAnOwner(t *testing.T) {
 	w.user(alice, "user")
 	w.user(bob, "user")
 	w.org(orgTeam, alice, map[string]string{bob: ownerRole})
-	if _, err := w.store.TransferOwnership(context.Background(), orgTeam, alice, bob); err != nil {
+	if _, err := w.store.TransferOwnership(credgen.Unchecked(context.Background()), orgTeam, alice, bob); err != nil {
 		t.Fatal(err)
 	}
 	if w.count(`SELECT count(*) FROM orgs WHERE id = 'org-team' AND owner_id = 'u-bob'`) != 1 ||

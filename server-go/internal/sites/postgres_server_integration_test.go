@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -312,5 +313,78 @@ func TestPostgresServerVisibleSecretsAreReplacedWhole(t *testing.T) {
 	}
 	if got, _ := store.ServerVisibleSecrets(ctx, "proj-secrets-b"); len(got) != 1 || got[0] != "Y" {
 		t.Fatalf("project B = %v", got)
+	}
+}
+
+// One variable at a time, in one statement: concurrent writers on different names all keep their change,
+// the limit holds, a variable is removed alone, and another project's id changes nothing.
+func TestPostgresPerVariableWritesKeepTheOthers(t *testing.T) {
+	ensureProjects(t, "proj-other", "proj-per-var")
+	h := newPostgresServerSites(t, "proj-per-var")
+	ctx := context.Background()
+	site, err := h.service.CreateKind(ctx, h.project, "per-var", sites.KindServer, nil, "dev")
+	if err != nil {
+		t.Fatalf("CreateKind: %v", err)
+	}
+	setConcurrently(t, h, site.ID, 20)
+	if vars, err := h.service.RuntimeVars(ctx, h.project, site.ID); err != nil || len(vars) != 20 {
+		t.Fatalf("after 20 concurrent writers: %d variables, err=%v", len(vars), err)
+	}
+	if err := h.service.SetRuntimeVar(ctx, h.project, site.ID, "V3", "again"); err != nil {
+		t.Fatalf("replace: %v", err)
+	}
+	if err := h.service.DeleteRuntimeVar(ctx, h.project, site.ID, "V4"); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	vars, _ := h.service.RuntimeVars(ctx, h.project, site.ID)
+	if len(vars) != 19 || vars["V3"] != "again" || vars["V4"] != "" {
+		t.Fatalf("vars = %v", vars)
+	}
+	assertOtherProjectChangesNothing(t, h, site.ID)
+	assertLimitHolds(t, h, site.ID)
+}
+
+func setConcurrently(t *testing.T, h *serverSitesHarness, siteID string, count int) {
+	t.Helper()
+	var wg sync.WaitGroup
+	for i := 0; i < count; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			if err := h.service.SetRuntimeVar(context.Background(), h.project, siteID, fmt.Sprintf("V%d", i), "x"); err != nil {
+				t.Errorf("set V%d: %v", i, err)
+			}
+		}(i)
+	}
+	wg.Wait()
+}
+
+func assertOtherProjectChangesNothing(t *testing.T, h *serverSitesHarness, siteID string) {
+	t.Helper()
+	ctx := context.Background()
+	if err := h.store.SetRuntimeVar(ctx, "proj-other", siteID, "STOLEN", "x", 64); !errors.Is(err, sites.ErrSiteNotFound) {
+		t.Fatalf("another project set a variable: err=%v", err)
+	}
+	if err := h.store.DeleteRuntimeVar(ctx, "proj-other", siteID, "V3"); err != nil {
+		t.Fatalf("delete from another project: %v", err)
+	}
+	if vars, _ := h.service.RuntimeVars(ctx, h.project, siteID); vars["V3"] != "again" {
+		t.Fatalf("another project removed a variable: %v", vars)
+	}
+}
+
+func assertLimitHolds(t *testing.T, h *serverSitesHarness, siteID string) {
+	t.Helper()
+	ctx := context.Background()
+	for i := 20; i < 65; i++ {
+		if err := h.service.SetRuntimeVar(ctx, h.project, siteID, fmt.Sprintf("V%d", i), "x"); err != nil {
+			t.Fatalf("set V%d: %v", i, err)
+		}
+	}
+	if err := h.service.SetRuntimeVar(ctx, h.project, siteID, "ONE_MORE", "x"); err == nil {
+		t.Fatal("a 65th variable was kept")
+	}
+	if err := h.service.SetRuntimeVar(ctx, h.project, siteID, "V5", "changed"); err != nil {
+		t.Fatalf("replacing at the limit: %v", err)
 	}
 }

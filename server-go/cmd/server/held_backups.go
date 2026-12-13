@@ -1,0 +1,51 @@
+package main
+
+import (
+	"context"
+
+	"github.com/docker/docker/client"
+
+	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/features"
+	"github.com/excalibase/provisioning-poc/internal/k8s"
+	"github.com/excalibase/provisioning-poc/internal/provisioner"
+	"github.com/excalibase/provisioning-poc/internal/service"
+	"github.com/excalibase/provisioning-poc/internal/storage"
+)
+
+// heldBackupStore records held backups and finds the container of a database.
+type heldBackupStore interface {
+	storage.HeldServiceBackupWriter
+	ProjectForDatabase(ctx context.Context, databaseID string) (*domain.Project, error)
+}
+
+// heldBackupWriterOf is the writer of held backups (EXC-944), or nil for a store that cannot record them.
+// It writes only while FEATURE_HELDBACKUPWRITER is on.
+func heldBackupWriterOf(sqlStore storage.PlatformStore, backups service.BackupStorageSource, flags features.Flags) *service.HeldBackupWriter {
+	records, ok := sqlStore.(heldBackupStore)
+	if !ok {
+		return nil
+	}
+	pathStyle := backupUsePathStyle()
+	open := func(ctx context.Context, creds *domain.S3Credentials) (service.ObjectUploader, error) {
+		return service.NewAWSS3Uploader(ctx, service.AWSS3UploaderConfig{AccessKeyID: creds.AccessKeyID, SecretAccessKey: creds.SecretAccessKey,
+			Region: creds.Region, Endpoint: creds.Endpoint, UsePathStyle: pathStyle})
+	}
+	return service.NewHeldBackupWriter(records, records, backups, open, flags)
+}
+
+// wireHeldBackupWriter adds the held backup step to removals, reaching a database in its pod on a cluster
+// and in its container on a single host.
+func wireHeldBackupWriter(sqlStore storage.PlatformStore, provSvc *service.ProvisioningService, k8sClient k8s.KubeClient, dockerClient provisioner.DockerClient, flags features.Flags) {
+	writer := heldBackupWriterOf(sqlStore, provSvc, flags)
+	if writer == nil {
+		return
+	}
+	if k8sClient != nil {
+		writer.SetDumpStreamer(domain.ModeK8s, service.NewPodDumpStreamer(k8sClient))
+	}
+	if raw, ok := dockerClient.(interface{ RawClient() *client.Client }); ok && raw.RawClient() != nil {
+		writer.SetDumpStreamer(domain.ModeDocker, service.NewContainerDumpStreamer(service.NewDockerStreamer(raw.RawClient())))
+	}
+	provSvc.SetHeldBackupWriter(writer)
+}

@@ -280,7 +280,7 @@ func runServer(cfg config.AppConfig) {
 	provSvc.AddCredentialObserver(deps.schemaHandler)
 	wireDocumentDBInstalled(cfg, provSvc, deps.backupHandler)
 	wireDocumentPermissions(provSvc, deps.permissionHandler, sqlStore.Permissions())
-
+	_ = wireWarmPool(cfg, sqlStore, k8sClient, factory) // part C hands the pool to the API, Studio, MCP and the waker
 	// How a customer reaches their database from outside the cluster
 	// (EXC-410). Nil when the platform offers no public endpoints, and
 	// every caller then carries no endpoint step at all.
@@ -392,7 +392,7 @@ func runServer(cfg config.AppConfig) {
 	replicas := startReplicaWatch(cfg.ProvisioningReplicas, sqlStore)
 	defer startStoppedProjectSweep(cfg, replicas.many, store, projectDB, deps.schemaHandler)()
 	defer startDeletionSweeper(cfg, sqlStore, provSvc, deps.backupHandler.Service(), deps.accountDelete.service)()
-	defer startSSHKeySweeper(cfg, sqlStore, deps.emailSender)()
+	defer startSSHKeyBackground(cfg, sqlStore, deps.emailSender, vc)()
 	defer startSSHTunnelSweeper(cfg, sqlStore, deps.sshBastion)()
 	// A retry that keeps failing is handed to the platform admins (EXC-873).
 	retryEscalator := newRetryEscalator(cfg, cfg.Features(), deps.alerts, adminAlertNotifier(cfg, sqlStore, deps.emailSender, deps.alerts))
@@ -542,6 +542,7 @@ type handlerDeps struct {
 	s3GatewayHandler *handler.S3GatewayHandler
 	sshKeysHandler   *handler.SSHKeysHandler
 	accountDelete    accountDeleteParts
+	studioAccount    studioAccountMount
 	sshBastion       sshBastionParts
 	// documentsHandler is Studio's DocumentDB document browser; nil without
 	// Kubernetes, which is where DocumentDB projects run.
@@ -887,19 +888,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	planChanged := onPlanChange(appDeploySvc)
 	tierHandler.SetPlanChangeHook(planChanged)
 
-	authHandler := handler.NewAuthHandler(sqlStore, sqlStore)
-	authHandler.SetAccountFailureCap(cfg.LoginAccountFailureCap)
-	authHandler.SetOrgStore(sqlStore)
-	authHandler.SetOrgGuard(newOrgGuard(cfg.ProvisioningReplicas, store, sqlStore))
-	authHandler.SetAuditLog(sqlStore)
-	studioMFAHandler := handler.NewStudioMFAHandler(sqlStore, vc, authHandler)
-	authHandler.SetStudioMFA(studioMFAHandler)
-	authHandler.SetRateCounter(rateCounter)
-	authHandler.SetSignupGuard(newSignupGuard(cfg, rateCounter))
-	authHandler.SetInstanceStore(store)
-	authHandler.SetInviteOnly(cfg.RegistrationMode == "invite")
-	authHandler.SetSetupTokenStore(sqlStore)
-	authHandler.SetEmailVerifier(emailVerifier)
+	authHandler, studioMFAHandler := newStudioAuthHandlers(cfg, store, sqlStore, vc, rateCounter, emailVerifier)
 	creditsService := buildCreditsService(cfg, sqlStore)
 	wireCreditSignup(cfg, creditsService, authHandler, emailVerifier)
 	if cfg.IsCloud() {
@@ -914,7 +903,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		log.Fatalf("service token ceilings: %v", err)
 	}
 	authHandler.SetServiceTokenCeilings(ceilings)
-	authHandler.SetAccessKeyFlags(cfg.Features())
+	wireAccessKeys(authHandler, sqlStore, cfg.Features())
 
 	var vaultHandler *handler.VaultHandler
 	if localVault != nil {
@@ -979,7 +968,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	appNetworkSvc := newAppNetworkService(sqlStore, store, appRuntime, a.claimer)
 	schemaHandler := newSchemaHandler(cfg, vc, store)
 	backfillHandler := newBackfillHandler(context.Background(), cfg, schemaHandler, sqlStore.DB())
-	sitesSvc := newSitesService(cfg, sqlStore, service.NewSiteLimits(service.NewOrgPlanTiers(store, sqlStore), provSvc), a.claimer, siteSecretReader(vc))
+	sitesSvc := newSitesService(cfg, sqlStore, service.NewSiteLimits(service.NewOrgPlanTiers(store, sqlStore), provSvc), a.claimer, siteSecretReader(vc), siteSharedReader(vc))
 	startHostnameSweep(context.Background(), sitesSvc, service.NewLeadership(leaderLock(sqlStore, hostnameSweepLockID)))
 	startServerSitesSweep(context.Background(), sitesSvc, sqlStore)
 	startPreviewSweep(context.Background(), sitesSvc, service.NewLeadership(leaderLock(sqlStore, previewSweepLockID)))
@@ -1024,7 +1013,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		replicaHandler:        handler.NewReplicaHandler(a.provSvc, sqlStore),
 		dbAllowListHandler:    newDBAllowListHandler(sqlStore),
 		dbBansHandler:         newDBBansHandler(sqlStore),
-		sdkKeysHandler:        handler.NewSDKKeysHandler(buildSDKKeyManager(cfg, vc), store, sqlStore, sqlStore),
+		sdkKeysHandler:        handler.NewSDKKeysHandler(buildSDKKeyManager(cfg, vc), store, sqlStore, sqlStore, sqlStore),
 		aiActivityHandler:     newAIActivityHandler(sqlStore),
 		endUsersHandler:       handler.NewEndUsersHandler(buildEndUserManager(cfg, vc), store, sqlStore, sqlStore),
 		metricsHandler:        handler.NewMetricsHandler(metricsSvc),
@@ -1045,6 +1034,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		s3GatewayHandler:      newS3GatewayHandler(s3KeyService, storageSvc, storageHandler),
 		sshKeysHandler:        newSSHKeysHandler(cfg, sqlStore, studioMFAHandler, emailSender, rateCounter),
 		accountDelete:         newAccountDelete(accountDeleteArgs{cfg, sqlStore, store, provSvc, emailSender, studioMFAHandler, vc, rateCounter, authHandler}),
+		studioAccount:         newStudioAccount(cfg, sqlStore, authHandler, studioMFAHandler, emailSender, rateCounter, buildSDKKeyManager(cfg, vc)),
 		sshBastion:            newSSHBastion(cfg, sqlStore, store, rateCounter),
 		documentsHandler:      buildDocumentBrowser(k8sClient, a.dockerClient, vc, store),
 		adminHandler:          adminHandler,
@@ -1283,11 +1273,7 @@ func buildK8sClient(cfg config.AppConfig) k8s.KubeClient {
 		}
 		log.Fatalf("Failed to init K8s client: %v", err)
 	}
-	configured := k8sClient.WithProjectAccess(k8s.ProjectAccess{
-		ClusterRole:    cfg.ProjectNamespaceRole,
-		ServiceAccount: cfg.ProvisioningServiceAccount,
-		Namespace:      cfg.PodNamespace,
-	}).WithMySQL(cfg.MySQLInstalled())
+	configured := configureK8sClient(k8sClient, cfg)
 	startProjectAccessBackfill(configured, cfg.ProjectNamespaceRole, log.Printf)
 	return configured
 }

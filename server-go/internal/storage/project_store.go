@@ -39,7 +39,8 @@ const (
 )
 
 // RetainedServiceBackupPeriod is how long a deleted container's kept service backups are held before the purge
-// removes them. They are listed read-only (RetainedServiceBackupReader); nothing restores them, and nothing writes service backups in production yet.
+// removes them. They are listed read-only (RetainedServiceBackupReader) and nothing restores them yet. A database removed
+// with its backups kept is dumped straight into this table (HeldServiceBackupWriter, behind FEATURE_HELDBACKUPWRITER).
 const RetainedServiceBackupPeriod = 14 * 24 * time.Hour
 
 // ErrContainerExists is a container whose id or legacy id is already taken.
@@ -134,9 +135,9 @@ type ProjectWriteStore interface {
 	BareProjectWriter() ProjectWriter
 }
 
-// RetainedServiceBackup is a service backup record of a deleted container, held until RetainedUntil and then
-// purged with its stored object. It carries what a later restore would need once the container row is gone;
-// no surface lists or restores it yet. A failed purge counts its Attempts and waits until NextAttemptAt.
+// RetainedServiceBackup is a held backup: a service backup record of a deleted container, or the dump of a
+// removed database, held until RetainedUntil and then purged with its stored object. It carries what a later
+// restore would need once the container row or the service is gone; nothing restores it yet. A failed purge counts its Attempts and waits until NextAttemptAt.
 type RetainedServiceBackup struct {
 	ID            string
 	ContainerID   string

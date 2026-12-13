@@ -307,3 +307,21 @@ func TestMySQLSettingsAreTheConfigMapsData(t *testing.T) {
 		}
 	}
 }
+
+func TestMySQLPrimaryPodStrictRefusesAClusterThatReportsNoPrimary(t *testing.T) {
+	cluster := &unstructured.Unstructured{Object: map[string]interface{}{"status": map[string]interface{}{"currentPrimaryIndex": int64(2)}}}
+	cluster.SetName("proj-abc-mysql")
+	if pod, err := MySQLPrimaryPodStrict(cluster); err != nil || pod != "moco-proj-abc-mysql-2" {
+		t.Fatalf("a reported primary is found: %q %v", pod, err)
+	}
+	cluster.Object["status"] = map[string]interface{}{"currentPrimaryIndex": int64(0)}
+	if pod, err := MySQLPrimaryPodStrict(cluster); err != nil || pod != "moco-proj-abc-mysql-0" {
+		t.Fatalf("a reported primary 0 is a primary: %q %v", pod, err)
+	}
+	for name, object := range map[string]map[string]interface{}{"no status": {}, "status without the index": {"status": map[string]interface{}{}}} {
+		cluster.Object = object
+		if pod, err := MySQLPrimaryPodStrict(cluster); err == nil || pod != "" {
+			t.Fatalf("%s must not fall back to pod 0: %q %v", name, pod, err)
+		}
+	}
+}

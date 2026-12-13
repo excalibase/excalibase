@@ -20,6 +20,7 @@ import (
 	awscreds "github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/handler"
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
@@ -159,7 +160,7 @@ func TestRealClientsAgainstARealStore(t *testing.T) {
 	defer gateway.Close()
 
 	issue := func(perms s3keys.Permissions) (*s3.Client, *s3keys.Key) {
-		secret, key, err := keys.Create(ctx, s3keys.CreateRequest{ProjectID: "proj-it", Name: "it", Actor: "dev", Permissions: perms})
+		secret, key, err := keys.Create(credgen.Unchecked(ctx), s3keys.CreateRequest{ProjectID: "proj-it", Name: "it", Actor: "dev", Permissions: perms})
 		if err != nil {
 			t.Fatal(err)
 		}

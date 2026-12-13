@@ -113,3 +113,26 @@ func VerifyAccessKeySecret(secret, storedHash string) bool {
 	presented := HashAccessKeySecret(secret)
 	return subtle.ConstantTimeCompare([]byte(presented), []byte(storedHash)) == 1
 }
+
+// policyKeyHashPrefix marks the digest of a key that carries a policy. A binary that predates key policies compares
+// the plain digest, so it refuses such a key instead of taking it for its owner's full credential.
+const policyKeyHashPrefix = "policy-v1:"
+
+// HashPolicyKeySecret is the stored digest of a key that carries a policy (EXC-981).
+func HashPolicyKeySecret(secret string) string {
+	return policyKeyHashPrefix + HashAccessKeySecret(secret)
+}
+
+// HashKeySecret is the digest stored for a key: the policy form when it carries a policy.
+func HashKeySecret(secret string, withPolicy bool) string {
+	if withPolicy {
+		return HashPolicyKeySecret(secret)
+	}
+	return HashAccessKeySecret(secret)
+}
+
+// verifyKeySecret checks the secret against the digest form the key's own row calls for, so a row whose policy
+// was cleared, or a digest of the other form, never verifies.
+func verifyKeySecret(secret, storedHash string, withPolicy bool) bool {
+	return subtle.ConstantTimeCompare([]byte(HashKeySecret(secret, withPolicy)), []byte(storedHash)) == 1
+}
