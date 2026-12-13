@@ -673,8 +673,8 @@ func scheduledBackupSpec(names domain.InfraNames, schedule string, immediate boo
 // readiness periods, now 2 s instead of 20 s (EXC-995).
 func serverlessProbes() map[string]interface{} {
 	return map[string]interface{}{
-		"readiness": map[string]interface{}{"periodSeconds": int64(1)},
-		"startup":   map[string]interface{}{"periodSeconds": int64(1), "failureThreshold": int64(3600)},
+		"readiness": map[string]interface{}{probePeriodSeconds: int64(1)},
+		"startup":   map[string]interface{}{probePeriodSeconds: int64(1), "failureThreshold": int64(3600)},
 	}
 }
 
