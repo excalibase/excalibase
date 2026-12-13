@@ -183,7 +183,7 @@ func TestTheMeterBillsASurgeHourOnceThroughTheRealLedgerHoweverManyMetersRun(t *
 	if err := store.OpenSurge(context.Background(), surgeWindow(project, app, "d-1", hour.Add(10*time.Minute), 30*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	prices := creditmeter.Prices{Version: "v1", VCPUMonth: credits.FromDollars(12), RAMGiBMonth: credits.FromDollars(6), DiskGiBMonth: 120_000}
+	prices := testPrices
 	newMeter := func() *creditmeter.Meter {
 		return creditmeter.NewMeter(store, credits.NewService(store, trialRules(40), nil), prices).WithSurgeBilling(store, 100)
 	}

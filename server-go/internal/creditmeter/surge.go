@@ -23,16 +23,17 @@ type SurgeSource interface {
 	SurgeWindows(ctx context.Context, orgID string, from, to time.Time) ([]SurgeWindow, error)
 }
 
-// SurgeCost is what the windows cost inside [from, to), at percent of the app CPU and RAM prices: each window's vCPUs and
+// SurgeCost is what the windows cost inside [from, to), at percent of the container CPU and RAM prices: each window's vCPUs and
 // GiB for the seconds it overlaps the hour, over 730 hours a month. The sum is exact and rounded half up once.
 func SurgeCost(windows []SurgeWindow, from, to time.Time, prices Prices, percent int64) credits.Micros {
 	total := new(big.Rat)
+	rates := prices.RatesFor(TierContainer)
 	for _, window := range windows {
 		seconds := overlap(window, from, to)
 		if seconds <= 0 {
 			continue
 		}
-		perHour := new(big.Rat).Add(share(window.CPUMilli, 1000, prices.VCPUMonth), share(window.MemoryBytes, bytesPerGiB, prices.RAMGiBMonth))
+		perHour := new(big.Rat).Add(share(window.CPUMilli, 1000, rates.VCPUMonth), share(window.MemoryBytes, bytesPerGiB, rates.RAMGiBMonth))
 		total.Add(total, perHour.Mul(perHour, new(big.Rat).SetFrac64(seconds.Microseconds(), int64(time.Second/time.Microsecond))))
 	}
 	total.Quo(total, new(big.Rat).SetInt64(HoursPerMonth*int64(time.Hour/time.Second)))

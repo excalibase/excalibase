@@ -74,7 +74,7 @@ func (s *Store) MeteringEnabledAt(ctx context.Context) (time.Time, error) {
 // UsageSlots are the samples taken in [from, to).
 func (s *Store) UsageSlots(ctx context.Context, orgID string, from, to time.Time) ([]creditmeter.Slot, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT cpu_milli, memory_bytes, disk_bytes, allowance_cpu_milli, allowance_memory_bytes, allowance_disk_bytes FROM usage_samples
+		`SELECT cpu_milli, memory_bytes, disk_bytes, container_cpu_milli, container_memory_bytes, container_disk_bytes, database_cpu_milli, database_memory_bytes, database_disk_bytes, breakdown, allowance_cpu_milli, allowance_memory_bytes, allowance_disk_bytes FROM usage_samples
 		 WHERE org_id = $1 AND slot_start >= $2 AND slot_start < $3 ORDER BY slot_start`, orgID, from.UTC(), to.UTC())
 	if err != nil {
 		return nil, err
@@ -83,13 +83,40 @@ func (s *Store) UsageSlots(ctx context.Context, orgID string, from, to time.Time
 	var slots []creditmeter.Slot
 	for rows.Next() {
 		var slot creditmeter.Slot
+		var breakdown []byte
 		if err := rows.Scan(&slot.CPUMilli, &slot.MemoryBytes, &slot.DiskBytes,
+			&slot.Container.CPUMilli, &slot.Container.MemoryBytes, &slot.Container.DiskBytes,
+			&slot.Database.CPUMilli, &slot.Database.MemoryBytes, &slot.Database.DiskBytes, &breakdown,
 			&slot.Allowance.CPUMilli, &slot.Allowance.MemoryBytes, &slot.Allowance.DiskBytes); err != nil {
+			return nil, err
+		}
+		if slot, err = splitFromBreakdown(slot, breakdown); err != nil {
 			return nil, err
 		}
 		slots = append(slots, slot)
 	}
 	return slots, rows.Err()
+}
+
+// splitFromBreakdown fills in the kinds of a sample that an older binary wrote after the split columns existed
+// (both shares 0): the sample's breakdown lists each service with its kind and size.
+func splitFromBreakdown(slot creditmeter.Slot, breakdown []byte) (creditmeter.Slot, error) {
+	if slot.Container != (creditmeter.Amounts{}) || slot.Database != (creditmeter.Amounts{}) {
+		return slot, nil
+	}
+	var services []planbudget.ServiceUse
+	if err := json.Unmarshal(breakdown, &services); err != nil {
+		return slot, fmt.Errorf("read the sample breakdown: %w", err)
+	}
+	for _, service := range services {
+		size := creditmeter.Amounts{CPUMilli: service.Size.CPUMilli, MemoryBytes: service.Size.MemoryBytes, DiskBytes: service.Size.DiskBytes}
+		if creditmeter.TierOf(service.Kind) == creditmeter.TierContainer {
+			slot.Container = slot.Container.Plus(size)
+		} else {
+			slot.Database = slot.Database.Plus(size)
+		}
+	}
+	return slot, nil
 }
 
 // SampledOrgs are the orgs that are metered: the ones that hold a credit account.
@@ -250,7 +277,7 @@ func (s *Store) sampleOrgUsage(ctx context.Context, q planbudget.Querier, orgID 
 	if err != nil {
 		return err
 	}
-	var total planbudget.Size
+	var total, container, database planbudget.Size
 	var services []planbudget.ServiceUse
 	var unrecorded int
 	if charged {
@@ -259,6 +286,11 @@ func (s *Store) sampleOrgUsage(ctx context.Context, q planbudget.Querier, orgID 
 		}
 		for _, service := range services {
 			total = total.Add(service.Size)
+			if creditmeter.TierOf(service.Kind) == creditmeter.TierContainer {
+				container = container.Add(service.Size)
+			} else {
+				database = database.Add(service.Size)
+			}
 		}
 	}
 	breakdown, err := json.Marshal(services)
@@ -267,8 +299,10 @@ func (s *Store) sampleOrgUsage(ctx context.Context, q planbudget.Querier, orgID 
 	}
 	_, err = q.ExecContext(ctx, `
 		INSERT INTO usage_samples (org_id, slot_start, cpu_milli, memory_bytes, disk_bytes, breakdown,
-		                           allowance_cpu_milli, allowance_memory_bytes, allowance_disk_bytes, unrecorded_services)
-		VALUES ($1, date_bin('5 minutes', now(), TIMESTAMPTZ '2000-01-01'), $2, $3, $4, $5, $6, $7, $8, $9)
+		                           allowance_cpu_milli, allowance_memory_bytes, allowance_disk_bytes, unrecorded_services,
+		                           container_cpu_milli, container_memory_bytes, container_disk_bytes,
+		                           database_cpu_milli, database_memory_bytes, database_disk_bytes)
+		VALUES ($1, date_bin('5 minutes', now(), TIMESTAMPTZ '2000-01-01'), $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
 		ON CONFLICT (org_id, slot_start) DO UPDATE SET
 			breakdown    = CASE WHEN EXCLUDED.cpu_milli >= usage_samples.cpu_milli THEN EXCLUDED.breakdown ELSE usage_samples.breakdown END,
 			cpu_milli    = GREATEST(usage_samples.cpu_milli, EXCLUDED.cpu_milli),
@@ -278,9 +312,17 @@ func (s *Store) sampleOrgUsage(ctx context.Context, q planbudget.Querier, orgID 
 			allowance_memory_bytes = GREATEST(usage_samples.allowance_memory_bytes, EXCLUDED.allowance_memory_bytes),
 			allowance_disk_bytes   = GREATEST(usage_samples.allowance_disk_bytes, EXCLUDED.allowance_disk_bytes),
 			unrecorded_services    = GREATEST(usage_samples.unrecorded_services, EXCLUDED.unrecorded_services),
+			container_cpu_milli    = GREATEST(usage_samples.container_cpu_milli, EXCLUDED.container_cpu_milli),
+			container_memory_bytes = GREATEST(usage_samples.container_memory_bytes, EXCLUDED.container_memory_bytes),
+			container_disk_bytes   = GREATEST(usage_samples.container_disk_bytes, EXCLUDED.container_disk_bytes),
+			database_cpu_milli     = GREATEST(usage_samples.database_cpu_milli, EXCLUDED.database_cpu_milli),
+			database_memory_bytes  = GREATEST(usage_samples.database_memory_bytes, EXCLUDED.database_memory_bytes),
+			database_disk_bytes    = GREATEST(usage_samples.database_disk_bytes, EXCLUDED.database_disk_bytes),
 			sampled_at   = now()`,
 		orgID, total.CPUMilli, total.MemoryBytes, total.DiskBytes, breakdown,
-		allowance.CPUMilli, allowance.MemoryBytes, allowance.DiskBytes, unrecorded)
+		allowance.CPUMilli, allowance.MemoryBytes, allowance.DiskBytes, unrecorded,
+		container.CPUMilli, container.MemoryBytes, container.DiskBytes,
+		database.CPUMilli, database.MemoryBytes, database.DiskBytes)
 	if err != nil {
 		return fmt.Errorf("write the usage sample: %w", err)
 	}

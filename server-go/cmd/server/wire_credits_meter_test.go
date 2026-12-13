@@ -9,14 +9,15 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/creditmeter"
-	"github.com/excalibase/provisioning-poc/internal/credits"
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/planbudget"
 )
 
 func burnConfig(mode string, flags ...features.Feature) config.AppConfig {
 	return config.AppConfig{DeploymentMode: mode, DarkFeatures: flags, CreditMeter: config.CreditMeterConfig{
-		GraceDays: 7, PriceVersion: "v7", VCPUMonthMicros: 12_000_000, RAMGiBMonthMicros: 6_000_000, DiskGiBMonthMicros: 120_000,
+		GraceDays: 7, PriceVersion: "v7",
+		Container: config.CreditRates{VCPUMonthMicros: 7_300_000, RAMGiBMonthMicros: 2_900_000, DiskGiBMonthMicros: 50_000},
+		Database:  config.CreditRates{VCPUMonthMicros: 12_200_000, RAMGiBMonthMicros: 4_900_000, DiskGiBMonthMicros: 80_000},
 	}, PlanBudget: config.PlanBudgetConfig{
 		Free:     config.PlanNumbers{AllowanceCPUMilli: 1000, AllowanceMemoryMiB: 1024, AllowanceDiskGiB: 10},
 		Standard: config.PlanNumbers{AllowanceDiskGiB: 2},
@@ -133,7 +134,9 @@ func TestSelfHostedIgnoresTheBurnFlag(t *testing.T) {
 
 func TestPricesComeFromConfig(t *testing.T) {
 	prices := creditPrices(burnConfig("cloud"))
-	if prices.Version != "v7" || prices.VCPUMonth != credits.FromDollars(12) || prices.RAMGiBMonth != credits.FromDollars(6) || prices.DiskGiBMonth != 120_000 {
+	wantContainer := creditmeter.Rates{VCPUMonth: 7_300_000, RAMGiBMonth: 2_900_000, DiskGiBMonth: 50_000}
+	wantDatabase := creditmeter.Rates{VCPUMonth: 12_200_000, RAMGiBMonth: 4_900_000, DiskGiBMonth: 80_000}
+	if prices.Version != "v7" || prices.Container != wantContainer || prices.Database != wantDatabase {
 		t.Fatalf("%+v", prices)
 	}
 }

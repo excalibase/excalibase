@@ -167,6 +167,7 @@ func (m *Meter) billHour(ctx context.Context, orgID string, hour time.Time) erro
 	details := map[string]any{
 		"priceVersion": m.prices.Version, "slots": len(slots),
 		"cpuMilliSlots": used.CPUMilliSlots, "memoryByteSlots": used.MemoryByteSlots, "diskByteSlots": used.DiskByteSlots,
+		"containerCpuMilliSlots": used.Container.CPUMilli, "containerMemoryByteSlots": used.Container.MemoryBytes, "containerDiskByteSlots": used.Container.DiskBytes,
 	}
 	if m.surge != nil {
 		details["surgeMicros"], details["surgeWindows"] = surgeCost, surgeWindows
