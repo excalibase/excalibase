@@ -117,7 +117,7 @@ func checkListenerConfig(cfg config.AppConfig) {
 	for _, warning := range warnings {
 		log.Printf("WARN: %s", warning)
 	}
-	auth.UseInsecureCookies(cfg.InsecureCookies)
+	auth.UseInsecureCookies(cfg.CookiesInsecure())
 	if err := cfg.CheckPublicListener(); err != nil {
 		log.Fatal(err)
 	}
@@ -1055,7 +1055,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		trustVerifyHandler:    trustVerify,
 		ssoHandler:            buildSSOProvidersHandler(cfg, vc, sqlStore),
 		svcAcctHandler:        handler.NewServiceAccountHandler(sqlStore, sqlStore, sqlStore),
-		orgHandler:            newOrgHandler(cfg.ProvisioningReplicas, sqlStore, store, provSvc, planChanged),
+		orgHandler:            withInviteMail(newOrgHandler(cfg.ProvisioningReplicas, sqlStore, store, provSvc, planChanged), cfg, emailSender, rateCounter),
 		credits:               creditsService,
 		creditsHandler:        newCreditsHandler(cfg, creditsService, sqlStore),
 		planBudgetHandler:     newPlanBudgetHandler(sqlStore),

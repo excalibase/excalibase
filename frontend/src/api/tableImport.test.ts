@@ -8,10 +8,14 @@ import {
   grantSelect,
   importErrorOf,
   toImportOptions,
+  fetchImportLimits,
+  fileLimitProblem,
+  describeLimits,
+  type ImportLimits,
   type ImportPreview,
 } from './tableImport';
 
-vi.mock('./client', () => ({ api: { post: vi.fn(), put: vi.fn() } }));
+vi.mock('./client', () => ({ api: { get: vi.fn(), post: vi.fn(), put: vi.fn() } }));
 
 const options = {
   schema: 'public',
@@ -175,5 +179,49 @@ describe('tableImport api', () => {
     expect(toImportOptions(preview, target).primaryKey).toBe('code');
     expect(toImportOptions(preview, { ...target, mode: 'append' }).primaryKey).toBeUndefined();
     expect(toImportOptions(preview, { ...target, columns: [] }).columns).toEqual([]);
+  });
+});
+
+const MIB = 1 << 20;
+const limits: ImportLimits = { maxBytes: 50 * MIB, maxXlsxBytes: 20 * MIB, maxRows: 1_000_000, maxColumns: 500 };
+
+function fileOfSize(name: string, size: number): File {
+  const file = new File(['x'], name);
+  Object.defineProperty(file, 'size', { value: size });
+  return file;
+}
+
+describe('import limits', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('reads the plan allowance from the server', async () => {
+    vi.mocked(api.get).mockResolvedValue({ data: limits });
+    expect(await fetchImportLimits('p1')).toEqual(limits);
+    expect(api.get).toHaveBeenCalledWith('/schema/p1/import/limits');
+  });
+
+  it('refuses a text file over the byte limit before any upload', () => {
+    const message = fileLimitProblem(fileOfSize('big.csv', 51 * MIB), limits);
+    expect(message).toContain('big.csv');
+    expect(message).toContain('50.0 MB');
+  });
+
+  it('holds a workbook to the smaller workbook limit', () => {
+    expect(fileLimitProblem(fileOfSize('book.xlsx', 25 * MIB), limits)).toContain('20.0 MB');
+    expect(fileLimitProblem(fileOfSize('book.XLSX', 25 * MIB), limits)).toContain('20.0 MB');
+    expect(fileLimitProblem(fileOfSize('book.csv', 25 * MIB), limits)).toBeNull();
+  });
+
+  it('accepts a file at the limit, and any file when the limits are unknown', () => {
+    expect(fileLimitProblem(fileOfSize('edge.csv', 50 * MIB), limits)).toBeNull();
+    expect(fileLimitProblem(fileOfSize('huge.csv', 900 * MIB), undefined)).toBeNull();
+  });
+
+  it('states the size, row and column limits up front', () => {
+    const text = describeLimits(limits);
+    expect(text).toContain('50.0 MB');
+    expect(text).toContain('1,000,000 rows');
+    expect(text).toContain('500 columns');
+    expect(text).toContain('20.0 MB');
   });
 });

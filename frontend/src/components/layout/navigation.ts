@@ -9,6 +9,7 @@ import {
   Settings,
   Table2,
   Code,
+  Code2,
   Package,
   Users,
   Shield,
@@ -64,6 +65,8 @@ export interface NavSection {
   children?: NavItem[];
   // Shown only when the server reports the capability as enabled.
   requires?: keyof NavCapabilities;
+  // Shown unless the server reports the capability as off, so an older server keeps the page.
+  unlessOff?: keyof NavCapabilities;
   // Works only on a PostgreSQL database; hidden for MySQL projects (ADR 0041).
   postgresOnly?: boolean;
   // Shown only to platform staff; the server refuses everyone else (EXC-761).
@@ -78,6 +81,8 @@ export interface NavCapabilities {
   sites?: boolean;
   // False for a MySQL project: the Postgres-only pages are not listed.
   postgres?: boolean;
+  // False when the install runs no function runtime (EXC-965); unset keeps the page.
+  functions?: boolean;
 }
 
 // Why a database page is not offered on a MySQL project (ADR 0041 decision 9).
@@ -126,8 +131,8 @@ export const PROJECT_NAV: NavSection[] = [
       { label: 'Settings', icon: Settings, to: 'auth/settings' },
     ],
   },
+  { key: 'edge-functions', label: 'Edge Functions', icon: Code2, to: 'edge-functions', unlessOff: 'functions' },
   // Temporarily hidden — pending integration with excalibase-rest/watcher/serverless
-  // { key: 'edge-functions', label: 'Edge Functions', icon: Code2, to: 'edge-functions' },
   // { key: 'api', label: 'API', icon: Globe, to: 'api' },
   // { key: 'realtime', label: 'Realtime', icon: Radio, to: 'realtime' },
   { key: 'storage', label: 'Storage', icon: FolderOpen, to: 'storage' },
@@ -194,6 +199,7 @@ export const visibleProjectNav = (capabilities: NavCapabilities): NavSection[] =
   PROJECT_NAV.filter(
     (section) =>
       (!section.requires || capabilities[section.requires]) &&
+      (!section.unlessOff || capabilities[section.unlessOff] !== false) &&
       (!section.postgresOnly || capabilities.postgres !== false) &&
       (!section.platformOnly || capabilities.platformStaff === true)
   );

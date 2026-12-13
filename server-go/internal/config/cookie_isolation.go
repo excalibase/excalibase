@@ -19,6 +19,9 @@ func (c AppConfig) CheckCookieIsolation() (warnings []string, err error) {
 	if err := c.checkInsecureCookiesScheme(); err != nil {
 		return nil, err
 	}
+	if !c.InsecureCookies && c.CookiesInsecure() {
+		warnings = append(warnings, "STUDIO_URL is plain http: Studio's session cookie is sent without Secure and the __Host- prefix so sign-in works, and a sibling subdomain can plant it. Serve Studio over https for anything but a local or LAN install.")
+	}
 	if c.InsecureCookies {
 		warnings = append(warnings, "STUDIO_INSECURE_COOKIES is on: Studio's session cookie is sent without Secure and the __Host- prefix, so a sibling subdomain can plant it. Use it only for plain-http installs.")
 	}
@@ -36,6 +39,18 @@ func (c AppConfig) CheckCookieIsolation() (warnings []string, err error) {
 		}
 	}
 	return warnings, nil
+}
+
+// CookiesInsecure is whether Studio's session cookie goes out without Secure
+// and the __Host- prefix. A browser keeps a Secure cookie only over https (or
+// on localhost), so a Studio served from a plain-http STUDIO_URL could not
+// sign anyone in otherwise. An https STUDIO_URL always keeps them secure.
+func (c AppConfig) CookiesInsecure() bool {
+	if c.InsecureCookies {
+		return true
+	}
+	parsed, err := url.Parse(strings.TrimSpace(c.StudioURL))
+	return err == nil && strings.EqualFold(parsed.Scheme, "http")
 }
 
 // checkInsecureCookiesScheme refuses the plain-http opt-out behind an https Studio.

@@ -3,13 +3,17 @@ package main
 import (
 	"context"
 	"log"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/email"
 	"github.com/excalibase/provisioning-poc/internal/handler"
+	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
 	"github.com/excalibase/provisioning-poc/internal/orgguard"
 	"github.com/excalibase/provisioning-poc/internal/permissions"
+	"github.com/excalibase/provisioning-poc/internal/ratelimit"
 	"github.com/excalibase/provisioning-poc/internal/schema"
 	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/storage"
@@ -44,6 +48,16 @@ func newOrgHandler(replicas int, sqlStore storage.PlatformStore, instances stora
 	h := handler.NewOrgHandler(sqlStore, sqlStore)
 	configureOrgHandler(h, instances, newOrgGuard(replicas, instances, sqlStore), nodes, planChanged)
 	h.SetAudit(sqlStore)
+	return h
+}
+
+// orgInviteMailsPerHour caps the invitation mails one member can trigger.
+const orgInviteMailsPerHour = 20
+
+// withInviteMail makes the org handler mail each invite and caps how many one member sends.
+func withInviteMail(h *handler.OrgHandler, cfg config.AppConfig, mail email.Sender, counter ratelimit.Counter) *handler.OrgHandler {
+	h.SetInviteMailer(handler.NewOrgInviteMailer(mail, cfg.StudioURL, cfg.EmailProductName),
+		sharedLimit(counter, "org-invite-mail", custommw.PerUser, orgInviteMailsPerHour, time.Hour))
 	return h
 }
 

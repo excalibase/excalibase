@@ -219,6 +219,15 @@ func (h *TableImportHandler) projectLimits(w http.ResponseWriter, r *http.Reques
 	return lim, true
 }
 
+// Limits answers the plan's import allowance, so Studio can show it before a file is chosen.
+func (h *TableImportHandler) Limits(w http.ResponseWriter, r *http.Request) {
+	lim, ok := h.projectLimits(w, r)
+	if !ok {
+		return
+	}
+	writeJSON(w, lim)
+}
+
 // Preview answers the first rows with suggested names and types.
 func (h *TableImportHandler) Preview(w http.ResponseWriter, r *http.Request) {
 	lim, ok := h.projectLimits(w, r)

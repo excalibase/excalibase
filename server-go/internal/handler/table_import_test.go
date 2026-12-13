@@ -91,6 +91,7 @@ func newImportFixture(t *testing.T) *importFixture {
 	router := chi.NewRouter()
 	router.Route("/api/schema/{projectId}", func(r chi.Router) {
 		r.Post("/import/preview", f.handler.Preview)
+		r.Get("/import/limits", f.handler.Limits)
 		r.Post("/import", f.handler.Import)
 	})
 	f.router = router

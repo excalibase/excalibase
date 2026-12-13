@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { loginAs, FORCED_V2 } from './helpers';
+import { loginAs, FORCED_V2, mockOrgAccess } from './helpers';
 
 // EXC-762 step 3: the project's Services tab with a side panel per service, behind studio_v2.
 
@@ -38,6 +38,7 @@ async function mockWorld(page: Page, world: World) {
   const at = (pattern: string, body: unknown, status = 200) => page.route(pattern, (route) => route.fulfill(json(body, status)));
   await at('**/api/config', { deploymentMode: 'cloud', appHosting: true, sites: true, features: { studio_v2: true, dballowlist: true } });
   await at('**/api/orgs', ORGS);
+  await mockOrgAccess(page);
   await at('**/api/provision', world.projects);
   for (const p of world.projects) await at(`**/api/provision/${p.projectId}`, p);
   await at('**/api/tiers', [{ tier: 'FREE', cpu: '1', memory: '2Gi', storageSize: '10Gi' }]);

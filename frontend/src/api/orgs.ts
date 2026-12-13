@@ -60,6 +60,25 @@ export async function deleteOrg(orgId: string): Promise<void> {
   await api.delete(`/orgs/${orgId}`);
 }
 
+// What the caller may do in an org, answered by the server's own checks (roles
+// or IAM policies). It only decides which buttons to show; every route still refuses on its own.
+export type OrgAction =
+  | 'org:Update'
+  | 'org:Delete'
+  | 'iam:InviteMember'
+  | 'iam:UpdateMember'
+  | 'iam:RemoveMember'
+  | 'iam:ManageProjectMembers'
+  | 'iam:WritePolicy'
+  | 'project:Create'
+  | 'project:Delete'
+  | 'project:SetDeletionProtection';
+
+export async function getMyAccess(orgId: string): Promise<Partial<Record<OrgAction, boolean>>> {
+  const { data } = await api.get<{ actions: Partial<Record<OrgAction, boolean>> }>(`/orgs/${orgId}/my-access`);
+  return data.actions;
+}
+
 export async function listOrgMembers(orgId: string): Promise<OrgMember[]> {
   const { data } = await api.get<OrgMember[]>(`/orgs/${orgId}/members`);
   return data;
@@ -71,6 +90,8 @@ export interface InviteResult {
   status: 'invited' | 'pending';
   inviteLink?: string;
   expiresAt?: string;
+  // The server mailed the invite to the address.
+  emailed?: boolean;
 }
 
 export async function inviteOrgMember(orgId: string, email: string, role: string): Promise<InviteResult> {

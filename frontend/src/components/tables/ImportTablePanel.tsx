@@ -1,9 +1,12 @@
 import { useState } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { SidePanel } from '../ui/SidePanel';
 import { ImportMapping } from './ImportMapping';
 import { useTables } from '../../hooks/useSchema';
 import {
+  describeLimits,
+  fetchImportLimits,
+  fileLimitProblem,
   grantSelect,
   importErrorOf,
   importTable,
@@ -11,6 +14,7 @@ import {
   toImportOptions,
   IDENTIFIER_PATTERN,
   type ImportFailure,
+  type ImportLimits,
   type ImportPreview,
   type ImportResult,
   type ImportSource,
@@ -97,7 +101,14 @@ export function ImportTablePanel({ open, onClose, projectId }: ImportTablePanelP
   const [result, setResult] = useState<ImportResult | null>(null);
   const [granted, setGranted] = useState<Role[]>([]);
 
+  const { data: limits } = useQuery({
+    queryKey: ['import-limits', projectId],
+    queryFn: () => fetchImportLimits(projectId),
+    enabled: open,
+    staleTime: 60_000,
+  });
   const source = chosenSource(kind, file, sheetsUrl);
+  const fileProblem = kind === 'file' && file ? fileLimitProblem(file, limits) : null;
 
   const reset = () => {
     setStep('source');
@@ -169,7 +180,7 @@ export function ImportTablePanel({ open, onClose, projectId }: ImportTablePanelP
       return (
         <button
           onClick={() => runPreview(settings)}
-          disabled={!source || busy}
+          disabled={!source || busy || fileProblem !== null}
           className={buttonClass}
           data-testid="import-preview-btn"
         >
@@ -193,7 +204,7 @@ export function ImportTablePanel({ open, onClose, projectId }: ImportTablePanelP
             className={buttonClass}
             data-testid="import-submit"
           >
-            {busy ? `Importing... ${progress}%` : 'Import'}
+            {busy ? 'Importing...' : 'Import'}
           </button>
         </div>
       );
@@ -216,6 +227,8 @@ export function ImportTablePanel({ open, onClose, projectId }: ImportTablePanelP
           setSheetsUrl={setSheetsUrl}
           hasHeader={settings.hasHeader}
           setHasHeader={(h) => setSettings({ ...settings, hasHeader: h })}
+          limits={limits}
+          fileProblem={fileProblem}
         />
       )}
       {step === 'map' && preview && target && (
@@ -230,6 +243,7 @@ export function ImportTablePanel({ open, onClose, projectId }: ImportTablePanelP
           {target.mode === 'create' && <GrantChoice grants={grants} setGrants={setGrants} />}
         </>
       )}
+      {busy && step === 'map' && <ImportProgress percent={progress} />}
       {step === 'result' && result && <ResultStep result={result} granted={granted} />}
       {failure && <FailureView failure={failure} />}
     </SidePanel>
@@ -244,6 +258,8 @@ interface SourceStepProps {
   readonly setSheetsUrl: (u: string) => void;
   readonly hasHeader: boolean;
   readonly setHasHeader: (h: boolean) => void;
+  readonly limits: ImportLimits | undefined;
+  readonly fileProblem: string | null;
 }
 
 function SourceStep({
@@ -254,6 +270,8 @@ function SourceStep({
   setSheetsUrl,
   hasHeader,
   setHasHeader,
+  limits,
+  fileProblem,
 }: SourceStepProps) {
   const tab = (value: ImportSource['kind'], label: string) => (
     <button
@@ -266,6 +284,11 @@ function SourceStep({
   );
   return (
     <div className="space-y-4">
+      {limits && (
+        <p className="text-xs text-text-tertiary" data-testid="import-limits">
+          {describeLimits(limits)}
+        </p>
+      )}
       <div className="flex gap-1">
         {tab('file', 'CSV / Excel file')}
         {tab('sheets', 'Google Sheets link')}
@@ -280,6 +303,11 @@ function SourceStep({
             className="block mt-1 text-xs"
             data-testid="import-file-input"
           />
+          {fileProblem && (
+            <span className="block mt-1 text-xs text-red-400" role="alert" data-testid="import-file-problem">
+              {fileProblem}
+            </span>
+          )}
         </label>
       ) : (
         <label className="block text-sm text-text-secondary">
@@ -337,6 +365,28 @@ function GrantChoice({
   );
 }
 
+function ImportProgress({ percent }: { readonly percent: number }) {
+  const uploading = percent < 100;
+  return (
+    <div className="mt-4 space-y-1" data-testid="import-progress">
+      <div className="h-2 w-full rounded bg-bg-secondary overflow-hidden">
+        <div
+          role="progressbar"
+          aria-label="Import progress"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={percent}
+          className="h-full bg-purple-500 transition-all"
+          style={{ width: `${percent}%` }}
+        />
+      </div>
+      <p className="text-xs text-text-secondary">
+        {uploading ? `Uploading ${percent}%` : 'Upload done. Loading rows into the database...'}
+      </p>
+    </div>
+  );
+}
+
 function ResultStep({
   result,
   granted,
@@ -347,7 +397,7 @@ function ResultStep({
   return (
     <div className="space-y-2 text-sm text-text-primary" data-testid="import-result">
       <p>
-        Imported {result.rows} rows into {result.schema}.{result.table}.
+        Imported {result.rows} rows into {result.schema}.{result.table}. 0 rows failed.
       </p>
       <p className="text-xs text-text-tertiary">
         {granted.length === 0
@@ -365,6 +415,9 @@ function FailureView({ failure }: { readonly failure: ImportFailure }) {
       data-testid="import-error"
     >
       <p>{failure.message}</p>
+      {failure.rowErrors.length > 0 && (
+        <p className="mt-1">No rows were imported: a file loads whole or not at all. Fix these rows and try again.</p>
+      )}
       {failure.rowErrors.length > 0 && (
         <table className="mt-2 w-full" data-testid="import-row-errors">
           <thead>

@@ -230,4 +230,12 @@ describe('InviteLinkNotice', () => {
     expect(writeText).toHaveBeenCalledWith(expected);
     expect(await screen.findByText(/copied/i)).toBeInTheDocument();
   });
+
+  test('says the invite was emailed only when the server mailed it', () => {
+    const { rerender } = render(<InviteLinkNotice email="carol@x.test" link="/register?invite=tok" emailed />);
+    expect(screen.getByTestId('invite-link-notice')).toHaveTextContent('We emailed an invite to carol@x.test');
+    rerender(<InviteLinkNotice email="carol@x.test" link="/register?invite=tok" />);
+    expect(screen.getByTestId('invite-link-notice')).not.toHaveTextContent('We emailed');
+    expect(screen.getByTestId('invite-link-notice')).toHaveTextContent('Send this one-time link to carol@x.test');
+  });
 });

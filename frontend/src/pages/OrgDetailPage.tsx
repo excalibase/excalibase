@@ -8,6 +8,7 @@ import { Button } from '../components/Button';
 import { InviteLinkNotice } from '../components/InviteLinkNotice';
 import { HeldBackupsSection } from '../components/HeldBackupsSection';
 import { useAuthStore } from '../stores/auth-store';
+import { useOrgAccess } from '../hooks/useOrgAccess';
 import { useFeatureEnabled, useStudioV2 } from '../hooks/useDeploymentMode';
 import { AccessTab } from '../components/iam/AccessTab';
 import { MemberPolicies } from '../components/iam/MemberPolicies';
@@ -58,11 +59,11 @@ export function OrgDetailPage() {
   const [actionError, setActionError] = useState<string | null>(null);
   // A fast double click lands twice before the dialog closes.
   const inviting = useRef(false);
-  const [issuedInvite, setIssuedInvite] = useState<{ email: string; link: string } | null>(null);
+  const [issuedInvite, setIssuedInvite] = useState<{ email: string; link: string; emailed: boolean } | null>(null);
 
-  const isOwnerOrAdmin = members.some(
-    (m) => m.userId === currentUser?.id && (m.role === 'owner' || m.role === 'admin')
-  );
+  // The server's own answers, so a policy that widens or narrows a role is honoured.
+  const { can } = useOrgAccess(orgId);
+  const canInvite = can('iam:InviteMember');
 
   useEffect(() => {
     if (!orgId) return;
@@ -110,7 +111,7 @@ export function OrgDetailPage() {
     try {
       const email = inviteEmail.trim();
       const result = await inviteOrgMember(orgId, email, inviteRole);
-      setIssuedInvite(result.status === 'pending' && result.inviteLink ? { email, link: result.inviteLink } : null);
+      setIssuedInvite(result.status === 'pending' && result.inviteLink ? { email, link: result.inviteLink, emailed: result.emailed === true } : null);
       setShowInvite(false);
       setInviteEmail('');
       // The invite went out; a list that fails to reload is a separate, smaller problem.
@@ -157,7 +158,7 @@ export function OrgDetailPage() {
   };
 
 
-  const showAccess = iamFeature && isOwnerOrAdmin;
+  const showAccess = iamFeature && can('iam:WritePolicy');
   const tabs = showAccess ? (['projects', 'members', 'settings', 'access'] as const) : (['projects', 'members', 'settings'] as const);
 
   if (loadError && !org) {
@@ -210,7 +211,7 @@ export function OrgDetailPage() {
       {/* Projects tab */}
       {tab === 'projects' && (
         <div>
-          {isOwnerOrAdmin && (
+          {can('project:Create') && (
             <div className="mb-4">
               <Button onClick={() => navigate('/provision')} className="flex items-center gap-2">
                 <Database className="w-4 h-4" /> New Project
@@ -246,7 +247,7 @@ export function OrgDetailPage() {
       {/* Members tab */}
       {tab === 'members' && (
         <div>
-          {isOwnerOrAdmin && (
+          {canInvite && (
             <div className="mb-4">
               <Button onClick={() => setShowInvite(!showInvite)} className="flex items-center gap-2">
                 <UserPlus className="w-4 h-4" /> Invite Member
@@ -287,7 +288,7 @@ export function OrgDetailPage() {
 
           {issuedInvite && (
             <div className="mb-4">
-              <InviteLinkNotice email={issuedInvite.email} link={issuedInvite.link} />
+              <InviteLinkNotice email={issuedInvite.email} link={issuedInvite.link} emailed={issuedInvite.emailed} />
             </div>
           )}
 
@@ -316,9 +317,9 @@ export function OrgDetailPage() {
                     Policies
                   </button>
                 )}
-                {isOwnerOrAdmin && m.role !== 'owner' && m.userId !== currentUser?.id && (
+                {(can('iam:UpdateMember') || can('iam:RemoveMember')) && m.role !== 'owner' && m.userId !== currentUser?.id && (
                   <div className="flex items-center gap-1">
-                    <select
+                    {can('iam:UpdateMember') && <select
                       value={m.role}
                       aria-label={`Role for ${m.username}`}
                       onChange={(e) => handleRoleChange(m.userId, e.target.value)}
@@ -327,14 +328,14 @@ export function OrgDetailPage() {
                       <option value="admin">Admin</option>
                       <option value="developer">Developer</option>
                       <option value="viewer">Viewer</option>
-                    </select>
-                    <button
+                    </select>}
+                    {can('iam:RemoveMember') && <button
                       onClick={() => handleRemoveMember(m.userId)}
                       className="p-1 text-text-tertiary hover:text-red-400 transition-colors"
                       title="Remove member"
                     >
                       <Trash2 className="w-4 h-4" />
-                    </button>
+                    </button>}
                   </div>
                 )}
               </div>
@@ -374,7 +375,7 @@ export function OrgDetailPage() {
       {tab === 'access' && showAccess && <AccessTab orgId={org.id} />}
 
       {/* Settings tab */}
-      {tab === 'settings' && isOwnerOrAdmin && (
+      {tab === 'settings' && can('org:Update') && (
         <div className="space-y-6">
           <div className="p-4 bg-surface-card border border-border-primary rounded-lg space-y-3">
             <h3 className="font-semibold text-text-primary">Organization Settings</h3>
@@ -404,7 +405,7 @@ export function OrgDetailPage() {
 
           <HeldBackupsSection orgId={org.id} />
 
-          <div className="p-4 bg-red-500/5 border border-red-500/20 rounded-lg">
+          {can('org:Delete') && <div className="p-4 bg-red-500/5 border border-red-500/20 rounded-lg">
             <h3 className="font-semibold text-red-400 mb-2">Danger Zone</h3>
             <p className="text-sm text-text-secondary mb-3">
               Deleting this organization will remove all associated data. This action cannot be undone.
@@ -412,7 +413,7 @@ export function OrgDetailPage() {
             <Button onClick={handleDeleteOrg} className="bg-red-500 hover:bg-red-600 text-white">
               <Trash2 className="w-4 h-4 inline mr-1" /> Delete Organization
             </Button>
-          </div>
+          </div>}
         </div>
       )}
     </div>

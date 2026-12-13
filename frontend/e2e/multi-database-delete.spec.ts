@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { FORCED_V2, loginAs, SHOTS_DIR } from './helpers';
+import { FORCED_V2, loginAs, mockOrgAccess, SHOTS_DIR } from './helpers';
 
 // EXC-946 PR 5: one project holding one database looks as it always did; with two, each database is named beside its id,
 // the add form says the single-host gap, and deleting one asks for that database's name and says what stays.
@@ -19,6 +19,7 @@ async function mockWorld(page: Page, services: unknown[], singleHost: boolean) {
   const at = (pattern: string, body: unknown) => page.route(pattern, (route) => route.fulfill(json(body)));
   await at('**/api/config', { deploymentMode: 'cloud', singleHost, features: { projectcontainers: true, multidatabase: true } });
   await at('**/api/orgs', [{ id: 'org-1', name: 'Acme', slug: 'acme', tier: 'FREE', ownerId: '1', role: 'owner' }]);
+  await mockOrgAccess(page);
   await at('**/api/projects', [{ id: 'prj-1', orgId: 'org-1', name: 'shop', status: 'ACTIVE', namespace: 'org-1-prj-1', createdAt: '2026-12-01T00:00:00Z', services }]);
   await at('**/api/provision', [instance('db-1', 'shop_db'), instance('db-2', 'ledger_db')]);
   await at('**/api/provision/db-1', instance('db-1', 'shop_db'));

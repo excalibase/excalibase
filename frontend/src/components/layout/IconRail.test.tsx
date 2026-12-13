@@ -63,6 +63,18 @@ describe('IconRail services', () => {
     expect(screen.queryByTestId('nav-sites')).not.toBeInTheDocument();
   });
 
+  test('lists Edge Functions in the rail and opens its page', async () => {
+    renderRail({ deploymentMode: 'cloud', appHosting: true, functions: true });
+    fireEvent.click(await screen.findByTestId('nav-edge-functions'));
+    expect(await screen.findByTestId('routed')).toBeInTheDocument();
+  });
+
+  test('hides Edge Functions when the install runs no function runtime', async () => {
+    renderRail({ deploymentMode: 'cloud', appHosting: true, functions: false });
+    expect(await screen.findByTestId('nav-containers')).toBeInTheDocument();
+    expect(screen.queryByTestId('nav-edge-functions')).not.toBeInTheDocument();
+  });
+
   test('hides Containers when the server does not report the capability', async () => {
     renderRail(new Error('network down'));
     await waitFor(() => expect(api.get).toHaveBeenCalledWith('/config'));

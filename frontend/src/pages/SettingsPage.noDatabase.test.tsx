@@ -1,5 +1,5 @@
 import { describe, test, expect, beforeEach, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { SettingsPage } from './SettingsPage';
@@ -9,6 +9,7 @@ vi.mock('../api/client', () => ({ api: { get: vi.fn(), post: vi.fn(), patch: vi.
 
 function renderSettings(extra: Record<string, unknown> = {}) {
   vi.mocked(api.get).mockImplementation((url: string) => {
+    if (url === '/orgs/o-1/my-access') return Promise.resolve({ data: { actions: { 'project:Delete': true, 'project:SetDeletionProtection': true } } } as never);
     if (url === '/provision/p-1') {
       return Promise.resolve({
         data: { projectId: 'p-1', orgId: 'o-1', databaseType: '', tier: 'FREE', status: 'ACTIVE', noDatabase: true, deletionProtection: false, ...extra },
@@ -41,7 +42,7 @@ describe('SettingsPage — no database', () => {
     for (const id of ['connect-section', 'lifecycle-section', 'public-port-card', 'cluster-settings-card']) {
       expect(screen.queryByTestId(id)).not.toBeInTheDocument();
     }
-    expect(screen.getByTestId('delete-project-btn')).toBeEnabled();
+    await waitFor(() => expect(screen.getByTestId('delete-project-btn')).toBeEnabled());
     expect(screen.getByTestId('deletion-grace-note')).not.toHaveTextContent('stops this project');
     expect(api.get).not.toHaveBeenCalledWith('/projects/p-1/db-endpoint');
   });

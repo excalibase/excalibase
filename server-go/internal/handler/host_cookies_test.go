@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
+	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/testutil"
 )
@@ -124,5 +125,27 @@ func TestInsecureCookiesDropThePrefixAndSecureForHTTPInstalls(t *testing.T) {
 	}
 	if len(cookies[hostSessionName]) != 0 {
 		t.Fatal("the prefixed name must not be set in insecure mode")
+	}
+}
+
+// EXC-570: the session cookie follows the Studio origin's scheme with no extra setting.
+func TestSessionCookieFollowsTheStudioOriginScheme(t *testing.T) {
+	t.Cleanup(func() { auth.UseInsecureCookies(false) })
+	for studioURL, secure := range map[string]bool{
+		"http://192.168.1.10:5173":   false,
+		"http://localhost:5173":      false,
+		"https://studio.example.com": true,
+	} {
+		auth.UseInsecureCookies(config.AppConfig{StudioURL: studioURL}.CookiesInsecure())
+		w := httptest.NewRecorder()
+		writeSessionCookie(w, "raw", time.Now().Add(time.Hour))
+		name := legacySessionName
+		if secure {
+			name = hostSessionName
+		}
+		got := setCookies(w)[name]
+		if len(got) != 1 || got[0].Secure != secure || !got[0].HttpOnly {
+			t.Errorf("%s: want secure=%v under %s, got %+v", studioURL, secure, name, setCookies(w))
+		}
 	}
 }
