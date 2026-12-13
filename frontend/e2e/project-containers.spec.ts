@@ -90,6 +90,7 @@ test.describe('project container page', () => {
     await page.screenshot({ path: `${SHOTS_DIR}/containers-7-nav-database.png` });
     await back.click();
     await expect(page.getByTestId('project-container-page')).toBeVisible();
+    await expect(page.getByTestId('project-container-page').getByRole('link', { name: /Projects/ })).toHaveAttribute('href', '/instances');
   });
 
   test('the add form offers MySQL', async ({ page }) => {

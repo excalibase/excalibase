@@ -304,6 +304,7 @@ function ContainerBody({ containerId }: { readonly containerId: string }) {
   }
   return (
     <div className="space-y-4" data-testid="project-container-page">
+      <Link to="/instances" className="text-sm text-text-secondary hover:text-text-primary">&larr; Projects</Link>
       <div className="flex items-center justify-between gap-3">
         <div>
           <h2 className="text-xl font-bold text-text-primary">{container.name}</h2>

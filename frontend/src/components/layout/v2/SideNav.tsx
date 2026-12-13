@@ -23,7 +23,7 @@ function Item({ item }: { readonly item: ShellNavItem }) {
   return (
     <NavLink to={item.to} end={item.to === '/'}
       className={({ isActive }) => {
-        const current = tabbed ? `${location.pathname}${location.search}` === item.to : isActive;
+        const current = tabbed ? `${location.pathname}${location.search}` === item.to : isActive || (item.alsoOn !== undefined && location.pathname.startsWith(item.alsoOn));
         return cn(LINK, current ? 'bg-purple-500/10 text-purple-400' : 'text-text-secondary hover:bg-surface-hover hover:text-text-primary');
       }}>
       <Icon className="w-[18px] h-[18px]" aria-hidden="true" /> {item.label}
