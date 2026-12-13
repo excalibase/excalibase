@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"log"
+
+	"github.com/excalibase/provisioning-poc/internal/logsafe"
 	"maps"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -30,6 +32,8 @@ type Hibernation struct {
 	writer *Writer
 	holder string
 	waker  Waker
+	// woken records a wake that skipped the waker; nil records nothing.
+	woken func(ctx context.Context, db Database) error
 }
 
 // Waker wakes a database asleep in the pool for a user's resume (Pool), which
@@ -61,7 +65,23 @@ func (h *Hibernation) Wake(ctx context.Context, cluster *unstructured.Unstructur
 	if err != nil {
 		return fmt.Errorf("wake %s: %w", cluster.GetName(), err)
 	}
-	return h.waker.WakeOnResume(ctx, db)
+	if err := h.waker.WakeOnResume(ctx, db); err != nil {
+		return err
+	}
+	if h.woken != nil {
+		// The database serves; a route left saying asleep would bill it as asleep.
+		// The sleep pass gives the port back and settles the route either way.
+		if err := h.woken(ctx, db); err != nil {
+			log.Printf("WARN: serverless: record the wake of %s: %v", logsafe.Value(db.ProjectID), err)
+		}
+	}
+	return nil
+}
+
+// OnWoken sets what runs after a wake that did not come through the waker
+// (a user's resume, a switch to always-on).
+func (h *Hibernation) OnWoken(record func(ctx context.Context, db Database) error) {
+	h.woken = record
 }
 
 // SetHibernation sets the Cluster's hibernation to value ("on" or "off") under

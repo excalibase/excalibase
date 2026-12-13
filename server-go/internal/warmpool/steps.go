@@ -104,6 +104,10 @@ func (k *KubeSteps) Cluster(ctx context.Context, namespace, cluster string) (Clu
 // lifts the fence and the sleep time.
 func (k *KubeSteps) SetFence(ctx context.Context, lease Lease, db Database, on bool, at time.Time) error {
 	return k.writer.UpdateCluster(ctx, lease, db.Cluster, func(cluster *unstructured.Unstructured) error {
+		// Read fresh under the lease: a database made always-on since the pass listed it is not fenced.
+		if on && cluster.GetLabels()[k8s.ServerlessLabel] != "true" {
+			return fmt.Errorf("%w: %s", ErrNotServerless, db.ProjectID)
+		}
 		annotations := copyAnnotations(cluster)
 		if on {
 			annotations[k8s.FencedInstancesAnnotation] = fenceAll

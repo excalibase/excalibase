@@ -20,13 +20,13 @@ type fakeSwitch struct {
 	asleep      bool
 }
 
-func (f *fakeSwitch) CanSleep(*unstructured.Unstructured) error { return f.cannotSleep }
+func (f *fakeSwitch) CanSleep(*unstructured.Unstructured, string) error { return f.cannotSleep }
 func (f *fakeSwitch) Wake(context.Context, *unstructured.Unstructured) error {
 	f.woken++
 	f.asleep = false
 	return nil
 }
-func (f *fakeSwitch) SetServerless(_ context.Context, _ *unstructured.Unstructured, on bool) error {
+func (f *fakeSwitch) SetServerless(_ context.Context, _ *unstructured.Unstructured, _ string, on bool) error {
 	if f.setErr != nil {
 		return f.setErr
 	}
@@ -175,7 +175,7 @@ func TestSetServerlessRefusesADatabaseThePoolCannotKeep(t *testing.T) {
 	sw := &fakeSwitch{cannotSleep: errors.New("three copies")}
 	svc := switchableProject(t, sw)
 	err := svc.SetServerless(context.Background(), testOpsDB, true)
-	if !errors.Is(err, ErrServerlessOneCopy) || len(sw.set) != 0 {
+	if !errors.Is(err, ErrServerlessNotPossible) || len(sw.set) != 0 {
 		t.Fatalf("err %v, set %v", err, sw.set)
 	}
 }

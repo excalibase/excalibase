@@ -2,6 +2,8 @@ package postgres
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -88,57 +90,109 @@ func services() []planbudget.ServiceUse {
 	}
 }
 
-func TestOnlyAServerlessDatabaseWithARecordIsBilledByTheMinute(t *testing.T) {
-	events := map[string][]stateEvent{"proj-serverless": {{"asleep", at(-time.Hour)}}}
-	got := billAwakeMinutes(services(), events, slotStart, slotEnd)
-	if got[0].Size != (planbudget.Size{DiskBytes: 5 << 30, Services: 1}) {
-		t.Fatalf("serverless asleep: %+v", got[0].Size)
+var diskOnly = planbudget.Size{DiskBytes: 5 << 30, Services: 1}
+
+func TestTheOpenSlotBillsOnlyTheDiskOfADatabaseThatHasSlept(t *testing.T) {
+	got := deferCompute(services(), map[string]bool{"proj-serverless": true})
+	if got[0].Size != diskOnly || got[0].Full == nil || *got[0].Full != asleepFull {
+		t.Fatalf("serverless: %+v full %v", got[0].Size, got[0].Full)
 	}
-	if got[1].Size != asleepFull || got[2].Size != asleepFull {
-		t.Fatalf("always-on %+v and the app %+v must be unchanged", got[1].Size, got[2].Size)
+	if got[1].Size != asleepFull || got[1].Full != nil || got[2].Size != asleepFull || got[2].Full != nil {
+		t.Fatalf("always-on %+v and the app %+v are unchanged", got[1].Size, got[2].Size)
 	}
 }
 
-func readSlot(t *testing.T, mock sqlmock.Sqlmock) {
+// The slot that closed is billed whole, however the sample fell inside it: asleep at the sample,
+// awake from 10:01 to 10:04:30 (4 minutes, rounded up), asleep again.
+func TestAClosedSlotBillsAwakeTimeAfterTheSampleMoment(t *testing.T) {
+	events := map[string][]stateEvent{"proj-serverless": {{"asleep", at(-time.Hour)}, {"awake", at(time.Minute)}, {"asleep", at(4*time.Minute + 30*time.Second)}}}
+	before, _ := settleServices(deferCompute(services(), map[string]bool{"proj-serverless": true}), events, false, slotStart.Add(-meterSlot), slotStart)
+	if before[0].Size != diskOnly {
+		t.Fatalf("the slot before bills %+v", before[0].Size)
+	}
+	got, added := settleServices(deferCompute(services(), map[string]bool{"proj-serverless": true}), events, false, slotStart, slotEnd)
+	if want := scaleCompute(asleepFull, 4*time.Minute); got[0].Size != want || got[0].Full != nil {
+		t.Fatalf("billed %+v want %+v", got[0].Size, want)
+	}
+	if added.CPUMilli != 400 || added.MemoryBytes != got[0].Size.MemoryBytes {
+		t.Fatalf("added %+v", added)
+	}
+	if got[1].Size != asleepFull {
+		t.Fatalf("always-on %+v", got[1].Size)
+	}
+	next, _ := settleServices(deferCompute(services(), map[string]bool{"proj-serverless": true}), events, false, slotEnd, slotEnd.Add(meterSlot))
+	if next[0].Size != diskOnly {
+		t.Fatalf("the slot after bills %+v: the rounded stretch ended at 10:05", next[0].Size)
+	}
+}
+
+func TestAStretchAcrossSeveralSlotsBillsEachSlotItsPartAndTheWholeOnce(t *testing.T) {
+	// Awake 10:02:00 to 10:17:10: 15 min 10 s, rounded up to 16 minutes, 10:02 to 10:18.
+	events := map[string][]stateEvent{"proj-serverless": {{"asleep", at(-time.Hour)}, {"awake", at(2 * time.Minute)}, {"asleep", at(17*time.Minute + 10*time.Second)}}}
+	var total time.Duration
+	for i, want := range []time.Duration{3 * time.Minute, 5 * time.Minute, 5 * time.Minute, 3 * time.Minute} {
+		from := slotStart.Add(time.Duration(i) * meterSlot)
+		share := awakeShare(events["proj-serverless"], from, from.Add(meterSlot))
+		if share != want {
+			t.Fatalf("slot %d: %v want %v", i, share, want)
+		}
+		total += share
+	}
+	if total != 16*time.Minute {
+		t.Fatalf("total %v", total)
+	}
+}
+
+func TestAnUnreadableStateSettlesTheWholeSlotAtFullSize(t *testing.T) {
+	got, added := settleServices(deferCompute(services(), map[string]bool{"proj-serverless": true}), nil, true, slotStart, slotEnd)
+	if got[0].Size != asleepFull || added.CPUMilli != asleepFull.CPUMilli {
+		t.Fatalf("billed %+v added %+v", got[0].Size, added)
+	}
+}
+
+func TestASettledSlotIsNotSettledTwice(t *testing.T) {
+	events := map[string][]stateEvent{"proj-serverless": {{"awake", at(-time.Hour)}}}
+	once, first := settleServices(deferCompute(services(), map[string]bool{"proj-serverless": true}), events, false, slotStart, slotEnd)
+	_, second := settleServices(once, events, false, slotStart, slotEnd)
+	if first.CPUMilli != 500 || second.CPUMilli != 0 {
+		t.Fatalf("first %+v, second %+v", first, second)
+	}
+}
+
+func asleepDB(t *testing.T) (*sql.DB, sqlmock.Sqlmock) {
 	t.Helper()
-	mock.ExpectExec(`SAVEPOINT serverless_state`).WillReturnResult(sqlmock.NewResult(0, 0))
-	mock.ExpectQuery(`date_bin`).WillReturnRows(sqlmock.NewRows([]string{"slot"}).AddRow(slotStart))
-}
-
-func TestApplyAsleepBillsFromTheRecordedStateChanges(t *testing.T) {
 	db, mock, err := sqlmock.New()
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
-	readSlot(t, mock)
-	mock.ExpectQuery(`FROM serverless_state_log`).WithArgs("org-1", slotStart.Add(-time.Minute), slotEnd).
-		WillReturnRows(sqlmock.NewRows([]string{"project_id", "state", "at"}).AddRow("proj-serverless", "asleep", at(-time.Hour)))
+	t.Cleanup(func() { db.Close() })
+	return db, mock
+}
+
+func TestApplyAsleepDefersTheComputeOfADatabaseThatHasSlept(t *testing.T) {
+	db, mock := asleepDB(t)
+	mock.ExpectExec(`SAVEPOINT serverless_state`).WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectQuery(`FROM serverless_state_log`).WithArgs("org-1").WillReturnRows(sqlmock.NewRows([]string{"project_id"}).AddRow("proj-serverless"))
 	mock.ExpectExec(`RELEASE SAVEPOINT serverless_state`).WillReturnResult(sqlmock.NewResult(0, 0))
 	got := applyAsleep(context.Background(), db, "org-1", services())
-	if got[0].Size.CPUMilli != 0 || got[0].Size.DiskBytes != 5<<30 {
-		t.Fatalf("asleep database bills %+v", got[0].Size)
+	if got[0].Size != diskOnly || got[1].Size != asleepFull {
+		t.Fatalf("got %+v and %+v", got[0].Size, got[1].Size)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func TestAnUnreadableStateBillsTheWholeIntervalAtFullSize(t *testing.T) {
+func TestAnUnreadableStateBillsTheOpenSlotAtFullSize(t *testing.T) {
 	for name, arrange := range map[string]func(sqlmock.Sqlmock){
-		"the slot cannot be read": func(m sqlmock.Sqlmock) {
-			m.ExpectExec(`SAVEPOINT serverless_state`).WillReturnResult(sqlmock.NewResult(0, 0))
-			m.ExpectQuery(`date_bin`).WillReturnError(errors.New("down"))
-			m.ExpectExec(`ROLLBACK TO SAVEPOINT serverless_state`).WillReturnResult(sqlmock.NewResult(0, 0))
-		},
 		"the log cannot be read": func(m sqlmock.Sqlmock) {
-			readSlot(t, m)
+			m.ExpectExec(`SAVEPOINT serverless_state`).WillReturnResult(sqlmock.NewResult(0, 0))
 			m.ExpectQuery(`FROM serverless_state_log`).WillReturnError(errors.New("down"))
 			m.ExpectExec(`ROLLBACK TO SAVEPOINT serverless_state`).WillReturnResult(sqlmock.NewResult(0, 0))
 		},
 		"a row cannot be scanned": func(m sqlmock.Sqlmock) {
-			readSlot(t, m)
-			m.ExpectQuery(`FROM serverless_state_log`).WillReturnRows(sqlmock.NewRows([]string{"project_id", "state", "at"}).AddRow("proj-serverless", "asleep", "not a time"))
+			m.ExpectExec(`SAVEPOINT serverless_state`).WillReturnResult(sqlmock.NewResult(0, 0))
+			m.ExpectQuery(`FROM serverless_state_log`).WillReturnRows(sqlmock.NewRows([]string{"project_id"}).AddRow(nil))
 			m.ExpectExec(`ROLLBACK TO SAVEPOINT serverless_state`).WillReturnResult(sqlmock.NewResult(0, 0))
 		},
 		"no savepoint can be made": func(m sqlmock.Sqlmock) {
@@ -146,17 +200,41 @@ func TestAnUnreadableStateBillsTheWholeIntervalAtFullSize(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			db, mock, err := sqlmock.New()
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer db.Close()
+			db, mock := asleepDB(t)
 			arrange(mock)
 			for _, service := range applyAsleep(context.Background(), db, "org-1", services()) {
-				if service.Size != asleepFull {
-					t.Fatalf("%s bills %+v, want the full size", service.ProjectID, service.Size)
+				if service.Size != asleepFull || service.Full != nil {
+					t.Fatalf("%s bills %+v", service.ProjectID, service.Size)
 				}
 			}
 		})
+	}
+}
+
+func TestSettleSlotsWritesWhatTheClosedSlotWasAwakeFor(t *testing.T) {
+	db, mock := asleepDB(t)
+	deferred, _ := json.Marshal(deferCompute(services(), map[string]bool{"proj-serverless": true}))
+	mock.ExpectQuery(`date_bin`).WillReturnRows(sqlmock.NewRows([]string{"slot"}).AddRow(slotEnd))
+	mock.ExpectQuery(`FROM usage_samples`).WithArgs("org-1", slotEnd.Add(-3*meterSlot), slotEnd).
+		WillReturnRows(sqlmock.NewRows([]string{"slot_start", "breakdown"}).AddRow(slotStart, deferred))
+	mock.ExpectQuery(`FROM serverless_state_log`).WillReturnRows(sqlmock.NewRows([]string{"project_id", "state", "at"}).
+		AddRow("proj-serverless", "asleep", at(-time.Hour)).AddRow("proj-serverless", "awake", at(time.Minute)).AddRow("proj-serverless", "asleep", at(4*time.Minute+30*time.Second)))
+	mock.ExpectExec(`UPDATE usage_samples`).WithArgs("org-1", slotStart, int64(400), sqlmock.AnyArg(), sqlmock.AnyArg()).WillReturnResult(sqlmock.NewResult(0, 1))
+	if err := settleSlots(context.Background(), db, "org-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestASlotThatCannotBeSettledFailsOnlyTheSettling(t *testing.T) {
+	db, mock := asleepDB(t)
+	mock.ExpectExec(`SAVEPOINT serverless_state`).WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectQuery(`date_bin`).WillReturnError(errors.New("down"))
+	mock.ExpectExec(`ROLLBACK TO SAVEPOINT serverless_state`).WillReturnResult(sqlmock.NewResult(0, 0))
+	settleClosedSlots(context.Background(), db, "org-1")
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
 	}
 }

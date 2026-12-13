@@ -212,7 +212,7 @@ func clusterChangeStatus(err error) int {
 // isServerlessConflict is a serverless change the platform understood and will not do now: it is not
 // offered here, the database cannot sleep, a sleep or wake holds its disk, or it is asleep.
 func isServerlessConflict(err error) bool {
-	return errors.Is(err, service.ErrServerlessUnavailable) || errors.Is(err, service.ErrServerlessOneCopy) ||
+	return errors.Is(err, service.ErrServerlessUnavailable) || errors.Is(err, service.ErrServerlessOneCopy) || errors.Is(err, service.ErrServerlessNotPossible) ||
 		errors.Is(err, storage.ErrWarmDiskLeased) || errors.Is(err, warmpool.ErrAsleep) || errors.Is(err, service.ErrProjectOperationRunning)
 }
 

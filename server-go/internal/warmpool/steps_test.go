@@ -34,7 +34,7 @@ func newStepsWorld(t *testing.T, clusterToken, podToken int64) *stepsWorld {
 	kube := k8s.NewMockClient()
 	cluster := &unstructured.Unstructured{Object: map[string]interface{}{
 		"apiVersion": "postgresql.cnpg.io/v1", "kind": "Cluster",
-		"metadata": map[string]interface{}{"name": testCluster, "namespace": testNamespace},
+		"metadata": map[string]interface{}{"name": testCluster, "namespace": testNamespace, "labels": map[string]interface{}{k8s.ServerlessLabel: "true"}},
 	}}
 	if clusterToken > 0 {
 		cluster.SetAnnotations(map[string]string{LeaseTokenAnnotation: strconv.FormatInt(clusterToken, 10)})

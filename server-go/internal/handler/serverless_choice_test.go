@@ -15,9 +15,9 @@ import (
 
 type serverlessSwitchStub struct{ setErr error }
 
-func (serverlessSwitchStub) CanSleep(*unstructured.Unstructured) error              { return nil }
+func (serverlessSwitchStub) CanSleep(*unstructured.Unstructured, string) error      { return nil }
 func (serverlessSwitchStub) Wake(context.Context, *unstructured.Unstructured) error { return nil }
-func (s serverlessSwitchStub) SetServerless(_ context.Context, cluster *unstructured.Unstructured, on bool) error {
+func (s serverlessSwitchStub) SetServerless(_ context.Context, _ *unstructured.Unstructured, _ string, _ bool) error {
 	return s.setErr
 }
 

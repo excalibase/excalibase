@@ -89,6 +89,8 @@ func serveConfigAt(cfg config.AppConfig, flags features.Flags, now func() time.T
 		MySQL bool `json:"mysql"`
 		// Functions is false on an install with no function runtime, so Studio says so instead of offering a deploy (EXC-965).
 		Functions bool `json:"functions"`
+		// Serverless is whether new databases may be serverless here: the warm pool is on and clients can reach the waker (EXC-996).
+		Serverless bool `json:"serverless"`
 		// StandbyMaxMinutes is the longest an app may keep its old copies warm after a blue-green switch (EXC-918).
 		StandbyMaxMinutes int `json:"standbyMaxMinutes"`
 	}
@@ -97,7 +99,7 @@ func serveConfigAt(cfg config.AppConfig, flags features.Flags, now func() time.T
 			SiteGitBuilds: cfg.SiteGitBuildsOn(),
 			CustomDomains: customDomainsOn(cfg), SiteCustomDomains: cfg.SitesCustomDomainsAvailable(), Features: reportedFeatures(cfg, features.Snapshot(r.Context(), flags)),
 			APIURL: strings.TrimRight(cfg.PublicBaseURL, "/"), AdminHost: cfg.AdminHost, AdminConsole: !cfg.AdminConsoleDisabled(), SupportEmail: cfg.SupportEmail,
-			SingleHost: cfg.ProvisionerMode == singleHostMode, MySQL: cfg.MySQLCreationOn(), Functions: cfg.FunctionsAvailable(), StandbyMaxMinutes: standbyMaxMinutes(cfg)}
+			SingleHost: cfg.ProvisionerMode == singleHostMode, MySQL: cfg.MySQLCreationOn(), Functions: cfg.FunctionsAvailable(), Serverless: serverlessOffered(r.Context(), cfg, flags), StandbyMaxMinutes: standbyMaxMinutes(cfg)}
 		if features.Enabled(r.Context(), flags, features.Credits) {
 			body.Credits = &creditTermsBody{TermsVersion: cfg.Credits.TermsVersion, TermsURL: cfg.Credits.TermsURL, BillingStartsAt: announcedBillingStart(cfg, now())}
 		}

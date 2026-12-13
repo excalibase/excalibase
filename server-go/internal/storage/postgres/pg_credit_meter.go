@@ -284,6 +284,7 @@ func (s *Store) sampleOrgUsage(ctx context.Context, q planbudget.Querier, orgID 
 	if err != nil {
 		return fmt.Errorf("write the usage sample: %w", err)
 	}
+	settleClosedSlots(ctx, q, orgID)
 	return nil
 }
 

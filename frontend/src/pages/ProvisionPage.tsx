@@ -10,7 +10,7 @@ import { usePostgresCatalog, findMajor, type PostgresMajor } from '../api/postgr
 import { PostgresVersionPicker } from '../components/PostgresVersionPicker';
 import { MySQLVersionPicker } from '../components/MySQLVersionPicker';
 import { useMySQLCatalog } from '../api/mysqlCatalog';
-import { useFeatureEnabled, useMySQLOffered, useSingleHost } from '../hooks/useDeploymentMode';
+import { useFeatureEnabled, useMySQLOffered, useServerlessOffered, useSingleHost } from '../hooks/useDeploymentMode';
 import type { DatabaseSettings } from '../types';
 import { DOCUMENTDB_LABEL } from '../utils/engine';
 import { serverErrorMessage } from '../utils/serverError';
@@ -145,7 +145,7 @@ export function ProvisionPage() {
   const { enabled: haOn } = useFeatureEnabled('dbha');
   const { enabled: budgetOn } = useFeatureEnabled('planbudget');
   const copiesOn = haOn || budgetOn;
-  const { enabled: serverlessOn } = useFeatureEnabled('serverlesswarmpool');
+  const serverlessOn = useServerlessOffered();
   const singleHost = useSingleHost();
   const [copies, setCopies] = useState(1);
   // Untouched, the plan decides: Free starts serverless, a paid plan always-on (EXC-996).
@@ -201,7 +201,8 @@ export function ProvisionPage() {
   // Serverless is for a one-copy PostgreSQL database on Kubernetes, where the platform runs the warm pool.
   const serverlessOffered = serverlessOn && !singleHost && engine === 'POSTGRESQL' && !documentDb && !('copies' in chosenCopies);
   const serverless = serverlessChoice ?? selectedOrg?.tier === 'FREE';
-  const chosenServerless = serverlessOffered ? { serverless } : {};
+  // Sent only when the user picked one; untouched, the server applies the plan's default.
+  const chosenServerless = serverlessOffered && serverlessChoice !== null ? { serverless: serverlessChoice } : {};
   const databaseSettings = (): DatabaseSettings =>
     isMySQL
       ? { databaseType: DatabaseType.MYSQL, mysqlVersion, ...chosenPassword, ...chosenCopies }

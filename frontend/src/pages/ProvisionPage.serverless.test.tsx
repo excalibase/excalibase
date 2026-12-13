@@ -19,7 +19,7 @@ const CATALOG = { documentDbRef: 'v', majors: [{ major: '17', available: true, d
 function renderPage(options: { serverless: boolean; tier: string; singleHost?: boolean }) {
   vi.mocked(listMyOrgs).mockResolvedValue([{ id: 'org-1', name: 'Acme', slug: 'acme', tier: options.tier, ownerId: 'u1' }]);
   vi.mocked(api.get).mockImplementation(async (url: string) => {
-    if (url === '/config') return { data: { deploymentMode: 'cloud', singleHost: options.singleHost ?? false, features: { serverlesswarmpool: options.serverless } } } as never;
+    if (url === '/config') return { data: { deploymentMode: 'cloud', singleHost: options.singleHost ?? false, serverless: options.serverless, features: {} } } as never;
     if (url === '/postgres/catalog') return { data: CATALOG } as never;
     if (url === '/tiers') return { data: [{ tier: options.tier, version: 1, maxProjects: 5, instances: 1, maxCopies: 1, storageSize: '5Gi', memory: '512Mi', cpu: '0.5' }] } as never;
     throw new Error(`unexpected GET ${url}`);
@@ -47,13 +47,22 @@ async function create(user: ReturnType<typeof userEvent.setup>) {
 describe('ProvisionPage serverless choice', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  test('Free starts on serverless and sends it', async () => {
+  test('Free starts on serverless but sends nothing until the user picks: the server applies its default', async () => {
     const user = userEvent.setup();
     renderPage({ serverless: true, tier: 'FREE' });
     await loaded();
     expect(await screen.findByTestId('provision-serverless-on')).toBeChecked();
     await create(user);
-    expect(api.post).toHaveBeenCalledWith('/provision', expect.objectContaining({ serverless: true }), expect.anything());
+    expect(vi.mocked(api.post).mock.calls[0][1]).not.toHaveProperty('serverless');
+  });
+
+  test('a Free user who picks always-on sends it', async () => {
+    const user = userEvent.setup();
+    renderPage({ serverless: true, tier: 'FREE' });
+    await loaded();
+    await user.click(await screen.findByTestId('provision-serverless-off'));
+    await create(user);
+    expect(api.post).toHaveBeenCalledWith('/provision', expect.objectContaining({ serverless: false }), expect.anything());
   });
 
   test('a paid plan starts on always-on and the user can switch', async () => {

@@ -3,6 +3,7 @@ package k8s
 import (
 	"errors"
 	"maps"
+	"slices"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -676,6 +677,17 @@ func serverlessProbes() map[string]interface{} {
 		"readiness": map[string]interface{}{probePeriodSeconds: int64(1)},
 		"startup":   map[string]interface{}{probePeriodSeconds: int64(1), "failureThreshold": int64(3600)},
 	}
+}
+
+// SetServerlessProbes gives a Cluster the one-second probes a serverless database is created with.
+func SetServerlessProbes(cluster *unstructured.Unstructured) error {
+	return unstructured.SetNestedField(cluster.Object, serverlessProbes(), "spec", "probes")
+}
+
+// HasOnePodClaims reports whether the Cluster's claim template makes its disks ReadWriteOncePod.
+func HasOnePodClaims(cluster *unstructured.Unstructured) bool {
+	modes, _, _ := unstructured.NestedStringSlice(cluster.Object, "spec", "storage", "pvcTemplate", pvcAccessModesKey)
+	return slices.Contains(modes, string(corev1.ReadWriteOncePod))
 }
 
 func onePodClaims(spec map[string]interface{}) {

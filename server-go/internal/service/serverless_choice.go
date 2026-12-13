@@ -21,6 +21,9 @@ var (
 	ErrServerlessUnavailable = errors.New("serverless databases are not available on this platform")
 	// ErrServerlessPostgresOnly refuses serverless for any database but plain Postgres.
 	ErrServerlessPostgresOnly = errors.New("serverless is available for Postgres databases only")
+	// ErrServerlessNotPossible refuses switching a database the pool cannot keep: more than one copy,
+	// or a disk two pods could mount (only a database created as serverless can be switched to it).
+	ErrServerlessNotPossible = errors.New("this database cannot be made serverless")
 	// ErrServerlessOneCopy refuses serverless for a database the pool cannot keep, one with more than one copy.
 	ErrServerlessOneCopy = errors.New("serverless needs a database that runs one copy")
 )
@@ -28,9 +31,9 @@ var (
 // ServerlessSwitch is the warm pool's leased switch between always-on and
 // serverless; the sleep pass and the waker go through the same leases.
 type ServerlessSwitch interface {
-	CanSleep(cluster *unstructured.Unstructured) error
+	CanSleep(cluster *unstructured.Unstructured, projectID string) error
 	Wake(ctx context.Context, cluster *unstructured.Unstructured) error
-	SetServerless(ctx context.Context, cluster *unstructured.Unstructured, on bool) error
+	SetServerless(ctx context.Context, cluster *unstructured.Unstructured, projectID string, on bool) error
 }
 
 // serverlessParts is what a ProvisioningService holds of the serverless choice (EXC-996).
@@ -116,15 +119,15 @@ func (s *ProvisioningService) SetServerless(ctx context.Context, projectID strin
 		return nil
 	}
 	if on {
-		if err := s.serverless.CanSleep(cluster); err != nil {
-			return fmt.Errorf(wrapWithCause, ErrServerlessOneCopy, err)
+		if err := s.serverless.CanSleep(cluster, projectID); err != nil {
+			return fmt.Errorf(wrapWithCause, ErrServerlessNotPossible, err)
 		}
-		return s.serverless.SetServerless(ctx, cluster, true)
+		return s.serverless.SetServerless(ctx, cluster, projectID, true)
 	}
 	if err := s.wakeBeforeAlwaysOn(ctx, inst, cluster); err != nil {
 		return err
 	}
-	return s.serverless.SetServerless(ctx, cluster, false)
+	return s.serverless.SetServerless(ctx, cluster, projectID, false)
 }
 
 // wakeBeforeAlwaysOn wakes a database the pool put to sleep and restarts its watchers.
@@ -148,7 +151,7 @@ func serverlessOn(cluster *unstructured.Unstructured) bool {
 // serverlessOffered is what Studio shows of one database: serverless is on the
 // platform and this database is one the pool can keep.
 func (s *ProvisioningService) serverlessOfferedFor(cluster *unstructured.Unstructured, inst *domain.DatabaseInstance) bool {
-	return s.ServerlessOffered() && !inst.DocumentDB && s.serverless.CanSleep(cluster) == nil
+	return s.ServerlessOffered() && !inst.DocumentDB && s.serverless.CanSleep(cluster, inst.ProjectID) == nil
 }
 
 // watchersAfterWake restarts the watchers a wake left stopped: the user's resume does the same.

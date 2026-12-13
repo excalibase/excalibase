@@ -11,6 +11,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/handler"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/wakerapi"
@@ -45,6 +46,14 @@ type wakerKube interface {
 type serverlessWaker struct {
 	loop    *warmpool.SleepLoop
 	handler *handler.WakerHandler
+	wake    *warmpool.WakeService
+}
+
+// serverlessOffered is whether users may choose serverless: a Kubernetes install with the warm pool on
+// whose chart named a way for clients to reach the waker. It is the condition the sleep is built under.
+func serverlessOffered(ctx context.Context, cfg config.AppConfig, flags features.Flags) bool {
+	return cfg.ProvisionerMode == string(domain.ModeK8s) && features.Enabled(ctx, flags, features.ServerlessWarmPool) &&
+		config.ServerlessWakerIngress() == wakerIngressCilium
 }
 
 // serverlessIfReachable builds the idle sleep and the waker's handler only when
@@ -85,7 +94,7 @@ func buildServerless(cfg config.AppConfig, store warmPoolStore, kube k8s.KubeCli
 	if err != nil {
 		return nil, err
 	}
-	return &serverlessWaker{loop: loop, handler: wakerHandler}, nil
+	return &serverlessWaker{loop: loop, handler: wakerHandler, wake: wake}, nil
 }
 
 // serverlessProjects names the databases of ACTIVE Kubernetes Postgres projects,

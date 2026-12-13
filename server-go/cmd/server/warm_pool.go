@@ -222,6 +222,7 @@ func wireWarmPool(cfg config.AppConfig, sqlStore storage.PlatformStore, kube k8s
 		log.Print("serverless warm pool: on; the planner runs on the leading replica, the idle sleep is off")
 		return nil
 	}
+	parts.hibernation.OnWoken(waker.wake.RecordWake)
 	waker.loop.Start(context.Background(), sleepPassInterval)
 	log.Printf("serverless warm pool: on; the planner and the idle sleep (%d minutes) run on the leading replica", cfg.ServerlessIdleMinutes)
 	return waker.handler

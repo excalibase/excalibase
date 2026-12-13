@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log"
 	"time"
@@ -112,19 +113,6 @@ func scaleUp(value int64, awake time.Duration) int64 {
 	return (value*int64(awake/time.Second) + slot - 1) / slot
 }
 
-// billAwakeMinutes bills each database that has recorded state changes for the
-// minutes it was awake in the slot. Any other database, and any app, is left as
-// it is: an always-on database has no record.
-func billAwakeMinutes(services []planbudget.ServiceUse, events map[string][]stateEvent, from, to time.Time) []planbudget.ServiceUse {
-	for i, service := range services {
-		recorded, serverless := events[service.ProjectID]
-		if service.Kind == planbudget.KindDatabase && serverless {
-			services[i].Size = scaleCompute(service.Size, awakeShare(recorded, from, to))
-		}
-	}
-	return services
-}
-
 // stateEvents reads the state changes that touch [from-1min, to): those whose
 // state still held at the start of that window, and those after it. The extra
 // minute lets a stretch that ended just before the slot round up into it.
@@ -159,29 +147,156 @@ func currentSlot(ctx context.Context, q planbudget.Querier) (time.Time, error) {
 	return from, err
 }
 
-// applyAsleep bills a serverless database's compute by the minutes it was awake
-// in the sample's slot. A state that cannot be read bills the whole slot at full
-// size: an error never under-bills. The read runs under a savepoint, so a failed
+// trackedProjects are the org's databases with a recorded sleep state: serverless
+// ones that have slept at least once. Any other database is always awake.
+func trackedProjects(ctx context.Context, q planbudget.Querier, orgID string) (map[string]bool, error) {
+	rows, err := q.QueryContext(ctx, `
+		SELECT DISTINCT l.project_id FROM serverless_state_log l
+		JOIN database_instances d ON d.project_id = l.project_id WHERE d.org_id = $1`, orgID)
+	if err != nil {
+		return nil, fmt.Errorf("read the serverless databases that have slept: %w", err)
+	}
+	defer rows.Close()
+	tracked := map[string]bool{}
+	for rows.Next() {
+		var projectID string
+		if err := rows.Scan(&projectID); err != nil {
+			return nil, fmt.Errorf("scan a serverless database: %w", err)
+		}
+		tracked[projectID] = true
+	}
+	return tracked, rows.Err()
+}
+
+// deferCompute leaves the compute of a tracked database out of the open slot and
+// remembers its full size: the slot is not over, so what it was awake for is not
+// known. settleServices bills it once the slot has closed.
+func deferCompute(services []planbudget.ServiceUse, tracked map[string]bool) []planbudget.ServiceUse {
+	for i, service := range services {
+		if service.Kind == planbudget.KindDatabase && tracked[service.ProjectID] {
+			full := service.Size
+			services[i].Full = &full
+			services[i].Size = planbudget.Size{DiskBytes: full.DiskBytes, Services: full.Services}
+		}
+	}
+	return services
+}
+
+// applyAsleep defers the compute of every serverless database that has slept to
+// the slot's close. A state that cannot be read leaves every database billed in
+// full: an error never under-bills. The read runs under a savepoint, so a failed
 // read cannot abort the sample's transaction.
 func applyAsleep(ctx context.Context, q planbudget.Querier, orgID string, services []planbudget.ServiceUse) []planbudget.ServiceUse {
-	if _, err := q.ExecContext(ctx, `SAVEPOINT serverless_state`); err != nil {
+	tracked, err := underSavepoint(ctx, q, orgID, func() (map[string]bool, error) { return trackedProjects(ctx, q, orgID) })
+	if err != nil {
 		log.Printf("WARN: credit meter: %v; every database of %s is counted in full", err, orgID)
 		return services
 	}
-	from, err := currentSlot(ctx, q)
-	var events map[string][]stateEvent
-	if err == nil {
-		events, err = stateEvents(ctx, q, orgID, from, from.Add(meterSlot))
+	return deferCompute(services, tracked)
+}
+
+// underSavepoint runs read so that its failure leaves the transaction usable.
+func underSavepoint[T any](ctx context.Context, q planbudget.Querier, orgID string, read func() (T, error)) (T, error) {
+	var zero T
+	if _, err := q.ExecContext(ctx, `SAVEPOINT serverless_state`); err != nil {
+		return zero, err
 	}
+	value, err := read()
 	if err != nil {
-		log.Printf("WARN: credit meter: %v; every database of %s is counted in full", err, orgID)
 		if _, rollbackErr := q.ExecContext(ctx, `ROLLBACK TO SAVEPOINT serverless_state`); rollbackErr != nil {
 			log.Printf("WARN: credit meter: roll back the state read for %s: %v", orgID, rollbackErr)
 		}
-		return services
+		return zero, err
 	}
 	if _, err := q.ExecContext(ctx, `RELEASE SAVEPOINT serverless_state`); err != nil {
 		log.Printf("WARN: credit meter: release the state read for %s: %v", orgID, err)
 	}
-	return billAwakeMinutes(services, events, from, from.Add(meterSlot))
+	return value, nil
+}
+
+// settleServices bills the compute a closed slot left out: each database that
+// has a Full size gets it scaled to the minutes it was awake in [from, to). A state
+// that could not be read (unreadable) bills the whole slot. It returns the compute added.
+func settleServices(services []planbudget.ServiceUse, events map[string][]stateEvent, unreadable bool, from, to time.Time) ([]planbudget.ServiceUse, planbudget.Size) {
+	var added planbudget.Size
+	for i, service := range services {
+		if service.Full == nil {
+			continue
+		}
+		billed := *service.Full
+		if !unreadable {
+			billed = scaleCompute(*service.Full, awakeShare(events[service.ProjectID], from, to))
+		}
+		added.CPUMilli += billed.CPUMilli - service.Size.CPUMilli
+		added.MemoryBytes += billed.MemoryBytes - service.Size.MemoryBytes
+		services[i].Size, services[i].Full = billed, nil
+	}
+	return services, added
+}
+
+type closedSlot struct {
+	start    time.Time
+	services []planbudget.ServiceUse
+}
+
+// settleClosedSlots bills the compute of the org's last three closed slots that
+// still wait for it, so a pass that failed is made up by the next. It never fails
+// the sample: what it cannot settle waits for the next pass.
+func settleClosedSlots(ctx context.Context, q planbudget.Querier, orgID string) {
+	if _, err := underSavepoint(ctx, q, orgID, func() (struct{}, error) { return struct{}{}, settleSlots(ctx, q, orgID) }); err != nil {
+		log.Printf("WARN: credit meter: settle the closed slots of %s: %v; they are settled by a later sample", orgID, err)
+	}
+}
+
+func settleSlots(ctx context.Context, q planbudget.Querier, orgID string) error {
+	open, err := currentSlot(ctx, q)
+	if err != nil {
+		return err
+	}
+	slots, err := waitingSlots(ctx, q, orgID, open.Add(-3*meterSlot), open)
+	if err != nil {
+		return err
+	}
+	for _, slot := range slots {
+		events, readErr := stateEvents(ctx, q, orgID, slot.start, slot.start.Add(meterSlot))
+		if readErr != nil {
+			log.Printf("WARN: credit meter: %v; %s's closed slot is billed in full", readErr, orgID)
+		}
+		services, added := settleServices(slot.services, events, readErr != nil, slot.start, slot.start.Add(meterSlot))
+		breakdown, err := json.Marshal(services)
+		if err != nil {
+			return err
+		}
+		if _, err := q.ExecContext(ctx, `
+			UPDATE usage_samples SET cpu_milli = cpu_milli + $3, memory_bytes = memory_bytes + $4, breakdown = $5
+			WHERE org_id = $1 AND slot_start = $2`, orgID, slot.start, added.CPUMilli, added.MemoryBytes, breakdown); err != nil {
+			return fmt.Errorf("write the settled slot: %w", err)
+		}
+	}
+	return nil
+}
+
+// waitingSlots are the slots in [from, to) with a database whose compute waits for the slot to close.
+func waitingSlots(ctx context.Context, q planbudget.Querier, orgID string, from, to time.Time) ([]closedSlot, error) {
+	rows, err := q.QueryContext(ctx, `
+		SELECT slot_start, breakdown FROM usage_samples
+		WHERE org_id = $1 AND slot_start >= $2 AND slot_start < $3 AND breakdown::text LIKE '%"full"%'
+		ORDER BY slot_start FOR UPDATE`, orgID, from, to)
+	if err != nil {
+		return nil, fmt.Errorf("read the closed slots: %w", err)
+	}
+	defer rows.Close()
+	var slots []closedSlot
+	for rows.Next() {
+		var slot closedSlot
+		var breakdown []byte
+		if err := rows.Scan(&slot.start, &breakdown); err != nil {
+			return nil, fmt.Errorf("scan a closed slot: %w", err)
+		}
+		if err := json.Unmarshal(breakdown, &slot.services); err != nil {
+			return nil, fmt.Errorf("read a slot's breakdown: %w", err)
+		}
+		slots = append(slots, slot)
+	}
+	return slots, rows.Err()
 }

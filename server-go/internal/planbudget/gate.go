@@ -223,6 +223,9 @@ type ServiceUse struct {
 	Size      Size   `json:"size"`
 	// Unrecorded marks a database whose size was never written down.
 	Unrecorded bool `json:"unrecorded,omitempty"`
+	// Full is the size a serverless database's open slot left out (it bills the disk only until the slot closes);
+	// the credit meter settles it from the sleep log and clears it (EXC-996).
+	Full *Size `json:"full,omitempty"`
 }
 
 // Kinds of service an org's budget is spent on.
