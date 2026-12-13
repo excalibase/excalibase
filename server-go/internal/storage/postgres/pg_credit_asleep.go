@@ -262,13 +262,15 @@ func settleSlots(ctx context.Context, q planbudget.Querier, orgID string) error 
 		if readErr != nil {
 			log.Printf("WARN: credit meter: %v; %s's closed slot is billed in full", readErr, orgID)
 		}
+		// Only serverless databases settle here, so the awake compute is also the database share billing reads (EXC-998).
 		services, added := settleServices(slot.services, events, readErr != nil, slot.start, slot.start.Add(meterSlot))
 		breakdown, err := json.Marshal(services)
 		if err != nil {
 			return err
 		}
 		if _, err := q.ExecContext(ctx, `
-			UPDATE usage_samples SET cpu_milli = cpu_milli + $3, memory_bytes = memory_bytes + $4, breakdown = $5
+			UPDATE usage_samples SET cpu_milli = cpu_milli + $3, memory_bytes = memory_bytes + $4, breakdown = $5,
+				database_cpu_milli = database_cpu_milli + $3, database_memory_bytes = database_memory_bytes + $4
 			WHERE org_id = $1 AND slot_start = $2`, orgID, slot.start, added.CPUMilli, added.MemoryBytes, breakdown); err != nil {
 			return fmt.Errorf("write the settled slot: %w", err)
 		}
