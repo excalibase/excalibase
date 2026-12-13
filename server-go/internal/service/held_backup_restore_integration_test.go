@@ -212,6 +212,12 @@ SELECT COUNT(*) FROM information_schema.events WHERE event_schema = 'restored';`
 	if got := rootSQL("restored", "INSERT INTO defined VALUES (7); SELECT COUNT(*) FROM defined_log"); strings.Fields(got)[0] != "1" {
 		t.Fatalf("a trigger whose old definer is missing must fire after the restore: %q", got)
 	}
+	clientCommandsNeverRun(ctx, t, docker, streamer, target, result.Namespace)
+}
+
+// clientCommandsNeverRun loads dumps that carry a mysql client command (\! and system) and shows none of them ran a shell command.
+func clientCommandsNeverRun(ctx context.Context, t *testing.T, docker *provisioner.RealDockerClient, streamer *ContainerDumpStreamer, target *domain.DatabaseInstance, container string) {
+	t.Helper()
 	for i, command := range []string{`\! touch /tmp/held_pwned_bang`, `system touch /tmp/held_pwned_system`} {
 		var gz bytes.Buffer
 		zw := gzip.NewWriter(&gz)
@@ -221,7 +227,7 @@ SELECT COUNT(*) FROM information_schema.events WHERE event_schema = 'restored';`
 		hostile.DatabaseName = "restored_hostile"
 		var sink bytes.Buffer
 		_ = streamer.LoadDump(ctx, &hostile, heldMySQLDumpFormat.restore(&hostile, fmt.Sprintf("h%d", i)), bytes.NewReader(gz.Bytes()), &sink)
-		shown, err := docker.ExecInContainerStdin(ctx, result.Namespace, []string{"sh", "-s"}, "ls /tmp | grep -c held_pwned || true\n")
+		shown, err := docker.ExecInContainerStdin(ctx, container, []string{"sh", "-s"}, "ls /tmp | grep -c held_pwned || true\n")
 		if err != nil || strings.TrimSpace(shown) != "0" {
 			t.Fatalf("a client command in a dump ran a shell command (%q): %q %v", command, shown, err)
 		}

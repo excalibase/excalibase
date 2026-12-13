@@ -123,7 +123,7 @@ func (s *ProvisioningService) holdHeldLoad(ctx context.Context, databaseID strin
 // requireRestoring admits only a database that is RESTORING.
 func requireRestoring(projectID, status string) error {
 	if status != string(domain.StatusRestoring) {
-		return fmt.Errorf("project %s is %s: %w", projectID, status, storage.ErrProjectNotRestoring)
+		return fmt.Errorf("%w: %s is %s", storage.ErrProjectNotRestoring, projectID, status)
 	}
 	return nil
 }
