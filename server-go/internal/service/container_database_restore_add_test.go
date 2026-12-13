@@ -181,11 +181,13 @@ func restoringDatabase(t *testing.T, svc *ProvisioningService, container string)
 	t.Helper()
 	var build func()
 	svc.SetBackgroundRunner(func(f func()) { build = f })
-	accepted, err := svc.AddRestoringDatabase(context.Background(), container, testUser1, namedPostgres("restored"), (&builtDatabase{}).record)
+	built := &builtDatabase{}
+	accepted, err := svc.AddRestoringDatabase(context.Background(), container, testUser1, namedPostgres("restored"), built.record)
 	if err != nil {
 		t.Fatal(err)
 	}
 	build()
+	built.release()
 	return accepted.ProjectID
 }
 
