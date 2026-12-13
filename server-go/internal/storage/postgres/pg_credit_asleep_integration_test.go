@@ -78,18 +78,19 @@ func TestSampleOrg_ABriefWakeInsideASlotIsBilledOnceTheSlotClosed(t *testing.T) 
 	if err := store.SampleOrg(ctx, org); err != nil {
 		t.Fatal(err)
 	}
-	for _, row := range samplesOf(t, store, org) {
-		if row.slot.Equal(closed) && row.cpu != freeDatabaseCPU+freeDatabaseCPU*4/5 {
-			t.Fatalf("the closed slot bills %d milli-CPU, want %d", row.cpu, freeDatabaseCPU+freeDatabaseCPU*4/5)
-		}
-	}
+	requireClosedSlotCPU(t, store, org, closed, freeDatabaseCPU+freeDatabaseCPU*4/5)
 	// Settled once: a third sample adds nothing.
 	if err := store.SampleOrg(ctx, org); err != nil {
 		t.Fatal(err)
 	}
+	requireClosedSlotCPU(t, store, org, closed, freeDatabaseCPU+freeDatabaseCPU*4/5)
+}
+
+func requireClosedSlotCPU(t *testing.T, store *Store, org string, slot time.Time, want int64) {
+	t.Helper()
 	for _, row := range samplesOf(t, store, org) {
-		if row.slot.Equal(closed) && row.cpu != freeDatabaseCPU+freeDatabaseCPU*4/5 {
-			t.Fatalf("a second settle changed the slot: %d", row.cpu)
+		if row.slot.Equal(slot) && row.cpu != want {
+			t.Fatalf("the closed slot bills %d milli-CPU, want %d", row.cpu, want)
 		}
 	}
 }

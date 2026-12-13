@@ -679,14 +679,19 @@ func serverlessProbes() map[string]interface{} {
 	}
 }
 
+const (
+	probesField  = "probes"
+	storageField = "storage"
+)
+
 // SetServerlessProbes gives a Cluster the one-second probes a serverless database is created with.
 func SetServerlessProbes(cluster *unstructured.Unstructured) error {
-	return unstructured.SetNestedField(cluster.Object, serverlessProbes(), "spec", "probes")
+	return unstructured.SetNestedField(cluster.Object, serverlessProbes(), "spec", probesField)
 }
 
 // HasOnePodClaims reports whether the Cluster's claim template makes its disks ReadWriteOncePod.
 func HasOnePodClaims(cluster *unstructured.Unstructured) bool {
-	modes, _, _ := unstructured.NestedStringSlice(cluster.Object, "spec", "storage", "pvcTemplate", pvcAccessModesKey)
+	modes, _, _ := unstructured.NestedStringSlice(cluster.Object, "spec", storageField, "pvcTemplate", pvcAccessModesKey)
 	return slices.Contains(modes, string(corev1.ReadWriteOncePod))
 }
 
