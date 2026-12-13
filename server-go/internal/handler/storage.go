@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -119,6 +120,39 @@ func (h *StorageHandler) Routes(r chi.Router) {
 // would otherwise reject anonymous access.
 func (h *StorageHandler) PublicRoutes(r chi.Router) {
 	r.Get("/storage/v1/object/public/{projectId}/{bucket}/*", h.PublicGetObject)
+	r.Get("/storage/v1/public-origin/projects/{projectId}/buckets/{bucketId}/*", h.PublicOriginGetObject)
+}
+
+// PublicOriginGetObject is the public origin (STORAGE_PUBLIC_URL is <platform address>/storage/v1/public-origin): public links are that origin plus the store key
+// projects/<project>/buckets/<bucketID>/<key>. It serves only objects of public buckets and answers 404 to everything
+// else, a private bucket's files included, so a known store key reads nothing it should not.
+func (h *StorageHandler) PublicOriginGetObject(w http.ResponseWriter, r *http.Request) {
+	key, ok := publicOriginKey(r)
+	if !ok {
+		httpError(w, errNotFound, http.StatusNotFound)
+		return
+	}
+	target, err := h.svc.PublicOriginURL(r.Context(), chi.URLParam(r, projectParam), chi.URLParam(r, "bucketId"), key)
+	if errors.Is(err, storagesvc.ErrObjectNotFound) {
+		httpError(w, errNotFound, http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		storageError(w, "public origin object", err)
+		return
+	}
+	http.Redirect(w, r, target, http.StatusFound)
+}
+
+// publicOriginKey decodes the key exactly once. chi matches on RawPath when Go keeps one (a non-canonical escape),
+// and then hands over the still-escaped segment; otherwise the segment is already decoded.
+func publicOriginKey(r *http.Request) (string, bool) {
+	key := strings.TrimPrefix(chi.URLParam(r, "*"), "/")
+	if r.URL.RawPath == "" {
+		return key, true
+	}
+	decoded, err := url.PathUnescape(key)
+	return decoded, err == nil
 }
 
 func (h *StorageHandler) ListBuckets(w http.ResponseWriter, r *http.Request) {

@@ -622,6 +622,46 @@ func (s *Service) SignDownloadURL(ctx context.Context, projectID, bucketName, ke
 	return &DownloadURLResponse{URL: url, ExpiresAt: expires, Public: false}, nil
 }
 
+// PublicOriginURL is where the public origin sends a read of the store key
+// projects/<project>/buckets/<bucketID>/<key>. The origin knows the store key
+// only, so the catalogue is asked: an object is served only when it is a row of
+// an active public bucket of that project. Every other case, a private bucket
+// included, is the same ErrObjectNotFound, so nothing says which keys exist.
+func (s *Service) PublicOriginURL(ctx context.Context, projectID, bucketID, key string) (string, error) {
+	if s.objects == nil {
+		return "", errObjectStoreUnset
+	}
+	if validateObjectKey(key) != nil {
+		return "", ErrObjectNotFound
+	}
+	buckets, err := s.store.ListBuckets(ctx, projectID)
+	if err != nil {
+		return "", fmt.Errorf("list buckets for the public origin: %w", err)
+	}
+	for _, bucket := range buckets {
+		if bucket.ID != bucketID {
+			continue
+		}
+		if !bucket.Public || bucket.Status == BucketStatusDeleting {
+			return "", ErrObjectNotFound
+		}
+		return s.publicObjectLink(ctx, projectID, bucket.ID, key)
+	}
+	return "", ErrObjectNotFound
+}
+
+func (s *Service) publicObjectLink(ctx context.Context, projectID, bucketID, key string) (string, error) {
+	obj, err := s.store.GetObject(ctx, bucketID, key)
+	if err != nil {
+		return "", fmt.Errorf("load object for the public origin: %w", err)
+	}
+	if obj == nil {
+		return "", ErrObjectNotFound
+	}
+	url, _, err := s.objects.SignedGetURL(ctx, projectID, bucketID, key, false, 5*time.Minute)
+	return url, err
+}
+
 // servesAsDownload reports whether an object's recorded type is one a browser
 // would render. An object with no row yet is served as-is: there is nothing
 // to go on, and the signed URL only reaches someone already authorised.
