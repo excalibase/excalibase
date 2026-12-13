@@ -10,7 +10,8 @@ import { containsLabel, lastUsedAt, projectStatus, relativeTime, rowAction, serv
 import { ResumeButton } from './ResumeButton';
 import { useProjectServices, type LoadedServices } from './useHomeData';
 import type { DatabaseInstance } from '../../types';
-import { ContainerLinks } from '../../components/containers/ContainerNav';
+import { ContainerLinks, containerPath } from '../../components/containers/ContainerNav';
+import { containerOfDatabase, useProjectContainers, type ProjectContainer } from '../../api/projectContainers';
 import { formatInstant, parseInstant } from '../../utils/instant';
 
 interface ProjectRow {
@@ -35,7 +36,21 @@ export function buildRows(projects: readonly DatabaseInstance[], services: (proj
     .sort((a, b) => (b.lastUsed ?? 0) - (a.lastUsed ?? 0) || parseInstant(b.project.createdAt) - parseInstant(a.project.createdAt));
 }
 
-function columns(now: Date): Column<ProjectRow>[] {
+// With project containers on, the container that holds the database, linked to its page.
+function containerColumn(containers: readonly ProjectContainer[]): Column<ProjectRow> {
+  const holder = (row: ProjectRow) => containerOfDatabase(containers, row.project.projectId);
+  return {
+    id: 'container', header: 'Container', sortValue: (row) => holder(row)?.name ?? '',
+    cell: (row) => {
+      const container = holder(row);
+      return container
+        ? <Link to={containerPath(container)} className="hover:underline">{container.name}</Link>
+        : <span className="text-text-secondary">—</span>;
+    },
+  };
+}
+
+function columns(now: Date, containers: readonly ProjectContainer[] | undefined): Column<ProjectRow>[] {
   return [
     {
       id: 'project', header: 'Project', locked: true,
@@ -48,6 +63,7 @@ function columns(now: Date): Column<ProjectRow>[] {
       ),
     },
     { id: 'contains', header: 'Contains', sortValue: (row) => row.contains, cell: (row) => row.contains },
+    ...(containers ? [containerColumn(containers)] : []),
     { id: 'plan', header: 'Plan', sortValue: (row) => row.project.tier, cell: (row) => planLabel(row.project.tier) },
     {
       id: 'status', header: 'Status', sortValue: (row) => row.status.label,
@@ -106,7 +122,8 @@ export function ProjectsPage() {
   const projects = useMemo(() => (org ? data.filter((p) => p.orgId === org.id) : data), [org, data]);
   const { byProject } = useProjectServices(projects);
   const rows = buildRows(projects, (id) => servicesOf(byProject.get(id)?.apps, byProject.get(id)?.sites, failedLists(byProject.get(id))));
-  const tableColumns = useMemo(() => columns(new Date()), []);
+  const { containers, featureOn } = useProjectContainers();
+  const tableColumns = useMemo(() => columns(new Date(), featureOn ? containers : undefined), [featureOn, containers]);
 
   return (
     <div className="mx-auto max-w-7xl space-y-4" data-testid="projects-page">

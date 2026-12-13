@@ -6,6 +6,8 @@ export interface ShellNavItem {
   icon: LucideIcon;
   to: string;
   external?: boolean;
+  // Other paths that belong to this item, so it stays selected there (a project container page sits under Projects).
+  alsoOn?: string;
 }
 
 export const DOCS_URL = 'https://excalibase.io/docs';
@@ -22,7 +24,7 @@ export function shellNav(orgId: string | undefined): { main: ShellNavItem[]; hel
   const orgPage = (tab: string) => (orgId ? `/orgs/${orgId}?tab=${tab}` : '/orgs');
   const main: ShellNavItem[] = [
     { key: 'home', label: 'Home', icon: Home, to: '/' },
-    { key: 'projects', label: 'Projects', icon: Database, to: '/instances' },
+    { key: 'projects', label: 'Projects', icon: Database, to: '/instances', alsoOn: '/projects/' },
     { key: 'orgs', label: 'Organizations', icon: Building2, to: '/orgs' },
     { key: 'usage', label: 'Usage & credits', icon: Gauge, to: '/usage' },
     { key: 'tokens', label: 'Access keys', icon: KeyRound, to: '/account/tokens' },

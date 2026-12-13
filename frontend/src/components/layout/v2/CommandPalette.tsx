@@ -1,7 +1,7 @@
 import { useEffect, useMemo } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { Command } from 'cmdk';
-import { BookOpen, Database, Compass } from 'lucide-react';
+import { BookOpen, Boxes, Database, Compass } from 'lucide-react';
 import { useMyProjects, useCurrentOrg } from '../../../hooks/useMemberOrgs';
 import { sectionLabel, visibleNavItems, visibleProjectNav, type NavCapabilities } from '../navigation';
 import { useAppHostingEnabled, useFeatures, useFunctionsOffered, useSitesEnabled } from '../../../hooks/useDeploymentMode';
@@ -12,6 +12,8 @@ import { useAuthStore } from '../../../stores/auth-store';
 import { useProjectRole } from '../../../hooks/useProjectRole';
 import type { Feature } from '../../../hooks/useDeploymentMode';
 import { DOCS_LINKS, shellNav } from './navV2';
+import { containerPath } from '../../containers/ContainerNav';
+import { useProjectContainers } from '../../../api/projectContainers';
 
 const ITEM = 'flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm text-text-secondary cursor-pointer data-[selected=true]:bg-purple-500/10 data-[selected=true]:text-purple-400';
 const GROUP = '[&_[cmdk-group-heading]]:px-3 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[10px] [&_[cmdk-group-heading]]:uppercase [&_[cmdk-group-heading]]:tracking-wider [&_[cmdk-group-heading]]:text-text-tertiary';
@@ -46,6 +48,7 @@ export function CommandPalette({ open, onOpenChange }: { readonly open: boolean;
   const { projectId } = useParams<{ projectId: string }>();
   const { data: projects } = useMyProjects();
   const { org } = useCurrentOrg();
+  const { containers } = useProjectContainers();
   const { enabled: appHosting } = useAppHostingEnabled();
   const { enabled: sites } = useSitesEnabled();
   const { offered: functions } = useFunctionsOffered();
@@ -100,6 +103,17 @@ export function CommandPalette({ open, onOpenChange }: { readonly open: boolean;
                 <Database className="w-4 h-4" aria-hidden="true" />
                 <span>{p.projectName?.trim() || p.projectId}</span>
                 {p.projectName && <span className="ml-auto font-mono text-xs text-text-tertiary">{p.projectId}</span>}
+              </Command.Item>
+            ))}
+          </Command.Group>
+        )}
+        {containers.length > 0 && (
+          <Command.Group heading="Project containers" className={GROUP}>
+            {containers.map((c) => (
+              <Command.Item key={c.id} value={`container ${c.name} ${c.id}`} onSelect={() => go(containerPath(c))} className={ITEM}>
+                <Boxes className="w-4 h-4" aria-hidden="true" />
+                <span>{c.name}</span>
+                <span className="ml-auto text-xs text-text-tertiary">Project container</span>
               </Command.Item>
             ))}
           </Command.Group>
