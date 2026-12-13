@@ -76,6 +76,9 @@ func TestInviteMailNamesTheOrgTheInviterAndTheAcceptLink(t *testing.T) {
 	if !strings.Contains(msg.Subject, "Acme Corp") {
 		t.Errorf("subject = %q", msg.Subject)
 	}
+	if !strings.Contains(msg.TextBody, "only the latest link works") || !strings.Contains(msg.HTMLBody, "only the latest link works") {
+		t.Errorf("mail does not say a newer invite replaces it:\n%s", msg.TextBody)
+	}
 	if !strings.Contains(msg.TextBody, "7 days") {
 		t.Errorf("mail does not name the %v expiry:\n%s", inviteTTL, msg.TextBody)
 	}

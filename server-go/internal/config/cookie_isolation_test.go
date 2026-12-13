@@ -159,9 +159,13 @@ func TestCookieIsolation_PlainHTTPWarnsWithoutTheFlag(t *testing.T) {
 	}
 }
 
-func TestCookieIsolation_PlainHTTPSiblingDomainIsAWarningNotAStop(t *testing.T) {
+func TestCookieIsolation_PlainHTTPSiblingDomainIsRefused(t *testing.T) {
 	cfg := isolationConfig("http://studio.lan.example", "http://api.lan.example", "apps.lan.example", "")
-	if _, err := cfg.CheckCookieIsolation(); err != nil {
-		t.Fatalf("an http install that never set the flag must still boot: %v", err)
+	if _, err := cfg.CheckCookieIsolation(); err == nil {
+		t.Fatal("an http Studio next to an app domain on the same registrable domain was accepted")
+	}
+	secure := isolationConfig("https://studio.lan.example", "https://api.lan.example", "apps.lan.example", "")
+	if _, err := secure.CheckCookieIsolation(); err != nil {
+		t.Fatalf("the https control case was refused: %v", err)
 	}
 }

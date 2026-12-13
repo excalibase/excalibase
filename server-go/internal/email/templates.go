@@ -248,7 +248,7 @@ const orgInviteHTML = `<!DOCTYPE html>
       </td></tr>
       <tr><td style="padding:0 40px 32px;">
         <p style="margin:0;font-size:13px;line-height:1.5;color:#6b7280;">
-          Expires in {{.ExpiresDays}} days. If you weren't expecting this invitation, you can ignore the email.
+          Expires in {{.ExpiresDays}} days. A newer invitation to this address replaces this one; only the latest link works. If you weren't expecting this invitation, you can ignore the email.
         </p>
       </td></tr>
     </table>
@@ -269,7 +269,7 @@ const orgInviteText = `You're invited to {{.OrgName}} — {{.ProductName}}
 
 Accept: {{.AcceptURL}}
 
-Expires in {{.ExpiresDays}} days.`
+Expires in {{.ExpiresDays}} days. A newer invitation to this address replaces this one; only the latest link works.`
 
 // AlertData populates the operator-alert template.
 type AlertData struct {
