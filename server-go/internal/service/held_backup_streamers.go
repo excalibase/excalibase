@@ -19,6 +19,17 @@ func (s *ProvisioningService) SetHeldBackupWriter(writer heldBackupTaker) {
 	s.heldBackups = writer
 }
 
+// SetHeldBackupWaker lets the held backup writer wake a serverless database that is asleep before it dumps it
+// (EXC-944), and says whether there is a writer to give it to.
+func (s *ProvisioningService) SetHeldBackupWaker(waker SleepingDatabaseWaker) bool {
+	writer, ok := s.heldBackups.(*HeldBackupWriter)
+	if !ok || writer == nil {
+		return false
+	}
+	writer.SetWaker(waker)
+	return true
+}
+
 // heldBackupSteps dumps the database while it stands and its apps are already gone, only when its backups are kept.
 func (s *ProvisioningService) heldBackupSteps(deleteBackups bool) []deletionStep {
 	if deleteBackups || s.heldBackups == nil {
