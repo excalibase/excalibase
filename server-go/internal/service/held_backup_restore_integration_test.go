@@ -265,14 +265,7 @@ SELECT COUNT(*) FROM information_schema.events WHERE event_schema = 'restored';`
 	if got := rootSQL("restored", "INSERT INTO defined VALUES (7); SELECT COUNT(*) FROM defined_log"); strings.Fields(got)[0] != "1" {
 		t.Fatalf("a trigger whose old definer is missing must fire after the restore: %q", got)
 	}
-	// The definer was rewritten to the customer's admin login, which holds this database only: a routine that runs as its
-	// definer still cannot write the platform's database, as it could not before the restore.
-	if _, err := docker.ExecInContainerStdin(ctx, result.Namespace, append(mysqlRootBatch(), "restored"), "CALL poke()"); err == nil {
-		t.Fatal("a definer routine of the copy reached the platform database: the definer holds more than the customer's database")
-	}
-	if rules := rootSQL("excalibase", "SELECT v FROM platform_rules"); strings.Fields(rules)[0] != "0" {
-		t.Fatalf("the platform rules were written: %q", rules)
-	}
+	definerRoutineStaysInItsDatabase(ctx, t, docker, result.Namespace, rootSQL)
 	clientCommandsNeverRun(ctx, t, docker, streamer, target, result.Namespace)
 }
 
@@ -292,5 +285,17 @@ func clientCommandsNeverRun(ctx context.Context, t *testing.T, docker *provision
 		if err != nil || strings.TrimSpace(shown) != "0" {
 			t.Fatalf("a client command in a dump ran a shell command (%q): %q %v", command, shown, err)
 		}
+	}
+}
+
+// definerRoutineStaysInItsDatabase shows the definer rewritten by the restore is the customer's admin login, which holds the
+// copy's database only: a routine that runs as its definer still cannot write the platform's database, as before the restore.
+func definerRoutineStaysInItsDatabase(ctx context.Context, t *testing.T, docker *provisioner.RealDockerClient, container string, rootSQL func(database, statements string) string) {
+	t.Helper()
+	if _, err := docker.ExecInContainerStdin(ctx, container, append(mysqlRootBatch(), "restored"), "CALL poke()"); err == nil {
+		t.Fatal("a definer routine of the copy reached the platform database: the definer holds more than the customer's database")
+	}
+	if rules := rootSQL("excalibase", "SELECT v FROM platform_rules"); strings.Fields(rules)[0] != "0" {
+		t.Fatalf("the platform rules were written: %q", rules)
 	}
 }

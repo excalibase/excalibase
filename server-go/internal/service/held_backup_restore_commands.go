@@ -74,7 +74,9 @@ SELECT format('ALTER ROLE %I VALID UNTIL %L', :'login', (now() + interval '3 hou
 // heldPlatformSchemas are the schemas the platform builds in every database and owns itself, in the new database as in
 // the old. The owner may not write them, so the load leaves what the archive holds of them out: the new database
 // keeps its own (auth data and the platform's tables are not part of a restore).
-var heldPlatformSchemas = []string{"auth", "excalibase", "excalibase_cdc"}
+const heldCDCSchema = "excalibase_cdc"
+
+var heldPlatformSchemas = []string{"auth", "excalibase", heldCDCSchema}
 
 // heldPgRestoreCommand loads a custom-format dump into the new database, owned by its owner login.
 func heldPgRestoreCommand(inst *domain.DatabaseInstance, mark string) []string {
