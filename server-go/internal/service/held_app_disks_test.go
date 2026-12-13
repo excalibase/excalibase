@@ -12,6 +12,7 @@ import (
 	"testing"
 	"testing/iotest"
 	"time"
+	"unicode/utf8"
 
 	utilexec "k8s.io/client-go/util/exec"
 
@@ -218,13 +219,15 @@ func TestEveryAppOfTheProjectIsHeldItsOwnWay(t *testing.T) {
 // only what cannot is recorded FAILED, with the removal going on. Each transient case has its definitive pair below.
 func TestATransientFailureFailsTheStepAndLeavesNoFailedRecord(t *testing.T) {
 	for name, cause := range map[string]error{
-		"claim still held":  k8s.ErrAppDiskBusy,
-		"pod or exec":       fmt.Errorf("%w: read the disk: connection reset", k8s.ErrAppDiskJob),
-		"deadline":          context.DeadlineExceeded,
-		"wrapped by docker": fmt.Errorf("%w: copy the disk: %w", k8s.ErrAppDiskJob, errors.New("engine gone")),
-		"unexplained":       errors.New("something nobody classified"),
-		"cleanup":           fmt.Errorf("%w: a pod remains", k8s.ErrAppPodsRemain),
-		"stream dropped":    fmt.Errorf("%w: tar: %w", k8s.ErrAppDiskJob, errHeldBackupIncomplete),
+		"claim still held":     k8s.ErrAppDiskBusy,
+		"pod or exec":          fmt.Errorf("%w: read the disk: connection reset", k8s.ErrAppDiskJob),
+		"deadline":             context.DeadlineExceeded,
+		"wrapped by docker":    fmt.Errorf("%w: copy the disk: %w", k8s.ErrAppDiskJob, errors.New("engine gone")),
+		"unexplained":          errors.New("something nobody classified"),
+		"cleanup":              fmt.Errorf("%w: a pod remains", k8s.ErrAppPodsRemain),
+		"stream dropped":       fmt.Errorf("%w: tar: %w", k8s.ErrAppDiskJob, errHeldBackupIncomplete),
+		"tar killed (SIGKILL)": utilexec.CodeExitError{Err: errors.New("command terminated with exit code 137"), Code: 137},
+		"shell cannot run":     utilexec.CodeExitError{Err: errors.New("command terminated with exit code 126"), Code: 126},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newAppDiskFixture(t, true, appWithDisk(heldTestApp))
@@ -243,6 +246,7 @@ func TestATransientFailureFailsTheStepAndLeavesNoFailedRecord(t *testing.T) {
 func TestADefiniteFailureIsRecordedFailedAndTheRemovalGoesOn(t *testing.T) {
 	for name, cause := range map[string]error{
 		"tar exited non-zero": utilexec.CodeExitError{Err: errors.New("command terminated with exit code 1"), Code: 1},
+		"tar exited 2":        utilexec.CodeExitError{Err: errors.New("command terminated with exit code 2"), Code: 2},
 		"over the cap":        fmt.Errorf("%w: copy the disk: %w", k8s.ErrAppDiskJob, errHeldBackupTooBig),
 		"tar not whole":       fmt.Errorf("%w: read the tar", errTarIncomplete),
 		"stream without mark": errHeldBackupIncomplete,
@@ -482,5 +486,33 @@ func TestADeadStoreStopsTheReadOfTheDisk(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("the read went on after the store refused the object")
+	}
+}
+
+// Tar's stderr carries tenant file names. A reason the database would refuse must not be what keeps the step failing.
+func TestAReasonWithInvalidUTF8OrNULIsMadeSafeBeforeItIsRecorded(t *testing.T) {
+	f := newAppDiskFixture(t, true, appWithDisk(heldTestApp))
+	f.k8s.err = utilexec.CodeExitError{Err: errors.New("tar: bad\xff\xfe name\x00 here: permission denied"), Code: 1}
+	if err := f.writer.Write(context.Background(), heldTestInstance(domain.ModeK8s)); err != nil {
+		t.Fatal(err)
+	}
+	record := f.records.only(t)
+	if !utf8.ValidString(record.reason) || strings.ContainsRune(record.reason, 0) || !strings.Contains(record.reason, "permission denied") || !strings.HasPrefix(record.reason, heldFinalPrefix) {
+		t.Fatalf("%q", record.reason)
+	}
+}
+
+func TestADiskNothingCouldReadIsRecordedAsSkippedSoARetryLeavesItBe(t *testing.T) {
+	noStore := newAppDiskFixture(t, true, appWithDisk(heldTestApp))
+	noStore.writer.storage = StaticBackupStorage(nil)
+	noReader := newAppDiskFixture(t, true, appWithDisk(heldTestApp))
+	noReader.writer.streamers = map[domain.DeploymentMode]AppDiskStreamer{}
+	for name, f := range map[string]*appDiskFixture{"no store": noStore, "no reader": noReader} {
+		if err := f.writer.Write(context.Background(), heldTestInstance(domain.ModeK8s)); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if record := f.records.only(t); !strings.HasPrefix(record.reason, heldSkippedPrefix) {
+			t.Fatalf("%s: %q", name, record.reason)
+		}
 	}
 }

@@ -213,7 +213,7 @@ func TestSettlingTakesAFinalFailureAsDoneButNotAnOtherOne(t *testing.T) {
 	oldInsert(t, store, "proj-final", "org-1")
 	container := containerIDOf(t, store, "proj-final")
 	ctx := context.Background()
-	for id, reason := range map[string]string{"hb-final": "final: the dump is over the held backup size cap", "hb-soft": "bucket went away"} {
+	for id, reason := range map[string]string{"hb-final": "final: the dump is over the held backup size cap", "hb-skipped": "skipped: no platform backup store is configured", "hb-soft": "bucket went away"} {
 		app := "app-" + id
 		if err := store.BeginHeldServiceBackup(ctx, heldAppStart(id, container, "proj-final", app)); err != nil {
 			t.Fatal(err)
@@ -225,7 +225,7 @@ func TestSettlingTakesAFinalFailureAsDoneButNotAnOtherOne(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if want := id == "hb-final"; done != want {
+		if want := id != "hb-soft"; done != want {
 			t.Fatalf("%s: done = %v, want %v", id, done, want)
 		}
 	}

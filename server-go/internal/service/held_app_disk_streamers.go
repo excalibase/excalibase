@@ -47,8 +47,14 @@ func (p *PodAppDiskStreamer) StreamAppDisk(ctx context.Context, namespace, appID
 	if err != nil {
 		return err
 	}
-	sink := &heldDumpSink{dst: dst, left: math.MaxInt64, mark: []byte(mark)}
+	// A write that fails (the size cap, a store that is gone) stops tar at once instead of letting it read the rest of the disk.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	sink := &heldDumpSink{dst: &cancelOnError{dst: dst, cancel: cancel}, left: math.MaxInt64, mark: []byte(mark)}
 	if err := p.client.StreamAppDiskExec(ctx, namespace, appID, disk, p.opts, heldAppDiskCommand(mark), sink); err != nil {
+		if sink.err != nil {
+			return sink.err
+		}
 		return err
 	}
 	if err := sink.finish(); err != nil {
@@ -56,4 +62,18 @@ func (p *PodAppDiskStreamer) StreamAppDisk(ctx context.Context, namespace, appID
 		return fmt.Errorf("%w: tar: %w", k8s.ErrAppDiskJob, err)
 	}
 	return nil
+}
+
+// cancelOnError cancels a context when its destination fails.
+type cancelOnError struct {
+	dst    io.Writer
+	cancel context.CancelFunc
+}
+
+func (c *cancelOnError) Write(p []byte) (int, error) {
+	n, err := c.dst.Write(p)
+	if err != nil {
+		c.cancel()
+	}
+	return n, err
 }

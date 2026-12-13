@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"strings"
 
 	utilexec "k8s.io/client-go/util/exec"
 
@@ -22,6 +23,8 @@ import (
 // platform backup bucket. It is the app's data volume and nothing else: not its image, settings or environment. A restore
 // unpacks it into an empty disk. An app that keeps no data on a volume is recorded too, as app_no_disk with no object,
 // so a removed app is never missing from the list: a held backup that failed is FAILED, and a missing one is a bug.
+const shellSignalExit = 126
+
 const (
 	HeldBackupKindAppDisk    = "app_disk"
 	HeldBackupTypeAppDisk    = "app_disk_tar"
@@ -119,9 +122,9 @@ func (w *HeldAppDiskWriter) holdApp(ctx context.Context, inst *domain.DatabaseIn
 	}
 	switch {
 	case !ok || creds == nil || creds.Bucket == "":
-		err = errors.New(heldNoBackupStoreReason)
+		err = classified(errHeldSkipped, errors.New(heldNoBackupStoreReason))
 	case streamer == nil:
-		err = errors.New(heldNoDiskStreamerReason)
+		err = classified(errHeldSkipped, errors.New(heldNoDiskStreamerReason))
 	default:
 		return w.streamAndRecord(ctx, inst, app, streamer, creds, start)
 	}
@@ -192,11 +195,21 @@ func (w *HeldAppDiskWriter) streamAndRecord(ctx context.Context, inst *domain.Da
 
 func (w *HeldAppDiskWriter) failRecord(ctx context.Context, inst *domain.DatabaseInstance, app *apphost.App, start storage.HeldServiceBackupStart, cause error) error {
 	log.Printf("held backup %s of app %s of %s failed: %v", start.ID, app.ID, inst.ProjectID, cause)
-	reason := cause.Error()
-	if errors.Is(cause, errHeldFinal) {
-		reason = heldFinalPrefix + reason
+	return w.records.FailHeldServiceBackup(ctx, start.ID, heldReason(cause))
+}
+
+// heldReason is the text of a FAILED record. A final or skipped one starts with its prefix, which settling reads as
+// "nothing more to take": a retry after the disk is gone must not record an app with no disk. The text is made safe for
+// the database first: tar's stderr carries tenant file names, which may be invalid UTF-8 or hold a NUL.
+func heldReason(cause error) string {
+	reason := strings.ReplaceAll(strings.ToValidUTF8(cause.Error(), "?"), "\x00", "")
+	switch {
+	case errors.Is(cause, errHeldFinal):
+		return heldFinalPrefix + reason
+	case errors.Is(cause, errHeldSkipped):
+		return heldSkippedPrefix + reason
 	}
-	return w.records.FailHeldServiceBackup(ctx, start.ID, reason)
+	return reason
 }
 
 // upload streams the disk as a tar through gzip into the object. The object is stored only for a tar that ended whole.
@@ -247,6 +260,12 @@ func classified(class, err error) error { return &classifiedError{class, err} }
 func (c *classifiedError) Error() string   { return c.err.Error() }
 func (c *classifiedError) Unwrap() []error { return []error{c.class, c.err} }
 
+// errHeldSkipped marks a disk that was not read because nothing here could read or store it.
+var errHeldSkipped = errors.New("a disk that could not be read here")
+
+// heldSkippedPrefix starts the reason of a skipped one.
+const heldSkippedPrefix = "skipped: "
+
 // heldFinalPrefix starts the reason of a final failure, so a retried removal does not read the disk again for it.
 const heldFinalPrefix = "final: "
 
@@ -270,8 +289,12 @@ func isFinalDiskRead(err error) bool {
 	switch {
 	case err == nil:
 		return false
-	case errors.Is(err, errHeldBackupTooBig), errors.Is(err, errTarIncomplete), errors.As(err, &exited):
+	case errors.Is(err, errHeldBackupTooBig), errors.Is(err, errTarIncomplete):
 		return true
+	case errors.As(err, &exited):
+		// tar's own failure is a status below 126; 126 and up is the process killed (137 is SIGKILL: an eviction, a drain,
+		// the memory limit), which a retry may not meet.
+		return exited.ExitStatus() > 0 && exited.ExitStatus() < shellSignalExit
 	}
 	// A stream that ends without its mark is final where the tar is read directly; on Kubernetes it is a dropped exec.
 	return errors.Is(err, errHeldBackupIncomplete) && !errors.Is(err, k8s.ErrAppDiskJob)

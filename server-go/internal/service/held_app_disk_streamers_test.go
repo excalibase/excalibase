@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/engineproxy"
@@ -146,3 +148,33 @@ func TestTarCheckStopsWhenItsDestinationFails(t *testing.T) {
 type failingWriter struct{}
 
 func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("disk full") }
+
+// cappedPods writes until its destination refuses, then waits for its context, as tar does when the exec is stopped.
+type cappedPods struct {
+	fakeDiskPods
+	canceled bool
+}
+
+func (c *cappedPods) StreamAppDiskExec(ctx context.Context, _, _ string, _ apphost.AppDisk, _ k8s.DiskJobOptions, _ []string, dst io.Writer) error {
+	for range 50 {
+		if _, err := dst.Write([]byte("0123456789")); err != nil {
+			select {
+			case <-ctx.Done():
+				c.canceled = true
+			case <-time.After(2 * time.Second):
+			}
+			return fmt.Errorf("%w: read the disk: exec: %w", k8s.ErrAppDiskJob, ctx.Err())
+		}
+	}
+	return nil
+}
+
+func TestThePodStreamerStopsTarWhenTheSizeCapTripsAndReportsTheCap(t *testing.T) {
+	pods := &cappedPods{}
+	var dst bytes.Buffer
+	err := NewPodAppDiskStreamer(pods, k8s.DiskJobOptions{Image: "tools"}).StreamAppDisk(context.Background(), "ns", "app-1", apphost.AppDisk{},
+		&capWriter{dst: &dst, left: 25})
+	if !pods.canceled || !errors.Is(err, errHeldBackupTooBig) || errors.Is(err, k8s.ErrAppDiskJob) {
+		t.Fatalf("canceled %v, err %v: the cap is final, not a job fault", pods.canceled, err)
+	}
+}
