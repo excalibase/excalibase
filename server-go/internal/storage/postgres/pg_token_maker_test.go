@@ -41,7 +41,7 @@ func (p emailChangeProbe) tokenCount(hash string) int {
 func (p emailChangeProbe) tokenMaker(hash string) string {
 	p.t.Helper()
 	var maker *string
-	p.must(p.store.db.QueryRow(`SELECT created_by FROM access_tokens WHERE token_hash = $1`, hash).Scan(&maker))
+	p.must(p.store.db.QueryRow(`SELECT root_maker FROM access_tokens WHERE token_hash = $1`, hash).Scan(&maker))
 	if maker == nil {
 		return ""
 	}

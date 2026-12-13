@@ -12,20 +12,21 @@ import (
 // (EXC-988). Each query is one literal: $1 is the account, and where a query
 // has more, $2 is the cut-off or now, as its args say.
 // A key the account made for a service account lets that account make credentials of
-// its own, for itself or another account; the makers chain follows those keys. What an account
-// makes through a token the person made records the person (credgen.RootMakerOf), so no other edge is followed.
+// its own, for itself or another account; the makers chain follows those keys, by the account that
+// acted (created_by) or the person whose token it signed in with (root_maker). Credentials are taken by
+// either column: created_by is who acted, root_maker who started the chain.
 const (
-	// A token records the person whose session started the chain (credgen.MakerOf), so one delete by that person takes every token made through theirs, and no account is followed on the way.
-	endAllTokensSQL              = `WITH RECURSIVE makers(actor) AS (SELECT $1::text UNION SELECT 'service-account:' || k.service_account_id FROM service_account_keys k JOIN makers m ON k.created_by = m.actor) DELETE FROM access_tokens WHERE user_id = $1 OR created_by IN (SELECT actor FROM makers)`
+	// A token records the person whose session started the chain (credgen.MakerOf) as its root maker.
+	endAllTokensSQL              = `WITH RECURSIVE makers(actor) AS (SELECT $1::text UNION SELECT 'service-account:' || k.service_account_id FROM service_account_keys k JOIN makers m ON k.created_by = m.actor OR k.root_maker = m.actor) DELETE FROM access_tokens WHERE user_id = $1 OR root_maker IN (SELECT actor FROM makers)`
 	revokeAccountSSHKeysSQL      = `UPDATE ssh_keys SET revoked_at = $2 WHERE user_id = $1 AND revoked_at IS NULL`
 	dropPendingSSHKeysSQL        = `DELETE FROM ssh_key_pending WHERE user_id = $1`
 	dropSSHKeyChallengesSQL      = `DELETE FROM ssh_key_challenges WHERE user_id = $1`
-	revokeMadeServiceAccountKeys = `WITH RECURSIVE makers(actor) AS (SELECT $1::text UNION SELECT 'service-account:' || k.service_account_id FROM service_account_keys k JOIN makers m ON k.created_by = m.actor) UPDATE service_account_keys SET status = 'revoked', revoked_at = $2 WHERE created_by IN (SELECT actor FROM makers) AND status = 'active'`
-	dropMadeStorageKeysSQL       = `WITH RECURSIVE makers(actor) AS (SELECT $1::text UNION SELECT 'service-account:' || k.service_account_id FROM service_account_keys k JOIN makers m ON k.created_by = m.actor) DELETE FROM storage_s3_keys WHERE created_by IN (SELECT actor FROM makers)`
-	dropMadeDeployTokensSQL      = `WITH RECURSIVE makers(actor) AS (SELECT $1::text UNION SELECT 'service-account:' || k.service_account_id FROM service_account_keys k JOIN makers m ON k.created_by = m.actor) DELETE FROM site_deploy_tokens WHERE created_by IN (SELECT actor FROM makers)`
+	revokeMadeServiceAccountKeys = `WITH RECURSIVE makers(actor) AS (SELECT $1::text UNION SELECT 'service-account:' || k.service_account_id FROM service_account_keys k JOIN makers m ON k.created_by = m.actor OR k.root_maker = m.actor) UPDATE service_account_keys SET status = 'revoked', revoked_at = $2 WHERE (created_by IN (SELECT actor FROM makers) OR root_maker IN (SELECT actor FROM makers)) AND status = 'active'`
+	dropMadeStorageKeysSQL       = `WITH RECURSIVE makers(actor) AS (SELECT $1::text UNION SELECT 'service-account:' || k.service_account_id FROM service_account_keys k JOIN makers m ON k.created_by = m.actor OR k.root_maker = m.actor) DELETE FROM storage_s3_keys WHERE created_by IN (SELECT actor FROM makers) OR root_maker IN (SELECT actor FROM makers)`
+	dropMadeDeployTokensSQL      = `WITH RECURSIVE makers(actor) AS (SELECT $1::text UNION SELECT 'service-account:' || k.service_account_id FROM service_account_keys k JOIN makers m ON k.created_by = m.actor OR k.root_maker = m.actor) DELETE FROM site_deploy_tokens WHERE created_by IN (SELECT actor FROM makers) OR root_maker IN (SELECT actor FROM makers)`
 	// SDK keys stay on the ledger, pending, until excalibase-auth revokes them: a failed revoke is retried, never lost.
-	pendMadeSDKKeysSQL          = `WITH RECURSIVE makers(actor) AS (SELECT $1::text UNION SELECT 'service-account:' || k.service_account_id FROM service_account_keys k JOIN makers m ON k.created_by = m.actor) UPDATE sdk_keys_made SET revoke_pending_at = $2, revoke_next_at = $3 WHERE created_by IN (SELECT actor FROM makers) AND revoke_pending_at IS NULL RETURNING project_id, org_slug, key_id, created_by`
-	dropRecentLogDrainsSQL      = `WITH RECURSIVE makers(actor) AS (SELECT $1::text UNION SELECT 'service-account:' || k.service_account_id FROM service_account_keys k JOIN makers m ON k.created_by = m.actor) DELETE FROM log_drains WHERE created_by IN (SELECT actor FROM makers) AND created_at >= $2`
+	pendMadeSDKKeysSQL          = `WITH RECURSIVE makers(actor) AS (SELECT $1::text UNION SELECT 'service-account:' || k.service_account_id FROM service_account_keys k JOIN makers m ON k.created_by = m.actor OR k.root_maker = m.actor) UPDATE sdk_keys_made SET revoke_pending_at = $2, revoke_next_at = $3 WHERE (created_by IN (SELECT actor FROM makers) OR root_maker IN (SELECT actor FROM makers)) AND revoke_pending_at IS NULL RETURNING project_id, org_slug, key_id, created_by`
+	dropRecentLogDrainsSQL      = `WITH RECURSIVE makers(actor) AS (SELECT $1::text UNION SELECT 'service-account:' || k.service_account_id FROM service_account_keys k JOIN makers m ON k.created_by = m.actor OR k.root_maker = m.actor) DELETE FROM log_drains WHERE (created_by IN (SELECT actor FROM makers) OR root_maker IN (SELECT actor FROM makers)) AND created_at >= $2`
 	dropRecentPendingInvitesSQL = `DELETE FROM pending_invites WHERE invited_by = $1 AND created_at >= $2`
 	dropRecentEmailInvitesSQL   = `DELETE FROM email_invites WHERE inviter_user_id = $1 AND created_at >= $2 AND consumed_at IS NULL`
 	dropMFAChallengesSQL        = `DELETE FROM studio_mfa_challenges WHERE user_id = $1`

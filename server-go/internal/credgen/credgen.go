@@ -26,6 +26,11 @@ const holdSQL = `SELECT 1 FROM users WHERE id = $1 AND credential_generation = $
 // revoke of the key, so the check reads whether the undo left it active.
 const holdKeySQL = `SELECT 1 FROM service_account_keys WHERE key_id = $1 AND status = 'active' FOR SHARE`
 
+// holdSignInSQL is the same for the token a request signed in with, when a person made it for the account: FOR SHARE
+// conflicts with the undo's delete of that token, so a write made through it either finishes first, and the undo
+// takes it by its root maker, or finds the token gone.
+const holdSignInSQL = `SELECT 1 FROM access_tokens WHERE token_hash = $1 FOR SHARE`
+
 type stampKey struct{}
 
 type uncheckedKey struct{}
@@ -92,13 +97,32 @@ func Hold(ctx context.Context, tx *sql.Tx, makerID string) error {
 		return lockOnly(ctx, tx, makerID)
 	}
 	if keyID, ok := KeyOf(ctx, makerID); ok {
-		return holdRow(ctx, tx, holdKeySQL, keyID)
+		if err := holdRow(ctx, tx, holdKeySQL, keyID); err != nil {
+			return err
+		}
+		return HoldSignIn(ctx, tx)
 	}
 	generation, ok := Of(ctx, makerID)
 	if !ok {
 		return ErrUnstamped
 	}
-	return HoldAt(ctx, tx, makerID, generation)
+	if err := HoldAt(ctx, tx, makerID, generation); err != nil {
+		return err
+	}
+	return HoldSignIn(ctx, tx)
+}
+
+// HoldSignIn holds the token the request signed in with when a person made it for the account, and refuses with
+// ErrStale when the token is gone. A request that carries no such token holds nothing.
+func HoldSignIn(ctx context.Context, tx *sql.Tx) error {
+	if ctx.Value(uncheckedKey{}) != nil {
+		return nil
+	}
+	hash, _ := ctx.Value(signInKey{}).(string)
+	if maker, _ := ctx.Value(madeByKey{}).(string); hash == "" || maker == "" {
+		return nil
+	}
+	return holdRow(ctx, tx, holdSignInSQL, hash)
 }
 
 // HoldAt is Hold for a generation the caller read itself.
@@ -166,6 +190,23 @@ func holdStamp(ctx context.Context, tx *sql.Tx, s *stamp) error {
 
 type madeByKey struct{}
 
+type signInKey struct{}
+
+// WithMadeByToken is WithMadeBy for the token the request signed in with: it also records the token's hash, so
+// a credential the request makes holds that token until it commits.
+func WithMadeByToken(ctx context.Context, maker, tokenHash string) context.Context {
+	if maker == "" {
+		return ctx
+	}
+	return context.WithValue(WithMadeBy(ctx, maker), signInKey{}, tokenHash)
+}
+
+// MakerTokenOf is the hash of the token the request signed in with, when a person made it; else "".
+func MakerTokenOf(ctx context.Context) string {
+	hash, _ := ctx.Value(signInKey{}).(string)
+	return hash
+}
+
 // WithMadeBy records who made the credential the request authenticated with, so a credential
 // the request makes for its own account carries the same maker. An empty maker changes nothing.
 func WithMadeBy(ctx context.Context, maker string) context.Context {
@@ -191,6 +232,7 @@ func WithMadeByIfUnset(ctx context.Context, ownerID, maker string) context.Conte
 // account on the same request must not become the maker of the session.
 func WithoutCaller(ctx context.Context) context.Context {
 	ctx = context.WithValue(ctx, stampKey{}, (*stamp)(nil))
+	ctx = context.WithValue(ctx, signInKey{}, "")
 	return context.WithValue(ctx, madeByKey{}, "")
 }
 

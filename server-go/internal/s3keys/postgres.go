@@ -76,10 +76,10 @@ func (s *PostgresStore) Create(ctx context.Context, key *Key, maxPerProject int)
 		return ErrLimitReached
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO storage_s3_keys (id, project_id, name, access_key_id, buckets,
-		can_read, can_write, can_delete, created_by, created_at, expires_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+		can_read, can_write, can_delete, created_by, created_at, expires_at, root_maker)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
 		key.ID, key.ProjectID, key.Name, key.AccessKeyID, pq.Array(key.Buckets), key.Read, key.Write, key.Delete,
-		credgen.RootMakerOf(ctx, key.CreatedBy), key.CreatedAt, key.ExpiresAt); err != nil {
+		key.CreatedBy, key.CreatedAt, key.ExpiresAt, credgen.RootMakerOf(ctx, key.CreatedBy)); err != nil {
 		return fmt.Errorf("create S3 key: %w", err)
 	}
 	return tx.Commit()

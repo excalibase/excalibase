@@ -65,3 +65,17 @@ func TestWithoutCallerDropsStampsAndMaker(t *testing.T) {
 		t.Fatalf("a session's maker = %q, want none", got)
 	}
 }
+
+func TestWithMadeByTokenAndWithoutCaller(t *testing.T) {
+	base := With(context.Background(), "svc", 1)
+	if got := MakerTokenOf(WithMadeByToken(base, "", "hash")); got != "" {
+		t.Fatalf("a token with no maker is recorded as %q", got)
+	}
+	signedIn := WithMadeByToken(base, "root", "hash")
+	if got := MakerTokenOf(signedIn); got != "hash" {
+		t.Fatalf("MakerTokenOf = %q, want hash", got)
+	}
+	if got := MakerTokenOf(WithoutCaller(signedIn)); got != "" {
+		t.Fatalf("a sign-in drops the caller's token, kept %q", got)
+	}
+}

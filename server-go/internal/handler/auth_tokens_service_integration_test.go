@@ -88,7 +88,7 @@ func tokenMakerOf(t *testing.T, store interface {
 }, hash string) string {
 	t.Helper()
 	var maker sql.NullString
-	if err := store.DB().QueryRowContext(context.Background(), `SELECT created_by FROM access_tokens WHERE token_hash = $1`, hash).Scan(&maker); err != nil {
+	if err := store.DB().QueryRowContext(context.Background(), `SELECT root_maker FROM access_tokens WHERE token_hash = $1`, hash).Scan(&maker); err != nil {
 		t.Fatal(err)
 	}
 	return maker.String
@@ -120,7 +120,7 @@ func TestCreateToken_ATokenMintedForAServiceAccountRecordsItsMaker(t *testing.T)
 		t.Fatalf("admin minting a service account token: %d %s", rec.Code, rec.Body)
 	}
 	var made int
-	if err := store.DB().QueryRowContext(context.Background(), `SELECT count(*) FROM access_tokens WHERE user_id = $1 AND created_by = $2`, service.ID, admin.ID).Scan(&made); err != nil {
+	if err := store.DB().QueryRowContext(context.Background(), `SELECT count(*) FROM access_tokens WHERE user_id = $1 AND root_maker = $2`, service.ID, admin.ID).Scan(&made); err != nil {
 		t.Fatal(err)
 	}
 	if made != 1 {
