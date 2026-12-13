@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/ratelimit"
 	"github.com/excalibase/provisioning-poc/internal/service"
@@ -136,7 +137,7 @@ func (p *pushLive) addMember(t *testing.T, userID, keyID string) string {
 	ctx := context.Background()
 	verified := time.Now()
 	must(t, p.platform.CreateUser(ctx, &domain.User{ID: userID, Username: userID, Email: userID + "@example.test", PasswordHash: "x", Role: "user", Active: true, EmailVerifiedAt: &verified}))
-	must(t, p.platform.AddOrgMember(ctx, &domain.OrgMember{OrgID: liveOrg, UserID: userID, Role: domain.OrgRoleDeveloper}))
+	must(t, p.platform.AddOrgMember(credgen.Unchecked(ctx), &domain.OrgMember{OrgID: liveOrg, UserID: userID, Role: domain.OrgRoleDeveloper, AddedBy: userID}))
 	seedKeyRow(t, p.platform.DB(), keyID, userID)
 	opened := p.svc.Open(ctx, service.SSHAuthorizeRequest{KeyID: keyID, Host: projectP, Port: domain.SSHPortPostgres, ClientIP: clientAddr})
 	if !opened.Allow {

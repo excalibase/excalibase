@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
+	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 )
 
@@ -21,7 +22,7 @@ func TestDeletingAKeyPolicyIs409WithTheKeyIDs(t *testing.T) {
 		t.Fatal(err)
 	}
 	expires := time.Now().Add(time.Hour)
-	if err := o.store.CreateToken(t.Context(), &domain.AccessToken{
+	if err := o.store.CreateToken(credgen.Unchecked(t.Context()), &domain.AccessToken{
 		TokenHash: key.KeyID, TokenPrefix: key.KeyID, KeyID: key.KeyID, UserID: testDaveID, Name: "deploy",
 		SecretHash: auth.HashPolicyKeySecret(key.Secret), ExpiresAt: &expires, PolicyRef: policy, PolicyOrgID: o.id,
 	}); err != nil {
