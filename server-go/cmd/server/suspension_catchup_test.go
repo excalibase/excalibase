@@ -86,3 +86,19 @@ func TestAStoppedCatchUpNeverRuns(t *testing.T) {
 	case <-time.After(100 * time.Millisecond):
 	}
 }
+
+func TestACatchUpAlsoReplaysThePausesOfTheLastHour(t *testing.T) {
+	suspensions := &recentAnnouncerSpy{ran: make(chan struct{}, 4)}
+	pauses := &recentAnnouncerSpy{ran: make(chan struct{}, 4)}
+	catchUp := newSuspensionCatchUp(suspensions)
+	catchUp.replayAlso(pauses)
+	catchUp.ready()
+
+	connectHandlers(t, catchUp).ConnectedCB(nil)
+	waitRan(t, suspensions)
+	waitRan(t, pauses)
+
+	if len(pauses.windows) != 1 || pauses.windows[0] != time.Hour {
+		t.Fatalf("pause windows = %v, want one of an hour", pauses.windows)
+	}
+}

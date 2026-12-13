@@ -81,9 +81,9 @@ type PauseService struct {
 	// podSlots reads the cluster's pod slots so a resume that would leave the
 	// database pods Pending is refused (EXC-747); nil on a single host.
 	podSlots PodSlotReader
-	// orgGuard refuses to start a project of an organisation whose owner is
-	// abuse-suspended (EXC-843); nil allows all.
+	// orgGuard refuses to start a project of an organisation whose owner is abuse-suspended (EXC-843); nil allows all.
 	orgGuard *orgguard.Guard
+	standing StandingAnnouncer // closes the realtime sockets of a paused project (EXC-293)
 
 	mu sync.Mutex
 }
@@ -413,7 +413,7 @@ func (s *PauseService) admitPause(ctx context.Context, projectID, reason string,
 		if err != nil {
 			return s.failPause(inst, step, err)
 		}
-		return s.markPaused(inst)
+		return s.finishPause(ctx, inst)
 	}, nil
 }
 
@@ -736,7 +736,7 @@ func (s *PauseService) admitResume(ctx context.Context, projectID string) (func(
 		inst.FailureReason = ""
 		clearPauseRetryBackoff(inst)
 		inst.LastActiveAt = &domain.FlexTime{Time: time.Now()}
-		return s.persistFrom(inst, string(domain.StatusResuming))
+		return s.finishResume(ctx, inst)
 	}, nil
 }
 
