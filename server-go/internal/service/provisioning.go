@@ -31,6 +31,10 @@ import (
 const warnPersistFmt = "WARN: failed to persist instance state: %v"
 
 type ProvisioningService struct {
+	// serverless is the warm pool's switch (EXC-996); nil means serverless is not offered here.
+	serverless ServerlessSwitch
+	// restartWatchers replaces RestartReplication after a wake; tests set it, nil uses the real one.
+	restartWatchers func(context.Context, *domain.DatabaseInstance) error
 	// maintenanceSkips says why the weekly updates last left a database alone; nil shows nothing (EXC-751).
 	maintenanceSkips MaintenanceSkipReader
 	// maintenanceChoices records that an owner chose whether to take part; nil records nothing (EXC-751).
@@ -785,6 +789,9 @@ func (s *ProvisioningService) databaseTier(ctx context.Context, req *domain.Prov
 		return config.TierConfig{}, err
 	}
 	if tier, err = s.sizeByCopies(ctx, req, tier); err != nil {
+		return config.TierConfig{}, err
+	}
+	if err := s.resolveServerless(req, tierType, tier.Instances); err != nil {
 		return config.TierConfig{}, err
 	}
 	if req.DBType == domain.MySQL {

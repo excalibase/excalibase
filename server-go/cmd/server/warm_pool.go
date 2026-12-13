@@ -216,6 +216,7 @@ func wireWarmPool(cfg config.AppConfig, sqlStore storage.PlatformStore, kube k8s
 	if err != nil {
 		log.Fatal(err)
 	}
+	offerServerless(provSvc, parts.hibernation)
 	parts.loop.Start(context.Background(), warmPoolInterval)
 	if waker == nil {
 		log.Print("serverless warm pool: on; the planner runs on the leading replica, the idle sleep is off")
@@ -224,4 +225,13 @@ func wireWarmPool(cfg config.AppConfig, sqlStore storage.PlatformStore, kube k8s
 	waker.loop.Start(context.Background(), sleepPassInterval)
 	log.Printf("serverless warm pool: on; the planner and the idle sleep (%d minutes) run on the leading replica", cfg.ServerlessIdleMinutes)
 	return waker.handler
+}
+
+// offerServerless lets users choose serverless (EXC-996) once the pool, its sleep
+// and its waker are built: only then can a database that sleeps be woken. A
+// platform without them never offers the choice.
+func offerServerless(provSvc *service.ProvisioningService, sw service.ServerlessSwitch) {
+	if provSvc != nil {
+		provSvc.SetServerlessSwitch(sw)
+	}
 }

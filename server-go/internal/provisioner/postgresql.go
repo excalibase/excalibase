@@ -490,6 +490,7 @@ func (p *PostgreSQLProvisioner) stageCRD(ctx context.Context, req domain.Provisi
 		ServerAltDNSNames:      altNames,
 		QueryStats:             p.queryStats,
 		DocumentDBRealtime:     p.documentDBRealtime,
+		Serverless:             req.Serverless,
 	}
 	opts.Backup = clusterBackupOpts(req)
 	cluster := k8s.BuildPostgreSQLCluster(opts)

@@ -320,6 +320,8 @@ func mountProvisioningRoutes(r *chi.Mux, sqlStore storage.OrgStore, store storag
 			r.With(admin, db).Post("/tier", d.provHandler.ChangeTier)
 			// Admin+ — how many copies the database runs, behind dbha or planbudget (EXC-952); the service refuses it while neither charges.
 			r.With(features.RequireAny(d.features, features.DBHA, features.PlanBudget), admin, db).Put("/copies", d.provHandler.SetCopies)
+			// Admin+ — serverless or always-on; the service refuses it where databases cannot sleep and wake (EXC-996).
+			r.With(admin, db).Put("/serverless", d.provHandler.SetServerless)
 			// Admin+ — the read-only login of a project made before it existed; the password is shown once (EXC-955).
 			r.With(features.Require(d.features, features.DBHA), admin, db).Post("/read-login", d.provHandler.CreateReaderLogin)
 			// Read replicas (EXC-956): any member lists them, Admin+ of the source's org makes one, never a project-bound token; no builder is wired yet, so a create answers 503.

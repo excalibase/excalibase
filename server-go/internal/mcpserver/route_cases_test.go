@@ -27,6 +27,7 @@ func routeCases() []routeCase {
 	cases = append(cases, dbAllowListRouteCases()...)
 	cases = append(cases, dbBansRouteCases()...)
 	cases = append(cases, databaseCopiesRouteCases()...)
+	cases = append(cases, databaseServerlessRouteCases()...)
 	cases = append(append(cases, projectContainerRouteCases()...), multiDatabaseRouteCases()...)
 	cases = append(append(cases, schemaImpactRouteCases()...), iamRouteCases()...)
 	cases = append(cases, sharedVariableRouteCases()...)

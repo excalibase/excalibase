@@ -13,6 +13,7 @@ import type { DatabaseInstance } from '../types';
 import { formatBytes } from '../utils/formatBytes';
 import { PlanBudgetLeft } from './PlanBudgetLeft';
 import { ClusterCopies } from './ClusterCopies';
+import { ClusterServerless } from './ClusterServerless';
 
 interface ClusterSettingsCardProps {
   readonly project: DatabaseInstance;
@@ -141,6 +142,8 @@ function ClusterSettingsBody({ projectId, orgId, settings }: BodyProps) {
       </div>
 
       <ClusterCopies projectId={projectId} settings={settings} busy={busy} />
+
+      <ClusterServerless projectId={projectId} settings={settings} busy={busy} />
 
       <ParametersForm
         key={JSON.stringify(settings.parameters)}

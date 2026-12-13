@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/excalibase/provisioning-poc/internal/authz"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/excalibase/provisioning-poc/internal/storagebudget"
+	"github.com/excalibase/provisioning-poc/internal/warmpool"
 	"log"
 	"net/http"
 
@@ -67,6 +69,27 @@ func (h *ProvisioningHandler) SetCopies(w http.ResponseWriter, r *http.Request) 
 	}
 	if err := h.svc.SetCopies(r.Context(), projectID, *body.Copies, options...); err != nil {
 		writeClusterChangeError(w, projectID, "copies change", err)
+		return
+	}
+	h.writeClusterSettings(w, r, projectID)
+}
+
+// SetServerless makes the database serverless or always-on. Body: {"serverless": true}.
+// The answer is the cluster's settings.
+func (h *ProvisioningHandler) SetServerless(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Serverless *bool `json:"serverless"`
+	}
+	if !decodeStrict(w, r, &body) {
+		return
+	}
+	if body.Serverless == nil {
+		httpError(w, "serverless is required", http.StatusBadRequest)
+		return
+	}
+	projectID := chi.URLParam(r, "projectId")
+	if err := h.svc.SetServerless(r.Context(), projectID, *body.Serverless); err != nil {
+		writeClusterChangeError(w, projectID, "serverless change", err)
 		return
 	}
 	h.writeClusterSettings(w, r, projectID)
@@ -169,6 +192,10 @@ func clusterChangeStatus(err error) int {
 	case errors.Is(err, service.ErrInvalidStorageSize), errors.Is(err, service.ErrStorageShrink), errors.Is(err, service.ErrInvalidCopies), errors.Is(err, service.ErrCopiesNotEnabled),
 		errors.Is(err, config.ErrTenantParameter), errors.Is(err, service.ErrKubernetesOnly):
 		return http.StatusBadRequest
+	case isServerlessConflict(err):
+		return http.StatusConflict
+	case errors.Is(err, service.ErrServerlessPostgresOnly):
+		return http.StatusBadRequest
 	case errors.Is(err, k8s.ErrMySQLScaleDown), errors.Is(err, service.ErrNotForMySQL), errors.Is(err, service.ErrWritePauseNotAccepted), isCopiesConflict(err), isReaderLoginConflict(err):
 		return http.StatusConflict
 	case errors.Is(err, service.ErrStorageAbovePlan), errors.Is(err, service.ErrTierNotOrgPlan),
@@ -180,6 +207,13 @@ func clusterChangeStatus(err error) int {
 		return http.StatusServiceUnavailable
 	}
 	return unsettledOr(err, http.StatusInternalServerError)
+}
+
+// isServerlessConflict is a serverless change the platform understood and will not do now: it is not
+// offered here, the database cannot sleep, a sleep or wake holds its disk, or it is asleep.
+func isServerlessConflict(err error) bool {
+	return errors.Is(err, service.ErrServerlessUnavailable) || errors.Is(err, service.ErrServerlessOneCopy) ||
+		errors.Is(err, storage.ErrWarmDiskLeased) || errors.Is(err, warmpool.ErrAsleep) || errors.Is(err, service.ErrProjectOperationRunning)
 }
 
 // isCopiesConflict is a copies request the platform understood and will not do.

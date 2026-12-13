@@ -79,6 +79,7 @@ const (
 	DatabaseRotateCredentials     Action = "database:RotateCredentials"
 	DatabaseRunAdvisors           Action = "database:RunAdvisors"
 	DatabaseSetCopies             Action = "database:SetCopies"
+	DatabaseSetServerless         Action = "database:SetServerless"
 	DatabaseSetFunctionPermission Action = "database:SetFunctionPermission"
 	DatabaseSetMaintenanceWindow  Action = "database:SetMaintenanceWindow"
 	DatabaseSetParameters         Action = "database:SetParameters"

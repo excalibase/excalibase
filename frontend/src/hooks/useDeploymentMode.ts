@@ -33,6 +33,8 @@ export type Feature =
   | 'dbreadaddress'
   // Copies chosen per database (EXC-952).
   | 'dbha'
+  // Serverless databases: the warm pool, its sleep and its waker (EXC-994..996).
+  | 'serverlesswarmpool'
   | 'dbcopy'
   | 'majorupgrade'
   | 'appgitbuilds'

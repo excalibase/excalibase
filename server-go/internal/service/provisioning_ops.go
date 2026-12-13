@@ -510,7 +510,7 @@ var ErrReplicaReadOnly = errors.New("a read replica refuses this until it is pro
 
 // refusedOnReplica are the operations that run writes in the database, change its copies, or restore it.
 var refusedOnReplica = map[ProjectOperation]bool{
-	OperationCopies: true, OperationTierChange: true, OperationMajorUpgrade: true, OperationRoleReconcile: true,
+	OperationCopies: true, OperationServerless: true, OperationTierChange: true, OperationMajorUpgrade: true, OperationRoleReconcile: true,
 	OperationRotation: true, OperationReaderLogin: true, OperationRuntimeLogin: true, OperationMongoUsers: true,
 	OperationDocumentDBRealtime: true, OperationAddDatabase: true, OperationRestore: true,
 	// A replica takes its settings from its source, and a hot standby refuses lower limits than its source holds.
