@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 )
 
@@ -60,7 +61,7 @@ func (s *Store) CreateLogDrain(ctx context.Context, drain *domain.LogDrain, limi
 	if _, err := tx.ExecContext(ctx, insertLogDrainSQL,
 		drain.ID, drain.ProjectID, drain.Name, drain.Kind, drain.DatadogSite, drain.URL, drain.HeaderName,
 		drain.Enabled, drain.Status, drain.LastError, drain.ConsecutiveFailures, drain.CursorNS, drain.NextAttemptAt,
-		drain.CreatedBy, drain.CreatedAt, drain.UpdatedAt); err != nil {
+		credgen.RootMakerOf(ctx, drain.CreatedBy), drain.CreatedAt, drain.UpdatedAt); err != nil {
 		return fmt.Errorf("insert log drain: %w", err)
 	}
 	return tx.Commit()

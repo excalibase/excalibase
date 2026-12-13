@@ -18,7 +18,7 @@ func TestMakerOf(t *testing.T) {
 		"the account acting for itself":       {func() context.Context { return With(base, "svc", 1) }, "svc", ""},
 		"a service key acting for an account": {func() context.Context { return WithServiceKey(With(base, "svc", 1), "service-account:sa-1", "EXSK1") }, "svc", "service-account:sa-1"},
 		"the token it signed in with":         {func() context.Context { return WithMadeBy(With(base, "svc", 1), "admin") }, "svc", "admin"},
-		"a caller beats the token's maker":    {func() context.Context { return WithMadeBy(acting, "other") }, "svc", "admin"},
+		"the token's maker beats a caller":    {func() context.Context { return WithMadeBy(acting, "other") }, "svc", "other"},
 		"no stamps and no maker":              {func() context.Context { return base }, "svc", ""},
 		"an empty maker changes nothing":      {func() context.Context { return WithMadeBy(With(base, "svc", 1), "") }, "svc", ""},
 	} {
@@ -27,5 +27,41 @@ func TestMakerOf(t *testing.T) {
 				t.Fatalf("MakerOf = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestWithMadeByIfUnset(t *testing.T) {
+	base := context.Background()
+	for name, tc := range map[string]struct {
+		ctx  func() context.Context
+		want string
+	}{
+		"the account acting for itself takes the old maker": {func() context.Context { return With(base, "svc", 1) }, "old"},
+		"a maker from the sign-in token stays":              {func() context.Context { return WithMadeBy(With(base, "svc", 1), "root") }, "root"},
+		"another admin rotating is the maker":               {func() context.Context { return With(With(base, "svc", 1), "admin-b", 1) }, "admin-b"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := MakerOf(WithMadeByIfUnset(tc.ctx(), "svc", "old"), "svc"); got != tc.want {
+				t.Fatalf("MakerOf = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestRootMakerOf(t *testing.T) {
+	signedIn := With(context.Background(), "svc", 1)
+	if got := RootMakerOf(signedIn, "svc"); got != "svc" {
+		t.Fatalf("a request with no maker answers to the account, got %q", got)
+	}
+	if got := RootMakerOf(WithMadeBy(signedIn, "root"), "svc"); got != "root" {
+		t.Fatalf("a request signed in with a token the person made answers to the person, got %q", got)
+	}
+}
+
+func TestWithoutCallerDropsStampsAndMaker(t *testing.T) {
+	stale := WithMadeBy(With(With(context.Background(), "other", 4), "svc", 1), "root")
+	fresh := With(WithoutCaller(stale), "svc", 1)
+	if got := MakerOf(fresh, "svc"); got != "" {
+		t.Fatalf("a session's maker = %q, want none", got)
 	}
 }

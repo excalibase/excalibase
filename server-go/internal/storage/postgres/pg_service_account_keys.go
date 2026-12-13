@@ -65,7 +65,7 @@ func (s *Store) createKeyIn(ctx context.Context, tx *sql.Tx, draft storage.Servi
 		return nil, storage.ErrServiceAccountKeyLimit
 	}
 	_, err := tx.ExecContext(ctx, insertServiceAccountKeySQL, key.KeyID, key.ServiceAccountID, key.Name, draft.SecretHash,
-		auth.AccessKeyHashAlg, key.ExpiresAt, nullString(key.CreatedBy), now)
+		auth.AccessKeyHashAlg, key.ExpiresAt, nullString(credgen.RootMakerOf(ctx, key.CreatedBy)), now)
 	if err != nil {
 		return nil, err
 	}

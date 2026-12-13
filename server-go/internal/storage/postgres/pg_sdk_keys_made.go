@@ -25,7 +25,7 @@ func (s *Store) RecordSDKKeyMade(ctx context.Context, made domain.SDKKeyMade) er
 		if err := credgen.Hold(ctx, tx, made.CreatedBy); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, recordSDKKeyMadeSQL, made.ProjectID, made.OrgSlug, made.KeyID, made.CreatedBy)
+		_, err := tx.ExecContext(ctx, recordSDKKeyMadeSQL, made.ProjectID, made.OrgSlug, made.KeyID, credgen.RootMakerOf(ctx, made.CreatedBy))
 		return err
 	})
 }

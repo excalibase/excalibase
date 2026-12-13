@@ -144,8 +144,9 @@ func (s *Store) RotateAccessKey(ctx context.Context, oldKeyID string, fresh *dom
 	if err != nil {
 		return nil, err
 	}
-	// The new key answers to whoever made the old one, unless someone else rotated it.
-	if err := insertToken(credgen.WithMadeBy(ctx, old.CreatedBy), tx, fresh); err != nil {
+	// The new key answers to whoever made the old one, unless the request has a maker of its own: the
+	// person whose token it signed in with, or another admin rotating it.
+	if err := insertToken(credgen.WithMadeByIfUnset(ctx, fresh.UserID, old.CreatedBy), tx, fresh); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {

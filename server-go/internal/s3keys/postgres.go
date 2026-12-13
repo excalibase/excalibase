@@ -79,7 +79,7 @@ func (s *PostgresStore) Create(ctx context.Context, key *Key, maxPerProject int)
 		can_read, can_write, can_delete, created_by, created_at, expires_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
 		key.ID, key.ProjectID, key.Name, key.AccessKeyID, pq.Array(key.Buckets), key.Read, key.Write, key.Delete,
-		key.CreatedBy, key.CreatedAt, key.ExpiresAt); err != nil {
+		credgen.RootMakerOf(ctx, key.CreatedBy), key.CreatedAt, key.ExpiresAt); err != nil {
 		return fmt.Errorf("create S3 key: %w", err)
 	}
 	return tx.Commit()

@@ -175,15 +175,46 @@ func WithMadeBy(ctx context.Context, maker string) context.Context {
 	return context.WithValue(ctx, madeByKey{}, maker)
 }
 
-// MakerOf names who a credential made for ownerID in this request answers to: the newest account
-// stamped on the request other than the owner (the admin or service account acting for it), else
-// the maker of the credential the request authenticated with, else nobody.
+// WithMadeByIfUnset is WithMadeBy for a credential that replaces another (a rotation): the old
+// credential's maker is carried only when the request has no maker of its own for ownerID, so a
+// request signed in with a token a person made keeps that person, and another admin rotating
+// is the new maker.
+func WithMadeByIfUnset(ctx context.Context, ownerID, maker string) context.Context {
+	if MakerOf(ctx, ownerID) != "" {
+		return ctx
+	}
+	return WithMadeBy(ctx, maker)
+}
+
+// WithoutCaller drops every stamp and the maker the request carried, for a credential that
+// answers to nobody but the account it is made for (a sign-in): a stale cookie of another
+// account on the same request must not become the maker of the session.
+func WithoutCaller(ctx context.Context) context.Context {
+	ctx = context.WithValue(ctx, stampKey{}, (*stamp)(nil))
+	return context.WithValue(ctx, madeByKey{}, "")
+}
+
+// MakerOf names who a credential made for ownerID in this request answers to: the root maker, the
+// person whose session started the chain. A request signed in with a token someone made carries that
+// person, who wins over the account the request acts as; otherwise the newest account stamped on the
+// request other than the owner (the admin or service account acting for it), else nobody.
 func MakerOf(ctx context.Context, ownerID string) string {
+	if maker, _ := ctx.Value(madeByKey{}).(string); maker != "" {
+		return maker
+	}
 	for s, _ := ctx.Value(stampKey{}).(*stamp); s != nil; s = s.next {
 		if s.userID != ownerID {
 			return s.userID
 		}
 	}
-	maker, _ := ctx.Value(madeByKey{}).(string)
-	return maker
+	return ""
+}
+
+// RootMakerOf is who a credential the account actor makes answers to: the person whose token the
+// request signed in with, else the actor itself.
+func RootMakerOf(ctx context.Context, actor string) string {
+	if maker, _ := ctx.Value(madeByKey{}).(string); maker != "" {
+		return maker
+	}
+	return actor
 }

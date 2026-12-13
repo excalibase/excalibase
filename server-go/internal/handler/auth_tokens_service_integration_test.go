@@ -158,3 +158,35 @@ func TestRotateToken_AReplacementAnswersToTheMakerOfTheTokenItReplaces(t *testin
 		t.Fatalf("the replacement records maker %q, want user-admin", got)
 	}
 }
+
+// Rotating through a token the mover made keeps the mover as the maker, even when the token rotated was
+// made by another admin: the undo of the mover takes the replacement.
+func TestRotateToken_ARotationThroughATokenTheMoverMadeAnswersToTheMover(t *testing.T) {
+	store := pgtest.New(t)
+	ctx := credgen.Unchecked(context.Background())
+	service := &domain.User{ID: "user-svc-auth", Username: "svc-auth", Role: "platform_admin", Active: true, Kind: domain.UserKindService}
+	if err := store.CreateUser(ctx, service); err != nil {
+		t.Fatal(err)
+	}
+	old := &domain.AccessToken{TokenHash: "old-by-other", TokenPrefix: "x", UserID: service.ID, Name: "t", Scopes: auth.ScopeRead}
+	if err := store.CreateToken(credgen.WithMadeBy(ctx, "user-other-admin"), old); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := store.FindByTokenHash(context.Background(), "old-by-other")
+	if err != nil || stored == nil {
+		t.Fatalf("read the old token: %v", err)
+	}
+	signedIn, err := store.FindUserByID(context.Background(), service.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := NewAuthHandler(store, store)
+	viaMoverToken := credgen.WithMadeBy(auth.Stamp(context.Background(), signedIn), "user-mover")
+	_, fresh, _, err := h.reissueToken(viaMoverToken, stored, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := tokenMakerOf(t, store, fresh.TokenHash); got != "user-mover" {
+		t.Fatalf("the replacement records maker %q, want user-mover", got)
+	}
+}

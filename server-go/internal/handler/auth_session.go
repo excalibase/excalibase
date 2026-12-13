@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
+	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 )
 
@@ -19,6 +20,9 @@ const sessionMethodTwoStep = "two-step"
 // Every sign-in path ends here, so this is where an account first becomes
 // usable and gets its personal org. Without one no session is issued: the
 // step is idempotent, and the next sign-in retries it.
+//
+// The session answers to nobody but the account that signed in: the stamps and maker of a stale
+// cookie of another account on the same request are dropped.
 //
 // The token and the row the account page lists it by are written together (EXC-990): a session the
 // person cannot see is one they cannot end, so a failed row fails the sign-in. method also names the token.
@@ -42,7 +46,7 @@ func (h *AuthHandler) startSession(r *http.Request, w http.ResponseWriter, user 
 		CreatedAt:   &now,
 		ExpiresAt:   &expiry,
 	}
-	if err := h.tokenStore.CreateSessionToken(auth.Stamp(ctx, user), token, sessionOrigin(r, method)); err != nil {
+	if err := h.tokenStore.CreateSessionToken(auth.Stamp(credgen.WithoutCaller(ctx), user), token, sessionOrigin(r, method)); err != nil {
 		return "", time.Time{}, err
 	}
 	writeSessionCookie(w, raw, expiry)
