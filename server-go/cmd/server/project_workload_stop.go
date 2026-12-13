@@ -1,6 +1,7 @@
 package main
 
 import (
+	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/dockerapps"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
@@ -32,4 +33,12 @@ func wireSingleHostTeardown(runtime *dockerapps.Runtime, provSvc *service.Provis
 	provSvc.SetProjectWorkloadStopper(appDeploySvc)
 	provSvc.SetProjectWorkloadTeardown(runtime)
 	return true
+}
+
+// wireAppTeardown is what removing a project does with its apps: the single host's teardown, and the held backup of each
+// app disk (EXC-944) that comes before it, while the volumes still stand.
+func wireAppTeardown(a handlerDepsArgs, appDeploySvc *service.AppDeployService) {
+	wireSingleHostTeardown(a.singleHostApps, a.provSvc, appDeploySvc)
+	wireHeldAppDisks(a.sqlStore, a.provSvc, apphost.NewPostgresAppStore(a.sqlStore.DB()), heldAppDiskSources{kube: a.k8sClient, runtime: a.singleHostApps,
+		opts: k8s.DiskJobOptions{Image: a.cfg.AppDiskToolsImage, RuntimeClass: a.cfg.AppRuntimeClass, Timeout: appDiskReadTimeout}}, a.cfg.Features())
 }

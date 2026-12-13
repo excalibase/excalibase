@@ -2,9 +2,12 @@ package main
 
 import (
 	"context"
+	"time"
 
 	"github.com/docker/docker/client"
 
+	"github.com/excalibase/provisioning-poc/internal/apphost"
+	"github.com/excalibase/provisioning-poc/internal/dockerapps"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
@@ -27,12 +30,7 @@ func heldBackupWriterOf(sqlStore storage.PlatformStore, backups service.BackupSt
 	if !ok {
 		return nil
 	}
-	pathStyle := backupUsePathStyle()
-	open := func(ctx context.Context, creds *domain.S3Credentials) (service.ObjectUploader, error) {
-		return service.NewAWSS3Uploader(ctx, service.AWSS3UploaderConfig{AccessKeyID: creds.AccessKeyID, SecretAccessKey: creds.SecretAccessKey,
-			Region: creds.Region, Endpoint: creds.Endpoint, UsePathStyle: pathStyle})
-	}
-	return service.NewHeldBackupWriter(records, records, backups, open, flags)
+	return service.NewHeldBackupWriter(records, records, backups, heldUploaderFactory(), flags)
 }
 
 // wireHeldBackupWriter adds the held backup step to removals, reaching a database in its pod on a cluster
@@ -49,6 +47,44 @@ func wireHeldBackupWriter(sqlStore storage.PlatformStore, provSvc *service.Provi
 		writer.SetDumpStreamer(domain.ModeDocker, service.NewContainerDumpStreamer(service.NewDockerStreamer(raw.RawClient())))
 	}
 	provSvc.SetHeldBackupWriter(writer)
+}
+
+// appDiskReadTimeout bounds one app disk's read, the length of a held backup.
+const appDiskReadTimeout = 2 * time.Hour
+
+// heldAppDiskSources are what reads an app's disk: the Kubernetes client where it can, and a single host's runtime.
+type heldAppDiskSources struct {
+	kube    k8s.KubeClient
+	runtime *dockerapps.Runtime
+	opts    k8s.DiskJobOptions
+}
+
+// wireHeldAppDisks adds the held backup of app disks to removals (EXC-944): on a cluster each disk is tarred in a short
+// pod, on a single host through the engine's archive call. It says whether a writer was wired: a store that cannot record
+// held backups gets none, and nothing is then half done.
+func wireHeldAppDisks(sqlStore storage.PlatformStore, provSvc *service.ProvisioningService, apps apphost.Store, sources heldAppDiskSources, flags features.Flags) bool {
+	records, ok := sqlStore.(heldBackupStore)
+	if !ok || apps == nil {
+		return false
+	}
+	writer := service.NewHeldAppDiskWriter(records, records, apps, provSvc, heldUploaderFactory(), flags)
+	if pods, ok := sources.kube.(service.AppDiskPods); ok {
+		writer.SetStreamer(domain.ModeK8s, service.NewPodAppDiskStreamer(pods, sources.opts))
+	}
+	if sources.runtime != nil {
+		writer.SetStreamer(domain.ModeDocker, sources.runtime)
+	}
+	provSvc.SetHeldAppDiskWriter(writer)
+	return true
+}
+
+// heldUploaderFactory opens the platform backup store for a held backup.
+func heldUploaderFactory() service.ObjectUploaderFactory {
+	pathStyle := backupUsePathStyle()
+	return func(ctx context.Context, creds *domain.S3Credentials) (service.ObjectUploader, error) {
+		return service.NewAWSS3Uploader(ctx, service.AWSS3UploaderConfig{AccessKeyID: creds.AccessKeyID, SecretAccessKey: creds.SecretAccessKey,
+			Region: creds.Region, Endpoint: creds.Endpoint, UsePathStyle: pathStyle})
+	}
 }
 
 // filesPurgerOf is the storage service as the purge of held files, or a nil interface when file storage is off.

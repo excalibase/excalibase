@@ -48,6 +48,8 @@ type Client struct {
 	sshBastion bool
 	// diskExec runs df in a running app; nil is ExecInPod (tests replace it).
 	diskExec func(ctx context.Context, namespace, pod, container string, cmd []string) (string, error)
+	// streamExec streams a command's output out of a pod; nil is StreamExecInPod (tests replace it).
+	streamExec func(ctx context.Context, namespace, pod, container string, cmd []string, stdin io.Reader, stdout io.Writer) error
 }
 
 // ClientOptions configures how NewClientWith builds a K8s client. All fields
@@ -596,19 +598,6 @@ func (c *Client) StreamExecInPod(ctx context.Context, namespace, pod, container 
 		return fmt.Errorf("exec: %w (stderr: %s)", err, stderr.String())
 	}
 	return nil
-}
-
-// cappedBuffer keeps the first limit bytes written to it.
-type cappedBuffer struct {
-	bytes.Buffer
-	limit int
-}
-
-func (b *cappedBuffer) Write(p []byte) (int, error) {
-	if room := b.limit - b.Len(); room > 0 {
-		b.Buffer.Write(p[:min(room, len(p))])
-	}
-	return len(p), nil
 }
 
 func (c *Client) executor(namespace, pod, container string, cmd []string, stdin bool) (remotecommand.Executor, error) {

@@ -34,6 +34,8 @@ type fakeHeldRecords struct {
 	records   map[string]*heldRecord
 	completed bool
 	beginErr  error
+	// failBeginFor is a service id whose record cannot be written.
+	failBeginFor string
 }
 
 func newFakeHeldRecords() *fakeHeldRecords {
@@ -47,6 +49,9 @@ func (f *fakeHeldRecords) SettleHeldServiceBackups(_ context.Context, _, _ strin
 func (f *fakeHeldRecords) BeginHeldServiceBackup(_ context.Context, start storage.HeldServiceBackupStart) error {
 	if f.beginErr != nil {
 		return f.beginErr
+	}
+	if f.failBeginFor != "" && start.ServiceID == f.failBeginFor {
+		return errors.New("platform db down")
 	}
 	f.records[start.ID] = &heldRecord{start: start, status: "RUNNING"}
 	return nil

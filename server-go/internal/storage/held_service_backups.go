@@ -11,9 +11,12 @@ import (
 type HeldServiceBackupStart struct {
 	ID          string
 	ContainerID string
-	// ServiceID is the database being removed; the record is written only while that database is still in ContainerID.
+	// ServiceID is what is backed up: the database being removed, or one of the project's apps (kind app_disk).
 	ServiceID string
-	Kind      string
+	// DatabaseID is the database being removed when ServiceID is not it; empty when ServiceID is the database.
+	// The record is written only while that database is still in ContainerID.
+	DatabaseID string
+	Kind       string
 	// Type names the format of the stored object, so a restore knows how to read it.
 	Type     string
 	Location string

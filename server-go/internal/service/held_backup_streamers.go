@@ -19,6 +19,23 @@ func (s *ProvisioningService) SetHeldBackupWriter(writer heldBackupTaker) {
 	s.heldBackups = writer
 }
 
+// SetHeldAppDiskWriter adds the held backup of app disks to a removal that keeps backups (EXC-944).
+func (s *ProvisioningService) SetHeldAppDiskWriter(writer heldBackupTaker) { s.heldApps = writer }
+
+// heldAppDiskSteps tars the app disks while the volumes stand, only when the backups are kept. The apps are stopped
+// first: a disk is read with nothing writing to it, and a stop that fails fails the step, which the removal retries.
+func (s *ProvisioningService) heldAppDiskSteps(deleteBackups bool) []deletionStep {
+	if deleteBackups || s.heldApps == nil {
+		return nil
+	}
+	return []deletionStep{{domain.DeletionStepWriteHeldAppDisks, func(ctx context.Context, inst *domain.DatabaseInstance) error {
+		if err := s.stopWorkloads(ctx, inst.ProjectID); err != nil {
+			return err
+		}
+		return s.heldApps.Write(ctx, inst)
+	}}}
+}
+
 // heldBackupSteps dumps the database while it stands and its apps are already gone, only when its backups are kept.
 func (s *ProvisioningService) heldBackupSteps(deleteBackups bool) []deletionStep {
 	if deleteBackups || s.heldBackups == nil {

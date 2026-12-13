@@ -162,6 +162,7 @@ type ProvisioningService struct {
 	// flags are the dark-feature switches; nil reads as all off.
 	flags       features.Flags
 	heldBackups heldBackupTaker    // SetHeldBackupWriter
+	heldApps    heldBackupTaker    // SetHeldAppDiskWriter
 	heldFiles   projectFilesHolder // SetHeldFiles
 	// containers are the project containers a database is added to (EXC-946); nil without a container store.
 	containers storage.ProjectWriteStore
@@ -1232,18 +1233,6 @@ func (s *ProvisioningService) recheckUnderLease(projectID string, opts Deprovisi
 	return inst, nil
 }
 
-// SetSitePurger wires the removal of a deleted project's sites.
-func (s *ProvisioningService) SetSitePurger(p ProjectSitePurger) { s.sitePurger = p }
-
-func (s *ProvisioningService) purgeProjectSites(ctx context.Context, inst *domain.DatabaseInstance) error {
-	removed, err := s.sitePurger.PurgeProjectSites(ctx, inst.ProjectID)
-	if err != nil {
-		return err
-	}
-	log.Printf("site purge for %s removed %d sites", inst.ProjectID, removed)
-	return nil
-}
-
 // SetS3KeyPurger wires the revocation of a deleted project's S3 access keys.
 func (s *ProvisioningService) SetS3KeyPurger(p ProjectS3KeyPurger) { s.s3KeyPurger = p }
 
@@ -1492,6 +1481,8 @@ func (s *ProvisioningService) deletionSteps(deleteBackups bool) []deletionStep {
 	if _, ok := s.replicaBuilder.(replicaAccessRemover); ok {
 		steps = append(steps, deletionStep{domain.DeletionStepRemoveReplicaAccess, s.removeReplicaAccess})
 	}
+	// An app's data disk is read while its volume still stands, with the app stopped (EXC-944).
+	steps = append(steps, s.heldAppDiskSteps(deleteBackups)...)
 	// On a single host the apps share the database's network, so they go while it stands.
 	if s.workloadTeardown != nil {
 		steps = append(steps, deletionStep{domain.DeletionStepDeleteAppWorkloads, s.teardownAppWorkloads})
