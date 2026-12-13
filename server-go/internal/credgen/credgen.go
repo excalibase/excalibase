@@ -125,6 +125,24 @@ func HoldSignIn(ctx context.Context, tx *sql.Tx) error {
 	return holdRow(ctx, tx, holdSignInSQL, hash)
 }
 
+// WithReplaced records the legacy token a rotation replaces, so the replacement, which carries that token's maker, holds
+// it until it commits: an undo that deleted the old token in between leaves the replacement refused.
+func WithReplaced(ctx context.Context, tokenHash string) context.Context {
+	return context.WithValue(ctx, replacedKey{}, tokenHash)
+}
+
+// HoldReplaced holds the token the rotation replaces and refuses with ErrStale when it is gone.
+func HoldReplaced(ctx context.Context, tx *sql.Tx) error {
+	if ctx.Value(uncheckedKey{}) != nil {
+		return nil
+	}
+	hash, _ := ctx.Value(replacedKey{}).(string)
+	if hash == "" {
+		return nil
+	}
+	return holdRow(ctx, tx, holdSignInSQL, hash)
+}
+
 // HoldAt is Hold for a generation the caller read itself.
 func HoldAt(ctx context.Context, tx *sql.Tx, makerID string, generation int64) error {
 	return holdRow(ctx, tx, holdSQL, makerID, generation)
@@ -191,6 +209,8 @@ func holdStamp(ctx context.Context, tx *sql.Tx, s *stamp) error {
 type madeByKey struct{}
 
 type signInKey struct{}
+
+type replacedKey struct{}
 
 // WithMadeByToken is WithMadeBy for the token the request signed in with: it also records the token's hash, so
 // a credential the request makes holds that token until it commits.

@@ -653,6 +653,9 @@ func (h *AuthHandler) reissueToken(ctx context.Context, tok *domain.AccessToken,
 		}
 		return h.rotateAccessKey(ctx, rotator, tok, grace)
 	}
+	if tok.RootMaker != "" && credgen.MakerOf(ctx, tok.UserID) == tok.RootMaker {
+		ctx = credgen.WithReplaced(ctx, tok.TokenHash)
+	}
 	raw, fresh, err := h.issueToken(ctx, rotationSpec(tok, false))
 	if err != nil {
 		return "", nil, nil, err

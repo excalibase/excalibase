@@ -63,6 +63,9 @@ func insertToken(ctx context.Context, tx *sql.Tx, t *domain.AccessToken) error {
 	if err := credgen.HoldMakers(ctx, tx, t.UserID); err != nil {
 		return err
 	}
+	if err := credgen.HoldReplaced(ctx, tx); err != nil {
+		return err
+	}
 	createdAt := time.Now().UTC()
 	if t.CreatedAt != nil {
 		createdAt = t.CreatedAt.UTC()

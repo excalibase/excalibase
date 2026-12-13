@@ -17,6 +17,10 @@ import (
 // either column: created_by is who acted, root_maker who started the chain.
 const (
 	// A token records the person whose session started the chain (credgen.MakerOf) as its root maker.
+	// The undo locks first and deletes second: a write in flight that holds a key or a token of the chain commits
+	// before the delete takes its snapshot, and a later write waits on the lock and finds its token gone.
+	lockChainKeysSQL             = `WITH RECURSIVE makers(actor) AS (SELECT $1::text UNION SELECT 'service-account:' || k.service_account_id FROM service_account_keys k JOIN makers m ON k.created_by = m.actor OR k.root_maker = m.actor) SELECT 1 FROM service_account_keys WHERE 'service-account:' || service_account_id IN (SELECT actor FROM makers) FOR UPDATE`
+	lockMadeTokensSQL            = `WITH RECURSIVE makers(actor) AS (SELECT $1::text UNION SELECT 'service-account:' || k.service_account_id FROM service_account_keys k JOIN makers m ON k.created_by = m.actor OR k.root_maker = m.actor) SELECT 1 FROM access_tokens WHERE user_id = $1 OR root_maker IN (SELECT actor FROM makers) FOR UPDATE`
 	endAllTokensSQL              = `WITH RECURSIVE makers(actor) AS (SELECT $1::text UNION SELECT 'service-account:' || k.service_account_id FROM service_account_keys k JOIN makers m ON k.created_by = m.actor OR k.root_maker = m.actor) DELETE FROM access_tokens WHERE user_id = $1 OR root_maker IN (SELECT actor FROM makers)`
 	revokeAccountSSHKeysSQL      = `UPDATE ssh_keys SET revoked_at = $2 WHERE user_id = $1 AND revoked_at IS NULL`
 	dropPendingSSHKeysSQL        = `DELETE FROM ssh_key_pending WHERE user_id = $1`
@@ -64,6 +68,7 @@ type credentialKind struct {
 var userCredentialKinds = []credentialKind{
 	// A Studio session is an access token with a listing row in studio_sessions, which goes with the token
 	// (ON DELETE CASCADE), so one delete ends both and a session needs no statement of its own.
+	{[]string{accessTokensTable}, lockMadeCredentials},
 	{[]string{accessTokensTable, "studio_sessions"}, counted(endAllTokensSQL, userOnly, func(u *domain.StudioEmailRevert) *int { return &u.TokensEnded })},
 	{[]string{"ssh_keys"}, counted(revokeAccountSSHKeysSQL, userAndNow, func(u *domain.StudioEmailRevert) *int { return &u.SSHKeysRevoked })},
 	{[]string{"ssh_key_pending"}, counted(dropPendingSSHKeysSQL, userOnly, nil)},
@@ -132,4 +137,16 @@ func takeRecentSecondStep(ctx context.Context, tx *sql.Tx, scope revokeScope, un
 
 func takeMailedLinks(ctx context.Context, tx *sql.Tx, scope revokeScope, _ *domain.StudioEmailRevert) error {
 	return spendAccountLinks(ctx, tx, scope.userID, scope.now)
+}
+
+// lockMadeCredentials locks the keys of the service accounts in the chain, then the tokens the chain made or holds,
+// before any is deleted. A write signed in with one of them is either finished by now, and its token is in the next
+// statement's snapshot, or waits for the undo and finds that key or token gone.
+func lockMadeCredentials(ctx context.Context, tx *sql.Tx, scope revokeScope, _ *domain.StudioEmailRevert) error {
+	for _, query := range []string{lockChainKeysSQL, lockMadeTokensSQL} {
+		if _, err := tx.ExecContext(ctx, query, scope.userID); err != nil {
+			return err
+		}
+	}
+	return nil
 }

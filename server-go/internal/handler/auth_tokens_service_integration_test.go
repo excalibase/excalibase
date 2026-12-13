@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -188,5 +189,39 @@ func TestRotateToken_ARotationThroughATokenTheMoverMadeAnswersToTheMover(t *test
 	}
 	if got := tokenMakerOf(t, store, fresh.TokenHash); got != "user-mover" {
 		t.Fatalf("the replacement records maker %q, want user-mover", got)
+	}
+}
+
+// A rotation that carries the old token's maker holds the old token: when it is already gone the rotation is refused
+// and no replacement is left answering to that maker.
+func TestRotateToken_ARotationOfATokenThatIsGoneIsRefused(t *testing.T) {
+	store := pgtest.New(t)
+	ctx := credgen.Unchecked(context.Background())
+	service := &domain.User{ID: "user-svc-auth", Username: "svc-auth", Role: "platform_admin", Active: true, Kind: domain.UserKindService}
+	if err := store.CreateUser(ctx, service); err != nil {
+		t.Fatal(err)
+	}
+	old := &domain.AccessToken{TokenHash: "old-gone", TokenPrefix: "x", UserID: service.ID, Name: "t", Scopes: auth.ScopeRead}
+	if err := store.CreateToken(credgen.WithMadeBy(ctx, "user-admin"), old); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := store.FindByTokenHash(context.Background(), "old-gone")
+	if err != nil || stored == nil {
+		t.Fatalf("read the old token: %v", err)
+	}
+	if err := store.DeleteToken(context.Background(), "old-gone"); err != nil {
+		t.Fatal(err)
+	}
+	signedIn, err := store.FindUserByID(context.Background(), service.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := NewAuthHandler(store, store)
+	if _, _, _, err := h.reissueToken(auth.Stamp(context.Background(), signedIn), stored, 0); !errors.Is(err, credgen.ErrStale) {
+		t.Fatalf("rotating a token that is gone returned %v, want ErrStale", err)
+	}
+	var left int
+	if err := store.DB().QueryRowContext(context.Background(), `SELECT count(*) FROM access_tokens WHERE root_maker = 'user-admin'`).Scan(&left); err != nil || left != 0 {
+		t.Fatalf("%d tokens answer to the maker after a refused rotation (err %v)", left, err)
 	}
 }
