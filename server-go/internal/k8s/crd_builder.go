@@ -413,6 +413,7 @@ func buildClusterSpec(opts PostgreSQLClusterOpts) map[string]interface{} {
 	applyFastWakeProbes(spec)
 	if opts.Serverless {
 		onePodClaims(spec)
+		spec["probes"] = serverlessProbes()
 	}
 
 	// The gateway sidecar is opt-in per cluster (EXC-409). A cluster that
@@ -666,6 +667,17 @@ func scheduledBackupSpec(names domain.InfraNames, schedule string, immediate boo
 // ReadWriteOnce means one node: two pods there can mount the same data
 // directory, which the warm pool must never allow (EXC-994). CNPG reads the
 // template only when it creates a claim, so existing claims keep their mode.
+// serverlessProbes check readiness and startup every second, so a wake is
+// seen within a second of Postgres serving (EXC-986: 12.5 s to 4.1 s). The
+// startup budget stays an hour; CNPG's restart after a fence lifts sleeps two
+// readiness periods, now 2 s instead of 20 s (EXC-995).
+func serverlessProbes() map[string]interface{} {
+	return map[string]interface{}{
+		"readiness": map[string]interface{}{probePeriodSeconds: int64(1)},
+		"startup":   map[string]interface{}{probePeriodSeconds: int64(1), "failureThreshold": int64(3600)},
+	}
+}
+
 func onePodClaims(spec map[string]interface{}) {
 	storage, _ := spec["storage"].(map[string]interface{})
 	if storage == nil {

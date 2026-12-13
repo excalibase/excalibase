@@ -49,6 +49,9 @@ type WarmPoolGate interface {
 	// Wake brings a database asleep in the pool back at its full size: the
 	// pool's own wake, under the disk's lease. A resume of it lands here.
 	Wake(ctx context.Context, cluster *unstructured.Unstructured) error
+	// PoolAnnotations are the annotations the pool keeps on a Cluster it
+	// manages: a re-apply of the Cluster must carry them over (EXC-995).
+	PoolAnnotations() []string
 }
 
 // SetWarmPoolGate routes hibernation of pooled databases through the warm pool.
@@ -119,4 +122,51 @@ func (p *PostgreSQLProvisioner) warmPoolOwnsBackups(ctx context.Context, namespa
 	}
 	cluster, err := p.client.GetCRD(context.WithoutCancel(ctx), k8s.CNPGClusterGVR, namespace, domain.NewInfraNames(projectID).PostgresCluster())
 	return err == nil && k8s.ClusterWarmFenced(cluster)
+}
+
+// applyCluster creates or re-applies the database's Cluster, keeping the pool's
+// state on one it manages.
+func (p *PostgreSQLProvisioner) applyCluster(ctx context.Context, namespace string, cluster *unstructured.Unstructured) error {
+	if err := p.keepPoolState(ctx, namespace, cluster); err != nil {
+		return err
+	}
+	if err := p.client.ApplyCRD(ctx, k8s.CNPGClusterGVR, namespace, cluster); err != nil {
+		return fmt.Errorf("deploy cluster CRD: %w", err)
+	}
+	return nil
+}
+
+// keepPoolState carries the pool's annotations from a live Cluster the pool
+// manages onto the one about to be applied, with the version it read: a
+// re-apply then neither lifts a sleeping database's fence nor drops its lease
+// token, and a pool write in between makes it conflict instead of being lost
+// (EXC-995). Without the pool, or for a Cluster it does not manage, nothing is
+// read or changed.
+func (p *PostgreSQLProvisioner) keepPoolState(ctx context.Context, namespace string, desired *unstructured.Unstructured) error {
+	if p.warmPool == nil {
+		return nil
+	}
+	exists, err := p.client.CRDExists(ctx, k8s.CNPGClusterGVR, namespace, desired.GetName())
+	if err != nil || !exists {
+		return err
+	}
+	live, err := p.client.GetCRD(ctx, k8s.CNPGClusterGVR, namespace, desired.GetName())
+	if err != nil {
+		return fmt.Errorf("read cluster %s before re-applying it: %w", desired.GetName(), err)
+	}
+	if !p.warmPool.Manages(live) {
+		return nil
+	}
+	annotations := desired.GetAnnotations()
+	if annotations == nil {
+		annotations = map[string]string{}
+	}
+	for _, key := range p.warmPool.PoolAnnotations() {
+		if value, held := live.GetAnnotations()[key]; held {
+			annotations[key] = value
+		}
+	}
+	desired.SetAnnotations(annotations)
+	desired.SetResourceVersion(live.GetResourceVersion())
+	return nil
 }

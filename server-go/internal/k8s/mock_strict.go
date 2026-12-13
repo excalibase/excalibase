@@ -31,6 +31,9 @@ func (m *MockClient) versionedCreateOrReplace(gvr schema.GroupVersionResource, k
 	if _, exists := m.CRDs[key]; exists {
 		return m.versionedReplace(gvr, key, obj)
 	}
+	if obj.GetResourceVersion() != "" {
+		return nil, apierrors.NewNotFound(gvr.GroupResource(), obj.GetName())
+	}
 	stored := obj.DeepCopy()
 	stored.SetResourceVersion("1")
 	return stored, nil

@@ -418,14 +418,6 @@ func (c *Client) ApplyCRD(ctx context.Context, gvr schema.GroupVersionResource, 
 	return c.applyCRD(ctx, gvr, namespace, obj)
 }
 
-func (c *Client) applyCRD(ctx context.Context, gvr schema.GroupVersionResource, namespace string, obj *unstructured.Unstructured) error {
-	_, err := c.dynamicClient.Resource(gvr).Namespace(namespace).Create(ctx, obj, metav1.CreateOptions{})
-	if err != nil && strings.Contains(err.Error(), "already exists") {
-		_, err = c.dynamicClient.Resource(gvr).Namespace(namespace).Update(ctx, obj, metav1.UpdateOptions{})
-	}
-	return err
-}
-
 // UpdateCRD replaces an existing unstructured CRD resource, keeping the
 // optimistic-concurrency check on the object's resourceVersion.
 func (c *Client) UpdateCRD(ctx context.Context, gvr schema.GroupVersionResource, namespace string, obj *unstructured.Unstructured) error {

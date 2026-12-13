@@ -2,6 +2,7 @@ package k8s
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -71,3 +72,23 @@ func TestWithTier_KeepsTheServerlessClaimTemplate(t *testing.T) {
 		t.Fatalf("access modes %v", modes)
 	}
 }
+
+// EXC-995: a wake waits for the pod's readiness, which the kubelet checks at the
+// readiness period (CNPG's default is 10 s). A serverless Cluster checks every
+// second; the startup budget stays an hour.
+func TestBuildPostgreSQLCluster_ServerlessProbesEverySecond(t *testing.T) {
+	cluster := BuildPostgreSQLCluster(serverlessTestOpts(true))
+	for path, want := range map[string]int64{
+		"readiness.periodSeconds": 1, "startup.periodSeconds": 1, "startup.failureThreshold": 3600,
+	} {
+		fields := append([]string{"spec", "probes"}, strings.Split(path, ".")...)
+		if got, _, _ := unstructured.NestedInt64(cluster.Object, fields...); got != want {
+			t.Errorf("%s = %d, want %d", path, got, want)
+		}
+	}
+	changed := WithTier(cluster, config.TierConfig{Instances: 1, StorageSize: "10Gi", CPU: "1", Memory: "1Gi"}, "10Gi")
+	if got, _, _ := unstructured.NestedInt64(changed.Object, "spec", "probes", "readiness", "periodSeconds"); got != 1 {
+		t.Errorf("a plan change dropped the fast readiness: %d", got)
+	}
+}
+

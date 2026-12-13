@@ -218,11 +218,7 @@ func (p *PostgreSQLProvisioner) provisionCRD(ctx context.Context, req domain.Pro
 		Serverless:             req.Serverless,
 	}
 	opts.Backup = clusterBackupOpts(req)
-	cluster := k8s.BuildPostgreSQLCluster(opts)
-	if err := p.client.ApplyCRD(ctx, k8s.CNPGClusterGVR, namespace, cluster); err != nil {
-		return fmt.Errorf("deploy cluster CRD: %w", err)
-	}
-	return nil
+	return p.applyCluster(ctx, namespace, k8s.BuildPostgreSQLCluster(opts))
 }
 
 func (p *PostgreSQLProvisioner) waitForAllPods(ctx context.Context, tier config.TierConfig, projectID, namespace string) error {

@@ -15,13 +15,14 @@ import (
 const (
 	fastProbePeriodSeconds        = 1
 	fastReadinessFailureThreshold = 30
+	probePeriodSeconds            = "periodSeconds"
 )
 
 func fastWakeProbes() map[string]interface{} {
 	return map[string]interface{}{
-		"startup": map[string]interface{}{"periodSeconds": int64(fastProbePeriodSeconds)},
+		"startup": map[string]interface{}{probePeriodSeconds: int64(fastProbePeriodSeconds)},
 		"readiness": map[string]interface{}{
-			"periodSeconds":    int64(fastProbePeriodSeconds),
+			probePeriodSeconds: int64(fastProbePeriodSeconds),
 			"failureThreshold": int64(fastReadinessFailureThreshold),
 		},
 	}

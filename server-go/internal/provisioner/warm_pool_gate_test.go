@@ -26,6 +26,8 @@ func (g *recordingGate) Wake(context.Context, *unstructured.Unstructured) error 
 
 func (g *recordingGate) Manages(*unstructured.Unstructured) bool { return g.manages }
 
+func (g *recordingGate) PoolAnnotations() []string { return nil }
+
 func (g *recordingGate) SetHibernation(_ context.Context, _ *unstructured.Unstructured, value string) error {
 	g.flips = append(g.flips, value)
 	return g.flipErr

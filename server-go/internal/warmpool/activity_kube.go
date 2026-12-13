@@ -1,0 +1,122 @@
+package warmpool
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// activitySQL reads the app databases (every database but postgres and the
+// templates): one counters line, then one line per session. Times are Unix
+// milliseconds on the database's own clock. Housekeeping is an empty query
+// (pgjdbc's ping), SELECT 1, or SET, RESET, SHOW and DISCARD statements alone:
+// the engine opens each pool connection with two SETs in one query.
+const activitySQL = `SELECT 'c|' || (extract(epoch FROM now()) * 1000)::bigint
+  || '|' || coalesce(sum(s.sessions), 0)
+  || '|' || coalesce(sum(s.tup_returned + s.tup_fetched + s.tup_inserted + s.tup_updated + s.tup_deleted), 0)
+  || '|' || coalesce(max(extract(epoch FROM s.stats_reset))::bigint, 0)
+FROM pg_stat_database s JOIN pg_database d ON d.oid = s.datid
+WHERE d.datallowconn AND NOT d.datistemplate AND d.datname <> 'postgres'
+UNION ALL
+SELECT 's|' || (extract(epoch FROM a.backend_start) * 1000)::bigint
+  || '|' || coalesce((extract(epoch FROM a.state_change) * 1000)::bigint, 0)
+  || '|' || coalesce(a.state, '')
+  || '|' || CASE WHEN a.query ~* '^(\s*(select\s+1|(set|reset|show|discard)(\s[^;]*)?)?\s*;)*\s*(select\s+1|(set|reset|show|discard)(\s[^;]*)?)?\s*$' THEN 'h' ELSE 'w' END
+  || '|' || CASE WHEN a.backend_type = 'client backend' AND a.usename NOT IN ('postgres', 'streaming_replica', 'cdc_watcher') THEN 'c' ELSE 'p' END
+FROM pg_stat_activity a JOIN pg_database d ON d.oid = a.datid
+WHERE d.datallowconn AND NOT d.datistemplate AND d.datname <> 'postgres' AND a.pid <> pg_backend_pid()`
+
+// PodExec runs a command in a pod's container.
+type PodExec interface {
+	ExecInPod(ctx context.Context, namespace, pod, container string, cmd []string) (string, error)
+}
+
+// KubeActivity samples a database's activity as postgres over the pod's own
+// socket, connected to the postgres database, so reading is not activity.
+type KubeActivity struct{ exec PodExec }
+
+// NewKubeActivity returns the sampler.
+func NewKubeActivity(exec PodExec) *KubeActivity { return &KubeActivity{exec: exec} }
+
+// Sample reads one activity sample from the database's pod.
+func (k *KubeActivity) Sample(ctx context.Context, namespace, pod string) (ActivitySample, error) {
+	cmd := []string{"psql", "-U", "postgres", "-d", "postgres", "-AtX", "-v", "ON_ERROR_STOP=1", "-c", activitySQL}
+	out, err := k.exec.ExecInPod(ctx, namespace, pod, postgresContainer, cmd)
+	if err != nil {
+		return ActivitySample{}, fmt.Errorf("read the activity of %s: %w", pod, err)
+	}
+	sample, err := parseActivity(out)
+	if err != nil {
+		return ActivitySample{}, fmt.Errorf("read the activity of %s: %w", pod, err)
+	}
+	return sample, nil
+}
+
+var errActivityUnreadable = errors.New("unreadable activity")
+
+func parseActivity(out string) (ActivitySample, error) {
+	var sample ActivitySample
+	counters := 0
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		fields := strings.Split(line, "|")
+		var err error
+		switch {
+		case fields[0] == "c" && len(fields) == 5:
+			counters++
+			err = parseCounters(&sample, fields[1:])
+		case fields[0] == "s" && len(fields) == 6:
+			var backend Backend
+			backend, err = parseBackend(fields[1:])
+			sample.Backends = append(sample.Backends, backend)
+		default:
+			err = fmt.Errorf("%w: line %q", errActivityUnreadable, line)
+		}
+		if err != nil {
+			return ActivitySample{}, err
+		}
+	}
+	if counters != 1 {
+		return ActivitySample{}, fmt.Errorf("%w: %d counter lines", errActivityUnreadable, counters)
+	}
+	return sample, nil
+}
+
+func parseCounters(sample *ActivitySample, fields []string) error {
+	numbers, err := parseInts(fields)
+	if err != nil {
+		return err
+	}
+	sample.At = time.UnixMilli(numbers[0])
+	sample.Sessions, sample.Tuples, sample.StatsReset = numbers[1], numbers[2], numbers[3]
+	return nil
+}
+
+func parseBackend(fields []string) (Backend, error) {
+	times, err := parseInts(fields[:2])
+	if err != nil {
+		return Backend{}, err
+	}
+	work, platform := fields[3], fields[4]
+	if (work != "h" && work != "w") || (platform != "c" && platform != "p") {
+		return Backend{}, fmt.Errorf("%w: session flags %q %q", errActivityUnreadable, work, platform)
+	}
+	return Backend{
+		Started: time.UnixMilli(times[0]), Changed: time.UnixMilli(times[1]), State: fields[2],
+		Work: work == "w", Platform: platform == "p",
+	}, nil
+}
+
+func parseInts(fields []string) ([]int64, error) {
+	numbers := make([]int64, len(fields))
+	for i, field := range fields {
+		number, err := strconv.ParseInt(field, 10, 64)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %q is not a number", errActivityUnreadable, field)
+		}
+		numbers[i] = number
+	}
+	return numbers, nil
+}

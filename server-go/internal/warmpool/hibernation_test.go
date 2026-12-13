@@ -36,10 +36,10 @@ func (l *takeLeases) Release(_ context.Context, _ Lease) error {
 	return l.releaseErr
 }
 
-// recordingWaker stands in for the Pool's wake.
+// recordingWaker stands in for the Pool's wake for a resume.
 type recordingWaker struct{ woken []Database }
 
-func (r *recordingWaker) Wake(_ context.Context, db Database) error {
+func (r *recordingWaker) WakeOnResume(_ context.Context, db Database) error {
 	r.woken = append(r.woken, db)
 	return nil
 }
