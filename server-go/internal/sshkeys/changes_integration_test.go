@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/sshkeys"
 	"github.com/excalibase/provisioning-poc/internal/testutil/pgstore"
@@ -57,7 +58,7 @@ func TestKeysAfter(t *testing.T) {
 func (f changesFixture) add(t *testing.T, n int) *sshkeys.Key {
 	t.Helper()
 	key := newKey(t, "ssh-a", fingerprint(n))
-	if err := f.store.Create(context.Background(), key, baseTime); err != nil {
+	if err := f.store.Create(credgen.Unchecked(context.Background()), key, baseTime); err != nil {
 		t.Fatal(err)
 	}
 	return key
@@ -119,7 +120,7 @@ func deltaCarriesNewKeysAndTombstones(t *testing.T, f changesFixture) {
 
 // The deleted-account sweep revokes through an update, so it is a tombstone too.
 func deletedAccountSweepIsServed(t *testing.T, f changesFixture) {
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	seedUser(t, f.platform, "ssh-gone")
 	key := newKey(t, "ssh-gone", fingerprint(9))
 	if err := f.store.Create(ctx, key, baseTime); err != nil {
@@ -141,7 +142,7 @@ func deletedAccountSweepIsServed(t *testing.T, f changesFixture) {
 // Expiry changes no row: the snapshot leaves an expired key out, and a key
 // carries its expiry so the bastion drops it on time by itself.
 func expiryIsCarried(t *testing.T, f changesFixture) {
-	ctx := context.Background()
+	ctx := credgen.Unchecked(context.Background())
 	soon := time.Now().Add(time.Hour).UTC().Truncate(time.Second)
 	live := newKey(t, "ssh-a", fingerprint(1))
 	live.ExpiresAt = &soon
