@@ -101,7 +101,9 @@ func TestGetMaintenanceWindowAnswersTheDefaultWindowAndTheNextRun(t *testing.T) 
 		t.Errorf("window %q for %d minutes, want the default", cfg.Window, cfg.DurationMinutes)
 	}
 	next := cfg.NextRunAt
-	if next == nil || !next.After(before) || next.After(before.AddDate(0, 0, 7)) ||
+	// inside the window the next run is the one in progress, so it may start up to one window before now
+	windowStart := before.Add(-time.Duration(cfg.DurationMinutes) * time.Minute)
+	if next == nil || next.Before(windowStart) || next.After(before.AddDate(0, 0, 7)) ||
 		next.Weekday() != time.Sunday || next.Hour() != 2 || next.Minute() != 0 || next.Location() != time.UTC {
 		t.Errorf("next run %v", next)
 	}

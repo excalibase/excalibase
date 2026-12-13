@@ -277,7 +277,7 @@ var afterRequest = []countCheck{
 var afterPurge = []countCheck{
 	{`SELECT count(*) FROM users WHERE id = 'u-alice'`, 0},
 	{`SELECT count(*) FROM orgs WHERE id = 'org-solo'`, 0},
-	{`SELECT count(*) FROM ssh_keys WHERE user_id = 'u-alice'`, 0},
+	{`SELECT count(*) FROM ssh_keys WHERE user_id = 'u-alice' AND revoked_at IS NULL`, 0},
 	{`SELECT count(*) FROM site_git_grants WHERE user_id = 'u-alice'`, 0},
 	{`SELECT count(*) FROM account_deletions WHERE user_id = 'u-alice'`, 0},
 	{`SELECT count(*) FROM audit_log WHERE user_id = 'u-alice'`, 1},
@@ -287,7 +287,7 @@ var afterPurge = []countCheck{
 	{`SELECT count(*) FROM org_members WHERE org_id = 'org-team'`, 2},
 	{`SELECT count(*) FROM database_instances WHERE project_id = 'proj-team'`, 1},
 	{`SELECT count(*) FROM users WHERE id IN ('u-bob', 'u-carol') AND active`, 2},
-	{`SELECT count(*) FROM ssh_keys WHERE user_id = 'u-carol'`, 1},
+	{`SELECT count(*) FROM ssh_keys WHERE user_id = 'u-carol' AND revoked_at IS NULL`, 1},
 }
 
 func TestPostgres_RequestRevokesNowAndPurgeRemovesWhatThePreviewListed(t *testing.T) {
@@ -519,7 +519,7 @@ func TestPostgres_PurgeWaitsWhenASoloOrgGainedAMember(t *testing.T) {
 	}
 }
 
-// A plain user delete takes the account's SSH keys with it; before 000185 they were left behind.
+// A plain user delete revokes the account's SSH keys in place (000193), so the bastion's key pull carries the removal.
 func TestPostgres_UserDeleteRemovesSSHKeys(t *testing.T) {
 	w := newWorld(t)
 	w.user(alice, "user")
@@ -529,7 +529,7 @@ func TestPostgres_UserDeleteRemovesSSHKeys(t *testing.T) {
 	if err := w.pg.DeleteUser(context.Background(), alice); err != nil {
 		t.Fatal(err)
 	}
-	if w.count(`SELECT count(*) FROM ssh_keys WHERE user_id = 'u-alice'`) != 0 || w.count(`SELECT count(*) FROM ssh_keys WHERE user_id = 'u-carol'`) != 1 {
+	if w.count(`SELECT count(*) FROM ssh_keys WHERE user_id = 'u-alice' AND revoked_at IS NULL`) != 0 || w.count(`SELECT count(*) FROM ssh_keys WHERE user_id = 'u-alice' AND revoked_at IS NOT NULL`) != 1 || w.count(`SELECT count(*) FROM ssh_keys WHERE user_id = 'u-carol' AND revoked_at IS NULL`) != 1 {
 		t.Fatal("the ssh keys did not go with exactly their account")
 	}
 }
