@@ -54,6 +54,11 @@ type lockedChange struct {
 // nothing it does at commit may take the advisory lock afterwards: a trigger that did would wait on a store
 // write holding the lock and waiting on that row. The mirror trigger therefore rewrites a person's mirror row
 // in place on a role change (000192), so the commit-time key check of 000188 does not run for it.
+//
+// A credential made by one account for another (a policy key rotated by an admin for a service account) holds
+// the accounts that act for the owner (credgen.HoldCallers) before the person's advisory lock, then the owner's
+// row after it: the undo of an acting account write-locks that account's row and then takes the advisory lock
+// of each member it added, so a path that took the advisory lock first would wait on it in a cycle.
 func lockForChange(ctx context.Context, tx *sql.Tx, scope changeScope) (lockedChange, error) {
 	var locked lockedChange
 	if err := holdActor(ctx, tx, scope.actorID); err != nil {

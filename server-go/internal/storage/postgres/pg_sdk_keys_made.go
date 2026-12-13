@@ -10,7 +10,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/domain"
 )
 
-const recordSDKKeyMadeSQL = `INSERT INTO sdk_keys_made (project_id, org_slug, key_id, created_by) VALUES ($1, $2, $3, $4) ON CONFLICT (project_id, key_id) DO NOTHING`
+const recordSDKKeyMadeSQL = `INSERT INTO sdk_keys_made (project_id, org_slug, key_id, created_by, root_maker) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (project_id, key_id) DO NOTHING`
 
 // RecordSDKKeyMade keeps who made an SDK key, which excalibase-auth does not, so an undo of a
 // change of address can revoke it (EXC-988). It is refused once the maker's credential
@@ -25,7 +25,7 @@ func (s *Store) RecordSDKKeyMade(ctx context.Context, made domain.SDKKeyMade) er
 		if err := credgen.Hold(ctx, tx, made.CreatedBy); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, recordSDKKeyMadeSQL, made.ProjectID, made.OrgSlug, made.KeyID, made.CreatedBy)
+		_, err := tx.ExecContext(ctx, recordSDKKeyMadeSQL, made.ProjectID, made.OrgSlug, made.KeyID, made.CreatedBy, credgen.RootMakerOf(ctx, made.CreatedBy))
 		return err
 	})
 }

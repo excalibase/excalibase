@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
+	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/features"
 	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
@@ -644,13 +645,16 @@ func rotationSpec(tok *domain.AccessToken, accessKey bool) tokenSpec {
 // rotated as one store step under the per-owner lock, whatever the flag says;
 // a store that cannot do that refuses. Anything else is created, then retired.
 func (h *AuthHandler) reissueToken(ctx context.Context, tok *domain.AccessToken, grace time.Duration) (string, *domain.AccessToken, *time.Time, error) {
-	ctx = h.stampServiceOwner(ctx, tok.UserID)
+	ctx = credgen.WithMadeByIfUnset(h.stampServiceOwner(ctx, tok.UserID), tok.UserID, tok.RootMaker)
 	if tok.IsAccessKey() {
 		rotator, ok := h.tokenStore.(storage.RotatingAccessKeyStore)
 		if !ok {
 			return "", nil, nil, errKeyCapUnavailable
 		}
 		return h.rotateAccessKey(ctx, rotator, tok, grace)
+	}
+	if tok.RootMaker != "" && credgen.MakerOf(ctx, tok.UserID) == tok.RootMaker {
+		ctx = credgen.WithReplaced(ctx, tok.TokenHash)
 	}
 	raw, fresh, err := h.issueToken(ctx, rotationSpec(tok, false))
 	if err != nil {

@@ -18,7 +18,7 @@ const (
 
 	lockAccountForKeySQL       = `SELECT disabled_at IS NOT NULL FROM service_accounts WHERE id = $1 AND org_id = $2 FOR KEY SHARE`
 	countActiveAccountKeysSQL  = `SELECT count(*) FROM service_account_keys WHERE service_account_id = $1 AND status = 'active' AND expires_at > $2`
-	insertServiceAccountKeySQL = `INSERT INTO service_account_keys (key_id, service_account_id, name, secret_hash, hash_alg, expires_at, created_by, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`
+	insertServiceAccountKeySQL = `INSERT INTO service_account_keys (key_id, service_account_id, name, secret_hash, hash_alg, expires_at, created_by, created_at, root_maker) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`
 	listServiceAccountKeysSQL  = `SELECT k.key_id, k.service_account_id, k.name, k.secret_hash, k.status, k.expires_at, k.created_by, k.created_at, k.last_used, k.revoked_at, (NOT COALESCE(m.active, FALSE) OR EXISTS (SELECT 1 FROM abuse_suspensions ms WHERE ms.user_id = k.created_by)) FROM service_account_keys k JOIN service_accounts a ON a.id = k.service_account_id LEFT JOIN users m ON m.id = k.created_by WHERE a.id = $1 AND a.org_id = $2 ORDER BY k.created_at, k.key_id`
 	revokeServiceAccountKeySQL = `UPDATE service_account_keys k SET status = 'revoked', revoked_at = COALESCE(k.revoked_at, $4) FROM service_accounts a WHERE k.key_id = $3 AND k.service_account_id = a.id AND a.id = $1 AND a.org_id = $2`
 	touchServiceAccountKeySQL  = `UPDATE service_account_keys SET last_used = $2 WHERE key_id = $1`
@@ -65,7 +65,7 @@ func (s *Store) createKeyIn(ctx context.Context, tx *sql.Tx, draft storage.Servi
 		return nil, storage.ErrServiceAccountKeyLimit
 	}
 	_, err := tx.ExecContext(ctx, insertServiceAccountKeySQL, key.KeyID, key.ServiceAccountID, key.Name, draft.SecretHash,
-		auth.AccessKeyHashAlg, key.ExpiresAt, nullString(key.CreatedBy), now)
+		auth.AccessKeyHashAlg, key.ExpiresAt, nullString(key.CreatedBy), now, credgen.RootMakerOf(ctx, key.CreatedBy))
 	if err != nil {
 		return nil, err
 	}

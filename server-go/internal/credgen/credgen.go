@@ -26,6 +26,11 @@ const holdSQL = `SELECT 1 FROM users WHERE id = $1 AND credential_generation = $
 // revoke of the key, so the check reads whether the undo left it active.
 const holdKeySQL = `SELECT 1 FROM service_account_keys WHERE key_id = $1 AND status = 'active' FOR SHARE`
 
+// holdSignInSQL is the same for the token a request signed in with, when a person made it for the account: FOR SHARE
+// conflicts with the undo's delete of that token, so a write made through it either finishes first, and the undo
+// takes it by its root maker, or finds the token gone.
+const holdSignInSQL = `SELECT 1 FROM access_tokens WHERE token_hash = $1 FOR SHARE`
+
 type stampKey struct{}
 
 type uncheckedKey struct{}
@@ -92,13 +97,50 @@ func Hold(ctx context.Context, tx *sql.Tx, makerID string) error {
 		return lockOnly(ctx, tx, makerID)
 	}
 	if keyID, ok := KeyOf(ctx, makerID); ok {
-		return holdRow(ctx, tx, holdKeySQL, keyID)
+		if err := holdRow(ctx, tx, holdKeySQL, keyID); err != nil {
+			return err
+		}
+		return HoldSignIn(ctx, tx)
 	}
 	generation, ok := Of(ctx, makerID)
 	if !ok {
 		return ErrUnstamped
 	}
-	return HoldAt(ctx, tx, makerID, generation)
+	if err := HoldAt(ctx, tx, makerID, generation); err != nil {
+		return err
+	}
+	return HoldSignIn(ctx, tx)
+}
+
+// HoldSignIn holds the token the request signed in with when a person made it for the account, and refuses with
+// ErrStale when the token is gone. A request that carries no such token holds nothing.
+func HoldSignIn(ctx context.Context, tx *sql.Tx) error {
+	if ctx.Value(uncheckedKey{}) != nil {
+		return nil
+	}
+	hash, _ := ctx.Value(signInKey{}).(string)
+	if maker, _ := ctx.Value(madeByKey{}).(string); hash == "" || maker == "" {
+		return nil
+	}
+	return holdRow(ctx, tx, holdSignInSQL, hash)
+}
+
+// WithReplaced records the legacy token a rotation replaces, so the replacement, which carries that token's maker, holds
+// it until it commits: an undo that deleted the old token in between leaves the replacement refused.
+func WithReplaced(ctx context.Context, tokenHash string) context.Context {
+	return context.WithValue(ctx, replacedKey{}, tokenHash)
+}
+
+// HoldReplaced holds the token the rotation replaces and refuses with ErrStale when it is gone.
+func HoldReplaced(ctx context.Context, tx *sql.Tx) error {
+	if ctx.Value(uncheckedKey{}) != nil {
+		return nil
+	}
+	hash, _ := ctx.Value(replacedKey{}).(string)
+	if hash == "" {
+		return nil
+	}
+	return holdRow(ctx, tx, holdSignInSQL, hash)
 }
 
 // HoldAt is Hold for a generation the caller read itself.
@@ -135,6 +177,12 @@ func HoldMakers(ctx context.Context, tx *sql.Tx, ownerID string) error {
 	if err := Hold(ctx, tx, ownerID); err != nil {
 		return err
 	}
+	return HoldCallers(ctx, tx, ownerID)
+}
+
+// HoldCallers is HoldMakers without the owner: every other account stamped on the request, in stamp
+// order. A path that must take other locks before the owner's row takes these first.
+func HoldCallers(ctx context.Context, tx *sql.Tx, ownerID string) error {
 	if ctx.Value(uncheckedKey{}) != nil {
 		return nil
 	}
@@ -156,4 +204,79 @@ func holdStamp(ctx context.Context, tx *sql.Tx, s *stamp) error {
 		return holdRow(ctx, tx, holdKeySQL, s.keyID)
 	}
 	return HoldAt(ctx, tx, s.userID, s.generation)
+}
+
+type madeByKey struct{}
+
+type signInKey struct{}
+
+type replacedKey struct{}
+
+// WithMadeByToken is WithMadeBy for the token the request signed in with: it also records the token's hash, so
+// a credential the request makes holds that token until it commits.
+func WithMadeByToken(ctx context.Context, maker, tokenHash string) context.Context {
+	if maker == "" {
+		return ctx
+	}
+	return context.WithValue(WithMadeBy(ctx, maker), signInKey{}, tokenHash)
+}
+
+// MakerTokenOf is the hash of the token the request signed in with, when a person made it; else "".
+func MakerTokenOf(ctx context.Context) string {
+	hash, _ := ctx.Value(signInKey{}).(string)
+	return hash
+}
+
+// WithMadeBy records who made the credential the request authenticated with, so a credential
+// the request makes for its own account carries the same maker. An empty maker changes nothing.
+func WithMadeBy(ctx context.Context, maker string) context.Context {
+	if maker == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, madeByKey{}, maker)
+}
+
+// WithMadeByIfUnset is WithMadeBy for a credential that replaces another (a rotation): the old
+// credential's maker is carried only when the request has no maker of its own for ownerID, so a
+// request signed in with a token a person made keeps that person, and another admin rotating
+// is the new maker.
+func WithMadeByIfUnset(ctx context.Context, ownerID, maker string) context.Context {
+	if MakerOf(ctx, ownerID) != "" {
+		return ctx
+	}
+	return WithMadeBy(ctx, maker)
+}
+
+// WithoutCaller drops every stamp and the maker the request carried, for a credential that
+// answers to nobody but the account it is made for (a sign-in): a stale cookie of another
+// account on the same request must not become the maker of the session.
+func WithoutCaller(ctx context.Context) context.Context {
+	ctx = context.WithValue(ctx, stampKey{}, (*stamp)(nil))
+	ctx = context.WithValue(ctx, signInKey{}, "")
+	return context.WithValue(ctx, madeByKey{}, "")
+}
+
+// MakerOf names who a credential made for ownerID in this request answers to: the root maker, the
+// person whose session started the chain. A request signed in with a token someone made carries that
+// person, who wins over the account the request acts as; otherwise the newest account stamped on the
+// request other than the owner (the admin or service account acting for it), else nobody.
+func MakerOf(ctx context.Context, ownerID string) string {
+	if maker, _ := ctx.Value(madeByKey{}).(string); maker != "" {
+		return maker
+	}
+	for s, _ := ctx.Value(stampKey{}).(*stamp); s != nil; s = s.next {
+		if s.userID != ownerID {
+			return s.userID
+		}
+	}
+	return ""
+}
+
+// RootMakerOf is who a credential the account actor makes answers to: the person whose token the
+// request signed in with, else the actor itself.
+func RootMakerOf(ctx context.Context, actor string) string {
+	if maker, _ := ctx.Value(madeByKey{}).(string); maker != "" {
+		return maker
+	}
+	return actor
 }
