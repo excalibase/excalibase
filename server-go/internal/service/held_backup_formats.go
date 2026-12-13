@@ -104,7 +104,7 @@ func (p *PodDumpStreamer) postgresPrimary(ctx context.Context, inst *domain.Data
 	if err != nil {
 		return "", fmt.Errorf("read the Postgres cluster of %s: %w", inst.ProjectID, err)
 	}
-	primary, _, _ := unstructured.NestedString(cluster.Object, "status", "currentPrimary")
+	primary, _, _ := unstructured.NestedString(cluster.Object, cnpgStatusField, currentPrimaryField)
 	if primary == "" {
 		return "", fmt.Errorf("find the Postgres primary of %s: the cluster reports none", inst.ProjectID)
 	}

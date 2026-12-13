@@ -21,7 +21,7 @@ func heldShellWord(value string) string {
 
 // heldShellCommand is `<shell> -c` over a script that sets the mark and the positional arguments, then runs body.
 // preamble runs first (shell options); extraSets are assignments made before the arguments are set.
-func heldShellCommand(shell, preamble, mark string, extraSets []string, args []string, body string) []string {
+func heldShellCommand(shell, preamble, mark string, extraSets, args []string, body string) []string {
 	var script strings.Builder
 	script.WriteString(preamble)
 	script.WriteString("mark=" + heldShellWord(mark) + "; ")
