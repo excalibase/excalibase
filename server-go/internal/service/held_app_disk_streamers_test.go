@@ -65,8 +65,8 @@ func TestAStreamThatEndsWithoutTheMarkIsAFailureNotABackup(t *testing.T) {
 		"the connection drop": {out: []byte("TARBYTES"), cut: 4},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if _, err := streamThroughPod(t, pods); !errors.Is(err, errHeldBackupIncomplete) {
-				t.Fatalf("want the incomplete-stream error, got %v", err)
+			if _, err := streamThroughPod(t, pods); !errors.Is(err, errHeldBackupIncomplete) || !errors.Is(err, k8s.ErrAppDiskJob) {
+				t.Fatalf("want the incomplete-stream error as a job failure that may pass, got %v", err)
 			}
 		})
 	}

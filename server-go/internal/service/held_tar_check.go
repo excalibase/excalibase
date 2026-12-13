@@ -44,7 +44,7 @@ func readWholeTar(r io.Reader) error {
 			_, err := io.Copy(io.Discard, r)
 			return err
 		} else if err != nil {
-			return fmt.Errorf("read the tar: %w", err)
+			return fmt.Errorf("%w: read the tar: %w", errTarIncomplete, err)
 		}
 	}
 }

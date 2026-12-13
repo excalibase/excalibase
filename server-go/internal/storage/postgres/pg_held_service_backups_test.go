@@ -207,3 +207,26 @@ func TestAHeldBackupOfAnAppWithNoDiskHasNoObject(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 }
+
+func TestSettlingTakesAFinalFailureAsDoneButNotAnOtherOne(t *testing.T) {
+	store := strictStore(t)
+	oldInsert(t, store, "proj-final", "org-1")
+	container := containerIDOf(t, store, "proj-final")
+	ctx := context.Background()
+	for id, reason := range map[string]string{"hb-final": "final: the dump is over the held backup size cap", "hb-soft": "bucket went away"} {
+		app := "app-" + id
+		if err := store.BeginHeldServiceBackup(ctx, heldAppStart(id, container, "proj-final", app)); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.FailHeldServiceBackup(ctx, id, reason); err != nil {
+			t.Fatal(err)
+		}
+		done, err := store.SettleHeldServiceBackups(ctx, "app_disk", app)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := id == "hb-final"; done != want {
+			t.Fatalf("%s: done = %v, want %v", id, done, want)
+		}
+	}
+}

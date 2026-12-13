@@ -17,7 +17,7 @@ const (
 	finishHeldBackupSQL = `UPDATE retained_service_backups SET status = 'COMPLETED', size_bytes = $2 WHERE id = $1 AND status = 'RUNNING'`
 	failHeldBackupSQL   = `UPDATE retained_service_backups SET status = 'FAILED', last_error = $2 WHERE id = $1 AND status = 'RUNNING'`
 	settleHeldBackupSQL = `UPDATE retained_service_backups SET status = 'FAILED', last_error = 'interrupted before it finished' WHERE kind = $1 AND service_id = $2 AND status = 'RUNNING'`
-	heldCompletedSQL    = `SELECT EXISTS (SELECT 1 FROM retained_service_backups WHERE kind = $1 AND service_id = $2 AND status = 'COMPLETED' AND retained_until > now())`
+	heldCompletedSQL    = `SELECT EXISTS (SELECT 1 FROM retained_service_backups WHERE kind = $1 AND service_id = $2 AND retained_until > now() AND (status = 'COMPLETED' OR (status = 'FAILED' AND last_error LIKE 'final: %')))`
 )
 
 // SettleHeldServiceBackups fails the service's interrupted held backups and says whether one completed. Only one

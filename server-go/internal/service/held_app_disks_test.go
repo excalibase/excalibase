@@ -11,6 +11,9 @@ import (
 	"strings"
 	"testing"
 	"testing/iotest"
+	"time"
+
+	utilexec "k8s.io/client-go/util/exec"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -219,6 +222,9 @@ func TestATransientFailureFailsTheStepAndLeavesNoFailedRecord(t *testing.T) {
 		"pod or exec":       fmt.Errorf("%w: read the disk: connection reset", k8s.ErrAppDiskJob),
 		"deadline":          context.DeadlineExceeded,
 		"wrapped by docker": fmt.Errorf("%w: copy the disk: %w", k8s.ErrAppDiskJob, errors.New("engine gone")),
+		"unexplained":       errors.New("something nobody classified"),
+		"cleanup":           fmt.Errorf("%w: a pod remains", k8s.ErrAppPodsRemain),
+		"stream dropped":    fmt.Errorf("%w: tar: %w", k8s.ErrAppDiskJob, errHeldBackupIncomplete),
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newAppDiskFixture(t, true, appWithDisk(heldTestApp))
@@ -236,8 +242,10 @@ func TestATransientFailureFailsTheStepAndLeavesNoFailedRecord(t *testing.T) {
 
 func TestADefiniteFailureIsRecordedFailedAndTheRemovalGoesOn(t *testing.T) {
 	for name, cause := range map[string]error{
-		"unreadable files": errors.New("tar exited 1: permission denied"),
-		"over the cap":     fmt.Errorf("%w: copy the disk: %w", k8s.ErrAppDiskJob, errHeldBackupTooBig),
+		"tar exited non-zero": utilexec.CodeExitError{Err: errors.New("command terminated with exit code 1"), Code: 1},
+		"over the cap":        fmt.Errorf("%w: copy the disk: %w", k8s.ErrAppDiskJob, errHeldBackupTooBig),
+		"tar not whole":       fmt.Errorf("%w: read the tar", errTarIncomplete),
+		"stream without mark": errHeldBackupIncomplete,
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newAppDiskFixture(t, true, appWithDisk(heldTestApp))
@@ -246,10 +254,32 @@ func TestADefiniteFailureIsRecordedFailedAndTheRemovalGoesOn(t *testing.T) {
 				t.Fatalf("a final failure does not stop the removal: %v", err)
 			}
 			record := f.records.only(t)
-			if record.status != "FAILED" || f.uploader.key != "" {
-				t.Fatalf("%+v, stored %q", record, f.uploader.key)
+			if record.status != "FAILED" || f.uploader.key != "" || !strings.HasPrefix(record.reason, heldFinalPrefix) {
+				t.Fatalf("a final reason, so a retry does not read it again: %+v, stored %q", record, f.uploader.key)
 			}
 		})
+	}
+}
+
+// On Kubernetes a stream that ends without its mark is a dropped exec, which may pass; the same bytes read through the
+// pod streamer end the step for a retry, and tar's own exit status is final.
+func TestADroppedExecStreamIsRetriedAndTarsExitIsFinal(t *testing.T) {
+	dropped := newAppDiskFixture(t, true, appWithDisk(heldTestApp))
+	dropped.writer.SetStreamer(domain.ModeK8s, NewPodAppDiskStreamer(&fakeDiskPods{out: diskTar(t, heldTestFiles), cut: 3, exists: true}, k8s.DiskJobOptions{Image: "tools"}))
+	if err := dropped.writer.Write(context.Background(), heldTestInstance(domain.ModeK8s)); !errors.Is(err, errHeldTransient) {
+		t.Fatalf("a dropped stream is retried: %v", err)
+	}
+	if dropped.records.only(t).status != "RUNNING" {
+		t.Fatal("no final record")
+	}
+	exited := newAppDiskFixture(t, true, appWithDisk(heldTestApp))
+	exited.writer.SetStreamer(domain.ModeK8s, NewPodAppDiskStreamer(&fakeDiskPods{out: []byte("x"), exists: true,
+		err: utilexec.CodeExitError{Err: errors.New("command terminated with exit code 1"), Code: 1}}, k8s.DiskJobOptions{Image: "tools"}))
+	if err := exited.writer.Write(context.Background(), heldTestInstance(domain.ModeK8s)); err != nil {
+		t.Fatalf("tar failing is final and the removal goes on: %v", err)
+	}
+	if record := exited.records.only(t); record.status != "FAILED" || !strings.HasPrefix(record.reason, heldFinalPrefix) {
+		t.Fatalf("%+v", record)
 	}
 }
 
@@ -427,5 +457,30 @@ func TestAStoreThatRefusesTheObjectAfterTheWholeDiskWasSentFailsTheStepForARetry
 	}
 	if f.records.only(t).status != "RUNNING" {
 		t.Fatal("not final")
+	}
+}
+
+// A read that is still going when the store has given up is stopped, not run to the end of the disk.
+type slowDiskStreamer struct{ fakeDiskStreamer }
+
+func (s *slowDiskStreamer) StreamAppDisk(ctx context.Context, _, _ string, _ apphost.AppDisk, dst io.Writer) error {
+	_, _ = dst.Write(s.out[:100])
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func TestADeadStoreStopsTheReadOfTheDisk(t *testing.T) {
+	f := newAppDiskFixture(t, true, appWithDisk(heldTestApp))
+	f.writer.SetStreamer(domain.ModeK8s, &slowDiskStreamer{fakeDiskStreamer{out: diskTar(t, heldTestFiles), exists: true}})
+	f.uploader.failAfter = 10
+	done := make(chan error, 1)
+	go func() { done <- f.writer.Write(context.Background(), heldTestInstance(domain.ModeK8s)) }()
+	select {
+	case err := <-done:
+		if !errors.Is(err, errHeldTransient) {
+			t.Fatalf("%v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the read went on after the store refused the object")
 	}
 }

@@ -32,7 +32,7 @@ var ErrHeldBackupNotRunning = errors.New("the held backup is not running")
 // its location already set, so an object a crash leaves half written is still named, and the purge removes it.
 type HeldServiceBackupWriter interface {
 	// SettleHeldServiceBackups marks the service's RUNNING held backups FAILED (left by a removal that stopped
-	// part way) and says whether one of them already COMPLETED, in which case nothing is taken again.
+	// part way) and says whether one of them already COMPLETED, or FAILED for a final reason (last_error starting "final: ", one a retry would repeat), in which case nothing is taken again.
 	SettleHeldServiceBackups(ctx context.Context, kind, serviceID string) (completed bool, err error)
 	// BeginHeldServiceBackup records a RUNNING held backup; ErrHeldBackupServiceGone when the database is not in the container.
 	BeginHeldServiceBackup(ctx context.Context, start HeldServiceBackupStart) error

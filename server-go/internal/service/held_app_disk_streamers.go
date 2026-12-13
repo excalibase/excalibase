@@ -52,7 +52,8 @@ func (p *PodAppDiskStreamer) StreamAppDisk(ctx context.Context, namespace, appID
 		return err
 	}
 	if err := sink.finish(); err != nil {
-		return fmt.Errorf("tar: %w", err)
+		// No mark is a dropped exec stream, which may pass; tar exiting non-zero comes back as the exec's exit error.
+		return fmt.Errorf("%w: tar: %w", k8s.ErrAppDiskJob, err)
 	}
 	return nil
 }

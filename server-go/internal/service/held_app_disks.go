@@ -8,6 +8,8 @@ import (
 	"io"
 	"log"
 
+	utilexec "k8s.io/client-go/util/exec"
+
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/features"
@@ -190,7 +192,11 @@ func (w *HeldAppDiskWriter) streamAndRecord(ctx context.Context, inst *domain.Da
 
 func (w *HeldAppDiskWriter) failRecord(ctx context.Context, inst *domain.DatabaseInstance, app *apphost.App, start storage.HeldServiceBackupStart, cause error) error {
 	log.Printf("held backup %s of app %s of %s failed: %v", start.ID, app.ID, inst.ProjectID, cause)
-	return w.records.FailHeldServiceBackup(ctx, start.ID, cause.Error())
+	reason := cause.Error()
+	if errors.Is(cause, errHeldFinal) {
+		reason = heldFinalPrefix + reason
+	}
+	return w.records.FailHeldServiceBackup(ctx, start.ID, reason)
 }
 
 // upload streams the disk as a tar through gzip into the object. The object is stored only for a tar that ended whole.
@@ -199,20 +205,29 @@ func (w *HeldAppDiskWriter) upload(ctx context.Context, inst *domain.DatabaseIns
 	defer cancel()
 	uploader, err := w.open(ctx, creds)
 	if err != nil {
-		return 0, fmt.Errorf("%w: open the backup store for a held backup: %w", errHeldTransient, err)
+		return 0, classified(errHeldTransient, fmt.Errorf("open the backup store for a held backup: %w", err))
 	}
 	reader, writer := io.Pipe()
-	produced := make(chan error, 1)
+	produced, readEnded := make(chan error, 1), make(chan struct{})
 	go func() {
 		err := w.produce(ctx, inst, app, streamer, writer)
+		close(readEnded)
 		writer.CloseWithError(err)
 		produced <- err
 	}()
 	size, uploadErr := uploader.Upload(ctx, creds.Bucket, start.Location[len("s3://"+creds.Bucket+"/"):], reader)
-	if uploadErr != nil {
-		// The reader's own failure is told apart from the store's by this mark on the error the producer's writes get.
-		reader.CloseWithError(&heldUploadError{uploadErr})
-	} else {
+	select {
+	case <-readEnded:
+		// The reader ended first and the store's error is its own failure passed on.
+		reader.Close()
+	default:
+		if uploadErr != nil {
+			// A store that is gone must not have the whole disk read for nothing.
+			reader.CloseWithError(uploadErr)
+			cancel()
+			<-produced
+			return 0, classified(errHeldTransient, fmt.Errorf("store the disk of app %s: %w", app.ID, uploadErr))
+		}
 		reader.Close()
 	}
 	return size, classifyAppDiskRead(<-produced, uploadErr, app.ID)
@@ -221,34 +236,45 @@ func (w *HeldAppDiskWriter) upload(ctx context.Context, inst *domain.DatabaseIns
 // errHeldTransient marks a failure that may pass: the removal retries the step instead of recording a final failure.
 var errHeldTransient = errors.New("a failure that may pass")
 
-// heldUploadError is what the producer's writes fail with once the store has refused the object.
-type heldUploadError struct{ err error }
+// errHeldFinal marks a failure that a retry would only repeat; it is recorded FAILED and the removal goes on.
+var errHeldFinal = errors.New("a failure a retry would repeat")
 
-func (e *heldUploadError) Error() string { return e.err.Error() }
-func (e *heldUploadError) Unwrap() error { return e.err }
+// classifiedError says which way an error goes, and reads as the error it carries.
+type classifiedError struct{ class, err error }
 
-// classifyAppDiskRead says how a disk's read and upload ended. A failed upload, a busy claim, a pod or exec that failed
-// and a deadline are transient; the size cap and a tar that is not whole are final.
+func classified(class, err error) error { return &classifiedError{class, err} }
+
+func (c *classifiedError) Error() string   { return c.err.Error() }
+func (c *classifiedError) Unwrap() []error { return []error{c.class, c.err} }
+
+// heldFinalPrefix starts the reason of a final failure, so a retried removal does not read the disk again for it.
+const heldFinalPrefix = "final: "
+
+// classifyAppDiskRead says how a disk's read ended. Every error is transient unless it is one of the few known to
+// repeat: the size cap, a tar that is not whole, and tar exiting non-zero (an unreadable file). A dropped exec stream
+// (Kubernetes, wrapped with ErrAppDiskJob), a busy claim, a pod, a deadline, cleanup and the store all pass or may pass.
 func classifyAppDiskRead(readErr, uploadErr error, appID string) error {
-	var refused *heldUploadError
 	switch {
-	case errors.As(readErr, &refused):
-		return fmt.Errorf("%w: store the disk of app %s: %w", errHeldTransient, appID, refused.err)
-	case errors.Is(readErr, errHeldBackupTooBig):
-		return fmt.Errorf("read the disk of app %s: %w", appID, errHeldBackupTooBig)
-	case isTransientDiskRead(readErr):
-		return fmt.Errorf("%w: read the disk of app %s: %w", errHeldTransient, appID, readErr)
+	case isFinalDiskRead(readErr):
+		return classified(errHeldFinal, fmt.Errorf("read the disk of app %s: %w", appID, readErr))
 	case readErr != nil:
-		return fmt.Errorf("read the disk of app %s: %w", appID, readErr)
+		return classified(errHeldTransient, fmt.Errorf("read the disk of app %s: %w", appID, readErr))
 	case uploadErr != nil:
-		return fmt.Errorf("%w: store the disk of app %s: %w", errHeldTransient, appID, uploadErr)
+		return classified(errHeldTransient, fmt.Errorf("store the disk of app %s: %w", appID, uploadErr))
 	}
 	return nil
 }
 
-func isTransientDiskRead(err error) bool {
-	return errors.Is(err, k8s.ErrAppDiskBusy) || errors.Is(err, k8s.ErrAppDiskJob) ||
-		errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)
+func isFinalDiskRead(err error) bool {
+	var exited utilexec.ExitError
+	switch {
+	case err == nil:
+		return false
+	case errors.Is(err, errHeldBackupTooBig), errors.Is(err, errTarIncomplete), errors.As(err, &exited):
+		return true
+	}
+	// A stream that ends without its mark is final where the tar is read directly; on Kubernetes it is a dropped exec.
+	return errors.Is(err, errHeldBackupIncomplete) && !errors.Is(err, k8s.ErrAppDiskJob)
 }
 
 func (w *HeldAppDiskWriter) produce(ctx context.Context, inst *domain.DatabaseInstance, app *apphost.App, streamer AppDiskStreamer, dst io.Writer) error {

@@ -15,6 +15,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/apimachinery/pkg/util/wait"
+	utilexec "k8s.io/client-go/util/exec"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 )
@@ -67,7 +68,7 @@ func (c *Client) StreamAppDiskExec(ctx context.Context, namespace, appID string,
 	return c.execInDiskJob(ctx, namespace, job, cmd, dst)
 }
 
-func (c *Client) execInDiskJob(ctx context.Context, namespace string, job *batchv1.Job, cmd []string, dst io.Writer) (err error) {
+func (c *Client) execInDiskJob(ctx context.Context, namespace string, job *batchv1.Job, cmd []string, dst io.Writer) error {
 	if problems := validation.IsDNS1123Label(job.Name); len(problems) > 0 {
 		return fmt.Errorf("%w: cannot name the job %q: %s", ErrAppDiskJob, job.Name, strings.Join(problems, "; "))
 	}
@@ -78,8 +79,9 @@ func (c *Client) execInDiskJob(ctx context.Context, namespace string, job *batch
 		return fmt.Errorf("start %s: %w", job.Name, err)
 	}
 	defer func() {
+		// The disk was read or it was not; a Job that is slow to go is the Job's own deadline and TTL to clear.
 		if cleanErr := c.deleteDiskJob(context.WithoutCancel(ctx), namespace, job.Name, diskReadCleanupWait); cleanErr != nil {
-			err = errors.Join(err, cleanErr)
+			log.Printf("app disk read %s/%s: the reader job is not gone yet: %v", namespace, job.Name, cleanErr)
 		}
 	}()
 	pod, err := c.waitForJobPodRunning(ctx, namespace, job.Name)
@@ -91,6 +93,11 @@ func (c *Client) execInDiskJob(ctx context.Context, namespace string, job *batch
 		stream = c.StreamExecInPod
 	}
 	if err := stream(ctx, namespace, pod, diskJobContainer, cmd, nil, dst); err != nil {
+		var exited utilexec.ExitError
+		if errors.As(err, &exited) {
+			// The command ran and failed (tar could not read a file): a retry reads the same disk, so it is not a job fault.
+			return fmt.Errorf("read the disk: %w", err)
+		}
 		return fmt.Errorf("%w: read the disk: %w", ErrAppDiskJob, err)
 	}
 	return nil

@@ -3,6 +3,7 @@ package k8s
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -15,6 +16,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
+	utilexec "k8s.io/client-go/util/exec"
 )
 
 // jobPodsRunAs plays the Job controller: each created Job gets one pod in the phase given.
@@ -186,7 +188,7 @@ func TestAppDiskExists(t *testing.T) {
 }
 
 // A reader pod that lingers is waited for a few minutes, never for the disk read's own two hours.
-func TestStreamAppDiskExec_TheCleanupWaitIsShortWhateverTheReadsTimeout(t *testing.T) {
+func TestStreamAppDiskExec_ASlowCleanupNeitherWaitsLongNorFailsAReadDisk(t *testing.T) {
 	prior := diskReadCleanupWait
 	diskReadCleanupWait = 50 * time.Millisecond
 	t.Cleanup(func() { diskReadCleanupWait = prior })
@@ -200,7 +202,26 @@ func TestStreamAppDiskExec_TheCleanupWaitIsShortWhateverTheReadsTimeout(t *testi
 	long.Timeout = 2 * time.Hour
 	started := time.Now()
 	err := c.StreamAppDiskExec(context.Background(), testNamespace, app.ID, *app.Disk, long, []string{"sh"}, io.Discard)
-	if err == nil || time.Since(started) > 30*time.Second {
-		t.Fatalf("the lingering pod is reported after the short wait: %v after %s", err, time.Since(started))
+	if err != nil || time.Since(started) > 30*time.Second {
+		t.Fatalf("a disk that was read is not failed by a slow cleanup, which is given up on after the short wait: %v after %s", err, time.Since(started))
+	}
+}
+
+// Tar failing is the command's own exit status, a fault of the disk a retry repeats; a stream that broke is the job's.
+func TestStreamAppDiskExec_TarsExitStatusIsNotAJobFault(t *testing.T) {
+	c, clientset := newLifecycleFakeClient()
+	app := diskApp()
+	deployedApp(t, c, app)
+	jobPodsRunAs(clientset, corev1.PodRunning)
+	recordExec(c, "", fmt.Errorf("exec: %w (stderr: tar: permission denied)", utilexec.CodeExitError{Err: errors.New("command terminated with exit code 1"), Code: 1}))
+	err := c.StreamAppDiskExec(context.Background(), testNamespace, app.ID, *app.Disk, testDiskJobs, []string{"sh"}, io.Discard)
+	var exited utilexec.ExitError
+	if err == nil || errors.Is(err, ErrAppDiskJob) || !errors.As(err, &exited) {
+		t.Fatalf("the exit error comes back as it is: %v", err)
+	}
+	// The control: the same call with a broken stream is a job fault.
+	recordExec(c, "", errors.New("exec: connection reset"))
+	if err := c.StreamAppDiskExec(context.Background(), testNamespace, app.ID, *app.Disk, testDiskJobs, []string{"sh"}, io.Discard); !errors.Is(err, ErrAppDiskJob) {
+		t.Fatalf("%v", err)
 	}
 }
