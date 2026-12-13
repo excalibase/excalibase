@@ -59,7 +59,9 @@ type credentialKind struct {
 // takes them. TestEveryTableThatPointsAtAUserIsClassified fails until a new
 // table that points at a user is either listed here or named as not a credential.
 var userCredentialKinds = []credentialKind{
-	{[]string{accessTokensTable}, counted(endAllTokensSQL, userOnly, func(u *domain.StudioEmailRevert) *int { return &u.TokensEnded })},
+	// A Studio session is an access token with a listing row in studio_sessions, which goes with the token
+	// (ON DELETE CASCADE), so one delete ends both and a session needs no statement of its own.
+	{[]string{accessTokensTable, "studio_sessions"}, counted(endAllTokensSQL, userOnly, func(u *domain.StudioEmailRevert) *int { return &u.TokensEnded })},
 	{[]string{"ssh_keys"}, counted(revokeAccountSSHKeysSQL, userAndNow, func(u *domain.StudioEmailRevert) *int { return &u.SSHKeysRevoked })},
 	{[]string{"ssh_key_pending"}, counted(dropPendingSSHKeysSQL, userOnly, nil)},
 	{[]string{"ssh_key_challenges"}, counted(dropSSHKeyChallengesSQL, userOnly, nil)},
