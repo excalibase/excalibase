@@ -50,6 +50,13 @@ func wireHeldBackupWriter(sqlStore storage.PlatformStore, provSvc *service.Provi
 	provSvc.SetHeldBackupWriter(writer)
 }
 
+// wireDeletionPause gives a scheduled deletion the pause that stops the project's database, and the held backup of
+// the removal that follows the same pause to start it again for its dump (EXC-944).
+func wireDeletionPause(provSvc *service.ProvisioningService, pauseSvc *service.PauseService) {
+	provSvc.SetDeletionPauser(pauseSvc)
+	provSvc.SetHeldBackupStarter(pauseSvc)
+}
+
 // appDiskReadTimeout bounds one app disk's read, the length of a held backup.
 const appDiskReadTimeout = 2 * time.Hour
 
