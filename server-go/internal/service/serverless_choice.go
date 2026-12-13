@@ -7,6 +7,7 @@ import (
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
+	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 )
@@ -30,6 +31,23 @@ type ServerlessSwitch interface {
 	CanSleep(cluster *unstructured.Unstructured) error
 	Wake(ctx context.Context, cluster *unstructured.Unstructured) error
 	SetServerless(ctx context.Context, cluster *unstructured.Unstructured, on bool) error
+}
+
+// serverlessParts is what a ProvisioningService holds of the serverless choice (EXC-996).
+type serverlessParts struct {
+	// serverless is the warm pool's switch; nil means serverless is not offered here.
+	serverless ServerlessSwitch
+	// restartWatchers replaces RestartReplication after a wake; tests set it, nil uses the real one.
+	restartWatchers func(context.Context, *domain.DatabaseInstance) error
+}
+
+// sizeDatabase fixes a new database's copies, then whether it is serverless.
+func (s *ProvisioningService) sizeDatabase(ctx context.Context, req *domain.ProvisioningRequest, tierType domain.TierType, plan config.TierConfig) (config.TierConfig, error) {
+	plan, err := s.sizeByCopies(ctx, req, plan)
+	if err != nil {
+		return plan, err
+	}
+	return plan, s.resolveServerless(req, tierType, plan.Instances)
 }
 
 // SetServerlessSwitch wires the warm pool's switch. Left unset, serverless is not
@@ -99,19 +117,28 @@ func (s *ProvisioningService) SetServerless(ctx context.Context, projectID strin
 	}
 	if on {
 		if err := s.serverless.CanSleep(cluster); err != nil {
-			return fmt.Errorf("%w: %v", ErrServerlessOneCopy, err)
+			return fmt.Errorf(wrapWithCause, ErrServerlessOneCopy, err)
 		}
 		return s.serverless.SetServerless(ctx, cluster, true)
 	}
-	if k8s.ClusterWarmFenced(cluster) {
-		if err := s.serverless.Wake(ctx, cluster); err != nil {
-			return fmt.Errorf("wake %s before making it always-on: %w", projectID, err)
-		}
-		if err := s.watchersAfterWake()(ctx, inst); err != nil {
-			return fmt.Errorf("restart the watchers of %s after the wake: %w", projectID, err)
-		}
+	if err := s.wakeBeforeAlwaysOn(ctx, inst, cluster); err != nil {
+		return err
 	}
 	return s.serverless.SetServerless(ctx, cluster, false)
+}
+
+// wakeBeforeAlwaysOn wakes a database the pool put to sleep and restarts its watchers.
+func (s *ProvisioningService) wakeBeforeAlwaysOn(ctx context.Context, inst *domain.DatabaseInstance, cluster *unstructured.Unstructured) error {
+	if !k8s.ClusterWarmFenced(cluster) {
+		return nil
+	}
+	if err := s.serverless.Wake(ctx, cluster); err != nil {
+		return fmt.Errorf("wake %s before making it always-on: %w", inst.ProjectID, err)
+	}
+	if err := s.watchersAfterWake()(ctx, inst); err != nil {
+		return fmt.Errorf("restart the watchers of %s after the wake: %w", inst.ProjectID, err)
+	}
+	return nil
 }
 
 func serverlessOn(cluster *unstructured.Unstructured) bool {

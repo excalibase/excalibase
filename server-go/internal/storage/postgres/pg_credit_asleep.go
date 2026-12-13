@@ -12,6 +12,7 @@ import (
 // meterSlot is the credit meter's sample slot; stretchRound is what an awake
 // stretch of a serverless database is rounded up to.
 const (
+	stateAsleep  = "asleep"
 	meterSlot    = 5 * time.Minute
 	stretchRound = time.Minute
 )
@@ -59,16 +60,16 @@ func awakeStretches(events []stateEvent) []stretch {
 	}
 	var stretches []stretch
 	current := stretch{open: true} // awake before the first record, from an unknown moment
-	if events[0].state != "asleep" {
+	if events[0].state != stateAsleep {
 		current.start, current.known = events[0].at, true
 	}
 	awake := true
 	for _, e := range events {
 		switch {
-		case e.state == "asleep" && awake:
+		case e.state == stateAsleep && awake:
 			current.end, current.open, awake = e.at, false, false
 			stretches = append(stretches, current)
-		case e.state != "asleep" && !awake:
+		case e.state != stateAsleep && !awake:
 			current, awake = stretch{start: e.at, known: true, open: true}, true
 		}
 	}
