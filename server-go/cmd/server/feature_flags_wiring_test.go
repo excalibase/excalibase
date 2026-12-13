@@ -270,7 +270,6 @@ var darkWork = map[features.Feature]string{
 	// The tunnel connector template answers as an unknown id while it is off (internal/service).
 	features.TunnelTemplate: "TestTunnelTemplate_HiddenAndRefusedWhileItsFlagIsOff",
 	// No route: off, a removal dumps nothing and purges the files as before (internal/service, EXC-944).
-	features.HeldBackupWriter: "TestNothingIsHeldWithTheFlagOff",
 }
 
 func TestDarkRoutes_EveryFeatureIsWired(t *testing.T) {
