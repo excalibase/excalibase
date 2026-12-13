@@ -212,6 +212,9 @@ func wireWarmPool(cfg config.AppConfig, sqlStore storage.PlatformStore, kube k8s
 	if err := gateHibernation(factory, parts.hibernation); err != nil {
 		log.Fatal(err)
 	}
+	if err := wireHeldBackupWaker(provSvc, kube, parts.hibernation); err != nil {
+		log.Fatal(err)
+	}
 	waker, err := serverlessIfReachable(cfg, config.ServerlessWakerIngress(), store, kube, parts, leader)
 	if err != nil {
 		log.Fatal(err)
