@@ -350,6 +350,9 @@ func (p *DockerPostgreSQLProvisioner) Resume(ctx context.Context, namespace, pro
 	if err := p.docker.WaitForHealthy(ctx, namespace); err != nil {
 		return fmt.Errorf("wait healthy after resume: %w", err)
 	}
+	if err := p.awaitAccepting(ctx, namespace); err != nil {
+		return err
+	}
 	if len(containers) == 1 {
 		return nil
 	}
@@ -357,6 +360,25 @@ func (p *DockerPostgreSQLProvisioner) Resume(ctx context.Context, namespace, pro
 		return fmt.Errorf("restart the DocumentDB gateway after resume: %w", err)
 	}
 	return nil
+}
+
+// pgIsReadyTool is the readiness probe of a Postgres container.
+const pgIsReadyTool = "pg_isready"
+
+// awaitAccepting waits until Postgres answers over TCP: a container the daemon reports running may still be
+// replaying its WAL, and whoever resumed it reads it next (a held backup dumps it).
+func (p *DockerPostgreSQLProvisioner) awaitAccepting(ctx context.Context, container string) error {
+	probe := []string{pgIsReadyTool, "-h", watcherHealthBind, "-U", "postgres"}
+	var last error
+	err := p.startPoller.WaitUntilReady(ctx, "postgres of "+container+" to accept connections", func(ctx context.Context) (bool, error) {
+		code, err := p.docker.ExecInContainer(ctx, container, probe)
+		last = err
+		return err == nil && code == 0, nil
+	})
+	if err != nil && last != nil {
+		return fmt.Errorf("%w: %w", err, last)
+	}
+	return err
 }
 
 // keptByUpgrades finds the old containers major upgrades left. Each holds a whole
@@ -472,7 +494,7 @@ func (p *DockerPostgreSQLProvisioner) ConfigureBackup(ctx context.Context, names
 func (p *DockerPostgreSQLProvisioner) waitForPostgresReady(ctx context.Context, containerID, dbName string, timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)
 	// Over TCP: the image's initdb server answers on the socket only, then stops.
-	pgIsReady := []string{"pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", dbName}
+	pgIsReady := []string{pgIsReadyTool, "-h", "127.0.0.1", "-U", "postgres", "-d", dbName}
 	psqlProbe := []string{"psql", "-U", "postgres", "-d", dbName, "-tAc", "SELECT 1"}
 	var lastErr error
 	for time.Now().Before(deadline) {

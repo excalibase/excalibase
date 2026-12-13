@@ -62,6 +62,12 @@ type SleepingDatabaseWaker interface {
 	WakeCluster(ctx context.Context, namespace, cluster string) error
 }
 
+// StoppedDatabaseStarter starts a database that is stopped, and returns once it serves. A database that runs is left
+// as it is. PauseService implements it.
+type StoppedDatabaseStarter interface {
+	StartForBackup(ctx context.Context, inst *domain.DatabaseInstance) error
+}
+
 // databaseHomes finds the container that holds a database.
 type databaseHomes interface {
 	ProjectForDatabase(ctx context.Context, databaseID string) (*domain.Project, error)
@@ -77,6 +83,7 @@ type HeldBackupWriter struct {
 	streamers map[domain.DeploymentMode]DumpStreamer
 	maxBytes  int64
 	waker     SleepingDatabaseWaker
+	starter   StoppedDatabaseStarter
 	wakeAfter time.Duration
 }
 
@@ -93,6 +100,11 @@ func (w *HeldBackupWriter) SetDumpStreamer(mode domain.DeploymentMode, streamer 
 // SetWaker is how a serverless database asleep is woken before its dump (a Kubernetes cluster with the warm pool).
 // Without one, a sleeping database fails its dump, and the failure is recorded.
 func (w *HeldBackupWriter) SetWaker(waker SleepingDatabaseWaker) { w.waker = waker }
+
+// SetStarter is how a database stopped by its project's deletion is started before its dump: a scheduled deletion
+// stops the database at once and removes it when the grace ends. Without one, a stopped database fails its dump,
+// and the failure is recorded.
+func (w *HeldBackupWriter) SetStarter(starter StoppedDatabaseStarter) { w.starter = starter }
 
 // SetWakeTimeout replaces the bound of one wake.
 func (w *HeldBackupWriter) SetWakeTimeout(limit time.Duration) { w.wakeAfter = limit }
@@ -184,6 +196,9 @@ func (w *HeldBackupWriter) upload(ctx context.Context, inst *domain.DatabaseInst
 	if err := w.wakeForDump(ctx, inst); err != nil {
 		return 0, err
 	}
+	if err := w.startForDump(ctx, inst); err != nil {
+		return 0, err
+	}
 	uploader, err := w.open(ctx, target.creds)
 	if err != nil {
 		return 0, fmt.Errorf("open the backup store for a held backup: %w", err)
@@ -226,6 +241,20 @@ func (w *HeldBackupWriter) wakeForDump(ctx context.Context, inst *domain.Databas
 	defer cancel()
 	if err := w.waker.WakeCluster(ctx, inst.Namespace, inst.Infra.PostgresCluster()); err != nil {
 		return fmt.Errorf("wake the sleeping database before its backup: %w", err)
+	}
+	return nil
+}
+
+// startForDump starts the database when its project's deletion stopped it: a stopped database has nothing to dump.
+// It runs after the serverless wake, which a database the pool put to sleep needs to go through the pool.
+func (w *HeldBackupWriter) startForDump(ctx context.Context, inst *domain.DatabaseInstance) error {
+	if w.starter == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, w.wakeAfter)
+	defer cancel()
+	if err := w.starter.StartForBackup(ctx, inst); err != nil {
+		return fmt.Errorf("start the stopped database before its backup: %w", err)
 	}
 	return nil
 }

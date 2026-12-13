@@ -199,6 +199,8 @@ render COMPOSE_PROFILES=s3 FEATURE_S3=true | python3 -c '
 import re, sys, yaml
 doc = yaml.safe_load(sys.stdin)
 services = doc["services"]
+if "S3_PUBLIC_URL" not in (services["provisioning"].get("environment") or {}):
+    sys.exit("provisioning is not given S3_PUBLIC_URL, so the key page cannot name the endpoint")
 gw = services.get("s3gateway") or sys.exit("no s3gateway with the s3 profile")
 uid = str(gw.get("user", "")).split(":")[0]
 boot = open(sys.argv[1]).read()

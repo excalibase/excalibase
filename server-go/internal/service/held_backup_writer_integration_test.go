@@ -75,3 +75,53 @@ func restoreHeldDump(t *testing.T, pg *rolePostgres, dump []byte) string {
 	}
 	return out
 }
+
+// EXC-944 on a real single-host engine: a project scheduled for deletion has its database container stopped at
+// once, and the removal's held backup, run when the grace ends, starts it again and dumps it. Without the start
+// the dump fails with "container ... is not running", as the v1.10.0 release candidate did.
+//
+// Run: go test -tags=integration ./internal/service/ -run TestAHeldBackupOfAStoppedDatabase -v
+func TestAHeldBackupOfAStoppedDatabase(t *testing.T) {
+	docker, err := provisioner.NewRealDockerClient(provisioner.DockerClientOptions{})
+	if err != nil {
+		t.Skipf("no docker daemon available: %v", err)
+	}
+	pg := startRolePostgresImage(t, testimages.Postgres17)
+	pg.psql(t, "CREATE TABLE kept (id int PRIMARY KEY, note text); INSERT INTO kept SELECT g, md5(random()::text) FROM generate_series(1, 2000) g")
+	ctx := context.Background()
+	container := pg.container.GetContainerID()
+	pauser := provisioner.NewDockerPostgreSQLProvisioner(docker)
+	if err := pauser.Pause(ctx, container, heldTestDatabase); err != nil {
+		t.Fatalf("stop the database as the deletion does: %v", err)
+	}
+	if stopped, err := pauser.WorkloadStopped(ctx, container, heldTestDatabase); err != nil || !stopped {
+		t.Fatalf("the database is stopped before the sweep: %v %v", stopped, err)
+	}
+	streamer := NewContainerDumpStreamer(NewDockerStreamer(docker.RawClient()))
+	inst := heldTestInstance(domain.ModeDocker)
+	inst.Namespace, inst.DatabaseName = container, "app"
+
+	t.Run("without the start the dump fails", func(t *testing.T) {
+		f := newHeldFixture(t, true)
+		f.writer.SetDumpStreamer(domain.ModeDocker, streamer)
+		if err := f.writer.Write(ctx, inst); err != nil {
+			t.Fatal(err)
+		}
+		f.failedWithNoObject(t, "pg_dump")
+	})
+	t.Run("with the start the dump of the stopped database restores", func(t *testing.T) {
+		f := newHeldFixture(t, true)
+		f.writer.SetDumpStreamer(domain.ModeDocker, streamer)
+		pauses := NewPauseService(PauseServiceConfig{Pausers: map[domain.DeploymentMode]provisioner.Pauser{domain.ModeDocker: pauser}})
+		f.writer.SetStarter(pauses)
+		if err := f.writer.Write(ctx, inst); err != nil {
+			t.Fatal(err)
+		}
+		if record := f.records.only(t); record.status != "COMPLETED" {
+			t.Fatalf("a stopped database's held backup completes: %+v", record)
+		}
+		if out := restoreHeldDump(t, pg, f.uploader.body); !strings.Contains(out, "rows=2000") {
+			t.Fatalf("the restored table has every row: %s", out)
+		}
+	})
+}
