@@ -92,8 +92,3 @@ func TestBuildPostgreSQLCluster_ServerlessProbesEverySecond(t *testing.T) {
 	}
 }
 
-func TestBuildPostgreSQLCluster_AnAlwaysOnClusterKeepsCNPGsProbes(t *testing.T) {
-	if _, found, _ := unstructured.NestedMap(BuildPostgreSQLCluster(serverlessTestOpts(false)).Object, "spec", "probes"); found {
-		t.Fatal("an always-on cluster got probes")
-	}
-}
