@@ -109,6 +109,21 @@ func (s *WakeService) Wake(ctx context.Context, node string, port int) (string, 
 	return address, nil
 }
 
+// RecordWake marks the database's route awake after a wake that did not come
+// through the waker (a user's resume, a switch to always-on), keeping the row so
+// the sleep pass still gives the port back. A database with no route has nothing
+// to record.
+func (s *WakeService) RecordWake(ctx context.Context, db Database) error {
+	address, err := s.address(ctx, db)
+	if err != nil {
+		return err
+	}
+	if err := s.routes.MarkWakerRouteAwake(ctx, db.ProjectID, address); err != nil && !errors.Is(err, storage.ErrNoWakerRoute) {
+		return fmt.Errorf("record the wake of %s: %w", db.ProjectID, err)
+	}
+	return nil
+}
+
 func (s *WakeService) database(ctx context.Context, route storage.WakerRoute) (Database, error) {
 	cluster, err := s.clusters.GetCRD(ctx, k8s.CNPGClusterGVR, route.Namespace, route.Cluster)
 	if err != nil {

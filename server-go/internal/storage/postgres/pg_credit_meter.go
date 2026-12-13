@@ -284,6 +284,7 @@ func (s *Store) sampleOrgUsage(ctx context.Context, q planbudget.Querier, orgID 
 	if err != nil {
 		return fmt.Errorf("write the usage sample: %w", err)
 	}
+	settleClosedSlots(ctx, q, orgID)
 	return nil
 }
 
@@ -331,7 +332,7 @@ func billableServices(ctx context.Context, q planbudget.Querier, orgID string) (
 		log.Printf("WARN: credit meter: %s has no recorded size and is billed at its plan's default", service.ProjectID)
 		metrics.CountCreditMeterEvent(metrics.CreditMeterUnrecordedSize)
 	}
-	return services, unrecorded, nil
+	return applyAsleep(ctx, q, orgID, services), unrecorded, nil
 }
 
 // unrecordedDefault is what a database would reserve at its plan's default size.

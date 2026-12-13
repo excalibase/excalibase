@@ -31,6 +31,7 @@ import (
 const warnPersistFmt = "WARN: failed to persist instance state: %v"
 
 type ProvisioningService struct {
+	serverlessParts
 	// maintenanceSkips says why the weekly updates last left a database alone; nil shows nothing (EXC-751).
 	maintenanceSkips MaintenanceSkipReader
 	// maintenanceChoices records that an owner chose whether to take part; nil records nothing (EXC-751).
@@ -761,14 +762,6 @@ func (s *ProvisioningService) prepareProvisioning(ctx context.Context, req *doma
 	return inst, prov, tier, nil
 }
 
-// deploymentMode is the mode new projects are created in.
-func (s *ProvisioningService) deploymentMode() domain.DeploymentMode {
-	if s.defaultDeploymentMode == "" {
-		return domain.ModeK8s
-	}
-	return s.defaultDeploymentMode
-}
-
 // databaseTier resolves the storage class and the plan a new database is
 // sized from, and checks the requested settings fit that plan.
 func (s *ProvisioningService) databaseTier(ctx context.Context, req *domain.ProvisioningRequest, tierType domain.TierType) (config.TierConfig, error) {
@@ -784,7 +777,7 @@ func (s *ProvisioningService) databaseTier(ctx context.Context, req *domain.Prov
 	if err != nil {
 		return config.TierConfig{}, err
 	}
-	if tier, err = s.sizeByCopies(ctx, req, tier); err != nil {
+	if tier, err = s.sizeDatabase(ctx, req, tierType, tier); err != nil {
 		return config.TierConfig{}, err
 	}
 	if req.DBType == domain.MySQL {

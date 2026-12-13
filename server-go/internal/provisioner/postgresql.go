@@ -481,15 +481,15 @@ func (p *PostgreSQLProvisioner) stageCRD(ctx context.Context, req domain.Provisi
 		MasterUsername: req.MasterUsername,
 		Parameters:     req.Parameters,
 		Tags:           req.Tags,
-		// The extension's libraries must be preloaded by the cluster that is
-		// about to be created; there is no later opportunity (EXC-409). The
-		// gateway image travels with it so the cluster, not the plugin's
-		// default, decides what runs in this tenant's pod.
+		// The extension's libraries must be preloaded by the cluster that is about to be created;
+		// there is no later opportunity (EXC-409). The gateway image travels with it so the
+		// cluster, not the plugin's default, decides what runs in this tenant's pod.
 		DocumentDB:             req.DocumentDB,
 		DocumentDBGatewayImage: config.DocumentDBGatewayImage(),
 		ServerAltDNSNames:      altNames,
 		QueryStats:             p.queryStats,
 		DocumentDBRealtime:     p.documentDBRealtime,
+		Serverless:             req.Serverless,
 	}
 	opts.Backup = clusterBackupOpts(req)
 	cluster := k8s.BuildPostgreSQLCluster(opts)

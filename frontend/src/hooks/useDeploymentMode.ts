@@ -94,6 +94,8 @@ interface ConfigResponse {
   adminConsole?: boolean;
   // A Docker/Podman single-host install: one copy of each database (ADR 0038).
   singleHost?: boolean;
+  // Whether new databases may be serverless here: the server's answer, from its warm pool and a waker clients can reach (EXC-996).
+  serverless?: boolean;
   // False when this install runs no function runtime (a single host without one, EXC-965).
   functions?: boolean;
   // The longest standby an app may ask for after a blue-green switch, in minutes (EXC-918).
@@ -134,6 +136,11 @@ export function useFunctionsOffered(): { offered: boolean; isLoading: boolean } 
 }
 
 // Whether this is a single-host install, from the server's own mode.
+export function useServerlessOffered(): boolean {
+  const { data } = useStudioConfig();
+  return data?.serverless === true;
+}
+
 export function useSingleHost(): boolean {
   const { data } = useStudioConfig();
   return data?.singleHost === true;

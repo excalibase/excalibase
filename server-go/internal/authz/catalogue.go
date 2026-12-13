@@ -67,6 +67,7 @@ var catalogue = []Action{
 	DatabaseSetMaintenanceWindow,
 	DatabaseSetParameters,
 	DatabaseSetPermission,
+	DatabaseSetServerless,
 	DatabaseSetRealtime,
 	DatabaseSetSSHTunnel,
 	DatabaseTrackFunction,

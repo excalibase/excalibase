@@ -151,6 +151,7 @@ func catalogue() []entry {
 	tools = append(tools, dbAllowListTools()...)
 	tools = append(tools, dbBansTools()...)
 	tools = append(tools, databaseCopiesTools()...)
+	tools = append(tools, databaseServerlessTools()...)
 	tools = append(tools, readReplicaTools()...)
 	tools = append(tools, projectContainerTools()...)
 	tools = append(tools, projectDatabaseTools()...)

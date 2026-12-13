@@ -21,6 +21,9 @@ export interface ClusterSettings {
   maxCopies: number;
   // Whether an Admin may add the read-only login: it is switched on and the project has none (EXC-955).
   readLoginOffered: boolean;
+  // Whether the database sleeps when idle, and whether this platform and database allow the choice (EXC-996).
+  serverless: boolean;
+  serverlessOffered: boolean;
   cpu: string;
   memory: string;
   parameters: Record<string, string>;
@@ -68,6 +71,13 @@ export const useSetCopies = (projectId: string) =>
     projectId,
     async (copies) =>
       (await api.put<ClusterSettings>(`/provision/${projectId}/copies`, { copies })).data,
+  );
+
+export const useSetServerless = (projectId: string) =>
+  useClusterChange<boolean>(
+    projectId,
+    async (serverless) =>
+      (await api.put<ClusterSettings>(`/provision/${projectId}/serverless`, { serverless })).data,
   );
 
 export const useTuneParameters = (projectId: string) =>

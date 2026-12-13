@@ -68,7 +68,11 @@ type ClusterSettings struct {
 	MaxCopies int `json:"maxCopies"`
 	// ReadLoginOffered is true when an Admin may add the read-only login: it is
 	// switched on and the project has none yet (EXC-955).
-	ReadLoginOffered  bool              `json:"readLoginOffered"`
+	ReadLoginOffered bool `json:"readLoginOffered"`
+	// Serverless is whether the database sleeps when idle; ServerlessOffered whether
+	// this platform and this database allow the choice (EXC-996).
+	Serverless        bool              `json:"serverless"`
+	ServerlessOffered bool              `json:"serverlessOffered"`
 	CPU               string            `json:"cpu"`
 	Memory            string            `json:"memory"`
 	Parameters        map[string]string `json:"parameters"`
@@ -117,7 +121,7 @@ func (s *ProvisioningService) ClusterSettings(ctx context.Context, projectID str
 		ProjectID: projectID, Tier: inst.Tier, OrgTier: orgTier,
 		StorageSize: size.String(), StorageStart: tier.StorageSize, StorageLimit: tier.MaxStorageSize,
 		StorageUsedBytes: s.databasesSize(ctx, inst, cluster),
-		Instances:        instances, MaxCopies: maxCopies, ReadLoginOffered: s.readLoginOffered(ctx, projectID), CPU: cpu, Memory: memory,
+		Instances:        instances, MaxCopies: maxCopies, ReadLoginOffered: s.readLoginOffered(ctx, projectID), Serverless: serverlessOn(cluster), ServerlessOffered: s.serverlessOfferedFor(cluster, inst), CPU: cpu, Memory: memory,
 		Parameters:        k8s.TenantParameters(cluster),
 		TunableParameters: config.TenantTunableParameterNames(),
 	}, nil

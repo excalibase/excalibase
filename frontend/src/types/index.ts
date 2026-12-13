@@ -42,6 +42,8 @@ export interface PostgresSettings {
   password?: string;
   // How many copies run; absent is one (EXC-952).
   copies?: number;
+  // Sleeps when idle (true) or always-on (false); absent takes the plan's default (EXC-996).
+  serverless?: boolean;
   // The database's name inside its project: required once the project holds a database (EXC-946).
   projectName?: string;
 }

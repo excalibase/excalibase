@@ -10,7 +10,7 @@ import { usePostgresCatalog, findMajor, type PostgresMajor } from '../api/postgr
 import { PostgresVersionPicker } from '../components/PostgresVersionPicker';
 import { MySQLVersionPicker } from '../components/MySQLVersionPicker';
 import { useMySQLCatalog } from '../api/mysqlCatalog';
-import { useFeatureEnabled, useMySQLOffered, useSingleHost } from '../hooks/useDeploymentMode';
+import { useFeatureEnabled, useMySQLOffered, useServerlessOffered, useSingleHost } from '../hooks/useDeploymentMode';
 import type { DatabaseSettings } from '../types';
 import { DOCUMENTDB_LABEL } from '../utils/engine';
 import { serverErrorMessage } from '../utils/serverError';
@@ -18,6 +18,7 @@ import { PlanBudgetLeft } from '../components/PlanBudgetLeft';
 import { passwordProblem } from '../utils/databasePassword';
 import { DatabasePasswordField } from '../components/DatabasePasswordField';
 import { ProjectPasswordPanel } from '../components/ProjectPasswordPanel';
+import { ServerlessChoice } from '../components/ServerlessChoice';
 
 type DeployMode = 'k8s' | 'docker';
 
@@ -144,8 +145,11 @@ export function ProvisionPage() {
   const { enabled: haOn } = useFeatureEnabled('dbha');
   const { enabled: budgetOn } = useFeatureEnabled('planbudget');
   const copiesOn = haOn || budgetOn;
+  const serverlessOn = useServerlessOffered();
   const singleHost = useSingleHost();
   const [copies, setCopies] = useState(1);
+  // Untouched, the plan decides: Free starts serverless, a paid plan always-on (EXC-996).
+  const [serverlessChoice, setServerlessChoice] = useState<boolean | null>(null);
   const [password, setPassword] = useState('');
   // The one-time password, held here only until the customer has saved it.
   const [issued, setIssued] = useState<{ projectId: string; password: string } | null>(null);
@@ -194,10 +198,15 @@ export function ProvisionPage() {
   // One copy is the default and is not sent; more are an explicit choice the plan allows (EXC-952).
   const copiesOffered = copiesOn && !singleHost && !withoutDatabase ? (planConfig?.maxCopies ?? 1) : 1;
   const chosenCopies = copies > 1 && copies <= copiesOffered ? { copies } : {};
+  // Serverless is for a one-copy PostgreSQL database on Kubernetes, where the platform runs the warm pool.
+  const serverlessOffered = serverlessOn && !singleHost && engine === 'POSTGRESQL' && !documentDb && !('copies' in chosenCopies);
+  const serverless = serverlessChoice ?? selectedOrg?.tier === 'FREE';
+  // Sent only when the user picked one; untouched, the server applies the plan's default.
+  const chosenServerless = serverlessOffered && serverlessChoice !== null ? { serverless: serverlessChoice } : {};
   const databaseSettings = (): DatabaseSettings =>
     isMySQL
       ? { databaseType: DatabaseType.MYSQL, mysqlVersion, ...chosenPassword, ...chosenCopies }
-      : { databaseType: DatabaseType.POSTGRESQL, postgresVersion, documentDb: isDocumentDbEngine || documentDb, ...chosenPassword, ...chosenCopies };
+      : { databaseType: DatabaseType.POSTGRESQL, postgresVersion, documentDb: isDocumentDbEngine || documentDb, ...chosenPassword, ...chosenCopies, ...chosenServerless };
 
 
   useEffect(() => {
@@ -422,6 +431,7 @@ export function ProvisionPage() {
                   {copiesOffered > 1 && (
                     <CopiesChoice engine={engine} max={copiesOffered} value={copies} onChange={setCopies} />
                   )}
+                  {serverlessOffered && <ServerlessChoice value={serverless} onChange={setServerlessChoice} />}
                 </div>
               ) : (
                 <p className="text-sm text-text-tertiary">Select an organization to see its plan.</p>
