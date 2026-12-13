@@ -167,6 +167,8 @@ const (
 	DeletionStepStopBackupSchedule = "STOP_BACKUP_SCHEDULE"
 	// DeletionStepDeleteAppWorkloads removes a single host's app containers, disks and network (EXC-575).
 	DeletionStepDeleteAppWorkloads = "DELETE_APP_WORKLOADS"
+	// DeletionStepWriteHeldAppDisks tars each app's data disk into a held backup before the apps go (EXC-944).
+	DeletionStepWriteHeldAppDisks = "WRITE_HELD_APP_DISKS"
 	// DeletionStepWriteHeldBackup dumps a Postgres database into a held backup while it still stands (EXC-944).
 	DeletionStepWriteHeldBackup = "WRITE_HELD_BACKUP"
 	DeletionStepDeleteResources = "DELETE_DATABASE_RESOURCES"

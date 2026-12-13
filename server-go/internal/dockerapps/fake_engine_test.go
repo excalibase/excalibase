@@ -1,7 +1,6 @@
 package dockerapps
 
 import (
-	"archive/tar"
 	"bytes"
 	"context"
 	"errors"
@@ -99,6 +98,12 @@ type fakeEngine struct {
 	imageVolumes []string
 	// failCopy and failImageInspect make those calls fail.
 	failCopy, failImageInspect bool
+	// archiveReads are the paths read out of a container as an archive; failArchive fails that read.
+	archiveReads []string
+	// volumeInspectErr fails every volume inspect, as an engine that cannot answer does.
+	volumeInspectErr error
+	failArchive      error
+	beforeArchive    func(c *fakeContainer)
 	// filler is the create of the probe volume's filler container, which is removed once it has copied.
 	filler *struct {
 		name   string
@@ -499,40 +504,6 @@ func (f *fakeEngine) ContainerWait(_ context.Context, id string, _ container.Wai
 	return results, errs
 }
 
-func (f *fakeEngine) CopyToContainer(_ context.Context, id, dst string, content io.Reader, _ container.CopyToContainerOptions) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.failCopy {
-		return errdefs.ErrUnavailable.WithMessage("copy failed")
-	}
-	c, err := f.find(id)
-	if err != nil {
-		return err
-	}
-	reader := tar.NewReader(content)
-	for {
-		header, err := reader.Next()
-		if errors.Is(err, io.EOF) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		body, _ := io.ReadAll(reader)
-		if err := f.storeCopied(c, dst, strings.TrimSuffix(dst, "/")+"/"+header.Name, body); err != nil {
-			return err
-		}
-		if m, ok := c.volumeMountAt(dst); ok {
-			if f.copiedMeta == nil {
-				f.copiedMeta = map[string]copiedFile{}
-			}
-			f.copiedMeta[m.Source] = copiedFile{mode: header.Mode, uid: header.Uid}
-		}
-	}
-}
-
-// storeCopied is where the engine puts a copied file: into a writable volume mounted at dst, else the
-// container's own layer, which a read-only root refuses.
 func (f *fakeEngine) storeCopied(c *fakeContainer, dst, path string, body []byte) error {
 	if m, ok := c.volumeMountAt(dst); ok {
 		if m.ReadOnly {
@@ -770,6 +741,9 @@ func (f *fakeEngine) VolumeCreate(_ context.Context, options volume.CreateOption
 func (f *fakeEngine) VolumeInspect(_ context.Context, name string) (volume.Volume, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.volumeInspectErr != nil {
+		return volume.Volume{}, f.volumeInspectErr
+	}
 	labels, ok := f.volumes[name]
 	if !ok {
 		return volume.Volume{}, errdefs.ErrNotFound.WithMessage("no such volume")

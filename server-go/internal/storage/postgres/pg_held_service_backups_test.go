@@ -139,3 +139,94 @@ func TestAHeldBackupOutlivesTheLegacyContainerAndIsListedForTheOrg(t *testing.T)
 		t.Fatalf("the org lists its held backup: %+v %v", held, err)
 	}
 }
+
+func heldAppStart(id, container, database, app string) storage.HeldServiceBackupStart {
+	return storage.HeldServiceBackupStart{ID: id, ContainerID: container, DatabaseID: database, ServiceID: app, Kind: "app_disk", Type: "app_disk_tar",
+		Location: "s3://b/app_disk/" + container + "/" + app + "/" + id + ".tar.gz"}
+}
+
+func TestAHeldBackupOfAnAppIsRecordedUnderTheAppAndNeedsItsDatabaseInTheContainer(t *testing.T) {
+	store := strictStore(t)
+	oldInsert(t, store, "proj-app", "org-1")
+	oldInsert(t, store, "proj-else", "org-2")
+	container := containerIDOf(t, store, "proj-app")
+	ctx := context.Background()
+
+	if err := store.BeginHeldServiceBackup(ctx, heldAppStart("hb-app", container, "proj-app", "app-9")); err != nil {
+		t.Fatal(err)
+	}
+	got := retainedRowOf(t, store, "hb-app")
+	if got.serviceID != "app-9" || got.kind != "app_disk" || got.kindOfBackup != "app_disk_tar" || got.containerID != container || got.orgID != "org-1" || got.status != "RUNNING" {
+		t.Fatalf("the record is the app's, in the container of its database: %+v", got)
+	}
+	// The control of the refusal below: the same record for the database in its own container is written.
+	other := containerIDOf(t, store, "proj-else")
+	if err := store.BeginHeldServiceBackup(ctx, heldAppStart("hb-x", other, "proj-app", "app-9")); !errors.Is(err, storage.ErrHeldBackupServiceGone) {
+		t.Fatalf("an app of a database outside the container is refused, got %v", err)
+	}
+	if err := store.BeginHeldServiceBackup(ctx, heldAppStart("hb-y", container, "proj-gone", "app-9")); !errors.Is(err, storage.ErrHeldBackupServiceGone) {
+		t.Fatalf("an unknown database is refused, got %v", err)
+	}
+	if syncInt(t, store, `SELECT count(*) FROM retained_service_backups`) != 1 {
+		t.Fatal("only the first record is written")
+	}
+}
+
+func TestSettlingAnAppsBackupsLeavesTheDatabasesAlone(t *testing.T) {
+	store := strictStore(t)
+	oldInsert(t, store, "proj-both", "org-1")
+	container := containerIDOf(t, store, "proj-both")
+	ctx := context.Background()
+	if err := store.BeginHeldServiceBackup(ctx, heldStart("hb-db", container, "proj-both")); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.BeginHeldServiceBackup(ctx, heldAppStart("hb-app", container, "proj-both", "app-1")); err != nil {
+		t.Fatal(err)
+	}
+	if completed, err := store.SettleHeldServiceBackups(ctx, "app_disk", "app-1"); err != nil || completed {
+		t.Fatalf("%v %v", completed, err)
+	}
+	if retainedRowOf(t, store, "hb-app").status != "FAILED" || retainedRowOf(t, store, "hb-db").status != "RUNNING" {
+		t.Fatal("settling an app's backup settles that app's only")
+	}
+}
+
+func TestAHeldBackupOfAnAppWithNoDiskHasNoObject(t *testing.T) {
+	store := strictStore(t)
+	oldInsert(t, store, "proj-nodisk", "org-1")
+	container := containerIDOf(t, store, "proj-nodisk")
+	ctx := context.Background()
+	start := storage.HeldServiceBackupStart{ID: "hb-nd", ContainerID: container, DatabaseID: "proj-nodisk", ServiceID: "app-nd", Kind: "app_disk", Type: "app_no_disk"}
+	if err := store.BeginHeldServiceBackup(ctx, start); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.FinishHeldServiceBackup(ctx, "hb-nd", 0); err != nil {
+		t.Fatal(err)
+	}
+	if got := retainedRowOf(t, store, "hb-nd"); got.status != "COMPLETED" || got.location != "" || got.kindOfBackup != "app_no_disk" {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestSettlingTakesAFinalFailureAsDoneButNotAnOtherOne(t *testing.T) {
+	store := strictStore(t)
+	oldInsert(t, store, "proj-final", "org-1")
+	container := containerIDOf(t, store, "proj-final")
+	ctx := context.Background()
+	for id, reason := range map[string]string{"hb-final": "final: the dump is over the held backup size cap", "hb-skipped": "skipped: no platform backup store is configured", "hb-soft": "bucket went away"} {
+		app := "app-" + id
+		if err := store.BeginHeldServiceBackup(ctx, heldAppStart(id, container, "proj-final", app)); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.FailHeldServiceBackup(ctx, id, reason); err != nil {
+			t.Fatal(err)
+		}
+		done, err := store.SettleHeldServiceBackups(ctx, "app_disk", app)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := id != "hb-soft"; done != want {
+			t.Fatalf("%s: done = %v, want %v", id, done, want)
+		}
+	}
+}

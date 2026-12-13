@@ -6,6 +6,7 @@ import (
 	"io"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 )
 
@@ -17,6 +18,27 @@ type heldBackupTaker interface {
 // SetHeldBackupWriter adds the held backup step to a removal that keeps backups (EXC-944).
 func (s *ProvisioningService) SetHeldBackupWriter(writer heldBackupTaker) {
 	s.heldBackups = writer
+}
+
+// SetHeldAppDiskWriter adds the held backup of app disks to a removal that keeps backups (EXC-944).
+func (s *ProvisioningService) SetHeldAppDiskWriter(writer heldBackupTaker) { s.heldApps = writer }
+
+// heldAppDiskSteps tars the app disks while the volumes stand, only when the backups are kept. The apps are stopped
+// first: a disk is read with nothing writing to it, and a stop that fails fails the step, which the removal retries.
+func (s *ProvisioningService) heldAppDiskSteps(deleteBackups bool) []deletionStep {
+	if deleteBackups || s.heldApps == nil {
+		return nil
+	}
+	return []deletionStep{{domain.DeletionStepWriteHeldAppDisks, func(ctx context.Context, inst *domain.DatabaseInstance) error {
+		// With the flag off the removal is what it always was: the apps are not stopped early.
+		if !features.Enabled(ctx, s.flags, features.HeldBackupWriter) {
+			return nil
+		}
+		if err := s.stopWorkloads(ctx, inst.ProjectID); err != nil {
+			return err
+		}
+		return s.heldApps.Write(ctx, inst)
+	}}}
 }
 
 // SetHeldBackupWaker lets the held backup writer wake a serverless database that is asleep before it dumps it

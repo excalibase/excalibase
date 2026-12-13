@@ -11,9 +11,12 @@ import (
 type HeldServiceBackupStart struct {
 	ID          string
 	ContainerID string
-	// ServiceID is the database being removed; the record is written only while that database is still in ContainerID.
+	// ServiceID is what is backed up: the database being removed, or one of the project's apps (kind app_disk).
 	ServiceID string
-	Kind      string
+	// DatabaseID is the database being removed when ServiceID is not it; empty when ServiceID is the database.
+	// The record is written only while that database is still in ContainerID.
+	DatabaseID string
+	Kind       string
 	// Type names the format of the stored object, so a restore knows how to read it.
 	Type     string
 	Location string
@@ -29,7 +32,7 @@ var ErrHeldBackupNotRunning = errors.New("the held backup is not running")
 // its location already set, so an object a crash leaves half written is still named, and the purge removes it.
 type HeldServiceBackupWriter interface {
 	// SettleHeldServiceBackups marks the service's RUNNING held backups FAILED (left by a removal that stopped
-	// part way) and says whether one of them already COMPLETED, in which case nothing is taken again.
+	// part way) and says whether one of them already COMPLETED, or FAILED for a final reason (last_error starting "final: ", one a retry would repeat, or "skipped: ", a disk nothing could read or store), in which case nothing is taken again.
 	SettleHeldServiceBackups(ctx context.Context, kind, serviceID string) (completed bool, err error)
 	// BeginHeldServiceBackup records a RUNNING held backup; ErrHeldBackupServiceGone when the database is not in the container.
 	BeginHeldServiceBackup(ctx context.Context, start HeldServiceBackupStart) error

@@ -12,12 +12,12 @@ import (
 // plain text with no key, so it never holds a legacy container back when its last database goes.
 const (
 	beginHeldBackupSQL = `INSERT INTO retained_service_backups (id, container_id, org_id, container_name, kind, service_id, type, status, size_bytes, location, taken_at, deleted_at, retained_until)
-		SELECT $1, p.id, p.org_id, p.name, $4, d.project_id, $5, 'RUNNING', 0, $6, now(), now(), now() + $7 * interval '1 second'
+		SELECT $1, p.id, p.org_id, p.name, $4, $8::text, $5, 'RUNNING', 0, $6, now(), now(), now() + $7 * interval '1 second'
 		FROM database_instances d JOIN projects p ON p.id = d.container_id WHERE d.project_id = $3 AND p.id = $2`
 	finishHeldBackupSQL = `UPDATE retained_service_backups SET status = 'COMPLETED', size_bytes = $2 WHERE id = $1 AND status = 'RUNNING'`
 	failHeldBackupSQL   = `UPDATE retained_service_backups SET status = 'FAILED', last_error = $2 WHERE id = $1 AND status = 'RUNNING'`
 	settleHeldBackupSQL = `UPDATE retained_service_backups SET status = 'FAILED', last_error = 'interrupted before it finished' WHERE kind = $1 AND service_id = $2 AND status = 'RUNNING'`
-	heldCompletedSQL    = `SELECT EXISTS (SELECT 1 FROM retained_service_backups WHERE kind = $1 AND service_id = $2 AND status = 'COMPLETED' AND retained_until > now())`
+	heldCompletedSQL    = `SELECT EXISTS (SELECT 1 FROM retained_service_backups WHERE kind = $1 AND service_id = $2 AND retained_until > now() AND (status = 'COMPLETED' OR (status = 'FAILED' AND (last_error LIKE 'final: %' OR last_error LIKE 'skipped: %'))))`
 )
 
 // SettleHeldServiceBackups fails the service's interrupted held backups and says whether one completed. Only one
@@ -33,10 +33,14 @@ func (s *Store) SettleHeldServiceBackups(ctx context.Context, kind, serviceID st
 	return completed, nil
 }
 
-// BeginHeldServiceBackup records a RUNNING held backup of a database still in the container.
+// BeginHeldServiceBackup records a RUNNING held backup of a service of a database still in the container.
 func (s *Store) BeginHeldServiceBackup(ctx context.Context, start storage.HeldServiceBackupStart) error {
-	res, err := s.db.ExecContext(ctx, beginHeldBackupSQL, start.ID, start.ContainerID, start.ServiceID, start.Kind, start.Type,
-		start.Location, storage.RetainedServiceBackupPeriod.Seconds())
+	databaseID := start.DatabaseID
+	if databaseID == "" {
+		databaseID = start.ServiceID
+	}
+	res, err := s.db.ExecContext(ctx, beginHeldBackupSQL, start.ID, start.ContainerID, databaseID, start.Kind, start.Type,
+		start.Location, storage.RetainedServiceBackupPeriod.Seconds(), start.ServiceID)
 	if err != nil {
 		return fmt.Errorf("record held backup %s: %w", start.ID, err)
 	}
