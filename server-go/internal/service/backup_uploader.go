@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
@@ -209,4 +210,19 @@ func (u *AWSS3Uploader) List(ctx context.Context, bucket, prefix string) ([]S3Ob
 		}
 	}
 	return out, nil
+}
+
+// PresignGet signs a read link for one object that expires after ttl and is saved as filename, so a browser
+// downloads it rather than showing it.
+func (u *AWSS3Uploader) PresignGet(ctx context.Context, bucket, key, filename string, ttl time.Duration) (string, error) {
+	signed, err := s3.NewPresignClient(u.client).PresignGetObject(ctx, &s3.GetObjectInput{
+		Bucket:                     aws.String(bucket),
+		Key:                        aws.String(key),
+		ResponseContentDisposition: aws.String(`attachment; filename="` + filename + `"`),
+		ResponseContentType:        aws.String("application/octet-stream"),
+	}, s3.WithPresignExpires(ttl))
+	if err != nil {
+		return "", fmt.Errorf("s3 presign %s/%s: %w", bucket, key, err)
+	}
+	return signed.URL, nil
 }

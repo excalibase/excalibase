@@ -230,7 +230,7 @@ func (w *HeldBackupWriter) wakeForDump(ctx context.Context, inst *domain.Databas
 	return nil
 }
 
-// heldDumpCommand dumps the whole database, end users included: the platform keeps it to restore, it is never a download.
+// heldDumpCommand dumps the whole database, end users included: it is the org's own data. A restore leaves the platform schemas (auth, excalibase) out of the new database, but the file an admin downloads holds them whole, end-user password hashes included: the download is admin-only and audited.
 // The exec transport alone cannot prove the end: a dropped exec connection reads as success in client-go.
 func heldDumpCommand(database, mark string) []string {
 	return heldShellCommand("sh", "", mark, nil, []string{"-U", defaultPostgresSuperuser, "-d", database, "--format=custom"}, heldDumpBody)

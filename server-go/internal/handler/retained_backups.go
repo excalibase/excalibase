@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"errors"
 	"log"
 	"net/http"
@@ -10,18 +11,30 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/authz"
+	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
 // heldBackupsOrgParam is the org segment of the routes the handler is mounted under.
 const heldBackupsOrgParam = "orgId"
 
-// RetainedBackupsHandler shows an org's members the service backups held for projects it deleted. It is
-// read-only: nothing restores a held backup yet. Its routes are mounted behind the project-containers gate.
+// RetainedBackupsHandler shows an org's admins the service backups held for databases it removed, and lets them
+// restore one into a new database or download its file (EXC-944). Its routes are mounted behind the
+// project-containers gate.
 type RetainedBackupsHandler struct {
 	source  storage.RetainedServiceBackupReader
 	members creditMembers
+	actions heldBackupActions
 }
+
+// heldBackupActions is what restoring and downloading a held backup is done by.
+type heldBackupActions interface {
+	Restore(ctx context.Context, req service.HeldRestoreRequest) (*service.HeldRestoreStarted, error)
+	DownloadLink(ctx context.Context, req service.HeldDownloadRequest) (*service.HeldDownloadLink, error)
+}
+
+// SetActions mounts the restore and download routes; without it the handler stays read-only.
+func (h *RetainedBackupsHandler) SetActions(actions heldBackupActions) { h.actions = actions }
 
 func NewRetainedBackupsHandler(source storage.RetainedServiceBackupReader, members creditMembers) *RetainedBackupsHandler {
 	return &RetainedBackupsHandler{source: source, members: members}
@@ -31,6 +44,10 @@ func NewRetainedBackupsHandler(source storage.RetainedServiceBackupReader, membe
 func (h *RetainedBackupsHandler) OrgRoutes(r chi.Router, gate func(http.Handler) http.Handler) {
 	r.With(gate).Get("/retained-backups", h.List)
 	r.With(gate).Get("/retained-backups/{backupId}", h.Get)
+	if h.actions != nil {
+		r.With(gate).Post("/retained-backups/{backupId}/restore", h.Restore)
+		r.With(gate).Post("/retained-backups/{backupId}/download-link", h.DownloadLink)
+	}
 }
 
 // RetainedBackupView is what a member sees of a held backup. The stored location, the purge's attempt count
@@ -47,10 +64,15 @@ type RetainedBackupView struct {
 	TakenAt       time.Time `json:"takenAt"`
 	DeletedAt     time.Time `json:"deletedAt"`
 	RetainedUntil time.Time `json:"retainedUntil"`
+	// Restorable is true when Restore can load it into a new database; Downloadable when it is one file with a download link.
+	Restorable   bool `json:"restorable"`
+	Downloadable bool `json:"downloadable"`
 }
 
 func viewOfHeldBackup(b storage.RetainedServiceBackup) RetainedBackupView {
+	support := service.HeldSupportOf(b)
 	return RetainedBackupView{
+		Restorable: support.Restorable, Downloadable: support.Downloadable,
 		ID: b.ID, ProjectID: b.ContainerID, ProjectName: b.ContainerName, Kind: b.Kind, ServiceID: b.ServiceID,
 		Type: b.Type, Status: b.Status, SizeBytes: b.SizeBytes, TakenAt: b.TakenAt, DeletedAt: b.DeletedAt, RetainedUntil: b.RetainedUntil,
 	}
@@ -62,6 +84,11 @@ const errHeldBackupsAdminOnly = errInsufficientPerms
 // authorize answers the request and returns false unless the caller is signed in and an owner or admin of the org.
 // Someone outside the org is told it does not exist.
 func (h *RetainedBackupsHandler) authorize(w http.ResponseWriter, r *http.Request, orgID string) bool {
+	return h.authorizeFor(w, r, orgID, authz.BackupListRetained)
+}
+
+// authorizeFor is authorize for the action the route is about.
+func (h *RetainedBackupsHandler) authorizeFor(w http.ResponseWriter, r *http.Request, orgID string, action authz.Action) bool {
 	user := auth.GetUser(r.Context())
 	if user == nil {
 		httpError(w, errRetrySignIn, http.StatusUnauthorized)
@@ -70,7 +97,7 @@ func (h *RetainedBackupsHandler) authorize(w http.ResponseWriter, r *http.Reques
 	if auth.IsPlatformServicePrincipal(user, auth.GetToken(r.Context())) {
 		return true
 	}
-	member, may := mayInOrg(r.Context(), h.members, orgID, user.ID, authz.BackupListRetained)
+	member, may := mayInOrg(r.Context(), h.members, orgID, user.ID, action)
 	if !member {
 		httpError(w, errOrgNotFound, http.StatusNotFound)
 		return false
@@ -105,7 +132,7 @@ func (h *RetainedBackupsHandler) Get(w http.ResponseWriter, r *http.Request) {
 	if !h.authorize(w, r, orgID) {
 		return
 	}
-	held, err := h.source.GetRetainedServiceBackup(r.Context(), orgID, chi.URLParam(r, "backupId"))
+	held, err := h.source.GetRetainedServiceBackup(r.Context(), orgID, chi.URLParam(r, heldBackupIDParam))
 	if errors.Is(err, storage.ErrRetainedBackupNotFound) {
 		httpError(w, "held backup not found", http.StatusNotFound)
 		return

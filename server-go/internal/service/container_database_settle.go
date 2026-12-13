@@ -22,11 +22,7 @@ func (s *ProvisioningService) settleFailedContainerAdd(ctx context.Context, proj
 		log.Printf("failed add of %s into %s is not this build's to settle", projectID, containerID)
 		return
 	}
-	err = s.containers.WithV2Writer(ctx, func(w storage.ProjectWriter) error {
-		return w.RecordAddFailure(ctx, containerID, row.FailureReason)
-	})
-	if err != nil {
-		log.Printf("ERROR: record the failed add of %s on %s: %v", projectID, containerID, err)
+	if !s.recordContainerAddFailure(ctx, containerID, row.FailureReason) {
 		return
 	}
 	if err := s.DeprovisionWithOptions(ctx, projectID, DeprovisionOptions{DeleteBackups: DeleteBackupsOption(true)}); err != nil {
@@ -101,10 +97,25 @@ func (s *ProvisioningService) RunContainerAddRecovery(ctx context.Context, inter
 		if ids := s.RecoverInterruptedContainerAdds(context.WithoutCancel(ctx)); len(ids) > 0 {
 			log.Printf("recovered interrupted database adds in project containers: %v", ids)
 		}
+		if ids := s.RecoverInterruptedHeldRestores(context.WithoutCancel(ctx)); len(ids) > 0 {
+			log.Printf("removed databases of held backup restores the process did not finish: %v", ids)
+		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
 		}
 	}
+}
+
+// recordContainerAddFailure keeps the reason of a failed add on the container, and says whether it did.
+func (s *ProvisioningService) recordContainerAddFailure(ctx context.Context, containerID, reason string) bool {
+	err := s.containers.WithV2Writer(ctx, func(w storage.ProjectWriter) error {
+		return w.RecordAddFailure(ctx, containerID, reason)
+	})
+	if err != nil {
+		log.Printf("ERROR: record the failed add on %s: %v", containerID, err)
+		return false
+	}
+	return true
 }

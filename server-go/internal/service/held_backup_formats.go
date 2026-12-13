@@ -33,15 +33,18 @@ type heldFormat struct {
 	extension  string
 	tool       string
 	command    func(inst *domain.DatabaseInstance, mark string) []string
+	// restore loads the object of size bytes, on stdin, into the new database inst; nil for a format that cannot be loaded into a new database yet.
+	restore func(inst *domain.DatabaseInstance, mark string, size int64) []string
 }
 
 var (
 	heldPgDumpFormat = heldFormat{recordType: HeldBackupTypePgDump, extension: heldBackupExtension, tool: "pg_dump",
 		command: func(inst *domain.DatabaseInstance, mark string) []string {
 			return heldDumpCommand(inst.DatabaseName, mark)
-		}}
+		},
+		restore: heldPgRestoreCommand}
 	heldMySQLDumpFormat = heldFormat{recordType: HeldBackupTypeMySQLDump, extension: heldMySQLExtension, tool: "mysqldump",
-		command: heldMySQLDumpCommand}
+		command: heldMySQLDumpCommand, restore: heldMySQLRestoreCommand}
 )
 
 // heldFormatOf is the format of the database's held backup. A DocumentDB database is copied whole (held_backup_documentdb.go).

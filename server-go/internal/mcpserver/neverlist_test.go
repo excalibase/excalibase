@@ -185,6 +185,28 @@ func TestNoToolMayReachAnOrganizationsMembersOrAttachments(t *testing.T) {
 	}
 }
 
+// Held backups (EXC-944) are listed, restored and downloaded in Studio and the API only: ADR 0037 keeps backups and
+// restores out of MCP, so no held-backup route is allowed and every one is on the never list.
+func TestNoToolMayReachAHeldBackupRoute(t *testing.T) {
+	for _, call := range []string{
+		"GET /api/orgs/o/retained-backups", "GET /api/orgs/o/retained-backups/hb-1",
+		"POST /api/orgs/o/retained-backups/hb-1/restore", "POST /api/orgs/o/retained-backups/hb-1/download-link",
+		"DELETE /api/orgs/o/retained-backups/hb-1",
+	} {
+		if matchesAny(allowedRoutes, call) {
+			t.Errorf("%s is an allowed MCP route", call)
+		}
+		if !matchesAny(neverReached, call) {
+			t.Errorf("%s is not on the never list", call)
+		}
+	}
+	for _, name := range []string{"list_held_backups", "restore_held_backup", "download_held_backup"} {
+		if slices.Contains(offeredTools, name) {
+			t.Errorf("%s is an MCP tool", name)
+		}
+	}
+}
+
 // neverReached is the surface ADR 0037 keeps out of MCP: project lifecycle,
 // members and roles, tiers, sign-in providers, backups and restores,
 // credentials and token minting.

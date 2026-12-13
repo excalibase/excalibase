@@ -93,14 +93,16 @@ const (
 
 // Backups, restores and snapshots.
 const (
-	BackupCopy         Action = "backup:Copy"
-	BackupList         Action = "backup:List"
-	BackupListRetained Action = "backup:ListRetained"
-	BackupPurge        Action = "backup:Purge"
-	BackupRestore      Action = "backup:Restore"
-	BackupSchedule     Action = "backup:Schedule"
-	BackupSnapshot     Action = "backup:Snapshot"
-	BackupTrigger      Action = "backup:Trigger"
+	BackupCopy             Action = "backup:Copy"
+	BackupDownloadRetained Action = "backup:DownloadRetained"
+	BackupList             Action = "backup:List"
+	BackupListRetained     Action = "backup:ListRetained"
+	BackupPurge            Action = "backup:Purge"
+	BackupRestore          Action = "backup:Restore"
+	BackupRestoreRetained  Action = "backup:RestoreRetained"
+	BackupSchedule         Action = "backup:Schedule"
+	BackupSnapshot         Action = "backup:Snapshot"
+	BackupTrigger          Action = "backup:Trigger"
 )
 
 // A project's document database.

@@ -233,7 +233,7 @@ everything the lower ones do.
 
 | Lowest policy | Actions |
 |---|---|
-| AdminAccess | `Copy`, `List`, `ListRetained`, `Purge`, `Restore`, `Schedule`, `Snapshot`, `Trigger` |
+| AdminAccess | `Copy`, `DownloadRetained`, `List`, `ListRetained`, `Purge`, `Restore`, `RestoreRetained`, `Schedule`, `Snapshot`, `Trigger` |
 
 ### documentdb
 

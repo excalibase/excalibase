@@ -304,6 +304,8 @@ const (
 	RestoreStepRestoreStopped = "RESTORE_INTERRUPTED"
 	// RestoreStepSourceBackup is a copy of now backing its source up (EXC-667).
 	RestoreStepSourceBackup = "SOURCE_BACKUP"
+	// RestoreStepLoadingHeldBackup is a new database a held backup is being loaded into (EXC-944); the loader holds its lease.
+	RestoreStepLoadingHeldBackup = "LOADING_HELD_BACKUP"
 )
 
 // RestoreJob is the persisted state of a restore-into-new-project run.

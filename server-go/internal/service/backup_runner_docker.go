@@ -28,6 +28,9 @@ type dockerSDK interface {
 type dockerHijackedResponse struct {
 	Reader io.Reader
 	Closer io.Closer
+	// Writer and CloseWrite are the exec's stdin side, set by an attach that asked for stdin.
+	Writer     io.Writer
+	CloseWrite func() error
 }
 
 // realDockerSDK adapts the live *client.Client to dockerSDK.
@@ -42,7 +45,7 @@ func (r *realDockerSDK) ContainerExecAttach(ctx context.Context, execID string, 
 	if err != nil {
 		return dockerHijackedResponse{}, err
 	}
-	return dockerHijackedResponse{Reader: resp.Reader, Closer: resp.Conn}, nil
+	return dockerHijackedResponse{Reader: resp.Reader, Closer: resp.Conn, Writer: resp.Conn, CloseWrite: resp.CloseWrite}, nil
 }
 
 func (r *realDockerSDK) ContainerExecInspect(ctx context.Context, execID string) (container.ExecInspect, error) {

@@ -7,7 +7,6 @@ import (
 	"log"
 	"runtime/debug"
 	"strconv"
-	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -123,6 +122,9 @@ type RegistrationOptions struct {
 	// the credentials this registration filed, so a restore that recovered
 	// nothing never surfaces as a usable project (EXC-401).
 	Unverified bool
+	// LoadingHeldBackup files an Unverified database as being loaded from a held backup (EXC-944), in the same write
+	// that makes it RESTORING and under the build's lease, so a recovery pass can tell it from other restores.
+	LoadingHeldBackup bool
 	// AddingDatabase registers a database added to a project created without
 	// one: once the row is ACTIVE again the project is recorded as having its
 	// database, and a failure to record that fails the registration (EXC-426).
@@ -169,6 +171,9 @@ func (s *ProvisioningService) RegisterProject(ctx context.Context, inst *domain.
 	}
 	if opts.Unverified {
 		markProjectRestoring(inst)
+		if opts.LoadingHeldBackup {
+			inst.CurrentStep = domain.RestoreStepLoadingHeldBackup
+		}
 	} else {
 		markProjectActive(inst)
 	}
@@ -244,36 +249,6 @@ func rollbackIfOwned(ctx context.Context, pc *provisioner.ProvisionContext, owne
 		pc.Rollback(ctx)
 	}
 	return err
-}
-
-// markProjectRestoring stamps the not-yet-proved state a restore registers
-// its target in. The row exists (so DELETE and the busy checks can see it)
-// but no caller may treat it as a working project.
-func markProjectRestoring(inst *domain.DatabaseInstance) {
-	markProjectActive(inst)
-	inst.Status = string(domain.StatusRestoring)
-	inst.CurrentStage = domain.StatusRestoring
-	// DELETE is an abandoned restore's only way out; protection starts at ACTIVE.
-	inst.DeletionProtection = nil
-}
-
-// markProjectActive stamps the terminal provisioning state onto the row.
-func markProjectActive(inst *domain.DatabaseInstance) {
-	inst.Status = "ACTIVE"
-	inst.CurrentStage = domain.StageCompleted
-	inst.CurrentStep = ""
-	if inst.DeletionProtection == nil {
-		inst.DeletionProtection = boolPtr(true)
-	}
-	if inst.PoolerEnabled == nil {
-		inst.PoolerEnabled = boolPtr(false)
-	}
-	now := &domain.FlexTime{Time: time.Now()}
-	if inst.CreatedAt == nil {
-		inst.CreatedAt = now
-	}
-	inst.UpdatedAt = now
-	inst.LastHealthCheck = now
 }
 
 // setupProjectCredentials creates the platform roles and files their
