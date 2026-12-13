@@ -350,6 +350,9 @@ func (s *ProvisioningService) currentPrimary(ctx context.Context, inst *domain.D
 
 // clusterPrimary is the pod CloudNativePG reports as the project's primary.
 func clusterPrimary(ctx context.Context, client k8s.KubeClient, inst *domain.DatabaseInstance) (string, error) {
+	if client == nil {
+		return "", fmt.Errorf("read cluster of %s: no Kubernetes client is configured", inst.ProjectID)
+	}
 	cluster, err := client.GetCRD(ctx, k8s.CNPGClusterGVR, inst.Namespace, inst.Infra.PostgresCluster())
 	if err != nil {
 		return "", fmt.Errorf("read cluster of %s: %w", inst.ProjectID, err)
