@@ -316,6 +316,7 @@ func runServer(cfg config.AppConfig) {
 	}
 
 	suspensionCatchUp := newSuspensionCatchUp(deps.suspensions)
+	var standingAnnouncer service.StandingAnnouncer
 	policyPub, err := service.NewPolicyChangePublisher(cfg.NatsURL, suspensionCatchUp.options(provisioningNatsOptions(cfg))...)
 	if err != nil {
 		log.Printf("WARN: policy change publisher: %v", err)
@@ -332,6 +333,7 @@ func runServer(cfg config.AppConfig) {
 		suspensionAnnouncer := service.NewDefaultSuspensionAnnouncer(policyPub)
 		defer suspensionAnnouncer.Close()
 		deps.suspensions.SetAnnouncer(suspensionAnnouncer)
+		standingAnnouncer = suspensionAnnouncer
 		suspensionCatchUp.ready()
 		if deps.adminSigningKeys != nil {
 			// A rotation tells every auth pod to reload at once (EXC-17).
@@ -340,7 +342,6 @@ func runServer(cfg config.AppConfig) {
 	}
 	defer suspensionCatchUp.stop()
 	defer deps.stopMetricsHistory()
-
 	scheduler, schedulerStop := startBackupScheduler(cfg, sqlStore, deps.backupHandler)
 	defer schedulerStop()
 	wireBackupScheduler(deps.backupHandler, provSvc, scheduler)
@@ -382,8 +383,7 @@ func runServer(cfg config.AppConfig) {
 		}
 		pauseSvc.AddStatusObserver(projectDB)
 		pauseSvc.AddStatusObserver(deps.schemaHandler)
-		pauseSvc.SetOrgGuard(newOrgGuard(cfg.ProvisioningReplicas, store, sqlStore))
-		pauseSvc.SetFeatures(cfg.Features())
+		wirePauseService(pauseSvc, cfg, store, sqlStore, standingAnnouncer)
 		deps.provHandler.SetPauseService(pauseSvc)
 		deps.provHandler.SetInstanceStore(store)
 		// DELETE stops a project with the same pause before its grace period.
