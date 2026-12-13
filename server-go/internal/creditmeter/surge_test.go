@@ -34,10 +34,10 @@ func idle(string, time.Time, time.Time) ([]Slot, error) { return nil, nil }
 
 func TestSurgeCost_IsTheWarmSetsVCPUAndRAMForTheTimeItWasWarmOnly(t *testing.T) {
 	from := day.Add(12 * time.Hour)
-	// One vCPU and 1 GiB warm for half an hour: (12 + 6) / 730 / 2 dollars.
+	// One vCPU and 1 GiB warm for half an hour: (7.30 + 2.90) container rates / 730 / 2 dollars.
 	window := SurgeWindow{From: from.Add(10 * time.Minute), To: from.Add(40 * time.Minute), CPUMilli: 1000, MemoryBytes: gib}
-	if got := SurgeCost([]SurgeWindow{window}, from, from.Add(time.Hour), planPrices, 100); got != 12329 {
-		t.Fatalf("cost = %d micros, want 12329", got)
+	if got := SurgeCost([]SurgeWindow{window}, from, from.Add(time.Hour), planPrices, 100); got != 6986 {
+		t.Fatalf("cost = %d micros, want 6986", got)
 	}
 }
 
@@ -47,8 +47,8 @@ func TestSurgeCost_CountsOnlyTheOverlapWithTheHour(t *testing.T) {
 	window := SurgeWindow{From: from.Add(-30 * time.Minute), To: from.Add(30 * time.Minute), CPUMilli: 1000, MemoryBytes: gib}
 	inside := SurgeCost([]SurgeWindow{window}, from, from.Add(time.Hour), planPrices, 100)
 	before := SurgeCost([]SurgeWindow{window}, from.Add(-time.Hour), from, planPrices, 100)
-	if inside != 12329 || before != 12329 {
-		t.Fatalf("each hour holds half the window: inside %d, before %d, want 12329 each", inside, before)
+	if inside != 6986 || before != 6986 {
+		t.Fatalf("each hour holds half the window: inside %d, before %d, want 6986 each", inside, before)
 	}
 	if got := SurgeCost([]SurgeWindow{window}, from.Add(time.Hour), from.Add(2*time.Hour), planPrices, 100); got != 0 {
 		t.Fatalf("an hour after the window costs %d", got)
@@ -61,8 +61,8 @@ func TestSurgeCost_FollowsThePercentOfTheAppPrices(t *testing.T) {
 	full := SurgeCost([]SurgeWindow{window}, from, from.Add(time.Hour), planPrices, 100)
 	half := SurgeCost([]SurgeWindow{window}, from, from.Add(time.Hour), planPrices, 50)
 	none := SurgeCost([]SurgeWindow{window}, from, from.Add(time.Hour), planPrices, 0)
-	if full != 24658 || half != 12329 || none != 0 {
-		t.Fatalf("full %d half %d none %d, want 24658, 12329, 0", full, half, none)
+	if full != 13973 || half != 6986 || none != 0 {
+		t.Fatalf("full %d half %d none %d, want 13973, 6986, 0", full, half, none)
 	}
 }
 
@@ -72,8 +72,8 @@ func TestSurgeCost_TwoWindowsAreRoundedOnceForTheHour(t *testing.T) {
 	two := SurgeWindow{From: from.Add(time.Minute), To: from.Add(2 * time.Minute), CPUMilli: 1000}
 	each := SurgeCost([]SurgeWindow{one}, from, from.Add(time.Hour), planPrices, 100)
 	both := SurgeCost([]SurgeWindow{one, two}, from, from.Add(time.Hour), planPrices, 100)
-	if each != 274 || both != 548 {
-		t.Fatalf("each %d both %d, want 274 and 548", each, both)
+	if each != 167 || both != 333 {
+		t.Fatalf("each %d both %d, want 167 and 333 (not 334)", each, both)
 	}
 }
 
@@ -89,11 +89,11 @@ func TestMeter_BillsASurgeWindowInTheHourItFellInEvenWithNothingElseRunning(t *t
 	if err := surgeMeter(store, ledger, surge).Run(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if len(ledger.order) != 1 || ledger.order[0].Amount != 12329 {
-		t.Fatalf("debits = %+v, want one of 12329", ledger.order)
+	if len(ledger.order) != 1 || ledger.order[0].Amount != 6986 {
+		t.Fatalf("debits = %+v, want one of 6986", ledger.order)
 	}
 	details := ledger.order[0].Details
-	if details["surgeMicros"] != credits.Micros(12329) || details["surgeWindows"] != 1 {
+	if details["surgeMicros"] != credits.Micros(6986) || details["surgeWindows"] != 1 {
 		t.Fatalf("the debit does not say what the surge cost: %+v", details)
 	}
 }
@@ -106,7 +106,7 @@ func TestMeter_AddsTheSurgeToWhatTheSamplesCost(t *testing.T) {
 	if err := surgeMeter(store, ledger, surge).Run(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if want := quarterHour + 24658; ledger.order[0].Amount != want {
+	if want := quarterHour + 13973; ledger.order[0].Amount != want {
 		t.Fatalf("amount = %d, want %d", ledger.order[0].Amount, want)
 	}
 }
@@ -137,7 +137,7 @@ func TestMeter_ARepeatedPassBillsTheSurgeHourOnce(t *testing.T) {
 	if err := surgeMeter(store, ledger, surge).Run(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if len(ledger.order) != 1 || ledger.covered != credits.FromDollars(10)-12329 {
+	if len(ledger.order) != 1 || ledger.covered != credits.FromDollars(10)-6986 {
 		t.Fatalf("the hour was billed %d times, the credit left is %d", len(ledger.order), ledger.covered)
 	}
 }

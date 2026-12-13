@@ -1,6 +1,9 @@
 package config
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 var meterEnvs = []string{
 	"CREDIT_PRICES",
@@ -22,7 +25,10 @@ func TestMeterDefaultsAreThePlansPrices(t *testing.T) {
 	got := Load().CreditMeter
 	got.err = nil
 	want := CreditMeterConfig{
-		PriceVersion: "v1", VCPUMonthMicros: 12_000_000, RAMGiBMonthMicros: 6_000_000, DiskGiBMonthMicros: 120_000, GraceDays: 7, TransitionMaxAgeMinutes: 30, SurgePricePercent: 100,
+		PriceVersion: "v2",
+		Container:    CreditRates{VCPUMonthMicros: 7_300_000, RAMGiBMonthMicros: 2_900_000, DiskGiBMonthMicros: 50_000},
+		Database:     CreditRates{VCPUMonthMicros: 12_200_000, RAMGiBMonthMicros: 4_900_000, DiskGiBMonthMicros: 80_000},
+		GraceDays:    7, TransitionMaxAgeMinutes: 30, SurgePricePercent: 100,
 	}
 	if got != want {
 		t.Errorf("defaults:\n got %+v\nwant %+v", got, want)
@@ -34,9 +40,9 @@ func TestMeterDefaultsAreThePlansPrices(t *testing.T) {
 
 func TestMeterPricesCanBeChanged(t *testing.T) {
 	clearMeterEnv(t)
-	t.Setenv("CREDIT_PRICES", `{"version":"v2","vcpuMonthMicros":10000000,"ramGiBMonthMicros":5000000,"diskGiBMonthMicros":100000}`)
+	t.Setenv("CREDIT_PRICES", `{"version":"v9","container":{"vcpuMonthMicros":1,"ramGiBMonthMicros":2,"diskGiBMonthMicros":3},"database":{"vcpuMonthMicros":4,"ramGiBMonthMicros":5,"diskGiBMonthMicros":6}}`)
 	got := Load().CreditMeter
-	if got.PriceVersion != "v2" || got.VCPUMonthMicros != 10_000_000 || got.RAMGiBMonthMicros != 5_000_000 || got.DiskGiBMonthMicros != 100_000 {
+	if got.PriceVersion != "v9" || got.Container != (CreditRates{1, 2, 3}) || got.Database != (CreditRates{4, 5, 6}) {
 		t.Fatalf("prices %+v", got)
 	}
 	if err := Load().Validate(); err != nil {
@@ -44,22 +50,43 @@ func TestMeterPricesCanBeChanged(t *testing.T) {
 	}
 }
 
+const (
+	okRates      = `{"vcpuMonthMicros":1,"ramGiBMonthMicros":1,"diskGiBMonthMicros":1}`
+	legacyPrices = `{"version":"v1","vcpuMonthMicros":12000000,"ramGiBMonthMicros":6000000,"diskGiBMonthMicros":120000}`
+)
+
 func TestABadPriceStopsTheBoot(t *testing.T) {
-	for name, set := range map[string]func(*testing.T){
-		"not json": func(t *testing.T) { t.Setenv("CREDIT_PRICES", "12") },
-		"negative price": func(t *testing.T) {
-			t.Setenv("CREDIT_PRICES", `{"version":"v","vcpuMonthMicros":-1,"ramGiBMonthMicros":1,"diskGiBMonthMicros":1}`)
-		},
-		"no version": func(t *testing.T) {
-			t.Setenv("CREDIT_PRICES", `{"vcpuMonthMicros":1,"ramGiBMonthMicros":1,"diskGiBMonthMicros":1}`)
-		},
-		"missing price": func(t *testing.T) { t.Setenv("CREDIT_PRICES", `{"version":"v","vcpuMonthMicros":1}`) },
+	for name, raw := range map[string]string{
+		"not json":                 "12",
+		"no version":               `{"container":` + okRates + `,"database":` + okRates + `}`,
+		"no container":             `{"version":"v","database":` + okRates + `}`,
+		"no database":              `{"version":"v","container":` + okRates + `}`,
+		"missing price":            `{"version":"v","container":{"vcpuMonthMicros":1},"database":` + okRates + `}`,
+		"negative price":           `{"version":"v","container":` + okRates + `,"database":{"vcpuMonthMicros":-1,"ramGiBMonthMicros":1,"diskGiBMonthMicros":1}}`,
+		"negative container price": `{"version":"v","container":{"vcpuMonthMicros":1,"ramGiBMonthMicros":-1,"diskGiBMonthMicros":1},"database":` + okRates + `}`,
 	} {
 		clearMeterEnv(t)
-		set(t)
+		t.Setenv("CREDIT_PRICES", raw)
 		if Load().Validate() == nil {
 			t.Errorf("%s was accepted", name)
 		}
+	}
+}
+
+func TestTheOldSingleRateShapeIsRefusedWithAClearMessage(t *testing.T) {
+	clearMeterEnv(t)
+	t.Setenv("CREDIT_PRICES", legacyPrices)
+	err := Load().Validate()
+	if err == nil || !strings.Contains(err.Error(), "old single-rate shape") || !strings.Contains(err.Error(), `"container"`) {
+		t.Fatalf("the v1 shape must stop the boot and say how to write v2, got %v", err)
+	}
+}
+
+func TestZeroPricesAreAllowed(t *testing.T) {
+	clearMeterEnv(t)
+	t.Setenv("CREDIT_PRICES", `{"version":"free","container":{"vcpuMonthMicros":0,"ramGiBMonthMicros":0,"diskGiBMonthMicros":0},"database":`+okRates+`}`)
+	if err := Load().Validate(); err != nil {
+		t.Fatalf("a price of 0 is valid: %v", err)
 	}
 }
 

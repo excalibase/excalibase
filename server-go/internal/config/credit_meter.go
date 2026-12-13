@@ -12,10 +12,10 @@ import (
 // mistyped value stops the boot: a silent default would quietly change what people are billed.
 type CreditMeterConfig struct {
 	// PriceVersion is written on every charge so a price change can be traced.
-	PriceVersion       string
-	VCPUMonthMicros    int64
-	RAMGiBMonthMicros  int64
-	DiskGiBMonthMicros int64
+	PriceVersion string
+	// Container is charged for apps and the functions runtime, Database for every managed database.
+	Container CreditRates
+	Database  CreditRates
 	// GraceDays is how long compute above the free allowance keeps running once the credit is used up.
 	GraceDays int
 	// TransitionMaxAgeMinutes is how long a service may sit in a changing state (starting, pausing,
@@ -28,15 +28,42 @@ type CreditMeterConfig struct {
 	err error
 }
 
-type creditPricesJSON struct {
-	Version            string `json:"version"`
+// CreditRates are the micro-dollars a month of each resource costs for one kind of service.
+type CreditRates struct {
+	VCPUMonthMicros    int64
+	RAMGiBMonthMicros  int64
+	DiskGiBMonthMicros int64
+}
+
+type creditRatesJSON struct {
 	VCPUMonthMicros    *int64 `json:"vcpuMonthMicros"`
 	RAMGiBMonthMicros  *int64 `json:"ramGiBMonthMicros"`
 	DiskGiBMonthMicros *int64 `json:"diskGiBMonthMicros"`
 }
 
-// defaultCreditPrices are $12 per vCPU-month, $6 per GiB-month of RAM and $0.12 per GiB-month of disk.
-const defaultCreditPrices = `{"version":"v1","vcpuMonthMicros":12000000,"ramGiBMonthMicros":6000000,"diskGiBMonthMicros":120000}`
+type creditPricesJSON struct {
+	Version   string          `json:"version"`
+	Container creditRatesJSON `json:"container"`
+	Database  creditRatesJSON `json:"database"`
+	// The single-rate shape of version v1, only to refuse it with a clear message.
+	LegacyVCPUMonthMicros *int64 `json:"vcpuMonthMicros"`
+}
+
+// defaultCreditPrices (v2): containers (apps, functions) are $7.30 per vCPU-month, $2.90 per GiB-month of RAM and
+// $0.05 per GiB-month of disk; managed databases are $12.20, $4.90 and $0.08.
+const defaultCreditPrices = `{"version":"v2",` +
+	`"container":{"vcpuMonthMicros":7300000,"ramGiBMonthMicros":2900000,"diskGiBMonthMicros":50000},` +
+	`"database":{"vcpuMonthMicros":12200000,"ramGiBMonthMicros":4900000,"diskGiBMonthMicros":80000}}`
+
+const creditPricesShape = `{"version":"..","container":{"vcpuMonthMicros":..,"ramGiBMonthMicros":..,"diskGiBMonthMicros":..},"database":{same three}}`
+
+func (r creditRatesJSON) rates() (CreditRates, bool) {
+	if r.VCPUMonthMicros == nil || r.RAMGiBMonthMicros == nil || r.DiskGiBMonthMicros == nil ||
+		*r.VCPUMonthMicros < 0 || *r.RAMGiBMonthMicros < 0 || *r.DiskGiBMonthMicros < 0 {
+		return CreditRates{}, false
+	}
+	return CreditRates{VCPUMonthMicros: *r.VCPUMonthMicros, RAMGiBMonthMicros: *r.RAMGiBMonthMicros, DiskGiBMonthMicros: *r.DiskGiBMonthMicros}, true
+}
 
 func loadCreditMeter() CreditMeterConfig {
 	var errs []string
@@ -45,12 +72,14 @@ func loadCreditMeter() CreditMeterConfig {
 	var prices creditPricesJSON
 	if err := json.Unmarshal([]byte(raw), &prices); err != nil {
 		errs = append(errs, fmt.Sprintf("CREDIT_PRICES is not valid JSON: %v", err))
-	} else if prices.Version == "" || prices.VCPUMonthMicros == nil || prices.RAMGiBMonthMicros == nil || prices.DiskGiBMonthMicros == nil ||
-		*prices.VCPUMonthMicros < 0 || *prices.RAMGiBMonthMicros < 0 || *prices.DiskGiBMonthMicros < 0 {
-		errs = append(errs, "CREDIT_PRICES needs a version and a price of at least 0 for vcpuMonthMicros, ramGiBMonthMicros and diskGiBMonthMicros")
+	} else if prices.LegacyVCPUMonthMicros != nil {
+		errs = append(errs, "CREDIT_PRICES uses the old single-rate shape; prices are now per kind of service: "+creditPricesShape)
+	} else if container, containerOK := prices.Container.rates(); prices.Version == "" || !containerOK {
+		errs = append(errs, "CREDIT_PRICES needs a version and, for container, a price of at least 0 for vcpuMonthMicros, ramGiBMonthMicros and diskGiBMonthMicros: "+creditPricesShape)
+	} else if database, databaseOK := prices.Database.rates(); !databaseOK {
+		errs = append(errs, "CREDIT_PRICES needs, for database, a price of at least 0 for vcpuMonthMicros, ramGiBMonthMicros and diskGiBMonthMicros: "+creditPricesShape)
 	} else {
-		cfg.PriceVersion = prices.Version
-		cfg.VCPUMonthMicros, cfg.RAMGiBMonthMicros, cfg.DiskGiBMonthMicros = *prices.VCPUMonthMicros, *prices.RAMGiBMonthMicros, *prices.DiskGiBMonthMicros
+		cfg.PriceVersion, cfg.Container, cfg.Database = prices.Version, container, database
 	}
 	cfg.GraceDays = graceDays(&errs)
 	cfg.TransitionMaxAgeMinutes = transitionMaxAgeMinutes(&errs)

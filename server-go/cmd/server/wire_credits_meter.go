@@ -83,9 +83,12 @@ var creditMailConfigured = func(cfg config.AppConfig) bool {
 
 func creditPrices(cfg config.AppConfig) creditmeter.Prices {
 	m := cfg.CreditMeter
-	return creditmeter.Prices{
-		Version: m.PriceVersion, VCPUMonth: credits.Micros(m.VCPUMonthMicros),
-		RAMGiBMonth: credits.Micros(m.RAMGiBMonthMicros), DiskGiBMonth: credits.Micros(m.DiskGiBMonthMicros),
+	return creditmeter.Prices{Version: m.PriceVersion, Container: creditRates(m.Container), Database: creditRates(m.Database)}
+}
+
+func creditRates(rates config.CreditRates) creditmeter.Rates {
+	return creditmeter.Rates{
+		VCPUMonth: credits.Micros(rates.VCPUMonthMicros), RAMGiBMonth: credits.Micros(rates.RAMGiBMonthMicros), DiskGiBMonth: credits.Micros(rates.DiskGiBMonthMicros),
 	}
 }
 

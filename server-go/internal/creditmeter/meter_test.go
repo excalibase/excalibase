@@ -64,10 +64,10 @@ func (l *fakeLedger) AdvanceMeterWatermark(_ context.Context, orgID string, to t
 	return nil
 }
 
-// busy is a full hour of a quarter vCPU, 12 slots; every hour costs 4110 micros.
+// busy is a full hour of a quarter vCPU, 12 slots; every hour costs 4178 micros.
 func busy(string, time.Time, time.Time) ([]Slot, error) { return slots(12, Slot{CPUMilli: 250}), nil }
 
-const quarterHour = credits.Micros(4110)
+const quarterHour = credits.Micros(4178)
 
 func newMeter(store *fakeStore, ledger *fakeLedger) *Meter {
 	return NewMeter(store, ledger, planPrices)
@@ -106,7 +106,7 @@ func TestADebitCoversExactlyTheHourAndCarriesTheKeyAndPriceVersion(t *testing.T)
 	if !got.PeriodStart.Equal(day.Add(12*time.Hour)) || !got.PeriodEnd.Equal(day.Add(13*time.Hour)) {
 		t.Fatalf("period must be 12:00-13:00 UTC, got %v to %v", got.PeriodStart, got.PeriodEnd)
 	}
-	if got.IdempotencyKey != "usage:org-1:2026-12-01T12:00:00Z" || got.Amount != quarterHour || got.Details["priceVersion"] != "v1" {
+	if got.IdempotencyKey != "usage:org-1:2026-12-01T12:00:00Z" || got.Amount != quarterHour || got.Details["priceVersion"] != "v2" {
 		t.Fatalf("unexpected debit %+v", got)
 	}
 	if mark := ledger.marks["org-1"]; !mark.Equal(day.Add(13 * time.Hour)) {
@@ -212,7 +212,7 @@ func TestAnHourAlreadyBilledAtAnotherPriceIsCountedBilledNotRetriedForever(t *te
 	}
 	delete(ledger.marks, "org-1") // crashed before the watermark moved; then the price changed
 	repriced := planPrices
-	repriced.Version, repriced.VCPUMonth = "v2", credits.FromDollars(24)
+	repriced.Version, repriced.Database.VCPUMonth = "v3", credits.FromDollars(24)
 	if err := NewMeter(store, ledger, repriced).Run(context.Background()); err != nil {
 		t.Fatalf("an hour that is already on the ledger is billed, not an error: %v", err)
 	}
