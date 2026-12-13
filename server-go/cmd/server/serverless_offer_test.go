@@ -14,9 +14,20 @@ func TestOfferServerlessHandsTheSwitchToTheService(t *testing.T) {
 	if svc.ServerlessOffered() {
 		t.Fatal("offered before the pool was built")
 	}
-	offerServerless(nil, &warmpool.Hibernation{})
-	offerServerless(svc, &warmpool.Hibernation{})
+	offerServerless(nil, &warmpool.Hibernation{}, true)
+	offerServerless(svc, &warmpool.Hibernation{}, true)
 	if !svc.ServerlessOffered() {
-		t.Fatal("not offered once the pool is built")
+		t.Fatal("not offered once the pool and the waker are built")
+	}
+}
+
+// A pool without a reachable waker (SERVERLESS_WAKER_INGRESS names no way in)
+// never offers serverless: a database chosen as serverless would never sleep,
+// or worse, sleep with nobody able to wake it.
+func TestOfferServerlessNeedsAReachableWaker(t *testing.T) {
+	svc := service.NewProvisioningService(nil, nil, nil)
+	offerServerless(svc, &warmpool.Hibernation{}, false)
+	if svc.ServerlessOffered() {
+		t.Fatal("offered with no way for clients to reach the waker")
 	}
 }
