@@ -151,7 +151,7 @@ func TestContainersAndDatabasesAreChargedAtTheirOwnRates(t *testing.T) {
 
 func TestAHostOfBothKindsIsChargedForEachAtItsRate(t *testing.T) {
 	// 1 vCPU of containers inside 3 vCPUs reserved in total: 2 vCPUs are databases.
-	mixed := Slot{CPUMilli: 3000, Container: Amounts{CPUMilli: 1000}}
+	mixed := Slot{CPUMilli: 3000, Container: Amounts{CPUMilli: 1000}, Database: Amounts{CPUMilli: 2000}}
 	want := HourCost(slots(12, Slot{CPUMilli: 2000}), planPrices) + HourCost(slots(12, asContainer(Slot{CPUMilli: 1000})), planPrices)
 	if got := HourCost(slots(12, mixed), planPrices); got != want {
 		t.Fatalf("want %d, got %d", want, got)
@@ -161,7 +161,7 @@ func TestAHostOfBothKindsIsChargedForEachAtItsRate(t *testing.T) {
 func TestTheAllowanceGoesToDatabasesFirstThenContainers(t *testing.T) {
 	allowance := Allowance{CPUMilli: 1000}
 	// 0.5 vCPU of database and 1 vCPU of container: the allowance covers the database and 0.5 vCPU of the container.
-	slot := within(Slot{CPUMilli: 1500, Container: Amounts{CPUMilli: 1000}}, allowance)
+	slot := within(Slot{CPUMilli: 1500, Container: Amounts{CPUMilli: 1000}, Database: Amounts{CPUMilli: 500}}, allowance)
 	want := HourCost(slots(12, asContainer(Slot{CPUMilli: 500})), planPrices)
 	if got := HourCost(slots(12, slot), planPrices); got != want {
 		t.Fatalf("only 0.5 vCPU of container bills: want %d, got %d", want, got)
@@ -188,5 +188,23 @@ func TestTierOfPutsEveryKindOnItsPriceList(t *testing.T) {
 func TestRatesForReturnsTheRatesOfTheTier(t *testing.T) {
 	if planPrices.RatesFor(TierContainer) != planPrices.Container || planPrices.RatesFor(TierDatabase) != planPrices.Database {
 		t.Fatal("each tier reads its own rates")
+	}
+}
+
+func TestADatabaseShareIsBilledEvenWhenAnotherSampleHadMoreContainers(t *testing.T) {
+	// The slot kept the largest of each kind: 2 vCPU of database from one sample, 3 vCPU of containers from another.
+	// Totals alone (3000) would have left the database share at 0.
+	slot := Slot{CPUMilli: 3000, Container: Amounts{CPUMilli: 3000}, Database: Amounts{CPUMilli: 2000}}
+	want := HourCost(slots(12, Slot{Database: Amounts{CPUMilli: 2000}}), planPrices) + HourCost(slots(12, asContainer(Slot{CPUMilli: 3000})), planPrices)
+	got := HourCost(slots(12, slot), planPrices)
+	if got != want || SumOver(slots(1, slot)).Database.CPUMilli != 2000 {
+		t.Fatalf("the database's 2 vCPU bill at the database rate: want %d, got %d", want, got)
+	}
+}
+
+func TestASlotWithNoSplitIsBilledAsAllDatabases(t *testing.T) {
+	used := SumOver(slots(1, Slot{CPUMilli: 1000, MemoryBytes: gib, DiskBytes: gib}))
+	if used.Container != (Amounts{}) || used.Database != (Amounts{CPUMilli: 1000, MemoryBytes: gib, DiskBytes: gib}) {
+		t.Fatalf("a slot sampled before the split is all databases: %+v", used)
 	}
 }

@@ -40,3 +40,47 @@ func TestASampleSplitsWhatContainersReserveFromWhatDatabasesReserve(t *testing.T
 		t.Fatalf("the container columns must come back with the slot: %+v %v", slots, err)
 	}
 }
+
+func TestASlotKeepsTheLargestOfEachKindEvenFromDifferentSamples(t *testing.T) {
+	store, org, project, app := surgeOrg(t, "kl")
+	fundOrg(t, store, org, "seed-kl", credits.FromDollars(5), nil)
+	ctx := context.Background()
+	mustExec(t, store, `UPDATE apps SET doc = '{"tier":"FREE","replicas":1,"status":"running"}' WHERE project_id = $1 AND id = $2`, project, app)
+	if err := store.SampleOrg(ctx, org); err != nil {
+		t.Fatal(err)
+	}
+	// The database pauses and the app grows: the second sample has more containers and no database CPU.
+	mustExec(t, store, `UPDATE database_instances SET status = 'PAUSED' WHERE project_id = $1`, project)
+	mustExec(t, store, `UPDATE apps SET doc = '{"tier":"FREE","replicas":4,"status":"running"}' WHERE project_id = $1 AND id = $2`, project, app)
+	if err := store.SampleOrg(ctx, org); err != nil {
+		t.Fatal(err)
+	}
+	var databaseCPU, containerCPU int64
+	if err := store.db.QueryRow(`SELECT database_cpu_milli, container_cpu_milli FROM usage_samples WHERE org_id = $1`, org).Scan(&databaseCPU, &containerCPU); err != nil {
+		t.Fatal(err)
+	}
+	if databaseCPU != freeDatabaseCPU || containerCPU <= 0 {
+		t.Fatalf("each kind keeps its own largest value: database %d (want %d), container %d", databaseCPU, freeDatabaseCPU, containerCPU)
+	}
+	slots, err := store.UsageSlots(ctx, org, time.Now().Add(-time.Hour), time.Now().Add(time.Hour))
+	if err != nil || len(slots) != 1 || slots[0].Database.CPUMilli != freeDatabaseCPU {
+		t.Fatalf("the database share must come back: %+v %v", slots, err)
+	}
+}
+
+func TestASampleAnOlderBinaryWroteIsSplitFromItsBreakdown(t *testing.T) {
+	store := testStore(t)
+	org := creditPerson(t, store, "kb")
+	slot := time.Date(2026, 1, 5, 10, 0, 0, 0, time.UTC)
+	breakdown := `[{"kind":"database","size":{"cpuMilli":500,"memoryBytes":100,"diskBytes":7}},{"kind":"app","size":{"cpuMilli":250,"memoryBytes":50,"diskBytes":3}},{"kind":"functions","size":{"cpuMilli":200,"memoryBytes":10,"diskBytes":0}}]`
+	if _, err := store.seed().Exec(`INSERT INTO usage_samples (org_id, slot_start, cpu_milli, memory_bytes, disk_bytes, breakdown) VALUES ($1, $2, 950, 160, 10, $3::jsonb)`, org, slot, breakdown); err != nil {
+		t.Fatal(err)
+	}
+	slots, err := store.UsageSlots(context.Background(), org, slot, slot.Add(time.Hour))
+	if err != nil || len(slots) != 1 {
+		t.Fatalf("%v %v", slots, err)
+	}
+	if slots[0].Container != (creditmeter.Amounts{CPUMilli: 450, MemoryBytes: 60, DiskBytes: 3}) || slots[0].Database != (creditmeter.Amounts{CPUMilli: 500, MemoryBytes: 100, DiskBytes: 7}) {
+		t.Fatalf("apps and functions are containers, the database is the rest: %+v", slots[0])
+	}
+}

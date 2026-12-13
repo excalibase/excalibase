@@ -74,8 +74,10 @@ type Slot struct {
 	CPUMilli    int64
 	MemoryBytes int64
 	DiskBytes   int64
-	// Container is the part of the totals above that containers (apps, functions) reserve; the rest is databases.
+	// Container and Database are what each kind of service reserves, each the largest of its slot. A slot
+	// with neither (sampled before the split) is billed as all databases.
 	Container Amounts
+	Database  Amounts
 	Allowance Allowance
 }
 
@@ -105,17 +107,14 @@ type Usage struct {
 func SumOver(slots []Slot) Usage {
 	var used Usage
 	for _, slot := range slots {
-		database := Amounts{
-			CPUMilli:    max(0, slot.CPUMilli-slot.Container.CPUMilli),
-			MemoryBytes: max(0, slot.MemoryBytes-slot.Container.MemoryBytes),
-			DiskBytes:   max(0, slot.DiskBytes-slot.Container.DiskBytes),
-		}
+		slot = slot.split()
+		database := slot.Database
 		var spare Allowance
 		spare.CPUMilli, database.CPUMilli = allowed(database.CPUMilli, slot.Allowance.CPUMilli)
 		spare.MemoryBytes, database.MemoryBytes = allowed(database.MemoryBytes, slot.Allowance.MemoryBytes)
 		spare.DiskBytes, database.DiskBytes = allowed(database.DiskBytes, slot.Allowance.DiskBytes)
-		used.Database = used.Database.plus(database)
-		used.Container = used.Container.plus(Amounts{
+		used.Database = used.Database.Plus(database)
+		used.Container = used.Container.Plus(Amounts{
 			CPUMilli:    over(slot.Container.CPUMilli, spare.CPUMilli),
 			MemoryBytes: over(slot.Container.MemoryBytes, spare.MemoryBytes),
 			DiskBytes:   over(slot.Container.DiskBytes, spare.DiskBytes),
@@ -127,7 +126,16 @@ func SumOver(slots []Slot) Usage {
 	return used
 }
 
-func (a Amounts) plus(b Amounts) Amounts {
+// split gives a slot sampled before containers and databases were told apart all its totals as databases.
+func (s Slot) split() Slot {
+	if s.Container == (Amounts{}) && s.Database == (Amounts{}) {
+		s.Database = Amounts{CPUMilli: s.CPUMilli, MemoryBytes: s.MemoryBytes, DiskBytes: s.DiskBytes}
+	}
+	return s
+}
+
+// Plus adds two reservations.
+func (a Amounts) Plus(b Amounts) Amounts {
 	return Amounts{CPUMilli: a.CPUMilli + b.CPUMilli, MemoryBytes: a.MemoryBytes + b.MemoryBytes, DiskBytes: a.DiskBytes + b.DiskBytes}
 }
 
