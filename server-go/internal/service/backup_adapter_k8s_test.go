@@ -211,3 +211,25 @@ func TestK8sRestoreCertificateNamesTheRestoredProjectsPublicHost(t *testing.T) {
 		t.Errorf("serverAltDNSNames: got %v", names)
 	}
 }
+
+// The copy lives in its own namespace, and provisioning resolves the address from another one: without the namespace
+// the name does not resolve and every probe of the restored database failed.
+func TestK8sRestoreRegistersAddressesInTheCopysNamespace(t *testing.T) {
+	registrar := &fakeRegistrar{}
+	adapter := newRestoreReadyAdapter(t, k8s.NewMockClient(), registrar)
+
+	if _, err := adapter.Restore(context.Background(), sourceInstance(), domain.RestoreRequest{NewProjectName: "dst", TargetProjectID: "dst"}); err != nil {
+		t.Fatalf("Restore: %v", err)
+	}
+	if len(registrar.calls) == 0 {
+		t.Fatal("the copy was not registered")
+	}
+	row := registrar.calls[0]
+	names := domain.NewInfraNames("dst")
+	if want := names.PostgresService("rw") + ".org-dst.svc.cluster.local"; row.Host != want {
+		t.Errorf("Host = %q, want %q", row.Host, want)
+	}
+	if want := names.PostgresService("r") + ".org-dst.svc.cluster.local"; row.ReadOnlyHost != want {
+		t.Errorf("ReadOnlyHost = %q, want %q", row.ReadOnlyHost, want)
+	}
+}
