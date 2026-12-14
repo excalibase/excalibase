@@ -131,7 +131,7 @@ test.describe('Organizations', () => {
     await page.getByRole('button', { name: 'Invite Member' }).click();
     await expect(page.getByPlaceholder('user@example.com')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Invite', exact: true })).toBeVisible();
-    await expect(page.getByText('anyone else gets a one-time link')).toBeVisible();
+    await expect(page.getByText(/joins when they accept the invite/)).toBeVisible();
   });
 
   test('settings tab shows tier and danger zone', async ({ page }) => {

@@ -5,6 +5,7 @@ import { Building2, Plus, Crown, ChevronRight } from 'lucide-react';
 import { listMyOrgs, createOrg, type Org } from '../api/orgs';
 import { Button } from '../components/Button';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
+import { useOrgLifecycle } from '../hooks/useDeploymentMode';
 import { deriveOrgSlug, orgSlugError, ORG_SLUG_MAX, ORG_SLUG_RULE } from '../utils/orgSlug';
 
 const TIER_COLORS: Record<string, string> = {
@@ -26,6 +27,8 @@ export function OrgsPage() {
   const [loading, setLoading] = useState(true);
   const wantsCreate = searchParams.get('new') === '1';
   const [showCreate, setShowCreate] = useState(wantsCreate);
+  // A self-hosted install has the one organization it was set up with; its server refuses a second with 405.
+  const { offered: canCreate } = useOrgLifecycle();
   const [newName, setNewName] = useState('');
   const [newSlug, setNewSlug] = useState('');
   // Once the slug is typed by hand, a name change no longer replaces it.
@@ -95,12 +98,20 @@ export function OrgsPage() {
           <h1 className="text-2xl font-bold text-text-primary">Organizations</h1>
           <p className="text-sm text-text-secondary mt-1">Manage your organizations and projects</p>
         </div>
-        <Button onClick={() => setShowCreate(true)} className="flex items-center gap-2">
-          <Plus className="w-4 h-4" /> New Organization
-        </Button>
+        {canCreate && (
+          <Button onClick={() => setShowCreate(true)} className="flex items-center gap-2">
+            <Plus className="w-4 h-4" /> New Organization
+          </Button>
+        )}
       </div>
 
-      {showCreate && (
+      {!canCreate && (
+        <p data-testid="orgs-single-org" className="mb-6 text-sm text-text-secondary">
+          This install has one organization. To join it, ask its admin for an invite.
+        </p>
+      )}
+
+      {canCreate && showCreate && (
         <form onSubmit={handleCreate} className="mb-6 p-4 bg-surface-card border border-border-primary rounded-lg space-y-3">
           <h3 className="font-semibold text-text-primary">Create Organization</h3>
           {createError && (

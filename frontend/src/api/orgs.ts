@@ -84,8 +84,8 @@ export async function listOrgMembers(orgId: string): Promise<OrgMember[]> {
   return data;
 }
 
-// An existing account is added at once ("invited"); an address with no
-// account gets a one-time link ("pending") that only the inviter sees.
+// The server files a pending invite whether or not the address has an account (it never looks one up): the answer
+// carries a one-time link that only the inviter sees, and the person joins by accepting it.
 export interface InviteResult {
   status: 'invited' | 'pending';
   inviteLink?: string;

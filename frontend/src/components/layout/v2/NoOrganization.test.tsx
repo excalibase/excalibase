@@ -12,6 +12,13 @@ function Where() {
   return <p data-testid="where">{useLocation().pathname}</p>;
 }
 
+// The install's config: a cloud install lets people create organizations, a self-hosted one does not.
+function serveConfig(deploymentMode: 'cloud' | 'selfhosted') {
+  vi.mocked(api.get).mockImplementation((url: string) => (url === '/config'
+    ? Promise.resolve({ data: { deploymentMode } } as never)
+    : Promise.reject(new Error(`unexpected GET ${url}`))));
+}
+
 function renderPage() {
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
@@ -48,11 +55,23 @@ describe('inviteToken', () => {
 });
 
 describe('NoOrganization', () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    serveConfig('cloud');
+  });
 
-  test('offers to create an organization', () => {
+  test('offers to create an organization', async () => {
     renderPage();
-    expect(screen.getByRole('link', { name: /create an organization/i })).toHaveAttribute('href', '/orgs?new=1');
+    expect(await screen.findByRole('link', { name: /create an organization/i })).toHaveAttribute('href', '/orgs?new=1');
+  });
+
+  // A self-hosted install has one organization and refuses a second (405): a new sign-up is told to ask for an invite.
+  test('on a self-hosted install it asks for an invite and offers no create button', async () => {
+    serveConfig('selfhosted');
+    renderPage();
+    expect(await screen.findByRole('heading', { name: /ask your admin for an invite/i })).toBeInTheDocument();
+    expect(screen.getByLabelText(/invite link or code/i)).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /create an organization/i })).not.toBeInTheDocument();
   });
 
   test('accepting needs a code', () => {

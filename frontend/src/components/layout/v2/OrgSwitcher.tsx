@@ -3,6 +3,7 @@ import { Check, ChevronDown, Plus } from 'lucide-react';
 import { useCurrentOrg, planLabel } from '../../../hooks/useMemberOrgs';
 import { useOrgSelection } from '../../../stores/org-selection';
 import { usePopup } from './TopBar';
+import { useOrgLifecycle } from '../../../hooks/useDeploymentMode';
 
 const BUTTON = 'inline-flex items-center gap-1.5 rounded-lg border border-border-primary bg-bg-secondary px-3 min-h-9 text-sm text-text-primary';
 
@@ -13,10 +14,15 @@ export function OrgSwitcher() {
   const { org, orgs, isLoading, error } = useCurrentOrg();
   const select = useOrgSelection((s) => s.select);
   const { open, setOpen, ref } = usePopup();
+  const lifecycle = useOrgLifecycle();
 
   if (isLoading) return <output className={BUTTON}>Loading organization</output>;
   if (error) return <span className={BUTTON} role="alert">Organization unavailable</span>;
-  if (!org) return <Link to="/orgs?new=1" className={BUTTON}>No organization · Create one</Link>;
+  if (!org) {
+    return lifecycle.offered
+      ? <Link to="/orgs?new=1" className={BUTTON}>No organization · Create one</Link>
+      : <output className={BUTTON}>No organization · ask your admin for an invite</output>;
+  }
 
   return (
     <div ref={ref} className="relative">
@@ -41,7 +47,7 @@ export function OrgSwitcher() {
         </ul>
         <div className="mt-1 border-t border-border-primary pt-1">
           <Link to="/orgs" onClick={() => setOpen(false)} className={MENU_LINK}>All organizations</Link>
-          <Link to="/orgs?new=1" onClick={() => setOpen(false)} className={MENU_LINK}><Plus className="w-4 h-4" aria-hidden="true" /> Create organization</Link>
+          {lifecycle.offered && <Link to="/orgs?new=1" onClick={() => setOpen(false)} className={MENU_LINK}><Plus className="w-4 h-4" aria-hidden="true" /> Create organization</Link>}
         </div>
         </div>
       )}

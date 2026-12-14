@@ -9,7 +9,7 @@ import { InviteLinkNotice } from '../components/InviteLinkNotice';
 import { HeldBackupsSection } from '../components/HeldBackupsSection';
 import { useAuthStore } from '../stores/auth-store';
 import { useOrgAccess } from '../hooks/useOrgAccess';
-import { useFeatureEnabled, useStudioV2 } from '../hooks/useDeploymentMode';
+import { useFeatureEnabled, useOrgLifecycle, useStudioV2 } from '../hooks/useDeploymentMode';
 import { AccessTab } from '../components/iam/AccessTab';
 import { MemberPolicies } from '../components/iam/MemberPolicies';
 
@@ -26,6 +26,10 @@ const ROLE_COLORS: Record<string, string> = {
   developer: 'bg-blue-500/20 text-blue-400',
   viewer: 'bg-gray-500/20 text-gray-400',
 };
+
+// Nobody joins an organization without accepting with their own verified address, so an invite is never an add: the
+// server answers the same whether or not the address has an account.
+const INVITE_HELP = 'The person joins when they accept the invite with their own verified address. They get an e-mail with a link to create an account or sign in; you also get the link, to send yourself.';
 
 export function OrgDetailPage() {
   const { orgId } = useParams<{ orgId: string }>();
@@ -63,6 +67,7 @@ export function OrgDetailPage() {
 
   // The server's own answers, so a policy that widens or narrows a role is honoured.
   const { can } = useOrgAccess(orgId);
+  const orgLifecycle = useOrgLifecycle();
   const canInvite = can('iam:InviteMember');
 
   useEffect(() => {
@@ -282,7 +287,7 @@ export function OrgDetailPage() {
                 </select>
                 <Button onClick={handleInvite} disabled={!inviteEmail.trim()}>Invite</Button>
               </div>
-              <p className="text-xs text-text-tertiary">An existing account is added at once; anyone else gets a one-time link to send them</p>
+              <p className="text-xs text-text-tertiary">{INVITE_HELP}</p>
             </div>
           )}
 
@@ -405,7 +410,7 @@ export function OrgDetailPage() {
 
           <HeldBackupsSection orgId={org.id} />
 
-          {can('org:Delete') && <div className="p-4 bg-red-500/5 border border-red-500/20 rounded-lg">
+          {can('org:Delete') && orgLifecycle.offered && <div className="p-4 bg-red-500/5 border border-red-500/20 rounded-lg">
             <h3 className="font-semibold text-red-400 mb-2">Danger Zone</h3>
             <p className="text-sm text-text-secondary mb-3">
               Deleting this organization will remove all associated data. This action cannot be undone.

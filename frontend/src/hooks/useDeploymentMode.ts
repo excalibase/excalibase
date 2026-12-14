@@ -152,6 +152,14 @@ export function useSingleHost(): boolean {
   return data?.singleHost === true;
 }
 
+// Whether people may create and delete organizations here: a cloud install only. A self-hosted one has the one
+// organization it was set up with, and its server refuses both with 405 (the server's own IsCloud), so Studio offers
+// neither. Not offered until the config says so.
+export function useOrgLifecycle(): { offered: boolean; isLoading: boolean } {
+  const { data, isLoading } = useStudioConfig();
+  return { offered: data?.deploymentMode === 'cloud', isLoading };
+}
+
 export function useDeploymentMode(): DeploymentMode {
   const { data } = useStudioConfig();
   return data?.deploymentMode ?? 'selfhosted';
