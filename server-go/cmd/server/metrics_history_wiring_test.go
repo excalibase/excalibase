@@ -148,21 +148,34 @@ func TestWiringReturnsAStopThatEndsTheSampler(t *testing.T) {
 	table := &tablePlatformStore{}
 	metrics := service.NewMetricsService(fakestore.NewInstances(), k8s.NewMockClient(), t.TempDir())
 	alerts := service.NewAlertingService(t.TempDir())
-	before := runtime.NumGoroutine()
+	before := samplerGoroutines()
 
 	stop := wireMetricsHistory(config.AppConfig{}, table, k8s.NewMockClient(), metrics, alerts, nil, nil)
 
-	running := runtime.NumGoroutine()
+	running := samplerGoroutines()
 	if running <= before {
-		t.Fatalf("no sampler started: %d goroutines before, %d after", before, running)
+		t.Fatalf("no sampler started: %d sampler goroutines before, %d after", before, running)
 	}
 	stop()
 	deadline := time.Now().Add(5 * time.Second)
-	for runtime.NumGoroutine() >= running && time.Now().Before(deadline) {
+	for samplerGoroutines() >= running && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}
-	if got := runtime.NumGoroutine(); got >= running {
-		t.Fatalf("the sampler still runs after stop: %d goroutines, %d with it", got, running)
+	if got := samplerGoroutines(); got >= running {
+		t.Fatalf("the sampler still runs after stop: %d sampler goroutines, %d with it", got, running)
+	}
+}
+
+// samplerGoroutines counts only the sampler loops: the whole process count moved with goroutines other tests left
+// behind, and the check failed at random.
+func samplerGoroutines() int {
+	buf := make([]byte, 1<<20)
+	for {
+		n := runtime.Stack(buf, true)
+		if n < len(buf) {
+			return strings.Count(string(buf[:n]), "(*MetricsService).StartSampler.func1(")
+		}
+		buf = make([]byte, 2*len(buf))
 	}
 }
 
