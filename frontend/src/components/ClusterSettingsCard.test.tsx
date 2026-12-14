@@ -48,6 +48,21 @@ function renderCard(instance: DatabaseInstance, current = settings) {
 describe('ClusterSettingsCard', () => {
   beforeEach(() => vi.clearAllMocks());
 
+  // Disk, plan and Postgres settings are changed on Kubernetes only; a single host refuses the read with a 400.
+  test('a single-host project shows no card and never asks the cluster', async () => {
+    const mounted = renderCard(project({ deploymentMode: 'docker' }));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(mounted.queryByTestId('cluster-settings-card')).toBeNull();
+    expect(api.get).not.toHaveBeenCalled();
+  });
+
+  // The control of the test above: the same card of a cluster project reads its settings.
+  test('a cluster project reads its settings', async () => {
+    renderCard(project({ deploymentMode: 'k8s' }));
+    await screen.findByTestId('cluster-settings-card');
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/provision/p-1/cluster'));
+  });
+
   test('shows the disk against the plan and the size the cluster runs', async () => {
     renderCard(project());
     const card = await screen.findByTestId('cluster-settings-card');

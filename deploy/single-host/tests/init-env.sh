@@ -26,6 +26,9 @@ done
 [ "$(for key in POSTGRES_PASSWORD SETUP_TOKEN TRIAGE_OWNER_REF_KEY OBJECTSTORE_ROOT_SECRET OBJECTSTORE_BACKUPS_SECRET OBJECTSTORE_FILES_SECRET; do value $key; done | sort -u | wc -l)" = 6 ] \
   || fail "two secrets are equal"
 [ "$(value FILES_PUBLIC_URL)" = https://files.example.com ] || fail "file links are not served at files.<domain>"
+# A public bucket's links go through the platform's public origin, which checks the bucket is public; the bundled
+# store alone answers 403 to an unsigned read.
+[ "$(value STORAGE_PUBLIC_URL)" = https://api.example.com/storage/v1/public-origin ] || fail "public file links are not served by the public origin: $(value STORAGE_PUBLIC_URL)"
 ! grep -q '^VAULT_UNSEAL_PROVIDER' "$WORK/.env" || fail "manual unseal chosen without --manual-unseal"
 sh "$DIR/../init.sh" --env-file "$WORK/manual.env" --domain example.com --admin-email me@example.com \
   --engine docker --engine-socket "$WORK/docker.sock" --engine-socket-gid 998 --manual-unseal >/dev/null
@@ -185,6 +188,7 @@ pm() { sed -n "s/^$1=//p" "$WORK/pm.env"; }
 [ "$(pm EDGE_HTTP_PORT):$(pm EDGE_HTTPS_PORT)" = 8080:8443 ] || fail "rootless edge not moved above the privileged ports"
 ! grep -q '^COMPOSE_PROFILES' "$WORK/pm.env" || fail "rootless Podman runs a host firewall it cannot set"
 [ "$(pm FILES_PUBLIC_URL)" = https://files.localhost:8443 ] || fail "file links do not carry the moved edge port"
+[ "$(pm STORAGE_PUBLIC_URL)" = https://api.localhost:8443/storage/v1/public-origin ] || fail "public file links do not carry the moved edge port"
 if host sh "$DIR/../init.sh" --env-file "$WORK/pm2.env" --domain example.com --admin-email me@example.com \
   --engine podman --engine-socket "$WORK/podman.sock" >"$WORK/out" 2>&1; then
   fail "public domain accepted with ports 80/443 out of reach"
@@ -394,6 +398,13 @@ sh "$DIR/../init.sh" --env-file "$WORK/s3/.env" --domain example.com --admin-ema
 grep -q '^FEATURE_S3=true$' "$WORK/s3/.env" || fail "--s3 did not turn the flag on"
 grep -Eq '^COMPOSE_PROFILES=(.*,)?s3(,.*)?$' "$WORK/s3/.env" || fail "--s3 did not select the s3 profile"
 grep -q 'reverse_proxy s3gateway:8333' "$WORK/s3/edge/s3.d/s3.caddy" || fail "--s3 wrote no edge site for the gateway"
+# The edge runs with every capability dropped, as another user than the one running init.sh: umask 077 left the file
+# 0600 and the directory 0700, and the edge crash-looped unable to read its config.
+[ "$(stat -c %a "$WORK/s3/edge/s3.d/s3.caddy")" = 644 ] || fail "s3.caddy is not readable by the edge: $(stat -c %a "$WORK/s3/edge/s3.d/s3.caddy")"
+[ "$(stat -c %a "$WORK/s3/edge/s3.d")" = 755 ] || fail "edge/s3.d is not traversable by the edge: $(stat -c %a "$WORK/s3/edge/s3.d")"
+# Studio shows S3 clients this address; blank, the key page showed an empty --endpoint-url.
+grep -qx 'S3_PUBLIC_URL=https://s3.example.com' "$WORK/s3/.env" || fail "--s3 did not tell the control plane where the gateway is: $(grep S3_ "$WORK/s3/.env")"
+! grep -q '^S3_PUBLIC_URL' "$WORK/.env" || fail "S3_PUBLIC_URL is set without --s3"
 rm -f "$WORK/s3/.env"
 sh "$DIR/../init.sh" --env-file "$WORK/s3/.env" --domain example.com --admin-email me@example.com \
   --engine docker --engine-socket "$WORK/docker.sock" --engine-socket-gid 998 >/dev/null 2>&1
