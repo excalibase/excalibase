@@ -13,6 +13,7 @@ const SETTINGS_PATH = '/projects/proj-1/auth-settings';
 function serve(settings: { siteUrl: string; requireEmailVerification: boolean }, apps: Array<{ url?: string }> = []) {
   vi.mocked(api.get).mockImplementation(async (path: string) => {
     if (path === SETTINGS_PATH) return { data: settings };
+    if (path === '/config') return { data: { deploymentMode: 'selfhosted', appHosting: true } };
     return { data: apps };
   });
 }

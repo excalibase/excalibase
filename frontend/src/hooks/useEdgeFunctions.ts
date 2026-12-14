@@ -11,14 +11,14 @@ function baseUrl(projectId: string) {
   return `/projects/${projectId}/functions`;
 }
 
-export function useEdgeFunctions(projectId: string) {
+export function useEdgeFunctions(projectId: string, enabled = true) {
   return useQuery({
     queryKey: ['edge-functions', projectId],
     queryFn: async () => {
       const res = await api.get<EdgeFunction[]>(baseUrl(projectId));
       return res.data;
     },
-    enabled: !!projectId,
+    enabled: enabled && !!projectId,
   });
 }
 

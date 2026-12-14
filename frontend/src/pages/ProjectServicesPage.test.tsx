@@ -190,6 +190,26 @@ describe('ProjectServicesPage', () => {
     expect(within(screen.getByRole('menu')).queryByRole('menuitem', { name: /Function/ })).not.toBeInTheDocument();
   });
 
+  // The install says in its config that it hosts no apps and runs no functions: neither list is asked for, so a
+  // route it does not mount (404) or refuses (503) cannot show up as "some services could not be loaded".
+  test('an install that hosts no apps and runs no functions asks for neither and shows no error', async () => {
+    vi.mocked(api.get).mockImplementation(async (url: string) => {
+      if (url === '/config') return { data: { deploymentMode: 'selfhosted', appHosting: false, functions: false, sites: false, features: { studio_v2: true } } };
+      if (url === '/provision/p1') return { data: project() };
+      if (url === '/orgs') return { data: [{ id: 'org-1', name: 'Acme', role: 'owner' }] };
+      if (url === '/tiers') return { data: [{ tier: 'FREE', cpu: '1', memory: '2Gi' }] };
+      if (url.endsWith('/storage/buckets')) return { data: [{ name: 'files' }] };
+      throw Object.assign(new Error('Request failed with status code 404'), { response: { status: 404 } });
+    });
+    renderAt('/project/p1');
+    // The project and its bucket are in once the page shows the bucket.
+    expect(await screen.findByRole('link', { name: /files/ })).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    const asked = vi.mocked(api.get).mock.calls.map(([url]) => String(url));
+    expect(asked.some((url) => url.includes('/apps/'))).toBe(false);
+    expect(asked.some((url) => url.endsWith('/functions'))).toBe(false);
+  });
+
   test('a functions list that failed is reported, not read as none', async () => {
     stub({ apps: [app], deploys: [deploy('succeeded')], functionsError: true });
     renderAt('/project/p1');
