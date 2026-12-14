@@ -35,6 +35,12 @@ function gibibytes(size: string): number {
 // organization's plan and tune the allowlisted Postgres settings (EXC-492).
 // Every change shows what the control plane answered, or why it refused.
 export function ClusterSettingsCard({ project }: ClusterSettingsCardProps) {
+  // A single host changes none of these: the control plane refuses the read, so the card is not offered.
+  if (project.deploymentMode === 'docker') return null;
+  return <ClusterSettingsPanel project={project} />;
+}
+
+function ClusterSettingsPanel({ project }: ClusterSettingsCardProps) {
   const active = project.status === 'ACTIVE';
   const settings = useClusterSettings(project.projectId, active);
 

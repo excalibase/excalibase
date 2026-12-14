@@ -387,7 +387,7 @@ func runServer(cfg config.AppConfig) {
 		deps.provHandler.SetPauseService(pauseSvc)
 		deps.provHandler.SetInstanceStore(store)
 		// DELETE stops a project with the same pause before its grace period.
-		provSvc.SetDeletionPauser(pauseSvc)
+		wireDeletionPause(provSvc, pauseSvc)
 	}
 	replicas := startReplicaWatch(cfg.ProvisioningReplicas, sqlStore)
 	defer startStoppedProjectSweep(cfg, replicas.many, store, projectDB, deps.schemaHandler)()
@@ -817,7 +817,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	startHostMySQLBackups(hostMySQLBackups, store, leaderLock(sqlStore, hostMySQLBackupLockID))
 	startMySQLBinlogShipping(cfg.Features(), leaderLock(sqlStore, mysqlBinlogShipLockID), mysqlBackups, hostMySQLBackups, store)
 	startMySQLBackupWaitSweep(leaderLock(sqlStore, mysqlBackupWaitLockID), provSvc.MySQLProvisioner(), store)
-	perfSvc := service.NewPerformanceService(store, k8sClient)
+	perfSvc := service.NewPerformanceService(store, k8sClient).WithDocker(a.dockerClient)
 	auditSvc := service.NewAuditService(store, k8sClient, provSvc)
 	// Snapshot exports stay Kubernetes-only: no engine for the connector.
 	snapshotSvc := buildSnapshotService(cfg, lifecycleLockOf(sqlStore), store, k8sClient, buildDocumentConnector(k8sClient, nil, vc, store))

@@ -523,7 +523,9 @@ s3_env=
 mkdir -p "$(dirname "$env_file")/edge/s3.d"
 if [ -n "$s3_endpoint" ]; then
   profiles=${profiles:+$profiles,}s3
-  s3_env="FEATURE_S3=true"
+  # The address Studio shows S3 clients (the key page's endpoint and --endpoint-url).
+  s3_env="FEATURE_S3=true
+S3_PUBLIC_URL=https://s3.$domain${edge_ports:+:8443}"
   cat >"$(dirname "$env_file")/edge/s3.d/s3.caddy" <<'CADDY'
 s3.{$EXCALIBASE_DOMAIN} {
 	import tls_mode

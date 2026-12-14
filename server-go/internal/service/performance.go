@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -14,6 +15,21 @@ import (
 type PerformanceService struct {
 	store     storage.InstanceStore
 	k8sClient k8s.KubeClient
+	docker    containerExecer
+}
+
+// ErrPerformanceUnavailable is a read for which this install has no way into the project's database.
+var ErrPerformanceUnavailable = errors.New("performance statistics are not available: no database runtime is configured")
+
+// containerExecer runs a command in a single host's database container.
+type containerExecer interface {
+	ExecInContainerStdin(ctx context.Context, containerID string, cmd []string, stdin string) (string, error)
+}
+
+// WithDocker gives a single host's projects their way in: the database's own container.
+func (s *PerformanceService) WithDocker(docker containerExecer) *PerformanceService {
+	s.docker = docker
+	return s
 }
 
 func NewPerformanceService(store storage.InstanceStore, client k8s.KubeClient) *PerformanceService {
@@ -130,6 +146,18 @@ func (s *PerformanceService) projectStatements(ctx context.Context, inst *domain
 // readStatements reads on the current primary: the read creates a temporary
 // function, which a standby refuses.
 func (s *PerformanceService) readStatements(ctx context.Context, inst *domain.DatabaseInstance, limit int) (*statementReport, error) {
+	if inst.DeploymentMode == domain.ModeDocker {
+		if s.docker == nil {
+			return nil, ErrPerformanceUnavailable
+		}
+		exec := func(ctx context.Context, cmd []string, stdin string) (string, error) {
+			return s.docker.ExecInContainerStdin(ctx, inst.Namespace, cmd, stdin)
+		}
+		return readPostgresStatements(ctx, exec, inst, sortByTotal, limit)
+	}
+	if s.k8sClient == nil {
+		return nil, ErrPerformanceUnavailable
+	}
 	primary, err := clusterPrimary(ctx, s.k8sClient, inst)
 	if err != nil {
 		return nil, err
@@ -156,9 +184,17 @@ func (s *PerformanceService) GetWaitEvents(ctx context.Context, projectID string
 }
 
 func (s *PerformanceService) execSQL(ctx context.Context, inst *domain.DatabaseInstance, sql string) (string, error) {
-	pod := inst.Infra.PostgresPrimaryPod()
-	return s.k8sClient.ExecInPod(ctx, inst.Namespace, pod, "postgres",
-		[]string{"psql", "-U", "postgres", "-t", "-A", "-c", sql})
+	cmd := []string{"psql", "-U", "postgres", "-t", "-A", "-c", sql}
+	if inst.DeploymentMode == domain.ModeDocker {
+		if s.docker == nil {
+			return "", ErrPerformanceUnavailable
+		}
+		return s.docker.ExecInContainerStdin(ctx, inst.Namespace, cmd, "")
+	}
+	if s.k8sClient == nil {
+		return "", ErrPerformanceUnavailable
+	}
+	return s.k8sClient.ExecInPod(ctx, inst.Namespace, inst.Infra.PostgresPrimaryPod(), "postgres", cmd)
 }
 
 func extractFirstLine(s string) string {

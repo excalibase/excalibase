@@ -454,6 +454,8 @@ services:
       FEATURE_HELDBACKUPWRITER: ${FEATURE_HELDBACKUPWRITER:-false}
       # Switches the server reads that this file once left out, so a single host sets them like a cluster does.
       FEATURE_S3: ${FEATURE_S3:-false}
+      # What Studio tells S3 clients to connect to (https://s3.<domain>, written by init.sh --s3).
+      S3_PUBLIC_URL: ${S3_PUBLIC_URL:-}
       FEATURE_APPIMAGEPIN: ${FEATURE_APPIMAGEPIN:-false}
       FEATURE_SUSPENSIONEMAILS: ${FEATURE_SUSPENSIONEMAILS:-false}
       # Retrying a failed project's database build (EXC-762); off until chosen.

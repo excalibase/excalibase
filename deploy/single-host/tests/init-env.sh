@@ -402,6 +402,9 @@ grep -q 'reverse_proxy s3gateway:8333' "$WORK/s3/edge/s3.d/s3.caddy" || fail "--
 # 0600 and the directory 0700, and the edge crash-looped unable to read its config.
 [ "$(stat -c %a "$WORK/s3/edge/s3.d/s3.caddy")" = 644 ] || fail "s3.caddy is not readable by the edge: $(stat -c %a "$WORK/s3/edge/s3.d/s3.caddy")"
 [ "$(stat -c %a "$WORK/s3/edge/s3.d")" = 755 ] || fail "edge/s3.d is not traversable by the edge: $(stat -c %a "$WORK/s3/edge/s3.d")"
+# Studio shows S3 clients this address; blank, the key page showed an empty --endpoint-url.
+grep -qx 'S3_PUBLIC_URL=https://s3.example.com' "$WORK/s3/.env" || fail "--s3 did not tell the control plane where the gateway is: $(grep S3_ "$WORK/s3/.env")"
+! grep -q '^S3_PUBLIC_URL' "$WORK/.env" || fail "S3_PUBLIC_URL is set without --s3"
 rm -f "$WORK/s3/.env"
 sh "$DIR/../init.sh" --env-file "$WORK/s3/.env" --domain example.com --admin-email me@example.com \
   --engine docker --engine-socket "$WORK/docker.sock" --engine-socket-gid 998 >/dev/null 2>&1
