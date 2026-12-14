@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 
@@ -26,7 +27,7 @@ func (h *PerformanceHandler) GetSummary(w http.ResponseWriter, r *http.Request) 
 	projectID := chi.URLParam(r, "projectId")
 	summary, err := h.svc.GetSummary(r.Context(), projectID)
 	if err != nil {
-		httpError(w, safeError(err), http.StatusInternalServerError)
+		performanceError(w, err)
 		return
 	}
 	writeJSON(w, summary)
@@ -42,7 +43,7 @@ func (h *PerformanceHandler) GetTopQueries(w http.ResponseWriter, r *http.Reques
 	}
 	queries, err := h.svc.GetTopQueries(r.Context(), projectID, limit)
 	if err != nil {
-		httpError(w, safeError(err), http.StatusInternalServerError)
+		performanceError(w, err)
 		return
 	}
 	writeJSON(w, queries)
@@ -52,8 +53,17 @@ func (h *PerformanceHandler) GetWaitEvents(w http.ResponseWriter, r *http.Reques
 	projectID := chi.URLParam(r, "projectId")
 	events, err := h.svc.GetWaitEvents(r.Context(), projectID)
 	if err != nil {
-		httpError(w, safeError(err), http.StatusInternalServerError)
+		performanceError(w, err)
 		return
 	}
 	writeJSON(w, events)
+}
+
+// performanceError answers an install with no way into the database as not implemented, anything else as a server error.
+func performanceError(w http.ResponseWriter, err error) {
+	if errors.Is(err, service.ErrPerformanceUnavailable) {
+		httpError(w, safeError(err), http.StatusNotImplemented)
+		return
+	}
+	httpError(w, safeError(err), http.StatusInternalServerError)
 }
