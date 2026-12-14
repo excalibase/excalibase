@@ -141,6 +141,12 @@ export function useServerlessOffered(): boolean {
   return data?.serverless === true;
 }
 
+// The same, with whether the answer is in: a read an install does not offer must wait for it, not guess.
+export function useSingleHostState(): { singleHost: boolean; isLoading: boolean } {
+  const { data, isLoading } = useStudioConfig();
+  return { singleHost: data?.singleHost === true, isLoading };
+}
+
 export function useSingleHost(): boolean {
   const { data } = useStudioConfig();
   return data?.singleHost === true;

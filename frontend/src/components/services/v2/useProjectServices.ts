@@ -1,4 +1,4 @@
-import { useAppHostingEnabled, useSitesEnabled } from '../../../hooks/useDeploymentMode';
+import { useAppHostingEnabled, useFunctionsOffered, useSitesEnabled } from '../../../hooks/useDeploymentMode';
 import { useInstance } from '../../../hooks/useProvisioning';
 import { useApps, type App } from '../../../api/apps';
 import { useSites, type Site } from '../../../api/sites';
@@ -39,10 +39,12 @@ export function useProjectServices(projectId: string): ProjectServices {
   const apps = useApps(projectId, appHosting);
   const sites = useSites(sitesOn ? projectId : '');
   const buckets = useBuckets(projectId);
-  const functions = useEdgeFunctions(projectId);
+  // An install with no function runtime says so in its config: its list is not asked for, so it cannot fail.
+  const runtime = useFunctionsOffered();
+  const functions = useEdgeFunctions(projectId, runtime.offered && !runtime.isLoading);
   const project = instance.data;
   const storageOffered = !isNotOffered(buckets.error);
-  const functionsOffered = !functions.isLoading && !isNotOffered(functions.error);
+  const functionsOffered = runtime.offered && !runtime.isLoading && !functions.isLoading && !isNotOffered(functions.error);
 
   return {
     project,

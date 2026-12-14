@@ -479,6 +479,8 @@ OBJECTSTORE_ROOT_SECRET=$(secret)
 OBJECTSTORE_BACKUPS_SECRET=$(secret)
 OBJECTSTORE_FILES_SECRET=$(secret)
 FILES_PUBLIC_URL=https://files.$domain${edge_ports:+:8443}
+# Links to a public bucket's files: the platform's public origin answers only for public buckets.
+STORAGE_PUBLIC_URL=https://api.$domain${edge_ports:+:8443}/storage/v1/public-origin
 ENGINE_SOCKET=$engine_socket
 ENGINE_SOCKET_UID=$engine_socket_uid
 ENGINE_SOCKET_GID=$engine_socket_gid
@@ -521,7 +523,9 @@ s3_env=
 mkdir -p "$(dirname "$env_file")/edge/s3.d"
 if [ -n "$s3_endpoint" ]; then
   profiles=${profiles:+$profiles,}s3
-  s3_env="FEATURE_S3=true"
+  # The address Studio shows S3 clients (the key page's endpoint and --endpoint-url).
+  s3_env="FEATURE_S3=true
+S3_PUBLIC_URL=https://s3.$domain${edge_ports:+:8443}"
   cat >"$(dirname "$env_file")/edge/s3.d/s3.caddy" <<'CADDY'
 s3.{$EXCALIBASE_DOMAIN} {
 	import tls_mode
@@ -534,6 +538,9 @@ s3.{$EXCALIBASE_DOMAIN} {
 	}
 }
 CADDY
+  # Site config holds no secret; the edge runs as another user with no capabilities, and umask 077 would shut it out.
+  chmod 755 "$(dirname "$env_file")/edge/s3.d"
+  chmod 644 "$(dirname "$env_file")/edge/s3.d/s3.caddy"
 else
   rm -f "$(dirname "$env_file")/edge/s3.d/s3.caddy"
 fi

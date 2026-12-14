@@ -1,6 +1,7 @@
 import { Navigate } from 'react-router-dom';
 import { useAuthStore } from '../stores/auth-store';
 import { useClusterCapacity } from '../hooks/useAdmin';
+import { useSingleHostState } from '../hooks/useDeploymentMode';
 import { AdminConsoleV2 } from '../components/admin/v2/AdminConsoleV2';
 import { TierConfigTable } from '../components/TierConfigTable';
 import { StorageBudgetCard } from '../components/StorageBudgetCard';
@@ -41,7 +42,14 @@ function AdminPageBody({ canMutate }: { readonly canMutate: boolean }) {
   );
 }
 
+// Cluster capacity is a Kubernetes read: a single host answers it 501, so it is neither asked for nor shown there.
 function CapacityWidget() {
+  const { singleHost, isLoading: installLoading } = useSingleHostState();
+  if (installLoading || singleHost) return null;
+  return <ClusterCapacityCard />;
+}
+
+function ClusterCapacityCard() {
   const { data: cap, isLoading } = useClusterCapacity();
   if (isLoading || !cap) {
     return (

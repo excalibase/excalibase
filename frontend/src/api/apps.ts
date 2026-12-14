@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from './client';
 import type { TierType } from '../types';
 import { parseInstant } from '../utils/instant';
+import { useAppHostingEnabled } from '../hooks/useDeploymentMode';
 
 export type VarKind = 'literal' | 'reference' | 'secret';
 
@@ -521,12 +522,21 @@ export const resizeAppDisk = async (
   (await api.post<{ id: string; disk: AppDisk }>(`${appsBase(projectId)}/${appId}/disk`, { size }))
     .data;
 
-export const useApps = (projectId: string, enabled = true) =>
-  useQuery({
+const NO_APPS: App[] = [];
+
+// A project's apps. Where the install does not host apps its route answers 404; that is no apps, never a failure.
+// Every observer of the project's list goes through this gate: observers share one cache entry, so one that asked
+// anyway would leave its 404 as the error of all of them (a delete dialog, the services page).
+export const useApps = (projectId: string, enabled = true) => {
+  const hosting = useAppHostingEnabled();
+  const query = useQuery({
     queryKey: appsKey(projectId),
     queryFn: () => listApps(projectId),
-    enabled: enabled && !!projectId,
+    enabled: enabled && hosting.enabled && !!projectId,
   });
+  if (hosting.isLoading || hosting.enabled) return query;
+  return { ...query, data: NO_APPS, error: null, isError: false, isLoading: false, isPending: false, isSuccess: true } as typeof query;
+};
 
 export const useApp = (projectId: string, appId: string) =>
   useQuery({
