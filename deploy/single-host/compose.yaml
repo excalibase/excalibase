@@ -596,6 +596,8 @@ services:
       # provisioning's own calls reach the bundled store by its internal name;
       # links stay signed for STORAGE_ENDPOINT. Empty when .env names an outside bucket.
       STORAGE_INTERNAL_ENDPOINT: ${STORAGE_INTERNAL_ENDPOINT-http://objectstore:9000}
+      # Public buckets' links: served by the platform's public origin, which checks the bucket is public (the store itself answers 403 to an unsigned read).
+      STORAGE_PUBLIC_URL: ${STORAGE_PUBLIC_URL:-https://api.${EXCALIBASE_DOMAIN:?run ./init.sh first}/storage/v1/public-origin}
       STORAGE_BUCKET: ${STORAGE_BUCKET:-excalibase-storage}
       STORAGE_REGION: ${STORAGE_REGION:-us-east-1}
       # EXC-579: "manual" starts the vault sealed after every restart; the
