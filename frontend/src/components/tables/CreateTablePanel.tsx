@@ -188,7 +188,7 @@ export function CreateTablePanel({
                   c[i] = { ...c[i], name: e.target.value };
                   setNewCols(c);
                 }}
-                className="flex-1 px-2 py-1.5 rounded border border-border-primary bg-bg-primary text-text-primary text-xs"
+                className="min-w-0 flex-1 px-2 py-1.5 rounded border border-border-primary bg-bg-primary text-text-primary text-xs"
                 placeholder="e.g. email"
               />
               <input
@@ -198,7 +198,7 @@ export function CreateTablePanel({
                   c[i] = { ...c[i], type: e.target.value };
                   setNewCols(c);
                 }}
-                className="flex-1 px-2 py-1.5 rounded border border-border-primary bg-bg-primary text-text-primary text-xs"
+                className="min-w-0 flex-1 px-2 py-1.5 rounded border border-border-primary bg-bg-primary text-text-primary text-xs"
                 placeholder="e.g. text"
                 list="column-type-options"
                 aria-label="Column type"
@@ -226,7 +226,7 @@ export function CreateTablePanel({
         </div>
         {canGrantRead && (
           <fieldset className="space-y-2">
-            <legend className="text-sm font-medium text-text-secondary mb-1">API access</legend>
+            <legend className="text-sm font-semibold text-text-primary mb-1">API access</legend>
             {READ_OPTIONS.map(({ role, label }) => (
               <label key={role} className="flex items-center gap-2 text-sm text-text-primary">
                 <input
@@ -238,9 +238,10 @@ export function CreateTablePanel({
                 {label}
               </label>
             ))}
-            <p className="text-xs text-text-tertiary">
-              Unchecked, nobody can reach it through the API (except secret service keys) until you add permissions.
-              Checked, that role may read every row and column; set finer rules on the table's permissions page.
+            <p data-testid="api-access-note" className="text-xs text-text-secondary">
+              With nothing ticked, the API cannot read this table. Nobody can reach it through the API (except secret
+              service keys) until you add permissions. Ticked, that role may read every row and column; set finer
+              rules on the table's permissions page.
             </p>
           </fieldset>
         )}
