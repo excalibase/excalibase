@@ -9,16 +9,7 @@ enforces the policy. waker.ciliumPolicy must match the running CNI. Provisioning
 {{- end -}}
 {{- end -}}
 
-{{- /* "true" while FEATURE_BEHAVIOURREVIEW is on, else empty. */ -}}
+{{- /* "true" while FEATURE_BEHAVIOURREVIEW is on, else empty. The server reads only the exact value "true", so this does too. */ -}}
 {{- define "provisioning.behaviourReviewOn" -}}
 {{- if eq (toString (default "" .Values.env.FEATURE_BEHAVIOURREVIEW)) "true" -}}true{{- end -}}
-{{- end -}}
-
-{{- /* The Secret holding TRIAGE_OWNER_REF_KEY: the operator's, or the one this chart generates. */ -}}
-{{- define "provisioning.triageOwnerRefSecret" -}}
-{{- default (printf "%s-triage-owner-ref" .Release.Name) .Values.triageOwnerRef.existingSecret -}}
-{{- end -}}
-
-{{- define "provisioning.triageOwnerRefKey" -}}
-{{- if .Values.triageOwnerRef.existingSecret -}}{{ .Values.triageOwnerRef.existingSecretKey | default "key" }}{{- else -}}key{{- end -}}
 {{- end -}}

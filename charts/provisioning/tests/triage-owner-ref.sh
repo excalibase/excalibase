@@ -1,7 +1,8 @@
 #!/usr/bin/env sh
-# With FEATURE_BEHAVIOURREVIEW on, provisioning refuses to start without TRIAGE_OWNER_REF_KEY
-# (32 or more characters), so the chart must always supply it while the flag is on: the
-# operator's Secret when triageOwnerRef.existingSecret is set, else one the chart makes and keeps.
+# With FEATURE_BEHAVIOURREVIEW on, provisioning refuses to start without TRIAGE_OWNER_REF_KEY (32 or more
+# characters), so the chart refuses to render without triageOwnerRef.existingSecret while the flag is on, and
+# passes that Secret's key through. The chart never makes the key: a value drawn while rendering would change on
+# every render under helm template, Argo CD and Flux, and every stored owner reference would break with it.
 #
 #   sh charts/provisioning/tests/triage-owner-ref.sh
 set -eu
@@ -14,30 +15,33 @@ render() { # shellcheck disable=SC2068
   helm template t "$CHART" $BASE $@
 }
 fail() { echo "$1" >&2; exit 1; }
+count() { grep -c 'name: TRIAGE_OWNER_REF_KEY' || true; }
 
 # Flag off (the default): nothing is added.
-out=$(render)
-echo "$out" | grep -q TRIAGE_OWNER_REF_KEY && fail "TRIAGE_OWNER_REF_KEY set while the flag is off"
-echo "$out" | grep -q 't-triage-owner-ref' && fail "a key Secret was made while the flag is off"
+render | grep -q TRIAGE_OWNER_REF_KEY && fail "TRIAGE_OWNER_REF_KEY set while the flag is off"
 
-# Flag on, no Secret named: the env points at the chart's own Secret, which holds a long key.
-out=$(render $ON)
-echo "$out" | grep -A5 'name: TRIAGE_OWNER_REF_KEY' | grep -q 'name: t-triage-owner-ref' \
-  || fail "TRIAGE_OWNER_REF_KEY does not come from the chart's Secret"
-echo "$out" | grep -A5 'name: TRIAGE_OWNER_REF_KEY' | grep -q 'key: key' || fail "wrong key name"
-secret=$(echo "$out" | awk '/^kind: Secret/{s=1} s&&/triage-owner-ref/{f=1} f&&/^  key: /{print $2; exit}')
-length=$(printf '%s' "$secret" | base64 -d | wc -c)
-[ "$length" -ge 32 ] || fail "generated key is $length characters, want 32 or more"
-echo "$out" | grep -B2 -A6 'name: t-triage-owner-ref' | grep -q 'helm.sh/resource-policy: keep' \
-  || fail "the generated Secret is not kept when the release goes"
+# Flag on, no Secret named: the render stops and names the value to set.
+# shellcheck disable=SC2086
+if out=$(render $ON 2>&1); then fail "rendered with the flag on and no triageOwnerRef.existingSecret"; fi
+echo "$out" | grep -q 'triageOwnerRef.existingSecret' || fail "the refusal does not name triageOwnerRef.existingSecret: $out"
 
-# Flag on with the operator's Secret: that one is used and none is made.
+# Flag on with the operator's Secret: that Secret and key are the env, once.
 out=$(render $ON --set triageOwnerRef.existingSecret=mine --set triageOwnerRef.existingSecretKey=k)
 echo "$out" | grep -A5 'name: TRIAGE_OWNER_REF_KEY' | grep -q 'name: mine' || fail "the named Secret is not used"
 echo "$out" | grep -A5 'name: TRIAGE_OWNER_REF_KEY' | grep -q 'key: k$' || fail "the named key is not used"
-echo "$out" | grep -q 't-triage-owner-ref' && fail "a key Secret was made beside the operator's"
+[ "$(echo "$out" | count)" = 1 ] || fail "TRIAGE_OWNER_REF_KEY appears more than once"
+echo "$out" | grep -q 'kind: Secret' && fail "the chart renders a Secret"
 
-# Flag off with the operator's Secret (an install from before): still passed through.
+# Nothing in the render is drawn at random: two renders are the same.
+[ "$(render $ON --set triageOwnerRef.existingSecret=mine | sha256sum)" = "$(render $ON --set triageOwnerRef.existingSecret=mine | sha256sum)" ] \
+  || fail "two renders differ: something is drawn at random"
+
+# The operator's own env entry is kept and not doubled by the Secret's.
+out=$(render $ON --set triageOwnerRef.existingSecret=mine --set-string env.TRIAGE_OWNER_REF_KEY=from-env)
+[ "$(echo "$out" | count)" = 1 ] || fail "TRIAGE_OWNER_REF_KEY appears more than once beside the operator's env entry"
+render $ON --set-string env.TRIAGE_OWNER_REF_KEY=from-env >/dev/null || fail "an env entry should stand in for the Secret"
+
+# Flag off with a Secret named (an install from before): still passed through.
 out=$(render --set triageOwnerRef.existingSecret=mine)
 echo "$out" | grep -A5 'name: TRIAGE_OWNER_REF_KEY' | grep -q 'name: mine' || fail "an existing Secret is no longer passed with the flag off"
 
