@@ -5,10 +5,10 @@ import { shouldRetryStatus, statusRetryDelay } from '../api/statusRetry';
 interface VaultStatus {
   initialized: boolean;
   sealed: boolean;
-  threshold: number;
-  shares: number;
-  progress: number;
-  type: string;
+  threshold?: number;
+  shares?: number;
+  progress?: number;
+  type?: string;
   // How the vault is opened after a restart: awskms, manual or plaintext.
   unsealProvider?: string;
 }

@@ -59,7 +59,7 @@ func runVaultCLI(args []string, getenv func(string) string, out io.Writer, readS
 	client := &vaultCLIClient{baseURL: strings.TrimRight(*baseURL, "/"), http: &http.Client{Timeout: 30 * time.Second}}
 	switch args[0] {
 	case "status":
-		status, err := client.status()
+		status, err := client.status(strings.TrimSpace(getenv("EXCALIBASE_TOKEN")))
 		if err != nil {
 			return err
 		}
@@ -77,7 +77,7 @@ func printVaultStatus(out io.Writer, status vaultCLIStatus) {
 }
 
 func vaultCLIUnseal(client *vaultCLIClient, getenv func(string) string, out io.Writer, readSecret func(string) (string, error)) error {
-	status, err := client.status()
+	status, err := client.status("")
 	if err != nil {
 		return err
 	}
@@ -114,9 +114,17 @@ type vaultCLIClient struct {
 	http    *http.Client
 }
 
-func (c *vaultCLIClient) status() (vaultCLIStatus, error) {
+// status asks for the seal state; with a token the server also tells the unseal progress.
+func (c *vaultCLIClient) status(token string) (vaultCLIStatus, error) {
 	var status vaultCLIStatus
-	resp, err := c.http.Get(c.baseURL + "/api/vault/status")
+	req, err := http.NewRequest(http.MethodGet, c.baseURL+"/api/vault/status", nil)
+	if err != nil {
+		return status, err
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := c.http.Do(req)
 	if err != nil {
 		return status, fmt.Errorf("reach the server at %s: %w", c.baseURL, err)
 	}

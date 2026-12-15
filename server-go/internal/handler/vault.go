@@ -345,6 +345,11 @@ func (h *VaultHandler) Routes(r chi.Router) {
 
 func (h *VaultHandler) Status(w http.ResponseWriter, r *http.Request) {
 	s := h.v.Status()
+	// Before sign-in only the seal state is told: the first-run guard and the bootstrap read it.
+	if auth.GetUser(r.Context()) == nil {
+		writeJSON(w, map[string]interface{}{"initialized": s.Initialized, "sealed": s.Sealed})
+		return
+	}
 	writeJSON(w, map[string]interface{}{
 		"initialized": s.Initialized,
 		"sealed":      s.Sealed,

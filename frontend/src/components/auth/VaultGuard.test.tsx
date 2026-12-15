@@ -1,9 +1,10 @@
 import { describe, test, expect, beforeEach, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { VaultGuard } from './VaultGuard';
 import { api } from '../../api/client';
+import { useAuthStore } from '../../stores/auth-store';
 
 vi.mock('../../api/client', () => ({
   api: { get: vi.fn(), post: vi.fn() },
@@ -117,5 +118,29 @@ describe('VaultGuard', () => {
     renderWithRoutes(['/']);
     expect(await screen.findByTestId('home', {}, { timeout: 5000 })).toBeInTheDocument();
     expect(setupReads).toBe(3);
+  });
+
+  test('asks for the config and the vault status again once someone signs in', async () => {
+    mockGuardState({ initialized: true, sealed: false, hasAdmin: true });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={['/']}>
+          <Routes>
+            <Route element={<VaultGuard />}>
+              <Route path="/" element={<div data-testid="home">HOME</div>} />
+            </Route>
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await screen.findByTestId('home');
+    expect(invalidate).not.toHaveBeenCalled();
+    act(() => useAuthStore.getState().setAuth({ id: 'u1', email: 'a@b.test' } as never));
+    const keys = invalidate.mock.calls.map((c) => JSON.stringify(c[0]?.queryKey));
+    expect(keys).toContain('["config"]');
+    expect(keys).toContain('["vault","status"]');
+    act(() => useAuthStore.setState({ user: null, isAuthenticated: false }));
   });
 });

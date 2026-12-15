@@ -272,7 +272,7 @@ export function SetupPage() {
         <Header
           icon={<Lock className="w-5 h-5 text-purple-400" />}
           title="Unseal Vault"
-          subtitle={`${vaultStatus.progress} of ${vaultStatus.threshold} shares submitted`}
+          subtitle={vaultStatus.threshold ? `${vaultStatus.progress} of ${vaultStatus.threshold} shares submitted` : 'Sign in to submit unseal shares'}
         />
 
         <div className="mb-4 h-1.5 rounded-full bg-bg-secondary overflow-hidden">
@@ -280,7 +280,7 @@ export function SetupPage() {
             className="h-full bg-purple-500 transition-all"
             style={{
               width: `${
-                vaultStatus.threshold > 0 ? (vaultStatus.progress / vaultStatus.threshold) * 100 : 0
+                vaultStatus.threshold ? ((vaultStatus.progress ?? 0) / vaultStatus.threshold) * 100 : 0
               }%`,
             }}
           />
