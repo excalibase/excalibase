@@ -74,6 +74,9 @@ export function panelSearch(current: URLSearchParams, service: ServiceRef | null
   const next = new URLSearchParams(current);
   next.delete('service');
   next.delete('tab');
+  // What the Data tab had open belongs to the tab it was opened in.
+  next.delete('view');
+  next.delete('table');
   if (service) {
     next.set('service', serviceKey(service));
     if (tabKey) next.set('tab', tabKey);

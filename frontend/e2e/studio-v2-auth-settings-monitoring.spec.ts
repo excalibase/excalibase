@@ -72,7 +72,7 @@ for (const [name, size] of [['desktop', { width: 1280, height: 800 }], ['phone',
 
     test('metrics: the current numbers', async ({ page }) => {
       await page.goto('/project/p1/monitoring/metrics');
-      await expect(page.getByRole('heading', { level: 1, name: 'Metrics' })).toBeVisible();
+      await expect(page).toHaveURL(/service=database&tab=metrics$/);
       await expect(page.getByText('0.25 cores')).toBeVisible();
       await expect(page.getByText('300 MB')).toBeVisible();
     });

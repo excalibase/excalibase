@@ -33,7 +33,7 @@ const STEP_TEXT: Record<string, string> = {
 };
 
 export const inputClass =
-  'w-full px-3 py-2 bg-bg-secondary border border-border-primary rounded-lg text-text-primary text-sm focus:outline-none focus:ring-2 focus:ring-accent-primary';
+  'w-full px-3 py-2 bg-bg-input border border-border-secondary rounded-lg text-text-primary text-sm';
 
 // A started restore answers RUNNING and is polled to COMPLETED or FAILED.
 function describeRestore(result: RestoreResult): { tone: RestoreTone; message: string } {
@@ -118,6 +118,12 @@ interface RestoreFormProps {
   // A MySQL project restores to a time inside its backup window only (ADR 0041).
   readonly engine?: 'mysql';
   readonly restoreWindow?: RestoreWindow;
+  // Where the choice starts; a new project unless said otherwise.
+  readonly initialMode?: RestoreMode;
+  // With a name, replacing this project's data needs that name typed instead of a tick.
+  readonly confirmName?: string;
+  // Restore from this backup rather than the latest or a time.
+  readonly backupId?: string;
 }
 
 function MySQLWindowNote({ window }: { readonly window?: RestoreWindow }) {
@@ -161,10 +167,11 @@ function TargetTimeField({ value, onChange, mysql, window }: TargetTimeProps) {
 
 // Restores this project's backups into a new project, or into this project
 // itself, which a plan with no free project slot can still do.
-export function RestoreForm({ projectId, engine, restoreWindow }: RestoreFormProps) {
+export function RestoreForm({ projectId, engine, restoreWindow, initialMode = 'new_project', confirmName, backupId }: RestoreFormProps) {
   const mysql = engine === 'mysql';
   const restore = useRestoreFromBackup(projectId);
-  const [mode, setMode] = useState<RestoreMode>('new_project');
+  const [mode, setMode] = useState<RestoreMode>(initialMode);
+  const [typedName, setTypedName] = useState('');
   const [newProjectName, setNewProjectName] = useState('');
   const [targetTime, setTargetTime] = useState('');
   const [confirmed, setConfirmed] = useState(false);
@@ -174,9 +181,10 @@ export function RestoreForm({ projectId, engine, restoreWindow }: RestoreFormPro
   const restoreJob = useRestoreJob(projectId, startedJobId);
   const result = restoreJob.data ?? restore.data;
   const running = restore.isPending || result?.status === RESTORE_RUNNING;
-  const isPitr = targetTime.trim() !== '';
+  const isPitr = !backupId && targetTime.trim() !== '';
   const inPlace = mode === 'in_place';
-  const ready = inPlace ? confirmed : newProjectName.trim() !== '';
+  const understood = confirmName === undefined ? confirmed : typedName !== '' && typedName === confirmName;
+  const ready = inPlace ? understood : newProjectName.trim() !== '';
 
   function chooseMode(next: RestoreMode) {
     setMode(next);
@@ -186,10 +194,9 @@ export function RestoreForm({ projectId, engine, restoreWindow }: RestoreFormPro
   function submit() {
     setRefusal(null);
     // datetime-local only yields a valid local time or ''.
-    const at = toZonedInstant(targetTime);
-    const request: RestoreRequest = inPlace
-      ? { mode: 'in_place', confirmReplace: true, targetTime: at }
-      : { newProjectName, targetTime: at };
+    const at = backupId ? undefined : toZonedInstant(targetTime);
+    const base: RestoreRequest = inPlace ? { mode: 'in_place', confirmReplace: true, targetTime: at } : { newProjectName, targetTime: at };
+    const request: RestoreRequest = backupId ? { ...base, backupId } : base;
     restore.mutate(request, {
       onError: (e: unknown) =>
         setRefusal({ message: serverErrorMessage(e, 'The restore was not started'), code: serverErrorCode(e) }),
@@ -227,9 +234,19 @@ export function RestoreForm({ projectId, engine, restoreWindow }: RestoreFormPro
           </div>
         )}
 
-        <TargetTimeField value={targetTime} onChange={setTargetTime} mysql={mysql} window={restoreWindow} />
+        {!backupId && <TargetTimeField value={targetTime} onChange={setTargetTime} mysql={mysql} window={restoreWindow} />}
 
-        {inPlace && (
+        {inPlace && confirmName !== undefined && (
+          <div>
+            <label htmlFor="restore-confirm-name" className="text-xs text-text-secondary block mb-1">
+              Type {confirmName} to confirm. This project&apos;s data is replaced with the data as it was at the restore point, and
+              changes made after it are lost. A backup of the current data is taken first. The project is offline for a few minutes.
+            </label>
+            <input id="restore-confirm-name" value={typedName} onChange={(e) => setTypedName(e.target.value)} autoComplete="off" className={inputClass} />
+          </div>
+        )}
+
+        {inPlace && confirmName === undefined && (
           <label className="flex items-start gap-2 text-sm text-text-primary">
             <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} className="mt-1" />
             <span>

@@ -1,5 +1,5 @@
 import { describe, test, expect, vi, beforeEach } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { api } from '../../../api/client';
 import { DbLogsTab } from './DbLogsTab';
@@ -18,6 +18,52 @@ function open(page: unknown = { logs: LOGS }) {
 const logCalls = () => vi.mocked(api.get).mock.calls.map(([url]) => String(url)).filter((url) => url.includes('/logs'));
 
 beforeEach(resetPlane);
+
+describe('logs tab: level, live tail and the header strip', () => {
+  test('the level filter keeps only the lines of that level', async () => {
+    open();
+    await screen.findByText(/checkpoint/);
+    await userEvent.selectOptions(screen.getByLabelText('Level'), 'Error');
+    expect(screen.getByText(/relation "x"/)).toBeInTheDocument();
+    expect(screen.queryByText(/checkpoint complete/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/slow statement/)).not.toBeInTheDocument();
+    await userEvent.selectOptions(screen.getByLabelText('Level'), 'Warning');
+    expect(screen.getByText(/slow statement/)).toBeInTheDocument();
+    expect(screen.queryByText(/relation "x"/)).not.toBeInTheDocument();
+    await userEvent.selectOptions(screen.getByLabelText('Level'), 'Info');
+    expect(screen.getByText(/checkpoint complete/)).toBeInTheDocument();
+    expect(screen.queryByText(/slow statement/)).not.toBeInTheDocument();
+    await userEvent.selectOptions(screen.getByLabelText('Level'), 'All levels');
+    expect(screen.getAllByText(/2026-10-02/)).toHaveLength(3);
+  });
+
+  test('says how many lines are shown and that live tail is off until it is switched on', async () => {
+    open();
+    expect(await screen.findByText('3 lines')).toBeInTheDocument();
+    const live = screen.getByRole('switch', { name: 'Live tail' });
+    expect(live).not.toBeChecked();
+    expect(screen.getByText('Live tail is off')).toBeInTheDocument();
+    await userEvent.click(live);
+    expect(screen.getByRole('switch', { name: 'Live tail' })).toBeChecked();
+    expect(screen.getByText('Live tail is on')).toBeInTheDocument();
+  });
+
+  test('the lines are fetched again only while live tail is on', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      open();
+      await screen.findByText(/checkpoint/);
+      const before = logCalls().length;
+      await act(async () => { await vi.advanceTimersByTimeAsync(31_000); });
+      expect(logCalls().length).toBe(before);
+      await userEvent.click(screen.getByRole('switch', { name: 'Live tail' }));
+      await act(async () => { await vi.advanceTimersByTimeAsync(31_000); });
+      expect(logCalls().length).toBeGreaterThan(before);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
 
 describe('logs tab', () => {
   test('shows the lines, colouring errors and warnings', async () => {

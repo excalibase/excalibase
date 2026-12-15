@@ -22,6 +22,7 @@ import type { StartBackfill } from '../../../types/backfill';
 import { useFeatureEnabled } from '../../../hooks/useDeploymentMode';
 import { selectedOrWhole } from '../../../utils/editorSelection';
 import { SqlEngineNote } from '../SqlEngineNote';
+import { SqlHistory } from './SqlHistory';
 import { SqlSidebar } from './SqlSidebar';
 import { loadHistory, loadTabs, MAX_HISTORY, saveHistory, saveTabs, selectAllFrom, type SqlScope, type SqlTab } from './sqlStorage';
 import { PAGE_TITLE_CLASS } from '../../ui/v2/pageStyles';
@@ -47,14 +48,15 @@ function readOnlyReason({ isLoading, failed, canDevelop, role }: RoleState): str
 }
 
 // The project's SQL editor: tables and history beside a tabbed editor, with the result under it.
-export function SqlEditorV2() {
+// embedded: inside the database panel's Data tab, whose own list of tables stands in for the sidebar.
+export function SqlEditorV2({ embedded = false }: { readonly embedded?: boolean } = {}) {
   const { projectId = '' } = useParams<{ projectId: string }>();
   const userId = useAuthStore((state) => state.user?.id ?? 'anonymous');
   // Another person or project starts from its own tabs and history, not from the ones on screen.
-  return <SqlWorkbench key={`${userId}/${projectId}`} projectId={projectId} scope={{ userId, projectId }} />;
+  return <SqlWorkbench key={`${userId}/${projectId}`} projectId={projectId} scope={{ userId, projectId }} embedded={embedded} />;
 }
 
-function SqlWorkbench({ projectId, scope }: { readonly projectId: string; readonly scope: SqlScope }) {
+function SqlWorkbench({ projectId, scope, embedded }: { readonly projectId: string; readonly scope: SqlScope; readonly embedded: boolean }) {
   const [tabs, setTabs] = useState<SqlTab[]>(() => loadTabs(scope));
   const [activeTabId, setActiveTabId] = useState(() => tabs[0]?.id ?? '1');
   const [history, setHistory] = useState<string[]>(() => loadHistory(scope));
@@ -72,6 +74,7 @@ function SqlWorkbench({ projectId, scope }: { readonly projectId: string; readon
   const canRun = canDevelop && !execute.isPending;
   const backfills = useFeatureEnabled('backfill').enabled && canDevelop;
   const [backfillOffer, setBackfillOffer] = useState<StartBackfill | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
 
   const schemaMap = useMemo(() => Object.fromEntries((tables.data ?? []).map((table) => [table.name, [] as string[]])), [tables.data]);
 
@@ -163,25 +166,50 @@ function SqlWorkbench({ projectId, scope }: { readonly projectId: string; readon
     saveHistory(scope, []);
   };
 
+  const runButton = (
+    <button type="button" onClick={() => runRef.current()} disabled={!canRun} data-testid="run-query-btn" className="pri">
+      {execute.isPending ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Play className="h-4 w-4" aria-hidden="true" />}
+      Run <kbd className="text-xs opacity-80">Ctrl+Enter</kbd>
+    </button>
+  );
   return (
-    <div className="space-y-4" data-testid="sql-editor-v2-page">
-      <header className="flex flex-wrap items-end justify-between gap-2">
-        <div>
-          <h1 className={PAGE_TITLE_CLASS}>SQL editor</h1>
-          <p className="text-sm text-text-secondary">Run SQL against this project&apos;s database. Select text to run only that part.</p>
+    <div className={embedded ? 'flex min-w-0 flex-1 flex-col' : 'space-y-4'} data-testid="sql-editor-v2-page">
+      {embedded ? (
+        <div className="flex flex-wrap items-center gap-2 border-b border-border-primary px-3.5 py-2.5">
+          <span className="font-semibold">SQL editor</span>
+          <span title="Access rules do not apply here" className="rounded-full border border-warn-border bg-warn-surface px-2 py-0.5 text-xs text-warn-text">Runs as the database owner</span>
+          <SqlEngineNote mysql={mysql} />
+          <span className="ml-auto flex flex-wrap gap-2">
+            <select aria-label="Start a query from a table" className="inp" value="" onChange={(event) => event.target.value && replaceText(selectAllFrom(event.target.value, mysql))}>
+              <option value="">Start from a table…</option>
+              {(tables.data ?? []).map((table) => <option key={`${table.schema}.${table.name}`} value={table.name}>{table.name}</option>)}
+            </select>
+            <button type="button" className="btn" aria-expanded={historyOpen} onClick={() => setHistoryOpen((open) => !open)}>History</button>
+            {runButton}
+          </span>
         </div>
-        <SqlEngineNote mysql={mysql} />
-      </header>
-      <div className="flex flex-col gap-4 lg:flex-row">
-        <SqlSidebar
-          tables={tables.data}
-          tablesError={tables.error ? serverErrorMessage(tables.error, 'The tables could not be loaded') : null}
-          history={history}
-          onPickTable={(name) => replaceText(selectAllFrom(name, mysql))}
-          onPickHistory={replaceText}
-          onClearHistory={clearHistory}
-        />
-        <section aria-label="Editor" className="min-w-0 flex-1 space-y-3">
+      ) : (
+        <header className="flex flex-wrap items-end justify-between gap-2">
+          <div>
+            <h1 className={PAGE_TITLE_CLASS}>SQL editor</h1>
+            <p className="text-sm text-text-secondary">Run SQL against this project&apos;s database. Select text to run only that part.</p>
+          </div>
+          <SqlEngineNote mysql={mysql} />
+        </header>
+      )}
+      {embedded && historyOpen && <SqlHistory history={history} onPick={(query) => { replaceText(query); setHistoryOpen(false); }} onClear={clearHistory} />}
+      <div className={embedded ? 'flex min-w-0 flex-1 flex-col' : 'flex flex-col gap-4 lg:flex-row'}>
+        {!embedded && (
+          <SqlSidebar
+            tables={tables.data}
+            tablesError={tables.error ? serverErrorMessage(tables.error, 'The tables could not be loaded') : null}
+            history={history}
+            onPickTable={(name) => replaceText(selectAllFrom(name, mysql))}
+            onPickHistory={replaceText}
+            onClearHistory={clearHistory}
+          />
+        )}
+        <section aria-label="Editor" className={embedded ? 'min-w-0 flex-1 space-y-3 p-3.5' : 'min-w-0 flex-1 space-y-3'}>
           <div className="flex items-center border-b border-border-primary">
             <div role="tablist" aria-label="Queries" className="flex min-w-0 overflow-x-auto" data-testid="sql-tabs">
               {tabs.map((tab) => (
@@ -206,11 +234,7 @@ function SqlWorkbench({ projectId, scope }: { readonly projectId: string; readon
             <div ref={editorHost} data-testid="sql-editor" />
           </div>
           <div className="flex flex-wrap items-center gap-3">
-            <button type="button" onClick={() => runRef.current()} disabled={!canRun} data-testid="run-query-btn"
-              className="flex items-center gap-2 rounded-lg bg-purple-500 px-4 py-2 text-sm font-medium text-white hover:bg-purple-600 disabled:opacity-50">
-              {execute.isPending ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Play className="h-4 w-4" aria-hidden="true" />}
-              Run <kbd className="text-xs opacity-80">Ctrl+Enter</kbd>
-            </button>
+            {!embedded && runButton}
             {blocked && <p data-testid="sql-readonly" className="text-xs text-text-secondary">{blocked}</p>}
           </div>
           {execute.held && (
@@ -224,6 +248,7 @@ function SqlWorkbench({ projectId, scope }: { readonly projectId: string; readon
           )}
           {backfills && <BackfillPanel projectId={projectId} getSql={() => selectedOrWhole(view.current)} offer={backfillOffer} />}
           <div aria-live="polite">{activeTab?.result && <ResultPanel result={activeTab.result} />}</div>
+          {embedded && <p className="text-xs text-text-tertiary">Select text to run only that part.</p>}
         </section>
       </div>
     </div>

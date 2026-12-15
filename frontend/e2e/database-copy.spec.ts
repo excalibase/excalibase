@@ -1,5 +1,5 @@
 import { test, expect, type Page, type Route } from '@playwright/test';
-import { loginAs, mockProject } from './helpers';
+import { loginAs, mockProject, FORCED_V2 } from './helpers';
 
 // EXC-667: copying a database into a new project from the Backups page.
 
@@ -23,6 +23,7 @@ async function mockBackups(page: Page) {
 
 test.describe('Copy database', () => {
   test.beforeEach(async ({ page }) => {
+    test.skip(FORCED_V2, 'the v1 Backups page; studio_v2 has the copy form in the Backups tab of the database panel (DbBackupsTab.test)');
     await loginAs(page);
     await mockProject(page, PROJECT);
     await mockBackups(page);

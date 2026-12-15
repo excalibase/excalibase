@@ -92,6 +92,7 @@ for (const [name, size] of [['desktop', { width: 1280, height: 800 }], ['phone',
       await expect(page.getByText('Backup started')).toBeVisible();
       expect(requests).toContain('trigger');
 
+      await page.getByRole('radio', { name: /A new project/ }).check();
       const start = page.getByRole('button', { name: 'Restore Latest Backup' });
       await expect(start).toBeDisabled();
       await page.getByLabel(/New project name/).fill('orders restored');

@@ -3,7 +3,6 @@ import { render, screen, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import type { ReactElement } from 'react';
-import { MetricsV2 } from './MetricsV2';
 import { LogsV2 } from './LogsV2';
 import { SlowQueriesV2 } from './SlowQueriesV2';
 import { AdvisorsV2 } from './AdvisorsV2';
@@ -64,15 +63,6 @@ function expectNoSkippedLevels() {
 
 describe('v2 heading levels', () => {
   beforeEach(() => vi.clearAllMocks());
-
-  test('metrics: h1, then its sections', async () => {
-    renderAt(<MetricsV2 />);
-    await screen.findByRole('heading', { name: 'Resources' });
-    await screen.findByRole('heading', { name: 'Prometheus endpoint' });
-    expect((await screen.findByRole('heading', { name: 'Containers' })).tagName).toBe('H2');
-    expectNoSkippedLevels();
-    expect(screen.getByRole('heading', { name: 'Resources' }).tagName).toBe('H2');
-  });
 
   test('logs: h1, then the log drains', async () => {
     renderAt(<LogsV2 />);

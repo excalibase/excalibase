@@ -34,7 +34,7 @@ test.describe('Studio v2 data pages on a phone', () => {
     await open(page, TABLES, true);
     await page.getByTestId('table-item-users').click();
     await expect(page.getByTestId('tables-detail').getByText('alice@test.com')).toBeVisible();
-    for (const id of ['refresh-rows-btn', 'insert-row-btn', 'export-csv-btn', 'drop-table-btn']) {
+    for (const id of ['refresh-rows-btn', 'insert-row-btn', 'columns-btn']) {
       const box = await page.getByTestId(id).boundingBox();
       expect(box!.x, id).toBeGreaterThanOrEqual(0);
       expect(box!.x + box!.width, id).toBeLessThanOrEqual(PHONE);

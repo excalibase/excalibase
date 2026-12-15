@@ -4,7 +4,6 @@ import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import type { ReactElement } from 'react';
-import { MetricsV2 } from './MetricsV2';
 import { LogsV2 } from './LogsV2';
 import { SlowQueriesV2 } from './SlowQueriesV2';
 import { AdvisorsV2 } from './AdvisorsV2';
@@ -17,7 +16,6 @@ vi.mock('../ProjectContainersSection', () => ({ ProjectContainersSection: () => 
 vi.mock('../../MetricsEndpointCard', () => ({ MetricsEndpointCard: () => <p>metrics endpoint</p> }));
 vi.mock('../../LogDrainsCard', () => ({ LogDrainsCard: () => <p>log drains</p> }));
 
-const CURRENT = { metricsAvailable: true, cpuUsageCores: 0.25, cpuLimitCores: 1, memoryUsageMB: 300, memoryLimitMB: 1024, activeConnections: 4, maxConnections: 100, healthStatus: 'HEALTHY', instanceCount: 1 };
 const SLOW = { enabled: true, canReset: true, canEnable: true, engine: 'postgres', queries: [{ query: 'select * from orders', calls: 12, totalTimeMs: 900, meanTimeMs: 75, rows: 40 }] };
 const PROJECT_REPORT = {
   engine: 'postgres',
@@ -47,31 +45,6 @@ function renderAt(element: ReactElement) {
 }
 
 const h1 = (name: string) => screen.getByRole('heading', { level: 1, name });
-
-describe('MetricsV2', () => {
-  beforeEach(() => vi.clearAllMocks());
-
-  test('heading, the current numbers and the metrics endpoint', async () => {
-    serve({ '/provision/p1/metrics/current': CURRENT, '/provision/p1/metrics/history': { metrics: [] } });
-    renderAt(<MetricsV2 />);
-    expect(h1('Metrics')).toBeInTheDocument();
-    expect(await screen.findByText('0.25 cores')).toBeInTheDocument();
-    expect(screen.getByText('300 MB')).toBeInTheDocument();
-    expect(screen.getByText('metrics endpoint')).toBeInTheDocument();
-  });
-
-  test('says why when metrics are unavailable', async () => {
-    serve({ '/provision/p1/metrics/current': { metricsAvailable: false, unavailableReason: 'exporter is not running' }, '/provision/p1/metrics/history': { metrics: [] } });
-    renderAt(<MetricsV2 />);
-    expect(await screen.findByText('exporter is not running')).toBeInTheDocument();
-  });
-
-  test('shows the containers section only with the host metrics feature', async () => {
-    serve({ '/provision/p1/metrics/current': CURRENT, '/provision/p1/metrics/history': { metrics: [] } }, { hostmetrics: true });
-    renderAt(<MetricsV2 />);
-    expect(await screen.findByText('containers section')).toBeInTheDocument();
-  });
-});
 
 describe('LogsV2', () => {
   beforeEach(() => vi.clearAllMocks());

@@ -1,5 +1,5 @@
 import { Loader2, Search } from 'lucide-react';
-import { keptFor, lineColor, useLogExplorer } from '../../../hooks/useLogExplorer';
+import { keptFor, LOG_LEVELS, lineColor, useLogExplorer, type LogLevel } from '../../../hooks/useLogExplorer';
 import { sentence } from '../../../utils/sentence';
 import { serverErrorMessage } from '../../../utils/serverError';
 import type { DatabaseInstance } from '../../../types';
@@ -10,20 +10,25 @@ import { Notice, Section } from './sections';
 type Explorer = ReturnType<typeof useLogExplorer>;
 
 function Toolbar({ explorer }: { readonly explorer: Explorer }) {
-  const { search, setSearch, ranges, range, setRangeLabel } = explorer;
+  const { search, setSearch, level, setLevel, live, setLive, ranges, range, setRangeLabel } = explorer;
   return (
-    <div className="flex flex-wrap items-center gap-3">
-      <div className="relative min-w-0 flex-1 basis-48">
-        <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-tertiary" aria-hidden="true" />
+    <div className="flex flex-wrap items-center gap-2">
+      <label className="flex min-h-9 min-w-0 flex-1 basis-64 items-center gap-2 rounded-lg border border-border-secondary bg-bg-tertiary px-3">
+        <Search className="h-3.5 w-3.5 shrink-0 text-text-tertiary" aria-hidden="true" />
         <input
           type="search"
           aria-label="Search logs"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search logs..."
-          className="w-full rounded-lg border border-border-primary bg-bg-primary py-2 pl-9 pr-3 text-sm text-text-primary focus:outline-none focus:ring-2 focus:ring-purple-500"
+          placeholder="Search log text"
+          className="min-w-0 flex-1 bg-transparent text-text-primary outline-none"
         />
-      </div>
+      </label>
+      <label className="flex items-center gap-1.5 text-text-tertiary">Level
+        <select aria-label="Level" className="inp" value={level} onChange={(e) => setLevel(e.target.value as LogLevel)}>
+          {LOG_LEVELS.map((option) => <option key={option}>{option}</option>)}
+        </select>
+      </label>
       <div className="inline-flex overflow-hidden rounded-lg border border-border-primary">
         {ranges.map((r) => (
           <button
@@ -37,6 +42,7 @@ function Toolbar({ explorer }: { readonly explorer: Explorer }) {
           </button>
         ))}
       </div>
+      <label className="flex min-h-9 items-center gap-2"><input type="checkbox" role="switch" aria-label="Live tail" checked={live} onChange={(e) => setLive(e.target.checked)} /> Live tail</label>
     </div>
   );
 }
@@ -57,7 +63,7 @@ function Lines({ explorer }: { readonly explorer: Explorer }) {
 
 // Search and filter the database's log lines, then where they are sent on.
 export function DbLogsTab({ project }: { readonly project: DatabaseInstance }) {
-  const explorer = useLogExplorer(project.projectId);
+  const explorer = useLogExplorer(project.projectId, { liveByDefault: false });
   if (explorer.notOffered) {
     return (
       <div className="space-y-5" data-testid="db-logs">
@@ -74,6 +80,10 @@ export function DbLogsTab({ project }: { readonly project: DatabaseInstance }) {
           <p className="text-xs text-text-tertiary" data-testid="log-retention">Logs are kept for {keptFor(explorer.retentionHours)} on this plan.</p>
         ) : null}
         <div className="overflow-hidden rounded-lg border border-border-primary bg-bg-primary">
+          <div className="flex bg-surface-card px-3 py-2 text-xs text-text-tertiary">
+            <span>{explorer.logLines.length === 1 ? '1 line' : `${explorer.logLines.length} lines`}</span>
+            <span className="ml-auto">Live tail is {explorer.live ? 'on' : 'off'}</span>
+          </div>
           <Lines explorer={explorer} />
         </div>
       </Section>

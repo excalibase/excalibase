@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { RefreshCw } from 'lucide-react';
-import { useListBackups, useTriggerBackup } from '../../../hooks/useProvisioning';
+import { useListBackups, useTriggerBackup, type BackupList } from '../../../hooks/useProvisioning';
 import { useProjectRole } from '../../../hooks/useProjectRole';
 import { useFeatureEnabled } from '../../../hooks/useDeploymentMode';
 import { backupView } from '../../../utils/backupView';
@@ -14,20 +13,20 @@ import { StatusBadge } from '../../shared/StatusBadge';
 import { RestoreForm } from '../../backups/RestoreForm';
 import { CopyDatabaseForm } from '../../backups/CopyDatabaseForm';
 import { formatWhen } from '../../containers/appCopy';
-import { Spinner, secondaryButton } from '../../containers/ContainerBits';
-import { Fact, Notice, Section } from './sections';
+import { Spinner } from '../../containers/ContainerBits';
+import { Notice, Section } from './sections';
 
-function BackupRow({ backup }: { readonly backup: BackupInfo }) {
+function BackupRow({ backup, onRestore }: { readonly backup: BackupInfo; readonly onRestore: (id: string) => void }) {
   return (
-    <li data-testid={`backup-row-${backup.id}`} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-2.5">
-      <div className="min-w-0">
-        <p className="break-all font-mono text-xs text-text-primary">{backup.id}</p>
-        <p className="text-xs text-text-tertiary">
-          {formatWhen(backup.timestamp)} · {backup.type ?? 'MANUAL'} · {formatBytes(backup.sizeBytes ?? 0)}
-        </p>
-      </div>
-      <StatusBadge status={backup.status} />
-    </li>
+    <tr data-testid={`backup-row-${backup.id}`} className="border-t border-border-primary">
+      <td className="px-3 py-[9px]">{formatWhen(backup.timestamp)}<span className="block break-all font-mono text-[11px] text-text-tertiary">{backup.id}</span></td>
+      <td className="px-3 py-[9px]">{backup.type ?? 'MANUAL'}</td>
+      <td className="px-3 py-[9px]"><StatusBadge status={backup.status} /></td>
+      <td className="px-3 py-[9px] text-text-tertiary">{formatBytes(backup.sizeBytes ?? 0)}</td>
+      <td className="px-3 py-[9px] text-right">
+        {backup.status === 'COMPLETED' && <button type="button" className="text-purple-400 hover:underline" aria-label={`Restore ${backup.id}`} onClick={() => onRestore(backup.id)}>Restore</button>}
+      </td>
+    </tr>
   );
 }
 
@@ -37,7 +36,21 @@ function PausedNote({ newest, isPauseBackup }: { readonly newest?: BackupInfo; r
   return <Notice testId="paused-backups">Paused: nightly backups stop while paused{detail}</Notice>;
 }
 
-function BackupHistory({ project }: { readonly project: DatabaseInstance }) {
+function ScheduleCard({ data }: { readonly data: BackupList | undefined }) {
+  const kept = data?.retentionDays == null ? '' : `Backups are kept for ${data.retentionDays} days. `;
+  return (
+    <Section id="db-backup-schedule" title="Schedule">
+      {data && (
+        <>
+          <p className="text-base text-text-primary">{data.backupEnabled ? describeBackupSchedule(data.schedule) : 'Backups are off'}</p>
+          <p className="text-xs text-text-tertiary">{kept}Backups cannot run while the database is paused.</p>
+        </>
+      )}
+    </Section>
+  );
+}
+
+function BackupHistory({ project, onRestore }: { readonly project: DatabaseInstance; readonly onRestore: (id: string) => void }) {
   const queryClient = useQueryClient();
   const { data, isLoading } = useListBackups(project.projectId);
   const trigger = useTriggerBackup();
@@ -57,33 +70,30 @@ function BackupHistory({ project }: { readonly project: DatabaseInstance }) {
   return (
     <>
       {paused && <PausedNote newest={newestCompleted} isPauseBackup={isPauseBackup} />}
-      <Section
-        id="db-backup-history"
-        title="Backups"
-        aside={
-          <button type="button" onClick={run} disabled={trigger.isPending} className={secondaryButton}>
-            <RefreshCw className="h-4 w-4" aria-hidden="true" /> Back up now
-          </button>
-        }
-      >
-        {started && <output className="block text-xs text-green-400">Backup started</output>}
-        {trigger.isError && <p role="alert" className="break-words text-xs text-red-400">{serverErrorMessage(trigger.error, 'The backup was not started')}</p>}
-        {data && (
-          <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-            <Fact label="Backups">{data.backupEnabled ? 'Enabled' : 'Disabled'}</Fact>
-            <Fact label="Schedule">{describeBackupSchedule(data.schedule)}</Fact>
-            <Fact label="Retention">{data.retentionDays == null ? '—' : `${data.retentionDays} days`}</Fact>
-          </dl>
-        )}
-        {isLoading && <Spinner />}
-        {!isLoading && newestFirst.length === 0 && <p className="text-sm text-text-secondary">No backups yet. Use Back up now to take the first one.</p>}
-        {newestFirst.length > 0 && <ul className="divide-y divide-border-primary">{newestFirst.map((b) => <BackupRow key={b.id} backup={b} />)}</ul>}
-      </Section>
+      <ScheduleCard data={data} />
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="button" onClick={run} disabled={trigger.isPending} className="pri">Back up now</button>
+        <span className="text-xs text-text-tertiary">Starts a backup now; it appears in the list below.</span>
+      </div>
+      {started && <output className="block text-xs text-ok-text">Backup started</output>}
+      {trigger.isError && <p role="alert" className="break-words text-xs text-bad-text">{serverErrorMessage(trigger.error, 'The backup was not started')}</p>}
+      {isLoading && <Spinner />}
+      {!isLoading && newestFirst.length === 0 && <p className="text-sm text-text-secondary">No backups yet. Use Back up now to take the first one.</p>}
+      {newestFirst.length > 0 && (
+        <div className="overflow-x-auto rounded-[10px] border border-border-primary">
+          <table className="w-full min-w-[600px] border-collapse text-[13px]">
+            <thead><tr className="bg-surface-card text-left text-text-tertiary">
+              <th className="px-3 py-[9px] font-medium">When</th><th className="px-3 py-[9px] font-medium">Type</th><th className="px-3 py-[9px] font-medium">Result</th><th className="px-3 py-[9px] font-medium">Size</th><th className="px-3 py-[9px]" />
+            </tr></thead>
+            <tbody>{newestFirst.map((b) => <BackupRow key={b.id} backup={b} onRestore={onRestore} />)}</tbody>
+          </table>
+        </div>
+      )}
     </>
   );
 }
 
-function RestoreSections({ project }: { readonly project: DatabaseInstance }) {
+function RestoreSections({ project, backupId, onUseLatest }: { readonly project: DatabaseInstance; readonly backupId: string | null; readonly onUseLatest: () => void }) {
   const { data } = useListBackups(project.projectId);
   const { enabled: copyOn } = useFeatureEnabled('dbcopy');
   const mysql = isMySQLProject(project);
@@ -91,8 +101,15 @@ function RestoreSections({ project }: { readonly project: DatabaseInstance }) {
   const restoreWindow = mysql ? data?.restoreWindow : undefined;
   return (
     <>
-      <Section id="db-restore" title={mysql ? 'Restore' : 'Restore or point-in-time restore'}>
-        <RestoreForm projectId={project.projectId} engine={engine} restoreWindow={restoreWindow} />
+      <Section id="db-restore" title="Restore">
+        {backupId && (
+          <p className="flex flex-wrap items-center gap-2 text-sm text-text-secondary">
+            Restoring from backup {backupId}.
+            <button type="button" className="btn" onClick={onUseLatest}>Use the latest backup instead</button>
+          </p>
+        )}
+        <RestoreForm key={backupId ?? 'latest'} projectId={project.projectId} engine={engine} restoreWindow={restoreWindow}
+          initialMode="in_place" confirmName={project.projectName?.trim() || project.projectId} backupId={backupId ?? undefined} />
       </Section>
       {copyOn && (
         <Section id="db-copy" title="Copy into a new project">
@@ -107,12 +124,13 @@ function RestoreSections({ project }: { readonly project: DatabaseInstance }) {
 // these calls, so anyone below that sees the reason and none of the controls.
 export function DbBackupsTab({ project }: { readonly project: DatabaseInstance }) {
   const { canAdmin, isLoading } = useProjectRole(project.projectId);
+  const [backupId, setBackupId] = useState<string | null>(null);
   if (isLoading) return <Spinner />;
   if (!canAdmin) return <Notice>Only an admin of this organization can back up or restore this database. Ask an admin.</Notice>;
   return (
     <div className="space-y-5" data-testid="db-backups">
-      <BackupHistory project={project} />
-      <RestoreSections project={project} />
+      <BackupHistory project={project} onRestore={setBackupId} />
+      <RestoreSections project={project} backupId={backupId} onUseLatest={() => setBackupId(null)} />
     </div>
   );
 }

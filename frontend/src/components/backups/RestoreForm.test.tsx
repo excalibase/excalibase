@@ -34,11 +34,11 @@ function stubJob(job: Record<string, unknown>) {
   });
 }
 
-function renderPage() {
+function renderPage(props: Partial<React.ComponentProps<typeof RestoreForm>> = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
-      <RestoreForm projectId="p1" />
+      <RestoreForm projectId="p1" {...props} />
     </QueryClientProvider>,
   );
 }
@@ -184,5 +184,10 @@ describe('RestoreForm on a MySQL project', () => {
   test('says when no backup has completed yet', () => {
     renderMySQL(undefined);
     expect(screen.getByTestId('restore-window')).toHaveTextContent('No backup has completed yet');
+  });
+
+  test('an empty confirmation name never confirms, typed or not', async () => {
+    renderPage({ initialMode: 'in_place', confirmName: '' });
+    expect(screen.getByRole('button', { name: /Replace this project's data/i })).toBeDisabled();
   });
 });

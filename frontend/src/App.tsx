@@ -25,9 +25,9 @@ const ProjectContainerPage = lazy(() => import('./pages/ProjectContainerPage').t
 const AddDatabaseRoute = lazy(() => import('./pages/V2CreateRoutes').then(m => ({ default: m.AddDatabaseRoute })));
 const InstanceDetailPage = lazy(() => import('./pages/InstanceDetailPage').then(m => ({ default: m.InstanceDetailPage })));
 const NewProjectRoute = lazy(() => import('./pages/V2CreateRoutes').then(m => ({ default: m.NewProjectRoute })));
-const SqlEditorRoute = lazy(() => import('./pages/V2Routes').then(m => ({ default: m.SqlEditorRoute })));
+const SqlEditorRoute = lazy(() => import('./pages/V2PanelRoutes').then(m => ({ default: m.SqlEditorRoute })));
 const TablesPanelRoute = lazy(() => import('./pages/V2PanelRoutes').then(m => ({ default: m.TablesPanelRoute })));
-const TablePermissionsPage = lazy(() => import('./pages/TablePermissionsPage').then(m => ({ default: m.TablePermissionsPage })));
+const TablePermissionsRoute = lazy(() => import('./pages/V2PanelRoutes').then(m => ({ default: m.TablePermissionsRoute })));
 const FunctionsPage = lazy(() => import('./pages/FunctionsPage').then(m => ({ default: m.FunctionsPage })));
 const ExtensionsPage = lazy(() => import('./pages/ExtensionsPage').then(m => ({ default: m.ExtensionsPage })));
 const RolesPage = lazy(() => import('./pages/RolesPage').then(m => ({ default: m.RolesPage })));
@@ -37,16 +37,16 @@ const AuthSettingsRoute = lazy(() => import('./pages/V2MonitoringRoutes').then(m
 const EdgeFunctionsPage = lazy(() => import('./pages/EdgeFunctionsPage').then(m => ({ default: m.EdgeFunctionsPage })));
 const ApiInfoPage = lazy(() => import('./pages/ApiInfoPage').then(m => ({ default: m.ApiInfoPage })));
 const RealtimePage = lazy(() => import('./pages/RealtimePage').then(m => ({ default: m.RealtimePage })));
-const MetricsRoute = lazy(() => import('./pages/V2MonitoringRoutes').then(m => ({ default: m.MetricsRoute })));
+const MetricsRoute = lazy(() => import('./pages/V2PanelRoutes').then(m => ({ default: m.MetricsRoute })));
 const PerformancePage = lazy(() => import('./pages/PerformancePage').then(m => ({ default: m.PerformancePage })));
 const AlertsPage = lazy(() => import('./pages/AlertsPage').then(m => ({ default: m.AlertsPage })));
-const BackupsPage = lazy(() => import('./pages/BackupsPage').then(m => ({ default: m.BackupsPage })));
+const BackupsRoute = lazy(() => import('./pages/V2PanelRoutes').then(m => ({ default: m.BackupsRoute })));
 const SnapshotsPage = lazy(() => import('./pages/SnapshotsPage').then(m => ({ default: m.SnapshotsPage })));
 const MigrationsPage = lazy(() => import('./pages/MigrationsPage').then(m => ({ default: m.MigrationsPage })));
 const SettingsPage = lazy(() => import('./pages/SettingsPage').then(m => ({ default: m.SettingsPage })));
 const VaultPage = lazy(() => import('./pages/VaultPage').then(m => ({ default: m.VaultPage })));
 const SetupPage = lazy(() => import('./pages/SetupPage').then(m => ({ default: m.SetupPage })));
-const SchemaRoute = lazy(() => import('./pages/V2Routes').then(m => ({ default: m.SchemaRoute })));
+const SchemaRoute = lazy(() => import('./pages/V2PanelRoutes').then(m => ({ default: m.SchemaRoute })));
 const TriggersPage = lazy(() => import('./pages/TriggersPage').then(m => ({ default: m.TriggersPage })));
 const DocumentsPage = lazy(() => import('./pages/DocumentsPage').then(m => ({ default: m.DocumentsPage })));
 const MongoUsersPage = lazy(() => import('./pages/MongoUsersPage').then(m => ({ default: m.MongoUsersPage })));
@@ -151,7 +151,7 @@ export default function App() {
                 <Route path="sql" element={<SqlEditorRoute />} />
                 <Route path="schema" element={<SchemaRoute />} />
                 <Route path="database/tables" element={<TablesPanelRoute />} />
-                <Route path="database/tables/:schema/:table/permissions" element={<TablePermissionsPage />} />
+                <Route path="database/tables/:schema/:table/permissions" element={<TablePermissionsRoute />} />
                 <Route path="database/functions" element={<FunctionsPage />} />
                 <Route path="database/indexes" element={<IndexesPage />} />
                 <Route path="monitoring/activity" element={<FeatureGate feature="queryactivity"><QueryActivityRoute /></FeatureGate>} />
@@ -187,7 +187,7 @@ export default function App() {
             </Route>
             {/* Backups (EXC-586), logs and metrics (EXC-653) work on MySQL projects too. */}
             <Route element={<DatabaseRequired mysql />}>
-              <Route path="operations/backups" element={<BackupsPage />} />
+              <Route path="operations/backups" element={<BackupsRoute />} />
               <Route path="monitoring/metrics" element={<MetricsRoute />} />
               <Route path="monitoring/logs" element={<LogsRoute />} />
               <Route path="monitoring/requests" element={<RequestsPage />} />

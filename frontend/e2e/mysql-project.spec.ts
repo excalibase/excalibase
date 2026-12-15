@@ -101,15 +101,21 @@ test.describe('MySQL projects', () => {
       return route.fulfill({ status: 400, contentType: 'application/json',
         body: JSON.stringify({ error: 'point-in-time within the backup window: 2026-10-11T00:00:00Z – 2026-10-11T06:00:00Z' }) });
     });
+    if (FORCED_V2) await page.route('**/api/orgs', (route) => route.fulfill({ json: [{ id: 'org-1', name: 'Acme', slug: 'acme', tier: 'FREE', ownerId: '1', role: 'owner' }] }));
     await page.goto(`/project/${PROJECT_ID}/operations/backups`);
     await expect(page.getByText('20261011-060000')).toBeVisible({ timeout: FIRST_RENDER });
-    await page.getByRole('button', { name: 'Restore', exact: true }).click();
+    if (FORCED_V2) {
+      // The database panel's Backups tab restores into this project first; a new project is one radio away.
+      await page.getByRole('radio', { name: /A new project/ }).check();
+    } else {
+      await page.getByRole('button', { name: 'Restore', exact: true }).click();
+    }
     await expect(page.getByTestId('restore-window')).toContainText('Point-in-time within the backup window:');
     await expect(page.getByText(/PITR/)).toHaveCount(0);
     await page.getByLabel('New project name *').fill('shop copy');
     await page.getByLabel(/Target time/).fill('2026-10-11T09:00');
     await page.getByRole('button', { name: /Restore to Point in Time/ }).click();
     await expect.poll(() => (requested as { targetTime?: string } | undefined)?.targetTime).toBeTruthy();
-    await expect(page.getByRole('alert')).toContainText('point-in-time within the backup window');
+    await expect(page.getByRole('alert').filter({ hasText: 'point-in-time within the backup window' })).toBeVisible();
   });
 });
