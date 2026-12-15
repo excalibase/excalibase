@@ -18,6 +18,7 @@ import { describeVisit, loadVisits, type Visit } from './recentlyVisited';
 import { useOpenDatabases, useProjectServices } from './useHomeData';
 import { useHiddenWidgets } from './widgetVisibility';
 import type { DatabaseInstance } from '../../types';
+import { PAGE_CONTAINER_CLASS, PAGE_TITLE_CLASS } from '../../components/ui/v2/pageStyles';
 
 const VISIBLE_VISITS = 5;
 
@@ -96,9 +97,9 @@ export function HomePage() {
   const shown = (id: string) => !hidden.includes(id);
 
   return (
-    <div className="mx-auto max-w-7xl space-y-5" data-testid="home-page">
+    <div className={PAGE_CONTAINER_CLASS} data-testid="home-page">
       <div className="flex flex-wrap items-center gap-3">
-        <h1 className="text-2xl font-semibold text-text-primary">Home</h1>
+        <h1 className={PAGE_TITLE_CLASS}>Home</h1>
         {org && <span className="text-sm text-text-secondary">{org.name}</span>}
         <div className="ml-auto flex gap-2">
           <button type="button" aria-expanded={customizing} onClick={() => setCustomizing((v) => !v)}

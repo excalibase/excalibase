@@ -13,8 +13,8 @@
   --border-primary:   #e5e7eb;  /* gray-200  */
   --border-secondary: #d1d5db;  /* gray-300  */
   --text-primary:     #111827;  /* gray-900  */
-  --text-secondary:   #6b7280;  /* gray-500  */
-  --text-tertiary:    #9ca3af;  /* gray-400  */
+  --text-secondary:   #4b5563;  /* gray-600  */
+  --text-tertiary:    #5f6675;  /* 5:1 on the light surfaces */
   /* Accent — RGB channels so bg-accent-primary/10 etc. work */
   --accent-primary:       147 51 234;   /* purple-600 */
   --accent-primary-hover: 168 85 247;   /* purple-500 */
@@ -30,8 +30,8 @@
   --border-primary:   #1f2937;  /* gray-800   */
   --border-secondary: #374151;  /* gray-700   */
   --text-primary:     #ffffff;  /* white      */
-  --text-secondary:   #9ca3af;  /* gray-400   */
-  --text-tertiary:    #4b5563;  /* gray-600   */
+  --text-secondary:   #b0b8c8;  /* 9.5:1 on the dark surfaces */
+  --text-tertiary:    #8b94a8;  /* 5.5:1 or better on every dark surface */
   /* Accent — RGB channels */
   --accent-primary:       168 85 247;   /* purple-500 */
   --accent-primary-hover: 192 132 252;  /* purple-400 */
@@ -42,5 +42,10 @@
     @apply bg-bg-primary text-text-primary;
     font-family: system-ui, -apple-system, sans-serif;
     margin: 0;
+  }
+  input::placeholder,
+  textarea::placeholder {
+    color: var(--text-tertiary);
+    opacity: 1;
   }
 }

@@ -3,6 +3,7 @@ import { useParams } from 'react-router-dom';
 import { AlertTriangle, Check, Copy, KeyRound, Loader2 } from 'lucide-react';
 import { Button } from '../components/Button';
 import { ConnectSnippets } from '../components/ConnectSnippets';
+import { FirstApiCallGuide } from '../components/api/FirstApiCallGuide';
 import {
   displayPrefix,
   useCreateSdkKey,
@@ -12,6 +13,7 @@ import {
   type SdkKeyType,
 } from '../api/sdkKeys';
 import { formatInstant } from '../utils/instant';
+import { PAGE_CONTAINER_CLASS, PAGE_TITLE_CLASS } from '../components/ui/v2/pageStyles';
 
 function errorText(err: unknown, fallback: string): string {
   const axiosErr = err as { response?: { data?: { error?: string } } };
@@ -76,14 +78,16 @@ export function SdkKeysPage() {
   };
 
   return (
-    <div className="p-6 space-y-6 max-w-4xl">
+    <div className={PAGE_CONTAINER_CLASS}>
       <div>
-        <h1 className="flex items-center gap-2 text-xl font-semibold text-text-primary"><KeyRound className="w-5 h-5" /> API Keys</h1>
+        <h1 className={`flex items-center gap-2 ${PAGE_TITLE_CLASS}`}><KeyRound className="w-5 h-5" /> API Keys</h1>
         <p className="text-sm text-text-secondary mt-1">
           The SDK exchanges a key for a session. A publishable key belongs in your app's front end; a secret key acts as
           the service role and stays on your server.
         </p>
       </div>
+
+      <FirstApiCallGuide projectId={projectId} />
 
       {error && <div className="px-4 py-3 rounded-lg bg-red-500/10 border border-red-500/30 text-red-400 text-sm">{error}</div>}
       {created && <NewKeyNotice created={created} onDone={() => setCreated(null)} />}

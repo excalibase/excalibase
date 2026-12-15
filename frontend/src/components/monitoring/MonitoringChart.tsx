@@ -10,6 +10,7 @@ import {
 } from 'recharts';
 import type { MonitoringRange } from '../../api/monitoring';
 import { timeTick, tooltipValue } from '../../utils/hostMetrics';
+import { AXIS_TICK } from '../../utils/chartTheme';
 
 export interface ChartLine {
   readonly key: string;
@@ -56,12 +57,12 @@ export function MonitoringChart({
             dataKey="timestamp"
             tickFormatter={tick}
             stroke="var(--text-tertiary)"
-            tick={{ fontSize: 11 }}
+            tick={AXIS_TICK}
             minTickGap={24}
           />
           <YAxis
             stroke="var(--text-tertiary)"
-            tick={{ fontSize: 11 }}
+            tick={AXIS_TICK}
             tickFormatter={format}
             width={72}
           />

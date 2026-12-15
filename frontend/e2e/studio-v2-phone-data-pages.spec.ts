@@ -43,7 +43,7 @@ test.describe('Studio v2 data pages on a phone', () => {
 
   test('Database overview scrolls its tab bar, not the page, and keeps the active underline whole', async ({ page }) => {
     await open(page, OVERVIEW, true);
-    await expect(page.getByText('Provisioning Pipeline')).toBeVisible();
+    await expect(page.getByRole('button', { name: /provisioning steps/i })).toBeVisible();
     expect(await page.locator('main').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
     const tabs = page.getByTestId('instance-tabs');
     expect(await tabs.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
@@ -58,7 +58,7 @@ test.describe('Studio v2 data pages on a phone', () => {
   for (const width of [1280, PHONE]) {
     test(`the active underline sits on the rule at ${width} px`, async ({ page }) => {
       await open(page, OVERVIEW, true, width);
-      await expect(page.getByText('Provisioning Pipeline')).toBeVisible();
+      await expect(page.getByRole('button', { name: /provisioning steps/i })).toBeVisible();
       const { buttonBottom, cardRuleBottom } = await page.getByTestId('instance-tabs').evaluate((bar) => {
         const wrapper = bar.parentElement!;
         return { buttonBottom: bar.querySelector('button')!.getBoundingClientRect().bottom, cardRuleBottom: wrapper.getBoundingClientRect().bottom };

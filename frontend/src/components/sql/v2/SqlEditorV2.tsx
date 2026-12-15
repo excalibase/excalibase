@@ -24,6 +24,7 @@ import { selectedOrWhole } from '../../../utils/editorSelection';
 import { SqlEngineNote } from '../SqlEngineNote';
 import { SqlSidebar } from './SqlSidebar';
 import { loadHistory, loadTabs, MAX_HISTORY, saveHistory, saveTabs, selectAllFrom, type SqlScope, type SqlTab } from './sqlStorage';
+import { PAGE_TITLE_CLASS } from '../../ui/v2/pageStyles';
 
 const EDITOR_THEME = EditorView.theme({
   '&': { height: '220px', fontSize: '14px' },
@@ -165,7 +166,7 @@ function SqlWorkbench({ projectId, scope }: { readonly projectId: string; readon
     <div className="space-y-4" data-testid="sql-editor-v2-page">
       <header className="flex flex-wrap items-end justify-between gap-2">
         <div>
-          <h1 className="text-xl font-semibold text-text-primary">SQL editor</h1>
+          <h1 className={PAGE_TITLE_CLASS}>SQL editor</h1>
           <p className="text-sm text-text-secondary">Run SQL against this project&apos;s database. Select text to run only that part.</p>
         </div>
         <SqlEngineNote mysql={mysql} />

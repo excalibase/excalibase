@@ -19,6 +19,8 @@ import { describeBackupSchedule } from '../utils/backupSchedule';
 import { useProjectEndpoint } from '../api/projectEndpoint';
 import { NOT_REACHABLE, publicTarget } from '../components/ConnectionParts';
 import { formatInstant } from '../utils/instant';
+import { DatabaseOverviewHeader, ProvisioningSection } from '../components/shared/DatabaseOverviewHeader';
+import { PAGE_CONTAINER_CLASS } from '../components/ui/v2/pageStyles';
 
 type Tab = 'overview' | 'credentials' | 'backups' | 'logs';
 
@@ -60,10 +62,10 @@ export function InstanceDetailPage() {
   }
 
   return (
-    <div className="max-w-6xl mx-auto space-y-6">
+    <div className={v2 ? PAGE_CONTAINER_CLASS : 'max-w-6xl mx-auto space-y-6'}>
       {deleteModal}
-      {/* Header */}
-      <div className="flex items-start justify-between">
+      {v2 && <DatabaseOverviewHeader instance={instance} />}
+      {!v2 && <div className="flex items-start justify-between">
         <div className="flex items-center gap-3">
           <button
             onClick={() => navigate('/instances')}
@@ -96,13 +98,15 @@ export function InstanceDetailPage() {
             <p className="text-xs text-text-tertiary max-w-xs text-right">{DELETION_PROTECTED_REASON}</p>
           )}
         </div>
-      </div>
+      </div>}
 
       {/* Stage timeline */}
-      <div className="bg-surface-card border border-border-primary rounded-xl p-6">
-        <h3 className="text-sm font-semibold text-text-primary mb-5">Provisioning Pipeline</h3>
-        <StageTimeline currentStage={instance.currentStage} failureReason={instance.failureReason} failureKind={instance.failureKind} />
-      </div>
+      {v2 ? <ProvisioningSection instance={instance} /> : (
+        <div className="bg-surface-card border border-border-primary rounded-xl p-6">
+          <h3 className="text-sm font-semibold text-text-primary mb-5">Provisioning Pipeline</h3>
+          <StageTimeline currentStage={instance.currentStage} failureReason={instance.failureReason} failureKind={instance.failureKind} />
+        </div>
+      )}
 
       {/* Live metrics. A figure the platform could not measure says so. */}
       {metrics && (

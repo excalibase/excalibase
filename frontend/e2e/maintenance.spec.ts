@@ -43,6 +43,16 @@ test.describe('Maintenance window', () => {
     await expect(card.getByRole('button', { name: 'Save' })).toHaveCount(0);
   });
 
+  test('the fields use the dark input surface, not the browser white', async ({ page }) => {
+    await mockProject(page, 'admin');
+    await json(page, WINDOW_URL, WINDOW);
+    await page.goto(`/project/${PROJECT_ID}/settings`);
+    const field = page.getByTestId('maintenance-card').getByLabel('Length (minutes)');
+    await expect(field).toBeVisible({ timeout: FIRST_RENDER });
+    const brightness = await field.evaluate((el) => getComputedStyle(el).backgroundColor.match(/\d+/g)!.slice(0, 3).map(Number).reduce((a, b) => a + b, 0));
+    expect(brightness).toBeLessThan(300);
+  });
+
   test('an admin moves the window to another day and time', async ({ page }) => {
     await mockProject(page, 'admin');
     const puts: unknown[] = [];

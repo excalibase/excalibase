@@ -1,11 +1,10 @@
 import { useState } from 'react';
 import { ConfirmModal } from './ui/ConfirmModal';
 import { refusalMessage, useSetCopies, type ClusterSettings } from '../api/clusterSettings';
+import { COMPACT_INPUT_CLASS } from './ui/inputStyles';
 
 const buttonClass =
   'px-3 py-1.5 bg-accent-primary hover:opacity-90 text-white text-xs font-medium rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed';
-const inputClass =
-  'px-2 py-1 text-xs rounded border border-border-primary bg-surface-primary text-text-primary';
 
 const MEANING: Record<number, string> = {
   1: 'one copy: no standby, so a machine failure means downtime until restore',
@@ -57,7 +56,7 @@ export function ClusterCopies({ projectId, settings, busy }: ClusterCopiesProps)
             onChange={(event) => setWanted(Number(event.target.value))}
             aria-label="Number of copies"
             data-testid="copies-select"
-            className={inputClass}
+            className={COMPACT_INPUT_CLASS}
           >
             {options.map((count) => (
               <option key={count} value={count}>

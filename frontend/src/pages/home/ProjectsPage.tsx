@@ -13,6 +13,7 @@ import type { DatabaseInstance } from '../../types';
 import { ContainerLinks, containerPath } from '../../components/containers/ContainerNav';
 import { containerOfDatabase, useProjectContainers, type ProjectContainer } from '../../api/projectContainers';
 import { formatInstant, parseInstant } from '../../utils/instant';
+import { PAGE_CONTAINER_CLASS, PAGE_TITLE_CLASS } from '../../components/ui/v2/pageStyles';
 
 interface ProjectRow {
   project: DatabaseInstance;
@@ -126,9 +127,9 @@ export function ProjectsPage() {
   const tableColumns = useMemo(() => columns(new Date(), featureOn ? containers : undefined), [featureOn, containers]);
 
   return (
-    <div className="mx-auto max-w-7xl space-y-4" data-testid="projects-page">
+    <div className={PAGE_CONTAINER_CLASS} data-testid="projects-page">
       <div className="flex flex-wrap items-center gap-3">
-        <h1 className="text-2xl font-semibold text-text-primary">Projects</h1>
+        <h1 className={PAGE_TITLE_CLASS}>Projects</h1>
         {!isLoading && !error && (
           <span className="text-sm text-text-secondary">{org ? `${org.name} · ` : ''}{projects.length} project{projects.length === 1 ? '' : 's'}</span>
         )}

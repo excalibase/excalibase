@@ -17,6 +17,7 @@ import { ImportTablePanel } from '../components/tables/ImportTablePanel';
 import { csvCell } from '../utils/csvCell';
 import { ColumnSchemaView } from '../components/tables/ColumnSchemaView';
 import { AccessSummary } from '../components/tables/AccessSummary';
+import { FirstApiCallGuide } from '../components/api/FirstApiCallGuide';
 import { usePermissionDocument } from '../hooks/usePermissions';
 import { useProjectRole } from '../hooks/useProjectRole';
 import { useStudioV2 } from '../hooks/useDeploymentMode';
@@ -273,7 +274,11 @@ export function TablesPage() {
             )}
           </>
         ) : (
-          <div className="flex items-center justify-center h-full text-text-tertiary text-sm">Select a table from the sidebar</div>
+          v2 && !isLoading && tables.length === 0 && tablesError == null ? (
+            <div className="mx-auto w-full max-w-xl p-6"><FirstApiCallGuide projectId={pid} /></div>
+          ) : (
+            <div className="flex items-center justify-center h-full text-text-tertiary text-sm">Select a table from the sidebar</div>
+          )
         )}
       </div>
 

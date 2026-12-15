@@ -4,10 +4,10 @@ import { useMaintenanceWindow, useSetMaintenanceWindow, type MaintenanceWindow }
 import { useProjectRole } from '../hooks/useProjectRole';
 import { serverErrorMessage } from '../utils/serverError';
 import type { DatabaseInstance } from '../types';
+import { COMPACT_INPUT_CLASS } from './ui/inputStyles';
 
 const DAYS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
 const MAX_MINUTES = 24 * 60;
-const inputClass = 'px-2 py-1 text-xs rounded border border-border-primary bg-surface-primary text-text-primary';
 
 const capitalised = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
 
@@ -83,17 +83,17 @@ function Editor({ projectId, settings }: { readonly projectId: string; readonly 
       </label>
       <label className="flex flex-col gap-1">
         <span>Day</span>
-        <select value={day} onChange={(event) => setDay(event.target.value)} className={inputClass}>
+        <select value={day} onChange={(event) => setDay(event.target.value)} className={COMPACT_INPUT_CLASS}>
           {DAYS.map((name) => <option key={name} value={name}>{capitalised(name)}</option>)}
         </select>
       </label>
       <label className="flex flex-col gap-1">
         <span>Start time (UTC)</span>
-        <input type="time" value={time} onChange={(event) => setTime(event.target.value)} className={inputClass} />
+        <input type="time" value={time} onChange={(event) => setTime(event.target.value)} className={COMPACT_INPUT_CLASS} />
       </label>
       <label className="flex flex-col gap-1">
         <span>Length (minutes)</span>
-        <input type="number" min={minMinutes} max={MAX_MINUTES} value={minutes} onChange={(event) => setMinutes(event.target.value)} className={`${inputClass} w-24`} />
+        <input type="number" min={minMinutes} max={MAX_MINUTES} value={minutes} onChange={(event) => setMinutes(event.target.value)} className={`${COMPACT_INPUT_CLASS} w-24`} />
       </label>
       <button
         type="submit"

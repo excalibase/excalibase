@@ -1,3 +1,5 @@
+import { PAGE_TITLE_CLASS } from './pageStyles';
+
 interface PageHeaderProps {
   readonly title: string;
   readonly description?: string;
@@ -9,7 +11,7 @@ export function PageHeader({ title, description, actions }: PageHeaderProps) {
   return (
     <header className="flex flex-wrap items-end justify-between gap-3">
       <div className="min-w-0">
-        <h1 className="text-xl font-semibold text-text-primary">{title}</h1>
+        <h1 className={PAGE_TITLE_CLASS}>{title}</h1>
         {description && <p className="text-sm text-text-secondary">{description}</p>}
       </div>
       {actions}

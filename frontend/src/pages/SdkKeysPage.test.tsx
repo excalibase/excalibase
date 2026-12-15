@@ -17,8 +17,18 @@ const listed = {
   ],
 };
 
+// Only the key listing answers with keys; the checklist's reads (organizations, permissions, CORS) get their own shapes.
+function answerKeys(data: unknown) {
+  vi.mocked(api.get).mockImplementation((async (url: string) => {
+    if (url.includes('/sdk-keys')) return { data };
+    if (url.includes('/permissions')) return { data: { projectId: 'proj-1', version: 1, tables: [], functions: [], functionPermissions: [] } };
+    if (url.includes('/cors')) return { data: { allowedOrigins: [], allowWildcard: false } };
+    return { data: [] };
+  }) as never);
+}
+
 function renderPage() {
-  vi.mocked(api.get).mockResolvedValue({ data: listed } as never);
+  answerKeys(listed);
   return renderRoute();
 }
 
@@ -39,6 +49,13 @@ describe('SDK keys', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.spyOn(window, 'confirm').mockReturnValue(true);
+  });
+
+  test('opens with the three-step first-API-call checklist', async () => {
+    renderPage();
+    const guide = await screen.findByTestId('first-api-call-guide');
+    expect(within(guide).getAllByRole('listitem')).toHaveLength(3);
+    expect(within(guide).getByRole('link', { name: 'Open Settings' })).toHaveAttribute('href', '/project/proj-1/settings');
   });
 
   test('lists keys by prefix and date, never the key', async () => {
@@ -137,7 +154,7 @@ describe('SDK keys', () => {
   });
 
   test('a project without keys says so', async () => {
-    vi.mocked(api.get).mockResolvedValue({ data: { keys: [] } } as never);
+    answerKeys({ keys: [] });
     renderRoute();
     expect(await screen.findByText('No keys yet.')).toBeInTheDocument();
     expect(screen.queryByRole('table')).not.toBeInTheDocument();
@@ -151,9 +168,7 @@ describe('SDK keys', () => {
 
   test('an unnamed key is labelled by its prefix when revoking', async () => {
     const u = userEvent.setup();
-    vi.mocked(api.get).mockResolvedValue({
-      data: { keys: [{ id: 3, keyPrefix: 'sk_prefix', keyType: 'secret', name: '', createdAt: '2026-09-27T01:00:00Z' }] },
-    } as never);
+    answerKeys({ keys: [{ id: 3, keyPrefix: 'sk_prefix', keyType: 'secret', name: '', createdAt: '2026-09-27T01:00:00Z' }] });
     renderRoute();
     const row = await screen.findByTestId('sdk-key-3');
     expect(row).toHaveTextContent('—');
@@ -175,8 +190,8 @@ describe('SDK keys — using a key', () => {
   test('the page shows how to use a key from code', async () => {
     vi.mocked(api.get).mockImplementation(async (url: string) => {
       if (url === '/config') return { data: { deploymentMode: 'cloud', apiUrl: 'https://api.example.test' } } as never;
-      if (url.startsWith('/schema/')) return { data: [] } as never;
-      return { data: listed } as never;
+      if (url.includes('/sdk-keys')) return { data: listed } as never;
+      return { data: [] } as never;
     });
     renderRoute();
     const code = await screen.findByTestId('connect-code');

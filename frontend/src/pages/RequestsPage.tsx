@@ -12,6 +12,7 @@ import {
   formatLatency, formatRate, stepLabel,
   type RequestCharts, type RequestFamily, type RequestRange,
 } from '../utils/requestCharts';
+import { AXIS_TICK } from '../utils/chartTheme';
 
 const FAMILY_COLORS: Record<RequestFamily, string> = { graphql: '#e535ab', rest: '#3b82f6', auth: '#10b981' };
 
@@ -95,8 +96,8 @@ function Charts({ charts, range }: { readonly charts: RequestCharts; readonly ra
   const axes = (unit?: string) => (
     <>
       <CartesianGrid strokeDasharray="3 3" stroke="var(--border-primary)" />
-      <XAxis dataKey="timestamp" tickFormatter={tick} stroke="var(--text-tertiary)" tick={{ fontSize: 11 }} minTickGap={24} />
-      <YAxis stroke="var(--text-tertiary)" tick={{ fontSize: 11 }} unit={unit} />
+      <XAxis dataKey="timestamp" tickFormatter={tick} stroke="var(--text-tertiary)" tick={AXIS_TICK} minTickGap={24} />
+      <YAxis stroke="var(--text-tertiary)" tick={AXIS_TICK} unit={unit} />
       <Tooltip labelFormatter={(label) => tick(String(label))} {...tooltipStyle} />
       <Legend />
     </>
