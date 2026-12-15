@@ -52,6 +52,7 @@ export function ConnectApiCard({ projectId }: { readonly projectId: string }) {
       <CopyRow label="GraphQL" value={urls.graphql} />
       <CopyRow label="REST" value={urls.rest} />
       <KeyState projectId={projectId} />
+      {noKey && <Link to={`/project/${projectId}/onboarding`} className="text-xs text-accent-primary hover:text-accent-primary-hover">Follow the first-call checklist</Link>}
       <div role="tablist" aria-label="Snippet" className="flex gap-1 border-b border-border-primary">
         {(['curl', 'sdk'] as const).map((kind) => (
           <button key={kind} type="button" role="tab" aria-selected={snippet === kind} onClick={() => setSnippet(kind)}

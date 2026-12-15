@@ -79,6 +79,7 @@ const DeletionScheduledPage = lazy(() => import('./pages/AccountDeletionPages').
 const EmailChangeConfirmPage = lazy(() => import('./pages/EmailChangeConfirmPage').then(m => ({ default: m.EmailChangeConfirmPage })));
 const EmailChangeRevertPage = lazy(() => import('./pages/EmailChangeRevertPage').then(m => ({ default: m.EmailChangeRevertPage })));
 const AccountPage = lazy(() => import('./pages/AccountPage').then(m => ({ default: m.AccountPage })));
+const OnboardingPage = lazy(() => import('./components/onboarding/OnboardingPage').then(m => ({ default: m.OnboardingPage })));
 const ProjectVariablesPage = lazy(() => import('./pages/ProjectVariablesPage').then(m => ({ default: m.ProjectVariablesPage })));
 const UsagePage = lazy(() => import('./pages/UsagePage').then(m => ({ default: m.UsagePage })));
 const StorageRoute = lazy(() => import('./pages/V2AuthStorageRoutes').then(m => ({ default: m.StorageRoute })));
@@ -206,6 +207,7 @@ export default function App() {
             <Route path="edge-functions" element={<EdgeFunctionsPage />} />
             {/* Storage */}
             <Route path="storage" element={<StorageRoute />} />
+            <Route path="onboarding" element={<FeatureGate feature="studio_v2"><OnboardingPage /></FeatureGate>} />
             <Route path="variables" element={<FeatureGate feature="studio_v2"><ProjectVariablesPage /></FeatureGate>} />
             <Route path="ai-tools" element={<ConnectAiToolPage />} />
             <Route path="monitoring/alerts" element={<AlertsPage />} />

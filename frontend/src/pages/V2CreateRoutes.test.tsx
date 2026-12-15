@@ -1,11 +1,13 @@
 import { describe, test, expect, beforeEach, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { AddDatabaseRoute, NewContainerRoute, NewProjectRoute, NewSiteRoute } from './V2CreateRoutes';
 import { api } from '../api/client';
 
 vi.mock('../api/client', () => ({ api: { get: vi.fn(), post: vi.fn() } }));
+
+const Landing = () => <output data-testid="landing">{useLocation().pathname + useLocation().search}</output>;
 
 function renderAt(path: string, flag: boolean) {
   vi.mocked(api.get).mockImplementation((async (url: string) => {
@@ -20,6 +22,7 @@ function renderAt(path: string, flag: boolean) {
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[path]}>
         <Routes>
+          <Route path="/project/:projectId" element={<Landing />} />
           <Route path="/provision" element={<NewProjectRoute />} />
           <Route path="/project/:projectId/database/add" element={<AddDatabaseRoute />} />
           <Route path="/project/:projectId/containers/new" element={<NewContainerRoute />} />
@@ -33,8 +36,6 @@ function renderAt(path: string, flag: boolean) {
 // The v1 headings, or none for the project form which has no title of its own.
 const CASES: [string, string, string | null][] = [
   ['/provision', 'New project', null],
-  ['/project/p1/database/add', 'Add a database', 'Add a database'],
-  ['/project/p1/containers/new', 'New container', 'New container'],
   ['/project/p1/sites/new', 'New site', 'New site'],
 ];
 
@@ -51,5 +52,22 @@ describe('v2 create form routes', () => {
     if (v1) expect(await screen.findByRole('heading', { name: v1 })).toBeInTheDocument();
     else expect(await screen.findByTestId('provision-page')).toBeInTheDocument();
     expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
+  });
+
+  test.each([
+    ['/project/p1/database/add', '/project/p1?add=database', 'Add a database'],
+    ['/project/p1/containers/new', '/project/p1?add=app', 'New container'],
+  ])('%s opens the Add service dialog with the flag on', async (path, landing) => {
+    renderAt(path, true);
+    expect(await screen.findByTestId('landing')).toHaveTextContent(landing);
+  });
+
+  test.each([
+    ['/project/p1/database/add', 'Add a database'],
+    ['/project/p1/containers/new', 'New container'],
+  ])('%s keeps the v1 page with the flag off', async (path, heading) => {
+    renderAt(path, false);
+    expect(await screen.findByRole('heading', { name: heading })).toBeInTheDocument();
+    expect(screen.queryByTestId('landing')).not.toBeInTheDocument();
   });
 });

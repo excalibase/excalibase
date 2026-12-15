@@ -5,8 +5,6 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import type { ReactElement } from 'react';
 import { NewProjectV2 } from './NewProjectV2';
-import { AddDatabaseV2 } from './AddDatabaseV2';
-import { NewContainerV2 } from './NewContainerV2';
 import { NewSiteV2 } from './NewSiteV2';
 import { AxiosError } from 'axios';
 import { api } from '../../../api/client';
@@ -114,56 +112,6 @@ describe('NewProjectV2 and the plan budget', () => {
     await user.click(screen.getByTestId('provision-submit'));
     expect(await screen.findByTestId('provision-error')).toHaveTextContent(REFUSAL);
     expect(navigate).not.toHaveBeenCalled();
-  });
-});
-
-describe('AddDatabaseV2', () => {
-  const route = '/project/:projectId/database/add';
-
-  test('heading and the same request as v1', async () => {
-    serve({ project: { noDatabase: true, canAddDatabase: true, status: 'ACTIVE' } });
-    vi.mocked(api.post).mockResolvedValue({ status: 202, data: { projectId: 'p1', status: 'PROVISIONING', noDatabase: true } } as never);
-    const user = userEvent.setup();
-    renderAt('/project/p1/database/add', route, <AddDatabaseV2 />);
-    await user.click(await screen.findByTestId('pg-version-16'));
-    expect(h1('Add a database')).toBeInTheDocument();
-    await user.click(screen.getByTestId('add-database-submit'));
-    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/provision/p1/database',
-      { databaseType: 'POSTGRESQL', postgresVersion: '16', documentDb: false }, { headers: { Prefer: 'respond-async' } }));
-    expect(navigate).toHaveBeenCalledWith('/project/p1');
-  });
-
-  test('a project that already has a database says so, under the heading', async () => {
-    serve({ project: { noDatabase: false } });
-    renderAt('/project/p1/database/add', route, <AddDatabaseV2 />);
-    expect(await screen.findByTestId('add-database-has-one')).toBeInTheDocument();
-    expect(h1('Add a database')).toBeInTheDocument();
-  });
-
-  test('a member who cannot add one is told so', async () => {
-    serve({ project: { noDatabase: true, canAddDatabase: false } });
-    renderAt('/project/p1/database/add', route, <AddDatabaseV2 />);
-    expect(await screen.findByTestId('add-database-not-allowed')).toBeInTheDocument();
-  });
-});
-
-describe('NewContainerV2', () => {
-  const route = '/project/:projectId/containers/new';
-
-  test('heading and the container form', async () => {
-    serve();
-    renderAt('/project/p1/containers/new', route, <NewContainerV2 />);
-    expect(await screen.findByRole('button', { name: 'Create container' })).toBeInTheDocument();
-    expect(h1('New container')).toBeInTheDocument();
-    const levels = screen.getAllByRole('heading').map((heading) => Number(heading.tagName.slice(1)));
-    levels.forEach((level, at) => expect(level, `headings ${levels.join(',')}`).toBeLessThanOrEqual(at === 0 ? 1 : levels[at - 1] + 1));
-  });
-
-  test('says so when hosting is off, and offers no form', async () => {
-    serve({ config: { appHosting: false } });
-    renderAt('/project/p1/containers/new', route, <NewContainerV2 />);
-    expect(await screen.findByTestId('containers-unavailable')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Create container' })).not.toBeInTheDocument();
   });
 });
 

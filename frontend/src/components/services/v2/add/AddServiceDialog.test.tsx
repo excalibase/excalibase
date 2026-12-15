@@ -1,0 +1,177 @@
+import { useState } from 'react';
+import { describe, test, expect, vi, beforeEach } from 'vitest';
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter, useLocation } from 'react-router-dom';
+import { AddServiceDialog } from './AddServiceDialog';
+import type { AddKind } from './addModel';
+import type { ProjectServices } from '../useProjectServices';
+import { api } from '../../../../api/client';
+
+vi.mock('../../../../api/client', () => ({ api: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() } }));
+vi.mock('../../../ProjectPasswordPanel', () => ({ ProjectPasswordPanel: ({ password, onDone }: { password: string; onDone: () => void }) => <button onClick={onDone}>saved {password}</button> }));
+
+const services = (over: Partial<ProjectServices> = {}): ProjectServices => ({
+  project: { projectId: 'p1', noDatabase: true, canAddDatabase: true } as never,
+  database: undefined, apps: [], sites: [], buckets: [], functions: [],
+  appHosting: true, sitesOn: true, storageOffered: true, functionsOffered: true, loading: false, error: null, ...over,
+});
+
+const Where = () => <output data-testid="where">{useLocation().pathname}</output>;
+
+function setup(opts: { services?: ProjectServices; kind?: AddKind; step?: 1 | 2; databaseResponse?: unknown } = {}) {
+  vi.clearAllMocks();
+  vi.mocked(api.get).mockImplementation((async (url: string) => {
+    if (url === '/postgres/catalog') return { data: { majors: [{ major: '16', available: true, documentDb: true }] } };
+    if (url === '/mysql/catalog') return { data: { defaultVersion: '8.4', versions: [{ version: '8.4' }] } };
+    if (url === '/config') return { data: { deploymentMode: 'cloud', mysql: true, features: {} } };
+    return { data: [] };
+  }) as never);
+  vi.mocked(api.post).mockImplementation((async (url: string) => {
+    if (url.includes('/provision/p1/database')) return { data: opts.databaseResponse ?? { projectId: 'p1', noDatabase: false, status: 'PROVISIONING' } };
+    if (url.endsWith('/storage/buckets')) return { data: { name: 'avatars' } };
+    return { data: { id: 'api' } };
+  }) as never);
+  const onClose = vi.fn();
+  const onCreated = vi.fn();
+  const changes: Array<[AddKind, number]> = [];
+  function Harness() {
+    const [state, setState] = useState({ kind: opts.kind ?? ('database' as AddKind), step: opts.step ?? (1 as 1 | 2) });
+    return (
+      <>
+        <AddServiceDialog projectId="p1" services={opts.services ?? services()} kind={state.kind} step={state.step}
+          onChange={(kind, step) => { changes.push([kind, step]); setState({ kind, step }); }} onClose={onClose} onCreated={onCreated} />
+        <Where />
+      </>
+    );
+  }
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MemoryRouter><Harness /></MemoryRouter>
+    </QueryClientProvider>,
+  );
+  return { user: userEvent.setup(), onClose, onCreated, changes };
+}
+
+describe('AddServiceDialog', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  test('is a modal dialog named Add a service with one radio per offered service', () => {
+    setup();
+    const dialog = screen.getByRole('dialog', { name: 'Add a service' });
+    expect(dialog).toHaveAttribute('aria-modal', 'true');
+    expect(screen.getAllByRole('radio').map((r) => (r as HTMLInputElement).value)).toEqual(['database', 'app', 'site', 'functions', 'storage']);
+    expect(screen.getByRole('radio', { name: /Database/ })).toBeChecked();
+  });
+
+  test('offers only what the install allows', () => {
+    setup({ services: services({ appHosting: false, sitesOn: false, functionsOffered: false, storageOffered: false }) });
+    expect(screen.getAllByRole('radio')).toHaveLength(1);
+  });
+
+  test('Escape, the close button and Cancel close it', async () => {
+    const { user, onClose } = setup();
+    await user.keyboard('{Escape}');
+    await user.click(screen.getByRole('button', { name: 'Close' }));
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(onClose).toHaveBeenCalledTimes(3);
+  });
+
+  test('a database cannot be created until an engine is chosen, and is created with that choice', async () => {
+    const { user, onCreated } = setup();
+    const create = screen.getByRole('button', { name: 'Create database' });
+    expect(create).toBeDisabled();
+    await waitFor(() => expect(screen.getByRole('option', { name: 'PostgreSQL 16' })).toBeInTheDocument());
+    await user.selectOptions(screen.getByLabelText('Engine and version'), 'pg:16');
+    await user.click(create);
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith(null));
+    expect(api.post).toHaveBeenCalledWith('/provision/p1/database', { databaseType: 'POSTGRESQL', postgresVersion: '16', documentDb: false }, expect.anything());
+  });
+
+  test('the one-time password is shown before the dialog moves on', async () => {
+    const { user, onCreated } = setup({ databaseResponse: { projectId: 'p1', noDatabase: false, status: 'PROVISIONING', password: 'pw-once-123' } });
+    await waitFor(() => expect(screen.getByRole('option', { name: 'PostgreSQL 16' })).toBeInTheDocument());
+    await user.selectOptions(screen.getByLabelText('Engine and version'), 'pg:16');
+    await user.click(screen.getByRole('button', { name: 'Create database' }));
+    await user.click(await screen.findByRole('button', { name: 'saved pw-once-123' }));
+    expect(onCreated).toHaveBeenCalledWith(null);
+  });
+
+  test('a database that failed to start says why and is not reported created', async () => {
+    const { user, onCreated } = setup({ databaseResponse: { projectId: 'p1', noDatabase: true, status: 'FAILED', failureMessage: 'No capacity right now' } });
+    await waitFor(() => expect(screen.getByRole('option', { name: 'PostgreSQL 16' })).toBeInTheDocument());
+    await user.selectOptions(screen.getByLabelText('Engine and version'), 'pg:16');
+    await user.click(screen.getByRole('button', { name: 'Create database' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('No capacity right now');
+    expect(onCreated).not.toHaveBeenCalled();
+  });
+
+  test('a password that is too short is refused before anything is sent', async () => {
+    const { user } = setup();
+    await waitFor(() => expect(screen.getByRole('option', { name: 'PostgreSQL 16' })).toBeInTheDocument());
+    await user.selectOptions(screen.getByLabelText('Engine and version'), 'pg:16');
+    await user.type(screen.getByLabelText(/Database password/), 'short');
+    await user.click(screen.getByRole('button', { name: 'Create database' }));
+    expect(await screen.findByTestId('password-error')).toBeInTheDocument();
+    expect(api.post).not.toHaveBeenCalled();
+  });
+
+  test('a bucket is made in one step and opened', async () => {
+    const { user, onCreated } = setup({ kind: 'storage' });
+    await user.type(screen.getByLabelText('Name'), 'avatars');
+    await user.click(screen.getByRole('button', { name: 'Create bucket' }));
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith({ kind: 'storage', id: 'avatars' }));
+    expect(api.post).toHaveBeenCalledWith('/projects/p1/storage/buckets', { name: 'avatars', public: false });
+  });
+
+  test('a bad bucket name is refused with the server rule, and nothing is sent', async () => {
+    const { user } = setup({ kind: 'storage' });
+    await user.type(screen.getByLabelText('Name'), 'Bad Name');
+    await user.click(screen.getByRole('button', { name: 'Create bucket' }));
+    expect(await screen.findByText('Use only lowercase letters, digits and hyphens.')).toBeInTheDocument();
+    expect(api.post).not.toHaveBeenCalled();
+  });
+
+  test('a site and functions continue on their own pages', async () => {
+    const { user, onClose } = setup({ kind: 'site' });
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(screen.getByTestId('where')).toHaveTextContent('/project/p1/sites/new');
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  test('an app asks for its name first, then continues to step 2', async () => {
+    const { user, changes } = setup({ kind: 'app' });
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(await screen.findByText('Use 2 to 50 lowercase letters, digits or hyphens, starting with a letter and ending with a letter or digit. Names starting with proj- are reserved.')).toBeInTheDocument();
+    expect(changes).toEqual([]);
+    await user.type(screen.getByLabelText('Name'), 'api');
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(await screen.findByText('Step 2 of 2')).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'App from an image' })).toBeInTheDocument();
+    expect(changes).toEqual([['app', 2]]);
+  });
+
+  test('Back from step 2 returns to the choice with the name kept', async () => {
+    const { user } = setup({ kind: 'app' });
+    await user.type(screen.getByLabelText('Name'), 'api');
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    await user.click(await screen.findByRole('button', { name: 'Back' }));
+    expect(screen.getByLabelText('Name')).toHaveValue('api');
+  });
+
+  test('a deployed app is reported so its panel opens', async () => {
+    const { user, onCreated } = setup({ kind: 'app' });
+    await user.type(screen.getByLabelText('Name'), 'api');
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    await user.type(await screen.findByLabelText('Image'), 'nginx:1.27');
+    await user.click(screen.getByRole('button', { name: 'Deploy app' }));
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith({ kind: 'app', id: 'api' }));
+  });
+
+  test('landing on step 2 without a name goes back to step 1', async () => {
+    const { changes } = setup({ kind: 'app', step: 2 });
+    expect(await screen.findByLabelText('Name')).toBeInTheDocument();
+    expect(changes).toEqual([['app', 1]]);
+  });
+});

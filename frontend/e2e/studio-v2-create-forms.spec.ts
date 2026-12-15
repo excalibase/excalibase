@@ -80,24 +80,21 @@ for (const [name, size] of [['desktop', { width: 1280, height: 800 }], ['phone',
       await expect(page.getByTestId('provision-error')).toContainText('project limit reached');
     });
 
-    test('add a database to a project without one', async ({ page }) => {
+    test('add a database to a project without one: the old URL opens the Add service dialog', async ({ page }) => {
       await page.goto('/project/p1/database/add');
-      await expect(page.getByRole('heading', { level: 1, name: 'Add a database' })).toBeVisible();
-      await page.getByTestId('pg-version-16').click();
-      await page.getByTestId('add-database-submit').click();
+      await expect(page).toHaveURL(/\/project\/p1\?add=database$/);
+      const dialog = page.getByRole('dialog', { name: 'Add a service' });
+      await expect(dialog.getByRole('radio', { name: /Database/ })).toBeChecked();
+      await expect(dialog.getByRole('button', { name: 'Create database' })).toBeDisabled();
+      await dialog.getByLabel('Engine and version').selectOption('pg:16');
+      await dialog.getByRole('button', { name: 'Create database' }).click();
       await expect.poll(() => world.calls[0]).toContain('"postgresVersion":"16"');
     });
 
-    test('add a database: a project that has one says so', async ({ page }) => {
-      world.noDatabase = false;
-      await page.goto('/project/p1/database/add');
-      await expect(page.getByTestId('add-database-has-one')).toBeVisible();
-    });
-
-    test('new container: the form under a heading', async ({ page }) => {
+    test('new container: the old URL opens the dialog on the app choice', async ({ page }) => {
       await page.goto('/project/p1/containers/new');
-      await expect(page.getByRole('heading', { level: 1, name: 'New container' })).toBeVisible();
-      await expect(page.getByRole('button', { name: 'Create container' })).toBeVisible();
+      await expect(page).toHaveURL(/\/project\/p1\?add=app$/);
+      await expect(page.getByRole('dialog', { name: 'Add a service' }).getByRole('radio', { name: /App from an image/ })).toBeChecked();
     });
 
     test('new site: a bad name is refused, a good one creates it', async ({ page }) => {

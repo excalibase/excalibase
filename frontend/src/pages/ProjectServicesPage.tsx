@@ -3,7 +3,9 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useParams, useSearchParams, type To } from 'react-router-dom';
 import { apiErrorMessage } from '../api/apps';
 import { SitesUnavailable } from '../components/services/SitesUnavailable';
-import { AddServiceMenu, EmptyServices } from '../components/services/v2/AddService';
+import { AddServiceButton, EmptyServices } from '../components/services/v2/AddService';
+import { AddServiceDialog } from '../components/services/v2/add/AddServiceDialog';
+import { addChoices, addSearch, parseAddState, type AddKind } from '../components/services/v2/add/addModel';
 import { NotOffered } from '../components/services/v2/NotOffered';
 import { ServicePanel } from '../components/services/v2/ServicePanel';
 import { ServicesLoading } from '../components/services/v2/ServiceList';
@@ -24,10 +26,20 @@ export function ProjectServicesPage() {
   const services = useProjectServices(projectId);
   const queryClient = useQueryClient();
   const { service, tab } = useMemo(() => parsePanelState(params), [params]);
+  const add = useMemo(() => parseAddState(params), [params]);
 
   const to = useCallback(
     (next: ServiceRef | null, nextTab?: string): To => ({ search: panelSearch(params, next, nextTab).toString() }),
     [params],
+  );
+  const changeAdd = useCallback(
+    (kind: AddKind, step: 1 | 2) => navigate({ search: addSearch(params, kind, step).toString() }, { replace: step === 2 || kind === add.kind }),
+    [params, navigate, add.kind],
+  );
+  const closeAdd = useCallback(() => navigate({ search: addSearch(params, null, 1).toString() }), [params, navigate]);
+  const created = useCallback(
+    (ref: ServiceRef | null) => navigate({ search: panelSearch(addSearch(params, null, 1), ref, undefined).toString() }, { replace: true }),
+    [params, navigate],
   );
   const open = service && !services.loading && hasService(services, service) ? service : null;
   const gone = service !== null && !services.loading && open === null;
@@ -44,10 +56,15 @@ export function ProjectServicesPage() {
   if (services.loading && !services.project) return <ServicesLoading />;
 
   const failed = services.error != null;
+  const choices = addChoices(services);
+  const dialog = add.kind && choices.some((choice) => choice.kind === add.kind) && (
+    <AddServiceDialog projectId={projectId} services={services} kind={add.kind} step={add.step} onChange={changeAdd} onClose={closeAdd} onCreated={created} />
+  );
   if (isEmptyProject(services)) {
     return (
       <>
-        <EmptyServices projectId={projectId} services={services} />
+        <EmptyServices services={services} />
+        {dialog}
         <div className="mx-auto max-w-2xl space-y-1 text-center">
           {!services.sitesOn && <SitesUnavailable projectId={projectId} />}
           <NotOffered appHosting={services.appHosting} storage={services.storageOffered} />
@@ -64,7 +81,7 @@ export function ProjectServicesPage() {
           <h1 className={PAGE_TITLE_CLASS}>{services.project?.projectName || projectId}</h1>
           <p className="text-sm text-text-tertiary">The services in this project. Each one runs and reports on its own.</p>
         </div>
-        <AddServiceMenu projectId={projectId} services={services} />
+        <AddServiceButton services={services} />
       </div>
       {(failed || gone) && (
         <div className="space-y-2 px-5 pt-3">
@@ -88,6 +105,7 @@ export function ProjectServicesPage() {
       ) : (
         <ServicesCanvas projectId={projectId} services={services} to={pick} />
       )}
+      {dialog}
       <div className="px-5">
         {!services.sitesOn && <SitesUnavailable projectId={projectId} />}
         <NotOffered appHosting={services.appHosting} storage={services.storageOffered} />

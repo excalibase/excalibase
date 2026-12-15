@@ -114,20 +114,43 @@ describe('ProjectServicesPage', () => {
     renderAt('/project/p1');
     expect(await screen.findByRole('heading', { name: 'Add your first service' })).toBeInTheDocument();
     const empty = screen.getByTestId('services-empty');
-    expect(within(empty).getByRole('link', { name: /Database/ })).toHaveAttribute('href', '/project/p1/database/add');
-    expect(within(empty).getByRole('link', { name: /App/ })).toHaveAttribute('href', '/project/p1/containers/new');
-    expect(within(empty).getByRole('link', { name: /Site/ })).toHaveAttribute('href', '/project/p1/sites/new');
+    expect(within(empty).getByRole('link', { name: /Database/ })).toHaveAttribute('href', '/project/p1?add=database');
+    expect(within(empty).getByRole('link', { name: /App/ })).toHaveAttribute('href', '/project/p1?add=app');
+    expect(within(empty).getByRole('link', { name: /Static site/ })).toHaveAttribute('href', '/project/p1?add=site');
   });
 
-  test('the add menu does not offer a database to a caller who cannot add one', async () => {
+  test('the add dialog does not offer a database to a caller who cannot add one', async () => {
     stub({ project: project({ noDatabase: true, canAddDatabase: false }), apps: [app], deploys: [deploy('succeeded')] });
     renderAt('/project/p1');
-    await userEvent.click(await screen.findByRole('button', { name: '+ Add service' }));
-    const menu = screen.getByRole('menu', { name: 'Add service' });
-    expect(within(menu).queryByRole('menuitem', { name: /Database/ })).not.toBeInTheDocument();
-    expect(within(menu).getByRole('menuitem', { name: /App/ })).toBeInTheDocument();
+    await userEvent.click(await screen.findByRole('link', { name: '+ Add service' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Add a service' });
+    expect(within(dialog).queryByRole('radio', { name: /Database/ })).not.toBeInTheDocument();
+    expect(within(dialog).getByRole('radio', { name: /App from an image/ })).toBeChecked();
     await userEvent.keyboard('{Escape}');
-    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getByTestId('where')).toHaveTextContent('');
+  });
+
+  test('the add dialog opens from the URL, on step 2 only with a valid name', async () => {
+    stub({ apps: [app], deploys: [deploy('succeeded')] });
+    renderAt('/project/p1?add=app&step=2');
+    expect(await screen.findByRole('dialog', { name: 'Add a service' })).toBeInTheDocument();
+    expect(screen.queryByText('Step 2 of 2')).not.toBeInTheDocument();
+  });
+
+  test('a kind the project cannot add opens nothing', async () => {
+    stub({ apps: [app], deploys: [deploy('succeeded')] });
+    renderAt('/project/p1?add=database');
+    await screen.findByTestId('project-services');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  test('the dialog also opens over an empty project', async () => {
+    stub({ project: project({ noDatabase: true, canAddDatabase: true }) });
+    renderAt('/project/p1');
+    await userEvent.click(await screen.findByRole('link', { name: /Static site/ }));
+    expect(await screen.findByRole('dialog', { name: 'Add a service' })).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: /Static site/ })).toBeChecked();
   });
 
   test('a project without a database never offers database pages, even from a link', async () => {
@@ -151,8 +174,8 @@ describe('ProjectServicesPage', () => {
     const card = await screen.findByRole('link', { name: /Functions/ });
     expect(await within(card).findByText('2 edge functions')).toBeInTheDocument();
     expect(await within(card).findByText('Running')).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: '+ Add service' }));
-    expect(within(screen.getByRole('menu')).getByRole('menuitem', { name: /Function/ })).toHaveAttribute('href', '/project/p1/edge-functions');
+    await userEvent.click(screen.getByRole('link', { name: '+ Add service' }));
+    expect(within(await screen.findByRole('dialog')).getByRole('radio', { name: /Function/ })).toBeInTheDocument();
   });
 
   test('selecting the functions card opens its panel with three tabs', async () => {
@@ -179,8 +202,8 @@ describe('ProjectServicesPage', () => {
     expect(await screen.findByRole('link', { name: /api/ })).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /Functions/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: '+ Add service' }));
-    expect(within(screen.getByRole('menu')).queryByRole('menuitem', { name: /Function/ })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('link', { name: '+ Add service' }));
+    expect(within(await screen.findByRole('dialog')).queryByRole('radio', { name: /Function/ })).not.toBeInTheDocument();
   });
 
   test('a single host with no function runtime is not an error and offers no functions', async () => {
@@ -189,8 +212,8 @@ describe('ProjectServicesPage', () => {
     expect(await screen.findByRole('link', { name: /api/ })).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /Functions/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: '+ Add service' }));
-    expect(within(screen.getByRole('menu')).queryByRole('menuitem', { name: /Function/ })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('link', { name: '+ Add service' }));
+    expect(within(await screen.findByRole('dialog')).queryByRole('radio', { name: /Function/ })).not.toBeInTheDocument();
   });
 
   // The install says in its config that it hosts no apps and runs no functions: neither list is asked for, so a
@@ -297,11 +320,11 @@ describe('ProjectServicesPage', () => {
   test('without app hosting or sites the page never asks for them or offers them', async () => {
     stub({ config: { appHosting: false, sites: false } });
     renderAt('/project/p1');
-    await userEvent.click(await screen.findByRole('button', { name: '+ Add service' }));
-    const menu = screen.getByRole('menu', { name: 'Add service' });
-    expect(within(menu).queryByRole('menuitem', { name: /^App/ })).not.toBeInTheDocument();
-    expect(within(menu).queryByRole('menuitem', { name: /^Site/ })).not.toBeInTheDocument();
-    expect(within(menu).getByRole('menuitem', { name: /Storage/ })).toBeInTheDocument();
+    await userEvent.click(await screen.findByRole('link', { name: '+ Add service' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).queryByRole('radio', { name: /App from an image/ })).not.toBeInTheDocument();
+    expect(within(dialog).queryByRole('radio', { name: /Static site/ })).not.toBeInTheDocument();
+    expect(within(dialog).getByRole('radio', { name: /Storage bucket/ })).toBeInTheDocument();
     const urls = vi.mocked(api.get).mock.calls.map(([url]) => String(url));
     expect(urls.some((url) => url.includes('/apps/'))).toBe(false);
     expect(urls.some((url) => url.includes('/sites/'))).toBe(false);

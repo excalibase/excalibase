@@ -104,8 +104,11 @@ test.describe('Studio v2 functions', () => {
     await page.goto('/project/p1');
     const card = cards(page).getByRole('link', { name: /Functions/ });
     await expect(card).toContainText('No functions yet');
-    await page.getByRole('button', { name: '+ Add service' }).click();
-    await expect(page.getByRole('menuitem', { name: /Function/ })).toHaveAttribute('href', '/project/p1/edge-functions');
+    await page.getByRole('link', { name: '+ Add service' }).click();
+    await page.getByRole('radio', { name: /Function/ }).check();
+    await page.getByRole('button', { name: 'Continue' }).click();
+    await expect(page).toHaveURL(/\/project\/p1\/edge-functions$/);
+    await page.goBack();
     await page.keyboard.press('Escape');
     await card.click();
     await expect(page.getByRole('link', { name: 'Deploy function' })).toHaveAttribute('href', '/project/p1/edge-functions');
@@ -119,7 +122,7 @@ test.describe('Studio v2 functions', () => {
     await page.goto('/project/p1');
     await expect(cards(page).getByRole('link', { name: /Database/ })).toBeVisible();
     await expect(page.getByRole('link', { name: /Functions/ })).toHaveCount(0);
-    await page.getByRole('button', { name: '+ Add service' }).click();
-    await expect(page.getByRole('menuitem', { name: /Function/ })).toHaveCount(0);
+    await page.getByRole('link', { name: '+ Add service' }).click();
+    await expect(page.getByRole('dialog', { name: 'Add a service' }).getByRole('radio', { name: /Function/ })).toHaveCount(0);
   });
 });
