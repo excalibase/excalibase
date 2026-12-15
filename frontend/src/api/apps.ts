@@ -235,6 +235,8 @@ export interface AppInput {
   healthCheckPath: string;
   env: EnvVar[];
   disk?: AppDisk;
+  // Replaces the image's CMD; left out to run the image as built.
+  args?: string[];
 }
 
 export interface SecretValue {

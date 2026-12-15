@@ -90,7 +90,7 @@ test.describe('Studio v2 services', () => {
     await expect(cards(page).getByRole('link', { name: /api/ })).toContainText('Running');
     await expect(cards(page).getByRole('link', { name: /web/ })).toContainText('Last deploy failed · live on previous');
     await expect(cards(page).getByRole('link', { name: /avatars/ })).toContainText('Storage bucket · private');
-    await expect(page.getByRole('button', { name: '+ Add service' })).toBeVisible();
+    await expect(page.getByRole('link', { name: '+ Add service' })).toBeVisible();
   });
 
   test('selecting a card opens its panel with the right tabs', async ({ page }) => {

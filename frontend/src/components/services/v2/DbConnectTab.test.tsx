@@ -48,6 +48,7 @@ describe('Connect tab sections follow the canvas', () => {
     expect(within(card).getByText('Setup needed: no publishable key')).toBeInTheDocument();
     expect(within(card).getByText('None yet')).toBeInTheDocument();
     expect(within(card).getByRole('link', { name: 'Create a publishable key' })).toHaveAttribute('href', '/project/p1/api-keys');
+    expect(within(card).getByRole('link', { name: 'Follow the first-call checklist' })).toHaveAttribute('href', '/project/p1/onboarding');
   });
 
   test('a publishable key exists: no warning, no create button, the count is shown', async () => {
@@ -56,6 +57,7 @@ describe('Connect tab sections follow the canvas', () => {
     const card = screen.getByRole('region', { name: 'API: GraphQL and REST' });
     expect(within(card).queryByText('Setup needed: no publishable key')).not.toBeInTheDocument();
     expect(within(card).queryByRole('link', { name: 'Create a publishable key' })).not.toBeInTheDocument();
+    expect(within(card).queryByRole('link', { name: 'Follow the first-call checklist' })).not.toBeInTheDocument();
     expect(within(card).getByText('1 key')).toBeInTheDocument();
   });
 

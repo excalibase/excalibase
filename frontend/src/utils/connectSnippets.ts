@@ -38,13 +38,13 @@ export function connectEndpoints(apiUrl: string, projectId: string): ConnectEndp
   };
 }
 
-export function sdkSnippet(apiUrl: string, projectId: string, table: string = PLACEHOLDER_TABLE): string {
+export function sdkSnippet(apiUrl: string, projectId: string, table: string = PLACEHOLDER_TABLE, key: string = 'esk_pub_...'): string {
   const { apiUrl: base } = connectEndpoints(apiUrl, projectId);
   return `import { createClient } from '@excalibase/sdk';
 
 // A publishable key (esk_pub_...) from API Keys. It is safe in pages and
 // browser bundles: it only reaches what your API permissions allow.
-const PUBLISHABLE_KEY = 'esk_pub_...';
+const PUBLISHABLE_KEY = '${key}';
 
 const db = createClient({
   url: '${base}',
@@ -58,9 +58,9 @@ console.log(await db.graphql.query('{ __typename }'));
 console.log(await db.rest.get('/${tablePath(table)}?limit=10'));`;
 }
 
-export function curlSnippet(apiUrl: string, projectId: string, table: string = PLACEHOLDER_TABLE): string {
+export function curlSnippet(apiUrl: string, projectId: string, table: string = PLACEHOLDER_TABLE, key: string = 'esk_pub_...'): string {
   const urls = connectEndpoints(apiUrl, projectId);
-  return String.raw`KEY='esk_pub_...'   # a publishable key from API Keys
+  return String.raw`KEY='${key}'   # a publishable key from API Keys
 TOKEN=$(curl -s -X POST '${urls.token}' \
   -H 'Content-Type: application/json' \
   -d "{\"grant_type\":\"api_key\",\"api_key\":\"$KEY\"}" | jq -r .accessToken)
@@ -70,6 +70,17 @@ TOKEN=$(curl -s -X POST '${urls.token}' \
 curl -s '${urls.rest}/${tablePath(table)}?limit=10' -H "Authorization: Bearer $TOKEN"
 
 # GraphQL
+curl -s -X POST '${urls.graphql}' -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' -d '{"query":"{ __typename }"}'`;
+}
+
+export function graphqlSnippet(apiUrl: string, projectId: string, key: string = 'esk_pub_...'): string {
+  const urls = connectEndpoints(apiUrl, projectId);
+  return String.raw`KEY='${key}'   # a publishable key from API Keys
+TOKEN=$(curl -s -X POST '${urls.token}' \
+  -H 'Content-Type: application/json' \
+  -d "{\"grant_type\":\"api_key\",\"api_key\":\"$KEY\"}" | jq -r .accessToken)
+
 curl -s -X POST '${urls.graphql}' -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' -d '{"query":"{ __typename }"}'`;
 }

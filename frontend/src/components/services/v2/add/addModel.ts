@@ -1,0 +1,78 @@
+import type { ProjectServices } from '../useProjectServices';
+
+export type AddKind = 'database' | 'app' | 'site' | 'functions' | 'storage';
+
+export interface AddChoice {
+  readonly kind: AddKind;
+  readonly label: string;
+  readonly detail: string;
+  // What the footer button says for this choice.
+  readonly cta: string;
+}
+
+const ALL: readonly AddChoice[] = [
+  { kind: 'database', label: 'Database', detail: 'Postgres, MySQL or DocumentDB. Postgres gets an instant GraphQL and REST API. One step.', cta: 'Create database' },
+  { kind: 'app', label: 'App from an image', detail: 'Run a container your CI builds. Next: image, port and variables.', cta: 'Continue' },
+  { kind: 'site', label: 'Static site', detail: 'Upload a build folder or connect a repo.', cta: 'Continue' },
+  { kind: 'functions', label: 'Function', detail: 'An edge function on a URL or a schedule.', cta: 'Continue' },
+  { kind: 'storage', label: 'Storage bucket', detail: 'Files with public or signed links. S3 compatible. One step.', cta: 'Create bucket' },
+];
+
+// Only what this install offers and this caller may create.
+export function addChoices(services: ProjectServices): AddChoice[] {
+  const offered: Record<AddKind, boolean> = {
+    database: services.project?.noDatabase === true && services.project.canAddDatabase === true,
+    app: services.appHosting,
+    site: services.sitesOn,
+    functions: services.functionsOffered,
+    storage: services.storageOffered,
+  };
+  return ALL.filter((choice) => offered[choice.kind]);
+}
+
+const KINDS: ReadonlySet<string> = new Set(ALL.map((choice) => choice.kind));
+
+export interface AddState {
+  readonly kind: AddKind | null;
+  readonly step: 1 | 2;
+}
+
+export function parseAddState(params: URLSearchParams): AddState {
+  const add = params.get('add') ?? '';
+  const kind = KINDS.has(add) ? (add as AddKind) : null;
+  return { kind, step: kind === 'app' && params.get('step') === '2' ? 2 : 1 };
+}
+
+export function addSearch(params: URLSearchParams, kind: AddKind | null, step: 1 | 2): URLSearchParams {
+  const next = new URLSearchParams(params);
+  next.delete('add');
+  next.delete('step');
+  if (kind) next.set('add', kind);
+  if (kind && step === 2) next.set('step', '2');
+  return next;
+}
+
+// A site and functions still have their own create pages; the dialog hands over to them.
+export function continueRoute(kind: AddKind, projectId: string): string | null {
+  const base = `/project/${projectId}`;
+  if (kind === 'site') return `${base}/sites/new`;
+  if (kind === 'functions') return `${base}/edge-functions`;
+  return null;
+}
+
+export interface Unavailable {
+  readonly testId: string;
+  readonly text: string;
+}
+
+// Why an old create link cannot open its dialog; null when it can.
+export function unavailableReason(kind: AddKind, services: ProjectServices): Unavailable | null {
+  if (addChoices(services).some((choice) => choice.kind === kind)) return null;
+  if (kind === 'database') {
+    return services.project?.noDatabase === true
+      ? { testId: 'add-database-not-allowed', text: 'This project has no database. Only an org admin or owner can add one.' }
+      : { testId: 'add-database-has-one', text: 'This project already has a database.' };
+  }
+  if (kind === 'app') return { testId: 'containers-unavailable', text: 'Containers are not available on this installation. An administrator can turn app hosting on.' };
+  return { testId: 'add-service-unavailable', text: 'This installation does not offer that service.' };
+}
