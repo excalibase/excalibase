@@ -234,13 +234,49 @@ func (s *MetricsService) collectCNPGMetrics(ctx context.Context, inst *domain.Da
 		metrics.DatabaseSizeGB = &gb
 	}
 
-	// Last backup time
+	// Last backup time. The exporter's timestamp only covers in-tree
+	// barmanObjectStore backups; plugin (barman-cloud) backups leave it empty,
+	// so fall back to the cluster's completed Backup objects.
 	if v, ok := labeled["cnpg_collector_last_available_backup_timestamp"]; ok && v > 0 {
 		t := &domain.FlexTime{Time: time.Unix(int64(v), 0).UTC()}
 		metrics.LastBackupTime = t
+	} else {
+		metrics.LastBackupTime = s.latestCompletedBackup(ctx, inst)
 	}
 
 	return nil
+}
+
+// latestCompletedBackup is when the newest completed Backup of the project's
+// cluster finished, or nil when there is none or the list could not be read.
+func (s *MetricsService) latestCompletedBackup(ctx context.Context, inst *domain.DatabaseInstance) *domain.FlexTime {
+	objects, err := s.k8sClient.ListCRDs(ctx, k8s.CNPGBackupGVR, inst.Namespace)
+	if err != nil {
+		log.Printf("metrics of %s: list backups: %v", inst.ProjectID, err)
+		return nil
+	}
+	cluster := inst.Infra.PostgresCluster()
+	var newest time.Time
+	for _, obj := range objects {
+		if backupClusterName(obj) != cluster {
+			continue
+		}
+		ref := backupRefOf(inst.ProjectID, obj)
+		if ref.Status != backupStatusCompleted {
+			continue
+		}
+		at, err := time.Parse(time.RFC3339, firstNonEmpty(ref.FinishedAt, ref.StartedAt))
+		if err != nil {
+			continue
+		}
+		if at.After(newest) {
+			newest = at
+		}
+	}
+	if newest.IsZero() {
+		return nil
+	}
+	return &domain.FlexTime{Time: newest.UTC()}
 }
 
 // collectPodResourceMetrics fetches CPU/memory usage from metrics-server and populates
