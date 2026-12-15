@@ -1,31 +1,40 @@
 import { useProjectEndpoint } from '../../../api/projectEndpoint';
 import { ConnectionStrings } from '../../ConnectionStrings';
-import { ConnectSnippets } from '../../ConnectSnippets';
 import { PublicPortCard } from '../../PublicPortCard';
 import { ReadAddressCard } from '../../ReadAddressCard';
 import { isMySQLProject } from '../../../utils/engine';
 import type { DatabaseInstance } from '../../../types';
+import { ConnectApiCard } from './connect/ConnectApiCard';
+import { ConnectCard } from './connect/ConnectCard';
+import { ConnectionDetailsCard } from './connect/ConnectionDetailsCard';
+import { PasswordCard } from './connect/PasswordCard';
+import { PsqlLine } from './connect/PsqlLine';
 
-// How to reach the database. These are the components the project's Settings
-// page uses, so what they show and withhold is the same: no cluster address,
-// no stored password (it is shown once, when it is set or reset), and a public
-// port that only the allowed IP addresses can use.
+// How to reach the database, one card per way in. The public port, the password reset and the
+// read address are the same components the project's Settings page uses, so what they show and
+// withhold is the same: no cluster address, no stored password, and a public port that only the
+// allowed IP addresses can use.
 export function DbConnectTab({ project }: { readonly project: DatabaseInstance }) {
   const endpoint = useProjectEndpoint(project.projectId);
   const mysql = isMySQLProject(project);
   return (
-    <div className="space-y-6" data-testid="db-connect">
-      {!mysql && (
-        <div className="rounded-lg border border-border-primary bg-bg-secondary p-4" data-testid="connect-section">
-          <h3 className="mb-3 text-sm font-medium text-text-primary">Connect to your project</h3>
-          <ConnectSnippets projectId={project.projectId} />
-        </div>
-      )}
-      <ConnectionStrings projectId={project.projectId} documentDb={!mysql && project.documentDb === true} endpoint={endpoint.data} />
-      <PublicPortCard projectId={project.projectId} status={project.status} />
+    <div className="space-y-4" data-testid="db-connect">
+      {!mysql && <ConnectApiCard projectId={project.projectId} />}
+      <ConnectionDetailsCard projectId={project.projectId} />
+      <ConnectCard title="From your apps in this project">
+        <p className="text-text-tertiary">Apps get <code className="text-text-primary">DATABASE_URL</code> automatically. Nothing to copy.</p>
+      </ConnectCard>
+      <PublicPortCard projectId={project.projectId} status={project.status} footer={<PsqlLine endpoint={endpoint.data} />} />
+      <PasswordCard projectId={project.projectId} />
       <div className="empty:hidden">
         <ReadAddressCard projectId={project.projectId} status={project.status} />
       </div>
+      <details className="rounded-[10px] border border-border-primary bg-surface-card p-3.5 text-[13px]">
+        <summary className="cursor-pointer font-semibold text-text-primary">Connection strings</summary>
+        <div className="mt-3">
+          <ConnectionStrings projectId={project.projectId} documentDb={!mysql && project.documentDb === true} endpoint={endpoint.data} />
+        </div>
+      </details>
     </div>
   );
 }

@@ -69,8 +69,10 @@ test.describe('Studio v2 dead ends', () => {
     await mockConsole(page, [ORG]);
     await page.goto('/project/p1');
     const tabs = page.getByRole('navigation', { name: 'Project' });
-    await expect(tabs.getByRole('link', { name: 'Metrics' })).toHaveAttribute('href', '/project/p1/monitoring/metrics');
+    await expect(tabs.getByRole('link', { name: 'Shared variables' })).toHaveAttribute('href', '/project/p1/variables');
+    await expect(tabs.getByRole('link', { name: 'Settings' })).toHaveAttribute('href', '/project/p1/settings');
     await expect(tabs.getByRole('link', { name: 'Logs' })).toHaveAttribute('href', '/project/p1/monitoring/logs');
-    await expect(tabs.getByRole('link', { name: 'Usage' })).toHaveCount(0);
+    // Metrics are a tab of the database panel now; there is no project-wide Usage page.
+    for (const gone of ['Metrics', 'Usage']) await expect(tabs.getByRole('link', { name: gone })).toHaveCount(0);
   });
 });

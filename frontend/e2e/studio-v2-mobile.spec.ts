@@ -95,17 +95,18 @@ test.describe('Studio v2 on a phone', () => {
     await expect(menu).toBeFocused();
 
     await menu.click();
-    await drawer.getByTestId('nav-sql').click();
+    await drawer.getByRole('link', { name: 'SQL Editor' }).click();
     await expect(page).toHaveURL(/\/project\/p1\/sql/);
     await expect(drawer).toHaveCount(0);
     await expectNoHorizontalScroll(page);
   });
 
-  test('a wide window keeps the rail and has no menu button', async ({ page }) => {
+  test('a wide window has no icon rail and no menu button', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await mockWorld(page);
     await page.goto('/project/p1');
-    await expect(page.getByTestId('icon-rail')).toBeVisible();
+    await expect(page.getByRole('navigation', { name: 'Project' })).toBeVisible();
+    await expect(page.getByTestId('icon-rail')).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Menu', exact: true })).toHaveCount(0);
   });
 });

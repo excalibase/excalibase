@@ -33,6 +33,16 @@ export default {
         // Accent — RGB channels so /10 /30 opacity modifiers work
         'accent-primary':       'rgb(var(--accent-primary)       / <alpha-value>)',
         'accent-primary-hover': 'rgb(var(--accent-primary-hover) / <alpha-value>)',
+        // The Design system board's accent: #6946e6 buttons and tabs, #b9a4ff links and focus.
+        purple: {
+          50: '#f4f0ff', 100: '#e8e0ff', 200: '#d6caff', 300: '#c9b9ff', 400: '#b9a4ff',
+          500: '#6946e6', 600: '#6946e6', 700: '#5a3bd0', 800: '#4a30ad', 900: '#3a2688', 950: '#1f1a33',
+        },
+        // Semantic surfaces, borders and text of the board (badges, notices, toasts)
+        'ok-surface': '#12211a', 'ok-border': '#2f5a43', 'ok-text': '#7ee2a8',
+        'warn-surface': '#2a1f12', 'warn-border': '#5c4320', 'warn-text': '#f0c674',
+        'bad-surface': '#241416', 'bad-border': '#5c2a2a', 'bad-text': '#ffb4b4',
+        'bg-input': 'var(--bg-input)',
         // Semantic — fixed
         'color-success': '#22c55e',
         'color-warning': '#f59e0b',

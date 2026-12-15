@@ -1,0 +1,23 @@
+import { useProjectEndpoint } from '../../../../api/projectEndpoint';
+import { ConnectCard, Note } from './ConnectCard';
+import { CopyRow } from './CopyRow';
+
+// Database name, user and port as the control plane reports them. The port exists only
+// once the public port is open, so until then it is not shown at all.
+export function ConnectionDetailsCard({ projectId }: { readonly projectId: string }) {
+  const endpoint = useProjectEndpoint(projectId);
+  const data = endpoint.data;
+  if (endpoint.isLoading) return <ConnectCard title="Connection details"><span className="h-16 animate-pulse rounded-md bg-bg-tertiary" /></ConnectCard>;
+  if (!data) return <ConnectCard title="Connection details"><p role="alert" className="text-bad-text">The connection details could not be read. Reload to try again.</p></ConnectCard>;
+  return (
+    <ConnectCard title="Connection details">
+      <CopyRow label="Database name" value={data.database} />
+      <CopyRow label="Username" value={data.username} />
+      {data.publicEnabled && data.available && <CopyRow label="Port" value={String(data.port)} />}
+      <Note>
+        Apps in this project use the <code className="text-text-primary">DATABASE_URL</code> reference, so there is no address to copy for them.
+        {!(data.publicEnabled && data.available) && ' The port for your laptop or other tools appears once you open the public port below.'}
+      </Note>
+    </ConnectCard>
+  );
+}

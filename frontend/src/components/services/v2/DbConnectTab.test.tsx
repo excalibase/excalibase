@@ -1,0 +1,139 @@
+import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { DbConnectTab } from './DbConnectTab';
+vi.mock('../../../api/client', () => ({ api: { get: vi.fn(), post: vi.fn(), put: vi.fn() } }));
+
+import { database, plane, renderTab, resetPlane, settle } from './dbTabTestKit';
+
+const endpoint = (extra: Record<string, unknown> = {}) => ({
+  projectId: 'p1', publicOffered: true, publicEnabled: false, available: true, host: 'db.example.test', port: 5432, requireTls: true,
+  database: 'shop', username: 'app_user', connectionStrings: { requireTls: '', allowPlaintext: '' }, caCertificate: '', canChange: true, ...extra,
+});
+
+function setup(opts: { keys?: unknown[]; endpoint?: Record<string, unknown>; apiUrl?: string } = {}) {
+  resetPlane();
+  plane.routes['/provision/p1'] = { projectId: 'p1', orgId: 'org-1', databaseType: 'POSTGRESQL', status: 'ACTIVE' };
+  plane.routes['/projects/p1/sdk-keys/'] = { keys: opts.keys ?? [] };
+  plane.routes['/projects/p1/db-endpoint'] = endpoint(opts.endpoint);
+  plane.routes['/provision/p1/credentials'] = { username: 'app_user', databaseName: 'shop', sslMode: 'require' };
+  plane.config = { apiUrl: opts.apiUrl ?? 'https://api.example.test' };
+}
+
+beforeEach(() => setup());
+
+async function open() {
+  renderTab(<DbConnectTab project={database()} />);
+  await settle();
+}
+
+describe('Connect tab sections follow the canvas', () => {
+  test('API card, connection details, apps, internet and password, in that order', async () => {
+    await open();
+    const headings = screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent);
+    expect(headings).toEqual(['API: GraphQL and REST', 'Connection details', 'From your apps in this project', 'From the internet', 'Password']);
+  });
+
+  test('API card lists the GraphQL and REST addresses of this project, each with Copy', async () => {
+    await open();
+    const card = screen.getByRole('region', { name: 'API: GraphQL and REST' });
+    expect(within(card).getByText('https://api.example.test/p1/graphql')).toBeInTheDocument();
+    expect(within(card).getByText('https://api.example.test/p1/api/v1')).toBeInTheDocument();
+    expect(within(card).getAllByRole('button', { name: /^Copy/ }).length).toBeGreaterThanOrEqual(3);
+  });
+
+  test('no publishable key: a warning badge and a primary link to create one', async () => {
+    await open();
+    const card = screen.getByRole('region', { name: 'API: GraphQL and REST' });
+    expect(within(card).getByText('Setup needed: no publishable key')).toBeInTheDocument();
+    expect(within(card).getByText('None yet')).toBeInTheDocument();
+    expect(within(card).getByRole('link', { name: 'Create a publishable key' })).toHaveAttribute('href', '/project/p1/api-keys');
+  });
+
+  test('a publishable key exists: no warning, no create button, the count is shown', async () => {
+    setup({ keys: [{ id: 1, keyPrefix: 'abcd', keyType: 'publishable', name: 'web', createdAt: '2026-12-01T00:00:00Z' }] });
+    await open();
+    const card = screen.getByRole('region', { name: 'API: GraphQL and REST' });
+    expect(within(card).queryByText('Setup needed: no publishable key')).not.toBeInTheDocument();
+    expect(within(card).queryByRole('link', { name: 'Create a publishable key' })).not.toBeInTheDocument();
+    expect(within(card).getByText('1 key')).toBeInTheDocument();
+  });
+
+  test('a secret key alone is not a publishable key', async () => {
+    setup({ keys: [{ id: 2, keyPrefix: 'zzzz', keyType: 'secret', name: 'srv', createdAt: '2026-12-01T00:00:00Z' }] });
+    await open();
+    expect(screen.getByText('Setup needed: no publishable key')).toBeInTheDocument();
+  });
+
+  test('the curl snippet sends JSON as JSON', async () => {
+    await open();
+    expect(screen.getByTestId('connect-code')).toHaveTextContent("-H 'Content-Type: application/json'");
+  });
+
+  test('without a reported API address there are no addresses and the card says why', async () => {
+    plane.config = {};
+    renderTab(<DbConnectTab project={database()} />);
+    await settle();
+    expect(screen.getByTestId('connect-unavailable')).toBeInTheDocument();
+  });
+
+  test('connection details show the real database name and username, with Copy', async () => {
+    await open();
+    const card = screen.getByRole('region', { name: 'Connection details' });
+    expect(within(card).getByText('shop')).toBeInTheDocument();
+    expect(within(card).getByText('app_user')).toBeInTheDocument();
+    expect(within(card).getAllByRole('button', { name: /^Copy/ }).length).toBeGreaterThanOrEqual(2);
+  });
+
+  test('port is not invented while the public port is off', async () => {
+    await open();
+    const card = screen.getByRole('region', { name: 'Connection details' });
+    expect(within(card).queryByText('5432')).not.toBeInTheDocument();
+    expect(within(card).getByText(/appears once you open the public port/i)).toBeInTheDocument();
+  });
+
+  test('apps are told DATABASE_URL arrives by itself', async () => {
+    await open();
+    const card = screen.getByRole('region', { name: 'From your apps in this project' });
+    expect(card).toHaveTextContent('DATABASE_URL');
+    expect(within(card).queryByRole('button', { name: /^Copy/ })).not.toBeInTheDocument();
+  });
+});
+
+describe('From the internet', () => {
+  test('Open public port is a secondary button, never the primary one', async () => {
+    await open();
+    const card = screen.getByRole('region', { name: 'From the internet' });
+    const button = within(card).getByRole('button', { name: 'Open public port' });
+    expect(button).not.toHaveClass('bg-accent-primary');
+    expect(button).toHaveClass('btn');
+  });
+
+  test('while the port is off the psql line has a Copy that is disabled and says why', async () => {
+    await open();
+    const card = screen.getByRole('region', { name: 'From the internet' });
+    const copy = within(card).getByRole('button', { name: 'Copy psql command' });
+    expect(copy).toBeDisabled();
+    expect(copy).toHaveAttribute('title', 'Open the public port first');
+  });
+
+  test('once the port is open the psql command is the real one and Copy works', async () => {
+    setup({ endpoint: { publicEnabled: true } });
+    await open();
+    const card = screen.getByRole('region', { name: 'From the internet' });
+    expect(within(card).getByText(/psql "postgresql:\/\/app_user@db\.example\.test:5432\/shop\?sslmode=/)).toBeInTheDocument();
+    expect(within(card).getByRole('button', { name: 'Copy psql command' })).toBeEnabled();
+    expect(within(card).getByText('On')).toBeInTheDocument();
+    await userEvent.click(within(card).getByRole('button', { name: 'Close public port' }));
+  });
+});
+
+describe('Password', () => {
+  test('reset is offered, a database user is a link to the roles page, and the one-time rule is stated', async () => {
+    await open();
+    const card = screen.getByRole('region', { name: 'Password' });
+    expect(within(card).getByText(/never show it again/i)).toBeInTheDocument();
+    expect(within(card).getByRole('link', { name: 'Add a database user' })).toHaveAttribute('href', '/project/p1/database/roles');
+    expect(within(card).getByRole('button', { name: /Reset password/ })).toBeInTheDocument();
+  });
+});

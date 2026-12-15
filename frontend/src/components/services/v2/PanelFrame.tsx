@@ -48,7 +48,7 @@ export function PanelFrame({ title, subtitle, status, onClose, tabsLabel = title
     return () => element.removeEventListener('keydown', onKeyDown);
   }, []);
   return (
-    <section ref={panel} tabIndex={-1} aria-label={`${title} panel`} className="min-w-0 rounded-xl outline-none border border-border-primary bg-surface-card p-5" data-testid="service-panel">
+    <section ref={panel} tabIndex={-1} aria-label={`${title} panel`} className="min-w-0 flex-1 border-l md:overflow-y-auto border-border-primary bg-bg-secondary px-5 pb-5 pt-[18px] outline-none" data-testid="service-panel">
       <header className="mb-4 flex items-start justify-between gap-3">
         <div className="min-w-0">
           <h2 className="truncate text-lg font-semibold text-text-primary">{title}</h2>

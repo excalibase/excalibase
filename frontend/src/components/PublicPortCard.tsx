@@ -12,6 +12,8 @@ import { SshTunnelNote } from './SshTunnelNote';
 interface PublicPortCardProps {
   readonly projectId: string;
   readonly status: string;
+  // Under the port's controls: the command that connects once it is open.
+  readonly footer?: React.ReactNode;
 }
 
 const PRIVATE_DEFAULT =
@@ -23,7 +25,7 @@ const notOffered = (error: unknown): boolean =>
 
 // PublicPortCard opens or closes the database's public port (EXC-410). The
 // control plane decides everything; the card shows its answer or its refusal.
-export function PublicPortCard({ projectId, status }: PublicPortCardProps) {
+export function PublicPortCard({ projectId, status, footer }: PublicPortCardProps) {
   const endpoint = useProjectEndpoint(projectId);
   const change = useSetProjectEndpointPublic(projectId);
   const [confirming, setConfirming] = useState(false);
@@ -61,13 +63,19 @@ export function PublicPortCard({ projectId, status }: PublicPortCardProps) {
   };
 
   return (
-    <div
-      className="rounded-lg border border-border-primary bg-surface-card p-4"
+    <section
+      aria-label="From the internet"
+      className="rounded-[10px] border border-border-primary bg-surface-card p-3.5"
       data-testid="public-port-card"
     >
-      <h4 className="flex items-center gap-2 text-sm font-medium text-text-primary mb-2">
-        <Globe className="w-4 h-4" /> Public database port
-      </h4>
+      <div className="mb-2 flex items-center gap-2">
+        <h3 className="text-[13px] font-semibold text-text-primary">From the internet</h3>
+        {current && (
+          <span className={`ml-auto rounded-full border px-2 py-0.5 text-xs ${current.publicEnabled ? 'border-warn-border bg-warn-surface text-warn-text' : 'border-border-secondary text-text-secondary'}`}>
+            {current.publicEnabled ? 'On' : 'Off'}
+          </span>
+        )}
+      </div>
       <p className="text-xs text-text-secondary mb-3">{PRIVATE_DEFAULT}</p>
 
       {endpoint.isLoading && <Loader2 className="w-4 h-4 animate-spin" />}
@@ -107,15 +115,15 @@ export function PublicPortCard({ projectId, status }: PublicPortCardProps) {
             )}
           </p>
           {canChange && (
-            <Button
-              size="sm"
-              variant={current.publicEnabled ? 'secondary' : 'primary'}
+            <button
+              type="button"
+              className="btn"
               disabled={!active || change.isPending || confirming || needsChoice}
               onClick={toggle}
               data-testid="public-port-toggle"
             >
               {current.publicEnabled ? 'Close public port' : 'Open public port'}
-            </Button>
+            </button>
           )}
         </div>
       )}
@@ -158,7 +166,8 @@ export function PublicPortCard({ projectId, status }: PublicPortCardProps) {
       )}
       {current && allowListOn && <DatabaseAllowList projectId={projectId} />}
       {current && bansOn && <DatabaseBans projectId={projectId} />}
-    </div>
+      {footer}
+    </section>
   );
 }
 

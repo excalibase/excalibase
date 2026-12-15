@@ -16,7 +16,8 @@ const TITLED = [
   'pages/home/HomePage.tsx', 'pages/home/ProjectsPage.tsx', 'components/sql/v2/SqlEditorV2.tsx', 'components/schema/v2/SchemaV2.tsx',
   'components/shared/DatabaseOverviewHeader.tsx',
 ];
-const CONTAINED = ['pages/SdkKeysPage.tsx', 'pages/ProjectVariablesPage.tsx', 'pages/ProjectServicesPage.tsx', 'pages/home/HomePage.tsx', 'pages/home/ProjectsPage.tsx'];
+// The services page is the canvas: it runs edge to edge, so it is not held by the container.
+const CONTAINED = ['pages/SdkKeysPage.tsx', 'pages/ProjectVariablesPage.tsx', 'pages/home/HomePage.tsx', 'pages/home/ProjectsPage.tsx'];
 const read = (file: string) => readFileSync(resolve(__dirname, '..', file), 'utf8');
 
 describe('one type scale for page titles', () => {
@@ -45,7 +46,7 @@ describe('one page container', () => {
 });
 
 describe('services page with nothing open', () => {
-  test('the cards fill the width in a grid and the project name is the h1', async () => {
+  test('the services canvas fills the page and the project name is the h1', async () => {
     vi.mocked(api.get).mockImplementation((async (url: string) => {
       if (url === '/config') return { data: { deploymentMode: 'cloud', features: { studio_v2: true } } };
       if (url === '/provision/p1') return { data: { projectId: 'p1', projectName: 'Shop', orgId: 'o', databaseType: 'POSTGRESQL', tier: 'FREE', status: 'ACTIVE', currentStage: 'COMPLETED' } };
@@ -60,7 +61,7 @@ describe('services page with nothing open', () => {
       </QueryClientProvider>,
     );
     expect(await screen.findByRole('heading', { level: 1, name: 'Shop' })).toBeInTheDocument();
-    expect(screen.getByTestId('project-services').className).toContain('max-w-6xl');
-    expect(screen.getByRole('list', { name: 'Services' }).className).toContain('grid');
+    expect(screen.getByTestId('project-services').className).not.toContain('max-w-6xl');
+    expect(await screen.findByRole('region', { name: 'Services canvas' })).toBeInTheDocument();
   });
 });

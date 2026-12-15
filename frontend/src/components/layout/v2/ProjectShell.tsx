@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
-import { IconRail } from '../IconRail';
-import { SubNav } from '../SubNav';
 import { deriveSection } from '../ProjectLayout';
 import { PROJECT_NAV, sectionLabel } from '../navigation';
+import { ProjectPages } from './ProjectPages';
 import { useDocumentTitle } from '../../../hooks/useDocumentTitle';
 import { useRouteProjectId } from '../../../hooks/useRouteProjectId';
 import { TopBar } from './TopBar';
@@ -13,12 +12,12 @@ import { CommandPalette } from './CommandPalette';
 import { MobileNavBar, NavDrawer, useIsPhone } from './MobileNav';
 
 // A project's pages under the console top bar: Org / Project ▾, then the tabs.
-// The deep navigation (icon rail and sub-navigation) stays, so no page loses its menu.
+// There is no side menu: services open in a panel on the canvas, the other pages are reached from the search (⌘K), and on a phone from the menu.
 export function ProjectShell() {
-  useDocumentTitle(useRouteProjectId());
+  const projectId = useRouteProjectId();
+  useDocumentTitle(projectId);
   const { pathname } = useLocation();
   const [searching, setSearching] = useState(false);
-  const [railSection, setRailSection] = useState(deriveSection(pathname));
   const section = deriveSection(pathname);
   const phone = useIsPhone();
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -49,7 +48,10 @@ export function ProjectShell() {
   }, [searching]);
   const current = PROJECT_NAV.find((s) => s.key === section);
   const currentLabel = current ? sectionLabel(current, true) : 'Menu';
-  const showSubNav = section && PROJECT_NAV.find((s) => s.key === section)?.children;
+  const fullBleed = !phone && pathname.replace(/\/$/, '') === `/project/${projectId}`;
+  let padding = 'p-6';
+  if (phone) padding = 'p-4';
+  else if (fullBleed) padding = 'p-0';
   return (
     <div data-testid="studio-shell" className="flex h-screen flex-col overflow-hidden bg-bg-primary">
       <TopBar left={<ProjectCrumb />} onSearch={() => changeSearching(true)} />
@@ -60,14 +62,11 @@ export function ProjectShell() {
           onToggle={() => setDrawerOpen((o) => !o)} buttonRef={menuButton} />
       )}
       <div className="flex min-h-0 flex-1">
-        {!phone && <IconRail v2Names activeSection={showSubNav ? section : railSection} onSectionClick={setRailSection} />}
-        {!phone && showSubNav && section && <SubNav v2Names sectionKey={section} />}
-        <main className={`min-w-0 flex-1 overflow-y-auto ${phone ? 'p-4' : 'p-6'}`}><Outlet /></main>
+        <main className={`min-w-0 flex-1 overflow-y-auto ${padding}`}><Outlet /></main>
       </div>
       {drawerShown && (
         <NavDrawer onClose={closeDrawer}>
-          <IconRail drawer v2Names activeSection={showSubNav ? section : railSection} onSectionClick={setRailSection} />
-          {showSubNav && section && <SubNav drawer v2Names sectionKey={section} />}
+          <ProjectPages />
         </NavDrawer>
       )}
       <CommandPalette open={searching} onOpenChange={changeSearching} />

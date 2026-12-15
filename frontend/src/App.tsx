@@ -26,7 +26,7 @@ const AddDatabaseRoute = lazy(() => import('./pages/V2CreateRoutes').then(m => (
 const InstanceDetailPage = lazy(() => import('./pages/InstanceDetailPage').then(m => ({ default: m.InstanceDetailPage })));
 const NewProjectRoute = lazy(() => import('./pages/V2CreateRoutes').then(m => ({ default: m.NewProjectRoute })));
 const SqlEditorRoute = lazy(() => import('./pages/V2Routes').then(m => ({ default: m.SqlEditorRoute })));
-const TablesPage = lazy(() => import('./pages/TablesPage').then(m => ({ default: m.TablesPage })));
+const TablesPanelRoute = lazy(() => import('./pages/V2PanelRoutes').then(m => ({ default: m.TablesPanelRoute })));
 const TablePermissionsPage = lazy(() => import('./pages/TablePermissionsPage').then(m => ({ default: m.TablePermissionsPage })));
 const FunctionsPage = lazy(() => import('./pages/FunctionsPage').then(m => ({ default: m.FunctionsPage })));
 const ExtensionsPage = lazy(() => import('./pages/ExtensionsPage').then(m => ({ default: m.ExtensionsPage })));
@@ -149,7 +149,7 @@ export default function App() {
               <Route element={<DatabaseRunning />}>
                 <Route path="sql" element={<SqlEditorRoute />} />
                 <Route path="schema" element={<SchemaRoute />} />
-                <Route path="database/tables" element={<TablesPage />} />
+                <Route path="database/tables" element={<TablesPanelRoute />} />
                 <Route path="database/tables/:schema/:table/permissions" element={<TablePermissionsPage />} />
                 <Route path="database/functions" element={<FunctionsPage />} />
                 <Route path="database/indexes" element={<IndexesPage />} />
