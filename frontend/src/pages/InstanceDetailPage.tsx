@@ -147,7 +147,7 @@ export function InstanceDetailPage() {
               ].map(([label, value]) => (
                 <div key={label as string}>
                   <p className="text-text-tertiary mb-1">{label}</p>
-                  <p className="text-text-primary font-medium break-all">{value}</p>
+                  <p className="text-text-primary font-medium break-words">{value}</p>
                 </div>
               ))}
             </div>
