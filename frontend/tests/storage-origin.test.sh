@@ -23,7 +23,7 @@ run() {
   fi
   RC=$?
 }
-connect_src() { sed -n "s/.*\(connect-src [^;]*\);.*/\1/p" "$CONF"; }
+connect_src() { sed -n "s/.*\(connect-src [^;]*\);.*/\1/p" "$CONF" | sort -u; }  # page and asset locations carry the same policy
 
 expect_origin() {
   run "$1"
