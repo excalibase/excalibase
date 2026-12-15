@@ -64,6 +64,10 @@ export type TierConfigInput = Omit<TierConfig, 'tier' | 'version'>;
 export const listTiers = async (): Promise<TierConfig[]> =>
   (await api.get<TierConfig[]>('/tiers')).data;
 
+// The admin console's own read of the same table: the customer route is not served on the admin host.
+export const listAdminTiers = async (): Promise<TierConfig[]> =>
+  (await api.get<TierConfig[]>('/admin/tiers')).data;
+
 // Edit is platform_admin only (PermManageSetup), enforced server-side.
 export const updateTier = async (
   tier: TierType,
@@ -83,13 +87,23 @@ export const useTiers = () =>
     staleTime: 60_000,
   });
 
+export const useAdminTiers = () =>
+  useQuery({
+    queryKey: ['admin', 'tiers'],
+    queryFn: listAdminTiers,
+    staleTime: 60_000,
+  });
+
 export const useUpdateTier = () => {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: ({ tier, body, version }: { tier: TierType; body: TierConfigInput; version: number }) =>
       updateTier(tier, body, version),
     // A refused save reloads too, so the next edit starts from the current version.
-    onSettled: () => qc.invalidateQueries({ queryKey: ['tiers'] }),
+    onSettled: () => Promise.all([
+      qc.invalidateQueries({ queryKey: ['tiers'] }),
+      qc.invalidateQueries({ queryKey: ['admin', 'tiers'] }),
+    ]),
   });
 };
 

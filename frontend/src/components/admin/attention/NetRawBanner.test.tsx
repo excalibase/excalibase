@@ -10,10 +10,11 @@ vi.mock('../../../api/client', () => ({ api: { get: vi.fn(), post: vi.fn() } }))
 const LIST = '/admin/tenant-containers/net-raw';
 const RECREATE = '/admin/tenant-containers/net-raw/recreate';
 
-function renderBanner(held: Array<{ name: string; running: boolean }> | 'absent') {
-  vi.mocked(api.get).mockImplementation(() =>
-    held === 'absent' ? Promise.reject(new Error('404')) : Promise.resolve({ data: { count: held.length, containers: held } } as never),
-  );
+function renderBanner(held: Array<{ name: string; running: boolean }> | 'absent', singleHost = true) {
+  vi.mocked(api.get).mockImplementation((url: string) => {
+    if (url === '/config') return Promise.resolve({ data: { deploymentMode: 'cloud', singleHost } } as never);
+    return held === 'absent' ? Promise.reject(new Error('404')) : Promise.resolve({ data: { count: held.length, containers: held } } as never);
+  });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
@@ -40,8 +41,15 @@ describe('NetRawBanner', () => {
     expect(container).toBeEmptyDOMElement();
     unmount();
     const off = renderBanner('absent');
-    await waitFor(() => expect(api.get).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith(LIST));
     expect(off.container).toBeEmptyDOMElement();
+  });
+
+  test('never asks for the list off a single host, where the route does not exist', async () => {
+    const { container } = renderBanner([{ name: 'excalibase-a-postgres', running: true }], false);
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/config'));
+    await waitFor(() => expect(container).toBeEmptyDOMElement());
+    expect(api.get).not.toHaveBeenCalledWith(LIST);
   });
 
   test('recreates one database only after a second click, and sends its name alone', async () => {

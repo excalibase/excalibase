@@ -2,9 +2,10 @@ import { lazy, Suspense, useRef } from 'react';
 import { PlatformLayout } from '../PlatformLayout';
 import { ProjectLayout } from '../ProjectLayout';
 import { LayoutLoading } from './LayoutLoading';
-import { useStudioV2 } from '../../../hooks/useDeploymentMode';
+import { useIsAdminHost, useStudioV2 } from '../../../hooks/useDeploymentMode';
 
 const StudioShell = lazy(() => import('./StudioShell').then((m) => ({ default: m.StudioShell })));
+const AdminShell = lazy(() => import('./AdminShell').then((m) => ({ default: m.AdminShell })));
 const ProjectShell = lazy(() => import('./ProjectShell').then((m) => ({ default: m.ProjectShell })));
 
 // Loading counts only until the flag is first known: a failed request is retried when the layout mounts, and that
@@ -20,7 +21,9 @@ function useLayoutFlag(): { enabled: boolean; loading: boolean } {
 // if the request fails the flag counts as off: the current layout, never a blocked page.
 export function PlatformLayoutSwitch() {
   const { enabled, loading } = useLayoutFlag();
+  const onAdminHost = useIsAdminHost();
   if (loading) return <LayoutLoading />;
+  if (onAdminHost) return <Suspense fallback={<LayoutLoading />}><AdminShell /></Suspense>;
   return enabled ? <Suspense fallback={<LayoutLoading />}><StudioShell /></Suspense> : <PlatformLayout />;
 }
 

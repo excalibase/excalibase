@@ -24,7 +24,8 @@ export function usePopup() {
 }
 
 // No notifications API exists yet, so the top bar has no bell; it returns with the API.
-export function TopBar({ left, onSearch }: { readonly left: ReactNode; readonly onSearch: () => void }) {
+// On the admin host there are no customer pages to search or open: no search box, and an account menu of sign-out and theme only.
+export function TopBar({ left, onSearch }: { readonly left?: ReactNode; readonly onSearch?: () => void }) {
   return (
     <header className="flex flex-wrap items-center gap-3 px-4 py-2 bg-surface-card border-b border-border-primary flex-shrink-0">
       <Link to="/" className="flex items-center gap-2 font-bold text-text-primary" aria-label="Excalibase home">
@@ -32,23 +33,23 @@ export function TopBar({ left, onSearch }: { readonly left: ReactNode; readonly 
         <span>Excalibase</span>
       </Link>
       {left}
-      <button type="button" onClick={onSearch} aria-label="Search"
+      {onSearch ? <button type="button" onClick={onSearch} aria-label="Search"
         className="flex min-w-0 flex-1 basis-64 max-w-xl items-center gap-2 rounded-lg border border-border-primary bg-bg-secondary px-3 min-h-9 text-left text-sm text-text-tertiary hover:bg-surface-hover">
         <Search className="w-4 h-4" aria-hidden="true" />
         <span className="flex-1 truncate">Search projects, services, settings and docs</span>
         <kbd className="rounded border border-border-primary px-1.5 text-[11px]">⌘K</kbd>
-      </button>
+      </button> : <span className="flex-1" />}
       <div className="ml-auto flex items-center gap-1">
         <a href={DOCS_URL} target="_blank" rel="noreferrer" aria-label="Help and docs" className={ICON_BUTTON}>
           <CircleHelp className="w-[18px] h-[18px]" aria-hidden="true" />
         </a>
-        <AccountMenu />
+        <AccountMenu customerPages={onSearch !== undefined} />
       </div>
     </header>
   );
 }
 
-function AccountMenu() {
+function AccountMenu({ customerPages }: { readonly customerPages: boolean }) {
   const { open, setOpen, ref } = usePopup();
   const { user, logout } = useAuthStore();
   const { dark, toggle } = useDarkMode();
@@ -63,8 +64,8 @@ function AccountMenu() {
       {open && (
         <div role="menu" className="absolute right-0 top-full z-30 mt-1 w-56 rounded-xl border border-border-primary bg-surface-card p-1 shadow-lg">
           {user?.email && <p className="px-3 py-2 text-xs text-text-tertiary truncate">{user.email}</p>}
-          <Link role="menuitem" to="/account" onClick={() => setOpen(false)} className={item}><UserRound className="w-4 h-4" /> Account</Link>
-          <Link role="menuitem" to="/account/tokens" onClick={() => setOpen(false)} className={item}><KeyRound className="w-4 h-4" /> Access keys</Link>
+          {customerPages && <Link role="menuitem" to="/account" onClick={() => setOpen(false)} className={item}><UserRound className="w-4 h-4" /> Account</Link>}
+          {customerPages && <Link role="menuitem" to="/account/tokens" onClick={() => setOpen(false)} className={item}><KeyRound className="w-4 h-4" /> Access keys</Link>}
           {supportEmail && <a role="menuitem" href={`mailto:${supportEmail}`} className={item}><LifeBuoy className="w-4 h-4" /> Contact support</a>}
           <button role="menuitem" type="button" onClick={toggle} className={item}>
             {dark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />} {dark ? 'Light theme' : 'Dark theme'}
