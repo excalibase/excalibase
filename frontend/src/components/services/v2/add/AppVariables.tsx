@@ -18,7 +18,7 @@ const BADGE = 'whitespace-nowrap rounded-full border border-border-secondary px-
 function badge(row: EnvRow, databaseName?: string): string {
   if (row.kind === 'reference') {
     const database = row.source ?? databaseName;
-    return `Reference · Database${database ? ` ${database}` : ''} › ${row.variable}`;
+    return ['Reference · Database', database, '› ' + row.variable].filter(Boolean).join(' ');
   }
   if (row.kind === 'secret') return 'Secret · stored encrypted';
   return `Plain value · ${row.value}`;

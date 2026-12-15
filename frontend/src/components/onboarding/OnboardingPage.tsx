@@ -54,7 +54,8 @@ export function OnboardingPage() {
   }, [waiting, client, projectId]);
 
   const more = (tables.data?.length ?? 0) - 1;
-  const tableHint = table ? `${table.name}${more > 0 ? ` and ${more} more` : ''}` : COPY.table[1];
+  const extra = more > 0 ? ` and ${more} more` : '';
+  const tableHint = table ? table.name + extra : COPY.table[1];
   const hint = (key: StepKey) => (key === 'table' ? tableHint : COPY[key][1]);
   const body: Partial<Record<StepKey, React.ReactNode>> = {
     table: !table && tables.isSuccess && <Link to={`/project/${projectId}?service=database&tab=data`} className="btn self-start">Open Data</Link>,
@@ -70,9 +71,7 @@ export function OnboardingPage() {
           <h1 className={PAGE_TITLE_CLASS}>Your first API call</h1>
           <p className="mt-1 text-[13px] text-text-tertiary">{project?.projectName || projectId} · {done} of 6 done</p>
         </div>
-        <div role="progressbar" aria-label="Setup progress" aria-valuemin={0} aria-valuemax={6} aria-valuenow={done} className="h-1.5 overflow-hidden rounded-full bg-bg-tertiary">
-          <div className="h-full bg-[#6946e6]" style={{ width: `${(done / 6) * 100}%` }} />
-        </div>
+        <progress aria-label="Setup progress" max={6} value={done} className="h-1.5 w-full appearance-none overflow-hidden rounded-full bg-bg-tertiary [&::-moz-progress-bar]:bg-[#6946e6] [&::-webkit-progress-bar]:bg-bg-tertiary [&::-webkit-progress-value]:bg-[#6946e6]" />
         {!canDevelop && <p className="text-[13px] text-text-secondary">Setting this up needs the developer role on this project. You can follow the progress.</p>}
         <ol className="m-0 flex list-none flex-col gap-2.5 p-0">
           {steps.map((step, index) => (

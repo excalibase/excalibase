@@ -18,13 +18,13 @@ export function ChoiceList({ choices, kind, onKind }: Props) {
         const Icon = ICONS[value];
         const on = value === kind;
         return (
-          <label key={value} className={cn('flex cursor-pointer items-start gap-3 rounded-[10px] p-3', on ? 'border-2 border-[#6946e6] bg-[#1a1730]' : 'border border-border-secondary bg-surface-card')}>
-            <input type="radio" name="service" value={value} checked={on} onChange={() => onKind(value)} className="mt-1" />
-            <span className="flex flex-1 flex-col gap-1">
+          <div key={value} className={cn('relative flex items-start gap-3 rounded-[10px] p-3', on ? 'border-2 border-[#6946e6] bg-[#1a1730]' : 'border border-border-secondary bg-surface-card')}>
+            <input id={`add-${value}`} type="radio" name="service" value={value} checked={on} onChange={() => onKind(value)} className="mt-1" />
+            <label htmlFor={`add-${value}`} className="flex flex-1 cursor-pointer flex-col gap-1 after:absolute after:inset-0">
               <span className="flex items-center gap-2 font-semibold"><Icon className="h-[18px] w-[18px] text-text-secondary" aria-hidden="true" />{label}</span>
               <span className="text-text-tertiary">{detail}</span>
-            </span>
-          </label>
+            </label>
+          </div>
         );
       })}
     </div>

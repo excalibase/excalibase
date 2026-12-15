@@ -144,7 +144,7 @@ describe('AppStep', () => {
     await user.click(screen.getByRole('button', { name: 'Deploy app' }));
     await waitFor(() => expect(onCreated).toHaveBeenCalled());
     expect(posted()?.[1]).toMatchObject({ env: [{ name: 'DATABASE_URL', kind: 'reference', reference: { sourceKind: 'database', sourceName: 'appdb', variable: 'DATABASE_URL' } }] });
-    expect(screen.queryByLabelText('Reference')).toBeInTheDocument();
+    expect(screen.getByLabelText('Reference')).toBeInTheDocument();
   });
 
   test('a project with no database offers no reference', () => {

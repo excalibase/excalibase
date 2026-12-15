@@ -13,7 +13,7 @@ const FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]),select:n
 
 // The modal of the Add service boards: a scrim, a titled panel, Escape closes, Tab stays inside, focus returns to where it was.
 export function DialogFrame({ titleId, title, onClose, onBack, aside, children }: Props) {
-  const panel = useRef<HTMLDivElement>(null);
+  const panel = useRef<HTMLDialogElement>(null);
   const close = useRef(onClose);
   useEffect(() => {
     close.current = onClose;
@@ -40,7 +40,7 @@ export function DialogFrame({ titleId, title, onClose, onBack, aside, children }
 
   return (
     <div className="fixed inset-0 z-40 flex items-start justify-center overflow-y-auto bg-[rgba(5,6,10,0.72)] p-4 pt-14">
-      <div ref={panel} role="dialog" aria-modal="true" aria-labelledby={titleId} className="flex w-full max-w-[760px] flex-col rounded-xl border border-border-secondary bg-bg-secondary">
+      <dialog open ref={panel} aria-modal="true" aria-labelledby={titleId} className="static m-0 flex w-full p-0 text-inherit max-w-[760px] flex-col rounded-xl border border-border-secondary bg-bg-secondary">
         <div className="flex items-center gap-2 border-b border-border-primary px-5 py-4">
           {onBack && <button type="button" className="ghost" aria-label="Back to the choice" onClick={onBack}>‹</button>}
           <h2 id={titleId} className="m-0 text-lg font-semibold">{title}</h2>
@@ -48,7 +48,7 @@ export function DialogFrame({ titleId, title, onClose, onBack, aside, children }
           <button type="button" aria-label="Close" className="ghost ml-auto h-10 w-10 justify-center" onClick={onClose}>✕</button>
         </div>
         {children}
-      </div>
+      </dialog>
     </div>
   );
 }

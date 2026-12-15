@@ -65,7 +65,7 @@ describe('OnboardingPage', () => {
     setup();
     expect(await screen.findByRole('heading', { level: 1, name: 'Your first API call' })).toBeInTheDocument();
     expect(await screen.findByText(/Shop · 2 of 6 done/)).toBeInTheDocument();
-    expect(screen.getByRole('progressbar', { name: 'Setup progress' })).toHaveAttribute('aria-valuenow', '2');
+    expect(screen.getByRole('progressbar', { name: 'Setup progress' })).toHaveAttribute('value', '2');
     expect(screen.getAllByRole('listitem').slice(0, 6)).toHaveLength(6);
     expect(step(/Create a table/)).toHaveTextContent('orders');
   });
@@ -73,7 +73,7 @@ describe('OnboardingPage', () => {
   test('does not pretend a step is done while its data is loading or failed', async () => {
     setup({ failing: ['/permissions', '/sdk-keys', '/cors'] });
     await screen.findByText(/Shop · 2 of 6 done/);
-    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '2');
+    expect(screen.getByRole('progressbar')).toHaveAttribute('value', '2');
   });
 
   test('saving access grants the checked role read on the first table', async () => {

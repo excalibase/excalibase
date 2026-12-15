@@ -38,7 +38,7 @@ export function ProjectServicesPage() {
   );
   const closeAdd = useCallback(() => navigate({ search: addSearch(params, null, 1).toString() }), [params, navigate]);
   const created = useCallback(
-    (ref: ServiceRef | null) => navigate({ search: panelSearch(addSearch(params, null, 1), ref, undefined).toString() }, { replace: true }),
+    (ref: ServiceRef | null) => navigate({ search: panelSearch(addSearch(params, null, 1), ref).toString() }, { replace: true }),
     [params, navigate],
   );
   const open = service && !services.loading && hasService(services, service) ? service : null;
