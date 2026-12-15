@@ -1,4 +1,4 @@
-import { Page } from '@playwright/test';
+import { Page, expect } from '@playwright/test';
 
 /**
  * VaultGuard (added in feat/security-hardening-studio) wraps the entire
@@ -324,4 +324,17 @@ export async function openSite(page: Page, projectId: string, siteId: string, ta
   }
   await page.route(`**/api/projects/${projectId}/apps/`, (route) => route.fulfill(json([])));
   return page.goto(`/project/${projectId}?service=site:${siteId}&tab=${tab}`);
+}
+
+// With studio_v2 the project has no side menu: its pages are listed in the search (Ctrl+K).
+// Names are the ones the palette shows, such as "SQL Editor" or "Database: Tables".
+export async function expectProjectPages(page: Page, { shown, hidden = [] }: { shown: string[]; hidden?: string[] }) {
+  await expect(page.getByTestId('studio-shell')).toBeVisible();
+  await page.keyboard.press('Control+k');
+  const dialog = page.getByRole('dialog', { name: 'Search' });
+  await expect(dialog).toBeVisible();
+  for (const name of shown) await expect(dialog.getByRole('option', { name, exact: true })).toBeVisible();
+  for (const name of hidden) await expect(dialog.getByRole('option', { name, exact: true })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
 }

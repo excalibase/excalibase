@@ -58,11 +58,11 @@ export function ProjectCrumb() {
   );
 }
 
-// Backups and the other pages stay in the rail.
+// The project's own pages. What one service has (data, backups, metrics) is in its panel.
 const TABS = [
   { label: 'Services', to: '' },
-  { label: 'Variables', to: 'variables' },
-  { label: 'Metrics', to: 'monitoring/metrics' },
+  { label: 'Shared variables', to: 'variables' },
+  // Logs of every service of the project, not only the database's: the page the Logs tab of a panel cannot replace.
   { label: 'Logs', to: 'monitoring/logs' },
   { label: 'Settings', to: 'settings' },
 ];

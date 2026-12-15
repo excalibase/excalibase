@@ -1,5 +1,5 @@
 import { describe, test, expect } from 'vitest';
-import { projectPages } from './CommandPalette';
+import { projectPages } from './useProjectPages';
 
 const BASE = { appHosting: true, sites: true, postgres: true, platformStaff: true };
 const labels = (pages: { label: string }[]) => pages.map((p) => p.label);

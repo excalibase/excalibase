@@ -1,5 +1,6 @@
+import { Fragment } from 'react';
 import { Link, type To } from 'react-router-dom';
-import { Box, Code2, Database, FolderOpen, Globe, Loader2, type LucideIcon } from 'lucide-react';
+import { Box, Code2, Database, FolderOpen, Globe, type LucideIcon } from 'lucide-react';
 import { useDeploys, type App } from '../../../api/apps';
 import { useSiteDeploys, type Site } from '../../../api/sites';
 import { useRuntimeStatus } from '../../../hooks/useEdgeFunctions';
@@ -7,7 +8,6 @@ import { useTiers } from '../../../api/tiers';
 import type { Bucket } from '../../../hooks/useStorage';
 import type { DatabaseInstance } from '../../../types';
 import { cn } from '../../../utils/cn';
-import { ToneBadge } from '../../containers/ContainerBits';
 import { databaseServiceStatus } from '../serviceStatus';
 import { appCardDetail, appCardStatus, bucketCardDetail, databaseCardDetail, functionsCardDetail, functionsCardStatus, siteCardDetail, siteCardStatus, type CardStatus } from './cardStatus';
 import { serviceKey, type ServiceRef } from './panelState';
@@ -17,6 +17,8 @@ const POLL_MS = 5000;
 // Enough history to tell whether an earlier deploy is still the one serving.
 const DEPLOYS_READ = 5;
 
+export type CardVariant = 'canvas' | 'rail' | 'icon';
+
 interface CardProps {
   readonly icon: LucideIcon;
   readonly name: string;
@@ -25,109 +27,112 @@ interface CardProps {
   readonly service: ServiceRef;
   readonly selected: boolean;
   readonly to: (service: ServiceRef) => To;
+  readonly variant: CardVariant;
 }
 
-function ServiceCard({ icon: Icon, name, detail, status, service, selected, to }: CardProps) {
-  return (
-    <li>
-      <Link
-        to={to(service)}
-        aria-current={selected ? 'true' : undefined}
-        className={cn(
-          'flex items-start gap-3 rounded-xl border bg-surface-card p-4 transition-colors hover:bg-surface-hover',
-          selected ? 'border-purple-500 ring-1 ring-purple-500/50' : 'border-border-primary',
-        )}
-      >
-        <span className="rounded-lg bg-purple-500/10 p-2 text-purple-400">
-          <Icon className="h-5 w-5" aria-hidden="true" />
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className="block truncate text-sm font-semibold text-text-primary">{name}</span>
-          <span className="block truncate text-xs text-text-tertiary">{detail}</span>
-          {status && (
-            <span className="mt-2 block">
-              <ToneBadge {...status} />
-            </span>
-          )}
-        </span>
-      </Link>
-    </li>
+type ItemProps = Pick<CardProps, 'selected' | 'to' | 'variant'>;
+
+const STATUS_TEXT: Record<CardStatus['tone'], string> = {
+  success: 'text-ok-text',
+  warning: 'text-warn-text',
+  error: 'text-bad-text',
+  progress: 'text-text-secondary',
+  neutral: 'text-text-secondary',
+};
+
+const CARD_BASE = 'flex flex-col gap-2 border bg-surface-card text-text-primary transition-colors hover:bg-surface-hover';
+
+function cardClass(variant: CardVariant, selected: boolean): string {
+  if (variant === 'icon') {
+    return cn('grid h-9 w-9 place-items-center rounded-lg border', selected ? 'border-purple-500 bg-surface-hover text-purple-400' : 'border-transparent text-text-secondary hover:bg-surface-hover');
+  }
+  if (variant === 'rail') {
+    return cn(CARD_BASE, 'w-full rounded-[10px] p-3', selected ? 'border-2 border-purple-500 bg-surface-hover' : 'border-border-secondary');
+  }
+  return cn(CARD_BASE, 'h-24 w-60 rounded-xl p-3.5', selected ? 'border-purple-500 ring-1 ring-purple-500/50' : 'border-border-secondary');
+}
+
+function ServiceCard({ icon: Icon, name, detail, status, service, selected, to, variant }: CardProps) {
+  const link = (
+    <Link to={to(service)} aria-current={selected ? 'true' : undefined} aria-label={variant === 'icon' ? name : undefined} title={variant === 'icon' ? name : undefined} className={cardClass(variant, selected)}>
+      {variant === 'icon' ? (
+        <Icon className="h-[18px] w-[18px]" aria-hidden="true" />
+      ) : (
+        <>
+          <span className="flex items-center gap-2 text-sm font-semibold">
+            <Icon className={cn('h-[18px] w-[18px]', service.kind === 'database' ? 'text-purple-400' : 'text-text-secondary')} aria-hidden="true" />
+            <span className="truncate">{name}</span>
+          </span>
+          <span className="truncate text-xs text-text-tertiary">{detail}</span>
+          {status && <span className={cn('truncate text-xs', STATUS_TEXT[status.tone])}><span aria-hidden="true">● </span>{status.label}</span>}
+        </>
+      )}
+    </Link>
   );
+  return variant === 'canvas' ? link : <li>{link}</li>;
 }
 
-function DatabaseCard({ project, ...rest }: { readonly project: DatabaseInstance } & Pick<CardProps, 'selected' | 'to'>) {
+function DatabaseCard({ project, ...rest }: { readonly project: DatabaseInstance } & ItemProps) {
   const { data: tiers } = useTiers();
   const cpu = tiers?.find((tier) => tier.tier === project.tier)?.cpu;
-  return (
-    <ServiceCard
-      icon={Database}
-      name="Database"
-      detail={databaseCardDetail(project, cpu)}
-      status={databaseServiceStatus(project)}
-      service={{ kind: 'database' }}
-      {...rest}
-    />
-  );
+  return <ServiceCard icon={Database} name="Database" detail={databaseCardDetail(project, cpu)} status={databaseServiceStatus(project)} service={{ kind: 'database' }} {...rest} />;
 }
 
-function AppCard({ app, projectId, ...rest }: { readonly app: App; readonly projectId: string } & Pick<CardProps, 'selected' | 'to'>) {
+function AppCard({ app, projectId, ...rest }: { readonly app: App; readonly projectId: string } & ItemProps) {
   const { data: deploys } = useDeploys(projectId, app.id, POLL_MS, DEPLOYS_READ);
   return <ServiceCard icon={Box} name={app.name} detail={appCardDetail(app)} status={appCardStatus(app, deploys)} service={{ kind: 'app', id: app.id }} {...rest} />;
 }
 
-function SiteCard({ site, projectId, ...rest }: { readonly site: Site; readonly projectId: string } & Pick<CardProps, 'selected' | 'to'>) {
+function SiteCard({ site, projectId, ...rest }: { readonly site: Site; readonly projectId: string } & ItemProps) {
   const { data: deploys } = useSiteDeploys(projectId, site.id);
   return <ServiceCard icon={Globe} name={site.name} detail={siteCardDetail(site)} status={siteCardStatus(site, deploys)} service={{ kind: 'site', id: site.id }} {...rest} />;
 }
 
-function FunctionsCard({ projectId, count, ...rest }: { readonly projectId: string; readonly count: number } & Pick<CardProps, 'selected' | 'to'>) {
+function FunctionsCard({ projectId, count, ...rest }: { readonly projectId: string; readonly count: number } & ItemProps) {
   const { data: runtime } = useRuntimeStatus(projectId);
   return <ServiceCard icon={Code2} name="Functions" detail={functionsCardDetail(count)} status={functionsCardStatus(runtime)} service={{ kind: 'functions' }} {...rest} />;
 }
 
-interface ServiceListProps {
+interface ItemsProps {
   readonly projectId: string;
   readonly services: ProjectServices;
   readonly selected: ServiceRef | null;
   readonly to: (service: ServiceRef) => To;
+  readonly variant: CardVariant;
+  // Canvas only: where each card sits, by service key.
+  readonly place?: (key: string) => React.CSSProperties;
 }
 
-// One card per service the project holds, each with its own status. The
-// selected card is the one whose panel is open.
-export function ServiceList({ projectId, services, selected, to }: ServiceListProps) {
+// The card of one service in the shape of the view: a canvas card, a rail card or an icon.
+export function ServiceItems({ projectId, services, selected, to, variant, place }: ItemsProps) {
   const current = selected ? serviceKey(selected) : '';
-  const isSelected = (service: ServiceRef) => serviceKey(service) === current;
+  const item = (service: ServiceRef) => ({ selected: serviceKey(service) === current, to, variant });
+  const wrap = (service: ServiceRef, node: React.ReactNode) =>
+    variant === 'canvas' ? (
+      <div key={serviceKey(service)} data-service={serviceKey(service)} className="absolute" style={place?.(serviceKey(service))}>{node}</div>
+    ) : (
+      <Fragment key={serviceKey(service)}>{node}</Fragment>
+    );
   return (
-    <ul aria-label="Services" className={selected ? 'space-y-3' : 'grid gap-3 sm:grid-cols-2 lg:grid-cols-3'}>
-      {services.database && <DatabaseCard project={services.database} selected={isSelected({ kind: 'database' })} to={to} />}
-      {services.apps.map((app) => (
-        <AppCard key={app.id} app={app} projectId={projectId} selected={isSelected({ kind: 'app', id: app.id })} to={to} />
-      ))}
-      {services.sites.map((site) => (
-        <SiteCard key={site.id} site={site} projectId={projectId} selected={isSelected({ kind: 'site', id: site.id })} to={to} />
-      ))}
-      {services.buckets.map((bucket: Bucket) => (
-        <ServiceCard
-          key={bucket.id}
-          icon={FolderOpen}
-          name={bucket.name}
-          detail={bucketCardDetail(bucket)}
-          service={{ kind: 'storage', id: bucket.name }}
-          selected={isSelected({ kind: 'storage', id: bucket.name })}
-          to={to}
-        />
-      ))}
-      {services.functionsOffered && (
-        <FunctionsCard projectId={projectId} count={services.functions.length} selected={isSelected({ kind: 'functions' })} to={to} />
-      )}
-    </ul>
+    <>
+      {services.database && wrap({ kind: 'database' }, <DatabaseCard project={services.database} {...item({ kind: 'database' })} />)}
+      {services.apps.map((app) => wrap({ kind: 'app', id: app.id }, <AppCard app={app} projectId={projectId} {...item({ kind: 'app', id: app.id })} />))}
+      {services.sites.map((site) => wrap({ kind: 'site', id: site.id }, <SiteCard site={site} projectId={projectId} {...item({ kind: 'site', id: site.id })} />))}
+      {services.buckets.map((bucket: Bucket) => {
+        const service: ServiceRef = { kind: 'storage', id: bucket.name };
+        return wrap(service, <ServiceCard icon={FolderOpen} name={bucket.name} detail={bucketCardDetail(bucket)} service={service} {...item(service)} />);
+      })}
+      {services.functionsOffered && wrap({ kind: 'functions' }, <FunctionsCard projectId={projectId} count={services.functions.length} {...item({ kind: 'functions' })} />)}
+    </>
   );
 }
 
 export function ServicesLoading() {
   return (
-    <output className="flex justify-center py-10" aria-label="Loading services">
-      <Loader2 className="h-6 w-6 animate-spin text-text-tertiary" />
+    <output className="flex flex-col gap-3 py-6" aria-label="Loading services">
+      <span className="h-6 w-48 animate-pulse rounded-md bg-bg-tertiary" />
+      <span className="h-24 w-60 animate-pulse rounded-xl bg-bg-tertiary" />
+      <span className="h-24 w-60 animate-pulse rounded-xl bg-bg-tertiary" />
     </output>
   );
 }

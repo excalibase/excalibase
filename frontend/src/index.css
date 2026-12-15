@@ -15,6 +15,8 @@
   --text-primary:     #111827;  /* gray-900  */
   --text-secondary:   #4b5563;  /* gray-600  */
   --text-tertiary:    #5f6675;  /* 5:1 on the light surfaces */
+  --bg-input:         #ffffff;
+  color-scheme: light;
   /* Accent — RGB channels so bg-accent-primary/10 etc. work */
   --accent-primary:       147 51 234;   /* purple-600 */
   --accent-primary-hover: 168 85 247;   /* purple-500 */
@@ -22,19 +24,21 @@
 
 /* ── Dark mode ───────────────────────────────────────── */
 .dark {
-  --bg-primary:       #0f0f1e;  /* brand dark */
-  --bg-secondary:     #111827;  /* gray-900   */
-  --bg-tertiary:      #1f2937;  /* gray-800   */
-  --surface-card:     #111827;  /* gray-900   */
-  --surface-hover:    #1f2937;  /* gray-800   */
-  --border-primary:   #1f2937;  /* gray-800   */
-  --border-secondary: #374151;  /* gray-700   */
-  --text-primary:     #ffffff;  /* white      */
-  --text-secondary:   #b0b8c8;  /* 9.5:1 on the dark surfaces */
-  --text-tertiary:    #8b94a8;  /* 5.5:1 or better on every dark surface */
-  /* Accent — RGB channels */
-  --accent-primary:       168 85 247;   /* purple-500 */
-  --accent-primary-hover: 192 132 252;  /* purple-400 */
+  /* The Design system board: one set of tokens for every Studio page. */
+  --bg-primary:       #0e1016;  /* canvas, inputs */
+  --bg-secondary:     #12151d;  /* header, panels */
+  --bg-tertiary:      #1a1e29;  /* secondary button */
+  --surface-card:     #151821;  /* cards */
+  --surface-hover:    #1f1a33;  /* active nav, hover */
+  --border-primary:   #252a36;
+  --border-secondary: #2c3242;  /* input border */
+  --bg-input:         #0e1016;
+  --text-primary:     #e7e9ef;
+  --text-secondary:   #c7ccd8;
+  --text-tertiary:    #9aa1b2;  /* 7.3:1 on the canvas */
+  --accent-primary:       105 70 230;   /* #6946e6, white text 5.8:1 */
+  --accent-primary-hover: 185 164 255;  /* #b9a4ff link and focus */
+  color-scheme: dark;
 }
 
 @layer base {
@@ -48,4 +52,95 @@
     color: var(--text-tertiary);
     opacity: 1;
   }
+}
+
+/* ── Controls: one look on every page ───────────────── */
+@layer base {
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible,
+  [role=tab]:focus-visible {
+    outline: 2px solid #b9a4ff;
+    outline-offset: 2px;
+  }
+  input[aria-label=Search]:focus-visible { outline: none; }
+  :has(> input[aria-label=Search]):focus-within { outline: 2px solid #b9a4ff; outline-offset: 2px; }
+  button:disabled,
+  input:disabled,
+  select:disabled,
+  textarea:disabled,
+  [aria-disabled=true] {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+  input:disabled,
+  select:disabled,
+  textarea:disabled { border-style: dashed; }
+  input[type=checkbox] {
+    appearance: none;
+    -webkit-appearance: none;
+    width: 16px;
+    height: 16px;
+    margin: 0;
+    border: 1px solid var(--border-secondary);
+    border-radius: 4px;
+    background: var(--bg-input);
+    display: inline-grid;
+    place-content: center;
+    flex: none;
+    vertical-align: middle;
+  }
+  input[type=checkbox]:checked { background: #6946e6; border-color: #6946e6; }
+  input[type=checkbox]:checked::after {
+    content: "";
+    width: 8px;
+    height: 4px;
+    border: 2px solid #fff;
+    border-top: 0;
+    border-right: 0;
+    transform: rotate(-45deg) translate(1px, -1px);
+  }
+  input[type=checkbox][role=switch] {
+    width: 32px;
+    height: 18px;
+    border-radius: 999px;
+    place-content: center start;
+    padding: 0 2px;
+    box-sizing: border-box;
+  }
+  input[type=checkbox][role=switch]::after {
+    content: "";
+    width: 12px;
+    height: 12px;
+    border: 0;
+    border-radius: 999px;
+    background: #9aa1b2;
+    transform: none;
+  }
+  input[type=checkbox][role=switch]:checked::after { background: #fff; transform: translateX(14px); }
+  input[type=radio] { accent-color: #6946e6; }
+  select {
+    background-color: var(--bg-input);
+    color: var(--text-primary);
+    border: 1px solid var(--border-secondary);
+    border-radius: 8px;
+  }
+}
+
+@layer components {
+  .btn, .pri, .ghost, .dng, .inp {
+    box-sizing: border-box;
+    min-height: 36px;
+    border-radius: 8px;
+    font-size: 13px;
+    font-family: inherit;
+  }
+  .btn, .pri, .ghost, .dng { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; padding: 8px 12px; }
+  .btn { background: var(--bg-tertiary); border: 1px solid var(--border-secondary); color: var(--text-primary); }
+  .pri { background: #6946e6; border: 1px solid #6946e6; color: #fff; font-weight: 600; padding: 8px 14px; }
+  .ghost { background: transparent; border: 1px solid transparent; color: var(--text-secondary); }
+  .dng { background: #241416; border: 1px solid #5c2a2a; color: #ffb4b4; font-weight: 600; padding: 8px 14px; }
+  .inp { background: var(--bg-input); border: 1px solid var(--border-secondary); color: var(--text-primary); padding: 0 10px; }
 }

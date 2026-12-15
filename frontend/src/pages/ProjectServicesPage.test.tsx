@@ -73,7 +73,10 @@ function renderAt(entry: string) {
   );
 }
 
-beforeEach(() => vi.clearAllMocks());
+beforeEach(() => {
+  vi.clearAllMocks();
+  localStorage.clear();
+});
 
 describe('ProjectServicesPage', () => {
   test('lists a card per service with its own status', async () => {
@@ -325,6 +328,71 @@ describe('ProjectServicesPage', () => {
       renderAt('/project/p1');
       await screen.findByTestId('project-services');
       expect(screen.queryByTestId('sites-unavailable')).not.toBeInTheDocument();
+    });
+  });
+
+  describe('services canvas', () => {
+    const reading = { ...app, env: [{ name: 'DATABASE_URL', kind: 'reference', reference: { sourceKind: 'database', sourceName: '', variable: 'DATABASE_URL' } }] };
+
+    test('an app that reads the database gets an arrow with the variable name', async () => {
+      stub({ apps: [reading], deploys: [deploy('succeeded')] });
+      renderAt('/project/p1');
+      const edges = await screen.findByTestId('canvas-edges');
+      await screen.findByRole('link', { name: /api/ });
+      expect(edges.querySelector('marker#canvas-arrow')).not.toBeNull();
+      expect(edges.querySelector('[data-edge="app:api>database"]')).not.toBeNull();
+      expect(within(edges).getByText('DATABASE_URL')).toBeInTheDocument();
+    });
+
+    test('an app that does not read the database has no line', async () => {
+      stub({ apps: [app], deploys: [deploy('succeeded')] });
+      renderAt('/project/p1');
+      const edges = await screen.findByTestId('canvas-edges');
+      await screen.findByRole('link', { name: /api/ });
+      expect(edges.querySelector('[data-edge]')).toBeNull();
+    });
+
+    test('zoom buttons scale the canvas and Fit restores it', async () => {
+      stub({ apps: [app], deploys: [deploy('succeeded')] });
+      renderAt('/project/p1');
+      const canvas = (await screen.findByTestId('canvas-edges')).parentElement as HTMLElement;
+      expect(canvas.style.transform).toBe('scale(1)');
+      await userEvent.click(screen.getByRole('button', { name: 'Zoom in' }));
+      expect(canvas.style.transform).toBe('scale(1.25)');
+      await userEvent.click(screen.getByRole('button', { name: 'Fit' }));
+      expect(canvas.style.transform).toBe('scale(1)');
+    });
+  });
+
+  describe('services rail', () => {
+    test('opening a service turns the canvas into a rail with a collapse button', async () => {
+      stub({ apps: [app], deploys: [deploy('succeeded')] });
+      renderAt('/project/p1?service=database');
+      expect(await screen.findByRole('region', { name: 'Services rail' })).toBeInTheDocument();
+      expect(screen.queryByRole('region', { name: 'Services canvas' })).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Collapse services' })).toBeInTheDocument();
+    });
+
+    test('collapsing leaves one icon link per service, expanding brings the cards back, and the choice is kept', async () => {
+      stub({ apps: [app], deploys: [deploy('succeeded')] });
+      renderAt('/project/p1?service=database');
+      const rail = await screen.findByRole('region', { name: 'Services rail' });
+      await within(rail).findByText('App · ghcr.io/me/api:1');
+      await userEvent.click(screen.getByRole('button', { name: 'Collapse services' }));
+      expect(within(rail).queryByText('App · ghcr.io/me/api:1')).not.toBeInTheDocument();
+      expect(within(rail).getByRole('link', { name: 'api' })).toHaveAttribute('href', '/project/p1?service=app%3Aapi');
+      expect(within(rail).getByRole('link', { name: 'Database' })).toHaveAttribute('aria-current', 'true');
+      expect(localStorage.getItem('services-rail-collapsed')).toBe('1');
+      await userEvent.click(screen.getByRole('button', { name: 'Expand services' }));
+      expect(within(rail).getByText('App · ghcr.io/me/api:1')).toBeInTheDocument();
+      expect(localStorage.getItem('services-rail-collapsed')).toBe('0');
+    });
+
+    test('a collapsed rail stays collapsed on the next visit', async () => {
+      localStorage.setItem('services-rail-collapsed', '1');
+      stub({ apps: [app], deploys: [deploy('succeeded')] });
+      renderAt('/project/p1?service=database');
+      expect(await screen.findByRole('button', { name: 'Expand services' })).toBeInTheDocument();
     });
   });
 });

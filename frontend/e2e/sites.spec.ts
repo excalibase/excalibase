@@ -1,5 +1,5 @@
 import { test, expect, type Page, type Route } from '@playwright/test';
-import { FORCED_V2, loginAs, mockProject, mockProjectRole, mockSchemaEndpoints, openSite } from './helpers';
+import { FORCED_V2, expectProjectPages, loginAs, mockProject, mockProjectRole, mockSchemaEndpoints, openSite } from './helpers';
 
 // Sites (EXC-353): static frontend hosting, shown only when /api/config reports sites.
 const SITES_PATH = '/api/projects/test-project/sites';
@@ -469,8 +469,12 @@ test.describe('Sites', () => {
   }) => {
     await mockConfig(page, false);
     await page.goto('/project/test-project');
-    await expect(page.getByTestId('nav-containers')).toBeVisible();
-    await expect(page.getByTestId('nav-sites')).toHaveCount(0);
+    if (FORCED_V2) {
+      await expectProjectPages(page, { shown: ['Apps'], hidden: ['Sites'] });
+    } else {
+      await expect(page.getByTestId('nav-containers')).toBeVisible();
+      await expect(page.getByTestId('nav-sites')).toHaveCount(0);
+    }
     await expect(page.getByTestId('sites-unavailable')).toContainText(
       "Static frontend hosting isn't available on this install; deploy your frontend as a container.",
     );

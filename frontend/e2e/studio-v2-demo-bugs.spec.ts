@@ -53,10 +53,12 @@ test.describe('Studio v2 demo bugs', () => {
     await page.route('**/api/schema/p1/tables*', (route) => route.fulfill(json([{ name: 'todos' }])));
     await page.route('**/api/projects/p1/db-endpoint', (route) => route.fulfill(json({ host: 'db.example.com', port: 5432 })));
     await page.goto('/project/p1?service=database&tab=connect');
-    await expect(page.getByTestId('connect-snippets')).toBeVisible();
-    await expect(page.getByTestId('connection-strings')).toBeVisible();
+    await expect(page.getByTestId('connect-code')).toBeVisible();
     await page.waitForTimeout(500);
     expect(await page.locator('main').evaluate((main) => main.scrollTop)).toBe(0);
+    expect(await page.getByTestId('service-panel').evaluate((panel) => panel.scrollTop)).toBe(0);
+    await page.getByText('Connection strings', { exact: true }).click();
+    await expect(page.getByTestId('connection-strings')).toBeVisible();
   });
 
   test('the phone drawer uses the v2 names', async ({ page }) => {
@@ -65,8 +67,8 @@ test.describe('Studio v2 demo bugs', () => {
     await page.goto('/project/p1/database/overview');
     await page.getByRole('button', { name: 'Menu', exact: true }).click();
     const drawer = page.getByRole('dialog', { name: 'Project navigation' });
-    await expect(drawer.getByTestId('nav-containers')).toHaveText('Apps');
-    await expect(drawer.getByTestId('nav-database')).toHaveText('Database');
+    await expect(drawer.getByRole('link', { name: 'Apps', exact: true })).toBeVisible();
+    await expect(drawer.getByRole('link', { name: 'Database: Overview' })).toBeVisible();
     await expect(drawer.getByText(/^(Databases|Containers|Vault)$/)).toHaveCount(0);
   });
 

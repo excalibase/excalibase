@@ -210,6 +210,10 @@ function Danger({ project }: { readonly project: DatabaseInstance }) {
 export function DbOverviewTab({ project }: { readonly project: DatabaseInstance }) {
   return (
     <div className="space-y-5">
+      <nav aria-label="Database tools" className="flex flex-wrap gap-2">
+        <Link to={`/project/${project.projectId}/sql`} className="btn">Open SQL editor</Link>
+        <Link to={`/project/${project.projectId}/schema`} className="btn">Schema</Link>
+      </nav>
       <LiveState project={project} />
       <RetryFailedCard project={project} />
       <LastBackup projectId={project.projectId} />

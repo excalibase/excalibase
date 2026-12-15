@@ -1,14 +1,18 @@
 import { useCallback, useMemo } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useParams, useSearchParams, type To } from 'react-router-dom';
 import { apiErrorMessage } from '../api/apps';
 import { SitesUnavailable } from '../components/services/SitesUnavailable';
 import { AddServiceMenu, EmptyServices } from '../components/services/v2/AddService';
 import { NotOffered } from '../components/services/v2/NotOffered';
 import { ServicePanel } from '../components/services/v2/ServicePanel';
-import { ServiceList, ServicesLoading } from '../components/services/v2/ServiceList';
+import { ServicesLoading } from '../components/services/v2/ServiceList';
+import { ServicesCanvas } from '../components/services/v2/ServicesCanvas';
+import { ServiceRail } from '../components/services/v2/ServiceRail';
 import { panelSearch, parsePanelState, serviceKey, type ServiceRef } from '../components/services/v2/panelState';
 import { hasService, isEmptyProject, useProjectServices } from '../components/services/v2/useProjectServices';
-import { PAGE_CONTAINER_CLASS, PAGE_TITLE_CLASS } from '../components/ui/v2/pageStyles';
+import { ErrorState } from '../components/ui/v2/ErrorState';
+import { PAGE_TITLE_CLASS } from '../components/ui/v2/pageStyles';
 
 // The project's Services tab (studio_v2): a card per service on the left, the
 // selected service's panel beside it, stacked under the cards on a phone. The
@@ -18,6 +22,7 @@ export function ProjectServicesPage() {
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const services = useProjectServices(projectId);
+  const queryClient = useQueryClient();
   const { service, tab } = useMemo(() => parsePanelState(params), [params]);
 
   const to = useCallback(
@@ -28,7 +33,13 @@ export function ProjectServicesPage() {
   const gone = service !== null && !services.loading && open === null;
 
   if (services.error && !services.project) {
-    return <p role="alert" className="py-16 text-center text-sm text-red-400">{apiErrorMessage(services.error, 'Could not load the project')}</p>;
+    return (
+      <div className="px-5 py-16">
+        <ErrorState title={apiErrorMessage(services.error, 'Could not load the project')} onRetry={() => { void queryClient.invalidateQueries(); }}>
+          Nothing was changed. Try again, and if it keeps failing contact support.
+        </ErrorState>
+      </div>
+    );
   }
   if (services.loading && !services.project) return <ServicesLoading />;
 
@@ -45,20 +56,25 @@ export function ProjectServicesPage() {
     );
   }
 
+  const pick = (next: ServiceRef) => to(next);
   return (
-    <div className={PAGE_CONTAINER_CLASS} data-testid="project-services">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="flex min-h-full flex-col md:h-full md:min-h-0" data-testid="project-services">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-primary px-5 py-3">
         <div>
           <h1 className={PAGE_TITLE_CLASS}>{services.project?.projectName || projectId}</h1>
           <p className="text-sm text-text-tertiary">The services in this project. Each one runs and reports on its own.</p>
         </div>
         <AddServiceMenu projectId={projectId} services={services} />
       </div>
-      {failed && <p role="alert" className="text-sm text-red-400">{apiErrorMessage(services.error, 'Some services could not be loaded')}</p>}
-      {gone && <output className="block rounded-lg border border-border-primary bg-surface-card px-4 py-3 text-sm text-text-secondary">That service is not in this project, so there is nothing to open.</output>}
-      <div className={open ? 'grid gap-6 lg:grid-cols-[minmax(16rem,22rem)_minmax(0,1fr)]' : 'grid gap-6'}>
-        <ServiceList projectId={projectId} services={services} selected={open} to={(next) => to(next)} />
-        {open && (
+      {(failed || gone) && (
+        <div className="space-y-2 px-5 pt-3">
+          {failed && <p role="alert" className="text-sm text-bad-text">{apiErrorMessage(services.error, 'Some services could not be loaded')}</p>}
+          {gone && <output className="block rounded-lg border border-border-primary bg-surface-card px-4 py-3 text-sm text-text-secondary">That service is not in this project, so there is nothing to open.</output>}
+        </div>
+      )}
+      {open ? (
+        <div className="flex flex-1 flex-col md:min-h-0 md:flex-row">
+          <ServiceRail projectId={projectId} services={services} selected={open} to={pick} />
           <ServicePanel
             key={serviceKey(open)}
             projectId={projectId}
@@ -68,10 +84,14 @@ export function ProjectServicesPage() {
             onTab={(key) => navigate(to(open, key))}
             onClose={() => navigate(to(null))}
           />
-        )}
+        </div>
+      ) : (
+        <ServicesCanvas projectId={projectId} services={services} to={pick} />
+      )}
+      <div className="px-5">
+        {!services.sitesOn && <SitesUnavailable projectId={projectId} />}
+        <NotOffered appHosting={services.appHosting} storage={services.storageOffered} />
       </div>
-      {!services.sitesOn && <SitesUnavailable projectId={projectId} />}
-      <NotOffered appHosting={services.appHosting} storage={services.storageOffered} />
     </div>
   );
 }

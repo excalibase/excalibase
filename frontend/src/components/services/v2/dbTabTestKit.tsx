@@ -18,9 +18,11 @@ export interface FakePlane {
   routes: Record<string, unknown>;
   failing: Set<string>;
   supportEmail?: string;
+  // Extra fields of /config, such as apiUrl.
+  config: Record<string, unknown>;
 }
 
-export const plane: FakePlane = { role: 'owner', features: {}, routes: {}, failing: new Set(), supportEmail: undefined };
+export const plane: FakePlane = { role: 'owner', features: {}, routes: {}, failing: new Set(), supportEmail: undefined, config: {} };
 
 export function resetPlane() {
   plane.role = 'owner';
@@ -28,6 +30,7 @@ export function resetPlane() {
   plane.routes = {};
   plane.failing = new Set();
   plane.supportEmail = undefined;
+  plane.config = {};
   vi.clearAllMocks();
   useAuthStore.setState({ user: { id: '1', username: 'u', email: 'e', role: 'user' } } as never);
   vi.mocked(api.get).mockImplementation(((url: string) => answer(url)) as never);
@@ -38,7 +41,7 @@ function answer(url: string): Promise<unknown> {
   const ok = (data: unknown) => Promise.resolve({ data });
   if (plane.failing.has(url)) return Promise.reject(Object.assign(new Error('x'), { response: { status: 500, data: { error: 'The server said no' } } }));
   if (url === '/orgs') return ok([{ id: 'org-1', name: 'Acme', role: plane.role }]);
-  if (url === '/config') return ok({ deploymentMode: 'cloud', supportEmail: plane.supportEmail, features: plane.features });
+  if (url === '/config') return ok({ deploymentMode: 'cloud', supportEmail: plane.supportEmail, features: plane.features, ...plane.config });
   if (url in plane.routes) return ok(plane.routes[url]);
   const prefix = Object.keys(plane.routes).find((key) => key.endsWith('*') && url.startsWith(key.slice(0, -1)));
   if (prefix) return ok(plane.routes[prefix]);

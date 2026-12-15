@@ -54,10 +54,10 @@ describe('project navigation names (studio_v2)', () => {
     renderShell();
     await userEvent.click(await screen.findByRole('button', { name: 'Menu' }));
     const drawer = screen.getByRole('dialog', { name: 'Project navigation' });
-    expect(await within(drawer).findByTestId('nav-containers')).toHaveTextContent('Apps');
-    expect(within(drawer).getByTestId('nav-database')).toHaveTextContent('Database');
-    expect(within(drawer).getByTestId('nav-vault')).toHaveTextContent('Secrets');
-    expect(within(drawer).getByTestId('sub-nav')).toHaveTextContent('Database');
+    const pages = await within(drawer).findByTestId('project-pages');
+    expect(within(pages).getByRole('link', { name: 'Apps' })).toBeInTheDocument();
+    expect(within(pages).getByRole('link', { name: 'Secrets' })).toBeInTheDocument();
+    expect(within(pages).getByRole('link', { name: 'Database: Overview' })).toBeInTheDocument();
     for (const old of ['Databases', 'Containers', 'Vault']) expect(within(drawer).queryByText(old)).not.toBeInTheDocument();
   });
 
@@ -69,13 +69,11 @@ describe('project navigation names (studio_v2)', () => {
     expect(screen.queryByText('Databases')).not.toBeInTheDocument();
   });
 
-  test('the desktop rail uses the same names', async () => {
+  test('the desktop has no rail: pages are reached from the services canvas and the search', async () => {
     setPhone(false);
     renderShell();
-    const rail = await screen.findByTestId('icon-rail');
-    // A collapsed rail shows icons; the name is the button's title.
-    expect(await within(rail).findByTestId('nav-containers')).toHaveAttribute('title', 'Apps');
-    expect(within(rail).getByTestId('nav-database')).toHaveAttribute('title', 'Database');
-    expect(within(rail).getByTestId('nav-vault')).toHaveAttribute('title', 'Secrets');
+    expect(await screen.findByText('database page')).toBeInTheDocument();
+    expect(screen.queryByTestId('icon-rail')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('sub-nav')).not.toBeInTheDocument();
   });
 });

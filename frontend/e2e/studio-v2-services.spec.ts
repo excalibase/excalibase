@@ -135,6 +135,7 @@ test.describe('Studio v2 services', () => {
     await mockWorld(page, FULL);
     await page.goto('/project/p1?service=database&tab=connect');
     await expect(page.getByRole('tab', { name: 'Connect' })).toHaveAttribute('aria-selected', 'true');
+    await page.getByText('Connection strings', { exact: true }).click();
     await expect(page.getByTestId('connection-strings')).toBeVisible();
     await expect(page.getByTestId('public-port-card')).toBeVisible();
     await expect(page.getByTestId('allow-list')).toBeVisible();

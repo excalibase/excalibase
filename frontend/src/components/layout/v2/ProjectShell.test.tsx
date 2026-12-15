@@ -64,18 +64,19 @@ describe('ProjectShell', () => {
     expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
   });
 
-  test('the tab bar offers Services, Variables, Metrics, Logs and Settings, each named for the page it opens', async () => {
+  test('the tab bar offers Services, Shared variables, Logs and Settings, each named for the page it opens', async () => {
     renderShell('/project/p1');
     const tabs = await screen.findByRole('navigation', { name: 'Project' });
-    expect(within(tabs).getAllByRole('link').map((a) => a.textContent)).toEqual(['Services', 'Variables', 'Metrics', 'Logs', 'Settings']);
-    expect(within(tabs).getByRole('link', { name: 'Variables' })).toHaveAttribute('href', '/project/p1/variables');
-    expect(within(tabs).getByRole('link', { name: 'Metrics' })).toHaveAttribute('href', '/project/p1/monitoring/metrics');
+    expect(within(tabs).getAllByRole('link').map((a) => a.textContent)).toEqual(['Services', 'Shared variables', 'Logs', 'Settings']);
     expect(within(tabs).getByRole('link', { name: 'Logs' })).toHaveAttribute('href', '/project/p1/monitoring/logs');
+    expect(within(tabs).getByRole('link', { name: 'Shared variables' })).toHaveAttribute('href', '/project/p1/variables');
+    expect(within(tabs).getByRole('link', { name: 'Settings' })).toHaveAttribute('href', '/project/p1/settings');
   });
 
   test('activeTab matches sub-paths and leaves unlisted pages unmarked', () => {
     expect(activeTab('/project/p1', 'p1')).toBe('');
-    expect(activeTab('/project/p1/monitoring/metrics', 'p1')).toBe('monitoring/metrics');
+    expect(activeTab('/project/p1/monitoring/logs', 'p1')).toBe('monitoring/logs');
+    expect(activeTab('/project/p1/monitoring/metrics', 'p1')).toBeUndefined();
     expect(activeTab('/project/p1/variables', 'p1')).toBe('variables');
     expect(activeTab('/project/p1/sql', 'p1')).toBeUndefined();
   });
@@ -133,22 +134,16 @@ describe('ProjectShell on a phone', () => {
     expect(screen.getByRole('main')).not.toHaveClass('p-6');
   });
 
-  test('the button opens a modal drawer with the rail and moves focus into it', async () => {
+  test('the button opens a modal drawer with the pages of the project and moves focus into it', async () => {
     renderShell('/project/p1');
     const { menu, drawer } = await openDrawer();
     expect(menu).toHaveAttribute('aria-expanded', 'true');
     expect(menu).toHaveAttribute('aria-controls', drawer.id);
     expect(drawer).toHaveAttribute('aria-modal', 'true');
-    expect(within(drawer).getByTestId('icon-rail')).toBeInTheDocument();
-    expect(within(drawer).queryByTestId('sidebar-settings')).not.toBeInTheDocument();
+    expect(within(drawer).getByTestId('project-pages')).toBeInTheDocument();
+    expect(within(drawer).getByRole('link', { name: 'SQL Editor' })).toHaveAttribute('href', '/project/p1/sql');
+    expect(within(drawer.ownerDocument.body).queryByTestId('icon-rail')).not.toBeInTheDocument();
     expect(drawer).toContainElement(document.activeElement as HTMLElement);
-  });
-
-  test('a page with a sub-navigation shows it inside the drawer only', async () => {
-    renderShell('/project/p1/database/overview');
-    const { drawer } = await openDrawer();
-    expect(within(drawer).getByTestId('sub-nav')).toBeInTheDocument();
-    expect(screen.getAllByTestId('sub-nav')).toHaveLength(1);
   });
 
   test('everything behind the drawer is inert while it is open', async () => {
@@ -239,7 +234,7 @@ describe('ProjectShell on a phone', () => {
   test('navigating from the drawer closes it and puts focus on the menu button', async () => {
     renderShell('/project/p1');
     const { menu, drawer } = await openDrawer();
-    await userEvent.click(within(drawer).getByTestId('nav-sql'));
+    await userEvent.click(within(drawer).getByRole('link', { name: 'SQL Editor' }));
     expect(await screen.findByText('sql page')).toBeInTheDocument();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(menu).toHaveFocus();
@@ -257,14 +252,13 @@ describe('ProjectShell on a phone', () => {
     expect(last).toHaveFocus();
   });
 
-  test('widening the window past the breakpoint closes the drawer and brings the rail back', async () => {
+  test('widening the window past the breakpoint closes the drawer', async () => {
     renderShell('/project/p1');
     await openDrawer();
     resizeTo(false);
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Menu' })).not.toBeInTheDocument();
-    expect(screen.getByTestId('icon-rail')).toBeInTheDocument();
-    expect(screen.getByRole('main')).toHaveClass('p-6');
+    expect(screen.getByRole('main')).toHaveClass('p-0');
   });
 
   test('stops listening for window changes when the shell goes away', async () => {
@@ -279,17 +273,21 @@ describe('ProjectShell on a phone', () => {
 describe('ProjectShell on a desktop', () => {
   beforeEach(() => { vi.clearAllMocks(); setPhone(false); });
 
-  test('keeps the rail, the mode control and the desktop padding, and has no menu button', async () => {
-    renderShell('/project/p1');
-    expect(await screen.findByTestId('icon-rail')).toBeInTheDocument();
-    expect(screen.getByTestId('sidebar-settings')).toBeInTheDocument();
+  test('has no icon rail and no sub-navigation, no menu button, and the desktop padding', async () => {
+    renderShell('/project/p1/database/overview');
+    expect(await screen.findByText('database page')).toBeInTheDocument();
+    expect(screen.queryByTestId('icon-rail')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('sub-nav')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('sidebar-settings')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Menu' })).not.toBeInTheDocument();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(screen.getByRole('main')).toHaveClass('p-6');
   });
 
-  test('shows the sub-navigation beside the content', async () => {
-    renderShell('/project/p1/database/overview');
-    expect(await screen.findByTestId('sub-nav')).toBeInTheDocument();
+  test('the services page itself is full bleed so the canvas reaches the edges', async () => {
+    renderShell('/project/p1');
+    expect(await screen.findByText('services page')).toBeInTheDocument();
+    expect(screen.getByRole('main')).toHaveClass('p-0');
+    expect(screen.getByRole('main')).not.toHaveClass('p-6');
   });
 });

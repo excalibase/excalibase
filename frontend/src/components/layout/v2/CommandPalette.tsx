@@ -3,44 +3,13 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { Command } from 'cmdk';
 import { BookOpen, Boxes, Database, Compass } from 'lucide-react';
 import { useMyProjects, useCurrentOrg } from '../../../hooks/useMemberOrgs';
-import { sectionLabel, visibleNavItems, visibleProjectNav, type NavCapabilities } from '../navigation';
-import { useAppHostingEnabled, useFeatures, useFunctionsOffered, useSitesEnabled } from '../../../hooks/useDeploymentMode';
-import { useInstance } from '../../../hooks/useProvisioning';
-import { useProjectIsDocumentDB } from '../../../hooks/useDocuments';
-import { isMySQLProject } from '../../../utils/engine';
-import { useAuthStore } from '../../../stores/auth-store';
-import { useProjectRole } from '../../../hooks/useProjectRole';
-import type { Feature } from '../../../hooks/useDeploymentMode';
 import { DOCS_LINKS, shellNav } from './navV2';
+import { useProjectPages, type Destination } from './useProjectPages';
 import { containerPath } from '../../containers/ContainerNav';
 import { useProjectContainers } from '../../../api/projectContainers';
 
 const ITEM = 'flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm text-text-secondary cursor-pointer data-[selected=true]:bg-purple-500/10 data-[selected=true]:text-purple-400';
 const GROUP = '[&_[cmdk-group-heading]]:px-3 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-[10px] [&_[cmdk-group-heading]]:uppercase [&_[cmdk-group-heading]]:tracking-wider [&_[cmdk-group-heading]]:text-text-tertiary';
-
-interface Destination { key: string; label: string; to: string; external?: boolean }
-
-// Pages of the project that is open: the leaf pages the project navigation itself shows, by the same rules.
-export function projectPages(
-  projectId: string | undefined,
-  capabilities: NavCapabilities,
-  documentDb: boolean,
-  features: Partial<Record<Feature, boolean>>,
-  canDevelop = true,
-): Destination[] {
-  if (!projectId) return [];
-  const postgres = capabilities.postgres !== false;
-  return visibleProjectNav(capabilities).flatMap((section) => {
-    const pages = section.children
-      ? visibleNavItems(section.children, documentDb, postgres, features, canDevelop)
-      : [{ label: sectionLabel(section, true), to: section.to ?? '' }];
-    return pages.map((page) => ({
-      key: `${section.key}:${page.to}`,
-      label: section.children ? `${sectionLabel(section, true)}: ${page.label}` : page.label,
-      to: `/project/${projectId}/${page.to}`.replace(/\/$/, ''),
-    }));
-  });
-}
 
 // ⌘K / Ctrl+K: searches the person's own projects and where they can go.
 export function CommandPalette({ open, onOpenChange }: { readonly open: boolean; readonly onOpenChange: (open: boolean) => void }) {
@@ -49,18 +18,7 @@ export function CommandPalette({ open, onOpenChange }: { readonly open: boolean;
   const { data: projects } = useMyProjects();
   const { org } = useCurrentOrg();
   const { containers } = useProjectContainers();
-  const { enabled: appHosting } = useAppHostingEnabled();
-  const { enabled: sites } = useSitesEnabled();
-  const { offered: functions } = useFunctionsOffered();
-  const { data: project } = useInstance(projectId ?? '');
-  const { data: documentDb = false } = useProjectIsDocumentDB(projectId ?? '');
-  const features = useFeatures();
-  const { canDevelop } = useProjectRole(projectId ?? '');
-  const platformStaff = useAuthStore((s) => s.user?.role === 'platform_admin' || s.user?.role === 'platform_operator');
-  const pages = useMemo(
-    () => projectPages(projectId, { appHosting, sites, postgres: !isMySQLProject(project), platformStaff, functions }, documentDb, features, canDevelop),
-    [projectId, appHosting, sites, functions, project, platformStaff, documentDb, features, canDevelop],
-  );
+  const pages = useProjectPages(projectId);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

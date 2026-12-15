@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Box, Code2, Database, FolderOpen, Globe, type LucideIcon } from 'lucide-react';
-import { secondaryButton } from '../../containers/ContainerBits';
 import type { ProjectServices } from './useProjectServices';
 
 interface Option {
@@ -45,7 +44,7 @@ export function AddServiceMenu({ projectId, services }: { readonly projectId: st
 
   return (
     <div ref={root} className="relative">
-      <button type="button" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)} className={secondaryButton}>
+      <button type="button" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)} className="pri">
         + Add service
       </button>
       {open && (

@@ -105,7 +105,7 @@ export function ResetPasswordButton({ projectId }: { readonly projectId: string 
 
   return (
     <>
-      <Button variant="secondary" size="sm" onClick={() => setStep({ kind: 'asking' })}>
+      <Button variant="secondary" size="sm" className="inline-flex items-center" onClick={() => setStep({ kind: 'asking' })}>
         <KeyRound className="w-4 h-4 mr-1.5" /> Reset password
       </Button>
       {step.kind === 'asking' && (

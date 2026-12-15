@@ -1,5 +1,5 @@
 import { test, expect, Page } from '@playwright/test';
-import { FORCED_V2, loginAs, mockSchemaEndpoints } from './helpers';
+import { FORCED_V2, expectProjectPages, loginAs, mockSchemaEndpoints } from './helpers';
 
 // ADR 0041: MySQL is offered only where the server can create it (/api/config's top-level mysql).
 const FIRST_RENDER = 20_000;
@@ -67,11 +67,15 @@ test.describe('MySQL projects', () => {
     await page.goto(FORCED_V2 ? `/project/${PROJECT_ID}?service=database&tab=connect` : `/project/${PROJECT_ID}`);
     await expect(endpoint).toContainText('Not reachable from the internet', { timeout: FIRST_RENDER });
     await expect(endpoint).not.toContainText('svc.cluster.local');
-    await expect(page.getByTestId('nav-settings')).toBeVisible();
     // ADR 0041 decision 9: the engine-aware pages are listed, the Postgres-only ones are not.
-    await expect(page.getByTestId('nav-sql')).toBeVisible();
-    await expect(page.getByTestId('nav-database')).toBeVisible();
-    await expect(page.getByTestId('nav-auth')).toHaveCount(0);
+    if (FORCED_V2) {
+      await expectProjectPages(page, { shown: ['Settings', 'SQL Editor', 'Database: Tables'], hidden: ['Authentication: Users', 'Database: Roles'] });
+    } else {
+      await expect(page.getByTestId('nav-settings')).toBeVisible();
+      await expect(page.getByTestId('nav-sql')).toBeVisible();
+      await expect(page.getByTestId('nav-database')).toBeVisible();
+      await expect(page.getByTestId('nav-auth')).toHaveCount(0);
+    }
     await page.goto(`/project/${PROJECT_ID}/auth/users`);
     await expect(page.getByTestId('postgres-required')).toBeVisible({ timeout: FIRST_RENDER });
   });
