@@ -26,6 +26,7 @@ const (
 	countKeysSQL = `SELECT count(*) FILTER (WHERE revoked_at IS NULL AND (expires_at IS NULL OR expires_at > $2)), count(*) FILTER (WHERE created_at > $3), count(*) FROM ssh_keys WHERE user_id = $1`
 	insertKeySQL = `INSERT INTO ssh_keys (id, user_id, name, algorithm, public_key, fingerprint_sha256, created_at, expires_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`
 	sweepKeysSQL = `UPDATE ssh_keys SET revoked_at = $1 WHERE revoked_at IS NULL AND NOT EXISTS (SELECT 1 FROM users WHERE users.id = ssh_keys.user_id)`
+	purgeKeysSQL = `DELETE FROM ssh_keys WHERE revoked_at IS NOT NULL AND revoked_at < $1 AND NOT EXISTS (SELECT 1 FROM users WHERE users.id = ssh_keys.user_id)`
 	lockUserSQL  = `SELECT pg_advisory_xact_lock($1, hashtext($2))`
 )
 
@@ -133,6 +134,14 @@ func (s *PostgresStore) RevokeForDeletedUsers(ctx context.Context, now time.Time
 	result, err := s.db.ExecContext(ctx, sweepKeysSQL, now)
 	if err != nil {
 		return 0, fmt.Errorf("revoke ssh keys of deleted users: %w", err)
+	}
+	return result.RowsAffected()
+}
+
+func (s *PostgresStore) PurgeRevokedOfDeletedUsers(ctx context.Context, before time.Time) (int64, error) {
+	result, err := s.db.ExecContext(ctx, purgeKeysSQL, before)
+	if err != nil {
+		return 0, fmt.Errorf("purge revoked ssh keys of deleted users: %w", err)
 	}
 	return result.RowsAffected()
 }
