@@ -59,3 +59,20 @@ export function continueRoute(kind: AddKind, projectId: string): string | null {
   if (kind === 'functions') return `${base}/edge-functions`;
   return null;
 }
+
+export interface Unavailable {
+  readonly testId: string;
+  readonly text: string;
+}
+
+// Why an old create link cannot open its dialog; null when it can.
+export function unavailableReason(kind: AddKind, services: ProjectServices): Unavailable | null {
+  if (addChoices(services).some((choice) => choice.kind === kind)) return null;
+  if (kind === 'database') {
+    return services.project?.noDatabase === true
+      ? { testId: 'add-database-not-allowed', text: 'This project has no database. Only an org admin or owner can add one.' }
+      : { testId: 'add-database-has-one', text: 'This project already has a database.' };
+  }
+  if (kind === 'app') return { testId: 'containers-unavailable', text: 'Containers are not available on this installation. An administrator can turn app hosting on.' };
+  return { testId: 'add-service-unavailable', text: 'This installation does not offer that service.' };
+}

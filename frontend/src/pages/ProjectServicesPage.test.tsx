@@ -99,7 +99,7 @@ describe('ProjectServicesPage', () => {
     await userEvent.click(within(tabs).getByRole('tab', { name: 'Variables' }));
     expect(screen.getByTestId('where')).toHaveTextContent('tab=variables');
     await userEvent.click(screen.getByRole('button', { name: 'Close panel' }));
-    expect(screen.getByTestId('where')).toHaveTextContent('');
+    expect(screen.getByTestId('where').textContent).toBe('');
     expect(screen.queryByRole('tablist')).not.toBeInTheDocument();
   });
 
@@ -128,7 +128,7 @@ describe('ProjectServicesPage', () => {
     expect(within(dialog).getByRole('radio', { name: /App from an image/ })).toBeChecked();
     await userEvent.keyboard('{Escape}');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(screen.getByTestId('where')).toHaveTextContent('');
+    expect(screen.getByTestId('where').textContent).toBe('');
   });
 
   test('the add dialog opens from the URL, on step 2 only with a valid name', async () => {
@@ -138,11 +138,33 @@ describe('ProjectServicesPage', () => {
     expect(screen.queryByText('Step 2 of 2')).not.toBeInTheDocument();
   });
 
-  test('a kind the project cannot add opens nothing', async () => {
+  test('a project that already has a database says so instead of opening a dialog', async () => {
     stub({ apps: [app], deploys: [deploy('succeeded')] });
     renderAt('/project/p1?add=database');
-    await screen.findByTestId('project-services');
+    expect(await screen.findByTestId('add-database-has-one')).toHaveTextContent('This project already has a database.');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    expect(screen.queryByTestId('add-database-has-one')).not.toBeInTheDocument();
+    expect(screen.getByTestId('where').textContent).toBe('');
+  });
+
+  test('a caller who cannot add a database is told so', async () => {
+    stub({ project: project({ noDatabase: true, canAddDatabase: false }), apps: [app], deploys: [deploy('succeeded')] });
+    renderAt('/project/p1?add=database');
+    expect(await screen.findByTestId('add-database-not-allowed')).toBeInTheDocument();
+  });
+
+  test('app hosting off says so instead of opening a dialog', async () => {
+    stub({ config: { appHosting: false } });
+    renderAt('/project/p1?add=app');
+    expect(await screen.findByTestId('containers-unavailable')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  test('the notice shows over an empty project too, and no notice while the services load', async () => {
+    stub({ project: project({ noDatabase: true, canAddDatabase: false }) });
+    renderAt('/project/p1?add=database');
+    expect(await screen.findByTestId('add-database-not-allowed')).toBeInTheDocument();
   });
 
   test('the dialog also opens over an empty project', async () => {

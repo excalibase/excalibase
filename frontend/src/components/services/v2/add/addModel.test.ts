@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { addChoices, addSearch, continueRoute, parseAddState } from './addModel';
+import { addChoices, addSearch, continueRoute, parseAddState, unavailableReason } from './addModel';
 import type { ProjectServices } from '../useProjectServices';
 
 const services = (over: Partial<ProjectServices> = {}): ProjectServices => ({
@@ -55,5 +55,26 @@ describe('continueRoute', () => {
     expect(continueRoute('database', 'p1')).toBeNull();
     expect(continueRoute('app', 'p1')).toBeNull();
     expect(continueRoute('storage', 'p1')).toBeNull();
+  });
+});
+
+describe('unavailableReason', () => {
+  test('nothing to say for a service that can be added', () => {
+    expect(unavailableReason('database', services())).toBeNull();
+    expect(unavailableReason('app', services())).toBeNull();
+  });
+  test('a project that already has a database', () => {
+    expect(unavailableReason('database', services({ project: { projectId: 'p1', noDatabase: false } as never }))).toEqual({ testId: 'add-database-has-one', text: 'This project already has a database.' });
+  });
+  test('a caller who cannot add a database', () => {
+    expect(unavailableReason('database', services({ project: { projectId: 'p1', noDatabase: true, canAddDatabase: false } as never }))).toEqual({ testId: 'add-database-not-allowed', text: 'This project has no database. Only an org admin or owner can add one.' });
+  });
+  test('app hosting off', () => {
+    expect(unavailableReason('app', services({ appHosting: false }))).toEqual({ testId: 'containers-unavailable', text: 'Containers are not available on this installation. An administrator can turn app hosting on.' });
+  });
+  test('sites, functions and storage the install does not offer', () => {
+    expect(unavailableReason('site', services({ sitesOn: false }))?.testId).toBe('add-service-unavailable');
+    expect(unavailableReason('functions', services({ functionsOffered: false }))?.testId).toBe('add-service-unavailable');
+    expect(unavailableReason('storage', services({ storageOffered: false }))?.testId).toBe('add-service-unavailable');
   });
 });

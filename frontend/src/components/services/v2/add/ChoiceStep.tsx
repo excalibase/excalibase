@@ -30,10 +30,12 @@ interface Props {
   readonly onCancel: () => void;
   readonly onApp: () => void;
   readonly onCreated: (ref: ServiceRef | null) => void;
+  // True while a one-time secret is on screen, so the dialog cannot be dismissed.
+  readonly onSecret: (showing: boolean) => void;
 }
 
 // Step 1: pick a service and give it what it needs. A database and a bucket are made here; an app goes on to step 2.
-export function ChoiceStep({ projectId, services, kind, name, onName, onKind, onCancel, onApp, onCreated }: Props) {
+export function ChoiceStep({ projectId, services, kind, name, onName, onKind, onCancel, onApp, onCreated, onSecret }: Props) {
   const navigate = useNavigate();
   const addDatabase = useAddDatabase(projectId);
   const createBucket = useCreateBucket(projectId);
@@ -60,8 +62,10 @@ export function ChoiceStep({ projectId, services, kind, name, onName, onKind, on
     addDatabase.reset();
     if (result.noDatabase && result.status !== 'PROVISIONING') {
       setFailure(result.failureMessage ?? plainProvisionFailure(result.failureReason, result.failureKind));
-    } else if (result.password) setIssued(result.password);
-    else onCreated(null);
+    } else if (result.password) {
+      onSecret(true);
+      setIssued(result.password);
+    } else onCreated(null);
   };
   const makeBucket = async () => {
     const found = bucketNameProblem(name) ?? undefined;

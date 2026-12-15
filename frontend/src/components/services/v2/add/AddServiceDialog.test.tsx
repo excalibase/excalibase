@@ -98,6 +98,20 @@ describe('AddServiceDialog', () => {
     expect(onCreated).toHaveBeenCalledWith(null);
   });
 
+  test('Escape and the close button cannot dismiss the one-time password', async () => {
+    const { user, onClose, onCreated } = setup({ databaseResponse: { projectId: 'p1', noDatabase: false, status: 'PROVISIONING', password: 'pw-once-123' } });
+    await waitFor(() => expect(screen.getByRole('option', { name: 'PostgreSQL 16' })).toBeInTheDocument());
+    await user.selectOptions(screen.getByLabelText('Engine and version'), 'pg:16');
+    await user.click(screen.getByRole('button', { name: 'Create database' }));
+    const saved = await screen.findByRole('button', { name: 'saved pw-once-123' });
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('button', { name: 'Close' })).not.toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(saved).toBeInTheDocument();
+    await user.click(saved);
+    expect(onCreated).toHaveBeenCalledWith(null);
+  });
+
   test('a database that failed to start says why and is not reported created', async () => {
     const { user, onCreated } = setup({ databaseResponse: { projectId: 'p1', noDatabase: true, status: 'FAILED', failureMessage: 'No capacity right now' } });
     await waitFor(() => expect(screen.getByRole('option', { name: 'PostgreSQL 16' })).toBeInTheDocument());
@@ -115,6 +129,11 @@ describe('AddServiceDialog', () => {
     await user.click(screen.getByRole('button', { name: 'Create database' }));
     expect(await screen.findByTestId('password-error')).toBeInTheDocument();
     expect(api.post).not.toHaveBeenCalled();
+  });
+
+  test('opens on the selected service, not on Close', () => {
+    setup({ kind: 'storage' });
+    expect(screen.getByRole('radio', { name: /Storage bucket/ })).toHaveFocus();
   });
 
   test('a bucket is made in one step and opened', async () => {

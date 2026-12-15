@@ -5,7 +5,8 @@ import { apiErrorMessage } from '../api/apps';
 import { SitesUnavailable } from '../components/services/SitesUnavailable';
 import { AddServiceButton, EmptyServices } from '../components/services/v2/AddService';
 import { AddServiceDialog } from '../components/services/v2/add/AddServiceDialog';
-import { addChoices, addSearch, parseAddState, type AddKind } from '../components/services/v2/add/addModel';
+import { UnavailableNotice } from '../components/services/v2/add/UnavailableNotice';
+import { addChoices, addSearch, parseAddState, unavailableReason, type AddKind } from '../components/services/v2/add/addModel';
 import { NotOffered } from '../components/services/v2/NotOffered';
 import { ServicePanel } from '../components/services/v2/ServicePanel';
 import { ServicesLoading } from '../components/services/v2/ServiceList';
@@ -60,9 +61,12 @@ export function ProjectServicesPage() {
   const dialog = add.kind && choices.some((choice) => choice.kind === add.kind) && (
     <AddServiceDialog projectId={projectId} services={services} kind={add.kind} step={add.step} onChange={changeAdd} onClose={closeAdd} onCreated={created} />
   );
+  const reason = add.kind && !dialog ? unavailableReason(add.kind, services) : null;
+  const notice = reason && <UnavailableNotice reason={reason} onDismiss={closeAdd} />;
   if (isEmptyProject(services)) {
     return (
       <>
+        {notice}
         <EmptyServices services={services} />
         {dialog}
         <div className="mx-auto max-w-2xl space-y-1 text-center">
@@ -83,6 +87,7 @@ export function ProjectServicesPage() {
         </div>
         <AddServiceButton services={services} />
       </div>
+      {notice}
       {(failed || gone) && (
         <div className="space-y-2 px-5 pt-3">
           {failed && <p role="alert" className="text-sm text-bad-text">{apiErrorMessage(services.error, 'Some services could not be loaded')}</p>}

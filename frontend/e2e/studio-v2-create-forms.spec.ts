@@ -91,6 +91,13 @@ for (const [name, size] of [['desktop', { width: 1280, height: 800 }], ['phone',
       await expect.poll(() => world.calls[0]).toContain('"postgresVersion":"16"');
     });
 
+    test('add a database: a project that has one says so, with no dialog', async ({ page }) => {
+      world.noDatabase = false;
+      await page.goto('/project/p1/database/add');
+      await expect(page.getByTestId('add-database-has-one')).toContainText('already has a database');
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+    });
+
     test('new container: the old URL opens the dialog on the app choice', async ({ page }) => {
       await page.goto('/project/p1/containers/new');
       await expect(page).toHaveURL(/\/project\/p1\?add=app$/);

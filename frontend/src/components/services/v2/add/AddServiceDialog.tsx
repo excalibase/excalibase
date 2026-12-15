@@ -24,6 +24,7 @@ interface Props {
 // Add a service (studio_v2): a database or a bucket in one step, an app in two, a site or a function on its own page.
 export function AddServiceDialog({ projectId, services, kind, step, onChange, onClose, onCreated }: Props) {
   const [name, setName] = useState('');
+  const [locked, setLocked] = useState(false);
   const navigate = useNavigate();
   const onApp = step === 2 && kind === 'app';
   const nameMissing = onApp && !isValidAppName(name);
@@ -44,6 +45,7 @@ export function AddServiceDialog({ projectId, services, kind, step, onChange, on
       aside={onApp ? 'Step 2 of 2' : undefined}
       onBack={onApp ? () => onChange('app', 1) : undefined}
       onClose={onClose}
+      locked={locked}
     >
       {onApp && !nameMissing ? (
         <AppStep
@@ -57,7 +59,7 @@ export function AddServiceDialog({ projectId, services, kind, step, onChange, on
           onPartial={partial}
         />
       ) : (
-        <ChoiceStep projectId={projectId} services={services} kind={kind} name={name} onName={setName} onKind={(next) => onChange(next, 1)} onCancel={onClose} onApp={() => onChange('app', 2)} onCreated={onCreated} />
+        <ChoiceStep projectId={projectId} services={services} kind={kind} name={name} onName={setName} onKind={(next) => onChange(next, 1)} onCancel={onClose} onApp={() => onChange('app', 2)} onCreated={onCreated} onSecret={setLocked} />
       )}
     </DialogFrame>
   );
