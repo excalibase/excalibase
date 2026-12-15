@@ -57,6 +57,11 @@ body that is not exactly one JSON value, or an answer missing a field the call
 needs or carrying a malformed id, fingerprint or cursor. The token never
 appears in a log or an error.
 
+A deleted account's keys are revoked in place, so the revoke reaches the bastion on its next pull. The
+revoked row is deleted 72 hours later (three times the longest staleness the bastion accepts), which also removes
+the key's name, public key and last address with the account. A bastion that was cut off from the
+control plane for longer than that may never see such a revoke; the retention is the limit of that guarantee.
+
 The key list is kept by key id, not fingerprint, so a key that was revoked and
 added again (a new id) never loses to the old id's tombstone. A fingerprint
 that two active ids share is refused until a pull settles it. A snapshot

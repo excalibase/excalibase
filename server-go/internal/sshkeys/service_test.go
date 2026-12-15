@@ -26,12 +26,14 @@ type fakeStore struct {
 	purgeErr     error
 	purgedBefore []time.Time
 
-	pending       map[string]*PendingRecord
-	pendingErr    error
-	pendingPurged []time.Time
-	reminders     []ExpiryReminder
-	remindErr     error
-	remindCalls   int
+	pending         map[string]*PendingRecord
+	pendingErr      error
+	pendingPurged   []time.Time
+	tombstonePurges []time.Time
+	tombstoneErr    error
+	reminders       []ExpiryReminder
+	remindErr       error
+	remindCalls     int
 }
 
 func (f *fakeStore) StorePending(_ context.Context, record PendingRecord) error {
@@ -141,6 +143,13 @@ func (f *fakeStore) Revoke(_ context.Context, userID, id string, _ time.Time) (*
 		return nil, f.revokeErr
 	}
 	return &Key{ID: id, UserID: userID}, nil
+}
+
+func (f *fakeStore) PurgeRevokedOfDeletedUsers(_ context.Context, before time.Time) (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.tombstonePurges = append(f.tombstonePurges, before)
+	return 0, f.tombstoneErr
 }
 
 func (f *fakeStore) RevokeForDeletedUsers(context.Context, time.Time) (int64, error) {

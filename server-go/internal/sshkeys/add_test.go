@@ -345,6 +345,35 @@ func TestSweeperPurgesOldChallenges(t *testing.T) {
 	}
 }
 
+func TestSweeperPurgesTombstonesOfDeletedUsersOnlyAfterTheRetention(t *testing.T) {
+	store := &fakeStore{}
+	before := time.Now().UTC()
+	NewSweeper(store, time.Hour).sweep(context.Background())
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	if len(store.tombstonePurges) != 1 {
+		t.Fatalf("tombstone purges = %d", len(store.tombstonePurges))
+	}
+	cutoff := store.tombstonePurges[0]
+	if cutoff.Before(before.Add(-tombstoneRetention)) || cutoff.After(time.Now().UTC().Add(-tombstoneRetention)) {
+		t.Fatalf("the cutoff %s is not %s ago", cutoff, tombstoneRetention)
+	}
+	const largestBastionStale = 86400 * time.Second
+	if tombstoneRetention < 2*largestBastionStale {
+		t.Fatalf("retention %s is not a safe multiple of the longest staleness the bastion accepts (%s)", tombstoneRetention, largestBastionStale)
+	}
+}
+
+func TestSweeperStillRevokesWhenThePurgeOfTombstonesFails(t *testing.T) {
+	store := &fakeStore{tombstoneErr: errors.New("db down")}
+	NewSweeper(store, time.Hour).sweep(context.Background())
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	if store.sweepCalls != 1 {
+		t.Fatalf("sweeps = %d", store.sweepCalls)
+	}
+}
+
 func TestSweeperStillRevokesWhenThePurgeFails(t *testing.T) {
 	store := &fakeStore{purgeErr: errors.New("db down")}
 	NewSweeper(store, time.Hour).sweep(context.Background())

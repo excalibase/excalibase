@@ -59,8 +59,18 @@ func (s *Sweeper) Run(ctx context.Context) {
 // and past its own life, before it is deleted.
 const challengeRetention = 2 * time.Hour
 
+// tombstoneRetention is how long a deleted account's revoked key rows stay before they are deleted.
+// The row is what carries the revoke to the bastion's copy of the key list. The bastion pulls every
+// SSH_BASTION_KEY_PULL_SECONDS (10 by default) and refuses every login once its last good pull is older
+// than SSH_BASTION_KEY_MAX_STALE_SECONDS (120 by default); both may be set up to 86400 seconds. A bastion
+// within that limit has therefore pulled any tombstone younger than a day; three days is that day, tripled,
+// so a pull outage or a long weekend of retries still delivers the revoke before the row (and with it the
+// key's name, public key and last address) is deleted.
+const tombstoneRetention = 72 * time.Hour
+
 func (s *Sweeper) sweep(ctx context.Context) {
 	now := time.Now().UTC()
+	s.purgeTombstones(ctx, now)
 	if _, err := s.store.PurgeChallenges(ctx, now.Add(-challengeRetention)); err != nil {
 		log.Printf("ERROR: purge old ssh key challenges: %v", err)
 	}
@@ -75,6 +85,17 @@ func (s *Sweeper) sweep(ctx context.Context) {
 	}
 	if revoked > 0 {
 		log.Printf("ssh keys of deleted users revoked: %d", revoked)
+	}
+}
+
+func (s *Sweeper) purgeTombstones(ctx context.Context, now time.Time) {
+	purged, err := s.store.PurgeRevokedOfDeletedUsers(ctx, now.Add(-tombstoneRetention))
+	if err != nil {
+		log.Printf("ERROR: purge revoked ssh keys of deleted users: %v", err)
+		return
+	}
+	if purged > 0 {
+		log.Printf("revoked ssh keys of deleted users purged: %d", purged)
 	}
 }
 

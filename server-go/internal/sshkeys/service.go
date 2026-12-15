@@ -18,6 +18,8 @@ type Store interface {
 	Revoke(ctx context.Context, userID, id string, now time.Time) (*Key, error)
 	// RevokeForDeletedUsers revokes every active key whose user no longer exists.
 	RevokeForDeletedUsers(ctx context.Context, now time.Time) (int64, error)
+	// PurgeRevokedOfDeletedUsers deletes the revoked rows of deleted users revoked before the given time.
+	PurgeRevokedOfDeletedUsers(ctx context.Context, before time.Time) (int64, error)
 	// IssueChallenge stores a challenge, refusing it past the user's adds-per-hour budget (domain.ErrSSHKeyLimit).
 	IssueChallenge(ctx context.Context, record ChallengeRecord) error
 	// BurnChallenge spends the user's own unspent challenge, exactly once; ErrNoChallenge otherwise.
