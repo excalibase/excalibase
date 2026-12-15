@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/excalibase/provisioning-poc/internal/auth"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/pkg/vault"
 )
 
@@ -100,10 +102,17 @@ func TestVaultRekeyIsRefusedUnderKMS(t *testing.T) {
 // Bootstrap refuses to init a KMS install whose provisioning is not using KMS:
 // such an init would hand back a plaintext share it must not store, and leave
 // a vault nobody can unseal.
+// signedInRequest is a status read by a signed-in operator, who is the one told how the vault unseals.
+func signedInRequest() *http.Request {
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	user := &domain.User{ID: "test-admin", Role: "platform_admin", Active: true}
+	return req.WithContext(auth.SetUser(req.Context(), user))
+}
+
 func TestVaultStatusReportsKMSUnseal(t *testing.T) {
 	h, _ := kmsVaultHandler(t, prefixEncrypter{})
 	w := httptest.NewRecorder()
-	h.Status(w, httptest.NewRequest(http.MethodGet, "/", nil))
+	h.Status(w, signedInRequest())
 	var body map[string]interface{}
 	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
 		t.Fatalf("decode: %v", err)
@@ -113,7 +122,7 @@ func TestVaultStatusReportsKMSUnseal(t *testing.T) {
 	}
 	plain := NewVaultHandler(h.v)
 	w = httptest.NewRecorder()
-	plain.Status(w, httptest.NewRequest(http.MethodGet, "/", nil))
+	plain.Status(w, signedInRequest())
 	_ = json.Unmarshal(w.Body.Bytes(), &body)
 	if body["kmsUnseal"] != false {
 		t.Fatalf("plaintext status = %v, want kmsUnseal false", body)
