@@ -43,7 +43,7 @@ func TestAnonymousConfigCarriesOnlyWhatSignInNeeds(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name := range flags {
-		if name != "accountdelete" {
+		if name != "accountdelete" && name != "studio_v2" {
 			t.Errorf("anonymous /api/config discloses feature %q", name)
 		}
 	}
@@ -74,10 +74,17 @@ func TestAnonymousVaultStatusIsOnlyInitializedAndSealed(t *testing.T) {
 		}
 	}
 
-	signedIn := getJSON(t, h, "/api/vault/status", h.who(t, principalOwner).token)
+	customer := getJSON(t, h, "/api/vault/status", h.who(t, principalOwner).token)
+	for _, key := range keysOf(customer) {
+		if key != "initialized" && key != "sealed" {
+			t.Errorf("a signed-in customer's /api/vault/status discloses %q", key)
+		}
+	}
+
+	admin := getJSON(t, h, "/api/vault/status", h.who(t, "platformAdmin").token)
 	for _, key := range []string{"threshold", "shares", "progress", "type", "kmsUnseal", "unsealProvider"} {
-		if _, ok := signedIn[key]; !ok {
-			t.Errorf("signed-in /api/vault/status lost %q", key)
+		if _, ok := admin[key]; !ok {
+			t.Errorf("a platform admin's /api/vault/status lost %q", key)
 		}
 	}
 }

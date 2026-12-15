@@ -13,8 +13,9 @@ import (
 // before there is a session; everything else is for signed-in callers.
 var publicConfigFields = []string{"deploymentMode", "credits", "supportEmail"}
 
-// publicConfigFeatures are the flags those pages gate on.
-var publicConfigFeatures = []string{"accountdelete"}
+// publicConfigFeatures are the flags those pages gate on: the account-deletion pages, and the layout the sign-in
+// page is drawn in.
+var publicConfigFeatures = []string{"accountdelete", "studio_v2"}
 
 // configForCaller serves the full config to a signed-in caller and the narrow one to anyone else.
 func configForCaller(full http.HandlerFunc) http.HandlerFunc {

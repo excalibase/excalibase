@@ -346,9 +346,9 @@ func (h *VaultHandler) Routes(r chi.Router) {
 
 func (h *VaultHandler) Status(w http.ResponseWriter, r *http.Request) {
 	s := h.v.Status()
-	// Before sign-in only the seal state is told: the first-run guard and the bootstrap read it.
+	// Only the seal state is told to anyone but a platform admin: the first-run guard and the bootstrap read it.
 	status := map[string]interface{}{keyInitialized: s.Initialized, keySealed: s.Sealed}
-	if auth.GetUser(r.Context()) == nil {
+	if user := auth.GetUser(r.Context()); user == nil || !auth.HasPermission(user.Role, auth.PermManageOrgs) {
 		writeJSON(w, status)
 		return
 	}
