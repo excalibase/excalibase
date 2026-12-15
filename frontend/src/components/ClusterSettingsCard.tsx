@@ -14,6 +14,7 @@ import { formatBytes } from '../utils/formatBytes';
 import { PlanBudgetLeft } from './PlanBudgetLeft';
 import { ClusterCopies } from './ClusterCopies';
 import { ClusterServerless } from './ClusterServerless';
+import { COMPACT_INPUT_CLASS } from './ui/inputStyles';
 
 interface ClusterSettingsCardProps {
   readonly project: DatabaseInstance;
@@ -21,8 +22,6 @@ interface ClusterSettingsCardProps {
 
 const buttonClass =
   'px-3 py-1.5 bg-accent-primary hover:opacity-90 text-white text-xs font-medium rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed';
-const inputClass =
-  'px-2 py-1 text-xs rounded border border-border-primary bg-surface-primary text-text-primary';
 
 // gibibytes reads a size the control plane wrote in whole Gi or Ti ("5Gi", "2Ti").
 function gibibytes(size: string): number {
@@ -114,7 +113,7 @@ function ClusterSettingsBody({ projectId, orgId, settings }: BodyProps) {
             placeholder={`${current + 1}`}
             aria-label="New disk size in GiB"
             data-testid="resize-input"
-            className={`${inputClass} w-20`}
+            className={`${COMPACT_INPUT_CLASS} w-20`}
           />
           <span>GiB</span>
           <button
@@ -242,21 +241,21 @@ function ParametersForm({ settings, busy, onSave }: ParametersFormProps) {
         Postgres settings you may tune; empty means the default. Values are checked against the
         plan. Memory takes kB, MB, GB or TB (e.g. 64MB); times take ms, s, min or h (e.g. 5s).
       </p>
-      <div className="grid grid-cols-2 gap-2">
+      <div className="grid grid-cols-1 gap-x-8 gap-y-2 lg:grid-cols-2">
         {settings.tunableParameters.map((name) => (
           <label
             key={name}
-            className="flex items-center justify-between gap-2"
+            className="flex items-center gap-3"
             data-testid={`param-${name}`}
           >
-            <span className="font-mono">{name}</span>
+            <span className="w-56 shrink-0 font-mono">{name}</span>
             {settings.canChange ? (
               <input
                 type="text"
                 value={values[name] ?? ''}
                 onChange={(event) => setValues({ ...values, [name]: event.target.value })}
                 placeholder={PARAMETER_EXAMPLES[name]}
-                className={`${inputClass} w-32`}
+                className={`${COMPACT_INPUT_CLASS} w-32`}
               />
             ) : (
               <span className="font-mono text-text-primary">{values[name] ?? 'default'}</span>

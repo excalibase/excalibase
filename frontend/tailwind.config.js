@@ -22,6 +22,8 @@ export default {
         'bg-secondary':     'var(--bg-secondary)',
         'bg-tertiary':      'var(--bg-tertiary)',
         'surface-card':     'var(--surface-card)',
+        // Older forms still say bg-surface-primary; without a value they fell back to the browser's white.
+        'surface-primary':  'var(--bg-secondary)',
         'surface-hover':    'var(--surface-hover)',
         'border-primary':   'var(--border-primary)',
         'border-secondary': 'var(--border-secondary)',
