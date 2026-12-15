@@ -98,7 +98,7 @@ export function ServiceList({ projectId, services, selected, to }: ServiceListPr
   const current = selected ? serviceKey(selected) : '';
   const isSelected = (service: ServiceRef) => serviceKey(service) === current;
   return (
-    <ul aria-label="Services" className="space-y-3">
+    <ul aria-label="Services" className={selected ? 'space-y-3' : 'grid gap-3 sm:grid-cols-2 lg:grid-cols-3'}>
       {services.database && <DatabaseCard project={services.database} selected={isSelected({ kind: 'database' })} to={to} />}
       {services.apps.map((app) => (
         <AppCard key={app.id} app={app} projectId={projectId} selected={isSelected({ kind: 'app', id: app.id })} to={to} />

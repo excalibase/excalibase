@@ -6,6 +6,7 @@ import { useFeatureEnabled } from '../hooks/useDeploymentMode';
 import { CreditsSection } from './usage/CreditsSection';
 import { PlanBudgetSection } from './usage/PlanBudgetSection';
 import { appsValue, gib, Line, projectsValue, Section } from './usage/UsageParts';
+import { PAGE_TITLE_CLASS } from '../components/ui/v2/pageStyles';
 
 const CELL = 'px-3 py-2 text-left';
 
@@ -17,7 +18,7 @@ export function UsagePage() {
   const { org } = useCurrentOrg();
   return (
     <div className="mx-auto max-w-3xl space-y-4" data-testid="usage-page">
-      <h1 className="text-xl font-semibold text-text-primary">Usage &amp; credits</h1>
+      <h1 className={PAGE_TITLE_CLASS}>Usage &amp; credits</h1>
       {failed && <p role="alert" className="rounded-xl border border-red-500/30 bg-red-500/10 p-4 text-sm text-red-400">Could not load your usage. Reload the page to try again.</p>}
       {isLoading && <p className="text-sm text-text-secondary">Loading usage…</p>}
       {!failed && !isLoading && !tierName && <p className="text-sm text-text-secondary">You are not in an organization yet. <Link to="/instances" className="text-purple-400 hover:underline">See your projects</Link></p>}

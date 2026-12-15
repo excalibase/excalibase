@@ -9,6 +9,7 @@ import { panelSearch } from '../components/services/v2/panelState';
 import { useAppHostingEnabled, useFeatureEnabled, useSitesEnabled } from '../hooks/useDeploymentMode';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { useProjectRole } from '../hooks/useProjectRole';
+import { PAGE_CONTAINER_CLASS, PAGE_TITLE_CLASS } from '../components/ui/v2/pageStyles';
 
 function editLink(projectId: string, app: App): string {
   return `/project/${projectId}?${panelSearch(new URLSearchParams(), { kind: 'app', id: app.id }, 'variables').toString()}`;
@@ -94,9 +95,9 @@ export function ProjectVariablesPage() {
     .map((app) => ({ id: app.id, name: app.name, variables: app.env, editLink: canDevelop ? editLink(projectId, app) : undefined }));
   const services = [...appServices, ...sitesState.services];
   return (
-    <div className="mx-auto max-w-4xl space-y-4" data-testid="project-variables">
+    <div className={PAGE_CONTAINER_CLASS} data-testid="project-variables">
       <div>
-        <h1 className="text-xl font-semibold text-text-primary">Variables</h1>
+        <h1 className={PAGE_TITLE_CLASS}>Variables</h1>
         <p className="text-sm text-text-tertiary">What each service in this project runs with. Secrets stay hidden; plain values show to Developers and above.</p>
       </div>
       {isLoading && <Loader2 className="w-5 h-5 animate-spin text-text-tertiary" aria-label="Loading" />}

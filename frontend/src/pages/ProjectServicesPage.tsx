@@ -8,6 +8,7 @@ import { ServicePanel } from '../components/services/v2/ServicePanel';
 import { ServiceList, ServicesLoading } from '../components/services/v2/ServiceList';
 import { panelSearch, parsePanelState, serviceKey, type ServiceRef } from '../components/services/v2/panelState';
 import { hasService, isEmptyProject, useProjectServices } from '../components/services/v2/useProjectServices';
+import { PAGE_CONTAINER_CLASS, PAGE_TITLE_CLASS } from '../components/ui/v2/pageStyles';
 
 // The project's Services tab (studio_v2): a card per service on the left, the
 // selected service's panel beside it, stacked under the cards on a phone. The
@@ -45,17 +46,17 @@ export function ProjectServicesPage() {
   }
 
   return (
-    <div className="mx-auto max-w-7xl space-y-4" data-testid="project-services">
+    <div className={PAGE_CONTAINER_CLASS} data-testid="project-services">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-xl font-bold text-text-primary">{services.project?.projectName || projectId}</h2>
+          <h1 className={PAGE_TITLE_CLASS}>{services.project?.projectName || projectId}</h1>
           <p className="text-sm text-text-tertiary">The services in this project. Each one runs and reports on its own.</p>
         </div>
         <AddServiceMenu projectId={projectId} services={services} />
       </div>
       {failed && <p role="alert" className="text-sm text-red-400">{apiErrorMessage(services.error, 'Some services could not be loaded')}</p>}
       {gone && <output className="block rounded-lg border border-border-primary bg-surface-card px-4 py-3 text-sm text-text-secondary">That service is not in this project, so there is nothing to open.</output>}
-      <div className="grid gap-6 lg:grid-cols-[minmax(16rem,22rem)_minmax(0,1fr)]">
+      <div className={open ? 'grid gap-6 lg:grid-cols-[minmax(16rem,22rem)_minmax(0,1fr)]' : 'grid gap-6'}>
         <ServiceList projectId={projectId} services={services} selected={open} to={(next) => to(next)} />
         {open && (
           <ServicePanel

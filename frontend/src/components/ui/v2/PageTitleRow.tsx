@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { useStudioV2 } from '../../../hooks/useDeploymentMode';
+import { PAGE_TITLE_CLASS } from './pageStyles';
 
 interface PageTitleRowProps {
   // The heading the page has always had, kept while studio_v2 is off.
@@ -25,7 +26,7 @@ export function PageTitleRow({ oldTitle, title, description, children }: PageTit
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
       <div className="min-w-0">
-        <h1 className="text-xl font-semibold text-text-primary">{title}</h1>
+        <h1 className={PAGE_TITLE_CLASS}>{title}</h1>
         <p className="text-sm text-text-secondary">{description}</p>
       </div>
       {children}

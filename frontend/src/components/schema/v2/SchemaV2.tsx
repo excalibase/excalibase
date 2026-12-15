@@ -9,6 +9,7 @@ import type { ColumnInfo, RelationshipInfo, TableInfo } from '../../../types/sch
 import { PanelTabs } from '../../services/v2/PanelTabs';
 import { SchemaCanvas } from '../SchemaCanvas';
 import { SchemaTables, type TableColumns } from './SchemaTables';
+import { PAGE_TITLE_CLASS } from '../../ui/v2/pageStyles';
 
 const VIEWS = [
   { key: 'diagram', label: 'Diagram' },
@@ -46,7 +47,7 @@ export function SchemaV2() {
   return (
     <div className="space-y-4" data-testid="schema-page">
       <header>
-        <h1 className="text-xl font-semibold text-text-primary">Schema</h1>
+        <h1 className={PAGE_TITLE_CLASS}>Schema</h1>
         <p className="text-sm text-text-secondary">The tables in this project&apos;s database and how they connect.</p>
       </header>
       {tables.error && <Alert>{serverErrorMessage(tables.error, 'The schema could not be loaded')}</Alert>}
