@@ -3,6 +3,9 @@ package service
 import (
 	"context"
 	"testing"
+	"time"
+
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
@@ -141,5 +144,50 @@ func TestMetricsStandardTierSumsReplicas(t *testing.T) {
 	// Primary + 2 replicas = 9 total
 	if m.ActiveConnections == nil || *m.ActiveConnections < 3 {
 		t.Errorf("expected >= 3 connections across 3 pods, got %v", m.ActiveConnections)
+	}
+}
+
+// A plugin (barman-cloud) cluster's exporter reports no
+// cnpg_collector_last_available_backup_timestamp; the last backup comes from
+// the cluster's completed Backup objects.
+func TestGetCurrentMetricsLastBackupFromPluginBackups(t *testing.T) {
+	svc, mock := setupMetricsCollectTest(t)
+	mock.ExecOutput["org-m-db/"+domain.NewInfraNames("m-db").PostgresPod(1)] = "HTTP/1.0 200 OK\r\nContent-Type: text/plain\r\n\r\ncnpg_backends_total{state=\"active\",datname=\"app\"} 1\n"
+	cluster := domain.NewInfraNames("m-db").PostgresCluster()
+	backup := func(name, clusterName, phase, stopped string) {
+		obj := &unstructured.Unstructured{Object: map[string]interface{}{
+			"apiVersion": "postgresql.cnpg.io/v1", "kind": "Backup",
+			"metadata": map[string]interface{}{"name": name, "namespace": "org-m-db"},
+			"spec":     map[string]interface{}{"method": "plugin", "cluster": map[string]interface{}{"name": clusterName}},
+			"status":   map[string]interface{}{"phase": phase, "stoppedAt": stopped},
+		}}
+		if err := mock.ApplyCRD(context.Background(), k8s.CNPGBackupGVR, "org-m-db", obj); err != nil {
+			t.Fatal(err)
+		}
+	}
+	backup("b-old", cluster, "completed", "2026-12-10T01:00:00Z")
+	backup("b-new", cluster, "completed", "2026-12-14T01:00:00Z")
+	backup("b-failed", cluster, "failed", "2026-12-15T01:00:00Z")
+	backup("b-other", "someone-else", "completed", "2026-12-15T02:00:00Z")
+
+	m, err := svc.GetCurrentMetrics(context.Background(), "m-db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := time.Date(2026, 12, 14, 1, 0, 0, 0, time.UTC)
+	if m.LastBackupTime == nil || !m.LastBackupTime.Time.Equal(want) {
+		t.Fatalf("lastBackupTime = %v, want %v", m.LastBackupTime, want)
+	}
+}
+
+func TestGetCurrentMetricsLastBackupNoneWhenNoCompleted(t *testing.T) {
+	svc, mock := setupMetricsCollectTest(t)
+	mock.ExecOutput["org-m-db/"+domain.NewInfraNames("m-db").PostgresPod(1)] = "HTTP/1.0 200 OK\r\nContent-Type: text/plain\r\n\r\ncnpg_backends_total{state=\"active\",datname=\"app\"} 1\n"
+	m, err := svc.GetCurrentMetrics(context.Background(), "m-db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.LastBackupTime != nil {
+		t.Fatalf("expected nil, got %v", m.LastBackupTime)
 	}
 }

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { Loader2, Play, Plus, X } from 'lucide-react';
 import { EditorView, keymap } from '@codemirror/view';
-import { EditorState } from '@codemirror/state';
+import { EditorState, Prec } from '@codemirror/state';
 import { sql } from '@codemirror/lang-sql';
 import { oneDark } from '@codemirror/theme-one-dark';
 import { basicSetup } from 'codemirror';
@@ -121,7 +121,8 @@ function SqlWorkbench({ projectId, scope }: { readonly projectId: string; readon
           sql({ dialect, schema: schemaMap }),
           oneDark,
           EditorView.contentAttributes.of({ 'aria-label': 'SQL query' }),
-          keymap.of([{ key: 'Ctrl-Enter', mac: 'Cmd-Enter', run: () => { runRef.current(); return true; } }]),
+          // Ahead of basicSetup, whose Mod-Enter inserts a blank line.
+          Prec.highest(keymap.of([{ key: 'Mod-Enter', run: () => { runRef.current(); return true; } }])),
           EDITOR_THEME,
           EditorView.updateListener.of((update) => {
             if (!update.docChanged) return;

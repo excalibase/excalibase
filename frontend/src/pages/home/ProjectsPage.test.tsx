@@ -133,4 +133,45 @@ describe('Projects page', () => {
     expect(rowsOf()).toHaveLength(1);
     expect(within(rowsOf()[0]).getByText('beta')).toBeInTheDocument();
   });
+
+  describe('while a project changes state', () => {
+    const listCalls = () => vi.mocked(api.get).mock.calls.filter(([url]) => url === '/provision').length;
+
+    // The status the control plane reports now; a test changes it as the operator would.
+    let status = 'ACTIVE';
+    const mountPolling = (initial: string) => {
+      status = initial;
+      const backend = { get projects() { return [project('p-wake', { projectName: 'Wake', status })]; } };
+      mountWith(backend, <ProjectsPage />);
+    };
+
+    test('refetches the list until the project shows Running', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        mountPolling('RESUMING');
+        await waitFor(() => expect(rowsOf()[0]).toHaveTextContent('Resuming'));
+        status = 'ACTIVE';
+        await vi.advanceTimersByTimeAsync(10_000);
+        await waitFor(() => expect(rowsOf()[0]).toHaveTextContent('Running'));
+        const settled = listCalls();
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(listCalls()).toBe(settled);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    test('stops refetching once nothing is changing', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        mountPolling('ACTIVE');
+        await waitFor(() => expect(rowsOf()[0]).toHaveTextContent('Running'));
+        const before = listCalls();
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(listCalls()).toBe(before);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
 });
