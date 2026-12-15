@@ -49,6 +49,9 @@ export function ProjectShell() {
   const current = PROJECT_NAV.find((s) => s.key === section);
   const currentLabel = current ? sectionLabel(current, true) : 'Menu';
   const fullBleed = !phone && pathname.replace(/\/$/, '') === `/project/${projectId}`;
+  let padding = 'p-6';
+  if (phone) padding = 'p-4';
+  else if (fullBleed) padding = 'p-0';
   return (
     <div data-testid="studio-shell" className="flex h-screen flex-col overflow-hidden bg-bg-primary">
       <TopBar left={<ProjectCrumb />} onSearch={() => changeSearching(true)} />
@@ -59,7 +62,7 @@ export function ProjectShell() {
           onToggle={() => setDrawerOpen((o) => !o)} buttonRef={menuButton} />
       )}
       <div className="flex min-h-0 flex-1">
-        <main className={`min-w-0 flex-1 overflow-y-auto ${phone ? 'p-4' : fullBleed ? 'p-0' : 'p-6'}`}><Outlet /></main>
+        <main className={`min-w-0 flex-1 overflow-y-auto ${padding}`}><Outlet /></main>
       </div>
       {drawerShown && (
         <NavDrawer onClose={closeDrawer}>

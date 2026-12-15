@@ -9,8 +9,9 @@ const SSL_PLAN = 'require';
 export function PsqlLine({ endpoint }: { readonly endpoint?: ProjectEndpoint }) {
   const target = publicTarget(endpoint);
   if (!endpoint || endpoint.singleHost) return null;
+  const sslmode = endpoint.requireTls ? 'verify-full' : SSL_PLAN;
   const command = target
-    ? `psql "postgresql://${encodeURIComponent(endpoint.username)}@${target.host}:${target.port}/${endpoint.database}?sslmode=${endpoint.requireTls ? 'verify-full' : SSL_PLAN}"`
+    ? `psql "postgresql://${encodeURIComponent(endpoint.username)}@${target.host}:${target.port}/${endpoint.database}?sslmode=${sslmode}"`
     : 'psql "postgresql://[username]@[host]:[port]/[database]?sslmode=require"';
   return (
     <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-text-tertiary">
