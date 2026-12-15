@@ -189,7 +189,7 @@ class Smoke:
 
     # --- steps ----------------------------------------------------------------------------
     def read_config(self):
-        status, body = self.api("GET", "/api/config", token="")
+        status, body = self.api("GET", "/api/config")
         self.expect(status, body, (200,), "GET /api/config")
         self.containers = bool((body.get("features") or {}).get(CONTAINERS_FEATURE))
         self.api_url = self.api_url or str(body.get("apiUrl") or "").rstrip("/")
@@ -409,8 +409,8 @@ class Smoke:
 
     def run_steps(self):
         self.out(f"base {self.base}, run {self.run_id}")
-        self.out("INFO " + self.step("read config", self.read_config))
         self.step("sign in", self.sign_in)
+        self.out("INFO " + self.step("read config", self.read_config))
         self.out("INFO " + self.step("own org", self.own_org))
         self.step("org has no leftovers", self.refuse_busy_org)
         if self.containers:

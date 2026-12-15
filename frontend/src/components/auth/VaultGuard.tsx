@@ -1,7 +1,23 @@
+import { useEffect, useRef } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import { Loader2 } from 'lucide-react';
 import { useVaultStatus } from '../../hooks/useVault';
 import { useSetupStatus } from '../../hooks/useSetup';
+import { useAuthStore } from '../../stores/auth-store';
+
+// Signed out the server answers /config and /vault/status with only what the sign-in pages need, so a sign-in asks again.
+function useRefreshOnSignInChange() {
+  const queryClient = useQueryClient();
+  const signedIn = useAuthStore((s) => s.isAuthenticated);
+  const previous = useRef(signedIn);
+  useEffect(() => {
+    if (previous.current === signedIn) return;
+    previous.current = signedIn;
+    void queryClient.invalidateQueries({ queryKey: ['config'] });
+    void queryClient.invalidateQueries({ queryKey: ['vault', 'status'] });
+  }, [signedIn, queryClient]);
+}
 
 /**
  * Gates the entire app on first-run state. Redirects to /setup until all
@@ -15,6 +31,7 @@ import { useSetupStatus } from '../../hooks/useSetup';
  * flow, extended with admin-creation as the final step.
  */
 export function VaultGuard() {
+  useRefreshOnSignInChange();
   const vaultStatus = useVaultStatus();
   const setupStatus = useSetupStatus();
   const { data: vault, isLoading: vaultLoading } = vaultStatus;

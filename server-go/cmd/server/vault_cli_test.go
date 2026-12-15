@@ -24,9 +24,14 @@ type fakeVaultAPI struct {
 func (f *fakeVaultAPI) server(t *testing.T) *httptest.Server {
 	t.Helper()
 	mux := http.NewServeMux()
-	mux.HandleFunc("/api/vault/status", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("/api/vault/status", func(w http.ResponseWriter, r *http.Request) {
+		// Without a credential the server tells only the seal state.
+		if r.Header.Get("Authorization") == "" {
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{"initialized": true, "sealed": f.sealed})
+			return
+		}
 		_ = json.NewEncoder(w).Encode(map[string]interface{}{
-			"initialized": true, "sealed": f.sealed, "threshold": 1, "progress": 0, "unsealProvider": "manual",
+			"initialized": true, "sealed": f.sealed, "threshold": 3, "progress": 1, "unsealProvider": "manual",
 		})
 	})
 	mux.HandleFunc("/api/vault/unseal", func(w http.ResponseWriter, r *http.Request) {
@@ -126,13 +131,58 @@ func TestVaultCLI_Status(t *testing.T) {
 	api := &fakeVaultAPI{sealed: true}
 	server := api.server(t)
 	var out bytes.Buffer
-	if err := runVaultCLI([]string{"status", "--url", server.URL}, func(string) string { return "" }, &out, secretsFrom(nil)); err != nil {
+	env := map[string]string{"EXCALIBASE_TOKEN": "excali_env"}
+	if err := runVaultCLI([]string{"status", "--url", server.URL}, func(k string) string { return env[k] }, &out, secretsFrom(nil)); err != nil {
 		t.Fatalf("status: %v", err)
 	}
 	for _, want := range []string{"sealed: true", "unseal provider: manual"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("status output lacks %q: %s", want, out.String())
 		}
+	}
+}
+
+func TestVaultCLI_StatusWithoutATokenSaysWhatItCannotSeeInsteadOfZeros(t *testing.T) {
+	server := (&fakeVaultAPI{sealed: true}).server(t)
+	var out bytes.Buffer
+	if err := runVaultCLI([]string{"status", "--url", server.URL}, func(string) string { return "" }, &out, secretsFrom(nil)); err != nil {
+		t.Fatalf("status: %v", err)
+	}
+	if strings.Contains(out.String(), "0/0") || strings.Contains(out.String(), "provider: \n") {
+		t.Errorf("status prints data it was not told: %s", out.String())
+	}
+	if !strings.Contains(out.String(), "EXCALIBASE_TOKEN") {
+		t.Errorf("status does not say how to see the progress: %s", out.String())
+	}
+}
+
+func TestVaultCLI_StatusWithATokenShowsTheProgress(t *testing.T) {
+	server := (&fakeVaultAPI{sealed: true}).server(t)
+	var out bytes.Buffer
+	env := map[string]string{"EXCALIBASE_TOKEN": "excali_env"}
+	if err := runVaultCLI([]string{"status", "--url", server.URL}, func(k string) string { return env[k] }, &out, secretsFrom(nil)); err != nil {
+		t.Fatalf("status: %v", err)
+	}
+	if !strings.Contains(out.String(), "unseal progress: 1/3") {
+		t.Errorf("status lacks the progress: %s", out.String())
+	}
+}
+
+func TestVaultCLI_UnsealPromptCountsComeFromTheAdminStatus(t *testing.T) {
+	server := (&fakeVaultAPI{sealed: true}).server(t)
+	var prompts []string
+	read := func(prompt string) (string, error) {
+		prompts = append(prompts, prompt)
+		if strings.Contains(strings.ToLower(prompt), "token") {
+			return "excali_admin", nil
+		}
+		return "the-key", nil
+	}
+	if err := runVaultCLI([]string{"unseal", "--url", server.URL}, func(string) string { return "" }, &bytes.Buffer{}, read); err != nil {
+		t.Fatalf("unseal: %v", err)
+	}
+	if len(prompts) != 2 || prompts[1] != "Unseal key (2 of 3): " {
+		t.Errorf("prompts = %q, want the key prompt to count from the admin status", prompts)
 	}
 }
 

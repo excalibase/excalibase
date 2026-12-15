@@ -82,8 +82,10 @@ func TestAppHostingEnabled_RedeployRouteIsMounted(t *testing.T) {
 
 func readConfigAppHosting(t *testing.T, enabled bool) bool {
 	t.Helper()
-	router := appHostingRouter(t, enabled)
+	cfg := config.AppConfig{DeploymentMode: "selfhosted", AppHostingEnabled: enabled}
+	router, who, _ := buildMatrixWith(t, cfg, func(*handlerDeps) {})
 	req := httptest.NewRequest(http.MethodGet, "/api/config", nil)
+	req.Header.Set("Authorization", "Bearer "+who[callerDeveloper])
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {

@@ -322,9 +322,11 @@ func TestDarkRoutes_FollowOnlyTheirOwnFeature(t *testing.T) {
 
 func TestConfig_ReportsEveryFeature(t *testing.T) {
 	for _, on := range [][]features.Feature{nil, {}, features.All()} {
-		router, _ := darkFeatureRouter(t, on...)
+		router, token := darkFeatureRouter(t, on...)
 		w := httptest.NewRecorder()
-		router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/config", nil))
+		req := httptest.NewRequest(http.MethodGet, "/api/config", nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		router.ServeHTTP(w, req)
 		var body struct {
 			Features map[string]bool `json:"features"`
 		}

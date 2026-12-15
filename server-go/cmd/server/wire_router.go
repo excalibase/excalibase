@@ -202,7 +202,7 @@ func buildRouter(cfg config.AppConfig, sqlStore routerStores, store storage.Inst
 		w.Write([]byte("ok"))
 	})
 	r.Get("/readyz", readyzHandler(d.ready))
-	r.Get("/api/config", serveConfig(cfg, d.features))
+	r.Get("/api/config", configForCaller(serveConfig(cfg, d.features)))
 	// Cluster CPU and memory, platform-wide tier counts and raw runtime errors
 	// are the operator's, not any signed-in customer's.
 	r.Get("/api/capacity", auth.RequireAuth(auth.RequirePermission(auth.PermViewAny)(

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"maps"
 	"net/http"
 	"strings"
 	"time"
@@ -345,19 +346,32 @@ func (h *VaultHandler) Routes(r chi.Router) {
 
 func (h *VaultHandler) Status(w http.ResponseWriter, r *http.Request) {
 	s := h.v.Status()
-	writeJSON(w, map[string]interface{}{
-		"initialized": s.Initialized,
-		"sealed":      s.Sealed,
-		"threshold":   s.Threshold,
-		"shares":      s.Shares,
-		"progress":    s.Progress,
-		"type":        s.Type,
+	// Only the seal state is told to anyone but a platform admin: the first-run guard and the bootstrap read it.
+	status := map[string]interface{}{keyInitialized: s.Initialized, keySealed: s.Sealed}
+	if user := auth.GetUser(r.Context()); user == nil || !auth.HasPermission(user.Role, auth.PermManageOrgs) {
+		writeJSON(w, status)
+		return
+	}
+	maps.Copy(status, map[string]interface{}{
+		keyThreshold: s.Threshold,
+		keyShares:    s.Shares,
+		keyProgress:  s.Progress,
+		"type":       s.Type,
 		// The bootstrap Job checks this before init on a KMS install, so a
 		// provisioning not using KMS never hands out a plaintext share (EXC-485).
 		"kmsUnseal":      h.kms != nil,
 		"unsealProvider": h.unsealProvider,
 	})
+	writeJSON(w, status)
 }
+
+const (
+	keyInitialized = "initialized"
+	keySealed      = "sealed"
+	keyThreshold   = "threshold"
+	keyShares      = "shares"
+	keyProgress    = "progress"
+)
 
 func (h *VaultHandler) Init(w http.ResponseWriter, r *http.Request) {
 	var body struct {

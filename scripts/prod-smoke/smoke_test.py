@@ -100,6 +100,9 @@ def handler_for(fake):
                 return
             if path.startswith("/api/admin/"):
                 return self.reply(403, {"error": "behind Cloudflare Access"})
+            if path == "/api/config" and bearer != SESSION:
+                # Anonymous callers get only what the sign-in pages read.
+                return self.reply(200, {"deploymentMode": "cloud", "features": {"studio_v2": True}})
             if path == "/api/config":
                 api_url = getattr(fake, "api_url_override", "") or f"http://127.0.0.1:{self.server.server_port}"
                 return self.reply(200, {"apiUrl": api_url, "features": {"projectcontainers": fake.containers}})
@@ -506,7 +509,13 @@ class SmokeTest(unittest.TestCase):
         code, err = self.run_smoke()
         self.assertEqual(code, 1)
         self.assertIn("https", err)
-        self.assertNotIn(("POST", "/api/auth/login"), self.fake.requests)
+        # The platform sign-in is the platform's own; nothing is sent to the engine address.
+        self.assertFalse([path for _, path in self.fake.requests if path.startswith("/auth/") or path.endswith("graphql")])
+
+    def test_the_config_is_read_with_the_session_not_anonymously(self):
+        self.run_smoke()
+        reads = [auth for path, auth in self.fake.seen_auth if path == "/api/config"]
+        self.assertEqual(reads, ["Bearer " + SESSION])
 
     def test_a_signal_mid_run_runs_the_cleanup_and_a_second_one_cannot_cut_it_short(self):
         sent = []

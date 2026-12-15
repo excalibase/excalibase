@@ -125,7 +125,7 @@ var anonymousMayReach = map[string]string{
 	"GET /api/sites/github/callback":                       "GitHub app install redirect",
 	"POST /api/sites/github/webhook":                       "signed webhook",
 	"GET /api/vault/pki/public-key":                        "a public key",
-	"GET /api/vault/status":                                "seal state only",
+	"GET /api/vault/status":                                "seal state only; full status needs a session",
 	"GET /healthz":                                         "liveness",
 	"GET /readyz":                                          "readiness",
 	"GET /storage/v1/object/public/{projectId}/{bucket}/*": "public bucket reads, gated by the bucket's public flag",

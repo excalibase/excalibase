@@ -30,10 +30,11 @@ always prompted for (or piped on stdin). --url defaults to the local server
   kubectl -n excalibase-platform exec -it deploy/provisioning -- excalibase-provisioning vault unseal`
 
 type vaultCLIStatus struct {
-	Initialized    bool   `json:"initialized"`
-	Sealed         bool   `json:"sealed"`
-	Threshold      int    `json:"threshold"`
-	Progress       int    `json:"progress"`
+	Initialized bool `json:"initialized"`
+	Sealed      bool `json:"sealed"`
+	// Threshold and Progress are absent from what the server tells a caller that is not a platform admin.
+	Threshold      *int   `json:"threshold"`
+	Progress       *int   `json:"progress"`
 	UnsealProvider string `json:"unsealProvider"`
 }
 
@@ -59,7 +60,7 @@ func runVaultCLI(args []string, getenv func(string) string, out io.Writer, readS
 	client := &vaultCLIClient{baseURL: strings.TrimRight(*baseURL, "/"), http: &http.Client{Timeout: 30 * time.Second}}
 	switch args[0] {
 	case "status":
-		status, err := client.status()
+		status, err := client.status(strings.TrimSpace(getenv("EXCALIBASE_TOKEN")))
 		if err != nil {
 			return err
 		}
@@ -72,12 +73,24 @@ func runVaultCLI(args []string, getenv func(string) string, out io.Writer, readS
 }
 
 func printVaultStatus(out io.Writer, status vaultCLIStatus) {
-	fmt.Fprintf(out, "initialized: %t\nsealed: %t\nunseal progress: %d/%d\nunseal provider: %s\n",
-		status.Initialized, status.Sealed, status.Progress, status.Threshold, status.UnsealProvider)
+	fmt.Fprintf(out, "initialized: %t\nsealed: %t\n", status.Initialized, status.Sealed)
+	if status.Threshold == nil || status.Progress == nil {
+		fmt.Fprintln(out, "unseal progress and provider: set EXCALIBASE_TOKEN to a platform admin token to see them")
+		return
+	}
+	fmt.Fprintf(out, "unseal progress: %d/%d\nunseal provider: %s\n", *status.Progress, *status.Threshold, status.UnsealProvider)
+}
+
+// unsealPrompt asks for the next share, counting only when the server told the count.
+func unsealPrompt(status vaultCLIStatus) string {
+	if status.Threshold == nil || status.Progress == nil {
+		return "Unseal key: "
+	}
+	return fmt.Sprintf("Unseal key (%d of %d): ", *status.Progress+1, *status.Threshold)
 }
 
 func vaultCLIUnseal(client *vaultCLIClient, getenv func(string) string, out io.Writer, readSecret func(string) (string, error)) error {
-	status, err := client.status()
+	status, err := client.status("")
 	if err != nil {
 		return err
 	}
@@ -94,8 +107,12 @@ func vaultCLIUnseal(client *vaultCLIClient, getenv func(string) string, out io.W
 			return err
 		}
 	}
+	// The admin's own read tells the progress; a token that is refused leaves the prompt uncounted.
+	if detailed, err := client.status(strings.TrimSpace(token)); err == nil {
+		status = detailed
+	}
 	for status.Sealed {
-		key, err := readSecret(fmt.Sprintf("Unseal key (%d of %d): ", status.Progress+1, status.Threshold))
+		key, err := readSecret(unsealPrompt(status))
 		if err != nil {
 			return err
 		}
@@ -103,7 +120,7 @@ func vaultCLIUnseal(client *vaultCLIClient, getenv func(string) string, out io.W
 		if err != nil {
 			return err
 		}
-		status.Sealed, status.Progress = sealed, progress
+		status.Sealed, status.Progress = sealed, &progress
 	}
 	fmt.Fprintln(out, "The vault is unsealed.")
 	return nil
@@ -114,9 +131,17 @@ type vaultCLIClient struct {
 	http    *http.Client
 }
 
-func (c *vaultCLIClient) status() (vaultCLIStatus, error) {
+// status asks for the seal state; with a token the server also tells the unseal progress.
+func (c *vaultCLIClient) status(token string) (vaultCLIStatus, error) {
 	var status vaultCLIStatus
-	resp, err := c.http.Get(c.baseURL + "/api/vault/status")
+	req, err := http.NewRequest(http.MethodGet, c.baseURL+"/api/vault/status", nil)
+	if err != nil {
+		return status, err
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := c.http.Do(req)
 	if err != nil {
 		return status, fmt.Errorf("reach the server at %s: %w", c.baseURL, err)
 	}
