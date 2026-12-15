@@ -5,6 +5,9 @@ import { useSSE } from './useSSE';
 import { PROJECT_FOLLOW_MS, RESPOND_ASYNC, settleProject } from './projectFollow';
 import type { DatabaseInstance, DatabaseSettings, ProvisioningRequest, CredentialsResponse, BackupConfig, BackupInfo, RotatedCredentials, WithPassword } from '../types';
 
+const TRANSITIONAL_STATUSES: ReadonlySet<string> = new Set(['PROVISIONING', 'RESUMING', 'PAUSING']);
+const INSTANCES_POLL_MS = 3000;
+
 export const useInstances = (enabled = true) => {
   return useQuery({
     enabled,
@@ -13,9 +16,11 @@ export const useInstances = (enabled = true) => {
       const response = await api.get<DatabaseInstance[]>('/provision');
       return response.data;
     },
-    // Removed polling - using SSE for real-time updates instead
-    // Keep staleTime to allow refetching on mount/window focus
-    staleTime: 30000, // Consider data fresh for 30 seconds
+    // Fresh for 30 seconds, but while a project is pausing, resuming or being
+    // set up the list is refetched until none is, so a row never stays on its
+    // transitional label.
+    staleTime: 30000,
+    refetchInterval: (query) => (Array.isArray(query.state.data) && query.state.data.some((p) => TRANSITIONAL_STATUSES.has(p.status)) ? INSTANCES_POLL_MS : false),
   });
 };
 
