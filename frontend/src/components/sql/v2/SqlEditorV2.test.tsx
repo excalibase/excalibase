@@ -65,6 +65,17 @@ describe('SqlEditorV2', () => {
     expect(editorText(container)).toBe('SELECT * FROM "users" LIMIT 100;');
   });
 
+  test('Ctrl+Enter in the editor runs the query and adds no line', async () => {
+    vi.mocked(api.post).mockResolvedValue({ data: { columns: [{ name: 'id', dataType: 'INT4' }], rows: [[1]] } } as never);
+    const { container } = renderPage();
+    await waitFor(() => expect(run()).toBeEnabled());
+    typeIntoEditor(container, 'SELECT id FROM users');
+    await userEvent.click(container.querySelector('.cm-content') as HTMLElement);
+    await userEvent.keyboard('{Control>}{Enter}{/Control}');
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/schema/p1/query', { query: 'SELECT id FROM users' }));
+    expect(editorText(container)).toBe('SELECT id FROM users');
+  });
+
   test('a MySQL project quotes names with backticks', async () => {
     const { container } = renderPage({ databaseType: 'MYSQL' });
     await userEvent.click(await screen.findByRole('button', { name: 'users' }));
