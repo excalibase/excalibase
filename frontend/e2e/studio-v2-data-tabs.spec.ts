@@ -168,7 +168,7 @@ test.describe('database panel: Data tab', () => {
       ['/project/p1/database/tables', /service=database&tab=data$/],
       ['/project/p1/sql', /service=database&tab=data&view=sql$/],
       ['/project/p1/schema', /service=database&tab=data&view=schema$/],
-      ['/project/p1/database/tables/public/orders/permissions', /service=database&tab=data&view=api$/],
+      ['/project/p1/database/tables/public/orders/permissions', /service=database&tab=data&view=api&table=orders$/],
       ['/project/p1/operations/backups', /service=database&tab=backups$/],
       ['/project/p1/monitoring/metrics', /service=database&tab=metrics$/],
     ];

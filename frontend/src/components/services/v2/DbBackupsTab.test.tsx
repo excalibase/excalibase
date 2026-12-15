@@ -96,6 +96,14 @@ describe('backups tab', () => {
     expect(api.post).toHaveBeenCalledWith('/provision/p1/backup/restore', expect.objectContaining({ mode: 'in_place', confirmReplace: true }));
   });
 
+  test('a project with an empty name is confirmed by its id, never by nothing', async () => {
+    open({ projectName: '' });
+    const replace = await screen.findByRole('button', { name: "Replace this project's data" });
+    expect(replace).toBeDisabled();
+    await userEvent.type(screen.getByLabelText(/Type p1 to confirm/), 'p1');
+    expect(replace).toBeEnabled();
+  });
+
   test('the list says when, type, result and size, and offers Restore only on a completed backup', async () => {
     open();
     const rows = await screen.findAllByTestId(/^backup-row-/);

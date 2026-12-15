@@ -15,7 +15,7 @@ const DOC = {
   ],
 };
 
-function open(tables = ['orders', 'customers']) {
+function open(tables = ['orders', 'customers'].map((name) => ({ name, schema: 'public' }))) {
   plane.routes['/provision/p1/permissions/'] = DOC;
   plane.routes['/provision/p1'] = { projectId: 'p1', orgId: 'org-1' };
   plane.routes['/schema/p1/tables/orders/columns'] = [{ name: 'customer_id', dataType: 'uuid', nullable: false, primaryKey: false, unique: false, defaultValue: null, ordinalPosition: 1 }];
@@ -93,7 +93,7 @@ describe('API access grid', () => {
   test('rules that cannot be read show the error with a retry', async () => {
     plane.routes['/provision/p1'] = { projectId: 'p1', orgId: 'org-1' };
     plane.failing.add('/provision/p1/permissions/');
-    renderTab(<ApiAccessView projectId="p1" tables={['orders']} />);
+    renderTab(<ApiAccessView projectId="p1" tables={[{ name: 'orders', schema: 'public' }]} />);
     expect(await screen.findByRole('alert')).toHaveTextContent('The server said no');
     await settle();
     expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();

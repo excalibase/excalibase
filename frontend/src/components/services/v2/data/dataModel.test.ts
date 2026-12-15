@@ -24,8 +24,13 @@ describe('dataSearch', () => {
     expect(next.toString()).toBe('service=database&tab=data&table=orders');
   });
   it('drops the table for a view that has none', () => {
-    const next = dataSearch(new URLSearchParams('service=database&tab=data&table=orders'), { view: 'api', table: '' });
-    expect(next.toString()).toBe('service=database&tab=data&view=api');
+    const next = dataSearch(new URLSearchParams('service=database&tab=data&table=orders'), { view: 'sql', table: '' });
+    expect(next.toString()).toBe('service=database&tab=data&view=sql');
+  });
+  it('keeps the table for API access, which can show one table', () => {
+    const next = dataSearch(new URLSearchParams('service=database&tab=data'), { view: 'api', table: 'orders' });
+    expect(next.toString()).toBe('service=database&tab=data&view=api&table=orders');
+    expect(parseDataState(next)).toEqual({ view: 'api', table: 'orders' });
   });
 });
 

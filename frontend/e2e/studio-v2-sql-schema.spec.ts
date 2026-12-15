@@ -62,12 +62,13 @@ for (const [name, size] of [['desktop', { width: 1280, height: 800 }], ['phone',
       await page.goto('/project/p1/sql');
       await expect(page).toHaveURL(/service=database&tab=data&view=sql$/);
       await expect(page.getByText('Runs as the database owner')).toBeVisible();
+      await page.getByLabel('Start a query from a table').selectOption('users');
       await expect(page.getByRole('button', { name: /^Run/ })).toBeEnabled();
       await page.getByRole('button', { name: /^Run/ }).click();
       await expect(page.getByText('3 rows')).toBeVisible();
-      expect(world.queries).toEqual(['SELECT * FROM users;']);
+      expect(world.queries).toEqual(['SELECT * FROM "users" LIMIT 100;']);
       await page.getByRole('button', { name: 'History' }).click();
-      await expect(page.getByRole('list', { name: 'History' }).getByRole('button', { name: 'SELECT * FROM users;' })).toBeVisible();
+      await expect(page.getByRole('list', { name: 'History' }).getByRole('button', { name: 'SELECT * FROM "users" LIMIT 100;' })).toBeVisible();
     });
 
     test('sql: a viewer can read but not run', async ({ page }) => {

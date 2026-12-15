@@ -16,15 +16,17 @@ export interface DataState {
 export function parseDataState(params: URLSearchParams): DataState {
   const asked = params.get('view');
   const view = VIEWS.find((candidate) => candidate === asked) ?? 'table';
-  return { view, table: view === 'table' ? (params.get('table') ?? '') : '' };
+  // API access can be opened on one table; the other views have none.
+  return { view, table: view === 'table' || view === 'api' ? (params.get('table') ?? '') : '' };
 }
 
 export function dataSearch(current: URLSearchParams, next: DataState): URLSearchParams {
   const search = new URLSearchParams(current);
   search.delete('view');
   search.delete('table');
+  const keepsTable = next.view === 'table' || next.view === 'api';
   if (next.view !== 'table') search.set('view', next.view);
-  else if (next.table) search.set('table', next.table);
+  if (keepsTable && next.table) search.set('table', next.table);
   return search;
 }
 

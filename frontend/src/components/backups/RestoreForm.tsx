@@ -183,7 +183,7 @@ export function RestoreForm({ projectId, engine, restoreWindow, initialMode = 'n
   const running = restore.isPending || result?.status === RESTORE_RUNNING;
   const isPitr = !backupId && targetTime.trim() !== '';
   const inPlace = mode === 'in_place';
-  const understood = confirmName === undefined ? confirmed : typedName === confirmName;
+  const understood = confirmName === undefined ? confirmed : typedName !== '' && typedName === confirmName;
   const ready = inPlace ? understood : newProjectName.trim() !== '';
 
   function chooseMode(next: RestoreMode) {

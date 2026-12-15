@@ -180,6 +180,10 @@ function SqlWorkbench({ projectId, scope, embedded }: { readonly projectId: stri
           <span title="Access rules do not apply here" className="rounded-full border border-warn-border bg-warn-surface px-2 py-0.5 text-xs text-warn-text">Runs as the database owner</span>
           <SqlEngineNote mysql={mysql} />
           <span className="ml-auto flex flex-wrap gap-2">
+            <select aria-label="Start a query from a table" className="inp" value="" onChange={(event) => event.target.value && replaceText(selectAllFrom(event.target.value, mysql))}>
+              <option value="">Start from a table…</option>
+              {(tables.data ?? []).map((table) => <option key={`${table.schema}.${table.name}`} value={table.name}>{table.name}</option>)}
+            </select>
             <button type="button" className="btn" aria-expanded={historyOpen} onClick={() => setHistoryOpen((open) => !open)}>History</button>
             {runButton}
           </span>
