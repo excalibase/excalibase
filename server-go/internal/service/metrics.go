@@ -38,6 +38,8 @@ type MetricsService struct {
 	host       LoopSampler
 	// cluster checks the Kubernetes cluster itself (pod slots, stuck pods); nil elsewhere.
 	cluster LoopSampler
+	// samplerExited is closed when the loop StartSampler began has returned.
+	samplerExited chan struct{}
 	// sizes holds each MySQL project's last size answer (EXC-898).
 	sizeMu      sync.Mutex
 	sizes       map[string]*sizeProbe

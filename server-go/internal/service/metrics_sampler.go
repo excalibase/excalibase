@@ -45,10 +45,16 @@ func (s *MetricsService) SetHistory(history MetricsHistory, alerts *AlertingServ
 // SetClusterSampler adds the cluster's own checks to every tick.
 func (s *MetricsService) SetClusterSampler(sampler LoopSampler) { s.cluster = sampler }
 
+// SamplerExited is closed once the sampling loop has returned; nil while none was started.
+func (s *MetricsService) SamplerExited() <-chan struct{} { return s.samplerExited }
+
 // StartSampler samples every running database each interval on the leading replica.
 func (s *MetricsService) StartSampler(ctx context.Context, leader LeaderChecker, interval time.Duration) func() {
 	ctx, cancel := context.WithCancel(ctx)
+	exited := make(chan struct{})
+	s.samplerExited = exited
 	go func() {
+		defer close(exited)
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 		for {
