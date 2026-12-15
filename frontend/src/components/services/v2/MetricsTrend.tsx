@@ -1,4 +1,5 @@
 import { Area, AreaChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { AXIS_TICK } from '../../../utils/chartTheme';
 
 export interface TrendPoint {
   readonly time: string;
@@ -22,8 +23,8 @@ export function MetricsTrend({ data }: { readonly data: readonly TrendPoint[] })
           </linearGradient>
         </defs>
         <CartesianGrid strokeDasharray="3 3" stroke="var(--border-primary)" />
-        <XAxis dataKey="time" stroke="var(--text-tertiary)" tick={{ fontSize: 11 }} minTickGap={32} />
-        <YAxis stroke="var(--text-tertiary)" tick={{ fontSize: 11 }} unit="%" width={44} />
+        <XAxis dataKey="time" stroke="var(--text-tertiary)" tick={AXIS_TICK} minTickGap={32} />
+        <YAxis stroke="var(--text-tertiary)" tick={AXIS_TICK} unit="%" width={44} />
         <Tooltip
           contentStyle={{ backgroundColor: 'var(--surface-card)', border: '1px solid var(--border-primary)', borderRadius: '8px' }}
           labelStyle={{ color: 'var(--text-primary)' }}

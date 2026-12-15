@@ -18,6 +18,7 @@ import {
   Legend,
 } from 'recharts';
 import { formatInstant } from '../utils/instant';
+import { AXIS_TICK } from '../utils/chartTheme';
 
 // SKELETON_KEYS provides stable React keys for the loading-state placeholder
 // tiles. Static identifiers avoid the array-index-as-key smell (S6479).
@@ -264,8 +265,8 @@ export function MetricsPage() {
                       </linearGradient>
                     </defs>
                     <CartesianGrid strokeDasharray="3 3" stroke="var(--border-primary)" />
-                    <XAxis dataKey="time" stroke="var(--text-tertiary)" tick={{ fontSize: 11 }} />
-                    <YAxis stroke="var(--text-tertiary)" tick={{ fontSize: 11 }} unit="%" />
+                    <XAxis dataKey="time" stroke="var(--text-tertiary)" tick={AXIS_TICK} />
+                    <YAxis stroke="var(--text-tertiary)" tick={AXIS_TICK} unit="%" />
                     <Tooltip
                       contentStyle={{
                         backgroundColor: 'var(--surface-card)',
