@@ -49,9 +49,9 @@ export function TryIt(props: Props) {
     <aside aria-label="Try it" className="flex flex-col gap-3 self-start rounded-[10px] border border-border-primary bg-surface-card p-4 text-[13px]">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="font-semibold">Try it</span>
-        <div role="tablist" aria-label="Language" className="flex gap-1" onKeyDown={move}>
+        <div role="tablist" aria-label="Language" className="flex gap-1">
           {TABS.map((name) => (
-            <button key={name} id={tabId(name)} type="button" role="tab" aria-selected={tab === name} aria-controls={`${base}-panel`} tabIndex={tab === name ? 0 : -1} onClick={() => setTab(name)} className={cn('border-b-2 px-2.5 py-2', tab === name ? 'border-[#6946e6] text-text-primary' : 'border-transparent text-text-secondary')}>{name}</button>
+            <button key={name} id={tabId(name)} type="button" role="tab" aria-selected={tab === name} aria-controls={`${base}-panel`} tabIndex={tab === name ? 0 : -1} onKeyDown={move} onClick={() => setTab(name)} className={cn('border-b-2 px-2.5 py-2', tab === name ? 'border-[#6946e6] text-text-primary' : 'border-transparent text-text-secondary')}>{name}</button>
           ))}
         </div>
       </div>
