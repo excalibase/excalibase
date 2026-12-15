@@ -238,6 +238,9 @@ jobs:
       - name: Chart passes the signing-key access-token lifetime
         run: sh charts/provisioning/tests/signing-key.sh
 
+      - name: Chart supplies the triage owner key while the behaviour review is on
+        run: sh charts/provisioning/tests/triage-owner-ref.sh
+
       - name: First-admin setup token Secret
         run: |
           kubectl -n "$NS" create secret generic first-admin-token --from-literal=token="$(openssl rand -hex 32)"

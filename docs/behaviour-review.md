@@ -107,7 +107,7 @@ A self-hosted install, single host included, sets no `ADMIN_HOST` and keeps `/ap
 | Variable | Default |
 |---|---|
 | `FEATURE_BEHAVIOURREVIEW` | `false` |
-| `TRIAGE_OWNER_REF_KEY` | none; 32 or more characters, required while the flag is on (the boot stops without it). Keys the HMAC behind the owner reference the triage agent reads. Helm: `triageOwnerRef.existingSecret`; single host: written by `init.sh` |
+| `TRIAGE_OWNER_REF_KEY` | none; 32 or more characters, required while the flag is on (the boot stops without it). Keys the HMAC behind the owner reference the triage agent reads. Helm: `triageOwnerRef.existingSecret`, or with the flag on and none set the chart makes the key once as `<release>-triage-owner-ref` and keeps it across upgrades and uninstall; single host: written by `init.sh` |
 | `BEHAVIOUR_WINDOW_MINUTES` | 60 |
 | `BEHAVIOUR_SUSTAINED_PERCENT` | 80 |
 | `BEHAVIOUR_SUSTAINED_MINUTES` | 45 |
