@@ -310,3 +310,23 @@ func TestTheSamplerTicksUntilStopped(t *testing.T) {
 	stop()
 	t.Fatal("the sampler never sampled")
 }
+
+func TestTheSamplerReportsWhenItsLoopHasReturned(t *testing.T) {
+	metrics, _, _, _, _ := samplerFixture(t)
+	if metrics.SamplerExited() != nil {
+		t.Fatal("a sampler that was never started reports an exit channel")
+	}
+	stop := metrics.StartSampler(context.Background(), staticLeader(true), time.Hour)
+	exited := metrics.SamplerExited()
+	select {
+	case <-exited:
+		t.Fatal("the loop had returned before stop")
+	default:
+	}
+	stop()
+	select {
+	case <-exited:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the loop did not return after stop")
+	}
+}
