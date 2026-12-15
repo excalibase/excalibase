@@ -70,3 +70,24 @@ describe('studio_v2 flag gate', () => {
     expect(screen.queryByTestId('layout-loading')).not.toBeInTheDocument();
   });
 });
+
+describe('on the admin host', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  test('the console shell asks for no customer data', async () => {
+    answer({ deploymentMode: 'cloud', adminHost: window.location.hostname, adminConsole: true, features: { studio_v2: true } });
+    renderSwitch();
+    expect(await screen.findByTestId('admin-shell')).toBeInTheDocument();
+    expect(screen.queryByTestId('studio-shell')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Search' })).not.toBeInTheDocument();
+    const asked = vi.mocked(api.get).mock.calls.map(([url]) => url);
+    expect(asked.filter((url) => ['/orgs', '/provision', '/notices/active', '/tiers'].includes(url))).toEqual([]);
+  });
+
+  test('another host keeps the customer shell', async () => {
+    answer({ deploymentMode: 'cloud', adminHost: 'admin.example.test', features: { studio_v2: true } });
+    renderSwitch();
+    expect(await screen.findByTestId('studio-shell')).toBeInTheDocument();
+    expect(screen.queryByTestId('admin-shell')).not.toBeInTheDocument();
+  });
+});

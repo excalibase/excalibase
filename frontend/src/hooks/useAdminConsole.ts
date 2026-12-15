@@ -1,4 +1,5 @@
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useSingleHostState } from './useDeploymentMode';
 import { dismissBehaviourReviews, getBehaviourReviews, getNetRawContainers, recreateNetRawContainer, getFailedProjects, getOverview, getStuckContainers, getSuspensions, getUserDetail, listAudit, listConsoleOrgs, listConsoleUsers, suspendUser, unsuspendUser, type AuditFilter, type AuditPage, type ListQuery } from '../api/adminConsole';
 
 export const useOverview = () => useQuery({ queryKey: ['admin', 'console', 'overview'], queryFn: getOverview, staleTime: 15_000 });
@@ -74,9 +75,12 @@ export const useDismissBehaviour = () => {
   });
 };
 
-// The single host's tenant containers that still hold NET_RAW; off a single host the route is absent and this reads as none.
-export const useNetRawContainers = () =>
-  useQuery({ queryKey: ['admin', 'tenant-containers', 'net-raw'], queryFn: getNetRawContainers, staleTime: 15_000, retry: false });
+// The single host's tenant containers that still hold NET_RAW. The route is mounted on a single host only, so
+// it is asked for there and nowhere else, and only once the install's config says which it is.
+export const useNetRawContainers = () => {
+  const { singleHost } = useSingleHostState();
+  return useQuery({ queryKey: ['admin', 'tenant-containers', 'net-raw'], queryFn: getNetRawContainers, enabled: singleHost, staleTime: 15_000, retry: false });
+};
 
 // A recreate restarts one database, so it is asked for one container at a time and the list is read again after it.
 export const useRecreateNetRaw = () => {

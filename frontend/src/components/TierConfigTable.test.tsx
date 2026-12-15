@@ -65,6 +65,12 @@ const ifMatchVersion4 = { headers: { 'If-Match': '4' } };
 describe('TierConfigTable', () => {
   beforeEach(() => vi.clearAllMocks());
 
+  test('reads the plans through the admin API, never the customer route', async () => {
+    renderTable();
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/admin/tiers'));
+    expect(api.get).not.toHaveBeenCalledWith('/tiers');
+  });
+
   // A plan's disk has a starting size and a maximum a project may grow to (EXC-492).
   test('edits and saves the maximum disk with the rest of the plan', async () => {
     const user = userEvent.setup();
@@ -449,12 +455,12 @@ describe('TierConfigTable', () => {
     const max = await screen.findByDisplayValue('500Gi');
     await user.clear(max);
     await user.type(max, '1Ti');
-    const listCalls = vi.mocked(api.get).mock.calls.filter(([url]) => url === '/tiers').length;
+    const listCalls = vi.mocked(api.get).mock.calls.filter(([url]) => url === '/admin/tiers').length;
     await user.click(screen.getByRole('button', { name: /save/i }));
 
     await waitFor(() => expect(alert).toHaveBeenCalledWith(expect.stringMatching(/changed by someone else.*reloaded/i)));
     await waitFor(() =>
-      expect(vi.mocked(api.get).mock.calls.filter(([url]) => url === '/tiers').length).toBeGreaterThan(listCalls),
+      expect(vi.mocked(api.get).mock.calls.filter(([url]) => url === '/admin/tiers').length).toBeGreaterThan(listCalls),
     );
     alert.mockRestore();
   });

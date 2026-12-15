@@ -8,7 +8,7 @@ import { ADMIN_CONSOLE, ADMIN_HOST, PLATFORM_ADMIN_ROLES, shellNav, type ShellNa
 
 const LINK = 'flex flex-shrink-0 items-center whitespace-nowrap gap-2.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors';
 
-function Item({ item }: { readonly item: ShellNavItem }) {
+export function Item({ item }: { readonly item: ShellNavItem }) {
   const Icon = item.icon;
   const location = useLocation();
   if (item.external) {

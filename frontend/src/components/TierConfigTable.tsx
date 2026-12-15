@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Loader2, Save } from 'lucide-react';
 import { Button } from './Button';
-import { useTiers, useUpdateTier, sortTiers, type TierConfig, type TierConfigInput } from '../api/tiers';
+import { useAdminTiers, useUpdateTier, sortTiers, type TierConfig, type TierConfigInput } from '../api/tiers';
 import { serverErrorMessage } from '../utils/serverError';
 import { useFeatureEnabled, useSiteGitBuildsEnabled, useSitesEnabled } from '../hooks/useDeploymentMode';
 
@@ -14,7 +14,7 @@ const APP_DISK_CAP_HELP = 'The largest disk one container may have, in whole Mi 
 // so edits here take effect on the next provision/scale with no redeploy.
 // Listing is available to operators; only platform_admin (canMutate) can save.
 export function TierConfigTable({ canMutate }: { readonly canMutate: boolean }) {
-  const { data: tiers, isLoading } = useTiers();
+  const { data: tiers, isLoading } = useAdminTiers();
   const update = useUpdateTier();
   const { enabled: sitesEnabled } = useSitesEnabled();
   const gitBuildsEnabled = useSiteGitBuildsEnabled();
