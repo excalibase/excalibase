@@ -1,8 +1,7 @@
 import { test, expect } from '@playwright/test';
 import {
   loginAs, mockProject, mockSchemaEndpoints, mockProjectRole, mockPermissionsApi, SHOTS_DIR,
-  type PermissionDocumentMock,
-} from './helpers';
+  type PermissionDocumentMock, FORCED_V2 } from './helpers';
 
 function initialDoc(): PermissionDocumentMock {
   return {
@@ -83,6 +82,7 @@ test.describe('Table API permissions', () => {
 
   // EXC-680: with end-user MFA on, a filter requires the second step and is saved as the engine reads it.
   test('a filter requires the second sign-in step', async ({ page }) => {
+    test.skip(FORCED_V2, 'the v1 grid; studio_v2 opens API access in the database panel (studio-v2-data-tabs), and the editor is covered by PermissionEditor.test');
     await page.route('**/api/config', (route) => route.fulfill({
       status: 200, contentType: 'application/json',
       body: JSON.stringify({ deploymentMode: 'selfhosted', features: { authmfa: true } }),

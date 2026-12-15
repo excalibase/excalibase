@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { loginAs } from './helpers';
 
-// EXC-858: the SQL editor and the schema page, behind studio_v2.
+// EXC-858, EXC-762: the SQL editor and the schema are views of the database panel's Data tab; their old URLs open them there.
 
 const ORG_ROLE = { current: 'owner' };
 
@@ -57,16 +57,17 @@ for (const [name, size] of [['desktop', { width: 1280, height: 800 }], ['phone',
       await page.setViewportSize(size);
     });
 
-    test('sql: pick a table, run it, see the rows', async ({ page }) => {
+    test('sql: the old URL opens the editor in the panel; run a query, see the rows, find it in History', async ({ page }) => {
       await mockWorld(page, world);
       await page.goto('/project/p1/sql');
-      await expect(page.getByRole('heading', { level: 1, name: 'SQL editor' })).toBeVisible();
-      await page.getByRole('button', { name: 'users' }).click();
+      await expect(page).toHaveURL(/service=database&tab=data&view=sql$/);
+      await expect(page.getByText('Runs as the database owner')).toBeVisible();
       await expect(page.getByRole('button', { name: /^Run/ })).toBeEnabled();
       await page.getByRole('button', { name: /^Run/ }).click();
       await expect(page.getByText('3 rows')).toBeVisible();
-      expect(world.queries).toEqual(['SELECT * FROM "users" LIMIT 100;']);
-      await expect(page.getByRole('region', { name: 'History' }).getByRole('button', { name: 'SELECT * FROM "users" LIMIT 100;' })).toBeVisible();
+      expect(world.queries).toEqual(['SELECT * FROM users;']);
+      await page.getByRole('button', { name: 'History' }).click();
+      await expect(page.getByRole('list', { name: 'History' }).getByRole('button', { name: 'SELECT * FROM users;' })).toBeVisible();
     });
 
     test('sql: a viewer can read but not run', async ({ page }) => {
@@ -88,7 +89,7 @@ for (const [name, size] of [['desktop', { width: 1280, height: 800 }], ['phone',
     test('schema: the table list shows columns and relationships', async ({ page }) => {
       await mockWorld(page, world);
       await page.goto('/project/p1/schema');
-      await expect(page.getByRole('heading', { level: 1, name: 'Schema' })).toBeVisible();
+      await expect(page).toHaveURL(/service=database&tab=data&view=schema$/);
       await page.getByRole('tab', { name: 'Tables' }).click();
       const orders = page.getByRole('region', { name: 'orders' });
       await expect(orders.getByText('user_id')).toBeVisible();

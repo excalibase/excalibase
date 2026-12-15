@@ -7,14 +7,15 @@ import { addSearch, type AddKind } from '../components/services/v2/add/addModel'
 const projectRoot = (projectId: string) => `/project/${encodeURIComponent(projectId)}`;
 
 // With studio_v2 on, the old URL of a database page opens that tab of the database panel; with it off the v1 page stays.
-export function DatabaseTabRoute({ tab, V1 }: { readonly tab: string; readonly V1: React.ComponentType }) {
+export function DatabaseTabRoute({ tab, view, V1 }: { readonly tab: string; readonly view?: 'sql' | 'schema' | 'api'; readonly V1: React.ComponentType }) {
   const { projectId = '' } = useParams();
   const location = useLocation();
   const { enabled, loading } = useStudioV2Settling();
   if (loading) return null;
   if (!enabled) return <Suspense fallback={null}><V1 /></Suspense>;
-  const search = panelSearch(new URLSearchParams(location.search), { kind: 'database' }, tab).toString();
-  return <Navigate replace to={{ pathname: projectRoot(projectId), search, hash: location.hash }} />;
+  const search = panelSearch(new URLSearchParams(location.search), { kind: 'database' }, tab);
+  if (view) search.set('view', view);
+  return <Navigate replace to={{ pathname: projectRoot(projectId), search: search.toString(), hash: location.hash }} />;
 }
 
 // With studio_v2 on, the old create URL opens the Add service dialog over the services canvas; with it off the v1 page stays.

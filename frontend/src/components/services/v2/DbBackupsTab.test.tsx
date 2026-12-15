@@ -29,7 +29,7 @@ describe('backups tab', () => {
   test('shows the schedule, retention and the backups newest first', async () => {
     open();
     expect(await screen.findByText('Nightly backups at 02:00 UTC')).toBeInTheDocument();
-    expect(screen.getByText('14 days')).toBeInTheDocument();
+    expect(screen.getByText(/Backups are kept for 14 days/)).toBeInTheDocument();
     const rows = screen.getAllByTestId(/^backup-row-/);
     expect(rows.map((row) => row.dataset.testid)).toEqual(['backup-row-b-new', 'backup-row-b-old']);
     expect(within(rows[0]).getByText(/Failed/)).toBeInTheDocument();
@@ -67,6 +67,7 @@ describe('backups tab', () => {
 
   test('a restore into a new project needs a name, then starts', async () => {
     open();
+    await userEvent.click(await screen.findByRole('radio', { name: /A new project/ }));
     const start = await screen.findByRole('button', { name: 'Restore Latest Backup' });
     expect(start).toBeDisabled();
     await userEvent.type(screen.getByLabelText(/New project name/), 'orders restored');
@@ -76,19 +77,44 @@ describe('backups tab', () => {
 
   test('a point in time is offered and changes the restore', async () => {
     open();
+    await userEvent.click(await screen.findByRole('radio', { name: /A new project/ }));
     await userEvent.type(await screen.findByLabelText(/Target Time/), '2026-10-02T03:04:05');
     expect(await screen.findByRole('button', { name: 'Restore to Point in Time' })).toBeInTheDocument();
   });
 
-  test('replacing this project stays disabled until the loss is acknowledged', async () => {
-    open();
-    await userEvent.click(await screen.findByRole('radio', { name: /This project/ }));
+  test('the restore starts as "this database" and stays disabled until the project name is typed', async () => {
+    open({ projectName: 'Shop' });
+    expect(await screen.findByRole('radio', { name: /This project/ })).toBeChecked();
     const replace = screen.getByRole('button', { name: "Replace this project's data" });
     expect(replace).toBeDisabled();
-    await userEvent.click(screen.getByRole('checkbox'));
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText(/Type Shop to confirm/), 'Sho');
+    expect(replace).toBeDisabled();
+    await userEvent.type(screen.getByLabelText(/Type Shop to confirm/), 'p');
     expect(replace).toBeEnabled();
     await userEvent.click(replace);
     expect(api.post).toHaveBeenCalledWith('/provision/p1/backup/restore', expect.objectContaining({ mode: 'in_place', confirmReplace: true }));
+  });
+
+  test('the list says when, type, result and size, and offers Restore only on a completed backup', async () => {
+    open();
+    const rows = await screen.findAllByTestId(/^backup-row-/);
+    expect(screen.getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['When', 'Type', 'Result', 'Size', '']);
+    expect(within(rows[0]).queryByRole('button', { name: /^Restore/ })).not.toBeInTheDocument();
+    expect(within(rows[1]).getByRole('button', { name: 'Restore b-old' })).toBeInTheDocument();
+  });
+
+  test('Restore on a row restores from that backup and can be turned back to the latest', async () => {
+    open({ projectName: 'Shop' });
+    await userEvent.click(await screen.findByRole('button', { name: 'Restore b-old' }));
+    expect(screen.getByText(/Restoring from backup b-old/)).toBeInTheDocument();
+    expect(screen.queryByLabelText(/Target Time/)).not.toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText(/Type Shop to confirm/), 'Shop');
+    await userEvent.click(screen.getByRole('button', { name: "Replace this project's data" }));
+    expect(api.post).toHaveBeenCalledWith('/provision/p1/backup/restore', { mode: 'in_place', confirmReplace: true, targetTime: undefined, backupId: 'b-old' });
+    await userEvent.click(screen.getByRole('button', { name: 'Use the latest backup instead' }));
+    expect(screen.queryByText(/Restoring from backup b-old/)).not.toBeInTheDocument();
+    expect(screen.getByLabelText(/Target Time/)).toBeInTheDocument();
   });
 
   test('copy is offered only when the feature is on', async () => {

@@ -1,14 +1,10 @@
 import { describe, test, expect, vi, beforeEach } from 'vitest';
 import { screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { DbMetricsTab } from './DbMetricsTab';
 import { calledWith, database, plane, renderTab, resetPlane, settle } from './dbTabTestKit';
 
 vi.mock('../../../api/client', () => ({ api: { get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), delete: vi.fn() } }));
-// The chart measures its box, which jsdom does not have.
-vi.mock('recharts', async (importOriginal) => {
-  const original = await importOriginal<typeof import('recharts')>();
-  return { ...original, ResponsiveContainer: ({ children }: { children: React.ReactNode }) => <div data-testid="chart-box">{children}</div> };
-});
 
 const CURRENT = {
   metricsAvailable: true,
@@ -31,8 +27,8 @@ const CURRENT = {
 };
 const HISTORY = {
   metrics: [
-    { metricsAvailable: true, timestamp: '2026-10-02T01:00:00Z', cpuUsagePercent: 10, memoryUsagePercent: 20 },
-    { metricsAvailable: true, timestamp: '2026-10-02T01:01:00Z', cpuUsagePercent: 30, memoryUsagePercent: 25 },
+    { metricsAvailable: true, timestamp: '2026-10-02T01:00:00Z', cpuUsagePercent: 10, memoryUsagePercent: 20, diskUsagePercent: 5, activeConnections: 2 },
+    { metricsAvailable: true, timestamp: '2026-10-02T01:01:00Z', cpuUsagePercent: 30, memoryUsagePercent: 25, diskUsagePercent: 6, activeConnections: 3 },
   ],
 };
 
@@ -41,7 +37,7 @@ function open(current: unknown = CURRENT, history: unknown = HISTORY) {
   plane.routes['/provision/p1/metrics/history*'] = history;
   plane.routes['/provision/p1'] = database();
   plane.routes['/projects/p1/metrics-keys'] = [];
-  return renderTab(<DbMetricsTab project={database()} />);
+  return renderTab(<DbMetricsTab project={database()} />, '/project/p1');
 }
 
 beforeEach(resetPlane);
@@ -65,24 +61,41 @@ describe('metrics tab', () => {
     expect(screen.getByTestId('instance-db-2')).toHaveTextContent('replica');
   });
 
-  test('draws the trend once there is history', async () => {
+  test('draws CPU, memory, storage and connections once there is history, each with its value and limit', async () => {
     open();
-    expect(await screen.findByRole('heading', { name: 'Usage over time' })).toBeInTheDocument();
-    expect(screen.getByTestId('chart-box')).toBeInTheDocument();
+    for (const title of ['CPU', 'Memory', 'Storage', 'Connections']) {
+      expect(await screen.findByRole('img', { name: `${title} over time` })).toBeInTheDocument();
+    }
+    expect(within(screen.getByTestId('chart-cpu')).getByText('/ 2 limit (2 instances)')).toBeInTheDocument();
+    expect(within(screen.getByTestId('chart-connections')).getByText('3 of 50')).toBeInTheDocument();
+    expect(within(screen.getByTestId('chart-memory')).getByText('512 MB')).toBeInTheDocument();
   });
 
-  test('a new project with no history draws no trend', async () => {
+  test('a new project with no history draws no charts', async () => {
     open(CURRENT, { metrics: null });
     await screen.findByText('0.25 cores');
     await settle();
-    expect(screen.queryByRole('heading', { name: 'Usage over time' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('img', { name: /over time/ })).not.toBeInTheDocument();
+    expect(within(screen.getByTestId('chart-cpu')).getByText(/Not enough readings yet/)).toBeInTheDocument();
   });
 
-  test('a flat zero history draws no trend', async () => {
+  test('a flat zero history draws no charts', async () => {
     open(CURRENT, { metrics: HISTORY.metrics.map((m) => ({ ...m, cpuUsagePercent: 0, memoryUsagePercent: 0 })) });
     await screen.findByText('0.25 cores');
     await settle();
-    expect(screen.queryByRole('heading', { name: 'Usage over time' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('img', { name: /over time/ })).not.toBeInTheDocument();
+  });
+
+  test('Resources is open first; Performance lists the slow statements and links to the SQL editor', async () => {
+    plane.routes['/provision/p1/slow-queries*'] = { enabled: true, canReset: true, canEnable: true, engine: 'postgres', queries: [{ query: 'select * from orders', calls: 12, totalTimeMs: 900, meanTimeMs: 75, rows: 40 }] };
+    open();
+    expect(await screen.findByRole('button', { name: 'Resources' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('link', { name: 'Alerts' })).toHaveAttribute('href', '/project/p1/monitoring/alerts');
+    await userEvent.click(screen.getByRole('button', { name: 'Performance' }));
+    expect(await screen.findByText('select * from orders')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Resources' })).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.queryByTestId('chart-cpu')).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /SQL editor/ })).toHaveAttribute('href', expect.stringContaining('view=sql'));
   });
 
   test('an unmeasured value says so', async () => {

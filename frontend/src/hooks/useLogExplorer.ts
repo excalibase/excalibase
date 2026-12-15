@@ -18,6 +18,15 @@ export function keptFor(hours: number): string {
 const MAX_SERVER_SEARCH = 200;
 const SEARCH_DEBOUNCE_MS = 400;
 
+export const LOG_LEVELS = ['All levels', 'Error', 'Warning', 'Info'] as const;
+export type LogLevel = (typeof LOG_LEVELS)[number];
+
+export function lineLevel(line: string): Exclude<LogLevel, 'All levels'> {
+  if (line.includes('ERROR')) return 'Error';
+  if (line.includes('WARNING') || line.includes('WARN')) return 'Warning';
+  return 'Info';
+}
+
 export function lineColor(line: string): string {
   if (line.includes('ERROR')) return 'text-red-400';
   if (line.includes('WARNING') || line.includes('WARN')) return 'text-yellow-400';
@@ -27,8 +36,10 @@ export function lineColor(line: string): string {
 // Search term, time range and the lines they select. Typing filters the loaded
 // lines at once; the term reaches the server, which searches stored logs when
 // it keeps them, once typing pauses.
-export function useLogExplorer(projectId: string) {
+export function useLogExplorer(projectId: string, { liveByDefault = true }: { liveByDefault?: boolean } = {}) {
   const [search, setSearch] = useState('');
+  const [level, setLevel] = useState<LogLevel>('All levels');
+  const [live, setLive] = useState(liveByDefault);
   const [rangeLabel, setRangeLabel] = useState(TIME_RANGES[0].label);
   const [retentionHours, setRetentionHours] = useState<number | undefined>();
   const [serverSearch, setServerSearch] = useState('');
@@ -42,16 +53,16 @@ export function useLogExplorer(projectId: string) {
     return () => clearTimeout(timer);
   }, [search]);
 
-  const { data, isLoading, error } = useLogSearch(projectId, range.lines, { since: range.label, search: serverSearch });
+  const { data, isLoading, error } = useLogSearch(projectId, range.lines, { since: range.label, search: serverSearch, live });
   const rawLogs = data?.logs ?? '';
   useEffect(() => setRetentionHours(data?.retentionHours), [data?.retentionHours]);
 
   const logLines = useMemo(() => {
-    const allLines = rawLogs.split('\n').filter(Boolean);
+    const allLines = rawLogs.split('\n').filter(Boolean).filter((l) => level === 'All levels' || lineLevel(l) === level);
     if (!search.trim()) return allLines;
     const term = search.toLowerCase();
     return allLines.filter((l) => l.toLowerCase().includes(term));
-  }, [rawLogs, search]);
+  }, [rawLogs, search, level]);
 
-  return { search, setSearch, ranges, range, setRangeLabel, retentionHours, logLines, isLoading, error, notOffered: data?.notOffered };
+  return { search, setSearch, level, setLevel, live, setLive, ranges, range, setRangeLabel, retentionHours, logLines, isLoading, error, notOffered: data?.notOffered };
 }

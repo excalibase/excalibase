@@ -1,11 +1,12 @@
 import { DatabaseRequired } from '../../DatabaseRequired';
 import { DatabaseRunning } from '../../DatabaseRunning';
-import { lazy, Suspense } from 'react';
+import { Suspense } from 'react';
 import { Spinner } from '../../containers/ContainerBits';
 import type { DatabaseInstance } from '../../../types';
 import { databaseServiceStatus } from '../serviceStatus';
 import { DbBackupsTab } from './DbBackupsTab';
 import { DbConnectTab } from './DbConnectTab';
+import { DbDataTab } from './data/DbDataTab';
 import { DbLogsTab } from './DbLogsTab';
 import { DbMetricsTab } from './DbMetricsTab';
 import { DbOverviewTab } from './DbOverviewTab';
@@ -13,10 +14,6 @@ import { DbSettingsTab } from './DbSettingsTab';
 import { PanelFrame } from './PanelFrame';
 import { tabsFor } from './panelState';
 import { engineLabel } from '../../../utils/engine';
-
-// The table browser still embeds its v1 page (EXC-857 split it out) and loads
-// only when its tab opens.
-const TablesPage = lazy(() => import('../../../pages/TablesPage').then((m) => ({ default: m.TablesPage })));
 
 interface PanelProps {
   readonly tab: string;
@@ -34,7 +31,7 @@ function TabBody({ project, tab }: { readonly project: DatabaseInstance; readonl
       return (
         <DatabaseRequired mysql>
           <DatabaseRunning>
-            <TablesPage />
+            <DbDataTab project={project} />
           </DatabaseRunning>
         </DatabaseRequired>
       );

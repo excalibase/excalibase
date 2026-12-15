@@ -30,14 +30,15 @@ test('Documents: an h1, and the collections list stacks above the documents on a
   expect(await page.locator('main').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
 });
 
-test('Table permissions: an h1, the page does not scroll sideways and the new-role field fits', async ({ page }) => {
+// The table permissions page is the API access view of the database panel; its old URL opens it there.
+test('API access: the old permissions URL opens it, the page does not scroll sideways and the new-role field fits', async ({ page }) => {
   await open(page, '/project/test-project/database/tables/public/users/permissions');
-  await expect(page.getByRole('heading', { level: 1, name: /API permissions/ })).toBeVisible();
+  await expect(page).toHaveURL(/service=database&tab=data&view=api$/);
   await expect(page.getByLabel('New role')).toBeVisible();
   expect(await page.locator('main').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   const field = await page.getByLabel('New role').boundingBox();
-  // Full width of the main area (390 minus its 16 px gutters), not the fixed 256 px box.
-  expect(field!.width).toBeGreaterThanOrEqual(PHONE - 40);
+  expect(field!.x).toBeGreaterThanOrEqual(0);
+  expect(field!.x + field!.width).toBeLessThanOrEqual(PHONE);
 });
 
 test.describe('with studio_v2 off the two pages are as they were', () => {

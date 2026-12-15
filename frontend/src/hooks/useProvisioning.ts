@@ -383,6 +383,8 @@ export interface LogQuery {
   since?: string;
   /** Kept lines contain this, ignoring case; the server searches stored logs with it. */
   search?: string;
+  /** Fetch again every few seconds; on unless said otherwise. */
+  live?: boolean;
 }
 
 export interface LogPage {
@@ -393,7 +395,7 @@ export interface LogPage {
   notOffered?: string;
 }
 
-export const useLogSearch = (projectId: string, lines: number = 100, { since, search }: LogQuery = {}) => {
+export const useLogSearch = (projectId: string, lines: number = 100, { since, search, live = true }: LogQuery = {}) => {
   const params = new URLSearchParams({ lines: String(lines) });
   if (since) params.set('since', since);
   if (search) params.set('q', search);
@@ -404,7 +406,7 @@ export const useLogSearch = (projectId: string, lines: number = 100, { since, se
       return response.data;
     },
     enabled: !!projectId,
-    refetchInterval: 15000,
+    refetchInterval: live ? 15000 : false,
     // A new term keeps the current lines on screen while the search runs.
     placeholderData: keepPreviousData,
   });

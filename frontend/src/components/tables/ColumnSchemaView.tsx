@@ -36,7 +36,7 @@ export function ColumnSchemaView({ columns, onDropColumn }: ColumnSchemaViewProp
             <td className="px-4 py-2">{col.primaryKey && <span className="text-yellow-400 text-xs font-medium">PK</span>}</td>
             <td className="px-4 py-2">{col.unique && <span className="text-blue-400 text-xs font-medium">UQ</span>}</td>
             <td className="px-4 py-2 text-right">
-              <button onClick={() => onDropColumn(col.name)} className="p-1 text-text-tertiary hover:text-red-400">
+              <button onClick={() => onDropColumn(col.name)} aria-label={`Drop column ${col.name}`} className="p-1 text-text-tertiary hover:text-red-400">
                 <Trash2 className="w-3.5 h-3.5" />
               </button>
             </td>

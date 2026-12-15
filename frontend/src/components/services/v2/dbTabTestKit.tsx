@@ -1,7 +1,7 @@
 import { vi } from 'vitest';
 import { act, render } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import type { ReactElement } from 'react';
 import { api } from '../../../api/client';
 import { useAuthStore } from '../../../stores/auth-store';
@@ -48,11 +48,16 @@ function answer(url: string): Promise<unknown> {
   return Promise.reject(Object.assign(new Error('not mocked'), { response: { status: 404, data: {} } }));
 }
 
-export function renderTab(ui: ReactElement) {
+export function renderTab(ui: ReactElement, path = '/') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter>{ui}</MemoryRouter>
+      <MemoryRouter initialEntries={[path]}>
+        <Routes>
+          <Route path="/project/:projectId" element={ui} />
+          <Route path="*" element={ui} />
+        </Routes>
+      </MemoryRouter>
     </QueryClientProvider>,
   );
 }

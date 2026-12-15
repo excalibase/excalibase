@@ -1,5 +1,5 @@
 import { test, expect, type Page, type Route } from '@playwright/test';
-import { loginAs, mockCloudMode, mockProject } from './helpers';
+import { loginAs, mockCloudMode, mockProject, FORCED_V2 } from './helpers';
 
 const PROJECT = 'test-project';
 const BACKUPS_URL = `/project/${PROJECT}/operations/backups`;
@@ -90,6 +90,7 @@ async function mockMe(page: Page) {
 
 test.describe('Backups page', () => {
   test.beforeEach(async ({ page }) => {
+    test.skip(FORCED_V2, 'the v1 Backups page; studio_v2 opens Backups in the database panel (studio-v2-data-tabs, DbBackupsTab.test)');
     await loginAs(page);
     await mockCloudMode(page);
     await mockMe(page);

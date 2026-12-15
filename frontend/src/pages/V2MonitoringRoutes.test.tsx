@@ -2,7 +2,7 @@ import { describe, test, expect, beforeEach, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { AdvisorsRoute, AuthSettingsRoute, LogsRoute, MetricsRoute, SlowQueriesRoute } from './V2MonitoringRoutes';
+import { AdvisorsRoute, AuthSettingsRoute, LogsRoute, SlowQueriesRoute } from './V2MonitoringRoutes';
 import { api } from '../api/client';
 import { useAuthStore } from '../stores/auth-store';
 
@@ -28,7 +28,6 @@ function renderAt(path: string, flag: boolean, orgRole?: string) {
       <MemoryRouter initialEntries={[path]}>
         <Routes>
           <Route path="/project/:projectId/auth/settings" element={<AuthSettingsRoute />} />
-          <Route path="/project/:projectId/monitoring/metrics" element={<MetricsRoute />} />
           <Route path="/project/:projectId/monitoring/logs" element={<LogsRoute />} />
           <Route path="/project/:projectId/monitoring/slow-queries" element={<SlowQueriesRoute />} />
           <Route path="/project/:projectId/database/advisors" element={<AdvisorsRoute />} />
@@ -38,10 +37,8 @@ function renderAt(path: string, flag: boolean, orgRole?: string) {
   );
 }
 
-// The v1 metrics page has no title of its own, so it is told apart by having no h1 and its numbers.
-const CASES: [string, string, string | null][] = [
+const CASES: [string, string, string][] = [
   ['/project/p1/auth/settings', 'Auth settings', 'Auth Settings'],
-  ['/project/p1/monitoring/metrics', 'Metrics', null],
   ['/project/p1/monitoring/logs', 'Logs', 'Log Explorer'],
   ['/project/p1/monitoring/slow-queries', 'Slow queries', 'Slow queries'],
   ['/project/p1/database/advisors', 'Advisors', 'Advisors'],
@@ -60,8 +57,7 @@ describe('v2 auth settings and monitoring routes', () => {
 
   test.each(CASES)('%s: the v1 page with the flag off', async (path, _heading, v1) => {
     renderAt(path, false);
-    if (v1) expect(await screen.findByRole('heading', { name: v1 })).toBeInTheDocument();
-    else expect(await screen.findByText('0.25 cores')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: v1 })).toBeInTheDocument();
     expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
   });
 

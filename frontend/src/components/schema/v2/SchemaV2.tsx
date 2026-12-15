@@ -21,7 +21,8 @@ function Alert({ children }: { readonly children: React.ReactNode }) {
 }
 
 // The project's schema: the relationship diagram, or the same facts as a list of tables.
-export function SchemaV2() {
+// embedded: inside the database panel's Data tab, which already says where you are.
+export function SchemaV2({ embedded = false }: { readonly embedded?: boolean } = {}) {
   const { projectId = '' } = useParams<{ projectId: string }>();
   const [view, setView] = useState<string>('diagram');
   const tables = useTables(projectId);
@@ -45,11 +46,13 @@ export function SchemaV2() {
   ];
 
   return (
-    <div className="space-y-4" data-testid="schema-page">
-      <header>
-        <h1 className={PAGE_TITLE_CLASS}>Schema</h1>
-        <p className="text-sm text-text-secondary">The tables in this project&apos;s database and how they connect.</p>
-      </header>
+    <div className={embedded ? 'min-w-0 flex-1 space-y-4 p-3.5' : 'space-y-4'} data-testid="schema-page">
+      {embedded ? <p className="font-semibold">Schema</p> : (
+        <header>
+          <h1 className={PAGE_TITLE_CLASS}>Schema</h1>
+          <p className="text-sm text-text-secondary">The tables in this project&apos;s database and how they connect.</p>
+        </header>
+      )}
       {tables.error && <Alert>{serverErrorMessage(tables.error, 'The schema could not be loaded')}</Alert>}
       {tables.isPending && <Loader2 className="mx-auto h-6 w-6 animate-spin text-purple-400" aria-label="Loading schema" />}
       {tables.data?.length === 0 && <Empty projectId={projectId} />}
