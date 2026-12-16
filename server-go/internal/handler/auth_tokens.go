@@ -681,6 +681,9 @@ func (h *AuthHandler) rotatesAsService(ctx context.Context, tok *domain.AccessTo
 		return false, nil
 	}
 	owner, err := h.userStore.FindUserByID(ctx, tok.UserID)
+	if errors.Is(err, storage.ErrUserNotFound) {
+		return false, nil // no such owner is no service owner; the real store answers nil
+	}
 	if err != nil {
 		return false, err
 	}
