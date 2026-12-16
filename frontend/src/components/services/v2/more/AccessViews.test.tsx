@@ -97,7 +97,24 @@ describe('row-level security', () => {
     expect(screen.getByRole('button', { name: 'Enable RLS on orders' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Enable RLS on v_orders' })).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Enable RLS on orders' }));
+    expect(api.patch).not.toHaveBeenCalled();
+    expect(dialog().getByText(/"orders"/)).toBeInTheDocument();
+    expect(dialog().getByText(/no policy/i)).toHaveTextContent(/no rows/);
+    await userEvent.click(dialog().getByRole('button', { name: 'Cancel' }));
+    expect(api.patch).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole('button', { name: 'Enable RLS on orders' }));
+    await userEvent.click(dialog().getByRole('button', { name: 'Enable RLS' }));
     expect(api.patch).toHaveBeenCalledWith('/schema/p1/tables/orders', { rlsEnabled: true });
+  });
+
+  test('a refused enable is shown in the dialog', async () => {
+    plane.routes['/schema/p1/tables'] = TABLES;
+    plane.routes['/schema/p1/policies'] = POLICIES;
+    vi.mocked(api.patch).mockRejectedValue(refusal('must be owner of table orders'));
+    renderTab(<PoliciesView project={database()} />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Enable RLS on orders' }));
+    await userEvent.click(dialog().getByRole('button', { name: 'Enable RLS' }));
+    expect(await dialog().findByRole('alert')).toHaveTextContent('must be owner of table orders');
   });
 
   test('creates a policy', async () => {
@@ -129,6 +146,39 @@ describe('row-level security', () => {
     renderTab(<PoliciesView project={database()} />);
     expect(await screen.findByText('The policies could not be loaded')).toBeInTheDocument();
     expect(screen.queryByText('No policies yet')).not.toBeInTheDocument();
+  });
+});
+
+describe('a failed drop does not leave its error under the next dialog', () => {
+  test('roles', async () => {
+    plane.routes['/schema/p1/roles'] = [
+      { name: 'a_role', login: true, superuser: false, createDb: false, createRole: false, connLimit: -1 },
+      { name: 'b_role', login: true, superuser: false, createDb: false, createRole: false, connLimit: -1 },
+    ];
+    vi.mocked(api.delete).mockRejectedValueOnce(refusal('a_role owns objects'));
+    renderTab(<RolesView project={database()} />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Drop role a_role' }));
+    await userEvent.click(dialog().getByRole('button', { name: 'Drop role' }));
+    expect(await dialog().findByRole('alert')).toHaveTextContent('a_role owns objects');
+    await userEvent.click(dialog().getByRole('button', { name: 'Cancel' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Drop role b_role' }));
+    expect(dialog().queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  test('policies', async () => {
+    plane.routes['/schema/p1/tables'] = [];
+    plane.routes['/schema/p1/policies'] = [
+      { name: 'p_a', table: 'orders', command: 'ALL', roles: 'public', using: null, withCheck: null, permissive: true },
+      { name: 'p_b', table: 'orders', command: 'ALL', roles: 'public', using: null, withCheck: null, permissive: true },
+    ];
+    vi.mocked(api.delete).mockRejectedValueOnce(refusal('p_a is in use'));
+    renderTab(<PoliciesView project={database()} />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Drop policy p_a' }));
+    await userEvent.click(dialog().getByRole('button', { name: 'Drop policy' }));
+    expect(await dialog().findByRole('alert')).toHaveTextContent('p_a is in use');
+    await userEvent.click(dialog().getByRole('button', { name: 'Cancel' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Drop policy p_b' }));
+    expect(dialog().queryByRole('alert')).not.toBeInTheDocument();
   });
 });
 
@@ -186,6 +236,19 @@ describe('mongo users', () => {
     await waitFor(() => expect(useHeldSecret.getState().holders.length).toBeGreaterThan(0));
     finish({ data: { username: 'etl', role: 'read', password: 'pw1' } });
     expect(await screen.findByText('pw1')).toBeInTheDocument();
+  });
+
+  test('rotate and delete wait while a password is on screen, and come back after "I have saved it"', async () => {
+    vi.mocked(api.post).mockResolvedValue({ data: { username: 'etl', role: 'read', password: 'pw-shown' } } as never);
+    open();
+    await userEvent.type(await screen.findByLabelText('User name'), 'etl');
+    await userEvent.click(screen.getByRole('button', { name: 'Create user' }));
+    await screen.findByText('pw-shown');
+    expect(screen.getByRole('button', { name: 'Rotate password for reporting' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Delete reporting' })).toBeDisabled();
+    await userEvent.click(screen.getByRole('button', { name: 'I have saved it' }));
+    expect(screen.getByRole('button', { name: 'Rotate password for reporting' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Delete reporting' })).toBeEnabled();
   });
 
   test('rotating asks first, then shows the new password once', async () => {

@@ -92,8 +92,8 @@ export function MongoUsersView({ project }: { readonly project: DatabaseInstance
                   <td className={td}>{ROLE_LABELS[u.role] ?? u.role}</td>
                   <td className={`${td} text-text-secondary`}>{u.createdAt ? formatInstant(u.createdAt) : '—'}</td>
                   <td className={`${td} space-x-3 text-right`}>
-                    <button type="button" className={linkButton} aria-label={`Rotate password for ${u.username}`} onClick={() => { setActionError(null); setAsk({ kind: 'rotate', name: u.username }); }}>Rotate password</button>
-                    <button type="button" className={dangerLink} aria-label={`Delete ${u.username}`} onClick={() => { setActionError(null); setAsk({ kind: 'delete', name: u.username }); }}>Delete</button>
+                    <button type="button" className={linkButton} aria-label={`Rotate password for ${u.username}`} disabled={shown !== null} onClick={() => { setActionError(null); setAsk({ kind: 'rotate', name: u.username }); }}>Rotate password</button>
+                    <button type="button" className={dangerLink} aria-label={`Delete ${u.username}`} disabled={shown !== null} onClick={() => { setActionError(null); setAsk({ kind: 'delete', name: u.username }); }}>Delete</button>
                   </td>
                 </tr>
               ))}
@@ -101,7 +101,7 @@ export function MongoUsersView({ project }: { readonly project: DatabaseInstance
           </table>
         </div>
       )}
-      <DropConfirm open={ask !== null} title={asking.title} confirmLabel={asking.label} message={asking.text} pending={rotate.isPending || remove.isPending} error={actionError} onConfirm={() => { void confirm(); }} onClose={() => setAsk(null)} />
+      <DropConfirm open={ask !== null} title={asking.title} confirmLabel={asking.label} message={asking.text} pending={rotate.isPending || remove.isPending} error={actionError} reset={() => setActionError(null)} onConfirm={() => { void confirm(); }} onClose={() => setAsk(null)} />
     </div>
   );
 }

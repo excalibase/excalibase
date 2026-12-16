@@ -1,4 +1,4 @@
-import { useRef, type ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { ConfirmModal } from '../../../ui/ConfirmModal';
 import { ErrorState } from '../../../ui/v2/ErrorState';
 import { Skeleton } from '../../../ui/Skeleton';
@@ -86,12 +86,18 @@ interface DropConfirmProps {
   readonly confirmText?: string;
   readonly pending: boolean;
   readonly error: unknown;
+  // Clears the failed request, so the next target never opens under the last one's error.
+  readonly reset: () => void;
   readonly onConfirm: () => void;
   readonly onClose: () => void;
 }
 
 // The confirm of the States board: names what goes, shows the reason if it fails, closes only when it worked.
-export function DropConfirm({ open, title, message, confirmLabel, confirmText, pending, error, onConfirm, onClose }: DropConfirmProps) {
+export function DropConfirm({ open, title, message, confirmLabel, confirmText, pending, error, reset, onConfirm, onClose }: DropConfirmProps) {
+  const clear = useRef(reset);
+  useEffect(() => { clear.current = reset; });
+  // Opening or closing the dialog starts clean.
+  useEffect(() => { clear.current(); }, [open]);
   return (
     <ConfirmModal open={open} onClose={onClose} onConfirm={onConfirm} title={title} message={message} confirmLabel={confirmLabel} confirmText={confirmText} destructive loading={pending}>
       <ActionError error={error} fallback="The server refused" />

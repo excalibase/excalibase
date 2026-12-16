@@ -7,11 +7,11 @@ import type { DatabaseInstance } from '../../../../types';
 import { headRow, tableClass, tableWrap, td, th } from '../sections';
 import { ActionError, DropConfirm, EmptyView, Field, ListLoading, LoadFailed, ViewHead, dangerLink, formCard, mono, useSingleFlight } from './MoreParts';
 
-interface DropTarget { readonly name: string; readonly table: string; readonly schema: string }
+interface DropTarget { readonly name: string; readonly table: string; readonly schema: string | undefined }
 interface Draft { name: string; columns: string[]; unique: boolean; type: string }
 const BLANK: Draft = { name: '', columns: [], unique: false, type: 'btree' };
 
-function NewIndexForm({ project, table, schema, onDone }: { readonly project: DatabaseInstance; readonly table: string; readonly schema: string; readonly onDone: () => void }) {
+function NewIndexForm({ project, table, schema, onDone }: { readonly project: DatabaseInstance; readonly table: string; readonly schema: string | undefined; readonly onDone: () => void }) {
   const columns = useColumns(project.projectId, table, schema);
   const create = useCreateIndex(project.projectId);
   const [draft, setDraft] = useState<Draft>(BLANK);
@@ -50,17 +50,33 @@ function NewIndexForm({ project, table, schema, onDone }: { readonly project: Da
   );
 }
 
+// One option per table, its schema inside the value: two tables of one name in two schemas stay two choices.
+const optionValue = (schema: string, name: string) => JSON.stringify([schema, name]);
+function parseOption(value: string): { schema: string; name: string } | null {
+  if (value === '') return null;
+  const [schema, name] = JSON.parse(value) as [string, string];
+  return { schema, name };
+}
+
+// What the server takes for a table that names no schema: a MySQL project's database (it refuses any other name),
+// else nothing, so the server's own default (public) applies.
+const defaultSchema = (project: DatabaseInstance) => (isMySQLProject(project) ? (project.databaseName || undefined) : 'public');
+
 export function IndexesView({ project }: { readonly project: DatabaseInstance }) {
   const projectId = project.projectId;
   const tables = useTables(projectId);
-  const [table, setTable] = useState('');
-  const schema = tables.data?.find((t) => t.name === table)?.schema || (isMySQLProject(project) ? (project.databaseName ?? '') : 'public');
+  const [choice, setChoice] = useState('');
+  const picked = parseOption(choice);
+  const table = picked?.name ?? '';
+  const schema = picked?.schema || defaultSchema(project);
   const indexes = useIndexes(projectId, table, schema);
   const drop = useDropIndex(projectId);
   const [creating, setCreating] = useState(false);
   const [dropping, setDropping] = useState<DropTarget | null>(null);
   const once = useSingleFlight();
   const confirmDrop = () => dropping && once((done) => drop.mutate(dropping, { onSuccess: () => setDropping(null), onSettled: done }));
+
+  const labels = new Set((tables.data ?? []).filter((t, i, all) => all.some((o, j) => j !== i && o.name === t.name)).map((t) => t.name));
 
   if (tables.isPending) return <ListLoading />;
   if (tables.isError) return <LoadFailed what="tables" error={tables.error} onRetry={() => { void tables.refetch(); }} />;
@@ -71,9 +87,9 @@ export function IndexesView({ project }: { readonly project: DatabaseInstance })
         action={<button type="button" className="pri" disabled={!table || creating} onClick={() => setCreating(true)}>New index</button>} />
       <div className="mb-3 max-w-xs">
         <Field id="index-table" label="Table">
-          <select id="index-table" className={INPUT_CLASS} value={table} onChange={(e) => { setTable(e.target.value); setCreating(false); }}>
+          <select id="index-table" className={INPUT_CLASS} value={choice} onChange={(e) => { setChoice(e.target.value); setCreating(false); }}>
             <option value="">Select a table…</option>
-            {tables.data.map((t) => <option key={`${t.schema}.${t.name}`} value={t.name}>{t.name}</option>)}
+            {tables.data.map((t) => <option key={optionValue(t.schema, t.name)} value={optionValue(t.schema, t.name)}>{labels.has(t.name) ? `${t.schema}.${t.name}` : t.name}</option>)}
           </select>
         </Field>
       </div>
@@ -100,7 +116,7 @@ export function IndexesView({ project }: { readonly project: DatabaseInstance })
         </div>
       ))}
       <DropConfirm open={dropping !== null} title="Drop index" confirmLabel="Drop index" message={`Drop the index "${dropping?.name}" on "${dropping?.table}"? Queries that used it get slower. This cannot be undone.`}
-        pending={drop.isPending} error={drop.error} onConfirm={confirmDrop} onClose={() => setDropping(null)} />
+        pending={drop.isPending} error={drop.error} reset={drop.reset} onConfirm={confirmDrop} onClose={() => setDropping(null)} />
     </div>
   );
 }

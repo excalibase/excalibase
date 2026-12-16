@@ -85,7 +85,7 @@ function PostgresFunctions({ project }: { readonly project: DatabaseInstance }) 
         })}
       </ul>
       <DropConfirm open={dropping !== null} title="Drop function" confirmLabel="Drop function" message={`Drop "${dropping?.name}(${dropping?.argTypes ?? ''})"? Anything that calls it fails afterwards. This cannot be undone.`}
-        pending={drop.isPending} error={drop.error} onConfirm={confirmDrop} onClose={() => setDropping(null)} />
+        pending={drop.isPending} error={drop.error} reset={drop.reset} onConfirm={confirmDrop} onClose={() => setDropping(null)} />
     </div>
   );
 }

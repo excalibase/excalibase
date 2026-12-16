@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useCreatePolicy, useDropPolicy, usePolicies, useTables, useUpdateTable } from '../../../../hooks/useSchema';
+import { ConfirmModal } from '../../../ui/ConfirmModal';
 import { INPUT_CLASS } from '../../../ui/inputStyles';
 import type { DatabaseInstance } from '../../../../types';
 import { headRow, tableClass, tableWrap, td, th } from '../sections';
@@ -45,10 +46,11 @@ export function PoliciesView({ project }: { readonly project: DatabaseInstance }
   const [creating, setCreating] = useState(false);
   const [dropping, setDropping] = useState<{ table: string; name: string } | null>(null);
   const [enabling, setEnabling] = useState<string | null>(null);
+  const [asking, setAsking] = useState<string | null>(null);
   const once = useSingleFlight();
   const baseTables = (tables.data ?? []).filter((t) => t.type === 'BASE TABLE').map((t) => t.name);
   const confirmDrop = () => dropping && once((done) => drop.mutate(dropping, { onSuccess: () => setDropping(null), onSettled: done }));
-  const turnOn = (tableName: string) => once((done) => { setEnabling(tableName); enable.mutate({ tableName, rlsEnabled: true }, { onSettled: () => { setEnabling(null); done(); } }); });
+  const turnOn = () => asking && once((done) => { setEnabling(asking); enable.mutate({ tableName: asking, rlsEnabled: true }, { onSuccess: () => setAsking(null), onSettled: () => { setEnabling(null); done(); } }); });
 
   if (policies.isPending) return <ListLoading />;
   if (policies.isError) return <LoadFailed what="policies" error={policies.error} onRetry={() => { void policies.refetch(); }} />;
@@ -59,11 +61,14 @@ export function PoliciesView({ project }: { readonly project: DatabaseInstance }
       <section aria-label="Enable RLS per table" className="mb-4">
         <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-text-tertiary">Enable RLS per table</h4>
         <div className="flex flex-wrap gap-2">
-          {baseTables.map((t) => <button key={t} type="button" className="btn" aria-label={`Enable RLS on ${t}`} disabled={enabling !== null} onClick={() => turnOn(t)}>{t}</button>)}
+          {baseTables.map((t) => <button key={t} type="button" className="btn" aria-label={`Enable RLS on ${t}`} disabled={enabling !== null} onClick={() => { enable.reset(); setAsking(t); }}>{t}</button>)}
         </div>
         {tables.isError && <ActionError error={tables.error} fallback="The tables could not be loaded" />}
-        <ActionError error={enable.error} fallback="Row-level security was not enabled" />
       </section>
+      <ConfirmModal open={asking !== null} onClose={() => setAsking(null)} onConfirm={() => { turnOn(); }} title="Enable row-level security" confirmLabel="Enable RLS" loading={enable.isPending}
+        message={`Turn on row-level security for "${asking}"? A table with RLS on and no policy returns no rows to non-owner roles, so add a policy first or right after.`}>
+        <ActionError error={enable.error} fallback="Row-level security was not enabled" />
+      </ConfirmModal>
       {policies.data.length === 0 && <EmptyView title="No policies yet">Without a policy, a table with RLS on hides every row from non-owner roles.</EmptyView>}
       <div className="space-y-3">
         {groupBy(policies.data, (p) => p.table).map(([table, list]) => (
@@ -88,7 +93,7 @@ export function PoliciesView({ project }: { readonly project: DatabaseInstance }
         ))}
       </div>
       <DropConfirm open={dropping !== null} title="Drop policy" confirmLabel="Drop policy" message={`Drop the policy "${dropping?.name}" from "${dropping?.table}"? The rows it allowed may become hidden or exposed. This cannot be undone.`}
-        pending={drop.isPending} error={drop.error} onConfirm={confirmDrop} onClose={() => setDropping(null)} />
+        pending={drop.isPending} error={drop.error} reset={drop.reset} onConfirm={confirmDrop} onClose={() => setDropping(null)} />
     </div>
   );
 }

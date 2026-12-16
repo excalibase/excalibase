@@ -70,7 +70,7 @@ export function RolesView({ project }: { readonly project: DatabaseInstance }) {
         </div>
       )}
       <DropConfirm open={dropping !== null} title="Drop role" confirmLabel="Drop role" message={`Drop the role "${dropping}"? Anything that logs in as it stops working. This cannot be undone.`}
-        pending={drop.isPending} error={drop.error} onConfirm={confirmDrop} onClose={() => setDropping(null)} />
+        pending={drop.isPending} error={drop.error} reset={drop.reset} onConfirm={confirmDrop} onClose={() => setDropping(null)} />
     </div>
   );
 }

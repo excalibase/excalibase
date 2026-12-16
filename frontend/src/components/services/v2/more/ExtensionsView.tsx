@@ -60,7 +60,7 @@ export function ExtensionsView({ project }: { readonly project: DatabaseInstance
       {shown.length === 0 && <EmptyView title={search ? 'No extension matches' : 'No extensions'}>{search ? 'Clear the search to see them all.' : 'This database offers none.'}</EmptyView>}
       <DropConfirm open={dropping !== null} title="Disable extension" confirmLabel="Disable extension" confirmText={dropping ?? undefined}
         message={`Disabling "${dropping}" drops the objects that depend on it (cascade). Data stored in them is lost.`}
-        pending={disable.isPending} error={disable.error} onConfirm={turnOff} onClose={() => setDropping(null)} />
+        pending={disable.isPending} error={disable.error} reset={disable.reset} onConfirm={turnOff} onClose={() => setDropping(null)} />
     </div>
   );
 }

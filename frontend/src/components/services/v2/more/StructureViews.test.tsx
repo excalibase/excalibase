@@ -205,3 +205,109 @@ describe('types', () => {
     expect(screen.queryByText('No user-defined types yet')).not.toBeInTheDocument();
   });
 });
+
+const refusal = (error: string) => Object.assign(new Error('x'), { response: { status: 400, data: { error } } });
+
+describe('a failed drop does not leave its error under the next dialog', () => {
+  test('triggers', async () => {
+    plane.routes['/schema/p1/triggers*'] = [
+      { name: 't_a', table: 'orders', schema: 'public', event: 'UPDATE', timing: 'BEFORE', forEachRow: true, function: 'f', enabled: true },
+      { name: 't_b', table: 'orders', schema: 'public', event: 'UPDATE', timing: 'BEFORE', forEachRow: true, function: 'f', enabled: true },
+    ];
+    vi.mocked(api.delete).mockRejectedValueOnce(refusal('t_a is busy'));
+    renderTab(<TriggersView project={database()} />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Drop trigger t_a' }));
+    await userEvent.click(confirmDialog().getByRole('button', { name: 'Drop trigger' }));
+    expect(await confirmDialog().findByRole('alert')).toHaveTextContent('t_a is busy');
+    await userEvent.click(confirmDialog().getByRole('button', { name: 'Cancel' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Drop trigger t_b' }));
+    expect(confirmDialog().queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  test('functions', async () => {
+    plane.routes['/schema/p1/functions*'] = [
+      { name: 'f_a', schema: 'public', language: 'sql', returnType: 'int', argTypes: '', volatility: 'STABLE', definition: '' },
+      { name: 'f_b', schema: 'public', language: 'sql', returnType: 'int', argTypes: '', volatility: 'STABLE', definition: '' },
+    ];
+    vi.mocked(api.delete).mockRejectedValueOnce(refusal('f_a is used'));
+    renderTab(<FunctionsView project={database()} />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Drop f_a()' }));
+    await userEvent.click(confirmDialog().getByRole('button', { name: 'Drop function' }));
+    expect(await confirmDialog().findByRole('alert')).toHaveTextContent('f_a is used');
+    await userEvent.click(confirmDialog().getByRole('button', { name: 'Cancel' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Drop f_b()' }));
+    expect(confirmDialog().queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  test('extensions', async () => {
+    plane.routes['/schema/p1/extensions'] = [
+      { name: 'ext_a', installedVersion: '1', defaultVersion: '1', schema: 'public', comment: null },
+      { name: 'ext_b', installedVersion: '1', defaultVersion: '1', schema: 'public', comment: null },
+    ];
+    vi.mocked(api.delete).mockRejectedValueOnce(refusal('ext_a is required'));
+    renderTab(<ExtensionsView project={database()} />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Disable ext_a' }));
+    await userEvent.type(confirmDialog().getByRole('textbox'), 'ext_a');
+    await userEvent.click(confirmDialog().getByRole('button', { name: 'Disable extension' }));
+    expect(await confirmDialog().findByRole('alert')).toHaveTextContent('ext_a is required');
+    await userEvent.click(confirmDialog().getByRole('button', { name: 'Cancel' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Disable ext_b' }));
+    expect(confirmDialog().queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  test('indexes', async () => {
+    plane.routes['/schema/p1/tables'] = [{ name: 'orders', schema: 'public', type: 'BASE TABLE' }];
+    plane.routes['/schema/p1/tables/orders/indexes'] = [
+      { name: 'i_a', tableName: 'orders', columns: ['a'], unique: false, type: 'btree' },
+      { name: 'i_b', tableName: 'orders', columns: ['b'], unique: false, type: 'btree' },
+    ];
+    vi.mocked(api.delete).mockRejectedValueOnce(refusal('i_a backs a constraint'));
+    renderTab(<IndexesView project={database()} />);
+    await userEvent.selectOptions(await screen.findByLabelText('Table'), 'orders');
+    await userEvent.click(await screen.findByRole('button', { name: 'Drop index i_a' }));
+    await userEvent.click(confirmDialog().getByRole('button', { name: 'Drop index' }));
+    expect(await confirmDialog().findByRole('alert')).toHaveTextContent('i_a backs a constraint');
+    await userEvent.click(confirmDialog().getByRole('button', { name: 'Cancel' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Drop index i_b' }));
+    expect(confirmDialog().queryByRole('alert')).not.toBeInTheDocument();
+  });
+});
+
+describe('indexes and schemas', () => {
+  const idx = (table: string) => [{ name: `${table}_idx`, tableName: table, columns: ['id'], unique: false, type: 'btree' }];
+  const indexCalls = () => vi.mocked(api.get).mock.calls.filter(([url]) => String(url).endsWith('/indexes'));
+
+  test('two tables with one name in two schemas are told apart by the chosen option', async () => {
+    plane.routes['/schema/p1/tables'] = [{ name: 'orders', schema: 'public', type: 'BASE TABLE' }, { name: 'orders', schema: 'sales', type: 'BASE TABLE' }];
+    plane.routes['/schema/p1/tables/orders/indexes'] = idx('orders');
+    renderTab(<IndexesView project={database()} />);
+    await userEvent.selectOptions(await screen.findByLabelText('Table'), 'sales.orders');
+    await screen.findByText('orders_idx');
+    expect(indexCalls().at(-1)?.[1]).toEqual({ params: { schema: 'sales' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Drop index orders_idx' }));
+    await userEvent.click(confirmDialog().getByRole('button', { name: 'Drop index' }));
+    expect(api.delete).toHaveBeenCalledWith('/schema/p1/indexes/orders_idx', { params: { schema: 'sales', table: 'orders' } });
+  });
+
+  test('a MySQL project sends its database as the schema', async () => {
+    const mysql = database({ databaseType: 'MYSQL', databaseName: 'shop' });
+    plane.routes['/provision/p1'] = mysql;
+    plane.routes['/schema/p1/tables'] = [{ name: 'orders', schema: 'shop', type: 'BASE TABLE' }];
+    plane.routes['/schema/p1/tables/orders/indexes'] = idx('orders');
+    renderTab(<IndexesView project={mysql} />);
+    await userEvent.selectOptions(await screen.findByLabelText('Table'), 'orders');
+    await screen.findByText('orders_idx');
+    expect(indexCalls().at(-1)?.[1]).toEqual({ params: { schema: 'shop' } });
+  });
+
+  test('a MySQL project whose database name is empty and whose tables name no schema falls back to the server default', async () => {
+    const mysql = database({ databaseType: 'MYSQL', databaseName: '' });
+    plane.routes['/provision/p1'] = mysql;
+    plane.routes['/schema/p1/tables'] = [{ name: 'orders', schema: '', type: 'BASE TABLE' }];
+    plane.routes['/schema/p1/tables/orders/indexes'] = idx('orders');
+    renderTab(<IndexesView project={mysql} />);
+    await userEvent.selectOptions(await screen.findByLabelText('Table'), 'orders');
+    await screen.findByText('orders_idx');
+    expect(indexCalls().at(-1)?.[1]).toEqual({ params: { schema: 'public' } });
+  });
+});

@@ -90,7 +90,7 @@ export function TriggersView({ project }: { readonly project: DatabaseInstance }
         ))}
       </div>
       <DropConfirm open={dropping !== null} title="Drop trigger" confirmLabel="Drop trigger" message={`Drop the trigger "${dropping?.name}" on "${dropping?.table}"? Its function stops running on that table. This cannot be undone.`}
-        pending={drop.isPending} error={drop.error} onConfirm={confirmDrop} onClose={() => setDropping(null)} />
+        pending={drop.isPending} error={drop.error} reset={drop.reset} onConfirm={confirmDrop} onClose={() => setDropping(null)} />
     </div>
   );
 }
