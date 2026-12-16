@@ -26,7 +26,7 @@ function LiveVersion({ site, deploys }: Pick<Props, 'site' | 'deploys'>) {
   const live = deploys.find((d) => d.live);
   const newerFailed = live !== undefined && deploys[0]?.status === 'FAILED';
   return (
-    <Section id="site-live" title="Live version" aside={<a href={site.url} target="_blank" rel="noreferrer" className="text-[13px]">Open site ↗</a>}>
+    <Section id="site-live" title="Live version" aside={<a href={site.url} target="_blank" rel="noreferrer" className="text-[13px]" data-testid="site-url">Open site ↗</a>}>
       <p className="text-sm text-text-secondary">
         {live ? `Serving the deploy from ${formatWhen(live.createdAt)}.` : 'Nothing is live yet. Publish a version to put the site online.'}
         {newerFailed && ' The newer deploy failed, so visitors still see this one.'}

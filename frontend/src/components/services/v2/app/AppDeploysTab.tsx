@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { apiErrorMessage, isDeployInProgress, useDeployApp, useRedeployApp, type App, type Deploy } from '../../../../api/apps';
 import { isTrustRequired } from '../../../../api/trust';
 import { useProjectRole } from '../../../../hooks/useProjectRole';
@@ -6,7 +7,8 @@ import { DeployReportPanel } from '../../../containers/DeployReportPanel';
 import { AppGitBuilds } from '../../../containers/AppGitBuilds';
 import { EnvCodeNotice } from '../../../containers/EnvCodeNotice';
 import { LifecycleActions } from '../../../containers/LifecycleActions';
-import { appDisplayStatus, diskStopReason } from '../../../containers/appCopy';
+import { diskStopReason } from '../../../containers/appCopy';
+import { appCardStatus } from '../cardStatus';
 import { DiskStopBanner, RestartsBanner } from '../../../../pages/ContainerDetailPage';
 import { VerifyAccountCard } from '../../../trust/VerifyAccountCard';
 import { ConfirmModal } from '../../../ui/ConfirmModal';
@@ -30,7 +32,7 @@ const ASK: Record<DeployAction['label'], string> = {
 };
 
 function LiveState({ app, deploys, canDevelop, onError }: Props & { readonly canDevelop: boolean; readonly onError: (e: unknown) => void }) {
-  const status = appDisplayStatus(app, deploys[0]);
+  const status = appCardStatus(app, deploys);
   const stopped = app.suspension && app.status === 'PAUSED' ? app.suspension.reason : null;
   return (
     <div className="space-y-2 rounded-lg border border-border-primary bg-surface-card p-4" data-testid="app-live-state">
@@ -75,7 +77,10 @@ export function AppDeploysTab({ projectId, app, deploys }: Props) {
           <h3 className="text-sm font-semibold text-text-primary">Deploys</h3>
           <p className="text-xs text-text-tertiary">New deploys happen when your CI pushes a new image tag, or when you press Deploy.</p>
         </div>
-        {canDevelop && <button type="button" className="btn" disabled={busy} onClick={() => deployApp.mutate()}>Deploy</button>}
+        <div className="flex flex-wrap items-center gap-2">
+          <Link to={`/project/${projectId}/containers/${app.id}/pipeline`} className="btn" data-testid="pipeline-link">Pipeline</Link>
+          {canDevelop && <button type="button" className="btn" disabled={busy} onClick={() => deployApp.mutate()}>Deploy</button>}
+        </div>
       </div>
       {deploys.length === 0
         ? <p className="text-sm text-text-secondary">No deploys yet. Press Deploy to start the app.</p>

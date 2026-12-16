@@ -99,14 +99,14 @@ test.describe('Studio v2 services', () => {
     await cards(page).getByRole('link', { name: /api/ }).click();
     await expect(page).toHaveURL(/service=app%3Aapi|service=app:api/);
     const tabs = page.getByRole('tablist', { name: 'App' });
-    await expect(tabs.getByRole('tab')).toHaveText(['Overview', 'Deploys', 'Variables', 'Metrics', 'Logs', 'Settings']);
+    await expect(tabs.getByRole('tab')).toHaveText(['Deploys', 'Variables', 'Metrics', 'Logs', 'Settings']);
     await expect(cards(page).getByRole('link', { name: /api/ })).toHaveAttribute('aria-current', 'true');
 
     await cards(page).getByRole('link', { name: /Database/ }).click();
     await expect(page.getByRole('tablist', { name: 'Database' }).getByRole('tab')).toHaveText(['Overview', 'Connect', 'Data', 'Backups', 'Metrics', 'Logs', 'Settings']);
 
     await cards(page).getByRole('link', { name: /web/ }).click();
-    await expect(page.getByRole('tablist', { name: 'Site' }).getByRole('tab')).toHaveText(['Overview', 'Deploys', 'Variables', 'Settings']);
+    await expect(page.getByRole('tablist', { name: 'Site' }).getByRole('tab')).toHaveText(['Deploys & access', 'Settings']);
 
     await page.getByRole('button', { name: 'Close panel' }).click();
     await expect(page.getByRole('tablist')).toHaveCount(0);
@@ -119,7 +119,7 @@ test.describe('Studio v2 services', () => {
     await page.getByRole('tab', { name: 'Logs' }).click();
     await expect(page).toHaveURL(/tab=logs/);
     await page.goBack();
-    await expect(page.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByRole('tab', { name: 'Deploys' })).toHaveAttribute('aria-selected', 'true');
     await page.goBack();
     await expect(page.getByRole('tablist')).toHaveCount(0);
   });

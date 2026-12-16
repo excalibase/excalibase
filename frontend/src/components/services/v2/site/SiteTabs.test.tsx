@@ -89,6 +89,8 @@ describe('a deploy token is shown once', () => {
   test('Escape does not close the panel while the token is on screen, and the close button waits', async () => {
     const { onClose } = renderSite('deploys');
     await issue();
+    // Focus is inside the panel, as it is for a keyboard user: Escape reaches the panel.
+    screen.getByRole('tab', { name: 'Deploys & access' }).focus();
     await userEvent.keyboard('{Escape}');
     expect(onClose).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: 'Close panel' })).toBeDisabled();
@@ -101,6 +103,7 @@ describe('a deploy token is shown once', () => {
   test('without a token on screen Escape closes the panel as before', async () => {
     const { onClose } = renderSite('deploys');
     await screen.findByRole('table');
+    screen.getByRole('tab', { name: 'Deploys & access' }).focus();
     await userEvent.keyboard('{Escape}');
     expect(onClose).toHaveBeenCalled();
   });

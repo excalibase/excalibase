@@ -20,7 +20,7 @@ export function SiteDeployTable({ rows, canRollBack, onRollBack }: Props) {
           {rows.map((row) => (
             <tr key={row.id} data-testid={`site-deploy-row-${row.id}`}>
               <td className={td}>
-                <span className={toneText[row.tone]}>{row.status}</span>
+                <span className={toneText[row.tone]} data-testid={`site-deploy-status-${row.id}`}>{row.status}</span>
                 {row.note && <div className="mt-0.5 text-xs text-text-tertiary">{row.note}</div>}
               </td>
               <td className={td}>{row.files}</td>
@@ -28,7 +28,7 @@ export function SiteDeployTable({ rows, canRollBack, onRollBack }: Props) {
               <td className={`${td} text-text-tertiary`}>{formatWhen(row.createdAt)}</td>
               <td className={`${td} text-right`}>
                 {canRollBack && row.action && (
-                  <button type="button" className="text-accent-primary-hover hover:underline" aria-label={`Roll back to the deploy of ${formatWhen(row.createdAt)}`} onClick={() => onRollBack(row)}>
+                  <button type="button" className="text-accent-primary-hover hover:underline" aria-label={`Roll back to the deploy of ${formatWhen(row.createdAt)}`} data-testid={`site-rollback-${row.id}`} onClick={() => onRollBack(row)}>
                     {row.action.label}
                   </button>
                 )}

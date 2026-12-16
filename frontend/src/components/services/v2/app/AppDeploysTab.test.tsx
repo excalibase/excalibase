@@ -91,3 +91,10 @@ describe('app Deploys tab', () => {
     expect(screen.queryByRole('button', { name: /Roll back/ })).not.toBeInTheDocument();
   });
 });
+
+describe('live state agrees with the panel badge', () => {
+  test('a failed newest deploy with an earlier one still serving reads as live on the previous version', async () => {
+    renderApp('deploys');
+    expect(await screen.findByText('Live state: Last deploy failed · live on previous')).toBeInTheDocument();
+  });
+});

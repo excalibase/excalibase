@@ -25,7 +25,7 @@ export function DeployTable({ rows, canAct, onAct }: Props) {
                 <span className={toneText[row.tone]}>{row.status}</span>
                 {row.note && <div className="mt-0.5 text-xs text-text-tertiary">{row.note}</div>}
               </td>
-              <td className={td}><code className="break-all text-xs">{row.image}</code></td>
+              <td className={td}><code className="whitespace-nowrap text-xs">{row.image}</code></td>
               <td className={td}>{row.who}</td>
               <td className={`${td} text-text-tertiary`}>{formatWhen(row.createdAt)}</td>
               <td className={`${td} text-right`}>

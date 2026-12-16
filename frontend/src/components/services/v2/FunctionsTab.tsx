@@ -31,7 +31,7 @@ export function FunctionsTab({ projectId, functions, onTab }: Props) {
     if (!target) return;
     setError(null);
     remove.mutate(target, {
-      onSuccess: () => { setTarget(null); setChosen(null); },
+      onSuccess: () => setTarget(null),
       // Close the dialog so the reason is not hidden behind it.
       onError: (err) => { setTarget(null); setError(serverErrorMessage(err, 'The function was not deleted')); },
     });

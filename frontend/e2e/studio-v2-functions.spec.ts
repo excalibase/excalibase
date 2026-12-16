@@ -51,11 +51,10 @@ test.describe('Studio v2 functions', () => {
     await page.goto('/project/p1');
     await cards(page).getByRole('link', { name: /Functions/ }).click();
     await expect(page.getByRole('tablist', { name: 'Functions' }).getByRole('tab')).toHaveText(['Functions', 'Logs', 'Secrets']);
-    const hello = page.getByRole('listitem', { name: 'Hello function' });
-    await expect(hello).toContainText('v3');
-    await expect(hello).toContainText('Active');
-    await expect(hello).toContainText('https://api.example.com/functions/v1/p1/hello');
-    await expect(page.getByRole('listitem', { name: 'Nightly cleanup' })).toContainText('Inactive');
+    const table = page.getByRole('table', { name: 'Functions' });
+    await expect(table.getByRole('row', { name: /Hello function/ })).toContainText('Ready');
+    await expect(table.getByRole('row', { name: /Nightly cleanup/ })).toContainText('Inactive');
+    await expect(page.getByText('https://api.example.com/functions/v1/p1/hello')).toBeVisible();
     await page.screenshot({ path: `${SHOTS_DIR}/exc854-functions-panel.png`, fullPage: true });
   });
 
@@ -79,7 +78,7 @@ test.describe('Studio v2 functions', () => {
       return route.fulfill({ status: 404, contentType: 'application/json', body: '{}' });
     });
     await page.goto('/project/p1?service=functions');
-    await page.getByRole('listitem', { name: 'Hello function' }).getByRole('button', { name: 'Delete' }).click();
+    await page.getByRole('button', { name: 'Delete function' }).click();
     const dialog = page.getByRole('dialog');
     await expect(dialog.getByRole('button', { name: 'Delete' })).toBeDisabled();
     expect(deleted).toHaveLength(0);
@@ -91,10 +90,9 @@ test.describe('Studio v2 functions', () => {
   test('a viewer reads the list but gets no invoke, delete, logs or secrets', async ({ page }) => {
     await mockWorld(page, 'viewer');
     await page.goto('/project/p1?service=functions');
-    const hello = page.getByRole('listitem', { name: 'Hello function' });
-    await expect(hello).toContainText('https://api.example.com/functions/v1/p1/hello');
-    await expect(hello.getByRole('button', { name: 'Invoke', exact: true })).toHaveCount(0);
-    await expect(hello.getByRole('button', { name: 'Delete', exact: true })).toHaveCount(0);
+    await expect(page.getByText('https://api.example.com/functions/v1/p1/hello')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Invoke', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Delete function' })).toHaveCount(0);
     await expect(page.getByRole('tab')).toHaveText(['Functions']);
   });
 
@@ -111,7 +109,7 @@ test.describe('Studio v2 functions', () => {
     await page.goBack();
     await page.keyboard.press('Escape');
     await card.click();
-    await expect(page.getByRole('link', { name: 'Deploy function' })).toHaveAttribute('href', '/project/p1/edge-functions');
+    await expect(page.getByRole('link', { name: 'New function' })).toHaveAttribute('href', '/project/p1/edge-functions');
     await page.getByRole('tab', { name: 'Secrets' }).click();
     await expect(page.getByText('STRIPE_KEY')).toBeVisible();
   });

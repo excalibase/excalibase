@@ -314,7 +314,7 @@ test.describe('Sites', () => {
     const onTab = async (name: string) => {
       if (FORCED_V2) await page.getByRole('tab', { name }).click();
     };
-    await openSite(page, 'test-project', 'site-1', 'overview', { ownList: true });
+    await openSite(page, 'test-project', 'site-1', 'deploys', { ownList: true });
     await expect(page.getByTestId('site-url')).toHaveAttribute('href', 'https://shop.example.app');
 
     const archive = { name: 'dist.tgz', mimeType: 'application/gzip', buffer: Buffer.from([0x1f, 0x8b, 0x08, 0x00]) };
@@ -322,14 +322,13 @@ test.describe('Sites', () => {
     await expect(page.getByTestId('site-upload-done')).toBeVisible();
     expect(recorded.uploads).toEqual([{ contentType: 'application/gzip', bytes: 4 }]);
 
-    await onTab('Deploys');
     await expect(page.getByTestId('site-deploy-status-dep-2')).toHaveText('Live');
     await page.getByTestId('site-rollback-dep-1').click();
-    await page.getByTestId('site-rollback-confirm-dep-1').click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Roll back' }).click();
     await expect(page.getByTestId('site-deploy-status-dep-1')).toHaveText('Live');
     expect(recorded.rollbacks).toEqual(['dep-1']);
 
-    await onTab('Overview');
+    await onTab('Settings');
     await page.getByTestId('site-spa-toggle').uncheck();
     await expect(page.getByTestId('site-spa-toggle')).not.toBeChecked();
     await expect.poll(() => recorded.patches).toEqual([{ spaFallback: false }]);
@@ -407,9 +406,9 @@ test.describe('Sites', () => {
     await expect(page.getByTestId('site-row-site-1')).toBeVisible();
     await expect(page.getByTestId('sites-new')).toHaveCount(0);
 
-    await openSite(page, 'test-project', 'site-1', 'overview');
+    await openSite(page, 'test-project', 'site-1', 'settings');
     await expect(page.getByTestId('site-spa-state')).toContainText('on');
-    // The new console splits the page: routing is on Overview, the history on Deploys.
+    // The new console splits the page: routing is on Settings, the history on Deploys & access.
     await openSite(page, 'test-project', 'site-1', 'deploys');
     await expect(page.getByTestId('site-deploy-row-dep-1')).toBeVisible();
     for (const id of [
@@ -441,7 +440,7 @@ test.describe('Sites', () => {
     });
     const recorded = await mockSiteDomainsApi(page);
 
-    await openSite(page, 'test-project', 'site-1', 'settings');
+    await openSite(page, 'test-project', 'site-1', 'deploys');
     await page.getByTestId('site-domain-input').fill('www.example.com');
     await page.getByTestId('site-domain-validation').selectOption('txt');
     await page.getByTestId('site-domain-add').click();

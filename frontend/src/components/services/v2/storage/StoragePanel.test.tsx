@@ -122,6 +122,7 @@ describe('storage Access tab', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Create key' }));
     expect((await screen.findAllByText(/SECRET-VALUE-1/)).length).toBeGreaterThan(0);
     expect(vi.mocked(api.post).mock.calls[0][1]).toMatchObject({ buckets: ['avatars'] });
+    screen.getByRole('tab', { name: 'Access' }).focus();
     await userEvent.keyboard('{Escape}');
     expect(onClose).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: 'Close panel' })).toBeDisabled();
@@ -158,6 +159,15 @@ describe('storage Settings tab', () => {
     expect(within(group).getByRole('radio', { name: /Private/ })).toBeChecked();
     expect(within(group).getByRole('radio', { name: /Public/ })).toBeDisabled();
     expect(screen.getByText(/cannot be changed after the bucket is made/i)).toBeInTheDocument();
+  });
+
+  test('a public bucket is shown as public', async () => {
+    world.buckets = [{ ...world.buckets[0] as object, public: true }];
+    renderStorage('settings');
+    const group = await screen.findByRole('group', { name: 'Who can read objects' });
+    expect(within(group).getByRole('radio', { name: /Public/ })).toBeChecked();
+    expect(within(group).getByRole('radio', { name: /Private/ })).toBeDisabled();
+    expect(screen.getByTestId('panel-status')).toHaveTextContent('Public');
   });
 
   test('deleting the bucket needs its name, then closes the panel', async () => {
