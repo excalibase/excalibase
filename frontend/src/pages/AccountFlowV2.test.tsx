@@ -44,6 +44,12 @@ describe('mailed-link pages in the new card', () => {
     expect(screen.getByRole('alert')).toHaveClass('bg-bad-surface', 'text-[13px]');
   });
 
+  test('deleting the account is the danger button, keeping it is the primary one', () => {
+    useAuthStore.setState({ isAuthenticated: true });
+    inCard('/x#token=t', <ConfirmDeletionPage />);
+    expect(screen.getByRole('button', { name: 'Delete my account' })).toHaveClass('dng');
+  });
+
   test('the primary action is the card\'s full-width button', () => {
     inCard('/x#token=t', <EmailChangeRevertPage />);
     expect(screen.getByRole('button', { name: 'Undo the change' })).toHaveClass('w-full', 'min-h-[42px]');
