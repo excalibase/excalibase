@@ -1,5 +1,6 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useId, useRef } from 'react';
 import { X } from 'lucide-react';
+import { useHeldSecret } from '../../../stores/held-secret';
 import { ToneBadge } from '../../containers/ContainerBits';
 import type { CardStatus } from './cardStatus';
 import { PanelTabs } from './PanelTabs';
@@ -35,6 +36,12 @@ export function PanelFrame({ title, subtitle, status, onClose, tabsLabel = title
   close.current = onClose;
   const holding = useRef(held);
   holding.current = held;
+  const holderId = useId();
+  useEffect(() => {
+    const { hold, release } = useHeldSecret.getState();
+    if (held) hold(holderId);
+    return () => release(holderId);
+  }, [held, holderId]);
   // Opening a panel moves focus into it, and brings it into view only when it
   // sits low on the screen, as when it is stacked under the cards on a phone.
   // A panel beside the cards is already in view, and scrolling to it would

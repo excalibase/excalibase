@@ -1,5 +1,5 @@
 import { Fragment } from 'react';
-import { Link, type To } from 'react-router-dom';
+import type { To } from 'react-router-dom';
 import { Box, Code2, Database, FolderOpen, Globe, type LucideIcon } from 'lucide-react';
 import { useDeploys, type App } from '../../../api/apps';
 import { useSiteDeploys, type Site } from '../../../api/sites';
@@ -10,6 +10,7 @@ import type { DatabaseInstance } from '../../../types';
 import { cn } from '../../../utils/cn';
 import { databaseServiceStatus } from '../serviceStatus';
 import { appCardDetail, appCardStatus, bucketCardDetail, databaseCardDetail, functionsCardDetail, functionsCardStatus, siteCardDetail, siteCardStatus, type CardStatus } from './cardStatus';
+import { GuardedLink } from './GuardedLink';
 import { serviceKey, type ServiceRef } from './panelState';
 import type { ProjectServices } from './useProjectServices';
 
@@ -54,7 +55,7 @@ function cardClass(variant: CardVariant, selected: boolean): string {
 
 function ServiceCard({ icon: Icon, name, detail, status, service, selected, to, variant }: CardProps) {
   const link = (
-    <Link to={to(service)} aria-current={selected ? 'true' : undefined} aria-label={variant === 'icon' ? name : undefined} title={variant === 'icon' ? name : undefined} className={cardClass(variant, selected)}>
+    <GuardedLink to={to(service)} aria-current={selected ? 'true' : undefined} aria-label={variant === 'icon' ? name : undefined} title={variant === 'icon' ? name : undefined} className={cardClass(variant, selected)}>
       {variant === 'icon' ? (
         <Icon className="h-[18px] w-[18px]" aria-hidden="true" />
       ) : (
@@ -67,7 +68,7 @@ function ServiceCard({ icon: Icon, name, detail, status, service, selected, to, 
           {status && <span className={cn('truncate text-xs', STATUS_TEXT[status.tone])}><span aria-hidden="true">● </span>{status.label}</span>}
         </>
       )}
-    </Link>
+    </GuardedLink>
   );
   return variant === 'canvas' ? link : <li>{link}</li>;
 }

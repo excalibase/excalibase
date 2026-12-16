@@ -11,7 +11,7 @@ vi.mock('../../../../api/client', () => ({ api: { get: vi.fn(), post: vi.fn(), p
 
 beforeEach(() => {
   setupStorage();
-  world.objects = [obj('logo.png'), obj('docs/a.pdf'), obj('docs/img/c.png')];
+  world.objects = [{ ...obj('logo.png'), mimeType: 'image/png' }, obj('docs/a.pdf'), obj('docs/img/c.png')];
 });
 
 describe('storage Objects tab', () => {
@@ -25,11 +25,12 @@ describe('storage Objects tab', () => {
   test('lists folders then files with size and modified', async () => {
     renderStorage('objects');
     const table = await screen.findByRole('table', { name: 'Objects' });
-    expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Name', 'Size', 'Modified', '']);
+    expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Name', 'Type', 'Size', 'Modified', '']);
     const rows = within(table).getAllByRole('row').slice(1);
     expect(within(rows[0]).getByRole('button', { name: 'docs/' })).toBeInTheDocument();
     expect(within(rows[1]).getByText('logo.png')).toBeInTheDocument();
     expect(within(rows[1]).getByText('2.0 KB')).toBeInTheDocument();
+    expect(within(rows[1]).getByText('image/png')).toBeInTheDocument();
   });
 
   test('opening a folder shows its files and a path to go back', async () => {
@@ -140,6 +141,25 @@ describe('storage Access tab', () => {
     expect(api.delete).not.toHaveBeenCalled();
     await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Revoke key' }));
     await waitFor(() => expect(api.delete).toHaveBeenCalledWith('/projects/p1/storage/s3-keys/k1'));
+  });
+
+  test('a key that reaches several buckets says so, and revoking it names every bucket', async () => {
+    world.keys = [{ id: 'k5', name: 'shared', accessKeyId: 'EXCA0005', buckets: ['avatars', 'photos', 'docs'], read: true, write: false, delete: false, createdAt: '2026-10-01T00:00:00Z' }];
+    renderStorage('access');
+    expect(await screen.findByText('Also reaches: photos, docs')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Revoke shared' }));
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveTextContent(/avatars, photos, docs/);
+    expect(dialog).toHaveTextContent(/every one of them/i);
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Revoke key' }));
+    await waitFor(() => expect(api.delete).toHaveBeenCalledWith('/projects/p1/storage/s3-keys/k5'));
+  });
+
+  test('revoking an all-buckets key says it reaches all of them', async () => {
+    world.keys = [{ id: 'k1', name: 'rclone', accessKeyId: 'EXCA0001', buckets: [], read: true, write: true, delete: false, createdAt: '2026-10-01T00:00:00Z' }];
+    renderStorage('access');
+    await userEvent.click(await screen.findByRole('button', { name: 'Revoke rclone' }));
+    expect(screen.getByRole('dialog')).toHaveTextContent(/every bucket of this project/i);
   });
 
   test('where S3 keys are not offered the tab says so', async () => {

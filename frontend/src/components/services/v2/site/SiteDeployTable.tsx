@@ -25,7 +25,7 @@ export function SiteDeployTable({ rows, canRollBack, onRollBack }: Props) {
               </td>
               <td className={td}>{row.files}</td>
               <td className={td}>{row.who}</td>
-              <td className={`${td} text-text-tertiary`}>{formatWhen(row.createdAt)}</td>
+              <td className={`${td} text-text-tertiary`}>{formatWhen(row.createdAt)}{row.label && <code className="ml-2 text-xs">{row.label}</code>}</td>
               <td className={`${td} text-right`}>
                 {canRollBack && row.action && (
                   <button type="button" className="text-accent-primary-hover hover:underline" aria-label={`Roll back to the deploy of ${formatWhen(row.createdAt)}`} data-testid={`site-rollback-${row.id}`} onClick={() => onRollBack(row)}>

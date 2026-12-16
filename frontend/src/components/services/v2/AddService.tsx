@@ -1,4 +1,5 @@
 import { Link, useSearchParams } from 'react-router-dom';
+import { GuardedLink } from './GuardedLink';
 import { addChoices, addSearch, type AddKind } from './add/addModel';
 import type { ProjectServices } from './useProjectServices';
 
@@ -9,7 +10,7 @@ export function AddServiceButton({ services }: { readonly services: ProjectServi
   const [params] = useSearchParams();
   const first = addChoices(services)[0];
   if (!first) return null;
-  return <Link to={addLink(params, first.kind)} className="pri !text-white">+ Add service</Link>;
+  return <GuardedLink to={addLink(params, first.kind)} className="pri !text-white">+ Add service</GuardedLink>;
 }
 
 // A project with nothing in it yet.

@@ -45,4 +45,10 @@ describe('siteDeployRows', () => {
     const [row] = siteDeployRows([deploy('d1', 'SUCCEEDED', { createdByName: undefined })]);
     expect(row.who).toBe('A removed account');
   });
+
+  test('a label the deploy came with is carried to the row', () => {
+    const [row] = siteDeployRows([deploy('d1', 'SUCCEEDED', { label: 'main@4f1e9a2' })]);
+    expect(row.label).toBe('main@4f1e9a2');
+    expect(siteDeployRows([deploy('d2', 'SUCCEEDED')])[0].label).toBeUndefined();
+  });
 });

@@ -243,7 +243,7 @@ describe('app panel', () => {
       ? Promise.resolve({ data: { ...APP, status: 'PAUSED', suspension: { kind: 'crash-loop', reason: 'it crashed 5 times' } } })
       : route(url))) as never);
     renderPanel({ kind: 'app', id: 'api' }, 'deploys');
-    expect(await screen.findByText(/stopped automatically: it crashed 5 times/i)).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Stopped: it crashed 5 times');
     expect(await screen.findByRole('button', { name: 'Start app' })).toBeEnabled();
   });
 
@@ -253,7 +253,7 @@ describe('app panel', () => {
       ? Promise.resolve({ data: { ...APP, status: 'PAUSED', suspension: { kind: 'crash-loop', reason: 'it crashed 5 times' } } })
       : route(url))) as never);
     renderPanel({ kind: 'app', id: 'api' }, 'deploys');
-    expect(await screen.findByText(/stopped automatically: it crashed 5 times/i)).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Stopped: it crashed 5 times');
     await screen.findByTestId('app-readonly');
     expect(screen.queryByRole('button', { name: 'Start app' })).toBeNull();
   });

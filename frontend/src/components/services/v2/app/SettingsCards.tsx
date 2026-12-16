@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import type { App } from '../../../../api/apps';
 import { useRegistryCredentials } from '../../../../api/registryCredentials';
+import { internalAddresses } from '../../../../pages/ContainerDetailPage';
 import { describeTier } from '../../../containers/appCopy';
 import { Section } from '../sections';
 import { imageRegistry } from '../add/registryHost';
@@ -35,6 +36,8 @@ export function ResourcesCard({ app }: { readonly app: App }) {
 }
 
 export function AddressCard({ app }: { readonly app: App }) {
+  const inside = internalAddresses(app);
+  const args = app.args?.join(' ');
   return (
     <Section id="app-address" title="Public address">
       {app.internal ? (
@@ -44,6 +47,10 @@ export function AddressCard({ app }: { readonly app: App }) {
           {app.url ? <a href={app.url} target="_blank" rel="noreferrer"><code>{app.url}</code></a> : <span className="text-text-secondary">No address yet: it appears after the first deploy.</span>}
         </p>
       )}
+      <dl className="space-y-1 text-sm">
+        <div className="flex gap-4"><dt className="w-36 shrink-0 text-text-tertiary">Inside the project</dt><dd data-testid="app-internal-address" className="break-all">{inside}</dd></div>
+        {args && <div className="flex gap-4"><dt className="w-36 shrink-0 text-text-tertiary">Arguments</dt><dd className="break-all font-mono text-xs">{args}</dd></div>}
+      </dl>
     </Section>
   );
 }

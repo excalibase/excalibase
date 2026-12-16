@@ -78,6 +78,14 @@ describe('site Deploys & access tab', () => {
   });
 });
 
+describe('deploy label', () => {
+  test('the label is shown beside the time', async () => {
+    world.deploys = [deploy('d2', 'SUCCEEDED', { live: true, label: 'main@4f1e9a2' })];
+    renderSite('deploys');
+    expect(await screen.findByText('main@4f1e9a2')).toBeInTheDocument();
+  });
+});
+
 describe('a deploy token is shown once', () => {
   const issue = async () => {
     vi.mocked(api.post).mockResolvedValueOnce({ data: { id: 't1', name: 'gha', tokenPrefix: 'exs_ab', token: 'exs_secret_value', createdAt: '2026-10-01T00:00:00Z', expiresAt: '2027-01-01T00:00:00Z' } } as never);

@@ -120,6 +120,8 @@ test.describe('Studio v2 app, site, storage and functions panels', () => {
     await expect(page.getByRole('form', { name: 'App settings' })).toBeVisible();
     await expect(page.getByText(/Pulls from ghcr\.io with the project's saved login/)).toBeVisible();
     await expect(page.getByRole('button', { name: 'Delete app' })).toBeDisabled();
+    await expect(page.getByTestId('app-internal-address')).toHaveText('http://api');
+    await expect(page.getByRole('checkbox', { name: 'Persistent disk' })).toBeVisible();
     await shot(page, 'app-settings');
     expect(world.problems).toEqual([]);
   });
@@ -230,12 +232,41 @@ test.describe('Studio v2 app, site, storage and functions panels', () => {
     expect(world.problems).toEqual([]);
   });
 
-  test('old tab links still open a panel', async ({ page }) => {
+  test('old tab links land on the tab that holds that content now', async ({ page }) => {
     const world = await mockWorld(page);
     await page.goto('/project/p1?service=app:api&tab=overview');
     await expect(page.getByRole('tab', { name: 'Deploys', selected: true })).toBeVisible();
-    await page.goto('/project/p1?service=site:web&tab=variables');
+    await expect(page.getByTestId('app-live-state')).toBeVisible();
+    await page.goto('/project/p1?service=site:web&tab=overview');
     await expect(page.getByRole('tab', { name: 'Deploys & access', selected: true })).toBeVisible();
+    await expect(page.getByText('Publish a new version')).toBeVisible();
+    await page.goto('/project/p1?service=site:web&tab=variables');
+    await expect(page.getByRole('tab', { name: 'Settings', selected: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Routing' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Variables' })).toBeVisible();
+    expect(world.problems).toEqual([]);
+  });
+
+  test('leaving a panel that shows a one-time token asks first: declined stays, accepted goes', async ({ page }) => {
+    const world = await mockWorld(page);
+    await page.goto('/project/p1?service=site:web&tab=deploys');
+    await page.getByLabel('Deploy token name').fill('gha');
+    await page.getByRole('button', { name: 'Create token' }).click();
+    await expect(page.getByText(world.tokenSecret)).toBeVisible();
+    const asked: string[] = [];
+    page.once('dialog', (dialog) => { asked.push(dialog.message()); void dialog.dismiss(); });
+    await cards(page).getByRole('link', { name: /api/ }).click();
+    await expect.poll(() => asked.length).toBe(1);
+    expect(asked[0]).toContain('shown once');
+    await expect(page.getByText(world.tokenSecret)).toBeVisible();
+    await expect(page).toHaveURL(/service=site/);
+    page.once('dialog', (dialog) => { void dialog.dismiss(); });
+    await page.getByRole('link', { name: '+ Add service' }).click();
+    await expect(page).not.toHaveURL(/add=/);
+    page.once('dialog', (dialog) => { void dialog.accept(); });
+    await cards(page).getByRole('link', { name: /api/ }).click();
+    await expect(page).toHaveURL(/service=app/);
+    await expect(page.getByText(world.tokenSecret)).toHaveCount(0);
     expect(world.problems).toEqual([]);
   });
 });

@@ -25,6 +25,21 @@ const accessText = (key: S3Key) => {
   return text === 'read, write' ? 'Read and write' : text.charAt(0).toUpperCase() + text.slice(1);
 };
 
+const others = (key: readonly string[], bucket: string) => key.filter((name) => name !== bucket);
+
+function KeyReach({ keyBuckets, bucket }: { readonly keyBuckets: readonly string[]; readonly bucket: string }) {
+  if (keyBuckets.length === 0) return <span className="block text-xs text-text-tertiary">All buckets</span>;
+  const rest = others(keyBuckets, bucket);
+  return rest.length > 0 ? <span className="block text-xs text-warn-text">Also reaches: {rest.join(', ')}</span> : null;
+}
+
+// What revoking a key takes away: it is one key, so it goes for every bucket it reaches.
+export function revokeMessage(key: S3Key): string {
+  const reach = key.buckets.length === 0 ? 'every bucket of this project' : key.buckets.join(', ');
+  const all = key.buckets.length === 1 ? '' : ' Revoking it removes access to every one of them, not only this bucket.';
+  return `Revoke "${key.name}"? It reaches ${reach}.${all} Every S3 client using it is refused from its next request.`;
+}
+
 function KeysTable({ keys, bucket, canWrite, onRevoke }: { readonly keys: readonly S3Key[]; readonly bucket: string; readonly canWrite: boolean; readonly onRevoke: (key: S3Key) => void }) {
   if (keys.length === 0) return <p className="text-sm text-text-secondary">No key reaches this bucket yet.</p>;
   return (
@@ -35,7 +50,7 @@ function KeysTable({ keys, bucket, canWrite, onRevoke }: { readonly keys: readon
           {keys.map((key) => (
             <tr key={key.id}>
               <td className={td}><code>{key.accessKeyId}</code></td>
-              <td className={td}>{key.name}{key.buckets.length === 0 && <span className="block text-xs text-text-tertiary">All buckets</span>}</td>
+              <td className={td}>{key.name}<KeyReach keyBuckets={key.buckets} bucket={bucket} /></td>
               <td className={`${td} text-text-tertiary`}>{accessText(key)}</td>
               <td className={`${td} text-right`}>
                 {canWrite && <button type="button" className="text-bad-text hover:underline" aria-label={`Revoke ${key.name}`} onClick={() => onRevoke(key)}>Revoke</button>}
@@ -92,7 +107,7 @@ export function StorageAccessTab({ projectId, bucket, canWrite, created, onCreat
       )}
       <ConfirmModal
         open={revoking !== null} onClose={() => setRevoking(null)} onConfirm={confirmRevoke} title="Revoke key" confirmLabel="Revoke key" destructive
-        message={`Revoke "${revoking?.name ?? ''}"? Every S3 client using it is refused from its next request.`}
+        message={revoking ? revokeMessage(revoking) : ''}
       />
     </div>
   );

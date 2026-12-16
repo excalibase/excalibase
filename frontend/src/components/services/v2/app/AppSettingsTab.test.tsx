@@ -163,3 +163,95 @@ describe('AppSettingsTab on its own', () => {
     expect(onDeleted).not.toHaveBeenCalled();
   });
 });
+
+describe('what v1 Settings showed and the new tab must too', () => {
+  test('the address other apps use inside the project, and the arguments', async () => {
+    world.app = { ...world.app, internalPorts: [{ port: 6379, protocol: 'TCP' }], args: ['--port', '8080'] };
+    renderApp('settings');
+    expect(await screen.findByText('http://api, api:6379')).toBeInTheDocument();
+    expect(screen.getByText('--port 8080')).toBeInTheDocument();
+  });
+
+  test('an internal service has no http address, only its ports, and no Arguments row when there are none', async () => {
+    world.app = { ...world.app, internal: true, port: 0, internalPorts: [{ port: 6379, protocol: 'TCP' }] };
+    renderApp('settings');
+    expect(await screen.findByText('api:6379')).toBeInTheDocument();
+    expect(screen.queryByText(/^Arguments$/)).not.toBeInTheDocument();
+  });
+});
+
+describe('a persistent disk on an existing app', () => {
+  test('ticking it shows the mount path and size, and Save sends the disk', async () => {
+    renderApp('settings');
+    const f = await form();
+    await userEvent.click(within(f).getByRole('checkbox', { name: 'Persistent disk' }));
+    expect(within(f).getByLabelText('Mount path')).toHaveValue('/data');
+    await userEvent.click(within(f).getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalled());
+    expect(vi.mocked(api.patch).mock.calls[0][1]).toMatchObject({ disk: { mountPath: '/data', size: '1Gi' } });
+  });
+
+  test('a mount path under a system directory is refused with the reason', async () => {
+    renderApp('settings');
+    const f = await form();
+    await userEvent.click(within(f).getByRole('checkbox', { name: 'Persistent disk' }));
+    const mount = within(f).getByLabelText('Mount path');
+    await userEvent.clear(mount);
+    await userEvent.type(mount, '/etc');
+    await userEvent.click(within(f).getByRole('button', { name: 'Save changes' }));
+    expect(await within(f).findByText(/holds the image's own files/)).toBeInTheDocument();
+    expect(api.patch).not.toHaveBeenCalled();
+  });
+
+  test('a disk runs one copy, so ticking it brings copies down to 1', async () => {
+    world.app = { ...world.app, tier: 'STANDARD', replicas: 2 };
+    renderApp('settings');
+    const f = await form();
+    expect(within(f).getByLabelText('Copies')).toHaveValue('2');
+    await userEvent.click(within(f).getByRole('checkbox', { name: 'Persistent disk' }));
+    expect(within(f).getByLabelText('Copies')).toHaveValue('1');
+  });
+
+  test('an app that already has a disk shows it attached and cannot untick it', async () => {
+    world.app = { ...world.app, disk: { mountPath: '/data', size: '2Gi' } };
+    renderApp('settings');
+    const f = await form();
+    expect(within(f).getByRole('checkbox', { name: 'Persistent disk' })).toBeChecked();
+    expect(within(f).getByRole('checkbox', { name: 'Persistent disk' })).toBeDisabled();
+  });
+});
+
+describe('a background version bump', () => {
+  const props = { projectId: 'p1', onDeleted: vi.fn() };
+  const bumped = () => ({ ...world.app, version: 4, image: 'ghcr.io/me/api:9' }) as never;
+
+  test('keeps what was typed, says the app changed, and offers a reload', async () => {
+    const view = renderNode(<AppSettingsTab {...props} app={world.app as never} />);
+    const image = await screen.findByLabelText('Image');
+    await userEvent.clear(image);
+    await userEvent.type(image, 'mine:1');
+    view.rerender(<AppSettingsTab {...props} app={bumped()} />);
+    expect(await screen.findByText(/The app changed since you opened these settings/)).toBeInTheDocument();
+    expect(screen.getByLabelText('Image')).toHaveValue('mine:1');
+    await userEvent.click(screen.getByRole('button', { name: 'Reload the app' }));
+    expect(screen.getByLabelText('Image')).toHaveValue('ghcr.io/me/api:9');
+    expect(screen.queryByText(/The app changed since/)).not.toBeInTheDocument();
+  });
+
+  test('saving after a bump sends the version the draft was made from, so the server can refuse it', async () => {
+    const view = renderNode(<AppSettingsTab {...props} app={world.app as never} />);
+    const image = await screen.findByLabelText('Image');
+    await userEvent.clear(image);
+    await userEvent.type(image, 'mine:1');
+    view.rerender(<AppSettingsTab {...props} app={bumped()} />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(api.patch).toHaveBeenCalled());
+    expect(vi.mocked(api.patch).mock.calls[0][2]).toEqual({ headers: { 'If-Match': '3' } });
+  });
+
+  test('no notice when the version has not moved (control)', async () => {
+    renderNode(<AppSettingsTab {...props} app={world.app as never} />);
+    await screen.findByLabelText('Image');
+    expect(screen.queryByText(/The app changed since/)).not.toBeInTheDocument();
+  });
+});

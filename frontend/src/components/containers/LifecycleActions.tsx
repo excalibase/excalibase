@@ -34,6 +34,8 @@ interface LifecycleActionsProps {
   // The panel's Settings tab owns Delete, so the panel leaves it out here.
   readonly showDelete?: boolean;
   readonly resumeLabel?: string;
+  // False while the platform refuses to start the app until its cause is removed.
+  readonly allowStart?: boolean;
 }
 
 // Follows the operation the server accepted until the app shows it finished or
@@ -67,7 +69,7 @@ export function useLifecycleFollow(app: App, followMs: number, onError: (err: un
   return { pending, start: setPending };
 }
 
-export function LifecycleActions({ app, deployed, onError, followMs = 3000, showDelete = true, resumeLabel = 'Resume' }: LifecycleActionsProps) {
+export function LifecycleActions({ app, deployed, onError, followMs = 3000, showDelete = true, resumeLabel = 'Resume', allowStart = true }: LifecycleActionsProps) {
   const pause = usePauseApp(app.projectId, app.id);
   const resume = useResumeApp(app.projectId, app.id);
   const hasDisk = app.disk !== undefined;
@@ -115,7 +117,7 @@ export function LifecycleActions({ app, deployed, onError, followMs = 3000, show
           <Pause className="w-4 h-4" /> Pause
         </button>
       )}
-      {deployed && canResume(app) && (
+      {allowStart && deployed && canResume(app) && (
         <button
           type="button"
           onClick={() => run(resume, started)}

@@ -98,3 +98,32 @@ describe('live state agrees with the panel badge', () => {
     expect(await screen.findByText('Live state: Last deploy failed · live on previous')).toBeInTheDocument();
   });
 });
+
+describe('why the app is stopped', () => {
+  const stopped = (kind: string, reason: string) => ({ ...world.app, status: 'PAUSED', suspension: { kind, reason, restarts: 0, windowMinutes: 0, at: '2026-10-01T00:00:00Z' } });
+
+  test('a crash loop is an alert that says it can be started again', async () => {
+    world.app = stopped('crash-loop', 'kept crashing (11 restarts in the last hour)');
+    renderApp('deploys');
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('kept crashing (11 restarts in the last hour)');
+    expect(alert).toHaveTextContent(/fix the cause|start it again/i);
+    expect(await screen.findByRole('button', { name: 'Start app' })).toBeEnabled();
+  });
+
+  test('code loaded from outside the image offers no Start, because the server refuses it, and does not say nothing is lost', async () => {
+    world.app = stopped('env-code', 'its settings load code from outside its image (NODE_OPTIONS)');
+    renderApp('deploys');
+    expect(await screen.findByTestId('env-code-notice')).toBeInTheDocument();
+    await screen.findByTestId('app-live-state');
+    expect(screen.queryByRole('button', { name: 'Start app' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Nothing is lost/)).not.toBeInTheDocument();
+  });
+
+  test('another kind keeps the plain message and is not an alert', async () => {
+    world.app = stopped('idle', 'the project was idle');
+    renderApp('deploys');
+    expect(await screen.findByText(/stopped automatically: the project was idle/i)).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+});

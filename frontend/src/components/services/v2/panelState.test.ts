@@ -100,3 +100,19 @@ describe('panelSearch', () => {
     expect(original.get('service')).toBe('database');
   });
 });
+
+describe('old tab names', () => {
+  test('a site link to Variables lands on Settings, where its environment is, and Overview on Deploys & access, where publishing is', () => {
+    expect(parsePanelState(params('service=site:web&tab=variables')).tab).toBe('settings');
+    expect(parsePanelState(params('service=site:web&tab=overview')).tab).toBe('deploys');
+  });
+
+  test('an app link to Overview lands on Deploys; its other tabs are unchanged', () => {
+    expect(parsePanelState(params('service=app:api&tab=overview')).tab).toBe('deploys');
+    expect(parsePanelState(params('service=app:api&tab=variables')).tab).toBe('variables');
+  });
+
+  test('a database keeps its own Overview (control)', () => {
+    expect(parsePanelState(params('service=database&tab=overview')).tab).toBe('overview');
+  });
+});

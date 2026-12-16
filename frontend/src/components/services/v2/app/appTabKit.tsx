@@ -63,12 +63,11 @@ export function setupApi() {
   vi.mocked(api.patch).mockImplementation((_url, body) => Promise.resolve({ data: { ...world.app, ...(body as object) } }) as never);
 }
 
-// A part of a panel on its own, with the providers it needs.
+// A part of a panel on its own, with the providers it needs. rerender keeps them.
 export function renderNode(node: ReactNode) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
-    <QueryClientProvider client={client}>
-      <MemoryRouter>{node}</MemoryRouter>
-    </QueryClientProvider>,
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={client}><MemoryRouter>{children}</MemoryRouter></QueryClientProvider>
   );
+  return render(node, { wrapper });
 }

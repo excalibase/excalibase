@@ -10,6 +10,7 @@ export interface FileRow {
   readonly name: string;
   readonly size: number;
   readonly modified: string;
+  readonly mimeType?: string;
 }
 
 export interface Crumb {
@@ -28,7 +29,7 @@ export function listAt(objects: readonly StorageObject[], prefix: string, filter
     const slash = rest.indexOf('/');
     const name = slash === -1 ? rest : rest.slice(0, slash + 1);
     if (name === '' || !name.toLowerCase().includes(needle)) continue;
-    if (slash === -1) files.push({ key: object.key, name, size: object.size, modified: object.updatedAt });
+    if (slash === -1) files.push({ key: object.key, name, size: object.size, modified: object.updatedAt, mimeType: object.mimeType });
     else folders.set(name, { name, prefix: `${prefix}${name}` });
   }
   const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name);

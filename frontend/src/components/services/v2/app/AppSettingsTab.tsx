@@ -12,6 +12,7 @@ import { hasErrors, initialValues, toAppSubmission, validateAppForm, type AppFor
 import { Field } from '../add/Field';
 import { Notice, Section } from '../sections';
 import { DeleteAppCard } from './DeleteAppCard';
+import { DiskSettings } from './DiskSettings';
 import { AddressCard, RegistryNote, ResourcesCard } from './SettingsCards';
 
 interface Props {
@@ -20,18 +21,22 @@ interface Props {
   readonly onDeleted: () => void;
 }
 
-const EDITABLE = ['image', 'port', 'internalPorts', 'replicas', 'healthCheckPath'] as const;
+const EDITABLE = ['image', 'port', 'internalPorts', 'replicas', 'healthCheckPath', 'diskMountPath', 'diskSize'] as const;
 
 function SettingsForm({ projectId, app, canDevelop }: { readonly projectId: string; readonly app: App; readonly canDevelop: boolean }) {
   const { data: instance } = useInstance(projectId);
   const update = useUpdateApp(projectId, app.id);
+  // The app these edits were started from. A newer one that arrives meanwhile never replaces the draft.
+  const [base, setBase] = useState<App>(app);
   const [values, setValues] = useState<AppFormValues>(() => initialValues(app));
   const [errors, setErrors] = useState<AppFormErrors>({});
   const [saved, setSaved] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  const changed = app.version !== base.version;
   const set = (patch: Partial<AppFormValues>) => { setSaved(false); setValues((v) => ({ ...v, ...patch })); };
   const maxReplicas = values.diskEnabled ? 1 : describeTier(app.tier).maxReplicas;
   const databaseName = instance?.databaseName || undefined;
+  const reset = (from: App) => { setBase(from); setValues(initialValues(from)); setErrors({}); setFailure(null); setSaved(false); };
 
   const submit = (event: React.FormEvent) => {
     event.preventDefault();
@@ -42,8 +47,9 @@ function SettingsForm({ projectId, app, canDevelop }: { readonly projectId: stri
     setErrors(mine);
     if (hasErrors(mine)) return;
     setFailure(null);
-    update.mutate({ ...toAppSubmission(values, databaseName, app.internal === true), version: app.version }, {
-      onSuccess: () => setSaved(true),
+    // The version the draft was made from: if the app moved on, the server refuses it instead of losing the other change.
+    update.mutate({ ...toAppSubmission(values, databaseName, base.internal === true), version: base.version }, {
+      onSuccess: (written) => { setSaved(true); setBase((b) => ({ ...b, version: written.version ?? b.version })); },
       onError: (err) => setFailure(apiErrorMessage(err, 'The changes were not saved')),
     });
   };
@@ -51,6 +57,12 @@ function SettingsForm({ projectId, app, canDevelop }: { readonly projectId: stri
 
   return (
     <form aria-label="App settings" onSubmit={submit} noValidate className="space-y-4">
+      {changed && (
+        <div role="alert" className="flex flex-wrap items-center gap-3 rounded-lg border border-warn-border bg-warn-surface px-4 py-3 text-sm text-warn-text">
+          <span>The app changed since you opened these settings (a deploy or another person). Your edits are kept. Saving now is refused if it would overwrite that change; reload to start from the new settings.</span>
+          <button type="button" className="btn" onClick={() => reset(app)}>Reload the app</button>
+        </div>
+      )}
       <Section id="app-source" title="Source">
         <div className="grid gap-3 sm:grid-cols-2">
           <Field id="app-set-image" label="Image" error={errors.image}>
@@ -75,13 +87,14 @@ function SettingsForm({ projectId, app, canDevelop }: { readonly projectId: stri
             </Field>
           )}
         </div>
+        <DiskSettings values={values} errors={errors} disabled={disabled} onChange={set} />
         <RegistryNote projectId={projectId} image={values.image} />
         <p className="text-xs text-text-tertiary">Changes take effect on the next deploy.</p>
       </Section>
       {canDevelop && (
         <div className="flex flex-wrap items-center gap-2">
           <button type="submit" className="pri" disabled={update.isPending}>Save changes</button>
-          <button type="button" className="btn" onClick={() => { setValues(initialValues(app)); setErrors({}); setFailure(null); setSaved(false); }}>Discard</button>
+          <button type="button" className="btn" onClick={() => reset(base)}>Discard</button>
           {saved && <output className="text-xs text-ok-text">Saved. The new settings apply on the next deploy.</output>}
         </div>
       )}
@@ -97,7 +110,7 @@ export function AppSettingsTab({ projectId, app, onDeleted }: Props) {
   return (
     <div className="space-y-4" data-testid="app-settings">
       {!canDevelop && <Notice testId="app-readonly">You are a Viewer on this project: you can read the settings. Changing them needs the Developer role.</Notice>}
-      <SettingsForm key={app.version} projectId={projectId} app={app} canDevelop={canDevelop} />
+      <SettingsForm projectId={projectId} app={app} canDevelop={canDevelop} />
       <AddressCard app={app} />
       {customDomains && <AppDomains projectId={projectId} appId={app.id} />}
       <ResourcesCard app={app} />

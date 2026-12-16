@@ -69,17 +69,18 @@ export function StorageObjectsTab({ projectId, bucket, canWrite }: Props) {
       {objects.data && !empty && (
         <div className={tableWrap}>
           <table className={tableClass} aria-label="Objects">
-            <thead><tr className={headRow}><th className={th}>Name</th><th className={th}>Size</th><th className={th}>Modified</th><th className={th} /></tr></thead>
+            <thead><tr className={headRow}><th className={th}>Name</th><th className={th}>Type</th><th className={th}>Size</th><th className={th}>Modified</th><th className={th} /></tr></thead>
             <tbody>
               {folders.map((folder) => (
                 <tr key={folder.prefix}>
                   <td className={td}><button type="button" className={link} onClick={() => go(folder.prefix)}>{folder.name}</button></td>
-                  <td className={`${td} text-text-tertiary`}>—</td><td className={`${td} text-text-tertiary`}>—</td><td className={td} />
+                  <td className={`${td} text-text-tertiary`}>—</td><td className={`${td} text-text-tertiary`}>—</td><td className={`${td} text-text-tertiary`}>—</td><td className={td} />
                 </tr>
               ))}
               {files.map((file) => (
                 <tr key={file.key}>
                   <td className={`${td} break-all`}>{file.name}</td>
+                  <td className={`${td} text-text-tertiary`}>{file.mimeType ?? 'unknown'}</td>
                   <td className={`${td} text-text-tertiary`}>{formatBytes(file.size)}</td>
                   <td className={`${td} text-text-tertiary`}>{formatWhen(file.modified)}</td>
                   <td className={`${td} whitespace-nowrap text-right`}>

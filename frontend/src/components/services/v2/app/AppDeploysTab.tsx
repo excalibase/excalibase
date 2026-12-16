@@ -31,18 +31,32 @@ const ASK: Record<DeployAction['label'], string> = {
   'Roll back': 'Roll back to this version? It redeploys an older image with the variables as they are now. Variables are not rolled back.',
 };
 
+// Why the platform stopped the app, by kind. Only a crash loop is an alert; code loaded from outside the image has its own notice.
+function StopNote({ app }: { readonly app: App }) {
+  const stop = app.suspension;
+  if (!stop || app.status !== 'PAUSED') return null;
+  if (stop.kind === 'env-code') return null;
+  if (stop.kind === 'crash-loop') {
+    return (
+      <p role="alert" className="text-sm text-bad-text">
+        Stopped: {stop.reason}. The last successful deploy is kept. Fix the cause, then start it again.
+      </p>
+    );
+  }
+  return <p className="text-sm text-text-secondary">This app was stopped automatically: {stop.reason}. The last successful deploy is kept. Nothing is lost.</p>;
+}
+
 function LiveState({ app, deploys, canDevelop, onError }: Props & { readonly canDevelop: boolean; readonly onError: (e: unknown) => void }) {
   const status = appCardStatus(app, deploys);
-  const stopped = app.suspension && app.status === 'PAUSED' ? app.suspension.reason : null;
+  // The server refuses to start an app stopped for loading code until that is removed.
+  const startable = app.suspension?.kind !== 'env-code';
   return (
     <div className="space-y-2 rounded-lg border border-border-primary bg-surface-card p-4" data-testid="app-live-state">
       <p className="text-sm"><span className={`font-semibold ${toneText[status.tone]}`}>Live state: {status.label}</span></p>
-      {stopped && (
-        <p className="text-sm text-text-secondary">This app was stopped automatically: {stopped}. The last successful deploy is kept. Nothing is lost.</p>
-      )}
+      <StopNote app={app} />
       {canDevelop && (
         <div className="flex flex-wrap items-center gap-2">
-          <LifecycleActions app={app} deployed={deploys.length > 0} onError={onError} followMs={POLL_MS} showDelete={false} resumeLabel="Start app" />
+          <LifecycleActions app={app} deployed={deploys.length > 0} onError={onError} followMs={POLL_MS} showDelete={false} resumeLabel="Start app" allowStart={startable} />
         </div>
       )}
     </div>

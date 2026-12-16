@@ -59,12 +59,19 @@ export function parseServiceKey(key: string): ServiceRef | null {
   return id === undefined ? { kind: serviceKind } : null;
 }
 
+// Tab names the panels used to have, mapped to the tab that holds that content now.
+const LEGACY_TABS: Readonly<Partial<Record<ServiceKind, Readonly<Record<string, string>>>>> = {
+  app: { overview: 'deploys' },
+  site: { overview: 'deploys', variables: 'settings' },
+};
+
 export function parsePanelState(params: URLSearchParams): PanelState {
   const service = parseServiceKey(params.get('service') ?? '');
   if (!service) return { service: null, tab: '' };
   const tabs = tabsFor(service.kind);
   if (tabs.length === 0) return { service, tab: '' };
-  const asked = params.get('tab');
+  const requested = params.get('tab') ?? '';
+  const asked = LEGACY_TABS[service.kind]?.[requested] ?? requested;
   return { service, tab: tabs.find((t) => t.key === asked)?.key ?? tabs[0].key };
 }
 

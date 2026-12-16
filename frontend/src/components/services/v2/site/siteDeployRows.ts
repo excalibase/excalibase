@@ -10,6 +10,7 @@ export interface SiteDeployRow {
   readonly files: string;
   readonly who: string;
   readonly createdAt: string;
+  readonly label?: string;
   readonly action: { readonly label: 'Roll back'; readonly id: string } | null;
 }
 
@@ -35,7 +36,7 @@ function describe(deploy: SiteDeploy, liveElsewhere: boolean): Pick<SiteDeployRo
 export function siteDeployRows(deploys: readonly SiteDeploy[]): SiteDeployRow[] {
   const liveElsewhere = deploys.some((d) => d.live);
   return deploys.map((deploy) => ({
-    id: deploy.id, files: files(deploy), who: who(deploy), createdAt: deploy.createdAt,
+    id: deploy.id, files: files(deploy), who: who(deploy), createdAt: deploy.createdAt, label: deploy.label,
     ...describe(deploy, liveElsewhere),
     action: deploy.status === 'SUCCEEDED' && !deploy.live ? { label: 'Roll back', id: deploy.id } : null,
   }));

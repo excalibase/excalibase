@@ -71,6 +71,7 @@ describe('functions panel: functions tab', () => {
     const table = await screen.findByRole('table', { name: 'Functions' });
     expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Name', 'Status', 'Last deployed']);
     expect(within(await rowOf('Fn hello')).getByText('Ready')).toBeInTheDocument();
+    expect(within(await rowOf('Fn hello')).getByText('v3 · 1 file')).toBeInTheDocument();
     expect(within(await rowOf('Fn bye')).getByText('Inactive')).toBeInTheDocument();
     expect(await screen.findByTestId('panel-status')).toHaveTextContent('Running');
   });

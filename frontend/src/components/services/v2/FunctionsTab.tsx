@@ -52,7 +52,7 @@ export function FunctionsTab({ projectId, functions, onTab }: Props) {
             <tbody>
               {functions.map((fn) => (
                 <tr key={fn.id} aria-selected={fn.id === selected?.id} className={fn.id === selected?.id ? 'bg-surface-hover' : undefined}>
-                  <td className={td}><button type="button" className="text-accent-primary-hover hover:underline" aria-label={fn.name} onClick={() => setChosen(fn.id)}>{fn.name}</button></td>
+                  <td className={td}><button type="button" className="text-accent-primary-hover hover:underline" aria-label={fn.name} onClick={() => setChosen(fn.id)}>{fn.name}</button><span className="block text-xs text-text-tertiary">v{fn.version} · {fn.files.length} {fn.files.length === 1 ? 'file' : 'files'}</span></td>
                   <td className={td}><span className={fn.active ? toneText.success : 'text-text-tertiary'}>{fn.active ? 'Ready' : 'Inactive'}</span></td>
                   <td className={`${td} text-text-tertiary`}>{formatWhen(fn.updatedAt)}</td>
                 </tr>
