@@ -1,0 +1,117 @@
+import { useRef, useState } from 'react';
+import { toast } from 'sonner';
+import { nextMigrationVersion, useApplyMigration, useMigrations, usePlanMigration, type MigrationRecord, type MigrationRequest } from '../../../../hooks/useMigrations';
+import type { HeldQuery } from '../../../../hooks/useSchemaQuery';
+import { serverErrorMessage } from '../../../../utils/serverError';
+import { formatInstant } from '../../../../utils/instant';
+import { ConfirmModal } from '../../../ui/ConfirmModal';
+import { Badge } from '../../../ui/v2/Badge';
+import type { DatabaseInstance } from '../../../../types';
+import { headRow, tableClass, tableWrap, td, th } from '../sections';
+import { EmptyView, ListLoading, LoadFailed, ViewHead } from './MoreParts';
+import { MigrationForm } from './MigrationForm';
+
+const DEFAULT_SQL = `-- Example: add a new table
+CREATE TABLE IF NOT EXISTS orders (
+  id SERIAL PRIMARY KEY,
+  user_id INTEGER NOT NULL,
+  total NUMERIC(10,2) NOT NULL,
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);`;
+
+type Outcome = { readonly ok: boolean; readonly text: string } | null;
+
+function History({ migrations }: { readonly migrations: readonly MigrationRecord[] }) {
+  return (
+    <div className={tableWrap}>
+      <table className={tableClass}>
+        <thead><tr className={headRow}>{['Version', 'Name', 'Status', 'Applied at', 'Applied by', 'Duration', 'Checksum'].map((h) => <th key={h} className={th}>{h}</th>)}</tr></thead>
+        <tbody>
+          {migrations.map((m) => (
+            <tr key={m.id}>
+              <td className={`${td} font-mono font-semibold text-purple-400`}>{m.version}</td>
+              <td className={`${td} text-text-primary`}>{m.name}{m.description && <span className="block text-xs text-text-tertiary">{m.description}</span>}</td>
+              <td className={td}>{m.status === 'APPLIED' ? <Badge tone="ok">Applied</Badge> : <Badge tone="bad">Failed</Badge>}</td>
+              <td className={`${td} text-text-tertiary`}>{formatInstant(m.appliedAt)}</td>
+              <td className={`${td} text-text-tertiary`}>{m.appliedBy ?? ''}</td>
+              <td className={`${td} text-text-tertiary`}>{m.executionTimeMs}ms</td>
+              <td className={`${td} font-mono text-xs text-text-tertiary`}>{m.checksum?.slice(0, 8)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+// The schema changes applied to the database, in order. Nothing runs until the person confirms the version by name.
+export function MigrationsView({ project }: { readonly project: DatabaseInstance }) {
+  const projectId = project.projectId;
+  const list = useMigrations(projectId);
+  const { mutate: apply, isPending: applying, reset: resetApply } = useApplyMigration(projectId);
+  const { mutate: plan, isPending: reviewing, reset: resetPlan } = usePlanMigration(projectId);
+  const [open, setOpen] = useState(false);
+  const [form, setForm] = useState<MigrationRequest>({ version: '', name: '', description: '', sql: DEFAULT_SQL });
+  const [held, setHeld] = useState<HeldQuery | null>(null);
+  const [reviewed, setReviewed] = useState<MigrationRequest | null>(null);
+  const [refusal, setRefusal] = useState<string | null>(null);
+  const [outcome, setOutcome] = useState<Outcome>(null);
+  const submission = useRef(0);
+
+  const history = list.data ?? [];
+  const forget = () => { submission.current += 1; resetPlan(); setHeld(null); setReviewed(null); };
+  const edit = (changes: Partial<MigrationRequest>) => { submission.current += 1; setForm({ ...form, ...changes }); setHeld(null); setReviewed(null); };
+  const openForm = () => { forget(); resetApply(); setRefusal(null); setOutcome(null); setForm({ version: nextMigrationVersion(history), name: '', description: '', sql: DEFAULT_SQL }); setOpen(true); };
+  const closeForm = () => { forget(); setOpen(false); };
+
+  const applyNow = (request: MigrationRequest) => {
+    setHeld(null);
+    setReviewed(null);
+    apply(request, {
+      onSuccess: (record) => {
+        if (record.status === 'APPLIED') {
+          const text = `${record.version} applied in ${record.executionTimeMs}ms`;
+          setOutcome({ ok: true, text });
+          toast.success(text);
+          setOpen(false);
+        } else setOutcome({ ok: false, text: record.errorMessage ?? 'The migration failed' });
+      },
+      onError: (error) => setOutcome({ ok: false, text: serverErrorMessage(error, 'The migration was not applied') }),
+    });
+  };
+
+  const submit = () => {
+    setRefusal(null);
+    setOutcome(null);
+    const request = form;
+    const ticket = ++submission.current;
+    plan(request, {
+      onSuccess: (item) => {
+        if (ticket !== submission.current) return;
+        if (item.state === 'applied') setRefusal(`${item.version} is already applied. Pick a new version.`);
+        else if (item.state === 'drifted') setRefusal(`${item.version} was applied with different SQL. An applied migration is never edited: add a new version.`);
+        else if (item.advice?.some((finding) => finding.severity !== 'note')) { setHeld({ text: request.sql, advice: item.advice, safeQuery: item.safeSql }); setReviewed(request); }
+        else setReviewed(request);
+      },
+      onError: (error) => { if (ticket === submission.current) setOutcome({ ok: false, text: serverErrorMessage(error, 'The migration could not be checked') }); },
+    });
+  };
+
+  if (list.isPending) return <ListLoading />;
+  if (list.isError) return <LoadFailed what="migrations" error={list.error} onRetry={() => { void list.refetch(); }} />;
+  return (
+    <div data-testid="migrations-page">
+      <ViewHead title="Migrations" description="The schema changes applied to this database, in order. An applied migration is never edited."
+        action={<button type="button" className="pri" disabled={open} onClick={openForm}>New migration</button>} />
+      {outcome && (outcome.ok
+        ? <output className="mb-3 block rounded-lg border border-ok-border bg-ok-surface px-3 py-2 text-sm text-ok-text">{outcome.text}</output>
+        : <p role="alert" className="mb-3 break-words rounded-lg border border-bad-border bg-bad-surface px-3 py-2 text-sm text-bad-text">{outcome.text}</p>)}
+      {open && <MigrationForm form={form} held={held} refusal={refusal} busy={reviewing || applying} onChange={edit} onSubmit={submit} onCancel={closeForm}
+        onRunAnyway={() => reviewed && applyNow(reviewed)} onDismissAdvice={() => { setHeld(null); setReviewed(null); }} />}
+      <p className="mb-2 text-xs text-text-tertiary">{history.filter((m) => m.status === 'APPLIED').length} applied</p>
+      {history.length === 0 ? <EmptyView title="No migrations applied yet">Choose New migration to apply the first one.</EmptyView> : <History migrations={history} />}
+      <ConfirmModal open={reviewed !== null && held === null} onClose={() => setReviewed(null)} onConfirm={() => { if (reviewed) applyNow(reviewed); }} title="Apply migration" confirmLabel="Apply migration" loading={applying}
+        message={`Apply ${reviewed?.version} (${reviewed?.name}) to this database now? It runs once and cannot be undone from here.`} />
+    </div>
+  );
+}

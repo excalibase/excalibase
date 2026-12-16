@@ -82,7 +82,7 @@ test.describe('project shell and services canvas', () => {
     await page.getByRole('region', { name: 'Services canvas' }).getByRole('link', { name: /Database/ }).click();
     const panel = page.getByRole('region', { name: 'Database panel' });
     await expect(panel).toBeVisible();
-    await expect(panel.getByRole('tab')).toHaveText(['Overview', 'Connect', 'Data', 'Backups', 'Metrics', 'Logs', 'Settings']);
+    await expect(panel.getByRole('tab')).toHaveText(['Overview', 'Connect', 'Data', 'Backups', 'Metrics', 'Logs', 'More', 'Settings']);
     await panel.getByRole('tab', { name: 'Connect' }).click();
     await expect(panel.getByRole('heading', { name: 'API: GraphQL and REST' })).toBeVisible();
     await expect(panel.getByText('https://api.example.test/p1/graphql', { exact: true })).toBeVisible();

@@ -7,7 +7,7 @@ import { addSearch, type AddKind } from '../components/services/v2/add/addModel'
 const projectRoot = (projectId: string) => `/project/${encodeURIComponent(projectId)}`;
 
 // With studio_v2 on, the old URL of a database page opens that tab of the database panel; with it off the v1 page stays.
-export function DatabaseTabRoute({ tab, view, V1 }: { readonly tab: string; readonly view?: 'sql' | 'schema' | 'api'; readonly V1: React.ComponentType }) {
+export function DatabaseTabRoute({ tab, view, V1 }: { readonly tab: string; readonly view?: string; readonly V1: React.ComponentType }) {
   const { projectId = '', table = '' } = useParams();
   const location = useLocation();
   const { enabled, loading } = useStudioV2Settling();

@@ -27,24 +27,13 @@ const NewProjectRoute = lazy(() => import('./pages/V2CreateRoutes').then(m => ({
 const SqlEditorRoute = lazy(() => import('./pages/V2PanelRoutes').then(m => ({ default: m.SqlEditorRoute })));
 const TablesPanelRoute = lazy(() => import('./pages/V2PanelRoutes').then(m => ({ default: m.TablesPanelRoute })));
 const TablePermissionsRoute = lazy(() => import('./pages/V2PanelRoutes').then(m => ({ default: m.TablePermissionsRoute })));
-const FunctionsPage = lazy(() => import('./pages/FunctionsPage').then(m => ({ default: m.FunctionsPage })));
-const ExtensionsPage = lazy(() => import('./pages/ExtensionsPage').then(m => ({ default: m.ExtensionsPage })));
-const RolesPage = lazy(() => import('./pages/RolesPage').then(m => ({ default: m.RolesPage })));
-const RlsPage = lazy(() => import('./pages/RlsPage').then(m => ({ default: m.RlsPage })));
 const AuthUsersRoute = lazy(() => import('./pages/V2AuthStorageRoutes').then(m => ({ default: m.AuthUsersRoute })));
 const AuthSettingsRoute = lazy(() => import('./pages/V2MonitoringRoutes').then(m => ({ default: m.AuthSettingsRoute })));
 const EdgeFunctionsPage = lazy(() => import('./pages/EdgeFunctionsPage').then(m => ({ default: m.EdgeFunctionsPage })));
 const MetricsRoute = lazy(() => import('./pages/V2PanelRoutes').then(m => ({ default: m.MetricsRoute })));
 const BackupsRoute = lazy(() => import('./pages/V2PanelRoutes').then(m => ({ default: m.BackupsRoute })));
-const SnapshotsPage = lazy(() => import('./pages/SnapshotsPage').then(m => ({ default: m.SnapshotsPage })));
-const MigrationsPage = lazy(() => import('./pages/MigrationsPage').then(m => ({ default: m.MigrationsPage })));
 const SetupPage = lazy(() => import('./pages/SetupPage').then(m => ({ default: m.SetupPage })));
 const SchemaRoute = lazy(() => import('./pages/V2PanelRoutes').then(m => ({ default: m.SchemaRoute })));
-const TriggersPage = lazy(() => import('./pages/TriggersPage').then(m => ({ default: m.TriggersPage })));
-const DocumentsPage = lazy(() => import('./pages/DocumentsPage').then(m => ({ default: m.DocumentsPage })));
-const MongoUsersPage = lazy(() => import('./pages/MongoUsersPage').then(m => ({ default: m.MongoUsersPage })));
-const IndexesPage = lazy(() => import('./pages/IndexesPage').then(m => ({ default: m.IndexesPage })));
-const TypesPage = lazy(() => import('./pages/TypesPage').then(m => ({ default: m.TypesPage })));
 const AdvisorsRoute = lazy(() => import('./pages/V2MonitoringRoutes').then(m => ({ default: m.AdvisorsRoute })));
 const LogsRoute = lazy(() => import('./pages/V2MonitoringRoutes').then(m => ({ default: m.LogsRoute })));
 const QueryActivityRoute = lazy(() => import('./pages/V2MonitoringRoutes').then(m => ({ default: m.QueryActivityRoute })));
@@ -81,6 +70,17 @@ const SettingsRoute = lazy(() => import('./pages/V2ProjectRoutes').then(m => ({ 
 const PerformanceRoute = lazy(() => import('./pages/V2ProjectRoutes').then(m => ({ default: m.PerformanceRoute })));
 const RequestsRoute = lazy(() => import('./pages/V2ProjectRoutes').then(m => ({ default: m.RequestsRoute })));
 const AlertsRoute = lazy(() => import('./pages/V2ProjectRoutes').then(m => ({ default: m.AlertsRoute })));
+const ExtensionsRoute = lazy(() => import('./pages/V2MoreRoutes').then(m => ({ default: m.ExtensionsRoute })));
+const RolesRoute = lazy(() => import('./pages/V2MoreRoutes').then(m => ({ default: m.RolesRoute })));
+const RlsRoute = lazy(() => import('./pages/V2MoreRoutes').then(m => ({ default: m.RlsRoute })));
+const TriggersRoute = lazy(() => import('./pages/V2MoreRoutes').then(m => ({ default: m.TriggersRoute })));
+const TypesRoute = lazy(() => import('./pages/V2MoreRoutes').then(m => ({ default: m.TypesRoute })));
+const DocumentsRoute = lazy(() => import('./pages/V2MoreRoutes').then(m => ({ default: m.DocumentsRoute })));
+const MongoUsersRoute = lazy(() => import('./pages/V2MoreRoutes').then(m => ({ default: m.MongoUsersRoute })));
+const IndexesRoute = lazy(() => import('./pages/V2MoreRoutes').then(m => ({ default: m.IndexesRoute })));
+const FunctionsRoute = lazy(() => import('./pages/V2MoreRoutes').then(m => ({ default: m.FunctionsRoute })));
+const MigrationsRoute = lazy(() => import('./pages/V2MoreRoutes').then(m => ({ default: m.MigrationsRoute })));
+const SnapshotsRoute = lazy(() => import('./pages/V2MoreRoutes').then(m => ({ default: m.SnapshotsRoute })));
 const StorageRoute = lazy(() => import('./pages/V2AuthStorageRoutes').then(m => ({ default: m.StorageRoute })));
 
 // The admin shell's page area has no padding of its own (the console's sidebar runs to its edge); pages that are not the console get theirs here.
@@ -156,8 +156,8 @@ export default function App() {
                 <Route path="schema" element={<SchemaRoute />} />
                 <Route path="database/tables" element={<TablesPanelRoute />} />
                 <Route path="database/tables/:schema/:table/permissions" element={<TablePermissionsRoute />} />
-                <Route path="database/functions" element={<FunctionsPage />} />
-                <Route path="database/indexes" element={<IndexesPage />} />
+                <Route path="database/functions" element={<FunctionsRoute />} />
+                <Route path="database/indexes" element={<IndexesRoute />} />
                 <Route path="monitoring/activity" element={<FeatureGate feature="queryactivity"><QueryActivityRoute /></FeatureGate>} />
                 <Route path="monitoring/slow-queries" element={<SlowQueriesRoute />} />
               </Route>
@@ -169,25 +169,25 @@ export default function App() {
             </Route>
             <Route element={<DatabaseRequired />}>
               <Route element={<DatabaseRunning />}>
-                <Route path="database/extensions" element={<ExtensionsPage />} />
-                <Route path="database/roles" element={<RolesPage />} />
-                <Route path="database/rls" element={<RlsPage />} />
-                <Route path="database/triggers" element={<TriggersPage />} />
-                <Route path="database/types" element={<TypesPage />} />
-                <Route path="database/documents" element={<DocumentsPage />} />
-                <Route path="database/mongo-users" element={<MongoUsersPage />} />
+                <Route path="database/extensions" element={<ExtensionsRoute />} />
+                <Route path="database/roles" element={<RolesRoute />} />
+                <Route path="database/rls" element={<RlsRoute />} />
+                <Route path="database/triggers" element={<TriggersRoute />} />
+                <Route path="database/types" element={<TypesRoute />} />
+                <Route path="database/documents" element={<DocumentsRoute />} />
+                <Route path="database/mongo-users" element={<MongoUsersRoute />} />
                 {/* Authentication: end users live in the project's database */}
                 <Route path="auth/users" element={<AuthUsersRoute />} />
                 <Route path="realtime" element={<RealtimeRoute />} />
                 <Route path="monitoring/performance" element={<PerformanceRoute />} />
-                <Route path="operations/migrations" element={<MigrationsPage />} />
+                <Route path="operations/migrations" element={<MigrationsRoute />} />
               </Route>
               {/* Read from the platform, so they work in any state. */}
               <Route path="database/overview" element={<InstanceDetailPage />} />
               <Route path="auth/settings" element={<AuthSettingsRoute />} />
               <Route path="api-keys" element={<SdkKeysRoute />} />
               <Route path="api" element={<ApiRoute />} />
-              <Route path="operations/snapshots" element={<SnapshotsPage />} />
+              <Route path="operations/snapshots" element={<SnapshotsRoute />} />
             </Route>
             {/* Backups (EXC-586), logs and metrics (EXC-653) work on MySQL projects too. */}
             <Route element={<DatabaseRequired mysql />}>
