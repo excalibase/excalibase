@@ -1,7 +1,6 @@
 import { Link } from 'react-router-dom';
 import { AdminReadFailed } from './AdminReadFailed';
 import { LoadingRows } from '../project/v2/ProjectPage';
-import { AlertTriangle } from 'lucide-react';
 import { useBehaviourReviews, useFailedProjects, useOverview, useStuckContainers, useSuspensions } from '../../hooks/useAdminConsole';
 import { BehaviourColumn } from './attention/BehaviourColumn';
 import { NetRawBanner } from './attention/NetRawBanner';
@@ -65,11 +64,10 @@ export function NeedsAttention() {
   }
   const behaviourQuiet = behaviour.isSuccess && (behaviour.data?.items ?? []).length === 0 && behaviour.data?.detection?.state === 'ok';
   const quiet = suspended.isSuccess && failed.isSuccess && stuck.isSuccess && behaviourQuiet && (suspended.data?.pages[0]?.total ?? 0) === 0 && (failed.data?.pages[0]?.total ?? 0) === 0 && (stuck.data?.pages[0]?.total ?? 0) === 0 && data.signups24h === 0;
+  const open = [suspended, failed, stuck].reduce((sum, query) => sum + (query.data?.pages[0]?.total ?? 0), 0) + (behaviour.data?.items ?? []).length;
   return (
-    <div className="bg-surface-card border border-border-primary rounded-xl p-6 space-y-4">
-      <h2 className="flex items-center gap-2 text-lg font-semibold">
-        <AlertTriangle className="w-4 h-4" /> Needs attention
-      </h2>
+    <div className="space-y-4">
+      <p className="text-sm text-text-secondary"><span>{open} open</span></p>
       <NetRawBanner />
       {quiet && <p className="text-sm text-text-secondary">Nothing needs attention.</p>}
       <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-5 gap-3 items-start">

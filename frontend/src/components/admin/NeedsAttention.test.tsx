@@ -52,6 +52,16 @@ describe('NeedsAttention', () => {
     expect(within(failed).getByText(/no capacity/)).toBeInTheDocument();
   });
 
+  test('says how many are open, and has no second title under the console\'s h1', async () => {
+    renderCard(empty, {
+      suspended: [{ userId: 'u1', email: 'bad@x.test', reason: 'proxy abuse', suspendedAt: '2026-11-16T01:00:00Z' }],
+      failed: [brief({ projectId: 'p9', projectName: 'broken', status: 'FAILED', failureReason: 'no capacity' })],
+      stuck: [{ containerId: 'prj-aaaaaaaaaaaa', containerName: 'shop', orgId: 'o1', orgName: 'Acme', apps: 2, sites: 1, markedAt: '2026-12-01T01:00:00Z' }],
+    });
+    expect(await screen.findByText('3 open')).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Needs attention' })).not.toBeInTheDocument();
+  });
+
   test('lists containers stuck in deletion with the org each one blocks', async () => {
     renderCard(empty, { stuck: [{ containerId: 'prj-aaaaaaaaaaaa', containerName: 'shop', orgId: 'o1', orgName: 'Acme', apps: 2, sites: 1, markedAt: '2026-12-01T01:00:00Z' }] });
     expect(await screen.findByRole('heading', { name: 'Stuck deletions · 1' })).toBeInTheDocument();
