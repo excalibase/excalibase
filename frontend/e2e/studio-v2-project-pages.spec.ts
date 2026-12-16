@@ -27,6 +27,12 @@ async function mockWorld(page: Page) {
   await at('**/api/notices/active', { notice: null });
   await at('**/api/orgs', ORGS);
   await mockOrgAccess(page);
+  await at('**/api/projects', []);
+  await at('**/api/projects/p1/auth-providers', { providers: [] });
+  await at('**/api/projects/p1/auth-hooks', { secretSet: false, canChange: true, hooks: [] });
+  await at('**/api/projects/p1/db-read-address', { projectId: 'p1', replicas: 0, canChange: true });
+  await at('**/api/provision/p1/replicas/', { replicas: [] });
+  await at('**/api/provision/p1/major-upgrade', { engine: 'POSTGRESQL', deploymentMode: 'k8s', currentVersion: '16', targets: ['17'], supported: true, reason: '', blockers: [], downtime: 'The database is offline for a few minutes.', latest: null });
   await at('**/api/provision', [PROJECT]);
   await at('**/api/provision/p1', PROJECT);
   await at('**/api/tiers', [{ tier: 'FREE', cpu: '1', memory: '2Gi', storageSize: '10Gi' }]);
