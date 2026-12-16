@@ -136,7 +136,7 @@ func (h *AuthHandler) ShortenToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.auditToken(r, auditActionTokenShorten, tok, map[string]interface{}{
-		"name": tok.Name, "previousExpiresAt": tok.ExpiresAt, "expiresAt": until, "shortenedBy": auth.GetUser(r.Context()).ID,
+		"name": tok.Name, "previousExpiresAt": tok.ExpiresAt, jsonExpiresAt: until, "shortenedBy": auth.GetUser(r.Context()).ID,
 	})
 	writeJSON(w, shortenTokenResponse{ExpiresAt: &until, Changed: true})
 }
