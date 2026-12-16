@@ -28,6 +28,7 @@ async function mockWorld(page: Page, world: World) {
   const at = (pattern: string, body: unknown) => page.route(pattern, (route) => route.fulfill(json(body)));
   await at('**/api/config', { deploymentMode: 'cloud', features: { studio_v2: true } });
   await page.route('**/api/orgs', (route) => route.fulfill(json([{ id: 'org-1', name: 'Acme', slug: 'acme', tier: 'FREE', ownerId: '1', role: ORG_ROLE.current }])));
+  await at('**/api/projects', []);
   await at('**/api/provision', [PROJECT]);
   await at('**/api/provision/p1', PROJECT);
   await at('**/api/schema/p1/backfills*', []);
@@ -64,8 +65,8 @@ for (const [name, size] of [['desktop', { width: 1280, height: 800 }], ['phone',
       await expect(page).toHaveURL(/service=database&tab=data&view=sql$/);
       await expect(page.getByText('Runs as the database owner')).toBeVisible();
       await page.getByLabel('Start a query from a table').selectOption('users');
-      await expect(page.getByRole('button', { name: /^Run/ })).toBeEnabled();
-      await page.getByRole('button', { name: /^Run/ }).click();
+      await expect(page.getByTestId('run-query-btn')).toBeEnabled();
+      await page.getByTestId('run-query-btn').click();
       await expect(page.getByText('3 rows')).toBeVisible();
       expect(world.queries).toEqual(['SELECT * FROM "users" LIMIT 100;']);
       await page.getByRole('button', { name: 'History' }).click();

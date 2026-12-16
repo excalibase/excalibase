@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
@@ -28,7 +29,7 @@ func newKeyPolicyWorld(t *testing.T) *keyPolicyWorld {
 	w.join(other, otherOwner, owner, "admin")
 	document := `{"version":1,"statements":[{"effect":"allow","actions":["project:Get","app:Deploy"],"resources":["project/` +
 		mine.container + `","project/` + mine.container + `/*"]}]}`
-	policy, err := w.store.CreatePolicy(context.Background(), storage.PolicyDraft{OrgID: org, Name: "deploy-only", Document: []byte(document), CreatedBy: owner.id})
+	policy, err := w.store.CreatePolicy(credgen.Unchecked(context.Background()), storage.PolicyDraft{OrgID: org, Name: "deploy-only", Document: []byte(document), CreatedBy: owner.id})
 	if err != nil {
 		t.Fatalf("create the key policy: %v", err)
 	}
@@ -59,7 +60,7 @@ func TestAKeyListsOnlyWhatItsPolicyReachesInItsOwnOrg(t *testing.T) {
 	hidden := w.project(w.owner, w.org, "keyhidden")
 	document := `{"version":1,"statements":[{"effect":"allow","actions":["project:Get","database:Get"],"resources":["project/` +
 		w.mine.container + `","project/` + w.mine.container + `/*"]}]}`
-	reader, err := w.store.CreatePolicy(context.Background(), storage.PolicyDraft{OrgID: w.org, Name: "read-one", Document: []byte(document), CreatedBy: w.owner.id})
+	reader, err := w.store.CreatePolicy(credgen.Unchecked(context.Background()), storage.PolicyDraft{OrgID: w.org, Name: "read-one", Document: []byte(document), CreatedBy: w.owner.id})
 	if err != nil {
 		t.Fatalf("create the key policy: %v", err)
 	}

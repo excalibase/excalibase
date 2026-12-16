@@ -123,7 +123,7 @@ test.describe('MySQL projects', () => {
     }
     await expect(page.getByTestId('restore-window')).toContainText('Point-in-time within the backup window:');
     await expect(page.getByText(/PITR/)).toHaveCount(0);
-    await page.getByLabel('New project name *').fill('shop copy');
+    await page.locator('#restore-new-name').fill('shop copy');
     await page.getByLabel(/Target time/).fill('2026-10-11T09:00');
     await page.getByRole('button', { name: /Restore to Point in Time/ }).click();
     await expect.poll(() => (requested as { targetTime?: string } | undefined)?.targetTime).toBeTruthy();

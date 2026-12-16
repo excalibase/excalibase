@@ -61,8 +61,10 @@ async function mockWorld(page: Page): Promise<World> {
   await at('**/api/projects/p1/functions/runtime/status', { status: 'healthy', healthy: true });
   await at('**/api/orgs', ORGS);
   await mockOrgAccess(page);
+  await at('**/api/projects', []);
   await at('**/api/provision', [PROJECT]);
   await at('**/api/provision/p1', PROJECT);
+  await at('**/api/schema/p1/backfills*', []);
   await at('**/api/tiers', [{ tier: 'FREE', cpu: '1', memory: '2Gi', storageSize: '10Gi' }]);
   await at('**/api/projects/p1/apps/', []);
   await at('**/api/projects/p1/sites/', []);
@@ -146,7 +148,7 @@ test.describe('database panel: Data tab', () => {
     const panel = panelOf(page);
     await panel.getByRole('link', { name: 'SQL editor' }).click();
     await expect(panel.getByText('Runs as the database owner')).toBeVisible();
-    await panel.getByRole('button', { name: /^Run/ }).click();
+    await panel.getByTestId('run-query-btn').click();
     await expect(panel.getByText(/1 row/).first()).toBeVisible();
     await page.screenshot({ path: test.info().outputPath('data-sql.png') });
     await panel.getByRole('link', { name: 'Schema' }).click();

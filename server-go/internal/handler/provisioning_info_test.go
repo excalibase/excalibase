@@ -97,6 +97,12 @@ func TestGetProjectInfo_Success(t *testing.T) {
 		CorsAllowedOrigins: []string{},
 		AllowNewUsers:      true,
 	}
+	// Sign-in, the user API and the stable subject are always on: the info says so.
+	yes := true
+	if got.ProjectOAuthInfo == nil || got.UserAPIEnabled == nil || !*got.UserAPIEnabled || got.StableSubject == nil || !*got.StableSubject {
+		t.Fatalf("the sign-in info is missing: %+v", got)
+	}
+	want.ProjectOAuthInfo, want.UserAPIEnabled, want.StableSubject = got.ProjectOAuthInfo, &yes, &yes
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("body mismatch:\n got=%+v\nwant=%+v", got, want)
 	}

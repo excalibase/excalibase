@@ -118,7 +118,7 @@ func getProjectInfo(ctx context.Context, c *call, in projectArg) (any, error) {
 		"restApi":      restGuide(urls),
 		"endUserAuth":  authGuide(urls),
 		permissionsKey: permissionsGuide(true),
-		"realtime":     realtimeGuide(urls["graphql"]),
+		realtimeKey:    realtimeGuide(urls["graphql"]),
 		"notInMcp":     studioOnly(c.settings.StudioURL, projectID),
 		"cors": map[string]any{
 			"allowedOrigins": origins,
@@ -275,4 +275,7 @@ func createPublishableKey(ctx context.Context, c *call, in createKeyArgs) (any, 
 }
 
 // permissionsKey names the permissions entry of a tool result.
-const permissionsKey = "permissions"
+const (
+	permissionsKey = "permissions"
+	realtimeKey    = "realtime"
+)

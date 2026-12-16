@@ -40,6 +40,7 @@ async function mockWorld(page: Page, world: World) {
   });
   await at('**/api/orgs', () => [{ id: 'org-1', name: 'Acme', slug: 'acme', tier: 'FREE', ownerId: '1', role: 'owner' }]);
   await mockOrgAccess(page);
+  await at('**/api/projects', () => []);
   await at('**/api/provision', () => [PROJECT]);
   await at('**/api/provision/p1', () => PROJECT);
   await at('**/api/tiers', () => [{ tier: 'FREE', cpu: '1', memory: '2Gi', storageSize: '10Gi' }]);

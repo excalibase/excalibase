@@ -51,6 +51,7 @@ async function mockWorld(page: Page): Promise<World> {
   await at('**/api/notices/active', { notice: null });
   await at('**/api/orgs', ORGS);
   await mockOrgAccess(page);
+  await at('**/api/projects', []);
   await at('**/api/provision', [PROJECT]);
   await at('**/api/provision/p1', PROJECT);
   await at('**/api/tiers', [{ tier: 'FREE', cpu: '1', memory: '2Gi', storageSize: '10Gi' }]);

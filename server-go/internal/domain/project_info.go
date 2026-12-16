@@ -26,20 +26,16 @@ type ProjectInfo struct {
 	RequireEmailVerification bool   `json:"requireEmailVerification"`
 	SiteURL                  string `json:"siteUrl"`
 	// AllowNewUsers is whether sign-up is open; always sent, whatever the
-	// sign-in flags (EXC-457), so a project can close registration on any deploy.
+	// sign-in setting (EXC-457), so a project can close registration on any deploy.
 	AllowNewUsers bool `json:"allowNewUsers"`
-	// ProjectOAuthInfo is present only while a sign-in flag is on
-	// (EXC-662); nil keeps its keys off the wire entirely.
+	// ProjectOAuthInfo carries the sign-in keys (EXC-662); nil keeps them off the wire.
 	*ProjectOAuthInfo
-	// UserAPIEnabled is sent, as true, only while the authuser flag is on;
-	// nil keeps the key off the wire.
+	// UserAPIEnabled is sent as true; nil keeps the key off the wire.
 	UserAPIEnabled *bool `json:"userApiEnabled,omitempty"`
-	// StableSubject is sent, as true, only while the authguest flag is on. It
-	// tells the auth service to add the is_guest claim; sub is the account id
-	// whatever the flag says. The MCP guide reads the feature flag instead.
+	// StableSubject is sent as true. It tells the auth service to add the
+	// is_guest claim; sub is the account id either way.
 	StableSubject *bool `json:"stableSubject,omitempty"`
-	// MFAEnabled is sent, as true, only while the authmfa flag is on and the
-	// project switched MFA on; the key is in the vault, never here.
+	// MFAEnabled is sent, as true, only when the project switched MFA on; the key is in the vault, never here.
 	MFAEnabled *bool `json:"mfaEnabled,omitempty"`
 	// MFAKeyFingerprint is the SHA-256 of that key, sent with MFAEnabled.
 	MFAKeyFingerprint string `json:"mfaKeyFingerprint,omitempty"`
@@ -74,9 +70,9 @@ func (i *AuthHooksInfo) Set(hook, url string) {
 type ProjectOAuthInfo struct {
 	RedirectURLs   []string            `json:"redirectUrls"`
 	OAuthProviders []OAuthProviderInfo `json:"oauthProviders"`
-	// EmailOTPEnabled is sent only while authotp is on.
+	// EmailOTPEnabled is sent as true.
 	EmailOTPEnabled *bool `json:"emailOtpEnabled,omitempty"`
-	// GuestSignInEnabled is sent only while authguest is on; the captcha key
+	// GuestSignInEnabled is sent as true; the captcha key
 	// only when the project also has a Turnstile secret.
 	GuestSignInEnabled  *bool `json:"guestSignInEnabled,omitempty"`
 	GuestCaptchaEnabled bool  `json:"guestCaptchaEnabled,omitempty"`

@@ -142,7 +142,7 @@ describe('SQL view: click a table to start a query', () => {
   test('choosing a table puts a SELECT for it in the editor', async () => {
     open(database(), '?service=database&tab=data&view=sql');
     await userEvent.selectOptions(await screen.findByLabelText('Start a query from a table'), 'orders');
-    await userEvent.click(screen.getByRole('button', { name: /^Run/ }));
+    await userEvent.click(screen.getByTestId('run-query-btn'));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/schema/p1/query', { query: 'SELECT * FROM "orders" LIMIT 100;' }));
   });
 });
