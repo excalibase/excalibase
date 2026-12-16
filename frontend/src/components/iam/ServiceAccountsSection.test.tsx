@@ -2,6 +2,7 @@ import { describe, test, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter } from 'react-router-dom';
 import { ServiceAccountsSection } from './ServiceAccountsSection';
 import { api } from '../../api/client';
 
@@ -28,7 +29,7 @@ function mockReads() {
 function renderSection() {
   return render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })}>
-      <ServiceAccountsSection orgId="o1" />
+      <MemoryRouter><ServiceAccountsSection orgId="o1" /></MemoryRouter>
     </QueryClientProvider>,
   );
 }
@@ -38,7 +39,6 @@ const rowOf = async (name: string) => (await screen.findByText(name)).closest('[
 describe('ServiceAccountsSection', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
     mockReads();
   });
 
@@ -53,6 +53,7 @@ describe('ServiceAccountsSection', () => {
     vi.mocked(api.post).mockResolvedValue({ data: accounts[0] } as never);
     renderSection();
     await screen.findByText('ci');
+    await u.click(screen.getByRole('button', { name: 'New service account' }));
     await u.type(screen.getByLabelText('Account name'), 'deployer');
     await u.click(screen.getByRole('button', { name: 'Create account' }));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith(BASE, { name: 'deployer' }));
@@ -63,6 +64,7 @@ describe('ServiceAccountsSection', () => {
     vi.mocked(api.post).mockRejectedValue({ response: { status: 409, data: { error: 'a service account with that name exists' } } });
     renderSection();
     await screen.findByText('ci');
+    await u.click(screen.getByRole('button', { name: 'New service account' }));
     await u.type(screen.getByLabelText('Account name'), 'ci');
     await u.click(screen.getByRole('button', { name: 'Create account' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('a service account with that name exists');
@@ -83,10 +85,11 @@ describe('ServiceAccountsSection', () => {
     vi.mocked(api.delete).mockResolvedValue({ data: null } as never);
     renderSection();
     const row = await rowOf('ci');
-    vi.mocked(window.confirm).mockReturnValueOnce(false);
     await u.click(within(row).getByRole('button', { name: 'Delete ci' }));
+    await u.click(screen.getByTestId('modal-cancel'));
     expect(api.delete).not.toHaveBeenCalled();
     await u.click(within(row).getByRole('button', { name: 'Delete ci' }));
+    await u.click(screen.getByTestId('modal-confirm'));
     await waitFor(() => expect(api.delete).toHaveBeenCalledWith(`${BASE}sa1`));
   });
 
@@ -98,6 +101,7 @@ describe('ServiceAccountsSection', () => {
     renderSection();
     const row = await rowOf('ci');
     await u.click(within(row).getByRole('button', { name: 'Delete ci' }));
+    await u.click(screen.getByTestId('modal-confirm'));
     expect(await screen.findByRole('alert')).toHaveTextContent('for an Owner');
     await u.click(within(row).getByRole('button', { name: 'Disable ci' }));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith(`${BASE}sa1/disable`));

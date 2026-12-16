@@ -1,0 +1,121 @@
+import { Fragment, useState } from 'react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { removeOrgMember, updateOrgMemberRole, type OrgAction, type OrgMember } from '../../api/orgs';
+import { serverErrorMessage } from '../../utils/serverError';
+import { ConfirmModal } from '../../components/ui/ConfirmModal';
+import { SkeletonTable } from '../../components/ui/Skeleton';
+import { Alert } from '../../components/ui/v2/PageParts';
+import { ErrorState } from '../../components/ui/v2/ErrorState';
+import { MemberPolicies } from '../../components/iam/MemberPolicies';
+import { InviteForm } from './InviteForm';
+import { MemberPolicyChips } from './MemberPolicyChips';
+import { PendingInvites } from './PendingInvites';
+import { membersKey, useOrgInvites, useOrgMembers } from './useOrgMembers';
+
+interface Props {
+  readonly orgId: string;
+  readonly currentUserId: string | undefined;
+  readonly can: (action: OrgAction) => boolean;
+  // The caller may read and attach policies (iam on, Admin or Owner).
+  readonly showAccess: boolean;
+}
+
+const TH = 'px-3 py-2.5 font-medium';
+
+// Users of the Access (IAM) board: people, their roles and policies, the invite form and the pending invites.
+export function UsersSection({ orgId, currentUserId, can, showAccess }: Props) {
+  const client = useQueryClient();
+  const members = useOrgMembers(orgId);
+  const invites = useOrgInvites(orgId);
+  const [policiesOf, setPoliciesOf] = useState<string | null>(null);
+  const [removing, setRemoving] = useState<OrgMember | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const change = useMutation({
+    mutationFn: (action: () => Promise<void>) => action(),
+    onSuccess: () => client.invalidateQueries({ queryKey: membersKey(orgId) }),
+  });
+  const attempt = async (action: () => Promise<void>, fallback: string) => {
+    setError(null);
+    try {
+      await change.mutateAsync(action);
+    } catch (err) {
+      setError(serverErrorMessage(err, fallback));
+    }
+  };
+  const confirmRemove = async () => {
+    if (!removing) return;
+    const target = removing;
+    setRemoving(null);
+    await attempt(() => removeOrgMember(orgId, target.userId), 'The member was not removed');
+  };
+
+  const canRole = can('iam:UpdateMember');
+  const canRemove = can('iam:RemoveMember');
+  const columns = 3 + (showAccess ? 1 : 0);
+
+  return (
+    <section aria-label="Users" className="flex flex-col gap-3.5">
+      <h2 className="text-[15px] font-semibold">Users</h2>
+      {error && <Alert testId="org-action-error">{error}</Alert>}
+      {members.isLoading && <SkeletonTable rows={3} cols={4} />}
+      {members.isError && <ErrorState title="Could not load the members" onRetry={() => { void members.refetch(); }}>{serverErrorMessage(members.error, 'Nothing was changed; try again in a moment.')}</ErrorState>}
+      {members.data && (
+        <div className="overflow-x-auto rounded-[10px] border border-border-primary">
+          <table className="w-full min-w-[44rem] border-collapse text-[13px]">
+            <thead>
+              <tr className="bg-surface-card text-left text-text-secondary">
+                <th className={TH}>User</th><th className={TH}>Role</th>
+                {showAccess && <th className={TH}>Attached policies</th>}
+                <th className={TH}><span className="sr-only">Actions</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              {members.data.map((m) => {
+                const editable = m.role !== 'owner' && m.userId !== currentUserId;
+                return (
+                  <Fragment key={m.userId}>
+                    <tr className="border-t border-border-primary align-top">
+                      <td className="px-3 py-2.5"><b>{m.username}</b>{m.userId === currentUserId && <span className="text-text-secondary"> (you)</span>}<div className="text-xs text-text-secondary">{m.email}</div></td>
+                      <td className="px-3 py-2.5">
+                        {canRole && editable ? (
+                          <select className="inp" aria-label={`Role for ${m.username}`} value={m.role} onChange={(e) => { const role = e.target.value; void attempt(() => updateOrgMemberRole(orgId, m.userId, role), 'The role was not changed'); }}>
+                            <option value="admin">Admin</option><option value="developer">Developer</option><option value="viewer">Viewer</option>
+                          </select>
+                        ) : <span className="rounded-full border border-border-secondary px-2 py-0.5 text-xs text-text-secondary">{m.role}</span>}
+                      </td>
+                      {showAccess && <td className="px-3 py-2.5"><MemberPolicyChips orgId={orgId} userId={m.userId} /></td>}
+                      <td className="whitespace-nowrap px-3 py-2.5 text-right">
+                        {showAccess && (
+                          <button type="button" className="btn !min-h-8 !px-2.5 !py-1" aria-expanded={policiesOf === m.userId} aria-label={`Edit policies for ${m.username}`}
+                            onClick={() => setPoliciesOf(policiesOf === m.userId ? null : m.userId)}>Edit policies</button>
+                        )}
+                        {canRemove && editable && (
+                          <button type="button" className="btn ml-2 !min-h-8 !border-bad-border !px-2.5 !py-1 !text-bad-text" aria-label={`Remove ${m.username}`} onClick={() => setRemoving(m)}>Remove</button>
+                        )}
+                      </td>
+                    </tr>
+                    {showAccess && policiesOf === m.userId && (
+                      <tr className="border-t border-border-primary bg-bg-secondary"><td colSpan={columns + 0}><MemberPolicies orgId={orgId} userId={m.userId} /></td></tr>
+                    )}
+                  </Fragment>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {can('iam:InviteMember') && <InviteForm orgId={orgId} />}
+      <PendingInvites invites={invites.data ?? []} />
+      <ConfirmModal
+        open={removing !== null}
+        onClose={() => setRemoving(null)}
+        onConfirm={() => { void confirmRemove(); }}
+        title="Remove member"
+        message={`Remove ${removing?.username ?? ''} from the organization? They lose access to its projects at once.`}
+        confirmLabel="Remove"
+        destructive
+      />
+    </section>
+  );
+}

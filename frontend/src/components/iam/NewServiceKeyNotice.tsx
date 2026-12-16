@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, Copy } from 'lucide-react';
-import { Button } from '../Button';
 import type { CreatedServiceAccountKey } from '../../api/iam';
 
 // The only place a service account key's secret is ever on screen. It lives in this component's props and nowhere
@@ -21,7 +20,7 @@ export function NewServiceKeyNotice({ created, onDone }: Readonly<{ created: Cre
 
   return (
     <section ref={region} tabIndex={-1} aria-label="New service account key" data-testid="new-service-key"
-      className="space-y-3 p-4 rounded-lg border border-yellow-500/40 bg-yellow-500/10 focus:outline-none">
+      className="space-y-3 p-4 rounded-lg border border-ok-border bg-ok-surface focus:outline-none">
       <p role="alert" className="text-sm text-text-primary">
         Copy the secret for key <strong>{created.keyId}</strong> now. It will not be shown again, and it cannot be looked up later. If it is lost, revoke the key and make a new one.
       </p>
@@ -33,9 +32,9 @@ export function NewServiceKeyNotice({ created, onDone }: Readonly<{ created: Cre
       </div>
       <output className="block text-xs text-text-secondary empty:hidden">
         {copy === 'copied' && 'Secret copied to the clipboard.'}
-        {copy === 'failed' && <span className="text-red-400">The browser refused the clipboard; select the text and copy it by hand.</span>}
+        {copy === 'failed' && <span className="text-bad-text">The browser refused the clipboard; select the text and copy it by hand.</span>}
       </output>
-      <Button type="button" onClick={onDone}>I have saved it</Button>
+      <button type="button" className="pri" onClick={onDone}>I have saved it</button>
     </section>
   );
 }
