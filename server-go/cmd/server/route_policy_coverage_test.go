@@ -547,6 +547,8 @@ func TestEveryMountedRouteHasAPolicyRow(t *testing.T) {
 func concreteRequestPath(pattern string) string {
 	path := strings.ReplaceAll(pattern, "{"+routepolicy.ParamProject+"}", matrixProjectA)
 	path = strings.ReplaceAll(path, "{"+routepolicy.ParamOrg+"}", matrixOrgA)
+	// The bootstrap token manages named service principals only, so the row that lists one is driven with a name it holds.
+	path = strings.ReplaceAll(path, "/api/admin/service-accounts/{name}/", "/api/admin/service-accounts/svc-auth/")
 	path = strings.ReplaceAll(path, "*", "x")
 	for strings.Contains(path, "{") {
 		start, end := strings.Index(path, "{"), strings.Index(path, "}")
