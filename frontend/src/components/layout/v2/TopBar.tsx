@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Link } from 'react-router-dom';
+import { GuardedLink } from '../../services/v2/GuardedLink';
+import { mayLeave } from '../../../stores/held-secret';
 import { ChevronDown, CircleHelp, LifeBuoy, LogOut, Moon, Search, Sun, KeyRound, UserRound } from 'lucide-react';
 import { DOCS_URL } from './navV2';
 import { useAuthStore } from '../../../stores/auth-store';
@@ -28,10 +29,10 @@ export function usePopup() {
 export function TopBar({ left, onSearch }: { readonly left?: ReactNode; readonly onSearch?: () => void }) {
   return (
     <header className="flex flex-wrap items-center gap-3 px-4 py-2 bg-surface-card border-b border-border-primary flex-shrink-0">
-      <Link to="/" className="flex items-center gap-2 font-bold text-text-primary" aria-label="Excalibase home">
+      <GuardedLink to="/" className="flex items-center gap-2 font-bold text-text-primary" aria-label="Excalibase home">
         <img src="/logo-icon.png" alt="" className="w-6 h-6 object-contain" />
         <span>Excalibase</span>
-      </Link>
+      </GuardedLink>
       {left}
       {onSearch ? <button type="button" onClick={onSearch} aria-label="Search"
         className="flex min-w-0 flex-1 basis-64 max-w-xl items-center gap-2 rounded-lg border border-border-primary bg-bg-secondary px-3 min-h-9 text-left text-sm text-text-tertiary hover:bg-surface-hover">
@@ -64,13 +65,13 @@ function AccountMenu({ customerPages }: { readonly customerPages: boolean }) {
       {open && (
         <div role="menu" className="absolute right-0 top-full z-30 mt-1 w-56 rounded-xl border border-border-primary bg-surface-card p-1 shadow-lg">
           {user?.email && <p className="px-3 py-2 text-xs text-text-tertiary truncate">{user.email}</p>}
-          {customerPages && <Link role="menuitem" to="/account" onClick={() => setOpen(false)} className={item}><UserRound className="w-4 h-4" /> Account</Link>}
-          {customerPages && <Link role="menuitem" to="/account/tokens" onClick={() => setOpen(false)} className={item}><KeyRound className="w-4 h-4" /> Access keys</Link>}
+          {customerPages && <GuardedLink role="menuitem" to="/account" onClick={() => setOpen(false)} className={item}><UserRound className="w-4 h-4" /> Account</GuardedLink>}
+          {customerPages && <GuardedLink role="menuitem" to="/account/tokens" onClick={() => setOpen(false)} className={item}><KeyRound className="w-4 h-4" /> Access keys</GuardedLink>}
           {supportEmail && <a role="menuitem" href={`mailto:${supportEmail}`} className={item}><LifeBuoy className="w-4 h-4" /> Contact support</a>}
           <button role="menuitem" type="button" onClick={toggle} className={item}>
             {dark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />} {dark ? 'Light theme' : 'Dark theme'}
           </button>
-          <button role="menuitem" type="button" onClick={() => { void logout(); }} className={item}><LogOut className="w-4 h-4" /> Sign out</button>
+          <button role="menuitem" type="button" onClick={() => { if (mayLeave()) void logout(); }} className={item}><LogOut className="w-4 h-4" /> Sign out</button>
         </div>
       )}
     </div>

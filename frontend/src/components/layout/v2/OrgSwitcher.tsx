@@ -1,4 +1,4 @@
-import { Link } from 'react-router-dom';
+import { GuardedLink as Link } from '../../services/v2/GuardedLink';
 import { Check, ChevronDown, Plus } from 'lucide-react';
 import { useCurrentOrg, planLabel } from '../../../hooks/useMemberOrgs';
 import { useOrgSelection } from '../../../stores/org-selection';

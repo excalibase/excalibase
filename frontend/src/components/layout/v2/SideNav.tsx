@@ -1,6 +1,7 @@
 import { NavLink, useLocation } from 'react-router-dom';
 import { ExternalLink } from 'lucide-react';
 import { cn } from '../../../utils/cn';
+import { mayLeave } from '../../../stores/held-secret';
 import { useAuthStore } from '../../../stores/auth-store';
 import { useCurrentOrg } from '../../../hooks/useMemberOrgs';
 import { useAdminRouteRule, useFeatureEnabled } from '../../../hooks/useDeploymentMode';
@@ -21,7 +22,7 @@ export function Item({ item }: { readonly item: ShellNavItem }) {
   // Two org pages share one path and differ by their tab, so they match on the whole address.
   const tabbed = item.to.includes('?');
   return (
-    <NavLink to={item.to} end={item.to === '/'}
+    <NavLink to={item.to} end={item.to === '/'} onClick={(event) => { if (!mayLeave()) event.preventDefault(); }}
       className={({ isActive }) => {
         const current = tabbed ? `${location.pathname}${location.search}` === item.to : isActive || (item.alsoOn !== undefined && location.pathname.startsWith(item.alsoOn));
         return cn(LINK, current ? 'bg-purple-500/10 text-purple-400' : 'text-text-secondary hover:bg-surface-hover hover:text-text-primary');
