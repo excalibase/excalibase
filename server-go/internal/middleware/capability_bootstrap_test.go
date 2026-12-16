@@ -140,3 +140,30 @@ func TestCapabilityGateRefusesDotSegments(t *testing.T) {
 		t.Error("trailing slash refused")
 	}
 }
+
+func TestTheVaultStatusReadNeedsItsOwnCapability(t *testing.T) {
+	got, ok := RequiredCapability(http.MethodGet, "/api/vault/status")
+	if !ok || got.String() != "vault:status" {
+		t.Fatalf("RequiredCapability(GET /api/vault/status) = %q,%v; want vault:status", got.String(), ok)
+	}
+	for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodDelete} {
+		if _, ok := RequiredCapability(method, "/api/vault/status"); ok {
+			t.Errorf("%s /api/vault/status must not be authorized by any capability", method)
+		}
+	}
+	serve := func(perms []string) int {
+		token := &domain.AccessToken{Name: "svc-bootstrap", Permissions: perms}
+		handler := CapabilityGate(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
+		req := httptest.NewRequest(http.MethodGet, "/api/vault/status", nil)
+		req = req.WithContext(auth.SetToken(req.Context(), token))
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	if code := serve(permsBootstrap); code != http.StatusForbidden {
+		t.Errorf("a bootstrap token without vault:status: %d, want 403", code)
+	}
+	if code := serve(append([]string{"vault:status"}, permsBootstrap...)); code != http.StatusOK {
+		t.Errorf("a bootstrap token with vault:status: %d, want 200", code)
+	}
+}

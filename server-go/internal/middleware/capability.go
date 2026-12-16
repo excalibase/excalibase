@@ -56,6 +56,7 @@ const (
 
 	vaultInitRoute       = "/api/vault/init"
 	vaultUnsealRoute     = "/api/vault/unseal"
+	vaultStatusRoute     = "/api/vault/status"
 	serviceAccountsRoute = "/api/admin/service-accounts"
 	tokensRoute          = "/api/auth/tokens"
 	triageQueueRoute     = "/api/admin/triage/queue"
@@ -95,6 +96,9 @@ func RequiredCapability(method, rawPath string) (auth.Capability, bool) {
 	}
 	if method != http.MethodGet && method != http.MethodHead {
 		return auth.Capability{}, false
+	}
+	if cleaned == vaultStatusRoute {
+		return auth.VaultStatusCapability(), true
 	}
 	if cleaned == sshEventsRoute && method == http.MethodGet {
 		return SSHBastionRecheckCapability(), true
