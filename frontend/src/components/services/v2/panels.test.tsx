@@ -304,10 +304,10 @@ describe('site panel', () => {
 });
 
 describe('storage panel', () => {
-  test('a bucket opens the storage view with no tabs', async () => {
-    renderPanel({ kind: 'storage', id: 'avatars' }, '');
+  test('a bucket opens on its Objects tab', async () => {
+    renderPanel({ kind: 'storage', id: 'avatars' }, 'objects');
     expect(await screen.findByRole('heading', { name: 'avatars' })).toBeInTheDocument();
-    expect(screen.queryByRole('tablist')).not.toBeInTheDocument();
+    expect(await screen.findByRole('tab', { name: 'Objects', selected: true })).toBeInTheDocument();
   });
 
   test('a database panel is not built for a project that has no database', () => {

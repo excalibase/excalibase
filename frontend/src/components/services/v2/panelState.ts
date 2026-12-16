@@ -38,7 +38,7 @@ const TABS: Readonly<Record<ServiceKind, readonly PanelTab[]>> = {
     tab('settings', 'Settings'),
   ],
   site: [tab('deploys', 'Deploys & access'), tab('settings', 'Settings')],
-  storage: [],
+  storage: [tab('objects', 'Objects'), tab('access', 'Access'), tab('settings', 'Settings')],
   functions: [tab('functions', 'Functions'), tab('logs', 'Logs'), tab('secrets', 'Secrets')],
 };
 

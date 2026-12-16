@@ -1,14 +1,10 @@
-import { lazy, Suspense } from 'react';
-import { Spinner } from '../../containers/ContainerBits';
 import type { DatabaseInstance } from '../../../types';
 import { AppPanel } from './AppPanel';
 import { DatabasePanel } from './DatabasePanel';
 import { FunctionsPanel } from './FunctionsPanel';
-import { PanelFrame } from './PanelFrame';
 import type { ServiceRef } from './panelState';
 import { SitePanel } from './SitePanel';
-
-const StorageV2 = lazy(() => import('../../storage/v2/StorageV2').then((m) => ({ default: m.StorageV2 })));
+import { StoragePanel } from './StoragePanel';
 
 interface ServicePanelProps {
   readonly projectId: string;
@@ -31,13 +27,7 @@ export function ServicePanel({ projectId, service, tab, database, onTab, onClose
     case 'site':
       return <SitePanel projectId={projectId} siteId={service.id ?? ''} tab={tab} onTab={onTab} onClose={onClose} />;
     case 'storage':
-      return (
-        <PanelFrame title={service.id ?? 'Storage'} subtitle="Storage bucket" onClose={onClose} idPrefix="storage">
-          <Suspense fallback={<Spinner />}>
-            <StorageV2 initialBucket={service.id} embedded />
-          </Suspense>
-        </PanelFrame>
-      );
+      return <StoragePanel projectId={projectId} bucketName={service.id ?? ''} tab={tab} onTab={onTab} onClose={onClose} />;
     case 'functions':
       return <FunctionsPanel projectId={projectId} tab={tab} onTab={onTab} onClose={onClose} />;
   }

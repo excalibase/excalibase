@@ -39,8 +39,8 @@ describe('tabsFor', () => {
   test('functions have three tabs', () => {
     expect(tabsFor('functions').map((t) => t.key)).toEqual(['functions', 'logs', 'secrets']);
   });
-  test('storage shows its own view with no tabs', () => {
-    expect(tabsFor('storage')).toEqual([]);
+  test('a bucket has three tabs', () => {
+    expect(tabsFor('storage').map((t) => t.key)).toEqual(['objects', 'access', 'settings']);
   });
 });
 
@@ -63,8 +63,8 @@ describe('parsePanelState', () => {
     expect(parsePanelState(params('service=database&tab=deploys')).tab).toBe('overview');
   });
 
-  test('a service without tabs carries none', () => {
-    expect(parsePanelState(params('service=storage:avatars&tab=data')).tab).toBe('');
+  test('a tab the bucket does not have opens Objects', () => {
+    expect(parsePanelState(params('service=storage:avatars&tab=data')).tab).toBe('objects');
     expect(parsePanelState(params('service=functions&tab=data')).tab).toBe('functions');
     expect(parsePanelState(params('service=functions&tab=secrets')).tab).toBe('secrets');
   });
