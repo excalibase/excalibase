@@ -107,7 +107,7 @@ func table(deps Deps) map[string][]Dependency {
 		// Its GitHub App settings are checked with the providers below.
 		"SITES_GIT_BUILDS_ENABLED": {
 			{Name: "Sites (SITES_ENABLED with its Cloudflare settings)", Wired: deps.SitesAvailable},
-			{Name: "site build runner (the cluster's build namespace and sandbox RuntimeClass, or a single host's engine with FEATURE_SINGLEHOSTBUILDS)", Wired: deps.SiteBuildRunner},
+			{Name: "site build runner (the cluster's build namespace and sandbox RuntimeClass, or a single host's engine)", Wired: deps.SiteBuildRunner},
 		},
 		// Changes how each app's route is rendered; needs nothing of this process.
 		"APP_WILDCARD_TLS": {},

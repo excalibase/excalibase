@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-
-	"github.com/excalibase/provisioning-poc/internal/features"
 )
 
 const accountTargetPrefix = "account:"
@@ -44,27 +42,27 @@ type accountPolicyArgs struct {
 
 func iamAccountTools() []entry {
 	return []entry{
-		dark(features.IAM, tool("list_service_accounts", "The organization's service accounts (machine identities). Needs Admin.", readTool,
+		tool("list_service_accounts", "The organization's service accounts (machine identities). Needs Admin.", readTool,
 			func(ctx context.Context, c *call, in orgArg) (any, error) {
 				return iamRead(ctx, c, in.OrgID, segAccounts)
-			})),
-		dark(features.IAM, tool("list_service_account_keys", "A service account's keys: ids, names, expiry, last use and status. Never a secret. Needs Admin.", readTool,
+			}),
+		tool("list_service_account_keys", "A service account's keys: ids, names, expiry, last use and status. Never a secret. Needs Admin.", readTool,
 			func(ctx context.Context, c *call, in accountArg) (any, error) {
 				return iamRead(ctx, c, in.OrgID, segAccounts, in.AccountID, segKeys)
-			})),
-		dark(features.IAM, tool("list_service_account_policies", "What a service account holds: policies and where each applies. Needs Admin.", readTool,
+			}),
+		tool("list_service_account_policies", "What a service account holds: policies and where each applies. Needs Admin.", readTool,
 			func(ctx context.Context, c *call, in accountArg) (any, error) {
 				return iamRead(ctx, c, in.OrgID, segAccounts, in.AccountID, segPolicies)
-			})),
-		dark(features.IAM, tool("create_service_account", "Create a service account with no access and no key."+changeNote, writeTool, createServiceAccount)),
-		dark(features.IAM, tool("delete_service_account", "Delete a service account and its keys. An account that holds more than the caller does is for an Owner."+changeNote, writeTool, deleteServiceAccount)),
-		dark(features.IAM, tool("disable_service_account", "Stop a service account's keys from working."+changeNote, writeTool, accountSwitch("disable_service_account", "disable"))),
-		dark(features.IAM, tool("enable_service_account", "Let a disabled service account's keys work again."+changeNote, writeTool, accountSwitch("enable_service_account", verbEnable))),
-		dark(features.IAM, tool("create_service_account_key", "Make a key for a service account. The answer carries the secret once; it is never shown again and is not kept in any log. "+
-			"The key acts as the account, so the caller must hold everything the account holds."+changeNote, writeTool, createServiceAccountKey)),
-		dark(features.IAM, tool("revoke_service_account_key", "Revoke one key of a service account at once."+changeNote, writeTool, revokeServiceAccountKey)),
-		dark(features.IAM, tool("attach_service_account_policy", "Give a service account a policy. A caller gives only what they hold, and owner-level power is for an Owner."+changeNote, writeTool, attachAccountPolicy)),
-		dark(features.IAM, tool("detach_service_account_policy", "Take a policy from a service account. Lifting a deny is for an Owner."+changeNote, writeTool, detachAccountPolicy)),
+			}),
+		tool("create_service_account", "Create a service account with no access and no key."+changeNote, writeTool, createServiceAccount),
+		tool("delete_service_account", "Delete a service account and its keys. An account that holds more than the caller does is for an Owner."+changeNote, writeTool, deleteServiceAccount),
+		tool("disable_service_account", "Stop a service account's keys from working."+changeNote, writeTool, accountSwitch("disable_service_account", "disable")),
+		tool("enable_service_account", "Let a disabled service account's keys work again."+changeNote, writeTool, accountSwitch("enable_service_account", verbEnable)),
+		tool("create_service_account_key", "Make a key for a service account. The answer carries the secret once; it is never shown again and is not kept in any log. "+
+			"The key acts as the account, so the caller must hold everything the account holds."+changeNote, writeTool, createServiceAccountKey),
+		tool("revoke_service_account_key", "Revoke one key of a service account at once."+changeNote, writeTool, revokeServiceAccountKey),
+		tool("attach_service_account_policy", "Give a service account a policy. A caller gives only what they hold, and owner-level power is for an Owner."+changeNote, writeTool, attachAccountPolicy),
+		tool("detach_service_account_policy", "Take a policy from a service account. Lifting a deny is for an Owner."+changeNote, writeTool, detachAccountPolicy),
 	}
 }
 

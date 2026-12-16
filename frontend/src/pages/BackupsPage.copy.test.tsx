@@ -22,11 +22,6 @@ vi.mock('../hooks/useProvisioning', () => ({
 }));
 
 describe('BackupsPage copy tab', () => {
-  test('is hidden while the feature is off', () => {
-    dbcopy = false;
-    render(<BackupsPage />);
-    expect(screen.queryByRole('button', { name: /^Copy$/i })).not.toBeInTheDocument();
-  });
 
   test('opens the copy form while the feature is on', () => {
     dbcopy = true;

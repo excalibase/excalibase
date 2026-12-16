@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
-	"github.com/excalibase/provisioning-poc/internal/features"
+
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 )
 
@@ -20,9 +20,7 @@ import (
 // abort, a pause and the health sweep all still end it. It is refused unless deployID is the live canary and the
 // app is still at expectedVersion. Asking again while it runs changes nothing.
 func (s *AppDeployService) PromoteCanary(ctx context.Context, projectID, appID, deployID string, expectedVersion int) (*apphost.Deploy, error) {
-	if !features.Enabled(ctx, s.flags, features.AppCanary) {
-		return nil, ErrCanaryOff
-	}
+
 	if err := s.checkStart(ctx, projectID); err != nil {
 		return nil, err
 	}

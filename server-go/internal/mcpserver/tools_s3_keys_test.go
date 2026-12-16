@@ -1,17 +1,14 @@
 package mcpserver
 
 import (
-	"slices"
 	"strings"
 	"testing"
-
-	"github.com/excalibase/provisioning-poc/internal/features"
 )
 
 // s3On is the settings with the S3 flag on, for tests that call the tools.
 func s3On() Settings {
 	settings := testSettings
-	settings.Features = features.NewStatic(features.S3)
+	settings.Offered = func(string) bool { return true }
 	return settings
 }
 
@@ -36,14 +33,5 @@ func TestListS3KeysNeverCarriesASecret(t *testing.T) {
 	res := callTool(t, cs, "list_s3_keys", map[string]any{"project_id": testProjectA})
 	if res.IsError || strings.Contains(resultText(res), "leaked") || !strings.Contains(resultText(res), "EXS3AAAAAAAAAAAAAAAA") {
 		t.Fatalf("list = %s", resultText(res))
-	}
-}
-
-func TestS3KeyToolsAreNotListedWhileTheFlagIsOff(t *testing.T) {
-	listed := listedTools(t, testSettings)
-	for _, name := range []string{"list_s3_keys", "revoke_s3_key"} {
-		if slices.Contains(listed, name) {
-			t.Errorf("%s is announced with FEATURE_S3 off", name)
-		}
 	}
 }

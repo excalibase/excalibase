@@ -81,9 +81,6 @@ func (s *AppTemplateService) List(ctx context.Context, projectID string, mayChan
 	templates := s.catalog.List()
 	views := make([]TemplateView, 0, len(templates))
 	for _, tpl := range templates {
-		if !s.visible(ctx, tpl) {
-			continue
-		}
 		check, err := s.assess(ctx, projectID, tpl, mayChangeNetwork)
 		if err != nil {
 			return nil, err

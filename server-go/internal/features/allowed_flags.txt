@@ -1,0 +1,13 @@
+# The only feature flags the platform may have. One per line: <name> | <reason>.
+# The owner ruled (2026-11-27, again 2026-12-09): a flag is for (a) money or pricing, (b) a thing hidden from
+# specific clients, (c) risky infrastructure that needs an off switch. Everything else ships on.
+# A feature that needs settings is not a flag: the settings decide (on when set, not offered when absent, one log line says which).
+# The guard tests in guard_test.go fail on a flag in features.go, or a FEATURE_ variable in a chart, compose file or Go source, that is not listed here.
+credits | money: the credit ledger, sign-up credit and statement; owner-held
+creditburn | money: usage metering draws the credit; owner-held
+freelimits | money: bandwidth cap and WebSocket ban on the free plan; owner-held
+planbudget | money: the plan's CPU/RAM/disk budget; owner-held
+limitedtrial | customer-stopping: new accounts limited until verified; owner-held
+suspensionemails | customer-stopping: mail sent when an admin suspends an account; owner-held
+sshbastion | needs a public port, so an operator must be able to leave it off
+studio_v2 | hidden from specific clients: the v1 Studio layout still ships beside v2 (119 files choose between them); delete the flag with v1

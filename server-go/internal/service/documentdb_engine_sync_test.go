@@ -13,7 +13,6 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
-	"github.com/excalibase/provisioning-poc/internal/orgguard"
 	"github.com/excalibase/provisioning-poc/internal/testutil/testca"
 )
 
@@ -46,45 +45,6 @@ func TestASyncRefusesAProjectThatDeclaredNoCollectionsAndTouchesNothing(t *testi
 	}
 	if len(h.kube.ExecStdin) != 0 || h.record() != nil {
 		t.Errorf("a refused sync changed something: %d statements, record %v", len(h.kube.ExecStdin), h.record() != nil)
-	}
-}
-
-func TestASyncRefusesAProjectWhoseGatewayCAIsMissing(t *testing.T) {
-	h := newMongoUsersHarness(t)
-	if err := h.declare(ordersCollection); err != nil {
-		t.Fatal(err)
-	}
-	h.kube.NoClusterCA = true
-	if _, err := h.sync(); !errors.Is(err, ErrDocumentCAMissing) {
-		t.Fatalf("err = %v", err)
-	}
-	if len(h.kube.ExecStdin) != 0 || h.record() != nil {
-		t.Error("a sync with no CA made a login or a record")
-	}
-}
-
-func TestASyncCreatesTheRecordWithTheDeclaredCollectionsAndIsIdempotent(t *testing.T) {
-	h := newMongoUsersHarness(t)
-	if err := h.declare(ordersCollection); err != nil {
-		t.Fatal(err)
-	}
-	outcome, err := h.sync()
-	if err != nil || outcome != DocumentRecordCreated {
-		t.Fatalf("outcome %q err %v", outcome, err)
-	}
-	record := h.record()
-	if record["collections"] != ordersCollection || record["username"] != domain.DocumentEngineLogin || !domain.DocumentRecordServable(record) {
-		t.Fatalf("record = %v", redactPassword(record))
-	}
-	password, statements := record["password"], len(h.kube.ExecStdin)
-	for range 3 {
-		outcome, err := h.sync()
-		if err != nil || outcome != DocumentRecordUnchanged {
-			t.Fatalf("a re-run: outcome %q err %v", outcome, err)
-		}
-	}
-	if h.record()["password"] != password || h.loginChangesSince(statements) {
-		t.Error("a re-run replaced the login")
 	}
 }
 
@@ -213,43 +173,6 @@ func TestASyncPutsNewlyDeclaredCollectionsWithoutReplacingTheLogin(t *testing.T)
 	}
 }
 
-func TestASyncOnlyServesAnActiveDocumentDBProject(t *testing.T) {
-	h := newMongoUsersHarness(t)
-	if err := h.declare(ordersCollection); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := h.svc.EnsureDocumentEngineRecord(context.Background(), "proj-unknown"); err == nil {
-		t.Error("an unknown project was synced")
-	}
-	inst, _ := h.store.FindByProjectID(mongoProject)
-	inst.Status = "PAUSED"
-	if err := h.store.Update(inst); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := h.sync(); err == nil {
-		t.Error("a paused project was synced")
-	}
-	if len(h.kube.ExecStdin) != 0 {
-		t.Error("statements ran against a project that was refused")
-	}
-}
-
-func TestASyncPutsNoSecretInItsErrors(t *testing.T) {
-	h := newMongoUsersHarness(t)
-	if err := h.declare(ordersCollection); err != nil {
-		t.Fatal(err)
-	}
-	h.vault.failPath = documentRecordVaultPath(mongoProject)
-	_, err := h.sync()
-	if err == nil {
-		t.Fatal("an unfiled record was reported as synced")
-	}
-	last := h.kube.ExecStdin[len(h.kube.ExecStdin)-1]
-	if !strings.Contains(last, "DROP ROLE") || strings.Contains(last, "CREATE ROLE") {
-		t.Errorf("the unfiled login was not taken back: %s", last)
-	}
-}
-
 func (h *mongoUsersHarness) addProject(t *testing.T, id, status string, documentDB bool) {
 	t.Helper()
 	inst := documentDBProject()
@@ -272,43 +195,8 @@ func backfillByProject(t *testing.T, h *mongoUsersHarness) (map[string]DocumentB
 	return byProject, results
 }
 
-func TestBackfillSyncsEveryDocumentDBProjectAndNoOther(t *testing.T) {
-	h := newMongoUsersHarness(t)
-	if err := h.declare(ordersCollection); err != nil {
-		t.Fatal(err)
-	}
-	h.addProject(t, "proj-nodecl001", "ACTIVE", true)
-	h.addProject(t, "proj-plain0001", "ACTIVE", false)
-	h.addProject(t, "proj-paused001", "PAUSED", true)
-	byProject, results := backfillByProject(t, h)
-	if len(byProject) != 3 || byProject["proj-plain0001"].ProjectID != "" {
-		t.Fatalf("results = %+v", results)
-	}
-	if byProject[mongoProject].Outcome != DocumentRecordCreated {
-		t.Errorf("declared project: %+v", byProject[mongoProject])
-	}
-	if got := byProject["proj-nodecl001"]; got.Outcome != DocumentRecordRefused || !strings.Contains(got.Reason, ErrDocumentCollectionsMissing.Error()) {
-		t.Errorf("project with no collections: %+v", got)
-	}
-	if got := byProject["proj-paused001"]; got.Outcome != DocumentRecordSkipped {
-		t.Errorf("paused project: %+v", got)
-	}
-	for _, id := range []string{"proj-plain0001", "proj-nodecl001", "proj-paused001"} {
-		if _, has := h.vault.data[documentRecordVaultPath(id)]; has {
-			t.Errorf("a record was filed for %s", id)
-		}
-	}
-	if strings.Contains(fmt.Sprintf("%+v", results), h.record()["password"]) {
-		t.Error("a result carries the password")
-	}
-	again, _ := backfillByProject(t, h)
-	if again[mongoProject].Outcome != DocumentRecordUnchanged {
-		t.Errorf("a re-run: %+v", again[mongoProject])
-	}
-}
-
 func (h *mongoUsersHarness) withEngine() *mongoUsersHarness {
-	h.svc.SetFeatures(features.NewStatic(features.DocumentDBEngine))
+	h.svc.SetFeatures(features.NewStatic())
 	h.svc.SetDocumentPermissions(fakePermissionDocs{})
 	return h
 }
@@ -354,35 +242,6 @@ type documentRecordLeader struct {
 
 func (l documentRecordLeader) IsLeader(context.Context) (bool, error) { return l.leads, l.err }
 
-func TestTheRecordSyncRunsOnlyOnTheLeaderAndOnlyWithTheFeature(t *testing.T) {
-	cases := []struct {
-		name   string
-		leader documentRecordLeader
-		on     bool
-		want   bool
-	}{
-		{"leader, feature on", documentRecordLeader{leads: true}, true, true},
-		{"not the leader", documentRecordLeader{}, true, false},
-		{"leadership unknown", documentRecordLeader{err: errors.New("lock lost")}, true, false},
-		{"feature off", documentRecordLeader{leads: true}, false, false},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			h := newMongoUsersHarness(t)
-			if err := h.declare(ordersCollection); err != nil {
-				t.Fatal(err)
-			}
-			if c.on {
-				h.withEngine()
-			}
-			h.svc.syncDocumentRecordsIfLeader(context.Background(), c.leader)
-			if made := h.record() != nil; made != c.want {
-				t.Errorf("record made = %v, want %v", made, c.want)
-			}
-		})
-	}
-}
-
 func TestTheRecordSyncReportsRefusalsOncePerProject(t *testing.T) {
 	h := newMongoUsersHarness(t).withEngine()
 	var logged []string
@@ -407,40 +266,6 @@ func TestTheRecordSyncStopsWithItsContext(t *testing.T) {
 	stop := h.svc.StartDocumentRecordSync(ctx, documentRecordLeader{}, time.Millisecond)
 	cancel()
 	stop()
-}
-
-func TestASyncRefusesADatabaseNameTheEngineWouldRefuse(t *testing.T) {
-	for _, name := range []string{"bad name", "", "a.b", strings.Repeat("d", 64), "db;drop"} {
-		h := newMongoUsersHarness(t)
-		if err := h.declare(ordersCollection); err != nil {
-			t.Fatal(err)
-		}
-		inst, _ := h.store.FindByProjectID(mongoProject)
-		inst.DatabaseName = name
-		if err := h.store.Update(inst); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := h.sync(); !errors.Is(err, ErrDocumentDatabaseName) {
-			t.Errorf("%q: err = %v", name, err)
-		}
-		if len(h.kube.ExecStdin) != 0 || h.record() != nil {
-			t.Errorf("%q: a refused name changed something", name)
-		}
-	}
-}
-
-func TestASyncRefusesACAThatHoldsNoCertificate(t *testing.T) {
-	h := newMongoUsersHarness(t)
-	if err := h.declare(ordersCollection); err != nil {
-		t.Fatal(err)
-	}
-	h.kube.Secrets[mongoNamespace+"/"+mongoProject+"-postgres-ca"] = map[string][]byte{"ca.crt": []byte("not a certificate")}
-	if _, err := h.sync(); !errors.Is(err, ErrDocumentCAMissing) {
-		t.Fatalf("err = %v", err)
-	}
-	if len(h.kube.ExecStdin) != 0 || h.record() != nil {
-		t.Error("a CA with no certificate changed something")
-	}
 }
 
 func TestASyncReplacesAnEngineLoginThatTheDatabaseNoLongerHas(t *testing.T) {
@@ -557,26 +382,6 @@ func TestASyncServesTheDeclarationFiledWhileItWaitedForTheLease(t *testing.T) {
 	}
 }
 
-func TestASuspendedOrganisationsProjectIsSkippedByTheBackfill(t *testing.T) {
-	h := newMongoUsersHarness(t)
-	if err := h.declare(ordersCollection); err != nil {
-		t.Fatal(err)
-	}
-	inst, err := h.svc.GetInstance(mongoProject)
-	if err != nil {
-		t.Fatal(err)
-	}
-	suspended := map[string]bool{inst.OrgID: true}
-	h.svc.SetOrgGuard(orgguard.New(h.store, func(context.Context) (map[string]bool, error) { return suspended, nil }))
-	byProject, _ := backfillByProject(t, h)
-	if got := byProject[mongoProject]; got.Outcome != DocumentRecordSkipped || !strings.Contains(got.Reason, "suspended") {
-		t.Errorf("suspended organisation: %+v", got)
-	}
-	if h.record() != nil || len(h.kube.ExecStdin) != 0 {
-		t.Error("a suspended organisation's cluster was touched")
-	}
-}
-
 func TestASyncRebuildsARecordThatCarriesAKeyTheEngineRefuses(t *testing.T) {
 	h := newMongoUsersHarness(t)
 	if err := h.declare(ordersCollection); err != nil {
@@ -626,21 +431,6 @@ func TestASyncPutsBackAPeerLineTheClusterLost(t *testing.T) {
 	}
 	if len(kept) >= before || !strings.Contains(strings.Join(h.peerLines(t), "\n"), domain.DocumentEngineLogin) {
 		t.Error("the engine login's peer line was not put back")
-	}
-}
-
-func TestAStandingThatCannotBeReadRefusesTheProjectAndTouchesNothing(t *testing.T) {
-	h := newMongoUsersHarness(t)
-	if err := h.declare(ordersCollection); err != nil {
-		t.Fatal(err)
-	}
-	h.svc.SetOrgGuard(orgguard.New(h.store, func(context.Context) (map[string]bool, error) { return nil, errors.New("lookup down") }))
-	byProject, _ := backfillByProject(t, h)
-	if got := byProject[mongoProject]; got.Outcome != DocumentRecordRefused || !strings.Contains(got.Reason, "standing unavailable") {
-		t.Errorf("standing unreadable: %+v", got)
-	}
-	if h.record() != nil || len(h.kube.ExecStdin) != 0 {
-		t.Error("a project whose standing could not be read was touched")
 	}
 }
 

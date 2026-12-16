@@ -18,7 +18,7 @@ const (
 
 // Options say what the caller can act on, so advice never offers what is switched off.
 type Options struct {
-	// OfferBackfill adds the batched backfill's request to a bulk UPDATE: FEATURE_BACKFILL is on.
+	// OfferBackfill adds the batched backfill's request to a bulk UPDATE.
 	OfferBackfill bool
 }
 

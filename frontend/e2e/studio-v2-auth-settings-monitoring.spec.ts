@@ -65,7 +65,7 @@ for (const [name, size] of [['desktop', { width: 1280, height: 800 }], ['phone',
       const site = page.getByRole('textbox', { name: 'Site URL' });
       await expect(site).toHaveValue('https://app.example.com');
       await site.fill('https://new.example.com');
-      await page.getByRole('button', { name: 'Save' }).click();
+      await page.getByRole('button', { name: 'Save', exact: true }).click();
       await expect(page.getByTestId('auth-settings-saved')).toBeVisible();
       expect(world.calls[0]).toContain('"siteUrl":"https://new.example.com"');
     });

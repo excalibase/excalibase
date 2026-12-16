@@ -63,7 +63,7 @@ func (replicaFlowTiers) UpsertTierConfig(context.Context, domain.TierType, confi
 func TestLiveReadReplicaFlow(t *testing.T) {
 	lab := startFailureLab(t)
 	lab.svc.SetTierStore(replicaFlowTiers{})
-	lab.svc.SetFeatures(features.NewStatic(features.DBReadRole, features.ReadReplicas))
+	lab.svc.SetFeatures(features.NewStatic())
 	lab.svc.SetCredentialVerifier(podPsqlVerifier{client: lab.doc.client})
 	lab.svc.UseKubernetesReplicaBuilder()
 

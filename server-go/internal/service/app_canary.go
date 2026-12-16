@@ -51,9 +51,7 @@ func (s *AppDeployService) whyNotCanary(ctx context.Context, cfg apphost.DeployC
 	if cfg.DeployStrategy != apphost.StrategyCanary {
 		return ""
 	}
-	if !features.Enabled(ctx, s.flags, features.AppCanary) {
-		return apphost.UnavailableFlagOff
-	}
+
 	if features.Enabled(ctx, s.flags, features.CreditBurn) && !s.surgeOn(ctx) {
 		// Asked on every deploy, not only when the flags are read: no canary whose copies cannot be billed.
 		return apphost.UnavailableCanaryUnbilled

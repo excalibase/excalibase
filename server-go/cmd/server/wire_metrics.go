@@ -39,9 +39,6 @@ const (
 func wireMetricsHistory(cfg config.AppConfig, sqlStore storage.PlatformStore, k8sClient k8s.KubeClient, metrics *service.MetricsService, alerts *service.AlertingService, requests *service.RequestMetricsService, mail email.Sender) (stop func()) {
 	table, ok := sqlStore.(metricsTable)
 	if !ok {
-		if err := measurementBuiltError(netMeterOn(cfg), behaviourReviewOn(cfg), false, false, false); err != nil {
-			log.Fatal(err)
-		}
 		return func() {
 			// no sampler was started, so there is nothing to stop
 		}
@@ -74,9 +71,6 @@ func wireMetricsHistory(cfg config.AppConfig, sqlStore storage.PlatformStore, k8
 	if detector != nil {
 		checks = append(checks, detector)
 	}
-	if err := measurementBuiltError(netMeterOn(cfg), behaviourReviewOn(cfg), meter != nil, detector != nil, true); err != nil {
-		log.Fatal(err)
-	}
 	if len(checks) > 0 {
 		metrics.SetClusterSampler(checks)
 	}
@@ -92,10 +86,9 @@ func wireMetricsHistory(cfg config.AppConfig, sqlStore storage.PlatformStore, k8
 	}
 }
 
-// metricsLoopRuns is a single host, where host monitoring and the request charts run, or Kubernetes (EXC-673),
-// or a measurement that needs the loop.
+// metricsLoopRuns is a single host, where host monitoring and the request charts run, or Kubernetes (EXC-673).
 func metricsLoopRuns(cfg config.AppConfig, k8sClient k8s.KubeClient) bool {
-	return cfg.HostMetricsAvailable() || k8sClient != nil || netMeterOn(cfg) || behaviourReviewOn(cfg)
+	return cfg.HostMetricsAvailable() || k8sClient != nil
 }
 
 // newRequestMetricsService reads the request_metrics table and scrapes the

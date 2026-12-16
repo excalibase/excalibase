@@ -1,6 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from './client';
-import { useFeatureEnabled } from '../hooks/useDeploymentMode';
 
 // What the held-backups routes answer (EXC-944): a deleted project's service backups, kept before the purge.
 export interface HeldBackup {
@@ -28,16 +27,15 @@ export interface HeldBackups {
 
 export const heldBackupsKey = (orgId: string | undefined) => ['held-backups', orgId] as const;
 
-// The org's held backups, read only while project containers are on. `data` is undefined while off, loading or failed.
+// The org's held backups. `data` is undefined while loading or failed.
 export function useHeldBackups(orgId: string | undefined) {
-  const feature = useFeatureEnabled('projectcontainers');
   const query = useQuery({
     queryKey: heldBackupsKey(orgId),
     queryFn: async () => (await api.get<HeldBackups>(`/orgs/${orgId}/retained-backups`)).data,
-    enabled: feature.enabled && Boolean(orgId),
+    enabled: Boolean(orgId),
     staleTime: 15_000,
   });
-  return { ...query, featureOn: feature.enabled };
+  return query;
 }
 
 // The new database a restore is loading; it is RESTORING until its data is in, then ACTIVE.

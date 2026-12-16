@@ -99,7 +99,7 @@ func serveConfigAt(cfg config.AppConfig, flags features.Flags, now func() time.T
 			SiteGitBuilds: cfg.SiteGitBuildsOn(),
 			CustomDomains: customDomainsOn(cfg), SiteCustomDomains: cfg.SitesCustomDomainsAvailable(), Features: reportedFeatures(cfg, features.Snapshot(r.Context(), flags)),
 			APIURL: strings.TrimRight(cfg.PublicBaseURL, "/"), AdminHost: cfg.AdminHost, AdminConsole: !cfg.AdminConsoleDisabled(), SupportEmail: cfg.SupportEmail,
-			SingleHost: cfg.ProvisionerMode == singleHostMode, MySQL: cfg.MySQLCreationOn(), Functions: cfg.FunctionsAvailable(), Serverless: serverlessOffered(r.Context(), cfg, flags), StandbyMaxMinutes: standbyMaxMinutes(cfg)}
+			SingleHost: cfg.ProvisionerMode == singleHostMode, MySQL: cfg.MySQLCreationOn(), Functions: cfg.FunctionsAvailable(), Serverless: cfg.ServerlessOffered(), StandbyMaxMinutes: standbyMaxMinutes(cfg)}
 		if features.Enabled(r.Context(), flags, features.Credits) {
 			body.Credits = &creditTermsBody{TermsVersion: cfg.Credits.TermsVersion, TermsURL: cfg.Credits.TermsURL, BillingStartsAt: announcedBillingStart(cfg, now())}
 		}
@@ -164,20 +164,14 @@ func buildRouter(cfg config.AppConfig, sqlStore routerStores, store storage.Inst
 	r.Use(custommw.RequestDeadline(requestDeadline))
 	// Failed access-key attempts spend a shared per-network budget (EXC-763); a valid key spends nothing.
 	keyRecorder, _ := d.keyFailureGuard.(auth.FailedKeyRecorder)
-	r.Use(auth.ExtractAuthWithServiceAccounts(sqlStore, d.keyFailureGuard, keyRecorder, serviceAccountKeys(sqlStore), iamEnabled(d.features)))
+	r.Use(auth.ExtractAuthWithServiceAccounts(sqlStore, d.keyFailureGuard, keyRecorder, serviceAccountKeys(sqlStore)))
 	// A legacy token learns it is on the way out once access keys are on (EXC-981).
-	r.Use(features.WhenOn(d.features, features.AccessKeys, auth.DeprecateLegacyTokens))
+	r.Use(auth.DeprecateLegacyTokens)
 	// A service account has no user: every route whose row does not say yes refuses it, and the policy decision
 	// answers for the ones that do, before any handler runs.
 	r.Use(custommw.ServiceAccountGate(serviceAccountDecider(sqlStore, d)))
 	// A site deploy token (EXC-620) reaches only its own site's deploys.
 	r.Use(custommw.SiteDeployTokenGate(d.siteDeployTokens, sqlStore))
-	// With FEATURE_IAMSHADOW on, each request is checked against the policy decision after it has been
-	// answered (EXC-978). It sits after the deploy-token gate, which puts a deploy token's credential on
-	// the context, and before the metrics-key and capability gates, so their refusals are checked too.
-	if d.iamShadow != nil {
-		r.Use(d.iamShadow.Middleware)
-	}
 	// A metrics key (EXC-657) reaches only its own project's metrics endpoint.
 	r.Use(custommw.MetricsKeyGate)
 	// Capability tokens (the platform's own service principals) are
@@ -186,7 +180,7 @@ func buildRouter(cfg config.AppConfig, sqlStore routerStores, store storage.Inst
 	r.Use(custommw.CapabilityGate)
 	// Platform staff without two-step sign-in are held at its enrolment (EXC-990): always on cloud, opt-in on self-host.
 	r.Use(auth.RequireStaffSecondStep(cfg.StaffSecondStepRequired(), staffSecondStepReader(sqlStore), publicRoute))
-	// With FEATURE_IAM on, the policy decision answers every request before its handler runs, beside the
+	// the policy decision answers every request before its handler runs, beside the
 	// gates below it, which stay: a request must pass both (EXC-979). Off, it is next and nothing more.
 	if d.iamEnforce != nil {
 		r.Use(d.iamEnforce.Middleware)
@@ -251,7 +245,7 @@ func mountRuntimeCallbacks(r chi.Router, d *handlerDeps) {
 // in-process request through r itself, so it meets the same gates as Studio.
 func mountMCP(r *chi.Mux, cfg config.AppConfig, d *handlerDeps) {
 	settings := mcpSettings(cfg)
-	settings.Features = d.features
+	settings.Offered = cfg.Offers
 	settings.Confirmations = d.mcpConfirms
 	r.With(d.rlAuthed).Handle("/mcp", mcpserver.NewHandler(r, d.mcpAudit, settings))
 }
@@ -302,9 +296,9 @@ func mountProvisioningRoutes(r *chi.Mux, sqlStore storage.OrgStore, store storag
 			// A DocumentDB project's own Mongo users hand out passwords (EXC-427).
 			r.With(admin, db).Route("/documentdb/users", d.provHandler.MongoUserRoutes)
 			// Sets an existing DocumentDB project up for realtime; may restart a single host's database once (EXC-929).
-			r.With(features.Require(d.features, features.DocumentDBRealtime), admin, db).Post("/documentdb/realtime", d.provHandler.EnableDocumentDBRealtime)
+			r.With(admin, db).Post("/documentdb/realtime", d.provHandler.EnableDocumentDBRealtime)
 			// The collections the engine serves a DocumentDB project's documents from (EXC-930).
-			r.With(features.Require(d.features, features.DocumentDBEngine), admin, db).Route("/documentdb/collections", d.provHandler.DocumentCollectionRoutes)
+			r.With(admin, db).Route("/documentdb/collections", d.provHandler.DocumentCollectionRoutes)
 			r.With(admin).Post("/backups/purge", d.provHandler.PurgeBackups)
 			// Pausing stops the database; a project without one has nothing to pause.
 			r.With(admin, db).Post("/pause", d.provHandler.Pause)
@@ -312,7 +306,7 @@ func mountProvisioningRoutes(r *chi.Mux, sqlStore storage.OrgStore, store storag
 			r.With(admin, db).Post("/upgrade", d.provHandler.UpgradeMinorVersion)
 			// Any member reads where a major upgrade stands; Admin+ starts one (EXC-668).
 			if d.majorUpgradeHandler != nil {
-				r.With(features.Require(d.features, features.MajorUpgrade), db).Route("/major-upgrade", func(r chi.Router) {
+				r.With(db).Route("/major-upgrade", func(r chi.Router) {
 					r.Get("/", d.majorUpgradeHandler.Status)
 					r.With(admin).Post("/", d.majorUpgradeHandler.Start)
 				})
@@ -321,19 +315,19 @@ func mountProvisioningRoutes(r *chi.Mux, sqlStore storage.OrgStore, store storag
 			r.With(admin, db).Post("/storage", d.provHandler.ResizeStorage)
 			r.With(admin, db).Post("/tier", d.provHandler.ChangeTier)
 			// Admin+ — how many copies the database runs, behind dbha or planbudget (EXC-952); the service refuses it while neither charges.
-			r.With(features.RequireAny(d.features, features.DBHA, features.PlanBudget), admin, db).Put("/copies", d.provHandler.SetCopies)
+			r.With(admin, db).Put("/copies", d.provHandler.SetCopies)
 			// Admin+ — serverless or always-on; the service refuses it where databases cannot sleep and wake (EXC-996).
 			r.With(admin, db).Put("/serverless", d.provHandler.SetServerless)
 			// Admin+ — the read-only login of a project made before it existed; the password is shown once (EXC-955).
-			r.With(features.Require(d.features, features.DBHA), admin, db).Post("/read-login", d.provHandler.CreateReaderLogin)
+			r.With(admin, db).Post("/read-login", d.provHandler.CreateReaderLogin)
 			// Read replicas (EXC-956): any member lists them, Admin+ of the source's org makes one, never a project-bound token; no builder is wired yet, so a create answers 503.
-			r.With(features.Require(d.features, features.ReadReplicas), db).Route("/replicas", func(r chi.Router) { d.replicaHandler.Routes(r, auth.RequireUnboundCredential, admin) })
+			r.With(db).Route("/replicas", func(r chi.Router) { d.replicaHandler.Routes(r, auth.RequireUnboundCredential, admin) })
 			r.With(admin, db).Put("/parameters", d.provHandler.TuneParameters)
 			// Admin+ — adding the database to a project created without one;
 			// it creates a cluster the same way creating a project does.
 			r.With(admin).Post("/database", d.provHandler.AddDatabase)
 			// Admin+ — building the database of a failed, rolled-back project again (EXC-762).
-			r.With(features.Require(d.features, features.FailedRetry), admin, db).Post("/retry", d.provHandler.RetryFailed)
+			r.With(admin, db).Post("/retry", d.provHandler.RetryFailed)
 
 			// Read-only subtrees — any member.
 			r.With(db).Route("/metrics", func(r chi.Router) { d.metricsHandler.Routes(r) })
@@ -348,7 +342,7 @@ func mountProvisioningRoutes(r *chi.Mux, sqlStore storage.OrgStore, store storag
 
 			// Why a query is slow (EXC-739), behind queryactivity: reading the sessions is open to any member as
 			// slow queries are, cancelling one needs Developer.
-			r.With(features.Require(d.features, features.QueryActivity), db).Route("/activity", func(r chi.Router) {
+			r.With(db).Route("/activity", func(r chi.Router) {
 				r.Get("/", d.queryStatsHandler.Activity)
 				r.With(dev).Post("/cancel", d.queryStatsHandler.Cancel)
 			})
@@ -372,7 +366,7 @@ func mountProvisioningRoutes(r *chi.Mux, sqlStore storage.OrgStore, store storag
 
 			// Admin+ — copying the database into a new project (EXC-667). The
 			// flag is asked first so the route is unmounted, not forbidden, while off.
-			r.With(features.Require(d.features, features.DBCopy), auth.RequireUnboundCredential, admin, db).Post("/backup/copy", d.backupHandler.Copy)
+			r.With(auth.RequireUnboundCredential, admin, db).Post("/backup/copy", d.backupHandler.Copy)
 
 			// Admin+ subtrees — backup/restore and full-DB snapshots (dump +
 			// restore are destructive/exfil; kept Admin-only as the safe default).
@@ -436,7 +430,7 @@ type keyFailures struct {
 func newKeyFailures(cfg config.AppConfig, audit auth.AuditSink, counter ratelimit.Counter) *keyFailures {
 	return &keyFailures{
 		KeyFailureGuard:  auth.NewKeyFailureGuard(counter, accessKeyFailureBudget, auth.KeyFailureWindow),
-		FailedKeyAuditor: auth.NewFailedKeyAuditor(audit, counter, cfg.Features(), keyFailureAuditPerKey, keyFailureAuditPerNetwork, keyFailureAuditOverall, auth.KeyFailureWindow),
+		FailedKeyAuditor: auth.NewFailedKeyAuditor(audit, counter, keyFailureAuditPerKey, keyFailureAuditPerNetwork, keyFailureAuditOverall, auth.KeyFailureWindow),
 	}
 }
 

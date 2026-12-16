@@ -9,7 +9,6 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/handler"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/metrics"
@@ -87,11 +86,8 @@ type warmPoolStore interface {
 	warmpool.AuditLog
 }
 
-// warmPoolWanted: only a Kubernetes install with the flag on.
-func warmPoolWanted(cfg config.AppConfig) bool {
-	return cfg.ProvisionerMode == string(domain.ModeK8s) &&
-		features.Enabled(context.Background(), cfg.Features(), features.ServerlessWarmPool)
-}
+// warmPoolWanted: only a Kubernetes install whose chart named a way for clients to reach the waker.
+func warmPoolWanted(cfg config.AppConfig) bool { return cfg.ServerlessOffered() }
 
 // buildWarmPool returns nil while the pool is not wanted. Wanted, a missing
 // collaborator refuses the boot rather than run a pool without its fence.

@@ -95,22 +95,6 @@ func TestRuntimeVariablesAreBounded(t *testing.T) {
 	}
 }
 
-func TestOnlyAServerSiteTakesRuntimeVariablesAndOnlyWhileTheFlagIsOn(t *testing.T) {
-	h := newServerHarness(t, true)
-	static := h.createSite(t, "plain")
-	var input *sites.InputError
-	if err := h.service.SetRuntimeVars(context.Background(), testProject, static.ID, map[string]string{"A": "b"}); !errors.As(err, &input) {
-		t.Errorf("static site: err = %v, want an input error", err)
-	}
-	off := newServerHarness(t, false)
-	if err := off.service.SetRuntimeVars(context.Background(), testProject, "any", map[string]string{"A": "b"}); !errors.Is(err, sites.ErrServerSitesOff) {
-		t.Errorf("flag off: err = %v, want the feature's 404", err)
-	}
-	if _, err := off.service.RuntimeVars(context.Background(), testProject, "any"); !errors.Is(err, sites.ErrServerSitesOff) {
-		t.Errorf("flag off read: err = %v", err)
-	}
-}
-
 func TestRuntimeVariablesAreReadBackAndDieWithTheSite(t *testing.T) {
 	h := newServerHarness(t, true)
 	site := h.createServerSite(t, "ssr")

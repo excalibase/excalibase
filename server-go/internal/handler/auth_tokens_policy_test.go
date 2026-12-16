@@ -53,9 +53,8 @@ func newPolicyKeyFixture(t *testing.T, flags ...features.Feature) *policyKeyFixt
 	h := NewAuthHandler(us, store)
 	h.SetAuditLog(audit)
 	if flags == nil {
-		flags = []features.Feature{features.AccessKeys, features.IAMEnforce}
+		flags = []features.Feature{}
 	}
-	h.SetAccessKeyFlags(features.NewStatic(flags...))
 	h.SetKeyPolicies(keyPolicies{keyPolicyA: keyPolicyOrg, keyPolicyB: keyPolicyOrg})
 	session := testutil.FixtureToken(keyOwnerSessionRaw)
 	base.tokens[auth.HashToken(session)] = &domain.AccessToken{
@@ -191,18 +190,6 @@ func TestKeyPolicyOfAnotherOrgLooksUnknown(t *testing.T) {
 	unknown := doAuthRequest(f.r, "POST", routeTokens+"/", f.session, `{"name":"k","scopes":["write"],"policyId":"pol-notmine"}`)
 	if unknown.Code != http.StatusNotFound {
 		t.Fatalf("a policy the caller cannot see: "+statusFmt+", want 404", unknown.Code, unknown.Body.String())
-	}
-}
-
-func TestKeyPolicyNeedsPoliciesToDecide(t *testing.T) {
-	for name, flags := range map[string][]features.Feature{
-		"policies not enforced": {features.AccessKeys},
-		"access keys off":       {features.IAMEnforce},
-	} {
-		f := newPolicyKeyFixture(t, flags...)
-		if w := doAuthRequest(f.r, "POST", routeTokens+"/", f.session, bodyPolicyKeyA); w.Code != http.StatusBadRequest {
-			t.Fatalf("%s: a key policy answered "+statusFmt+", want 400", name, w.Code, w.Body.String())
-		}
 	}
 }
 

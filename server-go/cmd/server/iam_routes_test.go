@@ -114,15 +114,6 @@ func callIAM(router http.Handler, token, method, path, body string) *httptest.Re
 	return rec
 }
 
-func TestIAMRoutesAnswer404WhileTheFlagIsOff(t *testing.T) {
-	router, who := iamRouter(t, false)
-	for _, call := range iamRouteCalls {
-		if got := callIAM(router, who[callerDeveloper], call.method, call.path, call.body).Code; got != http.StatusNotFound {
-			t.Errorf("%s %s with the flag off = %d, want 404", call.method, call.path, got)
-		}
-	}
-}
-
 func TestIAMRoutesAreMountedWhileTheFlagIsOn(t *testing.T) {
 	router, who := iamRouter(t, true)
 	for _, call := range iamRouteCalls {

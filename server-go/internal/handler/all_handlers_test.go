@@ -158,7 +158,7 @@ func seedInstance(store *storage.FileSystemStore, mock *k8s.MockClient) {
 		Username: "user", SSLMode: "require",
 		BackupEnabled: &backupsOn,
 	})
-	mock.SetupPostgreSQLMock("test-db", "org1-test-db", 1)
+	seedCluster(mock)
 }
 
 func doRequest(r chi.Router, method, path string, body string) *httptest.ResponseRecorder {

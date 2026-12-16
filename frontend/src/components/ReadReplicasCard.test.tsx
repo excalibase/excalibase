@@ -49,12 +49,6 @@ describe('ReadReplicasCard', () => {
     promotionStatus = null;
   });
 
-  test('hidden and never asks the server while the flag is off', async () => {
-    renderCard([running], { featureOn: false });
-    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/config'));
-    expect(screen.queryByTestId('read-replicas-card')).not.toBeInTheDocument();
-    expect(api.get).not.toHaveBeenCalledWith(URL);
-  });
 
   test('hidden when the database has no replica', async () => {
     renderCard([]);

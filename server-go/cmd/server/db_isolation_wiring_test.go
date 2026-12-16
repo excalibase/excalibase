@@ -18,37 +18,25 @@ const (
 )
 
 func dbIsolationOn(deps *handlerDeps) {
-	deps.dbIsolationHandler = handler.NewAdminDBIsolationHandler(service.NewSingleHostIsolation(), nil, features.NewStatic(features.DBIsolate))
+	deps.dbIsolationHandler = handler.NewAdminDBIsolationHandler(service.NewSingleHostIsolation(), nil)
 }
 
 func isolationRouterWithFlags(t *testing.T, flags features.Flags) (http.Handler, string) {
 	t.Helper()
 	router, _, admins := buildMatrixWith(t, config.AppConfig{DeploymentMode: "selfhosted"}, func(deps *handlerDeps) {
-		deps.dbIsolationHandler = handler.NewAdminDBIsolationHandler(service.NewSingleHostIsolation(), nil, flags)
+		deps.dbIsolationHandler = handler.NewAdminDBIsolationHandler(service.NewSingleHostIsolation(), nil)
 	})
 	return router, admins[callerAdminSession]
 }
 
 func TestDBIsolation_RoutesFollowTheirFlagOnTheRealRouter(t *testing.T) {
-	router, admin := isolationRouterWithFlags(t, features.NewStatic(features.DBIsolate))
+	router, admin := isolationRouterWithFlags(t, features.NewStatic())
 	if code := matrixRequest(router, http.MethodGet, isolationStatusPath, admin); code != http.StatusOK {
 		t.Errorf("%s on = %d, want 200", isolationStatusPath, code)
 	}
 	for _, path := range []string{isolationIsolatePath, isolationRestorePath} {
 		if got := matrixAnswer(router, http.MethodPost, path, admin); got.code == http.StatusNotFound {
 			t.Errorf("POST %s on is unmounted: %+v", path, got)
-		}
-	}
-}
-
-func TestDBIsolation_RoutesAnswerAsUnmountedWhileTheFlagIsOff(t *testing.T) {
-	router, admin := isolationRouterWithFlags(t, features.NewStatic())
-	for _, method := range []string{http.MethodGet, http.MethodPost} {
-		want := matrixAnswer(router, method, "/api/admin/nothing-mounted-here", admin)
-		for _, path := range []string{isolationStatusPath, isolationIsolatePath, isolationRestorePath} {
-			if got := matrixAnswer(router, method, path, admin); got != want {
-				t.Errorf("%s %s off = %+v, want the unmounted %+v", method, path, got, want)
-			}
 		}
 	}
 }

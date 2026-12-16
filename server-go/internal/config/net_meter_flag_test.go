@@ -1,25 +1,8 @@
 package config
 
 import (
-	"context"
 	"testing"
-
-	"github.com/excalibase/provisioning-poc/internal/features"
 )
-
-// EXC-844: network metering ships dark and runs on Kubernetes and on a single host alike.
-func TestLoad_NetMeterIsOffUntilItsVariableSaysTrue_OnEveryMode(t *testing.T) {
-	t.Setenv("CORS_ORIGINS", "https://app.test")
-	for _, mode := range []string{"", "docker"} {
-		t.Setenv("PROVISIONER_MODE", mode)
-		for value, want := range map[string]bool{"": false, "yes": false, "false": false, "true": true} {
-			t.Setenv("FEATURE_NETMETER", value)
-			if got := Load().Features().Enabled(context.Background(), features.NetMeter); got != want {
-				t.Errorf("mode %q FEATURE_NETMETER=%q: enabled=%v, want %v", mode, value, got, want)
-			}
-		}
-	}
-}
 
 func TestLoad_NetMeterKubeletSettingsHaveInClusterDefaults(t *testing.T) {
 	t.Setenv("CORS_ORIGINS", "https://app.test")

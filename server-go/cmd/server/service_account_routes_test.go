@@ -10,7 +10,6 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/handler"
 	"github.com/excalibase/provisioning-poc/internal/routepolicy"
 	"github.com/excalibase/provisioning-poc/internal/testutil/fakestore"
@@ -99,30 +98,6 @@ func TestServiceAccountPrincipalReachesTheGate(t *testing.T) {
 	if code != http.StatusUnauthorized || isServiceAccountRefusal(code, body) {
 		t.Fatalf("an unknown key answered %d %q, want 401 as a bad access key does", code, body)
 	}
-}
-
-func TestServiceAccountKeyWithTheFlagOffIsRefusedLikeAnUnknownKey(t *testing.T) {
-	harness, _ := policyRouterTweaked(t, func(*domain.DatabaseInstance) {}, func(deps *handlerDeps) {
-		deps.features = featuresWithout(features.IAM)
-	})
-	unknown, _ := auth.GenerateServiceAccountKey()
-	for _, path := range []string{"/api/auth/me", "/api/orgs/", "/mcp", "/healthz"} {
-		code, body := harness.request(http.MethodGet, path, serviceAccountKeyOf.Raw)
-		wantCode, wantBody := harness.request(http.MethodGet, path, unknown.Raw)
-		if code != wantCode || body != wantBody || isServiceAccountRefusal(code, body) {
-			t.Errorf("%s: flag off answered %d %q, an unknown key gets %d %q", path, code, body, wantCode, wantBody)
-		}
-	}
-}
-
-func featuresWithout(off features.Feature) features.Flags {
-	var on []features.Feature
-	for _, feature := range features.All() {
-		if feature != off {
-			on = append(on, feature)
-		}
-	}
-	return features.NewStatic(on...)
 }
 
 // A person whose username is the account's name, or its id, exists and can sign in with their own password; the

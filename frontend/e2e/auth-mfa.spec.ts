@@ -33,14 +33,6 @@ test.describe('End-user MFA', () => {
     await mockProjectRole(page, 'admin');
   });
 
-  test('hidden while the authmfa feature is off', async ({ page }) => {
-    await mockFeatures(page, { authguest: true });
-    const calls = await mockSettings(page);
-    await page.goto('/project/test-project/auth/settings');
-    await expect(page.getByTestId('guest-sign-in-card')).toBeVisible();
-    await expect(page.getByTestId('mfa-card')).toHaveCount(0);
-    expect(calls).toEqual([]);
-  });
 
   test('an admin switches MFA on, and off after confirming', async ({ page }) => {
     await mockFeatures(page, { authmfa: true });
@@ -76,8 +68,8 @@ test.describe('End-user MFA', () => {
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(END_USERS) });
     });
     await page.goto('/project/test-project/auth/users');
-    const alice = page.getByTestId('end-user-1');
-    await alice.getByRole('button', { name: 'Reset MFA of alice@test.com' }).click();
+    await page.getByTestId('end-user-1').getByRole('button', { name: 'Details of alice@test.com' }).click();
+    await page.getByTestId('end-user-details-1').getByRole('button', { name: 'Reset MFA of alice@test.com' }).click();
     await expect(page.getByTestId('confirm-modal')).toContainText('signed out everywhere');
     expect(deletes).toEqual([]);
     await page.getByTestId('modal-confirm').click();

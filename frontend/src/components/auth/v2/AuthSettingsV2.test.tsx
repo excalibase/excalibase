@@ -17,6 +17,8 @@ function renderPage(settings: unknown, features: Record<string, boolean> = {}) {
       return { data: settings };
     }
     if (url === '/config') return { data: { deploymentMode: 'cloud', features } };
+    if (url === '/projects/p1/auth-providers') return { data: { providers: [] } };
+    if (url === '/projects/p1/auth-hooks') return { data: { secretSet: false, canChange: true, hooks: [] } };
     return { data: [] };
   }) as never);
   vi.mocked(api.put).mockResolvedValue({ data: {} } as never);
@@ -57,11 +59,6 @@ describe('AuthSettingsV2', () => {
     renderPage('fail');
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not load the auth settings.');
     expect(screen.queryByLabelText('Site URL')).not.toBeInTheDocument();
-  });
-
-  test('without sign-in methods on, only the allow-new-users switch follows the form', async () => {
-    renderPage({ siteUrl: 'https://a.example.com', requireEmailVerification: false });
-    expect(await screen.findByTestId('allow-new-users-card')).toBeInTheDocument();
   });
 
   test('with the guest feature on, the guest card replaces the allow-new-users switch', async () => {

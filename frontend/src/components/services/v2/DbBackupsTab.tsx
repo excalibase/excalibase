@@ -2,7 +2,6 @@ import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useListBackups, useTriggerBackup, type BackupList } from '../../../hooks/useProvisioning';
 import { useProjectRole } from '../../../hooks/useProjectRole';
-import { useFeatureEnabled } from '../../../hooks/useDeploymentMode';
 import { backupView } from '../../../utils/backupView';
 import { describeBackupSchedule } from '../../../utils/backupSchedule';
 import { formatBytes } from '../../../utils/formatBytes';
@@ -95,7 +94,6 @@ function BackupHistory({ project, onRestore }: { readonly project: DatabaseInsta
 
 function RestoreSections({ project, backupId, onUseLatest }: { readonly project: DatabaseInstance; readonly backupId: string | null; readonly onUseLatest: () => void }) {
   const { data } = useListBackups(project.projectId);
-  const { enabled: copyOn } = useFeatureEnabled('dbcopy');
   const mysql = isMySQLProject(project);
   const engine = mysql ? 'mysql' : undefined;
   const restoreWindow = mysql ? data?.restoreWindow : undefined;
@@ -111,11 +109,9 @@ function RestoreSections({ project, backupId, onUseLatest }: { readonly project:
         <RestoreForm key={backupId ?? 'latest'} projectId={project.projectId} engine={engine} restoreWindow={restoreWindow}
           initialMode="in_place" confirmName={project.projectName?.trim() || project.projectId} backupId={backupId ?? undefined} />
       </Section>
-      {copyOn && (
-        <Section id="db-copy" title="Copy into a new project">
-          <CopyDatabaseForm projectId={project.projectId} engine={engine} restoreWindow={restoreWindow} />
-        </Section>
-      )}
+      <Section id="db-copy" title="Copy into a new project">
+        <CopyDatabaseForm projectId={project.projectId} engine={engine} restoreWindow={restoreWindow} />
+      </Section>
     </>
   );
 }

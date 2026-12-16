@@ -1,13 +1,10 @@
 package config
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
-
-	"github.com/excalibase/provisioning-poc/internal/features"
 )
 
 // The images an app build (EXC-547) runs, pinned by digest so a moved tag never
@@ -63,9 +60,31 @@ func loadAppBuilds() AppBuildConfig {
 	}
 }
 
+// AppGitBuildsMissing names the settings app git builds still need; empty when they are all given. A
+// single host needs no registry URL: its registry sits on its own network.
+func (c AppConfig) AppGitBuildsMissing() []string {
+	var missing []string
+	if !c.SiteGitBuildsOn() && !c.SingleHostSiteBuilds() {
+		missing = append(missing, "SITES_GIT_BUILDS_ENABLED=true (app builds run beside the site git builds)")
+	}
+	if c.AppRegistry.Host == "" {
+		missing = append(missing, "APP_REGISTRY_HOST")
+	}
+	if len(c.AppRegistry.TokenKeyPEM) == 0 {
+		missing = append(missing, "APP_REGISTRY_TOKEN_KEY_FILE")
+	}
+	if c.ProvisionerMode != provisionerModeDocker && c.AppRegistry.URL == "" {
+		missing = append(missing, "APP_REGISTRY_URL")
+	}
+	return missing
+}
+
+// AppGitBuildsConfigured is whether every setting app git builds need is given: configured is on.
+func (c AppConfig) AppGitBuildsConfigured() bool { return len(c.AppGitBuildsMissing()) == 0 }
+
 // validateAppBuilds refuses a namespace no build could run in, once app git builds are on.
 func (c AppConfig) validateAppBuilds() error {
-	if !features.Enabled(context.Background(), c.Features(), features.AppGitBuilds) {
+	if !c.AppGitBuildsConfigured() {
 		return nil
 	}
 	if !namespacePattern.MatchString(c.AppBuild.Namespace) {

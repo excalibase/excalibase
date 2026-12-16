@@ -277,7 +277,7 @@ fi
 HOST_ARCH=x86_64 registry_init registry.env --app-registry >/dev/null || fail "--app-registry refused with its disk mounted"
 grep -qx 'APP_REGISTRY_ROOT=/var/lib/excalibase-app-registry' "$WORK/registry.env" || fail "the registry disk is not written"
 grep -qx 'COMPOSE_FILE=compose.yaml:compose.app-registry.yaml' "$WORK/registry.env" || fail "the app registry file is not turned on"
-! grep -q '^FEATURE_APPGITBUILDS' "$WORK/registry.env" || fail "--app-registry turned app git builds on"
+! grep -q '^SITES_GIT_BUILDS_ENABLED=true' "$WORK/registry.env" || fail "--app-registry turned app git builds on"
 HOST_ARCH=x86_64 registry_init both.env --apps --app-sandbox none --app-registry --app-registry-root /srv/registry >/dev/null || fail "--apps with --app-registry refused"
 grep -qx 'COMPOSE_FILE=compose.yaml:compose.app-disks.yaml:compose.app-registry.yaml' "$WORK/both.env" || fail "apps and the registry are not both turned on"
 [ "$(grep -c '^COMPOSE_FILE=' "$WORK/both.env")" = 1 ] || fail "COMPOSE_FILE is written twice"
@@ -338,7 +338,7 @@ sh "$DIR/../init.sh" --env-file "$WORK/docdb.env" --domain example.com --admin-e
 grep -qx 'DOCUMENTDB_ENABLED=true' "$WORK/docdb.env" || fail "--documentdb not written"
 
 # Auth hooks (EXC-662): off unless asked; on, the addresses the install's names resolve to are refused to them.
-! grep -q '^FEATURE_AUTHHOOKS' "$WORK/.env" || fail "auth hooks turned on without --auth-hooks"
+! grep -q '^AUTH_HOOKS_DENY_CIDRS' "$WORK/.env" || fail "auth hooks turned on without --auth-hooks"
 printf '#!/bin/sh\ncase $1 in api.*) echo "203.0.113.7 STREAM $1"; echo "2001:db8::7 STREAM $1" ;; esac\n' > "$WORK/resolve"; chmod +x "$WORK/resolve"
 # The host's own interfaces count too: behind a CDN the names resolve to the CDN.
 cat > "$WORK/addrs" <<'ADDRS'
@@ -350,7 +350,7 @@ ADDRS
 chmod +x "$WORK/addrs"
 RESOLVE_HOSTS="$WORK/resolve" LIST_ADDRESSES="$WORK/addrs" sh "$DIR/../init.sh" --env-file "$WORK/hooks.env" --domain example.com --admin-email me@example.com \
   --engine docker --engine-socket "$WORK/docker.sock" --engine-socket-gid 998 --auth-hooks >/dev/null 2>"$WORK/out" || fail "--auth-hooks refused"
-grep -qx 'FEATURE_AUTHHOOKS=true' "$WORK/hooks.env" || fail "--auth-hooks not written"
+grep -q '^AUTH_HOOKS_DENY_CIDRS=.' "$WORK/hooks.env" || fail "--auth-hooks not written"
 grep -qx 'AUTH_HOOKS_DENY_CIDRS=198.51.100.9/32,2001:db8::7/128,2001:db8::9/128,203.0.113.7/32' "$WORK/hooks.env" \
   || fail "--auth-hooks did not refuse the resolved and the host's own addresses, once each"
 grep 'WARNING' "$WORK/out" | grep -q '2001:db8::7' || fail "no warning that a resolved address is not on this host"
@@ -390,12 +390,12 @@ fi
 
 # EXC-630: the S3 endpoint is off unless asked for, and --s3 turns on the flag, the compose profile
 # and the edge's s3.<domain> site together.
-! grep -q '^FEATURE_S3' "$WORK/.env" || fail "the S3 endpoint is on without --s3"
+! grep -q '^S3_PUBLIC_URL' "$WORK/.env" || fail "the S3 endpoint is on without --s3"
 [ ! -e "$WORK/edge/s3.d/s3.caddy" ] || fail "the edge serves s3.<domain> without --s3"
 mkdir "$WORK/s3"
 sh "$DIR/../init.sh" --env-file "$WORK/s3/.env" --domain example.com --admin-email me@example.com \
   --engine docker --engine-socket "$WORK/docker.sock" --engine-socket-gid 998 --s3 >/dev/null 2>&1
-grep -q '^FEATURE_S3=true$' "$WORK/s3/.env" || fail "--s3 did not turn the flag on"
+grep -q '^S3_PUBLIC_URL=.' "$WORK/s3/.env" || fail "--s3 did not set the S3 endpoint"
 grep -Eq '^COMPOSE_PROFILES=(.*,)?s3(,.*)?$' "$WORK/s3/.env" || fail "--s3 did not select the s3 profile"
 grep -q 'reverse_proxy s3gateway:8333' "$WORK/s3/edge/s3.d/s3.caddy" || fail "--s3 wrote no edge site for the gateway"
 # The edge runs with every capability dropped, as another user than the one running init.sh: umask 077 left the file

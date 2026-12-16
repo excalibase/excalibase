@@ -9,6 +9,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/appbuilds"
@@ -16,7 +17,6 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/apppreviews"
 	"github.com/excalibase/provisioning-poc/internal/appregistry"
 	"github.com/excalibase/provisioning-poc/internal/config"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/gitprovider"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/service"
@@ -85,36 +85,24 @@ func runAppPreviewSweep(ctx context.Context, sweeper appPreviewSweeper, leadersh
 	})
 }
 
-// appBuildsWanted: the flag on, a registry that issues, and site git builds running in a cluster.
+// appBuildsWanted: the settings are given, a registry that issues, and site git builds running.
 func appBuildsWanted(cfg config.AppConfig, internal *appregistry.Internal) bool {
-	return appBuildsFlagOn(cfg) && internal.CanIssue() && siteBuildMode(cfg) == sitebuilds.ModeOn
+	return cfg.AppGitBuildsConfigured() && internal.CanIssue() && siteBuildMode(cfg) == sitebuilds.ModeOn
 }
 
-// appBuildsBlocked fails the boot where app builds should run beside site builds in a cluster but the
-// registry cannot issue. Site git builds off only say app builds are not offered; a single host, whose
-// registry is an install option of its own (init.sh --app-registry), says how to get one.
-func appBuildsBlocked(cfg config.AppConfig, internal *appregistry.Internal) error {
-	if !appBuildsFlagOn(cfg) || siteBuildMode(cfg) != sitebuilds.ModeOn || internal.CanIssue() || cfg.ProvisionerMode == singleHostMode {
-		return nil
+// logAppBuildsNotOffered writes the one line that says which setting keeps git builds of apps from being offered.
+func logAppBuildsNotOffered(cfg config.AppConfig, internal *appregistry.Internal) {
+	if missing := cfg.AppGitBuildsMissing(); len(missing) > 0 {
+		log.Printf("app git builds: not offered, missing %s", strings.Join(missing, ", "))
+		return
 	}
-	return errors.New("appgitbuilds is on beside site git builds, but the internal registry does not issue: set APP_REGISTRY_HOST, its token key and the vault, or turn the flag off")
-}
-
-// appBuildsOffReason says which of appBuildsWanted's conditions a single host with the flag on does not meet.
-func appBuildsOffReason(cfg config.AppConfig, internal *appregistry.Internal) string {
-	switch {
-	case internal.Host() == "":
-		return "it has no registry of built images (APP_REGISTRY_HOST); install it with init.sh --app-registry"
-	case siteBuildMode(cfg) != sitebuilds.ModeOn:
-		return "the site git builds they share are not on here (SITES_GIT_BUILDS_ENABLED and FEATURE_SINGLEHOSTBUILDS)"
-	case !internal.CanIssue():
-		return "its registry cannot issue pull tokens (APP_REGISTRY_TOKEN_KEY_FILE names no usable key, or the vault is missing)"
+	if !internal.CanIssue() {
+		log.Printf("app git builds: not offered, the registry cannot issue pull tokens (the vault is missing or APP_REGISTRY_TOKEN_KEY_FILE names no usable key)")
+		return
 	}
-	return "a condition of app builds is not met"
-}
-
-func appBuildsFlagOn(cfg config.AppConfig) bool {
-	return features.Enabled(context.Background(), cfg.Features(), features.AppGitBuilds)
+	if siteBuildMode(cfg) != sitebuilds.ModeOn {
+		log.Printf("app git builds: not offered, the site git builds they share are not running here")
+	}
 }
 
 // enableAppBuilds wires app builds into the shared queue; call it before the dispatcher runs or the API serves.
@@ -139,7 +127,7 @@ func enableAppBuilds(cfg config.AppConfig, host appBuildHost, files gitprovider.
 	}
 	publisher := service.NewAppBuildPublisher(args.internal, runner, args.registry.client, args.registry.sweeper,
 		apphost.NewPublishLock(args.locks), args.deploys, spool)
-	support := sitebuilds.AppSupport{Apps: args.apps, Limits: args.limits, Files: files, Flags: cfg.Features()}
+	support := sitebuilds.AppSupport{Apps: args.apps, Limits: args.limits, Files: files}
 	var previewEnv service.PreviewEnvSync
 	if args.previews.route.Domain == "" {
 		log.Printf("WARN: the apps have no domain (APP_DOMAIN), so previews of pull requests cannot be served and are off")

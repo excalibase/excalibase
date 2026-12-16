@@ -58,7 +58,7 @@ func (s *DBEndpointService) UseSourceAllowList(lists storage.DBSourceAllowListSt
 }
 
 func (s *DBEndpointService) allowListOn(ctx context.Context) bool {
-	return s.allowList != nil && features.Enabled(ctx, s.flags, features.DBAllowList)
+	return s.allowList != nil
 }
 
 // servicePolicy reads the stored choice. A stored list is rendered even with

@@ -63,9 +63,4 @@ describe('ProjectOverviewPage on a copy', () => {
     expect(screen.queryByRole('link', { name: 'shop-1' })).not.toBeInTheDocument();
   });
 
-  test('says nothing while the feature is off', async () => {
-    renderPage({ dbcopy: false, visible: [{ projectId: 'shop-1', projectName: 'Shop' }] });
-    expect(await screen.findByRole('heading', { name: 'Shop staging' })).toBeInTheDocument();
-    expect(screen.queryByTestId('copied-from')).not.toBeInTheDocument();
-  });
 });

@@ -6,6 +6,12 @@ test.describe('Settings Page', () => {
     await loginAs(page);
     await mockProject(page);
     await mockSchemaEndpoints(page);
+    // Deleting names what goes with the project, so the page reads the project's services first.
+    await page.route('**/api/projects', (route) => route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify([{ id: 'prj-1', orgId: 'org-1', name: 'shop', status: 'ACTIVE', namespace: 'ns', createdAt: '2026-01-01T00:00:00Z', services: [{ kind: 'database', id: 'test-project', name: 'main', status: 'ACTIVE' }] }]),
+    }));
+    await page.route('**/api/projects/prj-1/apps/', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));
     await page.goto('/project/test-project/settings');
   });
 

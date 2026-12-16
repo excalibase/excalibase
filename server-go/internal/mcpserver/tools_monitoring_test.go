@@ -101,7 +101,7 @@ func monitoringRouteCases() []routeCase {
 		},
 		{
 			name: "get_db_read_address", tool: "get_db_read_address", args: map[string]any{"project_id": testProjectA},
-			features: []features.Feature{features.DBReadAddress},
+			features: []features.Feature{},
 			setup: func(f *fakeRoutes) {
 				f.on(http.MethodGet, projectsA+"/db-read-address/", 200, `{"projectId":"proj-a","replicas":1,"enabled":true,"available":true,"host":"r.example.test","port":6432,"username":"ro","readOnlyLogin":true,"canChange":false`+planted+`}`)
 			},
@@ -119,23 +119,8 @@ func authSettingsRouteCases() []routeCase {
 	settings := `{"requireEmailVerification":true,"siteUrl":"https://app.example.test","redirectUrls":["https://app.example.test/cb"],"allowNewUsers":true,"guestSignInEnabled":true,"guestCaptchaSecretSet":true` + planted + `}`
 	return []routeCase{
 		{
-			name: "get_auth_settings with sign-in flags off", tool: "get_auth_settings", args: map[string]any{"project_id": testProjectA},
-			setup: func(f *fakeRoutes) {
-				f.on(http.MethodGet, projectsA+"/auth-settings/", 200, `{"requireEmailVerification":true,"siteUrl":"https://app.example.test"`+planted+`}`)
-			},
-			expect: []string{"GET " + projectsA + "/auth-settings/"},
-			check: func(t *testing.T, _ []recordedCall, out map[string]any) {
-				if _, has := out["providers"]; has || out["siteUrl"] != "https://app.example.test" || out["requireEmailVerification"] != true {
-					t.Errorf("out = %v", out)
-				}
-				if _, has := out["redirectUrls"]; has {
-					t.Errorf("redirect URLs shown with every sign-in flag off: %v", out)
-				}
-			},
-		},
-		{
 			name: "get_auth_settings with oauth on", tool: "get_auth_settings", args: map[string]any{"project_id": testProjectA},
-			features: []features.Feature{features.AuthOAuth},
+			features: []features.Feature{},
 			setup: func(f *fakeRoutes) {
 				f.on(http.MethodGet, projectsA+"/auth-settings/", 200, settings)
 				f.on(http.MethodGet, projectsA+"/auth-providers/", 200, `{"providers":[{"provider":"github","enabled":true,"clientId":"id","clientSecretSet":true,"callbackUrl":"https://auth.example.test/cb","clientSecret":"hunter2"}]}`)
@@ -198,7 +183,7 @@ func runRouteCase(t *testing.T, tc routeCase) string {
 	tc.setup(routes)
 	settings := testSettings
 	if tc.features != nil {
-		settings.Features = features.NewStatic(tc.features...)
+		settings.Offered = func(string) bool { return true }
 	}
 	cs := sessionWith(t, routes, &recordingAudit{}, writeCaller(), settings)
 	res := callTool(t, cs, tc.tool, tc.args)
@@ -216,7 +201,7 @@ func runRouteCase(t *testing.T, tc routeCase) string {
 func toolDescriptions(t *testing.T) map[string]string {
 	t.Helper()
 	settings := testSettings
-	settings.Features = features.NewStatic(features.All()...)
+	settings.Offered = func(string) bool { return true }
 	cs := sessionWith(t, newFakeRoutes(), &recordingAudit{}, writeCaller(), settings)
 	listed, err := cs.ListTools(context.Background(), nil)
 	if err != nil {

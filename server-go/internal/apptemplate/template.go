@@ -52,7 +52,6 @@ var ErrInvalidTemplate = errors.New("invalid template")
 
 var (
 	validTemplateID = regexp.MustCompile(`^[a-z][a-z0-9-]{0,48}[a-z0-9]$`)
-	validFeature    = regexp.MustCompile(`^[a-z0-9]{1,40}$`)
 )
 
 // Template is one parsed, validated template.
@@ -64,8 +63,6 @@ type Template struct {
 	Description string `json:"description,omitempty"`
 	Category    string `json:"category,omitempty"`
 	License     string `json:"license,omitempty"`
-	// Feature names the flag that shows the template; empty is shown with its catalog.
-	Feature string `json:"feature,omitempty"`
 	// Inputs are values the deployer types in on deploy (EXC-926), kept as secrets.
 	Inputs []InputSpec `json:"inputs,omitempty"`
 	Apps   []AppSpec   `json:"apps"`
@@ -162,8 +159,6 @@ func (t *Template) validate() error {
 		return invalid("license exceeds %d characters", maxLicenseLength)
 	case len(t.Apps) == 0 || len(t.Apps) > MaxTemplateApps:
 		return invalid("a template declares 1 to at most %d apps", MaxTemplateApps)
-	case t.Feature != "" && !validFeature.MatchString(t.Feature):
-		return invalid("feature must be 1-40 lowercase letters or digits")
 	}
 	inputs, err := t.validateInputs()
 	if err != nil {

@@ -8,7 +8,7 @@ const (
 	iamHeldRoute     = "/api/orgs/{orgId}/iam/members/{userId}/policies/"
 	iamAccountsRoute = "/api/orgs/{orgId}/iam/service-accounts/"
 	iamAccountRoute  = iamAccountsRoute + "{accountId}"
-	noteIAMOff       = "unmounted while FEATURE_IAM is off (EXC-980)"
+	noteIAMOff       = "unmounted (EXC-980)"
 )
 
 // iamRows are the routes that manage an org's policies and who holds them (EXC-980). Every one sits on the admin

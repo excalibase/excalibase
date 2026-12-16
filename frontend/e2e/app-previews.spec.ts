@@ -128,12 +128,4 @@ test.describe('App previews', () => {
     await expect(page.getByTestId('app-preview-access')).toHaveCount(0);
   });
 
-  test('with the flag off the container page has no previews card', async ({ page }) => {
-    await mockProjectRole(page, 'developer');
-    await mockPreviews(page, { flag: false });
-    await openApp(page, 'test-project', 'app-1', 'deploys');
-
-    await expect(page.getByTestId('app-git-connected')).toBeVisible();
-    await expect(page.getByTestId('app-previews')).toHaveCount(0);
-  });
 });

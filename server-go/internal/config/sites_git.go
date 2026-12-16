@@ -7,11 +7,8 @@ import (
 	"net/url"
 	"os"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
-
-	"github.com/excalibase/provisioning-poc/internal/features"
 )
 
 // SiteGitConfig is the GitHub App and build cluster settings git builds use
@@ -97,9 +94,10 @@ func (g SiteGitConfig) String() string {
 
 func (g SiteGitConfig) GoString() string { return "config.SiteGitConfig" + g.String() }
 
-// SingleHostSiteBuilds is whether this single host runs git builds itself (EXC-671), behind its own flag.
+// SingleHostSiteBuilds is whether this single host runs git builds itself (EXC-671): the setting that
+// turns git builds on (SITES_GIT_BUILDS_ENABLED) decides.
 func (c AppConfig) SingleHostSiteBuilds() bool {
-	return c.ProvisionerMode == "docker" && slices.Contains(c.DarkFeatures, features.SingleHostBuilds)
+	return c.ProvisionerMode == provisionerModeDocker && c.SitesGitBuildsEnabled
 }
 
 // SiteGitBuildsOn is whether git builds are switched on where Sites is offered at all.

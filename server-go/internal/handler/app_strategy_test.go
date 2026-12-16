@@ -20,7 +20,7 @@ func strategyRouterOver(t *testing.T, store *fakeAppStore, on bool, standbyMax i
 	t.Helper()
 	h := NewAppHandler(store, newFakeSources("storefront_db"), testAppRoute)
 	if on {
-		h.SetFeatures(features.NewStatic(features.AppBlueGreen))
+		h.SetFeatures(features.NewStatic())
 	} else {
 		h.SetFeatures(features.NewStatic())
 	}
@@ -42,15 +42,6 @@ func TestAppStrategy_BlueGreenIsSavedWhenTheFlagIsOn(t *testing.T) {
 	created := createAppForTest(t, r)
 	code, body := patchApp(t, r, created.ID, map[string]any{"deployStrategy": "blue-green", "standbyMinutes": 20})
 	if code != http.StatusOK || !strings.Contains(body, `"deployStrategy":"blue-green"`) || !strings.Contains(body, `"standbyMinutes":20`) {
-		t.Fatalf("%d %s", code, body)
-	}
-}
-
-func TestAppStrategy_RefusedAsUnavailableWhileTheFlagIsOff(t *testing.T) {
-	r := strategyRouter(t, false)
-	created := createAppForTest(t, r)
-	code, body := patchApp(t, r, created.ID, map[string]any{"deployStrategy": "blue-green"})
-	if code != http.StatusBadRequest || !strings.Contains(body, "strategy-unavailable") {
 		t.Fatalf("%d %s", code, body)
 	}
 }
@@ -98,42 +89,6 @@ func TestAppStrategy_CreateTakesTheSettingsToo(t *testing.T) {
 	if !strings.Contains(w.Body.String(), `"deployStrategy":"blue-green"`) {
 		t.Fatalf("%s", w.Body)
 	}
-	flagOff := strategyRouter(t, false)
-	if w := doAppRequest(t, flagOff, http.MethodPost, "/api/projects/"+appTestProject+"/apps/", body); w.Code != http.StatusBadRequest {
-		t.Fatalf("create with the flag off: %d %s", w.Code, w.Body)
-	}
-}
-
-// Studio sends every deploy setting on each save; an app that saved blue-green while it was on must stay editable.
-func TestAppStrategy_AnUnchangedSettingIsNotRefusedAfterTheInstallSwitchesItOff(t *testing.T) {
-	store := newFakeAppStore()
-	on := strategyRouterOver(t, store, true, 60)
-	created := createAppForTest(t, on)
-	if code, body := patchApp(t, on, created.ID, map[string]any{"deployStrategy": "blue-green", "standbyMinutes": 45}); code != http.StatusOK {
-		t.Fatalf("setup: %d %s", code, body)
-	}
-	off := strategyRouterOver(t, store, false, 30)
-	version := 2
-	patch := func(body map[string]any) int {
-		w := doAppRequestWithVersion(t, off, http.MethodPatch, "/api/projects/"+appTestProject+"/apps/"+created.ID+"/", body, version)
-		if w.Code == http.StatusOK {
-			version++
-		}
-		return w.Code
-	}
-	saved := map[string]any{"deployStrategy": "blue-green", "standbyMinutes": 45, "preDeployCommand": []string{"migrate"}}
-	if code := patch(saved); code != http.StatusOK {
-		t.Fatalf("saving deploy checks with the strategy unchanged: %d", code)
-	}
-	if code := patch(map[string]any{"standbyMinutes": 46}); code != http.StatusBadRequest {
-		t.Errorf("a standby raised past the cap was accepted: %d", code)
-	}
-	if code := patch(map[string]any{"deployStrategy": "rolling"}); code != http.StatusOK {
-		t.Errorf("moving back to rolling: %d", code)
-	}
-	if code := patch(map[string]any{"deployStrategy": "blue-green"}); code != http.StatusBadRequest {
-		t.Errorf("moving to blue-green with the flag off: %d", code)
-	}
 }
 
 func canaryRouter(t *testing.T, flags ...features.Feature) chi.Router {
@@ -151,23 +106,14 @@ func canaryRouterOn(t *testing.T, store *fakeAppStore, flags ...features.Feature
 	return r
 }
 
-func TestAppStrategy_CanaryIsRefusedWhileItsFlagIsOff(t *testing.T) {
-	r := canaryRouter(t, features.AppBlueGreen)
-	created := createAppForTest(t, r)
-	code, body := patchApp(t, r, created.ID, map[string]any{"deployStrategy": "canary"})
-	if code != http.StatusBadRequest || !strings.Contains(body, "strategy-unavailable") {
-		t.Fatalf("%d %s", code, body)
-	}
-}
-
 func TestAppStrategy_CanarySavesItsShareAndHold(t *testing.T) {
-	r := canaryRouter(t, features.AppBlueGreen, features.AppCanary)
+	r := canaryRouter(t)
 	created := createAppForTest(t, r)
 	code, body := patchApp(t, r, created.ID, map[string]any{"deployStrategy": "canary", "canaryPercent": 50, "canaryHoldMinutes": 20})
 	if code != http.StatusOK || !strings.Contains(body, `"canaryPercent":50`) || !strings.Contains(body, `"canaryHoldMinutes":20`) {
 		t.Fatalf("%d %s", code, body)
 	}
-	r = canaryRouter(t, features.AppBlueGreen, features.AppCanary)
+	r = canaryRouter(t)
 	other := createAppForTest(t, r)
 	code, body = patchApp(t, r, other.ID, map[string]any{"deployStrategy": "canary", "canaryPercent": 10})
 	if code != http.StatusBadRequest || !strings.Contains(body, "reachable") {

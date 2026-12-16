@@ -69,9 +69,7 @@ func NewDBReadAddressService(inner *DBEndpointService, store storage.DatabaseRea
 // publicReaderSpecs is the read Service while it is public and offered, so a change to the
 // project's allow-list or bans reaches it as it reaches the primary port.
 func (r *DBReadAddressService) publicReaderSpecs(ctx context.Context, inst *domain.DatabaseInstance) ([]k8s.PublicDBServiceSpec, error) {
-	if !features.Enabled(ctx, r.flags, features.DBReadAddress) {
-		return nil, nil
-	}
+
 	reader, _, err := r.rows(ctx, inst.ProjectID)
 	if err != nil || !reader.IsPublic() {
 		return nil, err
@@ -184,10 +182,7 @@ func (r *DBReadAddressService) FollowCopies(ctx context.Context, inst *domain.Da
 
 // republishReader puts back the read Service of a project whose read port is open.
 func (r *DBReadAddressService) republishReader(ctx context.Context, inst *domain.DatabaseInstance) error {
-	if !features.Enabled(ctx, r.flags, features.DBReadAddress) {
-		// A read port left from before a flag rollback is released, not republished.
-		return r.closeReader(ctx, inst)
-	}
+
 	reader, primary, err := r.rows(ctx, inst.ProjectID)
 	if err != nil || !reader.IsPublic() || !primary.IsPublic() {
 		return err
@@ -472,7 +467,7 @@ func (r *DBReadAddressService) view(ctx context.Context, inst *domain.DatabaseIn
 
 // readOnlyLogin reports whether the read address names the SELECT-only login.
 func (r *DBReadAddressService) readOnlyLogin(ctx context.Context, projectID string) (bool, error) {
-	if r.readers == nil || !features.Enabled(ctx, r.flags, features.DBReadRole) {
+	if r.readers == nil {
 		return false, nil
 	}
 	filed, err := r.readers.HasReaderLogin(projectID)

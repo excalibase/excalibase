@@ -1,7 +1,6 @@
 package config
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -10,7 +9,6 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/behaviour"
-	"github.com/excalibase/provisioning-poc/internal/features"
 )
 
 // behaviourEnvNames are the variables behaviour review reads; each overrides one default.
@@ -152,7 +150,7 @@ func parseTierValues(raw string, allowZero bool) (map[string]float64, bool) {
 // review is on. With the flag off the settings are not read, so a mistake in
 // them is not this boot's business.
 func (c AppConfig) validateBehaviour() error {
-	if c.BehaviourErr == nil || !c.Features().Enabled(context.Background(), features.BehaviourReview) {
+	if c.BehaviourErr == nil {
 		return nil
 	}
 	return fmt.Errorf("behaviour review: %w", c.BehaviourErr)

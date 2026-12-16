@@ -31,7 +31,7 @@ func switchedApp(t *testing.T, flagOn bool) (*AppDeployService, *fakeDeployStore
 
 func featuresWith(on bool) features.Flags {
 	if on {
-		return features.NewStatic(features.AppBlueGreen)
+		return features.NewStatic()
 	}
 	return features.NewStatic()
 }
@@ -380,43 +380,6 @@ func TestSwitchBack_CanGoForwardAgainInsideTheNewWindow(t *testing.T) {
 	}
 	if live := kube.LiveSlotOf(testDeployNamespace, app.Name); live != k8s.SlotGreen {
 		t.Errorf("live slot %q, want green", live)
-	}
-}
-
-func TestSwitchBack_RefusesWithNoStandbyAndChangesNothing(t *testing.T) {
-	cases := map[string]func(t *testing.T) (*AppDeployService, *k8s.MockClient, *apphost.App, string, error){
-		"the flag is off": func(t *testing.T) (*AppDeployService, *k8s.MockClient, *apphost.App, string, error) {
-			svc, _, kube, app, first, _ := switchedApp(t, false)
-			_, err := switchBack(svc, app, first)
-			return svc, kube, app, first, err
-		},
-		"a deploy that is not the one in the standby slot": func(t *testing.T) (*AppDeployService, *k8s.MockClient, *apphost.App, string, error) {
-			svc, _, kube, app, _, second := switchedApp(t, true)
-			_, err := switchBack(svc, app, second)
-			return svc, kube, app, second, err
-		},
-		"a standby slot that holds no deploy": func(t *testing.T) (*AppDeployService, *k8s.MockClient, *apphost.App, string, error) {
-			svc, _, kube, app, first, _ := blueGreenAppWithNoStandby(t)
-			_, err := switchBack(svc, app, first)
-			return svc, kube, app, first, err
-		},
-	}
-	want := map[string]error{"the flag is off": ErrSwitchBackOff}
-	for name, run := range cases {
-		t.Run(name, func(t *testing.T) {
-			_, kube, app, _, err := run(t)
-			expected := want[name]
-			if expected == nil {
-				expected = ErrSwitchBackNoStandby
-			}
-			if !errors.Is(err, expected) {
-				t.Fatalf("err %v, want %v", err, expected)
-			}
-			if called(kube, "Slot:flip") {
-				t.Errorf("traffic was moved: %v", kube.Calls)
-			}
-			_ = app
-		})
 	}
 }
 

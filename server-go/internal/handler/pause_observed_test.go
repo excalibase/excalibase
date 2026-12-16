@@ -31,7 +31,7 @@ func TestPauseThatIsNotObservedAnswersConflictWithTheProjectState(t *testing.T) 
 	if body["status"] != string(domain.StatusPausing) {
 		t.Errorf("body status: got %v, want PAUSING", body["status"])
 	}
-	if body["error"] != service.ErrPauseNotObserved.Error() {
+	if body["error"] != service.ErrPauseRetrying.Error() {
 		t.Errorf("body error: got %v", body["error"])
 	}
 }

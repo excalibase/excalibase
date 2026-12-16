@@ -7,7 +7,7 @@ import (
 )
 
 // wireReplicaBuilder gives a Kubernetes install the builder that makes a read replica a CNPG replica cluster
-// (EXC-956). A single host has none: a create answers 503 there. The routes stay behind FEATURE_READREPLICAS.
+// (EXC-956). A single host has none: a create answers 503 there. The routes are always mounted.
 func wireReplicaBuilder(cfg config.AppConfig, provSvc *service.ProvisioningService, k8sClient k8s.KubeClient) {
 	if k8sClient == nil || cfg.ProvisionerMode == singleHostMode {
 		return

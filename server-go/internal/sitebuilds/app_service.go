@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/gitprovider"
 )
 
@@ -16,14 +15,14 @@ func (s *Service) EnableApps(support AppSupport) {
 	s.apps = &support
 }
 
-// AppsWired answers whether EnableApps wired app support, whatever the flag says now.
+// AppsWired answers whether EnableApps wired app support.
 func (s *Service) AppsWired() bool {
 	return s != nil && s.apps != nil
 }
 
-// appsOn answers whether app builds are wired here and switched on now.
+// appsOn answers whether app builds are wired here.
 func (s *Service) appsOn(ctx context.Context) bool {
-	return s != nil && s.apps != nil && features.Enabled(ctx, s.apps.Flags, features.AppGitBuilds)
+	return s != nil && s.apps != nil
 }
 
 func (s *Service) mustApp(ctx context.Context, projectID, appID string) error {

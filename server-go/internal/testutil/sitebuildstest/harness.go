@@ -184,8 +184,6 @@ type Harness struct {
 	AppPreviewService *apppreviews.Service
 	AppStore          *apphost.PostgresAppStore
 	db                *postgres.Store
-	// darken rebuilds Sites and git builds with previews dark, as after the flag is turned off.
-	darken func()
 }
 
 type Options struct {
@@ -212,7 +210,7 @@ type Options struct {
 
 // appSupportFor wires the apps a harness builds, and the previews of them when the options ask.
 func appSupportFor(db *sql.DB, origins apppreviews.Origins, appStore *apphost.PostgresAppStore, options Options, limits fixedLimits, files gitprovider.FileChecker) (sitebuilds.AppSupport, *apppreviews.Service) {
-	support := sitebuilds.AppSupport{Apps: appStore, Limits: limits, Files: files, Flags: appFlags(options.AppsOn, options.AppPreviews)}
+	support := sitebuilds.AppSupport{Apps: appStore, Limits: limits, Files: files}
 	if !options.AppPreviews {
 		return support, nil
 	}
@@ -241,7 +239,7 @@ func New(t *testing.T, options Options) *Harness {
 	kind := sites.KindStatic
 	if options.ServerSite {
 		kind = sites.KindServer
-		siteOptions.Flags, siteOptions.Code, siteOptions.OutboundWorker = features.NewStatic(features.SitesServer), siteStore, outboundWorker
+		siteOptions.Flags, siteOptions.Code, siteOptions.OutboundWorker = features.NewStatic(), siteStore, outboundWorker
 		siteOptions.Outbound = &sitestest.Outbound{Worker: outboundWorker}
 	}
 	origins := sitestest.NewOrigins()
@@ -291,19 +289,6 @@ func New(t *testing.T, options Options) *Harness {
 	h := &Harness{t: t, Installation: installation, SiteRepo: siteRepo, PrivateRepo: privateRepo, Project: project, Site: site, Sites: siteService,
 		Publisher: publisher, Origins: origins, GitHub: fake, Store: store, Service: service, Runner: runner, Dispatcher: dispatcher, User: "u-" + project,
 		AppRunner: appRunner, AppPublisher: appPublisher, AppPreviewService: appPreviews, AppStore: appStore, db: db}
-	h.darken = func() {
-		siteOptions.PreviewsDark = true
-		dark, err := sites.NewService(siteStore, publisher, origins, siteOptions)
-		if err != nil {
-			t.Fatal(err)
-		}
-		serviceOptions.Previews = dark
-		h.Sites = dark
-		h.Service = sitebuilds.NewService(store, client, dark, limits, memorySecrets{values: options.Secrets}, serviceOptions)
-		h.Service.EnableApps(appSupport)
-		h.Dispatcher = sitebuilds.NewDispatcher(h.Service, runner, dispatcherOptions(project, t.TempDir(), options.Slots))
-		h.Dispatcher.EnableApps(appRunner, appPublisher)
-	}
 	return h
 }
 
@@ -316,9 +301,6 @@ func (h *Harness) ForgetDelivery(delivery string) {
 		h.t.Fatalf("forget delivery %s: %v", delivery, err)
 	}
 }
-
-// TurnPreviewsDark is the sitepreviews flag turned off: no new previews, the held ones still cleaned up.
-func (h *Harness) TurnPreviewsDark() { h.darken() }
 
 func dispatcherOptions(project, spool string, slots int) sitebuilds.DispatcherOptions {
 	return sitebuilds.DispatcherOptions{

@@ -9,7 +9,6 @@ import {
   type ReplicaLag,
 } from '../api/readReplicas';
 import { refusalMessage } from '../api/clusterSettings';
-import { useFeatureEnabled } from '../hooks/useDeploymentMode';
 import { useProjectRole } from '../hooks/useProjectRole';
 import { ConfirmModal } from './ui/ConfirmModal';
 import { Button } from './Button';
@@ -32,10 +31,9 @@ function lagText(lag: ReplicaLag | undefined, status: string): string {
 }
 
 // ReadReplicasCard lists a database's read replicas with how far each is behind, and lets an Admin
-// promote one by hand (EXC-956). Hidden while the flag is off or there is no replica.
+// promote one by hand (EXC-956). Hidden while there is no replica.
 export function ReadReplicasCard({ projectId }: ReadReplicasCardProps) {
-  const feature = useFeatureEnabled('readreplicas');
-  const replicas = useReadReplicas(projectId, feature.enabled);
+  const replicas = useReadReplicas(projectId, true);
   if (!replicas.data || replicas.data.length === 0) return null;
 
   return (

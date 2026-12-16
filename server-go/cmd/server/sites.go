@@ -14,7 +14,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/cfworkers"
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
+
 	"github.com/excalibase/provisioning-poc/internal/handler"
 	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
 	"github.com/excalibase/provisioning-poc/internal/service"
@@ -56,7 +56,7 @@ func newSitesService(cfg config.AppConfig, sqlStore storage.PlatformStore, limit
 	service, err := sites.NewService(store, publisher, origins, sites.Options{
 		BaseDomain: cfg.Sites.BaseDomain, Hostnames: store, DeployLimits: limits, CustomDomains: customDomainOptions(cfg),
 		Projects: projectGate{instances: sqlStore, claimer: claimer}, Previews: previewStore(cfg, store), MaxPreviews: cfg.Sites.MaxPreviews,
-		PreviewsDark: previewsDark(cfg), OrgGuard: newOrgGuard(cfg.ProvisioningReplicas, sqlStore, sqlStore), ContainerGate: newTrustGate(cfg, sqlStore, sqlStore),
+		OrgGuard: newOrgGuard(cfg.ProvisioningReplicas, sqlStore, sqlStore), ContainerGate: newTrustGate(cfg, sqlStore, sqlStore),
 		// Server sites keep their code beside the deploy records (EXC-661).
 		Flags: cfg.Features(), Code: store, OutboundWorker: cfg.Sites.OutboundWorker, Outbound: outbound, APIBaseURL: siteAPIBaseURL(cfg), Secrets: secrets, Shared: shared,
 	})
@@ -76,11 +76,6 @@ func previewStore(cfg config.AppConfig, store *sites.PostgresStore) sites.Previe
 		return nil
 	}
 	return store
-}
-
-// previewsDark is sitepreviews off: no new preview is made.
-func previewsDark(cfg config.AppConfig) bool {
-	return !features.Enabled(context.Background(), cfg.Features(), features.SitePreviews)
 }
 
 // previewSweepInterval spaces the passes that remove idle previews and retry failed removals.

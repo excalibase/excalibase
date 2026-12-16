@@ -33,15 +33,14 @@ export function PublicPortCard({ projectId, status, footer }: PublicPortCardProp
   const offered = endpoint.data?.publicOffered !== false;
   const current = offered ? endpoint.data : undefined;
   const canChange = current?.canChange === true;
-  const allowListOn = useFeatureEnabled('dballowlist').enabled;
   const bansOn = useFeatureEnabled('dbguard').enabled;
   const ipv6On = useFeatureEnabled('dbipv6').enabled;
-  const sources = useAllowedSources(projectId, allowListOn && !!current);
-  const access = allowListOn ? sources.data?.access : undefined;
+  const sources = useAllowedSources(projectId, !!current);
+  const access = sources.data?.access;
   if (current?.singleHost)
     return (
       <SingleHostPort host={current.host} port={current.port} available={current.available}>
-        {allowListOn && <DatabaseAllowList projectId={projectId} />}
+        <DatabaseAllowList projectId={projectId} />
         {bansOn && <DatabaseBans projectId={projectId} />}
       </SingleHostPort>
     );
@@ -164,7 +163,7 @@ export function PublicPortCard({ projectId, status, footer }: PublicPortCardProp
           {refusalMessage(change.error)}
         </p>
       )}
-      {current && allowListOn && <DatabaseAllowList projectId={projectId} />}
+      {current && <DatabaseAllowList projectId={projectId} />}
       {current && bansOn && <DatabaseBans projectId={projectId} />}
       {footer}
     </section>

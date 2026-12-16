@@ -6,7 +6,7 @@ import (
 	"fmt"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
+
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 )
@@ -25,7 +25,7 @@ var (
 
 // readLoginSwitchedOn is whether adding a read-only login to an older project is on: choosing copies and read-only logins, with a vault to file it in.
 func (s *ProvisioningService) readLoginSwitchedOn(ctx context.Context) bool {
-	return features.Enabled(ctx, s.flags, features.DBHA) && features.Enabled(ctx, s.flags, features.DBReadRole) && s.vault != nil
+	return s.vault != nil
 }
 
 // readLoginOffered is whether Studio should offer adding the login: it is on and the project has none filed.

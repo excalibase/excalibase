@@ -8,7 +8,7 @@ import (
 	"net/http"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
+
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -41,8 +41,8 @@ type Settings struct {
 	FunctionsUnavailable bool
 	// HostMetrics: the host reports container metrics, which only a single host does.
 	HostMetrics bool
-	// Features decides which dark tools are offered; nil offers none.
-	Features features.Flags
+	// Offered says whether an install gave the settings a tool needs (the Need constants); nil offers none.
+	Offered func(need string) bool
 	// Confirmations keeps the destructive tools' confirmation tokens where every
 	// replica reads them; nil keeps them in this process, right for one replica.
 	Confirmations storage.MCPConfirmStore
@@ -109,7 +109,7 @@ func newServer(ctx context.Context, e *env, caller Caller) *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{Name: "excalibase", Version: "1.0.0"},
 		&mcp.ServerOptions{Instructions: instructions})
 	for _, entry := range catalogue() {
-		if entry.offeredTo(caller) && (entry.feature == "" || features.Enabled(ctx, e.settings.Features, entry.feature)) {
+		if entry.offeredTo(caller) && (entry.needs == "" || (e.settings.Offered != nil && e.settings.Offered(entry.needs))) {
 			entry.add(server, e, caller)
 		}
 	}

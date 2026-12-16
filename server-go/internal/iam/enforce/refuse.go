@@ -10,7 +10,7 @@ import (
 // The labels are fixed words: the verdict, the reason of the decision and nothing from the request.
 var enforced = promauto.NewCounterVec(prometheus.CounterOpts{
 	Name: "excalibase_iam_enforce_total",
-	Help: "Requests the IAM gate judged while FEATURE_IAM was on, by verdict and reason.",
+	Help: "Requests the IAM gate judged was on, by verdict and reason.",
 }, []string{"verdict", "reason"})
 
 func count(outcome Outcome) {

@@ -1,6 +1,6 @@
 #!/usr/bin/env sh
-# The serverless waker (EXC-995) is rendered only while the warm pool's flag is
-# on: a DaemonSet whose token is bound to the waker audience and mounted nowhere
+# The serverless waker (EXC-995) is rendered only when waker.ciliumPolicy=true
+# (the operator states the CNI is Cilium); there is no flag: a DaemonSet whose token is bound to the waker audience and mounted nowhere
 # else, an account no role is bound to, and a policy that lets it reach only
 # provisioning's in-cluster port and the project databases.
 #
@@ -69,27 +69,10 @@ if failures: sys.exit("%s: " % check + "; ".join(failures))
 ' "$check"
 }
 
-refuses() { # refuses <what> <message part> [helm args...]: the render must fail naming the value to set
-  what=$1; part=$2; shift 2
-  # shellcheck disable=SC2086
-  if out=$(helm template t "$CHART" $BASE "$@" 2>&1); then
-    echo "$what: rendered, it must be refused" >&2; exit 1
-  fi
-  case $out in *"$part"*) ;; *) echo "$what: refused without naming $part: $out" >&2; exit 1 ;; esac
-}
-
-ON="--set env.FEATURE_SERVERLESSWARMPOOL=true"
-# Flag off: nothing is rendered or demanded, whatever else is set.
+# No setting, no waker: nothing is rendered or demanded, and the render does not fail.
 render off
-render off --set waker.ciliumPolicy=true
+render off --set waker.ciliumPolicy=false
 render off --api-versions cilium.io/v2
-# Flag on and the operator states the CNI is Cilium: the policy and the env render.
-render cilium $ON --set waker.ciliumPolicy=true
-# The same flag without that statement is refused, naming the value to set. The
-# Cilium API alone is not taken as proof that Cilium enforces policy, and a
-# CIDR list is no way in (kube-proxy masquerades clients, so it cannot be told apart from pods).
-refuses "flag on, no ciliumPolicy" waker.ciliumPolicy $ON
-refuses "flag on, only the Cilium API present" waker.ciliumPolicy $ON --api-versions cilium.io/v2
-refuses "flag on, ciliumPolicy false" waker.ciliumPolicy $ON --set waker.ciliumPolicy=false
-refuses "flag on, source ranges listed" waker.ciliumPolicy $ON --set 'waker.allowedSourceCIDRs={203.0.113.0/24}'
+# The operator states the CNI is Cilium: the policy and the env render.
+render cilium --set waker.ciliumPolicy=true
 echo "waker chart cases passed"

@@ -29,18 +29,17 @@ func NewAppGitHandler(service *sitebuilds.Service) *AppGitHandler {
 	return &AppGitHandler{builds: service}
 }
 
-// Routes mounts the per-app git routes inside /apps/{appId}. dark hides every
-// route but the disconnect, which must work with the flag off; developer gates every change.
-func (h *AppGitHandler) Routes(r chi.Router, developer, dark func(http.Handler) http.Handler) {
-	r.With(dark).Get("/git", h.on(h.connection))
-	r.With(dark, developer).Put("/git", h.on(h.connect))
+// Routes mounts the per-app git routes inside /apps/{appId}; developer gates every change.
+func (h *AppGitHandler) Routes(r chi.Router, developer func(http.Handler) http.Handler) {
+	r.Get("/git", h.on(h.connection))
+	r.With(developer).Put("/git", h.on(h.connect))
 	r.With(developer).Delete("/git", h.disconnect)
-	r.With(dark, developer).Post("/git/sign-in", h.on(h.signIn))
-	r.With(dark, developer).Get("/git/repositories", h.on(h.repositories))
-	r.With(dark).Get("/builds", h.on(h.listBuilds))
-	r.With(dark, developer).Post("/builds", h.on(h.rebuild))
+	r.With(developer).Post("/git/sign-in", h.on(h.signIn))
+	r.With(developer).Get("/git/repositories", h.on(h.repositories))
+	r.Get("/builds", h.on(h.listBuilds))
+	r.With(developer).Post("/builds", h.on(h.rebuild))
 	// A build log is developers only: build output can print what a viewer should not see.
-	r.With(dark, developer, auth.RequireWriteCapableForSecrets).Get("/builds/{buildId}", h.on(h.getBuild))
+	r.With(developer, auth.RequireWriteCapableForSecrets).Get("/builds/{buildId}", h.on(h.getBuild))
 }
 
 func (h *AppGitHandler) on(next http.HandlerFunc) http.HandlerFunc {

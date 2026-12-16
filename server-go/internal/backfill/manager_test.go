@@ -274,20 +274,6 @@ func TestManagerStopProjectAlsoAsksOtherReplicasToStop(t *testing.T) {
 	}
 }
 
-func TestManagerStopsRunsWhenTheFeatureGoesOff(t *testing.T) {
-	store := newMemJobs()
-	var on atomic.Bool
-	on.Store(true)
-	manager := newTestManager(store, func(Job) Target { return &fakeTarget{max: 100000, size: 1} }, 2)
-	manager.SetEnabled(on.Load)
-	job, _ := manager.Start(context.Background(), jobFor("p1", "orders"))
-	on.Store(false)
-	manager.Wait()
-	if got := store.status(job.ID); got != StatusStopped {
-		t.Fatalf("status %s", got)
-	}
-}
-
 func TestManagerDoesNotRunTheSameJobTwiceInOneProcess(t *testing.T) {
 	store := newMemJobs()
 	block := make(chan struct{})

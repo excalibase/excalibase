@@ -59,7 +59,7 @@ export function SettingsPage() {
   const navigate = useNavigate();
   const [showDelete, setShowDelete] = useState(false);
   const deprovision = useDeprovisionDatabase();
-  const { majorupgrade, maintenanceupdates } = useFeatures();
+  const { maintenanceupdates } = useFeatures();
   const { data: project, isLoading, error: loadError } = useQuery({
     queryKey: ['project', projectId],
     queryFn: async () => {
@@ -199,11 +199,9 @@ export function SettingsPage() {
       </div>
       )}
 
-      {majorupgrade && (
       <div className="mb-8">
         <MajorUpgradeCard project={project} />
       </div>
-      )}
 
       {postgres && (
       <div className="mb-8">

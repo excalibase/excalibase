@@ -3,7 +3,7 @@ import { useParams, useSearchParams } from 'react-router-dom';
 import { getOrg } from '../../api/orgs';
 import { SkeletonCard } from '../../components/ui/Skeleton';
 import { useOrgAccess } from '../../hooks/useOrgAccess';
-import { useFeatureEnabled, useOrgLifecycle } from '../../hooks/useDeploymentMode';
+import { useOrgLifecycle } from '../../hooks/useDeploymentMode';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
 import { useAuthStore } from '../../stores/auth-store';
 import { serverErrorMessage } from '../../utils/serverError';
@@ -31,9 +31,8 @@ export function OrgV2Page() {
   const org = useQuery({ queryKey: ['org', orgId], queryFn: () => getOrg(orgId), enabled: orgId !== '' });
   const { can } = useOrgAccess(orgId);
   const lifecycle = useOrgLifecycle();
-  const iam = useFeatureEnabled('iam').enabled;
   const tab = params.get('tab');
-  const showAccess = iam && can('iam:WritePolicy');
+  const showAccess = can('iam:WritePolicy');
   useDocumentTitle(titleOf(tab));
 
   if (org.isError) {

@@ -80,6 +80,7 @@ func mcpServerTweaked(t *testing.T, flags features.Flags, tweak func(deps *handl
 		tweak(deps, instances, platform.Orgs)
 	}
 	cfg := config.AppConfig{DeploymentMode: "cloud", AppHostingEnabled: true, PublicBaseURL: "https://api.example.test"}
+	offerEverything(t, &cfg)
 	server := httptest.NewServer(buildRouter(cfg, platform, instances, deps))
 	t.Cleanup(server.Close)
 	return server, audit

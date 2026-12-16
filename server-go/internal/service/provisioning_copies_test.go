@@ -31,7 +31,7 @@ func clusterInstances(t *testing.T, mock *k8s.MockClient) int64 {
 }
 
 func withHA(svc *ProvisioningService) {
-	svc.flags = features.NewStatic(features.DBHA)
+	svc.flags = features.NewStatic()
 }
 
 func TestProvisionCopies_ChosenCopiesSizeTheClusterAndAreRecorded(t *testing.T) {
@@ -87,7 +87,7 @@ func TestProvisionCopies_RefusalsCreateNothing(t *testing.T) {
 	}
 	for name, c := range cases {
 		svc, _, mock := setupProvisioningTest(t)
-		svc.flags = features.NewStatic(features.DBHA)
+		svc.flags = features.NewStatic()
 		setOrgTier(svc, "org1", c.org)
 		mock.Capacity = roomyNodes(c.nodes)
 		_, err := svc.Provision(context.Background(), copiesRequest("org1", c.engine, copiesOf(c.copies)))
@@ -110,38 +110,6 @@ func TestProvisionCopies_NeedsOneNodePerCopy(t *testing.T) {
 	assertTooFewNodes(t, err, 3, 2)
 	if len(mock.CRDs) != 0 {
 		t.Errorf("nothing may be created: %d objects", len(mock.CRDs))
-	}
-}
-
-// A request that names copies while the feature is off is told so, never
-// silently given a different count.
-func TestProvisionCopies_RefusedWhileTheFeatureIsOff(t *testing.T) {
-	svc, _, mock := setupProvisioningTest(t)
-	setOrgTier(svc, "org1", domain.Standard)
-	_, err := svc.Provision(context.Background(), copiesRequest("org1", domain.PostgreSQL, copiesOf(2)))
-	if !errors.Is(err, ErrCopiesNotEnabled) {
-		t.Fatalf("err = %v, want ErrCopiesNotEnabled", err)
-	}
-	if len(mock.CRDs) != 0 {
-		t.Errorf("a refused request created %d objects", len(mock.CRDs))
-	}
-}
-
-// Off, a Standard org gets the plan's copies as before, and the row records them.
-func TestProvisionCopies_FeatureOffKeepsThePlanCountAndRecordsIt(t *testing.T) {
-	svc, store, mock := setupProvisioningTest(t)
-	setOrgTier(svc, "org1", domain.Standard)
-	mock.Capacity = roomyNodes(3)
-
-	resp, err := svc.Provision(context.Background(), copiesRequest("org1", domain.PostgreSQL, nil))
-	if err != nil {
-		t.Fatalf("Provision: %v", err)
-	}
-	if got := clusterInstances(t, mock); got != 3 {
-		t.Errorf("instances = %d, want the plan's 3", got)
-	}
-	if inst, _ := store.FindByProjectID(resp.ProjectID); inst.Copies == nil || *inst.Copies != 3 {
-		t.Errorf("recorded copies = %v, want 3", inst.Copies)
 	}
 }
 
@@ -198,24 +166,5 @@ func TestProvisionCopies_PlanBudgetAcceptsAChosenCount(t *testing.T) {
 	}
 	if got := clusterInstances(t, mock); got != 3 {
 		t.Errorf("cluster instances = %d, want the 3 asked for", got)
-	}
-}
-
-// The flag alone charges nothing on a self-hosted install, so there the plan still sets the copies.
-func TestProvisionCopies_PlanBudgetFlagWithoutAnActiveBudgetLeavesCopiesToThePlan(t *testing.T) {
-	svc, _, mock := setupProvisioningTest(t)
-	svc.flags = features.NewStatic(features.PlanBudget)
-	svc.reserver = &recordingReserver{inactive: true}
-	setOrgTier(svc, "org1", domain.Standard)
-	mock.Capacity = roomyNodes(3)
-
-	if _, err := svc.Provision(context.Background(), copiesRequest("org1", domain.PostgreSQL, copiesOf(2))); !errors.Is(err, ErrCopiesNotEnabled) {
-		t.Fatalf("a copies request with no budget charging it: %v, want ErrCopiesNotEnabled", err)
-	}
-	if _, err := svc.Provision(context.Background(), copiesRequest("org1", domain.PostgreSQL, nil)); err != nil {
-		t.Fatalf("Provision: %v", err)
-	}
-	if got := clusterInstances(t, mock); got != 3 {
-		t.Errorf("cluster instances = %d, want the plan's 3", got)
 	}
 }

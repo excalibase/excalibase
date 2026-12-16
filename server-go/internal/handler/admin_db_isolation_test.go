@@ -64,7 +64,7 @@ func (a *isolationAudit) LogAudit(_ context.Context, entry *domain.AuditEntry) e
 }
 
 func isolationRouter(api service.DBIsolationAPI, audit *isolationAudit, flags features.Flags) http.Handler {
-	h := NewAdminDBIsolationHandler(api, audit, flags)
+	h := NewAdminDBIsolationHandler(api, audit)
 	r := chi.NewRouter()
 	r.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -85,30 +85,17 @@ func isolationCall(router http.Handler, method, path, body string) *httptest.Res
 
 func TestAdminDBIsolation_StatusIsServed(t *testing.T) {
 	api := &fakeIsolation{}
-	w := isolationCall(isolationRouter(api, &isolationAudit{}, features.NewStatic(features.DBIsolate)), http.MethodGet, isolationBase, "")
+	w := isolationCall(isolationRouter(api, &isolationAudit{}, features.NewStatic()), http.MethodGet, isolationBase, "")
 	var got service.DBIsolationStatus
 	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &got) != nil || !got.Available || got.Isolated[0] != isolationProject {
 		t.Fatalf("status = %d %s", w.Code, w.Body.String())
 	}
 }
 
-func TestAdminDBIsolation_FlagOffIsUnmounted(t *testing.T) {
-	api := &fakeIsolation{}
-	router := isolationRouter(api, &isolationAudit{}, features.NewStatic())
-	for _, call := range [][2]string{{http.MethodGet, isolationBase}, {http.MethodPost, isolationBase + "/" + isolationProject + "/isolate"}} {
-		if w := isolationCall(router, call[0], call[1], isolationReason); w.Code != http.StatusNotFound {
-			t.Errorf("%s %s = %d", call[0], call[1], w.Code)
-		}
-	}
-	if len(api.calls) != 0 {
-		t.Fatalf("calls = %v", api.calls)
-	}
-}
-
 func TestAdminDBIsolation_IsolateAndRestoreAreAuditedWithTheReasonAndWhatWasReadBack(t *testing.T) {
 	api := &fakeIsolation{}
 	audit := &isolationAudit{}
-	router := isolationRouter(api, audit, features.NewStatic(features.DBIsolate))
+	router := isolationRouter(api, audit, features.NewStatic())
 	for _, action := range []string{"isolate", "restore"} {
 		w := isolationCall(router, http.MethodPost, fmt.Sprintf("%s/%s/%s", isolationBase, isolationProject, action), isolationReason)
 		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"serviceAddress":"203.0.113.20"`) {
@@ -132,7 +119,7 @@ func TestAdminDBIsolation_IsolateAndRestoreAreAuditedWithTheReasonAndWhatWasRead
 func TestAdminDBIsolation_AReasonIsRequiredAndNothingRunsWithout(t *testing.T) {
 	api := &fakeIsolation{}
 	audit := &isolationAudit{}
-	router := isolationRouter(api, audit, features.NewStatic(features.DBIsolate))
+	router := isolationRouter(api, audit, features.NewStatic())
 	for _, body := range []string{"", "{}", `{"reason":"   "}`, `{"reason":"` + strings.Repeat("x", 501) + `"}`, "not json"} {
 		if w := isolationCall(router, http.MethodPost, isolationBase+"/"+isolationProject+"/isolate", body); w.Code != http.StatusBadRequest {
 			t.Errorf("body %.20q = %d", body, w.Code)
@@ -161,7 +148,7 @@ func TestAdminDBIsolation_FailuresAreMappedAndAuditedWithoutInternals(t *testing
 	}
 	for _, tc := range cases {
 		audit := &isolationAudit{}
-		router := isolationRouter(&fakeIsolation{err: tc.err}, audit, features.NewStatic(features.DBIsolate))
+		router := isolationRouter(&fakeIsolation{err: tc.err}, audit, features.NewStatic())
 		w := isolationCall(router, http.MethodPost, isolationBase+"/"+isolationProject+"/isolate", isolationReason)
 		if w.Code != tc.code || !strings.Contains(w.Body.String(), tc.contains) {
 			t.Errorf("%v = %d %s, want %d containing %q", tc.err, w.Code, w.Body.String(), tc.code, tc.contains)
@@ -178,7 +165,7 @@ func TestAdminDBIsolation_FailuresAreMappedAndAuditedWithoutInternals(t *testing
 func TestAdminDBIsolation_AProjectIdThatIsNotALabelIsRefusedBeforeAnythingRuns(t *testing.T) {
 	api := &fakeIsolation{}
 	audit := &isolationAudit{}
-	router := isolationRouter(api, audit, features.NewStatic(features.DBIsolate))
+	router := isolationRouter(api, audit, features.NewStatic())
 	for _, id := range []string{"Proj_X", "-proj", "proj-", "a%0Ab", "..", strings.Repeat("a", 64)} {
 		for _, action := range []string{"isolate", "restore"} {
 			if w := isolationCall(router, http.MethodPost, isolationBase+"/"+id+"/"+action, isolationReason); w.Code != http.StatusBadRequest {

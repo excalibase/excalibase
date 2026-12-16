@@ -18,7 +18,6 @@ import { ResultPanel } from '../components/sql/ResultPanel';
 import { SqlAdvicePanel } from '../components/sql/SqlAdvicePanel';
 import { BackfillPanel } from '../components/sql/BackfillPanel';
 import type { StartBackfill } from '../types/backfill';
-import { useFeatureEnabled } from '../hooks/useDeploymentMode';
 import { useProjectRole } from '../hooks/useProjectRole';
 import { selectedOrWhole } from '../utils/editorSelection';
 
@@ -66,7 +65,6 @@ export function SqlEditorPage() {
   const { data: tableList = [] } = useTables(projectId ?? '');
   const { data: project } = useInstance(projectId ?? '');
   const dialect = sqlDialectFor(project);
-  const backfillOn = useFeatureEnabled('backfill').enabled;
   const [backfillOffer, setBackfillOffer] = useState<StartBackfill | null>(null);
   const { canDevelop } = useProjectRole(projectId ?? '');
 
@@ -277,11 +275,11 @@ export function SqlEditorPage() {
           onUseSafe={swapInSafeVersion}
           onRunAnyway={() => executeQuery.runHeld(runHandlers)}
           onDismiss={executeQuery.dismiss}
-          onRunAsBackfill={backfillOn && canDevelop ? (offer) => { executeQuery.dismiss(); setBackfillOffer(offer); } : undefined}
+          onRunAsBackfill={canDevelop ? (offer) => { executeQuery.dismiss(); setBackfillOffer(offer); } : undefined}
         />
       )}
 
-      {backfillOn && canDevelop && <BackfillPanel projectId={projectId ?? ''} getSql={() => selectedOrWhole(viewRef.current)} offer={backfillOffer} />}
+      {canDevelop && <BackfillPanel projectId={projectId ?? ''} getSql={() => selectedOrWhole(viewRef.current)} offer={backfillOffer} />}
 
       {result && <ResultPanel result={result} />}
     </div>

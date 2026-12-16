@@ -52,7 +52,7 @@ func heldRecord(id, orgID string) storage.RetainedServiceBackup {
 
 func heldRouter(h *RetainedBackupsHandler) http.Handler {
 	r := chi.NewRouter()
-	r.Route("/orgs/{orgId}", func(r chi.Router) { h.OrgRoutes(r, func(next http.Handler) http.Handler { return next }) })
+	r.Route("/orgs/{orgId}", func(r chi.Router) { h.OrgRoutes(r) })
 	return r
 }
 
@@ -166,19 +166,6 @@ func TestHeldBackupsHaveNoWriteRoutes(t *testing.T) {
 			if w.Code != http.StatusNotFound && w.Code != http.StatusMethodNotAllowed {
 				t.Errorf("%s %s: %d, want no such route", method, path, w.Code)
 			}
-		}
-	}
-}
-
-func TestAClosedGateAnswersNotFoundWithoutReadingTheStore(t *testing.T) {
-	source := &fakeHeldBackups{byOrg: map[string][]storage.RetainedServiceBackup{"o1": {heldRecord("bk-a", "o1")}}}
-	r := chi.NewRouter()
-	r.Route("/orgs/{orgId}", func(r chi.Router) {
-		NewRetainedBackupsHandler(source, roleMember{"o1", "u1", "admin"}).OrgRoutes(r, func(http.Handler) http.Handler { return http.NotFoundHandler() })
-	})
-	for _, path := range []string{"/orgs/o1/retained-backups", "/orgs/o1/retained-backups/bk-a"} {
-		if w := getHeld(r, path, "u1"); w.Code != http.StatusNotFound || len(source.asked) != 0 {
-			t.Errorf("%s: %d, store asked %v", path, w.Code, source.asked)
 		}
 	}
 }

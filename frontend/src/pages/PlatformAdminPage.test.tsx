@@ -93,27 +93,25 @@ describe('PlatformAdminPage', () => {
     renderPage('platform_admin', { features });
     expect(await screen.findByTestId('admin-console-v2')).toBeInTheDocument();
     expect(await screen.findByTestId('needs-attention')).toBeInTheDocument();
-    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Needs attention', 'Users', 'Organizations', 'Projects', 'Capacity', 'Tiers', 'Sign-in providers', ...extra, 'Notice', 'Signing key']);
+    const names = screen.getAllByRole('tab').map((tab) => tab.textContent?.replace(/\d+|no data|not collected/g, '').trim());
+    expect(names).toEqual(['Needs attention', 'Projects', 'Users', 'Organizations', ...extra, 'Sign-ups', 'Abuse', 'Traffic', 'Storage', 'Network', 'Notice', 'Signing key', 'Platform']);
   });
 
-  test('Capacity keeps the cluster numbers and Sign-in providers its own page; nothing of the old Platform tab is lost', async () => {
+  test('the platform tab keeps cluster capacity, plans, storage and sign-in providers', async () => {
     renderPage('platform_admin');
-    await userEvent.click(await screen.findByRole('tab', { name: 'Capacity' }));
+    await userEvent.click(await screen.findByRole('tab', { name: 'Platform' }));
     expect(await screen.findByText('3.60 / 4.00 cores')).toBeInTheDocument();
     expect(screen.getByText('5.0 / 8.0 GiB')).toBeInTheDocument();
     expect(screen.getByText(/limited by memory/)).toBeInTheDocument();
-    expect(screen.queryByTestId('sign-in-providers')).toBeNull();
-    await userEvent.click(screen.getByRole('tab', { name: 'Sign-in providers' }));
-    expect(await screen.findByTestId('sign-in-providers')).toBeInTheDocument();
+    expect(screen.getByTestId('sign-in-providers')).toBeInTheDocument();
   });
 
   // A single host has no cluster: its capacity answers 501, so the widget is not shown and nothing is asked.
   test('a single host shows no cluster capacity and does not ask for it', async () => {
     renderPage('platform_admin', { singleHost: true });
-    await userEvent.click(await screen.findByRole('tab', { name: 'Sign-in providers' }));
+    await userEvent.click(await screen.findByRole('tab', { name: 'Platform' }));
     // The page is rendered and the config is in once the providers card is there.
     expect(await screen.findByTestId('sign-in-providers')).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('tab', { name: 'Capacity' }));
     expect(screen.queryByText('Cluster capacity')).toBeNull();
     expect(api.get).not.toHaveBeenCalledWith('/capacity');
   });
@@ -122,7 +120,7 @@ describe('PlatformAdminPage', () => {
     renderPage('platform_admin', {
       capacity: { ...capacity, usableCpuMilli: 0, usableMemBytes: 0, requestedCpuMilli: 0, requestedMemBytes: 0 },
     });
-    await userEvent.click(await screen.findByRole('tab', { name: 'Capacity' }));
+    await userEvent.click(await screen.findByRole('tab', { name: 'Platform' }));
     expect(await screen.findByText('0.00 / 0.00 cores')).toBeInTheDocument();
   });
 
@@ -171,7 +169,7 @@ describe('PlatformAdminPage', () => {
   test('an operator sees projects and the platform cards, and cannot drop', async () => {
     renderPage('platform_operator');
     expect(await screen.findByText('shop')).toBeInTheDocument();
-    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Projects', 'Capacity', 'Tiers']);
+    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Projects', 'Platform']);
     expect(screen.queryByTestId('needs-attention')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Open/ })).not.toBeInTheDocument();
     for (const button of screen.getAllByRole('button', { name: /Drop/ })) {
@@ -206,26 +204,19 @@ describe('PlatformAdminPage analytics tabs (EXC-898)', () => {
   beforeEach(() => vi.clearAllMocks());
   afterEach(() => useAuthStore.getState().clearAuth());
 
-  test('with the flag off there are no analytics tabs and the server is not asked', async () => {
-    renderPage('platform_admin', { features: { adminanalytics: false } });
-    await screen.findByTestId('needs-attention');
-    await waitFor(() => expect(vi.mocked(api.get).mock.calls.some(([url]) => url === '/config')).toBe(true));
-    expect(screen.queryByRole('tab', { name: /Abuse|Traffic|Storage|Sign-ups/ })).not.toBeInTheDocument();
-    expect(analyticsCalls()).toHaveLength(0);
-  });
 
-  test('with the flag on a platform admin gets the analytics tabs in the same bar, with counts', async () => {
-    renderPage('platform_admin', { features: { adminanalytics: true } });
+  test('a platform admin gets the analytics tabs in the same bar, with counts', async () => {
+    renderPage('platform_admin');
     const signups = await screen.findByRole('tab', { name: /Sign-ups/ });
     await waitFor(() => expect(signups).toHaveTextContent('292'));
-    expect(screen.getAllByRole('tab').map((tab) => tab.textContent?.replace(/\d+|·|no data|not collected/g, '').trim())).toEqual(
-      ['Needs attention', 'Users', 'Organizations', 'Projects', 'Capacity', 'Tiers', 'Sign-in providers', 'Sign-ups', 'Abuse', 'Traffic', 'Storage', 'Notice', 'Signing key'],
+    expect(screen.getAllByRole('tab').map((tab) => tab.textContent?.replace(/\d+|no data|not collected/g, '').trim())).toEqual(
+      ['Needs attention', 'Projects', 'Users', 'Organizations', 'Sign-ups', 'Abuse', 'Traffic', 'Storage', 'Network', 'Notice', 'Signing key', 'Platform'],
     );
   });
 
-  test('an operator never gets the analytics tabs, flag or not', async () => {
-    renderPage('platform_operator', { features: { adminanalytics: true } });
-    await screen.findByRole('tab', { name: 'Capacity' });
+  test('an operator never gets the analytics tabs', async () => {
+    renderPage('platform_operator');
+    await screen.findByRole('tab', { name: 'Platform' });
     await waitFor(() => expect(vi.mocked(api.get).mock.calls.some(([url]) => url === '/config')).toBe(true));
     expect(screen.queryByRole('tab', { name: /Abuse/ })).not.toBeInTheDocument();
     expect(analyticsCalls()).toHaveLength(0);

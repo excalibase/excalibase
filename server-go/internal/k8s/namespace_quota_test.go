@@ -20,9 +20,9 @@ func TestNamespaceQuotaForPlan(t *testing.T) {
 		plan PlanQuotaInputs
 		want NamespaceQuota
 	}{
-		"free keeps the floor": {PlanQuotaInputs{DBInstances: 1, Apps: 2, AppMaxReplicas: 1}, NamespaceQuota{Pods: 26, PVCs: 7, Services: 17}},
-		"standard":             {PlanQuotaInputs{DBInstances: 3, Apps: 5, AppMaxReplicas: 3}, NamespaceQuota{Pods: 45, PVCs: 13, Services: 20}},
-		"enterprise":           {PlanQuotaInputs{DBInstances: 5, Apps: 20, AppMaxReplicas: 3}, NamespaceQuota{Pods: 120, PVCs: 45, Services: 35}},
+		"free keeps the floor": {PlanQuotaInputs{DBInstances: 1, Apps: 2, AppMaxReplicas: 1}, NamespaceQuota{Pods: 28, PVCs: 7, Services: 17}},
+		"standard":             {PlanQuotaInputs{DBInstances: 3, Apps: 5, AppMaxReplicas: 3}, NamespaceQuota{Pods: 60, PVCs: 13, Services: 20}},
+		"enterprise":           {PlanQuotaInputs{DBInstances: 5, Apps: 20, AppMaxReplicas: 3}, NamespaceQuota{Pods: 180, PVCs: 45, Services: 35}},
 		"no apps is the floor": {PlanQuotaInputs{DBInstances: 5}, DefaultNamespaceQuota},
 	}
 	for name, tc := range cases {

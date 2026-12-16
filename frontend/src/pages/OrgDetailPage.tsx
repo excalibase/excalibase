@@ -10,7 +10,7 @@ import { InviteLinkNotice } from '../components/InviteLinkNotice';
 import { HeldBackupsSection } from '../components/HeldBackupsSection';
 import { useAuthStore } from '../stores/auth-store';
 import { useOrgAccess } from '../hooks/useOrgAccess';
-import { useFeatureEnabled, useOrgLifecycle, useStudioV2Settling } from '../hooks/useDeploymentMode';
+import { useOrgLifecycle, useStudioV2Settling } from '../hooks/useDeploymentMode';
 import { OrgV2Page } from './org/OrgV2Page';
 import { AccessTab } from '../components/iam/AccessTab';
 import { MemberPolicies } from '../components/iam/MemberPolicies';
@@ -45,7 +45,6 @@ function OrgDetailV1() {
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState<'projects' | 'members' | 'settings' | 'access'>('projects');
   // The policy routes need Admin and answer 404 while the feature is off, so neither is asked for otherwise.
-  const { enabled: iamFeature } = useFeatureEnabled('iam');
   const [policiesOf, setPoliciesOf] = useState<string | null>(null);
 
   // Invite state
@@ -157,7 +156,7 @@ function OrgDetailV1() {
   };
 
 
-  const showAccess = iamFeature && can('iam:WritePolicy');
+  const showAccess = can('iam:WritePolicy');
   const tabs = showAccess ? (['projects', 'members', 'settings', 'access'] as const) : (['projects', 'members', 'settings'] as const);
 
   if (loadError && !org) {

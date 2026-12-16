@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"github.com/excalibase/provisioning-poc/internal/authz"
 	"reflect"
 	"testing"
 	"time"
@@ -108,7 +109,19 @@ func (w *sshWorld) authorizer() *SSHAuthorizer {
 		panic(err)
 	}
 	authorizer.now = func() time.Time { return sshOpenNow }
-	return authorizer
+	return authorizer.WithPolicy(roleMirrorPolicy{w})
+}
+
+// roleMirrorPolicy answers as the managed policies the roles mirror do: a developer, an admin and an owner may
+// open a tunnel, a viewer and a stranger may not. The world's role stands for the person's attachments.
+type roleMirrorPolicy struct{ world *sshWorld }
+
+func (p roleMirrorPolicy) ProjectAllows(ctx context.Context, userID, _ string, _ authz.Action) (bool, error) {
+	role, err := p.world.MemberRole(ctx, userID, p.world.instance)
+	if err != nil {
+		return false, err
+	}
+	return role == domain.OrgRoleDeveloper || role == domain.OrgRoleAdmin || role == domain.OrgRoleOwner, nil
 }
 
 func sshOpenRequest() SSHAuthorizeRequest {

@@ -25,12 +25,6 @@ test.describe('Storage S3 access keys', () => {
     await mockProjectRole(page, 'owner');
   });
 
-  test('hidden while the feature is off', async ({ page }) => {
-    await mockS3(page, false);
-    await page.goto('/project/test-project/storage');
-    await expect(page.getByRole('button', { name: 'Delete bucket' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'S3 access' })).toHaveCount(0);
-  });
 
   test('creates a key, shows the secret once, and revokes it', async ({ page }) => {
     await mockS3(page, true);

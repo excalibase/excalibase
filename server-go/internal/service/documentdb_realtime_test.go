@@ -77,7 +77,7 @@ func singleHostDocuments(t *testing.T, answers documentDBAnswers, on bool) (*reg
 	h.svc.factory = provisioner.NewFactory(pg)
 	h.svc.SetDockerClient(docker)
 	if on {
-		h.svc.SetFeatures(features.NewStatic(features.DocumentDBRealtime))
+		h.svc.SetFeatures(features.NewStatic())
 	}
 	return h, docker
 }
@@ -124,17 +124,6 @@ func TestRegistrationStartsNoDocumentWatcherOnAProjectNotSetUp(t *testing.T) {
 	}
 	if len(docker.specs) != 0 || ranRealtimeSQL(dockerCommands(docker)) {
 		t.Fatalf("a project never set up for realtime was changed: %v", docker.calls)
-	}
-}
-
-func TestWithTheFeatureOffNoDocumentWatcherStarts(t *testing.T) {
-	h, docker := singleHostDocuments(t, documentDBAnswers{setUp: true}, false)
-	pc := provisioner.NewProvisionContext(nil, nil)
-	if err := h.svc.deployWatcher(context.Background(), singleHostRoleSpec(true), pc, tenantcert.Material{}, "watcher-pw"); err != nil {
-		t.Fatal(err)
-	}
-	if len(docker.calls) != 0 {
-		t.Fatalf("feature off, calls %v", docker.calls)
 	}
 }
 
@@ -206,7 +195,7 @@ func clusterDocuments(t *testing.T, answers documentDBAnswers) (*registrationHar
 	h.svc.factory = provisioner.NewFactory(pg)
 	nats := newFakeNatsCredStore()
 	h.svc.SetNatsCredentialMinter(NewNatsCredentialMinter(nats))
-	h.svc.SetFeatures(features.NewStatic(features.DocumentDBRealtime))
+	h.svc.SetFeatures(features.NewStatic())
 	h.kube.ExecAnswer = answers.answer
 	inst := restoredInstance()
 	inst.DocumentDB = true

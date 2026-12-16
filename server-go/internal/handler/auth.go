@@ -15,7 +15,6 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/loginguard"
 	"github.com/excalibase/provisioning-poc/internal/orgguard"
 	"github.com/excalibase/provisioning-poc/internal/ratelimit"
@@ -30,18 +29,17 @@ const errNotAuthenticated = "not authenticated"
 
 type AuthHandler struct {
 	// creditSignup tells the credit ledger about sign-ups and verified addresses (EXC-866); nil when not wired.
-	creditSignup   CreditSignup
-	userStore      storage.UserStore
-	tokenStore     storage.TokenStore
-	accessKeyFlags features.Flags            // gates minting access keys; nil keeps every new token a legacy one
-	keyPolicies    storage.KeyPolicyResolver // finds a key policy's org; nil refuses every key policy
-	orgStore       storage.OrgStore          // optional — joins an org through an invite token at registration
-	instanceStore  storage.InstanceStore     // optional — lets CreateToken bind a PAT to a project the caller can see
-	orgGuard       *orgguard.Guard
-	auditLog       auditWriter        // optional — records PAT rotations
-	signupGuard    *abuse.SignupGuard // optional — EXC-755
-	inviteOnly     bool               // when true, only an invite token (or the first admin) may register
-	setupTokens    storage.SetupTokenStore
+	creditSignup  CreditSignup
+	userStore     storage.UserStore
+	tokenStore    storage.TokenStore
+	keyPolicies   storage.KeyPolicyResolver // finds a key policy's org; nil refuses every key policy
+	orgStore      storage.OrgStore          // optional — joins an org through an invite token at registration
+	instanceStore storage.InstanceStore     // optional — lets CreateToken bind a PAT to a project the caller can see
+	orgGuard      *orgguard.Guard
+	auditLog      auditWriter        // optional — records PAT rotations
+	signupGuard   *abuse.SignupGuard // optional — EXC-755
+	inviteOnly    bool               // when true, only an invite token (or the first admin) may register
+	setupTokens   storage.SetupTokenStore
 	// ceilings bound what a service token may mint or rotate for each
 	// principal it manages (EXC-485); a principal without one gets nothing.
 	ceilings   map[string][]string

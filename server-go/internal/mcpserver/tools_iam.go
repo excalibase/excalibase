@@ -9,8 +9,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-
-	"github.com/excalibase/provisioning-poc/internal/features"
 )
 
 // Policies and service accounts of an organisation (EXC-980), behind iam. Every tool is one call into the IAM
@@ -169,19 +167,19 @@ type iamRequest struct {
 
 func iamPolicyTools() []entry {
 	return []entry{
-		dark(features.IAM, tool("list_iam_policies", "The organization's policies: the built-in ones and its own, with their documents. Needs Admin.", readTool,
+		tool("list_iam_policies", "The organization's policies: the built-in ones and its own, with their documents. Needs Admin.", readTool,
 			func(ctx context.Context, c *call, in orgArg) (any, error) {
 				return iamRead(ctx, c, in.OrgID, segPolicies)
-			})),
-		dark(features.IAM, tool("get_iam_policy", "One policy with its document, built-in or the organization's own. Needs Admin.", readTool,
+			}),
+		tool("get_iam_policy", "One policy with its document, built-in or the organization's own. Needs Admin.", readTool,
 			func(ctx context.Context, c *call, in policyIDArg) (any, error) {
 				return iamRead(ctx, c, in.OrgID, segPolicies, in.PolicyID)
-			})),
-		dark(features.IAM, tool("create_iam_policy", "Create a policy of the organization: a document of allow and deny statements over actions and resources. "+
-			"A caller cannot write a policy that allows more than they hold. Needs Admin."+changeNote, writeTool, createIAMPolicy)),
-		dark(features.IAM, tool("edit_iam_policy", "Replace a policy's document with its next version. The policy keeps its id and whoever holds it. "+
-			"Editing a policy with a deny that someone holds is for an Owner. Built-in policies are read-only."+changeNote, writeTool, editIAMPolicy)),
-		dark(features.IAM, tool("delete_iam_policy", "Delete one of the organization's policies. It is refused while anyone holds it."+changeNote, writeTool, deleteIAMPolicy)),
+			}),
+		tool("create_iam_policy", "Create a policy of the organization: a document of allow and deny statements over actions and resources. "+
+			"A caller cannot write a policy that allows more than they hold. Needs Admin."+changeNote, writeTool, createIAMPolicy),
+		tool("edit_iam_policy", "Replace a policy's document with its next version. The policy keeps its id and whoever holds it. "+
+			"Editing a policy with a deny that someone holds is for an Owner. Built-in policies are read-only."+changeNote, writeTool, editIAMPolicy),
+		tool("delete_iam_policy", "Delete one of the organization's policies. It is refused while anyone holds it."+changeNote, writeTool, deleteIAMPolicy),
 	}
 }
 

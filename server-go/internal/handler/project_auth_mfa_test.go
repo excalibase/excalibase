@@ -91,7 +91,7 @@ func setupMFAHandler(t *testing.T, on ...features.Feature) oauthFixture {
 }
 
 func TestAuthMFA_EnableCreatesTheKeyThenTheSwitchAndNeverAnswersTheKey(t *testing.T) {
-	f := setupMFAHandler(t, features.AuthMFA)
+	f := setupMFAHandler(t)
 	w := doJSON(f.router, http.MethodPut, testMFA, map[string]any{"enabled": true})
 	body := decodeObject(t, w.Body.Bytes())
 	if w.Code != http.StatusOK || body["mfaEnabled"] != true || body["siteUrl"] != "" {
@@ -111,7 +111,7 @@ func TestAuthMFA_EnableCreatesTheKeyThenTheSwitchAndNeverAnswersTheKey(t *testin
 }
 
 func TestAuthMFA_EnableKeepsAnExistingKeyAndOffKeepsItToo(t *testing.T) {
-	f := setupMFAHandler(t, features.AuthMFA)
+	f := setupMFAHandler(t)
 	existing, _ := domain.NewMFAKey()
 	f.vault.data[testMFAKeyAt] = map[string]string{domain.MFAKeyField: existing}
 	if w := doJSON(f.router, http.MethodPut, testMFA, map[string]any{"enabled": true}); w.Code != http.StatusOK {
@@ -136,7 +136,7 @@ func TestAuthMFA_EnableKeepsAnExistingKeyAndOffKeepsItToo(t *testing.T) {
 // A key that is there but unreadable is never overwritten: factors may be sealed with it.
 func TestAuthMFA_AnInvalidKeyIsRefusedAndLeftAlone(t *testing.T) {
 	for _, stored := range []map[string]string{{domain.MFAKeyField: "short"}, {"other": "x"}} {
-		f := setupMFAHandler(t, features.AuthMFA)
+		f := setupMFAHandler(t)
 		f.vault.data[testMFAKeyAt] = stored
 		w := doJSON(f.router, http.MethodPut, testMFA, map[string]any{"enabled": true})
 		if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "not a valid key") {
@@ -153,7 +153,7 @@ func TestAuthMFA_AnInvalidKeyIsRefusedAndLeftAlone(t *testing.T) {
 }
 
 func TestAuthMFA_EnableRecordsTheKeyFingerprint(t *testing.T) {
-	f := setupMFAHandler(t, features.AuthMFA)
+	f := setupMFAHandler(t)
 	if w := doJSON(f.router, http.MethodPut, testMFA, map[string]any{"enabled": true}); w.Code != http.StatusOK {
 		t.Fatalf("PUT: %d %s", w.Code, w.Body.String())
 	}
@@ -170,7 +170,7 @@ func TestAuthMFA_AKeyLostAfterEnrolmentIsNeverReplaced(t *testing.T) {
 	original, _ := domain.NewMFAKey()
 	other, _ := domain.NewMFAKey()
 	for name, vaultHolds := range map[string]map[string]string{"lost": nil, "replaced": {domain.MFAKeyField: other}} {
-		f := setupMFAHandler(t, features.AuthMFA)
+		f := setupMFAHandler(t)
 		f.signIn.mfaKeyFingerprints = map[string]string{testOAuthProject: domain.MFAKeyFingerprint(original)}
 		if vaultHolds != nil {
 			f.vault.data[testMFAKeyAt] = vaultHolds
@@ -189,7 +189,7 @@ func TestAuthMFA_AKeyLostAfterEnrolmentIsNeverReplaced(t *testing.T) {
 }
 
 func TestAuthMFA_AnUnreadableVaultNeverMintsAKey(t *testing.T) {
-	f := setupMFAHandler(t, features.AuthMFA)
+	f := setupMFAHandler(t)
 	f.handler.authOAuth.Secrets = unreachableVault{f.vault}
 	w := doJSON(f.router, http.MethodPut, testMFA, map[string]any{"enabled": true})
 	if w.Code != http.StatusServiceUnavailable || strings.Contains(w.Body.String(), "sealed") {
@@ -201,7 +201,7 @@ func TestAuthMFA_AnUnreadableVaultNeverMintsAKey(t *testing.T) {
 }
 
 func TestAuthMFA_AFailedKeyWriteLeavesTheSwitchOff(t *testing.T) {
-	f := setupMFAHandler(t, features.AuthMFA)
+	f := setupMFAHandler(t)
 	f.handler.authOAuth.Secrets = failingPutSecrets{f.vault}
 	if w := doJSON(f.router, http.MethodPut, testMFA, map[string]any{"enabled": true}); w.Code != http.StatusInternalServerError {
 		t.Fatalf("PUT: %d", w.Code)
@@ -215,7 +215,7 @@ func TestAuthMFA_AFailedKeyWriteLeavesTheSwitchOff(t *testing.T) {
 }
 
 func TestAuthMFA_StoreFailureIsA500(t *testing.T) {
-	f := setupMFAHandler(t, features.AuthMFA)
+	f := setupMFAHandler(t)
 	f.signIn.err = errors.New("db down at 10.0.0.9")
 	w := doJSON(f.router, http.MethodPut, testMFA, map[string]any{"enabled": false})
 	if w.Code != http.StatusInternalServerError || strings.Contains(w.Body.String(), "10.0.0.9") {
@@ -224,7 +224,7 @@ func TestAuthMFA_StoreFailureIsA500(t *testing.T) {
 }
 
 func TestAuthMFA_BodyMustBeOneBoolean(t *testing.T) {
-	f := setupMFAHandler(t, features.AuthMFA)
+	f := setupMFAHandler(t)
 	for _, body := range []string{``, `{}`, `{"enabled":"yes"}`, `{"enabled":null}`, `not json`, `{"enabled":true,"key":"x"}`} {
 		if w := doRequest(f.router, http.MethodPut, testMFA, body); w.Code != http.StatusBadRequest {
 			t.Errorf("%q: %d", body, w.Code)
@@ -235,89 +235,31 @@ func TestAuthMFA_BodyMustBeOneBoolean(t *testing.T) {
 	}
 }
 
-func TestAuthMFA_SwitchAnswersAsUnmountedWhileTheFlagIsOff(t *testing.T) {
-	f := setupMFAHandler(t, features.AuthOAuth, features.AuthGuest, features.AuthUser)
-	if w := doJSON(f.router, http.MethodPut, testMFA, map[string]any{"enabled": true}); w.Code != http.StatusNotFound {
-		t.Fatalf("PUT: %d", w.Code)
-	}
-	if len(f.vault.data) != 0 || f.signIn.signIn[testOAuthProject].MFAEnabled {
-		t.Fatal("the flag-off route changed something")
-	}
-}
-
 func TestAuthMFA_UnwiredIsUnavailable(t *testing.T) {
-	f := setupMFAHandler(t, features.AuthMFA)
+	f := setupMFAHandler(t)
 	f.handler.authOAuth.MFA = nil
 	if w := doJSON(f.router, http.MethodPut, testMFA, map[string]any{"enabled": true}); w.Code != http.StatusServiceUnavailable {
 		t.Fatalf("PUT: %d", w.Code)
 	}
-	f = setupMFAHandler(t, features.AuthMFA)
+	f = setupMFAHandler(t)
 	f.handler.authOAuth.Secrets = nil
 	if w := doJSON(f.router, http.MethodPut, testMFA, map[string]any{"enabled": true}); w.Code != http.StatusServiceUnavailable {
 		t.Fatalf("PUT without a vault: %d", w.Code)
 	}
 }
 
-func TestAuthMFA_SettingsCarryTheSwitchOnlyWhileTheFlagIs(t *testing.T) {
-	for _, flags := range [][]features.Feature{{features.AuthMFA}, {features.AuthMFA, features.AuthOAuth}} {
-		f := setupMFAHandler(t, flags...)
-		f.signIn.signIn[testOAuthProject] = domain.ProjectAuthSignIn{RedirectURLs: []string{}, AllowNewUsers: true, MFAEnabled: true}
-		w := doJSON(f.router, http.MethodGet, testOAuthSettings, nil)
-		if w.Code != http.StatusOK || decodeObject(t, w.Body.Bytes())["mfaEnabled"] != true {
-			t.Fatalf("%v GET: %d %s", flags, w.Code, w.Body.String())
-		}
-		w = doJSON(f.router, http.MethodPut, testOAuthSettings, map[string]any{"siteUrl": ""})
-		if w.Code != http.StatusOK || decodeObject(t, w.Body.Bytes())["mfaEnabled"] != true || !f.signIn.signIn[testOAuthProject].MFAEnabled {
-			t.Fatalf("%v PUT: %d %s", flags, w.Code, w.Body.String())
-		}
-	}
-	off := setupMFAHandler(t, features.AuthOAuth, features.AuthGuest)
-	off.signIn.signIn[testOAuthProject] = domain.ProjectAuthSignIn{RedirectURLs: []string{}, AllowNewUsers: true, MFAEnabled: true}
-	assertNoSignInKeys(t, doJSON(off.router, http.MethodGet, testOAuthSettings, nil).Body.Bytes(), "mfaEnabled")
-}
-
 func TestAuthMFA_SettingsReadFailureIsA500(t *testing.T) {
-	f := setupMFAHandler(t, features.AuthMFA)
+	f := setupMFAHandler(t)
 	f.signIn.err = errors.New("db down")
 	if w := doJSON(f.router, http.MethodGet, testOAuthSettings, nil); w.Code != http.StatusInternalServerError {
 		t.Fatalf("GET: %d", w.Code)
 	}
 }
 
-func TestAuthMFA_InfoSaysOnOnlyWithTheFlagAndTheSwitch(t *testing.T) {
-	cases := []struct {
-		flags  []features.Feature
-		stored bool
-		want   bool
-	}{
-		{[]features.Feature{features.AuthMFA}, true, true},
-		{[]features.Feature{features.AuthMFA}, false, false},
-		{nil, true, false},
-		{[]features.Feature{features.AuthOAuth, features.AuthOTP, features.AuthGuest, features.AuthUser}, true, false},
-	}
-	for _, tc := range cases {
-		f := setupMFAHandler(t, tc.flags...)
-		f.signIn.signIn[testOAuthProject] = domain.ProjectAuthSignIn{RedirectURLs: []string{}, AllowNewUsers: true, MFAEnabled: tc.stored}
-		w := doJSON(f.router, http.MethodGet, testOAuthInfo, nil)
-		if w.Code != http.StatusOK {
-			t.Fatalf("%+v: %d", tc, w.Code)
-		}
-		info := decodeObject(t, w.Body.Bytes())
-		if got, present := info["mfaEnabled"]; tc.want != present || (present && got != true) {
-			t.Errorf("flags %v switch %v: mfaEnabled = %v (present %v)", tc.flags, tc.stored, got, present)
-		}
-	}
-	f := setupMFAHandler(t, features.AuthMFA)
-	f.signIn.err = errors.New("db down")
-	if w := doJSON(f.router, http.MethodGet, testOAuthInfo, nil); w.Code == http.StatusOK {
-		t.Fatal("/info answered without knowing the switch")
-	}
-}
-
 func TestAuthMFA_InfoCarriesTheRecordedKeyFingerprintOnlyWhileOn(t *testing.T) {
 	recorded := domain.MFAKeyFingerprint("a-key")
 	for _, on := range []bool{true, false} {
-		f := setupMFAHandler(t, features.AuthMFA)
+		f := setupMFAHandler(t)
 		f.signIn.signIn[testOAuthProject] = domain.ProjectAuthSignIn{RedirectURLs: []string{}, AllowNewUsers: true, MFAEnabled: on}
 		f.signIn.mfaKeyFingerprints = map[string]string{testOAuthProject: recorded}
 		w := doJSON(f.router, http.MethodGet, testOAuthInfo, nil)
@@ -331,7 +273,7 @@ func TestAuthMFA_InfoCarriesTheRecordedKeyFingerprintOnlyWhileOn(t *testing.T) {
 // Two enables at once: the one that loses the conditional write uses the key
 // the winner stored and never writes its own.
 func TestAuthMFA_ALostRaceUsesTheStoredKey(t *testing.T) {
-	f := setupMFAHandler(t, features.AuthMFA)
+	f := setupMFAHandler(t)
 	winner, _ := domain.NewMFAKey()
 	racing := &racingVault{fakeVault: f.vault, winner: winner}
 	f.handler.authOAuth.Secrets = racing

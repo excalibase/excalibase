@@ -21,6 +21,8 @@ function serve(features: Record<string, boolean>) {
         { hook: 'send_email', enabled: false, host: '', url: '' },
       ] } };
     }
+    if (path === '/projects/proj-1/auth-providers') return { data: { providers: [] } };
+    if (path === '/projects/proj-1/auth-hooks') return { data: { secretSet: false, canChange: true, hooks: [] } };
     return { data: [] };
   });
 }
@@ -43,20 +45,10 @@ beforeEach(() => {
 });
 
 describe('auth hooks', () => {
-  test('stay hidden, and unread, while the authhooks feature is off', async () => {
-    serve({ authoauth: true, authotp: true, authguest: true, authuser: true });
-    renderPage();
-    await screen.findByTestId('redirect-urls-card');
-    expect(screen.queryByTestId('auth-hooks-card')).not.toBeInTheDocument();
-    expect(api.get).not.toHaveBeenCalledWith(HOOKS_PATH);
-  });
-
-  test('show with authhooks alone, without the sign-in method cards', async () => {
-    serve({ authhooks: true });
+  test('show without the sign-in method cards', async () => {
+    serve({});
     renderPage();
     expect(await screen.findByTestId('auth-hook-send_email')).toBeInTheDocument();
     expect(screen.getByTestId('auth-hooks-card')).toBeInTheDocument();
-    expect(screen.queryByTestId('redirect-urls-card')).not.toBeInTheDocument();
-    expect(screen.queryByTestId('guest-sign-in-card')).not.toBeInTheDocument();
   });
 });

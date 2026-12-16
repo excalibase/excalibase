@@ -8,11 +8,10 @@ import { CreateKeyForm } from '../components/accesskeys/CreateKeyForm';
 import { KeyTable } from '../components/accesskeys/KeyTable';
 import { NewKeyNotice } from '../components/accesskeys/NewKeyNotice';
 import { RotateKeyDialog } from '../components/accesskeys/RotateKeyDialog';
-import { useFeatureEnabled, useStudioV2 } from '../hooks/useDeploymentMode';
+import { useStudioV2 } from '../hooks/useDeploymentMode';
 import { AccessKeysV2 } from '../components/accesskeys/v2/AccessKeysV2';
 import { useInstances } from '../hooks/useProvisioning';
 import { useKeyPolicies } from '../api/keyPolicies';
-import { AccessTokensPage } from './AccessTokensPage';
 import { useAccessTokens, useRevokeAccessToken, type AccessToken } from '../api/accessTokens';
 import {
   MAX_ACTIVE_KEYS, activeKeyCount, keyErrorText, toIssuedKey, useRotateAccessKey, type IssuedKey,
@@ -114,11 +113,7 @@ function AccessKeysView() {
   );
 }
 
-// Access keys while the server reports the feature; until then, and when it is off, the page as before.
+// Personal tokens are access keys: a key ID and a secret.
 export function AccessKeysPage() {
-  const { enabled, isLoading } = useFeatureEnabled('accesskeys');
-  const studioV2 = useStudioV2().enabled;
-  if (isLoading) return <Loader2 className="w-5 h-5 animate-spin text-text-secondary" aria-label="Loading" />;
-  if (!enabled) return <AccessTokensPage />;
-  return studioV2 ? <AccessKeysV2 /> : <V1Marker name="AccessKeysView"><AccessKeysView /></V1Marker>;
+  return useStudioV2().enabled ? <AccessKeysV2 /> : <V1Marker name="AccessKeysView"><AccessKeysView /></V1Marker>;
 }

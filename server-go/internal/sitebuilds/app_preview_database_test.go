@@ -7,7 +7,6 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/apppreviews"
-	"github.com/excalibase/provisioning-poc/internal/features"
 )
 
 // EXC-660: an Admin lets an app's previews read the project's database; off until they do.
@@ -28,8 +27,7 @@ func (f *fakeDatabaseControl) WithdrawDatabaseAccess(_ context.Context, _, appID
 func databaseBed(t *testing.T, control *fakeDatabaseControl) *testBed {
 	t.Helper()
 	bed := newTestBed(true)
-	bed.service.EnableApps(AppSupport{Apps: envApps{}, Limits: fakeLimits{}, Files: bed.provider, PreviewDatabase: control,
-		Flags: features.NewStatic(features.AppGitBuilds, features.AppPreviews)})
+	bed.service.EnableApps(AppSupport{Apps: envApps{}, Limits: fakeLimits{}, Files: bed.provider, PreviewDatabase: control})
 	bed.connectApp(AppSettings{})
 	return bed
 }
@@ -78,8 +76,7 @@ func TestSetAppPreviewDatabase_RefusesADatabaseThatCannotGiveALogin(t *testing.T
 
 func TestSetAppPreviewDatabase_AnInstallWithNoDatabaseControlRefusesIt(t *testing.T) {
 	bed := newTestBed(true)
-	bed.service.EnableApps(AppSupport{Apps: envApps{}, Limits: fakeLimits{}, Files: bed.provider,
-		Flags: features.NewStatic(features.AppGitBuilds, features.AppPreviews)})
+	bed.service.EnableApps(AppSupport{Apps: envApps{}, Limits: fakeLimits{}, Files: bed.provider})
 	bed.connectApp(AppSettings{})
 	var input *InputError
 	if _, err := bed.service.SetAppPreviewDatabase(context.Background(), testProject, testApp, true); !errors.As(err, &input) {
@@ -114,16 +111,6 @@ func TestSetAppPreviewDatabase_AFailedWithdrawalIsToldButTheSettingIsSaved(t *te
 	settings, _ := bed.service.AppPreviewSettings(ctx, testProject, testApp)
 	if settings.DatabaseRead {
 		t.Fatal("the setting stayed on: new previews would get a login")
-	}
-}
-
-func TestSetAppPreviewDatabase_PreviewsOfAppsAreBehindTheFlagAndTheConnection(t *testing.T) {
-	bed := newTestBed(true)
-	bed.service.EnableApps(AppSupport{Apps: envApps{}, Limits: fakeLimits{}, Files: bed.provider, PreviewDatabase: &fakeDatabaseControl{},
-		Flags: features.NewStatic(features.AppGitBuilds)})
-	bed.connectApp(AppSettings{})
-	if _, err := bed.service.SetAppPreviewDatabase(context.Background(), testProject, testApp, true); !errors.Is(err, ErrAppPreviewsOff) {
-		t.Fatalf("err = %v", err)
 	}
 }
 

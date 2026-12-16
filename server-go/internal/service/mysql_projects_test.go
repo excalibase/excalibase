@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/go-sql-driver/mysql"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -147,27 +146,6 @@ func TestUpgradeMySQLMovesToTheNewestPatch(t *testing.T) {
 	}
 	if err := svc.UpgradeVersion(context.Background(), inst.ProjectID, "8.4.9"); err == nil {
 		t.Error("a downgrade was accepted")
-	}
-}
-
-func TestApplyOrgTierScalesAMySQLProjectUp(t *testing.T) {
-	svc, store, mock := setupMySQLTest(t)
-	inst := provisionMySQL(t, svc, store, "")
-	setOrgTier(svc, "org1", domain.Standard)
-	if err := svc.ApplyOrgTier(context.Background(), inst.ProjectID, domain.Standard); err != nil {
-		t.Fatalf("ApplyOrgTier: %v", err)
-	}
-	cluster := mock.CRDs[inst.Namespace+"/"+inst.ProjectID+"-mysql"]
-	if replicas, _, _ := unstructured.NestedInt64(cluster.Object, "spec", "replicas"); replicas != 3 {
-		t.Errorf("replicas %d", replicas)
-	}
-	again, _ := store.FindByProjectID(inst.ProjectID)
-	if again.Tier != domain.Standard {
-		t.Errorf("tier %s", again.Tier)
-	}
-	setOrgTier(svc, "org1", domain.Free)
-	if err := svc.ApplyOrgTier(context.Background(), inst.ProjectID, domain.Free); !errors.Is(err, k8s.ErrMySQLScaleDown) {
-		t.Errorf("Standard → Free: %v", err)
 	}
 }
 

@@ -11,7 +11,7 @@ import (
 const allowListA = projectsA + "/db-endpoint/allowed-sources/"
 
 func dbAllowListRouteCases() []routeCase {
-	on := []features.Feature{features.DBAllowList}
+	on := []features.Feature{}
 	return []routeCase{
 		{
 			name: "get_db_allowed_sources", tool: "get_db_allowed_sources", args: map[string]any{"project_id": testProjectA},

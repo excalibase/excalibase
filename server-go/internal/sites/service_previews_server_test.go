@@ -31,7 +31,7 @@ func newServerPreviewHarness(t *testing.T) *previewHarness {
 	t.Helper()
 	store, publisher, origins := sitestest.NewMemoryStore(), sitestest.NewPublisher(), sitestest.NewOrigins()
 	previews := sitestest.NewMemoryPreviews(store)
-	options := serverOptions(t, features.NewStatic(features.SitesServer), store)
+	options := serverOptions(t, features.NewStatic(), store)
 	options.DeployLimits, options.Previews, options.MaxPreviews = previewLimits{max: 5}, previews, 100
 	service, err := sites.NewService(store, publisher, origins, options)
 	if err != nil {

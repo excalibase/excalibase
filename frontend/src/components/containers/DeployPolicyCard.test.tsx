@@ -63,6 +63,8 @@ describe('DeployPolicyCard', () => {
           preDeployCommand: ['npm', 'run', 'migrate'],
           preDeployTimeoutSeconds: 120,
           deployTimeoutSeconds: 600,
+          deployStrategy: '',
+          standbyMinutes: 0,
         },
         { headers: { 'If-Match': '4' } },
       ),
@@ -79,7 +81,7 @@ describe('DeployPolicyCard', () => {
     await waitFor(() =>
       expect(api.patch).toHaveBeenCalledWith(
         '/projects/proj-1/apps/app-1',
-        { preDeployCommand: [], preDeployTimeoutSeconds: 0, deployTimeoutSeconds: 0 },
+        { preDeployCommand: [], preDeployTimeoutSeconds: 0, deployTimeoutSeconds: 0, deployStrategy: '', standbyMinutes: 0 },
         { headers: { 'If-Match': '4' } },
       ),
     );
@@ -143,13 +145,6 @@ describe('DeployPolicyCard', () => {
       );
     }
 
-    test('hides the strategy until the install offers it, and then sends it with the checks', async () => {
-      withFeature(false);
-      mount();
-      await waitFor(() => expect(api.get).toHaveBeenCalledWith('/config'));
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      expect(screen.queryByTestId('deploy-strategy')).toBeNull();
-    });
 
     test('an admin picks blue-green and a standby, which are saved with the checks', async () => {
       withFeature(true);
@@ -229,13 +224,6 @@ describe('DeployPolicyCard', () => {
       );
     }
 
-    test('canary is offered only while the install runs canary deploys', async () => {
-      withFlags({ app_blue_green: true });
-      mount();
-      const select = await screen.findByTestId('deploy-strategy');
-      expect(select.querySelector('option[value="canary"]')).toBeNull();
-      expect(screen.queryByTestId('canary-percent')).toBeNull();
-    });
 
     test('a developer picks canary with a share and a hold, which are saved with the checks', async () => {
       withFlags({ app_blue_green: true, app_canary: true });

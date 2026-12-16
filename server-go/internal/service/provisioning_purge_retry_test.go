@@ -46,18 +46,10 @@ func (l *purgeRetryLab) rowGone() bool {
 	return inst == nil
 }
 
-func TestPurgeRetry_OffWhileTheFlagIsOff(t *testing.T) {
-	lab := newPurgeRetryLab(t, domain.ModeK8s)
-
-	if done := lab.pass(); len(done) != 0 || lab.deleter.listCalls != 0 || lab.rowGone() {
-		t.Fatalf("flag off touched the pending purge: done %v, lists %d", done, lab.deleter.listCalls)
-	}
-}
-
 func TestPurgeRetry_PurgesAndRemovesTheRowOnBothModes(t *testing.T) {
 	for _, mode := range []domain.DeploymentMode{domain.ModeK8s, domain.ModeDocker} {
 		t.Run(string(mode), func(t *testing.T) {
-			lab := newPurgeRetryLab(t, mode, features.SelfHeal)
+			lab := newPurgeRetryLab(t, mode)
 
 			if done := lab.pass(); len(done) != 1 || done[0] != testPurgeProject {
 				t.Fatalf("finished %v", done)
@@ -70,7 +62,7 @@ func TestPurgeRetry_PurgesAndRemovesTheRowOnBothModes(t *testing.T) {
 }
 
 func TestPurgeRetry_BacksOffWhileTheStoreStaysDown(t *testing.T) {
-	lab := newPurgeRetryLab(t, domain.ModeK8s, features.SelfHeal)
+	lab := newPurgeRetryLab(t, domain.ModeK8s)
 	lab.deleter.deleteErr = errors.New("r2 unavailable")
 
 	lab.pass()
@@ -91,7 +83,7 @@ func TestPurgeRetry_BacksOffWhileTheStoreStaysDown(t *testing.T) {
 }
 
 func TestPurgeRetry_WaitsForTheProjectLease(t *testing.T) {
-	lab := newPurgeRetryLab(t, domain.ModeK8s, features.SelfHeal)
+	lab := newPurgeRetryLab(t, domain.ModeK8s)
 	release, claimed, err := lab.svc.claimer().Claim(context.Background(), testPurgeProject, OperationRestore)
 	if err != nil || !claimed {
 		t.Fatalf("claim: %v %v", claimed, err)
@@ -107,7 +99,7 @@ func TestPurgeRetry_WaitsForTheProjectLease(t *testing.T) {
 }
 
 func TestPurgeRetry_SkipsAModeWithNoBackups(t *testing.T) {
-	lab := newPurgeRetryLab(t, domain.DeploymentMode("unwired"), features.SelfHeal)
+	lab := newPurgeRetryLab(t, domain.DeploymentMode("unwired"))
 
 	if done := lab.pass(); len(done) != 1 || !lab.rowGone() || lab.deleter.listCalls != 0 {
 		t.Fatalf("finished %v, row gone %v, lists %d", done, lab.rowGone(), lab.deleter.listCalls)
@@ -115,7 +107,7 @@ func TestPurgeRetry_SkipsAModeWithNoBackups(t *testing.T) {
 }
 
 func TestPurgeRetry_AlertsStaffAfterTheLimitAndClosesOnSuccess(t *testing.T) {
-	lab := newPurgeRetryLab(t, domain.ModeK8s, features.SelfHeal)
+	lab := newPurgeRetryLab(t, domain.ModeK8s)
 	alerts := NewAlertingService(t.TempDir())
 	notifier := &mailCountingNotifier{}
 	lab.svc.SetRetryEscalator(NewRetryEscalator(alerts, notifier, 2))

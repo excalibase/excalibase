@@ -10,7 +10,6 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/go-chi/chi/v5"
 )
@@ -23,21 +22,19 @@ const auditTimeout = 3 * time.Second
 type AdminDBIsolationHandler struct {
 	api   service.DBIsolationAPI
 	audit auditWriter
-	flags features.Flags
 }
 
-func NewAdminDBIsolationHandler(api service.DBIsolationAPI, audit auditWriter, flags features.Flags) *AdminDBIsolationHandler {
-	return &AdminDBIsolationHandler{api: api, audit: audit, flags: flags}
+func NewAdminDBIsolationHandler(api service.DBIsolationAPI, audit auditWriter) *AdminDBIsolationHandler {
+	return &AdminDBIsolationHandler{api: api, audit: audit}
 }
 
 // SetAPI replaces the API at startup, once the install's endpoints are built.
 func (h *AdminDBIsolationHandler) SetAPI(api service.DBIsolationAPI) { h.api = api }
 
 // Routes mounts under /api/admin/db-isolation. Anyone but a platform admin's
-// session gets an unmounted route's 404, and the flag is checked after that.
+// session gets an unmounted route's 404.
 func (h *AdminDBIsolationHandler) Routes(r chi.Router) {
 	r.Use(staffOnlyOr404)
-	r.Use(features.Require(h.flags, features.DBIsolate))
 	r.Get("/", h.status)
 	r.Post("/{projectId}/isolate", h.move("admin.db_isolate", func(ctx context.Context, projectID string) (service.DBIsolationResult, error) {
 		return h.api.Isolate(ctx, projectID)

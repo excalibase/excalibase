@@ -50,7 +50,7 @@ func newHeldFiles(on bool, container string, records *fakeFilesRecords) *HeldPro
 func newHeldFilesWith(on bool, container string, records *fakeFilesRecords, public projectPublicFilesPurger) *HeldProjectFiles {
 	flags := features.NewStatic()
 	if on {
-		flags = features.NewStatic(features.HeldBackupWriter)
+		flags = features.NewStatic()
 	}
 	return NewHeldProjectFiles(records, fakeHomes{container: container}, flags, public)
 }
@@ -68,14 +68,6 @@ func TestHoldingFilesRecordsThemUnderTheContainerAsFilesOfTheDatabase(t *testing
 	if got.Kind != HeldBackupKindFiles || got.Type != HeldBackupTypeFiles || got.ContainerID != heldTestContainer ||
 		got.ServiceID != heldTestDatabase || got.Location != "files://projects/"+heldTestDatabase+"/" || got.ID == "" {
 		t.Fatalf("the record names the database's files: %+v", got)
-	}
-}
-
-func TestNothingIsHeldWithTheFlagOff(t *testing.T) {
-	records := &fakeFilesRecords{}
-	held, err := newHeldFiles(false, heldTestContainer, records).Hold(context.Background(), heldTestInstance(domain.ModeK8s))
-	if err != nil || held || len(records.started) != 0 {
-		t.Fatalf("flag off holds nothing: held=%v err=%v records=%d", held, err, len(records.started))
 	}
 }
 

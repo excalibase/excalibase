@@ -54,6 +54,7 @@ func newLifecycleFixture(t *testing.T, status string) *lifecycleFixture {
 	kube.Capacity = roomyCluster
 	kube.PausedReplicas = 1
 	svc := NewAppDeployService(apps, deploys, kube, instances, nil, testDeployRender)
+	svc.SetImageResolver(&stubResolver{digest: resolvedDigest})
 	svc.SetPlanTiers(fixedPlan{tier: app.Tier})
 	svc.SetNamespaceQuotaTiers(quotaTestTiers)
 	svc.async = func(f func()) { f() }

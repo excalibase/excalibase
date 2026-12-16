@@ -75,16 +75,6 @@ describe('OrgDetailPage access (iam)', () => {
     expect(await screen.findByText('ci')).toBeInTheDocument();
   });
 
-  test('with the feature off there is no Access tab and no policy call is made', async () => {
-    const u = userEvent.setup();
-    mockReads({ iam: false });
-    renderPage();
-    await u.click(await screen.findByRole('button', { name: /members/i }));
-    await screen.findByText('dev@x.test');
-    expect(screen.queryByRole('button', { name: /^access$/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /policies for/i })).not.toBeInTheDocument();
-    expect(iamCalls()).toEqual([]);
-  });
 
   test('a developer, below Admin, sees none of it and calls none of it', async () => {
     const u = userEvent.setup();

@@ -51,6 +51,7 @@ func envDeployFixture(t *testing.T) (*AppDeployService, *fakeDeployStore, *k8s.M
 	resolver.SetFeatures(features.NewStatic())
 	svc := NewAppDeployService(newFakeAppStoreForDeploy(app), deployStore, kube, instances,
 		resolver, testDeployRender)
+	svc.SetImageResolver(&stubResolver{digest: resolvedDigest})
 	svc.SetPlanTiers(fixedPlan{tier: app.Tier})
 	svc.SetNamespaceQuotaTiers(quotaTestTiers)
 	svc.async = func(f func()) { f() }

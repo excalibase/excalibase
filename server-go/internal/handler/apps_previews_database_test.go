@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/apppreviews"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/sitebuilds"
 )
 
@@ -33,8 +32,7 @@ const databasePath = "/api/projects/p1/apps/a1/previews/database"
 func databaseRouter(audit auditWriter, control *databaseControl) (http.Handler, *previewStore) {
 	store := &previewStore{connection: &sitebuilds.AppConnection{}}
 	service := sitebuilds.NewService(store, nil, nil, nil, nil, sitebuilds.Options{Mode: sitebuilds.ModeOn})
-	service.EnableApps(sitebuilds.AppSupport{Apps: previewApps{}, PreviewDatabase: control,
-		Flags: features.NewStatic(features.AppGitBuilds, features.AppPreviews)})
+	service.EnableApps(sitebuilds.AppSupport{Apps: previewApps{}, PreviewDatabase: control})
 	return appPreviewRouter(service, true, audit), store
 }
 

@@ -10,7 +10,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
+
 	"github.com/excalibase/provisioning-poc/internal/pgroles"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
 	"github.com/excalibase/provisioning-poc/internal/storage"
@@ -310,9 +310,9 @@ func (s *ProvisioningService) newProjectRoleCredentials(ctx context.Context) pro
 		watcherPassword:   generatePassword(32),
 		schedulerPassword: generatePassword(32),
 	}
-	if features.Enabled(ctx, s.flags, features.DBReadRole) {
-		creds.readerPassword = generatePassword(32)
-	}
+
+	creds.readerPassword = generatePassword(32)
+
 	creds.runtimePassword = generatePassword(32)
 	return creds
 }

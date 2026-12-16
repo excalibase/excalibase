@@ -43,9 +43,9 @@ func askRegistryToken(handler http.Handler, internal *appregistry.Internal) int 
 	return rec.Code
 }
 
-// EXC-540: zot reaches the token service in-cluster; the edge never does, and nothing answers while app git builds are off.
+// EXC-540: zot reaches the token service in-cluster; the edge never does, and .
 func TestRegistryTokenAnswersOnTheInternalListenerOnly(t *testing.T) {
-	router, internal := registryTokenRouter(t, features.AppGitBuilds)
+	router, internal := registryTokenRouter(t)
 	public, inner := newListeners(config.AppConfig{}, router)
 	if code := askRegistryToken(public.Handler, internal); code != http.StatusNotFound {
 		t.Errorf("public listener: %d", code)
@@ -53,43 +53,27 @@ func TestRegistryTokenAnswersOnTheInternalListenerOnly(t *testing.T) {
 	if code := askRegistryToken(inner.Handler, internal); code != http.StatusOK {
 		t.Errorf("internal listener: %d", code)
 	}
-	dark, internal := registryTokenRouter(t)
-	_, darkInner := newListeners(config.AppConfig{}, dark)
-	if code := askRegistryToken(darkInner.Handler, internal); code != http.StatusNotFound {
-		t.Errorf("with app git builds off: %d", code)
-	}
 }
 
-func TestNewInternalRegistry_OnlyWithTheFlagAndAHost(t *testing.T) {
+func TestNewInternalRegistry_OnlyWithAKeyAndAHost(t *testing.T) {
 	key := appregistrytest.KeyPEM(t)
-	on := config.AppConfig{DarkFeatures: []features.Feature{features.AppGitBuilds},
-		AppRegistry: config.AppRegistryConfig{Host: appregistrytest.Host, TokenKeyPEM: key}}
+	on := gitBuildConfig(t)
+	on.AppRegistry = config.AppRegistryConfig{Host: appregistrytest.Host, URL: "http://" + appregistrytest.Host, TokenKeyPEM: key}
 	secrets := memVault{}
 	internal, err := newInternalRegistry(on, secrets)
 	if err != nil || !internal.CanIssue() || internal.Host() != appregistrytest.Host {
 		t.Fatalf("on: %v %v", internal, err)
 	}
-	if _, err := newInternalRegistry(on, nil); err == nil {
-		t.Error("issuing with no vault for the pull generations")
+	if noVault, err := newInternalRegistry(on, nil); err != nil || noVault.CanIssue() {
+		t.Error("with no vault for the pull generations the registry only guards, and the boot goes on")
 	}
 	off := on
-	off.DarkFeatures = nil
+	off.AppRegistry.TokenKeyPEM = nil
 	guard, err := newInternalRegistry(off, secrets)
 	if err != nil || guard == nil || guard.CanIssue() || !guard.Names(appregistrytest.Host+"/proj-a/api:1") {
-		t.Errorf("flag off still guards the name, issuing nothing: %v %v", guard, err)
+		t.Errorf("without a key it still guards the name, issuing nothing: %v %v", guard, err)
 	}
-	if newRegistryTokenHandler(guard, nil) != nil || newInternalRegistryHandler(guard, secrets, fakestore.NewInstances(), k8s.NewMockClient()) != nil {
-		t.Error("flag off serves no token service and no rotation")
-	}
-	if newRegistryTokenHandler(internal, fakestore.NewInstances()) == nil || newInternalRegistryHandler(internal, secrets, fakestore.NewInstances(), k8s.NewMockClient()) == nil {
-		t.Error("flag on serves the token service and the rotation")
-	}
-	if newInternalRegistryHandler(internal, nil, fakestore.NewInstances(), k8s.NewMockClient()) != nil || vaultSecrets(nil) != nil {
-		t.Error("no vault, no rotation")
-	}
-	if newInternalRegistryHandler(internal, secrets, fakestore.NewInstances(), nil) != nil {
-		t.Error("no app runtime to re-render the pull secrets, no rotation")
-	}
+	checkRegistryHandlers(t, internal, guard, secrets)
 	if none, err := newInternalRegistry(config.AppConfig{}, secrets); none != nil || err != nil {
 		t.Errorf("no host: %v %v", none, err)
 	}
@@ -97,6 +81,22 @@ func TestNewInternalRegistry_OnlyWithTheFlagAndAHost(t *testing.T) {
 	bad.AppRegistry.TokenKeyPEM = []byte("not a key")
 	if _, err := newInternalRegistry(bad, secrets); err == nil {
 		t.Error("a key that cannot sign must stop the boot")
+	}
+}
+
+func checkRegistryHandlers(t *testing.T, internal, guard *appregistry.Internal, secrets memVault) {
+	t.Helper()
+	if newRegistryTokenHandler(guard, nil) != nil || newInternalRegistryHandler(guard, secrets, fakestore.NewInstances(), k8s.NewMockClient()) != nil {
+		t.Error("without a key nothing serves a token service and no rotation")
+	}
+	if newRegistryTokenHandler(internal, fakestore.NewInstances()) == nil || newInternalRegistryHandler(internal, secrets, fakestore.NewInstances(), k8s.NewMockClient()) == nil {
+		t.Error("with a key it serves the token service and the rotation")
+	}
+	if newInternalRegistryHandler(internal, nil, fakestore.NewInstances(), k8s.NewMockClient()) != nil || vaultSecrets(nil) != nil {
+		t.Error("no vault, no rotation")
+	}
+	if newInternalRegistryHandler(internal, secrets, fakestore.NewInstances(), nil) != nil {
+		t.Error("no app runtime to re-render the pull secrets, no rotation")
 	}
 }
 

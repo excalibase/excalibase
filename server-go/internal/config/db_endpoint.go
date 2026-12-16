@@ -1,8 +1,6 @@
 package config
 
 import (
-	"context"
-	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -11,7 +9,6 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/publicaddr"
 )
 
@@ -130,17 +127,4 @@ func envDBEdgeDatapath(key string) string {
 		log.Fatalf("%s: %v", key, err)
 	}
 	return value
-}
-
-// CheckDBGuard refuses to start with blocked addresses on and a datapath that
-// would read their deny list as an allow list, admitting only the banned
-// addresses. A single host renders no Service, so it needs no datapath.
-func (c AppConfig) CheckDBGuard() error {
-	if c.ProvisionerMode != "k8s" || !c.Features().Enabled(context.Background(), features.DBGuard) {
-		return nil
-	}
-	if c.DBEdgeDatapath != DBEdgeDatapathCilium {
-		return errors.New("FEATURE_DBGUARD needs " + EnvDBEdgeDatapath + "=cilium: any other datapath would read the deny list as an allow list")
-	}
-	return nil
 }

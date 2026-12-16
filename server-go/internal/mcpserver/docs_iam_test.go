@@ -14,7 +14,6 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/excalibase/provisioning-poc/internal/authz"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/iam"
 	"github.com/excalibase/provisioning-poc/internal/iam/decision"
 	"github.com/excalibase/provisioning-poc/internal/routepolicy"
@@ -419,7 +418,7 @@ func TestDocServiceAccountRoutesEqualTheMarkedRows(t *testing.T) {
 
 func docIAMSettings() Settings {
 	settings := testSettings
-	settings.Features = features.NewStatic(features.IAM)
+	settings.Offered = func(string) bool { return true }
 	return settings
 }
 
@@ -498,9 +497,16 @@ func docIAMTools(t *testing.T) (map[string]*mcp.Tool, map[string]entry) {
 	for _, one := range offered.Tools {
 		advertised[one.Name] = one
 	}
+	iamTools := map[string]bool{}
+	for name := range iamReadTools {
+		iamTools[name] = true
+	}
+	for _, call := range iamWriteCalls {
+		iamTools[call.tool] = true
+	}
 	entries := map[string]entry{}
 	for _, tool := range catalogue() {
-		if tool.feature == features.IAM {
+		if iamTools[tool.name] {
 			entries[tool.name] = tool
 		}
 	}

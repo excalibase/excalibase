@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
+
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
@@ -31,7 +31,7 @@ func addNamed(t *testing.T, svc *ProvisioningService, container, name string) *d
 }
 
 func TestTheFirstDatabaseKeepsTheProjectNameAndTheSecondTakesItsOwn(t *testing.T) {
-	svc, store, _, container := containerService(t, features.MultiDatabase)
+	svc, store, _, container := containerService(t)
 	first := addNamed(t, svc, container, "")
 	second := addNamed(t, svc, container, "ledger")
 
@@ -43,7 +43,7 @@ func TestTheFirstDatabaseKeepsTheProjectNameAndTheSecondTakesItsOwn(t *testing.T
 }
 
 func TestASecondDatabaseWithoutANameIsRefused(t *testing.T) {
-	svc, _, _, container := containerService(t, features.MultiDatabase)
+	svc, _, _, container := containerService(t)
 	addNamed(t, svc, container, "")
 
 	_, err := svc.AddContainerDatabase(context.Background(), container, testUser1, addPostgres())
@@ -56,7 +56,7 @@ func TestASecondDatabaseWithoutANameIsRefused(t *testing.T) {
 }
 
 func TestANameAlreadyInTheProjectIsRefusedIncludingOneBeingDeleted(t *testing.T) {
-	svc, store, _, container := containerService(t, features.MultiDatabase)
+	svc, store, _, container := containerService(t)
 	first := addNamed(t, svc, container, "")
 	second := addNamed(t, svc, container, "ledger")
 
@@ -79,7 +79,7 @@ func TestANameAlreadyInTheProjectIsRefusedIncludingOneBeingDeleted(t *testing.T)
 }
 
 func TestADatabaseNameThatIsNotAPlainNameIsRefused(t *testing.T) {
-	svc, _, _, container := containerService(t, features.MultiDatabase)
+	svc, _, _, container := containerService(t)
 	addNamed(t, svc, container, "")
 	for _, bad := range []string{strings.Repeat("x", 64), "led/ger", "led\nger", "<b>x</b>", " ledger "} {
 		if _, err := svc.AddContainerDatabase(context.Background(), container, testUser1, named(bad)); !errors.Is(err, ErrDatabaseRequestInvalid) {
@@ -89,7 +89,7 @@ func TestADatabaseNameThatIsNotAPlainNameIsRefused(t *testing.T) {
 }
 
 func TestANameIsRefusedWhereTheProjectsFirstDatabaseIsMadeInTheStub(t *testing.T) {
-	svc, store, _, container := containerService(t, features.MultiDatabase)
+	svc, store, _, container := containerService(t)
 	stub := createWithoutDatabase(t, svc)
 	stubRow, _ := store.FindByProjectID(stub.ProjectID)
 	err := svc.containers.(linkedContainers).Projects.WithV2Writer(context.Background(), func(w storage.ProjectWriter) error {
@@ -106,7 +106,7 @@ func TestANameIsRefusedWhereTheProjectsFirstDatabaseIsMadeInTheStub(t *testing.T
 
 // The add route's body as the MCP tool and Studio send it.
 func TestTheBodyTheToolsSendIsAnAddThatWorks(t *testing.T) {
-	svc, _, _, container := containerService(t, features.MultiDatabase)
+	svc, _, _, container := containerService(t)
 	addNamed(t, svc, container, "")
 	var req domain.ProvisioningRequest
 	if err := json.Unmarshal([]byte(`{"projectName":"ledger","databaseType":"POSTGRESQL","postgresVersion":"17"}`), &req); err != nil {

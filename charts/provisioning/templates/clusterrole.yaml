@@ -31,7 +31,7 @@ rules:
   - apiGroups: [""]
     resources: ["persistentvolumeclaims"]
     verbs: ["get"]
-{{- if eq (toString .Values.env.FEATURE_SERVERLESSWARMPOOL) "true" }}
+{{- if include "provisioning.wakerIngress" . }}
   # The serverless warm pool (EXC-994) reads which server a database's volume is pinned to.
   - apiGroups: [""]
     resources: ["persistentvolumes"]

@@ -161,6 +161,13 @@ func reportedFeatures(cfg config.AppConfig, snapshot map[string]bool) map[string
 	reported["logdrains"] = cfg.LogDrainsAvailable()
 	reported["crashloopguard"] = cfg.CrashLoopGuardAvailable()
 	reported["maintenanceupdates"] = cfg.MaintenanceUpdatesAvailable()
+	// Features that need settings are on where the settings are given (see config.AppConfig.UnofferedFeatures).
+	reported["appgitbuilds"] = cfg.AppGitBuildsConfigured()
+	reported["dbguard"] = cfg.DBGuardOffered()
+	reported["dbguardauto"] = cfg.DBGuardAutoOffered()
+	reported["dbisolate"] = cfg.DBIsolateOffered()
+	reported["dbipv6"] = cfg.DBIPv6Offered()
+	reported["serverlesswarmpool"] = cfg.ServerlessOffered()
 	if !cfg.IsCloud() {
 		reported[string(features.PlanBudget)] = false
 	}

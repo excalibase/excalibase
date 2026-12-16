@@ -77,5 +77,5 @@ func crashStopNotifier(cfg config.AppConfig, mail email.Sender, members service.
 		log.Printf("crash guard: no mail sender configured, owners are not emailed when an app is stopped")
 		return nil
 	}
-	return service.NewCrashStopMail(members, mail, cfg.EmailFromAddress, cfg.EmailFromName, cfg.StudioURL).WithOwnerPolicy(ownerPolicyOf(cfg, members))
+	return service.NewCrashStopMail(members, mail, cfg.EmailFromAddress, cfg.EmailFromName, cfg.StudioURL).WithOwnerPolicy(ownerPolicyOf(members))
 }

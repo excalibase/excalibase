@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
+
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/excalibase/provisioning-poc/internal/testutil/fakestore"
@@ -21,7 +21,7 @@ import (
 // legacyWithSecond is a project made the old way that then got a second database.
 func legacyWithSecond(t *testing.T) (*ProvisioningService, *storage.FileSystemStore, *k8s.MockClient, string, string) {
 	t.Helper()
-	svc, store, mock, _ := containerService(t, features.MultiDatabase)
+	svc, store, mock, _ := containerService(t)
 	legacy, err := svc.Provision(context.Background(), domain.ProvisioningRequest{
 		ProjectName: "legacy", OrgID: "org1", OwnerID: testUser1, DBType: domain.PostgreSQL, PostgresVersion: "17"})
 	if err != nil {
@@ -240,7 +240,7 @@ func TestADeleteIsRefusedWhenTheContainerCannotBeRead(t *testing.T) {
 }
 
 func TestAProjectWithOneDatabaseIsDeletedAsBefore(t *testing.T) {
-	svc, store, mock, _ := containerService(t, features.MultiDatabase)
+	svc, store, mock, _ := containerService(t)
 	legacy, err := svc.Provision(context.Background(), domain.ProvisioningRequest{
 		ProjectName: "legacy", OrgID: "org1", OwnerID: testUser1, DBType: domain.PostgreSQL, PostgresVersion: "17"})
 	if err != nil {

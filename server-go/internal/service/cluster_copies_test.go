@@ -20,7 +20,7 @@ func setupCopiesTest(t *testing.T) (*ProvisioningService, *storage.FileSystemSto
 	t.Helper()
 	svc, store, mock := setupClusterChangeTest(t)
 	setOrgTier(svc, "org1", domain.Standard)
-	svc.flags = features.NewStatic(features.DBHA)
+	svc.flags = features.NewStatic()
 	mock.Capacity = roomyNodes(3)
 	if filled, err := store.FillCopiesIfUnset(testOpsDB, 1); err != nil || !filled {
 		t.Fatalf("record the project's copies: filled=%v err=%v", filled, err)
@@ -101,8 +101,6 @@ func TestSetCopies_RefusalsChangeNothing(t *testing.T) {
 			func(err error) bool { return errors.Is(err, ErrCopiesAbovePlan) }},
 		"four copies": {func(*ProvisioningService, *k8s.MockClient) {}, 4,
 			func(err error) bool { return errors.Is(err, ErrInvalidCopies) }},
-		"feature off": {func(s *ProvisioningService, _ *k8s.MockClient) { s.flags = features.NewStatic() }, 2,
-			func(err error) bool { return errors.Is(err, ErrCopiesNotEnabled) }},
 		"single host": {func(s *ProvisioningService, _ *k8s.MockClient) { onSingleHost(s) }, 2,
 			func(err error) bool { return errors.Is(err, ErrCopiesSingleHost) }},
 	}
@@ -176,29 +174,10 @@ func TestApplyOrgTier_RefusesAPlanBelowTheDatabasesCopies(t *testing.T) {
 	}
 }
 
-// Off, a plan change rescales to the plan's count as before and the row follows.
-func TestApplyOrgTier_FeatureOffFollowsThePlanAndRecordsIt(t *testing.T) {
-	svc, store, mock := setupCopiesTest(t)
-	svc.flags = features.NewStatic()
-	if err := svc.ApplyOrgTier(context.Background(), testOpsDB, domain.Standard); err != nil {
-		t.Fatalf("ApplyOrgTier: %v", err)
-	}
-	if got := opsInstances(t, mock); got != 3 {
-		t.Errorf("instances = %d, want the plan's 3", got)
-	}
-	if got := recordedCopies(t, store); got != 3 {
-		t.Errorf("recorded copies = %d, want 3", got)
-	}
-	sync, found, _ := unstructured.NestedMap(opsCluster(t, mock).Object, "spec", "postgresql", "synchronous")
-	if !found || sync["dataDurability"] != "required" {
-		t.Errorf("a plan change with the choice off must keep today's required rule, got %v", sync)
-	}
-}
-
 // R1: a row an older server wrote has no copies; they are read from the cluster once, never from the plan.
 func TestCopiesOf_ReadsAnUnrecordedRowFromTheClusterOnce(t *testing.T) {
 	svc, store, mock := setupClusterChangeTest(t)
-	svc.flags = features.NewStatic(features.DBHA)
+	svc.flags = features.NewStatic()
 	setOrgTier(svc, "org1", domain.Enterprise)
 	cluster := opsCluster(t, mock)
 	_ = unstructured.SetNestedField(cluster.Object, int64(2), "spec", "instances")
@@ -212,19 +191,6 @@ func TestCopiesOf_ReadsAnUnrecordedRowFromTheClusterOnce(t *testing.T) {
 	}
 	if recordedCopies(t, store) != 2 {
 		t.Error("the resolved copies were not recorded")
-	}
-}
-
-func TestClusterSettings_OffersCopiesOnlyWhileTheFeatureIsOn(t *testing.T) {
-	svc, _, _ := setupCopiesTest(t)
-	on, err := svc.ClusterSettings(context.Background(), testOpsDB)
-	if err != nil || on.MaxCopies != 3 || on.Instances != 1 {
-		t.Fatalf("on: %+v, %v; want max copies 3 and 1 instance", on, err)
-	}
-	svc.flags = features.NewStatic()
-	off, err := svc.ClusterSettings(context.Background(), testOpsDB)
-	if err != nil || off.MaxCopies != 0 {
-		t.Fatalf("off: %+v, %v; want no copies offered", off, err)
 	}
 }
 
@@ -267,23 +233,6 @@ func TestRequireOrgCopiesWithin(t *testing.T) {
 	if err := svc.RequireOrgCopiesWithin(context.Background(), "other-org", domain.Free); err != nil {
 		t.Errorf("another org's databases are not in the way: %v", err)
 	}
-	svc.flags = features.NewStatic()
-	if err := svc.RequireOrgCopiesWithin(context.Background(), "org1", domain.Free); err != nil {
-		t.Errorf("with copies off the plan decides as before: %v", err)
-	}
-}
-
-// A 5-copy Enterprise database of the flag-off days keeps working: the row holds what runs.
-func TestApplyOrgTier_EnterpriseFiveCopiesAreRecorded(t *testing.T) {
-	svc, store, mock := setupClusterChangeTest(t)
-	setOrgTier(svc, "org1", domain.Enterprise)
-	mock.Capacity = roomyNodes(5)
-	if err := svc.ApplyOrgTier(context.Background(), testOpsDB, domain.Enterprise); err != nil {
-		t.Fatalf("ApplyOrgTier: %v", err)
-	}
-	if got := recordedCopies(t, store); got != 5 {
-		t.Errorf("recorded copies = %d, want the 5 the plan runs", got)
-	}
 }
 
 // A restore or a copy comes back with the copies the source runs, not the plan's count.
@@ -299,12 +248,6 @@ func TestRestorePlan_KeepsTheSourcesCopies(t *testing.T) {
 	source.Copies = &three
 	if plan, err = svc.RestorePlan(context.Background(), source); err != nil || plan.Config.Instances != 3 {
 		t.Fatalf("a 3-copy source restored with %d copies (%v), want 3", plan.Config.Instances, err)
-	}
-	svc.flags = features.NewStatic()
-	one := 1
-	source.Copies = &one
-	if plan, err = svc.RestorePlan(context.Background(), source); err != nil || plan.Config.Instances != 3 {
-		t.Fatalf("with copies off the plan decides: got %d (%v)", plan.Config.Instances, err)
 	}
 }
 
@@ -338,7 +281,7 @@ func TestRestorePlan_ASingleHostRestoresOneCopy(t *testing.T) {
 // a plan cannot drop under a database whose copies nobody wrote down yet.
 func TestRequireOrgCopiesWithin_ReadsADatabaseWhoseCopiesAreNotRecorded(t *testing.T) {
 	svc, store, mock := setupClusterChangeTest(t)
-	svc.flags = features.NewStatic(features.DBHA)
+	svc.flags = features.NewStatic()
 	setOrgTier(svc, "org1", domain.Standard)
 	cluster := opsCluster(t, mock)
 	_ = unstructured.SetNestedField(cluster.Object, int64(3), "spec", "instances")
@@ -357,7 +300,7 @@ func TestRequireOrgCopiesWithin_ReadsADatabaseWhoseCopiesAreNotRecorded(t *testi
 // A database whose copies cannot be read stops the plan change instead of being skipped.
 func TestRequireOrgCopiesWithin_RefusesWhenACopiesCountCannotBeRead(t *testing.T) {
 	svc, store, _ := setupClusterChangeTest(t)
-	svc.flags = features.NewStatic(features.DBHA)
+	svc.flags = features.NewStatic()
 	setOrgTier(svc, "org1", domain.Standard)
 	inst, _ := store.FindByProjectID(testOpsDB)
 	inst.Status = string(domain.StatusProvisioning)
@@ -371,7 +314,7 @@ func TestRequireOrgCopiesWithin_RefusesWhenACopiesCountCannotBeRead(t *testing.T
 func TestRequireOrgCopiesWithin_SkipsDatabasesThatRunNothing(t *testing.T) {
 	for _, status := range []string{string(domain.StageFailed), string(domain.StatusPendingDeletion), "BACKUPS_PENDING_DELETE"} {
 		svc, store, _ := setupClusterChangeTest(t)
-		svc.flags = features.NewStatic(features.DBHA)
+		svc.flags = features.NewStatic()
 		setOrgTier(svc, "org1", domain.Standard)
 		inst, _ := store.FindByProjectID(testOpsDB)
 		inst.Status = status

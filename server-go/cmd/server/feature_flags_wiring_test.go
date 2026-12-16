@@ -28,16 +28,6 @@ type darkProbe struct{ method, path string }
 // darkRoutes is every route a feature hides. A declared feature with no
 // probe here fails TestDarkRoutes_EveryFeatureIsWired.
 var darkRoutes = map[features.Feature][]darkProbe{
-	features.AppGitBuilds: {
-		{http.MethodPost, "/api/projects/" + matrixProjectA + "/internal-registry/pull-credential/rotate"},
-		{http.MethodGet, "/api/projects/" + matrixProjectA + "/apps/app-1/git"},
-		{http.MethodPut, "/api/projects/" + matrixProjectA + "/apps/app-1/git"},
-		{http.MethodPost, "/api/projects/" + matrixProjectA + "/apps/app-1/git/sign-in"},
-		{http.MethodGet, "/api/projects/" + matrixProjectA + "/apps/app-1/git/repositories"},
-		{http.MethodGet, "/api/projects/" + matrixProjectA + "/apps/app-1/builds"},
-		{http.MethodPost, "/api/projects/" + matrixProjectA + "/apps/app-1/builds"},
-		{http.MethodGet, "/api/projects/" + matrixProjectA + "/apps/app-1/builds/b-1"},
-	},
 	features.Credits: {
 		{http.MethodGet, "/api/orgs/" + matrixOrgA + "/credits/"},
 		{http.MethodGet, "/api/orgs/" + matrixOrgA + "/credits/entries"},
@@ -48,52 +38,7 @@ var darkRoutes = map[features.Feature][]darkProbe{
 	features.PlanBudget: {
 		{http.MethodGet, "/api/orgs/" + matrixOrgA + "/plan-budget"},
 	},
-	features.ReadReplicas: {
-		{http.MethodGet, "/api/provision/" + matrixProjectA + "/replicas/"},
-		{http.MethodPost, "/api/provision/" + matrixProjectA + "/replicas/"},
-		{http.MethodPost, "/api/provision/" + matrixProjectA + "/replicas/proj-rep00001/promote"},
-	},
 
-	features.Backfill: {
-		{http.MethodGet, "/api/schema/" + matrixProjectA + "/backfills"},
-		{http.MethodGet, "/api/schema/" + matrixProjectA + "/backfills/bf-1"},
-		{http.MethodPost, "/api/schema/" + matrixProjectA + "/backfills"},
-		{http.MethodPost, "/api/schema/" + matrixProjectA + "/backfills/bf-1/stop"},
-		{http.MethodPost, "/api/schema/" + matrixProjectA + "/backfills/bf-1/continue"},
-	},
-	features.AuthOAuth: {
-		{http.MethodGet, "/api/projects/" + matrixProjectA + "/auth-providers"},
-		{http.MethodPut, "/api/projects/" + matrixProjectA + "/auth-providers/github"},
-	},
-	features.DBReadAddress: {
-		{http.MethodGet, "/api/projects/" + matrixProjectA + "/db-read-address/"},
-		{http.MethodPut, "/api/projects/" + matrixProjectA + "/db-read-address/"},
-	},
-	features.AuthGuest: {
-		{http.MethodPut, "/api/projects/" + matrixProjectA + "/auth-settings/guest-captcha"},
-		{http.MethodDelete, "/api/projects/" + matrixProjectA + "/auth-settings/guest-captcha"},
-	},
-	features.AuthHooks: {
-		{http.MethodGet, "/api/projects/" + matrixProjectA + "/auth-hooks"},
-		{http.MethodPut, "/api/projects/" + matrixProjectA + "/auth-hooks/send_email"},
-		{http.MethodPost, "/api/projects/" + matrixProjectA + "/auth-hooks/secret"},
-		{http.MethodDelete, "/api/projects/" + matrixProjectA + "/auth-hooks/secret"},
-	},
-	features.AuthMFA: {
-		{http.MethodPut, "/api/projects/" + matrixProjectA + "/auth-settings/mfa"},
-		{http.MethodDelete, "/api/projects/" + matrixProjectA + "/end-users/7/factors"},
-	},
-	features.DBAllowList: {
-		{http.MethodGet, "/api/projects/" + matrixProjectA + "/db-endpoint/allowed-sources"},
-		{http.MethodPut, "/api/projects/" + matrixProjectA + "/db-endpoint/allowed-sources"},
-	},
-	features.AccountDelete: {
-		{http.MethodGet, "/api/auth/account/deletion-preview"},
-		{http.MethodPost, "/api/auth/account/delete"},
-		{http.MethodPost, "/api/auth/account/delete/confirm"},
-		{http.MethodPost, "/api/auth/account/delete/cancel"},
-		{http.MethodPost, "/api/orgs/" + matrixOrgA + "/transfer-ownership"},
-	},
 	features.SSHBastion: {
 		{http.MethodGet, "/api/auth/ssh-keys/"},
 		{http.MethodPost, "/api/auth/ssh-keys/"},
@@ -108,60 +53,8 @@ var darkRoutes = map[features.Feature][]darkProbe{
 		{http.MethodGet, "/internal/ssh/events"},
 		{http.MethodGet, "/internal/ssh/keys"},
 	},
-	features.QueryActivity: {
-		{http.MethodGet, "/api/provision/" + matrixProjectA + "/activity/"},
-		{http.MethodPost, "/api/provision/" + matrixProjectA + "/activity/cancel"},
-		{http.MethodPost, "/api/schema/" + matrixProjectA + "/explain"},
-	},
-	features.DBGuard: {
-		{http.MethodGet, "/api/projects/" + matrixProjectA + "/db-endpoint/bans"},
-		{http.MethodPost, "/api/projects/" + matrixProjectA + "/db-endpoint/bans"},
-		{http.MethodDelete, "/api/projects/" + matrixProjectA + "/db-endpoint/bans"},
-	},
-	features.AuthUser: {
-		{http.MethodGet, "/api/projects/" + matrixProjectA + "/end-users/7"},
-		{http.MethodPatch, "/api/projects/" + matrixProjectA + "/end-users/7"},
-		{http.MethodDelete, "/api/projects/" + matrixProjectA + "/end-users/7"},
-	},
-	features.DBCopy: {
-		{http.MethodPost, "/api/provision/" + matrixProjectA + "/backup/copy"},
-	},
 	// Off too, new DocumentDB projects are not set up and no document watcher starts (internal/service).
-	features.DocumentDBRealtime: {
-		{http.MethodPost, "/api/provision/" + matrixProjectA + "/documentdb/realtime"},
-	},
 	// Off too, no login or record is made and the vault answers as before (internal/service, internal/handler).
-	features.DocumentDBEngine: {
-		{http.MethodGet, "/api/provision/" + matrixProjectA + "/documentdb/collections/"},
-		{http.MethodPut, "/api/provision/" + matrixProjectA + "/documentdb/collections/"},
-	},
-	features.MajorUpgrade: {
-		{http.MethodGet, "/api/provision/" + matrixProjectA + "/major-upgrade"},
-		{http.MethodPost, "/api/provision/" + matrixProjectA + "/major-upgrade"},
-	},
-	features.FailedRetry: {
-		{http.MethodPost, "/api/provision/" + matrixProjectA + "/retry"},
-	},
-	features.SitePreviews: {
-		{http.MethodGet, "/api/projects/" + matrixProjectA + "/sites/site-1/previews"},
-		{http.MethodPut, "/api/projects/" + matrixProjectA + "/sites/site-1/previews/mode"},
-		{http.MethodPut, "/api/projects/" + matrixProjectA + "/sites/site-1/previews/access"},
-		{http.MethodDelete, "/api/projects/" + matrixProjectA + "/sites/site-1/previews/pv-1"},
-	},
-	features.AppPreviews: {
-		{http.MethodGet, "/api/projects/" + matrixProjectA + "/apps/app-1/previews"},
-		{http.MethodPut, "/api/projects/" + matrixProjectA + "/apps/app-1/previews/mode"},
-		{http.MethodPut, "/api/projects/" + matrixProjectA + "/apps/app-1/previews/access"},
-		{http.MethodPut, "/api/projects/" + matrixProjectA + "/apps/app-1/previews/variables"},
-		{http.MethodPut, "/api/projects/" + matrixProjectA + "/apps/app-1/previews/database"},
-	},
-	features.S3: {
-		{http.MethodGet, "/api/projects/" + matrixProjectA + "/storage/s3-keys"},
-		{http.MethodPost, "/api/projects/" + matrixProjectA + "/storage/s3-keys"},
-		{http.MethodDelete, "/api/projects/" + matrixProjectA + "/storage/s3-keys/s3k_1"},
-		{http.MethodPost, "/internal/s3gateway/authorize"},
-		{http.MethodPost, "/internal/s3gateway/object"},
-	},
 }
 
 func darkFeatureRouter(t *testing.T, on ...features.Feature) (http.Handler, string) {
@@ -200,75 +93,41 @@ func probeDark(router http.Handler, probe darkProbe, token string) *httptest.Res
 // darkWork is every feature that gates background work or response fields,
 // not a route; its test proves nothing changes while it is off.
 var darkWork = map[features.Feature]string{
-	features.FunctionRuntimeDocker: "TestFunctionHostIsWiredOnlyWhenTheFlagIsOn",
-	features.AppDiskRWOP:           "TestDeployApp_AnewDiskIsReadWriteOnceWhenTheFlagIsOff",
-	features.AppDiskPreparedSwitch: "TestPreparedSwitch_FlagOffPreparesNothing",
-	features.AppBlueGreen:          "TestBlueGreen_FlagOffDeploysRolling",
-	features.AppSurgeBilling:       "TestSurge_FlagOffRecordsNothing",
-	features.AppCanary:             "TestAppStrategy_CanaryIsRefusedWhileItsFlagIsOff",
-	features.MySQLPITR:             "TestMySQLBinlogShippingStartsOnlyWithItsFeature",
-	features.AuthOTP:               "TestAuthOTP_OffHidesTheSwitchEvenWithOAuthOn",
-	features.SitesServer:           "TestSites_ServerKindAnswersAsUnmountedWhileOff",
 	// Off, a single host keeps answering that it builds nothing (ModeSingleHost).
-	features.SingleHostBuilds: "TestSiteBuildMode",
-	features.AppGitBuilds:     "TestAppBuilds_NothingWiredWhileTheFlagIsOff",
-	features.LogDeletion:      "TestLogDeletionStartsOnlyWithItsFeature",
 	// Off, a new personal token stays a legacy bearer token (internal/handler).
-	features.AccessKeys: "TestCreateToken_FlagOffStaysLegacy",
 	// Off, a service account key is an unknown key and no service account table is read (cmd/server).
-	features.IAM: "TestServiceAccountKeyWithTheFlagOffIsRefusedLikeAnUnknownKey",
 	// Off, the policy gate is next: every answer is as before and nothing is read (cmd/server).
-	features.IAMEnforce: "TestIAMEnforcement_FlagOffChangesNoAnswerAndReadsNothing",
 	// Only compares and reports: off, no database row is read for the comparison (internal/projectshadow).
-	features.ProjectStoreShadow: "TestShadowReadIsSilentWhenTheFlagIsOff",
 	// Off, no container route is mounted and the access gate gets no container store (cmd/server).
-	features.ProjectContainers: "TestContainerRoutesAreMountedOnlyWithTheirFeature",
 	// Only MCP's invoke_function reads it; no route is gated (internal/mcpserver).
-	features.FunctionInvoke: "TestDarkToolsFollowTheirFeature",
 	// Off, rotation leaves sessions alone, credentials carry no reader and the
 	// read address names the owner (internal/service).
-	features.DBReadRole: "TestRotationLeavesSessionsAloneWhileTheFlagIsOff",
 	// Off, a copies request is refused and the plan's count stands (internal/service); the route is gated in main.go.
-	features.DBHA: "TestProvisionCopies_RefusedWhileTheFeatureIsOff",
 	// Off, apps deploy by tag and are pulled always (internal/service, internal/k8s).
-	features.AppImagePin: "TestDeployApp_FlagOffLeavesTheDeployUnchanged",
 	// Off, a suspension sends no mail (internal/adminconsole).
 	features.SuspensionEmails: "TestSuspendSendsNothingWhileTheFlagIsOff",
 	// Off, no retry sweep, no extra alert and the old "retry to continue" text (cmd/server, internal/service).
-	features.SelfHeal: "TestSelfHeal_WantedOnlyWithItsFlag",
 	// Off, nothing is read from the kubelet or the engine and nothing is stored (cmd/server).
-	features.NetMeter: "TestNetMeterSampler_OffWhileTheFlagIsOff",
 	// Off, every account resolves as full and the trust tables are never read; no route is gated yet (internal/trust).
 	features.LimitedTrial: "TestFlagOffEveryoneIsFullAndNothingIsRead",
 	// Off, nothing is evaluated or stored (cmd/server).
-	features.BehaviourReview: "TestBehaviourSampler_OffWhileTheFlagIsOff",
 	// Admin-only routes: probed with an admin session, which this harness does not carry (cmd/server).
-	features.AdminAnalytics: "TestAdminAnalytics_RoutesFollowTheirFlagOnTheRealRouter",
 	// Admin-only route: probed with an admin session (cmd/server).
-	features.AttackView: "TestAttackView_RoutesFollowTheirFlagOnTheRealRouter",
 	// Admin-only routes: probed with an admin session (cmd/server).
-	features.DBIsolate: "TestDBIsolation_RoutesFollowTheirFlagOnTheRealRouter",
 	// No route: the detector starts only with both flags on, on Kubernetes (EXC-923).
-	features.DBGuardAuto: "TestAutoBan_WantedOnlyOnKubernetesWithBothFlagsAndABanStore",
 	// No route: off, Services, the endpoint response and Studio are as before (internal/service, internal/handler).
-	features.DBIPv6: "TestDBIPv6_FlagOffRendersExactlyAsBefore",
 	// Off, no budget is read and no growth step is checked (internal/storage/postgres, internal/planbudget).
 	features.PlanBudget: "TestAdmissionIsOffWhileTheFlagIsOff",
 	features.CreditBurn: "TestMeteringRunsOnlyOnACloudInstallWithTheFlagOn",
 	// Off, no app is rendered with a bandwidth cap or a WebSocket refusal (internal/freelimits).
 	features.FreeLimits: "TestFlagOffNoAppIsLimited",
 	// Decides after the answer has gone and changes nothing: off, no request is queued or checked (internal/iam/shadow).
-	features.IAMShadow: "TestShadowNeverChangesAnAnswer",
 	// Studio's layout only: the server reports it through /api/config.
 	features.StudioV2: "TestConfig_ReportsEveryFeature",
 	// A flag with no route of its own: it decides whether a container may hold a second database (EXC-946).
-	features.MultiDatabase: "TestBootTakesMultiDatabaseOnEveryHost",
 	// No route: off, nothing is built and no disk lease is taken (cmd/server).
-	features.ServerlessWarmPool: "TestWarmPool_FlagOffBuildsNothing",
 	// No route: off, a removal takes no dump and writes no record (internal/service).
-	features.HeldBackupWriter: "TestNoHeldBackupIsTakenWithTheFlagOff",
 	// The tunnel connector template answers as an unknown id while it is off (internal/service).
-	features.TunnelTemplate: "TestTunnelTemplate_HiddenAndRefusedWhileItsFlagIsOff",
 	// No route: off, a removal dumps nothing and purges the files as before (internal/service, EXC-944).
 }
 
@@ -349,18 +208,14 @@ func TestConfig_ReportsEveryFeature(t *testing.T) {
 	}
 }
 
-// EXC-662: either sign-in flag makes the redirect list an Admin's to write.
-func TestAuthSettingsWritesNeedAnAdminWhileAnySignInFlagIsOn(t *testing.T) {
+// EXC-662: the redirect list is an Admin's to write.
+func TestAuthSettingsWritesNeedAnAdmin(t *testing.T) {
 	put := darkProbe{http.MethodPut, "/api/projects/" + matrixProjectA + "/auth-settings"}
-	for _, on := range [][]features.Feature{{features.AuthOAuth}, {features.AuthOTP}} {
+	for _, on := range [][]features.Feature{{}, {}} {
 		router, developer := darkFeatureRouter(t, on...)
 		if w := probeDark(router, put, developer); w.Code != http.StatusForbidden {
 			t.Errorf("%v on: a Developer's write answered %d", on, w.Code)
 		}
-	}
-	router, developer := darkFeatureRouter(t)
-	if w := probeDark(router, put, developer); w.Code == http.StatusForbidden {
-		t.Errorf("both off: a Developer's write was refused (%s)", w.Body.String())
 	}
 }
 

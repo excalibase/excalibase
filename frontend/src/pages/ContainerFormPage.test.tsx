@@ -253,10 +253,4 @@ describe('ContainerFormPage', () => {
     expect(picker).toHaveTextContent('ledger_db');
   });
 
-  test('offers no picker while the flag is off', async () => {
-    renderAt('/project/proj-1/containers/app-1/edit', { features: { projectcontainers: true } });
-    await screen.findByTestId('app-form');
-    expect(screen.queryByTestId('app-databases')).toBeNull();
-    expect(api.get).not.toHaveBeenCalledWith('/projects');
-  });
 });

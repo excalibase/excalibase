@@ -53,11 +53,6 @@ function mount(deploy: Deploy) {
   );
 }
 
-// The flag arrives with /config: absence is only meaningful once that has been read.
-async function configLoaded() {
-  await waitFor(() => expect(api.get).toHaveBeenCalledWith('/config'));
-  await new Promise((resolve) => setTimeout(resolve, 0));
-}
 
 describe('Switch back (EXC-918)', () => {
   beforeEach(() => {
@@ -139,22 +134,14 @@ describe('Switch back (EXC-918)', () => {
     expect(await screen.findByTestId('switch-back-error')).toHaveTextContent(/standby window has ended/);
   });
 
-  test('no button while the install has the feature off', async () => {
-    config(false);
-    mount(servingDeploy());
-    await configLoaded();
-    expect(screen.queryByTestId('switch-back')).toBeNull();
-  });
 
   test('no button for a viewer', async () => {
     role.canDevelop = false;
     mount(servingDeploy());
-    await configLoaded();
     expect(screen.queryByTestId('switch-back')).toBeNull();
   });
 
-  // The report alone decides these, with nothing to load: the button is never rendered, so there is no
-  // flag to wait for before looking.
+  // The report alone decides these, with nothing to load.
   test.each([
     ['the window has passed', { standbyUntil: '2020-01-01T00:00:00Z' }],
     ['the old copies are retired', { phase: 'retired' as const }],
@@ -233,18 +220,6 @@ describe('Switch back (EXC-918)', () => {
       expect(screen.queryByTestId('switch-back')).toBeNull();
     });
 
-    test('an install with the feature off, or a viewer, is offered nothing', async () => {
-      config(false);
-      mount(servingDeploy(ENDED));
-      await configLoaded();
-      expect(screen.queryByTestId('restart-previous')).toBeNull();
-      cleanup();
-      config(true);
-      role.canDevelop = false;
-      mount(servingDeploy(ENDED));
-      await configLoaded();
-      expect(screen.queryByTestId('restart-previous')).toBeNull();
-    });
 
     test('a refusal is shown in the server words', async () => {
       vi.mocked(api.post).mockRejectedValue({ response: { status: 422, data: { error: 'that deploy\'s image was removed to keep this project within its registry space' } } });

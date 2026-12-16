@@ -47,7 +47,7 @@ func TestIAMEnforcement_AStoreOutageIsA503NeverAnAllow(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			source := newEnforceSource()
-			harness, principals, _ := enforcedMatrix(t, source, iamOn())
+			harness, principals, _ := enforcedMatrix(t, source)
 			break_(source)
 			if checked := countAdmitted(t, harness, principals, http.StatusServiceUnavailable); checked < 200 {
 				t.Errorf("only %d cells checked", checked)
@@ -109,7 +109,7 @@ func TestIAMEnforcement_ADenyWinsOverAnOrgWideAllow(t *testing.T) {
 		return []iam.Attachment{{CustomID: "no-project-read", Version: 1, DenyBearing: true, Scope: iam.ScopeAll}}
 	}
 	source.documents = map[string][]byte{"no-project-read": enforceDenyDocument(t, action, "project/"+matrixContainerA+"/*")}
-	enforced, principals, _ := enforcedMatrix(t, source, iamOn())
+	enforced, principals, _ := enforcedMatrix(t, source)
 	for who, p := range principals {
 		plainCode, _ := plain.request(read.key.Method, read.path, plainPrincipals[who].token)
 		code, _ := enforced.request(read.key.Method, read.path, p.token)
@@ -149,7 +149,7 @@ func TestIAMEnforcement_AnAllowEverythingPolicyWidensNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	source.documents = map[string][]byte{"everything": encoded}
-	enforced, principals, _ := enforcedMatrix(t, source, iamOn())
+	enforced, principals, _ := enforcedMatrix(t, source)
 	narrowed := 0
 	for _, c := range matrixCells(t, principals) {
 		if p := principals[c.who]; !p.ReadOnly && !p.Restricted && !p.NonSession {
@@ -183,7 +183,7 @@ func ownerOnly(t *testing.T, plain *policyHarness, principals []principal, c mat
 // A route that has no row is refused, and so is a path the router and the table would read differently.
 func TestIAMEnforcement_NoRowAndUnsafePathsAreRefused(t *testing.T) {
 	silenceRecovererStacks(t)
-	harness, principals, sink := enforcedMatrix(t, newEnforceSource(), iamOn())
+	harness, principals, sink := enforcedMatrix(t, newEnforceSource())
 	dev := principalNamed(t, principals, "orgDeveloper").token
 	for name, path := range map[string]string{
 		"no row":          "/api/no-such-route",
@@ -198,16 +198,12 @@ func TestIAMEnforcement_NoRowAndUnsafePathsAreRefused(t *testing.T) {
 			t.Errorf("%s: outcomes %+v", name, outcomes)
 		}
 	}
-	off, offPrincipals, _ := enforcedMatrix(t, newEnforceSource(), iamOff())
-	if code, _ := off.request(http.MethodGet, "/api/no-such-route", principalNamed(t, offPrincipals, "orgDeveloper").token); code != http.StatusNotFound {
-		t.Errorf("with the flag off an unknown route answers %d, want the router's 404", code)
-	}
 }
 
 // The refusal is a plain JSON body that names nothing of the request.
 func TestIAMEnforcement_RefusalBodiesNameNothing(t *testing.T) {
 	silenceRecovererStacks(t)
-	harness, principals, _ := enforcedMatrix(t, newEnforceSource(), iamOn())
+	harness, principals, _ := enforcedMatrix(t, newEnforceSource())
 	code, body := harness.request(http.MethodGet, "/api/no-such-route", principalNamed(t, principals, "orgDeveloper").token)
 	var parsed map[string]string
 	if err := json.Unmarshal([]byte(body), &parsed); err != nil || code != http.StatusForbidden || parsed["error"] != "forbidden" || len(parsed) != 1 {
@@ -227,7 +223,7 @@ func TestIAMEnforcement_ADenyOfUpdateSharedVariablesRefusesADeveloper(t *testing
 		return []iam.Attachment{{CustomID: "no-shared-writes", Version: 1, DenyBearing: true, Scope: iam.ScopeAll}}
 	}
 	source.documents = map[string][]byte{"no-shared-writes": enforceDenyDocument(t, authz.ProjectUpdateSharedVariables, "project/"+matrixContainerA+"/*")}
-	enforced, principals, _ := enforcedMatrix(t, source, iamOn())
+	enforced, principals, _ := enforcedMatrix(t, source)
 	path := concreteRequestPath("/api/projects/{projectId}/shared-variables/{name}")
 	for _, method := range []string{http.MethodPut, http.MethodDelete} {
 		if code, body := enforced.request(method, path, principalNamed(t, principals, "orgDeveloper").token); code != http.StatusForbidden {

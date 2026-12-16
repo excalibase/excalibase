@@ -92,16 +92,6 @@ func TestGetMetricsReturnsContainerPointsForARange(t *testing.T) {
 	}
 }
 
-func TestGetMetricsLeavesContainersOutWhileTheFlagIsOff(t *testing.T) {
-	routes := newFakeRoutes()
-	routes.on(http.MethodGet, provisionA+"/metrics/current", 200, `{"metricsAvailable":true}`)
-	cs := session(t, routes, &recordingAudit{}, writeCaller())
-	out := structured(t, callTool(t, cs, "get_metrics", map[string]any{"project_id": testProjectA}))
-	if _, ok := out["containers"]; ok || len(routes.calls) != 1 {
-		t.Errorf("out = %v, calls = %d", out, len(routes.calls))
-	}
-}
-
 // A platform that does not report containers (Kubernetes) leaves the database metrics whole.
 func TestGetMetricsKeepsTheDatabaseAnswerWhenContainersAreNotReported(t *testing.T) {
 	routes := newFakeRoutes()

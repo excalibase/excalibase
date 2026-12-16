@@ -3,9 +3,9 @@
 // org_members or a member's role itself, so the day access moves from a stored
 // role to attached policies only this package changes.
 //
-// The answer comes from the stored role, until FEATURE_IAMENFORCE is on: the enforcing gate then puts the person's
+// The enforcing gate puts the person's
 // policies on the request, and a person is in the org when an attachment of theirs reaches it, and holds what those
-// policies allow. The stored role decides nothing then; it is shown only as the role of the managed policy.
+// policies allow. The stored role decides nothing; it is shown only as the role of the managed policy.
 // Nothing is cached across requests: a removal applies to the next one.
 package membership
 
@@ -206,20 +206,19 @@ type PolicyOwnerLister interface {
 	PolicyOwnerAddresses(ctx context.Context, orgID string) ([]string, error)
 }
 
-// OwnerPolicy makes the recipients of an "owners" mail follow the policies while they decide. Enforcing is
-// read on each use, since a mail is sent with no request to say so.
+// OwnerPolicy makes the recipients of an "owners" mail follow the policies: a mail is sent with no request to
+// carry them, so it reads them from the store.
 type OwnerPolicy struct {
-	Enforcing func(ctx context.Context) bool
-	Owners    PolicyOwnerLister
+	Owners PolicyOwnerLister
 }
 
 var errNoPolicyOwners = errors.New("no store to read the owners' policies from")
 
-// OwnerRecipients are the addresses an "owners" mail goes to: the owner rows' while the roles decide, and while
-// the policies decide those of the people who hold the owner-level managed policy, whatever the rows say. A
-// read that fails is an error, never a shorter list.
+// OwnerRecipients are the addresses an "owners" mail goes to: those of the people who hold the owner-level managed
+// policy, whatever the rows say; the owner rows' only where no policy source is given. A read that fails is an
+// error, never a shorter list.
 func OwnerRecipients(ctx context.Context, members MemberLister, orgID string, policy *OwnerPolicy) ([]string, error) {
-	if policy != nil && policy.Enforcing != nil && policy.Enforcing(ctx) {
+	if policy != nil {
 		if policy.Owners == nil {
 			return nil, errNoPolicyOwners
 		}

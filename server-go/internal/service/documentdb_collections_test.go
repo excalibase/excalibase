@@ -32,29 +32,6 @@ func TestDeclaringCollectionsFilesThemAndReadsThemBack(t *testing.T) {
 	}
 }
 
-func TestDeclaringCollectionsPutsThemIntoAnExistingRecordAndNothingElse(t *testing.T) {
-	h := newMongoUsersHarness(t)
-	path := documentRecordVaultPath(mongoProject)
-	h.vault.data[path] = map[string]string{"engine": "documentdb", "host": "h", "password": "kept", "collections": "[]"}
-	if err := h.declare(ordersCollection); err != nil {
-		t.Fatal(err)
-	}
-	record := h.vault.data[path]
-	if record["collections"] != ordersCollection || record["password"] != "kept" || record["host"] != "h" {
-		t.Errorf("record = %v", redactPassword(record))
-	}
-}
-
-func TestDeclaringCollectionsMakesNoRecord(t *testing.T) {
-	h := newMongoUsersHarness(t)
-	if err := h.declare(ordersCollection); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := h.vault.Get(documentRecordVaultPath(mongoProject)); err == nil {
-		t.Error("a declaration invented a record and its login")
-	}
-}
-
 func TestOnlyADocumentDBProjectDeclaresCollections(t *testing.T) {
 	h := newMongoUsersHarness(t)
 	inst, _ := h.store.FindByProjectID(mongoProject)

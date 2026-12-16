@@ -3,7 +3,6 @@
 // database, vault or object-store credentials; everything comes from the
 // control plane over its S3 gateway routes.
 //
-//	FEATURE_S3               must be exactly "true"; otherwise the process exits without listening
 //	PROVISIONING_URL         the control plane's internal address (required)
 //	S3_GATEWAY_TOKEN_FILE    file holding the svc-s3gateway token, read on every call (or S3_GATEWAY_TOKEN)
 //	S3_GATEWAY_LISTEN        listen address (default :8333)
@@ -39,8 +38,6 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/ratelimit"
 	"github.com/excalibase/provisioning-poc/internal/s3gateway"
 )
-
-var errFlagOff = errors.New("FEATURE_S3 is not \"true\": the S3 gateway is off and listens on nothing")
 
 const shutdownGrace = 30 * time.Second
 
@@ -100,9 +97,6 @@ func (c *config) readToken(getenv func(string) string) error {
 }
 
 func run(ctx context.Context, getenv func(string) string, listen func(network, address string) (net.Listener, error)) error {
-	if getenv("FEATURE_S3") != "true" {
-		return errFlagOff
-	}
 	cfg, err := loadConfig(getenv)
 	if err != nil {
 		return err

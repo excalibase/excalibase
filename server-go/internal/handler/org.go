@@ -46,12 +46,10 @@ type OrgHandler struct {
 	planBudget     *PlanBudgetHandler
 	planBudgetGate func(http.Handler) http.Handler
 	// retainedBackups lists the service backups held for the org's deleted projects; nil leaves the routes unmounted.
-	retainedBackups     *RetainedBackupsHandler
-	retainedBackupsGate func(http.Handler) http.Handler
-	creditsGate         func(http.Handler) http.Handler
+	retainedBackups *RetainedBackupsHandler
+	creditsGate     func(http.Handler) http.Handler
 	// iam serves the policy routes under each org (EXC-980); nil leaves them unmounted.
 	iam     *IAMHandler
-	iamGate func(http.Handler) http.Handler
 	invites inviteMailing
 }
 

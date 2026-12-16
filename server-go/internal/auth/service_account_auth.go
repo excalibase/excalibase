@@ -11,19 +11,18 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
-// ExtractAuthWithServiceAccounts is ExtractAuthRecorded that also accepts a service account key. With enabled
-// false every request takes the ExtractAuthRecorded path alone and the service account table is never read.
+// ExtractAuthWithServiceAccounts is ExtractAuthRecorded that also accepts a service account key.
 //
 // Only the Authorization header carries a service account key. When it does, that key is the one credential
 // of the request: the session cookie is not consulted, and a key that fails is not rescued by one. A key in
 // the cookie is no credential. A verified key puts a Principal in the context and no user, no token.
-func ExtractAuthWithServiceAccounts(lookup TokenLookup, guard FailureGuard, recorder FailedKeyRecorder, accounts ServiceAccountKeyLookup, enabled func(context.Context) bool) func(http.Handler) http.Handler {
+func ExtractAuthWithServiceAccounts(lookup TokenLookup, guard FailureGuard, recorder FailedKeyRecorder, accounts ServiceAccountKeyLookup) func(http.Handler) http.Handler {
 	users := ExtractAuthRecorded(lookup, guard, recorder)
 	return func(next http.Handler) http.Handler {
 		viaUsers := users(next)
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			raw, ok := serviceAccountBearer(r)
-			if !ok || !enabled(r.Context()) {
+			if !ok {
 				viaUsers.ServeHTTP(w, r)
 				return
 			}

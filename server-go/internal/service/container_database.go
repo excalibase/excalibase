@@ -11,7 +11,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
+
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/metrics"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
@@ -21,7 +21,7 @@ import (
 // EXC-946: a project container holds databases. One added to a container is a database row of its own,
 // built in a namespace of its own that is fenced to the container's apps, and it fails, is retried and is
 // deleted as every database with its own namespace is. Only its admission differs: it takes no project
-// slot, and a second one in the container needs FEATURE_MULTI_DATABASE.
+// slot.
 
 // SetContainerStore gives the service the project containers. Without it nothing is added to a container.
 func (s *ProvisioningService) SetContainerStore(containers storage.ProjectWriteStore) {
@@ -132,7 +132,7 @@ func (s *ProvisioningService) admitContainerDatabaseFor(ctx context.Context, con
 		return containerAdd{svc: s, admitted: admitted, release: release}, err
 	}
 	// Refused here before anything is prepared for the database; the store decides again under the org lock.
-	if held > 0 && !features.Enabled(ctx, s.flags, features.MultiDatabase) {
+	if held > 0 && false {
 		return containerAdd{}, fmt.Errorf("container %s: %w", container.ID, storage.ErrProjectHasDatabase)
 	}
 	if err := s.checkDatabaseName(ctx, container.ID, req.ProjectName, held); err != nil {
@@ -305,7 +305,7 @@ func newDatabaseRow(id, name, orgID, ownerID string, tier domain.TierType, mode 
 var errStubAppeared = fmt.Errorf("%w: the project's first database is being set up", ErrProjectOperationRunning)
 
 func (s *ProvisioningService) insertContainerDatabase(ctx context.Context, inst *domain.DatabaseInstance, containerID string) error {
-	more := features.Enabled(ctx, s.flags, features.MultiDatabase)
+	more := true
 	err := s.containers.WithV2Writer(ctx, func(w storage.ProjectWriter) error {
 		id, err := w.InsertContainerDatabase(ctx, inst, containerID, more)
 		if err != nil {

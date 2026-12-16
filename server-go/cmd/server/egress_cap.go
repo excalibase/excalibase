@@ -25,15 +25,12 @@ type capTables interface {
 
 func egressCapOn(cfg config.AppConfig) bool {
 	flags := cfg.Features()
-	return features.Enabled(context.Background(), flags, features.FreeLimits) && features.Enabled(context.Background(), flags, features.NetMeter)
+	return features.Enabled(context.Background(), flags, features.FreeLimits)
 }
 
-// egressCapsOf is the ledger the resolver reads to throttle; nil when the store keeps none, and while
-// FEATURE_NETMETER is off: with no numbers coming in, a cap recorded earlier must not keep throttling.
+// egressCapsOf is the ledger the resolver reads to throttle; nil when the store keeps none.
 func egressCapsOf(cfg config.AppConfig, store any) freelimits.EgressCaps {
-	if !features.Enabled(context.Background(), cfg.Features(), features.NetMeter) {
-		return nil
-	}
+
 	if caps, ok := store.(freelimits.EgressCaps); ok {
 		return caps
 	}
@@ -41,8 +38,7 @@ func egressCapsOf(cfg config.AppConfig, store any) freelimits.EgressCaps {
 }
 
 // egressCapEnforcer builds the monthly egress cap for the leading replica (EXC-844), or nil while
-// FEATURE_FREELIMITS or FEATURE_NETMETER is off, or the store keeps no cap tables. It needs the
-// meter's numbers, so it follows both flags.
+// FEATURE_FREELIMITS is off, or the store keeps no cap tables.
 func egressCapEnforcer(cfg config.AppConfig, store any, requestSweep func(), notifier egresscap.Notifier) *egresscap.Enforcer {
 	if !egressCapOn(cfg) {
 		return nil

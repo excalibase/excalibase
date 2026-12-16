@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 )
 
@@ -85,27 +84,6 @@ func TestSettingUpAClusterWithNoRoomForTheWatcherIsRefused(t *testing.T) {
 	}
 	if ranRealtimeSQL(h.kube.ExecCommands) || len(h.kube.HelmReleases) != 0 {
 		t.Fatal("a refused set-up changed the project")
-	}
-}
-
-// Creating a DocumentDB project with the feature on counts its document watcher's pod.
-func TestProvisioningADocumentDBProjectCountsTheDocumentWatcher(t *testing.T) {
-	for name, on := range map[string]bool{"feature on": true, "feature off": false} {
-		t.Run(name, func(t *testing.T) {
-			svc, _ := documentDBProvisionService(t)
-			if on {
-				svc.SetFeatures(features.NewStatic(features.DocumentDBRealtime))
-			}
-			// Pod room for the plan's database copies and the sidecars, nothing more.
-			capacity := roomyNodes(5)
-			capacity.AllocatablePods = 110
-			capacity.Pods = capacity.AllocatablePods - int64(5+projectSidecarPods)
-			svc.k8sClient.(*k8s.MockClient).Capacity = capacity
-			_, err := svc.Provision(context.Background(), documentDBRequest("docs", true))
-			if errors.Is(err, ErrNoPodSlots) != on {
-				t.Fatalf("err = %v, want refused=%t", err, on)
-			}
-		})
 	}
 }
 

@@ -44,12 +44,6 @@ test.describe('Read-only address', () => {
     await mockSchemaEndpoints(page);
   });
 
-  test('hidden while the flag is off', async ({ page }) => {
-    await mockControlPlane(page, {});
-    await page.goto('/project/test-project/settings');
-    await expect(page.getByTestId('public-port-card')).toBeVisible();
-    await expect(page.getByTestId('read-address-card')).toHaveCount(0);
-  });
 
   test('an admin opens the read port beside the public port', async ({ page }) => {
     const puts = await mockControlPlane(page, { dbreadaddress: true });

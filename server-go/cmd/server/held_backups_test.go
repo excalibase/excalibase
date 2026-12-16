@@ -34,7 +34,7 @@ func (heldStore) ProjectForDatabase(context.Context, string) (*domain.Project, e
 
 func TestTheHeldBackupWriterNeedsAStoreThatRecordsThem(t *testing.T) {
 	backups := service.StaticBackupStorage(&domain.S3Credentials{Bucket: "bk"})
-	flags := features.NewStatic(features.HeldBackupWriter)
+	flags := features.NewStatic()
 	if heldBackupWriterOf(heldStore{newPoolStore(t)}, backups, flags) == nil {
 		t.Fatal("a store that records held backups gets a writer")
 	}
@@ -47,7 +47,7 @@ type noApps struct{ apphost.Store }
 
 func TestHeldAppDisksAreWiredOnlyForAStoreThatRecordsHeldBackups(t *testing.T) {
 	prov := &service.ProvisioningService{}
-	flags := features.NewStatic(features.HeldBackupWriter)
+	flags := features.NewStatic()
 	if !wireHeldAppDisks(heldStore{newPoolStore(t)}, prov, noApps{}, heldAppDiskSources{}, flags) {
 		t.Fatal("a store that records held backups gets the app disk writer")
 	}

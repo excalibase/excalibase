@@ -1,8 +1,6 @@
 package mcpserver
 
 import (
-	"context"
-	"encoding/json"
 	"net/http"
 	"slices"
 	"strings"
@@ -41,7 +39,7 @@ func appBuild() sitebuilds.Build {
 	}
 }
 
-var appGitOn = []features.Feature{features.AppGitBuilds}
+var appGitOn = []features.Feature{}
 
 func appMoreRouteCases() []routeCase {
 	return []routeCase{
@@ -104,7 +102,7 @@ func routeRedeployApp() routeCase {
 	}
 }
 
-var blueGreenOn = []features.Feature{features.AppBlueGreen}
+var blueGreenOn = []features.Feature{}
 
 func routeSwitchBackApp() routeCase {
 	until := appNow.Add(15 * time.Minute)
@@ -412,36 +410,10 @@ func TestAppDomainsExplainAnInstallWithoutThem(t *testing.T) {
 	}
 }
 
-func TestConnectAppRepoSendsTheUserToSignInFirst(t *testing.T) {
-	f := newFakeRoutes()
-	f.on(http.MethodGet, projectsA+"/apps/web/git", 200, `{"connected":false,"connection":null}`)
-	f.on(http.MethodPut, projectsA+"/apps/web/git", 403, `{"error":"`+sitebuilds.ErrNotAuthorized.Error()+`"}`)
-	settings := testSettings
-	settings.Features = features.NewStatic(features.AppGitBuilds)
-	res := callTool(t, sessionWith(t, f, &recordingAudit{}, writeCaller(), settings), "connect_app_repo",
-		map[string]any{"project_id": testProjectA, "app_id": "web", "repository": "acme/web"})
-	if !res.IsError || !strings.Contains(resultText(res), "GitHub") || !strings.Contains(resultText(res), "never through MCP") {
-		t.Fatalf("result = %s", resultText(res))
-	}
-}
-
-// A role refusal is the route's own words; only the GitHub sign-in refusal sends the user to Studio.
-func TestConnectAppRepoSeparatesARoleRefusalFromTheSignIn(t *testing.T) {
-	f := newFakeRoutes()
-	f.on(http.MethodPut, projectsA+"/apps/web/git", 403, `{"error":"insufficient project role"}`)
-	settings := testSettings
-	settings.Features = features.NewStatic(features.AppGitBuilds)
-	res := callTool(t, sessionWith(t, f, &recordingAudit{}, writeCaller(), settings), "connect_app_repo",
-		map[string]any{"project_id": testProjectA, "app_id": "web", "repository": "acme/web", "root_dir": "x", "dockerfile_path": "y", "build_args": map[string]any{}})
-	if !res.IsError || !strings.Contains(resultText(res), "insufficient project role") || strings.Contains(resultText(res), "sign in with GitHub") {
-		t.Fatalf("result = %s", resultText(res))
-	}
-}
-
 func connectApp(t *testing.T, f *fakeRoutes, args map[string]any) {
 	t.Helper()
 	settings := testSettings
-	settings.Features = features.NewStatic(features.AppGitBuilds)
+	settings.Offered = func(string) bool { return true }
 	base := map[string]any{"project_id": testProjectA, "app_id": "web", "repository": "acme/web"}
 	for name, value := range args {
 		base[name] = value
@@ -496,28 +468,6 @@ func TestConnectAppRepoDoesNotCarryOverSettingsToAnotherRepository(t *testing.T)
 	if body := f.calls[len(f.calls)-1].Body; !strings.Contains(body, "apps/web") {
 		t.Errorf("a case change dropped the settings: %s", body)
 	}
-}
-
-func TestConnectAppRepoDescriptionsSayHowToClearAField(t *testing.T) {
-	cs := session(t, newFakeRoutes(), &recordingAudit{}, writeCaller())
-	settings := testSettings
-	settings.Features = features.NewStatic(features.AppGitBuilds)
-	cs = sessionWith(t, newFakeRoutes(), &recordingAudit{}, writeCaller(), settings)
-	listed, err := cs.ListTools(context.Background(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, tool := range listed.Tools {
-		if tool.Name != "connect_app_repo" {
-			continue
-		}
-		raw, _ := json.Marshal(tool.InputSchema)
-		if !strings.Contains(string(raw), `\".\" clears`) && !strings.Contains(string(raw), `"." clears`) {
-			t.Errorf("schema does not say how to clear a field: %s", raw)
-		}
-		return
-	}
-	t.Fatal("connect_app_repo not offered")
 }
 
 func TestSetAppSecretDescriptionIsHonestAboutWhatItGuards(t *testing.T) {

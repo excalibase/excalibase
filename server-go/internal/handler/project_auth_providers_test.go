@@ -132,7 +132,7 @@ type oauthFixture struct {
 func setupOAuthHandler(t *testing.T, flagOn bool) oauthFixture {
 	t.Helper()
 	if flagOn {
-		return setupSignInHandler(t, features.AuthOAuth)
+		return setupSignInHandler(t)
 	}
 	return setupSignInHandler(t)
 }

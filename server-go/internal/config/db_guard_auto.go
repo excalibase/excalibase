@@ -1,16 +1,12 @@
 package config
 
 import (
-	"context"
-	"errors"
 	"fmt"
 	"net/netip"
 	"os"
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/excalibase/provisioning-poc/internal/features"
 )
 
 // DBGuardAuto is the automatic ban detector's settings as written (EXC-923):
@@ -174,20 +170,4 @@ func guardRanges(raw string) ([]netip.Prefix, error) {
 func (g DBGuardAuto) validate() error {
 	_, err := g.Settings()
 	return err
-}
-
-// CheckDBGuardAuto refuses to start with the automatic detector on and what it
-// reads or acts through missing: the ban feature itself, and Loki. A single
-// host has no public database port to ban at, so it needs none.
-func (c AppConfig) CheckDBGuardAuto() error {
-	if c.ProvisionerMode != "k8s" || !c.Features().Enabled(context.Background(), features.DBGuardAuto) {
-		return nil
-	}
-	if !c.Features().Enabled(context.Background(), features.DBGuard) {
-		return errors.New("FEATURE_DBGUARDAUTO needs FEATURE_DBGUARD: the detector places its bans through the blocked-address feature")
-	}
-	if c.LokiURL == "" {
-		return errors.New("FEATURE_DBGUARDAUTO needs LOKI_URL: failed logins and flows are read from Loki")
-	}
-	return nil
 }

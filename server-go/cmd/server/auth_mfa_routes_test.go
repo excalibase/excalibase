@@ -3,14 +3,12 @@ package main
 import (
 	"net/http"
 	"testing"
-
-	"github.com/excalibase/provisioning-poc/internal/features"
 )
 
 // EXC-662: switching end-user MFA and resetting a user's factors are an
 // Admin's, as the guest captcha and end-user deletion are.
 func TestAuthMFA_DeveloperCannotSwitchMFAOrResetFactors(t *testing.T) {
-	router, developer := darkFeatureRouter(t, features.AuthMFA)
+	router, developer := darkFeatureRouter(t)
 	for _, probe := range []darkProbe{
 		{http.MethodPut, "/api/projects/" + matrixProjectA + "/auth-settings/mfa"},
 		{http.MethodDelete, "/api/projects/" + matrixProjectA + "/end-users/7/factors"},

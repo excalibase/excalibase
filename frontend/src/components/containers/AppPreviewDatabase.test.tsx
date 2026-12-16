@@ -35,15 +35,6 @@ function renderCard(canAdmin = true) {
 beforeEach(() => vi.resetAllMocks());
 
 describe('AppPreviewDatabase', () => {
-  test('shows nothing while the server has previews off', async () => {
-    serve({ apppreviews: false });
-    renderCard();
-    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/config'));
-    await Promise.all(vi.mocked(api.get).mock.results.map((result) => result.value));
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(screen.queryByTestId('app-preview-database')).toBeNull();
-    expect(api.get).not.toHaveBeenCalledWith(BASE);
-  });
 
   test('is off by default and says what turning it on means, in plain words', async () => {
     serve({ apppreviews: true });

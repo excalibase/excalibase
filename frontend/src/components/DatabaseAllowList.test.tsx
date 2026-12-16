@@ -151,11 +151,4 @@ describe('PublicPortCard with allow-lists', () => {
     await waitFor(() => expect(api.put).toHaveBeenCalledWith('/projects/p-1/db-endpoint', { publicEnabled: true }));
   });
 
-  test('with the feature off nothing asks for the list', async () => {
-    mockGets(listed, false);
-    wrap(<PublicPortCard projectId="p-1" status="ACTIVE" />);
-    await waitFor(() => expect(screen.getByTestId('public-port-toggle')).toBeEnabled());
-    expect(api.get).not.toHaveBeenCalledWith(SOURCES_URL);
-    expect(screen.queryByTestId('allow-list')).toBeNull();
-  });
 });

@@ -50,9 +50,6 @@ func creditBurnBootCheck(cfg config.AppConfig) error {
 	if !creditBurnOn(cfg) {
 		return nil
 	}
-	if err := blueGreenBillingBootCheck(cfg); err != nil {
-		return err
-	}
 	flags, ctx := cfg.Features(), context.Background()
 	needs := []struct {
 		feature features.Feature
@@ -171,36 +168,25 @@ func startCreditMeter(cfg config.AppConfig, sqlStore storage.PlatformStore, svc 
 	return runner.Start(context.Background())
 }
 
-// blueGreenBillingBootCheck refuses to start metering usage while blue-green deploys are on and the second set of
-// copies they keep warm is not billed (EXC-918): without FEATURE_APP_SURGE_BILLING a customer could run that set for up
-// to an hour and be charged for none of it. It runs only with metering on, so a free install may use blue-green.
-func blueGreenBillingBootCheck(cfg config.AppConfig) error {
-	flags, ctx := cfg.Features(), context.Background()
-	if !features.Enabled(ctx, flags, features.AppBlueGreen) || features.Enabled(ctx, flags, features.AppSurgeBilling) {
-		return nil
-	}
-	return errors.New("FEATURE_CREDITBURN with FEATURE_APP_BLUE_GREEN needs FEATURE_APP_SURGE_BILLING: standby copies would run unbilled")
-}
-
 // surgeBilling is the store the meter bills the warm copies of blue-green switches from, and the percent of the app
-// prices it bills them at. ok is false while FEATURE_APP_SURGE_BILLING is off, or for a store that keeps no windows.
+// prices it bills them at. ok is false for a store that keeps no windows.
 func surgeBilling(cfg config.AppConfig, store any) (source creditmeter.SurgeSource, percent int64, ok bool) {
 	source, can := store.(creditmeter.SurgeSource)
-	if !can || !features.Enabled(context.Background(), cfg.Features(), features.AppSurgeBilling) {
+	if !can {
 		return nil, 0, false
 	}
 	return source, int64(cfg.CreditMeter.SurgePricePercent), true
 }
 
 // surgeRecorder is the store the app deploy service writes the windows of warm copies to: only while usage is metered
-// and FEATURE_APP_SURGE_BILLING is on. A store that cannot keep them is an error: the copies would run unbilled.
+// . A store that cannot keep them is an error: the copies would run unbilled.
 func surgeRecorder(cfg config.AppConfig, store any) (service.SurgeRecorder, error) {
-	if !creditBurnOn(cfg) || !features.Enabled(context.Background(), cfg.Features(), features.AppSurgeBilling) {
+	if !creditBurnOn(cfg) {
 		return nil, nil
 	}
 	recorder, can := store.(service.SurgeRecorder)
 	if !can {
-		return nil, errors.New("FEATURE_APP_SURGE_BILLING is on but the store cannot record the warm copies: they would run unbilled")
+		return nil, errors.New("the store cannot record the warm copies: they would run unbilled")
 	}
 	return recorder, nil
 }

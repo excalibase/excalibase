@@ -223,12 +223,6 @@ describe('ProjectVariablesPage', () => {
     expect(screen.queryByRole('heading', { name: 'storefront' })).not.toBeInTheDocument();
   });
 
-  test('sites offered but server sites switched off never ask for them either', async () => {
-    renderPage([API_APP], 'developer', true, [SERVER_SITE], true, false);
-    await screen.findByRole('heading', { name: 'api' });
-    await settle();
-    expect(vi.mocked(api.get).mock.calls.some(([url]) => String(url).startsWith('/projects/p1/sites'))).toBe(false);
-  });
 
   test('an install without sites never asks for them', async () => {
     renderPage([API_APP], 'developer', true, [SERVER_SITE], false, true);

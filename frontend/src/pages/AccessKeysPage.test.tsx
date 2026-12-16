@@ -84,32 +84,6 @@ async function createKey(u: ReturnType<typeof userEvent.setup>, name = 'storefro
   await u.click(screen.getByRole('button', { name: /create access key/i }));
 }
 
-describe('Access keys page, flag off', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    mockGets({});
-  });
-
-  test('is the page it is today, with no key controls', async () => {
-    renderPage();
-    expect(await screen.findByRole('button', { name: /create token/i })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: /access tokens/i })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /create access key/i })).not.toBeInTheDocument();
-    expect(screen.queryByText(/key id/i)).not.toBeInTheDocument();
-  });
-
-  test('an unreachable config also leaves today\'s page', async () => {
-    vi.mocked(api.get).mockImplementation(async (url: string) => {
-      if (url === '/config') throw new Error('down');
-      if (url === TOKENS_PATH) return { data: [] } as never;
-      return { data: [] } as never;
-    });
-    renderPage();
-    expect(await screen.findByRole('button', { name: /create token/i })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /create access key/i })).not.toBeInTheDocument();
-  });
-});
-
 describe('Access keys page', () => {
   beforeEach(() => {
     vi.clearAllMocks();

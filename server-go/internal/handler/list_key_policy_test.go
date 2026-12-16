@@ -9,7 +9,6 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/iam"
 	"github.com/excalibase/provisioning-poc/internal/iam/enforce"
 	"github.com/excalibase/provisioning-poc/internal/service"
@@ -69,7 +68,7 @@ var keyListHomes = fixedHomes{
 // throughTheGateWithKey sends the request through the enforcing gate with the person's key of the policy above.
 func throughTheGateWithKey(t *testing.T, directory listDirectory, path string, serve http.HandlerFunc) *httptest.ResponseRecorder {
 	t.Helper()
-	gate := enforce.New(enforce.Options{Flags: features.NewStatic(features.IAMEnforce), Grants: ownerOfBoth(), Directory: directory})
+	gate := enforce.New(enforce.Options{Grants: ownerOfBoth(), Directory: directory})
 	req := httptest.NewRequest(http.MethodGet, path, nil)
 	ctx := auth.SetUser(req.Context(), &domain.User{ID: policyOnly, Role: "user", Active: true})
 	ctx = auth.SetToken(ctx, &domain.AccessToken{UserID: policyOnly, KeyID: "EXCKLIST", TokenHash: "EXCKLIST", PolicyRef: keyListPolicy, PolicyOrgID: listOrgID})

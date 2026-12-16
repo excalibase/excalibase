@@ -37,7 +37,7 @@ func newReadHarness(t *testing.T, copies int64, on bool) *readHarness {
 	setCopies(t, h.kube, endpointNamespace+"/"+endpointProject+"-postgres", "instances", copies)
 	flags := features.NewStatic()
 	if on {
-		flags = features.NewStatic(features.DBReadAddress)
+		flags = features.NewStatic()
 	}
 	return &readHarness{endpointHarness: h, reader: NewDBReadAddressService(h.svc, h.store, flags)}
 }
@@ -239,29 +239,6 @@ func TestReadAddress_PauseWithdrawsAndResumeRepublishesOnTheSamePort(t *testing.
 	}
 }
 
-func TestReadAddress_FlagOffNeverPublishesButStillCleansUp(t *testing.T) {
-	h := newReadHarness(t, 3, true)
-	h.openPublic(t)
-	port := h.enable(t).Port
-
-	off := NewDBReadAddressService(h.svc, h.store, features.NewStatic())
-	if err := off.Withdraw(context.Background(), h.instance); err != nil {
-		t.Fatalf("withdraw: %v", err)
-	}
-	if err := off.Publish(context.Background(), h.instance); err != nil {
-		t.Fatalf("publish: %v", err)
-	}
-	if _, ok := h.kube.PublicDBServices[readerServiceKey()]; ok {
-		t.Fatal("flag off republished the read port")
-	}
-	if err := off.Release(context.Background(), h.instance); err != nil {
-		t.Fatalf("release: %v", err)
-	}
-	if !h.store.quarantined(port) {
-		t.Fatal("a stored read port was not released with the flag off")
-	}
-}
-
 func TestReadAddress_FlagOffTouchesNothingForAProjectWithoutOne(t *testing.T) {
 	h := newReadHarness(t, 3, false)
 	h.openPublic(t)
@@ -318,7 +295,7 @@ func TestReadAddress_MySQLReadsMOCOsReplicaService(t *testing.T) {
 	store := f.svc.endpoints.(*fakeEndpointStore)
 	key := f.inst.Namespace + "/" + k8s.MySQLClusterName(domain.NewInfraNames(f.inst.ProjectID))
 	setCopies(t, f.kube, key, "replicas", 3)
-	reader := NewDBReadAddressService(f.svc, store, features.NewStatic(features.DBReadAddress))
+	reader := NewDBReadAddressService(f.svc, store, features.NewStatic())
 	if _, err := reader.SetPublic(context.Background(), f.inst.ProjectID, true); err != nil {
 		t.Fatalf("open: %v", err)
 	}
@@ -378,22 +355,6 @@ func TestReadAddress_ClosingThePublicPortNeedsNoLeaseWithoutAReadPort(t *testing
 	}
 }
 
-func TestReadAddress_FlagOffResumeReleasesAStoredReadPort(t *testing.T) {
-	h := newReadHarness(t, 3, true)
-	h.openPublic(t)
-	port := h.enable(t).Port
-	off := NewDBReadAddressService(h.svc, h.store, features.NewStatic())
-	if err := off.Withdraw(context.Background(), h.instance); err != nil {
-		t.Fatalf("withdraw: %v", err)
-	}
-	if err := off.Publish(context.Background(), h.instance); err != nil {
-		t.Fatalf("publish: %v", err)
-	}
-	if !h.store.quarantined(port) {
-		t.Fatal("a read port from before the rollback is still held")
-	}
-}
-
 func TestReadAddress_NeedsThePrimaryServiceAnswering(t *testing.T) {
 	h := newReadHarness(t, 3, true)
 	h.openPublic(t)
@@ -412,7 +373,7 @@ func (failingReadStore) SetDatabaseEndpointRolePublic(context.Context, string, d
 func TestReadAddress_AnUnrecordedEnableTakesItsServiceDown(t *testing.T) {
 	h := newReadHarness(t, 3, true)
 	h.openPublic(t)
-	reader := NewDBReadAddressService(h.svc, failingReadStore{}, features.NewStatic(features.DBReadAddress))
+	reader := NewDBReadAddressService(h.svc, failingReadStore{}, features.NewStatic())
 	if _, err := reader.SetReadAddress(context.Background(), endpointProject, true); err == nil {
 		t.Fatal("an unrecorded enable reported success")
 	}
@@ -428,45 +389,9 @@ type readerLogins struct {
 
 func (r readerLogins) HasReaderLogin(string) (bool, error) { return r.filed, r.err }
 
-// EXC-675: with its feature on, the read address names the SELECT-only login,
-// inside the project and on the public port.
-func TestReadAddress_NamesTheReaderWhileItsFeatureIsOn(t *testing.T) {
-	cases := []struct {
-		name   string
-		flags  features.Flags
-		filed  bool
-		reader bool
-	}{
-		{"feature off", features.NewStatic(features.DBReadAddress), true, false},
-		{"no reader filed", features.NewStatic(features.DBReadAddress, features.DBReadRole), false, false},
-		{"reader filed", features.NewStatic(features.DBReadAddress, features.DBReadRole), true, true},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			h := newReadHarness(t, 3, true)
-			h.reader = NewDBReadAddressService(h.svc, h.store, tc.flags)
-			h.reader.UseReaderLogins(readerLogins{filed: tc.filed})
-			h.openPublic(t)
-			view := h.enable(t)
-			want := "app_user"
-			if tc.reader {
-				want = roleReader
-			}
-			if view.Username != want || view.ReadOnlyLogin != tc.reader {
-				t.Fatalf("username %q readOnlyLogin %v, want %q", view.Username, view.ReadOnlyLogin, want)
-			}
-			for _, connection := range []string{view.Internal.ConnectionString, view.ConnectionString} {
-				if !strings.Contains(connection, want+"@") {
-					t.Errorf("connection string %q does not name %s", connection, want)
-				}
-			}
-		})
-	}
-}
-
 func TestReadAddress_AnUnreadableReaderRecordIsAnError(t *testing.T) {
 	h := newReadHarness(t, 3, true)
-	h.reader = NewDBReadAddressService(h.svc, h.store, features.NewStatic(features.DBReadAddress, features.DBReadRole))
+	h.reader = NewDBReadAddressService(h.svc, h.store, features.NewStatic())
 	h.reader.UseReaderLogins(readerLogins{err: errors.New("vault sealed")})
 	if _, err := h.reader.ReadAddress(context.Background(), endpointProject); err == nil {
 		t.Fatal("a vault that cannot answer read as no reader")

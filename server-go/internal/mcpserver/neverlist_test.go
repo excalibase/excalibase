@@ -331,41 +331,6 @@ func TestNeverReachedCatchesTheSurfaceItNames(t *testing.T) {
 	}
 }
 
-// Every tool in the catalogue with every feature on is either offered with
-// them off or declared dark, and none names a capability MCP must never offer.
-func TestEveryCatalogueEntryIsPinned(t *testing.T) {
-	forbidden := regexp.MustCompile(`project_(create|delete)|create_project|delete_project|member|role_grant|tier|sso|sign_in|backup|restore|purge|credential|rotate|token|pause|resume`)
-	listed := map[string]bool{}
-	for _, name := range offeredTools {
-		listed[name] = true
-	}
-	for _, entry := range catalogue() {
-		if forbidden.MatchString(entry.name) {
-			t.Errorf("%s names a capability MCP must never offer", entry.name)
-		}
-		if entry.feature == "" {
-			if !listed[entry.name] {
-				t.Errorf("%s is not dark and not in offeredTools", entry.name)
-			}
-			continue
-		}
-		if darkTools[entry.name] != entry.feature {
-			t.Errorf("%s is dark behind %q but darkTools says %q", entry.name, entry.feature, darkTools[entry.name])
-		}
-	}
-	dark := map[string]bool{}
-	for _, entry := range catalogue() {
-		if entry.feature != "" {
-			dark[entry.name] = true
-		}
-	}
-	for name := range darkTools {
-		if !dark[name] {
-			t.Errorf("darkTools lists %s, which the catalogue does not make dark", name)
-		}
-	}
-}
-
 func TestToolCatalogueIsExactlyTheCodingSurface(t *testing.T) {
 	cs := session(t, newFakeRoutes(), &recordingAudit{}, writeCaller())
 	listed, err := cs.ListTools(context.Background(), nil)
@@ -399,9 +364,9 @@ func TestEveryOfferedToolHasARouteCase(t *testing.T) {
 			t.Errorf("%s has no routing case", name)
 		}
 	}
-	for name := range darkTools {
-		if !covered[name] {
-			t.Errorf("%s has no routing case", name)
+	for _, tool := range catalogue() {
+		if !covered[tool.name] {
+			t.Errorf("%s has no routing case", tool.name)
 		}
 	}
 }
@@ -456,5 +421,45 @@ func TestNoToolMayCallTheSigningKeyRoutes(t *testing.T) {
 				t.Errorf("%s is an allowed MCP route (%s)", call, allowed)
 			}
 		}
+	}
+}
+
+// Tools that were offered only while their feature was on are offered now; the tools that need an install's
+// settings (git builds of apps, blocked addresses, serverless) are offered only where Settings.Offered says so.
+func init() {
+	offeredTools = append(offeredTools,
+		"get_db_read_address",
+		"get_running_queries",
+		"start_backfill",
+		"list_backfills",
+		"stop_backfill",
+		"continue_backfill",
+		"get_db_allowed_sources",
+		"set_db_allowed_sources",
+		"set_database_copies",
+		"list_s3_keys",
+		"revoke_s3_key",
+		"list_site_previews",
+		"set_site_preview_mode",
+		"remove_site_preview",
+		"list_app_previews",
+		"set_app_preview_mode",
+		"remove_app_preview",
+		"invoke_function",
+		"promote_read_replica",
+		"get_read_replica_promotion",
+		"switch_back_app",
+		"promote_deploy",
+		"list_project_containers",
+		"list_project_services",
+		"add_project_database",
+		"list_project_databases",
+		"get_app_databases",
+		"bind_app_database")
+	for name := range iamReadTools {
+		offeredTools = append(offeredTools, name)
+	}
+	for _, call := range iamWriteCalls {
+		offeredTools = append(offeredTools, call.tool)
 	}
 }

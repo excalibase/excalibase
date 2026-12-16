@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-
-	"github.com/excalibase/provisioning-poc/internal/features"
 )
 
 // multiDatabaseNote is said wherever a project holds more than one database, and in the text of every tool that writes
@@ -42,10 +40,10 @@ type containerRow struct {
 }
 
 // siblingGroups maps each database that shares its project with another to its project and all of that project's
-// databases. It is empty, and nothing is read, while FEATURE_MULTI_DATABASE is off or the connection is limited to one
+// databases. It is empty, and nothing is read, or the connection is limited to one
 // database; a project of one database is not in it, so nothing about it changes. A list that cannot be read is an error.
 func siblingGroups(ctx context.Context, c *call) (map[string]*containerLabel, error) {
-	if c.caller.Project != "" || !features.Enabled(ctx, c.settings.Features, features.MultiDatabase) {
+	if c.caller.Project != "" {
 		return nil, nil
 	}
 	var rows []containerRow

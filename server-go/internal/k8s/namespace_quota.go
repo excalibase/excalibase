@@ -65,9 +65,6 @@ type PlanQuotaInputs struct {
 	// Apps is the plan's app count, or the apps the project holds when more (after a downgrade).
 	Apps           int
 	AppMaxReplicas int
-	// TwoSlots is on while blue-green is: a switch runs the new version beside the old, a whole second
-	// set of an app's replicas (EXC-918).
-	TwoSlots bool
 }
 
 // NamespaceQuotaForPlan sizes the quota so it never refuses what the plan allows
@@ -76,10 +73,8 @@ type PlanQuotaInputs struct {
 // one Service. Storage bytes stay governed by the plan caps and storage budget.
 func NamespaceQuotaForPlan(plan PlanQuotaInputs) NamespaceQuota {
 	base := DefaultNamespaceQuota
-	copies := plan.AppMaxReplicas
-	if plan.TwoSlots {
-		copies *= 2
-	}
+	// A blue-green switch runs the new version beside the old, a whole second set of an app's replicas (EXC-918).
+	copies := plan.AppMaxReplicas * 2
 	return NamespaceQuota{
 		Pods:     base.Pods + plan.Apps*(copies+2),
 		PVCs:     max(base.PVCs, plan.DBInstances+2*plan.Apps),

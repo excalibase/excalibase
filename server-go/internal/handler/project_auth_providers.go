@@ -54,24 +54,22 @@ type AuthOAuthDeps struct {
 func (h *ProvisioningHandler) SetAuthOAuth(deps AuthOAuthDeps) { h.authOAuth = deps }
 
 func (h *ProvisioningHandler) authOAuthOn(ctx context.Context) bool {
-	return features.Enabled(ctx, h.authOAuth.Flags, features.AuthOAuth)
+	return true
 }
 
 func (h *ProvisioningHandler) authOTPOn(ctx context.Context) bool {
-	return features.Enabled(ctx, h.authOAuth.Flags, features.AuthOTP)
+	return true
 }
 
 // userAPIForInfo is /info's userApiEnabled: true while authuser is on, else absent.
 func (h *ProvisioningHandler) userAPIForInfo(ctx context.Context) *bool {
-	if !features.Enabled(ctx, h.authOAuth.Flags, features.AuthUser) {
-		return nil
-	}
+
 	on := true
 	return &on
 }
 
 func (h *ProvisioningHandler) authGuestOn(ctx context.Context) bool {
-	return features.Enabled(ctx, h.authOAuth.Flags, features.AuthGuest)
+	return true
 }
 
 // stableSubjectForInfo is /info's stableSubject: true while authguest is on, else absent.

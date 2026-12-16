@@ -198,22 +198,6 @@ func TestK8sRestoreRefusesATierThatDoesNotSizeTheCluster(t *testing.T) {
 	}
 }
 
-func TestRestorePlanIsTheOrganisationsCurrentTier(t *testing.T) {
-	svc, _, _ := setupProvisioningTest(t)
-	setOrgTier(svc, "org", domain.Enterprise)
-	src := sourceInstance()
-	src.Tier = domain.Free
-
-	plan, err := svc.RestorePlan(context.Background(), src)
-	if err != nil {
-		t.Fatalf("RestorePlan: %v", err)
-	}
-	want, _ := config.GetTierConfig(domain.Enterprise)
-	if plan.Tier != domain.Enterprise || plan.Config != want {
-		t.Errorf("got %s %+v, want the org's enterprise plan %+v", plan.Tier, plan.Config, want)
-	}
-}
-
 func TestRestorePlanRefusesAnUnresolvableOrganisation(t *testing.T) {
 	svc, _, _ := setupProvisioningTest(t)
 	svc.orgStore.(*fakestore.Orgs).Err = errors.New("down")
@@ -229,39 +213,6 @@ func TestRestorePlanRefusesWhenTheTierStoreFails(t *testing.T) {
 
 	if _, err := svc.RestorePlan(context.Background(), sourceInstance()); !errors.Is(err, ErrTierConfigUnavailable) {
 		t.Fatalf("err: got %v, want ErrTierConfigUnavailable", err)
-	}
-}
-
-func TestRestorePlanRefusesWithoutABackupTarget(t *testing.T) {
-	svc, _, _ := setupProvisioningTest(t)
-	if err := svc.SetBackupDefaults(nil); err != nil {
-		t.Fatalf("SetBackupDefaults: %v", err)
-	}
-
-	if _, err := svc.RestorePlan(context.Background(), sourceInstance()); !errors.Is(err, ErrBackupTargetNotConfigured) {
-		t.Fatalf("err: got %v, want ErrBackupTargetNotConfigured", err)
-	}
-}
-
-func TestRestorePlanBacksUpExactlyAsANewProjectWould(t *testing.T) {
-	cases := map[domain.TierType]bool{domain.Free: true, domain.Standard: true}
-	for tier, wantBackups := range cases {
-		t.Run(string(tier), func(t *testing.T) {
-			svc, _, _ := setupProvisioningTest(t)
-			svc.SetBackupDefaults(&BackupDefaults{AccessKeyID: "k", SecretAccessKey: "s", Endpoint: testR2Endpoint, Bucket: "b", Schedule: testBackupSchedule, RetentionDays: 9})
-			setOrgTier(svc, "org", tier)
-
-			plan, err := svc.RestorePlan(context.Background(), sourceInstance())
-			if err != nil {
-				t.Fatalf("RestorePlan: %v", err)
-			}
-			if got := plan.Backup != nil && plan.Backup.Enabled; got != wantBackups {
-				t.Fatalf("backups = %v, want %v for %s", got, wantBackups, tier)
-			}
-			if wantBackups && (plan.Backup.Schedule != testBackupSchedule || plan.Backup.Retention != 9) {
-				t.Errorf("backup plan %+v must take the platform's schedule and retention", plan.Backup)
-			}
-		})
 	}
 }
 

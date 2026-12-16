@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"strings"
 	"testing"
 	"time"
@@ -146,10 +147,11 @@ func TestADockerProjectNeedsNoTemporaryCredentials(t *testing.T) {
 }
 
 func TestARestorePlanCarriesNoStoreKey(t *testing.T) {
-	svc, _, _ := setupProvisioningTest(t)
+	svc, _, kube := setupProvisioningTest(t)
+	kube.CRDs["/src-postgres"] = &unstructured.Unstructured{Object: map[string]any{"metadata": map[string]any{"name": "src-postgres"}}}
 	withPlatformBackupKey(t, svc)
 	setOrgTier(svc, "org1", domain.Standard)
-	plan, err := svc.RestorePlan(context.Background(), &domain.DatabaseInstance{ProjectID: "src", OrgID: "org1", StorageSize: "50Gi"})
+	plan, err := svc.RestorePlan(context.Background(), &domain.DatabaseInstance{ProjectID: "src", OrgID: "org1", StorageSize: "50Gi", Infra: domain.NewInfraNames("src")})
 	if err != nil {
 		t.Fatalf("RestorePlan: %v", err)
 	}

@@ -7,7 +7,6 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/attackview"
 	"github.com/excalibase/provisioning-poc/internal/config"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/handler"
 )
 
@@ -21,28 +20,7 @@ func (matrixAttacks) Report(_ context.Context, window attackview.Window) (*attac
 const attackPath = "/api/admin/network/attacks"
 
 func attackViewOn(deps *handlerDeps) {
-	deps.adminNetworkHandler = handler.NewAdminNetworkHandler(matrixAttacks{}, features.NewStatic(features.AttackView))
-}
-
-func TestAttackView_RoutesFollowTheirFlagOnTheRealRouter(t *testing.T) {
-	cases := []struct {
-		name  string
-		flags features.Flags
-		want  int
-	}{
-		{"off", features.NewStatic(), http.StatusNotFound},
-		{"on", features.NewStatic(features.AttackView), http.StatusOK},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			router, _, admins := buildMatrixWith(t, config.AppConfig{DeploymentMode: "selfhosted"}, func(deps *handlerDeps) {
-				deps.adminNetworkHandler = handler.NewAdminNetworkHandler(matrixAttacks{}, tc.flags)
-			})
-			if code := matrixRequest(router, http.MethodGet, attackPath, admins[callerAdminSession]); code != tc.want {
-				t.Errorf("%s with the flag %s = %d, want %d", attackPath, tc.name, code, tc.want)
-			}
-		})
-	}
+	deps.adminNetworkHandler = handler.NewAdminNetworkHandler(matrixAttacks{})
 }
 
 func TestAttackView_RouteIsStaffOnlyAndOtherwiseLooksUnmounted(t *testing.T) {

@@ -118,9 +118,9 @@ export default function App() {
             <Route path="/account/email-change/confirm" element={<EmailChangeConfirmPage />} />
             <Route path="/oauth/complete" element={<OAuthCompletePage />} />
             {/* Account deletion (EXC-989): public, since a pending deletion has ended every session. */}
-            <Route path="/account/delete/cancel" element={<FeatureGate feature="accountdelete"><CancelDeletionPage /></FeatureGate>} />
-            <Route path="/account/delete/confirm" element={<FeatureGate feature="accountdelete"><ConfirmDeletionPage /></FeatureGate>} />
-            <Route path="/account/delete/scheduled" element={<FeatureGate feature="accountdelete"><DeletionScheduledPage /></FeatureGate>} />
+            <Route path="/account/delete/cancel" element={<CancelDeletionPage />} />
+            <Route path="/account/delete/confirm" element={<ConfirmDeletionPage />} />
+            <Route path="/account/delete/scheduled" element={<DeletionScheduledPage />} />
           </Route>
 
           {/* Platform pages */}
@@ -158,7 +158,7 @@ export default function App() {
                 <Route path="database/tables/:schema/:table/permissions" element={<TablePermissionsRoute />} />
                 <Route path="database/functions" element={<FunctionsRoute />} />
                 <Route path="database/indexes" element={<IndexesRoute />} />
-                <Route path="monitoring/activity" element={<FeatureGate feature="queryactivity"><QueryActivityRoute /></FeatureGate>} />
+                <Route path="monitoring/activity" element={<QueryActivityRoute />} />
                 <Route path="monitoring/slow-queries" element={<SlowQueriesRoute />} />
               </Route>
             </Route>

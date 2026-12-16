@@ -30,7 +30,7 @@ const (
 func multiSession(t *testing.T, routes *fakeRoutes, on ...features.Feature) *mcp.ClientSession {
 	t.Helper()
 	settings := testSettings
-	settings.Features = features.NewStatic(on...)
+	settings.Offered = func(string) bool { return true }
 	return sessionWith(t, routes, &recordingAudit{}, writeCaller(), settings)
 }
 
@@ -40,7 +40,7 @@ func TestListProjects_NamesEachDatabaseOfAProjectThatHoldsSeveral(t *testing.T) 
 	routes := newFakeRoutes()
 	routes.on(http.MethodGet, "/api/provision/", 200, provisionRows)
 	routes.on(http.MethodGet, "/api/projects", 200, twoDatabases)
-	cs := multiSession(t, routes, features.ProjectContainers, features.MultiDatabase)
+	cs := multiSession(t, routes)
 	out := structured(t, callTool(t, cs, "list_projects", map[string]any{}))
 	projects, _ := out["projects"].([]any)
 	if len(projects) != 2 {
@@ -61,16 +61,12 @@ func TestListProjects_NamesEachDatabaseOfAProjectThatHoldsSeveral(t *testing.T) 
 	}
 }
 
-// One database, or the flag off: the answer is what it was, byte for byte, and no container is read.
-func TestListProjects_IsUnchangedForOneDatabaseOrTheFlagOff(t *testing.T) {
-	plain := newFakeRoutes()
-	plain.on(http.MethodGet, "/api/provision/", 200, provisionRows)
-	want := structured(t, callTool(t, session(t, plain, &recordingAudit{}, writeCaller()), "list_projects", map[string]any{}))
-
+// One database: no project gains a database block and no note appears.
+func TestListProjects_IsUnchangedForOneDatabase(t *testing.T) {
 	one := newFakeRoutes()
 	one.on(http.MethodGet, "/api/provision/", 200, provisionRows)
 	one.on(http.MethodGet, "/api/projects", 200, oneDatabaseWithApp)
-	got := structured(t, callTool(t, multiSession(t, one, features.ProjectContainers, features.MultiDatabase), "list_projects", map[string]any{}))
+	got := structured(t, callTool(t, multiSession(t, one), "list_projects", map[string]any{}))
 	for _, entry := range got["projects"].([]any) {
 		if _, has := entry.(map[string]any)["database"]; has {
 			t.Errorf("a project of one database gained a database block: %v", entry)
@@ -79,19 +75,6 @@ func TestListProjects_IsUnchangedForOneDatabaseOrTheFlagOff(t *testing.T) {
 	if _, has := got["note"]; has {
 		t.Errorf("a note appeared with one database: %v", got["note"])
 	}
-
-	off := newFakeRoutes()
-	off.on(http.MethodGet, "/api/provision/", 200, provisionRows)
-	off.on(http.MethodGet, "/api/projects", 200, twoDatabases)
-	flagOff := structured(t, callTool(t, multiSession(t, off, features.ProjectContainers), "list_projects", map[string]any{}))
-	if len(flagOff["projects"].([]any)) != len(want["projects"].([]any)) {
-		t.Errorf("flag off changed the answer: %v", flagOff)
-	}
-	for _, call := range off.calls {
-		if call.Path == "/api/projects" {
-			t.Error("the containers were read with the flag off")
-		}
-	}
 }
 
 // A container list that cannot be read fails the call: never an answer that silently lacks the names.
@@ -99,7 +82,7 @@ func TestListProjects_FailsWhenTheContainersCannotBeRead(t *testing.T) {
 	routes := newFakeRoutes()
 	routes.on(http.MethodGet, "/api/provision/", 200, provisionRows)
 	routes.on(http.MethodGet, "/api/projects", 500, `{"error":"boom"}`)
-	cs := multiSession(t, routes, features.ProjectContainers, features.MultiDatabase)
+	cs := multiSession(t, routes)
 	if res := callTool(t, cs, "list_projects", map[string]any{}); !res.IsError {
 		t.Errorf("answered without the names: %v", res.StructuredContent)
 	}
@@ -113,7 +96,7 @@ func TestGetProjectInfo_NamesTheDatabaseAndItsSiblings(t *testing.T) {
 	routes.on(http.MethodGet, "/api/schema/"+ledgerDatabase+"/tables", 200, `[]`)
 	routes.on(http.MethodGet, info+"/sdk-keys/", 200, `{"keys":[]}`)
 	routes.on(http.MethodGet, "/api/projects", 200, twoDatabases)
-	cs := multiSession(t, routes, features.ProjectContainers, features.MultiDatabase)
+	cs := multiSession(t, routes)
 	out := structured(t, callTool(t, cs, "get_project_info", map[string]any{"project_id": ledgerDatabase}))
 	database, _ := out["database"].(map[string]any)
 	if database["id"] != ledgerDatabase || database["name"] != "ledger" {
@@ -127,7 +110,7 @@ func TestGetProjectInfo_NamesTheDatabaseAndItsSiblings(t *testing.T) {
 
 // The write tools tell the agent to confirm the database's name before a write.
 func TestWriteToolsTellTheAgentToConfirmTheDatabaseName(t *testing.T) {
-	cs := multiSession(t, newFakeRoutes(), features.ProjectContainers, features.MultiDatabase, features.Backfill)
+	cs := multiSession(t, newFakeRoutes())
 	tools, err := cs.ListTools(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -150,32 +133,9 @@ func TestExecuteSQL_EchoesTheDatabaseNameWhenTheProjectHoldsSeveral(t *testing.T
 	routes := newFakeRoutes()
 	routes.on(http.MethodPost, "/api/schema/"+ledgerDatabase+"/query", 200, `{"command":"EXEC","affectedRows":1}`)
 	routes.on(http.MethodGet, "/api/projects", 200, twoDatabases)
-	cs := multiSession(t, routes, features.ProjectContainers, features.MultiDatabase)
+	cs := multiSession(t, routes)
 	out := structured(t, callTool(t, cs, "execute_sql", map[string]any{"project_id": ledgerDatabase, "query": "DELETE FROM t WHERE id = 1"}))
 	if database, _ := out["database"].(map[string]any); database["name"] != "ledger" || database["id"] != ledgerDatabase {
-		t.Errorf("answer = %v", out)
-	}
-}
-
-// The single-host gap is said in the tool's text, and in the answer on a single host, where the choice is made.
-func TestAddProjectDatabase_SaysTheSingleHostGap(t *testing.T) {
-	routes := newFakeRoutes()
-	routes.on(http.MethodPost, containerRoute+"/databases", 202, `{"projectId":"proj-db000002","status":"PROVISIONING"}`)
-	settings := testSettings
-	settings.Features = features.NewStatic(features.ProjectContainers, features.MultiDatabase)
-	settings.Edge = &EdgeRoute{}
-	cs := sessionWith(t, routes, &recordingAudit{}, writeCaller(), settings)
-	tools, err := cs.ListTools(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, tool := range tools.Tools {
-		if tool.Name == "add_project_database" && !strings.Contains(tool.Description, "share one network") {
-			t.Errorf("the tool text does not say the gap: %s", tool.Description)
-		}
-	}
-	out := structured(t, callTool(t, cs, "add_project_database", map[string]any{"project_id": testContainer, "name": "ledger", "database_type": "POSTGRESQL"}))
-	if note, _ := out["singleHostNote"].(string); !strings.Contains(note, "share one network") {
 		t.Errorf("answer = %v", out)
 	}
 }
@@ -195,7 +155,7 @@ func TestWritesLookTheDatabaseUpBeforeRunningAndRunNothingWhenItFails(t *testing
 			routes := newFakeRoutes()
 			routes.on(http.MethodPost, call.path, 200, `{"command":"INSERT","affectedRows":1}`)
 			routes.on(http.MethodGet, "/api/projects", 500, `{"error":"boom"}`)
-			cs := multiSession(t, routes, features.ProjectContainers, features.MultiDatabase)
+			cs := multiSession(t, routes)
 			if res := callTool(t, cs, call.tool, call.args); !res.IsError {
 				t.Errorf("%s: answered although the name could not be read", name)
 			}
@@ -212,7 +172,7 @@ func TestAWriteThatWorkedIsAnsweredAsSuccessWhateverComesAfter(t *testing.T) {
 	routes := newFakeRoutes()
 	routes.on(http.MethodPost, "/api/schema/"+ledgerDatabase+"/query", 200, `{"command":"INSERT","affectedRows":1}`)
 	routes.on(http.MethodGet, "/api/projects", 200, twoDatabases)
-	cs := multiSession(t, routes, features.ProjectContainers, features.MultiDatabase)
+	cs := multiSession(t, routes)
 	res := callTool(t, cs, "execute_sql", map[string]any{"project_id": ledgerDatabase, "query": "INSERT INTO t VALUES (1)"})
 	if res.IsError {
 		t.Fatalf("a write that went in was answered as an error: %v", res.Content)

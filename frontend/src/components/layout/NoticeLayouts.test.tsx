@@ -20,6 +20,7 @@ function answer(url: string, notice: unknown) {
   if (url === '/notices/active') return { data: { notice } };
   if (url === '/orgs') return { data: [{ id: 'org-1', name: 'Acme', slug: 'a', tier: 'FREE', ownerId: 'u1', role: 'owner' }] };
   if (url === '/provision') return { data: [] };
+  if (url === '/projects') return Promise.resolve({ data: [] }) as never;
   return { data: { deploymentMode: 'cloud', features: { studio_v2: true } } };
 }
 

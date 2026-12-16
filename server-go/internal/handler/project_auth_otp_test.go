@@ -6,11 +6,10 @@ import (
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
 )
 
 func TestAuthOTP_AloneCarriesTheSignInPolicyAndItsSwitch(t *testing.T) {
-	f := setupSignInHandler(t, features.AuthOTP)
+	f := setupSignInHandler(t)
 	w := doJSON(f.router, http.MethodGet, testOAuthSettings, nil)
 	for _, want := range []string{`"redirectUrls":[]`, `"allowNewUsers":true`, `"emailOtpEnabled":false`} {
 		if !strings.Contains(w.Body.String(), want) {
@@ -40,36 +39,12 @@ func TestAuthOTP_AloneCarriesTheSignInPolicyAndItsSwitch(t *testing.T) {
 }
 
 func TestAuthOTP_AbsentSwitchKeepsTheStoredValue(t *testing.T) {
-	f := setupSignInHandler(t, features.AuthOTP)
+	f := setupSignInHandler(t)
 	f.signIn.signIn[testOAuthProject] = domain.ProjectAuthSignIn{RedirectURLs: []string{}, AllowNewUsers: true, EmailOTPEnabled: true}
 	if w := doJSON(f.router, http.MethodPut, testOAuthSettings, map[string]any{"siteUrl": "https://b.example.com"}); w.Code != http.StatusOK {
 		t.Fatalf("PUT: %d %s", w.Code, w.Body.String())
 	}
 	if !f.signIn.signIn[testOAuthProject].EmailOTPEnabled {
 		t.Fatal("a PUT without the switch turned email sign-in off")
-	}
-}
-
-func TestAuthOTP_OffHidesTheSwitchEvenWithOAuthOn(t *testing.T) {
-	f := setupSignInHandler(t, features.AuthOAuth)
-	f.signIn.signIn[testOAuthProject] = domain.ProjectAuthSignIn{RedirectURLs: []string{}, AllowNewUsers: true, EmailOTPEnabled: true}
-	w := doJSON(f.router, http.MethodGet, testOAuthSettings, nil)
-	assertNoSignInKeys(t, w.Body.Bytes(), "emailOtpEnabled")
-	w = doJSON(f.router, http.MethodGet, testOAuthInfo, nil)
-	assertNoSignInKeys(t, w.Body.Bytes(), "emailOtpEnabled")
-
-	f.signIn.signIn[testOAuthProject] = domain.ProjectAuthSignIn{RedirectURLs: []string{}, AllowNewUsers: true}
-	doJSON(f.router, http.MethodPut, testOAuthSettings, map[string]any{"siteUrl": "", "emailOtpEnabled": true})
-	if f.signIn.signIn[testOAuthProject].EmailOTPEnabled {
-		t.Fatal("the switch was written with authotp off")
-	}
-}
-
-func TestAuthOTP_BothOffKeepTodaysShape(t *testing.T) {
-	f := setupSignInHandler(t)
-	f.signIn.signIn[testOAuthProject] = domain.ProjectAuthSignIn{EmailOTPEnabled: true}
-	for _, path := range []string{testOAuthSettings, testOAuthInfo} {
-		w := doJSON(f.router, http.MethodGet, path, nil)
-		assertNoSignInKeys(t, w.Body.Bytes(), "emailOtpEnabled", "redirectUrls", "oauthProviders")
 	}
 }

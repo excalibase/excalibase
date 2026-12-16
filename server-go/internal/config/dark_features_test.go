@@ -1,7 +1,6 @@
 package config
 
 import (
-	"context"
 	"slices"
 	"strings"
 	"testing"
@@ -10,51 +9,8 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/features"
 )
 
-// EXC-554: a feature that ships dark is off until its variable says exactly "true".
-func TestLoad_DarkFeaturesDefaultOff(t *testing.T) {
-	t.Setenv("CORS_ORIGINS", "https://app.test")
-	for _, env := range featureEnv {
-		t.Setenv(env, "")
-	}
-	flags := Load().Features()
-	for _, feature := range features.All() {
-		if flags.Enabled(context.Background(), feature) != defaultOn[feature] {
-			t.Errorf("%s is %v with nothing set", feature, !defaultOn[feature])
-		}
-	}
-}
-
 // featureNeeds is the one other flag a dark feature is off without (TestDarkFeatures_CanaryNeedsBlueGreenAndNoCreditBurn).
-var featureNeeds = map[features.Feature]features.Feature{features.AppCanary: features.AppBlueGreen}
-
-func TestLoad_EachDarkFeatureIsTurnedOnByItsOwnVariable(t *testing.T) {
-	t.Setenv("CORS_ORIGINS", "https://app.test")
-	for feature, env := range featureEnv {
-		t.Run(string(feature), func(t *testing.T) {
-			for _, other := range featureEnv {
-				t.Setenv(other, "")
-			}
-			if defaultOn[feature] {
-				t.Skip("on without its variable")
-			}
-			t.Setenv(env, "true")
-			needed := featureNeeds[feature]
-			if needed != "" {
-				t.Setenv(featureEnv[needed], "true")
-			}
-			flags := Load().Features()
-			for _, each := range features.All() {
-				if got := flags.Enabled(context.Background(), each); got != (each == feature || each == needed || defaultOn[each]) {
-					t.Errorf("%s=true: %s enabled=%v", env, each, got)
-				}
-			}
-			t.Setenv(env, "yes")
-			if !defaultOn[feature] && Load().Features().Enabled(context.Background(), feature) {
-				t.Errorf("%s=yes: only the exact value \"true\" turns a dark feature on", env)
-			}
-		})
-	}
-}
+var featureNeeds = map[features.Feature]features.Feature{}
 
 // Every declared feature has a variable that turns it on.
 func TestDarkFeatures_EveryDeclaredFeatureHasAVariable(t *testing.T) {
@@ -65,65 +21,6 @@ func TestDarkFeatures_EveryDeclaredFeatureHasAVariable(t *testing.T) {
 	}
 	if len(featureEnv) != len(features.All()) {
 		t.Errorf("%d variables for %d declared features", len(featureEnv), len(features.All()))
-	}
-}
-
-// EXC-662: the chart and the single-host compose file set this exact name.
-func TestDarkFeatures_AuthOAuthVariable(t *testing.T) {
-	if got := featureEnv[features.AuthOAuth]; got != "FEATURE_AUTHOAUTH" {
-		t.Errorf("auth oauth variable = %q", got)
-	}
-}
-
-// EXC-662: the chart and the single-host compose file set this exact name.
-func TestDarkFeatures_AuthOTPVariable(t *testing.T) {
-	if got := featureEnv[features.AuthOTP]; got != "FEATURE_AUTHOTP" {
-		t.Errorf("auth otp variable = %q", got)
-	}
-}
-
-// EXC-662: the chart and the single-host compose file set this exact name.
-func TestDarkFeatures_AuthUserVariable(t *testing.T) {
-	if got := featureEnv[features.AuthUser]; got != "FEATURE_AUTHUSER" {
-		t.Errorf("auth user variable = %q", got)
-	}
-}
-
-// EXC-662: the chart and the single-host compose file set this exact name.
-func TestDarkFeatures_AuthHooksVariable(t *testing.T) {
-	if got := featureEnv[features.AuthHooks]; got != "FEATURE_AUTHHOOKS" {
-		t.Errorf("auth hooks variable = %q", got)
-	}
-}
-
-// EXC-662: the chart and the single-host compose file set this exact name.
-func TestDarkFeatures_AuthMFAVariable(t *testing.T) {
-	if got := featureEnv[features.AuthMFA]; got != "FEATURE_AUTHMFA" {
-		t.Errorf("auth mfa variable = %q", got)
-	}
-}
-
-// EXC-667: the chart and single-host compose set this exact name.
-func TestDarkFeatures_DBCopyVariable(t *testing.T) {
-	if got := featureEnv[features.DBCopy]; got != "FEATURE_DBCOPY" {
-		t.Errorf("dbcopy variable = %q, want FEATURE_DBCOPY", got)
-	}
-}
-
-// EXC-668: the chart sets this exact name from features.majorUpgrade.
-func TestDarkFeatures_MajorUpgradeVariable(t *testing.T) {
-	if got := featureEnv[features.MajorUpgrade]; got != "FEATURE_MAJORUPGRADE" {
-		t.Fatalf("major upgrade variable = %q, want FEATURE_MAJORUPGRADE", got)
-	}
-}
-
-// EXC-926: the chart and the single-host compose file set this exact name; off unless set.
-func TestDarkFeatures_TunnelTemplateVariable(t *testing.T) {
-	if got := featureEnv[features.TunnelTemplate]; got != "FEATURE_TUNNELTEMPLATE" {
-		t.Errorf("tunnel template variable = %q", got)
-	}
-	if defaultOn[features.TunnelTemplate] {
-		t.Error("the tunnel template ships off")
 	}
 }
 
@@ -166,13 +63,6 @@ func TestDarkFeatures_RetiredFlagsHaveNoVariable(t *testing.T) {
 	}
 	if after := Load().DarkFeatures; !slices.Equal(before, after) {
 		t.Errorf("a retired variable changed the flags: %v then %v", before, after)
-	}
-}
-
-// EXC-671: the single-host compose file passes this exact name through.
-func TestDarkFeatures_SingleHostBuildsVariable(t *testing.T) {
-	if got := featureEnv[features.SingleHostBuilds]; got != "FEATURE_SINGLEHOSTBUILDS" {
-		t.Errorf("single-host builds variable = %q", got)
 	}
 }
 
@@ -225,29 +115,5 @@ func TestLoad_BackupRecordSyncPace(t *testing.T) {
 	got = Load()
 	if got.BackupRecordSyncInterval != 2*time.Minute || got.BackupRecordSyncLookback != 24*time.Hour {
 		t.Errorf("configured = %v / %v, want 2m / 24h", got.BackupRecordSyncInterval, got.BackupRecordSyncLookback)
-	}
-}
-
-// EXC-762: the chart and the single-host compose file set this exact name, and
-// the retry of a failed project ships dark.
-func TestDarkFeatures_FailedRetryVariable(t *testing.T) {
-	if got := featureEnv[features.FailedRetry]; got != "FEATURE_FAILEDRETRY" {
-		t.Fatalf("failed retry variable = %q, want FEATURE_FAILEDRETRY", got)
-	}
-	if defaultOn[features.FailedRetry] {
-		t.Fatal("failedretry must ship off")
-	}
-}
-
-// A preview runs on a network of its own on a single host (phase 7), so the switch means the same there as on Kubernetes.
-func TestDarkFeatures_AppPreviewsAreOnWhereverTheFlagIs(t *testing.T) {
-	on := []features.Feature{features.AppPreviews}
-	for _, mode := range []string{"k8s", "docker"} {
-		if !(AppConfig{ProvisionerMode: mode, DarkFeatures: on}).Features().Enabled(context.Background(), features.AppPreviews) {
-			t.Fatalf("previews are off in %s mode with the flag on", mode)
-		}
-		if (AppConfig{ProvisionerMode: mode}).Features().Enabled(context.Background(), features.AppPreviews) {
-			t.Fatalf("previews are on in %s mode without the flag", mode)
-		}
 	}
 }

@@ -58,9 +58,7 @@ func NewHeldProjectFiles(records storage.HeldFilesWriter, homes databaseHomes, f
 // public origin serves them by key with no catalogue check. False means nothing was recorded and the caller purges as it always did.
 // A record that cannot be written is an error, never a fallback to the purge: the removal retries, the files stay.
 func (h *HeldProjectFiles) Hold(ctx context.Context, inst *domain.DatabaseInstance) (bool, error) {
-	if !features.Enabled(ctx, h.flags, features.HeldBackupWriter) {
-		return false, nil
-	}
+
 	container, err := h.homes.ProjectForDatabase(ctx, inst.ProjectID)
 	if errors.Is(err, storage.ErrContainerNotFound) || (err == nil && container == nil) {
 		return false, nil

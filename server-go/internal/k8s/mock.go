@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/config"
-	"github.com/excalibase/provisioning-poc/internal/pgroles"
 	"io"
 	"k8s.io/apimachinery/pkg/labels"
 	"maps"
@@ -838,9 +837,7 @@ func (m *MockClient) ExecInPod(ctx context.Context, namespace, pod, container st
 func (m *MockClient) ExecInPodStdin(ctx context.Context, namespace, pod, container string, cmd []string, stdin string) (string, error) {
 	out, err := m.exec(namespace, pod, cmd, stdin)
 	// A role script that ran prints its end marker, whatever else it was told to say.
-	if err == nil && strings.Contains(stdin, pgroles.RoleSQLDoneMarker) {
-		out += pgroles.RoleSQLDoneMarker + "\n"
-	}
+	out = withEndMarkers(err, stdin, out)
 	return out, err
 }
 

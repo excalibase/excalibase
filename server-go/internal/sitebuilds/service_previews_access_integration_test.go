@@ -18,28 +18,6 @@ import (
 
 const forkRepo = int64(987654)
 
-// Turning the flag off stops new previews, yet closing a pull request still takes its preview down.
-func TestDarkPreviewsBuildNothingNewButClosingAPullRequestStillRemovesIt(t *testing.T) {
-	h := previewHarness(t, sitebuildstest.Options{}, sitebuilds.PreviewModePullRequests)
-	h.GitHub.SetPullRequest(h.SiteRepo, pullRequest(5, true, prSHA, h.SiteRepo))
-	if _, err := h.DeliverPullRequest(gitprovider.PullRequestOpened, 5, prSHA, h.SiteRepo, "d-dark-1"); err != nil {
-		t.Fatal(err)
-	}
-	h.RunAll()
-	h.TurnPreviewsDark()
-	h.GitHub.SetPullRequest(h.SiteRepo, pullRequest(5, true, prNewSHA, h.SiteRepo))
-	if queued, err := h.DeliverPullRequest(gitprovider.PullRequestSynchronize, 5, prNewSHA, h.SiteRepo, "d-dark-2"); err != nil || queued != 0 {
-		t.Fatalf("a dark install queued %d preview builds, %v", queued, err)
-	}
-	h.GitHub.SetPullRequest(h.SiteRepo, pullRequest(5, false, prNewSHA, h.SiteRepo))
-	if _, err := h.DeliverPullRequest(gitprovider.PullRequestClosed, 5, prNewSHA, h.SiteRepo, "d-dark-3"); err != nil {
-		t.Fatal(err)
-	}
-	if len(h.Publisher.Hosts) != 1 {
-		t.Fatalf("hosts = %v; the closed pull request's preview outlived the flag", h.Publisher.Hosts)
-	}
-}
-
 func TestSwitchingModeRemovesPreviewsTheNewModeDoesNotMake(t *testing.T) {
 	h := previewHarness(t, sitebuildstest.Options{}, sitebuilds.PreviewModeBranches)
 	if _, err := h.Push("feat/a", featSHA, "d-mode-1"); err != nil {

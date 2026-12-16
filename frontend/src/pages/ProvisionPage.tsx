@@ -54,7 +54,7 @@ export function ProvisionPage() {
   const f = useProvisionForm();
   const { provision, orgs, orgsError, noOrgs, projectName, setProjectName, orgId, setOrgId, selectedOrg, planConfig, engine, chooseEngine,
     isMySQL, withoutDatabase, mysqlVersion, setMysqlVersion, mysqlCatalog, catalog, documentDb, setDocumentDb, postgresVersion, chooseVersion,
-    isDocumentDbEngine, copiesOn, copies, setCopies, copiesOffered, singleHost, serverlessOffered, serverless, setServerlessChoice,
+    isDocumentDbEngine, copies, setCopies, copiesOffered, singleHost, serverlessOffered, serverless, setServerlessChoice,
     password, setPassword, passwordError, fieldErrors, issued, handleSubmit } = f;
   // Where organizations cannot be created, a person with none waits for an invite.
   const { offered: canCreateOrg } = useOrgLifecycle();
@@ -230,7 +230,7 @@ export function ProvisionPage() {
                     </ul>
                   )}
                   <p className="text-xs text-text-tertiary mt-2">Projects take their organization&apos;s plan.</p>
-                  {copiesOn && singleHost && (
+                  {singleHost && (
                     <p className="mt-3 text-xs text-text-tertiary" data-testid="provision-copies-single-host">
                       This installation runs one copy of each database. More copies need several machines.
                     </p>

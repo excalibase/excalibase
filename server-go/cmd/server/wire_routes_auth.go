@@ -4,7 +4,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
+
 	"github.com/excalibase/provisioning-poc/internal/handler"
 	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
 	"github.com/excalibase/provisioning-poc/internal/storage"
@@ -91,7 +91,7 @@ func mountAuthRoutes(r *chi.Mux, d *handlerDeps, sessions *handler.StudioSession
 			r.Get("/", d.authHandler.ListTokens)
 			r.With(d.rlTokenCreate).Post("/", d.authHandler.CreateToken)
 			r.Delete("/{tokenHash}", d.authHandler.RevokeToken)
-			r.With(rotationBudget(d.features, d.authHandler, d.rlTokenCreate)).Post("/{tokenHash}/rotate", d.authHandler.RotateToken)
+			r.With(d.rlTokenCreate).Post("/{tokenHash}/rotate", d.authHandler.RotateToken)
 		})
 	})
 }
@@ -182,7 +182,7 @@ func mountAbuseTriage(r chi.Router, d *handlerDeps) {
 // Admin's (ADR 0022).
 func mountAuthProviders(r *chi.Mux, sqlStore storage.OrgStore, store storage.InstanceStore, d *handlerDeps) {
 	r.Route("/api/projects/{projectId}/auth-providers", func(r chi.Router) {
-		r.Use(features.Require(d.features, features.AuthOAuth))
+
 		r.Use(custommw.TenantContext)
 		r.Use(auth.RequireAuth)
 		r.Use(projectAccess(store, sqlStore, d)...)
@@ -200,7 +200,7 @@ func mountAuthProviders(r *chi.Mux, sqlStore storage.OrgStore, store storage.Ins
 // writes; the flag goes first so that while it is off these answer as never mounted.
 func mountAuthHooks(r *chi.Mux, sqlStore storage.OrgStore, store storage.InstanceStore, d *handlerDeps) {
 	r.Route("/api/projects/{projectId}/auth-hooks", func(r chi.Router) {
-		r.Use(features.Require(d.features, features.AuthHooks))
+
 		r.Use(custommw.TenantContext)
 		r.Use(auth.RequireAuth)
 		r.Use(projectAccess(store, sqlStore, d)...)

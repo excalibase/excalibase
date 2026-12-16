@@ -2,8 +2,6 @@ package config
 
 import (
 	"testing"
-
-	"github.com/excalibase/provisioning-poc/internal/features"
 )
 
 func TestLoadAppBuilds_DefaultsToThePinnedImagesAndItsOwnNamespace(t *testing.T) {
@@ -28,21 +26,28 @@ func TestLoadAppBuilds_DefaultsToThePinnedImagesAndItsOwnNamespace(t *testing.T)
 	}
 }
 
-// A namespace that cannot exist stops the boot, but only where app git builds are on.
+// appGitBuildsConfigured gives a config every setting app git builds need, on a single host.
+func appGitBuildsConfigured(c AppConfig) AppConfig {
+	c.ProvisionerMode, c.SitesGitBuildsEnabled = "docker", true
+	c.AppRegistry = AppRegistryConfig{Host: "r.internal", TokenKeyPEM: []byte("k")}
+	return c
+}
+
+// A namespace that cannot exist stops the boot, but only where app git builds are configured.
 func TestValidateAppBuilds(t *testing.T) {
 	bad := AppConfig{AppTmpPercent: 25, AppBuild: AppBuildConfig{Namespace: "Not_A_Namespace"}}
 	if err := bad.validateAppBuilds(); err != nil {
-		t.Errorf("flag off: %v", err)
+		t.Errorf("not configured: %v", err)
 	}
-	bad.DarkFeatures = []features.Feature{features.AppGitBuilds}
+	bad = appGitBuildsConfigured(bad)
 	if err := bad.validateAppBuilds(); err == nil {
-		t.Error("flag on with a bad namespace")
+		t.Error("configured with a bad namespace")
 	}
-	relative := AppConfig{AppTmpPercent: 25, DarkFeatures: bad.DarkFeatures, AppBuild: AppBuildConfig{Namespace: "app-builds", SpoolPath: "spool"}}
+	relative := appGitBuildsConfigured(AppConfig{AppTmpPercent: 25, AppBuild: AppBuildConfig{Namespace: "app-builds", SpoolPath: "spool"}})
 	if err := relative.validateAppBuilds(); err == nil {
 		t.Error("a relative spool path")
 	}
-	good := AppConfig{AppTmpPercent: 25, DarkFeatures: bad.DarkFeatures, AppBuild: loadAppBuilds()}
+	good := appGitBuildsConfigured(AppConfig{AppTmpPercent: 25, AppBuild: loadAppBuilds()})
 	if err := good.validateAppBuilds(); err != nil {
 		t.Errorf("defaults: %v", err)
 	}
@@ -59,7 +64,7 @@ func TestLoadAppBuilds_PreviewsOfAppsHaveAnInstallCap(t *testing.T) {
 	}
 	for _, bad := range []string{"0", "-3", "many"} {
 		t.Setenv("APP_PREVIEWS_MAX", bad)
-		config := AppConfig{AppTmpPercent: 25, DarkFeatures: []features.Feature{features.AppGitBuilds}, AppBuild: loadAppBuilds()}
+		config := appGitBuildsConfigured(AppConfig{AppTmpPercent: 25, AppBuild: loadAppBuilds()})
 		if err := config.validateAppBuilds(); err == nil {
 			t.Errorf("APP_PREVIEWS_MAX=%q was accepted", bad)
 		}
@@ -77,7 +82,7 @@ func TestLoadAppBuilds_PreviewsOfAppsHaveALifetime(t *testing.T) {
 	}
 	for _, bad := range []string{"0", "-3", "soon", "366", "999999999"} {
 		t.Setenv("APP_PREVIEW_TTL_DAYS", bad)
-		config := AppConfig{AppTmpPercent: 25, DarkFeatures: []features.Feature{features.AppGitBuilds}, AppBuild: loadAppBuilds()}
+		config := appGitBuildsConfigured(AppConfig{AppTmpPercent: 25, AppBuild: loadAppBuilds()})
 		if err := config.validateAppBuilds(); err == nil {
 			t.Errorf("APP_PREVIEW_TTL_DAYS=%q was accepted", bad)
 		}

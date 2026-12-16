@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
+
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
 )
 
@@ -99,7 +99,7 @@ func (s *ProvisioningService) leftoverOf(inst *domain.DatabaseInstance) leftover
 // were gone. Only the admin purge route retried it until EXC-873, so the sweep
 // takes it only while the SelfHeal flag is on.
 func (s *ProvisioningService) purgeLeftoverOf() leftover {
-	if s.backupPurger == nil || !features.Enabled(context.Background(), s.flags, features.SelfHeal) {
+	if s.backupPurger == nil {
 		return noLeftover
 	}
 	return leftoverBackupPurge

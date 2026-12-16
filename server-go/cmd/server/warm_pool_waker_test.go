@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
+
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	pgstore "github.com/excalibase/provisioning-poc/internal/storage/postgres"
 	"k8s.io/client-go/kubernetes/fake"
@@ -49,7 +49,8 @@ func TestServerlessProjects_AreTheActiveKubernetesPostgresDatabases(t *testing.T
 }
 
 func TestServerless_BuildsTheSleepLoopAndTheWakerHandler(t *testing.T) {
-	cfg := warmPoolConfig("k8s", features.ServerlessWarmPool)
+	t.Setenv("SERVERLESS_WAKER_INGRESS", "cilium")
+	cfg := warmPoolConfig("k8s")
 	cfg.ServerlessIdleMinutes, cfg.PodNamespace = 30, "excalibase"
 	kube := k8s.NewClientFromInterfaces(fake.NewClientset(), nil)
 	parts, err := buildWarmPool(cfg, (*pgstore.Store)(nil), kube, standingLeader{}, noAfterWake)
@@ -63,8 +64,9 @@ func TestServerless_BuildsTheSleepLoopAndTheWakerHandler(t *testing.T) {
 }
 
 func TestServerless_RefusesWhatItCannotRunOn(t *testing.T) {
+	t.Setenv("SERVERLESS_WAKER_INGRESS", "cilium")
 	kube := k8s.NewClientFromInterfaces(fake.NewClientset(), nil)
-	good := warmPoolConfig("k8s", features.ServerlessWarmPool)
+	good := warmPoolConfig("k8s")
 	good.ServerlessIdleMinutes, good.PodNamespace = 30, "excalibase"
 	parts, err := buildWarmPool(good, (*pgstore.Store)(nil), kube, standingLeader{}, noAfterWake)
 	if err != nil {
@@ -121,8 +123,9 @@ func TestServerlessProjects_HoldsOnlyTheStatusesAProjectPassesThrough(t *testing
 // sleep loop stays off, the waker's handler is not served and nothing is routed
 // to a waker no client can reach (review of PR 1012, second round).
 func TestServerless_StaysOffWithoutAWayToReachTheWaker(t *testing.T) {
+	t.Setenv("SERVERLESS_WAKER_INGRESS", "cilium")
 	kube := k8s.NewClientFromInterfaces(fake.NewClientset(), nil)
-	good := warmPoolConfig("k8s", features.ServerlessWarmPool)
+	good := warmPoolConfig("k8s")
 	good.ServerlessIdleMinutes, good.PodNamespace = 30, "excalibase"
 	parts, err := buildWarmPool(good, (*pgstore.Store)(nil), kube, standingLeader{}, noAfterWake)
 	if err != nil {

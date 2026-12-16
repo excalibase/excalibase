@@ -26,6 +26,7 @@ function route(url: string) {
   if (url === '/config') return ok({ deploymentMode: 'cloud', appHosting: true, sites: true, features: { studio_v2: true }, supportEmail: 'help@example.test' });
   if (url === '/tiers') return ok([{ tier: 'FREE', cpu: '1', memory: '2Gi', autoPauseAfterDays: 7 }]);
   if (url === '/provision/p1') return ok(database());
+  if (url === '/projects' || url === '/provision') return ok([]);
   if (url.endsWith('/metrics/current')) return ok({ activeConnections: 3, maxConnections: 50, diskUsageGB: 2, databaseSizeBytes: 2048 });
   if (url.endsWith('/backup/list')) return ok({ backups: [{ id: 'b1', timestamp: '2026-10-02T00:00:00Z', status: 'COMPLETED' }, { id: 'b2', timestamp: '2026-10-03T00:00:00Z', status: 'FAILED' }] });
   if (url.endsWith('/apps/api')) return ok(APP);

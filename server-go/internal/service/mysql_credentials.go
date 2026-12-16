@@ -11,7 +11,7 @@ import (
 	"github.com/go-sql-driver/mysql"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
+
 	"github.com/excalibase/provisioning-poc/internal/mysqltls"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
 )
@@ -70,9 +70,9 @@ func (s *ProvisioningService) newMySQLPasswords(ctx context.Context, inst *domai
 		Admin: ownerPasswordOrNew(inst.Password), App: generatePassword(32),
 		AuthAdmin: generatePassword(32), Watcher: generatePassword(32),
 	}
-	if features.Enabled(ctx, s.flags, features.DBReadRole) {
-		passwords.Reader = generatePassword(32)
-	}
+
+	passwords.Reader = generatePassword(32)
+
 	passwords.Runtime = generatePassword(32)
 	return passwords
 }

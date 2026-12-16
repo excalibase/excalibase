@@ -2,8 +2,6 @@ package config
 
 import (
 	"testing"
-
-	"github.com/excalibase/provisioning-poc/internal/features"
 )
 
 func TestFunctionsAvailable(t *testing.T) {
@@ -16,8 +14,8 @@ func TestFunctionsAvailable(t *testing.T) {
 		{"unset mode is not a single host", AppConfig{}, true},
 		{"single host without a runtime", AppConfig{ProvisionerMode: "docker"}, false},
 		{"single host with a runtime named", AppConfig{ProvisionerMode: "docker", DenoRuntimeURLEnv: "http://deno-runtime:8000"}, true},
-		{"single host with the per-project runtime flag on", AppConfig{ProvisionerMode: "docker", DarkFeatures: []features.Feature{features.FunctionRuntimeDocker}}, true},
-		{"single host with another flag on", AppConfig{ProvisionerMode: "docker", DarkFeatures: []features.Feature{features.S3}}, false},
+		{"single host with the per-project runtime configured", AppConfig{ProvisionerMode: "docker", DenoRuntimeImage: "deno@sha256:1", DenoRuntimeSecret: "s"}, true},
+		{"single host with only the runtime image", AppConfig{ProvisionerMode: "docker", DenoRuntimeImage: "deno@sha256:1"}, false},
 	}
 	for _, tc := range cases {
 		if got := tc.cfg.FunctionsAvailable(); got != tc.want {

@@ -30,7 +30,7 @@ rules:
   - apiGroups: [""]
     resources: ["pods/exec"]
     verbs: ["create"]
-{{- if eq (toString .Values.env.FEATURE_SERVERLESSWARMPOOL) "true" }}
+{{- if include "provisioning.wakerIngress" . }}
   # The serverless warm pool (EXC-994) stamps its lease token on a database's
   # instance pod and resizes the pod in place while it sleeps.
   - apiGroups: [""]

@@ -7,9 +7,7 @@ import { primaryButton, secondaryButton } from './ContainerBits';
 // A running canary (EXC-919): its share of traffic, when it ends by itself, and Promote and Abort. Abort is
 // always offered, so a canary left running after the install switched canary deploys off can still be stopped.
 export function CanaryBanner({ deploy }: { readonly deploy: Deploy }) {
-  const { enabled: promoteOffered } = useFeatureEnabled('app_canary');
   const { enabled: metered } = useFeatureEnabled('creditburn');
-  const { enabled: surgeBilled } = useFeatureEnabled('app_surge_billing');
   const { canDevelop } = useProjectRole(deploy.projectId);
   const end = useEndCanary(deploy.projectId, deploy.appId);
   const app = useApp(deploy.projectId, deploy.appId);
@@ -36,7 +34,7 @@ export function CanaryBanner({ deploy }: { readonly deploy: Deploy }) {
           " It is being promoted: its copies grow to the app's count, then all traffic moves to it. Abort still stops it."}
         {!promoting && until && ` Unless promoted, it is aborted by itself at ${until}.`} A visitor&apos;s open
         connection stays on the copy it reached.
-        {metered && surgeBilled && ' Its extra copies are billed to your credit while they run.'}
+        {metered && ' Its extra copies are billed to your credit while they run.'}
       </p>
       {strategy?.promoteError && (
         <p className="text-sm text-red-400" data-testid="canary-promote-failed">
@@ -45,7 +43,7 @@ export function CanaryBanner({ deploy }: { readonly deploy: Deploy }) {
       )}
       {canDevelop && (asking === null || promoting) && (
         <div className="flex items-center gap-2">
-          {promoteOffered && !promoting && (
+          {!promoting && (
             <button
               type="button"
               className={primaryButton}

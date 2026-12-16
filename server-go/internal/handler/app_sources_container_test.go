@@ -42,35 +42,7 @@ func containerSources(t *testing.T, on bool) apphost.ProjectFacts {
 	add(b, "proj_b", "billing_db", "ACTIVE")
 	flags := features.NewStatic()
 	if on {
-		flags = features.NewStatic(features.MultiDatabase)
+		flags = features.NewStatic()
 	}
 	return NewContainerSourceLookup(instances, nil, service.NewAppDatabases(instances, containers, flags))
-}
-
-func TestContainerSourceLookup(t *testing.T) {
-	cases := []struct {
-		name      string
-		on        bool
-		projectID string
-		source    string
-		want      bool
-	}{
-		{"the project's own database", false, "proj_live", "storefront_db", true},
-		{"a second database while the flag is off", false, "proj_live", "orders_db", false},
-		{"a second database with the flag on", true, "proj_live", "orders_db", true},
-		{"a second database still being built", true, "proj_live", "later_db", false},
-		{"another project's database", true, "proj_live", "billing_db", false},
-		{"project B naming A's second database", true, "proj_b", "orders_db", false},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			got, err := containerSources(t, tc.on).HasSource(tc.projectID, apphost.SourceDatabase, tc.source)
-			if err != nil {
-				t.Fatalf("HasSource: %v", err)
-			}
-			if got != tc.want {
-				t.Errorf("got %v, want %v", got, tc.want)
-			}
-		})
-	}
 }

@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
+
 	"github.com/excalibase/provisioning-poc/internal/ratelimit"
 )
 
@@ -40,12 +40,8 @@ func (s *recordingSink) count() int {
 
 const testFailureWindow = time.Minute
 
-func newAuditor(sink AuditSink, counter ratelimit.Counter, flagOn bool, perNetwork, overall int) *FailedKeyAuditor {
-	var flags features.Flags = features.NewStatic()
-	if flagOn {
-		flags = features.NewStatic(features.AccessKeys)
-	}
-	return NewFailedKeyAuditor(sink, counter, flags, perNetwork, perNetwork, overall, testFailureWindow)
+func newAuditor(sink AuditSink, counter ratelimit.Counter, perNetwork, overall int) *FailedKeyAuditor {
+	return NewFailedKeyAuditor(sink, counter, perNetwork, perNetwork, overall, testFailureWindow)
 }
 
 func serveAudited(lookup TokenLookup, auditor *FailedKeyAuditor, raw, remote string) *httptest.ResponseRecorder {
@@ -76,7 +72,7 @@ func TestFailedKeyAuthIsAudited(t *testing.T) {
 	var shapes []string
 	for name, c := range cases {
 		sink := &recordingSink{}
-		rec := serveAudited(lookup, newAuditor(sink, ratelimit.NewMemory(), true, 5, 50), c.raw, "203.0.113.7")
+		rec := serveAudited(lookup, newAuditor(sink, ratelimit.NewMemory(), 5, 50), c.raw, "203.0.113.7")
 		if rec.Code != http.StatusUnauthorized {
 			t.Fatalf("%s answered %d", name, rec.Code)
 		}
@@ -102,7 +98,7 @@ func TestFailedKeyAuthIsAudited(t *testing.T) {
 func TestValidKeyIsNotAudited(t *testing.T) {
 	lookup, key := newKeyFixture(t)
 	sink := &recordingSink{}
-	if rec := serveAudited(lookup, newAuditor(sink, ratelimit.NewMemory(), true, 5, 50), key.Raw, "203.0.113.7"); rec.Code != http.StatusOK {
+	if rec := serveAudited(lookup, newAuditor(sink, ratelimit.NewMemory(), 5, 50), key.Raw, "203.0.113.7"); rec.Code != http.StatusOK {
 		t.Fatalf("valid key answered %d", rec.Code)
 	}
 	if sink.count() != 0 {
@@ -115,7 +111,7 @@ func TestFailedKeyAuditIsBounded(t *testing.T) {
 	other, _ := GenerateAccessKey()
 
 	one := &recordingSink{}
-	oneNet := newAuditor(one, ratelimit.NewMemory(), true, 3, 50)
+	oneNet := newAuditor(one, ratelimit.NewMemory(), 3, 50)
 	for i := 0; i < 40; i++ {
 		if rec := serveAudited(lookup, oneNet, other.Raw, "203.0.113.7"); rec.Code != http.StatusUnauthorized {
 			t.Fatalf("flood answered %d", rec.Code)
@@ -126,7 +122,7 @@ func TestFailedKeyAuditIsBounded(t *testing.T) {
 	}
 
 	many := &recordingSink{}
-	manyNets := newAuditor(many, ratelimit.NewMemory(), true, 3, 10)
+	manyNets := newAuditor(many, ratelimit.NewMemory(), 3, 10)
 	for i := 0; i < 60; i++ {
 		serveAudited(lookup, manyNets, other.Raw, fmt.Sprintf("198.51.100.%d", i+1))
 	}
@@ -135,27 +131,15 @@ func TestFailedKeyAuditIsBounded(t *testing.T) {
 	}
 }
 
-func TestFailedKeyAuditIsOffWithTheFlag(t *testing.T) {
-	lookup, _ := newKeyFixture(t)
-	other, _ := GenerateAccessKey()
-	sink := &recordingSink{}
-	if rec := serveAudited(lookup, newAuditor(sink, ratelimit.NewMemory(), false, 5, 50), other.Raw, "203.0.113.7"); rec.Code != http.StatusUnauthorized {
-		t.Fatalf("answered %d", rec.Code)
-	}
-	if sink.count() != 0 {
-		t.Fatalf("flag off still wrote %d entries", sink.count())
-	}
-}
-
 func TestFailedKeyAuditNeverChangesTheAnswer(t *testing.T) {
 	lookup, _ := newKeyFixture(t)
 	other, _ := GenerateAccessKey()
-	broken := newAuditor(&recordingSink{err: errors.New("audit down")}, ratelimit.NewMemory(), true, 5, 50)
+	broken := newAuditor(&recordingSink{err: errors.New("audit down")}, ratelimit.NewMemory(), 5, 50)
 	if rec := serveAudited(lookup, broken, other.Raw, "203.0.113.7"); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("a failing audit store changed the answer to %d", rec.Code)
 	}
 	sink := &recordingSink{}
-	uncountable := newAuditor(sink, brokenCounter{}, true, 5, 50)
+	uncountable := newAuditor(sink, brokenCounter{}, 5, 50)
 	if rec := serveAudited(lookup, uncountable, other.Raw, "203.0.113.7"); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("a counter that is down changed the answer to %d", rec.Code)
 	}

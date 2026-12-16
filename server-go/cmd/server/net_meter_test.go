@@ -42,14 +42,6 @@ func netMeterConfig(t *testing.T, mode, flag string) config.AppConfig {
 	return config.Load()
 }
 
-func TestNetMeterSampler_OffWhileTheFlagIsOff(t *testing.T) {
-	t.Setenv("NETMETER_KUBELET_CA_FILE", writeTestCA(t))
-	cfg := netMeterConfig(t, "", "")
-	if netMeterSampler(cfg, nullNetStore{}, nullCluster{}) != nil {
-		t.Fatal("flag off: nothing is built, nothing is read")
-	}
-}
-
 func TestNetMeterSampler_KubernetesNeedsAUsableKubeletCA(t *testing.T) {
 	t.Setenv("NETMETER_KUBELET_CA_FILE", filepath.Join(t.TempDir(), "missing.crt"))
 	cfg := netMeterConfig(t, "", "true")
@@ -129,25 +121,21 @@ func writeTestCA(t *testing.T) string {
 	return path
 }
 
-// EXC-844: the top-egress card follows the meter that actually started, not the
-// bare flag, and nothing about it depends on host monitoring.
-func TestNetMeter_TopEgressSourceFollowsTheMeterAcrossHostMetricsAndNetMeter(t *testing.T) {
+// EXC-844: the top-egress card follows the meter that actually started, and nothing about it depends on host monitoring.
+func TestNetMeter_TopEgressSourceFollowsTheMeterThatStarted(t *testing.T) {
 	for _, hostMetrics := range []string{"", "true"} {
-		for _, netMeter := range []string{"", "true"} {
-			t.Run("hostmetrics="+hostMetrics+" netmeter="+netMeter, func(t *testing.T) {
-				netMeterStarted.Store(false)
-				t.Setenv("FEATURE_HOSTMETRICS", hostMetrics)
-				cfg := netMeterConfig(t, "docker", netMeter)
-				sampler := netMeterSampler(cfg, nullNetStore{}, nil)
-				if (sampler != nil) != (netMeter == "true") {
-					t.Fatalf("meter built = %v with netmeter=%q", sampler != nil, netMeter)
-				}
-				console := postgres.NewAdminConsole(nil).WithNetSamples(netMeterRunning)
-				if console.ReadsNetSamples() != (netMeter == "true") {
-					t.Fatalf("console reads net samples = %v with netmeter=%q hostmetrics=%q", console.ReadsNetSamples(), netMeter, hostMetrics)
-				}
-			})
-		}
+		t.Run("hostmetrics="+hostMetrics, func(t *testing.T) {
+			netMeterStarted.Store(false)
+			t.Setenv("FEATURE_HOSTMETRICS", hostMetrics)
+			cfg := netMeterConfig(t, "docker", "")
+			if netMeterSampler(cfg, nullNetStore{}, nil) == nil {
+				t.Fatal("the meter is not built")
+			}
+			console := postgres.NewAdminConsole(nil).WithNetSamples(netMeterRunning)
+			if !console.ReadsNetSamples() {
+				t.Fatalf("console does not read net samples with hostmetrics=%q", hostMetrics)
+			}
+		})
 	}
 }
 

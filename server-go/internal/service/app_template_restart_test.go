@@ -24,6 +24,7 @@ func (s templateAppStore) Create(app *apphost.App, _ int) error {
 
 func newTemplateDeployer(store templateAppStore, deploys *fakeDeployStore, kube *k8s.MockClient, instances *fakestore.Instances) *AppDeployService {
 	svc := NewAppDeployService(store, deploys, kube, instances, nil, testDeployRender)
+	svc.SetImageResolver(&stubResolver{digest: resolvedDigest})
 	svc.SetPlanTiers(fixedPlan{tier: domain.Free})
 	svc.SetNamespaceQuotaTiers(quotaTestTiers)
 	svc.async = func(f func()) { f() }

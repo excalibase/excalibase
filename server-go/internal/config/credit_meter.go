@@ -22,7 +22,7 @@ type CreditMeterConfig struct {
 	// resuming, restoring) and still hold its org out of credit pauses; after that it is ignored.
 	TransitionMaxAgeMinutes int
 	// SurgePricePercent is what the warm second set of a blue-green switch costs, as a percent of the app CPU and RAM
-	// prices above (EXC-918): 100 bills it like any other copies, 0 makes it free. Used only with FEATURE_APP_SURGE_BILLING.
+	// prices above (EXC-918): 100 bills it like any other copies, 0 makes it free.
 	SurgePricePercent int
 
 	err error

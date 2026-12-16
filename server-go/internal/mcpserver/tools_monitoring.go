@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
 )
 
 // Every tool here is a read: what an agent checks first when a user asks why
@@ -46,8 +45,8 @@ func monitoringTools() []entry {
 		tool("get_auth_settings", "How the project's end users may sign in: email verification and site URL always; redirect URLs and who may sign up only while a sign-in flag "+
 			"(OAuth, email code or guest) is on; email codes and guest sign-in while their features are on; and the OAuth providers with their callback URLs while OAuth is on. "+
 			"mfaEnabled says whether end-user MFA is on (its key is never shown). Client secrets are never shown. Read-only; needs Developer.", readTool, getAuthSettings),
-		dark(features.DBReadAddress, tool("get_db_read_address", "The database's read-only public address to its replicas, and whether it is on. Needs Developer. Read-only.",
-			readTool, getDBReadAddress)),
+		tool("get_db_read_address", "The database's read-only public address to its replicas, and whether it is on. Needs Developer. Read-only.",
+			readTool, getDBReadAddress),
 	}
 }
 
@@ -298,15 +297,15 @@ func getAuthSettings(ctx context.Context, c *call, in projectArg) (any, error) {
 	if err := c.get(ctx, projectsAPI+projectID+"/auth-settings/", nil, &view); err != nil {
 		return nil, err
 	}
-	if features.Enabled(ctx, c.settings.Features, features.AuthOAuth) {
-		var answer struct {
-			Providers []authProviderView `json:"providers"`
-		}
-		if err := c.get(ctx, projectsAPI+projectID+"/auth-providers/", nil, &answer); err != nil {
-			return nil, err
-		}
-		view.Providers = answer.Providers
+
+	var answer struct {
+		Providers []authProviderView `json:"providers"`
 	}
+	if err := c.get(ctx, projectsAPI+projectID+"/auth-providers/", nil, &answer); err != nil {
+		return nil, err
+	}
+	view.Providers = answer.Providers
+
 	view.Note = "Read-only. Changing sign-in settings, providers and captcha is done by a project Admin in Studio."
 	return view, nil
 }

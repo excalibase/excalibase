@@ -10,48 +10,28 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/testutil/sitestest"
 )
 
-// darkTwin is a service over the same stores with previews dark, as after the flag is turned off.
-func (h *previewHarness) darkTwin(t *testing.T) *sites.Service {
-	t.Helper()
-	service, err := sites.NewService(h.store, h.publisher, h.origins, sites.Options{BaseDomain: testDomain, SpoolDir: t.TempDir(),
-		DeployLimits: previewLimits{max: 5}, Previews: h.previews, PreviewsDark: true})
-	if err != nil {
-		t.Fatalf("NewService: %v", err)
-	}
-	service.SetNow(func() time.Time { return h.now })
-	return service
-}
-
-// Turning the flag off must not orphan what previews already put on Cloudflare.
-func TestDarkPreviewsRefuseNewOnesButStillCleanUp(t *testing.T) {
+// Deleting a site takes down what its previews put on Cloudflare.
+func TestDeletingASiteRemovesItsPreviews(t *testing.T) {
 	h := newPreviewHarness(t, 5, 100)
 	site := h.createSite(t, "shop")
 	preview := h.mustOpen(t, site, sites.PreviewSourceBranch, "feat/a")
 	if _, err := h.deployPreview(t, preview, false); err != nil {
 		t.Fatal(err)
 	}
-	dark := h.darkTwin(t)
-	if dark.PreviewsAvailable() || !dark.KeepsPreviews() {
-		t.Fatalf("available=%v keeps=%v; want new previews refused and old ones kept for cleanup", dark.PreviewsAvailable(), dark.KeepsPreviews())
-	}
-	if _, err := dark.OpenPreview(context.Background(), sites.PreviewRequest{ProjectID: testProject, SiteID: site.ID,
-		Source: sites.PreviewSourceBranch, Ref: "feat/b", CommitSHA: "c"}); !errors.Is(err, sites.ErrPreviewsUnavailable) {
-		t.Fatalf("open while dark: err = %v", err)
-	}
-	if err := dark.Delete(context.Background(), testProject, site.ID); err != nil {
+	if err := h.service.Delete(context.Background(), testProject, site.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := h.publisher.Published[sites.PreviewScriptName(preview)]; ok || len(h.publisher.Hosts) != 0 {
-		t.Fatalf("the preview outlived its site with previews dark: hosts %v", h.publisher.Hosts)
+		t.Fatalf("the preview outlived its site: hosts %v", h.publisher.Hosts)
 	}
 }
 
-func TestDarkPreviewsAreStillSwept(t *testing.T) {
+func TestIdlePreviewsAreSwept(t *testing.T) {
 	h := newPreviewHarness(t, 5, 100)
 	site := h.createSite(t, "shop")
 	h.mustOpen(t, site, sites.PreviewSourceBranch, "old")
 	h.now = h.now.Add(sites.PreviewLifetime + time.Hour)
-	if report := h.darkTwin(t).SweepPreviews(context.Background()); report.Removed != 1 {
+	if report := h.service.SweepPreviews(context.Background()); report.Removed != 1 {
 		t.Fatalf("report = %+v", report)
 	}
 }

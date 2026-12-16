@@ -1,13 +1,12 @@
 package main
 
 import (
-	"context"
 	"log"
 	"net/http"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
-	"github.com/excalibase/provisioning-poc/internal/features"
+
 	"github.com/excalibase/provisioning-poc/internal/logdelete"
 	"github.com/excalibase/provisioning-poc/internal/service"
 	pgstore "github.com/excalibase/provisioning-poc/internal/storage/postgres"
@@ -26,9 +25,7 @@ var _ logDeletionStore = (*pgstore.Store)(nil)
 // project's stored lines from the Loki at lokiURL (EXC-678); nil, and no step,
 // while the flag is off or there is no Loki or queue.
 func wireLogDeletion(cfg config.AppConfig, store logDeletionStore, provSvc *service.ProvisioningService, lokiURL string) *logdelete.Worker {
-	if !features.Enabled(context.Background(), cfg.Features(), features.LogDeletion) {
-		return nil
-	}
+
 	if lokiURL == "" || store == nil {
 		log.Printf("log deletion: no Loki or no platform database; off")
 		return nil

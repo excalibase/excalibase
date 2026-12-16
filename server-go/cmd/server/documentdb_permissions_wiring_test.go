@@ -71,7 +71,7 @@ func TestDocumentPermissionsAreWiredBothWays(t *testing.T) {
 	}
 	svc := service.NewProvisioningService(instances, provisioner.NewFactory(), nil)
 	svc.SetVault(documentVault{data: map[string]map[string]string{}})
-	svc.SetFeatures(features.NewStatic(features.DocumentDBEngine))
+	svc.SetFeatures(features.NewStatic())
 	store := &savedPermissions{}
 	permissionHandler := handler.NewPermissionHandler(store, instances, nil)
 	wireDocumentPermissions(svc, permissionHandler, store)

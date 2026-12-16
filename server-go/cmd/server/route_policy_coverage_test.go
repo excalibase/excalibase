@@ -158,7 +158,7 @@ func policyRouterTweaked(t *testing.T, shape func(*domain.DatabaseInstance), twe
 	functions := edgefn.NewFunctionStore(t.TempDir())
 	seedPolicyFunction(t, functions)
 
-	cfg := config.AppConfig{DeploymentMode: "cloud", AppHostingEnabled: true, MySQLEnabled: true}
+	cfg := offeringEverything(t, config.AppConfig{DeploymentMode: "cloud", AppHostingEnabled: true, MySQLEnabled: true})
 	deps := policyDeps(t, instances, platform, functions)
 	// The matrix tests who each route admits, not the admin host's fence, which
 	// admin_host_wiring_test.go covers: leave the console reachable on any host.
@@ -754,9 +754,8 @@ func TestVerificationSendHasItsOwnSmallBudget(t *testing.T) {
 	instances := fakestore.NewInstances()
 	platform := &fakePlatform{Orgs: fakestore.NewOrgs(), Tokens: fakestore.NewTokens()}
 	deps := policyDeps(t, instances, platform, edgefn.NewFunctionStore(t.TempDir()))
-	principals := policyPrincipals(platform)
 	router := buildRouter(config.AppConfig{DeploymentMode: "cloud"}, platform, instances, deps)
-	caller := principalNamed(t, principals, "orgDeveloper")
+	caller := principalNamed(t, policyPrincipals(platform), "orgDeveloper")
 
 	send := func() int {
 		req := httptest.NewRequest(http.MethodPost, "/api/email/verify/send", nil)
@@ -803,6 +802,7 @@ func TestTokenCreationHasItsOwnSmallBudget(t *testing.T) {
 		} else if code != http.StatusCreated {
 			t.Fatalf("mint %d answered %d", i, code)
 		}
+		dropAccessKeys(platform.Tokens) // the budget is under test, not the cap on active access keys
 	}
 	if refusedAt != tokenCreateBudget+1 {
 		t.Fatalf("the mint past the budget of %d must be refused, refused at %d", tokenCreateBudget, refusedAt)

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/handler"
 	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
 	"github.com/excalibase/provisioning-poc/internal/s3keys"
@@ -26,7 +25,7 @@ func mountS3GatewayRoutes(r chi.Router, d *handlerDeps) {
 		return
 	}
 	r.Group(func(r chi.Router) {
-		r.Use(features.Require(d.features, features.S3))
+
 		r.Use(custommw.RequireInternalListener)
 		r.Use(handler.S3GatewayGate())
 		d.s3GatewayHandler.Routes(r)

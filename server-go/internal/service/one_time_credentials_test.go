@@ -40,7 +40,7 @@ func credentialsJSON(t *testing.T, h *rotationHarness) map[string]any {
 
 func TestCredentialsHaveNoPasswordFieldWhileOneTimeIsOn(t *testing.T) {
 	h := oneTimeHarness(t)
-	h.svc.SetFeatures(features.NewStatic(features.DBReadRole))
+	h.svc.SetFeatures(features.NewStatic())
 	h.vault.data["projects/rot-db/credentials/excalibase_reader"] = map[string]string{"password": "reader-secret", "username": "excalibase_reader"}
 	body := credentialsJSON(t, h)
 	for key := range body {

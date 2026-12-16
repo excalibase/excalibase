@@ -11,7 +11,6 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
@@ -60,7 +59,6 @@ type DBIPv6Config struct {
 	Range       domain.DBIPv6Range
 	MetalLBPool string
 	DNS         DBIPv6Records
-	Flags       features.Flags
 }
 
 type dbIPv6 struct {
@@ -77,7 +75,7 @@ func (s *DBEndpointService) UseIPv6(config DBIPv6Config) {
 }
 
 func (s *DBEndpointService) ipv6On(ctx context.Context) bool {
-	return s.ipv6 != nil && s.ipv6.config.Store != nil && features.Enabled(ctx, s.ipv6.config.Flags, features.DBIPv6)
+	return s.ipv6 != nil && s.ipv6.config.Store != nil
 }
 
 // unavailable names what is missing for the flag to work; nil when nothing is.

@@ -216,7 +216,7 @@ func listPermissions(ctx context.Context, c *call, in projectArg) (any, error) {
 	if err := c.get(ctx, provisionAPI+projectID+"/permissions/", nil, &document); err != nil {
 		return nil, err
 	}
-	out := map[string]any{"permissions": document}
+	out := map[string]any{permissionsKey: document}
 	if stale := droppedTables(ctx, c, projectID, document); len(stale) > 0 {
 		out["droppedTables"] = stale
 		out["droppedNote"] = "Permissions are stored for these, but the schema has no table or view of that name: if one was dropped, a new table " +

@@ -142,7 +142,7 @@ type ProjectAccess struct {
 	// Account is a service account's access: the project was resolved for the permit its decision gave, it holds
 	// no membership row, and it answers every role and action question with no.
 	Account bool
-	// Standing is what the policies say about the caller on this project while FEATURE_IAMENFORCE is on. With
+	// Standing is what the policies say about the caller on this project. With
 	// it set, no role answers anything: Member is not read and the stored role is never consulted.
 	Standing policyctx.Standing
 	// projectID is the path project this access was resolved for. A platform

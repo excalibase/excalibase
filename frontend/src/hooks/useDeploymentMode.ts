@@ -5,46 +5,16 @@ export type DeploymentMode = 'selfhosted' | 'cloud';
 
 // Features that ship dark and are turned on per installation (EXC-554).
 export type Feature =
-  // Running queries, plans and cancel (EXC-739).
-  | 'queryactivity'
-  // Batched backfills of a table in the SQL editor (EXC-935).
-  | 'backfill'
+  // The features the server reports from its own settings (what it is set up to run), and the owner-held ones.
   | 'logdrains'
-  | 'authoauth'
-  | 'authotp'
-  | 'authuser'
-  | 'authguest'
-  | 'sitepreviews'
-  | 'apppreviews'
-  | 'app_blue_green'
-  | 'app_canary'
-  // Metered installs, and billing an app's extra copies beside the serving ones (EXC-918).
-  | 'creditburn'
-  | 'app_surge_billing'
-  // On only on a single-host Docker/Podman install (EXC-670).
   | 'hostmetrics'
-  // Weekly automatic minor updates of a database: Kubernetes only (EXC-751).
   | 'maintenanceupdates'
-  | 'sitesserver'
-  | 'authhooks'
-  | 'authmfa'
-  | 'dballowlist'
-  | 'dbguard'
-  | 'dbreadaddress'
-  // Copies chosen per database (EXC-952).
-  | 'dbha'
-  | 'dbcopy'
-  | 'majorupgrade'
   | 'appgitbuilds'
-  | 's3'
-  // Analytics tabs in the admin console (EXC-898); staff only, off until turned on.
-  | 'adminanalytics'
-  // The admin console's Network tab: who hit which database (EXC-924).
-  | 'attackview'
-  // Isolate / restore of a database under attack in the Network tab (EXC-921).
+  | 'dbguard'
   | 'dbisolate'
-  // Each public database's own IPv6 address, shown beside its host name (EXC-925).
   | 'dbipv6'
+  // Metered installs (EXC-918).
+  | 'creditburn'
   // The credit ledger: the sign-up credit, the balance and the statement (EXC-866).
   | 'credits'
   // Unverified accounts cannot run containers until they verify with GitHub (EXC-899).
@@ -52,22 +22,7 @@ export type Feature =
   // The plan is a CPU/RAM/disk budget every growth step is held to (EXC-901).
   | 'planbudget'
   // The cloud-console layout of Studio (EXC-762); off until the owner turns it on.
-  | 'studio_v2'
-  // A failed, rolled-back database can be built again (EXC-762).
-  | 'failedretry'
-  // Project containers: a deleted project's service backups are held and listed (EXC-944).
-  | 'projectcontainers'
-  // A project holds more than one database, and apps bind to them by name (EXC-946).
-  | 'multidatabase'
-  // Read replicas of a database: their lag and a by-hand promotion (EXC-956).
-  | 'readreplicas'
-  // Personal tokens become access keys: a key ID and a secret, two active at most (EXC-763, EXC-981).
-  | 'accesskeys'
-  // Policies and service accounts replace the org roles; a key may carry a custom policy only with iam and iamenforce on (EXC-444, EXC-980, EXC-981, EXC-982).
-  | 'iam'
-  | 'iamenforce'
-  // A Studio account's own deletion with a 7-day grace, and the org ownership transfer that unblocks it (EXC-989).
-  | 'accountdelete';
+  | 'studio_v2';
 
 interface ConfigResponse {
   deploymentMode: DeploymentMode;

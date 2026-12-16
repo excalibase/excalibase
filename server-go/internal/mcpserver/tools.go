@@ -8,7 +8,6 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -57,14 +56,21 @@ const (
 type entry struct {
 	name   string
 	access access
-	// feature, when set, offers the tool only while that feature is on.
-	feature features.Feature
-	add     func(server *mcp.Server, e *env, caller Caller)
+	// needs, when set, names the settings the tool depends on: it is offered only where they are given.
+	needs string
+	add   func(server *mcp.Server, e *env, caller Caller)
 }
 
-// dark offers a tool only while its feature is on.
-func dark(feature features.Feature, t entry) entry {
-	t.feature = feature
+// Settings a tool can depend on; Settings.Offered says whether an install gave them.
+const (
+	NeedAppGitBuilds = "appgitbuilds"
+	NeedDBGuard      = "dbguard"
+	NeedServerless   = "serverless"
+)
+
+// needing offers a tool only where the settings it names are given.
+func needing(need string, t entry) entry {
+	t.needs = need
 	return t
 }
 

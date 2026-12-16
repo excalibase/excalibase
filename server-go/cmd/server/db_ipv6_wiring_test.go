@@ -39,7 +39,7 @@ func TestDBIPv6Config_CarriesTheRangePoolAndDNS(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("config = %v, %v", ok, err)
 	}
-	if !got.Range.Configured() || got.MetalLBPool != "excalibase-db-edge-v6" || got.DNS == nil || got.Store == nil || got.Flags == nil {
+	if !got.Range.Configured() || got.MetalLBPool != "excalibase-db-edge-v6" || got.DNS == nil || got.Store == nil {
 		t.Fatalf("config = %+v", got)
 	}
 }

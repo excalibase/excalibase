@@ -51,19 +51,6 @@ async function mockAccount(page: Page) {
 }
 
 test.describe('Account deletion', () => {
-  test('hidden while accountdelete is off', async ({ page }) => {
-    await loginAs(page, USER);
-    await mockConfig(page, false);
-    const calls = await mockAccount(page);
-    const config = page.waitForResponse('**/api/config');
-    await page.goto('/account/security');
-    await config;
-    await expect(page.getByRole('button', { name: 'Set up two-step sign-in' })).toBeVisible();
-    // Let the gate act on the answered config before asserting that nothing appeared.
-    await page.waitForLoadState('networkidle');
-    await expect(page.getByTestId('delete-account')).toHaveCount(0);
-    expect(calls).toEqual([]);
-  });
 
   test('a shared org is handed over, then the account is deleted and the scheduled page shows the date', async ({ page }) => {
     await loginAs(page, USER);
@@ -109,11 +96,4 @@ test.describe('Account deletion', () => {
     expect(tokens).toEqual(['mailed-token']);
   });
 
-  test('the cancel page is not offered while accountdelete is off', async ({ page }) => {
-    await mockVaultGuardReady(page);
-    await mockConfig(page, false);
-    await page.goto('/account/delete/cancel#token=mailed-token');
-    await expect(page.getByTestId('feature-unavailable')).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Keep my account' })).toHaveCount(0);
-  });
 });

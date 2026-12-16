@@ -16,7 +16,7 @@ func newSecretsSitesHarness(t *testing.T, on bool) *sitesHarness {
 	store := sitestest.NewMemoryStore()
 	flags := features.NewStatic()
 	if on {
-		flags = features.NewStatic(features.SitesServer)
+		flags = features.NewStatic()
 	}
 	service, err := sites.NewService(store, sitestest.NewPublisher(), sitestest.NewOrigins(), sites.Options{BaseDomain: "excalibase.app", SpoolDir: t.TempDir(),
 		Flags: flags, Code: store, OutboundWorker: "excalibase-sites-outbound", Outbound: &sitestest.Outbound{Worker: "excalibase-sites-outbound"},
@@ -46,14 +46,6 @@ func TestSites_ServerSecretsAreMarkedByNameAndValuesNeverLeave(t *testing.T) {
 	}
 }
 
-func TestSites_ServerSecretsAnswerAsUnmountedWhileOff(t *testing.T) {
-	h := newSecretsSitesHarness(t, false)
-	response := h.do(t, http.MethodGet, "/server-secrets", nil)
-	if response.Code != http.StatusNotFound || response.Body.String() != "404 page not found\n" {
-		t.Fatalf("get = %d %q", response.Code, response.Body)
-	}
-}
-
 func newManySecretsHarness(t *testing.T, count int) (*sitesHarness, []string) {
 	t.Helper()
 	store := sitestest.NewMemoryStore()
@@ -64,7 +56,7 @@ func newManySecretsHarness(t *testing.T, count int) (*sitesHarness, []string) {
 		names = append(names, name)
 	}
 	service, err := sites.NewService(store, sitestest.NewPublisher(), sitestest.NewOrigins(), sites.Options{BaseDomain: "excalibase.app", SpoolDir: t.TempDir(),
-		Flags: features.NewStatic(features.SitesServer), Code: store, OutboundWorker: "excalibase-sites-outbound",
+		Flags: features.NewStatic(), Code: store, OutboundWorker: "excalibase-sites-outbound",
 		Outbound: &sitestest.Outbound{Worker: "excalibase-sites-outbound"}, Secrets: sitestest.NewSecrets(values)})
 	if err != nil {
 		t.Fatalf("NewService: %v", err)

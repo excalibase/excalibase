@@ -76,9 +76,7 @@ func (w *HeldAppDiskWriter) SetMaxBytes(limit int64) { w.maxBytes = limit }
 // on, as for a database; a record that cannot be read or written, or a list of apps that cannot be read, stops the step
 // and the removal retries it, because "could not read" must never turn into "nothing to keep".
 func (w *HeldAppDiskWriter) Write(ctx context.Context, inst *domain.DatabaseInstance) error {
-	if !features.Enabled(ctx, w.flags, features.HeldBackupWriter) {
-		return nil
-	}
+
 	container, err := w.homes.ProjectForDatabase(ctx, inst.ProjectID)
 	if errors.Is(err, storage.ErrContainerNotFound) || (err == nil && container == nil) {
 		return nil

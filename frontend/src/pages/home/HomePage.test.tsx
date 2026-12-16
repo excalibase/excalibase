@@ -82,13 +82,6 @@ describe('Home', () => {
     expect(security.getByText('Databases open to the internet').nextSibling).toHaveTextContent('—');
   });
 
-  test('the security row is left out when the platform does not report allow-lists', async () => {
-    mountWith({ projects: [project('p1')], features: { dballowlist: false } }, <HomePage />);
-    const security = within(await screen.findByRole('region', { name: 'Security' }));
-    expect(security.queryByText('Databases open to the internet')).not.toBeInTheDocument();
-    expect(security.queryByText(/two-factor/i)).not.toBeInTheDocument();
-  });
-
   test('credits & usage shows the plan and project use, no money figure, and links to usage', async () => {
     const free = { tier: 'FREE', version: 0, maxProjects: 2, maxApps: 2, storageSize: '5Gi', maxStorageSize: '5Gi', cpu: '0.5', memory: '512Mi' };
     mountWith({ projects: [project('p1'), project('p2')], tiers: [free] }, <HomePage />);

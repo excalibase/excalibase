@@ -65,7 +65,7 @@ func TestContainerDatabasesOnARealPlatformDatabase(t *testing.T) {
 		t.Fatalf("namespaces made %v, want only the first database's", made)
 	}
 
-	svc.flags = features.NewStatic(features.MultiDatabase)
+	svc.flags = features.NewStatic()
 	second := addToContainer(t, svc, container.ID)
 
 	firstRow, _ := pg.FindByProjectID(first.ProjectID)
@@ -104,7 +104,7 @@ func TestContainerDatabasesOnARealPlatformDatabase(t *testing.T) {
 
 func TestDeleteDatabaseKeepsItsSiblingAndTheContainer(t *testing.T) {
 	pg := pgstore.New(t)
-	svc, mock := containerServiceOn(t, pg, features.MultiDatabase)
+	svc, mock := containerServiceOn(t, pg)
 	container := pgContainer(t, pg, "org1")
 	first := addToContainer(t, svc, container.ID)
 	second := addToContainer(t, svc, container.ID)
@@ -130,7 +130,7 @@ func TestDeleteDatabaseKeepsItsSiblingAndTheContainer(t *testing.T) {
 
 func TestSecondDatabaseOfALegacyProjectLeavesItsNamespaceAlone(t *testing.T) {
 	pg := pgstore.New(t)
-	svc, mock := containerServiceOn(t, pg, features.MultiDatabase)
+	svc, mock := containerServiceOn(t, pg)
 	legacy, err := svc.Provision(context.Background(), domain.ProvisioningRequest{
 		ProjectName: "legacy", OrgID: "org1", OwnerID: testUser1, DBType: domain.PostgreSQL, PostgresVersion: "17"})
 	if err != nil || legacy.Status != rowActive {
@@ -175,7 +175,7 @@ func requireLegacyUnchanged(t *testing.T, pg *postgres.Store, mock *k8s.MockClie
 
 func TestFailedSecondDatabaseOfALegacyProjectRemovesOnlyItsNamespace(t *testing.T) {
 	pg := pgstore.New(t)
-	svc, mock := containerServiceOn(t, pg, features.MultiDatabase)
+	svc, mock := containerServiceOn(t, pg)
 	legacy, err := svc.Provision(context.Background(), domain.ProvisioningRequest{
 		ProjectName: "legacy", OrgID: "org1", OwnerID: testUser1, DBType: domain.PostgreSQL, PostgresVersion: "17"})
 	if err != nil || legacy.Status != rowActive {
@@ -218,7 +218,7 @@ func TestFailedSecondDatabaseOfALegacyProjectRemovesOnlyItsNamespace(t *testing.
 
 func TestTheFirstDatabaseOfALegacyProjectGoesLast(t *testing.T) {
 	pg := pgstore.New(t)
-	svc, mock := containerServiceOn(t, pg, features.MultiDatabase)
+	svc, mock := containerServiceOn(t, pg)
 	legacy, err := svc.Provision(context.Background(), domain.ProvisioningRequest{
 		ProjectName: "legacy", OrgID: "org1", OwnerID: testUser1, DBType: domain.PostgreSQL, PostgresVersion: "17"})
 	if err != nil || legacy.Status != rowActive {
@@ -252,7 +252,7 @@ func TestTheFirstDatabaseOfALegacyProjectGoesLast(t *testing.T) {
 
 func TestDeleteContainerRemovesEveryNamespace(t *testing.T) {
 	pg := pgstore.New(t)
-	svc, mock := containerServiceOn(t, pg, features.MultiDatabase)
+	svc, mock := containerServiceOn(t, pg)
 	container := pgContainer(t, pg, "org1")
 	deleteEmpty := func() error {
 		return pg.WithV2Writer(context.Background(), func(w storage.ProjectWriter) error {
@@ -314,7 +314,7 @@ func (*addingPauser) StopOpenUpgrade(context.Context, *domain.DatabaseInstance) 
 func legacyBeingScheduled(t *testing.T, beforePause bool) (*ProvisioningService, *postgres.Store, *addingPauser, *domain.ProvisioningResponse, *domain.Project) {
 	t.Helper()
 	pg := pgstore.New(t)
-	svc, _ := containerServiceOn(t, pg, features.MultiDatabase)
+	svc, _ := containerServiceOn(t, pg)
 	legacy, err := svc.Provision(context.Background(), domain.ProvisioningRequest{
 		ProjectName: "legacy", OrgID: "org1", OwnerID: testUser1, DBType: domain.PostgreSQL, PostgresVersion: "17"})
 	if err != nil || legacy.Status != rowActive {

@@ -52,6 +52,8 @@ func newDeployTestService(t *testing.T, app *apphost.App) (*AppDeployService, *f
 	svc.SetPlanTiers(fixedPlan{tier: app.Tier})
 	svc.SetNamespaceQuotaTiers(quotaTestTiers)
 	svc.async = func(f func()) { f() }
+	// Every deploy pins its image to a digest, so the registry must answer.
+	svc.SetImageResolver(&stubResolver{digest: resolvedDigest})
 	return svc, deployStore, kube
 }
 
@@ -359,6 +361,7 @@ func TestNewAppDeployService_Defaults(t *testing.T) {
 	instances := fakestore.NewInstances()
 
 	svc := NewAppDeployService(appStore, deployStore, kube, instances, nil, k8s.AppRenderOptions{TmpPercent: 25, RuntimeClass: "gvisor"})
+	svc.SetImageResolver(&stubResolver{digest: resolvedDigest})
 
 	if svc.timeout != defaultAppRolloutTimeout {
 		t.Errorf("timeout: got %s want %s", svc.timeout, defaultAppRolloutTimeout)
@@ -501,8 +504,8 @@ func TestRedeployApp_UsesFrozenConfigNotCurrentApp(t *testing.T) {
 		t.Fatalf("DeployApp: %v", err)
 	}
 	frozenImage := first.Image
-	if frozenImage != app.Image {
-		t.Fatalf("first deploy image: got %q want %q", frozenImage, app.Image)
+	if want := apphost.PinImage(app.Image, resolvedDigest); frozenImage != want {
+		t.Fatalf("first deploy image: got %q want %q", frozenImage, want)
 	}
 
 	// The app record changes after the deploy; a redeploy must ignore this.

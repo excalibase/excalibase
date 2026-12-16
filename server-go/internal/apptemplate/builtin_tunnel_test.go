@@ -25,10 +25,10 @@ func tunnelTemplate(t *testing.T) *Template {
 
 var pinnedCloudflared = regexp.MustCompile(`^cloudflare/cloudflared@sha256:[0-9a-f]{64}$`)
 
-// EXC-926: the customer's own cloudflared, pinned by digest, behind its flag, in the catalog.
+// EXC-926: the customer's own cloudflared, pinned by digest, in the catalog.
 func TestTunnelTemplateIsAPinnedFlaggedCatalogEntry(t *testing.T) {
 	tpl := tunnelTemplate(t)
-	if !tpl.Catalog || tpl.Feature != "tunneltemplate" || tpl.Category != "network" || tpl.License != "Apache-2.0" {
+	if !tpl.Catalog || tpl.Category != "network" || tpl.License != "Apache-2.0" {
 		t.Fatalf("template %+v", tpl)
 	}
 	if len(tpl.Apps) != 1 || !pinnedCloudflared.MatchString(tpl.Apps[0].Image) {

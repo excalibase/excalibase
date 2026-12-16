@@ -1,6 +1,7 @@
 package main
 
 import (
+	"github.com/excalibase/provisioning-poc/internal/handler"
 	"log"
 
 	"github.com/excalibase/provisioning-poc/internal/cfworkers"
@@ -13,6 +14,15 @@ import (
 // newDBIsolationAPI is what the admin isolation routes answer before the
 // endpoints are built (EXC-921): host-only on a single host, and "no public
 // endpoints" on Kubernetes until wireDBIsolation replaces it.
+// newDBIsolationHandler is the admin's isolate / restore, or nil where no quarantine pool is configured: the
+// routes are then not mounted.
+func newDBIsolationHandler(cfg config.AppConfig, audit storage.PlatformStore) *handler.AdminDBIsolationHandler {
+	if !cfg.DBIsolateOffered() {
+		return nil
+	}
+	return handler.NewAdminDBIsolationHandler(newDBIsolationAPI(cfg), audit)
+}
+
 func newDBIsolationAPI(cfg config.AppConfig) service.DBIsolationAPI {
 	if cfg.ProvisionerMode == singleHostMode {
 		return service.NewSingleHostIsolation()
@@ -41,6 +51,9 @@ func newDBIsolationDNS(cfg config.AppConfig) (service.DBHostRecords, error) {
 // renders exactly as before for the default pool, and serves the real API.
 func wireDBIsolation(cfg config.AppConfig, deps *handlerDeps, sqlStore storage.PlatformStore,
 	endpoints *service.DBEndpointService, republish service.PublicEndpointReconciler) {
+	if !cfg.DBIsolateOffered() {
+		return
+	}
 	pools, ok := sqlStore.(storage.DBAddressPoolStore)
 	if !ok {
 		log.Print("WARN: database isolation disabled: the platform store does not hold address pools")

@@ -5,7 +5,7 @@ import (
 	"net/http"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
+
 	"github.com/excalibase/provisioning-poc/internal/handler"
 	"github.com/go-chi/chi/v5"
 )
@@ -21,7 +21,7 @@ func mountDeployRollbackRoutes(r chi.Router, sqlStore any, d *handlerDeps, dev f
 	}); ok {
 		switchBack.SetAuditLog(audit)
 	}
-	r.With(features.Require(d.features, features.AppBlueGreen), dev).Post("/switch-back", switchBack.SwitchBack)
+	r.With(dev).Post("/switch-back", switchBack.SwitchBack)
 	mountCanaryRoutes(r, sqlStore, d, dev)
 }
 
@@ -35,6 +35,6 @@ func mountCanaryRoutes(r chi.Router, sqlStore any, d *handlerDeps, dev func(http
 	}); ok {
 		canary.SetAuditLog(audit)
 	}
-	r.With(features.Require(d.features, features.AppCanary), dev).Post("/deploys/{deployId}/promote", canary.Promote)
+	r.With(dev).Post("/deploys/{deployId}/promote", canary.Promote)
 	r.With(dev).Post("/deploys/{deployId}/abort", canary.Abort)
 }

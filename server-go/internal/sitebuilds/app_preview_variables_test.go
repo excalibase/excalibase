@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
-	"github.com/excalibase/provisioning-poc/internal/features"
 )
 
 // envApps is an app with one of each kind of variable.
@@ -50,8 +49,7 @@ func variablesBed(t *testing.T) (*testBed, *memoryPreviewVault) {
 	t.Helper()
 	vault := &memoryPreviewVault{values: map[string]string{}}
 	bed := newTestBed(true)
-	bed.service.EnableApps(AppSupport{Apps: envApps{}, Limits: fakeLimits{}, Files: bed.provider, PreviewSecrets: vault,
-		Flags: features.NewStatic(features.AppGitBuilds, features.AppPreviews)})
+	bed.service.EnableApps(AppSupport{Apps: envApps{}, Limits: fakeLimits{}, Files: bed.provider, PreviewSecrets: vault})
 	bed.connectApp(AppSettings{})
 	return bed, vault
 }
@@ -181,17 +179,10 @@ func TestSetAppPreviewVariables_ModeAndAccessSurviveAndSurviveIt(t *testing.T) {
 	}
 }
 
-func TestSetAppPreviewVariables_FlagOffAndNotConnectedAndNoVault(t *testing.T) {
+func TestSetAppPreviewVariables_NotConnectedAndNoVault(t *testing.T) {
 	ctx := context.Background()
-	off := newTestBed(true)
-	off.service.EnableApps(AppSupport{Apps: envApps{}, Limits: fakeLimits{}, Files: off.provider, Flags: features.NewStatic(features.AppGitBuilds)})
-	off.connectApp(AppSettings{})
-	if _, err := off.service.SetAppPreviewVariables(ctx, testProject, testApp, nil); !errors.Is(err, ErrAppPreviewsOff) {
-		t.Errorf("flag off: err = %v", err)
-	}
 	bare := newTestBed(true)
-	bare.service.EnableApps(AppSupport{Apps: envApps{}, Limits: fakeLimits{}, Files: bare.provider, PreviewSecrets: &memoryPreviewVault{values: map[string]string{}},
-		Flags: features.NewStatic(features.AppGitBuilds, features.AppPreviews)})
+	bare.service.EnableApps(AppSupport{Apps: envApps{}, Limits: fakeLimits{}, Files: bare.provider, PreviewSecrets: &memoryPreviewVault{values: map[string]string{}}})
 	if _, err := bare.service.SetAppPreviewVariables(ctx, testProject, testApp, nil); !errors.Is(err, ErrNotConnected) {
 		t.Errorf("no repository: err = %v", err)
 	}

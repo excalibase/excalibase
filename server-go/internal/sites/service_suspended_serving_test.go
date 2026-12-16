@@ -30,7 +30,7 @@ func TestReconcileServerSites_DoesNotServeASuspendedOrg(t *testing.T) {
 	}
 	instances := fakestore.NewInstances()
 	instances.Items[testProject] = &domain.DatabaseInstance{ProjectID: testProject, OrgID: "org-1"}
-	options := serverOptions(t, features.NewStatic(features.SitesServer), h.store)
+	options := serverOptions(t, features.NewStatic(), h.store)
 	options.OrgGuard = orgguard.New(instances, func(context.Context) (map[string]bool, error) {
 		return map[string]bool{"org-1": true}, nil
 	})
@@ -160,7 +160,7 @@ func TestReconcileServerSites_UnroutesARoutedServerSiteOfASuspendedOwner(t *test
 	}
 	instances := fakestore.NewInstances()
 	instances.Items[testProject] = &domain.DatabaseInstance{ProjectID: testProject, OrgID: "org-1"}
-	options := serverOptions(t, features.NewStatic(features.SitesServer), h.store)
+	options := serverOptions(t, features.NewStatic(), h.store)
 	options.OrgGuard = orgguard.New(instances, func(context.Context) (map[string]bool, error) { return map[string]bool{"org-1": true}, nil })
 	guarded, err := sites.NewService(h.store, h.publisher, h.origins, options)
 	if err != nil {
@@ -208,7 +208,7 @@ func TestReconcileServerSites_ReadsASuspensionMadeOnAnotherReplicaFresh(t *testi
 		t.Fatalf("Deploy: %v", err)
 	}
 	guard, suspendElsewhere := warmGuard(t)
-	options := serverOptions(t, features.NewStatic(features.SitesServer), h.store)
+	options := serverOptions(t, features.NewStatic(), h.store)
 	options.OrgGuard = guard
 	guarded, err := sites.NewService(h.store, h.publisher, h.origins, options)
 	if err != nil {

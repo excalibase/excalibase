@@ -102,12 +102,6 @@ describe('SiteDetailPage server environment', () => {
     expect(screen.queryByTestId('site-server-env')).not.toBeInTheDocument();
   });
 
-  test('with the flag off nobody sees it, since its routes answer 404', async () => {
-    renderPage({ site: serverSite, features: { sitesserver: false } });
-    await screen.findByTestId('site-spa-toggle');
-    await settle();
-    expect(screen.queryByTestId('site-server-env')).not.toBeInTheDocument();
-  });
 
   test('a static site never has one', async () => {
     renderPage({ features: { sitesserver: true } });

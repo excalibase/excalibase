@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -25,7 +24,6 @@ func rotateUntilRefused(t *testing.T, flags features.Flags, attempts int, startW
 	platform := &fakePlatform{Orgs: fakestore.NewOrgs(), Tokens: fakestore.NewTokens()}
 	deps := policyDeps(t, instances, platform, edgefn.NewFunctionStore(t.TempDir()))
 	deps.features = flags
-	deps.authHandler.SetAccessKeyFlags(flags)
 	router := buildRouter(config.AppConfig{DeploymentMode: "cloud"}, platform, instances, deps)
 	caller := principalNamed(t, policyPrincipals(platform), "orgDeveloper")
 	send := func(method, path, bearer string) *httptest.ResponseRecorder {
@@ -36,7 +34,7 @@ func rotateUntilRefused(t *testing.T, flags features.Flags, attempts int, startW
 		router.ServeHTTP(rec, req)
 		return rec
 	}
-	wantKey := startWithKey || flags.Enabled(context.Background(), features.AccessKeys)
+	wantKey := startWithKey || true
 	var current string
 	if startWithKey {
 		current = seedAccessKey(t, platform, caller.token)
@@ -108,7 +106,7 @@ func tokenFrom(t *testing.T, body string) string {
 }
 
 func TestKeyRotationSpendsTheCreateBudgetWhenKeysAreOn(t *testing.T) {
-	if refusedAt := rotateUntilRefused(t, features.NewStatic(features.AccessKeys), tokenCreateBudget+5, false); refusedAt == 0 || refusedAt > tokenCreateBudget {
+	if refusedAt := rotateUntilRefused(t, features.NewStatic(), tokenCreateBudget+5, false); refusedAt == 0 || refusedAt > tokenCreateBudget {
 		t.Fatalf("rotation was refused at %d, want within the budget of %d", refusedAt, tokenCreateBudget)
 	}
 }
@@ -116,12 +114,6 @@ func TestKeyRotationSpendsTheCreateBudgetWhenKeysAreOn(t *testing.T) {
 func TestAccessKeyRotationSpendsTheCreateBudgetWithTheFlagOff(t *testing.T) {
 	if refusedAt := rotateUntilRefused(t, features.NewStatic(), tokenCreateBudget+5, true); refusedAt != tokenCreateBudget+1 {
 		t.Fatalf("an access key rotation was refused at %d, want after the budget of %d", refusedAt, tokenCreateBudget)
-	}
-}
-
-func TestLegacyTokenRotationIsUnlimitedWithTheFlagOff(t *testing.T) {
-	if refusedAt := rotateUntilRefused(t, features.NewStatic(), tokenCreateBudget+5, false); refusedAt != 0 {
-		t.Fatalf("flag off refused a rotation at %d", refusedAt)
 	}
 }
 
@@ -146,15 +138,6 @@ func deprecationHeaderOf(t *testing.T, flags features.Flags) string {
 		t.Fatalf("listing answered %d", rec.Code)
 	}
 	return rec.Header().Get("Deprecation")
-}
-
-func TestLegacyTokenDeprecationHeaderFollowsTheFlag(t *testing.T) {
-	if deprecationHeaderOf(t, features.NewStatic(features.AccessKeys)) == "" {
-		t.Fatal("a legacy token got no Deprecation header with access keys on")
-	}
-	if got := deprecationHeaderOf(t, features.NewStatic()); got != "" {
-		t.Fatalf("flag off still sent Deprecation: %q", got)
-	}
 }
 
 func TestKeyFailuresBothBoundAndAuditRefusedKeys(t *testing.T) {

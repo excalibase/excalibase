@@ -15,7 +15,7 @@ vi.mock('../../../api/client', () => ({ api: { get: vi.fn(), post: vi.fn(), put:
 const failed = (extra = {}) => database({ currentStage: 'FAILED', status: 'FAILED', failureKind: 'timeout', ...extra });
 
 async function show(project = failed()) {
-  plane.features = { studio_v2: true, failedretry: true };
+  plane.features = { studio_v2: true };
   plane.routes['/provision/p1'] = project;
   renderTab(<DbOverviewTab project={project} />);
   // Positive element first: an absence read before the flags and the role load proves nothing.
@@ -34,10 +34,9 @@ describe('retrying a failed database', () => {
   });
 
   test.each([
-    ['failedretry is off', { studio_v2: true, failedretry: false }, 'owner'],
-    ['studio_v2 is off', { studio_v2: false, failedretry: true }, 'owner'],
-    ['the caller is a developer', { studio_v2: true, failedretry: true }, 'developer'],
-    ['the caller is a viewer', { studio_v2: true, failedretry: true }, 'viewer'],
+    ['studio_v2 is off', { studio_v2: false }, 'owner'],
+    ['the caller is a developer', { studio_v2: true }, 'developer'],
+    ['the caller is a viewer', { studio_v2: true }, 'viewer'],
   ])('there is no button when %s', async (_name, features, role) => {
     plane.role = role;
     plane.features = features;
@@ -80,7 +79,7 @@ describe('retrying a failed database', () => {
   });
 
     test('confirming asks the server not to wait, then shows the new password once', async () => {
-    plane.features = { studio_v2: true, failedretry: true };
+    plane.features = { studio_v2: true };
     plane.routes['/provision/p1'] = failed();
     vi.mocked(api.post).mockResolvedValue({ status: 202, data: { projectId: 'p1', status: 'PROVISIONING', password: 'new-secret-1234' } } as never);
     renderTab(<DbOverviewTab project={failed()} />);
@@ -104,7 +103,7 @@ describe('retrying a failed database', () => {
   });
 
   test('the password stays until it is dismissed after the project stops being failed', async () => {
-    plane.features = { studio_v2: true, failedretry: true };
+    plane.features = { studio_v2: true };
     const before = failed();
     plane.routes['/provision/p1'] = before;
     vi.mocked(api.post).mockResolvedValue({ status: 202, data: { projectId: 'p1', status: 'PROVISIONING', password: 'new-secret-1234' } } as never);
@@ -146,7 +145,7 @@ describe('retrying a failed database', () => {
   });
 
   test('a password still on screen blocks a second attempt, and the next one shows its own password once the first is dismissed', async () => {
-    plane.features = { studio_v2: true, failedretry: true };
+    plane.features = { studio_v2: true };
     plane.routes['/provision/p1'] = failed();
     vi.mocked(api.post)
       .mockResolvedValueOnce({ status: 202, data: { projectId: 'p1', status: 'PROVISIONING', password: 'pw-one-1234' } } as never)

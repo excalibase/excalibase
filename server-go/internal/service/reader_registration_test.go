@@ -19,7 +19,7 @@ func registeredStatements(h *registrationHarness) string {
 
 func TestRegistrationFilesTheReaderWhileItsFeatureIsOn(t *testing.T) {
 	h := newRegistrationHarness(t)
-	h.svc.SetFeatures(features.NewStatic(features.DBReadRole))
+	h.svc.SetFeatures(features.NewStatic())
 	if err := h.svc.RegisterProject(context.Background(), restoredInstance(), RegistrationOptions{ResetRolePasswords: true}); err != nil {
 		t.Fatalf("RegisterProject: %v", err)
 	}
@@ -38,23 +38,6 @@ func TestRegistrationFilesTheReaderWhileItsFeatureIsOn(t *testing.T) {
 	}
 	if ok, err := h.svc.HasReaderLogin(testRegProject); !ok || err != nil {
 		t.Errorf("HasReaderLogin = %v, %v", ok, err)
-	}
-}
-
-func TestRegistrationWithoutTheFeatureLocksAnyReader(t *testing.T) {
-	h := newRegistrationHarness(t)
-	if err := h.svc.RegisterProject(context.Background(), restoredInstance(), RegistrationOptions{ResetRolePasswords: true}); err != nil {
-		t.Fatalf("RegisterProject: %v", err)
-	}
-	if _, err := h.vault.Get(vaultCredentialPath(testRegProject, roleReader)); err == nil {
-		t.Fatal("a reader was filed with the feature off")
-	}
-	sql := registeredStatements(h)
-	if !strings.Contains(sql, "excalibase_reader_lock") || strings.Contains(sql, "excalibase_reader_refuses_ddl") {
-		t.Error("an unfiled reader is not locked")
-	}
-	if ok, _ := h.svc.HasReaderLogin(testRegProject); ok {
-		t.Error("HasReaderLogin reports a reader that was never filed")
 	}
 }
 

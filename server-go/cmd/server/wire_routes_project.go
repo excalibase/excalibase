@@ -8,7 +8,6 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/handler"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/go-chi/chi/v5"
@@ -34,10 +33,10 @@ func mountVaultAndSchemaRoutes(r *chi.Mux, sqlStore storage.OrgStore, store stor
 		r.With(custommw.LimitBody(custommw.SchemaBodyLimit), d.schemaHandler.RequireValidSchema).Post("/check", d.schemaHandler.CheckSQL)
 		r.With(custommw.LimitBody(custommw.SchemaBodyLimit), d.schemaHandler.RequireValidSchema).Post("/api-impact", d.schemaHandler.APIImpact)
 		// A plan for one statement (EXC-739), behind queryactivity; planned as the SQL editor's own role.
-		r.With(features.Require(d.features, features.QueryActivity), custommw.LimitBody(custommw.SchemaBodyLimit), d.schemaHandler.RequireValidSchema).Post("/explain", d.schemaHandler.ExplainQuery)
+		r.With(custommw.LimitBody(custommw.SchemaBodyLimit), d.schemaHandler.RequireValidSchema).Post("/explain", d.schemaHandler.ExplainQuery)
 		r.Group(func(r chi.Router) {
 			r.Use(d.activity)
-			mountBackfills(r, d.backfillHandler, d.features, store, sqlStore)
+			mountBackfills(r, d.backfillHandler, store, sqlStore)
 			mountSchemaRoutes(r, sqlStore, store, d)
 		})
 	})
@@ -128,11 +127,10 @@ func mountProjectScopedRoutes(r *chi.Mux, cfg config.AppConfig, sqlStore storage
 				r.With(dev, auth.RequireWriteCapableForSecrets).Get(logsRoute, d.appLogHandler.Logs)
 				mountDeployRollbackRoutes(r, sqlStore, d, dev)
 				r.With(dev).Put("/secrets/{name}", d.appSecretHandler.Set)
-				// Git builds of apps (EXC-547): dark with appgitbuilds, but a connection can always be removed.
-				d.siteBuilds.apps.Routes(r, dev, features.Require(d.features, features.AppGitBuilds))
-				// Previews of apps (EXC-660) ship dark behind apppreviews, which needs appgitbuilds too.
-				d.siteBuilds.apps.PreviewRoutes(r, dev, custommw.RequireProjectRole(domain.OrgRoleAdmin, store, sqlStore),
-					features.Require(d.features, features.AppPreviews))
+				// Git builds of apps (EXC-547); a connection can always be removed.
+				d.siteBuilds.apps.Routes(r, dev)
+				// Previews of apps (EXC-660).
+				d.siteBuilds.apps.PreviewRoutes(r, dev, custommw.RequireProjectRole(domain.OrgRoleAdmin, store, sqlStore))
 				if d.appDomainHandler != nil {
 					r.Get("/certificate", d.appDomainHandler.HostCertificate)
 					r.Route("/domains", func(r chi.Router) {
@@ -202,7 +200,7 @@ func mountProjectScopedRoutes(r *chi.Mux, cfg config.AppConfig, sqlStore storage
 		d.siteHandler.Routes(r, custommw.RequireProjectRole(domain.OrgRoleDeveloper, store, sqlStore))
 		d.siteBuilds.handler.Routes(r, custommw.RequireProjectRole(domain.OrgRoleDeveloper, store, sqlStore))
 		// Previews (EXC-660) ship dark behind sitepreviews.
-		d.siteBuilds.handler.PreviewRoutes(r.With(features.Require(d.features, features.SitePreviews)),
+		d.siteBuilds.handler.PreviewRoutes(r,
 			custommw.RequireProjectRole(domain.OrgRoleDeveloper, store, sqlStore), custommw.RequireProjectRole(domain.OrgRoleAdmin, store, sqlStore))
 	})
 	// The git host's webhook and sign-in callback (EXC-354): a signature or a single-use state is the credential.
@@ -275,13 +273,13 @@ func mountProjectScopedRoutes(r *chi.Mux, cfg config.AppConfig, sqlStore storage
 		// One user's details, metadata and deletion (EXC-662); the flag goes
 		// first so that while it is off these answer as never mounted.
 		r.Group(func(r chi.Router) {
-			r.Use(features.Require(d.features, features.AuthUser))
+
 			endUserAdmin(r)
 			d.endUsersHandler.AccountRoutes(r)
 		})
 		// An end user's MFA reset (EXC-662), unmounted while authmfa is off.
 		r.Group(func(r chi.Router) {
-			r.Use(features.Require(d.features, features.AuthMFA))
+
 			endUserAdmin(r)
 			d.endUsersHandler.FactorRoutes(r)
 		})
@@ -313,12 +311,13 @@ func mountProjectScopedRoutes(r *chi.Mux, cfg config.AppConfig, sqlStore storage
 		}
 		r.With(endpointWrites...).Get("/", d.provHandler.GetDBEndpoint)
 		r.With(endpointWrites...).Put("/", d.provHandler.PutDBEndpoint)
-		// Who may reach the public port (EXC-665); unmounted while dballowlist is off.
-		r.With(append([]func(http.Handler) http.Handler{features.Require(d.features, features.DBAllowList)}, endpointWrites...)...).
+		// Who may reach the public port (EXC-665).
+		r.With(endpointWrites...).
 			Route("/allowed-sources", d.allowListRoutes())
-		// Blocked addresses (EXC-923); unmounted while dbguard is off.
-		r.With(append([]func(http.Handler) http.Handler{features.Require(d.features, features.DBGuard)}, endpointWrites...)...).
-			Route("/bans", d.bansRoutes())
+		// Blocked addresses (EXC-923); unmounted where the datapath cannot render them.
+		if d.bansOffered {
+			r.With(endpointWrites...).Route("/bans", d.bansRoutes())
+		}
 	})
 	// Auth settings (EXC-367): requireEmailVerification + siteUrl feed the
 	// auth service's signup/redirect behavior, so reads and writes carry the
@@ -330,8 +329,8 @@ func mountProjectScopedRoutes(r *chi.Mux, cfg config.AppConfig, sqlStore storage
 			r.Use(projectAccess(store, sqlStore, d)...)
 			r.Use(custommw.RequireProjectRole(domain.OrgRoleDeveloper, store, sqlStore))
 			// With end-user sign-in on, these settings decide where sign-in codes go (EXC-662).
-			r.Use(features.WhenAnyOn(d.features, []features.Feature{features.AuthOAuth, features.AuthOTP, features.AuthGuest},
-				custommw.RequireProjectRoleForWrites(domain.OrgRoleAdmin, store, sqlStore)))
+			r.Use(
+				custommw.RequireProjectRoleForWrites(domain.OrgRoleAdmin, store, sqlStore))
 			r.Use(d.activity)
 			r.Get("/", d.provHandler.GetAuthSettings)
 			r.Put("/", d.provHandler.PutAuthSettings)
@@ -339,7 +338,7 @@ func mountProjectScopedRoutes(r *chi.Mux, cfg config.AppConfig, sqlStore storage
 		// The guest Turnstile secret (EXC-662): Admin-only, written to the vault;
 		// the flag goes first so that while it is off these answer as never mounted.
 		r.Group(func(r chi.Router) {
-			r.Use(features.Require(d.features, features.AuthGuest))
+
 			r.Use(custommw.TenantContext)
 			r.Use(auth.RequireAuth)
 			r.Use(projectAccess(store, sqlStore, d)...)
@@ -351,7 +350,7 @@ func mountProjectScopedRoutes(r *chi.Mux, cfg config.AppConfig, sqlStore storage
 		// The end-user MFA switch (EXC-662): Admin-only, as the switch decides
 		// whether enrolled factors are asked for at all.
 		r.Group(func(r chi.Router) {
-			r.Use(features.Require(d.features, features.AuthMFA))
+
 			r.Use(custommw.TenantContext)
 			r.Use(auth.RequireAuth)
 			r.Use(projectAccess(store, sqlStore, d)...)
@@ -406,7 +405,7 @@ func mountProjectScopedRoutes(r *chi.Mux, cfg config.AppConfig, sqlStore storage
 			if d.s3KeysHandler != nil {
 				// An S3 key is a credential: minting or revoking one is Admin
 				// work, as it is for every other project credential.
-				r.With(features.Require(d.features, features.S3),
+				r.With(
 					handler.RequireAccessKeyCreator()).Group(d.s3KeysHandler.Routes)
 			}
 		})

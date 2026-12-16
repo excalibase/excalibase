@@ -7,7 +7,7 @@ import { StatusBadge } from '../components/shared/StatusBadge';
 import { Button } from '../components/Button';
 import { RestoreForm } from '../components/backups/RestoreForm';
 import { CopyDatabaseForm } from '../components/backups/CopyDatabaseForm';
-import { useFeatureEnabled, useStudioV2 } from '../hooks/useDeploymentMode';
+import { useStudioV2 } from '../hooks/useDeploymentMode';
 import { Archive, Copy, RefreshCw, RotateCcw, type LucideIcon } from 'lucide-react';
 import { serverErrorMessage } from '../utils/serverError';
 import { formatBytes } from '../utils/formatBytes';
@@ -68,15 +68,13 @@ export function BackupsPage() {
   const paused = instance?.status === 'PAUSED';
   const { backups, newestCompleted, isPauseBackup } = backupView(backupData?.backups, paused, instance?.pauseBackupId);
   const triggerBackup = useTriggerBackup();
-  // Copying into a new project ships dark (EXC-667).
-  const { enabled: copyOn } = useFeatureEnabled('dbcopy');
   const { enabled: v2 } = useStudioV2();
   const tabs: { key: Tab; label: string; icon: LucideIcon }[] = [
     { key: 'backups', label: 'Backup History', icon: Archive },
     { key: 'restore', label: mysql ? 'Restore' : 'Restore / PITR', icon: RotateCcw },
-    ...(copyOn ? [{ key: 'copy' as const, label: 'Copy', icon: Copy }] : []),
+    { key: 'copy' as const, label: 'Copy', icon: Copy },
   ];
-  // A tab whose feature went off falls back to the history.
+  // An unknown tab falls back to the history.
   const active: Tab = tabs.some((t) => t.key === tab) ? tab : 'backups';
   const [toast, setToast] = useState<{ msg: string; ok: boolean } | null>(null);
 

@@ -20,7 +20,7 @@ func policyStanding(flags features.Flags, checker policyctx.Checker, orgs *fakes
 	users.users[policyOnlyUser] = &domain.User{ID: policyOnlyUser, Role: "user", Active: true}
 	instances := fakestore.NewInstances()
 	instances.Create(&domain.DatabaseInstance{ProjectID: gateProject, OrgID: testOrg})
-	return DeployTokenStanding{Users: users, Instances: instances, Orgs: orgs, Policies: checker, Flags: flags}
+	return DeployTokenStanding{Users: users, Instances: instances, Orgs: orgs, Policies: checker}
 }
 
 // A build runs with no request: with the flag on, the connector is judged by the policies, so a
@@ -29,7 +29,7 @@ func TestDeployTokenStanding_PoliciesDecideWithNoRequest(t *testing.T) {
 	orgs := fakestore.NewOrgs()
 	orgs.AddMember(testOrg, roleOnlyUser, domain.OrgRoleDeveloper)
 	checker := fakepolicy.Checker{policyOnlyUser: fakepolicy.Allow(authz.SiteDeploy), roleOnlyUser: fakepolicy.Allow(authz.AppDeploy)}
-	standing := policyStanding(features.NewStatic(features.IAMEnforce), checker, orgs)
+	standing := policyStanding(features.NewStatic(), checker, orgs)
 
 	policyOnly, err := standing.Standing(context.Background(), policyOnlyUser, gateProject)
 	if err != nil || !policyOnly.CanDeploy {
@@ -46,7 +46,7 @@ func TestDeployTokenStanding_PoliciesDecideWithNoRequest(t *testing.T) {
 
 // A person with no attachment at all lost the membership for good; that is not a hold.
 func TestDeployTokenStanding_NoAttachmentIsNotHeld(t *testing.T) {
-	standing := policyStanding(features.NewStatic(features.IAMEnforce), fakepolicy.Checker{}, fakestore.NewOrgs())
+	standing := policyStanding(features.NewStatic(), fakepolicy.Checker{}, fakestore.NewOrgs())
 	got, err := standing.Standing(context.Background(), policyOnlyUser, gateProject)
 	if err != nil || got.CanDeploy || got.Held {
 		t.Fatalf("got %+v, %v; want a lost membership", got, err)
@@ -55,7 +55,7 @@ func TestDeployTokenStanding_NoAttachmentIsNotHeld(t *testing.T) {
 
 // An unreadable policy is an error, never a yes or a no.
 func TestDeployTokenStanding_UnreadablePolicyIsAnError(t *testing.T) {
-	standing := policyStanding(features.NewStatic(features.IAMEnforce), fakepolicy.Checker{policyOnlyUser: fakepolicy.Unreadable(), gateCreator: fakepolicy.Unreadable()}, fakestore.NewOrgs())
+	standing := policyStanding(features.NewStatic(), fakepolicy.Checker{policyOnlyUser: fakepolicy.Unreadable(), gateCreator: fakepolicy.Unreadable()}, fakestore.NewOrgs())
 	if _, err := standing.Standing(context.Background(), policyOnlyUser, gateProject); err == nil {
 		t.Fatal("an unreadable policy answered a standing")
 	}
@@ -69,21 +69,10 @@ func TestDeployTokenStanding_UnreadablePolicyIsAnError(t *testing.T) {
 func TestDeployTokenStanding_FlagOnWithoutGateIsAnError(t *testing.T) {
 	orgs := fakestore.NewOrgs()
 	orgs.AddMember(testOrg, roleOnlyUser, domain.OrgRoleOwner)
-	standing := policyStanding(features.NewStatic(features.IAMEnforce), nil, orgs)
+	standing := policyStanding(features.NewStatic(), nil, orgs)
 	_, err := standing.Standing(context.Background(), roleOnlyUser, gateProject)
 	if err == nil || !errors.Is(err, policyctx.ErrUnreadable) {
 		t.Fatalf("got %v, want the policies unreadable", err)
-	}
-}
-
-// With the flag off the role still decides, and no hold is ever reported.
-func TestDeployTokenStanding_FlagOffKeepsTheRole(t *testing.T) {
-	orgs := fakestore.NewOrgs()
-	orgs.AddMember(testOrg, roleOnlyUser, domain.OrgRoleViewer)
-	standing := policyStanding(features.NewStatic(), fakepolicy.Checker{roleOnlyUser: fakepolicy.Allow(authz.SiteDeploy)}, orgs)
-	got, err := standing.Standing(context.Background(), roleOnlyUser, gateProject)
-	if err != nil || got.CanDeploy || got.Held {
-		t.Fatalf("got %+v, %v; want the viewer role to refuse, no hold", got, err)
 	}
 }
 

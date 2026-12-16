@@ -25,7 +25,7 @@ func dbIPv6Config(cfg config.AppConfig, store any) (service.DBIPv6Config, bool, 
 		return service.DBIPv6Config{}, false, err
 	}
 	ipv6Config := service.DBIPv6Config{
-		Store: addresses, Range: ipv6Range, MetalLBPool: cfg.DBIPv6.MetalLBPool, Flags: cfg.Features(),
+		Store: addresses, Range: ipv6Range, MetalLBPool: cfg.DBIPv6.MetalLBPool,
 	}
 	if dual, ok := records.(service.DBIPv6Records); ok {
 		ipv6Config.DNS = dual
@@ -33,9 +33,12 @@ func dbIPv6Config(cfg config.AppConfig, store any) (service.DBIPv6Config, bool, 
 	return ipv6Config, true, nil
 }
 
-// wireDBIPv6 lets the dbipv6 flag give public databases their own IPv6
-// address; with the flag off every Service renders as before.
+// wireDBIPv6 gives public databases their own IPv6 address where its settings are given; without
+// them every Service renders as before.
 func wireDBIPv6(cfg config.AppConfig, sqlStore storage.PlatformStore, endpoints *service.DBEndpointService) {
+	if !cfg.DBIPv6Offered() {
+		return
+	}
 	ipv6Config, ok, err := dbIPv6Config(cfg, sqlStore)
 	if err != nil {
 		log.Fatalf("database IPv6: %v", err)

@@ -53,10 +53,10 @@ function countBadge(count: number | undefined, alarming: boolean): AdminTab['bad
 // The tabs an admin sees. Only a platform admin reads the console's own
 // lists (people's addresses), so an operator sees projects and the platform
 // cards. The analytics tabs sit between the lists and the platform cards and
-// exist only for a platform admin while FEATURE_ADMINANALYTICS is on. The
+// exist only for a platform admin. The
 // audit log tab is part of Studio v2 and shows only with that flag.
-export function adminTabs(canMutate: boolean, analytics = false, badges: AnalyticsBadges = {}, auditLog = false, credits = false, network = false): AdminTab[] {
-  const analyticsTabs: AdminTab[] = canMutate && analytics
+export function adminTabs(canMutate: boolean, badges: AnalyticsBadges = {}, auditLog = false, credits = false): AdminTab[] {
+  const analyticsTabs: AdminTab[] = canMutate
     ? [
       { id: ANALYTICS_TABS.users, label: 'Sign-ups', startsGroup: true, badge: countBadge(badges.signups, false) },
       { id: ANALYTICS_TABS.abuse, label: 'Abuse', badge: countBadge(badges.stillActive, true) },
@@ -73,7 +73,7 @@ export function adminTabs(canMutate: boolean, analytics = false, badges: Analyti
     ...(canMutate ? [{ id: SIGN_IN_TAB, label: 'Sign-in providers' }] : []),
     ...(canMutate && auditLog ? [{ id: 'audit', label: 'Audit log' }] : []),
     ...analyticsTabs,
-    ...(canMutate && network ? [{ id: NETWORK_TAB, label: 'Network', startsGroup: true }] : []),
+    ...(canMutate ? [{ id: NETWORK_TAB, label: 'Network', startsGroup: true }] : []),
     ...(canMutate ? [{ id: 'notices', label: 'Notice' }, { id: SIGNING_TAB, label: 'Signing key' }] : []),
   ];
 }
@@ -89,15 +89,13 @@ export function initialTab(tabs: readonly AdminTab[], requested: string | null, 
 // The admin console: one section per tab, each list paged on the server.
 export function AdminConsoleV2({ canMutate, capacity, tiers, signIn }: AdminConsoleV2Props) {
   const [params, setParams] = useSearchParams();
-  const { enabled: flagOn } = useFeatureEnabled('adminanalytics');
-  const analytics = canMutate && flagOn;
+  const analytics = canMutate;
   const signups = useUserAnalytics(analytics).data?.signups;
   const stillActive = useAbuseAnalytics(analytics).data?.refusedStillActive;
   const { enabled: studioV2 } = useStudioV2();
   const { enabled: creditsOn } = useFeatureEnabled('credits');
   const orgsAtZero = useCreditAnalytics(analytics && creditsOn).data?.orgsAtZero;
-  const { enabled: networkOn } = useFeatureEnabled('attackview');
-  const tabs = adminTabs(canMutate, analytics, { signups, stillActive, orgsAtZero }, studioV2, creditsOn, networkOn);
+  const tabs = adminTabs(canMutate, { signups, stillActive, orgsAtZero }, studioV2, creditsOn);
   const active = initialTab(tabs, params.get('tab'), params.get('project'));
   const select = (id: string) => {
     const next = new URLSearchParams(params);

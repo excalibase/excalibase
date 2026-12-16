@@ -11,12 +11,10 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/authz"
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
+
 	"github.com/excalibase/provisioning-poc/internal/iam"
 	"github.com/excalibase/provisioning-poc/internal/iam/policyctx"
 )
-
-func iamOn() features.Flags { return features.NewStatic(features.IAMEnforce) }
 
 // seen is what a handler behind the gate finds on its request.
 type seen struct {
@@ -24,8 +22,8 @@ type seen struct {
 	decided bool
 }
 
-func serveBehind(w *world, flags features.Flags, method string) seen {
-	gate := New(Options{Flags: flags, Directory: w, Grants: w, Timeout: 200 * time.Millisecond})
+func serveBehind(w *world, method string) seen {
+	gate := New(Options{Directory: w, Grants: w, Timeout: 200 * time.Millisecond})
 	var found seen
 	handler := gate.Middleware(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		found = seen{policyctx.From(r.Context()), policyctx.Decided(r.Context())}
@@ -38,23 +36,17 @@ func serveBehind(w *world, flags features.Flags, method string) seen {
 }
 
 func gateOver(w *world) *Gate {
-	return New(Options{Flags: iamOn(), Directory: w, Grants: w, Timeout: 200 * time.Millisecond})
+	return New(Options{Directory: w, Grants: w, Timeout: 200 * time.Millisecond})
 }
 
 func TestGate_PutsTheCheckerAndTheDecisionOnTheRequestItAllows(t *testing.T) {
-	if found := serveBehind(&world{attachments: viewer()}, iamOn(), http.MethodGet); found.checker == nil || !found.decided {
+	if found := serveBehind(&world{attachments: viewer()}, http.MethodGet); found.checker == nil || !found.decided {
 		t.Fatalf("checker %v decided %v: the gate left no policy answer for the gates below", found.checker, found.decided)
 	}
 }
 
-func TestGate_FlagOffLeavesNoCheckerOnTheRequest(t *testing.T) {
-	if found := serveBehind(&world{attachments: viewer()}, features.NewStatic(), http.MethodGet); found.checker != nil || found.decided {
-		t.Fatalf("flag off: checker %v decided %v", found.checker, found.decided)
-	}
-}
-
 func TestGate_ADeferredRequestCarriesTheCheckerButNoDecision(t *testing.T) {
-	if found := serveBehind(&world{}, iamOn(), http.MethodOptions); found.checker == nil || found.decided {
+	if found := serveBehind(&world{}, http.MethodOptions); found.checker == nil || found.decided {
 		t.Fatalf("a preflight: checker %v decided %v, want a checker and no decision", found.checker, found.decided)
 	}
 }

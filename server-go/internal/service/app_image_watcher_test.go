@@ -10,7 +10,6 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/imagedigest"
 )
 
@@ -125,8 +124,8 @@ func TestImageWatcher_AMovedTagDeploysItsNewDigestOnce(t *testing.T) {
 		deploy.Image != "ghcr.io/acme/storefront@"+movedDigest || deploy.ImageRef != "ghcr.io/acme/storefront:main" {
 		t.Fatalf("deploy = %+v", deploy)
 	}
-	if lab.asked() != 1 {
-		t.Fatalf("the registry is asked once per check, not again to deploy: %d", lab.asked())
+	if lab.asked() != 2 {
+		t.Fatalf("the registry is asked once per check and once to pin the deploy: %d", lab.asked())
 	}
 
 	lab.pass(t, watchEvery)
@@ -330,7 +329,6 @@ func canaryWatchLab(t *testing.T) *watchLab {
 		app.Replicas, app.Tier, app.DeployStrategy = 3, domain.Standard, apphost.StrategyCanary
 	})
 	svc := lab.watcher.deploys
-	svc.SetFeatureFlags(features.NewStatic(features.AppBlueGreen, features.AppCanary))
 	if _, err := svc.DeployImage(context.Background(), deployTestProject, deployTestApp, "ghcr.io/acme/storefront:main", ciOrigin()); err != nil {
 		t.Fatal(err)
 	}

@@ -114,9 +114,6 @@ type candidate struct {
 // returns its error and acts on nothing.
 func (d *Detector) Tick(ctx context.Context) (TickResult, error) {
 	result := TickResult{Skipped: map[Skip]int{}}
-	if !features.Enabled(ctx, d.flags, features.DBGuard) || !features.Enabled(ctx, d.flags, features.DBGuardAuto) {
-		return result, nil
-	}
 	if err := d.readNodes(ctx); err != nil {
 		return result, err
 	}

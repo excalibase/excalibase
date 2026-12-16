@@ -13,7 +13,7 @@ func projectInfo(t *testing.T) map[string]any { return projectInfoWith(t) }
 func projectInfoWith(t *testing.T, on ...features.Feature) map[string]any {
 	t.Helper()
 	settings := testSettings
-	settings.Features = features.NewStatic(on...)
+	settings.Offered = func(string) bool { return true }
 	routes := newFakeRoutes()
 	routes.on(http.MethodGet, projectsA+"/info/", 200, `{"projectId":"proj-a","projectName":"A","corsAllowedOrigins":[]}`)
 	routes.on(http.MethodGet, schemaA+"/tables", 200, `[]`)
@@ -83,48 +83,8 @@ func mustContain(t *testing.T, label, text string, wants ...string) {
 	}
 }
 
-// With every sign-in flag off the guide is the password and key guide only.
-func TestAuthGuideLeavesOutMethodsWhoseFlagIsOff(t *testing.T) {
-	auth := guide(t, projectInfo(t), "endUserAuth")
-	for _, key := range []string{"oauth", "emailCode", "guest", "account"} {
-		if _, ok := auth[key]; ok {
-			t.Errorf("%s is in the guide while its flag is off", key)
-		}
-	}
-	idType, _ := auth["userIdType"].(string)
-	if strings.Contains(idType, "is_guest") {
-		t.Errorf("userIdType speaks of guests while authguest is off: %s", idType)
-	}
-}
-
-func TestAuthGuideDescribesProviderSignInWhileAuthOAuthIsOn(t *testing.T) {
-	out := projectInfoWith(t, features.AuthOAuth)
-	auth := guide(t, out, "endUserAuth")
-	urls, _ := out["endpoints"].(map[string]any)
-	text, _ := auth["oauth"].(string)
-	mustContain(t, "oauth", text, "GET "+urls["auth"].(string)+"/authorize", "provider=google", "github", "redirect_to", "code_challenge", "S256",
-		`"grant_type":"pkce"`, `"auth_code"`, `"code_verifier"`, "method_not_enabled", "get_auth_settings")
-	for _, key := range []string{"emailCode", "guest", "account"} {
-		if _, ok := auth[key]; ok {
-			t.Errorf("%s is in the guide while only authoauth is on", key)
-		}
-	}
-}
-
-func TestAuthGuideDescribesEmailLinkAndCodeWhileAuthOTPIsOn(t *testing.T) {
-	out := projectInfoWith(t, features.AuthOTP)
-	auth := guide(t, out, "endUserAuth")
-	urls, _ := out["endpoints"].(map[string]any)
-	text, _ := auth["emailCode"].(string)
-	mustContain(t, "emailCode", text, "POST "+urls["auth"].(string)+"/otp", `"type":"magiclink"`, `"type":"email"`, "create_user", "code_challenge",
-		"POST "+urls["auth"].(string)+"/verify", "token_hash", `"token"`, "code_verifier", "method_not_enabled")
-	if _, ok := auth["oauth"]; ok {
-		t.Error("oauth is in the guide while authoauth is off")
-	}
-}
-
 func TestAuthGuideDescribesGuestSignInAndTheStableSubjectWhileAuthGuestIsOn(t *testing.T) {
-	out := projectInfoWith(t, features.AuthGuest)
+	out := projectInfoWith(t)
 	auth := guide(t, out, "endUserAuth")
 	permissions := guide(t, out, "permissions")
 	urls, _ := out["endpoints"].(map[string]any)
@@ -146,29 +106,9 @@ func TestAuthGuideDescribesGuestSignInAndTheStableSubjectWhileAuthGuestIsOn(t *t
 }
 
 func TestAuthGuideDescribesAccountSelfServiceWhileAuthUserIsOn(t *testing.T) {
-	out := projectInfoWith(t, features.AuthUser)
+	out := projectInfoWith(t)
 	auth := guide(t, out, "endUserAuth")
 	urls, _ := out["endpoints"].(map[string]any)
 	text, _ := auth["account"].(string)
 	mustContain(t, "account", text, "GET "+urls["auth"].(string)+"/user", "PATCH", "scope=global", "scope=others")
-}
-
-// sessionVariables read the same with guests off: the email claim, never sub.
-func TestSessionVariablesNameTheEmailClaimWithGuestsOff(t *testing.T) {
-	variables, _ := guide(t, projectInfo(t), "permissions")["sessionVariables"].(string)
-	mustContain(t, "sessionVariables", variables, "X-Excalibase-Email", "email claim", "falls back to the sub")
-	if strings.Contains(variables, "Is-Guest") {
-		t.Errorf("Is-Guest named while authguest is off: %s", variables)
-	}
-}
-
-// EXC-879: the sub is the account id with guests off too; the address is the email claim.
-func TestUserIDTypeNamesTheAccountIDAsSubWithGuestsOff(t *testing.T) {
-	idType, _ := guide(t, projectInfo(t), "endUserAuth")["userIdType"].(string)
-	mustContain(t, "userIdType", idType, "sub is the account id", "email claim", "X-Excalibase-User-Id is the account id", "test_auth_flow")
-	for _, stale := range []string{"sub is the user's email", "falls back to the sub", "missing_session_variable"} {
-		if strings.Contains(idType, stale) {
-			t.Errorf("userIdType still says %q: %s", stale, idType)
-		}
-	}
 }

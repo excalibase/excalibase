@@ -35,29 +35,6 @@ func assertNoSignInKeys(t *testing.T, body []byte, keys ...string) {
 	}
 }
 
-func TestAuthSettings_FlagOffKeepsTodaysShape(t *testing.T) {
-	f := setupOAuthHandler(t, false)
-	f.signIn.signIn[testOAuthProject] = domain.ProjectAuthSignIn{RedirectURLs: []string{"https://a.example.com/cb"}, AllowNewUsers: false}
-	w := doJSON(f.router, http.MethodGet, testOAuthSettings, nil)
-	if w.Code != http.StatusOK {
-		t.Fatalf("GET: %d", w.Code)
-	}
-	assertNoSignInKeys(t, w.Body.Bytes(), "redirectUrls")
-
-	w = doJSON(f.router, http.MethodPut, testOAuthSettings, map[string]any{
-		"siteUrl": "https://app.example.com", "redirectUrls": []string{}, "allowNewUsers": false})
-	if w.Code != http.StatusOK {
-		t.Fatalf("PUT: %d %s", w.Code, w.Body.String())
-	}
-	assertNoSignInKeys(t, w.Body.Bytes(), "redirectUrls")
-	if got := f.signIn.signIn[testOAuthProject]; got.AllowNewUsers || len(got.RedirectURLs) != 1 {
-		t.Fatalf("the flag-off PUT wrote more than the new-user switch: %+v", got)
-	}
-	if f.settings.settings[testOAuthProject].SiteURL != "https://app.example.com" {
-		t.Fatal("the flag-off PUT did not store the site URL")
-	}
-}
-
 func TestAuthSettings_FlagOnReportsTheDefaults(t *testing.T) {
 	f := setupOAuthHandler(t, true)
 	w := doJSON(f.router, http.MethodGet, testOAuthSettings, nil)
@@ -141,16 +118,6 @@ func TestAuthSettings_FlagOnPolicyStoreFailures(t *testing.T) {
 	if w := doJSON(f.router, http.MethodPut, testOAuthSettings, map[string]any{"siteUrl": ""}); w.Code != http.StatusInternalServerError {
 		t.Fatalf("PUT: %d", w.Code)
 	}
-}
-
-func TestInfo_FlagOffCarriesNoOAuthKeys(t *testing.T) {
-	f := setupOAuthHandler(t, false)
-	f.providers.rows[testOAuthProject+"/github"] = domain.ProjectAuthProvider{Provider: "github", Enabled: true, ClientID: "gh", ClientSecretSet: true}
-	w := doJSON(f.router, http.MethodGet, testOAuthInfo, nil)
-	if w.Code != http.StatusOK {
-		t.Fatalf("info: %d %s", w.Code, w.Body.String())
-	}
-	assertNoSignInKeys(t, w.Body.Bytes(), "redirectUrls", "oauthProviders")
 }
 
 func TestInfo_FlagOnDefaultsWithoutRows(t *testing.T) {

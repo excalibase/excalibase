@@ -39,6 +39,8 @@ async function mockWorld(page: Page) {
   await at('**/api/orgs', ORGS);
   await mockOrgAccess(page);
   await at('**/api/provision', [PROJECT]);
+  await at('**/api/projects', []);
+  await at('**/api/projects/p1/db-read-address', { projectId: 'p1', replicas: 0, canChange: true });
   await at('**/api/provision/p1', PROJECT);
   await at('**/api/tiers', [{ tier: 'FREE', cpu: '1', memory: '2Gi', storageSize: '10Gi' }]);
   await at('**/api/projects/p1/apps/', [APP]);

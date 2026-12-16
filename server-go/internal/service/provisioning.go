@@ -1842,9 +1842,7 @@ func withoutPasswords(creds *domain.CredentialsResponse) *domain.CredentialsResp
 // readerPassword is the filed SELECT-only login's password, or "" while its
 // feature is off or the project has none (EXC-675).
 func (s *ProvisioningService) readerPassword(ctx context.Context, projectID string) (string, error) {
-	if !features.Enabled(ctx, s.flags, features.DBReadRole) {
-		return "", nil
-	}
+
 	filed, err := s.HasReaderLogin(projectID)
 	if err != nil || !filed {
 		return "", err

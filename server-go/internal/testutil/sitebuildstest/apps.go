@@ -13,7 +13,6 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/apppreviews"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/sitebuilds"
 	"github.com/excalibase/provisioning-poc/internal/storage/postgres"
 )
@@ -21,17 +20,6 @@ import (
 // FreeAppLimits sizes app builds as the Free plan's defaults do.
 var FreeAppLimits = sitebuilds.AppLimits{Limits: sitebuilds.Limits{CPUMillis: 2000, Memory: "4Gi", Disk: "10Gi", TimeoutSeconds: 900,
 	ProjectConcurrency: 1}, MaxImageBytes: 2 << 30, MaxBuildsPerHour: 30}
-
-func appFlags(on, previews bool) features.Flags {
-	var enabled []features.Feature
-	if on {
-		enabled = append(enabled, features.AppGitBuilds)
-	}
-	if previews {
-		enabled = append(enabled, features.AppPreviews)
-	}
-	return features.NewStatic(enabled...)
-}
 
 // previewLimits caps every project's app previews at one number.
 type previewLimits struct{ perProject int }

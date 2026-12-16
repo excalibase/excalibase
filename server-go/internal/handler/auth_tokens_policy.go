@@ -7,7 +7,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
+
 	"github.com/excalibase/provisioning-poc/internal/iam"
 	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
 	"github.com/excalibase/provisioning-poc/internal/storage"
@@ -37,8 +37,8 @@ func wantedKeyPolicy(caller *domain.AccessToken, named string) string {
 
 // keyPoliciesOn is whether a key policy would be honoured: it is an access key, and the policies decide requests.
 func (h *AuthHandler) keyPoliciesOn(ctx context.Context) bool {
-	return h.keyPolicies != nil && h.accessKeyStore() != nil &&
-		features.Enabled(ctx, h.accessKeyFlags, features.AccessKeys) && features.Enabled(ctx, h.accessKeyFlags, features.IAMEnforce)
+	return h.keyPolicies != nil && h.accessKeyStore() != nil
+
 }
 
 // resolveSubjectAndPolicy applies the service-principal rules, then the key policy rules.

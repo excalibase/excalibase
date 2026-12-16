@@ -6,7 +6,7 @@ import { siteEnvQuery } from '../api/siteServer';
 import { useSites, type Site } from '../api/sites';
 import { VariableRow } from '../components/variables/VariableRow';
 import { panelSearch } from '../components/services/v2/panelState';
-import { useAppHostingEnabled, useFeatureEnabled, useSitesEnabled } from '../hooks/useDeploymentMode';
+import { useAppHostingEnabled, useSitesEnabled } from '../hooks/useDeploymentMode';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { useProjectRole } from '../hooks/useProjectRole';
 import { PAGE_CONTAINER_CLASS, PAGE_TITLE_CLASS } from '../components/ui/v2/pageStyles';
@@ -82,8 +82,7 @@ export function ProjectVariablesPage() {
   const role = useProjectRole(projectId);
   const { canDevelop } = role;
   const { enabled: sitesOffered } = useSitesEnabled();
-  const { enabled: serverSitesOn } = useFeatureEnabled('sitesserver');
-  const sitesWanted = sitesOffered && serverSitesOn;
+  const sitesWanted = sitesOffered;
   const sitesState = useSiteServices(projectId, sitesWanted && canDevelop);
   // Site variables wait on the caller's role, so its lookup counts as loading and its failure as an error.
   const roleFailed = sitesWanted && role.failed;

@@ -6,7 +6,7 @@ import { listMyOrgs, type Org } from '../../api/orgs';
 import { useTiers } from '../../api/tiers';
 import { usePostgresCatalog, findMajor, type PostgresMajor } from '../../api/postgresCatalog';
 import { useMySQLCatalog } from '../../api/mysqlCatalog';
-import { useFeatureEnabled, useMySQLOffered, useServerlessOffered, useSingleHost } from '../../hooks/useDeploymentMode';
+import { useMySQLOffered, useServerlessOffered, useSingleHost } from '../../hooks/useDeploymentMode';
 import { passwordProblem } from '../../utils/databasePassword';
 import { validateFields, type Engine } from './provisionModel';
 
@@ -39,10 +39,6 @@ export function useProvisionForm({ preferredOrgId, landing }: Options = {}) {
   const [mysqlVersion, setMysqlVersion] = useState('');
   const mysqlOffered = useMySQLOffered();
   const mysqlCatalog = useMySQLCatalog(mysqlOffered);
-  // The plan budget charges every copy in full, so it makes copies the database's own choice too (EXC-901).
-  const { enabled: haOn } = useFeatureEnabled('dbha');
-  const { enabled: budgetOn } = useFeatureEnabled('planbudget');
-  const copiesOn = haOn || budgetOn;
   const serverlessOn = useServerlessOffered();
   const singleHost = useSingleHost();
   const [copies, setCopies] = useState(1);
@@ -90,7 +86,7 @@ export function useProvisionForm({ preferredOrgId, landing }: Options = {}) {
   const planConfig = tierConfigs?.find((tc) => tc.tier === selectedOrg?.tier);
 
   // One copy is the default and is not sent; more are an explicit choice the plan allows (EXC-952).
-  const copiesOffered = copiesOn && !singleHost && !withoutDatabase ? (planConfig?.maxCopies ?? 1) : 1;
+  const copiesOffered = !singleHost && !withoutDatabase ? (planConfig?.maxCopies ?? 1) : 1;
   const chosenCopies = copies > 1 && copies <= copiesOffered ? { copies } : {};
   // Serverless is for a one-copy PostgreSQL database on Kubernetes, where the platform runs the warm pool.
   const serverlessOffered = serverlessOn && !singleHost && engine === 'POSTGRESQL' && !documentDb && !('copies' in chosenCopies);
@@ -164,7 +160,7 @@ export function useProvisionForm({ preferredOrgId, landing }: Options = {}) {
     engine, chooseEngine, isMySQL, isDocumentDbEngine, withoutDatabase,
     postgresVersion, chooseVersion, documentDb, setDocumentDb, mysqlVersion, setMysqlVersion,
     mysqlOffered, mysqlCatalog, catalog, documentDbClosed,
-    copiesOn, copies, setCopies, copiesOffered, singleHost,
+    copies, setCopies, copiesOffered, singleHost,
     serverlessOffered, serverless, setServerlessChoice,
     password, setPassword, passwordError, fieldErrors,
     issued, finishIssued, handleSubmit,

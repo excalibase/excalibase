@@ -47,13 +47,3 @@ func TestASingleHostRunsTheDocumentWatcherItIsGiven(t *testing.T) {
 		t.Fatalf("got %+v err %v", got, err)
 	}
 }
-
-func TestTheProvisionersFollowTheDocumentDBRealtimeFeature(t *testing.T) {
-	if documentDBRealtimeOn(config.AppConfig{}) {
-		t.Fatal("realtime on DocumentDB is on without its feature")
-	}
-	t.Setenv("FEATURE_DOCUMENTDB_REALTIME", "true")
-	if !documentDBRealtimeOn(config.Load()) {
-		t.Fatal("the feature does not turn it on")
-	}
-}

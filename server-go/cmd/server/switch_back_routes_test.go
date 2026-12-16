@@ -17,17 +17,8 @@ func switchBackPlatform(t *testing.T, flags features.Flags) (http.Handler, calle
 	return router, who
 }
 
-// EXC-918: the switch back is mounted only while blue-green is on, and then needs a Developer on the project.
-func TestSwitchBackRoute_IsUnmountedWhileBlueGreenIsOff(t *testing.T) {
-	router, who := switchBackPlatform(t, features.NewStatic())
-	code, body := suspendedRequest(router, http.MethodPost, switchBackRoute, who[callerDeveloper])
-	if code != http.StatusNotFound {
-		t.Fatalf("flag off: %d %s, want 404", code, body)
-	}
-}
-
 func TestSwitchBackRoute_WhenOnAnswersOnlyADeveloperOfTheProject(t *testing.T) {
-	router, who := switchBackPlatform(t, features.NewStatic(features.AppBlueGreen))
+	router, who := switchBackPlatform(t, features.NewStatic())
 	for name, token := range map[string]string{
 		callerAnonymous:      "",
 		callerReadOnly:       who[callerReadOnly],

@@ -557,8 +557,8 @@ func TestRotateCredentialsNeverPutsThePasswordInAnExecArgument(t *testing.T) {
 		t.Fatalf("RotateCredentials: %v", err)
 	}
 
-	if len(h.kube.ExecStdin) != 3 {
-		t.Fatalf("expected one statement per role on stdin, got %d", len(h.kube.ExecStdin))
+	if got := passwordStatements(h.kube.ExecStdin); got != 3 {
+		t.Fatalf("expected one password statement per role on stdin, got %d", got)
 	}
 	for _, argv := range h.kube.ExecCommands {
 		if strings.Contains(argv, "ALTER ") || strings.Contains(argv, "PASSWORD") {

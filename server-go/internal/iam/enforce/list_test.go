@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/authz"
-	"github.com/excalibase/provisioning-poc/internal/features"
+
 	"github.com/excalibase/provisioning-poc/internal/iam"
 	"github.com/excalibase/provisioning-poc/internal/iam/policyctx"
 )
@@ -71,9 +71,6 @@ func TestList_AnOrgNotReadIsNoAndAFailedReadIsAnError(t *testing.T) {
 func TestProjectAllows_IsThePoliciesAnswerForAPersonWithNoRequest(t *testing.T) {
 	ctx := context.Background()
 	gate := gateOver(&world{attachments: viewer()})
-	if !gate.Enforcing(ctx) {
-		t.Fatal("the gate is not enforcing with the flag on")
-	}
 	if allowed, err := gate.ProjectAllows(ctx, testUser, testContainer, authz.ProjectGet); !allowed || err != nil {
 		t.Errorf("a viewer may get the project: %v %v", allowed, err)
 	}
@@ -96,12 +93,6 @@ func TestProjectAllows_AnUnreadableStoreIsAnErrorNeverANo(t *testing.T) {
 				t.Errorf("%v %v, want ErrUnreadable", allowed, err)
 			}
 		})
-	}
-}
-
-func TestEnforcingIsFalseWithTheFlagOff(t *testing.T) {
-	if New(Options{Flags: features.NewStatic()}).Enforcing(context.Background()) {
-		t.Error("enforcing with the flag off")
 	}
 }
 

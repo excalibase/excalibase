@@ -176,7 +176,7 @@ func TestInternalEmailSend_SignInTemplatesAccepted(t *testing.T) {
 	for template := range signInMailBodies {
 		sender := &recordingEmailSender{}
 		source := signInMailOn()
-		w := postSignInMail(newSignInMailRouter(sender, features.NewStatic(features.AuthOTP), source), template)
+		w := postSignInMail(newSignInMailRouter(sender, features.NewStatic(), source), template)
 		if w.Code != http.StatusAccepted {
 			t.Fatalf("%s: want 202, got %d body=%s", template, w.Code, w.Body.String())
 		}
@@ -206,12 +206,11 @@ func TestInternalEmailSend_SignInMailRefusedUnlessTheProjectMayMail(t *testing.T
 		source *fakeSignInMail
 		want   int
 	}{
-		"the flag off":              {features.NewStatic(), signInMailOn(), http.StatusForbidden},
-		"no settings wired":         {features.NewStatic(features.AuthOTP), nil, http.StatusForbidden},
-		"the project's switch off":  {features.NewStatic(features.AuthOTP), off, http.StatusForbidden},
-		"settings unreadable":       {features.NewStatic(features.AuthOTP), &fakeSignInMail{readErr: errors.New("db down")}, http.StatusServiceUnavailable},
-		"the day's budget spent":    {features.NewStatic(features.AuthOTP), spent, http.StatusTooManyRequests},
-		"the budget cannot be read": {features.NewStatic(features.AuthOTP), &fakeSignInMail{project: signInMailOn().project, takeErr: errors.New("db down")}, http.StatusServiceUnavailable},
+		"no settings wired":         {features.NewStatic(), nil, http.StatusForbidden},
+		"the project's switch off":  {features.NewStatic(), off, http.StatusForbidden},
+		"settings unreadable":       {features.NewStatic(), &fakeSignInMail{readErr: errors.New("db down")}, http.StatusServiceUnavailable},
+		"the day's budget spent":    {features.NewStatic(), spent, http.StatusTooManyRequests},
+		"the budget cannot be read": {features.NewStatic(), &fakeSignInMail{project: signInMailOn().project, takeErr: errors.New("db down")}, http.StatusServiceUnavailable},
 	}
 	for name, tc := range cases {
 		for template := range signInMailBodies {

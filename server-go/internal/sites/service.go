@@ -75,9 +75,6 @@ type Options struct {
 	Shared SharedReader
 	// Previews keeps branch and pull request previews (EXC-660); nil means previews are not offered.
 	Previews PreviewStore
-	// PreviewsDark refuses new previews (the flag is off) while the held ones are still removed
-	// with their site, unrouted with their project and swept, so none is left on Cloudflare.
-	PreviewsDark bool
 	// OrgGuard refuses deploys and rollbacks of an organisation whose owner is
 	// abuse-suspended (EXC-843); nil allows all.
 	OrgGuard *orgguard.Guard
@@ -127,8 +124,8 @@ func (s *Service) MaxUploadBytes(ctx context.Context, projectID string) (int64, 
 // serverSitesOn is whether server-rendered sites are offered to this request:
 // the feature is on, their code has a store, and their egress is filtered.
 func (s *Service) serverSitesOn(ctx context.Context) bool {
-	return s.options.Code != nil && s.options.OutboundWorker != "" && s.options.Outbound != nil &&
-		features.Enabled(ctx, s.options.Flags, features.SitesServer)
+	return s.options.Code != nil && s.options.OutboundWorker != "" && s.options.Outbound != nil
+
 }
 
 // ServerSitesOn tells callers whether to show server sites at all.

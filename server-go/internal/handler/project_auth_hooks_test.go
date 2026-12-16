@@ -152,7 +152,7 @@ func decodeHooks(t *testing.T, body []byte) hooksBody {
 }
 
 func TestAuthHooks_ListsAllThreeUnsetInOrder(t *testing.T) {
-	f := setupHooksHandler(t, features.AuthHooks)
+	f := setupHooksHandler(t)
 	w := doJSON(f.router, http.MethodGet, testHooks, nil)
 	if w.Code != http.StatusOK {
 		t.Fatalf("GET: %d %s", w.Code, w.Body.String())
@@ -169,7 +169,7 @@ func TestAuthHooks_ListsAllThreeUnsetInOrder(t *testing.T) {
 
 // A hook URL may carry the receiver's token: only an Admin, who may change it, reads it back.
 func TestAuthHooks_OnlyAnAdminReadsTheFullURL(t *testing.T) {
-	f := setupHooksHandler(t, features.AuthHooks)
+	f := setupHooksHandler(t)
 	f.hooks.rows[testOAuthProject+"/custom_access_token"] = domain.ProjectAuthHook{Hook: "custom_access_token", Enabled: true, URL: testHookURL}
 	for _, role := range []string{domain.OrgRoleDeveloper, ""} {
 		*f.role = role
@@ -191,28 +191,13 @@ func TestAuthHooks_OnlyAnAdminReadsTheFullURL(t *testing.T) {
 	}
 }
 
-func TestAuthHooks_AnswerAsUnmountedWhileTheFlagIsOff(t *testing.T) {
-	f := setupHooksHandler(t, features.AuthOAuth, features.AuthOTP, features.AuthGuest, features.AuthUser)
-	for _, call := range []struct{ method, path string }{
-		{http.MethodGet, testHooks}, {http.MethodPut, testHookClaims},
-		{http.MethodPost, testHooksSecret}, {http.MethodDelete, testHooksSecret},
-	} {
-		if w := doJSON(f.router, call.method, call.path, map[string]any{}); w.Code != http.StatusNotFound {
-			t.Errorf("%s %s: %d", call.method, call.path, w.Code)
-		}
-	}
-	if len(f.vault.data) != 0 || len(f.audit.entries) != 0 {
-		t.Fatal("something was written with the flag off")
-	}
-}
-
 func TestAuthHooks_UnavailableWithoutTheStoreOrTheVault(t *testing.T) {
-	f := setupHooksHandler(t, features.AuthHooks)
+	f := setupHooksHandler(t)
 	f.handler.authOAuth.Hooks = nil
 	if w := doJSON(f.router, http.MethodGet, testHooks, nil); w.Code != http.StatusServiceUnavailable {
 		t.Fatalf("no store: %d", w.Code)
 	}
-	f = setupHooksHandler(t, features.AuthHooks)
+	f = setupHooksHandler(t)
 	f.handler.authOAuth.Secrets = nil
 	if w := doJSON(f.router, http.MethodPost, testHooksSecret, nil); w.Code != http.StatusServiceUnavailable {
 		t.Fatalf("no vault: %d", w.Code)
@@ -220,7 +205,7 @@ func TestAuthHooks_UnavailableWithoutTheStoreOrTheVault(t *testing.T) {
 }
 
 func TestAuthHooks_ReadFailureIsAnInternalError(t *testing.T) {
-	f := setupHooksHandler(t, features.AuthHooks)
+	f := setupHooksHandler(t)
 	f.hooks.err = errors.New("connection refused to 10.0.0.3")
 	w := doJSON(f.router, http.MethodGet, testHooks, nil)
 	if w.Code != http.StatusInternalServerError || strings.Contains(w.Body.String(), "10.0.0.3") {
@@ -229,7 +214,7 @@ func TestAuthHooks_ReadFailureIsAnInternalError(t *testing.T) {
 }
 
 func TestAuthHooks_SecretIsShownOnceStoredAndNeverReadBack(t *testing.T) {
-	f := setupHooksHandler(t, features.AuthHooks)
+	f := setupHooksHandler(t)
 	w := doJSON(f.router, http.MethodPost, testHooksSecret, nil)
 	if w.Code != http.StatusOK || w.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("POST: %d %v %s", w.Code, w.Header(), w.Body.String())
@@ -258,7 +243,7 @@ func TestAuthHooks_SecretIsShownOnceStoredAndNeverReadBack(t *testing.T) {
 }
 
 func TestAuthHooks_SecretIsNotMarkedSetWhenTheVaultRefuses(t *testing.T) {
-	f := setupHooksHandler(t, features.AuthHooks)
+	f := setupHooksHandler(t)
 	f.handler.authOAuth.Secrets = failingPutSecrets{f.vault}
 	w := doJSON(f.router, http.MethodPost, testHooksSecret, nil)
 	if w.Code != http.StatusInternalServerError || strings.Contains(w.Body.String(), "sealed") {
@@ -270,7 +255,7 @@ func TestAuthHooks_SecretIsNotMarkedSetWhenTheVaultRefuses(t *testing.T) {
 }
 
 func TestAuthHooks_FirstSecretMarkFailureIsAnInternalError(t *testing.T) {
-	f := setupHooksHandler(t, features.AuthHooks)
+	f := setupHooksHandler(t)
 	f.hooks.markErr = errors.New("db down")
 	if w := doJSON(f.router, http.MethodPost, testHooksSecret, nil); w.Code != http.StatusInternalServerError || strings.Contains(w.Body.String(), "whsec_") {
 		t.Fatalf("POST: %d %s", w.Code, w.Body.String())
@@ -283,7 +268,7 @@ func TestAuthHooks_FirstSecretMarkFailureIsAnInternalError(t *testing.T) {
 // The vault already holds the new secret, so a rotation still answers it:
 // losing it would leave every enabled hook unverifiable.
 func TestAuthHooks_RotationAnswersTheNewSecretWhenOnlyTheMarkFails(t *testing.T) {
-	f := setupHooksHandler(t, features.AuthHooks)
+	f := setupHooksHandler(t)
 	f.hooks.secretSet[testOAuthProject] = true
 	f.vault.data[testHooksSecretAt] = map[string]string{"secret": "whsec_old"}
 	f.hooks.markErr = errors.New("db down")
@@ -298,7 +283,7 @@ func TestAuthHooks_RotationAnswersTheNewSecretWhenOnlyTheMarkFails(t *testing.T)
 }
 
 func TestAuthHooks_RotationFailsBeforeWritingWhenTheStateCannotBeRead(t *testing.T) {
-	f := setupHooksHandler(t, features.AuthHooks)
+	f := setupHooksHandler(t)
 	f.hooks.err = errors.New("db down")
 	if w := doJSON(f.router, http.MethodPost, testHooksSecret, nil); w.Code != http.StatusInternalServerError {
 		t.Fatalf("POST: %d", w.Code)
@@ -311,7 +296,7 @@ func TestAuthHooks_RotationFailsBeforeWritingWhenTheStateCannotBeRead(t *testing
 // Rotating and removing hold the project's secret lock across the vault call,
 // so one never interleaves with the other.
 func TestAuthHooks_SecretChangesHoldTheProjectLock(t *testing.T) {
-	f := setupHooksHandler(t, features.AuthHooks)
+	f := setupHooksHandler(t)
 	doJSON(f.router, http.MethodPost, testHooksSecret, nil)
 	doJSON(f.router, http.MethodDelete, testHooksSecret, nil)
 	if got := strings.Join(f.hooks.events, ","); got != "lock,mark,unlock,lock,clear,unlock" {
@@ -329,7 +314,7 @@ func TestAuthHooks_SecretChangesHoldTheProjectLock(t *testing.T) {
 }
 
 func TestAuthHooks_EnablingNeedsTheSecret(t *testing.T) {
-	f := setupHooksHandler(t, features.AuthHooks)
+	f := setupHooksHandler(t)
 	w := doJSON(f.router, http.MethodPut, testHookClaims, map[string]any{"enabled": true, "url": testHookURL})
 	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "signing secret") {
 		t.Fatalf("PUT: %d %s", w.Code, w.Body.String())
@@ -344,7 +329,7 @@ func TestAuthHooks_EnablingNeedsTheSecret(t *testing.T) {
 }
 
 func TestAuthHooks_ARaceWithTheSecretRemovalIsAConflict(t *testing.T) {
-	f := setupHooksHandler(t, features.AuthHooks)
+	f := setupHooksHandler(t)
 	f.hooks.secretSet[testOAuthProject] = true
 	f.hooks.putErr = domain.ErrAuthHookNeedsSecret
 	if w := doJSON(f.router, http.MethodPut, testHookClaims, map[string]any{"enabled": true, "url": testHookURL}); w.Code != http.StatusConflict {
@@ -357,7 +342,7 @@ func TestAuthHooks_ARaceWithTheSecretRemovalIsAConflict(t *testing.T) {
 }
 
 func TestAuthHooks_PutStoresAuditsTheHostOnlyAndAnswersTheList(t *testing.T) {
-	f := setupHooksHandler(t, features.AuthHooks)
+	f := setupHooksHandler(t)
 	f.hooks.secretSet[testOAuthProject] = true
 	w := doJSON(f.router, http.MethodPut, testHookClaims, map[string]any{"enabled": true, "url": "https://Hooks.Example.com/claims?token=receiver-token"})
 	if w.Code != http.StatusOK {
@@ -385,7 +370,7 @@ func TestAuthHooks_PutStoresAuditsTheHostOnlyAndAnswersTheList(t *testing.T) {
 }
 
 func TestAuthHooks_PutRefusesBadInput(t *testing.T) {
-	f := setupHooksHandler(t, features.AuthHooks)
+	f := setupHooksHandler(t)
 	f.hooks.secretSet[testOAuthProject] = true
 	if w := doJSON(f.router, http.MethodPut, testHooks+"/after_sign_in", map[string]any{"enabled": false, "url": ""}); w.Code != http.StatusNotFound {
 		t.Errorf("unknown hook: %d", w.Code)
@@ -416,7 +401,7 @@ func TestAuthHooks_PutRefusesBadInput(t *testing.T) {
 }
 
 func TestAuthHooks_RemovingTheSecretSwitchesEveryHookOffFirst(t *testing.T) {
-	f := setupHooksHandler(t, features.AuthHooks)
+	f := setupHooksHandler(t)
 	f.hooks.secretSet[testOAuthProject] = true
 	f.vault.data[testHooksSecretAt] = map[string]string{"secret": "whsec_old"}
 	f.hooks.rows[testOAuthProject+"/send_email"] = domain.ProjectAuthHook{Hook: "send_email", Enabled: true, URL: testHookURL}
@@ -437,7 +422,7 @@ func TestAuthHooks_RemovingTheSecretSwitchesEveryHookOffFirst(t *testing.T) {
 }
 
 func TestAuthHooks_SecretStaysWhenTheHooksCannotBeSwitchedOff(t *testing.T) {
-	f := setupHooksHandler(t, features.AuthHooks)
+	f := setupHooksHandler(t)
 	f.vault.data[testHooksSecretAt] = map[string]string{"secret": "whsec_old"}
 	f.hooks.putErr = errors.New("db down")
 	if w := doJSON(f.router, http.MethodDelete, testHooksSecret, nil); w.Code != http.StatusInternalServerError {
@@ -449,7 +434,7 @@ func TestAuthHooks_SecretStaysWhenTheHooksCannotBeSwitchedOff(t *testing.T) {
 }
 
 func TestAuthHooks_VaultDeleteFailureIsAnInternalError(t *testing.T) {
-	f := setupHooksHandler(t, features.AuthHooks)
+	f := setupHooksHandler(t)
 	f.handler.authOAuth.Secrets = failingDeleteSecrets{f.vault}
 	if w := doJSON(f.router, http.MethodDelete, testHooksSecret, nil); w.Code != http.StatusInternalServerError {
 		t.Fatalf("DELETE: %d", w.Code)
@@ -473,7 +458,7 @@ func infoAs(router chi.Router, token *domain.AccessToken) *httptest.ResponseReco
 
 // Hook URLs may carry the receiver's token, so only the service caller gets them.
 func TestAuthHooks_InfoCarriesTheHooksOnlyForTheServiceCaller(t *testing.T) {
-	f := setupHooksHandler(t, features.AuthHooks)
+	f := setupHooksHandler(t)
 	f.hooks.secretSet[testOAuthProject] = true
 	f.hooks.rows[testOAuthProject+"/send_email"] = domain.ProjectAuthHook{Hook: "send_email", Enabled: true, URL: testHookURL}
 	for name, token := range map[string]*domain.AccessToken{
@@ -492,36 +477,8 @@ func TestAuthHooks_InfoCarriesTheHooksOnlyForTheServiceCaller(t *testing.T) {
 	}
 }
 
-func TestAuthHooks_InfoCarriesTheEnabledHooksOnlyWhileTheFlagIsOn(t *testing.T) {
-	off := setupHooksHandler(t, features.AuthOAuth, features.AuthOTP, features.AuthGuest, features.AuthUser)
-	off.hooks.secretSet[testOAuthProject] = true
-	off.hooks.rows[testOAuthProject+"/send_email"] = domain.ProjectAuthHook{Hook: "send_email", Enabled: true, URL: testHookURL}
-	assertNoSignInKeys(t, serviceInfo(off.router).Body.Bytes(), "authHooks")
-
-	on := setupHooksHandler(t, features.AuthHooks)
-	w := serviceInfo(on.router)
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"authHooks":{}`) {
-		t.Fatalf("none enabled: %d %s", w.Code, w.Body.String())
-	}
-
-	on.hooks.secretSet[testOAuthProject] = true
-	on.hooks.rows[testOAuthProject+"/custom_access_token"] = domain.ProjectAuthHook{Hook: "custom_access_token", Enabled: true, URL: testHookURL}
-	on.hooks.rows[testOAuthProject+"/before_user_created"] = domain.ProjectAuthHook{Hook: "before_user_created", URL: "https://signup.example.com"}
-	on.hooks.rows[testOAuthProject+"/send_email"] = domain.ProjectAuthHook{Hook: "send_email", Enabled: true, URL: "https://mail.example.com/send"}
-	hooks, _ := decodeObject(t, serviceInfo(on.router).Body.Bytes())["authHooks"].(map[string]any)
-	if len(hooks) != 2 || hooks["customAccessToken"] != testHookURL || hooks["sendEmail"] != "https://mail.example.com/send" {
-		t.Fatalf("authHooks = %v", hooks)
-	}
-
-	// A hook is never reported without the secret it is signed with.
-	delete(on.hooks.secretSet, testOAuthProject)
-	if w := serviceInfo(on.router); !strings.Contains(w.Body.String(), `"authHooks":{}`) {
-		t.Fatalf("without a secret: %s", w.Body.String())
-	}
-}
-
 func TestAuthHooks_InfoIsUnavailableWhenTheHooksCannotBeRead(t *testing.T) {
-	f := setupHooksHandler(t, features.AuthHooks)
+	f := setupHooksHandler(t)
 	f.hooks.err = errors.New("db down")
 	if w := serviceInfo(f.router); w.Code != http.StatusServiceUnavailable {
 		t.Fatalf("info: %d %s", w.Code, w.Body.String())

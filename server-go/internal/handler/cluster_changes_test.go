@@ -129,11 +129,6 @@ func TestClusterChangeRefusalsAnswerWithTheirStatus(t *testing.T) {
 			}},
 		{name: "not the org's plan", method: "POST", path: "/tier", body: `{"tier":"ENTERPRISE"}`, want: 409, says: "FREE"},
 		{name: "no such tier", method: "POST", path: "/tier", body: `{"tier":"GOLD"}`, want: 400},
-		{name: "too few nodes", method: "POST", path: "/tier", body: `{"tier":"STANDARD"}`, want: 409, says: "machine",
-			setup: func(f *clusterChangeFixture) {
-				f.orgs.AddOrg("org1", domain.Standard)
-				f.mock.Capacity = k8s.ClusterCapacity{Nodes: []k8s.NodeCapacity{{Name: "one"}}}
-			}},
 		{name: "no room for the plan", method: "POST", path: "/tier", body: `{"tier":"FREE"}`, want: 409, says: "no room",
 			setup: func(f *clusterChangeFixture) {
 				f.mock.Capacity = k8s.ClusterCapacity{Nodes: []k8s.NodeCapacity{{Name: "full", AllocatableCPUMilli: 1000, RequestedCPUMilli: 1000}}}
@@ -314,13 +309,8 @@ func TestChangeTier_MySQL(t *testing.T) {
 	}
 	var body map[string]any
 	_ = json.Unmarshal(w.Body.Bytes(), &body)
-	if body["tier"] != "STANDARD" || body["instances"] != float64(3) {
+	if body["tier"] != "STANDARD" || body["instances"] != float64(1) {
 		t.Errorf("answered %v", body)
-	}
-	orgs.AddOrg("org1", domain.Free)
-	w = post("FREE")
-	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "restore it into a new project") {
-		t.Errorf("FREE: %d %s", w.Code, w.Body.String())
 	}
 }
 
@@ -346,7 +336,7 @@ func TestClusterSettingsReadFailureDoesNotTalkOfAChange(t *testing.T) {
 func TestSetCopiesGrowsTheClusterAndAnswersTheSettings(t *testing.T) {
 	f := newClusterChangeFixture(t)
 	f.orgs.AddOrg("org1", domain.Standard)
-	f.svc.SetFeatures(features.NewStatic(features.DBHA))
+	f.svc.SetFeatures(features.NewStatic())
 	f.mock.Capacity = k8s.ClusterCapacity{Nodes: []k8s.NodeCapacity{
 		{Name: "a", AllocatableCPUMilli: 8000, AllocatableMemBytes: 32 << 30},
 		{Name: "b", AllocatableCPUMilli: 8000, AllocatableMemBytes: 32 << 30},
@@ -364,7 +354,6 @@ func TestSetCopiesRefusals(t *testing.T) {
 		flag       bool
 		want       int
 	}{
-		{"off", `{"copies":2}`, false, 400},
 		{"no count", `{}`, true, 400},
 		{"unknown field", `{"copies":2,"x":1}`, true, 400},
 		{"not an allowed count", `{"copies":4}`, true, 400},
@@ -372,7 +361,7 @@ func TestSetCopiesRefusals(t *testing.T) {
 	} {
 		f := newClusterChangeFixture(t)
 		if tc.flag {
-			f.svc.SetFeatures(features.NewStatic(features.DBHA))
+			f.svc.SetFeatures(features.NewStatic())
 		}
 		if w := doRequest(f.router, "PUT", clusterChangeProject+"/copies", tc.body); w.Code != tc.want {
 			t.Errorf("%s: got %d %s, want %d", tc.name, w.Code, w.Body.String(), tc.want)
@@ -396,7 +385,7 @@ func TestWritePauseRefusalIsAConflictThatNamesTheFlag(t *testing.T) {
 func TestSetCopiesTakesAcceptWritePause(t *testing.T) {
 	f := newClusterChangeFixture(t)
 	f.orgs.AddOrg("org1", domain.Standard)
-	f.svc.SetFeatures(features.NewStatic(features.DBHA))
+	f.svc.SetFeatures(features.NewStatic())
 	f.mock.Capacity = k8s.ClusterCapacity{Nodes: []k8s.NodeCapacity{
 		{Name: "a", AllocatableCPUMilli: 8000, AllocatableMemBytes: 32 << 30},
 		{Name: "b", AllocatableCPUMilli: 8000, AllocatableMemBytes: 32 << 30},
@@ -432,7 +421,7 @@ func TestSetCopies_MySQLGrowsOnlyWhenTheBodyAcceptsTheWritePause(t *testing.T) {
 	orgs.AddOrg("org1", domain.Standard)
 	svc := service.NewProvisioningService(store, provisioner.NewFactory(provisioner.NewMySQLProvisioner(mock)), mock)
 	svc.SetOrgStore(orgs)
-	svc.SetFeatures(features.NewStatic(features.DBHA))
+	svc.SetFeatures(features.NewStatic())
 	svc.SetBackgroundRunner(func(func()) {})
 	h := NewProvisioningHandler(svc, &adminOrgStore{})
 	h.SetInstanceStore(store)

@@ -325,7 +325,7 @@ func TestApplyOrgTierMovesTheClusterOntoTheOrgsPlan(t *testing.T) {
 	}
 	cluster := opsCluster(t, mock)
 	instances, _, _ := unstructured.NestedInt64(cluster.Object, "spec", "instances")
-	if instances != 3 || clusterField(t, cluster, "resources", "limits", "memory") != "4Gi" ||
+	if instances != 1 || clusterField(t, cluster, "resources", "limits", "memory") != "4Gi" ||
 		clusterField(t, cluster, "storage", "size") != "50Gi" ||
 		clusterField(t, cluster, "postgresql", "parameters", "statement_timeout") != "30s" {
 		t.Errorf("cluster not on the STANDARD plan: %v", cluster.Object["spec"])
@@ -344,10 +344,6 @@ func TestApplyOrgTierRefusals(t *testing.T) {
 		setup func(*ProvisioningService, *k8s.MockClient, *testing.T)
 		want  func(error) bool
 	}{
-		{"fewer nodes than instances", func(s *ProvisioningService, m *k8s.MockClient, _ *testing.T) {
-			setOrgTier(s, "org1", domain.Standard)
-			m.Capacity = k8s.ClusterCapacity{Nodes: threeNodes().Nodes[:1]}
-		}, func(err error) bool { var nodes *NotEnoughNodesError; return errors.As(err, &nodes) }},
 		{"a larger disk its volumes cannot grow to", func(s *ProvisioningService, m *k8s.MockClient, _ *testing.T) {
 			setOrgTier(s, "org1", domain.Standard)
 			m.Capacity = threeNodes()

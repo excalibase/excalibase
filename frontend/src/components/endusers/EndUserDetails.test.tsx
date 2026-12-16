@@ -55,14 +55,6 @@ beforeEach(() => {
 });
 
 describe('EndUserDetails', () => {
-  test('nothing new shows while authuser is off', async () => {
-    renderPanel(false);
-    await screen.findByTestId('end-user-3');
-    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/config'));
-    expect(screen.queryByRole('button', { name: 'Details of alice@x.test' })).not.toBeInTheDocument();
-    expect(screen.queryByText(/delete user/i)).not.toBeInTheDocument();
-    expect(api.get).not.toHaveBeenCalledWith('/projects/p1/end-users/3');
-  });
 
   test('shows the name, email and both metadata objects', async () => {
     renderPanel(true);

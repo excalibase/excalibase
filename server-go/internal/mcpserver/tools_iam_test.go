@@ -45,7 +45,7 @@ var iamWriteCalls = []struct {
 
 func iamSettings() Settings {
 	settings := testSettings
-	settings.Features = features.NewStatic(features.IAM)
+	settings.Offered = func(string) bool { return true }
 	return settings
 }
 
@@ -59,36 +59,6 @@ func iamRoutes() *fakeRoutes {
 	routes.on(http.MethodPost, iamBaseA+"/service-accounts/"+iamAccountA+"/keys/", 201,
 		`{"keyId":"`+iamKeyID+`","secret":"`+iamKeyID+`.fake-secret-value"}`)
 	return routes
-}
-
-func TestIAMToolsAreOfferedOnlyWhileTheFlagIsOn(t *testing.T) {
-	names := map[string]bool{}
-	for name := range iamReadTools {
-		names[name] = true
-	}
-	for _, call := range iamWriteCalls {
-		names[call.tool] = true
-	}
-	for name, wantOffered := range map[string]bool{"off": false, "on": true} {
-		settings := testSettings
-		if wantOffered {
-			settings = iamSettings()
-		}
-		cs := sessionWith(t, newFakeRoutes(), &recordingAudit{}, writeCaller(), settings)
-		listed, err := cs.ListTools(context.Background(), nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		offered := map[string]bool{}
-		for _, one := range listed.Tools {
-			offered[one.Name] = true
-		}
-		for tool := range names {
-			if offered[tool] != wantOffered {
-				t.Errorf("flag %s: %s offered = %v", name, tool, offered[tool])
-			}
-		}
-	}
 }
 
 func TestAReadOnlyConnectionSeesNoIAMChangeTool(t *testing.T) {
@@ -211,7 +181,7 @@ func TestAKeySecretIsNeverAuditedOrAskedTwice(t *testing.T) {
 // iamRouteCases is each tool's first call: a read goes to its route, and a change asks without reaching one.
 func iamRouteCases() []routeCase {
 	var cases []routeCase
-	on := []features.Feature{features.IAM}
+	on := []features.Feature{}
 	for name, args := range iamReadTools {
 		path := map[string]string{
 			"list_iam_policies":             iamBaseA + "/policies/",

@@ -40,6 +40,7 @@ async function mockWorld(page: Page, world: World) {
   await at('**/api/orgs', ORGS);
   await mockOrgAccess(page);
   await at('**/api/provision', world.projects);
+  await at('**/api/projects', []);
   for (const p of world.projects) await at(`**/api/provision/${p.projectId}`, p);
   await at('**/api/tiers', [{ tier: 'FREE', cpu: '1', memory: '2Gi', storageSize: '10Gi' }]);
   await at('**/api/projects/p1/apps/', world.apps ?? []);

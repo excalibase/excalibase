@@ -149,6 +149,7 @@ func TestWiringReturnsAStopThatEndsTheSampler(t *testing.T) {
 	alerts := service.NewAlertingService(t.TempDir())
 
 	stop := wireMetricsHistory(config.AppConfig{}, table, k8s.NewMockClient(), metrics, alerts, nil, nil)
+	t.Cleanup(stop)
 
 	exited := metrics.SamplerExited()
 	if exited == nil {

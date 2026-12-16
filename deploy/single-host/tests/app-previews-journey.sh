@@ -1,4 +1,4 @@
-# Sourced by app-builds-journey.sh, before it deletes its app (EXC-660 phase 7). With FEATURE_APPPREVIEWS on, a pull
+# Sourced by app-builds-journey.sh, before it deletes its app (EXC-660 phase 7). With app previews on, a pull
 # request of the connected repository gets a preview of the app: a container of its own on a network of its own, apart
 # from the project's database and apps, at its own link with noindex. Closing the pull request removes it all.
 # Uses: api c json ok ko T PID PORT DOCKER W SITE_FAKES SITE_WEBHOOK_SECRET AB BUILT open_app app_container.

@@ -7,14 +7,12 @@ import (
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
 )
 
 const retryingPhrase = "we are retrying automatically"
 
-func TestSelfHealText_FailedPauseSaysItIsRetryingWhileTheFlagIsOn(t *testing.T) {
+func TestSelfHealText_FailedPauseSaysItIsRetrying(t *testing.T) {
 	f := newObservedPause(t)
-	f.svc.SetFeatures(features.NewStatic(features.SelfHeal))
 	f.pauser.pauseErr = errors.New("pod still Terminating")
 
 	err := f.pause(t)
@@ -27,9 +25,8 @@ func TestSelfHealText_FailedPauseSaysItIsRetryingWhileTheFlagIsOn(t *testing.T) 
 	}
 }
 
-func TestSelfHealText_FailedResumeSaysItIsRetryingWhileTheFlagIsOn(t *testing.T) {
+func TestSelfHealText_FailedResumeSaysItIsRetrying(t *testing.T) {
 	f := newObservedPause(t)
-	f.svc.SetFeatures(features.NewStatic(features.SelfHeal))
 	if err := f.pause(t); err != nil {
 		t.Fatal(err)
 	}
@@ -43,17 +40,6 @@ func TestSelfHealText_FailedResumeSaysItIsRetryingWhileTheFlagIsOn(t *testing.T)
 	inst := f.reload(t)
 	if inst.Status != string(domain.StatusResuming) || inst.FailureReason != ErrResumeRetrying.Error() {
 		t.Fatalf("status %s, reason %q", inst.Status, inst.FailureReason)
-	}
-}
-
-func TestSelfHealText_FlagOffKeepsTheOldSentence(t *testing.T) {
-	f := newObservedPause(t)
-	f.pauser.pauseErr = errors.New("pod still Terminating")
-
-	err := f.pause(t)
-
-	if err != ErrPauseNotObserved || f.reload(t).FailureReason != ErrPauseNotObserved.Error() {
-		t.Fatalf("err = %v, reason %q", err, f.reload(t).FailureReason)
 	}
 }
 

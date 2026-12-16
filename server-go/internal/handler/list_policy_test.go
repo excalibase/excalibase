@@ -12,7 +12,6 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/iam"
 	"github.com/excalibase/provisioning-poc/internal/iam/decision"
 	"github.com/excalibase/provisioning-poc/internal/iam/enforce"
@@ -79,7 +78,7 @@ func (listDirectory) DatabaseKey(_ context.Context, alias string) (string, bool,
 }
 
 func onThePoliciesIn(grants *listGrants, directory decision.Directory, userID, path string) *http.Request {
-	gate := enforce.New(enforce.Options{Flags: features.NewStatic(features.IAMEnforce), Grants: grants, Directory: directory})
+	gate := enforce.New(enforce.Options{Grants: grants, Directory: directory})
 	req := httptest.NewRequest(http.MethodGet, path, nil)
 	ctx := policyctx.MarkDecided(policyctx.With(req.Context(), gate))
 	return req.WithContext(auth.SetUser(ctx, &domain.User{ID: userID, Role: "user", Active: true}))

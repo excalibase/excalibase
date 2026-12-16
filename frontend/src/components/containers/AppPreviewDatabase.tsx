@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { apiErrorMessage } from '../../api/apps';
 import { useAppPreviewSettings, useSetAppPreviewDatabase } from '../../api/appPreviews';
-import { useFeatureEnabled } from '../../hooks/useDeploymentMode';
 import { Spinner, primaryButton, secondaryButton } from './ContainerBits';
 
 interface Props {
@@ -12,8 +11,7 @@ interface Props {
 
 // A preview runs a pull request's code, so reading the project's database is an Admin's opt-in, off until chosen.
 export function AppPreviewDatabase(props: Props) {
-  const { enabled } = useFeatureEnabled('apppreviews');
-  return enabled ? <Card {...props} /> : null;
+  return <Card {...props} />;
 }
 
 function Card({ projectId, appId, canAdmin }: Props) {

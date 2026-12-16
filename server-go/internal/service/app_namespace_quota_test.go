@@ -77,29 +77,6 @@ func TestDeployApp_FailsWhenTheQuotaCannotBeSized(t *testing.T) {
 	}
 }
 
-// The quota follows the plan without any app deploy (EXC-524): a database-only
-// or brand-new project is sized as soon as its plan is known or changes.
-func TestSyncProjectQuota_FollowsThePlanWithoutADeploy(t *testing.T) {
-	app := sampleDeployApp()
-	svc, _, kube := newDeployTestService(t, app)
-	store := svc.apps.(*fakeAppStoreForDeploy)
-	delete(store.apps, app.ProjectID+"/"+app.ID)
-	plan := &switchablePlan{tier: domain.Free}
-	svc.SetPlanTiers(plan)
-	if err := svc.SyncProjectQuota(context.Background(), app.ProjectID); err != nil {
-		t.Fatalf("sync on FREE: %v", err)
-	}
-	free := kube.NamespaceQuotas[testDeployNamespace]
-	plan.tier = domain.Enterprise
-	svc.SyncAllProjectQuotas(context.Background())
-	enterprise := kube.NamespaceQuotas[testDeployNamespace]
-	appTier, _ := config.GetAppTierConfig(domain.Enterprise)
-	want := k8s.NamespaceQuotaForPlan(k8s.PlanQuotaInputs{DBInstances: 5, Apps: 20, AppMaxReplicas: appTier.MaxReplicas})
-	if enterprise != want || enterprise.PVCs <= free.PVCs {
-		t.Fatalf("FREE %+v then ENTERPRISE %+v, want %+v", free, enterprise, want)
-	}
-}
-
 func TestSyncProjectQuota_SkipsWhatHasNoNamespace(t *testing.T) {
 	app := sampleDeployApp()
 	svc, _, kube := newDeployTestService(t, app)

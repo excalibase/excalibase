@@ -15,7 +15,7 @@ func newServerSitesHarness(t *testing.T, on bool) *sitesHarness {
 	publisher, origins, store := sitestest.NewPublisher(), sitestest.NewOrigins(), sitestest.NewMemoryStore()
 	flags := features.NewStatic()
 	if on {
-		flags = features.NewStatic(features.SitesServer)
+		flags = features.NewStatic()
 	}
 	service, err := sites.NewService(store, publisher, origins, sites.Options{BaseDomain: "excalibase.app", SpoolDir: t.TempDir(), Flags: flags, Code: store,
 		OutboundWorker: "excalibase-sites-outbound", Outbound: &sitestest.Outbound{Worker: "excalibase-sites-outbound"}})
@@ -25,21 +25,6 @@ func newServerSitesHarness(t *testing.T, on bool) *sitesHarness {
 	handler := NewSiteHandler(service)
 	handler.SetTokenStanding(fixedStanding{canDeploy: true})
 	return &sitesHarness{router: sitesRouter(handler), publisher: publisher, origins: origins}
-}
-
-// Off, asking for a server site answers exactly as a route that is not mounted (EXC-554).
-func TestSites_ServerKindAnswersAsUnmountedWhileOff(t *testing.T) {
-	h := newServerSitesHarness(t, false)
-	response := h.do(t, http.MethodPost, "/", []byte(`{"name":"ssr","kind":"server"}`))
-	if response.Code != http.StatusNotFound || response.Body.String() != "404 page not found\n" {
-		t.Fatalf("create = %d %q", response.Code, response.Body)
-	}
-	if static := h.createSite(t, "plain"); static.Kind != sites.KindStatic {
-		t.Fatalf("site = %+v", static)
-	}
-	if limits := h.do(t, http.MethodGet, "/limits", nil); strings.Contains(limits.Body.String(), "Server") {
-		t.Fatalf("limits name server sites while they are off: %s", limits.Body)
-	}
 }
 
 func TestSites_ServerSiteDeploysAndRollsBackWhileOn(t *testing.T) {

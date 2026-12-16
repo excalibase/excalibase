@@ -19,6 +19,8 @@ function renderAt(path: string, flag: boolean, orgRole?: string) {
   vi.mocked(api.get).mockImplementation((async (url: string) => {
     if (url === '/config') return { data: { deploymentMode: 'cloud', features: { studio_v2: flag } } };
     if (url.includes('auth-settings')) return { data: { siteUrl: 'https://a.example.com', requireEmailVerification: false } };
+    if (url.includes('auth-providers')) return { data: { providers: [] } };
+    if (url.includes('auth-hooks')) return { data: { secretSet: false, canChange: true, hooks: [] } };
     if (url.includes('slow-queries')) return { data: { enabled: true, canReset: false, queries: [] } };
     if (url.endsWith('/logs?lines=50&since=1h')) return { data: { logs: '' } };
     if (url.includes('metrics/current')) return { data: { metricsAvailable: true, cpuUsageCores: 0.25, healthStatus: 'HEALTHY' } };

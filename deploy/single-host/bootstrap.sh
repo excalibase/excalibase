@@ -8,7 +8,7 @@
 #   3. otherwise register (first run) or reuse the platform admin and log in for
 #      a 12h session — the session is never written anywhere
 #   4. ensure the svc-auth and svc-graphql service principals (and svc-s3gateway while
-#      FEATURE_S3 is true) exist and mint one
+#      S3_PUBLIC_URL is set) exist and mint one
 #      non-expiring capability token each, written to $SECRETS_DIR; a token whose
 #      permission list differs from the one below is revoked and re-minted
 #   5. seed the ES256 signing keypair into vault (bbolt auto-init/unseal in
@@ -38,24 +38,11 @@ ADMIN_USERNAME="${ADMIN_USERNAME:-admin}"
 
 # Permission lists — keep in sync with charts/platform-aio values.yaml.
 AUTH_PERMISSIONS='["vault:read:pki/signing/*","vault:read:projects/*/credentials/auth_admin","projects:info:read","email:send"]'
-# Each project's own Google/GitHub client secret, only while end-user OAuth is on (EXC-662).
-if [ "${FEATURE_AUTHOAUTH:-false}" = true ]; then
-  AUTH_PERMISSIONS=$(printf '%s' "$AUTH_PERMISSIONS" | jq -c '. + ["vault:read:projects/*/auth/providers/*"]')
-fi
-# Each project's guest Turnstile secret, only while guest accounts are on (EXC-662).
-if [ "${FEATURE_AUTHGUEST:-false}" = true ]; then
-  AUTH_PERMISSIONS=$(printf '%s' "$AUTH_PERMISSIONS" | jq -c '. + ["vault:read:projects/*/auth/captcha"]')
-fi
-# Each project's auth hook signing secret, only while auth hooks are on (EXC-662).
-if [ "${FEATURE_AUTHHOOKS:-false}" = true ]; then
-  AUTH_PERMISSIONS=$(printf '%s' "$AUTH_PERMISSIONS" | jq -c '. + ["vault:read:projects/*/auth/hooks"]')
-fi
-# Each project's MFA key, only while end-user MFA is on (EXC-662).
-if [ "${FEATURE_AUTHMFA:-false}" = true ]; then
-  AUTH_PERMISSIONS=$(printf '%s' "$AUTH_PERMISSIONS" | jq -c '. + ["vault:read:projects/*/auth/mfa"]')
-fi
+# End-user sign-in (EXC-662): each project's own Google/GitHub client secret, guest Turnstile secret, auth hook
+# signing secret and MFA key.
+AUTH_PERMISSIONS=$(printf '%s' "$AUTH_PERMISSIONS" | jq -c '. + ["vault:read:projects/*/auth/providers/*", "vault:read:projects/*/auth/captcha", "vault:read:projects/*/auth/hooks", "vault:read:projects/*/auth/mfa"]')
 GRAPHQL_PERMISSIONS='["vault:read:projects/*/credentials/excalibase_app","projects:info:read","policies:read"]'
-# The S3 gateway's one capability (EXC-630); its token exists only while FEATURE_S3 is on.
+# The S3 gateway's one capability (EXC-630); its token exists only where the S3 endpoint is set up (S3_PUBLIC_URL, written by init.sh --s3).
 S3GATEWAY_PERMISSIONS='["s3gateway:serve"]'
 
 # Each token is read by one container only, so it is 0600 and owned by that
@@ -129,9 +116,9 @@ waiting_for_admin() {
 }
 
 # s3gateway_settled — true when the gateway's token is not wanted and none is stored
-# (FEATURE_S3 is not true), or is stored, valid and minted with this version's list.
+# (no S3_PUBLIC_URL), or is stored, valid and minted with this version's list.
 s3gateway_settled() {
-  if [ "${FEATURE_S3:-false}" != true ]; then
+  if [ "${S3_PUBLIC_URL:-}" = "" ]; then
     [ ! -e "$S3GATEWAY_TOKEN_FILE" ]
     return
   fi
@@ -143,7 +130,7 @@ if token_valid "$AUTH_TOKEN_FILE" && token_valid "$GRAPHQL_TOKEN_FILE" && s3gate
   echo "  every service token is valid"
   restrict_token "$AUTH_TOKEN_FILE" "$AUTH_TOKEN_UID"
   restrict_token "$GRAPHQL_TOKEN_FILE" "$GRAPHQL_TOKEN_UID"
-  [ "${FEATURE_S3:-false}" != true ] || restrict_token "$S3GATEWAY_TOKEN_FILE" "$S3GATEWAY_TOKEN_UID"
+  [ "${S3_PUBLIC_URL:-}" = "" ] || restrict_token "$S3GATEWAY_TOKEN_FILE" "$S3GATEWAY_TOKEN_UID"
   VAULT=$(vault_state) || exit 1
   KEY_SETTLED=0
   if [ "$VAULT" != open ] || [ -n "$(signing_key_present "$(cat "$AUTH_TOKEN_FILE")")" ]; then
@@ -180,8 +167,8 @@ elif token_valid "$AUTH_TOKEN_FILE" && token_valid "$GRAPHQL_TOKEN_FILE" && [ -z
   # bound to fail is not attempted because it counts toward the admin's lockout.
   restrict_token "$AUTH_TOKEN_FILE" "$AUTH_TOKEN_UID"
   restrict_token "$GRAPHQL_TOKEN_FILE" "$GRAPHQL_TOKEN_UID"
-  echo "WARN: the S3 gateway's token needs an admin session: to mint it after FEATURE_S3"
-  echo "      was turned on, or to revoke it after FEATURE_S3 was turned off. Set"
+  echo "WARN: the S3 gateway's token needs an admin session: to mint it after the S3 endpoint"
+  echo "      was set up, or to revoke it after it was removed. Set"
   echo "      ADMIN_PASSWORD (the platform admin's password) and run the bootstrap"
   echo "      service again. Auth and graphql are unaffected."
   echo "BOOTSTRAP COMPLETE"
@@ -304,7 +291,7 @@ ensure_service_token() {
 echo "[4/5] service identities ..."
 ensure_service_token svc-auth "$AUTH_PERMISSIONS" "$AUTH_TOKEN_FILE" "$AUTH_TOKEN_UID"
 ensure_service_token svc-graphql "$GRAPHQL_PERMISSIONS" "$GRAPHQL_TOKEN_FILE" "$GRAPHQL_TOKEN_UID"
-if [ "${FEATURE_S3:-false}" = true ]; then
+if [ "${S3_PUBLIC_URL:-}" != "" ]; then
   ensure_service_token svc-s3gateway "$S3GATEWAY_PERMISSIONS" "$S3GATEWAY_TOKEN_FILE" "$S3GATEWAY_TOKEN_UID"
 else
   # The endpoint is off: no token of the gateway's stays honoured.

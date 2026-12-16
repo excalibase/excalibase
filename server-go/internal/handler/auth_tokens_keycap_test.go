@@ -85,13 +85,6 @@ func TestRevokedKeyFreesASlot(t *testing.T) {
 	f.create(t, bodyCreateCI)
 }
 
-func TestKeyCapIsOffWithTheFlag(t *testing.T) {
-	f := newKeyFixture(t, false)
-	for i := 0; i < domain.MaxActiveAccessKeys+3; i++ {
-		f.create(t, bodyCreateCI)
-	}
-}
-
 func TestLegacyTokensDoNotSpendKeySlots(t *testing.T) {
 	f := newKeyFixture(t, true)
 	now := time.Now()

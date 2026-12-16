@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/apppreviews"
-	"github.com/excalibase/provisioning-poc/internal/features"
 )
 
 func TestAppPreviewOverview_ListsThePreviewsAndTheUsageBesideTheSettings(t *testing.T) {
@@ -23,17 +22,10 @@ func TestAppPreviewOverview_ListsThePreviewsAndTheUsageBesideTheSettings(t *test
 }
 
 func TestAppPreviewOverview_WithNothingWiredIsEmptyNotAnError(t *testing.T) {
-	bed := previewBed(t, features.AppGitBuilds, features.AppPreviews)
+	bed := previewBed(t)
 	overview, err := bed.service.AppPreviewOverview(context.Background(), testProject, testApp)
 	if err != nil || len(overview.Previews) != 0 || overview.Max != 0 {
 		t.Fatalf("%+v %v", overview, err)
-	}
-}
-
-func TestAppPreviewOverview_IsNotAvailableWhilePreviewsAreOff(t *testing.T) {
-	bed := previewBed(t, features.AppGitBuilds)
-	if _, err := bed.service.AppPreviewOverview(context.Background(), testProject, testApp); !errors.Is(err, ErrAppPreviewsOff) {
-		t.Fatalf("err = %v", err)
 	}
 }
 
@@ -48,7 +40,7 @@ func TestRemoveAppPreview_TakesTheNamedPreviewOfTheNamedApp(t *testing.T) {
 }
 
 func TestRemoveAppPreview_RefusesWhilePreviewsAreOffAndAnUnknownApp(t *testing.T) {
-	bed := previewBed(t, features.AppGitBuilds)
+	bed := previewBed(t)
 	if err := bed.service.RemoveAppPreview(context.Background(), testProject, testApp, "pv1"); !errors.Is(err, ErrAppPreviewsOff) {
 		t.Fatalf("flag off: %v", err)
 	}
@@ -62,7 +54,7 @@ func TestRemoveAppPreview_RefusesWhilePreviewsAreOffAndAnUnknownApp(t *testing.T
 }
 
 func TestRemoveAppPreview_WithNoPreviewServiceWiredIsOffNotAPanic(t *testing.T) {
-	bed := previewBed(t, features.AppGitBuilds, features.AppPreviews)
+	bed := previewBed(t)
 	if err := bed.service.RemoveAppPreview(context.Background(), testProject, testApp, "pv1"); !errors.Is(err, ErrAppPreviewsOff) {
 		t.Fatalf("err = %v", err)
 	}

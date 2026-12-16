@@ -7,7 +7,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/docbrowser"
-	"github.com/excalibase/provisioning-poc/internal/features"
+
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
 	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/storage"
@@ -66,7 +66,7 @@ func startDocumentRecordSync(cfg config.AppConfig, sqlStore storage.PlatformStor
 }
 
 func documentRecordSyncWanted(cfg config.AppConfig) bool {
-	return cfg.DocumentDBEnabled && cfg.Features().Enabled(context.Background(), features.DocumentDBEngine)
+	return cfg.DocumentDBEnabled
 }
 
 func documentDBGatewayWatchWanted(cfg config.AppConfig) bool {

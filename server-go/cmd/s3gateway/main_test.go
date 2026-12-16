@@ -22,18 +22,8 @@ func (s *spyListen) listen(string, string) (net.Listener, error) {
 	return nil, errors.New("must not be called")
 }
 
-func TestFlagOffListensOnNothing(t *testing.T) {
-	spy := &spyListen{}
-	for _, flag := range []string{"", "false", "TRUE", "1", "yes"} {
-		err := run(context.Background(), env(map[string]string{"FEATURE_S3": flag, "PROVISIONING_URL": "http://p"}), spy.listen)
-		if !errors.Is(err, errFlagOff) || spy.called {
-			t.Fatalf("FEATURE_S3=%q: err=%v listened=%v", flag, err, spy.called)
-		}
-	}
-}
-
 func TestConfigRefusesWhatCannotWork(t *testing.T) {
-	good := map[string]string{"FEATURE_S3": "true", "PROVISIONING_URL": "http://p", "S3_GATEWAY_TOKEN": "t", "S3_GATEWAY_DIRECT": "true"}
+	good := map[string]string{"PROVISIONING_URL": "http://p", "S3_GATEWAY_TOKEN": "t", "S3_GATEWAY_DIRECT": "true"}
 	if _, err := loadConfig(env(good)); err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +52,7 @@ func TestTokenFileIsReadEveryTimeSoARotationIsPickedUp(t *testing.T) {
 	if err := os.WriteFile(file, []byte("first\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := loadConfig(env(map[string]string{"FEATURE_S3": "true", "PROVISIONING_URL": "http://p", "S3_GATEWAY_TOKEN_FILE": file, "S3_GATEWAY_DIRECT": "true"}))
+	cfg, err := loadConfig(env(map[string]string{"PROVISIONING_URL": "http://p", "S3_GATEWAY_TOKEN_FILE": file, "S3_GATEWAY_DIRECT": "true"}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +79,7 @@ func TestFlagOnServesUntilStopped(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() {
-		done <- run(ctx, env(map[string]string{"FEATURE_S3": "true", "PROVISIONING_URL": "http://p", "S3_GATEWAY_TOKEN": "t", "S3_GATEWAY_DIRECT": "true"}), listen)
+		done <- run(ctx, env(map[string]string{"PROVISIONING_URL": "http://p", "S3_GATEWAY_TOKEN": "t", "S3_GATEWAY_DIRECT": "true"}), listen)
 	}()
 	select {
 	case <-listening:
@@ -108,7 +98,7 @@ func TestFlagOnServesUntilStopped(t *testing.T) {
 }
 
 func TestTrustedProxiesOrAnExplicitDirectDeclarationIsRequired(t *testing.T) {
-	base := map[string]string{"FEATURE_S3": "true", "PROVISIONING_URL": "http://p", "S3_GATEWAY_TOKEN": "t"}
+	base := map[string]string{"PROVISIONING_URL": "http://p", "S3_GATEWAY_TOKEN": "t"}
 	if _, err := loadConfig(env(base)); err == nil || !strings.Contains(err.Error(), "TRUSTED_PROXIES") {
 		t.Fatalf("neither TRUSTED_PROXIES nor S3_GATEWAY_DIRECT: %v", err)
 	}

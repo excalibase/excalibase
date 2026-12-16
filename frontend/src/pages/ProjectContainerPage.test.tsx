@@ -56,7 +56,7 @@ describe('ProjectContainerPage', () => {
     vi.clearAllMocks();
     localStorage.clear();
     useAuthStore.setState({ user: { id: 'u1', role: 'user' } } as never);
-    world = { features: { projectcontainers: true }, role: 'owner', container: { ...base, services: [app, db('ACTIVE')] } };
+    world = { features: {}, role: 'owner', container: { ...base, services: [app, db('ACTIVE')] } };
     install();
   });
   afterEach(() => vi.useRealTimers());
@@ -78,12 +78,6 @@ describe('ProjectContainerPage', () => {
     expect(link).toHaveAttribute('href', '/project/db-1');
   });
 
-  test('says the page is unavailable while the flag is off', async () => {
-    world.features = {};
-    renderPage();
-    expect(await screen.findByTestId('feature-unavailable')).toBeInTheDocument();
-    expect(api.get).not.toHaveBeenCalledWith('/projects');
-  });
 
   test('an owner sees an enabled Add database button', async () => {
     renderPage();
@@ -100,25 +94,20 @@ describe('ProjectContainerPage', () => {
 
     test('on a single host with more than one database allowed, the form says the databases share one network', async () => {
       world.singleHost = true;
-      world.features = { projectcontainers: true, multidatabase: true };
+      world.features = {};
       await openForm();
       expect(await screen.findByTestId('single-host-gap')).toHaveTextContent(/share one network/);
     });
 
     test('on Kubernetes the form does not say it', async () => {
-      world.features = { projectcontainers: true, multidatabase: true };
+      world.features = {};
       await openForm();
       expect(screen.queryByTestId('single-host-gap')).toBeNull();
     });
 
-    test('with the flag off, a single host form is as it was', async () => {
-      world.singleHost = true;
-      await openForm();
-      expect(screen.queryByTestId('single-host-gap')).toBeNull();
-    });
 
     test('the second database is named: the form asks for it, and the add sends it', async () => {
-      world.features = { projectcontainers: true, multidatabase: true };
+      world.features = {};
       vi.mocked(api.post).mockResolvedValue({ data: { projectId: 'db-2', status: 'PROVISIONING', password: SECRET } } as never);
       await openForm();
       fireEvent.click(await screen.findByTestId('pg-version-17'));
@@ -132,7 +121,7 @@ describe('ProjectContainerPage', () => {
     });
 
     test('the first database of a project is not asked for a name', async () => {
-      world.features = { projectcontainers: true, multidatabase: true };
+      world.features = {};
       world.container = { ...base, services: [app] };
       await openForm();
       await screen.findByTestId('pg-version-17');
@@ -141,7 +130,7 @@ describe('ProjectContainerPage', () => {
 
     test('the first database of a project is not told of a gap', async () => {
       world.singleHost = true;
-      world.features = { projectcontainers: true, multidatabase: true };
+      world.features = {};
       world.container = { ...base, services: [app] };
       await openForm();
       expect(screen.queryByTestId('single-host-gap')).toBeNull();
@@ -172,6 +161,7 @@ describe('ProjectContainerPage', () => {
     renderPage();
     fireEvent.click(await screen.findByRole('button', { name: /add database/i }));
     fireEvent.click(await screen.findByTestId('pg-version-17'));
+    fireEvent.change(await screen.findByTestId('add-database-name'), { target: { value: 'orders' } });
     fireEvent.click(await screen.findByTestId('add-database-submit'));
     expect(await screen.findByTestId('one-time-password-panel')).toBeInTheDocument();
     expect(screen.getByTestId('otp-password')).toHaveTextContent(SECRET);
@@ -209,16 +199,17 @@ describe('ProjectContainerPage', () => {
     renderPage();
     fireEvent.click(await screen.findByRole('button', { name: /add database/i }));
     fireEvent.click(await screen.findByTestId('pg-version-17'));
+    fireEvent.change(await screen.findByTestId('add-database-name'), { target: { value: 'orders' } });
     fireEvent.click(await screen.findByTestId('add-database-submit'));
     expect(await screen.findByRole('alert')).toBeInTheDocument();
     expect(screen.queryByTestId('one-time-password-panel')).toBeNull();
   });
 
-  describe('with more than one database per project on', () => {
+  describe('with more than one database per project', () => {
     const ledger = { kind: 'database', id: 'db-2', name: 'ledger', status: 'ACTIVE' };
     const reads = (sourceName: string) => ({ name: 'URL', kind: 'reference', reference: { sourceKind: 'database', sourceName, variable: 'DATABASE_URL' } });
     beforeEach(() => {
-      world.features = { projectcontainers: true, multidatabase: true };
+      world.features = {};
       world.container = { ...base, services: [db('ACTIVE'), ledger, app] };
       world.instances = [{ projectId: 'db-1', databaseName: 'shop_db' }, { projectId: 'db-2', databaseName: 'ledger_db' }];
       world.apps = [{ id: 'app-1', name: 'web', env: [reads('ledger_db')] }, { id: 'app-2', name: 'api', env: [reads('shop_db'), reads('ledger_db')] }];
@@ -249,13 +240,5 @@ describe('ProjectContainerPage', () => {
       expect(api.get).not.toHaveBeenCalledWith('/projects/db-1/apps/');
     });
 
-    test('with the flag off the page shows no database names and asks for no apps', async () => {
-      world.features = { projectcontainers: true };
-      renderPage();
-      await screen.findAllByTestId('service-row');
-      expect(screen.queryByTestId('database-apps-db-1')).toBeNull();
-      expect(api.get).not.toHaveBeenCalledWith('/projects/db-1/apps/');
-      expect(api.get).not.toHaveBeenCalledWith('/provision');
-    });
   });
 });

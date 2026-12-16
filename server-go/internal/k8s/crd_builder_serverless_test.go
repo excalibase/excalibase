@@ -91,4 +91,3 @@ func TestBuildPostgreSQLCluster_ServerlessProbesEverySecond(t *testing.T) {
 		t.Errorf("a plan change dropped the fast readiness: %d", got)
 	}
 }
-

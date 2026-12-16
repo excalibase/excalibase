@@ -4,8 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-
-	"github.com/excalibase/provisioning-poc/internal/features"
 )
 
 type replicaPromotionArgs struct {
@@ -27,12 +25,12 @@ type promoteReplicaArgs struct {
 
 func readReplicaTools() []entry {
 	return []entry{
-		dark(features.ReadReplicas, tool("promote_read_replica", "Promote one read replica of the project's database to a standalone database of its own. "+
+		tool("promote_read_replica", "Promote one read replica of the project's database to a standalone database of its own. "+
 			"It is one way: the replica stops following its source, can no longer be a replica, gets its own credentials, and counts as a project of its own against the plan. "+
 			"Writes to the source stop reaching it from then on. Admins only. The promotion runs in the background and can take minutes: this call answers with its state and a poll hint, "+
-			"and get_read_replica_promotion reads it until it is done or failed."+confirmNote, writeTool, promoteReadReplica)),
-		dark(features.ReadReplicas, tool("get_read_replica_promotion", "Where the promotion of one read replica stands: pending, running, done, or failed with a message. "+
-			"Read-only: nothing is changed.", readTool, getReadReplicaPromotion)),
+			"and get_read_replica_promotion reads it until it is done or failed."+confirmNote, writeTool, promoteReadReplica),
+		tool("get_read_replica_promotion", "Where the promotion of one read replica stands: pending, running, done, or failed with a message. "+
+			"Read-only: nothing is changed.", readTool, getReadReplicaPromotion),
 	}
 }
 

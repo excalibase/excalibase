@@ -9,7 +9,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/authz"
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
+
 	"github.com/excalibase/provisioning-poc/internal/iam"
 	"github.com/excalibase/provisioning-poc/internal/iam/policyctx"
 	"github.com/excalibase/provisioning-poc/internal/storage"
@@ -50,11 +50,11 @@ func (c *call) serveKey(method, path, keyOrg string, inside http.HandlerFunc) *h
 
 func TestDeployOnlyKeyCannotDeleteTheProject(t *testing.T) {
 	w := &world{attachments: owner(), keyDocument: []byte(deployOnly)}
-	c := newCall(w, features.NewStatic(features.IAMEnforce))
+	c := newCall(w)
 	if recorder := c.serveKey(http.MethodDelete, projectDelete, testOrg, nil); c.reached || recorder.Code != http.StatusForbidden {
 		t.Fatalf("an owner's deploy-only key deleting the project: %d, reached %v", recorder.Code, c.reached)
 	}
-	c = newCall(w, features.NewStatic(features.IAMEnforce))
+	c = newCall(w)
 	if recorder := c.serveKey(http.MethodGet, projectRead, testOrg, nil); !c.reached {
 		t.Fatalf("the deploy-only key reading the project it deploys to: %d (%v)", recorder.Code, c.outcomes)
 	}
@@ -62,7 +62,7 @@ func TestDeployOnlyKeyCannotDeleteTheProject(t *testing.T) {
 
 func TestKeyPolicyWorksInItsOwnOrgOnlyAtTheGate(t *testing.T) {
 	w := &world{attachments: owner(), keyDocument: []byte(deployOnly)}
-	c := newCall(w, features.NewStatic(features.IAMEnforce))
+	c := newCall(w)
 	if recorder := c.serveKey(http.MethodGet, projectRead, "org-elsewhere", nil); c.reached || recorder.Code != http.StatusNotFound {
 		t.Fatalf("a key of another org on its owner's project: %d, reached %v", recorder.Code, c.reached)
 	}
@@ -70,7 +70,7 @@ func TestKeyPolicyWorksInItsOwnOrgOnlyAtTheGate(t *testing.T) {
 
 func TestKeyPolicyNarrowsTheChecksBelowTheGate(t *testing.T) {
 	w := &world{attachments: owner(), keyDocument: []byte(deployOnly)}
-	c := newCall(w, features.NewStatic(features.IAMEnforce))
+	c := newCall(w)
 	var mayRead, mayDelete, memberElsewhere bool
 	c.serveKey(http.MethodGet, projectRead, testOrg, func(_ http.ResponseWriter, r *http.Request) {
 		standing := policyctx.From(r.Context()).ForProject(r.Context(), testUser, testContainer)
@@ -82,7 +82,7 @@ func TestKeyPolicyNarrowsTheChecksBelowTheGate(t *testing.T) {
 	if !mayRead || mayDelete {
 		t.Fatalf("below the gate the key may read the project %v (want true) and delete the project %v (want false)", mayRead, mayDelete)
 	}
-	c = newCall(w, features.NewStatic(features.IAMEnforce))
+	c = newCall(w)
 	c.serveKey(http.MethodGet, "/api/auth/me", "org-elsewhere", func(_ http.ResponseWriter, r *http.Request) {
 		memberElsewhere, _ = policyctx.From(r.Context()).ForOrg(r.Context(), testUser, testOrg).Member()
 	})
@@ -94,20 +94,9 @@ func TestKeyPolicyNarrowsTheChecksBelowTheGate(t *testing.T) {
 	}
 }
 
-func TestPolicyKeyIsRefusedWhilePoliciesDoNotDecide(t *testing.T) {
-	w := &world{attachments: owner(), keyDocument: []byte(deployOnly)}
-	c := newCall(w, features.NewStatic())
-	if recorder := c.serveKey(http.MethodGet, projectRead, testOrg, nil); c.reached || recorder.Code != http.StatusForbidden {
-		t.Fatalf("a policy key with the policies off: %d, reached %v; its owner's roles would decide instead", recorder.Code, c.reached)
-	}
-	if recorder := c.serve(http.MethodGet, projectRead, person()); !c.reached || recorder.Code != http.StatusNoContent {
-		t.Fatalf("a session with the policies off: %d, reached %v", recorder.Code, c.reached)
-	}
-}
-
 func TestKeyPolicyThatCannotBeReadIsA503(t *testing.T) {
 	w := &world{attachments: owner()}
-	c := newCall(w, features.NewStatic(features.IAMEnforce))
+	c := newCall(w)
 	if recorder := c.serveKey(http.MethodGet, projectRead, testOrg, nil); c.reached || recorder.Code != http.StatusServiceUnavailable {
 		t.Fatalf("a key whose policy cannot be read: %d, reached %v", recorder.Code, c.reached)
 	}

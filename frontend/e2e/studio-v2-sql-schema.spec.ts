@@ -30,6 +30,7 @@ async function mockWorld(page: Page, world: World) {
   await page.route('**/api/orgs', (route) => route.fulfill(json([{ id: 'org-1', name: 'Acme', slug: 'acme', tier: 'FREE', ownerId: '1', role: ORG_ROLE.current }])));
   await at('**/api/provision', [PROJECT]);
   await at('**/api/provision/p1', PROJECT);
+  await at('**/api/schema/p1/backfills*', []);
   await at('**/api/tiers', [{ tier: 'FREE', cpu: '1', memory: '2Gi', storageSize: '10Gi' }]);
   await page.route('**/api/schema/p1/tables?*', (route) =>
     route.fulfill(world.failTables ? json({ error: 'the database is paused' }, 409) : json([
@@ -76,7 +77,7 @@ for (const [name, size] of [['desktop', { width: 1280, height: 800 }], ['phone',
       await mockWorld(page, world);
       await page.goto('/project/p1/sql');
       await expect(page.getByTestId('sql-readonly')).toContainText('Viewer');
-      await expect(page.getByRole('button', { name: /^Run/ })).toBeDisabled();
+      await expect(page.getByTestId('run-query-btn')).toBeDisabled();
       expect(world.queries).toEqual([]);
     });
 

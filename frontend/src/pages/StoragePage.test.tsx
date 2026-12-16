@@ -154,11 +154,6 @@ describe('Storage — S3 access (EXC-630)', () => {
 
   const PHOTOS = [{ id: 'b1', name: 'photos', public: false }];
 
-  test('hidden while the feature is off', async () => {
-    renderPage(PHOTOS);
-    await screen.findByRole('button', { name: 'Delete bucket' });
-    expect(screen.queryByRole('button', { name: 'S3 access' })).not.toBeInTheDocument();
-  });
 
   test('opens the key panel when the feature is on', async () => {
     renderPage(PHOTOS, { s3: true });

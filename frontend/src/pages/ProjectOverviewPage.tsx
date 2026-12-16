@@ -1,5 +1,5 @@
 import { Link, useParams } from 'react-router-dom';
-import { useAppHostingEnabled, useFeatureEnabled, useSitesEnabled } from '../hooks/useDeploymentMode';
+import { useAppHostingEnabled, useSitesEnabled } from '../hooks/useDeploymentMode';
 import { useInstance, useInstances } from '../hooks/useProvisioning';
 import { DatabaseServiceCard } from '../components/services/DatabaseServiceCard';
 import { SitesUnavailable } from '../components/services/SitesUnavailable';
@@ -33,7 +33,6 @@ export function ProjectOverviewPage() {
   const { enabled: appHosting } = useAppHostingEnabled();
   const sites = useSitesEnabled();
   const { data: project } = useInstance(projectId);
-  const { enabled: copyOn } = useFeatureEnabled('dbcopy');
   const projectName = project?.projectName || projectId;
 
   return (
@@ -43,7 +42,7 @@ export function ProjectOverviewPage() {
         {projectName !== projectId && (
           <p className="text-xs font-mono text-text-tertiary" data-testid="project-overview-id">{projectId}</p>
         )}
-        {copyOn && project?.restoredFromProjectId && (
+        {project?.restoredFromProjectId && (
           <CopiedFrom sourceId={project.restoredFromProjectId} backupId={project.restoredFromBackupId} />
         )}
         <p className="text-sm text-text-tertiary mt-0.5">

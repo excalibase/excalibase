@@ -14,7 +14,7 @@ import (
 func previewBed(t *testing.T, on ...features.Feature) *testBed {
 	t.Helper()
 	bed := newTestBed(true)
-	bed.service.EnableApps(AppSupport{Apps: fakeApps{}, Limits: fakeLimits{}, Files: bed.provider, Flags: features.NewStatic(on...)})
+	bed.service.EnableApps(AppSupport{Apps: fakeApps{}, Limits: fakeLimits{}, Files: bed.provider})
 	bed.connectApp(AppSettings{})
 	return bed
 }
@@ -38,7 +38,7 @@ func TestAppPreviewAllowed_NeverForAFork(t *testing.T) {
 }
 
 func TestAppPreviewSettings_StartOffAndSaveByKey(t *testing.T) {
-	bed := previewBed(t, features.AppGitBuilds, features.AppPreviews)
+	bed := previewBed(t)
 	ctx := context.Background()
 	got, err := bed.service.AppPreviewSettings(ctx, testProject, testApp)
 	if err != nil || got.Mode != PreviewModeOff {
@@ -57,7 +57,7 @@ func TestAppPreviewSettings_StartOffAndSaveByKey(t *testing.T) {
 }
 
 func TestSetAppPreviewMode_RefusesWhatIsNotAMode(t *testing.T) {
-	bed := previewBed(t, features.AppGitBuilds, features.AppPreviews)
+	bed := previewBed(t)
 	var input *InputError
 	if _, err := bed.service.SetAppPreviewMode(context.Background(), testProject, testApp, "everything"); !errors.As(err, &input) {
 		t.Errorf("err = %v, want an InputError", err)
@@ -65,7 +65,7 @@ func TestSetAppPreviewMode_RefusesWhatIsNotAMode(t *testing.T) {
 }
 
 func TestSetAppPreviewAccess_RefusesForksAndAnAppOfAnotherProject(t *testing.T) {
-	bed := previewBed(t, features.AppGitBuilds, features.AppPreviews)
+	bed := previewBed(t)
 	ctx := context.Background()
 	var input *InputError
 	if _, err := bed.service.SetAppPreviewAccess(ctx, testProject, testApp, PreviewAccess{Forks: true}); !errors.As(err, &input) {
@@ -75,23 +75,8 @@ func TestSetAppPreviewAccess_RefusesForksAndAnAppOfAnotherProject(t *testing.T) 
 		t.Errorf("another project's app: err = %v", err)
 	}
 	empty := newTestBed(true)
-	empty.service.EnableApps(AppSupport{Apps: fakeApps{}, Limits: fakeLimits{}, Files: empty.provider,
-		Flags: features.NewStatic(features.AppGitBuilds, features.AppPreviews)})
+	empty.service.EnableApps(AppSupport{Apps: fakeApps{}, Limits: fakeLimits{}, Files: empty.provider})
 	if _, err := empty.service.SetAppPreviewMode(ctx, testProject, testApp, PreviewModePullRequests); !errors.Is(err, ErrNotConnected) {
 		t.Errorf("an app with no repository: err = %v", err)
-	}
-}
-
-func TestAppPreviews_FlagOffAnswersUnavailable(t *testing.T) {
-	bed := previewBed(t, features.AppGitBuilds)
-	ctx := context.Background()
-	if _, err := bed.service.AppPreviewSettings(ctx, testProject, testApp); !errors.Is(err, ErrAppPreviewsOff) {
-		t.Errorf("read: err = %v", err)
-	}
-	if _, err := bed.service.SetAppPreviewMode(ctx, testProject, testApp, PreviewModePullRequests); !errors.Is(err, ErrAppPreviewsOff) {
-		t.Errorf("mode: err = %v", err)
-	}
-	if _, err := bed.service.SetAppPreviewAccess(ctx, testProject, testApp, PreviewAccess{}); !errors.Is(err, ErrAppPreviewsOff) {
-		t.Errorf("access: err = %v", err)
 	}
 }

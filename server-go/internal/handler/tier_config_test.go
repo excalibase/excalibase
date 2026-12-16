@@ -11,7 +11,6 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/go-chi/chi/v5"
 )
@@ -533,7 +532,7 @@ func TestTierHandler_Update_RefusesAppBuildLimitsOutOfBounds(t *testing.T) {
 
 func appBuildTierHandler(store *fakeTierStore) *TierHandler {
 	h := NewTierHandler(store)
-	h.SetFeatures(features.NewStatic(features.AppGitBuilds))
+	h.SetAppBuildsOn(func() bool { return true })
 	return h
 }
 

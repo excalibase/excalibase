@@ -11,12 +11,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/ratelimit"
 )
 
 func newKeyAuditor(sink AuditSink, counter ratelimit.Counter, perKey, perNetwork, overall int) *FailedKeyAuditor {
-	return NewFailedKeyAuditor(sink, counter, features.NewStatic(features.AccessKeys), perKey, perNetwork, overall, testFailureWindow)
+	return NewFailedKeyAuditor(sink, counter, perKey, perNetwork, overall, testFailureWindow)
 }
 
 func burnOverallBudget(t *testing.T, lookup TokenLookup, auditor *FailedKeyAuditor, networks int) {

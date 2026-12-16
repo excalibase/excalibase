@@ -94,13 +94,13 @@ func (w *pgAccountWorld) seedOrg(ctx context.Context, org string) {
 }
 
 func (w *pgAccountWorld) buildRouter() http.Handler {
-	deps := &handlerDeps{features: features.NewStatic(features.IAM, features.ProjectContainers), containerFinder: containerFinderOf(w.store)}
+	deps := &handlerDeps{features: features.NewStatic(), containerFinder: containerFinderOf(w.store)}
 	reached := http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		permit, _ := auth.ServiceAccountPermitOf(r.Context())
 		_, _ = rw.Write([]byte(permit.ProjectID + "|" + permit.AccountID))
 	})
 	router := chi.NewRouter()
-	router.Use(auth.ExtractAuthWithServiceAccounts(w.store, nil, nil, w.store, iamEnabled(deps.features)))
+	router.Use(auth.ExtractAuthWithServiceAccounts(w.store, nil, nil, w.store))
 	router.Use(custommw.ServiceAccountGate(serviceAccountDecider(w.store, deps)))
 	router.With(auth.RequireAuth).Get("/api/projects/{projectId}/services", reached)
 	router.With(auth.RequireAuth).Get("/api/projects/{projectId}/info/", reached)

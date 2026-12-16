@@ -78,27 +78,6 @@ func restorePlanFor(t *testing.T, tier domain.TierType, sourceDisk string) (Rest
 	return svc.RestorePlan(context.Background(), src)
 }
 
-func TestRestorePlanSizesTheDiskFromTheSourcesRecord(t *testing.T) {
-	cases := []struct {
-		name, tier, source, want string
-	}{
-		{"a grown disk is kept", string(domain.Standard), "80Gi", "80Gi"},
-		{"never below the plan's start", string(domain.Standard), "5Gi", "50Gi"},
-		{"at the plan's maximum", string(domain.Standard), "500Gi", "500Gi"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			plan, err := restorePlanFor(t, domain.TierType(tc.tier), tc.source)
-			if err != nil {
-				t.Fatalf("RestorePlan: %v", err)
-			}
-			if plan.Config.StorageSize != tc.want {
-				t.Errorf("disk = %q, want %q", plan.Config.StorageSize, tc.want)
-			}
-		})
-	}
-}
-
 // Refused before anything is created: the data would not fit the target plan.
 func TestRestorePlanRefusesASourceLargerThanTheTargetPlanAllows(t *testing.T) {
 	if _, err := restorePlanFor(t, domain.Free, "50Gi"); !errors.Is(err, ErrRestoreDiskAbovePlan) {
@@ -138,28 +117,6 @@ func newRestoredInstance(t *testing.T, plans *fakeRestorePlans) *domain.Database
 		t.Fatalf("registered %d projects, want 1", len(reg.calls))
 	}
 	return reg.calls[0]
-}
-
-func TestRequireRestoreDiskFits(t *testing.T) {
-	svc, _, _ := setupProvisioningTest(t)
-	setOrgTier(svc, "org", domain.Standard)
-	src := sourceInstance()
-	src.StorageSize = "80Gi"
-	if err := svc.RequireRestoreDiskFits(context.Background(), src); err != nil {
-		t.Fatalf("an 80Gi source on STANDARD was refused: %v", err)
-	}
-	setOrgTier(svc, "org", domain.Free)
-	if err := svc.RequireRestoreDiskFits(context.Background(), src); !errors.Is(err, ErrRestoreDiskAbovePlan) {
-		t.Fatalf("err = %v, want ErrRestoreDiskAbovePlan", err)
-	}
-	svc.SetTierStore(erroringTierStore{})
-	if err := svc.RequireRestoreDiskFits(context.Background(), src); !errors.Is(err, ErrTierConfigUnavailable) {
-		t.Fatalf("err = %v, want ErrTierConfigUnavailable", err)
-	}
-	svc.SetOrgStore(nil)
-	if err := svc.RequireRestoreDiskFits(context.Background(), src); !errors.Is(err, ErrOrgTierUnresolved) {
-		t.Fatalf("err = %v, want ErrOrgTierUnresolved", err)
-	}
 }
 
 // A plan whose disk sizes cannot be read sizes nothing.

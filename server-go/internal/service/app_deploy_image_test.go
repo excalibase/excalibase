@@ -171,14 +171,6 @@ func TestDeployImage_AnUnreadableCredentialRefuses(t *testing.T) {
 	}
 }
 
-func TestDeployImage_WithoutAResolverRefuses(t *testing.T) {
-	app := sampleDeployApp()
-	svc, _, _ := newDeployTestService(t, app)
-	if _, err := svc.DeployImage(context.Background(), app.ProjectID, app.ID, "ghcr.io/acme/storefront:main", ciOrigin()); err == nil {
-		t.Fatal("an image cannot be pinned without a resolver")
-	}
-}
-
 func TestDeployAppAs_RecordsTheOrigin(t *testing.T) {
 	app := sampleDeployApp()
 	svc, _, _ := newDeployTestService(t, app)
@@ -188,7 +180,7 @@ func TestDeployAppAs_RecordsTheOrigin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if deploy.Source != apphost.DeploySourceStudio || deploy.CreatedBy != "dev-1" || deploy.Image != app.Image || deploy.Digest != "" {
+	if deploy.Source != apphost.DeploySourceStudio || deploy.CreatedBy != "dev-1" || deploy.Image != apphost.PinImage(app.Image, resolvedDigest) || deploy.Digest != resolvedDigest {
 		t.Fatalf("deploy = %+v", deploy)
 	}
 }

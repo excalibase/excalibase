@@ -41,12 +41,12 @@ func NewRetainedBackupsHandler(source storage.RetainedServiceBackupReader, membe
 }
 
 // OrgRoutes mounts the reads under /api/orgs/{orgId}.
-func (h *RetainedBackupsHandler) OrgRoutes(r chi.Router, gate func(http.Handler) http.Handler) {
-	r.With(gate).Get("/retained-backups", h.List)
-	r.With(gate).Get("/retained-backups/{backupId}", h.Get)
+func (h *RetainedBackupsHandler) OrgRoutes(r chi.Router) {
+	r.Get("/retained-backups", h.List)
+	r.Get("/retained-backups/{backupId}", h.Get)
 	if h.actions != nil {
-		r.With(gate).Post("/retained-backups/{backupId}/restore", h.Restore)
-		r.With(gate).Post("/retained-backups/{backupId}/download-link", h.DownloadLink)
+		r.Post("/retained-backups/{backupId}/restore", h.Restore)
+		r.Post("/retained-backups/{backupId}/download-link", h.DownloadLink)
 	}
 }
 

@@ -8,7 +8,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/imagedigest"
 )
 
@@ -19,7 +18,6 @@ func TestDeployApp_FlagOnPinsTheDigestAndReusesTheNodeCopy(t *testing.T) {
 	svc, deploys, kube := newDeployTestService(t, app)
 	resolver := &stubResolver{digest: resolvedDigest}
 	svc.SetImageResolver(resolver)
-	svc.SetFeatureFlags(features.NewStatic(features.AppImagePin))
 
 	deploy, err := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev")
 	if err != nil {
@@ -47,32 +45,11 @@ func TestDeployApp_FlagOnPinsTheDigestAndReusesTheNodeCopy(t *testing.T) {
 	}
 }
 
-// Off, nothing changes: the tag is used as recorded, always pulled, and the registry is never asked.
-func TestDeployApp_FlagOffLeavesTheDeployUnchanged(t *testing.T) {
-	app := sampleDeployApp()
-	svc, _, kube := newDeployTestService(t, app)
-	resolver := &stubResolver{digest: resolvedDigest}
-	svc.SetImageResolver(resolver)
-	svc.SetFeatureFlags(features.NewStatic())
-
-	if _, err := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev"); err != nil {
-		t.Fatal(err)
-	}
-	container := kube.AppWorkloads[rolloutKey(app, testDeployNamespace)].Deployment.Spec.Template.Spec.Containers[0]
-	if container.Image != app.Image || container.ImagePullPolicy != corev1.PullAlways {
-		t.Errorf("flag off must keep %q and Always, got %q %q", app.Image, container.Image, container.ImagePullPolicy)
-	}
-	if len(resolver.asked) != 0 {
-		t.Errorf("the registry was asked %d times with the flag off", len(resolver.asked))
-	}
-}
-
 // A registry that cannot answer fails the deploy with its own words; nothing is recorded or applied, and no tag is run instead.
 func TestDeployApp_FlagOnFailsTheDeployWhenTheDigestCannotBeResolved(t *testing.T) {
 	app := sampleDeployApp()
 	svc, deploys, kube := newDeployTestService(t, app)
 	svc.SetImageResolver(&stubResolver{err: imagedigest.ErrRateLimited})
-	svc.SetFeatureFlags(features.NewStatic(features.AppImagePin))
 
 	_, err := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev")
 	if !errors.Is(err, imagedigest.ErrRateLimited) {
@@ -83,25 +60,12 @@ func TestDeployApp_FlagOnFailsTheDeployWhenTheDigestCannotBeResolved(t *testing.
 	}
 }
 
-func TestDeployApp_FlagOnWithNoResolverFailsClearly(t *testing.T) {
-	app := sampleDeployApp()
-	svc, deploys, _ := newDeployTestService(t, app)
-	svc.SetFeatureFlags(features.NewStatic(features.AppImagePin))
-	if _, err := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev"); err == nil {
-		t.Fatal("want an error: no resolver, no silent tag deploy")
-	}
-	if len(deploys.deploys) != 0 {
-		t.Fatal("nothing may be recorded")
-	}
-}
-
 // A redeploy (the rollback) runs the digest its source deploy recorded and does not ask the registry.
 func TestRedeployApp_FlagOnRunsTheRecordedDigestWithoutAskingTheRegistry(t *testing.T) {
 	app := sampleDeployApp()
 	svc, _, kube := newDeployTestService(t, app)
 	resolver := &stubResolver{digest: resolvedDigest}
 	svc.SetImageResolver(resolver)
-	svc.SetFeatureFlags(features.NewStatic(features.AppImagePin))
 	first, err := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev")
 	if err != nil {
 		t.Fatal(err)
@@ -127,29 +91,6 @@ func TestRedeployApp_FlagOnRunsTheRecordedDigestWithoutAskingTheRegistry(t *test
 	}
 }
 
-// A rollback to a deploy made before the flag was on has no digest on record:
-// it is resolved once now rather than left as a tag that is pulled on every restart.
-func TestRedeployApp_FlagOnPinsAnOlderUnpinnedDeploy(t *testing.T) {
-	app := sampleDeployApp()
-	svc, _, kube := newDeployTestService(t, app)
-	first, err := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev")
-	if err != nil {
-		t.Fatal(err)
-	}
-	resolver := &stubResolver{digest: resolvedDigest}
-	svc.SetImageResolver(resolver)
-	svc.SetFeatureFlags(features.NewStatic(features.AppImagePin))
-
-	again, err := svc.RedeployApp(context.Background(), app.ProjectID, app.ID, first.ID, "dev")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if again.Digest != resolvedDigest || len(resolver.asked) != 1 {
-		t.Fatalf("digest %q, asked %d", again.Digest, len(resolver.asked))
-	}
-	_ = kube
-}
-
 // An image that is already a digest is not resolved again; one anonymous request only decides whether it is public.
 func TestDeployApp_FlagOnKeepsAnAlreadyPinnedImage(t *testing.T) {
 	app := sampleDeployApp()
@@ -157,7 +98,6 @@ func TestDeployApp_FlagOnKeepsAnAlreadyPinnedImage(t *testing.T) {
 	svc, _, kube := newDeployTestService(t, app)
 	resolver := &stubResolver{digest: "sha256:" + repeat("ee", 32)}
 	svc.SetImageResolver(resolver)
-	svc.SetFeatureFlags(features.NewStatic(features.AppImagePin))
 
 	deploy, err := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev")
 	if err != nil {
@@ -180,7 +120,6 @@ func TestDeployApp_FlagOnDoesNotDialAnOperatorRegistry(t *testing.T) {
 	svc.SetLocalRegistries([]string{"localhost:5000"})
 	resolver := &stubResolver{digest: resolvedDigest}
 	svc.SetImageResolver(resolver)
-	svc.SetFeatureFlags(features.NewStatic(features.AppImagePin))
 	if _, err := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev"); err != nil {
 		t.Fatal(err)
 	}
@@ -221,7 +160,6 @@ func privateImageService(t *testing.T) (*AppDeployService, *apphost.App, *privat
 	svc.SetRegistryCredentials(registries)
 	registry := &privateRegistry{}
 	svc.SetImageResolver(registry)
-	svc.SetFeatureFlags(features.NewStatic(features.AppImagePin))
 	container := func() corev1.Container {
 		return kube.AppWorkloads[rolloutKey(app, testDeployNamespace)].Deployment.Spec.Template.Spec.Containers[0]
 	}
@@ -253,7 +191,6 @@ func TestDeployApp_PublicImageRecordsItsMode(t *testing.T) {
 	app := sampleDeployApp()
 	svc, _, _ := newDeployTestService(t, app)
 	svc.SetImageResolver(&stubResolver{digest: resolvedDigest})
-	svc.SetFeatureFlags(features.NewStatic(features.AppImagePin))
 	deploy, err := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev")
 	if err != nil {
 		t.Fatal(err)
@@ -289,7 +226,6 @@ func TestDeployApp_AnOperatorRegistryImageKeepsAlways(t *testing.T) {
 	app.Image = "localhost:5000/acme/storefront@" + resolvedDigest
 	svc, _, kube := newDeployTestService(t, app)
 	svc.SetLocalRegistries([]string{"localhost:5000"})
-	svc.SetFeatureFlags(features.NewStatic(features.AppImagePin))
 	if _, err := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev"); err != nil {
 		t.Fatal(err)
 	}
@@ -298,30 +234,11 @@ func TestDeployApp_AnOperatorRegistryImageKeepsAlways(t *testing.T) {
 	}
 }
 
-// An already-pinned image whose registry cannot be asked fails the deploy instead of guessing a mode.
-func TestDeployApp_FlagOnPinnedImageFailsWhenItsModeCannotBeChecked(t *testing.T) {
-	app := sampleDeployApp()
-	app.Image = "ghcr.io/acme/storefront@" + resolvedDigest
-	svc, deploys, _ := newDeployTestService(t, app)
-	svc.SetFeatureFlags(features.NewStatic(features.AppImagePin))
-	if _, err := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev"); err == nil {
-		t.Fatal("want an error with no resolver")
-	}
-	svc.SetImageResolver(&stubResolver{err: imagedigest.ErrUnavailable})
-	if _, err := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev"); !errors.Is(err, imagedigest.ErrUnavailable) {
-		t.Fatalf("err = %v", err)
-	}
-	if len(deploys.deploys) != 0 {
-		t.Fatal("nothing may be recorded")
-	}
-}
-
 // A registry that refuses anonymously and no saved credential: the deploy fails with the refusal.
 func TestDeployApp_PrivateImageWithoutACredentialFails(t *testing.T) {
 	app := sampleDeployApp()
 	svc, _, _ := newDeployTestService(t, app)
 	svc.SetImageResolver(&privateRegistry{})
-	svc.SetFeatureFlags(features.NewStatic(features.AppImagePin))
 	if _, err := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev"); !errors.Is(err, imagedigest.ErrDenied) {
 		t.Fatalf("err = %v, want ErrDenied", err)
 	}
@@ -333,7 +250,6 @@ func TestDeployApp_PinnedPrivateImageKeepsAlways(t *testing.T) {
 	app.Image = "ghcr.io/acme/storefront@" + resolvedDigest
 	svc, _, kube := newDeployTestService(t, app)
 	svc.SetImageResolver(&privateRegistry{})
-	svc.SetFeatureFlags(features.NewStatic(features.AppImagePin))
 	deploy, err := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev")
 	if err != nil {
 		t.Fatal(err)
@@ -353,7 +269,6 @@ func TestDeployImage_FlagOnKeepsAnInternalRegistryImageOnAlways(t *testing.T) {
 	svc.SetImageResolver(resolver)
 	internal := testInternalRegistry(t)
 	svc.SetInternalRegistry(internal)
-	svc.SetFeatureFlags(features.NewStatic(features.AppImagePin))
 	image, err := internal.Image(app.ProjectID, app.Name, resolvedDigest)
 	if err != nil {
 		t.Fatal(err)

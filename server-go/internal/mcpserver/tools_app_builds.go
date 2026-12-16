@@ -7,7 +7,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/sitebuilds"
 )
 
@@ -46,15 +45,15 @@ type listAppBuildsArgs struct {
 // appGitTools are dark behind appgitbuilds (EXC-547). The GitHub sign-in and the choice of repository access stay in Studio.
 func appGitTools() []entry {
 	return []entry{
-		dark(features.AppGitBuilds, tool("connect_app_repo", "Connect a GitHub repository and branch to a container app, so every push to that branch builds an image in a sandbox and deploys it; "+
+		needing(NeedAppGitBuilds, tool("connect_app_repo", "Connect a GitHub repository and branch to a container app, so every push to that branch builds an image in a sandbox and deploys it; "+
 			"the first build starts at once. The user must have signed in with GitHub and installed the platform's GitHub App; if not, this says what to ask them. "+
 			"Build arguments are plain values in the image's history and can appear in build logs: never pass secrets (set_app_secret is for those).", writeTool, connectAppRepo)),
 		// Not dark: the route stays open with the flag off so a connection can always be removed.
 		tool("disconnect_app_repo", "Stop building a container app from git: pushes no longer build it and its queued builds are cancelled. "+
 			"Needs Developer. The app keeps running its last deploy.", writeTool, disconnectAppRepo),
-		dark(features.AppGitBuilds, tool("rebuild_app", "Queue a build of the connected branch's latest commit now, without a push. Needs Developer; it counts toward the plan's app builds per hour. "+
+		needing(NeedAppGitBuilds, tool("rebuild_app", "Queue a build of the connected branch's latest commit now, without a push. Needs Developer; it counts toward the plan's app builds per hour. "+
 			"Follow it with list_app_builds.", writeTool, rebuildApp)),
-		dark(features.AppGitBuilds, tool("list_app_builds", "A container app's git builds, newest first, with their status and why one failed. "+
+		needing(NeedAppGitBuilds, tool("list_app_builds", "A container app's git builds, newest first, with their status and why one failed. "+
 			"Pass build_id to read one build with its log (Developer and above, on a write-capable token: a log can print what the build was given).", readTool, listAppBuilds)),
 	}
 }

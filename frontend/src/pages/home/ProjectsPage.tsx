@@ -123,8 +123,8 @@ export function ProjectsPage() {
   const projects = useMemo(() => (org ? data.filter((p) => p.orgId === org.id) : data), [org, data]);
   const { byProject } = useProjectServices(projects);
   const rows = buildRows(projects, (id) => servicesOf(byProject.get(id)?.apps, byProject.get(id)?.sites, failedLists(byProject.get(id))));
-  const { containers, featureOn } = useProjectContainers();
-  const tableColumns = useMemo(() => columns(new Date(), featureOn ? containers : undefined), [featureOn, containers]);
+  const { containers } = useProjectContainers();
+  const tableColumns = useMemo(() => columns(new Date(), containers), [containers]);
 
   return (
     <div className={PAGE_CONTAINER_CLASS} data-testid="projects-page">

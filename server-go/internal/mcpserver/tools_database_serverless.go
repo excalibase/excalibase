@@ -3,8 +3,6 @@ package mcpserver
 import (
 	"context"
 	"net/http"
-
-	"github.com/excalibase/provisioning-poc/internal/features"
 )
 
 type databaseServerlessArgs struct {
@@ -14,7 +12,7 @@ type databaseServerlessArgs struct {
 
 func databaseServerlessTools() []entry {
 	return []entry{
-		dark(features.ServerlessWarmPool, tool("set_database_serverless", "Make the project's database serverless (it sleeps when idle and wakes on the next connection) or always-on. "+
+		needing(NeedServerless, tool("set_database_serverless", "Make the project's database serverless (it sleeps when idle and wakes on the next connection) or always-on. "+
 			"The price is the same either way. A sleeping database is woken before it is made always-on. Postgres databases that run one copy only; refused where the platform cannot sleep and wake databases. Admins only.", writeTool, setDatabaseServerless)),
 	}
 }

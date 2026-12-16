@@ -9,12 +9,12 @@
 # APPS=1 installs with --apps and walks Containers (EXC-575, apps-journey.sh):
 # under gVisor where the engine has runsc, else the documented opt-out
 # (--app-sandbox none), which the run says. APP_SANDBOX forces either.
-# FUNCTIONS=1 (with APPS=1, under gVisor) turns on FEATURE_FUNCTIONRUNTIMEDOCKER and walks edge functions
+# FUNCTIONS=1 (with APPS=1, under gVisor) sets DENO_RUNTIME_IMAGE and DENO_RUNTIME_SECRET (which is what offers the docker function runtime) and walks edge functions
 # on the host (EXC-965, functions-journey.sh): a function deployed through the real engine and runsc, and called.
 # DOCUMENTDB=1 installs with --documentdb and walks DocumentDB (EXC-576,
 # documentdb-journey.sh): mongosh on the host, Studio's browser, Mongo users,
 # pause, resume, backup and restore.
-# DOCUMENTDB_ENGINE=1 (with DOCUMENTDB=1) turns FEATURE_DOCUMENTDBENGINE on and walks the engine serving
+# DOCUMENTDB_ENGINE=1 (with DOCUMENTDB=1) walks the engine serving
 # DocumentDB projects (EXC-930, documentdb-engine-journey.sh): the platform files each project's engine
 # record, a project's key reads and writes its own collections, and another project's key reaches none of
 # them. Needs GRAPHQL_IMAGE to be an engine that serves document projects.
@@ -33,7 +33,7 @@
 # log-search-journey.sh): a project's line in Loki under its own labels, found
 # by its search and not another project's, after a restart and the container's
 # removal, and a deleted project's lines asked of Loki for that project alone
-# (EXC-678, FEATURE_LOGDELETION=true). Without it no Loki runs. It removes the project's database container,
+# (EXC-678, stored logs go with a deleted project). Without it no Loki runs. It removes the project's database container,
 # so it runs last.
 # REQUEST_METRICS=1 turns request charts and slow queries on and walks them (EXC-673,
 # request-charts-journey.sh): calls and a slow statement show in their own project
@@ -202,36 +202,23 @@ echo "== install"
 P="$P ${DISKS_ARGS:-}"
 sed -i '/^EDGE_HTTP_PORT=\|^EDGE_HTTPS_PORT=/d; s|^FILES_PUBLIC_URL=.*|FILES_PUBLIC_URL=https://files.localhost:'"$PORT"'|; s|^STORAGE_PUBLIC_URL=.*|STORAGE_PUBLIC_URL=https://api.localhost:'"$PORT"'/storage/v1/public-origin|' "$W/.env"
 [ -n "${APPS:-}" ] && echo "APP_DOMAIN_RESOLVER=$SMOKE_DNS:53" >> "$W/.env"
-# With the flag on the registry issues tokens and pull credentials, as it will once builds run (EXC-677).
-[ -n "${APP_REGISTRY:-}" ] && echo "FEATURE_APPGITBUILDS=true" >> "$W/.env"
-[ -n "${APP_REGISTRY:-}" ] && [ -n "${SITE_BUILDS:-}" ] && { APP_PREVIEWS=1; echo "FEATURE_APPPREVIEWS=true" >> "$W/.env"; }
-[ -n "${DOCUMENTDB_ENGINE:-}" ] && echo "FEATURE_DOCUMENTDBENGINE=true" >> "$W/.env"
-[ -n "${DOCUMENTDB_REALTIME:-}" ] && echo "FEATURE_DOCUMENTDB_REALTIME=true" >> "$W/.env"
-[ -n "${MAJOR_UPGRADE:-}" ] && echo "FEATURE_MAJORUPGRADE=true" >> "$W/.env"
-echo "FEATURE_DBREADADDRESS=true" >> "$W/.env"
+[ -n "${APP_REGISTRY:-}" ] && [ -n "${SITE_BUILDS:-}" ] && APP_PREVIEWS=1
 # The read-only login and rotation ending old sessions (EXC-675, rotation-journey.sh).
-echo "FEATURE_DBREADROLE=true" >> "$W/.env"
 # Stored logs go with a deleted project (EXC-678, log-search-journey.sh).
-[ -n "${HOST_LOGS:-}" ] && echo "FEATURE_LOGDELETION=true" >> "$W/.env"
 # Each project's function runtime as a gVisor container (EXC-965, functions-journey.sh).
 if [ -n "${FUNCTIONS:-}" ]; then
   DENO_RUNTIME_SECRET=$(openssl rand -hex 24)
-  printf 'FEATURE_FUNCTIONRUNTIMEDOCKER=true\nDENO_RUNTIME_IMAGE=%s\nDENO_RUNTIME_SECRET=%s\n' \
+  printf 'DENO_RUNTIME_IMAGE=%s\nDENO_RUNTIME_SECRET=%s\n' \
     "$(mirror_ref docker.io/excalibase/deno-runtime:main-a5d6148@sha256:6fef932ecda5e78ecd2fbff79d9ffa5c40061506baaae8ca8d14955b1a6f62c4)" "$DENO_RUNTIME_SECRET" >> "$W/.env"
 fi
 # The apps journey deploys a catalog template, reached by its siblings by name (EXC-669).
 # and the Cloudflare Tunnel connector, deployed with a made-up token (EXC-926).
-[ -n "${APPS:-}" ] && echo "FEATURE_TUNNELTEMPLATE=true" >> "$W/.env"
 # and a blue-green deploy with a switch back, behind a request loop through the edge (EXC-918).
-[ -n "${APPS:-}" ] && echo "FEATURE_APP_BLUE_GREEN=true" >> "$W/.env"
 # The deletion sweep looks every 15 minutes by default; each deletion a journey waits for would cost that.
 echo "EXCALIBASE_DELETION_SWEEP_INTERVAL_SECONDS=15" >> "$W/.env"
 # A second database in a project (EXC-946, multi-database-journey.sh), added through the project's container.
-[ -n "${MULTI_DATABASE:-}" ] && printf 'FEATURE_MULTI_DATABASE=true\nFEATURE_PROJECTCONTAINERS=true\n' >> "$W/.env"
 # The allow-list reports a single host's loopback-only database (EXC-665).
-echo "FEATURE_DBALLOWLIST=true" >> "$W/.env"
 # Blocked addresses report host-only on a single host (EXC-923).
-echo "FEATURE_DBGUARD=true" >> "$W/.env"
 printf 'EDGE_BIND_ADDRESS=127.0.0.1\nEDGE_HTTP_PORT=%s\nEDGE_HTTPS_PORT=%s\n' $((PORT-363)) $PORT >> "$W/.env"
 if [ -n "${SITE_BUILDS:-}" ]; then
   # Builds run under the apps' sandbox runtime, set here when apps are not installed.
@@ -248,7 +235,6 @@ SITES_BASE_DOMAIN=sites.test
 SITES_CLOUDFLARE_API_URL=http://$SITE_FAKES:8080/cf
 SITES_GIT_BUILDS_ENABLED=true
 BUILD_EGRESS_EXTRA_DENY_CIDRS=192.0.2.0/24
-FEATURE_SINGLEHOSTBUILDS=true
 SITES_GITHUB_APP_ID=4242
 SITES_GITHUB_APP_SLUG=smoke-app
 SITES_GITHUB_CLIENT_ID=smoke-client
@@ -258,7 +244,6 @@ SITES_GITHUB_API_URL=http://$SITE_FAKES:8080/gh
 SITES_GITHUB_WEB_URL=http://$SITE_FAKES:8080/gh
 SITES_GITHUB_APP_PRIVATE_KEY_FILE=/run/excalibase-github/app.pem
 SITES_BUILD_EGRESS_ALLOW=$SITE_FAKES:8080
-FEATURE_SITEPREVIEWS=true
 EOF
   printf 'services:\n  provisioning:\n    volumes:\n      - %s:/run/excalibase-github/app.pem:ro\n' "$W/github-app.pem" > "$W/sitebuilds.yml"
   P="$P -f $W/sitebuilds.yml"

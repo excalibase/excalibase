@@ -36,7 +36,6 @@ func TestLiveBlueGreenSwitchLosesNoRequest(t *testing.T) {
 	app := lab.app(t, "proj-livebg", "web", testimages.NginxUnprivileged127)
 	app.DeployStrategy, app.StandbyMinutes = apphost.StrategyBlueGreen, blueGreenStandby
 	svc, deploys, apps := lab.service(app)
-	svc.SetFeatureFlags(features.NewStatic(features.AppBlueGreen))
 
 	first := lab.deploy(t, svc, app)
 	lab.expectOutcome(t, deploys, first.ID, apphost.DeployStatusSucceeded, apphost.StatusRunning)
@@ -103,7 +102,7 @@ func expectRestartedPlatformRetires(t *testing.T, lab *appLiveLab, probe *edgePr
 		t.Fatalf("%d ready pods before the retire, want the serving copy and the warm one", before)
 	}
 	afterRestart := lab.newService(apps, deploys)
-	afterRestart.SetFeatureFlags(features.NewStatic(features.AppBlueGreen))
+	afterRestart.SetFeatureFlags(features.NewStatic())
 	load := probe.startLoad()
 	if retired := afterRestart.RetireExpiredStandbys(lab.ctx, time.Now()); retired != 1 {
 		t.Fatalf("the restarted platform retired %d standbys, want 1", retired)

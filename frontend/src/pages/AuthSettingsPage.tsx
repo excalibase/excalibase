@@ -10,9 +10,7 @@ import { AuthProvidersCard } from '../components/auth/AuthProvidersCard';
 import { EmailSignInCard } from '../components/auth/EmailSignInCard';
 import { GuestSignInCard } from '../components/auth/GuestSignInCard';
 import { MFACard } from '../components/auth/MFACard';
-import { AllowNewUsersToggle } from '../components/auth/AllowNewUsersToggle';
 import { RedirectUrlsCard } from '../components/auth/RedirectUrlsCard';
-import { useFeatureEnabled } from '../hooks/useDeploymentMode';
 import { serverErrorMessage } from '../utils/serverError';
 
 const inputClass = 'w-full px-3 py-2 bg-bg-secondary border border-border-primary rounded-lg text-text-primary text-sm';
@@ -96,11 +94,6 @@ function SiteUrlForm({ projectId, initial }: { readonly projectId: string; reado
 export function AuthSettingsSections() {
   const { projectId } = useParams<{ projectId: string }>();
   const { data, isLoading, isError } = useAuthSettings(projectId || '');
-  const { enabled: oauthOn } = useFeatureEnabled('authoauth');
-  const { enabled: otpOn } = useFeatureEnabled('authotp');
-  const { enabled: guestOn } = useFeatureEnabled('authguest');
-  const { enabled: hooksOn } = useFeatureEnabled('authhooks');
-  const { enabled: mfaOn } = useFeatureEnabled('authmfa');
 
   if (isLoading) {
     return <div className="flex justify-center py-16"><Loader2 className="w-8 h-8 animate-spin text-purple-400" /></div>;
@@ -110,21 +103,16 @@ export function AuthSettingsSections() {
       {isError || !data
         ? <p className="text-sm text-red-400" role="alert">Could not load the auth settings.</p>
         : <SiteUrlForm projectId={projectId || ''} initial={data} />}
-      {!(oauthOn || otpOn || guestOn) && data && (
-        <section className="mt-8 rounded-lg border border-border-primary bg-surface-card p-4" data-testid="allow-new-users-card">
-          <AllowNewUsersToggle projectId={projectId || ''} settings={data} />
-        </section>
-      )}
-      {(oauthOn || otpOn || guestOn) && data && (
+      {data && (
         <div className="mt-8 space-y-6">
           <RedirectUrlsCard projectId={projectId || ''} settings={data} />
-          {otpOn && <EmailSignInCard projectId={projectId || ''} settings={data} />}
-          {guestOn && <GuestSignInCard projectId={projectId || ''} settings={data} />}
-          {oauthOn && <AuthProvidersCard projectId={projectId || ''} />}
+          <EmailSignInCard projectId={projectId || ''} settings={data} />
+          <GuestSignInCard projectId={projectId || ''} settings={data} />
+          <AuthProvidersCard projectId={projectId || ''} />
         </div>
       )}
-      {hooksOn && projectId && <div className="mt-8"><AuthHooksCard projectId={projectId} /></div>}
-      {mfaOn && data && <div className="mt-8"><MFACard projectId={projectId || ''} settings={data} /></div>}
+      {projectId && <div className="mt-8"><AuthHooksCard projectId={projectId} /></div>}
+      {data && <div className="mt-8"><MFACard projectId={projectId || ''} settings={data} /></div>}
     </>
   );
 }

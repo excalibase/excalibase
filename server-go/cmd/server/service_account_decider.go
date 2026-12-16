@@ -31,16 +31,12 @@ func (d accountDirectory) FindOrgByID(ctx context.Context, id string) (*domain.O
 }
 
 func (d accountDirectory) FindProject(ctx context.Context, id string) (*domain.Project, error) {
-	if !features.Enabled(ctx, d.flags, features.ProjectContainers) {
-		return nil, storage.ErrContainerNotFound
-	}
+
 	return d.projects.FindProject(ctx, id)
 }
 
 func (d accountDirectory) ProjectForDatabase(ctx context.Context, databaseID string) (*domain.Project, error) {
-	if !features.Enabled(ctx, d.flags, features.ProjectContainers) {
-		return nil, storage.ErrContainerNotFound
-	}
+
 	return d.projects.ProjectForDatabase(ctx, databaseID)
 }
 

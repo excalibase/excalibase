@@ -29,7 +29,7 @@ func appGitRouter(service *sitebuilds.Service, flagOn bool) http.Handler {
 	h := NewAppGitHandler(service)
 	r := chi.NewRouter()
 	r.Route("/api/projects/{projectId}/apps/{appId}", func(r chi.Router) {
-		h.Routes(r, func(next http.Handler) http.Handler { return next }, darkGate(flagOn))
+		h.Routes(r, func(next http.Handler) http.Handler { return next })
 	})
 	return r
 }
@@ -39,23 +39,6 @@ var appGitRoutes = []struct{ method, path string }{
 	{"POST", "/api/projects/p1/apps/a1/git/sign-in"}, {"GET", "/api/projects/p1/apps/a1/git/repositories"},
 	{"GET", "/api/projects/p1/apps/a1/builds"}, {"POST", "/api/projects/p1/apps/a1/builds"},
 	{"GET", "/api/projects/p1/apps/a1/builds/b1"},
-}
-
-// With the flag off every app git route but the disconnect answers as never mounted.
-func TestAppGit_FlagOffIsNotFoundButDisconnectAnswers(t *testing.T) {
-	router := appGitRouter(sitebuilds.NewService(nil, nil, nil, nil, nil, sitebuilds.Options{Mode: sitebuilds.ModeSingleHost}), false)
-	for _, route := range appGitRoutes {
-		recorder := httptest.NewRecorder()
-		router.ServeHTTP(recorder, gitRequest(route.method, route.path, "{}"))
-		if recorder.Code != http.StatusNotFound || recorder.Body.String() != "404 page not found\n" {
-			t.Errorf("%s %s = %d %q, want the unmounted answer", route.method, route.path, recorder.Code, recorder.Body.String())
-		}
-	}
-	recorder := httptest.NewRecorder()
-	router.ServeHTTP(recorder, gitRequest("DELETE", "/api/projects/p1/apps/a1/git", ""))
-	if recorder.Code == http.StatusNotFound {
-		t.Fatalf("the disconnect reaches the service with the flag off: %d %s", recorder.Code, recorder.Body.String())
-	}
 }
 
 // Git builds off for the install hide the app routes too; only the disconnect still reaches the service.

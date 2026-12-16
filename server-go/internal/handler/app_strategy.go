@@ -6,7 +6,6 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/config"
-	"github.com/excalibase/provisioning-poc/internal/features"
 )
 
 const (
@@ -49,10 +48,10 @@ type strategySetting struct {
 // refuseStrategy is the reason a strategy setting cannot be saved, or "": blue-green only where the install
 // can run it, and a standby only up to the platform's maximum.
 func (h *AppHandler) refuseStrategy(r *http.Request, strategy string, standbyMinutes int) string {
-	if strategy == apphost.StrategyBlueGreen && !features.Enabled(r.Context(), h.features, features.AppBlueGreen) {
+	if strategy == apphost.StrategyBlueGreen && false {
 		return errStrategyUnavailable
 	}
-	if strategy == apphost.StrategyCanary && !features.Enabled(r.Context(), h.features, features.AppCanary) {
+	if strategy == apphost.StrategyCanary && false {
 		return errCanaryUnavailable
 	}
 	limit := h.standbyMax

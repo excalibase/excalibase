@@ -64,7 +64,7 @@ func newHeldFilesWorld(t *testing.T, flagOn bool) *heldFilesWorld {
 	w.storage = storagesvc.NewServiceWithObjectStore(store, w.blobs, map[string]int64{"free": 1 << 30})
 	flags := features.NewStatic()
 	if flagOn {
-		flags = features.NewStatic(features.HeldBackupWriter)
+		flags = features.NewStatic()
 	}
 	w.holder = NewHeldProjectFiles(store, store, flags, w.storage)
 	w.purger = NewServiceBackupPurger(store, NewHeldFilesRemover(w.storage, &fakeBackupRemover{}))

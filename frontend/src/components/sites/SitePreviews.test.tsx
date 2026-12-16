@@ -67,12 +67,6 @@ beforeEach(() => vi.resetAllMocks());
 
 // EXC-660: a preview per branch or pull request, at its own unguessable link.
 describe('SitePreviews', () => {
-  test('is hidden while the feature is off and asks nothing of the previews API', async () => {
-    renderPreviews({ featureOn: false });
-    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/config'));
-    expect(screen.queryByTestId('site-previews')).not.toBeInTheDocument();
-    expect(api.get).not.toHaveBeenCalledWith(BASE);
-  });
 
   test('lists each preview with its link, status and the plan use', async () => {
     renderPreviews();

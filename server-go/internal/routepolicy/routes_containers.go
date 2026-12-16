@@ -2,8 +2,7 @@ package routepolicy
 
 import "github.com/excalibase/provisioning-poc/internal/authz"
 
-// containerRows cover the project container API (EXC-764 P4), behind
-// FEATURE_PROJECTCONTAINERS. A {projectId} here may be a container id or the id
+// containerRows cover the project container API (EXC-764 P4), always mounted. A {projectId} here may be a container id or the id
 // of one of its databases.
 var containerRows = []Row{
 	{Methods: get, Pattern: "/api/projects", Auth: AuthSession, Action: authz.ProjectList, Owner: OwnerNone, Discloses: NoSecret, Note: "lists the containers of the caller's own orgs"},

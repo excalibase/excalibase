@@ -45,6 +45,18 @@ func (m *memAuthSettingsStore) SetAuthSettings(_ context.Context, projectID stri
 	return nil
 }
 
+func (m *memAuthSettingsStore) GetAuthSignIn(context.Context, string) (domain.ProjectAuthSignIn, error) {
+	return domain.DefaultAuthSignIn(), m.err
+}
+
+func (m *memAuthSettingsStore) SetAuthSettingsWithSignIn(_ context.Context, projectID string, settings domain.ProjectAuthSettings, _ domain.ProjectAuthSignIn) error {
+	return m.SetAuthSettings(context.Background(), projectID, settings)
+}
+
+func (m *memAuthSettingsStore) SetGuestCaptchaSecretSet(context.Context, string, bool) error {
+	return m.err
+}
+
 type authSettingsFixture struct {
 	router  *chi.Mux
 	handler *ProvisioningHandler
@@ -61,6 +73,7 @@ func setupAuthSettingsHandler(t *testing.T) authSettingsFixture {
 	h := NewProvisioningHandler(svc, &adminOrgStore{})
 	authStore := &memAuthSettingsStore{settings: map[string]domain.ProjectAuthSettings{}}
 	h.SetAuthSettingsStore(authStore)
+	h.SetAuthOAuth(AuthOAuthDeps{SignIn: authStore})
 
 	r := chi.NewRouter()
 	r.Route("/api/projects/{projectId}/auth-settings", func(r chi.Router) {
@@ -70,9 +83,15 @@ func setupAuthSettingsHandler(t *testing.T) authSettingsFixture {
 	return authSettingsFixture{router: r, handler: h, store: authStore}
 }
 
-func decodeAuthSettings(t *testing.T, body []byte) authSettingsResponse {
+// authSettingsView is what these tests read of the answer.
+type authSettingsView struct {
+	RequireEmailVerification bool   `json:"requireEmailVerification"`
+	SiteURL                  string `json:"siteUrl"`
+}
+
+func decodeAuthSettings(t *testing.T, body []byte) authSettingsView {
 	t.Helper()
-	var out authSettingsResponse
+	var out authSettingsView
 	if err := json.Unmarshal(body, &out); err != nil {
 		t.Fatalf("decode auth settings response: %v (%s)", err, body)
 	}

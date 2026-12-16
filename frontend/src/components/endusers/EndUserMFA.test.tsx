@@ -36,17 +36,10 @@ beforeEach(() => {
 });
 
 describe('Reset MFA', () => {
-  test('is not offered while authmfa is off', async () => {
-    renderPanel({ authuser: true });
-    const user = userEvent.setup();
-    await user.click(await screen.findByRole('button', { name: 'Details of alice@x.test' }));
-    await within(await screen.findByTestId('end-user-details-3')).findByText('alice@x.test');
-    expect(screen.queryByRole('button', { name: /reset mfa/i })).not.toBeInTheDocument();
-  });
 
-  test('sits in the details with authuser, and resets after a confirm', async () => {
+  test('sits in the details, and resets after a confirm', async () => {
     vi.mocked(api.delete).mockResolvedValue({ data: undefined } as never);
-    renderPanel({ authuser: true, authmfa: true });
+    renderPanel({});
     const user = userEvent.setup();
     expect(await screen.findByTestId('end-user-3')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Reset MFA of alice@x.test' })).not.toBeInTheDocument();
@@ -59,22 +52,14 @@ describe('Reset MFA', () => {
     await waitFor(() => expect(api.delete).toHaveBeenCalledWith('/projects/p1/end-users/3/factors'));
   });
 
-  test('sits in the row when authmfa is on without authuser', async () => {
-    vi.mocked(api.delete).mockResolvedValue({ data: undefined } as never);
-    renderPanel({ authmfa: true });
-    const user = userEvent.setup();
-    const row = await screen.findByTestId('end-user-3');
-    await user.click(await within(row).findByRole('button', { name: 'Reset MFA of alice@x.test' }));
-    await user.click(screen.getByTestId('modal-confirm'));
-    await waitFor(() => expect(api.delete).toHaveBeenCalledWith('/projects/p1/end-users/3/factors'));
-  });
-
   test("shows auth's refusal", async () => {
     vi.mocked(api.delete).mockRejectedValue({ response: { status: 404, data: { error: 'no such user', code: 'user_not_found' } } });
-    renderPanel({ authmfa: true });
+    renderPanel({});
     const user = userEvent.setup();
-    const row = await screen.findByTestId('end-user-3');
-    await user.click(await within(row).findByRole('button', { name: 'Reset MFA of alice@x.test' }));
+    expect(await screen.findByTestId('end-user-3')).toBeInTheDocument();
+    await user.click(await screen.findByRole('button', { name: 'Details of alice@x.test' }));
+    const panel = await screen.findByTestId('end-user-details-3');
+    await user.click(await within(panel).findByRole('button', { name: 'Reset MFA of alice@x.test' }));
     await user.click(screen.getByTestId('modal-confirm'));
     expect(await screen.findByRole('alert')).toHaveTextContent(/no such user/);
   });

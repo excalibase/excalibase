@@ -29,12 +29,6 @@ test.describe('Copy database', () => {
     await mockBackups(page);
   });
 
-  test('is not offered while the feature is off', async ({ page }) => {
-    await mockConfig(page, false);
-    await page.goto(BACKUPS_URL);
-    await expect(page.getByRole('button', { name: /Backup History/i })).toBeVisible();
-    await expect(page.getByRole('button', { name: /^Copy$/ })).toHaveCount(0);
-  });
 
   test('copies the database as it is now and links the copy when it is ready', async ({ page }) => {
     await mockConfig(page, true);

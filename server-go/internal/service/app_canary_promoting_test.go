@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 )
 
@@ -119,36 +118,6 @@ func TestPromoting_AnUnhealthyCanaryIsStillEnded(t *testing.T) {
 	svc.SweepCanaries(context.Background(), time.Now())
 	if got := deploys.getByID(deploy.ID).Status; got != apphost.DeployStatusAborted {
 		t.Errorf("status %q", got)
-	}
-}
-
-func TestPromoting_WhatChangedMeanwhileEndsThePromote(t *testing.T) {
-	for name, change := range map[string]func(*testing.T, *AppDeployService, *apphost.App){
-		"the app was edited": func(t *testing.T, svc *AppDeployService, app *apphost.App) {
-			current, err := svc.lookupApp(app.ProjectID, app.ID)
-			if err == nil {
-				err = svc.apps.Update(current, current.Version)
-			}
-			if err != nil {
-				t.Error(err)
-			}
-		},
-		"the flag went off": func(_ *testing.T, svc *AppDeployService, _ *apphost.App) {
-			svc.SetFeatureFlags(features.NewStatic(features.AppBlueGreen))
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			svc, deploys, kube, app, deploy, finish := acceptedPromote(t)
-			duringWait(kube, func() { change(t, svc, app) })
-			finish()
-			got := deploys.getByID(deploy.ID)
-			if got.Status != apphost.DeployStatusCanary || promoting(got) || got.Spec.Report.Strategy.PromoteError == "" {
-				t.Errorf("status %q report %+v", got.Status, got.Spec.Report.Strategy)
-			}
-			if canary := kube.CanaryOf(testDeployNamespace, app.Name); canary == nil || canary.Copies != 1 {
-				t.Errorf("canary %+v, want it back at one copy", canary)
-			}
-		})
 	}
 }
 

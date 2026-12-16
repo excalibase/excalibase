@@ -8,8 +8,3 @@ enforces the policy. waker.ciliumPolicy must match the running CNI. Provisioning
 {{- if eq (toString .Values.waker.ciliumPolicy) "true" -}}cilium
 {{- end -}}
 {{- end -}}
-
-{{- /* "true" while FEATURE_BEHAVIOURREVIEW is on, else empty. The server reads only the exact value "true", so this does too. */ -}}
-{{- define "provisioning.behaviourReviewOn" -}}
-{{- if eq (toString (default "" .Values.env.FEATURE_BEHAVIOURREVIEW)) "true" -}}true{{- end -}}
-{{- end -}}

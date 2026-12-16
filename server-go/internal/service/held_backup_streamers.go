@@ -7,7 +7,7 @@ import (
 	"io"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
+
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 )
 
@@ -31,10 +31,7 @@ func (s *ProvisioningService) heldAppDiskSteps(deleteBackups bool) []deletionSte
 		return nil
 	}
 	return []deletionStep{{domain.DeletionStepWriteHeldAppDisks, func(ctx context.Context, inst *domain.DatabaseInstance) error {
-		// With the flag off the removal is what it always was: the apps are not stopped early.
-		if !features.Enabled(ctx, s.flags, features.HeldBackupWriter) {
-			return nil
-		}
+
 		if err := s.stopWorkloads(ctx, inst.ProjectID); err != nil {
 			return err
 		}

@@ -48,7 +48,7 @@ func backfillRead(pattern string) Row {
 	return Row{
 		Methods: get, Pattern: "/api/schema/{projectId}/backfills" + pattern,
 		Auth: AuthSession, Action: authz.SchemaListBackfills, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleDeveloper, Database: true, Discloses: NoSecret,
-		Note: "a backfill job carries the SQL it runs, so reading it takes Developer; dark behind FEATURE_BACKFILL", MySQL: true,
+		Note: "a backfill job carries the SQL it runs, so reading it takes Developer", MySQL: true,
 	}
 }
 
@@ -84,7 +84,7 @@ func schemaReadRows() []Row {
 func schemaWriteRows() []Row {
 	return []Row{
 		mysqlCapable(schemaWrite(authz.SchemaRunDDL, http.MethodPost, "/ddl")),
-		mysqlCapable(withNote(schemaWrite(authz.SchemaRunBackfill, http.MethodPost, "/backfills"), "runs the user's UPDATE in key-range batches as the project's owner role; dark behind FEATURE_BACKFILL")),
+		mysqlCapable(withNote(schemaWrite(authz.SchemaRunBackfill, http.MethodPost, "/backfills"), "runs the user's UPDATE in key-range batches as the project's owner role")),
 		mysqlCapable(schemaWrite(authz.SchemaRunBackfill, http.MethodPost, "/backfills/{jobId}/stop")),
 		mysqlCapable(schemaWrite(authz.SchemaRunBackfill, http.MethodPost, "/backfills/{jobId}/continue")),
 		// Table import (EXC-368): the preview writes nothing but parses an
@@ -93,7 +93,7 @@ func schemaWriteRows() []Row {
 		schemaWrite(authz.SchemaImport, http.MethodPost, "/import/preview"),
 		mysqlCapable(schemaWrite(authz.SchemaRunSQL, http.MethodPost, "/query")),
 		refusedOnMySQL(withNote(schemaWrite(authz.SchemaExplainSQL, http.MethodPost, "/explain"),
-			"plans one statement under EXPLAIN, never ANALYZE, as the SQL editor's role in a rolled-back read-only transaction (EXC-739); dark behind FEATURE_QUERYACTIVITY"), mysqlNoActivity),
+			"plans one statement under EXPLAIN, never ANALYZE, as the SQL editor's role in a rolled-back read-only transaction (EXC-739)"), mysqlNoActivity),
 		mysqlCapable(withNote(schemaWrite(authz.SchemaCheckChange, http.MethodPost, "/check"),
 			"reads SQL for what it would lock or break and runs nothing (EXC-933); on the rung that may run it")),
 		mysqlCapable(withNote(schemaWrite(authz.SchemaCheckChange, http.MethodPost, "/api-impact"),

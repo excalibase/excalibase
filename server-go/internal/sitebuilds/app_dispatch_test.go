@@ -244,23 +244,8 @@ type switchable struct{ on atomic.Bool }
 
 func (f *switchable) Enabled(context.Context, features.Feature) bool { return f.on.Load() }
 
-// The flag is a kill switch: an app build running when it goes off deploys nothing.
-func TestAppBuild_SwitchedOffWhileRunningDeploysNothing(t *testing.T) {
-	bed := newTestBed(true)
-	flag := &switchable{}
-	flag.on.Store(true)
-	bed.service.apps.Flags = flag
-	queued := bed.queue(t, KindApp)
-	bed.apps.onStatus = func() { flag.on.Store(false) }
-	bed.runAll()
-	done := bed.store.build(queued.ID)
-	if done.Status != StatusFailed || !strings.Contains(done.FailureReason, "nothing was deployed") || len(bed.publisher.published) != 0 {
-		t.Fatalf("%+v, published %+v", done, bed.publisher.published)
-	}
-}
-
 // With the flag off the dispatcher claims site builds only, so a queued app build never runs.
-func TestDispatcher_ClaimsAppBuildsOnlyWithTheFlagOn(t *testing.T) {
+func TestDispatcher_ClaimsAppBuildsOnlyWithAppsWired(t *testing.T) {
 	for _, appsOn := range []bool{true, false} {
 		bed := newTestBed(appsOn)
 		bed.store.builds = append(bed.store.builds, &Build{ID: "app-build-waiting", Kind: KindApp, AppID: testApp,
@@ -270,10 +255,6 @@ func TestDispatcher_ClaimsAppBuildsOnlyWithTheFlagOn(t *testing.T) {
 		kinds := bed.store.claimedKinds[0]
 		if appsOn != slices.Contains(kinds, KindApp) || !slices.Contains(kinds, KindSite) {
 			t.Errorf("apps on %v: claimed kinds %v", appsOn, kinds)
-		}
-		waiting := bed.store.build("app-build-waiting")
-		if !appsOn && (waiting.Status != StatusCancelled || !strings.Contains(waiting.FailureReason, "switched off")) {
-			t.Errorf("a queued app build with the flag off must be cancelled by name: %+v", waiting)
 		}
 	}
 	unwired := newTestBed(true)

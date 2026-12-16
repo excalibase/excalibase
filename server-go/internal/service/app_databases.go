@@ -26,7 +26,7 @@ type ContainerDatabaseReader interface {
 }
 
 // AppDatabases answers which databases an app may be given (EXC-946). An app is keyed by its project's
-// first database. It may always name that one; with FEATURE_MULTI_DATABASE on, it may also name any other
+// first database. It may always name that one; it may also name any other
 // database of the same project container. Nothing of another container, or another org, is ever found.
 type AppDatabases struct {
 	instances  storage.InstanceStore
@@ -40,7 +40,7 @@ func NewAppDatabases(instances storage.InstanceStore, containers ContainerDataba
 }
 
 func (a *AppDatabases) multi(ctx context.Context) bool {
-	return a.containers != nil && features.Enabled(ctx, a.flags, features.MultiDatabase)
+	return a.containers != nil
 }
 
 // Find is the database named name that apps of projectID may use, or nil when there is none.

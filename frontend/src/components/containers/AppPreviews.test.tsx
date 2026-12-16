@@ -64,15 +64,6 @@ const refusal = (status: number, error: string) => ({ response: { status, data: 
 beforeEach(() => vi.resetAllMocks());
 
 describe('AppPreviews', () => {
-  test('is hidden while the feature is off and asks nothing of the previews API', async () => {
-    serve(overview(), false);
-    renderCard();
-    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/config'));
-    await Promise.all(vi.mocked(api.get).mock.results.map((result) => result.value));
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(screen.queryByTestId('app-previews')).toBeNull();
-    expect(api.get).not.toHaveBeenCalledWith(BASE);
-  });
 
   test('lists a preview with its link, pull request, status, commit, expiry and the plan use', async () => {
     serve(overview());

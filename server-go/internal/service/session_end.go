@@ -63,7 +63,7 @@ $excalibase_await_replay$;
 
 // endsSessionsOnRotation reports whether a rotation ends the old sessions.
 func (s *ProvisioningService) endsSessionsOnRotation(ctx context.Context) bool {
-	return features.Enabled(ctx, s.flags, features.DBReadRole)
+	return true
 }
 
 // endRoleSessions ends the sessions the roles opened with their old passwords,

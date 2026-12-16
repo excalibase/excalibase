@@ -19,14 +19,14 @@ import (
 func (h *AppGitHandler) SetAuditLog(audit auditWriter) { h.audit = audit }
 
 // PreviewRoutes mounts the previews of an app (EXC-660) inside /apps/{appId}: a read for any member, the
-// mode for developers and the opt-ins that reach past a preview for Admins. dark hides them with apppreviews off.
-func (h *AppGitHandler) PreviewRoutes(r chi.Router, developer, admin, dark func(http.Handler) http.Handler) {
-	r.With(dark).Get("/previews", h.on(h.previewSettings))
-	r.With(dark, developer).Put("/previews/mode", h.on(h.setPreviewMode))
-	r.With(dark, admin).Put("/previews/access", h.on(h.setPreviewAccess))
-	r.With(dark, admin).Put("/previews/variables", h.on(h.setPreviewVariables))
-	r.With(dark, admin).Put("/previews/database", h.on(h.setPreviewDatabase))
-	r.With(dark, developer).Delete("/previews/{previewId}", h.on(h.removePreview))
+// mode for developers and the opt-ins that reach past a preview for Admins.
+func (h *AppGitHandler) PreviewRoutes(r chi.Router, developer, admin func(http.Handler) http.Handler) {
+	r.Get("/previews", h.on(h.previewSettings))
+	r.With(developer).Put("/previews/mode", h.on(h.setPreviewMode))
+	r.With(admin).Put("/previews/access", h.on(h.setPreviewAccess))
+	r.With(admin).Put("/previews/variables", h.on(h.setPreviewVariables))
+	r.With(admin).Put("/previews/database", h.on(h.setPreviewDatabase))
+	r.With(developer).Delete("/previews/{previewId}", h.on(h.removePreview))
 }
 
 // previewIDParam is the route parameter and the audit key for a preview's id.

@@ -68,24 +68,24 @@ func (h *OrgHandler) RequireOrgAction(action authz.Action) func(http.Handler) ht
 // mountIAMRoutes is a no-op while no IAM handler is wired, and on the handler-less value route tests build.
 func (h *OrgHandler) mountIAMRoutes(r chi.Router) {
 	if h != nil && h.iam != nil {
-		h.iam.OrgRoutes(r.With(h.refuseSuspendedIAMDeletes), h.iamGate)
+		h.iam.OrgRoutes(r.With(h.refuseSuspendedIAMDeletes))
 	}
 }
 
-// SetIAM mounts the policy routes under each org, behind the gate.
-func (h *OrgHandler) SetIAM(iam *IAMHandler, gate func(http.Handler) http.Handler) {
-	h.iam, h.iamGate = iam, gate
+// SetIAM mounts the policy routes under each org, .
+func (h *OrgHandler) SetIAM(iam *IAMHandler) {
+	h.iam = iam
 }
 
 // SetRetainedBackups mounts the read-only list of held service backups under each org.
-func (h *OrgHandler) SetRetainedBackups(retained *RetainedBackupsHandler, gate func(http.Handler) http.Handler) {
-	h.retainedBackups, h.retainedBackupsGate = retained, gate
+func (h *OrgHandler) SetRetainedBackups(retained *RetainedBackupsHandler) {
+	h.retainedBackups = retained
 }
 
 // mountRetainedBackupRoutes is a no-op while no held-backups handler is wired.
 func (h *OrgHandler) mountRetainedBackupRoutes(r chi.Router) {
 	if h != nil && h.retainedBackups != nil {
-		h.retainedBackups.OrgRoutes(r, h.retainedBackupsGate)
+		h.retainedBackups.OrgRoutes(r)
 	}
 }
 

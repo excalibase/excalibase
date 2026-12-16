@@ -1,5 +1,5 @@
 import { describe, test, expect, beforeEach, vi } from 'vitest';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
@@ -65,13 +65,6 @@ describe('DeleteAccountSection', () => {
     useAuthStore.setState({ user: { id: 'me', username: 'dev', email: EMAIL, role: 'user' }, isAuthenticated: true });
   });
 
-  test('with the flag off nothing shows and the preview is never read', async () => {
-    mockGets([OPEN_PREVIEW], { accountdelete: false });
-    const { client, container } = renderSection();
-    await waitFor(() => expect(client.getQueryState(['config'])?.status).toBe('success'));
-    expect(container).toBeEmptyDOMElement();
-    expect(previewCalls()).toBe(0);
-  });
 
   test('explains the grace, what goes and what is kept, and asks for the address before the button works', async () => {
     const u = userEvent.setup();

@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-
-	"github.com/excalibase/provisioning-poc/internal/features"
 )
 
 type databaseCopiesArgs struct {
@@ -16,9 +14,9 @@ type databaseCopiesArgs struct {
 
 func databaseCopiesTools() []entry {
 	return []entry{
-		dark(features.DBHA, tool("set_database_copies", "Change how many copies of the project's database run, one per machine, up to what the plan allows. "+
+		tool("set_database_copies", "Change how many copies of the project's database run, one per machine, up to what the plan allows. "+
 			"More copies give automatic failover and cost more CPU and memory against the plan; each needs a machine of its own. "+
-			"Lowering the count removes copies and needs accept_removing_copies. Admins only.", writeTool, setDatabaseCopies)),
+			"Lowering the count removes copies and needs accept_removing_copies. Admins only.", writeTool, setDatabaseCopies),
 	}
 }
 

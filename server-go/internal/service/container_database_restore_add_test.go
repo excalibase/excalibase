@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
+
 	"github.com/excalibase/provisioning-poc/internal/orgguard"
 	"github.com/excalibase/provisioning-poc/internal/planbudget"
 	"github.com/excalibase/provisioning-poc/internal/storage"
@@ -25,7 +25,7 @@ func (b *builtDatabase) record(_ context.Context, id string, ok bool, release fu
 }
 
 func TestARestoringAddLeavesTheBuiltDatabaseRestoringNotActive(t *testing.T) {
-	svc, store, _, container := containerService(t, features.MultiDatabase)
+	svc, store, _, container := containerService(t)
 	var build func()
 	svc.SetBackgroundRunner(func(f func()) { build = f })
 	built := &builtDatabase{}
@@ -46,7 +46,7 @@ func TestARestoringAddLeavesTheBuiltDatabaseRestoringNotActive(t *testing.T) {
 
 // The control: the same add without the restore is ACTIVE, so the RESTORING above is the restore's doing.
 func TestThePlainAddOfTheSameDatabaseIsActive(t *testing.T) {
-	svc, store, _, container := containerService(t, features.MultiDatabase)
+	svc, store, _, container := containerService(t)
 	added := addToContainer(t, svc, container)
 	if row, _ := store.FindByProjectID(added.ProjectID); row == nil || row.Status != "ACTIVE" {
 		t.Fatalf("row %+v", row)
@@ -54,7 +54,7 @@ func TestThePlainAddOfTheSameDatabaseIsActive(t *testing.T) {
 }
 
 func TestARestoringAddThatFailsToBuildIsToldAsAFailureAndLeavesNoDatabase(t *testing.T) {
-	svc, store, mock, container := containerService(t, features.MultiDatabase)
+	svc, store, mock, container := containerService(t)
 	var build func()
 	svc.SetBackgroundRunner(func(f func()) { build = f })
 	built := &builtDatabase{}
@@ -74,7 +74,7 @@ func TestARestoringAddThatFailsToBuildIsToldAsAFailureAndLeavesNoDatabase(t *tes
 }
 
 func TestARestoringAddIsRefusedWhereAnAddIsRefused(t *testing.T) {
-	svc, store, _, container := containerService(t, features.MultiDatabase)
+	svc, store, _, container := containerService(t)
 	svc.SetOrgGuard(orgguard.New(store, func(context.Context) (map[string]bool, error) { return map[string]bool{"org1": true}, nil }))
 	built := &builtDatabase{}
 	if _, err := svc.AddRestoringDatabase(context.Background(), container, testUser1, addPostgres(), built.record); !errors.Is(err, orgguard.ErrOrgSuspended) {
@@ -86,7 +86,7 @@ func TestARestoringAddIsRefusedWhereAnAddIsRefused(t *testing.T) {
 }
 
 func TestARestoringAddNamesTheDatabaseOnlyWhenTheContainerHoldsAnother(t *testing.T) {
-	svc, store, _, container := containerService(t, features.MultiDatabase)
+	svc, store, _, container := containerService(t)
 	svc.SetBackgroundRunner(func(f func()) { f() })
 	req := addPostgres()
 	req.ProjectName = "restored"
@@ -100,7 +100,7 @@ func TestARestoringAddNamesTheDatabaseOnlyWhenTheContainerHoldsAnother(t *testin
 }
 
 func TestARestoringAddIntoAStubIsRefusedAndTheStubSurvives(t *testing.T) {
-	svc, store, _, container := containerService(t, features.MultiDatabase)
+	svc, store, _, container := containerService(t)
 	stub := createWithoutDatabase(t, svc)
 	stubRow, _ := store.FindByProjectID(stub.ProjectID)
 	err := svc.containers.(linkedContainers).Projects.WithV2Writer(context.Background(), func(w storage.ProjectWriter) error {
@@ -126,7 +126,7 @@ func TestARestoringAddIntoAStubIsRefusedAndTheStubSurvives(t *testing.T) {
 
 // The control: a container that holds a real database takes the restore, so the refusal above is about the stub alone.
 func TestARestoringAddIntoAContainerWithADatabaseIsNotRefusedAsAStub(t *testing.T) {
-	svc, _, _, container := containerService(t, features.MultiDatabase)
+	svc, _, _, container := containerService(t)
 	addToContainer(t, svc, container)
 	svc.SetBackgroundRunner(func(f func()) { f() })
 	req := addPostgres()
@@ -162,7 +162,7 @@ func TestARestoringAddCountsAgainstThePlanAndTheCreditLikeAnyAdd(t *testing.T) {
 		"plan is full":   {Dimension: "MEMORY"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			svc, store, mock, container := containerService(t, features.MultiDatabase)
+			svc, store, mock, container := containerService(t)
 			svc.SetContainerStore(refusingBudget{svc.containers.(linkedContainers), refusal})
 			built := &builtDatabase{}
 			_, err := svc.AddRestoringDatabase(context.Background(), container, testUser1, addPostgres(), built.record)
@@ -192,7 +192,7 @@ func restoringDatabase(t *testing.T, svc *ProvisioningService, container string)
 }
 
 func TestSettlingARestoredDatabaseMakesItActiveOnceAndOnlyWhileItIsRestoring(t *testing.T) {
-	svc, store, _, container := containerService(t, features.MultiDatabase)
+	svc, store, _, container := containerService(t)
 	first := addToContainer(t, svc, container)
 	restored := restoringDatabase(t, svc, container)
 
@@ -212,7 +212,7 @@ func TestSettlingARestoredDatabaseMakesItActiveOnceAndOnlyWhileItIsRestoring(t *
 }
 
 func TestARestoredDatabaseThatIsBeingDeletedIsNotMadeActive(t *testing.T) {
-	svc, store, _, container := containerService(t, features.MultiDatabase)
+	svc, store, _, container := containerService(t)
 	addToContainer(t, svc, container)
 	restored := restoringDatabase(t, svc, container)
 	row, _ := store.FindByProjectID(restored)
@@ -226,7 +226,7 @@ func TestARestoredDatabaseThatIsBeingDeletedIsNotMadeActive(t *testing.T) {
 }
 
 func TestRemovingAFailedRestoredDatabaseRemovesOnlyItAndTellsTheProject(t *testing.T) {
-	svc, store, _, container := containerService(t, features.MultiDatabase)
+	svc, store, _, container := containerService(t)
 	first := addToContainer(t, svc, container)
 	restored := restoringDatabase(t, svc, container)
 
@@ -254,7 +254,7 @@ func restoringRowOf(t *testing.T, store *storage.FileSystemStore, id string) *do
 }
 
 func TestARecoveryPassRemovesAHeldRestoreNobodyIsLoadingAndOnlyThat(t *testing.T) {
-	svc, store, _, container := containerService(t, features.MultiDatabase)
+	svc, store, _, container := containerService(t)
 	kept := addToContainer(t, svc, container)
 	svc.SetBackgroundRunner(func(f func()) { f() })
 	built := &builtDatabase{}

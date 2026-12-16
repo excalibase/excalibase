@@ -56,7 +56,9 @@ func (h clusterBuildHost) appRunner(cfg config.AppConfig) (appBuildCluster, erro
 	return k8s.NewAppBuildRunner(h.client, options), nil
 }
 
-func (clusterBuildHost) place(cfg config.AppConfig) string { return "namespace " + cfg.AppBuild.Namespace }
+func (clusterBuildHost) place(cfg config.AppConfig) string {
+	return "namespace " + cfg.AppBuild.Namespace
+}
 
 // singleHostBuildHost runs app builds in the site builds' own sandbox on this host.
 type singleHostBuildHost struct{ runner *dockerbuilds.Runner }

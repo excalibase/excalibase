@@ -188,9 +188,9 @@ describe('SqlEditorPage backfills', () => {
     useAuthStore.getState().setAuth({ id: 'u1', username: 'a', email: 'a@x.test', role: 'user' });
   });
 
-  function renderWith(role: string, backfill: boolean) {
+  function renderWith(role: string) {
     vi.mocked(api.get).mockImplementation((url: string) => {
-      if (url === CONFIG) return Promise.resolve({ data: { deploymentMode: 'cloud', features: { backfill } } } as never);
+      if (url === CONFIG) return Promise.resolve({ data: { deploymentMode: 'cloud', features: {} } } as never);
       if (url.startsWith('/provision/')) return Promise.resolve({ data: { projectId: 'p1', orgId: 'o1', databaseType: 'POSTGRESQL', status: 'ACTIVE' } } as never);
       if (url === ORGS) return Promise.resolve({ data: [{ id: 'o1', name: 'Acme', role }] } as never);
       return Promise.resolve({ data: [] } as never);
@@ -200,24 +200,16 @@ describe('SqlEditorPage backfills', () => {
   }
 
   test('a Developer runs the editor statement in batches when the feature is on', async () => {
-    const { container } = renderWith('developer', true);
+    const { container } = renderWith('developer');
     expect(await screen.findByTestId('backfill-panel')).toBeInTheDocument();
     typeIntoEditor(container, 'UPDATE users SET a = 1 WHERE a IS NULL');
     await userEvent.click(screen.getByTestId('start-backfill'));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/schema/p1/backfills', { sql: 'UPDATE users SET a = 1 WHERE a IS NULL', batchSize: 1000, pauseMs: 0 }));
   });
 
-  test('the panel is absent while the feature is off, once the page has loaded', async () => {
-    renderWith('developer', false);
-    await waitFor(() => expect(api.get).toHaveBeenCalledWith(CONFIG));
-    await waitFor(() => expect(api.get).toHaveBeenCalledWith(ORGS));
-    expect(await screen.findByTestId('run-query-btn')).toBeInTheDocument();
-    expect(screen.queryByTestId('backfill-panel')).not.toBeInTheDocument();
-  });
 
   test('a Viewer never sees it', async () => {
-    renderWith('viewer', true);
-    await waitFor(() => expect(api.get).toHaveBeenCalledWith(CONFIG));
+    renderWith('viewer');
     await waitFor(() => expect(api.get).toHaveBeenCalledWith(ORGS));
     expect(await screen.findByTestId('run-query-btn')).toBeInTheDocument();
     expect(screen.queryByTestId('backfill-panel')).not.toBeInTheDocument();

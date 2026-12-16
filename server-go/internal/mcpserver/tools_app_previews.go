@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-
-	"github.com/excalibase/provisioning-poc/internal/features"
 )
 
 type setAppPreviewModeArgs struct {
@@ -22,16 +20,16 @@ type removeAppPreviewArgs struct {
 // Developer. What widens a preview (opt-ins, variables, secrets, database access) is an Admin's choice in Studio, never a tool.
 func appPreviewTools() []entry {
 	return []entry{
-		dark(features.AppPreviews, tool("list_app_previews", "A git-connected app's previews: one per open pull request, each at its own "+
+		tool("list_app_previews", "A git-connected app's previews: one per open pull request, each at its own "+
 			"unguessable link, with its status and commit, the preview mode and how many of the plan's previews the project uses. "+
 			"A preview runs the pull request's code with none of the app's variables or secrets unless an Admin lists them in Studio. "+
 			"databaseRead says whether an Admin let previews read the project's database through a read-only login; only an Admin turns that on, in Studio.",
-			readTool, listAppPreviews)),
-		dark(features.AppPreviews, tool("set_app_preview_mode", "Choose whether pull requests of a git-connected app get a preview: off or pull-requests. "+
+			readTool, listAppPreviews),
+		tool("set_app_preview_mode", "Choose whether pull requests of a git-connected app get a preview: off or pull-requests. "+
 			"A preview is a running container, so a pull request from a fork never gets one. Turning previews off stops new ones; "+
-			"existing previews go when their pull request closes or with remove_app_preview.", writeTool, setAppPreviewMode)),
-		dark(features.AppPreviews, tool("remove_app_preview", "Take one preview down now: its link stops working and its container is deleted. "+
-			"A later push to the pull request makes it again.", writeTool, removeAppPreview)),
+			"existing previews go when their pull request closes or with remove_app_preview.", writeTool, setAppPreviewMode),
+		tool("remove_app_preview", "Take one preview down now: its link stops working and its container is deleted. "+
+			"A later push to the pull request makes it again.", writeTool, removeAppPreview),
 	}
 }
 
