@@ -26,9 +26,17 @@ const SIGNING_TAB = 'signing';
 
 interface AdminConsoleV2Props {
   readonly canMutate: boolean;
-  // Capacity, storage, plans and sign-in providers: the cards that are not lists.
-  readonly platform: ReactNode;
+  // The platform pages that are not lists: cluster capacity and storage, the plans, and the sign-in providers.
+  readonly capacity: ReactNode;
+  readonly tiers: ReactNode;
+  readonly signIn: ReactNode;
 }
+
+const CAPACITY_TAB = 'capacity';
+const TIERS_TAB = 'tiers';
+const SIGN_IN_TAB = 'signin';
+// Before the platform page was split into three, one tab held it.
+const LEGACY_PLATFORM_TAB = 'platform';
 
 // What the analytics tabs show beside their names; empty until the numbers arrive.
 export interface AnalyticsBadges {
@@ -58,26 +66,28 @@ export function adminTabs(canMutate: boolean, analytics = false, badges: Analyti
     ]
     : [];
   return [
-    ...(canMutate ? [{ id: 'attention', label: 'Needs attention' }] : []),
+    ...(canMutate ? [{ id: 'attention', label: 'Needs attention' }, { id: 'users', label: 'Users' }, { id: 'orgs', label: 'Organizations' }] : []),
     { id: 'projects', label: 'Projects' },
-    ...(canMutate ? [{ id: 'users', label: 'Users' }, { id: 'orgs', label: 'Organizations' }] : []),
+    { id: CAPACITY_TAB, label: 'Capacity' },
+    { id: TIERS_TAB, label: 'Tiers' },
+    ...(canMutate ? [{ id: SIGN_IN_TAB, label: 'Sign-in providers' }] : []),
     ...(canMutate && auditLog ? [{ id: 'audit', label: 'Audit log' }] : []),
     ...analyticsTabs,
     ...(canMutate && network ? [{ id: NETWORK_TAB, label: 'Network', startsGroup: true }] : []),
     ...(canMutate ? [{ id: 'notices', label: 'Notice' }, { id: SIGNING_TAB, label: 'Signing key' }] : []),
-    { id: 'platform', label: 'Platform' },
   ];
 }
 
 // An opened project (?project=) lives on the Projects tab, so a link to it lands there.
 export function initialTab(tabs: readonly AdminTab[], requested: string | null, project: string | null): string {
-  if (requested && tabs.some((tab) => tab.id === requested)) return requested;
+  const wanted = requested === LEGACY_PLATFORM_TAB ? CAPACITY_TAB : requested;
+  if (wanted && tabs.some((tab) => tab.id === wanted)) return wanted;
   if (project) return 'projects';
   return tabs[0].id;
 }
 
 // The admin console: one section per tab, each list paged on the server.
-export function AdminConsoleV2({ canMutate, platform }: AdminConsoleV2Props) {
+export function AdminConsoleV2({ canMutate, capacity, tiers, signIn }: AdminConsoleV2Props) {
   const [params, setParams] = useSearchParams();
   const { enabled: flagOn } = useFeatureEnabled('adminanalytics');
   const analytics = canMutate && flagOn;
@@ -95,29 +105,31 @@ export function AdminConsoleV2({ canMutate, platform }: AdminConsoleV2Props) {
     if (id !== 'projects') next.delete('project');
     setParams(next, { replace: true });
   };
+  const label = tabs.find((tab) => tab.id === active)?.label ?? '';
   return (
-    <div className="mx-auto max-w-7xl space-y-4" data-testid="admin-console-v2">
-      <div>
-        <h1 className="text-xl font-semibold text-text-primary">Admin console</h1>
-        <p className="text-sm text-text-secondary">Every action is logged with a reason.</p>
-      </div>
+    <div className="flex min-h-full flex-col md:flex-row" data-testid="admin-console-v2">
       <AdminTabs tabs={tabs} active={active} onChange={select} />
-      {isAnalyticsTab(active) && <AttentionChips onGo={select} />}
-      <div role="tabpanel" id={`admin-panel-${active}`} aria-labelledby={`admin-tab-${active}`} className="space-y-6">
-        {active === 'attention' && <NeedsAttention />}
-        {active === 'projects' && <ProjectsAdminTable canMutate={canMutate} />}
-        {active === 'users' && <UsersAdminTable />}
-        {active === 'orgs' && <OrgsAdminTable canMutate={canMutate} />}
-        {active === 'audit' && <AuditLogTab />}
-        {active === 'notices' && <NoticeTab />}
-        {active === SIGNING_TAB && <SigningKeyTab />}
-        {active === ANALYTICS_TABS.users && <UsersAnalyticsTab />}
-        {active === ANALYTICS_TABS.abuse && <AbuseAnalyticsTab />}
-        {active === ANALYTICS_TABS.traffic && <TrafficAnalyticsTab />}
-        {active === ANALYTICS_TABS.storage && <StorageAnalyticsTab />}
-        {active === ANALYTICS_TABS.credits && <CreditAnalyticsTab />}
-        {active === NETWORK_TAB && <NetworkTab />}
-        {active === 'platform' && platform}
+      <div className="min-w-0 flex-1 space-y-4 p-4 md:px-7 md:py-6">
+        <h1 className="text-2xl font-semibold tracking-tight text-text-primary">{label}</h1>
+        {isAnalyticsTab(active) && <AttentionChips onGo={select} />}
+        <div role="tabpanel" id={`admin-panel-${active}`} aria-labelledby={`admin-tab-${active}`} className="space-y-6">
+          {active === 'attention' && <NeedsAttention />}
+          {active === 'projects' && <ProjectsAdminTable canMutate={canMutate} />}
+          {active === 'users' && <UsersAdminTable />}
+          {active === 'orgs' && <OrgsAdminTable canMutate={canMutate} />}
+          {active === 'audit' && <AuditLogTab />}
+          {active === 'notices' && <NoticeTab />}
+          {active === SIGNING_TAB && <SigningKeyTab />}
+          {active === ANALYTICS_TABS.users && <UsersAnalyticsTab />}
+          {active === ANALYTICS_TABS.abuse && <AbuseAnalyticsTab />}
+          {active === ANALYTICS_TABS.traffic && <TrafficAnalyticsTab />}
+          {active === ANALYTICS_TABS.storage && <StorageAnalyticsTab />}
+          {active === ANALYTICS_TABS.credits && <CreditAnalyticsTab />}
+          {active === NETWORK_TAB && <NetworkTab />}
+          {active === CAPACITY_TAB && capacity}
+          {active === TIERS_TAB && tiers}
+          {active === SIGN_IN_TAB && signIn}
+        </div>
       </div>
     </div>
   );

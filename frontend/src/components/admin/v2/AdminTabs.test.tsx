@@ -5,12 +5,19 @@ import { AdminTabs } from './AdminTabs';
 const tabs = [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }, { id: 'c', label: 'C', startsGroup: true }];
 
 describe('AdminTabs', () => {
-  test('is one row that scrolls sideways and never wraps', () => {
+  test('is a column on a wide screen and one row that scrolls sideways, never wrapping, on a narrow one', () => {
     render(<AdminTabs tabs={tabs} active="a" onChange={() => {}} />);
     const list = screen.getByRole('tablist');
-    expect(list).toHaveClass('flex-nowrap', 'overflow-x-auto');
+    expect(list).toHaveAttribute('aria-orientation', 'vertical');
+    expect(list).toHaveClass('flex-row', 'flex-nowrap', 'overflow-x-auto', 'md:flex-col');
     expect(list).not.toHaveClass('flex-wrap');
     for (const tab of screen.getAllByRole('tab')) expect(tab).toHaveClass('whitespace-nowrap', 'shrink-0');
+  });
+
+  test('the chosen section is marked, and a count sits after its name', () => {
+    render(<AdminTabs tabs={[{ id: 'a', label: 'A', badge: { text: '3', tone: 'warn' } }, { id: 'b', label: 'B' }]} active="a" onChange={() => {}} />);
+    expect(screen.getByRole('tab', { name: 'A · 3' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: 'B' })).toHaveAttribute('aria-selected', 'false');
   });
 
   test('draws a separator only before a tab that starts a group', () => {

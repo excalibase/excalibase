@@ -30,14 +30,9 @@ function AdminPageBody({ canMutate }: { readonly canMutate: boolean }) {
   return (
     <AdminConsoleV2
       canMutate={canMutate}
-      platform={(
-        <>
-          <CapacityWidget />
-          <StorageBudgetCard />
-          <TierConfigTable canMutate={canMutate} />
-          {canMutate && <SignInProviders />}
-        </>
-      )}
+      capacity={<><CapacityWidget /><StorageBudgetCard /></>}
+      tiers={<TierConfigTable canMutate={canMutate} />}
+      signIn={canMutate ? <SignInProviders /> : null}
     />
   );
 }

@@ -10,7 +10,7 @@ import { GENERIC_PROVISION_FAILURE, PROVISION_FAILURE_MESSAGES, plainProvisionFa
 const FORBIDDEN = /\b(kubernetes|k8s|pods?|cnpg|cloudnativepg|namespaces?|operators?|nodes?|clusters?|crds?|kubectl|helm|pvcs?)\b/i;
 
 // Admin-only surfaces may keep the technical words.
-const ADMIN_PATH = /^(components\/admin\/|pages\/PlatformAdminPage\.tsx$|hooks\/useAdmin[^/]*$|api\/adminConsole\.ts$)/;
+const ADMIN_PATH = /^(components\/admin\/|components\/layout\/v2\/AdminShell\.tsx$|pages\/PlatformAdminPage\.tsx$|hooks\/useAdmin[^/]*$|api\/adminConsole\.ts$)/;
 
 // Exact literals (trimmed, whole string) that match the pattern but are not a
 // Kubernetes word shown to a customer. Keep it minimal; give every entry a reason.
