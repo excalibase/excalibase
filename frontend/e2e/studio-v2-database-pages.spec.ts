@@ -29,6 +29,8 @@ async function mockWorld(page: Page, project: Record<string, unknown> = PROJECT)
   await at('**/api/orgs', [{ id: 'org-1', name: 'Acme', slug: 'acme', tier: 'FREE', ownerId: '1', role: 'owner' }]);
   await mockOrgAccess(page);
   await at('**/api/provision', [project]);
+  await at('**/api/projects', []);
+  await at('**/api/provision/p1/major-upgrade', { engine: 'POSTGRESQL', deploymentMode: 'k8s', currentVersion: '16', targets: ['17'], supported: true, reason: '', blockers: [], downtime: 'The database is offline for a few minutes.', latest: null });
   await at('**/api/provision/p1', project);
   await at('**/api/tiers', [{ tier: 'FREE', cpu: '1', memory: '2Gi', storageSize: '10Gi' }]);
   for (const kind of ['apps/', 'sites/', 'functions', 'containers*']) await at(`**/api/projects/p1/${kind}`, []);
