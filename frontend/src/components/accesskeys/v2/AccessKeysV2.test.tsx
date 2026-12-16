@@ -155,6 +155,38 @@ describe('creating a key', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
+  test('while the request is in flight nothing dismisses the dialog, and the secret still appears', async () => {
+    setup();
+    await loaded();
+    let answer: (value: unknown) => void = () => {};
+    vi.mocked(api.post).mockReturnValue(new Promise((resolve) => { answer = resolve; }) as never);
+    await userEvent.click(screen.getByRole('button', { name: 'Create access key' }));
+    await userEvent.type(screen.getByLabelText('Key name'), 'storefront seed');
+    await userEvent.click(screen.getByRole('button', { name: 'Create key' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalled());
+    const dialog = screen.getByRole('dialog', { name: 'Create access key' });
+    expect(within(dialog).queryByRole('button', { name: 'Close' })).not.toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeDisabled();
+    await userEvent.keyboard('{Escape}');
+    expect(screen.getByRole('dialog', { name: 'Create access key' })).toBeInTheDocument();
+    answer({ data: created });
+    expect(await screen.findByText('Access key created')).toBeInTheDocument();
+    expect(screen.getByLabelText('Secret')).toHaveValue(SECRET);
+  });
+
+  test('a refused create frees the dialog again', async () => {
+    setup();
+    await loaded();
+    vi.mocked(api.post).mockRejectedValue({ response: { status: 400, data: { error: 'too many keys' } } });
+    await userEvent.click(screen.getByRole('button', { name: 'Create access key' }));
+    await userEvent.type(screen.getByLabelText('Key name'), 'x');
+    await userEvent.click(screen.getByRole('button', { name: 'Create key' }));
+    await screen.findByRole('alert');
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled();
+    await userEvent.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
   test('a name is required and the server refusal is shown in the form', async () => {
     setup();
     await loaded();

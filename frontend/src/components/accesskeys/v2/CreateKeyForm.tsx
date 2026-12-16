@@ -18,11 +18,13 @@ const EXPIRY_OPTIONS = [
 interface Props {
   readonly owner: string;
   readonly onCancel: () => void;
+  // True while the create request is in flight, so the dialog around the form can refuse to close.
+  readonly onBusy: (busy: boolean) => void;
   readonly onCreated: (key: IssuedKey, policyName?: string) => void;
 }
 
 // The Create access key dialog's form: the fields the key has always had, in the board's layout.
-export function CreateKeyForm({ owner, onCancel, onCreated }: Props) {
+export function CreateKeyForm({ owner, onCancel, onBusy, onCreated }: Props) {
   const createKey = useCreateAccessToken();
   const projects = useInstances();
   const memberOrgs = useQuery({ queryKey: ['my-orgs'], queryFn: listMyOrgs, staleTime: 60_000 });
@@ -61,6 +63,7 @@ export function CreateKeyForm({ owner, onCancel, onCreated }: Props) {
       setError('The policy you chose is no longer available. Pick a policy again or choose No policy.');
       return;
     }
+    onBusy(true);
     try {
       const created = await createKey.mutateAsync({ name: trimmed, access, expiresIn, projectId, policyId });
       const issued = toIssuedKey(created);
@@ -68,6 +71,8 @@ export function CreateKeyForm({ owner, onCancel, onCreated }: Props) {
       onCreated(issued, policy?.name);
     } catch (err) {
       setError(keyErrorText(err, 'Could not create the key'));
+    } finally {
+      onBusy(false);
     }
   };
 
@@ -112,7 +117,7 @@ export function CreateKeyForm({ owner, onCancel, onCreated }: Props) {
       </p>
       {error && <p role="alert" className="rounded-lg border border-bad-border bg-bad-surface px-3 py-2 text-bad-text">{error}</p>}
       <div className="flex justify-end gap-2">
-        <button type="button" className="btn" onClick={onCancel}>Cancel</button>
+        <button type="button" className="btn" disabled={createKey.isPending} onClick={onCancel}>Cancel</button>
         <button type="submit" className="pri" disabled={createKey.isPending}>Create key</button>
       </div>
     </form>

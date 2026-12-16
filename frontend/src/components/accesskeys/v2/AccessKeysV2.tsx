@@ -45,6 +45,7 @@ export function AccessKeysV2() {
   const rotateKey = useRotateAccessKey();
   const owner = useAuthStore((s) => s.user?.username) ?? 'you';
   const [dialog, setDialog] = useState<Dialog>(null);
+  const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [revoking, setRevoking] = useState<AccessToken | null>(null);
   const [rotating, setRotating] = useState<AccessToken | null>(null);
@@ -114,9 +115,9 @@ export function AccessKeysV2() {
       <Cleanup expired={expired} />
 
       {dialog && (
-        <DialogFrame titleId="key-title" title={dialog.kind === 'secret' ? 'Access key created' : 'Create access key'} locked={dialog.kind === 'secret'} onClose={() => setDialog(null)}>
+        <DialogFrame titleId="key-title" title={dialog.kind === 'secret' ? 'Access key created' : 'Create access key'} locked={dialog.kind === 'secret'} busy={creating} onClose={() => setDialog(null)}>
           {dialog.kind === 'form'
-            ? <CreateKeyForm owner={owner} onCancel={() => setDialog(null)} onCreated={(issued, policy) => setDialog({ kind: 'secret', issued, policy })} />
+            ? <CreateKeyForm owner={owner} onCancel={() => setDialog(null)} onBusy={setCreating} onCreated={(issued, policy) => setDialog({ kind: 'secret', issued, policy })} />
             : <KeySecretPanel issued={dialog.issued} policy={dialog.policy} onDone={() => setDialog(null)} />}
         </DialogFrame>
       )}

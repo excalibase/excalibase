@@ -2,6 +2,7 @@ import { PageHeader } from '../../components/ui/v2/PageParts';
 import { TabStrip } from '../../components/ui/v2/TabStrip';
 import { PoliciesSection } from '../../components/iam/PoliciesSection';
 import { ServiceAccountsSection } from '../../components/iam/ServiceAccountsSection';
+import { mayLeave } from '../../stores/held-secret';
 import type { OrgAction } from '../../api/orgs';
 import { UsersSection } from './UsersSection';
 
@@ -33,7 +34,7 @@ export function OrgAccessPage({ orgId, orgName, currentUserId, can, showAccess, 
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-[18px]" data-testid="org-access-page">
       <PageHeader title="Access (IAM)" description={`${orgName} · people and service accounts get policies, not only roles`} />
-      {showAccess && <TabStrip label="Access sections" tabs={ALL_TABS} active={active} onSelect={(key) => onSection(key as AccessSection)} />}
+      {showAccess && <TabStrip label="Access sections" tabs={ALL_TABS} active={active} onSelect={(key) => { if (key === active || mayLeave()) onSection(key as AccessSection); }} />}
       {active === 'users' && <UsersSection orgId={orgId} currentUserId={currentUserId} can={can} showAccess={showAccess} />}
       {active === 'accounts' && <ServiceAccountsSection orgId={orgId} />}
       {active === 'policies' && <PoliciesSection orgId={orgId} />}

@@ -6,6 +6,7 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { OrgV2Page } from './OrgV2Page';
 import { api } from '../../api/client';
 import { useAuthStore } from '../../stores/auth-store';
+import { useHeldSecret } from '../../stores/held-secret';
 
 vi.mock('../../api/client', () => ({ api: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() } }));
 
@@ -63,12 +64,36 @@ function setup(path: string, { actions = OWNER, iam = true, cloud = true, projec
 }
 
 beforeEach(() => {
+  useHeldSecret.setState({ holders: [] });
   vi.mocked(api.patch).mockReset();
   vi.mocked(api.delete).mockReset();
 });
 afterEach(() => vi.restoreAllMocks());
 
 describe('Access (IAM)', () => {
+  test('switching sections asks first while an invite link is held, and stays when refused', async () => {
+    setup('/orgs/o1?tab=members');
+    await screen.findByRole('region', { name: 'Users' });
+    useHeldSecret.setState({ holders: ['invite-link'] });
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    await userEvent.click(screen.getByRole('tab', { name: 'Service accounts' }));
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(screen.getByRole('tab', { name: 'Users' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('region', { name: 'Users' })).toBeInTheDocument();
+    confirm.mockReturnValue(true);
+    await userEvent.click(screen.getByRole('tab', { name: 'Service accounts' }));
+    expect(screen.getByRole('tab', { name: 'Service accounts' })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  test('switching sections does not ask when nothing is held', async () => {
+    setup('/orgs/o1?tab=members');
+    await screen.findByRole('region', { name: 'Users' });
+    const confirm = vi.spyOn(window, 'confirm');
+    await userEvent.click(screen.getByRole('tab', { name: 'Policies' }));
+    expect(confirm).not.toHaveBeenCalled();
+    expect(screen.getByRole('tab', { name: 'Policies' })).toHaveAttribute('aria-selected', 'true');
+  });
+
   test('?tab=members opens Users, with the sections an Admin may see as tabs', async () => {
     setup('/orgs/o1?tab=members');
     expect(await screen.findByRole('heading', { level: 1, name: 'Access (IAM)' })).toBeInTheDocument();

@@ -132,6 +132,29 @@ test.describe('Studio v2 access keys, access, organization, account and usage', 
     expect(problems).toEqual([]);
   });
 
+  test('browser Back asks first while a key secret is on screen, and a refusal keeps it', async ({ page }) => {
+    const { problems } = await mockWorld(page);
+    await page.goto('/account');
+    await expect(page.getByRole('heading', { level: 1, name: 'Account' })).toBeVisible(COLD);
+    await page.getByRole('region', { name: 'Access keys' }).getByRole('link').first().click();
+    await expect(page.getByRole('heading', { level: 1, name: 'Access keys' })).toBeVisible(COLD);
+    await page.getByRole('button', { name: 'Create access key' }).first().click();
+    await page.getByLabel('Key name').fill('storefront seed');
+    await page.getByRole('button', { name: 'Create key' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Access key created' });
+    await expect(dialog).toBeVisible();
+    const asked: string[] = [];
+    page.on('dialog', (d) => { asked.push(d.message()); void (asked.length === 1 ? d.dismiss() : d.accept()); });
+    await page.goBack();
+    await expect(page).toHaveURL(/\/account\/tokens$/);
+    await expect(dialog.getByLabel('Secret', { exact: true })).toHaveValue(SECRET);
+    await page.goBack();
+    await expect(page).toHaveURL(/\/account$/);
+    expect(asked).toHaveLength(2);
+    expect(asked[0]).toMatch(/shown once/);
+    expect(problems).toEqual([]);
+  });
+
   test('"I have saved it" ends the screen, lets go of the hold, and the new key is listed', async ({ page }) => {
     const { problems } = await mockWorld(page);
     await page.goto('/account/tokens');
