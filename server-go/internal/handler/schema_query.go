@@ -119,7 +119,7 @@ func (h *SchemaHandler) adviceFor(r *http.Request, script string) []migrationche
 // adviceIn is what script would lock or break, then which GraphQL fields and
 // REST endpoints it would break. It runs nothing.
 func (h *SchemaHandler) adviceIn(r *http.Request, engine migrationcheck.Engine, script string) []migrationcheck.Finding {
-	return append(migrationcheck.AnalyzeWith(engine, script, migrationcheck.Options{OfferBackfill: h.offersBackfill != nil && h.offersBackfill()}), h.apiAdvice(r, script, engine == migrationcheck.MySQL)...)
+	return append(migrationcheck.AnalyzeWith(engine, script, migrationcheck.Options{OfferBackfill: true}), h.apiAdvice(r, script, engine == migrationcheck.MySQL)...)
 }
 
 // engineFor is the dialect a project's SQL is read in. An invalid id or a

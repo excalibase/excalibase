@@ -10,7 +10,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
+
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 )
 
@@ -101,7 +101,7 @@ func (s *AppDeployService) diskJobsFor(ctx context.Context) k8s.DiskJobOptions {
 // diskReadWriteOncePod is the one place the flag is read: a new disk claim, from a deploy, a copy or a
 // render, is ReadWriteOncePod exactly when it is on.
 func (s *AppDeployService) diskReadWriteOncePod(ctx context.Context) bool {
-	return features.Enabled(ctx, s.flags, features.AppDiskRWOP)
+	return true
 }
 
 func (s *AppDeployService) planDiskBytes(ctx context.Context, projectID string) (int64, error) {

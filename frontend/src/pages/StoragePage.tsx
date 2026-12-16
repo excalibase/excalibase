@@ -13,7 +13,6 @@ import { Button } from '../components/Button';
 import { Loader2, FolderPlus, Upload, Trash2, Download, Globe, Lock, Users, KeyRound } from 'lucide-react';
 import { serverErrorMessage } from '../utils/serverError';
 import type { UploadStepError } from '../utils/uploadFailure';
-import { useFeatureEnabled } from '../hooks/useDeploymentMode';
 import { BucketAccessPanel } from '../components/storage/BucketAccessPanel';
 import { S3AccessPanel } from '../components/storage/S3AccessPanel';
 import type { BucketAccess } from '../hooks/useStorage';
@@ -25,7 +24,6 @@ export function StoragePage({ initialBucket }: { readonly initialBucket?: string
   const [selectedBucket, setSelectedBucket] = useState<string | null>(initialBucket ?? null);
   const [showCreate, setShowCreate] = useState(false);
   const [showS3, setShowS3] = useState(false);
-  const { enabled: s3 } = useFeatureEnabled('s3');
 
   const { data: buckets = [], isLoading: bucketsLoading, error: bucketsError } = useBuckets(projectId!);
 
@@ -39,7 +37,7 @@ export function StoragePage({ initialBucket }: { readonly initialBucket?: string
       Select a bucket from the left to browse files.
     </div>
   );
-  if (s3 && showS3) {
+  if (showS3) {
     mainContent = <S3AccessPanel projectId={projectId!} buckets={buckets} />;
   } else if (selectedBucket) {
     mainContent = <ObjectBrowser projectId={projectId!} bucket={selectedBucket} buckets={buckets} />;
@@ -85,19 +83,17 @@ export function StoragePage({ initialBucket }: { readonly initialBucket?: string
             </button>
           ))}
         </div>
-        {s3 && (
-          <div className="p-2 border-t border-border-primary">
-            <button
-              type="button"
-              onClick={() => setShowS3(true)}
-              className={`w-full text-left px-3 py-2 rounded-lg text-sm flex items-center gap-2 ${
-                showS3 ? 'bg-accent-primary/10 text-accent-primary' : 'text-text-secondary hover:bg-surface-hover'
-              }`}
-            >
-              <KeyRound className="w-3.5 h-3.5" /> S3 access
-            </button>
-          </div>
-        )}
+        <div className="p-2 border-t border-border-primary">
+          <button
+            type="button"
+            onClick={() => setShowS3(true)}
+            className={`w-full text-left px-3 py-2 rounded-lg text-sm flex items-center gap-2 ${
+              showS3 ? 'bg-accent-primary/10 text-accent-primary' : 'text-text-secondary hover:bg-surface-hover'
+            }`}
+          >
+            <KeyRound className="w-3.5 h-3.5" /> S3 access
+          </button>
+        </div>
       </aside>
 
       <main className="flex-1 bg-surface-card border border-border-primary rounded-xl flex flex-col min-w-0">

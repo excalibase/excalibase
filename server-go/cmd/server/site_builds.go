@@ -88,9 +88,7 @@ func newSiteBuilds(args siteBuildArgs) siteBuilds {
 		if mode == sitebuilds.ModeSingleHost {
 			log.Printf("INFO: site git builds are switched on but not offered on single-host; the API says so")
 		}
-		if appBuildsFlagOn(cfg) {
-			log.Printf("WARN: appgitbuilds is on but app git builds run only beside site git builds in a cluster (SITES_GIT_BUILDS_ENABLED)")
-		}
+		logAppBuildsNotOffered(cfg, nil)
 		return off
 	}
 	runner, err := siteBuildRunner(args)
@@ -126,9 +124,7 @@ func newSiteBuilds(args siteBuildArgs) siteBuilds {
 func wireAppBuildsBesideSites(args siteBuildArgs, siteRunner sitebuilds.Runner, files gitprovider.FileChecker, service *sitebuilds.Service, dispatcher *sitebuilds.Dispatcher) bool {
 	host := appBuildHostOf(args, siteRunner)
 	if host == nil {
-		if appBuildsFlagOn(args.cfg) {
-			log.Printf("WARN: appgitbuilds is on but app git builds run only beside site git builds (SITES_GIT_BUILDS_ENABLED)")
-		}
+		logAppBuildsNotOffered(args.cfg, nil)
 		return false
 	}
 	return wireAppBuilds(args.cfg, host, files, service, dispatcher, args.apps)
@@ -226,16 +222,11 @@ func previewSites(service *sites.Service) sitebuilds.PreviewSites {
 	return service
 }
 
-// wireAppBuilds turns on git builds of apps where they are wanted, and stops the boot where they are wanted but cannot run.
+// wireAppBuilds turns on git builds of apps where their settings are given; where they are not, one line says which.
 func wireAppBuilds(cfg config.AppConfig, host appBuildHost, files gitprovider.FileChecker,
 	service *sitebuilds.Service, dispatcher *sitebuilds.Dispatcher, args appBuildArgs) bool {
-	if err := appBuildsBlocked(cfg, args.internal); err != nil {
-		log.Fatalf("app builds: %v", err)
-	}
 	if !appBuildsWanted(cfg, args.internal) {
-		if appBuildsFlagOn(cfg) && cfg.ProvisionerMode == singleHostMode {
-			log.Printf("WARN: appgitbuilds is on but app git builds are off on this single host: %s", appBuildsOffReason(cfg, args.internal))
-		}
+		logAppBuildsNotOffered(cfg, args.internal)
 		return false
 	}
 	if err := enableAppBuilds(cfg, host, files, service, dispatcher, args); err != nil {

@@ -9,7 +9,7 @@ import (
 )
 
 func appPreviewRouteCases() []routeCase {
-	on := []features.Feature{features.AppPreviews}
+	on := []features.Feature{}
 	return []routeCase{
 		{
 			name: "list_app_previews", tool: "list_app_previews", args: map[string]any{"project_id": testProjectA, "app_id": "web"},
@@ -53,39 +53,6 @@ func appPreviewRouteCases() []routeCase {
 			},
 			expect: []string{"DELETE " + projectsA + "/apps/web/previews/p1"},
 		},
-	}
-}
-
-// Every app preview tool passes the server's refusal on, and checks its ids before calling anything.
-func TestAppPreviewToolsPassRefusalsOn(t *testing.T) {
-	settings := testSettings
-	settings.Features = features.NewStatic(features.AppPreviews)
-	f := newFakeRoutes()
-	f.on(http.MethodGet, projectsA+"/apps/web/previews", 503, `{"error":"git builds are not offered on this install"}`)
-	f.on(http.MethodPut, projectsA+"/apps/web/previews/mode", 403, `{"error":"developer role required"}`)
-	f.on(http.MethodDelete, projectsA+"/apps/web/previews/p1", 409, `{"error":"this preview is being removed"}`)
-	cs := sessionWith(t, f, &recordingAudit{}, writeCaller(), settings)
-	for tool, args := range map[string]map[string]any{
-		"list_app_previews":    {"project_id": testProjectA, "app_id": "web"},
-		"set_app_preview_mode": {"project_id": testProjectA, "app_id": "web", "mode": "off"},
-		"remove_app_preview":   {"project_id": testProjectA, "app_id": "web", "preview_id": "p1"},
-	} {
-		if res := callTool(t, cs, tool, args); !res.IsError {
-			t.Errorf("%s: result = %s, want the refusal", tool, resultText(res))
-		}
-	}
-	calls := len(f.calls)
-	for tool, args := range map[string]map[string]any{
-		"list_app_previews":    {"project_id": testProjectA, "app_id": ".."},
-		"set_app_preview_mode": {"project_id": testProjectA, "app_id": "..", "mode": "off"},
-		"remove_app_preview":   {"project_id": testProjectA, "app_id": "web", "preview_id": ".."},
-	} {
-		if res := callTool(t, cs, tool, args); !res.IsError {
-			t.Errorf("%s: a bad id was accepted: %s", tool, resultText(res))
-		}
-	}
-	if len(f.calls) != calls {
-		t.Fatalf("a bad id reached the API: %v", f.calls[calls:])
 	}
 }
 

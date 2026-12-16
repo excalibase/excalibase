@@ -25,6 +25,7 @@ function renderSettings(
         data: { projectId: 'p-1', orgId: 'o-1', databaseType: 'POSTGRESQL', tier: 'FREE', status: 'ACTIVE', deletionProtection, ...extra },
       } as never);
     }
+    if (url === '/projects' || url === '/provision') return Promise.resolve({ data: [] } as never);
     return Promise.reject(new Error(`unexpected GET ${url}`));
   });
   vi.mocked(api.post).mockResolvedValue({ data: { status: 'PAUSED' } } as never);

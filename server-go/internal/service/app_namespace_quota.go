@@ -7,7 +7,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
+
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 )
 
@@ -20,7 +20,7 @@ func (s *AppDeployService) SetNamespaceQuotaTiers(tiers TierConfigSource) { s.qu
 // creates pods or claims, so the quota never refuses what the plan allows.
 // Apps held above the plan's count after a downgrade keep their room.
 func (s *AppDeployService) syncNamespaceQuota(ctx context.Context, namespace, projectID string,
-	tierType domain.TierType, appTier config.AppTierConfig, twoSlots bool) error {
+	tierType domain.TierType, appTier config.AppTierConfig) error {
 	if s.quotaTiers == nil {
 		return errNoQuotaTiers
 	}
@@ -36,7 +36,6 @@ func (s *AppDeployService) syncNamespaceQuota(ctx context.Context, namespace, pr
 		DBInstances:    plan.Instances,
 		Apps:           max(plan.MaxApps, len(held)),
 		AppMaxReplicas: appTier.MaxReplicas,
-		TwoSlots:       twoSlots || features.Enabled(ctx, s.flags, features.AppBlueGreen),
 	})
 	if err := s.runtime.EnsureNamespaceQuota(ctx, namespace, quota); err != nil {
 		return fmt.Errorf("size the project's namespace quota: %w", err)
@@ -70,7 +69,7 @@ func (s *AppDeployService) SyncProjectQuota(ctx context.Context, projectID strin
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrOrgTierUnresolved, err)
 	}
-	return s.syncNamespaceQuota(ctx, inst.Namespace, projectID, tierType, appTier, false)
+	return s.syncNamespaceQuota(ctx, inst.Namespace, projectID, tierType, appTier)
 }
 
 // SyncAllProjectQuotas re-sizes every project after a plan edit or an org plan

@@ -70,7 +70,7 @@ describe('backups tab', () => {
     await userEvent.click(await screen.findByRole('radio', { name: /A new project/ }));
     const start = await screen.findByRole('button', { name: 'Restore Latest Backup' });
     expect(start).toBeDisabled();
-    await userEvent.type(screen.getByLabelText(/New project name/), 'orders restored');
+    await userEvent.type(screen.getAllByLabelText(/New project name/)[0], 'orders restored');
     await userEvent.click(start);
     expect(api.post).toHaveBeenCalledWith('/provision/p1/backup/restore', { newProjectName: 'orders restored', targetTime: undefined });
   });
@@ -123,12 +123,6 @@ describe('backups tab', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Use the latest backup instead' }));
     expect(screen.queryByText(/Restoring from backup b-old/)).not.toBeInTheDocument();
     expect(screen.getByLabelText(/Target Time/)).toBeInTheDocument();
-  });
-
-  test('copy is offered only when the feature is on', async () => {
-    open();
-    await settle();
-    expect(screen.queryByRole('heading', { name: 'Copy into a new project' })).not.toBeInTheDocument();
   });
 
   test('copy appears with the feature on', async () => {

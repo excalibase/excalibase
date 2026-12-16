@@ -159,7 +159,7 @@ func newDocumentWire(t *testing.T) *documentWire {
 	perms := newFakePermissionStore()
 	svc := service.NewProvisioningService(store, provisioner.NewFactory(), nil)
 	svc.SetVault(newFakeVault())
-	svc.SetFeatures(features.NewStatic(features.DocumentDBEngine))
+	svc.SetFeatures(features.NewStatic())
 	svc.SetDocumentPermissions(perms)
 	permissionHandler := NewPermissionHandler(perms, store, &fakeInspector{})
 	permissionHandler.SetDocumentGuard(svc)

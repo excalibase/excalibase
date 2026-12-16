@@ -9,7 +9,6 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/dbguard"
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/storage"
@@ -25,8 +24,7 @@ func autoBanWanted(cfg config.AppConfig, sqlStore storage.PlatformStore) bool {
 	if cfg.ProvisionerMode != string(domain.ModeK8s) || cfg.LokiURL == "" || sqlStore == nil {
 		return false
 	}
-	flags := cfg.Features()
-	if !features.Enabled(context.Background(), flags, features.DBGuard) || !features.Enabled(context.Background(), flags, features.DBGuardAuto) {
+	if !cfg.DBGuardAutoOffered() {
 		return false
 	}
 	_, holdsBans := sqlStore.(storage.DBBanStore)
@@ -72,7 +70,7 @@ func startAutoBan(cfg config.AppConfig, sqlStore storage.PlatformStore, endpoint
 	}
 	view := newAttackView(cfg, pgstore.NewAdminConsole(sqlStore.DB()))
 	detector := dbguard.New(dbguard.Deps{
-		Reporter: view, Banner: endpoints, Audit: audit, History: history, Nodes: nodes, Flags: cfg.Features(),
+		Reporter: view, Banner: endpoints, Audit: audit, History: history, Nodes: nodes,
 		Settings: settings, Edge: view.EdgeAddresses, Now: time.Now,
 	})
 	if settings.DryRun {

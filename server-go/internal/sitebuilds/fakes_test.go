@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/gitprovider"
 	"github.com/excalibase/provisioning-poc/internal/sites"
 )
@@ -792,16 +791,16 @@ func newTestBed(appsOn bool) *testBed {
 		Repositories: []gitprovider.Repository{provider.repo}}}
 	service := NewService(store, provider, fakeSites{}, fakeLimits{}, fakeSecrets{"API_KEY": "sk-live-very-secret"},
 		Options{Mode: ModeOn, NodeImage: "node"})
-	flags := features.NewStatic()
 	if appsOn {
-		flags = features.NewStatic(features.AppGitBuilds)
+		service.EnableApps(AppSupport{Apps: fakeApps{}, Limits: fakeLimits{}, Files: provider})
 	}
-	service.EnableApps(AppSupport{Apps: fakeApps{}, Limits: fakeLimits{}, Files: provider, Flags: flags})
 	siteRunner, appRunner, publisher := &fakeSiteRunner{}, &fakeAppRunner{}, &fakePublisher{}
 	dispatcher := NewDispatcher(service, siteRunner, DispatcherOptions{Holder: "replica", StatusPoll: time.Millisecond,
 		LogEvery: time.Millisecond, Lease: time.Minute, PendingGrace: time.Second, DeployRetry: time.Millisecond, ShutdownGrace: time.Second,
 		PublishWait: time.Millisecond, RequeueDelay: time.Millisecond})
-	dispatcher.EnableApps(appRunner, publisher)
+	if appsOn {
+		dispatcher.EnableApps(appRunner, publisher)
+	}
 	return &testBed{store: store, provider: provider, service: service, dispatcher: dispatcher, sites: siteRunner, apps: appRunner, publisher: publisher}
 }
 

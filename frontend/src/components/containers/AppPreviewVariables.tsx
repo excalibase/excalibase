@@ -5,7 +5,6 @@ import {
   useSetAppPreviewVariables,
   type PreviewVariable,
 } from '../../api/appPreviews';
-import { useFeatureEnabled } from '../../hooks/useDeploymentMode';
 import { Spinner, primaryButton, secondaryButton } from './ContainerBits';
 
 interface Props {
@@ -23,8 +22,7 @@ const describe = (variable: PreviewVariable) =>
 // A preview of a pull request runs untrusted code, so it starts with none of the app's variables; every one
 // it gets is listed here, and a change reaches a preview at its next push.
 export function AppPreviewVariables(props: Props) {
-  const { enabled } = useFeatureEnabled('apppreviews');
-  return enabled ? <Editor {...props} /> : null;
+  return <Editor {...props} />;
 }
 
 function Editor({ projectId, appId, canAdmin }: Props) {

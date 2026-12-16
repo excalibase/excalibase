@@ -175,18 +175,13 @@ type TemplateDeployResult struct {
 	AcceptedAt time.Time `json:"acceptedAt"`
 }
 
-// template is a template this caller may see: a catalog one only while its flag is on.
+// template is a template this caller may see.
 func (s *AppTemplateService) template(ctx context.Context, templateID string) (*apptemplate.Template, error) {
 	tpl, ok := s.catalog.Get(templateID)
-	if !ok || !s.visible(ctx, tpl) {
+	if !ok {
 		return nil, ErrTemplateNotFound
 	}
 	return tpl, nil
-}
-
-// visible: a template naming its own flag needs that flag.
-func (s *AppTemplateService) visible(ctx context.Context, tpl *apptemplate.Template) bool {
-	return tpl.Feature == "" || features.Enabled(ctx, s.deps.Flags, features.Feature(tpl.Feature))
 }
 
 func (s *AppTemplateService) Deploy(ctx context.Context, projectID, templateID, actor string, opts TemplateDeployOptions) (*TemplateDeployResult, error) {

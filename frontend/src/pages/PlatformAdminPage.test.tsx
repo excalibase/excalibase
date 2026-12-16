@@ -93,7 +93,7 @@ describe('PlatformAdminPage', () => {
     renderPage('platform_admin', { features });
     expect(await screen.findByTestId('admin-console-v2')).toBeInTheDocument();
     expect(await screen.findByTestId('needs-attention')).toBeInTheDocument();
-    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Needs attention', 'Users', 'Organizations', 'Projects', 'Capacity', 'Tiers', 'Sign-in providers', ...extra, 'Notice', 'Signing key']);
+    expect(screen.getAllByRole('tab').map((tab) => tab.textContent?.replace(/\d+|·|no data|not collected/g, '').trim())).toEqual(['Needs attention', 'Users', 'Organizations', 'Projects', 'Capacity', 'Tiers', 'Sign-in providers', ...extra, 'Sign-ups', 'Abuse', 'Traffic', 'Storage', 'Network', 'Notice', 'Signing key']);
   });
 
   test('Capacity keeps the cluster numbers and Sign-in providers its own page; nothing of the old Platform tab is lost', async () => {
@@ -206,20 +206,12 @@ describe('PlatformAdminPage analytics tabs (EXC-898)', () => {
   beforeEach(() => vi.clearAllMocks());
   afterEach(() => useAuthStore.getState().clearAuth());
 
-  test('with the flag off there are no analytics tabs and the server is not asked', async () => {
-    renderPage('platform_admin', { features: { adminanalytics: false } });
-    await screen.findByTestId('needs-attention');
-    await waitFor(() => expect(vi.mocked(api.get).mock.calls.some(([url]) => url === '/config')).toBe(true));
-    expect(screen.queryByRole('tab', { name: /Abuse|Traffic|Storage|Sign-ups/ })).not.toBeInTheDocument();
-    expect(analyticsCalls()).toHaveLength(0);
-  });
-
-  test('with the flag on a platform admin gets the analytics tabs in the same bar, with counts', async () => {
+  test('a platform admin gets the analytics tabs in the same bar, with counts', async () => {
     renderPage('platform_admin', { features: { adminanalytics: true } });
     const signups = await screen.findByRole('tab', { name: /Sign-ups/ });
     await waitFor(() => expect(signups).toHaveTextContent('292'));
     expect(screen.getAllByRole('tab').map((tab) => tab.textContent?.replace(/\d+|·|no data|not collected/g, '').trim())).toEqual(
-      ['Needs attention', 'Users', 'Organizations', 'Projects', 'Capacity', 'Tiers', 'Sign-in providers', 'Sign-ups', 'Abuse', 'Traffic', 'Storage', 'Notice', 'Signing key'],
+      ['Needs attention', 'Users', 'Organizations', 'Projects', 'Capacity', 'Tiers', 'Sign-in providers', 'Sign-ups', 'Abuse', 'Traffic', 'Storage', 'Network', 'Notice', 'Signing key'],
     );
   });
 

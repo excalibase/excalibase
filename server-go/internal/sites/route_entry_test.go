@@ -52,7 +52,7 @@ func wantServerEntryUnder(t *testing.T, value string, site *sites.Site, limits s
 func newPlanServerHarness(t *testing.T) *serviceHarness {
 	t.Helper()
 	store, publisher, origins := sitestest.NewMemoryStore(), sitestest.NewPublisher(), sitestest.NewOrigins()
-	options := serverOptions(t, features.NewStatic(features.SitesServer), store)
+	options := serverOptions(t, features.NewStatic(), store)
 	options.DeployLimits = fixedLimits{limits: serverPlanLimits()}
 	service, err := sites.NewService(store, publisher, origins, options)
 	if err != nil {
@@ -102,7 +102,7 @@ func TestRoutingAProjectAgainWritesAServerSitesEntry(t *testing.T) {
 
 func TestACustomDomainOfAServerSiteIsRoutedWithItsEntry(t *testing.T) {
 	h := newDomainHarnessWith(t, func(options *sites.Options) {
-		options.Flags = features.NewStatic(features.SitesServer)
+		options.Flags = features.NewStatic()
 		options.OutboundWorker = "excalibase-sites-outbound"
 		options.Outbound = &sitestest.Outbound{Worker: "excalibase-sites-outbound"}
 		options.DeployLimits = fixedLimits{limits: serverPlanLimits()}

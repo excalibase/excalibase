@@ -25,7 +25,7 @@ type heldBackupStore interface {
 }
 
 // heldBackupWriterOf is the writer of held backups (EXC-944), or nil for a store that cannot record them.
-// It writes only while FEATURE_HELDBACKUPWRITER is on.
+// It writes only.
 func heldBackupWriterOf(sqlStore storage.PlatformStore, backups service.BackupStorageSource, flags features.Flags) *service.HeldBackupWriter {
 	records, ok := sqlStore.(heldBackupStore)
 	if !ok {
@@ -128,7 +128,7 @@ func wireTeardownFiles(sqlStore storage.PlatformStore, provSvc *service.Provisio
 }
 
 // wireHeldFiles keeps a removed database's stored files while its backups are held (EXC-944), only where the retained
-// purge that later clears them runs: a store that holds retained backups, and file storage on. Behind FEATURE_HELDBACKUPWRITER.
+// purge that later clears them runs: a store that holds retained backups, and file storage on.
 func wireHeldFiles(sqlStore storage.PlatformStore, provSvc *service.ProvisioningService, flags features.Flags, storageSvc *storagesvc.Service) {
 	store, ok := sqlStore.(heldFilesStore)
 	if !ok || storageSvc == nil {

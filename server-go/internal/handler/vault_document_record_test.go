@@ -79,20 +79,8 @@ func (d documentVault) read(t *testing.T, token *domain.AccessToken, path string
 
 func humanToken() *domain.AccessToken { return &domain.AccessToken{Scopes: auth.ScopeSession} }
 
-func TestTheEngineIsServedTheDocumentRecordOnlyWhileTheFeatureIsOn(t *testing.T) {
-	on := newDocumentVault(t, features.DocumentDBEngine)
-	got := on.read(t, serviceVaultToken(), appPath)
-	if got["engine"] != "documentdb" || got["password"] != "mongo-password" || got["collections"] != declaredText {
-		t.Fatalf("the engine was not served the document record: %v", got["engine"])
-	}
-	off := newDocumentVault(t)
-	if got := off.read(t, serviceVaultToken(), appPath); got["password"] != postgresPassword || got["engine"] != "" {
-		t.Errorf("with the feature off the engine got %v", got["engine"])
-	}
-}
-
 func TestOnlyAServicePrincipalIsServedTheDocumentRecord(t *testing.T) {
-	d := newDocumentVault(t, features.DocumentDBEngine)
+	d := newDocumentVault(t)
 	asHuman := auth.SetToken(context.Background(), humanToken())
 	if _, served, _ := d.h.documentRecordInstead(asHuman, appPath); served {
 		t.Error("a caller that is not a service principal was handed the engine's login")
@@ -113,7 +101,7 @@ func TestOnlyAServicePrincipalIsServedTheDocumentRecord(t *testing.T) {
 
 func TestADocumentRecordWithoutDeclaredCollectionsIsNotServed(t *testing.T) {
 	for _, collections := range []string{"[]", "", "null"} {
-		d := newDocumentVault(t, features.DocumentDBEngine)
+		d := newDocumentVault(t)
 		if err := d.h.v.Put(documentPath, documentRecordFixture(collections)); err != nil {
 			t.Fatal(err)
 		}
@@ -124,7 +112,7 @@ func TestADocumentRecordWithoutDeclaredCollectionsIsNotServed(t *testing.T) {
 }
 
 func TestAProjectThatIsNotDocumentDBIsNeverServedADocumentRecord(t *testing.T) {
-	d := newDocumentVault(t, features.DocumentDBEngine)
+	d := newDocumentVault(t)
 	d.instances.Items[documentProject].DocumentDB = false
 	if got := d.read(t, serviceVaultToken(), appPath); got["password"] != postgresPassword {
 		t.Error("a project that is not DocumentDB was served a document record")
@@ -132,7 +120,7 @@ func TestAProjectThatIsNotDocumentDBIsNeverServedADocumentRecord(t *testing.T) {
 }
 
 func TestADocumentProjectWithNoRecordKeepsItsPostgresRecord(t *testing.T) {
-	d := newDocumentVault(t, features.DocumentDBEngine)
+	d := newDocumentVault(t)
 	if err := d.h.v.Delete(documentPath); err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +130,7 @@ func TestADocumentProjectWithNoRecordKeepsItsPostgresRecord(t *testing.T) {
 }
 
 func TestOneProjectsDocumentRecordIsNeverServedForAnother(t *testing.T) {
-	d := newDocumentVault(t, features.DocumentDBEngine)
+	d := newDocumentVault(t)
 	other := "projects/proj-other/credentials/excalibase_app"
 	if err := d.h.v.Put(other, map[string]string{"password": "other-pg"}); err != nil {
 		t.Fatal(err)
@@ -156,7 +144,7 @@ func TestOneProjectsDocumentRecordIsNeverServedForAnother(t *testing.T) {
 }
 
 func TestADocumentProjectStillAnswersPausedAndUnknown(t *testing.T) {
-	d := newDocumentVault(t, features.DocumentDBEngine)
+	d := newDocumentVault(t)
 	for _, path := range []string{"projects/proj-unknown/credentials/excalibase_app"} {
 		w := getVaultSecret(t, d.h, path)
 		if w.Code != http.StatusNotFound {
@@ -170,7 +158,7 @@ func TestADocumentProjectStillAnswersPausedAndUnknown(t *testing.T) {
 }
 
 func TestAHandlerWithNoProjectStoreNeverServesADocumentRecord(t *testing.T) {
-	d := newDocumentVault(t, features.DocumentDBEngine)
+	d := newDocumentVault(t)
 	d.h.instances = nil
 	asService := auth.SetToken(context.Background(), serviceVaultToken())
 	if _, served, _ := d.h.documentRecordInstead(asService, appPath); served {
@@ -199,7 +187,7 @@ func (d documentVault) status(t *testing.T, path string) int {
 func TestADeclaredRecordThatCannotBeServedFailsInsteadOfFallingBack(t *testing.T) {
 	broken := documentRecordFixture(declaredText)
 	delete(broken, "sslrootcert")
-	d := newDocumentVault(t, features.DocumentDBEngine)
+	d := newDocumentVault(t)
 	if err := d.h.v.Put(documentPath, broken); err != nil {
 		t.Fatal(err)
 	}
@@ -209,7 +197,7 @@ func TestADeclaredRecordThatCannotBeServedFailsInsteadOfFallingBack(t *testing.T
 }
 
 func TestAnInstanceLookupFailureForTheEngineIsAnErrorNotAFallback(t *testing.T) {
-	d := newDocumentVault(t, features.DocumentDBEngine)
+	d := newDocumentVault(t)
 	d.h.instances = failingInstances{d.instances}
 	asService := auth.SetToken(context.Background(), serviceVaultToken())
 	if _, served, err := d.h.documentRecordInstead(asService, appPath); err == nil || served {
@@ -237,7 +225,7 @@ func (s *failingSecretStore) GetSecret(path string) ([]byte, error) {
 }
 
 func TestAVaultReadFailureOnTheDocumentRecordIsAnErrorNotAFallback(t *testing.T) {
-	d := newDocumentVault(t, features.DocumentDBEngine)
+	d := newDocumentVault(t)
 	store := &failingSecretStore{MemoryStore: vault.NewMemoryStore()}
 	v, err := vault.NewWithStore(store)
 	if err != nil {

@@ -154,7 +154,7 @@ type projectMailGate struct {
 var (
 	signInMailGate = projectMailGate{
 		flagsOn: func(ctx context.Context, flags features.Flags) bool {
-			return features.Enabled(ctx, flags, features.AuthOTP)
+			return true
 		},
 		allows: func(_ context.Context, _ features.Flags, project domain.SignInMailProject) bool {
 			return project.EmailOTPEnabled
@@ -165,7 +165,7 @@ var (
 	}
 	emailChangeMailGate = projectMailGate{
 		flagsOn: func(ctx context.Context, flags features.Flags) bool {
-			return features.Enabled(ctx, flags, features.AuthUser)
+			return true
 		},
 		allows: func(_ context.Context, _ features.Flags, project domain.SignInMailProject) bool {
 			return project.Exists
@@ -177,11 +177,11 @@ var (
 	// A method can be added only while some sign-in method that adds one is in use.
 	identityLinkedMailGate = projectMailGate{
 		flagsOn: func(ctx context.Context, flags features.Flags) bool {
-			return features.Enabled(ctx, flags, features.AuthOAuth) || features.Enabled(ctx, flags, features.AuthOTP)
+			return true
 		},
 		allows: func(ctx context.Context, flags features.Flags, project domain.SignInMailProject) bool {
-			return (features.Enabled(ctx, flags, features.AuthOAuth) && project.OAuthEnabled) ||
-				(features.Enabled(ctx, flags, features.AuthOTP) && project.EmailOTPEnabled)
+			return (project.OAuthEnabled) ||
+				(project.EmailOTPEnabled)
 		},
 		refusal: "account mail is not enabled",
 		budget:  domain.MailBudgetAccount,

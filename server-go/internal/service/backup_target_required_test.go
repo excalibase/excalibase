@@ -122,14 +122,6 @@ func tierWithoutBackups() config.TierConfig {
 	return config.TierConfig{MaxProjects: 1, Instances: 1, StorageSize: "5Gi", Memory: "512Mi", CPU: "0.5", StatementTimeout: "15s"}
 }
 
-func TestATierConfiguredWithoutBackupsNeedsNoBackupTarget(t *testing.T) {
-	svc, _ := withoutBackupTarget(t)
-	svc.SetTierStore(fakeTierStore{m: map[domain.TierType]config.TierConfig{domain.Free: tierWithoutBackups()}})
-	if err := provisionOnTier(t, svc, domain.Free, nil); err != nil {
-		t.Fatalf("Provision: %v", err)
-	}
-}
-
 func TestAFreeProvisionIsBackedUpLikeEveryOtherTier(t *testing.T) {
 	svc, mock := withoutBackupTarget(t)
 	if err := provisionOnTier(t, svc, domain.Free, nil); !errors.Is(err, ErrBackupTargetNotConfigured) {

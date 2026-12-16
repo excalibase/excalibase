@@ -10,7 +10,6 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/apppreviews"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/gitprovider"
 	"github.com/excalibase/provisioning-poc/internal/trust"
 )
@@ -149,8 +148,7 @@ func prBed(t *testing.T, mode string) (*testBed, *fakeAppPreviews) {
 	t.Helper()
 	bed := newTestBed(true)
 	previews := &fakeAppPreviews{}
-	bed.service.EnableApps(AppSupport{Apps: fakeApps{}, Limits: fakeLimits{}, Files: bed.provider, Previews: previews, Deploys: &fakeDeploys{},
-		Flags: features.NewStatic(features.AppGitBuilds, features.AppPreviews)})
+	bed.service.EnableApps(AppSupport{Apps: fakeApps{}, Limits: fakeLimits{}, Files: bed.provider, Previews: previews, Deploys: &fakeDeploys{}})
 	bed.connectApp(AppSettings{})
 	if err := bed.store.SaveAppPreviewMode(context.Background(), testProject, testApp, mode); err != nil {
 		t.Fatal(err)
@@ -209,16 +207,6 @@ func TestPullRequest_OffMeansNoPreview(t *testing.T) {
 	bed.pullRequestEvent(gitprovider.PullRequestOpened, 14, "d-pr-off")
 	if queued := bed.deliver(t); queued != 0 || len(previews.opened) != 0 {
 		t.Fatalf("queued %d, opened %d with previews off", queued, len(previews.opened))
-	}
-}
-
-func TestPullRequest_FlagOffMeansNoPreview(t *testing.T) {
-	bed, previews := prBed(t, PreviewModePullRequests)
-	bed.service.EnableApps(AppSupport{Apps: fakeApps{}, Limits: fakeLimits{}, Files: bed.provider, Previews: previews, Deploys: &fakeDeploys{},
-		Flags: features.NewStatic(features.AppGitBuilds)})
-	bed.pullRequestEvent(gitprovider.PullRequestOpened, 15, "d-pr-flag")
-	if queued := bed.deliver(t); queued != 0 || len(previews.opened) != 0 {
-		t.Fatalf("queued %d, opened %d with the flag off", queued, len(previews.opened))
 	}
 }
 
@@ -427,16 +415,6 @@ func TestPreviewBuild_ModeTurnedOffWhileQueuedStopsIt(t *testing.T) {
 	}
 	if previews.failed["pv-id-1"] == "" {
 		t.Error("the stopped preview was not recorded as failed")
-	}
-}
-
-func TestPreviewBuild_FlagTurnedOffWhileQueuedStopsIt(t *testing.T) {
-	bed, _ := prBed(t, PreviewModePullRequests)
-	openedBuild(t, bed, 37)
-	bed.service.apps.Flags = features.NewStatic(features.AppGitBuilds)
-	bed.runAll()
-	if len(bed.apps.started()) != 0 || len(bed.publisher.published) != 0 {
-		t.Fatalf("a preview built with the flag off: %d starts", len(bed.apps.started()))
 	}
 }
 

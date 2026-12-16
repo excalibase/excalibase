@@ -19,7 +19,7 @@ func newServerHarness(t *testing.T, on bool) *serviceHarness {
 	store, publisher, origins := sitestest.NewMemoryStore(), sitestest.NewPublisher(), sitestest.NewOrigins()
 	flags := features.NewStatic()
 	if on {
-		flags = features.NewStatic(features.SitesServer)
+		flags = features.NewStatic()
 	}
 	service, err := sites.NewService(store, publisher, origins, serverOptions(t, flags, store))
 	if err != nil {
@@ -51,7 +51,7 @@ func (h *serviceHarness) createServerSite(t *testing.T, name string) *sites.Site
 }
 
 func TestServerSitesNeedTheOutboundWorker(t *testing.T) {
-	options := serverOptions(t, features.NewStatic(features.SitesServer), sitestest.NewMemoryStore())
+	options := serverOptions(t, features.NewStatic(), sitestest.NewMemoryStore())
 	options.OutboundWorker = ""
 	service, err := sites.NewService(sitestest.NewMemoryStore(), sitestest.NewPublisher(), sitestest.NewOrigins(), options)
 	if err != nil {
@@ -59,30 +59,6 @@ func TestServerSitesNeedTheOutboundWorker(t *testing.T) {
 	}
 	if _, err := service.CreateKind(context.Background(), testProject, "ssr", sites.KindServer, nil, testActor); !errors.Is(err, sites.ErrServerSitesOff) {
 		t.Fatalf("err = %v; server code must not run before its egress is filtered", err)
-	}
-}
-
-func TestAnUnknownKindIsUnmountedWhileOff(t *testing.T) {
-	off := newServerHarness(t, false)
-	if _, err := off.service.CreateKind(context.Background(), testProject, "odd", "edge", nil, testActor); !errors.Is(err, sites.ErrServerSitesOff) {
-		t.Fatalf("err = %v, want the feature's 404", err)
-	}
-}
-
-func TestServerSitesAreOffUntilTheirFeatureIs(t *testing.T) {
-	off := newServerHarness(t, false)
-	if _, err := off.service.CreateKind(context.Background(), testProject, "ssr", sites.KindServer, nil, testActor); !errors.Is(err, sites.ErrServerSitesOff) {
-		t.Fatalf("err = %v, want server sites off", err)
-	}
-	on := newServerHarness(t, true)
-	if site := on.createServerSite(t, "ssr"); site.Kind != sites.KindServer {
-		t.Fatalf("site = %+v", site)
-	}
-	if static := on.createSite(t, "plain"); static.Kind != sites.KindStatic {
-		t.Fatalf("a site with no kind is %q, want static", static.Kind)
-	}
-	if _, err := on.service.CreateKind(context.Background(), testProject, "odd", "edge", nil, testActor); err == nil {
-		t.Fatal("an unknown kind was accepted")
 	}
 }
 
@@ -230,35 +206,6 @@ func TestTheLiveDeploysCodeIsNeverPruned(t *testing.T) {
 	}
 }
 
-func TestServerDeploysStopWhenTheFeatureIsSwitchedOff(t *testing.T) {
-	h := newServerHarness(t, true)
-	site := h.createServerSite(t, "ssr")
-	first, err := h.deploy(t, site, sitestest.ServerDist(t, "export default 1"))
-	if err != nil {
-		t.Fatalf("Deploy: %v", err)
-	}
-	off, err := sites.NewService(h.store, h.publisher, h.origins, serverOptions(t, features.NewStatic(), h.store))
-	if err != nil {
-		t.Fatalf("NewService: %v", err)
-	}
-	h.service = off
-	if _, err := h.deploy(t, site, sitestest.ServerDist(t, "export default 2")); !errors.Is(err, sites.ErrServerSitesOff) {
-		t.Fatalf("deploy err = %v, want server sites off", err)
-	}
-	if _, err := off.Rollback(context.Background(), testProject, site.ID, first.ID); !errors.Is(err, sites.ErrServerSitesOff) {
-		t.Fatalf("rollback err = %v, want server sites off", err)
-	}
-}
-
-func TestTheUploadCeilingGrowsOnlyForServerSites(t *testing.T) {
-	off, on := newServerHarness(t, false), newServerHarness(t, true)
-	ceilingOff, _ := off.service.MaxUploadBytes(context.Background(), testProject)
-	ceilingOn, _ := on.service.MaxUploadBytes(context.Background(), testProject)
-	if ceilingOff != sites.MaxArchiveBytes(sites.DefaultLimits) || ceilingOn != sites.MaxServerArchiveBytes(sites.DefaultLimits) {
-		t.Fatalf("ceilings = %d off, %d on", ceilingOff, ceilingOn)
-	}
-}
-
 type failingCode struct{ *sitestest.MemoryStore }
 
 func (failingCode) PutCode(context.Context, *sites.Deploy, []byte) error {
@@ -268,7 +215,7 @@ func (failingCode) PutCode(context.Context, *sites.Deploy, []byte) error {
 // Nothing is published without its code kept, and the deploy's reason names no internals.
 func TestAServerDeployWhoseCodeCannotBeKeptPublishesNothing(t *testing.T) {
 	store, publisher := sitestest.NewMemoryStore(), sitestest.NewPublisher()
-	service, err := sites.NewService(store, publisher, sitestest.NewOrigins(), serverOptions(t, features.NewStatic(features.SitesServer), failingCode{store}))
+	service, err := sites.NewService(store, publisher, sitestest.NewOrigins(), serverOptions(t, features.NewStatic(), failingCode{store}))
 	if err != nil {
 		t.Fatalf("NewService: %v", err)
 	}
@@ -319,48 +266,6 @@ func TestServerRollbacksCountAgainstTheHourlyDeploys(t *testing.T) {
 	if len(h.store.Attempts[testProject]) != before+1 {
 		t.Fatalf("attempts %d → %d; a server rollback re-uploads all its code", before, len(h.store.Attempts[testProject]))
 	}
-}
-
-func TestSwitchingTheFeatureOffStopsServingServerSites(t *testing.T) {
-	h := newServerHarness(t, true)
-	site := h.createServerSite(t, "ssr")
-	static := h.createSite(t, "plain")
-	for _, target := range []*sites.Site{site, static} {
-		archive := viteDist(t)
-		if target.Kind == sites.KindServer {
-			archive = sitestest.ServerDist(t, "export default 1")
-		}
-		if _, err := h.deploy(t, target, archive); err != nil {
-			t.Fatalf("Deploy %s: %v", target.Name, err)
-		}
-	}
-	off, err := sites.NewService(h.store, h.publisher, h.origins, serverOptions(t, features.NewStatic(), h.store))
-	if err != nil {
-		t.Fatalf("NewService: %v", err)
-	}
-	if err := off.ReconcileServerSites(context.Background()); err != nil {
-		t.Fatalf("Reconcile off: %v", err)
-	}
-	if _, routed := h.publisher.Hosts[site.Hostname]; routed {
-		t.Fatal("a server site is still routed with its feature off")
-	}
-	if h.publisher.Hosts[static.Hostname] != sites.ScriptName(static) {
-		t.Fatal("a static site lost its route")
-	}
-	// Nothing routes it back while the feature is off.
-	if err := off.RouteProjectSites(context.Background(), testProject); err != nil {
-		t.Fatalf("RouteProjectSites: %v", err)
-	}
-	if _, routed := h.publisher.Hosts[site.Hostname]; routed {
-		t.Fatal("project routing served a server site with its feature off")
-	}
-	if err := h.service.ReconcileServerSites(context.Background()); err != nil {
-		t.Fatalf("Reconcile on: %v", err)
-	}
-	if _, routed := h.publisher.Hosts[site.Hostname]; !routed {
-		t.Fatal("switching the feature on again did not serve the live deploy")
-	}
-	wantServerEntryUnder(t, h.publisher.Hosts[site.Hostname], site, sites.DefaultLimits)
 }
 
 // What Cloudflare runs keeps its code even when its deploy failed after the
@@ -416,7 +321,7 @@ func TestAServerPublishNeverGoesOutWithoutLimits(t *testing.T) {
 	for name, zero := range cases {
 		t.Run(name, func(t *testing.T) {
 			store, publisher := sitestest.NewMemoryStore(), sitestest.NewPublisher()
-			options := serverOptions(t, features.NewStatic(features.SitesServer), store)
+			options := serverOptions(t, features.NewStatic(), store)
 			limits := sites.DefaultLimits
 			zero(&limits)
 			options.DeployLimits = fixedLimits{limits: limits}
@@ -480,7 +385,7 @@ func TestServerCodeIsPublishedOnlyBehindTheOutboundWorker(t *testing.T) {
 		"unreadable":       {Fail: errors.New("cloudflare answered 403")},
 	} {
 		store, publisher := sitestest.NewMemoryStore(), sitestest.NewPublisher()
-		options := serverOptions(t, features.NewStatic(features.SitesServer), store)
+		options := serverOptions(t, features.NewStatic(), store)
 		options.Outbound = binding
 		service, err := sites.NewService(store, publisher, sitestest.NewOrigins(), options)
 		if err != nil {
@@ -500,7 +405,7 @@ func TestServerCodeIsPublishedOnlyBehindTheOutboundWorker(t *testing.T) {
 func TestTheOutboundReaderIsReadAgainAfterAWhile(t *testing.T) {
 	h := newServerHarness(t, true)
 	binding := &sitestest.Outbound{Worker: "excalibase-sites-outbound"}
-	options := serverOptions(t, features.NewStatic(features.SitesServer), h.store)
+	options := serverOptions(t, features.NewStatic(), h.store)
 	options.Outbound = binding
 	service, err := sites.NewService(h.store, h.publisher, h.origins, options)
 	if err != nil {
@@ -528,7 +433,7 @@ func TestTheOutboundReaderIsReadAgainAfterAWhile(t *testing.T) {
 func TestStaticSitesNeverReadTheOutboundReader(t *testing.T) {
 	h := newServerHarness(t, true)
 	binding := &sitestest.Outbound{Fail: errors.New("unreachable")}
-	options := serverOptions(t, features.NewStatic(features.SitesServer), h.store)
+	options := serverOptions(t, features.NewStatic(), h.store)
 	options.Outbound = binding
 	service, err := sites.NewService(h.store, h.publisher, h.origins, options)
 	if err != nil {
@@ -545,7 +450,7 @@ func TestStaticSitesNeverReadTheOutboundReader(t *testing.T) {
 func TestTheSweepUnroutesServerSitesOnceTheOutboundWorkerIsGone(t *testing.T) {
 	h := newServerHarness(t, true)
 	binding := &sitestest.Outbound{Worker: "excalibase-sites-outbound"}
-	options := serverOptions(t, features.NewStatic(features.SitesServer), h.store)
+	options := serverOptions(t, features.NewStatic(), h.store)
 	options.Outbound = binding
 	service, err := sites.NewService(h.store, h.publisher, h.origins, options)
 	if err != nil {

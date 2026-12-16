@@ -44,12 +44,6 @@ test.describe('Major version upgrade', () => {
     await loginAs(page);
   });
 
-  test('is not shown while the flag is off', async ({ page }) => {
-    await mockProject(page, false);
-    await page.goto(`/project/${PROJECT_ID}/settings`);
-    await expect(page.getByTestId('minor-upgrade-card')).toBeVisible({ timeout: FIRST_RENDER });
-    await expect(page.getByTestId('major-upgrade-card')).toHaveCount(0);
-  });
 
   test('blockers keep the upgrade from starting', async ({ page }) => {
     await mockProject(page, true);

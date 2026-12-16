@@ -53,12 +53,6 @@ func TestAppEnvResolverGivesASecondDatabaseItsOwnLoginInItsOwnNamespace(t *testi
 	}
 }
 
-func TestAppEnvResolverRefusesASecondDatabaseWhileTheFlagIsOff(t *testing.T) {
-	if got, err := containerResolver(t, false).ResolveReference(appDBFirst, refTo(appDBOrders)); err == nil {
-		t.Errorf("flag off: a second database was resolved: %s", got)
-	}
-}
-
 func TestAppEnvResolverNeverResolvesAnotherProjectsDatabase(t *testing.T) {
 	resolver := containerResolver(t, true)
 	if got, err := resolver.ResolveReference(appDBFirst, refTo(appDBBilling)); err == nil {

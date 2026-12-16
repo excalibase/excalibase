@@ -27,6 +27,9 @@ async function session(page: Page, user: object) {
   await page.route('**/api/notices/active', (route) => route.fulfill(json([])));
   await page.route('**/api/tiers', (route) => route.fulfill(json([])));
   await page.route('**/api/auth/tokens', (route) => route.fulfill(json([])));
+  await page.route('**/api/projects', (route) => route.fulfill(json([])));
+  await page.route('**/api/admin/analytics/users', (route) => route.fulfill(json({ windowDays: 30, signups: 0, suspended: 0, activeLast7Days: 0, perDay: [], funnel: [], domains: [] })));
+  await page.route('**/api/admin/analytics/abuse', (route) => route.fulfill(json({ windowDays: 30, perDay: [], proxyRefusals: 0, registryRefusals: 0, refusedUsers: 0, refusedStillActive: 0, suspended: 0, latest: [] })));
 }
 
 async function config(page: Page, extra: object = {}) {

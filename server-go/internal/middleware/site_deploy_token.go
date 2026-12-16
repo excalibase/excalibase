@@ -12,7 +12,6 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/authz"
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/iam/policyctx"
 	"github.com/excalibase/provisioning-poc/internal/sitebuilds"
 	"github.com/excalibase/provisioning-poc/internal/sites"
@@ -141,16 +140,15 @@ type DeployTokenStanding struct {
 	Users     auth.TokenLookup
 	Instances storage.InstanceStore
 	Orgs      storage.OrgStore
-	// Policies and Flags let a check that runs with no request (a build, a key sweep) answer from the policies
-	// while FEATURE_IAMENFORCE is on, as the gate does for a request.
+	// Policies let a check that runs with no request (a build, a key sweep) answer from the policies, as the gate
+	// does for a request.
 	Policies policyctx.Checker
-	Flags    features.Flags
 }
 
-// underPolicies is ctx carrying the policies' checker while they decide. A request the gate already judged
-// keeps its own checker; with the flag on and no checker wired the standing is an error, never a role's answer.
+// underPolicies is ctx carrying the policies' checker. A request the gate already judged
+// keeps its own checker; with no checker wired the standing is an error, never a role's answer.
 func (s DeployTokenStanding) underPolicies(ctx context.Context) (context.Context, error) {
-	if !features.Enabled(ctx, s.Flags, features.IAMEnforce) || policyctx.Enforcing(ctx) {
+	if policyctx.Enforcing(ctx) {
 		return ctx, nil
 	}
 	if s.Policies == nil {

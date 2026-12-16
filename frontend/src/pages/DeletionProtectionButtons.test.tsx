@@ -1,5 +1,5 @@
 import { describe, test, expect, beforeEach, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
@@ -41,6 +41,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(api.get).mockImplementation((url: string) => {
     if (url === '/provision') return Promise.resolve({ data: [instance('p-on', true), instance('p-off', false)] } as never);
+    if (url === '/projects') return Promise.resolve({ data: [] }) as never;
     if (url === '/provision/p-on') return Promise.resolve({ data: instance('p-on', true) } as never);
     if (url === '/provision/p-off') return Promise.resolve({ data: instance('p-off', false) } as never);
     return Promise.reject(new Error(`unexpected GET ${url}`));
@@ -85,11 +86,12 @@ describe('older Studio pages honour deletion protection', () => {
   });
 
   test('an unprotected project is still deleted from the list', async () => {
-    vi.spyOn(globalThis, 'confirm').mockReturnValue(true);
     vi.mocked(api.delete).mockResolvedValue({} as never);
     useAuthStore.setState({ user: { id: 'u', username: 'a', role: 'platform_admin' } as never, isAuthenticated: true });
     withProviders(<InstancesPage />);
     await userEvent.click(await screen.findByTestId('delete-instance-p-off'));
-    expect(api.delete).toHaveBeenCalledWith('/provision/p-off', { headers: { Prefer: 'respond-async' } });
+    await userEvent.type(await screen.findByTestId('confirm-input'), 'p-off');
+    await userEvent.click(screen.getByTestId('modal-confirm'));
+    await waitFor(() => expect(api.delete).toHaveBeenCalledWith('/provision/p-off', { headers: { Prefer: 'respond-async' } }));
   });
 });

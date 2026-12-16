@@ -127,7 +127,7 @@ func newHarness(t *testing.T, c destructiveCase, on ...features.Feature) *harnes
 	c.setup(routes)
 	audit := &recordingAudit{}
 	settings := testSettings
-	settings.Features = features.NewStatic(append([]features.Feature{features.S3, features.ReadReplicas}, on...)...)
+	settings.Offered = func(string) bool { return true }
 	clock := &fakeClock{now: time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)}
 	e := newEnv(routes, audit, settings)
 	e.confirms.now = clock.read

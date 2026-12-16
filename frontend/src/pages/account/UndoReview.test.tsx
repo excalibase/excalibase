@@ -7,6 +7,7 @@ import { AccountSecurityPage } from '../AccountSecurityPage';
 import { api } from '../../api/client';
 import { undoReviewQueryKey, type UndoReview } from '../../api/account';
 
+vi.mock('../../components/account/DeleteAccountSection', () => ({ DeleteAccountSection: () => null }));
 vi.mock('../../api/client', () => ({ api: { get: vi.fn(), post: vi.fn(), delete: vi.fn() } }));
 
 const ORG_NAME = 'Acme';

@@ -1,6 +1,6 @@
 // Package enforce lets the policy decision answer a request before its handler runs (EXC-979, EXC-444
 // phase 7). The gate is mounted once, on the root router, behind every credential gate, and does
-// nothing while FEATURE_IAM is off. While it is on, every request is looked up in the route table and
+// nothing. While it is on, every request is looked up in the route table and
 // decided by the same decision.Decide the shadow check proved; a request is refused when the decision
 // refuses it, when no row matches it, when its path is not one the router and the table read the same
 // way, or when anything the decision needs cannot be read. A refusal is never an allow, and a store
@@ -17,11 +17,9 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/iam"
 	"github.com/excalibase/provisioning-poc/internal/iam/decision"
 	"github.com/excalibase/provisioning-poc/internal/iam/policyctx"
-	"github.com/excalibase/provisioning-poc/internal/iam/shadow"
 	"github.com/excalibase/provisioning-poc/internal/routepolicy"
 )
 
@@ -60,10 +58,8 @@ type Outcome struct {
 	Route   string
 }
 
-// Options wires one Gate. Flags, Directory and Grants are required; a gate without the last two
-// refuses every request while the flag is on.
+// Options wires one Gate. Directory and Grants are required; a gate without them refuses every request.
 type Options struct {
-	Flags     features.Flags
 	Directory decision.Directory
 	Grants    iam.GrantSource
 	Timeout   time.Duration
@@ -73,7 +69,6 @@ type Options struct {
 
 // Gate is the middleware that lets the policy decision answer a request before its handler runs.
 type Gate struct {
-	flags     features.Flags
 	directory decision.Directory
 	grants    iam.GrantSource
 	keys      iam.KeyPolicySource
@@ -85,7 +80,7 @@ type Gate struct {
 // New builds a Gate.
 func New(options Options) *Gate {
 	gate := &Gate{
-		flags: options.Flags, directory: options.Directory, grants: options.Grants,
+		directory: options.Directory, grants: options.Grants,
 		cache: iam.NewCache(policyCacheEntries), timeout: options.Timeout, observe: options.Observe,
 	}
 	gate.keys, _ = options.Grants.(iam.KeyPolicySource)
@@ -95,20 +90,10 @@ func New(options Options) *Gate {
 	return gate
 }
 
-// Middleware answers the request exactly as next does while the flag is off. With it on, the request
-// goes to next only when it is allowed, or is left to the gates below (Deferred); it carries the policies'
+// Middleware lets the request go to next only when it is allowed, or is left to the gates below (Deferred); it carries the policies'
 // checker, and when it was allowed, the mark that says so, which is what the role rungs below pass on.
 func (g *Gate) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !features.Enabled(r.Context(), g.flags, features.IAMEnforce) {
-			if keyPolicyOf(r.Context()).applies() {
-				// Only the policies can honour a key's own policy; the roles below would give it its owner's all.
-				refuse(w, http.StatusForbidden)
-				return
-			}
-			next.ServeHTTP(w, r)
-			return
-		}
 		reads := newRequestReads(g, keyPolicyOf(r.Context()))
 		outcome := g.judge(r, reads)
 		g.report(outcome)
@@ -164,7 +149,7 @@ func (g *Gate) judge(r *http.Request, reads *requestReads) (outcome Outcome) {
 // decide is the shadow check's own steps: resolve the resource from the database, read the caller's
 // attachments in its org, decide. A failed read is a refusal.
 func (g *Gate) decide(ctx context.Context, r *http.Request, match routepolicy.Match, reads *requestReads) decision.Decision {
-	caller := shadow.CredentialOf(ctx).CallerFor(match.Row)
+	caller := CredentialOf(ctx).CallerFor(match.Row)
 	input := decision.Input{Row: match.Row, Method: r.Method, Caller: caller}
 	// Nothing about the resource changes the answer for these, so no read.
 	if match.Row.Auth == routepolicy.AuthPublic || len(caller.Capabilities) > 0 || caller.Anonymous {

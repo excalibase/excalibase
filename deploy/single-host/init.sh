@@ -34,7 +34,7 @@
 # own; the stack refuses to start until they are (OPERATOR.md, Loki object storage).
 # --auth-hooks: end-user auth hooks, signed calls to each project's own endpoint. The addresses
 # the install's names resolve to are refused to them; behind a CDN or proxy, edit AUTH_HOOKS_DENY_CIDRS.
-# --s3: the S3 endpoint at https://s3.<domain> (compose profile s3, FEATURE_S3=true): any S3 client reaches a
+# --s3: the S3 endpoint at https://s3.<domain> (compose profile s3): any S3 client reaches a
 # project's buckets with an access key made in Studio. Point s3.<domain> at this host. Path style only.
 # --log-drains: project Admins forward their database logs to Datadog or an HTTPS endpoint
 # (compose profile logdrains). Reads what --host-logs stores, so it turns that on too. The
@@ -52,7 +52,7 @@
 # --app-registry: the registry of the images the platform builds from git (compose.app-registry.yaml): zot,
 # reached by provisioning alone and never published. x86_64 only so far. Its images live on a disk of a fixed
 # size, a mount made by ./app-registry-disk.sh (default /var/lib/excalibase-app-registry, --app-registry-root);
-# this refuses to write .env without it. Nothing builds until FEATURE_APPGITBUILDS is on.
+# this refuses to write .env without it. Nothing builds until SITES_GIT_BUILDS_ENABLED is on.
 # --app-userns: how apps on rootless Podman, run with --app-sandbox none, are kept from each
 # other's files. per-app: each app gets its own range of the platform user's subuid/subgid pool,
 # so an app that escapes its container owns nothing of another's volume. shared: one range for
@@ -440,8 +440,7 @@ if [ -n "$auth_hooks" ]; then
   fi
   own=$(printf '%s\n%s\n' "$resolved" "$local_addresses" | sort -u \
     | awk '/:/ {printf "%s%s/128", sep, $1; sep=","; next} /^[0-9.]+$/ {printf "%s%s/32", sep, $1; sep=","}')
-  hooks="FEATURE_AUTHHOOKS=true
-# Addresses the install's names resolved to and the host's interface addresses at init, refused to auth hooks.
+  hooks="# Addresses the install's names resolved to and the host's interface addresses at init, refused to auth hooks.
 AUTH_HOOKS_DENY_CIDRS=$own"
 fi
 
@@ -524,8 +523,7 @@ mkdir -p "$(dirname "$env_file")/edge/s3.d"
 if [ -n "$s3_endpoint" ]; then
   profiles=${profiles:+$profiles,}s3
   # The address Studio shows S3 clients (the key page's endpoint and --endpoint-url).
-  s3_env="FEATURE_S3=true
-S3_PUBLIC_URL=https://s3.$domain${edge_ports:+:8443}"
+  s3_env="S3_PUBLIC_URL=https://s3.$domain${edge_ports:+:8443}"
   cat >"$(dirname "$env_file")/edge/s3.d/s3.caddy" <<'CADDY'
 s3.{$EXCALIBASE_DOMAIN} {
 	import tls_mode

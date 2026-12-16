@@ -10,7 +10,6 @@ import {
   type PreviewStatus,
   type SitePreview,
 } from '../../api/sitePreviews';
-import { useFeatureEnabled } from '../../hooks/useDeploymentMode';
 import { Spinner, secondaryButton } from '../containers/ContainerBits';
 
 interface SitePreviewsProps {
@@ -238,12 +237,10 @@ function AccessSwitches({
   );
 }
 
-// Previews (EXC-660): hidden until the server turns sitepreviews on.
+// Previews (EXC-660).
 export function SitePreviews({ projectId, siteId, productionBranch, canDevelop, canAdmin, serverSite = false }: SitePreviewsProps) {
-  const { enabled } = useFeatureEnabled('sitepreviews');
-  const { data, error } = useSitePreviews(projectId, siteId, enabled && !serverSite);
+  const { data, error } = useSitePreviews(projectId, siteId, !serverSite);
   const remove = useRemovePreview(projectId, siteId);
-  if (!enabled) return null;
   if (serverSite) {
     return (
       <section className="space-y-2" data-testid="site-previews">

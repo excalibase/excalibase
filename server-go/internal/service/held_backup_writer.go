@@ -150,9 +150,7 @@ func (w *HeldBackupWriter) Write(ctx context.Context, inst *domain.DatabaseInsta
 
 // targetOf says whether a held backup is taken of the database, and how.
 func (w *HeldBackupWriter) targetOf(ctx context.Context, inst *domain.DatabaseInstance) (heldTarget, bool) {
-	if !features.Enabled(ctx, w.flags, features.HeldBackupWriter) {
-		return heldTarget{}, false
-	}
+
 	format, ok := heldFormatOf(inst)
 	if !ok {
 		return heldTarget{}, false

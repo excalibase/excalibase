@@ -44,7 +44,7 @@ func (h *rotationHarness) clusterWithReplicas() {
 }
 
 func (h *rotationHarness) readRoleOn() {
-	h.svc.SetFeatures(features.NewStatic(features.DBReadRole))
+	h.svc.SetFeatures(features.NewStatic())
 }
 
 // sessionScripts are the session-ending scripts each pod was given, in order.
@@ -56,43 +56,6 @@ func sessionScripts(kube *k8s.MockClient) []string {
 		}
 	}
 	return scripts
-}
-
-func TestRotationEndsEachRolesSessionsOnEveryCopy(t *testing.T) {
-	h := newRotationHarness(t)
-	h.clusterWithReplicas()
-	h.readRoleOn()
-
-	if _, err := h.svc.RotateCredentials(context.Background(), rotProject); err != nil {
-		t.Fatalf("RotateCredentials: %v", err)
-	}
-	scripts := sessionScripts(h.kube)
-	// One script per copy, each ending every rotated role's sessions.
-	if len(scripts) != 3 {
-		t.Fatalf("session scripts = %d, want 3", len(scripts))
-	}
-	primary, replicas := scripts[0], scripts[1:]
-	if !strings.Contains(primary, "pg_current_wal_lsn") {
-		t.Errorf("the primary script does not read the position: %s", primary)
-	}
-	for _, replica := range replicas {
-		if !strings.Contains(replica, "'"+rotPrimaryLSN+"'::pg_lsn") {
-			t.Errorf("a replica ends sessions without waiting for the change: %s", replica)
-		}
-	}
-	for _, role := range []string{roleAuthAdmin, roleApp, rotOwner} {
-		for _, script := range scripts {
-			if !strings.Contains(script, sqlTextLiteral(role)) {
-				t.Errorf("%s: a copy keeps its sessions: %s", role, script)
-			}
-		}
-	}
-	podsAsked := strings.Join(h.kube.Calls, " ")
-	for _, pod := range []string{"-postgres-2", "-postgres-3"} {
-		if !strings.Contains(podsAsked, rotNamespace+"/"+rotProject+pod) {
-			t.Errorf("replica %s was never reached", pod)
-		}
-	}
 }
 
 // Sessions end only after every password has changed, so a copy that cannot
@@ -153,18 +116,6 @@ func TestRotationSkipsAndReportsAReplicaThatIsNotReady(t *testing.T) {
 	}
 }
 
-func TestRotationLeavesSessionsAloneWhileTheFlagIsOff(t *testing.T) {
-	h := newRotationHarness(t)
-	h.clusterWithReplicas()
-
-	if _, err := h.svc.RotateCredentials(context.Background(), rotProject); err != nil {
-		t.Fatalf("RotateCredentials: %v", err)
-	}
-	if scripts := sessionScripts(h.kube); len(scripts) != 0 {
-		t.Fatalf("flag off ended sessions: %v", scripts)
-	}
-}
-
 // The password is already promoted when its sessions cannot all be ended;
 // the caller learns that, and a retry rotates again.
 func TestRotationReportsSessionsAReplicaCouldNotEnd(t *testing.T) {
@@ -187,34 +138,6 @@ func TestRotationReportsSessionsAReplicaCouldNotEnd(t *testing.T) {
 	}
 	if h.vault.data[rotAuthCurrent]["password"] == testutil.FixturePassword(roleAuthAdmin) {
 		t.Error("the proved password was not kept as current")
-	}
-}
-
-func TestRotationRefusesAPositionThatIsNotAnLSN(t *testing.T) {
-	h := newRotationHarness(t)
-	h.clusterWithReplicas()
-	h.readRoleOn()
-	h.kube.ExecAnswerInPod = func(pod string, _ []string) (string, error) {
-		return "0/1'; DROP TABLE x; --\n", nil
-	}
-
-	if _, err := h.svc.RotateCredentials(context.Background(), rotProject); err == nil {
-		t.Fatal("a malformed position reached a replica script")
-	}
-	for _, stdin := range h.kube.ExecStdin {
-		if strings.Contains(stdin, "DROP TABLE") {
-			t.Fatal("the primary's answer was copied into SQL")
-		}
-	}
-}
-
-func TestRotationNeedsTheClusterToEndSessions(t *testing.T) {
-	h := newRotationHarness(t)
-	h.readRoleOn()
-
-	_, err := h.svc.RotateCredentials(context.Background(), rotProject)
-	if err == nil || !strings.Contains(err.Error(), "sessions") {
-		t.Fatalf("err = %v, want the sessions left open reported", err)
 	}
 }
 

@@ -90,11 +90,6 @@ describe('SiteFormPage', () => {
     });
   });
 
-  test('offers no kind while server sites are dark, and sends none', async () => {
-    renderPage();
-    await screen.findByTestId('site-name');
-    expect(screen.queryByTestId('site-kind-server')).not.toBeInTheDocument();
-  });
 
   test('creates a server-rendered site when the server offers them', async () => {
     const user = userEvent.setup();

@@ -9,7 +9,6 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,10 +16,8 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/edgefn"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/handler"
 	"github.com/excalibase/provisioning-poc/internal/iam/enforce"
-	"github.com/excalibase/provisioning-poc/internal/iam/shadow"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
 	"github.com/excalibase/provisioning-poc/internal/storage"
@@ -31,51 +28,23 @@ import (
 )
 
 // pgWorld is the real router over a real platform database. Everything a test is about is made
-// through the handlers and the store; the shadow check reads the same database the routes do.
+// through the handlers and the store; the enforcing gate reads the same database the routes do.
 type pgWorld struct {
 	t       *testing.T
 	store   *postgres.Store
 	router  http.Handler
-	check   *shadow.Shadow
-	sink    *shadowSink
-	keys    *switchedFlags
-	enforce *switchedEnforce
 	persons map[string]*pgPerson
-}
-
-// switchedEnforce turns FEATURE_IAMENFORCE on and off between requests.
-type switchedEnforce struct{ on atomic.Bool }
-
-func (s *switchedEnforce) Enabled(_ context.Context, feature features.Feature) bool {
-	return feature == features.IAMEnforce && s.on.Load()
 }
 
 type pgPerson struct {
 	name, id, email, session string
 }
 
-// switchedFlags turns access keys on and off between requests.
-type switchedFlags struct {
-	on   atomic.Bool
-	rest features.Static
-}
-
-func (s *switchedFlags) Enabled(ctx context.Context, feature features.Feature) bool {
-	if feature == features.AccessKeys {
-		return s.on.Load()
-	}
-	return s.rest.Enabled(ctx, feature)
-}
-
-// pgSource is what the shadow reads: the store itself.
 func newPGWorld(t *testing.T) *pgWorld {
 	t.Helper()
 	silenceRecovererStacks(t)
 	store := pgstore.New(t)
-	world := &pgWorld{t: t, store: store, sink: &shadowSink{}, persons: map[string]*pgPerson{}, enforce: &switchedEnforce{},
-		keys: &switchedFlags{rest: features.NewStatic(features.All()...)}}
-	world.check = shadow.New(shadow.Options{Flags: features.NewStatic(features.IAMShadow), Directory: store, Grants: store, Observe: world.sink.add})
-	t.Cleanup(world.check.Close)
+	world := &pgWorld{t: t, store: store, persons: map[string]*pgPerson{}}
 	deps := world.deps()
 	world.router = buildRouter(config.AppConfig{DeploymentMode: "cloud", AppHostingEnabled: true}, store, store, deps)
 	return world
@@ -96,14 +65,12 @@ func (w *pgWorld) deps() *handlerDeps {
 	deps.authHandler = handler.NewAuthHandler(store, store)
 	deps.authHandler.SetOrgStore(store)
 	deps.authHandler.SetInstanceStore(store)
-	wireAccessKeys(deps.authHandler, store, w.keys)
-	deps.features = w.keys
-	deps.iamShadow = w.check
-	deps.iamEnforce = enforce.New(enforce.Options{Flags: w.enforce, Directory: store, Grants: store})
+	wireAccessKeys(deps.authHandler, store)
+	deps.iamEnforce = enforce.New(enforce.Options{Directory: store, Grants: store})
 	return deps
 }
 
-// call sends one request and waits for the shadow check of it; the check's results are kept.
+// call sends one request through the router.
 func (w *pgWorld) call(token, method, path, body string) (int, string) {
 	w.t.Helper()
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
@@ -113,15 +80,13 @@ func (w *pgWorld) call(token, method, path, body string) (int, string) {
 	}
 	recorder := httptest.NewRecorder()
 	w.router.ServeHTTP(recorder, req)
-	w.check.Idle()
 	return recorder.Code, recorder.Body.String()
 }
 
-// setup is a request that must work; its shadow results are dropped.
+// setup is a request that must work.
 func (w *pgWorld) setup(token, method, path, body string, want int) map[string]any {
 	w.t.Helper()
 	code, answer := w.call(token, method, path, body)
-	w.sink.take()
 	if code != want {
 		w.t.Fatalf("%s %s: %d %s, want %d", method, path, code, answer, want)
 	}
@@ -144,7 +109,7 @@ func (w *pgWorld) signUp(name string) *pgPerson {
 		w.t.Fatal(err)
 	}
 	verified := time.Now()
-	user := &domain.User{ID: auth.GenerateID(), Username: name, Email: name + "@shadow.example.test", PasswordHash: hash,
+	user := &domain.User{ID: auth.GenerateID(), Username: name, Email: name + "@iam.example.test", PasswordHash: hash,
 		Role: "user", Active: true, Kind: domain.UserKindHuman, EmailVerifiedAt: &verified, CreatedAt: &verified}
 	if err := w.store.CreateUser(context.Background(), user); err != nil {
 		w.t.Fatal(err)
@@ -219,12 +184,10 @@ func (w *pgWorld) project(owner *pgPerson, org, name string) pgProject {
 	return project
 }
 
-// token mints a credential for the person through the token route; keys says whether it is an access key.
-func (w *pgWorld) token(person *pgPerson, body map[string]any, accessKey bool) string {
+// token mints an access key for the person through the token route.
+func (w *pgWorld) token(person *pgPerson, body map[string]any) string {
 	w.t.Helper()
-	w.keys.on.Store(accessKey)
-	defer w.keys.on.Store(false)
-	body["name"] = "shadow-" + person.name
+	body["name"] = "key-" + person.name
 	body["expiresIn"] = "30d"
 	made := w.setup(person.session, http.MethodPost, "/api/auth/tokens", jsonOf(body), http.StatusCreated)
 	return asString(made["token"])
@@ -237,8 +200,6 @@ func (w *pgWorld) login(name, password string) string {
 	req.Header.Set("Content-Type", "application/json")
 	recorder := httptest.NewRecorder()
 	w.router.ServeHTTP(recorder, req)
-	w.check.Idle()
-	w.sink.take()
 	for _, cookie := range recorder.Result().Cookies() {
 		if cookie.Value != "" {
 			return cookie.Value

@@ -156,7 +156,7 @@ type AppConfig struct {
 	DBEdgeAddresses []string
 	// DBIsolation moves a database under attack to its own address (EXC-921).
 	DBIsolation DBIsolation
-	// DBGuardAuto is the automatic ban detector's setting (EXC-923); FEATURE_DBGUARDAUTO turns it on.
+	// DBGuardAuto is the automatic ban detector's setting (EXC-923); the Loki and cilium settings decide whether it is offered.
 	DBGuardAuto DBGuardAuto
 	// DBIPv6 gives each public database an IPv6 address of its own (EXC-925).
 	DBIPv6 DBIPv6

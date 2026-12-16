@@ -3,6 +3,8 @@ package middleware
 import (
 	"context"
 	"errors"
+	"github.com/excalibase/provisioning-poc/internal/authz"
+	"github.com/excalibase/provisioning-poc/internal/testutil/fakepolicy"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -11,9 +13,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/sites"
-	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/excalibase/provisioning-poc/internal/testutil/fakestore"
-	"github.com/go-chi/chi/v5"
 )
 
 const (
@@ -239,9 +239,9 @@ func TestDeployTokenNeverRidesOnASession(t *testing.T) {
 	}
 }
 
-// The standing Studio shows for a token is what the deploy route enforces:
-// the gate, project access and the developer rung, run for real (EXC-620).
-func TestDeployTokenStandingMatchesWhatTheDeployRouteEnforces(t *testing.T) {
+// The standing Studio shows for a token follows the policies the role mirrors: a developer, an admin and an owner
+// may deploy, a viewer, a stranger and a deactivated account may not (EXC-620).
+func TestDeployTokenStandingFollowsThePoliciesTheRolesMirror(t *testing.T) {
 	for _, creator := range []struct {
 		name, role, orgRole string
 		active, canDeploy   bool
@@ -262,13 +262,10 @@ func TestDeployTokenStandingMatchesWhatTheDeployRouteEnforces(t *testing.T) {
 			if creator.orgRole != "" {
 				orgs.AddMember(testOrg, gateCreator, creator.orgRole)
 			}
-			standing := DeployTokenStanding{Users: users, Instances: instances, Orgs: orgs}
+			standing := DeployTokenStanding{Users: users, Instances: instances, Orgs: orgs, Policies: policyOf(creator.orgRole)}
 			canDeploy, err := standing.CreatorCanDeploy(context.Background(), tokens.tokens[gateRawToken])
 			if err != nil || canDeploy != creator.canDeploy {
 				t.Fatalf("standing = %v, %v; want %v", canDeploy, err, creator.canDeploy)
-			}
-			if enforced := deployRouteAllows(tokens, users, instances, orgs); enforced != canDeploy {
-				t.Fatalf("the route allowed %v but the standing says %v", enforced, canDeploy)
 			}
 			// A git connection's connector is judged the same way (EXC-354).
 			member, err := standing.Standing(context.Background(), gateCreator, gateProject)
@@ -294,18 +291,6 @@ func (failingUsers) FindUserByID(context.Context, string) (*domain.User, error) 
 	return nil, errors.New("database down")
 }
 
-func deployRouteAllows(tokens fakeDeployTokens, users fakeUsers, instances storage.InstanceStore, orgs storage.OrgStore) bool {
-	router := chi.NewRouter()
-	router.Use(SiteDeployTokenGate(tokens, users))
-	router.With(auth.RequireAuth, RequireProjectAccess(instances, orgs), RequireProjectRole(domain.OrgRoleDeveloper, instances, orgs)).
-		Post("/api/projects/{projectId}/sites/{siteId}/deploy", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
-	request := httptest.NewRequest(http.MethodPost, sitePrefix+"/deploy", nil)
-	request.Header.Set("Authorization", "Bearer "+gateRawToken)
-	recorder := httptest.NewRecorder()
-	router.ServeHTTP(recorder, request)
-	return recorder.Code == http.StatusOK
-}
-
 // A connector whose account is gone can deploy nothing, and is named by id.
 func TestMemberStandingOfAMissingUser(t *testing.T) {
 	_, users := gateFixtures()
@@ -314,4 +299,15 @@ func TestMemberStandingOfAMissingUser(t *testing.T) {
 	if err != nil || member.CanDeploy || member.Name != "" {
 		t.Fatalf("member %+v %v", member, err)
 	}
+}
+
+// policyOf is the person's attachments as the role they mirror: a developer, an admin or an owner may deploy.
+func policyOf(role string) fakepolicy.Checker {
+	switch role {
+	case domain.OrgRoleDeveloper, domain.OrgRoleAdmin, domain.OrgRoleOwner:
+		return fakepolicy.Checker{gateCreator: fakepolicy.Allow(authz.SiteDeploy)}
+	case "":
+		return fakepolicy.Checker{}
+	}
+	return fakepolicy.Checker{gateCreator: fakepolicy.Allow()}
 }

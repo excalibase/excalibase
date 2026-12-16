@@ -284,22 +284,12 @@ waits = (services["graphql"].get("depends_on") or {}).get("nats-stream-init", {}
 if waits.get("condition") != "service_completed_successfully":
     failures.append("graphql starts before the CDC stream exists")
 
-# EXC-660: previews are off by default.
-if penv.get("FEATURE_SITEPREVIEWS") != "false":
-    failures.append(f"FEATURE_SITEPREVIEWS={penv.get('FEATURE_SITEPREVIEWS')!r} by default, want false")
-# EXC-660: previews of apps are off by default too.
-if penv.get("FEATURE_APPPREVIEWS") != "false":
-    failures.append(f"FEATURE_APPPREVIEWS={penv.get('FEATURE_APPPREVIEWS')!r} by default, want false")
-
 # EXC-902: a flag removed because its feature is always on is no longer passed to provisioning.
 for removed in ("MCP", "PIPELINE", "APPSTORAGE", "MYSQL", "APPRUNTIMELOGIN", "FREEWALUPLOAD", "FUNCTIONHTMLGUARD",
-                "HOSTLOGS", "MCPCONFIRM", "ONETIMECREDENTIALS", "PROXYBLOCK", "SIGNUPGUARD", "WALARCHIVEALERT"):
+                "HOSTLOGS", "MCPCONFIRM", "ONETIMECREDENTIALS", "PROXYBLOCK", "SIGNUPGUARD", "WALARCHIVEALERT",
+                "SITEPREVIEWS", "APPPREVIEWS", "FUNCTIONINVOKE", "LOGDELETION", "AUTHOAUTH", "AUTHGUEST", "AUTHHOOKS", "AUTHMFA", "S3", "APPGITBUILDS", "DBGUARD", "DBALLOWLIST", "DBREADROLE", "DBREADADDRESS", "MULTI_DATABASE", "PROJECTCONTAINERS", "APP_BLUE_GREEN", "DOCUMENTDBENGINE", "DOCUMENTDB_REALTIME", "MAJORUPGRADE", "TUNNELTEMPLATE", "SINGLEHOSTBUILDS", "FUNCTIONRUNTIMEDOCKER"):
     if "FEATURE_" + removed in penv:
         failures.append(f"FEATURE_{removed} is a removed flag but still reaches provisioning")
-
-# EXC-684: MCP invoke_function is off by default.
-if penv.get("FEATURE_FUNCTIONINVOKE") != "false":
-    failures.append(f"FEATURE_FUNCTIONINVOKE={penv.get('FEATURE_FUNCTIONINVOKE')!r} by default, want false")
 
 # EXC-762: the cloud-console layout of Studio is off by default.
 if penv.get("FEATURE_STUDIO_V2") != "false":

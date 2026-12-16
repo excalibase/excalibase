@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 )
 
@@ -93,7 +92,6 @@ func newIPv6ReadHarness(t *testing.T) *ipv6ReadHarness {
 	dns := &fakeHostRecords{records: map[string]string{}}
 	h.svc.UseIPv6(DBIPv6Config{
 		Store: addresses, Range: testIPv6Range(t), MetalLBPool: ipv6MetalLBPool, DNS: dns,
-		Flags: &switchableFlags{on: map[features.Feature]bool{features.DBIPv6: true}},
 	})
 	h.svc.ipv6.addressTimeout, h.svc.ipv6.addressPoll = 20e6, 1e6
 	return &ipv6ReadHarness{readHarness: h, addresses: addresses, dns: dns}
@@ -152,48 +150,6 @@ func TestDBIPv6_ClosingOrPausingTheReadPortWithdrawsItsIPv6Service(t *testing.T)
 	}
 }
 
-// With the flag on but IPv6 unable to allocate, only the customer's enable is
-// refused; every other publish still renders IPv4.
-func TestDBIPv6_AnIPv6FailureRefusesTheEnableButNotTheOtherPublishes(t *testing.T) {
-	h := newIPv6Harness(t, false)
-	h.withAllowList(true)
-	h.flags.set(features.DBAllowList, true)
-	if _, err := h.svc.SetAllowedSources(context.Background(), endpointProject, mustAllowList(t, true)); err != nil {
-		t.Fatal(err)
-	}
-	h.open(t)
-	h.flags.set(features.DBIPv6, true)
-	h.addresses.allocErr = domain.ErrDBIPv6Exhausted
-	ctx := context.Background()
-	if err := h.svc.Publish(ctx, h.instance); err != nil {
-		t.Fatalf("a resume must render IPv4 whatever IPv6 does: %v", err)
-	}
-	if _, err := h.svc.SetAllowedSources(ctx, endpointProject, mustAllowList(t, false, ipv4Listed)); err != nil {
-		t.Fatalf("an allow-list change must render IPv4 whatever IPv6 does: %v", err)
-	}
-	if got, _ := h.publicSpecRanges(t); !slices.Equal(got, []string{ipv4Listed + "/32"}) {
-		t.Fatalf("IPv4 ranges %v", got)
-	}
-	if _, err := h.svc.SetPublic(ctx, endpointProject, true); !errors.Is(err, domain.ErrDBIPv6Exhausted) {
-		t.Fatalf("the customer's enable is refused, got %v", err)
-	}
-}
-
-func TestDBIPv6_WithoutDNSOnlyTheEnableIsRefused(t *testing.T) {
-	h := newIPv6Harness(t, false)
-	h.open(t)
-	h.flags.set(features.DBIPv6, true)
-	config := h.svc.ipv6.config
-	config.DNS = nil
-	h.svc.UseIPv6(config)
-	if err := h.svc.Publish(context.Background(), h.instance); err != nil {
-		t.Fatalf("a resume must render IPv4: %v", err)
-	}
-	if _, err := h.svc.SetPublic(context.Background(), endpointProject, true); !errors.Is(err, ErrDBIPv6Unavailable) {
-		t.Fatalf("want ErrDBIPv6Unavailable, got %v", err)
-	}
-}
-
 // The name's own A record must be the shared address, never one a Service
 // answered on before it moved off the quarantine address.
 func TestDBIPv6_TheARecordWaitsForAnAddressOffTheQuarantineAddress(t *testing.T) {
@@ -208,52 +164,11 @@ func TestDBIPv6_TheARecordWaitsForAnAddressOffTheQuarantineAddress(t *testing.T)
 	}
 }
 
-// While a database is isolated its IPv6 Service and AAAA are withdrawn (the
-// address stays held); a restore puts them back.
-func TestDBIPv6_IsolationWithdrawsIPv6AndRestoreBringsItBack(t *testing.T) {
-	h := newIsolationHarness(t)
-	store := newFakeIPv6Store()
-	flags := &switchableFlags{on: map[features.Feature]bool{features.DBIPv6: true}}
-	h.svc.UseIPv6(DBIPv6Config{Store: store, Range: testIPv6Range(t), MetalLBPool: ipv6MetalLBPool, DNS: h.dns, Flags: flags})
-	h.svc.ipv6.addressTimeout, h.svc.ipv6.addressPoll = 20e6, 1e6
-	ctx := context.Background()
-	if err := h.svc.Publish(ctx, h.instance); err != nil {
-		t.Fatal(err)
-	}
-	address, _, _ := store.GetDatabaseIPv6(ctx, endpointProject)
-	v6Key := endpointNamespace + "/" + publicServiceName(h.instance) + ipv6ServiceSuffix
-	if h.dns.aaaa[isolationHost] != address.String() {
-		t.Fatalf("before: AAAA %q", h.dns.aaaa[isolationHost])
-	}
-	if _, err := h.isolation.Isolate(ctx, endpointProject); err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := h.kube.PublicDBServices[v6Key]; ok {
-		t.Fatal("an isolated database keeps its IPv6 Service")
-	}
-	if got := h.dns.aaaa[isolationHost]; got != "" {
-		t.Fatalf("an isolated database keeps its AAAA %q", got)
-	}
-	if held, _, _ := store.GetDatabaseIPv6(ctx, endpointProject); held != address {
-		t.Fatal("the IPv6 address stays held while isolated")
-	}
-	if _, err := h.isolation.Restore(ctx, endpointProject); err != nil {
-		t.Fatal(err)
-	}
-	if spec, ok := h.kube.PublicDBServices[v6Key]; !ok || spec.IPv6Address != address.String() {
-		t.Fatalf("restore must bring the IPv6 Service back on %s, got %+v", address, spec)
-	}
-	if h.dns.aaaa[isolationHost] != address.String() || h.dns.records[isolationHost] != defaultEdgeAddress {
-		t.Fatalf("restored: A %q AAAA %q", h.dns.records[isolationHost], h.dns.aaaa[isolationHost])
-	}
-}
-
 func newIsolatedIPv6Harness(t *testing.T) (*isolationHarness, *fakeIPv6Store) {
 	t.Helper()
 	h := newIsolationHarness(t)
 	store := newFakeIPv6Store()
-	flags := &switchableFlags{on: map[features.Feature]bool{features.DBIPv6: true}}
-	h.svc.UseIPv6(DBIPv6Config{Store: store, Range: testIPv6Range(t), MetalLBPool: ipv6MetalLBPool, DNS: h.dns, Flags: flags})
+	h.svc.UseIPv6(DBIPv6Config{Store: store, Range: testIPv6Range(t), MetalLBPool: ipv6MetalLBPool, DNS: h.dns})
 	h.svc.ipv6.addressTimeout, h.svc.ipv6.addressPoll = 20e6, 1e6
 	if err := h.svc.Publish(context.Background(), h.instance); err != nil {
 		t.Fatal(err)

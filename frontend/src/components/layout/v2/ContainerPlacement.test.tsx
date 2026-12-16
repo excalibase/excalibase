@@ -6,7 +6,6 @@ import { SideNav } from './SideNav';
 import { CommandPalette } from './CommandPalette';
 import { ProjectsPage } from '../../../pages/home/ProjectsPage';
 import { ProjectContainerPage } from '../../../pages/ProjectContainerPage';
-import { api } from '../../../api/client';
 import { mountWith, project } from '../../../test/homeFixtures';
 
 globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} };
@@ -19,7 +18,6 @@ const SHOP = { id: 'prj-1', orgId: 'org-1', name: 'shop', status: 'ACTIVE', name
 const PROJECTS = [project('db-1', { projectName: 'main' }), project('db-2', { projectName: 'other' })];
 const ON = { projectcontainers: true };
 const Where = () => <p data-testid="where">{useLocation().pathname}</p>;
-const asked = (url: string) => vi.mocked(api.get).mock.calls.some(([called]) => called === url);
 
 beforeEach(() => vi.clearAllMocks());
 
@@ -49,12 +47,6 @@ describe('search palette', () => {
     expect(screen.getByTestId('where')).toHaveTextContent('/projects/prj-1');
   });
 
-  test('flag off, no container entry and no call for the list', async () => {
-    mountWith({ projects: PROJECTS, containers: [SHOP], features: { projectcontainers: false } }, palette());
-    expect(await screen.findByRole('option', { name: /main/ })).toBeInTheDocument();
-    expect(screen.queryByRole('option', { name: /shop/ })).not.toBeInTheDocument();
-    expect(asked('/projects')).toBe(false);
-  });
 });
 
 describe('projects table', () => {
@@ -71,11 +63,6 @@ describe('projects table', () => {
     expect(within(loose).queryByRole('link', { name: 'shop' })).not.toBeInTheDocument();
   });
 
-  test('flag off, no Container column', async () => {
-    mountWith({ projects: PROJECTS, containers: [SHOP], features: { projectcontainers: false } }, <ProjectsPage />);
-    await screen.findByText('1–2 of 2');
-    expect(screen.queryByRole('columnheader', { name: /Container/ })).not.toBeInTheDocument();
-  });
 });
 
 describe('container page', () => {

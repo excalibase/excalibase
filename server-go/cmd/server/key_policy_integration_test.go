@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
@@ -28,7 +29,7 @@ func newKeyPolicyWorld(t *testing.T) *keyPolicyWorld {
 	w.join(other, otherOwner, owner, "admin")
 	document := `{"version":1,"statements":[{"effect":"allow","actions":["project:Get","app:Deploy"],"resources":["project/` +
 		mine.container + `","project/` + mine.container + `/*"]}]}`
-	policy, err := w.store.CreatePolicy(context.Background(), storage.PolicyDraft{OrgID: org, Name: "deploy-only", Document: []byte(document), CreatedBy: owner.id})
+	policy, err := w.store.CreatePolicy(credgen.Unchecked(context.Background()), storage.PolicyDraft{OrgID: org, Name: "deploy-only", Document: []byte(document), CreatedBy: owner.id})
 	if err != nil {
 		t.Fatalf("create the key policy: %v", err)
 	}
@@ -37,8 +38,7 @@ func newKeyPolicyWorld(t *testing.T) *keyPolicyWorld {
 
 func TestDeployOnlyKeyCannotDeleteTheProject(t *testing.T) {
 	w := newKeyPolicyWorld(t)
-	w.enforce.on.Store(true)
-	key := w.token(w.owner, map[string]any{"policyId": w.policy}, true)
+	key := w.token(w.owner, map[string]any{"policyId": w.policy})
 
 	if code, body := w.call(key, http.MethodGet, "/api/projects/"+w.mine.container+"/services", ""); code != http.StatusOK {
 		t.Fatalf("the key reading the project its policy names: %d %s", code, body)
@@ -53,10 +53,6 @@ func TestDeployOnlyKeyCannotDeleteTheProject(t *testing.T) {
 		t.Fatalf("the owner's own session on that project: %d", code)
 	}
 
-	w.enforce.on.Store(false)
-	if code, _ := w.call(key, http.MethodGet, "/api/projects/"+w.mine.container+"/services", ""); code != http.StatusForbidden {
-		t.Fatalf("a policy key while the policies do not decide: %d, want 403", code)
-	}
 }
 
 func TestAKeyListsOnlyWhatItsPolicyReachesInItsOwnOrg(t *testing.T) {
@@ -64,12 +60,11 @@ func TestAKeyListsOnlyWhatItsPolicyReachesInItsOwnOrg(t *testing.T) {
 	hidden := w.project(w.owner, w.org, "keyhidden")
 	document := `{"version":1,"statements":[{"effect":"allow","actions":["project:Get","database:Get"],"resources":["project/` +
 		w.mine.container + `","project/` + w.mine.container + `/*"]}]}`
-	reader, err := w.store.CreatePolicy(context.Background(), storage.PolicyDraft{OrgID: w.org, Name: "read-one", Document: []byte(document), CreatedBy: w.owner.id})
+	reader, err := w.store.CreatePolicy(credgen.Unchecked(context.Background()), storage.PolicyDraft{OrgID: w.org, Name: "read-one", Document: []byte(document), CreatedBy: w.owner.id})
 	if err != nil {
 		t.Fatalf("create the key policy: %v", err)
 	}
-	w.enforce.on.Store(true)
-	key := w.token(w.owner, map[string]any{"policyId": reader.ID}, true)
+	key := w.token(w.owner, map[string]any{"policyId": reader.ID})
 
 	for path, want := range map[string]string{"/api/projects": w.mine.container, "/api/provision/": w.mine.key} {
 		code, body := w.call(key, http.MethodGet, path, "")

@@ -26,7 +26,7 @@ func listedIDs(t *testing.T, rig *tplRig) []string {
 func TestTemplateCatalog_ListsItAfterTheStarters(t *testing.T) {
 	rig := newTemplateRig(t)
 	ids := listedIDs(t, rig)
-	if len(ids) != 6 || ids[3] != "storefront-demo" || ids[4] != "valkey" {
+	if len(ids) != 7 || ids[3] != "storefront-demo" || ids[4] != "valkey" {
 		t.Fatalf("listed %v", ids)
 	}
 	view, err := rig.svc.Get(context.Background(), tplProject, "rabbitmq", true)

@@ -8,7 +8,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/enginestats"
-	"github.com/excalibase/provisioning-poc/internal/features"
+
 	"github.com/excalibase/provisioning-poc/internal/netmeter"
 	"github.com/excalibase/provisioning-poc/internal/service"
 )
@@ -19,20 +19,12 @@ var netMeterStarted atomic.Bool
 
 func netMeterRunning() bool { return netMeterStarted.Load() }
 
-// netMeterOn is the netmeter flag; it does not depend on host monitoring.
-func netMeterOn(cfg config.AppConfig) bool {
-	return features.Enabled(context.Background(), cfg.Features(), features.NetMeter)
-}
-
 // netMeterSampler builds the per-app network meter for the metrics loop
 // (EXC-844), or nil while the flag is off or what it needs is missing. A
 // missing piece is logged and leaves the meter off: it never reads through an
 // unverified connection. cluster is the Kubernetes client (nil on a single
 // host); store must keep the metering tables.
 func netMeterSampler(cfg config.AppConfig, store, cluster any) service.LoopSampler {
-	if !netMeterOn(cfg) {
-		return nil
-	}
 	tables, ok := store.(netmeter.Store)
 	if !ok {
 		log.Printf("net meter: the platform store keeps no metering tables; off")

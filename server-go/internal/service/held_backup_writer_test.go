@@ -169,7 +169,7 @@ func newHeldFixture(t *testing.T, on bool) *heldFixture {
 	open := func(context.Context, *domain.S3Credentials) (ObjectUploader, error) { return f.uploader, nil }
 	flags := features.NewStatic()
 	if on {
-		flags = features.NewStatic(features.HeldBackupWriter)
+		flags = features.NewStatic()
 	}
 	f.writer = NewHeldBackupWriter(f.records, fakeHomes{container: heldTestContainer}, StaticBackupStorage(creds), open, flags)
 	f.writer.SetDumpStreamer(domain.ModeK8s, f.k8s)
@@ -216,16 +216,6 @@ func TestAHeldBackupOnASingleHostUsesTheContainerStreamer(t *testing.T) {
 	}
 	if len(f.docker.commands) != 1 || len(f.k8s.commands) != 0 || f.records.only(t).status != "COMPLETED" {
 		t.Fatalf("docker dumps %d, k8s dumps %d", len(f.docker.commands), len(f.k8s.commands))
-	}
-}
-
-func TestNoHeldBackupIsTakenWithTheFlagOff(t *testing.T) {
-	f := newHeldFixture(t, false)
-	if err := f.writer.Write(context.Background(), heldTestInstance(domain.ModeK8s)); err != nil {
-		t.Fatal(err)
-	}
-	if len(f.records.records) != 0 || len(f.k8s.commands) != 0 || f.uploader.key != "" {
-		t.Fatal("with the flag off nothing is dumped, uploaded or recorded")
 	}
 }
 

@@ -112,7 +112,7 @@ type AppDeployService struct {
 	async func(func())
 	// proxyGuard refuses proxy and VPN nodes (EXC-755); nil allows every app.
 	proxyGuard *abuse.AppGuard
-	// flags decides the dark features this service reads; nil is everything off.
+	// flags carries the credit-burn switch, the one flag this service still reads; nil reads as off.
 	flags features.Flags
 	// orgGuard refuses an organisation whose owner is abuse-suspended (EXC-843); nil allows all.
 	orgGuard *orgguard.Guard
@@ -160,8 +160,6 @@ type AppDeployService struct {
 	// standbyDefault and standbyMax are minutes: how long a blue-green switch keeps the old copies warm
 	// when the app asks for none, and the most it may ask for; zero is the built-in value (EXC-918).
 	standbyDefault, standbyMax int
-	// sweepTicks counts the rollout sweeper's passes, to thin the standby sweep while the flag is off.
-	sweepTicks atomic.Uint64
 }
 
 func NewAppDeployService(
@@ -468,7 +466,7 @@ func (s *AppDeployService) planAndAdmit(ctx context.Context, planned *plannedDep
 		return plan, name, err
 	}
 	name = k8s.AppSlotDeploymentName(target.Name, plan.state.Live)
-	if err := s.syncNamespaceQuota(ctx, namespace, target.ProjectID, planned.tierType, planned.tier, plan.twoSlots()); err != nil {
+	if err := s.syncNamespaceQuota(ctx, namespace, target.ProjectID, planned.tierType, planned.tier); err != nil {
 		return plan, name, err
 	}
 	return plan, name, s.admitSlots(ctx, namespace, deploy, planned.tier, planned.cfg.Replicas, plan.twoSlots())
@@ -502,8 +500,8 @@ func (s *AppDeployService) apply(ctx context.Context, app *apphost.App, planned 
 	render.EnvRevision = strconv.Itoa(deploy.Revision)
 	render.DeployID = deploy.ID
 	render.DiskReadWriteOncePod = s.diskReadWriteOncePod(ctx)
-	render.FastSwitchProbes = features.Enabled(ctx, s.flags, features.AppDiskPreparedSwitch)
-	render.ReusePinnedImages = s.pinningOn(ctx) && cfg.ImagePull == apphost.ImagePullPublic
+	render.FastSwitchProbes = true
+	render.ReusePinnedImages = cfg.ImagePull == apphost.ImagePullPublic
 	if render.PullAuth, err = s.pullAuth(app, cfg.Image); err != nil {
 		s.fail(ctx, deploy, err, namespace, name)
 		return deploy, nil, nil

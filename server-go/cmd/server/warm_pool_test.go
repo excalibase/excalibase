@@ -7,7 +7,6 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
 	pgstore "github.com/excalibase/provisioning-poc/internal/storage/postgres"
@@ -15,18 +14,18 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 )
 
-func warmPoolConfig(mode string, on ...features.Feature) config.AppConfig {
-	return config.AppConfig{ProvisionerMode: mode, DarkFeatures: on}
+func warmPoolConfig(mode string) config.AppConfig {
+	return config.AppConfig{ProvisionerMode: mode}
 }
 
 func TestWarmPool_WantedOnlyOnKubernetesWithItsFlag(t *testing.T) {
+	t.Setenv("SERVERLESS_WAKER_INGRESS", "cilium")
 	cases := map[string]struct {
 		cfg  config.AppConfig
 		want bool
 	}{
-		"flag on, k8s":         {warmPoolConfig("k8s", features.ServerlessWarmPool), true},
-		"flag off, k8s":        {warmPoolConfig("k8s"), false},
-		"flag on, single host": {warmPoolConfig("docker", features.ServerlessWarmPool), false},
+		"flag on, k8s":         {warmPoolConfig("k8s"), true},
+		"flag on, single host": {warmPoolConfig("docker"), false},
 	}
 	for name, tc := range cases {
 		if got := warmPoolWanted(tc.cfg); got != tc.want {
@@ -39,22 +38,9 @@ type standingLeader struct{}
 
 func (standingLeader) IsLeader(context.Context) (bool, error) { return false, nil }
 
-func TestWarmPool_FlagOffBuildsNothing(t *testing.T) {
-	parts, err := buildWarmPool(warmPoolConfig("k8s"), nil, nil, nil, nil)
-	if err != nil || parts != nil {
-		t.Fatalf("built %+v, %v with the flag off", parts, err)
-	}
-	off := &gatedPostgres{}
-	if wireWarmPool(warmPoolConfig("k8s"), nil, nil, provisioner.NewFactory(off), nil) != nil {
-		t.Fatal("wired a pool with the flag off")
-	}
-	if off.gate != nil {
-		t.Fatal("the flag is off, yet hibernation is gated")
-	}
-}
-
 func TestWarmPool_RefusesTheBootWithoutAStoreAClientOrALeader(t *testing.T) {
-	on := warmPoolConfig("k8s", features.ServerlessWarmPool)
+	t.Setenv("SERVERLESS_WAKER_INGRESS", "cilium")
+	on := warmPoolConfig("k8s")
 	kube := k8s.NewClientFromInterfaces(fake.NewClientset(), nil)
 	if _, err := buildWarmPool(on, nil, kube, standingLeader{}, noAfterWake); !errors.Is(err, errWarmPoolNeeds) {
 		t.Errorf("no store: %v", err)
@@ -85,8 +71,9 @@ func TestWarmPool_AfterWakeRestartsThatProjectsWatchers(t *testing.T) {
 }
 
 func TestWarmPool_BuildsThePoolAndItsLoopWhenOn(t *testing.T) {
+	t.Setenv("SERVERLESS_WAKER_INGRESS", "cilium")
 	kube := k8s.NewClientFromInterfaces(fake.NewClientset(), nil)
-	parts, err := buildWarmPool(warmPoolConfig("k8s", features.ServerlessWarmPool), (*pgstore.Store)(nil), kube, standingLeader{}, noAfterWake)
+	parts, err := buildWarmPool(warmPoolConfig("k8s"), (*pgstore.Store)(nil), kube, standingLeader{}, noAfterWake)
 	if err != nil || parts == nil || parts.fence == nil || parts.attacher == nil || parts.pool == nil || parts.loop == nil || parts.hibernation == nil || parts.room == nil {
 		t.Fatalf("parts %+v, %v", parts, err)
 	}

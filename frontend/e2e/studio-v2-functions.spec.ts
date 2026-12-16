@@ -22,6 +22,7 @@ async function mockWorld(page: Page, role = 'owner') {
   const at = (pattern: string, body: unknown) => page.route(pattern, (route) => route.fulfill(json(body)));
   await at('**/api/config', { deploymentMode: 'cloud', appHosting: true, sites: true, apiUrl: 'https://api.example.com', features: { studio_v2: true } });
   await at('**/api/orgs', [{ id: 'org-1', name: 'Acme', slug: 'acme', tier: 'FREE', ownerId: '1', role }]);
+  await at('**/api/projects', []);
   await at('**/api/provision', [PROJECT]);
   await at('**/api/provision/p1', PROJECT);
   await at('**/api/tiers', [{ tier: 'FREE', cpu: '1', memory: '2Gi', storageSize: '10Gi' }]);

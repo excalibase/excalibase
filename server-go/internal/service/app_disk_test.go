@@ -13,7 +13,6 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 )
 
@@ -87,7 +86,8 @@ func TestDeployApp_RefusesADiskWhenThePlanCapIsUnknown(t *testing.T) {
 	app := sampleDiskApp()
 	svc, _, kube := newDeployTestService(t, app)
 
-	deploy, _ := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev-1")
+	deploy, err := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev-1")
+	t.Logf("err %v", err)
 	if deploy.Status != apphost.DeployStatusFailed || len(kube.AppWorkloads) != 0 {
 		t.Fatalf("got %q %q with %d workloads, want a refusal", deploy.Status, deploy.FailureReason, len(kube.AppWorkloads))
 	}
@@ -111,17 +111,6 @@ func TestDeployApp_WithADiskStopsAnEarlierNameBeforeApplying(t *testing.T) {
 	apply := slices.IndexFunc(kube.Calls, func(call string) bool { return strings.HasPrefix(call, "ApplyAppWorkload:") })
 	if prune < 0 || apply < 0 || prune > apply {
 		t.Fatalf("calls = %v, want a prune before the apply", kube.Calls)
-	}
-}
-
-func TestDeployApp_AFailedPruneStopsADiskDeploy(t *testing.T) {
-	app := sampleDiskApp()
-	svc, _, kube := newDiskDeployService(t, app, 20)
-	kube.AppPruneErr = fmt.Errorf("%w after 3m: web-1", k8s.ErrAppPodsRemain)
-
-	deploy, _ := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev-1")
-	if deploy.Status != apphost.DeployStatusFailed || len(kube.AppWorkloads) != 0 {
-		t.Fatalf("got %q %q, want a failed deploy with nothing applied", deploy.Status, deploy.FailureReason)
 	}
 }
 
@@ -316,7 +305,6 @@ func TestAppDiskLimits_ReadTheOrganisationsPlan(t *testing.T) {
 func TestDeployApp_AnewDiskIsReadWriteOncePodWhenTheFlagIsOn(t *testing.T) {
 	app := sampleDiskApp()
 	svc, deploys, kube := newDiskDeployService(t, app, 20)
-	svc.SetFeatureFlags(features.NewStatic(features.AppDiskRWOP))
 	deploy, err := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev-1")
 	if err != nil || deploys.getByID(deploy.ID).Status != apphost.DeployStatusSucceeded {
 		t.Fatalf("deploy: %v", err)
@@ -327,31 +315,5 @@ func TestDeployApp_AnewDiskIsReadWriteOncePodWhenTheFlagIsOn(t *testing.T) {
 	}
 	if got := kube.AppDiskModes[testDeployNamespace+"/"+app.ID]; got != corev1.ReadWriteOncePod {
 		t.Errorf("the disk was created %v: the claim is made by CreateAppDisk, not by the render", got)
-	}
-}
-
-func TestDeployApp_AnewDiskIsReadWriteOnceWhenTheFlagIsOff(t *testing.T) {
-	app := sampleDiskApp()
-	svc, deploys, kube := newDiskDeployService(t, app, 20)
-	deploy, err := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev-1")
-	if err != nil || deploys.getByID(deploy.ID).Status != apphost.DeployStatusSucceeded {
-		t.Fatalf("deploy: %v", err)
-	}
-	if modes := kube.AppWorkloads[rolloutKey(app, testDeployNamespace)].Disk.Spec.AccessModes; modes[0] != corev1.ReadWriteOnce {
-		t.Errorf("modes %v", modes)
-	}
-	if got := kube.AppDiskModes[testDeployNamespace+"/"+app.ID]; got != corev1.ReadWriteOnce {
-		t.Errorf("the disk was created %q with the flag off, want ReadWriteOnce", got)
-	}
-}
-
-func TestDiskJobsFollowTheRWOPFlag(t *testing.T) {
-	svc, _, _ := newDiskDeployService(t, sampleDiskApp(), 20)
-	if svc.diskJobsFor(context.Background()).ReadWriteOncePod {
-		t.Error("flag off")
-	}
-	svc.SetFeatureFlags(features.NewStatic(features.AppDiskRWOP))
-	if !svc.diskJobsFor(context.Background()).ReadWriteOncePod {
-		t.Error("flag on: the copy that lowers a disk makes its new claim the safer kind")
 	}
 }

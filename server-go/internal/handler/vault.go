@@ -599,7 +599,7 @@ func (h *VaultHandler) GetSecret(w http.ResponseWriter, r *http.Request) {
 func (h *VaultHandler) documentRecordInstead(ctx context.Context, path string) (map[string]string, bool, error) {
 	projectID := projectIDForSecret(path)
 	if projectID == "" || h.instances == nil || path != vaultProjectPrefix+projectID+appCredentialPath ||
-		!features.Enabled(ctx, h.flags, features.DocumentDBEngine) || !auth.IsCapabilityToken(auth.GetToken(ctx)) {
+		!auth.IsCapabilityToken(auth.GetToken(ctx)) {
 		return nil, false, nil
 	}
 	inst, err := h.instances.FindByProjectID(projectID)

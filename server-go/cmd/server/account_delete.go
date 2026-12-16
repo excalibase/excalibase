@@ -14,7 +14,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/email"
-	"github.com/excalibase/provisioning-poc/internal/features"
+
 	"github.com/excalibase/provisioning-poc/internal/handler"
 	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
 	"github.com/excalibase/provisioning-poc/internal/ratelimit"
@@ -82,7 +82,7 @@ func mountAccountDeleteRoutes(r chi.Router, d *handlerDeps) {
 	if h == nil {
 		return
 	}
-	r.With(features.Require(d.features, features.AccountDelete)).Route("/account", func(r chi.Router) {
+	r.Route("/account", func(r chi.Router) {
 		r.With(d.rlUnauth, custommw.LimitBody(custommw.AuthBodyLimit)).Group(h.CancelRoute)
 		r.With(auth.RequireAuth, auth.RequireSessionCredential, d.rlAuthed).Group(h.SelfRoutes)
 	})
@@ -95,7 +95,7 @@ func mountOwnershipTransfer(r chi.Router, d *handlerDeps) {
 	if h == nil || d.orgHandler == nil {
 		return
 	}
-	r.With(features.Require(d.features, features.AccountDelete), auth.RequireSessionCredential, d.rlAuthed, d.orgHandler.SuspendedWriteGuard(),
+	r.With(auth.RequireSessionCredential, d.rlAuthed, d.orgHandler.SuspendedWriteGuard(),
 		d.orgHandler.RequireOrgAction(authz.OrgTransferOwnership)).
 		Post("/{orgId}/transfer-ownership", h.TransferOwnership)
 }

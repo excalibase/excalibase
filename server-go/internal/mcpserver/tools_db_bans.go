@@ -2,8 +2,6 @@ package mcpserver
 
 import (
 	"context"
-
-	"github.com/excalibase/provisioning-poc/internal/features"
 )
 
 // dbBans is the route's answer.
@@ -30,7 +28,7 @@ const dbBansNote = "mode is enforced (the addresses are refused at the public po
 
 func dbBansTools() []entry {
 	return []entry{
-		dark(features.DBGuard, tool("get_db_bans", "The client addresses blocked at the project's public database port: each with when it lapses and "+
+		needing(NeedDBGuard, tool("get_db_bans", "The client addresses blocked at the project's public database port: each with when it lapses and "+
 			"who placed it, and whether the blocks are enforced.", readTool, getDBBans)),
 	}
 }

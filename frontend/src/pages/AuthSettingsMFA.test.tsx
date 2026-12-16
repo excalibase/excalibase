@@ -14,6 +14,7 @@ function serve(features: Record<string, boolean>) {
     if (path === '/config') return { data: { deploymentMode: 'selfhosted', features } };
     if (path === SETTINGS_PATH) return { data: { siteUrl: 'https://app.example.com', requireEmailVerification: false, mfaEnabled: true } };
     if (path === '/projects/proj-1/auth-providers') return { data: { providers: [] } };
+    if (path === '/projects/proj-1/auth-hooks') return { data: { secretSet: false, canChange: true, hooks: [] } };
     return { data: [] };
   });
 }
@@ -36,19 +37,11 @@ beforeEach(() => {
 });
 
 describe('multi-factor authentication', () => {
-  test('stays hidden while the authmfa feature is off', async () => {
-    serve({ authoauth: true, authguest: true });
-    renderPage();
-    await screen.findByTestId('guest-sign-in-card');
-    expect(screen.queryByTestId('mfa-card')).not.toBeInTheDocument();
-  });
-
-  test('shows with authmfa alone, without the sign-in cards', async () => {
-    serve({ authmfa: true });
+  test('shows without the sign-in cards', async () => {
+    serve({});
     renderPage();
     const card = await screen.findByTestId('mfa-card');
     expect(card).toHaveTextContent(/multi-factor authentication/i);
     expect(screen.getByLabelText(/authenticator apps/i)).toBeChecked();
-    expect(screen.queryByTestId('redirect-urls-card')).not.toBeInTheDocument();
   });
 });

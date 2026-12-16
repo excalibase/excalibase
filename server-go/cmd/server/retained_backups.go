@@ -6,7 +6,7 @@ import (
 	"github.com/docker/docker/client"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
+
 	"github.com/excalibase/provisioning-poc/internal/handler"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
@@ -63,6 +63,6 @@ func heldBackupRestorerOf(sqlStore storage.PlatformStore, provSvc *service.Provi
 // containers are on: only a container delete holds backups.
 func mountRetainedBackups(d *handlerDeps) {
 	if d.retainedBackups != nil && d.orgHandler != nil {
-		d.orgHandler.SetRetainedBackups(d.retainedBackups, features.Require(d.features, features.ProjectContainers))
+		d.orgHandler.SetRetainedBackups(d.retainedBackups)
 	}
 }

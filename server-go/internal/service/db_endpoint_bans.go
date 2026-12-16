@@ -10,7 +10,6 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
@@ -51,12 +50,12 @@ type DBBansView struct {
 
 // UseBans wires blocked addresses after construction. datapath is
 // DB_EDGE_DATAPATH; only "cilium" lets a deny list be rendered.
-func (s *DBEndpointService) UseBans(bans storage.DBBanStore, flags features.Flags, datapath string) {
-	s.bans, s.flags, s.datapath = bans, flags, datapath
+func (s *DBEndpointService) UseBans(bans storage.DBBanStore, datapath string) {
+	s.bans, s.datapath = bans, datapath
 }
 
 func (s *DBEndpointService) guardOn(ctx context.Context) bool {
-	return s.bans != nil && features.Enabled(ctx, s.flags, features.DBGuard)
+	return s.bans != nil
 }
 
 // policyWithBans is how the Services render for a list and the bans in force.

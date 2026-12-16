@@ -66,7 +66,7 @@ func (f *appDatabasesFixture) addDatabase(t *testing.T, containerID, id, name, n
 func (f *appDatabasesFixture) finder(on bool) *AppDatabases {
 	flags := features.NewStatic()
 	if on {
-		flags = features.NewStatic(features.MultiDatabase)
+		flags = features.NewStatic()
 	}
 	return NewAppDatabases(f.instances, f.containers, flags)
 }
@@ -89,16 +89,6 @@ func TestAppDatabasesFindTheProjectsOwnDatabaseWhateverTheFlag(t *testing.T) {
 		if got := f.foundID(t, on, appDBFirst, resolverDatabase); got != appDBFirst {
 			t.Errorf("flag %v: own database = %q, want %q", on, got, appDBFirst)
 		}
-	}
-}
-
-func TestAppDatabasesFindASecondDatabaseOfTheContainerOnlyWithTheFlag(t *testing.T) {
-	f := newAppDatabasesFixture(t)
-	if got := f.foundID(t, true, appDBFirst, appDBOrders); got != appDBSecond {
-		t.Errorf("flag on: second database = %q, want %q", got, appDBSecond)
-	}
-	if got := f.foundID(t, false, appDBFirst, appDBOrders); got != "" {
-		t.Errorf("flag off: an app must reach only its project's own database, got %q", got)
 	}
 }
 
@@ -131,18 +121,6 @@ func TestAppDatabasesRefuseANameTwoDatabasesShare(t *testing.T) {
 	}
 }
 
-func TestAppDatabasesContainerOfOpensTheFenceOnlyWithTheFlag(t *testing.T) {
-	f := newAppDatabasesFixture(t)
-	got, err := f.finder(true).ContainerOf(context.Background(), appDBFirst)
-	if err != nil || got != f.containerA {
-		t.Errorf("flag on: container = %q (%v), want %q", got, err, f.containerA)
-	}
-	got, err = f.finder(false).ContainerOf(context.Background(), appDBFirst)
-	if err != nil || got != "" {
-		t.Errorf("flag off: the fence must stay the project's namespace, got %q (%v)", got, err)
-	}
-}
-
 type brokenContainerReads struct{ *fakestore.Projects }
 
 func (brokenContainerReads) ProjectForDatabase(context.Context, string) (*domain.Project, error) {
@@ -151,7 +129,7 @@ func (brokenContainerReads) ProjectForDatabase(context.Context, string) (*domain
 
 func TestAppDatabasesFailWhenTheContainerCannotBeRead(t *testing.T) {
 	f := newAppDatabasesFixture(t)
-	finder := NewAppDatabases(f.instances, brokenContainerReads{f.containers}, features.NewStatic(features.MultiDatabase))
+	finder := NewAppDatabases(f.instances, brokenContainerReads{f.containers}, features.NewStatic())
 	if _, err := finder.Find(context.Background(), appDBFirst, appDBOrders); err == nil {
 		t.Error("an unreadable container must fail the lookup, not answer no database")
 	}
@@ -166,9 +144,6 @@ func TestAppDatabasesRefuseANameTheFirstDatabaseSharesWithASecond(t *testing.T) 
 	inst, err := f.finder(true).Find(context.Background(), appDBFirst, resolverDatabase)
 	if !errors.Is(err, ErrDatabaseNameAmbiguous) || inst != nil {
 		t.Errorf("the first database's name shared with a second must be refused, not given the first: %v, %+v", err, inst)
-	}
-	if got := f.foundID(t, false, appDBFirst, resolverDatabase); got != appDBFirst {
-		t.Errorf("flag off: the project's own database = %q, want %q", got, appDBFirst)
 	}
 }
 
@@ -193,19 +168,6 @@ func (f *appDatabasesFixture) othersOf(t *testing.T, on bool, projectID string) 
 	return ids
 }
 
-func TestAppDatabasesOthersOfAreTheContainersOtherDatabasesOnlyWithTheFlag(t *testing.T) {
-	f := newAppDatabasesFixture(t)
-	if got := f.othersOf(t, true, appDBFirst); len(got) != 1 || got[0] != appDBSecond {
-		t.Errorf("flag on: the apps of A reach %v, want only A's second database", got)
-	}
-	if got := f.othersOf(t, false, appDBFirst); len(got) != 0 {
-		t.Errorf("flag off: the apps of A reach %v besides their own database", got)
-	}
-	if got := f.othersOf(t, true, appDBOther); len(got) != 0 {
-		t.Errorf("project B's apps reach %v, which is A's", got)
-	}
-}
-
 func TestAppDatabasesOthersOfLeaveOutWhatAppsMustNotJoin(t *testing.T) {
 	f := newAppDatabasesFixture(t)
 	f.addDatabase(t, f.containerA, "proj-gone1", "gone", appDBOrg+"-proj-gone1")
@@ -222,7 +184,7 @@ func TestAppDatabasesOthersOfLeaveOutWhatAppsMustNotJoin(t *testing.T) {
 
 func TestAppDatabasesOthersOfFailWhenTheContainerCannotBeRead(t *testing.T) {
 	f := newAppDatabasesFixture(t)
-	finder := NewAppDatabases(f.instances, brokenContainerReads{f.containers}, features.NewStatic(features.MultiDatabase))
+	finder := NewAppDatabases(f.instances, brokenContainerReads{f.containers}, features.NewStatic())
 	if _, err := finder.OthersOf(context.Background(), appDBFirst); err == nil {
 		t.Error("an unreadable container must fail, not answer no other database")
 	}

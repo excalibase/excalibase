@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/ratelimit"
 )
 
@@ -48,7 +47,6 @@ type AuditSink interface {
 // refused either way.
 type FailedKeyAuditor struct {
 	sink       AuditSink
-	flags      features.Flags
 	perKey     *ratelimit.Limiter
 	perNetwork *ratelimit.Limiter
 	overall    *ratelimit.Limiter
@@ -62,10 +60,9 @@ type FailedKeyAuditor struct {
 
 // NewFailedKeyAuditor allows perKey rows per stored key, and perNetwork rows per
 // address and overall rows in total for the rest, per window.
-func NewFailedKeyAuditor(sink AuditSink, counter ratelimit.Counter, flags features.Flags, perKey, perNetwork, overall int, window time.Duration) *FailedKeyAuditor {
+func NewFailedKeyAuditor(sink AuditSink, counter ratelimit.Counter, perKey, perNetwork, overall int, window time.Duration) *FailedKeyAuditor {
 	return &FailedKeyAuditor{
 		sink:       sink,
-		flags:      flags,
 		perKey:     ratelimit.NewLimiter(counter, "access-key-failure-audit-key", perKey, window),
 		perNetwork: ratelimit.NewLimiter(counter, "access-key-failure-audit", perNetwork, window),
 		overall:    ratelimit.NewLimiter(counter, "access-key-failure-audit-all", overall, window),
@@ -80,9 +77,7 @@ func NewFailedKeyAuditor(sink AuditSink, counter ratelimit.Counter, flags featur
 // the refusal nor its timing depends on the counter or the audit table, nor on
 // whether the key exists.
 func (a *FailedKeyAuditor) Record(ctx context.Context, keyID, addr string, known bool) {
-	if !features.Enabled(ctx, a.flags, features.AccessKeys) {
-		return
-	}
+
 	release, ok := a.acquire(addr, known)
 	if !ok {
 		return

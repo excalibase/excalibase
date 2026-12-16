@@ -51,6 +51,8 @@ async function mockWorld(page: Page): Promise<{ problems: string[]; world: World
   await mockOrgAccess(page);
   await at('**/api/provision', [PROJECT]);
   await at('**/api/projects', []);
+  await at('**/api/auth/account/deletion-preview', { soloOrgs: [], sharedOrgs: [], projects: [], protectedProjects: [], unscheduledProjects: [], teamKeys: [], keys: [], suspended: false, lastAdmin: false, canDelete: true, graceDays: 7 });
+  await at('**/api/projects/p1/db-read-address', { projectId: 'p1', replicas: 0, canChange: true });
   await at('**/api/tiers', [{ tier: 'FREE', cpu: '0.5', memory: '512Mi', storageSize: '5Gi', maxStorageSize: '10Gi', maxApps: 2, maxProjects: 3 }]);
   await at('**/api/orgs/org-1/credits/', CREDITS);
   await at('**/api/orgs/org-1/members', [{ orgId: 'org-1', userId: '1', role: 'owner', email: 'admin@test.com', username: 'admin' }, { orgId: 'org-1', userId: '2', role: 'developer', email: 'dev@test.com', username: 'dev' }]);

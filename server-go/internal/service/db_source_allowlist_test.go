@@ -60,7 +60,7 @@ var _ storage.DBSourceAllowListStore = (*fakeAllowListStore)(nil)
 
 func allowListFlags(on bool) features.Flags {
 	if on {
-		return features.NewStatic(features.DBAllowList)
+		return features.NewStatic()
 	}
 	return features.NewStatic()
 }
@@ -87,20 +87,6 @@ func (h *endpointHarness) publicSpecRanges(t *testing.T) ([]string, bool) {
 		t.Fatal("no public Service")
 	}
 	return spec.SourceRanges, spec.NoNodePorts
-}
-
-func TestAllowListOffRendersServicesAsBefore(t *testing.T) {
-	h := newEndpointHarness(t, "ACTIVE")
-	h.withAllowList(false)
-	if _, err := h.svc.SetPublic(context.Background(), endpointProject, true); err != nil {
-		t.Fatalf("SetPublic: %v", err)
-	}
-	if ranges, noNodePorts := h.publicSpecRanges(t); ranges != nil || noNodePorts {
-		t.Fatalf("ranges %v, noNodePorts %v: want the pre-flag Service", ranges, noNodePorts)
-	}
-	if _, err := h.svc.SetAllowedSources(context.Background(), endpointProject, mustAllowList(t, true)); !errors.Is(err, ErrDBAllowListOff) {
-		t.Fatalf("want ErrDBAllowListOff, got %v", err)
-	}
 }
 
 func TestOpeningThePortNeedsAChoiceFirst(t *testing.T) {
@@ -209,26 +195,6 @@ func TestAPausedProjectRecordsTheListAndItsResumeRendersIt(t *testing.T) {
 	}
 }
 
-func TestAPortOpenedBeforeTheFlagStaysOpenToAnyAddress(t *testing.T) {
-	h := newEndpointHarness(t, "ACTIVE")
-	h.withAllowList(false)
-	ctx := context.Background()
-	if _, err := h.svc.SetPublic(ctx, endpointProject, true); err != nil {
-		t.Fatalf("SetPublic: %v", err)
-	}
-	h.withAllowList(true)
-	if err := h.svc.Publish(ctx, h.instance); err != nil {
-		t.Fatalf("Publish: %v", err)
-	}
-	if ranges, noNodePorts := h.publicSpecRanges(t); ranges != nil || !noNodePorts {
-		t.Fatalf("ranges %v, noNodePorts %v", ranges, noNodePorts)
-	}
-	view, err := h.svc.AllowedSources(ctx, endpointProject)
-	if err != nil || view.Access != domain.DBSourceAccessUnset || !view.PublicEnabled {
-		t.Fatalf("view %+v, %v", view, err)
-	}
-}
-
 func TestReleaseForgetsTheAllowList(t *testing.T) {
 	h := newEndpointHarness(t, "ACTIVE")
 	lists := h.withAllowList(true)
@@ -312,23 +278,6 @@ func TestOpeningThePortWaitsForTheProjectLeaseWhileAllowListsAreOn(t *testing.T)
 	}
 }
 
-// An open publishes, so it takes the lease even with the flags off: it must not
-// write a record after an isolation's clear (EXC-925).
-func TestOpeningThePortTakesTheLeaseEvenWhileAllowListsAreOff(t *testing.T) {
-	h := newEndpointHarness(t, "ACTIVE")
-	h.withAllowList(false)
-	claimer := newInProcessOperationClaimer()
-	h.svc.claimer = claimer
-	release, _, _ := claimer.Claim(context.Background(), endpointProject, OperationPause)
-	if _, err := h.svc.SetPublic(context.Background(), endpointProject, true); !errors.Is(err, ErrProjectOperationRunning) {
-		t.Fatalf("SetPublic during another operation = %v, want ErrProjectOperationRunning", err)
-	}
-	release()
-	if _, err := h.svc.SetPublic(context.Background(), endpointProject, true); err != nil {
-		t.Fatalf("SetPublic once the lease is free: %v", err)
-	}
-}
-
 // A flag rollback must not open a port its Admin restricted.
 func TestAStoredListStaysOnTheServiceWhenTheFlagIsTurnedOff(t *testing.T) {
 	h := newEndpointHarness(t, "ACTIVE")
@@ -388,11 +337,6 @@ func TestAChangeReportsThePreviousChoiceReadUnderTheLease(t *testing.T) {
 func TestAllowListRefusalsAndStoreFailures(t *testing.T) {
 	ctx := context.Background()
 	h := newEndpointHarness(t, "ACTIVE")
-	h.withAllowList(false)
-	if _, err := h.svc.AllowedSources(ctx, endpointProject); !errors.Is(err, ErrDBAllowListOff) {
-		t.Errorf("flag off read: %v", err)
-	}
-
 	lists := h.withAllowList(true)
 	if _, err := h.svc.AllowedSources(ctx, "proj-unknown"); err == nil {
 		t.Error("an unknown project has no allow-list")

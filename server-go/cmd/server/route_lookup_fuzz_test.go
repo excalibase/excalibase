@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/iam/decision"
-	"github.com/excalibase/provisioning-poc/internal/iam/shadow"
 	"github.com/excalibase/provisioning-poc/internal/routepolicy"
 	"github.com/go-chi/chi/v5"
 )
@@ -110,7 +109,7 @@ func checkLookupAgainstChi(t *testing.T, mux *chi.Mux, mounted map[string]bool, 
 
 // agreeOnRoute is whether the table's row is chi's route, with the ids chi read.
 func agreeOnRoute(match routepolicy.Match, chiPattern string, routing *chi.Context) bool {
-	if !shadow.SamePattern(match.Row.Pattern, chiPattern) {
+	if !routepolicy.SamePattern(match.Row.Pattern, chiPattern) {
 		return false
 	}
 	chiParams := map[string]string{}

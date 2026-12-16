@@ -27,18 +27,6 @@ type MigrationService struct {
 	recordBackoff time.Duration
 	recordTimeout time.Duration
 	locks         schema.LockPolicy
-	// offersBackfill says whether the batched backfill is on, so advice only offers what can be used (EXC-973); optional.
-	offersBackfill func() bool
-}
-
-// WithBackfillOffer sets how the service learns that the batched backfill is on. Left unset, advice never offers it.
-func (s *MigrationService) WithBackfillOffer(on func() bool) *MigrationService {
-	s.offersBackfill = on
-	return s
-}
-
-func (s *MigrationService) backfillOffered() bool {
-	return s.offersBackfill != nil && s.offersBackfill()
 }
 
 // dsnOverrides lets local dev point the tenant connection at a port-forward
@@ -144,7 +132,7 @@ func (s *MigrationService) ApplyMigration(ctx context.Context, projectID string,
 	}
 
 	now := s.now()
-	advice, safeSQL := migrationAdvice(inst.DBType, req.SQL, s.backfillOffered())
+	advice, _ := migrationAdvice(inst.DBType, req.SQL, true)
 
 	start := time.Now()
 	execErr := lockErr
@@ -154,7 +142,7 @@ func (s *MigrationService) ApplyMigration(ctx context.Context, projectID string,
 		_, execErr = s.execScript(ctx, db, req)
 	}
 	elapsed := time.Since(start).Milliseconds()
-	advice, safeSQL = finalAdvice(ctx, inst.DBType, req.SQL, advice, execErr)
+	advice, safeSQL := finalAdvice(ctx, inst.DBType, req.SQL, advice, execErr)
 
 	record := &domain.MigrationRecord{
 		ProjectID:       projectID,

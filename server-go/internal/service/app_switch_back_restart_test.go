@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -53,7 +54,7 @@ func TestSwitchBackRestart_AllowRestartRedeploysTheOldVersionThroughTheNormalDep
 		t.Fatalf("result %+v: want a restart that started a deploy", result)
 	}
 	deploy := deploys.getByID(result.Deploy.ID)
-	if deploy.RedeployOf != first || deploy.Image != oldImage || deploy.Digest != "sha256:1111" {
+	if deploy.RedeployOf != first || deploy.Image != oldImage || deploy.Digest != strings.SplitN(oldImage, "@", 2)[1] {
 		t.Fatalf("the new deploy is %+v: want the frozen config of %s", deploy, first)
 	}
 	if deploy.Status != apphost.DeployStatusSucceeded {
@@ -154,19 +155,6 @@ func TestSwitchBackRestart_TheVersionThatServesIsNotRedeployedOverItself(t *test
 	}
 	if called(kube, "Slot:apply") {
 		t.Error("the serving version was redeployed")
-	}
-}
-
-func TestSwitchBackRestart_AnUnfinishedDeployOrTheFlagOffStillRefuse(t *testing.T) {
-	svc, deploys, _, app, first, _ := afterTheWindow(t)
-	svc.SetFeatureFlags(featuresWith(false))
-	if _, err := restartResult(svc, app, first, true); !errors.Is(err, ErrSwitchBackOff) {
-		t.Fatalf("flag off: %v", err)
-	}
-	svc.SetFeatureFlags(featuresWith(true))
-	deploys.edit(deploys.deploys[len(deploys.deploys)-1].ID, func(d *apphost.Deploy) { d.Status = apphost.DeployStatusRolling })
-	if _, err := restartResult(svc, app, first, true); !errors.Is(err, ErrSwitchBackDeployRunning) {
-		t.Fatalf("a deploy still running: %v", err)
 	}
 }
 

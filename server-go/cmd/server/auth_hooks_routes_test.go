@@ -3,14 +3,12 @@ package main
 import (
 	"net/http"
 	"testing"
-
-	"github.com/excalibase/provisioning-poc/internal/features"
 )
 
 // EXC-662: a Developer reads the hooks but never generates or removes the
 // signing secret, nor points a hook anywhere.
 func TestAuthHooks_DeveloperCannotChangeTheSecretOrAHook(t *testing.T) {
-	router, developer := darkFeatureRouter(t, features.AuthHooks)
+	router, developer := darkFeatureRouter(t)
 	base := "/api/projects/" + matrixProjectA + "/auth-hooks"
 	for _, probe := range []darkProbe{
 		{http.MethodPost, base + "/secret"},

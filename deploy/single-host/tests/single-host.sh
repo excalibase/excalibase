@@ -203,7 +203,7 @@ if env.get("STORAGE_PUBLIC_URL") != want:
 '
 # EXC-630: the S3 gateway runs as a uid of its own and mounts only its own token's volume, so a gateway
 # compromise cannot read svc-auth's token (which reads the platform signing key) or svc-graphql's.
-render COMPOSE_PROFILES=s3 FEATURE_S3=true | python3 -c '
+render COMPOSE_PROFILES=s3 S3_PUBLIC_URL=https://s3.example.test | python3 -c '
 import re, sys, yaml
 doc = yaml.safe_load(sys.stdin)
 services = doc["services"]
@@ -249,14 +249,9 @@ if loki.get("ports") or not loki.get("read_only") or "ALL" not in (loki.get("cap
 if not loki.get("mem_limit"):
     sys.exit("loki has no memory limit")
 env = prov["environment"]
-if env.get("FEATURE_LOGDELETION") != "false":
-    sys.exit("log deletion is not off by default")
 if env.get("HOST_LOGS_DAILY_MB_BY_PLAN") != "free=64,standard=256,enterprise=1024" or env.get("HOST_LOGS_MIN_FREE_PERCENT") != "10":
     sys.exit("the per-plan budget or the disk floor does not reach provisioning")
 '
-# EXC-678: the deletion flag reaches provisioning, and Loki states deletion as the chart does.
-render COMPOSE_PROFILES=hostlogs HOST_LOGS_LOKI_URL=http://loki:3100 FEATURE_LOGDELETION=true | grep -q 'FEATURE_LOGDELETION: "true"' \
-  || { echo "FEATURE_LOGDELETION=true does not reach provisioning" >&2; exit 1; }
 python3 - "$DIR/../loki/loki.yaml" <<'PY' || exit 1
 import sys, yaml
 config = yaml.safe_load(open(sys.argv[1]))
@@ -365,13 +360,7 @@ render | python3 "$DIR/log_drains_check.py" off
 render COMPOSE_PROFILES=hostlogs,logdrains HOST_LOGS_LOKI_URL=http://loki:3100 LOG_FORWARDER_TOKEN=$hex \
   | python3 "$DIR/log_drains_check.py" on
 # Previews (EXC-660): the flag reaches provisioning.
-render FEATURE_SITEPREVIEWS=true | grep -q 'FEATURE_SITEPREVIEWS: "true"' \
-  || { echo "FEATURE_SITEPREVIEWS=true does not reach provisioning" >&2; exit 1; }
-render FEATURE_APPPREVIEWS=true | grep -q 'FEATURE_APPPREVIEWS: "true"' \
-  || { echo "FEATURE_APPPREVIEWS=true does not reach provisioning" >&2; exit 1; }
 # MCP invoke_function (EXC-684): the flag reaches provisioning.
-render FEATURE_FUNCTIONINVOKE=true | grep -q 'FEATURE_FUNCTIONINVOKE: "true"' \
-  || { echo "FEATURE_FUNCTIONINVOKE=true does not reach provisioning" >&2; exit 1; }
 echo "single-host required settings ok"
 # Email through the operator's own relay (EXC-580) or SES: every setting in .env reaches provisioning.
 out=$(render EMAIL_PROVIDER=smtp SMTP_HOST=mail.example.test SMTP_PORT=2587 SMTP_TLS=starttls \
@@ -395,13 +384,13 @@ for want in 'SITES_ENABLED: "true"' 'SITES_CLOUDFLARE_ACCOUNT_ID: acct-9f3e' 'SI
 done
 # Git builds of sites on this host (EXC-671): off by default, and every setting in .env reaches provisioning.
 out=$(render)
-for want in 'SITES_GIT_BUILDS_ENABLED: "false"' 'FEATURE_SINGLEHOSTBUILDS: "false"' 'SITES_BUILD_SLOTS: "1"'; do
+for want in 'SITES_GIT_BUILDS_ENABLED: "false"' 'SITES_BUILD_SLOTS: "1"'; do
   printf '%s\n' "$out" | grep -qF "$want" || { echo "site builds default does not reach provisioning: $want" >&2; exit 1; }
 done
-out=$(render TAG=9.9.9 SITES_GIT_BUILDS_ENABLED=true FEATURE_SINGLEHOSTBUILDS=true SITES_GITHUB_APP_ID=4242 SITES_GITHUB_APP_SLUG=acme-sites \
+out=$(render TAG=9.9.9 SITES_GIT_BUILDS_ENABLED=true SITES_GITHUB_APP_ID=4242 SITES_GITHUB_APP_SLUG=acme-sites \
   SITES_GITHUB_CLIENT_ID=Iv1.abc SITES_GITHUB_CLIENT_SECRET=gh-secret SITES_GITHUB_APP_PRIVATE_KEY_FILE=/run/app.pem \
   SITES_GITHUB_WEBHOOK_SECRET=hook-secret SITES_BUILD_SLOTS=2 SITES_BUILD_EGRESS_ALLOW=git.lan:8080 SITES_CLOUDFLARE_API_URL=http://cf.test)
-for want in 'SITES_GIT_BUILDS_ENABLED: "true"' 'FEATURE_SINGLEHOSTBUILDS: "true"' 'SITES_GITHUB_APP_ID: "4242"' \
+for want in 'SITES_GIT_BUILDS_ENABLED: "true"' 'SITES_GITHUB_APP_ID: "4242"' \
   'SITES_GITHUB_APP_SLUG: acme-sites' 'SITES_GITHUB_CLIENT_ID: Iv1.abc' 'SITES_GITHUB_CLIENT_SECRET: gh-secret' \
   'SITES_GITHUB_APP_PRIVATE_KEY_FILE: /run/app.pem' 'SITES_GITHUB_WEBHOOK_SECRET: hook-secret' 'SITES_BUILD_SLOTS: "2"' \
   'SITES_BUILD_EGRESS_ALLOW: git.lan:8080' 'SITES_CLOUDFLARE_API_URL: http://cf.test' \

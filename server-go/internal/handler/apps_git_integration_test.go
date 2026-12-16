@@ -31,7 +31,7 @@ func newAppGitAPI(t *testing.T) *appGitAPI {
 	r := chi.NewRouter()
 	pass := func(next http.Handler) http.Handler { return next }
 	r.Route("/api/projects/{projectId}/apps/{appId}", func(r chi.Router) {
-		NewAppGitHandler(harness.Service).Routes(r, pass, pass)
+		NewAppGitHandler(harness.Service).Routes(r, pass)
 	})
 	r.Route("/api/sites/github", NewSiteGitHandler(harness.Service, studioOrigin).PublicRoutes)
 	return &appGitAPI{t: t, harness: harness, router: r, appID: harness.AddApp(harness.Project)}
@@ -141,7 +141,7 @@ func TestAppGitRoutes_DisconnectWithSiteGitBuildsOff(t *testing.T) {
 	off := sitebuilds.NewService(api.harness.Store, nil, nil, nil, nil, sitebuilds.Options{Mode: sitebuilds.ModeOff})
 	r := chi.NewRouter()
 	pass := func(next http.Handler) http.Handler { return next }
-	r.Route("/api/projects/{projectId}/apps/{appId}", func(r chi.Router) { NewAppGitHandler(off).Routes(r, pass, pass) })
+	r.Route("/api/projects/{projectId}/apps/{appId}", func(r chi.Router) { NewAppGitHandler(off).Routes(r, pass) })
 	api.router = r
 	if got := api.call(http.MethodDelete, api.appPath("/git"), ""); got.Code != http.StatusNoContent {
 		t.Fatalf("disconnect: %d %s", got.Code, got.Body.String())

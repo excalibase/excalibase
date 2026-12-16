@@ -19,11 +19,9 @@ export function TierConfigTable({ canMutate }: { readonly canMutate: boolean }) 
   const update = useUpdateTier();
   const { enabled: sitesEnabled } = useSitesEnabled();
   const gitBuildsEnabled = useSiteGitBuildsEnabled();
-  const { enabled: previewsFlag } = useFeatureEnabled('sitepreviews');
-  const previewsEnabled = gitBuildsEnabled && previewsFlag;
+  const previewsEnabled = gitBuildsEnabled;
   const { enabled: appBuildsEnabled } = useFeatureEnabled('appgitbuilds');
-  const { enabled: appPreviewsFlag } = useFeatureEnabled('apppreviews');
-  const appPreviewsEnabled = appBuildsEnabled && appPreviewsFlag;
+  const appPreviewsEnabled = appBuildsEnabled;
 
   // Local draft of edits keyed by tier. A row with no entry renders the server
   // value (see `toInput` fallback below), so there's no need to pre-seed from

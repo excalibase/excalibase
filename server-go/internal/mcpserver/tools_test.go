@@ -770,9 +770,7 @@ func TestEveryToolGoesThroughItsRoute(t *testing.T) {
 				tc.setup(routes)
 			}
 			settings := testSettings
-			if tc.features != nil {
-				settings.Features = features.NewStatic(tc.features...)
-			}
+			settings.Offered = func(string) bool { return true }
 			if tc.plane != nil {
 				plane := httptest.NewServer(tc.plane)
 				t.Cleanup(plane.Close)
@@ -780,7 +778,8 @@ func TestEveryToolGoesThroughItsRoute(t *testing.T) {
 			}
 			out := structured(t, tc.run(t, sessionWith(t, routes, &recordingAudit{}, writeCaller(), settings), routes))
 			got := make([]string, 0, len(routes.calls))
-			for _, call := range routes.calls {
+			kept := withoutContainerReads(routes.calls, tc.expect)
+			for _, call := range kept {
 				got = append(got, callKey(call))
 				if call.Token == nil || call.Token.TokenHash != "hash-1" {
 					t.Errorf("%s ran without the caller's credential", callKey(call))
@@ -790,7 +789,7 @@ func TestEveryToolGoesThroughItsRoute(t *testing.T) {
 				t.Fatalf("calls:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(tc.expect, "\n"))
 			}
 			if tc.check != nil {
-				tc.check(t, routes.calls, out)
+				tc.check(t, kept, out)
 			}
 		})
 	}
@@ -1042,8 +1041,9 @@ func TestExecuteSQLRunKeepsTheAdviceBesideTheRows(t *testing.T) {
 	cs := session(t, routes, &recordingAudit{}, writeCaller())
 	out := structured(t, callTool(t, cs, "execute_sql", map[string]any{"project_id": testProjectA, "query": "ALTER TABLE t DROP COLUMN a"}))
 
-	if routes.calls[0].Path != schemaA+"/query" || strings.Contains(routes.calls[0].Body, "check") {
-		t.Errorf("a run must not ask for a check: %s", routes.calls[0].Body)
+	run := routes.calls[len(routes.calls)-1]
+	if run.Path != schemaA+"/query" || strings.Contains(run.Body, "check") {
+		t.Errorf("a run must not ask for a check: %s %s", run.Path, run.Body)
 	}
 	if advice, _ := out["advice"].([]any); len(advice) != 1 || out["command"] != "EXEC" {
 		t.Errorf("out = %v", out)

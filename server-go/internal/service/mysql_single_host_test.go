@@ -386,7 +386,7 @@ func TestSingleHostMySQLUpgradeToItsOwnVersionIsANoop(t *testing.T) {
 // rotates it with the rest, and a rotation ends the old sessions in the container.
 func TestSingleHostMySQLReaderIsFiledRotatedAndSessionsEnd(t *testing.T) {
 	svc, store, engine := setupSingleHostMySQL(t)
-	svc.SetFeatures(features.NewStatic(features.DBReadRole))
+	svc.SetFeatures(features.NewStatic())
 	svc.SetCredentialVerifier(&fakeRoleVerifier{})
 	inst := provisionMySQL(t, svc, store, "")
 	record, err := svc.vault.Get(vaultCredentialPath(inst.ProjectID, roleReader))

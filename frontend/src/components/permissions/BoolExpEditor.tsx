@@ -9,7 +9,6 @@ interface BoolExpEditorProps {
   readonly error?: string;
   readonly columns: string[];
   /** The project may ask end users for a second sign-in step (flag authmfa): offer to require it. */
-  readonly mfa?: boolean;
   readonly onChange: (text: string) => void;
 }
 
@@ -19,7 +18,7 @@ const chipClass =
   'px-2 py-1 text-xs rounded-md border border-border-primary text-text-secondary hover:text-text-primary hover:bg-surface-hover disabled:opacity-50';
 
 /** A Hasura boolean expression as JSON, with the two presets most tables need. */
-export function BoolExpEditor({ id, label, help, value, error, columns, mfa = false, onChange }: BoolExpEditorProps) {
+export function BoolExpEditor({ id, label, help, value, error, columns, onChange }: BoolExpEditorProps) {
   const [ownerColumn, setOwnerColumn] = useState('');
   const inputId = `perm-${id}`;
 
@@ -54,11 +53,9 @@ export function BoolExpEditor({ id, label, help, value, error, columns, mfa = fa
         >
           Owner only
         </button>
-        {mfa && (
-          <button type="button" className={chipClass} onClick={() => onChange(requireSecondStep(value))}>
-            Require the second step (MFA)
-          </button>
-        )}
+        <button type="button" className={chipClass} onClick={() => onChange(requireSecondStep(value))}>
+          Require the second step (MFA)
+        </button>
       </div>
       <textarea
         id={inputId}

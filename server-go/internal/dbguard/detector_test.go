@@ -146,7 +146,7 @@ func newRig(t *testing.T, report *attackview.Report, adjust ...func(*config.DBGu
 func (r *rig) newDetector(cfg config.DBGuardAutoSettings) *Detector {
 	return New(Deps{
 		Reporter: r.reporter, Banner: r.banner, Audit: r.audit, History: r.audit, Nodes: r.nodes, Settings: cfg,
-		Flags: features.NewStatic(features.DBGuard, features.DBGuardAuto),
+		Flags: features.NewStatic(),
 		Edge:  []netip.Addr{netip.MustParseAddr("198.51.100.7")},
 		Now:   func() time.Time { return r.now },
 	})
@@ -345,21 +345,6 @@ func TestTick_AnUnreadableAddressInTheReportIsSkipped(t *testing.T) {
 	result := r.tick(t)
 	if len(r.banner.added) != 0 || result.Skipped[SkipUnreachable] != 1 {
 		t.Fatalf("added %+v, skipped %v", r.banner.added, result.Skipped)
-	}
-}
-
-func TestTick_FlagsOffReadAndDoNothing(t *testing.T) {
-	for name, on := range map[string][]features.Feature{
-		"auto off":  {features.DBGuard},
-		"guard off": {features.DBGuardAuto},
-		"both off":  nil,
-	} {
-		r := newRig(t, reportOf(database(projectA, logins(attacker, 99))))
-		r.detector.flags = features.NewStatic(on...)
-		result, err := r.detector.Tick(context.Background())
-		if err != nil || result.Placed != 0 || r.reporter.calls != 0 || len(r.banner.added) != 0 {
-			t.Errorf("%s: result %+v, err %v, reads %d, added %v", name, result, err, r.reporter.calls, r.banner.added)
-		}
 	}
 }
 

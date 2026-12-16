@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Undo2 } from 'lucide-react';
 import { apiErrorMessage, useApp, useSwitchBackApp, type Deploy } from '../../api/apps';
-import { useFeatureEnabled } from '../../hooks/useDeploymentMode';
 import { useProjectRole } from '../../hooks/useProjectRole';
 import { primaryButton, secondaryButton } from './ContainerBits';
 
@@ -24,7 +23,6 @@ export function restartableDeployId(deploy: Deploy, now = Date.now()): string | 
 
 // Switch back: one click, behind a confirm, sends all traffic to the previous version while it is warm.
 export function SwitchBackButton({ deploy }: { readonly deploy: Deploy }) {
-  const { enabled } = useFeatureEnabled('app_blue_green');
   const { canDevelop } = useProjectRole(deploy.projectId);
   const switchBack = useSwitchBackApp(deploy.projectId, deploy.appId);
   const app = useApp(deploy.projectId, deploy.appId);
@@ -40,7 +38,7 @@ export function SwitchBackButton({ deploy }: { readonly deploy: Deploy }) {
   }, [asking]);
   const warm = warmDeployId(deploy);
   const restart = restartableDeployId(deploy);
-  if (!enabled || !canDevelop) return null;
+  if (!canDevelop) return null;
   if (!warm && restart) {
     return <RestartPrevious deploy={deploy} deployId={restart} />;
   }

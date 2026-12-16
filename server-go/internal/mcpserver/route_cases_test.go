@@ -71,7 +71,7 @@ func appManageRouteCases() []routeCase {
 		},
 		{
 			name: "promote_read_replica", tool: "promote_read_replica", args: map[string]any{"project_id": testProjectA, "replica_id": "proj-rep00001"},
-			features: []features.Feature{features.ReadReplicas},
+			features: []features.Feature{},
 			setup: func(f *fakeRoutes) {
 				f.on(http.MethodPost, provisionA+"/replicas/proj-rep00001/promote", 202, realPromotionAnswer("proj-rep00001", false))
 			},
@@ -84,7 +84,7 @@ func appManageRouteCases() []routeCase {
 		},
 		{
 			name: "get_read_replica_promotion", tool: "get_read_replica_promotion", args: map[string]any{"project_id": testProjectA, "replica_id": "proj-rep00001"},
-			features: []features.Feature{features.ReadReplicas},
+			features: []features.Feature{},
 			setup: func(f *fakeRoutes) {
 				f.on(http.MethodGet, provisionA+"/replicas/proj-rep00001/promotion", 200, realPromotionAnswer("proj-rep00001", true))
 			},
@@ -110,7 +110,7 @@ func s3KeyRouteCases() []routeCase {
 	return []routeCase{
 		{
 			name: "list_s3_keys", tool: "list_s3_keys", args: map[string]any{"project_id": testProjectA},
-			features: []features.Feature{features.S3},
+			features: []features.Feature{},
 			setup: func(f *fakeRoutes) {
 				f.on(http.MethodGet, projectsA+"/storage/s3-keys", 200, `{"keys":[],"endpoint":"https://s3.example.test","region":"us-east-1"}`)
 			},
@@ -119,7 +119,7 @@ func s3KeyRouteCases() []routeCase {
 		{
 			name: "revoke_s3_key", tool: "revoke_s3_key",
 			args:     map[string]any{"project_id": testProjectA, "key_id": testS3KeyID},
-			features: []features.Feature{features.S3},
+			features: []features.Feature{},
 			setup: func(f *fakeRoutes) {
 				f.on(http.MethodDelete, projectsA+"/storage/s3-keys/"+testS3KeyID, 204, ``)
 			},
@@ -129,7 +129,7 @@ func s3KeyRouteCases() []routeCase {
 }
 
 func backfillRouteCases() []routeCase {
-	on := []features.Feature{features.Backfill}
+	on := []features.Feature{}
 	base := "/api/schema/" + testProjectA + "/backfills"
 	return []routeCase{
 		{

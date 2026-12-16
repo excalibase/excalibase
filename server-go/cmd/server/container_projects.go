@@ -27,7 +27,7 @@ type flaggedContainers struct {
 }
 
 func (f flaggedContainers) FindProject(ctx context.Context, id string) (*domain.Project, error) {
-	if f.inner == nil || !features.Enabled(ctx, f.flags, features.ProjectContainers) {
+	if f.inner == nil {
 		return nil, storage.ErrContainerNotFound
 	}
 	return f.inner.FindProject(ctx, id)
@@ -42,7 +42,7 @@ func containerAccessOptions(d *handlerDeps) []custommw.AccessOption {
 }
 
 // mountContainerProjects attaches the project container API (EXC-764 P4),
-// behind FEATURE_PROJECTCONTAINERS: list and create projects, list a project's
+// : list and create projects, list a project's
 // services, delete an empty project.
 func mountContainerProjects(r *chi.Mux, sqlStore storage.OrgStore, store storage.InstanceStore, d *handlerDeps) {
 	if d.containerProjects == nil {
@@ -53,12 +53,11 @@ func mountContainerProjects(r *chi.Mux, sqlStore storage.OrgStore, store storage
 	if d.provHandler != nil {
 		h.SetDatabaseAdder(d.provHandler)
 	}
-	on := features.Require(d.features, features.ProjectContainers)
-	r.With(on, auth.RequireAuth).Get("/api/projects", h.List)
+	r.With(auth.RequireAuth).Get("/api/projects", h.List)
 	// A project-bound token may not mint projects, as with /api/provision.
-	r.With(on, auth.RequireAuth, auth.RequireUnboundCredential, custommw.LimitBody(custommw.DefaultBodyLimit)).Post("/api/projects", h.Create)
+	r.With(auth.RequireAuth, auth.RequireUnboundCredential, custommw.LimitBody(custommw.DefaultBodyLimit)).Post("/api/projects", h.Create)
 
-	gate := append([]func(http.Handler) http.Handler{on, custommw.TenantContext, auth.RequireAuth}, projectAccess(store, sqlStore, d)...)
+	gate := append([]func(http.Handler) http.Handler{custommw.TenantContext, auth.RequireAuth}, projectAccess(store, sqlStore, d)...)
 	r.With(append(gate, custommw.RequireProjectRole(domain.OrgRoleViewer, store, sqlStore))...).Get("/api/projects/{projectId}/services", h.Services)
 	r.With(append(gate, custommw.RequireProjectRole(domain.OrgRoleAdmin, store, sqlStore))...).Delete("/api/projects/{projectId}", h.Delete)
 	// A database spends the org's budget: never a project-bound token, as with creating a project.
@@ -90,8 +89,8 @@ func newProvisioningService(store storage.InstanceStore, factory *provisioner.Fa
 	return provSvc
 }
 
-// appDatabasesFor answers which databases an app may be given: its project's own, and with
-// FEATURE_MULTI_DATABASE on every other database of its container. The file store holds no containers.
+// appDatabasesFor answers which databases an app may be given: its project's own, and
+// every other database of its container. The file store holds no containers.
 func appDatabasesFor(cfg config.AppConfig, store storage.InstanceStore) *service.AppDatabases {
 	containers, _ := store.(service.ContainerDatabaseReader)
 	return service.NewAppDatabases(store, containers, cfg.Features())

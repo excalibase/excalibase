@@ -2,7 +2,7 @@ package main
 
 import (
 	"context"
-	"errors"
+	"log"
 	"net/http"
 	"time"
 
@@ -13,7 +13,6 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/handler"
 	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
 	"github.com/excalibase/provisioning-poc/internal/service"
@@ -36,11 +35,12 @@ func newInternalRegistry(cfg config.AppConfig, secrets appregistry.SecretStore) 
 	if err != nil {
 		return nil, err
 	}
-	if !features.Enabled(context.Background(), cfg.Features(), features.AppGitBuilds) {
+	if !cfg.AppGitBuildsConfigured() {
 		return guard, nil
 	}
 	if secrets == nil {
-		return nil, errors.New("app git builds need the vault for the registry's pull generations")
+		log.Printf("app git builds: not offered, the registry's pull generations need the vault")
+		return guard, nil
 	}
 	issuer, err := appregistry.NewIssuer(cfg.AppRegistry.TokenKeyPEM, cfg.AppRegistry.Host)
 	if err != nil {
@@ -92,7 +92,6 @@ func mountRegistryToken(r *chi.Mux, d *handlerDeps) {
 		return
 	}
 	r.Group(func(r chi.Router) {
-		r.Use(features.Require(d.features, features.AppGitBuilds))
 		r.Use(custommw.RequireInternalListener)
 		// A node asks once per image pull; edge-function code shares this listener.
 		r.Use(custommw.RateLimit(custommw.PerIP, registryTokenCallsPerMinute, time.Minute))
@@ -125,7 +124,6 @@ func mountInternalRegistry(r *chi.Mux, sqlStore storage.OrgStore, store storage.
 		return
 	}
 	r.Route("/api/projects/{projectId}/internal-registry", func(r chi.Router) {
-		r.Use(features.Require(d.features, features.AppGitBuilds))
 		r.Use(custommw.TenantContext)
 		r.Use(auth.RequireAuth)
 		r.Use(projectAccess(store, sqlStore, d)...)

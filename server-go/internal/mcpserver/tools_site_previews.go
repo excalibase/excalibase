@@ -3,8 +3,6 @@ package mcpserver
 import (
 	"context"
 	"net/http"
-
-	"github.com/excalibase/provisioning-poc/internal/features"
 )
 
 type setSitePreviewModeArgs struct {
@@ -21,14 +19,14 @@ type removeSitePreviewArgs struct {
 // preview (forks, secrets, API access, public links) are an Admin's choice in Studio, never a tool.
 func sitePreviewTools() []entry {
 	return []entry{
-		dark(features.SitePreviews, tool("list_site_previews", "A git-connected site's previews: one per open pull request or branch, each at its own "+
+		tool("list_site_previews", "A git-connected site's previews: one per open pull request or branch, each at its own "+
 			"unguessable link, with its status and commit, the preview mode and how many of the plan's previews the project uses.",
-			readTool, listSitePreviews)),
-		dark(features.SitePreviews, tool("set_site_preview_mode", "Choose which pushes get a preview of a git-connected site: off, pull-requests or "+
+			readTool, listSitePreviews),
+		tool("set_site_preview_mode", "Choose which pushes get a preview of a git-connected site: off, pull-requests or "+
 			"branches. off removes the site's previews. Previews get no project secrets and cannot call the project's API unless an Admin allows it in Studio.",
-			writeTool, setSitePreviewMode)),
-		dark(features.SitePreviews, tool("remove_site_preview", "Take one preview down now: its link stops working and its files are deleted. "+
-			"A later push to the branch or pull request makes it again.", writeTool, removeSitePreview)),
+			writeTool, setSitePreviewMode),
+		tool("remove_site_preview", "Take one preview down now: its link stops working and its files are deleted. "+
+			"A later push to the branch or pull request makes it again.", writeTool, removeSitePreview),
 	}
 }
 

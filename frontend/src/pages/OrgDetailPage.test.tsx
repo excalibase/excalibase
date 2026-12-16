@@ -170,13 +170,6 @@ describe('OrgDetailPage', () => {
     expect(vi.mocked(api.get).mock.calls.map(([url]) => url)).not.toContain('/orgs/o1/retained-backups');
   });
 
-  test('settings show no held backups while project containers are off', async () => {
-    const u = userEvent.setup();
-    renderPage();
-    await u.click(await screen.findByRole('button', { name: /settings/i }));
-    await screen.findByTestId('org-plan');
-    expect(screen.queryByTestId('held-backups')).toBeNull();
-  });
 
   test('settings show the plan read-only to the org owner and delete the org', async () => {
     const u = userEvent.setup();

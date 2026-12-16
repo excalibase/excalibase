@@ -158,14 +158,9 @@ func TestSiteDomainChecksAreLimitedPerProject(t *testing.T) {
 // the flag off never strands a preview's Worker on Cloudflare.
 func TestSitePreviewsFollowTheirFeature(t *testing.T) {
 	store := sites.NewPostgresStore(nil)
-	off := sitesConfig("")
-	if previewStore(off, store) == nil || !previewsDark(off) {
-		t.Fatal("with the feature off previews must be dark but still kept for cleanup")
-	}
 	on := sitesConfig("")
-	on.DarkFeatures = []features.Feature{features.SitePreviews}
-	if previewStore(on, store) == nil || previewsDark(on) {
-		t.Fatal("previews not made with the feature on")
+	if previewStore(on, store) == nil {
+		t.Fatal("previews not wired with Sites")
 	}
 	noSites := on
 	noSites.SitesEnabled = false

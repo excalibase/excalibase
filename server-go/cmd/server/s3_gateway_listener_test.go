@@ -22,7 +22,7 @@ func s3GatewayRouter(t *testing.T) (http.Handler, string) {
 	t.Helper()
 	cfg := config.AppConfig{DeploymentMode: "selfhosted"}
 	router, _, _, platform := buildMatrixPlatform(t, cfg, func(deps *handlerDeps, _ *fakePlatform) {
-		deps.features = features.NewStatic(features.S3)
+		deps.features = features.NewStatic()
 		deps.s3GatewayHandler = handler.NewS3GatewayHandler(policyGatewayKeys{}, policyGatewayStorage{})
 	})
 	platform.Users[bastionServiceUserID] = &domain.User{ID: bastionServiceUserID, Role: "platform_admin", Active: true, Kind: domain.UserKindService}

@@ -133,12 +133,6 @@ describe('DeleteDatabaseModal', () => {
     expect(screen.getByPlaceholderText('db-1')).toBeTruthy();
   });
 
-  test('the flag off: the modal is what it was', async () => {
-    world.multi = false;
-    open('db-2');
-    expect(await screen.findByText(LEGACY_MESSAGE)).toBeTruthy();
-    expect(screen.getByPlaceholderText('db-2')).toBeTruthy();
-  });
 
   test('several databases: names which database goes and what stays, and asks for the database name', async () => {
     open('db-2');
@@ -209,13 +203,6 @@ describe('DeleteDatabaseModal', () => {
     expect(onConfirm).toHaveBeenCalledWith({ lastDatabase: false });
   });
 
-  test('the flag off: says nothing of the other databases', async () => {
-    world.multi = false;
-    const onConfirm = open('db-2');
-    fireEvent.change(await screen.findByPlaceholderText('db-2'), { target: { value: 'db-2' } });
-    fireEvent.click(screen.getByRole('button', { name: /Delete Project/ }));
-    expect(onConfirm).toHaveBeenCalledWith({});
-  });
 
   test('while the project is loading nothing can be confirmed', async () => {
     vi.mocked(api.get).mockImplementation((url: string) => {

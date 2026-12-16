@@ -1,6 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from './client';
-import { useFeatureEnabled } from '../hooks/useDeploymentMode';
 import type { DatabaseInstance, DatabaseSettings, WithPassword } from '../types';
 
 // What GET /projects answers per project container (EXC-943), and what its services are.
@@ -39,11 +38,10 @@ export const isBuilding = (container: ProjectContainer | undefined): boolean =>
 
 const listContainers = async () => (await api.get<ProjectContainer[]>('/projects')).data;
 
-// The caller's project containers, asked for only while projectcontainers is on.
+// The caller's project containers.
 export function useProjectContainers() {
-  const feature = useFeatureEnabled('projectcontainers');
-  const query = useQuery({ queryKey: containersKey, queryFn: listContainers, enabled: feature.enabled });
-  return { containers: query.data ?? [], featureOn: feature.enabled };
+  const query = useQuery({ queryKey: containersKey, queryFn: listContainers });
+  return { containers: query.data ?? [] };
 }
 
 // The container whose services hold this database, if any.
@@ -52,15 +50,13 @@ export const containerOfDatabase = (containers: readonly ProjectContainer[], dat
 
 // One project container, read from the caller's list. Polled while a service is still PROVISIONING, then left alone.
 export function useProjectContainer(containerId: string) {
-  const feature = useFeatureEnabled('projectcontainers');
   const query = useQuery({
     queryKey: containersKey,
     queryFn: listContainers,
-    enabled: feature.enabled,
     refetchInterval: (current) => (isBuilding(current.state.data?.find((c) => c.id === containerId)) ? POLL_MS : false),
   });
   const container = query.data?.find((candidate) => candidate.id === containerId);
-  return { ...query, container, featureOn: feature.enabled, featureLoading: feature.isLoading };
+  return { ...query, container };
 }
 
 // Adds a database. The build outlasts the request: the answer is 202 with the database PROVISIONING and the
@@ -75,9 +71,8 @@ export function useAddContainerDatabase(containerId: string) {
   });
 }
 
-// The container that holds a database, read from the same list; none while the feature is off or the list is loading.
+// The container that holds a database, read from the same list; none while the list is loading.
 export function useContainerOfDatabase(databaseId: string, wanted = true) {
-  const feature = useFeatureEnabled('projectcontainers');
-  const query = useQuery({ queryKey: containersKey, queryFn: listContainers, enabled: wanted && feature.enabled && !!databaseId });
+  const query = useQuery({ queryKey: containersKey, queryFn: listContainers, enabled: wanted && !!databaseId });
   return query.data ? containerOfDatabase(query.data, databaseId) : undefined;
 }

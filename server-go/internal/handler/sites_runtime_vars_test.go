@@ -43,14 +43,6 @@ func TestSites_RuntimeVariablesRoundTripAndStayOutOfTheDeployListing(t *testing.
 	}
 }
 
-func TestSites_RuntimeVariablesAnswerAsUnmountedWhileOff(t *testing.T) {
-	h := newServerSitesHarness(t, false)
-	response := h.do(t, http.MethodGet, "/some-site/env", nil)
-	if response.Code != http.StatusNotFound || response.Body.String() != "404 page not found\n" {
-		t.Fatalf("get = %d %q", response.Code, response.Body)
-	}
-}
-
 func TestSites_RuntimeVariableBodyCapFollowsTheLimits(t *testing.T) {
 	h := newServerSitesHarness(t, true)
 	var site sites.Site
@@ -97,7 +89,7 @@ func (a *envAudit) LogAudit(_ context.Context, entry *domain.AuditEntry) error {
 func newEnvHarness(t *testing.T) (*sitesHarness, *envAudit, sites.Site) {
 	t.Helper()
 	publisher, origins, store := sitestest.NewPublisher(), sitestest.NewOrigins(), sitestest.NewMemoryStore()
-	service, err := sites.NewService(store, publisher, origins, sites.Options{BaseDomain: "excalibase.app", SpoolDir: t.TempDir(), Flags: features.NewStatic(features.SitesServer), Code: store,
+	service, err := sites.NewService(store, publisher, origins, sites.Options{BaseDomain: "excalibase.app", SpoolDir: t.TempDir(), Flags: features.NewStatic(), Code: store,
 		OutboundWorker: "excalibase-sites-outbound", Outbound: &sitestest.Outbound{Worker: "excalibase-sites-outbound"}})
 	if err != nil {
 		t.Fatalf("NewService: %v", err)

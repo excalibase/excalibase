@@ -65,13 +65,4 @@ test.describe('more than one database per project', () => {
     ]);
   });
 
-  test('with the flag off nothing of it shows', async ({ page }) => {
-    await mockWorld(page, false, []);
-    await page.goto('/projects/prj-1');
-    await expect(page.getByTestId('service-row')).toHaveCount(3);
-    await expect(page.getByTestId('database-apps-proj-1')).toHaveCount(0);
-    await page.goto('/project/proj-1/containers/app-1/edit');
-    await expect(page.getByTestId('app-form')).toBeVisible();
-    await expect(page.getByTestId('app-databases')).toHaveCount(0);
-  });
 });

@@ -48,7 +48,7 @@ func TestPolicyOwnerAddressesAreTheHoldersOfOwnerAccessOrgWide(t *testing.T) {
 func TestCreditAudienceWhilePoliciesDecideIsOwnerAndAdminAccessHolders(t *testing.T) {
 	store, org := policyOrg(t)
 	ctx := context.Background()
-	notices := NewCreditNoticeStore(store).WithPolicyAudience(func(context.Context) bool { return true })
+	notices := NewCreditNoticeStore(store)
 
 	audience, err := notices.Audience(ctx, org)
 	want := []string{"po-admin@x.example.com", "po-only@x.example.com", "po@x.example.com"}
@@ -61,10 +61,6 @@ func TestCreditAudienceWhilePoliciesDecideIsOwnerAndAdminAccessHolders(t *testin
 		}
 	}
 
-	rows, err := NewCreditNoticeStore(store).WithPolicyAudience(func(context.Context) bool { return false }).Audience(ctx, org)
-	if err != nil || !slices.Contains(rows.Recipients, "po-lost@x.example.com") || slices.Contains(rows.Recipients, "po-only@x.example.com") {
-		t.Fatalf("with the flag off the roles decide: %v %v", rows.Recipients, err)
-	}
 }
 
 func TestPolicyOwnerAddressesSkipInactiveAndUnverifiedPeople(t *testing.T) {

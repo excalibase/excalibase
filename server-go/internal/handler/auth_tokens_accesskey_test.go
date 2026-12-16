@@ -9,7 +9,6 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/excalibase/provisioning-poc/internal/testutil"
 	"github.com/go-chi/chi/v5"
@@ -82,9 +81,6 @@ func newKeyFixtureOver(t *testing.T, flagOn bool, wrap func(keyStore) storage.To
 	store := keyStore{base}
 	h := NewAuthHandler(us, wrap(store))
 	h.SetAuditLog(audit)
-	if flagOn {
-		h.SetAccessKeyFlags(features.NewStatic(features.AccessKeys))
-	}
 	session := testutil.FixtureToken(keyOwnerSessionRaw)
 	base.tokens[auth.HashToken(session)] = &domain.AccessToken{
 		TokenHash: auth.HashToken(session), TokenPrefix: auth.TokenPrefix(session), UserID: tokenUser, Name: "session", Scopes: auth.ScopeSession, CreatedAt: &now,
@@ -108,17 +104,6 @@ func (f *keyFixture) create(t *testing.T, body string) map[string]interface{} {
 		t.Fatalf("create: "+statusFmt, w.Code, w.Body.String())
 	}
 	return decodeBody(t, w.Body.String())
-}
-
-func TestCreateToken_FlagOffStaysLegacy(t *testing.T) {
-	f := newKeyFixture(t, false)
-	resp := f.create(t, bodyCreateCI)
-	if _, has := resp[fieldAccessKeyID]; has {
-		t.Fatalf("flag off minted an access key: %v", resp)
-	}
-	if !strings.HasPrefix(resp[fieldToken].(string), "excb_") {
-		t.Fatalf("token = %v", resp[fieldToken])
-	}
 }
 
 func TestCreateToken_FlagOnMintsAnAccessKeyShownOnce(t *testing.T) {
@@ -150,10 +135,6 @@ func TestCreateToken_AccessKeysMustExpire(t *testing.T) {
 	w := doAuthRequest(f.r, "POST", routeTokens+"/", f.session, bodyCreateNever)
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf(statusFmt, w.Code, w.Body.String())
-	}
-	legacy := newKeyFixture(t, false)
-	if w := doAuthRequest(legacy.r, "POST", routeTokens+"/", legacy.session, bodyCreateNever); w.Code != http.StatusCreated {
-		t.Fatalf("flag off must still allow never: "+statusFmt, w.Code, w.Body.String())
 	}
 }
 
@@ -239,7 +220,6 @@ func TestRotateToken_LegacyTokenStaysLegacyEvenWithTheFlagOn(t *testing.T) {
 
 func TestChooseCredential_ServiceTokensStayLegacyWithTheFlagOn(t *testing.T) {
 	h := NewAuthHandler(newMockUserStore(), keyStore{newMockTokenStore()})
-	h.SetAccessKeyFlags(features.NewStatic(features.AccessKeys))
 	service := tokenSpec{userID: tokenUser, name: "svc", permissions: []string{"policies:read"}, lifetime: auth.PATLifetime{Never: true}}
 	if err := h.chooseCredential(context.Background(), &service); err != nil || service.accessKey {
 		t.Fatalf("service token chose an access key: %+v %v", service, err)

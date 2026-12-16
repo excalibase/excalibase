@@ -12,23 +12,6 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/domain"
 )
 
-// EXC-457: the new-user switch must reach auth and Studio with every sign-in
-// flag off, or no project can close registration.
-
-func TestInfo_FlagsOffCarriesAllowNewUsersFalse(t *testing.T) {
-	f := setupSignInHandler(t)
-	f.signIn.signIn[testOAuthProject] = domain.ProjectAuthSignIn{RedirectURLs: []string{"https://a.example.com/cb"}, AllowNewUsers: false}
-	w := doJSON(f.router, http.MethodGet, testOAuthInfo, nil)
-	if w.Code != http.StatusOK {
-		t.Fatalf("info: %d %s", w.Code, w.Body.String())
-	}
-	body := decodeObject(t, w.Body.Bytes())
-	if got, ok := body["allowNewUsers"]; !ok || got != false {
-		t.Fatalf("allowNewUsers = %v (present %v): %s", got, ok, w.Body.String())
-	}
-	assertNoSignInKeys(t, w.Body.Bytes(), "redirectUrls", "oauthProviders", "emailOtpEnabled", "guestSignInEnabled")
-}
-
 func TestInfo_FlagsOffDefaultsAllowNewUsersTrue(t *testing.T) {
 	f := setupSignInHandler(t)
 	w := doJSON(f.router, http.MethodGet, testOAuthInfo, nil)
@@ -56,28 +39,6 @@ func TestInfo_FlagOnCarriesStoredAllowNewUsersFalse(t *testing.T) {
 	}
 }
 
-func TestAuthSettings_FlagsOffAcceptAndReportAllowNewUsers(t *testing.T) {
-	f := setupSignInHandler(t)
-	f.signIn.signIn[testOAuthProject] = domain.ProjectAuthSignIn{RedirectURLs: []string{"https://a.example.com/cb"}, AllowNewUsers: true, EmailOTPEnabled: true}
-	w := doJSON(f.router, http.MethodPut, testOAuthSettings, map[string]any{"siteUrl": "", "allowNewUsers": false, "redirectUrls": []string{}})
-	if w.Code != http.StatusOK {
-		t.Fatalf("PUT: %d %s", w.Code, w.Body.String())
-	}
-	got := f.signIn.signIn[testOAuthProject]
-	if got.AllowNewUsers || len(got.RedirectURLs) != 1 || !got.EmailOTPEnabled {
-		t.Fatalf("stored = %+v: only allowNewUsers may change with the flags off", got)
-	}
-	if body := decodeObject(t, w.Body.Bytes()); body["allowNewUsers"] != false {
-		t.Fatalf("PUT answer = %s", w.Body.String())
-	}
-	w = doJSON(f.router, http.MethodGet, testOAuthSettings, nil)
-	body := decodeObject(t, w.Body.Bytes())
-	if body["allowNewUsers"] != false {
-		t.Fatalf("GET = %s", w.Body.String())
-	}
-	assertNoSignInKeys(t, w.Body.Bytes(), "redirectUrls", "emailOtpEnabled")
-}
-
 func TestAuthSettings_FlagsOffPutWithoutSwitchKeepsIt(t *testing.T) {
 	f := setupSignInHandler(t)
 	f.signIn.signIn[testOAuthProject] = domain.ProjectAuthSignIn{RedirectURLs: []string{}, AllowNewUsers: false}
@@ -100,21 +61,6 @@ func TestAuthSettings_FlagsOffPolicyStoreFailuresAre500(t *testing.T) {
 		if w := doJSON(f.router, http.MethodPut, testOAuthSettings, body); w.Code != http.StatusInternalServerError {
 			t.Fatalf("PUT %s: %d", name, w.Code)
 		}
-	}
-}
-
-func TestAuthSettings_FlagsOffWithoutSignInStoreReadsOpenAndKeepsToday(t *testing.T) {
-	f := setupSignInHandler(t)
-	f.handler.SetAuthOAuth(AuthOAuthDeps{Flags: f.handler.authOAuth.Flags, Providers: f.providers, Secrets: f.vault, PublicBaseURL: testOAuthBaseURL})
-	for _, path := range []string{testOAuthInfo, testOAuthSettings} {
-		w := doJSON(f.router, http.MethodGet, path, nil)
-		if w.Code != http.StatusOK || decodeObject(t, w.Body.Bytes())["allowNewUsers"] != true {
-			t.Fatalf("%s: %d %s", path, w.Code, w.Body.String())
-		}
-	}
-	w := doJSON(f.router, http.MethodPut, testOAuthSettings, map[string]any{"siteUrl": "https://app.example.com", "allowNewUsers": false})
-	if w.Code != http.StatusOK || f.settings.settings[testOAuthProject].SiteURL != "https://app.example.com" {
-		t.Fatalf("PUT: %d %s", w.Code, w.Body.String())
 	}
 }
 
@@ -154,7 +100,7 @@ var allowNewUsersRoleSteps = []roleStep{
 }
 
 func TestAuthSettings_ChangingAllowNewUsersNeedsAdminWhateverTheFlags(t *testing.T) {
-	for name, flags := range map[string][]features.Feature{"flags off": nil, "flags on": {features.AuthOAuth}} {
+	for name, flags := range map[string][]features.Feature{"flags off": nil, "flags on": {}} {
 		t.Run(name, func(t *testing.T) {
 			f := setupSignInHandler(t, flags...)
 			f.signIn.signIn[testOAuthProject] = domain.ProjectAuthSignIn{RedirectURLs: []string{}, AllowNewUsers: true}

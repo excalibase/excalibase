@@ -64,22 +64,6 @@ func TestMigrationAdviceOffersTheBackfillOnlyWhenAskedTo(t *testing.T) {
 	}
 }
 
-func TestMigrationServiceAsksWhetherBackfillsAreOn(t *testing.T) {
-	svc := &MigrationService{}
-	if svc.backfillOffered() {
-		t.Error("offered with nothing wired")
-	}
-	on := true
-	svc.WithBackfillOffer(func() bool { return on })
-	if !svc.backfillOffered() {
-		t.Error("not offered while on")
-	}
-	on = false
-	if svc.backfillOffered() {
-		t.Error("still offered once off")
-	}
-}
-
 // EXC-973: the answer to a migration that applied is the plain warning, never an offer to run the statement again, and
 // carries no rewritten script to run again either. The offer stays only when the server reported the error and the script
 // is one statement: a lost connection may have landed, and a script of several statements may be partly applied.

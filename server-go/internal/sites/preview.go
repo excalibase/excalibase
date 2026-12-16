@@ -140,7 +140,7 @@ func (r PreviewRequest) validate() error {
 }
 
 // PreviewsAvailable reports whether this install publishes new previews.
-func (s *Service) PreviewsAvailable() bool { return s.KeepsPreviews() && !s.options.PreviewsDark }
+func (s *Service) PreviewsAvailable() bool { return s.KeepsPreviews() }
 
 // KeepsPreviews reports whether previews are stored here, so held ones can be removed even while dark.
 func (s *Service) KeepsPreviews() bool { return s.Available() && s.options.Previews != nil }

@@ -131,12 +131,4 @@ test.describe('Server-rendered sites', () => {
     expect(recorded.envCalls).toEqual(['PUT PAYMENTS {"value":"${{ shared.STRIPE_KEY }}"}', 'DELETE MODE']);
   });
 
-  test('with the feature off the form offers only static sites', async ({ page }) => {
-    await mockConfig(page, false);
-    await mockSites(page);
-    await page.goto('/project/test-project/sites/new');
-    await expect(page.getByTestId('site-name')).toBeVisible();
-    await expect(page.getByTestId('site-kind')).toHaveCount(0);
-    await expect(page.getByTestId('site-spa-fallback')).toBeVisible();
-  });
 });

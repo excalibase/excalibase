@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"github.com/excalibase/provisioning-poc/internal/vaultclient"
 	"net/http"
@@ -36,6 +37,7 @@ func collectionsRouterWith(t *testing.T, documentDB bool, vault vaultclient.Vaul
 	}
 	svc := service.NewProvisioningService(store, provisioner.NewFactory(), nil)
 	svc.SetVault(vault)
+	svc.SetDocumentPermissions(noPermissionDocs{})
 	r := chi.NewRouter()
 	r.Route("/api/provision/{projectId}/documentdb/collections", NewProvisioningHandler(svc, &adminOrgStore{}).DocumentCollectionRoutes)
 	return r
@@ -94,4 +96,11 @@ func TestCollectionsNeedTheVault(t *testing.T) {
 			t.Errorf("%s: %d %s", method, w.Code, w.Body.String())
 		}
 	}
+}
+
+// noPermissionDocs is a project with no saved permission, so a declaration leaves none orphaned.
+type noPermissionDocs struct{}
+
+func (noPermissionDocs) Document(context.Context, string) (*domain.PermissionDocument, error) {
+	return &domain.PermissionDocument{}, nil
 }

@@ -1,8 +1,4 @@
-{{- if eq (toString .Values.env.FEATURE_SERVERLESSWARMPOOL) "true" }}
-{{- /* Nothing reaches the waker unless a way in is named, and a database routed to a waker nobody can reach cannot be woken: refuse to render. */ -}}
-{{- if not (include "provisioning.wakerIngress" .) }}
-{{- fail "FEATURE_SERVERLESSWARMPOOL needs waker.ciliumPolicy=true: the waker admits clients through a Cilium policy only, so set it when the cluster's CNI is Cilium. It must match the running CNI; with another CNI keep FEATURE_SERVERLESSWARMPOOL off" }}
-{{- end }}
+{{- if include "provisioning.wakerIngress" . }}
 # The serverless waker (EXC-995): on every server, it answers the public ports of
 # that server's sleeping databases, has provisioning wake one when a client
 # arrives, and hands the client over. Its account has no RBAC: its token is only

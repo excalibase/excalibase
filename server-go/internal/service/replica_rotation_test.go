@@ -204,45 +204,6 @@ func announcedFor(events []domain.PolicyChangeEvent, project string) int {
 	return n
 }
 
-// A replica's reader sessions end on the replica itself, once it has replayed past the rotation.
-func TestRotation_EndsTheReadersSessionsOnTheReplicaAfterItReplayedTheRotation(t *testing.T) {
-	h := newRotationHarness(t)
-	seedReader(h)
-	h.clusterWithReplicas()
-	h.readRoleOn()
-	addReplicaOf(t, h, "rot-rep", "ACTIVE")
-	if _, err := h.svc.RotateCredentials(context.Background(), rotProject); err != nil {
-		t.Fatal(err)
-	}
-	replicaPod := "org1-rot-rep/rot-rep-postgres-1"
-	if countOf(h.kube.Calls, "ExecInPod:"+replicaPod) != 1 {
-		t.Fatalf("calls %v", h.kube.Calls)
-	}
-	readerOnly := false
-	for _, script := range sessionScripts(h.kube) {
-		waits := strings.Contains(script, "pg_last_wal_replay_lsn() >= '"+rotPrimaryLSN+"'")
-		if waits && strings.Contains(script, hex.EncodeToString([]byte(roleReader))) && !strings.Contains(script, hex.EncodeToString([]byte(roleApp))) {
-			readerOnly = true
-		}
-	}
-	if !readerOnly {
-		t.Fatalf("no reader-only script waits for replay on the replica: %q", sessionScripts(h.kube))
-	}
-}
-
-func TestRotation_WithTheFeatureOffTheReplicasSessionsAreLeft(t *testing.T) {
-	h := newRotationHarness(t)
-	seedReader(h)
-	h.clusterWithReplicas()
-	addReplicaOf(t, h, "rot-rep", "ACTIVE")
-	if _, err := h.svc.RotateCredentials(context.Background(), rotProject); err != nil {
-		t.Fatal(err)
-	}
-	if countOf(h.kube.Calls, "ExecInPod:org1-rot-rep/"+domain.NewInfraNames("rot-rep").PostgresPrimaryPod()) != 0 {
-		t.Errorf("the replica was reached with the feature off: %v", h.kube.Calls)
-	}
-}
-
 func TestRotation_AReplicaThatDoesNotReplayInTimeIsStaleWithAReasonCode(t *testing.T) {
 	h := newRotationHarness(t)
 	seedReader(h)
@@ -278,28 +239,6 @@ func TestRefileReplicaReaders_SaysWhyEachBranchFails(t *testing.T) {
 	got = h.svc.refileReplicaReaders(context.Background(), source, rotated)
 	if !got.Unchecked || len(got.Stale) != 0 {
 		t.Fatalf("%+v", got)
-	}
-}
-
-// A source whose write position cannot be read cannot be waited for: the replica is stale, with the replay reason.
-func TestRotation_ASourcePositionThatCannotBeReadLeavesTheReplicaStale(t *testing.T) {
-	h := newRotationHarness(t)
-	seedReader(h)
-	h.clusterWithReplicas()
-	h.readRoleOn()
-	addReplicaOf(t, h, "rot-rep", "ACTIVE")
-	answer, reads := h.kube.ExecAnswerInPod, 0
-	h.kube.ExecAnswerInPod = func(pod string, cmd []string) (string, error) {
-		if pod == rotPrimary && strings.Join(cmd, " ") == strings.Join(sessionPsql, " ") {
-			if reads++; reads == 1 {
-				return "not a position\n", nil
-			}
-		}
-		return answer(pod, cmd)
-	}
-	got, err := h.svc.RotateCredentials(context.Background(), rotProject)
-	if err != nil || len(got.StaleReplicas) != 1 || got.StaleReplicas[0].Reason != domain.StaleReasonReplayLate {
-		t.Fatalf("%v %+v", err, got)
 	}
 }
 

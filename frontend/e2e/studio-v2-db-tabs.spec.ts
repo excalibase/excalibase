@@ -35,6 +35,7 @@ async function mockWorld(page: Page, requests: string[]) {
   const at = (pattern: string, body: unknown) => page.route(pattern, (route) => route.fulfill(json(body)));
   await at('**/api/config', { deploymentMode: 'cloud', features: { studio_v2: true } });
   await page.route('**/api/orgs', (route) => route.fulfill(json([{ id: 'org-1', name: 'Acme', slug: 'acme', tier: 'FREE', ownerId: '1', role: ORG_ROLE.current }])));
+  await at('**/api/projects', []);
   await at('**/api/provision', [PROJECT]);
   await at('**/api/provision/p1', PROJECT);
   await at('**/api/tiers', [{ tier: 'FREE', cpu: '1', memory: '2Gi', storageSize: '10Gi' }]);
@@ -95,7 +96,7 @@ for (const [name, size] of [['desktop', { width: 1280, height: 800 }], ['phone',
       await page.getByRole('radio', { name: /A new project/ }).check();
       const start = page.getByRole('button', { name: 'Restore Latest Backup' });
       await expect(start).toBeDisabled();
-      await page.getByLabel(/New project name/).fill('orders restored');
+      await page.locator('#restore-new-name').fill('orders restored');
       await start.click();
       await expect(page.getByTestId('restore-result')).toBeVisible();
       expect(requests.some((r) => r.startsWith('restore') && r.includes('orders restored'))).toBe(true);

@@ -8,7 +8,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/features"
 )
 
-var canaryOn = []features.Feature{features.AppBlueGreen, features.AppCanary}
+var canaryOn = []features.Feature{}
 
 func routePromoteDeploy() routeCase {
 	promoted := apphost.Deploy{ID: "d2", AppID: "web", ProjectID: testProjectA, Revision: 4, Image: "ghcr.io/a/web:2", Kind: "deploy", Status: "canary", CreatedAt: appNow,

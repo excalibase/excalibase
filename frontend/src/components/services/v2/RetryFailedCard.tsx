@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Loader2, RotateCcw } from 'lucide-react';
 import { projectOperationMessage } from '../../../hooks/projectFollow';
-import { useFeatureEnabled, useStudioV2 } from '../../../hooks/useDeploymentMode';
+import { useStudioV2 } from '../../../hooks/useDeploymentMode';
 import { useProjectRole } from '../../../hooks/useProjectRole';
 import { useRetryFailedProject } from '../../../hooks/useProvisioning';
 import type { DatabaseInstance } from '../../../types';
@@ -14,13 +14,12 @@ const PASSWORD_SHOWN_ONCE = ' It also gets a new owner password, shown once.';
 const DEFAULTS_KEPT =
   ' Pooler and parameter-group settings go back to the plan defaults. Your maintenance window and network settings are kept.';
 
-// Whether the person may be offered a retry: a failed database, an admin, and both flags on.
+// Whether the person may be offered a retry: a failed database, an admin, and the v2 layout.
 function useMayRetry(project: DatabaseInstance): boolean {
   const { canAdmin } = useProjectRole(project.projectId);
-  const { enabled: retryOn } = useFeatureEnabled('failedretry');
   const { enabled: v2On } = useStudioV2();
   const failed = project.currentStage === 'FAILED' && !project.noDatabase && !project.restoredFromProjectId;
-  return failed && canAdmin && retryOn && v2On;
+  return failed && canAdmin && v2On;
 }
 
 export function RetryFailedCard({ project }: { readonly project: DatabaseInstance }) {

@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/gitprovider"
 )
 
@@ -170,7 +169,6 @@ type AppSupport struct {
 	Limits AppLimitsSource
 	// Files resolves builder auto against the commit.
 	Files gitprovider.FileChecker
-	Flags features.Flags
 	// Previews makes and removes the previews of pull requests (EXC-660); nil leaves them off.
 	Previews AppPreviews
 	// Deploys tell whether a preview's deploy is healthy; a preview is ready only once it is (EXC-660). Nil leaves previews off.

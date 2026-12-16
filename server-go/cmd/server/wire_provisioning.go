@@ -12,7 +12,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/email"
-	"github.com/excalibase/provisioning-poc/internal/features"
+
 	"github.com/excalibase/provisioning-poc/internal/handler"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/natsauth"
@@ -120,10 +120,9 @@ func startIdlePauseScheduler(
 	noop := func() {
 		// nothing started, nothing to stop
 	}
-	run, judgesIdle := idleSweepModes(cfg, cfg.Features())
-	if !run {
-		log.Println("Idle auto-pause disabled (EXCALIBASE_AUTOPAUSE_ENABLED)")
-		return noop
+	judgesIdle := cfg.AutoPauseEnabled
+	if !judgesIdle {
+		log.Println("Idle auto-pause disabled (EXCALIBASE_AUTOPAUSE_ENABLED); the sweep still retries stuck pauses and resumes")
 	}
 	if pauseSvc == nil || (judgesIdle && sqlStore == nil) {
 		log.Println("WARN: idle auto-pause enabled but no pause service is wired — sweep not started")
@@ -143,10 +142,8 @@ func startIdlePauseScheduler(
 		Interval: cfg.AutoPauseInterval,
 		// A pause or resume still running is not retried underneath itself (EXC-590).
 		StuckRetryAfter: cfg.StuckRetryAfter,
-		// Self-heal reaches every plan and runs with auto-pause off (EXC-873).
-		SelfHeal:     selfHealOn(cfg, cfg.Features()),
-		IdleDisabled: !judgesIdle,
-		Escalator:    escalator,
+		IdleDisabled:    !judgesIdle,
+		Escalator:       escalator,
 		Notifier: service.NewIdleWarnEmail(service.IdleWarnEmailConfig{
 			Users:        sqlStore,
 			Sender:       sender,
@@ -323,8 +320,8 @@ func buildDBEndpointService(cfg config.AppConfig, sqlStore storage.PlatformStore
 		Flags:        cfg.Features(),
 	})
 	endpointSvc.SetOrgGuard(newOrgGuard(cfg.ProvisioningReplicas, instances, sqlStore))
-	if bans, ok := sqlStore.(storage.DBBanStore); ok {
-		endpointSvc.UseBans(bans, cfg.Features(), cfg.DBEdgeDatapath)
+	if bans, ok := sqlStore.(storage.DBBanStore); ok && cfg.DBGuardOffered() {
+		endpointSvc.UseBans(bans, cfg.DBEdgeDatapath)
 	}
 	return endpointSvc
 }
@@ -376,7 +373,7 @@ func newDockerPostgres(cfg config.AppConfig, client provisioner.DockerClient) *p
 	pg := provisioner.NewDockerPostgreSQLProvisioner(client)
 	pg.SetDeletionPoller(deletionPoller())
 	pg.SetQueryStats(true)
-	pg.SetDocumentDBRealtime(documentDBRealtimeOn(cfg))
+	pg.SetDocumentDBRealtime(true)
 	return pg
 }
 
@@ -395,19 +392,13 @@ func dockerWatcherConfig(cfg config.AppConfig) (provisioner.DockerWatcherConfig,
 	}, nil
 }
 
-// documentDBRealtimeOn is the documentdbrealtime feature: whether new
-// DocumentDB projects are set up for realtime (EXC-929).
-func documentDBRealtimeOn(cfg config.AppConfig) bool {
-	return features.Enabled(context.Background(), cfg.Features(), features.DocumentDBRealtime)
-}
-
 // buildK8sFactory registers CNPG for Postgres and MOCO for MySQL (ADR 0041).
 func buildK8sFactory(cfg config.AppConfig, k8sClient k8s.KubeClient) *provisioner.Factory {
 	log.Println("Provisioner mode: k8s (CNPG)")
 	pgProvisioner := provisioner.NewPostgreSQLProvisioner(k8sClient, cfg.WatcherChartPath)
 	pgProvisioner.SetWatcherImage(cfg.WatcherImage)
 	pgProvisioner.SetDocumentWatcherImage(cfg.DocumentDBWatcherImage)
-	pgProvisioner.SetDocumentDBRealtime(documentDBRealtimeOn(cfg))
+	pgProvisioner.SetDocumentDBRealtime(true)
 	pgProvisioner.SetPublicDomainSuffix(cfg.DBEndpointDomain)
 	pgProvisioner.SetQueryStats(true)
 	pgProvisioner.SetDeletionPoller(deletionPoller())

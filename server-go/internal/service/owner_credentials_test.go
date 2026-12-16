@@ -82,31 +82,10 @@ func TestRegistrationRefusesWhenTheOwnerCredentialHasNowhereToBeKept(t *testing.
 	}
 }
 
-// EXC-675: an Admin is told the SELECT-only login's name beside the owner's, only
-// while its feature is on, and never its password.
-func TestGetCredentialsNamesTheReaderWhileItsFeatureIsOn(t *testing.T) {
-	for _, on := range []bool{false, true} {
-		svc := seedOwnerProject(t)
-		vault := vaultWithOwner("from-vault")
-		vault.Put(vaultCredentialPath(ownerProject, roleReader), map[string]string{"username": roleReader, "password": "reader-pass"})
-		svc.SetVault(vault)
-		if on {
-			svc.SetFeatures(features.NewStatic(features.DBReadRole))
-		}
-		creds, err := svc.GetCredentials(context.Background(), ownerProject)
-		if err != nil {
-			t.Fatalf("GetCredentials: %v", err)
-		}
-		if (creds.ReaderUsername == roleReader) != on || creds.ReaderPassword != "" {
-			t.Errorf("feature %v: reader = %q/%q", on, creds.ReaderUsername, creds.ReaderPassword)
-		}
-	}
-}
-
 func TestGetCredentialsWithoutAFiledReaderNamesNone(t *testing.T) {
 	svc := seedOwnerProject(t)
 	svc.SetVault(vaultWithOwner("from-vault"))
-	svc.SetFeatures(features.NewStatic(features.DBReadRole))
+	svc.SetFeatures(features.NewStatic())
 	creds, err := svc.GetCredentials(context.Background(), ownerProject)
 	if err != nil {
 		t.Fatalf("GetCredentials: %v", err)

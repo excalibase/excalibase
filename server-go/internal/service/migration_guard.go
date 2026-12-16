@@ -130,7 +130,7 @@ func (s *MigrationService) PlanMigrations(ctx context.Context, projectID string,
 				entry.State, entry.AppliedChecksum = domain.MigrationDrifted, held.Checksum
 			}
 		} else {
-			entry.Advice, entry.SafeSQL = migrationAdvice(inst.DBType, item.SQL, s.backfillOffered())
+			entry.Advice, entry.SafeSQL = migrationAdvice(inst.DBType, item.SQL, true)
 		}
 		plan = append(plan, entry)
 	}

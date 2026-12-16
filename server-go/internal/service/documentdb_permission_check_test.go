@@ -9,7 +9,6 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/docperm"
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
 )
 
 // EXC-930: a permission is judged against the project's declared collections
@@ -90,15 +89,6 @@ func (h *mongoUsersHarness) expectNotApplied(t *testing.T, project, table string
 	if applies || err != nil {
 		t.Errorf("%s %s: applies %v err %v", project, table, applies, err)
 	}
-}
-
-func TestADocumentCheckDoesNotApplyWithTheFeatureOff(t *testing.T) {
-	h := newMongoUsersHarness(t)
-	h.svc.SetDocumentPermissions(fakePermissionDocs{})
-	if err := h.declare(ownedOrders); err != nil {
-		t.Fatal(err)
-	}
-	h.expectNotApplied(t, mongoProject, "appdb.ghost")
 }
 
 func TestADocumentCheckDoesNotApplyBeforeAnyCollectionIsDeclared(t *testing.T) {
@@ -192,14 +182,6 @@ func TestAnEmptyDeclarationLeavesTheRulesAlone(t *testing.T) {
 	h := newMongoUsersHarness(t).withPermissions(docs)
 	if err := h.declare(`[]`); err != nil {
 		t.Fatalf("an empty declaration serves no document engine: %v", err)
-	}
-}
-
-func TestADeclarationNeedsToReadThePermissionsItIsJudgedAgainst(t *testing.T) {
-	h := newMongoUsersHarness(t)
-	h.svc.SetFeatures(features.NewStatic(features.DocumentDBEngine))
-	if err := h.declare(ownedOrders); !errors.Is(err, ErrDocumentPermissionsUnavailable) {
-		t.Fatalf("no permission source must refuse, not skip the check: %v", err)
 	}
 }
 

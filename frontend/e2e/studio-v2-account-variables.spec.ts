@@ -14,6 +14,7 @@ async function mockConsole(page: Page, studioV2 = true) {
   await page.route(/\/api\/orgs(\?.*)?$/, (route) => route.fulfill(json([ORG])));
   await page.route('**/api/provision', (route) => route.fulfill(json([])));
   await page.route('**/api/auth/me', (route) => route.fulfill(json({ ...USER })));
+  await page.route('**/api/auth/account/deletion-preview', (route) => route.fulfill(json({ soloOrgs: [], sharedOrgs: [], projects: [], protectedProjects: [], unscheduledProjects: [], teamKeys: [], keys: [], suspended: false, lastAdmin: false, canDelete: true, graceDays: 7 })));
 }
 
 test.describe('Studio v2 account and variables', () => {
@@ -29,7 +30,7 @@ test.describe('Studio v2 account and variables', () => {
     await page.getByRole('button', { name: /account menu/i }).click();
     await page.getByRole('menuitem', { name: 'Account' }).click();
     await expect(page).toHaveURL(/\/account$/);
-    await expect(page.getByRole('heading', { name: 'Account' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Account', exact: true })).toBeVisible();
     await expect(page.getByText('dev@test.com').first()).toBeVisible();
     await page.getByRole('button', { name: /email me a reset link/i }).click();
     await expect(page.getByText(/expires in 30 minutes/i)).toBeVisible();

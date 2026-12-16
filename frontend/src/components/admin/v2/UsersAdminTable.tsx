@@ -6,7 +6,7 @@ import { Button } from '../../Button';
 import { serverErrorMessage } from '../../../utils/serverError';
 import { useAccountAction, useConsoleUsers } from '../../../hooks/useAdminConsole';
 import { useRetrySuspension } from '../../../hooks/useRetrySuspension';
-import { useFeatureEnabled, useStudioV2 } from '../../../hooks/useDeploymentMode';
+import { useStudioV2 } from '../../../hooks/useDeploymentMode';
 import { AdminDeleteAccount, AdminDeleteOutcomeNotice, type AdminDeleteOutcome } from '../AdminDeleteAccount';
 import { SuspendResultNotice } from '../SuspendResultNotice';
 import { suspendUser, unsuspendUser, type ConsoleUser, type SuspendResult } from '../../../api/adminConsole';
@@ -101,7 +101,6 @@ export function UsersAdminTable() {
   const [reasonCode, setReasonCode] = useState<SuspendReasonCodeValue>('other');
   const mutation = pending?.action === 'unsuspend' ? unsuspend : suspend;
   const rerun = useRetrySuspension(setResult);
-  const { enabled: canDelete } = useFeatureEnabled('accountdelete');
   const [deleting, setDeleting] = useState<ConsoleUser | null>(null);
   const [deleted, setDeleted] = useState<AdminDeleteOutcome | null>(null);
 
@@ -155,7 +154,7 @@ export function UsersAdminTable() {
         storageKey="admin-users"
         selectable
         bulkActions={userBulkActions(offerBulk)}
-        rowActions={userRowActions((user, action) => { mutation.reset(); setPending({ user, action }); }, canDelete ? setDeleting : undefined)}
+        rowActions={userRowActions((user, action) => { mutation.reset(); setPending({ user, action }); }, setDeleting)}
         emptyState="No users yet."
       />
       {pending && (

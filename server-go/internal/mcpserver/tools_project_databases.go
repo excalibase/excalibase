@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
 )
 
 // defaultBoundVariable is what an app reads a database through when the caller names no variable.
@@ -41,13 +40,13 @@ type bindAppDatabaseArgs struct {
 
 func projectDatabaseTools() []entry {
 	return []entry{
-		dark(features.MultiDatabase, tool("list_project_databases", "List the databases of a project container, each with the name apps bind to (databaseName), its type, status and the apps that read it. "+
-			"project_id is the container's id (prj-...), from list_project_containers. Never returns a password. Read-only.", readTool, listProjectDatabases)),
-		dark(features.MultiDatabase, tool("get_app_databases", "Show which databases an app reads, by name: one binding per variable that points at a database. "+
-			"Values and secrets are never shown. Read-only.", readTool, getAppDatabases)),
-		dark(features.MultiDatabase, tool("bind_app_database", "Make an app read a database of its project by name (databaseName from list_project_databases). "+
+		tool("list_project_databases", "List the databases of a project container, each with the name apps bind to (databaseName), its type, status and the apps that read it. "+
+			"project_id is the container's id (prj-...), from list_project_containers. Never returns a password. Read-only.", readTool, listProjectDatabases),
+		tool("get_app_databases", "Show which databases an app reads, by name: one binding per variable that points at a database. "+
+			"Values and secrets are never shown. Read-only.", readTool, getAppDatabases),
+		tool("bind_app_database", "Make an app read a database of its project by name (databaseName from list_project_databases). "+
 			"The platform refuses a name two databases share, a database of another project, and any database but the project's first while more than one per project is off. "+
-			"Other variables of the app are kept; the change reaches the running app on the next deploy_app.", writeTool, bindAppDatabase)),
+			"Other variables of the app are kept; the change reaches the running app on the next deploy_app.", writeTool, bindAppDatabase),
 	}
 }
 

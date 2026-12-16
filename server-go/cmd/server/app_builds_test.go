@@ -57,6 +57,7 @@ func gitBuildConfig(t *testing.T, on ...features.Feature) config.AppConfig {
 	cfg.Sites = config.SitesConfig{AccountID: "a", APIToken: "t", DispatchNamespace: "n", BaseDomain: "example.app", HostsKVNamespaceID: "kv"}
 	cfg.SiteGit = config.SiteGitConfig{AppID: 7, AppSlug: "excalibase", ClientID: "c", ClientSecret: "s", PrivateKeyPEM: string(keyPEM),
 		WebhookSecret: "w", APIURL: "https://api.github.com", WebURL: "https://github.com", BuildNamespace: testSiteBuildNamespace, BuildSlots: 1}
+	cfg.AppRegistry = config.AppRegistryConfig{Host: "registry.example.test", URL: "http://registry.example.test:5000", TokenKeyPEM: keyPEM}
 	cfg.AppBuild = config.AppBuildConfig{Namespace: testAppBuildNamespace, SpoolPath: filepath.Join(t.TempDir(), "spool")}
 	return cfg
 }
@@ -92,20 +93,19 @@ func appBuildTestArgs(t *testing.T, cfg config.AppConfig, internal *appregistry.
 	return siteBuildArgs{cfg: cfg, sqlStore: store, kube: kube, apps: appBuildArgs{internal: internal, registry: registry, apps: apps, platformDB: store.DB(), locks: locktest.NewSource().Lock}}
 }
 
-// EXC-547 dark work: with appgitbuilds off, or without what an app build needs, nothing app-related is wired.
-func TestAppBuilds_NothingWiredWhileTheFlagIsOff(t *testing.T) {
+// Without what an app build needs, nothing app-related is wired.
+func TestAppBuilds_NothingWiredWithoutWhatTheyNeed(t *testing.T) {
 	cluster := buildCluster(testSiteBuildNamespace, testAppBuildNamespace)
 	issuing := appregistrytest.New(t)
-	siteGitOff := gitBuildConfig(t, features.AppGitBuilds)
+	siteGitOff := gitBuildConfig(t)
 	siteGitOff.SitesGitBuildsEnabled = false
 	cases := map[string]struct {
 		cfg      config.AppConfig
 		internal *appregistry.Internal
 		want     bool
 	}{
-		"flag off":            {gitBuildConfig(t), issuing, false},
 		"site git builds off": {siteGitOff, issuing, false},
-		"everything on":       {gitBuildConfig(t, features.AppGitBuilds), issuing, true},
+		"everything on":       {gitBuildConfig(t), issuing, true},
 	}
 	for name, tc := range cases {
 		builds := newSiteBuilds(appBuildTestArgs(t, tc.cfg, tc.internal, cluster))
@@ -124,39 +124,9 @@ func TestAppBuilds_NothingWiredWhileTheFlagIsOff(t *testing.T) {
 	}
 }
 
-// The flag on where app builds should run but the registry does not issue stops the boot; the nightly,
-// with site git builds off, and single-host keep answering that app builds are not offered.
-func TestAppBuildsBlocked_FailsClosedOnlyWhereSiteBuildsRun(t *testing.T) {
-	issuing := appregistrytest.New(t)
-	guard, err := appregistry.NewInternal(appregistrytest.Host, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	siteGitOff := gitBuildConfig(t, features.AppGitBuilds)
-	siteGitOff.SitesGitBuildsEnabled = false
-	singleHost := withMode(gitBuildConfig(t, features.AppGitBuilds), "docker")
-	cases := map[string]struct {
-		cfg      config.AppConfig
-		internal *appregistry.Internal
-		blocked  bool
-	}{
-		"a registry that only guards": {gitBuildConfig(t, features.AppGitBuilds), guard, true},
-		"no registry":                 {gitBuildConfig(t, features.AppGitBuilds), nil, true},
-		"flag off":                    {gitBuildConfig(t), nil, false},
-		"site git builds off":         {siteGitOff, nil, false},
-		"single-host":                 {singleHost, nil, false},
-		"everything on":               {gitBuildConfig(t, features.AppGitBuilds), issuing, false},
-	}
-	for name, tc := range cases {
-		if err := appBuildsBlocked(tc.cfg, tc.internal); (err != nil) != tc.blocked {
-			t.Errorf("%s: %v, want blocked %v", name, err, tc.blocked)
-		}
-	}
-}
-
 // Wiring refuses what a publish could not run without: the registry's client and sweeper, and a spool path.
 func TestEnableAppBuilds_RefusesWhatAPublishNeeds(t *testing.T) {
-	cfg := gitBuildConfig(t, features.AppGitBuilds)
+	cfg := gitBuildConfig(t)
 	internal := appregistrytest.New(t)
 	args := appBuildTestArgs(t, cfg, internal, buildCluster(testSiteBuildNamespace, testAppBuildNamespace))
 	cluster := buildCluster(testSiteBuildNamespace, testAppBuildNamespace)
@@ -186,7 +156,7 @@ func TestEnableAppBuilds_RefusesWhatAPublishNeeds(t *testing.T) {
 
 // App builds refuse to start without their own namespace and the sandbox RuntimeClass.
 func TestVerifyAppBuildCluster(t *testing.T) {
-	cfg := gitBuildConfig(t, features.AppGitBuilds)
+	cfg := gitBuildConfig(t)
 	if err := verifyAppBuildCluster(cfg, buildCluster(testAppBuildNamespace)); err != nil {
 		t.Fatalf("both present: %v", err)
 	}
@@ -201,7 +171,7 @@ func TestVerifyAppBuildCluster(t *testing.T) {
 }
 
 func TestAppBuildOptions_ShareTheSiteBuildsSlotsAndClass(t *testing.T) {
-	cfg := gitBuildConfig(t, features.AppGitBuilds)
+	cfg := gitBuildConfig(t)
 	cfg.SiteGit.PriorityClass, cfg.SiteGit.BuildSlots, cfg.SiteGit.PrepareImage = "builds-low", 2, "busybox@sha256:1"
 	cfg.AppBuild.BuildKitImage, cfg.BuildEgressExtraDenyCIDRs = "buildkit@sha256:2", []string{"10.0.0.0/8"}
 	options := appBuildOptions(cfg)
@@ -293,9 +263,9 @@ func TestSweepSpoolEntry_WarnsWhenAnEntryCannotBeRead(t *testing.T) {
 // Builds run untrusted code and keep the stricter list; the list for running apps never reaches them, nor theirs the apps.
 func TestBuildsAndAppsReadTheirOwnDenyLists(t *testing.T) {
 	builds, apps := []string{"203.0.113.1/32"}, []string{"198.51.100.1/32"}
-	both := gitBuildConfig(t, features.AppGitBuilds)
+	both := gitBuildConfig(t)
 	both.BuildEgressExtraDenyCIDRs, both.AppEgressExtraDenyCIDRs = builds, apps
-	onlyApps := gitBuildConfig(t, features.AppGitBuilds)
+	onlyApps := gitBuildConfig(t)
 	onlyApps.AppEgressExtraDenyCIDRs = apps
 
 	cases := []struct {

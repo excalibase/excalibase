@@ -41,15 +41,15 @@ func capConfig(t *testing.T, freeLimits, netMeter string) config.AppConfig {
 	return netMeterConfig(t, "", netMeter)
 }
 
-func TestEgressCap_OffUnlessFreeLimitsAndTheMeterAreBothOn(t *testing.T) {
-	for _, tc := range []struct{ freeLimits, netMeter string }{{"", ""}, {"true", ""}, {"", "true"}} {
+func TestEgressCap_OffWithoutFreeLimits(t *testing.T) {
+	for _, tc := range []struct{ freeLimits, netMeter string }{{"", ""}, {"", "true"}} {
 		cfg := capConfig(t, tc.freeLimits, tc.netMeter)
 		if egressCapEnforcer(cfg, fakeCapStore{}, func() {}, nil) != nil {
-			t.Errorf("freelimits=%q netmeter=%q: the cap needs the limits and the numbers", tc.freeLimits, tc.netMeter)
+			t.Errorf("freelimits=%q netmeter=%q: the cap needs the limits", tc.freeLimits, tc.netMeter)
 		}
 	}
 	if egressCapEnforcer(capConfig(t, "true", "true"), fakeCapStore{}, func() {}, nil) == nil {
-		t.Error("both flags on and the tables there: the enforcer runs")
+		t.Error("free limits on and the tables there: the enforcer runs")
 	}
 }
 
@@ -74,15 +74,6 @@ func TestEgressCap_TheResolverReadsTheLedgerOnlyWhenTheStoreKeepsOne(t *testing.
 func TestEgressCap_NoMailerNoNotifier(t *testing.T) {
 	if egressCapNotifier(config.AppConfig{}, email.NewNoopSender(), nil) != nil {
 		t.Error("without a mail sender nobody is mailed, and the cap still applies")
-	}
-}
-
-func TestEgressCap_TurningTheMeterOffLiftsTheThrottle(t *testing.T) {
-	if egressCapsOf(capConfig(t, "true", ""), fakeCapStore{over: true}) != nil {
-		t.Error("with FEATURE_NETMETER off the ledger is ignored, so apps return to the plan rate")
-	}
-	if egressCapsOf(capConfig(t, "true", "true"), fakeCapStore{over: true}) == nil {
-		t.Error("with the meter on the ledger is read")
 	}
 }
 

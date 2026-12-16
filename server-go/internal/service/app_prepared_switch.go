@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
-	"github.com/excalibase/provisioning-poc/internal/features"
+
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 )
 
@@ -16,7 +16,7 @@ const preparePullTimeout = 2 * time.Minute
 // preparesSwitch is whether this deploy gets ready before the old copy stops: an app with a disk, that runs
 // at least one copy, with the flag on.
 func (s *AppDeployService) preparesSwitch(ctx context.Context, target *apphost.App) bool {
-	return target.Disk != nil && target.Replicas > 0 && features.Enabled(ctx, s.flags, features.AppDiskPreparedSwitch)
+	return target.Disk != nil && target.Replicas > 0
 }
 
 // preparer gets the app ready for its switch while the old copy still serves (EXC-917): the runtime pulls the

@@ -54,14 +54,6 @@ describe('admin user delete', () => {
   });
   afterEach(() => useAuthStore.getState().clearAuth());
 
-  test('the users table offers no delete while accountdelete is off', async () => {
-    mockGets(false);
-    const { client } = renderUi(<UsersAdminTable />);
-    const row = (await screen.findByText(CUSTOMER.email)).closest('tr')!;
-    await waitFor(() => expect(client.getQueryState(['config'])?.status).toBe('success'));
-    expect(within(row).getByRole('button', { name: 'Suspend' })).toBeInTheDocument();
-    expect(within(row).queryByRole('button', { name: 'Delete' })).not.toBeInTheDocument();
-  });
 
   test('a customer row is deleted after typing the address; a 202 says the account is off and waits for its projects', async () => {
     mockGets(true);
@@ -119,12 +111,4 @@ describe('admin user delete', () => {
     expect(screen.queryByText('That account was not found.')).not.toBeInTheDocument();
   });
 
-  test('the account page offers no delete while accountdelete is off', async () => {
-    mockGets(false);
-    const { client } = renderUi(<AdminUserDetailPage />, '/admin/users/u-1');
-    await screen.findByRole('heading', { name: CUSTOMER.email });
-    await waitFor(() => expect(client.getQueryState(['config'])?.status).toBe('success'));
-    expect(screen.getByRole('button', { name: 'Suspend account' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Delete account' })).not.toBeInTheDocument();
-  });
 });

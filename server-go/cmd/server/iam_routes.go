@@ -1,7 +1,6 @@
 package main
 
 import (
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/handler"
 	"github.com/excalibase/provisioning-poc/internal/iam/membership"
 )
@@ -22,9 +21,9 @@ func newIAMHandler(store any) *handler.IAMHandler {
 	return iamHandler
 }
 
-// mountIAM adds the policy routes under each org. They answer 404 while FEATURE_IAM is off, decided per request.
+// mountIAM adds the policy routes under each org.
 func mountIAM(d *handlerDeps) {
 	if d.iamHandler != nil && d.orgHandler != nil {
-		d.orgHandler.SetIAM(d.iamHandler, features.Require(d.features, features.IAM))
+		d.orgHandler.SetIAM(d.iamHandler)
 	}
 }

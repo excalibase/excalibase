@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { Loader2 } from 'lucide-react';
-import { FeatureGate } from '../components/FeatureGate';
 import { Alert, PageHeader } from '../components/ui/v2/PageParts';
 import { ErrorState } from '../components/ui/v2/ErrorState';
 import { LoadingRows } from '../components/project/v2/ProjectPage';
@@ -15,7 +14,7 @@ import { apiErrorMessage } from '../api/apps';
 import { usePostgresCatalog } from '../api/postgresCatalog';
 import { isLeaving, useContainerDatabases, type ProjectDatabase } from '../api/projectDatabases';
 import { useMySQLCatalog } from '../api/mysqlCatalog';
-import { useFeatureEnabled, useMySQLOffered, useSingleHost } from '../hooks/useDeploymentMode';
+import { useMySQLOffered, useSingleHost } from '../hooks/useDeploymentMode';
 import {
   useAddContainerDatabase,
   useProjectContainer,
@@ -163,11 +162,10 @@ function AddDatabaseForm({ containerId, holdsDatabase, onIssued, onCancel }: Add
   const [documentDb, setDocumentDb] = useState(false);
   const isMySQL = engine === 'MYSQL';
   const singleHost = useSingleHost();
-  const { enabled: multiDatabaseOn } = useFeatureEnabled('multidatabase');
 
   // Beside another database, this one is told apart by its name (EXC-946).
   const [databaseName, setDatabaseName] = useState('');
-  const needsName = multiDatabaseOn && holdsDatabase;
+  const needsName = holdsDatabase;
   const name = needsName ? { projectName: databaseName.trim() } : {};
 
   const settings = (): DatabaseSettings =>
@@ -237,7 +235,7 @@ function AddDatabaseForm({ containerId, holdsDatabase, onIssued, onCancel }: Add
           </span>
         </label>
       )}
-      {singleHost && multiDatabaseOn && holdsDatabase && (
+      {singleHost && holdsDatabase && (
         <p
           role="note"
           data-testid="single-host-gap"
@@ -349,14 +347,12 @@ function ContainerBody({ containerId }: { readonly containerId: string }) {
   );
 }
 
-// A project container's page (EXC-943): its services, and adding a database. Behind projectcontainers.
+// A project container's page (EXC-943): its services, and adding a database.
 export function ProjectContainerPage() {
   const { projectId = '' } = useParams<{ projectId: string }>();
   return (
-    <FeatureGate feature="projectcontainers">
-      <div className="mx-auto w-full max-w-3xl">
-        <ContainerBody containerId={projectId} />
-      </div>
-    </FeatureGate>
+    <div className="mx-auto w-full max-w-3xl">
+      <ContainerBody containerId={projectId} />
+    </div>
   );
 }

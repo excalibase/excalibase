@@ -10,7 +10,7 @@ import (
 	"strconv"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
+
 	"github.com/excalibase/provisioning-poc/pkg/vault"
 )
 
@@ -31,7 +31,7 @@ type mfaRequest struct {
 }
 
 func (h *ProvisioningHandler) authMFAOn(ctx context.Context) bool {
-	return features.Enabled(ctx, h.authOAuth.Flags, features.AuthMFA)
+	return true
 }
 
 // PutAuthMFA serves PUT /api/projects/{projectId}/auth-settings/mfa. Enabling

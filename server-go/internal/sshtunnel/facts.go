@@ -115,20 +115,6 @@ func (f *PostgresFacts) Database(ctx context.Context, projectID string) (*domain
 	return inst, err
 }
 
-// MemberRole is the user's own role in the database's org, "" for none.
-func (f *PostgresFacts) MemberRole(ctx context.Context, userID string, inst *domain.DatabaseInstance) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, factsTimeout)
-	defer cancel()
-	member, err := membership.Of(ctx, f.members, inst.OrgID, userID)
-	if membership.IsAbsent(err) || err == nil && member == nil {
-		return "", nil
-	}
-	if err != nil {
-		return "", err
-	}
-	return member.Role, nil
-}
-
 // OrgSuspended reports whether the org's owner is abuse-suspended, read now.
 func (f *PostgresFacts) OrgSuspended(ctx context.Context, orgID string) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, factsTimeout)

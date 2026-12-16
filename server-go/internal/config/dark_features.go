@@ -2,90 +2,29 @@ package config
 
 import (
 	"os"
-	"slices"
 
 	"github.com/excalibase/provisioning-poc/internal/features"
 )
 
-// featureEnv names the variable that turns each dark feature on (EXC-554);
-// the chart sets it from features.<name>.
+// featureEnv names the variable that turns each of the few flags on (EXC-554); the chart sets it from
+// features.<name>. Only the flags listed in internal/features/allowed_flags.txt may exist.
 var featureEnv = map[features.Feature]string{
-	features.MySQLPITR:     "FEATURE_MYSQLPITR",
-	features.Backfill:      "FEATURE_BACKFILL",
-	features.AuthOAuth:     "FEATURE_AUTHOAUTH",
-	features.AuthOTP:       "FEATURE_AUTHOTP",
-	features.AuthUser:      "FEATURE_AUTHUSER",
-	features.AuthGuest:     "FEATURE_AUTHGUEST",
-	features.AuthMFA:       "FEATURE_AUTHMFA",
-	features.SitesServer:   "FEATURE_SITESSERVER",
-	features.AuthHooks:     "FEATURE_AUTHHOOKS",
-	features.DBAllowList:   "FEATURE_DBALLOWLIST",
-	features.DBGuard:       "FEATURE_DBGUARD",
-	features.DBGuardAuto:   "FEATURE_DBGUARDAUTO",
-	features.DBReadAddress: "FEATURE_DBREADADDRESS",
-	features.DBReadRole:    "FEATURE_DBREADROLE",
-	features.DBHA:          "FEATURE_DBHA",
-	features.DBCopy:        "FEATURE_DBCOPY",
-	features.MajorUpgrade:  "FEATURE_MAJORUPGRADE",
-	// Single-host only (the compose file); Kubernetes builds do not read it.
-	features.SingleHostBuilds:      "FEATURE_SINGLEHOSTBUILDS",
-	features.AppGitBuilds:          "FEATURE_APPGITBUILDS",
-	features.LogDeletion:           "FEATURE_LOGDELETION",
-	features.S3:                    "FEATURE_S3",
-	features.SitePreviews:          "FEATURE_SITEPREVIEWS",
-	features.AppPreviews:           "FEATURE_APPPREVIEWS",
-	features.StudioV2:              "FEATURE_STUDIO_V2",
-	features.FunctionInvoke:        "FEATURE_FUNCTIONINVOKE",
-	features.AppImagePin:           "FEATURE_APPIMAGEPIN",
-	features.SuspensionEmails:      "FEATURE_SUSPENSIONEMAILS",
-	features.SelfHeal:              "FEATURE_SELFHEAL",
-	features.NetMeter:              "FEATURE_NETMETER",
-	features.LimitedTrial:          "FEATURE_LIMITEDTRIAL",
-	features.BehaviourReview:       "FEATURE_BEHAVIOURREVIEW",
-	features.AdminAnalytics:        "FEATURE_ADMINANALYTICS",
-	features.Credits:               "FEATURE_CREDITS",
-	features.PlanBudget:            "FEATURE_PLANBUDGET",
-	features.CreditBurn:            "FEATURE_CREDITBURN",
-	features.FreeLimits:            "FEATURE_FREELIMITS",
-	features.AccessKeys:            "FEATURE_ACCESSKEYS",
-	features.ProjectStoreShadow:    "FEATURE_PROJECTSTORESHADOW",
-	features.AttackView:            "FEATURE_ATTACKVIEW",
-	features.FailedRetry:           "FEATURE_FAILEDRETRY",
-	features.ProjectContainers:     "FEATURE_PROJECTCONTAINERS",
-	features.AppDiskRWOP:           "FEATURE_APP_DISK_RWOP",
-	features.TunnelTemplate:        "FEATURE_TUNNELTEMPLATE",
-	features.DocumentDBEngine:      "FEATURE_DOCUMENTDBENGINE",
-	features.DocumentDBRealtime:    "FEATURE_DOCUMENTDB_REALTIME",
-	features.FunctionRuntimeDocker: "FEATURE_FUNCTIONRUNTIMEDOCKER",
-	features.AppDiskPreparedSwitch: "FEATURE_APP_DISK_PREPARED_SWITCH",
-	features.DBIsolate:             "FEATURE_DBISOLATE",
-	features.AppBlueGreen:          "FEATURE_APP_BLUE_GREEN",
-	features.AppSurgeBilling:       "FEATURE_APP_SURGE_BILLING",
-	features.AppCanary:             "FEATURE_APP_CANARY",
-	features.ReadReplicas:          "FEATURE_READREPLICAS",
-	features.DBIPv6:                "FEATURE_DBIPV6",
-	features.MultiDatabase:         "FEATURE_MULTI_DATABASE",
-	features.SSHBastion:            "FEATURE_SSHBASTION",
-	features.QueryActivity:         "FEATURE_QUERYACTIVITY",
-	features.IAMShadow:             "FEATURE_IAMSHADOW",
-	features.IAM:                   "FEATURE_IAM",
-	features.IAMEnforce:            "FEATURE_IAMENFORCE",
-	features.AccountDelete:         "FEATURE_ACCOUNTDELETE",
-	features.HeldBackupWriter:      "FEATURE_HELDBACKUPWRITER",
-	features.ServerlessWarmPool:    "FEATURE_SERVERLESSWARMPOOL",
+	features.StudioV2:         "FEATURE_STUDIO_V2",
+	features.SuspensionEmails: "FEATURE_SUSPENSIONEMAILS",
+	features.LimitedTrial:     "FEATURE_LIMITEDTRIAL",
+	features.Credits:          "FEATURE_CREDITS",
+	features.PlanBudget:       "FEATURE_PLANBUDGET",
+	features.CreditBurn:       "FEATURE_CREDITBURN",
+	features.FreeLimits:       "FEATURE_FREELIMITS",
+	features.SSHBastion:       "FEATURE_SSHBASTION",
 }
 
-// defaultOn are the features that are on until their variable says "false". None is today: a feature
-// that is meant to be on does not get a flag.
-var defaultOn = map[features.Feature]bool{}
-
-// loadDarkFeatures reads once at startup; only the exact value "true" turns a
-// dark feature on, and only the exact value "false" turns a default-on one off.
+// loadDarkFeatures reads once at startup; only the exact value "true" turns a flag on.
 func loadDarkFeatures() []features.Feature {
 	var on []features.Feature
 	for _, feature := range features.All() {
 		value := os.Getenv(featureEnv[feature])
-		if value == "true" || (defaultOn[feature] && value != "false") {
+		if value == "true" {
 			on = append(on, feature)
 		}
 	}
@@ -109,14 +48,6 @@ func (c AppConfig) availableHere(feature features.Feature) bool {
 	case features.SSHBastion:
 		// v1 ships no bastion on a single host: the host's own sshd and loopback ports already give ssh -L (EXC-966).
 		return !singleHost
-	case features.ServerlessWarmPool:
-		// Warm databases are fenced CNPG instance pods; a single host runs no CNPG (EXC-994).
-		return !singleHost
-	case features.AppCanary:
-		// A canary is a blue-green deploy that stops half way. Its extra copies are billed as a surge, so
-		// an install that burns credit without surge billing runs none rather than give compute away (EXC-919).
-		return slices.Contains(c.DarkFeatures, features.AppBlueGreen) &&
-			(!slices.Contains(c.DarkFeatures, features.CreditBurn) || slices.Contains(c.DarkFeatures, features.AppSurgeBilling))
 	default:
 		return true
 	}

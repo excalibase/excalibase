@@ -15,19 +15,21 @@ const (
 )
 
 var roleReadsAllowed = map[string]string{
-	"cmd/server:mountAuthHooks":            whyGate,
-	"cmd/server:mountAuthProviders":        whyGate,
-	"cmd/server:mountBackfills":            whyGate,
-	"cmd/server:mountContainerProjects":    whyGate,
-	"cmd/server:mountDBReadAddress":        whyGate,
-	"cmd/server:mountInternalRegistry":     whyGate,
-	"cmd/server:mountLogDrains":            whyGate,
-	"cmd/server:mountMetricsEndpoint":      whyGate,
-	"cmd/server:mountSSHTunnelSwitch":      whyGate,
-	"cmd/server:mountProjectScopedRoutes":  whyGate,
-	"cmd/server:mountProvisioningRoutes":   whyGate,
-	"cmd/server:mountSchemaRoutes":         whyGate,
-	"cmd/server:mountVaultAndSchemaRoutes": whyGate,
+	"cmd/server:mountAuthHooks":              whyGate,
+	"cmd/server:mountAuthProviders":          whyGate,
+	"cmd/server:mountBackfills":              whyGate,
+	"cmd/server:mountContainerProjects":      whyGate,
+	"cmd/server:mountDBReadAddress":          whyGate,
+	"cmd/server:mountInternalRegistry":       whyGate,
+	"cmd/server:mountLogDrains":              whyGate,
+	"cmd/server:mountMetricsEndpoint":        whyGate,
+	"cmd/server:mountSSHTunnelSwitch":        whyGate,
+	"cmd/server:mountProjectScopedRoutes":    whyGate,
+	"cmd/server:mountAppNetworkAndVariables": whyGate,
+	"cmd/server:mountFunctionRoutes":         whyGate,
+	"cmd/server:mountProvisioningRoutes":     whyGate,
+	"cmd/server:mountSchemaRoutes":           whyGate,
+	"cmd/server:mountVaultAndSchemaRoutes":   whyGate,
 
 	"internal/auth:OrgRoleAtLeast":             whyLadder,
 	"internal/auth:orgRoleRank":                whyLadder,
@@ -71,11 +73,8 @@ var roleReadsAllowed = map[string]string{
 	"internal/routepolicy:expectTenant":                               whyTable,
 	"internal/routepolicy:platformAdminOutsider":                      whyTable,
 
-	"internal/service:mayOpenSSHTunnel": "the one place the SSH authorizer meets the action check",
 	// IAM: goes when the tunnel authorizer asks the policies instead of the role.
-	"internal/sshtunnel:PostgresFacts.MemberRole": "hands the key user's stored role to mayOpenSSHTunnel, which asks it for the tunnel action",
 
-	"internal/storage/postgres:var audienceRoles":          "the roles a credit notice is mailed to",
 	"internal/storage/postgres:GrantOrgOwnerInTx":          whyStore,
 	"internal/storage/postgres:Store.AddOrgMember":         whyStore,
 	"internal/storage/postgres:Store.FindOrgsByUser":       whyStore,

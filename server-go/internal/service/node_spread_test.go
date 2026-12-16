@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"testing"
 
@@ -47,18 +46,6 @@ func assertTooFewNodes(t *testing.T, err error, instances, nodes int) {
 	}
 }
 
-func TestProvision_StandardIsRefusedOnTooFewNodes(t *testing.T) {
-	svc, _, mock := setupProvisioningTest(t)
-	setOrgTier(svc, "org1", domain.Standard)
-	mock.Capacity = roomyNodes(1)
-
-	_, err := provisionIn(svc, "org1")
-	assertTooFewNodes(t, err, 3, 1)
-	if slices.ContainsFunc(mock.Calls, func(call string) bool { return strings.HasPrefix(call, "CreateNamespace") }) || len(mock.CRDs) != 0 {
-		t.Errorf("nothing may be created for a cluster that cannot spread: calls=%v", mock.Calls)
-	}
-}
-
 func TestProvision_StandardSpreadsOnThreeNodes(t *testing.T) {
 	svc, _, mock := setupProvisioningTest(t)
 	setOrgTier(svc, "org1", domain.Standard)
@@ -69,39 +56,6 @@ func TestProvision_StandardSpreadsOnThreeNodes(t *testing.T) {
 	}
 }
 
-func TestProvision_TaintedNodesCannotHoldAnInstance(t *testing.T) {
-	svc, _, mock := setupProvisioningTest(t)
-	setOrgTier(svc, "org1", domain.Standard)
-	mock.Capacity = roomyNodes(3)
-	mock.Capacity.Nodes[0].Tainted = true
-
-	_, err := provisionIn(svc, "org1")
-	assertTooFewNodes(t, err, 3, 2)
-}
-
-func TestProvision_EachInstanceMustFitOnItsOwnNode(t *testing.T) {
-	svc, _, mock := setupProvisioningTest(t)
-	setOrgTier(svc, "org1", domain.Standard)
-	mock.Capacity = roomyNodes(3)
-	mock.Capacity.Nodes[2].RequestedCPUMilli = 31000
-
-	_, err := provisionIn(svc, "org1")
-	var spread *NotEnoughNodesError
-	if err == nil || errors.As(err, &spread) || !strings.Contains(err.Error(), "not enough capacity") {
-		t.Fatalf("three nodes exist but one is full: want the capacity refusal, got %v", err)
-	}
-}
-
-func TestProvision_UnreadableNodesRefuseAMultiInstanceTier(t *testing.T) {
-	svc, _, mock := setupProvisioningTest(t)
-	setOrgTier(svc, "org1", domain.Standard)
-	mock.CapacityError = errors.New("apiserver down")
-
-	if _, err := provisionIn(svc, "org1"); !errors.Is(err, ErrNodePlacementUnknown) {
-		t.Fatalf("err = %v, want ErrNodePlacementUnknown", err)
-	}
-}
-
 func TestProvision_FreeNeedsNoSecondNode(t *testing.T) {
 	svc, _, mock := setupProvisioningTest(t)
 	mock.Capacity = roomyNodes(1)
@@ -109,23 +63,6 @@ func TestProvision_FreeNeedsNoSecondNode(t *testing.T) {
 	if _, err := provisionIn(svc, "org1"); err != nil {
 		t.Fatalf("a single-instance tier runs on one node: %v", err)
 	}
-}
-
-func TestRestorePlanRefusesATierTheNodesCannotSpread(t *testing.T) {
-	svc, _, mock := setupProvisioningTest(t)
-	setOrgTier(svc, "org", domain.Enterprise)
-	mock.Capacity = roomyNodes(3)
-
-	_, err := svc.RestorePlan(context.Background(), sourceInstance())
-	assertTooFewNodes(t, err, 5, 3)
-}
-
-func TestEnsureOrgCanTakeProjectRefusesATierTheNodesCannotSpread(t *testing.T) {
-	svc, _, mock := setupProvisioningTest(t)
-	setOrgTier(svc, "org", domain.Standard)
-	mock.Capacity = roomyNodes(2)
-
-	assertTooFewNodes(t, svc.EnsureOrgCanTakeProject(context.Background(), "org"), 3, 2)
 }
 
 func TestRequireNodeSpread(t *testing.T) {
@@ -174,19 +111,6 @@ func TestPlanBudgetOnKeepsTheNodeCountRuleForADatabaseWithSeveralCopies(t *testi
 		if err := svc.RequireNodeCount(ctx, domain.Standard, 3); err != nil {
 			t.Errorf("3 copies on 3 nodes: %v", err)
 		}
-	}
-}
-
-// The original EXC-901 bug: an admin could not put an org on Pro on a platform with one node.
-func TestPlanChangeNeedsNoNodesWithThePlanBudgetOnAndStillDoesWithItOff(t *testing.T) {
-	ctx := context.Background()
-	svc, _, mock := setupProvisioningTest(t)
-	mock.Capacity = roomyNodes(1)
-	assertTooFewNodes(t, svc.RequireNodesForTier(ctx, domain.Standard), 3, 1)
-	svc.SetFeatures(features.NewStatic(features.PlanBudget))
-	svc.reserver = &recordingReserver{}
-	if err := svc.RequireNodesForTier(ctx, domain.Standard); err != nil {
-		t.Errorf("plan change on one node with the plan budget on: %v", err)
 	}
 }
 

@@ -128,9 +128,6 @@ type IdlePauseSchedulerConfig struct {
 	ResumeGrace time.Duration
 	// StuckRetryAfter defaults to DefaultStuckRetryAfter.
 	StuckRetryAfter time.Duration
-	// SelfHeal retries a stuck pause or resume on every plan, not only on the
-	// ones auto-pause covers (EXC-873). Off keeps the old reach.
-	SelfHeal bool
 	// IdleDisabled leaves idle warnings and idle pauses alone, so the sweep
 	// can run for stuck operations with auto-pause off.
 	IdleDisabled bool
@@ -170,7 +167,6 @@ type IdlePauseScheduler struct {
 	logger      *log.Logger
 
 	stuckRetryAfter time.Duration
-	selfHeal        bool
 	idleDisabled    bool
 	escalator       *RetryEscalator
 
@@ -188,7 +184,7 @@ func NewIdlePauseScheduler(c IdlePauseSchedulerConfig) *IdlePauseScheduler {
 		notifier: c.Notifier, audit: c.Audit, leadership: NewLeadership(c.Lock),
 		now: c.Now, interval: c.Interval, resumeGrace: c.ResumeGrace, logger: c.Logger,
 		stuckRetryAfter: c.StuckRetryAfter,
-		selfHeal:        c.SelfHeal, idleDisabled: c.IdleDisabled, escalator: c.Escalator,
+		idleDisabled:    c.IdleDisabled, escalator: c.Escalator,
 	}
 	if s.stuckRetryAfter <= 0 {
 		s.stuckRetryAfter = DefaultStuckRetryAfter
@@ -326,9 +322,6 @@ func isStuckStatus(status string) bool {
 func (s *IdlePauseScheduler) sweepOne(ctx context.Context, inst *domain.DatabaseInstance, row domain.ProjectActivity, seen bool, now time.Time, report *IdlePauseReport) {
 	pauseAfterDays, tiered := s.autoPauseDays(ctx, inst)
 	judgesIdle := tiered && !s.idleDisabled
-	if !judgesIdle && !s.selfHeal {
-		return
-	}
 	if domain.IsNotServable(inst.Status) || inst.NoDatabase {
 		// A teardown owns it, or its restore was never confirmed, or it has
 		// no database to stop. None is a project the sweep may pause.

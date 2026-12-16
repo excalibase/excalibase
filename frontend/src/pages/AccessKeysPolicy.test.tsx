@@ -149,14 +149,6 @@ describe('Access keys page: key policies', () => {
     expect(api.get).not.toHaveBeenCalledWith(POLICIES_MINE);
   });
 
-  test('with the policy features off there is no picker', async () => {
-    mockWorld({ features: { accesskeys: true, iam: true } });
-    renderPage();
-    await screen.findByTestId('access-key-EXCKPLAIN0000001');
-    await screen.findByRole('option', { name: 'storefront' });
-    expect(screen.queryByLabelText('Policy')).not.toBeInTheDocument();
-    expect(api.get).not.toHaveBeenCalledWith(POLICIES_MINE);
-  });
 
   test('while policies load the picker waits, and a failure says so but still allows a plain key', async () => {
     mockWorld({ mine: new Error('down') });

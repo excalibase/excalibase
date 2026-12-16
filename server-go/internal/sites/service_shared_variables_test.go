@@ -31,7 +31,7 @@ func (f *sharedFake) ResolveShared(projectID, name string) (string, error) {
 func newSharedHarness(t *testing.T, shared sites.SharedReader) *serviceHarness {
 	t.Helper()
 	store, publisher, origins := sitestest.NewMemoryStore(), sitestest.NewPublisher(), sitestest.NewOrigins()
-	options := serverOptions(t, features.NewStatic(features.SitesServer), store)
+	options := serverOptions(t, features.NewStatic(), store)
 	options.Shared = shared
 	service, err := sites.NewService(store, publisher, origins, options)
 	if err != nil {

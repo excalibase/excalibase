@@ -155,10 +155,4 @@ describe('PermissionEditor second step', () => {
     expect(await screen.findAllByRole('button', { name: 'Require the second step (MFA)' })).toHaveLength(1);
   });
 
-  test('hidden while authmfa is off', async () => {
-    vi.mocked(api.get).mockResolvedValue({ data: { features: { authmfa: false } } } as never);
-    renderEditor('select');
-    await waitFor(() => expect(api.get).toHaveBeenCalled());
-    expect(screen.queryByRole('button', { name: 'Require the second step (MFA)' })).not.toBeInTheDocument();
-  });
 });

@@ -18,7 +18,7 @@ import (
 func TestLiveMultiDatabaseFlow(t *testing.T) {
 	lab := startFailureLab(t)
 	lab.svc.SetTierStore(replicaFlowTiers{})
-	lab.svc.SetFeatures(features.NewStatic(features.MultiDatabase))
+	lab.svc.SetFeatures(features.NewStatic())
 
 	firstID, firstNamespace := lab.activeProject(t, "multidb")
 	container, err := lab.store.ProjectForDatabase(lab.ctx, firstID)

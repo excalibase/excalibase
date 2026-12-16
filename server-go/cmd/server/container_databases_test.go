@@ -74,19 +74,16 @@ func containerWithTwoDatabases(t *testing.T) bothStores {
 func TestAppsAreGivenTheContainerDatabasesOfThePlatformStore(t *testing.T) {
 	stores := containerWithTwoDatabases(t)
 	ctx := context.Background()
-	cfg := config.AppConfig{DarkFeatures: []features.Feature{features.MultiDatabase}}
+	cfg := config.AppConfig{DarkFeatures: []features.Feature{}}
 	found, err := appDatabasesFor(cfg, stores).Find(ctx, "proj-first1", "orders")
 	if err != nil || found == nil || found.ProjectID != "proj-second1" {
 		t.Errorf("an app of the container was not given its second database: %+v, %v", found, err)
-	}
-	if found, _ := appDatabasesFor(config.AppConfig{}, stores).Find(ctx, "proj-first1", "orders"); found != nil {
-		t.Errorf("flag off: an app was given a second database: %+v", found)
 	}
 }
 
 func TestSingleHostProjectNetworksTakeTheContainerDatabasesOfThePlatformStore(t *testing.T) {
 	stores := containerWithTwoDatabases(t)
-	cfg := config.AppConfig{DarkFeatures: []features.Feature{features.MultiDatabase}}
+	cfg := config.AppConfig{DarkFeatures: []features.Feature{}}
 	databases := singleHostAppOptions(cfg, []byte("probe"), false, stores).ContainerDatabases
 	if databases == nil {
 		t.Fatal("a single host's project networks are not given the container's other databases")
@@ -94,9 +91,5 @@ func TestSingleHostProjectNetworksTakeTheContainerDatabasesOfThePlatformStore(t 
 	others, err := databases.OtherDatabasesOf(context.Background(), "proj-first1")
 	if err != nil || len(others) != 1 || others[0] != "ctr-proj-second1" {
 		t.Errorf("the project network takes %v (%v), want the second database's container", others, err)
-	}
-	off := singleHostAppOptions(config.AppConfig{}, []byte("probe"), false, stores).ContainerDatabases
-	if others, err := off.OtherDatabasesOf(context.Background(), "proj-first1"); err != nil || len(others) != 0 {
-		t.Errorf("flag off: the project network takes %v (%v)", others, err)
 	}
 }

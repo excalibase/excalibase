@@ -15,7 +15,6 @@ import type { SuspendResult } from '../api/adminConsole';
 import { serverErrorMessage } from '../utils/serverError';
 import { refreshAdmin } from '../components/admin/v2/adminRows';
 import { useAuthStore } from '../stores/auth-store';
-import { useFeatureEnabled } from '../hooks/useDeploymentMode';
 import { AdminDeleteAccount, AdminDeleteOutcomeNotice, type AdminDeleteOutcome } from '../components/admin/AdminDeleteAccount';
 
 const BACK = '/admin?tab=users';
@@ -68,7 +67,6 @@ function AccountDetail() {
   const [result, setResult] = useState<SuspendResult | null>(null);
   const mutation = confirming === 'unsuspend' ? unsuspend : suspend;
   const rerun = useRetrySuspension(setResult);
-  const { enabled: canDelete } = useFeatureEnabled('accountdelete');
   const [deleting, setDeleting] = useState(false);
   const client = useQueryClient();
   const [deleted, setDeleted] = useState<AdminDeleteOutcome | null>(null);
@@ -99,7 +97,7 @@ function AccountDetail() {
       setConfirming(null);
     }
   };
-  const actions = isStaff ? null : <AccountAction suspended={suspension.suspended} onOpen={open} onDelete={canDelete ? () => setDeleting(true) : undefined} />;
+  const actions = isStaff ? null : <AccountAction suspended={suspension.suspended} onOpen={open} onDelete={() => setDeleting(true)} />;
   const word = confirming === 'unsuspend' ? 'Unsuspend' : 'Suspend';
 
   return (

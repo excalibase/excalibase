@@ -69,7 +69,7 @@ func bearer(raw string) func(*http.Request) {
 func TestServiceAccountKeyAuthenticates(t *testing.T) {
 	accounts, key := newServiceAccountKeyFixture(t)
 	var got seen
-	chain := ExtractAuthWithServiceAccounts(&sessionLookup{stubLookup: &stubLookup{}}, nil, nil, accounts, on)(record(&got))
+	chain := ExtractAuthWithServiceAccounts(&sessionLookup{stubLookup: &stubLookup{}}, nil, nil, accounts)(record(&got))
 	rec := serveSA(chain, bearer(key.Raw))
 	want := Principal{Kind: PrincipalServiceAccount, ID: "sa-1", OrgID: "org-1"}
 	if rec.Code != http.StatusOK || !got.has || got.principal != want {
@@ -80,27 +80,11 @@ func TestServiceAccountKeyAuthenticates(t *testing.T) {
 	}
 }
 
-func TestServiceAccountKeyWithTheFlagOffIsAnUnknownKey(t *testing.T) {
-	accounts, key := newServiceAccountKeyFixture(t)
-	lookup, _ := newSessionLookup(t)
-	var got seen
-	flagOff := ExtractAuthWithServiceAccounts(lookup, nil, nil, accounts, off)(RequireAuth(record(&got)))
-	plain := ExtractAuthGuarded(lookup, nil)(RequireAuth(record(&seen{})))
-	offRec := serveSA(flagOff, bearer(key.Raw))
-	plainRec := serveSA(plain, bearer(key.Raw))
-	if accounts.lookups != 0 {
-		t.Fatalf("flag off read the service account table %d times", accounts.lookups)
-	}
-	if got.reached || offRec.Code != plainRec.Code || offRec.Body.String() != plainRec.Body.String() {
-		t.Fatalf("flag off answered %d %q, an unknown key answers %d %q", offRec.Code, offRec.Body, plainRec.Code, plainRec.Body)
-	}
-}
-
 func TestServiceAccountBadKeyIsRefusedLikeABadAccessKey(t *testing.T) {
 	accounts, key := newServiceAccountKeyFixture(t)
 	other, _ := GenerateServiceAccountKey()
 	lookup, _ := newSessionLookup(t)
-	chain := ExtractAuthWithServiceAccounts(lookup, nil, nil, accounts, on)(RequireAuth(okHandler()))
+	chain := ExtractAuthWithServiceAccounts(lookup, nil, nil, accounts)(RequireAuth(okHandler()))
 	badAccess, _ := GenerateAccessKey()
 	want := serveSA(ExtractAuthGuarded(lookup, nil)(RequireAuth(okHandler())), bearer(badAccess.Raw))
 	for name, raw := range map[string]string{
@@ -119,7 +103,7 @@ func TestServiceAccountKeyAndAccessKeyShareOneFailureBudget(t *testing.T) {
 	accounts, _ := newServiceAccountKeyFixture(t)
 	lookup, _ := newSessionLookup(t)
 	guard := NewKeyFailureGuard(ratelimit.NewMemory(), 2, time.Minute)
-	chain := ExtractAuthWithServiceAccounts(lookup, guard, nil, accounts, on)(RequireAuth(okHandler()))
+	chain := ExtractAuthWithServiceAccounts(lookup, guard, nil, accounts)(RequireAuth(okHandler()))
 	badSA, _ := GenerateServiceAccountKey()
 	badAccess, _ := GenerateAccessKey()
 	setAddr := func(r *http.Request) { r.RemoteAddr = "203.0.113.9:1234" }
@@ -143,7 +127,7 @@ func TestServiceAccountKeyAndAccessKeyShareOneFailureBudget(t *testing.T) {
 func TestServiceAccountKeyThatVerifiesSpendsNothing(t *testing.T) {
 	accounts, key := newServiceAccountKeyFixture(t)
 	guard := &countingGuard{}
-	chain := ExtractAuthWithServiceAccounts(&sessionLookup{stubLookup: &stubLookup{}}, guard, nil, accounts, on)(record(&seen{}))
+	chain := ExtractAuthWithServiceAccounts(&sessionLookup{stubLookup: &stubLookup{}}, guard, nil, accounts)(record(&seen{}))
 	for i := 0; i < 3; i++ {
 		serveSA(chain, bearer(key.Raw))
 	}
@@ -167,7 +151,7 @@ func TestServiceAccountKeyStandingIsAnsweredLikeAnAccessKeys(t *testing.T) {
 			accounts, key := newServiceAccountKeyFixture(t)
 			tc.spoil(accounts.keys[key.KeyID])
 			guard := &countingGuard{}
-			chain := ExtractAuthWithServiceAccounts(&sessionLookup{stubLookup: &stubLookup{}}, guard, nil, accounts, on)(RequireAuth(okHandler()))
+			chain := ExtractAuthWithServiceAccounts(&sessionLookup{stubLookup: &stubLookup{}}, guard, nil, accounts)(RequireAuth(okHandler()))
 			rec := serveSA(chain, bearer(key.Raw))
 			if rec.Code != tc.code || trimmed(rec) != tc.body || guard.spent != 0 {
 				t.Fatalf("%d %q, %d failures spent; want %d %q and none", rec.Code, trimmed(rec), guard.spent, tc.code, tc.body)
@@ -179,7 +163,7 @@ func TestServiceAccountKeyStandingIsAnsweredLikeAnAccessKeys(t *testing.T) {
 func TestServiceAccountKeyLookupOutageAnswers503(t *testing.T) {
 	accounts, key := newServiceAccountKeyFixture(t)
 	accounts.err = storage.ErrPoolBusy
-	chain := ExtractAuthWithServiceAccounts(&sessionLookup{stubLookup: &stubLookup{}}, &countingGuard{}, nil, accounts, on)(RequireAuth(okHandler()))
+	chain := ExtractAuthWithServiceAccounts(&sessionLookup{stubLookup: &stubLookup{}}, &countingGuard{}, nil, accounts)(RequireAuth(okHandler()))
 	if rec := serveSA(chain, bearer(key.Raw)); rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("outage answered %d", rec.Code)
 	}
@@ -188,13 +172,13 @@ func TestServiceAccountKeyLookupOutageAnswers503(t *testing.T) {
 func TestServiceAccountKeyIsNeverReadAsAnAccessKeyOrALegacyToken(t *testing.T) {
 	accounts, key := newServiceAccountKeyFixture(t)
 	lookup, _ := newSessionLookup(t)
-	serveSA(ExtractAuthWithServiceAccounts(lookup, nil, nil, accounts, on)(record(&seen{})), bearer(key.Raw))
+	serveSA(ExtractAuthWithServiceAccounts(lookup, nil, nil, accounts)(record(&seen{})), bearer(key.Raw))
 	if lookup.accessKeys != 0 {
 		t.Fatal("a service account key was looked up as an access key")
 	}
 	accounts.lookups = 0
 	access, _ := GenerateAccessKey()
-	serveSA(ExtractAuthWithServiceAccounts(lookup, nil, nil, accounts, on)(record(&seen{})), bearer(access.Raw))
+	serveSA(ExtractAuthWithServiceAccounts(lookup, nil, nil, accounts)(record(&seen{})), bearer(access.Raw))
 	if accounts.lookups != 0 {
 		t.Fatal("an access key was looked up as a service account key")
 	}
@@ -226,7 +210,7 @@ func TestMixedCredentialsTheAuthorizationHeaderIsTheOnlyOneRead(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			var got seen
-			chain := ExtractAuthWithServiceAccounts(lookup, nil, nil, accounts, on)(record(&got))
+			chain := ExtractAuthWithServiceAccounts(lookup, nil, nil, accounts)(record(&got))
 			serveSA(chain, tc.mutate)
 			if (got.user != nil) != tc.wantUser || got.has != tc.wantPrinc {
 				t.Fatalf("user %+v principal %+v (has %v); want user %v principal %v", got.user, got.principal, got.has, tc.wantUser, tc.wantPrinc)
@@ -258,7 +242,7 @@ func TestServiceAccountKeyWithoutAnAccountIDIsNoPrincipal(t *testing.T) {
 	accounts, key := newServiceAccountKeyFixture(t)
 	accounts.keys[key.KeyID].ServiceAccountID = ""
 	var got seen
-	serveSA(ExtractAuthWithServiceAccounts(&sessionLookup{stubLookup: &stubLookup{}}, nil, nil, accounts, on)(record(&got)), bearer(key.Raw))
+	serveSA(ExtractAuthWithServiceAccounts(&sessionLookup{stubLookup: &stubLookup{}}, nil, nil, accounts)(record(&got)), bearer(key.Raw))
 	if got.has {
 		t.Fatalf("principal %+v with no account id", got.principal)
 	}
@@ -277,7 +261,7 @@ func TestARefusedServiceAccountKeyIsAuditedLikeAnAccessKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	audit := &failedKeys{}
-	chain := ExtractAuthWithServiceAccounts(&sessionLookup{stubLookup: &stubLookup{}}, nil, audit, accounts, on)(record(&seen{}))
+	chain := ExtractAuthWithServiceAccounts(&sessionLookup{stubLookup: &stubLookup{}}, nil, audit, accounts)(record(&seen{}))
 	serveSA(chain, bearer(key.KeyID+"."+other.Secret))
 	serveSA(chain, bearer(other.Raw))
 	serveSA(chain, bearer(key.Raw))

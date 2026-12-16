@@ -50,7 +50,7 @@ async function stubAdmin(page: Page, analytics: boolean) {
 }
 
 test.describe('admin analytics tabs', () => {
-  test('with the flag on the analytics tabs join the same bar and show real numbers', async ({ page }) => {
+  test('the analytics tabs join the same bar and show real numbers', async ({ page }) => {
     await stubAdmin(page, true);
     await page.goto('/admin');
     await expect(page.getByRole('tab', { name: /Sign-ups\s*·\s*292/ })).toBeVisible();
@@ -80,15 +80,6 @@ test.describe('admin analytics tabs', () => {
     await expect(page.getByText('alpha')).toBeVisible();
     await expect(page.getByRole('note')).toHaveCount(0);
     await page.screenshot({ path: `${SHOTS_DIR}/admin-analytics-storage.png`, fullPage: true });
-  });
-
-  test('with the flag off there are no analytics tabs and nothing is requested', async ({ page }) => {
-    const calls = await stubAdmin(page, false);
-    await page.goto('/admin');
-    await expect(page.getByRole('tab', { name: 'Needs attention' })).toBeVisible();
-    await expect(page.getByRole('tab', { name: 'Capacity' })).toBeVisible();
-    await expect(page.getByRole('tab', { name: /Abuse|Traffic|Storage|Sign-ups/ })).toHaveCount(0);
-    expect(calls).toEqual([]);
   });
 
   test('the tab bar and charts fit a phone without a sideways page scroll', async ({ page }) => {

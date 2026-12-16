@@ -143,11 +143,6 @@ describe('StorageV2', () => {
     expect(screen.getByTestId('s3-panel')).toBeInTheDocument();
   });
 
-  test('no S3 button without the feature', async () => {
-    renderPage({ features: {} });
-    await screen.findByText('cat.png');
-    expect(screen.queryByRole('button', { name: 'S3 access' })).not.toBeInTheDocument();
-  });
 
   test('names are shown as text, never as markup', async () => {
     const hostile = '<img src=x onerror=alert(1)>';

@@ -1,4 +1,4 @@
-# Sourced by boot-smoke.sh and mysql-journey.sh (EXC-675, FEATURE_DBREADROLE):
+# Sourced by boot-smoke.sh and mysql-journey.sh (EXC-675):
 # an Admin is handed a read-only login that reads and changes nothing, and
 # rotating the passwords ends a session the owner held open.
 # Needs from boot-smoke.sh: c ok ko DOCKER PORT T.

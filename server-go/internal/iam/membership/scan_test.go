@@ -70,8 +70,6 @@ var stillOutside = []reader{
 	{"internal/storage", "OrgStore", "FindOrgsByUser", "the store interface declares the read; it answers nothing"},
 	{"internal/storage", "OrgStore", "GetOrgMember", "the store interface declares the read; it answers nothing"},
 	{"internal/storage", "OrgStore", "ListOrgMembers", "the store interface declares the read; it answers nothing"},
-	{"internal/storage/postgres", "CreditNoticeStore.audienceRows", "org_members", "SQL join picking owner and admin mail recipients in bulk; moves with the tables"},
-	{"internal/storage/postgres", "CreditNoticeStore.CanReceive", "org_members", "SQL join deciding one credit-notice recipient; moves with the tables"},
 	{"internal/storage/postgres", "makerRoleSQL", "org_members", "reads the role of a key's maker after a change, inside the change's transaction"},
 	{"internal/storage/postgres", "missingMirrorSQL", "org_members", whyMirror},
 	{"internal/storage/postgres", "remainingMirrorSQL", "org_members", whyMirror},
@@ -80,7 +78,6 @@ var stillOutside = []reader{
 	{"internal/storage/postgres", "userProjectsSQL", "org_members", "SQL join for the admin console's user detail; moves with the tables"},
 	{"internal/storage/postgres", "grantOrgMember", "org_members", "the member_grants kind label for an org membership (EXC-988); names the table, reads no row"},
 	{"internal/storage/postgres", "userCredentialKinds", "org_members", "the undo of a change of address lists the tables it takes, in lock order (EXC-988); the removal itself goes through the grants it recorded"},
-	{"internal/sshtunnel", "PostgresFacts.MemberRole", tokenMemberRole, "reads the key user's grants through membership.Of and hands the role to the SSH authorizer's action check; goes when the authorizer asks the policies"},
 }
 
 func TestOnlyMembershipReadsOrgMembers(t *testing.T) {

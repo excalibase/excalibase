@@ -92,9 +92,9 @@ export function NewProjectForm() {
           </div>
         )}
 
-        {f.selectedOrg && (f.copiesOffered > 1 || f.serverlessOffered || (f.copiesOn && f.singleHost && !f.withoutDatabase)) && (
+        {f.selectedOrg && (f.copiesOffered > 1 || f.serverlessOffered || (f.singleHost && !f.withoutDatabase)) && (
           <div className={CARD}>
-            {f.copiesOn && f.singleHost && <p className={HINT} data-testid="provision-copies-single-host">This installation runs one copy of each database. More copies need several machines.</p>}
+            {f.singleHost && <p className={HINT} data-testid="provision-copies-single-host">This installation runs one copy of each database. More copies need several machines.</p>}
             {f.copiesOffered > 1 && <CopiesSelect max={f.copiesOffered} mysql={f.isMySQL} value={f.copies} onChange={f.setCopies} />}
             {f.serverlessOffered && <ServerlessChoice value={f.serverless} onChange={f.setServerlessChoice} />}
           </div>

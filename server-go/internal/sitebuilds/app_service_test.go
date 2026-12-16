@@ -302,9 +302,9 @@ func TestWithoutBuildArgValues_KeepsNamesOnly(t *testing.T) {
 	}
 }
 
-// AppsWired reports what EnableApps wired, whatever the appgitbuilds flag says now.
+// AppsWired reports what EnableApps wired, .
 func TestAppsWired_ReportsEnableApps(t *testing.T) {
-	bed := newTestBed(false)
+	bed := newTestBed(true)
 	if !bed.service.AppsWired() || !bed.dispatcher.AppsWired() {
 		t.Error("wired app builds report unwired")
 	}

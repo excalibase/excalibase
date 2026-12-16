@@ -7,7 +7,6 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/features"
-	"github.com/excalibase/provisioning-poc/internal/provisioner"
 )
 
 func droppedTheSlot(commands []string) bool {
@@ -17,41 +16,6 @@ func droppedTheSlot(commands []string) bool {
 		}
 	}
 	return false
-}
-
-// With the feature turned off, the reconcile stops every document watcher and
-// drops its slot, so no slot holds WAL for a watcher that will not come back.
-func TestTurningTheFeatureOffRemovesAClustersDocumentWatcher(t *testing.T) {
-	h, inst, _ := clusterDocuments(t, documentDBAnswers{setUp: true})
-	if err := h.svc.RestartReplication(context.Background(), inst); err != nil {
-		t.Fatal(err)
-	}
-	h.svc.SetFeatures(features.NewStatic())
-	report := h.svc.ReconcileDocumentWatchers(context.Background())
-	if report.Removed != 1 || len(report.Failed) != 0 {
-		t.Fatalf("report %+v", report)
-	}
-	if _, running := h.kube.HelmReleases[inst.Namespace+"/"+documentWatcherRelease]; running {
-		t.Fatal("the document watcher still runs with the feature off")
-	}
-	if _, rows := h.kube.HelmReleases[inst.Namespace+"/excalibase-watcher"]; !rows {
-		t.Fatal("the row watcher was removed too")
-	}
-	if !droppedTheSlot(h.kube.ExecCommands) {
-		t.Fatalf("the slot was kept: %v", h.kube.ExecCommands)
-	}
-}
-
-func TestTurningTheFeatureOffRemovesASingleHostDocumentWatcher(t *testing.T) {
-	h, docker := singleHostDocuments(t, documentDBAnswers{setUp: true}, false)
-	inst := singleHostDocumentProject(t, h)
-	report := h.svc.ReconcileDocumentWatchers(context.Background())
-	if report.Removed != 1 || len(report.Failed) != 0 {
-		t.Fatalf("report %+v", report)
-	}
-	if docker.index("remove:"+provisioner.DocumentWatcherContainerName(inst.ProjectID)) < 0 || !droppedTheSlot(dockerCommands(docker)) {
-		t.Fatalf("calls %v", docker.calls)
-	}
 }
 
 // With the feature on, the reconcile leaves every watcher where it is.
@@ -76,19 +40,6 @@ func TestTheReconcileLeavesAProjectWithoutDocumentsAlone(t *testing.T) {
 	report := h.svc.ReconcileDocumentWatchers(context.Background())
 	if report.Removed != 0 || len(h.kube.Calls) != 0 && strings.Contains(strings.Join(h.kube.Calls, ","), "UninstallHelmChart") {
 		t.Fatalf("report %+v calls %v", report, h.kube.Calls)
-	}
-}
-
-// The leader's reconcile pass is what runs the removal.
-func TestTheLeadersReconcilePassRemovesDocumentWatchersWithTheFeatureOff(t *testing.T) {
-	h, inst, _ := clusterDocuments(t, documentDBAnswers{setUp: true})
-	if err := h.svc.RestartReplication(context.Background(), inst); err != nil {
-		t.Fatal(err)
-	}
-	h.svc.SetFeatures(features.NewStatic())
-	h.svc.RunRoleReconcile(context.Background(), reconcileLeader{leads: true})
-	if _, running := h.kube.HelmReleases[inst.Namespace+"/"+documentWatcherRelease]; running {
-		t.Fatal("the leader's pass left the document watcher running")
 	}
 }
 

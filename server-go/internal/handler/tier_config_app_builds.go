@@ -7,7 +7,6 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
-	"github.com/excalibase/provisioning-poc/internal/features"
 )
 
 // appBuildLimitsDTO is one app build's plan limits (EXC-547); each one left out keeps the plan's current value.
@@ -21,13 +20,13 @@ type appBuildLimitsDTO struct {
 	AppBuildMaxPerHour     *int    `json:"appBuildMaxPerHour,omitempty"`
 }
 
-func (h *TierHandler) appBuildsOn(ctx context.Context) bool {
-	return features.Enabled(ctx, h.flags, features.AppGitBuilds)
+func (h *TierHandler) appBuildsOn() bool {
+	return h.appBuilds != nil && h.appBuilds()
 }
 
-// shown drops the app build limits from a plan while appgitbuilds is off.
+// shown drops the app build limits from a plan while app git builds are not offered here.
 func (h *TierHandler) shown(ctx context.Context, dto tierConfigDTO) tierConfigDTO {
-	if !h.appBuildsOn(ctx) {
+	if !h.appBuildsOn() {
 		dto.appBuildLimitsDTO = appBuildLimitsDTO{}
 	}
 	return dto

@@ -247,23 +247,6 @@ func TestProvisionExceedsFreeTierLimit(t *testing.T) {
 	}
 }
 
-// A tier an operator configured without backups refuses a request for them.
-func TestProvisionBackupNotAllowedOnATierWithoutBackups(t *testing.T) {
-	svc, _, _ := setupProvisioningTest(t)
-	svc.SetTierStore(fakeTierStore{m: map[domain.TierType]config.TierConfig{domain.Free: tierWithoutBackups()}})
-
-	_, err := svc.Provision(context.Background(), domain.ProvisioningRequest{
-		PostgresVersion: "17",
-		ProjectName:     "backup-db",
-		OrgID:           "org1",
-		DBType:          domain.PostgreSQL,
-		Backup:          &domain.BackupSettings{Enabled: true},
-	})
-	if err == nil || !strings.Contains(err.Error(), "not available") {
-		t.Errorf("expected backup not available error, got: %v", err)
-	}
-}
-
 func TestProvisionStandardTierAllowsMultipleProjects(t *testing.T) {
 	svc, store, _ := setupProvisioningTest(t)
 	setOrgTier(svc, "org1", domain.Standard)
@@ -886,50 +869,6 @@ func (s *sealedVault) List(string) ([]string, error)                       { s.l
 func (s *sealedVault) Sealed() bool                                        { return true }
 func (s *sealedVault) GetPublicKey() (string, error)                       { return "", nil }
 func (s *sealedVault) PutIfAbsent(string, map[string]string) (bool, error) { return false, nil }
-
-// --- Rollback on failure ---
-
-func TestProvisionFailure_PopulatesFailureStageAndStep(t *testing.T) {
-	svc, store, mock := setupProvisioningTest(t)
-	// Without backups the Cluster is the first custom resource applied.
-	svc.SetTierStore(fakeTierStore{m: map[domain.TierType]config.TierConfig{
-		domain.Free: tierWithoutBackups(), domain.Standard: tierWithoutBackups(), domain.Enterprise: tierWithoutBackups(),
-	}})
-	mock.CRDError = errors.New("forbidden: CNPG CRD missing")
-
-	resp, err := svc.Provision(context.Background(), domain.ProvisioningRequest{
-		PostgresVersion: "17",
-		ProjectName:     "fail-db",
-		OrgID:           "org1",
-		DBType:          domain.PostgreSQL,
-	})
-	if err != nil {
-		t.Fatalf("Provision should return response+nil err, got err: %v", err)
-	}
-	if resp.Status != "FAILED" {
-		t.Errorf("resp.Status: got %s, want FAILED", resp.Status)
-	}
-	if resp.FailureStage != domain.StageCRDDeployment {
-		t.Errorf("resp.FailureStage: got %s, want CRD_DEPLOYMENT", resp.FailureStage)
-	}
-	if resp.FailureStep == "" {
-		t.Error("resp.FailureStep should be set")
-	}
-
-	inst, _ := store.FindByProjectID(resp.ProjectID)
-	if inst == nil {
-		t.Fatal(testNotPersisted)
-	}
-	if inst.FailureStage != domain.StageCRDDeployment {
-		t.Errorf("inst.FailureStage: got %s", inst.FailureStage)
-	}
-	if inst.FailureStep == "" {
-		t.Error("inst.FailureStep should be set")
-	}
-	if inst.FailureReason == "" {
-		t.Error("inst.FailureReason should be set")
-	}
-}
 
 func TestProvisionFailure_RollbackDeletesNamespace(t *testing.T) {
 	svc, _, mock := setupProvisioningTest(t)

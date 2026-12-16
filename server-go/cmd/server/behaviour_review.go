@@ -2,13 +2,12 @@ package main
 
 import (
 	"context"
-	"errors"
 	"log"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/behaviour"
 	"github.com/excalibase/provisioning-poc/internal/config"
-	"github.com/excalibase/provisioning-poc/internal/features"
+
 	"github.com/excalibase/provisioning-poc/internal/handler"
 	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/storage"
@@ -22,17 +21,10 @@ type reviewTables interface {
 	behaviour.Runs
 }
 
-func behaviourReviewOn(cfg config.AppConfig) bool {
-	return features.Enabled(context.Background(), cfg.Features(), features.BehaviourReview)
-}
-
 // behaviourSampler builds the behaviour detector for the metrics loop (EXC-844),
 // or nil while its flag is off or the store keeps no review tables. It reads
 // the meter's history and writes reviews; it can stop or limit nothing.
 func behaviourSampler(cfg config.AppConfig, store any, blind behaviour.BlindAlert) service.LoopSampler {
-	if !behaviourReviewOn(cfg) {
-		return nil
-	}
 	tables, ok := store.(reviewTables)
 	if !ok {
 		log.Printf("behaviour review: the platform store keeps no review tables; off")
@@ -54,7 +46,7 @@ func newAdminBehaviourHandler(cfg config.AppConfig, store any) *handler.AdminBeh
 	staleAfter := behaviourStaleAfter(cfg)
 	runs, _ := store.(handler.RunStates)
 	return handler.NewAdminBehaviourHandler(reviews, cfg.Behaviour.MuteDays).
-		WithDetection(runs, behaviourReviewOn(cfg), staleAfter, time.Now)
+		WithDetection(runs, true, staleAfter, time.Now)
 }
 
 // behaviourBlindAlert is the platform alert detection raises while it cannot
@@ -64,34 +56,6 @@ func behaviourBlindAlert(alerts *service.AlertingService, notifier service.Alert
 		return nil
 	}
 	return service.NewBehaviourBlindAlert(alerts, notifier, time.Now)
-}
-
-// measurementFlagsError refuses a review flag without the meter that feeds it.
-// With the meter off the detector sees no data and raises nothing, so every app
-// would pass without anyone having looked. There is no escape flag.
-func measurementFlagsError(meterOn, reviewOn bool) error {
-	if reviewOn && !meterOn {
-		return errors.New("FEATURE_BEHAVIOURREVIEW needs FEATURE_NETMETER: with the meter off the detector sees nothing and every app would pass unchecked")
-	}
-	return nil
-}
-
-// measurementBuiltError refuses to start when a flag is on and what it names
-// was not built: the flag would read as on while nothing is measured.
-func measurementBuiltError(meterOn, reviewOn, meterBuilt, detectorBuilt, tablesKept bool) error {
-	if !meterOn && !reviewOn {
-		return nil
-	}
-	if !tablesKept {
-		return errors.New("FEATURE_NETMETER or FEATURE_BEHAVIOURREVIEW is on but the platform store keeps no metrics tables")
-	}
-	if meterOn && !meterBuilt {
-		return errors.New("FEATURE_NETMETER is on but the meter could not be built (see the net meter log line above)")
-	}
-	if reviewOn && !detectorBuilt {
-		return errors.New("FEATURE_BEHAVIOURREVIEW is on but the detector could not be built (see the behaviour review log line above)")
-	}
-	return nil
 }
 
 const (
@@ -110,7 +74,7 @@ func startBehaviourWatchdog(cfg config.AppConfig, store any, blind behaviour.Bli
 	}
 	runs, hasRuns := store.(behaviour.RunStates)
 	locked, hasLock := store.(storage.PlatformStore)
-	if !behaviourReviewOn(cfg) || blind == nil || !hasRuns || !hasLock {
+	if blind == nil || !hasRuns || !hasLock {
 		return idle
 	}
 	return runBehaviourWatchdog(cfg, runs, blind, service.NewLeadership(leaderLock(locked, behaviourWatchdogLockID)), behaviourWatchdogInterval)

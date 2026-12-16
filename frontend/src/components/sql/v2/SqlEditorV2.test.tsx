@@ -43,7 +43,7 @@ function renderPage({ role = 'developer', roleFails = false, tables, databaseTyp
   );
 }
 
-const run = () => screen.getByRole('button', { name: /^Run/ });
+const run = () => screen.getByRole('button', { name: /^Run\s*Ctrl/ });
 
 describe('SqlEditorV2', () => {
   beforeEach(() => {
@@ -339,20 +339,14 @@ describe('SqlEditorV2 backfills', () => {
     useAuthStore.getState().setAuth({ id: 'u1', username: 'a', email: 'a@x.test', role: 'user' });
   });
 
-  test('the panel is there for a Developer when the feature is on', async () => {
-    renderPage({ features: { backfill: true } });
+  test('the panel is there for a Developer', async () => {
+    renderPage({});
     expect(await screen.findByTestId('backfill-panel')).toBeInTheDocument();
   });
 
-  test('the panel is absent while the feature is off, once the page has loaded', async () => {
-    renderPage({ features: { backfill: false } });
-    await waitFor(() => expect(run()).toBeEnabled());
-    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/config'));
-    expect(screen.queryByTestId('backfill-panel')).not.toBeInTheDocument();
-  });
 
   test('a Viewer never sees it', async () => {
-    renderPage({ role: 'viewer', features: { backfill: true } });
+    renderPage({ role: 'viewer' });
     expect(await screen.findByTestId('sql-readonly')).toBeInTheDocument();
     expect(screen.queryByTestId('backfill-panel')).not.toBeInTheDocument();
   });
@@ -389,10 +383,4 @@ describe('SqlEditorV2 backfill offer', () => {
     expect(api.post).toHaveBeenCalledTimes(1);
   });
 
-  test('with the feature off there is no action, only the warning', async () => {
-    const panel = await runUpdate({ backfill: false });
-    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/config'));
-    expect(panel).toHaveTextContent('Run it as a batched backfill.');
-    expect(screen.queryByRole('button', { name: 'Run as batched backfill' })).not.toBeInTheDocument();
-  });
 });

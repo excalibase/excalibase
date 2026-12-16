@@ -11,7 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
-	"github.com/excalibase/provisioning-poc/internal/features"
+
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 )
 
@@ -72,9 +72,7 @@ func (s *AppDeployService) SwitchBackApp(ctx context.Context, projectID, appID, 
 }
 
 func (s *AppDeployService) switchBackOnce(ctx context.Context, projectID, appID, targetID string, expectedVersion int, origin apphost.DeployOrigin) (SwitchBackResult, error) {
-	if !features.Enabled(ctx, s.flags, features.AppBlueGreen) {
-		return SwitchBackResult{}, ErrSwitchBackOff
-	}
+
 	if err := s.checkStart(ctx, projectID); err != nil {
 		return SwitchBackResult{}, err
 	}

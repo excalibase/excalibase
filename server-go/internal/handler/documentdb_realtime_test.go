@@ -30,7 +30,7 @@ func documentRealtimeRouter(t *testing.T, walLevel string, inst *domain.Database
 		return "", nil
 	}
 	svc := service.NewProvisioningService(store, provisioner.NewFactory(), mock)
-	svc.SetFeatures(features.NewStatic(features.DocumentDBRealtime))
+	svc.SetFeatures(features.NewStatic())
 	if err := store.Create(inst); err != nil {
 		t.Fatal(err)
 	}

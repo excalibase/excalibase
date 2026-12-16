@@ -41,12 +41,6 @@ describe('project list', () => {
     expect(within(links).getByRole('link', { name: 'shop' })).toHaveAttribute('href', '/projects/prj-1');
   });
 
-  test('flag off, no container list and no call for one', async () => {
-    mountWith({ projects: PROJECTS, containers: [SHOP], features: { projectcontainers: false } }, <ProjectsPage />);
-    expect(await screen.findByText('1–2 of 2')).toBeInTheDocument();
-    expect(screen.queryByTestId('container-links')).not.toBeInTheDocument();
-    expect(asked('/projects')).toBe(false);
-  });
 });
 
 describe('studio_v2 breadcrumb and switcher', () => {
@@ -71,14 +65,6 @@ describe('studio_v2 breadcrumb and switcher', () => {
     expect(entry).toBeInTheDocument();
   });
 
-  test('flag off changes nothing: no link, no container entry, no call', async () => {
-    onDatabasePage(<ProjectCrumb />, { projectcontainers: false });
-    await userEvent.click(await screen.findByRole('button', { name: /^Project:/ }));
-    expect(await screen.findByRole('option', { name: 'main' })).toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: 'shop' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('option', { name: /Project container/ })).not.toBeInTheDocument();
-    expect(asked('/projects')).toBe(false);
-  });
 });
 
 describe('legacy breadcrumb and switcher', () => {
@@ -94,12 +80,4 @@ describe('legacy breadcrumb and switcher', () => {
     expect(await screen.findByRole('button', { name: /Project container: shop/ })).toBeInTheDocument();
   });
 
-  test('flag off changes nothing', async () => {
-    onDatabasePage(<ProjectHeader />, { projectcontainers: false, studio_v2: false });
-    await userEvent.click(await screen.findByTestId('project-switcher'));
-    await screen.findByText('db-2');
-    expect(screen.queryByRole('link', { name: 'shop' })).not.toBeInTheDocument();
-    expect(screen.queryByText(/Project container/)).not.toBeInTheDocument();
-    expect(asked('/projects')).toBe(false);
-  });
 });

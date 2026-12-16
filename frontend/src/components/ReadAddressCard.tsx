@@ -1,7 +1,6 @@
 import { BookOpen, Loader2 } from 'lucide-react';
 import { useReadAddress, useSetReadAddress, type ReadAddress } from '../api/readAddress';
 import { refusalMessage } from '../api/clusterSettings';
-import { useFeatureEnabled } from '../hooks/useDeploymentMode';
 import { useHostsApps } from '../hooks/useHostsApps';
 import { Button } from './Button';
 import { AppsConnectionNote } from './AppsConnectionNote';
@@ -22,7 +21,6 @@ const NOT_ACCESS_CONTROL =
 
 const ONE_COPY = 'This database runs one copy, so there is no replica to read from.';
 
-const NO_REPLICA = `${ONE_COPY} A plan with more than one copy gets a read address.`;
 
 const ADD_COPIES = ' An Admin can add replicas on the Settings tab, under Size, plan and Postgres settings, by changing copies.';
 
@@ -33,9 +31,7 @@ const SINGLE_HOST =
 // ReadAddressCard shows the database's read-only address to its replicas and
 // opens or closes its public port (EXC-666). Hidden while the flag is off.
 export function ReadAddressCard({ projectId, status }: ReadAddressCardProps) {
-  const feature = useFeatureEnabled('dbreadaddress');
-  const readAddress = useReadAddress(projectId, feature.enabled);
-  if (!feature.enabled) return null;
+  const readAddress = useReadAddress(projectId, true);
 
   return (
     <div
@@ -68,7 +64,6 @@ function ReadAddressBody({
   readonly view: ReadAddress;
 }) {
   const hostsApps = useHostsApps(projectId);
-  const choosingCopies = useFeatureEnabled('dbha').enabled;
   if (view.reason === 'single-host' || view.singleHost) {
     return (
       <p className="text-xs text-text-secondary" data-testid="read-address-none">
@@ -79,8 +74,8 @@ function ReadAddressBody({
   if (view.reason === 'one-copy' && !view.enabled) {
     return (
       <p className="text-xs text-text-secondary" data-testid="read-address-none">
-        {choosingCopies ? ONE_COPY : NO_REPLICA}
-        {choosingCopies && view.engine !== 'mysql' && <span data-testid="read-address-add-copies">{ADD_COPIES}</span>}
+        {ONE_COPY}
+        {view.engine !== 'mysql' && <span data-testid="read-address-add-copies">{ADD_COPIES}</span>}
       </p>
     );
   }

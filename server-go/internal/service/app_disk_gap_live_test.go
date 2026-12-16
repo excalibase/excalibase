@@ -21,7 +21,6 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/config"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/testutil/fakestore"
 	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
@@ -68,14 +67,6 @@ func measureDiskGaps(t *testing.T, lab *appLiveLab, class string, rwop, prepared
 	free, _ := config.GetTierConfig("FREE")
 	svc.SetDiskLimits(NewAppDiskLimits(NewOrgPlanTiers(lab.instances, orgs), fixedTierConfigs{"FREE": free}))
 	svc.SetDiskJobs(k8s.DiskJobOptions{Image: tplLiveDiskTools, RuntimeClass: lab.runtimeClass, Timeout: 5 * time.Minute})
-	enabled := []features.Feature{}
-	if prepared {
-		enabled = append(enabled, features.AppDiskPreparedSwitch)
-	}
-	if rwop {
-		enabled = append(enabled, features.AppDiskRWOP)
-	}
-	svc.SetFeatureFlags(features.NewStatic(enabled...))
 
 	first := lab.deploy(t, svc, app)
 	lab.expectOutcome(t, deploys, first.ID, apphost.DeployStatusSucceeded, apphost.StatusRunning)

@@ -1,6 +1,5 @@
 import { useState, type ReactNode } from 'react';
 import { DeleteDatabaseModal } from './DeleteDatabaseModal';
-import { useFeatureEnabled } from '../../hooks/useDeploymentMode';
 import { useDeprovisionDatabase } from '../../hooks/useProvisioning';
 import { projectOperationMessage } from '../../hooks/projectFollow';
 import type { DatabaseInstance } from '../../types';
@@ -8,11 +7,9 @@ import type { DatabaseInstance } from '../../types';
 const deleteMessage = (projectId: string): string =>
   `This stops "${projectId}" now and permanently deletes it after 7 days. An org owner can cancel until then.`;
 
-// The delete a page offers for a database (EXC-946). With more than one database per project off, it is the
-// confirm box it always was. With it on, it is DeleteDatabaseModal: it reads the project, names the database and
+// The delete a page offers for a database (EXC-946): DeleteDatabaseModal. It reads the project, names the database and
 // what stays, and says to the server whether it told the user this is the project's last database.
 export function useDatabaseDeletion(onDeleted?: () => void) {
-  const { enabled } = useFeatureEnabled('multidatabase');
   const deprovision = useDeprovisionDatabase();
   const [pending, setPending] = useState<string | null>(null);
 
@@ -27,21 +24,11 @@ export function useDatabaseDeletion(onDeleted?: () => void) {
     }
   };
 
-  const requestDelete = async (projectId: string) => {
-    if (enabled) {
-      setPending(projectId);
-      return;
-    }
-    if (
-      confirm(
-        `Delete ${projectId}? It is stopped now and permanently deleted after 7 days; an org owner can cancel until then.`,
-      )
-    ) {
-      await run({ projectId });
-    }
+  const requestDelete = (projectId: string) => {
+    setPending(projectId);
   };
 
-  const modal: ReactNode = enabled && (
+  const modal: ReactNode = (
     <DeleteDatabaseModal
       open={pending !== null}
       project={{ projectId: pending ?? '' } as DatabaseInstance}

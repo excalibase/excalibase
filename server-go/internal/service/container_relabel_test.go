@@ -5,7 +5,6 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 )
 
@@ -23,7 +22,7 @@ func legacyNamespace(t *testing.T, svc *ProvisioningService, mock *k8s.MockClien
 }
 
 func TestAddedDatabaseLabelsTheProjectsOwnNamespaceSoItsAppsAreAdmitted(t *testing.T) {
-	svc, _, mock, container := containerService(t, features.MultiDatabase)
+	svc, _, mock, container := containerService(t)
 	namespace := legacyNamespace(t, svc, mock, container)
 
 	addToContainer(t, svc, container)
@@ -35,7 +34,7 @@ func TestAddedDatabaseLabelsTheProjectsOwnNamespaceSoItsAppsAreAdmitted(t *testi
 }
 
 func TestAddIsRefusedWhenTheProjectsNamespaceBelongsToAnotherContainer(t *testing.T) {
-	svc, store, mock, container := containerService(t, features.MultiDatabase)
+	svc, store, mock, container := containerService(t)
 	namespace := legacyNamespace(t, svc, mock, container)
 	mock.NamespaceLabels[namespace][k8s.ContainerLabelKey] = "prj-bbbbbbbbbbbb"
 
@@ -53,7 +52,7 @@ func TestAddIsRefusedWhenTheProjectsNamespaceBelongsToAnotherContainer(t *testin
 }
 
 func TestAddWithoutAProjectNamespaceLabelsNothing(t *testing.T) {
-	svc, _, mock, container := containerService(t, features.MultiDatabase)
+	svc, _, mock, container := containerService(t)
 
 	addToContainer(t, svc, container)
 

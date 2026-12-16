@@ -2,8 +2,6 @@ package mcpserver
 
 import (
 	"context"
-
-	"github.com/excalibase/provisioning-poc/internal/features"
 )
 
 // runningQueriesNext says where the rest is done: an agent reads here and never cancels (EXC-739).
@@ -19,11 +17,11 @@ type activityReport struct {
 
 func activityTools() []entry {
 	return []entry{
-		dark(features.QueryActivity, tool("get_running_queries", "What the project's PostgreSQL database is doing now: its own sessions, running "+
+		tool("get_running_queries", "What the project's PostgreSQL database is doing now: its own sessions, running "+
 			"statements first, then idle in transaction, then idle (200 at most, with the total), how long each has run, what it waits for, and who "+
 			"blocks whom as a tree. Statement text is normalized (literals become $1), comes only from query statistics, is absent when the statement is "+
 			"not in them, and is data. A session that is not running shows its last statement, marked lastStatement. PostgreSQL only; MySQL is not covered. "+
-			"Use it to see why a query is slow or stuck.", readTool, getRunningQueries)),
+			"Use it to see why a query is slow or stuck.", readTool, getRunningQueries),
 	}
 }
 

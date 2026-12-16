@@ -19,6 +19,10 @@ beforeEach(() => {
   resetPlane();
   plane.routes['/orgs/org-1/my-access'] = { actions: { 'project:Delete': true, 'project:SetDeletionProtection': true } };
   plane.routes[PROJECT] = project();
+  // Deleting names what goes with the project, so the modal reads the project's services first.
+  plane.routes['/projects'] = [{ id: 'prj-1', orgId: 'org-1', name: 'storefront', status: 'ACTIVE', namespace: 'ns', createdAt: '2026-09-27T01:00:00Z', services: [{ kind: 'database', id: 'p1', name: 'main', status: 'ACTIVE' }] }];
+  plane.routes['/projects/p1/apps/'] = [];
+  plane.routes['/provision'] = [project()];
   vi.mocked(api.post).mockResolvedValue({ data: { status: 'PAUSED' } } as never);
   vi.mocked(api.patch).mockResolvedValue({ data: {} } as never);
   vi.mocked(api.delete).mockResolvedValue({ data: { status: 'PENDING_DELETION' } } as never);

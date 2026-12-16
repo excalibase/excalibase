@@ -58,7 +58,7 @@ function SettingsBody({ project }: { readonly project: DatabaseInstance }) {
   const navigate = useNavigate();
   const [showDelete, setShowDelete] = useState(false);
   const deprovision = useDeprovisionDatabase();
-  const { majorupgrade, maintenanceupdates } = useFeatures();
+  const { maintenanceupdates } = useFeatures();
   const noDatabase = project.noDatabase === true;
   const mysql = isMySQLProject(project);
   const postgres = !noDatabase && !mysql;
@@ -94,7 +94,7 @@ function SettingsBody({ project }: { readonly project: DatabaseInstance }) {
             <BackupConfigCard project={project} />
             <MinorUpgradeCard project={project} />
             {maintenanceupdates && postgres && hasMaintenanceWindow(project) && <MaintenanceCard project={project} />}
-            {majorupgrade && <MajorUpgradeCard project={project} />}
+            <MajorUpgradeCard project={project} />
             {postgres && <ClusterSettingsCard project={project} />}
             <LifecycleCard project={project} />
           </>

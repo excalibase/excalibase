@@ -24,6 +24,8 @@ function serve(features: Record<string, boolean>) {
     if (path === '/config') return { data: { deploymentMode: 'selfhosted', features } };
     if (path === SETTINGS_PATH) return { data: settings };
     if (path === PROVIDERS_PATH) return { data: { providers: [] } };
+    if (path === '/projects/proj-1/auth-providers') return { data: { providers: [] } };
+    if (path === '/projects/proj-1/auth-hooks') return { data: { secretSet: false, canChange: true, hooks: [] } };
     return { data: [] };
   });
 }
@@ -46,26 +48,17 @@ beforeEach(() => {
 });
 
 describe('sign-in by emailed link or code', () => {
-  test('stays hidden while the authotp feature is off, even with authoauth on', async () => {
-    serve({ authoauth: true, authotp: false });
-    renderPage();
-    await screen.findByTestId('redirect-urls-card');
-    expect(screen.queryByTestId('email-sign-in-card')).not.toBeInTheDocument();
-  });
-
-  test('shows its switch and the redirect URLs, not the providers, with authotp alone', async () => {
-    serve({ authoauth: false, authotp: true });
+  test('shows its switch and the redirect URLs', async () => {
+    serve({});
     renderPage();
     const card = await screen.findByTestId('email-sign-in-card');
     expect(within(card).getByLabelText(/email links and codes/i)).not.toBeChecked();
     expect(screen.getByTestId('redirect-urls-card')).toBeInTheDocument();
-    expect(screen.queryByTestId('auth-providers')).not.toBeInTheDocument();
-    expect(api.get).not.toHaveBeenCalledWith(PROVIDERS_PATH);
   });
 
   test('turns on with the site settings and leaves the redirect list to the server', async () => {
     const u = userEvent.setup();
-    serve({ authotp: true });
+    serve({});
     vi.mocked(api.put).mockImplementation(async (_path: string, body: unknown) => ({ data: { ...settings, ...(body as object) } }));
     renderPage();
     const card = await screen.findByTestId('email-sign-in-card');
@@ -77,7 +70,7 @@ describe('sign-in by emailed link or code', () => {
 
   test("shows the server's refusal", async () => {
     const u = userEvent.setup();
-    serve({ authotp: true });
+    serve({});
     vi.mocked(api.put).mockRejectedValue({ response: { status: 403, data: { error: 'insufficient project role' } } });
     renderPage();
     const card = await screen.findByTestId('email-sign-in-card');

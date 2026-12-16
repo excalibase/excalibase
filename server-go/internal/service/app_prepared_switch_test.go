@@ -10,33 +10,17 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 )
 
 func deployWithFlag(t *testing.T, app *apphost.App, on bool) (*fakeDeployStore, *k8s.MockClient, *apphost.Deploy) {
 	t.Helper()
 	svc, deploys, kube := newDiskDeployService(t, app, 20)
-	if on {
-		svc.SetFeatureFlags(features.NewStatic(features.AppDiskPreparedSwitch))
-	}
 	deploy, err := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev-1")
 	if err != nil {
 		t.Fatal(err)
 	}
 	return deploys, kube, deploy
-}
-
-func TestPreparedSwitch_FlagOffPreparesNothing(t *testing.T) {
-	_, kube, _ := deployWithFlag(t, sampleDiskApp(), false)
-	if callIndex(kube.Calls, "PrepareAppSwitch:") >= 0 {
-		t.Errorf("the flag is off: %v", kube.Calls)
-	}
-	for _, workload := range kube.AppWorkloads {
-		if workload.PreparedSwitch {
-			t.Error("the flag is off, the workload must not ask for a prepared switch")
-		}
-	}
 }
 
 func TestPreparedSwitch_ADiskAppIsPreparedBeforeItsWorkloadIsApplied(t *testing.T) {
@@ -62,7 +46,6 @@ func TestPreparedSwitch_AnAppWithoutADiskIsNotPrepared(t *testing.T) {
 func TestPreparedSwitch_AnImageThatCannotBePulledStopsTheDeployBeforeAnythingChanges(t *testing.T) {
 	app := sampleDiskApp()
 	svc, deploys, kube := newDiskDeployService(t, app, 20)
-	svc.SetFeatureFlags(features.NewStatic(features.AppDiskPreparedSwitch))
 	kube.PrepareSwitchErr = fmt.Errorf("%w: pull access denied", k8s.ErrPrepareSwitch)
 	deploy, err := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev-1")
 	if err != nil {
@@ -84,7 +67,6 @@ func TestPreparedSwitch_AnImageThatCannotBePulledStopsTheDeployBeforeAnythingCha
 func TestPreparedSwitch_TheWaitForThePullIsNotInTheRequest(t *testing.T) {
 	app := sampleDiskApp()
 	svc, deploys, kube := newDiskDeployService(t, app, 20)
-	svc.SetFeatureFlags(features.NewStatic(features.AppDiskPreparedSwitch))
 	var watch func()
 	svc.async = func(f func()) { watch = f }
 	deploy, err := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev-1")
@@ -105,7 +87,6 @@ func TestPreparedSwitch_APreDeployCommandStillPreparesBeforeTheSwitch(t *testing
 	app := sampleDiskApp()
 	app.PreDeployCommand = []string{"migrate"}
 	svc, _, kube := newDiskDeployService(t, app, 20)
-	svc.SetFeatureFlags(features.NewStatic(features.AppDiskPreparedSwitch))
 	if _, err := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev-1"); err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +103,6 @@ func TestPreparedSwitch_TheLeaseIsFreeWhileTheSpareWaits(t *testing.T) {
 			app := sampleDiskApp()
 			app.PreDeployCommand = command
 			svc, _, kube := newDiskDeployService(t, app, 20)
-			svc.SetFeatureFlags(features.NewStatic(features.AppDiskPreparedSwitch))
 			var held error
 			kube.OnPrepare = func() {
 				release, err := svc.holdApp(context.Background(), app.ProjectID, app.ID, OperationDeploy)
@@ -151,7 +131,6 @@ func TestPreparedSwitch_TheReportSaysPrepareWhileTheSpareWaits(t *testing.T) {
 			app := sampleDiskApp()
 			app.PreDeployCommand = command
 			svc, deploys, kube := newDiskDeployService(t, app, 20)
-			svc.SetFeatureFlags(features.NewStatic(features.AppDiskPreparedSwitch))
 			stageWhileWaiting := ""
 			kube.OnPrepare = func() {
 				if report := deploys.getByID(latestDeployID(t, deploys, app)).Spec.Report; report != nil {
@@ -182,7 +161,6 @@ func TestPreparedSwitch_TheReportLeavesPrepareBeforeTheWorkloadIsApplied(t *test
 			app := sampleDiskApp()
 			app.PreDeployCommand = tc.command
 			svc, deploys, kube := newDiskDeployService(t, app, 20)
-			svc.SetFeatureFlags(features.NewStatic(features.AppDiskPreparedSwitch))
 			stageAtApply := ""
 			kube.ApplyAppWorkloadFunc = func(context.Context, string, *k8s.AppWorkload) error {
 				if report := deploys.getByID(latestDeployID(t, deploys, app)).Spec.Report; report != nil {
@@ -261,15 +239,6 @@ func TestPreparedSwitch_TheFlagAlsoSpeedsUpTheDiskAppsProbes(t *testing.T) {
 	}
 }
 
-func TestPreparedSwitch_FlagOffKeepsTheStockProbes(t *testing.T) {
-	_, kube, _ := deployWithFlag(t, sampleDiskApp(), false)
-	for _, workload := range kube.AppWorkloads {
-		if workload.Deployment.Spec.Template.Spec.Containers[0].StartupProbe != nil {
-			t.Error("the flag is off")
-		}
-	}
-}
-
 func failedPreparedDiskDeploy(t *testing.T) (*fakeDeployStore, *k8s.MockClient, *apphost.Deploy) {
 	t.Helper()
 	return failedDiskDeploy(t, true)
@@ -283,9 +252,6 @@ func failedDiskDeploy(t *testing.T, flagOn bool) (*fakeDeployStore, *k8s.MockCli
 	app.Disk = &apphost.AppDisk{MountPath: "/data", Size: "1Gi"}
 	svc, deploys, kube := newDeployTestService(t, app)
 	svc.SetDiskLimits(fixedDiskLimit{maxBytes: 3 << 30})
-	if flagOn {
-		svc.SetFeatureFlags(features.NewStatic(features.AppDiskPreparedSwitch))
-	}
 	seedServingDeploy(t, deploys, app, "ghcr.io/acme/storefront:1.4.1")
 	kube.AppRolloutErr[rolloutKey(app, testDeployNamespace)] = fmt.Errorf("%w: boom", k8s.ErrAppRollout)
 	kube.AppAvailable[rolloutKey(app, testDeployNamespace)] = 1
@@ -312,13 +278,6 @@ func TestPreparedSwitch_TheRestoredCopyIsProbedAsFastAsTheDeployWas(t *testing.T
 	_, kube, _ := failedPreparedDiskDeploy(t)
 	if kube.RollBacks[0].Deployment.Spec.Template.Spec.Containers[0].StartupProbe == nil {
 		t.Error("putting the old copy back is a switch like any other: it needs the fast probes too")
-	}
-}
-
-func TestPreparedSwitch_FlagOffRestoresWithTheStockProbes(t *testing.T) {
-	_, kube, _ := failedDiskDeploy(t, false)
-	if kube.RollBacks[0].Deployment.Spec.Template.Spec.Containers[0].StartupProbe != nil {
-		t.Error("the flag is off: the restore keeps the stock probes")
 	}
 }
 

@@ -5,7 +5,6 @@ import { useCreateSite } from '../api/sites';
 import { primaryButton, secondaryButton } from '../components/containers/ContainerBits';
 import { SitesGate, SitesHeader } from '../components/sites/SiteBits';
 import { siteNameProblem } from '../components/sites/siteName';
-import { useFeatureEnabled } from '../hooks/useDeploymentMode';
 import { useProjectRole } from '../hooks/useProjectRole';
 
 function KindChoice({
@@ -46,9 +45,8 @@ function CreateSiteForm({ projectId }: { readonly projectId: string }) {
   const create = useCreateSite(projectId);
   const [name, setName] = useState('');
   const [spaFallback, setSpaFallback] = useState(true);
-  const { enabled: serverSitesOn } = useFeatureEnabled('sitesserver');
   const [kind, setKind] = useState<'static' | 'server'>('static');
-  const server = serverSitesOn && kind === 'server';
+  const server = kind === 'server';
   const problem = name === '' ? null : siteNameProblem(name);
 
   const submit = (event: React.FormEvent) => {
@@ -86,7 +84,7 @@ function CreateSiteForm({ projectId }: { readonly projectId: string }) {
           </p>
         )}
       </div>
-      {serverSitesOn && <KindChoice kind={kind} onChange={setKind} />}
+      {<KindChoice kind={kind} onChange={setKind} />}
       {!server && (
         <label className="flex items-start gap-3 text-sm text-text-primary">
           <input

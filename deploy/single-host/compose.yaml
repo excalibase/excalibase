@@ -64,7 +64,6 @@ services:
       OBJECTSTORE_ROOT_SECRET: ${OBJECTSTORE_ROOT_SECRET:?run ./init.sh first}
       OBJECTSTORE_BACKUPS_SECRET: ${OBJECTSTORE_BACKUPS_SECRET:?run ./init.sh first}
       OBJECTSTORE_FILES_SECRET: ${OBJECTSTORE_FILES_SECRET:?run ./init.sh first}
-      FEATURE_AUTHHOOKS: ${FEATURE_AUTHHOOKS:-false}
       AUTH_HOOKS_DENY_CIDRS: ${AUTH_HOOKS_DENY_CIDRS:-}
       LOG_FORWARDER_TOKEN: ${LOG_FORWARDER_TOKEN:-}
       # Stored logs in object storage (EXC-905): the profile and its values, which must be the logs' own.
@@ -342,7 +341,7 @@ services:
       # PORT serves the other services and ignores X-Forwarded-For.
       # PUBLIC_PORT is for the edge and Studio's nginx alone: only the edge
       # network reaches it by a trusted address, and tenant containers never join it.
-      # With FEATURE_FUNCTIONRUNTIMEDOCKER on, provisioning also joins each function
+      # With function runtimes on (DENO_RUNTIME_IMAGE and DENO_RUNTIME_SECRET), provisioning also joins each function
       # runtime's network, so tenant function code can reach this port there; forwarded
       # addresses from that network are not trusted, so it gains no edge-level access.
       PORT: "24005"
@@ -368,7 +367,7 @@ services:
       # NATS on the bus network. Must match the proxy's PROXY_CDC_* above.
       WATCHER_IMAGE: *watcher_image
       # A DocumentDB project's document watcher (EXC-929), started only with
-      # FEATURE_DOCUMENTDB_REALTIME and only on a project set up for it.
+      # and only on a project set up for it.
       DOCUMENTDB_WATCHER_IMAGE: *document_watcher_image
       WATCHER_NATS_URL: nats://nats:4222
       DOCKER_CDC_NETWORK: excalibase-cdc
@@ -385,48 +384,13 @@ services:
       # Request charts (EXC-656): graphql and auth count per project, read once a minute
       # over the metrics network only (EXC-673).
       REQUEST_METRICS_TARGETS: graphql-metrics:9464,auth-metrics:9465
-      # MySQL binlogs shipped every minute between backups (EXC-587).
-      FEATURE_MYSQLPITR: ${FEATURE_MYSQLPITR:-false}
-      FEATURE_BACKFILL: ${FEATURE_BACKFILL:-false}
-      # Why a query is slow (EXC-739): running sessions, lock waits, a plan, cancel. Postgres only.
-      FEATURE_QUERYACTIVITY: ${FEATURE_QUERYACTIVITY:-false}
-      # End-user Google and GitHub sign-in for customers' apps (EXC-662).
-      FEATURE_AUTHOAUTH: ${FEATURE_AUTHOAUTH:-false}
-      # End-user sign-in by emailed link or code (EXC-662); no new grant.
-      FEATURE_AUTHOTP: ${FEATURE_AUTHOTP:-false}
-      # End-user account self-service: metadata, email change, sign-out scopes (EXC-662).
-      FEATURE_AUTHUSER: ${FEATURE_AUTHUSER:-false}
-      # End-user guest accounts and the stable token subject (EXC-662).
-      FEATURE_AUTHGUEST: ${FEATURE_AUTHGUEST:-false}
-      # End-user TOTP MFA, recovery codes and the aal claim (EXC-662).
-      FEATURE_AUTHMFA: ${FEATURE_AUTHMFA:-false}
-      # A preview per branch or pull request of a git-connected site (EXC-660); needs site git builds.
-      FEATURE_SITEPREVIEWS: ${FEATURE_SITEPREVIEWS:-false}
-      # A preview per pull request of a git-connected app (EXC-660); needs FEATURE_APPGITBUILDS and an apps domain. Each preview runs on a
-      # network of its own, apart from the project's database and apps.
-      FEATURE_APPPREVIEWS: ${FEATURE_APPPREVIEWS:-false}
       # Studio's cloud-console layout (EXC-762).
       FEATURE_STUDIO_V2: ${FEATURE_STUDIO_V2:-false}
-      # MCP invoke_function, off until chosen. Not a safeguard: deployed function code can already read the project's function secrets; this only removes one way of running it (EXC-684).
-      FEATURE_FUNCTIONINVOKE: ${FEATURE_FUNCTIONINVOKE:-false}
-      # Failed purges, pauses and resumes retry themselves and alert the admins when they keep failing (EXC-873); off until chosen.
-      FEATURE_SELFHEAL: ${FEATURE_SELFHEAL:-false}
-      FEATURE_NETMETER: ${FEATURE_NETMETER:-false}
-      FEATURE_BEHAVIOURREVIEW: ${FEATURE_BEHAVIOURREVIEW:-false}
       # Keys the triage agent's owner reference; required while the flag above is on (EXC-756).
       TRIAGE_OWNER_REF_KEY: ${TRIAGE_OWNER_REF_KEY:-}
       # The same ACCESS_TOKEN_TTL_SECONDS feeds auth's ACCESS_TTL, so the two cannot drift: it is how long a
       # retired signing key stays published (EXC-17).
       SIGNING_KEY_ACCESS_TTL_SECONDS: ${ACCESS_TOKEN_TTL_SECONDS:-3600}
-      # Analytics tabs in the admin console (EXC-898); off until chosen.
-      FEATURE_ADMINANALYTICS: ${FEATURE_ADMINANALYTICS:-false}
-      # The admin Network tab (EXC-924); a single host answers "host-only".
-      FEATURE_ATTACKVIEW: ${FEATURE_ATTACKVIEW:-false}
-      # Isolate a database under attack (EXC-921); a single host has one address, so the routes answer "host-only".
-      FEATURE_DBISOLATE: ${FEATURE_DBISOLATE:-false}
-      FEATURE_READREPLICAS: ${FEATURE_READREPLICAS:-false}
-      # IPv6 per database (EXC-925) needs a dual-stack cluster and MetalLB; a single host has no equivalent, so it stays off here.
-      FEATURE_DBIPV6: ${FEATURE_DBIPV6:-false}
       EXCALIBASE_SELFHEAL_ALERT_AFTER: ${EXCALIBASE_SELFHEAL_ALERT_AFTER:-5}
       # Limited trial until verified (EXC-899); off until chosen. Only the trust state exists so far; the verify flow and the limits come later.
       FEATURE_LIMITEDTRIAL: ${FEATURE_LIMITEDTRIAL:-false}
@@ -439,47 +403,11 @@ services:
       # FREELIMITS_FREE_EGRESS_BPS (default 1000000), FREELIMITS_FREE_DENY_WEBSOCKET (default false) and the
       # same for STANDARD set its numbers. A capped app needs the limiter image below, or it is refused.
       FEATURE_FREELIMITS: ${FEATURE_FREELIMITS:-false}
-      # New personal access tokens become access keys: a public ID plus a secret shown once (EXC-763); off until chosen.
-      FEATURE_ACCESSKEYS: ${FEATURE_ACCESSKEYS:-false}
-      # A request may carry a service account key; every route refuses it for now (EXC-977); off until chosen.
-      FEATURE_IAM: ${FEATURE_IAM:-false}
-      FEATURE_PROJECTSTORESHADOW: ${FEATURE_PROJECTSTORESHADOW:-false}
-      # Checks each request against the IAM policy decision after it is answered and counts the differences (EXC-978); off until chosen.
-      FEATURE_IAMSHADOW: ${FEATURE_IAMSHADOW:-false}
-      # The IAM policy decision answers every request before its handler runs, beside the existing gates (EXC-979); off until chosen, after the shadow check is clean.
-      FEATURE_IAMENFORCE: ${FEATURE_IAMENFORCE:-false}
-      # A Studio account's own deletion with a 7-day grace, and org ownership transfer (EXC-989); off until chosen.
-      FEATURE_ACCOUNTDELETE: ${FEATURE_ACCOUNTDELETE:-false}
-      # A Postgres database removed with its backups kept is dumped into a held backup first (EXC-944); off until chosen.
-      FEATURE_HELDBACKUPWRITER: ${FEATURE_HELDBACKUPWRITER:-false}
-      # Switches the server reads that this file once left out, so a single host sets them like a cluster does.
-      FEATURE_S3: ${FEATURE_S3:-false}
       # What Studio tells S3 clients to connect to (https://s3.<domain>, written by init.sh --s3).
       S3_PUBLIC_URL: ${S3_PUBLIC_URL:-}
-      FEATURE_APPIMAGEPIN: ${FEATURE_APPIMAGEPIN:-false}
       FEATURE_SUSPENSIONEMAILS: ${FEATURE_SUSPENSIONEMAILS:-false}
-      # Retrying a failed project's database build (EXC-762); off until chosen.
-      FEATURE_FAILEDRETRY: ${FEATURE_FAILEDRETRY:-false}
-      FEATURE_PROJECTCONTAINERS: ${FEATURE_PROJECTCONTAINERS:-false}
       # How often due deletions are looked for; empty keeps the 15-minute default (a test host shortens it).
       EXCALIBASE_DELETION_SWEEP_INTERVAL_SECONDS: ${EXCALIBASE_DELETION_SWEEP_INTERVAL_SECONDS:-}
-      # More than one database per project (EXC-946): each joins its project's network; off until chosen.
-      FEATURE_MULTI_DATABASE: ${FEATURE_MULTI_DATABASE:-false}
-      # New app disks are ReadWriteOncePod on Kubernetes (EXC-917); a single host has no such mode and ignores it.
-      FEATURE_APP_DISK_RWOP: ${FEATURE_APP_DISK_RWOP:-false}
-      # Realtime on DocumentDB projects (EXC-929): new ones decode logically and run a document watcher.
-      FEATURE_DOCUMENTDB_REALTIME: ${FEATURE_DOCUMENTDB_REALTIME:-false}
-      # An app with a disk gets its next version ready while the old copy serves, so the gap is only the stop and the start (EXC-917).
-      FEATURE_APP_DISK_PREPARED_SWITCH: ${FEATURE_APP_DISK_PREPARED_SWITCH:-false}
-      # An app set to blue-green runs its new version beside the old, switches the edge in one write and keeps the old
-      # containers running, unrouted, for the standby window so the switch can be undone at once (EXC-918).
-      FEATURE_APP_BLUE_GREEN: ${FEATURE_APP_BLUE_GREEN:-false}
-      # Bills the warm second set of a blue-green switch to the credit; a single host is not metered, so it records nothing here (EXC-918).
-      FEATURE_APP_SURGE_BILLING: ${FEATURE_APP_SURGE_BILLING:-false}
-      FEATURE_APP_CANARY: ${FEATURE_APP_CANARY:-false}
-      # DocumentDB projects served to the engine as document databases (EXC-930).
-      FEATURE_DOCUMENTDBENGINE: ${FEATURE_DOCUMENTDBENGINE:-false}
-      FEATURE_FUNCTIONRUNTIMEDOCKER: ${FEATURE_FUNCTIONRUNTIMEDOCKER:-false}
       DENO_RUNTIME_IMAGE: ${DENO_RUNTIME_IMAGE:-}
       DENO_RUNTIME_SECRET: ${DENO_RUNTIME_SECRET:-}
       DENO_PROVISIONING_URL: ${DENO_PROVISIONING_URL:-http://excalibase-provisioning:24005}
@@ -516,8 +444,6 @@ services:
       HOST_LOGS_DAILY_MB_BY_PLAN: free=${HOST_LOGS_DAILY_MB_FREE:-64},standard=${HOST_LOGS_DAILY_MB_STANDARD:-256},enterprise=${HOST_LOGS_DAILY_MB_ENTERPRISE:-1024}
       # Shipping pauses while less of the host disk is free, and resumes 5 points higher (EXC-678).
       HOST_LOGS_MIN_FREE_PERCENT: ${HOST_LOGS_MIN_FREE_PERCENT:-10}
-      # A deleted project's stored lines are removed from the bundled Loki (EXC-678).
-      FEATURE_LOGDELETION: ${FEATURE_LOGDELETION:-false}
       LOG_RETENTION: ${LOG_RETENTION:-168h}
       LOG_RETENTION_BY_PLAN: free=${LOG_RETENTION_FREE:-24h},standard=${LOG_RETENTION_STANDARD:-168h},enterprise=${LOG_RETENTION_ENTERPRISE:-168h}
       # Log drains (EXC-658; init.sh --log-drains): projects' database logs sent to Datadog or HTTPS by
@@ -528,32 +454,6 @@ services:
       APP_EGRESS_EXTRA_DENY_CIDRS: ${APP_EGRESS_EXTRA_DENY_CIDRS:-}
       # The ranges refused to git builds, which run untrusted code. Their own list: the apps' never applies to them.
       BUILD_EGRESS_EXTRA_DENY_CIDRS: ${BUILD_EGRESS_EXTRA_DENY_CIDRS:-}
-      # Server-rendered sites on Cloudflare (EXC-661); needs SITES_ENABLED.
-      FEATURE_SITESSERVER: ${FEATURE_SITESSERVER:-false}
-      # End-user auth hooks: signed calls to the project's own endpoints (EXC-662).
-      FEATURE_AUTHHOOKS: ${FEATURE_AUTHHOOKS:-false}
-      # Who may reach a database's public port (EXC-665); here always this host only.
-      FEATURE_DBALLOWLIST: ${FEATURE_DBALLOWLIST:-false}
-      # Addresses blocked at a database's public port (EXC-923); here always host-only, with no public port to block at.
-      FEATURE_DBGUARD: ${FEATURE_DBGUARD:-false}
-      FEATURE_DBGUARDAUTO: ${FEATURE_DBGUARDAUTO:-false}
-      # A database's read-only address to its replicas (EXC-666); a single host has none and says so.
-      FEATURE_DBREADADDRESS: ${FEATURE_DBREADADDRESS:-false}
-      # The read address signs in with a read-only login; a rotation ends old sessions (EXC-675).
-      FEATURE_DBREADROLE: ${FEATURE_DBREADROLE:-false}
-      # Copies chosen per database; a single host runs one copy and says so (EXC-952, ADR 0038).
-      FEATURE_DBHA: ${FEATURE_DBHA:-false}
-      # Copy a database into a new project from its backups (EXC-667).
-      FEATURE_DBCOPY: ${FEATURE_DBCOPY:-false}
-      # Database major version upgrade in Studio (EXC-668): one-way, backup first.
-      FEATURE_MAJORUPGRADE: ${FEATURE_MAJORUPGRADE:-false}
-      # The Cloudflare Tunnel connector template (EXC-926); needs APP_EGRESS to dial out.
-      FEATURE_TUNNELTEMPLATE: ${FEATURE_TUNNELTEMPLATE:-false}
-      # Apps build on git push (EXC-547). On this host that needs the registry of
-      # compose.app-registry.yaml (init.sh --app-registry) and site git builds on the host itself
-      # (SITES_GIT_BUILDS_ENABLED, FEATURE_SINGLEHOSTBUILDS): the image is built and pushed there.
-      # Running a built image is not offered on a single host yet (EXC-660).
-      FEATURE_APPGITBUILDS: ${FEATURE_APPGITBUILDS:-false}
       EXCALIBASE_DB_ENDPOINT_PORT_RANGE: ${TENANT_PORT_RANGE:-30000-30999}
       # EXC-451: the first registration is only promoted to platform_admin
       # with this one-time token — same value the bootstrap service sends.
@@ -620,7 +520,7 @@ services:
       SITES_CUSTOM_DOMAIN_TARGET: ${SITES_CUSTOM_DOMAIN_TARGET:-}
       SITES_MAX_ZONE_HOSTNAMES: ${SITES_MAX_ZONE_HOSTNAMES:-}
       # Server-rendered sites (EXC-661) run only once the outbound Worker bound on
-      # the dispatch namespace is named here, with FEATURE_SITESSERVER=true.
+      # the dispatch namespace is named here, (server-rendered sites).
       SITES_OUTBOUND_WORKER: ${SITES_OUTBOUND_WORKER:-}
       # Cloudflare's API origin; set only to point Sites at a stand-in in tests.
       SITES_CLOUDFLARE_API_URL: ${SITES_CLOUDFLARE_API_URL:-}
@@ -629,7 +529,6 @@ services:
       # network with no route out; it reaches the internet (ports 80/443, public addresses
       # only) through a proxy started from this image. Install notes: host firewall.
       SITES_GIT_BUILDS_ENABLED: ${SITES_GIT_BUILDS_ENABLED:-false}
-      FEATURE_SINGLEHOSTBUILDS: ${FEATURE_SINGLEHOSTBUILDS:-false}
       SITES_GITHUB_APP_ID: ${SITES_GITHUB_APP_ID:-}
       SITES_GITHUB_APP_SLUG: ${SITES_GITHUB_APP_SLUG:-}
       SITES_GITHUB_CLIENT_ID: ${SITES_GITHUB_CLIENT_ID:-}
@@ -837,16 +736,7 @@ services:
       ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       SETUP_TOKEN: ${SETUP_TOKEN:?run ./init.sh first}
-      # svc-auth reads project OAuth client secrets only while this is on (EXC-662).
-      FEATURE_AUTHOAUTH: ${FEATURE_AUTHOAUTH:-false}
-      # ...and project guest Turnstile secrets only while this is on.
-      FEATURE_AUTHGUEST: ${FEATURE_AUTHGUEST:-false}
-      # ...and project auth hook signing secrets only while this is on.
-      FEATURE_AUTHHOOKS: ${FEATURE_AUTHHOOKS:-false}
-      # ...and project MFA keys only while this is on.
-      FEATURE_AUTHMFA: ${FEATURE_AUTHMFA:-false}
-      # ...and the S3 gateway gets its own token (svc-s3gateway, s3gateway:serve) only while this is on (EXC-630).
-      FEATURE_S3: ${FEATURE_S3:-false}
+      S3_PUBLIC_URL: ${S3_PUBLIC_URL:-}
       SECRETS_DIR: /var/run/excalibase
       S3GATEWAY_SECRETS_DIR: /var/run/excalibase-s3gateway
     command: ["sh", "/bootstrap.sh"]
@@ -884,7 +774,7 @@ services:
       # Docker-mode tenant databases serve no TLS; k8s tenants require it.
       TENANT_DB_SSLMODE: disable
       # Extra CIDRs auth hook calls may never reach, beside the built-in private ranges (EXC-662);
-      # preflight refuses to start with hooks on and this empty (init.sh --auth-hooks fills it).
+      # hooks are offered only with this set (init.sh --auth-hooks fills it).
       AUTH_HOOKS_DENY_CIDRS: ${AUTH_HOOKS_DENY_CIDRS:-}
       # Request counters (EXC-656), bound to the metrics network alone (EXC-673).
       REQUEST_METRICS_ENABLED: "true"
@@ -919,7 +809,6 @@ services:
     # whose token reads the platform signing key.
     user: "65531:65531"
     environment:
-      FEATURE_S3: "true"
       PROVISIONING_URL: http://provisioning:24005
       S3_GATEWAY_TOKEN_FILE: /var/run/excalibase-s3gateway/s3gateway-token
       S3_GATEWAY_LISTEN: ":8333"

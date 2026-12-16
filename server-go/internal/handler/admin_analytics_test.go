@@ -46,7 +46,7 @@ func (f *fakeAnalytics) CreditAnalytics(_ context.Context, days int) (*admincons
 var analyticsPaths = []string{"/api/admin/analytics/users", "/api/admin/analytics/abuse", "/api/admin/analytics/traffic", "/api/admin/analytics/storage", "/api/admin/analytics/credits"}
 
 func analyticsRouter(role, scopes string, flags features.Flags, reads adminconsole.AnalyticsReader) http.Handler {
-	h := NewAdminAnalyticsHandler(reads, flags)
+	h := NewAdminAnalyticsHandler(reads)
 	r := chi.NewRouter()
 	r.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -66,7 +66,7 @@ func analyticsGet(router http.Handler, path string) *httptest.ResponseRecorder {
 }
 
 func TestAdminAnalytics_OnlyAPlatformAdminSessionMayReadAndOthersMeetAMissingRoute(t *testing.T) {
-	on := features.NewStatic(features.AdminAnalytics)
+	on := features.NewStatic()
 	for _, role := range []string{"platform_operator", "platform_viewer", "user"} {
 		router := analyticsRouter(role, auth.ScopeSession, on, &fakeAnalytics{})
 		for _, path := range analyticsPaths {
@@ -89,22 +89,9 @@ func TestAdminAnalytics_OnlyAPlatformAdminSessionMayReadAndOthersMeetAMissingRou
 	}
 }
 
-func TestAdminAnalytics_FlagOffAnswersLikeAnUnmountedRoute(t *testing.T) {
-	reads := &fakeAnalytics{}
-	router := analyticsRouter("platform_admin", auth.ScopeSession, features.NewStatic(), reads)
-	for _, path := range analyticsPaths {
-		if w := analyticsGet(router, path); w.Code != http.StatusNotFound {
-			t.Errorf("%s with the flag off = %d, want 404", path, w.Code)
-		}
-	}
-	if reads.days != 0 {
-		t.Fatalf("a disabled route must not read the database, asked for %d days", reads.days)
-	}
-}
-
 func TestAdminAnalytics_ReadsAreBoundedByTheWindow(t *testing.T) {
 	reads := &fakeAnalytics{}
-	router := analyticsRouter("platform_admin", auth.ScopeSession, features.NewStatic(features.AdminAnalytics), reads)
+	router := analyticsRouter("platform_admin", auth.ScopeSession, features.NewStatic(), reads)
 	analyticsGet(router, "/api/admin/analytics/users?days=9999")
 	if reads.days != adminconsole.AnalyticsWindowDays {
 		t.Fatalf("days = %d, want the fixed %d-day window whatever the query says", reads.days, adminconsole.AnalyticsWindowDays)
@@ -113,7 +100,7 @@ func TestAdminAnalytics_ReadsAreBoundedByTheWindow(t *testing.T) {
 
 func TestAdminAnalytics_TrafficLooksBackAsFarAsMetricsAreKept(t *testing.T) {
 	reads := &fakeAnalytics{}
-	router := analyticsRouter("platform_admin", auth.ScopeSession, features.NewStatic(features.AdminAnalytics), reads)
+	router := analyticsRouter("platform_admin", auth.ScopeSession, features.NewStatic(), reads)
 	analyticsGet(router, "/api/admin/analytics/traffic")
 	if reads.days != adminconsole.TrafficWindowDays || adminconsole.TrafficWindowDays != 7 {
 		t.Fatalf("traffic days = %d, want the 7 days the sampler keeps", reads.days)
@@ -122,7 +109,7 @@ func TestAdminAnalytics_TrafficLooksBackAsFarAsMetricsAreKept(t *testing.T) {
 
 func TestAdminAnalytics_StorageLooksBackAsFarAsBackupsAreRecorded(t *testing.T) {
 	reads := &fakeAnalytics{}
-	router := analyticsRouter("platform_admin", auth.ScopeSession, features.NewStatic(features.AdminAnalytics), reads)
+	router := analyticsRouter("platform_admin", auth.ScopeSession, features.NewStatic(), reads)
 	w := analyticsGet(router, "/api/admin/analytics/storage?days=9999")
 	if w.Code != http.StatusOK || reads.days != adminconsole.AnalyticsWindowDays {
 		t.Fatalf("storage = %d with %d days, want 200 over the fixed %d-day window", w.Code, reads.days, adminconsole.AnalyticsWindowDays)
@@ -137,7 +124,7 @@ func TestAdminAnalytics_PermissionIsCheckedBeforeTheFlag(t *testing.T) {
 		router := analyticsRouter(role, auth.ScopeSession, features.NewStatic(), &fakeAnalytics{})
 		for _, path := range analyticsPaths {
 			off := analyticsGet(router, path)
-			on := analyticsGet(analyticsRouter(role, auth.ScopeSession, features.NewStatic(features.AdminAnalytics), &fakeAnalytics{}), path)
+			on := analyticsGet(analyticsRouter(role, auth.ScopeSession, features.NewStatic(), &fakeAnalytics{}), path)
 			if off.Code != http.StatusNotFound || off.Code != on.Code || off.Body.String() != on.Body.String() {
 				t.Errorf("%s as %s: flag off %d %q, flag on %d %q; non-admins must not be told whether the feature exists", path, role, off.Code, off.Body.String(), on.Code, on.Body.String())
 			}
@@ -146,7 +133,7 @@ func TestAdminAnalytics_PermissionIsCheckedBeforeTheFlag(t *testing.T) {
 }
 
 func TestAdminAnalytics_AFailedReadIsABare500(t *testing.T) {
-	router := analyticsRouter("platform_admin", auth.ScopeSession, features.NewStatic(features.AdminAnalytics), &fakeAnalytics{err: errors.New("pq: relation secret_table")})
+	router := analyticsRouter("platform_admin", auth.ScopeSession, features.NewStatic(), &fakeAnalytics{err: errors.New("pq: relation secret_table")})
 	w := analyticsGet(router, "/api/admin/analytics/abuse")
 	if w.Code != http.StatusInternalServerError || strings.Contains(w.Body.String(), "secret_table") {
 		t.Fatalf("got %d %s, want a 500 that leaks nothing", w.Code, w.Body.String())
@@ -154,7 +141,7 @@ func TestAdminAnalytics_AFailedReadIsABare500(t *testing.T) {
 }
 
 func TestAdminAnalytics_CreditsServesTheOrgsAtZero(t *testing.T) {
-	router := analyticsRouter("platform_admin", auth.ScopeSession, features.NewStatic(features.AdminAnalytics), &fakeAnalytics{})
+	router := analyticsRouter("platform_admin", auth.ScopeSession, features.NewStatic(), &fakeAnalytics{})
 	w := analyticsGet(router, "/api/admin/analytics/credits")
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"orgsAtZero":4`) {
 		t.Fatalf("%d %s", w.Code, w.Body.String())

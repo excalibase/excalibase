@@ -44,14 +44,14 @@ function canaryDeploy(status: Deploy['status'] = 'canary'): Deploy {
 }
 
 // The page shows the app at version 9 (seeded in mount); a read now answers 10: a change made after the user saw it.
-function config(on: boolean, more: Record<string, boolean> = {}) {
+function config(_on: boolean, more: Record<string, boolean> = {}) {
   vi.mocked(api.get).mockImplementation((url: string) =>
     url === '/config'
       ? Promise.resolve({
           data: {
             deploymentMode: 'cloud',
             appHosting: true,
-            features: { app_blue_green: true, app_canary: on, ...more },
+            features: { ...more },
           },
         } as never)
       : url === '/projects/p1/apps/a1'
@@ -138,27 +138,19 @@ describe('CanaryBanner (EXC-919)', () => {
   });
 
   test.each([
-    ['a metered install that bills them', { creditburn: true, app_surge_billing: true }, true],
-    ['an install that is not metered', { app_surge_billing: true }, false],
+    ['a metered install', { creditburn: true }, true],
+    ['an install that is not metered', {}, false],
   ])('says its copies are billed on %s: %s', async (_, more, billed) => {
     config(true, more);
     mount(canaryDeploy());
     await screen.findByTestId('canary-promote-ask'); // the config has loaded
     const banner = screen.getByTestId('canary-banner');
-    if (billed) expect(banner).toHaveTextContent(/billed to your credit/i);
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/config'));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    if (billed) await waitFor(() => expect(banner).toHaveTextContent(/billed to your credit/i));
     else expect(banner).not.toHaveTextContent(/billed/i);
   });
 
-  test('abort works even after the install switched canary off', async () => {
-    config(false);
-    vi.mocked(api.post).mockResolvedValue({ data: { ...canaryDeploy('aborted') } } as never);
-    mount(canaryDeploy());
-    fireEvent.click(await screen.findByTestId('canary-abort'));
-    await waitFor(() =>
-      expect(api.post).toHaveBeenCalledWith('/projects/p1/apps/a1/deploys/d3/abort'),
-    );
-    expect(screen.queryByTestId('canary-promote-ask')).toBeNull();
-  });
 
   test('a viewer sees the banner with no buttons', async () => {
     config(true);

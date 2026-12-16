@@ -11,12 +11,8 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/imagedigest"
 )
 
-// SetFeatureFlags tells the deploy service which dark features are on.
+// SetFeatureFlags gives the service the credit-burn switch.
 func (s *AppDeployService) SetFeatureFlags(flags features.Flags) { s.flags = flags }
-
-func (s *AppDeployService) pinningOn(ctx context.Context) bool {
-	return features.Enabled(ctx, s.flags, features.AppImagePin)
-}
 
 // pinForRollout makes a deploy run an image by digest and records how it is
 // pulled (EXC-839). The digest is the one already on record (a rollback, or a
@@ -30,9 +26,6 @@ func (s *AppDeployService) pinningOn(ctx context.Context) bool {
 // Always, so the node asks its registry whether this pod may have it. A
 // recorded mode is kept on a rollback. Operator registries are never dialled.
 func (s *AppDeployService) pinForRollout(ctx context.Context, app *apphost.App, cfg apphost.DeployConfig, meta deployMeta) (apphost.DeployConfig, deployMeta, error) {
-	if !s.pinningOn(ctx) {
-		return cfg, meta, nil
-	}
 	if s.internal.Names(cfg.Image) {
 		cfg.ImagePull = apphost.ImagePullCredentialed
 		return cfg, meta, nil

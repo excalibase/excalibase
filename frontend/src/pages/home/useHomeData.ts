@@ -2,7 +2,7 @@ import { useQueries } from '@tanstack/react-query';
 import { listApps, type App } from '../../api/apps';
 import { listSites, type Site } from '../../api/sites';
 import { allowedSourcesQuery, type AllowedSources } from '../../api/allowedSources';
-import { useAppHostingEnabled, useFeatureEnabled, useSitesEnabled } from '../../hooks/useDeploymentMode';
+import { useAppHostingEnabled, useSitesEnabled } from '../../hooks/useDeploymentMode';
 import type { DatabaseInstance } from '../../types';
 
 const GONE = new Set(['PENDING_DELETION', 'DELETING', 'DEPROVISIONED', 'BACKUPS_PENDING_DELETE']);
@@ -49,12 +49,10 @@ export function isOpenToInternet(sources: Pick<AllowedSources, 'publicEnabled' |
 }
 
 export function useOpenDatabases(projects: readonly DatabaseInstance[]): OpenDatabases & { isLoading: boolean } {
-  const reported = useFeatureEnabled('dballowlist').enabled;
   const withDatabase = projects.filter((p) => p.status === 'ACTIVE' && p.noDatabase !== true);
   const results = useQueries({
-    queries: withDatabase.map((p) => allowedSourcesQuery(p.projectId, reported)),
+    queries: withDatabase.map((p) => allowedSourcesQuery(p.projectId, true)),
   });
-  if (!reported) return { open: null, unchecked: 0, isLoading: false };
   return {
     open: results.filter((q) => q.data && isOpenToInternet(q.data)).length,
     unchecked: results.filter((q) => q.isError).length,

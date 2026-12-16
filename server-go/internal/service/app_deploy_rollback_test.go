@@ -12,7 +12,6 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/orgguard"
 	"github.com/excalibase/provisioning-poc/internal/testutil/fakestore"
@@ -443,7 +442,6 @@ func TestRolloutFailure_TheRestoredDiskClaimFollowsTheFlag(t *testing.T) {
 	app := sampleDiskApp()
 	app.Tier, app.Replicas = domain.Standard, 1
 	svc, deploys, kube := newDiskDeployService(t, app, 20)
-	svc.SetFeatureFlags(features.NewStatic(features.AppDiskRWOP))
 	seedServingDeploy(t, deploys, app, "ghcr.io/acme/storefront:1.4.1")
 	kube.AppRolloutErr[rolloutKey(app, testDeployNamespace)] = fmt.Errorf("%w: boom", k8s.ErrAppRollout)
 	returned, _ := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev-1")

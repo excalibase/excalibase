@@ -105,7 +105,7 @@ func newAppDiskFixture(t *testing.T, on bool, apps ...*apphost.App) *appDiskFixt
 	open := func(context.Context, *domain.S3Credentials) (ObjectUploader, error) { return f.uploader, nil }
 	flags := features.NewStatic()
 	if on {
-		flags = features.NewStatic(features.HeldBackupWriter)
+		flags = features.NewStatic()
 	}
 	f.writer = NewHeldAppDiskWriter(f.records, fakeHomes{container: heldTestContainer}, f.apps, StaticBackupStorage(creds), open, flags)
 	f.writer.SetStreamer(domain.ModeK8s, f.k8s)
@@ -374,16 +374,6 @@ func TestNoBackupStoreFailsTheBackupOfAnAppDiskInsteadOfSkippingIt(t *testing.T)
 	}
 	if record := f.records.only(t); record.status != "FAILED" || !strings.Contains(record.reason, "backup store") || f.k8s.streamed != 0 {
 		t.Fatalf("%+v", record)
-	}
-}
-
-func TestNoAppDiskIsHeldWithTheFlagOff(t *testing.T) {
-	f := newAppDiskFixture(t, false, appWithDisk(heldTestApp))
-	if err := f.writer.Write(context.Background(), heldTestInstance(domain.ModeK8s)); err != nil {
-		t.Fatal(err)
-	}
-	if len(f.records.records) != 0 || f.k8s.streamed != 0 || len(f.k8s.asked) != 0 {
-		t.Fatal("with the flag off nothing is read or recorded")
 	}
 }
 

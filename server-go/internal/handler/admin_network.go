@@ -7,7 +7,6 @@ import (
 	"net/http"
 
 	"github.com/excalibase/provisioning-poc/internal/attackview"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -21,18 +20,17 @@ type AttackReader interface {
 // source addresses.
 type AdminNetworkHandler struct {
 	attacks AttackReader
-	flags   features.Flags
 }
 
-func NewAdminNetworkHandler(attacks AttackReader, flags features.Flags) *AdminNetworkHandler {
-	return &AdminNetworkHandler{attacks: attacks, flags: flags}
+func NewAdminNetworkHandler(attacks AttackReader) *AdminNetworkHandler {
+	return &AdminNetworkHandler{attacks: attacks}
 }
 
 // Routes mounts under /api/admin/network. Anyone but a platform admin's session
-// gets an unmounted route's 404, and the flag is checked after that.
+// gets an unmounted route's 404.
 func (h *AdminNetworkHandler) Routes(r chi.Router) {
 	r.Use(staffOnlyOr404)
-	r.Use(features.Require(h.flags, features.AttackView))
+
 	r.Get("/attacks", h.read)
 }
 

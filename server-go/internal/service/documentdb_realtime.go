@@ -8,7 +8,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
+
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
 )
 
@@ -59,7 +59,7 @@ type clusterDocumentWatcher interface {
 }
 
 func (s *ProvisioningService) documentDBRealtimeOn(ctx context.Context) bool {
-	return features.Enabled(ctx, s.flags, features.DocumentDBRealtime)
+	return true
 }
 
 // EnableDocumentDBRealtime sets an existing DocumentDB project up for

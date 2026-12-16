@@ -21,6 +21,7 @@ async function mockWorld(page: Page, world: World) {
   const at = (pattern: string, body: unknown) => page.route(pattern, (route) => route.fulfill(json(body)));
   await at('**/api/config', { deploymentMode: 'cloud', features: { studio_v2: true } });
   await at('**/api/orgs', [{ id: 'org-1', name: 'Acme', slug: 'acme', tier: 'FREE', ownerId: '1', role: 'owner' }]);
+  await at('**/api/projects', []);
   await at('**/api/provision', [PROJECT]);
   await at('**/api/provision/p1', PROJECT);
   await at('**/api/tiers', [{ tier: 'FREE', cpu: '1', memory: '2Gi', storageSize: '10Gi' }]);
@@ -65,7 +66,7 @@ for (const [name, size] of [['desktop', { width: 1280, height: 800 }], ['phone',
       const site = page.getByRole('textbox', { name: 'Site URL' });
       await expect(site).toHaveValue('https://app.example.com');
       await site.fill('https://new.example.com');
-      await page.getByRole('button', { name: 'Save' }).click();
+      await page.getByRole('button', { name: 'Save', exact: true }).click();
       await expect(page.getByTestId('auth-settings-saved')).toBeVisible();
       expect(world.calls[0]).toContain('"siteUrl":"https://new.example.com"');
     });

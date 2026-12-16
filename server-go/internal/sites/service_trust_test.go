@@ -21,7 +21,7 @@ func (o ownerTrust) ForProject(context.Context, string) (trust.State, error) { r
 
 func gatedOver(t *testing.T, h *serviceHarness, state trust.State) *sites.Service {
 	t.Helper()
-	options := serverOptions(t, features.NewStatic(features.SitesServer), h.store)
+	options := serverOptions(t, features.NewStatic(), h.store)
 	options.ContainerGate = trust.NewGate(ownerTrust{state}, trust.Policy{MinAgeDays: 90})
 	service, err := sites.NewService(h.store, h.publisher, h.origins, options)
 	if err != nil {

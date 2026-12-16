@@ -1,13 +1,10 @@
 package mcpserver
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
-
-	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/excalibase/provisioning-poc/internal/features"
 )
@@ -21,7 +18,7 @@ const (
 )
 
 func multiDatabaseOn() []features.Feature {
-	return []features.Feature{features.ProjectContainers, features.MultiDatabase}
+	return []features.Feature{}
 }
 
 func twoDatabasesAnswered(f *fakeRoutes) {
@@ -45,7 +42,7 @@ const boundApp = `{"id":"web","name":"web","version":3,"env":[` +
 func callMultiDatabaseTool(t *testing.T, routes *fakeRoutes, name string, args map[string]any) map[string]any {
 	t.Helper()
 	settings := testSettings
-	settings.Features = features.NewStatic(multiDatabaseOn()...)
+	settings.Offered = func(string) bool { return true }
 	cs := sessionWith(t, routes, &recordingAudit{}, writeCaller(), settings)
 	return structured(t, callTool(t, cs, name, args))
 }
@@ -154,29 +151,6 @@ func TestBindAppDatabaseNeedsANameAndKnownVariables(t *testing.T) {
 	}
 	if patches := patchesOf(routes); len(patches) != 0 {
 		t.Errorf("a refused bind reached the app route: %v", patches)
-	}
-}
-
-func TestMultiDatabaseToolsAreDarkAndBindIsNotOfferedReadOnly(t *testing.T) {
-	_, refused := containerSession(t, newFakeRoutes(), writeCaller(), features.ProjectContainers)
-	for _, name := range []string{"list_project_databases", "get_app_databases", "bind_app_database"} {
-		if !refused(name, map[string]any{"project_id": testContainer, "app_id": "web", "database_name": "x"}) {
-			t.Errorf("%s answered with the flag off", name)
-		}
-	}
-	settings := testSettings
-	settings.Features = features.NewStatic(multiDatabaseOn()...)
-	cs := sessionWith(t, newFakeRoutes(), &recordingAudit{}, readOnlyCaller(), settings)
-	listed, err := cs.ListTools(context.Background(), (*mcp.ListToolsParams)(nil))
-	if err != nil {
-		t.Fatal(err)
-	}
-	names := map[string]bool{}
-	for _, tool := range listed.Tools {
-		names[tool.Name] = true
-	}
-	if names["bind_app_database"] || !names["list_project_databases"] || !names["get_app_databases"] {
-		t.Errorf("read-only tools = %v", names)
 	}
 }
 

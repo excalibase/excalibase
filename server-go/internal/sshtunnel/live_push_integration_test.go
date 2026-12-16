@@ -11,6 +11,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/iam/enforce"
 	"github.com/excalibase/provisioning-poc/internal/ratelimit"
 	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/testutil/pgstore"
@@ -56,6 +57,7 @@ func (p *pushLive) startReplicaWith(t *testing.T, wrap func(pushService) pushSer
 	facts := NewPostgresFacts(p.platform.DB(), p.platform, p.platform, p.platform, p.platform)
 	authorizer, err := service.NewSSHAuthorizer(facts, NewBanList(p.platform), "db.example.test")
 	must(t, err)
+	authorizer.WithPolicy(enforce.New(enforce.Options{Directory: p.platform, Grants: p.platform}))
 	store := NewPostgresStore(p.platform.DB())
 	svc, err := NewService(authorizer, facts, ratelimit.NewPostgres(p.platform.DB()), store, newGuard(t, NewPostgresEdgeStore(p.platform.DB())), roomy())
 	must(t, err)

@@ -21,7 +21,7 @@ import (
 const ordersCollection = `[{"name":"orders","fields":{"owner":"string"}}]`
 
 func (h *docBrowserHarness) withEngine() *docBrowserHarness {
-	h.svc.SetFeatures(features.NewStatic(features.DocumentDBEngine))
+	h.svc.SetFeatures(features.NewStatic())
 	return h
 }
 
@@ -30,26 +30,6 @@ func (h *docBrowserHarness) engineRecord() (map[string]string, error) {
 }
 
 func clusterCAText() string { return string(k8s.MockClusterCA()["ca.crt"]) }
-
-func TestTheEngineIsServedTheDocumentRecordOnlyWhileTheFeatureIsOn(t *testing.T) {
-	off := newDocBrowserHarness(t)
-	if err := off.enable(t); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := off.engineRecord(); err == nil {
-		t.Error("a record was filed while the feature is off")
-	}
-	if slices.Contains(decodedLiterals(strings.Join(off.kube.ExecStdin, "\n")), domain.DocumentEngineLogin) {
-		t.Error("an engine login was created while the feature is off")
-	}
-	on := newDocBrowserHarness(t).withEngine()
-	if err := on.enable(t); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := on.engineRecord(); err != nil {
-		t.Errorf("no record filed with the feature on: %v", err)
-	}
-}
 
 func TestANewDocumentDBProjectGetsTheEngineRecord(t *testing.T) {
 	h := newDocBrowserHarness(t).withEngine()
@@ -173,7 +153,7 @@ func TestTheEngineLoginIsDroppedWhenItsRecordCannotBeFiled(t *testing.T) {
 
 func TestASingleHostProjectGetsTheEngineRecordFromItsGateway(t *testing.T) {
 	h := newSingleHostHarness(t)
-	h.svc.SetFeatures(features.NewStatic(features.DocumentDBEngine))
+	h.svc.SetFeatures(features.NewStatic())
 	inst := singleHostDocumentDBProject()
 	inst.Host = singleHostContainer
 	h.docker.served = map[string][]byte{provisioner.DocumentDBGatewayName(inst.ProjectID) + ":" + provisioner.DocumentDBGatewayCAPath: k8s.MockClusterCA()["ca.crt"]}
@@ -195,7 +175,7 @@ func TestASingleHostProjectGetsTheEngineRecordFromItsGateway(t *testing.T) {
 
 func TestASingleHostProjectWithNoGatewayCAIsRefused(t *testing.T) {
 	h := newSingleHostHarness(t)
-	h.svc.SetFeatures(features.NewStatic(features.DocumentDBEngine))
+	h.svc.SetFeatures(features.NewStatic())
 	inst := singleHostDocumentDBProject()
 	if err := h.svc.enableDocumentDB(context.Background(), inst, idleContext()); err != nil {
 		t.Fatalf("err = %v", err)

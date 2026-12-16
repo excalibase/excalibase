@@ -40,7 +40,7 @@ const (
 
 // RetainedServiceBackupPeriod is how long a deleted container's kept service backups are held before the purge
 // removes them. They are listed read-only (RetainedServiceBackupReader) and nothing restores them yet. A database removed
-// with its backups kept is dumped straight into this table (HeldServiceBackupWriter, behind FEATURE_HELDBACKUPWRITER).
+// with its backups kept is dumped straight into this table (HeldServiceBackupWriter,).
 const RetainedServiceBackupPeriod = 14 * 24 * time.Hour
 
 // ErrContainerExists is a container whose id or legacy id is already taken.

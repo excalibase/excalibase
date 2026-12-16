@@ -11,7 +11,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 )
 
@@ -382,7 +381,6 @@ func TestResizeAppDisk_LeavesRoomForTheFilesystem(t *testing.T) {
 
 func TestDeployApp_ALoweredDiskIsCopiedOntoAClaimTheFlagChooses(t *testing.T) {
 	svc, deploys, kube, app := overPlanDeploy(t, 500*mebibyte, 100*mebibyte)
-	svc.SetFeatureFlags(features.NewStatic(features.AppDiskRWOP))
 	deploy, err := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev-1")
 	if err != nil || deploys.getByID(deploy.ID).Status != apphost.DeployStatusSucceeded {
 		t.Fatalf("deploy: %v", err)

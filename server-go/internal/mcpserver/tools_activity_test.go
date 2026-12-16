@@ -11,7 +11,7 @@ import (
 func activityRouteCases() []routeCase {
 	return []routeCase{{
 		name: "get_running_queries", tool: "get_running_queries", args: map[string]any{"project_id": testProjectA},
-		features: []features.Feature{features.QueryActivity},
+		features: []features.Feature{},
 		setup: func(f *fakeRoutes) {
 			f.on(http.MethodGet, provisionA+"/activity/", 200, `{"engine":"postgresql","total":2,"canCancel":true,"canExplain":true,`+
 				`"sessions":[{"pid":7,"state":"idle in transaction","lastStatement":true,"statementAvailable":true,"statement":"UPDATE t SET a = $1"}],`+

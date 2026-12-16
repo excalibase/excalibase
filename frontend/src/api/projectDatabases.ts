@@ -7,7 +7,7 @@ import {
   type ContainerService,
   type ProjectContainer,
 } from './projectContainers';
-import { useAppHostingEnabled, useFeatureEnabled } from '../hooks/useDeploymentMode';
+import { useAppHostingEnabled } from '../hooks/useDeploymentMode';
 import { useInstances } from '../hooks/useProvisioning';
 import type { DatabaseInstance } from '../types';
 
@@ -52,18 +52,17 @@ export const appsReading = (apps: readonly App[], databaseName: string): string[
         )
         .map((app) => app.name);
 
-// A container's databases and the apps reading each; empty, and nothing asked of the server, while the flag is off.
+// A container's databases and the apps reading each; empty until the project is known.
 export function useContainerDatabases(container: ProjectContainer | undefined) {
-  const { enabled } = useFeatureEnabled('multidatabase');
-  const instances = useInstances(enabled);
+  const instances = useInstances(true);
   const apps = useApps(
     container?.services.find((service) => service.kind === DATABASE)?.id ?? '',
-    enabled,
+    true,
   );
-  if (!enabled || !container)
+  if (!container)
     return { enabled: false, databases: [] as ProjectDatabase[], appsReading: () => undefined };
   return {
-    enabled,
+    enabled: true,
     databases: databasesOf(container.services, instances.data ?? []),
     // undefined until the project's apps have been read
     appsReading: (databaseName: string) =>
@@ -71,12 +70,11 @@ export function useContainerDatabases(container: ProjectContainer | undefined) {
   };
 }
 
-// The names of the databases of the project a database belongs to, when the flag is on and there are several.
+// The names of the databases of the project a database belongs to, when there are several.
 export function useDatabaseNamesOf(databaseId: string): string[] | undefined {
-  const { enabled } = useFeatureEnabled('multidatabase');
-  const container = useContainerOfDatabase(databaseId, enabled);
-  const instances = useInstances(enabled);
-  if (!enabled || !container) return undefined;
+  const container = useContainerOfDatabase(databaseId, true);
+  const instances = useInstances(true);
+  if (!container) return undefined;
   const names = databasesOf(container.services, instances.data ?? [])
     .map((database) => database.databaseName)
     .filter(Boolean);
@@ -117,7 +115,7 @@ export function siblingsOf(
   };
 }
 
-// 'off': the flag is off or the project is in no container, so the delete is what it always was.
+// 'off': the project is in no container, so the delete is what it always was.
 // 'loading' and 'error': the project's databases are not known yet, so nothing may be confirmed.
 export type SiblingsState =
   | { readonly state: 'off' }
@@ -126,15 +124,13 @@ export type SiblingsState =
   | { readonly state: 'ready'; readonly siblings: DatabaseSiblings };
 
 // The database among its project's, read afresh each time `open` turns true: a list kept from a minute ago may
-// not know a sibling is going. Waits for the flag, and for the list.
+// not know a sibling is going. Waits for the list.
 export function useDatabaseSiblings(databaseId: string, open: boolean): SiblingsState {
-  const flag = useFeatureEnabled('multidatabase');
-  const containers = useFeatureEnabled('projectcontainers');
-  const instances = useInstances(flag.enabled && open);
+  const instances = useInstances(open);
   const list = useQuery({
     queryKey: ['project-containers'],
     queryFn: async () => (await api.get<ProjectContainer[]>('/projects')).data,
-    enabled: open && flag.enabled && containers.enabled,
+    enabled: open,
     staleTime: 0,
     refetchOnMount: 'always',
   });
@@ -145,9 +141,8 @@ export function useDatabaseSiblings(databaseId: string, open: boolean): Siblings
   const appsProject =
     container?.services.find((service) => service.kind === DATABASE && !isLeaving(service.status))
       ?.id ?? '';
-  const apps = useApps(appsProject, flag.enabled && open && hosting.enabled);
-  if (flag.isLoading || containers.isLoading || hosting.isLoading) return { state: 'loading' };
-  if (!flag.enabled || !containers.enabled) return { state: 'off' };
+  const apps = useApps(appsProject, open && hosting.enabled);
+  if (hosting.isLoading) return { state: 'loading' };
   const retry = () => {
     void list.refetch();
     if (instances.isError) void instances.refetch();
@@ -166,12 +161,11 @@ export function useDatabaseSiblings(databaseId: string, open: boolean): Siblings
   return siblings ? { state: 'ready', siblings } : { state: 'off' };
 }
 
-// The same, read from the list as it stands, for a label that is only shown: none while the flag is off or the list is loading.
+// The same, read from the list as it stands, for a label that is only shown: none while the list is loading.
 export function useKnownSiblings(databaseId: string): DatabaseSiblings | undefined {
-  const { enabled } = useFeatureEnabled('multidatabase');
-  const container = useContainerOfDatabase(databaseId, enabled);
+  const container = useContainerOfDatabase(databaseId, true);
   const usage = useContainerDatabases(container);
-  if (!enabled || !container) return undefined;
+  if (!container) return undefined;
   const self = usage.databases.find((database) => database.id === databaseId);
   return siblingsOf(
     container,

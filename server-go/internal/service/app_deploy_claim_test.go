@@ -21,6 +21,7 @@ func replicaOf(first *AppDeployService, deploys *fakeDeployStore, app *apphost.A
 	instances := fakestore.NewInstances()
 	instances.Items[app.ProjectID] = &domain.DatabaseInstance{ProjectID: app.ProjectID, Namespace: testDeployNamespace}
 	svc := NewAppDeployService(first.apps, deploys, kube, instances, nil, testDeployRender)
+	svc.SetImageResolver(&stubResolver{digest: resolvedDigest})
 	svc.SetPlanTiers(fixedPlan{tier: app.Tier})
 	svc.SetNamespaceQuotaTiers(quotaTestTiers)
 	svc.async = func(f func()) { go f() }
@@ -167,7 +168,7 @@ func TestPreDeploy_ABootingReplicaLeavesTheLiveRunOfAnotherReplica(t *testing.T)
 	if got := deploys.getByID(deploy.ID).Status; got != apphost.DeployStatusPending {
 		t.Errorf("a live run of another replica was settled at boot: %s", got)
 	}
-	if callIndex(kube.Calls, "ApplyAppWorkload:") >= 0 {
+	if callIndex(kube.CallLog(), "ApplyAppWorkload:") >= 0 {
 		t.Error("nothing is switched")
 	}
 }

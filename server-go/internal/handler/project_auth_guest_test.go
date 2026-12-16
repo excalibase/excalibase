@@ -5,7 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/features"
 )
 
@@ -23,30 +22,8 @@ func setupGuestHandler(t *testing.T, on ...features.Feature) oauthFixture {
 	return f
 }
 
-func TestAuthGuest_InfoCarriesTheSwitchCaptchaAndStableSubjectOnlyWhileTheFlagIs(t *testing.T) {
-	f := setupGuestHandler(t, features.AuthGuest)
-	f.signIn.signIn[testOAuthProject] = domain.ProjectAuthSignIn{RedirectURLs: []string{}, AllowNewUsers: true,
-		GuestSignInEnabled: true, GuestCaptchaSecretSet: true}
-	w := doJSON(f.router, http.MethodGet, testOAuthInfo, nil)
-	info := decodeObject(t, w.Body.Bytes())
-	if w.Code != http.StatusOK || info["guestSignInEnabled"] != true || info["guestCaptchaEnabled"] != true ||
-		info["stableSubject"] != true || info["allowNewUsers"] != true {
-		t.Fatalf("flag on: %d %s", w.Code, w.Body.String())
-	}
-	assertNoSignInKeys(t, w.Body.Bytes(), "emailOtpEnabled", "userApiEnabled")
-
-	for _, flags := range [][]features.Feature{nil, {features.AuthOAuth, features.AuthOTP, features.AuthUser}} {
-		off := setupGuestHandler(t, flags...)
-		off.signIn.signIn[testOAuthProject] = f.signIn.signIn[testOAuthProject]
-		w = doJSON(off.router, http.MethodGet, testOAuthInfo, nil)
-		assertNoSignInKeys(t, w.Body.Bytes(), "guestSignInEnabled", "guestCaptchaEnabled", "stableSubject")
-		w = doJSON(off.router, http.MethodGet, testOAuthSettings, nil)
-		assertNoSignInKeys(t, w.Body.Bytes(), "guestSignInEnabled", "guestCaptchaSecretSet")
-	}
-}
-
 func TestAuthGuest_SwitchIsSavedAuditedAndKeptWhenAbsent(t *testing.T) {
-	f := setupGuestHandler(t, features.AuthGuest)
+	f := setupGuestHandler(t)
 	w := doJSON(f.router, http.MethodPut, testOAuthSettings, map[string]any{"siteUrl": "", "guestSignInEnabled": true})
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"guestSignInEnabled":true`) ||
 		!strings.Contains(w.Body.String(), `"guestCaptchaSecretSet":false`) {
@@ -68,16 +45,8 @@ func TestAuthGuest_SwitchIsSavedAuditedAndKeptWhenAbsent(t *testing.T) {
 	}
 }
 
-func TestAuthGuest_SwitchIsIgnoredWhileTheFlagIsOff(t *testing.T) {
-	f := setupGuestHandler(t, features.AuthOTP)
-	doJSON(f.router, http.MethodPut, testOAuthSettings, map[string]any{"siteUrl": "", "guestSignInEnabled": true})
-	if f.signIn.signIn[testOAuthProject].GuestSignInEnabled {
-		t.Fatal("the switch was written with authguest off")
-	}
-}
-
 func TestAuthGuest_CaptchaSecretGoesToTheVaultBeforeTheRowSaysSo(t *testing.T) {
-	f := setupGuestHandler(t, features.AuthGuest)
+	f := setupGuestHandler(t)
 	w := doJSON(f.router, http.MethodPut, testGuestCaptcha, map[string]any{"secretKey": testTurnstileKey})
 	if w.Code != http.StatusOK || strings.Contains(w.Body.String(), testTurnstileKey) ||
 		!strings.Contains(w.Body.String(), `"guestCaptchaSecretSet":true`) {
@@ -100,7 +69,7 @@ func TestAuthGuest_CaptchaSecretGoesToTheVaultBeforeTheRowSaysSo(t *testing.T) {
 }
 
 func TestAuthGuest_CaptchaSecretIsValidated(t *testing.T) {
-	f := setupGuestHandler(t, features.AuthGuest)
+	f := setupGuestHandler(t)
 	for _, secret := range []string{"", "has space", strings.Repeat("a", 257), "line\nbreak"} {
 		if w := doJSON(f.router, http.MethodPut, testGuestCaptcha, map[string]any{"secretKey": secret}); w.Code != http.StatusBadRequest {
 			t.Errorf("secret %q: %d", secret, w.Code)
@@ -112,7 +81,7 @@ func TestAuthGuest_CaptchaSecretIsValidated(t *testing.T) {
 }
 
 func TestAuthGuest_CaptchaSecretIsNotMarkedSetWhenTheVaultRefuses(t *testing.T) {
-	f := setupGuestHandler(t, features.AuthGuest)
+	f := setupGuestHandler(t)
 	f.handler.authOAuth.Secrets = failingPutSecrets{f.vault}
 	if w := doJSON(f.router, http.MethodPut, testGuestCaptcha, map[string]any{"secretKey": testTurnstileKey}); w.Code != http.StatusInternalServerError {
 		t.Fatalf("PUT: %d", w.Code)

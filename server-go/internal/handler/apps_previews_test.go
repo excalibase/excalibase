@@ -16,7 +16,6 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/apppreviews"
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
 	"github.com/excalibase/provisioning-poc/internal/sitebuilds"
 )
@@ -37,7 +36,7 @@ func appPreviewRouter(service *sitebuilds.Service, flagOn bool, audit auditWrite
 	}
 	r := chi.NewRouter()
 	r.Route("/api/projects/{projectId}/apps/{appId}", func(r chi.Router) {
-		h.PreviewRoutes(r, gate("developer"), gate("admin"), darkGate(flagOn))
+		h.PreviewRoutes(r, gate("developer"), gate("admin"))
 	})
 	return r
 }
@@ -53,18 +52,6 @@ var appPreviewRoutes = []struct{ method, path string }{
 	{"PUT", "/api/projects/p1/apps/a1/previews/access"}, {"PUT", "/api/projects/p1/apps/a1/previews/variables"},
 	{"PUT", "/api/projects/p1/apps/a1/previews/database"},
 	{"DELETE", "/api/projects/p1/apps/a1/previews/pv1"},
-}
-
-// With the apppreviews flag off every preview route answers as if it were never mounted.
-func TestAppPreviews_FlagOffIsNotFound(t *testing.T) {
-	router := appPreviewRouter(sitebuilds.NewService(nil, nil, nil, nil, nil, sitebuilds.Options{Mode: sitebuilds.ModeOn}), false, nil)
-	for _, route := range appPreviewRoutes {
-		recorder := httptest.NewRecorder()
-		router.ServeHTTP(recorder, appPreviewRequest(route.method, route.path, "admin", "{}"))
-		if recorder.Code != http.StatusNotFound || recorder.Body.String() != "404 page not found\n" {
-			t.Errorf("%s %s = %d %q, want unmounted", route.method, route.path, recorder.Code, recorder.Body.String())
-		}
-	}
 }
 
 func TestAppPreviews_ModeNeedsDeveloperAndAccessNeedsAdmin(t *testing.T) {
@@ -152,7 +139,7 @@ func (previewApps) Get(projectID, id string) (*apphost.App, error) {
 func TestAppPreviews_AccessRouteWritesTheAuditEntry(t *testing.T) {
 	store := &previewStore{connection: &sitebuilds.AppConnection{}}
 	service := sitebuilds.NewService(store, nil, nil, nil, nil, sitebuilds.Options{Mode: sitebuilds.ModeOn})
-	service.EnableApps(sitebuilds.AppSupport{Apps: previewApps{}, Flags: features.NewStatic(features.AppGitBuilds, features.AppPreviews)})
+	service.EnableApps(sitebuilds.AppSupport{Apps: previewApps{}})
 	audit := &recordedAudit{}
 	router := appPreviewRouter(service, true, audit)
 	recorder := httptest.NewRecorder()
@@ -182,8 +169,7 @@ func (v *previewVault) DeletePreviewSecret(ref apphost.SecretRef) error {
 func variablesRouter(audit auditWriter) (http.Handler, *previewStore) {
 	store := &previewStore{connection: &sitebuilds.AppConnection{}}
 	service := sitebuilds.NewService(store, nil, nil, nil, nil, sitebuilds.Options{Mode: sitebuilds.ModeOn})
-	service.EnableApps(sitebuilds.AppSupport{Apps: previewApps{}, PreviewSecrets: &previewVault{values: map[string]string{}},
-		Flags: features.NewStatic(features.AppGitBuilds, features.AppPreviews)})
+	service.EnableApps(sitebuilds.AppSupport{Apps: previewApps{}, PreviewSecrets: &previewVault{values: map[string]string{}}})
 	return appPreviewRouter(service, true, audit), store
 }
 
@@ -264,8 +250,7 @@ func (k *previewKeeper) RemoveOnRequest(_ context.Context, _, _, id string) erro
 func keeperRouter(keeper *previewKeeper) http.Handler {
 	store := &previewStore{connection: &sitebuilds.AppConnection{}}
 	service := sitebuilds.NewService(store, nil, nil, nil, nil, sitebuilds.Options{Mode: sitebuilds.ModeOn})
-	service.EnableApps(sitebuilds.AppSupport{Apps: previewApps{}, Previews: keeper,
-		Flags: features.NewStatic(features.AppGitBuilds, features.AppPreviews)})
+	service.EnableApps(sitebuilds.AppSupport{Apps: previewApps{}, Previews: keeper})
 	return appPreviewRouter(service, true, nil)
 }
 
@@ -341,7 +326,7 @@ func valuesRouter() http.Handler {
 	store := &previewStore{connection: &sitebuilds.AppConnection{Previews: sitebuilds.PreviewSettings{Mode: sitebuilds.PreviewModePullRequests,
 		Variables: []apphost.PreviewVariable{{Name: "MODE", From: apphost.PreviewFromOwn, Kind: apphost.KindLiteral, Value: &literal}}}}}
 	service := sitebuilds.NewService(store, nil, nil, nil, nil, sitebuilds.Options{Mode: sitebuilds.ModeOn})
-	service.EnableApps(sitebuilds.AppSupport{Apps: previewApps{}, Flags: features.NewStatic(features.AppGitBuilds, features.AppPreviews)})
+	service.EnableApps(sitebuilds.AppSupport{Apps: previewApps{}})
 	return asCaller(appPreviewRouter(service, true, nil))
 }
 
@@ -382,7 +367,7 @@ func auditedRemoval(keeper *previewKeeper, previewID string) *recordedAudit {
 	audit := &recordedAudit{}
 	store := &previewStore{connection: &sitebuilds.AppConnection{}}
 	service := sitebuilds.NewService(store, nil, nil, nil, nil, sitebuilds.Options{Mode: sitebuilds.ModeOn})
-	service.EnableApps(sitebuilds.AppSupport{Apps: previewApps{}, Previews: keeper, Flags: features.NewStatic(features.AppGitBuilds, features.AppPreviews)})
+	service.EnableApps(sitebuilds.AppSupport{Apps: previewApps{}, Previews: keeper})
 	appPreviewRouter(service, true, audit).ServeHTTP(httptest.NewRecorder(),
 		appPreviewRequest("DELETE", "/api/projects/p1/apps/a1/previews/"+previewID, "developer", ""))
 	return audit

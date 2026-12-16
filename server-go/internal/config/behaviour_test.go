@@ -1,13 +1,11 @@
 package config
 
 import (
-	"context"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/behaviour"
-	"github.com/excalibase/provisioning-poc/internal/features"
 )
 
 func clearBehaviourEnv(t *testing.T) {
@@ -15,20 +13,6 @@ func clearBehaviourEnv(t *testing.T) {
 	t.Setenv("CORS_ORIGINS", "https://app.test")
 	for _, name := range behaviourEnvNames {
 		t.Setenv(name, "")
-	}
-}
-
-// EXC-844: behaviour review ships dark and runs on every mode.
-func TestLoad_BehaviourReviewIsOffUntilItsVariableSaysTrue(t *testing.T) {
-	clearBehaviourEnv(t)
-	for _, mode := range []string{"", "docker"} {
-		t.Setenv("PROVISIONER_MODE", mode)
-		for value, want := range map[string]bool{"": false, "yes": false, "false": false, "true": true} {
-			t.Setenv("FEATURE_BEHAVIOURREVIEW", value)
-			if got := Load().Features().Enabled(context.Background(), features.BehaviourReview); got != want {
-				t.Errorf("mode %q FEATURE_BEHAVIOURREVIEW=%q: enabled=%v, want %v", mode, value, got, want)
-			}
-		}
 	}
 }
 
@@ -62,7 +46,7 @@ func TestLoad_BehaviourSettingsComeFromTheEnvironment(t *testing.T) {
 
 // A typo in a threshold must stop the boot while the flag is on: falling back to a
 // default would hide the mistake, and the default may not be what the operator meant.
-func TestValidate_ABadBehaviourSettingFailsBootWhileTheFlagIsOn(t *testing.T) {
+func TestValidate_ABadBehaviourSettingFailsBoot(t *testing.T) {
 	bad := map[string]string{
 		"BEHAVIOUR_SUSTAINED_PERCENT": "abc", "BEHAVIOUR_SUSTAINED_MINUTES": "0", "BEHAVIOUR_WINDOW_MINUTES": "-5",
 		"BEHAVIOUR_EVAL_MINUTES": "0", "BEHAVIOUR_GROWTH_FACTOR": "0.5", "BEHAVIOUR_TIER_MBPS": "free=fast",
@@ -71,20 +55,15 @@ func TestValidate_ABadBehaviourSettingFailsBootWhileTheFlagIsOn(t *testing.T) {
 	}
 	for name, value := range bad {
 		clearBehaviourEnv(t)
-		t.Setenv("FEATURE_BEHAVIOURREVIEW", "true")
 		t.Setenv(name, value)
 		err := Load().Validate()
 		if err == nil || !strings.Contains(err.Error(), name) {
 			t.Errorf("%s=%q: Validate() = %v, want an error naming the variable", name, value, err)
 		}
-		t.Setenv("FEATURE_BEHAVIOURREVIEW", "")
-		if err := Load().Validate(); err != nil {
-			t.Errorf("%s=%q with the flag off must not stop the boot: %v", name, value, err)
-		}
 	}
 }
 
-func TestValidate_IncoherentBehaviourSettingsFailBootWhileTheFlagIsOn(t *testing.T) {
+func TestValidate_IncoherentBehaviourSettingsFailBoot(t *testing.T) {
 	for name, env := range map[string]map[string]string{
 		"a backwards symmetry band":                  {"BEHAVIOUR_SYMMETRY_LOW": "2", "BEHAVIOUR_SYMMETRY_HIGH": "1"},
 		"more sustained minutes than the window":     {"BEHAVIOUR_WINDOW_MINUTES": "30", "BEHAVIOUR_SUSTAINED_MINUTES": "45"},
@@ -93,7 +72,6 @@ func TestValidate_IncoherentBehaviourSettingsFailBootWhileTheFlagIsOn(t *testing
 		"a day-hours count above the hours in a day": {"BEHAVIOUR_SYMMETRY_DAY_HOURS": "30"},
 	} {
 		clearBehaviourEnv(t)
-		t.Setenv("FEATURE_BEHAVIOURREVIEW", "true")
 		for k, v := range env {
 			t.Setenv(k, v)
 		}

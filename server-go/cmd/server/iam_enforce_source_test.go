@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/iam"
 	"github.com/excalibase/provisioning-poc/internal/iam/enforce"
 )
@@ -109,18 +108,15 @@ func (s *outcomeSink) take() []enforce.Outcome {
 }
 
 // enforcedMatrix is the policy matrix's router with the enforcing gate mounted over source.
-func enforcedMatrix(t *testing.T, source *enforceSource, flags features.Flags) (*policyHarness, []principal, *outcomeSink) {
+func enforcedMatrix(t *testing.T, source *enforceSource) (*policyHarness, []principal, *outcomeSink) {
 	t.Helper()
 	sink := &outcomeSink{}
 	harness, principals := policyRouterTweaked(t, func(*domain.DatabaseInstance) {}, func(deps *handlerDeps) {
-		deps.iamEnforce = enforce.New(enforce.Options{Flags: flags, Directory: source, Grants: source, Observe: sink.add})
+		deps.iamEnforce = enforce.New(enforce.Options{Directory: source, Grants: source, Observe: sink.add})
 	})
 	source.matrixIAM.platform = harness.platform
 	return harness, principals, sink
 }
-
-func iamOn() features.Flags  { return features.NewStatic(features.IAMEnforce) }
-func iamOff() features.Flags { return features.NewStatic() }
 
 // The gate main builds comes from the store: one that can read orgs and attachments decides, and one that cannot
 // refuses everything while the flag is on, because a flag that is on never runs without the decision.
@@ -128,18 +124,13 @@ func TestNewIAMEnforce_AStoreThatCannotDecideRefusesWhileTheFlagIsOn(t *testing.
 	passed := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	request := httptest.NewRequest(http.MethodGet, "/healthz", nil)
 	recorder := httptest.NewRecorder()
-	newIAMEnforce(struct{}{}, iamOn()).Middleware(passed).ServeHTTP(recorder, request)
+	newIAMEnforce(struct{}{}).Middleware(passed).ServeHTTP(recorder, request)
 	if recorder.Code != http.StatusServiceUnavailable {
 		t.Errorf("a store that cannot decide: %d, want 503", recorder.Code)
 	}
 	recorder = httptest.NewRecorder()
-	newIAMEnforce(newEnforceSource(), iamOn()).Middleware(passed).ServeHTTP(recorder, request)
+	newIAMEnforce(newEnforceSource()).Middleware(passed).ServeHTTP(recorder, request)
 	if recorder.Code != http.StatusNoContent {
 		t.Errorf("a store that decides, on a public route: %d, want it to pass", recorder.Code)
-	}
-	recorder = httptest.NewRecorder()
-	newIAMEnforce(struct{}{}, iamOff()).Middleware(passed).ServeHTTP(recorder, request)
-	if recorder.Code != http.StatusNoContent {
-		t.Errorf("with the flag off: %d, want next", recorder.Code)
 	}
 }

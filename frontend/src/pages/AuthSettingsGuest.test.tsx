@@ -25,6 +25,8 @@ function serve(features: Record<string, boolean>) {
     if (path === '/config') return { data: { deploymentMode: 'selfhosted', features } };
     if (path === SETTINGS_PATH) return { data: settings };
     if (path === PROVIDERS_PATH) return { data: { providers: [] } };
+    if (path === '/projects/proj-1/auth-providers') return { data: { providers: [] } };
+    if (path === '/projects/proj-1/auth-hooks') return { data: { secretSet: false, canChange: true, hooks: [] } };
     return { data: [] };
   });
 }
@@ -47,20 +49,11 @@ beforeEach(() => {
 });
 
 describe('guest sign-in', () => {
-  test('stays hidden while the authguest feature is off', async () => {
-    serve({ authoauth: true, authotp: true });
-    renderPage();
-    await screen.findByTestId('redirect-urls-card');
-    expect(screen.queryByTestId('guest-sign-in-card')).not.toBeInTheDocument();
-  });
-
-  test('shows with authguest alone, beside the new-user switch it obeys', async () => {
-    serve({ authguest: true });
+  test('shows beside the new-user switch it obeys', async () => {
+    serve({});
     renderPage();
     const card = await screen.findByTestId('guest-sign-in-card');
     expect(within(card).getByLabelText(/guest accounts/i)).toBeChecked();
     expect(screen.getByTestId('redirect-urls-card')).toBeInTheDocument();
-    expect(screen.queryByTestId('email-sign-in-card')).not.toBeInTheDocument();
-    expect(screen.queryByTestId('auth-providers')).not.toBeInTheDocument();
   });
 });

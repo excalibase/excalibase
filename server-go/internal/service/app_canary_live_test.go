@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/testutil/containerexec"
 	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 )
@@ -114,7 +113,6 @@ func TestLiveCanaryShareThenPromoteAndAbort(t *testing.T) {
 	// One copy serving: a canary of one copy takes half, the only share a Free app can be given.
 	app.DeployStrategy = apphost.StrategyCanary
 	svc, deploys, apps := lab.service(app)
-	svc.SetFeatureFlags(features.NewStatic(features.AppBlueGreen, features.AppCanary))
 	setImage := func(image string) {
 		apps.mu.Lock()
 		apps.apps[app.ProjectID+"/"+app.ID].Image = image

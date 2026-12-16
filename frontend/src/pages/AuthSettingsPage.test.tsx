@@ -14,6 +14,8 @@ function serve(settings: { siteUrl: string; requireEmailVerification: boolean },
   vi.mocked(api.get).mockImplementation(async (path: string) => {
     if (path === SETTINGS_PATH) return { data: settings };
     if (path === '/config') return { data: { deploymentMode: 'selfhosted', appHosting: true } };
+    if (path === '/projects/proj-1/auth-providers') return { data: { providers: [] } };
+    if (path === '/projects/proj-1/auth-hooks') return { data: { secretSet: false, canChange: true, hooks: [] } };
     return { data: apps };
   });
 }

@@ -11,7 +11,6 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/handler"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/wakerapi"
@@ -49,13 +48,6 @@ type serverlessWaker struct {
 	wake    *warmpool.WakeService
 }
 
-// serverlessOffered is whether users may choose serverless: a Kubernetes install with the warm pool on
-// whose chart named a way for clients to reach the waker. It is the condition the sleep is built under.
-func serverlessOffered(ctx context.Context, cfg config.AppConfig, flags features.Flags) bool {
-	return cfg.ProvisionerMode == string(domain.ModeK8s) && features.Enabled(ctx, flags, features.ServerlessWarmPool) &&
-		config.ServerlessWakerIngress() == wakerIngressCilium
-}
-
 // serverlessIfReachable builds the idle sleep and the waker's handler only when
 // the chart named a way for clients to reach the waker; otherwise it logs why and
 // returns nil, so no database is routed to a waker nobody can reach.
@@ -63,7 +55,7 @@ func serverlessIfReachable(cfg config.AppConfig, ingress string, store warmPoolS
 	if ingress == wakerIngressCilium {
 		return buildServerless(cfg, store, kube, parts, leader)
 	}
-	log.Printf("serverless warm pool: no database is put to sleep, SERVERLESS_WAKER_INGRESS is %q: the chart names no way for clients to reach the waker (waker.ciliumPolicy)", ingress)
+	log.Printf("serverless warm pool: no database is put to sleep, SERVERLESS_WAKER_INGRESS is %q: the chart names no way for clients to reach the waker (the cluster serves cilium.io/v2/CiliumNetworkPolicy)", ingress)
 	return nil, nil
 }
 

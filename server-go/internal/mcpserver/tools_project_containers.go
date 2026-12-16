@@ -5,8 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-
-	"github.com/excalibase/provisioning-poc/internal/features"
 )
 
 // ownerPasswordField is where the add route shows the owner password, once.
@@ -42,13 +40,13 @@ const addDatabasePollHint = "The database is being built in the background and c
 
 func projectContainerTools() []entry {
 	return []entry{
-		dark(features.ProjectContainers, tool("list_project_containers", "List the project containers of every org the caller belongs to, with the services each holds. "+
-			"Refused on a connection limited to one project: use list_project_services there. Read-only.", readTool, listProjectContainers)),
-		dark(features.ProjectContainers, tool("list_project_services", "List what one project container holds: its databases, apps and sites, each with kind, id, name and status. "+
-			"project_id is the container's id (prj-...), from list_project_containers. Read-only.", readTool, listProjectServices)),
-		dark(features.ProjectContainers, tool("add_project_database", "Add a database to a project container. It spends the org's plan budget, so it needs the org's owner or admin role, "+
+		tool("list_project_containers", "List the project containers of every org the caller belongs to, with the services each holds. "+
+			"Refused on a connection limited to one project: use list_project_services there. Read-only.", readTool, listProjectContainers),
+		tool("list_project_services", "List what one project container holds: its databases, apps and sites, each with kind, id, name and status. "+
+			"project_id is the container's id (prj-...), from list_project_containers. Read-only.", readTool, listProjectServices),
+		tool("add_project_database", "Add a database to a project container. It spends the org's plan budget, so it needs the org's owner or admin role, "+
 			"and a connection limited to one project is refused. A project holds more than one database only while the platform allows it, and from the second on the database needs a name of its own (unique in the project, even beside one being deleted). "+singleHostGap+" "+
-			"The answer comes back at once with the database provisioning; "+addDatabasePollHint, writeTool, addProjectDatabase)),
+			"The answer comes back at once with the database provisioning; "+addDatabasePollHint, writeTool, addProjectDatabase),
 	}
 }
 

@@ -38,19 +38,16 @@ good ENGINE_SOCKET_UID=0 APP_HOSTING_ENABLED=true APP_EGRESS=internet APP_EGRESS
 good ENGINE_SOCKET_UID=0 APP_EGRESS=internet >/dev/null || fail "refused egress with app hosting off, where nothing uses it"
 good ENGINE_SOCKET_UID=0 >/dev/null || fail "rootless Podman without egress refused"
 
-# EXC-662: auth hooks may not start without the host's own addresses refused to them.
-if good FEATURE_AUTHHOOKS=true >/dev/null 2>&1; then
-  fail "auth hooks started with no AUTH_HOOKS_DENY_CIDRS"
-fi
+# EXC-662: auth hooks follow AUTH_HOOKS_DENY_CIDRS: unset means no hooks; a list that is set must be valid.
 for blank in , ' ' ' , ' 203.0.113.7 'not-a-cidr/32' 203.0.113.7/32,bogus 203.0.113.7/33 2001:db8::7/129 '203.0.113.7/32 198.51.100.9/32'; do
-  if good FEATURE_AUTHHOOKS=true "AUTH_HOOKS_DENY_CIDRS=$blank" >/dev/null 2>&1; then
+  if good "AUTH_HOOKS_DENY_CIDRS=$blank" >/dev/null 2>&1; then
     fail "auth hooks started with AUTH_HOOKS_DENY_CIDRS='$blank'"
   fi
 done
-good FEATURE_AUTHHOOKS=true AUTH_HOOKS_DENY_CIDRS=203.0.113.7/32 >/dev/null || fail "auth hooks with a deny list refused"
-good FEATURE_AUTHHOOKS=true 'AUTH_HOOKS_DENY_CIDRS=203.0.113.0/24, 2001:db8::7/128,' >/dev/null \
+good AUTH_HOOKS_DENY_CIDRS=203.0.113.7/32 >/dev/null || fail "auth hooks with a deny list refused"
+good 'AUTH_HOOKS_DENY_CIDRS=203.0.113.0/24, 2001:db8::7/128,' >/dev/null \
   || fail "a deny list with spaces and a trailing comma refused, which the chart accepts"
-good FEATURE_AUTHHOOKS=false >/dev/null || fail "auth hooks off needs no deny list"
+good >/dev/null || fail "no deny list needs none"
 
 # EXC-547: git builds run untrusted code; they may not start without the host's own addresses refused to them.
 if good SITES_GIT_BUILDS_ENABLED=true >/dev/null 2>&1; then

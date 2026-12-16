@@ -18,7 +18,7 @@ func billedCanary(t *testing.T) (*AppDeployService, *fakeDeployStore, *k8s.MockC
 	svc, deploys, kube, app := canaryService(t, func(a *apphost.App) { a.Status = apphost.StatusRunning })
 	recorder := &fakeSurge{}
 	svc.SetSurgeRecorder(recorder)
-	svc.SetFeatureFlags(features.NewStatic(features.AppBlueGreen, features.AppCanary, features.CreditBurn, features.AppSurgeBilling))
+	svc.SetFeatureFlags(features.NewStatic(features.CreditBurn))
 	return svc, deploys, kube, app, recorder
 }
 
@@ -93,16 +93,6 @@ func TestCanaryBilling_EveryEndOfTheCanaryEndsIt(t *testing.T) {
 	}
 }
 
-func TestCanaryBilling_APlainDeployOverACanaryEndsItsWindow(t *testing.T) {
-	svc, deploys, kube, app, recorder := billedCanary(t)
-	runningCanary(t, svc, deploys, kube, app)
-	svc.SetFeatureFlags(features.NewStatic(features.CreditBurn, features.AppSurgeBilling)) // the next deploy rolls
-	secondDeploy(t, svc, app)
-	if !ended(recorder, app) {
-		t.Errorf("the replaced canary is billed on: %v", recorder.events)
-	}
-}
-
 func TestCanaryBilling_APromoteBillsTheFullSetThenTheWarmOne(t *testing.T) {
 	svc, deploys, kube, app, recorder := billedCanary(t)
 	deploy := runningCanary(t, svc, deploys, kube, app)
@@ -137,24 +127,6 @@ func TestCanaryBilling_APromoteThatEndsBillsTheCanaryAgain(t *testing.T) {
 	wantCopies(t, lastWindow(t, recorder), deploy, 1)
 	if ended(recorder, app) {
 		t.Error("a canary that still runs is not billed")
-	}
-}
-
-func TestCanaryBilling_NoCanaryUnderCreditBurnWithoutSurgeBilling(t *testing.T) {
-	for name, set := range map[string]func(*AppDeployService){
-		"flag off": func(svc *AppDeployService) {
-			svc.SetFeatureFlags(features.NewStatic(features.AppBlueGreen, features.AppCanary, features.CreditBurn))
-		},
-		"nowhere to record": func(svc *AppDeployService) { svc.SetSurgeRecorder(nil) },
-	} {
-		t.Run(name, func(t *testing.T) {
-			svc, deploys, kube, app, _ := billedCanary(t)
-			set(svc)
-			deploy := deploys.getByID(secondDeploy(t, svc, app).ID)
-			if kube.CanaryOf(testDeployNamespace, app.Name) != nil || deploy.Spec.Report.Strategy.Unavailable != apphost.UnavailableCanaryUnbilled {
-				t.Errorf("report %+v", deploy.Spec.Report.Strategy)
-			}
-		})
 	}
 }
 

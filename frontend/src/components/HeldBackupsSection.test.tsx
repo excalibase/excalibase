@@ -67,14 +67,6 @@ describe('HeldBackupsSection', () => {
     expect(screen.queryByText('No backups are being kept.')).toBeNull();
   });
 
-  test('is absent, and reads nothing, while project containers are off', async () => {
-    mockApi({}, [backup]);
-    const { container } = renderSection();
-    await vi.waitFor(() => expect(api.get).toHaveBeenCalledWith('/config'));
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(container).toBeEmptyDOMElement();
-    expect(api.get).not.toHaveBeenCalledWith('/orgs/o1/retained-backups');
-  });
 
   test('offers Restore and Download only where the server says they work, and says why not', async () => {
     mockApi({ projectcontainers: true }, [backup, notRestorable]);

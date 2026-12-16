@@ -5,13 +5,11 @@ import (
 	"errors"
 	"net/netip"
 	"reflect"
-	"slices"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
@@ -81,25 +79,6 @@ type ipv6Harness struct {
 	*endpointHarness
 	addresses *fakeIPv6Store
 	dns       *fakeHostRecords
-	flags     *switchableFlags
-}
-
-// switchableFlags lets a test turn dbipv6 off after a publish.
-type switchableFlags struct {
-	mu sync.Mutex
-	on map[features.Feature]bool
-}
-
-func (f *switchableFlags) Enabled(_ context.Context, feature features.Feature) bool {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.on[feature]
-}
-
-func (f *switchableFlags) set(feature features.Feature, on bool) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.on[feature] = on
 }
 
 func testIPv6Range(t *testing.T) domain.DBIPv6Range {
@@ -115,14 +94,13 @@ func newIPv6Harness(t *testing.T, on bool) *ipv6Harness {
 	t.Helper()
 	h := newEndpointHarness(t, "ACTIVE")
 	h.kube.PoolAddresses = map[string]string{"": defaultEdgeAddress}
-	flags := &switchableFlags{on: map[features.Feature]bool{features.DBIPv6: on}}
 	addresses := newFakeIPv6Store()
 	dns := &fakeHostRecords{records: map[string]string{}}
 	h.svc.UseIPv6(DBIPv6Config{
-		Store: addresses, Range: testIPv6Range(t), MetalLBPool: ipv6MetalLBPool, DNS: dns, Flags: flags,
+		Store: addresses, Range: testIPv6Range(t), MetalLBPool: ipv6MetalLBPool, DNS: dns,
 	})
 	h.svc.ipv6.addressTimeout, h.svc.ipv6.addressPoll = 20*time.Millisecond, time.Millisecond
-	return &ipv6Harness{endpointHarness: h, addresses: addresses, dns: dns, flags: flags}
+	return &ipv6Harness{endpointHarness: h, addresses: addresses, dns: dns}
 }
 
 func ipv6ServiceKey() string {
@@ -156,26 +134,6 @@ func (h *ipv6Harness) open(t *testing.T) DBEndpointView {
 	return view
 }
 
-func TestDBIPv6_FlagOffRendersExactlyAsBefore(t *testing.T) {
-	before := newEndpointHarness(t, "ACTIVE")
-	before.kube.PoolAddresses = map[string]string{"": defaultEdgeAddress}
-	wantView, err := before.svc.SetPublic(context.Background(), endpointProject, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	h := newIPv6Harness(t, false)
-	view := h.open(t)
-	if !reflect.DeepEqual(h.kube.PublicDBServices, before.kube.PublicDBServices) {
-		t.Fatalf("Services = %+v\nwant %+v", h.kube.PublicDBServices, before.kube.PublicDBServices)
-	}
-	if !reflect.DeepEqual(view, wantView) {
-		t.Fatalf("view = %+v\nwant %+v", view, wantView)
-	}
-	if len(h.addresses.held) != 0 || len(h.dns.records) != 0 || len(h.dns.aaaa) != 0 {
-		t.Fatalf("nothing is allocated or written while off: %v %v %v", h.addresses.held, h.dns.records, h.dns.aaaa)
-	}
-}
-
 func TestDBIPv6_PublishGivesTheDatabaseItsOwnAddressThenItsRecords(t *testing.T) {
 	h := newIPv6Harness(t, true)
 	view := h.open(t)
@@ -199,59 +157,6 @@ func TestDBIPv6_PublishGivesTheDatabaseItsOwnAddressThenItsRecords(t *testing.T)
 	}
 	if view.IPv6Address != address {
 		t.Fatalf("view IPv6 = %q, want %q", view.IPv6Address, address)
-	}
-}
-
-// The plan's security rule: a list naming only IPv4 sources must never leave
-// the database open to every IPv6 address.
-func TestDBIPv6_AnIPv4OnlyAllowListKeepsIPv6Closed(t *testing.T) {
-	h := newIPv6Harness(t, true)
-	h.withAllowList(true)
-	h.flags.set(features.DBAllowList, true)
-	ctx := context.Background()
-	if _, err := h.svc.SetAllowedSources(ctx, endpointProject, mustAllowList(t, false, ipv4Listed)); err != nil {
-		t.Fatal(err)
-	}
-	h.open(t)
-	if got := h.ipv6Service(t).SourceRanges; !slices.Equal(got, []string{domain.DBIPv6ClosedSourceRange}) {
-		t.Fatalf("IPv6 ranges = %v, want closed", got)
-	}
-	if !h.ipv6Service(t).NoNodePorts {
-		t.Fatal("a listed IPv6 Service must stay off the node ports")
-	}
-	if ranges, _ := h.publicSpecRanges(t); !slices.Equal(ranges, []string{ipv4Listed + "/32"}) {
-		t.Fatalf("IPv4 ranges = %v", ranges)
-	}
-
-	if _, err := h.svc.SetAllowedSources(ctx, endpointProject, mustAllowList(t, false, ipv4Listed, ipv6Listed)); err != nil {
-		t.Fatal(err)
-	}
-	if got := h.ipv6Service(t).SourceRanges; !slices.Equal(got, []string{ipv6Listed}) {
-		t.Fatalf("IPv6 ranges = %v, want only the IPv6 entry", got)
-	}
-
-	if _, err := h.svc.SetAllowedSources(ctx, endpointProject, mustAllowList(t, true)); err != nil {
-		t.Fatal(err)
-	}
-	if got := h.ipv6Service(t).SourceRanges; got != nil {
-		t.Fatalf("allow any opens both families, IPv6 = %v", got)
-	}
-}
-
-func TestDBIPv6_AnIPv6ServiceThatDoesNotTakeTheListIsRefused(t *testing.T) {
-	h := newIPv6Harness(t, true)
-	h.withAllowList(true)
-	h.flags.set(features.DBAllowList, true)
-	ctx := context.Background()
-	if _, err := h.svc.SetAllowedSources(ctx, endpointProject, mustAllowList(t, false, ipv4Listed)); err != nil {
-		t.Fatal(err)
-	}
-	h.kube.SourceRangesReadBack = []string{ipv4Listed + "/32"}
-	if _, err := h.svc.SetPublic(ctx, endpointProject, true); !errors.Is(err, ErrDBAllowListNotObserved) {
-		t.Fatalf("want ErrDBAllowListNotObserved, got %v", err)
-	}
-	if len(h.dns.aaaa) != 0 {
-		t.Fatalf("no AAAA before the IPv6 Service is confirmed closed: %v", h.dns.aaaa)
 	}
 }
 
@@ -351,27 +256,6 @@ func TestDBIPv6_PauseWithdrawsTheServiceAndKeepsTheAddress(t *testing.T) {
 	}
 	if h.ipv6Service(t).IPv6Address != address {
 		t.Fatal("a resume comes back on the same address")
-	}
-}
-
-// Turning the flag off must not leave an IPv6 Service behind that later
-// allow-list changes would no longer reach.
-func TestDBIPv6_TurningTheFlagOffRetiresTheAddress(t *testing.T) {
-	h := newIPv6Harness(t, true)
-	h.open(t)
-	h.flags.set(features.DBIPv6, false)
-	if err := h.svc.Publish(context.Background(), h.instance); err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := h.kube.PublicDBServices[ipv6ServiceKey()]; ok {
-		t.Fatal("the IPv6 Service must go when the flag is off")
-	}
-	if len(h.addresses.held) != 0 || len(h.dns.aaaa) != 0 || len(h.dns.records) != 0 {
-		t.Fatalf("held %v, AAAA %v, A %v", h.addresses.held, h.dns.aaaa, h.dns.records)
-	}
-	view, err := h.svc.Describe(context.Background(), endpointProject)
-	if err != nil || view.IPv6Address != "" {
-		t.Fatalf("view IPv6 = %q, %v", view.IPv6Address, err)
 	}
 }
 

@@ -65,15 +65,6 @@ describe('ProvisionPage copies', () => {
     expect(Array.from(select.querySelectorAll('option')).map((option) => option.value)).toEqual(['1', '2', '3']);
   });
 
-  test('is absent when the feature is off or the plan allows one copy', async () => {
-    const off = renderPage({ feature: false, tier: 'STANDARD', maxCopies: 3 });
-    await loaded();
-    expect(screen.queryByTestId('provision-copies')).not.toBeInTheDocument();
-    off.unmount();
-    renderPage({ feature: true, tier: 'FREE', maxCopies: 1 });
-    await loaded();
-    expect(screen.queryByTestId('provision-copies')).not.toBeInTheDocument();
-  });
 
   test('sends the chosen copies, and none when left at one', async () => {
     const user = userEvent.setup();

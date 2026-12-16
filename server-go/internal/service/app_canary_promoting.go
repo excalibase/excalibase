@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
-	"github.com/excalibase/provisioning-poc/internal/features"
+
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 )
 
@@ -160,9 +160,7 @@ func (s *AppDeployService) settlePromote(ctx context.Context, app *apphost.App, 
 
 // mayPromote asks again what was asked when the promote was accepted: the copies took a while to come up.
 func (s *AppDeployService) mayPromote(ctx context.Context, app *apphost.App, deploy *apphost.Deploy) error {
-	if !features.Enabled(ctx, s.flags, features.AppCanary) {
-		return ErrCanaryOff
-	}
+
 	if want := strategyOf(deploy).PromoteVersion; app.Version != want {
 		return fmt.Errorf(msgAppVersionAt, apphost.ErrAppVersionConflict, app.Version, want)
 	}

@@ -30,7 +30,7 @@ func newPostgresServerSites(t *testing.T, project string) *serverSitesHarness {
 	store := sites.NewPostgresStore(platformDB(t).DB())
 	publisher := sitestest.NewPublisher()
 	service, err := sites.NewService(store, publisher, sitestest.NewOrigins(), sites.Options{BaseDomain: "example.app", SpoolDir: t.TempDir(),
-		Flags: features.NewStatic(features.SitesServer), Code: store, OutboundWorker: "excalibase-sites-outbound",
+		Flags: features.NewStatic(), Code: store, OutboundWorker: "excalibase-sites-outbound",
 		Outbound: &sitestest.Outbound{Worker: "excalibase-sites-outbound"}})
 	if err != nil {
 		t.Fatalf("NewService: %v", err)

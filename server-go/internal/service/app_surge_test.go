@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 )
 
@@ -58,9 +57,6 @@ func surgeService(t *testing.T, on bool) (*AppDeployService, *fakeDeployStore, *
 	svc, deploys, kube, app := blueGreenService(t, true, nil)
 	recorder := &fakeSurge{}
 	svc.SetSurgeRecorder(recorder)
-	if on {
-		svc.SetFeatureFlags(features.NewStatic(features.AppBlueGreen, features.AppSurgeBilling))
-	}
 	return svc, deploys, kube, app, recorder
 }
 
@@ -89,26 +85,6 @@ func TestSurge_AFlipOpensAWindowForTheWarmSetAloneForAsLongAsItIsWarm(t *testing
 		t.Fatalf("the warm set reserves nothing: %+v", window)
 	}
 	_ = first
-}
-
-func TestSurge_FlagOffRecordsNothing(t *testing.T) {
-	svc, deploys, _, app, recorder := surgeService(t, false)
-	if deploy := deploys.getByID(secondDeploy(t, svc, app).ID); deploy.Status != apphost.DeployStatusSucceeded {
-		t.Fatalf("status %q: %s", deploy.Status, deploy.FailureReason)
-	}
-	_, _, events := recorder.snapshot()
-	if len(events) != 0 {
-		t.Fatalf("with the flag off the service wrote %v", events)
-	}
-}
-
-func TestSurge_ARollingDeployKeepsNoWarmSetAndRecordsNone(t *testing.T) {
-	svc, _, _, app, recorder := surgeService(t, true)
-	svc.SetFeatureFlags(features.NewStatic(features.AppSurgeBilling)) // blue-green off: the deploy rolls
-	secondDeploy(t, svc, app)
-	if _, _, events := recorder.snapshot(); len(events) != 0 {
-		t.Fatalf("a rolling deploy wrote %v", events)
-	}
 }
 
 func TestSurge_AFlipThatFailsOpensNoWindow(t *testing.T) {
@@ -175,7 +151,6 @@ func TestSurge_AWindowThatCannotBeWrittenDoesNotFailTheDeploy(t *testing.T) {
 
 func TestSurge_ASwitchBackOpensTheWindowOfTheSetItNowKeepsWarmAndTheOldOneEnds(t *testing.T) {
 	svc, deploys, _, app, recorder := surgeService(t, true)
-	svc.SetFeatureFlags(features.NewStatic(features.AppBlueGreen, features.AppSurgeBilling))
 	first := deploys.deploys[0].ID
 	secondDeploy(t, svc, app)
 	if _, err := switchBack(svc, app, first); err != nil {
@@ -208,7 +183,6 @@ func TestSurge_PausingOrDeletingTheAppEndsItsWindow(t *testing.T) {
 			f := newLifecycleFixture(t, apphost.StatusRunning)
 			recorder := &fakeSurge{}
 			f.svc.SetSurgeRecorder(recorder)
-			f.svc.SetFeatureFlags(features.NewStatic(features.AppSurgeBilling))
 			if err := stop(f); err != nil {
 				t.Fatal(err)
 			}
@@ -224,7 +198,6 @@ func TestSurge_APauseThatLeavesPodsRunningStillEndsTheWindow(t *testing.T) {
 	f := newLifecycleFixture(t, apphost.StatusRunning)
 	recorder := &fakeSurge{}
 	f.svc.SetSurgeRecorder(recorder)
-	f.svc.SetFeatureFlags(features.NewStatic(features.AppSurgeBilling))
 	f.kube.AppPodsGoneErr = fmt.Errorf("%w after 3m: web-1", k8s.ErrAppPodsRemain)
 	if _, err := f.svc.PauseApp(context.Background(), f.app.ProjectID, f.app.ID); err == nil {
 		t.Fatal("the pause finished with pods left")
@@ -239,7 +212,6 @@ func TestSurge_StoppingAProjectEndsTheWindowOfAnAppThatIsNotRunning(t *testing.T
 	f := newLifecycleFixture(t, apphost.StatusStopped)
 	recorder := &fakeSurge{}
 	f.svc.SetSurgeRecorder(recorder)
-	f.svc.SetFeatureFlags(features.NewStatic(features.AppSurgeBilling))
 	namespace, err := f.svc.namespaceFor(f.app.ProjectID)
 	if err != nil {
 		t.Fatal(err)

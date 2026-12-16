@@ -5,8 +5,6 @@ import (
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
-
-	"github.com/excalibase/provisioning-poc/internal/features"
 )
 
 // EXC-845: every tool reaches a project through the router, so a suspended
@@ -87,7 +85,7 @@ func isWriteTool(name string) bool {
 
 func withFeatures(settings Settings, tc routeCase) Settings {
 	if tc.features != nil {
-		settings.Features = features.NewStatic(tc.features...)
+		settings.Offered = func(string) bool { return true }
 	}
 	return settings
 }

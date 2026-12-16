@@ -7,8 +7,6 @@ import (
 	"net/http"
 	"net/netip"
 	"strings"
-
-	"github.com/excalibase/provisioning-poc/internal/features"
 )
 
 type dbAllowListArgs struct {
@@ -31,10 +29,10 @@ const dbAllowListNote = "access is unset (never chosen: an already open port adm
 
 func dbAllowListTools() []entry {
 	return []entry{
-		dark(features.DBAllowList, tool("get_db_allowed_sources", "Who may reach the project's public database port: the allowed addresses and ranges, "+
-			"and whether the port is open.", readTool, getDBAllowedSources)),
-		dark(features.DBAllowList, tool("set_db_allowed_sources", "Replace the addresses and CIDR ranges that may reach the project's public database port (Postgres, MySQL "+
-			"or the DocumentDB Mongo port). Anything not listed is refused at the network edge. Hosts and networks up to IPv4 /24 or IPv6 /48; wider is set in Studio. Admins only.", writeTool, setDBAllowedSources)),
+		tool("get_db_allowed_sources", "Who may reach the project's public database port: the allowed addresses and ranges, "+
+			"and whether the port is open.", readTool, getDBAllowedSources),
+		tool("set_db_allowed_sources", "Replace the addresses and CIDR ranges that may reach the project's public database port (Postgres, MySQL "+
+			"or the DocumentDB Mongo port). Anything not listed is refused at the network edge. Hosts and networks up to IPv4 /24 or IPv6 /48; wider is set in Studio. Admins only.", writeTool, setDBAllowedSources),
 	}
 }
 

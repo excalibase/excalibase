@@ -108,9 +108,8 @@ function Row({ backup, orgId }: Readonly<{ backup: HeldBackup; orgId: string }>)
 
 // Backups kept after a database was removed, until the day shown. An admin restores one into a new database or downloads its file.
 export function HeldBackupsSection({ orgId }: Readonly<{ orgId: string }>) {
-  const { data, isError, isLoading, featureOn } = useHeldBackups(orgId);
+  const { data, isError, isLoading } = useHeldBackups(orgId);
   const backups = data?.backups;
-  if (!featureOn) return null;
   return (
     <div className="p-4 bg-surface-card border border-border-primary rounded-[10px] space-y-3 text-[13px]" data-testid="held-backups">
       <h3 className="font-semibold text-text-primary">Backups kept from deleted projects</h3>

@@ -39,6 +39,7 @@ async function mockWorld(page: Page, opts: { role?: string; orgs?: unknown[] } =
   await at('**/api/orgs/org-1', { id: 'org-1', name: 'Acme', slug: 'acme', tier: 'FREE', ownerId: '1', role: 'owner' });
   await at('**/api/orgs/org-1/members', [{ userId: '1', username: 'admin', email: 'admin@test.com', role: 'owner' }]);
   await at('**/api/orgs/org-1/invites', []);
+  await at('**/api/projects/p1/db-read-address', { projectId: 'p1', replicas: 0, canChange: true });
   await at('**/api/provision', [PROJECT]);
   await at('**/api/provision/p1', PROJECT);
   await at('**/api/tiers', [{ tier: 'FREE', cpu: '1', memory: '2Gi', storageSize: '10Gi', maxStorageSize: '10Gi', maxApps: 3 }]);

@@ -17,7 +17,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
+
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/orgguard"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
@@ -78,7 +78,7 @@ func documentRecordVaultPath(projectID string) string {
 }
 
 func (s *ProvisioningService) documentEngineOn() bool {
-	return features.Enabled(context.Background(), s.flags, features.DocumentDBEngine)
+	return true
 }
 
 // documentTarget is where the engine reaches a project's gateway and what it

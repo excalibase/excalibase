@@ -1,5 +1,5 @@
 import { describe, test, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ReadAddressCard } from './ReadAddressCard';
@@ -59,12 +59,6 @@ describe('ReadAddressCard', () => {
     vi.mocked(api.put).mockReset();
   });
 
-  test('hidden and never asks the server while the flag is off', async () => {
-    renderCard(replicas, { featureOn: false });
-    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/config'));
-    expect(screen.queryByTestId('read-address-card')).not.toBeInTheDocument();
-    expect(api.get).not.toHaveBeenCalledWith(URL);
-  });
 
   test('shows the replicas, the apps note and what a replica read costs', async () => {
     renderCard(replicas);
@@ -133,11 +127,6 @@ describe('ReadAddressCard', () => {
     expect(screen.queryByTestId('read-address-add-copies')).not.toBeInTheDocument();
   });
 
-  test('one copy offers no way to add copies while choosing is off', async () => {
-    renderCard({ ...replicas, replicas: 0, reason: 'one-copy', internal: undefined });
-    expect(await screen.findByTestId('read-address-none')).toBeInTheDocument();
-    expect(screen.queryByTestId('read-address-add-copies')).not.toBeInTheDocument();
-  });
 
   test('an open read port left with no replica says it refuses connections', async () => {
     renderCard({

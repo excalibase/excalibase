@@ -11,7 +11,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/authz"
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
+
 	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
 	"github.com/go-chi/chi/v5"
 )
@@ -51,7 +51,7 @@ type authHookUpdate struct {
 func (h *ProvisioningHandler) SetAuthHookDeny(deny []netip.Prefix) { h.authHookDeny = deny }
 
 func (h *ProvisioningHandler) authHooksOn(ctx context.Context) bool {
-	return features.Enabled(ctx, h.authOAuth.Flags, features.AuthHooks)
+	return true
 }
 
 // GetAuthHooks serves GET /api/projects/{projectId}/auth-hooks: all three

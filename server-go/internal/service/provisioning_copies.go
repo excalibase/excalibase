@@ -40,7 +40,7 @@ func (s *ProvisioningService) Claim(ctx context.Context, projectID string, op Pr
 // and so cannot take the plan's copy count for granted (EXC-901). The flag alone
 // is not enough: a self-hosted install with it set charges nothing.
 func (s *ProvisioningService) perDatabaseCopies(ctx context.Context) bool {
-	return features.Enabled(ctx, s.flags, features.DBHA) || s.budgetCharges(ctx)
+	return true
 }
 
 // sizeByCopies fixes how many copies a new database runs, from the request when

@@ -43,7 +43,7 @@ func TestAuthMFA_ConcurrentEnablesOnThePostgresVaultKeepOneKeyAndNeverHang(t *te
 	}
 	h := NewProvisioningHandler(service.NewProvisioningService(store, provisioner.NewFactory(), nil), store)
 	h.SetAuthSettingsStore(store)
-	h.SetAuthOAuth(AuthOAuthDeps{Flags: features.NewStatic(features.AuthMFA), SignIn: store, MFA: store, Secrets: localVault, Audit: &recordingAudit{}})
+	h.SetAuthOAuth(AuthOAuthDeps{Flags: features.NewStatic(), SignIn: store, MFA: store, Secrets: localVault, Audit: &recordingAudit{}})
 	router := chi.NewRouter()
 	router.Put("/api/projects/{projectId}/auth-settings/mfa", h.PutAuthMFA)
 

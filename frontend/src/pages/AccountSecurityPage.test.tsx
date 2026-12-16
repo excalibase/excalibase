@@ -8,6 +8,11 @@ import { AccountSecurityPage } from './AccountSecurityPage';
 import { api } from '../api/client';
 
 vi.mock('../api/client', () => ({ api: { get: vi.fn(), post: vi.fn(), delete: vi.fn() } }));
+const deleteZone = vi.hoisted(() => ({ shown: false }));
+vi.mock('../components/account/DeleteAccountSection', async (importActual) => {
+  const actual = await importActual<typeof import('../components/account/DeleteAccountSection')>();
+  return { ...actual, DeleteAccountSection: (props: Parameters<typeof actual.DeleteAccountSection>[0]) => (deleteZone.shown ? actual.DeleteAccountSection(props) : null) };
+});
 vi.mock('qrcode', () => ({ toDataURL: vi.fn().mockResolvedValue('data:image/png;base64,AAAA') }));
 
 const PASSWORD = ['Acct', '9', 'pass'].join('');
@@ -32,7 +37,10 @@ function renderPage(enabled: boolean | 'fail', features: Record<string, boolean>
 }
 
 describe('AccountSecurityPage', () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    deleteZone.shown = false;
+  });
 
   test('an account without two-step is offered set-up, not forced into it; the button waits for the password', async () => {
     renderPage(false);
@@ -119,16 +127,10 @@ describe('AccountSecurityPage', () => {
     expect(screen.queryByRole('button', { name: 'Set up two-step sign-in' })).not.toBeInTheDocument();
   });
 
-  test('the delete danger zone is absent while accountdelete is off', async () => {
-    const { client } = renderPage(false, { accountdelete: false });
-    await screen.findByRole('button', { name: 'Set up two-step sign-in' });
-    await waitFor(() => expect(client.getQueryState(['config'])?.status).toBe('success'));
-    expect(screen.queryByTestId('delete-account')).not.toBeInTheDocument();
-    expect(api.get).not.toHaveBeenCalledWith('/auth/account/deletion-preview');
-  });
 
-  test('with accountdelete on, the danger zone asks for the code when two-step is on', async () => {
-    renderPage(true, { accountdelete: true });
+  test('the danger zone asks for the code when two-step is on', async () => {
+    deleteZone.shown = true;
+    renderPage(true);
     const zone = await screen.findByTestId('delete-account');
     await within(zone).findByRole('button', { name: 'Delete my account' });
     expect(within(zone).getByLabelText('Code from the app')).toBeInTheDocument();

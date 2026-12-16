@@ -45,13 +45,11 @@ spec:
             - name: REQUEST_METRICS_TARGETS
               value: {{ join "," .Values.requestMetrics.targets | quote }}
             {{- end }}
-            {{- if and (eq (toString .Values.env.FEATURE_SERVERLESSWARMPOOL) "true") (include "provisioning.wakerIngress" .) }}
+            {{- if include "provisioning.wakerIngress" . }}
             - name: SERVERLESS_WAKER_INGRESS
               value: {{ include "provisioning.wakerIngress" . | quote }}
             {{- end }}
             {{- if .Values.netmeter.enabled }}
-            - name: FEATURE_NETMETER
-              value: "true"
             - name: NETMETER_KUBELET_CA_FILE
               value: /etc/excalibase/kubelet-ca/ca.crt
             - name: NETMETER_KUBELET_PORT
@@ -111,11 +109,11 @@ spec:
                   name: {{ required "setupToken.existingSecret is required: a Secret holding the one-time first-admin token (openssl rand -hex 32); provisioning refuses to start without it" .Values.setupToken.existingSecret }}
                   key: {{ .Values.setupToken.existingSecretKey | default "token" }}
             {{- /* An operator who sets the variable under env: keeps it; the Secret below is not added beside it. */}}
-            {{- if and (not (hasKey .Values.env "TRIAGE_OWNER_REF_KEY")) (or .Values.triageOwnerRef.existingSecret (include "provisioning.behaviourReviewOn" .)) }}
+            {{- if and (not (hasKey .Values.env "TRIAGE_OWNER_REF_KEY")) .Values.triageOwnerRef.existingSecret }}
             - name: TRIAGE_OWNER_REF_KEY
               valueFrom:
                 secretKeyRef:
-                  name: {{ required "triageOwnerRef.existingSecret is required while FEATURE_BEHAVIOURREVIEW is on: a Secret holding the triage owner key, 32 or more characters (kubectl create secret generic triage-owner-ref --from-literal=key=\"$(openssl rand -hex 32)\"); provisioning refuses to start without it" .Values.triageOwnerRef.existingSecret }}
+                  name: {{ .Values.triageOwnerRef.existingSecret }}
                   key: {{ .Values.triageOwnerRef.existingSecretKey | default "key" }}
             {{- end }}
             - name: SIGNING_KEY_ACCESS_TTL_SECONDS

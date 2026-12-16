@@ -52,12 +52,6 @@ for (const v2 of [false, true]) {
       test.skip(FORCED_V2 && !v2, 'asserts the current layout; the run forces studio_v2 on');
     });
 
-    test('with the feature off the page is the token page it was', async ({ page }) => {
-      await openKeys(page, { accesskeys: false, v2 });
-      await expect(page.getByRole('button', { name: 'Create token' })).toBeVisible();
-      await expect(page.getByRole('button', { name: 'Create access key' })).toHaveCount(0);
-    });
-
     test('lists the key with its ID, dates and status', async ({ page }) => {
       await openKeys(page, { accesskeys: true, v2 });
       const row = page.getByTestId(`access-key-${KEY_ID}`);

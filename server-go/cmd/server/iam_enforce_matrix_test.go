@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/iam/enforce"
-	"github.com/excalibase/provisioning-poc/internal/iam/shadow"
 	"github.com/excalibase/provisioning-poc/internal/routepolicy"
 )
 
@@ -65,17 +64,6 @@ func matrixCells(t *testing.T, principals []principal) []matrixCell {
 	return cells
 }
 
-// provenDecision is what the shadow check made of a request: the status the decision refused with, or 0 when it
-// allowed or the request was not compared.
-func provenDecision(results []shadow.Result) (refusal int, compared bool) {
-	for _, result := range results {
-		if result.Kind == shadow.KindCompared {
-			return result.Decision, true
-		}
-	}
-	return 0, false
-}
-
 // refusedOrNotReached is a gate that refused with the status, or a request an earlier gate (a deploy token's, a
 // metrics key's, a platform service token's) already refused with it, which never reached this one.
 func refusedOrNotReached(outcomes []enforce.Outcome, status int) bool {
@@ -92,27 +80,6 @@ func refusedOrNotReached(outcomes []enforce.Outcome, status int) bool {
 
 func isAnswer(code int) bool {
 	return code != http.StatusUnauthorized && code != http.StatusForbidden && code != http.StatusNotFound
-}
-
-// With the flag off the gate is next: every cell answers as it does without the gate, and nothing is read.
-func TestIAMEnforcement_FlagOffChangesNoAnswerAndReadsNothing(t *testing.T) {
-	silenceRecovererStacks(t)
-	plain, plainPrincipals := policyRouter(t)
-	source := newEnforceSource()
-	gated, principals, sink := enforcedMatrix(t, source, iamOff())
-	for _, c := range matrixCells(t, principals) {
-		wantCode, wantBody := plain.request(c.key.Method, c.path, plainPrincipals[c.who].token)
-		code, body := gated.request(c.key.Method, c.path, principals[c.who].token)
-		if code != wantCode || (!differsPerRouter[c.path] && stable(body) != stable(wantBody)) {
-			t.Errorf("%s: with the gate %d %q, without %d %q", c.name(principals), code, body, wantCode, wantBody)
-		}
-	}
-	if reads := source.reads.Load(); reads != 0 {
-		t.Errorf("the gate read the store %d times while the flag was off", reads)
-	}
-	if outcomes := sink.take(); len(outcomes) != 0 {
-		t.Errorf("the gate judged %d requests while the flag was off", len(outcomes))
-	}
 }
 
 // cellAnswers is everything one cell of the flag-on matrix produced: what the gates answer without the gate,
@@ -156,36 +123,4 @@ func (a cellAnswers) decisionProblems() []string {
 		found = append(found, fmt.Sprintf("with the gate %d %q, without %d %q", a.code, a.body, a.plainCode, a.plainBody))
 	}
 	return found
-}
-
-// With the flag on, every cell is answered as the decision the shadow check proved: a refusal with the
-// decision's status where it refuses, and exactly what the gates and the handler answer without the gate
-// where it allows. The gate refuses nothing the decision allows, and nothing it allows gets past a refusing gate.
-func TestIAMEnforcement_FlagOnAnswersTheProvenDecisionOnEveryCell(t *testing.T) {
-	silenceRecovererStacks(t)
-	plain, plainPrincipals := policyRouter(t)
-	shadowed, shadowPrincipals, check, results := shadowedMatrix(t, &matrixIAM{})
-	enforced, principals, sink := enforcedMatrix(t, newEnforceSource(), iamOn())
-	refusedByGate, passed := 0, 0
-	for _, c := range matrixCells(t, principals) {
-		answers := cellAnswers{cell: c, differsPerRouterOK: differsPerRouter[c.path]}
-		answers.plainCode, answers.plainBody = plain.request(c.key.Method, c.path, plainPrincipals[c.who].token)
-		shadowed.request(c.key.Method, c.path, shadowPrincipals[c.who].token)
-		check.Idle()
-		answers.refusal, answers.compared = provenDecision(results.take())
-		answers.code, answers.body = enforced.request(c.key.Method, c.path, principals[c.who].token)
-		answers.outcomes = sink.take()
-		for _, problem := range answers.problems() {
-			t.Errorf("%s: %s", c.name(principals), problem)
-		}
-		if answers.compared && answers.refusal != 0 {
-			refusedByGate++
-		} else {
-			passed++
-		}
-	}
-	t.Logf("%d cells refused by the gate with the decision's status, %d passed to the gates below", refusedByGate, passed)
-	if refusedByGate < 100 || passed < 100 {
-		t.Errorf("the gate refused %d and passed %d cells; the matrix did not drive it", refusedByGate, passed)
-	}
 }

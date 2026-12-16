@@ -52,6 +52,7 @@ func newMongoUsersHarness(t *testing.T) *mongoUsersHarness {
 	vault := newFakeVault()
 	svc := NewProvisioningService(store, provisioner.NewFactory(), kube)
 	svc.SetVault(vault)
+	svc.SetDocumentPermissions(fakePermissionDocs{})
 	svc.mongoIdentWait = identWait{timeout: 50 * time.Millisecond, interval: time.Millisecond}
 	return &mongoUsersHarness{svc: svc, store: store, vault: vault, kube: kube}
 }

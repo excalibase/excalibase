@@ -3,7 +3,6 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { Loader2, Trash2 } from 'lucide-react';
 import { Button } from '../Button';
-import { useFeatureEnabled } from '../../hooks/useDeploymentMode';
 import { useAuthStore } from '../../stores/auth-store';
 import { getDeletionPreview, refusedOrgs, requestAccountDeletion, type DeletionPreview, type DeletionProject } from '../../api/accountDelete';
 import { serverErrorMessage } from '../../utils/serverError';
@@ -149,11 +148,9 @@ function DeletionBody({ preview, twoStepOn, refresh }: { readonly preview: Delet
   );
 }
 
-// The danger zone of the account security page (EXC-989). Hidden, and the preview never read, while accountdelete is off.
+// The danger zone of the account security page (EXC-989). 
 export function DeleteAccountSection({ twoStepOn }: { readonly twoStepOn: boolean }) {
-  const { enabled } = useFeatureEnabled('accountdelete');
-  const preview = useQuery({ queryKey: DELETION_PREVIEW_KEY, queryFn: getDeletionPreview, enabled });
-  if (!enabled) return null;
+  const preview = useQuery({ queryKey: DELETION_PREVIEW_KEY, queryFn: getDeletionPreview });
   return (
     <section aria-label="Delete account" data-testid="delete-account" className="space-y-3 rounded-[10px] border border-[#6b2a2a] bg-surface-card p-4 text-sm">
       <h2 className="text-[15px] font-semibold text-bad-text">Delete account</h2>

@@ -73,7 +73,7 @@ func TestRotateCredentialsNamesTheRoleItDidNotChange(t *testing.T) {
 			t.Errorf("a pending record was left for %s", path)
 		}
 	}
-	if len(h.kube.ExecStdin) != 1 {
-		t.Errorf("%d statements ran, want only the first role's", len(h.kube.ExecStdin))
+	if got := passwordStatements(h.kube.ExecStdin); got != 1 {
+		t.Errorf("%d password statements ran, want only the first role's", got)
 	}
 }

@@ -5,7 +5,6 @@ id: cloudflare-tunnel
 name: Cloudflare Tunnel connector
 category: network
 license: Apache-2.0
-feature: tunneltemplate
 summary: Reach this project's database through your own Cloudflare Tunnel, with no public database port.
 description: >-
   One app named cloudflared that dials out to Cloudflare with the token of a

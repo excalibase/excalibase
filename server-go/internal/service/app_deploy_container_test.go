@@ -48,7 +48,7 @@ func deployInContainer(t *testing.T, on bool) (string, string) {
 	}
 	flags := features.NewStatic()
 	if on {
-		flags = features.NewStatic(features.MultiDatabase)
+		flags = features.NewStatic()
 	}
 	svc.SetAppDatabases(NewAppDatabases(svc.instances, containers, flags))
 	if _, err := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev-1"); err != nil {
@@ -65,12 +65,5 @@ func TestDeployOpensEveryDatabaseOfTheContainerWithTheFlag(t *testing.T) {
 	spec, containerID := deployInContainer(t, true)
 	if !strings.Contains(spec, "excalibase.io/container:"+containerID) {
 		t.Errorf("the app's fence must name its container's databases, got %s", spec)
-	}
-}
-
-func TestDeployKeepsTheOneNamespaceFenceWithTheFlagOff(t *testing.T) {
-	spec, _ := deployInContainer(t, false)
-	if strings.Contains(spec, "excalibase.io/container") {
-		t.Errorf("flag off: the fence must stay the project's own namespace, got %s", spec)
 	}
 }

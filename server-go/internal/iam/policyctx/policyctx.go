@@ -1,6 +1,6 @@
 // Package policyctx carries, on a request's context, what the policies attached to a person say, for the
 // gates and checks that run after the enforcing gate has judged the request (EXC-979). The gate puts a
-// Checker on the context while FEATURE_IAMENFORCE is on; a context without one is a request the policies
+// Checker on the context; a context without one is a request the policies
 // have no say in, and every role answer stays what it is today. With one, a role never decides: a check asks
 // the person's Standing, and a Standing that could not be read answers no, never yes.
 package policyctx

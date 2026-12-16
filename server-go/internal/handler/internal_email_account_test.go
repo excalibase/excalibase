@@ -49,10 +49,10 @@ func TestInternalEmailSend_AccountTemplatesAccepted(t *testing.T) {
 		flags  features.Flags
 		source *fakeSignInMail
 	}{
-		"email_change":        {features.NewStatic(features.AuthUser), signInMailOn()},
-		"email_change_notice": {features.NewStatic(features.AuthUser), signInMailOn()},
+		"email_change":        {features.NewStatic(), signInMailOn()},
+		"email_change_notice": {features.NewStatic(), signInMailOn()},
 		// Only Google/GitHub sign-in on: the added-method notice still goes out.
-		"identity_linked": {features.NewStatic(features.AuthOAuth), oauthOnlyProject()},
+		"identity_linked": {features.NewStatic(), oauthOnlyProject()},
 	}
 	for template, tc := range cases {
 		sender := &recordingEmailSender{}
@@ -73,34 +73,6 @@ func TestInternalEmailSend_AccountTemplatesAccepted(t *testing.T) {
 	}
 }
 
-func TestInternalEmailSend_EmailChangeMailNeedsTheUserFlagAndAProject(t *testing.T) {
-	ghost := signInMailOn()
-	ghost.project = domain.SignInMailProject{}
-	spent := signInMailOn()
-	spent.left = 0
-	everySignIn := features.NewStatic(features.AuthOAuth, features.AuthOTP)
-	cases := map[string]struct {
-		flags  features.Flags
-		source *fakeSignInMail
-		want   int
-	}{
-		"the flag off":              {everySignIn, signInMailOn(), http.StatusForbidden},
-		"no settings wired":         {features.NewStatic(features.AuthUser), nil, http.StatusForbidden},
-		"an unknown project":        {features.NewStatic(features.AuthUser), ghost, http.StatusForbidden},
-		"settings unreadable":       {features.NewStatic(features.AuthUser), &fakeSignInMail{readErr: errors.New("db down")}, http.StatusServiceUnavailable},
-		"the day's budget spent":    {features.NewStatic(features.AuthUser), spent, http.StatusTooManyRequests},
-		"the budget cannot be read": {features.NewStatic(features.AuthUser), &fakeSignInMail{project: signInMailOn().project, takeErr: errors.New("db down")}, http.StatusServiceUnavailable},
-	}
-	for name, tc := range cases {
-		for _, template := range []string{"email_change", "email_change_notice"} {
-			sender := &recordingEmailSender{}
-			if w := postAccountMail(accountMailRouter(sender, tc.flags, tc.source), template); w.Code != tc.want || len(sender.sent) != 0 {
-				t.Errorf("%s, %s: %d and %d sent, want %d", name, template, w.Code, len(sender.sent), tc.want)
-			}
-		}
-	}
-}
-
 func TestInternalEmailSend_IdentityLinkedFollowsTheProjectsSignInMethods(t *testing.T) {
 	otpOnly := signInMailOn()
 	noProvider := signInMailOn()
@@ -112,16 +84,13 @@ func TestInternalEmailSend_IdentityLinkedFollowsTheProjectsSignInMethods(t *test
 		source *fakeSignInMail
 		want   int
 	}{
-		"oauth on with a provider":         {features.NewStatic(features.AuthOAuth), oauthOnlyProject(), http.StatusAccepted},
-		"email sign-in on with its switch": {features.NewStatic(features.AuthOTP), otpOnly, http.StatusAccepted},
-		"oauth on without a provider":      {features.NewStatic(features.AuthOAuth), otpOnly, http.StatusForbidden},
-		"email sign-in on, its switch off": {features.NewStatic(features.AuthOTP), oauthOnlyProject(), http.StatusForbidden},
-		"both on, neither method in use":   {features.NewStatic(features.AuthOAuth, features.AuthOTP), noProvider, http.StatusForbidden},
-		"only the user flag":               {features.NewStatic(features.AuthUser), oauthOnlyProject(), http.StatusForbidden},
-		"no settings wired":                {features.NewStatic(features.AuthOAuth), nil, http.StatusForbidden},
-		"settings unreadable":              {features.NewStatic(features.AuthOAuth), &fakeSignInMail{readErr: errors.New("db down")}, http.StatusServiceUnavailable},
-		"the day's budget spent":           {features.NewStatic(features.AuthOAuth), spent, http.StatusTooManyRequests},
-		"the budget cannot be read":        {features.NewStatic(features.AuthOAuth), &fakeSignInMail{project: oauthOnlyProject().project, takeErr: errors.New("db down")}, http.StatusServiceUnavailable},
+		"oauth on with a provider":         {features.NewStatic(), oauthOnlyProject(), http.StatusAccepted},
+		"email sign-in on with its switch": {features.NewStatic(), otpOnly, http.StatusAccepted},
+		"both on, neither method in use":   {features.NewStatic(), noProvider, http.StatusForbidden},
+		"no settings wired":                {features.NewStatic(), nil, http.StatusForbidden},
+		"settings unreadable":              {features.NewStatic(), &fakeSignInMail{readErr: errors.New("db down")}, http.StatusServiceUnavailable},
+		"the day's budget spent":           {features.NewStatic(), spent, http.StatusTooManyRequests},
+		"the budget cannot be read":        {features.NewStatic(), &fakeSignInMail{project: oauthOnlyProject().project, takeErr: errors.New("db down")}, http.StatusServiceUnavailable},
 	}
 	for name, tc := range cases {
 		sender := &recordingEmailSender{}
@@ -138,7 +107,7 @@ func TestInternalEmailSend_AccountMailRefusesBadData(t *testing.T) {
 		"email_change_notice": `{"userEmail":"` + testRecipient + `","newEmail":"x\r\nBcc: y@example.com"}`,
 		"identity_linked":     `{"userEmail":"` + testRecipient + `","method":"facebook"}`,
 	}
-	flags := features.NewStatic(features.AuthUser, features.AuthOAuth)
+	flags := features.NewStatic()
 	for template, data := range bad {
 		sender := &recordingEmailSender{}
 		source := oauthOnlyProject()
@@ -154,7 +123,7 @@ func TestInternalEmailSend_AccountMailLogsNoAddresses(t *testing.T) {
 	spent.left = 0
 	logged := captureLogs(t, func() {
 		for template := range accountMailBodies {
-			postAccountMail(accountMailRouter(&recordingEmailSender{}, features.NewStatic(features.AuthUser, features.AuthOTP), spent), template)
+			postAccountMail(accountMailRouter(&recordingEmailSender{}, features.NewStatic(), spent), template)
 		}
 	})
 	if !strings.Contains(logged, "budget spent") {
@@ -169,7 +138,7 @@ func TestInternalEmailSend_AccountMailLogsNoAddresses(t *testing.T) {
 
 // A project's end users changing addresses must not spend its sign-in mail.
 func TestInternalEmailSend_AccountMailHasItsOwnBudget(t *testing.T) {
-	flags := features.NewStatic(features.AuthUser, features.AuthOAuth, features.AuthOTP)
+	flags := features.NewStatic()
 	source := signInMailOn()
 	source.project.OAuthEnabled = true
 	source.spent = map[string]bool{domain.MailBudgetSignIn: true}

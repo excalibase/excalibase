@@ -9,7 +9,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/apppreviews"
-	"github.com/excalibase/provisioning-poc/internal/features"
+
 	"github.com/excalibase/provisioning-poc/internal/gitprovider"
 	"github.com/excalibase/provisioning-poc/internal/sites"
 	"github.com/excalibase/provisioning-poc/internal/trust"
@@ -30,7 +30,7 @@ func appPreviewAllowed(settings PreviewSettings, source string, fromFork bool) b
 }
 
 func (s *Service) appPreviewsOn(ctx context.Context) bool {
-	return s.appsOn(ctx) && features.Enabled(ctx, s.apps.Flags, features.AppPreviews)
+	return s.appsOn(ctx)
 }
 
 // previewApp answers the app's connection once previews of apps are on and the app exists.

@@ -134,11 +134,11 @@ func TestTiersCarryTheirSiteBuildLimits(t *testing.T) {
 	}
 }
 
-// Single-host refuses git builds by name, so it needs no priority class.
+// A single host runs its builds beside provisioning, so it needs no priority class.
 func TestSiteGit_SingleHostNeedsNoPriorityClass(t *testing.T) {
 	setSiteGitEnv(t)
 	cfg := Load()
-	cfg.ProvisionerMode, cfg.SiteGit.PriorityClass = "docker", ""
+	cfg.ProvisionerMode, cfg.SiteGit.PriorityClass, cfg.SiteGit.EgressImage = "docker", "", "egress@sha256:1"
 	if err := cfg.validateSiteGit(); err != nil {
 		t.Fatal(err)
 	}

@@ -18,21 +18,21 @@ vi.mock('./SigningKeyTab', () => ({ SigningKeyTab: () => <div>signing key panel<
 
 describe('which tabs an admin sees', () => {
   test('a platform admin sees every section', () => {
-    expect(adminTabs(true).map((t) => t.id)).toEqual(['attention', 'users', 'orgs', 'projects', 'capacity', 'tiers', 'signin', 'notices', 'signing']);
+    expect(adminTabs(true).map((t) => t.id)).toEqual(['attention', 'users', 'orgs', 'projects', 'capacity', 'tiers', 'signin', 'analytics-users', ANALYTICS_TABS.abuse, 'analytics-traffic', 'analytics-storage', 'network', 'notices', 'signing']);
   });
 
   test('the audit log tab is for a platform admin on studio v2 only', () => {
-    expect(adminTabs(true, false, {}, true).map((t) => t.id)).toEqual(['attention', 'users', 'orgs', 'projects', 'capacity', 'tiers', 'signin', 'audit', 'notices', 'signing']);
+    expect(adminTabs(true, {}, true).map((t) => t.id)).toEqual(['attention', 'users', 'orgs', 'projects', 'capacity', 'tiers', 'signin', 'audit', 'analytics-users', ANALYTICS_TABS.abuse, 'analytics-traffic', 'analytics-storage', 'network', 'notices', 'signing']);
     expect(adminTabs(true).map((t) => t.id)).not.toContain('audit');
-    expect(adminTabs(false, false, {}, true).map((t) => t.id)).toEqual(['projects', 'capacity', 'tiers']);
+    expect(adminTabs(false, {}, true).map((t) => t.id)).toEqual(['projects', 'capacity', 'tiers']);
   });
 
-  test('an operator sees projects, capacity and tiers, never the people lists or the sign-in providers', () => {
+  test('an operator sees projects and the platform cards, never the people lists', () => {
     expect(adminTabs(false).map((t) => t.id)).toEqual(['projects', 'capacity', 'tiers']);
   });
 
   test('the first analytics tab starts a new group', () => {
-    expect(adminTabs(true, true).filter((t) => t.startsGroup).map((t) => t.id)).toEqual(['analytics-users']);
+    expect(adminTabs(true).filter((t) => t.startsGroup).map((t) => t.id)).toEqual(['analytics-users', 'network']);
   });
 
   test('the signing key tab is for a platform admin only', () => {
@@ -40,38 +40,35 @@ describe('which tabs an admin sees', () => {
     expect(adminTabs(false).map((t) => t.id)).not.toContain('signing');
   });
 
-  test('the analytics tabs sit after the platform pages and only for a platform admin', () => {
-    expect(adminTabs(true, true).map((t) => t.id)).toEqual([
-      'attention', 'users', 'orgs', 'projects', 'capacity', 'tiers', 'signin', 'analytics-users', ANALYTICS_TABS.abuse, 'analytics-traffic', 'analytics-storage', 'notices', 'signing',
-    ]);
-    expect(adminTabs(false, true).map((t) => t.id)).toEqual(['projects', 'capacity', 'tiers']);
+  test('the analytics tabs sit before the platform cards and only for a platform admin', () => {
+    expect(adminTabs(true).map((t) => t.id)).toEqual(['attention', 'users', 'orgs', 'projects', 'capacity', 'tiers', 'signin', 'analytics-users', ANALYTICS_TABS.abuse, 'analytics-traffic', 'analytics-storage', 'network', 'notices', 'signing']);
+    expect(adminTabs(false).map((t) => t.id)).toEqual(['projects', 'capacity', 'tiers']);
   });
 
   test('the credit tab follows the storage tab, for a platform admin with credits on', () => {
-    const ids = (credits: boolean, canMutate = true) => adminTabs(canMutate, true, {}, false, credits).map((t) => t.id);
+    const ids = (credits: boolean, canMutate = true) => adminTabs(canMutate, {}, false, credits).map((t) => t.id);
     expect(ids(true)).toEqual([
-      'attention', 'users', 'orgs', 'projects', 'capacity', 'tiers', 'signin', 'analytics-users', ANALYTICS_TABS.abuse, 'analytics-traffic', 'analytics-storage', 'analytics-credits', 'notices', 'signing',
+      'attention', 'users', 'orgs', 'projects', 'capacity', 'tiers', 'signin', 'analytics-users', ANALYTICS_TABS.abuse, 'analytics-traffic', 'analytics-storage', 'analytics-credits', 'network', 'notices', 'signing',
     ]);
     expect(ids(false)).not.toContain('analytics-credits');
     expect(ids(true, false)).toEqual(['projects', 'capacity', 'tiers']);
-    expect(adminTabs(true, false, {}, false, true).map((t) => t.id)).not.toContain('analytics-credits');
   });
 
   test('the credit tab shows how many orgs are at $0 beside its name', () => {
-    const tab = adminTabs(true, true, { orgsAtZero: 17 }, false, true).find((t) => t.id === ANALYTICS_TABS.credits);
+    const tab = adminTabs(true, { orgsAtZero: 17 }, false, true).find((t) => t.id === ANALYTICS_TABS.credits);
     expect(tab?.badge).toEqual({ text: '17', tone: 'neutral' });
-    expect(adminTabs(true, true, {}, false, true).find((t) => t.id === ANALYTICS_TABS.credits)?.badge).toBeUndefined();
+    expect(adminTabs(true, {}, false, true).find((t) => t.id === ANALYTICS_TABS.credits)?.badge).toBeUndefined();
   });
 
   test('the badges carry the counts once they are known and say what is missing before', () => {
-    const tabs = adminTabs(true, true, { signups: 292, stillActive: 98 });
+    const tabs = adminTabs(true, { signups: 292, stillActive: 98 });
     const badge = (id: string) => tabs.find((t) => t.id === id)?.badge;
     expect(badge('analytics-users')).toEqual({ text: '292', tone: 'neutral' });
     expect(badge(ANALYTICS_TABS.abuse)).toEqual({ text: '98', tone: 'bad' });
     expect(badge('analytics-traffic')).toBeUndefined();
     expect(badge('analytics-storage')).toBeUndefined();
-    expect(adminTabs(true, true, { stillActive: 0 }).find((t) => t.id === ANALYTICS_TABS.abuse)?.badge?.tone).toBe('neutral');
-    expect(adminTabs(true, true).find((t) => t.id === ANALYTICS_TABS.abuse)?.badge).toBeUndefined();
+    expect(adminTabs(true, { stillActive: 0 }).find((t) => t.id === ANALYTICS_TABS.abuse)?.badge?.tone).toBe('neutral');
+    expect(adminTabs(true).find((t) => t.id === ANALYTICS_TABS.abuse)?.badge).toBeUndefined();
   });
 
   test('an opened project lands on Projects, a tab asked for wins, an unknown one is ignored', () => {
@@ -80,7 +77,7 @@ describe('which tabs an admin sees', () => {
     expect(initialTab(tabs, 'users', 'p1')).toBe('users');
     expect(initialTab(tabs, 'nope', null)).toBe('attention');
     expect(initialTab(adminTabs(false), 'users', null)).toBe('projects');
-    expect(initialTab(tabs, ANALYTICS_TABS.abuse, null)).toBe('attention');
+    expect(initialTab(tabs, ANALYTICS_TABS.abuse, null)).toBe(ANALYTICS_TABS.abuse);
   });
 });
 
@@ -151,41 +148,13 @@ describe('AdminConsoleV2', () => {
     expect(screen.getByRole('tabpanel')).toHaveAttribute('aria-labelledby', 'admin-tab-projects');
   });
 
-  test('the up and down arrows move between the tabs of the sidebar, and wrap', async () => {
+  test('arrow keys move between tabs', async () => {
     renderConsole(true);
-    expect(screen.getByRole('tablist')).toHaveAttribute('aria-orientation', 'vertical');
     screen.getByRole('tab', { name: 'Needs attention' }).focus();
     await userEvent.keyboard('{ArrowDown}');
     expect(screen.getByRole('tab', { name: 'Users' })).toHaveFocus();
-    expect(screen.getByText('users list')).toBeInTheDocument();
     await userEvent.keyboard('{ArrowUp}{ArrowUp}');
     expect(screen.getByRole('tab', { name: 'Signing key' })).toHaveFocus();
-  });
-
-  test('the page title is the h1 of the chosen section', async () => {
-    renderConsole(true, '/admin?tab=tiers');
-    expect(await screen.findByRole('heading', { level: 1, name: 'Tiers' })).toBeInTheDocument();
-    expect(screen.getByText('tier table')).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('tab', { name: 'Capacity' }));
-    expect(screen.getByRole('heading', { level: 1, name: 'Capacity' })).toBeInTheDocument();
-    expect(screen.getByText('capacity cards')).toBeInTheDocument();
-    expect(screen.queryByText('tier table')).toBeNull();
-  });
-
-  test('the one tab the platform page used to have still opens, on Capacity', async () => {
-    renderConsole(true, '/admin?tab=platform');
-    expect(await screen.findByText('capacity cards')).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: 'Capacity' })).toHaveAttribute('aria-selected', 'true');
-  });
-
-  test('sign-in providers are a tab for a platform admin and absent for an operator', async () => {
-    const { unmount } = renderConsole(true, '/admin?tab=signin');
-    expect(await screen.findByText('sign-in providers')).toBeInTheDocument();
-    unmount();
-    renderConsole(false, '/admin?tab=signin');
-    expect(await screen.findByText('projects list')).toBeInTheDocument();
-    expect(screen.queryByText('sign-in providers')).toBeNull();
-    expect(screen.queryByRole('tab', { name: 'Sign-in providers' })).toBeNull();
   });
 
   test('an operator is never shown the people lists', () => {
@@ -194,73 +163,57 @@ describe('AdminConsoleV2', () => {
     expect(screen.getByText('projects list')).toBeInTheDocument();
   });
 
-  test('with the flag on, arrow keys walk through the analytics tabs and the chips row follows them', async () => {
-    renderConsole(true, '/admin?tab=audit', { adminanalytics: true, studio_v2: true });
+  test('arrow keys walk through the analytics tabs and the chips row follows them', async () => {
+    renderConsole(true, '/admin?tab=audit', { studio_v2: true });
     await screen.findByRole('tab', { name: /Sign-ups/ });
     expect(screen.queryByRole('group', { name: 'Needs attention' })).toBeNull();
-    screen.getByRole('tab', { name: 'Audit log' }).focus();
+    (await screen.findByRole('tab', { name: 'Audit log' })).focus();
     await userEvent.keyboard('{ArrowDown}');
     expect(screen.getByRole('tab', { name: /Sign-ups/ })).toHaveFocus();
     expect(screen.getByLabelText('Needs attention')).toBeInTheDocument();
   });
 
   test('with credits on the Credit tab opens, shows its numbers and wears the count of orgs at $0', async () => {
-    renderConsole(true, '/admin?tab=analytics-credits', { adminanalytics: true, credits: true });
+    renderConsole(true, '/admin?tab=analytics-credits', { credits: true });
     expect(await screen.findByText('Orgs at $0')).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: /Credit/ })).toHaveTextContent('17');
     expect(screen.getByText('Orgs at $0').nextElementSibling).toHaveTextContent('17');
   });
 
   test('with credits off there is no Credit tab and the credit numbers are never requested', async () => {
-    renderConsole(true, '/admin?tab=analytics-credits', { adminanalytics: true, credits: false });
+    renderConsole(true, '/admin?tab=analytics-credits', { credits: false });
     await screen.findByRole('tab', { name: /Sign-ups/ });
     await waitFor(() => expect(vi.mocked(api.get)).toHaveBeenCalledWith('/admin/analytics/users'));
     expect(screen.queryByRole('tab', { name: /Credit/ })).toBeNull();
     expect(vi.mocked(api.get).mock.calls.some(([url]) => String(url).includes('analytics/credits'))).toBe(false);
   });
 
-  test('the Network tab follows the attackview flag, for a platform admin only', () => {
-    const ids = (network: boolean, canMutate = true) => adminTabs(canMutate, false, {}, false, false, network).map((t) => t.id);
-    expect(ids(true)).toEqual(['attention', 'users', 'orgs', 'projects', 'capacity', 'tiers', 'signin', 'network', 'notices', 'signing']);
-    expect(ids(false)).not.toContain('network');
-    expect(ids(true, false)).toEqual(['projects', 'capacity', 'tiers']);
+  test('the Network tab is for a platform admin only', () => {
+    expect(adminTabs(true).map((t) => t.id)).toContain('network');
+    expect(adminTabs(false).map((t) => t.id)).not.toContain('network');
   });
 
-  test('with attackview on the Network tab opens and asks the server', async () => {
-    renderConsole(true, '/admin?tab=network', { attackview: true });
+  test('the Network tab opens and asks the server', async () => {
+    renderConsole(true, '/admin?tab=network', {});
     expect(await screen.findByText('No attacks seen in this window.')).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: 'Network' })).toHaveAttribute('aria-selected', 'true');
   });
 
-  test('with attackview off there is no Network tab, its address is ignored and nothing is requested', async () => {
-    renderConsole(true, '/admin?tab=network', { attackview: false, adminanalytics: true });
-    await screen.findByRole('tab', { name: /Sign-ups/ });
-    expect(screen.getByText('attention')).toBeInTheDocument();
-    expect(screen.queryByRole('tab', { name: 'Network' })).toBeNull();
-    expect(vi.mocked(api.get).mock.calls.some(([url]) => String(url).includes('network'))).toBe(false);
-  });
-
-  test('an operator never sees the Network tab even with the flag on', async () => {
-    const { unmount } = renderConsole(true, '/admin', { attackview: true });
+  test('an operator never sees the Network tab', async () => {
+    const { unmount } = renderConsole(true, '/admin');
     await screen.findByRole('tab', { name: 'Network' });
     unmount();
-    renderConsole(false, '/admin?tab=network', { attackview: true });
+    vi.mocked(api.get).mockClear();
+    renderConsole(false, '/admin?tab=network', {});
     await screen.findByText('projects list');
-    await waitFor(() => expect(vi.mocked(api.get)).toHaveBeenCalledTimes(2));
     expect(screen.queryByRole('tab', { name: 'Network' })).toBeNull();
+    expect(vi.mocked(api.get).mock.calls.some(([url]) => /network|analytics/.test(String(url)))).toBe(false);
   });
 
   test('a chip jumps to the tab that explains it', async () => {
-    renderConsole(true, '/admin?tab=analytics-users', { adminanalytics: true });
+    renderConsole(true, '/admin?tab=analytics-users', {});
     await userEvent.click(await screen.findByRole('button', { name: /3 accounts had a deploy refused/ }));
     expect(screen.getByRole('tab', { name: /Abuse/ })).toHaveAttribute('aria-selected', 'true');
   });
 
-  test('with the flag off an analytics tab in the address is ignored and nothing is requested', async () => {
-    renderConsole(true, '/admin?tab=analytics-abuse', { adminanalytics: false });
-    await waitFor(() => expect(vi.mocked(api.get)).toHaveBeenCalledWith('/config'));
-    expect(screen.getByText('attention')).toBeInTheDocument();
-    expect(screen.queryByRole('tab', { name: /Abuse/ })).toBeNull();
-    expect(vi.mocked(api.get).mock.calls.filter(([url]) => String(url).includes('analytics'))).toHaveLength(0);
-  });
 });

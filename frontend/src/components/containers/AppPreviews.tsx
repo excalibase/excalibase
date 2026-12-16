@@ -10,7 +10,6 @@ import {
   type AppPreviewMode,
   type AppPreviewStatus,
 } from '../../api/appPreviews';
-import { useFeatureEnabled } from '../../hooks/useDeploymentMode';
 import { Spinner, secondaryButton } from './ContainerBits';
 
 interface Props {
@@ -61,8 +60,7 @@ function expiryNote(expiresAt: string | undefined): string {
 // Previews of pull requests (EXC-660): hidden until the server turns apppreviews on. The card shows the
 // previews and their links, never a variable's value; the variables have their own editor below it.
 export function AppPreviews(props: Props) {
-  const { enabled } = useFeatureEnabled('apppreviews');
-  return enabled ? <Card {...props} /> : null;
+  return <Card {...props} />;
 }
 
 function Card({ projectId, appId, canDevelop, canAdmin }: Props) {

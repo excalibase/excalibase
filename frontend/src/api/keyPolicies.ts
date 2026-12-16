@@ -1,7 +1,6 @@
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from './client';
 import { listMyOrgs, type Org } from './orgs';
-import { useFeatureEnabled } from '../hooks/useDeploymentMode';
 import { keyErrorText } from './accessKeys';
 
 // Listing an org's policies is an Admin action, so only Admins and Owners are offered the picker.
@@ -21,7 +20,7 @@ export interface KeyPolicyOption {
 }
 
 export interface KeyPolicies {
-  // The caller may pick a policy for a new key: the features are on and an org gives them the right.
+  // The caller may pick a policy for a new key: an org gives them the right.
   readonly offered: boolean;
   readonly loading: boolean;
   readonly failed: boolean;
@@ -30,11 +29,8 @@ export interface KeyPolicies {
 
 // Custom policies of the orgs the caller administers. A managed policy cannot be a key policy (the server answers 400).
 export function useKeyPolicies(): KeyPolicies {
-  const iam = useFeatureEnabled('iam');
-  const enforced = useFeatureEnabled('iamenforce');
-  const on = iam.enabled && enforced.enabled;
-  const orgs = useQuery({ queryKey: ['my-orgs'], queryFn: listMyOrgs, staleTime: 60_000, enabled: on });
-  const admin: Org[] = on ? (orgs.data ?? []).filter((org) => POLICY_ADMIN_ROLES.has(org.role ?? '')) : [];
+  const orgs = useQuery({ queryKey: ['my-orgs'], queryFn: listMyOrgs, staleTime: 60_000 });
+  const admin: Org[] = (orgs.data ?? []).filter((org) => POLICY_ADMIN_ROLES.has(org.role ?? ''));
   const lists = useQueries({
     queries: admin.map((org) => ({
       queryKey: [POLICIES_KEY, org.id],
@@ -47,8 +43,8 @@ export function useKeyPolicies(): KeyPolicies {
       .filter((policy) => !policy.managed)
       .map((policy) => ({ id: policy.id, name: policy.name, orgId: admin[index].id, orgName: admin[index].name })));
   return {
-    offered: on && admin.length > 0,
-    loading: on && (orgs.isLoading || lists.some((list) => list.isLoading)),
+    offered: admin.length > 0,
+    loading: orgs.isLoading || lists.some((list) => list.isLoading),
     failed: orgs.isError || lists.some((list) => list.isError),
     options,
   };

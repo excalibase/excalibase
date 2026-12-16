@@ -4,8 +4,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/excalibase/provisioning-poc/internal/features"
 )
 
 func loadAuto(t *testing.T, env map[string]string) DBGuardAuto {
@@ -86,29 +84,5 @@ func TestDBGuardAuto_TheErrorNamesTheVariable(t *testing.T) {
 	_, err := loadAuto(t, map[string]string{"DB_GUARD_AUTO_WINDOW": "30s"}).Settings()
 	if err == nil || !strings.Contains(err.Error(), "DB_GUARD_AUTO_WINDOW") {
 		t.Errorf("the error must name the variable, got %v", err)
-	}
-}
-
-func TestDBGuardAuto_RefusesToStartWithoutWhatItReads(t *testing.T) {
-	auto := []features.Feature{features.DBGuardAuto}
-	both := []features.Feature{features.DBGuard, features.DBGuardAuto}
-	tests := map[string]struct {
-		cfg     AppConfig
-		wantErr string
-	}{
-		"auto on, guard off":    {AppConfig{ProvisionerMode: "k8s", DarkFeatures: auto, DBEdgeDatapath: "cilium", LokiURL: "http://loki"}, "FEATURE_DBGUARD"},
-		"auto on, no Loki":      {AppConfig{ProvisionerMode: "k8s", DarkFeatures: both, DBEdgeDatapath: "cilium"}, "LOKI_URL"},
-		"auto on, all present":  {AppConfig{ProvisionerMode: "k8s", DarkFeatures: both, DBEdgeDatapath: "cilium", LokiURL: "http://loki"}, ""},
-		"auto off, nothing set": {AppConfig{ProvisionerMode: "k8s"}, ""},
-		"single host":           {AppConfig{ProvisionerMode: "docker", DarkFeatures: both}, ""},
-	}
-	for name, tc := range tests {
-		err := tc.cfg.CheckDBGuardAuto()
-		switch {
-		case tc.wantErr == "" && err != nil:
-			t.Errorf("%s: %v", name, err)
-		case tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)):
-			t.Errorf("%s: err = %v, want it to name %s", name, err, tc.wantErr)
-		}
 	}
 }

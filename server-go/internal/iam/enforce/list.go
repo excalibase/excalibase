@@ -4,7 +4,6 @@ import (
 	"context"
 
 	"github.com/excalibase/provisioning-poc/internal/authz"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/iam"
 	"github.com/excalibase/provisioning-poc/internal/iam/decision"
 	"github.com/excalibase/provisioning-poc/internal/iam/policyctx"
@@ -69,11 +68,6 @@ func (l projectList) Allows(orgID, containerID, databaseKey string, action authz
 		return false
 	}
 	return !l.key.applies() || iam.Decide(l.keyGrants, action, name).Allowed
-}
-
-// Enforcing is whether the policies decide instead of the role, for a caller that has no request to carry them.
-func (g *Gate) Enforcing(ctx context.Context) bool {
-	return features.Enabled(ctx, g.flags, features.IAMEnforce)
 }
 
 // ProjectAllows is whether the policies of the person allow the action on the project, for a caller that has no

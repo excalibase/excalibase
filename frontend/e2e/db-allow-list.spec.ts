@@ -69,16 +69,4 @@ test.describe('Database allow-list', () => {
     await expect(page.getByTestId('public-port-toggle')).toBeEnabled();
   });
 
-  test('is absent while the feature is off', async ({ page }) => {
-    await mockProject(page, false);
-    let asked = false;
-    await page.route(SOURCES, (route) => {
-      asked = true;
-      return route.fulfill({ status: 404, body: '404 page not found\n' });
-    });
-    await page.goto(`/project/${PROJECT_ID}/settings`);
-    await expect(page.getByTestId('public-port-toggle')).toBeEnabled({ timeout: FIRST_RENDER });
-    await expect(page.getByTestId('allow-list')).toHaveCount(0);
-    expect(asked).toBe(false);
-  });
 });

@@ -146,18 +146,4 @@ test.describe('Site previews', () => {
     await expect(page.getByTestId('preview-access-note')).toBeVisible();
   });
 
-  test('with the feature off the site shows no previews and never asks for them', async ({ page }) => {
-    await mockProjectRole(page, 'admin');
-    await mockConfig(page, false);
-    await mockSite(page);
-    const asked: string[] = [];
-    page.on('request', (request) => {
-      if (request.url().includes('/previews')) asked.push(request.url());
-    });
-
-    await openSite(page, 'test-project', 'site-1', 'deploys');
-    await expect(page.getByTestId('site-git-builds')).toBeVisible();
-    await expect(page.getByTestId('site-previews')).toHaveCount(0);
-    expect(asked).toEqual([]);
-  });
 });

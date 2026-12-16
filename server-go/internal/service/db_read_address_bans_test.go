@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 )
 
@@ -82,19 +81,6 @@ func TestAllowListReachesTheReadPort(t *testing.T) {
 	got := h.readerSpec()
 	if !slices.Equal(got.SourceRanges, []string{"198.51.100.0/24"}) || got.DenySourceRanges {
 		t.Fatalf("reader Service %+v: a listed project's read port stayed open to everyone", got)
-	}
-}
-
-func TestAReadPortWithTheFlagOffIsNotRepublishedByABan(t *testing.T) {
-	h := newGuardedReadHarness(t)
-	h.openPublic(t)
-	h.enable(t)
-	h.reader.flags = features.NewStatic()
-	h.ban(t, bannedClient)
-	if _, ok := h.kube.PublicDBServices[readerServiceKey()]; ok {
-		if got := h.readerSpec(); got.DenySourceRanges {
-			t.Fatalf("reader Service %+v: a ban touched a read port the flag no longer offers", got)
-		}
 	}
 }
 

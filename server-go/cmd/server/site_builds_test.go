@@ -10,7 +10,7 @@ import (
 	"github.com/docker/docker/client"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
-	"github.com/excalibase/provisioning-poc/internal/features"
+
 	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
 	"github.com/excalibase/provisioning-poc/internal/sitebuilds"
 )
@@ -37,12 +37,10 @@ func TestSiteBuildMode(t *testing.T) {
 		cfg  config.AppConfig
 		want sitebuilds.Mode
 	}{
-		"off by default":              {config.AppConfig{}, sitebuilds.ModeOff},
-		"on in a cluster":             {on, sitebuilds.ModeOn},
-		"named on single-host":        {withMode(on, "docker"), sitebuilds.ModeSingleHost},
-		"single-host with its flag":   {withSingleHostBuilds(withMode(on, "docker")), sitebuilds.ModeOn},
-		"the flag alone in a cluster": {withSingleHostBuilds(on), sitebuilds.ModeOn},
-		"the flag without git builds": {withSingleHostBuilds(withMode(config.AppConfig{}, "docker")), sitebuilds.ModeOff},
+		"off by default":                 {config.AppConfig{}, sitebuilds.ModeOff},
+		"on in a cluster":                {on, sitebuilds.ModeOn},
+		"single-host":                    {withSingleHostBuilds(withMode(on, "docker")), sitebuilds.ModeOn},
+		"single-host without git builds": {withSingleHostBuilds(withMode(config.AppConfig{}, "docker")), sitebuilds.ModeOff},
 	}
 	for name, tc := range cases {
 		if got := siteBuildMode(tc.cfg); got != tc.want {
@@ -52,7 +50,6 @@ func TestSiteBuildMode(t *testing.T) {
 }
 
 func withSingleHostBuilds(cfg config.AppConfig) config.AppConfig {
-	cfg.DarkFeatures = append(cfg.DarkFeatures, features.SingleHostBuilds)
 	return cfg
 }
 

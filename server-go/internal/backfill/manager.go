@@ -72,7 +72,6 @@ type Manager struct {
 	running map[string]context.CancelFunc
 	group   sync.WaitGroup
 	newRun  func() (context.Context, context.CancelFunc)
-	enabled func() bool
 }
 
 // NewManager makes a manager whose jobs end when base ends.
@@ -81,10 +80,6 @@ func NewManager(base context.Context, store JobStore, newTarget func(Job) Target
 		running: map[string]context.CancelFunc{},
 		newRun:  func() (context.Context, context.CancelFunc) { return context.WithCancel(base) }}
 }
-
-// SetEnabled makes every run check the feature switch before each batch and
-// stop once it is off.
-func (m *Manager) SetEnabled(enabled func() bool) { m.enabled = enabled }
 
 // Start saves job and runs it. A second job on the same table, or more than
 // the project's share, is refused.
@@ -193,7 +188,7 @@ func (m *Manager) launch(job Job) {
 		}()
 		options := m.options
 		options.Pause = job.Pause
-		_, _ = Run(runCtx, m.newTarget(job), jobProgress{store: m.store, id: job.ID, generation: job.Generation, enabled: m.enabled}, job.Progress, options)
+		_, _ = Run(runCtx, m.newTarget(job), jobProgress{store: m.store, id: job.ID, generation: job.Generation}, job.Progress, options)
 	}()
 }
 
@@ -211,7 +206,6 @@ type jobProgress struct {
 	store      JobStore
 	id         string
 	generation int64
-	enabled    func() bool
 }
 
 func (j jobProgress) Save(ctx context.Context, progress Progress) error {
@@ -219,9 +213,6 @@ func (j jobProgress) Save(ctx context.Context, progress Progress) error {
 }
 
 func (j jobProgress) StopRequested(ctx context.Context) (bool, error) {
-	if j.enabled != nil && !j.enabled() {
-		return true, nil
-	}
 	return j.store.StopRequested(ctx, j.id)
 }
 

@@ -16,7 +16,7 @@ func (f *idleFixture) selfHealScheduler(selfHeal, idleOff bool, escalator *Retry
 		Instances: f.instances, Activity: f.activity, Tiers: tierResolverForTest,
 		Pauser: f.pauser, Resumer: f.resumer, Notifier: f.notifier, Audit: f.audit,
 		Lock: &fakeLeaderLock{}, Now: f.clock.Now,
-		SelfHeal: selfHeal, IdleDisabled: idleOff, Escalator: escalator,
+		IdleDisabled: idleOff, Escalator: escalator,
 	})
 }
 
@@ -35,32 +35,6 @@ func (f *idleFixture) stuckOn(t *testing.T, id string, tier domain.TierType, sta
 	inst.UpdatedAt = &domain.FlexTime{Time: f.clock.Now().Add(-time.Hour)}
 	if err := f.instances.Update(inst); err != nil {
 		t.Fatal(err)
-	}
-}
-
-// A plan with auto-pause off used to skip the stuck sweep entirely, leaving a
-// failed manual pause in PAUSING for good.
-func TestSelfHeal_RetriesAStuckPauseOnAPlanWithoutAutoPause(t *testing.T) {
-	f := newIdleFixture(t)
-	f.stuckOn(t, "paid", domain.Standard, domain.StatusPausing)
-
-	if got := f.runOn(t, f.selfHealScheduler(false, false, nil)); len(got.Paused) != 0 {
-		t.Fatalf("flag off must keep the old behaviour, paused %v", got.Paused)
-	}
-	if got := f.runOn(t, f.selfHealScheduler(true, false, nil)); len(got.Paused) != 1 || got.Paused[0] != "paid" {
-		t.Fatalf("paused %v, want the stuck paid project", got.Paused)
-	}
-}
-
-func TestSelfHeal_RetriesAStuckResumeOnAPlanWithoutAutoPause(t *testing.T) {
-	f := newIdleFixture(t)
-	f.stuckOn(t, "paid", domain.Standard, domain.StatusResuming)
-
-	if got := f.runOn(t, f.selfHealScheduler(false, false, nil)); len(got.Resumed) != 0 {
-		t.Fatalf("flag off must keep the old behaviour, resumed %v", got.Resumed)
-	}
-	if got := f.runOn(t, f.selfHealScheduler(true, false, nil)); len(got.Resumed) != 1 {
-		t.Fatalf("resumed %v, want the stuck project", got.Resumed)
 	}
 }
 

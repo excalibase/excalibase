@@ -190,28 +190,6 @@ func TestAddDatabaseRefusals(t *testing.T) {
 	}
 }
 
-func TestSecondDatabaseIs409UnlessMoreAreAllowed(t *testing.T) {
-	f := newContainerAddFixture(t, domain.OrgRoleAdmin)
-	project := f.emptyProject(t)
-	if w := f.post(project, addPostgresBody, ""); w.Code != http.StatusOK {
-		t.Fatalf("first: %d %s", w.Code, w.Body)
-	}
-	if w := f.post(project, addPostgresBody, ""); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "already has a database") {
-		t.Fatalf("second: %d %s, want 409", w.Code, w.Body)
-	}
-	f.flags.on = map[features.Feature]bool{features.MultiDatabase: true}
-	if w := f.post(project, addPostgresBody, ""); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "needs a name of its own") {
-		t.Fatalf("second without a name: %d %s, want 400", w.Code, w.Body)
-	}
-	named := `{"projectName":"ledger","databaseType":"POSTGRESQL","postgresVersion":"17"}`
-	if w := f.post(project, named, ""); w.Code != http.StatusOK {
-		t.Fatalf("second with more allowed: %d %s", w.Code, w.Body)
-	}
-	if w := f.post(project, named, ""); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "already has that name") {
-		t.Fatalf("a name already taken: %d %s, want 409", w.Code, w.Body)
-	}
-}
-
 func TestAddDatabasePreferRespondAsyncAnswers202(t *testing.T) {
 	f := newContainerAddFixture(t, domain.OrgRoleAdmin)
 	project := f.emptyProject(t)

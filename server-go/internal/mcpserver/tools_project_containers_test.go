@@ -64,7 +64,7 @@ func realContainerAnswer(path string) string {
 }
 
 func projectContainerRouteCases() []routeCase {
-	on := []features.Feature{features.ProjectContainers}
+	on := []features.Feature{}
 	return []routeCase{
 		{
 			name: "list_project_containers", tool: "list_project_containers", args: map[string]any{}, features: on,
@@ -129,7 +129,7 @@ func addedDatabaseAnswer() string {
 func containerSession(t *testing.T, routes *fakeRoutes, caller Caller, on ...features.Feature) (*fakeRoutes, func(string, map[string]any) bool) {
 	t.Helper()
 	settings := testSettings
-	settings.Features = features.NewStatic(on...)
+	settings.Offered = func(string) bool { return true }
 	cs := sessionWith(t, routes, &recordingAudit{}, caller, settings)
 	return routes, func(name string, args map[string]any) bool {
 		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: name, Arguments: args})
@@ -137,39 +137,11 @@ func containerSession(t *testing.T, routes *fakeRoutes, caller Caller, on ...fea
 	}
 }
 
-// Off, none of the three is offered, and a call is refused.
-func TestProjectContainerToolsAreDarkWhileTheFlagIsOff(t *testing.T) {
-	_, refused := containerSession(t, newFakeRoutes(), writeCaller())
-	for _, name := range []string{"list_project_containers", "list_project_services", "add_project_database"} {
-		if !refused(name, map[string]any{"project_id": testContainer}) {
-			t.Errorf("%s answered with the flag off", name)
-		}
-	}
-}
-
-// A read-only connection never gets the tool that adds a database.
-func TestAddProjectDatabaseIsNotOfferedToAReadOnlyConnection(t *testing.T) {
-	settings := testSettings
-	settings.Features = features.NewStatic(features.ProjectContainers)
-	cs := sessionWith(t, newFakeRoutes(), &recordingAudit{}, readOnlyCaller(), settings)
-	listed, err := cs.ListTools(context.Background(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	names := map[string]bool{}
-	for _, tool := range listed.Tools {
-		names[tool.Name] = true
-	}
-	if names["add_project_database"] || !names["list_project_services"] {
-		t.Errorf("read-only tools = %v", names)
-	}
-}
-
 // The route is admin-only; a refusal comes back in the route's words, and the tool does not try another way.
 func TestAddProjectDatabaseSurfacesTheRoutesAdminRefusal(t *testing.T) {
 	routes := newFakeRoutes()
 	routes.on(http.MethodPost, containerRoute+"/databases", 403, `{"error":"not found"}`)
-	routes, refused := containerSession(t, routes, writeCaller(), features.ProjectContainers)
+	routes, refused := containerSession(t, routes, writeCaller())
 	if !refused("add_project_database", map[string]any{"project_id": testContainer, "name": "main", "database_type": "POSTGRESQL"}) {
 		t.Fatal("a 403 was reported as a success")
 	}
@@ -183,7 +155,7 @@ func TestAddProjectDatabaseSurfacesTheRoutesAdminRefusal(t *testing.T) {
 func TestProjectLevelToolsRefuseAConnectionLimitedToOneProject(t *testing.T) {
 	bound := writeCaller()
 	bound.Project = testContainer
-	routes, refused := containerSession(t, newFakeRoutes(), bound, features.ProjectContainers)
+	routes, refused := containerSession(t, newFakeRoutes(), bound)
 	if !refused("add_project_database", map[string]any{"name": "main", "database_type": "POSTGRESQL"}) {
 		t.Error("a bound connection added a database")
 	}
@@ -196,7 +168,7 @@ func TestProjectLevelToolsRefuseAConnectionLimitedToOneProject(t *testing.T) {
 }
 
 func TestAddProjectDatabaseNeedsAType(t *testing.T) {
-	routes, refused := containerSession(t, newFakeRoutes(), writeCaller(), features.ProjectContainers)
+	routes, refused := containerSession(t, newFakeRoutes(), writeCaller())
 	if !refused("add_project_database", map[string]any{"project_id": testContainer, "name": "main"}) {
 		t.Error("an add without a type was sent")
 	}

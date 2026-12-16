@@ -162,12 +162,6 @@ describe('storage Access tab', () => {
     expect(screen.getByRole('dialog')).toHaveTextContent(/every bucket of this project/i);
   });
 
-  test('where S3 keys are not offered the tab says so', async () => {
-    world.s3 = false;
-    renderStorage('access');
-    expect(await screen.findByText(/S3 access is not offered on this install/)).toBeInTheDocument();
-  });
-
   test('a developer sees the app-user access rules for the bucket', async () => {
     renderStorage('access');
     expect(await screen.findByText('App user access')).toBeInTheDocument();

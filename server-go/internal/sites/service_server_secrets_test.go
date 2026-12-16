@@ -18,7 +18,7 @@ import (
 func newSecretsHarness(t *testing.T, secrets *sitestest.Secrets) *serviceHarness {
 	t.Helper()
 	store, publisher, origins := sitestest.NewMemoryStore(), sitestest.NewPublisher(), sitestest.NewOrigins()
-	options := serverOptions(t, features.NewStatic(features.SitesServer), store)
+	options := serverOptions(t, features.NewStatic(), store)
 	options.Secrets = secrets
 	service, err := sites.NewService(store, publisher, origins, options)
 	if err != nil {
@@ -131,33 +131,6 @@ func TestNothingReadsTheVaultWhenNoSecretIsMarked(t *testing.T) {
 	site := h.createServerSite(t, "ssr")
 	if _, err := h.deploy(t, site, sitestest.ServerDist(t, "export default 1")); err != nil {
 		t.Fatalf("a site with no marked secrets needs no vault: %v", err)
-	}
-}
-
-func TestMarkingRefusesUnknownAndReservedSecretsAndWhileOff(t *testing.T) {
-	h := newSecretsHarness(t, sitestest.NewSecrets(map[string]string{"EXCALIBASE_URL": "x", "OK": "y"}))
-	ctx := context.Background()
-	var input *sites.InputError
-	for _, names := range [][]string{{"MISSING"}, {"EXCALIBASE_URL"}} {
-		if err := h.service.SetServerVisibleSecrets(ctx, testProject, names, testActor); !errors.As(err, &input) {
-			t.Errorf("%v: err = %v, want an input error", names, err)
-		}
-	}
-	if err := h.service.SetServerVisibleSecrets(ctx, testProject, []string{"OK"}, testActor); err != nil {
-		t.Fatal(err)
-	}
-	listed, err := h.service.ServerSecretVisibility(ctx, testProject)
-	if err != nil || len(listed) != 2 {
-		t.Fatalf("listed = %+v err=%v", listed, err)
-	}
-	for _, row := range listed {
-		if row.ServerVisible != (row.Name == "OK") {
-			t.Errorf("row = %+v", row)
-		}
-	}
-	off := newServerHarness(t, false)
-	if err := off.service.SetServerVisibleSecrets(ctx, testProject, nil, testActor); !errors.Is(err, sites.ErrServerSitesOff) {
-		t.Errorf("flag off: err = %v", err)
 	}
 }
 

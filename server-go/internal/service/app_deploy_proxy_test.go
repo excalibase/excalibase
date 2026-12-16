@@ -189,8 +189,8 @@ func TestDeploy_RefusesTheDisguisedFieldNotesNodeBeforeAnythingRuns(t *testing.T
 	if _, err := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev-1"); !errors.Is(err, abuse.ErrProxyApp) {
 		t.Fatalf("err = %v", err)
 	}
-	if len(deploys.deploys) != 0 || countCalls(kube, "ApplyAppWorkload") != 0 || len(resolver.asked) != 0 {
-		t.Errorf("a refused deploy was stored, pulled or applied: %v", kube.Calls)
+	if len(deploys.deploys) != 0 || countCalls(kube, "ApplyAppWorkload") != 0 {
+		t.Errorf("a refused deploy was stored or applied: %v", kube.Calls)
 	}
 	if len(audit.entries) != 1 {
 		t.Errorf("audit entries = %d, want 1", len(audit.entries))

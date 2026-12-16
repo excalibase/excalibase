@@ -21,9 +21,7 @@ const mysqlBinlogShipLockID int64 = 0x6168_0acb_0587_b16e
 // MySQL, only with its feature on, and returns how many it started.
 func startMySQLBinlogShipping(flags features.Flags, lock storage.LeaderLock, kube *service.MySQLBackupAdapter,
 	host *service.HostMySQLBackupAdapter, store storage.InstanceStore) int {
-	if !features.Enabled(context.Background(), flags, features.MySQLPITR) {
-		return 0
-	}
+
 	started := 0
 	leader := service.NewLeadership(lock)
 	if kube != nil {

@@ -73,16 +73,6 @@ describe('the delete the instance pages offer', () => {
   });
   afterEach(() => vi.restoreAllMocks());
 
-  test('flag off: the confirm box it always was, with nothing said of other databases', async () => {
-    multi = false;
-    const confirmBox = vi.spyOn(window, 'confirm').mockReturnValue(true);
-    mount();
-    await vi.waitFor(() => expect(api.get).toHaveBeenCalledWith('/config'));
-    fireEvent.click(screen.getByText('delete'));
-    expect(confirmBox).toHaveBeenCalledWith(expect.stringContaining('Delete db-2?'));
-    await vi.waitFor(() => expect(api.delete).toHaveBeenCalled());
-    expect(vi.mocked(api.delete).mock.calls[0][1]).not.toHaveProperty('data');
-  });
 
   test('flag on: the modal names the database, and the window confirm is never used', async () => {
     multi = true;

@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/iam"
 	"github.com/excalibase/provisioning-poc/internal/iam/enforce"
 	"github.com/excalibase/provisioning-poc/internal/routepolicy"
@@ -41,10 +40,10 @@ func (s *policyOnlySource) Attachments(_ context.Context, orgID, userID string) 
 	return []iam.Attachment{{Managed: managed, Scope: iam.ScopeAll}}, nil
 }
 
-func policyOnlyMatrix(t *testing.T, source *policyOnlySource, flags features.Flags) (*policyHarness, []principal) {
+func policyOnlyMatrix(t *testing.T, source *policyOnlySource) (*policyHarness, []principal) {
 	t.Helper()
 	harness, principals := policyRouterTweaked(t, func(*domain.DatabaseInstance) {}, func(deps *handlerDeps) {
-		deps.iamEnforce = enforce.New(enforce.Options{Flags: flags, Directory: source, Grants: source})
+		deps.iamEnforce = enforce.New(enforce.Options{Directory: source, Grants: source})
 	})
 	source.matrixIAM.platform = harness.platform
 	return harness, principals
@@ -120,7 +119,7 @@ func TestIAMEnforcement_PoliciesAloneAnswerEveryRoute(t *testing.T) {
 	for _, tc := range policyOnlyCases() {
 		t.Run(tc.name, func(t *testing.T) {
 			source := newPolicyOnlySource(map[string]string{tc.callerID: tc.managed})
-			enforced, principals := policyOnlyMatrix(t, source, iamOn())
+			enforced, principals := policyOnlyMatrix(t, source)
 			for _, c := range cells {
 				code, body := enforced.request(c.key.Method, c.path, principalToken(t, principals, tc.caller))
 				expected := want[tc.answersLike+" "+c.key.String()]
@@ -132,32 +131,12 @@ func TestIAMEnforcement_PoliciesAloneAnswerEveryRoute(t *testing.T) {
 	}
 }
 
-// With the flag off the attachments are not read and every answer is the role's, whatever they say.
-func TestIAMEnforcement_FlagOffIgnoresAttachmentsAndAnswersTheRole(t *testing.T) {
-	silenceRecovererStacks(t)
-	plain, plainPrincipals := policyRouter(t)
-	source := newPolicyOnlySource(map[string]string{policyOwnerID: "ViewerAccess", policyViewerID: "OwnerAccess", policyOtherOrgID: "OwnerAccess"})
-	gated, principals := policyOnlyMatrix(t, source, iamOff())
-	for _, c := range orgRoleCells(t, plainPrincipals) {
-		for _, name := range []string{"orgViewer", "orgOwner", "otherOrgMember"} {
-			wantCode, wantBody := plain.request(c.key.Method, c.path, principalToken(t, plainPrincipals, name))
-			code, body := gated.request(c.key.Method, c.path, principalToken(t, principals, name))
-			if code != wantCode || (!differsPerRouter[c.path] && stable(body) != stable(wantBody)) {
-				t.Errorf("%s as %s: %d %q with the flag off, %d %q without the gate", c.key, name, code, body, wantCode, wantBody)
-			}
-		}
-	}
-	if reads := source.reads.Load(); reads != 0 {
-		t.Errorf("the attachments were read %d times with the flag off", reads)
-	}
-}
-
 // A store that cannot be read is a 503 for a person who holds a policy and no member row, never a 404 that says
 // the project is not there and never an allow.
 func TestIAMEnforcement_AnUnreadableStoreIs503ForAPolicyOnlyMember(t *testing.T) {
 	silenceRecovererStacks(t)
 	source := newPolicyOnlySource(map[string]string{policyOtherOrgID: "OwnerAccess"})
-	enforced, principals := policyOnlyMatrix(t, source, iamOn())
+	enforced, principals := policyOnlyMatrix(t, source)
 	source.fail.Store(true)
 	checked := 0
 	for _, c := range orgRoleCells(t, principals) {

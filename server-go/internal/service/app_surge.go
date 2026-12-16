@@ -8,7 +8,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
+
 	"github.com/excalibase/provisioning-poc/internal/freelimits"
 	"github.com/excalibase/provisioning-poc/internal/metrics"
 	"github.com/excalibase/provisioning-poc/internal/planbudget"
@@ -26,12 +26,12 @@ type SurgeRecorder interface {
 // SetFreeLimits holds every app this service renders to its plan's limits (EXC-899).
 func (s *AppDeployService) SetFreeLimits(limits *freelimits.Resolver) { s.limits = limits }
 
-// SetSurgeRecorder makes blue-green switches record their warm copies, while FEATURE_APP_SURGE_BILLING is on.
+// SetSurgeRecorder makes blue-green switches record their warm copies,.
 func (s *AppDeployService) SetSurgeRecorder(recorder SurgeRecorder) { s.surge = recorder }
 
 // surgeOn is whether the warm copies of a switch are recorded to be billed.
 func (s *AppDeployService) surgeOn(ctx context.Context) bool {
-	return s.surge != nil && features.Enabled(ctx, s.flags, features.AppSurgeBilling)
+	return s.surge != nil
 }
 
 // openSurge records the window of the warm set that stays beside deploy's copies from `from` until `until`: warmID is the

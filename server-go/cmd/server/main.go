@@ -28,7 +28,6 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/handler"
 	"github.com/excalibase/provisioning-poc/internal/iam/enforce"
-	"github.com/excalibase/provisioning-poc/internal/iam/shadow"
 	"github.com/excalibase/provisioning-poc/internal/imagedigest"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/mcpserver"
@@ -140,7 +139,7 @@ func runtimeSettingsError(cfg config.AppConfig) error {
 	if err := cfg.CheckDenoProvisioningURL(); err != nil {
 		return err
 	}
-	return triageKeyError(cfg)
+	return nil
 }
 
 // checkBootPolicy stops the boot on a trust, credits or measurement setting that cannot work.
@@ -155,19 +154,10 @@ func bootPolicyError(cfg config.AppConfig, sqlStore storage.PlatformStore) error
 	if err := trustBackfillCheck(cfg, sqlStore); err != nil {
 		return err
 	}
-	if err := cfg.CheckDBGuard(); err != nil {
-		return err
-	}
-	if err := cfg.CheckDBGuardAuto(); err != nil {
-		return err
-	}
-	if err := cfg.CheckDBIPv6(); err != nil {
-		return err
-	}
 	if err := creditsBootCheck(cfg); err != nil {
 		return err
 	}
-	return measurementFlagsError(netMeterOn(cfg), behaviourReviewOn(cfg))
+	return nil
 }
 
 // verifyHostingRuntime refuses to start when app hosting or custom domains cannot work.
@@ -186,6 +176,10 @@ func runServer(cfg config.AppConfig) {
 	sqlStore := buildPlatformStore(cfg)
 	defer sqlStore.Close()
 	checkBootPolicy(cfg, sqlStore)
+	// The IAM gate answers every request: finish the mirror of the roles before listening, never after.
+	if err := reconcileStoreIAMMirror(context.Background(), sqlStore); err != nil {
+		log.Fatalf("IAM mirror: %v", err)
+	}
 	budgetGate := wirePlanBudget(cfg, sqlStore)
 	wireOverBudgetMail(cfg, sqlStore, budgetGate, buildEmailSender(cfg))
 
@@ -395,7 +389,7 @@ func runServer(cfg config.AppConfig) {
 	defer startSSHKeyBackground(cfg, sqlStore, deps.emailSender, vc)()
 	defer startSSHTunnelSweeper(cfg, sqlStore, deps.sshBastion)()
 	// A retry that keeps failing is handed to the platform admins (EXC-873).
-	retryEscalator := newRetryEscalator(cfg, cfg.Features(), deps.alerts, adminAlertNotifier(cfg, sqlStore, deps.emailSender, deps.alerts))
+	retryEscalator := newRetryEscalator(cfg, deps.alerts, adminAlertNotifier(cfg, sqlStore, deps.emailSender, deps.alerts))
 	provSvc.SetRetryEscalator(retryEscalator)
 	defer startRollbackRetrySweeper(cfg, sqlStore, provSvc)()
 	defer startIdlePauseScheduler(cfg, sqlStore, store, provSvc, pauseSvc, deps.emailSender, retryEscalator)()
@@ -430,7 +424,6 @@ func runServer(cfg config.AppConfig) {
 	stopCrashGuard := startCrashGuard(cfg, sqlStore, store, k8sClient, deps)
 	defer stopCrashGuard()
 	defer startCodeLoadReconcile(cfg, sqlStore, deps)()
-	defer startIAMMirrorReconcile(sqlStore)()
 	stopRegistrySweep := startRegistrySweeper(leaderLock(sqlStore, appRegistrySweepLockID), deps.appRegistry)
 	defer stopRegistrySweep()
 	stopCredentialRenewal := startBackupCredentialRenewer(cfg, sqlStore, store, k8sClient, provSvc, deps.alerts, deps.emailSender)
@@ -495,8 +488,6 @@ type handlerDeps struct {
 	stopMetricsHistory func()
 	// iamHandler serves the policy routes under each org (EXC-980); nil mounts nothing.
 	iamHandler *handler.IAMHandler
-	// iamShadow compares each answered request with the policy decision (EXC-978); nil mounts nothing.
-	iamShadow *shadow.Shadow
 	// iamEnforce lets the policy decision answer each request before its handler (EXC-979); nil mounts nothing.
 	iamEnforce *enforce.Gate
 	// ready answers /readyz: draining, the platform database and the vault. Nil answers not ready.
@@ -696,6 +687,8 @@ type handlerDeps struct {
 	dbAllowListHandler *handler.DBAllowListHandler
 	// dbBansHandler serves the public port's blocked addresses (EXC-923).
 	dbBansHandler *handler.DBBansHandler
+	// bansOffered is whether blocked addresses are offered: the datapath is Cilium.
+	bansOffered bool
 }
 
 type handlerDepsArgs struct {
@@ -767,7 +760,7 @@ func newAppHandler(cfg config.AppConfig, store storage.InstanceStore, sqlStore s
 func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	cfg, store, sqlStore := a.cfg, a.store, a.sqlStore
 	k8sClient, vc, localVault, provSvc, pgStore := a.k8sClient, a.vc, a.localVault, a.provSvc, a.pgStore
-	enforceGate, tokenStanding := newEnforcement(sqlStore, store, cfg.Features())
+	enforceGate, tokenStanding := newEnforcement(sqlStore, store)
 	// Every limit that guards against abuse counts here, so replicas share one budget.
 	// In front of it each pod remembers which budgets it has seen spent, so a flood on one key
 	// stops costing the database a call per request.
@@ -821,7 +814,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	auditSvc := service.NewAuditService(store, k8sClient, provSvc)
 	// Snapshot exports stay Kubernetes-only: no engine for the connector.
 	snapshotSvc := buildSnapshotService(cfg, lifecycleLockOf(sqlStore), store, k8sClient, buildDocumentConnector(k8sClient, nil, vc, store))
-	migrationSvc := service.NewMigrationService(store, vc, a.migrationHistory).WithLockPolicy(sqlLockPolicy(cfg)).WithBackfillOffer(backfillOffered(cfg))
+	migrationSvc := service.NewMigrationService(store, vc, a.migrationHistory).WithLockPolicy(sqlLockPolicy(cfg))
 	alertSvc := service.NewAlertingService(cfg.StoragePath)
 	provSvc.SetSchemaAlerts(alertSvc)
 	requestMetricsSvc := newRequestMetricsService(cfg, sqlStore, store)
@@ -884,7 +877,6 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	adminHandler.SetProjectFacts(pgstore.NewAdminConsole(sqlStore.DB()).ProjectFacts)
 	tierHandler := handler.NewTierHandler(sqlStore)
 	tierHandler.SetNodePlacement(provSvc)
-	tierHandler.SetFeatures(cfg.Features())
 	planChanged := onPlanChange(appDeploySvc)
 	tierHandler.SetPlanChangeHook(planChanged)
 
@@ -903,7 +895,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		log.Fatalf("service token ceilings: %v", err)
 	}
 	authHandler.SetServiceTokenCeilings(ceilings)
-	wireAccessKeys(authHandler, sqlStore, cfg.Features())
+	wireAccessKeys(authHandler, sqlStore)
 
 	var vaultHandler *handler.VaultHandler
 	if localVault != nil {
@@ -1013,6 +1005,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		replicaHandler:        handler.NewReplicaHandler(a.provSvc, sqlStore),
 		dbAllowListHandler:    newDBAllowListHandler(sqlStore),
 		dbBansHandler:         newDBBansHandler(sqlStore),
+		bansOffered:           cfg.DBGuardOffered(),
 		sdkKeysHandler:        handler.NewSDKKeysHandler(buildSDKKeyManager(cfg, vc), store, sqlStore, sqlStore, sqlStore),
 		aiActivityHandler:     newAIActivityHandler(sqlStore),
 		endUsersHandler:       handler.NewEndUsersHandler(buildEndUserManager(cfg, vc), store, sqlStore, sqlStore),
@@ -1035,7 +1028,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		sshKeysHandler:        newSSHKeysHandler(cfg, sqlStore, studioMFAHandler, emailSender, rateCounter),
 		accountDelete:         newAccountDelete(accountDeleteArgs{cfg, sqlStore, store, provSvc, emailSender, studioMFAHandler, vc, rateCounter, authHandler}),
 		studioAccount:         newStudioAccount(cfg, sqlStore, authHandler, studioMFAHandler, emailSender, rateCounter, buildSDKKeyManager(cfg, vc)),
-		sshBastion:            newSSHBastion(cfg, sqlStore, store, rateCounter),
+		sshBastion:            newSSHBastion(cfg, sqlStore, store, rateCounter, enforceGate),
 		documentsHandler:      buildDocumentBrowser(k8sClient, a.dockerClient, vc, store),
 		adminHandler:          adminHandler,
 		adminConsoleHandler:   adminConsole,
@@ -1044,9 +1037,9 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		adminSigningKeys:      newAdminSigningKeysHandler(cfg, vc, sqlStore),
 		tenantsAdminHandler:   newTenantContainersHandler(a.dockerClient),
 		abuseTriageHandler:    newAbuseTriageHandler(cfg, sqlStore, triageMailerOf(cfg, sqlStore, emailSender)),
-		adminAnalyticsHandler: handler.NewAdminAnalyticsHandler(pgstore.NewAdminConsole(sqlStore.DB()), cfg.Features()),
-		adminNetworkHandler:   handler.NewAdminNetworkHandler(newAttackView(cfg, pgstore.NewAdminConsole(sqlStore.DB())), cfg.Features()),
-		dbIsolationHandler:    handler.NewAdminDBIsolationHandler(newDBIsolationAPI(cfg), sqlStore, cfg.Features()),
+		adminAnalyticsHandler: handler.NewAdminAnalyticsHandler(pgstore.NewAdminConsole(sqlStore.DB())),
+		adminNetworkHandler:   handler.NewAdminNetworkHandler(newAttackView(cfg, pgstore.NewAdminConsole(sqlStore.DB()))),
+		dbIsolationHandler:    newDBIsolationHandler(cfg, sqlStore),
 		adminAudit:            wireAdminAudit(sqlStore),
 		noticeHandler:         notices,
 		authHandler:           authHandler,
@@ -1119,7 +1112,6 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		mcpAudit:               sqlStore,
 		mcpConfirms:            mcpConfirmStoreOf(sqlStore),
 		features:               cfg.Features(),
-		iamShadow:              newIAMShadow(sqlStore, cfg.Features()),
 		iamHandler:             newIAMHandler(sqlStore),
 		iamEnforce:             enforceGate,
 		activity:               custommw.ProjectActivity(activityRecorder),
@@ -1162,7 +1154,7 @@ func startServer(cfg config.AppConfig, r *chi.Mux, deps *handlerDeps) {
 		log.Fatalf("Server failed: %v", err)
 	}
 	log.Printf("Excalibase Go server starting: public (edge) on %s, internal on %s", public.Addr, internal.Addr)
-	plan := shutdownPlan{Grace: cfg.ShutdownTimeout, DrainDelay: cfg.ShutdownDrainDelay, Drain: shutdownDrain(deps.ready, deps.iamShadow), EndStreams: deps.streams.End, Release: boundedRelease(cfg.ProvisioningReplicas, backgroundStopLimit, os.Exit, releaseDeployClaims(deps.appDeploySvc))}
+	plan := shutdownPlan{Grace: cfg.ShutdownTimeout, DrainDelay: cfg.ShutdownDrainDelay, Drain: shutdownDrain(deps.ready), EndStreams: deps.streams.End, Release: boundedRelease(cfg.ProvisioningReplicas, backgroundStopLimit, os.Exit, releaseDeployClaims(deps.appDeploySvc))}
 	if err := serveUntilStopped(ctx, servers, plan); err != nil {
 		log.Fatalf("Server failed: %v", err)
 	}

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"time"
 
@@ -18,30 +19,21 @@ type iamMirrorReconciler interface {
 	ReconcileIAMMirror(ctx context.Context) (pgstore.IAMDrift, error)
 }
 
-// startIAMMirrorReconcile repairs the IAM mirror of org_members in the
-// background, on every start and with no flag: nothing reads the mirror yet,
-// and it must be right before something does. A failure is logged and never
-// stops the server.
-func startIAMMirrorReconcile(sqlStore storage.PlatformStore) func() {
+// reconcileStoreIAMMirror brings the IAM mirror of org_members up to date before the server
+// listens. The policy gate answers every request and a member with no mirror attachment is
+// refused, so a mirror that is missing rows must stop the start rather than lock members out of
+// a running server. A store with no mirror (no Postgres) has nothing to do.
+func reconcileStoreIAMMirror(ctx context.Context, sqlStore storage.PlatformStore) error {
 	reconciler, ok := sqlStore.(iamMirrorReconciler)
 	if !ok {
-		return func() {
-			// no Postgres store, so there is no mirror
-		}
+		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), iamMirrorReconcileTimeout)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		runIAMMirrorReconcile(ctx, reconciler)
-	}()
-	return func() {
-		cancel()
-		<-done
-	}
+	ctx, cancel := context.WithTimeout(ctx, iamMirrorReconcileTimeout)
+	defer cancel()
+	return reconcileIAMMirrorBeforeServing(ctx, reconciler)
 }
 
-func runIAMMirrorReconcile(ctx context.Context, reconciler iamMirrorReconciler) {
+func reconcileIAMMirrorBeforeServing(ctx context.Context, reconciler iamMirrorReconciler) error {
 	drift, err := reconciler.ReconcileIAMMirror(ctx)
 	metrics.IAMMirrorDrift(metrics.IAMMirrorMissing, drift.Missing)
 	metrics.IAMMirrorDrift(metrics.IAMMirrorStale, drift.Stale)
@@ -51,10 +43,11 @@ func runIAMMirrorReconcile(ctx context.Context, reconciler iamMirrorReconciler) 
 			outcome = metrics.IAMMirrorIncomplete
 		}
 		metrics.IAMMirrorReconciled(outcome)
-		log.Printf("WARN: IAM mirror reconcile %s after repairing %d missing and %d stale, the server keeps running: %v",
+		log.Printf("ERROR: IAM mirror reconcile %s after repairing %d missing and %d stale; not starting, members would be refused: %v",
 			outcome, drift.Missing, drift.Stale, err)
-		return
+		return fmt.Errorf("IAM mirror reconcile %s: %w", outcome, err)
 	}
 	metrics.IAMMirrorReconciled(metrics.IAMMirrorOK)
 	log.Printf("IAM mirror reconcile: repaired %d missing and %d stale mirror attachments", drift.Missing, drift.Stale)
+	return nil
 }

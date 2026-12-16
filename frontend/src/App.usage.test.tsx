@@ -14,6 +14,7 @@ function serve(features: object) {
       '/config': { deploymentMode: 'cloud', features },
       '/vault/status': { initialized: true, sealed: false },
       '/auth/setup-status': { hasAdmin: true },
+      '/auth/account/deletion-preview': { soloOrgs: [], sharedOrgs: [], projects: [], protectedProjects: [], unscheduledProjects: [], teamKeys: [], keys: [], suspended: false, lastAdmin: false, canDelete: true, graceDays: 7 },
     };
     return Promise.resolve({ data: bodies[url] ?? [] }) as never;
   });

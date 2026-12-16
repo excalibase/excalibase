@@ -14,7 +14,6 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/go-chi/chi/v5"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -30,8 +29,8 @@ type TierHandler struct {
 	nodes NodePlacement
 	// planChanged is told of every edit; it must not block the response.
 	planChanged func()
-	// flags hide the app build limits while appgitbuilds is off.
-	flags features.Flags
+	// appBuilds says whether git builds of apps are offered here; the plan hides their limits while not.
+	appBuilds func() bool
 }
 
 // SetNodePlacement wires the check a multi-instance spec must pass.
@@ -41,8 +40,8 @@ func NewTierHandler(store storage.TierConfigStore) *TierHandler {
 	return &TierHandler{store: store}
 }
 
-// SetFeatures wires the flags that decide which limits the plan shows.
-func (h *TierHandler) SetFeatures(flags features.Flags) { h.flags = flags }
+// SetAppBuildsOn wires whether git builds of apps are offered here, which decides if the plan shows their limits.
+func (h *TierHandler) SetAppBuildsOn(on func() bool) { h.appBuilds = on }
 
 // SetPlanChangeHook runs after a plan is edited: an edit that lowers a cap
 // re-runs the app disk rule on the apps it now caps (EXC-523).
@@ -201,7 +200,7 @@ func (h *TierHandler) Update(w http.ResponseWriter, r *http.Request) {
 	tc.Sites = dto.siteLimits(current.Sites)
 	tc.SiteBuilds = dto.siteBuildLimits(current.SiteBuilds)
 	tc.AppBuilds = current.AppBuilds
-	if h.appBuildsOn(r.Context()) {
+	if h.appBuildsOn() {
 		tc.AppBuilds = dto.appBuildLimitsDTO.overlay(current.AppBuilds)
 	}
 	if err := validateTierConfig(tc); err != nil {

@@ -75,6 +75,7 @@ describe('ProjectContainerPage on the canvas', () => {
     renderPage();
     fireEvent.click(await screen.findByRole('button', { name: /Add database/ }));
     fireEvent.click(await screen.findByTestId('pg-version-17'));
+    fireEvent.change(await screen.findByTestId('add-database-name'), { target: { value: 'ledger' } });
     await waitFor(() => expect(screen.getByTestId('add-database-submit')).not.toBeDisabled());
     fireEvent.click(screen.getByTestId('add-database-submit'));
     await waitFor(() => expect(useHeldSecret.getState().holders).toContain('db-password'));

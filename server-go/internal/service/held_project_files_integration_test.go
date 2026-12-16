@@ -64,7 +64,7 @@ func newHeldFilesWorld(t *testing.T, flagOn bool) *heldFilesWorld {
 	w.storage = storagesvc.NewServiceWithObjectStore(store, w.blobs, map[string]int64{"free": 1 << 30})
 	flags := features.NewStatic()
 	if flagOn {
-		flags = features.NewStatic(features.HeldBackupWriter)
+		flags = features.NewStatic()
 	}
 	w.holder = NewHeldProjectFiles(store, store, flags, w.storage)
 	w.purger = NewServiceBackupPurger(store, NewHeldFilesRemover(w.storage, &fakeBackupRemover{}))
@@ -183,21 +183,6 @@ func TestHeldFilesStayWhenThePurgeFailsAndGoOnTheRetry(t *testing.T) {
 	}
 	if purged, err := w.purger.PurgeDue(context.Background()); err != nil || purged != 1 || w.filesLeft() != 0 {
 		t.Fatalf("the retry purges: purged=%d err=%v left=%d", purged, err, w.filesLeft())
-	}
-}
-
-func TestWithTheFlagOffTheFilesAreDeletedAtRemoval(t *testing.T) {
-	w := newHeldFilesWorld(t, false)
-	if w.remove(t) {
-		t.Fatal("flag off holds nothing")
-	}
-	if w.filesLeft() != 0 {
-		t.Fatalf("today's behaviour: purged at removal, left %d", w.filesLeft())
-	}
-	var records int
-	_ = w.raw.QueryRow(`SELECT count(*) FROM retained_service_backups`).Scan(&records)
-	if records != 0 {
-		t.Fatal("no record with the flag off")
 	}
 }
 

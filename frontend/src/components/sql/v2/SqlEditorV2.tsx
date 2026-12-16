@@ -19,7 +19,6 @@ import { ResultPanel } from '../ResultPanel';
 import { SqlAdvicePanel } from '../SqlAdvicePanel';
 import { BackfillPanel } from '../BackfillPanel';
 import type { StartBackfill } from '../../../types/backfill';
-import { useFeatureEnabled } from '../../../hooks/useDeploymentMode';
 import { selectedOrWhole } from '../../../utils/editorSelection';
 import { SqlEngineNote } from '../SqlEngineNote';
 import { SqlHistory } from './SqlHistory';
@@ -72,7 +71,7 @@ function SqlWorkbench({ projectId, scope, embedded }: { readonly projectId: stri
   const activeTab = tabs.find((tab) => tab.id === activeTabId) ?? tabs[0];
   const blocked = readOnlyReason(role);
   const canRun = canDevelop && !execute.isPending;
-  const backfills = useFeatureEnabled('backfill').enabled && canDevelop;
+  const backfills = canDevelop;
   const [backfillOffer, setBackfillOffer] = useState<StartBackfill | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
 

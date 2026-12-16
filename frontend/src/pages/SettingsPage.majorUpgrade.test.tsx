@@ -55,12 +55,6 @@ describe('SettingsPage — major upgrade', () => {
     expect(minor.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  test('shows nothing and calls nothing when the flag is off', async () => {
-    renderSettings(false);
-    expect(await screen.findByTestId('minor-upgrade-card')).toBeInTheDocument();
-    expect(screen.queryByTestId('major-upgrade-card')).not.toBeInTheDocument();
-    expect(vi.mocked(api.get).mock.calls.some(([url]) => url === '/provision/p-1/major-upgrade')).toBe(false);
-  });
 
   test('shows the maintenance card where the updates run (EXC-902)', async () => {
     renderSettings(false, true);

@@ -13,7 +13,6 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/go-chi/chi/v5"
@@ -212,10 +211,6 @@ func (h *AuthHandler) decodeCreateToken(w http.ResponseWriter, r *http.Request, 
 	return spec, true
 }
 
-// SetAccessKeyFlags turns on minting access keys for new personal tokens
-// (FEATURE_ACCESSKEYS). Unset, every new token is a legacy bearer token.
-func (h *AuthHandler) SetAccessKeyFlags(flags features.Flags) { h.accessKeyFlags = flags }
-
 // accessKeyStore returns the token store's access-key half, or nil when the
 // store only knows legacy tokens.
 func (h *AuthHandler) accessKeyStore() storage.AccessKeyStore {
@@ -230,12 +225,12 @@ func (h *AuthHandler) IsAccessKey(ctx context.Context, tokenHash string) bool {
 	return err == nil && tok != nil && tok.IsAccessKey()
 }
 
-// chooseCredential decides whether a new token is an access key: only when the
-// flag is on and the store can hold one. A service principal's capability token
+// chooseCredential decides whether a new token is an access key: whenever the
+// store can hold one. A service principal's capability token
 // stays a bearer token, since the install scripts handle that form. An access
 // key must expire.
 func (h *AuthHandler) chooseCredential(ctx context.Context, spec *tokenSpec) *refusal {
-	if len(spec.permissions) > 0 || h.accessKeyStore() == nil || !features.Enabled(ctx, h.accessKeyFlags, features.AccessKeys) {
+	if len(spec.permissions) > 0 || h.accessKeyStore() == nil {
 		return nil
 	}
 	if spec.lifetime.Never {

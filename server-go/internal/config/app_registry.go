@@ -1,13 +1,10 @@
 package config
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"slices"
 	"strings"
-
-	"github.com/excalibase/provisioning-poc/internal/features"
 )
 
 // AppRegistryConfig is the platform's own registry for git-built images
@@ -43,10 +40,7 @@ func loadAppRegistry() AppRegistryConfig {
 func (c AppConfig) validateAppRegistry() error {
 	registry := c.AppRegistry
 	if registry.Host == "" {
-		// A single host without its registry (init.sh --app-registry) shows plan limits only.
-		if c.ProvisionerMode != "docker" && slices.Contains(c.DarkFeatures, features.AppGitBuilds) {
-			return errors.New("FEATURE_APPGITBUILDS=true needs APP_REGISTRY_HOST: git-built images are pushed to and pulled from the platform's own registry")
-		}
+		// Without its registry (init.sh --app-registry on a single host) git builds of apps are not offered.
 		return nil
 	}
 	for _, name := range append([]string{registry.Host}, registry.Aliases...) {
@@ -59,16 +53,6 @@ func (c AppConfig) validateAppRegistry() error {
 	}
 	if registry.keyErr != nil {
 		return fmt.Errorf("APP_REGISTRY_TOKEN_KEY_FILE: %w", registry.keyErr)
-	}
-	// The host alone only guards user images; issuing tokens needs the key.
-	if !slices.Contains(c.DarkFeatures, features.AppGitBuilds) {
-		return nil
-	}
-	if len(registry.TokenKeyPEM) == 0 {
-		return errors.New("APP_REGISTRY_TOKEN_KEY_FILE is required with app git builds on: the registry trusts only tokens it signs")
-	}
-	if registry.URL == "" {
-		return errors.New("APP_REGISTRY_URL is required with app git builds on: provisioning pushes and sweeps the registry there")
 	}
 	return nil
 }

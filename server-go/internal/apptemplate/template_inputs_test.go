@@ -14,7 +14,6 @@ format: excalibase.template/v1
 id: tunnel
 name: Tunnel
 summary: A connector that dials out.
-feature: tunneltemplate
 inputs:
   - name: TUNNEL_TOKEN
     label: Tunnel token
@@ -51,7 +50,7 @@ func buildTunnel(t *testing.T, inputs map[string]string) (*Built, error) {
 
 func TestParseReadsInputsFeatureAndEgress(t *testing.T) {
 	tpl := mustParse(t, tunnelSource)
-	if tpl.Feature != "tunneltemplate" || len(tpl.Inputs) != 1 || tpl.Inputs[0].Name != "TUNNEL_TOKEN" ||
+	if len(tpl.Inputs) != 1 || tpl.Inputs[0].Name != "TUNNEL_TOKEN" ||
 		tpl.Inputs[0].Label != "Tunnel token" || tpl.Apps[0].Egress != apphost.EgressCloudflareTunnel {
 		t.Fatalf("parsed %+v / %+v", tpl, tpl.Apps[0])
 	}
@@ -78,7 +77,6 @@ func TestParseRefusesBadInputsFeatureOrEgress(t *testing.T) {
 		"a lowercase input":      {"  - name: TUNNEL_TOKEN\n    label", "  - name: tunnel_token\n    label", "input name"},
 		"an input twice":         {"inputs:\n", "inputs:\n  - name: TUNNEL_TOKEN\n    label: Again\n", "declared twice"},
 		"an input with no label": {"    label: Tunnel token\n", "", "label"},
-		"a bad feature":          {"feature: tunneltemplate", "feature: Tunnel Template", "feature"},
 		"an unknown egress":      {"egress: cloudflare-tunnel", "egress: anywhere", "egress"},
 		"showOnce on an input":   {`        value: "${{ input.TUNNEL_TOKEN }}"`, "        value: \"${{ input.TUNNEL_TOKEN }}\"\n        showOnce: true", "showOnce"},
 	}

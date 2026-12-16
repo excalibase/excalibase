@@ -6,9 +6,7 @@ import { LoadingRows } from '../../components/project/v2/ProjectPage';
 import { endUserName, listEndUsers, setEndUserRole, type EndUser, type EndUserPage, type EndUserRoleChange } from '../../api/endUsers';
 import { apiErrorMessage } from '../../api/permissions';
 import { useProjectRole } from '../../hooks/useProjectRole';
-import { useFeatureEnabled } from '../../hooks/useDeploymentMode';
 import { EndUserDetails } from './EndUserDetails';
-import { ResetEndUserMFA } from './ResetEndUserMFA';
 import { validateEndUserRole } from '../../utils/permissionRules';
 import { READ_CHANGED_NOTHING } from '../containers/ReadFailed';
 
@@ -91,8 +89,6 @@ function EndUserRolesBody({ roleLoading, canAdmin, users, filter, children }: Bo
 }
 
 function EndUserTable({ projectId, users, total }: Readonly<{ projectId: string; users: EndUser[]; total?: number }>) {
-  const { enabled: accounts } = useFeatureEnabled('authuser');
-  const { enabled: mfa } = useFeatureEnabled('authmfa');
   return (
     <div className="rounded-lg border border-border-primary overflow-hidden">
       <table className="w-full text-sm">
@@ -106,7 +102,7 @@ function EndUserTable({ projectId, users, total }: Readonly<{ projectId: string;
         </thead>
         <tbody>
           {users.map((user) => (
-            <EndUserRow key={user.id} projectId={projectId} user={user} accounts={accounts} mfa={mfa} />
+            <EndUserRow key={user.id} projectId={projectId} user={user} />
           ))}
         </tbody>
       </table>
@@ -119,7 +115,7 @@ function EndUserTable({ projectId, users, total }: Readonly<{ projectId: string;
   );
 }
 
-function EndUserRow({ projectId, user, accounts, mfa }: Readonly<{ projectId: string; user: EndUser; accounts: boolean; mfa: boolean }>) {
+function EndUserRow({ projectId, user }: Readonly<{ projectId: string; user: EndUser }>) {
   const qc = useQueryClient();
   const name = endUserName(user);
   const [editing, setEditing] = useState(false);
@@ -195,19 +191,15 @@ function EndUserRow({ projectId, user, accounts, mfa }: Readonly<{ projectId: st
           </td>
           <td className="px-4 py-3 text-xs text-text-secondary font-mono">{user.allowedRoles.join(', ')}</td>
           <td className="px-4 py-3 text-right">
-            {accounts && (
-              <button
-                type="button"
-                aria-label={`Details of ${name}`}
-                aria-expanded={details}
-                onClick={() => setDetails(!details)}
-                className="ghost"
-              >
-                Details
-              </button>
-            )}
-            {/* With authuser on, the reset sits in the details panel instead. */}
-            {mfa && !accounts && <ResetEndUserMFA projectId={projectId} user={user} />}
+            <button
+              type="button"
+              aria-label={`Details of ${name}`}
+              aria-expanded={details}
+              onClick={() => setDetails(!details)}
+              className="ghost"
+            >
+              Details
+            </button>
             <button
               type="button"
               aria-label={`Change role of ${name}`}
@@ -220,7 +212,7 @@ function EndUserRow({ projectId, user, accounts, mfa }: Readonly<{ projectId: st
         </>
       )}
     </tr>
-    {accounts && details && (
+    {details && (
       <tr className="border-t border-border-primary" data-testid={`end-user-details-${user.id}`}>
         <td colSpan={4} className="px-4 py-4">
           <EndUserDetails projectId={projectId} user={user} onDeleted={() => setDetails(false)} />

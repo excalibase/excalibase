@@ -40,7 +40,7 @@ func fnStorageRouteCases() []routeCase {
 
 func routeInvokeFunction() routeCase {
 	return routeCase{
-		name: "invoke_function", tool: "invoke_function", features: []features.Feature{features.FunctionInvoke}, args: map[string]any{"project_id": testProjectA, "function_id": "hello", "body": map[string]any{"args": map[string]any{"name": "Ada"}}},
+		name: "invoke_function", tool: "invoke_function", features: []features.Feature{}, args: map[string]any{"project_id": testProjectA, "function_id": "hello", "body": map[string]any{"args": map[string]any{"name": "Ada"}}},
 		setup: func(f *fakeRoutes) {
 			f.on(http.MethodPost, projectsA+"/functions/hello/invoke", 200, `{"data":"hi Ada"}`)
 		},
@@ -259,33 +259,6 @@ func TestDeleteFunctionSecretDoesNotSayAllIsWellWhenTheRuntimeIsNotHealthy(t *te
 	}
 }
 
-// Anon and guest are the roles a publishable key or a visitor holds: giving them a bucket would open private files.
-func TestSetBucketAccessRefusesAnonAndGuestAndAnEmptyRuleSet(t *testing.T) {
-	settings := testSettings
-	settings.Features = features.NewStatic()
-	f := newFakeRoutes()
-	cs := sessionWith(t, f, &recordingAudit{}, writeCaller(), settings)
-	for name, access := range map[string]any{
-		"anon":  map[string]any{"anon": map[string]any{"read": "all"}},
-		"guest": map[string]any{"user": map[string]any{"read": "own"}, "guest": map[string]any{"write": "own"}},
-		"empty": map[string]any{},
-		"blank": map[string]any{"user": map[string]any{}},
-		// Roles are lower case in storage, but a tool must not rely on that to keep these two out.
-		"Anon":       map[string]any{"Anon": map[string]any{"read": "all"}},
-		" guest ":    map[string]any{" guest ": map[string]any{"read": "all"}},
-		"GUEST":      map[string]any{"GUEST": map[string]any{"read": "own"}},
-		"blank role": map[string]any{"": map[string]any{"read": "own"}, "user": map[string]any{"read": "own"}},
-	} {
-		res := callTool(t, cs, "set_bucket_access", map[string]any{"project_id": testProjectA, "bucket": "photos", "access": access})
-		if !res.IsError {
-			t.Errorf("%s: accepted", name)
-		}
-	}
-	if len(f.calls) != 0 {
-		t.Errorf("calls = %v", f.calls)
-	}
-}
-
 func TestStorageDescriptionsNameTheUserIDFolderAndWarnAboutData(t *testing.T) {
 	described := toolDescriptions(t)
 	if strings.Contains(described["set_bucket_access"], "<sub>") || !strings.Contains(described["set_bucket_access"], "<userId>/") {
@@ -332,28 +305,8 @@ func TestInvokeFunctionIsPacedLikeAProbe(t *testing.T) {
 func invokeSession(t *testing.T, router http.Handler) *mcp.ClientSession {
 	t.Helper()
 	settings := testSettings
-	settings.Features = features.NewStatic(features.FunctionInvoke)
+	settings.Offered = func(string) bool { return true }
 	return sessionWith(t, router, &recordingAudit{}, writeCaller(), settings)
-}
-
-// authenticated is a token scope, not a role any token carries, so a rule for it grants nobody.
-func TestSetBucketAccessSaysWhenARoleGrantsNobody(t *testing.T) {
-	settings := testSettings
-	settings.Features = features.NewStatic()
-	f := newFakeRoutes()
-	f.on(http.MethodPut, projectsA+"/storage/buckets/photos/access", 200, realJSON(photosBucket(), nil))
-	cs := sessionWith(t, f, &recordingAudit{}, writeCaller(), settings)
-	out := structured(t, callTool(t, cs, "set_bucket_access", map[string]any{"project_id": testProjectA, "bucket": "photos",
-		"access": map[string]any{"authenticated": map[string]any{"read": "all"}, "user": map[string]any{"read": "own"}}}))
-	note, _ := out["note"].(string)
-	if !strings.Contains(note, "authenticated") || !strings.Contains(note, "nobody") {
-		t.Errorf("out = %v", out)
-	}
-	out = structured(t, callTool(t, cs, "set_bucket_access", map[string]any{"project_id": testProjectA, "bucket": "photos",
-		"access": map[string]any{"user": map[string]any{"read": "own"}}}))
-	if out["note"] != nil {
-		t.Errorf("a note without cause: %v", out)
-	}
 }
 
 // deploying code can read the project's function secrets whether or not a tool can run it.

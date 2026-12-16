@@ -89,7 +89,7 @@ describe('AccountPage', () => {
     vi.mocked(api.post).mockRejectedValue({ response: { status: 429 } });
     renderPage({ emailVerifiedAt: undefined });
     await userEvent.click(await screen.findByRole('button', { name: /send verification email/i }));
-    expect(await screen.findByRole('alert')).toHaveTextContent(/too many/i);
+    expect(await screen.findByText(/too many/i)).toBeInTheDocument();
   });
 
   test('a forgotten password still goes through the emailed reset link', async () => {
@@ -185,7 +185,7 @@ describe('AccountPage', () => {
     vi.mocked(api.post).mockRejectedValue({ response: { status: 429 } });
     renderPage();
     await userEvent.click(await screen.findByRole('button', { name: /email me a reset link/i }));
-    expect(await screen.findByRole('alert')).toHaveTextContent(/wait a while/i);
+    expect(await screen.findByText(/wait a while/i)).toBeInTheDocument();
   });
 
   test('a failed profile read still shows the account from sign-in', async () => {

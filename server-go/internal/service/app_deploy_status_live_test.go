@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -253,7 +254,19 @@ func (lab *appLiveLab) newService(apps *fakeAppStoreForDeploy, deploys *fakeDepl
 	svc.SetNamespaceQuotaTiers(fixedTierConfigs{domain.Free: free})
 	// The lab routes its apps through the edge, as app hosting does.
 	svc.SetAppRoutes(true)
+	// Lab images are already pinned by digest; the resolver answers that digest, as a registry would.
+	svc.SetImageResolver(ownDigestResolver{})
 	return svc
+}
+
+// ownDigestResolver answers the digest an image is already pinned to.
+type ownDigestResolver struct{}
+
+func (ownDigestResolver) Resolve(_ context.Context, image string, _ *apphost.RegistryCredential) (string, error) {
+	if _, digest, found := strings.Cut(image, "@"); found {
+		return digest, nil
+	}
+	return "", fmt.Errorf("%s is not pinned and the lab has no registry", image)
 }
 
 func (lab *appLiveLab) deploy(t *testing.T, svc *AppDeployService, app *apphost.App) *apphost.Deploy {

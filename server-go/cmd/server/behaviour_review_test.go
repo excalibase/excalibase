@@ -31,13 +31,6 @@ func (fullReviewStore) RecordFinding(context.Context, behaviour.Finding, time.Ti
 func (fullReviewStore) RecordRun(context.Context, behaviour.Run) error     { return nil }
 func (fullReviewStore) PruneReviews(context.Context, time.Time, int) error { return nil }
 
-func TestBehaviourSampler_OffWhileTheFlagIsOff(t *testing.T) {
-	t.Setenv("FEATURE_BEHAVIOURREVIEW", "")
-	if behaviourSampler(netMeterConfig(t, "", ""), fullReviewStore{}, nil) != nil {
-		t.Fatal("flag off: nothing is built and nothing is read")
-	}
-}
-
 func TestBehaviourSampler_RunsOnKubernetesAndSingleHostWithoutOtherFlags(t *testing.T) {
 	for _, mode := range []string{"", "docker"} {
 		t.Setenv("FEATURE_BEHAVIOURREVIEW", "true")

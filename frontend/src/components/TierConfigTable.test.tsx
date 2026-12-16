@@ -193,11 +193,6 @@ describe('TierConfigTable', () => {
     );
   });
 
-  test('hides the app previews column unless both app builds and app previews are on', async () => {
-    renderTable({ appGitBuilds: true });
-    await screen.findByLabelText('Max apps for STANDARD');
-    expect(screen.queryByLabelText('Live app previews for STANDARD')).not.toBeInTheDocument();
-  });
 
   test('hides the app previews column while app builds are off', async () => {
     renderTable({ appPreviews: true });
@@ -205,11 +200,6 @@ describe('TierConfigTable', () => {
     expect(screen.queryByLabelText('Live app previews for STANDARD')).not.toBeInTheDocument();
   });
 
-  test('hides the previews column while previews are off', async () => {
-    renderTable({ siteGitBuilds: true });
-    await screen.findByLabelText('Max sites for STANDARD');
-    expect(screen.queryByLabelText('Live previews per project for STANDARD')).not.toBeInTheDocument();
-  });
 
   // Custom domains per project follow the plan too (EXC-614).
   test('edits and saves the custom domains a project may hold', async () => {

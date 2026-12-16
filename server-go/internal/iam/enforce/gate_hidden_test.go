@@ -4,7 +4,6 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/iam"
 )
 
@@ -28,8 +27,8 @@ func TestGate_APolicyDenyOnAProjectAnswersLikeAProjectThatIsNotThere(t *testing.
 		if name == "delete" {
 			method = http.MethodDelete
 		}
-		denied := newCall(hidden(), features.NewStatic(features.IAMEnforce)).serve(method, path, person())
-		absent := newCall(&world{attachments: viewer(), missing: true}, features.NewStatic(features.IAMEnforce)).serve(method, path, person())
+		denied := newCall(hidden()).serve(method, path, person())
+		absent := newCall(&world{attachments: viewer(), missing: true}).serve(method, path, person())
 		if denied.Code != http.StatusNotFound || absent.Code != http.StatusNotFound {
 			t.Fatalf("%s: denied %d, absent %d, want 404 for both", name, denied.Code, absent.Code)
 		}

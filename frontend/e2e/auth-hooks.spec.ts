@@ -42,15 +42,6 @@ test.describe('Auth hooks', () => {
     await mockProjectRole(page, 'admin');
   });
 
-  test('hidden while the authhooks feature is off', async ({ page }) => {
-    await mockFeatures(page, { authguest: true });
-    const calls = await mockHooks(page);
-    await page.goto('/project/test-project/auth/settings');
-    await expect(page.getByTestId('auth-settings-page')).toBeVisible();
-    await expect(page.getByTestId('guest-sign-in-card')).toBeVisible();
-    await expect(page.getByTestId('auth-hooks-card')).toHaveCount(0);
-    expect(calls).toEqual([]);
-  });
 
   test('an admin generates the secret once, then switches a hook on', async ({ page }) => {
     await mockFeatures(page, { authhooks: true });

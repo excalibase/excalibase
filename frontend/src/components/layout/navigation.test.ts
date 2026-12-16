@@ -62,14 +62,12 @@ describe('project navigation', () => {
     expect(labels(false)).toEqual(['Metrics', 'Alerts', 'Logs', 'Slow queries', 'Requests']);
     expect(monitoring?.children?.find((item) => item.label === 'Slow queries')).toMatchObject({ to: 'monitoring/slow-queries' });
   });
-  // EXC-739: Running queries ships dark and is PostgreSQL only.
-  test('Running queries is listed only with its feature on, and never on a MySQL project', () => {
+  // EXC-739: Running queries is PostgreSQL only.
+  test('Running queries is listed on a PostgreSQL project, never on a MySQL one', () => {
     const monitoring = PROJECT_NAV.find((section) => section.key === 'monitoring');
-    const labels = (postgres: boolean, queryactivity?: boolean) =>
-      visibleNavItems(monitoring?.children ?? [], false, postgres, { queryactivity }).map((item) => item.label);
-    expect(labels(true)).not.toContain('Running queries');
-    expect(labels(true, true)).toContain('Running queries');
-    expect(labels(false, true)).not.toContain('Running queries');
+    const labels = (postgres: boolean) => visibleNavItems(monitoring?.children ?? [], false, postgres, {}).map((item) => item.label);
+    expect(labels(true)).toContain('Running queries');
+    expect(labels(false)).not.toContain('Running queries');
   });
   // EXC-656: Requests serves Postgres and MySQL alike.
   test('Requests is listed on either engine', () => {

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { apiErrorMessage, useSetDeployPolicy, type App, type DeployStrategy } from '../../api/apps';
-import { useFeatureEnabled, useStandbyMaxMinutes } from '../../hooks/useDeploymentMode';
+import { useStandbyMaxMinutes } from '../../hooks/useDeploymentMode';
 import { secondaryButton } from './ContainerBits';
 import { canaryShareText } from './canaryShare';
 
@@ -66,23 +66,15 @@ export function DeployPolicyCard({ app, canEdit }: Props) {
   const [deployTimeout, setDeployTimeout] = useState(
     app.deployTimeoutSeconds ? String(app.deployTimeoutSeconds) : '',
   );
-  const { enabled: strategyOffered } = useFeatureEnabled('app_blue_green');
   const standbyMax = useStandbyMaxMinutes();
   const [strategy, setStrategy] = useState<DeployStrategy>(app.deployStrategy ?? '');
   const [standby, setStandby] = useState(app.standbyMinutes ? String(app.standbyMinutes) : '');
-  const { enabled: canaryOffered } = useFeatureEnabled('app_canary');
   const [canaryPercent, setCanaryPercent] = useState(
     app.canaryPercent ? String(app.canaryPercent) : '',
   );
   const [canaryHold, setCanaryHold] = useState(
     app.canaryHoldMinutes ? String(app.canaryHoldMinutes) : '',
   );
-  const showCanary = canaryOffered || (app.deployStrategy ?? '') === 'canary';
-  // A saved blue-green stays visible after an install switches the feature off, so it is never a hidden setting.
-  const showStrategy =
-    strategyOffered ||
-    (app.deployStrategy ?? '') === 'blue-green' ||
-    (app.deployStrategy ?? '') === 'canary';
   const [problem, setProblem] = useState<string>();
   const [saved, setSaved] = useState(false);
 
@@ -95,7 +87,6 @@ export function DeployPolicyCard({ app, canEdit }: Props) {
     };
     const standbyMinutes = toSeconds(standby);
     const standbyRefusal =
-      showStrategy &&
       standbyMinutes !== 0 &&
       !(Number.isInteger(standbyMinutes) && standbyMinutes >= 1 && standbyMinutes <= standbyMax)
         ? `The standby must be between 1 and ${standbyMax} minutes, or empty for the default.`
@@ -111,9 +102,7 @@ export function DeployPolicyCard({ app, canEdit }: Props) {
         : undefined);
     setProblem(refusal);
     if (refusal) return;
-    const sent = showStrategy
-      ? { ...policy, deployStrategy: strategy, standbyMinutes, ...canary?.settings }
-      : policy;
+    const sent = { ...policy, deployStrategy: strategy, standbyMinutes, ...canary?.settings };
     save.mutate({ version: app.version, policy: sent }, { onSuccess: () => setSaved(true) });
   };
 
@@ -180,45 +169,43 @@ export function DeployPolicyCard({ app, canEdit }: Props) {
           </span>
         </label>
       </div>
-      {showStrategy && (
-        <div className="grid gap-4 sm:grid-cols-2">
-          <label className="block space-y-1">
-            <span className="text-sm font-medium text-text-primary">Deploy strategy</span>
-            <select
-              className={inputClass}
-              value={strategy}
-              disabled={!canEdit || (app.disk !== undefined && strategy !== 'blue-green')}
-              onChange={(event) => setStrategy(event.target.value as DeployStrategy)}
-              data-testid="deploy-strategy"
-            >
-              <option value="">Rolling update (default)</option>
-              <option value="blue-green">Blue-green</option>
-              {showCanary && <option value="canary">Canary</option>}
-            </select>
-            <span className="block text-xs text-text-tertiary" data-testid="strategy-help">
-              Blue-green starts the new version beside the old one and moves all traffic at once
-              when every copy is ready. The old copies keep running for the standby time, and you
-              will be billed for them while they run, once surge billing is on. An app with a disk
-              cannot use it: a disk has one writer.
-            </span>
-          </label>
-          <label className="block space-y-1">
-            <span className="text-sm font-medium text-text-primary">Standby (minutes)</span>
-            <input
-              type="number"
-              className={inputClass}
-              value={standby}
-              placeholder="15"
-              min={1}
-              max={standbyMax}
-              disabled={!canEdit}
-              onChange={(event) => setStandby(event.target.value)}
-              data-testid="standby-minutes"
-            />
-          </label>
-        </div>
-      )}
-      {showStrategy && strategy === 'canary' && (
+      <div className="grid gap-4 sm:grid-cols-2">
+        <label className="block space-y-1">
+          <span className="text-sm font-medium text-text-primary">Deploy strategy</span>
+          <select
+            className={inputClass}
+            value={strategy}
+            disabled={!canEdit || (app.disk !== undefined && strategy !== 'blue-green')}
+            onChange={(event) => setStrategy(event.target.value as DeployStrategy)}
+            data-testid="deploy-strategy"
+          >
+            <option value="">Rolling update (default)</option>
+            <option value="blue-green">Blue-green</option>
+            <option value="canary">Canary</option>
+          </select>
+          <span className="block text-xs text-text-tertiary" data-testid="strategy-help">
+            Blue-green starts the new version beside the old one and moves all traffic at once
+            when every copy is ready. The old copies keep running for the standby time, and you
+            will be billed for them while they run, once surge billing is on. An app with a disk
+            cannot use it: a disk has one writer.
+          </span>
+        </label>
+        <label className="block space-y-1">
+          <span className="text-sm font-medium text-text-primary">Standby (minutes)</span>
+          <input
+            type="number"
+            className={inputClass}
+            value={standby}
+            placeholder="15"
+            min={1}
+            max={standbyMax}
+            disabled={!canEdit}
+            onChange={(event) => setStandby(event.target.value)}
+            data-testid="standby-minutes"
+          />
+        </label>
+      </div>
+      {strategy === 'canary' && (
         <div className="grid gap-4 sm:grid-cols-2">
           <label className="block space-y-1">
             <span className="text-sm font-medium text-text-primary">Canary share (%)</span>

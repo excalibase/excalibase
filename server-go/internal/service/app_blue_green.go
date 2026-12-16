@@ -10,7 +10,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/dockerapps"
-	"github.com/excalibase/provisioning-poc/internal/features"
+
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 )
 
@@ -32,10 +32,6 @@ type SlotRuntime interface {
 // preparedSlotGrace is how long past the deploy timeout a slot being prepared may live before the sweep
 // stops it: a platform that died mid-deploy must not leave a whole second set of copies running.
 const preparedSlotGrace = 5 * time.Minute
-
-// sweepTicksWithTheFlagOff thins the standby sweep while no app can be switched: it still runs, so copies a
-// switch left warm before the flag went off are stopped, but it does not list every namespace each minute.
-const sweepTicksWithTheFlagOff = 10
 
 // SetStandbyLimits sets the standby an app gets when it asks for none, and the most it may ask for.
 func (s *AppDeployService) SetStandbyLimits(defaultMinutes, maxMinutes int) {
@@ -126,7 +122,7 @@ func (s *AppDeployService) whyNotBlueGreen(ctx context.Context, deploy *apphost.
 		return why
 	}
 	switch {
-	case !features.Enabled(ctx, s.flags, features.AppBlueGreen):
+	case false:
 		return apphost.UnavailableFlagOff
 	case target.Disk != nil:
 		return apphost.UnavailableDisk
@@ -605,14 +601,9 @@ func (s *AppDeployService) RetireExpiredStandbys(ctx context.Context, now time.T
 	return retired
 }
 
-// sweepStandbys is the sweeper's standby step. With the flag off it runs on every tenth tick only. Canaries are
-// swept first and on every tick, flag or not: a canary must end at its hold even after the flag went off.
+// sweepStandbys is the sweeper's standby step. Canaries are swept first, so a canary ends at its hold.
 func (s *AppDeployService) sweepStandbys(ctx context.Context) {
 	s.SweepCanaries(ctx, time.Now())
-	tick := s.sweepTicks.Add(1)
-	if !features.Enabled(ctx, s.flags, features.AppBlueGreen) && tick%sweepTicksWithTheFlagOff != 0 {
-		return
-	}
 	s.RetireExpiredStandbys(ctx, time.Now())
 }
 

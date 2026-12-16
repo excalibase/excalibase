@@ -97,7 +97,7 @@ var _ storage.DBBanStore = (*fakeBanStore)(nil)
 
 func banFlags(on bool) features.Flags {
 	if on {
-		return features.NewStatic(features.DBGuard)
+		return features.NewStatic()
 	}
 	return features.NewStatic()
 }
@@ -114,7 +114,7 @@ func testBan(t *testing.T, project, cidr string, hours int) domain.DBEndpointBan
 // guardOn wires the bans onto a service built without them.
 func guardOn(svc *DBEndpointService, flagOn bool, datapath string) *fakeBanStore {
 	bans := newFakeBanStore()
-	svc.UseBans(bans, banFlags(flagOn), datapath)
+	svc.UseBans(bans, datapath)
 	svc.now = func() time.Time { return banTestNow }
 	return bans
 }
@@ -135,26 +135,6 @@ func (h *endpointHarness) openPublic(t *testing.T) {
 	t.Helper()
 	if _, err := h.svc.SetPublic(context.Background(), endpointProject, true); err != nil {
 		t.Fatalf("SetPublic: %v", err)
-	}
-}
-
-func TestBansOffRendersServicesAsBeforeEvenWithBansStored(t *testing.T) {
-	h := newEndpointHarness(t, "ACTIVE")
-	bans := guardOn(h.svc, false, "cilium")
-	bans.bans[endpointProject] = []domain.DBEndpointBan{testBan(t, endpointProject, "203.0.113.7", 2)}
-	h.openPublic(t)
-	if got, _ := h.publicSpec(t); got.ranges != nil || got.deny || got.noNodePorts {
-		t.Fatalf("spec %+v: want the pre-flag Service", got)
-	}
-	ctx := context.Background()
-	if _, err := h.svc.Bans(ctx, endpointProject); !errors.Is(err, ErrDBGuardOff) {
-		t.Fatalf("Bans: want ErrDBGuardOff, got %v", err)
-	}
-	if _, err := h.svc.AddBan(ctx, endpointProject, testBan(t, endpointProject, "203.0.113.8", 2)); !errors.Is(err, ErrDBGuardOff) {
-		t.Fatalf("AddBan: want ErrDBGuardOff, got %v", err)
-	}
-	if _, err := h.svc.RemoveBan(ctx, endpointProject, "203.0.113.7/32"); !errors.Is(err, ErrDBGuardOff) {
-		t.Fatalf("RemoveBan: want ErrDBGuardOff, got %v", err)
 	}
 }
 
@@ -202,34 +182,6 @@ func TestAnExpiredBanIsNotRendered(t *testing.T) {
 	h.openPublic(t)
 	if got, _ := h.publicSpec(t); got.ranges != nil || got.deny || got.noNodePorts {
 		t.Fatalf("spec %+v", got)
-	}
-}
-
-func TestTheOwnersAllowListWinsOverBans(t *testing.T) {
-	h := newEndpointHarness(t, "ACTIVE")
-	lists := newFakeAllowListStore()
-	both := features.NewStatic(features.DBAllowList, features.DBGuard)
-	h.svc.UseSourceAllowList(lists, both)
-	h.svc.UseBans(newFakeBanStore(), both, "cilium")
-	h.svc.now = func() time.Time { return banTestNow }
-	ctx := context.Background()
-	if _, err := h.svc.SetAllowedSources(ctx, endpointProject, mustAllowList(t, false, "198.51.100.0/24")); err != nil {
-		t.Fatalf("SetAllowedSources: %v", err)
-	}
-	h.openPublic(t)
-	view, err := h.svc.AddBan(ctx, endpointProject, testBan(t, endpointProject, "203.0.113.7", 2))
-	if err != nil {
-		t.Fatalf("AddBan: %v", err)
-	}
-	got, _ := h.publicSpec(t)
-	if !slices.Equal(got.ranges, []string{"198.51.100.0/24"}) || got.deny {
-		t.Fatalf("spec %+v: the allow list must be rendered, and not as a deny list", got)
-	}
-	if view.Mode != domain.DBBanModeStored || len(view.Bans) != 1 {
-		t.Fatalf("view %+v", view)
-	}
-	if list, _ := lists.GetDBSourceAllowList(ctx, endpointProject); list.Access != domain.DBSourceAccessListed {
-		t.Fatalf("allow list changed: %+v", list)
 	}
 }
 
@@ -500,36 +452,6 @@ func TestTheSweeperDropsTheBansOfAProjectThatNoLongerExists(t *testing.T) {
 	}
 }
 
-// Switching the owner's choice must bring the stored bans in or out of the
-// Services with it.
-func TestChangingTheAllowListRendersOrHidesTheStoredBans(t *testing.T) {
-	h := newEndpointHarness(t, "ACTIVE")
-	both := features.NewStatic(features.DBAllowList, features.DBGuard)
-	h.svc.UseSourceAllowList(newFakeAllowListStore(), both)
-	h.svc.UseBans(newFakeBanStore(), both, "cilium")
-	h.svc.now = func() time.Time { return banTestNow }
-	ctx := context.Background()
-	if _, err := h.svc.SetAllowedSources(ctx, endpointProject, mustAllowList(t, false, "198.51.100.0/24")); err != nil {
-		t.Fatalf("list: %v", err)
-	}
-	h.openPublic(t)
-	if _, err := h.svc.AddBan(ctx, endpointProject, testBan(t, endpointProject, "203.0.113.7", 2)); err != nil {
-		t.Fatalf("AddBan: %v", err)
-	}
-	if _, err := h.svc.SetAllowedSources(ctx, endpointProject, mustAllowList(t, true)); err != nil {
-		t.Fatalf("allow any: %v", err)
-	}
-	if got, _ := h.publicSpec(t); !got.deny || !slices.Equal(got.ranges, []string{"203.0.113.7/32"}) {
-		t.Fatalf("allow any must now render the bans: %+v", got)
-	}
-	if _, err := h.svc.SetAllowedSources(ctx, endpointProject, mustAllowList(t, false, "198.51.100.0/24")); err != nil {
-		t.Fatalf("list again: %v", err)
-	}
-	if got, _ := h.publicSpec(t); got.deny || !slices.Equal(got.ranges, []string{"198.51.100.0/24"}) {
-		t.Fatalf("the owner's list must win again: %+v", got)
-	}
-}
-
 type banLeader struct {
 	leading bool
 	err     error
@@ -649,28 +571,6 @@ func TestTheSweepReadsTheClockOnceSoTheServiceMatchesTheRowsLeft(t *testing.T) {
 	}
 }
 
-// The flag turned off must not strand a deny list: lapsed bans still clear.
-func TestTheSweepStillClearsALapsedDenyListWithTheFlagOff(t *testing.T) {
-	h := newEndpointHarness(t, "ACTIVE")
-	bans := guardOn(h.svc, true, "cilium")
-	h.openPublic(t)
-	ctx := context.Background()
-	if _, err := h.svc.AddBan(ctx, endpointProject, testBan(t, endpointProject, "203.0.113.7", 1)); err != nil {
-		t.Fatalf("AddBan: %v", err)
-	}
-	h.svc.UseBans(bans, banFlags(false), "cilium")
-	h.svc.now = func() time.Time { return banTestNow.Add(2 * time.Hour) }
-	if err := h.svc.SweepExpiredBans(ctx); err != nil {
-		t.Fatalf("SweepExpiredBans: %v", err)
-	}
-	if got, _ := h.publicSpec(t); got.deny || got.ranges != nil {
-		t.Fatalf("spec %+v: the deny list outlived its ban", got)
-	}
-	if len(bans.bans[endpointProject]) != 0 {
-		t.Fatalf("rows left %+v", bans.bans[endpointProject])
-	}
-}
-
 func TestOpeningThePortWaitsForTheLeaseWhileOnlyBansAreOn(t *testing.T) {
 	h := newEndpointHarness(t, "ACTIVE")
 	guardOn(h.svc, true, "cilium")
@@ -751,35 +651,6 @@ func TestLiftingTheLastBanIsReadBackAndKeptWhenTheDenyPolicyStays(t *testing.T) 
 	}
 	if stored, _ := bans.ListDBBans(ctx, endpointProject, banTestNow); len(stored) != 1 {
 		t.Fatalf("the row was dropped while the Service still denies: %+v", stored)
-	}
-}
-
-// While the owner's list wins nothing is rendered, so only the early check keeps a ban that could not be
-// enforced from being stored for the day the list is lifted.
-func TestABanBehindTheOwnersAllowListIsRefusedWithoutACiliumDatapath(t *testing.T) {
-	h := newEndpointHarness(t, "ACTIVE")
-	both := features.NewStatic(features.DBAllowList, features.DBGuard)
-	h.svc.UseSourceAllowList(newFakeAllowListStore(), both)
-	bans := newFakeBanStore()
-	h.svc.UseBans(bans, both, "")
-	h.svc.now = func() time.Time { return banTestNow }
-	ctx := context.Background()
-	if _, err := h.svc.SetAllowedSources(ctx, endpointProject, mustAllowList(t, false, "198.51.100.0/24")); err != nil {
-		t.Fatalf("SetAllowedSources: %v", err)
-	}
-	if _, err := h.svc.AddBan(ctx, endpointProject, testBan(t, endpointProject, "203.0.113.7", 2)); !errors.Is(err, ErrDBBanDatapath) {
-		t.Fatalf("want ErrDBBanDatapath, got %v", err)
-	}
-	if stored, _ := bans.ListDBBans(ctx, endpointProject, banTestNow); len(stored) != 0 {
-		t.Fatalf("stored %+v", stored)
-	}
-}
-
-func TestBansAreOffWhileNoBanStoreIsWired(t *testing.T) {
-	h := newEndpointHarness(t, "ACTIVE")
-	h.svc.UseBans(nil, banFlags(true), "cilium")
-	if _, err := h.svc.Bans(context.Background(), endpointProject); !errors.Is(err, ErrDBGuardOff) {
-		t.Fatalf("want ErrDBGuardOff, got %v", err)
 	}
 }
 

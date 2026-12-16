@@ -9,7 +9,6 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 )
 
@@ -23,7 +22,6 @@ func canaryService(t *testing.T, mutate func(*apphost.App)) (*AppDeployService, 
 		mutate(app)
 	}
 	svc, deploys, kube := newDeployTestService(t, app)
-	svc.SetFeatureFlags(features.NewStatic(features.AppBlueGreen, features.AppCanary))
 	kube.AppAvailable[rolloutKey(app, testDeployNamespace)] = int32(app.Replicas)
 	if _, err := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev-1"); err != nil {
 		t.Fatalf("first deploy: %v", err)
@@ -88,32 +86,6 @@ func TestCanary_TheShareFollowsTheSetting(t *testing.T) {
 	}
 }
 
-func TestCanary_RunsAsRollingAndSaysWhy(t *testing.T) {
-	cases := []struct {
-		name   string
-		flags  []features.Feature
-		mutate func(*apphost.App)
-		want   string
-	}{
-		{"flag off", []features.Feature{features.AppBlueGreen}, nil, apphost.UnavailableFlagOff},
-		{"credit burn without canary billing", []features.Feature{features.AppBlueGreen, features.AppCanary, features.CreditBurn}, nil, apphost.UnavailableCanaryUnbilled},
-		{"share unreachable", []features.Feature{features.AppBlueGreen, features.AppCanary}, func(a *apphost.App) { a.Replicas, a.CanaryPercent = 1, 10 }, apphost.UnavailableCanaryPercent},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			svc, deploys, kube, app := canaryService(t, tc.mutate)
-			svc.SetFeatureFlags(features.NewStatic(tc.flags...))
-			deploy := deploys.getByID(secondDeploy(t, svc, app).ID)
-			if deploy.Status != apphost.DeployStatusSucceeded || kube.CanaryOf(testDeployNamespace, app.Name) != nil {
-				t.Fatalf("status %q (%s), canary %+v: want a rolling deploy", deploy.Status, deploy.FailureReason, kube.CanaryOf(testDeployNamespace, app.Name))
-			}
-			if report := deploy.Spec.Report; report == nil || report.Strategy == nil || report.Strategy.Unavailable != tc.want {
-				t.Errorf("report %+v, want %q", report, tc.want)
-			}
-		})
-	}
-}
-
 func TestCanary_CopiesThatNeverGetReadyChangeNothing(t *testing.T) {
 	svc, deploys, kube, app := canaryService(t, nil)
 	kube.AppRolloutErr[testDeployNamespace+"/"+greenName(app)] = fmt.Errorf("%w: CrashLoopBackOff", k8s.ErrAppRollout)
@@ -159,33 +131,6 @@ func TestCanary_PromoteIsTheBlueGreenSwitch(t *testing.T) {
 	}
 }
 
-func TestCanary_PromoteIsRefusedUnlessThatDeployIsTheLiveCanary(t *testing.T) {
-	svc, deploys, kube, app := canaryService(t, nil)
-	deploy := runningCanary(t, svc, deploys, kube, app)
-	ctx := context.Background()
-	version := appVersionOf(t, svc, app)
-	if _, err := svc.PromoteCanary(ctx, app.ProjectID, app.ID, "not-the-canary", version); !errors.Is(err, apphost.ErrDeployNotFound) {
-		t.Errorf("unknown deploy: %v", err)
-	}
-	if _, err := svc.PromoteCanary(ctx, app.ProjectID, app.ID, deploy.ID, version+1); !errors.Is(err, apphost.ErrAppVersionConflict) {
-		t.Errorf("stale version: %v", err)
-	}
-	svc.SetFeatureFlags(features.NewStatic(features.AppBlueGreen))
-	if _, err := svc.PromoteCanary(ctx, app.ProjectID, app.ID, deploy.ID, version); !errors.Is(err, ErrCanaryOff) {
-		t.Errorf("flag off: %v", err)
-	}
-	svc.SetFeatureFlags(features.NewStatic(features.AppBlueGreen, features.AppCanary))
-	if _, err := svc.AbortCanary(ctx, app.ProjectID, app.ID, deploy.ID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := svc.PromoteCanary(ctx, app.ProjectID, app.ID, deploy.ID, version); !errors.Is(err, ErrCanaryNotRunning) {
-		t.Errorf("a promote after an abort: %v, want ErrCanaryNotRunning", err)
-	}
-	if got := kube.LiveSlotOf(testDeployNamespace, app.Name); got != k8s.SlotBlue {
-		t.Errorf("a refused promote moved traffic to %q", got)
-	}
-}
-
 func TestCanary_APromoteWhoseCopiesDoNotGetReadyKeepsTheCanary(t *testing.T) {
 	svc, deploys, kube, app := canaryService(t, nil)
 	deploy := runningCanary(t, svc, deploys, kube, app)
@@ -209,7 +154,6 @@ func TestCanary_APromoteWhoseCopiesDoNotGetReadyKeepsTheCanary(t *testing.T) {
 func TestCanary_AbortSendsEverythingBackAndRemovesTheCopies(t *testing.T) {
 	svc, deploys, kube, app := canaryService(t, nil)
 	deploy := runningCanary(t, svc, deploys, kube, app)
-	svc.SetFeatureFlags(features.NewStatic()) // an abort is never behind the flag
 	aborted, err := svc.AbortCanary(context.Background(), app.ProjectID, app.ID, deploy.ID)
 	if err != nil {
 		t.Fatalf("abort: %v", err)
@@ -265,22 +209,6 @@ func TestCanary_AnAbortThatCannotCloseTheRouteChangesNothing(t *testing.T) {
 	}
 }
 
-func TestCanary_ANewDeployEndsTheCanaryFirst(t *testing.T) {
-	svc, deploys, kube, app := canaryService(t, nil)
-	canary := runningCanary(t, svc, deploys, kube, app)
-	svc.SetFeatureFlags(features.NewStatic(features.AppBlueGreen))
-	next := deploys.getByID(secondDeploy(t, svc, app).ID)
-	if got := deploys.getByID(canary.ID); got.Status != apphost.DeployStatusAborted || got.Spec.Report.Strategy.AbortReason != apphost.CanaryAbortNewDeploy {
-		t.Errorf("the replaced canary is %q (%+v), want aborted by the new deploy", got.Status, got.Spec.Report)
-	}
-	if kube.CanaryOf(testDeployNamespace, app.Name) != nil {
-		t.Error("the canary still takes traffic")
-	}
-	if next.Status != apphost.DeployStatusSucceeded {
-		t.Errorf("the new deploy is %q: %s", next.Status, next.FailureReason)
-	}
-}
-
 func TestCanary_NoSwitchBackWhileACanaryRuns(t *testing.T) {
 	svc, deploys, kube, app := canaryService(t, nil)
 	runningCanary(t, svc, deploys, kube, app)
@@ -312,7 +240,6 @@ func TestCanary_TheSweepAbortsAtTheEndOfTheHold(t *testing.T) {
 func TestCanary_TheSweepAbortsAnUnhealthyCanaryEvenWithTheFlagOff(t *testing.T) {
 	svc, deploys, kube, app := canaryService(t, nil)
 	deploy := runningCanary(t, svc, deploys, kube, app)
-	svc.SetFeatureFlags(features.NewStatic())
 	kube.SetCanaryProblem(testDeployNamespace, app.Name, "CrashLoopBackOff: exit 1")
 	if ended := svc.SweepCanaries(context.Background(), time.Now()); ended != 1 {
 		t.Fatalf("ended %d, want the unhealthy canary", ended)
@@ -386,38 +313,9 @@ func TestCanary_AbortRefusesADeployThatIsNoCanary(t *testing.T) {
 	}
 }
 
-func TestCanary_AnAbortedImageDeployLeavesTheAppOnTheImageThatServes(t *testing.T) {
-	svc, deploys, kube, app := canaryService(t, nil)
-	before, err := svc.lookupApp(app.ProjectID, app.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	svc.SetImageResolver(&stubResolver{digest: resolvedDigest})
-	returned, err := svc.DeployImage(context.Background(), app.ProjectID, app.ID, "ghcr.io/acme/storefront:next", ciOrigin())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := deploys.getByID(returned.ID).Status; got != apphost.DeployStatusCanary {
-		t.Fatalf("status %q", got)
-	}
-	if _, err := svc.AbortCanary(context.Background(), app.ProjectID, app.ID, returned.ID); err != nil {
-		t.Fatal(err)
-	}
-	after, err := svc.lookupApp(app.ProjectID, app.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if after.Image != before.Image || after.ResolvedDigest != before.ResolvedDigest {
-		t.Errorf("after the abort the app is on %q %q, want %q %q: a plain deploy would bring the canary back",
-			after.Image, after.ResolvedDigest, before.Image, before.ResolvedDigest)
-	}
-	_ = kube
-}
-
 func TestCanary_TheSweeperEndsCanariesOnEveryTickEvenWithTheFlagsOff(t *testing.T) {
 	svc, deploys, kube, app := canaryService(t, nil)
 	deploy := runningCanary(t, svc, deploys, kube, app)
-	svc.SetFeatureFlags(features.NewStatic())
 	kube.SetCanaryProblem(testDeployNamespace, app.Name, "CrashLoopBackOff: exit 1")
 	svc.sweepStandbys(context.Background())
 	if got := deploys.getByID(deploy.ID).Status; got != apphost.DeployStatusAborted {

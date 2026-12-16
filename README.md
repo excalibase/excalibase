@@ -214,7 +214,7 @@ PATs expire: a request with an expired token gets `401 {"error":"token expired",
 
 ### Access policies and service accounts
 
-Under `/api/orgs/{orgId}/iam/`, Admin on the org, and only while `FEATURE_IAM` is on (it is off in production; the routes answer 404 until then). Access is decided by policies (allow and deny statements over actions and resources), and the four org roles are the built-in policies `ViewerAccess`, `DeveloperAccess`, `AdminAccess` and `OwnerAccess`. The full reference, with the actions, policy format, service account keys and a GitHub Actions example, is [docs/iam.md](docs/iam.md).
+Under `/api/orgs/{orgId}/iam/`, Admin on the org. Access is decided by policies (allow and deny statements over actions and resources), and the four org roles are the built-in policies `ViewerAccess`, `DeveloperAccess`, `AdminAccess` and `OwnerAccess`. The full reference, with the actions, policy format, service account keys and a GitHub Actions example, is [docs/iam.md](docs/iam.md).
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
