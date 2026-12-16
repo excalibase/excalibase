@@ -165,6 +165,7 @@ type serviceTokenView struct {
 	TokenPrefix string     `json:"tokenPrefix"`
 	Name        string     `json:"name"`
 	Permissions []string   `json:"permissions"`
+	CreatedAt   *time.Time `json:"createdAt,omitempty"`
 	ExpiresAt   *time.Time `json:"expiresAt,omitempty"`
 	LastUsed    *time.Time `json:"lastUsed,omitempty"`
 }
@@ -177,6 +178,7 @@ func serviceTokenViews(tokens []*domain.AccessToken) []serviceTokenView {
 			TokenPrefix: t.TokenPrefix,
 			Name:        t.Name,
 			Permissions: t.Permissions,
+			CreatedAt:   t.CreatedAt,
 			ExpiresAt:   t.ExpiresAt,
 			LastUsed:    t.LastUsed,
 		})

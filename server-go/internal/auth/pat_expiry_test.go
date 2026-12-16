@@ -203,3 +203,26 @@ func TestExtractAuth_ExpiredTokenNotTouched(t *testing.T) {
 		t.Errorf("expired token must not be touched, got %d", lookup.touched)
 	}
 }
+
+func TestRotatedLifetime_ServiceTokenNeverShrinksBelowTheNormalLifetime(t *testing.T) {
+	created := time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC)
+	shortened := created.Add(6*day + 7*time.Hour) // a parent cut to a grace window
+	long := created.Add(300 * day)
+
+	cases := []struct {
+		name    string
+		parent  *domain.AccessToken
+		service bool
+		want    PATLifetime
+	}{
+		{"service parent cut short", &domain.AccessToken{CreatedAt: &created, ExpiresAt: &shortened}, true, PATLifetime{Duration: DefaultServiceTokenLifetime}},
+		{"service parent longer than normal", &domain.AccessToken{CreatedAt: &created, ExpiresAt: &long}, true, PATLifetime{Duration: 300 * day}},
+		{"service parent never", &domain.AccessToken{CreatedAt: &created}, true, PATLifetime{Never: true}},
+		{"personal parent keeps its own window", &domain.AccessToken{CreatedAt: &created, ExpiresAt: &shortened}, false, PATLifetime{Duration: 6*day + 7*time.Hour}},
+	}
+	for _, c := range cases {
+		if got := RotatedLifetime(c.parent, c.service); got != c.want {
+			t.Errorf("%s: got %+v, want %+v", c.name, got, c.want)
+		}
+	}
+}
