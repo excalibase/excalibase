@@ -118,7 +118,7 @@ function DeployRow({
       </div>
       {deploy.status === 'failed' && (
         <div className="mt-2 space-y-1">
-          <p className="text-sm text-red-400">{plainFailureReason(deploy.failureReason)}</p>
+          <p className="text-sm text-bad-text">{plainFailureReason(deploy.failureReason)}</p>
           {deploy.failureReason && (
             <p className="text-xs font-mono text-text-tertiary break-all">Details: {deploy.failureReason}</p>
           )}

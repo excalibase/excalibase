@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Loader2 } from 'lucide-react';
+import { ErrorState } from '../../components/ui/v2/ErrorState';
+import { LoadingRows } from '../../components/project/v2/ProjectPage';
 import { endUserName, listEndUsers, setEndUserRole, type EndUser, type EndUserPage, type EndUserRoleChange } from '../../api/endUsers';
 import { apiErrorMessage } from '../../api/permissions';
 import { useProjectRole } from '../../hooks/useProjectRole';
@@ -9,6 +10,7 @@ import { useFeatureEnabled } from '../../hooks/useDeploymentMode';
 import { EndUserDetails } from './EndUserDetails';
 import { ResetEndUserMFA } from './ResetEndUserMFA';
 import { validateEndUserRole } from '../../utils/permissionRules';
+import { READ_CHANGED_NOTHING } from '../containers/ReadFailed';
 
 // The role each end user's token carries (EXC-370): the API permissions of
 // that role decide what the user reaches. Admin and up only, as the route is.
@@ -69,16 +71,16 @@ interface BodyProps {
 
 function EndUserRolesBody({ roleLoading, canAdmin, users, filter, children }: BodyProps) {
   if (roleLoading || (canAdmin && users.isLoading)) {
-    return <Loader2 className="w-5 h-5 animate-spin text-purple-400" />;
+    return <LoadingRows label="Loading" />;
   }
   if (!canAdmin) {
     return <p className="text-sm text-text-tertiary">Only project admins and owners can see and change end-user roles.</p>;
   }
   if (users.error) {
     return (
-      <p role="alert" className="text-sm text-red-400">
-        {apiErrorMessage(users.error, 'End users could not be listed.')}
-      </p>
+      <ErrorState title="End users could not be listed" onRetry={() => { void users.refetch(); }}>
+        {apiErrorMessage(users.error, READ_CHANGED_NOTHING)}
+      </ErrorState>
     );
   }
   const all = users.data?.users ?? [];
@@ -95,7 +97,7 @@ function EndUserTable({ projectId, users, total }: Readonly<{ projectId: string;
     <div className="rounded-lg border border-border-primary overflow-hidden">
       <table className="w-full text-sm">
         <thead>
-          <tr className="bg-surface-card">
+          <tr className="bg-bg-secondary">
             <th className="px-4 py-3 text-left text-xs font-medium text-text-secondary">Email</th>
             <th className="px-4 py-3 text-left text-xs font-medium text-text-secondary">Role</th>
             <th className="px-4 py-3 text-left text-xs font-medium text-text-secondary">Allowed roles</th>
@@ -143,7 +145,7 @@ function EndUserRow({ projectId, user, accounts, mfa }: Readonly<{ projectId: st
   };
 
   const inputClass =
-    'w-full px-2 py-1 rounded border border-border-primary bg-bg-primary text-text-primary text-xs font-mono';
+    'inp w-full py-1 font-mono text-xs';
 
   return (
     <>
@@ -151,7 +153,7 @@ function EndUserRow({ projectId, user, accounts, mfa }: Readonly<{ projectId: st
       <td className="px-4 py-3 text-text-primary">
         {name}
         {user.isGuest && (
-          <span data-testid="guest-badge" className="ml-2 px-1.5 py-0.5 rounded text-[10px] bg-amber-500/10 text-amber-400 border border-amber-500/30">
+          <span data-testid="guest-badge" className="ml-2 px-1.5 py-0.5 rounded text-[10px] bg-amber-500/10 text-warn-text border border-amber-500/30">
             Guest
           </span>
         )}
@@ -170,15 +172,15 @@ function EndUserRow({ projectId, user, accounts, mfa }: Readonly<{ projectId: st
               />
             </div>
             {error && (
-              <p role="alert" className="text-xs text-red-400">
+              <p role="alert" className="text-xs text-bad-text">
                 {error}
               </p>
             )}
             <div className="flex justify-end gap-2">
-              <button type="button" onClick={() => { setEditing(false); setError(null); }} className="px-2 py-1 text-xs rounded text-text-tertiary hover:bg-surface-hover">
+              <button type="button" onClick={() => { setEditing(false); setError(null); }} className="ghost">
                 Cancel
               </button>
-              <button type="submit" disabled={save.isPending} className="px-3 py-1 text-xs rounded bg-purple-500 hover:bg-purple-600 text-white disabled:opacity-50">
+              <button type="submit" disabled={save.isPending} className="pri disabled:opacity-50">
                 {save.isPending ? 'Saving...' : 'Save'}
               </button>
             </div>
@@ -187,7 +189,7 @@ function EndUserRow({ projectId, user, accounts, mfa }: Readonly<{ projectId: st
       ) : (
         <>
           <td className="px-4 py-3">
-            <span className="px-2 py-0.5 rounded text-xs bg-purple-500/10 text-purple-400 border border-purple-500/30 font-mono">
+            <span className="rounded-full border border-border-secondary px-2 py-0.5 font-mono text-xs text-text-primary">
               {user.role}
             </span>
           </td>
@@ -199,7 +201,7 @@ function EndUserRow({ projectId, user, accounts, mfa }: Readonly<{ projectId: st
                 aria-label={`Details of ${name}`}
                 aria-expanded={details}
                 onClick={() => setDetails(!details)}
-                className="px-2 py-1 text-xs rounded text-text-secondary hover:bg-surface-hover"
+                className="ghost"
               >
                 Details
               </button>
@@ -210,7 +212,7 @@ function EndUserRow({ projectId, user, accounts, mfa }: Readonly<{ projectId: st
               type="button"
               aria-label={`Change role of ${name}`}
               onClick={() => setEditing(true)}
-              className="px-2 py-1 text-xs rounded text-purple-400 hover:bg-purple-500/10"
+              className="ghost !text-accent-primary-hover"
             >
               Change role
             </button>

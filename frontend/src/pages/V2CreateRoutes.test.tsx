@@ -49,9 +49,13 @@ describe('v2 create form routes', () => {
 
   test.each(CASES)('%s: the v1 page with the flag off', async (path, _h, v1) => {
     renderAt(path, false);
-    if (v1) expect(await screen.findByRole('heading', { name: v1 })).toBeInTheDocument();
-    else expect(await screen.findByTestId('provision-page')).toBeInTheDocument();
-    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
+    if (v1) {
+      expect(await screen.findByRole('heading', { name: v1 })).toBeInTheDocument();
+      expect(screen.getByTestId('site-form-page')).toBeInTheDocument();
+    } else {
+      expect(await screen.findByTestId('provision-page')).toBeInTheDocument();
+      expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
+    }
   });
 
   test.each([

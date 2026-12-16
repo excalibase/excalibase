@@ -1,5 +1,5 @@
 import { describe, test, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AppPreviews } from './AppPreviews';
@@ -97,7 +97,7 @@ describe('AppPreviews', () => {
     });
     renderCard();
     const card = await screen.findByTestId('app-previews');
-    expect(card.querySelector('.animate-spin')).not.toBeNull();
+    expect(within(card).getByRole('status', { name: 'Loading' })).toBeInTheDocument();
     expect(screen.queryByTestId('app-previews-empty')).toBeNull();
     expect(screen.queryByTestId('app-previews-error')).toBeNull();
   });

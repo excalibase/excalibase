@@ -29,7 +29,6 @@ const TablesPanelRoute = lazy(() => import('./pages/V2PanelRoutes').then(m => ({
 const TablePermissionsRoute = lazy(() => import('./pages/V2PanelRoutes').then(m => ({ default: m.TablePermissionsRoute })));
 const AuthUsersRoute = lazy(() => import('./pages/V2AuthStorageRoutes').then(m => ({ default: m.AuthUsersRoute })));
 const AuthSettingsRoute = lazy(() => import('./pages/V2MonitoringRoutes').then(m => ({ default: m.AuthSettingsRoute })));
-const EdgeFunctionsPage = lazy(() => import('./pages/EdgeFunctionsPage').then(m => ({ default: m.EdgeFunctionsPage })));
 const MetricsRoute = lazy(() => import('./pages/V2PanelRoutes').then(m => ({ default: m.MetricsRoute })));
 const BackupsRoute = lazy(() => import('./pages/V2PanelRoutes').then(m => ({ default: m.BackupsRoute })));
 const SetupPage = lazy(() => import('./pages/SetupPage').then(m => ({ default: m.SetupPage })));
@@ -49,6 +48,7 @@ const AppDetailRoute = lazy(() => import('./pages/V2ServiceRoutes').then(m => ({
 const SitesPage = lazy(() => import('./pages/SitesPage').then(m => ({ default: m.SitesPage })));
 const NewSiteRoute = lazy(() => import('./pages/V2CreateRoutes').then(m => ({ default: m.NewSiteRoute })));
 const SiteDetailRoute = lazy(() => import('./pages/V2ServiceRoutes').then(m => ({ default: m.SiteDetailRoute })));
+const EdgeFunctionsRoute = lazy(() => import('./pages/V2ServiceRoutes').then(m => ({ default: m.EdgeFunctionsRoute })));
 const ContainerPipelinePage = lazy(() => import('./pages/ContainerPipelinePage').then(m => ({ default: m.ContainerPipelinePage })));
 const AccessKeysPage = lazy(() => import('./pages/AccessKeysPage').then(m => ({ default: m.AccessKeysPage })));
 const AccountSecurityPage = lazy(() => import('./pages/AccountSecurityPage').then(m => ({ default: m.AccountSecurityPage })));
@@ -208,7 +208,7 @@ export default function App() {
             <Route path="sites/new" element={<NewSiteRoute />} />
             <Route path="sites/:siteId" element={<SiteDetailRoute />} />
             {/* Edge Functions */}
-            <Route path="edge-functions" element={<EdgeFunctionsPage />} />
+            <Route path="edge-functions" element={<EdgeFunctionsRoute />} />
             {/* Storage */}
             <Route path="storage" element={<StorageRoute />} />
             <Route path="onboarding" element={<FeatureGate feature="studio_v2"><OnboardingPage /></FeatureGate>} />

@@ -1,6 +1,5 @@
 import { Link, useParams } from 'react-router-dom';
-import { LayoutTemplate, Plus } from 'lucide-react';
-import { useApps, useDeploys, apiErrorMessage, type App } from '../api/apps';
+import { useApps, useDeploys, type App } from '../api/apps';
 import { useAppHostingEnabled } from '../hooks/useDeploymentMode';
 import { appDisplayStatus, formatWhen, restartSummary } from '../components/containers/appCopy';
 import { RegistryCredentials } from '../components/containers/RegistryCredentials';
@@ -12,6 +11,7 @@ import {
   primaryButton,
   secondaryButton,
 } from '../components/containers/ContainerBits';
+import { ReadFailed } from '../components/containers/ReadFailed';
 
 const LIST_POLL_MS = 5000;
 
@@ -23,13 +23,13 @@ function ContainerRow({ projectId, app }: { readonly projectId: string; readonly
 
   return (
     <div
-      className="flex items-center justify-between gap-4 px-4 py-3 bg-surface-card border border-border-primary rounded-lg"
+      className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-border-primary bg-bg-secondary px-4 py-3"
       data-testid={`container-row-${app.id}`}
     >
       <div className="min-w-0 space-y-0.5">
         <Link
           to={`/project/${projectId}/containers/${app.id}`}
-          className="text-sm font-medium text-text-primary hover:text-purple-400"
+          className="text-sm font-medium text-text-primary hover:text-accent-primary-hover"
         >
           {app.name}
         </Link>
@@ -39,7 +39,7 @@ function ContainerRow({ projectId, app }: { readonly projectId: string; readonly
             href={app.url}
             target="_blank"
             rel="noreferrer"
-            className="text-xs text-purple-400 hover:underline"
+            className="text-xs text-accent-primary-hover hover:underline"
           >
             {app.url}
           </a>
@@ -68,21 +68,21 @@ function ContainerRow({ projectId, app }: { readonly projectId: string; readonly
 function EmptyState({ projectId }: { readonly projectId: string }) {
   return (
     <div
-      className="bg-surface-card border border-border-primary rounded-lg p-8 text-center"
+      className="rounded-lg border border-dashed border-border-secondary px-4 py-8 text-center"
       data-testid="containers-empty"
     >
-      <p className="text-sm text-text-primary font-medium">No containers yet</p>
-      <p className="text-sm text-text-secondary mt-2 max-w-lg mx-auto">
+      <p className="text-sm font-medium text-text-primary">No containers yet</p>
+      <p className="mx-auto mt-2 max-w-lg text-sm text-text-secondary">
         A container runs your own container image beside this project, on a public URL. It uses the
         size your project's plan includes, so there is nothing extra to choose. You only need an
         image and the port it listens on.
       </p>
       <div className="mt-5 flex justify-center gap-2">
         <Link to={`/project/${projectId}/containers/new`} className={primaryButton}>
-          <Plus className="w-4 h-4" /> New container
+          New container
         </Link>
         <Link to={`/project/${projectId}/containers/templates`} className={secondaryButton}>
-          <LayoutTemplate className="w-4 h-4" /> Start from a template
+          Start from a template
         </Link>
       </div>
     </div>
@@ -90,15 +90,9 @@ function EmptyState({ projectId }: { readonly projectId: string }) {
 }
 
 function ContainersList({ projectId }: { readonly projectId: string }) {
-  const { data: apps, error } = useApps(projectId);
+  const { data: apps, error, refetch } = useApps(projectId);
 
-  if (error) {
-    return (
-      <div role="alert" className="text-sm text-red-400 py-6">
-        {apiErrorMessage(error, 'Could not load the containers')}
-      </div>
-    );
-  }
+  if (error) return <ReadFailed what="The containers" error={error} onRetry={() => { void refetch(); }} />;
   // A paused retry is neither loading nor failed; only a real answer is empty.
   if (!apps) return <Spinner />;
   if (apps.length === 0) return <EmptyState projectId={projectId} />;
@@ -127,14 +121,14 @@ export function ContainersPage() {
                 className={secondaryButton}
                 data-testid="containers-templates"
               >
-                <LayoutTemplate className="w-4 h-4" /> Templates
+                Templates
               </Link>
               <Link
                 to={`/project/${projectId}/containers/new`}
                 className={primaryButton}
                 data-testid="containers-new"
               >
-                <Plus className="w-4 h-4" /> New
+                New
               </Link>
             </>
           )

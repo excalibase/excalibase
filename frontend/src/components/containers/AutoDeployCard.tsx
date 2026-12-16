@@ -22,7 +22,7 @@ function WatchState({ app }: { readonly app: App }) {
       </p>
       {!watch && <p>The first check runs within a few minutes.</p>}
       {watch?.error && (
-        <p className="text-amber-400" data-testid="image-watch-error">
+        <p className="text-warn-text" data-testid="image-watch-error">
           The last check failed: {watch.error}. It is retried later, waiting longer each time.
         </p>
       )}
@@ -46,7 +46,7 @@ export function AutoDeployCard({ app }: { readonly app: App }) {
     );
   };
   return (
-    <section className="bg-surface-card border border-border-primary rounded-lg p-4">
+    <section className="bg-bg-secondary border border-border-primary rounded-lg p-4">
       <label className="grid grid-cols-[auto_1fr] gap-x-3 items-start">
         <input
           type="checkbox"
@@ -73,7 +73,7 @@ export function AutoDeployCard({ app }: { readonly app: App }) {
       )}
       <WatchState app={app} />
       {setAutoDeploy.error && (
-        <p role="alert" className="mt-3 text-sm text-red-400">
+        <p role="alert" className="mt-3 text-sm text-bad-text">
           {apiErrorMessage(setAutoDeploy.error, 'Auto-deploy could not be changed')}
         </p>
       )}

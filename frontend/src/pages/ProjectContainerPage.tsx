@@ -1,8 +1,12 @@
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { Database, Loader2 } from 'lucide-react';
+import { Loader2 } from 'lucide-react';
 import { FeatureGate } from '../components/FeatureGate';
-import { Button } from '../components/Button';
+import { Alert, PageHeader } from '../components/ui/v2/PageParts';
+import { ErrorState } from '../components/ui/v2/ErrorState';
+import { LoadingRows } from '../components/project/v2/ProjectPage';
+import { useHoldSecret } from '../hooks/useHoldSecret';
+import { serverErrorMessage } from '../utils/serverError';
 import { PostgresVersionPicker } from '../components/PostgresVersionPicker';
 import { MySQLVersionPicker } from '../components/MySQLVersionPicker';
 import { ProjectPasswordPanel } from '../components/ProjectPasswordPanel';
@@ -22,6 +26,7 @@ import { useMemberOrgs } from '../hooks/useMemberOrgs';
 import { plainProvisionFailure } from '../utils/provisionFailure';
 import type { Tone } from '../components/containers/appCopy';
 import type { DatabaseSettings } from '../types';
+import { READ_CHANGED_NOTHING } from '../components/containers/ReadFailed';
 
 const DATABASE = 'database';
 const KIND_LABELS: Record<string, string> = {
@@ -86,7 +91,7 @@ function ServiceRow({ service, database, readers }: ServiceRowProps) {
     service.kind === DATABASE ? (
       <Link
         to={`/project/${service.id}`}
-        className="font-medium text-accent-primary hover:underline"
+        className="font-medium text-accent-primary-hover hover:underline"
       >
         {service.name}
       </Link>
@@ -96,7 +101,7 @@ function ServiceRow({ service, database, readers }: ServiceRowProps) {
   return (
     <li
       data-testid="service-row"
-      className="flex items-center justify-between gap-3 rounded-lg border border-border-primary bg-surface-card px-4 py-3"
+      className="flex items-center justify-between gap-3 rounded-lg border border-border-primary bg-bg-secondary px-4 py-3"
     >
       <span className="min-w-0">
         <span className="flex items-center gap-3">
@@ -119,10 +124,10 @@ function AddFailure({ container }: { readonly container: ProjectContainer }) {
   const failure = container.addFailure;
   if (!failure) return null;
   return (
-    <p data-testid="add-failure" role="alert" className="text-sm text-red-400">
+    <Alert testId="add-failure">
       The last database could not be added.{' '}
       {failure.message || plainProvisionFailure(undefined, failure.kind)}
-    </p>
+    </Alert>
   );
 }
 
@@ -141,12 +146,14 @@ const ENGINES: readonly { engine: Engine; label: string }[] = [
 ];
 const tileClass = (selected: boolean): string =>
   selected
-    ? 'border-purple-500 bg-purple-500/15'
-    : 'border-border-primary bg-bg-tertiary hover:border-border-secondary';
+    ? 'border-purple-500 bg-bg-tertiary'
+    : 'border-border-primary bg-bg-secondary hover:border-border-secondary';
 
 function AddDatabaseForm({ containerId, holdsDatabase, onIssued, onCancel }: AddFormProps) {
   const catalog = usePostgresCatalog();
   const add = useAddContainerDatabase(containerId);
+  // The owner password comes back once: held from the click, while the request is out.
+  useHoldSecret('db-password', add.isPending);
   const mysqlOffered = useMySQLOffered();
   const mysqlCatalog = useMySQLCatalog(mysqlOffered);
   const [engine, setEngine] = useState<Engine>('POSTGRESQL');
@@ -189,7 +196,7 @@ function AddDatabaseForm({ containerId, holdsDatabase, onIssued, onCancel }: Add
             onClick={() => setEngine(option)}
             aria-pressed={engine === option}
             data-testid={`add-engine-${option}`}
-            className={`p-3 rounded-xl border-2 text-left text-sm font-semibold text-text-primary transition-all ${tileClass(engine === option)}`}
+            className={`rounded-lg border-2 p-3 text-left text-sm font-semibold text-text-primary ${tileClass(engine === option)}`}
           >
             {label}
           </button>
@@ -223,7 +230,7 @@ function AddDatabaseForm({ containerId, holdsDatabase, onIssued, onCancel }: Add
             onChange={(event) => setDatabaseName(event.target.value)}
             maxLength={63}
             placeholder="e.g. ledger"
-            className="w-full rounded-lg border border-border-primary bg-bg-tertiary px-3 py-2 text-text-primary"
+            className="inp w-full py-2"
           />
           <span className="block text-xs text-text-tertiary">
             Tells this database from the others in the project; it must be new here.
@@ -234,7 +241,7 @@ function AddDatabaseForm({ containerId, holdsDatabase, onIssued, onCancel }: Add
         <p
           role="note"
           data-testid="single-host-gap"
-          className="rounded-lg border border-amber-500/40 bg-amber-500/5 px-3 py-2 text-xs text-amber-300"
+          className="rounded-lg border border-warn-border bg-warn-surface px-3 py-2 text-xs text-warn-text"
         >
           On a single host the databases of one project share one network, so this database can open
           a connection to the project&apos;s other databases and to its apps (each still needs its
@@ -242,16 +249,15 @@ function AddDatabaseForm({ containerId, holdsDatabase, onIssued, onCancel }: Add
         </p>
       )}
       {add.error != null && (
-        <p role="alert" className="text-sm text-red-400 break-words">
-          {apiErrorMessage(add.error, 'Could not add the database')}
-        </p>
+        <Alert>{apiErrorMessage(add.error, 'Could not add the database')}</Alert>
       )}
       <div className="flex gap-3">
-        <Button type="button" variant="secondary" onClick={onCancel}>
+        <button type="button" className="btn" onClick={onCancel}>
           Cancel
-        </Button>
-        <Button
+        </button>
+        <button
           type="submit"
+          className="pri"
           data-testid="add-database-submit"
           disabled={
             add.isPending ||
@@ -261,34 +267,35 @@ function AddDatabaseForm({ containerId, holdsDatabase, onIssued, onCancel }: Add
         >
           {add.isPending ? (
             <>
-              <Loader2 className="w-4 h-4 mr-2 animate-spin inline" /> Adding...
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> Adding...
             </>
           ) : (
             'Create database'
           )}
-        </Button>
+        </button>
       </div>
     </form>
   );
 }
 
 function ContainerBody({ containerId }: { readonly containerId: string }) {
-  const { container, isLoading, error } = useProjectContainer(containerId);
+  const { container, isLoading, error, refetch } = useProjectContainer(containerId);
   const orgs = useMemberOrgs();
   const usage = useContainerDatabases(container);
   const [adding, setAdding] = useState(false);
   // The password lives in this state only until the customer confirms they saved it.
   const [issued, setIssued] = useState<{ databaseId: string; password: string } | null>(null);
+  useHoldSecret('db-password', issued !== null);
 
-  if (isLoading || orgs.isLoading)
-    return <Loader2 className="mx-auto my-12 w-5 h-5 animate-spin text-text-tertiary" />;
-  if (error)
+  if (isLoading || orgs.isLoading) return <LoadingRows label="Loading" />;
+  if (error) {
     return (
-      <p role="alert" className="text-sm text-red-400">
-        {apiErrorMessage(error, 'Could not load the project')}
-      </p>
+      <ErrorState title="The project could not be loaded" onRetry={() => { void refetch(); }}>
+        {serverErrorMessage(error, READ_CHANGED_NOTHING)}
+      </ErrorState>
     );
-  if (!container) return <p className="text-sm text-text-secondary">This project was not found.</p>;
+  }
+  if (!container) return <p className="rounded-lg border border-dashed border-border-secondary px-4 py-6 text-center text-sm text-text-secondary">This project was not found.</p>;
 
   const role = orgs.orgs.find((org) => org.id === container.orgId)?.role ?? '';
   const mayAdd = ADMIN_ROLES.has(role);
@@ -304,20 +311,12 @@ function ContainerBody({ containerId }: { readonly containerId: string }) {
   }
   return (
     <div className="space-y-4" data-testid="project-container-page">
-      <Link to="/instances" className="text-sm text-text-secondary hover:text-text-primary">&larr; Projects</Link>
-      <div className="flex items-center justify-between gap-3">
-        <div>
-          <h2 className="text-xl font-bold text-text-primary">{container.name}</h2>
-          <p className="text-sm text-text-tertiary">
-            The services in this project, databases first.
-          </p>
-        </div>
-        {!adding && (
-          <Button type="button" disabled={!mayAdd} onClick={() => setAdding(true)}>
-            <Database className="w-4 h-4 mr-2 inline" /> Add database
-          </Button>
-        )}
-      </div>
+      <Link to="/instances" className="text-sm text-text-secondary hover:text-accent-primary-hover">&larr; Projects</Link>
+      <PageHeader
+        title={container.name}
+        description="The services in this project, databases first."
+        actions={!adding && <button type="button" className="pri" disabled={!mayAdd} onClick={() => setAdding(true)}>Add database</button>}
+      />
       {!mayAdd && <p className="text-xs text-text-tertiary">{ADD_DENIED}</p>}
       <AddFailure container={container} />
       {adding && mayAdd && (
@@ -334,7 +333,7 @@ function ContainerBody({ containerId }: { readonly containerId: string }) {
         />
       )}
       {container.services.length === 0 ? (
-        <p className="text-sm text-text-secondary">This project has no services yet.</p>
+        <p className="rounded-lg border border-dashed border-border-secondary px-4 py-6 text-center text-sm text-text-secondary">This project has no services yet.</p>
       ) : (
         <ul className="space-y-2">
           {databasesFirst(container.services).map((service) => (
@@ -355,7 +354,7 @@ export function ProjectContainerPage() {
   const { projectId = '' } = useParams<{ projectId: string }>();
   return (
     <FeatureGate feature="projectcontainers">
-      <div className="mx-auto max-w-3xl">
+      <div className="mx-auto w-full max-w-3xl">
         <ContainerBody containerId={projectId} />
       </div>
     </FeatureGate>

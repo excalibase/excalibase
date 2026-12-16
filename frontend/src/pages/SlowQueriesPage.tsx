@@ -1,13 +1,17 @@
 import { useState } from 'react';
 import { Heading } from '../components/ui/Heading';
 import { useParams } from 'react-router-dom';
-import { Loader2, Timer, RotateCcw } from 'lucide-react';
+import { Timer, RotateCcw } from 'lucide-react';
+import { ErrorState } from '../components/ui/v2/ErrorState';
+import { LoadingRows } from '../components/project/v2/ProjectPage';
+
 import { useEnableSlowQueries, useResetSlowQueries, useSlowQueries } from '../hooks/useSlowQueries';
 import { ConfirmModal } from '../components/ui/ConfirmModal';
 import { serverErrorMessage } from '../utils/serverError';
 import { toast } from '../utils/toast';
 import { enableNotice, formatDuration, shareOfTime, type SlowQueryReport, type SlowQuerySort } from '../utils/slowQueries';
 import { cn } from '../utils/cn';
+import { READ_CHANGED_NOTHING } from '../components/containers/ReadFailed';
 
 const SORTS: { key: SlowQuerySort; label: string }[] = [
   { key: 'total', label: 'Total time' },
@@ -18,7 +22,7 @@ function V1Header({ actions }: PageHeaderProps) {
   return (
     <div className="flex items-center justify-between">
       <Heading level={3} className="text-lg font-semibold text-text-primary flex items-center gap-2">
-        <Timer className="w-5 h-5 text-purple-400" /> Slow queries
+        <Timer className="w-5 h-5 text-accent-primary-hover" /> Slow queries
       </Heading>
       {actions}
     </div>
@@ -38,20 +42,16 @@ export interface PageHeaderProps {
 export function SlowQueriesView({ Header }: { readonly Header: React.ComponentType<PageHeaderProps> }) {
   const { projectId = '' } = useParams<{ projectId: string }>();
   const [sort, setSort] = useState<SlowQuerySort>('total');
-  const { data: report, isLoading, error } = useSlowQueries(projectId, sort);
+  const { data: report, isLoading, error, refetch } = useSlowQueries(projectId, sort);
 
   return (
     <div data-testid="slow-queries-page" className="space-y-4">
       <Header actions={report?.enabled && report.canReset ? <ResetButton projectId={projectId} /> : null} />
-      {isLoading && (
-        <div className="flex justify-center py-12">
-          <Loader2 className="w-5 h-5 animate-spin text-text-tertiary" />
-        </div>
-      )}
+      {isLoading && <LoadingRows label="Loading" />}
       {error && !report && (
-        <p role="alert" className="py-12 text-center text-sm text-red-400">
-          {serverErrorMessage(error, 'Could not read the query statistics')}
-        </p>
+        <ErrorState title="The query statistics could not be read" onRetry={() => { void refetch(); }}>
+          {serverErrorMessage(error, READ_CHANGED_NOTHING)}
+        </ErrorState>
       )}
       {report && !report.enabled && <StatisticsOff projectId={projectId} report={report} />}
       {report?.enabled && (
@@ -64,10 +64,10 @@ export function SlowQueriesView({ Header }: { readonly Header: React.ComponentTy
                 type="button"
                 onClick={() => setSort(key)}
                 className={cn(
-                  'px-3 py-1 rounded-md text-xs font-medium border',
+                  'btn',
                   sort === key
-                    ? 'border-purple-400 text-purple-400 bg-purple-500/10'
-                    : 'border-border-primary text-text-secondary hover:text-text-primary',
+                    ? '!border-purple-500 !text-accent-primary-hover'
+                    : '',
                 )}
               >
                 {label}
@@ -89,7 +89,7 @@ function QueryTable({ report }: { readonly report: SlowQueryReport }) {
     return <p className="py-12 text-center text-sm text-text-secondary">No statements recorded yet.</p>;
   }
   return (
-    <div className="overflow-x-auto bg-surface-card border border-border-primary rounded-xl">
+    <div className="overflow-x-auto bg-bg-secondary border border-border-primary rounded-lg">
       <table className="w-full text-sm">
         <thead>
           <tr className="text-text-tertiary border-b border-border-primary text-left">
@@ -107,7 +107,7 @@ function QueryTable({ report }: { readonly report: SlowQueryReport }) {
               <td className="py-3 px-4 font-mono text-xs text-text-primary max-w-xl whitespace-pre-wrap break-words">{q.query}</td>
               <td className="py-3 px-4 text-right text-text-secondary">{q.calls.toLocaleString('en-US')}</td>
               <td className="py-3 px-4 text-right text-text-secondary">{formatDuration(q.totalTimeMs)}</td>
-              <td className="py-3 px-4 text-right text-yellow-400">{formatDuration(q.meanTimeMs)}</td>
+              <td className="py-3 px-4 text-right text-warn-text">{formatDuration(q.meanTimeMs)}</td>
               <td className="py-3 px-4 text-right text-text-secondary">{q.rows.toLocaleString('en-US')}</td>
               <td className="py-3 px-4 text-right text-text-tertiary">{shareOfTime(q, report.queries).toFixed(0)}%</td>
             </tr>
@@ -126,7 +126,7 @@ function ResetButton({ projectId }: { readonly projectId: string }) {
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium border border-border-primary text-text-secondary hover:text-text-primary"
+        className="btn"
       >
         <RotateCcw className="w-3.5 h-3.5" /> Reset statistics
       </button>
@@ -165,7 +165,7 @@ function StatisticsOff({ projectId, report }: { readonly projectId: string; read
         <button
           type="button"
           onClick={() => setOpen(true)}
-          className="px-4 py-2 rounded-md text-sm font-medium bg-purple-500 text-white hover:bg-purple-400"
+          className="pri"
         >
           Turn on query statistics
         </button>

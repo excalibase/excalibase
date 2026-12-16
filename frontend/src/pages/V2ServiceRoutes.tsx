@@ -1,9 +1,12 @@
 import { lazy, Suspense } from 'react';
 import { Navigate, useLocation, useParams } from 'react-router-dom';
 import { useStudioV2Settling } from '../hooks/useDeploymentMode';
+import { flagged } from './flagged';
+import { EdgeFunctionsPage } from './EdgeFunctionsPage';
 import { panelSearch, parseServiceKey, serviceKey, type ServiceKind } from '../components/services/v2/panelState';
 
 const ContainerDetailPage = lazy(() => import('./ContainerDetailPage').then((m) => ({ default: m.ContainerDetailPage })));
+const DeployFunctionV2 = lazy(() => import('../components/functions/v2/DeployFunctionV2').then((m) => ({ default: m.DeployFunctionV2 })));
 const SiteDetailPage = lazy(() => import('./SiteDetailPage').then((m) => ({ default: m.SiteDetailPage })));
 
 // With studio_v2 on, an app's or a site's own URL (a bookmark, an old link) opens its panel on the
@@ -29,3 +32,6 @@ export function AppDetailRoute() {
 export function SiteDetailRoute() {
   return <ServiceDetailRoute kind="site" param="siteId" V1={SiteDetailPage} />;
 }
+
+// The deploy page of the functions service: with studio_v2 the canvas's form, with it off the v1 page.
+export const EdgeFunctionsRoute = flagged(EdgeFunctionsPage, DeployFunctionV2);

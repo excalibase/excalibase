@@ -48,7 +48,7 @@ function Field({ label, hint, error, htmlFor, children }: FieldProps) {
       </label>
       {children}
       {hint && !error && <p className="text-xs text-text-tertiary">{hint}</p>}
-      {error && <p className="text-xs text-red-400">{error}</p>}
+      {error && <p className="text-xs text-bad-text">{error}</p>}
     </div>
   );
 }
@@ -103,7 +103,7 @@ interface DiskFieldsProps {
 
 function DiskFields({ values, errors, onChange }: DiskFieldsProps) {
   return (
-    <div className="bg-surface-card border border-border-primary rounded-lg p-5 space-y-4">
+    <div className="bg-bg-secondary border border-border-primary rounded-lg p-5 space-y-4">
       <label className="flex items-center gap-2 text-sm font-medium text-text-primary">
         <input
           type="checkbox"
@@ -258,7 +258,7 @@ export function AppForm({
 
   return (
     <form onSubmit={handleSubmit} noValidate className="space-y-6 max-w-3xl" data-testid="app-form">
-      <div className="bg-surface-card border border-border-primary rounded-lg p-5 space-y-4">
+      <div className="bg-bg-secondary border border-border-primary rounded-lg p-5 space-y-4">
         <Field
           label="Image"
           htmlFor="app-image"
@@ -386,7 +386,7 @@ export function AppForm({
         }
       />
 
-      <div className="bg-surface-card border border-border-primary rounded-lg p-5 space-y-3">
+      <div className="bg-bg-secondary border border-border-primary rounded-lg p-5 space-y-3">
         <div>
           <Heading level={4} className="text-sm font-semibold text-text-primary">Variables</Heading>
           <p className="text-xs text-text-tertiary">
@@ -418,7 +418,7 @@ export function AppForm({
       {serverError && (
         <div
           role="alert"
-          className="rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-400"
+          className="rounded-lg border border-bad-border bg-bad-surface px-4 py-3 text-sm text-bad-text"
         >
           {serverError}
         </div>
@@ -428,7 +428,7 @@ export function AppForm({
         <button
           type="submit"
           disabled={submitting}
-          className="inline-flex items-center gap-2 px-4 py-2 text-sm rounded-lg bg-purple-500 hover:bg-purple-600 text-white disabled:opacity-50 transition-colors"
+          className="pri disabled:opacity-50"
           data-testid="app-submit"
         >
           {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
@@ -437,7 +437,7 @@ export function AppForm({
         <button
           type="button"
           onClick={onCancel}
-          className="px-4 py-2 text-sm rounded-lg text-text-secondary hover:text-text-primary hover:bg-surface-hover transition-colors"
+          className="ghost"
         >
           Cancel
         </button>

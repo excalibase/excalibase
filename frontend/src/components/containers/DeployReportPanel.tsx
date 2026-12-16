@@ -167,7 +167,7 @@ export function DeployReportPanel({ deploy }: { readonly deploy: Deploy }) {
         <>
           <p
             className={
-              run.status === 'succeeded' ? 'text-sm text-text-secondary' : 'text-sm text-red-400'
+              run.status === 'succeeded' ? 'text-sm text-text-secondary' : 'text-sm text-bad-text'
             }
             data-testid="predeploy-result"
           >
@@ -186,7 +186,7 @@ export function DeployReportPanel({ deploy }: { readonly deploy: Deploy }) {
         <p
           className={
             rollback.outcome === 'restore-failed'
-              ? 'text-sm text-red-400'
+              ? 'text-sm text-bad-text'
               : 'text-sm text-text-secondary'
           }
           data-testid="rollback-outcome"

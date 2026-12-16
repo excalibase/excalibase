@@ -26,12 +26,12 @@ export function ResetEndUserMFA({
         type="button"
         aria-label={`Reset MFA of ${name}`}
         onClick={() => setConfirming(true)}
-        className="px-2 py-1 text-xs rounded text-amber-400 hover:bg-amber-500/10"
+        className="ghost !text-warn-text"
       >
         Reset MFA
       </button>
       {error && (
-        <p role="alert" className="text-xs text-red-400 mt-1">
+        <p role="alert" className="text-xs text-bad-text mt-1">
           {error}
         </p>
       )}

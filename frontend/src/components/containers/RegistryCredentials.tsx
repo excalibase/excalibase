@@ -77,16 +77,16 @@ export function RegistryCredentials({ projectId }: { readonly projectId: string 
   return (
     <section id="registry-credentials" className="mt-8 space-y-3" data-testid="registry-credentials">
       <div>
-        <h4 className="text-sm font-semibold text-text-primary flex items-center gap-2">
+        <h2 className="flex items-center gap-2 text-sm font-semibold text-text-primary">
           <KeyRound className="w-4 h-4" /> Private registries
-        </h4>
+        </h2>
         <p className="text-xs text-text-tertiary mt-1">
           A deploy pulls with the credential for its image's registry. Credentials are stored
           encrypted and are never shown again; replace or remove them here.
         </p>
       </div>
       {registries.length > 0 && (
-        <ul className="bg-surface-card border border-border-primary rounded-lg divide-y divide-border-primary">
+        <ul className="bg-bg-secondary border border-border-primary rounded-lg divide-y divide-border-primary">
           {registries.map((name) => (
             <RegistryRow
               key={name}
@@ -135,7 +135,7 @@ export function RegistryCredentials({ projectId }: { readonly projectId: string 
         </button>
       </form>
       {error && (
-        <div role="alert" className="text-sm text-red-400">
+        <div role="alert" className="text-sm text-bad-text">
           {apiErrorMessage(error, 'The credential could not be saved')}
         </div>
       )}

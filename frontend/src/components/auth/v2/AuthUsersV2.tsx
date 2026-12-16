@@ -18,7 +18,7 @@ export function AuthUsersV2() {
         description="People who signed up to this project's apps."
         actions={canAdmin && (
           <input type="search" aria-label="Search users" placeholder="Search users" value={search} onChange={(event) => setSearch(event.target.value)}
-            className="w-64 max-w-full rounded-lg border border-border-primary bg-bg-primary px-3 py-2 text-sm text-text-primary" />
+            className="inp w-64 max-w-full" />
         )}
       />
       <EndUserRoles projectId={projectId} filter={search} />
