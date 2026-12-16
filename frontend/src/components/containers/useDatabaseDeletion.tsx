@@ -24,7 +24,7 @@ export function useDatabaseDeletion(onDeleted?: () => void) {
     }
   };
 
-  const requestDelete = async (projectId: string) => {
+  const requestDelete = (projectId: string) => {
     setPending(projectId);
   };
 

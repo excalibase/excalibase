@@ -34,7 +34,6 @@ func rotateUntilRefused(t *testing.T, flags features.Flags, attempts int, startW
 		router.ServeHTTP(rec, req)
 		return rec
 	}
-	wantKey := startWithKey || true
 	var current string
 	if startWithKey {
 		current = seedAccessKey(t, platform, caller.token)
@@ -43,7 +42,7 @@ func rotateUntilRefused(t *testing.T, flags features.Flags, attempts int, startW
 		if minted.Code != http.StatusCreated {
 			t.Fatalf("mint answered %d", minted.Code)
 		}
-		current = rotationIDOf(t, minted.Body.String(), wantKey)
+		current = rotationIDOf(t, minted.Body.String(), true)
 	}
 	for i := 1; i <= attempts; i++ {
 		rec := send(http.MethodPost, "/api/auth/tokens/"+current+"/rotate", caller.token)
@@ -53,7 +52,7 @@ func rotateUntilRefused(t *testing.T, flags features.Flags, attempts int, startW
 		if rec.Code != http.StatusCreated {
 			t.Fatalf("rotation %d answered %d: %s", i, rec.Code, rec.Body.String())
 		}
-		current = rotationIDOf(t, rec.Body.String(), wantKey)
+		current = rotationIDOf(t, rec.Body.String(), true)
 	}
 	return 0
 }

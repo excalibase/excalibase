@@ -16,8 +16,6 @@ import (
 func deployWithFlag(t *testing.T, app *apphost.App, on bool) (*fakeDeployStore, *k8s.MockClient, *apphost.Deploy) {
 	t.Helper()
 	svc, deploys, kube := newDiskDeployService(t, app, 20)
-	if on {
-	}
 	deploy, err := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev-1")
 	if err != nil {
 		t.Fatal(err)
@@ -254,8 +252,6 @@ func failedDiskDeploy(t *testing.T, flagOn bool) (*fakeDeployStore, *k8s.MockCli
 	app.Disk = &apphost.AppDisk{MountPath: "/data", Size: "1Gi"}
 	svc, deploys, kube := newDeployTestService(t, app)
 	svc.SetDiskLimits(fixedDiskLimit{maxBytes: 3 << 30})
-	if flagOn {
-	}
 	seedServingDeploy(t, deploys, app, "ghcr.io/acme/storefront:1.4.1")
 	kube.AppRolloutErr[rolloutKey(app, testDeployNamespace)] = fmt.Errorf("%w: boom", k8s.ErrAppRollout)
 	kube.AppAvailable[rolloutKey(app, testDeployNamespace)] = 1

@@ -64,8 +64,8 @@ func mountSchemaRoutes(r chi.Router, sqlStore storage.OrgStore, store storage.In
 	})
 }
 
-// mountProjectScopedRoutes mounts every /api/projects/{projectId}/* subtree.
-func mountProjectScopedRoutes(r *chi.Mux, cfg config.AppConfig, sqlStore storage.OrgStore, store storage.InstanceStore, d *handlerDeps) {
+// mountFunctionRoutes mounts the edge functions of a project.
+func mountFunctionRoutes(r *chi.Mux, cfg config.AppConfig, sqlStore storage.OrgStore, store storage.InstanceStore, d *handlerDeps) {
 	r.Route("/api/projects/{projectId}/functions", func(r chi.Router) {
 		r.Use(custommw.TenantContext)
 		r.Use(auth.RequireAuth)
@@ -98,6 +98,40 @@ func mountProjectScopedRoutes(r *chi.Mux, cfg config.AppConfig, sqlStore storage
 			r.With(dev, auth.RequireWriteCapableForSecrets).Get(logsRoute, d.fnHandler.Logs)
 		})
 	})
+}
+
+// mountAppNetworkAndVariables mounts the private network between a project's apps and its shared variables, where
+// their handlers are wired.
+func mountAppNetworkAndVariables(r *chi.Mux, sqlStore storage.OrgStore, store storage.InstanceStore, d *handlerDeps) {
+	// Private network between the project's apps (EXC-524): any member
+	// reads it; opening app-to-app traffic is an admin decision.
+	if d.appNetworkHandler != nil {
+		r.Route("/api/projects/{projectId}/app-network", func(r chi.Router) {
+			r.Use(custommw.TenantContext)
+			r.Use(auth.RequireAuth)
+			r.Use(projectAccess(store, sqlStore, d)...)
+			r.Use(custommw.RequireProjectRoleForWrites(domain.OrgRoleAdmin, store, sqlStore))
+			r.Use(d.activity)
+			d.appNetworkHandler.Routes(r)
+		})
+	}
+	// Shared variables (EXC-868): any member lists the names; a value is read and written by a
+	// Developer or above, which the handler and the route table's rows enforce.
+	if d.sharedVariablesHandler != nil {
+		r.Route("/api/projects/{projectId}/shared-variables", func(r chi.Router) {
+			r.Use(custommw.TenantContext)
+			r.Use(auth.RequireAuth)
+			r.Use(projectAccess(store, sqlStore, d)...)
+			r.Use(custommw.RequireProjectRoleForWrites(domain.OrgRoleDeveloper, store, sqlStore))
+			r.Use(d.activity)
+			d.sharedVariablesHandler.Routes(r)
+		})
+	}
+}
+
+// mountProjectScopedRoutes mounts every /api/projects/{projectId}/* subtree.
+func mountProjectScopedRoutes(r *chi.Mux, cfg config.AppConfig, sqlStore storage.OrgStore, store storage.InstanceStore, d *handlerDeps) {
+	mountFunctionRoutes(r, cfg, sqlStore, store, d)
 	// Customer applications (EXC-378): unmounted, so 404, until the hosting
 	// epic (EXC-377) is done. Reads = any member; writes = Developer+.
 	if cfg.AppHostingEnabled {
@@ -142,30 +176,7 @@ func mountProjectScopedRoutes(r *chi.Mux, cfg config.AppConfig, sqlStore storage
 				}
 			})
 		})
-		// Private network between the project's apps (EXC-524): any member
-		// reads it; opening app-to-app traffic is an admin decision.
-		if d.appNetworkHandler != nil {
-			r.Route("/api/projects/{projectId}/app-network", func(r chi.Router) {
-				r.Use(custommw.TenantContext)
-				r.Use(auth.RequireAuth)
-				r.Use(projectAccess(store, sqlStore, d)...)
-				r.Use(custommw.RequireProjectRoleForWrites(domain.OrgRoleAdmin, store, sqlStore))
-				r.Use(d.activity)
-				d.appNetworkHandler.Routes(r)
-			})
-		}
-		// Shared variables (EXC-868): any member lists the names; a value is read and written by a
-		// Developer or above, which the handler and the route table's rows enforce.
-		if d.sharedVariablesHandler != nil {
-			r.Route("/api/projects/{projectId}/shared-variables", func(r chi.Router) {
-				r.Use(custommw.TenantContext)
-				r.Use(auth.RequireAuth)
-				r.Use(projectAccess(store, sqlStore, d)...)
-				r.Use(custommw.RequireProjectRoleForWrites(domain.OrgRoleDeveloper, store, sqlStore))
-				r.Use(d.activity)
-				d.sharedVariablesHandler.Routes(r)
-			})
-		}
+		mountAppNetworkAndVariables(r, sqlStore, store, d)
 		// Templates (EXC-526): any member reads them; deploy is Developer+, and
 		// the handler asks for Admin+ when the deploy opens the private network.
 		r.Route("/api/projects/{projectId}/app-templates", func(r chi.Router) {

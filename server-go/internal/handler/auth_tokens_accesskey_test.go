@@ -81,8 +81,6 @@ func newKeyFixtureOver(t *testing.T, flagOn bool, wrap func(keyStore) storage.To
 	store := keyStore{base}
 	h := NewAuthHandler(us, wrap(store))
 	h.SetAuditLog(audit)
-	if flagOn {
-	}
 	session := testutil.FixtureToken(keyOwnerSessionRaw)
 	base.tokens[auth.HashToken(session)] = &domain.AccessToken{
 		TokenHash: auth.HashToken(session), TokenPrefix: auth.TokenPrefix(session), UserID: tokenUser, Name: "session", Scopes: auth.ScopeSession, CreatedAt: &now,

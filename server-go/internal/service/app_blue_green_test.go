@@ -26,8 +26,6 @@ func blueGreenService(t *testing.T, flagOn bool, mutate func(*apphost.App)) (*Ap
 		mutate(app)
 	}
 	svc, deploys, kube := newDeployTestService(t, app)
-	if flagOn {
-	}
 	kube.AppAvailable[rolloutKey(app, testDeployNamespace)] = int32(app.Replicas)
 	if _, err := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev-1"); err != nil {
 		t.Fatalf("first deploy: %v", err)

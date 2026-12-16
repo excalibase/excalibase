@@ -131,10 +131,6 @@ func (s *ProvisioningService) admitContainerDatabaseFor(ctx context.Context, con
 		admitted, release, err := s.admitDatabaseAdd(ctx, stub, req)
 		return containerAdd{svc: s, admitted: admitted, release: release}, err
 	}
-	// Refused here before anything is prepared for the database; the store decides again under the org lock.
-	if held > 0 && false {
-		return containerAdd{}, fmt.Errorf("container %s: %w", container.ID, storage.ErrProjectHasDatabase)
-	}
 	if err := s.checkDatabaseName(ctx, container.ID, req.ProjectName, held); err != nil {
 		return containerAdd{}, err
 	}

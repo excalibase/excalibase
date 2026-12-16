@@ -293,14 +293,7 @@ func TestMCPToolsAreJudgedPerCaller(t *testing.T) {
 
 	ownerVerdicts := h.verdicts(t, owner, tools)
 	t.Run("the owner gets past every gate and is answered where the install can run the tool", func(t *testing.T) {
-		for _, tool := range tools {
-			if ownerVerdicts[tool.Name] == verdictRefused {
-				if _, noData := mcpOwnerNeedsData[tool.Name]; noData {
-					continue
-				}
-				t.Errorf("the project's owner is refused %s", tool.Name)
-			}
-		}
+		expectOwnerNotRefused(t, ownerVerdicts, tools)
 		for _, name := range mcpOwnerAnswers {
 			requireVerdict(t, "owner", ownerVerdicts, name, verdictAnswered, "the control tool did not answer")
 		}
@@ -455,5 +448,20 @@ func checkProjectlessAnswer(t *testing.T, who, tool string, failed bool, text st
 	}
 	if tool == "list_projects" && verdictOf(failed, text) == verdictRefused {
 		t.Errorf("%s: list_projects was stopped by a project gate: %.120q", who, text)
+	}
+}
+
+// expectOwnerNotRefused fails for every tool the project's owner is refused, apart from those that need data the
+// test does not seed.
+func expectOwnerNotRefused(t *testing.T, verdicts map[string]mcpVerdict, tools []mcpTool) {
+	t.Helper()
+	for _, tool := range tools {
+		if verdicts[tool.Name] != verdictRefused {
+			continue
+		}
+		if _, noData := mcpOwnerNeedsData[tool.Name]; noData {
+			continue
+		}
+		t.Errorf("the project's owner is refused %s", tool.Name)
 	}
 }

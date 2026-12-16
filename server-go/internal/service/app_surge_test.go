@@ -57,8 +57,6 @@ func surgeService(t *testing.T, on bool) (*AppDeployService, *fakeDeployStore, *
 	svc, deploys, kube, app := blueGreenService(t, true, nil)
 	recorder := &fakeSurge{}
 	svc.SetSurgeRecorder(recorder)
-	if on {
-	}
 	return svc, deploys, kube, app, recorder
 }
 

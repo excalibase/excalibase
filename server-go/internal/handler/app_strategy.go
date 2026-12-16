@@ -8,13 +8,8 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/config"
 )
 
-const (
-	errStrategyUnavailable = "strategy-unavailable: blue-green deploys are not available on this install"
-	errCanaryUnavailable   = "strategy-unavailable: canary deploys are not available on this install"
-)
-
-// refuseStrategyUpdate checks a strategy setting only when the request changes one, so an app that saved
-// blue-green while it was on can still be edited after an install switches it off.
+// refuseStrategyUpdate checks a strategy setting only when the request changes one, so an app that saved a
+// standby above today's maximum can still be edited.
 func (h *AppHandler) refuseStrategyUpdate(r *http.Request, app *apphost.App, req appUpdateRequest, was strategySetting) string {
 	strategy, standby := "", 0
 	if req.DeployStrategy != nil && app.DeployStrategy != was.strategy {
@@ -48,12 +43,6 @@ type strategySetting struct {
 // refuseStrategy is the reason a strategy setting cannot be saved, or "": blue-green only where the install
 // can run it, and a standby only up to the platform's maximum.
 func (h *AppHandler) refuseStrategy(r *http.Request, strategy string, standbyMinutes int) string {
-	if strategy == apphost.StrategyBlueGreen && false {
-		return errStrategyUnavailable
-	}
-	if strategy == apphost.StrategyCanary && false {
-		return errCanaryUnavailable
-	}
 	limit := h.standbyMax
 	if limit <= 0 {
 		limit = config.DefaultStandbyMaxMinutes

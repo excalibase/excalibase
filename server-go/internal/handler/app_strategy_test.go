@@ -19,11 +19,7 @@ func strategyRouter(t *testing.T, on bool) chi.Router {
 func strategyRouterOver(t *testing.T, store *fakeAppStore, on bool, standbyMax int) chi.Router {
 	t.Helper()
 	h := NewAppHandler(store, newFakeSources("storefront_db"), testAppRoute)
-	if on {
-		h.SetFeatures(features.NewStatic())
-	} else {
-		h.SetFeatures(features.NewStatic())
-	}
+	h.SetFeatures(features.NewStatic())
 	h.SetAppLimits(fakeAppLimits{limit: testAppLimit})
 	h.SetStandbyMax(standbyMax)
 	r := chi.NewRouter()
