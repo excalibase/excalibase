@@ -24,6 +24,11 @@ test.describe('MySQL projects', () => {
     await loginAs(page);
     await mockPlatform(page, false);
     await page.goto('/provision');
+    if (FORCED_V2) {
+      await expect(page.getByRole('radio', { name: 'Postgres' })).toBeAttached({ timeout: FIRST_RENDER });
+      await expect(page.getByRole('radio', { name: 'MySQL' })).toHaveCount(0);
+      return;
+    }
     await expect(page.getByTestId('engine-POSTGRESQL')).toBeVisible({ timeout: FIRST_RENDER });
     await expect(page.getByTestId('engine-MYSQL')).toHaveCount(0);
   });
@@ -38,9 +43,15 @@ test.describe('MySQL projects', () => {
       return route.fulfill({ status: 202, contentType: 'application/json', body: JSON.stringify({ projectId: PROJECT_ID }) });
     });
     await page.goto('/provision');
-    await page.getByTestId('engine-MYSQL').click({ timeout: FIRST_RENDER });
-    await expect(page.getByTestId('mysql-version-8.4.10')).toHaveAttribute('aria-pressed', 'true');
-    await page.getByTestId('mysql-version-8.4.9').click();
+    if (FORCED_V2) {
+      await page.getByRole('radio', { name: 'MySQL' }).check({ timeout: FIRST_RENDER, force: true });
+      await expect(page.getByLabel('MySQL version')).toHaveValue('8.4.10');
+      await page.getByLabel('MySQL version').selectOption('8.4.9');
+    } else {
+      await page.getByTestId('engine-MYSQL').click({ timeout: FIRST_RENDER });
+      await expect(page.getByTestId('mysql-version-8.4.10')).toHaveAttribute('aria-pressed', 'true');
+      await page.getByTestId('mysql-version-8.4.9').click();
+    }
     await page.getByLabel('Project Name').fill('shop');
     await page.getByTestId('provision-submit').click();
     await expect.poll(() => requested).toEqual({ projectName: 'shop', orgId: 'org-1', databaseType: 'MYSQL', mysqlVersion: '8.4.9' });
