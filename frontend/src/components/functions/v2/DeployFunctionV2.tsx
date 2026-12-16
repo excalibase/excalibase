@@ -31,6 +31,8 @@ function Links({ projectId }: { readonly projectId: string }) {
 function Deploying({ projectId }: { readonly projectId: string }) {
   const { data: runtime } = useRuntimeStatus(projectId);
   const [editing, setEditing] = useState<EdgeFunction | null>(null);
+  // Kept here, not in the form: a redeploy puts the form back to a new function, which remounts it.
+  const [done, setDone] = useState<string | null>(null);
   return (
     <div data-testid="edge-functions-page" className={PAGE_CONTAINER_CLASS}>
       <PageHeader
@@ -41,8 +43,14 @@ function Deploying({ projectId }: { readonly projectId: string }) {
       <p data-testid="runtime-status" className="flex items-center gap-2 text-xs text-text-tertiary">
         <Badge tone={runtimeTone(runtime?.status, runtime?.healthy)}>Runtime {runtime?.status ?? 'unknown'}</Badge>
       </p>
-      <DeployForm key={editing?.id ?? 'new'} projectId={projectId} editing={editing} onNew={() => setEditing(null)} />
-      <ExistingFunctions projectId={projectId} editingId={editing?.id ?? null} onEdit={setEditing} />
+      {done && (
+        <p data-testid="deploy-done" role="status" className="rounded-lg border border-ok-border bg-ok-surface px-3 py-2 text-[13px] text-ok-text">
+          Deployed {done}.{' '}
+          <Link to={`/project/${projectId}?service=functions&tab=functions`} className="underline">Open it in the Functions panel</Link>
+        </p>
+      )}
+      <DeployForm key={editing?.id ?? 'new'} projectId={projectId} editing={editing} onNew={() => setEditing(null)} onDone={setDone} />
+      <ExistingFunctions projectId={projectId} editingId={editing?.id ?? null} onEdit={(fn) => { setDone(null); setEditing(fn); }} />
     </div>
   );
 }

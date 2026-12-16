@@ -113,6 +113,18 @@ describe('DeployFunctionV2', () => {
     expect(api.post).toHaveBeenCalledWith('/projects/p1/functions', expect.objectContaining({ id: 'hello', files: fn.files }));
   });
 
+  test('a successful redeploy keeps its "Deployed" confirmation and a new edit clears it', async () => {
+    vi.mocked(api.post).mockResolvedValue({ data: { ...fn, version: 4 } } as never);
+    mount();
+    await userEvent.click(await screen.findByRole('button', { name: /Edit Hello function/ }));
+    await userEvent.click(screen.getByRole('button', { name: 'Redeploy' }));
+    const done = await screen.findByTestId('deploy-done');
+    expect(done).toHaveTextContent('Deployed Hello function');
+    expect(screen.getByRole('heading', { level: 2, name: 'New function' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /Edit Hello function/ }));
+    expect(screen.queryByTestId('deploy-done')).not.toBeInTheDocument();
+  });
+
   test('files: add, rename and remove; index.ts stays; two files with one path block Deploy and say why', async () => {
     mount();
     await fill('greet', 'Greeter');

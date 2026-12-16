@@ -146,7 +146,7 @@ const ENGINES: readonly { engine: Engine; label: string }[] = [
 ];
 const tileClass = (selected: boolean): string =>
   selected
-    ? 'border-purple-500 bg-bg-tertiary'
+    ? 'border-accent-primary bg-bg-tertiary'
     : 'border-border-primary bg-bg-secondary hover:border-border-secondary';
 
 function AddDatabaseForm({ containerId, holdsDatabase, onIssued, onCancel }: AddFormProps) {

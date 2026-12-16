@@ -153,7 +153,7 @@ function EndUserRow({ projectId, user, accounts, mfa }: Readonly<{ projectId: st
       <td className="px-4 py-3 text-text-primary">
         {name}
         {user.isGuest && (
-          <span data-testid="guest-badge" className="ml-2 px-1.5 py-0.5 rounded text-[10px] bg-amber-500/10 text-warn-text border border-amber-500/30">
+          <span data-testid="guest-badge" className="ml-2 rounded-full border border-warn-border bg-warn-surface px-1.5 py-0.5 text-[10px] text-warn-text">
             Guest
           </span>
         )}

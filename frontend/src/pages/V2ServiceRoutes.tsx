@@ -2,10 +2,10 @@ import { lazy, Suspense } from 'react';
 import { Navigate, useLocation, useParams } from 'react-router-dom';
 import { useStudioV2Settling } from '../hooks/useDeploymentMode';
 import { flagged } from './flagged';
-import { EdgeFunctionsPage } from './EdgeFunctionsPage';
 import { panelSearch, parseServiceKey, serviceKey, type ServiceKind } from '../components/services/v2/panelState';
 
 const ContainerDetailPage = lazy(() => import('./ContainerDetailPage').then((m) => ({ default: m.ContainerDetailPage })));
+const EdgeFunctionsPage = lazy(() => import('./EdgeFunctionsPage').then((m) => ({ default: m.EdgeFunctionsPage })));
 const DeployFunctionV2 = lazy(() => import('../components/functions/v2/DeployFunctionV2').then((m) => ({ default: m.DeployFunctionV2 })));
 const SiteDetailPage = lazy(() => import('./SiteDetailPage').then((m) => ({ default: m.SiteDetailPage })));
 

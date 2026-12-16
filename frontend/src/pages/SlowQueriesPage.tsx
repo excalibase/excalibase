@@ -66,7 +66,7 @@ export function SlowQueriesView({ Header }: { readonly Header: React.ComponentTy
                 className={cn(
                   'btn',
                   sort === key
-                    ? '!border-purple-500 !text-accent-primary-hover'
+                    ? '!border-accent-primary !text-accent-primary-hover'
                     : '',
                 )}
               >

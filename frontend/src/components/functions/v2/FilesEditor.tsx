@@ -28,7 +28,7 @@ export function FilesEditor({ draft, active, onActive, onChange }: Props) {
       </div>
       <div role="tablist" aria-label="Files" className="flex flex-wrap gap-1">
         {draft.files.map((f, i) => (
-          <span key={`${f.path}-${i}`} className={`flex items-center gap-1 rounded-lg border px-2 py-1 font-mono text-xs ${i === index ? 'border-purple-500 text-text-primary' : 'border-border-primary text-text-secondary'}`}>
+          <span key={`${f.path}-${i}`} className={`flex items-center gap-1 rounded-lg border px-2 py-1 font-mono text-xs ${i === index ? 'border-accent-primary text-text-primary' : 'border-border-primary text-text-secondary'}`}>
             <button type="button" role="tab" aria-selected={i === index} onClick={() => onActive(i)}>{f.path || '(no name)'}</button>
             {!isEntry(draft, i) && (
               <button type="button" aria-label={`Remove ${f.path || 'file'}`} className="text-text-tertiary hover:text-bad-text" onClick={() => remove(i)}>

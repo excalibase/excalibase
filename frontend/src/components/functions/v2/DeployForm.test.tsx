@@ -13,7 +13,7 @@ const fn = { id: 'hello', projectId: 'p1', name: 'Hello', files: [{ path: 'index
 function mount(editing: typeof fn | null, onNew = vi.fn()) {
   render(
     <QueryClientProvider client={new QueryClient()}>
-      <MemoryRouter><DeployForm projectId="p1" editing={editing} onNew={onNew} /></MemoryRouter>
+      <MemoryRouter><DeployForm projectId="p1" editing={editing} onNew={onNew} onDone={() => undefined} /></MemoryRouter>
     </QueryClientProvider>,
   );
   return onNew;
