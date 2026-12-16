@@ -20,9 +20,10 @@ async function open(page: Page, path: string, studioV2 = true) {
   await page.goto(path);
 }
 
-test('Documents: an h1, and the collections list stacks above the documents on a phone', async ({ page }) => {
+test('Documents: in the More tab, and the collections list stacks above the documents on a phone', async ({ page }) => {
   await open(page, '/project/test-project/database/documents');
-  await expect(page.getByRole('heading', { level: 1, name: 'Documents' })).toBeVisible();
+  await expect(page).toHaveURL(/service=database&tab=more&view=documents$/);
+  await expect(page.getByRole('heading', { level: 3, name: 'Documents', exact: true })).toBeVisible();
   const sidebar = await page.getByTestId('collection-sidebar').boundingBox();
   const content = await page.getByText('Choose a collection.').boundingBox();
   expect(sidebar!.width).toBeGreaterThan(300);

@@ -103,7 +103,7 @@ test.describe('Studio v2 services', () => {
     await expect(cards(page).getByRole('link', { name: /api/ })).toHaveAttribute('aria-current', 'true');
 
     await cards(page).getByRole('link', { name: /Database/ }).click();
-    await expect(page.getByRole('tablist', { name: 'Database' }).getByRole('tab')).toHaveText(['Overview', 'Connect', 'Data', 'Backups', 'Metrics', 'Logs', 'Settings']);
+    await expect(page.getByRole('tablist', { name: 'Database' }).getByRole('tab')).toHaveText(['Overview', 'Connect', 'Data', 'Backups', 'Metrics', 'Logs', 'More', 'Settings']);
 
     await cards(page).getByRole('link', { name: /web/ }).click();
     await expect(page.getByRole('tablist', { name: 'Site' }).getByRole('tab')).toHaveText(['Deploys & access', 'Settings']);

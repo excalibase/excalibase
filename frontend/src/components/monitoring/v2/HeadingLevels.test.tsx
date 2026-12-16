@@ -5,7 +5,8 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import type { ReactElement } from 'react';
 import { LogsV2 } from './LogsV2';
 import { SlowQueriesV2 } from './SlowQueriesV2';
-import { AdvisorsV2 } from './AdvisorsV2';
+import { AdvisorsView } from '../../services/v2/more/AdvisorsView';
+import type { DatabaseInstance } from '../../../types';
 import { AuthSettingsV2 } from '../../auth/v2/AuthSettingsV2';
 import { AuthSettingsPage } from '../../../pages/AuthSettingsPage';
 import { api } from '../../../api/client';
@@ -77,10 +78,9 @@ describe('v2 heading levels', () => {
     expectNoSkippedLevels();
   });
 
-  test('advisors: h1, then each finding', async () => {
-    renderAt(<AdvisorsV2 />);
-    expect((await screen.findByRole('heading', { name: 'Unused index' })).tagName).toBe('H2');
-    expectNoSkippedLevels();
+  test('advisors: the panel title is the h2, the view title h3, each finding h4', async () => {
+    renderAt(<AdvisorsView project={{ projectId: 'p1' } as DatabaseInstance} />);
+    expect((await screen.findByRole('heading', { name: 'Unused index' })).tagName).toBe('H4');
   });
 
   test('auth settings: h1, then every card at h2 and what is inside them at h3', async () => {

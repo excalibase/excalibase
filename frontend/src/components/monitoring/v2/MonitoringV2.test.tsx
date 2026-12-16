@@ -6,7 +6,8 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import type { ReactElement } from 'react';
 import { LogsV2 } from './LogsV2';
 import { SlowQueriesV2 } from './SlowQueriesV2';
-import { AdvisorsV2 } from './AdvisorsV2';
+import { AdvisorsView } from '../../services/v2/more/AdvisorsView';
+import type { DatabaseInstance } from '../../../types';
 import { ADVISORS_NOTE } from '../../advisors/ProjectAdvisors';
 import { api } from '../../../api/client';
 
@@ -103,13 +104,13 @@ describe('SlowQueriesV2', () => {
   });
 });
 
-describe('AdvisorsV2', () => {
+describe('Advisors in the database panel', () => {
   beforeEach(() => vi.clearAllMocks());
 
   test('heading, findings per tab, skipped checks, re-run', async () => {
     serve({ '/provision/p1/advisors': PROJECT_REPORT });
-    renderAt(<AdvisorsV2 />);
-    expect(h1('Advisors')).toBeInTheDocument();
+    renderAt(<AdvisorsView project={{ projectId: 'p1' } as DatabaseInstance} />);
+    expect(await screen.findByRole('heading', { level: 3, name: 'Advisors' })).toBeInTheDocument();
     await userEvent.click(await screen.findByTestId('tab-performance'));
     expect(await screen.findByText('Index items_a is never used.')).toBeInTheDocument();
     expect(screen.getByTestId('advisor-fix-sql')).toHaveTextContent('DROP INDEX items_a;');
@@ -120,7 +121,7 @@ describe('AdvisorsV2', () => {
 
   test('says what the page is for once', async () => {
     serve({ '/provision/p1/advisors': PROJECT_REPORT });
-    renderAt(<AdvisorsV2 />);
+    renderAt(<AdvisorsView project={{ projectId: 'p1' } as DatabaseInstance} />);
     await screen.findByTestId('tab-performance');
     expect(screen.getAllByText(ADVISORS_NOTE)).toHaveLength(1);
   });

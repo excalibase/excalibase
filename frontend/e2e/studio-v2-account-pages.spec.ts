@@ -278,7 +278,7 @@ test.describe('Studio v2 access keys, access, organization, account and usage', 
     await expect(page.getByRole('region', { name: 'Services canvas' }).getByRole('link', { name: /Database/ })).toBeVisible(COLD);
     await page.getByRole('region', { name: 'Services canvas' }).getByRole('link', { name: /Database/ }).click();
     const panel = page.getByRole('region', { name: 'Database panel' });
-    await expect(panel.getByRole('tab')).toHaveText(['Overview', 'Connect', 'Data', 'Backups', 'Metrics', 'Logs', 'Settings']);
+    await expect(panel.getByRole('tab')).toHaveText(['Overview', 'Connect', 'Data', 'Backups', 'Metrics', 'Logs', 'More', 'Settings']);
     await panel.getByRole('tab', { name: 'Connect' }).click();
     await expect(panel.getByRole('tab', { name: 'Connect', selected: true })).toBeVisible();
     await page.getByRole('button', { name: 'Collapse services' }).click();

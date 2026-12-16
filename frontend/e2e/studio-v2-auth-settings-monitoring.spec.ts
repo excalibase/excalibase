@@ -104,7 +104,8 @@ for (const [name, size] of [['desktop', { width: 1280, height: 800 }], ['phone',
 
     test('advisors: findings with the suggested fix', async ({ page }) => {
       await page.goto('/project/p1/database/advisors');
-      await expect(page.getByRole('heading', { level: 1, name: 'Advisors' })).toBeVisible();
+      await expect(page).toHaveURL(/service=database&tab=more&view=advisors$/);
+      await expect(page.getByRole('heading', { level: 3, name: 'Advisors', exact: true })).toBeVisible();
       await page.getByTestId('tab-performance').click();
       await expect(page.getByText('Index items_a is never used.')).toBeVisible();
       await expect(page.getByTestId('advisor-fix-sql')).toContainText('DROP INDEX items_a;');

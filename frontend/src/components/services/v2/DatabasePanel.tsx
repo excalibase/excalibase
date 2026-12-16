@@ -10,6 +10,7 @@ import { DbDataTab } from './data/DbDataTab';
 import { DbLogsTab } from './DbLogsTab';
 import { DbMetricsTab } from './DbMetricsTab';
 import { DbOverviewTab } from './DbOverviewTab';
+import { MoreTab } from './more/MoreTab';
 import { DbSettingsTab } from './DbSettingsTab';
 import { PanelFrame } from './PanelFrame';
 import { tabsFor } from './panelState';
@@ -53,6 +54,8 @@ function TabBody({ project, tab }: { readonly project: DatabaseInstance; readonl
           <DbLogsTab project={project} />
         </DatabaseRequired>
       );
+    case 'more':
+      return <MoreTab project={project} />;
     case 'settings':
       return <DbSettingsTab project={project} />;
     default:
@@ -72,6 +75,7 @@ export function DatabasePanel({ project, tab, onTab, onClose }: PanelProps & { r
       onTab={onTab}
       onClose={onClose}
       idPrefix="db"
+      guardTabs
     >
       <Suspense fallback={<Spinner />}>
         <TabBody project={project} tab={tab} />

@@ -17,6 +17,8 @@ interface PanelFrameProps {
   readonly tab?: string;
   readonly onTab?: (key: string) => void;
   readonly idPrefix: string;
+  // The tabs drop what they show when left, so a held secret asks before a tab changes.
+  readonly guardTabs?: boolean;
   // A one-time secret is on screen: Escape and the close button wait until the user is done with it.
   readonly held?: boolean;
   readonly children: React.ReactNode;
@@ -30,12 +32,14 @@ const isHighOnScreen = (element: HTMLElement): boolean => {
 
 // The side panel's header (name, status, close) and its tabs. A service with
 // no tabs shows its one view under the header.
-export function PanelFrame({ title, subtitle, status, onClose, tabsLabel = title, tabs = [], tab = '', onTab, idPrefix, held = false, children }: PanelFrameProps) {
+export function PanelFrame({ title, subtitle, status, onClose, tabsLabel = title, tabs = [], tab = '', onTab, idPrefix, guardTabs = false, held = false, children }: PanelFrameProps) {
   const panel = useRef<HTMLElement>(null);
   const close = useRef(onClose);
   close.current = onClose;
-  const holding = useRef(held);
-  holding.current = held;
+  // Any tab of the panel holding a secret (not only this frame's own prop) keeps the panel open.
+  const anyHeld = useHeldSecret((state) => state.holders.length > 0);
+  const holding = useRef(held || anyHeld);
+  holding.current = held || anyHeld;
   const holderId = useId();
   useEffect(() => {
     const { hold, release } = useHeldSecret.getState();
@@ -67,13 +71,13 @@ export function PanelFrame({ title, subtitle, status, onClose, tabsLabel = title
         </div>
         <div className="flex items-center gap-2">
           {status && <ToneBadge {...status} testId="panel-status" />}
-          <button type="button" aria-label="Close panel" onClick={onClose} disabled={held} title={held ? 'Copy the secret and press Done first: it is shown once' : undefined} className="rounded-lg p-1.5 text-text-tertiary hover:bg-surface-hover hover:text-text-primary">
+          <button type="button" aria-label="Close panel" onClick={onClose} disabled={held || anyHeld} title={held || anyHeld ? 'Copy the secret and press Done first: it is shown once' : undefined} className="rounded-lg p-1.5 text-text-tertiary hover:bg-surface-hover hover:text-text-primary">
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
       </header>
       {tabs.length > 0 && onTab ? (
-        <PanelTabs label={tabsLabel} tabs={tabs} active={tab} onSelect={onTab} idPrefix={idPrefix}>
+        <PanelTabs label={tabsLabel} tabs={tabs} active={tab} onSelect={onTab} idPrefix={idPrefix} guardLeave={guardTabs}>
           {children}
         </PanelTabs>
       ) : (

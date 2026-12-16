@@ -28,7 +28,7 @@ describe('serviceKey', () => {
 
 describe('tabsFor', () => {
   test('a database has seven tabs, in the owner-approved order', () => {
-    expect(tabsFor('database').map((t) => t.key)).toEqual(['overview', 'connect', 'data', 'backups', 'metrics', 'logs', 'settings']);
+    expect(tabsFor('database').map((t) => t.key)).toEqual(['overview', 'connect', 'data', 'backups', 'metrics', 'logs', 'more', 'settings']);
   });
   test('an app has five tabs', () => {
     expect(tabsFor('app').map((t) => t.key)).toEqual(['deploys', 'variables', 'metrics', 'logs', 'settings']);

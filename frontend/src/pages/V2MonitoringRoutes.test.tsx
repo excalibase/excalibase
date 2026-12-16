@@ -1,7 +1,7 @@
 import { describe, test, expect, beforeEach, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { AdvisorsRoute, AuthSettingsRoute, LogsRoute, SlowQueriesRoute } from './V2MonitoringRoutes';
 import { api } from '../api/client';
 import { useAuthStore } from '../stores/auth-store';
@@ -9,6 +9,11 @@ import { useAuthStore } from '../stores/auth-store';
 vi.mock('../api/client', () => ({ api: { get: vi.fn(), post: vi.fn(), put: vi.fn() } }));
 vi.mock('../components/MetricsEndpointCard', () => ({ MetricsEndpointCard: () => null }));
 vi.mock('../components/LogDrainsCard', () => ({ LogDrainsCard: () => null }));
+
+function Where() {
+  const { pathname, search } = useLocation();
+  return <p data-testid="where">{pathname}{search}</p>;
+}
 
 function renderAt(path: string, flag: boolean, orgRole?: string) {
   vi.mocked(api.get).mockImplementation((async (url: string) => {
@@ -30,6 +35,7 @@ function renderAt(path: string, flag: boolean, orgRole?: string) {
           <Route path="/project/:projectId/auth/settings" element={<AuthSettingsRoute />} />
           <Route path="/project/:projectId/monitoring/logs" element={<LogsRoute />} />
           <Route path="/project/:projectId/monitoring/slow-queries" element={<SlowQueriesRoute />} />
+          <Route path="/project/:projectId" element={<Where />} />
           <Route path="/project/:projectId/database/advisors" element={<AdvisorsRoute />} />
         </Routes>
       </MemoryRouter>
@@ -41,7 +47,6 @@ const CASES: [string, string, string][] = [
   ['/project/p1/auth/settings', 'Auth settings', 'Auth Settings'],
   ['/project/p1/monitoring/logs', 'Logs', 'Log Explorer'],
   ['/project/p1/monitoring/slow-queries', 'Slow queries', 'Slow queries'],
-  ['/project/p1/database/advisors', 'Advisors', 'Advisors'],
 ];
 
 describe('v2 auth settings and monitoring routes', () => {
@@ -62,17 +67,15 @@ describe('v2 auth settings and monitoring routes', () => {
   });
 
   // The advisors read names permission rules: the server asks for a Developer (EXC-902).
-  test.each([[false], [true]])('advisors are not offered to a Viewer (studio v2 %s)', async (flag) => {
+  test('advisors are not offered to a Viewer (studio v2 off; the panel asks the same of the role)', async () => {
     useAuthStore.setState({ user: { id: 'u2', username: 'dev', email: 'd@e.test', role: 'user' }, isAuthenticated: true });
-    renderAt('/project/p1/database/advisors', flag, 'viewer');
+    renderAt('/project/p1/database/advisors', false, 'viewer');
     expect(await screen.findByText(/Advisors are for Developers and above/)).toBeInTheDocument();
     expect(vi.mocked(api.get).mock.calls.some(([url]) => String(url).includes('/advisors'))).toBe(false);
   });
 
-  test('advisors open for a Developer', async () => {
-    useAuthStore.setState({ user: { id: 'u2', username: 'dev', email: 'd@e.test', role: 'user' }, isAuthenticated: true });
+  test('advisors: with studio v2 on the URL leaves for the database panel', async () => {
     renderAt('/project/p1/database/advisors', true, 'developer');
-    expect(await screen.findByRole('heading', { level: 1, name: 'Advisors' })).toBeInTheDocument();
-    expect(screen.queryByText(/Advisors are for Developers and above/)).not.toBeInTheDocument();
+    expect(await screen.findByTestId('where')).toHaveTextContent('/project/p1?service=database&tab=more&view=advisors');
   });
 });
