@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { V1Marker } from '../components/layout/V1Marker';
 import { Link } from 'react-router-dom';
 import { KeyRound, Loader2 } from 'lucide-react';
 import { Button } from '../components/Button';
@@ -119,5 +120,5 @@ export function AccessKeysPage() {
   const studioV2 = useStudioV2().enabled;
   if (isLoading) return <Loader2 className="w-5 h-5 animate-spin text-text-secondary" aria-label="Loading" />;
   if (!enabled) return <AccessTokensPage />;
-  return studioV2 ? <AccessKeysV2 /> : <AccessKeysView />;
+  return studioV2 ? <AccessKeysV2 /> : <V1Marker name="AccessKeysView"><AccessKeysView /></V1Marker>;
 }

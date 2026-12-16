@@ -1,4 +1,5 @@
 import { lazy, Suspense } from 'react';
+import { V1Marker } from '../components/layout/V1Marker';
 import { Navigate, useNavigate } from 'react-router-dom';
 import { useIsAdminHost, useStudioV2 } from '../hooks/useDeploymentMode';
 import { useInstances } from '../hooks/useProvisioning';
@@ -20,7 +21,7 @@ export function DashboardPage() {
   const onAdminHost = useIsAdminHost();
   // The operator console's host has no customer Home, with the flag on or off.
   if (onAdminHost) return <Navigate to="/admin" replace />;
-  return enabled ? <Suspense fallback={<LayoutLoading />}><HomePage /></Suspense> : <LegacyDashboardPage />;
+  return enabled ? <Suspense fallback={<LayoutLoading />}><HomePage /></Suspense> : <V1Marker name="LegacyDashboardPage"><LegacyDashboardPage /></V1Marker>;
 }
 
 function LegacyDashboardPage() {

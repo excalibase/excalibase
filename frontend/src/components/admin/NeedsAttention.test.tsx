@@ -62,6 +62,38 @@ describe('NeedsAttention', () => {
     expect(screen.queryByRole('heading', { name: 'Needs attention' })).not.toBeInTheDocument();
   });
 
+  describe('the open count is not a guess', () => {
+    const page = { data: { items: [], total: 0 } };
+    function renderWith(failing: string, mode: 'hang' | 'fail') {
+      vi.mocked(api.get).mockImplementation((url: string) => {
+        if (url === failing) return mode === 'hang' ? new Promise(() => {}) : Promise.reject({ response: { status: 500, data: { error: 'down' } } });
+        if (url === '/admin/behaviour/reviews') return Promise.resolve({ data: { items: [], detection: { state: 'ok', unmeasured: 0, unmeasuredApps: [] } } } as never);
+        if (url.startsWith('/admin/attention/')) return Promise.resolve(page as never);
+        return Promise.resolve({ data: empty } as never);
+      });
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(<QueryClientProvider client={client}><MemoryRouter><NeedsAttention /></MemoryRouter></QueryClientProvider>);
+    }
+
+    test.each(['/admin/attention/suspensions', '/admin/attention/failed-projects', '/admin/attention/stuck-containers', '/admin/behaviour/reviews'])('%s still loading: no count', async (url) => {
+      renderWith(url, 'hang');
+      await screen.findByText('Sign-ups · 0');
+      expect(screen.queryByText(/\d+ open/)).not.toBeInTheDocument();
+      expect(screen.getByText('— open')).toBeInTheDocument();
+    });
+
+    test.each(['/admin/attention/suspensions', '/admin/attention/stuck-containers', '/admin/behaviour/reviews'])('%s failed: no count', async (url) => {
+      renderWith(url, 'fail');
+      await screen.findByText('— open');
+      expect(screen.queryByText(/\d+ open/)).not.toBeInTheDocument();
+    });
+
+    test('all four read: the count shows, zero included', async () => {
+      renderWith('none', 'hang');
+      expect(await screen.findByText('0 open')).toBeInTheDocument();
+    });
+  });
+
   test('lists containers stuck in deletion with the org each one blocks', async () => {
     renderCard(empty, { stuck: [{ containerId: 'prj-aaaaaaaaaaaa', containerName: 'shop', orgId: 'o1', orgName: 'Acme', apps: 2, sites: 1, markedAt: '2026-12-01T01:00:00Z' }] });
     expect(await screen.findByRole('heading', { name: 'Stuck deletions · 1' })).toBeInTheDocument();

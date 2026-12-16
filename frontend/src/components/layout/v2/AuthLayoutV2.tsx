@@ -7,7 +7,7 @@ import { AuthLookProvider } from '../../auth/v2/AuthLook';
 export function AuthLayoutV2() {
   const { dark, toggle } = useDarkMode();
   return (
-    <div className="relative flex min-h-screen flex-col items-center justify-center gap-5 bg-bg-primary px-4 py-8 text-text-primary">
+    <div data-testid="auth-layout-v2" className="relative flex min-h-screen flex-col items-center justify-center gap-5 bg-bg-primary px-4 py-8 text-text-primary">
       <button type="button" onClick={toggle} aria-label={dark ? 'Light theme' : 'Dark theme'}
         className="absolute right-4 top-4 rounded-lg p-2 text-text-secondary hover:bg-surface-hover hover:text-text-primary">
         {dark ? <Sun className="h-5 w-5" aria-hidden="true" /> : <Moon className="h-5 w-5" aria-hidden="true" />}

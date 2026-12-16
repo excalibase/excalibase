@@ -64,10 +64,14 @@ export function NeedsAttention() {
   }
   const behaviourQuiet = behaviour.isSuccess && (behaviour.data?.items ?? []).length === 0 && behaviour.data?.detection?.state === 'ok';
   const quiet = suspended.isSuccess && failed.isSuccess && stuck.isSuccess && behaviourQuiet && (suspended.data?.pages[0]?.total ?? 0) === 0 && (failed.data?.pages[0]?.total ?? 0) === 0 && (stuck.data?.pages[0]?.total ?? 0) === 0 && data.signups24h === 0;
-  const open = [suspended, failed, stuck].reduce((sum, query) => sum + (query.data?.pages[0]?.total ?? 0), 0) + (behaviour.data?.items ?? []).length;
+  // Only a count that every list has answered; while one loads or has failed it is unknown, not zero.
+  const known = [suspended, failed, stuck, behaviour].every((query) => query.isSuccess);
+  const open = known
+    ? [suspended, failed, stuck].reduce((sum, query) => sum + (query.data?.pages[0]?.total ?? 0), 0) + (behaviour.data?.items ?? []).length
+    : null;
   return (
     <div className="space-y-4">
-      <p className="text-sm text-text-secondary"><span>{open} open</span></p>
+      <p className="text-sm text-text-secondary"><span>{open ?? '—'} open</span></p>
       <NetRawBanner />
       {quiet && <p className="text-sm text-text-secondary">Nothing needs attention.</p>}
       <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-5 gap-3 items-start">

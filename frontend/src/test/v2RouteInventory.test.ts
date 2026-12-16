@@ -17,7 +17,7 @@ const ON_THE_CANVAS: Record<string, string> = {
   DashboardPage: 'PR 1 (home; v1 branch only with the flag off)', OrgsPage: 'PR 9', OrgDetailPage: 'PR 5 (v1 branch only with the flag off)',
   InstancesPage: 'redirects into the project shell', ProjectContainerPage: 'PR 9', InstanceDetailPage: 'PR 3 (v1 branch only with the flag off)',
   PlatformAdminPage: 'PR 6 and PR 10', AdminUserDetailPage: 'PR 10', HostMonitoringPage: 'PR 10',
-  ContainersPage: 'PR 9', ContainerTemplatesPage: 'PR 9', ContainerFormPage: 'PR 4', ContainerPipelinePage: 'PR 9', SitesPage: 'PR 9',
+  ContainersPage: 'PR 9', ContainerTemplatesPage: 'PR 9', ContainerFormPage: 'PR 9 (restyled; it has no flag-off version of its own)', ContainerPipelinePage: 'PR 9', SitesPage: 'PR 9',
   AccessKeysPage: 'PR 5 (v1 branch only with the flag off)', AccountSecurityPage: 'PR 5 (shows the Account page with the flag on)',
   AccountPage: 'PR 5', UsagePage: 'PR 5', OnboardingPage: 'PR 2', ProjectVariablesPage: 'PR 4',
 };

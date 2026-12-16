@@ -24,6 +24,26 @@ describe('AdminReadFailed (States board: what happened, the data is safe, next s
   });
 });
 
+describe('AdminReadFailed with no reason from the server', () => {
+  const count = (text: string | null, part: string) => (text ?? '').split(part).length - 1;
+
+  test('a 5xx with no body says so once, and says nothing was changed once', () => {
+    render(<AdminReadFailed what="The overview" error={{ response: { status: 503, data: '' } }} onRetry={vi.fn()} />);
+    const text = screen.getByRole('alert').textContent;
+    expect(text).toContain('The server did not say why: the server hit an error.');
+    expect(count(text, 'Nothing was changed')).toBe(1);
+    expect(text).not.toContain('.:');
+  });
+
+  test('a network error says the server could not be reached, once', () => {
+    const error = Object.assign(new Error('Network Error'), { isAxiosError: true });
+    render(<AdminReadFailed what="The overview" error={error} onRetry={vi.fn()} />);
+    const text = screen.getByRole('alert').textContent;
+    expect(text).toContain('could not be reached');
+    expect(count(text, 'Nothing was changed')).toBe(1);
+  });
+});
+
 describe('a failed admin read offers Try again and reads again', () => {
   test('Needs attention', async () => {
     vi.mocked(api.get).mockRejectedValue(refusal);

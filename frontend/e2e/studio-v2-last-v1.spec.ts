@@ -83,6 +83,8 @@ test.describe('Admin console bodies', () => {
   test('a failed read says why and Try again reads again', async ({ page }) => {
     const problems = watch(page, ['/api/admin/console/overview', 'status of 500']);
     await stubAdmin(page);
+    // One suspension is open, so a count that ignored the lists (a false zero) cannot pass.
+    await page.route('**/api/admin/attention/suspensions**', (route) => route.fulfill(json({ items: [{ userId: 'u9', email: 'bad@x.test', reason: 'proxy', suspendedAt: WHEN }], total: 1 })));
     let failing = true;
     await page.route('**/api/admin/console/overview', (route) => {
       return failing
@@ -95,7 +97,8 @@ test.describe('Admin console bodies', () => {
     await shot(page, 'last-admin-error');
     failing = false;
     await alert.getByRole('button', { name: 'Try again' }).click();
-    await expect(page.getByText('0 open')).toBeVisible();
+    await expect(page.getByText('1 open')).toBeVisible();
+    await expect(page.getByText('0 open')).toHaveCount(0);
     expect(problems).toEqual([]);
   });
 

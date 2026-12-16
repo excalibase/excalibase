@@ -13,7 +13,7 @@ interface Props {
 
 // The States board's error for the admin console: what happened, the server's own reason, that nothing changed, Try again.
 export function AdminReadFailed({ what, error, onRetry }: Props) {
-  const reason = serverErrorMessage(error, READ_CHANGED_NOTHING);
+  const reason = serverErrorMessage(error, 'The server did not say why');
   const sentence = /[.!?]$/.test(reason) ? reason : `${reason}.`;
   return (
     <ErrorState title={`${what} could not be loaded`} onRetry={onRetry}>
