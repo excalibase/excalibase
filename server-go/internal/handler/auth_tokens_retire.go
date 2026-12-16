@@ -81,3 +81,62 @@ func (h *AuthHandler) stampServiceOwner(ctx context.Context, ownerID string) con
 	}
 	return credgen.With(ctx, owner.ID, owner.CredentialGeneration)
 }
+
+// maxShortenSeconds is the longest window a shortened token may keep: the
+// rotation job leaves the old tokens of a service identity this long while the
+// consumers re-read the Secret.
+const maxShortenSeconds = 7200
+
+type shortenTokenResponse struct {
+	ExpiresAt *time.Time `json:"expiresAt"`
+	Changed   bool       `json:"changed"`
+}
+
+type shortenTokenRequest struct {
+	ExpiresInSeconds int `json:"expiresInSeconds"`
+}
+
+// ShortenToken makes a token end in at most expiresInSeconds (1 to 7200). It is
+// the rotation job's "retire later": the old token stays valid through the
+// window, so a consumer that has not re-read its file yet is not cut off. It
+// only ever ends a token sooner, never later, and never revokes. The same
+// callers may do it as may revoke the token.
+func (h *AuthHandler) ShortenToken(w http.ResponseWriter, r *http.Request) {
+	tok, ok := h.tokenForCaller(w, r)
+	if !ok {
+		return
+	}
+	if caller := auth.GetToken(r.Context()); !auth.IsCapabilityToken(caller) {
+		if err := restrictToCallerToken(caller, tok.ProjectID, tok.Scopes, tok.PolicyRef); err != nil {
+			httpError(w, "a token may not shorten a token broader than itself", err.status)
+			return
+		}
+	}
+	var req shortenTokenRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ExpiresInSeconds < 1 || req.ExpiresInSeconds > maxShortenSeconds {
+		httpError(w, fmt.Sprintf("expiresInSeconds must be between 1 and %d", maxShortenSeconds), http.StatusBadRequest)
+		return
+	}
+	if tok.IsAccessKey() {
+		httpError(w, "an access key is rotated, not shortened", http.StatusBadRequest)
+		return
+	}
+	now := time.Now()
+	if auth.TokenExpiredAt(tok, now) {
+		httpError(w, "this token has already expired", http.StatusConflict)
+		return
+	}
+	until := now.Add(time.Duration(req.ExpiresInSeconds) * time.Second)
+	if tok.ExpiresAt != nil && !tok.ExpiresAt.After(until) {
+		writeJSON(w, shortenTokenResponse{ExpiresAt: tok.ExpiresAt})
+		return
+	}
+	if err := h.tokenStore.UpdateTokenExpiry(r.Context(), tok.TokenHash, &until); err != nil {
+		httpError(w, "shortening failed", http.StatusInternalServerError)
+		return
+	}
+	h.auditToken(r, auditActionTokenShorten, tok, map[string]interface{}{
+		"name": tok.Name, "previousExpiresAt": tok.ExpiresAt, jsonExpiresAt: until, "shortenedBy": auth.GetUser(r.Context()).ID,
+	})
+	writeJSON(w, shortenTokenResponse{ExpiresAt: &until, Changed: true})
+}
