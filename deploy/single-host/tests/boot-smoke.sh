@@ -344,11 +344,12 @@ code=$(c -o /dev/null -w '%{http_code}' -X PUT -H "Authorization: Bearer $T" -H 
 [ "$code" = 409 ] && ok "a single host refuses an allow-list change" || ko "allow-list PUT answered $code"
 
 echo "== blocked addresses"
+# The guard follows the edge datapath (DB_EDGE_DATAPATH=cilium); a single host has none, so it is not offered.
 BANS=https://studio.localhost:$PORT/api/projects/$PID/db-endpoint/bans/
-mode=$(c -H "Authorization: Bearer $T" "$BANS" | python3 -c 'import json,sys;print(json.load(sys.stdin).get("mode",""))' 2>/dev/null)
-[ "$mode" = host-only ] && ok "blocked addresses say host-only" || ko "blocked addresses mode: $mode"
+code=$(c -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $T" "$BANS")
+[ "$code" = 404 ] && ok "blocked addresses are not offered on a single host" || ko "blocked addresses list answered $code"
 code=$(c -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer $T" -H 'Content-Type: application/json' "$BANS" -d '{"cidr":"198.51.100.7","hours":2}')
-[ "$code" = 409 ] && ok "a single host refuses a block" || ko "block POST answered $code"
+[ "$code" = 404 ] && ok "a single host has no block to make" || ko "block POST answered $code"
 
 echo "== tier limits"
 mem=$($DOCKER inspect "$TC" --format '{{.HostConfig.Memory}} {{.HostConfig.NanoCpus}}' 2>/dev/null)

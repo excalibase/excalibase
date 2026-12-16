@@ -168,7 +168,7 @@ func TestPreDeploy_ABootingReplicaLeavesTheLiveRunOfAnotherReplica(t *testing.T)
 	if got := deploys.getByID(deploy.ID).Status; got != apphost.DeployStatusPending {
 		t.Errorf("a live run of another replica was settled at boot: %s", got)
 	}
-	if callIndex(kube.Calls, "ApplyAppWorkload:") >= 0 {
+	if callIndex(kube.CallLog(), "ApplyAppWorkload:") >= 0 {
 		t.Error("nothing is switched")
 	}
 }
