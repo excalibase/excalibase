@@ -21,7 +21,7 @@ function renderShell() {
     if (url === '/orgs') return Promise.resolve({ data: [{ id: 'org-1', name: 'Acme', slug: 'a', tier: 'FREE', ownerId: 'u1', role: 'owner' }] }) as never;
     if (url === '/provision') return Promise.resolve({ data: [PROJECT] }) as never;
     if (url === '/projects') return Promise.resolve({ data: [] }) as never;
-    if (url === '/config') return Promise.resolve({ data: { deploymentMode: 'cloud', appHosting: true, features: { studio_v2: true } } }) as never;
+    if (url === '/config') return Promise.resolve({ data: { deploymentMode: 'cloud', appHosting: true, features: {} } }) as never;
     return Promise.resolve({ data: PROJECT }) as never;
   });
   render(
@@ -47,7 +47,7 @@ function setPhone(phone: boolean) {
   });
 }
 
-describe('project navigation names (studio_v2)', () => {
+describe('project navigation names', () => {
   beforeEach(() => vi.clearAllMocks());
 
   test('the phone drawer says Database, Apps and Secrets, not Databases, Containers and Vault', async () => {

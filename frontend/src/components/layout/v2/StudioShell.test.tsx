@@ -51,7 +51,7 @@ function renderShell(role = 'user', { orgs = ORGS, credits, features = {}, path 
       answer = orgsFail ? Promise.reject(new Error('orgs down')) : Promise.resolve({ data: orgs });
     } else if (url === '/provision') answer = Promise.resolve({ data: PROJECTS });
     else if (url === '/orgs/org-1/credits/') answer = credits ? Promise.resolve({ data: credits }) : Promise.reject(new Error('credits down'));
-    else answer = Promise.resolve({ data: { deploymentMode: selfHosted ? 'selfhosted' : 'cloud', adminHost, supportEmail: noSupport ? undefined : 'help@example.test', features: { studio_v2: true, ...features } } });
+    else answer = Promise.resolve({ data: { deploymentMode: selfHosted ? 'selfhosted' : 'cloud', adminHost, supportEmail: noSupport ? undefined : 'help@example.test', features: { ...features } } });
     answers.push(answer);
     return answer as never;
   });
@@ -254,7 +254,7 @@ describe('StudioShell', () => {
       if (url === '/orgs') return Promise.resolve({ data: created ? [org] : [] }) as never;
       if (url === '/provision') return Promise.resolve({ data: [] }) as never;
       if (url === '/projects') return Promise.resolve({ data: [] }) as never;
-      return Promise.resolve({ data: { deploymentMode: 'cloud', features: { studio_v2: true } } }) as never;
+      return Promise.resolve({ data: { deploymentMode: 'cloud', features: {} } }) as never;
     });
     vi.mocked(api.post).mockImplementation(() => { created = true; return Promise.resolve({ data: org }) as never; });
     function Detail() { return <Link to="/">home</Link>; }

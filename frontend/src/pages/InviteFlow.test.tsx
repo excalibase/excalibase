@@ -200,7 +200,7 @@ describe('sign-in and registration errors', () => {
 
   test('the register link on sign-in keeps the invite', () => {
     renderAt('/login?invite=tok');
-    expect(screen.getByRole('link', { name: /register/i })).toHaveAttribute('href', '/register?invite=tok');
+    expect(screen.getByRole('link', { name: /create an account/i })).toHaveAttribute('href', '/register?invite=tok');
   });
 });
 

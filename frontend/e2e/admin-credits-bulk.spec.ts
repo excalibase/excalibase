@@ -17,7 +17,7 @@ const TOTALS = {
 
 async function stubAdmin(page: Page) {
   await loginAs(page, ADMIN);
-  await page.route('**/api/config', (route) => route.fulfill(json({ deploymentMode: 'cloud', features: { studio_v2: true, adminanalytics: true, credits: true } })));
+  await page.route('**/api/config', (route) => route.fulfill(json({ deploymentMode: 'cloud', features: { adminanalytics: true, credits: true } })));
   await page.route('**/api/auth/me', (route) => route.fulfill(json(ADMIN)));
   await page.route('**/api/admin/analytics/**', (route) => route.fulfill(json({ orgsWithCredit: 0, orgsAtZero: 0, orgsWithPausedServices: 0, servicesPaused: 0, signups: 0, refusedStillActive: 0 })));
   await page.route('**/api/admin/console/orgs**', (route) => route.fulfill(json({ items: [], total: 0 })));

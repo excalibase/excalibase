@@ -22,7 +22,7 @@ function sectionOf(asked: string | null, tab: string): AccessSection {
   return tab === 'access' ? 'policies' : 'users';
 }
 
-// An organization under studio_v2. The console's links open it by ?tab=: members is Access (IAM), settings is
+// An organization. The console's links open it by ?tab=: members is Access (IAM), settings is
 // Organization settings, and an old ?tab=access link still lands on the policies. Anything else is its projects.
 export function OrgV2Page() {
   const { orgId = '' } = useParams<{ orgId: string }>();

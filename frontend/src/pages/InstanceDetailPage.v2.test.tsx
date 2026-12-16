@@ -1,5 +1,5 @@
 import { describe, test, expect, vi, beforeEach } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
@@ -14,9 +14,9 @@ const RUNNING = {
   createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z',
 };
 
-function renderOverview(instance: Record<string, unknown>, studioV2 = true) {
+function renderOverview(instance: Record<string, unknown>) {
   vi.mocked(api.get).mockImplementation((async (url: string) => {
-    if (url === '/config') return { data: { deploymentMode: 'cloud', features: { studio_v2: studioV2 } } };
+    if (url === '/config') return { data: { deploymentMode: 'cloud', features: {} } };
     if (url === `/provision/${RUNNING.projectId}`) return { data: instance };
     return { data: [] };
   }) as never);
@@ -29,7 +29,7 @@ function renderOverview(instance: Record<string, unknown>, studioV2 = true) {
   );
 }
 
-describe('database overview (studio_v2)', () => {
+describe('database overview', () => {
   beforeEach(() => vi.clearAllMocks());
 
   test('has no Delete project button: deleting lives in Settings only', async () => {
@@ -78,16 +78,5 @@ describe('database overview (studio_v2)', () => {
   test('a failed project shows the pipeline without a click', async () => {
     renderOverview({ ...RUNNING, status: 'FAILED', currentStage: 'FAILED', failureReason: 'boom' });
     expect(await screen.findByText('Validating')).toBeInTheDocument();
-  });
-});
-
-describe('database overview with studio_v2 off', () => {
-  beforeEach(() => vi.clearAllMocks());
-
-  test('keeps the Delete project button and the id heading', async () => {
-    renderOverview(RUNNING, false);
-    expect(await screen.findByTestId('deprovision-btn')).toBeInTheDocument();
-    const page = screen.getByTestId('deprovision-btn').closest('div[class*="max-w-6xl"]') as HTMLElement;
-    expect(within(page).getByRole('heading', { name: 'proj-6swscfi6vm' })).toBeInTheDocument();
   });
 });

@@ -58,7 +58,7 @@ describe('SettingsPage — deletion protection', () => {
 
   test('an unprotected project can be deleted and protection turned back on', async () => {
     renderSettings(false);
-    expect(await screen.findByTestId('delete-project-btn')).toBeEnabled();
+    await waitFor(async () => expect(await screen.findByTestId('delete-project-btn')).toBeEnabled());
 
     await userEvent.click(screen.getByTestId('deletion-protection-btn'));
     await waitFor(() =>

@@ -6,8 +6,7 @@ import { ResendVerification } from '../components/auth/ResendVerification';
 import { ProviderButtons, ProviderRefusal } from '../components/auth/ProviderSignIn';
 import { SecondStepForm } from '../components/auth/SecondStepForm';
 import { isMfaChallenge, type MfaChallenge } from '../api/studioMfa';
-import { AuthAlert, AuthButton, AuthHeading, AuthLink, AuthNotice, useAuthInput, useAuthLabel } from '../components/auth/v2/AuthParts';
-import { useAuthV2 } from '../components/auth/v2/AuthLook';
+import { AuthAlert, AuthButton, AuthHeading, AuthLink, AuthNotice, AUTH_INPUT, AUTH_LABEL } from '../components/auth/v2/AuthParts';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { confirmTokenHeld, EMAIL_CHANGE_CONFIRM_PATH, forgetHeldConfirmToken } from '../api/account';
 
@@ -18,9 +17,6 @@ interface LoginResponse {
 export function LoginPage() {
   useDocumentTitle('Login');
   const navigate = useNavigate();
-  const v2 = useAuthV2();
-  const input = useAuthInput();
-  const label = useAuthLabel();
   const setAuth = useAuthStore((s) => s.setAuth);
   const [searchParams] = useSearchParams();
   const inviteToken = searchParams.get('invite') ?? '';
@@ -95,8 +91,8 @@ export function LoginPage() {
   const providers = <ProviderButtons invite={inviteToken || undefined} />;
   const registerPath = inviteToken ? `/register?invite=${encodeURIComponent(inviteToken)}` : '/register';
   return (
-    <div className={v2 ? 'flex flex-col gap-4' : undefined}>
-      <AuthHeading title="Sign in" subtitle={v2 ? 'Welcome back. Pick up where you left off.' : 'Enter your credentials to continue'} />
+    <div className="flex flex-col gap-4">
+      <AuthHeading title="Sign in" subtitle="Welcome back. Pick up where you left off." />
 
       <ProviderRefusal reason={oauthError} />
 
@@ -106,9 +102,9 @@ export function LoginPage() {
         </output>
       )}
 
-      {v2 && providers}
+      {providers}
 
-      <form onSubmit={handleSubmit} className={v2 ? 'flex flex-col gap-3.5' : 'space-y-5'}>
+      <form onSubmit={handleSubmit} className="flex flex-col gap-3.5">
         {unverified && (
           <AuthNotice testId="email-not-verified">
             <p>Confirm your email address before signing in. Use the link we sent you, or ask for a new one.</p>
@@ -118,36 +114,29 @@ export function LoginPage() {
 
         {error && <AuthAlert>{error}</AuthAlert>}
 
-        <div className={v2 ? 'flex flex-col gap-4' : 'space-y-4'}>
-          <div className={v2 ? 'flex flex-col gap-1.5' : undefined}>
-            <label htmlFor="username" className={label}>Username or e-mail</label>
+        <div className="flex flex-col gap-4">
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="username" className={AUTH_LABEL}>Username or e-mail</label>
             <input id="username" type="text" autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)}
-              className={input} placeholder="you@company.com" disabled={loading} />
+              className={AUTH_INPUT} placeholder="you@company.com" disabled={loading} />
           </div>
 
-          <div className={v2 ? 'flex flex-col gap-1.5' : undefined}>
-            <div className={v2 ? 'flex items-baseline justify-between' : undefined}>
-              <label htmlFor="password" className={label}>Password</label>
-              {v2 && <Link to="/forgot-password" className="text-[13px] text-purple-400 hover:text-purple-300">Forgot password?</Link>}
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-baseline justify-between">
+              <label htmlFor="password" className={AUTH_LABEL}>Password</label>
+              <Link to="/forgot-password" className="text-[13px] text-purple-400 hover:text-purple-300">Forgot password?</Link>
             </div>
             <input id="password" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)}
-              className={input} placeholder="Enter password" disabled={loading} />
-            {!v2 && (
-              <div className="mt-1.5 text-right">
-                <Link to="/forgot-password" className="text-sm text-purple-400 hover:text-purple-300 transition-colors">Forgot password?</Link>
-              </div>
-            )}
+              className={AUTH_INPUT} placeholder="Enter password" disabled={loading} />
           </div>
         </div>
 
         <AuthButton type="submit" disabled={loading} busy={loading} label="Sign in" busyLabel="Signing in..." />
       </form>
 
-      {!v2 && providers}
-
-      <p className={v2 ? 'm-0 text-center text-text-tertiary' : 'text-center text-sm text-text-secondary'}>
-        {v2 ? 'New here? ' : "Don't have an account? "}
-        <AuthLink to={registerPath}>{v2 ? 'Create an account' : 'Register'}</AuthLink>
+      <p className="m-0 text-center text-text-tertiary">
+        New here?{' '}
+        <AuthLink to={registerPath}>Create an account</AuthLink>
       </p>
     </div>
   );

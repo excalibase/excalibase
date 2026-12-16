@@ -21,7 +21,7 @@ interface Props {
   readonly onCreated: (ref: ServiceRef | null) => void;
 }
 
-// Add a service (studio_v2): a database or a bucket in one step, an app in two, a site or a function on its own page.
+// Add a service: a database or a bucket in one step, an app in two, a site or a function on its own page.
 export function AddServiceDialog({ projectId, services, kind, step, onChange, onClose, onCreated }: Props) {
   const [name, setName] = useState('');
   const [locked, setLocked] = useState(false);

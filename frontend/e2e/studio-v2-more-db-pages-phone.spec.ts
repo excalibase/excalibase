@@ -29,7 +29,7 @@ async function open(page: Page, path: string, size: { width: number; height: num
   await loginAs(page);
   await mockProject(page);
   await mockSchemaEndpoints(page);
-  await page.route('**/api/config', (route) => route.fulfill({ json: { deploymentMode: 'cloud', features: { studio_v2: true } } }));
+  await page.route('**/api/config', (route) => route.fulfill({ json: { deploymentMode: 'cloud', features: {} } }));
   await page.route('**/api/projects/*/functions', (route) => route.fulfill({ json: [EDGE_FUNCTION] }));
   await page.route('**/api/projects/*/realtime/tables', (route) => route.fulfill({ json: REALTIME_TABLES }));
   await page.goto(path);

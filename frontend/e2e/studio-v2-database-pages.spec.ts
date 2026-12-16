@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { loginAs, FORCED_V2, mockOrgAccess } from './helpers';
+import { loginAs, mockOrgAccess } from './helpers';
 
 // EXC-762 PR 8: the database pages with no tab of their own (extensions, roles, RLS, triggers, types, documents, Mongo users,
 // indexes, functions, advisors, migrations, snapshots) live in the database panel's More tab.
@@ -23,7 +23,7 @@ async function mockWorld(page: Page, project: Record<string, unknown> = PROJECT)
   await page.route(/^https?:\/\/[^/]+\/api\//, (route) => route.fulfill(json({ error: 'not mocked' }, 404)));
   await loginAs(page);
   const at = (pattern: string, body: unknown) => page.route(pattern, (route) => route.fulfill(json(body)));
-  await at('**/api/config', { deploymentMode: 'cloud', appHosting: true, sites: true, apiUrl: 'https://api.example.test', features: { studio_v2: true } });
+  await at('**/api/config', { deploymentMode: 'cloud', appHosting: true, sites: true, apiUrl: 'https://api.example.test', features: {} });
   await at('**/api/auth/me', { id: '1', username: 'admin', email: 'admin@test.com', role: 'admin' });
   await at('**/api/notices/active', { notice: null });
   await at('**/api/orgs', [{ id: 'org-1', name: 'Acme', slug: 'acme', tier: 'FREE', ownerId: '1', role: 'owner' }]);
@@ -62,7 +62,6 @@ const VIEWS: [string, string, string][] = [
 const panelAt = (view: string) => `/project/p1?service=database&tab=more&view=${view}`;
 
 test.describe('database pages in the panel', () => {
-  test.beforeEach(() => { test.skip(!FORCED_V2, 'needs STUDIO_FORCE_V2=1'); });
 
   for (const [view, title, testId] of VIEWS) {
     test(`${view}: opens in the More tab, shell and rail intact, no failed request`, async ({ page }) => {

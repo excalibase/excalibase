@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { useFeatureEnabled, useStudioV2 } from '../../../hooks/useDeploymentMode';
+import { useFeatureEnabled } from '../../../hooks/useDeploymentMode';
 import { useAbuseAnalytics, useCreditAnalytics, useUserAnalytics } from '../../../hooks/useAdminAnalytics';
 import { NetworkTab } from '../network/NetworkTab';
 import { NeedsAttention } from '../NeedsAttention';
@@ -57,8 +57,8 @@ function countBadge(count: number | undefined, alarming: boolean): AdminTab['bad
 // lists (people's addresses), so an operator sees projects and the platform
 // cards. The analytics tabs sit between the lists and the platform cards and
 // exist only for a platform admin. The
-// audit log tab is part of Studio v2 and shows only with that flag.
-export function adminTabs(canMutate: boolean, badges: AnalyticsBadges = {}, auditLog = false, credits = false): AdminTab[] {
+// audit log tab shows for a platform admin.
+export function adminTabs(canMutate: boolean, badges: AnalyticsBadges = {}, credits = false): AdminTab[] {
   const analyticsTabs: AdminTab[] = canMutate
     ? [
       { id: ANALYTICS_TABS.users, label: 'Sign-ups', startsGroup: true, badge: countBadge(badges.signups, false) },
@@ -74,7 +74,7 @@ export function adminTabs(canMutate: boolean, badges: AnalyticsBadges = {}, audi
     { id: CAPACITY_TAB, label: 'Capacity' },
     { id: TIERS_TAB, label: 'Tiers' },
     ...(canMutate ? [{ id: SIGN_IN_TAB, label: 'Sign-in providers' }] : []),
-    ...(canMutate && auditLog ? [{ id: 'audit', label: 'Audit log' }] : []),
+    ...(canMutate ? [{ id: 'audit', label: 'Audit log' }] : []),
     ...(canMutate && credits ? [{ id: CREDITS_TAB, label: 'Credits' }] : []),
     ...analyticsTabs,
     ...(canMutate ? [{ id: NETWORK_TAB, label: 'Network', startsGroup: true }] : []),
@@ -96,10 +96,9 @@ export function AdminConsoleV2({ canMutate, capacity, tiers, signIn }: AdminCons
   const analytics = canMutate;
   const signups = useUserAnalytics(analytics).data?.signups;
   const stillActive = useAbuseAnalytics(analytics).data?.refusedStillActive;
-  const { enabled: studioV2 } = useStudioV2();
   const { enabled: creditsOn } = useFeatureEnabled('credits');
   const orgsAtZero = useCreditAnalytics(analytics && creditsOn).data?.orgsAtZero;
-  const tabs = adminTabs(canMutate, { signups, stillActive, orgsAtZero }, studioV2, creditsOn);
+  const tabs = adminTabs(canMutate, { signups, stillActive, orgsAtZero }, creditsOn);
   const active = initialTab(tabs, params.get('tab'), params.get('project'));
   const select = (id: string) => {
     const next = new URLSearchParams(params);

@@ -8,9 +8,9 @@ import { api } from '../api/client';
 vi.mock('../api/client', () => ({ api: { get: vi.fn(), post: vi.fn() } }));
 vi.mock('../components/endusers/EndUserRoles', () => ({ EndUserRoles: () => null }));
 
-function renderAt(path: string, flag: boolean) {
+function renderAt(path: string) {
   vi.mocked(api.get).mockImplementation(((url: string) => {
-    if (url === '/config') return Promise.resolve({ data: { deploymentMode: 'cloud', features: { studio_v2: flag } } });
+    if (url === '/config') return Promise.resolve({ data: { deploymentMode: 'cloud', features: {} } });
     return Promise.resolve({ data: [] });
   }) as never);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -30,19 +30,10 @@ describe('v2 auth and storage routes', () => {
   beforeEach(() => vi.clearAllMocks());
 
   test.each([
-    ['/project/p1/auth/users', 'Users', 'Auth Users'],
-    ['/project/p1/storage', 'Storage', 'Buckets'],
-  ])('%s: v2 page with the flag on', async (path, heading) => {
-    renderAt(path, true);
+    ['/project/p1/auth/users', 'Users'],
+    ['/project/p1/storage', 'Storage'],
+  ])('%s: the page on the canvas', async (path, heading) => {
+    renderAt(path);
     expect(await screen.findByRole('heading', { level: 1, name: heading })).toBeInTheDocument();
-  });
-
-  test.each([
-    ['/project/p1/auth/users', 'Auth Users'],
-    ['/project/p1/storage', 'Buckets'],
-  ])('%s: v1 page with the flag off', async (path, v1Heading) => {
-    renderAt(path, false);
-    expect(await screen.findByRole('heading', { name: v1Heading })).toBeInTheDocument();
-    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
   });
 });

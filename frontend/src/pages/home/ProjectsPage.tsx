@@ -115,7 +115,7 @@ function failedLists(loaded: LoadedServices | undefined): ('apps' | 'sites')[] {
 
 const renderRowAction = (row: ProjectRow) => <RowAction row={row} />;
 
-// The Projects page of the console layout (studio_v2): the projects of the org in the top bar.
+// The Projects page of the console layout: the projects of the org in the top bar.
 export function ProjectsPage() {
   useDocumentTitle('Projects');
   const { org } = useCurrentOrg();

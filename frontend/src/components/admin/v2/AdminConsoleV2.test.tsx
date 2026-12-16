@@ -18,13 +18,12 @@ vi.mock('./SigningKeyTab', () => ({ SigningKeyTab: () => <div>signing key panel<
 
 describe('which tabs an admin sees', () => {
   test('a platform admin sees every section', () => {
-    expect(adminTabs(true).map((t) => t.id)).toEqual(['attention', 'users', 'orgs', 'projects', 'capacity', 'tiers', 'signin', 'analytics-users', ANALYTICS_TABS.abuse, 'analytics-traffic', 'analytics-storage', 'network', 'notices', 'signing']);
+    expect(adminTabs(true).map((t) => t.id)).toEqual(['attention', 'users', 'orgs', 'projects', 'capacity', 'tiers', 'signin', 'audit', 'analytics-users', ANALYTICS_TABS.abuse, 'analytics-traffic', 'analytics-storage', 'network', 'notices', 'signing']);
   });
 
-  test('the audit log tab is for a platform admin on studio v2 only', () => {
-    expect(adminTabs(true, {}, true).map((t) => t.id)).toEqual(['attention', 'users', 'orgs', 'projects', 'capacity', 'tiers', 'signin', 'audit', 'analytics-users', ANALYTICS_TABS.abuse, 'analytics-traffic', 'analytics-storage', 'network', 'notices', 'signing']);
-    expect(adminTabs(true).map((t) => t.id)).not.toContain('audit');
-    expect(adminTabs(false, {}, true).map((t) => t.id)).toEqual(['projects', 'capacity', 'tiers']);
+  test('the audit log tab is for a platform admin only', () => {
+    expect(adminTabs(true).map((t) => t.id)).toEqual(['attention', 'users', 'orgs', 'projects', 'capacity', 'tiers', 'signin', 'audit', 'analytics-users', ANALYTICS_TABS.abuse, 'analytics-traffic', 'analytics-storage', 'network', 'notices', 'signing']);
+    expect(adminTabs(false).map((t) => t.id)).toEqual(['projects', 'capacity', 'tiers']);
   });
 
   test('an operator sees projects and the platform cards, never the people lists', () => {
@@ -41,23 +40,23 @@ describe('which tabs an admin sees', () => {
   });
 
   test('the analytics tabs sit before the platform cards and only for a platform admin', () => {
-    expect(adminTabs(true).map((t) => t.id)).toEqual(['attention', 'users', 'orgs', 'projects', 'capacity', 'tiers', 'signin', 'analytics-users', ANALYTICS_TABS.abuse, 'analytics-traffic', 'analytics-storage', 'network', 'notices', 'signing']);
+    expect(adminTabs(true).map((t) => t.id)).toEqual(['attention', 'users', 'orgs', 'projects', 'capacity', 'tiers', 'signin', 'audit', 'analytics-users', ANALYTICS_TABS.abuse, 'analytics-traffic', 'analytics-storage', 'network', 'notices', 'signing']);
     expect(adminTabs(false).map((t) => t.id)).toEqual(['projects', 'capacity', 'tiers']);
   });
 
   test('the credit tab follows the storage tab, for a platform admin with credits on', () => {
-    const ids = (credits: boolean, canMutate = true) => adminTabs(canMutate, {}, false, credits).map((t) => t.id);
+    const ids = (credits: boolean, canMutate = true) => adminTabs(canMutate, {}, credits).map((t) => t.id);
     expect(ids(true)).toEqual([
-      'attention', 'users', 'orgs', 'projects', 'capacity', 'tiers', 'signin', 'credits', 'analytics-users', ANALYTICS_TABS.abuse, 'analytics-traffic', 'analytics-storage', 'analytics-credits', 'network', 'notices', 'signing',
+      'attention', 'users', 'orgs', 'projects', 'capacity', 'tiers', 'signin', 'audit', 'credits', 'analytics-users', ANALYTICS_TABS.abuse, 'analytics-traffic', 'analytics-storage', 'analytics-credits', 'network', 'notices', 'signing',
     ]);
     expect(ids(false)).not.toContain('analytics-credits');
     expect(ids(true, false)).toEqual(['projects', 'capacity', 'tiers']);
   });
 
   test('the credit tab shows how many orgs are at $0 beside its name', () => {
-    const tab = adminTabs(true, { orgsAtZero: 17 }, false, true).find((t) => t.id === ANALYTICS_TABS.credits);
+    const tab = adminTabs(true, { orgsAtZero: 17 }, true).find((t) => t.id === ANALYTICS_TABS.credits);
     expect(tab?.badge).toEqual({ text: '17', tone: 'neutral' });
-    expect(adminTabs(true, {}, false, true).find((t) => t.id === ANALYTICS_TABS.credits)?.badge).toBeUndefined();
+    expect(adminTabs(true).find((t) => t.id === ANALYTICS_TABS.credits)?.badge).toBeUndefined();
   });
 
   test('the badges carry the counts once they are known and say what is missing before', () => {
@@ -101,19 +100,11 @@ function renderConsole(canMutate: boolean, path = '/admin', features: Record<str
 describe('AdminConsoleV2', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  test('with studio v2 off the audit log tab is not offered and its address is ignored', async () => {
-    renderConsole(true, '/admin?tab=audit', { studio_v2: false });
-    await waitFor(() => expect(vi.mocked(api.get)).toHaveBeenCalledWith('/config'));
-    expect(screen.getByText('attention')).toBeInTheDocument();
-    expect(screen.queryByRole('tab', { name: 'Audit log' })).toBeNull();
-    expect(screen.queryByText('audit log list')).toBeNull();
-  });
-
-  test('the notice panel is a tab for a platform admin, with the flag off too, and absent for an operator', async () => {
-    const { unmount } = renderConsole(true, '/admin?tab=notices', { studio_v2: false });
+  test('the notice panel is a tab for a platform admin and absent for an operator', async () => {
+    const { unmount } = renderConsole(true, '/admin?tab=notices');
     expect(await screen.findByText('notice panel')).toBeInTheDocument();
     unmount();
-    renderConsole(false, '/admin?tab=notices', { studio_v2: false });
+    renderConsole(false, '/admin?tab=notices');
     expect(await screen.findByText('projects list')).toBeInTheDocument();
     expect(screen.queryByText('notice panel')).toBeNull();
   });
@@ -128,11 +119,11 @@ describe('AdminConsoleV2', () => {
   });
 
   test('the audit log is a tab for a platform admin and absent for an operator', async () => {
-    const { unmount } = renderConsole(true, '/admin?tab=audit', { studio_v2: true });
+    const { unmount } = renderConsole(true, '/admin?tab=audit');
     expect(await screen.findByText('audit log list')).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: 'Audit log' })).toHaveAttribute('aria-selected', 'true');
     unmount();
-    renderConsole(false, '/admin?tab=audit', { studio_v2: true });
+    renderConsole(false, '/admin?tab=audit');
     await screen.findByText('projects list');
     expect(screen.queryByRole('tab', { name: 'Audit log' })).toBeNull();
     expect(screen.queryByText('audit log list')).toBeNull();
@@ -164,7 +155,7 @@ describe('AdminConsoleV2', () => {
   });
 
   test('arrow keys walk through the analytics tabs and the chips row follows them', async () => {
-    renderConsole(true, '/admin?tab=audit', { studio_v2: true });
+    renderConsole(true, '/admin?tab=audit', {});
     await screen.findByRole('tab', { name: /Sign-ups/ });
     expect(screen.queryByRole('group', { name: 'Needs attention' })).toBeNull();
     (await screen.findByRole('tab', { name: 'Audit log' })).focus();
@@ -189,7 +180,7 @@ describe('AdminConsoleV2', () => {
   });
 
   test('the Credits tab, where credit is granted, is for a platform admin with credits on', async () => {
-    const ids = (canMutate: boolean, credits: boolean) => adminTabs(canMutate, {}, false, credits).map((t) => t.id);
+    const ids = (canMutate: boolean, credits: boolean) => adminTabs(canMutate, {}, credits).map((t) => t.id);
     expect(ids(true, true)).toContain('credits');
     expect(ids(true, false)).not.toContain('credits');
     expect(ids(false, true)).not.toContain('credits');

@@ -6,7 +6,6 @@ import type { ReactElement } from 'react';
 import { CancelDeletionPage, ConfirmDeletionPage, DeletionScheduledPage } from './AccountDeletionPages';
 import { EmailChangeConfirmPage } from './EmailChangeConfirmPage';
 import { EmailChangeRevertPage } from './EmailChangeRevertPage';
-import { AuthLookProvider } from '../components/auth/v2/AuthLook';
 import { useAuthStore } from '../stores/auth-store';
 
 vi.mock('../api/client', () => ({ api: { get: vi.fn(), post: vi.fn() } }));
@@ -15,11 +14,9 @@ vi.mock('../api/client', () => ({ api: { get: vi.fn(), post: vi.fn() } }));
 function inCard(path: string, page: ReactElement) {
   return render(
     <QueryClientProvider client={new QueryClient()}>
-      <AuthLookProvider value>
         <MemoryRouter initialEntries={[path]}>
           <Routes><Route path="/x" element={page} /></Routes>
         </MemoryRouter>
-      </AuthLookProvider>
     </QueryClientProvider>,
   );
 }

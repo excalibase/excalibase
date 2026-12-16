@@ -1,14 +1,14 @@
 import { test, expect, type Page } from '@playwright/test';
 import { loginAs } from './helpers';
 
-// EXC-852: the console layout (studio_v2 on) has no dead ends.
+// EXC-852: the console layout  has no dead ends.
 
 const ADMIN = { id: '1', username: 'admin', email: 'admin@test.com', role: 'platform_admin' };
 const ORG = { id: 'org-1', name: 'Acme', slug: 'acme', tier: 'FREE', ownerId: '1', role: 'owner' };
 
 async function mockConsole(page: Page, orgs: unknown[], features: Record<string, boolean> = {}) {
   await page.route('**/api/config', (route) =>
-    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ deploymentMode: 'cloud', sites: false, features: { studio_v2: true, ...features } }) }));
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ deploymentMode: 'cloud', sites: false, features: { ...features } }) }));
   await page.route(/\/api\/orgs(\?.*)?$/, (route) =>
     route.request().method() === 'GET'
       ? route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(orgs) })

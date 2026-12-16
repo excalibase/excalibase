@@ -36,7 +36,7 @@ interface World {
 function stub(world: World) {
   vi.mocked(api.get).mockImplementation(async (url: string) => {
     const data = (body: unknown) => Promise.resolve({ data: body });
-    if (url === '/config') return data({ deploymentMode: 'cloud', appHosting: true, sites: true, features: { studio_v2: true }, ...world.config });
+    if (url === '/config') return data({ deploymentMode: 'cloud', appHosting: true, sites: true, features: {}, ...world.config });
     if (url === '/provision/p1') return world.projectError ? Promise.reject(new Error('boom')) : data(world.project ?? project());
     if (url === '/orgs') return data([{ id: 'org-1', name: 'Acme', role: 'owner' }]);
     if (url === '/tiers') return data([{ tier: 'FREE', cpu: '1', memory: '2Gi' }]);
@@ -242,7 +242,7 @@ describe('ProjectServicesPage', () => {
   // route it does not mount (404) or refuses (503) cannot show up as "some services could not be loaded".
   test('an install that hosts no apps and runs no functions asks for neither and shows no error', async () => {
     vi.mocked(api.get).mockImplementation(async (url: string) => {
-      if (url === '/config') return { data: { deploymentMode: 'selfhosted', appHosting: false, functions: false, sites: false, features: { studio_v2: true } } };
+      if (url === '/config') return { data: { deploymentMode: 'selfhosted', appHosting: false, functions: false, sites: false, features: {} } };
       if (url === '/provision/p1') return { data: project() };
       if (url === '/orgs') return { data: [{ id: 'org-1', name: 'Acme', role: 'owner' }] };
       if (url === '/tiers') return { data: [{ tier: 'FREE', cpu: '1', memory: '2Gi' }] };
@@ -305,27 +305,27 @@ describe('ProjectServicesPage', () => {
   });
 
   test('the database settings tab shows the maintenance card where updates run (EXC-902)', async () => {
-    stub({ config: { features: { studio_v2: true, maintenanceupdates: true } } });
+    stub({ config: { features: { maintenanceupdates: true } } });
     renderAt('/project/p1?service=database&tab=settings');
     expect(await screen.findByTestId('maintenance-card')).toBeInTheDocument();
   });
 
   test('no maintenance card on an install without the updates', async () => {
-    stub({ config: { features: { studio_v2: true, maintenanceupdates: false } } });
+    stub({ config: { features: { maintenanceupdates: false } } });
     renderAt('/project/p1?service=database&tab=settings');
     expect(await screen.findByTestId('minor-upgrade-card')).toBeInTheDocument();
     expect(screen.queryByTestId('maintenance-card')).not.toBeInTheDocument();
   });
 
   test('no maintenance card for a MySQL database', async () => {
-    stub({ project: project({ databaseType: 'MYSQL' }), config: { features: { studio_v2: true, maintenanceupdates: true } } });
+    stub({ project: project({ databaseType: 'MYSQL' }), config: { features: { maintenanceupdates: true } } });
     renderAt('/project/p1?service=database&tab=settings');
     expect(await screen.findByTestId('minor-upgrade-card')).toBeInTheDocument();
     expect(screen.queryByTestId('maintenance-card')).not.toBeInTheDocument();
   });
 
   test('no maintenance card for a DocumentDB database', async () => {
-    stub({ project: project({ documentDb: true }), config: { features: { studio_v2: true, maintenanceupdates: true } } });
+    stub({ project: project({ documentDb: true }), config: { features: { maintenanceupdates: true } } });
     renderAt('/project/p1?service=database&tab=settings');
     expect(await screen.findByTestId('minor-upgrade-card')).toBeInTheDocument();
     expect(screen.queryByTestId('maintenance-card')).not.toBeInTheDocument();

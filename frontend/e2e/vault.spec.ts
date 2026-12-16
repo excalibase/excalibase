@@ -133,14 +133,6 @@ test.describe('Vault Page', () => {
     await expect(page.getByTestId('vault-setup-unseal')).toBeVisible();
   });
 
-  test('vault appears in sidebar navigation', async ({ page }) => {
-    await page.goto('/project/test-project/vault');
-    // Vault icon should be highlighted in the sidebar (active state)
-    await expect(page.getByTestId('vault-page')).toBeVisible();
-    // Breadcrumb shows "Vault"
-    await expect(page.getByText('Vault', { exact: true })).toBeVisible();
-  });
-
   test('password field is masked in revealed view', async ({ page }) => {
     await page.goto('/project/test-project/vault');
     const revealBtn = page.locator('[data-testid^="vault-reveal-"]').first();

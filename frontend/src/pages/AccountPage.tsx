@@ -7,7 +7,7 @@ import { PageHeader } from '../components/ui/v2/PageParts';
 import { Section } from './usage/UsageParts';
 import { AccountSections } from './account/AccountSections';
 
-// The person's own account (studio_v2): who they are, then everything of their sign-in. The old Account security
+// The person's own account: who they are, then everything of their sign-in. The old Account security
 // page is the same body, so a link to either lands on these sections. The password and the address change here
 // after the password is typed again (EXC-988); the emailed reset link stays for a forgotten password.
 export function AccountPage() {

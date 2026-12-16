@@ -32,7 +32,7 @@ async function stub(page: Page, state = { suspended: false }) {
   const asked: Record<string, string | null>[] = [];
   const posted: { url: string; body: unknown }[] = [];
   await loginAs(page, ADMIN);
-  await page.route('**/api/config', (route) => route.fulfill(json({ deploymentMode: 'cloud', features: { studio_v2: true } })));
+  await page.route('**/api/config', (route) => route.fulfill(json({ deploymentMode: 'cloud', features: {} })));
   await page.route('**/api/orgs', (route) => route.fulfill(json([])));
   await page.route('**/api/provision', (route) => route.fulfill(json([])));
   await page.route('**/api/admin/console/overview', (route) => route.fulfill(json({ newlySuspended: [], signups24h: 0, signupDomains: [], failedProjects: [], topCpu: [], topMemory: [], topEgress: [] })));

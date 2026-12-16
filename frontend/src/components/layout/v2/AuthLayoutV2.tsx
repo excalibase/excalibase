@@ -1,7 +1,6 @@
 import { Outlet } from 'react-router-dom';
 import { Sun, Moon } from 'lucide-react';
 import { useDarkMode } from '../../../hooks/useDarkMode';
-import { AuthLookProvider } from '../../auth/v2/AuthLook';
 
 // The auth pages of the console layout: the wordmark, then one card (sign in, sign up, reset, verify).
 export function AuthLayoutV2() {
@@ -17,7 +16,7 @@ export function AuthLayoutV2() {
         Excalibase
       </div>
       <main className="flex w-full max-w-[400px] flex-col gap-4 rounded-[14px] border border-border-primary bg-surface-card p-7 text-sm">
-        <AuthLookProvider value><Outlet /></AuthLookProvider>
+        <Outlet />
       </main>
     </div>
   );

@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { loginAs } from './helpers';
 
-// EXC-762 PR 6: New project, sign-in and sign-up, and the admin console on the canvas (studio_v2).
+// EXC-762 PR 6: New project, sign-in and sign-up, and the admin console on the canvas.
 // Every test fails on a 4xx/5xx answer or a console error.
 
 const SHOTS = process.env.SHOTS_DIR;
@@ -34,7 +34,7 @@ async function session(page: Page, user: object) {
 
 async function config(page: Page, extra: object = {}) {
   await page.route('**/api/config', (route) => route.fulfill(json({
-    deploymentMode: 'cloud', appHosting: true, sites: true, mysql: true, features: { studio_v2: true }, ...extra,
+    deploymentMode: 'cloud', appHosting: true, sites: true, mysql: true, features: {}, ...extra,
   })));
 }
 

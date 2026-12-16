@@ -22,7 +22,7 @@ const DETAIL = {
 
 function mockGets(accountdelete: boolean) {
   vi.mocked(api.get).mockImplementation(async (url: string) => {
-    if (url === '/config') return { data: { deploymentMode: 'cloud', features: { accountdelete, studio_v2: true } } } as never;
+    if (url === '/config') return { data: { deploymentMode: 'cloud', features: { accountdelete } } } as never;
     if (url === '/admin/console/users') return { data: { items: [CUSTOMER, STAFF], total: 2 } } as never;
     if (url === '/admin/accounts/u-1') return { data: DETAIL } as never;
     return { data: [] } as never;

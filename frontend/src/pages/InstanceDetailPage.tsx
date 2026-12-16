@@ -1,20 +1,14 @@
 import { useState } from 'react';
 import { serverErrorMessage } from '../utils/serverError';
-import { useDatabaseDeletion } from '../components/containers/useDatabaseDeletion';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams } from 'react-router-dom';
 import { useInstance, useListBackups, useTriggerBackup, useLogs } from '../hooks/useProvisioning';
 import { useCurrentMetrics } from '../hooks/useMetrics';
-import { useStudioV2 } from '../hooks/useDeploymentMode';
-import { tabBarLayout } from './phoneLayout';
-import { StageTimeline } from '../components/shared/StageTimeline';
 import { StatusBadge } from '../components/shared/StatusBadge';
 import { MetricCard } from '../components/shared/MetricCard';
 import { CredentialsViewer } from '../components/CredentialsViewer';
 import { Button } from '../components/Button';
-import { DELETION_PROTECTED_REASON, isDeletionProtected } from '../utils/deletionProtection';
-import { ArrowLeft, Cpu, Database, HardDrive, Users, Loader2, Trash2, RefreshCw, Archive, FileText } from 'lucide-react';
+import { Cpu, Database, HardDrive, Users, Loader2, RefreshCw, Archive, FileText } from 'lucide-react';
 import { formatBytes } from '../utils/formatBytes';
-import { engineLabel } from '../utils/engine';
 import { describeBackupSchedule } from '../utils/backupSchedule';
 import { useProjectEndpoint } from '../api/projectEndpoint';
 import { NOT_REACHABLE, publicTarget } from '../components/ConnectionParts';
@@ -26,6 +20,14 @@ type Tab = 'overview' | 'credentials' | 'backups' | 'logs';
 
 const NOT_AVAILABLE = 'Not available';
 
+// The tab bar scrolls sideways on a phone, so its rule sits on a wrapper and the scroller overlaps it by 1px (-mb-px),
+// which keeps the active tab's underline on the rule.
+const TAB_BAR = {
+  wrapper: 'border-b border-border-primary',
+  bar: 'flex overflow-x-auto overflow-y-hidden px-4 -mb-px',
+  tab: 'flex-shrink-0',
+};
+
 function usage(value: number | null | undefined, format: (amount: number) => string): string {
   return value == null ? NOT_AVAILABLE : format(value);
 }
@@ -36,10 +38,7 @@ function optional(value: number | null | undefined, format: (amount: number) => 
 
 export function InstanceDetailPage() {
   const { projectId } = useParams<{ projectId: string }>();
-  const navigate = useNavigate();
   const [tab, setTab] = useState<Tab>('overview');
-  const { enabled: v2 } = useStudioV2();
-  const tabBar = tabBarLayout(v2);
 
   const { data: instance, isLoading } = useInstance(projectId!);
   const { data: endpoint } = useProjectEndpoint(projectId);
@@ -47,7 +46,6 @@ export function InstanceDetailPage() {
   const { data: backupData, refetch: refetchBackups } = useListBackups(projectId!);
   const backups = Array.isArray(backupData?.backups) ? backupData.backups : [];
   const { data: logs, error: logsError } = useLogs(projectId!, 200, { since: '7d' });
-  const { requestDelete, modal: deleteModal, deprovision } = useDatabaseDeletion(() => navigate('/instances'));
   const triggerBackup = useTriggerBackup();
 
   const external = publicTarget(endpoint);
@@ -62,51 +60,11 @@ export function InstanceDetailPage() {
   }
 
   return (
-    <div className={v2 ? PAGE_CONTAINER_CLASS : 'max-w-6xl mx-auto space-y-6'}>
-      {deleteModal}
-      {v2 && <DatabaseOverviewHeader instance={instance} />}
-      {!v2 && <div className="flex items-start justify-between">
-        <div className="flex items-center gap-3">
-          <button
-            onClick={() => navigate('/instances')}
-            className="p-2 rounded-lg text-text-secondary hover:text-text-primary hover:bg-surface-hover transition-colors"
-          >
-            <ArrowLeft className="w-5 h-5" />
-          </button>
-          <div>
-            <div className="flex items-center gap-3">
-              <h2 className="text-xl font-bold text-text-primary">{instance.projectId}</h2>
-              <StatusBadge status={instance.status} stage={instance.currentStage} deletionDueAt={instance.deletionDueAt} />
-            </div>
-            <p className="text-sm text-text-tertiary mt-0.5">
-              {engineLabel(instance)} · {instance.tier}
-            </p>
-          </div>
-        </div>
-        <div className="flex flex-col items-end gap-1">
-          <Button
-            variant="danger"
-            size="sm"
-            onClick={() => void requestDelete(projectId!)}
-            disabled={deprovision.isPending || isDeletionProtected(instance)}
-            data-testid="deprovision-btn"
-          >
-            <Trash2 className="w-4 h-4 mr-1.5" />
-            Delete project
-          </Button>
-          {isDeletionProtected(instance) && (
-            <p className="text-xs text-text-tertiary max-w-xs text-right">{DELETION_PROTECTED_REASON}</p>
-          )}
-        </div>
-      </div>}
+    <div className={PAGE_CONTAINER_CLASS}>
+      <DatabaseOverviewHeader instance={instance} />
 
       {/* Stage timeline */}
-      {v2 ? <ProvisioningSection instance={instance} /> : (
-        <div className="bg-surface-card border border-border-primary rounded-xl p-6">
-          <h3 className="text-sm font-semibold text-text-primary mb-5">Provisioning Pipeline</h3>
-          <StageTimeline currentStage={instance.currentStage} failureReason={instance.failureReason} failureKind={instance.failureKind} />
-        </div>
-      )}
+      <ProvisioningSection instance={instance} />
 
       {/* Live metrics. A figure the platform could not measure says so. */}
       {metrics && (
@@ -120,14 +78,14 @@ export function InstanceDetailPage() {
 
       {/* Tabs */}
       <div className="bg-surface-card border border-border-primary rounded-xl">
-        {/* With studio_v2 the tab bar scrolls sideways on a phone; its rule sits on the wrapper so the active underline is not clipped. */}
-        <div className={tabBar.wrapper}>
-        <div data-testid="instance-tabs" className={tabBar.bar}>
+        {/* The tab bar scrolls sideways on a phone; its rule sits on the wrapper so the active underline is not clipped. */}
+        <div className={TAB_BAR.wrapper}>
+        <div data-testid="instance-tabs" className={TAB_BAR.bar}>
           {(['overview', 'credentials', 'backups', 'logs'] as Tab[]).map((t) => (
             <button
               key={t}
               onClick={() => setTab(t)}
-              className={`${tabBar.tab} px-4 py-3 text-sm font-medium capitalize border-b-2 transition-colors ${
+              className={`${TAB_BAR.tab} px-4 py-3 text-sm font-medium capitalize border-b-2 transition-colors ${
                 tab === t
                   ? 'border-accent-primary text-accent-primary'
                   : 'border-transparent text-text-secondary hover:text-text-primary'

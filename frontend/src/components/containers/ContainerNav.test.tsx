@@ -3,9 +3,7 @@ import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Route, Routes } from 'react-router-dom';
 import { ProjectCrumb } from '../layout/v2/ProjectBar';
-import { ProjectHeader } from '../layout/ProjectHeader';
 import { ProjectsPage } from '../../pages/home/ProjectsPage';
-import { InstancesPage } from '../../pages/InstancesPage';
 import { api } from '../../api/client';
 import { mountWith, project } from '../../test/homeFixtures';
 
@@ -29,21 +27,14 @@ function onDatabasePage(ui: React.ReactElement, features: Record<string, boolean
 beforeEach(() => vi.clearAllMocks());
 
 describe('project list', () => {
-  test('flag on, the studio_v2 list links each container to its page', async () => {
+  test('flag on, the list links each container to its page', async () => {
     mountWith({ projects: PROJECTS, containers: [SHOP], features: ON }, <ProjectsPage />);
     const links = await screen.findByTestId('container-links');
     expect(within(links).getByRole('link', { name: 'shop' })).toHaveAttribute('href', '/projects/prj-1');
   });
-
-  test('flag on, the legacy list links each container to its page', async () => {
-    mountWith({ projects: PROJECTS, containers: [SHOP], features: { ...ON, studio_v2: false } }, <InstancesPage />);
-    const links = await screen.findByTestId('container-links');
-    expect(within(links).getByRole('link', { name: 'shop' })).toHaveAttribute('href', '/projects/prj-1');
-  });
-
 });
 
-describe('studio_v2 breadcrumb and switcher', () => {
+describe('breadcrumb and switcher', () => {
   test('a database page links back to its container', async () => {
     onDatabasePage(<ProjectCrumb />, ON);
     expect(await screen.findByRole('link', { name: 'shop' })).toHaveAttribute('href', '/projects/prj-1');
@@ -64,20 +55,4 @@ describe('studio_v2 breadcrumb and switcher', () => {
     const entry = await screen.findByRole('option', { name: 'Project container: shop' });
     expect(entry).toBeInTheDocument();
   });
-
-});
-
-describe('legacy breadcrumb and switcher', () => {
-  test('a database page links back to its container', async () => {
-    onDatabasePage(<ProjectHeader />, { ...ON, studio_v2: false });
-    expect(await screen.findByRole('link', { name: 'shop' })).toHaveAttribute('href', '/projects/prj-1');
-  });
-
-  test('the switcher lists the containers', async () => {
-    onDatabasePage(<ProjectHeader />, { ...ON, studio_v2: false });
-    await screen.findByRole('link', { name: 'shop' });
-    await userEvent.click(screen.getByTestId('project-switcher'));
-    expect(await screen.findByRole('button', { name: /Project container: shop/ })).toBeInTheDocument();
-  });
-
 });

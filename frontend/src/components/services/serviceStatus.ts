@@ -30,8 +30,3 @@ export function databaseServiceStatus(
   if (project.currentStage === 'FAILED') return DATABASE_STATUS.FAILED;
   return DATABASE_STATUS[project.status] ?? { label: project.status, tone: 'neutral' };
 }
-
-export function containersSummary(apps: ReadonlyArray<{ id: string }>): string {
-  if (apps.length === 0) return 'No containers yet';
-  return apps.length === 1 ? '1 container' : `${apps.length} containers`;
-}

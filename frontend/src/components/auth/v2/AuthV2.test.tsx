@@ -3,7 +3,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { AuthLayoutSwitch } from '../../layout/v2/LayoutSwitch';
+import { AuthLayoutV2 } from '../../layout/v2/AuthLayoutV2';
 import { LoginPage } from '../../../pages/LoginPage';
 import { RegisterPage } from '../../../pages/RegisterPage';
 import { ForgotPasswordPage } from '../../../pages/ForgotPasswordPage';
@@ -14,9 +14,9 @@ vi.mock('../../../api/client', () => ({ api: { get: vi.fn(), post: vi.fn() } }))
 
 const PASSWORD = ['Sign', 'In', '7', '!'].join('');
 
-function serve(opts: { v2: boolean; providers?: string[]; features?: object }) {
+function serve(opts: { providers?: string[]; features?: object } = {}) {
   vi.mocked(api.get).mockImplementation((async (url: string) => {
-    if (url === '/config') return { data: { deploymentMode: 'cloud', features: { studio_v2: opts.v2, ...opts.features } } };
+    if (url === '/config') return { data: { deploymentMode: 'cloud', features: { ...opts.features } } };
     if (url === '/auth/oauth/providers') return { data: { providers: opts.providers ?? [] } };
     throw new Error(`unexpected GET ${url}`);
   }) as never);
@@ -28,7 +28,7 @@ function renderAt(path: string) {
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[path]}>
         <Routes>
-          <Route element={<AuthLayoutSwitch />}>
+          <Route element={<AuthLayoutV2 />}>
             <Route path="/login" element={<LoginPage />} />
             <Route path="/register" element={<RegisterPage />} />
             <Route path="/forgot-password" element={<ForgotPasswordPage />} />
@@ -45,15 +45,9 @@ beforeEach(() => {
   useAuthStore.getState().clearAuth();
 });
 
-describe('auth layout under studio_v2', () => {
-  test('flag off keeps the first layout: the tagline and no wordmark card', async () => {
-    serve({ v2: false });
-    renderAt('/login');
-    expect(await screen.findByText('Databases, APIs and app hosting')).toBeInTheDocument();
-  });
-
-  test('flag on draws the canvas: wordmark, one 400 px card, the page heading as the h1', async () => {
-    serve({ v2: true });
+describe('auth layout', () => {
+  test('draws the canvas: wordmark, one 400 px card, the page heading as the h1', async () => {
+    serve();
     renderAt('/login');
     const main = await screen.findByRole('main');
     expect(within(main).getByRole('heading', { level: 1, name: 'Sign in' })).toBeInTheDocument();
@@ -63,9 +57,9 @@ describe('auth layout under studio_v2', () => {
   });
 });
 
-describe('sign-in under studio_v2', () => {
+describe('sign-in', () => {
   test('providers come first, then "or use your email", then the form', async () => {
-    serve({ v2: true, providers: ['google', 'github'] });
+    serve({ providers: ['google', 'github'] });
     renderAt('/login');
     const google = await screen.findByRole('link', { name: 'Continue with Google' });
     const divider = screen.getByText('or use your email');
@@ -76,7 +70,7 @@ describe('sign-in under studio_v2', () => {
   });
 
   test('no providers, no divider; forgot password and create account stay', async () => {
-    serve({ v2: true });
+    serve();
     renderAt('/login');
     await screen.findByLabelText('Username or e-mail');
     expect(screen.queryByText('or use your email')).not.toBeInTheDocument();
@@ -85,7 +79,7 @@ describe('sign-in under studio_v2', () => {
   });
 
   test('a password sign-in posts the same request and lands home', async () => {
-    serve({ v2: true });
+    serve();
     vi.mocked(api.post).mockResolvedValue({ data: { user: { id: 'u1', username: 'erin', email: 'e@x.test', role: 'user' } } } as never);
     const u = userEvent.setup();
     renderAt('/login');
@@ -97,7 +91,7 @@ describe('sign-in under studio_v2', () => {
   });
 
   test('a wrong password shows the error in an alert, the second step and the unverified notice keep working', async () => {
-    serve({ v2: true });
+    serve();
     const u = userEvent.setup();
     renderAt('/login');
     await u.type(await screen.findByLabelText('Username or e-mail'), 'e@x.test');
@@ -114,9 +108,9 @@ describe('sign-in under studio_v2', () => {
   });
 });
 
-describe('sign-up under studio_v2', () => {
+describe('sign-up', () => {
   test('Step 1 of 2, the terms note and the providers above the form', async () => {
-    serve({ v2: true, providers: ['github'] });
+    serve({ providers: ['github'] });
     renderAt('/register');
     expect(await screen.findByRole('heading', { level: 1, name: 'Create your account' })).toBeInTheDocument();
     expect(screen.getByText('Step 1 of 2')).toBeInTheDocument();
@@ -126,7 +120,7 @@ describe('sign-up under studio_v2', () => {
   });
 
   test('the account is created with the same request, then Step 2 of 2 says to check the email and can resend', async () => {
-    serve({ v2: true });
+    serve();
     vi.mocked(api.post).mockResolvedValue({ data: { status: 'verification_required', email: 'a@x.test' } } as never);
     const u = userEvent.setup();
     renderAt('/register');
@@ -146,7 +140,7 @@ describe('sign-up under studio_v2', () => {
   });
 
   test('a refusal such as a disposable address is shown as an alert and nothing moves on', async () => {
-    serve({ v2: true });
+    serve();
     vi.mocked(api.post).mockRejectedValue({ response: { status: 400, data: { error: 'mailinator.com is a disposable email service. Use a different email address.' } } });
     const u = userEvent.setup();
     renderAt('/register');
@@ -160,11 +154,11 @@ describe('sign-up under studio_v2', () => {
   });
 });
 
-describe('sign-up credit terms under studio_v2', () => {
+describe('sign-up credit terms', () => {
   test('the credit-terms box comes before the provider buttons, so no one clicks Google without seeing it', async () => {
-    serve({ v2: true, providers: ['google'], features: {} });
+    serve({ providers: ['google'], features: {} });
     vi.mocked(api.get).mockImplementation((async (url: string) => {
-      if (url === '/config') return { data: { deploymentMode: 'cloud', features: { studio_v2: true, credits: true }, credits: { termsVersion: 'v1', termsUrl: 'https://x.test/t' } } };
+      if (url === '/config') return { data: { deploymentMode: 'cloud', features: { credits: true }, credits: { termsVersion: 'v1', termsUrl: 'https://x.test/t' } } };
       if (url === '/auth/oauth/providers') return { data: { providers: ['google'] } };
       throw new Error(`unexpected GET ${url}`);
     }) as never);
@@ -177,9 +171,9 @@ describe('sign-up credit terms under studio_v2', () => {
   });
 });
 
-describe('forgot password under studio_v2', () => {
+describe('forgot password', () => {
   test('uses the canvas card and still sends the reset request', async () => {
-    serve({ v2: true });
+    serve();
     vi.mocked(api.post).mockResolvedValue({ data: { expiresInMinutes: 30 } } as never);
     const u = userEvent.setup();
     renderAt('/forgot-password');

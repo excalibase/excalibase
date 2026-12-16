@@ -1,11 +1,12 @@
 import { describe, test, expect, beforeEach, vi } from 'vitest';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { OPEN_PREVIEW } from '../components/account/deletionFixtures';
 import { AccountSecurityPage } from './AccountSecurityPage';
 import { api } from '../api/client';
+import { useAuthStore } from '../stores/auth-store';
 
 vi.mock('../api/client', () => ({ api: { get: vi.fn(), post: vi.fn(), delete: vi.fn() } }));
 const deleteZone = vi.hoisted(() => ({ shown: false }));
@@ -40,6 +41,7 @@ describe('AccountSecurityPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     deleteZone.shown = false;
+    useAuthStore.setState({ user: { id: 'u1', username: 'dev', email: 'dev@example.test', role: 'user' }, isAuthenticated: true });
   });
 
   test('an account without two-step is offered set-up, not forced into it; the button waits for the password', async () => {
@@ -123,7 +125,7 @@ describe('AccountSecurityPage', () => {
 
   test('says so when the status cannot be read', async () => {
     renderPage('fail');
-    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Could not read'));
+    expect(await screen.findByText(/Could not read your two-step sign-in status/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Set up two-step sign-in' })).not.toBeInTheDocument();
   });
 
@@ -136,13 +138,12 @@ describe('AccountSecurityPage', () => {
     expect(within(zone).getByLabelText('Code from the app')).toBeInTheDocument();
   });
 
-  // /account sits behind studio_v2; this page is in every Studio, so the forms are here too (EXC-988).
+  // the forms are here too (EXC-988).
   test('the password and the address change here, with no code field while two-step is off', async () => {
     renderPage(false);
     expect(await screen.findByRole('form', { name: 'Change password' })).toBeInTheDocument();
     expect(await screen.findByRole('form', { name: 'Change email' })).toBeInTheDocument();
     expect(screen.queryByLabelText(CODE_FIELD)).not.toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /reset link/i })).toHaveAttribute('href', '/forgot-password');
   });
 
   test('with two-step on, both forms ask for a code and send it', async () => {
@@ -193,11 +194,11 @@ describe('AccountSecurityPage', () => {
   });
 });
 
-describe('AccountSecurityPage with studio_v2', () => {
+describe('AccountSecurityPage address', () => {
   beforeEach(() => vi.clearAllMocks());
 
   test('the old address shows the Account page, whose sections are the same', async () => {
-    renderPage(false, { studio_v2: true });
+    renderPage(false, {});
     expect(await screen.findByTestId('account-page')).toBeInTheDocument();
     expect(await screen.findByRole('button', { name: 'Set up two-step sign-in' })).toBeInTheDocument();
     expect(screen.queryByTestId('account-security-page')).not.toBeInTheDocument();

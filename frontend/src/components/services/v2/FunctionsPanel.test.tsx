@@ -30,7 +30,7 @@ function route(url: string) {
   const ok = (data: unknown) => Promise.resolve({ data });
   if (url === '/orgs' && world.orgsGate) return world.orgsGate.then(() => ({ data: [{ id: 'org-1', name: 'Acme', role: world.role ?? 'owner' }] }));
   if (url === '/orgs') return ok([{ id: 'org-1', name: 'Acme', role: world.role ?? 'owner' }]);
-  if (url === '/config') return ok({ deploymentMode: 'cloud', features: { studio_v2: true }, ...(world.apiUrl ? { apiUrl: world.apiUrl } : {}) });
+  if (url === '/config') return ok({ deploymentMode: 'cloud', features: {}, ...(world.apiUrl ? { apiUrl: world.apiUrl } : {}) });
   if (url === '/provision/p1') return ok({ projectId: 'p1', orgId: 'org-1' });
   if (url.endsWith('/functions')) return ok(world.functions ?? []);
   if (url.endsWith('/functions/runtime/status')) return ok(world.runtime ?? { status: 'healthy', healthy: true });

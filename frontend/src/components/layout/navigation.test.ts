@@ -1,5 +1,5 @@
 import { describe, test, expect } from 'vitest';
-import { PROJECT_NAV, visibleNavItems, visibleProjectNav, visiblePlatformNav } from './navigation';
+import { PROJECT_NAV, visibleNavItems, visibleProjectNav, deriveSection } from './navigation';
 
 describe('project navigation', () => {
   test('the project home is the project, not its database', () => {
@@ -79,25 +79,6 @@ describe('project navigation', () => {
   });
 });
 
-describe('platform navigation', () => {
-  const labels = (isAdmin: boolean, selfHosted: boolean, hostmetrics?: boolean) =>
-    visiblePlatformNav({ isAdmin, selfHosted, features: { hostmetrics } }).map((item) => item.label);
-
-  // EXC-670: host monitoring ships dark and is for platform admins only.
-  test('Host is listed only for platform admins with host metrics on', () => {
-    expect(labels(true, true)).not.toContain('Host');
-    expect(labels(true, true, false)).not.toContain('Host');
-    expect(labels(false, true, true)).not.toContain('Host');
-    expect(labels(true, true, true)).toContain('Host');
-    expect(visiblePlatformNav({ isAdmin: true, selfHosted: true, features: { hostmetrics: true } }).find((item) => item.label === 'Host')).toMatchObject({ to: '/admin/host' });
-  });
-
-  test('organizations are a cloud page and Platform Admin an admin one', () => {
-    expect(labels(false, true)).toEqual(['Dashboard', 'Projects', 'Provision', 'Access tokens']);
-    expect(labels(true, false)).toEqual(['Dashboard', 'Organizations', 'Projects', 'Provision', 'Access tokens', 'Platform Admin']);
-  });
-});
-
 describe('vault nav entry (EXC-761)', () => {
   const keys = (platformStaff: boolean) =>
     visibleProjectNav({ appHosting: true, platformStaff }).map((section) => section.key);
@@ -116,5 +97,17 @@ describe('advisors nav entry (EXC-902)', () => {
   test('a Developer sees it and a Viewer does not', () => {
     expect(advisors(true)).toBe(true);
     expect(advisors(false)).toBe(false);
+  });
+});
+
+describe('deriveSection', () => {
+  test('names the section a project page belongs to', () => {
+    expect(deriveSection('/project/p1/database/tables')).toBe('database');
+    expect(deriveSection('/project/p1/monitoring/logs')).toBe('monitoring');
+  });
+
+  test('is null for a page that is no section\'s child', () => {
+    expect(deriveSection('/project/p1/settings')).toBeNull();
+    expect(deriveSection('/project/p1')).toBeNull();
   });
 });

@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { loginAs, SHOTS_DIR } from './helpers';
 
-// EXC-854: edge functions as a service card with a side panel, behind studio_v2.
+// EXC-854: edge functions as a service card with a side panel.
 
 const NOW = '2026-10-01T00:00:00Z';
 const PROJECT = {
@@ -20,7 +20,7 @@ async function mockWorld(page: Page, role = 'owner') {
   await page.route(/^https?:\/\/[^/]+\/api\//, (route) => route.fulfill(json({ error: 'not mocked' }, 404)));
   await loginAs(page);
   const at = (pattern: string, body: unknown) => page.route(pattern, (route) => route.fulfill(json(body)));
-  await at('**/api/config', { deploymentMode: 'cloud', appHosting: true, sites: true, apiUrl: 'https://api.example.com', features: { studio_v2: true } });
+  await at('**/api/config', { deploymentMode: 'cloud', appHosting: true, sites: true, apiUrl: 'https://api.example.com', features: {} });
   await at('**/api/orgs', [{ id: 'org-1', name: 'Acme', slug: 'acme', tier: 'FREE', ownerId: '1', role }]);
   await at('**/api/projects', []);
   await at('**/api/provision', [PROJECT]);

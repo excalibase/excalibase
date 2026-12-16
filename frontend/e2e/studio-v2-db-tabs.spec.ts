@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { loginAs } from './helpers';
 
-// EXC-857: the database panel's Backups, Metrics and Logs tabs, behind studio_v2.
+// EXC-857: the database panel's Backups, Metrics and Logs tabs.
 
 const ORG_ROLE = { current: 'owner' };
 
@@ -33,7 +33,7 @@ async function mockWorld(page: Page, requests: string[]) {
   await page.route(/^https?:\/\/[^/]+\/api\//, (route) => route.fulfill(json({ error: 'not mocked' }, 404)));
   await loginAs(page);
   const at = (pattern: string, body: unknown) => page.route(pattern, (route) => route.fulfill(json(body)));
-  await at('**/api/config', { deploymentMode: 'cloud', features: { studio_v2: true } });
+  await at('**/api/config', { deploymentMode: 'cloud', features: {} });
   await page.route('**/api/orgs', (route) => route.fulfill(json([{ id: 'org-1', name: 'Acme', slug: 'acme', tier: 'FREE', ownerId: '1', role: ORG_ROLE.current }])));
   await at('**/api/projects', []);
   await at('**/api/provision', [PROJECT]);

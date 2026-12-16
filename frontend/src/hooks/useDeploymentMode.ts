@@ -20,9 +20,7 @@ export type Feature =
   // Unverified accounts cannot run containers until they verify with GitHub (EXC-899).
   | 'limitedtrial'
   // The plan is a CPU/RAM/disk budget every growth step is held to (EXC-901).
-  | 'planbudget'
-  // The cloud-console layout of Studio (EXC-762); off until the owner turns it on.
-  | 'studio_v2';
+  | 'planbudget';
 
 interface ConfigResponse {
   deploymentMode: DeploymentMode;
@@ -57,13 +55,6 @@ interface ConfigResponse {
   standbyMaxMinutes?: number;
 }
 
-// Browser tests start the dev server with VITE_FORCE_V2=1 to run the whole suite on
-// the new layout; a production build ignores it, so it can never ship on.
-function withForcedStudioV2(config: ConfigResponse): ConfigResponse {
-  if (!import.meta.env.DEV || import.meta.env.VITE_FORCE_V2 !== '1') return config;
-  return { ...config, features: { ...config.features, studio_v2: true } };
-}
-
 function useStudioConfig() {
   return useQuery<ConfigResponse>({
     queryKey: ['config'],
@@ -71,7 +62,6 @@ function useStudioConfig() {
       const { data } = await api.get<ConfigResponse>('/config');
       return data;
     },
-    select: withForcedStudioV2,
     staleTime: Infinity, // mode doesn't change at runtime
   });
 }
@@ -182,18 +172,11 @@ export function useFeatureEnabled(feature: Feature): { enabled: boolean; isLoadi
   return { enabled: data?.features?.[feature] === true, isLoading };
 }
 
-// The new Studio layout: off while the server has not answered, so a signed-in
-// page never flashes the new shell before the flag is known.
-export function useStudioV2(): { enabled: boolean; isLoading: boolean } {
-  return useFeatureEnabled('studio_v2');
-}
-
-// The flag for a page that waits for it: loading only until the first answer or
-// failure. A failed /config is retried each time a page mounts, and that retry
-// must not put a spinner over a page whose layout already settled on "off".
-export function useStudioV2Settling(): { enabled: boolean; loading: boolean } {
-  const { data, isLoading, errorUpdateCount } = useStudioConfig();
-  return { enabled: data?.features?.studio_v2 === true, loading: isLoading && errorUpdateCount === 0 };
+// True until the server's first answer: a layout that depends on the config waits for it. A failed request is
+// retried each time a page mounts, and the retry must not put a spinner over a page that already settled.
+export function useConfigLoading(): boolean {
+  const { isLoading, errorUpdateCount } = useStudioConfig();
+  return isLoading && errorUpdateCount === 0;
 }
 
 // Every feature the server reports on; empty until it answers.

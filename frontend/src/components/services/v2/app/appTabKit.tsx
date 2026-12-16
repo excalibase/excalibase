@@ -27,7 +27,7 @@ export function route(url: string) {
   const ok = (data: unknown) => Promise.resolve({ data });
   if (url === '/orgs') return ok([{ id: 'org-1', name: 'Acme', role: world.role }]);
   if (url === '/orgs/org-1/my-access') return ok({ actions: {} });
-  if (url === '/config') return ok({ deploymentMode: 'cloud', appHosting: true, sites: true, features: { studio_v2: true } });
+  if (url === '/config') return ok({ deploymentMode: 'cloud', appHosting: true, sites: true, features: {} });
   if (url === '/provision/p1') return ok({ projectId: 'p1', orgId: 'org-1', databaseType: 'POSTGRESQL', databaseName: 'main', status: 'ACTIVE', tier: 'FREE' });
   if (url.endsWith('/apps/api') && world.gone) return Promise.reject({ response: { status: 404, data: {} } });
   if (url.endsWith('/apps/api')) return ok(world.app);

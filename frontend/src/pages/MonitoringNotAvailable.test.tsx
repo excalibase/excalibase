@@ -4,7 +4,6 @@ import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { InstanceDetailPage } from './InstanceDetailPage';
-import { MetricsPage } from './MetricsPage';
 import { api } from '../api/client';
 
 vi.mock('../api/client', () => ({ api: { get: vi.fn(), post: vi.fn(), delete: vi.fn() } }));
@@ -56,12 +55,6 @@ describe('Studio monitoring says what it cannot measure', () => {
       const card = (await screen.findByText(label, { selector: 'p,span,div' })).closest('div')!.parentElement!;
       expect(within(card).getAllByText('Not available').length).toBeGreaterThan(0);
     }
-  });
-
-  test('the metrics page names CPU and memory as not available', async () => {
-    serve(() => ({ data: { logs: '' } }));
-    renderAt('monitoring/metrics', <MetricsPage />);
-    expect(await screen.findAllByText('Not available')).toHaveLength(2);
   });
 
   test("the overview's log tab shows why the logs could not be read", async () => {

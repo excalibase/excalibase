@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { loginAs, FORCED_V2, mockOrgAccess } from './helpers';
+import { loginAs, mockOrgAccess } from './helpers';
 
 // EXC-762 PR 3: the database panel's Data tab (tables, row editor, SQL editor, schema, API access),
 // Backups, Metrics and Logs. Every test fails on any 4xx/5xx or console error.
@@ -55,7 +55,7 @@ async function mockWorld(page: Page): Promise<World> {
   await page.route(/^https?:\/\/[^/]+\/api\//, (route) => route.fulfill(json({ error: 'not mocked' }, 404)));
   await loginAs(page);
   const at = (pattern: string, body: unknown) => page.route(pattern, (route) => route.fulfill(json(body)));
-  await at('**/api/config', { deploymentMode: 'cloud', appHosting: true, sites: true, apiUrl: 'https://api.example.test', features: { studio_v2: true } });
+  await at('**/api/config', { deploymentMode: 'cloud', appHosting: true, sites: true, apiUrl: 'https://api.example.test', features: {} });
   await at('**/api/auth/me', { id: '1', username: 'admin', email: 'admin@test.com', role: 'admin' });
   await at('**/api/notices/active', { notice: null });
   await at('**/api/projects/p1/functions/runtime/status', { status: 'healthy', healthy: true });
@@ -103,7 +103,6 @@ async function mockWorld(page: Page): Promise<World> {
 const panelOf = (page: Page) => page.getByRole('region', { name: 'Database panel' });
 
 test.describe('database panel: Data tab', () => {
-  test.beforeEach(() => { test.skip(!FORCED_V2, 'needs STUDIO_FORCE_V2=1'); });
 
   test('the tables, a row opened in the side editor and saved with only what changed', async ({ page }) => {
     const world = await mockWorld(page);
@@ -184,7 +183,6 @@ test.describe('database panel: Data tab', () => {
 });
 
 test.describe('database panel: Backups, Metrics, Logs', () => {
-  test.beforeEach(() => { test.skip(!FORCED_V2, 'needs STUDIO_FORCE_V2=1'); });
 
   test('Backups: the schedule, the list and the restore card', async ({ page }) => {
     const world = await mockWorld(page);

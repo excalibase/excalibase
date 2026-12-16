@@ -1,5 +1,5 @@
 import { test, expect, Page } from '@playwright/test';
-import { FORCED_V2, expectProjectPages, loginAs } from './helpers';
+import { expectProjectPages, loginAs } from './helpers';
 
 // ADR 0041 decision 9: Studio's pages follow a MySQL project's engine.
 const FIRST_RENDER = 20_000;
@@ -30,23 +30,11 @@ test.describe('Studio on a MySQL project', () => {
   test('lists the MySQL database pages and says why the others are not there', async ({ page }) => {
     await mockMySQLProject(page);
     await page.goto(`/project/${PROJECT_ID}`);
-    if (FORCED_V2) {
-      await expect(page.getByRole('region', { name: 'Services canvas' })).toBeVisible({ timeout: FIRST_RENDER });
-      await expectProjectPages(page, {
-        shown: ['Database: Tables', 'Database: Functions', 'Database: Indexes', 'Database: Advisors'],
-        hidden: ['Database: Extensions', 'Database: RLS Policies', 'Database: Types', 'Database: Roles', 'Database: Triggers'],
-      });
-    } else {
-      await page.getByTestId('nav-database').click({ timeout: FIRST_RENDER });
-      await expect(page).toHaveURL(new RegExp(`/project/${PROJECT_ID}/database/tables$`));
-      const subNav = page.getByTestId('sub-nav');
-      for (const shown of ['Tables', 'Functions', 'Indexes', 'Advisors']) {
-        await expect(subNav.getByRole('link', { name: shown })).toBeVisible({ timeout: FIRST_RENDER });
-      }
-      for (const hidden of ['Extensions', 'RLS Policies', 'Types', 'Roles', 'Triggers']) {
-        await expect(subNav.getByRole('link', { name: hidden })).toHaveCount(0);
-      }
-    }
+    await expect(page.getByRole('region', { name: 'Services canvas' })).toBeVisible({ timeout: FIRST_RENDER });
+    await expectProjectPages(page, {
+      shown: ['Database: Tables', 'Database: Functions', 'Database: Indexes', 'Database: Advisors'],
+      hidden: ['Database: Extensions', 'Database: RLS Policies', 'Database: Types', 'Database: Roles', 'Database: Triggers'],
+    });
     await page.goto(`/project/${PROJECT_ID}/database/rls`);
     await expect(page.getByTestId('postgres-required-reason')).toContainText('CREATE POLICY is Postgres row-level security', {
       timeout: FIRST_RENDER,

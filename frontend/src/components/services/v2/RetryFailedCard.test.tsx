@@ -10,12 +10,12 @@ import { database, plane, renderTab, resetPlane, settle } from './dbTabTestKit';
 vi.mock('../../../api/client', () => ({ api: { get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), delete: vi.fn() } }));
 
 // EXC-762: a failed database can be built again from its Overview, for an admin,
-// behind studio_v2 and failedretry.
+// behind failedretry.
 
 const failed = (extra = {}) => database({ currentStage: 'FAILED', status: 'FAILED', failureKind: 'timeout', ...extra });
 
 async function show(project = failed()) {
-  plane.features = { studio_v2: true };
+  plane.features = {};
   plane.routes['/provision/p1'] = project;
   renderTab(<DbOverviewTab project={project} />);
   // Positive element first: an absence read before the flags and the role load proves nothing.
@@ -28,15 +28,14 @@ const tryAgain = () => screen.queryByRole('button', { name: /try again/i });
 describe('retrying a failed database', () => {
   beforeEach(resetPlane);
 
-  test('an admin sees Try again on a failed database when both flags are on', async () => {
+  test('an admin sees Try again on a failed database', async () => {
     await show();
     expect(tryAgain()).toBeEnabled();
   });
 
   test.each([
-    ['studio_v2 is off', { studio_v2: false }, 'owner'],
-    ['the caller is a developer', { studio_v2: true }, 'developer'],
-    ['the caller is a viewer', { studio_v2: true }, 'viewer'],
+    ['the caller is a developer', {}, 'developer'],
+    ['the caller is a viewer', {}, 'viewer'],
   ])('there is no button when %s', async (_name, features, role) => {
     plane.role = role;
     plane.features = features;
@@ -79,7 +78,7 @@ describe('retrying a failed database', () => {
   });
 
     test('confirming asks the server not to wait, then shows the new password once', async () => {
-    plane.features = { studio_v2: true };
+    plane.features = {};
     plane.routes['/provision/p1'] = failed();
     vi.mocked(api.post).mockResolvedValue({ status: 202, data: { projectId: 'p1', status: 'PROVISIONING', password: 'new-secret-1234' } } as never);
     renderTab(<DbOverviewTab project={failed()} />);
@@ -103,7 +102,7 @@ describe('retrying a failed database', () => {
   });
 
   test('the password stays until it is dismissed after the project stops being failed', async () => {
-    plane.features = { studio_v2: true };
+    plane.features = {};
     const before = failed();
     plane.routes['/provision/p1'] = before;
     vi.mocked(api.post).mockResolvedValue({ status: 202, data: { projectId: 'p1', status: 'PROVISIONING', password: 'new-secret-1234' } } as never);
@@ -145,7 +144,7 @@ describe('retrying a failed database', () => {
   });
 
   test('a password still on screen blocks a second attempt, and the next one shows its own password once the first is dismissed', async () => {
-    plane.features = { studio_v2: true };
+    plane.features = {};
     plane.routes['/provision/p1'] = failed();
     vi.mocked(api.post)
       .mockResolvedValueOnce({ status: 202, data: { projectId: 'p1', status: 'PROVISIONING', password: 'pw-one-1234' } } as never)

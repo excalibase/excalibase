@@ -11,13 +11,12 @@ import { api } from '../api/client';
 vi.mock('../api/client', () => ({ api: { get: vi.fn(), post: vi.fn(), put: vi.fn() } }));
 
 const TITLED = [
-  'components/ui/v2/PageParts.tsx', 'components/ui/v2/PageTitleRow.tsx', 'components/ui/v2/PageTitle.tsx',
-  'pages/SdkKeysPage.tsx', 'pages/ProjectVariablesPage.tsx', 'pages/ProjectServicesPage.tsx',
+  'components/ui/v2/PageParts.tsx', 'pages/ProjectVariablesPage.tsx', 'pages/ProjectServicesPage.tsx',
   'pages/home/HomePage.tsx', 'pages/home/ProjectsPage.tsx', 'components/sql/v2/SqlEditorV2.tsx', 'components/schema/v2/SchemaV2.tsx',
   'components/shared/DatabaseOverviewHeader.tsx',
 ];
 // The services page is the canvas: it runs edge to edge, so it is not held by the container.
-const CONTAINED = ['pages/UsagePage.tsx', 'components/accesskeys/v2/AccessKeysV2.tsx', 'pages/SdkKeysPage.tsx', 'pages/ProjectVariablesPage.tsx', 'pages/home/HomePage.tsx', 'pages/home/ProjectsPage.tsx'];
+const CONTAINED = ['pages/UsagePage.tsx', 'components/accesskeys/v2/AccessKeysV2.tsx', 'pages/ProjectVariablesPage.tsx', 'pages/home/HomePage.tsx', 'pages/home/ProjectsPage.tsx'];
 const read = (file: string) => readFileSync(resolve(__dirname, '..', file), 'utf8');
 
 describe('one type scale for page titles', () => {
@@ -48,7 +47,7 @@ describe('one page container', () => {
 describe('services page with nothing open', () => {
   test('the services canvas fills the page and the project name is the h1', async () => {
     vi.mocked(api.get).mockImplementation((async (url: string) => {
-      if (url === '/config') return { data: { deploymentMode: 'cloud', features: { studio_v2: true } } };
+      if (url === '/config') return { data: { deploymentMode: 'cloud', features: {} } };
       if (url === '/provision/p1') return { data: { projectId: 'p1', projectName: 'Shop', orgId: 'o', databaseType: 'POSTGRESQL', tier: 'FREE', status: 'ACTIVE', currentStage: 'COMPLETED' } };
       if (url === '/orgs') return { data: [{ id: 'o', name: 'Acme', role: 'owner' }] };
       return { data: [] };

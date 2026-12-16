@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { loginAs } from './helpers';
 
-// EXC-870: bugs found while recording the Studio v2 demo (behind studio_v2).
+// EXC-870: bugs found while recording the Studio v2 demo.
 
 const SHOTS = process.env.EXC870_SHOTS;
 const NOW = '2026-10-01T00:00:00Z';
@@ -18,7 +18,7 @@ async function mockWorld(page: Page, config: object = {}) {
   await page.route(/^https?:\/\/[^/]+\/api\//, (route) => route.fulfill(json({ error: 'not mocked' }, 404)));
   await loginAs(page);
   const at = (pattern: string, body: unknown) => page.route(pattern, (route) => route.fulfill(json(body)));
-  await at('**/api/config', { deploymentMode: 'selfhosted', appHosting: true, sites: false, features: { studio_v2: true }, ...config });
+  await at('**/api/config', { deploymentMode: 'selfhosted', appHosting: true, sites: false, features: {}, ...config });
   await at('**/api/orgs', [{ id: 'org-1', name: 'Acme', slug: 'acme', tier: 'FREE', ownerId: '1', role: 'owner' }]);
   await at('**/api/provision', [project('p1'), project('long-named-project-two', { projectName: 'A long named demo project' })]);
   await at('**/api/provision/p1', project('p1'));
@@ -46,7 +46,7 @@ test.describe('Studio v2 demo bugs', () => {
 
   test('opening the Connect tab does not scroll the page by itself', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 600 });
-    await mockWorld(page, { apiUrl: 'https://api.example.com', features: { studio_v2: true, dballowlist: true } });
+    await mockWorld(page, { apiUrl: 'https://api.example.com', features: { dballowlist: true } });
     await page.route('**/api/provision/p1/credentials', (route) => route.fulfill(json({
       projectId: 'p1', host: 'db.example.com', port: 5432, databaseName: 'app', username: 'excalibase_app', sslMode: 'require', connectionUrl: 'postgresql://x',
     })));

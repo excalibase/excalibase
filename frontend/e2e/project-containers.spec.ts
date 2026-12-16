@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { FORCED_V2, loginAs, SHOTS_DIR } from './helpers';
+import { loginAs, SHOTS_DIR } from './helpers';
 
 // EXC-943: a project container's page lists its services and adds a database, behind projectcontainers.
 
@@ -80,13 +80,8 @@ test.describe('project container page', () => {
     const back = page.getByTestId('container-back-link');
     await expect(back).toHaveText('shop');
     // The two layouts name the switcher and its container entry differently.
-    if (FORCED_V2) {
-      await page.getByRole('button', { name: /^Project: / }).click();
-      await expect(page.getByRole('option', { name: 'Project container: shop' })).toBeVisible();
-    } else {
-      await page.getByTestId('project-switcher').click();
-      await expect(page.getByRole('button', { name: 'Project container: shop' })).toBeVisible();
-    }
+    await page.getByRole('button', { name: /^Project: / }).click();
+    await expect(page.getByRole('option', { name: 'Project container: shop' })).toBeVisible();
     await page.screenshot({ path: `${SHOTS_DIR}/containers-7-nav-database.png` });
     await back.click();
     await expect(page.getByTestId('project-container-page')).toBeVisible();

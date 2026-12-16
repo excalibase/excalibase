@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { loginAs } from './helpers';
 
-// EXC-851: the v2 project shell on a phone, behind studio_v2.
+// EXC-851: the v2 project shell on a phone.
 
 test.use({ viewport: { width: 390, height: 844 } });
 
@@ -21,7 +21,7 @@ async function mockWorld(page: Page) {
   await page.route(/^https?:\/\/[^/]+\/api\//, (route) => route.fulfill(json({ error: 'not mocked' }, 404)));
   await loginAs(page);
   const at = (pattern: string, body: unknown) => page.route(pattern, (route) => route.fulfill(json(body)));
-  await at('**/api/config', { deploymentMode: 'cloud', appHosting: true, sites: true, features: { studio_v2: true } });
+  await at('**/api/config', { deploymentMode: 'cloud', appHosting: true, sites: true, features: {} });
   await at('**/api/orgs', [{ id: 'org-1', name: 'Acme', slug: 'acme', tier: 'FREE', ownerId: '1', role: 'owner' }]);
   await at('**/api/provision', [PROJECT]);
   await at('**/api/provision/p1', PROJECT);
@@ -96,7 +96,7 @@ test.describe('Studio v2 on a phone', () => {
 
     await menu.click();
     await drawer.getByRole('link', { name: 'SQL Editor' }).click();
-    await expect(page).toHaveURL(/\/project\/p1\/sql/);
+    await expect(page).toHaveURL(/\/project\/p1\?service=database&tab=data&view=sql/);
     await expect(drawer).toHaveCount(0);
     await expectNoHorizontalScroll(page);
   });

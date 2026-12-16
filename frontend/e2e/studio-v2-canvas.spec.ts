@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { loginAs, FORCED_V2, mockOrgAccess } from './helpers';
+import { loginAs, mockOrgAccess } from './helpers';
 
 // EXC-762 PR 1: the project shell. A canvas of services with arrowed lines, a side panel per
 // service with tabs, a services rail that collapses to icons. Every test fails on any 4xx/5xx or console error.
@@ -28,7 +28,7 @@ async function mockWorld(page: Page) {
   await page.route(/^https?:\/\/[^/]+\/api\//, (route) => route.fulfill(json({ error: 'not mocked' }, 404)));
   await loginAs(page);
   const at = (pattern: string, body: unknown) => page.route(pattern, (route) => route.fulfill(json(body)));
-  await at('**/api/config', { deploymentMode: 'cloud', appHosting: true, sites: true, apiUrl: 'https://api.example.test', features: { studio_v2: true } });
+  await at('**/api/config', { deploymentMode: 'cloud', appHosting: true, sites: true, apiUrl: 'https://api.example.test', features: {} });
   await at('**/api/auth/me', { id: '1', username: 'admin', email: 'admin@test.com', role: 'admin' });
   await at('**/api/notices/active', { notice: null });
   await at('**/api/projects/p1/functions/runtime/status', { status: 'healthy', healthy: true });
@@ -62,7 +62,6 @@ async function mockWorld(page: Page) {
 }
 
 test.describe('project shell and services canvas', () => {
-  test.beforeEach(() => { test.skip(!FORCED_V2, 'needs STUDIO_FORCE_V2=1'); });
 
   test('the canvas shows cards and an arrow from the app to the database, and no icon rail', async ({ page }) => {
     const problems = await mockWorld(page);

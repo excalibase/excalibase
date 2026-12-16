@@ -13,7 +13,7 @@ function serve(adminHost: string) {
     // The host page's own data is not what is under test: it just stays loading.
     if (url.startsWith('/admin/monitoring')) return new Promise(() => {}) as never;
     const bodies: Record<string, unknown> = {
-      '/config': { deploymentMode: 'selfhosted', adminHost, features: { hostmetrics: true, studio_v2: true } },
+      '/config': { deploymentMode: 'selfhosted', adminHost, features: { hostmetrics: true } },
       '/vault/status': { initialized: true, sealed: false },
       '/auth/setup-status': { hasAdmin: true },
     };

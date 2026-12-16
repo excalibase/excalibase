@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
-import { loginAs, FORCED_V2 } from './helpers';
+import { loginAs } from './helpers';
 
-// EXC-762 step 1: the console layout behind the studio_v2 flag.
+// EXC-762 step 1: the console layout .
 
 const ORGS = [
   { id: 'org-1', name: 'Acme', slug: 'acme', tier: 'FREE', ownerId: '1', role: 'owner' },
@@ -22,10 +22,10 @@ const PROJECTS = [
   project('foreign-app', { orgId: 'org-other' }),
 ];
 
-async function mockConsole(page: Page, flag: boolean) {
+async function mockConsole(page: Page) {
   await loginAs(page);
   await page.route('**/api/config', (route) =>
-    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ deploymentMode: 'cloud', features: { studio_v2: flag } }) }));
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ deploymentMode: 'cloud', features: {} }) }));
   await page.route('**/api/orgs', (route) =>
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(ORGS) }));
   await page.route('**/api/provision', (route) =>
@@ -33,16 +33,9 @@ async function mockConsole(page: Page, flag: boolean) {
 }
 
 test.describe('Studio v2 shell', () => {
-  test('flag off keeps the current layout', async ({ page }) => {
-    test.skip(FORCED_V2, 'asserts the flag-off layout; the run forces studio_v2 on');
-    await mockConsole(page, false);
-    await page.goto('/instances');
-    await expect(page.getByTestId('platform-nav')).toBeVisible();
-    await expect(page.getByTestId('studio-shell')).toHaveCount(0);
-  });
 
   test('flag on shows the top bar, the left nav and the org switcher', async ({ page }) => {
-    await mockConsole(page, true);
+    await mockConsole(page);
     await page.goto('/');
     await expect(page.getByTestId('studio-shell')).toBeVisible();
     const nav = page.getByRole('navigation', { name: 'Main' });
@@ -57,7 +50,7 @@ test.describe('Studio v2 shell', () => {
   });
 
   test('Ctrl+K opens the palette and finds my projects, not other orgs', async ({ page }) => {
-    await mockConsole(page, true);
+    await mockConsole(page);
     await page.goto('/');
     await expect(page.getByTestId('studio-shell')).toBeVisible();
     await page.keyboard.press('Control+k');
@@ -72,7 +65,7 @@ test.describe('Studio v2 shell', () => {
   });
 
   test('the palette reaches a navigation destination and Escape closes it', async ({ page }) => {
-    await mockConsole(page, true);
+    await mockConsole(page);
     await page.goto('/');
     await page.getByRole('button', { name: 'Search' }).click();
     const dialog = page.getByRole('dialog', { name: 'Search' });
@@ -87,7 +80,7 @@ test.describe('Studio v2 shell', () => {
   });
 
   test('Projects uses the shared table: filter, then status filter', async ({ page }) => {
-    await mockConsole(page, true);
+    await mockConsole(page);
     await page.goto('/instances');
     await expect(page.getByText('1–2 of 2')).toBeVisible();
     await expect(page.getByRole('link', { name: /foreign-app/ })).toHaveCount(0);
@@ -100,7 +93,7 @@ test.describe('Studio v2 shell', () => {
   });
 
   test('a 403 on the project list is an error, not an empty list', async ({ page }) => {
-    await mockConsole(page, true);
+    await mockConsole(page);
     await page.route('**/api/provision', (route) => route.fulfill({ status: 403, contentType: 'application/json', body: '{"error":"forbidden"}' }));
     await page.goto('/instances');
     await expect(page.getByRole('alert')).toContainText(/do not have access/i);
@@ -108,7 +101,7 @@ test.describe('Studio v2 shell', () => {
   });
 
   test('a project shows Org / Project and the tab bar', async ({ page }) => {
-    await mockConsole(page, true);
+    await mockConsole(page);
     await page.route('**/api/provision/reading-list', (route) =>
       route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(PROJECTS[0]) }));
     await page.goto('/project/reading-list');

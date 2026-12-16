@@ -14,14 +14,6 @@ export function engineLabel(project: EngineFields): string {
   return project.databaseType;
 }
 
-export function engineIcon(project: EngineFields): string {
-  if (project.noDatabase === true) return '📦';
-  if (project.documentDb === true) return '🍃';
-  if (project.databaseType === 'POSTGRESQL') return '🐘';
-  if (project.databaseType === 'MYSQL') return '🐬';
-  return '🗄️';
-}
-
 // A MySQL project (ADR 0041) has no Postgres pages.
 export function isMySQLProject(project: { databaseType?: string } | undefined): boolean {
   return project?.databaseType === 'MYSQL';

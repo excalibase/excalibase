@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { FORCED_V2, loginAs, mockProject, mockSchemaEndpoints } from './helpers';
+import { loginAs, mockProject, mockSchemaEndpoints } from './helpers';
 
 // Studio v2 quick wins: one name for the project, a calm overview, a first-API-call checklist, readable muted text.
 
@@ -9,7 +9,7 @@ async function openV2(page: Page, path: string) {
   await loginAs(page);
   await mockProject(page);
   await mockSchemaEndpoints(page);
-  await page.route('**/api/config', (route) => route.fulfill({ json: { deploymentMode: 'cloud', features: { studio_v2: true } } }));
+  await page.route('**/api/config', (route) => route.fulfill({ json: { deploymentMode: 'cloud', features: {} } }));
   await page.route(`**/api/provision/${PROJECT}`, (route) =>
     route.fulfill({
       json: {
@@ -24,7 +24,6 @@ async function openV2(page: Page, path: string) {
 }
 
 test.describe('Studio v2 quick wins', () => {
-  test.skip(!FORCED_V2, 'needs studio_v2 served on');
 
   test('the database overview leads with the project name, offers the SQL editor, and has no Delete', async ({ page }) => {
     await openV2(page, `/project/${PROJECT}/database/overview`);

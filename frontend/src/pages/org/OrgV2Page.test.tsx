@@ -32,7 +32,7 @@ function setup(path: string, { actions = OWNER, iam = true, cloud = true, projec
   current = ORG;
   useAuthStore.setState({ user: { id: 'u-me', username: 'me', email: 'me@x.test', role }, isAuthenticated: true });
   vi.mocked(api.get).mockImplementation(async (url: string) => {
-    if (url === '/config') return { data: { deploymentMode: cloud ? 'cloud' : 'selfhosted', features: { iam, studio_v2: true, projectcontainers: true } } } as never;
+    if (url === '/config') return { data: { deploymentMode: cloud ? 'cloud' : 'selfhosted', features: { iam, projectcontainers: true } } } as never;
     if (url === '/orgs/o1') {
       if (orgFail) throw { response: { status: 404, data: { error: 'organization not found' } } };
       return { data: current } as never;

@@ -30,18 +30,11 @@ function renderAt(path: string) {
   );
 }
 
-describe('/usage belongs to studio_v2', () => {
+describe('/usage is served', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  test('flag off: the page is not served', async () => {
-    serve({ studio_v2: false });
-    renderAt('/usage');
-    expect(await screen.findByTestId('feature-unavailable')).toBeInTheDocument();
-    expect(screen.queryByTestId('usage-page')).not.toBeInTheDocument();
-  });
-
-  test('flag on: the page is served', async () => {
-    serve({ studio_v2: true });
+  test('the page is served', async () => {
+    serve({});
     renderAt('/usage');
     expect(await screen.findByTestId('usage-page')).toBeInTheDocument();
   });
@@ -50,31 +43,12 @@ describe('/usage belongs to studio_v2', () => {
 describe.each([
   ['/account', 'account-page'],
   ['/project/p1/variables', 'project-variables'],
-])('%s belongs to studio_v2', (path, testId) => {
+])('%s is served', (path, testId) => {
   beforeEach(() => vi.clearAllMocks());
 
-  test('flag off: the page is not served', async () => {
-    serve({ studio_v2: false });
-    renderAt(path);
-    expect(await screen.findByTestId('feature-unavailable')).toBeInTheDocument();
-    expect(screen.queryByTestId(testId)).not.toBeInTheDocument();
-  });
-
-  test('flag on: the page is served', async () => {
-    serve({ studio_v2: true });
+  test('the page is served', async () => {
+    serve({});
     renderAt(path);
     expect(await screen.findByTestId(testId)).toBeInTheDocument();
-  });
-});
-
-describe('/admin/users/:userId belongs to studio_v2', () => {
-  beforeEach(() => vi.clearAllMocks());
-
-  test('flag off: the account page is not served, even to a platform admin', async () => {
-    serve({ studio_v2: false });
-    renderAt('/admin/users/u1');
-    useAuthStore.setState({ user: { id: 'boss', username: 'boss', email: 'boss@example.test', role: 'platform_admin' }, isAuthenticated: true });
-    expect(await screen.findByTestId('feature-unavailable')).toBeInTheDocument();
-    expect(screen.queryByTestId('admin-user-detail')).not.toBeInTheDocument();
   });
 });

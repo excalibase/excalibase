@@ -2,8 +2,6 @@ import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { PlatformLayout } from './PlatformLayout';
-import { ProjectLayout } from './ProjectLayout';
 import { StudioShell } from './v2/StudioShell';
 import { ProjectShell } from './v2/ProjectShell';
 import { api } from '../../api/client';
@@ -21,14 +19,14 @@ function answer(url: string, notice: unknown) {
   if (url === '/orgs') return { data: [{ id: 'org-1', name: 'Acme', slug: 'a', tier: 'FREE', ownerId: 'u1', role: 'owner' }] };
   if (url === '/provision') return { data: [] };
   if (url === '/projects') return Promise.resolve({ data: [] }) as never;
-  return { data: { deploymentMode: 'cloud', features: { studio_v2: true } } };
+  return { data: { deploymentMode: 'cloud', features: {} } };
 }
 
-function renderLayout(layout: 'platform' | 'project' | 'studio' | 'projectShell', notice: unknown) {
+function renderLayout(layout: 'studio' | 'projectShell', notice: unknown) {
   useAuthStore.setState({ user: { id: 'u1', username: 'dev', email: 'd@e.test', role: 'user' }, isAuthenticated: true });
   vi.mocked(api.get).mockImplementation(((url: string) => Promise.resolve(answer(url, notice))) as never);
-  const element = { platform: <PlatformLayout />, project: <ProjectLayout />, studio: <StudioShell />, projectShell: <ProjectShell /> }[layout];
-  const path = layout === 'platform' || layout === 'studio' ? '/' : '/project/p1';
+  const element = { studio: <StudioShell />, projectShell: <ProjectShell /> }[layout];
+  const path = layout === 'studio' ? '/' : '/project/p1';
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <MemoryRouter initialEntries={[path]}>
@@ -42,8 +40,8 @@ function renderLayout(layout: 'platform' | 'project' | 'studio' | 'projectShell'
   );
 }
 
-// The banner shows in the old layouts and in the studio_v2 ones.
-describe.each(['platform', 'project', 'studio', 'projectShell'] as const)('the %s layout', (layout) => {
+// The banner shows in the customer console and in the project console.
+describe.each(['studio', 'projectShell'] as const)('the %s layout', (layout) => {
   beforeEach(() => vi.clearAllMocks());
 
   test('shows the open notice above the page', async () => {

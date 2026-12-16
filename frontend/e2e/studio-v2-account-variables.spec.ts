@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
-import { loginAs, FORCED_V2 } from './helpers';
+import { loginAs } from './helpers';
 
-// EXC-853: the Account page and the project Variables page of the console layout (studio_v2 on).
+// EXC-853: the Account page and the project Variables page of the console layout.
 
 const USER = { id: '1', username: 'dev', email: 'dev@test.com', role: 'user' };
 const ORG = { id: 'org-1', name: 'Acme', slug: 'acme', tier: 'FREE', ownerId: '1', role: 'owner' };
@@ -9,8 +9,8 @@ const SECRET_PLAIN = 'plain-but-credential-shaped';
 
 const json = (body: unknown) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
 
-async function mockConsole(page: Page, studioV2 = true) {
-  await page.route('**/api/config', (route) => route.fulfill(json({ deploymentMode: 'cloud', appHosting: true, sites: false, features: { studio_v2: studioV2 } })));
+async function mockConsole(page: Page) {
+  await page.route('**/api/config', (route) => route.fulfill(json({ deploymentMode: 'cloud', appHosting: true, sites: false, features: {} })));
   await page.route(/\/api\/orgs(\?.*)?$/, (route) => route.fulfill(json([ORG])));
   await page.route('**/api/provision', (route) => route.fulfill(json([])));
   await page.route('**/api/auth/me', (route) => route.fulfill(json({ ...USER })));
@@ -67,13 +67,4 @@ test.describe('Studio v2 account and variables', () => {
     expect(page.url()).not.toContain(SECRET_PLAIN);
   });
 
-  test('with the flag off neither page is served', async ({ page }) => {
-    test.skip(FORCED_V2, 'asserts the flag-off layout; the run forces studio_v2 on');
-    await loginAs(page, USER);
-    await mockConsole(page, false);
-    await page.goto('/account');
-    await expect(page.getByTestId('feature-unavailable')).toBeVisible();
-    await page.goto('/project/p1/variables');
-    await expect(page.getByTestId('feature-unavailable')).toBeVisible();
-  });
 });

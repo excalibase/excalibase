@@ -13,7 +13,7 @@ function renderGate(config: Record<string, unknown>) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={qc}>
-      <FeatureGate feature="studio_v2">
+      <FeatureGate feature="credits">
         <p>AI tools page</p>
       </FeatureGate>
     </QueryClientProvider>,
@@ -24,12 +24,12 @@ describe('FeatureGate', () => {
   beforeEach(() => vi.mocked(api.get).mockReset());
 
   test('shows the page when the server has the feature on', async () => {
-    renderGate({ deploymentMode: 'cloud', features: { studio_v2: true } });
+    renderGate({ deploymentMode: 'cloud', features: { credits: true } });
     expect(await screen.findByText('AI tools page')).toBeInTheDocument();
   });
 
   test('shows not available when the feature is off', async () => {
-    renderGate({ deploymentMode: 'cloud', features: { studio_v2: false, credits: true } });
+    renderGate({ deploymentMode: 'cloud', features: { credits: false, planbudget: true } });
     expect(await screen.findByTestId('feature-unavailable')).toBeInTheDocument();
     expect(screen.queryByText('AI tools page')).not.toBeInTheDocument();
   });

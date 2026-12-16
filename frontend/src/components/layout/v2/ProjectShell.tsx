@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
-import { deriveSection } from '../ProjectLayout';
-import { PROJECT_NAV, sectionLabel } from '../navigation';
+import { PROJECT_NAV, deriveSection, sectionLabel } from '../navigation';
 import { ProjectPages } from './ProjectPages';
 import { useDocumentTitle } from '../../../hooks/useDocumentTitle';
 import { useRouteProjectId } from '../../../hooks/useRouteProjectId';
@@ -47,7 +46,7 @@ export function ProjectShell() {
     wasSearching.current = searching;
   }, [searching]);
   const current = PROJECT_NAV.find((s) => s.key === section);
-  const currentLabel = current ? sectionLabel(current, true) : 'Menu';
+  const currentLabel = current ? sectionLabel(current) : 'Menu';
   const fullBleed = !phone && pathname.replace(/\/$/, '') === `/project/${projectId}`;
   let padding = 'p-6';
   if (phone) padding = 'p-4';

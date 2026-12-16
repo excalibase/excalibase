@@ -14,7 +14,7 @@ import { useRecordVisits } from '../../../pages/home/useRecordVisits';
 // The pages that need an organization to show anything; the rest (access keys, the org list, admin) work without one.
 const ORG_PAGES = new Set(['/', '/instances']);
 
-// The console layout behind the studio_v2 flag: top bar, left navigation, page.
+// The console layout: top bar, left navigation, page.
 export function StudioShell() {
   const [searching, setSearching] = useState(false);
   useRecordVisits();

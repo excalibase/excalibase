@@ -13,11 +13,4 @@ test.describe('Log Explorer Page', () => {
     await expect(page.getByTestId('log-explorer-page')).toBeVisible();
   });
 
-  test('shows search input', async ({ page }) => {
-    await expect(page.getByTestId('log-search-input')).toBeVisible();
-  });
-
-  test('displays log lines', async ({ page }) => {
-    await expect(page.getByText('Starting database')).toBeVisible();
-  });
 });

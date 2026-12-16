@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { loginAs, FORCED_V2, mockOrgAccess } from './helpers';
+import { loginAs, mockOrgAccess } from './helpers';
 
 // EXC-762 PR 7: the project-level pages (Settings, API keys, API, Vault, AI tools, Realtime, Performance,
 // Requests, Alerts) on the canvas. Every test fails on any 4xx/5xx or console error.
@@ -22,7 +22,7 @@ async function mockWorld(page: Page) {
   await page.route(/^https?:\/\/[^/]+\/api\//, (route) => route.fulfill(json({ error: 'not mocked' }, 404)));
   await loginAs(page);
   const at = (pattern: string, body: unknown) => page.route(pattern, (route) => route.fulfill(json(body)));
-  await at('**/api/config', { deploymentMode: 'cloud', appHosting: true, sites: true, apiUrl: 'https://api.example.test', features: { studio_v2: true } });
+  await at('**/api/config', { deploymentMode: 'cloud', appHosting: true, sites: true, apiUrl: 'https://api.example.test', features: {} });
   await at('**/api/auth/me', { id: '1', username: 'admin', email: 'admin@test.com', role: 'admin' });
   await at('**/api/notices/active', { notice: null });
   await at('**/api/orgs', ORGS);
@@ -79,7 +79,6 @@ const PAGES: [string, string, string][] = [
 ];
 
 test.describe('project pages on the canvas', () => {
-  test.beforeEach(() => { test.skip(!FORCED_V2, 'needs STUDIO_FORCE_V2=1'); });
 
   for (const [path, title, testId] of PAGES) {
     test(`${path}: one h1, the page in the project shell, no failed request`, async ({ page }) => {

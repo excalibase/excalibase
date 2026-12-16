@@ -49,7 +49,7 @@ async function stubConsole(page: Page, config: Record<string, unknown>) {
   await loginAs(page, ADMIN);
   await page.route('**/api/config', (route) => route.fulfill(json({
     deploymentMode: 'cloud', adminHost: 'localhost', adminConsole: true,
-    features: { studio_v2: true, adminanalytics: true, credits: true, attackview: true }, ...config,
+    features: { adminanalytics: true, credits: true, attackview: true }, ...config,
   })));
   await page.route('**/api/auth/me', (route) => route.fulfill(json(ADMIN)));
   await page.route('**/api/capacity', (route) => route.fulfill(json({

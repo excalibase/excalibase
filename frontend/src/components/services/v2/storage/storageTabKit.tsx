@@ -19,7 +19,7 @@ export function route(url: string) {
   const ok = (data: unknown) => Promise.resolve({ data });
   if (url === '/orgs') return ok([{ id: 'org-1', name: 'Acme', role: world.role }]);
   if (url === '/orgs/org-1/my-access') return ok({ actions: {} });
-  if (url === '/config') return ok({ deploymentMode: 'cloud', appHosting: true, features: { studio_v2: true, s3: world.s3 } });
+  if (url === '/config') return ok({ deploymentMode: 'cloud', appHosting: true, features: { s3: world.s3 } });
   if (url === '/provision/p1') return ok({ projectId: 'p1', orgId: 'org-1', databaseType: 'POSTGRESQL', status: 'ACTIVE', tier: 'FREE' });
   if (url === '/projects/p1/storage/buckets') return ok(world.buckets);
   if (url === '/projects/p1/storage/buckets/avatars/objects') return ok({ objects: world.objects });

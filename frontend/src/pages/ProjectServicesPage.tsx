@@ -17,7 +17,7 @@ import { hasService, isEmptyProject, useProjectServices } from '../components/se
 import { ErrorState } from '../components/ui/v2/ErrorState';
 import { PAGE_TITLE_CLASS } from '../components/ui/v2/pageStyles';
 
-// The project's Services tab (studio_v2): a card per service on the left, the
+// The project's Services tab: a card per service on the left, the
 // selected service's panel beside it, stacked under the cards on a phone. The
 // selection is in the URL, so it can be linked to and the back button works.
 export function ProjectServicesPage() {

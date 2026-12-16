@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { FORCED_V2, loginAs, mockInstances } from './helpers';
+import { loginAs, mockInstances } from './helpers';
 
 function mockConfig(page: import('@playwright/test').Page, mode: 'selfhosted' | 'cloud') {
   return page.route('**/api/config', (route) =>
@@ -13,8 +13,8 @@ function mockConfig(page: import('@playwright/test').Page, mode: 'selfhosted' | 
 
 // v1 has the platform-nav rail (Dashboard, Provision); v2 has a Main navigation (Home, Projects).
 const platformNav = (page: import('@playwright/test').Page) =>
-  FORCED_V2 ? page.getByRole('navigation', { name: 'Main' }) : page.getByTestId('platform-nav');
-const HOME_LINK = FORCED_V2 ? 'Home' : 'Dashboard';
+  page.getByRole('navigation', { name: 'Main' });
+const HOME_LINK = 'Home';
 
 test.describe('Self-hosted mode', () => {
   test.beforeEach(async ({ page }) => {
@@ -24,7 +24,7 @@ test.describe('Self-hosted mode', () => {
   });
 
   test('hides Organizations nav item', async ({ page }) => {
-    test.fixme(FORCED_V2, 'v2 gap (EXC-859): shellNav lists Organizations in a self-hosted install; v1 hides it');
+    test.fixme(true, 'v2 gap (EXC-859): shellNav lists Organizations in a self-hosted install');
     await page.goto('/');
     await page.waitForLoadState('networkidle');
     const nav = platformNav(page);
@@ -32,7 +32,6 @@ test.describe('Self-hosted mode', () => {
     // The home and projects links show once the nav is up; only then is a missing Organizations link meaningful.
     await expect(nav.getByText(HOME_LINK)).toBeVisible();
     await expect(nav.getByText('Projects')).toBeVisible();
-    if (!FORCED_V2) await expect(nav.getByText('Provision')).toBeVisible();
     await expect(nav.getByText('Organizations')).not.toBeVisible();
   });
 
@@ -60,6 +59,5 @@ test.describe('Cloud mode', () => {
     await expect(nav.getByText('Organizations')).toBeVisible();
     await expect(nav.getByText(HOME_LINK)).toBeVisible();
     await expect(nav.getByText('Projects')).toBeVisible();
-    if (!FORCED_V2) await expect(nav.getByText('Provision')).toBeVisible();
   });
 });
