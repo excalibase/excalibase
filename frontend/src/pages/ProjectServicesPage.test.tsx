@@ -95,7 +95,7 @@ describe('ProjectServicesPage', () => {
     await userEvent.click(await screen.findByRole('link', { name: /api/ }));
     expect(screen.getByTestId('where')).toHaveTextContent('?service=app%3Aapi');
     const tabs = await screen.findByRole('tablist', { name: 'App' });
-    expect(within(tabs).getAllByRole('tab').map((t) => t.textContent)).toEqual(['Overview', 'Deploys', 'Variables', 'Metrics', 'Logs', 'Settings']);
+    expect(within(tabs).getAllByRole('tab').map((t) => t.textContent)).toEqual(['Deploys', 'Variables', 'Metrics', 'Logs', 'Settings']);
     await userEvent.click(within(tabs).getByRole('tab', { name: 'Variables' }));
     expect(screen.getByTestId('where')).toHaveTextContent('tab=variables');
     await userEvent.click(screen.getByRole('button', { name: 'Close panel' }));

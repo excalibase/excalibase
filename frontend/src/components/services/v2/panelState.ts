@@ -31,7 +31,6 @@ const TABS: Readonly<Record<ServiceKind, readonly PanelTab[]>> = {
     tab('settings', 'Settings'),
   ],
   app: [
-    tab('overview', 'Overview'),
     tab('deploys', 'Deploys'),
     tab('variables', 'Variables'),
     tab('metrics', 'Metrics'),

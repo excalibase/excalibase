@@ -30,8 +30,8 @@ describe('tabsFor', () => {
   test('a database has seven tabs, in the owner-approved order', () => {
     expect(tabsFor('database').map((t) => t.key)).toEqual(['overview', 'connect', 'data', 'backups', 'metrics', 'logs', 'settings']);
   });
-  test('an app has six tabs', () => {
-    expect(tabsFor('app').map((t) => t.key)).toEqual(['overview', 'deploys', 'variables', 'metrics', 'logs', 'settings']);
+  test('an app has five tabs', () => {
+    expect(tabsFor('app').map((t) => t.key)).toEqual(['deploys', 'variables', 'metrics', 'logs', 'settings']);
   });
   test('a site has four tabs', () => {
     expect(tabsFor('site').map((t) => t.key)).toEqual(['overview', 'deploys', 'variables', 'settings']);

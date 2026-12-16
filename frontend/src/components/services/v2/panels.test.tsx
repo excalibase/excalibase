@@ -1,5 +1,5 @@
 import { describe, test, expect, vi, beforeEach } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
@@ -202,9 +202,9 @@ describe('app panel', () => {
       : route(url))) as never);
     vi.mocked(api.post).mockRejectedValue(Object.assign(new Error('x'), { response: { status: 409, data: { error: 'Rollout already running' } } }));
     renderPanel({ kind: 'app', id: 'api' }, 'deploys');
-    await userEvent.click(await screen.findByTestId('redeploy-d1'));
-    await userEvent.click(await screen.findByTestId('redeploy-confirm-d1'));
-    expect(await screen.findByRole('alert')).toHaveTextContent(/redeploy|rollout already running/i);
+    await userEvent.click(await screen.findByRole('button', { name: 'Roll back revision 1' }));
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Roll back' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/rollout already running/i);
   });
 
   test.each(tabsFor('app').map((t) => t.key))('the %s tab renders', async (tab) => {
@@ -213,16 +213,17 @@ describe('app panel', () => {
     expect(await screen.findByRole('tabpanel')).toBeInTheDocument();
   });
 
-  test('overview offers deploy and the app url', async () => {
-    renderPanel({ kind: 'app', id: 'api' }, 'overview');
-    expect(await screen.findByRole('button', { name: /Deploy/ })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'https://api.example.app' })).toBeInTheDocument();
+  test('Deploys offers Deploy and Settings shows the app address', async () => {
+    renderPanel({ kind: 'app', id: 'api' }, 'deploys');
+    expect(await screen.findByRole('button', { name: 'Deploy' })).toBeInTheDocument();
+    cleanup();
+    renderPanel({ kind: 'app', id: 'api' }, 'settings');
+    expect(await screen.findByRole('link', { name: 'https://api.example.app' })).toBeInTheDocument();
   });
 
-  test('variables are listed and link to the editor', async () => {
+  test('variables are listed in a table', async () => {
     renderPanel({ kind: 'app', id: 'api' }, 'variables');
-    expect(await screen.findByTestId('env-view-LOG')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /Edit variables/ })).toHaveAttribute('href', '/project/p1/containers/api/edit');
+    expect(await screen.findByRole('cell', { name: 'LOG' })).toBeInTheDocument();
   });
 
   test('a deploy refused because the account is limited offers to verify it', async () => {
@@ -232,28 +233,29 @@ describe('app panel', () => {
       return route(url);
     }) as never);
     vi.mocked(api.post).mockRejectedValue(Object.assign(new Error('x'), { response: { status: 403, data: { error: 'Verify your account to run containers', code: 'trust_required' } } }));
-    renderPanel({ kind: 'app', id: 'api' }, 'overview');
-    await userEvent.click(await screen.findByRole('button', { name: /Deploy/ }));
+    renderPanel({ kind: 'app', id: 'api' }, 'deploys');
+    await userEvent.click(await screen.findByRole('button', { name: 'Deploy' }));
     expect(await screen.findByTestId('verify-account-card')).toBeInTheDocument();
   });
 
-  test('an app the platform stopped for crashing says why and can be started again', async () => {
+  test('an app the platform stopped for crashing says why and can be started', async () => {
     vi.mocked(api.get).mockImplementation(((url: string) => (url.endsWith('/apps/api')
       ? Promise.resolve({ data: { ...APP, status: 'PAUSED', suspension: { kind: 'crash-loop', reason: 'it crashed 5 times' } } })
       : route(url))) as never);
-    renderPanel({ kind: 'app', id: 'api' }, 'overview');
-    expect(await screen.findByTestId('crash-loop-text')).toHaveTextContent('it crashed 5 times');
-    expect(await screen.findByTestId('start-again-button')).toBeEnabled();
+    renderPanel({ kind: 'app', id: 'api' }, 'deploys');
+    expect(await screen.findByText(/stopped automatically: it crashed 5 times/i)).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Start app' })).toBeEnabled();
   });
 
-  test('a viewer is told why a crashed app is stopped but is not offered Start again', async () => {
+  test('a viewer is told why a crashed app is stopped but is not offered Start app', async () => {
     orgRole = 'viewer';
     vi.mocked(api.get).mockImplementation(((url: string) => (url.endsWith('/apps/api')
       ? Promise.resolve({ data: { ...APP, status: 'PAUSED', suspension: { kind: 'crash-loop', reason: 'it crashed 5 times' } } })
       : route(url))) as never);
-    renderPanel({ kind: 'app', id: 'api' }, 'overview');
-    expect(await screen.findByTestId('crash-loop-text')).toHaveTextContent('it crashed 5 times');
-    expect(screen.queryByTestId('start-again-button')).toBeNull();
+    renderPanel({ kind: 'app', id: 'api' }, 'deploys');
+    expect(await screen.findByText(/stopped automatically: it crashed 5 times/i)).toBeInTheDocument();
+    await screen.findByTestId('app-readonly');
+    expect(screen.queryByRole('button', { name: 'Start app' })).toBeNull();
   });
 
   test('the Settings tab has the deploy checks', async () => {

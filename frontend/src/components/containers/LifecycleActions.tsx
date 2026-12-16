@@ -31,11 +31,14 @@ interface LifecycleActionsProps {
   readonly onError: (err: unknown) => void;
   // How often the app is read while an operation it started is under way.
   readonly followMs?: number;
+  // The panel's Settings tab owns Delete, so the panel leaves it out here.
+  readonly showDelete?: boolean;
+  readonly resumeLabel?: string;
 }
 
 // Follows the operation the server accepted until the app shows it finished or
 // records why it did not; a deleted app returns to the containers list.
-function useLifecycleFollow(app: App, followMs: number, onError: (err: unknown) => void) {
+export function useLifecycleFollow(app: App, followMs: number, onError: (err: unknown) => void, onDeleted?: () => void) {
   const navigate = useNavigate();
   const [pending, setPending] = useState<PendingLifecycle | null>(null);
   const follow = useFollowLifecycle(app.projectId, app.id, pending, followMs);
@@ -53,17 +56,18 @@ function useLifecycleFollow(app: App, followMs: number, onError: (err: unknown) 
     if (!outcome || outcome.state === 'pending') return;
     setPending(null);
     if (outcome.state === 'done' && pending.operation === 'deletion') {
-      navigate(`/project/${app.projectId}/containers`);
+      if (onDeleted) onDeleted();
+      else navigate(`/project/${app.projectId}/containers`);
       return;
     }
     if (outcome.state === 'failed') onError(new LifecycleFailedError(outcome.reason));
     void refresh();
-  }, [outcome, followError, pending, onError, navigate, refresh, app.projectId]);
+  }, [outcome, followError, pending, onError, onDeleted, navigate, refresh, app.projectId]);
 
   return { pending, start: setPending };
 }
 
-export function LifecycleActions({ app, deployed, onError, followMs = 3000 }: LifecycleActionsProps) {
+export function LifecycleActions({ app, deployed, onError, followMs = 3000, showDelete = true, resumeLabel = 'Resume' }: LifecycleActionsProps) {
   const pause = usePauseApp(app.projectId, app.id);
   const resume = useResumeApp(app.projectId, app.id);
   const hasDisk = app.disk !== undefined;
@@ -119,10 +123,10 @@ export function LifecycleActions({ app, deployed, onError, followMs = 3000 }: Li
           className={secondaryButton}
           data-testid="resume-button"
         >
-          <Play className="w-4 h-4" /> Resume
+          <Play className="w-4 h-4" /> {resumeLabel}
         </button>
       )}
-      {confirming ? (
+      {!showDelete ? null : confirming ? (
         <span className="flex items-center gap-2 text-sm">
           <span className="text-text-secondary" data-testid="delete-confirm-text">
             {hasDisk
