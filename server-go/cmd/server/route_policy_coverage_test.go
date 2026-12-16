@@ -564,7 +564,7 @@ func TestRoutePolicyMatrix(t *testing.T) {
 		t.Fatalf("route policy table: %v", err)
 	}
 	for key, row := range index {
-		path := concreteRequestPath(key.Pattern)
+		path := matrixRequestPath(key.Pattern)
 		for _, p := range principals {
 			want := routepolicy.Expect(row, key.Method, p.Principal)
 			if want == routepolicy.Unasserted {

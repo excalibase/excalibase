@@ -57,7 +57,7 @@ var publicRows = []Row{
 	{Methods: get, Pattern: "/api/auth/setup-status", Auth: AuthPublic, Discloses: NoSecret, Note: "first-run wizard polls it before any user exists"},
 	{Methods: post, Pattern: "/api/auth/logout", Trust: trustNone, Auth: AuthPublic, Note: "clearing a cookie needs no proof of who owned it"},
 
-	{Methods: get, Pattern: "/api/vault/status", Auth: AuthPublic, Discloses: NoSecret, Note: "anonymous callers get initialized, sealed and the unseal kind only; the full status needs a session"},
+	{Methods: get, Pattern: "/api/vault/status", Auth: AuthPublic, Capability: "vault:status", Discloses: NoSecret, Note: "anonymous callers get initialized, sealed and the unseal kind only; the full status needs a session"},
 	{Methods: get, Pattern: "/api/vault/pki/public-key", Auth: AuthPublic, Discloses: NoSecret, Note: "public by definition"},
 
 	{Methods: post, Pattern: "/api/email/verify/confirm", Trust: trustNone, Auth: AuthPublic, Note: "the emailed token is the credential"},
@@ -162,7 +162,7 @@ var platformRows = []Row{
 	{Methods: get, Pattern: "/api/admin/service-accounts/", Auth: AuthSession, Action: authz.PlatformManageServiceAccounts, Permission: permManageUsers, Owner: OwnerPlatformRole, Discloses: NoSecret},
 	{Methods: get, Pattern: "/api/admin/sso-providers/", Auth: AuthSession, Action: authz.PlatformManageSSOProviders, Permission: permManageUsers, Owner: OwnerPlatformRole, Discloses: NoSecret, Note: "client secrets are reported as set or not, never returned"},
 	{Methods: put, Pattern: "/api/admin/sso-providers/{provider}", Trust: trustNone, Auth: AuthSession, Action: authz.PlatformManageSSOProviders, Permission: permManageUsers, Owner: OwnerPlatformRole, Unrestricted: true, Note: "the OAuth client decides who can sign in to Studio; audited without the secret"},
-	{Methods: get, Pattern: "/api/admin/service-accounts/{name}/tokens", Auth: AuthSession, Action: authz.PlatformManageServiceAccounts, Permission: permManageUsers, Owner: OwnerPlatformRole, Discloses: NoSecret},
+	{Methods: get, Pattern: "/api/admin/service-accounts/{name}/tokens", Bootstrap: true, Auth: AuthSession, Action: authz.PlatformManageServiceAccounts, Permission: permManageUsers, Owner: OwnerPlatformRole, Discloses: NoSecret},
 	{Methods: post, Pattern: "/api/admin/service-accounts/", Trust: trustNone, Auth: AuthSession, Action: authz.PlatformManageServiceAccounts, Permission: permManageUsers, Owner: OwnerPlatformRole, Unrestricted: true, Bootstrap: true, Note: "minting a service credential from a narrowed PAT would launder it into a wider one"},
 	{Methods: del, Pattern: "/api/admin/service-accounts/{name}", Trust: trustNone, Auth: AuthSession, Action: authz.PlatformManageServiceAccounts, Permission: permManageUsers, Owner: OwnerPlatformRole, Unrestricted: true},
 }
