@@ -22,6 +22,7 @@ const (
 	auditActionTokenCreate  = "token.create"
 	auditActionTokenRevoke  = "token.revoke"
 	auditActionTokenRotate  = "token.rotate"
+	auditActionTokenShorten = "token.shorten"
 	auditResourceToken      = "access_token"
 	maxRotationGraceSeconds = int(domain.MaxRotationGrace / time.Second)
 	errTokenNotFound        = "token not found"

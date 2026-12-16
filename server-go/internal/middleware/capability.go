@@ -72,6 +72,7 @@ var (
 	// tokenByHashRoute and tokenRotateRoute name one token by its hash.
 	tokenByHashRoute = regexp.MustCompile(`^/api/auth/tokens/[^/]+$`)
 	tokenRotateRoute = regexp.MustCompile(`^/api/auth/tokens/[^/]+/rotate$`)
+	tokenExpireRoute = regexp.MustCompile(`^/api/auth/tokens/[^/]+/expire$`)
 	// permissionDocumentRoute is the engine's one read of a project's API
 	// permissions (EXC-370); nothing below it is readable with a capability.
 	permissionDocumentRoute = regexp.MustCompile(`^/api/provision/[^/]+/permissions$`)
@@ -173,7 +174,7 @@ func RequiresServiceTokenManager(method, rawPath string) bool {
 	cleaned := normalizePath(rawPath)
 	switch method {
 	case http.MethodPost:
-		return cleaned == serviceAccountsRoute || cleaned == tokensRoute || tokenRotateRoute.MatchString(cleaned)
+		return cleaned == serviceAccountsRoute || cleaned == tokensRoute || tokenRotateRoute.MatchString(cleaned) || tokenExpireRoute.MatchString(cleaned)
 	case http.MethodDelete:
 		return tokenByHashRoute.MatchString(cleaned)
 	}

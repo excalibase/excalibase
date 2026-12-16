@@ -52,6 +52,7 @@ func newSubsetFixture(t *testing.T, role string) *subsetFixture {
 	router.With(auth.RequireAuth).Route(routeTokens, func(r chi.Router) {
 		r.Post("/", handler.CreateToken)
 		r.Post("/{tokenHash}"+rotateSuffix, handler.RotateToken)
+		r.Post("/{tokenHash}"+shortenSuffix, handler.ShortenToken)
 	})
 	return &subsetFixture{router: router, tokens: tokens, users: users}
 }

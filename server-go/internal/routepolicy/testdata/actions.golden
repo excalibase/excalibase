@@ -83,6 +83,7 @@ DELETE	/api/auth/ssh-keys/{keyId}	self:RevokeSSHKey	any
 GET	/api/auth/tokens/	self:ListKeys	any
 POST	/api/auth/tokens/	self:CreateKey	any
 DELETE	/api/auth/tokens/{tokenHash}	self:RevokeKey	any
+POST	/api/auth/tokens/{tokenHash}/expire	self:RevokeKey	any
 POST	/api/auth/tokens/{tokenHash}/rotate	self:RotateKey	any
 GET	/api/auth/users/	platform:ManageUsers	platform:manage_users
 POST	/api/auth/users/	platform:ManageUsers	platform:manage_users
