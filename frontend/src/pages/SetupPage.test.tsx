@@ -23,12 +23,23 @@ interface State {
   hasAdmin: boolean;
   unsealProvider?: string;
   unsealStatus?: number;
+  // What the server tells a caller who is not signed in: the seal state and the unseal kind, nothing else.
+  anonymous?: boolean;
 }
 
 function renderPage(initial: State) {
   const state = { ...initial };
 
   vi.mocked(api.get).mockImplementation((url: string) => {
+    if (url === '/vault/status' && state.anonymous) {
+      return Promise.resolve({
+        data: {
+          initialized: state.initialized,
+          sealed: state.sealed,
+          unsealProvider: state.unsealProvider ?? 'plaintext',
+        },
+      } as never);
+    }
     if (url === '/vault/status') {
       return Promise.resolve({
         data: {
@@ -296,6 +307,37 @@ describe('SetupPage', () => {
     expect(await screen.findByTestId('vault-unseal-manual-note')).toHaveTextContent(
       /every restart/i,
     );
+  });
+
+  // Sealed, nobody can sign in, so the signed-out status is all Studio has: it must name the manual unseal.
+  test('a signed-out sealed manual vault shows the manual note beside the sign-in', async () => {
+    renderPage({
+      initialized: true,
+      sealed: true,
+      threshold: 0,
+      shares: 0,
+      progress: 0,
+      hasAdmin: true,
+      unsealProvider: 'manual',
+      anonymous: true,
+    });
+    expect(await screen.findByTestId('vault-unseal-signin')).toBeInTheDocument();
+    expect(screen.getByTestId('vault-unseal-manual-note')).toHaveTextContent(/every restart/i);
+  });
+
+  test('a signed-out sealed vault that is not manual shows no manual note', async () => {
+    renderPage({
+      initialized: true,
+      sealed: true,
+      threshold: 0,
+      shares: 0,
+      progress: 0,
+      hasAdmin: true,
+      unsealProvider: 'awskms',
+      anonymous: true,
+    });
+    expect(await screen.findByTestId('vault-unseal-signin')).toBeInTheDocument();
+    expect(screen.queryByTestId('vault-unseal-manual-note')).not.toBeInTheDocument();
   });
 
   test('an expired session on unseal returns to sign-in', async () => {

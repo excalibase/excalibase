@@ -355,8 +355,9 @@ func canReadVaultDetails(r *http.Request) bool {
 
 func (h *VaultHandler) Status(w http.ResponseWriter, r *http.Request) {
 	s := h.v.Status()
-	// Only the seal state is told to anyone but a platform admin: the first-run guard and the bootstrap read it.
-	status := map[string]interface{}{keyInitialized: s.Initialized, keySealed: s.Sealed}
+	// Anyone but a platform admin is told the seal state and the unseal KIND (manual, awskms, ...), nothing more:
+	// while the vault is sealed nobody can sign in, so Studio learns from this which unseal screen to show.
+	status := map[string]interface{}{keyInitialized: s.Initialized, keySealed: s.Sealed, keyUnsealProvider: h.unsealProvider}
 	if !canReadVaultDetails(r) {
 		writeJSON(w, status)
 		return
@@ -368,8 +369,7 @@ func (h *VaultHandler) Status(w http.ResponseWriter, r *http.Request) {
 		"type":       s.Type,
 		// The bootstrap Job checks this before init on a KMS install, so a
 		// provisioning not using KMS never hands out a plaintext share (EXC-485).
-		"kmsUnseal":      h.kms != nil,
-		"unsealProvider": h.unsealProvider,
+		"kmsUnseal": h.kms != nil,
 	})
 	writeJSON(w, status)
 }
@@ -380,6 +380,8 @@ const (
 	keyThreshold   = "threshold"
 	keyShares      = "shares"
 	keyProgress    = "progress"
+
+	keyUnsealProvider = "unsealProvider"
 )
 
 func (h *VaultHandler) Init(w http.ResponseWriter, r *http.Request) {

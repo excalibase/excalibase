@@ -57,7 +57,7 @@ var publicRows = []Row{
 	{Methods: get, Pattern: "/api/auth/setup-status", Auth: AuthPublic, Discloses: NoSecret, Note: "first-run wizard polls it before any user exists"},
 	{Methods: post, Pattern: "/api/auth/logout", Trust: trustNone, Auth: AuthPublic, Note: "clearing a cookie needs no proof of who owned it"},
 
-	{Methods: get, Pattern: "/api/vault/status", Auth: AuthPublic, Discloses: NoSecret, Note: "anonymous callers get initialized and sealed only; the full status needs a session"},
+	{Methods: get, Pattern: "/api/vault/status", Auth: AuthPublic, Discloses: NoSecret, Note: "anonymous callers get initialized, sealed and the unseal kind only; the full status needs a session"},
 	{Methods: get, Pattern: "/api/vault/pki/public-key", Auth: AuthPublic, Discloses: NoSecret, Note: "public by definition"},
 
 	{Methods: post, Pattern: "/api/email/verify/confirm", Trust: trustNone, Auth: AuthPublic, Note: "the emailed token is the credential"},

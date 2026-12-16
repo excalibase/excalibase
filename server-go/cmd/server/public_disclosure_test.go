@@ -60,15 +60,15 @@ func TestAnonymousConfigCarriesOnlyWhatSignInNeeds(t *testing.T) {
 	}
 }
 
-func TestAnonymousVaultStatusIsOnlyInitializedAndSealed(t *testing.T) {
+func TestAnonymousVaultStatusIsOnlySealStateAndUnsealKind(t *testing.T) {
 	h := newRegressionHarness(t)
 	anonymous := getJSON(t, h, "/api/vault/status", "")
 	for _, key := range keysOf(anonymous) {
-		if key != "initialized" && key != "sealed" {
+		if key != "initialized" && key != "sealed" && key != "unsealProvider" {
 			t.Errorf("anonymous /api/vault/status discloses %q", key)
 		}
 	}
-	for _, key := range []string{"initialized", "sealed"} {
+	for _, key := range []string{"initialized", "sealed", "unsealProvider"} {
 		if _, ok := anonymous[key]; !ok {
 			t.Errorf("anonymous /api/vault/status lost %q, which the bootstrap and the setup guard read", key)
 		}
@@ -76,7 +76,7 @@ func TestAnonymousVaultStatusIsOnlyInitializedAndSealed(t *testing.T) {
 
 	customer := getJSON(t, h, "/api/vault/status", h.who(t, principalOwner).token)
 	for _, key := range keysOf(customer) {
-		if key != "initialized" && key != "sealed" {
+		if key != "initialized" && key != "sealed" && key != "unsealProvider" {
 			t.Errorf("a signed-in customer's /api/vault/status discloses %q", key)
 		}
 	}
