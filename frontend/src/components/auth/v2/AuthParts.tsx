@@ -75,18 +75,19 @@ interface AuthButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, 
   readonly label: string;
   readonly busyLabel?: string;
   readonly secondary?: boolean;
+  readonly danger?: boolean;
 }
 
 // The full-width action of an auth card, with a spinner while its request is out.
-export function AuthButton({ busy, label, busyLabel, secondary, className, ...props }: AuthButtonProps) {
+export function AuthButton({ busy, label, busyLabel, secondary, danger, className, ...props }: AuthButtonProps) {
   const spinner = busy && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />;
   const text = busy && busyLabel ? busyLabel : label;
   if (!useAuthV2()) {
-    return <Button {...props} variant={secondary ? 'secondary' : 'primary'} className={cn('w-full flex items-center justify-center gap-2', className)}>{spinner}{text}</Button>;
+    return <Button {...props} variant={danger ? 'danger' : secondary ? 'secondary' : 'primary'} className={cn('w-full flex items-center justify-center gap-2', className)}>{spinner}{text}</Button>;
   }
   return (
     <button {...props} className={cn('flex min-h-[42px] w-full cursor-pointer items-center justify-center gap-2 rounded-lg px-3.5 py-2.5 text-sm disabled:cursor-not-allowed disabled:opacity-50',
-      secondary ? 'border border-border-secondary bg-bg-tertiary text-text-primary' : 'border-0 bg-purple-600 font-semibold text-white', className)}>
+      danger ? 'dng' : secondary ? 'border border-border-secondary bg-bg-tertiary text-text-primary' : 'border-0 bg-purple-600 font-semibold text-white', className)}>
       {spinner}{text}
     </button>
   );
