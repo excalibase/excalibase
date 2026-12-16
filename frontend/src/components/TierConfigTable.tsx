@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Loader2, Save } from 'lucide-react';
+import { LoadingRows } from './project/v2/ProjectPage';
+import { Save } from 'lucide-react';
 import { Button } from './Button';
 import { useAdminTiers, useUpdateTier, sortTiers, type TierConfig, type TierConfigInput } from '../api/tiers';
 import { serverErrorMessage } from '../utils/serverError';
@@ -97,9 +98,7 @@ export function TierConfigTable({ canMutate }: { readonly canMutate: boolean }) 
         </p>
       </div>
       {isLoading && (
-        <div className="flex items-center justify-center py-12">
-          <Loader2 className="w-5 h-5 animate-spin text-accent-primary" />
-        </div>
+        <LoadingRows label="Loading plans" />
       )}
       {!isLoading && (
         <table className="w-full text-sm">
@@ -159,7 +158,7 @@ export function TierConfigTable({ canMutate }: { readonly canMutate: boolean }) 
                   <td className="px-4 py-3">
                     <QtyInput value={d.maxAppDiskSize} disabled={!canMutate} onChange={(v) => setField(t.tier, d, { maxAppDiskSize: v })} placeholder="500Mi" />
                     {!capValid && (
-                      <p className="mt-1 text-xs text-red-400" data-testid={`app-disk-cap-error-${t.tier}`}>Whole Mi or whole Gi</p>
+                      <p className="mt-1 text-xs text-bad-text" data-testid={`app-disk-cap-error-${t.tier}`}>Whole Mi or whole Gi</p>
                     )}
                   </td>
                   <td className="px-4 py-3"><NumInput label={`Max apps for ${t.tier}`} value={d.maxApps} disabled={!canMutate} min={0} onChange={(v) => setField(t.tier, d, { maxApps: v })} /></td>

@@ -18,7 +18,7 @@ function SignInLink() {
 }
 
 function Alert({ text }: { readonly text: string }) {
-  return <p role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-400">{text}</p>;
+  return <p role="alert" className="rounded-lg border border-bad-border bg-bad-surface px-4 py-3 text-sm text-bad-text">{text}</p>;
 }
 
 // The token is read once and the fragment dropped, so it does not stay in the address bar or the history.

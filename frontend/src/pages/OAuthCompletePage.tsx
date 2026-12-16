@@ -1,6 +1,5 @@
 import { useEffect } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Loader2 } from 'lucide-react';
 import { api } from '../api/client';
 import { useAuthStore, type AuthUser } from '../stores/auth-store';
 import { SecondStepForm } from '../components/auth/SecondStepForm';
@@ -48,8 +47,6 @@ export function OAuthCompletePage() {
   }
 
   return (
-    <div className="flex items-center gap-2 text-text-secondary text-sm">
-      <Loader2 className="w-4 h-4 animate-spin" /> Signing you in…
-    </div>
+    <p role="status" className="text-sm text-text-secondary">Signing you in…</p>
   );
 }

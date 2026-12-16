@@ -48,7 +48,7 @@ export function EmailChangeRevertPage() {
       <Button type="button" onClick={undo} disabled={busy || !token}>
         {busy && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />} Undo the change
       </Button>
-      {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
+      {error && <p role="alert" className="text-sm text-bad-text">{error}</p>}
     </div>
   );
 }

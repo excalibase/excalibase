@@ -8,6 +8,15 @@ describe('Button', () => {
     render(<Button disabled>Go</Button>);
     const button = screen.getByRole('button', { name: 'Go' });
     expect(button).toBeDisabled();
-    expect(button).toHaveClass('disabled:opacity-50', 'disabled:cursor-not-allowed');
+  });
+
+  // The Design system board: one primary, one secondary, one ghost and one danger button; no page invents a fifth.
+  test.each([
+    ['primary', 'pri'], ['secondary', 'btn'], ['ghost', 'ghost'], ['danger', 'dng'],
+  ] as const)('the %s button is the board\'s .%s', (variant, boardClass) => {
+    render(<Button variant={variant}>Go</Button>);
+    const button = screen.getByRole('button', { name: 'Go' });
+    expect(button).toHaveClass(boardClass);
+    expect(button.className).not.toMatch(/(red|purple|gray)-\d|text-white|bg-color-error/);
   });
 });

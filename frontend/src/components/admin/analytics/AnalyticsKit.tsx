@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
-import { AlertTriangle, Loader2 } from 'lucide-react';
+import { LoadingRows } from '../../project/v2/ProjectPage';
+import { AlertTriangle } from 'lucide-react';
 import { cn } from '../../../utils/cn';
 import { serverErrorMessage } from '../../../utils/serverError';
 
@@ -7,9 +8,9 @@ export type Tone = 'neutral' | 'bad' | 'warn' | 'good';
 
 const PILL: Record<Tone, string> = {
   neutral: 'bg-bg-secondary text-text-secondary border-border-primary',
-  bad: 'bg-red-500/10 text-red-400 border-red-500/30',
-  warn: 'bg-amber-500/10 text-amber-400 border-amber-500/30',
-  good: 'bg-green-500/10 text-green-400 border-green-500/30',
+  bad: 'bg-bad-surface text-bad-text border-bad-border',
+  warn: 'bg-warn-surface text-warn-text border-warn-border',
+  good: 'bg-ok-surface text-ok-text border-ok-border',
 };
 
 export function Pill({ tone, children }: { readonly tone: Tone; readonly children: ReactNode }) {
@@ -32,7 +33,7 @@ export function KpiRow({ items }: { readonly items: readonly Kpi[] }) {
       {items.map((item, i) => (
         <div key={item.label} className={cn('p-4 min-w-0 border-border-primary', i % 2 === 1 && 'border-l', i >= 2 && 'border-t lg:border-t-0', i >= 1 && 'lg:border-l')}>
           <dt className="text-xs uppercase tracking-wide text-text-tertiary">{item.label}</dt>
-          <dd className={cn('mt-1 text-2xl font-semibold tabular-nums', item.value === null && 'text-text-tertiary', item.tone === 'bad' && item.value !== null && 'text-red-400')}>
+          <dd className={cn('mt-1 text-2xl font-semibold tabular-nums', item.value === null && 'text-text-tertiary', item.tone === 'bad' && item.value !== null && 'text-bad-text')}>
             {item.value === null ? '—' : (item.display ?? item.value.toLocaleString('en-US'))}
           </dd>
           <div className="text-xs text-text-tertiary">{item.note}</div>
@@ -82,10 +83,10 @@ export function Lede({ title, children }: { readonly title: string; readonly chi
 // What an analytics tab shows until its numbers arrive, or why they did not.
 export function Loaded<T>({ query, children }: { readonly query: { data?: T; isLoading: boolean; error: unknown }; readonly children: (data: T) => ReactNode }) {
   if (query.isLoading) {
-    return <div className="flex justify-center py-12"><Loader2 className="w-5 h-5 animate-spin text-accent-primary" /></div>;
+    return <LoadingRows label="Loading" />;
   }
   if (query.error || !query.data) {
-    return <p role="alert" className="text-sm text-red-400">{serverErrorMessage(query.error, 'The analytics could not be read')}</p>;
+    return <p role="alert" className="text-sm text-bad-text">{serverErrorMessage(query.error, 'The analytics could not be read')}</p>;
   }
   return <>{children(query.data)}</>;
 }

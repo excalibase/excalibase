@@ -55,15 +55,15 @@ function DetectionNotice({ detection }: { readonly detection: BehaviourDetection
   const names = detection.unmeasuredApps.map((app) => app.appName || app.appId).join(', ');
   switch (detection.state) {
     case 'blind':
-      return <li role="alert" className="text-xs text-red-400">Detection is blind since {detection.since ? formatInstant(detection.since) : 'an unknown time'}{detection.stage ? ` (${detection.stage})` : ''}. Nothing is being checked.</li>;
+      return <li role="alert" className="text-xs text-bad-text">Detection is blind since {detection.since ? formatInstant(detection.since) : 'an unknown time'}{detection.stage ? ` (${detection.stage})` : ''}. Nothing is being checked.</li>;
     case 'unknown':
-      return <li role="alert" className="text-xs text-red-400">Detection status could not be read. Treat the list as incomplete.</li>;
+      return <li role="alert" className="text-xs text-bad-text">Detection status could not be read. Treat the list as incomplete.</li>;
     case 'starting':
-      return <li className="text-xs text-amber-400">Detection has not run yet.</li>;
+      return <li className="text-xs text-warn-text">Detection has not run yet.</li>;
     case 'off':
       return <li className="text-xs text-text-tertiary">Behaviour detection is off on this install.</li>;
     case 'partial':
-      return <li className="text-xs text-amber-400">{detection.unmeasured} running apps are not measured{names ? `: ${names}` : ''}. They are not counted as clean.</li>;
+      return <li className="text-xs text-warn-text">{detection.unmeasured} running apps are not measured{names ? `: ${names}` : ''}. They are not counted as clean.</li>;
     default:
       return null;
   }

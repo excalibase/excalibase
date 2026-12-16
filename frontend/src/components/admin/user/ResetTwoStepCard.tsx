@@ -29,8 +29,8 @@ export function ResetTwoStepCard({ userId }: { readonly userId: string }) {
   return (
     <Card title="Two-step sign-in">
       <p className="mb-3 text-sm text-text-secondary">Turns off the account's two-step sign-in so it can sign in with its password and set it up again. The reset is recorded in the audit log.</p>
-      {done && <output className="mb-3 block text-sm text-green-400">Two-step sign-in was reset.</output>}
-      {error && <p role="alert" className="mb-3 text-sm text-red-400">{error}</p>}
+      {done && <output className="mb-3 block text-sm text-ok-text">Two-step sign-in was reset.</output>}
+      {error && <p role="alert" className="mb-3 text-sm text-bad-text">{error}</p>}
       {asking ? (
         <div className="flex items-center gap-2">
           <Button size="sm" variant="danger" disabled={busy} onClick={() => void reset()}>Confirm reset</Button>

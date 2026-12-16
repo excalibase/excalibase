@@ -1,4 +1,5 @@
 import { Navigate } from 'react-router-dom';
+import { LoadingRows } from '../components/project/v2/ProjectPage';
 import { useAuthStore } from '../stores/auth-store';
 import { useClusterCapacity } from '../hooks/useAdmin';
 import { useSingleHostState } from '../hooks/useDeploymentMode';
@@ -6,7 +7,7 @@ import { AdminConsoleV2 } from '../components/admin/v2/AdminConsoleV2';
 import { TierConfigTable } from '../components/TierConfigTable';
 import { StorageBudgetCard } from '../components/StorageBudgetCard';
 import { SignInProviders } from '../components/SignInProviders';
-import { Loader2, Cpu, MemoryStick } from 'lucide-react';
+import { Cpu, MemoryStick } from 'lucide-react';
 
 // PlatformAdminPage is the operator dashboard. Surfaces cluster capacity,
 // every project across every org, and lets platform_admin force-drop a
@@ -48,9 +49,7 @@ function ClusterCapacityCard() {
   const { data: cap, isLoading } = useClusterCapacity();
   if (isLoading || !cap) {
     return (
-      <div className="bg-surface-card border border-border-primary rounded-xl p-6 flex items-center justify-center min-h-[120px]">
-        <Loader2 className="w-5 h-5 animate-spin text-accent-primary" />
-      </div>
+      <LoadingRows label="Loading capacity" />
     );
   }
   const cpuPct = cap.usableCpuMilli > 0 ? Math.round((cap.requestedCpuMilli / cap.usableCpuMilli) * 100) : 0;
@@ -99,8 +98,8 @@ function ClusterCapacityCard() {
 }
 
 function capacityBarColor(pct: number): string {
-  if (pct >= 80) return 'bg-red-500';
-  if (pct >= 60) return 'bg-yellow-500';
+  if (pct >= 80) return 'bg-bad-text';
+  if (pct >= 60) return 'bg-warn-text';
   return 'bg-accent-primary';
 }
 

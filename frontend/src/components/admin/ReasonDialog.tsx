@@ -40,10 +40,10 @@ export function ReasonDialog({ title, confirmLabel, description, busy, error, da
             onChange={(event) => setReason(event.target.value)}
           />
         </label>
-        {missing > 0 && <p id={hintId} className="text-xs text-amber-400">{`At least ${MIN_REASON_LENGTH} characters (${missing} more)`}</p>}
+        {missing > 0 && <p id={hintId} className="text-xs text-warn-text">{`At least ${MIN_REASON_LENGTH} characters (${missing} more)`}</p>}
         <p className="text-xs text-text-tertiary">Written to the audit log with your name.</p>
         {error && (
-          <p role="alert" className="text-sm text-red-400">
+          <p role="alert" className="text-sm text-bad-text">
             {error}
           </p>
         )}

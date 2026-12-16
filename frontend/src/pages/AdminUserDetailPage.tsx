@@ -1,7 +1,8 @@
 import { useState } from 'react';
+import { LoadingRows } from '../components/project/v2/ProjectPage';
 import { useQueryClient } from '@tanstack/react-query';
 import { Link, Navigate, useParams } from 'react-router-dom';
-import { ChevronLeft, Loader2 } from 'lucide-react';
+import { ChevronLeft } from 'lucide-react';
 import { Button } from '../components/Button';
 import { ReasonDialog } from '../components/admin/ReasonDialog';
 import { SuspendReasonCode, type SuspendReasonCodeValue } from '../components/admin/SuspendReasonCode';
@@ -71,7 +72,7 @@ function AccountDetail() {
   const client = useQueryClient();
   const [deleted, setDeleted] = useState<AdminDeleteOutcome | null>(null);
 
-  if (isLoading) return <div className="flex justify-center p-12"><Loader2 className="h-5 w-5 animate-spin text-accent-primary" aria-label="Loading" /></div>;
+  if (isLoading) return <LoadingRows label="Loading" />;
   if (error || !data) {
     const missing = (error as { response?: { status?: number } } | null)?.response?.status === 404;
     return (
@@ -80,7 +81,7 @@ function AccountDetail() {
         {/* An admin delete purges at once, so the refetch after it answers 404: keep the outcome, not "not found". */}
         {deleted
           ? <AdminDeleteOutcomeNotice outcome={deleted} onDismiss={() => setDeleted(null)} />
-          : <p role="alert" className="text-sm text-red-400">{missing ? 'That account was not found.' : serverErrorMessage(error, 'The account could not be read')}</p>}
+          : <p role="alert" className="text-sm text-bad-text">{missing ? 'That account was not found.' : serverErrorMessage(error, 'The account could not be read')}</p>}
       </div>
     );
   }

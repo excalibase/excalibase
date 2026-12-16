@@ -93,7 +93,7 @@ function NoticeForm() {
           </div>
         </div>
       )}
-      {post.isError && <p role="alert" className="text-sm text-red-400">{refusal(post.error)}</p>}
+      {post.isError && <p role="alert" className="text-sm text-bad-text">{refusal(post.error)}</p>}
       <div className="flex items-center gap-3">
         <Button type="submit" disabled={problem !== null || post.isPending}>{post.isPending ? 'Posting…' : 'Post notice'}</Button>
         {problem && form.text !== '' && <span className="text-xs text-text-tertiary">{problem}</span>}
@@ -109,7 +109,7 @@ function OpenNotice({ notice }: { readonly notice: AdminNotice }) {
     <div className="space-y-2" data-testid="open-notice">
       <p className="text-xs text-text-tertiary">Showing now, until {formatInstant(notice.endsAt)}</p>
       <div className="overflow-hidden rounded-lg border border-border-primary"><NoticeView notice={notice} /></div>
-      {end.isError && <p role="alert" className="text-sm text-red-400">{refusal(end.error)}</p>}
+      {end.isError && <p role="alert" className="text-sm text-bad-text">{refusal(end.error)}</p>}
       <Button variant="secondary" disabled={end.isPending} onClick={() => end.mutate(notice.id)}>{end.isPending ? 'Ending…' : 'End notice'}</Button>
     </div>
   );
@@ -128,7 +128,7 @@ export function NoticeTab() {
         <p className="text-sm text-text-secondary">A short message shown under the top bar to every signed-in developer, such as a known issue, maintenance or an incident.</p>
       </div>
       {isLoading && <p className="text-sm text-text-secondary">Loading…</p>}
-      {isError && <p role="alert" className="text-sm text-red-400">The notices could not be loaded.</p>}
+      {isError && <p role="alert" className="text-sm text-bad-text">The notices could not be loaded.</p>}
       {open && <OpenNotice notice={open} />}
       {!isLoading && !isError && !open && <p className="text-sm text-text-secondary" data-testid="no-open-notice">No notice is showing.</p>}
       <NoticeForm />

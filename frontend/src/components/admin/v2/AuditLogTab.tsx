@@ -83,7 +83,7 @@ export function AuditLogTab() {
             {query.isFetchingNextPage ? 'Loading…' : 'Load more'}
           </Button>
         )}
-        {query.isFetchNextPageError && <span role="alert" className="text-red-400">Could not load more. Try again.</span>}
+        {query.isFetchNextPageError && <span role="alert" className="text-bad-text">Could not load more. Try again.</span>}
         {!query.hasNextPage && rows.length > 0 && <span>{`That's all (${rows.length})`}</span>}
       </div>
     </div>

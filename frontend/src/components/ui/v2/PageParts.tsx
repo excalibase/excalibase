@@ -22,7 +22,7 @@ export function PageHeader({ title, description, actions }: PageHeaderProps) {
 // A failure, with the server's reason, announced to assistive technology.
 export function Alert({ children, testId }: { readonly children: React.ReactNode; readonly testId?: string }) {
   return (
-    <p role="alert" data-testid={testId} className="rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-400">
+    <p role="alert" data-testid={testId} className="rounded-lg border border-bad-border bg-bad-surface px-4 py-3 text-sm text-bad-text">
       {children}
     </p>
   );

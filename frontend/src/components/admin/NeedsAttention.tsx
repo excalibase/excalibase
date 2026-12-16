@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom';
-import { AlertTriangle, Loader2 } from 'lucide-react';
+import { LoadingRows } from '../project/v2/ProjectPage';
+import { AlertTriangle } from 'lucide-react';
 import { serverErrorMessage } from '../../utils/serverError';
 import { useBehaviourReviews, useFailedProjects, useOverview, useStuckContainers, useSuspensions } from '../../hooks/useAdminConsole';
 import { BehaviourColumn } from './attention/BehaviourColumn';
@@ -54,15 +55,13 @@ export function NeedsAttention() {
   const behaviour = useBehaviourReviews();
   if (isLoading) {
     return (
-      <div className="bg-surface-card border border-border-primary rounded-xl p-6 flex justify-center">
-        <Loader2 className="w-5 h-5 animate-spin text-accent-primary" />
-      </div>
+      <LoadingRows label="Loading" />
     );
   }
   if (error || !data) {
     return (
       <div className="bg-surface-card border border-border-primary rounded-xl p-6">
-        <p role="alert" className="text-sm text-red-400">{serverErrorMessage(error, 'The overview could not be read')}</p>
+        <p role="alert" className="text-sm text-bad-text">{serverErrorMessage(error, 'The overview could not be read')}</p>
       </div>
     );
   }

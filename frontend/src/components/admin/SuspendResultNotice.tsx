@@ -19,7 +19,7 @@ export function SuspendResultNotice({ result, onDismiss, onRetry, retrying, retr
   const verb = result.status === 'suspended' ? 'stopped' : 'restored';
   const again = result.status === 'suspended' ? 'run suspend again' : 'run unsuspend again';
   return (
-    <output className={`flex justify-between rounded-lg border border-border-primary px-3 py-2 text-sm ${warn ? 'text-amber-400' : 'text-green-400'}`}>
+    <output className={`flex justify-between rounded-lg border border-border-primary px-3 py-2 text-sm ${warn ? 'text-warn-text' : 'text-ok-text'}`}>
       <span>
         Account is now {result.status}; {(result.appsStopped ?? []).length} app(s) stopped, {(result.appsRestored ?? []).length} restored.
         {failed.map((app) => ` ${app.appName}: ${app.reason}.`)}

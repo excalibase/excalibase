@@ -79,7 +79,7 @@ function FailedRow({ item, showReason }: { readonly item: ProjectBrief; readonly
         <span className="truncate font-medium">{name}</span>
         <span className="shrink-0 truncate text-xs text-text-tertiary max-w-[45%]" title={item.ownerEmail}>{item.ownerEmail}</span>
       </Link>
-      {showReason && item.failureReason && <p className="truncate px-1 text-xs text-red-400" title={item.failureReason}>{item.failureReason}</p>}
+      {showReason && item.failureReason && <p className="truncate px-1 text-xs text-bad-text" title={item.failureReason}>{item.failureReason}</p>}
     </li>
   );
 }
@@ -89,7 +89,7 @@ export function FailedColumn({ query }: { readonly query: PagedQuery<ProjectBrie
   const runs = groupRuns(items, (item) => item.failureReason ?? '');
   return (
     <InfiniteColumn title="Failed projects" emptyText="None." {...columnProps(query, items)}>
-      <Runs runs={runs} tone="text-red-400" Row={FailedRow} idOf={(item) => item.projectId} />
+      <Runs runs={runs} tone="text-bad-text" Row={FailedRow} idOf={(item) => item.projectId} />
     </InfiniteColumn>
   );
 }
@@ -104,7 +104,7 @@ function StuckRow({ item }: { readonly item: StuckContainerBrief }) {
         <span className="truncate font-medium">{name}</span>
         <span className="shrink-0 text-xs text-text-tertiary">{plural(item.apps, 'app')}, {plural(item.sites, 'site')}</span>
       </div>
-      <p className="truncate text-xs text-red-400" title={item.orgId}>Blocks {item.orgName || item.orgId}</p>
+      <p className="truncate text-xs text-bad-text" title={item.orgId}>Blocks {item.orgName || item.orgId}</p>
     </li>
   );
 }

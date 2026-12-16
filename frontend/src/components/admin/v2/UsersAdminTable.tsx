@@ -46,7 +46,7 @@ export function userColumns(accountPages = false): Column<ConsoleUser>[] {
             ? <Link to={`/admin/users/${encodeURIComponent(user.id)}`} className="font-medium underline-offset-2 hover:underline" title="Open this account">{user.email}</Link>
             : <span className="font-medium">{user.email}</span>}
           <div className="flex gap-2 text-xs text-text-tertiary">
-            {user.tempMail && <span className="text-amber-400">temp mail</span>}
+            {user.tempMail && <span className="text-warn-text">temp mail</span>}
             {!user.emailVerified && <span>unverified</span>}
             {user.role !== 'user' && <span>{user.role}</span>}
           </div>

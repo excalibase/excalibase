@@ -49,7 +49,7 @@ export function InfiniteColumn(props: InfiniteColumnProps) {
         </ul>
         {empty && <p className="text-sm text-text-tertiary">{emptyText}</p>}
         {loadError && (
-          <div role="alert" className="text-sm text-red-400 flex items-center gap-2">
+          <div role="alert" className="text-sm text-bad-text flex items-center gap-2">
             <span>{loadError}</span>
             <button type="button" className="underline" onClick={onRetry}>Retry</button>
           </div>
@@ -57,7 +57,7 @@ export function InfiniteColumn(props: InfiniteColumnProps) {
         <div ref={sentinel} data-testid="column-status" className="min-h-8 flex items-center text-xs text-text-tertiary">
           {(isLoading || isLoadingMore) && 'Loading…'}
           {loadMoreError && !isLoadingMore && (
-            <span className="text-red-400">Could not load more. <button type="button" className="underline" onClick={onLoadMore}>Retry</button></span>
+            <span className="text-bad-text">Could not load more. <button type="button" className="underline" onClick={onLoadMore}>Retry</button></span>
           )}
           {!hasMore && !loadMoreError && count > 0 && `That's all (${count})`}
         </div>

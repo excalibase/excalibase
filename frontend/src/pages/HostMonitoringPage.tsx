@@ -1,6 +1,6 @@
 import { useState } from 'react';
+import { LoadingRows } from '../components/project/v2/ProjectPage';
 import { Navigate } from 'react-router-dom';
-import { Loader2 } from 'lucide-react';
 import { useAuthStore } from '../stores/auth-store';
 import { useHostMonitoring, useMonitoredContainers } from '../hooks/useMonitoring';
 import type { MonitoringRange } from '../api/monitoring';
@@ -15,10 +15,7 @@ const PLATFORM_ADMIN_ROLES = new Set(['platform_admin', 'platform_operator']);
 
 function Loading({ label }: { readonly label: string }) {
   return (
-    <div className="bg-surface-card border border-border-primary rounded-xl flex items-center justify-center gap-3 py-12">
-      <Loader2 className="w-5 h-5 animate-spin text-purple-400" />
-      <span className="text-sm text-text-secondary">{label}</span>
-    </div>
+    <LoadingRows label={label} />
   );
 }
 
@@ -47,9 +44,7 @@ function ContainersSection({ range }: { readonly range: MonitoringRange }) {
   let body: React.ReactNode;
   if (isLoading) {
     body = (
-      <div className="flex justify-center py-10">
-        <Loader2 className="w-5 h-5 animate-spin text-text-tertiary" />
-      </div>
+      <LoadingRows label="Loading containers" />
     );
   } else if (isError || !data) {
     body = (
