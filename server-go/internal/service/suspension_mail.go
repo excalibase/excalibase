@@ -42,7 +42,7 @@ func NewSuspensionMail(sender email.Sender, cfg SuspensionMailConfig) *Suspensio
 var suspensionRules = map[adminconsole.ReasonCode]struct{ subject, rule string }{
 	adminconsole.ReasonProxyVPN: {
 		"Your Excalibase account was suspended: proxy or VPN service",
-		"Running a proxy, VPN or tunnel service for other people is not allowed on Excalibase.",
+		"Running any proxy, VPN, tunnel or traffic relay, public or private, is not allowed on Excalibase.",
 	},
 	adminconsole.ReasonCryptoMining: {
 		"Your Excalibase account was suspended: cryptocurrency mining",
