@@ -63,50 +63,67 @@ beforeEach(() => {
 });
 
 describe('functions panel: functions tab', () => {
-  test('lists each function with its deploy status and the runtime state', async () => {
+  const rowOf = async (name: string) => (await screen.findByRole('button', { name })).closest('tr') as HTMLElement;
+
+  test('lists each function in a table with its status and last deploy, and the runtime state', async () => {
     renderPanel('functions');
-    const hello = await screen.findByRole('listitem', { name: 'Fn hello' });
-    expect(within(hello).getByText('v3')).toBeInTheDocument();
-    expect(within(hello).getByText('Active')).toBeInTheDocument();
-    expect(within(screen.getByRole('listitem', { name: 'Fn bye' })).getByText('Inactive')).toBeInTheDocument();
+    const table = await screen.findByRole('table', { name: 'Functions' });
+    expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Name', 'Status', 'Last deployed']);
+    expect(within(await rowOf('Fn hello')).getByText('Ready')).toBeInTheDocument();
+    expect(within(await rowOf('Fn bye')).getByText('Inactive')).toBeInTheDocument();
     expect(await screen.findByTestId('panel-status')).toHaveTextContent('Running');
   });
 
-  test('shows the public invoke URL built from the API address', async () => {
+  test('the first function is selected and its invoke URL is built from the API address', async () => {
     renderPanel('functions');
-    const hello = await screen.findByRole('listitem', { name: 'Fn hello' });
-    expect(await within(hello).findByText('https://api.example.com/functions/v1/p1/hello')).toBeInTheDocument();
+    expect(await screen.findByText('https://api.example.com/functions/v1/p1/hello')).toBeInTheDocument();
+    await userEvent.click(await screen.findByRole('button', { name: 'Fn bye' }));
+    expect(await screen.findByText('https://api.example.com/functions/v1/p1/bye')).toBeInTheDocument();
   });
 
   test('says so when the install reports no public address, instead of guessing one', async () => {
     world.apiUrl = undefined;
     renderPanel('functions');
-    const hello = await screen.findByRole('listitem', { name: 'Fn hello' });
-    expect(await within(hello).findByText(/does not report its public API address/i)).toBeInTheDocument();
-    expect(within(hello).queryByText(/functions\/v1/)).not.toBeInTheDocument();
+    expect(await screen.findByText(/does not report its public API address/i)).toBeInTheDocument();
+    expect(screen.queryByText(/functions\/v1/)).not.toBeInTheDocument();
   });
 
-  test('invoking posts to the project route and prints the answer', async () => {
+  test('says calls need a key from this project, with a link to the keys', async () => {
     renderPanel('functions');
-    const hello = await screen.findByRole('listitem', { name: 'Fn hello' });
-    await userEvent.click(await within(hello).findByRole('button', { name: 'Invoke' }));
-    expect(api.post).toHaveBeenCalledWith('/projects/p1/functions/hello/invoke', expect.any(String), expect.anything());
-    expect(await within(hello).findByTestId('invoke-result')).toHaveTextContent('{"ok":true}');
+    expect(await screen.findByText(/Calls need a key from this project/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'API keys' })).toHaveAttribute('href', '/project/p1/api-keys');
   });
 
-  test('a viewer can read the list but cannot invoke or delete', async () => {
+  test('invoking posts the typed body to the project route and prints the answer with its time', async () => {
+    renderPanel('functions');
+    const body = await screen.findByLabelText('Test request body');
+    await userEvent.clear(body);
+    await userEvent.type(body, '{{"a":1}');
+    await userEvent.click(await screen.findByRole('button', { name: 'Invoke' }));
+    expect(api.post).toHaveBeenCalledWith('/projects/p1/functions/hello/invoke', '{"a":1}', expect.anything());
+    expect(await screen.findByTestId('invoke-result')).toHaveTextContent('{"ok":true}');
+    expect(screen.getByText(/Took \d+ ms/)).toBeInTheDocument();
+  });
+
+  test('the result of one function is not shown under another', async () => {
+    renderPanel('functions');
+    await userEvent.click(await screen.findByRole('button', { name: 'Invoke' }));
+    await screen.findByTestId('invoke-result');
+    await userEvent.click(screen.getByRole('button', { name: 'Fn bye' }));
+    expect(screen.queryByTestId('invoke-result')).not.toBeInTheDocument();
+  });
+
+  test('a viewer can read the list and the URL but cannot invoke or delete', async () => {
     world.role = 'viewer';
     renderPanel('functions');
-    const hello = await screen.findByRole('listitem', { name: 'Fn hello' });
-    expect(await within(hello).findByText('https://api.example.com/functions/v1/p1/hello')).toBeInTheDocument();
-    expect(within(hello).queryByRole('button', { name: 'Invoke' })).not.toBeInTheDocument();
-    expect(within(hello).queryByRole('button', { name: 'Delete' })).not.toBeInTheDocument();
+    expect(await screen.findByText('https://api.example.com/functions/v1/p1/hello')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Invoke' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Delete function' })).not.toBeInTheDocument();
   });
 
   test('delete asks for the function id and sends nothing until it is typed', async () => {
     renderPanel('functions');
-    const hello = await screen.findByRole('listitem', { name: 'Fn hello' });
-    await userEvent.click(await within(hello).findByRole('button', { name: 'Delete' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Delete function' }));
     const dialog = await screen.findByRole('dialog');
     const confirm = within(dialog).getByRole('button', { name: 'Delete' });
     expect(confirm).toBeDisabled();
@@ -119,12 +136,31 @@ describe('functions panel: functions tab', () => {
   test('a delete the server refuses is shown, not swallowed', async () => {
     vi.mocked(api.delete).mockRejectedValue(Object.assign(new Error('x'), { response: { status: 409, data: { error: 'in use by a schedule' } } }));
     renderPanel('functions');
-    const hello = await screen.findByRole('listitem', { name: 'Fn hello' });
-    await userEvent.click(await within(hello).findByRole('button', { name: 'Delete' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Delete function' }));
     const dialog = await screen.findByRole('dialog');
     await userEvent.type(within(dialog).getByRole('textbox'), 'hello');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(/in use by a schedule/);
+  });
+
+  test('recent logs of the selected function are shown, with a way to the Logs tab', async () => {
+    world.logs = [{ level: 'info', msg: 'one', ts: 1 }, { level: 'info', msg: 'two', ts: 2 }, { level: 'error', msg: 'three', ts: 3 }, { level: 'info', msg: 'four', ts: 4 }];
+    const { onTab } = renderPanel('functions');
+    const card = (await screen.findByText('Recent logs')).closest('section') as HTMLElement;
+    expect(await within(card).findByText('four')).toBeInTheDocument();
+    expect(within(card).queryByText('one')).not.toBeInTheDocument();
+    await userEvent.click(within(card).getByRole('button', { name: /Open Logs/ }));
+    expect(onTab).toHaveBeenCalledWith('logs');
+  });
+
+  test('secrets are listed by name only, with a way to add one', async () => {
+    world.secrets = [{ key: 'STRIPE_KEY' }];
+    const { onTab } = renderPanel('functions');
+    const card = (await screen.findByRole('heading', { name: 'Secrets' })).closest('section') as HTMLElement;
+    expect(await within(card).findByText('STRIPE_KEY')).toBeInTheDocument();
+    expect(within(card).getByText(/Values are hidden after you save them/)).toBeInTheDocument();
+    await userEvent.click(within(card).getByRole('button', { name: 'Add secret' }));
+    expect(onTab).toHaveBeenCalledWith('secrets');
   });
 });
 
@@ -132,7 +168,7 @@ describe('functions panel: access', () => {
   test('a viewer gets only the Functions tab, even from a link to Secrets or Logs', async () => {
     world.role = 'viewer';
     renderPanel('secrets');
-    expect(await screen.findByRole('listitem', { name: 'Fn hello' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Fn hello' })).toBeInTheDocument();
     expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Functions']);
     expect(screen.queryByTestId('function-secrets')).not.toBeInTheDocument();
     expect(vi.mocked(api.get).mock.calls.some(([url]) => String(url).endsWith('/secrets') || String(url).endsWith('/logs'))).toBe(false);
@@ -147,17 +183,17 @@ describe('functions panel: access', () => {
     await waitFor(() => expect(api.get).toHaveBeenCalledWith('/projects/p1/functions'));
     await act(async () => { await Promise.resolve(); });
     expect(screen.queryByRole('tab')).not.toBeInTheDocument();
-    expect(screen.queryByRole('listitem', { name: 'Fn hello' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Fn hello' })).not.toBeInTheDocument();
     release();
     expect(await screen.findByTestId('function-secrets')).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: 'Secrets' })).toHaveAttribute('aria-selected', 'true');
   });
 
-  test('a viewer is not offered the Deploy function link, a developer is', async () => {
+  test('a viewer is not offered the New function link, a developer is', async () => {
     world.role = 'viewer';
     renderPanel('functions');
-    expect(await screen.findByRole('listitem', { name: 'Fn hello' })).toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: 'Deploy function' })).not.toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Fn hello' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'New function' })).not.toBeInTheDocument();
   });
 
   test('a developer gets all three tabs', async () => {
@@ -170,7 +206,7 @@ describe('functions panel: access', () => {
     world.functions = [];
     renderPanel('functions');
     expect(await screen.findByText('No functions in this project.')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Deploy function' })).toHaveAttribute('href', '/project/p1/edge-functions');
+    expect(screen.getByRole('link', { name: 'New function' })).toHaveAttribute('href', '/project/p1/edge-functions');
   });
 });
 
