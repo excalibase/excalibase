@@ -43,5 +43,5 @@ if failures: sys.exit("%s: %s" % (check, "; ".join(failures)))
 }
 
 render off
-render on --set waker.ciliumPolicy=true
+render on --api-versions cilium.io/v2/CiliumNetworkPolicy
 echo "warm pool RBAC chart cases passed"

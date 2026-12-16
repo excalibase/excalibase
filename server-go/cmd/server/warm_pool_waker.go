@@ -55,7 +55,7 @@ func serverlessIfReachable(cfg config.AppConfig, ingress string, store warmPoolS
 	if ingress == wakerIngressCilium {
 		return buildServerless(cfg, store, kube, parts, leader)
 	}
-	log.Printf("serverless warm pool: no database is put to sleep, SERVERLESS_WAKER_INGRESS is %q: the chart names no way for clients to reach the waker (waker.ciliumPolicy)", ingress)
+	log.Printf("serverless warm pool: no database is put to sleep, SERVERLESS_WAKER_INGRESS is %q: the chart names no way for clients to reach the waker (the cluster serves cilium.io/v2/CiliumNetworkPolicy)", ingress)
 	return nil, nil
 }
 

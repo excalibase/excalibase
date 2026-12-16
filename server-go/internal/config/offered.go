@@ -74,7 +74,7 @@ func (c AppConfig) UnofferedFeatures() []string {
 		}
 	}
 	if c.ProvisionerMode == "k8s" && !c.ServerlessOffered() {
-		add("serverless databases", "SERVERLESS_WAKER_INGRESS=cilium (the chart's waker.ciliumPolicy)")
+		add("serverless databases", "SERVERLESS_WAKER_INGRESS=cilium (set by the chart when the cluster has Cilium)")
 	}
 	if missing := c.AppGitBuildsMissing(); len(missing) > 0 {
 		for _, setting := range missing {

@@ -1,6 +1,6 @@
 #!/usr/bin/env sh
-# The serverless waker (EXC-995) is rendered only when waker.ciliumPolicy=true
-# (the operator states the CNI is Cilium); there is no flag: a DaemonSet whose token is bound to the waker audience and mounted nowhere
+# The serverless waker (EXC-995) is rendered only when the cluster serves cilium.io/v2/CiliumNetworkPolicy
+# (helm .Capabilities; no value); there is no flag: a DaemonSet whose token is bound to the waker audience and mounted nowhere
 # else, an account no role is bound to, and a policy that lets it reach only
 # provisioning's in-cluster port and the project databases.
 #
@@ -56,7 +56,7 @@ if check == "cilium":
         if rules[0]["toPorts"] != [{"ports": [{"port": "1024", "endPort": 65535, "protocol": "TCP"}]}]: failures.append("cilium ports %s" % rules[0].get("toPorts"))
         if cilium[0]["spec"]["endpointSelector"]["matchLabels"] != {"app": "excalibase-waker"}: failures.append("cilium selector")
         if policy["spec"].get("ingress"): failures.append("the K8s policy also admits ingress: %s" % policy["spec"]["ingress"])
-elif cilium: failures.append("a Cilium policy rendered without waker.ciliumPolicy")
+elif cilium: failures.append("a Cilium policy rendered without the Cilium API")
 deployment = next(d for d in docs if d["kind"] == "Deployment" and "provisioning" in d["metadata"]["name"])
 envs = deployment["spec"]["template"]["spec"]["containers"][0]["env"]
 names = [e["name"] for e in envs]
@@ -71,8 +71,9 @@ if failures: sys.exit("%s: " % check + "; ".join(failures))
 
 # No setting, no waker: nothing is rendered or demanded, and the render does not fail.
 render off
-render off --set waker.ciliumPolicy=false
 render off --api-versions cilium.io/v2
-# The operator states the CNI is Cilium: the policy and the env render.
-render cilium --set waker.ciliumPolicy=true
+# A leftover waker.ciliumPolicy value changes nothing: the cluster decides, not a value.
+render off --set waker.ciliumPolicy=true
+# The cluster serves CiliumNetworkPolicy: the policy and the env render, with no value set.
+render cilium --api-versions cilium.io/v2/CiliumNetworkPolicy
 echo "waker chart cases passed"
