@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { serverErrorMessage } from '../utils/serverError';
-import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
+import { useParams, useNavigate } from 'react-router-dom';
 import { Settings, Users, Trash2, UserPlus, Shield, ChevronRight, Database, Clock, KeyRound } from 'lucide-react';
 import { getOrg, listOrgMembers, inviteOrgMember, removeOrgMember, updateOrgMemberRole, updateOrg, deleteOrg, listPendingInvites, type Org, type OrgMember, type PendingInvite } from '../api/orgs';
 import { api } from '../api/client';
@@ -9,7 +9,8 @@ import { InviteLinkNotice } from '../components/InviteLinkNotice';
 import { HeldBackupsSection } from '../components/HeldBackupsSection';
 import { useAuthStore } from '../stores/auth-store';
 import { useOrgAccess } from '../hooks/useOrgAccess';
-import { useFeatureEnabled, useOrgLifecycle, useStudioV2 } from '../hooks/useDeploymentMode';
+import { useFeatureEnabled, useOrgLifecycle, useStudioV2Settling } from '../hooks/useDeploymentMode';
+import { OrgV2Page } from './org/OrgV2Page';
 import { AccessTab } from '../components/iam/AccessTab';
 import { MemberPolicies } from '../components/iam/MemberPolicies';
 
@@ -31,7 +32,7 @@ const ROLE_COLORS: Record<string, string> = {
 // server answers the same whether or not the address has an account.
 const INVITE_HELP = 'The person joins when they accept the invite with their own verified address. They get an e-mail with a link to create an account or sign in; you also get the link, to send yourself.';
 
-export function OrgDetailPage() {
+function OrgDetailV1() {
   const { orgId } = useParams<{ orgId: string }>();
   const navigate = useNavigate();
   const currentUser = useAuthStore((s) => s.user);
@@ -41,15 +42,7 @@ export function OrgDetailPage() {
   const [pendingInvites, setPendingInvites] = useState<PendingInvite[]>([]);
   const [projects, setProjects] = useState<DatabaseInstance[]>([]);
   const [loading, setLoading] = useState(true);
-  // The console navigation opens the members and settings tabs by ?tab=.
-  const [searchParams] = useSearchParams();
-  const requestedTab = searchParams.get('tab');
-  // Only with studio_v2 on; with it off the page opens on its projects as before.
-  const { enabled: studioV2 } = useStudioV2();
   const [tab, setTab] = useState<'projects' | 'members' | 'settings' | 'access'>('projects');
-  useEffect(() => {
-    if (studioV2 && (requestedTab === 'members' || requestedTab === 'settings' || requestedTab === 'access')) setTab(requestedTab);
-  }, [studioV2, requestedTab]);
   // The policy routes need Admin and answer 404 while the feature is off, so neither is asked for otherwise.
   const { enabled: iamFeature } = useFeatureEnabled('iam');
   const [policiesOf, setPoliciesOf] = useState<string | null>(null);
@@ -423,4 +416,11 @@ export function OrgDetailPage() {
       )}
     </div>
   );
+}
+
+// The organization page: with studio_v2 the console's Access (IAM) and Organization settings pages, else the tabbed page.
+export function OrgDetailPage() {
+  const { enabled, loading } = useStudioV2Settling();
+  if (loading) return <div className="flex items-center justify-center h-64"><div className="animate-spin rounded-full h-8 w-8 border-b-2 border-purple-500" /></div>;
+  return enabled ? <OrgV2Page /> : <OrgDetailV1 />;
 }

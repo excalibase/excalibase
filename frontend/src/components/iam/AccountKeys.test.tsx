@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AccountKeys } from './AccountKeys';
 import { api } from '../../api/client';
+import { useHeldSecret } from '../../stores/held-secret';
 
 vi.mock('../../api/client', () => ({ api: { get: vi.fn(), post: vi.fn(), delete: vi.fn() } }));
 
@@ -28,7 +29,6 @@ describe('AccountKeys', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     keysAnswer = [key];
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
     vi.mocked(api.get).mockImplementation((url: string) =>
       url === KEYS_URL ? Promise.resolve({ data: { keys: keysAnswer } } as never) : Promise.reject(new Error(`unexpected GET ${url}`)));
   });
@@ -80,6 +80,23 @@ describe('AccountKeys', () => {
     expect(await screen.findByText(/copied/i)).toBeInTheDocument();
   });
 
+  test('the secret dialog is held and nothing but "I have saved it" closes it', async () => {
+    const u = userEvent.setup();
+    useHeldSecret.setState({ holders: [] });
+    vi.mocked(api.post).mockResolvedValue({ data: { ...key, keyId: 'key-two', secret: SECRET } } as never);
+    renderKeys();
+    await screen.findByTestId('account-key');
+    await u.click(screen.getByRole('button', { name: 'Create key' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Service account key created' });
+    expect(within(dialog).queryByRole('button', { name: 'Close' })).not.toBeInTheDocument();
+    expect(useHeldSecret.getState().holders).toHaveLength(1);
+    await u.keyboard('{Escape}');
+    expect(screen.getByRole('dialog', { name: 'Service account key created' })).toBeInTheDocument();
+    await u.click(within(dialog).getByRole('button', { name: /i have saved it/i }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(useHeldSecret.getState().holders).toEqual([]);
+  });
+
   test('the secret is not stored in the browser', async () => {
     vi.mocked(api.post).mockResolvedValue({ data: { ...key, keyId: 'key-two', secret: SECRET } } as never);
     const u = userEvent.setup();
@@ -106,10 +123,11 @@ describe('AccountKeys', () => {
     vi.mocked(api.delete).mockResolvedValue({ data: null } as never);
     renderKeys();
     const row = await screen.findByTestId('account-key');
-    vi.mocked(window.confirm).mockReturnValueOnce(false);
     await u.click(within(row).getByRole('button', { name: /revoke/i }));
+    await u.click(screen.getByTestId('modal-cancel'));
     expect(api.delete).not.toHaveBeenCalled();
     await u.click(within(row).getByRole('button', { name: /revoke/i }));
+    await u.click(screen.getByTestId('modal-confirm'));
     await waitFor(() => expect(api.delete).toHaveBeenCalledWith(`${KEYS_URL}key-one`));
   });
 
@@ -121,6 +139,7 @@ describe('AccountKeys', () => {
     const rows = await screen.findAllByTestId('account-key');
     expect(within(rows[1]).queryByRole('button', { name: /revoke/i })).not.toBeInTheDocument();
     await u.click(within(rows[0]).getByRole('button', { name: /revoke/i }));
+    await u.click(screen.getByTestId('modal-confirm'));
     expect(await screen.findByRole('alert')).toHaveTextContent('only an Owner may change this account');
   });
 });

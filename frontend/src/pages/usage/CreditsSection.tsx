@@ -44,11 +44,11 @@ function TrialOffer({ orgId, overview }: { readonly orgId: string; readonly over
         type="button"
         disabled={!agreed || accept.isPending}
         onClick={() => accept.mutate(overview.termsVersion)}
-        className="rounded-lg bg-purple-600 px-3 py-1.5 text-white disabled:opacity-50"
+        className="pri"
       >
         Accept and get {dollars(amountMicros)}
       </button>
-      {accept.error && <p role="alert" className="text-red-400">{serverErrorMessage(accept.error, 'Could not record your acceptance')}</p>}
+      {accept.error && <p role="alert" className="text-bad-text">{serverErrorMessage(accept.error, 'Could not record your acceptance')}</p>}
     </div>
   );
 }
@@ -109,7 +109,7 @@ function BurnDays({ days }: { readonly days: CreditBurn['days'] }) {
     <ul aria-label={`Burn over the last ${days.length} days`} className="grid grid-cols-7 gap-1 text-xs text-text-secondary">
       {days.map((day) => (
         <li key={day.day} className="flex flex-col items-center gap-1">
-          <span className="flex h-12 w-full items-end"><span className="w-full rounded-sm bg-purple-500/70" style={{ height: `${Math.max(2, Math.round((day.micros / largest) * 100))}%` }} /></span>
+          <span className="flex h-12 w-full items-end"><span className="w-full rounded-sm bg-purple-500" style={{ height: `${Math.max(2, Math.round((day.micros / largest) * 100))}%` }} /></span>
           <span>{day.day}</span>
           <span className="text-text-primary">{dollars(day.micros)}</span>
         </li>
@@ -148,7 +148,7 @@ function GraceNote({ zero }: { readonly zero: CreditZero }) {
   const ends = zero.graceEndsAt ? parseInstant(zero.graceEndsAt) : Number.NaN;
   if (!zero.atZero || Number.isNaN(ends) || ends <= Date.now()) return null;
   return (
-    <p className="text-amber-400">
+    <p className="text-warn-text">
       Your credit is used up. New services and growth are blocked. Compute above your free allowance pauses on {new Date(ends).toLocaleDateString()}; your data is never deleted.
     </p>
   );
@@ -180,7 +180,7 @@ function Statement({ orgId }: { readonly orgId: string }) {
     <div className="flex flex-wrap items-center gap-2">
       <label className="flex items-center gap-2">
         <span>Statement for</span>
-        <select value={month} onChange={(event) => setMonth(event.target.value)} className="rounded-lg border border-border-primary bg-bg-secondary p-1.5 text-text-primary">
+        <select value={month} onChange={(event) => setMonth(event.target.value)} className="inp">
           {months.map((value) => <option key={value} value={value}>{value}</option>)}
         </select>
       </label>
@@ -193,12 +193,12 @@ function Statement({ orgId }: { readonly orgId: string }) {
 export function CreditsSection({ orgId }: { readonly orgId: string }) {
   const { data, isLoading, error } = useOrgCredits(orgId, true);
   if (isLoading) return <p className="text-sm text-text-secondary">Loading credit…</p>;
-  if (error || !data) return <p role="alert" className="rounded-xl border border-red-500/30 bg-red-500/10 p-4 text-sm text-red-400">Could not load your credit. Reload the page to try again.</p>;
+  if (error || !data) return <p role="alert" className="rounded-lg border border-bad-border bg-bad-surface p-4 text-[13px] text-bad-text">Could not load your credit. Reload the page to try again.</p>;
   const left = daysLeft(data.nextExpiry, new Date());
   return (
     <>
       <Section title="Credits">
-        <Line label="Balance" value={dollars(data.balanceMicros)} />
+        <Line label="Balance" value={dollars(data.balanceMicros)} large />
         {data.zero && <GraceNote zero={data.zero} />}
         {data.nextExpiry && <Line label="Next credit expires" value={`${formatInstant(data.nextExpiry)} (${left} day${left === 1 ? '' : 's'} left)`} />}
         {data.lots.length > 1 && data.lots.map((lot) => (

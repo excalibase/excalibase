@@ -46,7 +46,7 @@ function RegenerateForm({ onCodes, onCancel }: { readonly onCodes: (codes: strin
         </Button>
         <Button type="button" variant="secondary" onClick={onCancel}>Cancel</Button>
       </div>
-      {error && <p role="alert" className="text-red-400">{error}</p>}
+      {error && <p role="alert" className="text-bad-text">{error}</p>}
     </form>
   );
 }
@@ -71,7 +71,7 @@ export function RecoveryCodesSection({ left }: { readonly left: number }) {
   }
   return (
     <div className="space-y-3">
-      <p data-testid="recovery-codes-left" className={codesLeft < FEW_CODES_LEFT ? 'text-amber-400' : 'text-text-secondary'}>
+      <p data-testid="recovery-codes-left" className={codesLeft < FEW_CODES_LEFT ? 'text-warn-text' : 'text-text-secondary'}>
         {codesLeftText(codesLeft)}.{codesLeft < FEW_CODES_LEFT && ' Regenerate them before you run out.'}
       </p>
       {stage.kind === 'form'

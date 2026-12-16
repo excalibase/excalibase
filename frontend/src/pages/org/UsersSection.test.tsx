@@ -1,0 +1,164 @@
+import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { UsersSection } from './UsersSection';
+import { api } from '../../api/client';
+import { useHeldSecret } from '../../stores/held-secret';
+import type { OrgAction } from '../../api/orgs';
+
+vi.mock('../../api/client', () => ({ api: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() } }));
+
+const MEMBERS = [
+  { orgId: 'o1', userId: 'u-me', role: 'owner', email: 'me@x.test', username: 'me' },
+  { orgId: 'o1', userId: 'u-dev', role: 'developer', email: 'dev@x.test', username: 'dev' },
+];
+const INVITES = [
+  { id: 1, orgId: 'o1', email: 'soon@x.test', role: 'viewer', invitedBy: 'u-me', expiresAt: '2099-01-01T00:00:00Z' },
+  { id: 2, orgId: 'o1', email: 'late@x.test', role: 'developer', invitedBy: 'u-me', expiresAt: '2020-01-01T00:00:00Z' },
+];
+const POLICIES = [{ id: 'ReadOnly', name: 'ReadOnly', managed: true, version: 1, denyBearing: false, document: { version: 1, statements: [] } }];
+const HELD = [{ policy: 'ReadOnly', managed: true, scope: '*', denyBearing: false }];
+const ALL: OrgAction[] = ['iam:InviteMember', 'iam:UpdateMember', 'iam:RemoveMember'];
+
+interface Setup { can?: OrgAction[]; showAccess?: boolean; membersFail?: boolean }
+
+function setup({ can = ALL, showAccess = true, membersFail = false }: Setup = {}) {
+  vi.mocked(api.get).mockImplementation(async (url: string) => {
+    if (url === '/orgs/o1/members') {
+      if (membersFail) throw { response: { status: 500, data: { error: 'members unavailable' } } };
+      return { data: MEMBERS } as never;
+    }
+    if (url === '/orgs/o1/invites') return { data: INVITES } as never;
+    if (url === '/orgs/o1/iam/policies/') return { data: { policies: POLICIES } } as never;
+    if (url.startsWith('/orgs/o1/iam/members/')) return { data: { attachments: HELD } } as never;
+    throw new Error(`unexpected GET ${url}`);
+  });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <UsersSection orgId="o1" currentUserId="u-me" can={(a) => can.includes(a)} showAccess={showAccess} />
+    </QueryClientProvider>,
+  );
+}
+
+const rowOf = async (name: string) => (await screen.findByText(name)).closest('tr') as HTMLElement;
+
+beforeEach(() => {
+  vi.mocked(api.post).mockReset();
+  vi.mocked(api.patch).mockReset();
+  vi.mocked(api.delete).mockReset();
+  useHeldSecret.setState({ holders: [] });
+});
+afterEach(() => vi.restoreAllMocks());
+
+describe('Users of the Access (IAM) page', () => {
+  test('lists people with their policies as chips; the owner and the signed-in person cannot be changed', async () => {
+    setup();
+    const dev = await rowOf('dev');
+    expect(within(dev).getByText('dev@x.test')).toBeInTheDocument();
+    expect(await within(dev).findByText('ReadOnly')).toBeInTheDocument();
+    expect(within(dev).getByLabelText('Role for dev')).toHaveValue('developer');
+    const me = await rowOf('me');
+    expect(within(me).queryByLabelText('Role for me')).not.toBeInTheDocument();
+    expect(within(me).queryByRole('button', { name: /Remove me/ })).not.toBeInTheDocument();
+    expect(within(me).getByText('owner')).toBeInTheDocument();
+  });
+
+  test('a role change goes to the server for that user id, not for a row position', async () => {
+    setup();
+    vi.mocked(api.patch).mockResolvedValue({ data: {} } as never);
+    const dev = await rowOf('dev');
+    await userEvent.selectOptions(within(dev).getByLabelText('Role for dev'), 'viewer');
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/orgs/o1/members/u-dev', { role: 'viewer' }));
+  });
+
+  test('remove asks first; a refusal is shown and the list stays', async () => {
+    setup();
+    const dev = await rowOf('dev');
+    await userEvent.click(within(dev).getByRole('button', { name: 'Remove dev' }));
+    expect(api.delete).not.toHaveBeenCalled();
+    vi.mocked(api.delete).mockRejectedValueOnce({ response: { status: 409, data: { error: 'last owner stays' } } });
+    await userEvent.click(screen.getByTestId('modal-confirm'));
+    expect(await screen.findByText('last owner stays')).toBeInTheDocument();
+    expect(api.delete).toHaveBeenCalledWith('/orgs/o1/members/u-dev');
+    expect(screen.getByText('dev')).toBeInTheDocument();
+  });
+
+  test('Edit policies opens the attach and detach panel under the person', async () => {
+    setup();
+    const dev = await rowOf('dev');
+    await userEvent.click(within(dev).getByRole('button', { name: 'Edit policies for dev' }));
+    expect(await screen.findByTestId('attachments')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Detach ReadOnly' })).toBeInTheDocument();
+  });
+
+  test('without the right to see policies there is no policies column and no Edit policies', async () => {
+    setup({ showAccess: false });
+    await rowOf('dev');
+    expect(screen.queryByRole('columnheader', { name: 'Attached policies' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Edit policies/ })).not.toBeInTheDocument();
+  });
+
+  test('a viewer sees the people and the invites but no way to change them', async () => {
+    setup({ can: [], showAccess: false });
+    await rowOf('dev');
+    expect(screen.queryByLabelText('Role for dev')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Remove dev' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('form', { name: 'Invite' })).not.toBeInTheDocument();
+    expect(screen.getByText('soon@x.test')).toBeInTheDocument();
+  });
+
+  test('a failed member list says what happened', async () => {
+    setup({ membersFail: true });
+    expect(await screen.findByText('Could not load the members')).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('members unavailable');
+  });
+
+  test('pending invites show their role and expiry, and mark an expired one', async () => {
+    setup();
+    const late = await rowOf('late@x.test');
+    expect(within(late).getByText('developer')).toBeInTheDocument();
+    expect(within(late).getByText(/Expired/)).toBeInTheDocument();
+    const soon = await rowOf('soon@x.test');
+    expect(within(soon).queryByText(/Expired/)).not.toBeInTheDocument();
+  });
+});
+
+describe('inviting', () => {
+  test('sends email and role; the one-time link is held until Done', async () => {
+    setup();
+    vi.mocked(api.post).mockResolvedValue({ data: { status: 'pending', inviteLink: '/invite/abc', emailed: false } } as never);
+    await rowOf('dev');
+    const form = screen.getByRole('form', { name: 'Invite' });
+    await userEvent.type(within(form).getByLabelText('Email'), 'new@x.test');
+    await userEvent.selectOptions(within(form).getByLabelText('Role'), 'viewer');
+    await userEvent.click(within(form).getByRole('button', { name: 'Send invite' }));
+    expect(api.post).toHaveBeenCalledWith('/orgs/o1/members', { email: 'new@x.test', role: 'viewer' });
+    expect(await screen.findByTestId('invite-link')).toHaveValue(`${window.location.origin}/invite/abc`);
+    expect(useHeldSecret.getState().holders).toHaveLength(1);
+    await userEvent.click(screen.getByRole('button', { name: 'Done' }));
+    expect(screen.queryByTestId('invite-link')).not.toBeInTheDocument();
+    expect(useHeldSecret.getState().holders).toEqual([]);
+  });
+
+  test('an emailed invite does not hold the shell: the link in the mail is the second copy', async () => {
+    setup();
+    vi.mocked(api.post).mockResolvedValue({ data: { status: 'pending', inviteLink: '/invite/abc', emailed: true } } as never);
+    await rowOf('dev');
+    await userEvent.type(screen.getByLabelText('Email'), 'new@x.test');
+    await userEvent.click(screen.getByRole('button', { name: 'Send invite' }));
+    await screen.findByTestId('invite-link');
+    expect(useHeldSecret.getState().holders).toEqual([]);
+  });
+
+  test('a refusal stays in the form, and a double click sends once', async () => {
+    setup();
+    vi.mocked(api.post).mockImplementationOnce(() => new Promise((_, reject) => setTimeout(() => reject({ response: { status: 403, data: { error: 'no seats left' } } }), 30)));
+    await rowOf('dev');
+    await userEvent.type(screen.getByLabelText('Email'), 'new@x.test');
+    await userEvent.dblClick(screen.getByRole('button', { name: 'Send invite' }));
+    expect(await screen.findByText('no seats left')).toBeInTheDocument();
+    expect(api.post).toHaveBeenCalledTimes(1);
+  });
+});

@@ -79,4 +79,13 @@ describe('DialogFrame closing', () => {
     expect(onClose).not.toHaveBeenCalled();
     expect(screen.queryByRole('button', { name: 'Close' })).not.toBeInTheDocument();
   });
+  test('busy: nothing closes it, and focus is not moved', async () => {
+    const user = userEvent.setup();
+    const { onClose } = mount(<><input aria-label="one" /><input aria-label="two" /></>, { busy: true });
+    screen.getByLabelText('two').focus();
+    await user.keyboard('{Escape}');
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: 'Close' })).not.toBeInTheDocument();
+    expect(screen.getByLabelText('two')).toHaveFocus();
+  });
 });

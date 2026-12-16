@@ -7,7 +7,8 @@ import { CreateKeyForm } from '../components/accesskeys/CreateKeyForm';
 import { KeyTable } from '../components/accesskeys/KeyTable';
 import { NewKeyNotice } from '../components/accesskeys/NewKeyNotice';
 import { RotateKeyDialog } from '../components/accesskeys/RotateKeyDialog';
-import { useFeatureEnabled } from '../hooks/useDeploymentMode';
+import { useFeatureEnabled, useStudioV2 } from '../hooks/useDeploymentMode';
+import { AccessKeysV2 } from '../components/accesskeys/v2/AccessKeysV2';
 import { useInstances } from '../hooks/useProvisioning';
 import { useKeyPolicies } from '../api/keyPolicies';
 import { AccessTokensPage } from './AccessTokensPage';
@@ -115,6 +116,8 @@ function AccessKeysView() {
 // Access keys while the server reports the feature; until then, and when it is off, the page as before.
 export function AccessKeysPage() {
   const { enabled, isLoading } = useFeatureEnabled('accesskeys');
+  const studioV2 = useStudioV2().enabled;
   if (isLoading) return <Loader2 className="w-5 h-5 animate-spin text-text-secondary" aria-label="Loading" />;
-  return enabled ? <AccessKeysView /> : <AccessTokensPage />;
+  if (!enabled) return <AccessTokensPage />;
+  return studioV2 ? <AccessKeysV2 /> : <AccessKeysView />;
 }

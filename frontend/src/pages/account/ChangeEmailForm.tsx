@@ -29,7 +29,7 @@ function Pending({ newEmail, onCancelled }: { readonly newEmail: string; readonl
         If {newEmail} can receive mail, a confirmation link is on its way. Open it in this browser while signed in to this account.
       </p>
       <Button type="button" variant="secondary" onClick={cancel} disabled={busy}>Cancel the change</Button>
-      {error && <p role="alert" className="text-red-400">{error}</p>}
+      {error && <p role="alert" className="text-bad-text">{error}</p>}
     </div>
   );
 }
@@ -72,7 +72,7 @@ export function ChangeEmailForm({ twoStepOn }: { readonly twoStepOn: boolean }) 
       <Button type="submit" disabled={busy || !newEmail || !password}>
         {busy && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />} Change email
       </Button>
-      {error && <p role="alert" className="text-red-400">{error}</p>}
+      {error && <p role="alert" className="text-bad-text">{error}</p>}
     </form>
   );
 }

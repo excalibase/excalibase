@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { Button } from '../Button';
+import { useHoldSecret } from '../../hooks/useHoldSecret';
 import { confirmEnrollment, startEnrollment, type Enrollment } from '../../api/studioMfa';
 import { serverErrorMessage } from '../../utils/serverError';
 
-export const FIELD_CLASS = 'w-full max-w-xs px-3 py-2 bg-bg-secondary border border-border-primary rounded-lg text-text-primary focus:outline-none focus:ring-2 focus:ring-purple-500';
+export const FIELD_CLASS = 'inp w-full max-w-xs';
 
 // The enrolment's QR code. The library loads only when someone sets two-step up.
 function QrCode({ uri }: { readonly uri: string }) {
@@ -25,6 +26,7 @@ const NEW_CODES_INTRO = 'Two-step sign-in is on.';
 
 // The recovery codes, shown once: after set-up, or after they are regenerated.
 export function RecoveryCodes({ codes, onDone, intro = NEW_CODES_INTRO }: { readonly codes: readonly string[]; readonly onDone: () => void; readonly intro?: string }) {
+  useHoldSecret('recovery-codes', true);
   return (
     <div className="space-y-3" data-testid="recovery-codes">
       <p className="text-text-secondary">
@@ -76,7 +78,7 @@ export function Enroll({ onConfirmed, onConfirming }: { readonly onConfirmed: (c
         <Button type="submit" disabled={busy || password === ''}>
           Set up two-step sign-in
         </Button>
-        {error && <p role="alert" className="text-red-400">{error}</p>}
+        {error && <p role="alert" className="text-bad-text">{error}</p>}
       </form>
     );
   }
@@ -106,7 +108,7 @@ export function Enroll({ onConfirmed, onConfirming }: { readonly onConfirmed: (c
       <Button type="submit" disabled={busy || code.trim() === ''}>
         {busy && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />} Turn on
       </Button>
-      {error && <p role="alert" className="text-red-400">{error}</p>}
+      {error && <p role="alert" className="text-bad-text">{error}</p>}
     </form>
   );
 }

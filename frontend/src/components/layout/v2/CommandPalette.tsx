@@ -1,6 +1,7 @@
 import { useEffect, useMemo } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { Command } from 'cmdk';
+import { mayLeave } from '../../../stores/held-secret';
 import { BookOpen, Boxes, Database, Compass } from 'lucide-react';
 import { useMyProjects, useCurrentOrg } from '../../../hooks/useMemberOrgs';
 import { DOCS_LINKS, shellNav } from './navV2';
@@ -39,6 +40,7 @@ export function CommandPalette({ open, onOpenChange }: { readonly open: boolean;
   }, [org?.id]);
 
   const go = (to: string, external?: boolean) => {
+    if (!external && !mayLeave()) return;
     onOpenChange(false);
     if (external) window.open(to, '_blank', 'noopener');
     else navigate(to);

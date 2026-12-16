@@ -10,7 +10,7 @@ export function PolicyDetail({ orgId, policy }: Readonly<{ orgId: string; policy
       <pre data-testid="policy-document" className="p-3 rounded bg-bg-secondary text-xs text-text-primary overflow-x-auto">{JSON.stringify(policy.document, null, 2)}</pre>
       <div data-testid="policy-holders" className="text-xs text-text-secondary">
         <p className="font-medium text-text-primary mb-1">Held by</p>
-        {holders.isError && <p role="alert" className="text-red-400">{serverErrorMessage(holders.error, 'The holders could not be loaded')}</p>}
+        {holders.isError && <p role="alert" className="text-bad-text">{serverErrorMessage(holders.error, 'The holders could not be loaded')}</p>}
         {holders.data?.length === 0 && <p>Nobody holds this policy.</p>}
         <ul className="space-y-0.5">
           {holders.data?.map((holder) => (

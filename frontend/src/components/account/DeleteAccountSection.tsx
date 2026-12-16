@@ -30,7 +30,7 @@ function WhatHappens({ preview }: { readonly preview: DeletionPreview }) {
       </p>
       <p>Kept: the audit log, abuse records, and the record that this address already claimed the sign-up credit.</p>
       {preview.teamKeys.length > 0 && (
-        <p data-testid="delete-team-keys" className="text-amber-400">
+        <p data-testid="delete-team-keys" className="text-warn-text">
           Keys you made that act in organizations you share stop working too: {names(preview.teamKeys)}.
         </p>
       )}
@@ -123,7 +123,7 @@ function DeleteForm({ twoStepOn, onRefused }: { readonly twoStepOn: boolean; rea
       <Button type="submit" variant="danger" disabled={busy || !confirmed}>
         {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Trash2 className="h-4 w-4" aria-hidden="true" />} Delete my account
       </Button>
-      {error && <p role="alert" className="text-red-400">{error}</p>}
+      {error && <p role="alert" className="text-bad-text">{error}</p>}
     </form>
   );
 }
@@ -155,10 +155,10 @@ export function DeleteAccountSection({ twoStepOn }: { readonly twoStepOn: boolea
   const preview = useQuery({ queryKey: DELETION_PREVIEW_KEY, queryFn: getDeletionPreview, enabled });
   if (!enabled) return null;
   return (
-    <section aria-label="Delete account" data-testid="delete-account" className="space-y-3 rounded-xl border border-red-500/40 bg-surface-card p-4 text-sm">
-      <h2 className="text-[15px] font-semibold text-red-400">Delete account</h2>
+    <section aria-label="Delete account" data-testid="delete-account" className="space-y-3 rounded-[10px] border border-[#6b2a2a] bg-surface-card p-4 text-sm">
+      <h2 className="text-[15px] font-semibold text-bad-text">Delete account</h2>
       {preview.isLoading && <Loader2 className="h-4 w-4 animate-spin" aria-label="Loading" />}
-      {preview.isError && <p role="alert" className="text-red-400">Could not read what deleting your account would remove.</p>}
+      {preview.isError && <p role="alert" className="text-bad-text">Could not read what deleting your account would remove.</p>}
       {preview.data && <DeletionBody preview={preview.data} twoStepOn={twoStepOn} refresh={() => void preview.refetch()} />}
     </section>
   );

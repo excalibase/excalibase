@@ -94,13 +94,13 @@ function Row({ backup, orgId }: Readonly<{ backup: HeldBackup; orgId: string }>)
         </td></tr>
       )}
       {restore.error && (
-        <tr><td colSpan={8} role="alert" className="pb-2 text-red-400">{heldBackupErrorText(restore.error, 'The restore did not start. Try again.')}</td></tr>
+        <tr><td colSpan={8} role="alert" className="pb-2 text-bad-text">{heldBackupErrorText(restore.error, 'The restore did not start. Try again.')}</td></tr>
       )}
       {download.error && (
-        <tr><td colSpan={8} role="alert" className="pb-2 text-red-400">{heldBackupErrorText(download.error, 'The download did not start. Try again.')}</td></tr>
+        <tr><td colSpan={8} role="alert" className="pb-2 text-bad-text">{heldBackupErrorText(download.error, 'The download did not start. Try again.')}</td></tr>
       )}
       {unsafeLink && (
-        <tr><td colSpan={8} role="alert" className="pb-2 text-red-400">{UNSAFE_LINK_TEXT}</td></tr>
+        <tr><td colSpan={8} role="alert" className="pb-2 text-bad-text">{UNSAFE_LINK_TEXT}</td></tr>
       )}
     </>
   );
@@ -112,11 +112,11 @@ export function HeldBackupsSection({ orgId }: Readonly<{ orgId: string }>) {
   const backups = data?.backups;
   if (!featureOn) return null;
   return (
-    <div className="p-4 bg-surface-card border border-border-primary rounded-lg space-y-3" data-testid="held-backups">
+    <div className="p-4 bg-surface-card border border-border-primary rounded-[10px] space-y-3 text-[13px]" data-testid="held-backups">
       <h3 className="font-semibold text-text-primary">Backups kept from deleted projects</h3>
       <p className="text-sm text-text-secondary">{data ? `Held for ${data.retentionDays} days after a project is deleted, then removed. ` : ''}A backup that is not restorable yet can still be downloaded.</p>
       {isLoading && <p className="text-sm text-text-secondary">Loading…</p>}
-      {isError && <p role="alert" className="text-sm text-red-400">The held backups could not be loaded.</p>}
+      {isError && <p role="alert" className="text-sm text-bad-text">The held backups could not be loaded.</p>}
       {backups?.length === 0 && <p className="text-sm text-text-secondary">No backups are being kept.</p>}
       {backups && backups.length > 0 && (
         <table className="w-full text-sm text-text-secondary text-left">

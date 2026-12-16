@@ -190,3 +190,14 @@ describe('AccountSecurityPage', () => {
     expect(screen.queryByTestId('recovery-codes-left')).not.toBeInTheDocument();
   });
 });
+
+describe('AccountSecurityPage with studio_v2', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  test('the old address shows the Account page, whose sections are the same', async () => {
+    renderPage(false, { studio_v2: true });
+    expect(await screen.findByTestId('account-page')).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Set up two-step sign-in' })).toBeInTheDocument();
+    expect(screen.queryByTestId('account-security-page')).not.toBeInTheDocument();
+  });
+});

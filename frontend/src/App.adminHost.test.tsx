@@ -1,7 +1,7 @@
 import { describe, test, expect, vi, beforeEach } from 'vitest';
-import { act, render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import App from './App';
 import { api } from './api/client';
 import { useAuthStore } from './stores/auth-store';
@@ -21,11 +21,18 @@ function serve(adminHost: string) {
   });
 }
 
+function Where() {
+  return <p data-testid="where">{useLocation().pathname}</p>;
+}
+
+// Cold module loads can be slow on a busy machine; every wait below is for a state, never for a time.
+const SLOW = { timeout: 15_000 };
+
 function renderAt(path: string) {
   useAuthStore.setState({ user: { id: '1', username: 'admin', email: 'a@e.test', role: 'platform_admin' }, isAuthenticated: true });
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <MemoryRouter initialEntries={[path]}><App /></MemoryRouter>
+      <MemoryRouter initialEntries={[path]}><App /><Where /></MemoryRouter>
     </QueryClientProvider>,
   );
 }
@@ -38,8 +45,8 @@ describe('/admin/host is served only on the admin host', () => {
   test('on another host it redirects to / and asks the server nothing', async () => {
     serve('admin.example.test');
     renderAt('/admin/host');
-    expect(await screen.findByRole('navigation', { name: 'Main' })).toBeInTheDocument();
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+    expect(await screen.findByRole('navigation', { name: 'Main' }, SLOW)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent(/^\/$/), SLOW);
     expect(screen.queryByTestId('host-cards')).not.toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: /host/i })).not.toBeInTheDocument();
     expect(monitoringCalls()).toHaveLength(0);
@@ -48,6 +55,6 @@ describe('/admin/host is served only on the admin host', () => {
   test('on the admin host the page is served and asks for the host data', async () => {
     serve('localhost');
     renderAt('/admin/host');
-    await vi.waitFor(() => expect(monitoringCalls().length).toBeGreaterThan(0));
+    await vi.waitFor(() => expect(monitoringCalls().length).toBeGreaterThan(0), SLOW);
   });
 });

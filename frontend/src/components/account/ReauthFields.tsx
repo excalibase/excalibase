@@ -1,6 +1,6 @@
 import type { FreshProof } from '../../api/accountDelete';
 
-export const FIELD_CLASS = 'w-full max-w-xs px-3 py-2 bg-bg-secondary border border-border-primary rounded-lg text-text-primary focus:outline-none focus:ring-2 focus:ring-purple-500';
+export const FIELD_CLASS = 'inp w-full max-w-xs';
 
 export interface ReauthValue {
   readonly password: string;

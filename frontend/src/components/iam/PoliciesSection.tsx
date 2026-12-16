@@ -1,25 +1,29 @@
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Button } from '../Button';
 import { serverErrorMessage } from '../../utils/serverError';
 import { deletePolicy, type Policy } from '../../api/iam';
+import { ConfirmModal } from '../ui/ConfirmModal';
+import { SkeletonCard } from '../ui/Skeleton';
+import { Badge } from '../ui/v2/Badge';
+import { Alert } from '../ui/v2/PageParts';
 import { PolicyDetail } from './PolicyDetail';
 import { PolicyEditor } from './PolicyEditor';
 import { policiesKey, usePolicies } from './usePolicies';
 
 type Editing = { readonly policy?: Policy } | null;
+const SMALL = 'btn !min-h-8 !px-2.5 !py-1';
 
 function PolicyRow({ orgId, policy, onEdit, onDelete }: Readonly<{ orgId: string; policy: Policy; onEdit: () => void; onDelete: () => void }>) {
   const [open, setOpen] = useState(false);
   return (
-    <li data-testid="policy-row" className="p-3 bg-surface-card border border-border-primary rounded-lg">
-      <div className="flex items-center gap-3">
-        <span className="flex-1 font-medium text-sm text-text-primary">{policy.name}</span>
-        <span className="px-2 py-0.5 rounded text-xs bg-bg-secondary text-text-secondary">{policy.managed ? 'Built-in' : 'Custom'}</span>
-        {policy.denyBearing && <span className="px-2 py-0.5 rounded text-xs bg-red-500/20 text-red-400">deny</span>}
-        <Button type="button" variant="secondary" aria-expanded={open} aria-label={`View ${policy.name}`} onClick={() => setOpen(!open)}>View</Button>
-        {!policy.managed && <Button type="button" variant="secondary" aria-label={`Edit ${policy.name}`} onClick={onEdit}>Edit</Button>}
-        {!policy.managed && <Button type="button" variant="danger" aria-label={`Delete ${policy.name}`} onClick={onDelete}>Delete</Button>}
+    <li data-testid="policy-row" className="rounded-[10px] border border-border-primary bg-surface-card p-3.5">
+      <div className="flex flex-wrap items-center gap-2.5">
+        <b className="flex-1 text-[13px]">{policy.name}</b>
+        <Badge>{policy.managed ? 'Built-in' : 'Custom'}</Badge>
+        {policy.denyBearing && <Badge tone="bad">deny</Badge>}
+        <button type="button" className={SMALL} aria-expanded={open} aria-label={`View ${policy.name}`} onClick={() => setOpen(!open)}>View</button>
+        {!policy.managed && <button type="button" className={SMALL} aria-label={`Edit ${policy.name}`} onClick={onEdit}>Edit</button>}
+        {!policy.managed && <button type="button" className={`${SMALL} !border-bad-border !text-bad-text`} aria-label={`Delete ${policy.name}`} onClick={onDelete}>Delete</button>}
       </div>
       {open && <PolicyDetail orgId={orgId} policy={policy} />}
     </li>
@@ -31,6 +35,7 @@ export function PoliciesSection({ orgId }: Readonly<{ orgId: string }>) {
   const client = useQueryClient();
   const policies = usePolicies(orgId);
   const [editing, setEditing] = useState<Editing>(null);
+  const [deleting, setDeleting] = useState<Policy | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
 
   const remove = useMutation({
@@ -38,26 +43,32 @@ export function PoliciesSection({ orgId }: Readonly<{ orgId: string }>) {
     onSuccess: () => client.invalidateQueries({ queryKey: policiesKey(orgId) }),
     onError: (err) => setRefusal(serverErrorMessage(err, 'The policy was not deleted')),
   });
-  const confirmDelete = (policy: Policy) => {
-    if (!window.confirm(`Delete the policy ${policy.name}? Nobody can hold it any more.`)) return;
+  const confirmDelete = () => {
+    if (!deleting) return;
+    const target = deleting;
+    setDeleting(null);
     setRefusal(null);
-    remove.mutate(policy);
+    remove.mutate(target);
   };
 
   return (
-    <div className="space-y-4" data-testid="policies-section">
-      <div className="flex items-center justify-between">
-        <p className="text-sm text-text-secondary">What each person or service account may do is the sum of the policies it holds.</p>
-        {!editing && <Button type="button" onClick={() => setEditing({})}>New policy</Button>}
+    <section aria-label="Policies" className="flex flex-col gap-3.5" data-testid="policies-section">
+      <div className="flex flex-wrap items-center gap-2.5">
+        <h2 className="text-[15px] font-semibold">Policies</h2>
+        {!editing && <button type="button" className="btn ml-auto" onClick={() => setEditing({})}>New policy</button>}
       </div>
+      <p className="text-[13px] text-text-secondary">What each person or service account may do is the sum of the policies it holds. A Deny always wins over an Allow; anything not allowed is denied.</p>
       {editing && <PolicyEditor key={editing.policy?.id ?? 'new'} orgId={orgId} policy={editing.policy} onClose={() => setEditing(null)} />}
-      {policies.isError && <p role="alert" className="text-sm text-red-400">{serverErrorMessage(policies.error, 'The policies could not be loaded')}</p>}
-      {refusal && <p role="alert" className="text-sm text-red-400">{refusal}</p>}
-      <ul className="space-y-2">
+      {policies.isLoading && <SkeletonCard />}
+      {policies.isError && <Alert>{serverErrorMessage(policies.error, 'The policies could not be loaded')}</Alert>}
+      {refusal && <Alert>{refusal}</Alert>}
+      <ul className="flex flex-col gap-2">
         {policies.data?.map((policy) => (
-          <PolicyRow key={policy.id} orgId={orgId} policy={policy} onEdit={() => setEditing({ policy })} onDelete={() => confirmDelete(policy)} />
+          <PolicyRow key={policy.id} orgId={orgId} policy={policy} onEdit={() => setEditing({ policy })} onDelete={() => setDeleting(policy)} />
         ))}
       </ul>
-    </div>
+      <ConfirmModal open={deleting !== null} onClose={() => setDeleting(null)} onConfirm={confirmDelete} destructive confirmLabel="Delete"
+        title="Delete policy" message={`Delete the policy ${deleting?.name ?? ''}? Nobody can hold it any more.`} />
+    </section>
   );
 }

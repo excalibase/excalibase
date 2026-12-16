@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { loginAs } from './helpers';
+import { loginAs, FORCED_V2 } from './helpers';
 
 // EXC-981: an access key carries one custom policy for life: chosen at create, kept on rotate.
 
@@ -8,6 +8,11 @@ const SECRET = 'example-secret-for-the-browser-test';
 const KEY_ID = 'EXCKPOLICY000002';
 const NEW_ID = 'EXCKNEWNEWNEW0001';
 const POLICY = 'pol-deploy';
+// With studio_v2 forced on the form is in a dialog and the secret has its own screen.
+const V2 = FORCED_V2;
+const PICKER = V2 ? 'Narrow with a policy (optional)' : 'Policy';
+const openForm = async (page: Page) => { if (V2) await page.getByRole('button', { name: 'Create access key' }).first().click(); };
+const secretValue = (page: Page) => page.getByRole('dialog', { name: 'Access key created' }).getByLabel('Secret', { exact: true });
 
 const json = (body: unknown, status = 200) => ({ status, contentType: 'application/json', body: JSON.stringify(body) });
 const org = (id: string, name: string, role: string) => ({ id, name, slug: id, tier: 'FREE', ownerId: '1', role });
@@ -47,15 +52,17 @@ test.describe('Access keys with a policy', () => {
       body = route.request().postDataJSON();
       return route.fulfill(json(issued('narrow'), 201));
     });
-    const picker = page.getByLabel('Policy', { exact: true });
+    await openForm(page);
+    const picker = page.getByLabel(PICKER, { exact: true });
     await expect(picker.locator('option')).toHaveText(['No policy: your own access', 'Deploy only (Acme)']);
     await picker.selectOption(POLICY);
     await expect(page.getByLabel('Project').locator('option')).toHaveText(['All projects in Acme', 'storefront']);
     await page.getByLabel('Key name').fill('narrow');
-    await page.getByRole('button', { name: 'Create access key' }).click();
-    await expect(page.getByTestId('new-access-key')).toContainText(SECRET);
+    await page.getByRole('button', { name: V2 ? 'Create key' : 'Create access key' }).click();
+    if (V2) await expect(secretValue(page)).toHaveValue(SECRET);
+    else await expect(page.getByTestId('new-access-key')).toContainText(SECRET);
     expect(body).toMatchObject({ name: 'narrow', policyId: POLICY });
-    await expect(page.getByTestId(`access-key-${KEY_ID}`).getByTestId('key-policy')).toHaveText('Deploy only');
+    await expect(page.getByTestId(`access-key-${KEY_ID}`).getByTestId('key-policy')).toHaveText(V2 ? 'Policy: Deploy only' : 'Deploy only');
   });
 
   test('rotating keeps the policy and sends only the grace', async ({ page }) => {
@@ -68,7 +75,8 @@ test.describe('Access keys with a policy', () => {
     await page.getByRole('button', { name: `Rotate ci narrow (${KEY_ID})` }).click();
     await expect(page.getByTestId('confirm-modal')).toContainText('It keeps its policy');
     await page.getByTestId('modal-confirm').click();
-    await expect(page.getByTestId('new-access-key')).toContainText(SECRET);
+    if (V2) await expect(secretValue(page)).toHaveValue(SECRET);
+    else await expect(page.getByTestId('new-access-key')).toContainText(SECRET);
     expect(body).toEqual({ graceSeconds: 0 });
   });
 
@@ -79,15 +87,16 @@ test.describe('Access keys with a policy', () => {
       deleted = `${route.request().method()} ${new URL(route.request().url()).pathname}`;
       return route.fulfill(json({ status: 'revoked' }));
     });
-    await page.getByRole('button', { name: `Revoke ci narrow (${KEY_ID})` }).click();
+    await page.getByRole('button', { name: `${V2 ? 'Delete' : 'Revoke'} ci narrow (${KEY_ID})` }).click();
     await page.getByTestId('modal-confirm').click();
     await expect.poll(() => deleted).toBe(`DELETE /api/auth/tokens/${KEY_ID}`);
   });
 
   test('a developer sees the key policy id and no picker', async ({ page }) => {
     await openKeys(page, 'developer');
-    await expect(page.getByTestId(`access-key-${KEY_ID}`).getByTestId('key-policy')).toHaveText(POLICY);
+    await expect(page.getByTestId(`access-key-${KEY_ID}`).getByTestId('key-policy')).toHaveText(V2 ? `Policy: ${POLICY}` : POLICY);
+    await openForm(page);
     await expect(page.getByRole('option', { name: 'storefront' })).toBeAttached();
-    await expect(page.getByLabel('Policy', { exact: true })).toHaveCount(0);
+    await expect(page.getByLabel(PICKER, { exact: true })).toHaveCount(0);
   });
 });

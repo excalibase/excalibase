@@ -1,10 +1,9 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Button } from '../Button';
 import { serverErrorMessage } from '../../utils/serverError';
 import type { Attachment, AttachmentChange, Policy } from '../../api/iam';
 
-const FIELD = 'px-2 py-1.5 bg-bg-secondary border border-border-primary rounded text-xs text-text-primary';
+const FIELD = 'inp text-xs';
 const ALL_SCOPE = '*';
 const PROJECT_PREFIX = 'project/';
 
@@ -52,20 +51,20 @@ export function AttachmentsPanel({ queryKey, policies, load, attach, detach }: P
 
   return (
     <div className="space-y-3" data-testid="attachments">
-      {held.isError && <p role="alert" className="text-xs text-red-400">{serverErrorMessage(held.error, 'The policies could not be loaded')}</p>}
+      {held.isError && <p role="alert" className="text-xs text-bad-text">{serverErrorMessage(held.error, 'The policies could not be loaded')}</p>}
       {held.data?.length === 0 && <p className="text-xs text-text-secondary">Holds no policy.</p>}
       <ul className="space-y-1">
         {held.data?.map((one) => (
           <li key={`${one.policy}@${one.scope}`} data-testid="held-row" className="flex items-center gap-2 text-xs">
             <span className="font-medium text-text-primary">{nameOf(one.policy)}</span>
             <span className="text-text-tertiary">{scopeText(one.scope)}</span>
-            {one.denyBearing && <span className="px-1.5 rounded bg-red-500/20 text-red-400">deny</span>}
-            <Button type="button" variant="secondary" aria-label={`Detach ${nameOf(one.policy)}`}
-              onClick={() => run(() => detach({ policy: one.policy, scope: one.scope }))}>Detach</Button>
+            {one.denyBearing && <span className="px-1.5 rounded bg-bad-surface text-bad-text">deny</span>}
+            <button type="button" className="btn !min-h-8 !px-2.5 !py-1" aria-label={`Detach ${nameOf(one.policy)}`}
+              onClick={() => run(() => detach({ policy: one.policy, scope: one.scope }))}>Detach</button>
           </li>
         ))}
       </ul>
-      {refusal && <p role="alert" className="text-xs text-red-400">{refusal}</p>}
+      {refusal && <p role="alert" className="text-xs text-bad-text">{refusal}</p>}
       <div className="flex flex-wrap items-end gap-2">
         <label className="text-xs text-text-secondary"><span>Policy</span>
           <select aria-label="Policy" value={chosen} onChange={(e) => setPolicy(e.target.value)} className={`${FIELD} block`}>
@@ -83,7 +82,7 @@ export function AttachmentsPanel({ queryKey, policies, load, attach, detach }: P
             <input aria-label="Project id" value={projectId} onChange={(e) => setProjectId(e.target.value)} placeholder="prj-…" className={`${FIELD} block`} />
           </label>
         )}
-        <Button type="button" disabled={!chosen || !scope || change.isPending} onClick={() => run(() => attach({ policy: chosen, scope }))}>Attach</Button>
+        <button type="button" className="pri" disabled={!chosen || !scope || change.isPending} onClick={() => run(() => attach({ policy: chosen, scope }))}>Attach</button>
       </div>
     </div>
   );

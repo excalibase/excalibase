@@ -29,6 +29,9 @@ function answerFor(url: string, me: Record<string, unknown> | null, setup: Setup
   if (url === '/auth/me' && me !== null) return { id: 'u1', username: 'dev', email: 'dev@example.test', role: 'user', ...me };
   if (url === '/auth/mfa/' && setup.twoStep !== null) return { enabled: setup.twoStep ?? false };
   if (url === '/auth/email-change') return { pending: setup.pending ?? null };
+  if (url === '/auth/email-change/undone') return { undone: null };
+  if (url === '/auth/sessions/') return { sessions: [{ id: 'aaaaaaaa-0000-4000-8000-000000000001', method: 'login', createdAt: '2026-12-12T08:00:00Z', current: true }] };
+  if (url === '/config') return { deploymentMode: 'cloud', features: {} };
   return undefined;
 }
 
@@ -55,13 +58,16 @@ describe('AccountPage', () => {
   test('shows the profile from the signed-in account', async () => {
     renderPage();
     expect(await screen.findByRole('heading', { name: 'Account' })).toBeInTheDocument();
-    expect(screen.getByText('dev@example.test')).toBeInTheDocument();
-    expect(screen.getByText('dev')).toBeInTheDocument();
+    expect(await screen.findByDisplayValue('dev@example.test')).toHaveAttribute('readonly');
+    expect(screen.getByDisplayValue('dev')).toHaveAttribute('readonly');
+    expect(screen.getByDisplayValue('user')).toHaveAttribute('readonly');
   });
 
-  test('links to the account security page, where two-step sign-in is set up', async () => {
+  test('carries the sections of the old account security page: two-step, sessions, no separate link', async () => {
     renderPage();
-    expect(await screen.findByRole('link', { name: /account security/i })).toHaveAttribute('href', '/account/security');
+    expect(await screen.findByRole('button', { name: 'Set up two-step sign-in' })).toBeInTheDocument();
+    expect(await screen.findByRole('region', { name: 'Sessions' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /account security/i })).not.toBeInTheDocument();
   });
 
   test('a verified address offers no verification mail', async () => {
@@ -171,6 +177,8 @@ describe('AccountPage', () => {
     await settle();
     expect(screen.queryByRole('form', { name: /change password/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('form', { name: /change email/i })).not.toBeInTheDocument();
+    // What needs no proof stays: the emailed link for a forgotten password and the verification mail.
+    expect(screen.getByRole('button', { name: /email me a reset link/i })).toBeInTheDocument();
   });
 
   test('a rate-limited reset request says to wait', async () => {
@@ -182,7 +190,7 @@ describe('AccountPage', () => {
 
   test('a failed profile read still shows the account from sign-in', async () => {
     renderPage(null);
-    expect(await screen.findByText('dev@example.test')).toBeInTheDocument();
+    expect(await screen.findByDisplayValue('dev@example.test')).toBeInTheDocument();
   });
 
   test('access keys are one link away', async () => {

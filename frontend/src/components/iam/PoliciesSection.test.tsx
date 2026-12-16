@@ -36,7 +36,6 @@ const rowOf = async (name: string) => (await screen.findByText(name)).closest('[
 describe('PoliciesSection', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
     mockReads();
   });
 
@@ -129,10 +128,11 @@ describe('PoliciesSection', () => {
     vi.mocked(api.delete).mockResolvedValue({ data: null } as never);
     renderSection();
     const row = await rowOf('deployers');
-    vi.mocked(window.confirm).mockReturnValueOnce(false);
     await u.click(within(row).getByRole('button', { name: /delete/i }));
+    await u.click(screen.getByTestId('modal-cancel'));
     expect(api.delete).not.toHaveBeenCalled();
     await u.click(within(row).getByRole('button', { name: /delete/i }));
+    await u.click(screen.getByTestId('modal-confirm'));
     await waitFor(() => expect(api.delete).toHaveBeenCalledWith('/orgs/o1/iam/policies/pol-1'));
   });
 
@@ -141,6 +141,7 @@ describe('PoliciesSection', () => {
     vi.mocked(api.delete).mockRejectedValue({ response: { status: 409, data: { error: 'the policy is still attached' } } });
     renderSection();
     await u.click(within(await rowOf('deployers')).getByRole('button', { name: /delete/i }));
+    await u.click(screen.getByTestId('modal-confirm'));
     expect(await screen.findByRole('alert')).toHaveTextContent('the policy is still attached');
   });
 

@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
-import { loginAs } from './helpers';
+import { loginAs, FORCED_V2 } from './helpers';
 
 // EXC-981: the Access keys page, behind the accesskeys feature, in both Studio layouts.
 
@@ -33,6 +33,13 @@ async function mockConsole(page: Page, opts: { accesskeys: boolean; v2: boolean 
   });
 }
 
+// The current layout has the create form on the page; studio_v2 has it in a dialog that turns into the one-time secret screen.
+async function startCreate(page: Page, v2: boolean) {
+  if (v2) await page.getByRole('button', { name: 'Create access key' }).first().click();
+}
+const submitCreate = (page: Page, v2: boolean) => page.getByRole('button', { name: v2 ? 'Create key' : 'Create access key' }).click();
+const secretScreen = (page: Page, v2: boolean) => (v2 ? page.getByRole('dialog', { name: 'Access key created' }) : page.getByTestId('new-access-key'));
+
 async function openKeys(page: Page, opts: { accesskeys: boolean; v2: boolean }) {
   await loginAs(page, USER);
   await mockConsole(page, opts);
@@ -41,6 +48,10 @@ async function openKeys(page: Page, opts: { accesskeys: boolean; v2: boolean }) 
 
 for (const v2 of [false, true]) {
   test.describe(`Access keys (${v2 ? 'studio_v2' : 'current layout'})`, () => {
+    test.beforeEach(() => {
+      test.skip(FORCED_V2 && !v2, 'asserts the current layout; the run forces studio_v2 on');
+    });
+
     test('with the feature off the page is the token page it was', async ({ page }) => {
       await openKeys(page, { accesskeys: false, v2 });
       await expect(page.getByRole('button', { name: 'Create token' })).toBeVisible();
@@ -64,17 +75,23 @@ for (const v2 of [false, true]) {
         body = route.request().postDataJSON();
         return route.fulfill(json(issued('=HYPERLINK("http://x")'), 201));
       });
+      await startCreate(page, v2);
       await page.getByLabel('Key name').fill('=HYPERLINK("http://x")');
-      await page.getByRole('button', { name: 'Create access key' }).click();
+      await submitCreate(page, v2);
 
-      const notice = page.getByTestId('new-access-key');
-      await expect(notice).toContainText(NEW_ID);
-      await expect(notice).toContainText(SECRET);
-      await expect(notice).toBeFocused();
+      const notice = secretScreen(page, v2);
+      if (v2) {
+        await expect(notice.getByLabel('Key id', { exact: true })).toHaveValue(NEW_ID);
+        await expect(notice.getByLabel('Secret', { exact: true })).toHaveValue(SECRET);
+      } else {
+        await expect(notice).toContainText(NEW_ID);
+        await expect(notice).toContainText(SECRET);
+        await expect(notice).toBeFocused();
+      }
       expect(body).toMatchObject({ name: '=HYPERLINK("http://x")', scopes: ['read'], expiresIn: '90d' });
 
       const download = page.waitForEvent('download');
-      await notice.getByRole('button', { name: 'Download CSV' }).click();
+      await notice.getByRole('button', { name: v2 ? 'Download .csv' : 'Download CSV' }).click();
       const file = await download;
       expect(file.suggestedFilename()).toBe(`excalibase-access-key-${NEW_ID}.csv`);
       const csv = readFileSync(await file.path(), 'utf8');
@@ -83,7 +100,8 @@ for (const v2 of [false, true]) {
 
       await notice.getByRole('button', { name: 'I have saved it' }).click();
       await expect(page.getByText(SECRET)).toHaveCount(0);
-      await expect(page.getByLabel('Key name')).toBeFocused();
+      if (v2) await expect(page.getByRole('button', { name: 'Create access key' }).first()).toBeFocused();
+      else await expect(page.getByLabel('Key name')).toBeFocused();
       expect(page.url()).not.toContain(SECRET);
       const stored = await page.evaluate(() => JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage }));
       expect(stored).not.toContain(SECRET);
@@ -96,10 +114,11 @@ for (const v2 of [false, true]) {
         if (route.request().method() !== 'POST') return route.fallback();
         return route.fulfill(json({ error: 'you already hold 2 active access keys: revoke one, then create another' }, 409));
       });
+      await startCreate(page, v2);
       await page.getByLabel('Key name').fill('third');
-      await page.getByRole('button', { name: 'Create access key' }).click();
+      await submitCreate(page, v2);
       await expect(page.getByRole('alert')).toContainText('revoke one, then create another');
-      await expect(page.getByTestId('new-access-key')).toHaveCount(0);
+      await expect(secretScreen(page, v2)).toHaveCount(0);
     });
 
     test('rotating with a grace sends it and shows the new secret', async ({ page }) => {
@@ -112,7 +131,8 @@ for (const v2 of [false, true]) {
       await page.getByRole('button', { name: `Rotate ci deploy (${KEY_ID})` }).click();
       await page.getByRole('radio', { name: 'Keep the old key for 15 minutes' }).check();
       await page.getByTestId('modal-confirm').click();
-      await expect(page.getByTestId('new-access-key')).toContainText(SECRET);
+      if (v2) await expect(secretScreen(page, v2).getByLabel('Secret', { exact: true })).toHaveValue(SECRET);
+      else await expect(secretScreen(page, v2)).toContainText(SECRET);
       expect(body).toEqual({ graceSeconds: 900 });
     });
 
@@ -123,7 +143,7 @@ for (const v2 of [false, true]) {
         deleted = `${route.request().method()} ${new URL(route.request().url()).pathname}`;
         return route.fulfill(json({ status: 'revoked' }));
       });
-      await page.getByRole('button', { name: `Revoke ci deploy (${KEY_ID})` }).click();
+      await page.getByRole('button', { name: `${v2 ? 'Delete' : 'Revoke'} ci deploy (${KEY_ID})` }).click();
       await expect(page.getByTestId('confirm-modal')).toContainText(`"ci deploy" (${KEY_ID})`);
       await page.getByTestId('modal-confirm').click();
       await expect.poll(() => deleted).toBe(`DELETE /api/auth/tokens/${KEY_ID}`);
@@ -146,12 +166,25 @@ for (const v2 of [false, true]) {
         if (route.request().method() !== 'POST') return route.fallback();
         return route.fulfill(json(issued('kb'), 201));
       });
-      await page.getByLabel('Key name').focus();
+      if (v2) {
+        await page.getByRole('button', { name: 'Create access key' }).first().focus();
+        await page.keyboard.press('Enter');
+        // The dialog puts focus on its first field.
+        await expect(page.getByLabel('Key name')).toBeFocused();
+      } else {
+        await page.getByLabel('Key name').focus();
+      }
       await page.keyboard.type('kb');
       await page.keyboard.press('Enter');
-      await expect(page.getByTestId('new-access-key')).toBeFocused();
-      await page.keyboard.press('Tab');
-      await expect(page.getByRole('button', { name: 'Copy key ID' })).toBeFocused();
+      if (v2) {
+        await expect(page.getByLabel('Key id', { exact: true })).toBeFocused();
+        await page.keyboard.press('Tab');
+        await expect(page.getByRole('button', { name: 'Copy key id' })).toBeFocused();
+      } else {
+        await expect(page.getByTestId('new-access-key')).toBeFocused();
+        await page.keyboard.press('Tab');
+        await expect(page.getByRole('button', { name: 'Copy key ID' })).toBeFocused();
+      }
     });
   });
 }

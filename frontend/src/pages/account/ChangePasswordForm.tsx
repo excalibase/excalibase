@@ -59,7 +59,7 @@ export function ChangePasswordForm({ twoStepOn }: { readonly twoStepOn: boolean 
         {busy && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />} Change password
       </Button>
       {done && <output className="block text-text-secondary">{done}</output>}
-      {error && <p role="alert" className="text-red-400">{error}</p>}
+      {error && <p role="alert" className="text-bad-text">{error}</p>}
     </form>
   );
 }

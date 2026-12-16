@@ -27,8 +27,8 @@ function Meter({ dimension }: { readonly dimension: Dimension }) {
         <span className="font-medium">{`${dimension.text(dimension.used)} of ${dimension.text(dimension.limit)}`}</span>
       </div>
       <meter aria-label={dimension.label} min={0} max={100} value={share} className="sr-only" />
-      <div aria-hidden="true" className="h-2 overflow-hidden rounded bg-surface-secondary">
-        <div className={share >= 100 ? 'h-full bg-red-500' : 'h-full bg-purple-500'} style={{ width: `${share}%` }} />
+      <div aria-hidden="true" className="h-2 overflow-hidden rounded bg-bg-input">
+        <div className={share >= 100 ? 'h-full bg-bad-text' : 'h-full bg-purple-500'} style={{ width: `${share}%` }} />
       </div>
     </div>
   );
@@ -58,12 +58,12 @@ function ServiceTable({ services }: { readonly services: readonly BudgetService[
 // The plan's CPU, memory, disk and service count, used against the limit, per service. Absent while the feature is off.
 export function PlanBudgetSection({ orgId }: { readonly orgId: string | undefined }) {
   const { data, isError } = useOrgPlanBudget(orgId);
-  if (isError) return <p role="alert" className="rounded-xl border border-red-500/30 bg-red-500/10 p-4 text-sm text-red-400">Could not read your plan budget.</p>;
+  if (isError) return <p role="alert" className="rounded-lg border border-bad-border bg-bad-surface p-4 text-[13px] text-bad-text">Could not read your plan budget.</p>;
   if (!data) return null;
   const over = data.left.cpuMilli < 0 || data.left.memoryBytes < 0 || data.left.diskBytes < 0 || data.left.services < 0;
   return (
     <Section title="Plan budget">
-      {over && <output className="block text-amber-400">You are over your plan. What you run keeps running; nothing new can be added until you free some.</output>}
+      {over && <output className="block text-warn-text">You are over your plan. What you run keeps running; nothing new can be added until you free some.</output>}
       {dimensions(data.used, data.budget).map((dimension) => <Meter key={dimension.label} dimension={dimension} />)}
       <div className="flex justify-between gap-3 text-text-primary"><span>Services</span><span className="font-medium">{`${data.used.services} of ${data.budget.services}`}</span></div>
       <ServiceTable services={data.services} />

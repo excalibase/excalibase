@@ -3,7 +3,7 @@ import type { DatabaseInstance } from '../../types';
 import type { LoadedServices } from '../home/useHomeData';
 
 // The statuses that give a project slot back; mirrors NonSlotStatuses in server-go/internal/storage/org_limit.go.
-const GONE = new Set(['PENDING_DELETION', 'DELETING', 'BACKUPS_PENDING_DELETE']);
+export const GONE = new Set(['PENDING_DELETION', 'DELETING', 'BACKUPS_PENDING_DELETE']);
 const UNITS: Record<string, number> = { Mi: 1 / 1024, Gi: 1, Ti: 1024 };
 
 // A Kubernetes-style quantity ("5Gi", "512Mi") in gibibytes; null when absent or not one.

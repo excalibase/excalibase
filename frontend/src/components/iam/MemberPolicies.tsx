@@ -6,7 +6,7 @@ import { usePolicies } from './usePolicies';
 export function MemberPolicies({ orgId, userId }: Readonly<{ orgId: string; userId: string }>) {
   const policies = usePolicies(orgId);
   return (
-    <div className="mt-2 ml-11 p-3 bg-bg-secondary rounded-lg">
+    <div className="p-3">
       <AttachmentsPanel
         queryKey={['iam-member-policies', orgId, userId]}
         policies={policies.data ?? []}

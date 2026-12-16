@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { loginAs, mockCloudMode, mockOrgAccess, mockVaultGuardReady } from './helpers';
+import { loginAs, mockCloudMode, mockOrgAccess, mockVaultGuardReady, FORCED_V2 } from './helpers';
 
 const mockOrgs = [
   { id: 'org-1', name: 'Alice Corp', slug: 'alice-corp', tier: 'FREE', ownerId: '1', createdAt: '2026-01-01T00:00:00Z' },
@@ -102,6 +102,7 @@ test.describe('Organizations', () => {
   });
 
   test('org detail shows tabs', async ({ page }) => {
+    test.skip(FORCED_V2, 'asserts the tabbed organization page; with studio_v2 it is Access (IAM) and Organization settings, see studio-v2-account-pages.spec.ts');
     await page.goto('/orgs/org-1');
     await expect(page.getByRole('heading', { name: 'Alice Corp' })).toBeVisible();
     await expect(page.getByText('alice-corp')).toBeVisible();
@@ -111,6 +112,7 @@ test.describe('Organizations', () => {
   });
 
   test('members tab shows members with emails', async ({ page }) => {
+    test.skip(FORCED_V2, 'asserts the tabbed organization page; with studio_v2 it is Access (IAM) and Organization settings, see studio-v2-account-pages.spec.ts');
     await page.goto('/orgs/org-1');
     await page.getByRole('button', { name: 'Members' }).click();
     await expect(page.getByText('admin@test.com')).toBeVisible();
@@ -118,6 +120,7 @@ test.describe('Organizations', () => {
   });
 
   test('members tab shows pending invites', async ({ page }) => {
+    test.skip(FORCED_V2, 'asserts the tabbed organization page; with studio_v2 it is Access (IAM) and Organization settings, see studio-v2-account-pages.spec.ts');
     await page.goto('/orgs/org-1');
     await page.getByRole('button', { name: 'Members' }).click();
     await expect(page.getByText('Pending Invites')).toBeVisible();
@@ -126,6 +129,7 @@ test.describe('Organizations', () => {
   });
 
   test('invite member by email shows form', async ({ page }) => {
+    test.skip(FORCED_V2, 'asserts the tabbed organization page; with studio_v2 it is Access (IAM) and Organization settings, see studio-v2-account-pages.spec.ts');
     await page.goto('/orgs/org-1');
     await page.getByRole('button', { name: 'Members' }).click();
     await page.getByRole('button', { name: 'Invite Member' }).click();
@@ -135,6 +139,7 @@ test.describe('Organizations', () => {
   });
 
   test('settings tab shows tier and danger zone', async ({ page }) => {
+    test.skip(FORCED_V2, 'asserts the tabbed organization page; with studio_v2 it is Access (IAM) and Organization settings, see studio-v2-account-pages.spec.ts');
     await page.goto('/orgs/org-1');
     await page.getByRole('button', { name: 'Settings' }).click();
     await expect(page.getByRole('heading', { name: 'Organization Settings' })).toBeVisible();
@@ -262,6 +267,7 @@ test.describe('Permission-based UI', () => {
   });
 
   test('developer user does not see invite/settings in org detail', async ({ page }) => {
+    test.skip(FORCED_V2, 'asserts the tabbed organization page; with studio_v2 it is Access (IAM) and Organization settings, see studio-v2-account-pages.spec.ts');
     await loginAs(page, { id: '2', username: 'bob', email: 'bob@test.com', role: 'user' });
 
     const devMembers = [
