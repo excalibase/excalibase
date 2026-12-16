@@ -7,7 +7,6 @@ package fakestore
 
 import (
 	"context"
-	"errors"
 	"sort"
 	"strings"
 	"time"
@@ -454,7 +453,7 @@ func (s *Tokens) DeleteToken(_ context.Context, hash string) error {
 func (s *Tokens) FindUserByID(_ context.Context, id string) (*domain.User, error) {
 	u := s.Users[id]
 	if u == nil {
-		return nil, errors.New("user not found")
+		return nil, storage.ErrUserNotFound
 	}
 	return u, nil
 }
@@ -520,7 +519,7 @@ func (s *Users) Add(u *domain.User) { s.ByID[u.ID] = u }
 func (s *Users) FindUserByID(_ context.Context, id string) (*domain.User, error) {
 	u := s.ByID[id]
 	if u == nil {
-		return nil, errors.New("user not found")
+		return nil, storage.ErrUserNotFound
 	}
 	return u, nil
 }

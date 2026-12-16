@@ -14,6 +14,9 @@ import (
 const (
 	// DefaultPATLifetime applies when a caller creates a PAT without expiresIn.
 	DefaultPATLifetime = 90 * 24 * time.Hour
+	// DefaultServiceTokenLifetime is the shortest window a rotated service
+	// token gets: the same 90 days a token minted without expiresIn gets.
+	DefaultServiceTokenLifetime = DefaultPATLifetime
 	// MaxPATLifetime caps expiresIn; only the explicit "never" escapes it.
 	MaxPATLifetime = 365 * 24 * time.Hour
 	// ExpiresNever is the expiresIn literal for a non-expiring PAT.
@@ -86,6 +89,19 @@ func LifetimeOf(t *domain.AccessToken) PATLifetime {
 		return PATLifetime{Duration: DefaultPATLifetime}
 	}
 	return PATLifetime{Duration: t.ExpiresAt.Sub(*t.CreatedAt)}
+}
+
+// RotatedLifetime is the window a rotation gives the replacement of t. A
+// personal token keeps the window it was minted with. A service token is
+// never rotated into less than the normal service lifetime: its current window
+// may be a grace cut left by an earlier rotation, and copying that shrinks
+// every later token to it (the 12-13 outage). A never-expiring one stays so.
+func RotatedLifetime(t *domain.AccessToken, service bool) PATLifetime {
+	window := LifetimeOf(t)
+	if !service || window.Never || window.Duration >= DefaultServiceTokenLifetime {
+		return window
+	}
+	return PATLifetime{Duration: DefaultServiceTokenLifetime}
 }
 
 // TokenExpiredAt reports whether t is expired as of now. NULL ExpiresAt =

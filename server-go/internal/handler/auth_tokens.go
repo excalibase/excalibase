@@ -609,6 +609,12 @@ func (h *AuthHandler) RotateToken(w http.ResponseWriter, r *http.Request) {
 		httpError(w, err.message, err.status)
 		return
 	}
+	// An expired token has nothing left to hand over: rotating it would mint
+	// a live credential from a dead one. Keys keep their own refusal (404).
+	if !tok.IsAccessKey() && auth.TokenExpiredAt(tok, time.Now()) {
+		httpError(w, "this token has already expired; create a new one", http.StatusConflict)
+		return
+	}
 	grace, ok := decodeGrace(w, r)
 	if !ok {
 		return
@@ -627,11 +633,12 @@ func (h *AuthHandler) RotateToken(w http.ResponseWriter, r *http.Request) {
 }
 
 // rotationSpec is the new credential for a rotation: same owner, name, scopes,
-// project and lifetime, measured from now.
-func rotationSpec(tok *domain.AccessToken, accessKey bool) tokenSpec {
+// project and lifetime, measured from now. A service owner's token gets the
+// normal service lifetime, not the (possibly grace-cut) window of its parent.
+func rotationSpec(tok *domain.AccessToken, accessKey, service bool) tokenSpec {
 	return tokenSpec{
 		userID: tok.UserID, name: tok.Name, scopes: tok.Scopes, projectID: tok.ProjectID,
-		permissions: tok.Permissions, lifetime: auth.LifetimeOf(tok), accessKey: accessKey, replacesKey: true,
+		permissions: tok.Permissions, lifetime: auth.RotatedLifetime(tok, service), accessKey: accessKey, replacesKey: true,
 		policyRef: tok.PolicyRef, policyOrgID: tok.PolicyOrgID,
 	}
 }
@@ -641,17 +648,21 @@ func rotationSpec(tok *domain.AccessToken, accessKey bool) tokenSpec {
 // a store that cannot do that refuses. Anything else is created, then retired.
 func (h *AuthHandler) reissueToken(ctx context.Context, tok *domain.AccessToken, grace time.Duration) (string, *domain.AccessToken, *time.Time, error) {
 	ctx = credgen.WithMadeByIfUnset(h.stampServiceOwner(ctx, tok.UserID), tok.UserID, tok.RootMaker)
+	service, err := h.rotatesAsService(ctx, tok)
+	if err != nil {
+		return "", nil, nil, err
+	}
 	if tok.IsAccessKey() {
 		rotator, ok := h.tokenStore.(storage.RotatingAccessKeyStore)
 		if !ok {
 			return "", nil, nil, errKeyCapUnavailable
 		}
-		return h.rotateAccessKey(ctx, rotator, tok, grace)
+		return h.rotateAccessKey(ctx, rotator, tok, grace, service)
 	}
 	if tok.RootMaker != "" && credgen.MakerOf(ctx, tok.UserID) == tok.RootMaker {
 		ctx = credgen.WithReplaced(ctx, tok.TokenHash)
 	}
-	raw, fresh, err := h.issueToken(ctx, rotationSpec(tok, false))
+	raw, fresh, err := h.issueToken(ctx, rotationSpec(tok, false, service))
 	if err != nil {
 		return "", nil, nil, err
 	}
@@ -662,10 +673,27 @@ func (h *AuthHandler) reissueToken(ctx context.Context, tok *domain.AccessToken,
 	return raw, fresh, previousExpiry, nil
 }
 
+// rotatesAsService reports whether a service principal owns tok. A store that
+// cannot answer fails the rotation: guessing "personal" would mint a token
+// with a possibly cut-short window, the outage this lifetime rule exists for.
+func (h *AuthHandler) rotatesAsService(ctx context.Context, tok *domain.AccessToken) (bool, error) {
+	if h.userStore == nil {
+		return false, nil
+	}
+	owner, err := h.userStore.FindUserByID(ctx, tok.UserID)
+	if errors.Is(err, storage.ErrUserNotFound) {
+		return false, nil // no such owner is no service owner; the real store answers nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return owner.IsService(), nil
+}
+
 var errRotationIncomplete = errors.New("rotation incomplete: old token not retired")
 
-func (h *AuthHandler) rotateAccessKey(ctx context.Context, rotator storage.RotatingAccessKeyStore, tok *domain.AccessToken, grace time.Duration) (string, *domain.AccessToken, *time.Time, error) {
-	raw, fresh, err := newIssuedToken(rotationSpec(tok, true))
+func (h *AuthHandler) rotateAccessKey(ctx context.Context, rotator storage.RotatingAccessKeyStore, tok *domain.AccessToken, grace time.Duration, service bool) (string, *domain.AccessToken, *time.Time, error) {
+	raw, fresh, err := newIssuedToken(rotationSpec(tok, true, service))
 	if err != nil {
 		return "", nil, nil, err
 	}
