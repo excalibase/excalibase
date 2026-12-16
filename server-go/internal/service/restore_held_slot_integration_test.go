@@ -25,7 +25,9 @@ func TestARunningCopyRunsOnItsOwnSlot(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	platform := startPlatformPostgres(ctx, t)
+	one := 1
 	source := &domain.DatabaseInstance{
+		Copies:    &one,
 		ProjectID: "proj-heldsrc", OrgID: "org-held", Tier: domain.Free, StorageSize: "5Gi",
 		DeploymentMode: domain.ModeK8s, Status: "ACTIVE",
 	}

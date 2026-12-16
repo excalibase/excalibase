@@ -1028,7 +1028,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		sshKeysHandler:        newSSHKeysHandler(cfg, sqlStore, studioMFAHandler, emailSender, rateCounter),
 		accountDelete:         newAccountDelete(accountDeleteArgs{cfg, sqlStore, store, provSvc, emailSender, studioMFAHandler, vc, rateCounter, authHandler}),
 		studioAccount:         newStudioAccount(cfg, sqlStore, authHandler, studioMFAHandler, emailSender, rateCounter, buildSDKKeyManager(cfg, vc)),
-		sshBastion:            newSSHBastion(cfg, sqlStore, store, rateCounter),
+		sshBastion:            newSSHBastion(cfg, sqlStore, store, rateCounter, enforceGate),
 		documentsHandler:      buildDocumentBrowser(k8sClient, a.dockerClient, vc, store),
 		adminHandler:          adminHandler,
 		adminConsoleHandler:   adminConsole,

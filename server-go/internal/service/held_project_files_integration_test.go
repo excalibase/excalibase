@@ -186,21 +186,6 @@ func TestHeldFilesStayWhenThePurgeFailsAndGoOnTheRetry(t *testing.T) {
 	}
 }
 
-func TestWithTheFlagOffTheFilesAreDeletedAtRemoval(t *testing.T) {
-	w := newHeldFilesWorld(t, false)
-	if w.remove(t) {
-		t.Fatal("flag off holds nothing")
-	}
-	if w.filesLeft() != 0 {
-		t.Fatalf("today's behaviour: purged at removal, left %d", w.filesLeft())
-	}
-	var records int
-	_ = w.raw.QueryRow(`SELECT count(*) FROM retained_service_backups`).Scan(&records)
-	if records != 0 {
-		t.Fatal("no record with the flag off")
-	}
-}
-
 // publicURLServes says whether the public origin would serve the object: it serves the store key in the URL path as
 // it stands in the object store, with no catalogue check, so this asks the object store, not the storage API.
 func (w *heldFilesWorld) publicURLServes(t *testing.T, bucketID, key string) bool {

@@ -10,6 +10,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/credgen"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/iam/enforce"
 	"github.com/excalibase/provisioning-poc/internal/ratelimit"
 	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/storage/postgres"
@@ -56,6 +57,8 @@ func seedLiveWith(t *testing.T, platform *postgres.Store, cfg Config) *liveRig {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The tunnel opens by the person's policies, which the database mirrors from the role they hold.
+	authorizer.WithPolicy(enforce.New(enforce.Options{Directory: platform, Grants: platform}))
 	svc, err := NewService(authorizer, facts, ratelimit.NewPostgres(platform.DB()), NewPostgresStore(platform.DB()), newGuard(t, NewPostgresEdgeStore(platform.DB())), cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -161,6 +164,7 @@ func TestLive_ThePerUserLimitIsSharedAcrossReplicas(t *testing.T) {
 	facts := NewPostgresFacts(r.platform.DB(), r.platform, r.platform, r.platform, r.platform)
 	authorizer, err := service.NewSSHAuthorizer(facts, NewBanList(r.platform), "db.example.test")
 	must(t, err)
+	authorizer.WithPolicy(enforce.New(enforce.Options{Directory: r.platform, Grants: r.platform}))
 	other, err := NewService(authorizer, facts, ratelimit.NewPostgres(r.platform.DB()), NewPostgresStore(r.platform.DB()), newGuard(t, NewPostgresEdgeStore(r.platform.DB())), cfg)
 	must(t, err)
 	r.open()

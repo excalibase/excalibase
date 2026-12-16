@@ -59,19 +59,19 @@ func listenerConnections(cfg config.AppConfig) int {
 // each open decided from live state, its session row written before the
 // answer. A store that cannot hold switches, allow-lists or bans leaves it
 // unwired, so no tunnel opens.
-func newSSHBastion(cfg config.AppConfig, sqlStore storage.PlatformStore, instances storage.InstanceStore, counter ratelimit.Counter) sshBastionParts {
+func newSSHBastion(cfg config.AppConfig, sqlStore storage.PlatformStore, instances storage.InstanceStore, counter ratelimit.Counter, policy service.SSHPolicy) sshBastionParts {
 	stores, ok := sqlStore.(sshBastionStores)
-	if !ok || counter == nil {
+	if !ok || counter == nil || policy == nil {
 		return sshBastionParts{}
 	}
 	facts := sshtunnel.NewPostgresFacts(stores.DB(), instances, stores, stores, stores)
-	// IAM: the authorizer still decides by the stored org role (membership.Grants);
-	// once policies decide, it needs the policy source here.
 	authorizer, err := service.NewSSHAuthorizer(facts, sshtunnel.NewBanList(stores), cfg.DBEndpointDomain)
 	if err != nil {
 		log.Printf("ERROR: ssh bastion: %v", err)
 		return sshBastionParts{}
 	}
+	// A tunnel opens by the person's policies; without them every open would be refused.
+	authorizer.WithPolicy(policy)
 	store := sshtunnel.NewPostgresStore(stores.DB())
 	edge := sshtunnel.NewPostgresEdgeStore(stores.DB())
 	guard, err := newSSHEdgeGuard(edge)
