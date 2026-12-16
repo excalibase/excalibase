@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { AdminReadFailed } from '../components/admin/AdminReadFailed';
+import { PAGE_TITLE_CLASS } from '../components/ui/v2/pageStyles';
 import { LoadingRows } from '../components/project/v2/ProjectPage';
 import { Navigate } from 'react-router-dom';
 import { useAuthStore } from '../stores/auth-store';
@@ -20,12 +22,10 @@ function Loading({ label }: { readonly label: string }) {
 }
 
 function HostSection({ range }: { readonly range: MonitoringRange }) {
-  const { data, isLoading, isError } = useHostMonitoring(range);
+  const { data, isLoading, isError, error, refetch } = useHostMonitoring(range);
   if (isLoading) return <Loading label="Fetching host metrics..." />;
   if (isError || !data) {
-    return (
-      <div className="text-center py-12 text-text-secondary">Host metrics could not be loaded.</div>
-    );
+    return <AdminReadFailed what="Host metrics" error={error} onRetry={() => { void refetch(); }} />;
   }
   return (
     <>
@@ -40,18 +40,14 @@ function HostSection({ range }: { readonly range: MonitoringRange }) {
 }
 
 function ContainersSection({ range }: { readonly range: MonitoringRange }) {
-  const { data, isLoading, isError } = useMonitoredContainers();
+  const { data, isLoading, isError, error, refetch } = useMonitoredContainers();
   let body: React.ReactNode;
   if (isLoading) {
     body = (
       <LoadingRows label="Loading containers" />
     );
   } else if (isError || !data) {
-    body = (
-      <p className="text-center py-10 text-sm text-text-secondary">
-        Containers could not be loaded.
-      </p>
-    );
+    body = <div className="p-4"><AdminReadFailed what="Containers" error={error} onRetry={() => { void refetch(); }} /></div>;
   } else {
     body = <ContainersTable containers={data.containers} range={range} />;
   }
@@ -82,7 +78,7 @@ export function HostMonitoringPage() {
     <div className="max-w-7xl mx-auto space-y-6">
       <div className="flex items-center justify-between gap-4 flex-wrap">
         <div>
-          <h2 className="text-lg font-semibold text-text-primary">Host</h2>
+          <h1 className={PAGE_TITLE_CLASS}>Host</h1>
           <p className="text-sm text-text-secondary">
             CPU, memory, disk, network and containers of this host, sampled every minute.
           </p>

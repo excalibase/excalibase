@@ -121,6 +121,12 @@ describe('HostMonitoringPage', () => {
     expect(monitoringCalls()).toHaveLength(0);
   });
 
+  test('the page title is its one h1,', async () => {
+    renderPage();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Host' })).toBeInTheDocument();
+    expect(screen.queryAllByRole('heading', { level: 1 })).toHaveLength(1);
+  });
+
   test("shows the host's current figures", async () => {
     renderPage();
     const cards = await screen.findByTestId('host-cards');
@@ -234,6 +240,7 @@ describe('HostMonitoringPage', () => {
       throw new Error('boom');
     });
     renderPage();
-    expect(await screen.findByText('Host metrics could not be loaded.')).toBeInTheDocument();
+    expect(await screen.findByText('Host metrics could not be loaded')).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: 'Try again' }).length).toBeGreaterThan(0);
   });
 });

@@ -18,7 +18,7 @@ describe('AdminReadFailed (States board: what happened, the data is safe, next s
     render(<AdminReadFailed what="The overview" error={refusal} onRetry={onRetry} />);
     expect(screen.getByRole('alert')).toHaveTextContent('The overview could not be loaded');
     expect(screen.getByRole('alert')).toHaveTextContent('the overview query timed out');
-    expect(screen.getByRole('alert')).toHaveTextContent('Nothing was changed');
+    expect(screen.getByRole('alert')).toHaveTextContent('the overview query timed out. Nothing was changed');
     await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(onRetry).toHaveBeenCalledTimes(1);
   });
