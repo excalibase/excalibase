@@ -40,13 +40,14 @@ describe('start options', () => {
 });
 
 describe('VersionSelect', () => {
-  const base = { label: 'Postgres version', versions: ['15', '16'], value: '', onChange: vi.fn(), isLoading: false, error: undefined, testId: 'e' };
+  const base = { label: 'Postgres version', versions: [{ value: '15' }, { value: '16', label: '16 · Not published yet', disabled: true }], value: '', onChange: vi.fn(), isLoading: false, error: undefined, testId: 'e' };
 
   test('lists the versions after a placeholder and reports the pick', async () => {
     const onChange = vi.fn();
     render(<VersionSelect {...base} onChange={onChange} placeholder="Choose a version" />);
-    await userEvent.selectOptions(screen.getByLabelText('Postgres version'), '16');
-    expect(onChange).toHaveBeenCalledWith('16');
+    await userEvent.selectOptions(screen.getByLabelText('Postgres version'), '15');
+    expect(onChange).toHaveBeenCalledWith('15');
+    expect(screen.getByRole('option', { name: '16 · Not published yet' })).toBeDisabled();
   });
 
   test('says so while loading, and offers nothing when the list failed', () => {

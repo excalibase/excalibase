@@ -10,7 +10,7 @@ import { GENERIC_PROVISION_FAILURE, PROVISION_FAILURE_MESSAGES, plainProvisionFa
 const FORBIDDEN = /\b(kubernetes|k8s|pods?|cnpg|cloudnativepg|namespaces?|operators?|nodes?|clusters?|crds?|kubectl|helm|pvcs?)\b/i;
 
 // Admin-only surfaces may keep the technical words.
-const ADMIN_PATH = /^(components\/admin\/|components\/layout\/v2\/AdminShell\.tsx$|pages\/PlatformAdminPage\.tsx$|hooks\/useAdmin[^/]*$|api\/adminConsole\.ts$)/;
+const ADMIN_PATH = /^(components\/admin\/|pages\/PlatformAdminPage\.tsx$|hooks\/useAdmin[^/]*$|api\/adminConsole\.ts$)/;
 
 // Exact literals (trimmed, whole string) that match the pattern but are not a
 // Kubernetes word shown to a customer. Keep it minimal; give every entry a reason.
@@ -23,6 +23,7 @@ const ALLOWED_LITERALS: ReadonlyArray<{ file: string; literal: string; reason: s
   { file: 'components/sites/SiteBuildSettingsForm.tsx', literal: 'The Node major the build runs on.', reason: 'the Node.js runtime a site builds with' },
   { file: 'components/sites/SiteBuildSettingsForm.tsx', literal: 'Node', reason: 'the Node.js runtime option' },
   { file: 'utils/backupView.ts', literal: 'cannot backup a hibernated cluster', reason: 'matched against the failure text the server records, not shown as is' },
+  { file: 'components/layout/v2/AdminShell.tsx', literal: 'Operator view · every action is logged with a reason', reason: 'the operator console header: staff-only, on the admin host' },
   { file: 'pages/ProvisionPage.tsx', literal: 'k8s', reason: 'internal deploy-mode value, never rendered' },
   { file: 'utils/permissionRules.ts', literal: 'nodes', reason: 'nodes of a permission expression tree' },
   { file: 'utils/permissionRules.ts', literal: '" is not a comparison operator', reason: 'a comparison operator in a permission rule' },

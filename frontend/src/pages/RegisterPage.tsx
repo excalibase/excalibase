@@ -95,6 +95,8 @@ export function RegisterPage() {
         </div>
       )}
 
+      {v2 && <CreditTermsBox accepted={termsAccepted} onChange={setTermsAccepted} disabled={loading} />}
+
       {v2 && <ProviderButtons invite={inviteToken || undefined} creditTerms={acceptedTerms} />}
 
       <form onSubmit={handleSubmit} className={v2 ? 'flex flex-col gap-3.5' : 'space-y-5'}>
@@ -119,7 +121,7 @@ export function RegisterPage() {
             onPasswordChange={setPassword} onConfirmChange={setConfirm} placeholder="Choose a password" disabled={loading} />
         </div>
 
-        <CreditTermsBox accepted={termsAccepted} onChange={setTermsAccepted} disabled={loading} />
+        {!v2 && <CreditTermsBox accepted={termsAccepted} onChange={setTermsAccepted} disabled={loading} />}
 
         {error && <AuthAlert>{error}</AuthAlert>}
 

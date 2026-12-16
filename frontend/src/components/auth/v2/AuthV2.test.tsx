@@ -160,6 +160,23 @@ describe('sign-up under studio_v2', () => {
   });
 });
 
+describe('sign-up credit terms under studio_v2', () => {
+  test('the credit-terms box comes before the provider buttons, so no one clicks Google without seeing it', async () => {
+    serve({ v2: true, providers: ['google'], features: {} });
+    vi.mocked(api.get).mockImplementation((async (url: string) => {
+      if (url === '/config') return { data: { deploymentMode: 'cloud', features: { studio_v2: true, credits: true }, credits: { termsVersion: 'v1', termsUrl: 'https://x.test/t' } } };
+      if (url === '/auth/oauth/providers') return { data: { providers: ['google'] } };
+      throw new Error(`unexpected GET ${url}`);
+    }) as never);
+    renderAt('/register');
+    const box = await screen.findByRole('checkbox');
+    const google = await screen.findByRole('link', { name: 'Continue with Google' });
+    expect(box.compareDocumentPosition(google) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await userEvent.setup().click(box);
+    expect(screen.getByRole('link', { name: 'Continue with Google' }).getAttribute('href')).toContain('creditTerms=v1');
+  });
+});
+
 describe('forgot password under studio_v2', () => {
   test('uses the canvas card and still sends the reset request', async () => {
     serve({ v2: true });

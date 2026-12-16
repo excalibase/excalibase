@@ -16,7 +16,8 @@ const BADGE_TONE = {
   warn: 'text-warn-text',
 } as const;
 
-const ARROW_STEPS: Record<string, number> = { ArrowDown: 1, ArrowUp: -1 };
+// Up and Down walk the sidebar; Left and Right walk it where it is a row, on a narrow screen.
+const ARROW_STEPS: Record<string, number> = { ArrowDown: 1, ArrowUp: -1, ArrowRight: 1, ArrowLeft: -1 };
 
 interface AdminTabsProps {
   readonly tabs: readonly AdminTab[];
@@ -24,8 +25,7 @@ interface AdminTabsProps {
   readonly onChange: (id: string) => void;
 }
 
-// The sections of the admin console, down the left as on the canvas. Up and Down move between them, as in any
-// vertical tab list; the active one is the only one in the tab order. Narrow screens lay them out in one row that scrolls.
+// The sections of the admin console, down the left as on the canvas. Up and Down (and Left and Right) move between them; the active one is the only one in the tab order. Narrow screens lay them out in one row that scrolls.
 export function AdminTabs({ tabs, active, onChange }: AdminTabsProps) {
   const refs = useRef<Record<string, HTMLButtonElement | null>>({});
   // A long bar scrolls sideways, so the chosen tab is brought into view.

@@ -1,8 +1,15 @@
 import { Loader2 } from 'lucide-react';
 
+export interface VersionOption {
+  readonly value: string;
+  readonly label?: string;
+  // A version that is listed but cannot be chosen yet.
+  readonly disabled?: boolean;
+}
+
 interface VersionSelectProps {
   readonly label: string;
-  readonly versions: readonly string[];
+  readonly versions: readonly VersionOption[];
   readonly value: string;
   readonly onChange: (version: string) => void;
   readonly isLoading: boolean;
@@ -21,7 +28,7 @@ export function VersionSelect({ label, versions, value, onChange, isLoading, err
       Version
       <select aria-label={label} value={value} onChange={(event) => onChange(event.target.value)} className="inp px-2 py-1">
         {placeholder && <option value="">{placeholder}</option>}
-        {versions.map((version) => <option key={version} value={version}>{version}</option>)}
+        {versions.map((version) => <option key={version.value} value={version.value} disabled={version.disabled}>{version.label ?? version.value}</option>)}
       </select>
       <span className="text-text-tertiary">only supported versions are listed</span>
     </span>

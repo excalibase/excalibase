@@ -5,8 +5,10 @@ import { useCurrentOrg } from '../../../hooks/useMemberOrgs';
 import { useAppHostingEnabled, useOrgLifecycle, useSitesEnabled } from '../../../hooks/useDeploymentMode';
 import { useProvisionForm } from '../../../pages/provision/useProvisionForm';
 import { NoOrgRequired, NoOrgNextStep } from '../../../pages/provision/NoOrgNotes';
-import { PROJECT_NAME_MAX } from '../../../pages/provision/provisionModel';
+import { COPY_MEANING, PROJECT_NAME_MAX } from '../../../pages/provision/provisionModel';
 import { serverErrorMessage } from '../../../utils/serverError';
+import { PERMANENCE } from '../../PostgresVersionPicker';
+import { useHoldSecret } from '../../../hooks/useHoldSecret';
 import { DatabasePasswordField } from '../../DatabasePasswordField';
 import { ProjectPasswordPanel } from '../../ProjectPasswordPanel';
 import { ServerlessChoice } from '../../ServerlessChoice';
@@ -28,6 +30,8 @@ export function NewProjectForm() {
   const apps = useAppHostingEnabled().enabled;
   const sites = useSitesEnabled().enabled;
   const { offered: canCreateOrg } = useOrgLifecycle();
+  // The password is shown once: while it is on screen, and while the request that makes it is out, leaving asks first.
+  useHoldSecret('db-password', f.issued !== null || (f.provision.isPending && !f.withoutDatabase));
   const cards = startCards({ mysql: f.mysqlOffered, apps, sites, documentDbReason: f.documentDbClosed });
 
   const choose = (next: Start) => { setStart(next); f.chooseEngine(engineOf(next)); };
@@ -35,15 +39,21 @@ export function NewProjectForm() {
     return <div className="mx-auto max-w-3xl" data-testid="provision-page"><ProjectPasswordPanel projectId={f.issued.projectId} password={f.issued.password} onDone={f.finishIssued} /></div>;
   }
 
-  const majors = (f.catalog.data?.majors ?? []).filter((m) => m.available && (start !== 'documentdb' || m.documentDb)).map((m) => m.major);
+  const majors = (f.catalog.data?.majors ?? []).filter((m) => start !== 'documentdb' || m.documentDb)
+    .map((m) => ({ value: m.major, label: m.available ? m.major : `${m.major} · Not published yet`, disabled: !m.available }));
   const versionChoice = (card: Start) => {
     if (card === 'mysql') {
-      return <VersionSelect label="MySQL version" versions={(f.mysqlCatalog.data?.versions ?? []).map((v) => v.version)} value={f.mysqlVersion} onChange={f.setMysqlVersion}
+      return <VersionSelect label="MySQL version" versions={(f.mysqlCatalog.data?.versions ?? []).map((v) => ({ value: v.version }))} value={f.mysqlVersion} onChange={f.setMysqlVersion}
         isLoading={f.mysqlCatalog.isLoading} error={f.mysqlCatalog.error} testId="mysql-version-error" />;
     }
     if (card !== 'postgres' && card !== 'documentdb') return null;
-    return <VersionSelect label={card === 'postgres' ? 'Postgres version' : 'DocumentDB version'} versions={majors} value={f.postgresVersion} onChange={f.chooseVersion}
-      isLoading={f.catalog.isLoading} error={f.catalog.error} placeholder="Choose a version" testId="pg-version-error" />;
+    return (
+      <>
+        <VersionSelect label={card === 'postgres' ? 'Postgres version' : 'DocumentDB version'} versions={majors} value={f.postgresVersion} onChange={f.chooseVersion}
+          isLoading={f.catalog.isLoading} error={f.catalog.error} placeholder="Choose a version" testId="pg-version-error" />
+        <span data-testid="documentdb-permanence" className="text-xs text-text-tertiary">{PERMANENCE}</span>
+      </>
+    );
   };
   const error = f.provision.error;
   return (
@@ -74,7 +84,7 @@ export function NewProjectForm() {
         <StartWith cards={cards} value={start} onChange={choose} extra={versionChoice} />
         {f.fieldErrors.postgresVersion && <p data-testid="version-error" className="text-sm text-red-400">{f.fieldErrors.postgresVersion}</p>}
         {start === 'empty' && <p data-testid="no-database-note" className={HINT}>The project starts with no database. It counts toward your organization&apos;s projects either way.</p>}
-        {(start === 'image' || start === 'site') && <p className={HINT}>The project is created empty, then the {start === 'image' ? 'Add app' : 'Add site'} dialog opens.</p>}
+        {(start === 'image' || start === 'site') && <p className={HINT}>The project is created empty, then {start === 'image' ? 'the Add app dialog opens' : 'the New site form opens'}.</p>}
 
         {!f.withoutDatabase && (
           <div className={CARD}>
@@ -109,11 +119,12 @@ export function NewProjectForm() {
 function CopiesSelect({ max, mysql, value, onChange }: { readonly max: number; readonly mysql: boolean; readonly value: number; readonly onChange: (copies: number) => void }) {
   const options = Array.from({ length: max }, (_, index) => index + 1).filter((count) => !mysql || count % 2 === 1);
   return (
-    <label className="flex items-center gap-2 text-xs text-text-secondary">
+    <label className="flex flex-wrap items-center gap-2 text-xs text-text-secondary">
       Copies
       <select data-testid="provision-copies" value={value} onChange={(event) => onChange(Number(event.target.value))} className="inp px-2 py-1">
         {options.map((count) => <option key={count} value={count}>{count}</option>)}
       </select>
+      <span className="text-text-tertiary">{COPY_MEANING[value]}. Each copy runs on its own machine and counts against the plan.</span>
     </label>
   );
 }

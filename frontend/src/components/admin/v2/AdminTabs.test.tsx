@@ -1,5 +1,6 @@
 import { describe, expect, test, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { AdminTabs } from './AdminTabs';
 
 const tabs = [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }, { id: 'c', label: 'C', startsGroup: true }];
@@ -37,5 +38,18 @@ describe('AdminTabs', () => {
     rerender(<AdminTabs tabs={tabs} active="c" onChange={() => {}} />);
     expect(scroll).toHaveBeenCalledTimes(1);
     expect(scroll.mock.contexts[0]).toBe(screen.getByRole('tab', { name: 'C' }));
+  });
+
+  test('on a narrow screen, where the list is a row, Left and Right move too; Up and Down still do', async () => {
+    const change = vi.fn();
+    render(<AdminTabs tabs={tabs} active="a" onChange={change} />);
+    screen.getByRole('tab', { name: 'A' }).focus();
+    await userEvent.keyboard('{ArrowRight}');
+    expect(change).toHaveBeenLastCalledWith('b');
+    expect(screen.getByRole('tab', { name: 'B' })).toHaveFocus();
+    await userEvent.keyboard('{ArrowLeft}');
+    expect(change).toHaveBeenLastCalledWith('a');
+    await userEvent.keyboard('{ArrowDown}');
+    expect(change).toHaveBeenLastCalledWith('b');
   });
 });
