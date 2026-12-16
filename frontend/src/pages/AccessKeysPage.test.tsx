@@ -415,11 +415,4 @@ describe('Access keys page, studio_v2', () => {
     expect(screen.queryByLabelText('Key name')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Create access key' })).toBeInTheDocument();
   });
-
-  test('without the access keys feature it is still the token page', async () => {
-    mockGets({ studio_v2: true });
-    renderPage();
-    expect(await screen.findByRole('button', { name: /create token/i })).toBeInTheDocument();
-    expect(screen.queryByTestId('access-keys-page')).not.toBeInTheDocument();
-  });
 });

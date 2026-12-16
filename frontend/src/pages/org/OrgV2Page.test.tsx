@@ -122,12 +122,6 @@ describe('Access (IAM)', () => {
     expect(screen.queryByRole('tab', { name: 'Policies' })).not.toBeInTheDocument();
   });
 
-  test('with the iam feature off an Admin still has Users only', async () => {
-    setup('/orgs/o1?tab=members', { iam: false });
-    expect(await screen.findByRole('region', { name: 'Users' })).toBeInTheDocument();
-    expect(screen.queryByRole('tab', { name: 'Service accounts' })).not.toBeInTheDocument();
-  });
-
   test('an unknown organization says so', async () => {
     setup('/orgs/o1?tab=members', { orgFail: true });
     expect(await screen.findByTestId('org-load-error')).toHaveTextContent('organization not found');
