@@ -15,11 +15,11 @@ export function Button({
 }: Readonly<ButtonProps>) {
   // A disabled button is dimmed and shows a not-allowed cursor, so it never
   // looks pressable.
-  const baseStyles = 'font-medium rounded-lg transition-colors focus:outline-none focus:ring-2 focus:ring-accent-primary disabled:opacity-50 disabled:cursor-not-allowed';
+  const baseStyles = 'font-medium rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed';
 
   const variants = {
-    primary: 'bg-accent-primary hover:bg-accent-primary-hover text-white',
-    secondary: 'bg-surface-hover hover:bg-bg-tertiary text-text-primary border border-border-primary',
+    primary: 'bg-accent-primary hover:brightness-110 text-white',
+    secondary: 'bg-bg-tertiary hover:brightness-125 text-text-primary border border-border-secondary',
     danger: 'bg-color-error hover:bg-red-600 text-white',
     ghost: 'hover:bg-surface-hover text-text-secondary',
   };

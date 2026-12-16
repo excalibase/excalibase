@@ -1,4 +1,4 @@
-import { Link } from 'react-router-dom';
+import { GuardedLink } from '../../services/v2/GuardedLink';
 import { useRouteProjectId } from '../../../hooks/useRouteProjectId';
 import { useProjectPages } from './useProjectPages';
 
@@ -9,7 +9,7 @@ export function ProjectPages() {
     <ul data-testid="project-pages" aria-label="Project pages" className="flex flex-col gap-0.5 p-2">
       {pages.map((page) => (
         <li key={page.key}>
-          <Link to={page.to} className="block rounded-lg px-3 py-2.5 text-sm text-text-secondary hover:bg-surface-hover hover:text-text-primary">{page.label}</Link>
+          <GuardedLink to={page.to} className="block rounded-lg px-3 py-2.5 text-sm text-text-secondary hover:bg-surface-hover hover:text-text-primary">{page.label}</GuardedLink>
         </li>
       ))}
     </ul>

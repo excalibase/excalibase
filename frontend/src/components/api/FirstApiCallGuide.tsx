@@ -72,7 +72,7 @@ export function FirstApiCallGuide({ projectId }: { readonly projectId: string })
               <p className="text-sm font-medium text-text-primary">{step.title}</p>
               <p className="text-xs text-text-secondary">{step.hint}</p>
             </div>
-            <Link to={step.to} className="shrink-0 text-sm font-medium text-accent-primary hover:text-accent-primary-hover">{step.link}</Link>
+            <Link to={step.to} className="shrink-0 text-sm font-medium text-accent-primary-hover hover:underline">{step.link}</Link>
           </li>
         ))}
       </ol>

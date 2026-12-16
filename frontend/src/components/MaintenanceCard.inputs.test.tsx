@@ -28,6 +28,6 @@ describe('MaintenanceCard fields', () => {
       expect(field.className).toContain(COMPACT_INPUT_CLASS);
       expect(field.className).not.toContain('surface-primary');
     }
-    expect(INPUT_CLASS).toContain('bg-bg-secondary');
+    expect(INPUT_CLASS).toContain('bg-bg-input');
   });
 });
