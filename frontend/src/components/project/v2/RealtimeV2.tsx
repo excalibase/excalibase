@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { ConfirmModal } from '../../ui/ConfirmModal';
 import { ErrorState } from '../../ui/v2/ErrorState';
@@ -28,10 +28,8 @@ export function RealtimeV2() {
   const failed = [enableTable, disableTable, enableAll, disableAll].find((mutation) => mutation.isError);
   const all = tables.data ?? [];
   const enabledCount = all.filter((t) => t.enabled).length;
-  const rows = useMemo(() => {
-    const q = search.toLowerCase();
-    return all.filter((t) => (!onlyEnabled || t.enabled) && (!q || t.schema.toLowerCase().includes(q) || t.table.toLowerCase().includes(q)));
-  }, [all, search, onlyEnabled]);
+  const q = search.toLowerCase();
+  const rows = all.filter((t) => (!onlyEnabled || t.enabled) && (!q || t.schema.toLowerCase().includes(q) || t.table.toLowerCase().includes(q)));
   const pendingTable = enableTable.variables?.table ?? disableTable.variables?.table;
   const togglePending = enableTable.isPending || disableTable.isPending;
 
