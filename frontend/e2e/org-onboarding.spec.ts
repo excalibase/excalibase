@@ -49,7 +49,7 @@ test.describe('Create project with no organization', () => {
 
     const submit = page.getByTestId('provision-submit');
     await expect(submit).toBeEnabled();
-    await page.getByLabel('Project Name').fill('shop');
+    await page.getByLabel('Project name').fill('shop');
     await submit.click();
     await expect(page.getByTestId('org-error')).toContainText('An organization is required');
     await expect(page.getByTestId('version-error')).toBeVisible();
@@ -62,7 +62,12 @@ test.describe('Create project with no organization', () => {
     await expect(page).toHaveURL(new RegExp(`/orgs/${NEW_ORG.id}$`));
 
     await page.goto('/provision');
-    await expect(page.getByLabel('Organization', { exact: true })).toHaveValue(NEW_ORG.id, { timeout: FIRST_RENDER });
+    // The console layout shows the org in its plan summary, the first form in a select.
+    const summary = page.getByRole('complementary', { name: 'Plan summary' });
+    const select = page.getByLabel('Organization', { exact: true });
+    await expect(summary.or(select).first()).toBeVisible({ timeout: FIRST_RENDER });
+    if (await summary.count()) await expect(summary).toContainText(NEW_ORG.name);
+    else await expect(select).toHaveValue(NEW_ORG.id);
     await expect(page.getByTestId('provision-no-orgs')).toHaveCount(0);
   });
 });

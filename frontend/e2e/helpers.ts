@@ -338,3 +338,12 @@ export async function expectProjectPages(page: Page, { shown, hidden = [] }: { s
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
 }
+
+/** Picks a Postgres major on New project: a select on the console layout (studio_v2), a tile on the first form. */
+export async function pickPostgresVersion(page: Page, major: string, timeout = 10_000) {
+  const select = page.getByLabel('Postgres version');
+  const tile = page.getByTestId(`pg-version-${major}`);
+  await expect(select.or(tile).first()).toBeVisible({ timeout });
+  if (await select.count()) await select.selectOption(major);
+  else await tile.click();
+}

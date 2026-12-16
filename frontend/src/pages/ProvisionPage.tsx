@@ -1,24 +1,18 @@
-import { useState, useEffect } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { useProvisionDatabase } from '../hooks/useProvisioning';
-import { DatabaseType } from '../types';
+import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Button } from '../components/Button';
 import { Box, Database, Loader2, Server, Cloud } from 'lucide-react';
-import { listMyOrgs, type Org } from '../api/orgs';
-import { useTiers, type TierConfig } from '../api/tiers';
-import { usePostgresCatalog, findMajor, type PostgresMajor } from '../api/postgresCatalog';
 import { PostgresVersionPicker } from '../components/PostgresVersionPicker';
 import { MySQLVersionPicker } from '../components/MySQLVersionPicker';
-import { useMySQLCatalog } from '../api/mysqlCatalog';
-import { useFeatureEnabled, useMySQLOffered, useOrgLifecycle, useServerlessOffered, useSingleHost } from '../hooks/useDeploymentMode';
-import type { DatabaseSettings } from '../types';
-import { DOCUMENTDB_LABEL } from '../utils/engine';
+import { useOrgLifecycle } from '../hooks/useDeploymentMode';
 import { serverErrorMessage } from '../utils/serverError';
 import { PlanBudgetLeft } from '../components/PlanBudgetLeft';
-import { passwordProblem } from '../utils/databasePassword';
 import { DatabasePasswordField } from '../components/DatabasePasswordField';
 import { ProjectPasswordPanel } from '../components/ProjectPasswordPanel';
 import { ServerlessChoice } from '../components/ServerlessChoice';
+import { NoOrgNextStep, NoOrgRequired } from './provision/NoOrgNotes';
+import { useProvisionForm } from './provision/useProvisionForm';
+import { COPY_MEANING, ENGINES, PROJECT_NAME_MAX, tierFeatures, tierLabel, type Engine } from './provision/provisionModel';
 
 type DeployMode = 'k8s' | 'docker';
 
@@ -33,63 +27,7 @@ const DEPLOY_MODES = [
   { mode: 'docker' as DeployMode, icon: Server, label: 'Docker', desc: 'Docker container (coming soon)', disabled: true },
 ];
 
-// The engine card is a Studio choice, not a wire type: DOCUMENTDB creates a
-// PostgreSQL project with documentDb set — the same request the PostgreSQL
-// card's tick box sends. NONE creates the project without a database
-// (EXC-426); one can be added from the project overview later.
-type Engine = 'POSTGRESQL' | 'DOCUMENTDB' | 'MYSQL' | 'NONE';
-
-const ENGINES: readonly { engine: Engine; icon: string; label: string; desc: string; disabled: boolean }[] = [
-  { engine: 'POSTGRESQL', icon: '🐘', label: 'PostgreSQL',      desc: 'Managed Postgres',                    disabled: false },
-  { engine: 'DOCUMENTDB', icon: '🍃', label: DOCUMENTDB_LABEL, desc: 'MongoDB wire protocol on PostgreSQL', disabled: false },
-  { engine: 'MYSQL',      icon: '🐬', label: 'MySQL',           desc: 'MySQL 8.4, TLS required',            disabled: false },
-  { engine: 'NONE',       icon: '📦', label: 'No database',     desc: 'Containers, functions and storage',  disabled: false },
-];
-
-// The server's project name rule (validateProjectIdentity): required, at most
-// 100 characters once trimmed.
-const PROJECT_NAME_MAX = 100;
-const CREATE_ORG_PATH = '/orgs?new=1';
-
-// What a person with no organization does next: create one where that is offered, else wait for an invite.
-function NoOrgNextStep({ canCreate }: { readonly canCreate: boolean }) {
-  if (!canCreate) return <>Ask your admin to invite you to the organization of this install, then come back here.</>;
-  return <><Link to={CREATE_ORG_PATH} className={linkClass}>Create an organization</Link>, then come back here.</>;
-}
-
-function NoOrgRequired({ canCreate }: { readonly canCreate: boolean }) {
-  if (!canCreate) return <>An organization is required. Ask your admin to invite you to one.</>;
-  return <>An organization is required. <Link to={CREATE_ORG_PATH} className={linkClass}>Create an organization</Link> first.</>;
-}
-
-interface FormFields {
-  projectName: string;
-  orgId: string;
-  postgresVersion: string;
-  needsVersion: boolean;
-  engineLabel: string;
-}
-
-type FieldErrors = Partial<Record<'projectName' | 'orgId' | 'postgresVersion', string>>;
-
-function validateFields({ projectName, orgId, postgresVersion, needsVersion, engineLabel }: FormFields): FieldErrors {
-  const errors: FieldErrors = {};
-  const name = projectName.trim();
-  if (!name) errors.projectName = 'Enter a project name.';
-  else if (name.length > PROJECT_NAME_MAX) errors.projectName = `Project name must be ${PROJECT_NAME_MAX} characters or fewer.`;
-  if (!orgId) errors.orgId = 'Choose an organization for the project.';
-  if (needsVersion && !postgresVersion) errors.postgresVersion = `Choose a ${engineLabel} version.`;
-  return errors;
-}
-
 const fieldErrorClass = 'text-xs text-color-error mt-1';
-const linkClass = 'text-accent-primary hover:underline font-medium';
-
-const COPY_MEANING: Record<number, string> = {
-  1: 'one copy, no standby',
-  2: 'one standby with automatic failover',
-  3: 'two standbys, no acknowledged write lost on failover',
-};
 
 // CopiesChoice picks how many copies the database runs; MySQL runs one or three.
 function CopiesChoice({ engine, max, value, onChange }: { readonly engine: Engine; readonly max: number; readonly value: number; readonly onChange: (copies: number) => void }) {
@@ -110,161 +48,23 @@ function CopiesChoice({ engine, max, value, onChange }: { readonly engine: Engin
   );
 }
 
-function tierLabel(tier: string): string {
-  return tier.charAt(0) + tier.slice(1).toLowerCase();
-}
-
-// MySQL runs on at least 1Gi (the server raises a smaller plan).
-const MYSQL_MIN_MEMORY = '1Gi';
-
-function belowOneGi(memory: string): boolean {
-  const mebibytes = /^(\d+)Mi$/.exec(memory);
-  return mebibytes !== null && Number(mebibytes[1]) < 1024;
-}
-
-function tierFeatures(tc: TierConfig, mysql: boolean): string[] {
-  const memory = mysql && belowOneGi(tc.memory) ? MYSQL_MIN_MEMORY : tc.memory;
-  return [
-    tc.instances === 1 ? '1 instance' : `${tc.instances} instances`,
-    `${tc.storageSize} storage`,
-    `${memory} RAM`,
-    `${tc.cpu} vCPU`,
-    ...(tc.backupEnabled ? ['Backups'] : []),
-  ];
-}
-
 export function ProvisionPage() {
   const navigate = useNavigate();
-  const provision = useProvisionDatabase();
-
-  const [orgs, setOrgs] = useState<Org[]>([]);
-  const [orgsLoaded, setOrgsLoaded] = useState(false);
-  const [orgsError, setOrgsError] = useState('');
-  // Errors show once the user has tried to create, and clear as fields are fixed.
-  const [attempted, setAttempted] = useState(false);
   const [deployMode, setDeployMode] = useState<DeployMode>('k8s');
-  const [projectName, setProjectName] = useState('');
-  const [orgId, setOrgId] = useState('');
-  const [engine, setEngine] = useState<Engine>('POSTGRESQL');
-  // No default major, on purpose: see PostgresVersionPicker.
-  const [postgresVersion, setPostgresVersion] = useState('');
-  const [documentDb, setDocumentDb] = useState(false);
-  const [mysqlVersion, setMysqlVersion] = useState('');
-  const mysqlOffered = useMySQLOffered();
-  const mysqlCatalog = useMySQLCatalog(mysqlOffered);
-  // The plan budget charges every copy in full, so it makes copies the database's own choice too (EXC-901).
-  const { enabled: haOn } = useFeatureEnabled('dbha');
-  const { enabled: budgetOn } = useFeatureEnabled('planbudget');
-  const copiesOn = haOn || budgetOn;
-  const serverlessOn = useServerlessOffered();
-  const singleHost = useSingleHost();
-  const [copies, setCopies] = useState(1);
-  // Untouched, the plan decides: Free starts serverless, a paid plan always-on (EXC-996).
-  const [serverlessChoice, setServerlessChoice] = useState<boolean | null>(null);
-  const [password, setPassword] = useState('');
-  // The one-time password, held here only until the customer has saved it.
-  const [issued, setIssued] = useState<{ projectId: string; password: string } | null>(null);
-
-  const catalog = usePostgresCatalog();
-  // Where no major offers DocumentDB (the installation does not run it), the
-  // card is closed with the catalogue's reason rather than left to a 409.
-  const documentDbClosed = catalog.data && !catalog.data.majors.some((entry) => entry.documentDb)
-    ? catalog.data.majors[0]?.documentDbUnavailableReason ?? 'DocumentDB is not available on this platform.'
-    : null;
-  const engines = ENGINES.filter(({ engine: option }) => option !== 'MYSQL' || mysqlOffered).map((card) => {
-    if (card.engine === 'DOCUMENTDB' && documentDbClosed) return { ...card, desc: documentDbClosed, disabled: true };
-    return card;
-  });
-
-  // A major that cannot carry DocumentDB clears the choice instead of leaving
-  // it set and invisible, so what the form shows is what it will send.
-  const chooseVersion = (version: string) => {
-    setPostgresVersion(version);
-    const entry: PostgresMajor | undefined = findMajor(catalog.data, version);
-    if (!entry?.documentDb) setDocumentDb(false);
-  };
-
-  // Switching engine never carries a hidden choice across: DocumentDB starts
-  // off on the PostgreSQL card, and a major that cannot carry DocumentDB is
-  // dropped on the DocumentDB card.
-  const chooseEngine = (next: Engine) => {
-    setEngine(next);
-    setCopies(1);
-    setDocumentDb(false);
-    if (next === 'DOCUMENTDB' && !findMajor(catalog.data, postgresVersion)?.documentDb) setPostgresVersion('');
-    if (next === 'MYSQL' && !mysqlVersion) setMysqlVersion(mysqlCatalog.data?.defaultVersion ?? '');
-  };
-  const isDocumentDbEngine = engine === 'DOCUMENTDB';
-  const isMySQL = engine === 'MYSQL';
-  const withoutDatabase = engine === 'NONE';
-  const chosenVersion = isMySQL ? mysqlVersion : postgresVersion;
-  const typedPassword = !withoutDatabase ? password : '';
-  const passwordError = attempted ? passwordProblem(typedPassword) ?? undefined : undefined;
-  const chosenPassword = typedPassword ? { password: typedPassword } : {};
-  // The organisation's plan decides the project's tier; the form only shows it.
-  const { data: tierConfigs } = useTiers();
-  const selectedOrg = orgs.find((org) => org.id === orgId);
-  const planConfig = tierConfigs?.find((tc) => tc.tier === selectedOrg?.tier);
-
-  // One copy is the default and is not sent; more are an explicit choice the plan allows (EXC-952).
-  const copiesOffered = copiesOn && !singleHost && !withoutDatabase ? (planConfig?.maxCopies ?? 1) : 1;
-  const chosenCopies = copies > 1 && copies <= copiesOffered ? { copies } : {};
-  // Serverless is for a one-copy PostgreSQL database on Kubernetes, where the platform runs the warm pool.
-  const serverlessOffered = serverlessOn && !singleHost && engine === 'POSTGRESQL' && !documentDb && !('copies' in chosenCopies);
-  const serverless = serverlessChoice ?? selectedOrg?.tier === 'FREE';
-  // Sent only when the user picked one; untouched, the server applies the plan's default.
-  const chosenServerless = serverlessOffered && serverlessChoice !== null ? { serverless: serverlessChoice } : {};
-  const databaseSettings = (): DatabaseSettings =>
-    isMySQL
-      ? { databaseType: DatabaseType.MYSQL, mysqlVersion, ...chosenPassword, ...chosenCopies }
-      : { databaseType: DatabaseType.POSTGRESQL, postgresVersion, documentDb: isDocumentDbEngine || documentDb, ...chosenPassword, ...chosenCopies, ...chosenServerless };
-
-
-  useEffect(() => {
-    listMyOrgs()
-      .then((data) => {
-        setOrgs(data);
-        setOrgsLoaded(true);
-        if (data.length === 1) setOrgId(data[0].id);
-      })
-      .catch((failure: unknown) => {
-        setOrgsError(failure instanceof Error ? failure.message : String(failure));
-      });
-  }, []);
-
-  const isPending = provision.isPending;
-  const error = provision.error;
-  const noOrgs = orgsLoaded && orgs.length === 0;
+  const f = useProvisionForm();
+  const { provision, orgs, orgsError, noOrgs, projectName, setProjectName, orgId, setOrgId, selectedOrg, planConfig, engine, chooseEngine,
+    isMySQL, withoutDatabase, mysqlVersion, setMysqlVersion, mysqlCatalog, catalog, documentDb, setDocumentDb, postgresVersion, chooseVersion,
+    isDocumentDbEngine, copiesOn, copies, setCopies, copiesOffered, singleHost, serverlessOffered, serverless, setServerlessChoice,
+    password, setPassword, passwordError, fieldErrors, issued, handleSubmit } = f;
   // Where organizations cannot be created, a person with none waits for an invite.
   const { offered: canCreateOrg } = useOrgLifecycle();
-  const fieldErrors = attempted
-    ? validateFields({ projectName, orgId, postgresVersion: chosenVersion, needsVersion: !withoutDatabase, engineLabel: isMySQL ? 'MySQL' : 'PostgreSQL' })
-    : {};
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setAttempted(true);
-    const missing = validateFields({ projectName, orgId, postgresVersion: chosenVersion, needsVersion: !withoutDatabase, engineLabel: isMySQL ? 'MySQL' : 'PostgreSQL' });
-    if (Object.keys(missing).length > 0 || passwordProblem(typedPassword)) return;
-    const name = projectName.trim();
-    let result: { projectId: string; password?: string };
-    try {
-      result = await provision.mutateAsync(
-      withoutDatabase
-        ? { projectName: name, orgId, noDatabase: true }
-        : { projectName: name, orgId, ...databaseSettings() },
-      );
-    } catch {
-      return; // shown below the form from provision.error
-    }
-    provision.reset();
-    setPassword('');
-    if (result.password) {
-      setIssued({ projectId: result.projectId, password: result.password });
-      return;
-    }
-    navigate(`/project/${result.projectId}`);
-  };
+  const isPending = provision.isPending;
+  const error = provision.error;
+  const mysqlOffered = f.mysqlOffered;
+  const engines = ENGINES.filter(({ engine: option }) => option !== 'MYSQL' || mysqlOffered).map((card) => {
+    if (card.engine === 'DOCUMENTDB' && f.documentDbClosed) return { ...card, desc: f.documentDbClosed, disabled: true };
+    return card;
+  });
 
   if (issued) {
     return (
@@ -272,11 +72,7 @@ export function ProvisionPage() {
         <ProjectPasswordPanel
           projectId={issued.projectId}
           password={issued.password}
-          onDone={() => {
-            const { projectId } = issued;
-            setIssued(null);
-            navigate(`/project/${projectId}`);
-          }}
+          onDone={f.finishIssued}
         />
       </div>
     );
