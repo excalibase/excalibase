@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom';
+import { AdminReadFailed } from './AdminReadFailed';
 import { LoadingRows } from '../project/v2/ProjectPage';
 import { AlertTriangle } from 'lucide-react';
-import { serverErrorMessage } from '../../utils/serverError';
 import { useBehaviourReviews, useFailedProjects, useOverview, useStuckContainers, useSuspensions } from '../../hooks/useAdminConsole';
 import { BehaviourColumn } from './attention/BehaviourColumn';
 import { NetRawBanner } from './attention/NetRawBanner';
@@ -48,7 +48,7 @@ function TopList({ title, rows, value }: { readonly title: string; readonly rows
 
 // First on the page: what an operator should look at before anything else.
 export function NeedsAttention() {
-  const { data, isLoading, error } = useOverview();
+  const { data, isLoading, error, refetch } = useOverview();
   const suspended = useSuspensions();
   const failed = useFailedProjects();
   const stuck = useStuckContainers();
@@ -60,9 +60,7 @@ export function NeedsAttention() {
   }
   if (error || !data) {
     return (
-      <div className="bg-surface-card border border-border-primary rounded-xl p-6">
-        <p role="alert" className="text-sm text-bad-text">{serverErrorMessage(error, 'The overview could not be read')}</p>
-      </div>
+      <AdminReadFailed what="The overview" error={error} onRetry={() => { void refetch(); }} />
     );
   }
   const behaviourQuiet = behaviour.isSuccess && (behaviour.data?.items ?? []).length === 0 && behaviour.data?.detection?.state === 'ok';

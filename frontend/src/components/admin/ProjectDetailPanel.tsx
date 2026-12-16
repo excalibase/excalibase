@@ -1,10 +1,10 @@
 import { useState } from 'react';
+import { AdminReadFailed } from './AdminReadFailed';
 import { LoadingRows } from '../project/v2/ProjectPage';
 import { useQuery } from '@tanstack/react-query';
 import { X } from 'lucide-react';
 import { getProjectDetail } from '../../api/adminConsole';
 import type { AppView } from '../../api/adminConsole';
-import { serverErrorMessage } from '../../utils/serverError';
 import { StatusBadge } from '../shared/StatusBadge';
 import { Button } from '../Button';
 import { AccountStatusBadge } from './AccountStatusBadge';
@@ -17,7 +17,7 @@ const running = (app: AppView) => `${app.runningReplicas ?? 'unknown'} / ${app.r
 // server logs the opening against it.
 export function ProjectDetailPanel({ projectId, onClose }: { readonly projectId: string; readonly onClose: () => void }) {
   const [reason, setReason] = useState<string | null>(null);
-  const { data, isLoading, error } = useQuery({
+  const { data, isLoading, error, refetch } = useQuery({
     queryKey: ['admin', 'console', 'project', projectId, reason],
     queryFn: () => getProjectDetail(projectId, reason ?? ''),
     enabled: reason !== null,
@@ -46,7 +46,7 @@ export function ProjectDetailPanel({ projectId, onClose }: { readonly projectId:
           </Button>
         </div>
         {isLoading && <LoadingRows label="Loading" />}
-        {error && <p role="alert" className="text-sm text-bad-text">{serverErrorMessage(error, 'The project could not be read')}</p>}
+        {error && <AdminReadFailed what="The project" error={error} onRetry={() => { void refetch(); }} />}
         {data && (
           <>
             <dl className="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">

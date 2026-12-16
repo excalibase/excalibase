@@ -1,4 +1,6 @@
+import { LoadingRows } from '../../project/v2/ProjectPage';
 import { useState, type FormEvent } from 'react';
+import { AdminReadFailed } from '../AdminReadFailed';
 import { Button } from '../../Button';
 import {
   NOTICE_LEVELS, NOTICE_MAX_TEXT, useAdminNotices, useEndNotice, usePostNotice,
@@ -117,7 +119,7 @@ function OpenNotice({ notice }: { readonly notice: AdminNotice }) {
 
 // The Studio notice banner: post a short notice for every signed-in developer, preview it, end it.
 export function NoticeTab() {
-  const { data, isLoading, isError } = useAdminNotices();
+  const { data, isLoading, isError, error, refetch } = useAdminNotices();
   const now = Date.now();
   const open = data?.find((notice) => isOpen(notice, now) && parseInstant(notice.startsAt) <= now);
   const past = (data ?? []).filter((notice) => notice !== open).slice(0, 5);
@@ -127,8 +129,8 @@ export function NoticeTab() {
         <h2 className="text-base font-semibold text-text-primary">Notice banner</h2>
         <p className="text-sm text-text-secondary">A short message shown under the top bar to every signed-in developer, such as a known issue, maintenance or an incident.</p>
       </div>
-      {isLoading && <p className="text-sm text-text-secondary">Loading…</p>}
-      {isError && <p role="alert" className="text-sm text-bad-text">The notices could not be loaded.</p>}
+      {isLoading && <LoadingRows label="Loading" />}
+      {isError && <AdminReadFailed what="The notices" error={error} onRetry={() => { void refetch(); }} />}
       {open && <OpenNotice notice={open} />}
       {!isLoading && !isError && !open && <p className="text-sm text-text-secondary" data-testid="no-open-notice">No notice is showing.</p>}
       <NoticeForm />

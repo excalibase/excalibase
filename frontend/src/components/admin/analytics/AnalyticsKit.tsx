@@ -1,8 +1,8 @@
 import type { ReactNode } from 'react';
+import { AdminReadFailed } from '../AdminReadFailed';
 import { LoadingRows } from '../../project/v2/ProjectPage';
 import { AlertTriangle } from 'lucide-react';
 import { cn } from '../../../utils/cn';
-import { serverErrorMessage } from '../../../utils/serverError';
 
 export type Tone = 'neutral' | 'bad' | 'warn' | 'good';
 
@@ -81,12 +81,12 @@ export function Lede({ title, children }: { readonly title: string; readonly chi
 }
 
 // What an analytics tab shows until its numbers arrive, or why they did not.
-export function Loaded<T>({ query, children }: { readonly query: { data?: T; isLoading: boolean; error: unknown }; readonly children: (data: T) => ReactNode }) {
+export function Loaded<T>({ query, children }: { readonly query: { data?: T; isLoading: boolean; error: unknown; refetch: () => unknown }; readonly children: (data: T) => ReactNode }) {
   if (query.isLoading) {
     return <LoadingRows label="Loading" />;
   }
   if (query.error || !query.data) {
-    return <p role="alert" className="text-sm text-bad-text">{serverErrorMessage(query.error, 'The analytics could not be read')}</p>;
+    return <AdminReadFailed what="The analytics" error={query.error} onRetry={() => { void query.refetch(); }} />;
   }
   return <>{children(query.data)}</>;
 }
