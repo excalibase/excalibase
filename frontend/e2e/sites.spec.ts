@@ -324,7 +324,8 @@ test.describe('Sites', () => {
 
     await expect(page.getByTestId('site-deploy-status-dep-2')).toHaveText('Live');
     await page.getByTestId('site-rollback-dep-1').click();
-    await page.getByRole('dialog').getByRole('button', { name: 'Roll back' }).click();
+    if (FORCED_V2) await page.getByRole('dialog').getByRole('button', { name: 'Roll back' }).click();
+    else await page.getByTestId('site-rollback-confirm-dep-1').click();
     await expect(page.getByTestId('site-deploy-status-dep-1')).toHaveText('Live');
     expect(recorded.rollbacks).toEqual(['dep-1']);
 
