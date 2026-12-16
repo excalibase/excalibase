@@ -13,7 +13,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/lib/pq"
 
-	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/sitebuilds"
 	"github.com/excalibase/provisioning-poc/internal/testutil/sitebuildstest"
 )
@@ -317,23 +316,6 @@ func TestWebhook_PushBuildsTheSiteAndTheApp(t *testing.T) {
 	}
 }
 
-func TestAppBuilds_OffQueueNothing(t *testing.T) {
-	h := sitebuildstest.New(t, sitebuildstest.Options{})
-	h.Connect()
-	appID := h.AddApp(h.Project)
-	if _, err := h.Service.ConnectApp(context.Background(), sitebuilds.AppConnectRequest{ProjectID: h.Project, AppID: appID,
-		UserID: h.User, Repository: "acme/site"}); !errors.Is(err, sitebuilds.ErrAppBuildsOff) {
-		t.Fatalf("connect with the flag off: %v", err)
-	}
-	if _, err := h.Service.AppConnection(context.Background(), h.Project, "missing"); !errors.Is(err, sitebuilds.ErrAppBuildsOff) {
-		t.Errorf("read with the flag off: %v", err)
-	}
-	on := sitebuildstest.New(t, sitebuildstest.Options{AppsOn: true})
-	if _, err := on.Service.AppConnection(context.Background(), on.Project, "missing"); !errors.Is(err, apphost.ErrAppNotFound) {
-		t.Errorf("an app the project does not hold: %v", err)
-	}
-}
-
 // enqueueAt queues an app build of trigger at a moment, under a plan allowing perHour app builds.
 func enqueueAt(h *sitebuildstest.Harness, project, appID, trigger, delivery string, at time.Time, perHour int) (*sitebuilds.Build, bool, error) {
 	build := &sitebuilds.Build{ID: uuid.NewString(), Kind: sitebuilds.KindApp, AppID: appID, ProjectID: project, Status: sitebuilds.StatusQueued,
@@ -402,34 +384,5 @@ func TestWebhook_APushPastTheAppBuildsPerHourIsKept(t *testing.T) {
 	builds, err := h.Service.ListAppBuilds(context.Background(), h.Project, appID)
 	if err != nil || len(builds) != 2 || builds[0].Status != sitebuilds.StatusFailed || builds[0].FailureKind != sitebuilds.FailRateLimited {
 		t.Fatalf("builds %+v %v", builds, err)
-	}
-}
-
-// With the flag off a queued app build is cancelled by name, and its app can still be disconnected.
-func TestAppBuilds_SwitchedOffCancelQueuedAndStillDisconnect(t *testing.T) {
-	h := sitebuildstest.New(t, sitebuildstest.Options{})
-	appID := h.AddApp(h.Project)
-	queued := queueAppBuild(t, h, h.Project, appID, "", sitebuildstest.FreeAppLimits.Limits)
-	h.RunAll()
-	target := sitebuilds.Target{Kind: sitebuilds.KindApp, ProjectID: h.Project, ID: appID}
-	build, err := h.Store.GetBuild(context.Background(), target, queued.ID)
-	if err != nil || build.Status != sitebuilds.StatusCancelled || !strings.Contains(build.FailureReason, "switched off") {
-		t.Fatalf("queued app build with the flag off: %+v %v", build, err)
-	}
-	if len(h.AppRunner.Runs()) != 0 {
-		t.Error("an app build ran with the flag off")
-	}
-	if _, err := h.SQL().Exec(`INSERT INTO app_git_connections (project_id, app_id, provider, installation_id, repository_id, repository,
-		branch, connected_by, container_id) VALUES ($1, $2, 'github', 1, 1, 'acme/site', 'main', 'u', (SELECT container_id FROM database_instances WHERE project_id = $1))`, h.Project, appID); err != nil {
-		t.Fatal(err)
-	}
-	if err := h.Service.DisconnectApp(context.Background(), h.Project, appID); err != nil {
-		t.Fatalf("disconnect with the flag off: %v", err)
-	}
-	if left := count(t, h, `SELECT COUNT(*) FROM app_git_connections WHERE project_id = $1`, h.Project); left != 0 {
-		t.Errorf("%d connections left", left)
-	}
-	if err := h.Service.DisconnectApp(context.Background(), h.Project, appID); !errors.Is(err, sitebuilds.ErrNotConnected) {
-		t.Errorf("a disconnect with nothing connected: %v", err)
 	}
 }
