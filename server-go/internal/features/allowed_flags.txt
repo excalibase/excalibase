@@ -10,4 +10,3 @@ planbudget | money: the plan's CPU/RAM/disk budget; owner-held
 limitedtrial | customer-stopping: new accounts limited until verified; owner-held
 suspensionemails | customer-stopping: mail sent when an admin suspends an account; owner-held
 sshbastion | needs a public port, so an operator must be able to leave it off
-studio_v2 | hidden from specific clients: the v1 Studio layout still ships beside v2 (119 files choose between them); delete the flag with v1

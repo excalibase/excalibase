@@ -43,7 +43,7 @@ func TestAnonymousConfigCarriesOnlyWhatSignInNeeds(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name := range flags {
-		if name != "accountdelete" && name != "studio_v2" {
+		if name != "accountdelete" {
 			t.Errorf("anonymous /api/config discloses feature %q", name)
 		}
 	}

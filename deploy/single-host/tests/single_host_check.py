@@ -291,9 +291,9 @@ for removed in ("MCP", "PIPELINE", "APPSTORAGE", "MYSQL", "APPRUNTIMELOGIN", "FR
     if "FEATURE_" + removed in penv:
         failures.append(f"FEATURE_{removed} is a removed flag but still reaches provisioning")
 
-# EXC-762: the cloud-console layout of Studio is off by default.
-if penv.get("FEATURE_STUDIO_V2") != "false":
-    failures.append(f"FEATURE_STUDIO_V2={penv.get('FEATURE_STUDIO_V2')!r} by default, want false")
+# The Studio layout flag is gone: nothing passes it to the server.
+if "FEATURE_STUDIO_V2" in penv:
+    failures.append("FEATURE_STUDIO_V2 is still passed to the server")
 
 # EXC-670: host monitoring mounts no host file unless asked (--host-metrics); the
 # proxy and provisioning read the same platform containers, by exact name.

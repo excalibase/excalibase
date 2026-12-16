@@ -384,8 +384,6 @@ services:
       # Request charts (EXC-656): graphql and auth count per project, read once a minute
       # over the metrics network only (EXC-673).
       REQUEST_METRICS_TARGETS: graphql-metrics:9464,auth-metrics:9465
-      # Studio's cloud-console layout (EXC-762).
-      FEATURE_STUDIO_V2: ${FEATURE_STUDIO_V2:-false}
       # Keys the triage agent's owner reference; required while the flag above is on (EXC-756).
       TRIAGE_OWNER_REF_KEY: ${TRIAGE_OWNER_REF_KEY:-}
       # The same ACCESS_TOKEN_TTL_SECONDS feeds auth's ACCESS_TTL, so the two cannot drift: it is how long a

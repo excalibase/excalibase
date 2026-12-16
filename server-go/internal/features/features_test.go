@@ -98,3 +98,16 @@ func TestRequire_PassesThroughWhenOn(t *testing.T) {
 		t.Fatalf("on: %d", rec.Code)
 	}
 }
+
+// The cloud-console layout of Studio is the only one, so /api/config says nothing about it any more.
+func TestSnapshot_HasNoStudioLayoutFlag(t *testing.T) {
+	for _, feature := range All() {
+		if feature == Feature("studio_v2") {
+			t.Error("studio_v2 is still a declared feature")
+		}
+	}
+	snapshot := Snapshot(context.Background(), NewStatic(All()...))
+	if _, found := snapshot["studio_v2"]; found {
+		t.Error("the snapshot Studio reads still names studio_v2")
+	}
+}
