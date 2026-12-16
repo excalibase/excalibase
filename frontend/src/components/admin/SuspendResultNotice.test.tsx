@@ -11,7 +11,7 @@ describe('SuspendResultNotice', () => {
     render(<SuspendResultNotice result={{ ...base, servingFailed: [{ projectId: 'proj-1', step: 'public database port', reason: 'project is busy' }] }} onDismiss={vi.fn()} />);
     const notice = screen.getByRole('status');
     expect(notice).toHaveTextContent('Serving could not be restored for: proj-1 (public database port: project is busy); run unsuspend again.');
-    expect(notice).toHaveClass('text-amber-400');
+    expect(notice).toHaveClass('text-warn-text');
   });
 
   test('a suspend that could not stop serving says so and to run suspend again', () => {
@@ -33,7 +33,7 @@ describe('SuspendResultNotice', () => {
     const onDismiss = vi.fn();
     render(<SuspendResultNotice result={base} onDismiss={onDismiss} />);
     expect(screen.getByRole('status')).not.toHaveTextContent('Serving could not');
-    expect(screen.getByRole('status')).toHaveClass('text-green-400');
+    expect(screen.getByRole('status')).toHaveClass('text-ok-text');
     await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
     expect(onDismiss).toHaveBeenCalled();
   });

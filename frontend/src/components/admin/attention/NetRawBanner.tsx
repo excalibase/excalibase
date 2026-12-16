@@ -11,7 +11,7 @@ export function NetRawBanner() {
   const held = Array.isArray(data?.containers) ? data.containers : [];
   if (held.length === 0) return null;
   return (
-    <div role="alert" className="border border-amber-500/50 bg-amber-500/10 rounded-lg p-3 space-y-2">
+    <div role="alert" className="border border-warn-border bg-warn-surface rounded-lg p-3 space-y-2">
       <p className="flex items-center gap-2 text-sm font-medium">
         <ShieldAlert className="w-4 h-4" />
         {held.length} tenant {held.length === 1 ? 'container holds' : 'containers hold'} NET_RAW
@@ -27,7 +27,7 @@ export function NetRawBanner() {
               <span className="flex gap-2 shrink-0">
                 <button
                   type="button"
-                  className="text-xs px-2 py-1 rounded bg-amber-500 text-black disabled:opacity-50"
+                  className="text-xs px-2 py-1 rounded btn disabled:opacity-50"
                   disabled={recreate.isPending}
                   onClick={() => recreate.mutate(one.name, { onSettled: () => setConfirming(null) })}
                 >
@@ -45,7 +45,7 @@ export function NetRawBanner() {
           </li>
         ))}
       </ul>
-      {recreate.isError && <output className="block text-xs text-red-400">{serverErrorMessage(recreate.error, 'The recreate failed')}</output>}
+      {recreate.isError && <output className="block text-xs text-bad-text">{serverErrorMessage(recreate.error, 'The recreate failed')}</output>}
     </div>
   );
 }

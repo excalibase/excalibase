@@ -1,8 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { Loader2 } from 'lucide-react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { revertEmailChange, tokenFromFragment } from '../api/account';
-import { Button } from '../components/Button';
+import { AuthAlert, AuthButton, AuthHeading, AuthLink } from '../components/auth/v2/AuthParts';
 import { serverErrorMessage } from '../utils/serverError';
 
 // Opened from the notice mailed to the old address. Undoing is a click, not a page load, so a mail
@@ -35,20 +34,18 @@ export function EmailChangeRevertPage() {
   if (done) {
     return (
       <div className="space-y-4" data-testid="email-change-reverted">
-        <h2 className="text-lg font-semibold text-text-primary">The change was undone</h2>
+        <AuthHeading title="The change was undone" />
         <p className="text-sm text-text-secondary">Your account is back on this address. Every session and access key was signed out. Choose a new password before you sign in.</p>
-        <Link to="/forgot-password" className="text-purple-400 hover:text-purple-300 text-sm">Choose a new password</Link>
+        <AuthLink to="/forgot-password">Choose a new password</AuthLink>
       </div>
     );
   }
   return (
     <div className="space-y-4">
-      <h2 className="text-lg font-semibold text-text-primary">Undo the change of address</h2>
+      <AuthHeading title="Undo the change of address" />
       <p className="text-sm text-text-secondary">This moves your account back to this address, signs out every session and access key, and asks you for a new password.</p>
-      <Button type="button" onClick={undo} disabled={busy || !token}>
-        {busy && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />} Undo the change
-      </Button>
-      {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
+      <AuthButton type="button" busy={busy} label="Undo the change" onClick={undo} disabled={busy || !token} />
+      {error && <AuthAlert>{error}</AuthAlert>}
     </div>
   );
 }

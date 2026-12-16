@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom';
-import { AlertTriangle, Loader2 } from 'lucide-react';
-import { serverErrorMessage } from '../../utils/serverError';
+import { AdminReadFailed } from './AdminReadFailed';
+import { LoadingRows } from '../project/v2/ProjectPage';
 import { useBehaviourReviews, useFailedProjects, useOverview, useStuckContainers, useSuspensions } from '../../hooks/useAdminConsole';
 import { BehaviourColumn } from './attention/BehaviourColumn';
 import { NetRawBanner } from './attention/NetRawBanner';
@@ -47,32 +47,31 @@ function TopList({ title, rows, value }: { readonly title: string; readonly rows
 
 // First on the page: what an operator should look at before anything else.
 export function NeedsAttention() {
-  const { data, isLoading, error } = useOverview();
+  const { data, isLoading, error, refetch } = useOverview();
   const suspended = useSuspensions();
   const failed = useFailedProjects();
   const stuck = useStuckContainers();
   const behaviour = useBehaviourReviews();
   if (isLoading) {
     return (
-      <div className="bg-surface-card border border-border-primary rounded-xl p-6 flex justify-center">
-        <Loader2 className="w-5 h-5 animate-spin text-accent-primary" />
-      </div>
+      <LoadingRows label="Loading" />
     );
   }
   if (error || !data) {
     return (
-      <div className="bg-surface-card border border-border-primary rounded-xl p-6">
-        <p role="alert" className="text-sm text-red-400">{serverErrorMessage(error, 'The overview could not be read')}</p>
-      </div>
+      <AdminReadFailed what="The overview" error={error} onRetry={() => { void refetch(); }} />
     );
   }
   const behaviourQuiet = behaviour.isSuccess && (behaviour.data?.items ?? []).length === 0 && behaviour.data?.detection?.state === 'ok';
   const quiet = suspended.isSuccess && failed.isSuccess && stuck.isSuccess && behaviourQuiet && (suspended.data?.pages[0]?.total ?? 0) === 0 && (failed.data?.pages[0]?.total ?? 0) === 0 && (stuck.data?.pages[0]?.total ?? 0) === 0 && data.signups24h === 0;
+  // Only a count that every list has answered; while one loads or has failed it is unknown, not zero.
+  const known = [suspended, failed, stuck, behaviour].every((query) => query.isSuccess);
+  const open = known
+    ? [suspended, failed, stuck].reduce((sum, query) => sum + (query.data?.pages[0]?.total ?? 0), 0) + (behaviour.data?.items ?? []).length
+    : null;
   return (
-    <div className="bg-surface-card border border-border-primary rounded-xl p-6 space-y-4">
-      <h2 className="flex items-center gap-2 text-lg font-semibold">
-        <AlertTriangle className="w-4 h-4" /> Needs attention
-      </h2>
+    <div className="space-y-4">
+      <p className="text-sm text-text-secondary"><span>{open ?? '—'} open</span></p>
       <NetRawBanner />
       {quiet && <p className="text-sm text-text-secondary">Nothing needs attention.</p>}
       <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-5 gap-3 items-start">

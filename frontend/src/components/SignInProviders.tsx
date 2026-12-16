@@ -70,7 +70,7 @@ function ProviderForm({ initial }: { readonly initial: ProviderSettings }) {
           {settings.clientSecretSet ? 'A secret is set. It is never shown again.' : 'No secret set.'}
         </p>
       </div>
-      {state.error && <p className="text-sm text-red-400">{state.error}</p>}
+      {state.error && <p className="text-sm text-bad-text">{state.error}</p>}
       {state.saved && <p className="text-sm text-text-secondary">Saved. It applies to the next sign-in.</p>}
       <Button type="submit" disabled={state.saving}>Save</Button>
     </form>
@@ -97,7 +97,7 @@ export function SignInProviders() {
       <p className="text-sm text-text-secondary">
         Let developers sign in to Studio with Google or GitHub. Create an OAuth app at the provider with the callback URL shown, then paste its client ID and secret here.
       </p>
-      {error && <p className="text-sm text-red-400">{error}</p>}
+      {error && <p className="text-sm text-bad-text">{error}</p>}
       <div className="grid gap-4 md:grid-cols-2">
         {providers?.map((p) => <ProviderForm key={p.provider} initial={p} />)}
       </div>

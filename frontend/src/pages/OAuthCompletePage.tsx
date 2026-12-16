@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
+import { AuthHeading } from '../components/auth/v2/AuthParts';
+import { LoadingRows } from '../components/project/v2/ProjectPage';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Loader2 } from 'lucide-react';
 import { api } from '../api/client';
 import { useAuthStore, type AuthUser } from '../stores/auth-store';
 import { SecondStepForm } from '../components/auth/SecondStepForm';
@@ -48,8 +49,9 @@ export function OAuthCompletePage() {
   }
 
   return (
-    <div className="flex items-center gap-2 text-text-secondary text-sm">
-      <Loader2 className="w-4 h-4 animate-spin" /> Signing you in…
+    <div className="space-y-4">
+      <AuthHeading title="Signing you in…" />
+      <LoadingRows label="Signing you in" />
     </div>
   );
 }

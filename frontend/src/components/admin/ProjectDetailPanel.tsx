@@ -1,9 +1,10 @@
 import { useState } from 'react';
+import { AdminReadFailed } from './AdminReadFailed';
+import { LoadingRows } from '../project/v2/ProjectPage';
 import { useQuery } from '@tanstack/react-query';
-import { Loader2, X } from 'lucide-react';
+import { X } from 'lucide-react';
 import { getProjectDetail } from '../../api/adminConsole';
 import type { AppView } from '../../api/adminConsole';
-import { serverErrorMessage } from '../../utils/serverError';
 import { StatusBadge } from '../shared/StatusBadge';
 import { Button } from '../Button';
 import { AccountStatusBadge } from './AccountStatusBadge';
@@ -16,7 +17,7 @@ const running = (app: AppView) => `${app.runningReplicas ?? 'unknown'} / ${app.r
 // server logs the opening against it.
 export function ProjectDetailPanel({ projectId, onClose }: { readonly projectId: string; readonly onClose: () => void }) {
   const [reason, setReason] = useState<string | null>(null);
-  const { data, isLoading, error } = useQuery({
+  const { data, isLoading, error, refetch } = useQuery({
     queryKey: ['admin', 'console', 'project', projectId, reason],
     queryFn: () => getProjectDetail(projectId, reason ?? ''),
     enabled: reason !== null,
@@ -44,8 +45,8 @@ export function ProjectDetailPanel({ projectId, onClose }: { readonly projectId:
             <X className="w-4 h-4" />
           </Button>
         </div>
-        {isLoading && <Loader2 className="w-5 h-5 animate-spin text-accent-primary" />}
-        {error && <p role="alert" className="text-sm text-red-400">{serverErrorMessage(error, 'The project could not be read')}</p>}
+        {isLoading && <LoadingRows label="Loading" />}
+        {error && <AdminReadFailed what="The project" error={error} onRetry={() => { void refetch(); }} />}
         {data && (
           <>
             <dl className="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">
@@ -65,7 +66,7 @@ export function ProjectDetailPanel({ projectId, onClose }: { readonly projectId:
                   <>
                     <div>{data.databaseType} {data.databaseVersion}</div>
                     {data.ownerStatus === 'suspended' ? <AccountStatusBadge status="suspended" /> : <StatusBadge status={data.databaseStatus} />}
-                    {data.failureReason && <div className="text-xs text-red-400 mt-1">{data.failureReason}</div>}
+                    {data.failureReason && <div className="text-xs text-bad-text mt-1">{data.failureReason}</div>}
                   </>
                 )}
               </Fact>

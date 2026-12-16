@@ -38,7 +38,7 @@ export function ProfileCard({ profile }: { readonly profile: UserDetail['profile
         <Fact label="Email">
           <span>{profile.emailVerified ? 'Verified' : 'Not verified'}</span>
           {profile.emailVerifiedAt && <span className="text-text-tertiary">{` ${when(profile.emailVerifiedAt)}`}</span>}
-          {profile.tempMail && <span className="ml-2 text-amber-400">temp mail</span>}
+          {profile.tempMail && <span className="ml-2 text-warn-text">temp mail</span>}
         </Fact>
         <Fact label="Signed up">{when(profile.signedUpAt)}</Fact>
         <Fact label="Last sign-in">{when(profile.lastLoginAt)}</Fact>

@@ -253,7 +253,7 @@ test.describe('Permission-based UI', () => {
     await page.goto('/instances');
     await expect(page.getByText('p1')).toBeVisible();
     // Delete button should NOT be visible for regular user
-    await expect(page.locator('button[class*="error"]')).toHaveCount(0);
+    await expect(page.locator('button.dng')).toHaveCount(0);
   });
 
   test('platform admin sees delete button on instances', async ({ page }) => {
@@ -267,7 +267,7 @@ test.describe('Permission-based UI', () => {
     await page.goto('/instances');
     await expect(page.getByText('p1')).toBeVisible();
     // Delete button should be visible for platform_admin
-    await expect(page.locator('button[class*="error"]')).toHaveCount(1);
+    await expect(page.locator('button.dng')).toHaveCount(1);
   });
 
   test('developer user does not see invite/settings in org detail', async ({ page }) => {

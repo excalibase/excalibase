@@ -148,7 +148,7 @@ function Result({ query, isolation }: { readonly query: ReturnType<typeof useNet
     const status = (query.error as { response?: { status?: number } } | null)?.response?.status;
     const reason = serverErrorMessage(query.error, 'The attack view could not be read');
     if (status === NO_DATA_SOURCE) return <Notice title="No data source" tone="bad">{reason}</Notice>;
-    return <p role="alert" className="text-sm text-red-400">{reason}</p>;
+    return <p role="alert" className="text-sm text-bad-text">{reason}</p>;
   }
   return <Body report={query.data} isolation={isolation} />;
 }

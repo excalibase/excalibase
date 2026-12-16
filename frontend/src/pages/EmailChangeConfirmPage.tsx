@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { AuthAlert, AuthHeading, AuthLink } from '../components/auth/v2/AuthParts';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
-import { Loader2 } from 'lucide-react';
 import { confirmEmailChange, forgetHeldConfirmToken, heldConfirmToken, holdConfirmToken, tokenFromFragment } from '../api/account';
 import { useAuthStore } from '../stores/auth-store';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
@@ -53,13 +53,13 @@ export function EmailChangeConfirmPage() {
 
   return (
     <div className="mx-auto max-w-xl space-y-4" data-testid="email-change-confirm">
-      <h1 className="text-xl font-semibold text-text-primary">Confirm your new address</h1>
-      {state.kind === 'checking' && <p className="flex items-center gap-2 text-text-secondary"><Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> Confirming…</p>}
+      <AuthHeading title="Confirm your new address" />
+      {state.kind === 'checking' && <p role="status" className="text-text-secondary">Confirming…</p>}
       {state.kind === 'done' && <output className="block text-text-secondary">Your account now uses {state.email}. Every other session was signed out.</output>}
       {state.kind === 'failed' && (
-        <p role="alert" className="text-red-400">{state.message}. The link works once, for an hour, and only while you are signed in as the account that asked.</p>
+        <AuthAlert>{state.message}. The link works once, for an hour, and only while you are signed in as the account that asked.</AuthAlert>
       )}
-      <Link to="/account/security" className="text-purple-400 hover:underline">Back to your account</Link>
+      <AuthLink to="/account/security">Back to your account</AuthLink>
     </div>
   );
 }

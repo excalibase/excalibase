@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { V1Marker } from '../components/layout/V1Marker';
 import { serverErrorMessage } from '../utils/serverError';
 import { useParams, useNavigate } from 'react-router-dom';
 import { Settings, Users, Trash2, UserPlus, Shield, ChevronRight, Database, Clock, KeyRound } from 'lucide-react';
@@ -422,5 +423,5 @@ function OrgDetailV1() {
 export function OrgDetailPage() {
   const { enabled, loading } = useStudioV2Settling();
   if (loading) return <div className="flex items-center justify-center h-64"><div className="animate-spin rounded-full h-8 w-8 border-b-2 border-purple-500" /></div>;
-  return enabled ? <OrgV2Page /> : <OrgDetailV1 />;
+  return enabled ? <OrgV2Page /> : <V1Marker name="OrgDetailV1"><OrgDetailV1 /></V1Marker>;
 }

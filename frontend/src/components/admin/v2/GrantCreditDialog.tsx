@@ -61,7 +61,7 @@ export function GrantCreditDialog({ orgId, orgSlug, onDone, onCancel }: GrantCre
           <span>Amount in dollars</span>
           <input className={FIELD} inputMode="decimal" value={amount} onChange={(event) => setAmount(event.target.value)} />
         </label>
-        {problem && <p role="alert" className="text-sm text-red-400">{problem}</p>}
+        {problem && <p role="alert" className="text-sm text-bad-text">{problem}</p>}
         {direction === 'add' && (
           <label className="block text-sm text-text-secondary">
             <span>Expires on (UTC, optional)</span>

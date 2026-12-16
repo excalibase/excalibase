@@ -197,6 +197,13 @@ describe('AdminUserDetailPage', () => {
     expect(screen.getByText('No suspensions on record.')).toBeInTheDocument();
   });
 
+  test('the page opens with the board\'s breadcrumb: Users, then the account', async () => {
+    renderPage(detail());
+    const crumb = await screen.findByRole('navigation', { name: 'Breadcrumb' });
+    expect(within(crumb).getByRole('link', { name: 'Back to users' })).toHaveAttribute('href', '/admin?tab=users');
+    expect(crumb).toHaveTextContent(/Users\s*›\s*cust@x\.test/);
+  });
+
   test('an unknown account says so and links back to the console', async () => {
     renderPage({ response: { status: 404, data: { error: 'user not found' } } } as unknown as Error);
     expect(await screen.findByText('That account was not found.')).toBeInTheDocument();

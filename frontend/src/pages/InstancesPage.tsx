@@ -1,4 +1,5 @@
 import { lazy, Suspense } from 'react';
+import { V1Marker } from '../components/layout/V1Marker';
 import { useNavigate } from 'react-router-dom';
 import { useDatabaseDeletion } from '../components/containers/useDatabaseDeletion';
 import { useInstances, useDeprovisionDatabase } from '../hooks/useProvisioning';
@@ -24,7 +25,7 @@ function getInstanceCountLabel(count: number): string {
 // With studio_v2 on, the shared table replaces this page.
 export function InstancesPage() {
   const { enabled } = useStudioV2();
-  return enabled ? <Suspense fallback={<LayoutLoading />}><ProjectsPage /></Suspense> : <LegacyInstancesPage />;
+  return enabled ? <Suspense fallback={<LayoutLoading />}><ProjectsPage /></Suspense> : <V1Marker name="LegacyInstancesPage"><LegacyInstancesPage /></V1Marker>;
 }
 
 function LegacyInstancesPage() {

@@ -92,7 +92,7 @@ function AuthPods({ pods }: { readonly pods: readonly AuthPodKeys[] }) {
         {pods.map((pod) => (
           <li key={pod.pod}>
             <span className="font-mono">{pod.pod}</span>{' '}
-            {pod.error ? <span className="text-amber-400">could not be asked: {pod.error}</span> : <span className="break-all font-mono text-xs text-text-secondary">{(pod.kids ?? []).join(', ')}</span>}
+            {pod.error ? <span className="text-warn-text">could not be asked: {pod.error}</span> : <span className="break-all font-mono text-xs text-text-secondary">{(pod.kids ?? []).join(', ')}</span>}
           </li>
         ))}
       </ul>
@@ -155,7 +155,7 @@ function Actions({ status, repair, busy, onStep, onRepair }: ActionsProps) {
 function StatusProblem({ error }: { readonly error: unknown }) {
   const missing = (error as { response?: { status?: number } } | null)?.response?.status === 404;
   return (
-    <p role="alert" aria-label="Signing key status unavailable" className="text-sm text-red-400">
+    <p role="alert" aria-label="Signing key status unavailable" className="text-sm text-bad-text">
       {missing ? 'Key rotation is not available on this install.' : 'The signing key status could not be read. Check the server log.'}
     </p>
   );
@@ -200,12 +200,12 @@ export function SigningKeyTab() {
       </div>
       <AuthPods pods={ring.authPods ?? []} />
       {(ring.warnings ?? []).length > 0 && (
-        <ul role="alert" aria-label="Auth pods warnings" className="space-y-1 text-sm text-amber-400">
+        <ul role="alert" aria-label="Auth pods warnings" className="space-y-1 text-sm text-warn-text">
           {(ring.warnings ?? []).map((warning) => <li key={warning}>{warning}</li>)}
         </ul>
       )}
-      {outcome && <output className="block text-sm text-emerald-400">{outcome}</output>}
-      {problem && <p role="alert" aria-label="Rotation failed" className="text-sm text-red-400">{problem}</p>}
+      {outcome && <output className="block text-sm text-ok-text">{outcome}</output>}
+      {problem && <p role="alert" aria-label="Rotation failed" className="text-sm text-bad-text">{problem}</p>}
       <Actions status={ring} repair={problem?.includes('run mirror-legacy') ?? false} busy={operation.isPending}
         onStep={setStep} onRepair={() => run('mirror-legacy')} />
       {step && (

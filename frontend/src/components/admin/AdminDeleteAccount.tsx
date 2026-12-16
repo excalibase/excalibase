@@ -80,7 +80,7 @@ export function AdminDeleteOutcomeNotice({ outcome, onDismiss }: { readonly outc
   const failed = outcome.kind === 'shared' || outcome.kind === 'refused';
   return (
     <div data-testid="admin-delete-outcome" role={failed ? 'alert' : 'status'}
-      className={`flex items-start justify-between gap-3 rounded-lg border px-4 py-3 text-sm ${failed ? 'border-red-500/30 bg-red-500/10 text-red-400' : 'border-border-primary bg-surface-card text-text-primary'}`}>
+      className={`flex items-start justify-between gap-3 rounded-lg border px-4 py-3 text-sm ${failed ? 'border-bad-border bg-bad-surface text-bad-text' : 'border-border-primary bg-surface-card text-text-primary'}`}>
       <p>{outcomeText(outcome)}</p>
       <Button size="sm" variant="ghost" onClick={onDismiss}>Dismiss</Button>
     </div>

@@ -1,7 +1,7 @@
 import { useState } from 'react';
+import { LoadingRows } from '../components/project/v2/ProjectPage';
 import { useQueryClient } from '@tanstack/react-query';
 import { Link, Navigate, useParams } from 'react-router-dom';
-import { ChevronLeft, Loader2 } from 'lucide-react';
 import { Button } from '../components/Button';
 import { ReasonDialog } from '../components/admin/ReasonDialog';
 import { SuspendReasonCode, type SuspendReasonCodeValue } from '../components/admin/SuspendReasonCode';
@@ -20,11 +20,13 @@ import { AdminDeleteAccount, AdminDeleteOutcomeNotice, type AdminDeleteOutcome }
 
 const BACK = '/admin?tab=users';
 
-function BackLink() {
+// "Users › the account", as on the board; the link back keeps its older name for assistive technology.
+function Breadcrumb({ account }: { readonly account?: string }) {
   return (
-    <Link to={BACK} className="inline-flex items-center gap-1 text-sm text-text-secondary hover:text-text-primary">
-      <ChevronLeft className="h-4 w-4" aria-hidden="true" />Back to users
-    </Link>
+    <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-[13px] text-text-secondary">
+      <Link to={BACK} aria-label="Back to users" className="text-purple-400 hover:underline">Users</Link>
+      {account && <><span aria-hidden="true">›</span><span className="text-text-primary">{account}</span></>}
+    </nav>
   );
 }
 
@@ -71,16 +73,16 @@ function AccountDetail() {
   const client = useQueryClient();
   const [deleted, setDeleted] = useState<AdminDeleteOutcome | null>(null);
 
-  if (isLoading) return <div className="flex justify-center p-12"><Loader2 className="h-5 w-5 animate-spin text-accent-primary" aria-label="Loading" /></div>;
+  if (isLoading) return <LoadingRows label="Loading" />;
   if (error || !data) {
     const missing = (error as { response?: { status?: number } } | null)?.response?.status === 404;
     return (
       <div className="mx-auto max-w-5xl space-y-3">
-        <BackLink />
+        <Breadcrumb />
         {/* An admin delete purges at once, so the refetch after it answers 404: keep the outcome, not "not found". */}
         {deleted
           ? <AdminDeleteOutcomeNotice outcome={deleted} onDismiss={() => setDeleted(null)} />
-          : <p role="alert" className="text-sm text-red-400">{missing ? 'That account was not found.' : serverErrorMessage(error, 'The account could not be read')}</p>}
+          : <p role="alert" className="text-sm text-bad-text">{missing ? 'That account was not found.' : serverErrorMessage(error, 'The account could not be read')}</p>}
       </div>
     );
   }
@@ -102,7 +104,7 @@ function AccountDetail() {
 
   return (
     <div className="mx-auto max-w-5xl space-y-4" data-testid="admin-user-detail">
-      <BackLink />
+      <Breadcrumb account={profile.email} />
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="min-w-0 break-words text-xl font-semibold text-text-primary">{profile.email}</h1>
         <AccountStatusBadge status={profile.status} />

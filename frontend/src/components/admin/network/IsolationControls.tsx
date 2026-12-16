@@ -63,7 +63,7 @@ export function MoveControl({ projectId, label, action }: { readonly projectId: 
         </button>
         <button type="button" onClick={() => { setOpen(false); setReason(''); }} className="px-2 py-1 text-xs text-text-secondary">Cancel</button>
       </div>
-      {move.error != null && <p role="alert" className="text-xs text-red-400">{serverErrorMessage(move.error, `${copy.verb} failed`)}</p>}
+      {move.error != null && <p role="alert" className="text-xs text-bad-text">{serverErrorMessage(move.error, `${copy.verb} failed`)}</p>}
     </form>
   );
 }

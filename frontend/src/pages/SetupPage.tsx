@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { useAuthV2 } from '../components/auth/v2/AuthLook';
+import { LoadingRows } from '../components/project/v2/ProjectPage';
 import { useNavigate } from 'react-router-dom';
 import { useForm } from '@tanstack/react-form';
 import { Lock, Loader2, Copy, Check, AlertTriangle, KeyRound, UserPlus } from 'lucide-react';
@@ -23,7 +25,7 @@ interface IssuedKeys {
 
 const CLIPBOARD_CLEAR_MS = 30_000;
 const SETUP_INPUT_CLASS =
-  'w-full px-3 py-2 pr-10 bg-bg-secondary border border-border-primary rounded-lg text-sm text-text-primary focus:outline-none focus:ring-2 focus:ring-purple-500';
+  'inp w-full pr-10';
 
 export function SetupPage() {
   const navigate = useNavigate();
@@ -78,9 +80,7 @@ export function SetupPage() {
 
   if (vaultLoading || setupLoading || !vaultStatus || !setupStatus) {
     return (
-      <div className="flex justify-center py-8">
-        <Loader2 className="w-6 h-6 animate-spin text-purple-400" />
-      </div>
+      <LoadingRows label="Loading" />
     );
   }
 
@@ -170,7 +170,7 @@ export function SetupPage() {
               <button
                 type="submit"
                 disabled={!canSubmit || isSubmitting}
-                className="w-full px-4 py-2 bg-purple-500 hover:bg-purple-600 disabled:opacity-50 text-white text-sm font-medium rounded-lg transition-colors flex items-center justify-center gap-2"
+                className="pri w-full justify-center"
                 data-testid="vault-init-submit"
               >
                 {isSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}
@@ -203,13 +203,13 @@ export function SetupPage() {
     return (
       <div data-testid="vault-setup-shares">
         <Header
-          icon={<AlertTriangle className="w-5 h-5 text-amber-400" />}
+          icon={<AlertTriangle className="w-5 h-5 text-warn-text" />}
           iconBg="amber"
           title="Save these shares"
           subtitle="Shown once — never again"
         />
 
-        <div className="mb-4 px-3 py-2 rounded-lg bg-amber-500/10 border border-amber-500/30 text-xs text-amber-300">
+        <div className="mb-4 px-3 py-2 rounded-lg bg-warn-surface border border-warn-border text-xs text-warn-text">
           Distribute shares across separate trusted people. Losing more than{' '}
           {issuedKeys.shares.length - issuedKeys.threshold} share(s) makes the vault unrecoverable.
           Clipboard auto-clears after 30 seconds.
@@ -229,7 +229,7 @@ export function SetupPage() {
                 data-testid={`vault-share-copy-${idx}`}
               >
                 {copiedShare === share ? (
-                  <Check className="w-3.5 h-3.5 text-green-400" />
+                  <Check className="w-3.5 h-3.5 text-ok-text" />
                 ) : (
                   <Copy className="w-3.5 h-3.5" />
                 )}
@@ -257,7 +257,7 @@ export function SetupPage() {
             setConfirmedSaved(false);
           }}
           disabled={!confirmedSaved}
-          className="w-full px-4 py-2 bg-purple-500 hover:bg-purple-600 disabled:opacity-50 text-white text-sm font-medium rounded-lg transition-colors"
+          className="pri w-full justify-center"
           data-testid="vault-shares-continue"
         >
           Continue to unseal
@@ -277,7 +277,7 @@ export function SetupPage() {
 
         <div className="mb-4 h-1.5 rounded-full bg-bg-secondary overflow-hidden">
           <div
-            className="h-full bg-purple-500 transition-all"
+            className="h-full bg-accent-primary transition-all"
             style={{
               width: `${
                 vaultStatus.threshold ? ((vaultStatus.progress ?? 0) / vaultStatus.threshold) * 100 : 0
@@ -326,7 +326,7 @@ export function SetupPage() {
                 value={shareInput}
                 onChange={(e) => setShareInput(e.target.value)}
                 placeholder="Paste a share..."
-                className="mt-1 w-full px-3 py-2 bg-bg-secondary border border-border-primary rounded-lg text-sm font-mono text-text-primary focus:outline-none focus:ring-2 focus:ring-purple-500"
+                className="inp mt-1 w-full font-mono"
                 data-testid="vault-unseal-input"
                 required
               />
@@ -337,7 +337,7 @@ export function SetupPage() {
             <button
               type="submit"
               disabled={unsealMutation.isPending || !shareInput.trim()}
-              className="w-full px-4 py-2 bg-purple-500 hover:bg-purple-600 disabled:opacity-50 text-white text-sm font-medium rounded-lg transition-colors flex items-center justify-center gap-2"
+              className="pri w-full justify-center"
               data-testid="vault-unseal-submit"
             >
               {unsealMutation.isPending && <Loader2 className="w-4 h-4 animate-spin" />}
@@ -459,7 +459,7 @@ export function SetupPage() {
                 disabled={
                   !canSubmit || isSubmitting || !newPasswordReady(password, passwordConfirm)
                 }
-                className="w-full px-4 py-2 bg-purple-500 hover:bg-purple-600 disabled:opacity-50 text-white text-sm font-medium rounded-lg transition-colors flex items-center justify-center gap-2"
+                className="pri w-full justify-center"
                 data-testid="admin-submit"
               >
                 {isSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}
@@ -474,9 +474,7 @@ export function SetupPage() {
 
   // step === 'done' — vault unsealed AND admin exists; guard redirects away
   return (
-    <div className="flex justify-center py-8">
-      <Loader2 className="w-6 h-6 animate-spin text-purple-400" />
-    </div>
+    <LoadingRows label="Loading" />
   );
 }
 
@@ -517,11 +515,11 @@ function NumericField({ label, field, testId }: NumericFieldProps) {
         value={field.state.value}
         onChange={(e) => field.handleChange(e.target.value)}
         onBlur={field.handleBlur}
-        className="mt-1 w-full px-3 py-2 bg-bg-secondary border border-border-primary rounded-lg text-sm text-text-primary focus:outline-none focus:ring-2 focus:ring-purple-500"
+        className="inp mt-1 w-full"
         data-testid={testId}
       />
       {error && (
-        <span className="text-[10px] text-red-400 mt-1 block" data-testid={`${testId}-error`}>
+        <span className="text-[10px] text-bad-text mt-1 block" data-testid={`${testId}-error`}>
           {error}
         </span>
       )}
@@ -561,13 +559,13 @@ function TextField({
         onChange={(e) => field.handleChange(e.target.value)}
         onBlur={field.handleBlur}
         placeholder={placeholder}
-        className="mt-1 w-full px-3 py-2 bg-bg-secondary border border-border-primary rounded-lg text-sm text-text-primary focus:outline-none focus:ring-2 focus:ring-purple-500"
+        className="inp mt-1 w-full"
         data-testid={testId}
         required
       />
       {hint && !error && <span className="text-[10px] text-text-tertiary mt-1 block">{hint}</span>}
       {error && (
-        <span className="text-[10px] text-red-400 mt-1 block" data-testid={`${testId}-error`}>
+        <span className="text-[10px] text-bad-text mt-1 block" data-testid={`${testId}-error`}>
           {error}
         </span>
       )}
@@ -583,17 +581,19 @@ interface HeaderProps {
 }
 
 function Header({ icon, iconBg = 'purple', title, subtitle }: HeaderProps) {
+  // The sign-in card's page has one h1: the title of the step.
+  const Title = useAuthV2() ? 'h1' : 'h2';
   const bg =
     iconBg === 'amber'
-      ? 'bg-amber-500/10 border-amber-500/30'
-      : 'bg-purple-500/10 border-purple-500/30';
+      ? 'bg-warn-surface border-warn-border'
+      : 'bg-warn-header border-border-secondary';
   return (
     <div className="flex items-center gap-3 mb-4">
       <div className={`w-9 h-9 rounded-lg border flex items-center justify-center ${bg}`}>
         {icon}
       </div>
       <div>
-        <h2 className="text-lg font-semibold text-text-primary">{title}</h2>
+        <Title className="text-lg font-semibold text-text-primary">{title}</Title>
         <p className="text-xs text-text-secondary">{subtitle}</p>
       </div>
     </div>
@@ -602,7 +602,7 @@ function Header({ icon, iconBg = 'purple', title, subtitle }: HeaderProps) {
 
 function ErrorBanner({ message }: { readonly message: string }) {
   return (
-    <div className="mb-3 px-3 py-2 rounded-lg bg-red-500/10 border border-red-500/30 text-xs text-red-400">
+    <div className="mb-3 px-3 py-2 rounded-lg bg-bad-surface border border-bad-border text-xs text-bad-text">
       {message}
     </div>
   );

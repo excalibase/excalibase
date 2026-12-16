@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { Loader2 } from 'lucide-react';
-import { Button } from '../components/Button';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { AuthAlert, AuthButton, AuthHeading, AuthLink } from '../components/auth/v2/AuthParts';
 import { cancelAccountDeletion, confirmAccountDeletion, tokenFromFragment } from '../api/accountDelete';
 import { SCHEDULED_PATH } from '../components/account/DeleteAccountSection';
 import { useAuthStore } from '../stores/auth-store';
@@ -14,11 +13,11 @@ import { formatInstant } from '../utils/instant';
 const INCOMPLETE = 'This link is incomplete. Open it again from the email.';
 
 function SignInLink() {
-  return <Link to="/login" className="text-sm text-purple-400 hover:text-purple-300">Sign in</Link>;
+  return <AuthLink to="/login">Sign in</AuthLink>;
 }
 
 function Alert({ text }: { readonly text: string }) {
-  return <p role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-400">{text}</p>;
+  return <AuthAlert>{text}</AuthAlert>;
 }
 
 // The token is read once and the fragment dropped, so it does not stay in the address bar or the history.
@@ -57,7 +56,7 @@ export function CancelDeletionPage() {
   if (done) {
     return (
       <div data-testid="deletion-cancelled" className="space-y-3">
-        <h2 className="text-lg font-semibold text-text-primary">Your account is back</h2>
+        <AuthHeading title="Your account is back" />
         <p className="text-sm text-text-secondary">
           The deletion is cancelled and your projects are being brought back. Sign in again: your old sessions, tokens and keys stay revoked, so make new ones where you need them.
         </p>
@@ -67,14 +66,12 @@ export function CancelDeletionPage() {
   }
   return (
     <div className="space-y-4">
-      <h2 className="text-lg font-semibold text-text-primary">Keep your account</h2>
+      <AuthHeading title="Keep your account" />
       {error && <Alert text={error} />}
       {token && (
         <>
           <p className="text-sm text-text-secondary">Your account is scheduled for deletion. Cancel it to keep the account and its projects.</p>
-          <Button type="button" className="flex w-full items-center justify-center gap-2" disabled={busy} onClick={() => void cancel()}>
-            {busy && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />} Keep my account
-          </Button>
+          <AuthButton type="button" busy={busy} label="Keep my account" disabled={busy} onClick={() => void cancel()} />
         </>
       )}
     </div>
@@ -105,7 +102,7 @@ export function ConfirmDeletionPage() {
   if (!signedIn) {
     return (
       <div data-testid="confirm-sign-in-first" className="space-y-3">
-        <h2 className="text-lg font-semibold text-text-primary">Confirm account deletion</h2>
+        <AuthHeading title="Confirm account deletion" />
         <p className="text-sm text-text-secondary">Sign in in this browser first, then open the link from the email again.</p>
         <SignInLink />
       </div>
@@ -113,16 +110,14 @@ export function ConfirmDeletionPage() {
   }
   return (
     <div className="space-y-4">
-      <h2 className="text-lg font-semibold text-text-primary">Confirm account deletion</h2>
+      <AuthHeading title="Confirm account deletion" />
       {error && <Alert text={error} />}
       {token && (
         <>
           <p className="text-sm text-text-secondary">
             Your account is switched off at once and you are signed out everywhere. You can still cancel from the link we email you, until the grace period ends.
           </p>
-          <Button type="button" variant="danger" className="flex w-full items-center justify-center gap-2" disabled={busy} onClick={() => void confirm()}>
-            {busy && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />} Delete my account
-          </Button>
+          <AuthButton type="button" danger busy={busy} label="Delete my account" disabled={busy} onClick={() => void confirm()} />
         </>
       )}
     </div>
@@ -142,7 +137,7 @@ export function DeletionScheduledPage() {
   }, [sessionEnded, clearAuth]);
   return (
     <div data-testid="deletion-scheduled" className="space-y-3">
-      <h2 className="text-lg font-semibold text-text-primary">Account deletion scheduled</h2>
+      <AuthHeading title="Account deletion scheduled" />
       <p className="text-sm text-text-secondary">
         {dueAt ? `Your account will be deleted on ${formatInstant(dueAt)}.` : 'Your account will be deleted in 7 days.'}{' '}
         You are signed out everywhere. To keep the account, open the cancel link we emailed you before then.

@@ -1,6 +1,7 @@
-import { HardDrive, Loader2 } from 'lucide-react';
+import { HardDrive } from 'lucide-react';
+import { AdminReadFailed } from './admin/AdminReadFailed';
+import { LoadingRows } from './project/v2/ProjectPage';
 import { useStorageBudget, type StorageBudget } from '../hooks/useAdmin';
-import { apiErrorMessage } from '../api/apps';
 import { formatDiskBytes } from '../utils/diskSize';
 import { cn } from '../utils/cn';
 
@@ -8,8 +9,8 @@ type BudgetLevel = 'ok' | 'warning' | 'critical';
 
 const LEVEL_COLOR: Record<BudgetLevel, string> = {
   ok: 'bg-accent-primary',
-  warning: 'bg-yellow-500',
-  critical: 'bg-red-500',
+  warning: 'bg-warn-text',
+  critical: 'bg-bad-text',
 };
 
 const budgetLevel = (percent: number): BudgetLevel => {
@@ -82,20 +83,18 @@ function Metered({ report }: { readonly report: StorageBudget }) {
 // Every volume's reservation against the share of the node's storage volumes may take;
 // a disk or database that would pass it is refused.
 export function StorageBudgetCard() {
-  const { data: report, isLoading, error } = useStorageBudget();
+  const { data: report, isLoading, error, refetch } = useStorageBudget();
   if (isLoading) {
     return (
       <Shell>
-        <Loader2 className="w-5 h-5 animate-spin text-accent-primary" />
+        <LoadingRows label="Loading storage" />
       </Shell>
     );
   }
   if (error || !report) {
     return (
       <Shell>
-        <p role="alert" className="text-sm text-red-400">
-          {apiErrorMessage(error, "The platform's storage could not be read")}
-        </p>
+        <AdminReadFailed what="The platform's storage" error={error} onRetry={() => { void refetch(); }} />
       </Shell>
     );
   }
