@@ -427,3 +427,25 @@ describe('Rotate', () => {
       expect(screen.queryAllByRole('button', { name: /rotate/i })).toHaveLength(buttons);
     });
 });
+
+describe('Access keys page, studio_v2', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  test('serves the board layout, with a dialog instead of the inline form', async () => {
+    mockGets({ accesskeys: true, studio_v2: true });
+    renderPage();
+    expect(await screen.findByTestId('access-keys-page')).toBeInTheDocument();
+    expect(await screen.findByText('EXCKAAAA1111BBBB')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Key name')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Create access key' })).toBeInTheDocument();
+  });
+
+  test('without the access keys feature it is still the token page', async () => {
+    mockGets({ studio_v2: true });
+    renderPage();
+    expect(await screen.findByRole('button', { name: /create token/i })).toBeInTheDocument();
+    expect(screen.queryByTestId('access-keys-page')).not.toBeInTheDocument();
+  });
+});
