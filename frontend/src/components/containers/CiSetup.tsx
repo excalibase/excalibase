@@ -66,7 +66,7 @@ export function CiSetup({ projectId, appId, image }: { readonly projectId: strin
   };
 
   return (
-    <section className="bg-surface-card border border-border-primary rounded-lg p-4 space-y-3">
+    <section className="bg-bg-secondary border border-border-primary rounded-lg p-4 space-y-3">
       <div className="flex items-center justify-between gap-2">
         <div className="flex flex-wrap gap-1" role="tablist">
           {CI_KINDS.map((candidate) => (
@@ -96,7 +96,7 @@ export function CiSetup({ projectId, appId, image }: { readonly projectId: strin
       </div>
       <ol className="list-decimal list-inside text-sm text-text-secondary space-y-1">
         <li>
-          <Link to="/account/tokens" className="text-purple-400 hover:underline" data-testid="ci-token-link">
+          <Link to="/account/tokens" className="text-accent-primary-hover hover:underline" data-testid="ci-token-link">
             Create an access token
           </Link>{' '}
           with write access, bound to this project, and keep it as{' '}

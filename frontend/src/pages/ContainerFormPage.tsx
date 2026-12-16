@@ -15,6 +15,7 @@ import { useInstance } from '../hooks/useProvisioning';
 import { isMySQLProject } from '../utils/engine';
 import { AppForm } from '../components/containers/AppForm';
 import { ContainersHeader, HostingGate, Spinner } from '../components/containers/ContainerBits';
+import { ReadFailed } from '../components/containers/ReadFailed';
 import type { TierType } from '../types';
 import { toast } from '../utils/toast';
 
@@ -104,15 +105,9 @@ function EditForm({ projectId, app, databaseName, databases, mysql }: FormProps 
 }
 
 function EditLoader({ projectId, appId, databaseName, databases, mysql }: FormProps & { readonly appId: string }) {
-  const { data: app, isLoading, error } = useApp(projectId, appId);
+  const { data: app, isLoading, error, refetch } = useApp(projectId, appId);
   if (isLoading) return <Spinner />;
-  if (error || !app) {
-    return (
-      <div role="alert" className="text-sm text-red-400 py-6">
-        {apiErrorMessage(error, 'Could not load this container')}
-      </div>
-    );
-  }
+  if (error || !app) return <ReadFailed what="This container" error={error} onRetry={() => { void refetch(); }} />;
   return <EditForm projectId={projectId} app={app} databaseName={databaseName} databases={databases} mysql={mysql} />;
 }
 
@@ -130,7 +125,7 @@ export function ContainerFormPage({ headless = false }: { readonly headless?: bo
     <div data-testid="container-form-page">
       <Link
         to={`/project/${projectId}/containers`}
-        className="text-xs text-text-tertiary hover:text-text-primary"
+        className="text-xs text-text-tertiary hover:text-accent-primary-hover"
       >
         ← Containers
       </Link>

@@ -55,7 +55,7 @@ describe('LogsV2', () => {
     renderAt(<LogsV2 />);
     expect(h1('Logs')).toBeInTheDocument();
     expect(await screen.findByText('ERROR boom')).toHaveClass('min-w-0');
-    expect(screen.getByText('ERROR boom').parentElement).toHaveClass('text-red-400');
+    expect(screen.getByText('ERROR boom').parentElement).toHaveClass('text-bad-text');
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search logs' }), { target: { value: 'zzz' } });
     expect(await screen.findByTestId('log-filtered-out')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: '24h' }));

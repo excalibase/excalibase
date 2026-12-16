@@ -77,12 +77,12 @@ describe('add database form engines', () => {
     const mysql = screen.getByTestId('add-engine-MYSQL');
     expect(postgres).toHaveAttribute('aria-pressed', 'true');
     expect(mysql).toHaveAttribute('aria-pressed', 'false');
-    expect(postgres.className).toContain('border-purple-500');
-    expect(mysql.className).not.toContain('border-purple-500');
+    expect(postgres.className).toContain('border-accent-primary');
+    expect(mysql.className).not.toContain('border-accent-primary');
     fireEvent.click(mysql);
     expect(mysql).toHaveAttribute('aria-pressed', 'true');
     expect(postgres).toHaveAttribute('aria-pressed', 'false');
-    expect(mysql.className).toContain('border-purple-500');
-    expect(postgres.className).not.toContain('border-purple-500');
+    expect(mysql.className).toContain('border-accent-primary');
+    expect(postgres.className).not.toContain('border-accent-primary');
   });
 });

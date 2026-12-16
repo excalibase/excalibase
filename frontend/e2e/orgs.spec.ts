@@ -73,8 +73,8 @@ test.describe('Organizations', () => {
     await page.goto('/orgs');
     await expect(page.getByRole('heading', { name: 'Organizations' })).toBeVisible();
     // The v2 org switcher also names the current org, so the rows are found by their role.
-    await expect(page.getByRole('button', { name: /^Alice Corp\b.*alice-corp/ })).toBeVisible();
-    await expect(page.getByRole('button', { name: /^Bob Inc\b/ })).toBeVisible();
+    await expect(page.getByRole('link', { name: /^Alice Corp\b.*alice-corp/ })).toBeVisible();
+    await expect(page.getByRole('link', { name: /^Bob Inc\b/ })).toBeVisible();
   });
 
   test('create org form shows and auto-generates slug', async ({ page }) => {

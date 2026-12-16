@@ -26,7 +26,7 @@ export function TemplateInputs({ templateId, inputs, values, onChange }: {
               type="password"
               autoComplete="off"
               spellCheck={false}
-              className="mt-1 w-full rounded-md border border-border-primary bg-surface-card px-2 py-1 font-mono text-xs text-text-primary"
+              className="mt-1 w-full rounded-md border border-border-primary bg-bg-secondary px-2 py-1 font-mono text-xs text-text-primary"
               value={values[input.name] ?? ''}
               onChange={(event) => onChange(input.name, event.target.value)}
             />

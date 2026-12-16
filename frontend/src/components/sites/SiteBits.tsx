@@ -1,9 +1,8 @@
 import { Link } from 'react-router-dom';
-import { Globe } from 'lucide-react';
 import { useSitesEnabled } from '../../hooks/useDeploymentMode';
 import type { SiteDeploy, SiteLimits } from '../../api/sites';
 import type { Tone } from '../containers/appCopy';
-import { Spinner } from '../containers/ContainerBits';
+import { ContainersHeader, Spinner } from '../containers/ContainerBits';
 
 interface PageHeaderProps {
   readonly title: string;
@@ -12,20 +11,7 @@ interface PageHeaderProps {
 }
 
 export function SitesHeader({ title, subtitle, actions }: PageHeaderProps) {
-  return (
-    <div className="flex items-center justify-between gap-4 mb-6">
-      <div className="flex items-center gap-3 min-w-0">
-        <div className="w-10 h-10 rounded-lg bg-purple-500/10 border border-purple-500/30 flex items-center justify-center flex-shrink-0">
-          <Globe className="w-5 h-5 text-purple-400" />
-        </div>
-        <div className="min-w-0">
-          <h3 className="text-lg font-semibold text-text-primary truncate">{title}</h3>
-          <p className="text-sm text-text-secondary">{subtitle}</p>
-        </div>
-      </div>
-      {actions && <div className="flex items-center gap-2 flex-shrink-0">{actions}</div>}
-    </div>
-  );
+  return <ContainersHeader title={title} subtitle={subtitle} actions={actions} />;
 }
 
 // Every Sites page renders through this: an install without Sites points the
@@ -41,10 +27,10 @@ export function SitesGate({
   if (isLoading) return <Spinner />;
   if (!enabled) {
     return (
-      <div className="text-center py-12" data-testid="sites-unavailable">
+      <div className="rounded-lg border border-dashed border-border-secondary px-4 py-8 text-center" data-testid="sites-unavailable">
         <p className="text-sm text-text-primary">
           Static frontend hosting isn&apos;t available on this install; deploy your frontend as a{' '}
-          <Link to={`/project/${projectId}/containers`} className="text-purple-400 hover:underline">
+          <Link to={`/project/${projectId}/containers`} className="text-accent-primary-hover hover:underline">
             container
           </Link>
           .

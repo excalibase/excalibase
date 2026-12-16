@@ -11,6 +11,8 @@ import { AppLogs } from '../components/containers/AppLogs';
 import { AutoDeployCard } from '../components/containers/AutoDeployCard';
 import { CiSetup } from '../components/containers/CiSetup';
 import { ContainersHeader, HostingGate, Spinner } from '../components/containers/ContainerBits';
+import { ReadFailed } from '../components/containers/ReadFailed';
+import { Alert } from '../components/ui/v2/PageParts';
 import { PipelineDeploys } from '../components/containers/PipelineDeploys';
 
 const DEFAULT_POLL_MS = 2000;
@@ -24,19 +26,13 @@ function Pipeline({
   readonly appId: string;
   readonly pollIntervalMs: number;
 }) {
-  const { data: app, isLoading, error } = useApp(projectId, appId);
+  const { data: app, isLoading, error, refetch } = useApp(projectId, appId);
   const { data: deploys = [] } = useDeploys(projectId, appId, pollIntervalMs);
   const redeploy = useRedeployApp(projectId, appId);
   useAppFollowsDeploys(projectId, appId, deploys[0]);
 
   if (isLoading) return <Spinner />;
-  if (error || !app) {
-    return (
-      <div role="alert" className="text-sm text-red-400 py-6">
-        {apiErrorMessage(error, 'Could not load this container')}
-      </div>
-    );
-  }
+  if (error || !app) return <ReadFailed what="This container" error={error} onRetry={() => { void refetch(); }} />;
   const newest = deploys[0];
   const busy = redeploy.isPending || (newest !== undefined && isDeployInProgress(newest.status));
 
@@ -44,25 +40,20 @@ function Pipeline({
     <>
       <ContainersHeader title={`${app.name} pipeline`} subtitle={app.image} />
       {redeploy.error && (
-        <div
-          role="alert"
-          className="mb-4 rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-400"
-        >
-          {apiErrorMessage(redeploy.error, 'The deploy could not be started')}
-        </div>
+        <Alert>{apiErrorMessage(redeploy.error, 'The deploy could not be started')}</Alert>
       )}
       <section className="space-y-2 mb-6">
-        <h4 className="text-sm font-semibold text-text-primary">Deploys</h4>
-        <div className="bg-surface-card border border-border-primary rounded-lg">
+        <h2 className="text-sm font-semibold text-text-primary">Deploys</h2>
+        <div className="rounded-lg border border-border-primary bg-bg-secondary">
           <PipelineDeploys deploys={deploys} busy={busy} onRedeploy={(id) => redeploy.mutate(id)} />
         </div>
       </section>
       <section className="space-y-2 mb-6">
-        <h4 className="text-sm font-semibold text-text-primary">Auto-deploy</h4>
+        <h2 className="text-sm font-semibold text-text-primary">Auto-deploy</h2>
         <AutoDeployCard app={app} />
       </section>
       <section className="space-y-2 mb-6">
-        <h4 className="text-sm font-semibold text-text-primary">Deploy from CI</h4>
+        <h2 className="text-sm font-semibold text-text-primary">Deploy from CI</h2>
         <CiSetup projectId={projectId} appId={appId} image={app.image} />
       </section>
       <AppLogs projectId={projectId} appId={appId} />
@@ -80,7 +71,7 @@ export function ContainerPipelinePage({
     <div data-testid="container-pipeline-page">
       <Link
         to={`/project/${projectId}/containers/${appId}`}
-        className="text-xs text-text-tertiary hover:text-text-primary"
+        className="text-xs text-text-tertiary hover:text-accent-primary-hover"
       >
         ← Container
       </Link>

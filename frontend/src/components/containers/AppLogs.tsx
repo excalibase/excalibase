@@ -61,14 +61,14 @@ export function AppLogs({
     <section className="space-y-2" data-testid="app-logs">
       <h4 className="text-sm font-semibold text-text-primary">Logs</h4>
       {error && (
-        <div role="alert" className="text-sm text-red-400">
+        <div role="alert" className="text-sm text-bad-text">
           {apiErrorMessage(error, 'Could not read the logs')}
         </div>
       )}
       {readOnlyHint && (
         <div
           role="note"
-          className="text-sm text-amber-400"
+          className="text-sm text-warn-text"
           data-testid="app-logs-readonly-hint"
         >
           {readOnlyHint}
@@ -86,7 +86,7 @@ export function AppLogs({
             className="whitespace-pre-wrap break-all"
           >
             <span className="text-text-tertiary">{formatInstant(line.time, 'time')} </span>
-            <span className="text-purple-400">{line.pod} </span>
+            <span className="text-accent-primary-hover">{line.pod} </span>
             <span className="text-text-primary">{line.text}</span>
           </div>
         ))}

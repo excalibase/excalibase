@@ -4,7 +4,7 @@ import { emptyEnvRow, looksSecret, needsSecretValue, type EnvRow } from './appFo
 import { cn } from '../../utils/cn';
 
 export const inputClass =
-  'w-full px-3 py-2 bg-bg-secondary border border-border-primary rounded-lg text-sm text-text-primary placeholder-text-tertiary focus:outline-none focus:ring-2 focus:ring-purple-500';
+  'inp w-full py-2 placeholder-text-tertiary';
 
 interface EnvVarEditorProps {
   readonly rows: EnvRow[];
@@ -159,13 +159,13 @@ export function EnvVarEditor({ rows, errors, databaseName, mysql, onChange }: En
               type="button"
               onClick={() => removeRow(index)}
               aria-label={`Remove variable ${index + 1}`}
-              className="p-2 rounded-lg text-text-tertiary hover:text-red-400 hover:bg-surface-hover"
+              className="p-2 rounded-lg text-text-tertiary hover:text-bad-text hover:bg-surface-hover"
               data-testid={`env-remove-${index}`}
             >
               <Trash2 className="w-4 h-4" />
             </button>
           </div>
-          {errors?.[index] && <p className="mt-1 text-xs text-red-400">{errors[index]}</p>}
+          {errors?.[index] && <p className="mt-1 text-xs text-bad-text">{errors[index]}</p>}
         </div>
       ))}
       <button

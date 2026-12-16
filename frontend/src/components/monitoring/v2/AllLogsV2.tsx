@@ -26,7 +26,7 @@ function Controls({ logs }: { readonly logs: Logs }) {
           value={controls.text}
           onChange={(e) => controls.setText(e.target.value)}
           placeholder="Search logs..."
-          className="w-full rounded-lg border border-border-primary bg-bg-primary py-2 pl-9 pr-3 text-sm text-text-primary focus:outline-none focus:ring-2 focus:ring-purple-500"
+          className="inp w-full pl-9"
         />
       </div>
       <label className="flex items-center gap-2 text-xs text-text-tertiary">
@@ -34,7 +34,7 @@ function Controls({ logs }: { readonly logs: Logs }) {
         <select
           value={controls.sourceId}
           onChange={(e) => controls.setSourceId(e.target.value)}
-          className="max-w-48 rounded-lg border border-border-primary bg-bg-primary px-3 py-2 text-sm text-text-primary"
+          className="inp max-w-48"
         >
           {sourceOptions.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
         </select>
@@ -79,7 +79,7 @@ function Body({ logs }: { readonly logs: Logs }) {
       <SourceMessages statuses={logs.statuses} />
       {logs.omitted > 0 && <Notice testId="log-omitted">{logs.omitted} more functions or apps were not read. Pick a source to read it.</Notice>}
       {logs.leftOut > 0 && <Notice testId="log-left-out">{logs.leftOut} older lines were not kept: the page holds the newest 3000 timed lines and the newest 3000 lines with no time.</Notice>}
-      {logs.loading && <div className="flex justify-center py-8"><Loader2 className="h-6 w-6 animate-spin text-purple-400" aria-label="Loading logs" /></div>}
+      {logs.loading && <div className="flex justify-center py-8"><Loader2 className="h-6 w-6 animate-spin text-accent-primary-hover" aria-label="Loading logs" /></div>}
       {logs.timed.length > 0 && <LogList lines={logs.timed} follow={logs.controls.follow} podSources={logs.multiPodSources} />}
       <UntimedLines lines={logs.untimed} podSources={logs.multiPodSources} />
       <Empty logs={logs} />
@@ -103,7 +103,7 @@ export function AllLogsV2() {
   return (
     <div className="space-y-4" data-testid="log-explorer-page">
       <PageHeader title="Logs" description="Recent output of this project's database, functions and apps in one list." />
-      {!ready && <Loader2 className="mx-auto h-6 w-6 animate-spin text-purple-400" aria-label="Loading" />}
+      {!ready && <Loader2 className="mx-auto h-6 w-6 animate-spin text-accent-primary-hover" aria-label="Loading" />}
       {ready && !role.canDevelop && (
         <Notice testId="logs-need-developer">{role.failed ? 'Your role in this project could not be read, so no logs are shown.' : 'Reading logs needs the Developer role: logs can hold what the code printed.'}</Notice>
       )}

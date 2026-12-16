@@ -5,7 +5,7 @@ import { Alert } from '../../ui/v2/PageParts';
 import { Notice } from '../../services/v2/sections';
 
 const TIME_FORMAT: Intl.DateTimeFormatOptions = { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false };
-const LEVEL_COLOR: Readonly<Record<string, string>> = { error: 'text-red-400', warn: 'text-yellow-400' };
+const LEVEL_COLOR: Readonly<Record<string, string>> = { error: 'text-bad-text', warn: 'text-warn-text' };
 
 // What each source has to say about its own answer. A failure is never shown as "no logs".
 export function SourceMessages({ statuses }: { readonly statuses: readonly SourceStatus[] }) {

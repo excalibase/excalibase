@@ -34,10 +34,10 @@ export function EndUserDetails({ projectId, user, onDeleted }: Props) {
     queryFn: () => getEndUser(projectId, user.id),
   });
 
-  if (detail.isLoading) return <Loader2 className="w-5 h-5 animate-spin text-purple-400" />;
+  if (detail.isLoading) return <Loader2 className="w-5 h-5 animate-spin text-accent-primary-hover" />;
   if (detail.error || !detail.data) {
     return (
-      <p role="alert" className="text-sm text-red-400">
+      <p role="alert" className="text-sm text-bad-text">
         {apiErrorMessage(detail.error, 'The end user could not be loaded.')}
       </p>
     );
@@ -127,10 +127,10 @@ function AppMetadataEditor({
         onChange={(e) => setText(e.target.value)}
         rows={6}
         spellCheck={false}
-        className="w-full p-2 rounded border border-border-primary bg-bg-primary text-text-primary text-xs font-mono"
+        className="inp w-full py-2 font-mono text-xs"
       />
       {error && (
-        <p role="alert" className="text-xs text-red-400">
+        <p role="alert" className="text-xs text-bad-text">
           {error}
         </p>
       )}
@@ -138,7 +138,7 @@ function AppMetadataEditor({
         <button
           type="submit"
           disabled={save.isPending}
-          className="px-3 py-1 text-xs rounded bg-purple-500 hover:bg-purple-600 text-white disabled:opacity-50"
+          className="pri disabled:opacity-50"
         >
           {save.isPending ? 'Saving...' : 'Save app metadata'}
         </button>
@@ -164,14 +164,14 @@ function DeleteEndUser({ projectId, user, onDeleted }: Props) {
   return (
     <div className="pt-2 border-t border-border-primary">
       {error && (
-        <p role="alert" className="text-xs text-red-400 mb-2">
+        <p role="alert" className="text-xs text-bad-text mb-2">
           {error}
         </p>
       )}
       <button
         type="button"
         onClick={() => setConfirming(true)}
-        className="px-3 py-1 text-xs rounded text-red-400 hover:bg-red-500/10"
+        className="dng"
       >
         Delete user
       </button>

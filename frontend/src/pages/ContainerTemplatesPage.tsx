@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { ArrowLeft, Database, Network } from 'lucide-react';
 import {
   formatBytes,
   templateRefusal,
@@ -16,6 +15,7 @@ import {
   type TemplateVar,
 } from '../api/appTemplates';
 import { apiErrorMessage } from '../api/apps';
+import { ReadFailed } from '../components/containers/ReadFailed';
 import { isTrustRequired } from '../api/trust';
 import { VerifyAccountCard } from '../components/trust/VerifyAccountCard';
 import {
@@ -28,6 +28,7 @@ import {
 } from '../components/containers/ContainerBits';
 import type { Tone } from '../components/containers/appCopy';
 import { TemplateInputs, inputsFilled } from '../components/containers/TemplateInputs';
+import { useHoldSecret } from '../hooks/useHoldSecret';
 
 const SOURCE_TEXT: Record<TemplateVar['source'], string> = {
   literal: '',
@@ -108,9 +109,9 @@ function AppDetails({ app }: { readonly app: TemplateApp }) {
   );
 }
 
-function Credentials({ values }: { readonly values: TemplateCredential[] }) {
+function Credentials({ values, onSaved }: { readonly values: TemplateCredential[]; readonly onSaved: () => void }) {
   return (
-    <div className="mt-2 rounded-md border border-amber-500/30 bg-amber-500/10 p-2" data-testid="template-credentials">
+    <div className="mt-2 rounded-lg border border-warn-border bg-warn-surface p-3" data-testid="template-credentials">
       <p className="text-xs text-text-primary">
         Copy these now and keep them somewhere safe: Excalibase stored them as secrets of the app and cannot show them again.
       </p>
@@ -122,6 +123,7 @@ function Credentials({ values }: { readonly values: TemplateCredential[] }) {
           </li>
         ))}
       </ul>
+      <button type="button" className="btn mt-2" onClick={onSaved}>I have saved these</button>
     </div>
   );
 }
@@ -146,11 +148,11 @@ function FirstDeployLine({ projectId, app, acceptedAt }: {
     <li className="flex flex-wrap items-center gap-2 text-xs" data-testid={`template-progress-${app.name}`}>
       <span className="font-medium text-text-primary">{app.name}</span>
       <ToneBadge label={badge.label} tone={badge.tone} />
-      {progress.state === 'failed' && <span className="text-red-400">Failed: {progress.reason}</span>}
+      {progress.state === 'failed' && <span className="text-bad-text">Failed: {progress.reason}</span>}
       {progress.state === 'stalled' && (
         <span className="text-text-secondary">
           Still not running.{' '}
-          <Link to={`/project/${projectId}/containers/${app.id}`} className="text-purple-400 hover:underline">
+          <Link to={`/project/${projectId}/containers/${app.id}`} className="text-accent-primary-hover hover:underline">
             Open the app
           </Link>{' '}
           to see its deploys.
@@ -161,9 +163,14 @@ function FirstDeployLine({ projectId, app, acceptedAt }: {
   );
 }
 
-function Deployed({ projectId, result }: { readonly projectId: string; readonly result: TemplateDeployResult }) {
+function Deployed({ projectId, result, credentialsShown, onSaved }: {
+  readonly projectId: string;
+  readonly result: TemplateDeployResult;
+  readonly credentialsShown: boolean;
+  readonly onSaved: () => void;
+}) {
   return (
-    <div className="mt-3 rounded-md border border-green-500/30 bg-green-500/10 p-3 text-sm" data-testid="template-deployed">
+    <div className="mt-3 rounded-lg border border-ok-border bg-ok-surface p-3 text-sm" data-testid="template-deployed">
       <p className="text-text-primary">
         Created {result.apps.map((a) => a.name).join(', ')}.
         {result.privateNetworkTurnedOn && " The project's private network is now on."}
@@ -173,8 +180,8 @@ function Deployed({ projectId, result }: { readonly projectId: string; readonly 
           <FirstDeployLine key={app.id} projectId={projectId} app={app} acceptedAt={result.acceptedAt} />
         ))}
       </ul>
-      {result.credentials && result.credentials.length > 0 && <Credentials values={result.credentials} />}
-      <Link to={`/project/${projectId}/containers`} className="text-xs text-purple-400 hover:underline">
+      {credentialsShown && result.credentials && <Credentials values={result.credentials} onSaved={onSaved} />}
+      <Link to={`/project/${projectId}/containers`} className="text-xs text-accent-primary-hover hover:underline">
         Go to Containers
       </Link>
     </div>
@@ -186,10 +193,15 @@ function TemplateCard({ projectId, template }: { readonly projectId: string; rea
   const [confirming, setConfirming] = useState(false);
   const [values, setValues] = useState<Record<string, string>>({});
   const deploy = useDeployTemplate(projectId);
+  const [credentialsSaved, setCredentialsSaved] = useState(false);
   const network = networkLine(template);
   const turnsOnNetwork = template.needsPrivateNetwork && !template.fit.privateNetworkOn;
   const inputs = template.inputs ?? [];
   const guide = TEMPLATE_GUIDES[template.id];
+  const showsOnce = template.apps.some((app) => app.env.some((v) => v.showOnce));
+  const credentialsShown = (deploy.data?.credentials?.length ?? 0) > 0 && !credentialsSaved;
+  // The generated values come back once: held from the click, while the request is out and while they are on screen.
+  useHoldSecret('template-credentials', credentialsShown || (deploy.isPending && showsOnce));
 
   const close = () => {
     setConfirming(false);
@@ -202,10 +214,10 @@ function TemplateCard({ projectId, template }: { readonly projectId: string; rea
   };
 
   return (
-    <div className="bg-surface-card border border-border-primary rounded-lg p-4" data-testid={`template-${template.id}`}>
+    <div className="rounded-lg border border-border-primary bg-bg-secondary p-4" data-testid={`template-${template.id}`}>
       <div className="flex items-start justify-between gap-4">
         <div className="min-w-0">
-          <h4 className="text-sm font-medium text-text-primary">{template.name}</h4>
+          <h2 className="text-sm font-semibold text-text-primary">{template.name}</h2>
           <p className="text-sm text-text-secondary">{template.summary}</p>
         </div>
         <div className="flex gap-2 flex-shrink-0">
@@ -228,26 +240,25 @@ function TemplateCard({ projectId, template }: { readonly projectId: string; rea
         </p>
       )}
       {guide && (
-        <a href={guide} target="_blank" rel="noreferrer" className="text-xs text-purple-400 hover:underline" data-testid="template-guide">
+        <a href={guide} target="_blank" rel="noreferrer" className="text-xs text-accent-primary-hover hover:underline" data-testid="template-guide">
           Set-up guide
         </a>
       )}
       <p className="text-xs text-text-secondary mt-2" data-testid="template-cost">{costLine(template)}</p>
       {network && (
         <p className="text-xs text-text-secondary mt-1 flex items-center gap-1" data-testid="template-network">
-          <Network className="w-3 h-3 flex-shrink-0" /> {network}
+          {network}
         </p>
       )}
       {template.needsDatabase && (
         <p className="text-xs text-text-secondary mt-1 flex items-center gap-1">
-          <Database className="w-3 h-3 flex-shrink-0" />
           {template.fit.databaseReady
             ? "Uses this project's database."
             : "Needs this project's database, which is not ready."}
         </p>
       )}
       {template.fit.refusals.length > 0 && (
-        <ul role="alert" className="text-xs text-red-400 mt-2 list-disc pl-4">
+        <ul role="alert" className="mt-2 list-disc pl-4 text-xs text-bad-text">
           {template.fit.refusals.map((reason) => (
             <li key={reason}>{reason}</li>
           ))}
@@ -264,7 +275,7 @@ function TemplateCard({ projectId, template }: { readonly projectId: string; rea
         </div>
       )}
       {confirming && (
-        <div className="mt-3 rounded-md border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-text-primary">
+        <div className="mt-3 rounded-lg border border-warn-border bg-warn-surface p-3 text-xs text-text-primary">
           <p>
             This creates {template.apps.map((a) => a.name).join(' and ')} and deploys them.
             {turnsOnNetwork &&
@@ -296,14 +307,14 @@ function TemplateCard({ projectId, template }: { readonly projectId: string; rea
         </div>
       )}
       {deploy.isError && (
-        <ul role="alert" className="text-xs text-red-400 mt-2 list-disc pl-4">
+        <ul role="alert" className="mt-2 list-disc pl-4 text-xs text-bad-text">
           {templateRefusal(deploy.error).map((reason) => (
             <li key={reason}>{reason}</li>
           ))}
         </ul>
       )}
       {isTrustRequired(deploy.error) && <div className="mt-2"><VerifyAccountCard /></div>}
-      {deploy.data && <Deployed projectId={projectId} result={deploy.data} />}
+      {deploy.data && <Deployed projectId={projectId} result={deploy.data} credentialsShown={credentialsShown} onSaved={() => setCredentialsSaved(true)} />}
       <div className="mt-3 flex gap-2">
         <button
           type="button"
@@ -328,14 +339,8 @@ function TemplateCard({ projectId, template }: { readonly projectId: string; rea
 }
 
 function TemplateList({ projectId }: { readonly projectId: string }) {
-  const { data: templates, error } = useAppTemplates(projectId);
-  if (error) {
-    return (
-      <div role="alert" className="text-sm text-red-400 py-6">
-        {apiErrorMessage(error, 'Could not load the templates')}
-      </div>
-    );
-  }
+  const { data: templates, error, refetch } = useAppTemplates(projectId);
+  if (error) return <ReadFailed what="The templates" error={error} onRetry={() => { void refetch(); }} />;
   if (!templates) return <Spinner />;
   const starters = templates.filter((t) => !t.catalog);
   const catalog = templates.filter((t) => t.catalog);
@@ -348,7 +353,7 @@ function TemplateList({ projectId }: { readonly projectId: string }) {
       </div>
       {catalog.length > 0 && (
         <section className="space-y-3" data-testid="templates-catalog">
-          <h3 className="text-sm font-medium text-text-primary">Services you run</h3>
+          <h2 className="text-sm font-semibold text-text-primary">Services you run</h2>
           {catalog.map((t) => (
             <TemplateCard key={t.id} projectId={projectId} template={t} />
           ))}
@@ -367,7 +372,7 @@ export function ContainerTemplatesPage() {
         subtitle="Deploy a set of apps, disks and variables in one step. The apps are created all or nothing; their first deploys follow."
         actions={
           <Link to={`/project/${projectId}/containers`} className={secondaryButton}>
-            <ArrowLeft className="w-4 h-4" /> Containers
+            Containers
           </Link>
         }
       />
