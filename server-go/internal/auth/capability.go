@@ -208,6 +208,7 @@ const (
 	resourceVault         = "vault"
 	actionVaultInit       = "init"
 	actionVaultUnseal     = "unseal"
+	actionVaultStatus     = "status"
 )
 
 // ManageServiceTokensCapability lets a token create the named service
@@ -231,6 +232,13 @@ func VaultUnsealCapability() Capability {
 	return Capability{Resource: resourceVault, Action: actionVaultUnseal}
 }
 
+// VaultStatusCapability lets a token read the full vault status (unseal provider,
+// KMS mode, progress), which an anonymous caller never sees. The bootstrap Job
+// reads it to check the provider before it initializes the vault.
+func VaultStatusCapability() Capability {
+	return Capability{Resource: resourceVault, Action: actionVaultStatus}
+}
+
 // TokenManagesServiceTokens reports whether the capability token may manage
 // the tokens of at least one service principal. Routes whose principal is
 // named in the request body admit on this, and the handler binds the name.
@@ -248,12 +256,12 @@ func TokenManagesServiceTokens(t *domain.AccessToken) bool {
 }
 
 // Delegable reports whether a token holding c may put c on a token it mints.
-// Management and vault lifecycle capabilities are never passed on.
+// Management, vault lifecycle and vault status capabilities are never passed on.
 func Delegable(c Capability) bool {
 	if c.Resource == resourceServiceTokens {
 		return false
 	}
-	return c.Resource != resourceVault || (c.Action != actionVaultInit && c.Action != actionVaultUnseal)
+	return c.Resource != resourceVault || (c.Action != actionVaultInit && c.Action != actionVaultUnseal && c.Action != actionVaultStatus)
 }
 
 // TokenGrants reports whether the capability token lists a permission that

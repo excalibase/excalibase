@@ -344,11 +344,20 @@ func (h *VaultHandler) Routes(r chi.Router) {
 	})
 }
 
+// canReadVaultDetails: a platform admin, or a capability token granted vault:status (the bootstrap Job's).
+func canReadVaultDetails(r *http.Request) bool {
+	if user := auth.GetUser(r.Context()); user != nil && auth.HasPermission(user.Role, auth.PermManageOrgs) {
+		return true
+	}
+	token := auth.GetToken(r.Context())
+	return auth.IsCapabilityToken(token) && auth.TokenGrants(token, auth.VaultStatusCapability())
+}
+
 func (h *VaultHandler) Status(w http.ResponseWriter, r *http.Request) {
 	s := h.v.Status()
 	// Only the seal state is told to anyone but a platform admin: the first-run guard and the bootstrap read it.
 	status := map[string]interface{}{keyInitialized: s.Initialized, keySealed: s.Sealed}
-	if user := auth.GetUser(r.Context()); user == nil || !auth.HasPermission(user.Role, auth.PermManageOrgs) {
+	if !canReadVaultDetails(r) {
 		writeJSON(w, status)
 		return
 	}
