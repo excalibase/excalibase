@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Badge } from '../ui/v2/Badge';
 import { Loader2 } from 'lucide-react';
 import { Button } from '../Button';
 import { listSessions, revokeOtherSessions, revokeSession, type StudioSession } from '../../api/studioSessions';
@@ -22,7 +23,7 @@ function SessionRow({ session, busy, onSignOut }: { readonly session: StudioSess
       <div className="text-sm space-y-0.5">
         <p className="text-text-primary">
           {session.agent || 'Unknown browser'}
-          {session.current && <span className="ml-2 rounded bg-purple-500/20 px-1.5 py-0.5 text-xs text-purple-300">This browser</span>}
+          {session.current && <span className="ml-2"><Badge tone="ok">This browser</Badge></span>}
         </p>
         <p className="text-text-tertiary">
           {methodLabel(session.method)}{session.network ? ` · ${session.network}` : ''} · signed in {when(session.createdAt)} · last used {when(session.lastUsed)}
@@ -64,7 +65,7 @@ export function SessionsSection() {
   };
 
   if (load.kind === 'loading') return <Loader2 className="w-4 h-4 animate-spin" aria-label="Loading" />;
-  if (load.kind === 'failed') return <p role="alert" className="text-red-400">Could not read your sessions.</p>;
+  if (load.kind === 'failed') return <p role="alert" className="text-bad-text">Could not read your sessions.</p>;
 
   const keep = (predicate: (session: StudioSession) => boolean) =>
     setLoad({ kind: 'ready', sessions: load.sessions.filter(predicate) });
@@ -89,7 +90,7 @@ export function SessionsSection() {
       </ul>
       <Button type="button" variant="danger" disabled={busy || !hasOthers} onClick={() => void signOutOthers()}>Sign out everywhere else</Button>
       {notice && <p role="status" className="text-text-secondary">{notice}</p>}
-      {error && <p role="alert" className="text-red-400">{error}</p>}
+      {error && <p role="alert" className="text-bad-text">{error}</p>}
     </div>
   );
 }

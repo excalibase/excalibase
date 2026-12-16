@@ -27,7 +27,7 @@ export function UndoReview() {
   if (isError) {
     return (
       <Section title={SECTION_TITLE}>
-        <div role="alert" className="flex items-center gap-3 text-red-400">
+        <div role="alert" className="flex items-center gap-3 text-bad-text">
           <span>Could not load the changes to review.</span>
           <Button type="button" variant="secondary" disabled={isFetching} onClick={() => void refetch()}>
             Try again
@@ -41,7 +41,7 @@ export function UndoReview() {
     <Section title={SECTION_TITLE}>
       <div className="space-y-3" data-testid="undo-review">
         <p className="flex items-start gap-2 text-text-secondary">
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" aria-hidden="true" />
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warn-text" aria-hidden="true" />
           <span>
             A change of your address was undone on {formatInstant(review.revertedAt)}. The undo signed everyone out and removed members your
             account added, but these changes made from your account since {formatInstant(review.since)} are still in place. Check each one and

@@ -44,7 +44,7 @@ export function TransferOwnership({ org, twoStepOn, onTransferred }: TransferOwn
     <div data-testid={`transfer-${org.id}`} className="space-y-2 rounded-lg border border-border-primary p-3">
       <p className="font-medium text-text-primary">{org.name} <span className="font-normal text-text-tertiary">({org.otherMembers} other members)</span></p>
       {members.isLoading && <Loader2 className="h-4 w-4 animate-spin" aria-label="Loading members" />}
-      {members.isError && <p role="alert" className="text-red-400">Could not read the members of {org.name}.</p>}
+      {members.isError && <p role="alert" className="text-bad-text">Could not read the members of {org.name}.</p>}
       {members.isSuccess && others.length > 0 && (
         <form className="space-y-2" onSubmit={(event) => void submit(event)}>
           <label className="block text-sm text-text-secondary">
@@ -59,7 +59,7 @@ export function TransferOwnership({ org, twoStepOn, onTransferred }: TransferOwn
           <Button type="submit" disabled={busy || target === '' || reauth.password === ''}>
             {busy && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />} Transfer ownership
           </Button>
-          {error && <p role="alert" className="text-red-400">{error}</p>}
+          {error && <p role="alert" className="text-bad-text">{error}</p>}
         </form>
       )}
     </div>
