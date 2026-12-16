@@ -20,7 +20,7 @@ export function Button({
   const variants = {
     primary: 'bg-accent-primary hover:brightness-110 text-white',
     secondary: 'bg-bg-tertiary hover:brightness-125 text-text-primary border border-border-secondary',
-    danger: 'border border-bad-border bg-bad-surface text-bad-text hover:brightness-125',
+    danger: 'bg-color-error hover:bg-red-600 text-white',
     ghost: 'hover:bg-surface-hover text-text-secondary',
   };
 
