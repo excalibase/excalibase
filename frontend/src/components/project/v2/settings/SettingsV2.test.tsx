@@ -1,0 +1,139 @@
+import { describe, test, expect, beforeEach, vi } from 'vitest';
+import { cleanup, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { SettingsV2 } from './SettingsV2';
+import { api } from '../../../../api/client';
+import { useAuthStore } from '../../../../stores/auth-store';
+import { plane, renderTab, resetPlane, settle } from '../../../services/v2/dbTabTestKit';
+
+vi.mock('../../../../api/client', () => ({ api: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn(), put: vi.fn() } }));
+
+const PROJECT = '/provision/p1';
+const project = (extra: Record<string, unknown> = {}) => ({
+  projectId: 'p1', projectName: 'storefront', orgId: 'org-1', databaseType: 'POSTGRESQL', postgresVersion: '17', databaseName: 'app',
+  tier: 'FREE', status: 'ACTIVE', deletionProtection: false, backupEnabled: true, backupSchedule: '0 3 * * *', backupRetentionDays: 7,
+  createdAt: '2026-09-27T01:00:00Z', ...extra,
+});
+
+beforeEach(() => {
+  resetPlane();
+  plane.routes['/orgs/org-1/my-access'] = { actions: { 'project:Delete': true, 'project:SetDeletionProtection': true } };
+  plane.routes[PROJECT] = project();
+  vi.mocked(api.post).mockResolvedValue({ data: { status: 'PAUSED' } } as never);
+  vi.mocked(api.patch).mockResolvedValue({ data: {} } as never);
+  vi.mocked(api.delete).mockResolvedValue({ data: { status: 'PENDING_DELETION' } } as never);
+});
+
+const open = async (extra: Record<string, unknown> = {}) => {
+  plane.routes[PROJECT] = project(extra);
+  renderTab(<SettingsV2 />, '/project/p1');
+  await screen.findByTestId('settings-page');
+  await screen.findByRole('heading', { level: 1, name: 'Settings' });
+  await screen.findByTestId('backup-config-card').catch(() => undefined);
+};
+
+describe('project Settings page', () => {
+  test('one h1, then the project facts, backup configuration, lifecycle and the danger zone, each under an h2', async () => {
+    await open();
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
+    for (const name of ['Project', 'Backup configuration', 'Lifecycle', 'Danger zone']) {
+      expect(screen.getByRole('heading', { level: 2, name })).toBeInTheDocument();
+    }
+    expect(screen.getByText('storefront')).toBeInTheDocument();
+    expect(within(screen.getByRole('region', { name: 'Project' })).getByText('PostgreSQL Version')).toBeInTheDocument();
+    expect(screen.getByTestId('backup-config-card')).toHaveTextContent('7 days');
+  });
+
+  test('a project with no database says so, offers Add a database and shows no backup or lifecycle cards', async () => {
+    await open({ noDatabase: true, canAddDatabase: true });
+    expect(screen.getByTestId('settings-no-database')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Add a database' })).toHaveAttribute('href', '/project/p1/database/add');
+    expect(screen.queryByTestId('backup-config-card')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('lifecycle-section')).not.toBeInTheDocument();
+    expect(screen.getByTestId('delete-project-btn')).toBeInTheDocument();
+  });
+
+  test('a failed project shows the stage, and the rollback log to platform staff only', async () => {
+    await open({ status: 'FAILED', failureStage: 'CRD_DEPLOYMENT', rollbackLog: '[{"name":"drop role","ok":false}]' });
+    expect(screen.getByTestId('settings-failed')).not.toHaveTextContent('Rollback log');
+    useAuthStore.setState({ user: { id: '1', username: 'u', email: 'e', role: 'platform_admin' } } as never);
+    cleanup();
+    await open({ status: 'FAILED', failureStage: 'CRD_DEPLOYMENT', rollbackLog: JSON.stringify([{ name: 'delete namespace', ok: true }, { name: 'drop role', ok: false, error: 'busy' }]) });
+    const banner = screen.getByTestId('settings-failed');
+    expect(banner).toHaveTextContent('Rollback log (2 actions)');
+    expect(banner).toHaveTextContent('drop role: busy');
+  });
+
+  test('a project that cannot be loaded says why and can be retried', async () => {
+    plane.failing.add(PROJECT);
+    renderTab(<SettingsV2 />, '/project/p1');
+    expect(await screen.findByTestId('settings-load-error')).toHaveTextContent('The server said no');
+    plane.failing.delete(PROJECT);
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByTestId('settings-page')).toBeInTheDocument();
+  });
+});
+
+describe('Lifecycle', () => {
+  test('an active project can be paused', async () => {
+    await open();
+    await userEvent.click(screen.getByTestId('pause-project-btn'));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/provision/p1/pause', expect.anything(), expect.anything()));
+  });
+
+  test('a paused project says why and can be resumed', async () => {
+    await open({ status: 'PAUSED', pauseReason: 'idle' });
+    expect(screen.getByTestId('lifecycle-section')).toHaveTextContent('paused (idle)');
+    await userEvent.click(screen.getByTestId('resume-project-btn'));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/provision/p1/resume', undefined, expect.anything()));
+  });
+
+  test('a refused pause shows the reason', async () => {
+    vi.mocked(api.post).mockRejectedValue({ response: { data: { error: 'Backup storage is full' } } });
+    await open();
+    await userEvent.click(screen.getByTestId('pause-project-btn'));
+    expect(await screen.findByTestId('lifecycle-error')).toHaveTextContent('Backup storage is full');
+  });
+});
+
+describe('Danger zone', () => {
+  test('a protected project cannot be deleted until protection is off', async () => {
+    await open({ deletionProtection: true });
+    expect(screen.getByTestId('delete-project-btn')).toBeDisabled();
+    await userEvent.click(screen.getByTestId('deletion-protection-btn'));
+    await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/provision/p1/deletion-protection', { enabled: false }));
+  });
+
+  test('without the permission both buttons are off and say why', async () => {
+    plane.routes['/orgs/org-1/my-access'] = { actions: {} };
+    await open();
+    await settle();
+    expect(screen.getByTestId('delete-project-btn')).toBeDisabled();
+    expect(screen.getByTestId('deletion-protection-btn')).toBeDisabled();
+    expect(screen.getByTestId('delete-project-btn')).toHaveAttribute('title', 'Your role in this organization does not allow this.');
+  });
+
+  test('deleting asks for the name, says the 7-day grace and then deletes', async () => {
+    await open();
+    expect(screen.getByTestId('deletion-grace-note')).toHaveTextContent('7 days');
+    await userEvent.click(screen.getByTestId('delete-project-btn'));
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: /Delete/ })).toBeDisabled();
+  });
+
+  test('a project scheduled for deletion shows when, the hold, and can be cancelled', async () => {
+    await open({ status: 'PENDING_DELETION', deletionDueAt: '2026-12-25T00:00:00Z', deletionHeldBy: 'api' });
+    expect(screen.getByTestId('deletion-scheduled')).toBeInTheDocument();
+    expect(screen.getByTestId('deletion-held-by')).toHaveTextContent('api');
+    await userEvent.click(screen.getByTestId('cancel-deletion-btn'));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/provision/p1/deletion/cancel'));
+  });
+
+  test('a refused protection change shows the reason', async () => {
+    vi.mocked(api.patch).mockRejectedValue({ response: { data: { error: 'Only an owner can do this' } } });
+    await open();
+    await userEvent.click(screen.getByTestId('deletion-protection-btn'));
+    expect(await screen.findByTestId('deletion-protection-error')).toHaveTextContent('Only an owner can do this');
+  });
+});

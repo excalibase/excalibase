@@ -1,0 +1,89 @@
+import { describe, test, expect, vi, beforeEach } from 'vitest';
+import { screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { VaultV2 } from './VaultV2';
+import { api } from '../../../api/client';
+import { plane, renderTab, resetPlane } from '../../services/v2/dbTabTestKit';
+
+vi.mock('../../../api/client', () => ({ api: { get: vi.fn(), post: vi.fn(), delete: vi.fn() } }));
+
+const LIST = '/vault/secrets-list?prefix=projects%2Fp1%2F';
+const PATH = 'projects/p1/credentials/app';
+
+beforeEach(() => {
+  resetPlane();
+  plane.routes['/vault/status'] = { initialized: true, sealed: false };
+  plane.routes[LIST] = { paths: [PATH, 'projects/p1/credentials/readonly', 'pki/ca'] };
+  plane.routes[`/vault/secrets/${PATH}`] = { username: 'app', password: 'hunter2-value' };
+  vi.mocked(api.delete).mockResolvedValue({ data: {} } as never);
+});
+
+const open = async () => {
+  renderTab(<VaultV2 />, '/project/p1');
+  await screen.findByText(PATH);
+};
+
+describe('Vault page', () => {
+  test('one h1, this project\'s secrets only, and the count', async () => {
+    await open();
+    expect(screen.getByRole('heading', { level: 1, name: 'Vault secrets' })).toBeInTheDocument();
+    expect(screen.getByText('2 secrets')).toBeInTheDocument();
+    expect(screen.queryByText('pki/ca')).not.toBeInTheDocument();
+  });
+
+  test('filters by path and says when nothing matches', async () => {
+    await open();
+    await userEvent.type(screen.getByLabelText('Filter secrets'), 'nothing-here');
+    expect(screen.getByText('No secrets found.')).toBeInTheDocument();
+  });
+
+  test('reveal shows the values with the password masked, copy copies the real one', async () => {
+    const write = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: write }, configurable: true });
+    await open();
+    await userEvent.click(screen.getByTestId('vault-reveal-projects-p1-credentials-app'));
+    const values = await screen.findByTestId('vault-secret-values');
+    expect(values).toHaveTextContent('app');
+    expect(values).toHaveTextContent('••••••••');
+    expect(values).not.toHaveTextContent('hunter2-value');
+    await userEvent.click(within(values).getAllByRole('button', { name: 'Copy' })[1]);
+    expect(write).toHaveBeenCalledWith('hunter2-value');
+  });
+
+  test('a sealed vault says so and lists nothing', async () => {
+    plane.routes['/vault/status'] = { initialized: true, sealed: true };
+    renderTab(<VaultV2 />, '/project/p1');
+    expect(await screen.findByText('Vault is sealed')).toBeInTheDocument();
+    expect(screen.queryByTestId('vault-secrets-list')).not.toBeInTheDocument();
+  });
+
+  test('a failed list says why and can be retried', async () => {
+    plane.failing.add(LIST);
+    renderTab(<VaultV2 />, '/project/p1');
+    expect(await screen.findByRole('alert')).toHaveTextContent('The server said no');
+    plane.failing.delete(LIST);
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText(PATH)).toBeInTheDocument();
+  });
+
+  test('delete needs the secret name typed, then deletes that path', async () => {
+    await open();
+    await userEvent.click(screen.getByTestId('vault-delete-projects-p1-credentials-app'));
+    const dialog = await screen.findByRole('dialog');
+    const confirm = within(dialog).getByRole('button', { name: 'Delete secret' });
+    expect(confirm).toBeDisabled();
+    await userEvent.type(within(dialog).getByRole('textbox'), 'app');
+    await userEvent.click(confirm);
+    await waitFor(() => expect(api.delete).toHaveBeenCalledWith(`/vault/secrets/${PATH}`));
+  });
+
+  test('a refused delete shows the reason after the dialog closes', async () => {
+    vi.mocked(api.delete).mockRejectedValue({ response: { data: { error: 'Vault is read only' } } });
+    await open();
+    await userEvent.click(screen.getByTestId('vault-delete-projects-p1-credentials-app'));
+    const dialog = await screen.findByRole('dialog');
+    await userEvent.type(within(dialog).getByRole('textbox'), 'app');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Delete secret' }));
+    expect(await screen.findByTestId('vault-delete-error')).toHaveTextContent('Vault is read only');
+  });
+});

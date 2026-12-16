@@ -34,16 +34,10 @@ const RlsPage = lazy(() => import('./pages/RlsPage').then(m => ({ default: m.Rls
 const AuthUsersRoute = lazy(() => import('./pages/V2AuthStorageRoutes').then(m => ({ default: m.AuthUsersRoute })));
 const AuthSettingsRoute = lazy(() => import('./pages/V2MonitoringRoutes').then(m => ({ default: m.AuthSettingsRoute })));
 const EdgeFunctionsPage = lazy(() => import('./pages/EdgeFunctionsPage').then(m => ({ default: m.EdgeFunctionsPage })));
-const ApiInfoPage = lazy(() => import('./pages/ApiInfoPage').then(m => ({ default: m.ApiInfoPage })));
-const RealtimePage = lazy(() => import('./pages/RealtimePage').then(m => ({ default: m.RealtimePage })));
 const MetricsRoute = lazy(() => import('./pages/V2PanelRoutes').then(m => ({ default: m.MetricsRoute })));
-const PerformancePage = lazy(() => import('./pages/PerformancePage').then(m => ({ default: m.PerformancePage })));
-const AlertsPage = lazy(() => import('./pages/AlertsPage').then(m => ({ default: m.AlertsPage })));
 const BackupsRoute = lazy(() => import('./pages/V2PanelRoutes').then(m => ({ default: m.BackupsRoute })));
 const SnapshotsPage = lazy(() => import('./pages/SnapshotsPage').then(m => ({ default: m.SnapshotsPage })));
 const MigrationsPage = lazy(() => import('./pages/MigrationsPage').then(m => ({ default: m.MigrationsPage })));
-const SettingsPage = lazy(() => import('./pages/SettingsPage').then(m => ({ default: m.SettingsPage })));
-const VaultPage = lazy(() => import('./pages/VaultPage').then(m => ({ default: m.VaultPage })));
 const SetupPage = lazy(() => import('./pages/SetupPage').then(m => ({ default: m.SetupPage })));
 const SchemaRoute = lazy(() => import('./pages/V2PanelRoutes').then(m => ({ default: m.SchemaRoute })));
 const TriggersPage = lazy(() => import('./pages/TriggersPage').then(m => ({ default: m.TriggersPage })));
@@ -53,7 +47,6 @@ const IndexesPage = lazy(() => import('./pages/IndexesPage').then(m => ({ defaul
 const TypesPage = lazy(() => import('./pages/TypesPage').then(m => ({ default: m.TypesPage })));
 const AdvisorsRoute = lazy(() => import('./pages/V2MonitoringRoutes').then(m => ({ default: m.AdvisorsRoute })));
 const LogsRoute = lazy(() => import('./pages/V2MonitoringRoutes').then(m => ({ default: m.LogsRoute })));
-const RequestsPage = lazy(() => import('./pages/RequestsPage').then(m => ({ default: m.RequestsPage })));
 const QueryActivityRoute = lazy(() => import('./pages/V2MonitoringRoutes').then(m => ({ default: m.QueryActivityRoute })));
 const SlowQueriesRoute = lazy(() => import('./pages/V2MonitoringRoutes').then(m => ({ default: m.SlowQueriesRoute })));
 const HostMonitoringPage = lazy(() => import('./pages/HostMonitoringPage').then(m => ({ default: m.HostMonitoringPage })));
@@ -68,8 +61,6 @@ const SitesPage = lazy(() => import('./pages/SitesPage').then(m => ({ default: m
 const NewSiteRoute = lazy(() => import('./pages/V2CreateRoutes').then(m => ({ default: m.NewSiteRoute })));
 const SiteDetailRoute = lazy(() => import('./pages/V2ServiceRoutes').then(m => ({ default: m.SiteDetailRoute })));
 const ContainerPipelinePage = lazy(() => import('./pages/ContainerPipelinePage').then(m => ({ default: m.ContainerPipelinePage })));
-const ConnectAiToolPage = lazy(() => import('./pages/ConnectAiToolPage').then(m => ({ default: m.ConnectAiToolPage })));
-const SdkKeysPage = lazy(() => import('./pages/SdkKeysPage').then(m => ({ default: m.SdkKeysPage })));
 const AccessKeysPage = lazy(() => import('./pages/AccessKeysPage').then(m => ({ default: m.AccessKeysPage })));
 const AccountSecurityPage = lazy(() => import('./pages/AccountSecurityPage').then(m => ({ default: m.AccountSecurityPage })));
 const CancelDeletionPage = lazy(() => import('./pages/AccountDeletionPages').then(m => ({ default: m.CancelDeletionPage })));
@@ -81,6 +72,15 @@ const AccountPage = lazy(() => import('./pages/AccountPage').then(m => ({ defaul
 const OnboardingPage = lazy(() => import('./components/onboarding/OnboardingPage').then(m => ({ default: m.OnboardingPage })));
 const ProjectVariablesPage = lazy(() => import('./pages/ProjectVariablesPage').then(m => ({ default: m.ProjectVariablesPage })));
 const UsagePage = lazy(() => import('./pages/UsagePage').then(m => ({ default: m.UsagePage })));
+const SdkKeysRoute = lazy(() => import('./pages/V2ProjectRoutes').then(m => ({ default: m.SdkKeysRoute })));
+const VaultRoute = lazy(() => import('./pages/V2ProjectRoutes').then(m => ({ default: m.VaultRoute })));
+const AiToolsRoute = lazy(() => import('./pages/V2ProjectRoutes').then(m => ({ default: m.AiToolsRoute })));
+const RealtimeRoute = lazy(() => import('./pages/V2ProjectRoutes').then(m => ({ default: m.RealtimeRoute })));
+const ApiRoute = lazy(() => import('./pages/V2ProjectRoutes').then(m => ({ default: m.ApiRoute })));
+const SettingsRoute = lazy(() => import('./pages/V2ProjectRoutes').then(m => ({ default: m.SettingsRoute })));
+const PerformanceRoute = lazy(() => import('./pages/V2ProjectRoutes').then(m => ({ default: m.PerformanceRoute })));
+const RequestsRoute = lazy(() => import('./pages/V2ProjectRoutes').then(m => ({ default: m.RequestsRoute })));
+const AlertsRoute = lazy(() => import('./pages/V2ProjectRoutes').then(m => ({ default: m.AlertsRoute })));
 const StorageRoute = lazy(() => import('./pages/V2AuthStorageRoutes').then(m => ({ default: m.StorageRoute })));
 
 // The admin shell's page area has no padding of its own (the console's sidebar runs to its edge); pages that are not the console get theirs here.
@@ -178,15 +178,15 @@ export default function App() {
                 <Route path="database/mongo-users" element={<MongoUsersPage />} />
                 {/* Authentication: end users live in the project's database */}
                 <Route path="auth/users" element={<AuthUsersRoute />} />
-                <Route path="realtime" element={<RealtimePage />} />
-                <Route path="monitoring/performance" element={<PerformancePage />} />
+                <Route path="realtime" element={<RealtimeRoute />} />
+                <Route path="monitoring/performance" element={<PerformanceRoute />} />
                 <Route path="operations/migrations" element={<MigrationsPage />} />
               </Route>
               {/* Read from the platform, so they work in any state. */}
               <Route path="database/overview" element={<InstanceDetailPage />} />
               <Route path="auth/settings" element={<AuthSettingsRoute />} />
-              <Route path="api-keys" element={<SdkKeysPage />} />
-              <Route path="api" element={<ApiInfoPage />} />
+              <Route path="api-keys" element={<SdkKeysRoute />} />
+              <Route path="api" element={<ApiRoute />} />
               <Route path="operations/snapshots" element={<SnapshotsPage />} />
             </Route>
             {/* Backups (EXC-586), logs and metrics (EXC-653) work on MySQL projects too. */}
@@ -194,7 +194,7 @@ export default function App() {
               <Route path="operations/backups" element={<BackupsRoute />} />
               <Route path="monitoring/metrics" element={<MetricsRoute />} />
               <Route path="monitoring/logs" element={<LogsRoute />} />
-              <Route path="monitoring/requests" element={<RequestsPage />} />
+              <Route path="monitoring/requests" element={<RequestsRoute />} />
             </Route>
             {/* Containers */}
             <Route path="containers" element={<ContainersPage />} />
@@ -213,11 +213,11 @@ export default function App() {
             <Route path="storage" element={<StorageRoute />} />
             <Route path="onboarding" element={<FeatureGate feature="studio_v2"><OnboardingPage /></FeatureGate>} />
             <Route path="variables" element={<FeatureGate feature="studio_v2"><ProjectVariablesPage /></FeatureGate>} />
-            <Route path="ai-tools" element={<ConnectAiToolPage />} />
-            <Route path="monitoring/alerts" element={<AlertsPage />} />
+            <Route path="ai-tools" element={<AiToolsRoute />} />
+            <Route path="monitoring/alerts" element={<AlertsRoute />} />
             {/* Settings */}
-            <Route path="vault" element={<VaultPage />} />
-            <Route path="settings" element={<SettingsPage />} />
+            <Route path="vault" element={<VaultRoute />} />
+            <Route path="settings" element={<SettingsRoute />} />
           </Route>
         </Route>
         </Route>
