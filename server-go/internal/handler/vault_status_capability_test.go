@@ -42,10 +42,20 @@ func statusAs(t *testing.T, user *domain.User, token *domain.AccessToken) map[st
 	return body
 }
 
+// requireSealStateOnly: the seal state plus the unseal KIND, which a sealed Studio needs before anyone can sign in
+// (nothing else: no counts, progress, type or KMS flag).
 func requireSealStateOnly(t *testing.T, body map[string]any) {
 	t.Helper()
-	if len(body) != 2 {
-		t.Fatalf("want only initialized and sealed, got %v", body)
+	if len(body) != 3 {
+		t.Fatalf("want only initialized, sealed and unsealProvider, got %v", body)
+	}
+	for _, key := range []string{"initialized", "sealed", keyUnsealMethod} {
+		if _, ok := body[key]; !ok {
+			t.Fatalf("want %q in %v", key, body)
+		}
+	}
+	if body[keyUnsealMethod] != statusProvider {
+		t.Fatalf("want the unseal kind %q, got %v", statusProvider, body)
 	}
 }
 
