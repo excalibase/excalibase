@@ -50,7 +50,7 @@ export function TopBar({ left, onSearch }: { readonly left?: ReactNode; readonly
   );
 }
 
-function AccountMenu({ customerPages }: { readonly customerPages: boolean }) {
+export function AccountMenu({ customerPages }: { readonly customerPages: boolean }) {
   const { open, setOpen, ref } = usePopup();
   const { user, logout } = useAuthStore();
   const { dark, toggle } = useDarkMode();

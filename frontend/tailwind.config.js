@@ -40,7 +40,7 @@ export default {
         },
         // Semantic surfaces, borders and text of the board (badges, notices, toasts)
         'ok-surface': '#12211a', 'ok-border': '#2f5a43', 'ok-text': '#7ee2a8',
-        'warn-surface': '#2a1f12', 'warn-border': '#5c4320', 'warn-text': '#f0c674',
+        'warn-surface': '#2a1f12', 'warn-header': '#1d1710', 'warn-border': '#5c4320', 'warn-text': '#f0c674',
         'bad-surface': '#241416', 'bad-border': '#5c2a2a', 'bad-text': '#ffb4b4',
         'bg-input': 'var(--bg-input)',
         // Semantic — fixed

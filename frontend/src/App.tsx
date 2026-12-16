@@ -1,9 +1,8 @@
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, type ReactNode } from 'react';
 import { Routes, Route } from 'react-router-dom';
-import { AuthLayout } from './components/layout/AuthLayout';
 import { AuthGuard } from './components/auth/AuthGuard';
 import { VaultGuard } from './components/auth/VaultGuard';
-import { PlatformLayoutSwitch, ProjectLayoutSwitch } from './components/layout/v2/LayoutSwitch';
+import { AuthLayoutSwitch, PlatformLayoutSwitch, ProjectLayoutSwitch } from './components/layout/v2/LayoutSwitch';
 import { DatabaseRequired } from './components/DatabaseRequired';
 import { DatabaseRunning } from './components/DatabaseRunning';
 import { FeatureGate } from './components/FeatureGate';
@@ -84,6 +83,11 @@ const ProjectVariablesPage = lazy(() => import('./pages/ProjectVariablesPage').t
 const UsagePage = lazy(() => import('./pages/UsagePage').then(m => ({ default: m.UsagePage })));
 const StorageRoute = lazy(() => import('./pages/V2AuthStorageRoutes').then(m => ({ default: m.StorageRoute })));
 
+// The admin shell's page area has no padding of its own (the console's sidebar runs to its edge); pages that are not the console get theirs here.
+function AdminPageFrame({ children }: { readonly children: ReactNode }) {
+  return <div className="p-4 md:p-6">{children}</div>;
+}
+
 function PageLoader() {
   return (
     <div className="flex items-center justify-center h-full">
@@ -98,12 +102,12 @@ export default function App() {
       <Routes>
         <Route element={<VaultGuard />}>
           {/* Vault setup wizard — own route under AuthLayout so the branded card frame is reused */}
-          <Route element={<AuthLayout />}>
+          <Route element={<AuthLayoutSwitch />}>
             <Route path="/setup" element={<SetupPage />} />
           </Route>
 
           {/* Auth */}
-          <Route element={<AuthLayout />}>
+          <Route element={<AuthLayoutSwitch />}>
             <Route path="/login" element={<LoginPage />} />
             <Route path="/register" element={<RegisterPage />} />
             <Route path="/verify-email" element={<VerifyEmailPage />} />
@@ -129,8 +133,8 @@ export default function App() {
             <Route path="/projects/:projectId" element={<ProjectContainerPage />} />
             <Route path="/provision" element={<NewProjectRoute />} />
             <Route path="/admin" element={<AdminRouteGuard><PlatformAdminPage /></AdminRouteGuard>} />
-            <Route path="/admin/users/:userId" element={<AdminRouteGuard><FeatureGate feature="studio_v2"><AdminUserDetailPage /></FeatureGate></AdminRouteGuard>} />
-            <Route path="/admin/host" element={<AdminRouteGuard><FeatureGate feature="hostmetrics"><HostMonitoringPage /></FeatureGate></AdminRouteGuard>} />
+            <Route path="/admin/users/:userId" element={<AdminRouteGuard><FeatureGate feature="studio_v2"><AdminPageFrame><AdminUserDetailPage /></AdminPageFrame></FeatureGate></AdminRouteGuard>} />
+            <Route path="/admin/host" element={<AdminRouteGuard><FeatureGate feature="hostmetrics"><AdminPageFrame><HostMonitoringPage /></AdminPageFrame></FeatureGate></AdminRouteGuard>} />
             <Route path="/usage" element={<FeatureGate feature="studio_v2"><UsagePage /></FeatureGate>} />
             <Route path="/account" element={<FeatureGate feature="studio_v2"><AccountPage /></FeatureGate>} />
             <Route path="/account/tokens" element={<AccessKeysPage />} />

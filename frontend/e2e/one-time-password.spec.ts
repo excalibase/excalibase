@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
-import { loginAs, mockProjectRole, mockSchemaEndpoints } from './helpers';
+import { loginAs, mockProjectRole, mockSchemaEndpoints, pickPostgresVersion } from './helpers';
 
 // EXC-759: the database password is shown once, never readable again.
 
@@ -59,8 +59,8 @@ test.describe('Database password, shown once', () => {
     });
 
     await page.goto('/provision');
-    await page.getByLabel('Project Name').fill('my-db');
-    await page.getByTestId('pg-version-17').click({ timeout: FIRST_RENDER });
+    await page.getByLabel('Project name').fill('my-db');
+    await pickPostgresVersion(page, '17', FIRST_RENDER);
     await page.getByTestId('provision-submit').click();
 
     await expect(page.getByTestId('otp-password')).toHaveText(SHOWN_ONCE, { timeout: FIRST_RENDER });
@@ -101,8 +101,8 @@ test.describe('Database password, shown once', () => {
       });
     });
     await page.goto('/provision');
-    await page.getByLabel('Project Name').fill('my-db');
-    await page.getByTestId('pg-version-17').click({ timeout: FIRST_RENDER });
+    await page.getByLabel('Project name').fill('my-db');
+    await pickPostgresVersion(page, '17', FIRST_RENDER);
     await page.getByLabel(/database password/i).fill('short');
     await page.getByTestId('provision-submit').click();
     await expect(page.getByTestId('password-error')).toContainText('at least 16');

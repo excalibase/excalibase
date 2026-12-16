@@ -108,7 +108,7 @@ export function PostgresVersionPicker({
   );
 }
 
-const PERMANENCE = 'Chosen once, here: a project created without DocumentDB cannot be added later.';
+export const PERMANENCE = 'Chosen once, here: a project created without DocumentDB cannot be added later.';
 
 interface DocumentDbOptionProps {
   readonly documentDb: boolean;

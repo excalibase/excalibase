@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { loginAs } from './helpers';
+import { loginAs, pickPostgresVersion } from './helpers';
 
 // EXC-858: the create forms (project, database, container, site), behind studio_v2.
 
@@ -61,11 +61,11 @@ for (const [name, size] of [['desktop', { width: 1280, height: 800 }], ['phone',
     test('new project: refuses an empty name, then creates it', async ({ page }) => {
       await page.goto('/provision');
       await expect(page.getByRole('heading', { level: 1, name: 'New project' })).toBeVisible();
-      await page.getByTestId('pg-version-16').click();
+      await pickPostgresVersion(page, '16');
       await page.getByTestId('provision-submit').click();
       await expect(page.getByTestId('project-name-error')).toBeVisible();
       expect(world.calls).toHaveLength(0);
-      await page.getByLabel('Project Name').fill('shop');
+      await page.getByLabel('Project name').fill('shop');
       await page.getByTestId('provision-submit').click();
       await expect.poll(() => world.calls[0]).toContain('"projectName":"shop"');
       await expect(page).toHaveURL(/\/project\/p1/);
@@ -74,8 +74,8 @@ for (const [name, size] of [['desktop', { width: 1280, height: 800 }], ['phone',
     test('new project: a refusal shows the reason', async ({ page }) => {
       world.provisionFails = true;
       await page.goto('/provision');
-      await page.getByTestId('pg-version-16').click();
-      await page.getByLabel('Project Name').fill('shop');
+      await pickPostgresVersion(page, '16');
+      await page.getByLabel('Project name').fill('shop');
       await page.getByTestId('provision-submit').click();
       await expect(page.getByTestId('provision-error')).toContainText('project limit reached');
     });

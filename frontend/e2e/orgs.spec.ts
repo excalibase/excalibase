@@ -153,8 +153,12 @@ test.describe('Organizations', () => {
 
   test('provision page has org dropdown', async ({ page }) => {
     await page.goto('/provision');
-    await expect(page.getByText('Select organization...')).toBeAttached();
-    await expect(page.getByText('Alice Corp (FREE)')).toBeAttached();
+    if (FORCED_V2) {
+      await expect(page.getByRole('complementary', { name: 'Plan summary' })).toContainText('Alice Corp');
+    } else {
+      await expect(page.getByText('Select organization...')).toBeAttached();
+      await expect(page.getByText('Alice Corp (FREE)')).toBeAttached();
+    }
     await expect(page.getByRole('button', { name: /enterprise/i })).toHaveCount(0);
   });
 });

@@ -53,11 +53,11 @@ test.describe('admin analytics tabs', () => {
   test('with the flag on the analytics tabs join the same bar and show real numbers', async ({ page }) => {
     await stubAdmin(page, true);
     await page.goto('/admin');
-    await expect(page.getByRole('tab', { name: /Sign-ups\s*292/ })).toBeVisible();
-    await expect(page.getByRole('tab', { name: /Abuse\s*98/ })).toBeVisible();
+    await expect(page.getByRole('tab', { name: /Sign-ups\s*·\s*292/ })).toBeVisible();
+    await expect(page.getByRole('tab', { name: /Abuse\s*·\s*98/ })).toBeVisible();
     await page.setViewportSize({ width: 1280, height: 900 });
-    const tabTops = await page.getByRole('tab').evaluateAll((els) => new Set(els.map((el) => Math.round(el.getBoundingClientRect().top))).size);
-    expect(tabTops).toBe(1);
+    const tabLefts = await page.getByRole('tab').evaluateAll((els) => new Set(els.map((el) => Math.round(el.getBoundingClientRect().left))).size);
+    expect(tabLefts).toBe(1);
     await page.getByRole('tab', { name: /Sign-ups/ }).click();
     await expect(page.getByLabel('Needs attention').getByRole('button', { name: /98 accounts had a deploy refused/ })).toBeVisible();
     await expect(page.getByText('fldubai.com')).toBeVisible();
@@ -86,7 +86,7 @@ test.describe('admin analytics tabs', () => {
     const calls = await stubAdmin(page, false);
     await page.goto('/admin');
     await expect(page.getByRole('tab', { name: 'Needs attention' })).toBeVisible();
-    await expect(page.getByRole('tab', { name: 'Platform' })).toBeVisible();
+    await expect(page.getByRole('tab', { name: 'Capacity' })).toBeVisible();
     await expect(page.getByRole('tab', { name: /Abuse|Traffic|Storage|Sign-ups/ })).toHaveCount(0);
     expect(calls).toEqual([]);
   });

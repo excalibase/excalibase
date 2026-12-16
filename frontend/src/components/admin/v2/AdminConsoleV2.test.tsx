@@ -18,17 +18,17 @@ vi.mock('./SigningKeyTab', () => ({ SigningKeyTab: () => <div>signing key panel<
 
 describe('which tabs an admin sees', () => {
   test('a platform admin sees every section', () => {
-    expect(adminTabs(true).map((t) => t.id)).toEqual(['attention', 'projects', 'users', 'orgs', 'notices', 'signing', 'platform']);
+    expect(adminTabs(true).map((t) => t.id)).toEqual(['attention', 'users', 'orgs', 'projects', 'capacity', 'tiers', 'signin', 'notices', 'signing']);
   });
 
   test('the audit log tab is for a platform admin on studio v2 only', () => {
-    expect(adminTabs(true, false, {}, true).map((t) => t.id)).toEqual(['attention', 'projects', 'users', 'orgs', 'audit', 'notices', 'signing', 'platform']);
+    expect(adminTabs(true, false, {}, true).map((t) => t.id)).toEqual(['attention', 'users', 'orgs', 'projects', 'capacity', 'tiers', 'signin', 'audit', 'notices', 'signing']);
     expect(adminTabs(true).map((t) => t.id)).not.toContain('audit');
-    expect(adminTabs(false, false, {}, true).map((t) => t.id)).toEqual(['projects', 'platform']);
+    expect(adminTabs(false, false, {}, true).map((t) => t.id)).toEqual(['projects', 'capacity', 'tiers']);
   });
 
-  test('an operator sees projects and the platform cards, never the people lists', () => {
-    expect(adminTabs(false).map((t) => t.id)).toEqual(['projects', 'platform']);
+  test('an operator sees projects, capacity and tiers, never the people lists or the sign-in providers', () => {
+    expect(adminTabs(false).map((t) => t.id)).toEqual(['projects', 'capacity', 'tiers']);
   });
 
   test('the first analytics tab starts a new group', () => {
@@ -40,20 +40,20 @@ describe('which tabs an admin sees', () => {
     expect(adminTabs(false).map((t) => t.id)).not.toContain('signing');
   });
 
-  test('the analytics tabs sit before the platform cards and only for a platform admin', () => {
+  test('the analytics tabs sit after the platform pages and only for a platform admin', () => {
     expect(adminTabs(true, true).map((t) => t.id)).toEqual([
-      'attention', 'projects', 'users', 'orgs', 'analytics-users', ANALYTICS_TABS.abuse, 'analytics-traffic', 'analytics-storage', 'notices', 'signing', 'platform',
+      'attention', 'users', 'orgs', 'projects', 'capacity', 'tiers', 'signin', 'analytics-users', ANALYTICS_TABS.abuse, 'analytics-traffic', 'analytics-storage', 'notices', 'signing',
     ]);
-    expect(adminTabs(false, true).map((t) => t.id)).toEqual(['projects', 'platform']);
+    expect(adminTabs(false, true).map((t) => t.id)).toEqual(['projects', 'capacity', 'tiers']);
   });
 
   test('the credit tab follows the storage tab, for a platform admin with credits on', () => {
     const ids = (credits: boolean, canMutate = true) => adminTabs(canMutate, true, {}, false, credits).map((t) => t.id);
     expect(ids(true)).toEqual([
-      'attention', 'projects', 'users', 'orgs', 'analytics-users', ANALYTICS_TABS.abuse, 'analytics-traffic', 'analytics-storage', 'analytics-credits', 'notices', 'signing', 'platform',
+      'attention', 'users', 'orgs', 'projects', 'capacity', 'tiers', 'signin', 'analytics-users', ANALYTICS_TABS.abuse, 'analytics-traffic', 'analytics-storage', 'analytics-credits', 'notices', 'signing',
     ]);
     expect(ids(false)).not.toContain('analytics-credits');
-    expect(ids(true, false)).toEqual(['projects', 'platform']);
+    expect(ids(true, false)).toEqual(['projects', 'capacity', 'tiers']);
     expect(adminTabs(true, false, {}, false, true).map((t) => t.id)).not.toContain('analytics-credits');
   });
 
@@ -96,7 +96,7 @@ function renderConsole(canMutate: boolean, path = '/admin', features: Record<str
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={[path]}><AdminConsoleV2 canMutate={canMutate} platform={<div>platform cards</div>} /></MemoryRouter>
+      <MemoryRouter initialEntries={[path]}><AdminConsoleV2 canMutate={canMutate} capacity={<div>capacity cards</div>} tiers={<div>tier table</div>} signIn={<div>sign-in providers</div>} /></MemoryRouter>
     </QueryClientProvider>,
   );
 }
@@ -151,14 +151,41 @@ describe('AdminConsoleV2', () => {
     expect(screen.getByRole('tabpanel')).toHaveAttribute('aria-labelledby', 'admin-tab-projects');
   });
 
-  test('arrow keys move between tabs', async () => {
+  test('the up and down arrows move between the tabs of the sidebar, and wrap', async () => {
     renderConsole(true);
+    expect(screen.getByRole('tablist')).toHaveAttribute('aria-orientation', 'vertical');
     screen.getByRole('tab', { name: 'Needs attention' }).focus();
-    await userEvent.keyboard('{ArrowRight}');
-    expect(screen.getByRole('tab', { name: 'Projects' })).toHaveFocus();
-    expect(screen.getByText('projects list')).toBeInTheDocument();
-    await userEvent.keyboard('{ArrowLeft}{ArrowLeft}');
-    expect(screen.getByRole('tab', { name: 'Platform' })).toHaveFocus();
+    await userEvent.keyboard('{ArrowDown}');
+    expect(screen.getByRole('tab', { name: 'Users' })).toHaveFocus();
+    expect(screen.getByText('users list')).toBeInTheDocument();
+    await userEvent.keyboard('{ArrowUp}{ArrowUp}');
+    expect(screen.getByRole('tab', { name: 'Signing key' })).toHaveFocus();
+  });
+
+  test('the page title is the h1 of the chosen section', async () => {
+    renderConsole(true, '/admin?tab=tiers');
+    expect(await screen.findByRole('heading', { level: 1, name: 'Tiers' })).toBeInTheDocument();
+    expect(screen.getByText('tier table')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('tab', { name: 'Capacity' }));
+    expect(screen.getByRole('heading', { level: 1, name: 'Capacity' })).toBeInTheDocument();
+    expect(screen.getByText('capacity cards')).toBeInTheDocument();
+    expect(screen.queryByText('tier table')).toBeNull();
+  });
+
+  test('the one tab the platform page used to have still opens, on Capacity', async () => {
+    renderConsole(true, '/admin?tab=platform');
+    expect(await screen.findByText('capacity cards')).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Capacity' })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  test('sign-in providers are a tab for a platform admin and absent for an operator', async () => {
+    const { unmount } = renderConsole(true, '/admin?tab=signin');
+    expect(await screen.findByText('sign-in providers')).toBeInTheDocument();
+    unmount();
+    renderConsole(false, '/admin?tab=signin');
+    expect(await screen.findByText('projects list')).toBeInTheDocument();
+    expect(screen.queryByText('sign-in providers')).toBeNull();
+    expect(screen.queryByRole('tab', { name: 'Sign-in providers' })).toBeNull();
   });
 
   test('an operator is never shown the people lists', () => {
@@ -172,7 +199,7 @@ describe('AdminConsoleV2', () => {
     await screen.findByRole('tab', { name: /Sign-ups/ });
     expect(screen.queryByRole('group', { name: 'Needs attention' })).toBeNull();
     screen.getByRole('tab', { name: 'Audit log' }).focus();
-    await userEvent.keyboard('{ArrowRight}');
+    await userEvent.keyboard('{ArrowDown}');
     expect(screen.getByRole('tab', { name: /Sign-ups/ })).toHaveFocus();
     expect(screen.getByLabelText('Needs attention')).toBeInTheDocument();
   });
@@ -194,9 +221,9 @@ describe('AdminConsoleV2', () => {
 
   test('the Network tab follows the attackview flag, for a platform admin only', () => {
     const ids = (network: boolean, canMutate = true) => adminTabs(canMutate, false, {}, false, false, network).map((t) => t.id);
-    expect(ids(true)).toEqual(['attention', 'projects', 'users', 'orgs', 'network', 'notices', 'signing', 'platform']);
+    expect(ids(true)).toEqual(['attention', 'users', 'orgs', 'projects', 'capacity', 'tiers', 'signin', 'network', 'notices', 'signing']);
     expect(ids(false)).not.toContain('network');
-    expect(ids(true, false)).toEqual(['projects', 'platform']);
+    expect(ids(true, false)).toEqual(['projects', 'capacity', 'tiers']);
   });
 
   test('with attackview on the Network tab opens and asks the server', async () => {
