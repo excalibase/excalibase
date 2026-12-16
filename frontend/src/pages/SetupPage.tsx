@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useAuthV2 } from '../components/auth/v2/AuthLook';
 import { LoadingRows } from '../components/project/v2/ProjectPage';
 import { useNavigate } from 'react-router-dom';
 import { useForm } from '@tanstack/react-form';
@@ -580,6 +581,8 @@ interface HeaderProps {
 }
 
 function Header({ icon, iconBg = 'purple', title, subtitle }: HeaderProps) {
+  // The sign-in card's page has one h1: the title of the step.
+  const Title = useAuthV2() ? 'h1' : 'h2';
   const bg =
     iconBg === 'amber'
       ? 'bg-warn-surface border-warn-border'
@@ -590,7 +593,7 @@ function Header({ icon, iconBg = 'purple', title, subtitle }: HeaderProps) {
         {icon}
       </div>
       <div>
-        <h2 className="text-lg font-semibold text-text-primary">{title}</h2>
+        <Title className="text-lg font-semibold text-text-primary">{title}</Title>
         <p className="text-xs text-text-secondary">{subtitle}</p>
       </div>
     </div>

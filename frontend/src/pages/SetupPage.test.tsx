@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { SetupPage } from './SetupPage';
 import { api } from '../api/client';
+import { AuthLookProvider } from '../components/auth/v2/AuthLook';
 import { useAuthStore } from '../stores/auth-store';
 
 // Non-secret placeholder password typed into the form / asserted in tests.
@@ -27,7 +28,7 @@ interface State {
   anonymous?: boolean;
 }
 
-function renderPage(initial: State) {
+function renderPage(initial: State, card = false) {
   const state = { ...initial };
 
   vi.mocked(api.get).mockImplementation((url: string) => {
@@ -113,16 +114,30 @@ function renderPage(initial: State) {
   });
   const utils = render(
     <QueryClientProvider client={client}>
+      <AuthLookProvider value={card}>
       <MemoryRouter initialEntries={['/setup']}>
         <Routes>
           <Route path="/setup" element={<SetupPage />} />
           <Route path="/" element={<div data-testid="dashboard">DASHBOARD</div>} />
         </Routes>
       </MemoryRouter>
+      </AuthLookProvider>
     </QueryClientProvider>,
   );
   return { ...utils, state };
 }
+
+describe('SetupPage in the sign-in card (studio_v2)', () => {
+  beforeEach(() => { vi.clearAllMocks(); useAuthStore.getState().clearAuth(); });
+
+  test('the step title is the page\'s one h1, and the submit is the primary button', async () => {
+    renderPage({ initialized: false, sealed: true, threshold: 1, shares: 1, progress: 0, hasAdmin: false }, true);
+    const heading = await screen.findByRole('heading', { level: 1 });
+    expect(heading).toBeInTheDocument();
+    expect(screen.queryAllByRole('heading', { level: 2 })).toHaveLength(0);
+    expect(document.querySelector('button.pri')).not.toBeNull();
+  });
+});
 
 describe('SetupPage', () => {
   beforeEach(() => {

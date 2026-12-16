@@ -1,4 +1,6 @@
 import { useEffect } from 'react';
+import { AuthHeading } from '../components/auth/v2/AuthParts';
+import { LoadingRows } from '../components/project/v2/ProjectPage';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../api/client';
 import { useAuthStore, type AuthUser } from '../stores/auth-store';
@@ -47,6 +49,9 @@ export function OAuthCompletePage() {
   }
 
   return (
-    <p role="status" className="text-sm text-text-secondary">Signing you in…</p>
+    <div className="space-y-4">
+      <AuthHeading title="Signing you in…" />
+      <LoadingRows label="Signing you in" />
+    </div>
   );
 }
