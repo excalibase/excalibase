@@ -2,7 +2,9 @@ import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { screen, within, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { api } from '../../../../api/client';
-import { renderApp, setupApi, world } from './appTabKit';
+import { renderApp, renderNode, setupApi, world } from './appTabKit';
+import { AppSettingsTab } from './AppSettingsTab';
+import { DeleteAppCard } from './DeleteAppCard';
 
 vi.mock('../../../../api/client', () => ({ api: { get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), delete: vi.fn() } }));
 
@@ -137,5 +139,27 @@ describe('app Settings tab', () => {
     expect(screen.queryByRole('button', { name: 'Save changes' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Delete app' })).not.toBeInTheDocument();
     expect(within(await form()).getByLabelText('Image')).toBeDisabled();
+  });
+});
+
+describe('AppSettingsTab on its own', () => {
+  test('a finished delete tells its caller', async () => {
+    const onDeleted = vi.fn();
+    renderNode(<AppSettingsTab projectId="p1" app={world.app as never} onDeleted={onDeleted} />);
+    const zone = (await screen.findByText('Delete this app')).closest('section') as HTMLElement;
+    await userEvent.type(within(zone).getByLabelText(/Type api to confirm/), 'api');
+    world.gone = true;
+    await userEvent.click(within(zone).getByRole('button', { name: 'Delete app' }));
+    await waitFor(() => expect(onDeleted).toHaveBeenCalled());
+  });
+
+  test('a refused delete is shown and the caller is not told', async () => {
+    vi.mocked(api.delete).mockRejectedValueOnce({ response: { status: 409, data: { error: 'a deploy is running' } } } as never);
+    const onDeleted = vi.fn();
+    renderNode(<DeleteAppCard app={world.app as never} onDeleted={onDeleted} />);
+    await userEvent.type(await screen.findByLabelText(/Type api to confirm/), 'api');
+    await userEvent.click(screen.getByRole('button', { name: 'Delete app' }));
+    expect(await screen.findByText('a deploy is running')).toBeInTheDocument();
+    expect(onDeleted).not.toHaveBeenCalled();
   });
 });

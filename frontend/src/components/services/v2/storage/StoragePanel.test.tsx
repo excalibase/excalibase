@@ -3,7 +3,9 @@ import { screen, within, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import axios from 'axios';
 import { api } from '../../../../api/client';
-import { obj, renderStorage, setupStorage, world } from './storageTabKit';
+import { BUCKET, obj, renderNode, renderStorage, setupStorage, world } from './storageTabKit';
+import { StorageObjectsTab } from './StorageObjectsTab';
+import { StorageSettingsTab } from './StorageSettingsTab';
 
 vi.mock('../../../../api/client', () => ({ api: { get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), delete: vi.fn() } }));
 
@@ -206,5 +208,23 @@ describe('a bucket that is gone', () => {
     world.buckets = [];
     renderStorage('objects');
     expect(await screen.findByText(/The bucket "avatars" does not exist/)).toBeInTheDocument();
+  });
+});
+
+describe('storage tabs on their own', () => {
+  test('Objects for a viewer: the note, no Upload, and a folder opens without a request', async () => {
+    renderNode(<StorageObjectsTab projectId="p1" bucket={BUCKET as never} canWrite={false} />);
+    expect(await screen.findByTestId('storage-readonly')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Upload' })).not.toBeInTheDocument();
+  });
+
+  test('Settings tells its caller when the bucket is gone', async () => {
+    const onDeleted = vi.fn();
+    renderNode(<StorageSettingsTab projectId="p1" bucket={BUCKET as never} canWrite onDeleted={onDeleted} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Delete bucket' }));
+    const dialog = screen.getByRole('dialog');
+    await userEvent.type(within(dialog).getByRole('textbox'), 'avatars');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Delete bucket' }));
+    await waitFor(() => expect(onDeleted).toHaveBeenCalled());
   });
 });

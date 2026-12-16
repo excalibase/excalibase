@@ -6,6 +6,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { api } from '../../../api/client';
 import { useAuthStore } from '../../../stores/auth-store';
 import { FunctionsPanel } from './FunctionsPanel';
+import { FunctionDetail } from './functions/FunctionDetail';
 
 vi.mock('../../../api/client', () => ({ api: { get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), delete: vi.fn() } }));
 
@@ -249,5 +250,27 @@ describe('functions panel: secrets tab', () => {
     expect(api.delete).not.toHaveBeenCalled();
     await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete' }));
     expect(api.delete).toHaveBeenCalledWith('/projects/p1/functions/secrets/STRIPE_KEY');
+  });
+});
+
+describe('FunctionDetail on its own', () => {
+  test('Delete hands the function id to its caller, and a viewer has no Delete or Invoke', async () => {
+    const onDelete = vi.fn();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = render(
+      <QueryClientProvider client={client}><MemoryRouter>
+        <FunctionDetail projectId="p1" fn={fn('hello') as never} invokeBase="https://api.example.com/functions/v1/p1" canDevelop onDelete={onDelete} />
+      </MemoryRouter></QueryClientProvider>,
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Delete function' }));
+    expect(onDelete).toHaveBeenCalledWith('hello');
+    view.rerender(
+      <QueryClientProvider client={client}><MemoryRouter>
+        <FunctionDetail projectId="p1" fn={fn('hello') as never} invokeBase={undefined} canDevelop={false} onDelete={onDelete} />
+      </MemoryRouter></QueryClientProvider>,
+    );
+    expect(screen.queryByRole('button', { name: 'Delete function' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Invoke' })).not.toBeInTheDocument();
+    expect(screen.getByText(/does not report its public API address/)).toBeInTheDocument();
   });
 });

@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { render } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
@@ -60,4 +61,14 @@ export function setupApi() {
   vi.mocked(api.delete).mockResolvedValue({ data: { id: 'api', status: 'DELETING', acceptedAt: '2026-10-01T00:00:00Z' } } as never);
   vi.mocked(api.put).mockResolvedValue({ data: {} } as never);
   vi.mocked(api.patch).mockImplementation((_url, body) => Promise.resolve({ data: { ...world.app, ...(body as object) } }) as never);
+}
+
+// A part of a panel on its own, with the providers it needs.
+export function renderNode(node: ReactNode) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter>{node}</MemoryRouter>
+    </QueryClientProvider>,
+  );
 }
