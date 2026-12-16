@@ -38,7 +38,7 @@ async function open(page: Page, path: string, size: { width: number; height: num
 const PAGES = [
   { name: 'realtime', path: '/project/test-project/realtime', h1: 'Realtime' },
   { name: 'api', path: '/project/test-project/api', h1: 'API' },
-  { name: 'edge-functions', path: '/project/test-project/edge-functions', h1: 'Edge Functions' },
+  { name: 'edge-functions', path: '/project/test-project/edge-functions', h1: 'Deploy a function' },
 ];
 
 for (const { name, path, h1 } of PAGES) {
@@ -52,12 +52,14 @@ for (const { name, path, h1 } of PAGES) {
   }
 }
 
-test('edge functions at phone: the detail panel gets the width of the page, below the list', async ({ page }) => {
+test('deploy a function at phone: the editor gets the width of the page and the deployed list sits below the form', async ({ page }) => {
   await open(page, '/project/test-project/edge-functions', WIDTHS[1]);
-  const hint = page.getByText('Select a function to view its source, test, and logs');
-  await expect(hint).toBeVisible();
-  const detail = await hint.evaluate((el) => el.parentElement!.getBoundingClientRect().toJSON());
-  const list = await page.getByTestId('fn-item-hello').evaluate((el) => el.closest('div.overflow-hidden')!.getBoundingClientRect().toJSON());
-  expect(detail.width).toBeGreaterThan(300);
-  expect(detail.top).toBeGreaterThanOrEqual(list.bottom);
+  const editor = page.getByTestId('fn-code-input');
+  await expect(editor).toBeVisible();
+  const code = await editor.evaluate((el) => el.getBoundingClientRect().toJSON());
+  expect(code.width).toBeGreaterThan(300);
+  expect(code.right).toBeLessThanOrEqual(390);
+  const form = await page.getByRole('region', { name: 'New function' }).evaluate((el) => el.getBoundingClientRect().toJSON());
+  const item = await page.getByTestId('fn-item-hello').evaluate((el) => el.getBoundingClientRect().toJSON());
+  expect(item.top).toBeGreaterThanOrEqual(form.bottom);
 });
