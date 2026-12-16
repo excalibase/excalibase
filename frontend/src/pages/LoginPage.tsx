@@ -1,13 +1,13 @@
 import { useState } from 'react';
 import { useNavigate, Link, useSearchParams } from 'react-router-dom';
-import { Loader2 } from 'lucide-react';
 import { api } from '../api/client';
 import { useAuthStore, type AuthUser } from '../stores/auth-store';
-import { Button } from '../components/Button';
 import { ResendVerification } from '../components/auth/ResendVerification';
 import { ProviderButtons, ProviderRefusal } from '../components/auth/ProviderSignIn';
 import { SecondStepForm } from '../components/auth/SecondStepForm';
 import { isMfaChallenge, type MfaChallenge } from '../api/studioMfa';
+import { AuthAlert, AuthButton, AuthHeading, AuthLink, AuthNotice, useAuthInput, useAuthLabel } from '../components/auth/v2/AuthParts';
+import { useAuthV2 } from '../components/auth/v2/AuthLook';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { confirmTokenHeld, EMAIL_CHANGE_CONFIRM_PATH, forgetHeldConfirmToken } from '../api/account';
 
@@ -18,6 +18,9 @@ interface LoginResponse {
 export function LoginPage() {
   useDocumentTitle('Login');
   const navigate = useNavigate();
+  const v2 = useAuthV2();
+  const input = useAuthInput();
+  const label = useAuthLabel();
   const setAuth = useAuthStore((s) => s.setAuth);
   const [searchParams] = useSearchParams();
   const inviteToken = searchParams.get('invite') ?? '';
@@ -89,12 +92,11 @@ export function LoginPage() {
 
   if (mfaToken !== null) return <SecondStepForm mfaToken={mfaToken} onSignedIn={({ user }) => enter(user)} />;
 
+  const providers = <ProviderButtons invite={inviteToken || undefined} />;
+  const registerPath = inviteToken ? `/register?invite=${encodeURIComponent(inviteToken)}` : '/register';
   return (
-    <form onSubmit={handleSubmit} className="space-y-5">
-      <div>
-        <h2 className="text-lg font-semibold text-text-primary mb-1">Sign in</h2>
-        <p className="text-sm text-text-secondary">Enter your credentials to continue</p>
-      </div>
+    <div className={v2 ? 'flex flex-col gap-4' : undefined}>
+      <AuthHeading title="Sign in" subtitle={v2 ? 'Welcome back. Pick up where you left off.' : 'Enter your credentials to continue'} />
 
       <ProviderRefusal reason={oauthError} />
 
@@ -104,71 +106,49 @@ export function LoginPage() {
         </output>
       )}
 
-      {unverified && (
-        <div data-testid="email-not-verified" className="space-y-3 px-4 py-3 rounded-lg bg-amber-500/10 border border-amber-500/30 text-sm text-amber-300">
-          <p>Confirm your email address before signing in. Use the link we sent you, or ask for a new one.</p>
-          <ResendVerification initialEmail={username.includes('@') ? username.trim() : undefined} />
-        </div>
-      )}
+      {v2 && providers}
 
-      {error && (
-        <div className="px-4 py-3 rounded-lg bg-red-500/10 border border-red-500/30 text-red-400 text-sm">
-          {error}
-        </div>
-      )}
+      <form onSubmit={handleSubmit} className={v2 ? 'flex flex-col gap-3.5' : 'space-y-5'}>
+        {unverified && (
+          <AuthNotice testId="email-not-verified">
+            <p>Confirm your email address before signing in. Use the link we sent you, or ask for a new one.</p>
+            <ResendVerification initialEmail={username.includes('@') ? username.trim() : undefined} />
+          </AuthNotice>
+        )}
 
-      <div className="space-y-4">
-        <div>
-          <label htmlFor="username" className="block text-sm font-medium text-text-secondary mb-1.5">
-            Username or e-mail
-          </label>
-          <input
-            id="username"
-            type="text"
-            autoComplete="username"
-            value={username}
-            onChange={(e) => setUsername(e.target.value)}
-            className="w-full px-3 py-2.5 bg-bg-secondary border border-border-primary rounded-lg text-text-primary placeholder:text-text-tertiary focus:outline-none focus:ring-2 focus:ring-purple-500 focus:border-transparent transition-colors"
-            placeholder="you@company.com"
-            disabled={loading}
-          />
-        </div>
+        {error && <AuthAlert>{error}</AuthAlert>}
 
-        <div>
-          <label htmlFor="password" className="block text-sm font-medium text-text-secondary mb-1.5">
-            Password
-          </label>
-          <input
-            id="password"
-            type="password"
-            autoComplete="current-password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            className="w-full px-3 py-2.5 bg-bg-secondary border border-border-primary rounded-lg text-text-primary placeholder:text-text-tertiary focus:outline-none focus:ring-2 focus:ring-purple-500 focus:border-transparent transition-colors"
-            placeholder="Enter password"
-            disabled={loading}
-          />
-          <div className="mt-1.5 text-right">
-            <Link to="/forgot-password" className="text-sm text-purple-400 hover:text-purple-300 transition-colors">Forgot password?</Link>
+        <div className={v2 ? 'flex flex-col gap-4' : 'space-y-4'}>
+          <div className={v2 ? 'flex flex-col gap-1.5' : undefined}>
+            <label htmlFor="username" className={label}>Username or e-mail</label>
+            <input id="username" type="text" autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)}
+              className={input} placeholder="you@company.com" disabled={loading} />
+          </div>
+
+          <div className={v2 ? 'flex flex-col gap-1.5' : undefined}>
+            <div className={v2 ? 'flex items-baseline justify-between' : undefined}>
+              <label htmlFor="password" className={label}>Password</label>
+              {v2 && <Link to="/forgot-password" className="text-[13px] text-purple-400 hover:text-purple-300">Forgot password?</Link>}
+            </div>
+            <input id="password" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)}
+              className={input} placeholder="Enter password" disabled={loading} />
+            {!v2 && (
+              <div className="mt-1.5 text-right">
+                <Link to="/forgot-password" className="text-sm text-purple-400 hover:text-purple-300 transition-colors">Forgot password?</Link>
+              </div>
+            )}
           </div>
         </div>
-      </div>
 
-      <Button
-        type="submit"
-        disabled={loading}
-        className="w-full flex items-center justify-center gap-2"
-      >
-        {loading && <Loader2 className="w-4 h-4 animate-spin" />}
-        {loading ? 'Signing in...' : 'Sign in'}
-      </Button>
+        <AuthButton type="submit" disabled={loading} busy={loading} label="Sign in" busyLabel="Signing in..." />
+      </form>
 
-      <ProviderButtons invite={inviteToken || undefined} />
+      {!v2 && providers}
 
-      <p className="text-center text-sm text-text-secondary">
-        Don't have an account?{' '}
-        <Link to={inviteToken ? `/register?invite=${encodeURIComponent(inviteToken)}` : '/register'} className="text-purple-400 hover:text-purple-300 transition-colors">Register</Link>
+      <p className={v2 ? 'm-0 text-center text-text-tertiary' : 'text-center text-sm text-text-secondary'}>
+        {v2 ? 'New here? ' : "Don't have an account? "}
+        <AuthLink to={registerPath}>{v2 ? 'Create an account' : 'Register'}</AuthLink>
       </p>
-    </form>
+    </div>
   );
 }

@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import { Eye, EyeOff } from 'lucide-react';
+import { useAuthV2 } from './v2/AuthLook';
+import { V2_INPUT } from './v2/AuthParts';
 
 // Mirrors the server's isValidPassword so a password it would refuse never leaves the form.
 export function passwordProblem(value: string): string | undefined {
@@ -33,8 +35,10 @@ const DEFAULT_INPUT_CLASS =
 
 export function NewPasswordFields({
   id, label, password, confirm, onPasswordChange, onConfirmChange,
-  disabled = false, placeholder, testId, inputClassName = DEFAULT_INPUT_CLASS,
+  disabled = false, placeholder, testId, inputClassName,
 }: NewPasswordFieldsProps) {
+  const v2 = useAuthV2();
+  const fieldClass = inputClassName ?? (v2 ? `${V2_INPUT} pr-10` : DEFAULT_INPUT_CLASS);
   const [visible, setVisible] = useState(false);
   const confirmId = `${id}-confirm`;
   const ruleId = `${id}-rule`;
@@ -51,7 +55,7 @@ export function NewPasswordFields({
           <input id={id} type={type} autoComplete="new-password" value={password}
             onChange={(e) => onPasswordChange(e.target.value)} disabled={disabled} placeholder={placeholder}
             aria-invalid={problem !== undefined} aria-describedby={ruleId}
-            className={inputClassName} data-testid={testId} required />
+            className={fieldClass} data-testid={testId} required />
           <button type="button" onClick={() => setVisible((v) => !v)} aria-label="Show passwords" aria-pressed={visible}
             className="absolute inset-y-0 right-0 flex items-center px-3 text-text-tertiary hover:text-text-primary">
             {visible ? <EyeOff className="w-4 h-4" aria-hidden="true" /> : <Eye className="w-4 h-4" aria-hidden="true" />}
@@ -68,7 +72,7 @@ export function NewPasswordFields({
         <input id={confirmId} type={type} autoComplete="new-password" value={confirm}
           onChange={(e) => onConfirmChange(e.target.value)} disabled={disabled}
           aria-invalid={mismatch} aria-describedby={mismatch ? mismatchId : undefined}
-          className={inputClassName} data-testid={testId && `${testId}-confirm`} required />
+          className={fieldClass} data-testid={testId && `${testId}-confirm`} required />
         <p id={mismatchId} aria-live="polite" className="text-xs mt-1 text-red-400">
           {mismatch ? "Passwords don't match" : ''}
         </p>

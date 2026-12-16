@@ -1,10 +1,12 @@
 import { lazy, Suspense, useRef } from 'react';
+import { AuthLayout } from '../AuthLayout';
 import { PlatformLayout } from '../PlatformLayout';
 import { ProjectLayout } from '../ProjectLayout';
 import { LayoutLoading } from './LayoutLoading';
 import { useIsAdminHost, useStudioV2 } from '../../../hooks/useDeploymentMode';
 
 const StudioShell = lazy(() => import('./StudioShell').then((m) => ({ default: m.StudioShell })));
+const AuthLayoutV2 = lazy(() => import('./AuthLayoutV2').then((m) => ({ default: m.AuthLayoutV2 })));
 const AdminShell = lazy(() => import('./AdminShell').then((m) => ({ default: m.AdminShell })));
 const ProjectShell = lazy(() => import('./ProjectShell').then((m) => ({ default: m.ProjectShell })));
 
@@ -31,4 +33,11 @@ export function ProjectLayoutSwitch() {
   const { enabled, loading } = useLayoutFlag();
   if (loading) return <LayoutLoading />;
   return enabled ? <Suspense fallback={<LayoutLoading />}><ProjectShell /></Suspense> : <ProjectLayout />;
+}
+
+// The sign-in and sign-up card: the canvas's with studio_v2, the first one without. Nothing shows until the flag is known.
+export function AuthLayoutSwitch() {
+  const { enabled, loading } = useLayoutFlag();
+  if (loading) return <LayoutLoading />;
+  return enabled ? <Suspense fallback={<LayoutLoading />}><AuthLayoutV2 /></Suspense> : <AuthLayout />;
 }

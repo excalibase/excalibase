@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import { Loader2 } from 'lucide-react';
 import { api } from '../api/client';
+import { AuthAlert, AuthHeading, AuthLink } from '../components/auth/v2/AuthParts';
 import { ResendVerification } from '../components/auth/ResendVerification';
 
 type VerifyState = { kind: 'checking' } | { kind: 'verified' } | { kind: 'failed'; message: string };
@@ -34,17 +35,16 @@ export function VerifyEmailPage() {
   }
   if (state.kind === 'verified') {
     return (
-      <div data-testid="email-verified" className="space-y-4">
-        <h2 className="text-lg font-semibold text-text-primary">Email verified</h2>
-        <p className="text-sm text-text-secondary">Your account is ready.</p>
-        <Link to="/login" className="text-purple-400 hover:text-purple-300 transition-colors text-sm">Sign in</Link>
+      <div data-testid="email-verified" className="flex flex-col gap-4">
+        <AuthHeading title="Email verified" subtitle="Your account is ready." />
+        <AuthLink to="/login">Sign in</AuthLink>
       </div>
     );
   }
   return (
-    <div className="space-y-4">
-      <h2 className="text-lg font-semibold text-text-primary">Could not verify your email</h2>
-      <div className="px-4 py-3 rounded-lg bg-red-500/10 border border-red-500/30 text-red-400 text-sm">{state.message}</div>
+    <div className="flex flex-col gap-4">
+      <AuthHeading title="Could not verify your email" />
+      <AuthAlert>{state.message}</AuthAlert>
       <ResendVerification />
     </div>
   );
