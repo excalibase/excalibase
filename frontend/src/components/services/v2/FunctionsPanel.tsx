@@ -46,7 +46,7 @@ export function FunctionsPanel({ projectId, tab, onTab, onClose }: FunctionsPane
     >
       {active === 'logs' && <FunctionLogsTab projectId={projectId} functions={functions} />}
       {active === 'secrets' && <FunctionSecretsTab projectId={projectId} />}
-      {active === 'functions' && <FunctionsTab projectId={projectId} functions={functions} />}
+      {active === 'functions' && <FunctionsTab projectId={projectId} functions={functions} onTab={onTab} />}
     </PanelFrame>
   );
 }

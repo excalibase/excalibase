@@ -106,7 +106,7 @@ function describeVar(v: EnvVar): string {
 }
 
 // The Service is named after the app, so the project's apps use these (EXC-524, EXC-525).
-function internalAddresses(app: App): string {
+export function internalAddresses(app: App): string {
   const tcp = (app.internalPorts ?? []).map((p) => `${app.name}:${p.port}`);
   return (app.internal ? tcp : [`http://${app.name}`, ...tcp]).join(', ');
 }

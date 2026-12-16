@@ -63,6 +63,7 @@ async function mockWorld(page: Page, world: World) {
     }
     return route.fulfill(json(world.buckets));
   });
+  await at('**/api/projects/p1/storage/buckets/avatars/objects*', () => ({ objects: [] }));
   await at('**/api/projects/p1/functions', () => []);
   await page.route('**/api/projects/p1/sdk-keys/', (route) => {
     if (route.request().method() === 'POST') {

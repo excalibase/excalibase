@@ -304,7 +304,7 @@ const json = (body: unknown) => ({ status: 200, contentType: 'application/json',
  * Opens an app's own page: the v1 page, or with studio_v2 forced on the app panel's tab on the services view.
  * The services view lists the project's apps first, so a forced run answers that list with this app.
  */
-export async function openApp(page: Page, projectId: string, appId: string, tab = 'overview') {
+export async function openApp(page: Page, projectId: string, appId: string, tab = 'deploys') {
   if (!FORCED_V2) return page.goto(`/project/${projectId}/containers/${appId}`);
   await page.route(`**/api/projects/${projectId}/apps/`, (route) => route.fulfill(json([
     { id: appId, projectId, name: appId, image: 'ghcr.io/acme/web:main', env: [], port: 8080, replicas: 1, tier: 'STANDARD', status: 'ACTIVE', version: 1 },
@@ -314,7 +314,7 @@ export async function openApp(page: Page, projectId: string, appId: string, tab 
 }
 
 /** Opens a site's own page: the v1 page, or with studio_v2 forced on the site panel's tab on the services view. */
-export async function openSite(page: Page, projectId: string, siteId: string, tab = 'overview', { ownList = false } = {}) {
+export async function openSite(page: Page, projectId: string, siteId: string, tab = 'deploys', { ownList = false } = {}) {
   if (!FORCED_V2) return page.goto(`/project/${projectId}/sites/${siteId}`);
   // A spec that serves the sites list itself (and changes it) keeps its own answer.
   if (!ownList) {

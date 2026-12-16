@@ -26,3 +26,13 @@ export function Fact({ label, children }: { readonly label: string; readonly chi
 export function Notice({ children, testId }: { readonly children: React.ReactNode; readonly testId?: string }) {
   return <p data-testid={testId} className="rounded-lg border border-border-primary bg-bg-secondary px-4 py-3 text-sm text-text-secondary">{children}</p>;
 }
+
+// The tables of the Deploys, Variables and Access views: one look, the Design system's.
+export const tableWrap = 'overflow-x-auto rounded-[10px] border border-border-primary';
+export const tableClass = 'w-full min-w-[560px] border-collapse text-[13px]';
+export const headRow = 'bg-surface-card text-left text-text-tertiary';
+export const th = 'px-3 py-2 font-medium';
+export const td = 'border-t border-border-primary px-3 py-2.5 align-top';
+export const toneText: Record<'success' | 'error' | 'warning' | 'neutral' | 'progress', string> = {
+  success: 'text-ok-text', error: 'text-bad-text', warning: 'text-warn-text', neutral: 'text-text-secondary', progress: 'text-purple-400',
+};

@@ -30,17 +30,17 @@ describe('tabsFor', () => {
   test('a database has seven tabs, in the owner-approved order', () => {
     expect(tabsFor('database').map((t) => t.key)).toEqual(['overview', 'connect', 'data', 'backups', 'metrics', 'logs', 'settings']);
   });
-  test('an app has six tabs', () => {
-    expect(tabsFor('app').map((t) => t.key)).toEqual(['overview', 'deploys', 'variables', 'metrics', 'logs', 'settings']);
+  test('an app has five tabs', () => {
+    expect(tabsFor('app').map((t) => t.key)).toEqual(['deploys', 'variables', 'metrics', 'logs', 'settings']);
   });
-  test('a site has four tabs', () => {
-    expect(tabsFor('site').map((t) => t.key)).toEqual(['overview', 'deploys', 'variables', 'settings']);
+  test('a site has two tabs', () => {
+    expect(tabsFor('site').map((t) => t.key)).toEqual(['deploys', 'settings']);
   });
   test('functions have three tabs', () => {
     expect(tabsFor('functions').map((t) => t.key)).toEqual(['functions', 'logs', 'secrets']);
   });
-  test('storage shows its own view with no tabs', () => {
-    expect(tabsFor('storage')).toEqual([]);
+  test('a bucket has three tabs', () => {
+    expect(tabsFor('storage').map((t) => t.key)).toEqual(['objects', 'access', 'settings']);
   });
 });
 
@@ -55,16 +55,16 @@ describe('parsePanelState', () => {
   });
 
   test('a missing tab opens the first tab', () => {
-    expect(parsePanelState(params('service=site:web'))).toEqual({ service: { kind: 'site', id: 'web' }, tab: 'overview' });
+    expect(parsePanelState(params('service=site:web'))).toEqual({ service: { kind: 'site', id: 'web' }, tab: 'deploys' });
   });
 
   test('a tab the service does not have opens the first tab', () => {
-    expect(parsePanelState(params('service=site:web&tab=metrics')).tab).toBe('overview');
+    expect(parsePanelState(params('service=site:web&tab=metrics')).tab).toBe('deploys');
     expect(parsePanelState(params('service=database&tab=deploys')).tab).toBe('overview');
   });
 
-  test('a service without tabs carries none', () => {
-    expect(parsePanelState(params('service=storage:avatars&tab=data')).tab).toBe('');
+  test('a tab the bucket does not have opens Objects', () => {
+    expect(parsePanelState(params('service=storage:avatars&tab=data')).tab).toBe('objects');
     expect(parsePanelState(params('service=functions&tab=data')).tab).toBe('functions');
     expect(parsePanelState(params('service=functions&tab=secrets')).tab).toBe('secrets');
   });
@@ -98,5 +98,21 @@ describe('panelSearch', () => {
     const original = params('service=database');
     panelSearch(original, null);
     expect(original.get('service')).toBe('database');
+  });
+});
+
+describe('old tab names', () => {
+  test('a site link to Variables lands on Settings, where its environment is, and Overview on Deploys & access, where publishing is', () => {
+    expect(parsePanelState(params('service=site:web&tab=variables')).tab).toBe('settings');
+    expect(parsePanelState(params('service=site:web&tab=overview')).tab).toBe('deploys');
+  });
+
+  test('an app link to Overview lands on Deploys; its other tabs are unchanged', () => {
+    expect(parsePanelState(params('service=app:api&tab=overview')).tab).toBe('deploys');
+    expect(parsePanelState(params('service=app:api&tab=variables')).tab).toBe('variables');
+  });
+
+  test('a database keeps its own Overview (control)', () => {
+    expect(parsePanelState(params('service=database&tab=overview')).tab).toBe('overview');
   });
 });

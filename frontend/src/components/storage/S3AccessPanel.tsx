@@ -37,7 +37,7 @@ function clientSettings(created: CreatedS3Key): string {
   ].join('\n');
 }
 
-function NewKeyNotice({ created, onDone }: { readonly created: CreatedS3Key; readonly onDone: () => void }) {
+export function NewKeyNotice({ created, onDone }: { readonly created: CreatedS3Key; readonly onDone: () => void }) {
   const [copied, setCopied] = useState(false);
   const settings = clientSettings(created);
   const copy = async () => {
@@ -66,12 +66,14 @@ function NewKeyNotice({ created, onDone }: { readonly created: CreatedS3Key; rea
 
 interface CreateFormProps {
   readonly projectId: string;
+  // A key made from one bucket's panel reaches that bucket only.
+  readonly lockedBucket?: string;
   readonly buckets: ReadonlyArray<{ name: string }>;
   readonly onCreated: (created: CreatedS3Key) => void;
   readonly onError: (message: string | null) => void;
 }
 
-function CreateKeyForm({ projectId, buckets, onCreated, onError }: CreateFormProps) {
+export function CreateKeyForm({ projectId, buckets, lockedBucket, onCreated, onError }: CreateFormProps) {
   const createKey = useCreateS3Key(projectId);
   const [name, setName] = useState('');
   const [scoped, setScoped] = useState(false);
@@ -81,6 +83,11 @@ function CreateKeyForm({ projectId, buckets, onCreated, onError }: CreateFormPro
 
   const toggleBucket = (bucket: string) =>
     setChosen((current) => (current.includes(bucket) ? current.filter((b) => b !== bucket) : [...current, bucket]));
+
+  const reach = (): string[] => {
+    if (lockedBucket) return [lockedBucket];
+    return scoped ? chosen : [];
+  };
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -92,7 +99,7 @@ function CreateKeyForm({ projectId, buckets, onCreated, onError }: CreateFormPro
     try {
       const body = {
         name: name.trim(),
-        buckets: scoped ? chosen : [],
+        buckets: reach(),
         permissions,
         ...(days ? { expiresInDays: Number(days) } : {}),
       };
@@ -130,6 +137,7 @@ function CreateKeyForm({ projectId, buckets, onCreated, onError }: CreateFormPro
       {permissions.write && (
         <p className="text-xs text-amber-300">Write also overwrites existing objects: buckets keep no earlier versions.</p>
       )}
+      {lockedBucket ? <p className="text-xs text-text-tertiary">This key reaches the bucket {lockedBucket} only.</p> : (
       <fieldset className="text-sm text-text-primary space-y-1">
         <legend className="text-text-secondary mb-1">Buckets</legend>
         <label className="flex items-center gap-1">
@@ -149,6 +157,7 @@ function CreateKeyForm({ projectId, buckets, onCreated, onError }: CreateFormPro
           </div>
         )}
       </fieldset>
+      )}
       <Button type="submit" disabled={createKey.isPending} className="flex items-center gap-2">
         {createKey.isPending && <Loader2 className="w-4 h-4 animate-spin" />}
         Create key
