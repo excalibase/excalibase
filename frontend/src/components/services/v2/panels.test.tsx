@@ -284,15 +284,15 @@ describe('site panel', () => {
     expect(await screen.findByRole('tabpanel')).toBeInTheDocument();
   });
 
-  test('a static site says it has no variables', async () => {
-    renderPanel({ kind: 'site', id: 'web' }, 'variables');
+  test('a static site says it has no variables, in Settings', async () => {
+    renderPanel({ kind: 'site', id: 'web' }, 'settings');
     expect(await screen.findByText(/no variables/i)).toBeInTheDocument();
   });
 
   test('a viewer cannot deploy or delete', async () => {
     orgRole = 'viewer';
     renderPanel({ kind: 'site', id: 'web' }, 'settings');
-    expect(await screen.findByText('Custom domains')).toBeInTheDocument();
+    expect(await screen.findByTestId('site-readonly')).toBeInTheDocument();
     expect(screen.queryByTestId('site-delete')).not.toBeInTheDocument();
   });
 

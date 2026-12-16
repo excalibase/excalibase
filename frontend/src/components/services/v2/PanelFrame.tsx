@@ -16,6 +16,8 @@ interface PanelFrameProps {
   readonly tab?: string;
   readonly onTab?: (key: string) => void;
   readonly idPrefix: string;
+  // A one-time secret is on screen: Escape and the close button wait until the user is done with it.
+  readonly held?: boolean;
   readonly children: React.ReactNode;
 }
 
@@ -27,10 +29,12 @@ const isHighOnScreen = (element: HTMLElement): boolean => {
 
 // The side panel's header (name, status, close) and its tabs. A service with
 // no tabs shows its one view under the header.
-export function PanelFrame({ title, subtitle, status, onClose, tabsLabel = title, tabs = [], tab = '', onTab, idPrefix, children }: PanelFrameProps) {
+export function PanelFrame({ title, subtitle, status, onClose, tabsLabel = title, tabs = [], tab = '', onTab, idPrefix, held = false, children }: PanelFrameProps) {
   const panel = useRef<HTMLElement>(null);
   const close = useRef(onClose);
   close.current = onClose;
+  const holding = useRef(held);
+  holding.current = held;
   // Opening a panel moves focus into it, and brings it into view only when it
   // sits low on the screen, as when it is stacked under the cards on a phone.
   // A panel beside the cards is already in view, and scrolling to it would
@@ -42,7 +46,7 @@ export function PanelFrame({ title, subtitle, status, onClose, tabsLabel = title
     element.focus({ preventScroll: true });
     if (!isHighOnScreen(element)) element.scrollIntoView?.({ block: 'start' });
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !event.defaultPrevented) close.current();
+      if (event.key === 'Escape' && !event.defaultPrevented && !holding.current) close.current();
     };
     element.addEventListener('keydown', onKeyDown);
     return () => element.removeEventListener('keydown', onKeyDown);
@@ -56,7 +60,7 @@ export function PanelFrame({ title, subtitle, status, onClose, tabsLabel = title
         </div>
         <div className="flex items-center gap-2">
           {status && <ToneBadge {...status} testId="panel-status" />}
-          <button type="button" aria-label="Close panel" onClick={onClose} className="rounded-lg p-1.5 text-text-tertiary hover:bg-surface-hover hover:text-text-primary">
+          <button type="button" aria-label="Close panel" onClick={onClose} disabled={held} title={held ? 'Copy the secret and press Done first: it is shown once' : undefined} className="rounded-lg p-1.5 text-text-tertiary hover:bg-surface-hover hover:text-text-primary">
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>

@@ -172,10 +172,18 @@ function CreateToken({
 
 // Deploy tokens (EXC-620): CI credentials that can only deploy this site.
 // Made and revoked by a Developer or above; revoking stops the next request.
-export function SiteDeployTokens({ projectId, siteId }: SiteRef) {
+interface TokensProps extends SiteRef {
+  // Given by a panel that must keep the one-time token across tabs; otherwise the list holds it itself.
+  readonly issued?: IssuedDeployToken | null;
+  readonly onIssuedChange?: (issued: IssuedDeployToken | null) => void;
+}
+
+export function SiteDeployTokens({ projectId, siteId, issued: heldIssued, onIssuedChange }: TokensProps) {
   const { data: tokens, error } = useDeployTokens(projectId, siteId);
   const revoke = useRevokeDeployToken(projectId, siteId);
-  const [issued, setIssued] = useState<IssuedDeployToken | null>(null);
+  const [ownIssued, setOwnIssued] = useState<IssuedDeployToken | null>(null);
+  const issued = onIssuedChange ? (heldIssued ?? null) : ownIssued;
+  const setIssued = onIssuedChange ?? setOwnIssued;
   const [revoking, setRevoking] = useState<DeployToken | null>(null);
 
   return (

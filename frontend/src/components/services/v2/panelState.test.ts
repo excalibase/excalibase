@@ -33,8 +33,8 @@ describe('tabsFor', () => {
   test('an app has five tabs', () => {
     expect(tabsFor('app').map((t) => t.key)).toEqual(['deploys', 'variables', 'metrics', 'logs', 'settings']);
   });
-  test('a site has four tabs', () => {
-    expect(tabsFor('site').map((t) => t.key)).toEqual(['overview', 'deploys', 'variables', 'settings']);
+  test('a site has two tabs', () => {
+    expect(tabsFor('site').map((t) => t.key)).toEqual(['deploys', 'settings']);
   });
   test('functions have three tabs', () => {
     expect(tabsFor('functions').map((t) => t.key)).toEqual(['functions', 'logs', 'secrets']);
@@ -55,11 +55,11 @@ describe('parsePanelState', () => {
   });
 
   test('a missing tab opens the first tab', () => {
-    expect(parsePanelState(params('service=site:web'))).toEqual({ service: { kind: 'site', id: 'web' }, tab: 'overview' });
+    expect(parsePanelState(params('service=site:web'))).toEqual({ service: { kind: 'site', id: 'web' }, tab: 'deploys' });
   });
 
   test('a tab the service does not have opens the first tab', () => {
-    expect(parsePanelState(params('service=site:web&tab=metrics')).tab).toBe('overview');
+    expect(parsePanelState(params('service=site:web&tab=metrics')).tab).toBe('deploys');
     expect(parsePanelState(params('service=database&tab=deploys')).tab).toBe('overview');
   });
 
