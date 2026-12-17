@@ -20,7 +20,7 @@ import (
 // RUNTIME_SECRET_FILE and a read-only secret volume. An older server that does not send either breaks
 // every runtime on the new image, so the image and the server that makes the pods move together.
 func (c AppConfig) CheckDenoRuntimeImage() error {
-	runsPods := c.ProvisionerMode != "docker" && c.DenoRuntimeSecret != ""
+	runsPods := c.ProvisionerMode != provisionerModeDocker && c.DenoRuntimeSecret != ""
 	if c.DenoRuntimeImage == "" && !runsPods {
 		return nil
 	}
@@ -37,14 +37,14 @@ func (c AppConfig) CheckDenoRuntimeImage() error {
 // naming where its per-project runtimes reach provisioning: ctx.storage would
 // fail in every project, and no address is guessed in its place.
 func (c AppConfig) CheckDenoProvisioningURL() error {
-	if c.ProvisionerMode == "docker" || c.DenoRuntimeSecret == "" {
+	if c.ProvisionerMode == provisionerModeDocker || c.DenoRuntimeSecret == "" {
 		return nil
 	}
 	if c.DenoProvisioningURL == "" {
 		return errors.New("DENO_PROVISIONING_URL must be set: project function runtimes call provisioning at this address")
 	}
 	parsed, err := url.Parse(c.DenoProvisioningURL)
-	if err != nil || (parsed.Scheme != "https" && parsed.Scheme != "http") || parsed.Host == "" {
+	if err != nil || (parsed.Scheme != schemeHTTPS && parsed.Scheme != "http") || parsed.Host == "" {
 		return fmt.Errorf("DENO_PROVISIONING_URL %q is not an http(s) address", c.DenoProvisioningURL)
 	}
 	if parsed.RawQuery != "" || parsed.Fragment != "" || (parsed.Path != "" && parsed.Path != "/") {
@@ -52,3 +52,5 @@ func (c AppConfig) CheckDenoProvisioningURL() error {
 	}
 	return nil
 }
+
+const schemeHTTPS = "https"
