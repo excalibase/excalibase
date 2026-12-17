@@ -46,6 +46,8 @@ type Client struct {
 	// mysql says the MOCO operator is installed and its clusters count (EXC-631).
 	mysql      bool
 	sshBastion bool
+	// nodeFailureSeconds is how long tenant pods tolerate a node that is not ready or unreachable; 0 is the cluster default.
+	nodeFailureSeconds int
 	// diskExec runs df in a running app; nil is ExecInPod (tests replace it).
 	diskExec func(ctx context.Context, namespace, pod, container string, cmd []string) (string, error)
 	// streamExec streams a command's output out of a pod; nil is StreamExecInPod (tests replace it).
@@ -411,6 +413,7 @@ func (c *Client) ListPVCs(ctx context.Context, namespace string) ([]string, erro
 
 // ApplyCRD creates or updates an unstructured CRD resource.
 func (c *Client) ApplyCRD(ctx context.Context, gvr schema.GroupVersionResource, namespace string, obj *unstructured.Unstructured) error {
+	obj = c.withClusterTolerations(gvr, obj)
 	if gvr == CNPGClusterGVR && c.storage != nil {
 		return c.applyClusterWithinBudget(ctx, namespace, obj)
 	}
@@ -423,6 +426,7 @@ func (c *Client) ApplyCRD(ctx context.Context, gvr schema.GroupVersionResource, 
 // UpdateCRD replaces an existing unstructured CRD resource, keeping the
 // optimistic-concurrency check on the object's resourceVersion.
 func (c *Client) UpdateCRD(ctx context.Context, gvr schema.GroupVersionResource, namespace string, obj *unstructured.Unstructured) error {
+	obj = c.withClusterTolerations(gvr, obj)
 	_, err := c.dynamicClient.Resource(gvr).Namespace(namespace).Update(ctx, obj, metav1.UpdateOptions{})
 	return err
 }

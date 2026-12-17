@@ -15,5 +15,6 @@ func configureK8sClient(client *k8s.Client, cfg config.AppConfig) *k8s.Client {
 		ServiceAccount: cfg.ProvisioningServiceAccount,
 		Namespace:      cfg.PodNamespace,
 	}).WithMySQL(cfg.MySQLInstalled()).
-		WithSSHBastion(cfg.Features().Enabled(context.Background(), features.SSHBastion))
+		WithSSHBastion(cfg.Features().Enabled(context.Background(), features.SSHBastion)).
+		WithNodeFailureToleration(cfg.NodeFailureTolerationSeconds)
 }
