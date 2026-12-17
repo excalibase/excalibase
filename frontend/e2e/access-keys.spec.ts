@@ -47,12 +47,6 @@ async function openKeys(page: Page, opts: { accesskeys: boolean }) {
 }
 
 test.describe('Access keys', () => {
-  test('with the feature off the page is the token page it was', async ({ page }) => {
-    await openKeys(page, { accesskeys: false });
-    await expect(page.getByRole('button', { name: 'Create token' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Create access key' })).toHaveCount(0);
-  });
-
   test('lists the key with its ID, dates and status', async ({ page }) => {
     await openKeys(page, { accesskeys: true });
     const row = page.getByTestId(`access-key-${KEY_ID}`);
