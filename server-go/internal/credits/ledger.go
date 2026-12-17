@@ -79,6 +79,8 @@ type Adjustment struct {
 	IdempotencyKey string
 	ExpiresAt      *time.Time
 	Audit          AuditRecord
+	// Details is kept on the ledger entry; nil keeps none.
+	Details map[string]any
 }
 
 // Statement is one UTC month of an org's ledger.
@@ -118,4 +120,16 @@ type Ledger interface {
 	CreditWaitlist(ctx context.Context, limit int) ([]string, error)
 	CreditTrialState(ctx context.Context, userID string) (TrialState, error)
 	CreditOrgExists(ctx context.Context, orgID string) (bool, error)
+
+	// BulkAudience is the orgs a filter matches, ordered by org id and read after afterOrgID; Count is the
+	// total over the rows read. campaign names the grants an exclusion looks at.
+	BulkAudience(ctx context.Context, filter BulkFilter, campaign, afterOrgID string, limit int) (BulkAudience, error)
+	// BulkStartCampaign records the campaign and its one audit row, once. When the campaign exists it
+	// answers the stored one and created is false.
+	BulkStartCampaign(ctx context.Context, campaign BulkCampaign, audit AuditRecord, now time.Time) (stored BulkCampaign, created bool, err error)
+	// BulkGrantOrg gives one org its share, once per campaign, in the ledger's own transaction.
+	BulkGrantOrg(ctx context.Context, grant BulkGrant, termsVersion string, now time.Time) (BulkOutcome, error)
+	BulkCampaigns(ctx context.Context) ([]BulkCampaignTotals, error)
+	// ApplyPendingBulkGrants lands every pending grant of the person's orgs once they hold the terms.
+	ApplyPendingBulkGrants(ctx context.Context, userID, termsVersion string, now time.Time) (int, error)
 }
