@@ -423,29 +423,6 @@ func (c *Client) ApplyCRD(ctx context.Context, gvr schema.GroupVersionResource, 
 	return c.applyCRD(ctx, gvr, namespace, obj)
 }
 
-// UpdateCRD replaces an existing unstructured CRD resource, keeping the
-// optimistic-concurrency check on the object's resourceVersion.
-func (c *Client) UpdateCRD(ctx context.Context, gvr schema.GroupVersionResource, namespace string, obj *unstructured.Unstructured) error {
-	obj = c.withClusterTolerations(gvr, obj)
-	_, err := c.dynamicClient.Resource(gvr).Namespace(namespace).Update(ctx, obj, metav1.UpdateOptions{})
-	return err
-}
-
-// GetCRD fetches an unstructured CRD resource.
-func (c *Client) GetCRD(ctx context.Context, gvr schema.GroupVersionResource, namespace, name string) (*unstructured.Unstructured, error) {
-	return c.dynamicClient.Resource(gvr).Namespace(namespace).Get(ctx, name, metav1.GetOptions{})
-}
-
-// DeleteCRD deletes a CRD resource. An already-absent resource is a success
-// so a retried teardown is idempotent.
-func (c *Client) DeleteCRD(ctx context.Context, gvr schema.GroupVersionResource, namespace, name string) error {
-	err := c.dynamicClient.Resource(gvr).Namespace(namespace).Delete(ctx, name, metav1.DeleteOptions{})
-	if apierrors.IsNotFound(err) {
-		return nil
-	}
-	return err
-}
-
 // CRDExists reports whether the named resource is still present.
 func (c *Client) CRDExists(ctx context.Context, gvr schema.GroupVersionResource, namespace, name string) (bool, error) {
 	_, err := c.dynamicClient.Resource(gvr).Namespace(namespace).Get(ctx, name, metav1.GetOptions{})

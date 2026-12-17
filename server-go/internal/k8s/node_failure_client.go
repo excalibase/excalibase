@@ -23,12 +23,12 @@ func (c *Client) withClusterTolerations(gvr schema.GroupVersionResource, obj *un
 		return obj
 	}
 	updated := obj.DeepCopy()
-	affinity, _, _ := unstructured.NestedMap(updated.Object, "spec", "affinity")
+	affinity, _, _ := unstructured.NestedMap(updated.Object, "spec", affinityField)
 	if affinity == nil {
 		affinity = map[string]any{}
 	}
 	var kept []any
-	existing, _ := affinity["tolerations"].([]any)
+	existing, _ := affinity[tolerationsField].([]any)
 	for _, item := range existing {
 		if entry, ok := item.(map[string]any); ok && (entry["key"] == corev1.TaintNodeNotReady || entry["key"] == corev1.TaintNodeUnreachable) {
 			continue
@@ -41,10 +41,15 @@ func (c *Client) withClusterTolerations(gvr schema.GroupVersionResource, obj *un
 			"tolerationSeconds": *toleration.TolerationSeconds,
 		})
 	}
-	affinity["tolerations"] = kept
-	_ = unstructured.SetNestedMap(updated.Object, affinity, "spec", "affinity")
+	affinity[tolerationsField] = kept
+	_ = unstructured.SetNestedMap(updated.Object, affinity, "spec", affinityField)
 	return updated
 }
 
 // NodeFailureTolerationSeconds is the setting WithNodeFailureToleration made.
 func (c *Client) NodeFailureTolerationSeconds() int { return c.nodeFailureSeconds }
+
+const (
+	affinityField    = "affinity"
+	tolerationsField = "tolerations"
+)
