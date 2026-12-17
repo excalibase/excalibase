@@ -136,6 +136,28 @@ func (s *Store) RecordBackfill(ctx context.Context, run trust.BackfillRun) error
 	return nil
 }
 
+var _ trust.EmptyPlatformMarkers = (*Store)(nil)
+
+// RecordBackfillIfNoAccounts writes the marker only while the platform holds no
+// account, in one statement, and says whether it did: a fresh install has
+// nothing to grandfather. With any account the table is left untouched.
+func (s *Store) RecordBackfillIfNoAccounts(ctx context.Context, run trust.BackfillRun) (bool, error) {
+	if run.FinishedAt.IsZero() || run.Cutoff.IsZero() {
+		return false, fmt.Errorf("%w: a backfill marker needs both times", trust.ErrInvalidRecord)
+	}
+	result, err := s.db.ExecContext(ctx,
+		`INSERT INTO trust_backfill_runs (finished_at, cutoff) SELECT $1, $2 WHERE NOT EXISTS (SELECT 1 FROM users)`,
+		run.FinishedAt, run.Cutoff)
+	if err != nil {
+		return false, fmt.Errorf("record trust backfill on a fresh platform: %w", err)
+	}
+	inserted, err := result.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("record trust backfill on a fresh platform: %w", err)
+	}
+	return inserted > 0, nil
+}
+
 // backfillActor is the audit actor of the grandfather backfill.
 const backfillActor = "backfill"
 

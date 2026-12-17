@@ -78,3 +78,71 @@ func TestACutoffInAnotherZoneButTheSameInstantIsTheSame(t *testing.T) {
 		t.Errorf("same instant refused: %v", err)
 	}
 }
+
+// emptyAwareMarkers is a store that can also say whether it holds any account.
+type emptyAwareMarkers struct {
+	fakeMarkers
+	accounts int
+	recorded []BackfillRun
+	failWith error
+}
+
+func (e *emptyAwareMarkers) RecordBackfillIfNoAccounts(_ context.Context, run BackfillRun) (bool, error) {
+	if e.failWith != nil {
+		return false, e.failWith
+	}
+	if e.accounts > 0 {
+		return false, nil
+	}
+	e.recorded = append(e.recorded, run)
+	e.run = &run
+	return true, nil
+}
+
+// A fresh install has nothing to grandfather, so boot records the marker itself.
+func TestFlagOnOnAFreshPlatformRecordsTheMarkerAndStarts(t *testing.T) {
+	store := &emptyAwareMarkers{}
+	if err := RequireBackfill(context.Background(), on(), store, testCutoff); err != nil {
+		t.Fatalf("a fresh platform refused to start: %v", err)
+	}
+	if len(store.recorded) != 1 || !store.recorded[0].Cutoff.Equal(testCutoff) || store.recorded[0].FinishedAt.IsZero() {
+		t.Errorf("marker recorded %+v, want one with the configured cutoff and a finish time", store.recorded)
+	}
+}
+
+// Control: the same store with accounts in it still refuses, and records nothing.
+func TestFlagOnOnAPlatformWithAccountsStillRefuses(t *testing.T) {
+	store := &emptyAwareMarkers{accounts: 3}
+	err := RequireBackfill(context.Background(), on(), store, testCutoff)
+	if !errors.Is(err, ErrBackfillMissing) {
+		t.Fatalf("got %v, want ErrBackfillMissing", err)
+	}
+	if len(store.recorded) != 0 {
+		t.Errorf("a marker was recorded over existing accounts: %+v", store.recorded)
+	}
+}
+
+func TestFlagOffNeverRecordsAMarker(t *testing.T) {
+	store := &emptyAwareMarkers{}
+	if err := RequireBackfill(context.Background(), off(), store, testCutoff); err != nil || len(store.recorded) != 0 {
+		t.Errorf("flag off: %v, recorded %+v", err, store.recorded)
+	}
+}
+
+// An existing marker is left alone; the empty-store path is not tried.
+func TestAnExistingMarkerIsNotRewritten(t *testing.T) {
+	store := &emptyAwareMarkers{}
+	store.run = &BackfillRun{FinishedAt: time.Now(), Cutoff: testCutoff}
+	if err := RequireBackfill(context.Background(), on(), store, testCutoff); err != nil || len(store.recorded) != 0 {
+		t.Errorf("existing marker: %v, recorded %+v", err, store.recorded)
+	}
+}
+
+// Could not tell whether the store is empty: fail closed.
+func TestAFailedEmptyCheckRefusesToStart(t *testing.T) {
+	cause := errors.New("db down")
+	store := &emptyAwareMarkers{failWith: cause}
+	if err := RequireBackfill(context.Background(), on(), store, testCutoff); !errors.Is(err, cause) {
+		t.Errorf("got %v, want the cause", err)
+	}
+}
