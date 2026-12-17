@@ -8,7 +8,7 @@ import { loginAs } from './helpers';
 const ADMIN = { id: 'boss', username: 'boss', email: 'boss@test.com', role: 'platform_admin' };
 const json = (body: unknown, status = 200) => ({ status, contentType: 'application/json', body: JSON.stringify(body) });
 const ADMIN_HOST_API = ['/api/admin/', '/api/auth/', '/api/config', '/api/capacity', '/api/vault/status', '/healthz'];
-const ADMIN_TABS = ['Needs attention', 'Users', 'Organizations', 'Projects', 'Capacity', 'Tiers', 'Sign-in providers', 'Audit log', 'Sign-ups', 'Abuse', 'Traffic', 'Storage', 'Credit', 'Network', 'Notice', 'Signing key'];
+const ADMIN_TABS = ['Needs attention', 'Users', 'Organizations', 'Projects', 'Capacity', 'Tiers', 'Sign-in providers', 'Audit log', 'Credits', 'Sign-ups', 'Abuse', 'Traffic', 'Storage', 'Credit usage', 'Network', 'Notice', 'Signing key'];
 
 const EMPTY_LIST = { items: [], total: 0 };
 const TIER = { tier: 'FREE', version: 1, maxProjects: 1, instances: 1, storageSize: '1Gi', maxStorageSize: '2Gi', memory: '256Mi', cpu: '250m', backupEnabled: false };
