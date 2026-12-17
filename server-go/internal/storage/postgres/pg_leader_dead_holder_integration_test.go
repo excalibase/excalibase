@@ -11,7 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/imagepull"
 	"github.com/excalibase/provisioning-poc/internal/testutil"
+	"github.com/excalibase/provisioning-poc/internal/testutil/containerstart"
 	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/modules/postgres"
@@ -36,11 +38,16 @@ func TestLeaderLock_DeadHolderFreesWithinTheBound(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = net.Remove(ctx) })
 	pwd := testutil.FixturePassword("pg-dead-holder")
-	pg, err := postgres.Run(ctx, testimages.Postgres16Alpine,
-		postgres.WithDatabase("platform_test"), postgres.WithUsername("platform"), postgres.WithPassword(pwd),
-		network.WithNetwork([]string{"pg"}, net),
-		testcontainers.WithWaitStrategy(wait.ForLog("database system is ready to accept connections").WithOccurrence(2).WithStartupTimeout(60*time.Second)),
-	)
+	if err := imagepull.EnsureLocal(ctx, testimages.Postgres16Alpine); err != nil {
+		t.Fatal(err)
+	}
+	pg, err := containerstart.Start(ctx, func() (*postgres.PostgresContainer, error) {
+		return postgres.Run(ctx, testimages.Postgres16Alpine,
+			postgres.WithDatabase("platform_test"), postgres.WithUsername("platform"), postgres.WithPassword(pwd),
+			network.WithNetwork([]string{"pg"}, net),
+			testcontainers.WithWaitStrategy(wait.ForLog("database system is ready to accept connections").WithOccurrence(2).WithStartupTimeout(60*time.Second)),
+		)
+	}, containerstart.Terminate)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,20 +61,18 @@ func TestLeaderLock_DeadHolderFreesWithinTheBound(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = store.Close() })
 
-	holder, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
-		Started: true,
-		ContainerRequest: testcontainers.ContainerRequest{
-			Image:      testimages.Postgres16Alpine,
-			Entrypoint: []string{"/leaderholder"},
-			Files:      []testcontainers.ContainerFile{{HostFilePath: buildLeaderHolder(t), ContainerFilePath: "/leaderholder", FileMode: 0o755}},
-			Env: map[string]string{
-				"HOLD_KEY":        fmt.Sprint(key),
-				"PLATFORM_DB_URL": fmt.Sprintf("postgres://platform:%s@pg:5432/platform_test?sslmode=disable", pwd),
+	holder, err := containerstart.Start(ctx, func() (testcontainers.Container, error) {
+		return testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
+			Started: true,
+			ContainerRequest: testcontainers.ContainerRequest{
+				Image:      testimages.Postgres16Alpine,
+				Entrypoint: []string{"/leaderholder", fmt.Sprint(key), fmt.Sprintf("postgres://platform:%s@pg:5432/platform_test?sslmode=disable", pwd)},
+				Files:      []testcontainers.ContainerFile{{HostFilePath: buildLeaderHolder(t), ContainerFilePath: "/leaderholder", FileMode: 0o755}},
+				Networks:   []string{net.Name},
+				WaitingFor: wait.ForLog("holding").WithStartupTimeout(60 * time.Second),
 			},
-			Networks:   []string{net.Name},
-			WaitingFor: wait.ForLog("holding").WithStartupTimeout(60 * time.Second),
-		},
-	})
+		})
+	}, containerstart.Terminate)
 	if err != nil {
 		t.Fatal(err)
 	}

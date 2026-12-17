@@ -34,3 +34,6 @@ func withSessionKeepalives(dsn string) string {
 	}
 	return strings.TrimSpace(dsn) + " options='" + keepaliveOptions + "'"
 }
+
+// platformDriver is the database/sql driver every platform pool opens.
+const platformDriver = "postgres"

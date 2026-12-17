@@ -14,12 +14,16 @@ import (
 )
 
 func main() {
-	key, err := strconv.ParseInt(os.Getenv("HOLD_KEY"), 10, 64)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "HOLD_KEY:", err)
+	if len(os.Args) != 3 {
+		fmt.Fprintln(os.Stderr, "usage: leaderholder <key> <platform-db-url>")
 		os.Exit(2)
 	}
-	store, err := postgres.Open(os.Getenv("PLATFORM_DB_URL"), 5, false)
+	key, err := strconv.ParseInt(os.Args[1], 10, 64)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "key:", err)
+		os.Exit(2)
+	}
+	store, err := postgres.Open(os.Args[2], 5, false)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "open:", err)
 		os.Exit(2)
