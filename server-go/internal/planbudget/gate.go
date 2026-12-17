@@ -383,15 +383,16 @@ func ReservedAppNow(doc []byte, deploying bool) (Size, error) {
 // runningStatus is the app status of a converged rollout (apphost.StatusRunning).
 const runningStatus = string(domain.StatusActive)
 
-// CreditUsedUp says whether a FREE org holds a credit account with nothing left
-// in it. An org with no account has no credit to run out, and a paid plan is not
-// metered against one, so neither is ever at zero.
+// CreditUsedUp says whether an org on a metered plan (FREE or STANDARD) holds a
+// credit account with nothing left in it (EXC-866 C.5: at $0 every such org's
+// ceiling drops to its plan's allowance). An org with no account has no credit to
+// run out, and a plan the meter does not charge (ENTERPRISE) is never at zero.
 func CreditUsedUp(ctx context.Context, q Querier, orgID string) (bool, error) {
 	var usedUp bool
 	err := q.QueryRowContext(ctx, `
 		SELECT EXISTS (
 			SELECT 1 FROM credit_accounts a JOIN orgs o ON o.id = a.org_id
-			WHERE a.org_id = $1 AND a.balance_micros <= 0 AND upper(o.tier) = $2)`, orgID, string(domain.Free)).Scan(&usedUp)
+			WHERE a.org_id = $1 AND a.balance_micros <= 0 AND upper(o.tier) IN ($2, $3))`, orgID, string(domain.Free), string(domain.Standard)).Scan(&usedUp)
 	if err != nil {
 		return false, fmt.Errorf("read whether the credit is used up: %w", err)
 	}
