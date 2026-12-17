@@ -201,7 +201,7 @@ func baseRouteCases() []routeCase {
 			expect: []string{"GET " + projectsA + "/info/", "GET " + projectsA + "/cors/", "GET " + schemaA + "/tables?schema=public", "GET " + projectsA + "/sdk-keys/"},
 			check: func(t *testing.T, _ []recordedCall, out map[string]any) {
 				endpoints, _ := out["endpoints"].(map[string]any)
-				if endpoints["graphql"] != "https://api.example.test/proj-a/graphql" || endpoints["rest"] != "https://api.example.test/proj-a/api/v1" {
+				if endpoints["graphql"] != "https://api.example.test/proj-a/graphql" || endpoints["rest"] != "https://api.example.test/proj-a/api/v1" || endpoints["auth"] != "https://api.example.test/auth/acme/proj-a" {
 					t.Errorf("endpoints = %v", endpoints)
 				}
 				keys, _ := out["publishableKeys"].([]any)
@@ -217,7 +217,7 @@ func baseRouteCases() []routeCase {
 				}
 				fetch, _ := setup["fetchExample"].(string)
 				for _, want := range []string{
-					"https://api.example.test/auth/proj-a/proj-a/token", `grant_type: "api_key"`,
+					"https://api.example.test/auth/acme/proj-a/token", `grant_type: "api_key"`,
 					"https://api.example.test/proj-a/api/v1/", "Authorization", "X-Excalibase-Publishable-Key",
 				} {
 					if !strings.Contains(fetch, want) {
@@ -246,7 +246,7 @@ func baseRouteCases() []routeCase {
 				}
 				guides, _ := json.Marshal(map[string]any{"auth": out["endUserAuth"], "perm": out["permissions"], "rt": out["realtime"], "studio": out["notInMcp"]})
 				for _, want := range []string{
-					"https://api.example.test/auth/proj-a/proj-a/register", `\"grant_type\":\"password\"`, "refresh_token", "/logout", "userId",
+					"https://api.example.test/auth/acme/proj-a/register", `\"grant_type\":\"password\"`, "refresh_token", "/logout", "userId",
 					"X-Excalibase-User-Id", "insert always needs a check", "graphql-transport-ws", "connection_init", "set_realtime",
 					"without an Authorization header", "/account/tokens", "/project/proj-a/api-keys",
 					"site_url_required", "Authentication → Settings",

@@ -98,13 +98,14 @@ func getProjectInfo(ctx context.Context, c *call, in projectArg) (any, error) {
 	var info struct {
 		ProjectID          string   `json:"projectId"`
 		ProjectName        string   `json:"projectName"`
+		OrgSlug            string   `json:"orgSlug"`
 		CorsAllowedOrigins []string `json:"corsAllowedOrigins"`
 	}
 	if err := c.get(ctx, projectsAPI+projectID+"/info/", nil, &info); err != nil {
 		return nil, err
 	}
-	// The org segment is a label auth ignores; the SDK and Studio use the project id, so every snippet agrees.
-	urls := endpoints(c.settings.PublicBaseURL, "", projectID)
+	// Auth answers 404 unless the org segment is the project's own org slug, as the auth tools already use.
+	urls := endpoints(c.settings.PublicBaseURL, info.OrgSlug, projectID)
 	if c.settings.FunctionsUnavailable {
 		delete(urls, endpointFunctions)
 	}
