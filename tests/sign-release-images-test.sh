@@ -13,6 +13,11 @@ cat > "$work/cosign" <<'S'
 #!/usr/bin/env bash
 echo "cosign $*" >> "$CALLS"
 [ "${COSIGN_FAIL:-}" = "$1" ] && exit 1
+# A registry that has not caught up: the first VERIFY_FAILS verify calls answer "no signatures found".
+if [ "$1" = verify ] && [ -n "${VERIFY_FAILS:-}" ]; then
+  seen=$(cat "$VERIFY_COUNT" 2>/dev/null || echo 0); echo $((seen + 1)) > "$VERIFY_COUNT"
+  [ "$seen" -lt "$VERIFY_FAILS" ] && { echo "Error: no signatures found" >&2; exit 10; }
+fi
 exit 0
 S
 cat > "$work/trivy" <<'S'
@@ -124,6 +129,21 @@ CALLS="$work/calls"; : > "$CALLS"; printf 'excalibase/provisioning %s 1.9.1\n' "
 DRY_RUN=1 COSIGN="$work/cosign" TRIVY="$work/trivy" INSPECT="$work/inspect" GITHUB_REPOSITORY=x/y GITHUB_WORKFLOW_REF=x/y/.github/workflows/release.yml@refs/heads/main RUNNER_TEMP="$work" bash "$script" "$work/plan" >"$work/out" 2>&1
 check "a dry run signs nothing" "$(grep -c '^cosign' "$CALLS")" 0
 check "a dry run says what it would sign" "$(grep -c "would sign excalibase/provisioning@$D1" "$work/out")" 1
+
+# A registry that is slow to show a signature just pushed (Docker Hub, many images in one release) must not
+# fail the release: verification is tried again, and the image signed again, before it gives up.
+export VERIFY_COUNT="$work/verify-count"; export SIGN_RETRY_SLEEP=0
+rm -f "$VERIFY_COUNT"; VERIFY_FAILS=2 run "excalibase/provisioning $D1 1.9.1\n"
+check "a signature that shows up late passes" "$status" 0
+check "and the image is still verified" "$(grep -c '^cosign verify ' "$CALLS")" 3
+rm -f "$VERIFY_COUNT"; VERIFY_FAILS=4 run "excalibase/provisioning $D1 1.9.1\n"
+check "a signature that shows up only after a re-sign passes" "$status" 0
+check "it was signed again" "$(grep -c '^cosign sign ' "$CALLS")" 2
+rm -f "$VERIFY_COUNT"; VERIFY_FAILS=1000 run "excalibase/provisioning $D1 1.9.1\n"
+check "a signature that never shows up still fails the release" "$status" 1
+check "after a bounded number of tries" "$(grep -c '^cosign sign ' "$CALLS")" 3
+check "and the failure is named" "$(grep -c 'no signature found after' "$work/out")" 1
+unset VERIFY_FAILS
 
 [ "$fail" -eq 0 ] && echo "sign-release-images tests passed"
 exit "$fail"
