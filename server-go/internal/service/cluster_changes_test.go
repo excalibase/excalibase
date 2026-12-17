@@ -648,3 +648,29 @@ func TestApplyOrgTierIsRefusedWhenNoNodeHasAPodSlotForANewInstance(t *testing.T)
 		t.Fatalf("err = %v, want ErrPlanDoesNotFit", err)
 	}
 }
+
+// BUG-30: "2 of the 3 instances would find a node" gave nothing to act on, and was
+// read as a storage problem. The check counts CPU, memory, pod slots and taints,
+// never disk, so the refusal must say which node fails on which of those.
+func TestPlanRefusalNamesEachNodeAndWhyItHasNoRoom(t *testing.T) {
+	svc, _, mock := setupClusterChangeTest(t)
+	seedCluster(t, mock, config.TierConfig{Instances: 1, StorageSize: "2Gi", Memory: "256Mi", CPU: "0.25"}, nil)
+	capacity := fullNodes()
+	capacity.Nodes[1].RequestedCPUMilli = 0
+	capacity.Nodes[1].RequestedMemBytes = 0
+	capacity.Nodes[1].Tainted = true
+	capacity.Nodes[2].AllocatablePods, capacity.Nodes[2].Pods = 110, 110
+	mock.Capacity = capacity
+	err := svc.ApplyOrgTier(context.Background(), testOpsDB, domain.Free)
+	if !errors.Is(err, ErrPlanDoesNotFit) {
+		t.Fatalf("err = %v, want ErrPlanDoesNotFit", err)
+	}
+	for _, want := range []string{"n1: not enough CPU", "n2: tainted", "n3: no free pod slot"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("refusal %q lacks %q", err.Error(), want)
+		}
+	}
+	if !strings.Contains(err.Error(), "not disk") {
+		t.Errorf("refusal does not say the check ignores disk: %q", err.Error())
+	}
+}

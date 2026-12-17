@@ -414,22 +414,43 @@ func (s *ProvisioningService) requireRoomOnNodes(ctx context.Context, hosts map[
 		return fmt.Errorf("%w: %v", ErrNodePlacementUnknown, err)
 	}
 	roomy := 0
+	var refused []string
 	for _, node := range capacity.Nodes {
 		needCPU, needMemory := wantCPU, wantMemory
 		if hosts[node.Name] {
 			needCPU, needMemory = max(0, wantCPU-hasCPU), max(0, wantMemory-hasMemory)
 		}
-		fits := needCPU == 0 && needMemory == 0 && hosts[node.Name]
 		// A node already running an instance needs no new slot; any other needs one.
-		slot := hosts[node.Name] || node.HasPodSlots(1)
-		if !node.Tainted && slot && (fits || node.Fits(needCPU, needMemory, s.capacityHeadroomPercent)) {
-			roomy++
+		if why := noRoomBecause(node, hosts[node.Name], needCPU, needMemory, s.capacityHeadroomPercent); why != "" {
+			refused = append(refused, node.Name+": "+why)
+			continue
 		}
+		roomy++
 	}
 	if roomy < plan.Instances {
-		return fmt.Errorf("%w: %d of the %d instances would find a node", ErrPlanDoesNotFit, roomy, plan.Instances)
+		return fmt.Errorf("%w: %d of the %d instances would find a node (%s; the check reads CPU, memory, pod slots and taints, not disk)",
+			ErrPlanDoesNotFit, roomy, plan.Instances, strings.Join(refused, "; "))
 	}
 	return nil
+}
+
+// noRoomBecause says why a node cannot take an instance needing this much, or "" when it can.
+// A node already running one of the cluster's instances (host) needs no new pod slot.
+func noRoomBecause(node k8s.NodeCapacity, host bool, needCPU, needMemory int64, headroomPercent int) string {
+	switch {
+	case node.Tainted:
+		return "tainted, instances cannot be placed on it"
+	case !host && !node.HasPodSlots(1):
+		return "no free pod slot"
+	case host && needCPU == 0 && needMemory == 0:
+		return ""
+	case node.Fits(needCPU, needMemory, headroomPercent):
+		return ""
+	case !node.Fits(needCPU, 0, headroomPercent):
+		return fmt.Sprintf("not enough CPU (needs %dm)", needCPU)
+	default:
+		return fmt.Sprintf("not enough memory (needs %d MiB)", needMemory>>20)
+	}
 }
 
 // instanceNodes names the nodes the cluster's instances run on now.
