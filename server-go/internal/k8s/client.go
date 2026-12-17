@@ -93,13 +93,13 @@ func NewClientWith(opts ClientOptions) (*Client, error) {
 		return nil, fmt.Errorf("load k8s config: %w", err)
 	}
 
-	gate := &accessGate{}
-	config.Wrap(gate.wrap)
-	// client-go's default of 5 requests a second is too tight for the platform's
-	// own concurrent work; the boot backfill gets a copy with more.
-	config.QPS, config.Burst = apiQPS, apiBurst
+	// The backfill opens the gate, so its client is copied before the gate wraps it.
 	backfillConfig := rest.CopyConfig(config)
 	backfillConfig.QPS, backfillConfig.Burst = backfillQPS, backfillBurst
+	gate := &accessGate{}
+	config.Wrap(gate.wrap)
+	// client-go's default of 5 requests a second is too tight; the backfill has more.
+	config.QPS, config.Burst = apiQPS, apiBurst
 
 	clientset, err := kubernetes.NewForConfig(config)
 	if err != nil {

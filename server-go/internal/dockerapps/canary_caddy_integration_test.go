@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -122,6 +123,12 @@ func (l *caddyCanaryLab) startEdge() {
 	l.base = "http://" + strings.Split(l.docker("port", name, "18090/tcp"), "\n")[0]
 }
 
+// isEdgeDrop says the edge closed or reset the connection instead of answering: what its reloads do to a request
+// that was being sent as they happened.
+func isEdgeDrop(err error) bool {
+	return errors.Is(err, io.EOF) || errors.Is(err, syscall.ECONNRESET)
+}
+
 // get answers the Server header's version, or why the request failed.
 func (l *caddyCanaryLab) get(client *http.Client) (string, error) {
 	request, err := http.NewRequestWithContext(context.Background(), http.MethodGet, l.base+"/", nil)
@@ -130,7 +137,7 @@ func (l *caddyCanaryLab) get(client *http.Client) (string, error) {
 	}
 	request.Host = caddyCanaryHost
 	response, err := client.Do(request)
-	if errors.Is(err, io.EOF) && l.dropped.Add(1) <= caddyReloadDrops {
+	if isEdgeDrop(err) && l.dropped.Add(1) <= caddyReloadDrops {
 		l.t.Logf("the edge closed a connection unanswered; asked again")
 		response, err = client.Do(request)
 	}
