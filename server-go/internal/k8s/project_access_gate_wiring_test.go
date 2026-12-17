@@ -47,6 +47,10 @@ func (a *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			items = append(items, map[string]any{"metadata": map[string]any{"name": ns}})
 		}
 		writeJSON(w, map[string]any{"kind": "NamespaceList", "apiVersion": "v1", "items": items})
+	case r.Method == http.MethodGet && strings.HasPrefix(path, "/api/v1/namespaces/") && strings.Count(path, "/") == 4:
+		writeJSON(w, map[string]any{"kind": "Namespace", "apiVersion": "v1", "metadata": map[string]any{"name": strings.TrimPrefix(path, "/api/v1/namespaces/")}})
+	case r.Method == http.MethodGet && (strings.Contains(path, "/rolebindings/") || strings.Contains(path, "/networkpolicies/")):
+		writeJSONStatus(w, http.StatusNotFound, map[string]any{"kind": "Status", "apiVersion": "v1", "status": "Failure", "reason": "NotFound", "code": 404})
 	case strings.HasSuffix(path, "/rolebindings") && r.Method == http.MethodPost:
 		a.bind(w, r, strings.Split(path, "/")[5])
 	case strings.HasSuffix(path, "/selfsubjectaccessreviews"):
@@ -72,16 +76,17 @@ func (a *fakeAPI) bind(w http.ResponseWriter, r *http.Request, namespace string)
 		}
 	}
 	if fails {
-		w.WriteHeader(http.StatusForbidden)
-		writeJSON(w, map[string]any{"kind": "Status", "apiVersion": "v1", "status": "Failure", "reason": "Forbidden", "code": 403})
+		writeJSONStatus(w, http.StatusForbidden, map[string]any{"kind": "Status", "apiVersion": "v1", "status": "Failure", "reason": "Forbidden", "code": 403})
 		return
 	}
-	w.WriteHeader(http.StatusCreated)
-	writeJSON(w, map[string]any{"kind": "RoleBinding", "apiVersion": "rbac.authorization.k8s.io/v1", "metadata": map[string]any{"name": ProjectRoleBindingName, "namespace": namespace}})
+	writeJSONStatus(w, http.StatusCreated, map[string]any{"kind": "RoleBinding", "apiVersion": "rbac.authorization.k8s.io/v1", "metadata": map[string]any{"name": ProjectRoleBindingName, "namespace": namespace}})
 }
 
-func writeJSON(w http.ResponseWriter, body any) {
+func writeJSON(w http.ResponseWriter, body any) { writeJSONStatus(w, http.StatusOK, body) }
+
+func writeJSONStatus(w http.ResponseWriter, status int, body any) {
 	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(body)
 }
 
@@ -196,4 +201,57 @@ func TestNewClientWith_GivesOnlyTheBackfillTheLargerAPIAllowance(t *testing.T) {
 	if client.backfillClientset == nil {
 		t.Error("no clientset for the backfill")
 	}
+}
+
+// The backfill's own reads into a pending namespace (with the SSH bastion on it
+// reads the namespace-isolation policy after binding) must not wait on the gate
+// the backfill itself opens: that waited for its own context to expire (5 min)
+// after every provisioning restart.
+func TestBackfillGate_DoesNotHoldTheBackfillsOwnReads(t *testing.T) {
+	client := clientOver(t, newFakeAPI("org-a", "org-b"), testAccess).WithSSHBastion(true)
+	client.ArmProjectAccessGate()
+	type result struct {
+		report BackfillReport
+		err    error
+	}
+	done := make(chan result, 1)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	go func() {
+		report, err := client.BackfillProjectAccess(ctx)
+		done <- result{report, err}
+	}()
+	select {
+	case got := <-done:
+		if got.err != nil || got.report.Bound != 2 {
+			t.Fatalf("backfill bound %d, err %v; want 2 bound", got.report.Bound, got.err)
+		}
+		if got.report.Duration > 3*time.Second {
+			t.Errorf("backfill took %v, it waited on its own gate", got.report.Duration)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("backfill still running after 5s: its own reads are held by the gate")
+	}
+}
+
+// Control: the shared client (every other caller) is still held for a namespace
+// that is pending, even though the backfill's client is not.
+func TestBackfillGate_StillHoldsTheSharedClientsNetworkPolicyReads(t *testing.T) {
+	api := newFakeAPI("org-slow")
+	api.bindHeld["org-slow"] = make(chan struct{})
+	client := clientOver(t, api, testAccess).WithSSHBastion(true)
+	client.ArmProjectAccessGate()
+	done := make(chan struct{})
+	bctx, bcancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer bcancel()
+	go func() { _, _ = client.BackfillProjectAccess(bctx); close(done) }()
+	<-api.started["org-slow"]
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	_, err := client.clientset.NetworkingV1().NetworkPolicies("org-slow").Get(ctx, namespaceIsolationPolicy, metav1.GetOptions{})
+	if err == nil || ctx.Err() == nil {
+		t.Errorf("a request into a pending namespace went out (err %v)", err)
+	}
+	close(api.bindHeld["org-slow"])
+	<-done
 }
