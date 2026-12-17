@@ -36,3 +36,11 @@ func TestTrustBackfillIsACommand(t *testing.T) {
 		t.Error("the help does not list trust-backfill")
 	}
 }
+
+// The image holds excalibase-provisioning; naming another binary sends an operator to a command that does not exist.
+func TestHelpNamesTheBinaryInTheImage(t *testing.T) {
+	help := helpText()
+	if !strings.Contains(help, "Usage: excalibase-provisioning [command]") || strings.Contains(help, "excalibase-server") {
+		t.Errorf("help names the wrong binary:\n%s", help)
+	}
+}

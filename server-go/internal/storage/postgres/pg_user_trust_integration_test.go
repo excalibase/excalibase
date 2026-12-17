@@ -247,3 +247,37 @@ func assertGrandfatherOutcome(t *testing.T, store *Store) {
 		t.Errorf("audit trail %v", audit)
 	}
 }
+
+// A fresh platform database has no accounts, so boot may record the marker.
+func TestRecordBackfillIfNoAccounts_EmptyPlatform(t *testing.T) {
+	store := testStore(t)
+	ctx := context.Background()
+	cutoff := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	if _, err := store.RecordBackfillIfNoAccounts(ctx, trust.BackfillRun{}); err == nil {
+		t.Error("a marker with no times was recorded")
+	}
+	recorded, err := store.RecordBackfillIfNoAccounts(ctx, trust.BackfillRun{FinishedAt: time.Now(), Cutoff: cutoff})
+	if err != nil || !recorded {
+		t.Fatalf("empty platform: recorded=%v err=%v, want recorded", recorded, err)
+	}
+	if got, err := store.LatestBackfill(ctx); err != nil || got == nil || !got.Cutoff.Equal(cutoff) {
+		t.Errorf("marker after: %+v %v", got, err)
+	}
+}
+
+// A platform with an account must not get a marker it did not earn.
+func TestRecordBackfillIfNoAccounts_PlatformWithAccounts(t *testing.T) {
+	store := testStore(t)
+	ctx := context.Background()
+	if err := store.CreateUser(ctx, userNamed("fresh-guard", "freshguard")); err != nil {
+		t.Fatal(err)
+	}
+	cutoff := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	recorded, err := store.RecordBackfillIfNoAccounts(ctx, trust.BackfillRun{FinishedAt: time.Now(), Cutoff: cutoff})
+	if err != nil || recorded {
+		t.Fatalf("with an account: recorded=%v err=%v, want not recorded", recorded, err)
+	}
+	if got, err := store.LatestBackfill(ctx); err != nil || got != nil {
+		t.Fatalf("a marker exists although accounts do: %v %v", got, err)
+	}
+}

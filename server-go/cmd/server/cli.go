@@ -343,7 +343,7 @@ func printHelp() {
 }
 
 func helpText() string {
-	return `Usage: excalibase-server [command]
+	return `Usage: excalibase-provisioning [command]
 
 Commands:
   (none)              Start the HTTP server
