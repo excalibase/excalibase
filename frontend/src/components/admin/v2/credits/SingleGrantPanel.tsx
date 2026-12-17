@@ -13,6 +13,7 @@ export function SingleGrantPanel() {
   const [chosen, setChosen] = useState<{ id: string; slug: string } | null>(null);
   const [notice, setNotice] = useState('');
   const query = useConsoleOrgs({ q: search.trim(), limit: MATCHES });
+  const items = query.data?.items;
   return (
     <div className="space-y-3">
       <label className="block text-sm text-text-secondary">
@@ -20,12 +21,12 @@ export function SingleGrantPanel() {
         <input className="mt-1 w-full rounded-lg bg-bg-secondary border border-border-primary p-2 text-text-primary" placeholder="name, slug or owner email"
           value={search} onChange={(event) => { setSearch(event.target.value); setNotice(''); }} />
       </label>
-      {notice && <p role="status" className="text-sm text-ok-text">{notice}</p>}
+      {notice && <output className="block text-sm text-ok-text">{notice}</output>}
       {query.isError && <AdminReadFailed what="The organizations" error={query.error} onRetry={() => void query.refetch()} />}
-      {query.data && query.data.items.length === 0 && <p className="text-sm text-text-secondary">No organization matches.</p>}
-      {query.data && query.data.items.length > 0 && (
+      {items?.length === 0 && <p className="text-sm text-text-secondary">No organization matches.</p>}
+      {(items?.length ?? 0) > 0 && (
         <ul className="divide-y divide-border-primary rounded-xl border border-border-primary bg-surface-card">
-          {query.data.items.map((org) => (
+          {items?.map((org) => (
             <li key={org.id} className="flex items-center justify-between gap-3 p-3">
               <div className="min-w-0">
                 <div className="font-medium">{org.name} <span className="font-mono text-xs text-text-tertiary">{org.slug}</span></div>

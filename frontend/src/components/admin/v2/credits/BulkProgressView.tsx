@@ -20,12 +20,12 @@ export function BulkProgressView({ progress, running, onContinue }: BulkProgress
       ]}
       />
       {progress.done
-        ? <p role="status" className="text-sm text-ok-text">Done: every matching organization has been reached.</p>
+        ? <output className="block text-sm text-ok-text">Done: every matching organization has been reached.</output>
         : (
-          <p role="status" className="text-sm text-warn-text">
+          <output className="block text-sm text-warn-text">
             Stopped before the end of the list. Run it again with a fresh two-step code to carry on; nobody is granted twice.{' '}
             <button type="button" className="underline" disabled={running} onClick={onContinue}>Run again</button>
-          </p>
+          </output>
         )}
     </section>
   );
