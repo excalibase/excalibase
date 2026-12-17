@@ -457,6 +457,11 @@ type AppConfig struct {
 	// its memory limit. The root filesystem is read-only.
 	AppTmpPercent int
 
+	// NodeFailureTolerationSeconds is how long an app pod stays on a node that is not
+	// ready or unreachable before it is evicted (NODE_FAILURE_TOLERATION_SECONDS, default 30;
+	// 0 keeps the cluster's 300s). The platform chart sets the same value for its own pods.
+	NodeFailureTolerationSeconds int
+
 	// SnapshotSpoolPath is where a DocumentDB export stages each file (SNAPSHOT_SPOOL_PATH),
 	// under the storage volume by default. SnapshotSpoolMaxBytes caps what all exports hold
 	// there at once (SNAPSHOT_SPOOL_MAX_BYTES).
@@ -552,6 +557,7 @@ func (c AppConfig) Validate() error {
 	}
 	checks := []func() error{
 		c.validateAppTmpPercent,
+		c.validateNodeFailureTolerationSeconds,
 		c.validateSnapshotSpool,
 		c.validateTenantStorageClasses,
 		c.validateTenantStorage,
@@ -812,6 +818,7 @@ func load() AppConfig {
 		AppRuntimeClass:                envOr("APP_RUNTIME_CLASS", "gvisor"),
 		AppEgressExtraDenyCIDRs:        envEgressExtraDenyCIDRs("APP_EGRESS_EXTRA_DENY_CIDRS"),
 		AppTmpPercent:                  envTmpPercent("APP_TMP_PERCENT"),
+		NodeFailureTolerationSeconds:   envNodeFailureTolerationSeconds("NODE_FAILURE_TOLERATION_SECONDS"),
 		SnapshotSpoolPath:              snapshotSpoolPath(envOr("STORAGE_PATH", "../provisioning-data")),
 		SnapshotSpoolMaxBytes:          snapshotSpoolMaxBytes(),
 		BuildEgressExtraDenyCIDRs:      envEgressExtraDenyCIDRs("BUILD_EGRESS_EXTRA_DENY_CIDRS"),

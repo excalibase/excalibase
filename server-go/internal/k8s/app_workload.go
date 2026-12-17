@@ -156,6 +156,9 @@ type AppRenderOptions struct {
 	Limits config.PlanLimits
 	// ImageVolumes are the VOLUME paths the image declares, read from its registry at deploy time.
 	ImageVolumes []string
+	// NodeFailureTolerationSeconds is how long an app pod stays on a node that is not ready or
+	// unreachable before it is evicted and rescheduled. Zero leaves the cluster's default (300s).
+	NodeFailureTolerationSeconds int
 }
 
 // AppObjectName is the name the app's Deployment holds in the project namespace.
@@ -202,6 +205,7 @@ func RenderAppWorkload(namespace string, app *apphost.App, resolver Resolver, op
 		deployment.Spec.Template.Annotations[appEnvRevisionAnnotation] = opts.EnvRevision
 	}
 	deployment.Annotations = map[string]string{appDeployAnnotation: opts.DeployID}
+	deployment.Spec.Template.Spec.Tolerations = nodeFailureTolerations(opts.NodeFailureTolerationSeconds)
 	limitEgress(deployment, opts.Limits)
 	disk, err := buildAppDisk(namespace, app, opts.DiskStorageClass, DiskAccessMode(opts.DiskReadWriteOncePod))
 	if err != nil {
@@ -713,4 +717,22 @@ func referencesDatabase(app *apphost.App) bool {
 		}
 	}
 	return false
+}
+
+// nodeFailureTolerations lets a pod leave a node that is not ready or unreachable
+// after seconds. Kubernetes gives every pod without its own entry for these two
+// taints 300 seconds, so an app on a dead node stayed down that long. Zero
+// renders nothing, which leaves the cluster's default.
+func nodeFailureTolerations(seconds int) []corev1.Toleration {
+	if seconds <= 0 {
+		return nil
+	}
+	held := int64(seconds)
+	tolerations := make([]corev1.Toleration, 0, 2)
+	for _, key := range []string{corev1.TaintNodeNotReady, corev1.TaintNodeUnreachable} {
+		tolerations = append(tolerations, corev1.Toleration{
+			Key: key, Operator: corev1.TolerationOpExists, Effect: corev1.TaintEffectNoExecute, TolerationSeconds: &held,
+		})
+	}
+	return tolerations
 }

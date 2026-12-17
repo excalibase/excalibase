@@ -165,3 +165,12 @@ func TestMCPProbesGoThroughTheEdgeOnASingleHost(t *testing.T) {
 		t.Fatal("Kubernetes probes must not be routed to a single-host edge")
 	}
 }
+
+// The cluster's app pods leave a dead node after the configured seconds; the
+// single host's containers have no node to fail.
+func TestAppRenderOptions_CarriesTheNodeFailureToleration(t *testing.T) {
+	cfg := config.AppConfig{ProvisionerMode: "k8s", AppRuntimeClass: "gvisor", AppTmpPercent: 25, NodeFailureTolerationSeconds: 30}
+	if got := appRenderOptions(cfg).NodeFailureTolerationSeconds; got != 30 {
+		t.Errorf("render options carry %d seconds, want 30", got)
+	}
+}
