@@ -93,6 +93,8 @@ export interface AdminCreditChange {
   reason: string;
   expiresAt?: string;
   key: string;
+  // The admin's current authenticator code; the server refuses a missing, wrong or used one.
+  stepUpCode: string;
 }
 
 // An admin's grant (positive) or take-back (negative); the key makes a retried click one entry.

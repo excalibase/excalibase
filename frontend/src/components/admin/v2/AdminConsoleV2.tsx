@@ -13,6 +13,7 @@ import { TrafficAnalyticsTab } from '../analytics/TrafficAnalyticsTab';
 import { UsersAnalyticsTab } from '../analytics/UsersAnalyticsTab';
 import { AdminTabs, type AdminTab } from './AdminTabs';
 import { AuditLogTab } from './AuditLogTab';
+import { CreditsAdminTab } from './credits/CreditsAdminTab';
 import { NoticeTab } from './NoticeTab';
 import { OrgsAdminTable } from './OrgsAdminTable';
 import { ProjectsAdminTable } from './ProjectsAdminTable';
@@ -23,6 +24,8 @@ import { UsersAdminTable } from './UsersAdminTable';
 const NETWORK_TAB = 'network';
 // Rotating the token-signing key (EXC-17): the routes are platform-admin only, so only a platform admin sees it.
 const SIGNING_TAB = 'signing';
+// Granting credit, to one org or to many (EXC-1006): platform admins only, and only while credits are on.
+const CREDITS_TAB = 'credits';
 
 interface AdminConsoleV2Props {
   readonly canMutate: boolean;
@@ -62,7 +65,7 @@ export function adminTabs(canMutate: boolean, badges: AnalyticsBadges = {}, audi
       { id: ANALYTICS_TABS.abuse, label: 'Abuse', badge: countBadge(badges.stillActive, true) },
       { id: ANALYTICS_TABS.traffic, label: 'Traffic' },
       { id: ANALYTICS_TABS.storage, label: 'Storage' },
-      ...(credits ? [{ id: ANALYTICS_TABS.credits, label: 'Credit', badge: countBadge(badges.orgsAtZero, false) }] : []),
+      ...(credits ? [{ id: ANALYTICS_TABS.credits, label: 'Credit usage', badge: countBadge(badges.orgsAtZero, false) }] : []),
     ]
     : [];
   return [
@@ -72,6 +75,7 @@ export function adminTabs(canMutate: boolean, badges: AnalyticsBadges = {}, audi
     { id: TIERS_TAB, label: 'Tiers' },
     ...(canMutate ? [{ id: SIGN_IN_TAB, label: 'Sign-in providers' }] : []),
     ...(canMutate && auditLog ? [{ id: 'audit', label: 'Audit log' }] : []),
+    ...(canMutate && credits ? [{ id: CREDITS_TAB, label: 'Credits' }] : []),
     ...analyticsTabs,
     ...(canMutate ? [{ id: NETWORK_TAB, label: 'Network', startsGroup: true }] : []),
     ...(canMutate ? [{ id: 'notices', label: 'Notice' }, { id: SIGNING_TAB, label: 'Signing key' }] : []),
@@ -116,6 +120,7 @@ export function AdminConsoleV2({ canMutate, capacity, tiers, signIn }: AdminCons
           {active === 'users' && <UsersAdminTable />}
           {active === 'orgs' && <OrgsAdminTable canMutate={canMutate} />}
           {active === 'audit' && <AuditLogTab />}
+          {active === CREDITS_TAB && <CreditsAdminTab />}
           {active === 'notices' && <NoticeTab />}
           {active === SIGNING_TAB && <SigningKeyTab />}
           {active === ANALYTICS_TABS.users && <UsersAnalyticsTab />}

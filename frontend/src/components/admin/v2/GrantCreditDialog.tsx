@@ -3,6 +3,7 @@ import { useAdminCreditChange } from '../../../api/credits';
 import { dollars, microsFromDollars } from '../../../pages/usage/creditsFormat';
 import { serverErrorMessage } from '../../../utils/serverError';
 import { ReasonDialog } from '../ReasonDialog';
+import { isStepUpCode, StepUpField } from './credits/StepUpField';
 
 const MAX_ACTION_MICROS = 1_000_000_000;
 const FIELD = 'mt-1 w-full rounded-lg bg-bg-secondary border border-border-primary p-2 text-text-primary';
@@ -21,6 +22,7 @@ export function GrantCreditDialog({ orgId, orgSlug, onDone, onCancel }: GrantCre
   const [direction, setDirection] = useState<'add' | 'take'>('add');
   const [amount, setAmount] = useState('');
   const [expiry, setExpiry] = useState('');
+  const [code, setCode] = useState('');
   const micros = microsFromDollars(amount);
   const overCap = micros !== null && micros > MAX_ACTION_MICROS;
   const problem = amount !== '' && (micros === null ? 'Enter an amount like 25 or 12.50.' : overCap && `One action may move at most ${dollars(MAX_ACTION_MICROS)}.`);
@@ -29,7 +31,7 @@ export function GrantCreditDialog({ orgId, orgSlug, onDone, onCancel }: GrantCre
     if (micros === null || overCap) return;
     try {
       await change.mutateAsync({
-        orgId, key, reason, amountMicros: direction === 'add' ? micros : -micros,
+        orgId, key, reason, stepUpCode: code, amountMicros: direction === 'add' ? micros : -micros,
         expiresAt: direction === 'add' && expiry ? new Date(`${expiry}T00:00:00Z`).toISOString() : undefined,
       });
       onDone();
@@ -44,7 +46,7 @@ export function GrantCreditDialog({ orgId, orgSlug, onDone, onCancel }: GrantCre
       description="Adds credit to the organization or takes some back. Written to the audit log in the same step."
       confirmLabel={direction === 'add' ? 'Add credit' : 'Take back credit'}
       danger={direction === 'take'}
-      busy={change.isPending || micros === null || overCap}
+      busy={change.isPending || micros === null || overCap || !isStepUpCode(code)}
       error={change.error ? serverErrorMessage(change.error, 'The credit change failed') : undefined}
       onConfirm={confirm}
       onCancel={onCancel}
@@ -68,6 +70,7 @@ export function GrantCreditDialog({ orgId, orgSlug, onDone, onCancel }: GrantCre
             <input className={FIELD} type="date" value={expiry} onChange={(event) => setExpiry(event.target.value)} />
           </label>
         )}
+        <StepUpField value={code} onChange={setCode} />
       </div>
     </ReasonDialog>
   );

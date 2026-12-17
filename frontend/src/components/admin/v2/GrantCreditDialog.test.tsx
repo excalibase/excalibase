@@ -12,9 +12,10 @@ const setup = () => {
   render(<QueryClientProvider client={new QueryClient()}><GrantCreditDialog orgId="org-9" orgSlug="acme" onDone={onDone} onCancel={vi.fn()} /></QueryClientProvider>);
   return onDone;
 };
-const fill = async (amount: string, reason: string) => {
+const fill = async (amount: string, reason: string, code = '123456') => {
   await userEvent.type(screen.getByLabelText('Amount in dollars'), amount);
   await userEvent.type(screen.getByLabelText('Reason'), reason);
+  if (code) await userEvent.type(screen.getByLabelText('Two-step code'), code);
 };
 
 beforeEach(() => vi.clearAllMocks());
@@ -28,7 +29,7 @@ describe('Grant credit dialog', () => {
     await waitFor(() => expect(onDone).toHaveBeenCalled());
     const [url, body, config] = vi.mocked(api.post).mock.calls[0];
     expect(url).toBe('/admin/console/orgs/org-9/credits');
-    expect(body).toMatchObject({ amountMicros: 25_500_000, reason: 'goodwill after the outage' });
+    expect(body).toMatchObject({ amountMicros: 25_500_000, reason: 'goodwill after the outage', stepUpCode: '123456' });
     expect((config as { headers: Record<string, string> }).headers['Idempotency-Key']).toMatch(/^grant-/);
   });
 
@@ -52,6 +53,26 @@ describe('Grant credit dialog', () => {
     expect(screen.getByRole('alert')).toHaveTextContent(/at most \$1,000.00/);
     expect(screen.getByRole('button', { name: 'Add credit' })).toBeDisabled();
     expect(api.post).not.toHaveBeenCalled();
+  });
+
+  test('without a full two-step code nothing can be sent', async () => {
+    setup();
+    await fill('5', 'goodwill after the outage', '');
+    expect(screen.getByRole('button', { name: 'Add credit' })).toBeDisabled();
+    await userEvent.type(screen.getByLabelText('Two-step code'), '12345');
+    expect(screen.getByRole('button', { name: 'Add credit' })).toBeDisabled();
+    await userEvent.type(screen.getByLabelText('Two-step code'), '6');
+    expect(screen.getByRole('button', { name: 'Add credit' })).toBeEnabled();
+    expect(api.post).not.toHaveBeenCalled();
+  });
+
+  test('a refused code shows the server reason and keeps the dialog open', async () => {
+    vi.mocked(api.post).mockRejectedValue({ response: { status: 403, data: { error: 'a current two-step code is required' } } });
+    const onDone = setup();
+    await fill('5', 'goodwill after the outage');
+    await userEvent.click(screen.getByRole('button', { name: 'Add credit' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('a current two-step code is required');
+    expect(onDone).not.toHaveBeenCalled();
   });
 
   test('a short reason keeps the button off', async () => {

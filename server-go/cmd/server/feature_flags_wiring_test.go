@@ -34,6 +34,9 @@ var darkRoutes = map[features.Feature][]darkProbe{
 		{http.MethodGet, "/api/orgs/" + matrixOrgA + "/credits/statement"},
 		{http.MethodPost, "/api/credits/terms"},
 		{http.MethodPost, "/api/admin/console/orgs/" + matrixOrgA + "/credits"},
+		{http.MethodPost, "/api/admin/console/credits/bulk-grants/preview"},
+		{http.MethodPost, "/api/admin/console/credits/bulk-grants"},
+		{http.MethodGet, "/api/admin/console/credits/bulk-grants"},
 	},
 	features.PlanBudget: {
 		{http.MethodGet, "/api/orgs/" + matrixOrgA + "/plan-budget"},

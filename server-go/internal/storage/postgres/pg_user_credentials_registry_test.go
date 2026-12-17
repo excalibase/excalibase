@@ -25,6 +25,8 @@ var notUserCredentials = map[string]string{
 	"app_previews":              "names who made a preview; opens nothing",
 	"audit_log":                 "history",
 	"backfill_jobs":             "names who started a job; opens nothing",
+	"credit_bulk_campaigns":     "credit bookkeeping: names the admin who ran a campaign; opens nothing",
+	"credit_bulk_grants":        "credit bookkeeping: names the owner a grant waits for; opens nothing",
 	"credit_grant_claims":       "credit bookkeeping",
 	"credit_terms_acceptances":  "credit bookkeeping",
 	"credit_waitlist":           "credit bookkeeping",

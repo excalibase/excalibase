@@ -67,6 +67,10 @@ func startCreditsSweeper(cfg config.AppConfig, sqlStore storage.PlatformStore, s
 // the person routes use.
 func mountCredits(d *handlerDeps) func(http.Handler) http.Handler {
 	gate := features.Require(d.features, features.Credits)
+	if d.creditsHandler != nil && d.studioMFAHandler != nil {
+		// Every grant of credit asks the admin's current two-step code again.
+		d.creditsHandler.SetStepUp(d.studioMFAHandler)
+	}
 	if d.creditsHandler != nil && d.orgHandler != nil {
 		d.orgHandler.SetCredits(d.creditsHandler, gate)
 	}

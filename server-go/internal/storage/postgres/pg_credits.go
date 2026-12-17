@@ -283,7 +283,7 @@ func applyAdjustment(ctx context.Context, tx *sql.Tx, adjustment credits.Adjustm
 		kind = credits.KindAdjustAdmin
 	}
 	id, err := insertCreditEntry(ctx, tx, newEntry{orgID: adjustment.OrgID, kind: kind, amount: adjustment.Amount, key: key,
-		actor: adjustment.Actor, reason: adjustment.Reason, at: now})
+		actor: adjustment.Actor, reason: adjustment.Reason, details: adjustment.Details, at: now})
 	if err != nil {
 		return credits.Entry{}, err
 	}

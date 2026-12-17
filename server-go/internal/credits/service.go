@@ -35,6 +35,8 @@ type Service struct {
 	now    func() time.Time
 	zero   ZeroSource
 	grace  time.Duration
+
+	bulkBatch, bulkMaxPerCall int
 }
 
 func NewService(ledger Ledger, rules Rules, now func() time.Time) *Service {
@@ -153,6 +155,10 @@ func (s *Service) AcceptTerms(ctx context.Context, userID, version string) (Gran
 	if err := s.ledger.AcceptCreditTerms(ctx, userID, version, s.now()); err != nil {
 		return GrantResult{}, err
 	}
+	// Bulk grants that waited for this acceptance land now, once each; the sign-up grant is tried after.
+	if _, err := s.ledger.ApplyPendingBulkGrants(ctx, userID, version, s.now()); err != nil {
+		return GrantResult{}, err
+	}
 	return s.GrantTrial(ctx, userID)
 }
 
@@ -175,23 +181,11 @@ type AdminChange struct {
 // Adjust applies an admin change after the checks every one must pass. The
 // audit row is written by the ledger in the same transaction.
 func (s *Service) Adjust(ctx context.Context, change AdminChange) (Entry, error) {
-	reason := strings.TrimSpace(change.Reason)
-	if n := utf8.RuneCountInString(reason); n < MinReasonLength || n > MaxReasonLength {
-		return Entry{}, ErrReasonLength
-	}
-	if change.AmountMicros == 0 {
-		return Entry{}, ErrInvalidAmount
-	}
-	if abs(change.AmountMicros) > s.rules.AdminCap {
-		return Entry{}, ErrAboveCap
-	}
-	if change.IdempotencyKey == "" {
-		return Entry{}, ErrMissingKey
+	reason, err := s.CheckAdjust(change)
+	if err != nil {
+		return Entry{}, err
 	}
 	now := s.now()
-	if change.ExpiresAt != nil && !change.ExpiresAt.After(now) {
-		return Entry{}, ErrPastExpiry
-	}
 	exists, err := s.ledger.CreditOrgExists(ctx, change.OrgID)
 	if err != nil {
 		return Entry{}, err
@@ -207,6 +201,28 @@ func (s *Service) Adjust(ctx context.Context, change AdminChange) (Entry, error)
 			Details: fmt.Sprintf("amount_micros=%d reason=%q key=%s", int64(change.AmountMicros), reason, change.IdempotencyKey),
 		},
 	}, now)
+}
+
+// CheckAdjust is every check of a change that needs no store, so a caller can refuse a bad request
+// before it spends anything on it. It answers the trimmed reason.
+func (s *Service) CheckAdjust(change AdminChange) (string, error) {
+	reason := strings.TrimSpace(change.Reason)
+	if n := utf8.RuneCountInString(reason); n < MinReasonLength || n > MaxReasonLength {
+		return "", ErrReasonLength
+	}
+	if change.AmountMicros == 0 {
+		return "", ErrInvalidAmount
+	}
+	if abs(change.AmountMicros) > s.rules.AdminCap {
+		return "", ErrAboveCap
+	}
+	if change.IdempotencyKey == "" {
+		return "", ErrMissingKey
+	}
+	if change.ExpiresAt != nil && !change.ExpiresAt.After(s.now()) {
+		return "", ErrPastExpiry
+	}
+	return reason, nil
 }
 
 func abs(value Micros) Micros {

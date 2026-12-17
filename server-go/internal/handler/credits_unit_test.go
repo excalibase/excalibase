@@ -70,6 +70,10 @@ func (l *stubLedger) GrantCreditTrial(context.Context, string, credits.Rules, ti
 	return l.grant, nil
 }
 
+func (l *stubLedger) ApplyPendingBulkGrants(context.Context, string, string, time.Time) (int, error) {
+	return 0, nil
+}
+
 func (l *stubLedger) CreditOrgExists(_ context.Context, orgID string) (bool, error) {
 	return l.orgs[orgID], nil
 }
@@ -91,8 +95,15 @@ func (m unitMembers) GetOrgMember(_ context.Context, orgID, userID string) (*dom
 	return nil, errors.New("not a member")
 }
 
+// approveStepUp accepts any code: the tests of the grant's own rules are not about the second step.
+type approveStepUp struct{}
+
+func (approveStepUp) VerifyStepUp(*http.Request, *domain.User, string) error { return nil }
+
 func unitCredits(ledger *stubLedger) *CreditsHandler {
-	return NewCreditsHandler(credits.NewService(ledger, unitRules, nil), unitMembers{"o1", "u1"}, "https://example.test/terms")
+	h := NewCreditsHandler(credits.NewService(ledger, unitRules, nil), unitMembers{"o1", "u1"}, "https://example.test/terms")
+	h.SetStepUp(approveStepUp{})
+	return h
 }
 
 func passGate(next http.Handler) http.Handler { return next }

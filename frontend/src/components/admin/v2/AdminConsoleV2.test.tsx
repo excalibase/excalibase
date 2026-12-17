@@ -48,7 +48,7 @@ describe('which tabs an admin sees', () => {
   test('the credit tab follows the storage tab, for a platform admin with credits on', () => {
     const ids = (credits: boolean, canMutate = true) => adminTabs(canMutate, {}, false, credits).map((t) => t.id);
     expect(ids(true)).toEqual([
-      'attention', 'users', 'orgs', 'projects', 'capacity', 'tiers', 'signin', 'analytics-users', ANALYTICS_TABS.abuse, 'analytics-traffic', 'analytics-storage', 'analytics-credits', 'network', 'notices', 'signing',
+      'attention', 'users', 'orgs', 'projects', 'capacity', 'tiers', 'signin', 'credits', 'analytics-users', ANALYTICS_TABS.abuse, 'analytics-traffic', 'analytics-storage', 'analytics-credits', 'network', 'notices', 'signing',
     ]);
     expect(ids(false)).not.toContain('analytics-credits');
     expect(ids(true, false)).toEqual(['projects', 'capacity', 'tiers']);
@@ -176,7 +176,7 @@ describe('AdminConsoleV2', () => {
   test('with credits on the Credit tab opens, shows its numbers and wears the count of orgs at $0', async () => {
     renderConsole(true, '/admin?tab=analytics-credits', { credits: true });
     expect(await screen.findByText('Orgs at $0')).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: /Credit/ })).toHaveTextContent('17');
+    expect(screen.getByRole('tab', { name: /Credit usage/ })).toHaveTextContent('17');
     expect(screen.getByText('Orgs at $0').nextElementSibling).toHaveTextContent('17');
   });
 
@@ -186,6 +186,16 @@ describe('AdminConsoleV2', () => {
     await waitFor(() => expect(vi.mocked(api.get)).toHaveBeenCalledWith('/admin/analytics/users'));
     expect(screen.queryByRole('tab', { name: /Credit/ })).toBeNull();
     expect(vi.mocked(api.get).mock.calls.some(([url]) => String(url).includes('analytics/credits'))).toBe(false);
+  });
+
+  test('the Credits tab, where credit is granted, is for a platform admin with credits on', async () => {
+    const ids = (canMutate: boolean, credits: boolean) => adminTabs(canMutate, {}, false, credits).map((t) => t.id);
+    expect(ids(true, true)).toContain('credits');
+    expect(ids(true, false)).not.toContain('credits');
+    expect(ids(false, true)).not.toContain('credits');
+    renderConsole(true, '/admin?tab=credits', { credits: true });
+    expect(await screen.findByRole('button', { name: 'Grant to many' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Credits');
   });
 
   test('the Network tab is for a platform admin only', () => {

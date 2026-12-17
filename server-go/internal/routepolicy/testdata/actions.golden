@@ -11,6 +11,9 @@ GET	/api/admin/attention/suspensions	platform:ReadConsole	platform:manage_orgs
 GET	/api/admin/audit/	platform:ReadConsole	platform:manage_orgs
 GET	/api/admin/behaviour/reviews	platform:ReadConsole	platform:manage_orgs
 POST	/api/admin/behaviour/reviews/dismiss	platform:DismissBehaviourReview	platform:manage_orgs
+GET	/api/admin/console/credits/bulk-grants	platform:ReadConsole	platform:manage_orgs
+POST	/api/admin/console/credits/bulk-grants	platform:GrantCredits	platform:manage_orgs
+POST	/api/admin/console/credits/bulk-grants/preview	platform:ReadConsole	platform:manage_orgs
 GET	/api/admin/console/notices	platform:ReadConsole	platform:manage_orgs
 POST	/api/admin/console/notices	platform:ManageNotices	platform:manage_orgs
 POST	/api/admin/console/notices/{noticeId}/end	platform:ManageNotices	platform:manage_orgs

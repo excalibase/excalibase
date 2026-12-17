@@ -21,6 +21,7 @@ import (
 
 const (
 	creditsRequestLimit    = 4096
+	creditsErrorPrefix     = "credits: "
 	idempotencyKeyHeader   = "Idempotency-Key"
 	statementMonthLayout   = "2006-01"
 	errCreditsUnavailable  = "credits are unavailable"
@@ -42,6 +43,7 @@ type CreditsHandler struct {
 	service  *credits.Service
 	members  creditMembers
 	termsURL string
+	stepUp   StepUpVerifier
 }
 
 func NewCreditsHandler(service *credits.Service, members creditMembers, termsURL string) *CreditsHandler {
@@ -60,6 +62,7 @@ func (h *CreditsHandler) OrgRoutes(r chi.Router, gate func(http.Handler) http.Ha
 // ConsoleRoutes mounts the admin grant under /api/admin.
 func (h *CreditsHandler) ConsoleRoutes(r chi.Router, gate func(http.Handler) http.Handler) {
 	r.With(gate, auth.RequirePermission(auth.PermManageOrgs), requireSession).Post("/console/orgs/{orgId}/credits", h.AdminAdjust)
+	h.bulkRoutes(r, gate)
 }
 
 // PersonRoutes mounts what a person does for themselves under /api/credits.
@@ -189,6 +192,7 @@ func (h *CreditsHandler) AcceptTerms(w http.ResponseWriter, r *http.Request) {
 }
 
 type adminCreditBody struct {
+	StepUpCode   string     `json:"stepUpCode"`
 	AmountMicros int64      `json:"amountMicros"`
 	Reason       string     `json:"reason"`
 	ExpiresAt    *time.Time `json:"expiresAt"`
@@ -207,14 +211,23 @@ func (h *CreditsHandler) AdminAdjust(w http.ResponseWriter, r *http.Request) {
 		httpError(w, errIdempotencyKeyShape, http.StatusBadRequest)
 		return
 	}
-	actor := ""
-	if user := auth.GetUser(r.Context()); user != nil {
-		actor = user.ID
-	}
-	entry, err := h.service.Adjust(r.Context(), credits.AdminChange{
-		OrgID: chi.URLParam(r, "orgId"), ActorID: actor, AmountMicros: credits.Micros(body.AmountMicros), Reason: body.Reason,
+	user := auth.GetUser(r.Context())
+	change := credits.AdminChange{
+		OrgID: chi.URLParam(r, "orgId"), AmountMicros: credits.Micros(body.AmountMicros), Reason: body.Reason,
 		IdempotencyKey: key, ExpiresAt: body.ExpiresAt, IPAddress: clientIP(r),
-	})
+	}
+	if user != nil {
+		change.ActorID = user.ID
+	}
+	// Checked before the two-step code is looked at, so a mistake does not spend the code.
+	if _, err := h.service.CheckAdjust(change); err != nil {
+		adminCreditFailure(w, err)
+		return
+	}
+	if !h.requireStepUp(w, r, user, body.StepUpCode) {
+		return
+	}
+	entry, err := h.service.Adjust(r.Context(), change)
 	if err != nil {
 		adminCreditFailure(w, err)
 		return
@@ -226,11 +239,11 @@ func adminCreditFailure(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, credits.ErrReasonLength), errors.Is(err, credits.ErrInvalidAmount), errors.Is(err, credits.ErrAboveCap),
 		errors.Is(err, credits.ErrPastExpiry), errors.Is(err, credits.ErrMissingKey):
-		httpError(w, strings.TrimPrefix(err.Error(), "credits: "), http.StatusBadRequest)
+		httpError(w, strings.TrimPrefix(err.Error(), creditsErrorPrefix), http.StatusBadRequest)
 	case errors.Is(err, credits.ErrOrgNotFound):
 		httpError(w, errOrgNotFound, http.StatusNotFound)
 	case errors.Is(err, credits.ErrInsufficientBalance), errors.Is(err, credits.ErrIdempotencyConflict):
-		httpError(w, strings.TrimPrefix(err.Error(), "credits: "), http.StatusConflict)
+		httpError(w, strings.TrimPrefix(err.Error(), creditsErrorPrefix), http.StatusConflict)
 	default:
 		creditsFailure(w, "change credit", err)
 	}

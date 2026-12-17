@@ -10,6 +10,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/credits"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/handler"
 	"github.com/excalibase/provisioning-poc/internal/planbudget"
@@ -48,6 +49,16 @@ func (matrixLedger) CreditOrgExists(_ context.Context, orgID string) (bool, erro
 }
 func (matrixLedger) AdjustCredit(_ context.Context, adjustment credits.Adjustment, _ time.Time) (credits.Entry, error) {
 	return credits.Entry{ID: 1, OrgID: adjustment.OrgID, Amount: adjustment.Amount}, nil
+}
+
+func (matrixLedger) ApplyPendingBulkGrants(context.Context, string, string, time.Time) (int, error) {
+	return 0, nil
+}
+func (matrixLedger) BulkAudience(context.Context, credits.BulkFilter, string, string, int) (credits.BulkAudience, error) {
+	return credits.BulkAudience{Rows: []credits.BulkRow{}}, nil
+}
+func (matrixLedger) BulkCampaigns(context.Context) ([]credits.BulkCampaignTotals, error) {
+	return []credits.BulkCampaignTotals{}, nil
 }
 
 func matrixCreditsHandler(members *fakePlatform) *handler.CreditsHandler {
@@ -99,8 +110,16 @@ func creditProbes() []darkProbe {
 	return darkRoutes[features.Credits]
 }
 
+// approveAnyCode stands in for the two-step check where a test is about something else; the step-up's own
+// tests are in internal/handler and credits_bulk_wiring_test.go.
+type approveAnyCode struct{}
+
+func (approveAnyCode) VerifyStepUp(*http.Request, *domain.User, string) error { return nil }
+
 func TestCreditsAdminRouteNeedsAnIdempotencyKeyAndASession(t *testing.T) {
-	router, _, admins, _ := buildMatrixPlatform(t, config.AppConfig{DeploymentMode: "selfhosted"}, func(deps *handlerDeps, platform *fakePlatform) {})
+	router, _, admins, _ := buildMatrixPlatform(t, config.AppConfig{DeploymentMode: "selfhosted"}, func(deps *handlerDeps, platform *fakePlatform) {
+		deps.creditsHandler.SetStepUp(approveAnyCode{})
+	})
 	path := "/api/admin/console/orgs/" + matrixOrgA + "/credits"
 	post := func(token, key, body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
@@ -113,7 +132,7 @@ func TestCreditsAdminRouteNeedsAnIdempotencyKeyAndASession(t *testing.T) {
 		router.ServeHTTP(w, req)
 		return w
 	}
-	const body = `{"amountMicros": 5000000, "reason": "goodwill after the outage"}`
+	const body = `{"amountMicros": 5000000, "reason": "goodwill after the outage", "stepUpCode": "123456"}`
 	if w := post(admins[callerAdminSession], "", body); w.Code != http.StatusBadRequest {
 		t.Errorf("no key: %d %s", w.Code, w.Body.String())
 	}

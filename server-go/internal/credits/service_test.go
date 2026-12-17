@@ -35,6 +35,10 @@ func (l *recordingLedger) AcceptCreditTerms(_ context.Context, userID, version s
 	return nil
 }
 
+func (l *recordingLedger) ApplyPendingBulkGrants(context.Context, string, string, time.Time) (int, error) {
+	return 0, nil
+}
+
 func (l *recordingLedger) GrantCreditTrial(_ context.Context, userID string, _ Rules, _ time.Time) (GrantResult, error) {
 	l.grants = append(l.grants, userID)
 	return GrantResult{Outcome: l.outcomes[userID]}, nil
