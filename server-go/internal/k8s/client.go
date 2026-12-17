@@ -46,6 +46,8 @@ type Client struct {
 	// mysql says the MOCO operator is installed and its clusters count (EXC-631).
 	mysql      bool
 	sshBastion bool
+	// nodeFailureSeconds is how long tenant pods tolerate a node that is not ready or unreachable; 0 is the cluster default.
+	nodeFailureSeconds int
 	// diskExec runs df in a running app; nil is ExecInPod (tests replace it).
 	diskExec func(ctx context.Context, namespace, pod, container string, cmd []string) (string, error)
 	// streamExec streams a command's output out of a pod; nil is StreamExecInPod (tests replace it).
@@ -411,6 +413,7 @@ func (c *Client) ListPVCs(ctx context.Context, namespace string) ([]string, erro
 
 // ApplyCRD creates or updates an unstructured CRD resource.
 func (c *Client) ApplyCRD(ctx context.Context, gvr schema.GroupVersionResource, namespace string, obj *unstructured.Unstructured) error {
+	obj = c.withClusterTolerations(gvr, obj)
 	if gvr == CNPGClusterGVR && c.storage != nil {
 		return c.applyClusterWithinBudget(ctx, namespace, obj)
 	}
@@ -418,28 +421,6 @@ func (c *Client) ApplyCRD(ctx context.Context, gvr schema.GroupVersionResource, 
 		return c.applyMySQLClusterWithinBudget(ctx, namespace, obj)
 	}
 	return c.applyCRD(ctx, gvr, namespace, obj)
-}
-
-// UpdateCRD replaces an existing unstructured CRD resource, keeping the
-// optimistic-concurrency check on the object's resourceVersion.
-func (c *Client) UpdateCRD(ctx context.Context, gvr schema.GroupVersionResource, namespace string, obj *unstructured.Unstructured) error {
-	_, err := c.dynamicClient.Resource(gvr).Namespace(namespace).Update(ctx, obj, metav1.UpdateOptions{})
-	return err
-}
-
-// GetCRD fetches an unstructured CRD resource.
-func (c *Client) GetCRD(ctx context.Context, gvr schema.GroupVersionResource, namespace, name string) (*unstructured.Unstructured, error) {
-	return c.dynamicClient.Resource(gvr).Namespace(namespace).Get(ctx, name, metav1.GetOptions{})
-}
-
-// DeleteCRD deletes a CRD resource. An already-absent resource is a success
-// so a retried teardown is idempotent.
-func (c *Client) DeleteCRD(ctx context.Context, gvr schema.GroupVersionResource, namespace, name string) error {
-	err := c.dynamicClient.Resource(gvr).Namespace(namespace).Delete(ctx, name, metav1.DeleteOptions{})
-	if apierrors.IsNotFound(err) {
-		return nil
-	}
-	return err
 }
 
 // CRDExists reports whether the named resource is still present.
