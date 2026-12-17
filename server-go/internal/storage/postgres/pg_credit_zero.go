@@ -66,7 +66,7 @@ func (z *CreditZeroStore) Org(ctx context.Context, orgID string) (creditzero.Org
 func (z *CreditZeroStore) readOrgs(ctx context.Context, onlyOrg string) ([]creditzero.OrgState, error) {
 	rows, err := z.db.QueryContext(ctx, `
 		SELECT o.id, o.tier,
-		       (a.org_id IS NOT NULL AND a.balance_micros <= 0 AND upper(o.tier) = $1),
+		       (a.org_id IS NOT NULL AND a.balance_micros <= 0 AND upper(o.tier) IN ($1, $3)),
 		       z.since, (s.user_id IS NOT NULL)
 		FROM orgs o
 		LEFT JOIN credit_accounts a ON a.org_id = o.id
@@ -75,7 +75,7 @@ func (z *CreditZeroStore) readOrgs(ctx context.Context, onlyOrg string) ([]credi
 		WHERE ($2 = '' OR o.id = $2)
 		  AND (a.org_id IS NOT NULL OR z.org_id IS NOT NULL
 		       OR EXISTS (SELECT 1 FROM credit_paused_services p WHERE p.org_id = o.id))
-		ORDER BY o.id`, string(domain.Free), onlyOrg)
+		ORDER BY o.id`, string(domain.Free), onlyOrg, string(domain.Standard))
 	if err != nil {
 		return nil, err
 	}
@@ -396,7 +396,7 @@ func (z *CreditZeroStore) HeldForCredit(ctx context.Context, projectID, appID st
 			JOIN credit_accounts a ON a.org_id = p.org_id
 			JOIN orgs o ON o.id = p.org_id
 			WHERE p.kind = 'app' AND p.project_id = $1 AND p.service_id = $2
-			  AND a.balance_micros <= 0 AND upper(o.tier) = $3)`, projectID, appID, string(domain.Free)).Scan(&held)
+			  AND a.balance_micros <= 0 AND upper(o.tier) IN ($3, $4))`, projectID, appID, string(domain.Free), string(domain.Standard)).Scan(&held)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}

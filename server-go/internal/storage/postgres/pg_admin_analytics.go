@@ -266,13 +266,13 @@ func (a *AdminConsole) TrafficAnalytics(ctx context.Context, days int) (*adminco
 	return result, nil
 }
 
-// CreditAnalytics counts FREE orgs by whether their credit is left, and what credit paused.
+// CreditAnalytics counts FREE and STANDARD orgs by whether their credit is left, and what credit paused.
 // It reads current state only, so the window is not used.
 func (a *AdminConsole) CreditAnalytics(ctx context.Context, _ int) (*adminconsole.CreditAnalytics, error) {
 	var result adminconsole.CreditAnalytics
 	err := a.db.QueryRowContext(ctx, `
 		SELECT count(*) FILTER (WHERE a.balance_micros > 0), count(*) FILTER (WHERE a.balance_micros <= 0)
-		FROM credit_accounts a JOIN orgs o ON o.id = a.org_id WHERE upper(o.tier) = $1`, string(domain.Free)).
+		FROM credit_accounts a JOIN orgs o ON o.id = a.org_id WHERE upper(o.tier) IN ($1, $2)`, string(domain.Free), string(domain.Standard)).
 		Scan(&result.OrgsWithCredit, &result.OrgsAtZero)
 	if err != nil {
 		return nil, fmt.Errorf("credit accounts: %w", err)

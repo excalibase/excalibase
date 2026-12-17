@@ -107,9 +107,9 @@ func TestOrgsListsEveryCreditAccountWithWhetherItIsAtZero(t *testing.T) {
 	for _, org := range orgs {
 		got[org.OrgID] = org.AtZero
 	}
-	want := map[string]bool{spent: true, funded: false, paid: false}
-	if len(got) != len(want) || got[spent] != true || got[funded] != false || got[paid] != false {
-		t.Fatalf("a FREE org with an empty account is at zero; funded, paid and account-less orgs never are: %v", got)
+	want := map[string]bool{spent: true, funded: false, paid: true}
+	if len(got) != len(want) || got[spent] != true || got[funded] != false || got[paid] != true {
+		t.Fatalf("an org of a metered plan (FREE or STANDARD) with an empty account is at zero; funded and account-less orgs never are: %v", got)
 	}
 }
 
@@ -708,8 +708,8 @@ func TestCreditAnalyticsCountsOrgsAtZeroAndWhatCreditPaused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.OrgsAtZero != 2 || got.OrgsWithCredit != 1 || got.OrgsWithPausedServices != 1 || got.ServicesPaused != 2 {
-		t.Fatalf("two FREE orgs are at zero, one has credit, a paid org is neither: %+v", got)
+	if got.OrgsAtZero != 3 || got.OrgsWithCredit != 1 || got.OrgsWithPausedServices != 1 || got.ServicesPaused != 2 {
+		t.Fatalf("two FREE orgs and one STANDARD org are at zero, one has credit: %+v", got)
 	}
 }
 
