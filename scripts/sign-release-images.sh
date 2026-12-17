@@ -26,6 +26,32 @@ allowed="$here/signable-images.txt"
 done_list=$(mktemp)
 trap 'rm -f "$done_list"' EXIT
 
+# The registry can be slow to show a signature or attestation just pushed (Docker Hub keeps them in a shared
+# tag, and a release signs up to six images), so "no signatures found" straight after signing is retried: each
+# round signs and attests, then checks up to $tries times with a pause. Never ends without a verified signature.
+rounds="${SIGN_ROUNDS:-3}"; tries="${VERIFY_TRIES:-3}"; pause="${SIGN_RETRY_SLEEP:-10}"
+
+verified() {
+  "$cosign" verify --certificate-identity "$identity" --certificate-oidc-issuer "$issuer" "$1" </dev/null >/dev/null &&
+    "$cosign" verify-attestation --type spdxjson --certificate-identity "$identity" --certificate-oidc-issuer "$issuer" "$1" </dev/null >/dev/null
+}
+
+sign_and_verify() {
+  ref=$1; sbom=$2; round=1
+  while [ "$round" -le "$rounds" ]; do
+    "$cosign" sign --yes "$ref" </dev/null || return 1
+    "$cosign" attest --yes --type spdxjson --predicate "$sbom" "$ref" </dev/null || return 1
+    try=1
+    while [ "$try" -le "$tries" ]; do
+      verified "$ref" && return 0
+      echo "::warning::$ref: no signature visible yet (round $round, check $try)"
+      try=$((try + 1)); [ "$pause" = 0 ] || sleep "$pause"
+    done
+    round=$((round + 1))
+  done
+  return 1
+}
+
 while read -r repository digest _; do
   [ -n "${repository:-}" ] || continue
   if ! printf '%s' "$digest" | grep -Eq '^sha256:[0-9a-f]{64}$'; then
@@ -55,9 +81,6 @@ while read -r repository digest _; do
   sbom="$work/sbom-$(printf '%s' "$ref" | tr '/:@' '___').spdx.json"
   # From RUNNER_TEMP, so a trivy.yaml or .trivyignore in the checkout cannot shape the SBOM (as the CVE scan does).
   (cd "$work" && "$trivy" image --quiet --image-src remote --ignorefile /dev/null --platform linux/amd64 --format spdx-json --output "$sbom" "$ref" </dev/null)
-  "$cosign" sign --yes "$ref" </dev/null
-  "$cosign" attest --yes --type spdxjson --predicate "$sbom" "$ref" </dev/null
-  "$cosign" verify --certificate-identity "$identity" --certificate-oidc-issuer "$issuer" "$ref" </dev/null >/dev/null
-  "$cosign" verify-attestation --type spdxjson --certificate-identity "$identity" --certificate-oidc-issuer "$issuer" "$ref" </dev/null >/dev/null
+  sign_and_verify "$ref" "$sbom" || { echo "::error::$ref: no signature found after $rounds rounds of signing; the registry never showed it"; exit 1; }
   echo "signed $ref"
 done < "$plan"
