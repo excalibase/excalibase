@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -254,4 +255,41 @@ func TestBackfillGate_StillHoldsTheSharedClientsNetworkPolicyReads(t *testing.T)
 	}
 	close(api.bindHeld["org-slow"])
 	<-done
+}
+
+// BUG-1 as an operator sees it: provisioning has just restarted, its boot
+// backfill is running with the SSH bastion on, and the platform's own loops
+// (WAL archive monitor, metrics, certificate renewal) already read into the
+// project namespaces through the shared client. Every one of those reads must
+// be answered within seconds of the restart, not held until the backfill's
+// 5-minute context expires.
+func TestRestart_SharedClientReadsAreAnsweredWhileTheBackfillRuns(t *testing.T) {
+	namespaces := []string{"org-a", "org-b", "org-c"}
+	client := clientOver(t, newFakeAPI(namespaces...), testAccess).WithSSHBastion(true)
+	client.ArmProjectAccessGate()
+	backfillDone := make(chan error, 1)
+	go func() {
+		_, err := client.BackfillProjectAccess(context.Background())
+		backfillDone <- err
+	}()
+	started := time.Now()
+	for _, namespace := range namespaces {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_, err := client.clientset.NetworkingV1().NetworkPolicies(namespace).Get(ctx, namespaceIsolationPolicy, metav1.GetOptions{})
+		cancel()
+		if err != nil && !apierrors.IsNotFound(err) {
+			t.Fatalf("read into %s after %v: %v", namespace, time.Since(started), err)
+		}
+	}
+	select {
+	case err := <-backfillDone:
+		if err != nil {
+			t.Fatalf("backfill: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("backfill still running 5s after the restart")
+	}
+	if took := time.Since(started); took > 3*time.Second {
+		t.Errorf("the restart took %v to answer the platform's own reads", took)
+	}
 }
