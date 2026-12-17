@@ -55,6 +55,7 @@ async function mockWorld(page: Page, world: World) {
   await at('**/api/projects/p1/apps/api', () => APP);
   await at('**/api/projects/p1/apps/api/deploys*', () => []);
   await at('**/api/projects/p1/registry-credentials/', () => [{ registry: 'ghcr.io' }]);
+  await at('**/api/projects/p1/app-templates/', () => [{ id: 'web', fit: { plan: 'FREE', appCpu: '250m', appMemory: '256Mi' } }]);
   await at('**/api/projects/p1/sites/', () => []);
   await page.route('**/api/projects/p1/storage/buckets', (route) => {
     if (route.request().method() === 'POST') {

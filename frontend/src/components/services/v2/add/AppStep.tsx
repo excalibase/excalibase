@@ -11,6 +11,7 @@ import { ADD_LOGIN, RegistryLoginField, type NewLogin } from './RegistryLoginFie
 import { PUBLIC_IMAGE, imageRegistry, loginProblem } from './registryHost';
 import { parseStartCommand } from './startCommand';
 import { HINT } from './fieldStyles';
+import { appSizeNote, usePlanFit } from './appSize';
 
 interface Props {
   readonly projectId: string;
@@ -36,6 +37,7 @@ export function AppStep({ projectId, name, databaseName, mysql, onBack, onCancel
   const [draft, setDraft] = useState<EnvRow | null>(null);
   const [errors, setErrors] = useState<AppFormErrors & { command?: string; login?: string }>({});
   const [failure, setFailure] = useState<unknown>(null);
+  const sizeNote = appSizeNote(usePlanFit(projectId));
   const saved = useRegistryCredentials(projectId).data ?? [];
   const saveLogin = useSetRegistryCredential(projectId);
   const create = useCreateApp(projectId);
@@ -91,7 +93,7 @@ export function AppStep({ projectId, name, databaseName, mysql, onBack, onCancel
           </Field>
         </div>
         <AppVariables rows={values.env} errors={errors.env} databaseName={databaseName} mysql={mysql} onRows={(env) => set({ env })} onDraft={setDraft} />
-        <p className={HINT}>Free plan: 0.5 vCPU · 512 MiB. The app gets an address on the platform; add your own domain later in Settings.</p>
+        <p className={HINT}>{sizeNote && `${sizeNote} `}The app gets an address on the platform; add your own domain later in Settings.</p>
         {isTrustRequired(failure) && <VerifyAccountCard />}
         {failure != null && !isTrustRequired(failure) && <ErrorState title={apiErrorMessage(failure, 'The app could not be created')}>Nothing was deployed. Fix the problem and deploy again.</ErrorState>}
       </div>

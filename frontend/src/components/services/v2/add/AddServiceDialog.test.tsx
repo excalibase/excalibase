@@ -20,12 +20,13 @@ const services = (over: Partial<ProjectServices> = {}): ProjectServices => ({
 
 const Where = () => <output data-testid="where">{useLocation().pathname}</output>;
 
-function setup(opts: { services?: ProjectServices; kind?: AddKind; step?: 1 | 2; databaseResponse?: unknown } = {}) {
+function setup(opts: { services?: ProjectServices; kind?: AddKind; step?: 1 | 2; databaseResponse?: unknown; fit?: unknown } = {}) {
   vi.clearAllMocks();
   vi.mocked(api.get).mockImplementation((async (url: string) => {
     if (url === '/postgres/catalog') return { data: { majors: [{ major: '16', available: true, documentDb: true }] } };
     if (url === '/mysql/catalog') return { data: { defaultVersion: '8.4', versions: [{ version: '8.4' }] } };
     if (url === '/config') return { data: { deploymentMode: 'cloud', mysql: true, features: {} } };
+    if (url.includes('app-templates')) return { data: opts.fit ? [{ fit: opts.fit }] : [] };
     return { data: [] };
   }) as never);
   vi.mocked(api.post).mockImplementation((async (url: string) => {
@@ -63,6 +64,17 @@ describe('AddServiceDialog', () => {
     expect(dialog).toHaveAttribute('aria-modal', 'true');
     expect(screen.getAllByRole('radio').map((r) => (r as HTMLInputElement).value)).toEqual(['database', 'app', 'site', 'functions', 'storage']);
     expect(screen.getByRole('radio', { name: /Database/ })).toBeChecked();
+  });
+
+  test('an app states the size it gets on the plan, not the database size', async () => {
+    setup({ kind: 'app', fit: { plan: 'FREE', appCpu: '250m', appMemory: '256Mi' } });
+    expect(await screen.findByText(/each app gets 250m CPU · 256Mi memory/)).toBeInTheDocument();
+    expect(screen.queryByText(/0\.5 vCPU/)).toBeNull();
+  });
+
+  test('a database states the database size', async () => {
+    setup({ kind: 'database', fit: { plan: 'FREE', appCpu: '250m', appMemory: '256Mi' } });
+    expect(await screen.findByText(/Each database on the free plan: 0\.5 vCPU · 512 MiB/)).toBeInTheDocument();
   });
 
   test('offers only what the install allows', () => {
