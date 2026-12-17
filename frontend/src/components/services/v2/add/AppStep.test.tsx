@@ -11,10 +11,11 @@ vi.mock('../../../../api/client', () => ({ api: { get: vi.fn(), post: vi.fn(), p
 
 const created = { id: 'api', projectId: 'p1', name: 'api', image: 'x', env: [], port: 8080, replicas: 1, tier: 'FREE', status: 'PROVISIONING', version: 1 };
 
-function setup(over: { registries?: string[]; databaseName?: string; createError?: unknown } = {}) {
+function setup(over: { registries?: string[]; databaseName?: string; createError?: unknown; fit?: unknown } = {}) {
   vi.clearAllMocks();
   vi.mocked(api.get).mockImplementation((async (url: string) => {
     if (url.includes('registry-credentials')) return { data: (over.registries ?? []).map((registry) => ({ registry })) };
+    if (url.includes('app-templates')) return { data: over.fit ? [{ fit: over.fit }] : [] };
     return { data: [] };
   }) as never);
   vi.mocked(api.post).mockImplementation((async (url: string) => {
@@ -45,6 +46,12 @@ describe('AppStep', () => {
     expect(screen.getByLabelText('Health check path')).toBeInTheDocument();
     expect(screen.getByLabelText(/Start command/)).toHaveAttribute('placeholder', 'Use the image default');
     expect(screen.getByRole('button', { name: 'Deploy app' })).toBeInTheDocument();
+  });
+
+  test('states the size an app really gets on the plan, not the database size', async () => {
+    setup({ fit: { plan: 'FREE', appCpu: '250m', appMemory: '256Mi' } });
+    expect(await screen.findByText(/each app gets 250m CPU · 256Mi memory/)).toBeInTheDocument();
+    expect(screen.queryByText(/0\.5 vCPU/)).toBeNull();
   });
 
   test('deploys the image with its port, health check path and start command', async () => {
