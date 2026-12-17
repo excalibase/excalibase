@@ -46,3 +46,10 @@ func TestConfigureK8sClient_FencesForTheBastionOnlyWithTheFlag(t *testing.T) {
 		t.Error("sshbastion on: project namespaces must admit the bastion")
 	}
 }
+
+func TestConfigureK8sClient_CarriesTheNodeFailureToleration(t *testing.T) {
+	base := k8s.NewClientFromInterfaces(fake.NewSimpleClientset(), dynamicfake.NewSimpleDynamicClient(runtime.NewScheme()))
+	if got := configureK8sClient(base, config.AppConfig{NodeFailureTolerationSeconds: 30}).NodeFailureTolerationSeconds(); got != 30 {
+		t.Errorf("the client tolerates a dead node for %d s, want 30", got)
+	}
+}

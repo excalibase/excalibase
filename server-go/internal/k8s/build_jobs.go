@@ -59,6 +59,7 @@ func (b *buildJobs) name(buildID string) string { return b.prefix + buildID }
 // A start that fails part way removes what it made, so no suspended Job holds a slot.
 func (b *buildJobs) create(ctx context.Context, buildID string, job *batchv1.Job, secrets []*corev1.Secret) error {
 	jobs := b.client.clientset.BatchV1().Jobs(b.namespace)
+	job.Spec.Template.Spec.Tolerations = nodeFailureTolerations(b.client.nodeFailureSeconds)
 	created, err := jobs.Create(ctx, job, metav1.CreateOptions{})
 	if err != nil {
 		return fmt.Errorf("create the build job: %w", err)

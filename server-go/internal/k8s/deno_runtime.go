@@ -90,6 +90,7 @@ func (c *Client) EnsureDenoRuntime(ctx context.Context, namespace string, spec D
 		return err
 	}
 	dep := buildDenoDeployment(namespace, spec)
+	dep.Spec.Template.Spec.Tolerations = nodeFailureTolerations(c.nodeFailureSeconds)
 	if _, err := c.clientset.AppsV1().Deployments(namespace).Create(ctx, dep, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
 		return fmt.Errorf("create deno deployment: %w", err)
 	}
