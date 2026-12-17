@@ -8,6 +8,7 @@ import { DatabaseRunning } from './components/DatabaseRunning';
 import { FeatureGate } from './components/FeatureGate';
 import { ProjectIndex } from './components/layout/v2/ProjectIndex';
 import { AdminRouteGuard } from './components/admin/AdminRouteGuard';
+import { ProjectNotFoundPage } from './pages/ProjectNotFoundPage';
 
 // Lazy-loaded pages
 const LoginPage = lazy(() => import('./pages/LoginPage').then(m => ({ default: m.LoginPage })));
@@ -218,6 +219,8 @@ export default function App() {
             {/* Settings */}
             <Route path="vault" element={<VaultRoute />} />
             <Route path="settings" element={<SettingsRoute />} />
+            {/* A project path no page serves: say so inside the layout, not a blank page. */}
+            <Route path="*" element={<ProjectNotFoundPage />} />
           </Route>
         </Route>
         </Route>
