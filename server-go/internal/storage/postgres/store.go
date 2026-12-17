@@ -113,7 +113,10 @@ func Open(databaseURL string, maxOpen int, migrateAtBoot bool) (*Store, error) {
 }
 
 func openStore(databaseURL string, maxOpen int, migrateAtBoot bool) (*Store, error) {
-	db, err := sql.Open("postgres", databaseURL)
+	// Every pool dials with keepalives, so a pod that dies without closing its
+	// sockets loses its sessions, and the leader locks on them, within seconds.
+	poolURL := withSessionKeepalives(databaseURL)
+	db, err := sql.Open("postgres", poolURL)
 	if err != nil {
 		return nil, fmt.Errorf("open postgres: %w", err)
 	}
@@ -130,21 +133,21 @@ func openStore(databaseURL string, maxOpen int, migrateAtBoot bool) (*Store, err
 		return nil, fmt.Errorf("ping postgres: %w", err)
 	}
 
-	lockDB, err := sql.Open("postgres", databaseURL)
+	lockDB, err := sql.Open("postgres", poolURL)
 	if err != nil {
 		return nil, fmt.Errorf("open lock pool: %w", err)
 	}
 	lockDB.SetMaxOpenConns(LifecycleLockConns(maxOpen))
 	lockDB.SetMaxIdleConns(2)
 	lockDB.SetConnMaxLifetime(5 * time.Minute)
-	innerLockDB, err := sql.Open("postgres", databaseURL)
+	innerLockDB, err := sql.Open("postgres", poolURL)
 	if err != nil {
 		return nil, fmt.Errorf("open inner lock pool: %w", err)
 	}
 	innerLockDB.SetMaxOpenConns(InnerLockConns(maxOpen))
 	innerLockDB.SetMaxIdleConns(2)
 	innerLockDB.SetConnMaxLifetime(5 * time.Minute)
-	probeDB, err := sql.Open("postgres", databaseURL)
+	probeDB, err := sql.Open("postgres", poolURL)
 	if err != nil {
 		return nil, fmt.Errorf("open probe connection: %w", err)
 	}
