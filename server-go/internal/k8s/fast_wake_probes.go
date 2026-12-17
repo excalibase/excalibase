@@ -11,10 +11,11 @@ import (
 // (EXC-986 spike). The startup failureThreshold stays unset: the operator then
 // derives it from the start delay after applying our period (pkg/specs/pods.go in
 // v1.30.1), so 3600 checks at 1 s, the same hour. The
-// readiness threshold keeps the 30 s an unready pod was tolerated before.
+// readiness threshold is 5 (5 s), so a crashed primary leaves the Service in about 5 s instead of 25 and
+// CNPG decides on a failover sooner (staging round 4b; the 10 s default tolerated 30 s).
 const (
 	fastProbePeriodSeconds        = 1
-	fastReadinessFailureThreshold = 30
+	fastReadinessFailureThreshold = 5
 	probePeriodSeconds            = "periodSeconds"
 )
 

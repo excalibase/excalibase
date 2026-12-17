@@ -20,7 +20,7 @@ func probeField(t *testing.T, cluster *unstructured.Unstructured, probe, field s
 
 // assertFastWakeProbes pins what the 12.5 s -> 4 s wake rests on: both probes
 // tick every second, the startup budget is still derived by the operator from
-// its start delay (one hour), and readiness keeps its 30 s tolerance.
+// its start delay (one hour), and readiness tolerates 5 s.
 func assertFastWakeProbes(t *testing.T, cluster *unstructured.Unstructured) {
 	t.Helper()
 	if period, _ := probeField(t, cluster, "startup", "periodSeconds"); period != 1 {
@@ -32,8 +32,8 @@ func assertFastWakeProbes(t *testing.T, cluster *unstructured.Unstructured) {
 	if period, _ := probeField(t, cluster, "readiness", "periodSeconds"); period != 1 {
 		t.Errorf("readiness periodSeconds = %d, want 1", period)
 	}
-	if threshold, _ := probeField(t, cluster, "readiness", "failureThreshold"); threshold != 30 {
-		t.Errorf("readiness failureThreshold = %d, want 30 (the 30 s the 10 s default tolerated)", threshold)
+	if threshold, _ := probeField(t, cluster, "readiness", "failureThreshold"); threshold != 5 {
+		t.Errorf("readiness failureThreshold = %d, want 5 (five missed 1 s probes)", threshold)
 	}
 	if _, found, _ := unstructured.NestedMap(cluster.Object, "spec", "probes", "liveness"); found {
 		t.Error("liveness probe must stay on the operator's defaults")

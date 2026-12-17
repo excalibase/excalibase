@@ -72,7 +72,7 @@ spec:
   primaryUpdateStrategy: unsupervised
   probes:
     readiness:
-      failureThreshold: 30
+      failureThreshold: 5
       periodSeconds: 1
     startup:
       periodSeconds: 1
