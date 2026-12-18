@@ -45,7 +45,11 @@ func (a *K8sBackupAdapter) InPlaceRecoveryTarget(ctx context.Context, inst *doma
 	if err := a.ensureTargetRecoverable(ctx, inst, req); err != nil {
 		return nil, err
 	}
-	return target, nil
+	archive, _, err := a.sourceArchive(ctx, inst)
+	if err != nil {
+		return nil, err
+	}
+	return a.onLiveHistory(ctx, inst, archive, req, target)
 }
 
 // TakeSafetyBackup takes a backup of the running database and waits for it

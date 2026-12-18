@@ -206,7 +206,7 @@ func (u *AWSS3Uploader) List(ctx context.Context, bucket, prefix string) ([]S3Ob
 			if obj.Key != nil {
 				key = *obj.Key
 			}
-			out = append(out, S3Object{Key: key, SizeBytes: size})
+			out = append(out, S3Object{Key: key, SizeBytes: size, LastModified: aws.ToTime(obj.LastModified)})
 		}
 	}
 	return out, nil

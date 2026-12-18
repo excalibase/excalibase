@@ -109,9 +109,65 @@ func TestLiveBackupsRunThroughTheBarmanCloudPlugin(t *testing.T) {
 	if got := lab.checksums(t, pitr); got != beforeLoss {
 		t.Fatalf("point-in-time restore: got %v, want the rows before the loss %v", got, beforeLoss)
 	}
+	lab.expectPointInTimeAfterInPlaceRestore(t, at, beforeLoss)
 	stopRenewal()
 	stopRenewal = func() {}
 	lab.expectArchivingFailsLoudlyOnceExpired(t, pitr)
+}
+
+// expectPointInTimeAfterInPlaceRestore restores the source in place, which
+// leaves its safety backup on a discarded timeline, then restores new
+// projects to times on both sides of it.
+func (lab *backupLab) expectPointInTimeAfterInPlaceRestore(t *testing.T, beforeInPlace time.Time, beforeLoss string) {
+	t.Helper()
+	safety := lab.restoreInPlace(t, domain.RestoreRequest{TargetTime: &domain.ZonedTime{Time: beforeInPlace}})
+	if got := lab.checksums(t, lab.sourceID); got != beforeLoss {
+		t.Fatalf("in-place restore: got %v, want %v", got, beforeLoss)
+	}
+
+	lab.write(t, lab.sourceID, 3001, 3500)
+	want := lab.checksums(t, lab.sourceID)
+	time.Sleep(1100 * time.Millisecond)
+	now := strings.TrimSpace(lab.psql(t, lab.sourceID, "SELECT to_char(date_trunc('second', clock_timestamp() AT TIME ZONE 'UTC'), 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')"))
+	afterInPlace, err := time.Parse(time.RFC3339, now)
+	if err != nil {
+		t.Fatalf("parse target time: %v", err)
+	}
+	time.Sleep(1500 * time.Millisecond)
+	lab.write(t, lab.sourceID, 3501, 3600)
+	lab.expectArchivedThroughNow(t, lab.sourceID)
+
+	after := lab.restore(t, "bkpafter"+lab.suffix, domain.RestoreRequest{TargetTime: &domain.ZonedTime{Time: afterInPlace}})
+	if got := lab.checksums(t, after); got != want {
+		t.Fatalf("point in time after an in-place restore: got %v, want %v", got, want)
+	}
+	before := lab.restore(t, "bkpbefore"+lab.suffix, domain.RestoreRequest{TargetTime: &domain.ZonedTime{Time: beforeInPlace}})
+	if got := lab.checksums(t, before); got != beforeLoss {
+		t.Fatalf("point in time before an in-place restore: got %v, want %v", got, beforeLoss)
+	}
+	undo := lab.restore(t, "bkpundo"+lab.suffix, domain.RestoreRequest{BackupID: safety})
+	if got := strings.TrimSpace(lab.psql(t, undo, "SELECT (to_regclass('orders') IS NULL) || ' ' || count(*) FROM customers")); got != "true 0" {
+		t.Fatalf("restore of the discarded timeline's backup: got %q, want the state it was taken in", got)
+	}
+}
+
+// restoreInPlace runs the steps an in-place restore takes on the cluster and
+// returns the safety backup.
+func (lab *backupLab) restoreInPlace(t *testing.T, req domain.RestoreRequest) string {
+	t.Helper()
+	target, err := lab.adapter.InPlaceRecoveryTarget(lab.ctx, lab.source, req)
+	if err != nil {
+		t.Fatalf("in-place recovery target: %v", err)
+	}
+	safety, err := lab.adapter.TakeSafetyBackup(lab.ctx, lab.source)
+	if err != nil {
+		t.Fatalf("safety backup: %v", err)
+	}
+	if err := lab.adapter.ReplaceDatabase(lab.ctx, lab.source, target); err != nil {
+		lab.dumpBackupState(t, lab.sourceID)
+		t.Fatalf("replace database: %v", err)
+	}
+	return safety
 }
 
 func randomHex(t *testing.T, n int) string {
@@ -290,12 +346,14 @@ func (lab *backupLab) provisionSource(t *testing.T) {
 		ProjectID: lab.sourceID, OrgID: backupLiveOrg, Namespace: backupLiveOrg + "-" + lab.sourceID,
 		DBType: domain.PostgreSQL, PostgresVersion: "17", DeploymentMode: domain.ModeK8s, Status: "ACTIVE",
 		DatabaseName: creds.DatabaseName, Username: creds.Username, Password: creds.Password, BackupEnabled: &enabled,
+		Infra: domain.NewInfraNames(lab.sourceID),
 	}
 	if err := lab.instances.Create(lab.source); err != nil {
 		t.Fatalf("register source: %v", err)
 	}
 	lab.adapter = NewK8sBackupAdapter(lab.client, StaticBackupStorage(lab.store))
 	lab.adapter.SetBackupCredentials(lab.issuer)
+	lab.adapter.SetArchiveReader(AWSArchiveReaderFactory(true))
 	lab.psql(t, lab.sourceID, "CREATE TABLE customers (id int PRIMARY KEY, name text NOT NULL);"+
 		"CREATE TABLE orders (id int PRIMARY KEY, customer_id int REFERENCES customers(id), amount numeric(10,2));")
 }
@@ -394,7 +452,7 @@ func (lab *backupLab) dumpBackupState(t *testing.T, project string) {
 // scheduled backup, which is taken as soon as its schedule exists.
 func (lab *backupLab) expectScheduledBackupCompleted(t *testing.T, project string) {
 	t.Helper()
-	inst := &domain.DatabaseInstance{ProjectID: project, Namespace: backupLiveOrg + "-" + project}
+	inst := &domain.DatabaseInstance{ProjectID: project, Namespace: backupLiveOrg + "-" + project, Infra: domain.NewInfraNames(project)}
 	var refs []BackupRef
 	eventuallyLive(t, project+" took its first scheduled backup", 10*time.Minute, func() bool {
 		var err error
