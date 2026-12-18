@@ -374,8 +374,9 @@ func TestBulkCampaignThroughTheServiceIsIdempotentAndTheLedgerAddsUp(t *testing.
 	if _, err := service.AcceptTerms(context.Background(), "bob", creditsTerms); err != nil {
 		t.Fatal(err)
 	}
-	if got := balanceOf(t, store, waiting); got != bulkAmount {
-		t.Fatalf("after acceptance balance = %d, want %d", got, bulkAmount)
+	// Accepting the terms lands the waiting campaign grant and the sign-up credit every verified account gets.
+	if got, want := balanceOf(t, store, waiting), bulkAmount+trialRules().TrialAmount; got != want {
+		t.Fatalf("after acceptance balance = %d, want %d", got, want)
 	}
 	creditInvariant(t, store, accepted)
 	creditInvariant(t, store, waiting)
