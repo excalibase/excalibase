@@ -485,7 +485,7 @@ func (a *K8sBackupAdapter) runRestore(
 	if err := a.createRestoreCluster(ctx, pc, inst, req, target); err != nil {
 		return nil, err
 	}
-	if err := a.waitForRecoveredCluster(ctx, target.namespace, target.project); err != nil {
+	if err := a.waitForRecoveredCluster(ctx, target.namespace, target.project, a.placementWatch(target.namespace)); err != nil {
 		return nil, err
 	}
 	// Inside the namespace, so its deletion compensates it.
@@ -592,7 +592,8 @@ func (a *K8sBackupAdapter) scheduleBackups(ctx context.Context, target restoreTa
 // healthy with a ready primary. Nothing but the operator writes that status,
 // so an operator that never reconciles — or never installed — can only end
 // in the wait's timeout, never in a completed restore.
-func (a *K8sBackupAdapter) waitForRecoveredCluster(ctx context.Context, namespace, projectID string) error {
+func (a *K8sBackupAdapter) waitForRecoveredCluster(ctx context.Context, namespace, projectID string,
+	giveUp ...func(context.Context) error) error {
 	cluster := domain.NewInfraNames(projectID).PostgresCluster()
 	return a.poller.WaitUntilReady(ctx, "recovered cluster "+cluster, func(ctx context.Context) (bool, error) {
 		obj, err := a.k8sClient.GetCRD(ctx, k8s.CNPGClusterGVR, namespace, cluster)
@@ -610,7 +611,7 @@ func (a *K8sBackupAdapter) waitForRecoveredCluster(ctx context.Context, namespac
 		primary, _, _ := unstructured.NestedString(obj.Object, "status", "currentPrimary")
 		ready, _, _ := unstructured.NestedInt64(obj.Object, "status", "readyInstances")
 		if primary == "" || ready < 1 {
-			return false, a.recoveryMissedTarget(ctx, namespace, cluster)
+			return false, a.stillRecovering(ctx, namespace, cluster, giveUp)
 		}
 		podReady, err := a.k8sClient.IsPodReady(ctx, namespace, primary)
 		if err != nil {

@@ -31,7 +31,7 @@ func (c *Client) PendingPods(ctx context.Context) ([]PendingPod, error) {
 		for i := range pods.Items {
 			pod := &pods.Items[i]
 			// The fake clientset ignores field selectors, so the phase is checked again.
-			if pod.Status.Phase == corev1.PodPending && schedulerRefused(pod) {
+			if Unschedulable(*pod) {
 				pending = append(pending, PendingPod{Namespace: pod.Namespace, Name: pod.Name, Since: pod.CreationTimestamp.Time})
 			}
 		}
@@ -42,7 +42,12 @@ func (c *Client) PendingPods(ctx context.Context) ([]PendingPod, error) {
 	}
 }
 
-func schedulerRefused(pod *corev1.Pod) bool {
+// Unschedulable reports whether pod is Pending because the scheduler found no
+// node for it.
+func Unschedulable(pod corev1.Pod) bool {
+	if pod.Status.Phase != corev1.PodPending {
+		return false
+	}
 	for _, condition := range pod.Status.Conditions {
 		if condition.Type == corev1.PodScheduled {
 			return condition.Status == corev1.ConditionFalse && condition.Reason == corev1.PodReasonUnschedulable
