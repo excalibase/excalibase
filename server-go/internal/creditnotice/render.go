@@ -15,7 +15,10 @@ type MailConfig struct {
 	StudioURL string
 }
 
-const dateLayout = "2 Jan 2006"
+const (
+	dateLayout = "2 Jan 2006"
+	signOff    = "\nThe Excalibase team\n"
+)
 
 // Render is the subject and plain-text body of a delivery. It uses only the notice's own details,
 // which belong to the one org it was recorded for.
@@ -52,7 +55,7 @@ func Render(d Delivery, cfg MailConfig) (subject, body string) {
 		fmt.Fprintf(&b, "Credit is back on your organisation %q, so the services we paused start again by themselves:\n", org)
 		writeServices(&b, d.Details.Services)
 		b.WriteString("\nThey may take a few minutes to be ready.\n")
-		b.WriteString("\nThe Excalibase team\n")
+		b.WriteString(signOff)
 		return subject, b.String()
 	}
 	b.WriteString("\nTo keep your services running, add credit. " + addCreditText(cfg) + "\n")
@@ -62,7 +65,7 @@ func Render(d Delivery, cfg MailConfig) (subject, body string) {
 	} else {
 		b.WriteString("They start again by themselves when credit returns.\n")
 	}
-	b.WriteString("\nThe Excalibase team\n")
+	b.WriteString(signOff)
 	return subject, b.String()
 }
 
@@ -74,7 +77,7 @@ func renderNothingToPause(b *strings.Builder, d Delivery, cfg MailConfig, org, d
 	writeNotDeployed(b, d, day)
 	b.WriteString("\nTo run these apps, add credit. " + addCreditText(cfg) + "\n")
 	writeUsageLink(b, cfg)
-	b.WriteString("\nThe Excalibase team\n")
+	b.WriteString(signOff)
 	return "Your Excalibase credit is used up", b.String()
 }
 
