@@ -13,19 +13,22 @@ import (
 // templates): one counters line, then one line per session. Times are Unix
 // milliseconds on the database's own clock. Housekeeping is an empty query
 // (pgjdbc's ping), SELECT 1, or SET, RESET, SHOW and DISCARD statements alone:
-// the engine opens each pool connection with two SETs in one query.
+// the engine opens each pool connection with two SETs in one query. The
+// statement count needs pg_stat_statements, which every project database has
+// (EXC-654); without it the query fails and the database stays awake.
 const activitySQL = `SELECT 'c|' || (extract(epoch FROM now()) * 1000)::bigint
-  || '|' || coalesce(sum(s.sessions), 0)
-  || '|' || coalesce(sum(s.tup_returned + s.tup_fetched + s.tup_inserted + s.tup_updated + s.tup_deleted), 0)
-  || '|' || coalesce(max(extract(epoch FROM s.stats_reset))::bigint, 0)
-FROM pg_stat_database s JOIN pg_database d ON d.oid = s.datid
-WHERE d.datallowconn AND NOT d.datistemplate AND d.datname <> 'postgres'
+  || '|' || (SELECT coalesce(sum(q.calls), 0) FROM pg_stat_statements q
+    JOIN pg_database d ON d.oid = q.dbid JOIN pg_roles r ON r.oid = q.userid
+    WHERE d.datallowconn AND NOT d.datistemplate AND d.datname <> 'postgres'
+    AND r.rolname NOT IN ('postgres', 'streaming_replica', 'cdc_watcher', 'excalibase_scheduler')
+    AND q.query !~* '^\s*select\s+\$\d+\s*;?\s*$')
+  || '|' || (SELECT coalesce(extract(epoch FROM stats_reset)::bigint, 0) FROM pg_stat_statements_info)
 UNION ALL
 SELECT 's|' || (extract(epoch FROM a.backend_start) * 1000)::bigint
   || '|' || coalesce((extract(epoch FROM a.state_change) * 1000)::bigint, 0)
   || '|' || coalesce(a.state, '')
   || '|' || CASE WHEN a.query ~* '^(\s*(select\s+1|(set|reset|show|discard)(\s[^;]*)?)?\s*;)*\s*(select\s+1|(set|reset|show|discard)(\s[^;]*)?)?\s*$' THEN 'h' ELSE 'w' END
-  || '|' || CASE WHEN a.backend_type = 'client backend' AND a.usename NOT IN ('postgres', 'streaming_replica', 'cdc_watcher') THEN 'c' ELSE 'p' END
+  || '|' || CASE WHEN a.backend_type = 'client backend' AND a.usename NOT IN ('postgres', 'streaming_replica', 'cdc_watcher', 'excalibase_scheduler') THEN 'c' ELSE 'p' END
 FROM pg_stat_activity a JOIN pg_database d ON d.oid = a.datid
 WHERE d.datallowconn AND NOT d.datistemplate AND d.datname <> 'postgres' AND a.pid <> pg_backend_pid()`
 
@@ -64,7 +67,7 @@ func parseActivity(out string) (ActivitySample, error) {
 		fields := strings.Split(line, "|")
 		var err error
 		switch {
-		case fields[0] == "c" && len(fields) == 5:
+		case fields[0] == "c" && len(fields) == 4:
 			counters++
 			err = parseCounters(&sample, fields[1:])
 		case fields[0] == "s" && len(fields) == 6:
@@ -90,7 +93,7 @@ func parseCounters(sample *ActivitySample, fields []string) error {
 		return err
 	}
 	sample.At = time.UnixMilli(numbers[0])
-	sample.Sessions, sample.Tuples, sample.StatsReset = numbers[1], numbers[2], numbers[3]
+	sample.Calls, sample.StatsReset = numbers[1], numbers[2]
 	return nil
 }
 

@@ -22,7 +22,7 @@ func (f *fakeExec) ExecInPod(_ context.Context, namespace, pod, container string
 	return f.out, f.err
 }
 
-const sampleOut = `c|1765587600123|17|4200|0
+const sampleOut = `c|1765587600123|4200|0
 s|1765586400000|1765587590000|idle|h|c
 s|1765584000000|1765584000500|active|w|p
 s|1765587500000|1765587600000|idle in transaction|w|c
@@ -40,7 +40,7 @@ func TestKubeActivity_ReadsTheSampleAsPostgresOverThePodsSocket(t *testing.T) {
 	if !slices.Contains(exec.cmd, "postgres") || !slices.Contains(exec.cmd, activitySQL) {
 		t.Fatalf("command %v", exec.cmd)
 	}
-	if !sample.At.Equal(time.UnixMilli(1765587600123)) || sample.Sessions != 17 || sample.Tuples != 4200 || sample.StatsReset != 0 {
+	if !sample.At.Equal(time.UnixMilli(1765587600123)) || sample.Calls != 4200 || sample.StatsReset != 0 {
 		t.Fatalf("counters %+v", sample)
 	}
 	want := []Backend{
@@ -59,11 +59,11 @@ func TestKubeActivity_ReadsTheSampleAsPostgresOverThePodsSocket(t *testing.T) {
 func TestKubeActivity_RefusesWhatItCannotRead(t *testing.T) {
 	for name, out := range map[string]string{
 		"no counters":       "s|1|2|idle|h|c\n",
-		"two counter lines": "c|1|2|3|0\nc|1|2|3|0\n",
-		"a bad number":      "c|1|x|3|0\n",
-		"a short session":   "c|1|2|3|0\ns|1|2|idle\n",
-		"an unknown line":   "c|1|2|3|0\nq|1\n",
-		"a bad flag":        "c|1|2|3|0\ns|1|2|idle|z|c\n",
+		"two counter lines": "c|1|2|0\nc|1|2|0\n",
+		"a bad number":      "c|1|x|0\n",
+		"a short session":   "c|1|2|0\ns|1|2|idle\n",
+		"an unknown line":   "c|1|2|0\nq|1\n",
+		"a bad flag":        "c|1|2|0\ns|1|2|idle|z|c\n",
 	} {
 		if _, err := NewKubeActivity(&fakeExec{out: out}).Sample(context.Background(), "ns", "db-1"); err == nil {
 			t.Errorf("%s: read as a sample", name)
@@ -80,5 +80,14 @@ func TestKubeActivity_RefusesWhatItCannotRead(t *testing.T) {
 func TestActivitySQL_ReadsOnlyTheAppDatabases(t *testing.T) {
 	if strings.Count(activitySQL, "d.datname <> 'postgres'") != 2 {
 		t.Fatal("the query does not leave the postgres database out of both parts")
+	}
+}
+
+// The roles whose work never keeps a database awake are written into the query
+// itself, in both the statement count and the session list.
+func TestActivitySQL_LeavesThePlatformsRolesOut(t *testing.T) {
+	roles := "NOT IN ('postgres', 'streaming_replica', 'cdc_watcher', 'excalibase_scheduler')"
+	if strings.Count(activitySQL, roles) != 2 {
+		t.Fatal("the platform's roles are not left out of both parts")
 	}
 }

@@ -90,7 +90,7 @@ func TestSleepLoop_AnUnreadableClusterMovesNothing(t *testing.T) {
 func TestSleepLoop_WorkAfterTheIdleReadingStopsTheSleep(t *testing.T) {
 	f := newSleepFixture(t, awakeDB("a"))
 	start := f.clock
-	busy := quiet(start.Add(time.Hour), 5, 900)
+	busy := quiet(start.Add(time.Hour), 900)
 	f.activity.samples["ns-a"] = []ActivitySample{still(start), still(start.Add(time.Hour)), busy}
 	f.pass(0)
 	report := f.pass(time.Hour)
@@ -106,7 +106,7 @@ func TestSleepLoop_WorkAfterTheIdleReadingStopsTheSleep(t *testing.T) {
 func TestSleepLoop_AnUnreadableSecondSampleStopsTheSleep(t *testing.T) {
 	f := newSleepFixture(t, awakeDB("a"))
 	start := f.clock
-	f.activity.samples["ns-a"] = []ActivitySample{still(start), still(start.Add(time.Hour)), {Tuples: -1}}
+	f.activity.samples["ns-a"] = []ActivitySample{still(start), still(start.Add(time.Hour)), {Calls: -1}}
 	f.pass(0)
 	f.pass(time.Hour)
 	if len(f.pool.slept) != 0 || len(f.public.toWaker) != 0 {

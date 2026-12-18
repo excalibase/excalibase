@@ -8,8 +8,10 @@ import (
 
 // An awake serverless database is judged idle by what its clients do, never by
 // how many connections it has: the engine's pool keeps one open and pings it,
-// and the CDC watcher streams all the time (EXC-995, design in
-// docs/plans/EXC-994-warm-pods.md).
+// the CDC watcher streams all the time, and the scheduler and the metrics
+// sampler connect and read on their own (EXC-995, design in
+// docs/plans/EXC-994-warm-pods.md). Every count is by role, so the platform's
+// own work is never a client's.
 
 // Backend is one session on an app database, as pg_stat_activity shows it.
 type Backend struct {
@@ -20,7 +22,7 @@ type Backend struct {
 	// Work is a query that is more than housekeeping (a ping, SET, SHOW, ...).
 	Work bool
 	// Platform is the platform's own session: a non-client backend, or one of
-	// postgres, streaming_replica or cdc_watcher.
+	// postgres, streaming_replica, cdc_watcher or excalibase_scheduler.
 	Platform bool
 }
 
@@ -28,11 +30,11 @@ type Backend struct {
 type ActivitySample struct {
 	// At is the database's own clock when it was read.
 	At time.Time
-	// Sessions is pg_stat_database.sessions summed over the app databases.
-	Sessions int64
-	// Tuples is the rows read and written, summed over the app databases.
-	Tuples int64
-	// StatsReset is the latest stats reset, as a Unix time.
+	// Calls is the statements pg_stat_statements counted for client roles in
+	// the app databases, housekeeping left out. It is what shows a client that
+	// connected, queried and left between two readings.
+	Calls int64
+	// StatsReset is when those counts were last reset, as a Unix time.
 	StatsReset int64
 	Backends   []Backend
 }
@@ -40,21 +42,15 @@ type ActivitySample struct {
 // Active reports whether the database did client work between prev and cur. A
 // first sample, or counters that went back, count as activity.
 func Active(prev *ActivitySample, cur ActivitySample) bool {
-	if prev == nil || cur.StatsReset != prev.StatsReset || cur.Sessions < prev.Sessions || cur.Tuples < prev.Tuples {
+	if prev == nil || cur.StatsReset != prev.StatsReset || cur.Calls < prev.Calls {
 		return true
 	}
-	var started int64
 	for _, b := range cur.Backends {
-		if b.Started.After(prev.At) {
-			started++
-		}
 		if !b.Platform && clientWorked(b, prev.At) {
 			return true
 		}
 	}
-	// A client that connected and left between the samples shows only in the
-	// session count. A new session reads catalogs, so rows only count with none.
-	return cur.Sessions-prev.Sessions > started || (started == 0 && cur.Tuples > prev.Tuples)
+	return cur.Calls > prev.Calls
 }
 
 // clientWorked: an open transaction, a statement running now, or one that
