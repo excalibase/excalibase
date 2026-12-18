@@ -387,6 +387,8 @@ type AppConfig struct {
 	// Services: "cilium" or empty (EXC-923). Only a Cilium datapath reads a
 	// loadBalancerSourceRanges deny list as one.
 	DBEdgeDatapath string
+	// DBEdgeNodes is which nodes answer the database ports: "" the shared address only, "all" every node.
+	DBEdgeNodes string
 
 	// AutoPauseEnabled runs the hourly idle-pause sweep (EXC-280): projects on
 	// tiers with autoPauseAfterDays > 0 are warned at N-1 idle days and paused
@@ -558,6 +560,7 @@ func (c AppConfig) Validate() error {
 		c.validateAppTmpPercent,
 		c.validateNodeFailureTolerationSeconds,
 		c.validateSnapshotSpool,
+		c.validateDBEdgeNodes,
 		c.validateTenantStorageClasses,
 		c.validateTenantStorage,
 		c.validateEdge,
@@ -679,6 +682,7 @@ func load() AppConfig {
 		DBEndpointPortQuarantine: envDuration("EXCALIBASE_DB_ENDPOINT_PORT_QUARANTINE", DefaultDBEndpointPortQuarantine),
 		DBEndpointSharedIPKey:    envOr("EXCALIBASE_DB_ENDPOINT_SHARED_IP_KEY", DefaultDBEndpointSharedIPKey),
 		DBEdgeDatapath:           envDBEdgeDatapath(EnvDBEdgeDatapath),
+		DBEdgeNodes:              os.Getenv(EnvDBEdgeNodes),
 
 		JWTRequireAud:                  envBool("JWT_REQUIRE_AUD", true),
 		JWTAudPrefix:                   envOr("AUTH_AUD_PREFIX", "excalibase:"),
@@ -1177,18 +1181,6 @@ func mcpDataPlaneURL() string {
 func envOr(key, fallback string) string {
 	if v := os.Getenv(key); v != "" {
 		return v
-	}
-	return fallback
-}
-
-// envBool reads a boolean flag. Accepts 1/true/yes/on and 0/false/no/off
-// (case-insensitive); unset or unrecognised values yield the fallback.
-func envBool(key string, fallback bool) bool {
-	switch strings.ToLower(strings.TrimSpace(os.Getenv(key))) {
-	case "1", "true", "yes", "on":
-		return true
-	case "0", "false", "no", "off":
-		return false
 	}
 	return fallback
 }

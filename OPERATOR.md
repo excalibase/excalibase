@@ -1137,6 +1137,19 @@ exactly what turning the setting off would cost them.
 | `EXCALIBASE_DB_ENDPOINT_PORT_RANGE` | `30000-30999` | Inclusive window ports are allocated from. Anything present but unparseable, inverted or privileged **stops the platform from starting**. |
 | `EXCALIBASE_DB_ENDPOINT_PORT_QUARANTINE` | `720h` (30 days) | How long a freed port is held back before it can be reissued. |
 | `EXCALIBASE_DB_ENDPOINT_SHARED_IP_KEY` | `excalibase-db-edge` | MetalLB sharing key. Every project's Service carries it, which is what puts them on one address. |
+| `DB_EDGE_NODES` | *(empty)* | `all`: every node answers each database port, not only the node holding the shared address (see below). |
+
+**Every node answers (`DB_EDGE_NODES=all`).** The shared address lives on one node, so the
+ports are dead while that node is (469 to 493 s measured). With `all`, each Service also holds
+a node port equal to its public port, so every node answers it: give the database names one
+A record per node, or a list of hosts in the client. It needs `DB_EDGE_DATAPATH=cilium`, a port
+range inside 30000-32767, Cilium's `bpf.lbSourceRangeAllTypes`
+(`CILIUM_LB_SOURCE_RANGE_ALL_TYPES=true` for `rke2/node/cilium-config.sh`) so that allow lists
+and blocked addresses apply to the node ports too, and the range open on every node's firewall.
+**Turn it off here before turning `lbSourceRangeAllTypes` off**, and let the restart finish:
+a node port left behind would answer outside a project's list. The server re-renders every
+open database once after each start. A port another Service already holds is served on the
+shared address only, and logged. The IPv6 address of a database is unaffected.
 
 **Allow-list (EXC-665).** An Admin
 names who may connect (`GET/PUT /api/projects/{id}/db-endpoint/allowed-sources`,
@@ -1146,7 +1159,7 @@ audited as `db_endpoint.allowed_sources.update`). The list is rendered as
 the DocumentDB Mongo port, MySQL), which Cilium's kube-proxy replacement (and
 kube-proxy) enforce at the node before any SNAT; those Services then allocate
 no NodePort (`allocateLoadBalancerNodePorts: false`), because Cilium applies
-the list to the load-balancer address only. Entries are IPv4/IPv6 addresses
+the list to the load-balancer address only (unless `DB_EDGE_NODES=all`, above). Entries are IPv4/IPv6 addresses
 or ranges, at most 20 and at least one IPv4 (the shared address is IPv4, and
 kube-proxy ignores a list with no entry of the Service's family), no `/0`
 (that is `allowAny`), nothing wider than /8 (IPv4) or /16 (IPv6), no

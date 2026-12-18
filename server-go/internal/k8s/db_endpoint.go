@@ -3,7 +3,9 @@ package k8s
 import (
 	"context"
 	"fmt"
+	"log"
 	"slices"
+	"strings"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -86,6 +88,8 @@ type PublicDBServiceSpec struct {
 	// NoNodePorts keeps the Service off every node's NodePort, which would
 	// answer outside SourceRanges.
 	NoNodePorts bool
+	// NodePort, when set, also publishes the Service on every node at this number.
+	NodePort int
 	// IPv6Address renders the Service single-stack IPv6 on this address of
 	// AddressPool (EXC-925). Empty renders it as before.
 	IPv6Address string
@@ -98,6 +102,22 @@ type PublicDBServiceSpec struct {
 // re-renders an existing one onto the port the project currently holds.
 // Idempotent, so a retried enable and a resume after a pause both converge.
 func (c *Client) EnsurePublicDBService(ctx context.Context, namespace string, spec PublicDBServiceSpec) error {
+	err := c.ensurePublicDBService(ctx, namespace, spec)
+	if spec.NodePort != 0 && nodePortTaken(err) {
+		// Another Service holds the number: the database stays reachable on the shared address alone.
+		log.Printf("WARN: node port %d is taken; %s/%s answers on its load balancer address only", spec.NodePort, namespace, spec.Name)
+		spec.NodePort = 0
+		return c.ensurePublicDBService(ctx, namespace, spec)
+	}
+	return err
+}
+
+// nodePortTaken is the API server's refusal of a node port another Service holds.
+func nodePortTaken(err error) bool {
+	return apierrors.IsInvalid(err) && strings.Contains(err.Error(), "already allocated")
+}
+
+func (c *Client) ensurePublicDBService(ctx context.Context, namespace string, spec PublicDBServiceSpec) error {
 	if spec.DenySourceRanges && len(spec.SourceRanges) == 0 {
 		return fmt.Errorf("render public database service %s: a deny list names at least one address", spec.Name)
 	}
@@ -255,6 +275,7 @@ func buildPublicDBService(namespace string, spec PublicDBServiceSpec, selector m
 				Port:       int32(spec.Port),
 				TargetPort: intstr.FromInt(serviceTargetPort(spec)),
 				Protocol:   corev1.ProtocolTCP,
+				NodePort:   int32(spec.NodePort),
 			}},
 		},
 	}

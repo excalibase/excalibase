@@ -51,5 +51,12 @@ func startBanSweeper(sqlStore storage.PlatformStore, endpoints *service.DBEndpoi
 		}
 	}
 	lock := leaderLock(sqlStore, banSweepLockID)
-	return endpoints.StartBanSweeper(context.Background(), service.NewLeadership(lock), banSweepInterval)
+	leader := service.NewLeadership(lock)
+	stopSweep := endpoints.StartBanSweeper(context.Background(), leader, banSweepInterval)
+	// Once after boot, so databases opened before DB_EDGE_NODES changed follow it.
+	stopResync := endpoints.StartEveryNodeResync(context.Background(), leader, banSweepInterval)
+	return func() {
+		stopResync()
+		stopSweep()
+	}
 }

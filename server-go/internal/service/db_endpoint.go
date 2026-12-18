@@ -107,6 +107,8 @@ type DBEndpointServiceConfig struct {
 	// renders Services as before it.
 	AllowList storage.DBSourceAllowListStore
 	Flags     features.Flags
+	// EveryNode publishes each database on every node at its public port, not only on the shared address.
+	EveryNode bool
 }
 
 // DBEndpointService is the control plane's view of one project's public
@@ -122,6 +124,7 @@ type DBEndpointService struct {
 	claimer      ProjectOperationClaimer
 	allowList    storage.DBSourceAllowListStore
 	flags        features.Flags
+	everyNode    bool
 	// bans and datapath are the blocked addresses (EXC-923); nil bans means none.
 	bans     storage.DBBanStore
 	datapath string
@@ -168,6 +171,7 @@ func NewDBEndpointService(c DBEndpointServiceConfig) *DBEndpointService {
 		claimer:      claimerOrInProcess(c.Claimer),
 		allowList:    c.AllowList,
 		flags:        c.Flags,
+		everyNode:    c.EveryNode,
 		now:          time.Now,
 		goneTimeout:  defaultServiceGoneTimeout,
 		gonePoll:     defaultServiceGonePoll,
@@ -584,31 +588,6 @@ func (s *DBEndpointService) publishServicesWith(ctx context.Context, inst *domai
 		}
 	}
 	return s.publishIPv6(ctx, inst, ipv6Address, specs, policy, strictIPv6)
-}
-
-// publishWithPolicy creates one Service carrying the project's access policy and,
-// when the policy is enforced, reads it back.
-func (s *DBEndpointService) publishWithPolicy(ctx context.Context, inst *domain.DatabaseInstance, spec k8s.PublicDBServiceSpec, policy sourcePolicy) error {
-	spec.SourceRanges, spec.NoNodePorts, spec.DenySourceRanges = policy.ranges, policy.noNodePorts, policy.deny
-	if err := s.ensureServiceObserved(ctx, inst, spec); err != nil {
-		return err
-	}
-	if policy.enforced || s.guardOn(ctx) {
-		return s.confirmSourceRanges(ctx, inst.Namespace, spec)
-	}
-	return nil
-}
-
-// publishUnderPolicy is publishWithPolicy with the policy read from the project's stored rules.
-func (s *DBEndpointService) publishUnderPolicy(ctx context.Context, inst *domain.DatabaseInstance, spec k8s.PublicDBServiceSpec) error {
-	policy, err := s.servicePolicy(ctx, inst.ProjectID)
-	if err != nil {
-		return err
-	}
-	if err := s.publishWithPolicy(ctx, inst, spec, policy); err != nil {
-		return err
-	}
-	return s.publishReaderIPv6(ctx, inst, spec, policy)
 }
 
 // openIngress lets outside traffic through the project's namespace isolation
