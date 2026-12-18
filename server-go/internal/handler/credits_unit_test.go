@@ -83,7 +83,7 @@ func (l *stubLedger) AdjustCredit(_ context.Context, adjustment credits.Adjustme
 	return credits.Entry{ID: 7, OrgID: adjustment.OrgID, Amount: adjustment.Amount}, l.adjustErr
 }
 
-var unitRules = credits.Rules{TrialAmount: credits.FromDollars(300), TrialDays: 90, TrialCap: 40, AdminCap: credits.FromDollars(1000), TermsVersion: "terms-1"}
+var unitRules = credits.Rules{TrialAmount: credits.FromDollars(300), TrialDays: 90, AdminCap: credits.FromDollars(1000), TermsVersion: "terms-1"}
 
 // unitMembers lets one person into one org.
 type unitMembers struct{ orgID, userID string }

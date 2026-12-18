@@ -62,14 +62,14 @@ func (matrixLedger) BulkCampaigns(context.Context) ([]credits.BulkCampaignTotals
 }
 
 func matrixCreditsHandler(members *fakePlatform) *handler.CreditsHandler {
-	rules := credits.Rules{TrialAmount: credits.FromDollars(300), TrialDays: 90, TrialCap: 40, AdminCap: credits.FromDollars(1000), TermsVersion: "v1"}
+	rules := credits.Rules{TrialAmount: credits.FromDollars(300), TrialDays: 90, AdminCap: credits.FromDollars(1000), TermsVersion: "v1"}
 	return handler.NewCreditsHandler(credits.NewService(matrixLedger{}, rules, nil), members, "https://example.test/terms")
 }
 
 func TestCreditsRulesComeFromConfig(t *testing.T) {
-	cfg := config.AppConfig{Credits: config.CreditsConfig{TrialDollars: 123, TrialDays: 7, TrialCap: 3, AdminGrantCapDollars: 9, TermsVersion: "v9"}}
+	cfg := config.AppConfig{Credits: config.CreditsConfig{TrialDollars: 123, TrialDays: 7, AdminGrantCapDollars: 9, TermsVersion: "v9"}}
 	rules := creditRules(cfg)
-	if rules.TrialAmount != credits.FromDollars(123) || rules.TrialDays != 7 || rules.TrialCap != 3 || rules.AdminCap != credits.FromDollars(9) || rules.TermsVersion != "v9" {
+	if rules.TrialAmount != credits.FromDollars(123) || rules.TrialDays != 7 || rules.AdminCap != credits.FromDollars(9) || rules.TermsVersion != "v9" {
 		t.Fatalf("%+v", rules)
 	}
 }
@@ -264,7 +264,7 @@ func (l *claimedLedger) CreditTrialState(context.Context, string) (credits.Trial
 }
 
 func TestCreditSignupSkipsTheGrantForSomeoneWhoAlreadyHoldsAClaim(t *testing.T) {
-	for state, wantGrants := range map[string]int{"granted": 0, "refused": 0, "none": 1, "waitlisted": 1} {
+	for state, wantGrants := range map[string]int{"granted": 0, "refused": 0, "none": 1} {
 		ledger := &claimedLedger{state: credits.TrialState{State: state}}
 		signup := creditSignup{svc: credits.NewService(ledger, credits.Rules{TermsVersion: "v1"}, nil), flags: features.NewStatic(features.Credits)}
 		signup.GrantOnVerified(context.Background(), "u1")

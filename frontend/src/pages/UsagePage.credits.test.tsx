@@ -36,11 +36,6 @@ describe('Usage & credits with the credits feature on', () => {
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/credits/terms', { version: 'v1' }));
   });
 
-  test('says where a waitlisted person stands', async () => {
-    const overview = creditOverview({ balanceMicros: 0, lots: [], entries: [], nextExpiry: null, trial: { state: 'waitlisted', position: 7, amountMicros: 300_000_000, days: 90 } });
-    mountWith({ projects: [project('p1')], tiers: [FREE], features: ON, credits: overview }, <UsagePage />);
-    expect(await screen.findByText(/number 7 in line/)).toBeInTheDocument();
-  });
 
   test('a failed credit read says so and keeps the plan', async () => {
     mountWith({ projects: [project('p1')], tiers: [FREE], features: ON }, <UsagePage />);

@@ -10,7 +10,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/credits"
 )
 
-// creditGrantLockSpace serialises sign-up grants, so the trial cap is counted
+// creditGrantLockSpace serialises sign-up grants, so an identity is checked
 // against every grant already committed.
 const creditGrantLockSpace = 866
 
@@ -78,7 +78,7 @@ func (s *Store) GrantCreditTrial(ctx context.Context, userID string, rules credi
 	}
 	candidate, err := loadGrantCandidate(ctx, tx, userID)
 	if errors.Is(err, credits.ErrUserNotFound) {
-		return result, errors.Join(err, leaveCreditQueue(ctx, tx, userID), tx.Commit())
+		return result, errors.Join(err, tx.Commit())
 	}
 	if err != nil {
 		return result, err
@@ -88,25 +88,14 @@ func (s *Store) GrantCreditTrial(ctx context.Context, userID string, rules credi
 		return result, err
 	}
 	if plan.refusal != "" {
-		// Whoever cannot be granted leaves the queue, so they never hold a place a newcomer is owed.
 		if plan.refusal == credits.OutcomeIdentityClaimed {
 			err = recordRefusedGrant(ctx, tx, userID, plan.orgID, now)
-		}
-		if err == nil {
-			err = leaveCreditQueue(ctx, tx, userID)
 		}
 		return credits.GrantResult{Outcome: plan.refusal, OrgID: plan.orgID}, commitUnless(tx, err)
 	}
 	result.OrgID = plan.orgID
-	if queued, err := mustWait(ctx, tx, userID, rules, now); err != nil || queued {
-		result.Outcome = credits.OutcomeWaitlisted
-		return result, commitUnless(tx, err)
-	}
 	entryID, err := writeTrialGrant(ctx, tx, trialGrantParams{userID: userID, orgID: plan.orgID, rules: rules, candidate: candidate, identities: plan.identities, now: now})
 	if err != nil {
-		return result, err
-	}
-	if err := leaveCreditQueue(ctx, tx, userID); err != nil {
 		return result, err
 	}
 	result.Outcome, result.EntryID = credits.OutcomeGranted, entryID
@@ -140,13 +129,8 @@ func planGrant(ctx context.Context, tx *sql.Tx, userID string, rules credits.Rul
 	return grantPlan{orgID: orgID, identities: identities}, nil
 }
 
-func leaveCreditQueue(ctx context.Context, tx *sql.Tx, userID string) error {
-	_, err := tx.ExecContext(ctx, `DELETE FROM credit_waitlist WHERE user_id = $1`, userID)
-	return err
-}
-
-// commitUnless commits when nothing failed, so a refusal or a place in the
-// queue is kept while an error leaves nothing behind.
+// commitUnless commits when nothing failed, so a refusal is kept while an
+// error leaves nothing behind.
 func commitUnless(tx *sql.Tx, err error) error {
 	if err != nil {
 		return err
@@ -228,36 +212,6 @@ func recordRefusedGrant(ctx context.Context, tx *sql.Tx, userID, orgID string, n
 	return err
 }
 
-// eligibleAheadSQL counts the queued people ahead of one person who could take a place today. Someone who
-// upgraded, was suspended or deactivated, lost their free org or never accepted the current terms is not
-// counted, so they cannot hold up the people behind them.
-const eligibleAheadSQL = `SELECT count(*) FROM credit_waitlist w
-	JOIN users u ON u.id = w.user_id
-	JOIN credit_terms_acceptances t ON t.user_id = u.id AND t.terms_version = $2
-	WHERE w.seq < (SELECT seq FROM credit_waitlist WHERE user_id = $1)
-	  AND u.email_verified_at IS NOT NULL AND u.active AND COALESCE(NULLIF(u.kind, ''), 'human') = 'human'
-	  AND NOT EXISTS (SELECT 1 FROM abuse_suspensions a WHERE a.user_id = u.id)
-	  AND EXISTS (SELECT 1 FROM orgs o WHERE o.owner_id = u.id AND UPPER(o.tier) = 'FREE')
-	  AND NOT EXISTS (SELECT 1 FROM credit_grant_claims c WHERE c.claim_kind = 'user' AND c.claim_value = u.id)`
-
-// mustWait puts the person in the queue when the cap is full or others who
-// asked first still wait for the places that are free.
-func mustWait(ctx context.Context, tx *sql.Tx, userID string, rules credits.Rules, now time.Time) (bool, error) {
-	var holders, ahead int
-	if err := tx.QueryRowContext(ctx,
-		`SELECT count(*) FROM credit_lots l JOIN credit_entries e ON e.id = l.source_entry_id
-		 WHERE e.kind = 'grant_trial' AND l.remaining_micros > 0 AND (l.expires_at IS NULL OR l.expires_at > $1)`, now.UTC()).Scan(&holders); err != nil {
-		return false, err
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO credit_waitlist (user_id, queued_at) VALUES ($1, $2) ON CONFLICT (user_id) DO NOTHING`, userID, now.UTC()); err != nil {
-		return false, err
-	}
-	if err := tx.QueryRowContext(ctx, eligibleAheadSQL, userID, rules.TermsVersion).Scan(&ahead); err != nil {
-		return false, err
-	}
-	return holders >= rules.TrialCap || ahead >= rules.TrialCap-holders, nil
-}
-
 // trialGrantParams is everything a trial grant writes: who gets it, under which rules, and the claims it takes.
 type trialGrantParams struct {
 	userID, orgID string
@@ -298,7 +252,7 @@ func writeTrialGrant(ctx context.Context, tx *sql.Tx, grant trialGrantParams) (i
 }
 
 // PendingCreditTrialUsers are verified people with a free org who accepted the
-// terms and neither hold a claim nor wait in the queue, oldest acceptance first.
+// terms and hold no claim, oldest acceptance first.
 func (s *Store) PendingCreditTrialUsers(ctx context.Context, termsVersion string, limit int) ([]string, error) {
 	return s.userIDs(ctx,
 		`SELECT t.user_id FROM credit_terms_acceptances t JOIN users u ON u.id = t.user_id
@@ -306,13 +260,7 @@ func (s *Store) PendingCreditTrialUsers(ctx context.Context, termsVersion string
 		   AND NOT EXISTS (SELECT 1 FROM abuse_suspensions a WHERE a.user_id = u.id)
 		   AND EXISTS (SELECT 1 FROM orgs o WHERE o.owner_id = u.id AND UPPER(o.tier) = 'FREE')
 		   AND NOT EXISTS (SELECT 1 FROM credit_grant_claims c WHERE c.claim_kind = 'user' AND c.claim_value = u.id)
-		   AND NOT EXISTS (SELECT 1 FROM credit_waitlist w WHERE w.user_id = u.id)
 		 ORDER BY t.accepted_at, t.user_id LIMIT $2`, termsVersion, limit)
-}
-
-// CreditWaitlist is the queue, first come first.
-func (s *Store) CreditWaitlist(ctx context.Context, limit int) ([]string, error) {
-	return s.userIDs(ctx, `SELECT user_id FROM credit_waitlist ORDER BY seq LIMIT $1`, limit)
 }
 
 func (s *Store) userIDs(ctx context.Context, query string, args ...any) ([]string, error) {
@@ -332,7 +280,7 @@ func (s *Store) userIDs(ctx context.Context, query string, args ...any) ([]strin
 	return ids, rows.Err()
 }
 
-// CreditTrialState is where the person stands: granted, waitlisted, refused or none.
+// CreditTrialState is where the person stands: granted, refused or none.
 func (s *Store) CreditTrialState(ctx context.Context, userID string) (credits.TrialState, error) {
 	var entry sql.NullInt64
 	err := s.db.QueryRowContext(ctx, `SELECT entry_id FROM credit_grant_claims WHERE claim_kind = 'user' AND claim_value = $1`, userID).Scan(&entry)
@@ -344,11 +292,5 @@ func (s *Store) CreditTrialState(ctx context.Context, userID string) (credits.Tr
 	case !errors.Is(err, sql.ErrNoRows):
 		return credits.TrialState{}, err
 	}
-	var position int
-	err = s.db.QueryRowContext(ctx,
-		`SELECT count(*) FROM credit_waitlist WHERE seq <= (SELECT seq FROM credit_waitlist WHERE user_id = $1)`, userID).Scan(&position)
-	if err != nil || position == 0 {
-		return credits.TrialState{State: "none"}, err
-	}
-	return credits.TrialState{State: "waitlisted", Position: position}, nil
+	return credits.TrialState{State: "none"}, nil
 }

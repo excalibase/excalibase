@@ -14,7 +14,6 @@ type recordingLedger struct {
 	adjustments      []Adjustment
 	terms            map[string]string
 	grants           []string
-	waitlist         []string
 	pending          []string
 	outcomes         map[string]GrantOutcome
 	expired          int
@@ -54,11 +53,7 @@ func (l *recordingLedger) PendingCreditTrialUsers(context.Context, string, int) 
 	return l.pending, nil
 }
 
-func (l *recordingLedger) CreditWaitlist(context.Context, int) ([]string, error) {
-	return l.waitlist, nil
-}
-
-var testRules = Rules{TrialAmount: FromDollars(300), TrialDays: 90, TrialCap: 40, AdminCap: FromDollars(1000), TermsVersion: "terms-1"}
+var testRules = Rules{TrialAmount: FromDollars(300), TrialDays: 90, AdminCap: FromDollars(1000), TermsVersion: "terms-1"}
 
 var serviceNow = time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 
@@ -138,14 +133,11 @@ func TestAcceptTermsTakesOnlyTheCurrentVersionAndThenTriesTheGrant(t *testing.T)
 	}
 }
 
-func TestSweepExpiresGrantsPendingAndServesTheQueueUntilTheCapIsFull(t *testing.T) {
-	ledger := &recordingLedger{
-		pending: []string{"a", "b"}, waitlist: []string{"c", "d", "e"},
-		outcomes: map[string]GrantOutcome{"a": OutcomeWaitlisted, "b": OutcomeWaitlisted, "c": OutcomeGranted, "d": OutcomeWaitlisted},
-	}
+func TestSweepExpiresAndGrantsEveryPendingPerson(t *testing.T) {
+	ledger := &recordingLedger{pending: []string{"a", "b"}}
 	newTestService(ledger).Sweep(context.Background())
-	if ledger.expired != 1 || strings.Join(ledger.grants, "") != "abcd" {
-		t.Fatalf("expired %d grants %v: every new arrival is queued, then the queue stops at the first person who still must wait", ledger.expired, ledger.grants)
+	if ledger.expired != 1 || strings.Join(ledger.grants, "") != "ab" {
+		t.Fatalf("expired %d grants %v", ledger.expired, ledger.grants)
 	}
 }
 

@@ -36,11 +36,6 @@ describe('CreditsSection', () => {
     expect(screen.queryByRole('checkbox')).toBeNull();
   });
 
-  test('a waitlisted person is told their place, and nothing to accept', async () => {
-    mountSection(offer({ state: 'waitlisted', position: 7 }));
-    expect(await screen.findByText(/number 7 in line/)).toBeInTheDocument();
-    expect(screen.queryByRole('checkbox')).toBeNull();
-  });
 
   test('the expiry line counts the days left', async () => {
     mountSection(creditOverview({ nextExpiry: '2027-02-25T00:00:00Z' }));

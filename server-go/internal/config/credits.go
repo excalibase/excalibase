@@ -17,9 +17,6 @@ type CreditsConfig struct {
 	TrialDollars int
 	// TrialDays is how long the sign-up credit lasts.
 	TrialDays int
-	// TrialCap is how many orgs may hold unexpired sign-up credit at once;
-	// later people wait in a first-come queue.
-	TrialCap int
 	// AdminGrantCapDollars is the most one admin action may add or take away.
 	AdminGrantCapDollars int
 	// TermsVersion names the credit terms a person accepts before the grant.
@@ -55,7 +52,6 @@ func loadCredits() CreditsConfig {
 	cfg := CreditsConfig{
 		TrialDollars:         number("CREDITS_TRIAL_DOLLARS", 300, 1),
 		TrialDays:            number("CREDITS_TRIAL_DAYS", 90, 1),
-		TrialCap:             number("CREDITS_TRIAL_CAP", 40, 1),
 		AdminGrantCapDollars: number("CREDITS_ADMIN_GRANT_CAP_DOLLARS", 1000, 1),
 		TermsVersion:         envOr("CREDITS_TERMS_VERSION", defaultCreditTermsVersion),
 		TermsURL:             envOr("CREDITS_TERMS_URL", defaultCreditTermsURL),

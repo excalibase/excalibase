@@ -10,7 +10,6 @@ import (
 type Rules struct {
 	TrialAmount  Micros
 	TrialDays    int
-	TrialCap     int
 	AdminCap     Micros
 	TermsVersion string
 	// Metered is true once a usage meter runs: lots then wait for each org's meter watermark.
@@ -26,7 +25,6 @@ type GrantOutcome string
 const (
 	OutcomeGranted         GrantOutcome = "granted"
 	OutcomeAlreadyGranted  GrantOutcome = "already_granted"
-	OutcomeWaitlisted      GrantOutcome = "waitlisted"
 	OutcomeNeedsTerms      GrantOutcome = "needs_terms"
 	OutcomeNotEligible     GrantOutcome = "not_eligible"
 	OutcomeIdentityClaimed GrantOutcome = "identity_claimed"
@@ -93,8 +91,7 @@ type Statement struct {
 
 // TrialState is where a person stands with the sign-up credit.
 type TrialState struct {
-	State    string `json:"state"`
-	Position int    `json:"position,omitempty"`
+	State string `json:"state"`
 }
 
 // Ledger is the credit store. Every method that changes money runs in one
@@ -117,7 +114,6 @@ type Ledger interface {
 	CreditTermsVersion(ctx context.Context, userID string) (string, error)
 	GrantCreditTrial(ctx context.Context, userID string, rules Rules, now time.Time) (GrantResult, error)
 	PendingCreditTrialUsers(ctx context.Context, termsVersion string, limit int) ([]string, error)
-	CreditWaitlist(ctx context.Context, limit int) ([]string, error)
 	CreditTrialState(ctx context.Context, userID string) (TrialState, error)
 	CreditOrgExists(ctx context.Context, orgID string) (bool, error)
 
