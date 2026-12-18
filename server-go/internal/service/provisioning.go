@@ -338,7 +338,7 @@ func (s *ProvisioningService) RestorePlan(ctx context.Context, source *domain.Da
 	if tier, err = s.restoreCopies(ctx, source, tier); err != nil {
 		return RestorePlan{}, err
 	}
-	if err := s.RequireNodeSpread(ctx, tierType, tier); err != nil {
+	if err := s.requireRestoreRoom(ctx, source, tierType, tier); err != nil {
 		return RestorePlan{}, err
 	}
 	var req domain.ProvisioningRequest
