@@ -2,8 +2,11 @@ package service
 
 import (
 	"context"
+	"errors"
 	"slices"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
@@ -94,5 +97,78 @@ func TestResyncOpensNothingThatIsClosed(t *testing.T) {
 
 	if h.serviceExists(t) {
 		t.Fatal("a project that never opened its port got a Service")
+	}
+}
+
+type finderOnly struct{ DBEndpointProjectFinder }
+
+type failingLister struct{ *stubInstanceLookup }
+
+func (failingLister) FindAll() ([]*domain.DatabaseInstance, error) {
+	return nil, errors.New("database down")
+}
+
+type resyncBusy struct{ err error }
+
+func (b resyncBusy) Claim(context.Context, string, ProjectOperation) (func(), bool, error) {
+	return nil, false, b.err
+}
+
+func TestResyncSaysWhyItCouldNot(t *testing.T) {
+	cases := map[string]func(*DBEndpointService){
+		"cannot list":   func(s *DBEndpointService) { s.instances = finderOnly{s.instances} },
+		"list fails":    func(s *DBEndpointService) { s.instances = failingLister{&stubInstanceLookup{}} },
+		"busy":          func(s *DBEndpointService) { s.claimer = resyncBusy{} },
+		"claim failing": func(s *DBEndpointService) { s.claimer = resyncBusy{err: errors.New("lock lost")} },
+	}
+	for name, breakIt := range cases {
+		h := newEndpointHarness(t, "ACTIVE")
+		breakIt(h.svc)
+		if err := h.svc.ResyncPublicServices(context.Background()); err == nil {
+			t.Errorf("%s: no error", name)
+		}
+	}
+}
+
+// refusesOnce refuses the first pass, so the loop has to come round again.
+type refusesOnce struct {
+	calls atomic.Int32
+}
+
+func (c *refusesOnce) Claim(context.Context, string, ProjectOperation) (func(), bool, error) {
+	return func() {}, c.calls.Add(1) > 1, nil
+}
+
+func TestTheResyncRetriesOnTheLeaderUntilOnePassSucceeds(t *testing.T) {
+	h := newEndpointHarness(t, "ACTIVE")
+	claimer := &refusesOnce{}
+	h.svc.claimer = claimer
+
+	stop := h.svc.StartEveryNodeResync(context.Background(), banLeader{leading: true}, 5*time.Millisecond)
+	defer stop()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for claimer.calls.Load() < 2 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if got := claimer.calls.Load(); got != 2 {
+		t.Fatalf("claims = %d, want the refused pass and the one that worked", got)
+	}
+}
+
+func TestOnlyTheLeaderResyncs(t *testing.T) {
+	for name, leader := range map[string]banLeader{"follower": {}, "unknown": {err: errors.New("lock unreachable")}} {
+		h := newEndpointHarness(t, "ACTIVE")
+		claimer := &refusesOnce{}
+		h.svc.claimer = claimer
+
+		stop := h.svc.StartEveryNodeResync(context.Background(), leader, 5*time.Millisecond)
+		time.Sleep(30 * time.Millisecond)
+		stop()
+
+		if got := claimer.calls.Load(); got != 0 {
+			t.Errorf("%s: claims = %d, want none", name, got)
+		}
 	}
 }
