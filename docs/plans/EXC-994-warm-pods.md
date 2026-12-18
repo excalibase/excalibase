@@ -217,10 +217,11 @@ A database cannot be judged by its connection count. The engine's tenant pool ke
 
 So the leader samples each awake serverless database once a minute, as `postgres` over the pod's own socket (an exec, as `PostgresStopped` does; nothing it runs touches the app databases), and keeps the previous sample in memory. A sample counts as **activity** when any of these holds:
 
-1. A client session that is not the platform's own (`postgres`, `streaming_replica`, `cdc_watcher`) is not idle and is running more than housekeeping. Housekeeping is an empty query, `SELECT 1`, `SET`, `RESET`, `SHOW` and `DISCARD`. A session left `idle in transaction` always counts.
+1. A client session that is not the platform's own (`postgres`, `streaming_replica`, `cdc_watcher`, `excalibase_scheduler`) is not idle and is running more than housekeeping. Housekeeping is an empty query, `SELECT 1`, `SET`, `RESET`, `SHOW` and `DISCARD`. A session left `idle in transaction` always counts.
 2. Such a session finished a statement that is not housekeeping since the previous sample.
-3. The app databases' `pg_stat_database.sessions` grew by more than the sessions still open that started since the previous sample: a client connected, worked and left between two samples.
-4. The app databases' tuple counters (`tup_returned`, `tup_fetched`, `tup_inserted`, `tup_updated`, `tup_deleted`) moved while no session started. A ping or a `SET` reads no table; a new session reads catalogs, which rule 3 covers instead.
+3. `pg_stat_statements` counted more calls for client roles in the app databases, `SELECT <number>` left out: a client connected, queried and left between two samples. Utility statements are not tracked (`track_utility = off`), so a connection that only ran DDL and left between two samples is not seen.
+
+Session and row counters (`pg_stat_database`) are not used: they cannot be told apart by role, so the scheduler's poll, the metrics sampler and background rows kept every database awake.
 
 Anything the detector cannot read, a first sample, a counter that went back (Postgres restarted) or a database's stats reset all count as activity: a wrong "idle" cuts a live user, a wrong "busy" only delays a sleep. The idle time is `SERVERLESS_IDLE_MINUTES`, default 30.
 

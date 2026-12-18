@@ -19,7 +19,7 @@ func (f *fixedServerless) Serverless(context.Context) (ServerlessList, error) {
 }
 
 // scriptedActivity answers each database's samples in turn; a sample with
-// Tuples < 0 is unreadable.
+// Calls < 0 is unreadable.
 type scriptedActivity struct {
 	samples map[string][]ActivitySample
 }
@@ -33,14 +33,14 @@ func (s *scriptedActivity) Sample(_ context.Context, namespace, _ string) (Activ
 	if len(queue) > 1 {
 		s.samples[namespace] = queue[1:]
 	}
-	if next.Tuples < 0 {
+	if next.Calls < 0 {
 		return ActivitySample{}, errors.New("psql failed")
 	}
 	return next, nil
 }
 
 // still is a sample with no client work since at.
-func still(at time.Time) ActivitySample { return quiet(at, 5, 100) }
+func still(at time.Time) ActivitySample { return quiet(at, 100) }
 
 type sleepRecorder struct {
 	slept []string
@@ -168,7 +168,7 @@ func TestSleepLoop_ClientWorkKeepsADatabaseAwake(t *testing.T) {
 	start := f.clock
 	// Rows read at minute 20; the counters stay there after.
 	f.activity.samples["ns-a"] = []ActivitySample{
-		still(start), quiet(start.Add(20*time.Minute), 5, 500), quiet(start.Add(30*time.Minute), 5, 500), quiet(start.Add(50*time.Minute), 5, 500),
+		still(start), quiet(start.Add(20*time.Minute), 500), quiet(start.Add(30*time.Minute), 500), quiet(start.Add(50*time.Minute), 500),
 	}
 	f.pass(0)
 	f.pass(20 * time.Minute)
@@ -184,7 +184,7 @@ func TestSleepLoop_ClientWorkKeepsADatabaseAwake(t *testing.T) {
 func TestSleepLoop_AnUnreadableDatabaseStaysAwake(t *testing.T) {
 	f := newSleepFixture(t, awakeDB("a"))
 	start := f.clock
-	f.activity.samples["ns-a"] = []ActivitySample{still(start), {Tuples: -1}, still(start.Add(31 * time.Minute))}
+	f.activity.samples["ns-a"] = []ActivitySample{still(start), {Calls: -1}, still(start.Add(31 * time.Minute))}
 	f.pass(0)
 	f.pass(20 * time.Minute)
 	if f.pass(11 * time.Minute); len(f.pool.slept) != 0 {
