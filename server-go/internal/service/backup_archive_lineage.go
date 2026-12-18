@@ -138,7 +138,7 @@ func (p projectArchive) liveAt(ctx context.Context, files []timelineFile, target
 	}
 	left, err := parseTimelineHistory(data)
 	if err != nil {
-		return lineage{}, fmt.Errorf("%s: %w", live.key, err)
+		return lineage{}, fmt.Errorf(whatFailedFormat, live.key, err)
 	}
 	return lineage{timeline: live.timeline, left: left}, nil
 }
@@ -151,7 +151,7 @@ func (p projectArchive) backup(ctx context.Context, key string) (archivedBackup,
 	}
 	backup, done, err := parseBackupInfo(data)
 	if err != nil {
-		return archivedBackup{}, false, fmt.Errorf("%s: %w", key, err)
+		return archivedBackup{}, false, fmt.Errorf(whatFailedFormat, key, err)
 	}
 	return backup, done, nil
 }
@@ -237,7 +237,7 @@ func (a *K8sBackupAdapter) onLiveHistory(ctx context.Context, src *domain.Databa
 	}
 	reader, err := a.archiveReader(ctx, store)
 	if err != nil {
-		return nil, fmt.Errorf("open the backup store: %w", err)
+		return nil, fmt.Errorf(openStoreFormat, err)
 	}
 	source := projectArchive{reader: reader, bucket: store.Bucket, prefix: archivePrefix(store.Bucket, src.ProjectID, archive)}
 	files, err := source.histories(ctx)
