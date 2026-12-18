@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"time"
 
 	networkingv1 "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -45,6 +46,8 @@ type AppDomainOptions struct {
 type CertificateState struct {
 	Ready   bool
 	Failure string
+	// Since is when it last became not ready; zero when cert-manager has not said.
+	Since time.Time
 }
 
 func domainKey(host string) string {
@@ -266,6 +269,10 @@ func certificateState(cert *unstructured.Unstructured) CertificateState {
 		kind, status, reason, message := condition["type"], condition["status"], condition["reason"], condition["message"]
 		if kind == "Ready" && status == "True" {
 			return CertificateState{Ready: true}
+		}
+		if kind == "Ready" {
+			// An unreadable time leaves Since zero, which is never overdue.
+			state.Since, _ = time.Parse(time.RFC3339, fmt.Sprint(condition["lastTransitionTime"]))
 		}
 		if kind == "Issuing" && status == "False" && reason == "Failed" {
 			state.Failure = fmt.Sprint(message)
