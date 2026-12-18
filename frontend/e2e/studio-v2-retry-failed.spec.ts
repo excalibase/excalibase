@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { loginAs } from './helpers';
 
-// EXC-762: a failed database can be built again from its Overview, behind studio_v2 and failedretry.
+// EXC-762: a failed database can be built again from its Overview, behind failedretry.
 
 const FAILED = {
   projectId: 'p1', projectName: 'p1', orgId: 'org-1', databaseType: 'POSTGRESQL', postgresVersion: '17', tier: 'FREE',
@@ -35,7 +35,7 @@ async function mockWorld(page: Page, features: Record<string, boolean>, retryAns
 test.describe('Studio v2, a failed database', () => {
   test('Try again asks first, then builds it again and shows the new password once', async ({ page }) => {
     const posts: string[] = [];
-    await mockWorld(page, { studio_v2: true, failedretry: true }, { status: 202, body: { projectId: 'p1', status: 'PROVISIONING', password: 'fresh-pass-0123' } }, posts);
+    await mockWorld(page, { failedretry: true }, { status: 202, body: { projectId: 'p1', status: 'PROVISIONING', password: 'fresh-pass-0123' } }, posts);
     await page.goto('/project/p1?service=database&tab=overview');
     await page.getByRole('button', { name: /try again/i }).click();
     await expect(page.getByRole('dialog')).toContainText('your connection string changes');
@@ -52,7 +52,7 @@ test.describe('Studio v2, a failed database', () => {
   });
 
   test('a refusal is shown plainly', async ({ page }) => {
-    await mockWorld(page, { studio_v2: true, failedretry: true }, { status: 409, body: { error: 'the cleanup of the failed attempt is still finishing; try again in a few minutes' } }, []);
+    await mockWorld(page, { failedretry: true }, { status: 409, body: { error: 'the cleanup of the failed attempt is still finishing; try again in a few minutes' } }, []);
     await page.goto('/project/p1?service=database&tab=overview');
     await page.getByRole('button', { name: /try again/i }).click();
     await page.getByRole('button', { name: /yes, build it again/i }).click();

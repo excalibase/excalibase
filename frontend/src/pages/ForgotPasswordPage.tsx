@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { api } from '../api/client';
-import { AuthAlert, AuthButton, AuthHeading, AuthLink, useAuthInput, useAuthLabel } from '../components/auth/v2/AuthParts';
-import { useAuthV2 } from '../components/auth/v2/AuthLook';
+import { AuthAlert, AuthButton, AuthHeading, AuthLink, AUTH_INPUT, AUTH_LABEL } from '../components/auth/v2/AuthParts';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 
 interface ResetSendResponse {
@@ -18,9 +17,6 @@ function sendFailure(err: unknown): string {
 // the page never says whether an account exists.
 export function ForgotPasswordPage() {
   useDocumentTitle('Forgot password');
-  const v2 = useAuthV2();
-  const input = useAuthInput();
-  const label = useAuthLabel();
   const [email, setEmail] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -43,7 +39,7 @@ export function ForgotPasswordPage() {
   };
 
   const backToSignIn = (
-    <p className={v2 ? 'm-0 text-center text-text-tertiary' : 'text-center text-sm text-text-secondary'}>
+    <p className="m-0 text-center text-text-tertiary">
       <AuthLink to="/login">Back to sign in</AuthLink>
     </p>
   );
@@ -51,9 +47,9 @@ export function ForgotPasswordPage() {
   if (sent) {
     const minutes = sent.expiresInMinutes;
     return (
-      <div className={v2 ? 'flex flex-col gap-4' : 'space-y-5'}>
+      <div className="flex flex-col gap-4">
         <AuthHeading title="Check your email" />
-        <p data-testid="reset-link-sent" className={v2 ? 'm-0 text-text-tertiary' : 'text-sm text-text-secondary'}>
+        <p data-testid="reset-link-sent" className="m-0 text-text-tertiary">
           If an account exists for that address, we've sent a link.
           {typeof minutes === 'number' && ` It expires in ${minutes} minutes.`}
         </p>
@@ -63,13 +59,13 @@ export function ForgotPasswordPage() {
   }
 
   return (
-    <form onSubmit={handleSubmit} className={v2 ? 'flex flex-col gap-4' : 'space-y-5'}>
+    <form onSubmit={handleSubmit} className="flex flex-col gap-4">
       <AuthHeading title="Forgot password" subtitle="Enter your account's email and we'll send you a link to choose a new password." />
       {error && <AuthAlert>{error}</AuthAlert>}
-      <div className={v2 ? 'flex flex-col gap-1.5' : undefined}>
-        <label htmlFor="email" className={label}>Email</label>
+      <div className="flex flex-col gap-1.5">
+        <label htmlFor="email" className={AUTH_LABEL}>Email</label>
         <input id="email" type="email" autoComplete="email" value={email}
-          onChange={(e) => setEmail(e.target.value)} disabled={loading} placeholder="you@company.com" className={input} />
+          onChange={(e) => setEmail(e.target.value)} disabled={loading} placeholder="you@company.com" className={AUTH_INPUT} />
       </div>
       <AuthButton type="submit" disabled={loading || !email.trim()} busy={loading} label="Send reset link" />
       {backToSignIn}

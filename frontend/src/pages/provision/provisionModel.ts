@@ -59,14 +59,3 @@ function belowOneGi(memory: string): boolean {
 export function planMemory(tc: TierConfig, mysql: boolean): string {
   return mysql && belowOneGi(tc.memory) ? MYSQL_MIN_MEMORY : tc.memory;
 }
-
-export function tierFeatures(tc: TierConfig, mysql: boolean): string[] {
-  const memory = planMemory(tc, mysql);
-  return [
-    tc.instances === 1 ? '1 instance' : `${tc.instances} instances`,
-    `${tc.storageSize} storage`,
-    `${memory} RAM`,
-    `${tc.cpu} vCPU`,
-    ...(tc.backupEnabled ? ['Backups'] : []),
-  ];
-}

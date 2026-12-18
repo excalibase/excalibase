@@ -67,7 +67,7 @@ function CustomizePanel({ hidden, onToggle }: { readonly hidden: readonly string
   );
 }
 
-// The Home page of the console layout (studio_v2). Every figure comes from an API the Studio already uses;
+// The Home page of the console layout. Every figure comes from an API the Studio already uses;
 // a widget with nothing to read is left out or says so, never filled with a guess.
 export function HomePage() {
   useDocumentTitle('Home');

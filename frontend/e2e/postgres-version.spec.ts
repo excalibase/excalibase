@@ -62,21 +62,6 @@ test.describe('Postgres version picker', () => {
     await expect(page.getByTestId('pg-version-selector')).toBeVisible({ timeout: FIRST_RENDER });
   });
 
-  test('offers the catalogue majors with none chosen and an unpublished one disabled', async ({ page }) => {
-    await expect(page.getByTestId('pg-version-14')).toBeVisible();
-    await expect(page.getByTestId('pg-version-17')).toHaveAttribute('aria-pressed', 'false');
-    await expect(page.getByTestId('pg-version-14')).toHaveAttribute('aria-pressed', 'false');
-    await expect(page.getByTestId('pg-version-16')).toBeDisabled();
-  });
-
-  test('keeps DocumentDB off with the reason on a major that cannot carry it', async ({ page }) => {
-    await page.getByTestId('pg-version-14').click();
-    await expect(page.getByTestId('documentdb-toggle')).toBeDisabled();
-    await expect(page.getByTestId('documentdb-reason')).toBeVisible();
-
-    await page.getByTestId('pg-version-17').click();
-    await expect(page.getByTestId('documentdb-toggle')).toBeEnabled();
-  });
 });
 
 test.describe('Project connection strings and minor upgrade', () => {

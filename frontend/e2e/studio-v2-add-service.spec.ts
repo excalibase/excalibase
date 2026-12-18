@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { loginAs, FORCED_V2, mockOrgAccess } from './helpers';
+import { loginAs, mockOrgAccess } from './helpers';
 
 // EXC-762 PR 2: the Add service dialog (a database in one step, an app in two, a bucket in one) and the
 // first-API-call checklist. Every test fails on any 4xx/5xx or console error.
@@ -25,7 +25,7 @@ async function mockWorld(page: Page, world: World) {
     if (route.request().method() === 'POST' || route.request().method() === 'PUT') world.posts.push({ url: route.request().url(), body: route.request().postData() ?? '' });
     return route.fulfill(json(body()));
   });
-  await at('**/api/config', () => ({ deploymentMode: 'cloud', appHosting: true, sites: true, apiUrl: 'https://api.example.test', features: { studio_v2: true } }));
+  await at('**/api/config', () => ({ deploymentMode: 'cloud', appHosting: true, sites: true, apiUrl: 'https://api.example.test', features: {} }));
   await at('**/api/auth/me', () => ({ id: '1', username: 'admin', email: 'admin@test.com', role: 'admin' }));
   await at('**/api/notices/active', () => ({ notice: null }));
   await at('**/api/projects/p1/functions/runtime/status', () => ({ status: 'healthy', healthy: true }));
@@ -91,7 +91,6 @@ async function mockWorld(page: Page, world: World) {
 const fresh = (over: Partial<World> = {}): World => ({ apps: [], buckets: [], keys: [], origins: [], reads: [], posts: [], ...over });
 
 test.describe('Add service and the first API call', () => {
-  test.beforeEach(() => { test.skip(!FORCED_V2, 'needs STUDIO_FORCE_V2=1'); });
 
   test('+ Add service opens the dialog; an app goes through two steps and its panel opens', async ({ page }) => {
     const world = fresh({ apps: [APP] });

@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { loginAs } from './helpers';
 
-// EXC-762 PR 10: the admin console bodies, the user page, the host page and the account-flow pages on the canvas (studio_v2).
+// EXC-762 PR 10: the admin console bodies, the user page, the host page and the account-flow pages on the canvas.
 // Every test fails on a 4xx/5xx answer (unless it asked for one) or a console error.
 
 const SHOTS = process.env.SHOTS_DIR;
@@ -24,7 +24,7 @@ async function shot(page: Page, name: string) {
 
 async function config(page: Page, extra: object = {}) {
   await page.route('**/api/config', (route) => route.fulfill(json({
-    deploymentMode: 'cloud', appHosting: true, sites: true, features: { studio_v2: true }, ...extra,
+    deploymentMode: 'cloud', appHosting: true, sites: true, features: {}, ...extra,
   })));
 }
 
@@ -39,7 +39,7 @@ const account = (suspended: boolean) => ({
 
 async function stubAdmin(page: Page, user = ADMIN) {
   await loginAs(page, user);
-  await config(page, { adminHost: 'localhost', features: { studio_v2: true, hostmetrics: true, adminanalytics: true, attackview: true } });
+  await config(page, { adminHost: 'localhost', features: { hostmetrics: true, adminanalytics: true, attackview: true } });
   await page.route('**/api/auth/me', (route) => route.fulfill(json(user)));
   await page.route('**/api/notices/**', (route) => route.fulfill(json({ notice: null })));
   await page.route('**/api/tiers', (route) => route.fulfill(json([])));
@@ -146,7 +146,7 @@ test.describe('Admin account page and host page', () => {
 
 test.describe('Account-flow pages in the sign-in card', () => {
   async function anonymous(page: Page) {
-    await config(page, { features: { studio_v2: true, accountdelete: true } });
+    await config(page, { features: { accountdelete: true } });
     await page.route('**/api/vault/status', (route) => route.fulfill(json({ initialized: true, sealed: false, threshold: 1, shares: 1, progress: 0, type: 'shamir' })));
     await page.route('**/api/auth/setup-status', (route) => route.fulfill(json({ hasAdmin: true })));
   }

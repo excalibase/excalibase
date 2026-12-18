@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { loginAs, SHOTS_DIR } from './helpers';
 
-// EXC-762 step 4: the admin console's lists behind studio_v2, driven against a
+// EXC-762 step 4: the admin console's lists, driven against a
 // stub that pages, sorts, searches and filters like the server does.
 
 // The first render waits for the dev server to compile the admin chunks, which can take well over the 5 s default when the machine is busy.
@@ -27,7 +27,7 @@ async function stubAdmin(page: Page, role = ADMIN.role) {
   const requests: URLSearchParams[] = [];
   const drops: { path: string; body: unknown }[] = [];
   await loginAs(page, { ...ADMIN, role });
-  await page.route('**/api/config', (route) => route.fulfill(json({ deploymentMode: 'cloud', features: { studio_v2: true } })));
+  await page.route('**/api/config', (route) => route.fulfill(json({ deploymentMode: 'cloud', features: {} })));
   await page.route('**/api/orgs', (route) => route.fulfill(json([])));
   await page.route('**/api/provision', (route) => route.fulfill(json([])));
   await page.route('**/api/capacity', (route) => route.fulfill(json({ usableCpuMilli: 4000, requestedCpuMilli: 1000, usableMemBytes: 8e9, requestedMemBytes: 2e9, headroomPercent: 20, projects: { total: 90, byTier: {} }, tiers: {} })));
@@ -55,7 +55,7 @@ async function stubAdmin(page: Page, role = ADMIN.role) {
   return { requests, drops };
 }
 
-test.describe('admin console tables (studio_v2)', () => {
+test.describe('admin console tables', () => {
   test('projects: 25 of 90, then search, filter, sort and page on the server', async ({ page }) => {
     const { requests } = await stubAdmin(page);
     await page.goto('/admin?tab=projects');

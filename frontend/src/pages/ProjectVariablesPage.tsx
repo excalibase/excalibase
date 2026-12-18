@@ -71,7 +71,7 @@ function useSiteServices(projectId: string, enabled: boolean): SiteServices {
   return { services, isLoading, listError: sites.error, failed };
 }
 
-// The variables of every service in the project, in one place (studio_v2). Reading only: a value is
+// The variables of every service in the project, in one place. Reading only: a value is
 // changed in its service's own Variables tab, which is where the server takes the write.
 export function ProjectVariablesPage() {
   useDocumentTitle('Variables');

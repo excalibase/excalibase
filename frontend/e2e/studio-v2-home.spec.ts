@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { loginAs } from './helpers';
 
-// EXC-762 step 2: Home and the Projects list of the console layout (studio_v2).
+// EXC-762 step 2: Home and the Projects list of the console layout.
 
 const DAY = 86_400_000;
 const iso = (days: number) => new Date(Date.now() + days * DAY).toISOString();
@@ -28,7 +28,7 @@ async function mockConsole(page: Page, projects: object[]) {
   await loginAs(page);
   await page.route('**/api/config', (route) => route.fulfill(json({
     deploymentMode: 'cloud', appHosting: true, sites: true,
-    features: { studio_v2: true, dballowlist: true },
+    features: { dballowlist: true },
   })));
   await page.route('**/api/orgs', (route) => route.fulfill(json(ORGS)));
   await page.route('**/api/provision', (route) => route.fulfill(json(current)));

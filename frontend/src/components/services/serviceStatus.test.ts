@@ -1,5 +1,5 @@
 import { describe, test, expect } from 'vitest';
-import { databaseServiceStatus, containersSummary } from './serviceStatus';
+import { databaseServiceStatus } from './serviceStatus';
 import type { DatabaseInstance } from '../../types';
 
 const project = (status: string, currentStage = 'COMPLETED') =>
@@ -33,16 +33,5 @@ describe('databaseServiceStatus', () => {
       label: 'SOMETHING_NEW',
       tone: 'neutral',
     });
-  });
-});
-
-describe('containersSummary', () => {
-  test('says nothing is running when there are no containers', () => {
-    expect(containersSummary([])).toBe('No containers yet');
-  });
-
-  test('counts containers in the singular and plural', () => {
-    expect(containersSummary([{ id: 'a' }])).toBe('1 container');
-    expect(containersSummary([{ id: 'a' }, { id: 'b' }])).toBe('2 containers');
   });
 });

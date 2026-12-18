@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { loginAs, pickPostgresVersion } from './helpers';
 
-// EXC-858: the create forms (project, database, container, site), behind studio_v2.
+// EXC-858: the create forms (project, database, container, site).
 
 const PROJECT = {
   projectId: 'p1', projectName: 'p1', orgId: 'org-1', databaseType: 'POSTGRESQL', postgresVersion: '17', tier: 'FREE',
@@ -21,7 +21,7 @@ async function mockWorld(page: Page, world: World) {
   await page.route(/^https?:\/\/[^/]+\/api\//, (route) => route.fulfill(json({ error: 'not mocked' }, 404)));
   await loginAs(page);
   const at = (pattern: string, body: unknown) => page.route(pattern, (route) => route.fulfill(json(body)));
-  await at('**/api/config', { deploymentMode: 'cloud', sites: true, appHosting: true, features: { studio_v2: true } });
+  await at('**/api/config', { deploymentMode: 'cloud', sites: true, appHosting: true, features: {} });
   await at('**/api/orgs', [{ id: 'org-1', name: 'Acme', slug: 'acme', tier: 'FREE', ownerId: '1', role: 'owner' }]);
   await at('**/api/tiers', [{ tier: 'FREE', cpu: '1', memory: '2Gi', storageSize: '10Gi', instances: 1 }]);
   await at('**/api/postgres/catalog', CATALOG);

@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { loginAs } from './helpers';
 
-// EXC-858: auth settings, metrics, logs, slow queries and advisors, behind studio_v2.
+// EXC-858: auth settings, metrics, logs, slow queries and advisors.
 
 const PROJECT = {
   projectId: 'p1', projectName: 'p1', orgId: 'org-1', databaseType: 'POSTGRESQL', postgresVersion: '17', tier: 'FREE',
@@ -19,7 +19,7 @@ async function mockWorld(page: Page, world: World) {
   await page.route(/^https?:\/\/[^/]+\/api\//, (route) => route.fulfill(json({ error: 'not mocked' }, 404)));
   await loginAs(page);
   const at = (pattern: string, body: unknown) => page.route(pattern, (route) => route.fulfill(json(body)));
-  await at('**/api/config', { deploymentMode: 'cloud', features: { studio_v2: true } });
+  await at('**/api/config', { deploymentMode: 'cloud', features: {} });
   await at('**/api/orgs', [{ id: 'org-1', name: 'Acme', slug: 'acme', tier: 'FREE', ownerId: '1', role: 'owner' }]);
   await at('**/api/projects', []);
   await at('**/api/provision', [PROJECT]);

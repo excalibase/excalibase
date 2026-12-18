@@ -15,27 +15,4 @@ test.describe('Roles Page', () => {
     await expect(page.getByTestId('role-row-excalibase_app')).toBeVisible();
   });
 
-  test('superuser cannot be dropped', async ({ page }) => {
-    const pgRow = page.getByTestId('role-row-postgres');
-    await expect(pgRow.getByText('YES', { exact: true }).first()).toBeVisible(); // superuser badge
-    // No drop button for superuser
-    await expect(page.getByTestId('drop-role-postgres')).not.toBeVisible();
-  });
-
-  test('non-superuser has drop button', async ({ page }) => {
-    await expect(page.getByTestId('drop-role-excalibase_app')).toBeVisible();
-  });
-
-  test('create role button opens side panel', async ({ page }) => {
-    await page.getByTestId('create-role-btn').click();
-    await expect(page.getByTestId('sidepanel')).toBeVisible();
-    await expect(page.getByTestId('role-name-input')).toBeVisible();
-    await expect(page.getByTestId('role-password-input')).toBeVisible();
-  });
-
-  test('drop role shows confirm modal', async ({ page }) => {
-    await page.getByTestId('drop-role-excalibase_app').click();
-    await expect(page.getByTestId('confirm-modal')).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Drop Role' })).toBeVisible();
-  });
 });

@@ -1,7 +1,7 @@
 # A customer asks to retry a failed project
 
 Flag `failedretry` must be on (`FEATURE_FAILEDRETRY`); while it is off the route answers `404` and Studio
-shows no "Try again" (Studio v2 also has to be on). An organisation Admin retries from the database
+shows no "Try again". An organisation Admin retries from the database
 Overview or with `POST /api/provision/{id}/retry`. Staff step in only when it refuses.
 
 1. **Read the refusal.** `409` "the cleanup of the failed attempt is still finishing" or "the failed

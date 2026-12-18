@@ -9,7 +9,6 @@ import (
 // featureEnv names the variable that turns each of the few flags on (EXC-554); the chart sets it from
 // features.<name>. Only the flags listed in internal/features/allowed_flags.txt may exist.
 var featureEnv = map[features.Feature]string{
-	features.StudioV2:         "FEATURE_STUDIO_V2",
 	features.SuspensionEmails: "FEATURE_SUSPENSIONEMAILS",
 	features.LimitedTrial:     "FEATURE_LIMITEDTRIAL",
 	features.Credits:          "FEATURE_CREDITS",

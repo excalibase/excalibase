@@ -24,7 +24,7 @@ function renderShell(path: string) {
     if (url === '/orgs') return Promise.resolve({ data: [{ id: 'org-1', name: 'Acme', slug: 'a', tier: 'FREE', ownerId: 'u1', role: 'owner' }] }) as never;
     if (url === '/provision') return Promise.resolve({ data: PROJECTS }) as never;
     if (url === '/projects') return Promise.resolve({ data: [] }) as never;
-    if (url === '/config') return Promise.resolve({ data: { deploymentMode: 'cloud', features: { studio_v2: true } } }) as never;
+    if (url === '/config') return Promise.resolve({ data: { deploymentMode: 'cloud', features: {} } }) as never;
     return Promise.resolve({ data: PROJECTS[0] }) as never;
   });
   render(

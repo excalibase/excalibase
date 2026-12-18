@@ -85,15 +85,11 @@ describe('PlatformAdminPage', () => {
     expect(screen.getByTestId('home')).toBeInTheDocument();
   });
 
-  test.each([
-    ['off', { studio_v2: false }, []],
-    ['on', { studio_v2: true }, ['Audit log']],
-    ['absent', {}, []],
-  ])('the console is the tabbed layout whether studio_v2 is %s', async (_name, features, extra) => {
-    renderPage('platform_admin', { features });
+  test('the console is the tabbed layout, with the audit log for a platform admin', async () => {
+    renderPage('platform_admin');
     expect(await screen.findByTestId('admin-console-v2')).toBeInTheDocument();
     expect(await screen.findByTestId('needs-attention')).toBeInTheDocument();
-    expect(screen.getAllByRole('tab').map((tab) => tab.textContent?.replace(/\d+|·|no data|not collected/g, '').trim())).toEqual(['Needs attention', 'Users', 'Organizations', 'Projects', 'Capacity', 'Tiers', 'Sign-in providers', ...extra, 'Sign-ups', 'Abuse', 'Traffic', 'Storage', 'Network', 'Notice', 'Signing key']);
+    expect(screen.getAllByRole('tab').map((tab) => tab.textContent?.replace(/\d+|·|no data|not collected/g, '').trim())).toEqual(['Needs attention', 'Users', 'Organizations', 'Projects', 'Capacity', 'Tiers', 'Sign-in providers', 'Audit log', 'Sign-ups', 'Abuse', 'Traffic', 'Storage', 'Network', 'Notice', 'Signing key']);
   });
 
   test('Capacity keeps the cluster numbers and Sign-in providers its own page; nothing of the old Platform tab is lost', async () => {
@@ -211,7 +207,7 @@ describe('PlatformAdminPage analytics tabs (EXC-898)', () => {
     const signups = await screen.findByRole('tab', { name: /Sign-ups/ });
     await waitFor(() => expect(signups).toHaveTextContent('292'));
     expect(screen.getAllByRole('tab').map((tab) => tab.textContent?.replace(/\d+|·|no data|not collected/g, '').trim())).toEqual(
-      ['Needs attention', 'Users', 'Organizations', 'Projects', 'Capacity', 'Tiers', 'Sign-in providers', 'Sign-ups', 'Abuse', 'Traffic', 'Storage', 'Network', 'Notice', 'Signing key'],
+      ['Needs attention', 'Users', 'Organizations', 'Projects', 'Capacity', 'Tiers', 'Sign-in providers', 'Audit log', 'Sign-ups', 'Abuse', 'Traffic', 'Storage', 'Network', 'Notice', 'Signing key'],
     );
   });
 

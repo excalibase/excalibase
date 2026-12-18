@@ -26,7 +26,7 @@ export function PlatformAdminPage() {
 }
 
 // The tabbed console is the admin layout for every install: it is staff-only
-// UI, so it does not wait for the customer-facing studio_v2 flag.
+// UI.
 function AdminPageBody({ canMutate }: { readonly canMutate: boolean }) {
   return (
     <AdminConsoleV2

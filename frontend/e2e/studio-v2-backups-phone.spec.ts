@@ -12,7 +12,7 @@ test('Backups stacks its cards, keeps Back up now reachable and scrolls the list
   await loginAs(page);
   await mockProject(page, PROJECT);
   await page.route('**/api/orgs', (route) => route.fulfill({ json: [{ id: 'org-1', name: 'Acme', slug: 'acme', tier: 'FREE', ownerId: '1', role: 'owner' }] }));
-  await page.route('**/api/config', (route) => route.fulfill({ json: { deploymentMode: 'cloud', features: { studio_v2: true } } }));
+  await page.route('**/api/config', (route) => route.fulfill({ json: { deploymentMode: 'cloud', features: {} } }));
   await page.route(`**/api/provision/${PROJECT}/backup/list*`, (route) =>
     route.fulfill({ json: { backups: [{ id: 'backup-001', projectId: PROJECT, timestamp: '2026-05-04T10:00:00Z', type: 'MANUAL', status: 'COMPLETED', sizeBytes: 125829120 }], backupEnabled: true, schedule: '0 2 * * *', retentionDays: 7 } }));
   await page.goto(`/project/${PROJECT}/operations/backups`);

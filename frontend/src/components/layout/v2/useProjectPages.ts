@@ -22,10 +22,10 @@ export function projectPages(
   return visibleProjectNav(capabilities).flatMap((section) => {
     const pages = section.children
       ? visibleNavItems(section.children, documentDb, postgres, features, canDevelop)
-      : [{ label: sectionLabel(section, true), to: section.to ?? '' }];
+      : [{ label: sectionLabel(section), to: section.to ?? '' }];
     return pages.map((page) => ({
       key: `${section.key}:${page.to}`,
-      label: section.children ? `${sectionLabel(section, true)}: ${page.label}` : page.label,
+      label: section.children ? `${sectionLabel(section)}: ${page.label}` : page.label,
       to: `/project/${projectId}/${page.to}`.replace(/\/$/, ''),
     }));
   });

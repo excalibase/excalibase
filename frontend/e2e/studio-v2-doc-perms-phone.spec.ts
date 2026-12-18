@@ -1,18 +1,18 @@
 import { test, expect, type Page } from '@playwright/test';
-import { FORCED_V2, loginAs, mockPermissionsApi, mockProject, mockProjectRole, mockSchemaEndpoints } from './helpers';
+import { loginAs, mockPermissionsApi, mockProject, mockProjectRole, mockSchemaEndpoints } from './helpers';
 
 // EXC-762: Documents and a table's API permissions under the Studio v2 shell have a title and fit a phone.
 
 const PHONE = 390;
 const json = (body: unknown) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
 
-async function open(page: Page, path: string, studioV2 = true) {
+async function open(page: Page, path: string) {
   await page.setViewportSize({ width: PHONE, height: 844 });
   await loginAs(page);
   await mockProject(page);
   await mockSchemaEndpoints(page);
   await mockProjectRole(page, 'developer');
-  await page.route('**/api/config', (route) => route.fulfill(json({ deploymentMode: 'cloud', features: { studio_v2: studioV2 } })));
+  await page.route('**/api/config', (route) => route.fulfill(json({ deploymentMode: 'cloud', features: {} })));
   await page.route('**/api/provision/test-project', (route) => route.fulfill(json({ projectId: 'test-project', orgId: 'org-1', databaseType: 'POSTGRESQL', tier: 'FREE', status: 'ACTIVE', currentStage: 'COMPLETED', documentDb: true })));
   await page.route('**/api/projects/test-project/documentdb/databases', (route) => route.fulfill(json({ databases: ['shop'] })));
   await page.route('**/api/projects/test-project/documentdb/databases/shop/collections', (route) => route.fulfill(json({ collections: [{ name: 'orders', type: 'collection' }] })));
@@ -45,25 +45,3 @@ test('API access: the old permissions URL opens it, the page does not scroll sid
   expect(field!.width).toBeGreaterThan(PHONE - 100);
 });
 
-test.describe('with studio_v2 off the two pages are as they were', () => {
-  test.skip(FORCED_V2, 'a forced-v2 run has no flag-off layout');
-
-  test('Documents keeps the list beside the documents and its h3', async ({ page }) => {
-    await open(page, '/project/test-project/database/documents', false);
-    await expect(page.getByRole('heading', { level: 3, name: 'Documents' })).toBeVisible();
-    await expect(page.getByRole('heading', { level: 1 })).toHaveCount(0);
-    const direction = await page.getByTestId('documents-page').locator('> div').last().evaluate((el) => getComputedStyle(el).flexDirection);
-    expect(direction).toBe('row');
-    expect((await page.getByTestId('collection-sidebar').boundingBox())!.width).toBe(256);
-  });
-
-  test('Table permissions keeps its h3 and the fixed-width role field', async ({ page }) => {
-    await open(page, '/project/test-project/database/tables/public/users/permissions', false);
-    await expect(page.getByRole('heading', { level: 3, name: /API permissions/ })).toBeVisible();
-    await expect(page.getByRole('heading', { level: 1 })).toHaveCount(0);
-    // The field keeps its fixed-width class (a flex item, so it may shrink beside the button).
-    const field = page.getByLabel('New role');
-    await expect(field).toHaveClass(/(^|\s)w-64(\s|$)/);
-    await expect(field).not.toHaveClass(/w-full/);
-  });
-});

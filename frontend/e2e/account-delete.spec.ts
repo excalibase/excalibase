@@ -19,7 +19,7 @@ const preview = (shared: boolean) => ({
 });
 
 async function mockConfig(page: Page, accountdelete: boolean) {
-  await page.route('**/api/config', (route) => route.fulfill(json({ deploymentMode: 'cloud', features: { accountdelete, studio_v2: false } })));
+  await page.route('**/api/config', (route) => route.fulfill(json({ deploymentMode: 'cloud', features: { accountdelete } })));
 }
 
 // A stateful stand-in: the shared org blocks until it is transferred.

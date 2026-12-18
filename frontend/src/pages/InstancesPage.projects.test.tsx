@@ -19,10 +19,10 @@ function project(projectId: string, extra: object = {}) {
   return { projectId, orgId: 'org-1', databaseType: 'POSTGRESQL', tier: 'FREE', namespace: 'ns', status: 'ACTIVE', currentStage: 'COMPLETED', createdAt: '2026-10-01T00:00:00Z', ...extra };
 }
 
-function mount(flag: boolean, projects: unknown, failProjects = false) {
+function mount(projects: unknown, failProjects = false) {
   useAuthStore.setState({ user: { id: 'u1', username: 'dev', email: 'dev@example.test', role: 'user' }, isAuthenticated: true });
   vi.mocked(api.get).mockImplementation((url: string) => {
-    if (url === '/config') return Promise.resolve({ data: { deploymentMode: 'cloud', features: { studio_v2: flag } } }) as never;
+    if (url === '/config') return Promise.resolve({ data: { deploymentMode: 'cloud', features: {} } }) as never;
     if (url === '/orgs') return Promise.resolve({ data: ORGS }) as never;
     if (url === '/provision') return failProjects ? Promise.reject({ response: { status: 403 } }) : Promise.resolve({ data: projects }) as never;
     return Promise.resolve({ data: [] }) as never;
@@ -35,20 +35,14 @@ function mount(flag: boolean, projects: unknown, failProjects = false) {
   );
 }
 
-describe('Instances page with studio_v2', () => {
+describe('Instances page', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     useOrgSelection.setState({ orgId: null });
   });
 
-  test('flag off keeps the current page', async () => {
-    mount(false, [project('alpha')]);
-    expect(await screen.findByText('1 instance')).toBeInTheDocument();
-    expect(screen.queryByRole('searchbox')).not.toBeInTheDocument();
-  });
-
-  test('flag on shows the shared table with filter and range', async () => {
-    mount(true, [project('alpha'), project('beta', { tier: 'STANDARD' })]);
+  test('shows the shared table with filter and range', async () => {
+    mount([project('alpha'), project('beta', { tier: 'STANDARD' })]);
     expect(await screen.findByRole('searchbox', { name: /filter projects/i })).toBeInTheDocument();
     expect(await screen.findByText('1–2 of 2')).toBeInTheDocument();
     await userEvent.type(screen.getByRole('searchbox'), 'beta');
@@ -58,19 +52,19 @@ describe('Instances page with studio_v2', () => {
   });
 
   test('only projects of my orgs are listed', async () => {
-    mount(true, [project('alpha'), project('foreign', { orgId: 'org-other' })]);
+    mount([project('alpha'), project('foreign', { orgId: 'org-other' })]);
     expect(await screen.findByRole('link', { name: /^alpha/ })).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /^foreign/ })).not.toBeInTheDocument();
   });
 
   test('a failed load is an error, not "no projects"', async () => {
-    mount(true, [], true);
+    mount([], true);
     expect(await screen.findByRole('alert')).toHaveTextContent(/do not have access/i);
     expect(screen.queryByText(/no projects yet/i)).not.toBeInTheDocument();
   });
 
   test('no projects shows the empty state with a way to create one', async () => {
-    mount(true, []);
+    mount([]);
     expect(await screen.findByText(/no projects yet/i)).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /new project/i })).toHaveAttribute('href', '/provision');
   });

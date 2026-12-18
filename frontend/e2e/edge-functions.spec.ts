@@ -1,5 +1,5 @@
 import { test, expect, Page } from '@playwright/test';
-import { loginAs, mockProject, mockSchemaEndpoints, FORCED_V2 } from './helpers';
+import { loginAs, mockProject, mockSchemaEndpoints } from './helpers';
 
 // useEdgeFunctions hooks fetch functions list, runtime status, secrets,
 // and per-function logs. Without mocks, the page renders an empty state
@@ -79,16 +79,11 @@ test.describe('Edge Functions Page', () => {
   test('selecting function shows code', async ({ page }) => {
     await page.getByTestId('fn-item-hello').click();
     // Studio v2 opens the function's source in the deploy form, to read or deploy again.
-    if (FORCED_V2) await expect(page.getByTestId('fn-code-input')).toHaveValue(/new Response\("hi"\)/);
-    else await expect(page.getByTestId('fn-code')).toBeVisible();
+    await expect(page.getByTestId('fn-code-input')).toHaveValue(/new Response\("hi"\)/);
   });
 
   test('deploy button opens side panel', async ({ page }) => {
     // Studio v2 has the form on the page itself.
-    if (!FORCED_V2) {
-      await page.getByTestId('create-fn-btn').click();
-      await expect(page.getByTestId('sidepanel')).toBeVisible();
-    }
     await expect(page.getByTestId('fn-id-input')).toBeVisible();
     await expect(page.getByTestId('fn-code-input')).toBeVisible();
   });
@@ -102,7 +97,6 @@ test.describe('Edge Functions Page', () => {
           })
         : route.fallback(),
     );
-    if (!FORCED_V2) await page.getByTestId('create-fn-btn').click();
     await page.getByTestId('fn-id-input').fill('Bad_Id');
     await page.locator('#fn-name-field').fill('Bad');
     await page.getByTestId('submit-fn-btn').click();
@@ -110,22 +104,6 @@ test.describe('Edge Functions Page', () => {
     await expect(page.getByText(/status code/)).toHaveCount(0);
   });
 
-  // EXC-555: a function that answers 401 signed the developer out of Studio.
-  test("a function's 401 is shown as its answer and keeps the developer signed in", async ({ page }) => {
-    test.skip(FORCED_V2, 'with studio_v2 invoking is in the Functions panel (studio-v2-containers-orgs.spec.ts)');
-    await page.route('**/api/projects/test-project/functions/hello/invoke', (route) =>
-      route.fulfill({
-        status: 401,
-        // As the server sends it: Studio runs on another origin here.
-        headers: { 'X-Excalibase-Function-Response': '1', 'Access-Control-Expose-Headers': 'X-Excalibase-Function-Response' },
-        body: 'nope',
-      }),
-    );
-    await page.getByTestId('fn-item-hello').click();
-    await page.getByTestId('invoke-btn').click();
-    await expect(page.getByTestId('invoke-result')).toHaveText(/401[\s\S]*nope/);
-    await expect(page).toHaveURL(/edge-functions/);
-  });
 
   test('a double click deploys once', async ({ page }) => {
     let posts = 0;
@@ -135,7 +113,6 @@ test.describe('Edge Functions Page', () => {
       await new Promise((resolve) => setTimeout(resolve, 300));
       return route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify({ id: 'hello2', name: 'Hello 2', version: 1, files: [] }) });
     });
-    if (!FORCED_V2) await page.getByTestId('create-fn-btn').click();
     await page.getByTestId('fn-id-input').fill('hello2');
     await page.locator('#fn-name-field').fill('Hello 2');
     await page.getByTestId('submit-fn-btn').dblclick();
@@ -143,10 +120,4 @@ test.describe('Edge Functions Page', () => {
     expect(posts).toBe(1);
   });
 
-  test('delete shows confirm modal', async ({ page }) => {
-    test.skip(FORCED_V2, 'with studio_v2 deleting is in the Functions panel (studio-v2-functions.spec.ts)');
-    await page.getByTestId('fn-item-hello').click();
-    await page.getByTestId('delete-fn-btn').click();
-    await expect(page.getByTestId('confirm-modal')).toBeVisible();
-  });
 });

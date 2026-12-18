@@ -26,7 +26,7 @@ const COPY: Record<StepKey, [string, string]> = {
 };
 const POLL_MS = 5000;
 
-// The first-API-call checklist (studio_v2): six steps read from what the project already has, and the code to run beside them.
+// The first-API-call checklist: six steps read from what the project already has, and the code to run beside them.
 export function OnboardingPage() {
   const { projectId = '' } = useParams<{ projectId: string }>();
   const client = useQueryClient();

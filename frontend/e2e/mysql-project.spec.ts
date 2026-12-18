@@ -1,5 +1,5 @@
 import { test, expect, Page } from '@playwright/test';
-import { FORCED_V2, expectProjectPages, loginAs, mockSchemaEndpoints } from './helpers';
+import { expectProjectPages, loginAs, mockSchemaEndpoints } from './helpers';
 
 // ADR 0041: MySQL is offered only where the server can create it (/api/config's top-level mysql).
 const FIRST_RENDER = 20_000;
@@ -24,13 +24,8 @@ test.describe('MySQL projects', () => {
     await loginAs(page);
     await mockPlatform(page, false);
     await page.goto('/provision');
-    if (FORCED_V2) {
-      await expect(page.getByRole('radio', { name: 'Postgres' })).toBeAttached({ timeout: FIRST_RENDER });
-      await expect(page.getByRole('radio', { name: 'MySQL' })).toHaveCount(0);
-      return;
-    }
-    await expect(page.getByTestId('engine-POSTGRESQL')).toBeVisible({ timeout: FIRST_RENDER });
-    await expect(page.getByTestId('engine-MYSQL')).toHaveCount(0);
+    await expect(page.getByRole('radio', { name: 'Postgres' })).toBeAttached({ timeout: FIRST_RENDER });
+    await expect(page.getByRole('radio', { name: 'MySQL' })).toHaveCount(0);
   });
 
   test('creates a MySQL project on a catalogue version', async ({ page }) => {
@@ -43,15 +38,9 @@ test.describe('MySQL projects', () => {
       return route.fulfill({ status: 202, contentType: 'application/json', body: JSON.stringify({ projectId: PROJECT_ID }) });
     });
     await page.goto('/provision');
-    if (FORCED_V2) {
-      await page.getByRole('radio', { name: 'MySQL' }).check({ timeout: FIRST_RENDER, force: true });
-      await expect(page.getByLabel('MySQL version')).toHaveValue('8.4.10');
-      await page.getByLabel('MySQL version').selectOption('8.4.9');
-    } else {
-      await page.getByTestId('engine-MYSQL').click({ timeout: FIRST_RENDER });
-      await expect(page.getByTestId('mysql-version-8.4.10')).toHaveAttribute('aria-pressed', 'true');
-      await page.getByTestId('mysql-version-8.4.9').click();
-    }
+    await page.getByRole('radio', { name: 'MySQL' }).check({ timeout: FIRST_RENDER, force: true });
+    await expect(page.getByLabel('MySQL version')).toHaveValue('8.4.10');
+    await page.getByLabel('MySQL version').selectOption('8.4.9');
     await page.getByLabel('Project Name').fill('shop');
     await page.getByTestId('provision-submit').click();
     await expect.poll(() => requested).toEqual({ projectName: 'shop', orgId: 'org-1', databaseType: 'MYSQL', mysqlVersion: '8.4.9' });
@@ -66,27 +55,18 @@ test.describe('MySQL projects', () => {
       namespace: 'org-1-shop-mysql', status: 'ACTIVE', currentStage: 'COMPLETED', host: HOST, port: 3306,
       databaseName: 'app', createdAt: '2026-10-11T00:00:00Z', updatedAt: '2026-10-11T00:00:00Z',
     });
-    if (FORCED_V2) {
-      await json(page, `**/api/provision/${PROJECT_ID}/credentials`, { projectId: PROJECT_ID, engine: 'mysql', host: HOST, port: 3306, databaseName: 'app', username: 'app' });
-      await json(page, `**/api/projects/${PROJECT_ID}/db-endpoint`, {
-        projectId: PROJECT_ID, publicOffered: true, publicEnabled: false, available: false, host: '', port: 0, requireTls: true,
-        database: 'app', username: 'app', connectionStrings: { requireTls: '', allowPlaintext: '' }, caCertificate: '',
-      });
-    }
+    await json(page, `**/api/provision/${PROJECT_ID}/credentials`, { projectId: PROJECT_ID, engine: 'mysql', host: HOST, port: 3306, databaseName: 'app', username: 'app' });
+    await json(page, `**/api/projects/${PROJECT_ID}/db-endpoint`, {
+      projectId: PROJECT_ID, publicOffered: true, publicEnabled: false, available: false, host: '', port: 0, requireTls: true,
+      database: 'app', username: 'app', connectionStrings: { requireTls: '', allowPlaintext: '' }, caCertificate: '',
+    });
     // v1 prints the endpoint note on the overview card; v2 shows the same note on the panel's Connect tab.
-    const endpoint = FORCED_V2 ? page.getByTestId('db-connect') : page.getByTestId('service-database-mysql-endpoint');
-    await page.goto(FORCED_V2 ? `/project/${PROJECT_ID}?service=database&tab=connect` : `/project/${PROJECT_ID}`);
+    const endpoint = page.getByTestId('db-connect');
+    await page.goto(`/project/${PROJECT_ID}?service=database&tab=connect`);
     await expect(endpoint).toContainText('Not reachable from the internet', { timeout: FIRST_RENDER });
     await expect(endpoint).not.toContainText('svc.cluster.local');
     // ADR 0041 decision 9: the engine-aware pages are listed, the Postgres-only ones are not.
-    if (FORCED_V2) {
-      await expectProjectPages(page, { shown: ['Settings', 'SQL Editor', 'Database: Tables'], hidden: ['Authentication: Users', 'Database: Roles'] });
-    } else {
-      await expect(page.getByTestId('nav-settings')).toBeVisible();
-      await expect(page.getByTestId('nav-sql')).toBeVisible();
-      await expect(page.getByTestId('nav-database')).toBeVisible();
-      await expect(page.getByTestId('nav-auth')).toHaveCount(0);
-    }
+    await expectProjectPages(page, { shown: ['Settings', 'SQL Editor', 'Database: Tables'], hidden: ['Authentication: Users', 'Database: Roles'] });
     await page.goto(`/project/${PROJECT_ID}/auth/users`);
     await expect(page.getByTestId('postgres-required')).toBeVisible({ timeout: FIRST_RENDER });
   });
@@ -112,15 +92,11 @@ test.describe('MySQL projects', () => {
       return route.fulfill({ status: 400, contentType: 'application/json',
         body: JSON.stringify({ error: 'point-in-time within the backup window: 2026-10-11T00:00:00Z – 2026-10-11T06:00:00Z' }) });
     });
-    if (FORCED_V2) await page.route('**/api/orgs', (route) => route.fulfill({ json: [{ id: 'org-1', name: 'Acme', slug: 'acme', tier: 'FREE', ownerId: '1', role: 'owner' }] }));
+    await page.route('**/api/orgs', (route) => route.fulfill({ json: [{ id: 'org-1', name: 'Acme', slug: 'acme', tier: 'FREE', ownerId: '1', role: 'owner' }] }));
     await page.goto(`/project/${PROJECT_ID}/operations/backups`);
     await expect(page.getByText('20261011-060000')).toBeVisible({ timeout: FIRST_RENDER });
-    if (FORCED_V2) {
-      // The database panel's Backups tab restores into this project first; a new project is one radio away.
-      await page.getByRole('radio', { name: /A new project/ }).check();
-    } else {
-      await page.getByRole('button', { name: 'Restore', exact: true }).click();
-    }
+    // The database panel's Backups tab restores into this project first; a new project is one radio away.
+    await page.getByRole('radio', { name: /A new project/ }).check();
     await expect(page.getByTestId('restore-window')).toContainText('Point-in-time within the backup window:');
     await expect(page.getByText(/PITR/)).toHaveCount(0);
     await page.locator('#restore-new-name').fill('shop copy');

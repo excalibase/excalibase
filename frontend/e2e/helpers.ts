@@ -291,21 +291,13 @@ export async function mockPermissionsApi(
 /** Where the permission specs leave their screenshots. */
 export const SHOTS_DIR = process.env.STUDIO_SHOTS_DIR ?? 'test-results/shots';
 
-/**
- * True when the run serves Studio with studio_v2 on (STUDIO_FORCE_V2=1, the
- * "chromium-v2" CI job). A spec that has to name something only one layout
- * has branches on this; a spec that asserts the flag-off layout skips itself.
- */
-export const FORCED_V2 = process.env.STUDIO_FORCE_V2 === '1';
-
 const json = (body: unknown) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
 
 /**
- * Opens an app's own page: the v1 page, or with studio_v2 forced on the app panel's tab on the services view.
- * The services view lists the project's apps first, so a forced run answers that list with this app.
+ * Opens an app's own page: the app panel's tab on the services view.
+ * The services view lists the project's apps first, so this answers that list with this app.
  */
 export async function openApp(page: Page, projectId: string, appId: string, tab = 'deploys') {
-  if (!FORCED_V2) return page.goto(`/project/${projectId}/containers/${appId}`);
   await page.route(`**/api/projects/${projectId}/apps/`, (route) => route.fulfill(json([
     { id: appId, projectId, name: appId, image: 'ghcr.io/acme/web:main', env: [], port: 8080, replicas: 1, tier: 'STANDARD', status: 'ACTIVE', version: 1 },
   ])));
@@ -313,9 +305,8 @@ export async function openApp(page: Page, projectId: string, appId: string, tab 
   return page.goto(`/project/${projectId}?service=app:${appId}&tab=${tab}`);
 }
 
-/** Opens a site's own page: the v1 page, or with studio_v2 forced on the site panel's tab on the services view. */
+/** Opens a site's own page: the site panel's tab on the services view. */
 export async function openSite(page: Page, projectId: string, siteId: string, tab = 'deploys', { ownList = false } = {}) {
-  if (!FORCED_V2) return page.goto(`/project/${projectId}/sites/${siteId}`);
   // A spec that serves the sites list itself (and changes it) keeps its own answer.
   if (!ownList) {
     await page.route(`**/api/projects/${projectId}/sites/`, (route) => route.fulfill(json([
@@ -326,7 +317,7 @@ export async function openSite(page: Page, projectId: string, siteId: string, ta
   return page.goto(`/project/${projectId}?service=site:${siteId}&tab=${tab}`);
 }
 
-// With studio_v2 the project has no side menu: its pages are listed in the search (Ctrl+K).
+// The project has no side menu: its pages are listed in the search (Ctrl+K).
 // Names are the ones the palette shows, such as "SQL Editor" or "Database: Tables".
 export async function expectProjectPages(page: Page, { shown, hidden = [] }: { shown: string[]; hidden?: string[] }) {
   await expect(page.getByTestId('studio-shell')).toBeVisible();
@@ -339,7 +330,7 @@ export async function expectProjectPages(page: Page, { shown, hidden = [] }: { s
   await expect(dialog).toHaveCount(0);
 }
 
-/** Picks a Postgres major on New project: a select on the console layout (studio_v2), a tile on the first form. */
+/** Picks a Postgres major on New project: a select on the console layout. */
 export async function pickPostgresVersion(page: Page, major: string, timeout = 10_000) {
   const select = page.getByLabel('Postgres version');
   const tile = page.getByTestId(`pg-version-${major}`);

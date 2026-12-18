@@ -136,8 +136,8 @@ test.describe('session cookie auth flow', () => {
     const before = await page.evaluate(() => localStorage.getItem('auth_user'));
     expect(before).not.toBeNull();
 
-    // Click the logout button (matches both layouts via title attribute).
-    await page.click('button[title="Sign out"]');
+    await page.getByRole('button', { name: 'Account menu' }).click();
+    await page.getByRole('menuitem', { name: 'Sign out' }).click();
 
     // Wait for the POST /api/auth/logout to land server-side.
     await expect.poll(() => loginState.logoutCalls, { timeout: 3_000 }).toBeGreaterThanOrEqual(1);

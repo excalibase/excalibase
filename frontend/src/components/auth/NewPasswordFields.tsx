@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { Eye, EyeOff } from 'lucide-react';
-import { useAuthV2 } from './v2/AuthLook';
-import { V2_INPUT } from './v2/AuthParts';
+import { AUTH_INPUT } from './v2/AuthParts';
 
 // Mirrors the server's isValidPassword so a password it would refuse never leaves the form.
 export function passwordProblem(value: string): string | undefined {
@@ -30,15 +29,11 @@ interface NewPasswordFieldsProps {
   readonly inputClassName?: string;
 }
 
-const DEFAULT_INPUT_CLASS =
-  'w-full px-3 py-2.5 pr-10 bg-bg-secondary border border-border-primary rounded-lg text-text-primary placeholder:text-text-tertiary focus:outline-none focus:ring-2 focus:ring-purple-500 focus:border-transparent transition-colors';
-
 export function NewPasswordFields({
   id, label, password, confirm, onPasswordChange, onConfirmChange,
   disabled = false, placeholder, testId, inputClassName,
 }: NewPasswordFieldsProps) {
-  const v2 = useAuthV2();
-  const fieldClass = inputClassName ?? (v2 ? `${V2_INPUT} pr-10` : DEFAULT_INPUT_CLASS);
+  const fieldClass = inputClassName ?? `${AUTH_INPUT} pr-10`;
   const [visible, setVisible] = useState(false);
   const confirmId = `${id}-confirm`;
   const ruleId = `${id}-rule`;

@@ -117,3 +117,19 @@ func TestLoad_BackupRecordSyncPace(t *testing.T) {
 		t.Errorf("configured = %v / %v, want 2m / 24h", got.BackupRecordSyncInterval, got.BackupRecordSyncLookback)
 	}
 }
+
+// The Studio layout flag is gone: its variable is read by nothing, so setting it changes no flag.
+func TestDarkFeatures_StudioLayoutVariableIsNotRead(t *testing.T) {
+	for feature, env := range featureEnv {
+		if env == "FEATURE_STUDIO_V2" {
+			t.Errorf("%s still maps FEATURE_STUDIO_V2", feature)
+		}
+	}
+	t.Setenv("CORS_ORIGINS", "https://app.test")
+	t.Setenv("FEATURE_STUDIO_V2", "")
+	before := Load().DarkFeatures
+	t.Setenv("FEATURE_STUDIO_V2", "true")
+	if after := Load().DarkFeatures; !slices.Equal(before, after) {
+		t.Errorf("FEATURE_STUDIO_V2 changed the flags: %v then %v", before, after)
+	}
+}

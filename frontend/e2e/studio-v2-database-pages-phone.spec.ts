@@ -16,7 +16,7 @@ async function open(page: Page, view: string) {
   await loginAs(page);
   await mockProject(page);
   await mockSchemaEndpoints(page);
-  await page.route('**/api/config', (route) => route.fulfill({ json: { deploymentMode: 'cloud', features: { studio_v2: true } } }));
+  await page.route('**/api/config', (route) => route.fulfill({ json: { deploymentMode: 'cloud', features: {} } }));
   await page.route('**/api/schema/test-project/triggers*', (route) => route.fulfill({ json: [TRIGGER] }));
   await page.route('**/api/schema/*/policies*', (route) => route.fulfill({ json: [WIDE_POLICY] }));
   await page.goto(`/project/test-project?service=database&tab=more&view=${view}`);

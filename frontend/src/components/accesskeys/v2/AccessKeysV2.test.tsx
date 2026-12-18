@@ -24,7 +24,7 @@ interface Setup { tokens?: unknown; tokensFail?: boolean }
 
 function setup({ tokens = listed, tokensFail = false }: Setup = {}) {
   vi.mocked(api.get).mockImplementation(async (url: string) => {
-    if (url === '/config') return { data: { deploymentMode: 'cloud', features: { accesskeys: true, studio_v2: true } } } as never;
+    if (url === '/config') return { data: { deploymentMode: 'cloud', features: { accesskeys: true } } } as never;
     if (url === TOKENS) {
       if (tokensFail) throw { response: { status: 500, data: { error: 'database is down' } } };
       return { data: tokens } as never;

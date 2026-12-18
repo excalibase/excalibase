@@ -299,8 +299,8 @@ was asked for, and the vault prefix emptied.
 ### Building a failed project's database again
 
 A project whose database failed to build and was rolled back can build it again
-with `POST /api/provision/{id}/retry`, or from Studio v2 (the database's Overview, "Try again").
-Studio shows the button to an Admin only when `studio_v2` is on, the project is
+with `POST /api/provision/{id}/retry`, or from Studio (the database's Overview, "Try again").
+Studio shows the button to an Admin when the project is
 `FAILED`, and it is neither running without a database nor restored from another project.
 
 - Who: an Admin of the project's organisation. The request has no body (`{}` is accepted, anything else is `400`; `Prefer: respond-async` answers `202`); the

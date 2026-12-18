@@ -80,6 +80,14 @@ function renderPage() {
 
 const optionTexts = (select: HTMLElement) => within(select).getAllByRole('option').map((o) => o.textContent);
 
+async function openForm(u: ReturnType<typeof userEvent.setup>) {
+  await screen.findByText('EXCKPLAIN0000001');
+  await u.click(screen.getByRole('button', { name: 'Create access key' }));
+  return screen.findByRole('dialog', { name: 'Create access key' });
+}
+
+const POLICY_LABEL = 'Narrow with a policy (optional)';
+
 describe('Access keys page: key policies', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -87,8 +95,10 @@ describe('Access keys page: key policies', () => {
   });
 
   test('an admin picks a custom policy; managed policies are not offered', async () => {
+    const u = userEvent.setup();
     renderPage();
-    const picker = await screen.findByLabelText('Policy');
+    const dialog = await openForm(u);
+    const picker = await within(dialog).findByLabelText(POLICY_LABEL);
     await waitFor(() => expect(optionTexts(picker)).toContain('Deploy only (Mine)'));
     expect(optionTexts(picker)).toEqual(['No policy: your own access', 'Deploy only (Mine)']);
     expect(api.get).not.toHaveBeenCalledWith(POLICIES_OTHER);
@@ -101,31 +111,32 @@ describe('Access keys page: key policies', () => {
       prefix: 'EXCKNEW00000000001', name: 'narrow', scopes: 'read', expiresAt: FUTURE,
     } } as never);
     renderPage();
-    const picker = await screen.findByLabelText('Policy');
+    const dialog = await openForm(u);
+    const picker = await within(dialog).findByLabelText(POLICY_LABEL);
     await waitFor(() => expect(optionTexts(picker)).toContain('Deploy only (Mine)'));
     await u.selectOptions(picker, 'pol-deploy');
-    expect(optionTexts(screen.getByLabelText('Project'))).toEqual(['All projects in Mine', 'storefront']);
-    await u.type(screen.getByLabelText('Key name'), 'narrow');
-    await u.click(screen.getByRole('button', { name: /create access key/i }));
-    await waitFor(() => expect(api.post).toHaveBeenCalledWith(TOKENS_PATH, {
+    expect(optionTexts(within(dialog).getByLabelText('Project'))).toEqual(['All projects in Mine', 'storefront']);
+    await u.type(within(dialog).getByLabelText('Key name'), 'narrow');
+    await u.click(within(dialog).getByRole('button', { name: 'Create key' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith(TOKENS_PATH, expect.objectContaining({
       name: 'narrow', scopes: ['read'], expiresIn: '90d', policyId: 'pol-deploy',
-    }));
-    expect(await screen.findByTestId('new-access-key')).toHaveTextContent(SECRET);
+    })));
+    expect(await screen.findByText('Access key created')).toBeInTheDocument();
   });
 
   test('a chosen policy that is no longer offered stops the create instead of minting a broader key', async () => {
     const u = userEvent.setup();
-    vi.mocked(api.post).mockResolvedValue({ data: { token: 'EXCKA.s', accessKeyId: 'EXCKA', secretAccessKey: 's', prefix: 'EXCKA', name: 'n' } } as never);
     const { client } = renderPage();
-    const picker = await screen.findByLabelText('Policy');
+    const dialog = await openForm(u);
+    const picker = await within(dialog).findByLabelText(POLICY_LABEL);
     await waitFor(() => expect(optionTexts(picker)).toContain('Deploy only (Mine)'));
     await u.selectOptions(picker, 'pol-deploy');
     mockWorld({ mine: { policies: [{ id: 'AdminAccess', name: 'AdminAccess', managed: true }] } });
     await client.invalidateQueries();
-    await waitFor(() => expect(optionTexts(screen.getByLabelText('Policy'))).not.toContain('Deploy only (Mine)'));
-    await u.type(screen.getByLabelText('Key name'), 'n');
-    await u.click(screen.getByRole('button', { name: /create access key/i }));
-    expect(await screen.findByText(/policy you chose is no longer available/i)).toBeInTheDocument();
+    await waitFor(() => expect(optionTexts(within(dialog).getByLabelText(POLICY_LABEL))).not.toContain('Deploy only (Mine)'));
+    await u.type(within(dialog).getByLabelText('Key name'), 'n');
+    await u.click(within(dialog).getByRole('button', { name: 'Create key' }));
+    expect(await within(dialog).findByText(/policy you chose is no longer available/i)).toBeInTheDocument();
     expect(api.post).not.toHaveBeenCalled();
   });
 
@@ -133,29 +144,33 @@ describe('Access keys page: key policies', () => {
     const u = userEvent.setup();
     vi.mocked(api.post).mockResolvedValue({ data: { token: 'EXCKA.s', accessKeyId: 'EXCKA', secretAccessKey: 's', prefix: 'EXCKA', name: 'n' } } as never);
     renderPage();
-    await screen.findByLabelText('Policy');
-    await u.type(screen.getByLabelText('Key name'), 'n');
-    await u.click(screen.getByRole('button', { name: /create access key/i }));
+    const dialog = await openForm(u);
+    await within(dialog).findByLabelText(POLICY_LABEL);
+    await u.type(within(dialog).getByLabelText('Key name'), 'n');
+    await u.click(within(dialog).getByRole('button', { name: 'Create key' }));
     await waitFor(() => expect(api.post).toHaveBeenCalled());
     expect(vi.mocked(api.post).mock.calls[0][1]).not.toHaveProperty('policyId');
   });
 
   test('a developer or viewer gets no picker, and no policy request is made', async () => {
     mockWorld({ role: 'developer' });
+    const u = userEvent.setup();
     renderPage();
-    await screen.findByTestId('access-key-EXCKPLAIN0000001');
-    await screen.findByRole('option', { name: 'storefront' });
-    expect(screen.queryByLabelText('Policy')).not.toBeInTheDocument();
+    const dialog = await openForm(u);
+    await within(dialog).findByRole('option', { name: 'storefront' });
+    expect(within(dialog).queryByLabelText(POLICY_LABEL)).not.toBeInTheDocument();
     expect(api.get).not.toHaveBeenCalledWith(POLICIES_MINE);
   });
 
 
-  test('while policies load the picker waits, and a failure says so but still allows a plain key', async () => {
+  test('a failure to load policies says so but still allows a plain key', async () => {
     mockWorld({ mine: new Error('down') });
+    const u = userEvent.setup();
     renderPage();
-    expect(await screen.findByText(/could not load your policies/i)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /create access key/i })).toBeEnabled();
-    expect(optionTexts(screen.getByLabelText('Policy'))).toEqual(['No policy: your own access']);
+    const dialog = await openForm(u);
+    expect(await within(dialog).findByText(/could not load your policies/i)).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Create key' })).toBeEnabled();
+    expect(optionTexts(within(dialog).getByLabelText(POLICY_LABEL))).toEqual(['No policy: your own access']);
   });
 
   test('the picker is disabled and says loading until the policies arrive', async () => {
@@ -167,65 +182,13 @@ describe('Access keys page: key policies', () => {
       if (url === POLICIES_MINE) await slow;
       return base(url);
     });
+    const u = userEvent.setup();
     renderPage();
-    const picker = await screen.findByLabelText('Policy');
+    const dialog = await openForm(u);
+    const picker = await within(dialog).findByLabelText(POLICY_LABEL);
     expect(picker).toBeDisabled();
     expect(optionTexts(picker)).toEqual(['Loading policies...']);
     release(undefined);
     await waitFor(() => expect(picker).toBeEnabled());
-  });
-
-  test('the table shows each key policy, and says a plain key follows the account', async () => {
-    renderPage();
-    const keyed = await screen.findByTestId('access-key-EXCKPOLICY000002');
-    await waitFor(() => expect(within(keyed).getByTestId('key-policy')).toHaveTextContent('Deploy only'));
-    expect(within(screen.getByTestId('access-key-EXCKPLAIN0000001')).getByTestId('key-policy')).toHaveTextContent('Your own access');
-  });
-
-  test('a developer sees the policy id when the name cannot be read', async () => {
-    mockWorld({ role: 'developer' });
-    renderPage();
-    const keyed = await screen.findByTestId('access-key-EXCKPOLICY000002');
-    expect(within(keyed).getByTestId('key-policy')).toHaveTextContent('pol-deploy');
-  });
-
-  test('rotating a policy key says the policy stays and sends only the grace', async () => {
-    const u = userEvent.setup();
-    vi.mocked(api.post).mockResolvedValue({ data: {
-      token: `EXCKROT0000000001.${SECRET}`, accessKeyId: 'EXCKROT0000000001', secretAccessKey: SECRET,
-      prefix: 'EXCKROT0000000001', name: 'ci narrow', scopes: 'read', expiresAt: FUTURE, policyId: 'pol-deploy',
-    } } as never);
-    renderPage();
-    await u.click(await screen.findByRole('button', { name: /rotate ci narrow/i }));
-    const dialog = await screen.findByTestId('confirm-modal');
-    expect(dialog).toHaveTextContent(/keeps its policy/i);
-    expect(within(dialog).queryByLabelText('Policy')).not.toBeInTheDocument();
-    await u.click(screen.getByTestId('modal-confirm'));
-    await waitFor(() => expect(api.post).toHaveBeenCalledWith(`${TOKENS_PATH}/EXCKPOLICY000002/rotate`, { graceSeconds: 0 }));
-  });
-
-  test('a rotation refused because the policy is gone shows the server reason', async () => {
-    const u = userEvent.setup();
-    vi.mocked(api.post).mockRejectedValue({ response: { status: 404, data: { error: 'token not found' } } });
-    renderPage();
-    await u.click(await screen.findByRole('button', { name: /rotate ci narrow/i }));
-    await u.click(await screen.findByTestId('modal-confirm'));
-    expect(await screen.findByRole('alert')).toHaveTextContent('token not found');
-  });
-
-  test('a key list that fails to load says so with a way to retry', async () => {
-    mockWorld();
-    const base = vi.mocked(api.get).getMockImplementation()!;
-    let failing = true;
-    vi.mocked(api.get).mockImplementation(async (url: string) => {
-      if (url === TOKENS_PATH && failing) throw { response: { status: 503, data: {} } };
-      return base(url);
-    });
-    const u = userEvent.setup();
-    renderPage();
-    expect(await screen.findByRole('alert')).toHaveTextContent(/unavailable/i);
-    failing = false;
-    await u.click(screen.getByRole('button', { name: /try again/i }));
-    expect(await screen.findByTestId('access-key-EXCKPLAIN0000001')).toBeInTheDocument();
   });
 });

@@ -33,10 +33,6 @@ import {
   Bot,
   Timer,
   Gauge,
-  Building2,
-  DatabaseZap,
-  ShieldCheck,
-  Server,
   type LucideIcon,
 } from 'lucide-react';
 import type { Feature } from '../../hooks/useDeploymentMode';
@@ -168,11 +164,10 @@ export const PROJECT_NAV: NavSection[] = [
   { key: 'settings', label: 'Settings', icon: Settings, to: 'settings' },
 ];
 
-// What the console layout (studio_v2) calls a section whose old name differs.
-const V2_NAMES: Readonly<Record<string, string>> = { database: 'Database', containers: 'Apps', vault: 'Secrets' };
+// What the console calls a section whose name differs from the one in PROJECT_NAV.
+const SECTION_NAMES: Readonly<Record<string, string>> = { database: 'Database', containers: 'Apps', vault: 'Secrets' };
 
-export const sectionLabel = (section: Pick<NavSection, 'key' | 'label'>, v2Names = false): string =>
-  (v2Names ? V2_NAMES[section.key] : undefined) ?? section.label;
+export const sectionLabel = (section: Pick<NavSection, 'key' | 'label'>): string => SECTION_NAMES[section.key] ?? section.label;
 
 export function visibleNavItems(
   items: readonly NavItem[],
@@ -204,45 +199,12 @@ export const visibleProjectNav = (capabilities: NavCapabilities): NavSection[] =
       (!section.platformOnly || capabilities.platformStaff === true)
   );
 
-// Where a section with sub-pages opens: its first page the engine offers.
-export function sectionLanding(section: NavSection, postgres: boolean): string | undefined {
-  return visibleNavItems(section.children ?? [], false, postgres)[0]?.to;
-}
-
-export interface PlatformNavItem {
-  icon: LucideIcon;
-  label: string;
-  to: string;
-  cloudOnly?: boolean;
-  adminOnly?: boolean;
-  // Shown only while this dark feature is on (EXC-554).
-  feature?: Feature;
-}
-
-export const PLATFORM_NAV: PlatformNavItem[] = [
-  { icon: LayoutDashboard, label: 'Dashboard', to: '/' },
-  { icon: Building2, label: 'Organizations', to: '/orgs', cloudOnly: true },
-  { icon: Database, label: 'Projects', to: '/instances' },
-  { icon: DatabaseZap, label: 'Provision', to: '/provision' },
-  { icon: KeyRound, label: 'Access tokens', to: '/account/tokens' },
-  { icon: ShieldCheck, label: 'Platform Admin', to: '/admin', adminOnly: true },
-  // Host monitoring of a single-host Docker/Podman install (EXC-670).
-  { icon: Server, label: 'Host', to: '/admin/host', adminOnly: true, feature: 'hostmetrics' },
-];
-
-export function visiblePlatformNav({
-  isAdmin,
-  selfHosted,
-  features,
-}: {
-  isAdmin: boolean;
-  selfHosted: boolean;
-  features: Partial<Record<Feature, boolean>>;
-}): PlatformNavItem[] {
-  return PLATFORM_NAV.filter(
-    (item) =>
-      !(item.cloudOnly && selfHosted) &&
-      !(item.adminOnly && !isAdmin) &&
-      (!item.feature || features[item.feature] === true),
-  );
+// The section a project page belongs to, by its path; null for a page that is no section's child.
+export function deriveSection(pathname: string): string | null {
+  for (const section of PROJECT_NAV) {
+    if (section.children?.some((c) => pathname.includes(`/${c.to.split('/')[0]}/`) || pathname.endsWith(`/${c.to}`))) {
+      return section.key;
+    }
+  }
+  return null;
 }

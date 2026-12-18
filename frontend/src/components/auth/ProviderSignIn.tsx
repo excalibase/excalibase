@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react';
 import { api } from '../../api/client';
 import { API_BASE } from '../../api/base';
 import { AuthAlert, AuthDivider } from './v2/AuthParts';
-import { useAuthV2 } from './v2/AuthLook';
 
 const labels: Record<string, string> = { google: 'Google', github: 'GitHub' };
 
@@ -42,26 +41,23 @@ export function ProviderButtons({ invite, creditTerms }: { readonly invite?: str
     return () => { cancelled = true; };
   }, []);
 
-  const v2 = useAuthV2();
   if (providers.length === 0) return null;
   const params = new URLSearchParams();
   if (invite) params.set('invite', invite);
   if (creditTerms) params.set('creditTerms', creditTerms);
   const query = params.size > 0 ? `?${params.toString()}` : '';
   // The canvas puts the providers above the form, with the line "or use your email" between.
-  const link = v2
-    ? 'flex min-h-[42px] w-full items-center justify-center gap-2 rounded-lg border border-border-secondary bg-bg-tertiary px-3.5 py-2.5 text-sm text-text-primary hover:text-text-primary'
-    : 'block w-full text-center px-3 py-2.5 rounded-lg border border-border-primary text-text-primary hover:bg-bg-secondary transition-colors text-sm';
+  const link = 'flex min-h-[42px] w-full items-center justify-center gap-2 rounded-lg border border-border-secondary bg-bg-tertiary px-3.5 py-2.5 text-sm text-text-primary hover:text-text-primary';
   return (
     <>
-      <div className={v2 ? 'flex flex-col gap-2' : 'space-y-2'}>
+      <div className="flex flex-col gap-2">
         {providers.map((provider) => (
           <a key={provider} href={`${API_BASE}/auth/oauth/${provider}/start${query}`} className={link}>
             Continue with {labels[provider] ?? provider}
           </a>
         ))}
       </div>
-      {v2 && <AuthDivider>or use your email</AuthDivider>}
+      <AuthDivider>or use your email</AuthDivider>
     </>
   );
 }

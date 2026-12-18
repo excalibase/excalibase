@@ -12,7 +12,7 @@ const CREDITS = { balanceMicros: 42_500_000, lots: [], entries: [], nextExpiry: 
 
 function renderPage(props: Partial<Parameters<typeof OrgSettingsPage>[0]> = {}, features: Record<string, boolean> = {}) {
   vi.mocked(api.get).mockImplementation(async (url: string) => {
-    if (url === '/config') return { data: { deploymentMode: 'cloud', features: { studio_v2: true, ...features } } } as never;
+    if (url === '/config') return { data: { deploymentMode: 'cloud', features: { ...features } } } as never;
     if (url === '/orgs/o1/credits/') return { data: CREDITS } as never;
     if (url === '/tiers') return { data: [{ tier: 'FREE', cpu: '0.5', memory: '512Mi', storageSize: '5Gi', maxStorageSize: '10Gi', maxApps: 2, maxProjects: 1 }] } as never;
     return { data: [] } as never;

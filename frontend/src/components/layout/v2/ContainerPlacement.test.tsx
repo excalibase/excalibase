@@ -13,7 +13,7 @@ Element.prototype.scrollIntoView ??= () => {};
 
 vi.mock('../../../api/client', () => ({ api: { get: vi.fn(), post: vi.fn(), delete: vi.fn() } }));
 
-// EXC-943: the studio_v2 shell places the project container page like v1 does.
+// EXC-943: the shell places the project container page.
 const SHOP = { id: 'prj-1', orgId: 'org-1', name: 'shop', status: 'ACTIVE', namespace: 'org-1-prj-1', createdAt: '2026-12-01T00:00:00Z', services: [{ kind: 'database', id: 'db-1', name: 'main', status: 'ACTIVE' }] };
 const PROJECTS = [project('db-1', { projectName: 'main' }), project('db-2', { projectName: 'other' })];
 const ON = { projectcontainers: true };

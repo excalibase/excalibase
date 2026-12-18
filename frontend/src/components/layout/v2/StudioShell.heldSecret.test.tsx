@@ -25,7 +25,7 @@ async function renderShell() {
   vi.mocked(api.get).mockImplementation(async (url: string) => {
     if (url === '/orgs') return { data: [ORG] } as never;
     if (url === '/provision') return { data: [] } as never;
-    return { data: { deploymentMode: 'cloud', features: { studio_v2: true } } } as never;
+    return { data: { deploymentMode: 'cloud', features: {} } } as never;
   });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(

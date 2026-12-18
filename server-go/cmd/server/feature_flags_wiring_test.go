@@ -125,8 +125,6 @@ var darkWork = map[features.Feature]string{
 	// Off, no app is rendered with a bandwidth cap or a WebSocket refusal (internal/freelimits).
 	features.FreeLimits: "TestFlagOffNoAppIsLimited",
 	// Decides after the answer has gone and changes nothing: off, no request is queued or checked (internal/iam/shadow).
-	// Studio's layout only: the server reports it through /api/config.
-	features.StudioV2: "TestConfig_ReportsEveryFeature",
 	// A flag with no route of its own: it decides whether a container may hold a second database (EXC-946).
 	// No route: off, nothing is built and no disk lease is taken (cmd/server).
 	// No route: off, a removal takes no dump and writes no record (internal/service).

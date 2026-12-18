@@ -86,12 +86,11 @@ describe('Forgot password', () => {
     expect(await screen.findByTestId('login-page')).toBeInTheDocument();
   });
 
-  test('the sign-in page links to it under the password field', async () => {
+  test('the sign-in page links to it beside the password field', async () => {
     const u = userEvent.setup();
     renderAt('/login');
     const link = screen.getByRole('link', { name: 'Forgot password?' });
     expect(link).toHaveAttribute('href', '/forgot-password');
-    expect(screen.getByLabelText('Password').compareDocumentPosition(link) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
     await u.click(link);
     expect(await screen.findByRole('button', { name: /send reset link/i })).toBeInTheDocument();

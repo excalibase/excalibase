@@ -102,7 +102,7 @@ def handler_for(fake):
                 return self.reply(403, {"error": "behind Cloudflare Access"})
             if path == "/api/config" and bearer != SESSION:
                 # Anonymous callers get only what the sign-in pages read.
-                return self.reply(200, {"deploymentMode": "cloud", "features": {"studio_v2": True}})
+                return self.reply(200, {"deploymentMode": "cloud", "features": {}})
             if path == "/api/config":
                 api_url = getattr(fake, "api_url_override", "") or f"http://127.0.0.1:{self.server.server_port}"
                 return self.reply(200, {"apiUrl": api_url, "features": {"projectcontainers": fake.containers}})

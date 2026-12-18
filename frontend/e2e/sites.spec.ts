@@ -1,5 +1,5 @@
 import { test, expect, type Page, type Route } from '@playwright/test';
-import { FORCED_V2, expectProjectPages, loginAs, mockProject, mockProjectRole, mockSchemaEndpoints, openSite } from './helpers';
+import { expectProjectPages, loginAs, mockProject, mockProjectRole, mockSchemaEndpoints, openSite } from './helpers';
 
 // Sites (EXC-353): static frontend hosting, shown only when /api/config reports sites.
 const SITES_PATH = '/api/projects/test-project/sites';
@@ -274,33 +274,6 @@ test.describe('Sites', () => {
     await mockSchemaEndpoints(page);
   });
 
-  test('create a site from the list and see its empty page', async ({ page }) => {
-    test.skip(FORCED_V2, 'the list and form are the v1 pages; the new console has its own create form (studio-v2-create-forms)');
-    await mockProjectRole(page, 'developer');
-    await mockConfig(page, true);
-    const recorded = await mockSitesApi(page);
-
-    await page.goto('/project/test-project');
-    await page.getByTestId('nav-sites').click();
-    await expect(page.getByTestId('sites-empty')).toBeVisible();
-    // EXC-620: the plan's limits sit under the list.
-    await expect(page.getByTestId('sites-limits')).toContainText('0 of 5 sites');
-    await expect(page.getByTestId('sites-limits')).toContainText('30 deploys an hour');
-
-    await page.getByTestId('sites-new').click();
-    await page.getByTestId('site-name').fill('studio');
-    await expect(page.getByTestId('site-name-error')).toContainText('reserved');
-    await expect(page.getByTestId('site-create')).toBeDisabled();
-    await page.getByTestId('site-name').fill('shop');
-    await page.getByTestId('site-create').click();
-    await expect.poll(() => recorded.created).toEqual([{ name: 'shop', spaFallback: true }]);
-
-    await expect(page.getByTestId('site-url')).toHaveAttribute('href', 'https://shop.example.app');
-    await expect(page.getByTestId('site-deploys-empty')).toBeVisible();
-    await expect(page.getByTestId('site-ci-snippet')).toContainText(
-      '/projects/test-project/sites/site-1/deploy',
-    );
-  });
 
   // The old page shows everything at once; the new console's site panel splits it over tabs.
   test('upload a build, roll back, change routing and delete a site', async ({ page }) => {
@@ -312,7 +285,7 @@ test.describe('Sites', () => {
       { id: 'site-1', name: 'shop', hostname: 'shop.example.app', url: 'https://shop.example.app', spaFallback: true, liveDeployId: 'dep-1' },
     );
     const onTab = async (name: string) => {
-      if (FORCED_V2) await page.getByRole('tab', { name }).click();
+      await page.getByRole('tab', { name }).click();
     };
     await openSite(page, 'test-project', 'site-1', 'deploys', { ownList: true });
     await expect(page.getByTestId('site-url')).toHaveAttribute('href', 'https://shop.example.app');
@@ -324,8 +297,7 @@ test.describe('Sites', () => {
 
     await expect(page.getByTestId('site-deploy-status-dep-2')).toHaveText('Live');
     await page.getByTestId('site-rollback-dep-1').click();
-    if (FORCED_V2) await page.getByRole('dialog').getByRole('button', { name: 'Roll back' }).click();
-    else await page.getByTestId('site-rollback-confirm-dep-1').click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Roll back' }).click();
     await expect(page.getByTestId('site-deploy-status-dep-1')).toHaveText('Live');
     expect(recorded.rollbacks).toEqual(['dep-1']);
 
@@ -340,8 +312,7 @@ test.describe('Sites', () => {
     await page.getByTestId('confirm-input').fill('shop');
     await page.getByTestId('modal-confirm').click();
     await expect.poll(() => recorded.deleted).toBe(true);
-    if (FORCED_V2) await expect(page).not.toHaveURL(/service=site/);
-    else await expect(page.getByTestId('sites-empty')).toBeVisible();
+    await expect(page).not.toHaveURL(/service=site/);
   });
 
   test('make a deploy token for CI, see it once, and revoke it', async ({ page }) => {
@@ -469,12 +440,7 @@ test.describe('Sites', () => {
   }) => {
     await mockConfig(page, false);
     await page.goto('/project/test-project');
-    if (FORCED_V2) {
-      await expectProjectPages(page, { shown: ['Apps'], hidden: ['Sites'] });
-    } else {
-      await expect(page.getByTestId('nav-containers')).toBeVisible();
-      await expect(page.getByTestId('nav-sites')).toHaveCount(0);
-    }
+    await expectProjectPages(page, { shown: ['Apps'], hidden: ['Sites'] });
     await expect(page.getByTestId('sites-unavailable')).toContainText(
       "Static frontend hosting isn't available on this install; deploy your frontend as a container.",
     );

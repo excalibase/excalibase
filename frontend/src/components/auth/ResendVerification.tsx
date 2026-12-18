@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { api } from '../../api/client';
-import { AuthButton, useAuthInput, useAuthLabel } from './v2/AuthParts';
+import { AuthButton, AUTH_INPUT, AUTH_LABEL } from './v2/AuthParts';
 import { serverErrorMessage } from '../../utils/serverError';
 
 // Mails a fresh verification link. The server answers the same for every
@@ -8,8 +8,6 @@ import { serverErrorMessage } from '../../utils/serverError';
 // `email` is an address the page already knows (no field shown); `initialEmail`
 // is a likely one the user can still change.
 export function ResendVerification({ email: knownEmail, initialEmail }: { readonly email?: string; readonly initialEmail?: string }) {
-  const input = useAuthInput();
-  const label = useAuthLabel();
   const [email, setEmail] = useState(knownEmail ?? initialEmail ?? '');
   const [state, setState] = useState<'idle' | 'sending' | 'sent' | 'failed'>('idle');
   const [failure, setFailure] = useState('');
@@ -30,9 +28,9 @@ export function ResendVerification({ email: knownEmail, initialEmail }: { readon
     <div className="space-y-3">
       {!knownEmail && (
         <div>
-          <label htmlFor="resend-email" className={label}>Your email</label>
+          <label htmlFor="resend-email" className={AUTH_LABEL}>Your email</label>
           <input id="resend-email" type="email" autoComplete="email" value={email}
-            onChange={(e) => setEmail(e.target.value)} className={input} placeholder="you@company.com" />
+            onChange={(e) => setEmail(e.target.value)} className={AUTH_INPUT} placeholder="you@company.com" />
         </div>
       )}
       <AuthButton type="button" secondary onClick={resend} disabled={state === 'sending' || !email.trim()} label="Send a new link" />

@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { FORCED_V2, loginAs, mockProjectRole, mockSchemaEndpoints } from './helpers';
+import { loginAs, mockProjectRole, mockSchemaEndpoints } from './helpers';
 
 const json = (body: unknown, status = 200) => ({ status, contentType: 'application/json', body: JSON.stringify(body) });
 const ago = (seconds: number) => new Date(Date.now() - seconds * 1000).toISOString();
@@ -24,11 +24,10 @@ async function mockLogs(page: Page, { refuseApps = false } = {}) {
 }
 
 test.describe('All logs (studio v2)', () => {
-  test.skip(!FORCED_V2, 'the merged Logs page is Studio v2 only; run with STUDIO_FORCE_V2=1');
 
   test.beforeEach(async ({ page }) => {
     await loginAs(page);
-    await page.route('**/api/config', (route) => route.fulfill(json({ deploymentMode: 'cloud', features: { studio_v2: true } })));
+    await page.route('**/api/config', (route) => route.fulfill(json({ deploymentMode: 'cloud', features: {} })));
     await mockProjectRole(page, 'developer');
     await mockSchemaEndpoints(page);
   });

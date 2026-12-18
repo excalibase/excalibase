@@ -15,9 +15,9 @@ function Where() {
   return <p data-testid="where">{pathname}{search}</p>;
 }
 
-function renderAt(path: string, flag: boolean, orgRole?: string) {
+function renderAt(path: string, orgRole?: string) {
   vi.mocked(api.get).mockImplementation((async (url: string) => {
-    if (url === '/config') return { data: { deploymentMode: 'cloud', features: { studio_v2: flag } } };
+    if (url === '/config') return { data: { deploymentMode: 'cloud', features: {} } };
     if (url.includes('auth-settings')) return { data: { siteUrl: 'https://a.example.com', requireEmailVerification: false } };
     if (url.includes('auth-providers')) return { data: { providers: [] } };
     if (url.includes('auth-hooks')) return { data: { secretSet: false, canChange: true, hooks: [] } };
@@ -45,10 +45,10 @@ function renderAt(path: string, flag: boolean, orgRole?: string) {
   );
 }
 
-const CASES: [string, string, string][] = [
-  ['/project/p1/auth/settings', 'Auth settings', 'Auth Settings'],
-  ['/project/p1/monitoring/logs', 'Logs', 'Log Explorer'],
-  ['/project/p1/monitoring/slow-queries', 'Slow queries', 'Slow queries'],
+const CASES: [string, string][] = [
+  ['/project/p1/auth/settings', 'Auth settings'],
+  ['/project/p1/monitoring/logs', 'Logs'],
+  ['/project/p1/monitoring/slow-queries', 'Slow queries'],
 ];
 
 describe('v2 auth settings and monitoring routes', () => {
@@ -57,27 +57,13 @@ describe('v2 auth settings and monitoring routes', () => {
     useAuthStore.setState({ user: { id: 'u1', username: 'root', email: 'r@e.test', role: 'platform_admin' }, isAuthenticated: true });
   });
 
-  test.each(CASES)('%s: the v2 page with the flag on', async (path, heading) => {
-    renderAt(path, true);
+  test.each(CASES)('%s: the page on the canvas', async (path, heading) => {
+    renderAt(path);
     expect(await screen.findByRole('heading', { level: 1, name: heading })).toBeInTheDocument();
   });
 
-  test.each(CASES)('%s: the v1 page with the flag off', async (path, _heading, v1) => {
-    renderAt(path, false);
-    expect(await screen.findByRole('heading', { name: v1 })).toBeInTheDocument();
-    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
-  });
-
-  // The advisors read names permission rules: the server asks for a Developer (EXC-902).
-  test('advisors are not offered to a Viewer (studio v2 off; the panel asks the same of the role)', async () => {
-    useAuthStore.setState({ user: { id: 'u2', username: 'dev', email: 'd@e.test', role: 'user' }, isAuthenticated: true });
-    renderAt('/project/p1/database/advisors', false, 'viewer');
-    expect(await screen.findByText(/Advisors are for Developers and above/)).toBeInTheDocument();
-    expect(vi.mocked(api.get).mock.calls.some(([url]) => String(url).includes('/advisors'))).toBe(false);
-  });
-
-  test('advisors: with studio v2 on the URL leaves for the database panel', async () => {
-    renderAt('/project/p1/database/advisors', true, 'developer');
+  test('advisors: the URL leaves for the database panel', async () => {
+    renderAt('/project/p1/database/advisors', 'developer');
     expect(await screen.findByTestId('where')).toHaveTextContent('/project/p1?service=database&tab=more&view=advisors');
   });
 });

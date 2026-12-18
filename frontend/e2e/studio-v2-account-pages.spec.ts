@@ -35,7 +35,7 @@ async function mockWorld(page: Page): Promise<{ problems: string[]; world: World
   await page.route(/^https?:\/\/[^/]+\/api\//, (route) => route.fulfill(json({ error: 'not mocked' }, 404)));
   await loginAs(page, ME);
   const at = (pattern: string, body: unknown) => page.route(pattern, (route) => route.fulfill(json(body)));
-  await at('**/api/config', { deploymentMode: 'cloud', appHosting: true, sites: true, apiUrl: 'https://api.example.test', features: { studio_v2: true, accesskeys: true, iam: true, credits: true, projectcontainers: true } });
+  await at('**/api/config', { deploymentMode: 'cloud', appHosting: true, sites: true, apiUrl: 'https://api.example.test', features: { accesskeys: true, iam: true, credits: true, projectcontainers: true } });
   await at('**/api/auth/me', ME);
   await at('**/api/notices/active', { notice: null });
   await at('**/api/orgs', [ORG]);

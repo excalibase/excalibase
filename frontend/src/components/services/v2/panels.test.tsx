@@ -23,7 +23,7 @@ function route(url: string) {
   const ok = (data: unknown) => Promise.resolve({ data });
   if (url === '/orgs') return ok([{ id: 'org-1', name: 'Acme', role: orgRole }]);
   if (url === '/orgs/org-1/my-access') return ok({ actions: { 'project:Delete': true, 'project:SetDeletionProtection': true } });
-  if (url === '/config') return ok({ deploymentMode: 'cloud', appHosting: true, sites: true, features: { studio_v2: true }, supportEmail: 'help@example.test' });
+  if (url === '/config') return ok({ deploymentMode: 'cloud', appHosting: true, sites: true, features: {}, supportEmail: 'help@example.test' });
   if (url === '/tiers') return ok([{ tier: 'FREE', cpu: '1', memory: '2Gi', autoPauseAfterDays: 7 }]);
   if (url === '/provision/p1') return ok(database());
   if (url === '/projects' || url === '/provision') return ok([]);
@@ -230,7 +230,7 @@ describe('app panel', () => {
   test('a deploy refused because the account is limited offers to verify it', async () => {
     vi.mocked(api.get).mockImplementation(((url: string) => {
       if (url === '/trust/') return Promise.resolve({ data: { state: 'limited', emailVerified: true, githubConfigured: true, policy: {} } });
-      if (url === '/config') return Promise.resolve({ data: { deploymentMode: 'cloud', appHosting: true, features: { studio_v2: true, limitedtrial: true } } });
+      if (url === '/config') return Promise.resolve({ data: { deploymentMode: 'cloud', appHosting: true, features: { limitedtrial: true } } });
       return route(url);
     }) as never);
     vi.mocked(api.post).mockRejectedValue(Object.assign(new Error('x'), { response: { status: 403, data: { error: 'Verify your account to run containers', code: 'trust_required' } } }));

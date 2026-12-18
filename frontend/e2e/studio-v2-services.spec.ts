@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
-import { loginAs, FORCED_V2, mockOrgAccess } from './helpers';
+import { loginAs, mockOrgAccess } from './helpers';
 
-// EXC-762 step 3: the project's Services tab with a side panel per service, behind studio_v2.
+// EXC-762 step 3: the project's Services tab with a side panel per service.
 
 const INTERNAL_HOST = 'p1-postgres-rw.org-1.svc.cluster.local';
 
@@ -36,7 +36,7 @@ async function mockWorld(page: Page, world: World) {
   await page.route(/^https?:\/\/[^/]+\/api\//, (route) => route.fulfill(json({ error: 'not mocked' }, 404)));
   await loginAs(page);
   const at = (pattern: string, body: unknown, status = 200) => page.route(pattern, (route) => route.fulfill(json(body, status)));
-  await at('**/api/config', { deploymentMode: 'cloud', appHosting: true, sites: true, features: { studio_v2: true, dballowlist: true } });
+  await at('**/api/config', { deploymentMode: 'cloud', appHosting: true, sites: true, features: { dballowlist: true } });
   await at('**/api/orgs', ORGS);
   await mockOrgAccess(page);
   await at('**/api/provision', world.projects);
@@ -191,15 +191,6 @@ test.describe('Studio v2 services', () => {
     await expect(cards(page).getByRole('link', { name: /api/ })).toBeVisible();
   });
 
-  test('flag off keeps the old overview', async ({ page }) => {
-    test.skip(FORCED_V2, 'asserts the flag-off layout; the run forces studio_v2 on');
-    await mockWorld(page, FULL);
-    await page.route('**/api/config', (route) =>
-      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ deploymentMode: 'cloud', appHosting: true, features: { studio_v2: false } }) }));
-    await page.goto('/project/p1');
-    await expect(page.getByTestId('project-overview')).toBeVisible();
-    await expect(page.getByRole('list', { name: 'Services' })).toHaveCount(0);
-  });
 
   test('phone width stacks the panel under the cards', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 800 });

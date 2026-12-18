@@ -8,12 +8,6 @@ test.describe('Functions Page', () => {
     await mockSchemaEndpoints(page);
   });
 
-  test('renders empty state', async ({ page }) => {
-    await page.goto('/project/test-project/database/functions');
-    await expect(page.getByTestId('functions-page')).toBeVisible();
-    await expect(page.getByText('No functions defined yet')).toBeVisible();
-  });
-
   test('renders functions when present', async ({ page }) => {
     await page.route('**/api/schema/test-project/functions*', (route) =>
       route.fulfill({
@@ -28,14 +22,6 @@ test.describe('Functions Page', () => {
     await expect(page.getByTestId('fn-get_user')).toBeVisible();
     await expect(page.getByText('plpgsql')).toBeVisible();
     await expect(page.getByText('STABLE')).toBeVisible();
-  });
-
-  test('create function button opens side panel', async ({ page }) => {
-    await page.goto('/project/test-project/database/functions');
-    await page.getByTestId('create-function-btn').click();
-    await expect(page.getByTestId('sidepanel')).toBeVisible();
-    await expect(page.getByTestId('fn-name-input')).toBeVisible();
-    await expect(page.getByTestId('fn-body-input')).toBeVisible();
   });
 
   test('expand function shows definition', async ({ page }) => {
