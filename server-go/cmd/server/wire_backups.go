@@ -295,6 +295,7 @@ func buildBackupService(
 	k8sAdapter.SetInstanceStore(store)
 	k8sAdapter.SetPublicDomainSuffix(cfg.DBEndpointDomain)
 	k8sAdapter.SetQueryStats(true)
+	k8sAdapter.SetArchiveReader(service.AWSArchiveReaderFactory(backupUsePathStyle()))
 	if nameLock := innerLockOf(sqlStore); nameLock != nil {
 		k8sAdapter.SetNameLock(nameLock)
 	}

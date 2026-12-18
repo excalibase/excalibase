@@ -35,8 +35,9 @@ type BackupRunner interface {
 
 // S3Object is the listing entry returned by S3Uploader.List.
 type S3Object struct {
-	Key       string
-	SizeBytes int64
+	Key          string
+	SizeBytes    int64
+	LastModified time.Time
 }
 
 // S3Uploader is the multipart-upload-aware S3 surface used by the

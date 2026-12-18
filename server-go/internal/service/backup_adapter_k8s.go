@@ -34,6 +34,9 @@ type K8sBackupAdapter struct {
 	// storage is the object store backups are written to; restores read
 	// from it. Resolved per call so vault rotation is picked up.
 	storage BackupStorageSource
+	// archiveReader reads the source archive's timelines; nil leaves a
+	// restore's choice of backup to the operator.
+	archiveReader ArchiveReaderFactory
 	// instances is consulted before a restore creates anything, so a target
 	// id that is already registered is refused rather than built over.
 	instances storage.InstanceStore
@@ -321,6 +324,10 @@ func (a *K8sBackupAdapter) Restore(ctx context.Context, inst *domain.DatabaseIns
 		if err := a.ensureTargetRecoverable(ctx, inst, req); err != nil {
 			return nil, err
 		}
+	}
+	recoveryTarget, err = a.onLiveHistory(ctx, inst, archive, req, recoveryTarget)
+	if err != nil {
+		return nil, fmt.Errorf("restore %s: %w", inst.ProjectID, err)
 	}
 	target := restoreTarget{store: store, plan: plan, project: newProject, namespace: fmt.Sprintf("%s-%s", inst.OrgID, newProject), sourceArchive: archive}
 	if err := a.issueRestoreCredentials(ctx, inst.ProjectID, &target); err != nil {
