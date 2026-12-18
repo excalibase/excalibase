@@ -61,10 +61,25 @@ type Holdings struct {
 	CPUMilli    int64
 	MemoryBytes int64
 	Pausable    []Service
+	// NotDeployed are apps that never ran (created, or a first deploy that failed). Their size is in
+	// CPUMilli and MemoryBytes, as the plan budget counts it, but they use no compute, so pausing
+	// something else would make no room for anything that runs.
+	NotDeployed []Service
 	// Transitioning is true while a database or app of the org is starting,
 	// stopping, resuming or deploying: its numbers are not settled, so nothing
 	// is paused to make room until they are.
 	Transitioning bool
+}
+
+// Running is the CPU and memory reserved by what runs or can run now: everything reserved
+// less the apps that were never deployed.
+func (h Holdings) Running() (cpuMilli, memoryBytes int64) {
+	cpuMilli, memoryBytes = h.CPUMilli, h.MemoryBytes
+	for _, app := range h.NotDeployed {
+		cpuMilli -= app.CPUMilli
+		memoryBytes -= app.MemoryBytes
+	}
+	return cpuMilli, memoryBytes
 }
 
 // Hold says what became of a service the credit paused.

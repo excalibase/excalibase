@@ -41,6 +41,8 @@ type Details struct {
 	OrgName  string       `json:"orgName"`
 	PauseAt  time.Time    `json:"pauseAt"`
 	Services []ServiceRef `json:"services"`
+	// NotDeployed are apps that never ran and whose reservation does not fit the free allowance.
+	NotDeployed []ServiceRef `json:"notDeployed,omitempty"`
 }
 
 // Notice is one event of one grace period of one org. GraceStart is the credit_zero_orgs date the
