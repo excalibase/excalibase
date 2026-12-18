@@ -69,6 +69,18 @@ describe('sign-up credit terms', () => {
   });
 });
 
+describe('sign-up taglines', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  test('shows both slogans under the sign-up title', async () => {
+    serve({});
+    renderRegister();
+    expect(screen.getByRole('heading', { name: 'Create your account' })).toBeInTheDocument();
+    expect(screen.getByText('You vibe, we care.')).toBeInTheDocument();
+    expect(screen.getByText("Your idea, our infrastructure. Let's build.")).toBeInTheDocument();
+  });
+});
+
 describe('the terms box on its own', () => {
   test('links the terms when the server gives a URL', async () => {
     serve({ credits: { termsVersion: 'v7', termsUrl: 'https://x.test/terms' } });

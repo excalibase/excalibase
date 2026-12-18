@@ -93,6 +93,7 @@ export function LoginPage() {
   return (
     <div className="flex flex-col gap-4">
       <AuthHeading title="Sign in" subtitle="Welcome back. Pick up where you left off." />
+      <p className="m-0 text-[13px] font-medium text-purple-400">You vibe, we care.</p>
 
       <ProviderRefusal reason={oauthError} />
 
