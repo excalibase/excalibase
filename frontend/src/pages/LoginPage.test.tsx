@@ -24,6 +24,20 @@ function renderLogin() {
   );
 }
 
+describe('sign-in tagline', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(api.get).mockResolvedValue({ data: { providers: [] } } as never);
+  });
+
+  test('shows "You vibe, we care." under the sign-in title', () => {
+    renderLogin();
+    expect(screen.getByRole('heading', { name: 'Sign in' })).toBeInTheDocument();
+    expect(screen.getByText('You vibe, we care.')).toBeInTheDocument();
+    expect(screen.queryByText("Your idea, our infrastructure. Let's build.")).toBeNull();
+  });
+});
+
 describe('sign-in identifier', () => {
   beforeEach(() => {
     vi.clearAllMocks();

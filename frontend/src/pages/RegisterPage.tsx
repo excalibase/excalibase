@@ -83,6 +83,8 @@ export function RegisterPage() {
   return (
     <div className="flex flex-col gap-4">
       <AuthHeading title="Create your account" step="Step 1 of 2" />
+      <p className="m-0 text-[13px] font-medium text-purple-400">You vibe, we care.</p>
+      <p className="m-0 text-[13px] text-text-tertiary">Your idea, our infrastructure. Let&apos;s build.</p>
 
       {inviteToken && (
         <div data-testid="invite-banner" className="px-4 py-3 rounded-lg bg-purple-500/10 border border-purple-500/30 text-purple-300 text-sm">
