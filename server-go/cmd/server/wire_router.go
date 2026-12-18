@@ -27,6 +27,9 @@ import (
 // logsRoute is where a project, a function and an app each serve their logs, which a read-only token may not read.
 const logsRoute = "/logs"
 
+// secretsRoute is where a project lists its secret names and its edge functions keep theirs.
+const secretsRoute = "/secrets"
+
 // allowListRoutes mounts the allow-list even before its service is wired,
 // answering 503 until it is.
 func (d *handlerDeps) allowListRoutes() func(chi.Router) {
@@ -293,6 +296,10 @@ func mountProvisioningRoutes(r *chi.Mux, sqlStore storage.OrgStore, store storag
 			r.With(owner).Post("/deletion/cancel", d.provHandler.CancelDeletion)
 			r.With(auth.RequireWriteCapableForSecrets, admin, db).Get("/credentials", d.provHandler.GetCredentials)
 			r.With(admin, db).Post("/credentials/rotate", d.provHandler.RotateCredentials)
+			// Admin+ — which secrets are stored for this project: names, never values.
+			if d.vaultHandler != nil {
+				r.With(admin).Get(secretsRoute, d.vaultHandler.ListProjectSecretNames)
+			}
 			// A DocumentDB project's own Mongo users hand out passwords (EXC-427).
 			r.With(admin, db).Route("/documentdb/users", d.provHandler.MongoUserRoutes)
 			// Sets an existing DocumentDB project up for realtime; may restart a single host's database once (EXC-929).

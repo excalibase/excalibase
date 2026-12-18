@@ -70,6 +70,7 @@ const (
 	DatabaseGetRealtime           Action = "database:GetRealtime"
 	DatabaseGetSSHTunnel          Action = "database:GetSSHTunnel"
 	DatabaseListSDKKeys           Action = "database:ListSDKKeys"
+	DatabaseListSecrets           Action = "database:ListSecrets"
 	DatabaseMajorUpgrade          Action = "database:MajorUpgrade"
 	DatabaseManageReplicas        Action = "database:ManageReplicas"
 	DatabasePause                 Action = "database:Pause"

@@ -416,6 +416,7 @@ GET	/api/provision/{projectId}/replicas/{replicaId}/promotion	database:Get	viewe
 GET	/api/provision/{projectId}/requests	monitoring:GetMetrics	viewer
 POST	/api/provision/{projectId}/resume	database:Pause	admin
 POST	/api/provision/{projectId}/retry	database:Retry	admin
+GET	/api/provision/{projectId}/secrets	database:ListSecrets	admin
 PUT	/api/provision/{projectId}/serverless	database:SetServerless	admin
 GET	/api/provision/{projectId}/slow-queries/	monitoring:GetSlowQueries	viewer
 POST	/api/provision/{projectId}/slow-queries/enable	monitoring:EnableSlowQueries	admin

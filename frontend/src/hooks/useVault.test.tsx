@@ -5,7 +5,7 @@ import {
   useVaultStatus,
   useInitVault,
   useUnsealVault,
-  useVaultSecretsList,
+  useProjectSecretNames,
   useVaultSecret,
   useDeleteVaultSecret,
 } from './useVault';
@@ -96,26 +96,16 @@ describe('useUnsealVault', () => {
   });
 });
 
-describe('useVaultSecretsList', () => {
+describe('useProjectSecretNames', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  test('GETs /vault/secrets-list and unwraps the paths array', async () => {
-    vi.mocked(api.get).mockResolvedValueOnce({
-      data: { paths: ['projects/foo/proj/credentials/excalibase_app', 'pki/signing/private'] },
-    } as never);
+  test('GETs the project\'s own secret names and unwraps the paths array', async () => {
+    vi.mocked(api.get).mockResolvedValueOnce({ data: { paths: ['projects/p1/credentials/admin'] } } as never);
     const { Wrapper } = makeWrapper();
-    const { result } = renderHook(() => useVaultSecretsList(), { wrapper: Wrapper });
+    const { result } = renderHook(() => useProjectSecretNames('p1'), { wrapper: Wrapper });
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(api.get).toHaveBeenCalledWith('/vault/secrets-list');
-    expect(result.current.data).toHaveLength(2);
-  });
-
-  test('passes prefix as query param when provided', async () => {
-    vi.mocked(api.get).mockResolvedValueOnce({ data: { paths: [] } } as never);
-    const { Wrapper } = makeWrapper();
-    renderHook(() => useVaultSecretsList('projects/foo'), { wrapper: Wrapper });
-    await waitFor(() => expect(api.get).toHaveBeenCalled());
-    expect(api.get).toHaveBeenCalledWith('/vault/secrets-list?prefix=projects%2Ffoo');
+    expect(api.get).toHaveBeenCalledWith('/provision/p1/secrets');
+    expect(result.current.data).toHaveLength(1);
   });
 });
 

@@ -3,15 +3,19 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { VaultV2 } from './VaultV2';
 import { api } from '../../../api/client';
+import { useAuthStore } from '../../../stores/auth-store';
 import { plane, renderTab, resetPlane } from '../../services/v2/dbTabTestKit';
 
 vi.mock('../../../api/client', () => ({ api: { get: vi.fn(), post: vi.fn(), delete: vi.fn() } }));
 
-const LIST = '/vault/secrets-list?prefix=projects%2Fp1%2F';
+const LIST = '/provision/p1/secrets';
 const PATH = 'projects/p1/credentials/app';
+
+const signIn = (role: string) => useAuthStore.setState({ user: { username: 'u', role } as never });
 
 beforeEach(() => {
   resetPlane();
+  signIn('platform_operator');
   plane.routes['/vault/status'] = { initialized: true, sealed: false };
   plane.routes[LIST] = { paths: [PATH, 'projects/p1/credentials/readonly', 'pki/ca'] };
   plane.routes[`/vault/secrets/${PATH}`] = { username: 'app', password: 'hunter2-value' };
@@ -48,6 +52,15 @@ describe('Vault page', () => {
     expect(values).not.toHaveTextContent('hunter2-value');
     await userEvent.click(within(values).getAllByRole('button', { name: 'Copy' })[1]);
     expect(write).toHaveBeenCalledWith('hunter2-value');
+  });
+
+  test('a project owner reads the names, with no reveal or delete, and is told why', async () => {
+    signIn('user');
+    await open();
+    expect(screen.getByText('2 secrets')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: `Reveal ${PATH}` })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: `Delete ${PATH}` })).not.toBeInTheDocument();
+    expect(screen.getByTestId('vault-names-only')).toHaveTextContent('Stored values are not shown');
   });
 
   test('a sealed vault says so and lists nothing', async () => {
