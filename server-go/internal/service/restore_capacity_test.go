@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -35,5 +36,31 @@ func TestRestorePlanRefusesWhenTheClusterHasNoRoom(t *testing.T) {
 				t.Errorf("the user reads %q", got)
 			}
 		})
+	}
+}
+
+// A single host has no cluster to ask, so nothing there refuses the restore.
+func TestRestoreRoomIsNotAskedForWithoutACluster(t *testing.T) {
+	svc := NewProvisioningService(nil, nil, nil)
+
+	err := svc.requireRestoreRoom(context.Background(), sourceInstance(), domain.Standard,
+		config.TierConfig{Instances: 1, CPU: "1", Memory: "1Gi"})
+
+	if err != nil {
+		t.Fatalf("requireRestoreRoom: %v", err)
+	}
+}
+
+// Copies that cannot each have a node refuse the restore before room is asked.
+func TestRestoreRoomRefusesCopiesWithNoNodesToHoldThem(t *testing.T) {
+	svc, _, kube := setupProvisioningTest(t)
+	kube.Capacity = k8s.ClusterCapacity{Nodes: []k8s.NodeCapacity{{Name: "n1"}}}
+
+	err := svc.requireRestoreRoom(context.Background(), sourceInstance(), domain.Standard,
+		config.TierConfig{Instances: 3, CPU: "1", Memory: "1Gi"})
+
+	var short *NotEnoughNodesError
+	if !errors.As(err, &short) {
+		t.Fatalf("three copies on one node: got %v", err)
 	}
 }
