@@ -113,6 +113,9 @@ func (r *Runtime) AppDomainCertificate(ctx context.Context, namespace, _ string,
 	return r.certificateFor(ctx, host)
 }
 
+// RetryCertificateRequest has nothing to do: the edge issues its own certificates.
+func (r *Runtime) RetryCertificateRequest(context.Context, string, string, string) error { return nil }
+
 // certificateFor is ready once a browser would accept what the edge serves for
 // host. With its own CA the edge issues on the spot, so a routed host is ready.
 func (r *Runtime) certificateFor(ctx context.Context, host string) (k8s.CertificateState, error) {

@@ -288,7 +288,7 @@ type MockClient struct {
 	PausedImagesStub
 	// ResumedTier records the plan size each resume ran at, keyed "namespace/appID".
 	ResumedTier map[string]domain.TierType
-
+	RetryRequestStub
 	// DomainHosts is the last SyncAppDomains, keyed "namespace/appID".
 	DomainHosts    map[string][]string
 	DomainSyncErr  error

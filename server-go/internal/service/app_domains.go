@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strings"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
@@ -25,6 +26,11 @@ const (
 	domainIssueOverdue = 30 * time.Minute
 	// domainSweepTimeout bounds one domain's lookups and writes, so one that hangs does not stop the rest.
 	domainSweepTimeout = 30 * time.Second
+	// domainRetryEvery is the most often an errored ACME attempt is replaced: its request must be this
+	// old. The certificate authority limits failed validations per hostname per hour.
+	domainRetryEvery = time.Hour
+	// attemptFailedPrefix starts the reason given for an ACME attempt that ended in error.
+	attemptFailedPrefix = "the last attempt to get a certificate for "
 )
 
 // OperationDomain names the lease a custom-domain change takes on its app.
@@ -353,6 +359,12 @@ func (s *AppDomainService) followCertificate(ctx context.Context, namespace stri
 		status = apphost.DomainActive
 	case state.Failure != "":
 		status, reason = apphost.DomainIssueFailed, state.Failure
+	case state.AcmeError != "":
+		status, reason = apphost.DomainIssueFailed, attemptFailedReason(domain.Hostname, state.AcmeError)
+		s.retryAttempt(ctx, namespace, state)
+	case s.overdue(state) && strings.HasPrefix(domain.FailureReason, attemptFailedPrefix):
+		// A new attempt is running after a failed one: its reason stays until the attempt ends or issues.
+		status, reason = apphost.DomainIssueFailed, domain.FailureReason
 	case s.overdue(state):
 		target, err := s.route.Hostname(app.Name, app.ProjectID)
 		if err != nil {
@@ -379,6 +391,23 @@ func (s *AppDomainService) followCertificate(ctx context.Context, namespace stri
 	}
 	// The certificate now exists, so the route can serve it.
 	return s.SyncApp(ctx, namespace, app)
+}
+
+// retryAttempt replaces an ACME attempt that ended in error: cert-manager never retries an errored
+// challenge inside its order, so the order stays pending for ever. Deleting the attempt's request
+// makes cert-manager start a new order. The request's age is the backoff, so nothing is stored.
+// A failure is logged and tried again on the next pass; it never changes what the person is told.
+func (s *AppDomainService) retryAttempt(ctx context.Context, namespace string, state k8s.CertificateState) {
+	if state.RequestUID == "" || state.RequestCreated.IsZero() || s.now().Sub(state.RequestCreated) < domainRetryEvery {
+		return
+	}
+	if err := s.runtime.RetryCertificateRequest(ctx, namespace, state.RequestName, state.RequestUID); err != nil {
+		log.Printf("custom domain: retry the certificate request %s/%s: %v", namespace, state.RequestName, err)
+	}
+}
+
+func attemptFailedReason(host, cause string) string {
+	return fmt.Sprintf("%s%s ended in an error: %s. We start a new attempt once an hour", attemptFailedPrefix, host, cause)
 }
 
 // overdue says a certificate has been unissued for longer than issuing takes.
