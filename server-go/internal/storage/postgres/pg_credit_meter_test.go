@@ -313,7 +313,7 @@ func meterRig(t *testing.T, person string, hoursAgo int, expiresAt func(began ti
 	}
 	fundAt(t, store, org, "seed-"+person, credits.FromDollars(5), expiry, began)
 	prices := testPrices
-	meter := creditmeter.NewMeter(store, credits.NewService(store, trialRules(40), nil), prices)
+	meter := creditmeter.NewMeter(store, credits.NewService(store, trialRules(), nil), prices)
 	return store, meter, org, began.Add(time.Minute) // the first whole hour the org is billed from
 }
 
@@ -355,7 +355,7 @@ func TestAnHourIsNotBilledBeforeTenMinutesAfterItEndsOnTheDatabaseClock(t *testi
 		putSample(t, store, org, slot, 250)
 	}
 	prices := testPrices
-	meter := creditmeter.NewMeter(store, credits.NewService(store, trialRules(40), nil), prices)
+	meter := creditmeter.NewMeter(store, credits.NewService(store, trialRules(), nil), prices)
 	if err := meter.Run(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -404,7 +404,7 @@ func TestEveryHourTheCreditCannotPayKeepsItsShortfallAndLaterCreditNeverPaysForI
 		putSample(t, store, org, slot, 250)
 	}
 	prices := testPrices
-	ledger := credits.NewService(store, trialRules(40), nil)
+	ledger := credits.NewService(store, trialRules(), nil)
 	meter := creditmeter.NewMeter(store, ledger, prices)
 	ctx := context.Background()
 	if err := meter.Run(ctx); err != nil {
@@ -549,7 +549,7 @@ func TestAnHourAlreadyBilledIsKeptWhenThePriceChangesBeforeTheRetry(t *testing.T
 		t.Fatal(err)
 	}
 	repriced := repricedTestPrices
-	if err := creditmeter.NewMeter(store, credits.NewService(store, trialRules(40), nil), repriced).Run(ctx); err != nil {
+	if err := creditmeter.NewMeter(store, credits.NewService(store, trialRules(), nil), repriced).Run(ctx); err != nil {
 		t.Fatalf("a retry at another price must not fail: %v", err)
 	}
 	var entries int
@@ -595,7 +595,7 @@ func TestAnOrgCreditedLongBeforeMeteringStartsAtItsFirstSampleNotAtItsCredit(t *
 	for slot := firstSlot; slot.Before(now.Add(-time.Hour)); slot = slot.Add(5 * time.Minute) {
 		putSample(t, store, org, slot, 250)
 	}
-	meter := creditmeter.NewMeter(store, credits.NewService(store, trialRules(40), nil), testPrices)
+	meter := creditmeter.NewMeter(store, credits.NewService(store, trialRules(), nil), testPrices)
 	if err := meter.Run(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -635,7 +635,7 @@ func TestNothingBeforeMeteringWasEnabledIsBilled(t *testing.T) {
 	if again, err := store.MeteringEnabledAt(ctx); err != nil || !again.Equal(enabled) {
 		t.Fatalf("a later call changes nothing: %v then %v (%v)", enabled, again, err)
 	}
-	meter := creditmeter.NewMeter(store, credits.NewService(store, trialRules(40), nil), testPrices)
+	meter := creditmeter.NewMeter(store, credits.NewService(store, trialRules(), nil), testPrices)
 	if err := meter.Run(ctx); err != nil {
 		t.Fatal(err)
 	}

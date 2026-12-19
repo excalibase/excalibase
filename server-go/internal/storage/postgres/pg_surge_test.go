@@ -185,7 +185,7 @@ func TestTheMeterBillsASurgeHourOnceThroughTheRealLedgerHoweverManyMetersRun(t *
 	}
 	prices := testPrices
 	newMeter := func() *creditmeter.Meter {
-		return creditmeter.NewMeter(store, credits.NewService(store, trialRules(40), nil), prices).WithSurgeBilling(store, 100)
+		return creditmeter.NewMeter(store, credits.NewService(store, trialRules(), nil), prices).WithSurgeBilling(store, 100)
 	}
 	results := race([]func() error{
 		func() error { return newMeter().Run(context.Background()) },

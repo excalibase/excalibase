@@ -27,7 +27,7 @@ func creditsOn(cfg config.AppConfig) bool {
 func creditRules(cfg config.AppConfig) credits.Rules {
 	c := cfg.Credits
 	return credits.Rules{
-		TrialAmount: credits.FromDollars(int64(c.TrialDollars)), TrialDays: c.TrialDays, TrialCap: c.TrialCap,
+		TrialAmount: credits.FromDollars(int64(c.TrialDollars)), TrialDays: c.TrialDays,
 		AdminCap: credits.FromDollars(int64(c.AdminGrantCapDollars)), TermsVersion: c.TermsVersion,
 		Metered: creditBurnOn(cfg), NoExpiryBefore: c.BillingStartsAt,
 	}
@@ -59,7 +59,7 @@ func startCreditsSweeper(cfg config.AppConfig, sqlStore storage.PlatformStore, s
 		}
 	}
 	lock := leaderLock(sqlStore, creditsSweepLockID)
-	log.Printf("credits: on (trial %d dollars, %d days, cap %d)", cfg.Credits.TrialDollars, cfg.Credits.TrialDays, cfg.Credits.TrialCap)
+	log.Printf("credits: on (trial %d dollars, %d days)", cfg.Credits.TrialDollars, cfg.Credits.TrialDays)
 	return svc.StartSweeper(context.Background(), service.NewLeadership(lock), creditsSweepInterval)
 }
 

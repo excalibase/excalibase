@@ -26,10 +26,7 @@ function uncoveredMicros(entry: CreditEntry): number {
 function TrialOffer({ orgId, overview }: { readonly orgId: string; readonly overview: CreditOverview }) {
   const [agreed, setAgreed] = useState(false);
   const accept = useAcceptCreditTerms(orgId);
-  const { state, position, amountMicros, days } = overview.trial;
-  if (state === 'waitlisted') {
-    return <p>You are number {position} in line for the {dollars(amountMicros)} sign-up credit. It is added when a place opens.</p>;
-  }
+  const { state, amountMicros, days } = overview.trial;
   if (state === 'pending') return <p>Your {dollars(amountMicros)} sign-up credit is being added.</p>;
   if (state === 'refused') return <p>The sign-up credit is not available for this account.</p>;
   if (state !== 'needs_terms') return null;

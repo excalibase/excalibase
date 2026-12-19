@@ -354,7 +354,7 @@ func TestBulkCampaignThroughTheServiceIsIdempotentAndTheLedgerAddsUp(t *testing.
 	waiting := bulkPerson(t, store, "bob", false)
 	bulkPerson(t, store, "cat", true)
 	mustExec(t, store, `INSERT INTO abuse_suspensions (user_id, email, reason) VALUES ('cat', 'cat@x.example.com', 'proxy')`)
-	service := credits.NewService(store, trialRules(0), nil)
+	service := credits.NewService(store, trialRules(), nil)
 	preview, err := service.BulkPreview(context.Background(), bulkCutoff(), bulkCampaign)
 	if err != nil || preview.Count != 2 {
 		t.Fatalf("preview = %+v err=%v", preview, err)
@@ -374,8 +374,9 @@ func TestBulkCampaignThroughTheServiceIsIdempotentAndTheLedgerAddsUp(t *testing.
 	if _, err := service.AcceptTerms(context.Background(), "bob", creditsTerms); err != nil {
 		t.Fatal(err)
 	}
-	if got := balanceOf(t, store, waiting); got != bulkAmount {
-		t.Fatalf("after acceptance balance = %d, want %d", got, bulkAmount)
+	// Accepting the terms lands the waiting campaign grant and the sign-up credit every verified account gets.
+	if got, want := balanceOf(t, store, waiting), bulkAmount+trialRules().TrialAmount; got != want {
+		t.Fatalf("after acceptance balance = %d, want %d", got, want)
 	}
 	creditInvariant(t, store, accepted)
 	creditInvariant(t, store, waiting)

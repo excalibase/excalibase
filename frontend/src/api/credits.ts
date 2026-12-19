@@ -27,7 +27,7 @@ export interface CreditEntry {
   details?: Record<string, unknown>;
 }
 
-export type TrialState = 'none' | 'needs_terms' | 'pending' | 'waitlisted' | 'granted' | 'refused';
+export type TrialState = 'none' | 'needs_terms' | 'pending' | 'granted' | 'refused';
 
 export interface CreditBurn {
   perDayMicros: number;
@@ -61,7 +61,7 @@ export interface CreditOverview {
   burn: CreditBurn;
   metering: boolean;
   nextExpiry: string | null;
-  trial: { state: TrialState; position?: number; amountMicros: number; days: number };
+  trial: { state: TrialState; amountMicros: number; days: number };
   billedIn: string;
   termsVersion: string;
   termsUrl: string;

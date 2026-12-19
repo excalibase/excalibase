@@ -3,6 +3,7 @@ package credits
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -25,9 +26,7 @@ type readLedger struct {
 	advancedTo    time.Time
 	expireErr     error
 	pendingErr    error
-	waitlistErr   error
 	pending       []string
-	waitlist      []string
 	outcomes      map[string]GrantOutcome
 	grantErr      map[string]error
 	granted       []string
@@ -83,10 +82,6 @@ func (l *readLedger) PendingCreditTrialUsers(context.Context, string, int) ([]st
 	return l.pending, l.pendingErr
 }
 
-func (l *readLedger) CreditWaitlist(context.Context, int) ([]string, error) {
-	return l.waitlist, l.waitlistErr
-}
-
 func (l *readLedger) GrantCreditTrial(_ context.Context, userID string, _ Rules, _ time.Time) (GrantResult, error) {
 	l.granted = append(l.granted, userID)
 	return GrantResult{Outcome: l.outcomes[userID]}, l.grantErr[userID]
@@ -135,13 +130,6 @@ func TestAPersonWithNoGrantIsAskedForTermsOrIsPending(t *testing.T) {
 		if overview.Trial.AmountMicro != testRules.TrialAmount || overview.Trial.Days != testRules.TrialDays {
 			t.Errorf("the offer is the rules' amount and days: %+v", overview.Trial)
 		}
-	}
-}
-
-func TestAWaitlistedPersonKeepsTheirPlaceInTheOverview(t *testing.T) {
-	overview, err := newReadService(&readLedger{trial: TrialState{State: "waitlisted", Position: 7}}).Overview(context.Background(), "o1", "u1")
-	if err != nil || overview.Trial.State != "waitlisted" || overview.Trial.Position != 7 {
-		t.Fatalf("%+v %v", overview.Trial, err)
 	}
 }
 
@@ -194,30 +182,18 @@ func TestStatementDebitAndMeterPassThroughToTheLedger(t *testing.T) {
 
 func TestASweepKeepsGoingWhenEachStepFails(t *testing.T) {
 	boom := errors.New("boom")
-	ledger := &readLedger{expireErr: boom, pendingErr: boom, waitlistErr: boom}
+	ledger := &readLedger{expireErr: boom, pendingErr: boom}
 	newReadService(ledger).Sweep(context.Background())
 	if len(ledger.granted) != 0 {
 		t.Fatalf("nothing to grant when every read failed: %v", ledger.granted)
 	}
 }
 
-func TestAGrantFailureDoesNotStopTheSweepAndTheQueueStopsAtTheFirstWaiter(t *testing.T) {
-	boom := errors.New("boom")
-	ledger := &readLedger{
-		pending:  []string{"a", "b"},
-		waitlist: []string{"w1", "w2", "w3"},
-		grantErr: map[string]error{"a": boom},
-		outcomes: map[string]GrantOutcome{"b": OutcomeGranted, "w1": OutcomeGranted, "w2": OutcomeWaitlisted},
-	}
+func TestAGrantFailureDoesNotStopTheSweep(t *testing.T) {
+	ledger := &readLedger{pending: []string{"a", "b"}, grantErr: map[string]error{"a": errors.New("boom")}}
 	newReadService(ledger).Sweep(context.Background())
-	want := []string{"a", "b", "w1", "w2"}
-	if len(ledger.granted) != len(want) {
-		t.Fatalf("a failed grant is skipped, new arrivals all try, and the queue stops at the first who still waits: %v", ledger.granted)
-	}
-	for i, id := range want {
-		if ledger.granted[i] != id {
-			t.Fatalf("%v, want %v", ledger.granted, want)
-		}
+	if !slices.Equal(ledger.granted, []string{"a", "b"}) {
+		t.Fatalf("a failed grant is skipped and the rest are still tried: %v", ledger.granted)
 	}
 }
 

@@ -66,7 +66,6 @@ type Overview struct {
 // TrialView is the signed-in person's sign-up credit: what it is, and where they stand.
 type TrialView struct {
 	State       string `json:"state"`
-	Position    int    `json:"position,omitempty"`
 	AmountMicro Micros `json:"amountMicros"`
 	Days        int    `json:"days"`
 }
@@ -113,7 +112,7 @@ func (s *Service) trialFor(ctx context.Context, userID string) (TrialView, error
 	if err != nil {
 		return view, err
 	}
-	view.State, view.Position = state.State, state.Position
+	view.State = state.State
 	if state.State != "none" {
 		return view, nil
 	}
@@ -247,8 +246,8 @@ func (s *Service) AdvanceMeterWatermark(ctx context.Context, orgID string, to ti
 	return s.ledger.AdvanceCreditMeterWatermark(ctx, orgID, to)
 }
 
-// Sweep expires lots the meter has passed, grants the sign-up credit to people
-// whose verification no direct call caught, and serves the queue in order.
+// Sweep expires lots the meter has passed and grants the sign-up credit to people
+// whose verification no direct call caught.
 func (s *Service) Sweep(ctx context.Context) {
 	if now := s.now(); !s.rules.Metered || !now.Before(s.rules.NoExpiryBefore) {
 		if _, err := s.ledger.ExpireCreditLots(ctx, now, s.rules.Metered); err != nil {
@@ -259,25 +258,9 @@ func (s *Service) Sweep(ctx context.Context) {
 	if err != nil {
 		log.Printf("credits sweep: pending users: %v", err)
 	}
-	s.grantAll(ctx, pending, false)
-	queue, err := s.ledger.CreditWaitlist(ctx, sweepBatch)
-	if err != nil {
-		log.Printf("credits sweep: waitlist: %v", err)
-	}
-	s.grantAll(ctx, queue, true)
-}
-
-// grantAll tries each person in order. Serving the queue stops at the first
-// person who still must wait; new arrivals all keep going so each one is queued.
-func (s *Service) grantAll(ctx context.Context, userIDs []string, stopWhenFull bool) {
-	for _, userID := range userIDs {
-		result, err := s.GrantTrial(ctx, userID)
-		if err != nil {
+	for _, userID := range pending {
+		if _, err := s.GrantTrial(ctx, userID); err != nil {
 			log.Printf("credits sweep: grant %s: %v", userID, err)
-			continue
-		}
-		if stopWhenFull && result.Outcome == OutcomeWaitlisted {
-			return
 		}
 	}
 }
