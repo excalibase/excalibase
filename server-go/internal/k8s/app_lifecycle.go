@@ -48,7 +48,7 @@ func (c *Client) PauseAppWorkload(ctx context.Context, namespace, appID string) 
 			return err
 		}
 	}
-	return nil
+	return c.pageAppServices(ctx, namespace, appOwnedSelector(appID), true)
 }
 
 func pauseDeployment(dep *appsv1.Deployment) error {

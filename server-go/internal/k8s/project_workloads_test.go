@@ -3,6 +3,7 @@ package k8s
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	networkingv1 "k8s.io/api/networking/v1"
@@ -16,7 +17,7 @@ import (
 
 func TestWithdrawProjectWorkloads_ReportsWhatTheAPIRefused(t *testing.T) {
 	for _, step := range []struct{ verb, resource string }{
-		{"list", "ingresses"}, {"delete", "ingresses"}, {"list", "deployments"}, {"update", "deployments"},
+		{"list", "services"}, {"update", "services"}, {"list", "deployments"}, {"update", "deployments"},
 	} {
 		t.Run(step.verb+" "+step.resource, func(t *testing.T) {
 			c, clientset := newLifecycleFakeClient()
@@ -123,7 +124,7 @@ func listIngressNames(t *testing.T, c *Client) []string {
 	return namesOf(list.Items)
 }
 
-func TestWithdrawProjectWorkloads_RemovesEveryAppRouteAndScalesEverythingToZero(t *testing.T) {
+func TestWithdrawProjectWorkloads_KeepsEveryAppRouteAnswersPausedAndScalesEverythingToZero(t *testing.T) {
 	c, _ := newLifecycleFakeClient()
 	ctx := context.Background()
 	app := fullApp()
@@ -142,8 +143,14 @@ func TestWithdrawProjectWorkloads_RemovesEveryAppRouteAndScalesEverythingToZero(
 	if err := c.WithdrawProjectWorkloads(ctx, testNamespace, withRoutes); err != nil {
 		t.Fatalf("withdraw: %v", err)
 	}
-	if names := listIngressNames(t, c); len(names) != 1 || names[0] != "db-public" {
-		t.Fatalf("ingresses left = %v, want only the one no app owns", names)
+	// The routes stay: an Ingress that goes leaves its host without a certificate, and the edge then
+	// shows a stranger whatever certificate it loaded first (a customer's). The page answers instead.
+	names := listIngressNames(t, c)
+	if len(names) != 3 {
+		t.Fatalf("ingresses = %v, want the app host, its custom domain and the one no app owns", names)
+	}
+	if !servicePaused(t, c, app) {
+		t.Fatal("the app's Service must answer the paused page")
 	}
 	if dep := readDeployment(t, c, app); *dep.Spec.Replicas != 0 || dep.Annotations[appPausedReplicasAnnotation] == "" {
 		t.Fatalf("app deployment replicas %d annotations %v, want 0 and the count remembered", *dep.Spec.Replicas, dep.Annotations)
@@ -258,5 +265,69 @@ func TestRestoreAppRoute_GivesAnInternalServiceNoRoute(t *testing.T) {
 	_, err := c.clientset.NetworkingV1().Ingresses(testNamespace).Get(ctx, AppObjectName(app.Name), metav1.GetOptions{})
 	if !apierrors.IsNotFound(err) {
 		t.Fatalf("got %v, an internal service has no ingress", err)
+	}
+}
+
+func servicePaused(t *testing.T, c *Client, app *apphost.App) bool {
+	t.Helper()
+	svc, err := c.clientset.CoreV1().Services(testNamespace).Get(context.Background(), AppServiceName(app.Name), metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("read service: %v", err)
+	}
+	return strings.Contains(svc.Annotations[haproxyBackendSnippet], pausedPageRule) && svc.Annotations[appPausedRouteAnnotation] == "true"
+}
+
+func TestPauseAppWorkload_AnswersThePausedPageAndAResumeEndsIt(t *testing.T) {
+	c, clientset := newLifecycleFakeClient()
+	convergeOnUpdate(clientset)
+	app := fullApp()
+	deployedApp(t, c, app)
+	if servicePaused(t, c, app) {
+		t.Fatal("a running app is not paused")
+	}
+	if err := c.PauseAppWorkload(context.Background(), testNamespace, app.ID); err != nil {
+		t.Fatalf("pause: %v", err)
+	}
+	if !servicePaused(t, c, app) {
+		t.Fatal("a paused app's Service must answer the paused page")
+	}
+	if err := c.PauseAppWorkload(context.Background(), testNamespace, app.ID); err != nil {
+		t.Fatalf("pause again: %v", err)
+	}
+	svc, _ := c.clientset.CoreV1().Services(testNamespace).Get(context.Background(), AppServiceName(app.Name), metav1.GetOptions{})
+	if strings.Count(svc.Annotations[haproxyBackendSnippet], pausedPageRule) != 1 {
+		t.Fatalf("a second pause must not repeat the rule: %q", svc.Annotations[haproxyBackendSnippet])
+	}
+	// The restore of the route is what resume and a cancelled deletion run.
+	if err := c.RestoreAppRoute(context.Background(), testNamespace, app, testRoute); err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	if servicePaused(t, c, app) {
+		t.Fatal("a restored route must serve the app again")
+	}
+	if svc, _ = c.clientset.CoreV1().Services(testNamespace).Get(context.Background(), AppServiceName(app.Name), metav1.GetOptions{}); strings.Contains(svc.Annotations[haproxyBackendSnippet], "http-request return") {
+		t.Fatalf("the paused rule is left behind: %q", svc.Annotations[haproxyBackendSnippet])
+	}
+}
+
+func TestPausedPage_KeepsTheEdgeLimitBesideIt(t *testing.T) {
+	c, _ := newLifecycleFakeClient()
+	app := fullApp()
+	opts := testRoute
+	opts.EgressBitsPerSecond = 8_000_000
+	route, err := buildAppRoute(testNamespace, app, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.applyAppService(context.Background(), testNamespace, route.service); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.pageAppServices(context.Background(), testNamespace, appOwnedSelector(app.ID), true); err != nil {
+		t.Fatal(err)
+	}
+	svc, _ := c.clientset.CoreV1().Services(testNamespace).Get(context.Background(), AppServiceName(app.Name), metav1.GetOptions{})
+	snippet := svc.Annotations[haproxyBackendSnippet]
+	if !strings.Contains(snippet, "bwlim-out") || !strings.Contains(snippet, pausedPageRule) {
+		t.Fatalf("both the edge limit and the paused page must stay in the snippet: %q", snippet)
 	}
 }
