@@ -56,8 +56,15 @@ type liveRig struct {
 	routes      *memRoutes
 	poolSteps   *warmpool.Pool
 	sleep       *warmpool.SleepLoop
-	db          warmpool.Database
-	password    string
+	// extra adds routes to the control plane's API before it serves; plaintext lets a login skip TLS.
+	extra     func(chi.Router, *warmpool.WakeService)
+	plaintext bool
+	// queryStats loads pg_stat_statements, which the idle check reads (every project database has it, EXC-654).
+	queryStats bool
+	// wakeLog is what the control plane's wake route did, in order.
+	wakeLog  []string
+	db       warmpool.Database
+	password string
 }
 
 func liveClient(t *testing.T, env string) *k8s.Client {
@@ -107,7 +114,7 @@ func (r *liveRig) createDatabase(t *testing.T, ctx context.Context) {
 	t.Helper()
 	cluster := k8s.BuildPostgreSQLCluster(k8s.PostgreSQLClusterOpts{
 		ProjectID: liveProject, Infra: domain.NewInfraNames(liveProject), Namespace: liveNS, Serverless: true,
-		ImageName: os.Getenv("WAKER_PG_IMAGE"), DatabaseName: "app", MasterUsername: "app",
+		ImageName: os.Getenv("WAKER_PG_IMAGE"), DatabaseName: "app", MasterUsername: "app", AllowPlaintext: r.plaintext, QueryStats: r.queryStats,
 		Tier: config.TierConfig{Instances: 1, StorageSize: "1Gi", CPU: "500m", Memory: "512Mi"},
 	})
 	if err := r.admin.ApplyCRD(ctx, k8s.CNPGClusterGVR, liveNS, cluster); err != nil {
@@ -172,6 +179,9 @@ func (r *liveRig) buildControlPlane(t *testing.T, ctx context.Context) {
 	must(t, err)
 	router := chi.NewRouter()
 	waker.Mount(router)
+	if r.extra != nil {
+		r.extra(router, wake)
+	}
 	listener, err := net.Listen("tcp", os.Getenv("WAKER_LISTEN"))
 	must(t, err)
 	server := &http.Server{Handler: router, ReadHeaderTimeout: 5 * time.Second}
