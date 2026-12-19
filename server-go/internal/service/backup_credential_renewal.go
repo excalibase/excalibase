@@ -147,7 +147,10 @@ func (r *BackupCredentialRenewer) renewProject(ctx context.Context, inst *domain
 		return false, ErrBackupStorageNotConfigured
 	}
 	if err := sameStore(current, store); err != nil {
-		return false, err
+		if inst.DBType == domain.MySQL {
+			return false, err // MOCO keeps its bucket in resources the move does not rewrite
+		}
+		return true, r.moveToStore(ctx, inst, held, current, store)
 	}
 	if !r.due(inst.ProjectID, current, store) {
 		return false, nil
@@ -181,8 +184,11 @@ func (r *BackupCredentialRenewer) due(projectID string, current map[string][]byt
 	return expiry.Sub(r.cfg.Now()) <= r.cfg.Issuer.RenewWithin()
 }
 
-// sameStore refuses to renew a project against a store its cluster does not
-// archive to: its ObjectStore still names the old bucket and endpoint.
+// sameStore names a project whose credential is for a store other than the
+// platform's: its ObjectStore still names the old bucket and endpoint, and a
+// credential for the new one would only make archiving fail quietly. A
+// CloudNativePG project is moved to the new store (moveToStore); a MySQL one
+// is refused with this error.
 func sameStore(current map[string][]byte, store *domain.S3Credentials) error {
 	bucket, endpoint := string(current[k8s.BackupCredentialsBucketKey]), string(current[k8s.BackupCredentialsEndpointKey])
 	if (bucket != "" && bucket != store.Bucket) || (endpoint != "" && endpoint != store.Endpoint) {

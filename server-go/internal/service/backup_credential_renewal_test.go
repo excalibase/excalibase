@@ -118,24 +118,6 @@ func TestRenewalFollowsARotatedPlatformKeyAtOnce(t *testing.T) {
 	}
 }
 
-func TestRenewalRefusesWhenThePlatformStoreMovedAwayFromTheProject(t *testing.T) {
-	// The cluster still archives to the store its ObjectStore names; a
-	// credential for another bucket would only make it fail quietly.
-	lab := newRenewalLab(t)
-	lab.project(t, "a", "ACTIVE", lab.now.Add(time.Hour))
-	moved := platformStore()
-	moved.Bucket = "another-bucket"
-	lab.renewer.cfg.Storage = StaticBackupStorage(moved)
-
-	report := lab.renewer.RenewDue(context.Background())
-	if len(report.Failed) != 1 || !strings.Contains(report.Failed[0].Error(), "another-bucket") {
-		t.Fatalf("report %+v, want a failure naming the moved store", report)
-	}
-	if got := lab.token("a"); got != "old-a" {
-		t.Errorf("a credential for the wrong store was written: %q", got)
-	}
-}
-
 func TestExpiryIsExportedOnlyForProjectsThisLeaderSaw(t *testing.T) {
 	lab := newRenewalLab(t)
 	lab.project(t, "kept", "ACTIVE", lab.now.Add(11*time.Hour))
