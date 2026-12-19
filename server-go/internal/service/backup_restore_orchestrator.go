@@ -14,6 +14,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/orgguard"
 	"github.com/excalibase/provisioning-poc/internal/storage"
+	"github.com/excalibase/provisioning-poc/internal/storagebudget"
 )
 
 // RestoreStep is one named stage in a restore. Each step runs at most
@@ -531,6 +532,14 @@ func publicRestoreFailure(err error) string {
 	var limit *OrgProjectLimitError
 	if errors.As(err, &limit) {
 		return limit.Error()
+	}
+	// The storage budget words a user can act on: what the restore needs and what is left.
+	var exceeded *storagebudget.ExceededError
+	if errors.As(err, &exceeded) {
+		return exceeded.Error()
+	}
+	if errors.Is(err, storagebudget.ErrBudgetBusy) {
+		return storagebudget.ErrBudgetBusy.Error()
 	}
 	for _, public := range publicRestoreFailures {
 		if errors.Is(err, public) {

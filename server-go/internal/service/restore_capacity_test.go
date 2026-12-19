@@ -3,11 +3,13 @@ package service
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
+	"github.com/excalibase/provisioning-poc/internal/storagebudget"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
@@ -44,7 +46,7 @@ func TestRestoreRoomIsNotAskedForWithoutACluster(t *testing.T) {
 	svc := NewProvisioningService(nil, nil, nil)
 
 	err := svc.requireRestoreRoom(context.Background(), sourceInstance(), domain.Standard,
-		config.TierConfig{Instances: 1, CPU: "1", Memory: "1Gi"})
+		config.TierConfig{Instances: 1, CPU: "1", Memory: "1Gi", StorageSize: "1Gi"})
 
 	if err != nil {
 		t.Fatalf("requireRestoreRoom: %v", err)
@@ -57,10 +59,38 @@ func TestRestoreRoomRefusesCopiesWithNoNodesToHoldThem(t *testing.T) {
 	kube.Capacity = k8s.ClusterCapacity{Nodes: []k8s.NodeCapacity{{Name: "n1"}}}
 
 	err := svc.requireRestoreRoom(context.Background(), sourceInstance(), domain.Standard,
-		config.TierConfig{Instances: 3, CPU: "1", Memory: "1Gi"})
+		config.TierConfig{Instances: 3, CPU: "1", Memory: "1Gi", StorageSize: "1Gi"})
 
 	var short *NotEnoughNodesError
 	if !errors.As(err, &short) {
 		t.Fatalf("three copies on one node: got %v", err)
+	}
+}
+
+// A restore into a new project makes new volumes, so it is held to the platform's storage budget as creating a
+// project is (the limit #1080 left open): refused at once, with the words a user can act on.
+func TestRestorePlanRefusesWhenTheStorageBudgetHasNoRoom(t *testing.T) {
+	source := &domain.DatabaseInstance{ProjectID: "src", OrgID: "org1", StorageSize: "50Gi", Infra: domain.NewInfraNames("src")}
+	restore := func(t *testing.T, capacityBytes int64) error {
+		t.Helper()
+		svc, _, kube := setupProvisioningTest(t)
+		withPlatformBackupKey(t, svc)
+		setOrgTier(svc, "org1", domain.Standard)
+		kube.CRDs["/src-postgres"] = &unstructured.Unstructured{Object: map[string]any{"metadata": map[string]any{"name": "src-postgres"}}}
+		svc.SetStorageBudget(storagebudget.New(storagebudget.NewClusterSource(storagebudget.FixedCapacity(capacityBytes), kube), 80))
+		_, err := svc.RestorePlan(context.Background(), source)
+		return err
+	}
+
+	err := restore(t, 10<<30)
+	if !errors.Is(err, storagebudget.ErrExceeded) {
+		t.Fatalf("a 50Gi restore into 10Gi of storage: got %v, want the storage budget refusal", err)
+	}
+	if got := publicRestoreFailure(err); !strings.Contains(got, "storage budget") || !strings.Contains(got, "is left") {
+		t.Errorf("the user reads %q, want the budget's own words", got)
+	}
+	// Control: the same restore with room for it is planned.
+	if err := restore(t, 1<<40); err != nil {
+		t.Fatalf("the same restore with room: %v", err)
 	}
 }
