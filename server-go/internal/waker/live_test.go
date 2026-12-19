@@ -58,6 +58,7 @@ type liveRig struct {
 	sleep       *warmpool.SleepLoop
 	// extra adds routes to the control plane's API before it serves; plaintext lets a login skip TLS.
 	extra     func(chi.Router, *warmpool.WakeService)
+	wake      *warmpool.WakeService
 	plaintext bool
 	// queryStats loads pg_stat_statements, which the idle check reads (every project database has it, EXC-654).
 	queryStats bool
@@ -157,7 +158,7 @@ func (r *liveRig) buildControlPlane(t *testing.T, ctx context.Context) {
 		Warm: warmpool.Size{CPUMilli: 20, MemBytes: 128 << 20}, Room: room,
 		Timeouts:  warmpool.Timeouts{Poll: 100 * time.Millisecond, Stop: 2 * time.Minute, Start: 5 * time.Minute, Resize: 2 * time.Minute, Ready: 2 * time.Minute},
 		Active:    func(context.Context, string) (bool, error) { return true, nil },
-		AfterWake: func(context.Context, warmpool.Database) error { return nil },
+		AfterWake: afterWakeTakes(os.Getenv("WAKER_AFTERWAKE_DELAY")),
 	})
 	must(t, err)
 	source, err := warmpool.NewKubeServerless(func(context.Context) (warmpool.ServerlessProjects, error) {
@@ -173,6 +174,7 @@ func (r *liveRig) buildControlPlane(t *testing.T, ctx context.Context) {
 	must(t, err)
 	wake, err := warmpool.NewWakeService(r.routes, r.pool, pods, r.pool, r.poolSteps)
 	must(t, err)
+	r.wake = wake
 	tokens := k8s.NewWakerTokens(r.pool.Clientset(), platformNS, wakerPodName, wakerapi.Audience, 30*time.Second)
 	// Off the cluster, the waker's calls arrive from the node's address, not its pod's.
 	waker, err := handler.NewWakerHandler(tokens, podAddressed{memRoutes: r.routes, admin: r.admin}, wake)
@@ -553,4 +555,18 @@ func (m *memRoutes) DeleteWakerRoute(_ context.Context, projectID string) error 
 	defer m.mu.Unlock()
 	delete(m.routes, projectID)
 	return nil
+}
+
+// afterWakeTakes stands in for the watcher restart, which is a Helm install that waits for the watcher pod (14 s on
+// staging); the rig has no watchers, so WAKER_AFTERWAKE_DELAY gives it that duration. Empty is instant.
+func afterWakeTakes(delay string) func(context.Context, warmpool.Database) error {
+	d, _ := time.ParseDuration(delay)
+	return func(ctx context.Context, _ warmpool.Database) error {
+		select {
+		case <-time.After(d):
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 }
