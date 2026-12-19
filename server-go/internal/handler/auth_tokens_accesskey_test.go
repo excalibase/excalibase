@@ -93,6 +93,7 @@ func newKeyFixtureOver(t *testing.T, flagOn bool, wrap func(keyStore) storage.To
 		r.Post("/", h.CreateToken)
 		r.Delete("/{tokenHash}", h.RevokeToken)
 		r.Post("/{tokenHash}"+rotateSuffix, h.RotateToken)
+		r.Post("/{tokenHash}"+shortenSuffix, h.ShortenToken)
 	})
 	return &keyFixture{r: r, ts: base, audit: audit, session: session}
 }
