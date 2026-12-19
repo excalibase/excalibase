@@ -152,8 +152,15 @@ func TestCreditsAdminRouteNeedsAnIdempotencyKeyAndASession(t *testing.T) {
 
 func TestBootRefusesCreditsWithoutTheFreeLimits(t *testing.T) {
 	on := func(flags ...features.Feature) config.AppConfig { return config.AppConfig{DarkFeatures: flags} }
-	if err := creditsBootCheck(on(features.Credits)); err == nil || !strings.Contains(err.Error(), "FEATURE_FREELIMITS") {
-		t.Fatalf("credits on and the free limits off must refuse to boot: %v", err)
+	err := creditsBootCheck(on(features.Credits))
+	if err == nil {
+		t.Fatal("credits on and the free limits off must refuse to boot")
+	}
+	// The refusal names both settings, the chart key to turn on, and why the pairing exists, so no one has to find it in the code.
+	for _, want := range []string{"FEATURE_CREDITS", "FEATURE_FREELIMITS", "features.freeLimits", "abuse", "bandwidth"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the refusal does not mention %q: %v", want, err)
+		}
 	}
 	if err := creditsBootCheck(on(features.Credits, features.LimitedTrial)); err == nil {
 		t.Fatal("the container gate no longer stands in for the free limits")

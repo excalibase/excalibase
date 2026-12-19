@@ -77,8 +77,9 @@ func mountCredits(d *handlerDeps) func(http.Handler) http.Handler {
 	return gate
 }
 
-// errFreeLimitsOff refuses credits while the plan limits are off.
-var errFreeLimitsOff = errors.New("credits spend on containers, so FEATURE_FREELIMITS must be on first")
+// errFreeLimitsOff refuses credits while the plan limits are off. No credit code reads the plan limits: the
+// pairing is a policy, so the message says what it protects and what to set.
+var errFreeLimitsOff = errors.New("FEATURE_CREDITS needs FEATURE_FREELIMITS on first (Helm: features.freeLimits=true): a sign-up credit lets an account run containers, and the plan's outbound bandwidth cap and WebSocket rule are the abuse floor under it. Turn FEATURE_FREELIMITS on, or FEATURE_CREDITS off")
 
 // creditsBootCheck refuses to start with credits on while the free plan limits
 // (EXC-899) are off: they are the anti-abuse floor under the sign-up grant.
