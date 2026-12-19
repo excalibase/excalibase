@@ -38,6 +38,37 @@ func ParseTrustedProxies(raw string) ([]*net.IPNet, error) {
 	return nets, nil
 }
 
+// ParseAllowList parses a comma-separated list of addresses and CIDRs that may
+// reach something (bare IPs are hosts). Empty is no list. A catch-all range is
+// refused: it would make the list a door that is open to everyone.
+func ParseAllowList(raw string) ([]*net.IPNet, error) {
+	var nets []*net.IPNet
+	for _, part := range strings.Split(raw, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		entry := part
+		if !strings.Contains(entry, "/") {
+			entry = hostCIDR(entry)
+		}
+		_, network, err := net.ParseCIDR(entry)
+		if err != nil {
+			return nil, fmt.Errorf("allow-list entry %q is not an address or CIDR", part)
+		}
+		if ones, _ := network.Mask.Size(); ones == 0 {
+			return nil, fmt.Errorf("allow-list entry %q allows every address", part)
+		}
+		nets = append(nets, network)
+	}
+	return nets, nil
+}
+
+// ContainsAddr is whether the textual address lies in any of the networks.
+func ContainsAddr(nets []*net.IPNet, addr string) bool {
+	return contains(nets, net.ParseIP(addr))
+}
+
 func hostCIDR(ip string) string {
 	if strings.Contains(ip, ":") {
 		return ip + "/128"

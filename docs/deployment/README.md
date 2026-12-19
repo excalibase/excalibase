@@ -58,13 +58,14 @@ These apply to every matrix. Matrix-specific pages cover the rest.
 
 | Variable | Required | Default | Purpose |
 |---|---|---|---|
-| `DEPLOYMENT_MODE` | no | `selfhosted` | exactly `selfhosted` or `cloud` (any other value, even `Cloud` or an empty string, stops the boot); unset means `selfhosted`. Cloud serves no admin console unless `ADMIN_HOST` is set; with it, `ADMIN_ACCESS_TEAM_DOMAIN` and `ADMIN_ACCESS_AUD` are required or it refuses to start |
+| `DEPLOYMENT_MODE` | no | `selfhosted` | exactly `selfhosted` or `cloud` (any other value, even `Cloud` or an empty string, stops the boot); unset means `selfhosted`. Cloud serves no admin console unless `ADMIN_HOST` is set; with it, either `ADMIN_ACCESS_TEAM_DOMAIN` and `ADMIN_ACCESS_AUD` (Cloudflare Access) or `ADMIN_ALLOW_CIDRS` is required or it refuses to start |
 | `PORT` | no | `24005` | Internal listener for in-cluster callers; X-Forwarded-For is ignored |
 | `PUBLIC_PORT` | **yes** | — | Listener only the edge reaches; must differ from `PORT`. The server refuses to start without it. |
 | `TRUSTED_PROXY_CIDRS` | **yes** | — | The edge's addresses; the public listener believes X-Forwarded-For only from them. |
 | `CORS_ORIGINS` | yes | `https://app.excalibase.io` | Comma-separated allow-list. No default means no origin allowed — fail-closed. |
 | `PUBLIC_BASE_URL` | yes | `https://api.excalibase.io` | Base URL for edge function invoke + SDK snippets. |
 | `STUDIO_URL` | **yes** | — | Studio origin that verification and password-reset emails link to. The server refuses to start without it. |
+| `ADMIN_ALLOW_CIDRS` | no | — | comma-separated addresses and CIDRs allowed to reach the admin host, for an install without Cloudflare Access. Needs `ADMIN_HOST`. A request from any other address gets 403 on the admin host; the address is the one the edge resolved through `TRUSTED_PROXY_CIDRS`, never a header the client wrote. A catch-all (`0.0.0.0/0`, `::/0`) or an unreadable entry stops the boot. With Access set too, both are demanded |
 | `ADMIN_GITHUB_CLIENT_ID`, `ADMIN_GITHUB_CLIENT_SECRET` | no | — | GitHub OAuth app for sign-in on the admin host (needs `ADMIN_HOST`; set both or neither). GitHub allows one callback per app, so this is a second app whose callback is `https://<ADMIN_HOST>/api/auth/oauth/github/callback`. Without it GitHub sign-in on the admin host is refused. Google reuses the Studio client: add `https://<ADMIN_HOST>/api/auth/oauth/google/callback` as a second redirect URI. A sign-in finishes on the host it started on |
 | `AUTH_INTERNAL_URL` | for SDK keys | — | excalibase-auth inside the platform network. Studio's SDK key management answers 503 without it. |
 | `LOG_LEVEL` | no | `debug` | `debug`, `info`, `warn`, `error` |

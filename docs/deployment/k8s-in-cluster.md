@@ -110,8 +110,9 @@ env:
   DEPLOYMENT_MODE: "cloud"
 
 # Without adminConsole.host a cloud install has no admin console (every
-# /api/admin route answers 404). With a host it must be behind Cloudflare Access,
-# or the server refuses to start (see adminConsole and adminAccess in values.yaml).
+# /api/admin route answers 404). With a host it must be fenced: behind Cloudflare Access
+# (adminAccess) or by a source allow-list (adminConsole.allowCidrs), or the server refuses
+# to start (see adminConsole and adminAccess in values.yaml).
 adminConsole:
   host: admin.example.com
 adminAccess:

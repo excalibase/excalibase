@@ -92,6 +92,10 @@ signingKey:
 # already issued for admin.excalibase.io.
 adminConsole:
   host: ""
+  # Source ranges allowed to reach the console, e.g. "203.0.113.0/24,198.51.100.7/32": the fence for an
+  # install without Cloudflare Access. Enforced on the ingress and again by the server (ADMIN_ALLOW_CIDRS);
+  # with adminAccess set too, both are demanded. A catch-all is refused.
+  allowCidrs: ""
   # Google and GitHub sign-in on the admin host (EXC-987). Google reuses the Studio
   # client, with the admin callback added as a second redirect URI. GitHub allows one
   # callback per OAuth app, so the admin host needs its own app: a Secret with keys

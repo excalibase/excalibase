@@ -70,8 +70,15 @@ spec:
               value: {{ .Values.service.publicPort | quote }}
             - name: TRUSTED_PROXY_CIDRS
               value: {{ required "trustedProxyCIDRs is required: the ingress controller's pod CIDR, the only peers whose X-Forwarded-For is believed" .Values.trustedProxyCIDRs | quote }}
-            {{- if and (eq (toString (default "" .Values.env.DEPLOYMENT_MODE)) "cloud") .Values.adminConsole.host (not (and .Values.adminAccess.teamDomain .Values.adminAccess.audience)) }}
-            {{- fail "a cloud install with adminConsole.host needs adminAccess.teamDomain and adminAccess.audience: the provisioning server refuses to start with an admin host that is not behind Access" }}
+            {{- if and (eq (toString (default "" .Values.env.DEPLOYMENT_MODE)) "cloud") .Values.adminConsole.host (not (and .Values.adminAccess.teamDomain .Values.adminAccess.audience)) (not (include "provisioning.adminAllowCidrs" .)) }}
+            {{- fail "a cloud install with adminConsole.host needs adminAccess.teamDomain and adminAccess.audience (Cloudflare Access) or adminConsole.allowCidrs (a source allow-list): the provisioning server refuses to start with an unfenced admin host" }}
+            {{- end }}
+            {{- with include "provisioning.adminAllowCidrs" . }}
+            {{- if not $.Values.adminConsole.host }}
+            {{- fail "adminConsole.allowCidrs needs adminConsole.host: there is no admin host to fence" }}
+            {{- end }}
+            - name: ADMIN_ALLOW_CIDRS
+              value: {{ . | quote }}
             {{- end }}
             {{- if .Values.adminConsole.host }}
             - name: ADMIN_HOST
