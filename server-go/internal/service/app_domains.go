@@ -357,11 +357,12 @@ func (s *AppDomainService) followCertificate(ctx context.Context, namespace stri
 	switch {
 	case state.Ready:
 		status = apphost.DomainActive
-	case state.Failure != "":
-		status, reason = apphost.DomainIssueFailed, state.Failure
 	case state.AcmeError != "":
+		// Before Failure: an invalid order sets both, and Failure's text is cut off before the cause.
 		status, reason = apphost.DomainIssueFailed, attemptFailedReason(domain.Hostname, state.AcmeError)
 		s.retryAttempt(ctx, namespace, state)
+	case state.Failure != "":
+		status, reason = apphost.DomainIssueFailed, state.Failure
 	case s.overdue(state) && strings.HasPrefix(domain.FailureReason, attemptFailedPrefix):
 		// A new attempt is running after a failed one: its reason stays until the attempt ends or issues.
 		status, reason = apphost.DomainIssueFailed, domain.FailureReason

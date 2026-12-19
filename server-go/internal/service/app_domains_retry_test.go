@@ -95,3 +95,33 @@ func TestSweep_AFailedRetryLeavesTheReasonAndTriesAgain(t *testing.T) {
 		t.Fatalf("retries = %v, want a second try", f.kube.RetriedRequests)
 	}
 }
+
+// A real failed order carries both cert-manager's cut-off Issuing=False/Failed text (Failure) and the
+// errored challenge (AcmeError). The cause and the hourly retry must win over the cut-off text.
+func TestSweep_ARealFailedOrderShowsItsCauseAndIsRetried(t *testing.T) {
+	const cause = `Get "http://shop3.regress.test/.well-known/acme-challenge/x": dial tcp 10.0.0.1:5002: connect: connection refused`
+	const cutOff = `The certificate request has failed to complete and will be retried: Failed to wait for order resource "app-shop3-1" to become ready: order is in "invalid" state: `
+	f := newDomainFixture(t)
+	d := verified(t, f, stuckHost)
+	f.kube.DomainCerts[stuckHost] = k8s.CertificateState{Since: f.now.Add(-70 * time.Minute), Failure: cutOff, AcmeError: cause,
+		RequestName: "req-1", RequestUID: "uid-1", RequestCreated: f.now.Add(-61 * time.Minute)}
+	f.svc.Sweep(context.Background())
+	if got := f.store.status(d.ID); got.Status != apphost.DomainIssueFailed || !strings.Contains(got.FailureReason, cause) || strings.Contains(got.FailureReason, "will be retried") {
+		t.Fatalf("reason = %+v, want the challenge's cause", got)
+	}
+	if want := testDeployNamespace + "/req-1/uid-1"; len(f.kube.RetriedRequests) != 1 || f.kube.RetriedRequests[0] != want {
+		t.Fatalf("retries = %v, want [%s]", f.kube.RetriedRequests, want)
+	}
+}
+
+// Control: with no errored challenge, cert-manager's own failure text is still the reason.
+func TestSweep_AFailureWithoutAChallengeErrorKeepsCertManagersText(t *testing.T) {
+	f := newDomainFixture(t)
+	d := verified(t, f, stuckHost)
+	f.kube.DomainCerts[stuckHost] = k8s.CertificateState{Since: f.now.Add(-70 * time.Minute), Failure: "rate limited",
+		RequestName: "req-1", RequestUID: "uid-1", RequestCreated: f.now.Add(-61 * time.Minute)}
+	f.svc.Sweep(context.Background())
+	if got := f.store.status(d.ID); got.FailureReason != "rate limited" || len(f.kube.RetriedRequests) != 0 {
+		t.Fatalf("status = %+v retries %v", got, f.kube.RetriedRequests)
+	}
+}
