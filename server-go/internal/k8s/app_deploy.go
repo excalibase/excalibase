@@ -284,6 +284,8 @@ func keepLiveSlot(updated, desired *corev1.Service) error {
 // withEdgeLimit sets or clears the edge limit annotation to what the render wants.
 func withEdgeLimit(existing, desired map[string]string) map[string]string {
 	out := maps.Clone(existing)
+	// A rendered Service is a served one: the paused page, if it had one, ends here.
+	delete(out, appPausedRouteAnnotation)
 	if want, ok := desired[haproxyBackendSnippet]; ok {
 		if out == nil {
 			out = map[string]string{}
