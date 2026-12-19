@@ -71,7 +71,7 @@ export function ContainersTable({
     );
   }
   return (
-    <div className="overflow-x-auto">
+    <div className="relative overflow-x-auto">
       <table className="w-full text-sm" data-testid="containers-table">
         <thead>
           <tr className="text-text-tertiary border-b border-border-primary text-left">
