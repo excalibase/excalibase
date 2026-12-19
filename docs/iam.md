@@ -226,7 +226,7 @@ everything the lower ones do.
 | Lowest policy | Actions |
 |---|---|
 | ViewerAccess | `Get`, `GetInfo`, `GetRealtime`, `ListSDKKeys` |
-| DeveloperAccess | `CreateSDKKey`, `GetAuditConfig`, `GetAuditLogs`, `GetCors`, `GetEndpoint`, `GetLogs`, `GetPermissions`, `GetSSHTunnel`, `OpenSSHTunnel`, `RevokeSDKKey`, `RunAdvisors`, `SetFunctionPermission`, `SetPermission`, `SetRealtime`, `TrackFunction`, `UpdateCors` |
+| DeveloperAccess | `CreateSDKKey`, `GetAuditConfig`, `GetAuditLogs`, `GetCors`, `GetEndpoint`, `GetLogs`, `GetPermissions`, `GetSSHTunnel`, `OpenSSHTunnel`, `RevokeSDKKey`, `RunAdvisors`, `SetFunctionPermission`, `SetPermission`, `SetRealtime`, `TrackFunction`, `UpdateCors`, `Wake` |
 | AdminAccess | `AddToProject`, `Create`, `CreateLoginRole`, `CreateReadLogin`, `CreateServiceKey`, `Delete`, `EnableAudit`, `GetCredentials`, `ListSecrets`, `MajorUpgrade`, `ManageReplicas`, `Pause`, `Resize`, `Retry`, `RotateCredentials`, `SetCopies`, `SetMaintenanceWindow`, `SetParameters`, `SetServerless`, `SetSSHTunnel`, `UpdateEndpoint` |
 
 ### backup

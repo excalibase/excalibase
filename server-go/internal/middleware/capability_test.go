@@ -25,6 +25,7 @@ var permsGraphql = []string{
 	"vault:read:projects/*/credentials/excalibase_app",
 	"projects:info:read",
 	"policies:read",
+	"projects:wake",
 }
 
 // credentialPath is the vault route a service reads one project role's
@@ -57,6 +58,13 @@ func TestRequiredCapability(t *testing.T) {
 		{name: "permission document without slash", method: http.MethodGet, path: "/api/provision/proj-1/permissions", want: "policies:read", found: true},
 		{name: "head is a read", method: http.MethodHead, path: "/api/provision/proj-1/permissions", want: "policies:read", found: true},
 		{name: "email relay send", method: http.MethodPost, path: "/internal/email/send", want: "email:send", found: true},
+
+		{name: "project wake", method: http.MethodPost, path: "/api/provision/proj-1/wake", want: "projects:wake", found: true},
+		{name: "project wake trailing slash", method: http.MethodPost, path: "/api/provision/proj-1/wake/", want: "projects:wake", found: true},
+		{name: "project wake read", method: http.MethodGet, path: "/api/provision/proj-1/wake"},
+		{name: "project wake delete", method: http.MethodDelete, path: "/api/provision/proj-1/wake"},
+		{name: "below the project wake", method: http.MethodPost, path: "/api/provision/proj-1/wake/now"},
+		{name: "wake of a nested resource", method: http.MethodPost, path: "/api/provision/proj-1/replicas/wake"},
 
 		{name: "email relay read", method: http.MethodGet, path: "/internal/email/send"},
 		{name: "email relay sibling route", method: http.MethodPost, path: "/internal/email/send/again"},

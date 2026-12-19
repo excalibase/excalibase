@@ -325,6 +325,10 @@ func mountProvisioningRoutes(r *chi.Mux, sqlStore storage.OrgStore, store storag
 			r.With(admin, db).Put("/copies", d.provHandler.SetCopies)
 			// Admin+ — serverless or always-on; the service refuses it where databases cannot sleep and wake (EXC-996).
 			r.With(admin, db).Put("/serverless", d.provHandler.SetServerless)
+			// The engine wakes a sleeping serverless database it cannot connect to; mounted only where one can sleep.
+			if d.projectWakeHandler != nil {
+				r.With(dev, db).Post("/wake", d.projectWakeHandler.Wake)
+			}
 			// Admin+ — the read-only login of a project made before it existed; the password is shown once (EXC-955).
 			r.With(admin, db).Post("/read-login", d.provHandler.CreateReaderLogin)
 			// Read replicas (EXC-956): any member lists them, Admin+ of the source's org makes one, never a project-bound token; no builder is wired yet, so a create answers 503.

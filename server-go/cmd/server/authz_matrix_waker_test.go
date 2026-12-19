@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/handler"
 	"github.com/excalibase/provisioning-poc/internal/storage"
@@ -35,4 +36,18 @@ func matrixWaker(t *testing.T) *handler.WakerHandler {
 		t.Fatal(err)
 	}
 	return waker
+}
+
+// matrixProjectWaker wakes whatever it is asked for: the matrix only judges who may ask.
+type matrixProjectWaker struct{}
+
+func (matrixProjectWaker) WakeProject(context.Context, string) (string, error) { return "", nil }
+
+func matrixProjectWake(t *testing.T) *handler.ProjectWakeHandler {
+	t.Helper()
+	wake, err := handler.NewProjectWakeHandler(matrixProjectWaker{}, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return wake
 }

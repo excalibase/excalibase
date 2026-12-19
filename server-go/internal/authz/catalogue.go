@@ -72,6 +72,7 @@ var catalogue = []Action{
 	DatabaseSetRealtime,
 	DatabaseSetSSHTunnel,
 	DatabaseTrackFunction,
+	DatabaseWake,
 	DatabaseUpdateCors,
 	DatabaseUpdateEndpoint,
 	BackupCopy,

@@ -318,3 +318,52 @@ func TestWakeService_StillRefusesARouteThatWasNeverThere(t *testing.T) {
 		t.Fatalf("err %v", err)
 	}
 }
+
+// The engine asks by project: a sleeping database is woken without a client on its public port.
+func TestWakeService_WakesAProjectsDatabaseByItsId(t *testing.T) {
+	f := newWakeFixture(t, asleepRoute("a", 30001), sourceCluster("a", true, asleepAnnotations("a")))
+	address, err := f.service.WakeProject(context.Background(), "a")
+	if err != nil || address != "10.42.1.5:5432" {
+		t.Fatalf("address %q, %v", address, err)
+	}
+	if len(f.pool.woke) != 1 || f.routes.routes["a"].State != storage.WakerRouteAwake {
+		t.Fatalf("woke %v, route %+v", f.pool.woke, f.routes.routes["a"])
+	}
+	if len(f.public.toDatabase) != 1 {
+		t.Fatalf("the public port did not go back: %+v", f.public)
+	}
+}
+
+func TestWakeService_ByIdAnswersAWokenDatabaseWithoutWakingAgain(t *testing.T) {
+	route := asleepRoute("a", 30001)
+	route.State, route.DatabaseAddress = storage.WakerRouteAwake, "10.42.1.5:5432"
+	f := newWakeFixture(t, route, sourceCluster("a", true, nil))
+	if address, err := f.service.WakeProject(context.Background(), "a"); err != nil || address != "10.42.1.5:5432" || len(f.pool.woke) != 0 {
+		t.Fatalf("address %q, %v, woke %v", address, err, f.pool.woke)
+	}
+}
+
+// A project with no route is not asleep: nothing is woken, and the caller can tell.
+func TestWakeService_ByIdRefusesAProjectNothingSleepsFor(t *testing.T) {
+	f := newWakeFixture(t, asleepRoute("a", 30001), sourceCluster("a", true, asleepAnnotations("a")))
+	if _, err := f.service.WakeProject(context.Background(), "other"); !errors.Is(err, storage.ErrNoWakerRoute) {
+		t.Fatalf("err %v", err)
+	}
+	if len(f.pool.woke) != 0 {
+		t.Fatal("woke something")
+	}
+}
+
+func TestWakeService_ByIdSaysWaitWhileTheSleepIsUnderWayOrTheDiskBusy(t *testing.T) {
+	route := asleepRoute("a", 30001)
+	route.State = storage.WakerRouteSleeping
+	f := newWakeFixture(t, route, sourceCluster("a", true, asleepAnnotations("a")))
+	if _, err := f.service.WakeProject(context.Background(), "a"); !errors.Is(err, ErrWakeWait) || len(f.pool.woke) != 0 {
+		t.Fatalf("err %v, woke %v", err, f.pool.woke)
+	}
+	busy := newWakeFixture(t, asleepRoute("a", 30001), sourceCluster("a", true, asleepAnnotations("a")))
+	busy.pool.err = fmt.Errorf("wake: %w", storage.ErrWarmDiskLeased)
+	if _, err := busy.service.WakeProject(context.Background(), "a"); !errors.Is(err, ErrWakeWait) {
+		t.Fatalf("err %v", err)
+	}
+}

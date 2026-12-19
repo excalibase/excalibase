@@ -56,8 +56,16 @@ type liveRig struct {
 	routes      *memRoutes
 	poolSteps   *warmpool.Pool
 	sleep       *warmpool.SleepLoop
-	db          warmpool.Database
-	password    string
+	// extra adds routes to the control plane's API before it serves; plaintext lets a login skip TLS.
+	extra     func(chi.Router, *warmpool.WakeService)
+	wake      *warmpool.WakeService
+	plaintext bool
+	// queryStats loads pg_stat_statements, which the idle check reads (every project database has it, EXC-654).
+	queryStats bool
+	// wakeLog is what the control plane's wake route did, in order.
+	wakeLog  []string
+	db       warmpool.Database
+	password string
 }
 
 func liveClient(t *testing.T, env string) *k8s.Client {
@@ -107,7 +115,7 @@ func (r *liveRig) createDatabase(t *testing.T, ctx context.Context) {
 	t.Helper()
 	cluster := k8s.BuildPostgreSQLCluster(k8s.PostgreSQLClusterOpts{
 		ProjectID: liveProject, Infra: domain.NewInfraNames(liveProject), Namespace: liveNS, Serverless: true,
-		ImageName: os.Getenv("WAKER_PG_IMAGE"), DatabaseName: "app", MasterUsername: "app",
+		ImageName: os.Getenv("WAKER_PG_IMAGE"), DatabaseName: "app", MasterUsername: "app", AllowPlaintext: r.plaintext, QueryStats: r.queryStats,
 		Tier: config.TierConfig{Instances: 1, StorageSize: "1Gi", CPU: "500m", Memory: "512Mi"},
 	})
 	if err := r.admin.ApplyCRD(ctx, k8s.CNPGClusterGVR, liveNS, cluster); err != nil {
@@ -150,7 +158,7 @@ func (r *liveRig) buildControlPlane(t *testing.T, ctx context.Context) {
 		Warm: warmpool.Size{CPUMilli: 20, MemBytes: 128 << 20}, Room: room,
 		Timeouts:  warmpool.Timeouts{Poll: 100 * time.Millisecond, Stop: 2 * time.Minute, Start: 5 * time.Minute, Resize: 2 * time.Minute, Ready: 2 * time.Minute},
 		Active:    func(context.Context, string) (bool, error) { return true, nil },
-		AfterWake: func(context.Context, warmpool.Database) error { return nil },
+		AfterWake: afterWakeTakes(os.Getenv("WAKER_AFTERWAKE_DELAY")),
 	})
 	must(t, err)
 	source, err := warmpool.NewKubeServerless(func(context.Context) (warmpool.ServerlessProjects, error) {
@@ -166,12 +174,16 @@ func (r *liveRig) buildControlPlane(t *testing.T, ctx context.Context) {
 	must(t, err)
 	wake, err := warmpool.NewWakeService(r.routes, r.pool, pods, r.pool, r.poolSteps)
 	must(t, err)
+	r.wake = wake
 	tokens := k8s.NewWakerTokens(r.pool.Clientset(), platformNS, wakerPodName, wakerapi.Audience, 30*time.Second)
 	// Off the cluster, the waker's calls arrive from the node's address, not its pod's.
 	waker, err := handler.NewWakerHandler(tokens, podAddressed{memRoutes: r.routes, admin: r.admin}, wake)
 	must(t, err)
 	router := chi.NewRouter()
 	waker.Mount(router)
+	if r.extra != nil {
+		r.extra(router, wake)
+	}
 	listener, err := net.Listen("tcp", os.Getenv("WAKER_LISTEN"))
 	must(t, err)
 	server := &http.Server{Handler: router, ReadHeaderTimeout: 5 * time.Second}
@@ -543,4 +555,18 @@ func (m *memRoutes) DeleteWakerRoute(_ context.Context, projectID string) error 
 	defer m.mu.Unlock()
 	delete(m.routes, projectID)
 	return nil
+}
+
+// afterWakeTakes stands in for the watcher restart, which is a Helm install that waits for the watcher pod (14 s on
+// staging); the rig has no watchers, so WAKER_AFTERWAKE_DELAY gives it that duration. Empty is instant.
+func afterWakeTakes(delay string) func(context.Context, warmpool.Database) error {
+	d, _ := time.ParseDuration(delay)
+	return func(ctx context.Context, _ warmpool.Database) error {
+		select {
+		case <-time.After(d):
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 }
