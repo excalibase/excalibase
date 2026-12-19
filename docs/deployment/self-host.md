@@ -216,6 +216,9 @@ How it is used:
 - **Data.** One RustFS pod on a ReadWriteOnce volume (`rustfs-data`, kept on
   uninstall). This is a single copy on one disk: back up the volume or the
   node, or point backups at an off-site store for disaster recovery.
+- **Not for high availability.** It is for single-server and trial installs. An
+  install that should survive losing a server needs a store outside the
+  cluster: see [high-availability.md](./high-availability.md).
 
 | Chart value | `install-platform.sh` env | Default | Notes |
 |---|---|---|---|
