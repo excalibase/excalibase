@@ -56,6 +56,8 @@ func TestMySQLLifecycleRoutesServeMySQL(t *testing.T) {
 		{Method: "POST", Pattern: "/api/provision/{projectId}/resume"},
 		{Method: "POST", Pattern: "/api/provision/{projectId}/upgrade"},
 		{Method: "POST", Pattern: "/api/provision/{projectId}/tier"},
+		// EXC-953: a MySQL database grows from one copy to three on MOCO.
+		{Method: "PUT", Pattern: "/api/provision/{projectId}/copies"},
 		{Method: "GET", Pattern: "/api/provision/{projectId}/credentials"},
 		{Method: "POST", Pattern: "/api/provision/{projectId}/credentials/rotate"},
 		{Method: "GET", Pattern: "/api/projects/{projectId}/db-endpoint/"},
