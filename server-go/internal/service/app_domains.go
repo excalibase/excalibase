@@ -19,6 +19,14 @@ var ErrDomainNotPointed = errors.New("the domain's CNAME does not point at the a
 // ErrDomainOnInternalService refuses a custom domain for an app with no public route (EXC-525).
 var ErrDomainOnInternalService = errors.New("an internal service has no public route, so it cannot serve a custom domain")
 
+const (
+	// domainIssueOverdue is how long a certificate may stay unissued before the person is told: an
+	// HTTP-01 challenge that cannot be reached stays pending for ever and never reads as failed.
+	domainIssueOverdue = 30 * time.Minute
+	// domainSweepTimeout bounds one domain's lookups and writes, so one that hangs does not stop the rest.
+	domainSweepTimeout = 30 * time.Second
+)
+
 // OperationDomain names the lease a custom-domain change takes on its app.
 const OperationDomain ProjectOperation = "custom domain change"
 
@@ -256,6 +264,8 @@ func (s *AppDomainService) HostCertificate(ctx context.Context, projectID, appID
 		view.Status = apphost.DomainActive
 	case state.Failure != "":
 		view.Status, view.FailureReason = apphost.DomainIssueFailed, state.Failure
+	case s.overdue(state):
+		view.Status, view.FailureReason = apphost.DomainIssueFailed, notIssuedReason(host)
 	default:
 		view.Status = apphost.DomainIssuing
 	}
@@ -276,9 +286,11 @@ func (s *AppDomainService) Sweep(ctx context.Context) {
 		return
 	}
 	for _, domain := range domains {
-		if err := s.sweepOne(ctx, domain); err != nil {
+		domainCtx, cancel := context.WithTimeout(ctx, domainSweepTimeout)
+		if err := s.sweepOne(domainCtx, domain); err != nil {
 			log.Printf("domain sweep %s: %v", domain.Hostname, err)
 		}
+		cancel()
 	}
 }
 
@@ -321,7 +333,7 @@ func (s *AppDomainService) recheck(ctx context.Context, namespace string, app *a
 	}
 	failures := domain.ConsecutiveFailures + 1
 	if failures < apphost.DomainDetachAfter {
-		domain.ConsecutiveFailures = failures
+		domain.ConsecutiveFailures, domain.FailureReason = failures, reason
 		return false, s.domains.SetStatus(domain.ID, domain.Status, reason, failures, s.now())
 	}
 	if err := s.domains.SetStatus(domain.ID, apphost.DomainDetached, reason, failures, s.now()); err != nil {
@@ -341,6 +353,16 @@ func (s *AppDomainService) followCertificate(ctx context.Context, namespace stri
 		status = apphost.DomainActive
 	case state.Failure != "":
 		status, reason = apphost.DomainIssueFailed, state.Failure
+	case s.overdue(state):
+		target, err := s.route.Hostname(app.Name, app.ProjectID)
+		if err != nil {
+			return err
+		}
+		status, reason = apphost.DomainIssueFailed, notIssuedReason(domain.Hostname)+"; its CNAME must point at "+target
+	}
+	// A CNAME found wrong stays the reason until a later check finds it right.
+	if domain.ConsecutiveFailures > 0 {
+		reason = domain.FailureReason
 	}
 	if status == domain.Status && reason == domain.FailureReason {
 		return nil
@@ -357,6 +379,16 @@ func (s *AppDomainService) followCertificate(ctx context.Context, namespace stri
 	}
 	// The certificate now exists, so the route can serve it.
 	return s.SyncApp(ctx, namespace, app)
+}
+
+// overdue says a certificate has been unissued for longer than issuing takes.
+func (s *AppDomainService) overdue(state k8s.CertificateState) bool {
+	return !state.Ready && !state.Since.IsZero() && s.now().Sub(state.Since) >= domainIssueOverdue
+}
+
+func notIssuedReason(host string) string {
+	return fmt.Sprintf("no certificate yet for %s. The certificate authority must reach it over HTTP on port 80, "+
+		"so check its DNS records, any proxy in front of it and any CAA record. We keep trying", host)
 }
 
 // StartSweeper runs Sweep while this replica leads. Returns a function that stops it.
