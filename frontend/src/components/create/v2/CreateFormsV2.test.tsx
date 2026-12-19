@@ -71,6 +71,20 @@ beforeEach(() => {
 });
 
 describe('NewProjectV2', () => {
+  test('marks the serverless choice as experimental where the form offers it, and offers neither where it does not', async () => {
+    serve({ config: { serverless: true } });
+    const first = renderAt('/provision', '/provision', <NewProjectV2 />);
+    expect(await screen.findByTestId('provision-serverless')).toBeInTheDocument();
+    expect(screen.getByTestId('serverless-experimental-badge')).toHaveTextContent('Experimental');
+    first.unmount();
+
+    serve();
+    renderAt('/provision', '/provision', <NewProjectV2 />);
+    await screen.findByLabelText('Postgres version');
+    expect(screen.queryByTestId('provision-serverless')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('serverless-experimental-badge')).not.toBeInTheDocument();
+  });
+
   const pick = (user: ReturnType<typeof userEvent.setup>, name: string) => user.click(screen.getByRole('radio', { name }));
 
   test('heading; the form refuses an empty name; a valid one is sent to the same route as v1', async () => {

@@ -13,4 +13,12 @@ describe('ServerlessChoice', () => {
     expect(onChange).toHaveBeenCalledWith(true);
     expect(screen.getByText(/price is the same/)).toBeInTheDocument();
   });
+
+  test('marks serverless as experimental next to the choice', () => {
+    render(<ServerlessChoice value={true} onChange={vi.fn()} />);
+    expect(screen.getByTestId('serverless-experimental-badge')).toHaveTextContent('Experimental');
+    expect(screen.getByTestId('serverless-experimental-note')).toHaveTextContent(
+      'Experimental: a sleeping database takes a few seconds to wake. Available for single-copy Postgres only.',
+    );
+  });
 });
