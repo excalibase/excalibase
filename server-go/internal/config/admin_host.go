@@ -48,10 +48,16 @@ func (c AppConfig) AdminConsoleDisabled() bool {
 }
 
 // AdminOrigin is the page origin of the admin console, derived from ADMIN_HOST,
-// or "" when none is set. The Studio session cookie is trusted from it.
+// or "" when none is set. The Studio session cookie is trusted from it. The
+// scheme is the one the server already uses for that cookie: http only on a
+// plain-http install (CookiesInsecure), https otherwise. ADMIN_HOST is a bare
+// hostname, so a console on a non-default port is not matched.
 func (c AppConfig) AdminOrigin() string {
 	if c.AdminHost == "" {
 		return ""
+	}
+	if c.CookiesInsecure() {
+		return "http://" + c.AdminHost
 	}
 	return "https://" + c.AdminHost
 }
