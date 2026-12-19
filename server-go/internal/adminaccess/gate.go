@@ -1,8 +1,11 @@
 package adminaccess
 
 import (
+	"net"
 	"net/http"
 	"strings"
+
+	"github.com/excalibase/provisioning-poc/internal/clientaddr"
 )
 
 // AssertionHeader is where Cloudflare Access puts its signed assertion.
@@ -26,6 +29,12 @@ type GateConfig struct {
 	// Verifier checks the Access assertion. Nil leaves the host as the only
 	// fence, which is what an install without Access has.
 	Verifier Checker
+	// AllowCIDRs is an explicit source allow-list for the admin host: a request
+	// from outside it gets 403 whatever else it carries. It is the console's
+	// fence on an install without Access, and it stacks with Access when both
+	// are set. The address is the one the edge middleware resolved (never a
+	// header the client wrote). Empty adds no source check.
+	AllowCIDRs []*net.IPNet
 	// IsInternal says whether the request came in on the in-cluster listener.
 	// Its service-account routes keep their service address and skip this gate;
 	// everything else, the console included, is fenced like any other request.
@@ -93,8 +102,13 @@ func (f *fence) offAdminHost(w http.ResponseWriter, r *http.Request) {
 	f.next.ServeHTTP(w, r)
 }
 
-// onAdminHost demands the Access assertion, then serves only the console's own surface.
+// onAdminHost demands the allow-listed source and the Access assertion, whichever are configured,
+// then serves only the console's own surface.
 func (f *fence) onAdminHost(w http.ResponseWriter, r *http.Request) {
+	if len(f.cfg.AllowCIDRs) > 0 && !clientaddr.ContainsAddr(f.cfg.AllowCIDRs, clientaddr.FromRequest(r)) {
+		http.Error(w, `{"error":"forbidden"}`, http.StatusForbidden)
+		return
+	}
 	if f.cfg.Verifier != nil && f.cfg.Verifier.Verify(r.Header.Get(AssertionHeader)) != nil {
 		http.Error(w, `{"error":"forbidden"}`, http.StatusForbidden)
 		return

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/adminaccess"
@@ -142,5 +143,68 @@ func TestAdminHost_SelfHostedStillBootsWithoutTheFence(t *testing.T) {
 	router, _, admins := buildMatrixWith(t, config.AppConfig{DeploymentMode: "selfhosted"}, func(*handlerDeps) {})
 	if got := adminCall(router, "app.example.test", admins[callerAdminSession], ""); got != http.StatusOK {
 		t.Fatalf("got %d, want 200", got)
+	}
+}
+
+func allowListEnv(t *testing.T, allow, team, aud string) config.AppConfig {
+	t.Helper()
+	t.Setenv("DEPLOYMENT_MODE", "cloud")
+	t.Setenv("ADMIN_HOST", testAdminHost)
+	t.Setenv("ADMIN_ACCESS_TEAM_DOMAIN", team)
+	t.Setenv("ADMIN_ACCESS_AUD", aud)
+	t.Setenv("ADMIN_ALLOW_CIDRS", allow)
+	return config.Load()
+}
+
+// Bug 5/36: an explicit allow-list is a fence on its own, so a cloud install may serve the console without Access.
+func TestAdminHost_ACloudHostWithAnAllowListAndNoAccessBoots(t *testing.T) {
+	if err := allowListEnv(t, "203.0.113.0/24", "", "").CheckAdminHost(); err != nil {
+		t.Fatalf("an allow-list fence was refused: %v", err)
+	}
+}
+
+// Control: with neither fence the same install still refuses.
+func TestAdminHost_ACloudHostWithNeitherFenceStillRefuses(t *testing.T) {
+	err := allowListEnv(t, "", "", "").CheckAdminHost()
+	if err == nil || !strings.Contains(err.Error(), "ADMIN_ALLOW_CIDRS") {
+		t.Fatalf("got %v, want a refusal that names ADMIN_ALLOW_CIDRS", err)
+	}
+}
+
+func TestAdminHost_AnAllowListThatCannotFenceRefusesToBoot(t *testing.T) {
+	for _, bad := range []string{"0.0.0.0/0", "::/0", "nonsense"} {
+		if err := allowListEnv(t, bad, "", "").CheckAdminHost(); err == nil {
+			t.Errorf("ADMIN_ALLOW_CIDRS=%q booted", bad)
+		}
+	}
+	t.Setenv("ADMIN_HOST", "")
+	t.Setenv("ADMIN_ALLOW_CIDRS", "203.0.113.0/24")
+	if err := config.Load().CheckAdminHost(); err == nil {
+		t.Error("an allow-list with no admin host booted: there is nothing to fence")
+	}
+}
+
+func allowListCall(router http.Handler, remote, host, token string) int {
+	req := httptest.NewRequest(http.MethodGet, "/api/admin/console/overview", nil)
+	req.Host, req.RemoteAddr = host, remote
+	req.Header.Set("Authorization", "Bearer "+token)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	return w.Code
+}
+
+// Through the real router, with no Access at all: the server itself enforces the list.
+func TestAdminHost_TheServerEnforcesTheAllowListWithoutAccess(t *testing.T) {
+	cfg := allowListEnv(t, "203.0.113.0/24", "", "")
+	router, _, admins := buildMatrixWith(t, cfg, func(*handlerDeps) {})
+	session := admins[callerAdminSession]
+	if got := allowListCall(router, "203.0.113.9:5000", testAdminHost, session); got != http.StatusOK {
+		t.Errorf("allowed address: got %d, want 200", got)
+	}
+	if got := allowListCall(router, "198.51.100.9:5000", testAdminHost, session); got != http.StatusForbidden {
+		t.Errorf("blocked address: got %d, want 403", got)
+	}
+	if got := allowListCall(router, "203.0.113.9:5000", "app.example.test", session); got != http.StatusNotFound {
+		t.Errorf("allowed address on the app host: got %d, want 404", got)
 	}
 }

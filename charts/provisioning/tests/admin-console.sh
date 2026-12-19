@@ -64,6 +64,24 @@ fi
 helm template t "$CHART" $BASE --set env.DEPLOYMENT_MODE=cloud --set adminConsole.host=admin.example.test --set adminAccess.teamDomain=team.cloudflareaccess.com --set adminAccess.audience=aud-tag >/dev/null \
   || { echo "a cloud install with the whole fence was refused" >&2; exit 1; }
 
+# An explicit source allow-list fences a cloud host without Access: the server gets ADMIN_ALLOW_CIDRS and the ingress carries it too.
+out=$(helm template t "$CHART" $BASE --set env.DEPLOYMENT_MODE=cloud --set adminConsole.host=admin.example.test --set-string adminConsole.allowCidrs='203.0.113.0/24\,198.51.100.7') \
+  || { echo "a cloud install fenced by an allow-list was refused" >&2; exit 1; }
+echo "$out" | grep -A1 'name: ADMIN_ALLOW_CIDRS' | grep -q '"203.0.113.0/24, 198.51.100.7"' || { echo "ADMIN_ALLOW_CIDRS is not passed" >&2; exit 1; }
+if echo "$out" | grep -q 'ADMIN_ACCESS'; then
+  echo "Access settings rendered for an allow-list install" >&2
+  exit 1
+fi
+echo "$out" | awk '/name: provisioning-admin/,/^---/' | grep -q 'haproxy.org/allow-list: "203.0.113.0/24, 198.51.100.7"' || { echo "the admin ingress does not carry the allow-list" >&2; exit 1; }
+if helm template t "$CHART" $BASE --set adminConsole.host=admin.example.test --set-string adminConsole.allowCidrs=0.0.0.0/0 >/dev/null 2>&1; then
+  echo "rendered a catch-all allow-list" >&2
+  exit 1
+fi
+if helm template t "$CHART" $BASE --set-string adminConsole.allowCidrs=203.0.113.0/24 >/dev/null 2>&1; then
+  echo "rendered an allow-list without an admin host" >&2
+  exit 1
+fi
+
 # The admin host's own GitHub OAuth app (EXC-987): off unless a Secret is named, and it needs the host.
 out=$(helm template t "$CHART" $BASE --set adminConsole.host=admin.example.test)
 if echo "$out" | grep -q 'ADMIN_GITHUB_CLIENT'; then
