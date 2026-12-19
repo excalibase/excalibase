@@ -201,8 +201,9 @@ func (e *Enforcer) pauseAboveAllowance(ctx context.Context, org OrgState, now ti
 	candidates := slices.Clone(held.Pausable)
 	slices.SortFunc(candidates, newestFirst)
 	var failures []error
+	cpu, memory := held.Running()
 	for _, service := range candidates {
-		if held.CPUMilli <= cpuAllowed && held.MemoryBytes <= memoryAllowed {
+		if cpu <= cpuAllowed && memory <= memoryAllowed {
 			break
 		}
 		err := e.pauseOne(ctx, org.OrgID, service, now)
@@ -219,8 +220,8 @@ func (e *Enforcer) pauseAboveAllowance(ctx context.Context, org OrgState, now ti
 			}
 			break
 		}
-		held.CPUMilli -= service.CPUMilli
-		held.MemoryBytes -= service.MemoryBytes
+		cpu -= service.CPUMilli
+		memory -= service.MemoryBytes
 	}
 	return errors.Join(failures...)
 }
@@ -232,13 +233,14 @@ func WouldPause(held Holdings, cpuAllowed, memoryAllowed int64) []Service {
 	candidates := slices.Clone(held.Pausable)
 	slices.SortFunc(candidates, newestFirst)
 	var picked []Service
+	cpu, memory := held.Running()
 	for _, service := range candidates {
-		if held.CPUMilli <= cpuAllowed && held.MemoryBytes <= memoryAllowed {
+		if cpu <= cpuAllowed && memory <= memoryAllowed {
 			break
 		}
 		picked = append(picked, service)
-		held.CPUMilli -= service.CPUMilli
-		held.MemoryBytes -= service.MemoryBytes
+		cpu -= service.CPUMilli
+		memory -= service.MemoryBytes
 	}
 	return picked
 }

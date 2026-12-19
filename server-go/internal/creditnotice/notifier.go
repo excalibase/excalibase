@@ -114,11 +114,15 @@ func (n *Notifier) recordWarning(ctx context.Context, org creditzero.OrgState, e
 	if err != nil {
 		return false, fmt.Errorf("org %s: read what it reserves: %w", org.OrgID, err)
 	}
-	services := refs(creditzero.WouldPause(held, cpu, memory))
-	if len(services) == 0 {
+	details := Details{PauseAt: pauseAt, Services: refs(creditzero.WouldPause(held, cpu, memory))}
+	if held.CPUMilli > cpu || held.MemoryBytes > memory {
+		details.NotDeployed = refs(held.NotDeployed)
+	}
+	// The reminder is of a pause; with nothing to pause there is nothing to remind of.
+	if len(details.Services) == 0 && (event == EventReminder || len(details.NotDeployed) == 0) {
 		return false, nil
 	}
-	return n.record(ctx, org.OrgID, event, since, Details{PauseAt: pauseAt, Services: services})
+	return n.record(ctx, org.OrgID, event, since, details)
 }
 
 // announcePause records the paused mail once the pause has settled: services are paused for

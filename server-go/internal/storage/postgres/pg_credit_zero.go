@@ -121,8 +121,12 @@ func (z *CreditZeroStore) Holdings(ctx context.Context, orgID string) (creditzer
 	if held.Pausable, err = z.runningDatabases(ctx, orgID); err != nil {
 		return held, err
 	}
-	apps, err := z.runningApps(ctx, orgID)
+	apps, err := z.apps(ctx, runningAppsSQL, orgID, apphost.StatusRunning)
+	if err != nil {
+		return held, err
+	}
 	held.Pausable = append(held.Pausable, apps...)
+	held.NotDeployed, err = z.apps(ctx, notDeployedAppsSQL, orgID, apphost.StatusCreated, apphost.StatusFailed, apphost.DeployStatusSucceeded)
 	return held, err
 }
 
@@ -150,6 +154,16 @@ const (
 			LEFT JOIN database_instances d ON d.project_id = a.project_id LEFT JOIN apps pa ON pa.project_id = a.project_id AND pa.id = a.preview_of
 		LEFT JOIN app_previews pp ON pp.project_id = a.project_id AND a.preview_of IS NOT NULL AND pp.id = substr(a.id, 4)
 		WHERE COALESCE(pc.org_id, d.org_id) = $1 AND a.status = $2 AND COALESCE((a.doc->>'replicas')::int, 0) > 0`
+
+	notDeployedAppsSQL = `
+		SELECT a.project_id, a.id, CASE WHEN a.preview_of IS NULL THEN a.name
+		ELSE 'preview of ' || COALESCE(pa.name, 'an app') || COALESCE(' #' || pp.number, '') END, a.doc, a.created_at, COALESCE(pc.id, '')
+		FROM apps a
+			LEFT JOIN projects pc ON pc.id = COALESCE(a.container_id, a.project_id)
+			LEFT JOIN database_instances d ON d.project_id = a.project_id LEFT JOIN apps pa ON pa.project_id = a.project_id AND pa.id = a.preview_of
+		LEFT JOIN app_previews pp ON pp.project_id = a.project_id AND a.preview_of IS NOT NULL AND pp.id = substr(a.id, 4)
+		WHERE COALESCE(pc.org_id, d.org_id) = $1 AND a.status IN ($2, $3) AND COALESCE((a.doc->>'replicas')::int, 0) > 0
+		  AND NOT EXISTS (SELECT 1 FROM app_deploys x WHERE x.project_id = a.project_id AND x.app_id = a.id AND x.status = $4)`
 )
 
 // inTransition says whether a database or app of the org is starting, stopping, resuming or being
@@ -195,10 +209,11 @@ func (z *CreditZeroStore) runningDatabases(ctx context.Context, orgID string) ([
 	return services, rows.Err()
 }
 
-func (z *CreditZeroStore) runningApps(ctx context.Context, orgID string) ([]creditzero.Service, error) {
-	rows, err := z.db.QueryContext(ctx, runningAppsSQL, orgID, apphost.StatusRunning)
+// apps reads the apps one of the two queries picks, sized as they reserve.
+func (z *CreditZeroStore) apps(ctx context.Context, query string, args ...any) ([]creditzero.Service, error) {
+	rows, err := z.db.QueryContext(ctx, query, args...)
 	if err != nil {
-		return nil, fmt.Errorf("read running apps: %w", err)
+		return nil, fmt.Errorf("read apps: %w", err)
 	}
 	defer rows.Close()
 	var services []creditzero.Service
