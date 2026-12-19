@@ -22,7 +22,8 @@ type Backend struct {
 	// Work is a query that is more than housekeeping (a ping, SET, SHOW, ...).
 	Work bool
 	// Platform is the platform's own session: a non-client backend, or one of
-	// postgres, streaming_replica, cdc_watcher or excalibase_scheduler.
+	// postgres, streaming_replica, cnpg_metrics_exporter, cdc_watcher or
+	// excalibase_scheduler.
 	Platform bool
 }
 

@@ -84,10 +84,25 @@ func TestActivitySQL_ReadsOnlyTheAppDatabases(t *testing.T) {
 }
 
 // The roles whose work never keeps a database awake are written into the query
-// itself, in both the statement count and the session list.
+// itself, in both the statement count and the session list. Each is named here
+// so dropping one fails a test:
+//   - postgres: the operator's instance manager and the platform's sampler.
+//   - streaming_replica: CNPG's replication client.
+//   - cnpg_metrics_exporter: CNPG's exporter (CNPG 1.30 monitoring docs: every
+//     scrape query runs as this role), about 30 statements a minute per database.
+//   - cdc_watcher, excalibase_scheduler: the platform's own roles.
+//
+// cnpg_pooler_pgbouncer is not listed: CNPG 1.30's pooling docs say it only
+// connects to the postgres database (the auth_query lookup), which the query
+// already leaves out.
 func TestActivitySQL_LeavesThePlatformsRolesOut(t *testing.T) {
-	roles := "NOT IN ('postgres', 'streaming_replica', 'cdc_watcher', 'excalibase_scheduler')"
-	if strings.Count(activitySQL, roles) != 2 {
-		t.Fatal("the platform's roles are not left out of both parts")
+	roles := []string{"postgres", "streaming_replica", "cnpg_metrics_exporter", "cdc_watcher", "excalibase_scheduler"}
+	quoted := make([]string, len(roles))
+	for i, role := range roles {
+		quoted[i] = "'" + role + "'"
+	}
+	list := "NOT IN (" + strings.Join(quoted, ", ") + ")"
+	if strings.Count(activitySQL, list) != 2 {
+		t.Fatalf("the roles %v are not left out of both the statement count and the session list", roles)
 	}
 }
