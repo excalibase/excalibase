@@ -142,7 +142,11 @@ func (c *Client) reconcileDenoEgress(ctx context.Context, namespace string, dep 
 	// A runtime made before the node-failure setting, or under another value, moves to the
 	// configured one, as an app does on every deploy.
 	tolerations, tolerationsChanged := withNodeFailureTolerations(dep.Spec.Template.Spec.Tolerations, c.nodeFailureSeconds)
-	if currentAllowedHosts(dep) == want && hasEnv(dep, settings) && !fenceChanged && !imageChanged && hardened && !tolerationsChanged {
+	// A runtime made under another tier's size, or before the tier changed, takes the size of the
+	// project's tier now, as it takes the tolerations.
+	resources := denoResourceRequirements(spec.Tier)
+	resourcesChanged := !equality.Semantic.DeepEqual(dep.Spec.Template.Spec.Containers[0].Resources, resources)
+	if currentAllowedHosts(dep) == want && hasEnv(dep, settings) && !fenceChanged && !imageChanged && hardened && !tolerationsChanged && !resourcesChanged {
 		return nil
 	}
 	updated := dep.DeepCopy()
@@ -155,6 +159,7 @@ func (c *Client) reconcileDenoEgress(ctx context.Context, namespace string, dep 
 	limitDenoEgress(updated, spec)
 	updated.Spec.Template.Spec.InitContainers = initContainers
 	updated.Spec.Template.Spec.Tolerations = tolerations
+	updated.Spec.Template.Spec.Containers[0].Resources = resources
 	if _, err := c.clientset.AppsV1().Deployments(namespace).Update(ctx, updated, metav1.UpdateOptions{}); err != nil {
 		return fmt.Errorf("update deno deployment: %w", err)
 	}
