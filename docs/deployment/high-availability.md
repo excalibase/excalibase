@@ -38,6 +38,7 @@ used the bundled RustFS.
 | NATS (realtime, change capture) | `nats.replicas: 3` ([runbook](https://github.com/excalibase/excalibase-service/blob/main/charts/platform-aio/runbooks/nats-cluster.md) for an existing install); not yet timed on a node loss |
 | Provisioning, 2 pods | `provisioning.persistence.enabled: false`. **`rke2/install-platform.sh` sets it to `true`**, which keeps one pod: sign-in and the API then wait for that pod's node |
 | Project databases | a plan with 2 or more copies; a 1-copy database is down as long as its node |
+| Cloudflare in front | nothing: `rke2/install-platform.sh` sees proxied public hosts and has the edge read the client address from `CF-Connecting-IP`. If you proxy the records after installing, run it again. `EDGE_CLOUDFLARE=true` or `false` overrides |
 
 ## Losing one server
 
