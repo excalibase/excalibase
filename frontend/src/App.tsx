@@ -92,6 +92,8 @@ export default function App() {
             <Route path="/account/delete/cancel" element={<CancelDeletionPage />} />
             <Route path="/account/delete/confirm" element={<ConfirmDeletionPage />} />
             <Route path="/account/delete/scheduled" element={<DeletionScheduledPage />} />
+            {/* A URL no page serves, signed in or out: say so, not a blank page. */}
+            <Route path="*" element={<NotFoundPage />} />
           </Route>
 
           {/* Platform pages */}
@@ -193,8 +195,6 @@ export default function App() {
             <Route path="*" element={<ProjectNotFoundPage />} />
           </Route>
         </Route>
-        {/* A URL no page serves, signed in or out: say so, not a blank page. */}
-        <Route path="*" element={<NotFoundPage />} />
         </Route>
       </Routes>
     </Suspense>
