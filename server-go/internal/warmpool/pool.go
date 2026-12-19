@@ -183,12 +183,17 @@ func (p *Pool) Wake(ctx context.Context, db Database) error {
 // WaitWatchers returns once every watcher restart a wake left running is done.
 func (p *Pool) WaitWatchers() { p.restarts.Wait() }
 
+// watchersStopped wraps why a database's watchers did not restart.
+func watchersStopped(db Database, cause error) error {
+	return fmt.Errorf("%w: %s: %w", ErrWatchersStopped, db.ProjectID, cause)
+}
+
 // restartAfterWake restarts the watchers under the wake's lease, then gives it back.
 func (p *Pool) restartAfterWake(ctx context.Context, db Database, lease Lease) {
 	defer p.restarts.Done()
 	err := p.afterWake(ctx, db, lease)
 	if err != nil {
-		err = fmt.Errorf("%w: %s: %w", ErrWatchersStopped, db.ProjectID, err)
+		err = watchersStopped(db, err)
 	}
 	err = p.release(ctx, ActionWake, lease, err)
 	if err == nil {
@@ -279,7 +284,7 @@ func (p *Pool) restartWatchers(ctx context.Context, db Database, lease Lease, ca
 		return errors.Join(cause, fmt.Errorf("%w: %s", ErrWatchersStopped, db.ProjectID))
 	}
 	if err := p.afterWake(context.WithoutCancel(ctx), db, lease); err != nil {
-		return errors.Join(cause, fmt.Errorf("%w: %s: %w", ErrWatchersStopped, db.ProjectID, err))
+		return errors.Join(cause, watchersStopped(db, err))
 	}
 	return cause
 }
@@ -480,7 +485,7 @@ func (p *Pool) serve(ctx context.Context, db Database, lease Lease, watchers boo
 		return nil
 	}
 	if err := p.afterWake(ctx, db, lease); err != nil {
-		return fmt.Errorf("%w: %s: %w", ErrWatchersStopped, db.ProjectID, err)
+		return watchersStopped(db, err)
 	}
 	return nil
 }
