@@ -53,6 +53,7 @@ var catalogue = []Action{
 	DatabaseGetRealtime,
 	DatabaseGetSSHTunnel,
 	DatabaseListSDKKeys,
+	DatabaseListSecrets,
 	DatabaseMajorUpgrade,
 	DatabaseManageReplicas,
 	DatabaseOpenSSHTunnel,

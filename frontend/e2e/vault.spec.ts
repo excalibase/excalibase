@@ -14,26 +14,21 @@ function mockVaultEndpoints(page: import('@playwright/test').Page) {
     })
   );
 
-  // Vault secrets list
-  page.route('**/api/vault/secrets-list*', (route) => {
-    const url = new URL(route.request().url());
-    const prefix = url.searchParams.get('prefix') || '';
-    const allPaths = [
-      'projects/test-project/app-a/credentials/admin',
-      'projects/test-project/app-a/credentials/auth_admin',
-      'projects/test-project/app-a/credentials/excalibase_app',
-      'projects/test-project/app-b/credentials/admin',
-      // Other tenants and platform paths: the page must never list these (EXC-761).
-      'projects/other-tenant/app-c/credentials/admin',
-      'backup/s3',
-    ];
-    const filtered = prefix ? allPaths.filter((p) => p.startsWith(prefix)) : allPaths;
-    return route.fulfill({
+  // The project's secret names
+  page.route('**/api/provision/test-project/secrets', (route) =>
+    route.fulfill({
       status: 200,
       contentType: 'application/json',
-      body: JSON.stringify({ paths: filtered }),
-    });
-  });
+      body: JSON.stringify({
+        paths: [
+          'projects/test-project/app-a/credentials/admin',
+          'projects/test-project/app-a/credentials/auth_admin',
+          'projects/test-project/app-a/credentials/excalibase_app',
+          'projects/test-project/app-b/credentials/admin',
+        ],
+      }),
+    })
+  );
 
   // Vault secret read
   page.route('**/api/vault/secrets/**', (route) => {
@@ -63,7 +58,8 @@ function mockVaultEndpoints(page: import('@playwright/test').Page) {
 
 test.describe('Vault Page', () => {
   test.beforeEach(async ({ page }) => {
-    await loginAs(page);
+    // Reveal and delete are offered to platform staff only.
+    await loginAs(page, { id: '1', username: 'admin', email: 'admin@test.com', role: 'platform_operator' });
     await mockProject(page);
     await mockSchemaEndpoints(page);
     await mockVaultEndpoints(page);
@@ -143,4 +139,16 @@ test.describe('Vault Page', () => {
     // But host should show actual value
     await expect(page.getByText('app-a-postgres-rw.svc.cluster.local')).toBeVisible();
   });
+});
+
+test('a project owner sees the names of their secrets, with no reveal or delete', async ({ page }) => {
+  await loginAs(page);
+  await mockProject(page);
+  await mockSchemaEndpoints(page);
+  await mockVaultEndpoints(page);
+  await page.goto('/project/test-project/vault');
+  await expect(page.locator('[data-testid^="vault-secret-row-"]')).toHaveCount(4);
+  await expect(page.getByTestId('vault-names-only')).toBeVisible();
+  await expect(page.locator('[data-testid^="vault-reveal-"]')).toHaveCount(0);
+  await expect(page.locator('[data-testid^="vault-delete-"]')).toHaveCount(0);
 });

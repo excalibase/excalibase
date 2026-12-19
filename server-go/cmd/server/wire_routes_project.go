@@ -84,8 +84,8 @@ func mountFunctionRoutes(r *chi.Mux, cfg config.AppConfig, sqlStore storage.OrgS
 		r.Get("/runtime/status", d.fnHandler.RuntimeStatus)
 		r.With(dev).Post("/", d.fnHandler.Create)
 		// Function secrets can hold API keys — Developer+ to read or write.
-		r.With(dev).Get("/secrets", d.fnHandler.ListSecrets)
-		r.With(dev, custommw.LimitBody(custommw.DefaultBodyLimit)).Post("/secrets", d.fnHandler.SetSecret)
+		r.With(dev).Get(secretsRoute, d.fnHandler.ListSecrets)
+		r.With(dev, custommw.LimitBody(custommw.DefaultBodyLimit)).Post(secretsRoute, d.fnHandler.SetSecret)
 		r.With(dev).Delete("/secrets/{key}", d.fnHandler.DeleteSecret)
 		// Outbound allowlist: it changes what deployed code can reach, so it
 		// carries the same Developer+ gate as a deploy (EXC-348).

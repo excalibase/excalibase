@@ -227,7 +227,7 @@ everything the lower ones do.
 |---|---|
 | ViewerAccess | `Get`, `GetInfo`, `GetRealtime`, `ListSDKKeys` |
 | DeveloperAccess | `CreateSDKKey`, `GetAuditConfig`, `GetAuditLogs`, `GetCors`, `GetEndpoint`, `GetLogs`, `GetPermissions`, `GetSSHTunnel`, `OpenSSHTunnel`, `RevokeSDKKey`, `RunAdvisors`, `SetFunctionPermission`, `SetPermission`, `SetRealtime`, `TrackFunction`, `UpdateCors` |
-| AdminAccess | `AddToProject`, `Create`, `CreateLoginRole`, `CreateReadLogin`, `CreateServiceKey`, `Delete`, `EnableAudit`, `GetCredentials`, `MajorUpgrade`, `ManageReplicas`, `Pause`, `Resize`, `Retry`, `RotateCredentials`, `SetCopies`, `SetMaintenanceWindow`, `SetParameters`, `SetServerless`, `SetSSHTunnel`, `UpdateEndpoint` |
+| AdminAccess | `AddToProject`, `Create`, `CreateLoginRole`, `CreateReadLogin`, `CreateServiceKey`, `Delete`, `EnableAudit`, `GetCredentials`, `ListSecrets`, `MajorUpgrade`, `ManageReplicas`, `Pause`, `Resize`, `Retry`, `RotateCredentials`, `SetCopies`, `SetMaintenanceWindow`, `SetParameters`, `SetServerless`, `SetSSHTunnel`, `UpdateEndpoint` |
 
 ### backup
 

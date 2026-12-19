@@ -5,7 +5,8 @@ import { ConfirmModal } from '../../ui/ConfirmModal';
 import { ErrorState } from '../../ui/v2/ErrorState';
 import { Alert } from '../../ui/v2/PageParts';
 import { card } from '../../services/v2/sections';
-import { useDeleteVaultSecret, useVaultSecret, useVaultSecretsList, useVaultStatus } from '../../../hooks/useVault';
+import { useDeleteVaultSecret, useProjectSecretNames, useVaultSecret, useVaultStatus } from '../../../hooks/useVault';
+import { useAuthStore } from '../../../stores/auth-store';
 import { serverErrorMessage } from '../../../utils/serverError';
 import { toast } from '../../../utils/toast';
 import { EmptyNote, LoadingRows, ProjectPage } from './ProjectPage';
@@ -14,11 +15,13 @@ const PKI_PREFIX = 'pki/';
 const REVEAL_MS = 30_000;
 const rowId = (path: string) => path.replaceAll('/', '-');
 
-// The secrets stored under this project's path in the vault. A revealed value hides itself after 30 seconds.
+// The secrets stored under this project's path in the vault. Only platform staff can reveal or delete one;
+// a revealed value hides itself after 30 seconds.
 export function VaultV2() {
   const { projectId } = useParams<{ projectId: string }>();
   const { data: status } = useVaultStatus();
-  const list = useVaultSecretsList(`projects/${projectId}/`);
+  const list = useProjectSecretNames(projectId ?? '');
+  const platformStaff = useAuthStore((s) => s.user?.role === 'platform_admin' || s.user?.role === 'platform_operator');
   const [search, setSearch] = useState('');
   const [revealed, setRevealed] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
@@ -61,6 +64,11 @@ export function VaultV2() {
       {deleteError && <Alert testId="vault-delete-error">{deleteError}</Alert>}
       <input type="search" aria-label="Filter secrets" placeholder="Filter secrets..." className="inp w-full" value={search}
         onChange={(e) => setSearch(e.target.value)} data-testid="vault-search" />
+      {!platformStaff && (
+        <p className="text-[13px] text-text-secondary" data-testid="vault-names-only">
+          Only names are listed. Stored values are not shown here. If you lost a database password, reset it from the Connect tab of the database.
+        </p>
+      )}
       {list.isLoading && <LoadingRows label="Loading secrets" />}
       {list.isError && (
         <ErrorState title="The vault could not be read" onRetry={() => { void list.refetch(); }}>{serverErrorMessage(list.error, 'Nothing was changed; try again in a moment.')}</ErrorState>
@@ -68,7 +76,7 @@ export function VaultV2() {
       {list.isSuccess && paths.length === 0 && <EmptyNote>No secrets found.</EmptyNote>}
       <ul className="space-y-2" data-testid="vault-secrets-list">
         {paths.map((path) => (
-          <SecretRow key={path} path={path} open={revealed === path}
+          <SecretRow key={path} path={path} open={revealed === path} actions={platformStaff}
             onToggle={() => setRevealed(revealed === path ? null : path)} onDelete={() => setDeleting(path)} />
         ))}
       </ul>
@@ -82,11 +90,13 @@ export function VaultV2() {
 interface RowProps {
   readonly path: string;
   readonly open: boolean;
+  // Whether this caller may reveal and delete.
+  readonly actions: boolean;
   readonly onToggle: () => void;
   readonly onDelete: () => void;
 }
 
-function SecretRow({ path, open, onToggle, onDelete }: RowProps) {
+function SecretRow({ path, open, actions, onToggle, onDelete }: RowProps) {
   const id = rowId(path);
   const secret = useVaultSecret(open ? path : null);
   const [copied, setCopied] = useState<string | null>(null);
@@ -100,14 +110,16 @@ function SecretRow({ path, open, onToggle, onDelete }: RowProps) {
     <li className={card} data-testid={`vault-secret-row-${id}`}>
       <div className="flex items-center justify-between gap-3">
         <code className="min-w-0 truncate text-[13px] text-text-primary">{path}</code>
-        <div className="flex gap-1">
-          <button type="button" className="ghost" aria-label={`${open ? 'Hide' : 'Reveal'} ${path}`} aria-pressed={open} onClick={onToggle} data-testid={`vault-reveal-${id}`}>
-            {open ? <EyeOff className="h-4 w-4" aria-hidden="true" /> : <Eye className="h-4 w-4" aria-hidden="true" />}
-          </button>
-          <button type="button" className="ghost" aria-label={`Delete ${path}`} onClick={onDelete} data-testid={`vault-delete-${id}`}>
-            <Trash2 className="h-4 w-4" aria-hidden="true" />
-          </button>
-        </div>
+        {actions && (
+          <div className="flex gap-1">
+            <button type="button" className="ghost" aria-label={`${open ? 'Hide' : 'Reveal'} ${path}`} aria-pressed={open} onClick={onToggle} data-testid={`vault-reveal-${id}`}>
+              {open ? <EyeOff className="h-4 w-4" aria-hidden="true" /> : <Eye className="h-4 w-4" aria-hidden="true" />}
+            </button>
+            <button type="button" className="ghost" aria-label={`Delete ${path}`} onClick={onDelete} data-testid={`vault-delete-${id}`}>
+              <Trash2 className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
+        )}
       </div>
       {open && secret.isLoading && <LoadingRows label="Loading the secret" />}
       {open && secret.isError && <Alert>{serverErrorMessage(secret.error, 'The secret could not be read')}</Alert>}

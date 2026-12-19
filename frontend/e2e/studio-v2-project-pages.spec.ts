@@ -51,7 +51,7 @@ async function mockWorld(page: Page) {
   await at('**/api/projects/p1/shared-variables/', { projectId: 'p1', valuesVisible: true, canChange: true, max: 50, variables: [] });
   await at('**/api/provision/p1/permissions/', { tables: [] });
   await at('**/api/vault/status', { initialized: true, sealed: false });
-  await at('**/api/vault/secrets-list*', { paths: ['projects/p1/credentials/app'] });
+  await at('**/api/provision/p1/secrets', { paths: ['projects/p1/credentials/app'] });
   await at('**/api/projects/p1/realtime/tables', [{ schema: 'public', table: 'orders', enabled: true }, { schema: 'public', table: 'users', enabled: false }]);
   await at('**/api/projects/p1/ai-activity**', { calls: [] });
   await at('**/api/provision/p1/performance/summary', { available: true, cacheHitRatio: 99.4, activeConnections: 3, totalConnections: 12, databaseSize: '48 MB', slowQueryCount: 2, avgQueryTimeMs: 12.5 });

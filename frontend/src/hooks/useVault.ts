@@ -68,12 +68,12 @@ export function useUnsealVault() {
   });
 }
 
-export function useVaultSecretsList(prefix?: string) {
+// The names of one project's secrets, for its admins. The values stay on the vault's own routes.
+export function useProjectSecretNames(projectId: string) {
   return useQuery<string[]>({
-    queryKey: ['vault', 'secrets', prefix ?? ''],
+    queryKey: ['vault', 'secrets', projectId],
     queryFn: async () => {
-      const params = prefix ? `?prefix=${encodeURIComponent(prefix)}` : '';
-      const { data } = await api.get<VaultListResponse>(`/vault/secrets-list${params}`);
+      const { data } = await api.get<VaultListResponse>(`/provision/${encodeURIComponent(projectId)}/secrets`);
       return data.paths;
     },
     staleTime: 30_000,
