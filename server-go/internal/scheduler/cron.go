@@ -259,7 +259,8 @@ func (cr *CronRunner) nextEnqueue(projectID, name string, scheduleRaw []byte, no
 	if earliest := now.Add(cr.minInterval); nextDue.Before(earliest) {
 		nextDue = earliest
 	}
-	return nextDue, true
+	// The database keeps microseconds; report the time the row will hold.
+	return nextDue.Round(time.Microsecond), true
 }
 
 // deployed asks the platform registry whether this project has the module.
