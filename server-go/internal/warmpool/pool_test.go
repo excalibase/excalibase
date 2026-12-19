@@ -317,7 +317,7 @@ func TestSleepColdHibernatesTheFencedDatabase(t *testing.T) {
 // The owner's rule: an awake database holds its full sold size before it serves.
 func TestWakeGrowsToTheSoldSizeBeforeTheFenceLifts(t *testing.T) {
 	w := newPoolWorld(t, warmSteps())
-	if err := w.pool.Wake(context.Background(), testDatabase()); err != nil {
+	if err := wakeAndWait(t, w); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{"attach", "resize sold", "attach", "stamp", "unfence", "resume backups"}
@@ -570,6 +570,7 @@ func TestPoolReportsALandedStepWhenOnlyTheReleaseFails(t *testing.T) {
 	if err := w.pool.Wake(context.Background(), testDatabase()); err != nil {
 		t.Fatalf("a landed wake reported %v", err)
 	}
+	w.pool.WaitWatchers()
 	if w.leases.released != 1 {
 		t.Fatalf("released %d times", w.leases.released)
 	}
