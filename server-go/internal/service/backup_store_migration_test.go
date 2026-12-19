@@ -270,34 +270,3 @@ func TestStoreChangeOfAPausedProjectLeavesTheFirstBackupToItsSchedule(t *testing
 		t.Errorf("a backup was requested from a database that is not running: %v", backups)
 	}
 }
-
-func TestStoreChangeStillRefusesAMySQLProject(t *testing.T) {
-	// MOCO keeps its bucket in its own resources, which this move does not
-	// rewrite; renewing against another bucket would fail quietly.
-	lab := newRenewalLab(t)
-	enabled := true
-	if err := lab.store.Create(&domain.DatabaseInstance{
-		ProjectID: "my", OrgID: "org", Namespace: "org-my", Status: "ACTIVE",
-		DBType: domain.MySQL, DeploymentMode: domain.ModeK8s, BackupEnabled: &enabled,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	data, err := k8s.MySQLBackupAccessNameData(&domain.S3Credentials{
-		AccessKeyID: "old", SecretAccessKey: "old", SessionToken: "old", ExpiresAt: lab.now.Add(time.Hour),
-		IssuedBy: k8s.BackupKeyFingerprint(platformStore()), Bucket: oldTestBucket, Endpoint: oldTestEndpoint,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	lab.mock.Secrets["org-my/"+k8s.MySQLBackupAccessName] = data
-	lab.moveStore(t, newFakeObjectDeleter())
-
-	report := lab.renewer.RenewDue(context.Background())
-
-	if len(report.Failed) != 1 || !strings.Contains(report.Failed[0].Error(), newTestBucket) {
-		t.Fatalf("report %+v, want a refusal naming the new store", report)
-	}
-	if got := string(lab.mock.Secrets["org-my/"+k8s.MySQLBackupAccessName]["AWS_SESSION_TOKEN"]); got != "old" {
-		t.Errorf("a MySQL credential for the wrong store was written: %q", got)
-	}
-}

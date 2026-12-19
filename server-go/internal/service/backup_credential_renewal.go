@@ -37,6 +37,8 @@ type BackupCredentialRenewer struct {
 	// alerts raises a platform alert for a project whose renewal keeps failing
 	// (EXC-784); unset, failures are only logged and counted.
 	alerts *failureAlerts
+	// pause waits between looks at a CronJob MOCO is still rewriting.
+	pause func(context.Context, time.Duration)
 }
 
 // RenewalReport is what one pass did.
@@ -148,7 +150,7 @@ func (r *BackupCredentialRenewer) renewProject(ctx context.Context, inst *domain
 	}
 	if err := sameStore(current, store); err != nil {
 		if inst.DBType == domain.MySQL {
-			return false, err // MOCO keeps its bucket in resources the move does not rewrite
+			return true, r.moveMySQLToStore(ctx, inst, held, current, store)
 		}
 		return true, r.moveToStore(ctx, inst, held, current, store)
 	}
@@ -188,7 +190,7 @@ func (r *BackupCredentialRenewer) due(projectID string, current map[string][]byt
 // platform's: its ObjectStore still names the old bucket and endpoint, and a
 // credential for the new one would only make archiving fail quietly. A
 // CloudNativePG project is moved to the new store (moveToStore); a MySQL one
-// is refused with this error.
+// is moved by moveMySQLToStore.
 func sameStore(current map[string][]byte, store *domain.S3Credentials) error {
 	bucket, endpoint := string(current[k8s.BackupCredentialsBucketKey]), string(current[k8s.BackupCredentialsEndpointKey])
 	if (bucket != "" && bucket != store.Bucket) || (endpoint != "" && endpoint != store.Endpoint) {
