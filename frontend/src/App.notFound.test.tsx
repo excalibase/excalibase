@@ -43,3 +43,33 @@ describe('an unknown project page', () => {
     expect(screen.getByRole('link', { name: 'Back to the project' })).toHaveAttribute('href', '/project/p1');
   }, 30_000);
 });
+
+describe('an unknown top-level URL', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  test('signed in: says the page is not found, with a link home', async () => {
+    serve();
+    renderAt('/does-not-exist');
+    expect(await screen.findByRole('heading', { name: 'Page not found' }, SLOW)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Back to home' })).toHaveAttribute('href', '/');
+  }, 30_000);
+
+  test('signed out: the same page, not a blank one or a sign-in redirect', async () => {
+    serve();
+    useAuthStore.setState({ user: null, isAuthenticated: false });
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter initialEntries={['/does-not-exist']}><App /></MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByRole('heading', { name: 'Page not found' }, SLOW)).toBeInTheDocument();
+  }, 30_000);
+
+  // Control: a known page is still served, so the catch-all does not shadow real routes.
+  test('a known page is not swallowed by the catch-all', async () => {
+    serve();
+    renderAt('/usage');
+    expect(await screen.findByTestId('usage-page', {}, SLOW)).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Page not found' })).not.toBeInTheDocument();
+  }, 30_000);
+});
