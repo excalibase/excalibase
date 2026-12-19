@@ -40,7 +40,11 @@ func TestLiveWakeTimes(t *testing.T) {
 		t.Fatalf("the awake engine answered %d: %s", first.status, first.body)
 	}
 
-	for _, state := range []string{"warm", "cold"} {
+	states := []string{"warm", "cold"}
+	if only := os.Getenv("WAKER_STATES"); only != "" {
+		states = []string{only}
+	}
+	for _, state := range states {
 		for _, kind := range []string{"database only", "first psql", "first engine call"} {
 			rig.sleepWhenIdle(t, ctx)
 			if state == "cold" {
