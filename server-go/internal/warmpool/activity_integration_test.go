@@ -217,7 +217,11 @@ func TestActivityIntegration_ThePlatformAloneLetsItSleep(t *testing.T) {
 	exec(t, db.app, "GRANT SELECT ON jobs TO PUBLIC")
 	scheduler := db.openAs("excalibase_scheduler", "")
 	exporter := db.openAs("postgres", "SUPERUSER")
+	// CNPG's own exporter scrapes as this role (CNPG 1.30 monitoring docs).
+	cnpgExporter := db.openAs("cnpg_metrics_exporter", "")
+	cnpgExporter.SetMaxIdleConns(0)
 	poll := func() {
+		exec(t, cnpgExporter, "SELECT count(*) FROM pg_stat_activity")
 		exec(t, scheduler, "SELECT count(*) FROM jobs")
 		// The sampler opens a new connection every time.
 		exporter.SetMaxIdleConns(0)
