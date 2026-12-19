@@ -3,7 +3,9 @@ package warmpool
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -179,5 +181,31 @@ func TestNewLoopNeedsItsParts(t *testing.T) {
 		if _, err := NewLoop(cfg); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
+	}
+}
+
+// The pool cools a warm database only when the server's requests leave no room for it: the pass says which
+// server, and what it had, so an operator can tell a full server from a wrong plan (a warm wake that went cold).
+func TestLoopSaysWhyAServerCoolsADatabase(t *testing.T) {
+	small := candidate(1, true, at(1))
+	small.Sleeper.CPUMilli = 300
+	n := node(990, 8*gib, 20, 128*mib)
+	w := newLoopWorld(t, fixedLeader{leading: true}, oneNode(n), small, candidate(2, false, at(50)))
+	report := w.loop.Pass(context.Background())
+	if len(report.Cooling) != 1 {
+		t.Fatalf("notes %v", report.Cooling)
+	}
+	for _, want := range []string{n.Name, "cooled 1 of 1 warm", fmt.Sprintf("cpu %dm requested of %dm allocatable", n.RequestedCPUMilli, n.AllocatableCPUMilli), "wake slots"} {
+		if !strings.Contains(report.Cooling[0], want) {
+			t.Errorf("%q is not in %q", want, report.Cooling[0])
+		}
+	}
+}
+
+// Nothing cooled, nothing to say.
+func TestLoopSaysNothingWhenNothingCools(t *testing.T) {
+	w := newLoopWorld(t, fixedLeader{leading: true}, oneNode(node(8000, 8*gib, 20, 128*mib)), candidate(1, true, at(1)))
+	if report := w.loop.Pass(context.Background()); len(report.Cooling) != 0 {
+		t.Fatalf("notes %v", report.Cooling)
 	}
 }

@@ -89,7 +89,9 @@ type PassReport struct {
 	Warmed   int
 	Cooled   int
 	Deferred int
-	Failed   []error
+	// Cooling says, for each server that cooled databases, what it had to give them room.
+	Cooling []string
+	Failed  []error
 }
 
 // NewLoop returns the loop.
@@ -131,9 +133,21 @@ func (l *Loop) logPass(report PassReport) {
 	for _, err := range report.Failed {
 		log.Printf("ERROR: serverless warm pool: %v", err)
 	}
+	for _, note := range report.Cooling {
+		log.Printf("serverless warm pool: %s", note)
+	}
 	if report.Warmed+report.Cooled > 0 {
 		log.Printf("serverless warm pool: %d warmed, %d cooled, %d waiting to retry", report.Warmed, report.Cooled, report.Deferred)
 	}
+}
+
+// coolingNote is the server's room when the plan cooled databases: a warm database goes cold only when the
+// requests on the server leave no room for it beside the wake slots, and a cold wake costs seconds more.
+func (l *Loop) coolingNote(node k8s.NodeCapacity, plan NodePlan) string {
+	return fmt.Sprintf("%s cooled %d of %d warm databases: cpu %dm requested of %dm allocatable, memory %d of %d MiB, pods %d of %d, %d%% headroom, %d wake slots",
+		node.Name, len(plan.Cool), len(plan.Cool)+len(plan.Keep), node.RequestedCPUMilli, node.AllocatableCPUMilli,
+		node.RequestedMemBytes>>20, node.AllocatableMemBytes>>20, node.Pods, node.AllocatablePods,
+		l.cfg.Policy.HeadroomPercent, l.cfg.Policy.WakeSlots)
 }
 
 // Pass plans every node and carries the plans out.
@@ -172,6 +186,9 @@ func (l *Loop) Pass(ctx context.Context) PassReport {
 			continue
 		}
 		warm, keep, cool = warm+len(plan.Warm), keep+len(plan.Keep), cool+len(plan.Cool)
+		if len(plan.Cool) > 0 {
+			report.Cooling = append(report.Cooling, l.coolingNote(node, plan))
+		}
 		l.carryOut(ctx, plan, byDisk, &report)
 	}
 	l.cfg.Metrics.SetWarmPoolPlan(warm, keep, cool, report.Deferred)
