@@ -56,10 +56,11 @@ func (c AppConfig) AdminOrigin() string {
 	if c.AdminHost == "" {
 		return ""
 	}
+	scheme := "https"
 	if c.CookiesInsecure() {
-		return "http://" + c.AdminHost
+		scheme = "http" // a plain-http install: its pages send an http Origin
 	}
-	return "https://" + c.AdminHost
+	return scheme + "://" + c.AdminHost
 }
 
 // AdminAccessEnabled is whether the admin host demands a Cloudflare Access assertion.
