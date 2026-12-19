@@ -182,6 +182,38 @@ func TestPostgreSQLDeprovision(t *testing.T) {
 	}
 }
 
+// A namespace removed outside a teardown takes the tenant RoleBinding with it,
+// so every call into it answers forbidden rather than not found.
+func TestPostgreSQLDeprovisionAfterTheNamespaceIsGone(t *testing.T) {
+	forbidden := errors.New("clusters.postgresql.cnpg.io is forbidden")
+	for _, tc := range []struct {
+		name      string
+		present   bool
+		lookupErr error
+		done      bool
+	}{
+		{name: "namespace gone", done: true},
+		{name: "namespace still there", present: true},
+		{name: "namespace unreadable", lookupErr: errors.New("apiserver unavailable")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mock := k8s.NewMockClient()
+			mock.Namespaces[testDelDBNS] = tc.present
+			mock.NamespaceExistsError = tc.lookupErr
+			mock.DeleteCRDError = forbidden
+
+			err := NewPostgreSQLProvisioner(mock, "").Deprovision(context.Background(), testDelDBNS, "del-db")
+
+			if tc.done && err != nil {
+				t.Fatalf("Deprovision: %v, want success", err)
+			}
+			if !tc.done && !errors.Is(err, forbidden) {
+				t.Fatalf("Deprovision: %v, want the refusal kept", err)
+			}
+		})
+	}
+}
+
 func TestPostgreSQLGetStatus(t *testing.T) {
 	mock := k8s.NewMockClient()
 	mock.PodReady["ns/test-postgres-1"] = true

@@ -461,36 +461,6 @@ func (s *DBEndpointService) mongoPort(ctx context.Context, inst *domain.Database
 	return mongo.Port, nil
 }
 
-// Release is the teardown step: the Service goes, the port goes into
-// quarantine and the row goes. Idempotent, because a teardown that failed
-// part way is retried from the top.
-func (s *DBEndpointService) Release(ctx context.Context, inst *domain.DatabaseInstance) error {
-	if s != nil && inst != nil {
-		if err := s.forgetSourceAllowList(ctx, inst.ProjectID); err != nil {
-			return err
-		}
-		if err := s.forgetBans(ctx, inst.ProjectID); err != nil {
-			return err
-		}
-	}
-	if s.inert(inst) {
-		return nil
-	}
-	if err := s.deleteObserved(ctx, inst); err != nil {
-		return err
-	}
-	if err := s.releasePorts(ctx, inst); err != nil {
-		return err
-	}
-	if err := s.clearIsolationRecord(ctx, inst.ProjectID); err != nil {
-		return err
-	}
-	if err := s.retireIPv6(ctx, inst); err != nil {
-		return err
-	}
-	return s.endpoints.DeleteDatabaseEndpoint(ctx, inst.ProjectID)
-}
-
 // disable takes the endpoint down and frees its port.
 func (s *DBEndpointService) disable(ctx context.Context, inst *domain.DatabaseInstance) (DBEndpointView, error) {
 	if err := s.deleteObserved(ctx, inst); err != nil {
