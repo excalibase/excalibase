@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"strings"
 	"testing"
@@ -265,6 +266,57 @@ func TestMySQLStoreChangeIsRefusedWhenTheNewPrefixIsUsed(t *testing.T) {
 	}
 	if bucket, _ := lab.mysqlSecretStore("my"); bucket != mysqlOldBucket {
 		t.Errorf("Secret moved to %q despite the refusal", bucket)
+	}
+}
+
+// Binlogs the platform itself shipped to the new store before the move, for a
+// run that stayed in the old one, are not another owner's backups.
+func TestMySQLStoreChangeMovesDespiteBinlogsAlreadyShippedToTheNewStore(t *testing.T) {
+	lab := newMySQLMoveLab(t)
+	lab.mysqlArchivingProject(t, "my", "ACTIVE")
+	shipped := k8s.MOCOBackupPrefix("org-my", domain.NewInfraNames("my")) + "excalibase-binlogs/20261219-200452/"
+	objects := newFakeObjectDeleter(shipped+"binlog.000001.gz", shipped+"shipped.json")
+	lab.moveMySQLStore(t, objects)
+
+	report := lab.renewer.RenewDue(context.Background())
+
+	if len(report.Failed) != 0 || report.Renewed != 1 {
+		t.Fatalf("report %+v, want the project moved", report)
+	}
+	if bucket, _ := lab.mysqlSecretStore("my"); bucket != mysqlNewBucket {
+		t.Errorf("Secret names %q, want the new store", bucket)
+	}
+	if len(objects.deleteCalls) != 0 {
+		t.Errorf("objects deleted: %v", objects.deleteCalls)
+	}
+}
+
+// Shipped binlogs hide nothing: anything else under the prefix still refuses
+// the move, wherever it sorts and however many pages precede it.
+func TestMySQLStoreChangeIsRefusedWhenMoreThanShippedBinlogsAreThere(t *testing.T) {
+	prefix := k8s.MOCOBackupPrefix("org-my", domain.NewInfraNames("my"))
+	var shipped []string
+	for i := 0; i < maxDeleteBatch+5; i++ {
+		shipped = append(shipped, fmt.Sprintf("%sexcalibase-binlogs/20261219-200452/binlog.%06d.gz", prefix, i))
+	}
+	for name, keys := range map[string][]string{
+		"a run before them": append([]string{prefix + "20260101-000000/dump.tar"}, shipped...),
+		"an object after":   append(append([]string{}, shipped...), prefix+"zz/dump.tar"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			lab := newMySQLMoveLab(t)
+			lab.mysqlArchivingProject(t, "my", "ACTIVE")
+			lab.moveMySQLStore(t, newFakeObjectDeleter(keys...))
+
+			report := lab.renewer.RenewDue(context.Background())
+
+			if len(report.Failed) != 1 || !errors.Is(report.Failed[0], ErrBackupPrefixInUse) {
+				t.Fatalf("report %+v, want a refusal because the prefix is used", report)
+			}
+			if bucket, _ := lab.mysqlSecretStore("my"); bucket != mysqlOldBucket {
+				t.Errorf("Secret moved to %q despite the refusal", bucket)
+			}
+		})
 	}
 }
 

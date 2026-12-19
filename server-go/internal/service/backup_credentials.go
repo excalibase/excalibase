@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strings"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -81,6 +82,15 @@ func (i *BackupCredentialIssuer) ForNewPrefix(ctx context.Context, store *domain
 	return i.mint(ctx, store, projectID, prefix, objectcreds.ReadWrite, i.cfg.TTL)
 }
 
+// ForMovedPrefix is ForNewPrefix for a running project changing stores: what
+// the platform itself already wrote under prefix+ownDir does not count.
+func (i *BackupCredentialIssuer) ForMovedPrefix(ctx context.Context, store *domain.S3Credentials, projectID, prefix, ownDir string) (*domain.S3Credentials, error) {
+	if err := i.ensurePrefixHoldsOnly(ctx, store, projectID, prefix, prefix+ownDir); err != nil {
+		return nil, err
+	}
+	return i.mint(ctx, store, projectID, prefix, objectcreds.ReadWrite, i.cfg.TTL)
+}
+
 // Renew mints fresh read-write credentials for a running project's prefix.
 func (i *BackupCredentialIssuer) Renew(ctx context.Context, store *domain.S3Credentials, projectID string) (*domain.S3Credentials, error) {
 	return i.RenewPrefix(ctx, store, projectID, k8s.BarmanObjectPrefix(projectID))
@@ -127,6 +137,12 @@ func (i *BackupCredentialIssuer) mint(ctx context.Context, store *domain.S3Crede
 // ensurePrefixUnused stands in for barman-cloud-check-wal-archive, which the
 // clusters skip because a prefix-scoped credential cannot run it.
 func (i *BackupCredentialIssuer) ensurePrefixUnused(ctx context.Context, store *domain.S3Credentials, projectID, prefix string) error {
+	return i.ensurePrefixHoldsOnly(ctx, store, projectID, prefix, "")
+}
+
+// ensurePrefixHoldsOnly refuses a prefix holding any object outside allowed;
+// an empty allowed refuses every object.
+func (i *BackupCredentialIssuer) ensurePrefixHoldsOnly(ctx context.Context, store *domain.S3Credentials, projectID, prefix, allowed string) error {
 	if store == nil {
 		return ErrBackupStorageNotConfigured
 	}
@@ -134,14 +150,25 @@ func (i *BackupCredentialIssuer) ensurePrefixUnused(ctx context.Context, store *
 	if err != nil {
 		return unavailable(projectID, "open the backup store", err)
 	}
-	keys, _, err := objects.ListKeys(ctx, store.Bucket, prefix, "", 1)
-	if err != nil {
-		return unavailable(projectID, "check the backup prefix", err)
+	pageSize := int32(1)
+	if allowed != "" {
+		pageSize = maxDeleteBatch
 	}
-	if len(keys) > 0 {
-		return fmt.Errorf("%w: %s", ErrBackupPrefixInUse, prefix)
+	for token := ""; ; {
+		keys, next, err := objects.ListKeys(ctx, store.Bucket, prefix, token, pageSize)
+		if err != nil {
+			return unavailable(projectID, "check the backup prefix", err)
+		}
+		for _, key := range keys {
+			if allowed == "" || !strings.HasPrefix(key, allowed) {
+				return fmt.Errorf(namedFormat, ErrBackupPrefixInUse, prefix)
+			}
+		}
+		if next == "" {
+			return nil
+		}
+		token = next
 	}
-	return nil
 }
 
 // unavailable logs why credentials could not be issued and returns only that
