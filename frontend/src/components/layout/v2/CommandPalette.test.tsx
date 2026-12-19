@@ -5,7 +5,7 @@ const BASE = { appHosting: true, sites: true, postgres: true, platformStaff: tru
 const labels = (pages: { label: string }[]) => pages.map((p) => p.label);
 
 describe('project pages in the palette follow the navigation', () => {
-  test('no Secrets (the vault) for anyone but platform staff', () => {
+  test('no Secrets (the vault) for anyone but platform staff and project admins', () => {
     expect(labels(projectPages('p1', { ...BASE, platformStaff: false }, false, {}))).not.toContain('Secrets');
     expect(labels(projectPages('p1', BASE, false, {}))).toContain('Secrets');
   });

@@ -83,9 +83,10 @@ describe('vault nav entry (EXC-761)', () => {
   const keys = (platformStaff: boolean) =>
     visibleProjectNav({ appHosting: true, platformStaff }).map((section) => section.key);
 
-  test('is offered to platform staff only', () => {
+  test('is offered to platform staff and to project admins, not to anyone else', () => {
     expect(keys(true)).toContain('vault');
     expect(keys(false)).not.toContain('vault');
+    expect(visibleProjectNav({ appHosting: true, projectAdmin: true }).map((section) => section.key)).toContain('vault');
   });
 });
 
