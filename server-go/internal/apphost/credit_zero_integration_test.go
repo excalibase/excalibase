@@ -35,6 +35,10 @@ func newCreditFixture(t *testing.T, name string, balance int64) budgetFixture {
 	if _, err := sharedDB.Exec(`INSERT INTO credit_accounts (org_id, balance_micros) VALUES ($1, $2)`, org, balance); err != nil {
 		t.Fatal(err)
 	}
+	// the owner accepted the credit terms, so an empty account is a credit that was used up.
+	if _, err := sharedDB.Exec(`INSERT INTO credit_terms_acceptances (user_id, terms_version, accepted_at) VALUES ($1, 'v1', now())`, "usr-"+name); err != nil {
+		t.Fatal(err)
+	}
 	return f
 }
 
