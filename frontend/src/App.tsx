@@ -8,6 +8,7 @@ import { DatabaseRunning } from './components/DatabaseRunning';
 import { FeatureGate } from './components/FeatureGate';
 import { AdminRouteGuard } from './components/admin/AdminRouteGuard';
 import { ProjectNotFoundPage } from './pages/ProjectNotFoundPage';
+import { NotFoundPage } from './pages/NotFoundPage';
 import { AddDatabaseRoute, NewProjectRoute, NewContainerRoute, NewSiteRoute } from './pages/V2CreateRoutes';
 import { SqlEditorRoute, TablesPanelRoute, TablePermissionsRoute, MetricsRoute, BackupsRoute, SchemaRoute } from './pages/V2PanelRoutes';
 import { AuthUsersRoute, StorageRoute } from './pages/V2AuthStorageRoutes';
@@ -91,6 +92,8 @@ export default function App() {
             <Route path="/account/delete/cancel" element={<CancelDeletionPage />} />
             <Route path="/account/delete/confirm" element={<ConfirmDeletionPage />} />
             <Route path="/account/delete/scheduled" element={<DeletionScheduledPage />} />
+            {/* A URL no page serves, signed in or out: say so, not a blank page. */}
+            <Route path="*" element={<NotFoundPage />} />
           </Route>
 
           {/* Platform pages */}
