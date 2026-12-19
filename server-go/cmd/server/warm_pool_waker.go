@@ -24,6 +24,8 @@ const (
 	// it asks for its routes every second.
 	wakerListenWait = 15 * time.Second
 	wakerListenPoll = 250 * time.Millisecond
+	// engineWakeWait is how long the engine's ask for a wake waits before it is told to come back; the wake carries on.
+	engineWakeWait = 5 * time.Second
 	// wakerTokenKeep is how long an accepted waker token is not reviewed again.
 	wakerTokenKeep = 30 * time.Second
 	// wakerServiceAccount is the chart's account for the waker DaemonSet.
@@ -46,6 +48,8 @@ type serverlessWaker struct {
 	loop    *warmpool.SleepLoop
 	handler *handler.WakerHandler
 	wake    *warmpool.WakeService
+	// projectWake is the wake the engine asks for, by project, when it cannot connect.
+	projectWake *handler.ProjectWakeHandler
 }
 
 // serverlessIfReachable builds the idle sleep and the waker's handler only when
@@ -86,7 +90,11 @@ func buildServerless(cfg config.AppConfig, store warmPoolStore, kube k8s.KubeCli
 	if err != nil {
 		return nil, err
 	}
-	return &serverlessWaker{loop: loop, handler: wakerHandler, wake: wake}, nil
+	projectWake, err := handler.NewProjectWakeHandler(wake, engineWakeWait)
+	if err != nil {
+		return nil, err
+	}
+	return &serverlessWaker{loop: loop, handler: wakerHandler, wake: wake, projectWake: projectWake}, nil
 }
 
 // serverlessProjects names the databases of ACTIVE Kubernetes Postgres projects,

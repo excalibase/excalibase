@@ -193,11 +193,11 @@ func buildPoolLoop(cfg config.AppConfig, store warmPoolStore, kube k8s.KubeClien
 }
 
 // wireWarmPool builds the warm pool when it is wanted, starts its planner and
-// the idle sleep on the leading replica, and returns the waker's handler; a
+// the idle sleep on the leading replica, and returns the waker's handler and the engine's wake; a
 // missing part stops the boot. Off, it builds nothing and returns nil.
-func wireWarmPool(cfg config.AppConfig, sqlStore storage.PlatformStore, kube k8s.KubeClient, factory *provisioner.Factory, provSvc *service.ProvisioningService) *handler.WakerHandler {
+func wireWarmPool(cfg config.AppConfig, sqlStore storage.PlatformStore, kube k8s.KubeClient, factory *provisioner.Factory, provSvc *service.ProvisioningService) (*handler.WakerHandler, *handler.ProjectWakeHandler) {
 	if !warmPoolWanted(cfg) {
-		return nil
+		return nil, nil
 	}
 	store, _ := sqlStore.(warmPoolStore)
 	leader := service.NewLeadership(leaderLock(sqlStore, warmPoolLockID))
@@ -219,12 +219,12 @@ func wireWarmPool(cfg config.AppConfig, sqlStore storage.PlatformStore, kube k8s
 	parts.loop.Start(context.Background(), warmPoolInterval)
 	if waker == nil {
 		log.Print("serverless warm pool: on; the planner runs on the leading replica, the idle sleep is off")
-		return nil
+		return nil, nil
 	}
 	parts.hibernation.OnWoken(waker.wake.RecordWake)
 	waker.loop.Start(context.Background(), sleepPassInterval)
 	log.Printf("serverless warm pool: on; the planner and the idle sleep (%d minutes) run on the leading replica", cfg.ServerlessIdleMinutes)
-	return waker.handler
+	return waker.handler, waker.projectWake
 }
 
 // offerServerless lets users choose serverless (EXC-996) once the pool, its sleep

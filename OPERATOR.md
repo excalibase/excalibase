@@ -165,6 +165,7 @@ A capability token carries an explicit permission list. Each entry is `<resource
 | `vault:read:pki/signing/*` | `GET /api/vault/secrets/pki/signing/<leaf>` — the `*` stands for exactly one path segment and never crosses a `/` |
 | `projects:info:read` | `GET /api/projects/{projectId}/info` |
 | `policies:read` | `GET /api/provision/{projectId}/permissions/` — the whole permission document, nothing below it |
+| `projects:wake` | `POST /api/provision/{projectId}/wake` — wakes the project's sleeping serverless database for the engine; answers `awake`, `not_asleep` or `waking` (202 with `Retry-After`); mounted only where databases can sleep |
 | `email:send` | `POST /internal/email/send` — the transactional mail relay; the only write any capability may make |
 
 The list is **default-deny and absolute**: a token with a non-empty permission list may call only the endpoints its list names, and everything else — every write, every other route — answers `403`, regardless of the owning principal's platform role. `GET /api/auth/me` is always reachable so a service can validate its own credential. Tokens with an empty permission list (every human PAT and session) are untouched by this layer.
@@ -174,7 +175,7 @@ The two principals the platform ships with:
 | Principal | Permissions | Consumer |
 | --- | --- | --- |
 | `svc-auth` | `vault:read:pki/signing/*`, `projects:info:read`, `email:send` | auth service — the signing-key ring (reloaded every minute, see docs/signing-key-rotation.md), per-project info hourly, verification and reset mail |
-| `svc-graphql` | `projects:info:read`, `policies:read` | engine — project credentials + CORS, the permission document |
+| `svc-graphql` | `projects:info:read`, `policies:read`, `projects:wake` | engine — project credentials + CORS, the permission document, waking a sleeping serverless database |
 
 ```bash
 # Create (idempotent by name — safe to re-run on every upgrade)

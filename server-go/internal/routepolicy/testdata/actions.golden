@@ -428,6 +428,7 @@ POST	/api/provision/{projectId}/tier	database:Resize	admin
 POST	/api/provision/{projectId}/tracked-functions/	database:TrackFunction	developer
 DELETE	/api/provision/{projectId}/tracked-functions/{function}	database:TrackFunction	developer
 POST	/api/provision/{projectId}/upgrade	database:Resize	admin
+POST	/api/provision/{projectId}/wake	database:Wake	developer
 GET	/api/schema/{projectId}/advisors/performance	schema:GetAdvisors	viewer
 GET	/api/schema/{projectId}/advisors/security	schema:GetAdvisors	viewer
 POST	/api/schema/{projectId}/api-impact	schema:CheckChange	developer

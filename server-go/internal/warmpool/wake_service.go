@@ -26,6 +26,7 @@ const postgresPort = 5432
 // WakeRoutes is the route table the wake service reads and moves.
 type WakeRoutes interface {
 	WakerRouteAt(ctx context.Context, node string, port int) (storage.WakerRoute, error)
+	WakerRouteOf(ctx context.Context, projectID string) (storage.WakerRoute, error)
 	MarkWakerRouteAwake(ctx context.Context, projectID, address string) error
 }
 
@@ -75,6 +76,22 @@ func (s *WakeService) Wake(ctx context.Context, node string, port int) (string, 
 	if err != nil {
 		return "", err
 	}
+	return s.wakeRoute(ctx, route)
+}
+
+// WakeProject wakes the project's database when it sleeps and returns where it
+// answers: storage.ErrNoWakerRoute when nothing sleeps for the project,
+// ErrWakeWait when it cannot wake yet. It is the wake a client on the public
+// port gets from the waker, for the engine that reaches the database without it.
+func (s *WakeService) WakeProject(ctx context.Context, projectID string) (string, error) {
+	route, err := s.routes.WakerRouteOf(ctx, projectID)
+	if err != nil {
+		return "", err
+	}
+	return s.wakeRoute(ctx, route)
+}
+
+func (s *WakeService) wakeRoute(ctx context.Context, route storage.WakerRoute) (string, error) {
 	switch route.State {
 	case storage.WakerRouteAwake:
 		return route.DatabaseAddress, nil

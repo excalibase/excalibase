@@ -47,6 +47,7 @@ const (
 	capActionRead         = "read"
 	capActionInfo         = "info"
 	capActionSend         = "send"
+	capActionWake         = "wake"
 	capActionWrite        = "write"
 
 	errBodyCapability = `{"error":"token is not permitted to call this endpoint"}`
@@ -76,6 +77,9 @@ var (
 	// permissionDocumentRoute is the engine's one read of a project's API
 	// permissions (EXC-370); nothing below it is readable with a capability.
 	permissionDocumentRoute = regexp.MustCompile(`^/api/provision/[^/]+/permissions$`)
+	// projectWakeRoute is POST /api/provision/{projectId}/wake — the engine asking for a sleeping serverless
+	// database to be woken when it cannot connect to it.
+	projectWakeRoute = regexp.MustCompile(`^/api/provision/[^/]+/wake$`)
 	// triageContextRoute and triageReportRoute are the abuse triage agent's per-review calls (EXC-756).
 	// s3GatewayRoute is one of the S3 gateway's calls (EXC-630).
 	// Every call the gateway makes is listed in wire.Names, so a call added there cannot be left without its capability.
@@ -128,7 +132,7 @@ func RequiredCapability(method, rawPath string) (auth.Capability, bool) {
 	return auth.Capability{}, false
 }
 
-// writeCapability names the few writes a capability token may make: relaying a transactional email, the S3
+// writeCapability names the few writes a capability token may make: relaying a transactional email, waking a sleeping serverless database, the S3
 // gateway's and the SSH bastion's calls, and the vault lifecycle calls the bootstrap Job makes (EXC-485). They are checked before the
 // read-only guard every other route is held to.
 func writeCapability(method, cleaned string) (auth.Capability, bool) {
@@ -138,6 +142,8 @@ func writeCapability(method, cleaned string) (auth.Capability, bool) {
 	switch {
 	case cleaned == emailRelayRoute:
 		return EmailRelayCapability(), true
+	case projectWakeRoute.MatchString(cleaned):
+		return ProjectWakeCapability(), true
 	case s3GatewayRoute.MatchString(cleaned):
 		return S3GatewayCapability(), true
 	case cleaned == sshAuthorizeRoute:
@@ -184,6 +190,12 @@ func RequiresServiceTokenManager(method, rawPath string) bool {
 // EmailRelayCapability is the capability POST /internal/email/send demands.
 func EmailRelayCapability() auth.Capability {
 	return auth.Capability{Resource: capResourceEmail, Action: capActionSend}
+}
+
+// ProjectWakeCapability is what the engine's token holds to wake a sleeping serverless database. It wakes a
+// database and reads nothing from it.
+func ProjectWakeCapability() auth.Capability {
+	return auth.Capability{Resource: capResourceProjects, Action: capActionWake}
 }
 
 // S3GatewayCapability is what the S3 gateway's token holds: its calls to the

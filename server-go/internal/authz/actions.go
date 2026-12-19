@@ -88,6 +88,7 @@ const (
 	DatabaseSetRealtime           Action = "database:SetRealtime"
 	DatabaseSetSSHTunnel          Action = "database:SetSSHTunnel"
 	DatabaseTrackFunction         Action = "database:TrackFunction"
+	DatabaseWake                  Action = "database:Wake"
 	DatabaseUpdateCors            Action = "database:UpdateCors"
 	DatabaseUpdateEndpoint        Action = "database:UpdateEndpoint"
 )

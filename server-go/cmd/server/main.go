@@ -274,7 +274,7 @@ func runServer(cfg config.AppConfig) {
 	provSvc.AddCredentialObserver(deps.schemaHandler)
 	wireDocumentDBInstalled(cfg, provSvc, deps.backupHandler)
 	wireDocumentPermissions(provSvc, deps.permissionHandler, sqlStore.Permissions())
-	deps.wakerHandler = wireWarmPool(cfg, sqlStore, k8sClient, factory, provSvc)
+	deps.wakerHandler, deps.projectWakeHandler = wireWarmPool(cfg, sqlStore, k8sClient, factory, provSvc)
 	// How a customer reaches their database from outside the cluster
 	// (EXC-410). Nil when the platform offers no public endpoints, and
 	// every caller then carries no endpoint step at all.
@@ -649,11 +649,11 @@ type handlerDeps struct {
 	hostMonitoringHandler *handler.HostMonitoringHandler
 	// logDrainsHandler and logForwarderHandler serve log forwarding (EXC-658); nil without the platform DB tables.
 	logDrainsHandler *handler.LogDrainsHandler
-	// majorUpgradeHandler serves major version upgrades (EXC-668); nil
-	// without a platform store to record runs in.
+	// majorUpgradeHandler serves major version upgrades (EXC-668); nil without a platform store to record runs in.
 	majorUpgradeHandler *handler.MajorUpgradeHandler
 	logForwarderHandler *handler.LogForwarderHandler
-	wakerHandler        *handler.WakerHandler // the serverless waker's calls (EXC-995); nil while the warm pool is off
+	wakerHandler        *handler.WakerHandler       // the serverless waker's calls (EXC-995); nil while the warm pool is off
+	projectWakeHandler  *handler.ProjectWakeHandler // the engine's wake of a sleeping database; nil while the waker is off
 	// dbReadAddressHandler serves a database's read-only address (EXC-666).
 	dbReadAddressHandler *handler.DBReadAddressHandler
 	// registryToken is the internal registry's token service (EXC-540); nil without one.

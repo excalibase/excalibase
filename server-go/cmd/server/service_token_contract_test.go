@@ -1,12 +1,14 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/config"
@@ -60,6 +62,7 @@ var chartPermissions = map[string][]string{
 		"vault:read:projects/*/credentials/excalibase_app",
 		"projects:info:read",
 		"policies:read",
+		"projects:wake",
 	},
 	// svc-bootstrap: platform-aio.bootstrapPermissions with the plaintext
 	// unseal provider, the widest list the chart gives it.
@@ -104,6 +107,7 @@ var platformCalls = []serviceCall{
 	{svcGraphql, http.MethodGet, "/api/provision/proj-a/permissions/", "policies:read", "engine permission document (EXC-370)"},
 	{svcGraphql, http.MethodGet, "/api/projects/proj-a/info", "projects:info:read", "engine ProvisioningProjectCorsProvider"},
 	{svcGraphql, http.MethodGet, "/api/vault/secrets/projects/proj-a/credentials/excalibase_app", "vault:read:projects/proj-a/credentials/excalibase_app", "engine VaultCredentialService"},
+	{svcGraphql, http.MethodPost, "/api/provision/proj-a/wake", "projects:wake", "engine ProjectWakeService (a sleeping serverless database)"},
 
 	{svcAuth, http.MethodGet, "/api/vault/secrets/pki/signing/private", "vault:read:pki/signing/private", "auth cmd/server fetchSigningKey"},
 	{svcAuth, http.MethodGet, "/api/vault/secrets/projects/proj-a/credentials/auth_admin", "vault:read:projects/proj-a/credentials/auth_admin", "auth pool.Manager fetchCredentials"},
@@ -142,6 +146,9 @@ var forbiddenCalls = []serviceCall{
 	{svcGraphql, http.MethodDelete, "/api/provision/proj-a/function-permissions/public.search_orders/roles/user", "", "revoking a function"},
 	{svcGraphql, http.MethodPost, "/internal/email/send", "", "sending platform mail"},
 	{svcGraphql, http.MethodGet, "/api/provision/proj-a/credentials", "", "the project's own credentials"},
+	{svcGraphql, http.MethodGet, "/api/provision/proj-a/wake", "", "reading the wake route"},
+	{svcGraphql, http.MethodPut, "/api/provision/proj-a/serverless", "", "turning serverless on or off"},
+	{svcAuth, http.MethodPost, "/api/provision/proj-a/wake", "", "waking a database is the engine's, not the auth service's"},
 
 	{svcAuth, http.MethodGet, "/api/vault/secrets/projects/proj-a/credentials/excalibase_app", "", "the engine's role"},
 	{svcAuth, http.MethodGet, contractHooksSecretPath + "/extra", "", "anything below the hook secret"},
@@ -161,6 +168,24 @@ func contractRouter(t *testing.T) (http.Handler, callers) {
 // contractRouterWithProjectStatus is contractRouter with the contract
 // project in a chosen lifecycle state.
 func contractRouterWithProjectStatus(t *testing.T, status string) (http.Handler, callers) {
+	return contractRouterWith(t, status, chartPermissions)
+}
+
+// contractRouterWithTokens is contractRouter with the given principals minted with other permission lists:
+// the lists an install carried before the chart changed them.
+func contractRouterWithTokens(t *testing.T, minted map[string][]string) (http.Handler, callers) {
+	t.Helper()
+	lists := map[string][]string{}
+	for name, permissions := range chartPermissions {
+		lists[name] = permissions
+	}
+	for name, permissions := range minted {
+		lists[name] = permissions
+	}
+	return contractRouterWith(t, "ACTIVE", lists)
+}
+
+func contractRouterWith(t *testing.T, status string, lists map[string][]string) (http.Handler, callers) {
 	t.Helper()
 	localVault, err := newLocalVault(vault.NewMemoryStore(), true, filepath.Join(t.TempDir(), "unseal.key"), "")
 	if err != nil {
@@ -202,7 +227,7 @@ func contractRouterWithProjectStatus(t *testing.T, status string) (http.Handler,
 	for name, userID := range map[string]string{svcAuth: svcAuthUserID, svcGraphql: svcGraphqlUser} {
 		raw := testutil.FixtureToken(name)
 		platform.ByHash[auth.HashToken(raw)] = &domain.AccessToken{
-			Name: name, UserID: userID, TokenHash: auth.HashToken(raw), Permissions: chartPermissions[name],
+			Name: name, UserID: userID, TokenHash: auth.HashToken(raw), Permissions: lists[name],
 		}
 		who[name] = raw
 	}
@@ -211,6 +236,11 @@ func contractRouterWithProjectStatus(t *testing.T, status string) (http.Handler,
 	deps.vaultHandler = handler.NewVaultHandler(localVault)
 	deps.vaultHandler.SetInstanceStore(instances)
 	deps.internalEmail = handler.NewInternalEmailHandler(&countingSender{})
+	wake, err := handler.NewProjectWakeHandler(contractWaker{}, time.Second)
+	if err != nil {
+		t.Fatalf("NewProjectWakeHandler: %v", err)
+	}
+	deps.projectWakeHandler = wake
 	cfg := config.AppConfig{DeploymentMode: "selfhosted"}
 	return buildRouter(cfg, platform, instances, deps), who
 }
@@ -358,5 +388,35 @@ func TestAuthServiceReadsTheMFAKeyAsAFlatObject(t *testing.T) {
 	}
 	if len(body) != 1 || body["key"] != contractMFAKey {
 		t.Fatalf("the body is not {\"key\"} with the stored key")
+	}
+}
+
+// contractWaker wakes whatever it is asked for.
+type contractWaker struct{}
+
+func (contractWaker) WakeProject(context.Context, string) (string, error) {
+	return "10.0.0.1:5432", nil
+}
+
+// The engine wakes a sleeping serverless database with projects:wake, and the answer
+// names no address. A token minted before the chart granted the capability is
+// refused: the engine then keeps answering as it did, never wakes the database.
+func TestEngineTokenWakesASleepingDatabaseOnlyWithTheWakeCapability(t *testing.T) {
+	router, who := contractRouter(t)
+	call := serviceCall{caller: svcGraphql, method: http.MethodPost, path: "/api/provision/" + contractProject + "/wake"}
+	w := contractRequest(router, call, who[svcGraphql])
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"awake"`) || strings.Contains(w.Body.String(), "10.0.0.1") {
+		t.Fatalf("got %d: %s", w.Code, w.Body.String())
+	}
+	// Control: the same call with the list the chart minted before this capability.
+	var withoutWake []string
+	for _, permission := range chartPermissions[svcGraphql] {
+		if permission != "projects:wake" {
+			withoutWake = append(withoutWake, permission)
+		}
+	}
+	router, who = contractRouterWithTokens(t, map[string][]string{svcGraphql: withoutWake})
+	if refused := contractRequest(router, call, who[svcGraphql]); refused.Code != http.StatusForbidden {
+		t.Fatalf("a token without projects:wake got %d: %s", refused.Code, refused.Body.String())
 	}
 }
