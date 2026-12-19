@@ -136,7 +136,11 @@ func (g *Gate) Admit(ctx context.Context, tx Querier, orgID string, delta Delta)
 		return err
 	}
 	if atZero {
-		return g.report(ctx, orgID, decideAtZero(used, change, g.FrozenCeiling(tier, used, ceiling)))
+		refusal := decideAtZero(used, change, g.FrozenCeiling(tier, used, ceiling))
+		if err := markNeedsTerms(ctx, tx, orgID, refusal); err != nil {
+			return err
+		}
+		return g.report(ctx, orgID, refusal)
 	}
 	return g.report(ctx, orgID, Decide(used, change, ceiling))
 }
@@ -197,6 +201,24 @@ func decideAtZero(used, change, ceiling Size) error {
 		refusal.CreditExhausted = true
 	}
 	return err
+}
+
+// markNeedsTerms turns a credit-used-up refusal into a "accept the credit terms" one when the org's owner
+// never accepted any terms: such an org can hold an empty account (a campaign or admin entry waiting
+// on the owner) without ever having been given credit to use up.
+func markNeedsTerms(ctx context.Context, tx Querier, orgID string, err error) error {
+	var refusal *Refusal
+	if !errors.As(err, &refusal) {
+		return nil
+	}
+	var accepted bool
+	if qerr := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM orgs o JOIN credit_terms_acceptances t ON t.user_id = o.owner_id WHERE o.id = $1)`, orgID).Scan(&accepted); qerr != nil {
+		return fmt.Errorf("read whether the owner accepted the credit terms: %w", qerr)
+	}
+	if !accepted {
+		refusal.CreditExhausted, refusal.NeedsTerms = false, true
+	}
+	return nil
 }
 
 func growsAnything(s Size) bool {

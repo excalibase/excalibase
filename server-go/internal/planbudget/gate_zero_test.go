@@ -2,6 +2,7 @@ package planbudget
 
 import (
 	"context"
+	"database/sql/driver"
 	"errors"
 	"strings"
 	"testing"
@@ -27,7 +28,17 @@ func zeroGate(atZero bool) *Gate {
 // an org holding one running database of 500m, 512 MiB, 1 GiB.
 func holdingOneDatabase(t *testing.T) (Querier, *script) {
 	t.Helper()
-	return openScript(t, okLock, tierIs("FREE"), databases(runningDatabase("p1")), apps())
+	return openScript(t, okLock, tierIs("FREE"), ownerHasAcceptedTerms(true), databases(runningDatabase("p1")), apps())
+}
+
+// an org whose owner never accepted the credit terms, holding one running database.
+func holdingOneDatabaseWithoutTerms(t *testing.T) (Querier, *script) {
+	t.Helper()
+	return openScript(t, okLock, tierIs("FREE"), ownerHasAcceptedTerms(false), databases(runningDatabase("p1")), apps())
+}
+
+func ownerHasAcceptedTerms(accepted bool) answer {
+	return answer{match: "credit_terms_acceptances", cols: []string{"accepted"}, rows: [][]driver.Value{{accepted}}}
 }
 
 func refusalOf(t *testing.T, err error) *Refusal {
@@ -161,5 +172,21 @@ func TestTheReportOfAnOrgAtZeroShowsTheFreeAllowanceAsItsCeiling(t *testing.T) {
 	with, err := zeroGate(false).Report(context.Background(), db, "org-1")
 	if err != nil || with.Budget.CPUMilli != 2000 {
 		t.Fatalf("with credit the plan's budget shows: %+v %v", with, err)
+	}
+}
+
+func TestAtZeroWithoutAcceptedTermsTheRefusalSaysToAcceptTheTermsFirst(t *testing.T) {
+	db, _ := holdingOneDatabaseWithoutTerms(t)
+	err := zeroGate(true).Admit(context.Background(), db, "org-1", grows(Size{MemoryBytes: 1 << 30}))
+	refusal := refusalOf(t, err)
+	if !refusal.NeedsTerms || refusal.CreditExhausted {
+		t.Fatalf("an owner who never accepted the terms is not told the credit is used up: %+v", refusal)
+	}
+	message := strings.ToLower(refusal.Error())
+	if !strings.Contains(message, "accept the credit terms") || strings.Contains(message, "used up") {
+		t.Fatalf("the message asks for the terms and does not claim the credit is used up: %s", refusal.Error())
+	}
+	if refusal.Budget.CPUMilli != 1000 {
+		t.Fatalf("the ceiling is still the free allowance: %+v", refusal)
 	}
 }
