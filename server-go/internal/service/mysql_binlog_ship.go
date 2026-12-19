@@ -100,6 +100,10 @@ func (a *MySQLBackupAdapter) ShipBinlogs(ctx context.Context, inst *domain.Datab
 	if err != nil {
 		return err
 	}
+	held, err := storeHoldsRun(ctx, objects, store.Bucket, inst, source.Run)
+	if err != nil || !held {
+		return err
+	}
 	dir := mysqlShippedPrefix(inst, source.Run)
 	shipped, mark, err := a.shippedSoFar(ctx, objects, store.Bucket, dir)
 	if err != nil {
@@ -150,6 +154,18 @@ func mysqlBackupSourceOf(cluster *unstructured.Unstructured) (mysqlBackupSource,
 
 func mysqlShippedPrefix(inst *domain.DatabaseInstance, run string) string {
 	return k8s.MOCOBackupPrefix(inst.Namespace, inst.Infra) + mysqlShippedDir + "/" + run + "/"
+}
+
+// storeHoldsRun is whether the run's dump is in this store. After a store
+// switch the cluster still names its last run, which stayed in the old one;
+// binlogs shipped for it could never be restored.
+func storeHoldsRun(ctx context.Context, objects ObjectDeleter, bucket string, inst *domain.DatabaseInstance, run string) (bool, error) {
+	dump := k8s.MOCOBackupPrefix(inst.Namespace, inst.Infra) + run + "/" + k8s.MOCODumpFile
+	keys, _, err := objects.ListKeys(ctx, bucket, dump, "", 1)
+	if err != nil {
+		return false, fmt.Errorf("look for backup %s: %w", run, err)
+	}
+	return len(keys) > 0, nil
 }
 
 func (a *MySQLBackupAdapter) openReadWriter(ctx context.Context) (*domain.S3Credentials, mysqlObjectStore, error) {

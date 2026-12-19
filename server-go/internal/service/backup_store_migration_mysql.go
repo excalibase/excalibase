@@ -25,7 +25,7 @@ const (
 // CloudNativePG project. MOCO keeps the bucket in the project's BackupPolicy
 // (and the CronJob it renders from it), so that is what is repointed. It never
 // reads, copies or deletes anything in the old store. Order, so a failure is
-// retried by the next pass: prove the new prefix unused and mint for it,
+// retried by the next pass: prove the new prefix holds no backups and mint for it,
 // repoint the BackupPolicy, then write the Secret, which marks the move done.
 // The first full backup is then requested on the new store.
 func (r *BackupCredentialRenewer) moveMySQLToStore(ctx context.Context, inst *domain.DatabaseInstance, held projectCredentials, current map[string][]byte, store *domain.S3Credentials) error {
@@ -34,7 +34,7 @@ func (r *BackupCredentialRenewer) moveMySQLToStore(ctx context.Context, inst *do
 	if err != nil {
 		return fmt.Errorf("read the backup policy: %w", err)
 	}
-	creds, err := r.cfg.Issuer.ForNewPrefix(ctx, store, inst.ProjectID, held.prefix)
+	creds, err := r.cfg.Issuer.ForMovedPrefix(ctx, store, inst.ProjectID, held.prefix, mysqlShippedDir+"/")
 	if err != nil {
 		return err
 	}

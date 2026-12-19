@@ -265,6 +265,20 @@ func TestMySQLShipSkipsAClusterWithoutABackupOrOffline(t *testing.T) {
 	}
 }
 
+// After a store switch the cluster's status still names the last run, which is
+// in the old store. Nothing may be written for it in the new one: a restore
+// could not use it, and it would make the project's new prefix look used.
+func TestMySQLShipWritesNothingForARunThisStoreDoesNotHold(t *testing.T) {
+	lab := newMySQLShipLab(t)
+	lab.store.keys = nil
+
+	lab.ship(t)
+
+	if lab.pods.flushes != 0 || len(lab.store.remaining()) != 0 {
+		t.Fatalf("flushed %d, objects %v", lab.pods.flushes, lab.store.remaining())
+	}
+}
+
 func TestMySQLRestorePastTheLastBackupReplaysTheShippedBinlogs(t *testing.T) {
 	lab := newMySQLShipLab(t)
 	lab.ship(t)
