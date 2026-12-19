@@ -55,6 +55,7 @@ type AppRuntime interface {
 
 	SyncAppDomains(ctx context.Context, namespace string, app *apphost.App, hosts []string, opts k8s.AppDomainOptions) error
 	AppDomainCertificate(ctx context.Context, namespace, appName, host string) (k8s.CertificateState, error)
+	RetryCertificateRequest(ctx context.Context, namespace, name, uid string) error
 	AppHostCertificate(ctx context.Context, namespace, appName string) (k8s.CertificateState, error)
 	AttachIssuedAppHostCertificates(ctx context.Context) error
 

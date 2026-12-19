@@ -48,6 +48,12 @@ type CertificateState struct {
 	Failure string
 	// Since is when it last became not ready; zero when cert-manager has not said.
 	Since time.Time
+	// AcmeError is why the latest ACME attempt ended in error (cert-manager never retries
+	// it); RequestName, RequestUID and RequestCreated name that attempt's CertificateRequest.
+	AcmeError      string
+	RequestName    string
+	RequestUID     string
+	RequestCreated time.Time
 }
 
 func domainKey(host string) string {
@@ -258,7 +264,7 @@ func (c *Client) AppDomainCertificate(ctx context.Context, namespace, appName, h
 	if err != nil {
 		return CertificateState{}, fmt.Errorf("read certificate: %w", err)
 	}
-	return certificateState(cert), nil
+	return c.withAttempt(ctx, namespace, cert, certificateState(cert)), nil
 }
 
 func certificateState(cert *unstructured.Unstructured) CertificateState {

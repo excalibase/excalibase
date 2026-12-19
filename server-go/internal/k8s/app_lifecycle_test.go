@@ -32,6 +32,9 @@ func newLifecycleFakeClient() (*Client, *fake.Clientset) {
 			CiliumNetworkPolicyGVR: "CiliumNetworkPolicyList",
 			CertificateGVR:         "CertificateList",
 			ClusterIssuerGVR:       "ClusterIssuerList",
+			CertificateRequestGVR:  "CertificateRequestList",
+			OrderGVR:               "OrderList",
+			ChallengeGVR:           "ChallengeList",
 		})
 	return NewClientFromInterfaces(clientset, dyn), clientset
 }
