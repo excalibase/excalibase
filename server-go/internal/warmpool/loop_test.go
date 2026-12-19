@@ -1,9 +1,12 @@
 package warmpool
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -207,5 +210,35 @@ func TestLoopSaysNothingWhenNothingCools(t *testing.T) {
 	w := newLoopWorld(t, fixedLeader{leading: true}, oneNode(node(8000, 8*gib, 20, 128*mib)), candidate(1, true, at(1)))
 	if report := w.loop.Pass(context.Background()); len(report.Cooling) != 0 {
 		t.Fatalf("notes %v", report.Cooling)
+	}
+}
+
+// A pass's log carries what an operator needs: the errors, why a server cooled databases, and the counts.
+func TestLogPassSaysWhatThePassDid(t *testing.T) {
+	var out bytes.Buffer
+	log.SetOutput(&out)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	w := newLoopWorld(t, fixedLeader{leading: true}, oneNode(node(990, 8*gib, 20, 128*mib)), candidate(1, false, at(1)))
+	w.loop.logPass(PassReport{
+		Warmed: 1, Cooled: 2, Deferred: 3,
+		Cooling: []string{"node-a cooled 2 of 4 warm databases: cpu 900m requested of 1000m allocatable"},
+		Failed:  []error{errors.New("read capacity: api down")},
+	})
+	for _, want := range []string{"ERROR: serverless warm pool: read capacity: api down", "node-a cooled 2 of 4 warm databases", "1 warmed, 2 cooled, 3 waiting to retry"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("%q is not in the log:\n%s", want, out.String())
+		}
+	}
+}
+
+// A pass that did nothing logs nothing.
+func TestLogPassIsQuietWhenNothingHappened(t *testing.T) {
+	var out bytes.Buffer
+	log.SetOutput(&out)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	w := newLoopWorld(t, fixedLeader{leading: true}, oneNode(node(990, 8*gib, 20, 128*mib)), candidate(1, false, at(1)))
+	w.loop.logPass(PassReport{Led: true})
+	if out.Len() != 0 {
+		t.Fatalf("logged %q", out.String())
 	}
 }
