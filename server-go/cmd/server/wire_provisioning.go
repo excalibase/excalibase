@@ -318,6 +318,7 @@ func buildDBEndpointService(cfg config.AppConfig, sqlStore storage.PlatformStore
 		Claimer:      claimer,
 		AllowList:    allowList,
 		Flags:        cfg.Features(),
+		EveryNode:    cfg.DBEdgeNodes == config.DBEdgeNodesAll,
 	})
 	endpointSvc.SetOrgGuard(newOrgGuard(cfg.ProvisioningReplicas, instances, sqlStore))
 	if bans, ok := sqlStore.(storage.DBBanStore); ok && cfg.DBGuardOffered() {

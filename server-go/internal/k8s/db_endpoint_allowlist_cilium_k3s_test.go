@@ -74,13 +74,18 @@ func TestK3sCiliumPublicDBAllowList(t *testing.T) {
 	spec := PublicDBServiceSpec{
 		Name: allowListProject + "-postgres-public", Port: 30500, ReadWriteService: readWrite.Name,
 		SharedIPKey: "excalibase-db-edge", ProjectID: allowListProject,
+		NodePort: 30500, // DB_EDGE_NODES=all: every node answers the public port itself
 	}
 	ensure := func(ranges []string) int {
 		spec.SourceRanges = ranges
 		if err := client.EnsurePublicDBService(ctx, allowListNamespace, spec); err != nil {
 			t.Fatalf("EnsurePublicDBService %v: %v", ranges, err)
 		}
-		return publicNodePort(t, lab, spec.Name)
+		got := publicNodePort(t, lab, spec.Name)
+		if spec.NodePort != 0 && got != spec.Port {
+			t.Fatalf("node port %d, want the public port %d", got, spec.Port)
+		}
+		return got
 	}
 
 	port := ensure(nil)
@@ -91,7 +96,7 @@ func TestK3sCiliumPublicDBAllowList(t *testing.T) {
 	port = ensure([]string{ours})
 	eventually(t, "a listed source is admitted", 60*time.Second, func() bool { return dialNode(lab.nodeIP, port) == nil })
 
-	spec.NoNodePorts = true
+	spec.NoNodePorts, spec.NodePort = true, 0
 	if err := client.EnsurePublicDBService(ctx, allowListNamespace, spec); err != nil {
 		t.Fatalf("EnsurePublicDBService without node ports: %v", err)
 	}

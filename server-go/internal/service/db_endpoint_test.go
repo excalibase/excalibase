@@ -190,6 +190,13 @@ func (s *stubInstanceLookup) FindByProjectID(projectID string) (*domain.Database
 	return s.inst.Clone(), nil
 }
 
+func (s *stubInstanceLookup) FindAll() ([]*domain.DatabaseInstance, error) {
+	if s.inst == nil {
+		return nil, nil
+	}
+	return []*domain.DatabaseInstance{s.inst.Clone()}, nil
+}
+
 func (h *endpointHarness) serviceExists(t *testing.T) bool {
 	t.Helper()
 	exists, err := h.kube.PublicDBServiceExists(context.Background(), endpointNamespace, domain.DBEndpointServiceName(domain.NewInfraNames(endpointProject)))
