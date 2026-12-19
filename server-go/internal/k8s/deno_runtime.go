@@ -139,7 +139,10 @@ func (c *Client) reconcileDenoEgress(ctx context.Context, namespace string, dep 
 	initContainers, fenceChanged := withDenoFence(dep.Spec.Template.Spec.InitContainers, fence)
 	// A runtime made before EXC-642 moves its secret into a Secret and drops its privileges.
 	hardened := denoHardeningCurrent(dep, spec.RuntimeSecret) && sandboxedUnder(dep, denoRuntimeClass(spec))
-	if currentAllowedHosts(dep) == want && hasEnv(dep, settings) && !fenceChanged && !imageChanged && hardened {
+	// A runtime made before the node-failure setting, or under another value, moves to the
+	// configured one, as an app does on every deploy.
+	tolerations, tolerationsChanged := withNodeFailureTolerations(dep.Spec.Template.Spec.Tolerations, c.nodeFailureSeconds)
+	if currentAllowedHosts(dep) == want && hasEnv(dep, settings) && !fenceChanged && !imageChanged && hardened && !tolerationsChanged {
 		return nil
 	}
 	updated := dep.DeepCopy()
@@ -151,10 +154,30 @@ func (c *Client) reconcileDenoEgress(ctx context.Context, namespace string, dep 
 	setEnv(updated, settings)
 	limitDenoEgress(updated, spec)
 	updated.Spec.Template.Spec.InitContainers = initContainers
+	updated.Spec.Template.Spec.Tolerations = tolerations
 	if _, err := c.clientset.AppsV1().Deployments(namespace).Update(ctx, updated, metav1.UpdateOptions{}); err != nil {
 		return fmt.Errorf("update deno deployment: %w", err)
 	}
 	return nil
+}
+
+// withNodeFailureTolerations returns current with the not-ready and unreachable tolerations set to
+// seconds, and whether that changed anything. Tolerations that are not those two are kept in order.
+// Zero seconds keeps the cluster default, so current is returned as it is.
+func withNodeFailureTolerations(current []corev1.Toleration, seconds int) ([]corev1.Toleration, bool) {
+	if seconds <= 0 {
+		return current, false
+	}
+	wanted := nodeFailureTolerations(seconds)
+	ours := map[string]bool{corev1.TaintNodeNotReady: true, corev1.TaintNodeUnreachable: true}
+	merged := make([]corev1.Toleration, 0, len(current)+len(wanted))
+	for _, toleration := range current {
+		if !ours[toleration.Key] {
+			merged = append(merged, toleration)
+		}
+	}
+	merged = append(merged, wanted...)
+	return merged, !equality.Semantic.DeepEqual(merged, current)
 }
 
 // workerAllowedHosts is the worker's net permission: the project's allowlist
