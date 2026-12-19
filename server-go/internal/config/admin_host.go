@@ -56,7 +56,7 @@ func (c AppConfig) AdminOrigin() string {
 	if c.AdminHost == "" {
 		return ""
 	}
-	scheme := "https"
+	scheme := schemeHTTPS
 	if c.CookiesInsecure() {
 		scheme = "http" // a plain-http install: its pages send an http Origin
 	}
