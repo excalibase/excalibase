@@ -1,3 +1,5 @@
+import { ServerlessExperimental } from './ServerlessExperimental';
+
 interface ServerlessChoiceProps {
   readonly value: boolean;
   readonly onChange: (serverless: boolean) => void;
@@ -14,6 +16,7 @@ export function ServerlessChoice({ value, onChange }: ServerlessChoiceProps) {
   return (
     <fieldset className="mt-3 text-xs text-text-secondary" data-testid="provision-serverless">
       <legend>Availability</legend>
+      <ServerlessExperimental />
       {OPTIONS.map((option) => (
         <label key={option.label} className="block mt-1">
           <input

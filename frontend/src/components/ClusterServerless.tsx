@@ -1,3 +1,4 @@
+import { ServerlessExperimental } from './ServerlessExperimental';
 import { refusalMessage, useSetServerless, type ClusterSettings } from '../api/clusterSettings';
 
 const buttonClass =
@@ -28,6 +29,7 @@ export function ClusterServerless({ projectId, settings, busy }: ClusterServerle
           : 'runs all the time and answers at once'}
         . The price is the same either way.
       </p>
+      <ServerlessExperimental />
       {settings.canChange && (
         <div className="mt-2">
           <button

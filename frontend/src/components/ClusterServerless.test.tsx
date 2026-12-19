@@ -33,6 +33,18 @@ describe('serverless control', () => {
     // Wait for the settings to load first, or the absence proves nothing.
     expect(await screen.findByText(/disk 5Gi/)).toBeInTheDocument();
     expect(screen.queryByTestId('serverless-card')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('serverless-experimental-badge')).not.toBeInTheDocument();
+  });
+
+  test('marks serverless as experimental, whichever mode the database is in', async () => {
+    renderCard(settings);
+    expect(await screen.findByTestId('serverless-experimental-badge')).toHaveTextContent('Experimental');
+    expect(screen.getByTestId('serverless-experimental-note')).toHaveTextContent(/Experimental: a sleeping database/);
+  });
+
+  test('shows the badge on an always-on database too, where the switch to serverless is offered', async () => {
+    renderCard({ ...settings, serverless: false });
+    expect(await screen.findByTestId('serverless-experimental-badge')).toBeInTheDocument();
   });
 
   test('says which mode the database is in and that the price is the same', async () => {
