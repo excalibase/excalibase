@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
+	"github.com/excalibase/provisioning-poc/internal/config"
 )
 
 const studioOrigin = "https://studio.example.test"
@@ -97,6 +98,32 @@ func TestTrustedOriginsIncludeTheAdminOrigin(t *testing.T) {
 	got := TrustedOrigins("https://studio.example.test", nil, "https://admin.example.test", "")
 	if len(got) != 2 || got[1] != "https://admin.example.test" {
 		t.Fatalf("got %v", got)
+	}
+}
+
+// An admin console write from its own page is let through on both kinds of install, as the router wires it
+// (config.AdminOrigin into TrustedOrigins): http on a plain-http install, https on an https one. The same
+// page sending the other scheme is still refused, so the check has not been loosened to "any scheme".
+func TestAdminConsoleWritesFollowTheInstallScheme(t *testing.T) {
+	installs := []struct {
+		name        string
+		cfg         config.AppConfig
+		page, wrong string
+	}{
+		{"https install", config.AppConfig{AdminHost: "admin.lab.test", StudioURL: "https://studio.lab.test"}, "https://admin.lab.test", "http://admin.lab.test"},
+		{"plain-http install", config.AppConfig{AdminHost: "admin.lab.test", StudioURL: "http://studio.lab.test"}, "http://admin.lab.test", "https://admin.lab.test"},
+	}
+	for _, in := range installs {
+		h := RequireTrustedOriginForCookies(TrustedOrigins(in.cfg.StudioURL, nil, in.cfg.AdminOrigin()))(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		}))
+		for origin, want := range map[string]int{in.page: http.StatusOK, in.wrong: http.StatusForbidden} {
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, originCase{method: http.MethodPatch, cookie: true, origin: origin}.request())
+			if w.Code != want {
+				t.Errorf("%s: write from %s got %d, want %d", in.name, origin, w.Code, want)
+			}
+		}
 	}
 }
 

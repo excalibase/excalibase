@@ -91,6 +91,27 @@ func TestAdminOriginIsDerivedFromTheHost(t *testing.T) {
 	}
 }
 
+// A plain-http install (STUDIO_URL is http, or the insecure-cookie opt-out) serves the console over http too, so its
+// pages send an http Origin; the trusted origin follows the scheme the server already uses for the session cookie.
+func TestAdminOriginFollowsTheSchemeOfTheInstall(t *testing.T) {
+	cases := []struct {
+		name string
+		cfg  AppConfig
+		want string
+	}{
+		{"https Studio", AppConfig{AdminHost: "admin.excalibase.io", StudioURL: "https://studio.excalibase.io"}, "https://admin.excalibase.io"},
+		{"no Studio URL keeps https", AppConfig{AdminHost: "admin.excalibase.io"}, "https://admin.excalibase.io"},
+		{"http Studio", AppConfig{AdminHost: "admin.lab.test", StudioURL: "http://studio.lab.test"}, "http://admin.lab.test"},
+		{"insecure cookies", AppConfig{AdminHost: "admin.lab.test", InsecureCookies: true}, "http://admin.lab.test"},
+		{"no host", AppConfig{StudioURL: "http://studio.lab.test"}, ""},
+	}
+	for _, c := range cases {
+		if got := c.cfg.AdminOrigin(); got != c.want {
+			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
 // EXC-987: GitHub allows one callback per OAuth app, so the admin host's GitHub sign-in is its own app.
 func TestCheckAdminHost_AdminGitHubApp(t *testing.T) {
 	host := AppConfig{AppTmpPercent: 25, AdminHost: "admin.excalibase.io"}
