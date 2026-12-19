@@ -28,6 +28,7 @@ func TestDeprovisionForceDeletesInstancePodsBeforeTheNamespace(t *testing.T) {
 
 func TestDeprovisionFailsWhenInstancePodsCannotBeRemoved(t *testing.T) {
 	mock := k8s.NewMockClient()
+	mock.Namespaces["org1-proj"] = true
 	mock.ForceDeletePodsError = errors.New("refused")
 	prov := NewPostgreSQLProvisioner(mock, "")
 	prov.SetDeletionPoller(fastPoller(3))

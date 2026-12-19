@@ -163,6 +163,7 @@ func newEndpointHarness(t *testing.T, status string) *endpointHarness {
 	}
 	store := newFakeEndpointStore()
 	kube := k8s.NewMockClient()
+	kube.Namespaces[endpointNamespace] = true
 	kube.Secrets[endpointNamespace+"/"+endpointProject+"-postgres-ca"] = map[string][]byte{"ca.crt": []byte("-----BEGIN CERTIFICATE-----")}
 	inst := endpointInstance(status)
 	kube.CRDs[endpointNamespace+"/"+endpointProject+"-postgres"] = k8s.BuildPostgreSQLCluster(k8s.PostgreSQLClusterOpts{
@@ -553,6 +554,42 @@ func TestReleaseIsRefusedWhenTheServiceCannotBeConfirmedGone(t *testing.T) {
 	}
 	if len(h.store.deletes) != 0 {
 		t.Fatalf("the endpoint row was dropped anyway: %v", h.store.deletes)
+	}
+}
+
+// A namespace removed outside a teardown takes the tenant RoleBinding with it,
+// so every call into it answers forbidden rather than not found.
+func TestReleaseAfterTheNamespaceIsGone(t *testing.T) {
+	forbidden := errors.New(`services is forbidden`)
+	for _, tc := range []struct {
+		name      string
+		present   bool
+		lookupErr error
+		released  bool
+	}{
+		{name: "namespace gone", released: true},
+		{name: "namespace still there", present: true},
+		{name: "namespace unreadable", lookupErr: errors.New("apiserver unavailable")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newEndpointHarness(t, "ACTIVE")
+			ctx := context.Background()
+			if _, err := h.svc.SetPublic(ctx, endpointProject, true); err != nil {
+				t.Fatalf("enable: %v", err)
+			}
+			h.kube.Namespaces[endpointNamespace] = tc.present
+			h.kube.NamespaceExistsError = tc.lookupErr
+			h.kube.DeletePublicDBError = forbidden
+
+			err := h.svc.Release(ctx, h.instance)
+
+			if tc.released && (err != nil || len(h.store.deletes) == 0) {
+				t.Fatalf("Release: err=%v, rows dropped=%v; want the endpoint released", err, h.store.deletes)
+			}
+			if !tc.released && (!errors.Is(err, forbidden) || len(h.store.deletes) != 0) {
+				t.Fatalf("Release: err=%v, rows dropped=%v; want the refusal kept", err, h.store.deletes)
+			}
+		})
 	}
 }
 
