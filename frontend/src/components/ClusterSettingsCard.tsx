@@ -248,7 +248,7 @@ function ParametersForm({ settings, busy, onSave }: ParametersFormProps) {
             className="flex items-center gap-3"
             data-testid={`param-${name}`}
           >
-            <span className="w-56 shrink-0 font-mono">{name}</span>
+            <span className="w-44 shrink-0 font-mono [overflow-wrap:anywhere] sm:w-56">{name}</span>
             {settings.canChange ? (
               <input
                 type="text"
