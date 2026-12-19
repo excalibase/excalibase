@@ -6,10 +6,11 @@ import { Alert, PageHeader } from '../../ui/v2/PageParts';
 import { ErrorState } from '../../ui/v2/ErrorState';
 import { DialogFrame } from '../../services/v2/add/DialogFrame';
 import { RotateKeyDialog } from '../RotateKeyDialog';
+import { ExpireKeyDialog } from '../ExpireKeyDialog';
 import { useInstances } from '../../../hooks/useProvisioning';
 import { useKeyPolicies } from '../../../api/keyPolicies';
 import { useAccessTokens, useRevokeAccessToken, type AccessToken } from '../../../api/accessTokens';
-import { MAX_ACTIVE_KEYS, activeKeyCount, keyErrorText, keyStatus, toIssuedKey, useRotateAccessKey, type IssuedKey } from '../../../api/accessKeys';
+import { MAX_ACTIVE_KEYS, activeKeyCount, keyErrorText, keyStatus, toIssuedKey, useExpireAccessKey, useRotateAccessKey, type IssuedKey } from '../../../api/accessKeys';
 import { formatInstant } from '../../../utils/instant';
 import { toast } from '../../../utils/toast';
 import { useAuthStore } from '../../../stores/auth-store';
@@ -43,12 +44,14 @@ export function AccessKeysV2() {
   const keyPolicies = useKeyPolicies();
   const revokeKey = useRevokeAccessToken();
   const rotateKey = useRotateAccessKey();
+  const expireKey = useExpireAccessKey();
   const owner = useAuthStore((s) => s.user?.username) ?? 'you';
   const [dialog, setDialog] = useState<Dialog>(null);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [revoking, setRevoking] = useState<AccessToken | null>(null);
   const [rotating, setRotating] = useState<AccessToken | null>(null);
+  const [expiring, setExpiring] = useState<AccessToken | null>(null);
 
   const projectName = (id: string) => projects.data?.find((p) => p.projectId === id)?.projectName || id;
   const policyName = (id: string) => keyPolicies.options.find((option) => option.id === id)?.name;
@@ -81,6 +84,20 @@ export function AccessKeysV2() {
     }
   };
 
+  const confirmExpire = async (expiresInSeconds: number) => {
+    if (!expiring) return;
+    setError(null);
+    try {
+      const result = await expireKey.mutateAsync({ id: expiring.id, expiresInSeconds });
+      if (result.changed) toast.success(expiresInSeconds <= 1 ? 'Access key expired' : 'Access key expiry set');
+      else setError('The key already ends sooner than that, so nothing was changed.');
+    } catch (err) {
+      setError(keyErrorText(err, 'Could not expire the key'));
+    } finally {
+      setExpiring(null);
+    }
+  };
+
   const list = tokens.data ?? [];
   const expired = list.filter((t) => keyStatus(t.expiresAt) === 'expired');
   const create = <button type="button" className="pri" onClick={() => setDialog({ kind: 'form' })}>Create access key</button>;
@@ -106,10 +123,10 @@ export function AccessKeysV2() {
           <p className="text-text-secondary">Create a key to call the platform from a script, CI or a coding tool.</p>
         </div>
       )}
-      {list.length > 0 && <KeyTableV2 tokens={list} projectName={projectName} policyName={policyName} onRotate={setRotating} onDelete={setRevoking} />}
+      {list.length > 0 && <KeyTableV2 tokens={list} projectName={projectName} policyName={policyName} onRotate={setRotating} onExpire={setExpiring} onDelete={setRevoking} />}
       {list.length > 0 && (
         <p className="text-xs text-text-secondary">
-          Rotate creates a second key with the same name, access and project; delete the old one once your tools use the new one. Last used shows when the key last called the platform.
+          Rotate creates a second key with the same name, access and project; delete the old one once your tools use the new one. Expire ends a key early, now or at a sooner time; it never extends one. Last used shows when the key last called the platform.
         </p>
       )}
       <Cleanup expired={expired} />
@@ -122,6 +139,7 @@ export function AccessKeysV2() {
         </DialogFrame>
       )}
       <RotateKeyDialog token={rotating} loading={rotateKey.isPending} onClose={() => setRotating(null)} onConfirm={(grace) => { void confirmRotate(grace); }} />
+      <ExpireKeyDialog token={expiring} loading={expireKey.isPending} onClose={() => setExpiring(null)} onConfirm={(seconds) => { void confirmExpire(seconds); }} />
       <ConfirmModal
         open={revoking !== null}
         onClose={() => setRevoking(null)}

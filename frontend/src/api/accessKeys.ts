@@ -15,6 +15,15 @@ export const GRACE_CHOICES = [
   { seconds: 3600, label: 'Keep the old key for 1 hour' },
 ];
 
+// When a key may be made to end. The server only ever moves an end sooner, never later, up to a key's longest life.
+export const EXPIRY_CHOICES = [
+  { seconds: 1, label: 'Expire now' },
+  { seconds: 3600, label: 'In 1 hour' },
+  { seconds: 86400, label: 'In 24 hours' },
+  { seconds: 604800, label: 'In 7 days' },
+  { seconds: 2592000, label: 'In 30 days' },
+];
+
 export function keyStatus(expiresAt: string | null | undefined, now = Date.now()): KeyStatus {
   if (!expiresAt) return 'active';
   const left = Date.parse(expiresAt) - now;
@@ -56,6 +65,21 @@ export function useRotateAccessKey() {
     gcTime: 0,
     mutationFn: async ({ id, graceSeconds }: { id: string; graceSeconds: number }) =>
       (await api.post<CreatedAccessToken>(`/auth/tokens/${encodeURIComponent(id)}/rotate`, { graceSeconds })).data,
+    onSuccess: () => client.invalidateQueries({ queryKey: TOKENS_KEY }),
+  });
+}
+
+export interface ExpiredKey {
+  expiresAt: string | null;
+  // False when the key already ended sooner than asked: nothing was changed.
+  changed: boolean;
+}
+
+export function useExpireAccessKey() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, expiresInSeconds }: { id: string; expiresInSeconds: number }) =>
+      (await api.post<ExpiredKey>(`/auth/tokens/${encodeURIComponent(id)}/expire`, { expiresInSeconds })).data,
     onSuccess: () => client.invalidateQueries({ queryKey: TOKENS_KEY }),
   });
 }

@@ -6,6 +6,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { AccessKeysV2 } from './AccessKeysV2';
 import { api } from '../../../api/client';
 import { useHeldSecret } from '../../../stores/held-secret';
+import { toast } from '../../../utils/toast';
 
 vi.mock('../../../api/client', () => ({ api: { get: vi.fn(), post: vi.fn(), delete: vi.fn() } }));
 
@@ -105,6 +106,70 @@ describe('the access keys table', () => {
     await userEvent.click(screen.getByTestId('modal-confirm'));
     expect(await screen.findByText('the key is in use')).toBeInTheDocument();
     expect(api.delete).toHaveBeenCalledWith(`${TOKENS}/EXCKCCCC2222DDDD`);
+  });
+});
+
+describe('ending a key early', () => {
+  const EXPIRE = `${TOKENS}/EXCKAAAA1111BBBB/expire`;
+
+  test('Expire now asks first, then ends the key one second from now, and the table is read again', async () => {
+    const success = vi.spyOn(toast, 'success').mockReturnValue(1);
+    setup();
+    await loaded();
+    const row = screen.getByTestId('access-key-EXCKAAAA1111BBBB');
+    vi.mocked(api.post).mockResolvedValue({ data: { expiresAt: '2026-12-19T10:00:01Z', changed: true } } as never);
+    await userEvent.click(within(row).getByRole('button', { name: /Expire ci deploy/ }));
+    expect(api.post).not.toHaveBeenCalled();
+    const dialog = screen.getByRole('dialog', { name: 'Expire access key' });
+    expect(within(dialog).getByRole('radio', { name: 'Expire now' })).toBeChecked();
+    await userEvent.click(screen.getByTestId('modal-confirm'));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith(EXPIRE, { expiresInSeconds: 1 }));
+    await waitFor(() => expect(success).toHaveBeenCalledWith('Access key expired'));
+    const reads = vi.mocked(api.get).mock.calls.filter(([url]) => url === TOKENS).length;
+    expect(reads).toBeGreaterThan(1);
+  });
+
+  test('a later end than the key has is not offered; an earlier one is sent as seconds from now', async () => {
+    const endsIn2Days = new Date(Date.now() + 2 * 24 * 3600 * 1000).toISOString();
+    setup({ tokens: [{ ...listed[0], expiresAt: endsIn2Days }] });
+    await loaded();
+    vi.mocked(api.post).mockResolvedValue({ data: { expiresAt: endsIn2Days, changed: true } } as never);
+    await userEvent.click(screen.getByRole('button', { name: /Expire ci deploy/ }));
+    expect(screen.getByRole('radio', { name: 'In 7 days' })).toBeDisabled();
+    expect(screen.getByRole('radio', { name: 'In 24 hours' })).toBeEnabled();
+    await userEvent.click(screen.getByRole('radio', { name: 'In 24 hours' }));
+    await userEvent.click(screen.getByTestId('modal-confirm'));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith(EXPIRE, { expiresInSeconds: 86400 }));
+  });
+
+  test('a refusal stays on screen and the key is not shown as ended', async () => {
+    const success = vi.spyOn(toast, 'success').mockReturnValue(1);
+    setup();
+    await loaded();
+    vi.mocked(api.post).mockRejectedValueOnce({ response: { status: 409, data: { error: 'this token has already expired' } } });
+    await userEvent.click(screen.getByRole('button', { name: /Expire ci deploy/ }));
+    await userEvent.click(screen.getByTestId('modal-confirm'));
+    expect(await screen.findByText('this token has already expired')).toBeInTheDocument();
+    expect(success).not.toHaveBeenCalled();
+  });
+
+  test('the server saying nothing changed is told to the person, not shown as success', async () => {
+    const success = vi.spyOn(toast, 'success').mockReturnValue(1);
+    setup();
+    await loaded();
+    vi.mocked(api.post).mockResolvedValue({ data: { expiresAt: FUTURE, changed: false } } as never);
+    await userEvent.click(screen.getByRole('button', { name: /Expire ci deploy/ }));
+    await userEvent.click(screen.getByTestId('modal-confirm'));
+    expect(await screen.findByText(/already ends sooner/)).toBeInTheDocument();
+    expect(success).not.toHaveBeenCalled();
+  });
+
+  // Control: an expired key and a legacy token have nothing to end early.
+  test('an expired key and a legacy token have no Expire button', async () => {
+    setup();
+    await loaded();
+    expect(within(screen.getByTestId('access-key-EXCKCCCC2222DDDD')).queryByRole('button', { name: /Expire/ })).not.toBeInTheDocument();
+    expect(within(screen.getByTestId('access-key-hash-legacy')).queryByRole('button', { name: /Expire/ })).not.toBeInTheDocument();
   });
 });
 
